@@ -310,7 +310,7 @@ export default function PessoasPage() {
                         type="date"
                         value={inicio}
                         onChange={(e) => setInicio(e.target.value)}
-                        className="h-8 w-[130px]"
+                        className="h-8 w-[9.5rem]"
                       />
                     </div>
                     <div className="space-y-1">
@@ -322,7 +322,7 @@ export default function PessoasPage() {
                         type="date"
                         value={fim}
                         onChange={(e) => setFim(e.target.value)}
-                        className="h-8 w-[130px]"
+                        className="h-8 w-[9.5rem]"
                       />
                     </div>
                   </div>

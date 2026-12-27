@@ -9,7 +9,7 @@ import { empresaTemAlergenos, lerAlergenosDoCardapio } from '../cardapio/alergen
 import { ehUuid } from '../cardapio/pedir-de-novo';
 import { baixarImagem } from '../whatsapp/cardapio-pdf';
 import {
-  alergenosNoPapel,
+  avisoNaFolha,
   avisosDoCadastro,
   cadastroDasLinhas,
   CATEGORIA_OUTROS,
@@ -18,9 +18,11 @@ import {
   montarFolha,
   mudancasDaFolha,
   oQueMudou,
+  peDoAsterisco,
   peDosAlergenos,
   precosGravados,
   textoParaBraile,
+  type AvisoNaFolha,
   type CadastroLido,
   type LinhasDoCadastro,
   type MudancasDaFolha,
@@ -101,12 +103,13 @@ export class CardapioPapelService {
   /** Monta e devolve o arquivo da folha, e guarda os preços que ela escreveu. */
   async gerar(user: AuthUser, unidadeId: string | null, corpo: unknown): Promise<ArquivoDaFolha> {
     const opcoes = lerOpcoesDaFolha(corpo);
-    const [cadastro, loja, alergenos] = await Promise.all([
+    const [cadastro, loja, avisos] = await Promise.all([
       this.lerCadastro(user.tenantId),
       this.dadosDaLoja(user.tenantId, unidadeId),
-      opcoes.alergenos ? this.textosDosAlergenos(user.tenantId) : new Map<string, string>(),
+      // A lista da porta é só o nome e o preço. As outras leem também com os alérgenos desligados: o asterisco sai sempre (SA-9).
+      opcoes.tipo === 'porta' ? new Map<string, AvisoNaFolha>() : this.avisosDosProdutos(user.tenantId),
     ]);
-    const folha = montarFolha(cadastro, opcoes, alergenos);
+    const folha = montarFolha(cadastro, opcoes, avisos);
     if (!folha.produtos) {
       throw new BadRequestException(
         opcoes.categorias
@@ -116,19 +119,18 @@ export class CardapioPapelService {
     }
     const hoje = hojeISO();
     const data = hoje.split('-').reverse().join('/');
-    const comAdicionais = opcoes.adicionais && folha.secoes.some((s) => s.grupos.length || s.itens.some((i) => i.grupos.length));
-    // A frase só acompanha a folha que escreve os alérgenos: sem nenhum produto informado, ela não teria a que se referir.
-    const cautela = opcoes.alergenos && alergenos.size ? peDosAlergenos(fraseDeCautela(loja.cautela), comAdicionais) : null;
+    const cautela = peDosAlergenos(folha, fraseDeCautela(loja.cautela));
+    const asterisco = peDoAsterisco(folha);
     const nome = `${NOME_DO_ARQUIVO[opcoes.tipo]}-${hoje}`;
     const arquivo: ArquivoDaFolha =
       opcoes.tipo === 'braile'
-        ? { nome: `${nome}.txt`, tipo: 'text/plain; charset=utf-8', bytes: Buffer.from(textoParaBraile(folha, { loja: loja.nome, data, cautela, taxaServico: opcoes.taxaServico }), 'utf8') }
+        ? { nome: `${nome}.txt`, tipo: 'text/plain; charset=utf-8', bytes: Buffer.from(textoParaBraile(folha, { loja: loja.nome, data, cautela, asterisco, taxaServico: opcoes.taxaServico }), 'utf8') }
         : {
             nome: `${nome}.pdf`,
             tipo: 'application/pdf',
             bytes: await desenharFolha(
               folha,
-              { loja: loja.nome, titulo: opcoes.tipo === 'porta' ? 'Lista de preços' : 'Cardápio', logo: await baixarImagem(loja.logo, 200), data, cautela, taxaServico: opcoes.taxaServico },
+              { loja: loja.nome, titulo: opcoes.tipo === 'porta' ? 'Lista de preços' : 'Cardápio', logo: await baixarImagem(loja.logo, 200), data, cautela, asterisco, taxaServico: opcoes.taxaServico },
               opcoes.letra,
             ),
           };
@@ -199,13 +201,10 @@ export class CardapioPapelService {
     } as LinhasDoCadastro);
   }
 
-  private async textosDosAlergenos(tenantId: string): Promise<Map<string, string>> {
-    const textos = new Map<string, string>();
-    for (const [id, a] of await lerAlergenosDoCardapio(this.db, tenantId)) {
-      const texto = alergenosNoPapel(a);
-      if (texto) textos.set(id, texto);
-    }
-    return textos;
+  /** O que a folha escreve dos avisos de cada produto. A empresa que nunca marcou nada recebe o mapa vazio: a folha de sempre. */
+  private async avisosDosProdutos(tenantId: string): Promise<Map<string, AvisoNaFolha>> {
+    const lidos = await lerAlergenosDoCardapio(this.db, tenantId);
+    return new Map([...lidos].map(([id, a]) => [id, avisoNaFolha(a)]));
   }
 
   /** O nome, o logotipo e a frase de cautela: da loja em uso, senão os da empresa inteira — nunca os de OUTRA loja (V59). */

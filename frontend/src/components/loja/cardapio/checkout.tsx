@@ -3,13 +3,14 @@
 import { useRef, useState, type JSX } from 'react';
 import { buscarCep, localizacaoAtual } from '@/lib/geo';
 import { tempoDaArea } from '@/lib/area-entrega';
+import { numeroDoWhatsapp } from '@/lib/endereco-do-caso';
 import { AvisoOrigem } from '@/components/loja/aviso-origem';
 import type { Cardapio } from './use-cardapio';
 import { EvTrilha } from '../eventos/contexto';
 import { faltaNoEndereco } from './endereco-da-entrega';
 import { rotuloAvancar, tituloEtapa, type Etapa } from './etapas';
 import { OPCOES_TEMPLATE } from './tipos-template';
-import { brl, Caixa, Foto, Ic, irAoCampo, Qtd, type NomeIcone } from './partes';
+import { brl, Caixa, Foto, Ic, irAoCampo, NomeDoPrato, Qtd, type NomeIcone } from './partes';
 import { PedidoIgualDialogo } from './pedido-igual-dialogo';
 import { AgendadoJanelas } from './agendado-janelas';
 import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
@@ -188,7 +189,7 @@ export function Checkout({ c }: { c: Cardapio }) {
                 </button>
               )}
               {c.loja?.whatsapp && (
-                <a className="flex min-h-8 items-center underline underline-offset-2" href={`https://wa.me/${soNumeros(c.loja.whatsapp)}`} target="_blank" rel="noreferrer">
+                <a className="flex min-h-8 items-center underline underline-offset-2" href={`https://wa.me/${numeroDoWhatsapp(c.loja.whatsapp)}`} target="_blank" rel="noreferrer">
                   Falar com a loja
                 </a>
               )}
@@ -309,7 +310,7 @@ function PecaTambem({ c }: { c: Cardapio }) {
                   <Ic n="plus" s={16} />
                 </span>
               </div>
-              <b>{p.nome}</b>
+              <b><NomeDoPrato p={p} /></b>
               <small>{Number(p.precoVenda) > 0 ? brl(p.precoVenda) : 'Monte o seu'}</small>
             </button>
           ))}
@@ -321,7 +322,7 @@ function PecaTambem({ c }: { c: Cardapio }) {
               <Foto src={p.imagemRef} />
             </span>
             <span>
-              <b>{p.nome}</b>
+              <b><NomeDoPrato p={p} /></b>
               <small>{Number(p.precoVenda) > 0 ? `+ ${brl(p.precoVenda)}` : 'Monte o seu'}</small>
             </span>
             <span>

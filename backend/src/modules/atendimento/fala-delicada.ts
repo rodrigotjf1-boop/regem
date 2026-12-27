@@ -72,6 +72,9 @@ const SAUDE: readonly RegExp[] = [
 const BEBIDA =
   /\b(?:cervej(?:a|as|inha|inhas)|breja|brejas|chopp?s?|vinhos?|vodka|vodca|whisky|whiskey|uisque|gin|rum|tequila|cachaca|pinga|caipirinhas?|caipivodka|licor|espumantes?|champanhe|long ?necks?|heineken|brahma|skol|budweiser|stella|amstel|spaten|eisenbahn|itaipava|smirnoff|catuaba|corote|bebidas? alcoolicas?|bebidas? com alcool)\b/;
 
+/** O texto cita bebida alcoólica? Também é a base da PERGUNTA "contém álcool?" do cardápio (`cardapio/cara-de-alcool.ts`). */
+export const citaBebidaAlcoolica = (texto: unknown): boolean => BEBIDA.test(normal(texto));
+
 const IDADE = '(?:[5-9]|1[0-7]|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete)';
 /** Quem fala é menor. "tem 10 anos que sou cliente" e "filho de 10 anos" não são. */
 const SOU_MENOR: readonly RegExp[] = [

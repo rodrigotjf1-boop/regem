@@ -32,7 +32,7 @@ export function entregaMarcadaTarde(despachadoEm: unknown, marcadoEm: unknown): 
 
 /** O motivo que fica no registro do aviso (`pedido_envio`) quando o "Pedido cancelado" não sai por esta regra. */
 export const MOTIVO_CANCELADO_TARDE =
-  'o pedido foi cancelado mais de 2 h depois de ficar pronto (o acerto do fechamento) — a mensagem não sai tão tarde';
+  'o pedido foi cancelado mais de 2 h depois de ficar pronto ou de sair para a entrega (o acerto do fechamento) — a mensagem não sai tão tarde';
 
 /**
  * O CANCELAMENTO MARCADO TARDE (madrugada de 23/12/2026, ERR-1899). A retirada que o cliente não buscou é cancelada no fechamento,
@@ -40,12 +40,15 @@ export const MOTIVO_CANCELADO_TARDE =
  * regra da entrega marcada tarde (LIC-993): passou de 2 horas entre o pronto (`prontoEm`) e o cancelamento (`canceladoEm`), o
  * WhatsApp não sai; o aviso no cardápio online fica (é o histórico). Sem o pronto (cancelado em produção, na análise): vale a
  * mensagem de sempre.
+ *
+ * O pedido que SAIU para a entrega conta da saída (`despachadoEm`), nunca do pronto (ERR-2037): pronto às 20:00, saiu às 21:50 e
+ * cancelado às 22:10 tem o cliente em casa esperando — é ele quem precisa saber.
  */
-export function canceladoTardeDepoisDoPronto(prontoEm: unknown, canceladoEm: unknown): boolean {
-  const pronto = msDe(prontoEm);
+export function canceladoTardeDepoisDoPronto(prontoEm: unknown, canceladoEm: unknown, despachadoEm?: unknown): boolean {
+  const desde = msDe(despachadoEm) ?? msDe(prontoEm);
   const cancelou = msDe(canceladoEm);
-  if (pronto == null || cancelou == null) return false;
-  return cancelou - pronto > ENTREGA_MARCADA_TARDE_MIN * 60_000;
+  if (desde == null || cancelou == null) return false;
+  return cancelou - desde > ENTREGA_MARCADA_TARDE_MIN * 60_000;
 }
 
 /**

@@ -1,5 +1,6 @@
 'use client';
 
+import { numeroDoWhatsapp } from '@/lib/endereco-do-caso';
 import { emPontos, premioNestePedido } from '@/lib/premio-do-plano';
 import type { Cardapio } from './use-cardapio';
 import { brl, Ic } from './partes';
@@ -237,7 +238,7 @@ export function Confirmacao({ c }: { c: Cardapio }) {
           )}
           {loja?.whatsapp && !cancelado &&
             (!aguardandoPag ? (
-              <a className="p-btn2" href={`https://wa.me/${String(loja.whatsapp).replace(/\D/g, '')}?text=${msgWhats}`}>
+              <a className="p-btn2" href={`https://wa.me/${numeroDoWhatsapp(loja.whatsapp)}?text=${msgWhats}`}>
                 <Ic n="chat" s={18} /> Falar com a loja no WhatsApp
               </a>
             ) : (

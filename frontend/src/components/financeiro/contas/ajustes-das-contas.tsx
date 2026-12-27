@@ -216,12 +216,14 @@ export function AjustesDasContas({ aoVoltar }: { aoVoltar: () => void }) {
 
   const salvar = async () => {
     if (salvando || !pendentes) return;
+    const enviado = sozinho;
     setSalvando(true);
     setErro('');
     try {
       // Só o campo que esta tela muda: os outros ajustes da conversa ficam como estão (V16).
       foto.trocar(conferirAFoto(await api.patch('/mister/conversa', { documentosModo: valores[FOTO] ? 'sozinho' : 'perguntar' }).catch(semOTextoCru)));
-      setSozinho(null);
+      // Quem mudou de ideia enquanto a resposta vinha fica com a escolha na tela, por salvar.
+      setSozinho((agora) => (agora === enviado ? null : agora));
       toast.success('Ajuste salvo.');
     } catch (e) {
       setErro(handleApiError(e, 'não consegui falar com o Regem.'));

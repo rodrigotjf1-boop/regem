@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil } from 'lucide-react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api, getCategoria, getToken, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Shell } from '@/components/app-shell/shell';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
 import { Button } from '@/components/ui/button';
@@ -63,6 +65,7 @@ export default function ProducaoConfigPage() {
   const [erroEquipamentos, setErroEquipamentos] = useState('');
   const [salvos, setSalvos] = useState<Valores>({});
   const [valores, setValores] = useState<Valores>({});
+  const irPara = useLevarOFoco();
   const [erroCarga, setErroCarga] = useState('');
   // Quais leituras de ajuste deram certo (cada grupo tem a sua rota, com a sua permissão).
   const [fontes, setFontes] = useState({ cores: false, senha: false, delivery: false, codigos: false });
@@ -246,13 +249,14 @@ export default function ProducaoConfigPage() {
       doServidor = Object.fromEntries(CODIGOS_DO_KDS.map((c) => [chaveDoCodigo(c), ficaram[c]]));
     });
     setSalvos((s) => ({ ...s, ...feito, ...doServidor }));
-    setValores((v) => ({ ...v, ...doServidor }));
+    // O que a pessoa mudou enquanto a gravação ia fica como ela deixou, por salvar.
+    setValores((v) => valoresDepoisDeSalvar(valores, v, { ...v, ...doServidor }));
     setSalvando(false);
     if (falhas.length) {
       setErro(falhas.join('; '));
     } else {
       toast.success('Configuração do KDS salva.');
-      document.getElementById('kds-titulo')?.focus(); // a barra de salvar (e o botão) sai da tela
+      irPara('kds-titulo', true); // a barra sai com o botão tocado; quem já está em outro ajuste continua nele
     }
   }
 

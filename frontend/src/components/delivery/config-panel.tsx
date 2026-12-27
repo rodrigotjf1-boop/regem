@@ -1633,7 +1633,8 @@ function TempoDaPausa({ pode }: { pode: boolean }) {
       )}
       <p className="text-[11px] text-muted-foreground">
         Vale quando o atendente responde pela caixa de conversas (Delivery › WhatsApp) ou pelo app do WhatsApp, e quando o
-        próprio robô chama um atendente. Resolver o chamado devolve a conversa ao robô na hora.
+        próprio robô chama um atendente. Resolver o chamado devolve a conversa ao robô na hora. Se ninguém da equipe pegar o
+        chamado nem responder em 15 minutos, o robô volta a ajudar o cliente que escrever, e o chamado continua na fila.
       </p>
     </div>
   );

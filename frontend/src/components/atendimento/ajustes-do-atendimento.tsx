@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -1508,6 +1509,7 @@ export function AjustesDoAtendimento() {
   async function salvar() {
     const chaves = alterados(grupos, valores, salvos);
     if (!chaves.length || salvando) return;
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     // Cada grupo vai com o seu dono (a fila na configuração do robô, o iFood e a 99 nas integrações) — só o que mudou.
@@ -1733,7 +1735,7 @@ export function AjustesDoAtendimento() {
         ...(triagem ? { triagem } : {}),
       });
       setResp(r);
-      setValores(paraValores(r));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, paraValores(r)));
       setSalvos(paraValores(r));
       toast.success('Ajustes do atendimento salvos.');
     } catch (e) {

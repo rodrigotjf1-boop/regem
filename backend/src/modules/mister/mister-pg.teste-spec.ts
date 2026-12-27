@@ -5147,7 +5147,8 @@ export function testesDoMisterComPostgres(): void {
       // E os dois do último dia seguro de Vencimentos (V1, 21/12) no fim: ao presidente e ao gerente, ligados; o da lei é
       // obrigatório.
       // E o da manutenção (M1 da manutenção preventiva, 27/12): ao presidente e ao gerente, em "Na loja"; quem liga é a loja, no ajuste da área.
-      expect(tela.avisos).toHaveLength(34);
+      // E os dois do pedido de dados (CD1, 26/12) no fim: a parte da gerência e o que já é do presidente, ligados.
+      expect(tela.avisos).toHaveLength(36);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5172,6 +5173,9 @@ export function testesDoMisterComPostgres(): void {
         ['vencimento_da_lei', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['vencimento_dia_seguro', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['manutencao_na_hora', 'Na loja', ['presidente', 'gerente'], true],
+        // Dados pessoais da loja, CD1: cada um a quem age, LIGADOS.
+        ['dados_parte_da_loja', 'Documentos e dinheiro', ['gerente'], true],
+        ['dados_pedido_pronto', 'Documentos e dinheiro', ['presidente'], true],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(
@@ -5784,7 +5788,8 @@ export function testesDoMisterComPostgres(): void {
       await aviso(A, { tipo: 'caixa_24h', chave: `h2:${MARCA}`, titulo: 'Loja Centro · caixa do delivery aberto há 26 horas', situacao: 'resolvido', abertoHa: '2 days', resolvidoHa: '1 day', entregas: [{ destino: 'gerente', fase: 'abriu', em, ok: true, final: '4821' }] });
       await aviso(A, { tipo: 'chave_ia', chave: `h3:${MARCA}`, titulo: 'A IA do Mister parou: sem crédito', situacao: 'resolvido', abertoHa: '40 days', resolvidoHa: '39 days', entregas: [] });
       await aviso(A, { tipo: 'pedido_parado', chave: `h4:${MARCA}`, titulo: 'Loja Centro · pedido #9 sem aceite há mais de 20 min', abertoHa: '40 days', entregas: [] });
-      await aviso(A, { tipo: 'impressora', chave: `h5:${MARCA}`, titulo: 'Loja Centro · impressora Balcão parada', situacao: 'resolvido', abertoHa: '1 minute', resolvidoHa: '30 seconds', entregas: [], fechou: 'desligado' });
+      // Aberto AGORA: com "1 minuto atrás", no primeiro minuto depois da meia-noite ele era de ontem e o "hoje" não o contava (ERR-2045).
+      await aviso(A, { tipo: 'impressora', chave: `h5:${MARCA}`, titulo: 'Loja Centro · impressora Balcão parada', situacao: 'resolvido', abertoHa: '0 seconds', resolvidoHa: '0 seconds', entregas: [], fechou: 'desligado' });
       await aviso(B, { tipo: 'impressora', chave: `h6:${MARCA}`, titulo: 'Matriz · impressora parada', abertoHa: '5 minutes', entregas: [] });
       // Os do suporte da DMS (servidor técnico, servidor sem sinal).
       await aviso(A, { tipo: 'servidor_tecnico', chave: `d1:${MARCA}`, titulo: 'Loja Centro · disco do servidor quase cheio', abertoHa: '2 hours', entregas: [{ destino: 'dms', fase: 'abriu', em, ok: true }] });

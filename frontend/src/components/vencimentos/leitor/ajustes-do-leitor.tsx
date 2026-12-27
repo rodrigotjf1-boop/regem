@@ -6,6 +6,7 @@ import { useLeitura } from '@/components/relatorios/leitura';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
 import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { ajustesNaTela, corpoDosAjustes, opcoesDoAjuste } from '@/lib/ajustes-do-leitor';
 import { apiLeitor, type RespostaDosAjustes } from '@/lib/api-leitor';
 import { toast } from '@/lib/toast';
@@ -123,12 +124,13 @@ function Formulario({ dados, aoSalvo, aoMudarPendentes }: { dados: RespostaDosAj
   const aoTitulo = () => document.getElementById(`${ID}-titulo`)?.focus();
   const salvar = async () => {
     if (salvando || !pendentes) return;
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     try {
       const novos = await apiLeitor.mudarAjustes(corpoDosAjustes(valores, mudaram));
       aoSalvo(novos);
-      setValores(ajustesNaTela(novos.ajustes));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos.ajustes)));
       toast.success('Ajustes salvos.');
       setConferindo(false);
       setTimeout(aoTitulo, 0);

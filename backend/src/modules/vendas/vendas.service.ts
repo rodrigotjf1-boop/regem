@@ -27,6 +27,7 @@ import { ehGestor } from '../../auth/niveis';
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { perfilEfetivo } from '../delivery/cupom-perfis';
+import { blocoDaVia } from '../delivery/pacote-da-via';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
 import { recusarSeEstaNaLoja } from '../delivery/pedido-na-loja';
 import { linhasDaViaDoRepetido, marcaAbertaDoPedido } from '../pedido-repetido/pedido-repetido';
@@ -78,6 +79,7 @@ import {
   codigosDasEscolhasDoCanal,
   escolhasDoCanalQueFaltam,
   escolhasDoTexto,
+  MAX_REPETICAO_SEM_LIMITE,
   REGRA_COM_REPETICAO,
   SEPARADOR_ESCOLHAS,
   rotuloDaEscolha,
@@ -134,11 +136,9 @@ import { configTefEfetiva } from '../tef/config-efetiva';
 import { autorizarPorSenhaDeGestor, NIVEIS_QUE_LIBERAM } from '../../common/autorizacao-gestor';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { precoBaseDoCanal, type CanalDoPreco } from '../../common/preco-do-canal';
+import { motivoDoCancelamentoNaTrilha } from '../../common/cancelamento-pelo-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
-// Etapa sem máximo: até quantas vezes a mesma opção pode ser repetida num item.
-const MAX_REPETICAO_SEM_LIMITE = 99;
 
 /** O teto da quantidade de uma linha (unidade, quilo ou litro). */
 export const QUANTIDADE_MAXIMA_DA_LINHA = 100_000;
@@ -1872,6 +1872,8 @@ export class VendasService {
     const perfis = ((linhaCfg?.cupomPerfis as any) ?? {}) as Record<string, any>;
     // Pedido de canal → perfil "Cliente — delivery"; o resto (balcão, mesa, totem) → "Cliente — balcão" (Fase 3).
     const perfil = perfilEfetivo(pedidoDeCanal ? 'entregador' : 'caixa', pedidoDeCanal ? perfis.entregador : perfis.caixa);
+    // O que o pacote da entrega contém e o lacre, na loja que ligou (mig 628): na própria via ou na etiqueta que sai junto com ela.
+    const pacote = pedidoDeCanal ? await blocoDaVia(this.db, { tenantId, unidadeId, pedido: pedidoDeCanal, comandaId }) : null;
     let conteudo = pedidoDeCanal
       ? this.producao.renderCupomPerfil(
           perfil,
@@ -1882,6 +1884,7 @@ export class VendasService {
             nomeLoja: (typeof layout.cabecalho === 'string' && layout.cabecalho.trim()) || undefined,
             qrData,
             mostrarValoresItem: layout.mostrarValoresItem !== false,
+            pacote: pacote?.naVia,
           }),
           undefined,
           typeof layout.rodape === 'string' ? layout.rodape : undefined,
@@ -1905,7 +1908,7 @@ export class VendasService {
       alvoPreferido,
       'cliente',
       perfil.impressoras, // S5 — impressoras direcionadas ao perfil ("caixa" ou "entregador")
-      opcoes,
+      pacote?.etiquetas.length ? { ...opcoes, junto: [...(opcoes.junto ?? []), ...pacote.etiquetas] } : opcoes,
     );
   }
 
@@ -3103,7 +3106,7 @@ export class VendasService {
       acao: rotulo.acao ?? 'cancelou_delivery',
       entidadeTipo: 'comanda',
       entidadeId: comandaId,
-      detalhe: { motivo },
+      detalhe: { motivo: motivoDoCancelamentoNaTrilha(motivo) },
     });
     return { ok: true, saidasDaVenda };
   }

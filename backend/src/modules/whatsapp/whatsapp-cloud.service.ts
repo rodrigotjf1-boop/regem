@@ -9,6 +9,7 @@ import { ecoDeAvisoAutomatico } from '../../common/avisos-automaticos';
 import { dentroDaAvaliacao, enderecoDaGraph, enderecoDaGraphDaAvaliacao, responderPelaGraphDaAvaliacao } from '../../common/avaliacao-do-atendente';
 import { estadoDaPausa, pausaDaConversa, pausarPeloAtendente, pausasDaLojaOuVazio } from './robo-pausa';
 import { ehReacao, entregarJuntando } from './juntar-mensagens';
+import { correcaoParaOAtendente, ehAvisoSemFala, lerCorrecao, mudouSoAEscrita, textoNaConversa } from './mensagem-corrigida';
 import { renovarDigitando } from './digitando-renovado';
 import { estaCalada } from './conversa-calada';
 import { conversaRecenteOficial, portaoDoRoboDoOutroLado, type MensagemDaConversa } from './robo-do-outro-lado';
@@ -31,6 +32,7 @@ import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
 import { impacienteNaEntrada, type Impaciente } from '../atendimento/impaciente';
 import { avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
 import { portaoDaPortaria } from '../../common/aviso-da-portaria';
+import { portaoDoFornecedor, statusDoPedidoDeCompra } from '../../common/resposta-do-fornecedor';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -698,6 +700,8 @@ export class WhatsappCloudService {
     for (const k of ['image', 'video', 'document', 'audio']) {
       if (m?.[k]?.caption) return String(m[k].caption);
     }
+    // A mensagem que o cliente corrigiu (ERR-2051): o texto novo.
+    if (m?.type === 'edit') return lerCorrecao(m).texto;
     // A localização que o cliente mandou (o endereço de entrega por distância — F3): o mesmo texto da Evolution.
     if (m?.location && Number.isFinite(Number(m.location.latitude)) && Number.isFinite(Number(m.location.longitude)))
       return `[localização] ${Number(m.location.latitude)},${Number(m.location.longitude)}`;
@@ -758,6 +762,23 @@ export class WhatsappCloudService {
     } catch (e: any) {
       this.logger.error(`falha ao gravar historico: ${e?.message ?? e}`);
       return null;
+    }
+  }
+
+  /** A correção só mexeu na escrita (acento, vírgula, maiúscula)? Compara com a mensagem gravada; sem ela, segue ao atendente. */
+  private async correcaoSoDeEscrita(tenantId: string, m: any): Promise<boolean> {
+    const { originalId, texto } = lerCorrecao(m);
+    if (!originalId || !texto) return false;
+    try {
+      const [antes] = await this.db
+        .select({ texto: whatsappMensagem.texto })
+        .from(whatsappMensagem)
+        .where(and(eq(whatsappMensagem.tenantId, tenantId), eq(whatsappMensagem.wamid, originalId)))
+        .limit(1);
+      return mudouSoAEscrita(antes?.texto, texto);
+    } catch (e: any) {
+      this.logger.warn(`a mensagem corrigida não foi comparada com a de antes (segue ao atendente): ${e?.message ?? e}`);
+      return false;
     }
   }
 
@@ -1136,6 +1157,8 @@ export class WhatsappCloudService {
           if (st?.id && st?.status && !ehServidorLocal()) await statusDaConvocacao(this.db, String(st.id), String(st.status));
           // O recibo da conta do dia (fase 8) que a Meta aceitou e depois não entregou: a tela mostra o `wa.me`. Nunca lança.
           if (st?.id && st?.status && !ehServidorLocal()) await statusDoRecibo(this.db, String(st.id), String(st.status));
+          // O pedido ao fornecedor (Compras e fornecedores, CF-2) que a Meta aceitou e depois não entregou: "não chegou". Nunca lança.
+          if (st?.id && st?.status && !ehServidorLocal()) await statusDoPedidoDeCompra(this.db, String(st.id), String(st.status));
         }
 
         // ERR-649 (rodada 7 de segurança, MIS-A-01): o número do Mister vem ANTES das lojas. Se uma loja tiver o identificador
@@ -1279,7 +1302,7 @@ export class WhatsappCloudService {
             telefone: de,
             direcao: 'entrada',
             tipo: String(m?.type ?? 'text'),
-            texto: this.textoDe(m),
+            texto: textoNaConversa(m?.type, this.textoDe(m)),
             midiaId: this.midiaDe(m),
             wamid: String(m?.id ?? '') || null,
             nomeContato: nome,
@@ -1293,6 +1316,9 @@ export class WhatsappCloudService {
           // A reação (👍, ❤️) fica gravada na conversa e para aqui (ERR-1910, `ehReacao`): nem atendente, nem "digitando", nem
           // resposta do cliente para a fila do caso e a triagem.
           if (ehReacao({ tipo: m?.type })) continue;
+          // A mensagem apagada e o aviso de troca de número também param aqui; a corrigida só segue se mudou o que ela diz (ERR-2051).
+          if (ehAvisoSemFala(m?.type)) continue;
+          if (m?.type === 'edit' && (await this.correcaoSoDeEscrita(cfg.tenantId, m))) continue;
 
           // Opt-out por palavra-chave: cliente responde SAIR/PARAR → entra na lista de
           // exclusão de marketing (LGPD) + AVISO de confirmação. VOLTAR desfaz. Não
@@ -1331,6 +1357,9 @@ export class WhatsappCloudService {
             }
             continue;
           }
+          // O FORNECEDOR que ainda deve resposta ao pedido da loja: a mensagem fica no pedido, só como dado, e o atendente se cala
+          // (common/resposta-do-fornecedor.ts). Com a chave das compras desligada, não consulta nada. Nunca rejeita.
+          if (await portaoDoFornecedor(this.db, { tenantId: cfg.tenantId, telefone: de, texto: this.textoDe(m), tipo: m?.type, id: m?.id, respondeA: m?.context?.id })) continue;
 
           // O cliente respondeu: o caso que esperava por ele volta para a fila da central (atendimento/abrir-chamado.ts).
           // Nunca rejeita — se falhar, a mensagem segue o caminho de sempre.
@@ -1414,8 +1443,9 @@ export class WhatsappCloudService {
             loja: { nome: cfg.nomePublico ?? null, aberto: !!cfg.aberto },
             de,
             nome,
-            tipo: String(m?.type ?? 'text'),
-            texto: this.textoDe(m),
+            // A corrigida vai como fala, com o aviso do que ela é: junta com as seguidas e não vira "não consegui ler" (ERR-2051).
+            tipo: m?.type === 'edit' ? 'text' : String(m?.type ?? 'text'),
+            texto: m?.type === 'edit' ? correcaoParaOAtendente(this.textoDe(m)) : this.textoDe(m),
             mensagemId: String(m?.id ?? ''),
             timestamp: Number(m?.timestamp ?? 0),
             midiaId: this.midiaDe(m),
@@ -1960,6 +1990,37 @@ export class WhatsappCloudService {
     const midia: any = await up.json().catch(() => ({}));
     if (!midia?.id) throw new BadRequestException('A Meta não devolveu o id do documento.');
     return String(midia.id);
+  }
+
+  /**
+   * UM PDF NO CABEÇALHO DE UM MODELO APROVADO (o pedido de compra ao fornecedor, `compras-prontas/envio`): vale também fora da janela de
+   * 24 h, onde a Meta não aceita o documento solto. Sobe o arquivo e manda pelo id. Entra na caixa de conversas com o texto do pedido, que
+   * é o que a loja lê ali. Lança na recusa, como os outros envios.
+   */
+  async enviarModeloComPdf(
+    tenantId: string,
+    numero: string,
+    m: { modelo: string; variaveis: string[]; pdf: Buffer; arquivo: string; texto: string },
+  ) {
+    const para = soDigitos(numero);
+    if (!para) throw new BadRequestException('Número inválido.');
+    if (!m.pdf?.length) throw new BadRequestException('Documento vazio.');
+    const cfg = await this.cfgDoEnvio(tenantId);
+    const midiaId = await this.subirPdf(cfg.waCloudPhoneId!, m.pdf, m.arquivo);
+    const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
+      to: para,
+      type: 'template',
+      template: {
+        name: m.modelo,
+        language: { code: 'pt_BR' },
+        components: [
+          { type: 'header', parameters: [{ type: 'document', document: { id: midiaId, filename: m.arquivo } }] },
+          ...componentesDoModelo(m.variaveis),
+        ],
+      },
+    });
+    await this.gravar({ tenantId, telefone: para, direcao: 'saida', tipo: 'document', texto: m.texto, midiaId, wamid: r.wamid, status: r.status });
+    return { ok: true, id: r.wamid };
   }
 
   /**

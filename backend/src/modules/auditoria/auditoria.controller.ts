@@ -28,6 +28,7 @@ export class AuditoriaController {
       busca: busca || undefined,
       de: de || undefined,
       ate: ate || undefined,
+      ehPresidente: user.categoria === 'presidente',
     });
   }
 

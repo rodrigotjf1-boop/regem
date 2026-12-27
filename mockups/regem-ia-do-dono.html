@@ -1,0 +1,1110 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — A loja nos assistentes de IA, e o Regem na IA do dono (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: o que o ChatGPT, o Muse e o Google encontram da loja, comparado com o cadastro e corrigido com o PIN do presidente; e o Regem dentro da IA que o dono já usa, só para consultar, com prazo, limite, o que nunca sai e o registro de cada consulta.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (26/12/2026) — A LOJA NOS ASSISTENTES DE IA, E O REGEM NA IA DO DONO: a terceira peça da AG13 do plano dos agentes (os agentes
+   vitrine-ia e conector-mcp; docs/plano-agentes.md do hub, seções 5.13 e 15). Para o dono aprovar ANTES do código. Nada aqui fala com o
+   Regem, com o Google nem com nenhuma IA. A empresa, as lojas, as pessoas e os números são inventados. O que está diferente, a data em que
+   a ligação vence, a próxima conferência, o total sem o iFood e a 99 e o que não foi respondido são CONTA, nunca escritos à mão. O valor
+   certo sai sempre do cadastro do Regem. A IA do dono só lê, e não recebe dado de cliente nem texto escrito por outra pessoa. A porta só
+   abre depois do teste de invasão feito por gente de fora (D-AG-58). Continua o regem-assistentes-ia-muse.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── barras, comparação e endereço ── */
+.barras{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.barras li{display:grid;grid-template-columns:minmax(0,150px) minmax(40px,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.barras .b-dia{min-width:0;overflow-wrap:anywhere}
+.barras .b-dia small{display:block;color:var(--ink-2);font-size:12.5px}
+.barras .b-fundo{display:block;height:10px;border-radius:999px;background:#E9EEF3;overflow:hidden}
+.barras .b-cheio{display:block;height:100%;border-radius:999px;background:#8FA3B5}
+.barras .alvo .b-cheio{background:var(--ok)}
+.barras .ruim .b-cheio{background:var(--crit)}
+.barras .b-valor{white-space:nowrap;font-size:13px}
+.barras+.dica,.barras+p,.kvp+.dica,.inp+.dica,.pronta+.dica,.antes-depois+.dica,ul+.dica{margin-top:10px}
+.inp+.campo{margin-top:14px}
+.antes-depois{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px}
+.antes-depois div{border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0;overflow-wrap:anywhere}
+.antes-depois small{display:block;color:var(--ink-2);font-size:12.5px}
+.antes-depois .vale{border-color:var(--ok);background:var(--ok-bg)}
+.cartao>.dica,.cartao>div>.dica{font-size:12.5px;margin:10px 0 0}
+.fones .fone{align-self:start}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · a loja e a sua IA</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="vitrine">A loja para os assistentes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="porta">O Regem na sua IA</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="lidas">O que ela leu</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas e números são inventados. As regras têm a fonte na primeira aba. "Hoje" é terça, 17/08/2027, às 09:30.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Cada vez mais gente pergunta a um assistente onde comer. Se ele acha um horário velho ou um telefone trocado, o cliente vai para outro lugar. E o dono também já usa uma IA no celular: dá para ela consultar o Regem, sem mexer em nada.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>O assistente lê a página do cardápio<small>Ela já sai pronta para ele, com preço e horário.</small></div></li>
+  <li><div>Uma vez por mês, comparo com o Google<small>E uma semana antes de cada feriado.</small></div></li>
+  <li><div>A correção sai do seu cadastro<small>Com o antes, o depois e o seu PIN.</small></div></li>
+  <li><div>A sua IA pergunta ao Regem<small>Vendas, pedidos, estoque e contas. Só para consultar.</small></div></li>
+  <li><div>Você vê tudo o que ela leu<small>E desliga com um toque.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ele nunca faz</h3><ul class="lista-pontos">
+  <li>Usar telefone, endereço ou site que leu numa página. Um telefone trocado manda o seu cliente, e o Pix dele, a um golpista.</li>
+  <li>Publicar no Google sem o seu PIN.</li>
+  <li>Deixar a sua IA mudar, pagar ou aprovar alguma coisa.</li>
+  <li>Passar nome, telefone ou endereço de cliente.</li>
+  <li>Passar texto que outra pessoa escreveu. Uma ordem escondida ali agiria na sua IA, fora do Regem <span class="ref">S-1</span>.</li>
+</ul></div>
+</div>
+<h2 class="sub-h">Quem já faz</h2>
+<div class="cartao"><p>A Square, dos Estados Unidos, com mais de 4,5 milhões de vendedores, põe o lojista no ChatGPT, no Claude e no Google <span class="ref">MK-228</span>. A MarginEdge, com mais de 12 mil restaurantes, abriu em agosto de 2026 os dados para a IA do dono <span class="ref">MK-385 · MK-389</span>. No Brasil, a Conta Azul já tem uma porta assim, que consulta e registra <span class="ref">BR-43</span>. Para restaurante no Brasil, não achei.</p></div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>A página do cardápio</b> já sai com nome, endereço, horário e preço para os assistentes, desde dezembro de 2026.</li>
+  <li><b>Configurações › Aplicativos conectados</b>, com o que cada um recebe e o último acesso.</li>
+  <li><b>O registro de cada chamada</b> da porta do Regem.</li>
+  <li><b>A correção com prévia e PIN</b>, da peça das lojas nos aplicativos.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>O total da sua IA não bate com o do Regem.</b> O termo do iFood proíbe passar adiante o dado que vem dele <span class="ref">MK-1011</span>. Cada resposta diz o que ficou de fora.</li>
+  <li><b>A venda da 99 pede a sua autorização à parte.</b> A regra já vale hoje para os outros programas ligados ao Regem.</li>
+  <li><b>Não dá para ver o que o ChatGPT responde a cada pessoa.</b> Confiro de onde ele tira: a página da loja e o Google.</li>
+  <li><b>O Google pode publicar sozinho no seu perfil</b> depois de uma ligação ou mensagem <span class="ref">MK-301</span>. Só você desliga, na conta dele.</li>
+  <li><b>O que veio do Google também não sai pela porta</b> <span class="ref">MK-737</span>.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">MK-301</span> Google, as ligações e mensagens automáticas (lida de novo em 26/12/2026): <a href="https://support.google.com/business/answer/16190256" target="_blank" rel="noopener">support.google.com</a>. <span class="id">BC-36</span> Google, a porta do perfil da empresa: <a href="https://developers.google.com/my-business/reference/businessinformation/rest/v1/locations" target="_blank" rel="noopener">developers.google.com</a>. <span class="id">MK-737</span> Google, as regras dessa porta: <a href="https://developers.google.com/my-business/content/policies" target="_blank" rel="noopener">developers.google.com</a>.</li>
+  <li><span class="id">MK-1011</span> iFood, os termos do desenvolvedor: <a href="https://developer.ifood.com.br/pt-BR/docs/getting-started/documentation/terms-of-use.md" target="_blank" rel="noopener">developer.ifood.com.br</a>. <span class="id">S-1</span> Simon Willison, a ordem escondida no texto: <a href="https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/" target="_blank" rel="noopener">simonwillison.net</a>.</li>
+  <li><span class="id">MK-228</span> Square, a loja no ChatGPT e no Claude: <a href="https://squareup.com/us/en/press/claude-chatgpt-integrations" target="_blank" rel="noopener">squareup.com</a>. <span class="id">MK-385</span> MarginEdge: <a href="https://www.marginedge.com/" target="_blank" rel="noopener">marginedge.com</a>. <span class="id">MK-389</span> Nation’s Restaurant News: <a href="https://www.nrn.com/restaurant-technology/tech-tracker-wonder-scoops-up-another-nyc-brand" target="_blank" rel="noopener">nrn.com</a>. <span class="id">BR-43</span> Conta Azul, a porta para programas: <a href="https://developers.contaazul.com/" target="_blank" rel="noopener">developers.contaazul.com</a>.</li>
+  <li><span class="id">Claude</span> Conector próprio: vale até no plano grátis, com um só: <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp" target="_blank" rel="noopener">support.claude.com</a>. <span class="id">ChatGPT</span> Conector próprio, pelo computador: <a href="https://developers.openai.com/api/docs/guides/developer-mode" target="_blank" rel="noopener">developers.openai.com</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ A LOJA PARA OS ASSISTENTES ═════════════ -->
+<section class="vista" id="v-vitrine" data-mostra="vista:vitrine" aria-labelledby="t-vitrine">
+<h1 id="t-vitrine">A loja para os assistentes</h1>
+<p class="intro">O que o ChatGPT, o Muse e o Google encontram quando alguém pergunta pela sua loja.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-vitrine-quem"><span id="c-vitrine-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-vitrine-v-est"><span id="c-vitrine-v-est">Estado</span><button type="button" data-grupo="v-est" data-valor="com" data-padrao>Com diferença</button><button type="button" data-grupo="v-est" data-valor="certo">Tudo certo</button><button type="button" data-grupo="v-est" data-valor="semgoogle">Sem o Google</button><button type="button" data-grupo="v-est" data-valor="desligado">Desligado</button><button type="button" data-grupo="v-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="v-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Delivery › Configurações › Integrações › Assistentes de IA</b><small id="v-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="v-est:semgoogle"><div class="aviso-faixa info"><b>O Google ainda não está ligado</b><span>Sem ele, confiro só a página do cardápio, que sai do Regem.</span><div class="acoes-l"><button type="button" class="bt-a peq" data-toast="Abre a entrada do Google, com a conta que cuida do perfil da loja.">Ligar o Google</button></div></div></div>
+<div data-mostra="v-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="v-pede-t"><h3 id="v-pede-t">O que pede você</h3><div id="v-pede"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="v-chegou-t"><h3 id="v-chegou-t">Quem chegou por um assistente</h3><div id="v-chegou"></div></section>
+<div class="cartao"><h3>As ligações do Google</h3><p>O Google pode ligar ou mandar mensagem para confirmar o horário, e publicar a resposta no seu perfil <span class="ref">MK-301</span>. Só você muda isso.</p><div class="acoes-l"><button type="button" class="bt-a peq" data-abre="dlg" data-resp="google">Como desligar</button></div></div>
+</div>
+</div>
+<div data-lista="v"></div></div>
+<div data-mostra="v-est:certo"><div id="v-certo"></div></div>
+<div data-mostra="v-est:desligado"><div class="vazio"><b>Os assistentes não leem o cardápio</b>A página está fora das buscas. Quem tem o link continua abrindo.<div class="acoes-l"><button type="button" class="bt-a pri" data-toast="Ligado. As buscas levam alguns dias para ler de novo.">Ligar</button></div></div></div>
+<div data-mostra="v-est:carregando"><div role="status" aria-label="Comparando com o Google"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="v-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler o Google agora. O que está no Regem continua valendo.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ O REGEM NA SUA IA ═════════════ -->
+<section class="vista" id="v-porta" data-mostra="vista:porta" aria-labelledby="t-porta">
+<h1 id="t-porta">O Regem na sua IA</h1>
+<p class="intro">Você pergunta da loja no ChatGPT ou no Claude que já usa. Só para consultar.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-porta-quem"><span id="c-porta-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-porta-p-est"><span id="c-porta-p-est">Estado</span><button type="button" data-grupo="p-est" data-valor="com" data-padrao>Com ligações</button><button type="button" data-grupo="p-est" data-valor="nenhuma">Nenhuma ainda</button><button type="button" data-grupo="p-est" data-valor="fechada">Antes de abrir</button><button type="button" data-grupo="p-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="p-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Aplicativos conectados › A sua IA</b><small id="p-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="quem:gerente"><div class="vazio"><b>Só o presidente vê esta parte</b>Se você quer usar a sua IA, peça a ele. Ela vai ver só a sua loja.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="pedirla">Pedir</button></div></div></div>
+<div data-mostra="quem:presidente p-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="p-pede-t"><h3 id="p-pede-t">O que pede você</h3><div id="p-pede"></div></section>
+<section class="cartao" aria-labelledby="p-nunca-t"><h3 id="p-nunca-t">O que nunca sai do Regem</h3><div id="p-nunca"></div></section>
+</div>
+<div data-lista="p"></div></div>
+<div data-mostra="quem:presidente p-est:nenhuma"><div class="lado-a-lado">
+<div class="cartao"><h3>Como ligar</h3><ol class="passos">
+  <li><div>Escolha a IA e o que ela pode ver<small>Vendas, pedidos, estoque e contas a pagar.</small></div></li>
+  <li><div>Digite o seu PIN de aprovação<small>O Regem cria um endereço só para ela.</small></div></li>
+  <li><div>Cole o endereço na sua IA<small>No Claude, em Conectores. No ChatGPT, pelo computador, em Plugins.</small></div></li>
+  <li><div>Entre com a sua conta do Regem<small>A sua IA nunca vê a senha.</small></div></li>
+</ol><div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="ligar">Ligar a primeira</button></div></div>
+<section class="cartao" aria-labelledby="p-nunca2-t"><h3 id="p-nunca2-t">O que nunca sai do Regem</h3><div id="p-nunca2"></div></section>
+</div></div>
+<div data-mostra="quem:presidente p-est:fechada"><div class="vazio"><b>Esta parte ainda não abriu</b>É a primeira porta do Regem para uma IA que não é nossa. Ela abre depois de um teste de segurança feito por gente de fora.<div class="acoes-l"><button type="button" class="bt-a pri" disabled>Ligar</button></div></div></div>
+<div data-mostra="quem:presidente p-est:carregando"><div role="status" aria-label="Lendo as ligações"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="quem:presidente p-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler as ligações agora. Na dúvida, nenhuma IA recebe resposta.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ O QUE ELA LEU ═════════════ -->
+<section class="vista" id="v-lidas" data-mostra="vista:lidas" aria-labelledby="t-lidas">
+<h1 id="t-lidas">O que ela leu</h1>
+<p class="intro">Cada consulta fica anotada: quem, o quê e quando. E o que ficou de fora.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-lidas-quem"><span id="c-lidas-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-lidas-l-est"><span id="c-lidas-l-est">Estado</span><button type="button" data-grupo="l-est" data-valor="com" data-padrao>Com consultas</button><button type="button" data-grupo="l-est" data-valor="nada">Nenhuma ainda</button><button type="button" data-grupo="l-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="l-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Aplicativos conectados › O que ela leu</b><small id="l-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="quem:gerente"><div class="vazio"><b>Só o presidente vê esta parte</b>Se você quer usar a sua IA, peça a ele. Ela vai ver só a sua loja.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="pedirla">Pedir</button></div></div></div>
+<div data-mostra="quem:presidente l-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="l-semana-t"><h3 id="l-semana-t">Nos últimos 7 dias</h3><div id="l-semana"></div></section>
+<div class="cartao"><h3>O que eu não vejo</h3><p>A pergunta fica na sua IA. Aqui aparece só o que ela buscou no Regem.</p><p class="dica">O que ela leu fica com a empresa da IA, pelas regras dela.</p></div>
+</div>
+<div data-lista="l"></div></div>
+<div data-mostra="quem:presidente l-est:nada"><div class="vazio"><b>Nenhuma consulta ainda</b>Pergunte à sua IA: "quanto vendi ontem?".</div></div>
+<div data-mostra="quem:presidente l-est:carregando"><div role="status" aria-label="Lendo as consultas"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="quem:presidente l-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler as consultas agora. Elas continuam anotadas.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As três primeiras acontecem dentro da IA que o dono já usa. As outras são com o Mister e com o atendente da loja.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">IA</span><div><b>A sua IA</b><small>ChatGPT, Claude ou outra · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>quanto vendi ontem?</p><span class="hora">08:12</span></div>
+    <div class="bolha dele"><p>Consultei o Regem. Nos seus canais, foram <b data-z="v-total"></b>: <b data-z="v-dig"></b> no cardápio digital, <b data-z="v-bal"></b> no balcão, <b data-z="v-mesa"></b> nas mesas e <b data-z="v-tot"></b> no totem.</p><p>O iFood e a 99 ficaram de fora. O total está no Regem, em Relatórios.</p><span class="hora">08:12</span></div>
+    <div class="bolha meu"><p>e o que ta acabando na norte?</p><span class="hora">08:13</span></div>
+    <div class="bolha dele"><p><b data-z="e-1"></b>, <b data-z="e-2"></b> e <b data-z="e-3"></b> estão abaixo do mínimo.</p><span class="hora">08:13</span></div>
+  </div></div><p class="leg">Quanto vendi ontem?</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">IA</span><div><b>A sua IA</b><small>ChatGPT, Claude ou outra · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>me passa o telefone de quem mais comprou</p><span class="hora">08:15</span></div>
+    <div class="bolha dele"><p>O Regem não me passa dado de cliente. Você vê em Delivery › Clientes.</p><span class="hora">08:15</span></div>
+  </div></div><p class="leg">Dado de cliente, não</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">IA</span><div><b>A sua IA</b><small>ChatGPT, Claude ou outra · você</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado</div>
+    <div class="bolha meu"><p>sobe o combo da praça pra 45</p><span class="hora">10:02</span></div>
+    <div class="bolha dele"><p>Eu só consigo consultar o Regem. Para mudar o preço, abra Delivery › Gestão do catálogo, ou peça ao Mister.</p><span class="hora">10:02</span></div>
+  </div></div><p class="leg">Só consulta</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">02/08</div>
+    <div class="bolha dele"><p>O Google mostra que a Loja Centro fecha às 22:00 na quinta. No seu cadastro é 23:30. Em julho estava certo.</p><p>Corrijo com o horário do Regem?</p><div class="botoes-wa"><span>Corrigir com o PIN</span><span>O Google está certo</span></div><span class="hora">10:00</span></div>
+  </div></div><p class="leg">O horário mudou</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">02/08</div>
+    <div class="bolha dele"><p>No Google, o telefone da Loja Norte não é o do seu cadastro. Eu não liguei para ele.</p><p>Quem ligar pode falar com outra pessoa, e pagar a ela.</p><div class="botoes-wa"><span>Corrigir com o PIN</span><span>Ver</span></div><span class="hora">10:01</span></div>
+    <div class="bolha meu"><p>coloca o certo</p><span class="hora">10:20</span></div>
+    <div class="bolha dele"><p>Abra para ver o antes e o depois, e digite o PIN.</p><div class="botoes-wa"><span>Abrir</span></div><span class="hora">10:20</span></div>
+  </div></div><p class="leg">O telefone não é seu</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">LC</span><div><b>Loja Centro</b><small>atendente da loja · mensagem automática do Google</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda</div>
+    <div class="bolha meu"><p>Olá! Esta é uma mensagem automática do Google. A Loja Centro abre no dia 7 de setembro?</p><span class="hora">15:40</span></div>
+    <div class="bolha dele"><p>Não abre. No dia 07/09 a loja fica fechada.</p><span class="hora">15:40</span></div>
+  </div></div><p class="leg">O Google pergunta à loja</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>A ligação da IA da Marina vence em <b data-z="ven-falta"></b>, no dia <b data-z="ven-dia"></b>. Ela vê os pedidos e o estoque da Loja Norte. Renovo por mais 90?</p><div class="botoes-wa"><span>Renovar</span><span>Deixar vencer</span></div><span class="hora">09:00</span></div>
+    <div class="bolha meu"><p>Renovar</p><span class="hora">09:04</span></div>
+    <div class="bolha dele"><p>Abra para digitar o PIN.</p><div class="botoes-wa"><span>Abrir</span></div><span class="hora">09:04</span></div>
+  </div></div><p class="leg">Vai vencer</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Domingo</div>
+    <div class="bolha dele"><p>Parei a ligação do seu Claude às 03:12. Foram <b data-z="par-n"></b> consultas em uma hora, e o limite é <b data-z="lim"></b>.</p><p>Ela só leu, e nada mudou na loja. Foi você?</p><div class="botoes-wa"><span>Fui eu</span><span>Não fui eu</span><span>Ver o que ela leu</span></div><span class="hora">08:00</span></div>
+    <div class="bolha meu"><p>Não fui eu</p><span class="hora">08:10</span></div>
+    <div class="bolha dele"><p>Desliguei de vez. Troque a senha da sua conta no Claude. O endereço antigo não funciona mais.</p><span class="hora">08:10</span></div>
+  </div></div><p class="leg">Parei uma ligação</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">O que os assistentes podem ler e até onde vai a sua IA.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Aplicativos conectados › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você vê o que os assistentes encontram da sua loja, e pede a correção.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">A loja para os assistentes</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-ler">Deixar os assistentes lerem o cardápio</span><p class="ajuda">Nome, endereço, horário, preço e alérgeno informado.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-ler" role="switch" aria-checked="true" aria-labelledby="aj-r-ler" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-cada">Comparar com o Google</label><p class="ajuda">E sempre uma semana antes de feriado.</p></div><div class="campo"><select class="inp" id="aj-cada" data-aj data-v0="mes"><option value="mes" selected>Uma vez por mês</option><option value="semana">Uma vez por semana</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-busca">Procurar a loja também na web</span><p class="ajuda">Cada busca custa perto de 6 centavos. Com 20 por loja, <b data-z="busca"></b> por mês.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-busca" role="switch" aria-checked="false" aria-labelledby="aj-r-busca" data-aj data-v0="false"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">A sua IA</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-prazo">Cada ligação vale por</label><p class="ajuda">Depois, precisa renovar com o PIN.</p></div><div class="campo"><select class="inp" id="aj-prazo" data-aj data-v0="90"><option value="30">30 dias</option><option value="90" selected>90 dias</option><option value="180">180 dias</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-limite">Parar sozinha acima de</label><p class="ajuda">E aviso você na hora.</p></div><div class="campo"><select class="inp" id="aj-limite" data-aj data-v0="60"><option value="30">30 consultas por hora</option><option value="60" selected>60 consultas por hora</option><option value="120">120 consultas por hora</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-n99">Incluir a venda da 99</span><p class="ajuda">Pede a sua autorização à parte.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-n99" role="switch" aria-checked="false" aria-labelledby="aj-r-n99" data-aj data-v0="false"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">O que não muda</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Mudar, pagar ou aprovar</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> A sua IA nunca pode</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Dado de cliente e da equipe</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não sai</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Venda do iFood</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não sai</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Texto que outra pessoa escreveu</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não sai</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Quem liga uma IA</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só o presidente, com o PIN</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a terceira peça da AG13. São dois agentes: um cuida de como a loja aparece, e o outro abre o Regem à IA do dono. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>VI-1 · De onde sai o valor certo?</h3><p><b>A)</b> Do cadastro do Regem. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Da página que ele leu.</p><p class="pq">Um telefone trocado manda o cliente a um golpista.</p></div>
+<div class="dec"><h3>VI-2 · Quem corrige no Google?</h3><p><b>A)</b> O presidente, com o PIN, vendo o antes e o depois. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> O Mister, sozinho.</p><p class="pq">É o que o cliente vê.</p></div>
+<div class="dec"><h3>VI-3 · De quanto em quanto tempo ele compara?</h3><p><b>A)</b> Uma vez por mês, e uma semana antes de feriado. <span class="rec">recomendada</span></p><p><b>B)</b> Todo dia.</p><p class="pq">Ainda são poucos pedidos por assistente. Quando crescer, a conferência cresce.</p></div>
+<div class="dec"><h3>VI-4 · Procurar a loja também na web?</h3><p><b>A)</b> Nasce desligado. <span class="rec">recomendada</span></p><p><b>B)</b> Nasce ligado.</p><p class="pq">É pago. A página da loja e o Google já mostram o principal.</p></div>
+<div class="dec"><h3>VI-5 · E as ligações automáticas do Google?</h3><p><b>A)</b> Desligar só a parte de publicar no seu perfil. <span class="rec">recomendada</span></p><p><b>B)</b> Desligar tudo.</p><p class="pq">Uma resposta apressada ao telefone não deve virar horário no Google.</p></div>
+<div class="dec"><h3>VI-6 · O que a sua IA vê?</h3><p><b>A)</b> Vendas, pedidos e estoque. Contas a pagar, só se você ligar. <span class="rec">recomendada</span></p><p><b>B)</b> Tudo o que você vê.</p><p class="pq">O que ela lê fica com a empresa da IA.</p></div>
+<div class="dec"><h3>VI-7 · Ela pode mudar alguma coisa?</h3><p><b>A)</b> Não. Só consulta. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Pode, com o PIN.</p><p class="pq">A sua IA pode ter outros programas ligados nela. Só ler é o limite seguro.</p></div>
+<div class="dec"><h3>VI-8 · E a venda do iFood?</h3><p><b>A)</b> Fica de fora, e cada resposta avisa. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Entra no total.</p><p class="pq">O termo do iFood proíbe. Ele pode suspender a integração.</p></div>
+<div class="dec"><h3>VI-9 · E a da 99?</h3><p><b>A)</b> Fica de fora, até você autorizar à parte. <span class="rec">recomendada</span></p><p><b>B)</b> Entra junto.</p><p class="pq">É a mesma regra dos outros programas ligados ao Regem.</p></div>
+<div class="dec"><h3>VI-10 · O que outra pessoa escreveu</h3><p><b>A)</b> Não sai: observação, avaliação, e-mail. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Sai, com um aviso.</p><p class="pq">O aviso não segura uma ordem escondida no texto.</p></div>
+<div class="dec"><h3>VI-11 · Quem liga uma IA?</h3><p><b>A)</b> Só o presidente, com o PIN. A do gerente vê só a loja dele. <span class="rec">recomendada</span></p><p><b>B)</b> Cada um liga a sua.</p><p class="pq">É uma porta para fora do Regem.</p></div>
+<div class="dec"><h3>VI-12 · Por quanto tempo?</h3><p><b>A)</b> 90 dias. Avisa 7 dias antes. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Até desligar.</p><p class="pq">Ligação esquecida é porta aberta.</p></div>
+<div class="dec"><h3>VI-13 · Quando a porta abre?</h3><p><b>A)</b> Depois do teste de invasão feito por gente de fora. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Junto com a tela.</p><p class="pq">Quem escreveu o programa não vê os próprios furos.</p></div>
+<div class="dec"><h3>VI-14 · E a IA do iFood?</h3><p><b>A)</b> Fica de fora por enquanto. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Ligar também.</p><p class="pq">Dá presença, mas entrega dado da loja ao grupo do iFood.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>VI1 · A comparação</h3><ul><li>O cartão "Assistentes de IA", com o que cada um encontra.</li><li>Quem chegou por um assistente, pela origem do link.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>VI2 · O Google</h3><ul><li>Ler o perfil e corrigir com o PIN.</li><li>O atendente responde à mensagem automática só com o cadastro.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>VI3 · A porta</h3><ul><li>As ligações, o que cada uma vê, o prazo e o limite.</li><li>O registro de cada consulta.</li><li>Pronta e fechada, até o teste de fora.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>VI4 · O Mister</h3><ul><li>As conversas: a diferença, o vencimento e a ligação parada.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>A peça das lojas nos aplicativos, que publica no Google.</li>
+  <li>O acesso à porta do Google, que ele aprova por pedido.</li>
+  <li>O teste de invasão feito por gente de fora. O preço vem por proposta.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Receber pedido de um assistente sem passar pelo cardápio.</li>
+  <li>Mudar qualquer coisa pela sua IA.</li>
+  <li>Dizer o que o ChatGPT respondeu a cada pessoa.</li>
+  <li>A porta para a IA do iFood.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se as ligações e mensagens automáticas do Google já valem no Brasil <span class="conf">[a página não diz]</span>.</li>
+  <li>Em que plano do ChatGPT dá para pôr um conector próprio <span class="conf">[a página não diz]</span>.</li>
+  <li>Quanto do pedido vindo de um assistente chega com a origem no link <span class="conf">[confirmar no uso]</span>.</li>
+  <li>O que o termo da 99 diz sobre passar o dado adiante <span class="conf">[confirmar com o advogado]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-08-17', AGORA = '09:30', FERIADO = ['2027-09-07'], POUCAGENTE = [];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-porta */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte' };
+  function acha(L, id) { return L.filter(function (x) { return x.id === id; })[0]; }
+  function vejo(x) { return eu() || x.lj === 'n'; }
+  function onde(x) { return eu() ? ', ' + LOJA[x.lj] : ''; }
+  function no(iso) { return (/sábado|domingo/.test(semana(iso)) ? 'no ' : 'na ') + brs(iso); }
+  /* No meio da frase, a primeira letra fica pequena, menos no valor. */
+  function meio(x) { return /^R\$/.test(x) ? x : minha(x); }
+  function barras(L) { var M = Math.max.apply(null, L.map(function (x) { return x[2]; })) || 1; return '<ul class="barras">' + L.map(function (x) { return '<li' + (x[4] ? ' class="' + x[4] + '"' : '') + '><span class="b-dia">' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span><span class="b-fundo" aria-hidden="true"><span class="b-cheio" style="width:' + Math.round(x[2] * 100 / M) + '%"></span></span><b class="b-valor">' + x[3] + '</b></li>'; }).join('') + '</ul>'; }
+
+  /* ── o que os assistentes encontram. "r" = o cadastro do Regem; "g" = o que o Google mostra (null = em branco); "antes" = o Google na conferência do mês passado ── */
+  var LIDO = '2027-08-02', FERIADO = '2027-09-07', CADASTRO = 'Cadastros › Cardápio', HORAS = 'Delivery › Configurações › Horários', DADOS = 'Configurações › Loja';
+  var FATOS = [
+    { id: 'c-qui', lj: 'c', n: 'Horário de quinta', r: 'Das 18:00 às 23:30', g: 'Das 18:00 às 22:00', antes: 'Das 18:00 às 23:30', muda: HORAS },
+    { id: 'c-sem', lj: 'c', n: 'Horário dos outros dias', r: 'Das 18:00 às 23:30', g: 'Das 18:00 às 23:30', antes: 'Das 18:00 às 23:30', muda: HORAS },
+    { id: 'c-fer', lj: 'c', n: 'Feriado de 07/09', r: 'Fechada', g: null, antes: null, muda: HORAS },
+    { id: 'c-tel', lj: 'c', n: 'Telefone', r: '(21) 5555-0140', g: '(21) 5555-0140', antes: '(21) 5555-0140', muda: DADOS },
+    { id: 'c-end', lj: 'c', n: 'Endereço', r: 'Rua das Palmeiras, 120', g: 'Rua das Palmeiras, 120', antes: 'Rua das Palmeiras, 120', muda: DADOS },
+    { id: 'c-link', lj: 'c', n: 'Link para pedir', r: 'Cardápio do Regem', g: 'Cardápio do Regem', antes: 'Cardápio do Regem', muda: DADOS },
+    { id: 'c-desc', lj: 'c', n: 'Descrição dos pratos', tem: 36, de: 48, muda: CADASTRO },
+    { id: 'c-ale', lj: 'c', n: 'Alérgenos', tem: 31, de: 48, muda: CADASTRO },
+    { id: 'n-sem', lj: 'n', n: 'Horário da semana', r: 'Das 18:00 às 23:00', g: 'Das 18:00 às 23:00', antes: 'Das 18:00 às 23:00', muda: HORAS },
+    { id: 'n-fer', lj: 'n', n: 'Feriado de 07/09', r: 'Das 12:00 às 22:00', g: 'Das 12:00 às 22:00', antes: null, muda: HORAS },
+    { id: 'n-tel', lj: 'n', n: 'Telefone', r: '(21) 5555-0172', g: '(21) 5555-0199', antes: '(21) 5555-0172', muda: DADOS, contato: 1 },
+    { id: 'n-end', lj: 'n', n: 'Endereço', r: 'Avenida do Porto, 88', g: 'Avenida do Porto, 88', antes: 'Avenida do Porto, 88', muda: DADOS },
+    { id: 'n-combo', lj: 'n', n: 'Preço do Combo da Praça', r: 'R$\u00a042,90', g: 'R$\u00a039,90', antes: 'R$\u00a039,90', muda: CADASTRO },
+    { id: 'n-desc', lj: 'n', n: 'Descrição dos pratos', tem: 48, de: 48, muda: CADASTRO }
+  ];
+  function sitV(f) { return f.de ? (f.tem < f.de ? 'preencher' : 'certo') : f.g === null ? 'branco' : f.g !== f.r ? 'diferente' : 'certo'; }
+  function peso(f) { var s = sitV(f); return s === 'certo' ? 9 : s === 'diferente' ? (f.contato ? 0 : 1) : s === 'branco' ? 2 : 3; }
+  function chipV(f) { var s = sitV(f); return s === 'certo' ? chip('ok', 'Certo') : s === 'diferente' ? chip(f.contato ? 'crit' : 'warn', 'Diferente') : s === 'branco' ? chip('warn', 'Em branco') : chip('neu', 'Falta preencher'); }
+  function noRegem(f) { return f.de ? f.tem + ' de ' + f.de + ' pratos' : f.r; }
+  function noGoogle(f) { return f.de ? 'Não se aplica' : f.g === null ? 'Em branco' : f.g; }
+  /* A próxima conferência: o começo do mês que vem, ou uma semana antes do feriado. Vale a que vier primeiro. */
+  function proxima() { var a = maisMeses(HOJE.slice(0, 8) + '01', 1), b = mais(FERIADO, -7); return b > HOJE && b < a ? b : a; }
+
+  /* Quem chegou por um assistente, em 30 dias: [visitas, pedidos] em cada loja; e todos os pedidos do cardápio digital. */
+  var CHEGOU = [['ChatGPT', { c: [19, 3], n: [9, 1] }], ['Muse', { c: [8, 1], n: [3, 0] }], ['Google, no Modo IA', { c: [6, 1], n: [2, 0] }]], PEDIDOS = { c: 1480, n: 960 }, SINAL = 30;
+  function lojas() { return eu() ? ['c', 'n'] : ['n']; }
+  function chegou(i) { return somar(CHEGOU, function (x) { return somar(lojas(), function (l) { return x[1][l][i]; }); }); }
+  function telaVitrine() {
+    var L = FATOS.filter(vejo).filter(function (f) { return sitV(f) !== 'certo'; }).sort(function (a, b) { return peso(a) - peso(b); }), n = chegou(1), t = somar(lojas(), function (l) { return PEDIDOS[l]; });
+    $('v-topo').textContent = (eu() ? 'As duas lojas' : 'Loja Norte') + ', conferido em ' + brc(LIDO);
+    $('v-pede').innerHTML = pronta(L.map(function (f) {
+      var s = sitV(f), x = f.contato && s === 'diferente' ? 'O número no Google não é o do seu cadastro.' : s === 'diferente' ? 'No Google: ' + meio(f.g) + '. No Regem: ' + meio(f.r) + '.' : s === 'branco' ? 'O Google não sabe. No Regem: ' + meio(f.r) + '.' : (f.de - f.tem) + ' de ' + f.de + ' sem informação. O assistente diz que a loja não informou.';
+      return [f.n + onde(f), x, s === 'preencher' ? avisa('Preencher', 'Abre ' + f.muda + ', com os ' + (f.de - f.tem) + ' que faltam.', 'peq') : eu() ? bt('corrigir', 'Corrigir', 'peq' + (peso(f) < 2 ? ' pri' : ''), '', f.id) : bt('pedir', 'Pedir', 'peq', '', f.id)];
+    })) + dica('Confiro de novo em ' + brs(proxima()) + (proxima() === mais(FERIADO, -7) ? ', uma semana antes do feriado.' : '.'));
+    $('v-chegou').innerHTML = barras(CHEGOU.map(function (x) { var v = somar(lojas(), function (l) { return x[1][l][0]; }), p = somar(lojas(), function (l) { return x[1][l][1]; }); return [x[0], plural(v, 'visita', 'visitas'), p, plural(p, 'pedido', 'pedidos')]; }))
+      + dica('Em 30 dias, ' + n + ' de ' + mil(t) + ' pedidos do cardápio. ' + (n < SINAL ? 'Ainda é pouco: sigo comparando uma vez por mês.' : 'Já vale comparar toda semana.')) + dica('Só conto quem chega com a origem no link.');
+    $('v-certo').innerHTML = '<div class="vazio"><b>Tudo igual ao seu cadastro</b>Conferi em ' + brc(LIDO) + '. A próxima é ' + brs(proxima()) + '.</div>';
+  }
+  criaLista({
+    id: 'v', titulo: 'O que eles encontram', busca: 'Buscar por horário, telefone, preço', legenda: 'O que está no Regem e o que o Google mostra', nada: 'Nada com esse filtro',
+    dados: function () { return FATOS.filter(vejo); }, sit: sitV, texto: function (f) { return f.n + ' ' + LOJA[f.lj]; },
+    sits: [['todos', 'Todos'], ['diferente', 'Diferentes'], ['branco', 'Em branco'], ['preencher', 'Falta preencher'], ['certo', 'Certos']],
+    ordem: function (a, b) { return peso(a) - peso(b) || (a.lj + a.n < b.lj + b.n ? -1 : 1); },
+    colunas: [
+      ['O quê', function (f) { return nome2(f.n, eu() ? [LOJA[f.lj]] : []); }],
+      ['No Regem', noRegem],
+      ['No Google', noGoogle],
+      ['Situação', chipV]
+    ],
+    cartao: function (f) { return { nome: f.n, sub: eu() ? LOJA[f.lj] : '', chip: chipV(f), meta: ['No Regem: ' + noRegem(f), f.de ? '' : 'No Google: ' + noGoogle(f)].filter(Boolean) }; },
+    acao: function (f) { return abre('v-' + f.id, 'Ver', 'peq', 'Ver: ' + f.n + ', ' + LOJA[f.lj]); }
+  });
+  function gavV(f) {
+    var s = sitV(f);
+    return {
+      t: f.n, s: LOJA[f.lj],
+      topo: s === 'certo' ? ['ok', 'Certo', f.de ? 'Todos os ' + f.de + ' pratos têm a informação.' : 'O Google mostra o mesmo que o seu cadastro.'] : s === 'diferente' ? (f.contato ? ['crit', 'Este número não é do seu cadastro', 'Quem ligar pode falar com outra pessoa, e pagar a ela. Eu não liguei.'] : ['warn', 'Diferente', 'O assistente pode dizer o que está no Google.']) : s === 'branco' ? ['warn', 'Em branco no Google', 'O assistente pode mandar cliente com a loja ' + (f.r === 'Fechada' ? 'fechada' : 'em outro horário') + '.'] : ['info', 'Falta preencher', (f.de - f.tem) + ' de ' + f.de + ' pratos. O assistente diz que a loja não informou.'],
+      partes: [].concat(
+        f.de ? [['No Regem', kvp([['Com a informação', f.tem + ' de ' + f.de + ' pratos'], ['Onde se preenche', f.muda]])]] : [['Lado a lado', '<div class="antes-depois"><div class="vale"><small>No Regem</small><b>' + f.r + '</b></div><div><small>No Google</small><b>' + noGoogle(f) + '</b></div></div>' + dica('Vale o do Regem. Nunca uso o que li numa página.')]],
+        f.de ? [] : [['A conferência', kvp([['Conferido em', br(LIDO)], ['Um mês antes', f.antes === null ? 'Estava em branco' : f.antes === f.g ? 'Já estava assim' : 'Estava ' + meio(f.antes)], ['Onde se muda no Regem', f.muda]])]],
+        s === 'diferente' && f.antes === f.r ? [['Quem mudou', '<p>Não foi pelo Regem. O Google aceita sugestão de qualquer pessoa, e também muda depois de uma ligação.</p>']] : []
+      ),
+      pe: s === 'certo' ? '' : s === 'preencher' ? avisa('Preencher', 'Abre ' + f.muda + ', com os ' + (f.de - f.tem) + ' que faltam.', 'pri') : eu() ? bt('corrigir', 'Corrigir no Google', 'pri', '', f.id) + (s === 'diferente' ? bt('gcerto', 'O Google está certo', '', '', f.id) : '') : bt('pedir', 'Pedir ao presidente', 'pri', '', f.id)
+    };
+  }
+
+  /* ── as ligações: cada IA, de quem é, o que vê e desde quando. O fim é conta: o começo mais o prazo ── */
+  var VALE = 90, AVISA = 7, LIMITE = 60;
+  var PODE = { vendas: ['Vendas', 'Por dia, loja e canal. Só os seus canais'], pedidos: ['Pedidos', 'Quantos, a que horas e o que mais saiu'], estoque: ['Estoque', 'Saldo, mínimo e o que está acabando'], contas: ['Contas a pagar', 'Valor, vencimento e situação'] };
+  var NUNCA = ['Nome, telefone e endereço de cliente.', 'Salário e dado da equipe.', 'O que outra pessoa escreveu: observação, avaliação, e-mail.', 'A venda do iFood. O termo dele não deixa.', 'O que veio do Google.', 'Senha, PIN e chave.'];
+  var LIG = [
+    { id: 'l1', ia: 'ChatGPT', de: 'você', lj: null, desde: '2027-07-02', pode: ['vendas', 'pedidos', 'estoque'] },
+    { id: 'l2', ia: 'Claude', de: 'Marina, gerente', lj: 'n', desde: '2027-05-26', pode: ['pedidos', 'estoque'] },
+    { id: 'l3', ia: 'Claude', de: 'você', lj: null, desde: '2027-08-03', pode: ['vendas', 'pedidos', 'estoque', 'contas'], parou: ['2027-08-15', '03:12', 61] },
+    { id: 'l4', ia: 'ChatGPT', de: 'Marina, gerente', lj: 'n', desde: '2027-02-10', pode: ['estoque'] }
+  ];
+  function fim(l) { return mais(l.desde, VALE); }
+  function sitP(l) { return l.parou ? 'parada' : fim(l) < HOJE ? 'vencida' : falta(fim(l)) <= AVISA ? 'vencendo' : 'ligada'; }
+  function falta(iso) { return ate(iso); }
+  var SP = { parada: ['crit', 'Parada'], vencendo: ['warn', 'Vence logo'], ligada: ['ok', 'Ligada'], vencida: ['neu', 'Vencida'] }, OP = { parada: 0, vencendo: 1, ligada: 2, vencida: 3 };
+  function deQuem(l) { return l.de === 'você' ? 'Seu ' + l.ia : l.ia + ' de ' + l.de.split(',')[0]; }
+  function dono(l) { return l.de === 'você' ? 'Seu' : 'De ' + l.de; }
+  function veOnde(l) { return l.lj ? 'Só a ' + LOJA[l.lj] : 'As duas lojas'; }
+  function veO(l) { return maiuscula(minha(junta(l.pode.map(function (k, i) { return i ? minha(PODE[k][0]) : PODE[k][0]; })))); }
+  function usos(l) { return LOG.filter(function (x) { return x.l === l.id && !x.parou; }); }
+  function ultimo(l) { var L = usos(l).slice().sort(function (a, b) { return a.d + a.h < b.d + b.h ? 1 : -1; })[0]; return L ? (L.d === HOJE ? 'Hoje' : maiuscula(brs(L.d))) + ', às ' + L.h : 'Nenhuma nos últimos 7 dias'; }
+  function telaPorta() {
+    var L = LIG.filter(function (l) { return sitP(l) === 'parada' || sitP(l) === 'vencendo'; }).sort(function (a, b) { return OP[sitP(a)] - OP[sitP(b)]; });
+    $('p-topo').textContent = eu() ? 'Burger da Praça' : 'Loja Norte'; if (!eu()) return;
+    $('p-pede').innerHTML = pronta(L.map(function (l) { return sitP(l) === 'parada' ? [deQuem(l), 'Parei ' + no(l.parou[0]) + ', às ' + l.parou[1] + ': ' + l.parou[2] + ' consultas em uma hora.', abre('p-' + l.id, 'Ver', 'peq pri', 'Ver: ' + deQuem(l))] : [deQuem(l), 'Vence em ' + plural(falta(fim(l)), 'dia', 'dias') + ', ' + brs(fim(l)) + '.', bt('renovar', 'Renovar', 'peq pri', '', l.id)]; })) + '<div class="acoes-l">' + bt('ligar', 'Ligar outra IA', 'peq') + '</div>';
+    $('p-nunca').innerHTML = $('p-nunca2').innerHTML = lista(NUNCA);
+  }
+  criaLista({
+    id: 'p', titulo: 'As ligações', busca: 'Buscar pela IA ou pela pessoa', legenda: 'As IAs ligadas ao Regem, de quem são, o que veem e até quando', nada: 'Nenhuma ligação com esse filtro',
+    dados: function () { return LIG; }, sit: sitP, texto: function (l) { return deQuem(l); },
+    sits: [['todos', 'Todas'], ['parada', 'Paradas'], ['vencendo', 'Vencem logo'], ['ligada', 'Ligadas'], ['vencida', 'Vencidas']],
+    ordem: function (a, b) { return OP[sitP(a)] - OP[sitP(b)] || (a.id < b.id ? -1 : 1); },
+    colunas: [
+      ['IA', function (l) { return nome2(l.ia, [dono(l)]); }],
+      ['O que ela vê', function (l) { return veO(l) + '<span class="t-sub">' + veOnde(l) + '</span>'; }],
+      ['Vale até', function (l) { return br(fim(l)); }],
+      ['Situação', function (l) { return chip(SP[sitP(l)][0], SP[sitP(l)][1]); }]
+    ],
+    cartao: function (l) { return { nome: l.ia, sub: dono(l), chip: chip(SP[sitP(l)][0], SP[sitP(l)][1]), meta: [veO(l), veOnde(l), (sitP(l) === 'vencida' ? 'Venceu em ' : 'Vale até ') + br(fim(l))] }; },
+    acao: function (l) { return abre('p-' + l.id, 'Abrir', 'peq', 'Abrir: ' + deQuem(l)); }
+  });
+  function gavP(l) {
+    var s = sitP(l), U = usos(l), nao = U.filter(function (x) { return sitL(x) === 'nao'; }).length;
+    return {
+      t: deQuem(l), s: veOnde(l),
+      topo: s === 'parada' ? ['crit', 'Parei esta ligação', maiuscula(brs(l.parou[0])) + ', às ' + l.parou[1] + ': ' + l.parou[2] + ' consultas em uma hora. O limite é ' + LIMITE + '.'] : s === 'vencendo' ? ['warn', 'Vence em ' + plural(falta(fim(l)), 'dia', 'dias'), 'Depois de ' + brc(fim(l)) + ', ela não lê mais nada.'] : s === 'vencida' ? ['info', 'Vencida', 'Desde ' + br(fim(l)) + ', ela não lê mais nada.'] : ['ok', 'Ligada', 'Vale até ' + br(fim(l)) + '.'],
+      partes: [].concat(
+        s === 'parada' ? [['O que pode ser', lista(['Uma pergunta que fez a IA buscar dia por dia.', 'Uma tarefa agendada na sua IA.', 'Alguém usando a sua conta.']) + dica('Ela só leu. Nada mudou na loja.')]] : [],
+        [['O que ela pode ver', pronta(Object.keys(PODE).map(function (k) { return [PODE[k][0], PODE[k][1], l.pode.indexOf(k) >= 0 ? chip('ok', 'Pode') : chip('neu', 'Não')]; })) + dica(veOnde(l) + '.')]],
+        s === 'vencida' ? [] : [['Nos últimos 7 dias', kvp([['Consultas', U.length + (l.parou ? ', fora as ' + l.parou[2] + ' de ' + semana(l.parou[0]) : '')], ['Não respondidas', String(nao)], ['A última', ultimo(l)]]) + '<div class="acoes-l">' + vai('lidas', 'Ver o que ela leu', 'peq') + '</div>']],
+        [['A ligação', kvp([['Quem ligou', 'Você, em ' + br(l.desde) + ', com o PIN'], ['Vale por', VALE + ' dias'], ['Limite', LIMITE + ' consultas por hora']])]]
+      ),
+      pe: s === 'parada' ? bt('religar', 'Fui eu, religar', 'pri', '', l.id) + bt('desligar', 'Não fui eu', '', '', l.id) : s === 'vencida' ? bt('renovar', 'Ligar de novo', 'pri', '', l.id) : (s === 'vencendo' ? bt('renovar', 'Renovar', 'pri', '', l.id) : bt('mudar', 'Mudar o que ela vê', 'pri', '', l.id)) + bt('desligar', 'Desligar', '', '', l.id)
+    };
+  }
+
+  /* ── o que cada IA buscou nos últimos 7 dias. "nao" = o motivo de não responder; "r" = o que saiu ── */
+  var CANAL = { balcao: 'Balcão', mesas: 'Mesas', digital: 'Cardápio digital', totem: 'Totem' };
+  /* As vendas de cada dia, por canal, nas duas lojas. O iFood e a 99 existem no Regem, e aqui só entram como "ficou de fora". */
+  var VENDA = { '2027-08-16': { balcao: 139000, mesas: 126450, digital: 314050, totem: 68800 }, '2027-08-11': { balcao: 121500, mesas: 98300, digital: 287600, totem: 51200 } };
+  function total(d) { return somar(Object.keys(VENDA[d]), function (k) { return VENDA[d][k]; }); }
+  var FORA = ['A venda do iFood', 'A venda da 99'];
+  var BAIXO = [['Batata cortada', 4, 10, 'kg'], ['Pão brioche', 38, 60, 'un'], ['Molho da casa', 1.2, 2, 'kg']];
+  function num(v) { return String(v).replace('.', ','); }
+  var LOG = [
+    { id: 'a1', l: 'l1', d: '2027-08-17', h: '08:12', k: 'vendas', q: 'Vendas de segunda, 16/08, por canal', dia: '2027-08-16', fora: FORA },
+    { id: 'a2', l: 'l1', d: '2027-08-17', h: '08:13', k: 'estoque', q: 'O que está abaixo do mínimo na Loja Norte', r: BAIXO.map(function (x) { return [x[0], num(x[1]) + (x[3] === 'un' ? '' : ' ' + x[3]) + ', e o mínimo é ' + x[2]]; }) },
+    { id: 'a3', l: 'l1', d: '2027-08-17', h: '08:15', k: 'clientes', q: 'Telefone de quem mais comprou', nao: 'cliente' },
+    { id: 'a4', l: 'l1', d: '2027-08-16', h: '21:40', k: 'pedidos', q: 'Pedidos por hora na Loja Centro', r: [['Das 19:00 às 20:00', '18 pedidos'], ['Das 20:00 às 21:00', '31 pedidos'], ['Das 21:00 às 21:40', '22 pedidos']] },
+    { id: 'b1', l: 'l2', d: '2027-08-16', h: '16:20', k: 'estoque', q: 'Saldo de muçarela na Loja Norte', r: [['Muçarela', '6,5 kg, e o mínimo é 5']] },
+    { id: 'b2', l: 'l2', d: '2027-08-15', h: '11:05', k: 'vendas', q: 'Vendas da Loja Centro', nao: 'loja' },
+    { id: 'c1', l: 'l3', d: '2027-08-15', h: '03:12', k: 'vendas', q: 'Vendas, dia por dia, desde janeiro', parou: 61 },
+    { id: 'a5', l: 'l1', d: '2027-08-14', h: '10:02', k: 'preco', q: 'Mudar o preço do Combo da Praça', nao: 'mudar' },
+    { id: 'c2', l: 'l3', d: '2027-08-14', h: '09:30', k: 'contas', q: 'O que vence nesta semana', r: [['A vencer', 'R$\u00a04.820,00'], ['Vencidas', 'Nenhuma']], fora: ['O nome de quem recebe, quando é uma pessoa'] },
+    { id: 'b3', l: 'l2', d: '2027-08-13', h: '10:48', k: 'pedidos', q: 'O que mais saiu na quinta, na Loja Norte', r: [['Da Casa', '41'], ['Batata frita', '37'], ['Combo da Praça', '22']] },
+    { id: 'a6', l: 'l1', d: '2027-08-12', h: '09:05', k: 'vendas', q: 'Vendas de quarta, 11/08, por canal', dia: '2027-08-11', fora: FORA },
+    { id: 'a7', l: 'l1', d: '2027-08-12', h: '09:07', k: 'avaliacoes', q: 'O que os clientes escreveram', nao: 'texto' }
+  ];
+  var NAO = { cliente: ['Dado de cliente não sai', 'Você vê em Delivery › Clientes.'], mudar: ['Ela só consulta', 'O preço se muda em Delivery › Gestão do catálogo.'], loja: ['A ligação é só da Loja Norte', 'Ela não vê a outra loja.'], texto: ['Texto de outra pessoa não sai', 'Você lê em Delivery › Avaliações.'] };
+  var ASSUNTO = { vendas: 'Vendas', pedidos: 'Pedidos', estoque: 'Estoque', contas: 'Contas a pagar', clientes: 'Clientes', preco: 'Preço', avaliacoes: 'Avaliações' };
+  function sitL(x) { return x.parou ? 'parada' : x.nao ? 'nao' : x.fora ? 'parte' : 'ok'; }
+  var SL = { parada: ['crit', 'Parei aqui'], nao: ['warn', 'Não respondi'], parte: ['info', 'Uma parte ficou de fora'], ok: ['ok', 'Respondida'] };
+  function saiu(x) { return x.dia ? Object.keys(VENDA[x.dia]).map(function (k) { return [CANAL[k], R(VENDA[x.dia][k])]; }).concat([['Nos seus canais', R(total(x.dia))]]) : x.r || []; }
+  function quando(x) { return (x.d === HOJE ? 'Hoje' : maiuscula(brs(x.d))) + ', às ' + x.h; }
+  function telaLidas() {
+    var n = function (s) { return LOG.filter(function (x) { return sitL(x) === s; }).length; }, L = LOG.filter(function (x) { return !x.parou; });
+    $('l-topo').textContent = eu() ? 'Burger da Praça' : 'Loja Norte'; if (!eu()) return;
+    $('l-semana').innerHTML = '<p>' + plural(L.length, 'consulta', 'consultas') + ', e uma ligação parada:</p>' + barras([['Respondidas', '', n('ok'), String(n('ok')), 'alvo'], ['Uma parte de fora', 'Quase sempre o iFood', n('parte'), String(n('parte'))], ['Não respondi', '', n('nao'), String(n('nao'))]]);
+  }
+  criaLista({
+    id: 'l', titulo: 'As consultas', busca: 'Buscar pelo que ela leu', legenda: 'As consultas que as IAs ligadas fizeram ao Regem', nada: 'Nenhuma consulta com esse filtro',
+    dados: function () { return LOG; }, sit: sitL, texto: function (x) { return x.q + ' ' + deQuem(acha(LIG, x.l)); },
+    sits: [['todos', 'Todas'], ['ok', 'Respondidas'], ['parte', 'Uma parte de fora'], ['nao', 'Não respondi'], ['parada', 'Paradas']],
+    filtros: [{ id: 'ia', rot: 'Filtrar pela IA', ops: [['', 'Todas as IAs']].concat(LIG.filter(function (l) { return usos(l).length; }).map(function (l) { return [l.id, deQuem(l)]; })), vale: function (x, v) { return x.l === v; } }],
+    ordem: function (a, b) { return a.d + a.h < b.d + b.h ? 1 : -1; },
+    colunas: [
+      ['O que ela buscou', function (x) { return nome2(x.q, [ASSUNTO[x.k]]); }],
+      ['Quem', function (x) { var l = acha(LIG, x.l); return l.ia + '<span class="t-sub">' + dono(l) + '</span>'; }],
+      ['Quando', quando],
+      ['Situação', function (x) { return chip(SL[sitL(x)][0], SL[sitL(x)][1]); }]
+    ],
+    cartao: function (x) { return { nome: x.q, sub: deQuem(acha(LIG, x.l)), chip: chip(SL[sitL(x)][0], SL[sitL(x)][1]), meta: [quando(x)] }; },
+    acao: function (x) { return abre('l-' + x.id, 'Ver', 'peq', 'Ver: ' + x.q + ', ' + quando(x)); }
+  });
+  function gavL(x) {
+    var l = acha(LIG, x.l), s = sitL(x), T = saiu(x);
+    return {
+      t: x.q, s: deQuem(l) + ', ' + minha(quando(x)),
+      topo: s === 'nao' ? ['warn', NAO[x.nao][0], NAO[x.nao][1]] : s === 'parada' ? ['crit', 'Parei a ligação aqui', x.parou + ' consultas em uma hora. O limite é ' + LIMITE + '.'] : s === 'parte' ? ['info', 'Uma parte ficou de fora', junta(x.fora.map(function (y, i) { return i ? minha(y) : y; })) + '. A resposta avisou.'] : ['ok', 'Respondida', plural(T.length, 'linha', 'linhas') + ' do Regem.'],
+      partes: [].concat(
+        T.length ? [['O que saiu', pronta(T.map(function (y, i) { return [y[0], '', x.dia && i === T.length - 1 ? '<b>' + y[1] + '</b>' : y[1]]; }))]] : [['O que saiu', '<p>' + (s === 'parada' ? 'Só números de venda, dia por dia. Nenhum dado de cliente.' : 'Nada.') + '</p>']],
+        x.dia ? [['O total completo', '<p>Com o iFood e a 99, está em Relatórios › Relatórios de vendas.</p>']] : [],
+        [['A pergunta', '<p>Fica na sua IA. Eu só vejo o que ela buscou.</p>']]
+      ),
+      pe: abre('p-' + l.id, 'Ver a ligação', 'pri')
+    };
+  }
+
+  D.gaveta = function (g) { var id = g.slice(2); return g.charAt(0) === 'v' ? gavV(acha(FATOS, id)) : g.charAt(0) === 'p' ? gavP(acha(LIG, id)) : gavL(acha(LOG, id)); };
+  function oQueVe(P) { return marcas(Object.keys(PODE).map(function (k) { return [PODE[k][0] + ': ' + minha(PODE[k][1]), P.indexOf(k) >= 0]; })); }
+  D.dialogo = function (resp, a) {
+    var f = acha(FATOS, a), l = acha(LIG, a);
+    if (resp === 'corrigir') return { t: 'Corrigir no Google', c: '<p>' + f.n + ', ' + LOJA[f.lj] + '.</p><div class="antes-depois"><div><small>Como está</small><b>' + noGoogle(f) + '</b></div><div class="vale"><small>Como fica</small><b>' + f.r + '</b></div></div>' + dica('Sai do seu cadastro. Confiro na leitura seguinte se mudou mesmo.') + PIN, ok: okPin('Corrigir', 'Mandado ao Google. Confiro amanhã.') };
+    if (resp === 'gcerto') return { t: 'O Google está certo?', c: f.contato ? '<p>Eu não troco o telefone do cadastro pelo que li numa página. Se este número é mesmo seu, mude em ' + f.muda + '.</p>' : '<p>Então mude no Regem, em ' + f.muda + '. O cardápio e o atendente seguem o que está lá.</p>', ok: okFaz('Abrir ' + f.muda.split(' › ').pop(), 'Abre ' + f.muda + '.') };
+    if (resp === 'pedir') return { t: 'Pedir ao presidente', c: '<p>' + f.n + ': ' + meio(noGoogle(f)) + ' no Google, e ' + meio(f.r) + ' no Regem.</p>' + dica('Ele corrige com o PIN dele.'), ok: okFaz('Pedir', 'Pedido mandado.') };
+    if (resp === 'pedirla') return { t: 'Pedir uma ligação', c: escolhas('Qual IA você usa', [['Claude'], ['ChatGPT'], ['Outra']]) + dica('Ela vai ver só a Loja Norte. Quem liga é o presidente.'), ok: okFaz('Pedir', 'Pedido mandado.') };
+    if (resp === 'google') return { t: 'As ligações do Google', c: '<p>No Perfil da Empresa, com a sua conta do Google:</p>' + lista(['Abra "Mais" e depois "Configurações do Perfil da Empresa".', 'Entre em "Configurações avançadas".', 'Procure as chamadas e mensagens automáticas do Google.', 'Desligue "Publicar no perfil em seu nome".']) + dica('Pode deixar as outras duas ligadas. Quando a mensagem chega no WhatsApp da loja, o atendente responde só o que está no cadastro.') };
+    if (resp === 'ligar') return { t: 'Ligar uma IA', c: seletor('dl-ia', 'Qual', ['Claude', 'ChatGPT', 'Outra']) + seletor('dl-de', 'De quem', ['Minha, com as duas lojas', 'Da Marina, só a Loja Norte']) + '<p class="campo">O que ela pode ver</p>' + oQueVe(['vendas', 'pedidos', 'estoque']) + marcas([['Entendi: o que ela ler fica com a empresa da IA, pelas regras dela', false]]) + PIN, ok: okPin('Criar o endereço', 'Endereço criado. Cole na sua IA.') };
+    if (resp === 'mudar') return { t: 'O que ela pode ver', c: '<p>' + deQuem(l) + '.</p>' + oQueVe(l.pode) + PIN, ok: okPin('Salvar', 'Vale a partir de agora.') };
+    if (resp === 'renovar') return { t: sitP(l) === 'vencida' ? 'Ligar de novo' : 'Renovar', c: kvp([['IA', deQuem(l)], ['Ela vê', veO(l)], ['Onde', veOnde(l)], ['Passa a valer até', br(mais(sitP(l) === 'vencida' ? HOJE : fim(l), VALE))]]) + PIN, ok: okPin(sitP(l) === 'vencida' ? 'Ligar' : 'Renovar', 'Renovada.') };
+    if (resp === 'religar') return { t: 'Religar', c: '<p>' + deQuem(l) + '. Ela volta a ler o que já podia.</p>' + escolhas('Por que foram tantas', [['Foi uma pergunta minha'], ['Foi uma tarefa agendada na minha IA', 'Mude o horário ou o tamanho dela.']]) + PIN, ok: okPin('Religar', 'Religada.') };
+    return { t: 'Desligar', c: '<p>' + deQuem(l) + '. O endereço para de funcionar na hora.</p>' + (l.parou ? lista(['Troque a senha da sua conta nessa IA.', 'Veja se há outra pessoa usando a conta.']) : dica('O que ela já leu continua na sua IA. Apague lá, se quiser.')), ok: okFaz('Desligar', 'Desligada.') };
+  };
+  D.comAlteracoes = function () { $('aj-cada').value = 'semana'; $('aj-prazo').value = '30'; $('aj-n99').setAttribute('aria-checked', 'true'); };
+  D.telas = [telaVitrine, telaPorta, telaLidas];
+
+  var L2 = acha(LIG, 'l2'), ON = '2027-08-16';
+  D.z = {
+    'v-total': R(total(ON)), 'v-dig': R(VENDA[ON].digital), 'v-bal': R(VENDA[ON].balcao), 'v-mesa': R(VENDA[ON].mesas), 'v-tot': R(VENDA[ON].totem), 'e-1': BAIXO[0][0], 'e-2': minha(BAIXO[1][0]), 'e-3': minha(BAIXO[2][0]),
+    'ven-falta': plural(falta(fim(L2)), 'dia', 'dias'), 'ven-dia': brc(fim(L2)), 'par-n': String(acha(LIG, 'l3').parou[2]), lim: String(LIMITE), busca: R(Math.round(2 * 20 * 5.7407))
+  };
+  D.contas = {
+    fatos: FATOS.map(function (f) { return [f.id, sitV(f)]; }), proxima: proxima(), chegou: [somar(CHEGOU, function (x) { return x[1].c[1] + x[1].n[1]; }), somar(CHEGOU, function (x) { return x[1].c[0] + x[1].n[0]; })],
+    ligacoes: LIG.map(function (l) { return [l.id, sitP(l), fim(l)]; }), consultas: LOG.map(function (x) { return [x.id, sitL(x)]; }), total: total(ON), z: D.z
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>

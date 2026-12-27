@@ -221,6 +221,9 @@ export function linhaDoAtendente(e: DiaEspecialNaLista): string {
   return `${quando} (${e.nome}) — ${como}${so}`;
 }
 
+/** As horas da retirada quando o "outro horário" vale para os dois e cada um tem a sua (26/12/2026). */
+export type HorasDaRetirada = { abre: string; fecha: string };
+
 export type DiaEspecialConferido = {
   data: string;
   dataFim: string | null;
@@ -232,7 +235,46 @@ export type DiaEspecialConferido = {
   avisoAntes: boolean;
   pausarCanais: boolean;
   feriadoChave: string | null;
+  /** Só com `conjunto: 'todos'` e outro horário, e só quando é diferente do delivery (`abre`/`fecha` são as do delivery). */
+  retirada?: HorasDaRetirada;
 };
+
+/**
+ * O que um dia especial grava (26/12/2026, pedido do dono: "não dá para cadastrar uma hora para delivery e uma para retirada pela
+ * caixa"): uma linha ou, quando cada um tem a sua hora, a do delivery e a da retirada na mesma data. Quem lê o horário já escolhe a
+ * linha pelo tipo do pedido (`especiaisDoTipo`), aqui e no servidor da loja.
+ */
+export function linhasDoDia(v: DiaEspecialConferido): Omit<DiaEspecialConferido, 'retirada'>[] {
+  const { retirada, ...dia } = v;
+  if (!retirada) return [dia];
+  return [
+    { ...dia, conjunto: 'entrega' },
+    { ...dia, conjunto: 'retirada', abre: retirada.abre, fecha: retirada.fecha },
+  ];
+}
+
+/** As duas linhas são UM dia na tela: a mesma data (e período), o mesmo nome, outro horário nos dois, uma para cada. */
+const saoOPar = (entrega: DiaEspecialDoHorario, retirada: DiaEspecialDoHorario) =>
+  entrega.conjunto === 'entrega' && retirada.conjunto === 'retirada' && entrega.funcionamento === 'horario' && retirada.funcionamento === 'horario' &&
+  entrega.data === retirada.data && (entrega.dataFim ?? null) === (retirada.dataFim ?? null) && entrega.nome === retirada.nome;
+
+/** A lista da tela com o par junto: o dia do delivery vira o dia dos dois, com as horas da retirada em `retirada`. */
+export function juntarOsPares<T extends DiaEspecialDoHorario>(itens: readonly T[]): (T & { retirada?: HorasDaRetirada })[] {
+  const usadas = new Set<T>();
+  const juntos = new Map<T, T>();
+  for (const e of itens) {
+    const r = itens.find((x) => !usadas.has(x) && saoOPar(e, x));
+    if (!r) continue;
+    usadas.add(r);
+    juntos.set(e, r);
+  }
+  return itens
+    .filter((e) => !usadas.has(e))
+    .map((e) => {
+      const r = juntos.get(e);
+      return r ? { ...e, conjunto: 'todos' as const, retirada: { abre: String(r.abre), fecha: String(r.fecha) } } : e;
+    });
+}
 
 const dataValida = (v: unknown): v is string => {
   if (typeof v !== 'string' || !DATA.test(v)) return false;
@@ -268,6 +310,16 @@ export function conferirDiaEspecial(dto: any, hoje: string): { ok: true; v: DiaE
   }
   const conjunto = dto?.conjunto == null || dto.conjunto === '' ? 'todos' : dto.conjunto;
   if (!(CONJUNTOS as readonly string[]).includes(conjunto)) return nao('Escolha a que horário vale: os dois, a entrega ou a retirada.');
+  // A hora própria da retirada: só no "outro horário" que vale para os dois. A que não veio é a do delivery (só "a retirada fecha às
+  // 02:00" basta); as duas iguais às do delivery = um horário só.
+  let retirada: HorasDaRetirada | null = null;
+  const dita = (v: unknown) => v != null && v !== '';
+  if (funcionamento === 'horario' && conjunto === 'todos' && (dita(dto?.abreRetirada) || dita(dto?.fechaRetirada))) {
+    const r = { abre: dita(dto.abreRetirada) ? dto.abreRetirada : abre, fecha: dita(dto.fechaRetirada) ? dto.fechaRetirada : fecha };
+    if (!HORA.test(String(r.abre)) || !HORA.test(String(r.fecha))) return nao('Escolha a hora em que a retirada abre e a hora em que ela fecha.');
+    if (r.abre === r.fecha) return nao('A hora de abrir e a de fechar da retirada são iguais.');
+    if (r.abre !== abre || r.fecha !== fecha) retirada = r;
+  }
   // Liga/desliga (V15): ausente = o padrão da decisão 6 (o aviso ligado no dia fechado, desligado no de outro horário) e o
   // da decisão 5 (pausar ligado); presente, só true ou false.
   const bool = (v: unknown, padrao: boolean, campo: string): boolean | string => {
@@ -283,6 +335,12 @@ export function conferirDiaEspecial(dto: any, hoje: string): { ok: true; v: DiaE
   const feriadoChave = typeof dto?.feriadoChave === 'string' && dto.feriadoChave.trim() ? dto.feriadoChave.trim().slice(0, 80) : null;
   return {
     ok: true,
-    v: { data: dto.data, dataFim, nome, funcionamento, abre, fecha, conjunto, avisoAntes: funcionamento === 'normal' ? false : avisoAntes, pausarCanais: funcionamento === 'normal' ? false : pausarCanais, feriadoChave },
+    v: {
+      data: dto.data, dataFim, nome, funcionamento, abre, fecha, conjunto,
+      avisoAntes: funcionamento === 'normal' ? false : avisoAntes,
+      pausarCanais: funcionamento === 'normal' ? false : pausarCanais,
+      feriadoChave,
+      ...(retirada ? { retirada } : {}),
+    },
   };
 }

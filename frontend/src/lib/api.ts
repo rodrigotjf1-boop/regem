@@ -918,10 +918,14 @@ async function uploadFile(path: string, file: File | null, campos?: Record<strin
 export const api = {
   get: (path: string) => req(path),
   upload: (file: File) => uploadFile('/midia/upload', file),
+  // A foto do rótulo de um insumo (Avisos ao cliente): só é lida, e não fica guardada.
+  fotoDoRotulo: (file: File) => uploadFile('/rotulos/foto', file) as unknown as Promise<unknown>,
   post: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  put: (path: string, body: Record<string, unknown>) =>
+    req(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: (path: string) => req(path, { method: 'DELETE' }),
   // Workspace da empresa: pelo e-mail da loja, devolve nome, unidades e os
   // módulos do plano. É o passo anterior ao login (não exige sessão).
@@ -1184,7 +1188,13 @@ export const api = {
   // Gestão do catálogo › o totem (GoGeM) e a TV (RegeMBoard) — protótipo `regem-catalogo-totem-tv.html`. TT-1: a ligação
   // viva NESTA loja (`null` = não deu para ler agora; no servidor da loja vem da nuvem). Só gestão.
   canaisDoCatalogo: () =>
-    req('/integracoes/publicar/canais') as Promise<{ totem: boolean | null; tv: boolean | null; semConexao: boolean }>,
+    req('/integracoes/publicar/canais') as Promise<{
+      totem: boolean | null;
+      tv: boolean | null;
+      semConexao: boolean;
+      /** Só com o totem ligado: a etapa que ninguém completa, pelo id do produto (TT-11). */
+      naoFecham?: Record<string, { etapa: string; pede: number; tem: number }>;
+    }>,
   // TT-3/TT-10: depois de pausar, reativar ou editar, publica no totem na hora (no servidor da loja, os produtos sobem antes
   // para a nuvem). `publicado: false` = ficou guardado no Regem; a frase diz por quê.
   publicarNoTotem: (produtoIds: string[]) =>

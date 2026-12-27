@@ -9,6 +9,7 @@
 
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
+import { ehAvisoDosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
@@ -154,6 +155,9 @@ export type TipoDeAviso =
   // Leitor de documentos, fases LD3 e LD4 (protótipo `regem-leitor-de-documentos.html`; `mister-avisos-leitor.ts`): o papel que o
   // gerente mandou ao presidente e o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
   | TipoDoLeitor
+  // Dados pessoais da loja, fase CD1 (protótipo `regem-dados-da-loja.html`; `mister-avisos-dados-da-loja.ts`): a parte da gerência num
+  // pedido de dados, e o pedido que só espera o presidente. O último dia seguro dele é o `vencimento_da_lei`.
+  | TipoDosDados
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`; `mister-avisos-recebiveis.ts`): só com `CONCILIACAO` ligada.
   | TipoDaConciliacao
   // Agenda de impostos e obrigações, fase O3 (protótipo `regem-agenda-obrigacoes.html`; `mister-avisos-agenda.ts`): só com
@@ -524,9 +528,9 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
   {
     tipo: 'vencimento_da_lei',
     grupo: 'Documentos e dinheiro',
-    titulo: 'Último dia seguro de licença, taxa ou segurança contra incêndio',
+    titulo: 'Último dia seguro de licença, taxa, segurança contra incêndio ou pedido de dados',
     descricao:
-      'No último dia seguro do papel (a data do papel menos a folga para resolver), a partir das 9:00 da loja, e mais uma vez se a data do papel passar sem a baixa. Aviso obrigatório: não desliga. Fecha quando alguém dá baixa com o comprovante em Vencimentos.',
+      'No último dia seguro do papel (a data do papel menos a folga para resolver), a partir das 9:00 da loja, e mais uma vez se a data do papel passar sem a baixa. Aviso obrigatório: não desliga. Fecha quando alguém dá baixa com o comprovante em Vencimentos. O do pedido de dados vai só ao presidente, sem o nome de quem pediu, e lembra no último dia da lei.',
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
@@ -668,6 +672,24 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     titulo: 'Consumo de luz, água ou gás fora do normal',
     descricao: 'Quando a conta do mês sobe por dia mais do que o ajuste de Vencimentos, com a conta à mostra e o que olhar. Um aviso por conta, e não a quem guardou a conta.',
     padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  // Dados pessoais da loja (CD1, CD-13): sem o nome de quem pediu, das 9h às 20h da loja. Texto fixo, sem IA.
+  {
+    tipo: 'dados_parte_da_loja',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Pedido de dados que espera a gerência',
+    descricao:
+      'Quando alguém pede os dados, ou uma gravação da câmera, e falta a parte da loja: ver o documento da pessoa ou separar o trecho. Das 9:00 às 20:00 da loja, sem o nome de quem pediu. Não vai quando foi a gerência que anotou o pedido, e vai de novo quando o presidente toca em "Lembrar".',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'dados_pedido_pronto',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Pedido de dados pronto para o presidente',
+    descricao: 'Quando a loja conferiu quem é, ou separou a gravação, e só falta você. Das 9:00 às 20:00 da loja, sem o nome de quem pediu. Vai só ao presidente.',
+    padrao: regra(['presidente']),
     jaFunciona: true,
   },
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`, "No celular" e Ajustes; CN-10 a CN-12). Texto fixo, sem IA. A tela só os
@@ -963,6 +985,7 @@ const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornece
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
+  if (ehAvisoDosDados(tipo)) return tipo === 'dados_pedido_pronto' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1114,6 +1137,11 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'papel_mandado' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
+      };
+    // Dados pessoais da loja (CD1): o pedido de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é o prazo dele.
+    if (ehAvisoDosDados(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return {
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'dados_pedido_pronto' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir.
     if (ehAvisoDaAgenda(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
@@ -2394,6 +2422,8 @@ export const textoDoAviso = (s: { titulo: string; detalhe?: string | null; tipo?
 const EMOJI_DO_AVISO: Record<string, string> = {
   ponto_do_mes: '📁',
   papel_mandado: '📄',
+  dados_parte_da_loja: '🔐',
+  dados_pedido_pronto: '🔐',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',

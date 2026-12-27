@@ -11,7 +11,7 @@ const igual = (a: unknown, b: unknown) => a === b || JSON.stringify(a ?? null) =
  * Os valores da tela quando a resposta do salvar chega. `enviados` = os valores da tela no momento do envio; `agora` = os de
  * agora (com o que a pessoa mudou enquanto esperava); `gravados` = o que o servidor devolveu.
  */
-export function valoresDepoisDeSalvar<V>(enviados: Record<string, V>, agora: Record<string, V>, gravados: Record<string, V>): Record<string, V> {
+export function valoresDepoisDeSalvar<V>(enviados: Record<string, V>, agora: Record<string, V>, gravados: Record<string, NoInfer<V>>): Record<string, V> {
   const saida: Record<string, V> = { ...gravados };
   for (const k of Object.keys(agora)) if (!igual(agora[k], enviados[k])) saida[k] = agora[k];
   return saida;

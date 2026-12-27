@@ -5,6 +5,7 @@ import {
   cifrar,
   decifrar,
   decifrarBytes,
+  derivar,
 } from './cifra-segredo';
 
 // A cifra dos segredos fiscais (certificado A1, senha, CSC). O que precisa ser verdade:
@@ -28,6 +29,17 @@ describe('cifra de segredos', () => {
     expect(decifrar(cifrar('senha-do-certificado'))).toBe('senha-do-certificado');
     const pfx = randomBytes(9478); // o tamanho do .pfx real
     expect(decifrarBytes(cifrar(pfx)).equals(pfx)).toBe(true);
+  });
+
+  it('o valor derivado é sempre o mesmo para o rótulo, muda com o rótulo e com a chave, e não existe sem ela', () => {
+    const a = derivar('dados:link:1');
+    expect(a).toHaveLength(32);
+    expect(derivar('dados:link:1').equals(a)).toBe(true);
+    expect(derivar('dados:codigo:1').equals(a)).toBe(false);
+    process.env.SEGREDOS_CHAVE = chaveB;
+    expect(derivar('dados:link:1').equals(a)).toBe(false);
+    delete process.env.SEGREDOS_CHAVE;
+    expect(() => derivar('dados:link:1')).toThrow(ChaveSegredosAusente);
   });
 
   it('o valor guardado NÃO contém o segredo e muda a cada vez (IV aleatório)', () => {

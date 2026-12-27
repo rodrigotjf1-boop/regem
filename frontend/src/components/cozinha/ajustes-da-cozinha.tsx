@@ -35,9 +35,10 @@ import { EscolherDoCadastro, type Escolhido } from './escolher-do-cadastro';
 import { GavetaDoCadastro } from './gaveta-do-cadastro';
 import { RegraComFonte } from './pecas';
 
-// CONFIGURAÇÕES › COZINHA E ALIMENTOS (protótipo `mockups/regem-seguranca-dos-alimentos.html`, a aba "Ajustes"; SA-2, SA-3 e SA-5): os
-// equipamentos que a equipe mede e, no modelo de Configurações, a rotina, as faixas e o tempo de guardar. Uma loja por vez. O equipamento é
-// gravado na hora, na gaveta; os ajustes, na barra do que ainda não foi salvo, e só o que mudou vai ao servidor (V16).
+// CONFIGURAÇÕES › COZINHA E ALIMENTOS (protótipo `mockups/regem-seguranca-dos-alimentos.html`, a aba "Ajustes"; SA-2, SA-3, SA-5, SA-7 e
+// SA-9): os equipamentos que a equipe mede e, no modelo de Configurações, a rotina, as faixas, o aviso da etiqueta, a frase do pacote e o
+// tempo de guardar. Uma loja por vez. O equipamento é gravado na hora, na gaveta; os ajustes, na barra do que ainda não foi salvo, e só o
+// que mudou vai ao servidor (V16).
 
 const ID = 'cozinha-ajustes';
 const TITULO_DOS_EQUIPAMENTOS = 'cozinha-cadastro';
@@ -386,6 +387,7 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
           },
         ]
       : []),
+    ...(opcoes.pacote ? [grupoDoPacote(opcoes.pacote, valores)] : []),
     {
       titulo: 'Guardar e medir sozinho',
       itens: [
@@ -491,6 +493,39 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
       )}
     </>
   );
+}
+
+/** O aviso da etiqueta, a frase do pacote da entrega e onde ela sai. */
+function grupoDoPacote(pacote: NonNullable<AjustesNaTela['opcoes']['pacote']>, valores: Valores): GrupoDeAjustes {
+  const escolhida = pacote.impressoras.find((i) => i.id === valores.pacoteImpressoraId);
+  const onde: Ajuste = {
+    id: 'pacoteImpressoraId',
+    rotulo: 'Onde a frase sai',
+    ajuda: escolhida && !escolhida.emUso ? 'A impressora escolhida saiu de uso: a frase sai na via do pacote até você escolher outra.' : 'A etiqueta se cola no pacote. A via já vai nele.',
+    palavras: 'impressora etiquetadora lacre',
+    tipo: 'selecao',
+    opcoes: [
+      { v: '', rotulo: 'Na via do pacote' },
+      ...pacote.impressoras.map((i) => ({ v: i.id, rotulo: i.emUso ? `Numa etiqueta, em ${i.nome}` : `${i.nome} (fora de uso)` })),
+    ],
+    ...(valores.frasePacote === true ? {} : { travado: 'Ligue a frase para escolher.' }),
+  };
+  return {
+    titulo: 'Cardápio, etiqueta e entrega',
+    itens: [
+      {
+        id: 'avisarEtiqueta',
+        rotulo: 'Avisar na impressão da etiqueta',
+        ajuda: 'Quando o prazo passa do limite do estado da loja. A etiqueta sai do mesmo jeito.',
+        palavras: 'validade vencimento',
+        tipo: 'chave',
+      },
+      { id: 'frasePacote', rotulo: 'Frase do consumo imediato', ajuda: pacote.ajuda, palavras: 'lacre delivery', tipo: 'chave' },
+      ...(pacote.impressoras.length ? [onde] : []),
+      soParaLer('semInformacao', 'Prato sem informação', 'Sempre "não informado"', 'É o que o cliente e o atendente leem.'),
+    ],
+    depois: <RegraComFonte regra={pacote} />,
+  };
 }
 
 /** As horas das geladeiras e dos freezers: as três sugestões, ou as que a loja escrever. */

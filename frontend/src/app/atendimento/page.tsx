@@ -23,6 +23,7 @@ import { FotoDoCaso } from '@/components/atendimento/foto-do-caso';
 import { ChatDoIfood } from '@/components/atendimento/chat-do-ifood';
 import { FaixaDaPonte } from '@/components/atendimento/faixa-da-ponte';
 import { FaixaDoAtendenteParado } from '@/components/agentes/faixas-dos-agentes';
+import { PedidosDeDadosNoAtendimento } from '@/components/dados-da-loja/no-atendimento';
 import { AlertaDoAdicionalPix } from '@/components/atendimento/alerta-do-adicional-pix';
 import { ConversaDoCaso } from '@/components/atendimento/conversa-do-caso';
 import { ChatDaPlataforma } from '@/components/atendimento/chat-da-plataforma';
@@ -471,6 +472,9 @@ export default function AtendimentoPage() {
 
         {/* "Segure o pedido" (mig 373): o robô pôs item num pedido já pago e espera o Pix. Fora da fila; vem com ela. */}
         <AlertaDoAdicionalPix alertas={adicionaisPix} agora={agora} />
+
+        {/* Quem pediu os próprios dados pelo WhatsApp (mig 624): o mesmo pedido de Configurações › Dados e câmeras, com o mesmo prazo. */}
+        <PedidosDeDadosNoAtendimento />
 
         <div className="flex flex-wrap gap-2" role="group" aria-label="Situação">
           {SITUACOES.filter((s) => (s.k !== 'conversas' || temConversas) && (s.k !== 'abertura' || recados.length > 0) && (s.k !== 'responsavel' || paraOResponsavel.length > 0)).map((s) => {

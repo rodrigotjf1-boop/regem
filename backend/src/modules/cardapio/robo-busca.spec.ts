@@ -216,6 +216,8 @@ describe('número no nome, "foto" na frase e a etapa obrigatória (ERR-335)', ()
     expect(ids('07').sort()).toEqual(['n07', 't07a', 't07b']);
     expect(ids('número 8')).toEqual(['n08']);
     expect(ids('nº 08')).toEqual(['n08', 't08']);
+    // "n8" (ERR-2053): o jeito de escrever o "Numero 08".
+    for (const q of ['n8', 'N08', 'Gostaria do n8']) expect([q, ids(q)]).toEqual([q, ['n08']]);
     expect(ids('trio 1')).toEqual(['t01']);
     expect(ids('numero 1')).toEqual([]);
   });

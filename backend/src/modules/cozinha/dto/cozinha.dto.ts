@@ -60,7 +60,7 @@ import type { DestinoDaComida, TipoDoOleo } from '../cozinha-textos';
 // |                                               |                                   | pratos, gramas?  | 1 a 60 nomes; inteiro                   |
 // | POST …/cancelar, …/descartar, …/etiquetas     | os botões da linha                | (nenhum)         |                                         |
 // | PUT  /cozinha/ajustes                         | os ajustes, só o que mudou        | versao, lojaId?  | a versão lida; uuid                     |
-// |                                               |                                   | os 9 ajustes     | cada um com o valor da opção            |
+// |                                               |                                   | os 12 ajustes    | cada um com o valor da opção            |
 // | POST /cozinha/equipamentos                    | a gaveta do equipamento (ajustes) | id, lojaId?      | uuid                                    |
 // |                                               |                                   | nome, tipo       | 2 a 60 letras; os 4 tipos               |
 // |                                               |                                   | horas?, limite?, servicoDe?, servicoAte? | null = o da loja |
@@ -171,6 +171,9 @@ export class AjustesDto extends LojaDto {
   oleoProdutos?: string[];
   @OuNulo() @IsUUID('loose', { message: 'oleoInsumoId: o insumo vem pelo id dele.' }) oleoInsumoId?: string | null;
   @SeVier() @IsBoolean({ message: 'amostra: true ou false.' }) amostra?: boolean;
+  @SeVier() @IsBoolean({ message: 'avisarEtiqueta: true ou false.' }) avisarEtiqueta?: boolean;
+  @SeVier() @IsBoolean({ message: 'frasePacote: true ou false.' }) frasePacote?: boolean;
+  @OuNulo() @IsUUID('loose', { message: 'pacoteImpressoraId: a impressora vem pelo id dela.' }) pacoteImpressoraId?: string | null;
 }
 
 class DoEquipamento extends LojaDto {

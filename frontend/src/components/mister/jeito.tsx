@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
@@ -199,13 +200,14 @@ export function JeitoDoMister() {
     if (mudou.includes('ficaDeOlho')) corpo.ficaDeOlho = valores.ficaDeOlho === true;
     if (mudou.includes('respostasEscritas')) corpo.respostasEscritas = valores.respostasEscritas === true;
     if (mudou.includes('iaDecide')) corpo.iaDecide = String(valores.iaDecide);
+    const enviados = valores;
     setSalvando(true);
     setErro(undefined);
     try {
       const r = (await api.patch('/mister/conversa', corpo)) as { conversa?: Conversa };
       const v = doServidor(r?.conversa);
       setSalvos(v);
-      setValores(v);
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, v));
       toast.success('Salvo. Vale da próxima pergunta em diante.');
     } catch (e: unknown) {
       setErro(e instanceof Error && e.message ? e.message : 'Não deu para salvar agora. Tente de novo.');

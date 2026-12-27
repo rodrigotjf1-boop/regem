@@ -9,7 +9,12 @@ import { buscarUrlPublica } from '../../common/ssrf-guard';
 // Formatação profissional: cabeçalho com logo + nome da empresa, itens agrupados
 // por categoria, cada um com foto (miniatura), nome, resumo da descrição e preço.
 
-export type CardapioPdfLoja = { nome: string; logoUrl?: string | null };
+export type CardapioPdfLoja = {
+  nome: string;
+  logoUrl?: string | null;
+  /** O que fecha o cardápio, depois do último item (a frase do asterisco). */
+  pe?: string | null;
+};
 export type CardapioPdfItem = {
   nome: string;
   descricao?: string | null;
@@ -181,6 +186,12 @@ export async function gerarCardapioPdf(
       doc.moveTo(L, y - 8).lineTo(R, y - 8).lineWidth(0.5).strokeColor('#E4E9EE').stroke();
     }
     y += 8;
+  }
+
+  if (loja.pe) {
+    doc.font('Helvetica').fontSize(9);
+    garantirEspaco(doc.heightOfString(loja.pe, { width: W }));
+    doc.fillColor(CINZA).font('Helvetica').fontSize(9).text(loja.pe, L, y, { width: W });
   }
 
   // Rodapé em todas as páginas.

@@ -137,7 +137,10 @@ describe('o resumo do pedido já feito (textoDoPedidoFeito)', () => {
   it('o cancelado diz o que houve com o dinheiro só quando se sabe: o prazo do Pix e a devolução do Pix que o Regem cobrou', () => {
     const c = { ...PEDIDO, status: 'cancelado', formaPagamento: 'pix' };
     expect(textoDoPedidoFeito({ ...c, statusPagamento: 'aguardando', motivoCancelamento: 'Pagamento PIX não recebido no prazo (10 min)' }).situacao).toBe('cancelado — o Pix não foi pago no prazo');
-    expect(textoDoPedidoFeito({ ...c, statusPagamento: 'aguardando', motivoCancelamento: 'o cliente desistiu' }).situacao).toBe('cancelado');
+    expect(textoDoPedidoFeito({ ...c, statusPagamento: 'aguardando', motivoCancelamento: 'o cliente desistiu' }).situacao).toBe('cancelado a seu pedido');
+    // O motivo (ERR-2054) por uma frase da lista; o que não é para o cliente ouvir não sai.
+    expect(textoDoPedidoFeito({ ...c, statusPagamento: 'na_entrega', motivoCancelamento: 'FORA DA AREA DE ENTREGA (autorizado por Fulana Teste)' }).situacao).toBe('cancelado porque o endereço fica fora da nossa área de entrega');
+    expect(textoDoPedidoFeito({ ...c, statusPagamento: 'na_entrega', motivoCancelamento: 'CLIENTE EM DEBITO (autorizado por Fulana Teste)' }).situacao).toBe('cancelado');
     expect(textoDoPedidoFeito({ ...c, statusPagamento: 'aprovado', pago: true, gatewayPaymentId: 'pg-1' }).situacao).toBe('cancelado — o valor pago no Pix volta sozinho para a mesma conta');
     // Pago no aplicativo (sem a cobrança do Regem): a devolução é com o aplicativo — nada se promete.
     expect(textoDoPedidoFeito({ ...c, canal: 'anotaai', formaPagamento: 'Pago online', statusPagamento: 'aprovado', pago: true }).situacao).toBe('cancelado');

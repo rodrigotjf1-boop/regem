@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsIn,
   IsNumber,
   IsObject,
   IsOptional,
@@ -47,6 +48,16 @@ export class CreateItemDto {
   @IsOptional()
   @IsObject()
   alergenos?: Record<string, unknown> | null;
+
+  // Contém álcool (mig 628): 'sim' ou 'nao'; `null` = ninguém disse (e nunca "sem álcool"); ausente mantém.
+  @IsOptional()
+  @IsIn(['sim', 'nao'], { message: 'Contém álcool: responda sim, não ou deixe sem resposta.' })
+  alcool?: 'sim' | 'nao' | null;
+
+  // "Conferi com o rótulo novo" (mig 628): a pessoa olhou o rótulo da marca ou do fornecedor que entrou, e a marcação vale para ele.
+  @IsOptional()
+  @IsBoolean()
+  rotuloConferido?: boolean;
 
   // FEITO NA LOJA (mig 314): a ficha técnica que produz este produto. `null` desfaz a ligação;
   // ausente mantém. A ficha tem de render na unidade principal do produto.

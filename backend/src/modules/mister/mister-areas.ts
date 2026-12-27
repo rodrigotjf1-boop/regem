@@ -68,6 +68,9 @@ const DO_AVISO: Record<string, Area> = {
   papel_mandado: 'Licenças e vistorias',
   consumo_fora_do_normal: 'Manutenção',
   manutencao_na_hora: 'Manutenção',
+  // Dados pessoais da loja (CD1): a gerência faz a parte dela e não vê a área Jurídico.
+  dados_parte_da_loja: 'Tecnologia e dados',
+  dados_pedido_pronto: 'Tecnologia e dados',
   conta_aviso_de_corte: 'Financeiro',
   conta_fornecedor_mudou: 'Financeiro',
   conta_segurada: 'Financeiro',

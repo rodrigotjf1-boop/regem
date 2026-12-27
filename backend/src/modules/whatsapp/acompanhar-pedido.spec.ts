@@ -48,7 +48,23 @@ describe('o acompanhamento do pedido para o atendente', () => {
       avisaSozinhoSeAtrasar: false,
       // Sem a leitura do aviso "chegando" (não veio): null — o atendente não promete.
       avisoDeChegada: null,
+      // O "saiu para entrega" já passou.
+      avisaAqui: null,
     });
+  });
+
+  // ERR-2055 (a noite de 26/12/2026): o atendente prometeu o aviso de pronto a quem pediu pelo Anota AI, que não recebe nada por aqui.
+  it('o aviso que o Regem manda sozinho (pronto para retirar, saiu para a entrega): só no pedido do canal do Regem e só enquanto falta', () => {
+    const avisa = (p: any) => acompanharPedido(p, { basePublica: BASE })!.avisaAqui;
+    for (const tipo of ['retirada', 'entrega']) {
+      expect([tipo, avisa({ status: 'confirmado', tipo, canal: 'cardapio' })]).toEqual([tipo, true]);
+      expect([tipo, avisa({ status: 'confirmado', tipo, canal: 'anotaai' })]).toEqual([tipo, false]);
+      expect([tipo, avisa({ status: 'despachado', tipo, canal: 'cardapio' })]).toEqual([tipo, null]);
+    }
+    expect(avisa({ status: 'pronto', tipo: 'entrega', canal: 'cardapio' })).toBe(true); // falta o "saiu"
+    expect(avisa({ status: 'pronto', tipo: 'retirada', canal: 'cardapio' })).toBeNull();
+    expect(avisa({ status: 'confirmado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'IFOOD' } } })).toBeNull();
+    expect(avisa({ status: 'confirmado', tipo: 'entrega' })).toBeNull(); // sem o canal, não se sabe
   });
 
   // F6 da 10ª rodada (03/12/2026): o aviso "chegando" só na entrega da LOJA e só se bate com a situação de agora.

@@ -215,8 +215,8 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   const medida = { id: 'm1', alvo: 'aparelho', alvoId: 'e1', valor: '8,4', lido: null, fotoRef: null, confirmado: false };
   const guardada = { ...medida, porta: 'tela', loja: { id: 'l1', nome: 'Loja Centro', fuso: 'America/Sao_Paulo' }, quem: { id: 'p1', nome: 'Rafael' }, nome: 'Geladeira dos molhos', em: 1_800_000_000_000, acerto: null, recusa: null };
   const comFoto = { ...guardada, lido: 4.6, fotoRef: 'https://exemplo.invalid/visor.jpg', confirmado: true };
-  const ajustes = { versao: '7', ligada: false, horasFrio: ['10:00'], expostoMinutos: 120, deNovoMinutos: 30, frioMax: null, guardarDias: 180, oleoProdutos: [], oleoInsumoId: null, amostra: false };
-  const outros = { versao: '7', ligada: true, horasFrio: ['10:00', '17:00'], expostoMinutos: 60, deNovoMinutos: 15, frioMax: 4, guardarDias: 365, oleoProdutos: ['p1'], oleoInsumoId: 'i1', amostra: true };
+  const ajustes = { versao: '7', ligada: false, horasFrio: ['10:00'], expostoMinutos: 120, deNovoMinutos: 30, frioMax: null, guardarDias: 180, oleoProdutos: [], oleoInsumoId: null, amostra: false, avisarEtiqueta: true, frasePacote: false, pacoteImpressoraId: null };
+  const outros = { versao: '7', ligada: true, horasFrio: ['10:00', '17:00'], expostoMinutos: 60, deNovoMinutos: 15, frioMax: 4, guardarDias: 365, oleoProdutos: ['p1'], oleoInsumoId: 'i1', amostra: true, avisarEtiqueta: false, frasePacote: true, pacoteImpressoraId: 'e1' };
   const noCadastro = { id: 'e1', nome: 'Freezer', tipo: 'gelo', nomeDoTipo: 'Freezer', emUso: true, versao: '3-abcdef01', horas: ['10:00'], temDeFicar: '', horasProprias: null, limite: null, servicoDe: null, servicoAte: null };
   const novo = { ...c.CADASTRO_EM_BRANCO, nome: ' Freezer ', tipo: 'gelo' };
   const balcao = { nome: 'Balcão quente', tipo: 'quente', proprias: true, horas: ['15:00', '11:30'], servicoDe: '11:30', servicoAte: '15:00', limite: '65' };
@@ -261,7 +261,7 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
     [() => api.ajustes(), 'GET /cozinha/ajustes', 'LojaDto', []],
     [() => api.ajustes('l1'), 'GET /cozinha/ajustes', 'LojaDto', ['lojaId']],
     [() => api.mudarAjustes(c.corpoDosAjustes('l1', ajustes, { ...ajustes, ligada: true })), 'PUT /cozinha/ajustes', 'AjustesDto', ['lojaId', 'ligada']],
-    [() => api.mudarAjustes(c.corpoDosAjustes('l1', ajustes, outros)), 'PUT /cozinha/ajustes', 'AjustesDto', ['lojaId', 'ligada', 'horasFrio', 'expostoMinutos', 'deNovoMinutos', 'frioMax', 'guardarDias', 'oleoProdutos', 'oleoInsumoId', 'amostra']],
+    [() => api.mudarAjustes(c.corpoDosAjustes('l1', ajustes, outros)), 'PUT /cozinha/ajustes', 'AjustesDto', ['lojaId', ...Object.keys(ajustes).filter((k) => k !== 'versao')]],
     [() => api.procurar({ que: 'produto' }), 'GET /cozinha/ajustes/procurar', 'ProcurarDto', []],
     [() => api.procurar({ que: 'insumo', busca: 'óleo', lojaId: 'l1' }), 'GET /cozinha/ajustes/procurar', 'ProcurarDto', ['busca', 'lojaId']],
     [() => api.incluirEquipamento(c.corpoDoEquipamentoNovo('e1', 'l1', novo)), 'POST /cozinha/equipamentos', 'EquipamentoNovoDto', ['lojaId']],
@@ -618,6 +618,11 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   // ───────────────────────────── o que sai de cada formulário ─────────────────────────────
   assert.deepEqual(c.corpoDaDecisao({ id: 'd', medidaId: 'm', destino: 'segue', nota: ' ok ' }), { id: 'd', medidaId: 'm', destino: 'segue', nota: 'ok' });
   assert.equal(c.corpoDosAjustes('l1', ajustes, { ...ajustes }), null, 'nada mudou, nada vai');
+  // A leitura da API anterior aos ajustes do pacote: a tela não os mostra, e salvar outro ajuste não os desliga.
+  const { avisarEtiqueta, frasePacote, pacoteImpressoraId, ...daApiAnterior } = ajustes;
+  assert.deepEqual([avisarEtiqueta, frasePacote, pacoteImpressoraId], [true, false, null], 'o aviso da etiqueta nasce ligado, e a frase do pacote, desligada');
+  const daTela = c.dosCampos('7', { ...c.nosCampos(daApiAnterior), guardarDias: '365' });
+  assert.deepEqual(c.corpoDosAjustes('l1', daApiAnterior, daTela), { versao: '7', lojaId: 'l1', guardarDias: 365 });
   // Os controles da tela guardam texto: a ida e a volta não mudam ajuste nenhum, e só o que a pessoa mexeu vai.
   assert.deepEqual(ordenada(Object.keys(c.nosCampos(ajustes))), ordenada(Object.keys(ajustes).filter((k) => k !== 'versao')), 'todo ajuste tem o seu controle');
   for (const a of [ajustes, outros]) assert.deepEqual(c.dosCampos(a.versao, c.nosCampos(a)), { ...a, horasFrio: c.naOrdemDoTurno(a.horasFrio) });
@@ -759,6 +764,7 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
     'Checklist & registros › Cozinha': () => menu.includes("label: 'Checklist & registros'") && /label: 'Cozinha'/.test(ler(join(front, 'app', 'docs', 'page.tsx'))),
     'Configurações › Impressoras e cupons': () => /label: 'Configurações'/.test(menu) && menu.includes("label: 'Impressoras e cupons'"),
     'Tarefas › Manutenção': () => /label: 'Tarefas'[^\n]*\n\s*children: \[[\s\S]*?label: 'Manutenção'/.test(menu),
+    'Configurações › Equipamentos': () => /label: 'Configurações'/.test(menu) && menu.includes("label: 'Equipamentos'"),
   };
   const citados = new Set();
   for (const texto of [...telas.map(ler), servidor]) for (const [achado] of semComentario(texto).matchAll(/(Configurações|Checklist & registros|Tarefas|Estoque|Cadastros) › [A-ZÀ-Ú][^."'`<>,;:()&{}|]*/g)) citados.add(achado.trim());
