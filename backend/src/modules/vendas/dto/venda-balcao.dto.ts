@@ -6,6 +6,7 @@ import {
   IsIn,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -58,6 +59,10 @@ export class PagamentoDto {
   @IsOptional()
   @IsBoolean()
   recebidoForaDaMaquininha?: boolean;
+  // Só no Pix transferido: o comprovante visto, se o dono já confirmou e quem pagou (`common/pix-transferido.ts` confere cada campo).
+  @IsOptional()
+  @IsObject()
+  conferencia?: Record<string, unknown>;
 }
 
 export class VendaBalcaoDto {

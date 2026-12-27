@@ -4494,6 +4494,8 @@ const SO_NUVEM = new Set([
   'dados_codigo',
   'dados_arquivo',
   'dados_pin',
+  // O que o presidente respondeu de cada Pix transferido (mig 639, @cloud-only): a conta é dele, e a loja não tem esta tabela.
+  'pix_transferido_resposta',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
   // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
   // existe na nuvem (mig 499), e só ela grava e lê.

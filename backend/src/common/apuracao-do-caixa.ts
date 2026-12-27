@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { paraCentavos, somarCentavos } from '../util/dinheiro';
-import { formaDoCaixa, somarPorFormaDoCaixa } from './forma-do-caixa';
+import { formaDoCaixa, naoEntraNoCaixa, somarPorFormaDoCaixa } from './forma-do-caixa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -83,13 +83,14 @@ export async function lerMovimentoDaSessao(db: any, tenantId: string, sessaoId: 
 
 /**
  * O ESPERADO por forma da sessão, em centavos: o movimento de cada forma pela chave de conferência e a abertura no dinheiro.
- * É a conta do fechamento — e da reconciliação, que a refaz depois para comparar com o que ficou gravado.
+ * É a conta do fechamento — e da reconciliação, que a refaz depois para comparar com o que ficou gravado. O Pix transferido fica de
+ * fora: foi direto para a conta do dono (`foraDoCaixaDaSessao` o mostra à parte).
  */
 export function esperadoPorFormaDaSessao(linhas: MovimentoDaFormaCrua[], valorAbertura: string | number | null | undefined): Record<string, number> {
   const crus: Record<string, number> = {};
   for (const x of linhas) crus[x.forma] = paraCentavos(x.mov);
   // "Dinheiro" (venda do balcão) e "dinheiro" (delivery, sangria) são a mesma linha (PDV-C-01).
-  const esperado = somarPorFormaDoCaixa(crus);
+  const esperado = Object.fromEntries(Object.entries(somarPorFormaDoCaixa(crus)).filter(([chave]) => !naoEntraNoCaixa(chave)));
   esperado['dinheiro'] = somarCentavos(esperado['dinheiro'] ?? 0, paraCentavos(valorAbertura));
   return esperado;
 }
@@ -118,6 +119,19 @@ export function apurarPorFormaDoCaixa(linhas: MovimentoDaFormaCrua[]): ApuracaoD
   }
   for (const a of porChave.values()) a.liquido = somarCentavos(a.vendas, a.estornos, a.outrasSaidas);
   return [...porChave.values()];
+}
+
+/** O que foi recebido no turno e NÃO entra no caixa: a chave, quantas vendas e o líquido em centavos (a venda desfeita desconta). */
+export type ForaDoCaixa = { chave: string; vendas: number; valor: number };
+
+/**
+ * O Pix transferido do turno, à parte (PX-1): a tela e o papel do fechamento mostram "fora do caixa", sem entrar na conta. A venda
+ * cancelada depois desconta do valor; com tudo desfeito, a linha fica (as vendas existiram), com R$ 0,00.
+ */
+export function foraDoCaixaDaSessao(linhas: MovimentoDaFormaCrua[]): ForaDoCaixa[] {
+  return apurarPorFormaDoCaixa(linhas)
+    .filter((a) => naoEntraNoCaixa(a.chave) && a.qtdVendas > 0)
+    .map((a) => ({ chave: a.chave, vendas: a.qtdVendas, valor: a.liquido }));
 }
 
 /** Os recebimentos de pedidos de DIAS ANTERIORES num turno: quantos pedidos e quanto entrou no turno por eles (centavos). */
@@ -161,6 +175,8 @@ export function rotuloDaFormaDoCaixa(chave: string): string {
     cartao: 'Cartão',
     vr: 'Vale-refeição',
     online: 'Pago online',
+    maquininha: 'Maquininha',
+    pix_transferido: 'Pix transferido',
   };
   return fixos[chave] ?? chave;
 }

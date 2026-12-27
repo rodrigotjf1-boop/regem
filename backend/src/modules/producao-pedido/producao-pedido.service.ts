@@ -2065,6 +2065,16 @@ export class ProducaoPedidoService {
               `${Number(dados.recebidosOutroDia.pedidos)} recebido${Number(dados.recebidosOutroDia.pedidos) === 1 ? '' : 's'} - ${money(dados.recebidosOutroDia.valor)}`,
             ]
           : [],
+      // O que foi recebido no turno e NÃO entra na contagem (o Pix transferido, 27/12/2026): quem confere o papel não o procura na gaveta.
+      foraDoCaixa: () =>
+        Array.isArray(dados.foraDoCaixa) && dados.foraDoCaixa.length
+          ? [
+              'Fora do caixa:',
+              ...dados.foraDoCaixa.map(
+                (f: any) => `${textoNaVia(f?.rotulo ?? '')}: ${money(f?.valor)} (${Number(f?.vendas)} venda${Number(f?.vendas) === 1 ? '' : 's'})`,
+              ),
+            ]
+          : [],
       sangriasTotal: () => (dados.sangriasTotal != null ? [`Sangrias: -${money(dados.sangriasTotal)}`] : []),
       suprimentosTotal: () => (dados.suprimentosTotal != null ? [`Suprimentos: +${money(dados.suprimentosTotal)}`] : []),
       // Com o detalhe por forma, o total compara só as formas CONTADAS (o esperado delas, o contado e a diferença); o esperado
