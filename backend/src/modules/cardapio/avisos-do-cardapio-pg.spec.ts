@@ -111,7 +111,7 @@ descrever('os avisos do prato (Postgres)', () => {
         expect([p.nome, p.avisos]).toEqual([p.nome, { texto: l.texto, aConferir: l.aConferir, cru: l.cru.resposta === 'sim' }]);
         const i = noPapel.get(p.id)!;
         expect([i.nome, i.alergenos]).toEqual([l.asterisco ? `${p.nome} *` : p.nome, l.aConferir ? `${l.texto} ${l.aConferir}` : l.texto]);
-        const achado: any = procurarNoCardapio(menu, p.nome, dados).levam.find((x) => x.id === p.id);
+        const achado = procurarNoCardapio(menu, p.nome, dados).levam.find((x: any) => x.id === p.id) as any;
         const doRobo: string = achado.alergenos;
         if (l.aviso === 'sem') expect([p.nome, doRobo]).toEqual([p.nome, expect.stringContaining('não informado')]);
         for (const a of l.contem) expect([p.nome, doRobo.toLowerCase()]).toEqual([p.nome, expect.stringContaining(a.toLowerCase())]);
