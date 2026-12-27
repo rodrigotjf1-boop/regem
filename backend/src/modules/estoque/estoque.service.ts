@@ -520,7 +520,7 @@ export class EstoqueService {
           marcas: patch.marcas as string[] | undefined,
           fornecedorIds: dto.fornecedorIds,
           fornecedorId: dto.fornecedorId,
-          conferiu: dto.rotuloConferido === true,
+          conferiu: dto.rotuloConferido === true ? 'tudo' : undefined,
         },
         ator?.colaboradorId ?? null,
       );
@@ -562,14 +562,15 @@ export class EstoqueService {
 
   /**
    * "Conferi o rótulo" (mig 628), da tela Avisos ao cliente: só os avisos do insumo, e a conferência passa a valer para as marcas e os
-   * fornecedores de agora. O insumo compartilhado pela rede também se confere com uma loja escolhida: quem tem a embalagem na mão está
-   * na loja. O resto do cadastro dele continua como em `updateItem`.
+   * fornecedores de agora. Basta uma resposta: os alérgenos conferidos, ou só o "sim" ou "não" do álcool. O insumo compartilhado pela
+   * rede também se confere com uma loja escolhida: quem tem a embalagem na mão está na loja. O resto do cadastro dele continua como em
+   * `updateItem`.
    */
   async conferirRotulo(tenantId: string, id: string, dto: ConferirRotuloDto, atual: string | null, ator: Ator) {
     const marcacao = dto.alergenos === undefined ? undefined : alergenosDoDto(dto.alergenos);
     const alcool = alcoolDoDto(dto.alcool);
     const { item, mudou } = await this.db.transaction(async (tx) => {
-      const avisos = await avisosDoInsumoMudado(tx, tenantId, id, { marcacao, alcool, conferiu: true }, ator.colaboradorId ?? null);
+      const avisos = await avisosDoInsumoMudado(tx, tenantId, id, { marcacao, alcool, conferiu: 'o_que_veio' }, ator.colaboradorId ?? null);
       const [salvo] = await tx
         .update(itemEstoque)
         .set({ ...(marcacao !== undefined ? { alergenos: marcacao } : {}), ...avisos.patch, updatedAt: new Date() })

@@ -246,6 +246,15 @@ descrever('os avisos do prato (Postgres)', () => {
       expect(linha).not.toHaveProperty('rotulo');
     });
 
+    it('"conferi com o rótulo novo" no insumo que só diz "contém álcool" não tem o que recusar', async () => {
+      const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
+      const vinho = await e.insumo('Vinho tinto', { alcool: 'sim', marcas: ['Adega Um'] });
+      await e.mudarInsumo(vinho, { marcas: ['Adega Dois'], rotuloConferido: true });
+      expect(await c.q('select alergenos, alcool, rotulo, marcas from item_estoque where id = $1', [vinho])).toEqual([
+        { alergenos: null, alcool: 'sim', rotulo: null, marcas: ['Adega Dois'] },
+      ]);
+    });
+
     it('"conferi" sem resposta nenhuma é recusado, e quem não marca nada não ganha retrato', async () => {
       const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
       const sal = await e.insumo('Sal', { marcas: ['Um'] });
@@ -290,6 +299,62 @@ descrever('os avisos do prato (Postgres)', () => {
       expect((await e.conferencia(centro)).de('Lanche')).toMatchObject({ aviso: 'ok', contem: ['Trigo'], alcool: { resposta: 'nao' } });
     });
 
+    it('só o "sim" do álcool já é uma resposta: a garrafa não traz lista de alérgenos', async () => {
+      const e = await c.empresa([
+        { nome: 'Loja Centro', uf: 'RJ' },
+        { nome: 'Loja Norte', uf: 'SP' },
+      ]);
+      const norte = e.lojas[1];
+      const sol = await e.pessoa('Sol Ferreira', 'gerente', norte);
+      const bourbon = await e.insumo('Bourbon');
+      await e.prato('Costelinha ao bourbon', { ficha: await e.ficha('Costelinha', [bourbon]) });
+      expect((await e.conferencia(norte)).de('Costelinha ao bourbon').alcool).toMatchObject({ resposta: 'nao_informado', parece: ['Bourbon'] });
+      // O insumo é da rede, e a loja está escolhida: o cadastro dele não abre por ela, e a resposta entra por aqui.
+      c.trilha.length = 0;
+      expect(await c.estoque.conferirRotulo(e.t, bourbon, { alcool: 'sim' }, norte, sol)).toEqual({ id: bourbon, nome: 'Bourbon' });
+      expect(await c.q('select alergenos, alcool, rotulo from item_estoque where id = $1', [bourbon])).toEqual([{ alergenos: null, alcool: 'sim', rotulo: null }]);
+      expect(c.trilha).toEqual([
+        expect.objectContaining({ acao: 'rotulo_conferido', atorId: sol.colaboradorId, detalhe: { nome: 'Bourbon', avisos: { alcool: { de: null, para: 'sim' } } } }),
+      ]);
+      expect((await e.conferencia(norte)).de('Costelinha ao bourbon')).toMatchObject({
+        texto: 'Alérgenos: não informado. Contém álcool.',
+        alcool: { resposta: 'sim', de: ['Bourbon'], parece: [] },
+      });
+    });
+
+    it('responder só do álcool não confere os alérgenos: a troca de marca continua esperando', async () => {
+      const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
+      const molho = await e.insumo('Molho inglês', { alergenos: conferido(['Trigo']), marcas: ['Marca A'] });
+      await e.prato('Lanche', { ficha: await e.ficha('Lanche', [molho]) });
+      await e.mudarInsumo(molho, { marcas: ['Marca B'] });
+      const doBanco = async () => (await c.q('select alergenos, rotulo from item_estoque where id = $1', [molho]))[0];
+      const antes = await doBanco();
+      expect(antes.rotulo).toMatchObject({ marcas: ['Marca A'], porNome: 'Marina Lopes', mudou: { oQue: 'marca' } });
+      const rafael = await e.pessoa('Rafael Souza', 'gerente', null);
+      for (const alcool of ['sim', 'nao'] as const) {
+        await c.estoque.conferirRotulo(e.t, molho, { alcool }, null, rafael);
+        expect([alcool, await doBanco()]).toEqual([alcool, antes]);
+        expect((await e.conferencia()).de('Lanche')).toMatchObject({ aviso: 'conferir', conferidoPor: 'Marina Lopes', falta: 'Molho inglês trocou de marca em 19/01' });
+      }
+      // O "não" foi dito com o rótulo novo ainda por conferir: para o cliente, continua "não informado".
+      expect((await e.conferencia()).de('Lanche').alcool.resposta).toBe('nao_informado');
+      await c.estoque.conferirRotulo(e.t, molho, { alergenos: conferido(['Trigo']) }, null, rafael);
+      expect((await e.conferencia()).de('Lanche')).toMatchObject({ aviso: 'ok', conferidoPor: 'Rafael Souza', alcool: { resposta: 'nao' } });
+    });
+
+    it('o "não" que é a única resposta se confere de novo pela mesma pergunta', async () => {
+      const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
+      const extrato = await e.insumo('Extrato de baunilha', { alcool: 'nao', marcas: ['Marca A'] });
+      await e.prato('Pudim', { ficha: await e.ficha('Pudim', [extrato]) });
+      const alcool = async () => (await e.conferencia()).de('Pudim').alcool.resposta;
+      expect(await alcool()).toBe('nao');
+      await e.mudarInsumo(extrato, { marcas: ['Marca B'] });
+      expect(await alcool()).toBe('nao_informado');
+      await c.estoque.conferirRotulo(e.t, extrato, { alcool: 'nao' }, null, e.marina);
+      expect(await alcool()).toBe('nao');
+      expect((await c.q('select rotulo from item_estoque where id = $1', [extrato]))[0].rotulo).toMatchObject({ marcas: ['Marca B'], mudou: null });
+    });
+
     it('sem resposta é recusado, e o insumo de outra loja ou de outra empresa não existe', async () => {
       const e = await c.empresa([
         { nome: 'Loja Centro', uf: 'RJ' },
@@ -302,11 +367,18 @@ descrever('os avisos do prato (Postgres)', () => {
       const tudo = { alergenos: conferido(['Soja']), alcool: 'nao' };
       expect(await conferir(e.t, norte, tudo, e.marina)).toMatchObject({ status: 404 });
       expect(await conferir(outra.t, null, tudo, outra.marina)).toMatchObject({ status: 404 });
-      for (const vazio of [{}, { alergenos: null, alcool: null }, { alcool: 'sim' }, { alergenos: { ...conferido(['Soja']), conferido: false } }])
-        expect([vazio, (await conferir(e.t, centro, vazio, e.marina)).status]).toEqual([vazio, 400]);
-      expect(await c.q('select alergenos, alcool, rotulo from item_estoque where id = $1', [doCentro])).toEqual([{ alergenos: null, alcool: null, rotulo: null }]);
+      const semResposta = [{}, { alcool: null }, { alergenos: null, alcool: null }, { alergenos: { ...conferido(['Soja']), conferido: false } }];
+      const doBanco = async () => (await c.q('select alergenos, alcool, rotulo, updated_at from item_estoque where id = $1', [doCentro]))[0];
+      for (const vazio of semResposta) expect([vazio, (await conferir(e.t, centro, vazio, e.marina)).status]).toEqual([vazio, 400]);
+      expect(await doBanco()).toMatchObject({ alergenos: null, alcool: null, rotulo: null });
       await c.estoque.conferirRotulo(e.t, doCentro, tudo as any, centro, e.marina);
-      expect((await c.q('select alcool from item_estoque where id = $1', [doCentro]))[0].alcool).toBe('nao');
+      const respondido = await doBanco();
+      expect(respondido).toMatchObject({ alcool: 'nao', rotulo: { porNome: 'Marina Lopes' } });
+      // Com a resposta de outra pessoa já gravada, o pedido vazio também não confere nada: nem renova a data, nem troca quem conferiu.
+      const rafael = await e.pessoa('Rafael Souza', 'gerente', centro);
+      c.trilha.length = 0;
+      for (const vazio of semResposta) expect([vazio, (await conferir(e.t, centro, vazio, rafael)).status]).toEqual([vazio, 400]);
+      expect([await doBanco(), c.trilha]).toEqual([respondido, []]);
     });
   });
 

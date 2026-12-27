@@ -20,8 +20,11 @@ export interface AvisosQueVieram {
   /** A lista N:N, ou o campo antigo de um fornecedor só (que troca a lista inteira). */
   fornecedorIds?: string[];
   fornecedorId?: string | null;
-  /** "Conferi com o rótulo novo". */
-  conferiu?: boolean;
+  /**
+   * O que a pessoa conferiu. 'tudo' = "conferi com o rótulo novo", do cadastro: as respostas gravadas valem para a embalagem de agora.
+   * 'o_que_veio' = a tela dos avisos: vale só o que ela respondeu, e responder do álcool não confere os alérgenos.
+   */
+  conferiu?: 'tudo' | 'o_que_veio';
 }
 
 /** O que mudou, para a trilha de quem mexeu. */
@@ -88,6 +91,9 @@ export async function avisosDoInsumoMudado(
 ): Promise<{ patch: { alcool?: Alcool; rotulo?: RetratoDoRotulo | null }; mudou: MudancaDosAvisos | null }> {
   const mexe = [veio.marcacao, veio.alcool, veio.marcas, veio.fornecedorIds, veio.fornecedorId].some((v) => v !== undefined) || veio.conferiu;
   if (!mexe) return { patch: {}, mudou: null };
+  // Pelo que VEIO, e não por como o insumo ficaria: o pedido vazio não confere o que outra pessoa respondeu antes. Só o "sim" ou o "não"
+  // do álcool já basta: a garrafa não traz lista de alérgenos.
+  if (veio.conferiu === 'o_que_veio' && !veio.marcacao?.conferido && !veio.alcool) throw semResposta();
   const [atual] = await tx
     .select({ alergenos: itemEstoque.alergenos, alcool: itemEstoque.alcool, rotulo: itemEstoque.rotulo, marcas: itemEstoque.marcas, fornecedorId: itemEstoque.fornecedorId })
     .from(itemEstoque)
@@ -111,9 +117,11 @@ export async function avisosDoInsumoMudado(
     marcas: veio.marcas ?? antes.marcas,
     fornecedores: veio.fornecedorIds !== undefined ? unicos(veio.fornecedorIds) : veio.fornecedorId !== undefined ? unicos([veio.fornecedorId]) : antes.fornecedores,
   };
-  if (veio.conferiu && !depois.marcacao?.conferido && depois.alcool !== 'nao') throw semResposta();
+  if (veio.conferiu === 'tudo' && !depois.marcacao?.conferido && !depois.alcool) throw semResposta();
+  // Quem respondeu só do álcool não olhou os alérgenos: a conferência deles, se existe, continua sendo a que era.
+  const conferiu = veio.conferiu === 'tudo' || (veio.conferiu === 'o_que_veio' && (!!veio.marcacao?.conferido || !depois.marcacao?.conferido));
   const em = new Date(Date.now()).toISOString();
-  const rotulo = retratoAoGravar({ antes, depois, conferiu: veio.conferiu === true, em, por: autorId, porNome: null });
+  const rotulo = retratoAoGravar({ antes, depois, conferiu, em, por: autorId, porNome: null });
   if (rotulo?.em === em) rotulo.porNome = await nomeDaPessoa(tx, tenantId, autorId);
   return {
     patch: { ...(veio.alcool !== undefined ? { alcool: veio.alcool } : {}), ...(rotulo !== undefined ? { rotulo } : {}) },
