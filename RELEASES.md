@@ -22,6 +22,23 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Achados do vigia de código (26/12; ERR-2034 a ERR-2038; sem migration) — depois do `.exe` 1.30.24; PEDE `.zip` E `.exe`.** **No servidor
+  da loja:** a função de cada pessoa, o setor de cada função e o "Peça também" deixam de sumir depois de salvar o cadastro na nuvem — a loja adota a
+  linha recriada (`edge/pull-chave-de-negocio.mjs`) e relê as três tabelas do zero UMA vez na primeira partida (`reparo_vinculos_de_funcao_v1`, poucas
+  linhas), o que devolve os vínculos que ela já tinha pulado. **Na nuvem, com o deploy:** salvar o cadastro não recria mais o vínculo que não mudou (já
+  basta para não perder outros, mesmo com a loja na versão antiga); o atendente avisa o que mudou na troca pelo trio (rodar a avaliação do atendente no
+  Console depois do deploy); a entrega cancelada logo depois de sair volta a avisar o cliente; o código de entrega do iFood sai da telemetria. Sem APK.
+
+- **O dia especial com uma hora para o delivery e outra para a retirada (26/12; ERR-2033; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do
+  merge; a tela do servidor da loja leva com o `.zip`.** O dia salvo pela nuvem desce para a loja como duas linhas que a 1.30.23 já
+  entende (uma da entrega, uma da retirada): o cardápio, a escala e a cozinha dela seguem certos. Até o `.zip`, a tela aberta pelo
+  servidor da loja mostra esse dia em duas linhas e a caixa dela só aceita uma hora. Sem `.exe` e sem APK.
+
+- **A resposta do atendente que saía cortada quando o link virava botão, e a bolinha das conversas (26/12; ERR-2041; sem migration) — depois do
+  `.exe` 1.30.24; o atendente só na nuvem, com o deploy do merge; a tela do servidor da loja leva a bolinha com o `.zip`.** "Quer pedir pelo cardápio
+  online? É só" volta a sair inteira ("É só pelo botão abaixo."). Na lista de Delivery › WhatsApp, o nome só de emoji mostra o emoji, e
+  não "�", e o nome que não se vê mostra o telefone. Sem `.exe` e sem APK.
+
 - **Certidões, caixas do governo e o Diário da Justiça, fases G1 a G3 (26/12; mig 621, só nuvem) — depois do `.exe` 1.30.23; vale na
   nuvem com o deploy do merge, desligada até `CERTIDOES_E_CAIXAS=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede
   `.exe`: as tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Antes de ligar: a avaliação do Mister no
