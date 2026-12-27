@@ -12,6 +12,7 @@ import { Shell } from '@/components/app-shell/shell';
 import { temPermissao } from '@/components/cozinha/pecas';
 import { MedidasDoTurno } from '@/components/tarefa/medidas-do-turno';
 import { NovaTarefaForm } from '@/components/tarefa/nova-tarefa-form';
+import { SaudeParaConfirmar } from '@/components/tarefa/saude-para-confirmar';
 import { TarefaModal } from '@/components/tarefa/tarefa-modal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -121,6 +122,8 @@ export default function MeuDiaPage() {
       <p className="mb-4 min-h-5 text-sm capitalize text-muted-foreground">{dataLabel}</p>
       {/* A temperatura que alguém tem de medir agora. Com a rotina das medidas desligada, nada aparece aqui. */}
       {temPermissao('checklist') && <MedidasDoTurno />}
+      {/* O treino e o equipamento que só quem entrou confirma. Sem nada esperando por ela, nada aparece aqui. */}
+      <SaudeParaConfirmar />
       {erro && (
         <p role="alert" className="mb-4 text-destructive">
           {erro}
