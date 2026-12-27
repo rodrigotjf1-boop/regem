@@ -76,6 +76,10 @@
   e "NADA A COBRAR" na via; o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou; e a faixa "Caixa de
   entregas fechado" do Painel, que num celular estreito espremia o texto (ERR-2004). A forma de pagamento certa na nota fiscal vale nos
   dois lados. Sem `.exe` e sem APK.
+- **A resposta do atendente que saía cortada quando o link virava botão, e a bolinha das conversas (26/12; ERR-2041; sem migration) —
+  o atendente só na nuvem, com o deploy do merge; a tela do servidor da loja leva a bolinha com o `.zip`.** "Quer pedir pelo cardápio
+  online? É só" volta a sair inteira ("É só pelo botão abaixo."). Na lista de Delivery › WhatsApp, o nome só de emoji mostra o emoji, e
+  não "�", e o nome que não se vê mostra o telefone. Sem `.exe` e sem APK.
 - **A noite de Natal do atendente e o robô do outro lado (26/12; ERR-2009 a ERR-2017; sem migration) — só na nuvem, com o deploy do
   merge.** O robô de outra empresa não abre mais caso para a equipe; o pedido que começou antes do fechamento termina também com o
   agendado ligado; o horário do feriado dentro da semana; a retirada pronta com a loja fechada; o que a equipe respondeu; o bairro
