@@ -162,7 +162,7 @@ comment on column pedido_manutencao.aparelho_id is 'O aparelho do cadastro únic
 comment on table manutencao_config is
   'Manutenção preventiva (mig 627): os ajustes da loja. O aviso nasce desligado. Id = uuidDeChave(''manutencao_config'', tenant_id, unidade_id)';
 comment on column manutencao_config.prazo_curto is 'Duas vezes antes da hora: propor (um prazo menor) | avisar (só avisar)';
-comment on column manutencao_config.tarefas is 'As tarefas do checklist (tarefa_def) que aparecem em "Todo dia, no checklist"';
+comment on column manutencao_config.tarefas is 'Os nomes das tarefas de todo dia que a agenda mostra (a tarefa nasce de novo a cada dia, em Tarefas: o que se repete é o nome)';
 comment on table manutencao_servico is
   'Manutenção preventiva (mig 627): o que tem data. A próxima data é calculada da última vez, nunca gravada. Sem origem, não há prazo';
 comment on column manutencao_servico.chave is 'O serviço da lista de sugestões; outro = escrito pela pessoa';

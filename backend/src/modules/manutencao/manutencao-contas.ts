@@ -153,14 +153,20 @@ export type MotivoSemData = 'sem_prazo' | 'sem_ultima' | 'sem_quanto_cabe' | 'se
 const piso = (q: number): number => Math.floor(q + Math.max(1e-9, Math.abs(q) * 1e-12));
 
 /**
- * O dia em que enche. Conta do dia em que se viu quanto tinha, ou da última coleta (que esvaziou): não anda para a frente com o passar
- * dos dias. No mesmo dia, vale o que foi anotado por último.
+ * De onde a conta parte: o dia em que se viu quanto tinha, ou o da última coleta (que esvaziou). No mesmo dia, vale o que foi anotado por
+ * último. Nulo = ninguém disse nada ainda.
  */
-export function encheEm(r: Recipiente, coleta: Pick<Registro, 'dia' | 'em'> | null): { dia: string } | { motivo: MotivoSemData } {
-  if (r.cabe === null || !(r.cabe > 0)) return { motivo: 'sem_quanto_cabe' };
+export function baseDoRecipiente(r: Recipiente, coleta: Pick<Registro, 'dia' | 'em'> | null): { dia: string; tem: number; coleta: boolean } | null {
   const viu = r.tem !== null && r.temNoDia !== null ? { dia: r.temNoDia, em: r.temEm ?? 0, tem: r.tem } : null;
   const esvaziou = coleta && (!viu || coleta.dia > viu.dia || (coleta.dia === viu.dia && coleta.em >= viu.em));
-  const base = esvaziou ? { dia: coleta.dia, tem: 0 } : viu;
+  if (esvaziou) return { dia: coleta.dia, tem: 0, coleta: true };
+  return viu && { dia: viu.dia, tem: viu.tem, coleta: false };
+}
+
+/** O dia em que enche, contado dessa base: não anda para a frente com o passar dos dias. */
+export function encheEm(r: Recipiente, coleta: Pick<Registro, 'dia' | 'em'> | null): { dia: string } | { motivo: MotivoSemData } {
+  if (r.cabe === null || !(r.cabe > 0)) return { motivo: 'sem_quanto_cabe' };
+  const base = baseDoRecipiente(r, coleta);
   if (!base) return { motivo: 'sem_quanto_tem' };
   if (r.porDia === null || !(r.porDia > 0)) return { motivo: 'sem_quanto_entra' };
   return { dia: somarDias(base.dia, Math.max(0, piso((r.cabe - base.tem) / r.porDia))) };

@@ -56,6 +56,7 @@ import { ProducaoModule } from './modules/producao/producao.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { OrdemProducaoModule } from './modules/ordem-producao/ordem-producao.module';
 import { PedidoManutencaoModule } from './modules/pedido-manutencao/pedido-manutencao.module';
+import { ManutencaoModule } from './modules/manutencao/manutencao.module';
 import { DesligamentoModule } from './modules/desligamento/desligamento.module';
 import { EtiquetaValidadeModule } from './modules/etiqueta-validade/etiqueta-validade.module';
 import { ProducaoPedidoModule } from './modules/producao-pedido/producao-pedido.module';
@@ -270,6 +271,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     KdsModule,
     OrdemProducaoModule,
     PedidoManutencaoModule,
+    ManutencaoModule, // Tarefas › Manutenção: a agenda e os aparelhos (mig 627), nos dois lados — a loja anota sem internet
     DesligamentoModule,
     EtiquetaValidadeModule,
     ProducaoPedidoModule,

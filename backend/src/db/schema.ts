@@ -4645,7 +4645,7 @@ export const manutencaoConfig = pgTable('manutencao_config', {
   folgaEquipe: integer('folga_equipe').notNull().default(3),
   prazoCurto: text('prazo_curto').notNull().default('propor'), // propor | avisar
   gerenteVeValor: boolean('gerente_ve_valor').notNull().default(false),
-  tarefas: jsonb('tarefas').notNull().default([]), // ids de tarefa_def
+  tarefas: jsonb('tarefas').notNull().default([]), // os nomes das tarefas de todo dia
   mudadoPor: uuid('mudado_por'),
   mudadoPorNome: text('mudado_por_nome'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
