@@ -15,6 +15,8 @@ import {
   doCadastro, EM_FEVEREIRO, envios, escolha, GERAR, ligados, MUDAR_ITEM, NOVO_ITEM, palco, PRAZO, PRAZO_DA_FICHA, PRAZOS, R, secao, segurar, servidor, tocar, vezes,
 } from './avisos-simulados.mjs';
 
+/** O código muda a cada gravação das respostas: vem delas, nunca escrito aqui. */
+const CODIGO = R['etiquetas · lista'].etiquetas[0].codigo;
 const DO_NORTE = R['prazos · Loja Norte'];
 const DEPOIS_DO_ARROZ = R['prazos · o arroz com 3 dias'];
 const DEPOIS_DO_DOCE = R['prazos · o doce é doce'];
@@ -37,7 +39,7 @@ const SO_DA_NOVA = ['alcool', 'rotuloConferido', 'trocaDoRotulo', 'pareceAlcool'
 export default async function roteiroRotuloEEtiqueta({ nav, base, ok, foto, larguras }) {
   const { abrir, fim, abrirPainel, tirar, conferir, esc, fica, mostra, semOTrecho, foi } = palco({ nav, base, ok, foto });
 
-  const nasEtiquetas = (w, S = servidor({ prazos: DO_NORTE })) => abrir(w, { S, caminho: '/operacao?aba=etiquetas', espera: 'text=573200000291', agora: EM_FEVEREIRO });
+  const nasEtiquetas = (w, S = servidor({ prazos: DO_NORTE })) => abrir(w, { S, caminho: '/operacao?aba=etiquetas', espera: `text=${CODIGO}`, agora: EM_FEVEREIRO });
   const noEstoque = (w, S = servidor()) => abrir(w, { S, caminho: '/operacao?aba=produtos', espera: 'button[aria-label="Editar Cheddar"]', agora: EM_FEVEREIRO });
   /** A lista dos prazos, pela linha da aba. */
   async function osPrazos({ page, main }) {
@@ -403,7 +405,7 @@ export default async function roteiroRotuloEEtiqueta({ nav, base, ok, foto, larg
     await fim(t, 'com o ajuste desligado');
 
     t = await nasEtiquetas(1280, servidor({ prazos: DO_NORTE, proximas: { [PRAZOS]: ['falha'] } }));
-    await mostra(t.main, [NAO_LEU, '573200000291'], 'a leitura que falhou é dita, e a lista das etiquetas continua');
+    await mostra(t.main, [NAO_LEU, CODIGO], 'a leitura que falhou é dita, e a lista das etiquetas continua');
     await conferir(t.page, 'a leitura dos prazos que falhou', botao(t.main, 'Tentar de novo'), 'main');
     e = await gerar(t);
     await daFonte(e, ARROZ);
