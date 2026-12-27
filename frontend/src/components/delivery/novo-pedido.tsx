@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SeletorProduto, type SelecaoProduto } from '@/components/pdv/seletor-produto';
+import { ehPixTransferido } from '@/lib/pix-transferido';
 import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -57,7 +58,8 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
 
   useEffect(() => {
     api.formasPagamento().then((f: any) => {
-      const ativas = (f as any[]).filter((x) => x.ativo);
+      // O Pix transferido é de quem recebe na loja (PX-5): não é forma de um pedido a entregar.
+      const ativas = (f as any[]).filter((x) => x.ativo && !ehPixTransferido(x.nome));
       setFormas(ativas);
       if (ativas[0]) setForma(ativas[0].nome);
     }).catch(() => {});

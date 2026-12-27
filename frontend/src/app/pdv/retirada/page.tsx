@@ -11,7 +11,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CaixaPanel } from '@/components/pdv/caixa-panel';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
-import { SplitPagamento, montarPagamentos } from '@/components/pdv/split-pagamento';
+import { FormaDoRecebimento, useRecebimento } from '@/components/pdv/forma-do-recebimento';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante, avisarViaDaRetirada } from '@/lib/comprovante';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
@@ -789,39 +789,20 @@ function CobrarModal({
     aberturaDoTurno: caixaAbertaEm,
     fuso: fusoDoPedidoNoTurno(pedido.unidadeId, caixaUnidadeId, fusosDasLojas),
   });
-  const opcoes = formas.length
-    ? formas.map((f) => f.nome || f.tipo).filter(Boolean)
-    : ['Dinheiro', 'Pix', 'Crédito', 'Débito'];
-  // Inicia numa opção que EXISTE no select (senão o value controlado não casa
-  // com nenhuma <option> e o estado envia algo diferente do que aparece).
-  // Pré-seleciona pela forma UNIFICADA (Dinheiro/Pix/Cartão…) que casa com as opções.
-  const sugerida = pedido.formaPagamentoLabel || pedido.formaPagamento;
-  const [forma, setForma] = useState<string>(
-    sugerida && opcoes.includes(sugerida) ? sugerida : opcoes[0],
-  );
-  const [dividir, setDividir] = useState(false);
-  const [pagamentos, setPagamentos] = useState<{ forma: string; valor: string }[]>([
-    { forma: sugerida && opcoes.includes(sugerida) ? sugerida : opcoes[0], valor: Number(pedido.total || 0).toFixed(2) },
-  ]);
+  // Abre com a forma que o cliente escolheu no pedido (ERR-2061), pela mesma peça do "Finalizar e pagar" do delivery.
+  const r = useRecebimento({ naPorta: pedido.naPorta, cadastro: formas, total: Number(pedido.total || 0) });
 
   async function confirmar() {
-    const pags = montarPagamentos(dividir, pagamentos);
-    if (dividir) {
-      const soma = (pags ?? []).reduce((s, p) => s + p.valor, 0);
-      if (!pags?.length || Math.abs(soma - Number(pedido.total || 0)) > 0.01) {
-        toast.error('A soma das formas precisa fechar o total do pedido.');
-        return;
-      }
-    }
+    const corpo = r.corpo(false);
     setBusy(true);
     try {
       if (modo === 'receber') {
-        await api.receberPagamentoTotem(pedido.id, forma, pags);
+        await api.receberPagamentoTotem(pedido.id, corpo);
         toast.success('Pagamento recebido. Pedido foi pra produção.');
       } else {
-        const r = await api.entregarBalcao(pedido.id, forma, pags);
-        toast.success('Cobrado e entregue. Valor no seu caixa.');
-        avisarViaDaRetirada(r);
+        const v = await api.entregarBalcao(pedido.id, corpo);
+        toast.success(r.temPix ? 'Cobrado e entregue. O Pix transferido fica fora do caixa.' : 'Cobrado e entregue. Valor no seu caixa.');
+        avisarViaDaRetirada(v);
       }
       onDone();
     } catch (e: any) {
@@ -852,19 +833,12 @@ function CobrarModal({
           pago em outro turno, não cobre de novo: fale com o gerente.
         </p>
       )}
-      <SplitPagamento
-        opcoes={opcoes}
-        total={Number(pedido.total || 0)}
-        formaUnica={forma}
-        onFormaUnica={setForma}
-        dividir={dividir}
-        onDividir={setDividir}
-        pagamentos={pagamentos}
-        onPagamentos={setPagamentos}
-      />
+      <div className="mt-3">
+        <FormaDoRecebimento r={r} />
+      </div>
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose} disabled={busy}>Cancelar</Button>
-        <Button onClick={confirmar} disabled={busy || !temCaixa}>
+        <Button onClick={confirmar} disabled={busy || !temCaixa || !!r.falta}>
           {modo === 'receber' ? 'Receber e produzir' : 'Confirmar'}
         </Button>
       </div>

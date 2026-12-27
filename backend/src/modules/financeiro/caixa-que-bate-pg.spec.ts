@@ -182,6 +182,10 @@ descrever('o caixa que bate e o Pix transferido (Postgres)', () => {
     const d: any = await relatorios.turnoDetalhe(T, x.sessao, true);
     expect(d.foraDoCaixa).toEqual([{ forma: 'Pix transferido', chave: 'pix_transferido', qtd: 1, total: 50 }]);
     expect(d.porForma.map((f: any) => f.chave)).toEqual(['dinheiro']);
+    // Na lista dos fechamentos também, e só neste turno.
+    const lidos = (await financeiro.fechamentos(T)) as any[];
+    expect(lidos.find((l) => l.id === x.sessao).foraDoCaixa).toEqual(r.foraDoCaixa);
+    expect(lidos.filter((l) => l.foraDoCaixa.length).map((l) => l.id)).toEqual([x.sessao]);
   });
 
   it('na comanda: sem a conferência não fecha; com ela, entra direto, e o nome que a comanda já tem fica', async () => {

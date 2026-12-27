@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull, ne, sql } from 'drizzle-orm';
 import { ehGestor } from '../../auth/niveis';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { exigirContaConferida, type OpcoesDaPorta } from '../../common/contas-conferidas';
@@ -40,6 +40,7 @@ import { formaDoCaixa, naoEntraNoCaixa, somarPorFormaDoCaixa } from '../../commo
 import {
   esperadoPorFormaDaSessao,
   foraDoCaixaDaSessao,
+  lerForaDoCaixaDasSessoes,
   lerMovimentoDaSessao,
   lerRecebimentosDeOutroDia,
   rotuloDaFormaDoCaixa,
@@ -1869,12 +1870,21 @@ export class FinanceiroService {
     return row;
   }
 
+  // O Pix transferido se desativa, não se remove: sem a forma, a lista do que o dono ainda tem a conferir sumia da tela.
   async removerFormaPagamento(tenantId: string, id: string) {
     const [row] = await this.db
       .delete(formaPagamento)
-      .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)))
+      .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId), ne(formaPagamento.tipo, PIX_TRANSFERIDO)))
       .returning();
-    if (!row) throw new BadRequestException('Forma não encontrada.');
+    if (!row) {
+      const [ficou] = await this.db
+        .select({ id: formaPagamento.id })
+        .from(formaPagamento)
+        .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)));
+      throw new BadRequestException(
+        ficou ? 'O Pix transferido não se remove: a lista do que já entrou na conta do dono fica nele. Desative a forma.' : 'Forma não encontrada.',
+      );
+    }
     return { ok: true };
   }
 
@@ -2628,11 +2638,13 @@ export class FinanceiroService {
       .where(and(...cond))
       .orderBy(desc(caixaSessao.fechadaEm))
       .limit(300);
+    const fora = await lerForaDoCaixaDasSessoes(this.db, tenantId, linhas.map((l) => l.id));
     // A leitura do turno em que o Cartão contado parece ser o total da maquininha (FT-5): só explica, o fechamento gravado não muda.
     return linhas.map(({ valoresInformados, ...f }) => {
       const l = lerCartaoComoMaquininha(valoresInformados, f.esperadoPorForma);
       return {
         ...f,
+        foraDoCaixa: (fora.get(f.id) ?? []).map((x) => ({ chave: x.chave, rotulo: rotuloDaFormaDoCaixa(x.chave), vendas: x.vendas, valor: paraReais(x.valor) })),
         leitura: l && {
           juntas: l.juntas.map(rotuloDaFormaDoCaixa),
           contado: paraReais(l.contado),

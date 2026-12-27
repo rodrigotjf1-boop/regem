@@ -7,18 +7,14 @@ import { enderecoDasFormas, lerEnderecoDasFormas, type AbaDasFormas, type LugarN
 import { Partes } from '@/components/ui/partes';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
+import { PixTransferidoSecao } from '@/components/financeiro/pix-transferido-secao';
 import { TaxasDoMesSecao } from './taxas-do-mes';
 
-// AS PARTES DE FORMAS DE PAGAMENTO (CN-1): "Formas", que é a tela de sempre, e "Taxas do mês". Com a conciliação desligada, no servidor da
-// loja e para quem não é presidente nem gerente, não há faixa nenhuma. A tela de sempre fica montada por trás: o que a pessoa já leu e
+// AS PARTES DE FORMAS DE PAGAMENTO (CN-1): "Formas", que é a tela de sempre, "Taxas do mês" (com a conciliação ligada) e "Pix transferido"
+// (o presidente, quando a forma existe — PX-4). Sem nenhuma das duas, no servidor da loja e para os outros perfis, não há faixa. A tela de sempre fica montada por trás: o que a pessoa já leu e
 // mexeu nela continua lá quando volta.
 
-const PARTES: { key: AbaDasFormas; label: string }[] = [
-  { key: 'formas', label: 'Formas' },
-  { key: 'taxas', label: 'Taxas do mês' },
-];
-
-export function AbasDasFormas({ children }: { children: React.ReactNode }) {
+export function AbasDasFormas({ temPixTransferido, children }: { temPixTransferido: boolean; children: React.ReactNode }) {
   /** Nulo: ainda não se sabe se a conciliação existe aqui. */
   const [disponivel, setDisponivel] = useState<boolean | null>(null);
   const [lugar, setLugar] = useState<LugarNasFormas>({ aba: 'formas', mes: null, recebivel: null });
@@ -42,13 +38,22 @@ export function AbasDasFormas({ children }: { children: React.ReactNode }) {
   };
 
   const nasTaxas = lugar.aba === 'taxas' && disponivel !== false;
+  // `disponivel` nulo é também o primeiro desenho, igual no servidor e no navegador: o perfil só se lê depois.
+  const temPix = temPixTransferido && disponivel !== null && !NO_SERVIDOR_DA_LOJA && getCategoria() === 'presidente';
+  const noPix = lugar.aba === 'pix' && temPix;
+  const partes: { key: AbaDasFormas; label: string }[] = [
+    { key: 'formas', label: 'Formas' },
+    ...(disponivel ? [{ key: 'taxas' as const, label: 'Taxas do mês' }] : []),
+    ...(temPix ? [{ key: 'pix' as const, label: 'Pix transferido' }] : []),
+  ];
   return (
     <div className="space-y-4">
-      {disponivel && <Partes partes={PARTES} ativa={lugar.aba} aoEscolher={escolher} rotulo="Partes de Formas de pagamento" />}
-      <div key="formas" hidden={nasTaxas}>
+      {partes.length > 1 && <Partes partes={partes} ativa={noPix || nasTaxas ? lugar.aba : 'formas'} aoEscolher={escolher} rotulo="Partes de Formas de pagamento" />}
+      <div key="formas" hidden={nasTaxas || noPix}>
         {children}
       </div>
       {nasTaxas && (disponivel ? <TaxasDoMesSecao key="taxas" inicial={lugar} /> : <SkeletonList key="esperando" rows={4} />)}
+      {noPix && <PixTransferidoSecao key="pix" />}
     </div>
   );
 }

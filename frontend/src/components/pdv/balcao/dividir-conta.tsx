@@ -4,9 +4,12 @@ import { useId, useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { InputMoeda } from '@/components/ui/input-moeda';
+import { ConferenciaPixTransferido } from '@/components/pdv/conferencia-pix-transferido';
 import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { centavos, notasSugeridas, partesIguais, partesPorItem, valorDigitado } from '@/lib/balcao';
+import { chaveDoDono } from '@/lib/forma-recebida';
+import { comAConferencia, CONFERENCIA_VAZIA, ehPixTransferido, faltaNaConferencia, type ConferenciaEnviada } from '@/lib/pix-transferido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -18,6 +21,8 @@ export type PagamentoDaVenda = {
   tefPagamentoId?: string;
   /** Cartão/Pix recebido fora da maquininha numa venda com outra parte aprovada nela — o operador confirmou (FIN-R5-03, r8). */
   recebidoForaDaMaquininha?: boolean;
+  /** O que se conferiu do Pix transferido desta parte. */
+  conferencia?: ConferenciaEnviada;
 };
 type Modo = 'pessoas' | 'valor' | 'itens';
 const MODOS: [Modo, string][] = [['pessoas', 'Por pessoas'], ['valor', 'Por valor'], ['itens', 'Por item']];
@@ -55,6 +60,7 @@ export function DividirConta({
   const [donos, setDonos] = useState<Record<string, number | null>>({});
   const [formaPessoa, setFormaPessoa] = useState<string[]>([]);
   const [recebido, setRecebido] = useState('');
+  const [pix, setPix] = useState(CONFERENCIA_VAZIA);
 
   const forma = (fid: string | undefined) => formas.find((f) => f.id === fid);
   const totalC = centavos(total);
@@ -70,17 +76,20 @@ export function DividirConta({
   const soma = cobradas.reduce((a, p) => a + centavos(p.valor), 0);
   const emDinheiro = cobradas.filter((p) => forma(p.formaId)?.tipo === 'dinheiro').reduce((a, p) => a + centavos(p.valor), 0) / 100;
   const rec = recebido === '' ? null : valorDigitado(recebido);
+  const emPix = cobradas.filter((p) => ehPixTransferido(forma(p.formaId)?.nome));
+  const umPagador = emPix.length === 1; // com duas pessoas no Pix transferido, um nome só não diz de quem é
 
   let motivo = '';
   if (soma < totalC) motivo = `Faltam ${brl((totalC - soma) / 100)} para fechar o total`;
   else if (soma > totalC) motivo = `Os pagamentos passam ${brl((soma - totalC) / 100)} do total`;
   else if (cobradas.some((p) => !forma(p.formaId))) motivo = modo === 'valor' ? 'Escolha a forma de cada pagamento' : 'Escolha a forma de cada pessoa';
   else if (emDinheiro > 0 && rec != null && centavos(rec) < centavos(emDinheiro)) motivo = 'O recebido é menor que a parte em dinheiro';
+  else if (emPix.length) motivo = faltaNaConferencia(pix);
 
   const receber = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (motivo || enviando) return;
-    aoReceber(cobradas.map((p) => ({ forma: forma(p.formaId).nome, valor: p.valor, formaPagamentoId: p.formaId })));
+    aoReceber(comAConferencia(cobradas.map((p) => ({ forma: forma(p.formaId).nome, valor: p.valor, formaPagamentoId: p.formaId })), pix, umPagador));
   };
 
   const campo = 'h-12 min-w-0 rounded-md border border-input bg-card px-2 text-base';
@@ -269,6 +278,15 @@ export function DividirConta({
               {rec == null ? 'informe o recebido para ver o troco.' : centavos(rec) < centavos(emDinheiro) ? <>faltam <b className="font-mono text-destructive">{brl(emDinheiro - rec)}</b></> : <>troco <b className="font-mono text-ok">{brl(rec - emDinheiro)}</b></>}
             </p>
           </div>
+        )}
+
+        {emPix.length > 0 && (
+          <section aria-label="Pix transferido" className="space-y-2 rounded-lg border border-border bg-card p-3">
+            <p className="text-base font-semibold">
+              Pix transferido <b className="font-mono">{brl(emPix.reduce((a, p) => a + centavos(p.valor), 0) / 100)}</b>
+            </p>
+            <ConferenciaPixTransferido valor={pix} aoMudar={setPix} chave={chaveDoDono(formas)} comNome={umPagador} />
+          </section>
         )}
       </form>
     </Dialogo>

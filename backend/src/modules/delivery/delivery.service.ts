@@ -95,6 +95,7 @@ import {
   fraseJaTemQuemLeva,
   pedeQuemLeva,
   type ParteNoDespacho,
+  formasNaPorta,
 } from './acerto-entregador';
 import type { EntregaNoDespacho, ResultadoDoDespachoNoKds } from '../producao-pedido/despachante-do-kds';
 import { rawDoPagamento } from './raw-do-pagamento';
@@ -2093,6 +2094,8 @@ export class DeliveryService {
       clientePedidosCount: r.clienteTelefone ? counts.get(r.clienteTelefone) ?? 1 : 1,
       // Forma de pagamento unificada (rótulo do Regem) — o campo cru fica em formaPagamento.
       formaPagamentoLabel: normalizarFormaPagamento(r.formaPagamento, r.raw).label,
+      // Com que forma ele paga na porta: a janela de receber abre nela (ERR-2061).
+      naPorta: formasNaPorta(r),
       // O desconto em linhas com o nome de cada uma ("Desconto plano fidelidade" separado do cupom), prontas para a gaveta e a conferência.
       descontoLinhas: linhasDeDesconto(r),
     }));

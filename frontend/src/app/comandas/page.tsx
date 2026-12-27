@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken } from '@/lib/api';
+import { chaveDoDono, formaParaEnviar, formasParaReceber, type FormaDoCadastro } from '@/lib/forma-recebida';
+import { ehPixTransferido, type ConferenciaEnviada } from '@/lib/pix-transferido';
 import { totalDaVenda } from '@/lib/total-da-venda';
+import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -31,7 +34,10 @@ export default function ComandasPage() {
   const [qtd, setQtd] = useState('1');
 
   const [taxa, setTaxa] = useState(false);
-  const [forma, setForma] = useState('dinheiro');
+  // As formas ligadas no cadastro (eram três fixas, e nem o vale nem o Pix transferido apareciam); sem elas, as de sempre.
+  const [formas, setFormas] = useState<FormaDoCadastro[]>(() => formasParaReceber(null));
+  const [forma, setForma] = useState('');
+  const [conferindoPix, setConferindoPix] = useState(false);
 
   const reloadLista = useCallback(async () => {
     setErro('');
@@ -50,6 +56,7 @@ export default function ComandasPage() {
       return;
     }
     reloadLista();
+    api.formasPagamento().then((f: any) => setFormas(formasParaReceber(f))).catch(() => {});
   }, [reloadLista, router]);
 
   async function abrirSel(id: string) {
@@ -126,13 +133,17 @@ export default function ComandasPage() {
     }
   }
 
-  async function fechar() {
-    if (!sel) return;
+  async function fechar(conferencia?: ConferenciaEnviada) {
+    if (!sel || !forma) return;
+    if (!conferencia && ehPixTransferido(forma)) return setConferindoPix(true);
     try {
       const r: any = await api.fecharComanda(sel.id, {
-        forma,
+        forma: formaParaEnviar(forma, formas),
         taxaServicoPct: taxa ? 10 : 0,
+        conferencia,
       });
+      setConferindoPix(false);
+      setForma('');
       alert(`Comanda fechada · ${brl(r.total)}`);
       setSel(null);
       setTaxa(false);
@@ -249,10 +260,10 @@ export default function ComandasPage() {
                 Taxa de serviço 10% <span className="text-muted-foreground">(opcional)</span>
               </label>
               <div className="flex flex-wrap gap-1.5">
-                {['dinheiro', 'pix', 'cartao'].map((fmt) => (
-                  <button key={fmt} type="button" onClick={() => setForma(fmt)}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium capitalize ${forma === fmt ? 'border-primary bg-primary/15 text-primary' : 'border-border'}`}>
-                    {fmt}
+                {formas.map((f) => (
+                  <button key={f.nome} type="button" onClick={() => setForma(f.nome)} aria-pressed={forma === f.nome}
+                    className={`min-h-11 max-w-full break-words rounded-md border px-3 py-1 text-sm font-medium ${forma === f.nome ? 'border-primary bg-primary/15' : 'border-border'}`}>
+                    {f.nome}
                   </button>
                 ))}
               </div>
@@ -260,9 +271,12 @@ export default function ComandasPage() {
                 <span className="font-semibold">Total</span>
                 <span className="font-mono text-xl font-bold">{brl(total)}</span>
               </div>
-              <Button type="button" size="lg" className="w-full" onClick={fechar} disabled={(sel.itens ?? []).length === 0}>
-                Fechar e receber
+              <Button type="button" size="lg" className="w-full" onClick={() => void fechar()} disabled={(sel.itens ?? []).length === 0 || !forma}>
+                {(sel.itens ?? []).length > 0 && !forma ? 'Escolha a forma de pagamento' : 'Fechar e receber'}
               </Button>
+              {conferindoPix && (
+                <ReceberPixTransferido valor={total} chave={chaveDoDono(formas)} aoFechar={() => setConferindoPix(false)} aoConfirmar={(c) => void fechar(c)} />
+              )}
             </div>
           </Card>
         ) : (

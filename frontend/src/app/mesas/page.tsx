@@ -13,6 +13,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SeletorProduto, type SelecaoProduto } from '@/components/pdv/seletor-produto';
+import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
+import { chaveDoDono } from '@/lib/forma-recebida';
+import { ehPixTransferido, type ConferenciaEnviada } from '@/lib/pix-transferido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -27,6 +30,8 @@ export default function MesasPage() {
   const [enviando, setEnviando] = useState(false);
   const [formas, setFormas] = useState<any[]>([]); // formas de pagamento (cadastro)
   const [forma, setForma] = useState('');
+  // O que espera a conferência do Pix transferido: uma comanda (`id`) ou a mesa inteira (`null`).
+  const [conferindo, setConferindo] = useState<{ comanda: string | null; valor: number } | null>(null);
 
   // abrir mesa
   const [novoNum, setNovoNum] = useState('');
@@ -162,10 +167,12 @@ export default function MesasPage() {
     }
   }
 
-  async function fecharComanda(id: string) {
-    if (!confirm('Fechar esta comanda para pagamento?')) return;
+  async function fecharComanda(id: string, valor: number, conferencia?: ConferenciaEnviada) {
+    if (!conferencia && ehPixTransferido(forma)) return setConferindo({ comanda: id, valor });
+    if (!conferencia && !confirm('Fechar esta comanda para pagamento?')) return;
     try {
-      await api.fecharComanda(id, { forma });
+      await api.fecharComanda(id, { forma, conferencia });
+      setConferindo(null);
       toast.success('Comanda fechada.');
       await abrirDetalhe(sel.id);
       await reload();
@@ -174,10 +181,12 @@ export default function MesasPage() {
     }
   }
 
-  async function fecharMesa() {
-    if (!confirm('Fechar a mesa inteira? Fecha todas as comandas para pagamento.')) return;
+  async function fecharMesa(valor: number, conferencia?: ConferenciaEnviada) {
+    if (!conferencia && ehPixTransferido(forma)) return setConferindo({ comanda: null, valor });
+    if (!conferencia && !confirm('Fechar a mesa inteira? Fecha todas as comandas para pagamento.')) return;
     try {
-      const r: any = await api.fecharMesa(sel.id, { forma });
+      const r: any = await api.fecharMesa(sel.id, { forma, conferencia });
+      setConferindo(null);
       toast.success(`Mesa fechada · ${brl(r.total)}`);
       setSel(null);
       await reload();
@@ -257,7 +266,7 @@ export default function MesasPage() {
                   ))}
                 </div>
                 {(c.itens ?? []).length > 0 && (
-                  <Button type="button" size="sm" variant="ghost" className="mt-1 h-7 text-xs" onClick={() => fecharComanda(c.id)}>
+                  <Button type="button" size="sm" variant="ghost" className="mt-1 h-7 text-xs" onClick={() => void fecharComanda(c.id, Number(c.total || 0))}>
                     Fechar esta comanda
                   </Button>
                 )}
@@ -285,11 +294,20 @@ export default function MesasPage() {
               <span className="font-semibold">Total da mesa</span>
               <span className="font-mono text-xl font-bold">{brl(totalMesa)}</span>
             </div>
-            <Button type="button" size="lg" onClick={fecharMesa} disabled={totalMesa <= 0}>
+            <Button type="button" size="lg" onClick={() => void fecharMesa(totalMesa)} disabled={totalMesa <= 0}>
               Fechar mesa
             </Button>
           </Card>
         </div>
+
+        {conferindo && (
+          <ReceberPixTransferido
+            valor={conferindo.valor}
+            chave={chaveDoDono(formas)}
+            aoFechar={() => setConferindo(null)}
+            aoConfirmar={(c) => void (conferindo.comanda ? fecharComanda(conferindo.comanda, conferindo.valor, c) : fecharMesa(conferindo.valor, c))}
+          />
+        )}
 
         {/* Modal: justificativa da remoção (obrigatória, vai para o relatório) */}
         {remocao && (

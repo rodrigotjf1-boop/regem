@@ -134,6 +134,26 @@ export function foraDoCaixaDaSessao(linhas: MovimentoDaFormaCrua[]): ForaDoCaixa
     .map((a) => ({ chave: a.chave, vendas: a.qtdVendas, valor: a.liquido }));
 }
 
+/** O mesmo, de vários turnos numa consulta só: a lista de fechamentos mostra até 300. Só os turnos que têm algo fora do caixa vêm. */
+export async function lerForaDoCaixaDasSessoes(db: any, tenantId: string, sessaoIds: string[]): Promise<Map<string, ForaDoCaixa[]>> {
+  if (!sessaoIds.length) return new Map();
+  const r: any = await db.execute(sql`
+    select l.sessao_id as sessao, l.forma,
+           coalesce(sum(case when l.tipo = 'entrada' then l.valor else -l.valor end), 0) as mov,
+           coalesce(sum(l.valor) filter (where l.tipo = 'entrada' and l.estorno_de is null), 0) as vendas,
+           count(*) filter (where l.tipo = 'entrada' and l.estorno_de is null)::int as qtd_vendas,
+           coalesce(sum(case when l.tipo = 'entrada' then l.valor else -l.valor end) filter (where l.estorno_de is not null), 0) as estornos,
+           count(*) filter (where l.estorno_de is not null)::int as qtd_estornos,
+           0 as outras_saidas, 0 as qtd_outras_saidas, 0 as sangrias, 0 as qtd_sangrias, 0 as suprimentos, 0 as qtd_suprimentos
+      from lancamento_caixa l
+     where l.tenant_id = ${tenantId} and l.sessao_id in (${sql.join(sessaoIds.map((id) => sql`${id}::uuid`), sql`, `)})
+       and l.forma ~* '^ *pix[ _-]+transferido *$'
+     group by l.sessao_id, l.forma`);
+  const porSessao = new Map<string, MovimentoDaFormaCrua[]>();
+  for (const x of (r.rows ?? r) as (MovimentoDaFormaCrua & { sessao: string })[]) porSessao.set(x.sessao, [...(porSessao.get(x.sessao) ?? []), x]);
+  return new Map([...porSessao].map(([id, linhas]) => [id, foraDoCaixaDaSessao(linhas)] as const).filter(([, fora]) => fora.length > 0));
+}
+
 /** Os recebimentos de pedidos de DIAS ANTERIORES num turno: quantos pedidos e quanto entrou no turno por eles (centavos). */
 export type RecebidosDeOutroDia = { pedidos: number; valor: number };
 
