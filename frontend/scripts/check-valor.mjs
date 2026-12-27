@@ -72,7 +72,7 @@ try {
     }
   });
   caso('as telas do caixa não usam mais Number(texto.replace(",", "."))', () => {
-    for (const arq of ['caixa-panel.tsx', 'acertos-salao.tsx', 'split-pagamento.tsx']) {
+    for (const arq of ['caixa-panel.tsx', 'acertos-salao.tsx', 'forma-do-recebimento.tsx']) {
       const t = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', arq), 'utf8');
       assert.ok(!t.includes("replace(',', '.')"), `${arq} voltou a ler o valor com replace(',', '.')`);
       assert.ok(t.includes('lerValorDigitado'), `${arq} não usa lerValorDigitado`);

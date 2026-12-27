@@ -754,12 +754,13 @@ export function lerEnderecoDoBanco(busca: string): LugarNoBanco {
 export const enderecoDoBanco = (aba: AbaDoBanco = 'conciliacao', x: { mes?: string | null; recebivel?: string | null } = {}): string =>
   comBusca('/financeiro/banco', { aba: aba === 'conciliacao' && !x.recebivel && !x.mes ? null : aba, mes: x.mes, recebivel: x.recebivel });
 
-export type AbaDasFormas = 'formas' | 'taxas';
+export type AbaDasFormas = 'formas' | 'taxas' | 'pix';
 export interface LugarNasFormas { aba: AbaDasFormas; mes: string | null; recebivel: string | null }
 /** `/formas-pagamento?aba=taxas&mes=…&recebivel=…`: "Ver a taxa" abre a forma do recebível. */
 export function lerEnderecoDasFormas(busca: string): LugarNasFormas {
   const q = new URLSearchParams(busca);
-  return { aba: q.get('aba') === 'taxas' ? 'taxas' : 'formas', mes: daBusca(q, 'mes', MES), recebivel: daBusca(q, 'recebivel', CHAVE) };
+  const aba = q.get('aba');
+  return { aba: aba === 'taxas' || aba === 'pix' ? aba : 'formas', mes: daBusca(q, 'mes', MES), recebivel: daBusca(q, 'recebivel', CHAVE) };
 }
 export const enderecoDasFormas = (aba: AbaDasFormas, x: { mes?: string | null; recebivel?: string | null } = {}): string =>
-  comBusca('/formas-pagamento', { aba: aba === 'taxas' ? 'taxas' : null, mes: x.mes, recebivel: x.recebivel });
+  comBusca('/formas-pagamento', { aba: aba === 'formas' ? null : aba, mes: x.mes, recebivel: x.recebivel });

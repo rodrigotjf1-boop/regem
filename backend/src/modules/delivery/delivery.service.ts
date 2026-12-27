@@ -95,6 +95,7 @@ import {
   fraseJaTemQuemLeva,
   pedeQuemLeva,
   type ParteNoDespacho,
+  formasNaPorta,
 } from './acerto-entregador';
 import type { EntregaNoDespacho, ResultadoDoDespachoNoKds } from '../producao-pedido/despachante-do-kds';
 import { rawDoPagamento } from './raw-do-pagamento';
@@ -282,6 +283,7 @@ import { observarChamadasExternas } from '../../common/chamadas-externas';
 import { botoesDaPortaria, pedidoJaPago } from '../../common/aviso-da-portaria';
 import { sqlVistoCobreAlteracao } from '../../common/visto-do-kds';
 import { canalAvisaPeloWhatsapp, grupoDoCanal, type GrupoDoCanal } from '../../common/grupo-do-canal';
+import { conferirPixTransferido, type ConferenciaDoPixTransferido } from '../../common/pix-transferido';
 import {
   ACOES_DO_CANAL,
   aceiteJaAvisado,
@@ -344,6 +346,8 @@ function quemLevaComoLido(lido: string | null, escolhido: string | null): SQL {
 // (`RECUSAR_PEDIDO_EM_DIA_FECHADO` — nenhuma, de fábrica) não recebe mais esse pedido: ele NASCE cancelado na gravação do `ingest`.
 
 /** O dia fechado em que o pedido caiu e a integração do canal, onde a recusa fica guardada até o aplicativo aceitar. */
+/** O Pix transferido no recebimento do pedido, já conferido: na forma única ou em cada parte da divisão (na ordem dela). */
+type PixDoPedido = { unica: ConferenciaDoPixTransferido | null; partes: (ConferenciaDoPixTransferido | null)[] };
 type RecusaNoDiaFechado = { dia: string; nome: string; integracaoId: string };
 
 /**
@@ -2090,6 +2094,8 @@ export class DeliveryService {
       clientePedidosCount: r.clienteTelefone ? counts.get(r.clienteTelefone) ?? 1 : 1,
       // Forma de pagamento unificada (rótulo do Regem) — o campo cru fica em formaPagamento.
       formaPagamentoLabel: normalizarFormaPagamento(r.formaPagamento, r.raw).label,
+      // Com que forma ele paga na porta: a janela de receber abre nela (ERR-2061).
+      naPorta: formasNaPorta(r),
       // O desconto em linhas com o nome de cada uma ("Desconto plano fidelidade" separado do cupom), prontas para a gaveta e a conferência.
       descontoLinhas: linhasDeDesconto(r),
     }));
@@ -3091,6 +3097,8 @@ export class DeliveryService {
       forma?: string;
       valorRecebido?: number;
       pagamentos?: any[];
+      /** A conferência do Pix transferido, na forma única; na divisão, ela vem em cada parte. */
+      conferencia?: unknown;
       /** Quem finaliza pela tela: o pedido em rota que pede o código só conclui sem ele pelo presidente (07/12/2026). */
       quem?: QuemConclui | null;
     } = {},
@@ -3125,6 +3133,7 @@ export class DeliveryService {
       if (formaLabel) formaFinal = formaLabel;
     }
     if (!formaFinal) return { precisaConferencia: true };
+    const pix = await this.conferirPixDoPedido(tenantId, formaFinal, opts.conferencia, opts.pagamentos);
     // Registra o recebimento no caixa de entregas aberto.
     const sessaoId = await this.caixaDeEntregasAberto(tenantId);
     if (!sessaoId)
@@ -3137,6 +3146,7 @@ export class DeliveryService {
       sessaoId,
       forma: formaFinal,
       pagamentos: opts.pagamentos,
+      pix,
       valorRecebido: !opts.pagamentos?.length && formaFinal === 'dinheiro' ? opts.valorRecebido ?? null : null,
     });
     if (!recebido) {
@@ -3510,7 +3520,9 @@ export class DeliveryService {
     terminalId: string | null,
     forma?: string | null,
     pagamentos?: any[],
+    conferencia?: unknown,
   ) {
+    const pix = await this.conferirPixDoPedido(tenantId, forma, conferencia, pagamentos); // antes do aceite, que já grava
     const ped = await this.carregar(tenantId, id);
     if (ped.status === 'cancelado' || ped.status === 'concluido')
       throw new BadRequestException('Pedido não está aberto.');
@@ -3542,7 +3554,7 @@ export class DeliveryService {
     }
     // A forma escolhida no balcão → card mostra "Pagamento em [forma]". O pedido pago e o lançamento no caixa do atendente
     // entram juntos, uma vez só: o segundo toque não acha mais o pedido a pagar (ERR-579).
-    const row = await this.gravarRecebimento(tenantId, id, { sessaoId: sessao.id, forma: f, pagamentos, patch: { atendenteId: atorId ?? null } });
+    const row = await this.gravarRecebimento(tenantId, id, { sessaoId: sessao.id, forma: f, pagamentos, pix, patch: { atendenteId: atorId ?? null } });
     if (!row) throw new ConflictException('O pedido já foi pago ou mudou agora. A tela vai atualizar.');
     // A via do caixa SÓ AGORA, depois do pagamento (pedido do dono, 16/11/2026): a mesma senha, com "PAGO NO CAIXA" e a
     // forma cobrada no alto. Só no servidor da loja (a nuvem não alcança a térmica). Nunca derruba o pagamento.
@@ -3636,6 +3648,8 @@ export class DeliveryService {
     dados?: {
       forma?: string | null;
       pagamentos?: any[];
+      /** A conferência do Pix transferido, na forma única; na divisão, ela vem em cada parte. */
+      conferencia?: unknown;
       /** Quem entrega pela tela: a entrega em rota que pede o código não conclui pelo balcão (07/12/2026), só pelo presidente. */
       quem?: QuemConclui | null;
     },
@@ -3660,6 +3674,7 @@ export class DeliveryService {
     // A-pagar: precisa do caixa do atendente aberto para receber o valor.
     let sessaoId: string | null = null;
     let formaCobrada = '';
+    let pix: PixDoPedido | null = null;
     const semReceber = !ped.pago && nadaAReceberNaPorta(ped);
     if (ped.pago) {
       patch.pagoOnline = true;
@@ -3686,11 +3701,12 @@ export class DeliveryService {
         const { formaLabel } = this.linhasDoSplit(dados.pagamentos);
         if (formaLabel) formaCobrada = formaLabel;
       }
+      pix = await this.conferirPixDoPedido(tenantId, formaCobrada, dados?.conferencia, dados?.pagamentos);
     }
     // A cobrar: a divisão, a conclusão e o lançamento no caixa entram juntos, uma vez só (ERR-579).
     const lancado = { centavosNoTurno: 0 };
     const row = sessaoId
-      ? await this.gravarRecebimento(tenantId, id, { sessaoId, forma: formaCobrada, pagamentos: dados?.pagamentos, patch, lancado })
+      ? await this.gravarRecebimento(tenantId, id, { sessaoId, forma: formaCobrada, pagamentos: dados?.pagamentos, pix, patch, lancado })
       : semReceber
         ? await this.concluirSemReceber(tenantId, id, ped.status, patch)
         : (await this.db.update(pedidoExterno).set(patch).where(eq(pedidoExterno.id, id)).returning())[0];
@@ -4223,11 +4239,25 @@ export class DeliveryService {
     return lido;
   }
 
+  /**
+   * O Pix transferido no recebimento de um pedido (27/12/2026), conferido antes de qualquer gravação: na forma única, a conferência vem
+   * ao lado dela; na divisão, em cada parte. O nome de quem pagou não se pede aqui: o pedido já tem o do cliente.
+   */
+  private async conferirPixDoPedido(tenantId: string, forma: unknown, conferencia: unknown, pagamentos?: any[] | null): Promise<PixDoPedido> {
+    const linhas = this.linhasDoSplit(pagamentos).linhas;
+    const conferidas = await conferirPixTransferido(this.db, tenantId, linhas.length ? linhas : [{ forma, conferencia }]);
+    if (conferidas.some((c) => c?.pagador))
+      throw new BadRequestException('O nome de quem pagou não entra no pedido, que já tem o do cliente. Atualize a página e receba de novo.');
+    const gravar = conferidas.map((c) => c?.conferencia ?? null);
+    return linhas.length ? { unica: null, partes: gravar } : { unica: gravar[0], partes: [] };
+  }
+
   /** As formas do pagamento dividido e o rótulo combinado, sem gravar nada. */
   private linhasDoSplit(pagamentos: any[] | null | undefined) {
     const linhas = (pagamentos ?? [])
       .map((p) => ({
         forma: String(p?.forma ?? '').trim(),
+        conferencia: p?.conferencia as unknown,
         formaPagamentoId: p?.formaPagamentoId ?? null,
         valor: Number(String(p?.valor ?? '').replace(',', '.')) || 0,
       }))
@@ -4249,6 +4279,8 @@ export class DeliveryService {
       sessaoId: string;
       forma: string;
       pagamentos?: any[] | null;
+      /** A conferência do Pix transferido, já feita por `conferirPixDoPedido`. */
+      pix?: PixDoPedido | null;
       patch?: Record<string, unknown>;
       valorRecebido?: number | null;
       /** Preenchido com o que entrou no turno (centavos), para a auditoria do recebimento — da tentativa que gravou. */
@@ -4301,7 +4333,7 @@ export class DeliveryService {
           .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId)))
           .returning();
         if (row.comandaId) {
-          const lancado = await this.lancarRecebimentoNoCaixa(tx, tenantId, row.comandaId, o.sessaoId, o.forma, devidoCent, linhas, centavosPrePagos(atual.pagamentos));
+          const lancado = await this.lancarRecebimentoNoCaixa(tx, tenantId, row.comandaId, o.sessaoId, o.forma, devidoCent, linhas, centavosPrePagos(atual.pagamentos), o.pix);
           if (o.lancado) o.lancado.centavosNoTurno = lancado.centavosNoTurno;
         }
         return row;
@@ -4416,6 +4448,7 @@ export class DeliveryService {
     devidoCent: number,
     linhas: { forma: string; valor: number }[],
     prePagoCent = 0,
+    pix: PixDoPedido | null = null,
   ): Promise<{ centavosNoTurno: number }> {
     const daVenda = and(
       eq(lancamentoCaixa.tenantId, tenantId),
@@ -4450,7 +4483,7 @@ export class DeliveryService {
     }
     if (!sessaoId) return { centavosNoTurno: 0 }; // já pago antes, com a venda em mais de um lançamento: fica como está
     if (vendas.length !== 1 || devidoCent <= 0) {
-      await tx.update(lancamentoCaixa).set({ sessaoId, forma: forma || 'dinheiro' }).where(daVenda);
+      await tx.update(lancamentoCaixa).set({ sessaoId, forma: forma || 'dinheiro', conferencia: pix?.unica ?? null }).where(daVenda);
       return { centavosNoTurno: vendas.reduce((s: number, v: any) => s + Math.round(Number(v.valor || 0) * 100), 0) };
     }
     const base = vendas[0];
@@ -4471,10 +4504,16 @@ export class DeliveryService {
       const [primeira, ...resto] = linhas;
       await tx
         .update(lancamentoCaixa)
-        .set({ sessaoId, forma: primeira.forma, valor: (Math.round(primeira.valor * 100) / 100).toFixed(2) })
+        .set({
+          sessaoId,
+          forma: primeira.forma,
+          valor: (Math.round(primeira.valor * 100) / 100).toFixed(2),
+          conferencia: pix?.partes[0] ?? null,
+        })
         .where(eq(lancamentoCaixa.id, base.id));
       await tx.insert(lancamentoCaixa).values(
-        resto.map((l) => ({
+        resto.map((l, i) => ({
+          conferencia: pix?.partes[i + 1] ?? null,
           tenantId,
           unidadeId: base.unidadeId,
           comandaId,
@@ -4492,7 +4531,12 @@ export class DeliveryService {
     }
     await tx
       .update(lancamentoCaixa)
-      .set({ sessaoId, forma: linhas[0]?.forma || forma || 'dinheiro', valor: (devidoCent / 100).toFixed(2) })
+      .set({
+        sessaoId,
+        forma: linhas[0]?.forma || forma || 'dinheiro',
+        valor: (devidoCent / 100).toFixed(2),
+        conferencia: (linhas.length ? pix?.partes[0] : pix?.unica) ?? null,
+      })
       .where(eq(lancamentoCaixa.id, base.id));
     return { centavosNoTurno: devidoCent };
   }
