@@ -4,6 +4,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { cardapioConfig, pedidoExterno } from '../../db/schema';
 import { gerarCardapioPdf } from './cardapio-pdf';
+import { ASTERISCO, nomeNoCardapio } from '../../common/avisos-do-prato';
+import { lerAlergenosDoCardapio } from '../cardapio/alergenos-do-cardapio';
 import { fetchExterno } from '../../common/fetch-externo';
 import {
   CABECALHO_ASSINATURA_EVOLUTION,
@@ -1039,9 +1041,16 @@ export class WhatsappService {
     if (!categorias.length)
       throw new BadRequestException('O cardápio não tem itens ativos para enviar.');
 
+    // Cru ou mal passado (SA-9 da segurança dos alimentos): o asterisco no nome e a frase da regra no fim, como no link. Sem
+    // conseguir ler as marcas, o PDF sai como antes: é um resumo que leva ao cardápio.
+    const avisos = await lerAlergenosDoCardapio(this.db, tenantId).catch((e: any) => {
+      this.logger.warn(`PDF do cardápio: as marcas dos pratos não foram lidas (${e?.message ?? e})`);
+      return null;
+    });
+    const cru = (i: any) => avisos?.get(String(i.id))?.cru === true;
     const pdf = await gerarCardapioPdf(
-      { nome: cfg.nome || 'Cardápio', logoUrl: cfg.logo },
-      categorias,
+      { nome: cfg.nome || 'Cardápio', logoUrl: cfg.logo, ...(categorias.some((c) => c.itens.some(cru)) ? { pe: `* ${ASTERISCO}` } : {}) },
+      categorias.map((c) => ({ ...c, itens: c.itens.map((i: any) => ({ ...i, nome: nomeNoCardapio(i.nome, { cru: cru(i) }) })) })),
     );
     const arquivo = `cardapio-${(cfg.nome || 'loja').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}.pdf`;
     return { pdf, arquivo, legenda: `Cardápio · ${cfg.nome || ''}`.trim(), itens: categorias.reduce((n, c) => n + c.itens.length, 0) };

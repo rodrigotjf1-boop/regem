@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Cardapio } from './use-cardapio';
-import { brl, extrasDe, Foto, Ic, Logo, pctDesconto, Preco, seloDe } from './partes';
+import { brl, extrasDe, Foto, Ic, Logo, NomeDoPrato, pctDesconto, PeDosAvisos, Preco, seloDe } from './partes';
 import { EvFaixa, EvIcone, EvTopo } from '../eventos/contexto';
 import { avisoDaPausa } from '@/lib/pausa-dos-pedidos';
 import { quandoAbre, textosDoDiaFechado, textosDoOutroHorario, type ConjuntoDoDia, type DiaDeHoje } from '@/lib/dia-especial';
@@ -554,7 +554,7 @@ export function VitrineGaleria({ c }: { c: Cardapio }) {
                     {seloDe(p) && <span className="g-tag">{seloDe(p)}</span>}
                     {mais(p)}
                   </div>
-                  <b>{p.nome}</b>
+                  <b><NomeDoPrato p={p} /></b>
                   {p.descricao && <p>{p.descricao}</p>}
                   <span className="g-pr">
                     <Preco p={p} />
@@ -578,7 +578,7 @@ export function VitrineGaleria({ c }: { c: Cardapio }) {
                     {pctDesconto(p) > 0 ? <span className="g-tag">-{pctDesconto(p)}%</span> : seloDe(p) && <span className="g-tag">{seloDe(p)}</span>}
                     {mais(p)}
                   </div>
-                  <b>{p.nome}</b>
+                  <b><NomeDoPrato p={p} /></b>
                   <span className="g-pr">
                     <Preco p={p} />
                   </span>
@@ -589,6 +589,7 @@ export function VitrineGaleria({ c }: { c: Cardapio }) {
           </section>
         ),
       )}
+      <PeDosAvisos loja={c.loja} />
       <div className="p-spacer" />
     </div>
   );
@@ -617,7 +618,7 @@ export function VitrineBalcao({ c }: { c: Cardapio }) {
     <button key={p.id} type="button" className="b-row" disabled={p.esgotado} onClick={() => c.abrirProduto(p)}>
       <div>
         {seloDe(p) && <span className="b-sel">{seloDe(p)}</span>}
-        <b>{p.nome}</b>
+        <b><NomeDoPrato p={p} /></b>
         {p.descricao && <p>{p.descricao}</p>}
         <span className="b-pr">
           {p.esgotado ? (
@@ -722,6 +723,7 @@ export function VitrineBalcao({ c }: { c: Cardapio }) {
           ))}
         </>
       )}
+      <PeDosAvisos loja={c.loja} />
       <div className="p-spacer" />
     </div>
   );
@@ -756,7 +758,7 @@ export function VitrineOferta({ c }: { c: Cardapio }) {
     <button key={p.id} type="button" className="o-card" disabled={p.esgotado} onClick={() => c.abrirProduto(p)}>
       <div>
         {seloDe(p) && <span className={`o-rib ${p.destaque && !(p.selos ?? []).length ? '' : 'hot'}`}>{String(seloDe(p)).toUpperCase()}</span>}
-        <b>{p.nome}</b>
+        <b><NomeDoPrato p={p} /></b>
         {p.descricao && <p>{p.descricao}</p>}
         <span className="o-dp">
           {p.esgotado ? (
@@ -834,7 +836,7 @@ export function VitrineOferta({ c }: { c: Cardapio }) {
                   {pctDesconto(p) > 0 && <span className="o-off">-{pctDesconto(p)}%</span>}
                 </div>
                 <div className="t">
-                  <b>{p.nome}</b>
+                  <b><NomeDoPrato p={p} /></b>
                   <span className="o-dp">
                     {p.precoDe != null && <s>{brl(p.precoDe)}</s>}
                     <b>{brl(p.precoVenda)}</b>
@@ -864,6 +866,7 @@ export function VitrineOferta({ c }: { c: Cardapio }) {
           <div className="o-list">{s.itens.map(cartao)}</div>
         </section>
       ))}
+      <PeDosAvisos loja={c.loja} />
       <div className="p-spacer p-spacer-g" />
     </div>
   );
@@ -1007,7 +1010,7 @@ export function VitrineFluxo({ c }: { c: Cardapio }) {
                 <div className="a">
                   <Foto src={p.imagemRef} alt={p.nome} enfeite={i % 3 === 0} />
                 </div>
-                <b>{p.nome}</b>
+                <b><NomeDoPrato p={p} /></b>
                 <span className="pr">{brl(p.precoVenda)}</span>
               </button>
             ))}
@@ -1037,7 +1040,7 @@ export function VitrineFluxo({ c }: { c: Cardapio }) {
               </button>
               <button type="button" className="t" onClick={() => c.abrirProduto(p)} disabled={p.esgotado}>
                 {seloDe(p) && <span className={`f-sel ${seloDe(p) === 'Mais pedido' ? 'hot' : ''}`}>{seloDe(p)}</span>}
-                <b>{p.nome}</b>
+                <b><NomeDoPrato p={p} /></b>
                 {p.descricao && <p>{p.descricao}</p>}
                 <span className="f-pr">{p.esgotado ? 'Esgotado' : <Preco p={p} />}</span>
                 {extrasDe(p, c.loja) && <small className="p-ext">{extrasDe(p, c.loja)}</small>}
@@ -1057,6 +1060,7 @@ export function VitrineFluxo({ c }: { c: Cardapio }) {
           ))}
         </section>
       ))}
+      <PeDosAvisos loja={c.loja} />
       <div className="p-spacer p-spacer-m" />
     </div>
   );

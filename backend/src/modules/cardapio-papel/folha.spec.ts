@@ -1,6 +1,6 @@
-import type { AlergenosDoProduto } from '../../common/alergenos';
+import { ASTERISCO, avisosDoPrato } from '../../common/avisos-do-prato';
 import {
-  alergenosNoPapel,
+  avisoNaFolha,
   avisosDoCadastro,
   cadastroDasLinhas,
   chaveDaFolha,
@@ -10,8 +10,11 @@ import {
   mudancasDaFolha,
   oQueMudou,
   OUTROS,
+  peDoAsterisco,
+  peDosAlergenos,
   precosGravados,
   textoParaBraile,
+  type AvisoNaFolha,
   type LinhasDoCadastro,
   type OpcoesDaFolha,
 } from './folha';
@@ -306,30 +309,55 @@ describe('montarFolha', () => {
   });
 });
 
-describe('alergenosNoPapel (PA-5)', () => {
-  const de = (mais: Partial<AlergenosDoProduto>): AlergenosDoProduto => ({
-    situacao: 'informado',
-    origem: 'ficha',
-    contem: [],
-    podeConter: [],
-    naoInformados: [],
-    gluten: null,
-    lactose: null,
-    faltaConferir: [],
-    ...mais,
+describe('os avisos do prato na folha (PA-5; SA-8 e SA-9 da segurança dos alimentos)', () => {
+  const rotulo = (mais: Record<string, unknown> = {}) => ({ conferido: true, contem: [], podeConter: [], gluten: null, lactose: null, ...mais }) as any;
+  const prato = (mais: Partial<Parameters<typeof avisosDoPrato>[0]> = {}) => avisosDoPrato({ folhas: [], ajuste: null, respostasDoAlcool: [], alcool: null, cru: null, ...mais });
+  const insumo = (nome: string, marcacao: any, troca: any = null) => ({ nome, itemId: nome, marcacao, troca });
+
+  it('escreve o que contém e o que pode conter; sem informação, "não informado"; nunca "não contém"', () => {
+    const texto = (p: Parameters<typeof prato>[0]) => avisoNaFolha(prato(p)).texto;
+    expect(texto({ ajuste: rotulo({ contem: ['Trigo', 'Leite'], podeConter: ['Soja'], gluten: 'sim', lactose: 'sim' }) })).toBe('CONTÉM: TRIGO, LEITE. PODE CONTER: SOJA. Contém glúten. Contém lactose.');
+    expect(texto({})).toBe('Alérgenos: não informado.');
+    expect(texto({ alcool: 'sim' })).toBe('Alérgenos: não informado. Contém álcool.');
+    // A resposta "não" nunca vira frase no papel: a folha impressa não muda quando a receita muda.
+    expect(texto({ ajuste: rotulo({ gluten: 'nao', lactose: 'nao' }), alcool: 'nao' })).toBe('Nenhum alérgeno da lista, segundo os rótulos.');
+    // O rótulo que trocou: o que se sabia continua, com a dúvida escrita.
+    const troca = { oQue: 'marca', em: '2027-01-08T14:00:00.000Z' };
+    expect(texto({ folhas: [insumo('Pão', rotulo({ contem: ['Trigo'] }), troca)] })).toBe('CONTÉM: TRIGO. Contém glúten. A conferir: um ingrediente trocou de marca ou de fornecedor.');
   });
 
-  it('escreve o que contém e o que pode conter, nunca "não contém"', () => {
-    expect(alergenosNoPapel(de({ contem: ['Trigo', 'Leite'], podeConter: ['Soja'], gluten: 'sim', lactose: 'sim' }))).toBe('Contém trigo (glúten) e leite. Pode conter soja.');
-    expect(alergenosNoPapel(de({ contem: ['Centeio'], gluten: 'sim' }))).toBe('Contém centeio e glúten.');
-    expect(alergenosNoPapel(de({ lactose: 'sim' }))).toBe('Contém lactose.');
-    expect(alergenosNoPapel(de({ gluten: 'nao', lactose: 'nao' }))).toBeNull();
+  const c = cadastro({ produtos: [produto('p1', 'Hambúrguer ao ponto', '30'), produto('p2', 'Suco', '9', { categoria_id: C2 })] });
+  const avisos = new Map<string, AvisoNaFolha>([
+    ['p1', avisoNaFolha(prato({ ajuste: rotulo({ contem: ['Trigo'] }), cru: true }))],
+    ['p2', avisoNaFolha(prato())],
+  ]);
+
+  it('o prato cru leva o asterisco também na folha sem os alérgenos, e a lista do que mudou guarda o nome puro', () => {
+    for (const alergenos of [true, false]) {
+      const f = montarFolha(c, { ...TUDO, alergenos }, avisos);
+      expect(f.secoes.flatMap((s) => s.itens.map((i) => i.nome))).toEqual(['Hambúrguer ao ponto *', 'Suco']);
+      expect(f.precos.map((p) => p.n)).toEqual(['Hambúrguer ao ponto', 'Suco']);
+      expect(f.secoes.flatMap((s) => s.itens.map((i) => i.alergenos))).toEqual(alergenos ? ['CONTÉM: TRIGO. Contém glúten.', 'Alérgenos: não informado.'] : [null, null]);
+      expect(peDoAsterisco(f)).toBe(`* ${ASTERISCO}`);
+    }
   });
 
-  it('o produto sem informação completa fica sem a linha: a folha manda perguntar', () => {
-    expect(alergenosNoPapel(undefined)).toBeNull();
-    expect(alergenosNoPapel(de({ situacao: 'parcial', contem: ['Leite'] }))).toBeNull();
-    expect(alergenosNoPapel(de({ situacao: 'nao_informado' }))).toBeNull();
+  it('o pé pergunta só onde há dúvida, e fala dos adicionais só quando eles estão na folha', () => {
+    const pe = (mais: Partial<OpcoesDaFolha>, cad = c, a = avisos) => peDosAlergenos(montarFolha(cad, { ...TUDO, alergenos: true, ...mais }, a), 'Avise a equipe.');
+    expect(pe({})).toBe('Onde está "não informado" ou "a conferir", pergunte à equipe. Avise a equipe.');
+    expect(pe({ categorias: [C1] })).toBe('Avise a equipe.');
+    const comBacon = cadastro({ produtos: [produto('p1', 'Hambúrguer ao ponto', '30')], opcoes: [opcao('p1', 'Bacon', '5')] });
+    expect(pe({}, comBacon)).toBe('Os adicionais podem mudar os alérgenos. Avise a equipe.');
+    expect(pe({ adicionais: false }, comBacon)).toBe('Avise a equipe.');
+    // Sem os alérgenos na folha, ou na empresa que nunca marcou nada, não há frase nenhuma.
+    expect(pe({ alergenos: false })).toBeNull();
+    expect(pe({}, c, new Map())).toBeNull();
+  });
+
+  it('a empresa que não marcou nada recebe a folha de sempre, sem campo novo', () => {
+    const f = montarFolha(c, { ...TUDO, alergenos: true });
+    expect(f.secoes.flatMap((s) => s.itens.map((i) => [i.nome, i.alergenos, 'cru' in i]))).toEqual([['Hambúrguer ao ponto', null, false], ['Suco', null, false]]);
+    expect(peDoAsterisco(f)).toBeNull();
   });
 });
 
@@ -418,8 +446,9 @@ describe('textoParaBraile (PA-3)', () => {
       ],
       opcoes: [opcao('p1', 'Bacon', '5'), opcao('p2', 'Bacon', '5')],
     });
-    const f = montarFolha(c, { ...TUDO, tipo: 'braile', alergenos: true }, new Map([['p1', 'Contém trigo (glúten).']]));
-    const texto = textoParaBraile(f, { loja: 'Lanchonete Exemplo', data: '24/12/2026', cautela: 'Pergunte à equipe.', taxaServico: true });
+    const avisos = new Map<string, AvisoNaFolha>([['p1', { texto: 'CONTÉM: TRIGO. Contém glúten.', cru: true }]]);
+    const f = montarFolha(c, { ...TUDO, tipo: 'braile', alergenos: true }, avisos);
+    const texto = textoParaBraile(f, { loja: 'Lanchonete Exemplo', data: '24/12/2026', cautela: 'Pergunte à equipe.', asterisco: '* A frase da regra.', taxaServico: true });
     expect(texto.startsWith('\uFEFFLANCHONETE EXEMPLO\r\n')).toBe(true);
     expect(texto.slice(1).split('\r\n')).toEqual([
       'LANCHONETE EXEMPLO',
@@ -428,12 +457,13 @@ describe('textoParaBraile (PA-3)', () => {
       'LANCHES',
       'Horário: segunda a sexta, das 11:00 às 15:00.',
       'Adicionais: Bacon, mais R$ 5,00.',
-      'X-Burger. R$ 20,00. Pão, carne e queijo. Contém trigo (glúten).',
+      'X-Burger *. R$ 20,00. Pão, carne e queijo. CONTÉM: TRIGO. Contém glúten.',
       'X-Salada. R$ 22,50. Com alface e tomate.',
       '',
       'BEBIDAS',
       'Suco. 300 ml: R$ 8,00. 500 ml: R$ 11,00.',
       '',
+      '* A frase da regra.',
       'A taxa de serviço de 10% é opcional.',
       'Pergunte à equipe.',
       '',

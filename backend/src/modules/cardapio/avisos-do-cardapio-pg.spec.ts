@@ -3,8 +3,11 @@ import { ALERGENOS } from '../../common/alergenos';
 import { ASTERISCO, NAO_INFORMADO } from '../../common/avisos-do-prato';
 import { doPrototipoDaSeguranca, semMarcas } from '../../common/prototipo-da-seguranca.teste-spec';
 import { SyncService } from '../sync/sync.service';
+import { CardapioPapelService } from '../cardapio-papel/cardapio-papel.service';
+import { lerOpcoesDaFolha, montarFolha, peDoAsterisco, peDosAlergenos, textoParaBraile } from '../cardapio-papel/folha';
 import { lerAlergenosDoCardapio } from './alergenos-do-cardapio';
 import { abrirOCardapio, conferido, recusa } from './avisos-do-cardapio.teste-spec';
+import { procurarNoCardapio } from './robo-busca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -80,6 +83,89 @@ descrever('os avisos do prato (Postgres)', () => {
       expect(um.produtos.map((p: any) => p.nome)).toEqual(['X-salada']);
       expect(um.faixa).toBeNull();
       expect(um.produtos[0]).toEqual((await r.conferencia(r.centro)).de('X-salada'));
+    });
+  });
+
+  describe('o cliente lê o mesmo texto em todo lugar', () => {
+    const A_CONFERIR = 'A conferir: um ingrediente trocou de marca ou de fornecedor.';
+    /** A folha impressa, sem guardar o registro dela (a tabela é só da nuvem): o texto do braile leva tudo o que a da mesa leva. */
+    const papel = async (t: string) => {
+      const svc: any = new CardapioPapelService(c.db, c.auditoria);
+      const opcoes = lerOpcoesDaFolha({ tipo: 'braile', letra: 'normal', descricao: true, adicionais: true, alergenos: true, taxaServico: false, pausados: false, categorias: null });
+      const folha = montarFolha(await svc.lerCadastro(t), opcoes, await svc.avisosDosProdutos(t));
+      const pe = { cautela: peDosAlergenos(folha, 'Avise a equipe.'), asterisco: peDoAsterisco(folha) };
+      return { folha, texto: textoParaBraile(folha, { loja: 'Loja', data: '19/01/2027', ...pe, taxaServico: false }) };
+    };
+
+    it('na tela de conferência, no cardápio digital e no de papel; e o atendente recebe os mesmos fatos', async () => {
+      const r = await c.redeDoPrototipo();
+      const token = await r.publicar();
+      const tela = await r.conferencia(r.norte);
+      const menu: any = await c.cardapio.menu(token);
+      const { folha, texto } = await papel(r.t);
+      const noPapel = new Map(folha.secoes.flatMap((s) => s.itens).map((i) => [i.id, i]));
+      const dados = await c.cardapio.dadosDaBuscaDoRobo(token);
+      expect(menu.produtos).toHaveLength(10);
+      for (const p of menu.produtos) {
+        const l = tela.de(p.nome);
+        expect([p.nome, p.avisos]).toEqual([p.nome, { texto: l.texto, aConferir: l.aConferir, cru: l.cru.resposta === 'sim' }]);
+        const i = noPapel.get(p.id)!;
+        expect([i.nome, i.alergenos]).toEqual([l.asterisco ? `${p.nome} *` : p.nome, l.aConferir ? `${l.texto} ${l.aConferir}` : l.texto]);
+        const achado: any = procurarNoCardapio(menu, p.nome, dados).levam.find((x) => x.id === p.id);
+        const doRobo: string = achado.alergenos;
+        if (l.aviso === 'sem') expect([p.nome, doRobo]).toEqual([p.nome, expect.stringContaining('não informado')]);
+        for (const a of l.contem) expect([p.nome, doRobo.toLowerCase()]).toEqual([p.nome, expect.stringContaining(a.toLowerCase())]);
+        expect([p.nome, /contém álcool/.test(doRobo.replace('não contém álcool', ''))]).toEqual([p.nome, l.alcool.resposta === 'sim']);
+        expect([p.nome, /cru ou mal passado/.test(doRobo)]).toEqual([p.nome, l.cru.resposta === 'sim']);
+        expect([p.nome, /ainda não conferiu o rótulo novo/.test(doRobo)]).toEqual([p.nome, l.aviso === 'conferir']);
+      }
+      // O pé: a frase do asterisco uma vez, e a pergunta onde há dúvida.
+      expect(menu.loja.asterisco).toBe(ASTERISCO);
+      expect(menu.loja.fraseDeCautela).toBeTruthy();
+      expect(texto.split(ASTERISCO)).toHaveLength(2);
+      expect(texto).toContain('Onde está "não informado" ou "a conferir", pergunte à equipe.');
+      // Alguns por extenso, para quem lê a prova.
+      const de = (nome: string) => menu.produtos.find((p: any) => p.nome === nome).avisos;
+      expect(de('Molho picante')).toEqual({ texto: NAO_INFORMADO, aConferir: null, cru: false });
+      expect(de('X-salada')).toEqual({ texto: expect.stringMatching(/^CONTÉM: /), aConferir: A_CONFERIR, cru: false });
+      expect(de('Hambúrguer ao ponto').cru).toBe(true);
+      // Em nenhum dos lugares alguém lê "sem álcool", e só o atendente diz "não contém", e só do que foi conferido.
+      expect(JSON.stringify(menu.produtos.map((p: any) => p.avisos)) + texto).not.toMatch(/sem álcool|não contém/i);
+    });
+
+    it('a empresa que não marcou nada: cardápio, papel e busca como sempre, sem uma chave nem uma palavra nova', async () => {
+      const e = await c.empresa([{ nome: 'Loja Centro', uf: 'SP' }]);
+      const pao = await e.insumo('Pão', { marcas: ['Casa do Pão'] });
+      await e.prato('X-salada', { ficha: await e.ficha('X-salada', [pao]) });
+      await e.prato('Cerveja lata', { ncm: '22030000' });
+      const token = await e.publicar();
+      const menu: any = await c.cardapio.menu(token);
+      expect(menu.loja).not.toHaveProperty('asterisco');
+      expect(menu.loja.fraseDeCautela).toBeNull();
+      for (const p of menu.produtos) {
+        expect(p).not.toHaveProperty('avisos');
+        expect(p.alergenos).toBeNull();
+      }
+      const dados = await c.cardapio.dadosDaBuscaDoRobo(token);
+      const { levam } = procurarNoCardapio(menu, 'cerveja', dados);
+      expect(levam.map((x) => x.nome)).toEqual(['Cerveja lata']);
+      expect(levam[0]).not.toHaveProperty('alergenos');
+      const { texto } = await papel(e.t);
+      expect(texto).toContain('X-salada. R$ 20,00.');
+      expect(texto).not.toMatch(/alérgeno|não informado|álcool|\*/i);
+    });
+
+    it('quem marcou só o álcool, ou só o prato cru, também passa a dizer o que não sabe dos alérgenos', async () => {
+      const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
+      const vinho = await e.insumo('Vinho', { alcool: 'sim' });
+      await e.prato('Taça de vinho', { item: vinho });
+      await e.prato('Suco');
+      const menu: any = await c.cardapio.menu(await e.publicar());
+      const de = (nome: string) => menu.produtos.find((p: any) => p.nome === nome).avisos;
+      expect(de('Taça de vinho').texto).toBe(`${NAO_INFORMADO} Contém álcool.`);
+      expect(de('Suco').texto).toBe(NAO_INFORMADO);
+      // Sem nenhum prato cru, o cardápio não leva a frase do asterisco.
+      expect(menu.loja).not.toHaveProperty('asterisco');
     });
   });
 

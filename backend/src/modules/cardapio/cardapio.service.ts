@@ -67,6 +67,7 @@ import { CANAIS_COM_O_PAGAMENTO_NO_CANAL } from '../delivery/deve-materializar';
 import { randomBytes } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FRASE_DE_CAUTELA_MAX, alergenosParaOCardapio, fraseDeCautela, selosSemContradicao } from '../../common/alergenos';
+import { ASTERISCO, avisosParaOCardapio } from '../../common/avisos-do-prato';
 import { lerAlergenosDoCardapio } from './alergenos-do-cardapio';
 import { categoriasExtrasDosProdutos, ondeApareceAgora } from '../produto/categorias-extras';
 import { documentoUtilizavel } from '../fiscal/destinatario';
@@ -3064,8 +3065,9 @@ export class CardapioService {
       this.logger.warn(`menu: a pausa do cardápio não foi lida (${e?.message ?? e}); segue sem pausa`);
       return null;
     });
-    // Os alérgenos (mig 454, A4): só o produto "informado" ganha o bloco na página; a empresa que nunca marcou não paga a
-    // leitura. Sem conseguir ler, o cardápio segue como é hoje (sem o bloco) — nunca cai por causa disso.
+    // Os alérgenos e os avisos do prato (mig 454 e 628): na empresa que marcou algum, todo produto diz o que contém ou "não
+    // informado" (SA-8); a que nunca marcou não paga a leitura e não recebe nada novo. Sem conseguir ler, o cardápio segue sem
+    // o bloco — nunca cai por causa disso.
     const alergenosDoMenu = lerAlergenosDoCardapio(this.db, cfg.tenantId).catch((e) => {
       this.logger.warn(`menu: os alérgenos não foram lidos (${e?.message ?? e}); segue sem eles`);
       return new Map() as Awaited<ReturnType<typeof lerAlergenosDoCardapio>>;
@@ -3272,13 +3274,15 @@ export class CardapioService {
       cardapioTemPix(formasCardapio, cfg.pagamentos) ? await this.cobraOnline(cfg.tenantId) : false,
     );
     const alergs = await alergenosDoMenu;
-    const comAlergenos = [...alergs.values()].some((a) => a.situacao === 'informado');
+    const avisosDe = (p: any) => avisosParaOCardapio(alergs.get(String(p.id)));
 
     return {
       loja: {
         nome: cfg.nomePublico ?? 'Cardápio',
-        // A frase de cautela dos alérgenos (mig 454, A9) — só quando algum produto mostra o bloco.
-        fraseDeCautela: comAlergenos ? fraseDeCautela(cfg.alergenosCautela) : null,
+        // A frase de cautela dos alérgenos (mig 454, A9), que fecha o bloco dos avisos na página do produto.
+        fraseDeCautela: alergs.size ? fraseDeCautela(cfg.alergenosCautela) : null,
+        // A frase da regra, no pé do cardápio (SA-9): só quando algum produto desta página leva o asterisco.
+        ...(lista.some((p: any) => avisosDe(p)?.cru) ? { asterisco: ASTERISCO } : {}),
         ramo: cfg.ramo,
         tema: cfg.tema ?? 'claro',
         // Loja com layout antigo gravado (`classic`, `fastfood`, `grid`) abre no template padrão.
@@ -3467,6 +3471,9 @@ export class CardapioService {
           selos: selosSemContradicao(p.selos, alergs.get(String(p.id))),
           // Alérgenos (mig 454, A4): só o produto "informado"; null = a página fica como é hoje.
           alergenos: alergenosParaOCardapio(alergs.get(String(p.id))),
+          // O que o cliente lê (mig 628): o texto pronto, o mesmo do cardápio de papel, e se o nome leva o asterisco. A chave só
+          // existe na empresa que marcou algum aviso.
+          ...(alergs.has(String(p.id)) ? { avisos: avisosDe(p) } : {}),
           duracaoMin: p.duracaoMin,
           destaque: p.destaque === true,
           // Atacado por volume (mig 184): faixas "a partir de N un → -X%" (só se ligado).
