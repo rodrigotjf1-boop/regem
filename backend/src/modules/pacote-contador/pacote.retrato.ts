@@ -100,11 +100,22 @@ export const resumidas = (parte: ParteId, l: Linhas): Linhas => (l.resumidas ? l
 
 // ─── O que mudou, contra o que foi ────────────────────────────────────────────────────────────────────
 
-/** As linhas de agora na mesma forma das que ficaram guardadas. */
-const naForma = (parte: ParteId, foi: Linhas, agora: readonly LinhaGuardada[]): readonly LinhaGuardada[] => (foi.resumidas ? resumir(parte, agora) : agora);
+/** `pelaMetade`: as pessoas de quem a leitura de agora ainda não está inteira. */
+export type DeAgora = { linhas: readonly LinhaGuardada[]; pelaMetade: ReadonlySet<string> };
 
-export const mudancasDesde = (parte: ParteId, foi: Linhas, agora: readonly LinhaGuardada[]): Mudanca[] => oQueMudou(parte, foi.linhas, naForma(parte, foi, agora));
+/** As linhas de agora na mesma forma das que ficaram guardadas. O que a leitura não trouxe de quem está pela metade fica como foi: não ter lido não é ter mudado (V153). */
+function naForma(parte: ParteId, foi: Linhas, { linhas, pelaMetade }: DeAgora): readonly LinhaGuardada[] {
+  const agora = foi.resumidas ? resumir(parte, linhas) : linhas;
+  const falta = (l: LinhaGuardada): boolean => !!l.p && pelaMetade.has(l.p);
+  if (!pelaMetade.size) return agora;
+  if (foi.resumidas) return [...agora.filter((l) => !falta(l)), ...foi.linhas.filter(falta)];
+  const [foram, vieram] = [new Set(foi.linhas.map((l) => l.c)), new Set(agora.map((l) => l.c))];
+  // Com batida ainda por ler, "nenhuma batida no mês" também é cedo para dizer: só entra a linha de um dia.
+  return [...agora.filter((l) => !falta(l) || !!l.b || foram.has(l.c)), ...foi.linhas.filter((l) => falta(l) && !vieram.has(l.c))];
+}
+
+export const mudancasDesde = (parte: ParteId, foi: Linhas, agora: DeAgora): Mudanca[] => oQueMudou(parte, foi.linhas, naForma(parte, foi, agora));
 
 /** O que passa a valer como "o que foi", depois de mandar a correção destas chaves. */
-export const corrigidas = (parte: ParteId, foi: Linhas, agora: readonly LinhaGuardada[], chaves: readonly string[]): Linhas =>
+export const corrigidas = (parte: ParteId, foi: Linhas, agora: DeAgora, chaves: readonly string[]): Linhas =>
   ({ resumidas: foi.resumidas, linhas: comACorrecao(foi.linhas, naForma(parte, foi, agora), chaves) });

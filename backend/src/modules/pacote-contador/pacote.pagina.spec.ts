@@ -111,6 +111,12 @@ describe('a página aberta', () => {
     expect(JSON.stringify(p)).not.toContain('Helena');
   });
 
+  it('a parte sem o arquivo, porque ele se apagou, diz isso junto do que falta nela', () => {
+    const p = pagina({ partes: [{ id: 'ponto', faltas: [{ texto: 'Helena: sem a saída em 03/12' }], seApagou: true }, { id: 'equipe', faltas: [], seApagou: false }] });
+    const apagou = 'O arquivo desta parte se apagou quando os links venceram. Peça à loja.';
+    expect(p.partes.map((x) => x.faltas)).toEqual([['Helena: sem a saída em 03/12', apagou], []]);
+  });
+
   it('a pergunta volta com a resposta, sem o nome de quem é da loja', () => {
     const daLoja = { id: 'p1', pessoaId: 'paulo', nome: 'Paulo Siqueira', texto: 'E o dia 24?', em: 'x', resposta: 'Está na folha 2.', respondidaEm: 'y', respondidaPor: 'Ivo Braga', versao: 1 };
     expect(pagina({ perguntas: [daLoja] }).perguntas).toEqual([{ texto: 'E o dia 24?', em: 'x', resposta: 'Está na folha 2.', respondidaEm: 'y' }]);

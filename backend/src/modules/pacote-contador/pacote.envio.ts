@@ -90,8 +90,9 @@ export function versaoDoMes(d: { mes: string; validade: number; compostas: reado
   const partes = d.compostas.map((c) => [c.id, c.ligada, c.vai, c.faltas, c.secoes, c.arquivos, c.linhas]);
   return marca([d.mes, d.validade, conferidas(d.pessoas).map((p) => [p.id, p.versao]), partes]);
 }
-/** O mesmo para a correção: as linhas que a pessoa viu, com o antes e o depois de cada uma, em qualquer ordem. */
-export const versaoDaCorrecao = (L: readonly Pick<Mudanca, 'parte' | 'chave' | 'antes' | 'depois' | 'efeito'>[]): string =>
-  marca(L.map((m) => JSON.stringify([m.parte, m.chave, m.antes, m.depois, m.efeito])).sort());
+/** O mesmo para a correção: as linhas que a tela mostrou, com o antes e o depois de cada uma, em qualquer ordem, e quem recebe o quê. */
+export const versaoDaCorrecao = (
+  L: readonly Pick<Mudanca, 'parte' | 'chave' | 'antes' | 'depois' | 'efeito'>[], para: readonly { pessoa: { id: string; versao: number }; partes: readonly ParteId[] }[],
+): string => marca([L.map((m) => JSON.stringify([m.parte, m.chave, m.antes, m.depois, m.efeito])).sort(), para.map((p) => [p.pessoa.id, p.pessoa.versao, p.partes])]);
 
 const marca = (v: unknown): string => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 32);

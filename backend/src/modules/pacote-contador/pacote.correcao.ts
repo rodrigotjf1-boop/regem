@@ -114,8 +114,9 @@ export function oQueMudou(parte: ParteId, foram: readonly LinhaGuardada[], agora
       efeito: efeitoDe(a?.n, d?.n),
     };
   };
-  const mudaram = agora.filter((d) => !antes.has(d.c) || !igual(antes.get(d.c)!, d)).map((d) => mudanca(antes.get(d.c), d));
-  const sairam = foram.filter((a) => !depois.has(a.c)).map((a) => mudanca(a, undefined));
+  // Pelos mapas, e não pelas listas: uma chave dá uma mudança só, que é como a tabela as guarda (V135).
+  const mudaram = [...depois.values()].filter((d) => !antes.has(d.c) || !igual(antes.get(d.c)!, d)).map((d) => mudanca(antes.get(d.c), d));
+  const sairam = [...antes.values()].filter((a) => !depois.has(a.c)).map((a) => mudanca(a, undefined));
   return [...mudaram, ...sairam];
 }
 

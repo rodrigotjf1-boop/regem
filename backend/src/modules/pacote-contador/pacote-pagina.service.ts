@@ -318,7 +318,8 @@ export class PacotePaginaService {
     /** Quando esta parte foi ao escritório pela primeira vez: o arquivo feito depois disso é outro. */
     const foiEm = (parte: ParteId): number => Math.min(...h.envios.filter((e) => e.partes.includes(parte)).map((e) => e.em.getTime()));
     return paginaDoEscritorio({
-      empresa: d.empresa, mes: d.mes, nome: d.pessoa.nome, valeAte: d.valeAte, hoje: hojeISO(), partes: suas.map((c) => ({ id: c.id, faltas: c.conteudo.faltas })),
+      empresa: d.empresa, mes: d.mes, nome: d.pessoa.nome, valeAte: d.valeAte, hoje: hojeISO(),
+      partes: suas.map((c) => ({ id: c.id, faltas: c.conteudo.faltas, seApagou: arquivos.some((a) => a.parte === c.id && a.apagado) })),
       semLigar: conteudos.filter((c) => !c.ligada).map((c) => c.id), avisos: avisosJuntos(suas), quem: quemRecebeu(h).find((q) => q.id === d.pessoa.id) ?? null, mudancas: h.mudancas, perguntas,
       arquivos: arquivos.filter((a) => !a.apagado).map((a) => ({
         id: a.id, parte: PARTE[a.parte].nome, nome: a.nome, detalhe: a.detalhe, bytes: a.bytes, refeitoEm: a.feitoEm.getTime() > foiEm(a.parte) ? a.feitoEm.toISOString() : null,

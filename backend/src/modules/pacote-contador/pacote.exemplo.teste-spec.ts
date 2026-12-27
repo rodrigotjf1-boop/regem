@@ -89,7 +89,7 @@ export const FATOS: Fatos = {
     { id: 'c1', nome: 'Loja Centro', final: '1010', lojaId: 'centro', ate: '2026-12-31', faltam: [], movimentos: 342, foraDaLoja: 4 },
     { id: 'c2', nome: 'Loja Norte', final: '2020', lojaId: 'norte', ate: '2026-12-29', faltam: ['2026-12-30', '2026-12-31'], movimentos: 287, foraDaLoja: 2 },
   ] } },
-  ponto: { ligada: true, fatos: { naSecullum: [], semPonto: [], pessoas: [...EQUIPE_DO_CENTRO, ...EQUIPE_DO_NORTE] } },
+  ponto: { ligada: true, fatos: { naSecullum: [], semPonto: [], pelaMetade: [], pessoas: [...EQUIPE_DO_CENTRO, ...EQUIPE_DO_NORTE] } },
   gorjeta: { ligada: true, fatos: { taxaDeServico: 931820, fechada: false, pessoas: [], onde: { texto: 'Pessoas › Prazos e sindicato', rota: '/pessoas/prazos' } } },
   equipe: { ligada: true, fatos: { mudancas: [
     { chave: 'paula|entrou', pessoaId: 'paula', nome: 'Paula Ferraz', loja: NORTE, tipo: 'entrou', dia: '2026-12-07', texto: 'Entrou em 07/12/2026', detalhe: 'Atendente, CLT, em experiência', falta: null, onde: null },
@@ -107,7 +107,7 @@ export const FATOS: Fatos = {
 export const FATOS_DO_CENTRO: Fatos = {
   ...FATOS,
   estoque: { ligada: true, fatos: { ultimoDia: '2026-12-31', contaAte: '2027-01-05', porLoja: [{ loja: CENTRO, itens: contados('centro', '2027-01-02', 212, 1820435), semContar: 0 }] } },
-  ponto: { ligada: true, fatos: { naSecullum: [], semPonto: [], pessoas: EQUIPE_DO_CENTRO } },
+  ponto: { ligada: true, fatos: { naSecullum: [], semPonto: [], pelaMetade: [], pessoas: EQUIPE_DO_CENTRO } },
   equipe: { ligada: true, fatos: { mudancas: (FATOS.equipe.ligada ? FATOS.equipe.fatos.mudancas : []).filter((m) => m.loja.id === 'centro') } },
   jornada: { ligada: true, fatos: { pessoas: (FATOS.jornada.ligada ? FATOS.jornada.fatos.pessoas : []).filter((p) => p.loja.id === 'centro') } },
 };

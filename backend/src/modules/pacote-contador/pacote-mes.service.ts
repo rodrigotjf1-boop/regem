@@ -25,7 +25,7 @@ import {
 } from './pacote.mandado';
 import { cuidaDe, ehParte, filtrarPartes, O_QUE_CUIDA, PARTE, partesDoMes, ROTULO, situacaoDaParte, type Cuida, type Filtros, type ParteId, type Situacao } from './pacote.partes';
 import { ehMes, mesFechado } from './pacote.prazos';
-import { aMandar, noEnvio, partesDoLink, quemRecebeu, type Historico, type QuemRecebeu, type SituacaoDoLink } from './pacote.recebimento';
+import { aMandar, noEnvio, partesDoLink, quemRecebeACorrecao, quemRecebeu, type Historico, type QuemRecebeu, type SituacaoDoLink } from './pacote.recebimento';
 import type { ASoma, SemNota } from './pacote.soma';
 import { comoChamarCada, diaEscrito, emReais, mesComAno, nomes, quantos, type OndeFica } from './pacote.textos';
 
@@ -61,7 +61,8 @@ export type MesDoPresidente = NaTela & {
   /** "Pedir à gerência". Nulo: desligado nos ajustes, ou não há o que pedir. */
   pedir: PedirAGerencia | null;
   mandado: { em: string; por: string | null; vistoEm: string | null; pessoas: PessoaNoMandado[]; faltaMandar: (ParaQuem & { partes: ParteId[]; frase: string })[] } | null;
-  correcao: { para: ParaQuem[]; versao: string } | null;
+  /** "Mandar a correção". `novas`: o que vai junto a quem ainda não tinha recebido. Com `para` vazio, falta alguém no escritório que cuide do que mudou. */
+  correcao: { para: (ParaQuem & { novas: string | null })[]; versao: string } | null;
   perguntas: Pergunta[];
   avisos: Aviso[];
 };
@@ -213,13 +214,16 @@ export class PacoteMesService {
       const naoFoi = r.ligada && !e.mandada ? 'Não foi: ninguém do escritório recebe esta parte' : null;
       return naLista(r.parte, r.vai, situacao, situacao === 'mudou' ? oQueMudouNaParte(mudou.filter((x) => x.parte === r.parte)) : naoFoi, quemTem);
     }), filtros);
-    const mudaram = new Set(pendentes.map((x) => x.parte));
-    const recebemAsQueMudaram = quem.filter((q) => q.naLista && q.partes.some((p) => mudaram.has(p)) && conferidas(pessoas).some((p) => p.id === q.id));
+    const ligadas = resumos.filter((r) => r.ligada).map((r) => r.parte);
+    const recebemACorrecao = quemRecebeACorrecao(h, ligadas, conferidas(pessoas), ligadas.filter((p) => pendentes.some((x) => x.parte === p)));
     return {
       quem: 'presidente', mes: m.mes, nome: mesComAno(m.mes), situacao: 'mandado', topo: topoDaEmpresa(inicio), lidoEm: instante(m.lidoEm), soma: m.soma, partes, contagens, mudou, pin,
       faixas: faixasDoMandado({ mes: m.mes, hoje, mandadoEm: m.mandadoEm!, quem, mudou, gerente: false }), primeiraVez: null, envio: null, pedir: null,
-      mandado: { em: m.mandadoEm!.toISOString(), por: m.mandadoPor, vistoEm: m.lidoDia, ...(await this.cadaUm(tenantId, m.mes, h, quem, pessoas, resumos.filter((r) => r.ligada).map((r) => r.parte), hoje)) },
-      correcao: pendentes.length ? { para: recebemAsQueMudaram.map(soQuem), versao: versaoDaCorrecao(pendentes) } : null, perguntas, avisos: avisosDoMandado(quem, hoje),
+      mandado: { em: m.mandadoEm!.toISOString(), por: m.mandadoPor, vistoEm: m.lidoDia, ...(await this.cadaUm(tenantId, m.mes, h, quem, pessoas, ligadas, hoje)) },
+      correcao: !pendentes.length ? null : {
+        para: recebemACorrecao.map(({ pessoa, novas }) => ({ ...soQuem(pessoa), novas: novas.length ? partesNaFrase(novas) : null })), versao: versaoDaCorrecao(pendentes, recebemACorrecao),
+      },
+      perguntas, avisos: avisosDoMandado(quem, hoje),
     };
   }
 

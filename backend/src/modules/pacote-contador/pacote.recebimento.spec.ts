@@ -8,7 +8,7 @@ import {
   type ParaOTopo,
 } from './pacote.mandado';
 import { partesDe, PARTES, situacaoDaParte, type Cuida, type ParteId } from './pacote.partes';
-import { aMandar, noEnvio, partesDoLink, quemRecebeu, situacaoDoLink, situacaoDoMes, type Envio, type Historico, type Mudou } from './pacote.recebimento';
+import { aMandar, noEnvio, partesDoLink, quemRecebeACorrecao, quemRecebeu, situacaoDoLink, situacaoDoMes, type Envio, type Historico, type Mudou } from './pacote.recebimento';
 
 // QUEM RECEBEU, O QUE A TELA DIZ E O QUE O ENVIO MOSTRA ANTES DE SAIR, sem banco: o mês mandado do protótipo.
 
@@ -49,6 +49,31 @@ describe('quem recebeu e quem confirmou', () => {
     expect(partesDoLink(h, ligadas, RITA_HOJE)).toEqual({ partes: FISCAL, novas: [], nunca: [] });
     expect(partesDoLink(h, ligadas, { id: 'rita', cuida: 'tudo' })).toEqual({ partes: ligadas, novas: ['ponto', 'equipe', 'jornada'], nunca: [] });
     expect(partesDoLink(historia({ envios: [RITA] }), ligadas, { id: 'ivo', cuida: 'folha' })).toEqual({ partes: ['ponto', 'equipe', 'jornada'], novas: ['ponto', 'equipe', 'jornada'], nunca: ['ponto', 'equipe', 'jornada'] });
+  });
+  describe('a quem vai a correção', () => {
+    const ligadas = PARTES.filter((p) => p !== 'gorjeta');
+    const DA_FOLHA = FOLHA.filter((p) => p !== 'gorjeta');
+    const [ritaHoje, pauloHoje, ivo] = [{ id: 'rita', cuida: 'fiscal' as Cuida }, { id: 'paulo', cuida: 'folha' as Cuida }, { id: 'ivo', cuida: 'tudo' as Cuida }];
+    const vai = (h: Historico, pessoas: { id: string; cuida: Cuida }[], mudaram: ParteId[]) => quemRecebeACorrecao(h, ligadas, pessoas, mudaram).map((r) => [r.pessoa.id, r.partes, r.novas, r.tinha]);
+
+    it('a quem já tinha recebido a parte, com o que já era dela; quem não tem parte que mudou fica de fora', () => {
+      expect(vai(historia(), [ritaHoje, pauloHoje], ['ponto'])).toEqual([['paulo', FOLHA, [], true]]);
+      expect(vai(historia(), [ritaHoje, pauloHoje], ['ponto', 'vendas'])).toEqual([['rita', FISCAL, [], true], ['paulo', FOLHA, [], true]]);
+      // Quem cuida de tudo e ainda não recebeu nada não entra: a parte tem quem a receba.
+      expect(vai(historia(), [ritaHoje, pauloHoje, ivo], ['ponto']).map((r) => r[0])).toEqual(['paulo']);
+    });
+    it('quem recebia saiu da lista: vai a quem cuida da parte agora, com o resto do que já foi ao escritório', () => {
+      expect(vai(historia(), [ritaHoje, { id: 'carla', cuida: 'folha' }], ['ponto'])).toEqual([['carla', DA_FOLHA, DA_FOLHA, false]]);
+      // A Rita passou a cuidar de tudo: o fiscal ela já tinha.
+      expect(vai(historia(), [{ id: 'rita', cuida: 'tudo' }], ['ponto'])).toEqual([['rita', ligadas, DA_FOLHA, true]]);
+    });
+    it('o que nunca foi a ninguém não vai junto: dele não há o que corrigir', () => {
+      expect(vai(historia({ envios: [RITA] }), [ivo], ['vendas'])).toEqual([['ivo', FISCAL, FISCAL, false]]);
+    });
+    it('ninguém cuida do que mudou: não vai a ninguém', () => {
+      expect(vai(historia(), [ritaHoje], ['ponto'])).toEqual([]);
+      expect(vai(historia(), [], ['ponto'])).toEqual([]);
+    });
   });
   it('a parte que não foi a ninguém continua como antes do envio', () => {
     const so = historia({ envios: [PAULO] });
@@ -284,9 +309,16 @@ describe('o que o envio mostra antes de sair', () => {
     const outras = [{ ...d, compostas: umaLinha }, { ...d, validade: 3 }, { ...d, pessoas: [rita] }, { ...d, pessoas: [{ ...rita, versao: 2 }, paulo] }, { ...d, mes: '2026-11' }].map(versaoDoMes);
     expect(new Set([v, ...outras]).size).toBe(6);
   });
-  it('a da correção muda com o antes e o depois, e não com a ordem', () => {
+  it('a da correção muda com o antes e o depois e com quem recebe o quê, e não com a ordem das linhas', () => {
     const [a, b] = [mudou(), mudou({ parte: 'vendas', chave: 'centro|ifood', antes: 'R$ 1,00', depois: 'R$ 2,00' })];
-    expect(versaoDaCorrecao([a, b])).toBe(versaoDaCorrecao([b, a]));
-    expect(new Set([versaoDaCorrecao([a, b]), versaoDaCorrecao([a]), versaoDaCorrecao([a, { ...b, depois: 'R$ 3,00' }])]).size).toBe(3);
+    const para = [{ pessoa: { id: 'paulo', versao: 1 }, partes: FOLHA }];
+    const v = versaoDaCorrecao([a, b], para);
+    expect(v).toMatch(/^[0-9a-f]{32}$/);
+    expect(versaoDaCorrecao([b, a], para)).toBe(v);
+    const outras = [
+      versaoDaCorrecao([a], para), versaoDaCorrecao([a, { ...b, depois: 'R$ 3,00' }], para), versaoDaCorrecao([a, b], []), versaoDaCorrecao([a, b], [{ ...para[0], pessoa: { id: 'paulo', versao: 2 } }]),
+      versaoDaCorrecao([a, b], [{ ...para[0], partes: ['ponto'] }]),
+    ];
+    expect(new Set([v, ...outras]).size).toBe(6);
   });
 });

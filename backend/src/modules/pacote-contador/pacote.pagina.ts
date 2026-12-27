@@ -88,8 +88,8 @@ export type PaginaDoEscritorio = {
 };
 export type ParaAPagina = {
   empresa: string; mes: string; nome: string; valeAte: string; hoje: string;
-  /** As do link, com o que a loja avisou que falta em cada uma. */
-  partes: readonly { id: ParteId; faltas: readonly { texto: string }[] }[];
+  /** As do link, com o que a loja avisou que falta em cada uma. `seApagou`: o arquivo dela tinha dado da equipe, e não deu para fazer de novo. */
+  partes: readonly { id: ParteId; faltas: readonly { texto: string }[]; seApagou?: boolean }[];
   semLigar: readonly ParteId[];
   arquivos: ArquivoNaPagina[];
   avisos: string[];
@@ -118,7 +118,7 @@ export function paginaDoEscritorio(d: ParaAPagina): PaginaDoEscritorio {
       numero: c.numero, em: c.em.toISOString(), confirmouEm: c.confirmouEm?.toISOString() ?? null,
       linhas: daCorrecao(c.id).map((m) => mudancaNaTela(m, true)).map(({ oQue, antes, depois, efeito }) => ({ oQue, antes, depois, efeito })),
     })),
-    partes: d.partes.map((p) => ({ id: p.id, nome: PARTE[p.id].nome, faltas: p.faltas.map((f) => f.texto) })),
+    partes: d.partes.map((p) => ({ id: p.id, nome: PARTE[p.id].nome, faltas: [...p.faltas.map((f) => f.texto), ...(p.seApagou ? [SE_APAGOU] : [])] })),
     naoVao: semLigarNaFrase(d.semLigar.map((id) => ({ id, ligada: false }))) || null,
     arquivos: d.arquivos, avisos: d.avisos,
     recibo: { rotulo: d.quem?.espera === 'correcao' ? 'Recebi a correção' : d.quem?.espera === 'mes' ? 'Recebi' : null, confirmouEm: confirmouEm?.toISOString() ?? null },
@@ -126,6 +126,7 @@ export function paginaDoEscritorio(d: ParaAPagina): PaginaDoEscritorio {
   };
 }
 
+const SE_APAGOU = 'O arquivo desta parte se apagou quando os links venceram. Peça à loja.';
 const quaisPartes = (partes: readonly ParteId[]): string => (partes.length === 1 ? `É uma parte só: ${partesNaFrase(partes)}.` : `São ${partes.length} partes: ${partesNaFrase(partes)}.`);
 const oQueChegouDeNovo = (L: readonly Mudou[], hoje: string): string =>
   L.length === 1 ? `Uma linha mudou em ${diaEscrito(dataNoFuso(L[0].vistaEm), hoje)}` : `${L.length} linhas mudaram depois do envio`;

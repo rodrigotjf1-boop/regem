@@ -33,6 +33,8 @@ export type CartoesDoMes = {
   dias: Map<string, Set<string>>;
   pessoas: Map<string, NoCartao>;
   semLigacao: Set<string>;
+  /** De quem ela respondeu, com ou sem batida no mês. A loja que saiu da Secullum e quem saiu do cadastro não vêm mais. */
+  vieram: Set<string>;
 };
 
 const NO_REGEM: Readonly<Record<string, string>> = { entrada: 'entrada', saida_intervalo: 'intervalo_inicio', volta: 'intervalo_fim', saida: 'saida' };
@@ -47,13 +49,14 @@ const doCartao = (d: DiaDoCartao): DiaLido => ({
 /** Os cartões e o cálculo do mês, pela mesma consulta da tela do ponto. Lê pelo próprio banco dela: roda fora da transação (V136). */
 export async function lerCartoes(db: Executor, oficial: Pick<PontoOficialConsultaService, 'mes'>, r: Recorte): Promise<CartoesDoMes> {
   const dias = await diasDaSecullumNoMes(db, r.tenantId, primeiroDiaDoMes(r.mes));
-  const lido: CartoesDoMes = { dias, pessoas: new Map(), semLigacao: new Set() };
+  const lido: CartoesDoMes = { dias, pessoas: new Map(), semLigacao: new Set(), vieram: new Set() };
   if (!r.lojas.some((l) => dias.has(l.id.toLowerCase()))) return lido;
   const quem = { tenantId: r.tenantId } as Parameters<typeof oficial.mes>[0];
   const { pessoas } = await oficial.mes(quem, r.loja, { competencia: r.mes });
   for (const p of pessoas) {
     if (!p.unidadeId || !dias.has(p.unidadeId.toLowerCase())) continue;
     if (p.situacao !== 'ligado') { lido.semLigacao.add(p.colaboradorId); continue; }
+    lido.vieram.add(p.colaboradorId);
     if (!p.horas && !p.diasTrabalhados && !p.faltas) continue;
     const dela = (await oficial.mes(quem, r.loja, { competencia: r.mes, colaboradorId: p.colaboradorId })).pessoas[0];
     const cartao = ((dela?.dias ?? []) as DiaDoCartao[]).filter((d) => d.situacao !== 'nao_lido');
@@ -144,6 +147,7 @@ export async function lerPonto(ex: Executor, r: Recorte, ponto: Pick<PontoServic
   const inteiras = new Set(lojasComOMesInteiroNaSecullum(cartoes.dias, de));
   const lidas: { pessoa: PessoaNoPonto; bateu: boolean; espelho: EspelhoDaPessoa | null }[] = [];
   const pendentes = new Map<string, { semLigacao: Set<string>; semLeitura: Set<string> }>();
+  const pelaMetade: string[] = [];
 
   for (const p of await lerPessoas(ex, r)) {
     const chave = p.loja?.toLowerCase() ?? '';
@@ -157,6 +161,7 @@ export async function lerPonto(ex: Executor, r: Recorte, ponto: Pick<PontoServic
       const faltam = [...turnos.keys()].filter((d) => !diaDoRegem(cartoes.dias, p.loja, d) && !lidos.has(d));
       const da = pendentes.get(loja.id) ?? { semLigacao: new Set<string>(), semLeitura: new Set<string>() };
       pendentes.set(loja.id, da);
+      if (faltam.length || !cartoes.vieram.has(p.id)) pelaMetade.push(p.id);
       if (cartoes.semLigacao.has(p.id)) { if (faltam.length) da.semLigacao.add(p.id); } else faltam.forEach((d) => da.semLeitura.add(d));
     }
 
@@ -185,5 +190,5 @@ export async function lerPonto(ex: Executor, r: Recorte, ponto: Pick<PontoServic
     loja, semLigacao: pendentes.get(loja.id)?.semLigacao.size ?? 0, semLeitura: [...(pendentes.get(loja.id)?.semLeitura ?? [])].sort(),
   }));
   if (!contam.length && !naSecullum.length) return naoLigada(`Ninguém bateu o ponto no Regem em ${mesEscrito(r.mes)}`, EM_PONTO);
-  return ligada({ pessoas: contam.map((x) => x.pessoa), naSecullum, semPonto }, contam.flatMap((x) => (x.espelho ? [x.espelho] : [])));
+  return ligada({ pessoas: contam.map((x) => x.pessoa), naSecullum, semPonto, pelaMetade }, contam.flatMap((x) => (x.espelho ? [x.espelho] : [])));
 }

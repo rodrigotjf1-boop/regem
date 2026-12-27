@@ -106,6 +106,24 @@ const confirmou = (q: QuemRecebeu, h: Historico, parte: ParteId): boolean =>
 /** As linhas que mudaram e ainda não foram ao escritório. `loja`: para o gerente, só as da loja dele. */
 export const aMandar = (h: Pick<Historico, 'mudancas'>, loja: string | null = null): Mudou[] => h.mudancas.filter((m) => !m.correcaoId && (!loja || m.lojaId === loja));
 
+/** `novas`: as que ela recebe pela primeira vez, junto com a correção. `tinha`: já foi algum link deste mês a ela. */
+export type ParaCorrigir<P> = { pessoa: P; partes: ParteId[]; novas: ParteId[]; tinha: boolean };
+/**
+ * A quem vai a correção destas partes: quem já recebeu alguma delas. A parte que ninguém da lista de hoje recebeu (a pessoa saiu, ou deixou de cuidar dela) vai a quem
+ * cuida dela agora, com o resto do que já foi ao escritório: sem isto, ela teria mudado sem ter a quem dizer. `pessoas`: só as de contato conferido.
+ */
+export function quemRecebeACorrecao<P extends { id: string; cuida: Cuida }>(h: Historico, ligadas: readonly ParteId[], pessoas: readonly P[], mudaram: readonly ParteId[]): ParaCorrigir<P>[] {
+  const quem = new Map(quemRecebeu(h).map((q) => [q.id, q]));
+  const dela = (p: P): ParteId[] => quem.get(p.id)?.partes ?? [];
+  const semDono = mudaram.filter((x) => !pessoas.some((p) => dela(p).includes(x)));
+  return pessoas.flatMap((p): ParaCorrigir<P>[] => {
+    const link = partesDoLink(h, ligadas, p);
+    const jaForam = (L: readonly ParteId[]): ParteId[] => L.filter((x) => !link.nunca.includes(x));
+    if (semDono.some((x) => link.partes.includes(x))) return [{ pessoa: p, partes: jaForam(link.partes), novas: jaForam(link.novas), tinha: quem.has(p.id) }];
+    return dela(p).some((x) => mudaram.includes(x)) ? [{ pessoa: p, partes: dela(p), novas: [], tinha: true }] : [];
+  });
+}
+
 /** O que o envio diz de uma parte. */
 export function noEnvio(parte: ParteId, h: Historico, loja: string | null = null): Pick<EstadoDaParte, 'mandada' | 'recebida' | 'mudou'> {
   const quem = quemRecebeu(h).filter((q) => q.recebeu.includes(parte));

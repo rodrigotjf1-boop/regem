@@ -98,7 +98,7 @@ describe('a parte "Ponto do mês"', () => {
   const pessoa = (o: Partial<PessoaNoPonto> = {}): PessoaNoPonto => ({
     id: 'helena', nome: 'Helena Castro', loja: CENTRO, noRegem: true, semBatida: false, semHoras: false, extraMin: 0, noiteMin: 0, faltas: 0, atrasos: 0, incompletos: [], dias: [], ...o,
   });
-  const fatos = (o: Partial<FatosPonto> = {}): FatosPonto => ({ pessoas: [pessoa()], naSecullum: [], semPonto: [], ...o });
+  const fatos = (o: Partial<FatosPonto> = {}): FatosPonto => ({ pessoas: [pessoa()], naSecullum: [], semPonto: [], pelaMetade: [], ...o });
 
   it('quem não bateu o mês inteiro entra uma vez, com o nome', () => {
     const p = ponto(fatos({ pessoas: [pessoa({ semBatida: true }), pessoa({ id: 'igor', nome: 'Igor Martins' })] }), doPresidente);

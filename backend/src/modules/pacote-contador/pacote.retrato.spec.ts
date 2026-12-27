@@ -4,7 +4,7 @@ import { avisosDaPagina, comporMes } from './pacote.composicao';
 import type { LinhaGuardada } from './pacote.correcao';
 import { CENTRO, DEZEMBRO, doPresidente, FATOS, SEM_NOTA } from './pacote.exemplo.teste-spec';
 import { PARTES, type ParteId } from './pacote.partes';
-import { abrir, avisosJuntos, congeladoDe, corrigidas, fechar, mudancasDesde, resumidas, resumir, retratar, type Conteudo, type Linhas, type Retrato } from './pacote.retrato';
+import { abrir, avisosJuntos, congeladoDe, corrigidas, fechar, mudancasDesde, resumidas, resumir, retratar, type Conteudo, type DeAgora, type Linhas, type Retrato } from './pacote.retrato';
 
 // O RETRATO de cada parte, sem banco: o que se guarda, cifrado, e o que se compara com ele depois.
 
@@ -96,8 +96,11 @@ describe('o ponto depois do dia 20: só o total de cada pessoa', () => {
   });
 });
 
+/** A leitura de agora. `pelaMetade`: de quem a Secullum ainda não trouxe tudo. */
+const lidas = (linhas: readonly LinhaGuardada[], ...pelaMetade: string[]): DeAgora => ({ linhas, pelaMetade: new Set(pelaMetade) });
+
 describe('o que mudou, contra o que foi', () => {
-  const agora = [HELENA[0], dia('helena', '2026-12-21', '13:58', '22:00'), ...IGOR];
+  const agora = lidas([HELENA[0], dia('helena', '2026-12-21', '13:58', '22:00'), ...IGOR]);
 
   it('com as linhas inteiras, o dia que mudou', () =>
     expect(mudancasDesde('ponto', FORAM, agora)).toEqual([{
@@ -110,22 +113,45 @@ describe('o que mudou, contra o que foi', () => {
     ]);
   });
   it('com o resumo, a marcação que mudou sem mexer no total também aparece', () => {
-    const trocou = [dia('helena', '2026-12-20', '14:30', '22:30'), HELENA[1], ...IGOR];
+    const trocou = lidas([dia('helena', '2026-12-20', '14:30', '22:30'), HELENA[1], ...IGOR]);
     const [m, ...resto] = mudancasDesde('ponto', resumidas('ponto', FORAM), trocou);
     expect(resto).toEqual([]);
     expect([m.pessoaId, m.antes, m.depois, m.efeito]).toEqual(['helena', '1 h extras e 1 h da noite', '1 h extras e 1 h da noite, com outras marcações', 'A conta do mês não muda']);
   });
   it('nada mudou: nenhuma linha, das duas formas', () => {
-    expect(mudancasDesde('ponto', FORAM, FORAM.linhas)).toEqual([]);
-    expect(mudancasDesde('ponto', resumidas('ponto', FORAM), FORAM.linhas)).toEqual([]);
+    expect(mudancasDesde('ponto', FORAM, lidas(FORAM.linhas))).toEqual([]);
+    expect(mudancasDesde('ponto', resumidas('ponto', FORAM), lidas(FORAM.linhas))).toEqual([]);
   });
   it('mandada a correção, só a linha dela passa a valer; a outra continua pendente', () => {
-    const duas = [...agora.slice(0, 2), IGOR[0], dia('igor', '2026-12-06', '10:00', '16:00')];
+    const duas = lidas([...agora.linhas.slice(0, 2), IGOR[0], dia('igor', '2026-12-06', '10:00', '16:00')]);
     for (const [foi, chave, outra] of [[FORAM, 'helena|2026-12-21', 'igor|2026-12-06'], [resumidas('ponto', FORAM), 'helena', 'igor']] as const) {
       expect(mudancasDesde('ponto', foi, duas).map((m) => m.chave)).toEqual([chave, outra]);
       const depois = corrigidas('ponto', foi, duas, [chave]);
       expect(depois.resumidas).toBe(foi.resumidas);
       expect(mudancasDesde('ponto', depois, duas).map((m) => m.chave)).toEqual([outra]);
     }
+  });
+
+  describe('a leitura pela metade: não ter lido não é ter mudado', () => {
+    const nenhuma: LinhaGuardada = { c: 'igor|mes', p: 'igor', l: CENTRO.id, o: 'dezembro', v: 'Nenhuma batida no mês' };
+    const veio = dia('igor', '2026-12-05', '10:00', '18:00', { extra: 120 });
+
+    it('o dia que não veio fica como foi; o que veio diferente aparece', () => {
+      expect(mudancasDesde('ponto', FORAM, lidas([...HELENA, nenhuma], 'igor'))).toEqual([]);
+      expect(mudancasDesde('ponto', FORAM, lidas([...HELENA, veio], 'igor')).map((m) => [m.chave, m.antes, m.depois])).toEqual([['igor|2026-12-05', 'Saída às 16:00', 'Saída às 18:00']]);
+    });
+    it('vale só para quem está pela metade: dos outros, o dia que sumiu é mudança', () => {
+      expect(mudancasDesde('ponto', FORAM, lidas([...HELENA, nenhuma])).map((m) => m.chave)).toEqual(['igor|mes', 'igor|2026-12-05', 'igor|2026-12-06']);
+      expect(mudancasDesde('ponto', FORAM, lidas([HELENA[0]], 'igor')).map((m) => m.chave)).toEqual(['helena|2026-12-21']);
+    });
+    it('com o resumo, a pessoa inteira espera a leitura', () => {
+      const foi = resumidas('ponto', FORAM);
+      expect(mudancasDesde('ponto', foi, lidas([...HELENA, veio], 'igor'))).toEqual([]);
+      expect(mudancasDesde('ponto', foi, lidas([...HELENA, veio])).map((m) => m.chave)).toEqual(['igor']);
+    });
+    it('a correção leva o dia que veio, e o resto da pessoa continua como foi', () => {
+      const depois = corrigidas('ponto', FORAM, lidas([...HELENA, veio], 'igor'), ['igor|2026-12-05']);
+      expect(depois.linhas).toEqual([...HELENA, veio, IGOR[1]]);
+    });
   });
 });

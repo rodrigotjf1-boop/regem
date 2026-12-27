@@ -172,7 +172,7 @@ comBanco('as leituras do pacote do mês (Postgres)', () => {
   });
 
   it('o ponto: as horas do espelho da tela, a batida que falta e o dia abonado sem o porquê', async () => {
-    const { pessoas, naSecullum, semPonto } = de('ponto');
+    const { pessoas, naSecullum, semPonto, pelaMetade } = de('ponto');
     const resumo = Object.fromEntries(pessoas.map((x) => [x.nome, [x.loja.nome, x.faltas, x.atrasos, x.incompletos.map((i) => `${i.dia} ${i.falta}`)]]));
     expect(resumo).toEqual({
       'Carla Dias': ['Loja Norte', 0, 0, []],
@@ -180,7 +180,7 @@ comBanco('as leituras do pacote do mês (Postgres)', () => {
       'Igor Martins': ['Loja Norte', 0, 0, ['2026-12-06 saida']],
       'Paula Ferraz': ['Loja Centro', 0, 0, ['2026-12-09 intervalo']],
     });
-    expect([naSecullum, semPonto]).toEqual([[], []]);
+    expect([naSecullum, semPonto, pelaMetade]).toEqual([[], [], []]);
     const helena = pessoas.find((x) => x.nome === 'Helena Castro')!;
     const espelho = await new (await import('../ponto/ponto.service')).PontoService(p.db, p.auditoria, {} as any, {} as any, {} as any, {} as any)
       .espelho(casa.t, dez.helena, '2026-12-01', '2026-12-31', null);
@@ -284,10 +284,23 @@ comBanco('as leituras do pacote do mês (Postgres)', () => {
     it('as horas são as do cálculo dela, e o dia que ainda não chegou não vira falta', async () => {
       const c = await naSecullum('2026-11-20', { normais: 340, noturnas: 60, extras: 45 });
       const m = await ler(null, ['ponto'], { t: c.t });
-      const { pessoas, naSecullum: lojas } = de('ponto', m);
+      const { pessoas, naSecullum: lojas, pelaMetade } = de('ponto', m);
       expect(pessoas).toMatchObject([{ nome: 'Helena Castro', noRegem: false, semHoras: false, extraMin: 45, noiteMin: 60, faltas: 1, atrasos: 1, incompletos: [{ dia: '2026-12-11', falta: 'saida' }] }]);
       expect(lojas).toEqual([{ loja: { id: c.centro, nome: 'Loja Centro' }, semLigacao: 1, semLeitura: ['2026-12-13'] }]);
       expect(m.detalhes.espelhos).toEqual([]);
+      // Da Helena falta o dia 13; o Igor não está ligado lá.
+      expect(pelaMetade).toEqual([c.helena, c.igor]);
+    });
+
+    it('a loja que saiu da Secullum não responde mais pelo mês: quem bateu o ponto lá fica pela metade, com ou sem turno na Escala', async () => {
+      const c = await naSecullum('2026-11-20', { normais: 340, noturnas: 60, extras: 45 });
+      await p.q('delete from escala_alocacao where tenant_id = $1 and colaborador_id = $2', [c.t, c.helena]);
+      await c.bateu(c.helena, c.centro, '2026-12-01', [['17:00', 'entrada'], ['23:00', 'saida']]);
+      const inteira = await ler(null, ['ponto'], { t: c.t });
+      expect(de('ponto', inteira).pelaMetade).toEqual([c.igor]);
+      p.secullum.mes = (async () => ({ competencia: DEZEMBRO, estado: 'nao_ligado', pessoas: [] })) as any;
+      const m = await ler(null, ['ponto'], { t: c.t });
+      expect(de('ponto', m).pelaMetade).toEqual([c.helena, c.igor]);
     });
 
     it('no mês da troca, cada dia vem de quem o guardou', async () => {

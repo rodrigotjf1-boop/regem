@@ -3,9 +3,10 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { cifrar, decifrarBytes } from '../../common/cifra-segredo';
-import { conflito } from '../governo/governo.comum';
+import { conflito, type QuemFaz } from '../governo/governo.comum';
 import { idDaLoja, linhas, listaDeTexto, listaPg, type Executor } from './fontes/comum';
 import { ehPessoal, ehRefeito, MIME } from './pacote.arquivos';
+import type { Mudanca } from './pacote.correcao';
 import type { ArquivoDoPacote, TipoDeArquivo } from './pacote.fatos';
 import { PARTES, type Cuida, type ParteId } from './pacote.partes';
 import type { Correcao, Envio, Historico, Mudou, PorQueParou, Recibo } from './pacote.recebimento';
@@ -139,6 +140,50 @@ export async function gravarArquivos(tx: Executor, tenantId: string, mesId: stri
       insert into pacote_arquivo (tenant_id, mes_id, parte, tipo, alvo, unidade_id, ordem, nome, detalhe, mime, pessoal, refeito, conteudo, bytes, sha256)
       values (${tenantId}::uuid, ${mesId}::uuid, ${a.parte}, ${a.tipo}, ${a.alvo}, ${a.lojaId}::uuid, ${ordem}, ${a.nome}, ${a.detalhe}, ${MIME[a.tipo]}, ${ehPessoal(a.parte)}, ${ehRefeito(a.tipo)},
               ${a.guardado?.conteudo ?? null}::bytea, ${a.guardado?.bytes ?? null}, ${a.guardado?.sha256 ?? null})`);
+}
+
+// ─── O que mudou depois do envio ─────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * As mudanças ainda não mandadas destas partes passam a ser exatamente estas: a que voltou a ser como foi sai da lista, e a que mudou de novo ganha a hora de agora.
+ * Devolve a parte de cada linha que apareceu ou mudou. Quem é a pessoa vai só pelo id: o nome se lê na hora de mostrar.
+ */
+export async function gravarMudancas(tx: Executor, tenantId: string, mesId: string, partes: readonly ParteId[], L: readonly Mudanca[]): Promise<ParteId[]> {
+  const deAgora = JSON.stringify(L.map((m, n) => ({
+    n, parte: m.parte, chave: m.chave, unidade_id: idDaLoja(m.lojaId), colaborador_id: m.pessoaId, o_que: m.oQue, antes: m.antes, depois: m.depois, efeito: m.efeito,
+  })));
+  await tx.execute(sql`
+    delete from pacote_mudanca m
+     where m.mes_id = ${mesId}::uuid and m.tenant_id = ${tenantId}::uuid and m.correcao_id is null and m.parte = any(${listaDeTexto(partes)}::text[])
+       and not exists (select 1 from jsonb_to_recordset(${deAgora}::jsonb) as x(parte text, chave text) where x.parte = m.parte and x.chave = m.chave)`);
+  const r = linhas(await tx.execute(sql`
+    insert into pacote_mudanca (tenant_id, mes_id, parte, chave, unidade_id, colaborador_id, o_que, antes, depois, efeito)
+    select ${tenantId}::uuid, ${mesId}::uuid, x.parte, x.chave, x.unidade_id, x.colaborador_id, x.o_que, x.antes, x.depois, x.efeito
+      from jsonb_to_recordset(${deAgora}::jsonb)
+        as x(n integer, parte text, chave text, unidade_id uuid, colaborador_id uuid, o_que text, antes text, depois text, efeito text) order by x.n
+    on conflict (mes_id, parte, chave) where correcao_id is null do update
+       set unidade_id = excluded.unidade_id, colaborador_id = excluded.colaborador_id, o_que = excluded.o_que, antes = excluded.antes, depois = excluded.depois, efeito = excluded.efeito,
+           vista_em = clock_timestamp()
+     where (pacote_mudanca.antes, pacote_mudanca.depois, pacote_mudanca.efeito, pacote_mudanca.o_que, pacote_mudanca.unidade_id)
+           is distinct from (excluded.antes, excluded.depois, excluded.efeito, excluded.o_que, excluded.unidade_id)
+    returning parte`));
+  return r.map((x) => x.parte as ParteId);
+}
+
+/** A correção que leva o que está por mandar destas partes. Quem chama tem o mês travado: o número é o seguinte ao da última. */
+export async function gravarCorrecao(tx: Executor, tenantId: string, mesId: string, d: { partes: readonly ParteId[]; chave: string; quem: QuemFaz }): Promise<{ id: string; numero: number; linhas: number }> {
+  const deste = sql`mes_id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid`;
+  const [c] = linhas(await tx.execute(sql`
+    insert into pacote_correcao (tenant_id, mes_id, numero, chave, mandada_por, mandada_por_nome)
+    select ${tenantId}::uuid, ${mesId}::uuid, coalesce(max(numero), 0) + 1, ${d.chave}::uuid, ${d.quem.id}::uuid, ${d.quem.nome} from pacote_correcao where ${deste}
+    returning id::text as id, numero`));
+  const foram = linhas(await tx.execute(sql`
+    update pacote_mudanca set correcao_id = ${c.id}::uuid where ${deste} and correcao_id is null and parte = any(${listaDeTexto(d.partes)}::text[]) returning id`));
+  return { id: c.id, numero: Number(c.numero), linhas: foram.length };
+}
+/** O que passa a valer como "o que foi" numa parte. */
+export async function gravarLinhas(tx: Executor, tenantId: string, mesId: string, parte: ParteId, l: Linhas): Promise<void> {
+  await tx.execute(sql`update pacote_parte set linhas = ${fechar(l)} where mes_id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid and parte = ${parte}`);
 }
 
 // ─── A história dos links ────────────────────────────────────────────────────────────────────────────────────────────────

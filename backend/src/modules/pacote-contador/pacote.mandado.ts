@@ -32,11 +32,14 @@ const umaLinha = (m: MudancaNaTela): string => `${m.oQue}${m.efeito ? `: ${m.efe
 /** O que a lista diz de uma parte que mudou: a linha ou quantas são. */
 export const oQueMudouNaParte = (L: readonly MudancaNaTela[]): string => (L.length === 1 ? L[0].oQue : `${L.length} linhas`);
 
+/** "O ponto mudou depois do envio", "2 partes mudaram depois do envio". */
+export const mudouDepoisDoEnvio = (partes: readonly ParteId[]): string => `${partes.length === 1 ? MUDOU[partes[0]] : `${partes.length} partes mudaram`} depois do envio`;
+
 function faixaDoQueMudou(L: readonly MudancaNaTela[], gerente: boolean): Faixa {
   const partes = PARTES.filter((p) => L.some((m) => m.parte === p));
   const depois = gerente ? 'O presidente manda a correção.' : L.length === 1 ? 'Vai só essa linha.' : 'Vão só elas, com o antes e o depois.';
   return {
-    tom: 'aviso', titulo: `${partes.length === 1 ? MUDOU[partes[0]] : `${partes.length} partes mudaram`} depois do envio`, lista: [],
+    tom: 'aviso', titulo: mudouDepoisDoEnvio(partes), lista: [],
     texto: `${L.length === 1 ? umaLinha(L[0]) : `São ${L.length} linhas.`} ${depois}`,
   };
 }

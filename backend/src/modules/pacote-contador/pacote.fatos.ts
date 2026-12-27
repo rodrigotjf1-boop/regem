@@ -141,6 +141,8 @@ export type FatosPonto = {
   naSecullum: LojaNaSecullum[];
   /** Lojas com gente na escala e nenhuma batida de ninguém no mês: as pessoas delas ficam fora da conta. */
   semPonto: Loja[];
+  /** De quem a Secullum não respondeu, ou ainda não trouxe todo dia de turno, pelo id. Depois do envio, o que falta dessas pessoas não é mudança: é leitura pela metade. */
+  pelaMetade: string[];
 };
 
 export type FatosGorjeta = { taxaDeServico: number; fechada: boolean; pessoas: { id: string; nome: string; loja: Loja; centavos: number }[] };
