@@ -50,7 +50,7 @@ descrever('a réplica das imagens do catálogo (Postgres)', () => {
 
   afterAll(async () => {
     for (const T of empresas) {
-      for (const tab of ['produto', 'categoria_produto', 'opcao', 'cardapio_config', 'cozinha_medida']) await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => undefined);
+      for (const tab of ['produto', 'categoria_produto', 'opcao', 'cardapio_config', 'cozinha_medida', 'manutencao_registro', 'aparelho']) await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => undefined);
       await q(`delete from empresa where id = $1`, [T]).catch(() => undefined);
     }
     if (antes === undefined) delete process.env.EDGE_MODE;
@@ -125,6 +125,25 @@ descrever('a réplica das imagens do catálogo (Postgres)', () => {
       { id: comFoto, valor: 3.8, foto_ref: `${STORAGE}/t/${foto.split('/').pop()}`, carimbada: true },
       { id: semFoto, valor: 3.8, foto_ref: null, carimbada: false },
     ]);
+  });
+
+  it('as fotos da manutenção também sobem: a do que foi feito e a da etiqueta do aparelho, e mais nada da linha muda', async () => {
+    const m = await montar(async (ref) => `${STORAGE}/t/${ref.split('/').pop()}`);
+    const [feito, aparelho, loja] = [randomUUID(), randomUUID(), randomUUID()];
+    const [doFeito, daEtiqueta] = [local(m.T), local(m.T)];
+    await q(
+      `insert into manutencao_registro (id, tenant_id, unidade_id, servico_id, tipo, dia, quem_fez, valor_centavos, foto_ref, em, updated_at)
+       values ($1, $2, $3, $4, 'feito', '2027-01-19', 'Duto Limpo', 28000, $5, '2027-01-19T13:40:00Z', '2027-01-19T13:40:00Z')`,
+      [feito, m.T, loja, randomUUID(), doFeito],
+    );
+    await q(`insert into aparelho (id, tenant_id, unidade_id, nome, tipo, etiqueta_ref, updated_at) values ($1, $2, $3, 'Geladeira', 'refrigerado', $4, '2027-01-19T13:40:00Z')`, [aparelho, m.T, loja, daEtiqueta]);
+    await m.proc.reconciliar([m.T]);
+    expect(m.pedidos).toEqual([doFeito, daEtiqueta]);
+    const naNuvem = (ref: string) => `${STORAGE}/t/${ref.split('/').pop()}`;
+    expect(await q(`select tipo, dia::text as dia, quem_fez, valor_centavos, foto_ref, em = '2027-01-19T13:40:00Z' as na_hora, updated_at <> em as carimbada from manutencao_registro where id = $1`, [feito])).toEqual([
+      { tipo: 'feito', dia: '2027-01-19', quem_fez: 'Duto Limpo', valor_centavos: 28000, foto_ref: naNuvem(doFeito), na_hora: true, carimbada: true },
+    ]);
+    expect(await q(`select nome, tipo, etiqueta_ref from aparelho where id = $1`, [aparelho])).toEqual([{ nome: 'Geladeira', tipo: 'refrigerado', etiqueta_ref: naNuvem(daEtiqueta) }]);
   });
 
   it('só a empresa pedida é tocada; e fora do servidor da loja o processo não faz nada', async () => {

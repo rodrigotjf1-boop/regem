@@ -22,6 +22,25 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Manutenção preventiva, fase M1: a ficha de cada aparelho, a agenda das limpezas e revisões e o "já foi feito" (27/12; mig 627, das duas
+  pontas, sincroniza nos dois sentidos) — depois do `.exe` 1.30.24; PEDE `.zip` E `.exe`.** Na nuvem vale com o deploy do merge (a mig 627
+  aplicada antes: a conferência dela devolve seis linhas com `ok = true`). A agenda nasce vazia e o lembrete nasce desligado em toda loja:
+  **quem não usar não vê diferença**, fora o nome do menu, que passa de "Pedidos de manutenção" a "Manutenção" (Tarefas), com três partes —
+  Pedidos (a tela de sempre), Agenda e Aparelhos —, e o item novo Configurações › Manutenção, só do presidente.
+  **O que muda para todos, sem ligar nada:** no pedido de manutenção, delegar, mudar a situação, decidir os 15 dias e excluir passam a valer
+  só na loja em uso; os 15 dias contam pelo dia da loja; o pedido pode apontar o aparelho, e o aberto pela tela da cozinha já aponta. Em
+  Vencimentos, um tipo de papel novo, "Calibração do termômetro", e duas regras por lugar: a calibração todo ano (cidade de São Paulo e Rio
+  Grande do Sul) e a limpeza geral do ar-condicionado todo ano (estado do Rio: o papel desse tipo passa a mostrar 12 meses). Em Mister ›
+  Avisos e relatórios, a linha "Manutenção na hora ou atrasada", que só avisa das lojas que ligarem o lembrete.
+  **No servidor da loja:** o `.zip` leva a migration e as telas (a equipe anota sem internet); o `.exe` leva o `sync-daemon` com as quatro
+  tabelas novas no envio (`PUSH_TABLES`). **⚠️ Sem o `.exe`, o que for anotado NO servidor da loja não sobe à nuvem, e o Mister lembraria do que
+  já foi feito: só ligar o lembrete de uma loja com servidor depois do `.exe`.** O que já houver na nuvem desce inteiro
+  (`TABELAS_DESDE_ZERO`). Loja com o servidor ainda na versão antiga: as telas novas funcionam pela nuvem, e no servidor da loja continua a
+  tela de pedidos de sempre. A foto da etiqueta é lida só na nuvem, pelo DMS Graph, na mesma franquia das fotos dos clientes, com teto de 60
+  por dia por empresa; sem internet, a foto fica guardada e a pessoa escreve. Sem variável nova no serviço. Sem APK.
+  A instrução e as ferramentas do Mister NÃO mudaram (nada pela conversa nesta fase): muda o nome do menu no "como faço" e entram no mapa as
+  rotas novas, todas "só na tela".
+
 - **O caixa que bate e o Pix transferido (27/12, ERR-2061; migs 638, das duas pontas, e 639, só nuvem) — depois do `.exe` 1.30.24; PEDE `.zip` e
   `.exe`** (a tabela nova da 639 entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs`). O caixa, o Painel e a Retirada da loja rodam no servidor dela: **até a
   1.30.25, nada disto muda na loja com servidor.** Muda para todos, sem ajuste: (1) "Finalizar e pagar" e "Cobrar e entregar" abrem com a forma que o cliente
@@ -30,6 +49,7 @@
   (4) a comanda abre sem forma marcada e mostra as formas do cadastro. ⚠️ **O Pix transferido nasce desligado: o presidente só deve criar a forma
   (Financeiro › Formas de pagamento) depois de a loja estar na 1.30.25.** O servidor na versão anterior recebe a forma pela sincronização, mas não conhece a
   regra: o valor entraria na conta do turno. Sem variável nova, sem APK.
+
 - **A instalação com banco novo não reimprime mais os cupons da noite (27/12, ERR-2060; sem migration) — depois do `.exe` 1.30.24; PEDE `.exe`
   e `.zip`.** Ao instalar a 1.30.24 no servidor da loja-piloto, em 27/12 às 06:35, a carga da nuvem trouxe as vendas da noite e 335 cupons
   saíram de novo no papel: a memória do que já foi impresso é só da máquina. Agora o serviço de sincronização anota quando o banco nasceu, antes

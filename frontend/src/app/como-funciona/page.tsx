@@ -122,12 +122,13 @@ const STEPS: Step[] = [
     ],
   },
   {
-    t: 'Tarefas & Pedidos de manutenção',
-    p: 'O antigo “Meu Dia” virou o menu Tarefas, com Pedidos de produção e Pedidos de manutenção:',
+    t: 'Tarefas & Manutenção',
+    p: 'O antigo “Meu Dia” virou o menu Tarefas, com Pedidos de produção e Manutenção:',
     ul: [
       'Qualquer colaborador abre um pedido de manutenção (equipamento com defeito, lâmpada) com até 3 fotos.',
       'O presidente/C&O acompanha, delega ao gerente e conclui (ou marca concluído parcial).',
       'Sem conclusão em 15 dias, o sistema pergunta: manter, concluir ou excluir.',
+      'Em Manutenção, a Agenda guarda as limpezas e as revisões, cada prazo com a origem, e Aparelhos guarda a ficha de cada um.',
     ],
   },
   {

@@ -363,6 +363,11 @@ const PUSH_TABLES = [
   { tabela: 'cozinha_decisao', cursor: 'updated_at' },
   { tabela: 'cozinha_oleo', cursor: 'updated_at' },
   { tabela: 'cozinha_amostra', cursor: 'updated_at' },
+  // A manutenção preventiva (mig 627): o que foi feito aqui, com ou sem internet, sobe com a hora de quem anotou.
+  { tabela: 'manutencao_config', cursor: 'updated_at' },
+  { tabela: 'manutencao_servico', cursor: 'updated_at' },
+  { tabela: 'manutencao_registro', cursor: 'updated_at' },
+  { tabela: 'aparelho_parada', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },

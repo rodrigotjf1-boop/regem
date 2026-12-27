@@ -168,6 +168,9 @@ import { botoesDaConciliacao, conciliacaoPelaConexao, conciliacaoPodeIrA, TIPOS_
 import { MisterRecebiveisAvisosService } from './mister-recebiveis-avisos.service';
 import { botoesDoGoverno, governoPelaConexao, governoPodeIrA, TIPOS_DO_GOVERNO } from './mister-avisos-governo';
 import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
+import { ManutencaoParaAvisarService } from '../manutencao/manutencao-para-avisar.service';
+import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO, TIPOS_DA_MANUTENCAO } from './mister-avisos-manutencao';
+import { situacoesDaManutencaoNaVolta } from './mister-avisos-manutencao.leitura';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -234,7 +237,7 @@ const MODULO = 'mister';
  * gasto do WhatsApp (G2: fecham na virada do mês — não há o que resolver).
  */
 /** MIS-I-08 (ERR-661): a permissão que o gerente precisa para receber o aviso com dado sensível (o presidente recebe sempre). */
-export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes' | 'financeiro'>> = {
+export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes' | 'financeiro' | 'manutencao'>> = {
   boleto_vencendo: 'ver_financeiro',
   // Contas a pagar (C3): perguntar por uma conta é a quem tem Financeiro no perfil. O aviso de corte vai a todo gerente da loja.
   conta_nao_chegou: 'financeiro',
@@ -244,6 +247,8 @@ export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'pont
   candidato_quer_pessoa: 'candidatos',
   // Frente 3: o turno sem gente leva o nome de quem disse que pode e de quem não aceitou — só ao gerente que convoca.
   turno_sem_gente: 'admissoes',
+  // Manutenção preventiva (M1): a agenda é de quem tem Manutenção no perfil.
+  manutencao_na_hora: 'manutencao',
 };
 const SEM_RESOLVIDO: string[] = [
   'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'feriado_chegando',
@@ -278,6 +283,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DA_CONCILIACAO,
   // Certidões e caixas do governo (G3): a certidão que chegou, a caixa olhada e a publicação respondida também saem caladas.
   ...TIPOS_DO_GOVERNO,
+  // Manutenção preventiva (M1): a que foi anotada como feita, também — e a que só mudou de data não foi resolvida.
+  ...TIPOS_DA_MANUTENCAO,
 ];
 /** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
 const TENTATIVAS_DO_EMAIL = 3;
@@ -387,6 +394,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly agenda?: AgendaParaAvisarService,
     // Certidões e caixas do governo (G3): o que pede o presidente, só com `CERTIDOES_E_CAIXAS` ligada.
     @Optional() private readonly doGoverno?: MisterGovernoAvisosService,
+    // Manutenção preventiva (M1): o que chegou à hora na agenda, pela mesma conta da tela. Sem ele, nada.
+    @Optional() private readonly manutencao?: ManutencaoParaAvisarService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -590,6 +599,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Certidões e caixas do governo (G3), também.
     if (!governoPodeIrA(a, String(v!.nivel ?? ''))) return false;
+    // Manutenção preventiva (M1): só a quem ainda tem Manutenção no perfil.
+    if (ehAvisoDaManutencao(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'manutencao'))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
@@ -597,7 +608,9 @@ export class MisterAvisosService implements OnModuleInit {
         ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: (ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo)) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
         : a.tipo === 'papel_mandado'
           ? TEXTOS_DO_PAPEL.saiuDaCaixa
-          : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
+          : ehAvisoDaManutencao(a.tipo)
+            ? TEXTOS_DO_AVISO_DA_MANUTENCAO.saiu
+            : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // Com o Mister parado, só o obrigatório, e sem nada que ele mesmo faria; os outros continuam em Mister › Para você.
     const parado = !!(await this.travas?.misterParado(a));
     if (parado && !ehAvisoObrigatorio(a.tipo)) return true;
@@ -1056,6 +1069,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 24) As certidões, as caixas do governo e o Diário da Justiça (G3; protótipo `regem-certidoes-e-caixas.html`): só ao presidente. A
     //     leitura que falha não fecha o que está aberto.
     if (this.doGoverno) fora.push(...(await this.doGoverno.situacoes(soEmpresas, agora)));
+    // 25) A manutenção preventiva (M1; protótipo `regem-manutencao-preventiva.html`): a limpeza ou a revisão que chegou à hora, e o lembrete
+    //     quando atrasa. Só das lojas que ligaram o lembrete em Configurações › Manutenção.
+    fora.push(...(await situacoesDaManutencaoNaVolta(this.db, this.manutencao, soEmpresas, agora)));
     return fora;
   }
 
@@ -2484,14 +2500,19 @@ export class MisterAvisosService implements OnModuleInit {
   }
 
   /** A pessoa pode pausar os canais AGORA? O presidente, ou quem tem o Delivery no perfil (a régua da ação `pausar_canal`). */
-  private async podePausarOsCanais(tenantId: string, v: { colaboradorId: string; nivel: string }): Promise<boolean> {
+  private podePausarOsCanais(tenantId: string, v: { colaboradorId: string; nivel: string }): Promise<boolean> {
+    return this.temNoPerfil(tenantId, v, 'delivery');
+  }
+
+  /** O perfil de AGORA tem esta permissão? O presidente tem todas. */
+  private async temNoPerfil(tenantId: string, v: { colaboradorId: string; nivel: string }, permissao: 'delivery' | 'manutencao'): Promise<boolean> {
     if (v.nivel === 'presidente') return true;
     const [p] = linhas(
       await this.db.execute(sql`
         select p.permissoes from colaborador c left join perfil_acesso p on p.id = c.perfil_acesso_id
          where c.id = ${v.colaboradorId}::uuid and c.tenant_id = ${tenantId}::uuid`),
     );
-    return !!p && podeAcessar((p.permissoes ?? perfilPadrao(v.nivel as any).permissoes) as any, 'delivery');
+    return !!p && podeAcessar((p.permissoes ?? perfilPadrao(v.nivel as any).permissoes) as any, permissao);
   }
 
   /**

@@ -1385,7 +1385,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
   {
     id: 'pedido-de-manutencao',
     titulo: 'Abrir um pedido de manutenção (equipamento com defeito) e acompanhar até concluir',
-    caminho: ['Tarefas', 'Pedidos de manutenção'],
+    caminho: ['Tarefas', 'Manutenção'],
     rota: '/manutencao',
     perm: 'manutencao',
     palavras: ['manutenção', 'conserto', 'consertar', 'defeito', 'quebrou', 'equipamento quebrado', 'lâmpada queimada', 'geladeira com defeito', 'chamar técnico'],
@@ -1396,7 +1396,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
       'Para acompanhar, escolha quem resolve em "Delegar ao gerente…" e feche com "Parcial", "Concluir" ou "Cancelar".',
     ],
     botoes: ['Novo pedido', 'O que está com defeito?', 'Equipamento / local (opcional)', 'Detalhes (opcional)', 'Prioridade', 'Abrir pedido', '15+ dias', 'Delegar ao gerente…', 'Parcial', 'Concluir', 'Cancelar'],
-    imagem: ['Tarefas › Pedidos de manutenção, no menu', 'o botão "Novo pedido", no alto da tela', 'o botão "Concluir" do pedido', 'o "Delegar ao gerente…" do pedido'],
+    imagem: ['Tarefas › Manutenção, no menu', 'o botão "Novo pedido", no alto da tela', 'o botão "Concluir" do pedido', 'o "Delegar ao gerente…" do pedido'],
     notas: ['Delegar e concluir são do presidente e do gerente.'],
   },
   {

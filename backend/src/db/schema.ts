@@ -4085,6 +4085,7 @@ export const pedidoManutencao = pgTable('pedido_manutencao', {
   unidadeId: uuid('unidade_id'),
   equipamentoId: uuid('equipamento_id'), // opcional: aponta p/ equipamento cadastrado
   equipamentoRef: text('equipamento_ref'), // texto livre quando não há cadastro
+  aparelhoId: uuid('aparelho_id'), // mig 627: o aparelho do cadastro único (`aparelho`); o de cima é o dos computadores
   titulo: text('titulo').notNull(),
   descricao: text('descricao'),
   fotos: jsonb('fotos').notNull().default('[]'), // refs de mídia (máx 3)
@@ -4493,6 +4494,14 @@ export const aparelho = pgTable('aparelho', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  // A ficha (mig 627, `modules/manutencao`). A garantia é calculada da compra e dos meses, nunca gravada.
+  marcaModelo: text('marca_modelo'),
+  serie: text('serie'),
+  compradoEm: date('comprado_em'),
+  garantiaMeses: integer('garantia_meses'), // zero = sem garantia; nulo = ninguém disse
+  btu: integer('btu'), // só o ar-condicionado
+  etiquetaRef: text('etiqueta_ref'),
+  veioDe: uuid('veio_de'), // mudou de loja: a linha dele na loja de antes
 });
 
 export const cozinhaConfig = pgTable('cozinha_config', {
@@ -4639,6 +4648,97 @@ export const cozinhaAmostra = pgTable('cozinha_amostra', {
   descartadaEm: timestamp('descartada_em', { withTimezone: true }),
   descartadaPor: uuid('descartada_por'),
   descartadaPorNome: text('descartada_por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// A MANUTENÇÃO PREVENTIVA (mig 627; `modules/manutencao`). Sincroniza nos dois sentidos, com o id de quem anota. O registro e a parada
+// só se acrescentam; a próxima data é calculada, nunca gravada.
+export const manutencaoConfig = pgTable('manutencao_config', {
+  id: uuid('id').primaryKey(), // idConfigDaLoja('manutencao_config', …)
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  lembrar: boolean('lembrar').notNull().default(false),
+  folgaEquipe: integer('folga_equipe').notNull().default(3),
+  prazoCurto: text('prazo_curto').notNull().default('propor'), // propor | avisar
+  gerenteVeValor: boolean('gerente_ve_valor').notNull().default(false),
+  tarefas: jsonb('tarefas').notNull().default([]), // os nomes das tarefas de todo dia
+  mudadoPor: uuid('mudado_por'),
+  mudadoPorNome: text('mudado_por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const manutencaoServico = pgTable('manutencao_servico', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  aparelhoId: uuid('aparelho_id'), // nulo = não é aparelho (a caixa de gordura, o óleo usado)
+  chave: text('chave').notNull(), // a da lista de sugestões; outro = escrito pela pessoa
+  nome: text('nome').notNull(),
+  que: text('que').notNull(),
+  prazoN: integer('prazo_n'),
+  prazoUnidade: text('prazo_unidade'), // dia | mes
+  origem: text('origem'), // manual | cidade | referencia | loja; sem origem não há prazo
+  origemTexto: text('origem_texto'),
+  origemUrl: text('origem_url'),
+  empresa: boolean('empresa').notNull().default(false),
+  empresaNome: text('empresa_nome'),
+  folga: integer('folga'),
+  ultimaEm: date('ultima_em'), // contada no cadastro, antes de haver registro
+  quandoEncher: boolean('quando_encher').notNull().default(false),
+  cabe: numeric('cabe', { precision: 10, scale: 2 }),
+  tem: numeric('tem', { precision: 10, scale: 2 }),
+  temDia: date('tem_dia'),
+  temEm: timestamp('tem_em', { withTimezone: true }),
+  porDia: numeric('por_dia', { precision: 10, scale: 2 }),
+  papelTipo: text('papel_tipo'),
+  papelId: uuid('papel_id'), // vencimento_papel, só na nuvem: sem chave
+  emUso: boolean('em_uso').notNull().default(true),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const manutencaoRegistro = pgTable('manutencao_registro', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  servicoId: uuid('servico_id').notNull(),
+  tipo: text('tipo').notNull(), // feito | falha | desfez
+  dia: date('dia').notNull(),
+  quemFez: text('quem_fez'),
+  valorCentavos: integer('valor_centavos'),
+  fotoRef: text('foto_ref'),
+  nota: text('nota'),
+  desfazId: uuid('desfaz_id'),
+  em: timestamp('em', { withTimezone: true }).notNull(),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aparelhoParada = pgTable('aparelho_parada', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  aparelhoId: uuid('aparelho_id').notNull(),
+  tipo: text('tipo').notNull(), // parou | voltou
+  dia: date('dia').notNull(),
+  nota: text('nota'),
+  em: timestamp('em', { withTimezone: true }).notNull(),
+  por: uuid('por'),
+  porNome: text('por_nome'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

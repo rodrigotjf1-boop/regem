@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Shell } from '@/components/app-shell/shell';
 import { temPermissao } from '@/components/cozinha/pecas';
+import { ManutencaoDoTurno } from '@/components/tarefa/manutencao-do-turno';
 import { MedidasDoTurno } from '@/components/tarefa/medidas-do-turno';
 import { NovaTarefaForm } from '@/components/tarefa/nova-tarefa-form';
 import { TarefaModal } from '@/components/tarefa/tarefa-modal';
@@ -121,6 +122,8 @@ export default function MeuDiaPage() {
       <p className="mb-4 min-h-5 text-sm capitalize text-muted-foreground">{dataLabel}</p>
       {/* A temperatura que alguém tem de medir agora. Com a rotina das medidas desligada, nada aparece aqui. */}
       {temPermissao('checklist') && <MedidasDoTurno />}
+      {/* A limpeza ou a revisão que passou da data ou chegou a hora. Com o lembrete da loja desligado, nada aparece. */}
+      {temPermissao('manutencao') && <ManutencaoDoTurno />}
       {erro && (
         <p role="alert" className="mb-4 text-destructive">
           {erro}

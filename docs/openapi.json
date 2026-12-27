@@ -9123,6 +9123,50 @@
         ]
       }
     },
+    "/api/v1/financeiro/pix-transferido": {
+      "get": {
+        "operationId": "PixTransferidoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
+    "/api/v1/financeiro/pix-transferido/{id}/resposta": {
+      "post": {
+        "operationId": "PixTransferidoController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
     "/api/v1/producao/fila": {
       "get": {
         "operationId": "ProducaoPedidoController_fila",
@@ -18223,6 +18267,517 @@
         ]
       }
     },
+    "/api/v1/manutencao/agenda": {
+      "get": {
+        "operationId": "ManutencaoController_agenda",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "post": {
+        "operationId": "ManutencaoController_incluirServico",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/turno": {
+      "get": {
+        "operationId": "ManutencaoController_turno",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/opcoes": {
+      "get": {
+        "operationId": "ManutencaoController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}": {
+      "get": {
+        "operationId": "ManutencaoController_servico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarServico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/feito": {
+      "post": {
+        "operationId": "ManutencaoController_feito",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/falha": {
+      "post": {
+        "operationId": "ManutencaoController_falha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/desfazer": {
+      "post": {
+        "operationId": "ManutencaoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos": {
+      "get": {
+        "operationId": "ManutencaoController_aparelhos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "post": {
+        "operationId": "ManutencaoController_incluirAparelho",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}": {
+      "get": {
+        "operationId": "ManutencaoController_aparelho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarAparelho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/etiqueta": {
+      "post": {
+        "operationId": "ManutencaoController_lerAEtiqueta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}/parada": {
+      "post": {
+        "operationId": "ManutencaoController_parada",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}/loja": {
+      "post": {
+        "operationId": "ManutencaoController_mudarDeLoja",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/ajustes": {
+      "get": {
+        "operationId": "ManutencaoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/ajustes/procurar": {
+      "get": {
+        "operationId": "ManutencaoController_procurar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/etiqueta/da-loja": {
+      "post": {
+        "operationId": "ManutencaoEtiquetaDaLojaController_daLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoEtiquetaDaLoja"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/situacao": {
+      "get": {
+        "operationId": "GraphCliqueController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/iniciar": {
+      "post": {
+        "operationId": "GraphCliqueController_iniciar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IniciarGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/concluir": {
+      "post": {
+        "operationId": "GraphCliqueController_concluir",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConcluirGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/desligar": {
+      "post": {
+        "operationId": "GraphCliqueController_desligar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
     "/api/v1/contadores": {
       "get": {
         "operationId": "DesligamentoController_listar",
@@ -18905,96 +19460,6 @@
         },
         "tags": [
           "CozinhaAparelho"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/situacao": {
-      "get": {
-        "operationId": "GraphCliqueController_situacao",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/iniciar": {
-      "post": {
-        "operationId": "GraphCliqueController_iniciar",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IniciarGraphDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/concluir": {
-      "post": {
-        "operationId": "GraphCliqueController_concluir",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConcluirGraphDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/desligar": {
-      "post": {
-        "operationId": "GraphCliqueController_desligar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
         ]
       }
     },
@@ -46477,6 +46942,10 @@
           },
           "recebidoForaDaMaquininha": {
             "type": "boolean"
+          },
+          "conferencia": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [

@@ -58,9 +58,19 @@ export function RegraComFonte({ regra }: { regra: TextoComFonte }) {
 /**
  * O envio de uma anotação que só entra com o servidor no ar (o óleo, as amostras, a comida que saiu do fogo, a correção). O `id` nasce com o
  * diálogo: sem resposta, tentar de novo manda o mesmo, e nada entra duas vezes. `perguntou`: a recusa que vira pergunta no próprio quadro.
- * `aoDarCerto` devolve "fica" quando ainda há o que fazer nele.
+ * `pedeQueReleia`: a recusa de quem chegou depois; o quadro fecha e a tela relê. `aoDarCerto` devolve "fica" quando ainda há o que fazer nele.
  */
-export function useEnvio({ aoMudar, aoFechar, perguntou }: { aoMudar: () => void; aoFechar: () => void; perguntou?: (e: unknown) => boolean }) {
+export function useEnvio({
+  aoMudar,
+  aoFechar,
+  perguntou,
+  pedeQueReleia = pedeReler,
+}: {
+  aoMudar: () => void;
+  aoFechar: () => void;
+  perguntou?: (e: unknown) => boolean;
+  pedeQueReleia?: (e: unknown) => boolean;
+}) {
   const id = useRef('');
   id.current ||= uuid();
   const aberto = useAberto();
@@ -79,7 +89,7 @@ export function useEnvio({ aoMudar, aoFechar, perguntou }: { aoMudar: () => void
     } catch (e) {
       if (perguntou?.(e)) return;
       const motivo = handleApiError(e, 'Não consegui anotar agora. Tente de novo.');
-      const releia = pedeReler(e);
+      const releia = pedeQueReleia(e);
       if (releia) aoMudar();
       if (aberto.current && !releia) return setErro(motivo);
       toast.error(motivo, 9000);

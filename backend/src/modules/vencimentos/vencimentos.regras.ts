@@ -63,6 +63,7 @@ export const TIPOS_DE_PAPEL: readonly TipoDePapel[] = [
   { tipo: 'coifa', nome: 'Limpeza da coifa e do duto', categoria: 'seguranca', folga: 30 },
   { tipo: 'gas', nome: 'Mangueira e regulador do gás', categoria: 'seguranca', folga: 30 },
   { tipo: 'curso_cozinha', nome: 'Curso do responsável pela cozinha', categoria: 'higiene', folga: 30 },
+  { tipo: 'termometro', nome: 'Calibração do termômetro', categoria: 'higiene', folga: 30 },
   { tipo: 'taxa_prefeitura', nome: 'Taxa anual da prefeitura', categoria: 'taxa', folga: 15 },
   { tipo: 'seguro', nome: 'Seguro', categoria: 'contrato_seguro', folga: 30 },
   { tipo: 'aluguel', nome: 'Contrato do aluguel', categoria: 'contrato_seguro', folga: 90 },
