@@ -31,6 +31,7 @@ try {
   const P = await carregar('pix-transferido');
   const F = await carregar('forma-recebida');
   const M = await carregar('contagem-da-maquininha');
+  const G = await carregar('sangrias');
 
   // ── A forma com que a janela abre (FT-1) ──
   const CADASTRO = [
@@ -168,6 +169,26 @@ try {
     const t = tela('components/pdv/caixa-panel.tsx');
     assert.match(t, /camposDaContagem\(formasDoTurno/);
     assert.match(t, /maquininhaJunta: true/);
+  });
+
+  caso('o total decide e o zero em tudo pergunta (FT-7 e FT-9)', () => {
+    assert.doesNotMatch(M.textoDaTroca({ registradoEm: 'Dinheiro', pagoEm: 'Maquininha', valor: 50 }), /bateu/, 'quem diz que bateu é a soma, não a troca');
+    assert.match(tela('components/pdv/caixa-panel.tsx'), /temOQueContar === true && !contagem\.zeroMesmo/);
+    assert.match(tela('components/pdv/resultado-do-fechamento.tsx'), /const bateu = zero\(diferenca\)/);
+  });
+  caso('a sangria: o texto de cada situação e o que falta no tipo (SG-1 a SG-7)', () => {
+    assert.equal(G.apoioDaSangria({ situacao: 'sem_tipo', texto: null }), 'sem motivo escrito');
+    assert.equal(G.apoioDaSangria({ situacao: 'sem_tipo', texto: 'pagar o gás' }), 'pagar o gás');
+    assert.equal(G.apoioDaSangria({ situacao: 'guardado', texto: 'cofre' }), 'não é gasto · cofre');
+    assert.equal(G.apoioDaSangria({ situacao: 'gasto', texto: null }), '');
+    assert.equal(G.alcanceDaMudanca(0), null);
+    assert.equal(G.alcanceDaMudanca(1), 'Vale também para a sangria já feita com este tipo.');
+    assert.equal(G.alcanceDaMudanca(12), 'Vale também para as 12 sangrias já feitas com este tipo.');
+    const t = { nome: 'Feira', contaComoGasto: true, grupo: 'Feira e insumos', pedeDescricao: false };
+    assert.equal(G.faltaNoTipo(t), '');
+    assert.equal(G.faltaNoTipo({ ...t, nome: '  ' }), 'Escreva o nome do tipo.');
+    assert.equal(G.faltaNoTipo({ ...t, grupo: ' ' }), 'Escolha o grupo do gasto.');
+    assert.equal(G.faltaNoTipo({ ...t, contaComoGasto: false, grupo: '' }), '', 'o que foi só guardado não tem grupo');
   });
 
   console.log(`check:caixa-que-bate — ${n} casos ok`);

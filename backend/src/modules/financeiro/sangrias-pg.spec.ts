@@ -40,9 +40,9 @@ descrever('o fechamento pelo total e os tipos de sangria (Postgres)', () => {
   const presidente = () => ({ tenantId: T, colaboradorId: ana, categoria: 'presidente' }) as any;
   const deOutra = () => ({ ...presidente(), tenantId: OUTRA });
 
-  const turno = async (nome: string, abertura = 0, loja = centro) => {
+  const turno = async (nome: string, abertura = 0, loja = centro, quem = ana) => {
     const [{ id: terminal }] = await q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token) values ($1, $2, 'pdv', $3, $4) returning id`, [T, loja, nome, randomUUID()]);
-    const s: any = await financeiro.abrirSessao(T, ana, { terminalId: terminal, valorAbertura: abertura });
+    const s: any = await financeiro.abrirSessao(T, quem, { terminalId: terminal, valorAbertura: abertura });
     return { terminal, sessao: s.id as string };
   };
   const entrou = (sessao: string, forma: string, valor: number) =>
@@ -90,7 +90,7 @@ descrever('o fechamento pelo total e os tipos de sangria (Postgres)', () => {
     expect(await ocorrencias()).toBe(antes);
     expect(ultimoPapel()).toMatchObject({ resultado: 'O CAIXA BATEU', vendasTotal: 950, sangriasTotal: 120, suprimentosTotal: 50, sangriasPorTipo: [] });
     // Relatórios de vendas › Turnos lê a mesma soma: antes dizia "faltou R$ 50", só o dinheiro da gaveta.
-    const naLista = ((await relatorios.turnos(T, undefined, undefined, true)) as any[]).find((t) => t.id === x.sessao);
+    const naLista = ((await relatorios.turnos(T, undefined, undefined, true)) as any).turnos.find((t) => t.id === x.sessao);
     expect(naLista).toMatchObject({ informado: 1080, esperado: 1080, diferenca: 0 });
   });
 
@@ -114,7 +114,9 @@ descrever('o fechamento pelo total e os tipos de sangria (Postgres)', () => {
     await entrou(x.sessao, 'Pix', 10);
     const c: any = await financeiro.caixaAtual(T, 'pdv', x.terminal);
     expect(c.temOQueContar).toBe(true);
-    expect(JSON.stringify(c)).not.toContain('"esperado');
+    // A contagem é cega: as colunas do esperado só ganham valor no fechamento, e nenhum outro campo traz os R$ 10.
+    for (const [campo, valor] of Object.entries(c)) if (/^esperado/i.test(campo)) expect([campo, valor]).toEqual([campo, null]);
+    expect(JSON.stringify(c)).not.toMatch(/:"?10(\.00)?"?[,}]/);
     await fechar(x, { dinheiro: 0, cartao: 0, pix: 10 });
   });
 
@@ -272,8 +274,8 @@ descrever('o fechamento pelo total e os tipos de sangria (Postgres)', () => {
   });
 
   it('quem não é gestor registra a sangria com o tipo, como sempre registrou com o motivo', async () => {
-    const x = await turno('Caixa da Bia', 100);
     await financeiro.setCaixaLivre(T, true);
+    const x = await turno('Caixa da Bia', 100, centro, bia);
     await financeiro.movimentarCaixa(T, bia, 'execucao', { tipo: 'sangria', valor: 5, terminalId: x.terminal, tipoSangriaId: (await tipo('Passagem')).id });
     expect((await listar()).linhas[0]).toMatchObject({ tipo: 'Passagem', quem: 'Bia', texto: null, centavos: 500 });
     await fechar(x, { dinheiro: 95, cartao: 0, pix: 0 });

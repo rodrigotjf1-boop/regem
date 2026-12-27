@@ -2,6 +2,7 @@
 // A API simulada, com o corpo do servidor. Confere:
 //  • Fechar turno: "Um total só" × cada forma separada, o computador lembra; o Cartão que já é o total da maquininha (a pergunta e as três
 //    respostas); a venda registrada numa forma e paga na outra; o Pix transferido, que não se conta;
+//  • "O caixa bateu" pela soma de tudo, a conta do turno e a pergunta do zero em tudo (FT-7 a FT-9);
 //  • Relatórios › Turnos: a leitura do turno antigo e o que ficou fora do caixa;
 //  • Painel do Delivery: "Finalizar e pagar" abre com a forma DO PEDIDO, e o próximo da fila abre com a dele (ERR-2061);
 //  • Retirada, balcão (uma forma e a conta dividida), mesas e comandas: o Pix transferido só passa com a conferência;
@@ -36,6 +37,7 @@ const CONTAR = [
 const TURNO = {
   id: 'cx-1', status: 'aberta', origem: 'pdv', turnoNumero: 7, abertaEm: ha(300), operadorNome: 'Bia', horasAberto: 5, passouDoLimite: false, limiteHoras: 24,
   formasParaContar: CONTAR, recebidosOutroDia: { pedidos: 0, valor: 0 }, foraDoCaixa: [{ chave: 'pix_transferido', rotulo: 'Pix transferido', vendas: 3, valor: null }],
+  temOQueContar: true, tiposDeSangria: [],
 };
 const FORA = [{ chave: 'pix_transferido', rotulo: 'Pix transferido', vendas: 3, valor: 96.5 }];
 /** O fechamento como o servidor o devolve: dinheiro esperado 550, maquininha 700 (cartão 200, Pix 450, voucher 50). */
@@ -49,6 +51,7 @@ function fechamento(corpo) {
     esperadoPorForma: esperado, informadoPorForma: contado, diferencaPorForma: dif, esperado: 1250, esperadoContado: soma(esperado), informado: soma(contado), diferenca: soma(dif),
     alertou: false, limite: 20, naoConferidas: Object.keys(contado).filter((k) => contado[k] === null).map((k) => ({ chave: k, rotulo: k, esperado: esperado[k] })),
     trocaEntreFormas: corpo.maquininhaJunta && dif.dinheiro < 0 && dif.maquininha > 0 ? { registradoEm: 'Dinheiro', pagoEm: 'Maquininha', valor: Math.min(-dif.dinheiro, dif.maquininha) } : null,
+    conta: { abertura: 100, vendas: 1220, suprimentos: 50, sangrias: -120, outrasSaidas: 0 },
     foraDoCaixa: FORA, recebidosOutroDia: { pedidos: 0, valor: 0 }, comprovante: { enfileirados: 1, aviso: null },
   };
 }
@@ -174,6 +177,7 @@ export default async function roteiroCaixaQueBate({ nav, base, ok, foto, largura
   // ── FECHAR O TURNO ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   const doTurno = (rota, corpo) => (rota === 'POST /financeiro/caixa/fechar' ? fechamento(corpo) : undefined);
   const contagem = '.fixed.inset-0';
+  const encerrado = (page) => page.getByRole('heading', { name: 'Turno 07 encerrado' });
   async function abrirContagem(opcoes = {}) {
     const x = await abrir('/pdv/retirada', 1280, { rotas: doTurno, ...opcoes });
     await botao(x.page, 'Fechar turno').first().click({ timeout: 20000 });
@@ -196,16 +200,23 @@ export default async function roteiroCaixaQueBate({ nav, base, ok, foto, largura
     await campo('Dinheiro na gaveta').fill('500');
     await campo('Total da maquininha').fill('750');
     await x.fechar();
-    await page.getByText('Turno encerrado ✓').waitFor({ timeout: 8000 });
+    await encerrado(page).waitFor({ timeout: 8000 });
     const corpo = envios(S, 'POST /financeiro/caixa/fechar')[0];
     ok(corpo?.maquininhaJunta === true && isDeepStrictEqual(corpo.valoresInformados, { dinheiro: 500, maquininha: 750 }) && !('fecharSemContar' in corpo), `contagem: vai o total da maquininha, e nada fica sem contar (${JSON.stringify(corpo)})`);
     const linha = await texto(janela.locator('li[data-forma="maquininha"]'));
     ok(/^Maquininha \+R\$ 50,00 Cartão, Pix e Voucher contado R\$ 750,00 · esperado R\$ 700,00$/.test(linha), `resultado: a maquininha numa linha só (${linha})`);
     const troca = await texto(janela.locator('[data-troca-entre-formas]'));
-    ok(troca === 'O turno bateu no total. R$ 50,00 parecem ter sido registrados em Dinheiro e pagos na maquininha.', `resultado: a venda registrada numa forma e paga na outra (${troca})`);
+    ok(troca === 'R$ 50,00 parecem ter sido registrados em Dinheiro e pagos na maquininha. Não muda o total.', `resultado: a venda registrada numa forma e paga na outra (${troca})`);
+    const bateu = await texto(janela.locator('[data-resultado-do-turno]'));
+    ok(bateu === 'O caixa bateu', `resultado: a soma decide, mesmo com o dinheiro em −50 e a maquininha em +50 (${bateu})`);
+    const conta = await texto(janela.locator('[data-conta-do-turno]'));
+    ok(
+      conta === 'Troco da abertura R$ 100,00 Vendas do turno R$ 1.220,00 Suprimentos +R$ 50,00 Sangrias -R$ 120,00 Tinha de ter R$ 1.250,00 Foi contado R$ 1.250,00',
+      `resultado: a abertura, as vendas, o suprimento e a sangria até o que foi contado (${conta})`,
+    );
     const foraNoFim = await texto(janela.locator('[data-fora-do-caixa]'));
     ok(foraNoFim === 'Fora do caixa: Pix transferido, R$ 96,50 em 3 vendas.', `resultado: o que ficou fora do caixa (${foraNoFim})`);
-    await emCadaLargura(page, 'resultado', page.getByText('Turno encerrado ✓'), contagem);
+    await emCadaLargura(page, 'resultado', encerrado(page), contagem);
     await semErro(x, 'contagem junta');
     await x.ctx.close();
   }
@@ -227,7 +238,7 @@ export default async function roteiroCaixaQueBate({ nav, base, ok, foto, largura
     ok((await sumiu(pergunta)) && envios(S, 'POST /financeiro/caixa/fechar').length === 0, 'separado: "Não, vou contar" volta para os campos');
     await x.fechar();
     await botao(pergunta, 'Sim, é o total da maquininha').click();
-    await page.getByText('Turno encerrado ✓').waitFor({ timeout: 8000 });
+    await encerrado(page).waitFor({ timeout: 8000 });
     const corpo = envios(S, 'POST /financeiro/caixa/fechar')[0];
     ok(corpo?.maquininhaJunta === true && isDeepStrictEqual(corpo.valoresInformados, { dinheiro: 500, maquininha: 750 }), `separado: "Sim" fecha com o total da maquininha (${JSON.stringify(corpo?.valoresInformados)})`);
     ok((await page.evaluate(() => localStorage.getItem('regem_contagem_da_maquininha'))) === 'junto', 'separado: o computador passa a abrir no total só');
@@ -243,14 +254,55 @@ export default async function roteiroCaixaQueBate({ nav, base, ok, foto, largura
     await campo('Cartão (terminal)').fill('200');
     await x.fechar();
     await botao(janela, 'Fechar sem contar Pix e Voucher').click();
-    await page.getByText('Turno encerrado ✓').waitFor({ timeout: 8000 });
+    await encerrado(page).waitFor({ timeout: 8000 });
     const corpo = envios(S, 'POST /financeiro/caixa/fechar')[0];
     ok(
       !('maquininhaJunta' in corpo) && isDeepStrictEqual(corpo.valoresInformados, { dinheiro: 550, cartao: 200, pix: null, voucher: null }) && isDeepStrictEqual(corpo.fecharSemContar, ['pix', 'voucher']),
       `lembrado: o que não foi contado vai dito, nunca como zero (${JSON.stringify(corpo)})`,
     );
     ok(await janela.getByText('Ficou sem contar: Pix e Voucher').isVisible(), 'lembrado: o resultado diz o que ficou sem contar');
+    ok((await texto(janela.locator('[data-resultado-do-turno]'))) === 'O que foi contado bateu', 'lembrado: com forma sem contar, a tela não diz que o caixa inteiro bateu');
+    ok(/Sem contar: Pix e Voucher R\$ 500,00 Foi contado R\$ 750,00$/.test(await texto(janela.locator('[data-conta-do-turno]'))), 'lembrado: a conta mostra quanto falta contar');
     await semErro(x, 'fechar sem contar');
+    await x.ctx.close();
+  }
+
+  {
+    // Zero em tudo num turno que tem o que contar (FT-9): a pergunta antes de gravar a falta do turno inteiro.
+    const x = await abrirContagem();
+    const { page, S, janela, campo } = x;
+    const zerar = async () => {
+      await campo('Dinheiro na gaveta').fill('0');
+      await campo('Total da maquininha').fill('0');
+      await x.fechar();
+    };
+    await zerar();
+    const pergunta = janela.getByRole('group', { name: 'Zero em tudo. O turno foi contado?' });
+    ok((await ate(() => pergunta.isVisible())) && envios(S, 'POST /financeiro/caixa/fechar').length === 0, 'zero em tudo: a tela pergunta antes de fechar');
+    ok(!/R\$/.test(await texto(pergunta)), 'zero em tudo: a pergunta não mostra o esperado');
+    await emCadaLargura(page, 'zero-em-tudo', pergunta, contagem);
+    await botao(pergunta, 'Voltar e contar').click();
+    ok(await sumiu(pergunta), 'zero em tudo: "Voltar e contar" volta para os campos');
+    await x.fechar();
+    await botao(pergunta, 'Fechar sem contar').click();
+    await encerrado(page).waitFor({ timeout: 8000 });
+    const corpo = envios(S, 'POST /financeiro/caixa/fechar')[0];
+    ok(isDeepStrictEqual(corpo?.valoresInformados, { dinheiro: null, maquininha: null }) && isDeepStrictEqual(corpo.fecharSemContar, ['dinheiro', 'maquininha']), `zero em tudo: "Fechar sem contar" vai como não contado, nunca como zero (${JSON.stringify(corpo)})`);
+    ok((await texto(janela.locator('[data-resultado-do-turno]'))) === 'Nada foi contado', 'zero em tudo: o resultado não inventa uma falta');
+    await semErro(x, 'zero em tudo');
+    await x.ctx.close();
+  }
+  {
+    const x = await abrirContagem();
+    const { page, S, janela, campo } = x;
+    await campo('Dinheiro na gaveta').fill('0');
+    await campo('Total da maquininha').fill('0');
+    await x.fechar();
+    await botao(janela, 'É zero mesmo').click();
+    await encerrado(page).waitFor({ timeout: 8000 });
+    ok(isDeepStrictEqual(envios(S, 'POST /financeiro/caixa/fechar')[0]?.valoresInformados, { dinheiro: 0, maquininha: 0 }), 'zero mesmo: o zero contado vai como zero');
+    ok((await texto(janela.locator('[data-resultado-do-turno]'))).startsWith('Faltaram R$ 1.250,00'), 'zero mesmo: aí sim é falta');
+    await semErro(x, 'zero mesmo');
     await x.ctx.close();
   }
 
@@ -489,7 +541,7 @@ export default async function roteiroCaixaQueBate({ nav, base, ok, foto, largura
     const x = await abrir('/formas-pagamento?aba=pix', 1280, {
       token: PRESIDENTE,
       rotas: (r, corpo) => {
-        if (r === 'GET /financeiro/pix-transferido') return { dias: 60, totalCentavos: linhas.filter((l) => l.grupo !== 'nao_caiu').reduce((s, l) => s + l.valorCentavos, 0), linhas };
+        if (r === 'GET /financeiro/pix-transferido') return { dias: 30, totalCentavos: linhas.filter((l) => l.grupo !== 'nao_caiu').reduce((s, l) => s + l.valorCentavos, 0), linhas };
         const resp = r.match(/^POST \/financeiro\/pix-transferido\/(\w+)\/resposta$/);
         if (!resp) return undefined;
         const l = linhas.find((y) => y.id === resp[1]);
