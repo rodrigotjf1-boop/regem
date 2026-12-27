@@ -43195,6 +43195,843 @@
         ]
       }
     },
+    "/api/v1/pacote-contador/disponivel": {
+      "get": {
+        "operationId": "PacoteController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes": {
+      "get": {
+        "operationId": "PacoteController_verOMes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/partes/{parte}": {
+      "get": {
+        "operationId": "PacoteController_parte",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parte",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/sem-nota": {
+      "get": {
+        "operationId": "PacoteController_semNota",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/baixar": {
+      "get": {
+        "operationId": "PacoteController_baixar",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/contador/{pessoaId}": {
+      "get": {
+        "operationId": "PacoteController_comoOContadorVe",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pessoaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/mandar": {
+      "post": {
+        "operationId": "PacoteController_mandar",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/link": {
+      "post": {
+        "operationId": "PacoteController_outroLink",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/cobrar": {
+      "post": {
+        "operationId": "PacoteController_cobrar",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/correcao": {
+      "post": {
+        "operationId": "PacoteController_corrigir",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/pedir": {
+      "post": {
+        "operationId": "PacoteController_pedirAGerencia",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/perguntas/{id}/responder": {
+      "post": {
+        "operationId": "PacoteController_responder",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/meses": {
+      "get": {
+        "operationId": "PacoteController_listarMeses",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/meses/{mes}": {
+      "get": {
+        "operationId": "PacoteController_porDentro",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/ajustes": {
+      "get": {
+        "operationId": "PacoteController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      },
+      "patch": {
+        "operationId": "PacoteController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas": {
+      "post": {
+        "operationId": "PacoteController_novaPessoa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas/{id}": {
+      "patch": {
+        "operationId": "PacoteController_mudarPessoa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas/{id}/codigos": {
+      "post": {
+        "operationId": "PacoteController_mandarCodigos",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas/{id}/remover": {
+      "post": {
+        "operationId": "PacoteController_removerPessoa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}": {
+      "get": {
+        "operationId": "PacotePublicoController_ver",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/codigo": {
+      "post": {
+        "operationId": "PacotePublicoController_codigo",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/abrir": {
+      "post": {
+        "operationId": "PacotePublicoController_abrir",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/outro-link": {
+      "post": {
+        "operationId": "PacotePublicoController_pedirOutro",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/recebi": {
+      "post": {
+        "operationId": "PacotePublicoController_recebi",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/pergunta": {
+      "post": {
+        "operationId": "PacotePublicoController_perguntar",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/arquivos/{id}": {
+      "get": {
+        "operationId": "PacotePublicoController_arquivo",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/tudo": {
+      "get": {
+        "operationId": "PacotePublicoController_tudo",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/contato": {
+      "post": {
+        "operationId": "PacotePublicoController_confirmarContato",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
     "/api/v1/publico/mister/link/{codigo}": {
       "get": {
         "operationId": "MisterLinkController_ver",
