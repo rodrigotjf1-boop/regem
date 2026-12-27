@@ -336,6 +336,9 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   // Dados pessoais da loja (fase CD1, mig 624): o pedido de quem quer ver, apagar ou corrigir os dados, e a gravação da câmera. A resposta traz o
   // nome de quem pediu (`pessoal`); a gaveta, os papéis e tudo o que apaga ou entrega são só da tela, com o PIN de aprovação.
   { rota: 'GET /api/v1/dados-da-loja/ajustes', marca: 'tela', frase: 'dados e câmeras: os ajustes dos pedidos de dados (por onde se pede e os dias de folga; só o presidente)' },
+  // As câmeras de cada loja (fase CD2, mig 634): só o que a loja combinou, nunca a imagem. A resposta traz o nome de quem vê (`pessoal`).
+  { rota: 'GET /api/v1/dados-da-loja/cameras', marca: 'le', frase: 'dados e câmeras: as câmeras de cada loja (onde tem, a placa, quem vê, por quantos dias o gravador guarda, o som e o que falta acertar)', pessoal: true },
+  { rota: 'GET /api/v1/dados-da-loja/cameras/fotos/{id}', marca: 'tela', frase: 'dados e câmeras: abrir a foto da câmera no teto ou da placa na parede' },
   { rota: 'GET /api/v1/dados-da-loja/equipe', marca: 'tela', frase: 'dados e câmeras: quem trabalha ou trabalhou na loja, para achar o cadastro de quem pediu' },
   { rota: 'GET /api/v1/dados-da-loja/no-atendimento', marca: 'tela', frase: 'dados e câmeras: os pedidos de dados que chegaram pelo WhatsApp, na faixa do Atendimento, com o prazo' },
   { rota: 'GET /api/v1/dados-da-loja/pedidos', marca: 'le', frase: 'dados e câmeras: os pedidos de dados da loja (quem pediu, o que quer, o último dia, o dia seguro e a situação); o gerente recebe só a parte dele', pessoal: true },
@@ -344,6 +347,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/dados-da-loja/pedidos/{id}/pedido-assinado', marca: 'tela', frase: 'dados e câmeras: abrir a foto do pedido assinado da polícia ou da Justiça (só o presidente)' },
   { rota: 'GET /api/v1/dados-da-loja/pedidos/{id}/prova', marca: 'tela', frase: 'dados e câmeras: baixar a prova do que foi feito num pedido, sem o nome da pessoa (só o presidente)' },
   { rota: 'GET /api/v1/dados-da-loja/pin', marca: 'interna', frase: 'dados e câmeras: qual PIN o diálogo pede' },
+  { rota: 'GET /api/v1/dados-da-loja/placa', marca: 'tela', frase: 'dados e câmeras: baixar a placa das câmeras em PDF, de 30 por 30 centímetros' },
   { rota: 'GET /api/v1/dados-da-loja/saidas/{id}', marca: 'tela', frase: 'dados e câmeras: a gaveta de quem pediu para não receber promoção (só o presidente)' },
   { rota: 'GET /api/v1/dashboard', marca: 'le', frase: 'Painel: o resumo do dia (vendas, pedidos, tarefas, alertas)', consulta: ['data'] },
   { rota: 'GET /api/v1/dashboard/timeline', marca: 'le', frase: 'Linha do tempo operacional do dia: as tarefas e os marcos por hora', consulta: ['data'] },
@@ -1291,6 +1295,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/confirmar', marca: 'interna', frase: 'página do trabalhador (link público): confirmar o recibo' },
   { rota: 'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/duvida', marca: 'interna', frase: 'página do trabalhador (link público): mandar uma dúvida' },
   { rota: 'POST /api/v1/csp/relato', marca: 'interna', frase: 'seguranca da tela: relato do navegador (so contagem)' },
+  { rota: 'POST /api/v1/dados-da-loja/cameras/acerto', marca: 'tela', frase: 'dados e câmeras: anotar um acerto das câmeras (virou, tirou o acesso, mudou o gravador, desligou o som ou pôs a placa), com a foto' },
+  { rota: 'POST /api/v1/dados-da-loja/cameras/conferi', marca: 'tela', frase: 'dados e câmeras: dizer que as câmeras da loja continuam como combinado' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos', marca: 'tela', frase: 'dados e câmeras: anotar que alguém pediu os dados, para apagar, para corrigir ou uma gravação' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos/{id}/apagar', marca: 'tela', frase: 'dados e câmeras: apagar os dados da pessoa, com o PIN de aprovação (só o presidente; não tem volta)' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos/{id}/cadastro', marca: 'tela', frase: 'dados e câmeras: ligar o pedido ao cadastro da pessoa' },
@@ -1947,7 +1953,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   // Contratação, frente 2: a matrícula e a data de início; os ajustes do eSocial.
   { rota: 'PUT /api/v1/admissoes/{id}/esocial/dados', marca: 'tela', frase: 'eSocial: gravar a matrícula e a data de início da admissão' },
   { rota: 'PUT /api/v1/esocial/ajustes', marca: 'tela', frase: 'eSocial: gravar os dados da contabilidade e ligar ou desligar o envio' },
-  { rota: 'PUT /api/v1/dados-da-loja/ajustes', marca: 'tela', frase: 'dados e câmeras: mudar os ajustes dos pedidos de dados (só o presidente)' },
+  { rota: 'PUT /api/v1/dados-da-loja/ajustes', marca: 'tela', frase: 'dados e câmeras: mudar os ajustes dos pedidos de dados e das câmeras (só o presidente)' },
+  { rota: 'PUT /api/v1/dados-da-loja/cameras', marca: 'tela', frase: 'dados e câmeras: mudar o que está anotado das câmeras da loja' },
   { rota: 'PUT /api/v1/delivery/config', marca: 'botao', frase: 'delivery: definir config' },
   { rota: 'PUT /api/v1/delivery/entregadores-ao-vivo/telas-kds', marca: 'botao', frase: 'entregadores ao vivo: mostrar nos kds' },
   { rota: 'PUT /api/v1/delivery/integracoes', marca: 'interna', frase: 'delivery: salvar integracao' },

@@ -9,8 +9,10 @@ import { comCaminhoPorEmpresa } from '../../db/drizzle.module';
 import { PoolComEmpresa } from '../../db/pool-com-empresa';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ModuloService } from '../modulo/modulo.service';
+import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { AjustesDosDadosService } from './ajustes.service';
 import { ApagarService } from './apagar.service';
+import { CamerasService } from './cameras.service';
 import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
 import { GravacaoService } from './gravacao.service';
@@ -85,7 +87,7 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
     db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
-    volta: new VoltaDosDadosService(db),
+    volta: new VoltaDosDadosService(db), cameras: new CamerasService(db, vez, new VencimentoRegrasService(db)),
   };
 }
 

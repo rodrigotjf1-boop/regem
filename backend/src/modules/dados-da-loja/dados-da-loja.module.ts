@@ -2,9 +2,12 @@ import { Global, Module } from '@nestjs/common';
 import { ClienteModule } from '../cliente/cliente.module';
 import { MidiaModule } from '../midia/midia.module';
 import { ModuloModule } from '../modulo/modulo.module';
+import { VencimentoRegrasModule } from '../vencimento-regras/vencimento-regras.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { AjustesDosDadosService } from './ajustes.service';
 import { ApagarService } from './apagar.service';
+import { CamerasController } from './cameras.controller';
+import { CamerasService } from './cameras.service';
 import { CopiaPublicaController } from './copia-publica.controller';
 import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
@@ -20,13 +23,13 @@ import { QuemRecebeService } from './quem-recebe.service';
 import { VezDoPedidoService } from './vez-do-pedido.service';
 import { VoltaDosDadosService } from './volta-dos-dados.service';
 
-// Dados pessoais e câmeras da loja (fase CD1; mig 624). Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts` e NENHUM outro módulo o
+// Dados pessoais e câmeras da loja (fases CD1 e CD2; migs 624 e 634). Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts` e NENHUM outro módulo o
 // importa (ERR-321: importado por um que sobe na loja, as rotas subiriam lá também). GLOBAL por isso mesmo: quem precisar de um pedido de dados
 // (o Mister, o atendente) recebe os serviços daqui com `@Optional()`, os MESMOS da tela.
 @Global()
 @Module({
-  imports: [WhatsappModule, ClienteModule, MidiaModule, ModuloModule],
-  controllers: [DadosDaLojaController, CopiaPublicaController],
+  imports: [WhatsappModule, ClienteModule, MidiaModule, ModuloModule, VencimentoRegrasModule],
+  controllers: [DadosDaLojaController, CamerasController, CopiaPublicaController],
   providers: [
     PedidosLeituraService,
     VezDoPedidoService,
@@ -39,6 +42,7 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
     GravacaoService,
     PapeisService,
     AjustesDosDadosService,
+    CamerasService,
     PinDosDadosService,
     VoltaDosDadosService,
     DadosDaLojaRotina,

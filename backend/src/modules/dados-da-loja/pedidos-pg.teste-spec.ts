@@ -54,7 +54,7 @@ export function provaDosPedidos(url: () => string): void {
         })`),
       );
       expect(r).toMatchObject({
-        papel: 'presidente', hoje: '2027-05-19', total: 6, pagina: 1, oferecerCardapio: true, guarda: [{ lojaId: l.CENTRO, dias: 30 }],
+        papel: 'presidente', hoje: '2027-05-19', total: 6, pagina: 1, oferecerCardapio: true, guarda: [{ lojaId: l.CENTRO, dias: 30, registrado: false }],
         lojas: [{ id: l.CENTRO, nome: 'Loja Centro', hoje: '2027-05-19' }, { id: l.NORTE, nome: 'Loja Norte', hoje: '2027-05-19' }],
       });
     });

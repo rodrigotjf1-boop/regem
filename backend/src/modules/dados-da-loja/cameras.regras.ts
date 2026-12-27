@@ -55,6 +55,20 @@ export function lugarIntimo(texto: unknown): LugarIntimo | null {
   const t = semAcento(texto);
   return INTIMOS.find(([, padrao]) => padrao.test(t))?.[0] ?? null;
 }
+/**
+ * O que a loja escreveu em "O que ela pega". A câmera que pega a PORTA de um deles existe de verdade: entra, e fica marcada para virar. A que diz
+ * pegar o lugar, sem falar da porta, é uma câmera lá dentro: não entra.
+ */
+export function oQueElaPega(texto: unknown): { pegaPorta: boolean; recusa: LugarIntimo | null } {
+  const [onde, t] = [lugarIntimo(texto), semAcento(texto)];
+  if (!onde || /\b(nao|nunca|sem)\s+(pega|mostra|aparec|filma|ve)\w*/.test(t)) return { pegaPorta: false, recusa: null };
+  const soAPorta = /\b(portas?|entradas?|acessos?|frente)\b/.test(t) && !/\bdentro\b/.test(t);
+  return soAPorta ? { pegaPorta: true, recusa: null } : { pegaPorta: false, recusa: onde };
+}
+
+/** O endereço de uma câmera ou a senha do gravador, escritos em qualquer texto daqui. O Regem não vê a imagem, e também não guarda por onde se chega nela. */
+const ENDERECO_OU_SENHA = /\b(rtsp|rtmp|https?|onvif):|\bwww\.|\b\d{1,3}(\.\d{1,3}){3}\b|\.(com|net|org|tv)\b|\b(senhas?|password|pwd)\b/;
+export const temEnderecoOuSenha = (texto: unknown): boolean => ENDERECO_OU_SENHA.test(semAcento(texto));
 
 /** Por que a câmera não entra: o motivo, e o que fazer quando ela só pega a porta. */
 export const recusaDaCamera = (onde: LugarIntimo): string =>
@@ -85,7 +99,8 @@ export interface CameraDaLoja {
 /** Quem vê as imagens: alguém da equipe, quem instalou (e devia ter saído) ou a empresa que vigia. */
 export type PapelDeQuemVe = 'equipe' | 'instalou' | 'empresa';
 export const PAPEIS_DE_QUEM_VE: readonly PapelDeQuemVe[] = ['equipe', 'instalou', 'empresa'];
-export interface QuemVe { id: string; papel: PapelDeQuemVe; nome: string | null; colaboradorId: string | null }
+/** `saiu`: não trabalha mais na loja, e segue na lista de quem vê. */
+export interface QuemVe { id: string; papel: PapelDeQuemVe; nome: string | null; colaboradorId: string | null; saiu?: boolean }
 /** A placa fica num lugar da lista; "outro lugar" não diz a ninguém onde ela está. */
 export type LugarDaPlaca = Exclude<Lugar, 'outro'>;
 export const LUGARES_DA_PLACA = LUGARES.filter((l): l is LugarDaPlaca => l !== 'outro');
@@ -106,6 +121,7 @@ export interface AsCameras {
 // ── para acertar ──────────────────────────────────────────────────────────────
 /** O que está errado (e tem o botão "Já virei"), e o que ninguém disse ainda (e abre a gaveta de preencher). */
 export type TipoDeAcerto = 'virei' | 'acesso' | 'gravador' | 'som' | 'placa';
+export const TIPOS_DE_ACERTO: readonly TipoDeAcerto[] = ['virei', 'acesso', 'gravador', 'som', 'placa'];
 export type FaltaDizer = 'dizer_onde' | 'dizer_quem' | 'dizer_guarda' | 'dizer_som';
 export interface Acerto {
   tipo: TipoDeAcerto | FaltaDizer;
@@ -118,6 +134,8 @@ export interface Acerto {
   foto: string | null;
   /** A frase do diálogo. */
   ajuda: string;
+  /** No acerto do gravador, os dias combinados: a tela os devolve, para o servidor saber o que a pessoa viu no botão. */
+  dias?: number;
 }
 
 const POR_ONDE_SE_ENTRA: Partial<Record<LugarDaPlaca, string>> = {
@@ -151,16 +169,18 @@ export function paraAcertar(c: AsCameras, combinado: number): Acerto[] {
       foto: 'Foto da câmera no teto', ajuda: 'A foto é da câmera, não da imagem dela.',
     });
   }
-  for (const q of c.quem.filter((x) => x.papel === 'instalou')) {
+  for (const q of c.quem.filter((x) => x.papel === 'instalou' || x.saiu)) {
+    const quem = q.nome ? `de ${q.nome}` : q.papel === 'instalou' ? 'do técnico' : 'de quem saiu';
     l.push({
-      tipo: 'acesso', alvo: q.id, titulo: q.nome ? `Tirar o acesso de ${q.nome}` : 'Tirar o acesso do técnico',
-      detalhe: q.nome ? 'Quem instalou ainda vê tudo' : 'Ele instalou e ainda vê tudo', botao: 'Já tirei', foto: null, ajuda: 'Troque também a senha do gravador.',
+      tipo: 'acesso', alvo: q.id, titulo: `Tirar o acesso ${quem}`,
+      detalhe: q.saiu ? 'Saiu da loja e ainda está na lista' : q.nome ? 'Quem instalou ainda vê tudo' : 'Ele instalou e ainda vê tudo',
+      botao: 'Já tirei', foto: null, ajuda: 'Troque também a senha do gravador.',
     });
   }
   if (c.guardaDias !== null && c.guardaDias > combinado) {
     l.push({
       tipo: 'gravador', alvo: null, titulo: `Guardar ${combinado} dias, e não ${c.guardaDias}`, detalhe: 'Muda no gravador', botao: 'Já mudei', foto: null,
-      ajuda: 'O gravador apaga sozinho o que passar disso.',
+      ajuda: 'O gravador apaga sozinho o que passar disso.', dias: combinado,
     });
   }
   if (c.som === true) {
@@ -237,7 +257,9 @@ const EM_QUALQUER_LUGAR = 'A lei de dados pede um aviso claro em qualquer lugar,
  * ninguém achou a lei ainda: a tela diz isso, sem inventar número.
  */
 export function leiDaPlaca(lugar: { uf: string; codigoMunicipio: number | null; municipio: string | null } | null): LeiDaPlaca {
-  if (!lugar) return { situacao: 'sem_cidade', nome: null, texto: `Não sei em que cidade esta loja fica. ${EM_QUALQUER_LUGAR}`, endereco: null, lidaEm: null };
+  if (!lugar) {
+    return { situacao: 'sem_cidade', nome: null, texto: `Não sei em que cidade esta loja fica: escreva o endereço em Configurações › Loja. ${EM_QUALQUER_LUGAR}`, endereco: null, lidaEm: null };
+  }
   if (lugar.codigoMunicipio === SAO_PAULO) return LEI_DE_SAO_PAULO;
   if (lugar.uf === EM_MINAS) return LEI_DE_MINAS;
   const cidade = lugar.municipio ? `Cidade da loja: ${lugar.municipio}. Ainda não confirmei se ela tem lei da placa.` : 'Ainda não confirmei se esta cidade tem lei da placa.';

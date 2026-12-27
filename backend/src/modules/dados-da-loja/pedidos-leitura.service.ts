@@ -5,6 +5,8 @@ import { FUSO_OPERACAO, dataNoFuso, dataNoFusoDaLoja, somarDias } from '../../co
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { telefoneMascarado } from '../vagas/decisao/decisao';
 import { Pessoa, acharAPessoa, uuids } from './a-pessoa';
+import { CamerasLidas, guardaDosGravadores, lerCameras } from './cameras-lidas';
+import { CamerasNaParteDela, camerasNaParteDaGerencia } from './cameras.frases';
 import { TEXTOS, UUID, ehPresidente, ehSuporte, exigirPresidente, lerEventos, linhas, naoAchei, recorteDe, type Executor, type Loja } from './dados.comum';
 import * as f from './dados.frases';
 import {
@@ -13,7 +15,7 @@ import {
 } from './dados.regras';
 import type { ListarPedidosDto } from './dto/dados-da-loja.dto';
 import { CadastroDoPedido, cadastrosDosPedidos, nomeDiferente, porQuem } from './o-cadastro';
-import { lerAjustes } from './os-ajustes';
+import { AjustesLidos, lerAjustes } from './os-ajustes';
 import { Contagem, contarDaEquipe, contarDaPessoa } from './o-que-tem';
 import { PedidoComConta, bateNoPedido, lerPedidos, limparBusca, paraAConta, pedidosComConta, sqlBateComABusca, umPedido } from './pedido-lido';
 
@@ -50,6 +52,8 @@ export interface LinhaDaLista {
 export interface LojaNaTela { id: string; nome: string; hoje: string }
 /** Um código mandado e ainda valendo: até que horas, e quantas vezes ainda dá para errar. */
 export interface CodigoValendo { ate: string; restam: number }
+/** Por quantos dias o gravador da loja guarda. `registrado`: é o que está em Câmeras, e quem anota um pedido não precisa dizer de novo. */
+export interface GuardaDaLoja { lojaId: string | null; dias: number; registrado: boolean }
 
 export interface ListaDoPresidente {
   papel: 'presidente';
@@ -57,8 +61,7 @@ export interface ListaDoPresidente {
   lojas: LojaNaTela[];
   /** Ajuste: a dica de oferecer primeiro o cardápio, em "Alguém pediu" (CD-3). */
   oferecerCardapio: boolean;
-  /** Quantos dias o gravador guarda, como o último pedido de cada loja disse. */
-  guarda: { lojaId: string | null; dias: number }[];
+  guarda: GuardaDaLoja[];
   faixa: f.Faixa | null;
   pede: { id: string; nome: string; texto: string }[];
   dias: f.NosProximosDias[];
@@ -74,7 +77,9 @@ export interface ListaDaGerencia {
   hoje: string;
   loja: LojaNaTela | null;
   oferecerCardapio: boolean;
-  guarda: { lojaId: string | null; dias: number }[];
+  guarda: GuardaDaLoja[];
+  /** O que as câmeras da loja pedem a ela. Vazio também quando o ajuste deixa as câmeras só com o presidente. */
+  cameras: CamerasNaParteDela[];
   /** `desde`: o primeiro dia que o diálogo aceita; `ate`, o último. `temCodigo`: o cadastro tem um celular para onde o código pode ir. */
   partes: (f.ParteDaGerencia & {
     id: string; numero: number; versao: number; nome: string | null; desde: string; ate: string; temCodigo: boolean; codigo: CodigoValendo | null; trecho: string;
@@ -177,7 +182,7 @@ export class PedidosLeituraService {
       hoje,
       lojas: lojas.map((l) => naTela(l, agora)),
       oferecerCardapio,
-      guarda: await this.guardas(tenantId, onde),
+      guarda: await this.guardas(tenantId, lojas, onde),
       faixa: f.faixaDosQuePassaram(abertos),
       pede: abertos.filter((p) => p.situacao !== 'loja').map((p) => ({ id: p.id, nome: f.tituloDoPedido(p), texto: f.oQuePede(p) })),
       dias: this.proximos(abertos).map((e) => f.nosProximosDias(e, porId.get(e.id) as PedidoComConta)),
@@ -228,13 +233,18 @@ export class PedidosLeituraService {
     };
   }
 
-  private async guardas(tenantId: string, onde: SQL): Promise<{ lojaId: string | null; dias: number }[]> {
+  /** O que está em Câmeras e, na loja que ainda não disse, o que o último pedido dela disse. */
+  private async guardas(tenantId: string, lojas: readonly Loja[], onde: SQL): Promise<GuardaDaLoja[]> {
+    const registradas = await guardaDosGravadores(this.db, tenantId, lojas.map((l) => l.id));
     const r = linhas(
       await this.db.execute(sql`
         select distinct on (p.unidade_id) p.unidade_id::text as loja, p.guarda_dias from dados_pedido p
          where p.tenant_id = ${tenantId}::uuid and ${onde} and p.guarda_dias is not null order by p.unidade_id, p.criado_em desc, p.id`),
     );
-    return r.map((l) => ({ lojaId: l.loja, dias: Number(l.guarda_dias) || GUARDA_PADRAO }));
+    return [
+      ...[...registradas].map(([lojaId, dias]) => ({ lojaId, dias, registrado: true })),
+      ...r.filter((l) => !registradas.has(l.loja)).map((l) => ({ lojaId: l.loja, dias: Number(l.guarda_dias) || GUARDA_PADRAO, registrado: false })),
+    ];
   }
 
   // ── a gerência ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -244,8 +254,8 @@ export class PedidosLeituraService {
     const { lojas, onde } = await recorteDe(this.db, u, unidade);
     const desde = somarDias(dataNoFuso(agora), -DIAS_NA_GERENCIA);
     const lidos = await lerPedidos(this.db, tenantId, sql`${onde} and (p.feito_em is null or p.feito_dia >= ${desde}::date)`);
-    const { folgaDias, oferecerCardapio } = await lerAjustes(this.db, tenantId);
-    const contados = await pedidosComConta(this.db, tenantId, lidos, folgaDias, agora);
+    const ajustes = await lerAjustes(this.db, tenantId);
+    const contados = await pedidosComConta(this.db, tenantId, lidos, ajustes.folgaDias, agora);
     const minhas = contados
       .filter((p) => p.situacao !== 'feito')
       .sort(compararPedidos)
@@ -259,8 +269,9 @@ export class PedidosLeituraService {
       papel: 'gerente',
       hoje: loja?.hoje ?? dataNoFuso(agora),
       loja,
-      oferecerCardapio,
-      guarda: await this.guardas(tenantId, onde),
+      oferecerCardapio: ajustes.oferecerCardapio,
+      guarda: await this.guardas(tenantId, lojas, onde),
+      cameras: await this.camerasDela(tenantId, loja, ajustes),
       partes: minhas.map(({ p, parte }) => ({
         ...parte, id: p.id, numero: p.numero, versao: p.versao, nome: parte.tipo === 'documento' ? p.nome : null,
         desde: parte.tipo === 'gravacao' ? (p.gravadoDia as string) : p.pediuDia, ate: parte.tipo === 'gravacao' && p.ultimo < p.hoje ? p.ultimo : p.hoje,
@@ -271,6 +282,12 @@ export class PedidosLeituraService {
         return { id: p.id, titulo, texto, com };
       }),
     };
+  }
+
+  private async camerasDela(tenantId: string, loja: LojaNaTela | null, a: AjustesLidos): Promise<CamerasNaParteDela[]> {
+    if (!loja || !a.gerenteCameras) return [];
+    const c = (await lerCameras(this.db, tenantId, [loja.id])).get(loja.id) as CamerasLidas;
+    return camerasNaParteDaGerencia(c, a.guardaImagemDias, a.perguntarMeses, loja.hoje);
   }
 
   // ── a gaveta ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

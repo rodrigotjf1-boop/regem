@@ -47,6 +47,18 @@ export function faixaDasCameras(c: AsCameras, combinado: number, meses: number, 
   return { tom: TOM_DO_ACERTO(primeiro), titulo: mandaFazer(primeiro), texto: `${primeiro.detalhe}.${depois(l.length - 1)}` };
 }
 
+/** Uma linha de "A sua parte", da gerência. `acerto` nulo: o botão abre a parte Câmeras, onde a pessoa responde ou confere. */
+export interface CamerasNaParteDela { titulo: string; texto: string; botao: string; acerto: Acerto | null }
+/** O que as câmeras pedem à gerência: cada acerto e, sem nenhum, a pergunta (se a loja tem câmera, ou se ainda é assim). */
+export function camerasNaParteDaGerencia(c: AsCameras, combinado: number, meses: number, hoje: string): CamerasNaParteDela[] {
+  const faixa = faixaDasCameras(c, combinado, meses, hoje);
+  switch (situacaoDasCameras(c, combinado, meses, hoje)) {
+    case 'sem_resposta': return [{ titulo: 'Dizer se a loja tem câmera', texto: faixa.texto, botao: 'Dizer', acerto: null }];
+    case 'perguntar': return [{ titulo: 'Conferir as câmeras', texto: faixa.texto, botao: 'Conferir', acerto: null }];
+    default: return paraAcertar(c, combinado).map((a) => ({ titulo: a.titulo, texto: a.detalhe, botao: a.botao, acerto: a.tipo.startsWith('dizer_') ? null : a }));
+  }
+}
+
 /** Embaixo do título da parte: "Loja Norte · conferida em 18/05/2027". */
 export const ondeEQuando = (loja: string, conferidaEm: string | null): string => `${loja} · ${conferidaEm ? `conferida em ${dataInteira(conferidaEm)}` : 'ninguém conferiu ainda'}`;
 

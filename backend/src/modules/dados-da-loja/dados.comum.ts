@@ -42,6 +42,22 @@ export const TEXTOS = {
   diaDaEntrega: 'O dia da entrega vai do dia da gravação até hoje.',
   fotoDoPedido: 'Mande uma foto (JPG, PNG ou WebP) ou um PDF.',
   semFotoDoPedido: 'Este pedido não tem a foto do papel.',
+  camerasDoPresidente: 'Nesta empresa, quem cuida das câmeras é o presidente.',
+  camerasMudaram: 'As câmeras desta loja mudaram enquanto você olhava. Veja como estão agora e tente de novo.',
+  lojaSemCamera: 'Loja sem câmera não tem lugar, placa nem quem vê. Tire da lista, ou diga que ela tem câmera.',
+  nomeDoLugar: 'Escreva como a loja chama esse lugar.',
+  semEndereco: 'O Regem não guarda endereço de câmera nem senha de gravador. Tire isso do texto.',
+  quemVeDoCadastro: 'Quem trabalha na loja se escolhe na lista. Quem instalou e a empresa que vigia, pelo nome.',
+  saiuDaLista: 'Isto saiu da lista desta loja. Veja como ela está agora.',
+  pessoaForaDaLista: 'Esta pessoa não trabalha mais aqui, ou não é desta loja. Escolha outra.',
+  avisoForaDaLista: 'Este documento não vale mais nesta loja. Escolha outro.',
+  combinadoMudou: 'Os dias combinados mudaram enquanto você olhava. Veja quantos são agora.',
+  respondaAntes: 'Diga antes se esta loja tem câmera.',
+  faltaAcertar: 'Ainda há o que acertar nesta loja.',
+  acertoNaoCabe: 'Isto não cabe nesta loja, do jeito que ela está agora.',
+  diaDoAcerto: 'O dia vai até hoje.',
+  fotoDaCamera: 'Mande uma foto (JPG, PNG ou WebP).',
+  semFoto: 'Esta foto não está mais aqui.',
 } as const;
 
 /** Quem fez: alguém da equipe (a pessoa logada serve como está), ou ninguém — a própria pessoa, pela conversa com o atendente. */

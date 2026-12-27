@@ -26,7 +26,9 @@ export interface NaVez {
 /** O nome da ação na trilha: "dados.criar", "dados.conferiu"… O detalhe nunca leva o nome nem a fala da pessoa. */
 export type AcaoNaTrilha =
   | 'dados.criar' | 'dados.cadastro' | 'dados.codigo' | 'dados.conferiu' | 'dados.nao_conferiu' | 'dados.lembrou' | 'dados.separou' | 'dados.fechou' | 'dados.cashback' | 'dados.apagou'
-  | 'dados.copia' | 'dados.gravacao' | 'dados.ajustes';
+  | 'dados.copia' | 'dados.gravacao' | 'dados.ajustes' | 'dados.cameras' | 'dados.camera_acertou' | 'dados.camera_conferiu' | 'dados.folha';
+/** De que é a linha da trilha, quando não é de um pedido. */
+export interface NaTrilha { tipo: 'dados_pedido' | 'dados_camera_loja' | 'dados_folha_conferida'; id: string; lojaId: string | null }
 
 /**
  * A VEZ DO PEDIDO: o que toda escrita divide. A ordem é sempre a mesma: segura a linha, acha a repetição do próprio toque, confere a versão que a
@@ -113,10 +115,13 @@ export class VezDoPedidoService {
       update dados_codigo set encerrado_em = now() where pedido_id = ${p.id}::uuid and tenant_id = ${p.tenantId}::uuid and usado_em is null and encerrado_em is null`);
   }
 
-  async trilha(tx: any, quem: Autor, acao: AcaoNaTrilha, p: { id: string; numero: number; lojaId: string | null } | null, detalhe: Record<string, unknown>): Promise<void> {
+  trilha(tx: any, quem: Autor, acao: AcaoNaTrilha, p: { id: string; numero: number; lojaId: string | null } | null, detalhe: Record<string, unknown>): Promise<void> {
+    return this.trilhaDe(tx, quem, acao, p && { tipo: 'dados_pedido', id: p.id, lojaId: p.lojaId }, p ? { numero: p.numero, ...detalhe } : detalhe);
+  }
+  async trilhaDe(tx: any, quem: Autor, acao: AcaoNaTrilha, de: NaTrilha | null, detalhe: Record<string, unknown>): Promise<void> {
     await this.auditoria.registrarNaTransacao(tx, {
-      tenantId: quem.tenantId, atorId: quem.colaboradorId, atorPerfil: quem.categoria, tipo: 'lgpd', acao, unidadeId: p?.lojaId ?? null,
-      ...(p ? { entidadeTipo: 'dados_pedido', entidadeId: p.id } : {}), detalhe: { ...(p ? { numero: p.numero } : {}), ...detalhe },
+      tenantId: quem.tenantId, atorId: quem.colaboradorId, atorPerfil: quem.categoria, tipo: 'lgpd', acao, unidadeId: de?.lojaId ?? null,
+      ...(de ? { entidadeTipo: de.tipo, entidadeId: de.id } : {}), detalhe,
     });
   }
 }

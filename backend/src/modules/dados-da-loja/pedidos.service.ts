@@ -4,6 +4,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { guardaDosGravadores } from './cameras-lidas';
 import {
   Autor, TEXTOS, anotarNoPedido, conflito, ehPresidente, exigirDaLoja, exigirPresidente, linhas, lojaDaEscrita, naoAchei, nomeDoAutor, recorteDe, recusar,
   type DetalheDoEvento, type Executor, type TipoDoEvento,
@@ -97,6 +98,7 @@ export class PedidosService {
         if (aberto) return { tipo: 'ja_aberto', ...aberto };
 
         const gravacao = d.quer === 'gravacao';
+        const guarda = gravacao ? await this.guardaDaLoja(tx, tenantId, o.lojaId, d.guardaDias) : null;
         const [novo] = linhas(
           await tx.execute(sql`
             insert into dados_pedido (tenant_id, unidade_id, numero, chave, quem, quer, por_onde, nome, cliente_id, candidato_id, colaborador_id, pediu_dia, pediu_hora,
@@ -104,7 +106,7 @@ export class PedidosService {
             values (${tenantId}::uuid, ${o.lojaId}::uuid, ${numero}, ${d.chave}::uuid, ${d.quem}, ${d.quer}, ${d.porOnde}, ${limpo(d.nome)},
                     ${vinculo?.clienteId ?? null}::uuid, ${vinculo?.candidatoId ?? null}::uuid, ${vinculo?.colaboradorId ?? null}::uuid, ${d.dia}::date, ${o.hora}::time,
                     ${gravacao ? d.gravadoDia : null}::date, ${gravacao ? (d.gravadoDe ?? null) : null}::time, ${gravacao ? (d.gravadoAte ?? null) : null}::time,
-                    ${gravacao ? lugar(d.gravadoOnde) : null}, ${gravacao ? (d.guardaDias ?? GUARDA_PADRAO) : null}::int, ${quem.colaboradorId}::uuid, ${nomeDoAutor(quem)})
+                    ${gravacao ? lugar(d.gravadoOnde) : null}, ${guarda}::int, ${quem.colaboradorId}::uuid, ${nomeDoAutor(quem)})
             returning id::text as id, numero, versao`),
         );
         await tx.execute(sql`update dados_ajuste set proximo_numero = proximo_numero + 1 where tenant_id = ${tenantId}::uuid`);
@@ -117,6 +119,18 @@ export class PedidosService {
     );
   }
 
+  /**
+   * Por quantos dias o gravador guarda: o que está em Câmeras manda, e ninguém é perguntado de novo. A loja que ainda não disse vale o que veio no
+   * pedido ou o de costume. O pedido fica com o prazo do dia em que foi anotado.
+   */
+  private async guardaDaLoja(ex: Executor, tenantId: string, lojaId: string | null, dito: number | undefined): Promise<number> {
+    const registrada = lojaId ? (await guardaDosGravadores(ex, tenantId, [lojaId])).get(lojaId) : undefined;
+    if (registrada !== undefined && dito !== undefined && dito !== registrada) {
+      throw conflito(`O gravador desta loja guarda ${f.plural(registrada, 'dia', 'dias')}, pelo que está em Câmeras. Se mudou, corrija lá.`, 'GUARDA_DAS_CAMERAS', { dias: registrada });
+    }
+    return registrada ?? dito ?? GUARDA_PADRAO;
+  }
+
   /** A mesma chave: o mesmo pedido devolve o que já foi guardado; com outros dados, a pessoa vê o que ficou. */
   private oDaChave(p: PedidoLido, d: PedidoNovo, dizSeAchou: boolean): Guardado & { achou?: boolean } {
     const igual =
@@ -124,7 +138,7 @@ export class PedidosService {
       && (p.nome === null || p.nome === limpo(d.nome))
       && (p.quer !== 'gravacao'
         || (p.gravadoDia === d.gravadoDia && p.gravadoDe === (d.gravadoDe ?? null) && p.gravadoAte === (d.gravadoAte ?? null) && p.gravadoOnde === lugar(d.gravadoOnde)
-          && p.guardaDias === (d.guardaDias ?? GUARDA_PADRAO)));
+          && (d.guardaDias === undefined || p.guardaDias === d.guardaDias)));
     if (!igual) throw conflito(TEXTOS.chaveUsada, 'CHAVE_USADA');
     return { ...oGuardado(p), ...(dizSeAchou ? { achou: estaLigado(p) } : {}) };
   }

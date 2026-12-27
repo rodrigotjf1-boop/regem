@@ -1,7 +1,7 @@
-import { asPlacas, faixaDasCameras, oCombinado, ondeEQuando, ondeTemCamera, quemVeAsImagens } from './cameras.frases';
+import { asPlacas, camerasNaParteDaGerencia, faixaDasCameras, oCombinado, ondeEQuando, ondeTemCamera, quemVeAsImagens } from './cameras.frases';
 import {
   AsCameras, CameraDaLoja, GUARDA_COMBINADA, LADO_DA_PLACA_CM, LUGARES, Lugar, PlacaDaLoja, QuemVe, TEXTO_DA_PLACA, guardaCombinada, guardaDoGravador, leiDaPlaca,
-  lugarIntimo, mesesDeNovo, nomeDaCamera, paraAcertar, perguntoDeNovo, placasDaLoja, portaQuePega, recusaDaCamera, situacaoDasCameras,
+  lugarIntimo, mesesDeNovo, nomeDaCamera, oQueElaPega, paraAcertar, perguntoDeNovo, placasDaLoja, portaQuePega, recusaDaCamera, situacaoDasCameras, temEnderecoOuSenha,
 } from './cameras.regras';
 import { faixaDoDesenho, listaDoDesenho, noDesenho, pecasDoDesenho, quadroDoDesenho } from './prototipo.teste-spec';
 
@@ -56,6 +56,13 @@ describe('as duas lojas do protótipo', () => {
     expect(Object.fromEntries(nossos.map((a) => [a.tipo, [a.titulo, a.detalhe, a.botao, a.foto ?? '', a.ajuda]]))).toEqual(ACERTO);
     // O alvo diz em que câmera, em que pessoa e em que placa mexer.
     expect(nossos.map((a) => [a.tipo, a.alvo])).toEqual([['virei', 'norte-2'], ['acesso', 'q2'], ['gravador', null], ['som', null], ['placa', 'fundos']]);
+    // Só o do gravador leva os dias que a pessoa viu no botão.
+    expect(nossos.filter((a) => a.dias !== undefined).map((a) => [a.tipo, a.dias])).toEqual([['gravador', 30]]);
+  });
+
+  it('a gerente da Loja Centro recebe a placa na parte dela, como no desenho', () => {
+    const [titulo, texto, botao] = noDesenho<string[]>('ACERTO.placa');
+    expect(camerasNaParteDaGerencia(daLoja('centro'), GUARDA_COMBINADA, 6, HOJE)).toEqual([{ titulo, texto, botao, acerto: paraAcertar(daLoja('centro'), GUARDA_COMBINADA)[0] }]);
   });
 
   it('a pergunta volta em 6 meses, no dia que o desenho dá', () => {
@@ -87,6 +94,22 @@ describe('câmera em lugar íntimo', () => {
     expect(recusaDaCamera('banheiro')).toContain('escolha esse lugar e marque que ela pega a porta');
     for (const l of LUGARES) expect(lugarIntimo(nomeDaCamera({ lugar: l, nome: null }))).toBeNull();
   });
+  it.each([
+    ['Pega a porta do vestiário', true], ['porta do banheiro', true], ['A entrada do provador', true], ['Corredor, em frente ao banheiro', true], ['acesso ao vestiario', true],
+    ['Mesas e entrada', false], ['Balcão e gaveta', false], ['Não pega a porta do banheiro', false], ['corredor sem pegar o vestiário', false], ['', false], [null, false],
+  ])('o que ela pega: "%s" entra, e só a que pega a porta fica marcada para virar', (texto, pegaPorta) => {
+    expect(oQueElaPega(texto)).toEqual({ pegaPorta, recusa: null });
+  });
+  it.each([
+    ['Dentro do banheiro', 'banheiro'], ['O vestiário da equipe', 'vestiario'], ['A porta do vestiário por dentro', 'vestiario'], ['provadores', 'provador'], ['pias do banheiro', 'banheiro'],
+  ])('o que ela pega: "%s" é câmera lá dentro, e não entra', (texto, onde) => {
+    expect(oQueElaPega(texto)).toEqual({ pegaPorta: false, recusa: onde });
+  });
+  it.each(['rtsp://192.0.2.7/canal1', 'http://192.0.2.7', '192.0.2.7 porta 554', 'www.nuvem-da-camera.exemplo', 'loja.camera.com.br', 'Salão, senha 1234', 'Beto (SENHA do gravador: abc)', 'pwd 9'])(
+    '"%s" tem endereço ou senha, e não entra em texto nenhum',
+    (texto) => expect(temEnderecoOuSenha(texto)).toBe(true),
+  );
+  it.each(['Mesas e entrada', 'Câmera 2.1', 'Salão 1, fundo', 'Balcão das 10.30', 'Vigia Boa Ltda.', null, undefined, ''])('"%s" não tem', (texto) => expect(temEnderecoOuSenha(texto)).toBe(false));
   it('a que pega a porta diz qual porta, quando a loja escreveu', () => {
     expect(portaQuePega({ mostra: 'Pega a porta do provador' })).toBe('Ela pega a porta do provador');
     expect(portaQuePega({ mostra: 'Passagem' })).toBe('Ela pega a porta do banheiro ou do vestiário');
@@ -160,6 +183,26 @@ describe('o que falta acertar, nos casos que o desenho não tem', () => {
     expect(acertos({ quem: [{ id: 'i', papel: 'instalou', nome: 'Beto', colaboradorId: null }] })).toEqual(['Tirar o acesso de Beto']);
   });
 
+  it('quem saiu da loja e segue na lista de quem vê é um acerto, com o motivo certo', () => {
+    const quem: QuemVe[] = [{ id: 's', papel: 'equipe', nome: 'Caio Nunes', colaboradorId: 'c', saiu: true }, { id: 't', papel: 'equipe', nome: null, colaboradorId: null, saiu: true }];
+    expect(paraAcertar({ ...certa, quem }, 30).map((a) => [a.titulo, a.detalhe])).toEqual([
+      ['Tirar o acesso de Caio Nunes', 'Saiu da loja e ainda está na lista'], ['Tirar o acesso de quem saiu', 'Saiu da loja e ainda está na lista'],
+    ]);
+  });
+
+  it('a parte da gerência: a pergunta de quem não respondeu, a de novo, o que falta dizer e nada', () => {
+    const vazia: AsCameras = { tem: null, cameras: [], quem: [], placas: [], guardaDias: null, som: null, conferidaEm: null };
+    const dela = (c: Partial<AsCameras>) => camerasNaParteDaGerencia({ ...certa, ...c }, 30, 6, HOJE);
+    expect(camerasNaParteDaGerencia(vazia, 30, 6, HOJE)).toEqual([{ titulo: 'Dizer se a loja tem câmera', texto: 'Ninguém respondeu ainda. Se não tem, é só dizer.', botao: 'Dizer', acerto: null }]);
+    expect(dela({ conferidaEm: '2026-11-19' })).toEqual([{ titulo: 'Conferir as câmeras', texto: 'A última vez que alguém conferiu foi em 19/11/2026.', botao: 'Conferir', acerto: null }]);
+    // O que falta dizer se diz na parte Câmeras; só o acerto tem o diálogo.
+    expect(dela({ som: null, guardaDias: 31 }).map((x) => [x.titulo, x.botao, x.acerto?.tipo ?? null])).toEqual([
+      ['Guardar 30 dias, e não 31', 'Já mudei', 'gravador'], ['Dizer se o gravador grava o som', 'Dizer', null],
+    ]);
+    expect(dela({})).toEqual([]);
+    expect(camerasNaParteDaGerencia({ ...vazia, tem: false, conferidaEm: '2027-05-01' }, 30, 6, HOJE)).toEqual([]);
+  });
+
   it('conferida há mais tempo que o combinado: a tela pergunta de novo, no dia certo', () => {
     expect(situacao({ conferidaEm: '2026-11-20' })).toBe('certa');
     expect(situacao({ conferidaEm: '2026-11-19' })).toBe('perguntar');
@@ -201,6 +244,6 @@ describe('onde a placa é lei', () => {
       expect(l.texto).toBe(`Cidade da loja: ${municipio}. Ainda não confirmei se ela tem lei da placa. A lei de dados pede um aviso claro em qualquer lugar, e a placa resolve.`);
       expect(l.texto).not.toMatch(/\d/);
     }
-    expect(leiDaPlaca(null).situacao).toBe('sem_cidade');
+    expect(leiDaPlaca(null)).toMatchObject({ situacao: 'sem_cidade', nome: null, lidaEm: null, texto: expect.stringMatching(/^Não sei em que cidade esta loja fica: escreva o endereço em Configurações › Loja\./) });
   });
 });

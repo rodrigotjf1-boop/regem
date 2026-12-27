@@ -18,7 +18,7 @@ export interface AjustesNaTela extends OsAjustes {
   quando: string | null;
 }
 
-const CAMPOS = ['porOnde', 'email', 'oferecerCardapio', 'folgaDias'] as const;
+const CAMPOS = ['porOnde', 'email', 'oferecerCardapio', 'folgaDias', 'guardaImagemDias', 'perguntarMeses', 'gerenteCameras'] as const;
 
 @Injectable()
 export class AjustesDosDadosService {
@@ -43,6 +43,7 @@ export class AjustesDosDadosService {
       const novo: OsAjustes = {
         porOnde: d.porOnde ?? antes.porOnde, email: d.email === undefined ? antes.email : d.email.trim() || null,
         oferecerCardapio: d.oferecerCardapio ?? antes.oferecerCardapio, folgaDias: d.folgaDias ?? antes.folgaDias,
+        guardaImagemDias: d.guardaImagemDias ?? antes.guardaImagemDias, perguntarMeses: d.perguntarMeses ?? antes.perguntarMeses, gerenteCameras: d.gerenteCameras ?? antes.gerenteCameras,
       };
       const mudou = CAMPOS.filter((k) => novo[k] !== antes[k]);
       // O toque repetido chega com tudo já como ele pediu: não há o que gravar, nem o que recusar.
@@ -50,7 +51,8 @@ export class AjustesDosDadosService {
       if (antes.versao !== d.versao) throw conflito(TEXTOS.ajustesMudaram, 'MUDOU', { versao: antes.versao });
       if (novo.porOnde !== 'whatsapp' && !novo.email) recusar(TEXTOS.faltaOEmail, 'FALTA_O_EMAIL');
       await tx.execute(sql`
-        update dados_ajuste set por_onde = ${novo.porOnde}, email = ${novo.email}, oferecer_cardapio = ${novo.oferecerCardapio}, folga_dias = ${novo.folgaDias}, versao = versao + 1,
+        update dados_ajuste set por_onde = ${novo.porOnde}, email = ${novo.email}, oferecer_cardapio = ${novo.oferecerCardapio}, folga_dias = ${novo.folgaDias},
+               guarda_imagem_dias = ${novo.guardaImagemDias}, perguntar_meses = ${novo.perguntarMeses}, gerente_cameras = ${novo.gerenteCameras}, versao = versao + 1,
                quem_id = ${u.colaboradorId}::uuid, quem_nome = ${nomeDoAutor(u)}, updated_at = now()
          where tenant_id = ${u.tenantId}::uuid`);
       await this.vez.trilha(tx, u, 'dados.ajustes', null, Object.fromEntries(mudou.map((k) => [k, k === 'email' ? { mudou: true } : { de: antes[k], para: novo[k] }])));
