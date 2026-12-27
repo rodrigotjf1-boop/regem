@@ -301,6 +301,8 @@ function doResto(route, S, metodo, p) {
   if (p === '/modulos/meus') return responder(route, {});
   if (p === '/unidades') return responder(route, S.noAlto ? [{ ...soEsta(CENTRO)[0], tipo: 'matriz' }, { ...soEsta(NORTE)[0], tipo: 'filial' }] : []);
   if (p === '/tarefas-instancias/politica-foto') return responder(route, { conclusao: false, parcial: false });
+  // O cartão da manutenção, em Tarefas, com o lembrete da loja desligado.
+  if (p === '/manutencao/agenda/turno') return responder(route, { itens: [] });
   return responder(route, metodo === 'GET' ? [] : {});
 }
 

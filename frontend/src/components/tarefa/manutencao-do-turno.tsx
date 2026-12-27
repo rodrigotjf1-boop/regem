@@ -23,7 +23,8 @@ export function ManutencaoDoTurno() {
   // Depois de anotar a última, o cartão fica e diz que acabou: sumir debaixo de quem acabou de tocar deixaria a pessoa sem resposta.
   const [abriu, setAbriu] = useState(false);
   const { l, carregar } = useTela(apiManutencao.turno, vez, 'Não consegui ler as manutenções agora.', DE_NOVO_MS);
-  const itens = l.tipo === 'ok' ? l.v.itens : [];
+  // Tarefas é a tela de todo mundo: uma resposta fora do formato não pode derrubar a página. Sem a lista, este cartão não aparece.
+  const itens = (l.tipo === 'ok' && l.v?.itens) || [];
   if (!abriu && (l.tipo === 'lendo' || (l.tipo === 'ok' && !l.velha && !itens.length))) return null;
   return (
     <Card role="region" aria-labelledby={TITULO} className="mb-5 space-y-3 p-4">
