@@ -100,8 +100,8 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   };
   type Casa = Awaited<ReturnType<typeof novaEmpresa>>;
 
-  /** Dezembro inteiro, com um pouco de cada coisa: o que bate, o que falta e o que não pode sair. */
-  const semearDezembro = async (casa: Casa) => {
+  /** Dezembro inteiro, com um pouco de cada coisa: o que bate, o que falta e o que não pode sair. O CNPJ é de uma empresa só na busca da SEFAZ. */
+  const semearDezembro = async (casa: Casa, cnpj = CNPJ) => {
     const { t, centro, norte, por, daEquipe, naEscala, bateu, noBalcao, nota } = casa;
 
     // ── As vendas ──
@@ -110,7 +110,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     const refri = await produto('Refrigerante lata', 8, '22021000', { cfop: '5405', csosn: '500' });
     const cerveja = await produto('Cerveja long neck', 12, '22030000', { cfop: '5405', csosn: '500' });
     const taco = await produto('Taco Barbecue', 30, null);
-    await por('fiscal_config', { unidade_id: centro, ativo: true, ambiente: '1', uf: 'SP', crt: 1, cnpj: CNPJ });
+    await por('fiscal_config', { unidade_id: centro, ativo: true, ambiente: '1', uf: 'SP', crt: 1, cnpj });
     await por('fiscal_config', { unidade_id: norte, ativo: false, ambiente: '1', uf: 'SP', crt: 1 });
 
     const v1 = await noBalcao(centro, '2026-12-10', '12:00', 48, 'dinheiro', [[burger, 1, 40], [refri, 1, 8]]);
@@ -151,10 +151,10 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     await nota(null, 108, 900, as('2027-01-01', '00:11'));
 
     // ── As compras ──
-    await por('nota_compra_fila', { unidade_id: centro, cnpj: CNPJ, ligada: true, ultima_busca_em: as('2027-01-04', '06:00'), ultimo_desfecho: 'em_dia' });
+    await por('nota_compra_fila', { unidade_id: centro, cnpj, ligada: true, ultima_busca_em: as('2027-01-04', '06:00'), ultimo_desfecho: 'em_dia' });
     const compra = (loja: string, numero: number, valor: number, x: Record<string, unknown> = {}) =>
       por('nota_compra', {
-        unidade_id: loja, chave: chaveDa(DEZEMBRO, numero, 55), cnpj_destinatario: CNPJ, valor, emitida_em: as('2026-12-09'), emitente_nome: 'Atacado Modelo', emitente_documento: '11222333000181',
+        unidade_id: loja, chave: chaveDa(DEZEMBRO, numero, 55), cnpj_destinatario: cnpj, valor, emitida_em: as('2026-12-09'), emitente_nome: 'Atacado Modelo', emitente_documento: '11222333000181',
         forma: 'completa', conferencia: 'ok', xml_completo: `<nfeProc numero="${numero}"/>`, ...x,
       });
     await compra(centro, 501, 310.4);
@@ -204,6 +204,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
       status: 'desligado', desligamento_tipo: 'pedido_demissao', desligamento_data: '2026-12-19', aviso_inicio: '2026-11-19', desligamento_motivo: SEGREDOS.desligamento,
     });
     const carla = await daEquipe('Carla Dias', norte, 'Cozinheiro');
+    for (const [pessoa, cpf] of [[helena, '52998224725'], [ana, '11144477735']]) await q('insert into colaborador_dados_pessoais (tenant_id, colaborador_id, cpf) values ($1, $2, $3)', [t, pessoa, cpf]);
     const bruno = await daEquipe('Bruno Nunes', norte, 'Atendente', { vinculo: 'intermitente' });
 
     for (const d of ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']) await naEscala(helena, centro, noite, d);

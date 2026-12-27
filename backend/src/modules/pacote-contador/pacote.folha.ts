@@ -22,7 +22,7 @@ const O_QUE_FALTA: Readonly<Record<DiaIncompleto['falta'], { frase: string; marc
   todas: { frase: 'sem nenhuma batida', marca: 'Sem batida' },
 };
 /** "sem a saída em 14 e 21/12", juntando os dias do mesmo problema. */
-function doQueFalta(p: PessoaNoPonto): string {
+export function doQueFalta(p: Pick<PessoaNoPonto, 'semBatida' | 'incompletos'>): string {
   if (p.semBatida) return 'nenhuma batida no mês';
   const tipos = (Object.keys(O_QUE_FALTA) as DiaIncompleto['falta'][]).filter((t) => p.incompletos.some((i) => i.falta === t));
   return nomes(tipos.map((t) => `${O_QUE_FALTA[t].frase} em ${diasJuntos(p.incompletos.filter((i) => i.falta === t).map((i) => i.dia))}`));
@@ -128,6 +128,8 @@ export function gorjeta(f: FatosGorjeta, c: Contexto, onde: OndeFica | null): Co
 
 // ─── Mudanças da equipe ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** O aviso da tela sobre o que não vai. Fica na tela: arquivo nenhum fala de atestado. */
+export const O_QUE_NUNCA_VAI = 'O que nunca vai';
 const DO_QUE_FALA: Readonly<Record<MudancaDaEquipe['tipo'], string>> = {
   entrou: 'entrada', saiu: 'saída', experiencia: 'experiência', afastou: 'afastamento', ferias: 'férias',
 };
@@ -148,7 +150,7 @@ export function equipe(f: FatosEquipe, c: Contexto): Composta {
             ...(m.falta ? { marca: { tom: 'ouro' as const, texto: m.texto } } : { valor: m.texto }),
           })))]
         : []),
-      secao('O que nunca vai', [], 'O motivo do afastamento e a foto do atestado. É dado de saúde. Quem precisa do atestado pede à pessoa.'),
+      secao(O_QUE_NUNCA_VAI, [], 'O motivo do afastamento e a foto do atestado. É dado de saúde. Quem precisa do atestado pede à pessoa.'),
     ],
     arquivos: f.mudancas.length
       ? [{ tipo: 'equipe', alvo: null, lojaId: null, nome: 'mudancas-da-equipe.xlsx', detalhe: `${quantos(f.mudancas.length, 'mudança', 'mudanças')}, com as datas` }]
@@ -163,7 +165,7 @@ export function equipe(f: FatosEquipe, c: Contexto): Composta {
 // ─── Jornada nova ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const PELO_NOME = 3;
-const SEM_AS_HORAS: Readonly<Record<NonNullable<JornadaDaPessoa['falta']>, { uma: string; varias: [string, string]; linha: string; onde: OndeFica }>> = {
+export const SEM_AS_HORAS: Readonly<Record<NonNullable<JornadaDaPessoa['falta']>, { uma: string; varias: [string, string]; linha: string; onde: OndeFica }>> = {
   jornada: { uma: 'a jornada não está no cadastro', varias: ['pessoa sem a jornada no cadastro', 'pessoas sem a jornada no cadastro'], linha: 'Sem a jornada no cadastro', onde: EM_COLABORADORES },
   horario: { uma: 'o horário não está na Escala', varias: ['pessoa sem o horário na Escala', 'pessoas sem o horário na Escala'], linha: 'Sem o horário na Escala', onde: EM_ESCALAS },
 };

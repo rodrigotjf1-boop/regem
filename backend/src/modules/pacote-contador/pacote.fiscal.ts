@@ -288,7 +288,7 @@ function porqueDoGrupo(L: readonly AReceber[]): string | null {
   if (porques.length < 2) return porques[0] ?? null;
   return L.length === 2 ? L.map((i) => `${i.loja}: ${minuscula(i.porque)}`).join('. ') : null;
 }
-const SEM_SABER: Readonly<Record<ForaDoAReceber['motivo'], string>> = {
+export const SEM_SABER: Readonly<Record<ForaDoAReceber['motivo'], string>> = {
   prazo: 'Sem o prazo combinado, não dá para dizer se já tinha caído',
   forma: 'Sem saber como foi pago, não dá para dizer se já tinha caído',
   repasse: 'O repasse da última semana ainda não foi informado',

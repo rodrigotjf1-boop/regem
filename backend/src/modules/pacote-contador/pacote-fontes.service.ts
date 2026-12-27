@@ -8,14 +8,17 @@ import { PontoService } from '../ponto/ponto.service';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { lerAReceber } from './fontes/a-receber';
 import { lerBebida } from './fontes/bebida';
+import { lerCadastro, type NoCadastro } from './fontes/cadastro';
 import { lerCompra, type ComprasDoMes } from './fontes/compra';
-import { lerRecorte, linhas, SEM_LOJA, type Recorte } from './fontes/comum';
+import { lerRecorte, linhas, SEM_LOJA, texto, type Recorte } from './fontes/comum';
 import { lerEquipe } from './fontes/equipe';
 import { lerEstoque } from './fontes/estoque';
 import { lerExtrato, type ContaComMovimentos } from './fontes/extrato';
 import { lerGorjeta } from './fontes/gorjeta';
 import { lerJornada } from './fontes/jornada';
-import { comAsNotas, lerEmitidas, listarNotas, listarOficiais, listarSemNota, type NotaNaRelacao, type VendaSemNota } from './fontes/notas-emitidas';
+import {
+  comAsNotas, lerEmitidas, listarInutilizados, listarNotas, listarOficiais, listarSemNota, type Inutilizados, type NotaNaRelacao, type OficiaisEmitidas, type VendaSemNota,
+} from './fontes/notas-emitidas';
 import { lerCartoes, lerPonto, type EspelhoDaPessoa } from './fontes/ponto';
 import { lerVendas, type DiasDeVenda } from './fontes/vendas';
 import type { Fatos } from './pacote.composicao';
@@ -29,10 +32,13 @@ const RETRATO = { isolationLevel: 'repeatable read', accessMode: 'read only' } a
 /** O que só os arquivos levam: as linhas, uma a uma. A tela recebe os totais. */
 export type Detalhes = {
   vendas: DiasDeVenda | null;
-  notas: { relacao: NotaNaRelacao[]; semNota: VendaSemNota[]; oficiais: string[] } | null;
+  notas: { relacao: NotaNaRelacao[]; semNota: VendaSemNota[]; inutilizados: Inutilizados[]; oficiais: OficiaisEmitidas } | null;
   compra: ComprasDoMes | null;
   contas: ContaComMovimentos[];
   espelhos: EspelhoDaPessoa[];
+  empresa: string;
+  /** O CPF, a matrícula e o salário combinado de quem está nas partes da folha. */
+  cadastro: Map<string, NoCadastro>;
 };
 export type MesLido = {
   recorte: Recorte;
@@ -41,6 +47,14 @@ export type MesLido = {
   fatos: Partial<Fatos>;
   detalhes: Detalhes;
 };
+
+/** Quem está em alguma parte da folha: é de quem os arquivos levam o CPF. */
+function pessoasDaFolha({ ponto, gorjeta, equipe, jornada }: Partial<Fatos>): string[] {
+  return [
+    ...(ponto?.ligada ? ponto.fatos.pessoas.map((p) => p.id) : []), ...(gorjeta?.ligada ? gorjeta.fatos.pessoas.map((p) => p.id) : []),
+    ...(equipe?.ligada ? equipe.fatos.mudancas.map((m) => m.pessoaId) : []), ...(jornada?.ligada ? jornada.fatos.pessoas.map((p) => p.id) : []),
+  ];
+}
 
 @Injectable()
 export class PacoteFontesService {
@@ -66,7 +80,8 @@ export class PacoteFontesService {
 
     const { temSemLoja, ...lido } = await this.db.transaction(async (tx) => {
       const lidoEm = new Date(linhas(await tx.execute(sql`select now() as em`))[0].em);
-      const [fatos, detalhes]: [Partial<Fatos>, Detalhes] = [{}, { vendas: null, notas: null, compra: null, contas: [], espelhos: [] }];
+      const fatos: Partial<Fatos> = {};
+      const detalhes: Detalhes = { vendas: null, notas: null, compra: null, contas: [], espelhos: [], empresa: '', cadastro: new Map() };
 
       const vendas = quer('vendas', 'emitidas', 'bebida') ? await lerVendas(tx, recorte) : null;
       const nVendas = vendas?.fatos.porLoja.reduce((s, l) => s + l.venda.quantos, 0) ?? 0;
@@ -78,7 +93,10 @@ export class PacoteFontesService {
         detalhes.vendas = vendas.detalhe;
       }
       if (comArquivos && fatos.emitidas?.ligada)
-        detalhes.notas = { relacao: await listarNotas(tx, recorte), semNota: await listarSemNota(tx, recorte, lidoEm), oficiais: await listarOficiais(tx, recorte) };
+        detalhes.notas = {
+          relacao: await listarNotas(tx, recorte), semNota: await listarSemNota(tx, recorte, lidoEm), inutilizados: await listarInutilizados(tx, recorte),
+          oficiais: await listarOficiais(tx, recorte),
+        };
 
       if (quer('compra')) {
         const compra = await lerCompra(tx, recorte);
@@ -97,6 +115,10 @@ export class PacoteFontesService {
       if (quer('gorjeta')) fatos.gorjeta = lerGorjeta().parte;
       if (quer('equipe')) fatos.equipe = (await lerEquipe(tx, recorte)).parte;
       if (quer('jornada')) fatos.jornada = (await lerJornada(tx, recorte)).parte;
+      if (comArquivos) {
+        detalhes.empresa = texto(linhas(await tx.execute(sql`select nome from empresa where id = ${recorte.tenantId}::uuid`))[0]?.nome) ?? 'Empresa';
+        detalhes.cadastro = await lerCadastro(tx, recorte, pessoasDaFolha(fatos));
+      }
       return { lidoEm, fatos, detalhes, temSemLoja: !!vendas?.detalhe.vendas.some((v) => v.loja.id === SEM_LOJA.id) };
     }, RETRATO);
 

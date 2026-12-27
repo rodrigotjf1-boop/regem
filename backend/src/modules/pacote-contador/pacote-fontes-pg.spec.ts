@@ -97,7 +97,9 @@ comBanco('as leituras do pacote do mês (Postgres)', () => {
         [101, 4_800, 'Autorizada', 'Balcão e salão'], [102, 10_000, 'Recusada pela SEFAZ', 'Balcão e salão'], [103, 5_500, 'Autorizada', 'iFood'],
         [104, 5_100, 'Cancelada', 'Cardápio digital'], [105, 2_000, 'Autorizada', 'Balcão e salão'],
       ]);
-      expect(lido.detalhes.notas!.oficiais).toHaveLength(4);
+      const { oficiais, inutilizados } = lido.detalhes.notas!;
+      expect([oficiais.notas.length, oficiais.eventos.length, oficiais.inutilizacoes.length]).toEqual([3 + 1, 1, 1]); // os seis arquivos que a tela conta
+      expect(inutilizados).toMatchObject([{ loja: { nome: 'Loja Centro' }, serie: 1, de: 106, ate: 107, protocolo: null }]);
     });
 
     it('cada venda sem nota tem o motivo dela, e a conta fecha', () => {
@@ -239,6 +241,7 @@ comBanco('as leituras do pacote do mês (Postgres)', () => {
       expect(somaDoMes(m.fatos)).toMatchObject({ venda: { centavos: 0, quantos: 0 }, notas: null, semNota: null });
       expect(PARTES.filter((x) => m.fatos[x]?.ligada)).toEqual(['vendas', 'bebida', 'estoque', 'areceber', 'equipe', 'jornada']);
       expect(m.detalhes).toMatchObject({ notas: null, compra: null, contas: [], espelhos: [] });
+      expect(m.detalhes.cadastro.size).toBe(0);
       for (const nome of ['Helena', 'Igor', 'Farinha', 'Refrigerante', 'Atacarejo', '4821']) expect(JSON.stringify(m)).not.toContain(nome);
     });
 

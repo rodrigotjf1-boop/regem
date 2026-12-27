@@ -31,6 +31,12 @@ function notaDoMes(mes: string): SQL {
     and coalesce(nullif(substr(n.chave, 3, 4), ''), to_char(${noFuso('n.created_at')}, 'YYMM')) = ${mes.slice(2, 4) + mes.slice(5, 7)}`;
 }
 const notas = (r: Recorte): SQL => sql`nota_fiscal n where n.tenant_id = ${r.tenantId}::uuid and ${DE_VERDADE} and ${notaDoMes(r.mes)}`;
+/** Os números que a loja avisou à SEFAZ que não usou, no mês em que ela aceitou o aviso. */
+const inutilizadosDoMes = (r: Recorte): SQL =>
+  sql`fiscal_inutilizacao i where i.tenant_id = ${r.tenantId}::uuid and i.status = 'homologada' and i.ambiente = '1' and ${noMes('i.homologada_em', r.mes)}`;
+/** O cancelamento (e o que mais a SEFAZ registrar) das notas do mês, com o arquivo oficial. */
+const eventosDoMes = (r: Recorte): SQL => sql`fiscal_evento e join nota_fiscal n on n.id = e.nota_id and n.tenant_id = e.tenant_id
+     where e.tenant_id = ${r.tenantId}::uuid and e.status = 'registrado' and e.xml is not null and ${DE_VERDADE} and ${notaDoMes(r.mes)}`;
 const CANAL_DA_NOTA = sql`coalesce((select lower(px.canal) from pedido_externo px
   where px.tenant_id = n.tenant_id and px.comanda_id = n.comanda_id order by px.criado_em, px.id limit 1), 'balcao')`;
 
@@ -144,13 +150,10 @@ export async function lerEmitidas(ex: Executor, r: Recorte, vendas: number, agor
     comArquivo: inteiro(l.com_arquivo),
   }));
   const eventos = linhas(await ex.execute(sql`
-    select n.unidade_id::text as loja, count(*)::int as n from fiscal_evento e join nota_fiscal n on n.id = e.nota_id and n.tenant_id = e.tenant_id
-     where e.tenant_id = ${r.tenantId}::uuid and e.status = 'registrado' and e.xml is not null and ${DE_VERDADE} and ${notaDoMes(r.mes)}
-     group by 1`)).map((l) => ({ loja: lojaDe(r, l.loja), n: inteiro(l.n) }));
+    select n.unidade_id::text as loja, count(*)::int as n from ${eventosDoMes(r)} group by 1`)).map((l) => ({ loja: lojaDe(r, l.loja), n: inteiro(l.n) }));
   const inutilizacoes = linhas(await ex.execute(sql`
-    select unidade_id::text as loja, sum(numero_final - numero_inicial + 1)::int as numeros, count(*) filter (where xml is not null)::int as com_arquivo
-      from fiscal_inutilizacao where tenant_id = ${r.tenantId}::uuid and status = 'homologada' and ambiente = '1' and ${noMes('homologada_em', r.mes)}
-     group by 1`)).map((l) => ({ loja: lojaDe(r, l.loja), numeros: inteiro(l.numeros), comArquivo: inteiro(l.com_arquivo) }));
+    select i.unidade_id::text as loja, sum(i.numero_final - i.numero_inicial + 1)::int as numeros, count(*) filter (where i.xml is not null)::int as com_arquivo
+      from ${inutilizadosDoMes(r)} group by 1`)).map((l) => ({ loja: lojaDe(r, l.loja), numeros: inteiro(l.numeros), comArquivo: inteiro(l.com_arquivo) }));
 
   if (!emissao.ligada && !lidas.length) return { ligada: false, fatos: { vendas, porLoja: [], semNota: [] }, porCanal: [] };
 
@@ -224,11 +227,18 @@ const SITUACAO_DA_NOTA: Readonly<Record<string, string>> = {
   autorizada: 'Autorizada', cancelada: 'Cancelada', pendente: 'Sem a resposta da SEFAZ', contingencia: 'Emitida sem internet, ainda sem a resposta', rejeitada: 'Recusada pela SEFAZ', denegada: 'Denegada pela SEFAZ',
 };
 
-/** As notas autorizadas e canceladas cujo arquivo oficial está no Regem, na ordem do número: é a lista que o pacote guarda e o zip leva. */
-export async function listarOficiais(ex: Executor, r: Recorte): Promise<string[]> {
-  return linhas(await ex.execute(sql`
-    select n.id::text as id from ${notas(r)} and n.status in ('autorizada', 'cancelada') and n.xml is not null order by n.serie, n.numero, n.created_at, n.id`))
-    .map((l) => String(l.id));
+/**
+ * O que tem arquivo oficial no Regem, na ordem do número: as notas autorizadas e canceladas, os eventos delas e as inutilizações. É a lista que o
+ * pacote guarda: o zip refeito depois leva o mesmo que foi mandado, também quando a loja sincroniza mais tarde.
+ */
+export type OficiaisEmitidas = { notas: string[]; eventos: string[]; inutilizacoes: string[] };
+export async function listarOficiais(ex: Executor, r: Recorte): Promise<OficiaisEmitidas> {
+  const ids = async (consulta: SQL): Promise<string[]> => linhas(await ex.execute(consulta)).map((l) => String(l.id));
+  return {
+    notas: await ids(sql`select n.id::text as id from ${notas(r)} and n.status in ('autorizada', 'cancelada') and n.xml is not null order by n.serie, n.numero, n.created_at, n.id`),
+    eventos: await ids(sql`select e.id::text as id from ${eventosDoMes(r)} order by n.serie, n.numero, e.created_at, e.id`),
+    inutilizacoes: await ids(sql`select i.id::text as id from ${inutilizadosDoMes(r)} and i.xml is not null order by i.serie, i.numero_inicial, i.id`),
+  };
 }
 
 /** Todas as notas do mês, pela loja, série e número: também a cancelada e a recusada, porque o número existiu. */
@@ -239,6 +249,15 @@ export async function listarNotas(ex: Executor, r: Recorte): Promise<NotaNaRelac
       from ${notas(r)} order by n.serie, n.numero, n.created_at, n.id`)).map((l): NotaNaRelacao => ({
     loja: lojaDe(r, l.loja), serie: inteiro(l.serie), numero: inteiro(l.numero), em: new Date(l.em), canal: nomeDoCanal(chaveDoCanal(l.canal)), centavos: inteiro(l.centavos),
     situacao: SITUACAO_DA_NOTA[String(l.status)] ?? String(l.status), chave: texto(l.chave),
+  }));
+}
+
+export type Inutilizados = { loja: Loja; serie: number; de: number; ate: number; em: Date; protocolo: string | null };
+export async function listarInutilizados(ex: Executor, r: Recorte): Promise<Inutilizados[]> {
+  return linhas(await ex.execute(sql`
+    select i.unidade_id::text as loja, i.serie, i.numero_inicial as de, i.numero_final as ate, i.homologada_em as em, i.protocolo
+      from ${inutilizadosDoMes(r)} order by i.serie, i.numero_inicial, i.id`)).map((l): Inutilizados => ({
+    loja: lojaDe(r, l.loja), serie: inteiro(l.serie), de: inteiro(l.de), ate: inteiro(l.ate), em: new Date(l.em), protocolo: texto(l.protocolo),
   }));
 }
 
