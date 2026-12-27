@@ -21,20 +21,12 @@ async function pedir(l: LojaDoFiscal, casoId: string, textos: string[], ate?: st
 const arrumou = (l: LojaDoFiscal, u: AuthUser, pontoId: string, dia: string, hora = '09:00') =>
   l.noDia(em(dia, hora), () => l.pontos.feito(u, u.unidadeId ?? null, pontoId, { dia }, outraFoto()));
 
-/** A visita que só orientou: o fiscal foi embora sem deixar papel. */
+/** A visita que só orientou: a gerente abre, o fiscal vai embora sem deixar papel, e o presidente escreve o assunto. */
 async function aDaBalanca(l: LojaDoFiscal): Promise<string> {
-  const id = randomUUID();
-  const quando = em('2027-02-16', '11:30');
-  await insere(l.pool, 'fiscalizacao_visita', {
-    id, tenant_id: l.T, unidade_id: l.CENTRO, chave: randomUUID(), orgao: 'balanca', comecou_em: quando, comecou_por: l.marina.colaboradorId, comecou_por_nome: 'Marina Alves', saiu_em: em('2027-02-16', '12:05'),
-    terminou_em: em('2027-02-16', '12:05'), terminou_como: 'orientou', terminou_por: l.marina.colaboradorId, terminou_por_nome: 'Marina Alves',
-  });
-  await insere(l.pool, 'fiscalizacao_caso', {
-    id, tenant_id: l.T, unidade_id: l.CENTRO, visita_id: id, sem_papel: true, orgao: 'balanca', assunto: 'Selo da balança', recebido_dia: '2027-02-16', recebido_hora: '11:30', criado_por: l.marina.colaboradorId,
-    criado_por_nome: 'Marina Alves', criado_em: quando,
-  });
-  for (const [tipo, hora] of [['visita_comecou', '11:30'], ['orientou', '12:05']])
-    await insere(l.pool, 'fiscalizacao_evento', { tenant_id: l.T, caso_id: id, visita_id: id, tipo, por_id: l.marina.colaboradorId, por_nome: 'Marina Alves', criado_em: em('2027-02-16', hora) });
+  const dia = '2027-02-16';
+  const { id } = await l.noDia(em(dia, '11:30'), () => l.visitas.comecar(l.marina, l.CENTRO, { chave: randomUUID(), orgao: 'balanca' }));
+  await l.noDia(em(dia, '12:05'), () => l.visitas.orientou(l.marina, l.CENTRO, id, { versao: 1, texto: 'Trocar o selo da balança', ate: '2027-03-16' }));
+  await l.noDia(em(dia, '12:10'), () => l.papeis.editar(l.sergio, null, id, { versao: 1, assunto: 'Selo da balança' }));
   return id;
 }
 
@@ -55,7 +47,7 @@ export async function semearOsSeis(l: LojaDoFiscal): Promise<OsSeis> {
   });
 
   const bal = await aDaBalanca(l);
-  const [selo] = await l.noDia(em('2027-02-16', '12:10'), () => pedir(l, bal, ['Trocar o selo da balança'], '2027-03-16'));
+  const [{ id: selo }] = await l.pontosDe(bal);
   await arrumou(l, l.marina, selo, '2027-03-02');
 
   const daNorte = { loja: l.NORTE, quemManda: l.paulo } as const;

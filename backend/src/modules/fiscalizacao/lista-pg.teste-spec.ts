@@ -141,7 +141,7 @@ export function provaDaLista(url: () => string): void {
         ['Achar a nota das 2 garrafas de gin', 'Com Marina', 'Até hoje'], ['Nilo conferir o ponto de março', 'Com Marina', 'Até sexta, 09/04'], ['Trocar o selo da balança', 'Feito em 02/03', 'Com foto'],
         ['Etiqueta em tudo o que é preparado', 'Feito em 22/12/2026', 'Com foto'],
       ]);
-      expect([Object.keys(r).sort(), r.lojas.map((x) => x.nome), r.pedeFoto]).toEqual([['faixa', 'hoje', 'lojas', 'papel', 'pedeFoto', 'pontos', 'visitas'], ['Loja Centro'], false]);
+      expect([Object.keys(r).sort(), r.lojas.map((x) => x.nome), r.pedeFoto]).toEqual([['abertas', 'faixa', 'hoje', 'lojas', 'papel', 'pedeFoto', 'pontos', 'visitas'], ['Loja Centro'], false]);
     });
 
     it('quem não é da loja não entra, e a outra empresa não vê nada', async () => {

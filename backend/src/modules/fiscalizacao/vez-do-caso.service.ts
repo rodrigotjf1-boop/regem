@@ -119,8 +119,8 @@ export class VezDoCasoService {
   }
 
   /**
-   * A trilha da empresa, que a gerência também abre. O que fala do papel (o valor, o prazo, a entrega, a decisão) leva a marca de "só o presidente lê"
-   * (QF-11); a visita e o que a loja arruma, não. Nunca leva o que o papel escreve, a pergunta do fiscal nem o nome dele.
+   * A trilha da empresa, que a gerência também abre, e de todas as lojas. O que fala do papel (o valor, o prazo, a entrega, a decisão) e a visita, que é só da loja
+   * dela, levam a marca de "só o presidente lê" (QF-11); o que a loja arruma, não. Nunca leva o que o papel escreve, a pergunta do fiscal nem o nome dele.
    */
   async trilha(
     tx: any, quem: Autor, acao: TipoDoEvento | 'abriu_papel' | 'ajustes', de: { lojaId: string | null; id: string | null; oQue?: 'fiscalizacao_caso' | 'fiscalizacao_ponto' | 'fiscalizacao_visita' },

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { LojaDoFiscal, abrirALoja, codigo, insere, outraFoto, pararORelogio, soltarORelogio, umPapel } from './a-loja-do-fiscal.teste-spec';
 import type { CasoAberto, ListaDoPresidente } from './casos-leitura.service';
 
@@ -66,17 +67,39 @@ export function provaComVencimentos(url: () => string): void {
       it('acerta o auto que já estava guardado quando a peça ligou e o feriado que a loja marcou depois, sem mexer na data', async () => {
         const { id } = await l.desligada(() => guardarLa());
         const daOutra = await l.desligada(() => l.vencimentos.guardar(l.vizinha, null, { unidadeId: l.DA_OUTRA, tipo: 'auto_infracao', nome: 'Auto', venceEm: '2027-05-10', folgaDias: 10 } as any, umPapel()));
-        expect(await l.volta.acertar(l.T)).toBe(1);
+        expect(await l.volta.acertar([l.T])).toBe(1);
         // Cinco dias antes de segunda, 10/05: quarta, 05/05.
         expect(await l.papel(id)).toMatchObject({ vence_em: '2027-05-10', folga_dias: 5 });
-        expect([await l.volta.acertar(l.T), await folga(daOutra.id)]).toEqual([0, 10]);
+        expect([await l.volta.acertar([l.T]), await folga(daOutra.id)]).toEqual([0, 10]);
         // A cidade para no dia 05/05: o seguro passa para terça, 04/05, aqui e lá.
         await insere(l.pool, 'dia_especial', { tenant_id: l.T, unidade_id: l.CENTRO, tipo: 'feriado', nome: 'Aniversário da cidade', data: '2027-05-05' });
         expect((await naLista(id)).seguro).toBe('04/05');
-        expect(await l.volta.acertar(l.T)).toBe(1);
+        expect(await l.volta.acertar([l.T])).toBe(1);
         expect([(await la(id)).diaSeguro, await folga(id)]).toEqual(['2027-05-04', 6]);
         // Ela não anota nada na história nem na trilha: ninguém mudou o papel.
         expect([await l.eventos(id), (await l.trilha(id)).map((t) => t.acao)]).toEqual([[], ['vencimento.guardar']]);
+      });
+
+      it('a empresa que falha não segura as seguintes: a falha vai ao log sem os valores da consulta, e a próxima volta acerta', async () => {
+        await l.volta.acertar([l.T, l.OUTRA]);
+        const guardou = await l.desligada(async () => ({
+          [l.T]: (await guardarLa({ venceEm: '2027-06-10' })).id,
+          [l.OUTRA]: (await l.vencimentos.guardar(l.vizinha, null, { unidadeId: l.DA_OUTRA, tipo: 'auto_infracao', nome: 'Auto', venceEm: '2027-06-10', folgaDias: 10 } as any, umPapel())).id,
+        }));
+        // Cinco dias antes de quinta, 10/06, é sábado: volta para sexta, seis dias antes. A volta vai pela ordem do id: a que falha é a primeira.
+        const [falha, seguinte] = [l.T, l.OUTRA].sort();
+        await l.q(`create function falha_de_proposito() returns trigger language plpgsql as $f$ begin if new.tenant_id = '${falha}' then raise exception 'falha de propósito'; end if; return new; end $f$`);
+        await l.q(`create trigger falha_de_proposito before update on vencimento_papel for each row execute function falha_de_proposito()`);
+        const erro = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        try {
+          expect(await l.volta.acertar([l.T, l.OUTRA])).toBe(1);
+          expect([await folga(guardou[falha]), await folga(guardou[seguinte])]).toEqual([10, 6]);
+          expect(erro.mock.calls).toEqual([[`As datas dos papéis de fiscal da empresa ${falha} não foram acertadas: [P0001] falha de propósito`]]);
+        } finally {
+          erro.mockRestore();
+          await l.q('drop function falha_de_proposito() cascade');
+        }
+        expect([await l.volta.acertar([l.T, l.OUTRA]), await folga(guardou[falha])]).toEqual([1, 6]);
       });
     });
 
@@ -153,8 +176,14 @@ export function provaComVencimentos(url: () => string): void {
             () => l.respostas.desfazer(l.sergio, null, g.id, 2), () => l.pontos.criar(l.sergio, null, g.id, { chave: randomUUID(), texto: 'x' }), () => l.pontos.feito(l.marina, l.CENTRO, p.id, { dia: '2027-04-08' }, outraFoto()),
             () => l.pontos.desfazer(l.marina, l.CENTRO, p.id), () => l.pontos.tirar(l.sergio, null, p.id), () => l.fotos.abrir(l.sergio, null, randomUUID()), () => l.ajustes.ver(l.sergio), () => l.ajustes.salvar(l.sergio, { versao: 1, advogado: 7 }),
           ];
-          for (const porta of portas) await expect((async () => porta())()).rejects.toMatchObject(codigo('FISCALIZACAO_INDISPONIVEL'));
-          expect(await l.volta.acertar(l.T)).toBe(0);
+          const daVisita: (() => unknown)[] = [
+            () => l.visitas.ver(l.marina, l.CENTRO), () => l.visitas.comecar(l.marina, l.CENTRO, { chave: randomUUID(), orgao: 'procon' }), () => l.visitas.corrigir(l.marina, l.CENTRO, g.id, { versao: 1, orgao: 'procon' }),
+            () => l.visitas.fiscal(l.marina, l.CENTRO, g.id, { versao: 1, nome: 'Ana' }), () => l.visitas.pergunta(l.marina, l.CENTRO, g.id, { chave: randomUUID(), texto: 'x' }),
+            () => l.visitas.foto(l.marina, l.CENTRO, g.id, umPapel()), () => l.visitas.saiu(l.marina, l.CENTRO, g.id, { versao: 1, saiu: true }), () => l.visitas.orientou(l.marina, l.CENTRO, g.id, { versao: 1 }),
+            () => l.visitas.engano(l.marina, l.CENTRO, g.id, 1), () => l.mostrar.listar(l.marina, l.CENTRO, { orgao: 'procon' }),
+          ];
+          for (const porta of [...portas, ...daVisita]) await expect((async () => porta())()).rejects.toMatchObject(codigo('FISCALIZACAO_INDISPONIVEL'));
+          expect(await l.volta.acertar([l.T])).toBe(0);
         });
         expect(await contar()).toEqual(antes);
       });

@@ -4,7 +4,9 @@ import { provaComVencimentos } from './com-vencimentos-pg.teste-spec';
 import { provaDosPapeis } from './papeis-pg.teste-spec';
 import { provaDasRespostas } from './respostas-pg.teste-spec';
 import { provaDosPontos } from './pontos-pg.teste-spec';
+import { provaDoQueMostrar } from './mostrar-pg.teste-spec';
 import { provaDeQuemVe } from './quem-ve-pg.teste-spec';
+import { provaDasVisitas } from './visitas-pg.teste-spec';
 
 // A área inteira com Postgres, num banco só: montar todas as migrations no modo da nuvem é o que leva tempo, e as tabelas daqui são `@cloud-only`.
 // Cada prova abre a própria empresa e não vê as das outras. O relógio do Regem para no "agora" do protótipo; o do banco segue.
@@ -24,6 +26,8 @@ descrever('quando o fiscal chega (Postgres com todas as migrations)', () => {
   provaDosPapeis(() => banco.url);
   provaDasRespostas(() => banco.url);
   provaDosPontos(() => banco.url);
+  provaDasVisitas(() => banco.url);
+  provaDoQueMostrar(() => banco.url);
   provaDeQuemVe(() => banco.url);
   provaComVencimentos(() => banco.url);
 });

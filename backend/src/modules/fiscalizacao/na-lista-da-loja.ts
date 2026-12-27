@@ -40,6 +40,20 @@ async function gerenciaDaLoja(ex: Executor, tenantId: string, lojaId: string): P
   return r.length ? { funcaoId: r[0].funcaoId ?? null, pessoaId: r.length === 1 ? r[0].id : null } : null;
 }
 
+/** O endereço de cada coisa de um toque: do caso, da chave e da posição em que a pessoa escreveu. */
+const idsDoToque = (tenantId: string, casoId: string, chave: string): string[] =>
+  Array.from({ length: MAX_POR_VEZ }, (_, i) => uuidDeChave('fiscalizacao-ponto:', tenantId, ':', casoId, ':', chave.toLowerCase(), ':', String(i)));
+
+/** O que entrou por este toque, na ordem em que a pessoa escreveu: para saber se o pedido que se repete é o mesmo (V149). */
+export async function oQueEntrou(ex: Executor, tenantId: string, casoId: string, chave: string): Promise<{ texto: string; ate: string | null }[]> {
+  const r = linhas(
+    await ex.execute(sql`
+      select x.texto, x.ate::text as ate from fiscalizacao_ponto x
+       where x.tenant_id = ${tenantId}::uuid and x.id = any(${listaPg(idsDoToque(tenantId, casoId, chave))}::uuid[]) order by x.ordem`),
+  );
+  return r.map((l) => ({ texto: l.texto, ate: l.ate ?? null }));
+}
+
 export interface OQuePor {
   casoId: string;
   visitaId?: string | null;
@@ -59,7 +73,8 @@ export interface OQuePor {
 export async function porNaLista(tx: Executor, quem: Autor, o: OQuePor): Promise<number> {
   if (!o.textos.length) return 0;
   const [{ n }] = linhas(await tx.execute(sql`select count(*)::int as n from fiscalizacao_ponto where caso_id = ${o.casoId}::uuid and tenant_id = ${quem.tenantId}::uuid and tirado_em is null`));
-  const novos = o.textos.map((texto, i) => ({ texto, id: uuidDeChave('fiscalizacao-ponto:', quem.tenantId, ':', o.casoId, ':', o.chave.toLowerCase(), ':', String(i)) }));
+  const ids = idsDoToque(quem.tenantId, o.casoId, o.chave);
+  const novos = o.textos.map((texto, i) => ({ texto, id: ids[i] }));
   const ja = new Set(linhas(await tx.execute(sql`select id::text as id from fiscalizacao_ponto where id = any(${listaPg(novos.map((p) => p.id))}::uuid[])`)).map((l) => l.id as string));
   const entram = novos.filter((p) => !ja.has(p.id));
   if (!entram.length) return 0;

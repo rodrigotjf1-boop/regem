@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
-import { FOTO, LojaDoFiscal, abrirALoja, codigo, outraFoto, pararORelogio, soltarORelogio, umPapel } from './a-loja-do-fiscal.teste-spec';
+import { FOTO, HOJE, LojaDoFiscal, abrirALoja, codigo, outraFoto, pararORelogio, soltarORelogio, umPapel } from './a-loja-do-fiscal.teste-spec';
 import type { ListaDoGerente, ListaDoPresidente } from './casos-leitura.service';
+import { ORGAOS } from './fiscalizacao.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -49,7 +50,7 @@ export function provaDeQuemVe(url: () => string): void {
         'gerente', ['Fixar a prateleira', 'Trocar o ralo'],
         [{ orgao: 'Vigilância Sanitária', quando: 'Em 06/04', soOrientou: false }, { orgao: 'Vigilância Sanitária', quando: 'Em 06/04', soOrientou: false }],
       ]);
-      expect(Object.keys(lista).sort()).toEqual(['faixa', 'hoje', 'lojas', 'papel', 'pedeFoto', 'pontos', 'visitas']);
+      expect(Object.keys(lista).sort()).toEqual(['abertas', 'faixa', 'hoje', 'lojas', 'papel', 'pedeFoto', 'pontos', 'visitas']);
       nadaDoPapel(lista);
       nadaDoPapel(l.casos.disponivel(l.marina));
       nadaDoPapel(await l.papeis.mandar(l.marina, l.CENTRO, { recebidoDia: '2027-04-08', orgao: 'vigilancia' }, [umPapel()]));
@@ -61,6 +62,31 @@ export function provaDeQuemVe(url: () => string): void {
       const la = await l.vencimentos.listar(l.marina, l.CENTRO, {});
       expect(la.itens.some((i: any) => [auto.papelId, entregue.papelId].includes(i.id))).toBe(false);
       nadaDoPapel(la.itens);
+    });
+
+    it('com o fiscal na loja também não: nem na visita, nem nos papéis para mostrar, nem no que cada toque responde', async () => {
+      const { versao } = await l.ajustes.ver(l.sergio);
+      await l.ajustes.salvar(l.sergio, { versao, avisarAdvogado: true });
+      const v = await l.noDia(HOJE, () => l.visitas.comecar(l.marina, l.CENTRO, { chave: randomUUID(), orgao: 'vigilancia' }));
+      const respostas = [
+        v, await l.visitas.fiscal(l.marina, l.CENTRO, v.id, { versao: 1, nome: 'Ana Prado' }), await l.visitas.pergunta(l.marina, l.CENTRO, v.id, { chave: randomUUID(), texto: 'Tem laudo?' }),
+        await l.visitas.foto(l.marina, l.CENTRO, v.id, outraFoto()), await l.visitas.ver(l.marina, l.CENTRO), await l.visitas.saiu(l.marina, l.CENTRO, v.id, { versao: 2, saiu: true }),
+      ];
+      respostas.forEach(nadaDoPapel);
+      for (const orgao of ORGAOS) {
+        const { papeis, ...resto } = await l.mostrar.listar(l.marina, l.CENTRO, { orgao });
+        // "Está com a contabilidade" é onde o registro dos empregados mora: não é quem responde a papel nenhum.
+        nadaDoPapel([resto, papeis.filter((p) => p.id !== 'registro')]);
+      }
+      // O presidente recebe o recado ao advogado, e continua vendo o papel na lista dele.
+      expect((await l.visitas.ver(l.sergio, null)).visitas[0].advogado?.para.nome).toBe('Dr. Reis');
+      nadaDoPapel(await l.visitas.orientou(l.marina, l.CENTRO, v.id, { versao: 3, texto: 'Pôr a tampa no lixo' }));
+      const lista = (await l.casos.listar(l.marina, l.CENTRO)) as ListaDoGerente;
+      nadaDoPapel(lista);
+      // No mesmo dia, a que entrou por último vem primeiro: a ordem não muda de uma leitura para a outra.
+      expect(lista.visitas!.slice(0, 2)).toEqual([{ orgao: 'Vigilância Sanitária', quando: 'Em 08/04', soOrientou: true }, { orgao: 'Vigilância Sanitária', quando: 'Em 08/04', soOrientou: false }]);
+      await l.ajustes.salvar(l.sergio, { versao: versao + 1, avisarAdvogado: false });
+      await l.papeis.descartar(l.sergio, null, v.id, 1);
     });
 
     it('o que é do presidente ela não alcança, e a recusa não conta se o papel existe', async () => {
@@ -133,7 +159,7 @@ export function provaDeQuemVe(url: () => string): void {
       await l.vencimentos.resolvendo(l.sergio, null, g.papelId, {});
       await l.casos.arquivo(l.sergio, null, g.id);
       await l.vencimentos.apagar(l.sergio, null, g.papelId);
-      await l.ajustes.salvar(l.sergio, { versao: 1, contadora: 5 });
+      await l.ajustes.salvar(l.sergio, { versao: (await l.ajustes.ver(l.sergio)).versao, contadora: 5 });
 
       const daGerencia = (await l.auditoria.listar(l.T, { ehPresidente: false })).registros;
       const doPresidente = (await l.auditoria.listar(l.T, { ehPresidente: true })).registros;

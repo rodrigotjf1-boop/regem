@@ -22,6 +22,15 @@ export const TEXTOS = {
   naoAcheiFoto: 'Foto não encontrada.',
   naoAcheiVisita: 'Não achei esta visita. Atualize a tela.',
   visitaAcabou: 'Esta visita já acabou.',
+  visitaMudou: 'Esta visita mudou enquanto você olhava. Veja como ela está agora e tente de novo.',
+  jaComecou: 'Esta visita já tinha começado, com outro órgão ou em outra loja. Atualize a tela.',
+  jaAberta: 'Já há uma visita deste órgão aberta nesta loja.',
+  digaQuemE: 'Escreva o nome ou a matrícula do fiscal.',
+  escrevaAPergunta: 'Escreva o que ele perguntou.',
+  perguntaJaAnotada: 'Esta pergunta já ficou anotada, com outro texto. Anote a mudança como uma nova.',
+  muitasPerguntas: 'Esta visita já tem 40 perguntas anotadas, que é o máximo.',
+  semFotoDaVisita: 'Tire a foto do que ele olhou.',
+  muitasFotos: 'Esta visita já tem 40 fotos, que é o máximo.',
   apagueLa: 'Este papel já está guardado. Para apagar, use Vencimentos, na lista de papéis.',
   mudou: 'Este papel mudou enquanto você olhava. Veja como ele está agora e tente de novo.',
   ajustesMudaram: 'Os ajustes mudaram enquanto você olhava. Veja como estão agora e salve de novo.',
@@ -85,6 +94,12 @@ export function exigirPresidente(u: { categoria: string }): void {
   if (!ehPresidente(u)) throw proibido(TEXTOS.soPresidente, 'SO_PRESIDENTE');
 }
 
+/** A falha em uma linha, para o log: o código e a mensagem do banco. Os valores da consulta, que o Drizzle põe na mensagem dele, nunca vão. */
+export const emUmaLinha = (e: any): string => {
+  const erro = e?.cause ?? e;
+  return `${erro?.code ? `[${erro.code}] ` : ''}${String(erro?.message ?? erro).split('\n')[0].slice(0, 200)}`;
+};
+
 // ── "O que aconteceu" ──────────────────────────────────────────────────────────────────────────────────────
 
 export type TipoDoEvento =
@@ -98,13 +113,13 @@ export const MUDAM_O_CASO: ReadonlySet<TipoDoEvento> = new Set<TipoDoEvento>(['c
 export type DetalheDoEvento = Readonly<Record<string, string | number | boolean | null | readonly string[]>>;
 export interface DeQue { casoId?: string | null; visitaId?: string | null }
 
-/** Escreve em "O que aconteceu" (só acréscimo). O texto livre é só o da pergunta que o fiscal fez. */
+/** Escreve em "O que aconteceu" (só acréscimo). O texto livre é só o da pergunta que o fiscal fez. `id`: o da tentativa, quando repetir não pode acrescentar. */
 export async function anotar(
-  ex: Executor, quem: Autor, de: DeQue, tipo: TipoDoEvento, o: { dia?: string | null; texto?: string | null; detalhe?: DetalheDoEvento } = {},
+  ex: Executor, quem: Autor, de: DeQue, tipo: TipoDoEvento, o: { id?: string; dia?: string | null; texto?: string | null; detalhe?: DetalheDoEvento } = {},
 ): Promise<void> {
   await ex.execute(sql`
-    insert into fiscalizacao_evento (tenant_id, caso_id, visita_id, tipo, dia, texto, por_id, por_nome, detalhe)
-    values (${quem.tenantId}::uuid, ${de.casoId ?? null}::uuid, ${de.visitaId ?? null}::uuid, ${tipo}, ${o.dia ?? null}::date, ${o.texto ?? null}, ${quem.colaboradorId}::uuid,
+    insert into fiscalizacao_evento (id, tenant_id, caso_id, visita_id, tipo, dia, texto, por_id, por_nome, detalhe)
+    values (coalesce(${o.id ?? null}::uuid, gen_random_uuid()), ${quem.tenantId}::uuid, ${de.casoId ?? null}::uuid, ${de.visitaId ?? null}::uuid, ${tipo}, ${o.dia ?? null}::date, ${o.texto ?? null}, ${quem.colaboradorId}::uuid,
             ${nomeDoAutor(quem)}, ${JSON.stringify(o.detalhe ?? {})}::jsonb)`);
 }
 

@@ -24,6 +24,7 @@ import { lerAjustes } from './os-ajustes';
 import { outrasVezes } from './outras-vezes';
 import { lerQuemResponde, recadoPronto } from './quem-responde';
 import { VezDoCasoService } from './vez-do-caso.service';
+import { VisitaNoAlto, visitasNoAlto } from './visitas.banco';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -66,6 +67,8 @@ export type Filtro = Situacao | 'todos';
 export interface ListaDoPresidente {
   papel: 'presidente';
   hoje: string;
+  /** As visitas que ainda não acabaram. */
+  abertas: VisitaNoAlto[];
   /** Nula: não há papel nenhum. */
   faixa: f.Faixa | null;
   pede: { id: string; titulo: string; texto: string }[];
@@ -81,6 +84,7 @@ export interface ListaDoPresidente {
 export interface ListaDoGerente {
   papel: 'gerente';
   hoje: string;
+  abertas: VisitaNoAlto[];
   faixa: f.Faixa;
   pontos: PontoNaTela[];
   /** Nulo: o presidente desligou. */
@@ -148,7 +152,7 @@ export const pontoNaTela = (p: PontoLido, hoje: string): PontoNaTela => {
   const r = f.rotuloDoPonto(p, hoje);
   return { id: p.id, texto: p.texto, detalhe: f.detalheDoPonto(p, hoje), rotulo: r.texto, tom: r.tom, feito: !!p.feitoDia, semFoto: !!p.feitoDia && !p.comFoto, fotos: p.fotos };
 };
-const lojaNaTela = (l: Loja, agora: Date): LojaNaTela => {
+export const lojaNaTela = (l: Loja, agora: Date): LojaNaTela => {
   const a = naLoja(agora, l.fuso);
   return { id: l.id, nome: l.nome, hoje: a.dia, agora: a.hora };
 };
@@ -206,7 +210,7 @@ export class CasosLeituraService {
     const porId = new Map(casos.map((c) => [c.id, c]));
     const aqui = lojas[0] ? naLoja(agora, lojas[0].fuso) : naLoja(agora, null);
     return {
-      papel: 'presidente', hoje: aqui.dia, faixa: casos.length ? f.faixaDosUrgentes(casos, nomes) : null,
+      papel: 'presidente', hoje: aqui.dia, abertas: await visitasNoAlto(this.db, u, lojas, agora), faixa: casos.length ? f.faixaDosUrgentes(casos, nomes) : null,
       pede: faltam.map((c) => ({ id: c.id, titulo: f.orgaoELoja(c), texto: f.oQuePede(c, nomes) })),
       proximos: proximosDias(casos, aqui).map((e) => f.nosProximosDias(e, porId.get(e.id)!)), contagem: contarSituacoes(achados),
       itens: daSituacao.slice(0, MAX_NA_LISTA).map((c) => this.naLinha(c)), total: daSituacao.length, lojas: lojas.map((l) => lojaNaTela(l, agora)), leitor: leitorLigado(),
@@ -230,7 +234,7 @@ export class CasosLeituraService {
     const feitos = pontos.filter((p) => p.feitoDia).sort((a, b) => ((a.feitoDia as string) < (b.feitoDia as string) ? 1 : (a.feitoDia as string) > (b.feitoDia as string) ? -1 : 0));
     const visitas = ajustes.gerenteVisitas ? await lerVisitasDaLoja(this.db, u.tenantId, lojas) : null;
     return {
-      papel: 'gerente', hoje, faixa: f.faixaDoGerente(abertos.length, feitos.length), pontos: [...abertos, ...feitos].slice(0, MAX_NA_LISTA).map((p) => pontoNaTela(p, hoje)),
+      papel: 'gerente', hoje, abertas: await visitasNoAlto(this.db, u, lojas, agora), faixa: f.faixaDoGerente(abertos.length, feitos.length), pontos: [...abertos, ...feitos].slice(0, MAX_NA_LISTA).map((p) => pontoNaTela(p, hoje)),
       visitas: visitas?.slice(0, MAX_NA_LISTA).map((v) => ({ orgao: v.orgao, quando: f.visitaDoGerente(v, hoje), soOrientou: v.soOrientou })) ?? null,
       pedeFoto: await pedeFoto(this.db, u.tenantId), lojas: lojas.map((l) => lojaNaTela(l, agora)),
     };

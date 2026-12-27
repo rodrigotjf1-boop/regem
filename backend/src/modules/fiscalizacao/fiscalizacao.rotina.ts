@@ -5,7 +5,7 @@ import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { alinharAsDatas } from './alinhar';
-import { linhas, semTabela } from './fiscalizacao.comum';
+import { emUmaLinha, linhas, listaPg, semTabela } from './fiscalizacao.comum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -15,20 +15,32 @@ import { linhas, semTabela } from './fiscalizacao.comum';
  */
 @Injectable()
 export class FiscalizacaoVoltaService {
+  private readonly log = new Logger('Fiscalizacao');
+
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  /** Uma transação por empresa. `soDaEmpresa` é só do teste (V32). Devolve quantos papéis mudaram. */
-  async acertar(soDaEmpresa?: string, agora = new Date()): Promise<number> {
+  /**
+   * Uma transação por empresa. A que falha não segura as seguintes: a falha dela vai ao log, e a próxima volta tenta de novo (V84). `soDestas` é só do teste
+   * (V32). Devolve quantos papéis mudaram.
+   */
+  async acertar(soDestas?: readonly string[], agora = new Date()): Promise<number> {
     if (!fiscalizacaoLigada()) return 0;
     const empresas = linhas(
       await this.db.execute(sql`
         select distinct p.tenant_id::text as id from vencimento_papel p
          where p.tipo = 'auto_infracao' and p.situacao = 'guardado' and p.apagado_em is null and p.substituido_em is null and p.encerrado_em is null
-           ${soDaEmpresa ? sql`and p.tenant_id = ${soDaEmpresa}::uuid` : sql``}
+           ${soDestas ? sql`and p.tenant_id = any(${listaPg(soDestas)}::uuid[])` : sql``}
          order by 1`),
     );
     let mudaram = 0;
-    for (const { id } of empresas) mudaram += (await repetirNoImpasse(() => this.db.transaction((tx: any) => alinharAsDatas(tx, id, agora)))).length;
+    for (const { id } of empresas) {
+      try {
+        mudaram += (await repetirNoImpasse(() => this.db.transaction((tx: any) => alinharAsDatas(tx, id, agora)))).length;
+      } catch (e: any) {
+        if (semTabela(e)) throw e; // o banco sem a 633 ainda: nenhuma empresa tem o que acertar
+        this.log.error(`As datas dos papéis de fiscal da empresa ${id} não foram acertadas: ${emUmaLinha(e)}`);
+      }
+    }
     return mudaram;
   }
 }
@@ -52,8 +64,7 @@ export class FiscalizacaoRotina {
       if (mudaram) this.log.log(`Fiscalização: a data de ${mudaram} papel(éis) foi acertada em Vencimentos.`);
     } catch (e: any) {
       if (semTabela(e)) return; // o banco sem a 633 ainda
-      const erro = e?.cause ?? e;
-      this.log.error(`A volta da fiscalização falhou: ${erro?.code ? `[${erro.code}] ` : ''}${String(erro?.message ?? erro).split('\n')[0].slice(0, 200)}`);
+      this.log.error(`A volta da fiscalização falhou: ${emUmaLinha(e)}`);
     } finally {
       this.rodando = false;
     }

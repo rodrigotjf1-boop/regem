@@ -26,7 +26,7 @@ const frase = (tipo: TipoDoEvento, mudar: Partial<EventoLido> = {}, c = caso('vi
 describe('a frase de cada passo', () => {
   const FRASES: Record<TipoDoEvento, Array<[Partial<EventoLido>, string]>> = {
     visita_comecou: [[{}, 'Marina avisou que o fiscal chegou']],
-    visita_mudou: [[{ detalhe: { orgao: 'procon' } }, 'Marina corrigiu o órgão: Procon']],
+    visita_mudou: [[{ detalhe: { orgao: 'procon' } }, 'Marina corrigiu o órgão: Procon'], [{ detalhe: { saiu: false } }, 'Marina corrigiu: o fiscal ainda estava na loja']],
     fiscal_anotado: [[{}, 'Marina anotou quem é o fiscal']],
     foto: [[{}, 'Marina tirou 1 foto'], [{ ponto: 'Fechar o ralo da cozinha' }, 'Marina pôs a foto de como ficou: Fechar o ralo da cozinha']],
     pergunta: [[{ texto: 'De quando é a limpeza da caixa-d\'água?' }, 'O fiscal perguntou: "De quando é a limpeza da caixa-d\'água?"']],

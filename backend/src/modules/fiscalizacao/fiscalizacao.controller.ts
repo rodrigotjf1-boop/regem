@@ -13,11 +13,16 @@ import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { ENVIO_DO_PAPEL_DO_FISCAL } from '../vencimentos/arquivo-do-papel';
 import { AjustesDaFiscalizacaoService } from './ajustes.service';
 import { CasosLeituraService } from './casos-leitura.service';
-import { CorrigirDto, DecisaoDto, FeitoDto, ListarPapeisDto, MandarPapelDto, NovosPontosDto, ProtocoloDto, SalvarAjustesDto, VersaoDto } from './dto/fiscalizacao.dto';
+import {
+  ComecarVisitaDto, CorrigirDto, CorrigirVisitaDto, DecisaoDto, FeitoDto, FiscalDto, ListarPapeisDto, MandarPapelDto, MostrarDto, NovosPontosDto, OrientouDto, PerguntaDto, ProtocoloDto, SaiuDto,
+  SalvarAjustesDto, VersaoDto,
+} from './dto/fiscalizacao.dto';
 import { Enviada, FotosDaFiscalizacaoService } from './fotos.service';
+import { PapeisParaMostrarService } from './mostrar.service';
 import { PaginaEnviada, PapeisDoFiscalService } from './papeis.service';
 import { PontosDaLojaService } from './pontos.service';
 import { RespostasDoFiscalService } from './respostas.service';
+import { VisitasService } from './visitas.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -26,11 +31,12 @@ const COM_ARQUIVO = { default: { ttl: 60000, limit: 20 } };
 
 const baixar = (a: { bytes: Buffer; nome: string; mime: string }) => new StreamableFile(a.bytes, { type: a.mime, disposition: disposicaoDoArquivo(a.nome), length: a.bytes.length });
 
-// Vencimentos › Fiscalização (fase QF1; protótipo `mockups/regem-quando-o-fiscal-chega.html`, QF-1 a QF-14; mig 633). Só NUVEM: registrado em
+// Vencimentos › Fiscalização (fases QF1 e QF2; protótipo `mockups/regem-quando-o-fiscal-chega.html`, QF-1 a QF-14; mig 633). Só NUVEM: registrado em
 // CLOUD_ONLY_IMPORTS do `app.module.ts`; no servidor da loja a rota nem existe. Desligada de fábrica (`FISCALIZACAO=1`): toda porta responde 409.
 //
 //  • O papel, o valor, a defesa, os nomes de quem responde e os ajustes são do presidente e do C&O (QF-11). A gerência manda a foto, vê as visitas da loja dela e dá
 //    como feito o que a loja arruma: a resposta dela sai de consultas à parte, sem nenhum campo do papel.
+//  • "O fiscal está aqui" é da gerência e do presidente: quem está na loja abre a visita, com o fiscal ao lado. Contrato e seguro nunca estão nos papéis para mostrar.
 //  • Os corpos e as consultas são conferidos campo a campo (`dto/fiscalizacao.dto.ts`, com a tabela de quem manda o quê).
 //  • Nada aqui assina, entrega defesa ou paga: a pessoa anota o que já fez.
 //  • Quem grava devolve só o número e a versão do caso; a tela relê a lista e a gaveta.
@@ -46,6 +52,8 @@ export class FiscalizacaoController {
     private readonly pontos: PontosDaLojaService,
     private readonly fotos: FotosDaFiscalizacaoService,
     private readonly ajustes: AjustesDaFiscalizacaoService,
+    private readonly visitas: VisitasService,
+    private readonly mostrar: PapeisParaMostrarService,
   ) {}
 
   // A tela pergunta antes de mostrar a parte "Fiscalização" em Vencimentos.
@@ -165,6 +173,68 @@ export class FiscalizacaoController {
   @Header('Cache-Control', 'no-store')
   async foto(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return baixar(await this.fotos.abrir(user, unidade, id));
+  }
+
+  // ── "O fiscal está aqui" ──────────────────────────────────────────────────
+
+  @Get('visitas')
+  verVisitas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.visitas.ver(user, unidade);
+  }
+
+  @Get('mostrar')
+  paraMostrar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: any) {
+    return this.mostrar.listar(user, unidade, lerPelaPorta(MostrarDto, q));
+  }
+
+  @Post('visitas')
+  @HttpCode(200)
+  comecarVisita(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() corpo: any) {
+    return this.visitas.comecar(user, unidade, lerPelaPorta(ComecarVisitaDto, corpo));
+  }
+
+  @Put('visitas/:id')
+  corrigirVisita(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.visitas.corrigir(user, unidade, id, lerPelaPorta(CorrigirVisitaDto, corpo));
+  }
+
+  @Post('visitas/:id/fiscal')
+  @HttpCode(200)
+  quemEOFiscal(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.visitas.fiscal(user, unidade, id, lerPelaPorta(FiscalDto, corpo));
+  }
+
+  @Post('visitas/:id/perguntas')
+  @HttpCode(200)
+  pergunta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.visitas.pergunta(user, unidade, id, lerPelaPorta(PerguntaDto, corpo));
+  }
+
+  @Post('visitas/:id/fotos')
+  @HttpCode(200)
+  @Throttle(COM_ARQUIVO)
+  @UseInterceptors(...ENVIO_DA_ADMISSAO)
+  fotoDaVisita(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @UploadedFile() arquivo?: Enviada) {
+    return this.visitas.foto(user, unidade, id, arquivo);
+  }
+
+  @Post('visitas/:id/saiu')
+  @HttpCode(200)
+  saiu(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.visitas.saiu(user, unidade, id, lerPelaPorta(SaiuDto, corpo));
+  }
+
+  // "Não deixou papel". Com papel, é o "Sim, fotografar", que entra por POST /papeis com a visita.
+  @Post('visitas/:id/orientou')
+  @HttpCode(200)
+  orientou(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.visitas.orientou(user, unidade, id, lerPelaPorta(OrientouDto, corpo));
+  }
+
+  @Post('visitas/:id/engano')
+  @HttpCode(200)
+  engano(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.visitas.engano(user, unidade, id, lerPelaPorta(VersaoDto, corpo).versao);
   }
 
   // ── os ajustes ────────────────────────────────────────────────────────────

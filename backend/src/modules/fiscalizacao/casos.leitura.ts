@@ -20,7 +20,7 @@ import {
 // do banco (QF-11).
 
 /** O instante em ISO, no próprio SQL: pelo `execute` a data chega como texto, no formato da sessão. */
-const iso = (col: string): SQL => sql.raw(`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
+export const iso = (col: string): SQL => sql.raw(`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 
 /**
  * Os casos vivos destas lojas: o papel guardado em Vencimentos, o que ainda espera na caixa do presidente e a visita que só orientou. O papel apagado e o
@@ -278,7 +278,7 @@ export interface VisitaDaLoja {
 }
 /**
  * O que o gerente vê das lojas dele (QF-11): as visitas, sem o papel. A consulta não busca o número, o valor, o prazo, o assunto nem quem responde: o que não
- * sai do banco não tem como escapar na resposta.
+ * sai do banco não tem como escapar na resposta. A mais nova vem primeiro; no mesmo dia, a que entrou por último.
  */
 export async function lerVisitasDaLoja(ex: Executor, tenantId: string, lojas: readonly Loja[]): Promise<VisitaDaLoja[]> {
   if (!lojas.length) return [];
@@ -291,7 +291,8 @@ export async function lerVisitasDaLoja(ex: Executor, tenantId: string, lojas: re
         join unidade u on u.id = v.unidade_id
         left join fiscalizacao_caso c on c.id = v.caso_id
         left join vencimento_papel p on p.id = v.papel_id
-        left join vencimento_mandado w on w.id = coalesce(v.mandado_id, c.mandado_id)`),
+        left join vencimento_mandado w on w.id = coalesce(v.mandado_id, c.mandado_id)
+       order by coalesce(w.criado_em, p.criado_em, c.criado_em) desc, v.id`),
   );
   return r
     .map((l) => {
@@ -299,7 +300,7 @@ export async function lerVisitasDaLoja(ex: Executor, tenantId: string, lojas: re
       const nome = !orgao ? SEM_ORGAO : orgao === 'outro' && l.orgaoNome ? String(l.orgaoNome) : NOME_DO_ORGAO[orgao];
       return { orgao: nome, dia: l.dia ?? naLoja(new Date(l.entrouEm), l.fuso).dia, pelaCaixa: l.pelaCaixa === true, soOrientou: l.soOrientou === true };
     })
-    .sort((a, b) => (a.dia !== b.dia ? (a.dia < b.dia ? 1 : -1) : a.orgao < b.orgao ? -1 : a.orgao > b.orgao ? 1 : 0));
+    .sort((a, b) => (a.dia === b.dia ? 0 : a.dia < b.dia ? 1 : -1));
 }
 
 /** Este caso ainda está na lista de alguém? O papel apagado leva tudo embora: os pontos, as fotos e a tarefa da loja. */

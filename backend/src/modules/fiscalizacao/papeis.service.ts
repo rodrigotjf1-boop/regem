@@ -21,6 +21,7 @@ import { nomeDoOrgao } from './fiscalizacao.frases';
 import { NOME_DO_TIPO, Orgao, contarCaso, orgaoPeloNome } from './fiscalizacao.regras';
 import { tirarDaLista } from './na-lista-da-loja';
 import { Guardado, VezDoCasoService } from './vez-do-caso.service';
+import { acabarAVisita } from './visitas.banco';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -147,13 +148,7 @@ export class PapeisDoFiscalService {
       await tx.execute(sql`select id::text as id, terminou_como as como from fiscalizacao_visita where id = ${visitaId}::uuid and tenant_id = ${u.tenantId}::uuid for update`),
     );
     if (!v || (v.como && v.como !== 'papel')) return null;
-    if (!v.como) {
-      await tx.execute(sql`
-        update fiscalizacao_visita
-           set saiu_em = coalesce(saiu_em, clock_timestamp()), terminou_em = clock_timestamp(), terminou_como = 'papel', terminou_por = ${u.colaboradorId}::uuid,
-               terminou_por_nome = ${nomeDoAutor(u)}, versao = versao + 1
-         where id = ${visitaId}::uuid and tenant_id = ${u.tenantId}::uuid`);
-    }
+    if (!v.como) await acabarAVisita(tx, u, visitaId, 'papel');
     const [outro] = linhas(await tx.execute(sql`select 1 from fiscalizacao_caso where visita_id = ${visitaId}::uuid and tenant_id = ${u.tenantId}::uuid and id <> ${casoId}::uuid`));
     return outro ? null : visitaId;
   }
@@ -289,9 +284,7 @@ export class PapeisDoFiscalService {
       await this.vez.naVez(u, unidade, id, agora, async (tx, v) => {
         this.vez.conferirVersao(v.c, versao);
         this.vez.conferirAcao(v.c, 'descartar');
-        await tx.execute(sql`
-          update fiscalizacao_visita set terminou_como = 'engano', terminou_em = clock_timestamp(), terminou_por = ${u.colaboradorId}::uuid, terminou_por_nome = ${nomeDoAutor(u)}, versao = versao + 1
-           where id = ${v.c.visitaId}::uuid and tenant_id = ${u.tenantId}::uuid`);
+        await acabarAVisita(tx, u, v.c.visitaId as string, 'engano');
         await tirarDaLista(tx, u, v.pontos.filter((p) => !p.feitoDia));
         return this.vez.mudar(tx, v.c, u, [], { tipo: 'engano' });
       });

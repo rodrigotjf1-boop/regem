@@ -5,6 +5,8 @@ import type { AuthUser } from '../../auth/auth-user';
 import { comCaminhoPorEmpresa } from '../../db/drizzle.module';
 import { PoolComEmpresa } from '../../db/pool-com-empresa';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { CardapioPapelService } from '../cardapio-papel/cardapio-papel.service';
+import { ModuloService } from '../modulo/modulo.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { CaixaDoPresidenteService } from '../vencimentos/leitor/caixa.service';
 import { LeitorAcoesService } from '../vencimentos/leitor/leitor-acoes.service';
@@ -17,10 +19,12 @@ import { CasosLeituraService } from './casos-leitura.service';
 import type { CorrigirDto, MandarPapelDto } from './dto/fiscalizacao.dto';
 import { FiscalizacaoVoltaService } from './fiscalizacao.rotina';
 import { FotosDaFiscalizacaoService } from './fotos.service';
+import { PapeisParaMostrarService } from './mostrar.service';
 import { PapeisDoFiscalService } from './papeis.service';
 import { PontosDaLojaService } from './pontos.service';
 import { RespostasDoFiscalService } from './respostas.service';
 import { Guardado, VezDoCasoService } from './vez-do-caso.service';
+import { VisitasService } from './visitas.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -107,6 +111,7 @@ export function montarServicos(db: any, ia: any) {
     db, auditoria, vencimentos, caixa, leitor, vez, acoes: new LeitorAcoesService(db, vencimentos, leitor), casos: new CasosLeituraService(db, vez, vencimentos, caixa, new VencimentoRegrasService(db)),
     papeis: new PapeisDoFiscalService(db, vez, vencimentos, caixa), respostas: new RespostasDoFiscalService(vez, vencimentos), pontos: new PontosDaLojaService(db, vez),
     fotos: new FotosDaFiscalizacaoService(db), ajustes: new AjustesDaFiscalizacaoService(db, vez), volta: new FiscalizacaoVoltaService(db),
+    visitas: new VisitasService(db, vez, new ModuloService(db, auditoria)), mostrar: new PapeisParaMostrarService(db, new CardapioPapelService(db, auditoria)),
   };
 }
 
@@ -251,6 +256,9 @@ export async function abrirALoja(url: string) {
         [id],
       ))[0],
     eventos: (casoId: string) => q(`select tipo, dia::text, por_id, por_nome, detalhe from fiscalizacao_evento where caso_id = $1 order by ordem`, [casoId]),
+    /** `saiu_as`: no relógio da loja. */
+    visita: async (id: string) => (await q(`select *, to_char(saiu_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as saiu_as from fiscalizacao_visita where id = $1`, [id]))[0],
+    eventosDaVisita: (id: string) => q(`select tipo, texto, por_nome, detalhe from fiscalizacao_evento where visita_id = $1 order by ordem`, [id]),
     pontosDe: (casoId: string) => q(`select *, ate::text, feito_dia::text from fiscalizacao_ponto where caso_id = $1 order by ordem`, [casoId]),
     tarefaDe: async (pontoId: string) =>
       (await q(

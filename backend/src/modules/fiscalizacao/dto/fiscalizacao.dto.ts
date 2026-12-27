@@ -7,7 +7,7 @@ import {
   FOLGAS_DA_CONTADORA, FOLGAS_DO_ADVOGADO, ORGAOS, Orgao, RESPONDEM, Responde, SITUACOES, Situacao, TIPOS_DO_CASO, TipoDoCaso, UNIDADES_DO_PRAZO, UnidadeDoPrazo,
 } from '../fiscalizacao.regras';
 
-// AS PORTAS DO PAPEL DE FISCAL (fase QF1) — V100 e V158: o corpo e a consulta chegam crus (`any`, que o pipe global não valida) e são conferidos pela classe com
+// AS PORTAS DO PAPEL DE FISCAL (fases QF1 e QF2) — V100 e V158: o corpo e a consulta chegam crus (`any`, que o pipe global não valida) e são conferidos pela classe com
 // `forbidNonWhitelisted` (`lerPelaPorta`, `convocacao/dto/oferta.dto.ts`): campo de fora = 400 com o nome dele, nada lido nem gravado. Quem manda cada campo é
 // Vencimentos › Fiscalização, pelo protótipo `mockups/regem-quando-o-fiscal-chega.html`.
 //
@@ -34,6 +34,16 @@ import {
 // | POST …/:id/pontos                       | "Pôr na lista da loja"                | chave, texto, ate?          | uma por diálogo aberto; uma coisa por linha  |
 // | POST /fiscalizacao/pontos/:id/feito     | "Já fiz" (formulário)                 | dia, arquivo?               | dia; a foto de como ficou                    |
 // | PUT  /fiscalizacao/ajustes              | Ajustes › "Salvar"                    | versao, e só o que mudou    | as listas; true ou false                     |
+// | GET  /fiscalizacao/mostrar (consulta)   | "O fiscal está aqui" › Papéis para    | orgao, lojaId?              | a lista; uuid                                |
+// |                                         | mostrar                               |                             |                                              |
+// | POST /fiscalizacao/visitas              | "O fiscal está aqui" › Quem veio      | chave, orgao, lojaId?       | uma por toque; a lista; uuid                 |
+// | PUT  /fiscalizacao/visitas/:id          | "Era outro órgão"                     | versao, orgao               | a da tela; a lista                           |
+// | POST /fiscalizacao/visitas/:id/fiscal   | "Quem é o fiscal"                     | versao, nome?, matricula?   | até 120 e até 40; null = apaga               |
+// | POST …/visitas/:id/perguntas            | "Não sabe a resposta?"                | chave, texto                | uma por diálogo aberto; até 300              |
+// | POST …/visitas/:id/fotos (formulário)   | "Fotografe o que ele olhar"           | arquivo                     | uma foto, até 5 MB                           |
+// | POST …/visitas/:id/saiu                 | "Ele saiu agora", e desfazer          | versao, saiu                | true ou false                                |
+// | POST …/visitas/:id/orientou             | "Ele não deixou papel"                | versao, texto?, ate?        | uma coisa por linha; dia                     |
+// | POST …/visitas/:id/engano               | "Foi engano"                          | versao                      |                                              |
 //
 // Num formulário com arquivo todo campo chega como texto: o número e o "sim" são lidos só na forma exata, e o vazio não vira zero.
 
@@ -60,7 +70,7 @@ export const PodeFaltar = (campo: string) => ValidateIf((o: Record<string, unkno
 export const NumeroDoFormulario = () => Transform(({ value }) => (typeof value === 'string' && /^\d{1,12}$/.test(value) ? Number(value) : value));
 export const SimDoFormulario = () => Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value));
 
-const VERSAO = { message: 'versao: a que veio com o papel.' };
+const VERSAO = { message: 'versao: a que a tela mostrou.' };
 
 /** A versão do caso que a pessoa viu. Zero: o papel já estava em Vencimentos, e ninguém tinha mexido nele por aqui. */
 export class VersaoDto {
@@ -256,6 +266,75 @@ export class NovosPontosDto {
 export class FeitoDto {
   @Validate(DiaDoCalendario)
   dia!: string;
+}
+
+// ── "O fiscal está aqui" (fase QF2) ──
+
+const LOJA_PELO_ID = { message: 'lojaId: a loja vem pelo id dela.' };
+
+export class MostrarDto {
+  @umDe('orgao', ORGAOS)
+  orgao!: Orgao;
+
+  @IsOptional()
+  @IsUUID('loose', LOJA_PELO_ID)
+  lojaId?: string;
+}
+
+export class ComecarVisitaDto {
+  @Matches(CHAVE, { message: 'chave: a deste toque.' })
+  chave!: string;
+
+  @umDe('orgao', ORGAOS)
+  orgao!: Orgao;
+
+  @IsOptional()
+  @IsUUID('loose', LOJA_PELO_ID)
+  lojaId?: string;
+}
+
+export class CorrigirVisitaDto extends VersaoDto {
+  @umDe('orgao', ORGAOS)
+  orgao!: Orgao;
+}
+
+/** O que não veio fica como está; `null` apaga. */
+export class FiscalDto extends VersaoDto {
+  @IsOptional()
+  @IsString({ message: 'nome: o nome do fiscal.' })
+  @Length(1, 120, { message: 'nome: de 1 a 120 letras.' })
+  nome?: string | null;
+
+  @IsOptional()
+  @IsString({ message: 'matricula: a matrícula do fiscal.' })
+  @Length(1, 40, { message: 'matricula: de 1 a 40 letras ou números.' })
+  matricula?: string | null;
+}
+
+export class PerguntaDto {
+  @Matches(CHAVE, { message: 'chave: a do diálogo aberto.' })
+  chave!: string;
+
+  @IsString({ message: 'texto: o que ele perguntou.' })
+  @Length(1, 300, { message: 'texto: de 1 a 300 letras.' })
+  texto!: string;
+}
+
+export class SaiuDto extends VersaoDto {
+  @IsBoolean({ message: 'saiu: true ou false.' })
+  saiu!: boolean;
+}
+
+/** Sem texto: ele só olhou e foi embora. */
+export class OrientouDto extends VersaoDto {
+  @PodeFaltar('texto')
+  @IsString({ message: 'texto: o que ele pediu para arrumar.' })
+  @Length(1, 2200, { message: 'texto: de 1 a 2.200 letras.' })
+  texto?: string;
+
+  @IsOptional()
+  @Validate(DiaDoCalendario)
+  ate?: string;
 }
 
 export class SalvarAjustesDto {

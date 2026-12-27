@@ -39,9 +39,11 @@ describe('quem abre cada porta', () => {
   const portas = Object.getOwnPropertyNames(FiscalizacaoController.prototype).filter((n) => n !== 'constructor' && Reflect.hasMetadata(PATH_METADATA, (FiscalizacaoController.prototype as any)[n]));
   const papeis = (nome: string): string[] => Reflect.getMetadata(ROLES_KEY, (FiscalizacaoController.prototype as any)[nome]) ?? Reflect.getMetadata(ROLES_KEY, FiscalizacaoController);
 
-  it('a gerência manda a foto, vê a parte dela e dá como feito; o papel, o valor, a defesa e os ajustes são do presidente', () => {
+  it('a gerência abre a visita, manda a foto, vê a parte dela e dá como feito; o papel, o valor, a defesa e os ajustes são do presidente', () => {
     const daGerencia = portas.filter((n) => papeis(n).includes('gerente'));
-    expect(daGerencia.sort()).toEqual(['desfazerPonto', 'disponivel', 'feito', 'foto', 'listar', 'mandar']);
+    expect(daGerencia.sort()).toEqual([
+      'comecarVisita', 'corrigirVisita', 'desfazerPonto', 'disponivel', 'engano', 'feito', 'foto', 'fotoDaVisita', 'listar', 'mandar', 'orientou', 'paraMostrar', 'pergunta', 'quemEOFiscal', 'saiu', 'verVisitas',
+    ]);
     expect(portas.length).toBeGreaterThan(daGerencia.length);
     for (const n of portas) expect([n, papeis(n).filter((p) => p !== 'presidente' && p !== 'gerente')]).toEqual([n, []]);
   });

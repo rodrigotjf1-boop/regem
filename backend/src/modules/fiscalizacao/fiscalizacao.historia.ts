@@ -82,7 +82,7 @@ function fraseDoEvento(e: EventoLido, quem: string, c: CasoDoBanco, nomes: Nomes
   const onde = d.onde === 'vencimentos' ? EM_VENCIMENTOS : '';
   switch (e.tipo) {
     case 'visita_comecou': return `${quem} avisou que o fiscal chegou`;
-    case 'visita_mudou': return `${quem} corrigiu o órgão: ${NOME_DO_ORGAO[d.orgao as Orgao] ?? NOME_DO_ORGAO.outro}`;
+    case 'visita_mudou': return d.saiu === false ? `${quem} corrigiu: o fiscal ainda estava na loja` : `${quem} corrigiu o órgão: ${NOME_DO_ORGAO[d.orgao as Orgao] ?? NOME_DO_ORGAO.outro}`;
     case 'fiscal_anotado': return `${quem} anotou quem é o fiscal`;
     case 'foto': return `${quem} pôs a foto de como ficou: ${e.ponto}`;
     case 'pergunta': return `O fiscal perguntou: "${e.texto}"`;

@@ -19,8 +19,37 @@ export function noDesenho<T>(devolve: string): T {
   const contas = trecho("var HOJE = '", '/* ── a planilha de temperatura');
   const eventos = trecho('function faltamMandar()', 'function render() {');
   const topo = trecho('function topoCaso(c)', 'function renderPasta() {');
+  const visita = trecho('var PAPEIS = {', '/* ── os prazos ── */');
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  return new Function(`${contas}\n${eventos}\n${topo}\nreturn ${devolve};`)() as T;
+  return new Function(`${contas}\n${eventos}\n${topo}\n${visita}\nreturn ${devolve};`)() as T;
+}
+
+export interface VisitaNoDesenho {
+  faixa: { tom: string; titulo: string; texto: string };
+  /** "A Vigilância costuma pedir:". */
+  costuma: string;
+  papeis: { nome: string; sub: string; tom: string; rotulo: string }[];
+  nota: string;
+}
+/** A tela "O fiscal está aqui" do desenho, com o fiscal e o momento escolhidos: roda o `renderAqui` numa página de mentira e lê o que ele escreveu nela. */
+export function visitaNoDesenho(quem: 'vigi' | 'procon' | 'trab' | 'bomb', momento: 'chegou' | 'olha' | 'foi' = 'chegou'): VisitaNoDesenho {
+  const h = noDesenho<{ faixa: string; papeis: string }>(`(function () {
+    var pagina = {};
+    $ = function (id) { return pagina[id] || (pagina[id] = {}); };
+    estado['a-quem'] = '${quem}';
+    estado['a-mom'] = '${momento}';
+    renderAqui();
+    return { faixa: pagina['a-faixa'].innerHTML, papeis: pagina['a-papeis'].innerHTML };
+  })()`);
+  // Os números de referência do plano ("AE-78") não vão para a tela.
+  const semRef = (t: string): string => t.replace(/<span class="ref">[^<]*<\/span>/g, '');
+  const limpo = (t: string): string => t.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  const [, tom, titulo, texto] = /<div class="aviso-faixa (\w+)"><b>([\s\S]*?)<\/b><span>([\s\S]*?)<\/span>/.exec(h.faixa) ?? [];
+  const papeis = [...semRef(h.papeis).matchAll(/<li><span class="p-nome">([\s\S]*?)<small>([\s\S]*?)<\/small><\/span><span class="p-lado"><span class="chip (\w+)">([\s\S]*?)<\/span>/g)];
+  return {
+    faixa: { tom, titulo: limpo(titulo), texto: limpo(texto) }, costuma: limpo(/<p>([\s\S]*?)<\/p>/.exec(h.papeis)![1]),
+    papeis: papeis.map((p) => ({ nome: limpo(p[1]), sub: limpo(p[2]), tom: p[3], rotulo: limpo(p[4]) })), nota: limpo(/<p class="dica">([\s\S]*?)<\/p>/.exec(h.papeis)![1]),
+  };
 }
 
 interface DoDesenho {
