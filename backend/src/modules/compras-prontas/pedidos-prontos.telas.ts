@@ -1,9 +1,9 @@
 import { agoraNaLoja, type Agora, type Loja } from './compras-prontas.comum';
 import type { DoEnvio } from './envio/envio.telas';
-import { passouDaHora, soInteira, type ContaGuardada, type LinhaDoRascunho } from './pedidos-prontos';
+import { freteDaLinha, passouDaHora, soInteira, type ContaGuardada, type LinhaDoRascunho } from './pedidos-prontos';
 import { DIAS_DE_ATRASO, type PedidoAberto } from './quanto-pedir';
 import {
-  acabaPorExtenso, contaPorExtenso, diaBr, diaPorExtenso, duraPorExtenso, embalagemPorExtenso, emLista, entregaPorExtenso, FALTAS, faltasDaConta,
+  acabaPorExtenso, contaPorExtenso, diaBr, diaPorExtenso, duraPorExtenso, embalagemPorExtenso, emLista, emReais, entregaPorExtenso, FALTAS, faltasDaConta,
   limitePorExtenso, quandoPorExtenso, quanto,
 } from './quanto-pedir.textos';
 import type { LinhaLida, RascunhoLido } from './rascunhos.banco';
@@ -55,10 +55,14 @@ export type ItemDoPedido = {
   marcas: string[];
   precoCentavos: number | null;
   totalCentavos: number | null;
+  /** O frete que veio com o preço da cotação: soma no total do pedido, e não no do produto. */
+  freteCentavos: number | null;
 };
 
 export type PedidoNaGaveta = Omit<PedidoNaLista, 'fornecedor' | 'produtos'> & {
   situacao: string;
+  /** Tem produto no preço de uma cotação: não há conta do Regem para onde voltar. */
+  daCotacao: boolean;
   /** Por que não dá mais para mexer nele; nulo com ele aberto. */
   fechado: string | null;
   /** O pedido em Estoque › Pedidos que nasceu dele. */
@@ -108,6 +112,7 @@ export const naGaveta = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boo
   ...comum(r, agoraNaLoja(loja.fuso, instante), ver, envio),
   fornecedor: r.fornecedor,
   situacao: r.situacao,
+  daCotacao: temCotado(r.linhas),
   fechado: porQueFechou(r),
   listaId: r.listaId,
   chega: entregaPorExtenso({ chega: r.entregaEm, volta: r.seguinteEm }, r.entregaAs),
@@ -134,14 +139,27 @@ function itemDaGaveta(l: LinhaLida, ver: boolean): ItemDoPedido {
     dura: duraPorExtenso(conta),
     conta: contaPorExtenso(conta, extras),
     saidas: saidasPorExtenso(saidas, unidade),
-    avisos: [...faltasDaConta(conta, dias).filter((f) => ver || f !== 'sem_preco').map((f) => FALTAS[f]), ...naoContados.map((p) => naoContado(p, unidade))],
+    avisos: [
+      ...cotadoPorExtenso(l, ver),
+      ...faltasDaConta(conta, dias).filter((f) => f !== 'sem_preco' || (ver && !l.conta.cotado)).map((f) => FALTAS[f]),
+      ...naoContados.map((p) => naoContado(p, unidade)),
+    ],
     quemMudou: l.embalagens !== l.embalagensDaConta ? l.mexidoPorNome : null,
     marca: l.marca,
     marcas: l.marcas.length > 1 ? l.marcas : [],
     precoCentavos: dinheiro(l.precoCentavos, ver),
     totalCentavos: dinheiro(l.precoCentavos === null ? null : Math.round(l.embalagens * l.precoCentavos), ver),
+    freteCentavos: dinheiro(freteDaLinha(l) || null, ver),
   };
 }
+
+export const temCotado = (linhas: readonly LinhaDoRascunho[]): boolean => linhas.some((l) => l.embalagens > 0 && !!l.conta.cotado);
+const cotadoPorExtenso = (l: LinhaDoRascunho, ver: boolean): string[] => {
+  const { cotado } = l.conta;
+  if (!cotado) return [];
+  const frete = freteDaLinha(l);
+  return [`O preço é o da cotação de ${diaBr(cotado.em)}${ver && frete ? `, e o frete de ${emReais(frete)} entra no total` : ''}.`];
+};
 
 const naoContado = (p: PedidoAberto, unidade: string): string =>
   `Não contei o pedido "${p.nome}", de ${quanto(p.quantidade, unidade)} para ${diaBr(p.esperado)}: ` +

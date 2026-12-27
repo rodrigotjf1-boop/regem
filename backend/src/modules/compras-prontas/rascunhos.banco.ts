@@ -3,7 +3,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { linhas, listaPg, sqlInstante, type Executor, type Loja } from './compras-prontas.comum';
 import { marcasDe } from './insumos-da-loja.leitura';
-import { entregaDe, type ContaGuardada, type LinhaDoRascunho, type Plano, type RascunhoAberto } from './pedidos-prontos';
+import { entregaDe, totalDasLinhas, type ContaGuardada, type LinhaDoRascunho, type Plano, type RascunhoAberto } from './pedidos-prontos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -210,10 +210,10 @@ async function trocarLinhas(
              "mexidoEm" timestamptz, "mexidoPorNome" text)`);
 }
 
-/** Aplica o plano inteiro da loja. */
-export async function gravarPlano(tx: Executor, tenantId: string, lojaId: string, plano: Plano, agora: Date): Promise<void> {
+/** Aplica o plano inteiro da loja. Devolve o id e o número dos rascunhos novos. */
+export async function gravarPlano(tx: Executor, tenantId: string, lojaId: string, plano: Plano, agora: Date): Promise<{ id: string; numero: number }[]> {
   await fecharRascunhos(tx, tenantId, plano.fechar, agora);
-  if (!plano.gravar.length) return;
+  if (!plano.gravar.length) return [];
   const em = agora.toISOString();
   const novos = plano.gravar.filter((g) => !g.id).length;
   let numero = novos ? await reservarNumeros(tx, tenantId, novos) : 0;
@@ -235,6 +235,7 @@ export async function gravarPlano(tx: Executor, tenantId: string, lojaId: string
            ${em}::timestamptz, ${em}::timestamptz
       from ${lidos} where g.numero is not null`);
   await trocarLinhas(tx, tenantId, lojaId, cabecalhos.map((c) => c.id), plano.gravar.flatMap((g, i) => g.linhas.map((l) => ({ ...l, rascunho: cabecalhos[i].id }))));
+  return cabecalhos.flatMap((c) => (c.numero === null ? [] : [{ id: c.id, numero: c.numero }]));
 }
 
 /** O que a pessoa mudou, ou desfez (`quem` nulo): a versão sobe, e com `quem` a conta não passa mais por cima. */
@@ -247,4 +248,22 @@ export async function gravarMudanca(
            mexido_por = ${quem?.id ?? null}::uuid, mexido_por_nome = ${quem?.nome ?? null}::text
      where id = ${r.id}::uuid and tenant_id = ${tenantId}::uuid`);
   await trocarLinhas(tx, tenantId, lojaId, [r.id], r.linhas.map((l) => ({ ...l, rascunho: r.id })));
+}
+
+/** O rascunho novo que nasce de uma cotação já é da pessoa: a conta não passa por cima. */
+export async function marcarDaCotacao(tx: Executor, tenantId: string, id: string, cotacaoId: string, agora: Date, quem: Quem): Promise<void> {
+  await tx.execute(sql`
+    update compra_rascunho
+       set cotacao_id = ${cotacaoId}::uuid, mexido_em = ${agora.toISOString()}::timestamptz, mexido_por = ${quem.id}::uuid, mexido_por_nome = ${quem.nome}::text
+     where id = ${id}::uuid and tenant_id = ${tenantId}::uuid`);
+}
+
+/** O insumo vai em outro pedido, e sai deste. Quem mexeu nele, se alguém mexeu, continua dito; sem mais nada a pedir, ele se fecha. */
+export async function tirarInsumo(tx: Executor, tenantId: string, r: RascunhoAberto, itemId: string, agora: Date): Promise<void> {
+  const ficam = r.linhas.filter((l) => l.itemId !== itemId);
+  await tx.execute(sql`
+    delete from compra_rascunho_item where tenant_id = ${tenantId}::uuid and rascunho_id = ${r.id}::uuid and item_id = ${itemId}::uuid`);
+  await tx.execute(sql`
+    update compra_rascunho set versao = versao + 1, total_centavos = ${totalDasLinhas(ficam)}::bigint where id = ${r.id}::uuid and tenant_id = ${tenantId}::uuid`);
+  if (!ficam.some((l) => l.embalagens > 0)) await fecharRascunhos(tx, tenantId, [{ id: r.id, situacao: 'sem_itens' }], agora);
 }

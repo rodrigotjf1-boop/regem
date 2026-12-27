@@ -15,7 +15,25 @@ import { gravarPlano, lerRascunhosAbertos, lerResolvidas } from './rascunhos.ban
 export const MINUTOS_VALENDO = 30;
 
 /** O que se lê fora da vez da loja, por ser demorado. */
-type Lido = { ajuste: Ajuste; eventos: EventosDaLoja; uso: Map<string, UsoLido>; notas: Map<string, NotaLida[]> };
+export type Lido = { ajuste: Ajuste; eventos: EventosDaLoja; uso: Map<string, UsoLido>; notas: Map<string, NotaLida[]> };
+
+/** Com `item`, só o que a conta dele pede. */
+export async function lerForaDaVez(db: DrizzleDB, tenantId: string, loja: Loja, agora: Date, item?: string): Promise<Lido> {
+  const { dia: hoje } = agoraNaLoja(loja.fuso, agora);
+  const ajuste = await lerAjuste(db, tenantId);
+  const itens = item ? [item] : await lerIdsDosInsumos(db, tenantId);
+  const eventos = ajuste.contarEventos ? await lerEventosDaLoja(db, tenantId, loja, hoje) : SEM_EVENTOS;
+  const [uso, notas] = await Promise.all([
+    lerUso(db, tenantId, loja, { hoje, semanas: ajuste.janelaSemanas, eventos: eventos.proximos, item }),
+    lerNotas(db, tenantId, loja, itens, hoje),
+  ]);
+  // O insumo que esta loja nunca comprou, e outra da empresa sim: valem as notas de lá.
+  const faltam = itens.filter((id) => !notas.has(id));
+  if (!loja.sozinha && faltam.length) for (const [id, n] of await lerNotas(db, tenantId, null, faltam, hoje)) notas.set(id, n);
+  return { ajuste, eventos, uso, notas };
+}
+
+export const baseDaConta = (hoje: string, lido: Lido): Base => ({ hoje, semanas: lido.ajuste.janelaSemanas, comEvento: lido.eventos.passados });
 
 /** A CONTA DE UMA LOJA: lê, planeja (`pedidos-prontos.ts`) e grava os rascunhos. Quem chama é a rotina e a própria lista. */
 @Injectable()
@@ -31,7 +49,7 @@ export class ContaDaLojaService {
   async refazer(tenantId: string, loja: Loja, agora = new Date()): Promise<void> {
     // Os ajustes que mudam no meio da leitura mandam ler de novo; na terceira vez, a próxima volta da rotina resolve.
     for (let vez = 0; vez < 3; vez++) {
-      const lido = await this.lerForaDaVez(tenantId, loja, agora);
+      const lido = await lerForaDaVez(this.db, tenantId, loja, agora);
       if (await naVezDaLoja(this.db, loja.id, (tx) => this.gravar(tx, tenantId, loja, agora, lido))) return;
     }
   }
@@ -58,21 +76,6 @@ export class ContaDaLojaService {
     return l?.vale ? true : this.tentar(tenantId, loja, agora);
   }
 
-  private async lerForaDaVez(tenantId: string, loja: Loja, agora: Date): Promise<Lido> {
-    const { dia: hoje } = agoraNaLoja(loja.fuso, agora);
-    const ajuste = await lerAjuste(this.db, tenantId);
-    const itens = await lerIdsDosInsumos(this.db, tenantId);
-    const eventos = ajuste.contarEventos ? await lerEventosDaLoja(this.db, tenantId, loja, hoje) : SEM_EVENTOS;
-    const [uso, notas] = await Promise.all([
-      lerUso(this.db, tenantId, loja, { hoje, semanas: ajuste.janelaSemanas, eventos: eventos.proximos }),
-      lerNotas(this.db, tenantId, loja, itens, hoje),
-    ]);
-    // O insumo que esta loja nunca comprou, e outra da empresa sim: valem as notas de lá.
-    const faltam = itens.filter((id) => !notas.has(id));
-    if (!loja.sozinha && faltam.length) for (const [id, n] of await lerNotas(this.db, tenantId, null, faltam, hoje)) notas.set(id, n);
-    return { ajuste, eventos, uso, notas };
-  }
-
   /** Dentro da vez: relê o que muda a toda hora, planeja e grava. Falso = os ajustes mudaram, e a leitura de fora não serve mais. */
   private async gravar(tx: Executor, tenantId: string, loja: Loja, agora: Date, lido: Lido): Promise<boolean> {
     const relogio = agoraNaLoja(loja.fuso, agora);
@@ -90,7 +93,7 @@ export class ContaDaLojaService {
     if (!ajuste.deixarPronto) return true;
     if (ajuste.janelaSemanas !== lido.ajuste.janelaSemanas || ajuste.contarEventos !== lido.ajuste.contarEventos) return false;
 
-    const base: Base = { hoje: relogio.dia, semanas: ajuste.janelaSemanas, comEvento: lido.eventos.passados };
+    const base = baseDaConta(relogio.dia, lido);
     const fornecedores = await lerQuemEntrega(tx, tenantId);
     const { insumos, pedidos } = await lerEstoqueEPedidos(tx, tenantId, loja);
     const plano = planejar({

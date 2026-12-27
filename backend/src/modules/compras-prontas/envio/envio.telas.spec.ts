@@ -57,8 +57,12 @@ describe('depois de mandar', () => {
     ];
     const com = { respondidoEm: depois(20).toISOString(), respostas };
     expect(na(com).respostas).toEqual([
-      { quando: 'hoje, às 07:20', texto: 'Confirmado. Fechei em R$ 1.835,40.', quem: null }, { quando: 'hoje, às 07:30', texto: 'Chega às 9h', quem: 'Bruna' },
+      { quando: 'hoje, às 07:20', texto: 'Confirmado. Fechei em R$ 1.835,40.', quem: null, alertas: [] },
+      { quando: 'hoje, às 07:30', texto: 'Chega às 9h', quem: 'Bruna', alertas: [] },
     ]);
+    // O que costuma vir antes de um golpe ganha o aviso ao lado, e não muda nada.
+    const pix = na({ ...com, respostas: [{ id: 'w2', em: depois(20).toISOString(), texto: 'Pague no Pix desta chave nova', quem: null }] });
+    expect(pix.respostas[0].alertas).toEqual(['Ele fala de como pagar. Não vale por mensagem: o pagamento segue o cadastro do fornecedor.']);
     const semValores = JSON.stringify(na(com, depois(40), false));
     expect(semValores).toContain('Chega às 9h');
     expect(semValores).not.toMatch(/R\$ ?\d|1\.835/);

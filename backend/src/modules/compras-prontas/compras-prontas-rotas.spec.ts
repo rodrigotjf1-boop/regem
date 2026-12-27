@@ -15,6 +15,7 @@ import { ComprasPinService } from './compras-pin.service';
 import { ComprasProntasController } from './compras-prontas.controller';
 import { ConabRotina } from './conab.rotina';
 import { ContaDaLojaService } from './conta-da-loja.service';
+import { CotacoesService } from './cotacao/cotacoes.service';
 import { EnviosRotina } from './envio/envios.rotina';
 import { EnviosService } from './envio/envios.service';
 import { ModeloDoPedidoService } from './envio/modelo.service';
@@ -52,10 +53,14 @@ describe('as rotas de compras prontas', () => {
     const deQuem: Record<string, string[]> = {};
     for (const r of ROTAS) (deQuem[r.quem] ??= []).push(r.rota);
     expect(deQuem).toEqual({
-      'presidente, gerente, supervisao · estoque ver': ['GET disponivel', 'GET pedidos', 'POST pedidos/refazer', 'GET pedidos/:id', 'GET precos', 'GET precos/:itemId', 'GET precos/:itemId/mercado'],
+      'presidente, gerente, supervisao · estoque ver': [
+        'GET disponivel', 'GET pedidos', 'POST pedidos/refazer', 'GET pedidos/:id', 'GET precos', 'GET precos/:itemId', 'GET precos/:itemId/mercado',
+        'GET cotacoes', 'GET cotacoes/preparar/:itemId', 'GET cotacoes/:id',
+      ],
       'presidente, gerente, supervisao · estoque criar': [
         'POST pedidos/:id/quantidades', 'POST pedidos/:id/voltar', 'POST pedidos/:id/abrir', 'POST envios/:id/resposta', 'POST precos/:itemId/mercado',
-        'POST precos/:itemId/de-proposito',
+        'POST precos/:itemId/de-proposito', 'POST cotacoes', 'POST cotacoes/:id/propostas/:texto/ler', 'POST cotacoes/:id/propostas/:texto',
+        'POST cotacoes/:id/pedir', 'POST cotacoes/:id/encerrar',
       ],
       'presidente, gerente · estoque criar': ['POST pedidos/:id/pedir-ao-presidente', 'POST envios/previa', 'POST envios', 'POST envios/:id/resolver'],
       'presidente, gerente · estoque ver': ['GET pin'],
@@ -125,7 +130,7 @@ describe('a chave de ligar', () => {
     const pedidos = new PedidosProntosService(nada, conta, nada, nada);
     const porta: any = new ComprasProntasController(
       pedidos, new PrecosService(nada, nada), new ComprasAjustesService(nada, nada, nada), new EnviosService(nada, pedidos, nada, nada, nada, nada),
-      new ComprasPinService(nada, nada), new ModeloDoPedidoService(nada, nada, nada),
+      new ComprasPinService(nada, nada), new ModeloDoPedidoService(nada, nada, nada), new CotacoesService(nada, conta, nada, nada),
     );
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
     for (const { metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) {

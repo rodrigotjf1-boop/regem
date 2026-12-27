@@ -24,6 +24,9 @@ export const ANTECEDENCIA = 2;
 /** A conta do dia: antes de a loja abrir, com o dia de ontem inteiro. */
 export const HORA_DA_CONTA = '07:00';
 
+/** O preço que o fornecedor disse na cotação, no dia `em`: vale até o pedido ir, e a nota seguinte não passa por cima. */
+export type Cotado = { em: string; freteCentavos: number | null };
+
 /** A conta como a pessoa a viu, guardada na linha. Os textos saem dela na hora de mostrar. */
 export type ContaGuardada = {
   conta: Conta;
@@ -36,6 +39,8 @@ export type ContaGuardada = {
   naoContados: PedidoAberto[];
   /** A unidade do estoque de quando a conta foi feita. */
   unidade: string;
+  /** Só na linha que veio de uma cotação. */
+  cotado?: Cotado;
 };
 
 export type LinhaDoRascunho = {
@@ -44,7 +49,7 @@ export type LinhaDoRascunho = {
   quantidade: number;
   /** O que a conta pedia. Diferente de `embalagens`: alguém mudou. */
   embalagensDaConta: number;
-  /** De uma embalagem, na última nota. */
+  /** De uma embalagem: na última nota, ou o da cotação. */
   precoCentavos: number | null;
   marca: string | null;
   conta: ContaGuardada;
@@ -114,9 +119,11 @@ export type Plano = { fechar: Fechar[]; gravar: Gravar[] };
 export const passouDaHora = (q: Pick<Quando, 'limiteDia' | 'limiteHora'>, agora: Agora): boolean =>
   agora.dia > q.limiteDia || (agora.dia === q.limiteDia && !!q.limiteHora && agora.hora >= q.limiteHora);
 
-/** A soma das linhas com preço de nota. */
-export const totalDasLinhas = (linhas: readonly Pick<LinhaDoRascunho, 'embalagens' | 'precoCentavos'>[]): number =>
-  linhas.reduce((n, l) => n + Math.round(l.embalagens * (l.precoCentavos ?? 0)), 0);
+/** O frete que veio com o preço da cotação, na linha que vai. */
+export const freteDaLinha = (l: Pick<LinhaDoRascunho, 'embalagens' | 'conta'>): number => (l.embalagens > 0 ? (l.conta.cotado?.freteCentavos ?? 0) : 0);
+/** A soma das linhas com preço, e o frete da cotação: é o que conta no teto do dia. */
+export const totalDasLinhas = (linhas: readonly Pick<LinhaDoRascunho, 'embalagens' | 'precoCentavos' | 'conta'>[]): number =>
+  linhas.reduce((n, l) => n + Math.round(l.embalagens * (l.precoCentavos ?? 0)) + freteDaLinha(l), 0);
 
 /** Alguém pediu por outro caminho, ou a mercadoria chegou: quem for mandar precisa ver antes. */
 export const mudouPorFora = (antes: Pick<Conta, 'jaPedido' | 'falta'>, agora: Pick<Conta, 'jaPedido' | 'falta'>): boolean =>
@@ -145,6 +152,26 @@ function oQueVai(entregaEm: string, linhas: readonly LinhaDoRascunho[]): string 
   return [entregaEm, ...itens].join('\n');
 }
 
+/** A linha de um insumo para uma entrega, como a conta a vê agora, na embalagem pedida. */
+export function contarInsumo(h: Pick<OQueHa, 'agora' | 'base' | 'eventos'>, i: InsumoDaConta, quando: Quando, embalagem: Embalagem): LinhaDoRascunho {
+  const jaPedido = jaPedidoAte(i.pedidos, h.agora.dia, quando.volta);
+  const extras = i.uso ? extrasDosEventos(i.consumo, i.uso, h.eventos.filter((e) => e.dia < quando.volta), h.base) : [];
+  const conta = contaDoInsumo({
+    hoje: h.agora.dia, quando, consumo: i.consumo, uso: i.uso, extras, saldo: i.saldo, minimo: i.minimo, jaPedido: jaPedido.quanto, embalagem, preco: i.preco,
+  });
+  return {
+    itemId: i.id,
+    embalagens: conta.embalagens,
+    quantidade: conta.quantidade,
+    embalagensDaConta: conta.embalagens,
+    precoCentavos: conta.precoCentavos,
+    marca: i.marca,
+    conta: { conta, extras, dias: i.uso?.dias ?? 0, saidas: i.saidas, naoContados: jaPedido.naoContados, unidade: i.unidade },
+    mexidoEm: null,
+    mexidoPorNome: null,
+  };
+}
+
 export function planejar(h: OQueHa): Plano {
   const { agora } = h;
   const fechar: Fechar[] = [];
@@ -170,25 +197,6 @@ export function planejar(h: OQueHa): Plano {
   const doFornecedor = (id: string, rascunho: string | null) =>
     h.insumos.filter((i) => (presos.has(i.id) ? presos.get(i.id) === rascunho : i.fornecedorId === id));
 
-  const contar = (i: InsumoDaConta, quando: Quando, embalagem: Embalagem): LinhaDoRascunho => {
-    const jaPedido = jaPedidoAte(i.pedidos, agora.dia, quando.volta);
-    const extras = i.uso ? extrasDosEventos(i.consumo, i.uso, h.eventos.filter((e) => e.dia < quando.volta), h.base) : [];
-    const conta = contaDoInsumo({
-      hoje: agora.dia, quando, consumo: i.consumo, uso: i.uso, extras, saldo: i.saldo, minimo: i.minimo, jaPedido: jaPedido.quanto, embalagem, preco: i.preco,
-    });
-    return {
-      itemId: i.id,
-      embalagens: conta.embalagens,
-      quantidade: conta.quantidade,
-      embalagensDaConta: conta.embalagens,
-      precoCentavos: conta.precoCentavos,
-      marca: i.marca,
-      conta: { conta, extras, dias: i.uso?.dias ?? 0, saidas: i.saidas, naoContados: jaPedido.naoContados, unidade: i.unidade },
-      mexidoEm: null,
-      mexidoPorNome: null,
-    };
-  };
-
   // ── Os que alguém mexeu: a pessoa manda na quantidade, e a conta ao lado continua de agora ──
   for (const r of mexidos.values()) {
     const quando: Quando = { chega: r.entregaEm, volta: r.seguinteEm, limiteDia: r.limiteDia, limiteHora: r.limiteHora };
@@ -199,13 +207,17 @@ export function planejar(h: OQueHa): Plano {
       // A unidade do estoque trocada no cadastro: a quantidade de antes já não diz o que dizia. A linha volta à conta.
       if (l && l.conta.unidade !== i.unidade) {
         porFora ||= l.embalagens > 0;
-        return contar(i, quando, i.embalagem);
+        return contarInsumo(h, i, quando, i.embalagem);
       }
       // Insumo novo entra com zero: a pessoa já fechou o pedido dela, e a tela mostra o que a conta pediria.
-      if (!l) return { ...contar(i, quando, i.embalagem), embalagens: 0, quantidade: 0 };
-      const nova = contar(i, quando, l.conta.conta.embalagem);
+      if (!l) return { ...contarInsumo(h, i, quando, i.embalagem), embalagens: 0, quantidade: 0 };
+      const nova = contarInsumo(h, i, quando, l.conta.conta.embalagem);
       porFora ||= l.embalagens > 0 && mudouPorFora(l.conta.conta, nova.conta.conta);
-      return { ...nova, embalagens: l.embalagens, quantidade: l.quantidade, marca: l.marca ?? nova.marca, mexidoEm: l.mexidoEm, mexidoPorNome: l.mexidoPorNome };
+      const { cotado } = l.conta;
+      return {
+        ...nova, embalagens: l.embalagens, quantidade: l.quantidade, marca: l.marca ?? nova.marca, mexidoEm: l.mexidoEm, mexidoPorNome: l.mexidoPorNome,
+        ...(cotado ? { precoCentavos: l.precoCentavos, conta: { ...nova.conta, cotado } } : {}),
+      };
     });
     const versao = r.versao + (porFora || oQueVai(r.entregaEm, linhas) !== oQueVai(r.entregaEm, r.linhas) ? 1 : 0);
     gravar.push({ id: r.id, fornecedorId: r.fornecedorId, quando, entregaAs: r.entregaAs, versao, linhas, totalCentavos: totalDasLinhas(linhas) });
@@ -220,7 +232,7 @@ export function planejar(h: OQueHa): Plano {
       if (r) fechar.push({ id: r.id, situacao: 'descartado' });
       continue;
     }
-    const linhas = doFornecedor(f.id, null).map((i) => contar(i, quando, i.embalagem));
+    const linhas = doFornecedor(f.id, null).map((i) => contarInsumo(h, i, quando, i.embalagem));
     if (!linhas.some((l) => l.embalagens > 0)) {
       if (r) fechar.push({ id: r.id, situacao: 'sem_itens' });
       continue;

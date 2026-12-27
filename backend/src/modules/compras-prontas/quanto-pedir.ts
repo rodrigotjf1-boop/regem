@@ -152,6 +152,7 @@ export type Embalagem = {
 const MEDIDAS = ['kg', 'grama', 'litro', 'ml'];
 /** Peso, volume e o que é contado solto: não dizem como o fornecedor vende. */
 const NAO_E_EMBALAGEM = [...MEDIDAS, 'unidade', 'porcao', 'fatia'];
+export const ehMedidaSolta = (unidade: string): boolean => NAO_E_EMBALAGEM.includes(chaveUnidade(unidade));
 const cabeInteira = (q: number, fator: number) => q > 0 && Math.abs(q / fator - Math.round(q / fator)) < 1e-6 && Math.round(q / fator) > 0;
 
 /**
@@ -161,14 +162,14 @@ const cabeInteira = (q: number, fator: number) => q > 0 && Math.abs(q / fator - 
  */
 export function embalagemDaCompra(unidadeDoEstoque: string, conversoes: Conversao[], ultimasCompras: readonly number[] = []): Embalagem {
   const maiores = unidadesDoProduto(unidadeDoEstoque, conversoes).filter((u) => u.fator > 1 + 1e-9);
-  const embalagens = maiores.filter((u) => !NAO_E_EMBALAGEM.includes(chaveUnidade(u.unidade))).sort((a, b) => b.fator - a.fator);
+  const embalagens = maiores.filter((u) => !ehMedidaSolta(u.unidade)).sort((a, b) => b.fator - a.fator);
   if (embalagens.length) {
     const compras = ultimasCompras.filter((q) => q > 0).slice(0, 3);
     const certa = compras.length ? embalagens.find((e) => compras.every((q) => cabeInteira(q, e.fator))) : undefined;
     const e = certa ?? embalagens[embalagens.length - 1];
     return { unidade: e.unidade, fator: arredondarEstoque(e.fator), origem: 'cadastro' };
   }
-  if (!NAO_E_EMBALAGEM.includes(chaveUnidade(unidadeDoEstoque))) return { unidade: unidadeDoEstoque, fator: 1, origem: 'propria' };
+  if (!ehMedidaSolta(unidadeDoEstoque)) return { unidade: unidadeDoEstoque, fator: 1, origem: 'propria' };
   // Guardado em grama ou ml: compra-se pelo quilo ou pelo litro, e é para ele que se arredonda.
   const medida = maiores.find((u) => MEDIDAS.includes(chaveUnidade(u.unidade)));
   return medida ? { ...medida, origem: 'sem' } : { unidade: unidadeDoEstoque, fator: 1, origem: 'sem' };

@@ -1,11 +1,13 @@
 import { sql } from 'drizzle-orm';
 import { linhas, type Executor } from '../compras-prontas.comum';
+import type { CotacaoLida, TextoDaCotacao } from '../cotacao/cotacao.banco';
+import { quantoSeCota } from '../cotacao/cotacao.textos';
 import { marcasDoPedido, oQueVai, type MarcaEscolhida } from '../pedido-que-vai';
 import { totalDasLinhas } from '../pedidos-prontos';
 import { embalagensPorExtenso, emLista } from '../quanto-pedir.textos';
 import type { LinhaLida, RascunhoLido } from '../rascunhos.banco';
-import { conferirTextoDoPedido } from './envio';
-import { assuntoDoPedido, quemPede, textoDoPedido } from './envio.textos';
+import { conferirTextoDaCotacao, conferirTextoDoPedido } from './envio';
+import { assuntoDaCotacao, assuntoDoPedido, oQueCota, quemPede, textoDaCotacao, textoDoPedido } from './envio.textos';
 
 // A MENSAGEM DE UM RASCUNHO, montada com o que o banco tem agora: a mesma na tela, antes de mandar, e na reserva, com o rascunho travado.
 
@@ -69,5 +71,27 @@ export function mensagemDoPedido(r: RascunhoLido, de: string, escolhidas: readon
         ...(pos.length ? [`Não está no pedido: ${emLista(pos)}.`] : []),
       ].join(' ');
     },
+  };
+}
+
+/** O mesmo texto a cada fornecedor. Só pergunta: não tem valor, e o teto do dia não entra. */
+export function mensagemDaCotacao(c: CotacaoLida, t: TextoDaCotacao, de: string): Mensagem {
+  const partes = { de, quanto: quantoSeCota(c), produto: c.item.nome, medida: c.medida.unidade };
+  return {
+    tipo: 'cotacao',
+    rascunhoId: t.id,
+    numero: t.numero,
+    versao: t.versao,
+    fornecedor: { id: t.fornecedor.id, nome: t.fornecedor.nome },
+    assunto: assuntoDaCotacao(de),
+    texto: textoDaCotacao(partes),
+    arquivo: `pedido-de-preco-${t.numero}.pdf`,
+    variaveis: [t.fornecedor.contato || t.fornecedor.nome, de, `o pedido de preço nº ${t.numero}`],
+    valorCentavos: null,
+    semPreco: [],
+    marcas: new Map(),
+    semMarca: [],
+    conferir: (escrito) =>
+      conferirTextoDaCotacao(oQueCota(partes), escrito) ? null : `Deixe "${oQueCota(partes)}" no texto: a comparação só vale com todos cotando a mesma coisa.`,
   };
 }

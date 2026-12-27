@@ -1,6 +1,7 @@
 import type { Loja } from '../compras-prontas.comum';
 import { quandoNaLoja } from '../pedidos-prontos.telas';
 import type { RascunhoLido } from '../rascunhos.banco';
+import { alertasDoTexto } from './alertas';
 import { MAXIMO_DO_TEXTO, situacaoDoEnvio, type Canal, type Decisao, type SituacaoDoEnvio } from './envio';
 import type { EnvioLido } from './envio.banco';
 import {
@@ -33,7 +34,8 @@ export type EnvioNaTela = {
   /** O que a pessoa precisa saber, ou fazer. */
   frase: string | null;
   texto: string;
-  respostas: { quando: string; texto: string; quem: string | null }[];
+  /** `alertas`: o que olhar antes de acreditar nesta. */
+  respostas: { quando: string; texto: string; quem: string | null; alertas: string[] }[];
   /** Para ligar para ele. */
   telefone: string | null;
   /** Não se sabe se foi: a pessoa confere com o fornecedor e diz. */
@@ -58,7 +60,9 @@ export function envioNaTela(e: EnvioLido, loja: Pick<Loja, 'fuso'>, agora: Date,
     quem: e.quem.nome,
     frase: frase(e, situacao, ate),
     texto: e.texto,
-    respostas: e.respostas.map((r) => ({ quando: quandoNaLoja(r.em, loja, agora), texto: ver ? r.texto : semDinheiro(r.texto), quem: r.quem })),
+    respostas: e.respostas.map((r) => ({
+      quando: quandoNaLoja(r.em, loja, agora), texto: ver ? r.texto : semDinheiro(r.texto), quem: r.quem, alertas: alertasDoTexto(r.texto),
+    })),
     telefone: e.fornecedor.telefone,
     podeResolver: situacao === 'nao_sei',
     podeMarcar: situacao === 'mandado' || situacao === 'sem_resposta',

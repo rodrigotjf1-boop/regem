@@ -4846,7 +4846,10 @@ export const compraCotacao = pgTable('compra_cotacao', {
     .references(() => itemEstoque.id, { onDelete: 'cascade' }),
   situacao: text('situacao').notNull().default('aberta'), // aberta | virou_pedido | encerrada | venceu
   versao: integer('versao').notNull().default(1),
-  quantidade: numeric('quantidade').notNull(), // na unidade do estoque
+  quantidade: numeric('quantidade').notNull(), // na unidade do estoque de quando ela nasceu
+  unidade: text('unidade').notNull(),
+  medida: text('medida').notNull(), // em que se pergunta o preço
+  medidaFator: numeric('medida_fator').notNull(), // quantas unidades do estoque a medida traz
   chave: uuid('chave').notNull(),
   criadaEm: timestamp('criada_em', { withTimezone: true }).notNull().defaultNow(),
   criadaPor: uuid('criada_por'),

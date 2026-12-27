@@ -11,20 +11,21 @@ import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { ComprasAjustesService } from './compras-ajustes.service';
 import { ComprasPinService } from './compras-pin.service';
+import { CotacoesService } from './cotacao/cotacoes.service';
 import { EnviosService } from './envio/envios.service';
 import { ModeloDoPedidoService } from './envio/modelo.service';
 import { PedidosProntosService } from './pedidos-prontos.service';
 import { PrecosService } from './precos.service';
 
 // COMPRAS E FORNECEDORES (protótipo `mockups/regem-compras-e-fornecedores.html`, CF-1 a CF-15; mig 623): o pedido pronto por fornecedor, o
-// preço de cada insumo, a mensagem ao fornecedor e os ajustes. Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`; no servidor
-// da loja a rota nem existe. NENHUMA rota daqui compra, fecha preço ou obedece ao que o fornecedor escreveu, e uma só escreve a ele
+// preço de cada insumo, a cotação, a mensagem ao fornecedor e os ajustes. Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`; no
+// servidor da loja a rota nem existe. NENHUMA rota daqui compra, fecha preço ou obedece ao que o fornecedor escreveu, e uma só escreve a ele
 // (`POST envios`): pede o "enviar" com o número, digitado por uma pessoa, e o PIN de aprovação quando a regra pede.
 //
 // Quem lê o Estoque lê o pedido pronto; quem cria pedido muda e abre; quem manda é o presidente, ou o gerente dentro do teto do dia. O preço
-// em R$ sai do pedido de quem não vê valores, e a aba Preços inteira é só de quem vê (o serviço recusa com `SEM_VALORES`). Os ajustes são do
-// presidente; os dias de entrega e o aceite do WhatsApp, de quem edita o fornecedor. Cada corpo é conferido campo a campo no serviço
-// (`dto/`), e sem `COMPRAS_PRONTAS=1` toda rota recusa com 409, menos `disponivel`.
+// em R$ sai do pedido de quem não vê valores, e a aba Preços inteira, com a cotação, é só de quem vê (o serviço recusa com `SEM_VALORES`). Os
+// ajustes são do presidente; os dias de entrega e o aceite do WhatsApp, de quem edita o fornecedor. Cada corpo é conferido campo a campo no
+// serviço (`dto/`), e sem `COMPRAS_PRONTAS=1` toda rota recusa com 409, menos `disponivel`.
 @Controller('compras-prontas')
 @CloudOnly()
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
@@ -38,6 +39,7 @@ export class ComprasProntasController {
     private readonly envios: EnviosService,
     private readonly pin: ComprasPinService,
     private readonly modelo: ModeloDoPedidoService,
+    private readonly cotacoes: CotacoesService,
   ) {}
 
   /** Sem banco: a tela pergunta antes de mostrar qualquer coisa daqui. */
@@ -175,6 +177,71 @@ export class ComprasProntasController {
   @Throttle({ default: { ttl: 60_000, limit: 30 } })
   dizerDeProposito(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('itemId') itemId: string, @Body() corpo: unknown) {
     return this.precos.dizerDeProposito(user, unidade, itemId, corpo);
+  }
+
+  // ── A cotação: o mesmo pedido de preço a até três ────────────────────────────
+
+  @Get('cotacoes')
+  listarCotacoes(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.cotacoes.listar(user, unidade);
+  }
+
+  /** Quanto pedir, em que medida e a quem: o que o diálogo já traz. */
+  @Get('cotacoes/preparar/:itemId')
+  prepararCotacao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('itemId') itemId: string) {
+    return this.cotacoes.preparar(user, unidade, itemId);
+  }
+
+  /** Só escreve os textos. Quem manda é `POST envios`, com o "enviar" e os números. */
+  @Post('cotacoes')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  criarCotacao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() corpo: unknown) {
+    return this.cotacoes.criar(user, unidade, corpo);
+  }
+
+  @Get('cotacoes/:id')
+  verCotacao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.cotacoes.ver(user, unidade, id);
+  }
+
+  /** A IA da empresa separa o que ele escreveu, para a pessoa conferir. Nada é gravado. */
+  @Post('cotacoes/:id/propostas/:texto/ler')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  lerProposta(
+    @CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('texto') texto: string, @Body() corpo: unknown,
+  ) {
+    return this.cotacoes.ler(user, unidade, id, texto, corpo);
+  }
+
+  @Post('cotacoes/:id/propostas/:texto')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  anotarProposta(
+    @CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('texto') texto: string, @Body() corpo: unknown,
+  ) {
+    return this.cotacoes.anotar(user, unidade, id, texto, corpo);
+  }
+
+  /** O preço escolhido vira um pedido pronto. Nada sai daqui. */
+  @Post('cotacoes/:id/pedir')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  pedirComACotacao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: unknown) {
+    return this.cotacoes.pedir(user, unidade, id, corpo);
+  }
+
+  @Post('cotacoes/:id/encerrar')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  encerrarCotacao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: unknown) {
+    return this.cotacoes.encerrar(user, unidade, id, corpo);
   }
 
   // ── Configurações › Compras ──────────────────────────────────────────────────

@@ -5,9 +5,12 @@ import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { lerPelaPorta } from '../../convocacao/dto/oferta.dto';
 import {
-  agoraNaLoja, conflito, exigirLigada, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, proibido, recusa, UUID, veValores, type Executor, type Loja,
+  agoraNaLoja, conflito, exigirLigada, exigirValores, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, proibido, recusa, UUID, veValores, type Executor,
+  type Loja,
 } from '../compras-prontas.comum';
 import { ComprasPinService, faltaPin } from '../compras-pin.service';
+import { lerCotacoes, type TextoDaCotacao } from '../cotacao/cotacao.banco';
+import { porQueFechou } from '../cotacao/cotacao.textos';
 import { MandarDto, PedirDto, PreviaDto, ResolverDto, RespostaDto } from '../dto/envio.dto';
 import { escolhaAMarca, mudouDesdeAConta, oQueVai, semItens, type MarcaEscolhida } from '../pedido-que-vai';
 import type { PedidoNaGaveta } from '../pedidos-prontos.telas';
@@ -19,11 +22,13 @@ import { DE_PE, digitouEnviar, situacaoDoEnvio } from './envio';
 import { anotarResposta, lerEnvio, lerTentativa, lerUltimos, reservar, type EnvioLido } from './envio.banco';
 import { envioNaTela, previaNaTela, type EnvioNaTela, type PreviaDoEnvio } from './envio.telas';
 import { conferiuQueNaoChegou, fraseDeEnviar, porQueNaoManda } from './envio.textos';
-import { lerQuemPede, mensagemDoPedido, type Mensagem } from './mensagens';
+import { lerQuemPede, mensagemDaCotacao, mensagemDoPedido, type Mensagem } from './mensagens';
 import { lerOQueSai, type OQueSai, type Sai } from './o-que-sai.leitura';
 
 /** O que a pessoa escolheu, e (ao mandar) a versão que ela viu. */
 type Pedido = { id: string; versao?: number; marcas?: MarcaEscolhida[] };
+/** De onde são: a loja, o número de cada um e, dos textos de uma cotação, qual é ela. */
+type DeOnde = { loja: Loja; numeros: number[]; cotacaoId: string | null };
 
 /** No que deu: a tela mostra cada mensagem com a situação dela. `repetido`: este toque já tinha chegado, e nada foi mandado de novo. */
 export type Mandado = { repetido: boolean; envios: EnvioNaTela[]; avisos: string[] };
@@ -60,14 +65,15 @@ export class EnviosService {
   async previa(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<PreviaDoEnvio> {
     exigirLigada();
     const d = lerPelaPorta(PreviaDto, corpo);
-    const { loja } = await this.lojaDe(u, unidade, d.itens);
-    return previaNaTela((await this.montar(this.db, u, loja, d.itens, agora)).o, veValores(u));
+    const onde = await this.deOnde(u, unidade, d.itens, agora);
+    return previaNaTela((await this.montar(this.db, u, onde, d.itens, agora)).o, veValores(u));
   }
 
   async mandar(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<Mandado> {
     exigirLigada();
     const d = lerPelaPorta(MandarDto, corpo);
-    const { loja, numeros } = await this.lojaDe(u, unidade, d.itens);
+    const onde = await this.deOnde(u, unidade, d.itens, agora);
+    const { loja, numeros } = onde;
     const naTela = (envios: readonly EnvioLido[]) => envios.map((e) => envioNaTela(e, loja, agora, veValores(u)));
 
     const antes = await this.jaFoi(this.db, u, loja, d, agora);
@@ -76,7 +82,7 @@ export class EnviosService {
 
     const mandados = await this.comAContaDeAgora(u, loja, agora, async () => {
       // Tudo o que impede vem antes do PIN: a tentativa só se gasta com o resto certo.
-      const { decisao } = await this.conferir(this.db, u, loja, d.itens, agora);
+      const { decisao } = await this.conferir(this.db, u, onde, d.itens, agora);
       const comPin = decisao.quem === 'manda' && decisao.pin;
       if (comPin) {
         if (!d.pin) throw faltaPin(PEDE_O_PIN);
@@ -85,7 +91,7 @@ export class EnviosService {
       return naVezDaLoja(this.db, loja.id, async (tx) => {
         const chegouAntes = await this.jaFoi(tx, u, loja, d, agora);
         if (chegouAntes) return { repetidos: chegouAntes, novos: [] };
-        const o = await this.conferir(tx, u, loja, d.itens, agora, true);
+        const o = await this.conferir(tx, u, onde, d.itens, agora, true);
         // Outro pedido saiu enquanto ela digitava, e este passou a pedir o PIN.
         if (o.decisao.quem === 'manda' && o.decisao.pin && !comPin) throw faltaPin(PEDE_O_PIN);
         const novos: { id: string; vai: ParaEntregar }[] = [];
@@ -139,7 +145,7 @@ export class EnviosService {
     const { loja } = await this.pedidos.achar(u, unidade, id);
     const pediu = await this.comAContaDeAgora(u, loja, agora, () =>
       naVezDaLoja(this.db, loja.id, async (tx) => {
-        const { o, rascunhos } = await this.montar(tx, u, loja, [{ id, versao: d.versao }], agora, true);
+        const { o, rascunhos } = await this.montar(tx, u, { loja, numeros: [], cotacaoId: null }, [{ id, versao: d.versao }], agora, true);
         if (rascunhos[0].pediu) return null;
         if (o.decisao.quem === 'ninguem') throw proibido(porQueNaoManda(o.decisao) as string, 'NAO_MANDA');
         if (o.decisao.quem === 'manda') throw conflito('Este pedido cabe no teto do dia: você mesmo pode mandar.', 'PODE_MANDAR');
@@ -156,11 +162,19 @@ export class EnviosService {
 
   // ─── As peças ──────────────────────────────────────────────────────────────
 
-  /** A loja dos rascunhos, se a pessoa a vê, e o número de cada um. Um pedido por vez. */
-  private async lojaDe(u: AuthUser, unidade: string | null, itens: readonly Pedido[]): Promise<{ loja: Loja; numeros: number[] }> {
+  /** A loja, se a pessoa a vê, e o número de cada um. O pedido vai um por vez; os textos da mesma cotação, juntos. */
+  private async deOnde(u: AuthUser, unidade: string | null, itens: readonly Pedido[], agora: Date): Promise<DeOnde> {
+    const lojas = await lojasVisiveis(this.db, u, unidade);
+    const [c] = await lerCotacoes(this.db, u.tenantId, lojas, { texto: itens[0].id }, agora);
+    if (c) {
+      // O preço de quem respondeu só existe para quem vê valores: quem não vê também não pergunta.
+      exigirValores(u);
+      const textos = itens.flatMap((i) => c.textos.find((t) => t.id === i.id) ?? []);
+      if (textos.length === itens.length) return { loja: lojas.find((l) => l.id === c.loja.id) as Loja, numeros: textos.map((t) => t.numero), cotacaoId: c.id };
+    }
     if (itens.length > 1) throw recusa('Mande um pedido por vez.', 'UM_DE_CADA_VEZ');
     const { loja, r } = await this.pedidos.achar(u, unidade, itens[0].id);
-    return { loja, numeros: [r.numero] };
+    return { loja, numeros: [r.numero], cotacaoId: null };
   }
 
   /**
@@ -174,19 +188,26 @@ export class EnviosService {
         e.lojaId === loja.id &&
         d.itens.some((i) => i.id === e.rascunhoId && i.versao === e.versao && i.canal === e.canal && i.para === e.para && i.texto === e.texto);
       if (dela.length === d.itens.length && dela.every(igual)) return dela;
-      throw conflito('Este toque já mandou outra mensagem. Feche, abra o pedido de novo e confira.', 'TENTATIVA_DIFERENTE');
+      throw conflito('Este toque já mandou outra mensagem. Feche, abra de novo e confira.', 'TENTATIVA_DIFERENTE');
     }
-    const dePe = [...(await lerUltimos(ex, u.tenantId, d.itens.map((i) => i.id))).values()].filter((e) => DE_PE.includes(e.situacao));
-    if (dePe.length)
-      throw conflito('Este pedido já saiu, ou está saindo agora. Confira a situação dele.', 'JA_MANDADO', {
-        envios: dePe.map((e) => envioNaTela(e, loja, agora, veValores(u))),
-      });
+    await this.exigirQueNaoFoi(ex, u, loja, d.itens, agora);
     return null;
   }
 
-  /** Cada rascunho aberto, na versão que a pessoa viu, com a mensagem e tudo o que decide se ela sai. */
-  private async montar(ex: Executor, u: AuthUser, loja: Loja, itens: readonly Pedido[], agora: Date, travar = false): Promise<{ o: OQueSai; rascunhos: RascunhoLido[] }> {
+  private async exigirQueNaoFoi(ex: Executor, u: AuthUser, loja: Loja, itens: readonly Pedido[], agora: Date): Promise<void> {
+    const dePe = [...(await lerUltimos(ex, u.tenantId, itens.map((i) => i.id))).values()].filter((e) => DE_PE.includes(e.situacao));
+    if (dePe.length)
+      throw conflito('Esta mensagem já saiu, ou está saindo agora. Confira a situação dela.', 'JA_MANDADO', {
+        envios: dePe.map((e) => envioNaTela(e, loja, agora, veValores(u))),
+      });
+  }
+
+  /** Cada mensagem, na versão que a pessoa viu, com tudo o que decide se ela sai. */
+  private async montar(
+    ex: Executor, u: AuthUser, { loja, cotacaoId }: DeOnde, itens: readonly Pedido[], agora: Date, travar = false,
+  ): Promise<{ o: OQueSai; rascunhos: RascunhoLido[] }> {
     const de = await lerQuemPede(ex, u.tenantId, loja.nome);
+    if (cotacaoId) return { o: await lerOQueSai(ex, u, loja, await this.daCotacao(ex, u, loja, cotacaoId, itens, de, agora, travar), agora), rascunhos: [] };
     const rascunhos: RascunhoLido[] = [];
     const mensagens: Mensagem[] = [];
     for (const i of itens) {
@@ -201,9 +222,24 @@ export class EnviosService {
     return { o: await lerOQueSai(ex, u, loja, mensagens, agora), rascunhos };
   }
 
+  /** Os textos que ainda podem sair de uma cotação aberta. O que a Meta avisou que não chegou pode ir de novo. */
+  private async daCotacao(
+    ex: Executor, u: AuthUser, loja: Loja, id: string, itens: readonly Pedido[], de: string, agora: Date, travar: boolean,
+  ): Promise<Mensagem[]> {
+    const [c] = await lerCotacoes(ex, u.tenantId, [loja], { id }, agora, travar);
+    const fechou = porQueFechou(c);
+    if (fechou) throw conflito(fechou, 'COTACAO_FECHADA');
+    await this.exigirQueNaoFoi(ex, u, loja, itens, agora);
+    return itens.map((i) => {
+      const t = c.textos.find((x) => x.id === i.id) as TextoDaCotacao;
+      if (t.versao !== (i.versao ?? t.versao)) throw conflito(`A cotação com ${t.fornecedor.nome} mudou enquanto você olhava. Confira antes de mandar.`, 'COTACAO_MUDOU');
+      return mensagemDaCotacao(c, t, de);
+    });
+  }
+
   /** O que a pessoa manda contra o que vale agora, na ordem em que ela resolve. Nada é gravado aqui. */
-  private async conferir(ex: Executor, u: AuthUser, loja: Loja, itens: MandarDto['itens'], agora: Date, travar = false): Promise<OQueSai> {
-    const { o } = await this.montar(ex, u, loja, itens, agora, travar);
+  private async conferir(ex: Executor, u: AuthUser, onde: DeOnde, itens: MandarDto['itens'], agora: Date, travar = false): Promise<OQueSai> {
+    const { o } = await this.montar(ex, u, onde, itens, agora, travar);
     if (o.decisao.quem !== 'manda') throw proibido(porQueNaoManda(o.decisao) as string, o.decisao.quem === 'pede' ? 'PEDE_AO_PRESIDENTE' : 'NAO_MANDA');
     for (const [i, s] of o.saem.entries()) {
       const nome = s.mensagem.fornecedor.nome;

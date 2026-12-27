@@ -268,6 +268,8 @@ export async function semearALojaDoPrototipo(q: Consulta, tenantId: string, cida
 
   await acertarOSaldo(q, tenantId, centro, Object.fromEntries(INSUMOS.map((i) => [item[i.chave], i.tem])));
   await q('insert into compra_ajuste (tenant_id, ultimo_numero) values ($1, 3)', [tenantId]);
+  // A spec de antes apagou o que semeou, e o banco ainda acha estas tabelas vazias: sem isto, cada leitura custa vinte vezes mais.
+  await q('analyze movimento_estoque, item_estoque, item_conversao, recebimento, recebimento_item, comanda, fornecedor');
   return { centro, norte, fornecedor, item, comanda };
 }
 

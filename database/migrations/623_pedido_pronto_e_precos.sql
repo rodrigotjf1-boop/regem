@@ -142,8 +142,12 @@ create table if not exists compra_cotacao (
   item_id           uuid not null references item_estoque(id) on delete cascade,
   situacao          text not null default 'aberta',
   versao            integer not null default 1,
-  -- Quanto comprar, na unidade do estoque.
+  -- Quanto comprar, na unidade do estoque de quando ela nasceu.
   quantidade        numeric not null,
+  unidade           text not null,
+  -- Em que se pergunta o preço ("kg", "caixa"), e quantas unidades do estoque a medida traz.
+  medida            text not null,
+  medida_fator      numeric not null,
   chave             uuid not null,
   criada_em         timestamptz not null default clock_timestamp(),
   criada_por        uuid,
@@ -154,7 +158,7 @@ create table if not exists compra_cotacao (
   fechada_por_nome  text,
   constraint ck_compra_cotacao_situacao check (
     situacao in ('aberta', 'virou_pedido', 'encerrada', 'venceu') and (situacao = 'aberta') = (fechada_em is null)),
-  constraint ck_compra_cotacao_quantidade check (quantidade > 0)
+  constraint ck_compra_cotacao_quantidade check (quantidade > 0 and medida_fator > 0)
 );
 alter table compra_cotacao enable row level security;
 create unique index if not exists uq_compra_cotacao_aberta on compra_cotacao (tenant_id, unidade_id, item_id) where situacao = 'aberta';

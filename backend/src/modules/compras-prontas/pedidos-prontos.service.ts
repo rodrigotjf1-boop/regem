@@ -17,7 +17,9 @@ import { lerDosPedidosAbertos } from './envio/envio.banco';
 import { envioNaTela, jaResolvidoPorFora, type DoEnvio, type EnvioNaTela } from './envio/envio.telas';
 import { escolhaAMarca, marcasDoPedido, mudouDesdeAConta, nomeDoRascunho, oQueVai, semItens, virarPedido } from './pedido-que-vai';
 import { mudarQuantidades, quantidadeDe, totalDasLinhas } from './pedidos-prontos';
-import { naGaveta, naLista, porQueFechou, quandoNaLoja, soInteiraPorExtenso, type PedidoNaGaveta, type PedidoNaLista } from './pedidos-prontos.telas';
+import {
+  naGaveta, naLista, porQueFechou, quandoNaLoja, soInteiraPorExtenso, temCotado, type PedidoNaGaveta, type PedidoNaLista,
+} from './pedidos-prontos.telas';
 import { fecharRascunhos, gravarMudanca, lerRascunhos, quemE, type RascunhoLido } from './rascunhos.banco';
 
 /** A lista de Estoque › Pedidos › "Prontos para mandar". */
@@ -138,6 +140,8 @@ export class PedidosProntosService {
       const r = await this.reler(tx, u, loja, id);
       if (r.situacao === 'aberto' && !r.mexido) return null;
       await this.exigirAberto(tx, u, r, loja, d.versao, agora);
+      if (temCotado(r.linhas))
+        throw conflito('Um dos produtos veio da cotação. Para não pedir, deixe a quantidade dele em zero.', 'PEDIDO_DA_COTACAO');
       const linhas = r.linhas.map((l) => ({
         ...l, embalagens: l.embalagensDaConta, quantidade: quantidadeDe(l.embalagensDaConta, l.conta.conta.embalagem), mexidoEm: null, mexidoPorNome: null,
       }));
@@ -229,4 +233,4 @@ export class PedidosProntosService {
   }
 }
 
-const desligado = () => conflito('O presidente desligou o pedido pronto. Faça o pedido em Novo pedido.', 'PEDIDO_PRONTO_DESLIGADO');
+export const desligado = () => conflito('O presidente desligou o pedido pronto. Faça o pedido em Novo pedido.', 'PEDIDO_PRONTO_DESLIGADO');

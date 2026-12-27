@@ -40,6 +40,11 @@ const aberto = (g: Gravar, o: Partial<RascunhoAberto> = {}): RascunhoAberto => (
 const doFornecedor = (p: { gravar: Gravar[] }, id: string) => p.gravar.find((g) => g.fornecedorId === id) as Gravar;
 const primeiro = () => planejar(ha()).gravar.map((g) => aberto(g));
 const quantos = (linhas: readonly LinhaDoRascunho[]) => Object.fromEntries(linhas.map((l) => [l.itemId, l.embalagens]));
+/** O refrigerante a R$ 35,00 o fardo com R$ 20,00 de frete, ditos hoje numa cotação. */
+const cotadoEm = (r: RascunhoAberto): RascunhoAberto => ({
+  ...r,
+  linhas: r.linhas.map((l) => (l.itemId === 'refri' ? { ...l, precoCentavos: 3500, conta: { ...l.conta, cotado: { em: HOJE, freteCentavos: 2000 } } } : l)),
+});
 /** O da Bebidas Litoral com as quantidades que a pessoa escreveu. */
 const mexido = (pedidas: { itemId: string; embalagens: number }[]) => {
   const r = primeiro()[0];
@@ -153,6 +158,15 @@ describe('alguém mexeu: a pessoa manda na quantidade', () => {
     expect(g.linhas[0].embalagens).toBe(g.linhas[0].embalagensDaConta);
   });
 
+  it('o preço da cotação vale até o pedido ir: a conta de depois não passa por cima, e o frete entra no total', () => {
+    const r = cotadoEm(mexido([{ itemId: 'refri', embalagens: 30 }]));
+    const g = doFornecedor(planejar(ha({ abertos: [r], insumos: com({ refri: { preco: 9, saldo: 90 } }) })), 'litoral');
+    expect(g.linhas[0]).toMatchObject({ embalagens: 30, precoCentavos: 3500, conta: { cotado: { em: HOJE, freteCentavos: 2000 } } });
+    expect(g.totalCentavos).toBe(30 * 3500 + 2000 + 7 * 12720);
+    // Quantidade zero não paga frete.
+    expect(totalDasLinhas(mudarQuantidades(r.linhas, [{ itemId: 'refri', embalagens: 0 }], { em: AGORA.toISOString(), nome: 'Bruna' }).linhas)).toBe(7 * 12720);
+  });
+
   it('ele fica até o dia da entrega, mesmo depois da hora de pedir e sem o dia no cadastro', () => {
     const no = (dia: string, fornecedores = quemEntrega) => planejar(ha({ agora: { dia, hora: '18:00' }, fornecedores, abertos: [mexido(pediu)] }));
     expect(no(HOJE, []).gravar.map((g) => g.id)).toEqual(['r-litoral']);
@@ -256,8 +270,9 @@ describe('como a pessoa vê o pedido', () => {
       itemId: 'refri', nome: 'Refrigerante em lata', embalagens: 25, daConta: 25, inteira: true, embalagem: 'fardo de 12 latas', quantidade: '25 fardos',
       noEstoque: '300 latas', tem: '96 latas', acaba: 'Acaba em quinta, 14/01', dura: 'Dura 2 dias',
       conta: 'usa 38 por dia, até terça, 19/01, são 304, mais 40 do jogo, tem 96, mínimo 48 → 296, em fardo de 12: 300',
-      saidas: null, avisos: [], quemMudou: null, marca: null, marcas: [], precoCentavos: 3780, totalCentavos: 94500,
+      saidas: null, avisos: [], quemMudou: null, marca: null, marcas: [], precoCentavos: 3780, totalCentavos: 94500, freteCentavos: null,
     });
+    expect(g.daCotacao).toBe(false);
     expect(g.itens[2]).toMatchObject({ itemId: 'agua', embalagens: 0, tem: '140 garrafas', dura: 'Dura 11 dias', totalCentavos: 0 });
   });
 
@@ -270,6 +285,17 @@ describe('como a pessoa vê o pedido', () => {
     // Sem o total à vista, o aviso do que ficou fora dele não diz nada; o do mínimo continua.
     const semPreco = naGaveta(lido(planejar(ha({ insumos: com({ refri: { minimo: 0, preco: null } }) })).gravar[0]), LOJA, AGORA, false, ENVIO);
     expect(semPreco.itens[0].avisos).toEqual(['Sem mínimo no cadastro: a conta não deixa folga.']);
+  });
+
+  it('o produto que veio da cotação diz de quando é o preço, e o frete só para quem vê valores', () => {
+    const r = cotadoEm(mexido([{ itemId: 'refri', embalagens: 30 }]));
+    const naTela = (ver: boolean) =>
+      naGaveta(lido(litoral(), { ...r, linhas: r.linhas.map((l) => ({ ...l, nome: insumo(l.itemId).nome, marcas: [] })) }), LOJA, AGORA, ver, ENVIO);
+    expect(naTela(true)).toMatchObject({ daCotacao: true });
+    expect(naTela(true).itens[0]).toMatchObject({
+      precoCentavos: 3500, totalCentavos: 105_000, freteCentavos: 2000, avisos: ['O preço é o da cotação de 12/01, e o frete de R$ 20,00 entra no total.'],
+    });
+    expect(naTela(false).itens[0]).toMatchObject({ precoCentavos: null, totalCentavos: null, freteCentavos: null, avisos: ['O preço é o da cotação de 12/01.'] });
   });
 
   it('a produção, a perda, a falta no cadastro e o pedido esquecido aparecem na linha', () => {

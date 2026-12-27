@@ -5,6 +5,8 @@ import { ComprasService } from '../../compras/compras.service';
 import { ComprasAjustesService } from '../compras-ajustes.service';
 import { ComprasPinService } from '../compras-pin.service';
 import { ContaDaLojaService } from '../conta-da-loja.service';
+import { CotacoesService } from '../cotacao/cotacoes.service';
+import { LeituraDaPropostaService } from '../cotacao/leitura-da-proposta.service';
 import { PedidosProntosService } from '../pedidos-prontos.service';
 import { DesfechoService } from './desfecho.service';
 import { EntregaService } from './entrega.service';
@@ -66,7 +68,8 @@ export class RedeDeMentira {
   };
 }
 
-export function montarOsServicos(db: any, rede: RedeDeMentira) {
+/** `ia`: a IA de mentira de quem lê a resposta do fornecedor. Sem ela, a empresa não tem IA ligada. */
+export function montarOsServicos(db: any, rede: RedeDeMentira, ia?: { pedir: (...x: any[]) => Promise<any> }) {
   const auditoria = new AuditoriaService(db);
   const compras = new ComprasService(db, { emit: () => true } as any, auditoria);
   const conta = new ContaDaLojaService(db);
@@ -80,6 +83,7 @@ export function montarOsServicos(db: any, rede: RedeDeMentira) {
     envios: new EnviosService(db, pedidos, entrega, desfecho, pin, auditoria),
     rotina: new EnviosRotina(db, desfecho),
     modelo: new ModeloDoPedidoService(db, rede.oficial as any, auditoria),
+    cotacoes: new CotacoesService(db, conta, new LeituraDaPropostaService(ia as any), auditoria),
   };
 }
 export type Servicos = ReturnType<typeof montarOsServicos>;

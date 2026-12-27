@@ -91,9 +91,9 @@ export async function lerEnvio(ex: Executor, tenantId: string, id: string, trava
   return e ? montar(e) : null;
 }
 
-/** Os envios que nasceram do mesmo toque. */
+/** Os envios que nasceram do mesmo toque, na ordem dos números que a pessoa digitou. */
 export const lerTentativa = async (ex: Executor, tenantId: string, tentativa: string): Promise<EnvioLido[]> =>
-  linhas(await ex.execute(sqlDosEnvios(tenantId, sql`e.tentativa = ${tentativa}::uuid`))).map(montar);
+  linhas(await ex.execute(sql`${sqlDosEnvios(tenantId, sql`e.tentativa = ${tentativa}::uuid`)} order by r.numero`)).map(montar);
 
 /** O último envio de cada rascunho, pelo id dele. */
 export async function lerUltimos(ex: Executor, tenantId: string, rascunhos: readonly string[]): Promise<Map<string, EnvioLido>> {
