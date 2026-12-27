@@ -473,10 +473,11 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     palavras: ['sangria', 'retirada', 'suprimento', 'reforço', 'tirar dinheiro do caixa'],
     passos: [
       'Com o turno aberto, clique em "Sangria" (retirada) ou "Suprimento" (reforço).',
-      'Preencha o "Valor" e o motivo; se o perfil pedir, a senha de quem libera.',
-      'Clique em "Confirmar".',
+      'Preencha o "Valor". Na sangria, escolha "Para quê?" quando a loja tem os tipos cadastrados, e escreva o detalhe ou o motivo.',
+      'Se o perfil pedir, a senha de quem libera. Clique em "Confirmar".',
     ],
-    botoes: ['Sangria', 'Suprimento', 'Valor', 'Confirmar'],
+    botoes: ['Sangria', 'Suprimento', 'Valor', 'Para quê?', 'Confirmar'],
+    notas: ['Os tipos (feira, diária de entregador, compra de item) são cadastrados em Financeiro › Sangrias e gastos › Tipos de sangria.'],
     imagem: ['PDV · Balcão › Balcão, no menu', 'o botão "Sangria"', 'o botão "Suprimento"'],
   },
   {
