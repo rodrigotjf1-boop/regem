@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
+import { SaudeTrabalhoAnotarService } from './saude-trabalho-anotar.service';
+import { SaudeTrabalhoDatasService } from './saude-trabalho-datas.service';
+import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
+import { SaudeTrabalhoPapelService } from './saude-trabalho-papel.service';
 import { SaudeTrabalhoController } from './saude-trabalho.controller';
 import { SaudeTrabalhoService } from './saude-trabalho.service';
 
@@ -10,6 +14,9 @@ import { SaudeTrabalhoService } from './saude-trabalho.service';
 // lidos, pelas tabelas deles, e a auditoria vem do módulo global.
 @Module({
   controllers: [SaudeTrabalhoController],
-  providers: [SaudeTrabalhoService, SaudeTrabalhoGruposService, SaudeTrabalhoAjustesService],
+  providers: [
+    SaudeTrabalhoService, SaudeTrabalhoAnotarService, SaudeTrabalhoEntregasService, SaudeTrabalhoPapelService, SaudeTrabalhoDatasService, SaudeTrabalhoGruposService,
+    SaudeTrabalhoAjustesService,
+  ],
 })
 export class SaudeTrabalhoModule {}

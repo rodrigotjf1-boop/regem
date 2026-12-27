@@ -38,7 +38,7 @@ export interface Selo {
   texto: string;
 }
 
-const SEM_FUNCAO = 'Sem função no cadastro';
+export const SEM_FUNCAO = 'Sem função no cadastro';
 const SEM_GRUPO = 'Falta o grupo da função';
 
 export function linhaDaPessoa(x: PessoaLida, v: OQueVale): LinhaDaPessoa {
@@ -89,6 +89,8 @@ export interface PecaParaEntregar {
   protecao: boolean;
   /** A que ela tem precisa de outra no lugar, e por quê. */
   trocar: MotivoDaTroca | null;
+  /** O dia da última entrega desta peça à pessoa. Nulo: ela ainda não tem. */
+  ultima: string | null;
 }
 export interface GavetaDaPessoa {
   id: string;
@@ -200,6 +202,16 @@ const confirmouEm = (x: Pick<TreinoLido | EntregaLida, 'confirmadoEm' | 'confirm
 const paraConfirmar = (que: 'treino' | 'entrega', id: string, confirma: ComoConfirma, rotulo: string): Botao =>
   confirma === 'celular' ? botao('pedir', rotulo, null, true) : botao('mandar_papel', 'Mandar a foto do papel', `${que}/${id}`, true);
 
+/**
+ * A foto da lista assinada de um treino que alguém ensinou: ver a que está guardada, ou guardar uma. No ajuste "no papel", enquanto ninguém
+ * confirmou, quem a pede é o botão de confirmar.
+ */
+function fotoDaLista(feito: TreinoLido, confirma: ComoConfirma): Botao[] {
+  if (feito.papel) return [botao('ver_papel', 'Ver a foto da lista', feito.papel)];
+  const pedida = confirma === 'papel' && !feito.confirmadoEm;
+  return feito.como === 'pratica' && !pedida ? [botao('mandar_papel', 'Guardar a foto da lista', `treino/${feito.id}`)] : [];
+}
+
 function linhaDoTreino(t: Treino, x: PessoaLida, u: OQueAGavetaUsa): LinhaDaGaveta | null {
   const { p, loja, fuso } = x;
   const { hoje } = loja;
@@ -231,7 +243,7 @@ function linhaDoTreino(t: Treino, x: PessoaLida, u: OQueAGavetaUsa): LinhaDaGave
     botoes: [
       ...(feito.confirmadoEm ? [] : [paraConfirmar('treino', feito.id, u.ajustes.confirma, 'Pedir a confirmação')]),
       ...(ehMaquina(t) ? [registrar(chegou && feito.confirmadoEm !== null)] : [botao('extintor', 'Mandar de novo')]),
-      ...(feito.papel ? [botao('ver_papel', 'Ver a foto da lista', feito.papel)] : feito.como === 'pratica' && feito.confirmadoEm ? [botao('mandar_papel', 'Guardar a foto da lista', `treino/${feito.id}`)] : []),
+      ...fotoDaLista(feito, u.ajustes.confirma),
       desfazer('treino', feito.id),
     ],
   };
@@ -285,7 +297,7 @@ export function pecasParaEntregar(x: Pick<PessoaLida, 'p' | 'entregas'>, u: Pick
     if (!chave || vistas.has(chave)) return [];
     vistas.add(chave);
     const tem = entregas.find((e) => e.chave === chave);
-    return [{ nome, protecao: protecao.has(chave) || (tem?.protecao ?? false), trocar: tem?.trocar?.motivo ?? null }];
+    return [{ nome, protecao: protecao.has(chave) || (tem?.protecao ?? false), trocar: tem?.trocar?.motivo ?? null, ultima: tem?.dia ?? null }];
   });
 }
 
@@ -302,7 +314,11 @@ export function diasQueValem(x: Pick<PessoaLida, 'loja' | 'voltouDe'>): { de: st
   const depois = x.voltouDe ? somarDias(x.voltouDe, 1) : dezAnos;
   return { de: depois > dezAnos ? depois : dezAnos, ate: x.loja.hoje };
 }
-export const diasDaMudanca = (x: Pick<PessoaLida, 'loja'>): { de: string; ate: string } => ({ de: x.loja.hoje, ate: somarDias(x.loja.hoje, DIAS_DA_MUDANCA) });
+/** De hoje em diante e, para quem vai sair, até o último dia. */
+export function diasDaMudanca({ loja: { hoje }, sai }: Pick<PessoaLida, 'loja' | 'sai'>): { de: string; ate: string } {
+  const ate = somarDias(hoje, DIAS_DA_MUDANCA);
+  return { de: hoje, ate: sai && sai < ate ? sai : ate };
+}
 
 /** O exame de saída só conta se for de menos de 135 dias antes do último dia. */
 export const diasDaSaida = (saiuEm: string, hoje: string): { de: string; ate: string } => ({ de: somarDias(saiuEm, 1 - EXAME.diasQueDispensamODeSaida), ate: hoje });
@@ -368,7 +384,8 @@ function pe(x: PessoaLida): Botao[] {
   const semExame = !conta.exame;
   return [
     ...(marcar ? [botao('marcar', 'Marcar o exame', null, true)] : []), ...(treino ? [botao('treino', 'Registrar o treino', treino, true)] : []),
-    botao('exame', 'Anotar o exame', null, !marcar && !treino && semExame), botao('entrega', trocar ? 'Entregar a nova' : 'Entregar equipamento', trocar?.peca ?? null, !marcar && !treino && !semExame && !!trocar),
+    botao('exame', 'Anotar o exame', null, !marcar && !treino && semExame), ...(semExame && !marcar ? [botao('marcar', 'Marcar o exame')] : []),
+    botao('entrega', trocar ? 'Entregar a nova' : 'Entregar equipamento', trocar?.peca ?? null, !marcar && !treino && !semExame && !!trocar),
     ...(x.mudanca ? [] : [botao('mudanca', 'Vai mudar de função')]),
   ];
 }

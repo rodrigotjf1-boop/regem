@@ -1,7 +1,7 @@
 import { contaDaPessoa, mesmaPeca, type OQueVale } from './contas-da-saude';
 import { doDesenho, EQUIPE_DO_DESENHO, exame, HOJE_DO_DESENHO as HOJE, peca, treino, V_DO_DESENHO, type PessoaDoDesenho } from './equipe-do-desenho.teste-spec';
 import {
-  diasQueValem, esperaPorEla, gavetaDaPessoa, gavetaDeQuemSaiu, linhaDaPessoa, pecasParaEntregar, tiposDeExame, type Botao, type GavetaDaPessoa, type OQueAGavetaUsa,
+  diasDaMudanca, diasQueValem, esperaPorEla, gavetaDaPessoa, gavetaDeQuemSaiu, linhaDaPessoa, pecasParaEntregar, tiposDeExame, type Botao, type GavetaDaPessoa, type OQueAGavetaUsa,
 } from './pessoa-na-tela';
 import { AJUSTE_DE_FABRICA, DE_FABRICA, PECAS_DE_ALGUNS } from './regras-da-saude';
 import type { EntregaLida, ExameLido, FuncaoLida, PessoaLida, QuemSaiu, TreinoLido } from './saude-trabalho.leitura';
@@ -136,7 +136,8 @@ describe('a gaveta', () => {
     expect(linhaDe(g, 'Luva de aço')).toMatchObject({ texto: 'Entregue em 28/10/2026. CA 12345. Furou em 20/02.', selo: { tom: 'warn', texto: 'Trocar' } });
     expect(rotulos(linhaDe(g, 'Luva de aço').botoes)).toEqual(['*Entregar a nova [Luva de aço]', 'Não precisa mais [ana-p3]', 'Desfazer [entrega/ana-p3]']);
     expect(rotulos(g.pe)).toEqual(['Anotar o exame', '*Entregar a nova [Luva de aço]', 'Vai mudar de função']);
-    expect(g.dialogos!.entrega.pecas[0]).toEqual({ nome: 'Luva de aço', protecao: true, trocar: 'furou' });
+    expect(g.dialogos!.entrega.pecas[0]).toEqual({ nome: 'Luva de aço', protecao: true, trocar: 'furou', ultima: '2026-10-28' });
+    expect(g.dialogos!.entrega.pecas.find((x) => x.nome === 'Capacete')).toMatchObject({ trocar: null, ultima: null });
   });
 
   it('o treino da máquina: quem ensinou, até quando refazer, e o que vence é o que a gaveta pede', () => {
@@ -148,6 +149,18 @@ describe('a gaveta', () => {
     expect(rotulos(g.pe)[0]).toBe('*Registrar o treino [moedor]');
     const passou = gaveta('rafael', {}, { v: { ...V_DO_DESENHO, hoje: '2027-03-20' } });
     expect(linhaDe(passou, 'Moedor de carne').selo).toEqual({ tom: 'crit', texto: 'Venceu há 2 dias' });
+  });
+
+  it('a foto da lista: no celular ela só acompanha o treino; no papel, enquanto ninguém confirmou, ela é o que confirma', () => {
+    const treinos = lida(doDesenho('rafael')).treinos.map((t) => ({ ...t, confirmadoEm: null, confirmadoComo: null }));
+    const doMoedor = (confirma: 'celular' | 'papel') => rotulos(linhaDe(gaveta('rafael', { treinos }, { ajustes: { confirma } }), 'Moedor de carne').botoes);
+    expect(doMoedor('celular')).toEqual(['*Pedir a confirmação', 'Registrar [moedor]', 'Guardar a foto da lista [treino/rafael-t1]', 'Desfazer [treino/rafael-t1]']);
+    expect(doMoedor('papel')).toEqual(['*Mandar a foto do papel [treino/rafael-t1]', 'Registrar [moedor]', 'Desfazer [treino/rafael-t1]']);
+  });
+
+  it('sem data nenhuma, a gaveta pede a data; e quem nunca fez o exame já pode marcar', () => {
+    const g = gavetaDaPessoa(lida({ ...doDesenho('bia'), exames: [] }), usa());
+    expect(rotulos(g.pe)).toEqual(['*Anotar o exame', 'Marcar o exame', 'Entregar equipamento', 'Vai mudar de função']);
   });
 
   it('o treino que o grupo pede e ninguém registrou aparece; a máquina que ninguém pede, não', () => {
@@ -223,6 +236,11 @@ describe('o que cada diálogo oferece', () => {
   it('os dias: até hoje, 10 anos para trás e, para quem saiu e voltou, só depois da saída', () => {
     expect(diasQueValem(lida(doDesenho('bia')))).toEqual({ de: '2017-02-23', ate: HOJE });
     expect(diasQueValem(lida(doDesenho('bia'), { voltouDe: '2026-10-30' }))).toEqual({ de: '2026-10-31', ate: HOJE });
+  });
+
+  it('a mudança de função: de hoje a um ano e, para quem vai sair, até o último dia', () => {
+    expect(diasDaMudanca(lida(doDesenho('bia')))).toEqual({ de: HOJE, ate: '2028-02-23' });
+    expect(diasDaMudanca(lida(doDesenho('bia'), { sai: '2027-03-10' }))).toEqual({ de: HOJE, ate: '2027-03-10' });
   });
 
   it('o exame mais provável vem primeiro, e o de saída só para quem tem o último dia marcado e sem a rescisão nos prazos', () => {

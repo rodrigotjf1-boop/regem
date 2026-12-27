@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, Res, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -8,8 +8,14 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
+import { disposicaoDoArquivo } from '../contratacao/contratacao.controller';
+import { ENVIO_DO_PAPEL } from '../vencimentos/arquivo-do-papel';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
+import { SaudeTrabalhoAnotarService } from './saude-trabalho-anotar.service';
+import { SaudeTrabalhoDatasService } from './saude-trabalho-datas.service';
+import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
+import { SaudeTrabalhoPapelService } from './saude-trabalho-papel.service';
 import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -30,6 +36,10 @@ import { SaudeTrabalhoService } from './saude-trabalho.service';
 export class SaudeTrabalhoController {
   constructor(
     private readonly equipe: SaudeTrabalhoService,
+    private readonly anotacoes: SaudeTrabalhoAnotarService,
+    private readonly entregas: SaudeTrabalhoEntregasService,
+    private readonly papeis: SaudeTrabalhoPapelService,
+    private readonly dias: SaudeTrabalhoDatasService,
     private readonly grupos: SaudeTrabalhoGruposService,
     private readonly ajustes: SaudeTrabalhoAjustesService,
   ) {}
@@ -50,6 +60,79 @@ export class SaudeTrabalhoController {
   @Header('Cache-Control', 'no-store')
   gaveta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return this.equipe.gaveta(user, unidade, id);
+  }
+
+  // ─── O que se anota de uma pessoa ────────────────────────────────────────
+
+  @Post('pessoas/:id/exame')
+  @HttpCode(200)
+  exame(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.anotacoes.exame(user, unidade, id, dto);
+  }
+
+  @Post('pessoas/:id/mudanca')
+  @HttpCode(200)
+  mudanca(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.anotacoes.mudanca(user, unidade, id, dto);
+  }
+
+  @Post('pessoas/:id/desfazer')
+  @HttpCode(200)
+  desfazer(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.anotacoes.desfazer(user, unidade, id, dto);
+  }
+
+  @Post('pessoas/:id/treino')
+  @HttpCode(200)
+  treino(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.entregas.treino(user, unidade, id, dto);
+  }
+
+  @Post('pessoas/:id/entrega')
+  @HttpCode(200)
+  entrega(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.entregas.entrega(user, unidade, id, dto);
+  }
+
+  @Post('pessoas/:id/trocar')
+  @HttpCode(200)
+  trocar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.entregas.trocar(user, unidade, id, dto);
+  }
+
+  // A foto do papel assinado de um treino ou de uma entrega (multipart, campo `arquivo`). O papel do exame não tem onde entrar.
+  @Post('pessoas/:id/papel/:que/:linha')
+  @HttpCode(200)
+  @UseInterceptors(...ENVIO_DO_PAPEL)
+  guardarPapel(
+    @CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('que') que: string, @Param('linha') linha: string, @Body() dto: any,
+    @UploadedFile() arquivo?: { buffer: Buffer },
+  ) {
+    return this.papeis.guardar(user, unidade, id, que, linha, dto, arquivo);
+  }
+
+  @Get('pessoas/:id/papel/:papel')
+  @Header('Cache-Control', 'no-store')
+  async verPapel(
+    @CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('papel') papel: string, @Res({ passthrough: true }) res: any,
+  ) {
+    const a = await this.papeis.ver(user, unidade, id, papel);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(a.bytes, { type: a.mime, disposition: disposicaoDoArquivo(a.nome), length: a.bytes.length });
+  }
+
+  // ─── Preencher as datas ──────────────────────────────────────────────────
+
+  @Get('datas')
+  @Header('Cache-Control', 'no-store')
+  verDatas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.dias.ler(user, unidade);
+  }
+
+  @Post('datas')
+  @HttpCode(200)
+  salvarDatas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.dias.gravar(user, unidade, dto);
   }
 
   // ─── O que cada função pede ──────────────────────────────────────────────

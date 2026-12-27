@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { recusou, type BancoDaSaude } from './banco-da-saude.teste-spec';
+import { codigos, recusou, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { AJUSTES_DE_FABRICA, DE_FABRICA } from './regras-da-saude';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
-import { travaDaEmpresa } from './saude-trabalho.comum';
 import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -14,9 +13,6 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
   const { q, T, T2 } = banco;
   const ajustes = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoAjustesService(db, trilha);
   const grupos = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoGruposService(db, trilha);
-  /** Duas ao mesmo tempo, presas atrás da vez da empresa: as duas partem do mesmo estado. */
-  const juntas = <V>(...tarefas: Array<() => Promise<V>>) => banco.aoMesmoTempo((c) => c.query('select pg_advisory_xact_lock(hashtext($1), 0)', [travaDaEmpresa(T)]), tarefas);
-  const codigos = (r: PromiseSettledResult<unknown>[]) => r.map((x) => (x.status === 'fulfilled' ? 'feito' : (x.reason.getResponse?.().code ?? x.reason.message))).sort();
 
   describe('os ajustes', () => {
     it('sem ninguém mexer, os de fábrica; muda só o que veio, e a rede que repete não grava de novo', async () => {
@@ -37,7 +33,7 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
     it('dois aparelhos com a mesma tela aberta: vale o primeiro, e o segundo recebe como ficou, sem gravar por cima', async () => {
       const p = await banco.usuario(T, 'Paula Presidente', 'presidente', null);
       const { versao } = await ajustes().ler(p);
-      const r = await juntas(() => ajustes().salvar(p, { versao, maquinas: 'dois_anos' }), () => ajustes().salvar(p, { versao, maquinas: 'quando_mudar' }));
+      const r = await banco.juntas(() => ajustes().salvar(p, { versao, maquinas: 'dois_anos' }), () => ajustes().salvar(p, { versao, maquinas: 'quando_mudar' }));
       expect(codigos(r)).toEqual(['AJUSTES_MUDARAM', 'feito']);
       const perdeu = r.find((x) => x.status === 'rejected') as PromiseRejectedResult;
       expect(perdeu.reason.getResponse().details.ajustes).toEqual(await ajustes().ler(p));
@@ -76,9 +72,26 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
       expect((await recusou(ajustes().salvarClinica(p, banco.centro.id, corpo(antes[0].versao, { nome: 'Outra' })))).slice(0, 2)).toEqual([409, 'CLINICA_MUDOU']);
       await ajustes().salvarClinica(p, banco.centro.id, corpo(depois[0].versao, { nome: 'Outra', telefone: null, email: 'agenda@clinica.exemplo.br' }));
       expect((await banco.trilha('clinica')).slice(0, 2)).toEqual([
-        { detalhe: { loja: 'Loja Centro', clinica: 'Outra', era: 'Clínica Boa Saúde do Trabalho' }, de: null, loja: banco.centro.id },
-        { detalhe: { loja: 'Loja Centro', clinica: 'Clínica Boa Saúde do Trabalho' }, de: null, loja: banco.centro.id },
+        {
+          detalhe: { loja: 'Loja Centro', clinica: 'Outra', era: 'Clínica Boa Saúde do Trabalho', contato: 'tirou o WhatsApp e pôs o e-mail' }, de: null, loja: banco.centro.id,
+        },
+        { detalhe: { loja: 'Loja Centro', clinica: 'Clínica Boa Saúde do Trabalho', contato: 'pôs o WhatsApp' }, de: null, loja: banco.centro.id },
       ]);
+    });
+
+    it('mudou só o contato: a trilha diz que ele mudou, e nunca o número nem o e-mail', async () => {
+      const p = await banco.usuario(T, 'Paula Presidente', 'presidente', null);
+      const mudar = async (x: Record<string, unknown>) => {
+        const { versao } = (await ajustes().ler(p)).clinicas[0];
+        await ajustes().salvarClinica(p, banco.centro.id, corpo(versao, { email: 'agenda@clinica.exemplo.br', ...x }));
+        return (await banco.trilha('clinica'))[0].detalhe.contato;
+      };
+      expect(await mudar({})).toBe('pôs o WhatsApp e pôs o e-mail');
+      expect(await mudar({ telefone: '(21) 97777-6666' })).toBe('mudou o WhatsApp');
+      expect(await mudar({ telefone: '(21) 97777-6666', email: 'outra@clinica.exemplo.br' })).toBe('mudou o e-mail');
+      expect(await mudar({ telefone: '(21) 97777-6666', email: 'outra@clinica.exemplo.br', nome: 'Outra' })).toBeUndefined();
+      const tudo = JSON.stringify((await q(`select detalhe from audit_log where tenant_id = $1 and acao = 'saude_trabalho_clinica'`, [T])).map((l: any) => l.detalhe));
+      expect(tudo).not.toMatch(/7777|3333|@/);
     });
 
     it('sem um contato que funcione, ou para uma loja que não é da empresa: nada é gravado', async () => {
@@ -178,7 +191,7 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
       const corpo = (meses: number) => ({ versao, meses, origem, maquinas, equipamento });
       await expect(grupos(banco.db, banco.semTrilha).mudar(p, 'limpeza', corpo(6))).rejects.toThrow('falha de propósito');
       expect(await q(`select 1 from sst_grupo where tenant_id = $1`, [T])).toEqual([]);
-      expect(codigos(await juntas(() => grupos().mudar(p, 'limpeza', corpo(6)), () => grupos().mudar(p, 'limpeza', corpo(3))))).toEqual(['GRUPO_MUDOU', 'feito']);
+      expect(codigos(await banco.juntas(() => grupos().mudar(p, 'limpeza', corpo(6)), () => grupos().mudar(p, 'limpeza', corpo(3))))).toEqual(['GRUPO_MUDOU', 'feito']);
     });
 
     it('o gerente e a peça desligada não chegam ao banco', async () => {

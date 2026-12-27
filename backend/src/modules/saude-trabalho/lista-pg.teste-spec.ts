@@ -193,7 +193,7 @@ export function provaDaLista(banco: BancoDaSaude): void {
         tenant_id: T, unidade_id: banco.centro.id, uniforme: JSON.stringify({ pecas: [{ nome: 'Camisa da loja', quantidade: 2, valorCentavos: 4500 }], prazoMeses: 6, descartaveis: null, roupaPropria: null }),
       });
       const pecas = async (id: string) => (await servico().gaveta(presidente, null, id)).dialogos!.entrega.pecas;
-      expect((await pecas(gente.bia)).find((x) => x.nome === 'Camisa da loja')).toEqual({ nome: 'Camisa da loja', protecao: false, trocar: null });
+      expect((await pecas(gente.bia)).find((x) => x.nome === 'Camisa da loja')).toEqual({ nome: 'Camisa da loja', protecao: false, trocar: null, ultima: null });
       expect((await pecas(gente.diego)).some((x) => x.nome === 'Camisa da loja')).toBe(false);
     });
 

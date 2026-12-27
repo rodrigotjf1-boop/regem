@@ -117,10 +117,7 @@ export class SaudeTrabalhoAjustesService {
         on conflict (unidade_id) do update
            set nome = excluded.nome, telefone = excluded.telefone, email = excluded.email, atualizado_por = excluded.atualizado_por,
                atualizado_por_nome = excluded.atualizado_por_nome, atualizado_em = clock_timestamp()`);
-      await anotar(
-        this.auditoria, tx, u, 'clinica', { loja: antes.nomeDaLoja, clinica: nova.nome, ...(antes.clinica && antes.clinica.nome !== nova.nome ? { era: antes.clinica.nome } : {}) },
-        { unidadeId: id },
-      );
+      await anotar(this.auditoria, tx, u, 'clinica', { loja: antes.nomeDaLoja, clinica: nova.nome, ...oQueMudou(antes.clinica, nova) }, { unidadeId: id });
       return 'gravou' as const;
     });
     const [clinica] = await lerClinicas(this.db, u.tenantId, id);
@@ -130,3 +127,16 @@ export class SaudeTrabalhoAjustesService {
 }
 
 const naoAcheiALoja = () => naoAchei('Esta loja não está mais no cadastro.', 'LOJA_NAO_ENCONTRADA');
+
+/**
+ * Para a trilha: o nome que era e qual contato mudou ("mudou o WhatsApp"). É por ele que vão os nomes da equipe, e quem confere precisa ver
+ * a troca. O número e o e-mail não são escritos lá.
+ */
+function oQueMudou(antes: Clinica | null, nova: Clinica): { era?: string; contato?: string } {
+  const de = (o: 'telefone' | 'email', nome: string): string[] => {
+    const era = antes?.[o] ?? null;
+    return era === nova[o] ? [] : [`${era === null ? 'pôs' : nova[o] === null ? 'tirou' : 'mudou'} ${nome}`];
+  };
+  const contato = [...de('telefone', 'o WhatsApp'), ...de('email', 'o e-mail')].join(' e ');
+  return { ...(antes && antes.nome !== nova.nome ? { era: antes.nome } : {}), ...(contato ? { contato } : {}) };
+}

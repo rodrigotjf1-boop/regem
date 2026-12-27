@@ -5,6 +5,7 @@ import { BancoDosPrazos, type LinhaDaConferencia, type LojaDoTeste } from '../pr
 import { mesmaPeca, type Exame, type PecaEntregue, type TreinoFeito } from './contas-da-saude';
 import { EQUIPE_DO_DESENHO } from './equipe-do-desenho.teste-spec';
 import type { Grupo, MotivoDaTroca } from './regras-da-saude';
+import { travaDaEmpresa } from './saude-trabalho.comum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -26,6 +27,10 @@ export async function recusou(p: Promise<unknown> | (() => unknown)): Promise<[n
     return [x.getStatus!(), x.getResponse().code, x.getResponse().message];
   }
 }
+
+/** O fim de cada uma das que correram juntas: "feito" ou o código da recusa, em ordem. */
+export const codigos = (r: ReadonlyArray<PromiseSettledResult<unknown>>): string[] =>
+  r.map((x) => (x.status === 'fulfilled' ? 'feito' : (x.reason.getResponse?.().code ?? x.reason.message))).sort();
 
 /** Quem mexe na tela, com a equipe do desenho gravada pelo apelido dela. */
 export interface CenarioDaSaude {
@@ -56,6 +61,10 @@ export class BancoDaSaude extends BancoDosPrazos {
     this.q(`select detalhe, entidade_id::text as de, unidade_id::text as loja from audit_log where tenant_id = $1 and acao = $2 order by seq desc limit 5`, [this.T, `saude_trabalho_${acao}`]);
   naTrilha = async (acao: string): Promise<number> =>
     (await this.q(`select count(*)::int as n from audit_log where tenant_id = $1 and acao = $2`, [this.T, `saude_trabalho_${acao}`]))[0].n;
+
+  /** Duas ao mesmo tempo, presas atrás da vez da empresa: as duas partem do mesmo estado. */
+  juntas = <V>(...tarefas: Array<() => Promise<V>>): Promise<Array<PromiseSettledResult<V>>> =>
+    this.aoMesmoTempo((c) => c.query('select pg_advisory_xact_lock(hashtext($1), 0)', [travaDaEmpresa(this.T)]), tarefas);
 
   override async montar(): Promise<void> {
     await super.montar();
