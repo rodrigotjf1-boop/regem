@@ -20,6 +20,9 @@ const DE_SAUDE: readonly RegExp[] = [
   /\b(?:remedi|medicament|medicac|comprimid|antibiotic|insulin|quimioterap|calmante|psiquiatr)\w*/,
 ];
 
+/** Quem diz que alguém está apto é o médico, no papel dele. Aqui se repete só se o papel diz que pode ou não pode trabalhar na função. */
+export const DIZ_QUEM_ESTA_APTO = /(?<!\p{L})(?:in)?apt[oa]s?(?!\p{L})/iu;
+
 /** A palavra de saúde que o texto traz, ou nula. */
 export function falaDeSaude(texto: string): string | null {
   const t = simples(texto);

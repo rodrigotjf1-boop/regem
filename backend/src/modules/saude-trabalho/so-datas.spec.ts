@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { getMetadataStorage } from 'class-validator';
 import * as ts from 'typescript';
 import * as portas from './dto/saude-trabalho.dto';
-import { falaDeSaude } from './so-datas';
+import { DIZ_QUEM_ESTA_APTO, falaDeSaude } from './so-datas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -43,11 +43,10 @@ function lerCodigo(arquivo: string, conteudo: string): Achado[] {
   return achados;
 }
 
-const APTO = /(?<!\p{L})(?:in)?apt[oa]s?(?!\p{L})/iu;
 function oQueNaoPode({ onde, o, frase }: Achado): string[] {
   const palavra = falaDeSaude(frase);
   return [
-    ...(palavra ? [`${onde} · fala de saúde ("${palavra}"): ${frase}`] : []), ...(o === 'texto' && APTO.test(frase) ? [`${onde} · diz quem está apto: ${frase}`] : []),
+    ...(palavra ? [`${onde} · fala de saúde ("${palavra}"): ${frase}`] : []), ...(o === 'texto' && DIZ_QUEM_ESTA_APTO.test(frase) ? [`${onde} · diz quem está apto: ${frase}`] : []),
     ...(o === 'texto' && /[—–]/.test(frase) ? [`${onde} · tem travessão: ${frase}`] : []),
   ];
 }
