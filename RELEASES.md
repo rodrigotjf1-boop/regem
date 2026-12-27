@@ -22,6 +22,17 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Prazos das pessoas e sindicato, fases D1 a D3 (27/12; mig 625, só nuvem) — depois do `.exe` 1.30.24; vale na nuvem com o
+  deploy do merge, desligada até `PRAZOS_DAS_PESSOAS=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede `.exe`: as
+  oito tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Com ela ligada: o item Pessoas › Prazos e
+  sindicato, para o presidente e, se ele deixar, para o gerente da loja; as férias, a experiência, a rescisão, os afastamentos, a
+  licença do pai, o piso e o reajuste, cada um com a data da lei e o último dia seguro; os papéis da renovação, do encerramento e do
+  aviso de férias em duas vias; o recado à contabilidade pelo WhatsApp de quem manda; a conta de "Antes de desligar", só do
+  presidente; os dados que faltam, na tela ou pela planilha; e a convenção do sindicato, conferida campo a campo, com o salário de cada
+  função contra o piso. Vale já no deploy, com a frente desligada: na Auditoria, a gerência deixa de ver as linhas que são só do
+  presidente (hoje, nenhuma existe), e em Pessoas › Gerenciamento de ponto as datas "De" e "Até" do Espelho cabem inteiras no campo
+  (na tela do servidor da loja, só com o `.zip`). Sem APK. Os avisos do Mister e a gorjeta vêm nas fases seguintes.
+
 - **O ajuste que a pessoa muda enquanto outro salva não se perde mais (27/12; ERR-2043) — depois do `.exe` 1.30.24; vale na nuvem com o
   deploy do merge; na tela do servidor da loja, com o próximo `.zip`.** Em 14 telas de ajustes (Atendimento, Contratação, Tempo estimado,
   Conferência fiscal, Certidões e caixas, Leitor de documentos, Mister, Clube, Página de vagas, Loja, Produção & KDS e Contas a pagar), a

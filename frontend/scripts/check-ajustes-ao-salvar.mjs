@@ -20,6 +20,7 @@ const DO_SEU_JEITO = {
   'components/cozinha/ajustes-da-cozinha.tsx': '`juntarCampos`, campo a campo',
   'components/financeiro/agenda/ajustes-da-agenda.tsx': 'guarda só o que foi mexido, e salva num diálogo que cobre a tela',
   'components/financeiro/contas/ajustes-das-contas.tsx': 'um ajuste só, comparado com o que foi enviado',
+  'components/prazos-pessoas/ajustes-dos-prazos.tsx': 'guarda só o que foi mexido, e tira o que foi enviado',
 };
 
 const arquivos = readdirSync(src, { recursive: true })
