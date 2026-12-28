@@ -1749,6 +1749,7 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
           { id: banco.centro.id, loja: 'Loja Centro', texto: 'Ainda não definida. O Regem só soma.' },
           { id: banco.norte.id, loja: 'Loja Norte', texto: 'Ainda não definida. O Regem só soma.' },
         ],
+        diaSeguro: { texto: 'Ligado', onde: { texto: 'Mister › Avisos e relatórios', rota: '/mister?parte=avisos' } },
       });
       const r = await ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 0, afastamentoCom: 10 });
       expect(r).toMatchObject({ feito: true, repetido: false, ajustes: { valores: { ...DE_FABRICA, feriasJuntas: 0, afastamentoCom: 10 } } });
@@ -1764,8 +1765,10 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
         await recusaDe(mudar(ruim), 'CORPO_INVALIDO');
       await recusaDe(ajustes.ler(c.gerente), 'SO_PRESIDENTE');
       await recusaDe(mudar({ gerenciaVe: true }, c.gerente), 'SO_PRESIDENTE');
-      // Os de uma empresa não são os da outra.
-      expect((await ajustes.ler(await banco.usuario(T2, 'Outra Presidente', 'presidente', null))).valores).toEqual(DE_FABRICA);
+      // Os de uma empresa não são os da outra, nem o aviso que ela desligou no Mister.
+      await q(`insert into mister_aviso_regra (tenant_id, tipo, ligado) values ($1, 'prazo_dia_seguro', false), ($1, 'prazo_da_equipe', true)`, [T]);
+      const daOutra = await ajustes.ler(await banco.usuario(T2, 'Outra Presidente', 'presidente', null));
+      expect([daOutra.valores, daOutra.diaSeguro.texto, (await ajustes.ler(c.presidente)).diaSeguro.texto]).toEqual([DE_FABRICA, 'Ligado', 'Desligado']);
     });
 
     it('os da gorjeta moram na tabela dela, salvam no mesmo toque dos outros e entram na mesma versão', async () => {

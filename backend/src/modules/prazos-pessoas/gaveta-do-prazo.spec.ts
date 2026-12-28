@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DE_FABRICA } from './ajustes';
-import { avisoDeHoje, marcasDoAviso } from './avisos-dos-prazos';
+import { avisoDeHoje, diaSeguroNosAjustes, marcasDoAviso } from './avisos-dos-prazos';
 import { SAIDA_DO_INTERMITENTE } from './conta-da-saida';
 import { CENTRO, COM_VALORES, CONVENCAO, daqui, EQUIPE, HOJE, NORTE, pessoa, RIO, SEM_VALORES } from './equipe-do-prototipo.teste-spec';
 import { datasDasFerias } from './ferias';
@@ -252,6 +252,12 @@ describe('o que avisar', () => {
     expect(avisoDeHoje(elisa, DE_FABRICA, '2027-01-10')).toMatchObject({ marca: '60' });
     // Pedir para lembrar não faz avisar o que os ajustes calaram.
     expect(marcas({ ...linhaDaConvencao(CONVENCAO, HOJE, COM_VALORES)!, lembrarEm: HOJE }, { ...DE_FABRICA, lembrarDoReajuste: false })).toEqual([]);
+  });
+
+  it('nos Ajustes, o último dia seguro aparece como está no Mister; com o sim do dono, ele perde o caminho e ganha o cadeado', () => {
+    const onde = { texto: 'Mister › Avisos e relatórios', rota: '/mister?parte=avisos' };
+    expect([diaSeguroNosAjustes(true), diaSeguroNosAjustes(false)]).toEqual([{ texto: 'Ligado', onde }, { texto: 'Desligado', onde }]);
+    expect(diaSeguroNosAjustes(false, true)).toEqual({ texto: 'Sempre avisa', onde: null });
   });
 });
 

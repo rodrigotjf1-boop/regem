@@ -1,6 +1,7 @@
 import type { AuthUser } from '../../auth/auth-user';
 import { titulos, type Dita, type MisterDosPrazos } from './banco-dos-prazos-no-mister.teste-spec';
 import { MisterAcoesService } from './mister-acoes.service';
+import type { NivelDoMister } from './mister-agente.regras';
 import type { QuemMandou, QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService, type EscopoDoMister } from './mister-ferramentas.service';
 import { MisterMidiaService } from './mister-midia.service';
@@ -107,7 +108,7 @@ export class ConversaDosPrazos {
       const dono = [...this.donos.entries()].find(([prefixo]) => id.startsWith(prefixo))?.[1];
       const quem: QuemTocou = {
         telefone: this.mister.telefoneDe(u), wamid: `wamid.toque-${++this.vezes}`,
-        vinculos: [{ tenantId: u.tenantId, colaboradorId: u.colaboradorId!, unidadeId: u.unidadeId ?? null, nivel: u.categoria as string, empresa: 'Exemplo Alimentos' }],
+        vinculos: [{ tenantId: u.tenantId, colaboradorId: u.colaboradorId!, unidadeId: u.unidadeId ?? null, nivel: u.categoria as NivelDoMister, empresa: 'Exemplo Alimentos' }],
       };
       if (!(await dono?.(id, quem))) throw new Error(`ninguém cuidou do botão "${titulo}"`);
     });
@@ -121,7 +122,7 @@ export class ConversaDosPrazos {
     const id = `midia-${++this.vezes}`;
     this.mister.midias.set(id, arquivo);
     this.leitura = o.leitura ?? null;
-    const quem: QuemMandou = { telefone: this.mister.telefoneDe(u), tenantId: u.tenantId, colaboradorId: u.colaboradorId!, unidadeId: u.unidadeId ?? null, nivel: u.categoria as string, nome: 'Pessoa' };
+    const quem: QuemMandou = { telefone: this.mister.telefoneDe(u), tenantId: u.tenantId, colaboradorId: u.colaboradorId!, unidadeId: u.unidadeId ?? null, nivel: u.categoria as NivelDoMister, nome: 'Pessoa' };
     let fim: unknown;
     const ditas = await this.dizendo(async () => {
       fim = await this.midia.olhar(quem, { tipo: 'documento', id, mime: 'application/pdf', legenda: o.legenda ?? null, encaminhada: false } as any, `wamid.${id}`);

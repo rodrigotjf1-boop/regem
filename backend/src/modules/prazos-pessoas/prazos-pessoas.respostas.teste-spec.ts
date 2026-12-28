@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { escreverXlsx } from '../../common/escrever-planilha';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
+import { diaSeguroNosAjustes } from './avisos-dos-prazos';
 import type { BancoDosPrazos, Cenario } from './banco-dos-prazos.teste-spec';
 import { guardarPeloNome, type Como, type Pedir } from './porta-dos-prazos.teste-spec';
 
@@ -125,6 +126,11 @@ export async function gravarRespostas(banco: BancoDosPrazos, porta: PortaDaApi, 
     ['convencao', { consulta: { assunto: 'convencao' } }],
   ]);
   await certo('ajustes', P, 'GET /ajustes');
+  // O aviso do último dia seguro desligado no Mister e, depois do sim do dono, sem como desligar.
+  await q(`insert into mister_aviso_regra (tenant_id, tipo, ligado) values ($1, 'prazo_dia_seguro', false)`, [T]);
+  const desligado = await certo('ajustes · aviso desligado', P, 'GET /ajustes');
+  doRoteiro('ajustes · sempre avisa', { ...desligado, diaSeguro: diaSeguroNosAjustes(false, true) });
+  await banco.esvaziar(['mister_aviso_regra']);
 
   // A planilha: um que entra inteiro, um com uma linha que não deu para ler, um diferente, um igual, e quem não é da equipe.
   const planilha = escreverXlsx([

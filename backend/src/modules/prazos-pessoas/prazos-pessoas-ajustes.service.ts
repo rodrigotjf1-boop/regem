@@ -6,11 +6,12 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import type { OndeFica } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { AJUSTES_DA_GORJETA, type AjustesDosPrazos } from './ajustes';
+import { diaSeguroNosAjustes, type AvisoNosAjustes } from './avisos-dos-prazos';
 import { SalvarAjustesDto } from './dto/prazos-pessoas.dto';
 import { regraNosAjustes } from './gorjeta/gorjeta-na-tela';
 import { lerRegraDeCadaLoja } from './gorjeta/gorjeta.leitura';
 import {
-  anotar, conflito, empresaEContador, exigirDisponivel, exigirPresidente, lerAjustes, naVezDaEmpresa, quemFaz, recusa, versaoDe, type Executor,
+  anotar, conflito, empresaEContador, exigirDisponivel, exigirPresidente, lerAjustes, linhas, naVezDaEmpresa, quemFaz, recusa, versaoDe, type Executor,
 } from './prazos-pessoas.comum';
 import { CADASTRO_DO_CONTADOR } from './textos';
 
@@ -24,6 +25,14 @@ export interface AjustesNaTela {
   contador: { nome: string | null; temWhatsapp: boolean; onde: OndeFica };
   /** Como cada loja divide a gorjeta. A regra é por loja e se muda na parte "Gorjeta": aqui só se lê. */
   gorjeta: { id: string; loja: string; texto: string }[];
+  /** O aviso do último dia seguro da rescisão e das férias. Liga e desliga no Mister: aqui só se lê. */
+  diaSeguro: AvisoNosAjustes;
+}
+
+/** Sem escolha da empresa, ele nasce ligado. */
+async function diaSeguroLigado(ex: Executor, tenantId: string): Promise<boolean> {
+  const [regra] = linhas(await ex.execute(sql`select ligado from mister_aviso_regra where tenant_id = ${tenantId}::uuid and tipo = 'prazo_dia_seguro'`));
+  return regra?.ligado !== false;
 }
 
 /** Sempre na mesma ordem: a versão é a do que a tela mostrou. */
@@ -75,6 +84,7 @@ export class PrazosPessoasAjustesService {
       versao: versaoDosAjustes(valores), valores,
       contador: { nome: contador?.nome ?? null, temWhatsapp: !!contador?.whatsapp, onde: CADASTRO_DO_CONTADOR },
       gorjeta: lojas.map((l) => ({ id: l.id, loja: l.nome, texto: regraNosAjustes(l.regra) })),
+      diaSeguro: diaSeguroNosAjustes(await diaSeguroLigado(this.db, u.tenantId)),
     };
   }
 

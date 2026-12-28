@@ -3,6 +3,7 @@
 // - sem a regra, a tela só soma: nenhuma parte sugerida, e a pergunta à contabilidade com o PIN;
 // - a regra da loja, em gaveta: de onde ela vem, os pontos de cada função, até quanto fica na loja, a que mudou no meio e a que não chegou;
 // - o mês: tudo o que o servidor escreveu está na tela, a soma das partes é o total, trocar de mês e de loja, a leitura que falha ou se atrasa;
+// - o link do aviso do mês, que já abre na loja e no mês dele; a loja e o mês que saíram da lista; o endereço torto;
 // - o fechamento com o PIN (errado, bloqueado, ainda não criado), a conta que mudou no meio, o que já estava fechado e a resposta que se perdeu;
 // - depois de fechado: a folha, mandar de novo, baixar, o que mudou depois e reabrir com o motivo;
 // - faltando o ponto de alguém: ninguém tem parte, e deixar de fora leva a pessoa na conta, na planilha e no fechamento;
@@ -186,6 +187,9 @@ async function aRegra({ abrir, fim, ok }) {
 }
 
 // ── o mês ────────────────────────────────────────────────────────────────────────────────
+const LOJA_FORA = { rota: `GET ${G}`, status: 404, corpo: { statusCode: 404, code: 'LOJA_NAO_ENCONTRADA', message: 'Esta loja não está aqui. Atualize a tela.' } };
+const MES_FORA = { rota: `GET ${G}`, status: 400, corpo: { statusCode: 400, code: 'MES_FORA', message: 'Escolha um mês de dezembro de 2025 a dezembro de 2026.' } };
+
 async function oMes({ abrir, fim, ok }) {
   for (const w of [1280, 375]) {
     const a = await abrir(w);
@@ -224,7 +228,7 @@ async function oMes({ abrir, fim, ok }) {
   ok(await leu(S, `?mes=${MES}&loja=${NORTE}`), `outra loja: vai ao servidor — ${leituras(S).at(-1)}`);
   v = await mostra(page, 'mês · Loja Norte');
   ok(v.ok, `outra loja: a página dela — faltou ${v.faltou}`);
-  S.falhas.push({ rota: `GET ${G}`, status: 404, corpo: { statusCode: 404, code: 'LOJA_NAO_ENCONTRADA', message: 'Esta loja não está aqui. Atualize a tela.' } });
+  S.falhas.push(LOJA_FORA);
   await page.locator('#gorjeta-mes').selectOption(EM_CURSO);
   ok((await leu(S, `?mes=${EM_CURSO}`)) && (await mostra(page, 'mês · em curso')).ok, `loja que não está no outro mês: abre a primeira dele — ${leituras(S).slice(-2).join(' | ')}`);
 
@@ -245,6 +249,28 @@ async function oMes({ abrir, fim, ok }) {
   ok((await mostra(page, 'mês · sem taxa')).ok && (await page.locator('#gorjeta-mes').inputValue()) === SEM_TAXA, 'leitura atrasada: a que chega depois não troca a tela');
   ok(!S.envios.length, `mês: olhar não grava nada — ${S.envios.map((e) => e.rota).join(' | ')}`);
   await fim('mês', a);
+}
+
+// ── o link do aviso do mês ───────────────────────────────────────────────────────────────
+async function oLinkDoAviso({ abrir, fim, ok }) {
+  /** [o caso, o endereço, o que o servidor recusa antes, as leituras, a página que fica] */
+  const CASOS = [
+    ['da loja e do mês dele', `&loja=${NORTE}&mes=${MES}`, [], [`?mes=${MES}&loja=${NORTE}`], 'mês · Loja Norte'],
+    ['da loja que fechou', `&loja=${NORTE}&mes=${MES}`, [LOJA_FORA], [`?mes=${MES}&loja=${NORTE}`, `?mes=${MES}`], 'mês'],
+    ['do mês que saiu da lista', `&loja=${CENTRO}&mes=2025-10`, [MES_FORA], [`?mes=2025-10&loja=${CENTRO}`, `?loja=${CENTRO}`], 'mês'],
+    ['torto', '&loja=centro&mes=2026-13', [], [''], 'mês'],
+  ];
+  for (const [nome, mais, falhas, esperadas, pagina] of CASOS) {
+    const a = await abrir(1280, { S: servidor({ falhas: [...falhas] }), caminho: `${TELA}${mais}` });
+    const v = await mostra(a.page, pagina);
+    ok(v.ok && leituras(a.S).join(' ') === esperadas.join(' '), `link ${nome}: abre "${pagina}" — leu ${leituras(a.S).join(' e ')}; faltou ${v.faltou}`);
+    if (nome === 'da loja e do mês dele') {
+      ok(a.page.url().endsWith(TELA), 'link: depois de lido, a loja e o mês saem do endereço');
+      await a.page.locator('#gorjeta-loja').selectOption(CENTRO);
+      ok((await mostra(a.page, 'mês')).ok, 'link: dali em diante, quem diz a loja e o mês são os seletores');
+    }
+    await fim(`link ${nome}`, a);
+  }
 }
 
 // ── fechar com o PIN ─────────────────────────────────────────────────────────────────────
@@ -769,7 +795,7 @@ async function oLayout({ abrir, fim, ok, foto, larguras }) {
   await fim('trocar de largura', a);
 }
 
-const BLOCOS = [semARegra, aRegra, oMes, oFechamento, depoisDeFechado, faltaOPonto, osVinte, outrosMeses, oGerente, aPessoa, osEstados, osAjustes, aVirada, oLayout];
+const BLOCOS = [semARegra, aRegra, oMes, oLinkDoAviso, oFechamento, depoisDeFechado, faltaOPonto, osVinte, outrosMeses, oGerente, aPessoa, osEstados, osAjustes, aVirada, oLayout];
 export default async function roteiroDaGorjeta({ nav, base, ok, foto, larguras }) {
   const padrao = { servidor, token: PRESIDENTE, caminho: TELA, espera: TITULO };
   await osBlocos(BLOCOS, { ...paginas({ nav, base, ok, ligar: ligarServidor, loja: CENTRO, agora: AGORA, padrao }), ok, foto, larguras });

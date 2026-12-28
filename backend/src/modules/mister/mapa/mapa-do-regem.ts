@@ -1628,7 +1628,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/notas-compra/{id}/avisar-presidente', marca: 'tela', frase: 'notas de compra: pedir ao Mister para avisar o presidente de uma nota que espera a resposta dele' },
   { rota: 'POST /api/v1/notas-compra/{id}/responder', marca: 'pin', frase: 'notas de compra: responder à SEFAZ — a Ciência desta nota, Confirmação, Desconhecimento ou Operação não realizada (só o presidente, com o PIN de aprovação)' },
   { rota: 'POST /api/v1/notas-compra/confirmar-lote', marca: 'pin', frase: 'notas de compra: confirmar na SEFAZ, de uma vez, as notas que bateram com o pedido e com o recebimento conferido (só o presidente, um PIN de aprovação para todas)' },
-  { rota: 'GET /api/v1/prazos-pessoas', marca: 'le', frase: 'prazos das pessoas: férias, experiência, rescisão, afastamento, licença, piso e reajuste de cada pessoa, com a data e o último dia seguro (traz nomes de pessoas: o Mister não lê)', pessoal: true },
+  { rota: 'GET /api/v1/prazos-pessoas', marca: 'le', frase: 'prazos das pessoas: férias, experiência, rescisão, afastamento, licença, piso e reajuste de cada pessoa, com a data e o último dia seguro (traz nomes de pessoas: por aqui o Mister não lê)', pessoal: true },
   { rota: 'GET /api/v1/prazos-pessoas/disponivel', marca: 'interna', frase: 'prazos das pessoas: se a tela existe nesta conta e para esta pessoa (o item do menu só aparece com ela)' },
   { rota: 'GET /api/v1/prazos-pessoas/pin', marca: 'interna', frase: 'prazos das pessoas: qual PIN os diálogos pedem' },
   { rota: 'GET /api/v1/prazos-pessoas/prazos/{id}', marca: 'le', frase: 'prazos das pessoas: um prazo aberto, com as datas, a conta, o que conferir e o que aconteceu', pessoal: true, valores: true },

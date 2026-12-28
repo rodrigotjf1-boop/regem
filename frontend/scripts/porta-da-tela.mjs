@@ -230,6 +230,7 @@ const ONDE = {
   'Delivery › WhatsApp': () => temNoMenu('WhatsApp'),
   'Financeiro › Pacote do contador': () => temNoMenu('Pacote do contador'),
   'Mister › Pessoas': () => temNoMenu('Mister'),
+  'Mister › Avisos e relatórios': () => temNoMenu('Mister') && doFront('app', 'mister', 'page.tsx').includes("avisos: 'Avisos e relatórios'"),
 };
 /** V65: cada caminho de menu escrito nestes arquivos, da tela e do servidor, existe com esse nome. Devolve quantos achou. */
 export function conferirOsCaminhos(arquivos) {

@@ -800,8 +800,11 @@ async function osAjustes({ abrir, fim, ok }) {
   const chaveDo = (nome) => main.getByRole('switch', { name: inteiro(nome) });
   await page.locator('#prazos-abrir-ajustes').click();
   ok((await focoEm(page, 'prazos-ajustes-titulo')) && page.url().endsWith('?parte=ajustes'), 'ajustes: abrem com o cursor no título, e o endereço guarda a parte');
-  let t = await chega(main, ['Os avisos', 'Férias', 'Gorjeta', 'Quem vê o quê', 'A contabilidade', 'Rita Moraes, Contábil Horizonte', 'Nunca é perguntado nem guardado', 'Sempre com o PIN', 'Sempre na lista', 'Só você, com o PIN']);
+  let t = await chega(main, ['Os avisos', 'Eles saem pelo Mister, no WhatsApp de quem se ligou a ele.', 'Férias', 'Gorjeta', 'Quem vê o quê', 'A contabilidade', 'Rita Moraes, Contábil Horizonte', 'Nunca é perguntado nem guardado', 'Sempre com o PIN', 'Só você, com o PIN']);
   ok(t.ok, `ajustes: os cinco grupos, com o que não se desliga — faltou ${t.faltam.join(' | ')}`);
+  const diaSeguro = (p) => grupo(p, 'Último dia seguro da rescisão e das férias');
+  t = await chega(diaSeguro(page), ['Ligado', 'Muda em Mister › Avisos e relatórios']);
+  ok(t.ok && (await elo(diaSeguro(page), 'Mister › Avisos e relatórios').getAttribute('href')) === '/mister?parte=avisos', `ajustes: o último dia seguro, como está no Mister, com o caminho — faltou ${t.faltam.join(' | ')}`);
   await page.locator(AJUSTE('primeiroAvisoDeFerias')).selectOption('120');
   await chaveDo('Lembrar do reajuste').click();
   ok((await chega(main, ['2 alterações ainda não salvas'])).ok && !S.envios.length, 'ajustes: conta o que mudou, sem gravar');
@@ -832,6 +835,13 @@ async function osAjustes({ abrir, fim, ok }) {
   await botao(b.page.locator('main'), 'Tentar de novo').click();
   ok((await chega(b.page.locator('main'), ['Ninguém no cadastro ainda'])).ok, 'ajustes: sem contador no cadastro, diz que falta');
   await fim('ajustes sem contador', b);
+
+  // o aviso que a empresa desligou no Mister e, se um dia ele não se desligar, o cadeado no lugar do caminho
+  for (const [nome, frase, caminhos] of [['ajustes · aviso desligado', 'Desligado', 1], ['ajustes · sempre avisa', 'Sempre avisa', 0]]) {
+    const x = await abrir(1280, { S: servidor({ ajustes: nome }), caminho: `${TELA}?parte=ajustes`, espera: '#prazos-ajustes-titulo' });
+    ok((await chega(diaSeguro(x.page), [frase])).ok && (await diaSeguro(x.page).getByRole('link').count()) === caminhos, `${nome}: o último dia seguro diz "${frase}"`);
+    await fim(nome, x);
+  }
 
   const c = await abrir(1280, { S: doGerente(), token: GERENTE, caminho: `${TELA}?parte=ajustes`, espera: 'main' });
   ok((await chega(c.page.locator('main'), ['Estes ajustes são do presidente'])).ok && !c.S.doPresidente.length, 'ajustes: o gerente não os abre nem os pede');

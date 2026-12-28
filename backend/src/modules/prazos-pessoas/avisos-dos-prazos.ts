@@ -1,6 +1,8 @@
+import type { OndeFica } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import type { AjustesDosPrazos } from './ajustes';
 import { somarDias } from './contas-dos-prazos';
 import type { LinhaDoPrazo, TipoDePrazo } from './linhas-dos-prazos';
+import { NOS_AVISOS_DO_MISTER } from './textos';
 
 // O QUE AVISAR, e quando (protótipo, "As regras e quando ele avisa"): funções puras sobre as MESMAS linhas da tela. Aqui não sai mensagem
 // nenhuma: o que ela diz está em `frases-do-aviso.ts`, e quem manda é a volta dos avisos do Mister (`mister/mister-avisos-prazos.ts`), que
@@ -12,6 +14,14 @@ import type { LinhaDoPrazo, TipoDePrazo } from './linhas-dos-prazos';
  * em `AVISOS_OBRIGATORIOS` (`mister/mister-travas.ts`); a spec do Mister cobra os dois juntos.
  */
 export const OS_DOIS_NAO_SE_DESLIGAM: boolean = false;
+
+/** Como os Ajustes dizem este aviso. Sem `onde`, ele não se muda em lugar nenhum, e a tela põe o cadeado. */
+export interface AvisoNosAjustes {
+  texto: string;
+  onde: OndeFica | null;
+}
+export const diaSeguroNosAjustes = (ligado: boolean, semDesligar = OS_DOIS_NAO_SE_DESLIGAM): AvisoNosAjustes =>
+  semDesligar ? { texto: 'Sempre avisa', onde: null } : { texto: ligado ? 'Ligado' : 'Desligado', onde: NOS_AVISOS_DO_MISTER };
 
 export interface MarcaDoAviso {
   marca: string;

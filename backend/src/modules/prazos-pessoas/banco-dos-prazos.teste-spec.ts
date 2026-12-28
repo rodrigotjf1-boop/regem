@@ -32,7 +32,7 @@ export const SO_O_RELOGIO: any[] = [
 const PASTA = join(__dirname, '../../../../database/migrations');
 /** Na ordem em que a nuvem as recebeu. */
 const CADEIA = [
-  '389_vagas_e_candidatos', '397_candidato_distancia', '427_candidato_confirmacao', '430_vaga_abertura', '461_calendario_da_loja',
+  '389_vagas_e_candidatos', '397_candidato_distancia', '419_mister_avisos', '427_candidato_confirmacao', '430_vaga_abertura', '461_calendario_da_loja',
   '576_colaborador_dados_pessoais', '580_pre_entrevista', '581_vaga_clt', '583_admissao', '584_contrato', '588_ponto_secullum',
   '598_mister_pin_de_aprovacao', '602_vencimentos', '617_leitor_de_documentos',
 ];
@@ -43,7 +43,7 @@ export const A_DA_GORJETA = '636_gorjeta_do_mes';
 const ENTRE_UM_E_OUTRO = [
   'gorjeta_evento', 'gorjeta_parte', 'gorjeta_fechamento', 'gorjeta_funcao', 'gorjeta_regra', 'gorjeta_ajuste',
   'prazo_pessoa_evento', 'prazo_pessoa_comprovante', 'prazo_pessoa_ferias', 'prazo_pessoa_convencao_loja', 'prazo_pessoa_convencao',
-  'prazo_pessoa_dados', 'prazo_pessoa_ajuste', 'prazo_pessoa_pin', 'mister_aprovacao', 'vencimento_papel', 'contrato_envelope', 'admissao',
+  'prazo_pessoa_dados', 'prazo_pessoa_ajuste', 'prazo_pessoa_pin', 'mister_aprovacao', 'mister_aviso_regra', 'vencimento_papel', 'contrato_envelope', 'admissao',
   'ponto_afastamento', 'funcao_piso', 'evento_loja', 'comanda', 'tarefa_instancia', 'ponto_marcacao', 'secullum_marcacao', 'dia_especial', 'escala_alocacao', 'escala_regra',
   'contador', 'colaborador',
 ];

@@ -24,15 +24,14 @@ import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 // as da saúde e segurança por cima. Os serviços são os de verdade; de mentira, só o WhatsApp (guarda o que sairia) e o relógio.
 
 const POR_CIMA = [
-  '215_whatsapp_mensagem', '342_robo_pausa_e_config', '415_ia_por_empresa', '417_mister_numero_e_entrada', '418_mister_perguntas', '419_mister_avisos',
-  '424_mister_avaliacao', '428_mister_proposta', '433_mister_proposta_link', '439_mister_documento', '440_mister_conversa_config', '446_mister_aviso_valores',
+  '215_whatsapp_mensagem', '342_robo_pausa_e_config', '415_ia_por_empresa', '417_mister_numero_e_entrada', '418_mister_perguntas', '424_mister_avaliacao',
+  '428_mister_proposta', '433_mister_proposta_link', '439_mister_documento', '440_mister_conversa_config', '446_mister_aviso_valores',
   '472_mister_regra', '476_mister_sessao_pin', '478_mister_padrao', '484_mister_aparelho', '507_mister_pin_falado', '518_mister_documento_codigo_unico',
   '590_convocacao', '592_mister_diario', '595_mister_para_voce', '607_uniforme_da_loja', '632_saude_e_seguranca',
 ];
 /** O que é da empresa; o que é da pessoa sai com ela. */
 const DAQUI = [
-  'mister_proposta', 'mister_documento', 'mister_aviso', 'mister_aviso_regra', 'mister_mensagem', 'mister_conversa', 'mister_conversa_config', 'mister_vinculo', 'sst_ajuste',
-  'sst_funcao_grupo',
+  'mister_proposta', 'mister_documento', 'mister_aviso', 'mister_mensagem', 'mister_conversa', 'mister_conversa_config', 'mister_vinculo', 'sst_ajuste', 'sst_funcao_grupo',
 ];
 
 export class BancoDosPrazosNoMister extends BancoDaGorjeta {

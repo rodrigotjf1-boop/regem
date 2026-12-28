@@ -66,7 +66,7 @@ try {
     [/^recados$/, 'RecadoNaTela', cada],
     [/^recado · /, 'RecadoNaTela'],
     [/^recado mandado( ·|$)/, 'RecadoMandado'],
-    [/^ajustes$|^ajustes · sem contador$/, 'AjustesNaTela'],
+    [/^ajustes$|^ajustes · (sem contador|aviso desligado|sempre avisa)$/, 'AjustesNaTela'],
     [/^ajustes · salvos$/, 'AjustesNaTela', (x) => [['', x.ajustes]]],
     [/^planilha$/, 'PreviaDaPlanilha'],
     [/^feito · /, 'Feito'],

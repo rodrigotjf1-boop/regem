@@ -19,7 +19,7 @@ import { doErro } from './use-envio';
 
 // PRAZOS E SINDICATO › AJUSTES (protótipo `mockups/regem-prazos-das-pessoas.html`, aba "Ajustes"), só do presidente, no modelo de
 // Configurações. O que não se desliga aparece com o cadeado e a frase, e não tem campo nem aqui nem no servidor. A regra da gorjeta é por loja e
-// se muda na parte dela. Os avisos no celular ainda não saem: a tela diz isso, em vez de prometer.
+// se muda na parte dela. Os avisos saem pelo Mister, e é lá que se liga, desliga e escolhe quem recebe: aqui ficam só os dias de cada um.
 
 const ID = 'prazos-ajustes';
 type Chave = keyof ValoresDosAjustes;
@@ -42,11 +42,27 @@ const travado = (id: string, rotulo: string, ajuda: string, frase: string): Ajus
   ),
 });
 
-function grupos({ contador, gorjeta }: AjustesNaTela, aoAbrirAGorjeta: () => void): GrupoDeAjustes[] {
+/** O aviso do último dia seguro, como está no Mister. Se um dia ele não se desligar, o servidor deixa de dizer onde, e vem o cadeado. */
+function doDiaSeguro({ texto, onde }: AjustesNaTela['diaSeguro']): Ajuste {
+  const item = travado('segura', 'Último dia seguro da rescisão e das férias', 'Perder um custa um salário. Perder o outro, férias em dobro.', texto);
+  if (!onde) return item;
+  return {
+    ...item,
+    palavras: `${texto} Mister`,
+    desenhar: () => (
+      <span className="block min-w-0 break-words text-sm">
+        <b className="block">{texto}</b>
+        Muda em <LinkDoRegem onde={onde} />
+      </span>
+    ),
+  };
+}
+
+function grupos({ contador, gorjeta, diaSeguro }: AjustesNaTela, aoAbrirAGorjeta: () => void): GrupoDeAjustes[] {
   return [
     {
       titulo: 'Os avisos',
-      nota: 'Estes dias ficam guardados para os avisos no celular, que ainda não saem. Até lá, os prazos aparecem só nesta tela. O dos afastamentos já vale: é nele que a pessoa entra na lista.',
+      nota: 'Eles saem pelo Mister, no WhatsApp de quem se ligou a ele. Quem recebe, e se o aviso fica ligado, você escolhe em Mister › Avisos e relatórios. O dia dos afastamentos vale também nesta tela: é nele que a pessoa entra na lista.',
       itens: [
         {
           id: 'avisoDaExperiencia', rotulo: 'Fim da experiência', ajuda: 'Conta do 45º e do 90º dia.', tipo: 'selecao',
@@ -61,7 +77,7 @@ function grupos({ contador, gorjeta }: AjustesNaTela, aoAbrirAGorjeta: () => voi
           opcoes: [{ v: '10', rotulo: 'No 10º dia' }, { v: '13', rotulo: 'No 13º dia' }],
         },
         { id: 'lembrarDoReajuste', rotulo: 'Lembrar do reajuste', ajuda: '60, 30 e 7 dias antes da data-base.', tipo: 'chave' },
-        travado('segura', 'Último dia seguro da rescisão e das férias', 'Perder um custa um salário. Perder o outro, férias em dobro.', 'Sempre na lista'),
+        doDiaSeguro(diaSeguro),
       ],
     },
     {
