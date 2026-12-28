@@ -112,6 +112,8 @@ export interface Autor {
   colaboradorId: string | null;
   categoria: string | null;
   nome?: string | null;
+  /** Pela conversa com o Mister: a auditoria mostra por onde foi. */
+  origem?: 'mister';
 }
 /** O nome de quem fez: o do acesso; sem ele, o do cadastro. */
 export const nomeDoAutor = (q: Autor): SQL =>

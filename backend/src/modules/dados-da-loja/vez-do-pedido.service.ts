@@ -128,7 +128,7 @@ export class VezDoPedidoService {
     const escondida = (SO_DO_PRESIDENTE as readonly string[]).includes(acao);
     await this.auditoria.registrarNaTransacao(tx, {
       tenantId: quem.tenantId, atorId: quem.colaboradorId, atorPerfil: quem.categoria, tipo: 'lgpd', acao: `${escondida ? SO_O_PRESIDENTE_LE : ''}${acao}`, unidadeId: de?.lojaId ?? null,
-      ...(de ? { entidadeTipo: de.tipo, entidadeId: de.id } : {}), detalhe,
+      ...(de ? { entidadeTipo: de.tipo, entidadeId: de.id } : {}), detalhe, origem: quem.origem ?? 'web',
     });
   }
 }

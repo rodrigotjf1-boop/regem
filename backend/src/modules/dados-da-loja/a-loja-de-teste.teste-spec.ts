@@ -22,6 +22,7 @@ import { CasosLeituraService } from './casos-leitura.service';
 import { CasosService } from './casos.service';
 import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
+import { DadosPeloMisterService } from './dados-pelo-mister.service';
 import { FolhaService } from './folha.service';
 import { GravacaoService } from './gravacao.service';
 import { PapeisService } from './papeis.service';
@@ -104,13 +105,16 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   // "Perdi o celular" é do Mister e se pega na hora, como no app: aqui, o serviço de verdade dele.
   const perdiOCelular = new MisterVinculoService(db, new MisterNumeroService(db), auditoria);
   const pedidos = new PedidosService(db, vez, recebe);
+  const cameras = new CamerasService(db, vez, new VencimentoRegrasService(db));
+  const folha = new FolhaService(db, vez, leitura);
+  const casos = new CasosService(db, vezDoCaso, pin, new EquipamentoService(db, auditoria), { get: () => perdiOCelular } as any);
+  const casosLeitura = new CasosLeituraService(db, recebe);
   return {
     db, leitura, vez, pin, pedidos, pelaConversa: new PedidoPelaConversaService(db, pedidos), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez, recebe),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
-    volta: new VoltaDosDadosService(db), cameras: new CamerasService(db, vez, new VencimentoRegrasService(db)), folha: new FolhaService(db, vez, leitura),
-    casos: new CasosService(db, vezDoCaso, pin, new EquipamentoService(db, auditoria), { get: () => perdiOCelular } as any), casosLeitura: new CasosLeituraService(db, recebe),
-    casoEnvios: new CasoEnviosService(db, vezDoCaso, pin), advogado: new AdvogadoDosDadosService(db, auditoria, pin),
+    volta: new VoltaDosDadosService(db), cameras, folha, casos, casosLeitura, casoEnvios: new CasoEnviosService(db, vezDoCaso, pin), advogado: new AdvogadoDosDadosService(db, auditoria, pin),
+    peloMister: new DadosPeloMisterService(db, pedidos, cameras, casos, casosLeitura, folha, recebe),
   };
 }
 

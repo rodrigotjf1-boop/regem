@@ -80,10 +80,12 @@ export function temEnderecoOuSenha(texto: unknown): boolean {
   return ENDERECO.test(t) || SENHA_DE_ENTRAR.test(t.replace(CHAMA_O_PEDIDO, ' ')) || A_SENHA_E.test(String(texto ?? '').normalize('NFC').toLowerCase());
 }
 
-/** Por que a câmera não entra: o motivo, e o que fazer quando ela só pega a porta. */
+/** Por que a câmera não entra. A lei de Minas fala do banheiro, do vestiário e do provador; do dormitório, não. */
+export const porQueNaoPode = (onde: LugarIntimo): string =>
+  `Câmera em ${NOME_DO_INTIMO[onde]} não pode, nem para achar quem pegou alguma coisa. A Justiça do Trabalho condena quem filma a equipe ali${onde === 'dormitorio' ? '' : ', e em Minas Gerais a lei proíbe'}.`;
+/** O motivo e, na tela, o que fazer quando ela só pega a porta. */
 export const recusaDaCamera = (onde: LugarIntimo): string =>
-  `Câmera em ${NOME_DO_INTIMO[onde]} não pode, nem para achar quem pegou alguma coisa. A Justiça do Trabalho condena quem filma a equipe ali, e em Minas Gerais a lei proíbe. ` +
-  'Se ela fica em outro lugar e pega a porta, escolha esse lugar e marque que ela pega a porta: eu lembro de virar.';
+  `${porQueNaoPode(onde)} Se ela fica em outro lugar e pega a porta, escolha esse lugar e marque que ela pega a porta: eu lembro de virar.`;
 
 // ── o que a loja combinou ─────────────────────────────────────────────────────
 /** Os dias que o presidente pode combinar (CD-9), e de quantos em quantos meses a pergunta volta. */
@@ -214,6 +216,10 @@ export function paraAcertar(c: AsCameras, combinado: number): Acerto[] {
   if (c.som === null) falta('dizer_som', 'Dizer se o gravador grava o som', 'Está no menu do gravador');
   return l;
 }
+
+/** O acerto como vai a uma conversa. O título de tirar um acesso leva o nome de quem vê, e nome de pessoa não sai da tela. */
+export const acertoSemNome = (a: Pick<Acerto, 'tipo' | 'alvo' | 'titulo'>, quem: readonly Pick<QuemVe, 'id' | 'papel'>[]): string =>
+  a.tipo !== 'acesso' ? a.titulo : quem.find((q) => q.id === a.alvo)?.papel === 'instalou' ? 'Tirar o acesso de quem instalou' : 'Tirar o acesso de quem saiu da loja';
 
 /** Onde a loja está: ninguém respondeu, não tem câmera, tem o que acertar, está na hora de perguntar de novo, ou certa. */
 export type SituacaoDasCameras = 'sem_resposta' | 'sem_camera' | 'acertar' | 'perguntar' | 'certa';

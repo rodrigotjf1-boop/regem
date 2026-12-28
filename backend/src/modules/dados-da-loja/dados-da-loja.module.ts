@@ -19,6 +19,7 @@ import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
 import { DadosDaLojaController } from './dados-da-loja.controller';
 import { DadosDaLojaRotina } from './dados-da-loja.rotina';
+import { DadosPeloMisterService } from './dados-pelo-mister.service';
 import { FolhaController } from './folha.controller';
 import { FolhaService } from './folha.service';
 import { GravacaoService } from './gravacao.service';
@@ -60,10 +61,11 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
     CasoEnviosService,
     AdvogadoDosDadosService,
     FolhaService,
+    DadosPeloMisterService,
     PinDosDadosService,
     VoltaDosDadosService,
     DadosDaLojaRotina,
   ],
-  exports: [PedidosLeituraService, PedidosService, PedidoPelaConversaService, AjustesDosDadosService],
+  exports: [PedidosLeituraService, PedidosService, PedidoPelaConversaService, AjustesDosDadosService, DadosPeloMisterService],
 })
 export class DadosDaLojaModule {}

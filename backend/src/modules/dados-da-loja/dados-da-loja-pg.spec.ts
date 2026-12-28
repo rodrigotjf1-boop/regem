@@ -10,6 +10,7 @@ import { provaDaFolha } from './folha-pg.teste-spec';
 import { provaDaGravacao } from './gravacao-pg.teste-spec';
 import { provaDosPedidos } from './pedidos-pg.teste-spec';
 import { provaDoPedidoPelaConversa } from './pela-conversa-pg.teste-spec';
+import { provaDoQueOMisterLe } from './pelo-mister-pg.teste-spec';
 import { provaDeQuemE } from './quem-e-pg.teste-spec';
 import { provaDasRespostasDasCameras } from './respostas-das-cameras-pg.teste-spec';
 import { provaDasRespostas } from './respostas-pg.teste-spec';
@@ -42,6 +43,7 @@ descrever('dados da loja (Postgres com todas as migrations)', () => {
   provaDaFolha(() => banco.url);
   provaDosCasos(() => banco.url);
   provaDaDecisao(() => banco.url);
+  provaDoQueOMisterLe(() => banco.url);
   provaDasRespostas(() => banco.url);
   provaDasRespostasDasCameras(() => banco.url);
 });

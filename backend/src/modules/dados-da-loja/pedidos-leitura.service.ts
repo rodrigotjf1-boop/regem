@@ -12,8 +12,8 @@ import { CasoQuePede, CasosDoPresidente, casosDaGerencia, casosDoPresidente } fr
 import { TEXTOS, UUID, ehPresidente, ehSuporte, exigirPresidente, lerEventos, linhas, naoAchei, recorteDe, type Executor, type Loja } from './dados.comum';
 import * as f from './dados.frases';
 import {
-  AcaoDoPedido, ERROS_DA_COPIA, ERROS_DO_CODIGO, Fecho, GUARDA_PADRAO, NOME_DE_QUEM, PedidoParaAsAcoes, Quem, Quer, SituacaoDoPedido, acoesDoPedido, compararPedidos, contarSituacoes, fechosDoPedido,
-  proximosDias,
+  AcaoDoPedido, DIAS_NA_GERENCIA, ERROS_DA_COPIA, ERROS_DO_CODIGO, Fecho, GUARDA_PADRAO, NOME_DE_QUEM, PedidoParaAsAcoes, Quem, Quer, SituacaoDoPedido, acoesDoPedido, compararPedidos, contarSituacoes,
+  fechosDoPedido, proximosDias,
 } from './dados.regras';
 import type { ListarPedidosDto } from './dto/dados-da-loja.dto';
 import { CadastroDoPedido, cadastrosDosPedidos, nomeDiferente, porQuem } from './o-cadastro';
@@ -30,8 +30,6 @@ import { juntarEventos } from './vazamento.regras';
 export const POR_PAGINA = 50;
 /** Quantos dias para trás a lista mostra quem pediu para não receber promoção: o SAIR já parou tudo na hora. */
 const DIAS_DAS_SAIDAS = 90;
-/** Quantos dias um pedido feito segue na lista da gerência. */
-const DIAS_NA_GERENCIA = 30;
 
 export type Filtro = SituacaoDoPedido | 'todos';
 

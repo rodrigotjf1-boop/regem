@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { SQL, sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFusoDaLoja } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -7,7 +7,9 @@ import { lerAdvogado } from '../governo/governo.comum';
 import { abrirArquivo } from './arquivo-guardado';
 import { AparelhoDaLoja, abreOsAparelhos, mudouNoMeio, osAparelhos } from './caso-alcance';
 import type { FatosDaTela } from './caso-fatos';
-import { AnexoDoCaso, Aparelho, CasoComConta, CasoInteiro, Como, EnvioDoCaso, casoInteiro, casosInteiros, lerAnexos, lerCasos, naHoraDaLoja, oUltimo, regemSaiuEm } from './caso-lido';
+import {
+  AnexoDoCaso, Aparelho, CasoComConta, CasoInteiro, Como, EnvioDoCaso, casoInteiro, casosInteiros, lerAnexos, lerCasos, naHoraDaLoja, naOrdemDoPrazo, oUltimo, regemSaiuEm,
+} from './caso-lido';
 import {
   AcaoDoCaso, DICA_DAS_PERGUNTAS, NoMeioTempo, OQueTinha, PassoNaTela, PerguntaNaTela, PrazoNaTela, aDecisao, acoesDoCaso, asPerguntas, cabecaDoCaso, dicaDosPrazos, faixaDaGerencia, faixaDoCaso,
   faltamPassos, fraseDoEventoDoCaso, oQueEstavaNele, ondeOCasoEsta, osPassos, osPrazos, quantosFaltam, tituloDoCaso, tituloDoQueTinha,
@@ -18,14 +20,12 @@ import { gerarFolha } from './copia-pdf';
 import { TEXTOS, UUID, ehPresidente, exigirDaLoja, exigirPresidente, linhas, lojaDaEscrita, naoAchei, recorteDe } from './dados.comum';
 import { Faixa, LinhaDeDados, Tom, diaComSemana, naLoja, quandoFoi } from './dados.frases';
 import { aEquipeQuePodeVer } from './cameras-lidas';
+import { DIAS_NA_GERENCIA } from './dados.regras';
 import { deQuemFala } from './de-quem-fala';
 import { EXTENSAO, Papel } from './papeis.service';
 import { QuemRecebeService } from './quem-recebe.service';
 import { quemOlha } from './vez-do-caso.service';
-import { GrupoDeDado, OQueHouve, SituacaoDoCaso, compararCasos } from './vazamento.regras';
-
-/** Por quantos dias o caso aberto segue na lista da gerência, depois de os passos ficarem prontos. */
-const DIAS_NA_GERENCIA = 30;
+import { GrupoDeDado, OQueHouve, SituacaoDoCaso } from './vazamento.regras';
 
 /** Agora, no relógio de uma loja: é o que o diálogo já traz escrito, e o último instante que ele aceita. */
 export interface AgoraNaLoja { hoje: string; hora: string }
@@ -112,20 +112,23 @@ export class CasosLeituraService {
 
   async listar(u: AuthUser, unidade: string | null, agora = new Date()): Promise<ListaDeCasos> {
     const { lojas, onde } = await recorteDe(this.db, u, unidade);
-    const xs = await casosInteiros(this.db, u.tenantId, await lerCasos(this.db, u.tenantId, onde), agora);
+    const xs = await this.osQueVe(u, onde, agora);
     const daLoja = lojas.map((l) => ({ id: l.id, nome: l.nome, ...this.agoraNaLoja(agora, l.fuso) }));
     const comum = ({ c }: CasoInteiro) => ({ id: c.id, numero: c.numero, titulo: tituloDoCaso(c), loja: c.loja, quando: diaComSemana(c.soubeDia, c.hoje) });
-    if (ehPresidente(u)) {
-      const paraComparar = (c: CasoComConta) => ({ id: c.id, situacao: c.situacao, soubeDia: c.soubeDia, seguro: c.prazos.seguro });
-      xs.sort((a, b) => compararCasos(paraComparar(a.c), paraComparar(b.c)));
-      return { papel: 'presidente', lojas: daLoja, casos: xs.map((x) => ({ ...comum(x), ...ondeOCasoEsta(x.c) })) };
-    }
-    const desde = agora.getTime() - DIAS_NA_GERENCIA * 86_400_000;
-    const casos = xs
-      .map((x) => ({ x, faltam: quantosFaltam(x.c, x.feitos) }))
-      .filter(({ x, faltam }) => faltam > 0 || x.c.criadoEm.getTime() >= desde)
-      .map(({ x, faltam }) => ({ ...comum(x), pede: faltamPassos(faltam), tom: (faltam ? 'crit' : 'ok') as Tom }));
+    if (ehPresidente(u)) return { papel: 'presidente', lojas: daLoja, casos: xs.sort((a, b) => naOrdemDoPrazo(a.c, b.c)).map((x) => ({ ...comum(x), ...ondeOCasoEsta(x.c) })) };
+    const casos = xs.map((x) => {
+      const faltam = quantosFaltam(x.c, x.feitos);
+      return { ...comum(x), pede: faltamPassos(faltam), tom: (faltam ? 'crit' : 'ok') as Tom };
+    });
     return { papel: 'gerente', lojas: daLoja, casos };
+  }
+
+  /** Os casos que a pessoa vê. À gerência, os que ainda têm passo por fazer e os de há pouco. Também para o Mister. `onde`: o recorte dela. */
+  async osQueVe(u: AuthUser, onde: SQL, agora: Date): Promise<CasoInteiro[]> {
+    const xs = await casosInteiros(this.db, u.tenantId, await lerCasos(this.db, u.tenantId, onde), agora);
+    if (ehPresidente(u)) return xs;
+    const desde = agora.getTime() - DIAS_NA_GERENCIA * 86_400_000;
+    return xs.filter((x) => quantosFaltam(x.c, x.feitos) > 0 || x.c.criadoEm.getTime() >= desde);
   }
 
   /** O que "Sumiu ou vazou" e "Corrigir" escolhem: quem usava e qual era o aparelho, da loja do caso. */
@@ -195,8 +198,8 @@ export class CasosLeituraService {
     return { nome: `${nome}-caso-${c.numero}.${EXTENSAO[a.mime] ?? 'pdf'}`, mime: String(a.mime), bytes: abrirArquivo(a.conteudo) };
   }
 
-  /** O que mudou no Regem com aquele acesso, do sumiço até ele sair do aparelho. Sem uma das pontas, não dá para saber. */
-  private async meioTempo({ c, feitos }: CasoInteiro): Promise<NoMeioTempo> {
+  /** O que mudou no Regem com aquele acesso, do sumiço até ele sair do aparelho. Sem uma das pontas, não dá para saber. Também para o Mister. */
+  async meioTempo({ c, feitos }: Pick<CasoInteiro, 'c' | 'feitos'>): Promise<NoMeioTempo> {
     const saiu = regemSaiuEm(feitos);
     if (!c.usavaId || !c.foiEm || !saiu) return { mudancas: null };
     return { mudancas: await mudouNoMeio(this.db, c.tenantId, c.usavaId, c.foiEm, saiu) };

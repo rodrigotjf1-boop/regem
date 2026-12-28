@@ -1,7 +1,7 @@
 import { asPlacas, camerasNaParteDaGerencia, faixaDasCameras, oCombinado, ondeEQuando, ondeTemCamera, quemVeAsImagens } from './cameras.frases';
 import {
-  AsCameras, CameraDaLoja, GUARDA_COMBINADA, LADO_DA_PLACA_CM, LUGARES, Lugar, PlacaDaLoja, QuemVe, TEXTO_DA_PLACA, guardaCombinada, guardaDoGravador, leiDaPlaca,
-  lugarIntimo, mesesDeNovo, nomeDaCamera, oQueElaPega, paraAcertar, perguntoDeNovo, placasDaLoja, portaQuePega, recusaDaCamera, situacaoDasCameras, temEnderecoOuSenha,
+  AsCameras, CameraDaLoja, GUARDA_COMBINADA, LADO_DA_PLACA_CM, LUGARES, Lugar, PlacaDaLoja, QuemVe, TEXTO_DA_PLACA, acertoSemNome, guardaCombinada, guardaDoGravador, leiDaPlaca,
+  lugarIntimo, mesesDeNovo, nomeDaCamera, oQueElaPega, paraAcertar, perguntoDeNovo, placasDaLoja, porQueNaoPode, portaQuePega, recusaDaCamera, situacaoDasCameras, temEnderecoOuSenha,
 } from './cameras.regras';
 import { faixaDoDesenho, listaDoDesenho, noDesenho, pecasDoDesenho, quadroDoDesenho } from './prototipo.teste-spec';
 
@@ -93,6 +93,12 @@ describe('câmera em lugar íntimo', () => {
     expect(recusaDaCamera('vestiario')).toMatch(/^Câmera em vestiário não pode, nem para achar quem pegou alguma coisa\. A Justiça do Trabalho condena/);
     expect(recusaDaCamera('banheiro')).toContain('escolha esse lugar e marque que ela pega a porta');
     for (const l of LUGARES) expect(lugarIntimo(nomeDaCamera({ lugar: l, nome: null }))).toBeNull();
+  });
+  it('a lei de Minas entra só onde ela fala: banheiro, vestiário e provador', () => {
+    for (const onde of ['banheiro', 'vestiario', 'provador'] as const) expect(porQueNaoPode(onde)).toMatch(/A Justiça do Trabalho condena .+, e em Minas Gerais a lei proíbe\.$/);
+    expect(porQueNaoPode('dormitorio')).toMatch(/A Justiça do Trabalho condena quem filma a equipe ali\.$/);
+    // Na conversa vai só o motivo: "escolha esse lugar e marque" é da tela.
+    for (const onde of ['banheiro', 'vestiario', 'provador', 'dormitorio'] as const) expect(recusaDaCamera(onde)).toMatch(new RegExp(`^${porQueNaoPode(onde).replace(/\./g, '\\.')} Se ela fica em outro lugar`));
   });
   it.each([
     ['Pega a porta do vestiário', true], ['porta do banheiro', true], ['A entrada do provador', true], ['Corredor, em frente ao banheiro', true], ['acesso ao vestiario', true],
@@ -196,6 +202,18 @@ describe('o que falta acertar, nos casos que o desenho não tem', () => {
     expect(paraAcertar({ ...certa, quem }, 30).map((a) => [a.titulo, a.detalhe])).toEqual([
       ['Tirar o acesso de Caio Nunes', 'Saiu da loja e ainda está na lista'], ['Tirar o acesso de quem saiu', 'Saiu da loja e ainda está na lista'],
     ]);
+  });
+
+  it('numa conversa, o acerto vai sem o nome de quem perde o acesso; os outros, como estão na tela', () => {
+    const quem: QuemVe[] = [
+      { id: 's', papel: 'equipe', nome: 'Caio Nunes', colaboradorId: 'c', saiu: true }, { id: 't', papel: 'equipe', nome: null, colaboradorId: null, saiu: true },
+      { id: 'i', papel: 'instalou', nome: 'Beto', colaboradorId: null },
+    ];
+    const todos = paraAcertar({ ...certa, quem, guardaDias: 90 }, 30);
+    expect(todos.map((a) => acertoSemNome(a, quem))).toEqual(todos.map((a) =>
+      a.tipo !== 'acesso' ? a.titulo : a.alvo === 'i' ? 'Tirar o acesso de quem instalou' : 'Tirar o acesso de quem saiu da loja'));
+    expect(todos.map((a) => a.titulo).join()).toMatch(/Caio Nunes.*Beto|Beto.*Caio Nunes/);
+    expect(todos.map((a) => acertoSemNome(a, quem)).join()).not.toMatch(/Caio|Nunes|Beto/);
   });
 
   it('a parte da gerência: a pergunta de quem não respondeu, a de novo, o que falta dizer e nada', () => {

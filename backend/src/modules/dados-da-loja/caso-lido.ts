@@ -5,8 +5,8 @@ import { uuids } from './a-pessoa';
 import { TEXTOS, UUID, linhas, naoAchei, recorteDe, type Executor } from './dados.comum';
 import { naLoja } from './dados.frases';
 import {
-  Alcance, Aparelho, CasoParaAConta, Decisao, GRUPOS, GrupoDeDado, OQueHouve, OQueOCasoTem, PERGUNTAS, PassoDoRegem, PassoId, PrazosDoCaso, Respostas, SituacaoDoCaso, prazosDoCaso, situacaoDoCaso,
-  valeParaOCaso,
+  Alcance, Aparelho, CasoParaAConta, Decisao, GRUPOS, GrupoDeDado, OQueHouve, OQueOCasoTem, PERGUNTAS, PassoDoRegem, PassoId, PrazosDoCaso, Respostas, SituacaoDoCaso, compararCasos, prazosDoCaso,
+  situacaoDoCaso, valeParaOCaso,
 } from './vazamento.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -128,6 +128,10 @@ export async function casosComConta(ex: Executor, tenantId: string, casos: reado
 }
 
 // ── o que aconteceu ───────────────────────────────────────────────────────────────────────
+const paraComparar = (c: CasoComConta): Parameters<typeof compararCasos>[0] => ({ id: c.id, situacao: c.situacao, soubeDia: c.soubeDia, seguro: c.prazos.seguro });
+/** A mesma ordem na parte Pedidos, na lista dos casos e na conversa com o Mister. */
+export const naOrdemDoPrazo = (a: CasoComConta, b: CasoComConta): number => compararCasos(paraComparar(a), paraComparar(b));
+
 export type TipoDoEventoDoCaso =
   | 'abriu' | 'passo' | 'desmarcou' | 'sessoes' | 'aparelho' | 'pins' | 'fotos' | 'respostas' | 'corrigiu' | 'dms' | 'advogado' | 'decidiu' | 'avisou' | 'declarou' | 'completou';
 /** O que se anota sem mudar o caso: a versão continua a mesma, e a última mudança é a que veio antes. */

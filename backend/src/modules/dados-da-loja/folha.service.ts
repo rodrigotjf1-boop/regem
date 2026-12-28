@@ -78,6 +78,21 @@ export class FolhaService {
     };
   }
 
+  /** A folha como vai à conversa com o Mister: sem o nome de quem cuida da contabilidade nem o de quem conferiu (nome de pessoa não sai da tela). */
+  async semNomes(u: AuthUser, agora = new Date()): Promise<Pick<FolhaNaTela, 'hoje' | 'situacao' | 'faixa' | 'linhas' | 'suporte' | 'naoSai' | 'aviso'>> {
+    exigirPresidente(u);
+    const hoje = dataNoFuso(agora);
+    const { folha, aviso, suporte } = await this.montar(this.db, u, agora, { semNome: true });
+    const dia = (await this.ultima(this.db, u.tenantId))?.dia ?? null;
+    return { hoje, situacao: situacaoDaFolha(dia, hoje), faixa: faixaDaFolha(dia, hoje), linhas: folha, suporte, naoSai: O_QUE_NAO_SAI, aviso };
+  }
+
+  /** A cópia de segurança, uma linha por loja (`lojaId`: só a dela). */
+  async copias(u: AuthUser, lojaId: string | null, agora = new Date()): Promise<LinhaDaLista[]> {
+    exigirPresidente(u);
+    return (await lerCopias(this.db, u.tenantId, await lojasVisiveis(this.db, u, lojaId), agora)).map((c) => linhaDaCopia(c, dataNoFuso(agora)));
+  }
+
   /** "Conferi, está certo". O mesmo toque de novo, no mesmo dia e com os mesmos prazos, devolve o que já ficou guardado. */
   async conferir(u: AuthUser, d: ConferiFolhaDto, agora = new Date()): Promise<{ dia: string; deNovo: string }> {
     exigirPresidente(u);
@@ -139,10 +154,12 @@ export class FolhaService {
   }
 
   /** `ex`: um só, usado em sequência. Dentro da transação que confere, é o dela. */
-  private async montar(ex: Executor, u: AuthUser, agora: Date): Promise<{ lojas: Loja[]; folha: LinhaDaFolha[]; aviso: string | null; suporte: { texto: string; onde: string } }> {
+  private async montar(
+    ex: Executor, u: AuthUser, agora: Date, o: { semNome?: boolean } = {},
+  ): Promise<{ lojas: Loja[]; folha: LinhaDaFolha[]; aviso: string | null; suporte: { texto: string; onde: string } }> {
     const lojas = await lojasVisiveis(ex, u, null);
     const a = await lerAjustes(ex, u.tenantId);
-    const contador = await this.leitura.contador(u.tenantId, ex);
+    const contador = o.semNome ? null : await this.leitura.contador(u.tenantId, ex);
     const fatos = await lerFatos(ex, u.tenantId, lojas, { combinado: a.guardaImagemDias, meses: a.perguntarMeses, contador, agora });
     return { lojas, folha: montarFolha(fatos), aviso: avisoDaFolha(fatos), suporte: oSuporteVe(fatos.suporte) };
   }
@@ -157,7 +174,7 @@ export class FolhaService {
     try {
       return await ler();
     } catch (e) {
-      this.log.error(`${oQue} não pôde ser lida para a folha: ${String((e as any)?.code ?? (e as any)?.name ?? 'erro')}`);
+      this.log.error(`não consegui ler ${oQue} para a folha: ${String((e as any)?.code ?? (e as any)?.name ?? 'erro')}`);
       return null;
     }
   }

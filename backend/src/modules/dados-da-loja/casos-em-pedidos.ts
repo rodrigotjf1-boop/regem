@@ -1,9 +1,9 @@
 import type { SQL } from 'drizzle-orm';
-import { CasoComConta, casosComConta, casosInteiros, lerCasos } from './caso-lido';
+import { CasoComConta, casosComConta, casosInteiros, lerCasos, naOrdemDoPrazo } from './caso-lido';
 import { casoNaLoja, faixaEmPedidos, faltamPassos, oQueOCasoPede, quantosFaltam } from './caso.frases';
 import type { Executor } from './dados.comum';
 import type { Faixa } from './dados.frases';
-import { EventoDoCaso, compararCasos, eventosDoCaso } from './vazamento.regras';
+import { EventoDoCaso, eventosDoCaso } from './vazamento.regras';
 
 // O QUE OS CASOS DE VAZAMENTO PÕEM NA PARTE PEDIDOS (CD3): a tela abre nela, e o prazo mais curto da área é o do caso. Só o caso com algo a fazer
 // aparece. À gerência vão só os passos que faltam: nem o prazo, nem a decisão (CD-13).
@@ -18,9 +18,7 @@ export interface CasosDoPresidente {
 export async function casosDoPresidente(
   ex: Executor, u: { tenantId: string; colaboradorId: string }, onde: SQL, agora: Date,
 ): Promise<CasosDoPresidente & { eventos: EventoDoCaso[]; porId: ReadonlyMap<string, CasoComConta> }> {
-  const casos = await casosComConta(ex, u.tenantId, await lerCasos(ex, u.tenantId, onde), agora);
-  const paraComparar = (c: CasoComConta) => ({ id: c.id, situacao: c.situacao, soubeDia: c.soubeDia, seguro: c.prazos.seguro });
-  casos.sort((a, b) => compararCasos(paraComparar(a), paraComparar(b)));
+  const casos = (await casosComConta(ex, u.tenantId, await lerCasos(ex, u.tenantId, onde), agora)).sort(naOrdemDoPrazo);
   return {
     faixa: casos.map((c) => faixaEmPedidos(c, u.colaboradorId)).find((f) => f) ?? null,
     pede: casos.flatMap((c) => {

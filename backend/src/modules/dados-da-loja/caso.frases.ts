@@ -26,6 +26,8 @@ export const emQue = (q: { dia: string; hora: string }, hoje: string): string =>
 const noOuNa = (semana: string): string => (/^(sábado|domingo)/.test(semana) ? 'no' : 'na');
 /** "na terça, 18/05, às 21:50": o mesmo, dentro de uma frase. */
 export const naqueleDia = (q: { dia: string; hora: string }, hoje: string): string => `${noOuNa(diaComSemana(q.dia, hoje))} ${emQue(q, hoje)}`;
+/** "hoje", "na terça, 18/05": o dia inteiro, dentro de uma frase. */
+export const nesseDia = (dia: string, hoje: string): string => (dia === hoje ? 'hoje' : `${noOuNa(diaComSemana(dia, hoje))} ${diaComSemana(dia, hoje)}`);
 /** "hoje", "na terça", "em 02/05". */
 export function noDia(dia: string, hoje: string): string {
   const n = diasEntre(dia, hoje);

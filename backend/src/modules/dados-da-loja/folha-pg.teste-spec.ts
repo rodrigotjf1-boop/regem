@@ -149,6 +149,26 @@ export function provaDaFolha(url: () => string): void {
       });
     });
 
+    it('à conversa com o Mister, a folha vai sem nome nenhum, e a cópia, só da loja perguntada', async () => {
+      await insere(l.pool, 'contador', { tenant_id: l.T, nome: 'Rita Lopes', whatsapp: '5511900000001' });
+      await umServidor(l, l.T, l.CENTRO, em('2027-05-19', '02:10'));
+      await l.folha.conferir(l.paulo, { visto: (await ver()).visto }, HOJE);
+      const [tela, conversa] = [await ver(), await l.folha.semNomes(l.paulo, HOJE)];
+      expect(JSON.stringify(tela)).toMatch(/Rita/);
+      expect(JSON.stringify(conversa)).not.toMatch(/Rita|Lopes|Paulo|Reis/);
+      expect(conversa).toMatchObject({ hoje: '2027-05-19', situacao: 'em_dia', faixa: tela.faixa, suporte: tela.suporte, aviso: tela.aviso });
+      // Fora o nome da contabilidade, é a mesma folha.
+      const semQuemVe = (f: Pick<FolhaNaTela, 'linhas'>) => f.linhas.map(({ quemVe: _, ...x }) => x);
+      expect(semQuemVe(conversa)).toEqual(semQuemVe(tela));
+      expect(conversa.linhas.find((x) => x.id === 'notas')!.quemVe).toBe('Você e a contabilidade');
+
+      expect(await l.folha.copias(l.paulo, null, HOJE)).toEqual(tela.copias);
+      expect(await l.folha.copias(l.paulo, l.CENTRO, HOJE)).toEqual(tela.copias!.filter((c) => c.titulo === 'Loja Centro'));
+      for (const u of [l.marina, l.suporte]) {
+        for (const chamada of [() => l.folha.semNomes(u, HOJE), () => l.folha.copias(u, l.CENTRO, HOJE)]) await expect(chamada()).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+      }
+    });
+
     describe('"Conferi, está certo"', () => {
       it('guarda quem, o dia e só os prazos daquele dia; o toque repetido encontra o que já ficou; outra pessoa confere a dela', async () => {
         const { visto } = await ver();

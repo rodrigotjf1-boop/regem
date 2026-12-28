@@ -11,6 +11,8 @@ import { diaDaSemana, diasEntre, eventosDaRegra } from '../perfil-cliente/calend
 
 /** Os dias da lei para responder a quem pede os dados (LGPD, art. 19). O dobro da empresa pequena tem exceções: não conta. */
 export const DIAS_DA_LEI = 15;
+/** Quantos dias o pedido feito, ou o caso com os passos prontos, segue à vista da gerência (e na conversa com o Mister). */
+export const DIAS_NA_GERENCIA = 30;
 /** Os dias de folga antes do último que a loja pode escolher, e o de fábrica. */
 export const FOLGAS: readonly number[] = [3, 5, 7];
 export const FOLGA_PADRAO = 5;
