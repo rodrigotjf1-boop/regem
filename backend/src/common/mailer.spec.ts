@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { emailLigado, enviarEmail, mandarEmail, type EmailMandado } from './mailer';
+import { emailLigado, enviarEmail, mandarEmail, MAXIMO_DOS_ANEXOS, type EmailMandado } from './mailer';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -37,6 +37,21 @@ describe('mandar e-mail', () => {
     expect(sem).toMatchObject({ chave: undefined, corpo: base });
     expect(Object.keys(sem.corpo)).toEqual(['from', 'to', 'subject', 'html']);
     expect(com.prazo).toBeInstanceOf(AbortSignal);
+  });
+
+  it('o anexo vai com o nome, o tipo e o conteúdo, e com mais tempo para subir; acima do teto, nada sai', async () => {
+    const prazo = jest.spyOn(AbortSignal, 'timeout');
+    const foto = { nome: 'conferencia-1.jpg', mime: 'image/jpeg', conteudo: Buffer.from('uma foto') };
+    expect(await mandarEmail({ ...EMAIL, anexos: [foto] })).toEqual({ situacao: 'mandado', id: 'abc' });
+    expect(JSON.parse(pedidos[0].init.body).attachments).toEqual([{ filename: 'conferencia-1.jpg', content: foto.conteudo.toString('base64'), content_type: 'image/jpeg' }]);
+    await mandarEmail({ ...EMAIL, anexos: [] });
+    expect(JSON.parse(pedidos[1].init.body)).not.toHaveProperty('attachments');
+    expect(prazo.mock.calls).toEqual([[60_000], [15_000]]);
+
+    const metade = { ...foto, conteudo: Buffer.alloc(MAXIMO_DOS_ANEXOS / 2) };
+    expect((await mandarEmail({ ...EMAIL, anexos: [metade, metade] })).situacao).toBe('mandado');
+    expect(await mandarEmail({ ...EMAIL, anexos: [metade, metade, foto] })).toEqual({ situacao: 'recusado', motivo: 'os anexos passam do teto' });
+    expect(pedidos).toHaveLength(3);
   });
 
   // "nao_sei": o provedor pode ter aceitado. Na dúvida, nunca "recusado": quem lê isso manda outra vez.

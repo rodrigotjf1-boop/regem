@@ -12,28 +12,36 @@ import { ComprasPinService, faltaPin } from '../compras-pin.service';
 import { lerCotacoes, type TextoDaCotacao } from '../cotacao/cotacao.banco';
 import { porQueFechou } from '../cotacao/cotacao.textos';
 import { MandarDto, PedirDto, PreviaDto, ResolverDto, RespostaDto } from '../dto/envio.dto';
+import { lerOutroRascunho } from '../entregas/diferencas.banco';
+import { DiferencasService } from '../entregas/diferencas.service';
+import { mensagemDaCobranca, mensagemDoRecado } from '../entregas/mensagens-da-entrega';
+import { exigirAberta } from '../entregas/recusas';
 import { escolhaAMarca, mudouDesdeAConta, oQueVai, semItens, type MarcaEscolhida } from '../pedido-que-vai';
 import type { PedidoNaGaveta } from '../pedidos-prontos.telas';
 import { PedidosProntosService } from '../pedidos-prontos.service';
 import { gravarMarcas, gravarQuemPediu, quemE, type RascunhoLido } from '../rascunhos.banco';
 import { DesfechoService } from './desfecho.service';
-import { EntregaService, type Entregue, type ParaEntregar } from './entrega.service';
+import { EntregaService, type Entregue, type FotoAberta, type ParaEntregar } from './entrega.service';
 import { DE_PE, digitouEnviar, situacaoDoEnvio } from './envio';
 import { anotarResposta, lerEnvio, lerTentativa, lerUltimos, reservar, type EnvioLido } from './envio.banco';
 import { envioNaTela, previaNaTela, type EnvioNaTela, type PreviaDoEnvio } from './envio.telas';
 import { conferiuQueNaoChegou, fraseDeEnviar, porQueNaoManda } from './envio.textos';
-import { lerQuemPede, mensagemDaCotacao, mensagemDoPedido, type Mensagem } from './mensagens';
+import { lerQuemPede, mensagemDaCotacao, mensagemDoPedido, type Mensagem, type TipoDaMensagem } from './mensagens';
+import { modeloDaMensagem } from './modelo-do-pedido';
 import { lerOQueSai, type OQueSai, type Sai } from './o-que-sai.leitura';
 
 /** O que a pessoa escolheu, e (ao mandar) a versão que ela viu. */
 type Pedido = { id: string; versao?: number; marcas?: MarcaEscolhida[] };
-/** De onde são: a loja, o número de cada um e, dos textos de uma cotação, qual é ela. */
-type DeOnde = { loja: Loja; numeros: number[]; cotacaoId: string | null };
+/** De onde são: a loja, o número de cada um e, dos textos de uma cotação, qual é ela. `outro`: a cobrança de uma diferença, ou um recado. */
+type DeOnde = { loja: Loja; numeros: number[]; cotacaoId: string | null; outro: 'cobranca' | 'licenca' | null };
 
 /** No que deu: a tela mostra cada mensagem com a situação dela. `repetido`: este toque já tinha chegado, e nada foi mandado de novo. */
 export type Mandado = { repetido: boolean; envios: EnvioNaTela[]; avisos: string[] };
 
 const PEDE_O_PIN = 'Este envio pede o seu PIN de aprovação.';
+const NA_AUDITORIA: Readonly<Record<TipoDaMensagem, string>> = {
+  pedido: 'mandou_pedido_ao_fornecedor', cotacao: 'mandou_cotacao', cobranca: 'mandou_cobranca_ao_fornecedor', licenca: 'mandou_recado_ao_fornecedor',
+};
 
 /** Chegou mercadoria, ou alguém pediu por outro caminho. A conta se refaz fora da vez da loja: dentro dela, esperaria por si mesma. */
 class MudouPorFora extends Error {
@@ -59,6 +67,7 @@ export class EnviosService {
     private readonly desfecho: DesfechoService,
     private readonly pin: ComprasPinService,
     private readonly auditoria: AuditoriaService,
+    private readonly diferencas: DiferencasService,
   ) {}
 
   /** O diálogo "Mandar": para quem vai, por onde, o texto, o valor, o teto e o que ela digita. Nada é gravado. */
@@ -81,12 +90,15 @@ export class EnviosService {
     if (!digitouEnviar(d.enviar, numeros)) throw recusa(`Para mandar, digite ${fraseDeEnviar(numeros)}.`, 'FRASE_ERRADA');
 
     const mandados = await this.comAContaDeAgora(u, loja, agora, async () => {
-      // Tudo o que impede vem antes do PIN: a tentativa só se gasta com o resto certo.
-      const { decisao } = await this.conferir(this.db, u, onde, d.itens, agora);
+      // Tudo o que impede vem antes do PIN: a tentativa só se gasta com o resto certo. A foto também: a que não abre segura a mensagem.
+      const { decisao, saem } = await this.conferir(this.db, u, onde, d.itens, agora);
       const comPin = decisao.quem === 'manda' && decisao.pin;
+      const fotos = new Map<string, FotoAberta[]>();
+      for (const s of saem)
+        if (s.mensagem.fotos?.length) fotos.set(s.mensagem.rascunhoId, await this.diferencas.abrirFotos(u.tenantId, s.mensagem.fotos, s.via?.canal === 'whatsapp'));
       if (comPin) {
         if (!d.pin) throw faltaPin(PEDE_O_PIN);
-        await this.pin.conferir(u, 'mandar', d.pin, ['presidente', 'gerente']);
+        await this.pin.conferir(u, 'mandar', d.pin, onde.outro === 'cobranca' ? ['presidente'] : ['presidente', 'gerente']);
       }
       return naVezDaLoja(this.db, loja.id, async (tx) => {
         const chegouAntes = await this.jaFoi(tx, u, loja, d, agora);
@@ -95,7 +107,8 @@ export class EnviosService {
         // Outro pedido saiu enquanto ela digitava, e este passou a pedir o PIN.
         if (o.decisao.quem === 'manda' && o.decisao.pin && !comPin) throw faltaPin(PEDE_O_PIN);
         const novos: { id: string; vai: ParaEntregar }[] = [];
-        for (const [i, s] of o.saem.entries()) novos.push(await this.reservar(tx, u, loja, d.tentativa, s, d.itens[i].texto, o, agora));
+        for (const [i, s] of o.saem.entries())
+          novos.push(await this.reservar(tx, u, loja, d.tentativa, s, d.itens[i].texto, o, fotos.get(s.mensagem.rascunhoId) ?? [], agora));
         return { repetidos: null, novos };
       });
     });
@@ -105,7 +118,7 @@ export class EnviosService {
     const avisos = new Set<string>();
     for (const [i, { id }] of mandados.novos.entries()) for (const a of await this.desfecho.aoMandar(u.tenantId, loja, id, entregues[i], agora)) avisos.add(a);
     const envios = await lerTentativa(this.db, u.tenantId, d.tentativa);
-    for (const e of envios) await this.anotar(u, e.tipo === 'pedido' ? 'mandou_pedido_ao_fornecedor' : 'mandou_cotacao', e, { por: e.canal, situacao: e.situacao });
+    for (const e of envios) await this.anotar(u, NA_AUDITORIA[e.tipo], e, { por: e.canal, situacao: e.situacao });
     return { repetido: false, envios: naTela(envios), avisos: [...avisos] };
   }
 
@@ -145,7 +158,7 @@ export class EnviosService {
     const { loja } = await this.pedidos.achar(u, unidade, id);
     const pediu = await this.comAContaDeAgora(u, loja, agora, () =>
       naVezDaLoja(this.db, loja.id, async (tx) => {
-        const { o, rascunhos } = await this.montar(tx, u, { loja, numeros: [], cotacaoId: null }, [{ id, versao: d.versao }], agora, true);
+        const { o, rascunhos } = await this.montar(tx, u, { loja, numeros: [], cotacaoId: null, outro: null }, [{ id, versao: d.versao }], agora, true);
         if (rascunhos[0].pediu) return null;
         if (o.decisao.quem === 'ninguem') throw proibido(porQueNaoManda(o.decisao) as string, 'NAO_MANDA');
         if (o.decisao.quem === 'manda') throw conflito('Este pedido cabe no teto do dia: você mesmo pode mandar.', 'PODE_MANDAR');
@@ -170,11 +183,22 @@ export class EnviosService {
       // O preço de quem respondeu só existe para quem vê valores: quem não vê também não pergunta.
       exigirValores(u);
       const textos = itens.flatMap((i) => c.textos.find((t) => t.id === i.id) ?? []);
-      if (textos.length === itens.length) return { loja: lojas.find((l) => l.id === c.loja.id) as Loja, numeros: textos.map((t) => t.numero), cotacaoId: c.id };
+      if (textos.length === itens.length)
+        return { loja: lojas.find((l) => l.id === c.loja.id) as Loja, numeros: textos.map((t) => t.numero), cotacaoId: c.id, outro: null };
     }
-    if (itens.length > 1) throw recusa('Mande um pedido por vez.', 'UM_DE_CADA_VEZ');
+    const outro = await lerOutroRascunho(this.db, u.tenantId, lojas.map((l) => l.id), itens[0].id);
+    if (itens.length > 1) throw recusa(outro ? 'Mande uma mensagem por vez.' : 'Mande um pedido por vez.', 'UM_DE_CADA_VEZ');
+    if (outro) {
+      const loja = lojas.find((l) => l.id === outro.lojaId) as Loja;
+      if (outro.tipo === 'cobranca') {
+        exigirValores(u);
+        // O recebimento pode ter sido corrigido depois da última vez que alguém olhou: a mensagem sai com a conta de agora.
+        await this.diferencas.refazer(u.tenantId, loja, agora);
+      }
+      return { loja, numeros: [outro.numero], cotacaoId: null, outro: outro.tipo };
+    }
     const { loja, r } = await this.pedidos.achar(u, unidade, itens[0].id);
-    return { loja, numeros: [r.numero], cotacaoId: null };
+    return { loja, numeros: [r.numero], cotacaoId: null, outro: null };
   }
 
   /**
@@ -204,10 +228,15 @@ export class EnviosService {
 
   /** Cada mensagem, na versão que a pessoa viu, com tudo o que decide se ela sai. */
   private async montar(
-    ex: Executor, u: AuthUser, { loja, cotacaoId }: DeOnde, itens: readonly Pedido[], agora: Date, travar = false,
+    ex: Executor, u: AuthUser, { loja, cotacaoId, outro }: DeOnde, itens: readonly Pedido[], agora: Date, travar = false,
   ): Promise<{ o: OQueSai; rascunhos: RascunhoLido[] }> {
     const de = await lerQuemPede(ex, u.tenantId, loja.nome);
     if (cotacaoId) return { o: await lerOQueSai(ex, u, loja, await this.daCotacao(ex, u, loja, cotacaoId, itens, de, agora, travar), agora), rascunhos: [] };
+    if (outro) {
+      // Travada, a cobrança se refaz antes: ela leva o que o recebimento diz agora.
+      if (travar && outro === 'cobranca') await this.diferencas.atualizar(ex, u.tenantId, loja, agora);
+      return { o: await lerOQueSai(ex, u, loja, [await this.daEntrega(ex, u, loja, itens[0], de, agora, travar)], agora), rascunhos: [] };
+    }
     const rascunhos: RascunhoLido[] = [];
     const mensagens: Mensagem[] = [];
     for (const i of itens) {
@@ -237,6 +266,17 @@ export class EnviosService {
     });
   }
 
+  /** A cobrança de uma diferença, ou um recado ao fornecedor. */
+  private async daEntrega(ex: Executor, u: AuthUser, loja: Loja, item: Pedido, de: string, agora: Date, travar: boolean): Promise<Mensagem> {
+    const r = await lerOutroRascunho(ex, u.tenantId, [loja.id], item.id, travar);
+    if (!r) throw naoAchei('Mensagem não encontrada.', 'ENVIO_NAO_ENCONTRADO');
+    await this.exigirQueNaoFoi(ex, u, loja, [item], agora);
+    exigirAberta(r.situacao, 1);
+    if (r.versao !== (item.versao ?? r.versao))
+      throw conflito(`A mensagem a ${r.fornecedor.nome} mudou enquanto você olhava. Confira antes de mandar.`, 'MENSAGEM_MUDOU');
+    return r.tipo === 'cobranca' ? mensagemDaCobranca(r, await this.diferencas.paraCobrar(ex, u.tenantId, loja, r.id), de) : mensagemDoRecado(r, de);
+  }
+
   /** O que a pessoa manda contra o que vale agora, na ordem em que ela resolve. Nada é gravado aqui. */
   private async conferir(ex: Executor, u: AuthUser, onde: DeOnde, itens: MandarDto['itens'], agora: Date, travar = false): Promise<OQueSai> {
     const { o } = await this.montar(ex, u, onde, itens, agora, travar);
@@ -254,7 +294,9 @@ export class EnviosService {
   }
 
   /** A linha do envio, com o que a pessoa leu: é ela que segura o teto e impede o segundo envio. */
-  private async reservar(tx: Executor, u: AuthUser, loja: Loja, tentativa: string, s: Sai, texto: string, o: OQueSai, agora: Date): Promise<{ id: string; vai: ParaEntregar }> {
+  private async reservar(
+    tx: Executor, u: AuthUser, loja: Loja, tentativa: string, s: Sai, texto: string, o: OQueSai, fotos: readonly FotoAberta[], agora: Date,
+  ): Promise<{ id: string; vai: ParaEntregar }> {
     const { mensagem: m, recebe } = s;
     const { canal, para } = s.via as NonNullable<Sai['via']>;
     await gravarMarcas(tx, u.tenantId, m.rascunhoId, m.marcas);
@@ -271,7 +313,14 @@ export class EnviosService {
       vai: {
         id, tenantId: u.tenantId, canal, para, assunto: m.assunto, texto, arquivo: m.arquivo,
         responderPara: canal === 'email' ? o.canais.meuEmail : null,
-        loja: canal === 'whatsapp' ? { tipo: o.canais.loja.tipo === 'cloud' ? 'cloud' : 'qr', naConversa: s.naConversa, variaveis: m.variaveis } : null,
+        loja:
+          canal === 'whatsapp'
+            ? {
+                tipo: o.canais.loja.tipo === 'cloud' ? 'cloud' : 'qr', naConversa: s.naConversa, variaveis: m.variaveis,
+                ...(m.tipo === 'cobranca' ? { modelo: modeloDaMensagem('cobranca') } : {}),
+              }
+            : null,
+        ...(fotos.length ? { fotos } : {}),
       },
     };
   }

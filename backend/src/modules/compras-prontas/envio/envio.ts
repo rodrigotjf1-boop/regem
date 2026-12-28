@@ -67,12 +67,12 @@ export function noTeto(tetoCentavos: number, jaFoiCentavos: number, valorCentavo
 
 // ─── Quem manda, e com quê (CF-3) ────────────────────────────────────────────
 
-export type PorQuePin = 'sem_teto' | 'passa' | 'sem_preco' | 'novo' | 'mudou';
+export type PorQuePin = 'sem_teto' | 'passa' | 'sem_preco' | 'novo' | 'mudou' | 'cobranca';
 export type Decisao =
   | { quem: 'manda'; pin: boolean; porque: PorQuePin[] }
   /** O gerente passa do teto (ou a loja não tem teto): ele pede ao presidente. */
   | { quem: 'pede'; porque: 'sem_teto' | 'passa' | 'sem_preco' | 'desligado' }
-  | { quem: 'ninguem'; porque: 'desligado' | 'perfil' };
+  | { quem: 'ninguem'; porque: 'desligado' | 'perfil' | 'cobranca' };
 
 export type ParaDecidir = {
   categoria: string;
@@ -83,17 +83,20 @@ export type ParaDecidir = {
   novo: boolean;
   /** O contato do cadastro não é o do último envio. */
   mudou: boolean;
+  /** É a cobrança de uma diferença: só o presidente, e sempre com o PIN (CF-10). */
+  cobranca?: boolean;
 };
 
 export function quemManda(p: ParaDecidir): Decisao {
   const presidente = p.categoria === 'presidente';
+  if (!presidente && p.cobranca) return { quem: 'ninguem', porque: 'cobranca' };
   if (!presidente && p.categoria !== 'gerente') return { quem: 'ninguem', porque: 'perfil' };
   const fora = p.teto && p.teto.situacao !== 'cabe' ? p.teto.situacao : null;
   if (!presidente) {
     if (!p.gerenteManda) return p.teto ? { quem: 'pede', porque: 'desligado' } : { quem: 'ninguem', porque: 'desligado' };
     if (fora) return { quem: 'pede', porque: fora };
   }
-  const porque: PorQuePin[] = [...(fora ? [fora] : []), ...(p.novo ? (['novo'] as const) : []), ...(p.mudou ? (['mudou'] as const) : [])];
+  const porque: PorQuePin[] = [...(p.cobranca ? (['cobranca'] as const) : []), ...(fora ? [fora] : []), ...(p.novo ? (['novo'] as const) : []), ...(p.mudou ? (['mudou'] as const) : [])];
   return { quem: 'manda', pin: porque.length > 0, porque };
 }
 

@@ -260,19 +260,19 @@ export class ComprasProntasController {
     return this.ajustes.salvar(user, corpo);
   }
 
-  /** O modelo que a Meta aprova antes, só com o WhatsApp oficial. */
+  /** O modelo que a Meta aprova antes, só com o WhatsApp oficial: o do pedido, ou o da cobrança (`?qual=cobranca`). */
   @Get('modelo')
   @Roles('presidente')
-  lerModelo(@CurrentUser() user: AuthUser) {
-    return this.modelo.ver(user);
+  lerModelo(@CurrentUser() user: AuthUser, @Query('qual') qual?: unknown) {
+    return this.modelo.ver(user, qual);
   }
 
   @Post('modelo')
   @HttpCode(200)
   @Roles('presidente')
   @Throttle({ default: { ttl: 60_000, limit: 5 } })
-  mandarModelo(@CurrentUser() user: AuthUser) {
-    return this.modelo.mandar(user);
+  mandarModelo(@CurrentUser() user: AuthUser, @Query('qual') qual?: unknown) {
+    return this.modelo.mandar(user, qual);
   }
 
   // ── Cadastros › Fornecedores › "Quando entrega" e "Aceitou receber pelo WhatsApp" ──

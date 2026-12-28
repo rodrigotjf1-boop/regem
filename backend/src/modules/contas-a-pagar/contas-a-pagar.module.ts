@@ -4,6 +4,7 @@ import { FinanceiroModule } from '../financeiro/financeiro.module';
 import { FornecedorModule } from '../fornecedor/fornecedor.module';
 import { ModuloModule } from '../modulo/modulo.module';
 import { VencimentoRegrasModule } from '../vencimento-regras/vencimento-regras.module';
+import { AbatimentoDaContaService } from './abatimento-da-conta.service';
 import { AvisoAoPresidenteService } from './aviso-ao-presidente.service';
 import { ContasAPagarController } from './contas-a-pagar.controller';
 import { ContasAPagarRotina } from './contas-a-pagar.rotina';
@@ -45,11 +46,12 @@ import { VoltaDasContasService } from './volta-das-contas.service';
     ContasParaAvisarService,
     AvisoAoPresidenteService,
     GuiaNasContasService,
+    AbatimentoDaContaService,
     { provide: PORTA_DAS_CONTAS, useExisting: QuemRecebeService },
   ],
   exports: [
     PORTA_DAS_CONTAS, ContasLeituraService, ContasPeloMisterService, ContasAPagarService, ContasDeTodoMesService, QuemCobraService, PinDasContasService, ContasParaAvisarService,
-    AvisoAoPresidenteService, GuiaNasContasService,
+    AvisoAoPresidenteService, GuiaNasContasService, AbatimentoDaContaService,
   ],
 })
 export class ContasAPagarModule {}

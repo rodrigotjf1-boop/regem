@@ -63,6 +63,8 @@ const DO_ENVIO: readonly [arquivo: string, tabela: string, coluna: string][] = [
 const TABELAS = [
   'compra_diferenca', 'compra_licenca', 'destilado_entrada', 'compra_envio', 'compra_rascunho', 'compra_cotacao', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_pin', 'compra_item', 'compra_lista',
   'mister_aprovacao', 'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa', 'marketing_optout', 'marketing_consentimento', 'pedido_externo',
+  // A conta a pagar que o pedido recebido cria.
+  'titulo_financeiro',
   'movimento_estoque', 'recebimento_item',
   'recebimento', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_fornecedor', 'item_conversao', 'item_estoque_unidade', 'item_estoque', 'fornecedor', 'comanda',
   'fiscal_config', 'cardapio_config', 'evento_loja', 'colaborador', 'funcao', 'unidade',

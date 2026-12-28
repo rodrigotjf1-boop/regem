@@ -28,7 +28,7 @@ export type InsumoDaLoja = {
 export const marcasDe = (v: unknown): string[] => (Array.isArray(v) ? v.map((m) => String(m ?? '').trim()).filter(Boolean) : []);
 
 /** As embalagens do cadastro. O insumo é o `i` da consulta de fora. */
-const sqlConversoes = (tenantId: string): SQL => sql`
+export const sqlConversoes = (tenantId: string): SQL => sql`
              coalesce((select jsonb_agg(jsonb_build_object('unidadeDe', c.unidade_de, 'fator', c.fator, 'unidadePara', c.unidade_para) order by c.created_at, c.id)
                          from item_conversao c where c.tenant_id = ${tenantId}::uuid and c.item_id = i.id), '[]'::jsonb)`;
 

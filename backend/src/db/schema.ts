@@ -4965,7 +4965,6 @@ export const compraFornecedor = pgTable('compra_fornecedor', {
   aceitePorNome: text('aceite_por_nome'),
   vende: text('vende'), // alimento | outro; vazio = ninguém disse (mig 635)
   criterio: text('criterio'), // por que a loja compra dele
-  licencaPedidaEm: timestamp('licenca_pedida_em', { withTimezone: true }),
   fichaVersao: integer('ficha_versao').notNull().default(0),
 });
 
@@ -5160,9 +5159,12 @@ export const compraDiferenca = pgTable('compra_diferenca', {
   nota: numeric('nota'), // quanto a nota cobrou
   notaDe: text('nota_de'), // recebimento | sefaz | pessoa
   naoServe: numeric('nao_serve'),
+  precoDito: boolean('preco_dito').notNull().default(false),
+  fornecedorDito: boolean('fornecedor_dito').notNull().default(false),
+  fotoDita: boolean('foto_dita').notNull().default(false),
   quantidade: numeric('quantidade'),
   valorCentavos: bigint('valor_centavos', { mode: 'number' }),
-  falta: text('falta'), // nota | quantas | preco
+  falta: text('falta'), // nota | quantas | preco | fornecedor
   rascunhoId: uuid('rascunho_id').references(() => compraRascunho.id, { onDelete: 'set null' }), // a cobrança aberta que a leva
   cobrancaId: uuid('cobranca_id').references(() => compraRascunho.id, { onDelete: 'set null' }), // a última que saiu
   mudou: jsonb('mudou'),

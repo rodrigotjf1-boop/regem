@@ -10,7 +10,7 @@ import { abrirABancada, CIDADE, deram, inserir, recusa, semearALojaDoPrototipo, 
 import { AGORA } from '../compras-prontas.teste-spec';
 import { comoATelaManda, montarOsServicos, RedeDeMentira, type Servicos } from './envio.bancada.teste-spec';
 import { IMPEDE, NAO_CHEGOU } from './envio.textos';
-import { MODELO_DO_PEDIDO } from './modelo-do-pedido';
+import { MODELO_DA_COBRANCA, MODELO_DO_PEDIDO } from './modelo-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -418,6 +418,18 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
     expect(await s.modelo.mandar(renata)).toMatchObject({ situacao: 'recusado', motivo: 'INVALID_FORMAT', podeMandar: true });
     rede.oficial.submeterTemplate.mockResolvedValueOnce(undefined);
     expect(await s.modelo.mandar(renata)).toMatchObject({ situacao: 'em_analise', motivo: null });
+  });
+
+  it('os dois modelos andam cada um por si: mandar o da cobrança não manda o do pedido', async () => {
+    rede.oficial.submeterTemplate.mockImplementation(async (_: string, id: string) => q(`update whatsapp_template set meta_id = '88' where id = $1`, [id]));
+    expect(await s.modelo.ver(renata, 'cobranca')).toMatchObject({ situacao: 'falta', podeMandar: true, texto: expect.stringContaining('falta acertar uma diferença') });
+    expect(await s.modelo.mandar(renata, 'cobranca')).toMatchObject({ situacao: 'em_analise' });
+    expect(await s.modelo.ver(renata)).toMatchObject({ situacao: 'falta', texto: expect.stringContaining('Segue o pedido de compra') });
+    expect(await q('select nome, evento, cabecalho_midia_ref from whatsapp_template where tenant_id = $1', [T])).toEqual([
+      { nome: MODELO_DA_COBRANCA, evento: MODELO_DA_COBRANCA, cabecalho_midia_ref: expect.stringMatching(/\/modelos\/acerto-de-entrega-exemplo\.pdf$/) },
+    ]);
+    await recusa(s.modelo.mandar(renata, 'outro'), 'MODELO_INVALIDO');
+    expect(rede.oficial.submeterTemplate).toHaveBeenCalledTimes(1);
   });
 
   it('o modelo é do presidente, e só o WhatsApp oficial o usa', async () => {

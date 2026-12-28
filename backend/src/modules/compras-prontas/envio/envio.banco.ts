@@ -3,6 +3,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { linhas, listaPg, sqlInstante, type Executor } from '../compras-prontas.comum';
 import type { Quem } from '../rascunhos.banco';
 import type { Canal, ContatoDeAntes, SituacaoGravada } from './envio';
+import type { TipoDaMensagem } from './mensagens';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -16,7 +17,7 @@ export type EnvioLido = {
   id: string;
   rascunhoId: string;
   lojaId: string;
-  tipo: 'pedido' | 'cotacao';
+  tipo: TipoDaMensagem;
   numero: number;
   /** O rascunho ainda não se fechou por esta mensagem. O pedido que a hora fechou também conta: o fornecedor o leu, e ele tem de nascer. */
   porFechar: boolean;

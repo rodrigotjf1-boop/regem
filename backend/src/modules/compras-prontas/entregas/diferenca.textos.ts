@@ -4,7 +4,8 @@ import { quemPede } from '../envio/envio.textos';
 import { diasEntre } from '../../perfil-cliente/calendario-regra';
 import type { Embalagem } from '../quanto-pedir';
 import { diaBr, emReais, embalagemPorExtenso, numero, quanto } from '../quanto-pedir.textos';
-import { exato, type FaltaDizer, type Situacao } from './diferenca';
+import { exato, SO_QUEM_VIU_SABE, type FaltaDizer, type Situacao } from './diferenca';
+import type { Mudou } from './diferencas.plano';
 
 // O QUE SE LÊ de cada diferença: o título, as três colunas, o que falta e a mensagem ao fornecedor. As frases moram aqui, e a tela só as mostra.
 // Quem não vê valores em R$ nunca passa por uma frase com dinheiro: cada função que leva valor recebe `ver`.
@@ -31,7 +32,8 @@ const soONumero = (n: number, com: number, m: Medida): string => {
   const [a, b] = [emCaixas(n, m), emCaixas(com, m)];
   return a !== null && b !== null ? numero(a) : a === null && b === null ? quanto(n, m.unidade) : naMedida(n, m);
 };
-const porPeso = (m: Medida): boolean => m.embalagem.origem !== 'cadastro' && proporcaoFixa(m.unidade, 'grama') !== null;
+/** A falta que não fecha embalagem, no que se vende por peso: quem conferiu usou a balança. */
+const naBalanca = (faltou: number, m: Medida): boolean => proporcaoFixa(m.unidade, 'grama') !== null && emCaixas(faltou, m) === null;
 const umSo = (n: number, m: Medida): boolean => (emCaixas(n, m) ?? n) < 2;
 
 /** "Tomate, caixa de 6 kg" · "Blend de carne, por kg" */
@@ -61,9 +63,13 @@ export function tituloDaDiferenca(d: OQueHouve): string {
   }
   if (faltou <= 0) return faltou < 0 ? 'Veio a mais' : 'Chegou o que a nota cobrou';
   if (d.chegou === 0) return `${umSo(faltou, d.medida) ? 'Não veio' : 'Não vieram'} ${naMedida(faltou, d.medida)}`;
-  if (porPeso(d.medida)) return d.nota === null ? 'Pesou menos do que o pedido' : 'Pesou menos do que a nota';
+  if (naBalanca(faltou, d.medida)) return d.nota === null ? 'Pesou menos do que o pedido' : 'Pesou menos do que a nota';
   return `${umSo(faltou, d.medida) ? 'Veio' : 'Vieram'} ${naMedida(faltou, d.medida)} a menos${d.nota === null ? ' do que o pedido' : ''}`;
 }
+
+/** "Chegaram 8 caixas" */
+export const oQueChegou = (d: Pick<OQueHouve, 'chegou' | 'medida'>): string =>
+  d.chegou === 0 ? 'Não chegou nada' : `${umSo(d.chegou, d.medida) ? 'Chegou' : 'Chegaram'} ${naMedida(d.chegou, d.medida)}`;
 
 export type Colunas = { pedido: string; nota: string; chegou: string };
 /** O pedido, a nota e o que chegou, lado a lado. */
@@ -76,7 +82,7 @@ export function colunasDaDiferenca(d: OQueHouve): Colunas {
   };
   return {
     pedido: d.pedido === null ? 'Sem pedido' : naMedida(d.pedido, d.medida),
-    nota: d.nota === null ? 'Falta dizer' : naMedida(d.nota, d.medida),
+    nota: d.nota !== null ? naMedida(d.nota, d.medida) : SO_QUEM_VIU_SABE.includes(d.motivo) ? 'Não conferida' : 'Falta dizer',
     chegou: d.chegou === 0 ? chegou : `${chegou}${comO[d.motivo as keyof typeof comO] ?? ''}`,
   };
 }
@@ -87,16 +93,52 @@ export function sobraPorExtenso(o: { chegou: number; usa: number; sobra: number;
   return `A loja usa ${numero(o.usa)} dos ${quanto(o.chegou, o.medida.unidade)} até ${diaBr(o.ate)}. ${umSo(o.sobra, o.medida) ? 'Sobra' : 'Sobram'} ${naMedida(o.sobra, o.medida)}.`;
 }
 
+/** O que só uma pessoa sabe dizer. */
+export type SoAPessoaDiz = FaltaDizer | 'fornecedor';
 /** O que uma pessoa ainda precisa dizer, e a pergunta da gaveta. */
-export const FALTA: Readonly<Record<FaltaDizer, { sub: string; titulo: string; texto: string }>> = {
+export const FALTA: Readonly<Record<SoAPessoaDiz, { sub: string; titulo: string; texto: string }>> = {
   nota: {
     sub: 'Falta dizer quanto a nota cobrou',
     titulo: 'Quanto a nota cobrou?',
     texto: 'O pedido não diz isso: ele pode ter cobrado só o que mandou. Olhe a nota e responda.',
   },
   quantas: { sub: 'Falta dizer quantas não servem', titulo: 'Quantas não servem?', texto: 'Quem abriu a mercadoria é quem sabe. Sem o número, não há valor para cobrar.' },
-  preco: { sub: 'Falta o preço da nota', titulo: 'Falta o preço da nota', texto: 'O recebimento foi lançado sem o valor. Corrija em "Movimentações do produto" ou no recebimento.' },
+  preco: { sub: 'Falta o preço da nota', titulo: 'Qual é o preço na nota?', texto: 'O recebimento foi lançado sem o valor. Olhe a nota e responda.' },
+  fornecedor: { sub: 'Falta dizer de quem veio', titulo: 'De quem veio?', texto: 'O recebimento foi lançado sem o fornecedor. Sem ele, não há a quem cobrar.' },
 };
+
+/** Em que o preço se diz: a embalagem da compra, quando há uma cadastrada; senão, a unidade do estoque. */
+const daEtiqueta = (m: Medida): { fator: number; nome: string } =>
+  m.embalagem.origem === 'cadastro' ? { fator: m.embalagem.fator, nome: m.embalagem.unidade } : { fator: 1, nome: m.unidade };
+/** O preço por unidade do estoque, dito como está na nota: "R$ 48,00 por caixa". */
+export const precoNaMedida = (custo: number, m: Medida): string => `${emReais(Math.round(exato(custo * daEtiqueta(m).fator * 100)))} por ${daEtiqueta(m).nome}`;
+
+/** O que a pessoa respondeu, para ela conferir e poder mudar. */
+export function respostaDita(falta: SoAPessoaDiz, d: OQueHouve & { custo: number | null; fornecedor: string | null }, ver: boolean): string | null {
+  switch (falta) {
+    case 'nota':
+      return d.nota === null ? null : d.nota === 0 ? 'A nota não cobrou nada disto' : `A nota cobrou ${naMedida(d.nota, d.medida)}`;
+    case 'quantas':
+      return d.naoServe === null ? null : d.naoServe === 0 ? 'Tudo serve' : `${umSo(d.naoServe, d.medida) ? 'Não serve' : 'Não servem'} ${naMedida(d.naoServe, d.medida)}`;
+    case 'preco':
+      return d.custo === null ? null : ver ? precoNaMedida(d.custo, d.medida) : 'O preço já foi dito';
+    default:
+      return d.fornecedor ? `Veio de ${limpo(d.fornecedor)}` : null;
+  }
+}
+
+/** O recebimento foi mexido depois que alguém falou com o fornecedor. O que ele leu não muda, e a pessoa fica sabendo. */
+export function oQueMudouDepois(m: Mudou, d: Pick<OQueHouve, 'chegou' | 'medida'>, ver: boolean): string {
+  if ('desfeita' in m) return 'Este recebimento foi desfeito depois, em Movimentações. A diferença continua com os números de antes: confira com o fornecedor.';
+  const partes: string[] = [];
+  if (m.chegou !== undefined) {
+    const agora = m.chegou === 0 ? 'não chegou nada' : `${umSo(m.chegou, d.medida) ? 'chegou' : 'chegaram'} ${naMedida(m.chegou, d.medida)}`;
+    const antes = m.chegou === 0 ? naMedida(d.chegou, d.medida) : soONumero(d.chegou, m.chegou, d.medida);
+    partes.push(d.chegou === 0 ? agora : `${agora}, e não ${antes}`);
+  }
+  if (m.custo !== undefined) partes.push(ver ? `o preço passou a ${precoNaMedida(m.custo, d.medida)}` : 'o preço mudou');
+  return `Este recebimento foi corrigido depois: ${partes.join('; ')}. A diferença continua com os números de antes.`;
+}
 
 // ─── A situação, em palavras ─────────────────────────────────────────────────
 
@@ -110,7 +152,7 @@ export const SELO_DA_SITUACAO: Readonly<Record<Situacao, { nome: string; tom: 'w
 
 export type Historia = {
   situacao: Situacao;
-  falta: FaltaDizer | null;
+  falta: SoAPessoaDiz | null;
   /** O número do rascunho pronto para mandar. */
   rascunho: number | null;
   /** O valor é menor do que o do ajuste e ela não vai sozinha. */
@@ -118,6 +160,8 @@ export type Historia = {
   /** Os dias em que cada coisa aconteceu. */
   cobradaEm: string | null;
   falouEm: string | null;
+  /** O dia da mensagem dele que ninguém leu ainda: a pessoa diz o que ela vale. */
+  escreveuEm: string | null;
   respostaEm: string | null;
   /** O dia da entrega dele que veio depois da promessa. */
   entregouDepois: string | null;
@@ -143,6 +187,7 @@ export function subDaDiferenca(h: Historia, hoje: string): string {
     case 'abater':
       return `Confirmado em ${diaBr(h.respostaEm as string)}`;
     case 'cobrada':
+      if (h.escreveuEm) return 'Ele respondeu: leia e diga o que vale';
       if (h.respostaEm) return `Prometido em ${diaBr(h.respostaEm)}, para a próxima entrega`;
       if (h.falouEm && (!h.cobradaEm || h.falouEm >= h.cobradaEm)) return 'Esperando a próxima entrega';
       return h.cobradaEm === hoje ? 'Cobrada hoje' : `Sem resposta ${haDias(diasEntre(h.cobradaEm as string, hoje))}`;
@@ -175,6 +220,8 @@ export function topoDaDiferenca(h: Historia, ver: boolean): Topo {
     case 'abater':
       return { tom, titulo: 'Falta abater na conta', texto: `${h.contato} confirmou por escrito em ${diaBr(h.respostaEm as string)}.` };
     case 'cobrada':
+      if (h.escreveuEm)
+        return { tom: 'gold', titulo: `Ele respondeu em ${diaBr(h.escreveuEm)}`, texto: 'Leia o que ele escreveu e diga se é desconto nesta conta ou acerto na próxima entrega.' };
       if (h.respostaEm) return { tom, titulo: `Prometido em ${diaBr(h.respostaEm)}`, texto: `${h.contato} escreveu que acerta na próxima entrega. Quando ela chegar, pergunto se o crédito veio.` };
       if (h.falouEm && (!h.cobradaEm || h.falouEm >= h.cobradaEm)) return { tom, titulo: 'Você ficou de falar com ele', texto: 'Na próxima entrega dele, pergunto se o crédito veio.' };
       return { tom, titulo: `Cobrada em ${diaBr(h.cobradaEm as string)}`, texto: `${h.contato} ainda não respondeu.` };
@@ -194,6 +241,14 @@ export function faixaDasDiferencas(o: { abertas: number; somaCentavos: number; s
   };
 }
 
+/** "Abater com o PIN": por que não há conta para escolher, ou por que esta não serve. */
+export const ABATER = {
+  semAConferencia: (centavos: number): string =>
+    `O desconto é de ${emReais(centavos)}. Confira a conta dele em Financeiro › Contas a pagar: a que nasceu do recebimento já vem só com o que chegou. Depois, marque "Já acertei".`,
+  nenhuma: 'Nenhuma conta dele em aberto nesta loja. Quando a próxima chegar, volte aqui.',
+  jaPeloQueChegou: 'Esta conta já está pelo que chegou, sem o que faltou. Se o boleto dele vier maior, volte aqui.',
+} as const;
+
 // ─── A mensagem ao fornecedor ────────────────────────────────────────────────
 
 export type ParaCobrar = OQueHouve & {
@@ -202,8 +257,6 @@ export type ParaCobrar = OQueHouve & {
   produto: string;
   valorCentavos: number;
   temFoto: boolean;
-  /** O que não se usa até vencer. */
-  sobra: number | null;
   /** O que ele escreveu quando prometeu, e a entrega em que o crédito não veio. */
   prometeu: string | null;
   entregouDepois: string | null;
@@ -214,7 +267,8 @@ const entreParenteses = (d: Pick<ParaCobrar, 'notaRef'>): string => (limpo(d.not
 
 /** O fato, com a nota: "a nota 4.812 cobrou 10 caixas de Tomate, e chegaram 8". */
 function oFato(d: ParaCobrar): string {
-  const [produto, nota] = [limpo(d.produto), d.nota as number];
+  // Sem a nota conferida (o que veio estragado ou para vencer), o recado fala só do que não serve.
+  const [produto, nota] = [limpo(d.produto), d.nota ?? d.chegou];
   const chegaram = (n: number): string => (umSo(n, d.medida) ? 'chegou' : 'chegaram');
   if (d.motivo === 'item_trocado') return `${daNota(d)} cobrou ${naMedida(nota, d.medida)} de ${produto}, e veio outro item`;
   const faltou = exato(nota - d.chegou);
@@ -229,8 +283,13 @@ function oFato(d: ParaCobrar): string {
   return d.motivo === 'validade_curta' ? `chegaram ${naMedida(d.chegou, d.medida)} de ${produto}${entreParenteses(d)}: ${oRuim}` : `${oRuim}${entreParenteses(d)}`;
 }
 const comMaiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+/** A citação curta: ele lembra do que escreveu pelo começo. */
+const citado = (t: string): string => {
+  const l = limpo(t);
+  return l.length <= 160 ? l : `${l.slice(0, 157).trimEnd()}...`;
+};
 const oQueEleDisse = (d: ParaCobrar): string =>
-  d.prometeu ? ` Você escreveu: "${limpo(d.prometeu)}".${d.entregouDepois ? ` A entrega de ${diaComAno(d.entregouDepois)} veio sem o crédito.` : ''}` : '';
+  d.prometeu ? ` Você escreveu: "${citado(d.prometeu)}".${d.entregouDepois ? ` A entrega de ${diaComAno(d.entregouDepois)} veio sem o crédito.` : ''}` : '';
 
 export type CobrancaParaMandar = { empresa: string; loja: string; contato: string | null; diferencas: readonly ParaCobrar[] };
 export const assuntoDaCobranca = (empresa: string, loja: string): string => `Diferença na entrega: ${quemPede(empresa, loja)}`;

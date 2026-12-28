@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ComprasModule } from '../compras/compras.module';
 import { IaModule } from '../ia/ia.module';
+import { MidiaModule } from '../midia/midia.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { ComprasAjustesService } from './compras-ajustes.service';
 import { ComprasPinService } from './compras-pin.service';
@@ -9,6 +10,8 @@ import { ConabRotina } from './conab.rotina';
 import { ContaDaLojaService } from './conta-da-loja.service';
 import { CotacoesService } from './cotacao/cotacoes.service';
 import { LeituraDaPropostaService } from './cotacao/leitura-da-proposta.service';
+import { DiferencasService } from './entregas/diferencas.service';
+import { EntregasController } from './entregas/entregas.controller';
 import { DesfechoService } from './envio/desfecho.service';
 import { EntregaService } from './envio/entrega.service';
 import { EnviosRotina } from './envio/envios.rotina';
@@ -18,15 +21,16 @@ import { PedidosProntosRotina } from './pedidos-prontos.rotina';
 import { PedidosProntosService } from './pedidos-prontos.service';
 import { PrecosService } from './precos.service';
 
-// O pedido pronto por fornecedor, o preço de cada insumo, a cotação e a mensagem ao fornecedor (mig 623). Só NUVEM: registrado em
-// CLOUD_ONLY_IMPORTS do `app.module.ts`, e nenhum módulo que sobe na loja o importa (ERR-321): o WhatsApp guarda a resposta do fornecedor por
-// `common/resposta-do-fornecedor.ts`. O pedido aberto daqui nasce pelo `ComprasService` de sempre.
+// O pedido pronto por fornecedor, o preço de cada insumo, a cotação, a mensagem ao fornecedor (mig 623) e o que chegou diferente (mig 635). Só
+// NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`, e nenhum módulo que sobe na loja o importa (ERR-321): o WhatsApp guarda a resposta
+// do fornecedor por `common/resposta-do-fornecedor.ts`. O pedido aberto daqui nasce pelo `ComprasService` de sempre, e o crédito sai da conta
+// pelo serviço de Contas a pagar, que é global.
 @Module({
-  imports: [ComprasModule, WhatsappModule, IaModule],
-  controllers: [ComprasProntasController],
+  imports: [ComprasModule, WhatsappModule, IaModule, MidiaModule],
+  controllers: [ComprasProntasController, EntregasController],
   providers: [
     ContaDaLojaService, PedidosProntosService, PedidosProntosRotina, PrecosService, ConabRotina, ComprasAjustesService, ComprasPinService, EntregaService,
-    DesfechoService, EnviosService, EnviosRotina, ModeloDoPedidoService, CotacoesService, LeituraDaPropostaService,
+    DesfechoService, EnviosService, EnviosRotina, ModeloDoPedidoService, CotacoesService, LeituraDaPropostaService, DiferencasService,
   ],
 })
 export class ComprasProntasModule {}

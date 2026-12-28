@@ -27,18 +27,29 @@ export type FaltaDizer = 'nota' | 'quantas' | 'preco';
 export type OQueCobrar = { quantidade: number | null; valorCentavos: number | null; falta: FaltaDizer | null };
 
 /** Os motivos em que veio tudo e parte não serve: a quantidade não mostra quantas. */
-const SO_QUEM_VIU_SABE: readonly Divergencia[] = ['danificado', 'validade_curta'];
+export const SO_QUEM_VIU_SABE: readonly Divergencia[] = ['danificado', 'validade_curta'];
 
 /** `quantidade` zero, sem faltar nada: a nota cobrou só o que chegou, e não há o que pedir. */
 export function oQueCobrar(l: LinhaConferida): OQueCobrar {
-  if (l.nota === null) return { quantidade: null, valorCentavos: null, falta: 'nota' };
-  const faltou = Math.max(0, exato(l.nota - l.chegou));
+  // O que chegou estragado ou para vencer chegou com nota: ela cobrou pelo menos aquilo, e o que se pede é só o que não serve.
+  const nota = l.nota ?? (SO_QUEM_VIU_SABE.includes(l.motivo) ? l.chegou : null);
+  if (nota === null) return { quantidade: null, valorCentavos: null, falta: 'nota' };
   // O item trocado que entrou é a linha inteira; nos outros, quem confere diz quantas.
   const naoServe = Math.min(l.chegou, l.naoServe ?? (l.motivo === 'item_trocado' ? l.chegou : 0));
-  const quantidade = exato(faltou + naoServe);
+  // A nota menos o que presta: o que veio a mais do que ela cobrou não vira crédito.
+  const quantidade = Math.max(0, exato(nota - exato(l.chegou - naoServe)));
   if (quantidade === 0 && l.naoServe === null && SO_QUEM_VIU_SABE.includes(l.motivo)) return { quantidade: null, valorCentavos: null, falta: 'quantas' };
   if (quantidade > 0 && (l.custo === null || !(Number(l.custo) > 0))) return { quantidade, valorCentavos: null, falta: 'preco' };
   return { quantidade, valorCentavos: centavosDaLinha(l.custo, quantidade), falta: null };
+}
+
+/**
+ * Do crédito, a parte que é mercadoria que entrou e não serve. A conta a pagar nasce do que CHEGOU: o que faltou nunca esteve nela, e só o que
+ * chegou e não serve sai dela.
+ */
+export function parteQueChegou(d: { nota: number | null; chegou: number; quantidade: number | null; custo: string | number | null }): number {
+  const faltou = Math.max(0, exato((d.nota ?? d.chegou) - d.chegou));
+  return centavosDaLinha(d.custo, Math.max(0, exato((d.quantidade ?? 0) - faltou)));
 }
 
 /**

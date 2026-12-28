@@ -4,8 +4,9 @@ import { agoraNaLoja, conflito, type Executor, type Loja } from '../compras-pron
 import { lerCanais, lerVias, type Canais } from './canais';
 import { contatoMudou, noTeto, porOndeVai, quemManda, type Canal, type Decisao, type NoTeto } from './envio';
 import { lerMandadoNoDia, lerQuemRecebe, type QuemRecebe } from './envio.banco';
-import { IMPEDE } from './envio.textos';
+import { oQueImpede } from './envio.textos';
 import type { Mensagem } from './mensagens';
+import { modeloDaMensagem } from './modelo-do-pedido';
 
 // O QUE VAI SAIR, com o que o banco tem agora: cada mensagem, quem a recebe e por onde, o teto do dia e quem pode mandar. A tela (antes de
 // mandar), a porta (antes do PIN) e a reserva (com a loja travada) passam todas por aqui: as três nunca dizem coisas diferentes (V74).
@@ -36,7 +37,8 @@ export type OQueSai = {
 
 export async function lerOQueSai(ex: Executor, u: AuthUser, loja: Loja, mensagens: readonly Mensagem[], agora: Date): Promise<OQueSai> {
   const ajuste = await lerAjuste(ex, u.tenantId);
-  const canais = await lerCanais(ex, u);
+  const cobranca = mensagens.some((m) => m.tipo === 'cobranca');
+  const canais = await lerCanais(ex, u, modeloDaMensagem(cobranca ? 'cobranca' : 'pedido'));
   const recebem = await lerQuemRecebe(ex, u.tenantId, mensagens.map((m) => m.fornecedor.id));
   const saem: Sai[] = [];
   for (const mensagem of mensagens) {
@@ -45,7 +47,7 @@ export async function lerOQueSai(ex: Executor, u: AuthUser, loja: Loja, mensagen
     const vias = await lerVias(ex, u.tenantId, canais, recebe);
     const { via, impede } = porOndeVai(ajuste.mandarPor, vias.email, vias.whatsapp);
     saem.push({
-      mensagem, recebe, via, impede: impede.map((i) => IMPEDE[i]), naConversa: vias.naConversa,
+      mensagem, recebe, via, impede: impede.map((i) => oQueImpede(i, cobranca)), naConversa: vias.naConversa,
       novo: recebe.vendeu === 0, mudou: !!via && contatoMudou(via.canal, via.para, recebe.antes),
     });
   }
@@ -61,7 +63,9 @@ export async function lerOQueSai(ex: Executor, u: AuthUser, loja: Loja, mensagen
           centavos: ajuste.tetoDiaCentavos,
         };
   const decisao = quemManda({
-    categoria: u.categoria, gerenteManda: ajuste.gerenteManda, teto: teto?.no ?? null, novo: saem.some((s) => s.novo), mudou: saem.some((s) => s.mudou),
+    categoria: u.categoria, gerenteManda: ajuste.gerenteManda, teto: teto?.no ?? null, mudou: saem.some((s) => s.mudou), cobranca,
+    // Quem se cobra já entregou, mesmo num pedido de vários fornecedores, que o histórico não soma.
+    novo: !cobranca && saem.some((s) => s.novo),
   });
   return { saem, canais, teto, valorCentavos, semPreco, decisao };
 }

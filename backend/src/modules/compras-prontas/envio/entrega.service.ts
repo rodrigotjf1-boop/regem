@@ -1,11 +1,18 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { escaparHtml } from '../../../common/email-a-diretoria';
-import { mandarEmail } from '../../../common/mailer';
+import { mandarEmail, MAXIMO_DOS_ANEXOS } from '../../../common/mailer';
 import { WhatsappCloudService } from '../../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../../whatsapp/whatsapp.service';
 import { MAXIMO_DO_TEXTO, type Canal } from './envio';
 import { PORQUE_NAO_SAIU, NAO_SEI, semEnderecos } from './envio.textos';
 import { MODELO_DO_PEDIDO, pdfDaMensagem, variavel } from './modelo-do-pedido';
+
+/** Até este tamanho o texto cabe na legenda de um documento no WhatsApp: quem recebe o lê sem abrir o arquivo. */
+const MAXIMO_DA_LEGENDA = 1024;
+export type FotoAberta = { titulo: string; nome: string; mime: string; conteudo: Buffer };
+/** As fotos de uma mensagem, somadas; no WhatsApp elas vão dentro do PDF, que só aceita estes dois tipos. */
+export const MAXIMO_DAS_FOTOS = MAXIMO_DOS_ANEXOS;
+export const CABE_NO_PDF: readonly string[] = ['image/jpeg', 'image/png'];
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -24,7 +31,9 @@ export type ParaEntregar = {
   /** No e-mail: para quem o fornecedor responde. */
   responderPara: string | null;
   /** No WhatsApp: por qual conexão, e o número da conversa aberta. Sem conversa, na oficial, vai o modelo com estas variáveis. */
-  loja: { tipo: 'cloud' | 'qr'; naConversa: string | null; variaveis: readonly string[] } | null;
+  loja: { tipo: 'cloud' | 'qr'; naConversa: string | null; variaveis: readonly string[]; /** O nome dele na Meta; sem dizer, o do pedido. */ modelo?: string } | null;
+  /** As fotos da conferência: anexos no e-mail; no WhatsApp, dentro do PDF. */
+  fotos?: readonly FotoAberta[];
 };
 
 /** `nao_sei`: a mensagem pode ter ido, e a resposta de quem entrega se perdeu. Ninguém manda de novo por conta própria (V142). */
@@ -79,6 +88,7 @@ export class EntregaService {
         `<p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;color:#5B6B78;margin-top:24px">${escaparHtml(pe)}</p>`,
       responderPara: e.responderPara ?? undefined,
       chave: e.id,
+      ...(e.fotos?.length ? { anexos: e.fotos } : {}),
     });
     if (r.situacao === 'mandado') return { situacao: 'mandado', provedorId: r.id };
     if (r.situacao === 'nao_sei') return { situacao: 'nao_sei', motivo: NAO_SEI };
@@ -87,21 +97,23 @@ export class EntregaService {
 
   private async peloWhatsapp(e: ParaEntregar): Promise<Entregue> {
     const { tipo, naConversa, variaveis } = e.loja ?? { tipo: 'qr' as const, naConversa: null, variaveis: [] };
-    const cabe = e.texto.length <= MAXIMO_DO_TEXTO;
+    const fotos = e.fotos ?? [];
+    const cabe = e.texto.length <= MAXIMO_DO_TEXTO && !fotos.length;
     const modelo = tipo === 'cloud' && !naConversa;
+    const legenda = fotos.length && e.texto.length <= MAXIMO_DA_LEGENDA ? e.texto : e.assunto;
     try {
-      const pdf = cabe && !modelo ? null : await pdfDaMensagem(e);
+      const pdf = cabe && !modelo ? null : await pdfDaMensagem(e, fotos);
       const vai: Promise<{ id?: string | null } | { ok: boolean }> = !pdf
         ? tipo === 'cloud'
           ? this.oficial.enviarTexto(e.tenantId, naConversa as string, e.texto)
           : this.qr.enviar(e.tenantId, e.para, e.texto)
         : modelo
           ? this.oficial.enviarModeloComPdf(e.tenantId, e.para, {
-              modelo: MODELO_DO_PEDIDO, variaveis: variaveis.map(variavel), pdf, arquivo: e.arquivo, texto: e.texto,
+              modelo: e.loja?.modelo ?? MODELO_DO_PEDIDO, variaveis: variaveis.map(variavel), pdf, arquivo: e.arquivo, texto: e.texto,
             })
           : tipo === 'cloud'
-            ? this.oficial.enviarDocumentoPdf(e.tenantId, naConversa as string, pdf, e.arquivo, e.assunto)
-            : this.qr.enviarDocumento(e.tenantId, e.para, pdf.toString('base64'), e.arquivo, e.assunto);
+            ? this.oficial.enviarDocumentoPdf(e.tenantId, naConversa as string, pdf, e.arquivo, legenda)
+            : this.qr.enviarDocumento(e.tenantId, e.para, pdf.toString('base64'), e.arquivo, legenda);
       const r = await comPrazo(vai, pdf ? PRAZO_DO_PDF_MS : PRAZO_DO_TEXTO_MS);
       return { situacao: 'mandado', provedorId: ('id' in r && r.id) || null };
     } catch (erro: any) {

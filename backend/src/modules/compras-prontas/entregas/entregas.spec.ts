@@ -213,7 +213,7 @@ describe('o que se lê de cada diferença', () => {
     expect(sobraPorExtenso({ chegou: 20, usa: 20, sobra: 0, ate: '2027-01-15', medida: CHEDDAR.medida })).toBe('A loja usa tudo até 15/01.');
   });
 
-  const H: Historia = { situacao: 'cobrar', falta: null, rascunho: 3, pequena: false, cobradaEm: null, falouEm: null, respostaEm: null, entregouDepois: null, fim: null, contato: 'Marcos', valorCentavos: 9600 };
+  const H: Historia = { situacao: 'cobrar', falta: null, rascunho: 3, pequena: false, cobradaEm: null, falouEm: null, escreveuEm: null, respostaEm: null, entregouDepois: null, fim: null, contato: 'Marcos', valorCentavos: 9600 };
   it('a linha de baixo e a faixa da gaveta, por situação', () => {
     const casos: [Partial<Historia>, string, string, string][] = [
       [{}, 'Rascunho 3 pronto', 'Crédito a pedir: R$ 96,00', 'A mensagem está no rascunho 3.'],
@@ -253,7 +253,7 @@ describe('o que se lê de cada diferença', () => {
 });
 
 describe('a mensagem ao fornecedor', () => {
-  const base = { notaRef: '4.812', temFoto: true, sobra: null, prometeu: null, entregouDepois: null, validade: null };
+  const base = { notaRef: '4.812', temFoto: true, prometeu: null, entregouDepois: null, validade: null };
   const TOMATE: ParaCobrar = { ...base, motivo: 'parcial', medida: medida('tomate'), pedido: 60, nota: 60, chegou: 48, naoServe: null, dia: '2027-01-11', produto: 'Tomate', valorCentavos: 9600 };
   const REFRI: ParaCobrar = {
     ...base, motivo: 'danificado', medida: medida('refri'), pedido: 240, nota: 240, chegou: 240, naoServe: 24, dia: '2026-12-23', notaRef: '20.377', produto: 'Refrigerante em lata', valorCentavos: 7560,

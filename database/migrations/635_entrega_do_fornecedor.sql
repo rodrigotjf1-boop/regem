@@ -29,7 +29,8 @@
 -- compra_ajuste, compra_fornecedor — os ajustes do grupo "A entrada da mercadoria" e a ficha do fornecedor (o que ele vende e por que a loja
 --   compra dele). `ficha_versao` é a da ficha; `versao` continua a dos dias de entrega.
 -- compra_rascunho — 'cobranca' e 'licenca' já estavam na lista de tipos (mig 623). 'licenca' é o RECADO ao fornecedor: `dados.recado` diz qual
---   ('licenca', 'hora' ou 'contato'). A lista fechada não muda, para nenhuma trava ser apagada.
+--   ('licenca', 'hora' ou 'contato'), e o dia em que a licença foi pedida sai do envio dele. A lista fechada não muda, para nenhuma trava ser
+--   apagada.
 -- vencimento_regra — a lei do plástico descartável na cidade e no estado de São Paulo, lida na fonte oficial em 27/12/2026. Quem avisa antes de
 --   pedir lê daqui, e a DMS muda no console.
 --
@@ -107,7 +108,6 @@ do $$ begin
     -- alimento | outro. Vazio: ninguém disse, e a lista decide pelo que ele vende à loja.
     add column if not exists vende text constraint ck_compra_fornecedor_vende check (vende in ('alimento', 'outro')),
     add column if not exists criterio text,
-    add column if not exists licenca_pedida_em timestamptz,
     add column if not exists ficha_versao integer not null default 0;
 
   create table if not exists compra_diferenca (
@@ -138,11 +138,15 @@ do $$ begin
     -- recebimento (a nota avulsa) | sefaz (a nota confirmada) | pessoa
     nota_de            text,
     nao_serve          numeric,
+    -- O recebimento não dizia, e uma pessoa disse aqui: enquanto ele não disser, vale o que ela disse. A foto dela vale sempre.
+    preco_dito         boolean not null default false,
+    fornecedor_dito    boolean not null default false,
+    foto_dita          boolean not null default false,
 
     -- A conta.
     quantidade         numeric,
     valor_centavos     bigint,
-    -- nota | quantas | preco
+    -- nota | quantas | preco | fornecedor
     falta              text,
 
     rascunho_id        uuid references compra_rascunho(id) on delete set null,
@@ -261,7 +265,7 @@ select 'a parte da nuvem (só onde as compras prontas existem)',
            and (select count(*) from information_schema.columns
                  where table_schema = current_schema()
                    and ((table_name = 'compra_ajuste' and column_name in ('cobrar_de_centavos', 'pedir_licenca'))
-                     or (table_name = 'compra_fornecedor' and column_name in ('vende', 'criterio', 'licenca_pedida_em', 'ficha_versao')))) = 6
+                     or (table_name = 'compra_fornecedor' and column_name in ('vende', 'criterio', 'ficha_versao')))) = 5
            and to_regclass(current_schema() || '.uq_compra_rascunho_cobranca') is not null
            and to_regclass(current_schema() || '.uq_compra_rascunho_recado') is not null)
 union all

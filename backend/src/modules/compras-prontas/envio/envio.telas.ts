@@ -7,6 +7,7 @@ import type { EnvioLido } from './envio.banco';
 import {
   esperando, fraseDeEnviar, NAO_CHEGOU, NAO_RESPONDEU, NAO_SEI, paraOnde, paraQuem, porQueNaoManda, porQueOPin, SELOS, semDinheiro, tetoPorExtenso, type Linha,
 } from './envio.textos';
+import type { TipoDaMensagem } from './mensagens';
 import type { OQueSai } from './o-que-sai.leitura';
 
 // O ENVIO COMO A PESSOA O VÊ: antes de mandar (o diálogo), depois (a mensagem, no que deu e o que ele respondeu) e no pedido pronto.
@@ -59,7 +60,7 @@ export function envioNaTela(e: EnvioLido, loja: Pick<Loja, 'fuso'>, agora: Date,
     onde: paraOnde(e.canal, e.para, null),
     quem: e.quem.nome,
     frase: frase(e, situacao, ate),
-    texto: e.texto,
+    texto: ver ? e.texto : semDinheiro(e.texto, 'Esta mensagem tem valores: quem vê os valores em R$ lê o texto aqui.'),
     respostas: e.respostas.map((r) => ({
       quando: quandoNaLoja(r.em, loja, agora), texto: ver ? r.texto : semDinheiro(r.texto), quem: r.quem, alertas: alertasDoTexto(r.texto),
     })),
@@ -134,7 +135,7 @@ export type MensagemNaTela = {
 };
 
 export type PreviaDoEnvio = {
-  tipo: 'pedido' | 'cotacao';
+  tipo: TipoDaMensagem;
   /** O que a pessoa digita: "enviar 4". */
   frase: string;
   acao: Acao;
@@ -142,6 +143,8 @@ export type PreviaDoEnvio = {
   mensagens: MensagemNaTela[];
   /** Nulo para quem não vê valores, e na mensagem que não compra nada. */
   valorCentavos: number | null;
+  /** Só na cobrança: o crédito que se pede (nulo para quem não vê valores) e o que vai junto. */
+  credito?: { valorCentavos: number | null; vaiJunto: string };
   teto: Linha | null;
   /** Pede o PIN de aprovação, e por quê (além do teto, que já está dito). */
   pin: boolean;
@@ -150,6 +153,7 @@ export type PreviaDoEnvio = {
 
 export function previaNaTela(o: OQueSai, ver: boolean): PreviaDoEnvio {
   const { decisao, teto } = o;
+  const { credito } = o.saem[0].mensagem;
   const manda = decisao.quem === 'manda';
   const nomes = (quais: (s: OQueSai['saem'][number]) => boolean) => o.saem.filter(quais).map((s) => s.mensagem.fornecedor.nome);
   return {
@@ -167,12 +171,13 @@ export function previaNaTela(o: OQueSai, ver: boolean): PreviaDoEnvio {
       quem: via ? paraQuem(via.canal, recebe.contato, recebe.nome) : null,
       onde: via ? paraOnde(via.canal, via.para, recebe.aceiteEm) : null,
       impede,
-      emPdf: via?.canal === 'whatsapp' && (m.texto.length > MAXIMO_DO_TEXTO || (o.canais.loja.tipo === 'cloud' && !naConversa)),
+      emPdf: via?.canal === 'whatsapp' && (!!m.fotos?.length || m.texto.length > MAXIMO_DO_TEXTO || (o.canais.loja.tipo === 'cloud' && !naConversa)),
       assunto: m.assunto,
       texto: m.texto,
       marcas: m.semMarca.map((l) => ({ itemId: l.itemId, nome: l.nome, marcas: l.marcas })),
     })),
     valorCentavos: ver ? o.valorCentavos : null,
+    ...(credito ? { credito: { valorCentavos: ver ? credito.valorCentavos : null, vaiJunto: credito.vaiJunto } } : {}),
     teto: teto ? tetoPorExtenso(teto.no, teto.centavos, o.semPreco, ver, manda) : null,
     pin: manda && decisao.pin,
     avisosDoPin: manda ? porQueOPin(decisao.porque, { novos: nomes((s) => s.novo), mudaram: nomes((s) => s.mudou) }) : [],

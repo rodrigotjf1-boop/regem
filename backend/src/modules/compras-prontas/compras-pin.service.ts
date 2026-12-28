@@ -12,7 +12,7 @@ import { conflito, exigirLigada, linhas, naAuditoria, proibido, recusa } from '.
 export const TENTATIVAS_DO_PIN = 5;
 
 /** Em que a pessoa está usando o PIN: cada um tem o seu teto (o do dia, por pessoa, soma todos). */
-export type AlvoDoPin = 'mandar' | 'teto';
+export type AlvoDoPin = 'mandar' | 'teto' | 'abater' | 'contato';
 
 const BLOQUEADO = 'O PIN foi errado 5 vezes aqui. Tente de novo amanhã.';
 
@@ -20,7 +20,8 @@ const BLOQUEADO = 'O PIN foi errado 5 vezes aqui. Tente de novo amanhã.';
 export const faltaPin = (porque: string) => recusa(porque, 'FALTA_PIN');
 
 /**
- * O PIN DE APROVAÇÃO das compras: mandar acima do teto, a um fornecedor novo ou a um contato que mudou, e mudar o teto (CF-3, CF-4). Quem
+ * O PIN DE APROVAÇÃO das compras: mandar acima do teto, a um fornecedor novo ou a um contato que mudou, cobrar uma diferença, abater o crédito
+ * na conta, mudar o contato do fornecedor e mudar o teto (CF-3, CF-4, CF-10, CF-11 e CF-14). Quem
  * confere é o mesmo lugar de sempre (`conferirPinDoMister`): o PIN do dia a dia não serve aqui (ERR-1936), e ele nunca é gravado.
  *
  * Chamar DEPOIS de tudo o que já impede (a chave ligada, o papel, o que a pessoa viu, o "enviar" digitado) e ANTES de qualquer efeito. A
