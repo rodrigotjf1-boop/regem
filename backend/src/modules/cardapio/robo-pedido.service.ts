@@ -126,6 +126,7 @@ import {
   type PedidoIgualNaConversa,
   conferirCorpoDoResumo,
   ehConfirmacaoDoResumo,
+  pagamentoDoPedidoFeito,
   resumoDoPedido,
   textoDoPedidoFeito,
   textoParaConferir,
@@ -789,6 +790,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             pedidoFeito: {
               // O "novo" de que o cliente já recebeu "pedido aceito" é "em produção" aqui também (a mesma regra do "cadê meu pedido?").
               ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.aceiteAvisado ? 'confirmado' : feito.p.status), lerMudanca(c?.mudanca)),
+              pagamento: pagamentoDoPedidoFeito(feito.ped, feito.p),
               // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
               ...(await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped).then((a) => (a ? { acompanhar: a } : {}))),
             },
@@ -1086,7 +1088,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         // C11 da 21ª rodada (ERR-1407): o aviso já levou o dia, a janela e a hora da cozinha — sem o dado, a IA dizia outra hora.
         cozinhaComecaAs: r.comeca,
         orientacao:
-          'O Regem já mandou ao cliente o aviso do horário novo (o dia, a hora, a janela de chegada e a hora em que a cozinha começa — cozinhaComecaAs): confirme em uma frase curta, sem repetir nada disso nem o pedido.',
+          'O Regem já mandou ao cliente o aviso do horário novo (o dia, a hora, a janela de chegada e a hora em que a cozinha começa — cozinhaComecaAs). Escreva só uma despedida curta, sem número, dia nem hora (ex.: "Combinado! 😊"), a não ser que ele tenha perguntado outra coisa.',
       };
     } catch (err: any) {
       if (err instanceof BadRequestException || err instanceof ConflictException || err instanceof NotFoundException)
