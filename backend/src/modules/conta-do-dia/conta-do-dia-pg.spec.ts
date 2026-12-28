@@ -15,6 +15,7 @@ import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { inssDaConta, tabelaDoInss } from '../../common/inss-do-mes';
 import { PONTO_SEM_RELOGIO, type CartaoDoDia, type PontoOficialLeitura } from '../../common/ponto-oficial-leitura';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ConvocacaoService } from '../convocacao/convocacao.service';
 import { criarLinksDoTrabalhador } from '../convocacao/link-do-trabalhador';
@@ -941,7 +942,7 @@ descrever('a conta do dia · Postgres', () => {
     expect(auditoria).toEqual([
       expect.objectContaining({ acao: 'conta_do_dia.pagar', detalhe: { convocacaoId: noite.id, valorCentavos: 61713 - inss1, competencia: mes, inssCentavos: inss1, valeDescontoCentavos: 0 } }),
     ]);
-    expect(JSON.stringify(auditoria)).not.toMatch(/exemplo\.com|52998224725|99998/);
+    expect(semSorteio(auditoria)).not.toMatch(/exemplo\.com|52998224725|99998/);
 
     // V149: a mesma chave com os mesmos dados devolve a 1ª, sem mandar de novo; outra hora ou outro arquivo, 409; outra chave, já paga
     const rep = await pagamentos.lancar(gerente(), lojaA, noite.id, corpo, { buffer: PDF });
@@ -1231,7 +1232,7 @@ descrever('a conta do dia · Postgres', () => {
       pagoTexto: `pago no Pix às ${horaNoFusoDaLoja(l.pago_em, SP)}`, confirmadaEm: null, duvidas: [], podeConfirmar: true, podeDuvidar: true,
     });
     expect(conta.corpo.parcelas.parcelas.at(-1)).toEqual(['Líquido, no Pix', '515,60']);
-    expect(JSON.stringify(conta.corpo)).not.toMatch(/exemplo\.com|5521999980|99998/);
+    expect(semSorteio(conta.corpo)).not.toMatch(/exemplo\.com|5521999980|99998/);
     expect((await http(`${raiz}/contas/${conferindo}`)).corpo).toMatchObject({ situacao: 'conferindo', detalhe: 'O recibo aparece aqui quando a loja pagar.', bruto: null, parcelas: null, podeConfirmar: false, podeDuvidar: false });
     const pdf = await fetch(`${base}/api/v1/${raiz}/contas/${id}/recibo`);
     expect([pdf.status, pdf.headers.get('content-type'), pdf.headers.get('content-disposition'), pdf.headers.get('x-content-type-options')]).toEqual([

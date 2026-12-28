@@ -395,7 +395,7 @@ descrever('a cotação (Postgres)', () => {
     // O pedido à IA não diz quem é a loja nem quem é o fornecedor.
     const [empresa, pedido] = ia.pedir.mock.calls[0];
     expect([empresa, pedido.unidadeId, pedido.recurso]).toEqual([T, p.centro, 'cotacao_resposta']);
-    expect(JSON.stringify(pedido)).not.toMatch(/Praça|Centro|Irmãos|Rute|exemplo\.test|90000/);
+    expect(semSorteio(pedido)).not.toMatch(/Praça|Centro|Irmãos|Rute|exemplo\.test|90000/);
 
     // Mandada e respondida, vale o que ele respondeu.
     await mandarTudo(c, 21);

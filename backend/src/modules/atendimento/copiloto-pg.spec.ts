@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { FalhaDaIa } from '../ia/ia-empresa.service';
 import { CopilotoService } from './copiloto.service';
 
@@ -195,7 +196,7 @@ descrever('copiloto do atendimento (Postgres)', () => {
     expect(pedidos[0].p).toMatchObject({ recurso: 'copiloto', modelo: process.env.COPILOTO_MODELO?.trim() || 'claude-haiku-5-5', maxTokens: 2000 });
     expect(pedidos[0].p.system).toContain('Burger da Praça');
     expect(pedidos[0].p.messages).toEqual([{ role: 'user', content: expect.stringContaining('Cadê meu lanche?') }]);
-    expect(JSON.stringify(pedidos[0].p)).not.toContain('98765'); // o telefone da conversa não vai ao modelo
+    expect(semSorteio(pedidos[0].p)).not.toContain('98765'); // o telefone da conversa não vai ao modelo
 
     falha = new FalhaDaIa('limite_por_minuto', 'lojista', 429);
     await expect(real.sugerir(gerente(lojaA), c, tela)).rejects.toThrow('O copiloto está ocupado agora. Tente de novo em instantes.');

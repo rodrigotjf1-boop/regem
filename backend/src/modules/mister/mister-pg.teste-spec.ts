@@ -4477,7 +4477,7 @@ export function testesDoMisterComPostgres(): void {
         await comPonto.volta([A, B], DIA1);
         const aviso = await avisoDoPonto();
         expect(aviso).toMatchObject({ situacao: 'aberto', dados: { competencia: COMP, contadorId } });
-        expect(JSON.stringify(aviso.dados)).not.toContain('99876');
+        expect(semSorteio(aviso.dados)).not.toContain('99876');
         const paraAna = numero.enviadas.filter((m) => m.para === telAna);
         expect(paraAna.map((m) => m.texto)).toEqual([
           `📁 Ponto de outubro · ${NOME_A} (1 a 31/10).\n\n14 colaboradores · 1 pendente (Edu Balcão, 28/10).\n\nEnvio à contabilidade? Juliana Prado (WhatsApp final 7788).`,
@@ -18751,7 +18751,7 @@ export function testesDoMisterComPostgres(): void {
             ['pedido 1002', 2, 'Tempo de entrega', 'página do pedido', 'aberto'],
           ]);
           // O texto e o nome do cliente ficam na tela.
-          const texto = JSON.stringify(d);
+          const texto = semSorteio(d);
           expect(texto).not.toContain('Cliente Secreto');
           expect(texto).not.toContain('chegou frio');
           expect(texto).not.toContain('99999');
@@ -20780,11 +20780,11 @@ export function testesDoMisterComPostgres(): void {
           for (const g of [semValores, gerenteCom(e, { financeiro: true, ver_financeiro: true }, true)]) {
             const caixa = await ferramentas.executar(g, 'indicadores_financeiros', { foco: 'caixa' });
             expect(caixa).toEqual({ ok: false, dados: { erro: expect.stringContaining('só do presidente') } });
-            expect(JSON.stringify(caixa)).not.toMatch(/42300|24000/);
+            expect(semSorteio(caixa)).not.toMatch(/42300|24000/);
           }
           // O presidente com o PIN da sessão vencido também espera.
           const pendente: any = await ferramentas.executar({ ...e, verValores: false, pinPendente: true }, 'indicadores_financeiros', { foco: 'caixa' });
-          expect(JSON.stringify(pendente.dados)).not.toMatch(/42300|24000/);
+          expect(semSorteio(pendente.dados)).not.toMatch(/42300|24000/);
           expect(pendente.dados).toMatchObject({ semDados: true });
           // Preso a uma loja, o dado da empresa inteira não sai.
           expect((await ferramentas.executar({ ...e, presa: lojaDeA, lojaUnica: false, lojas: [{ id: lojaDeA, nome: 'Loja Centro' }] }, 'indicadores_financeiros', { foco: 'caixa' })).ok).toBe(false);
@@ -20907,7 +20907,7 @@ export function testesDoMisterComPostgres(): void {
           await ins('saldo_banco', 4230000, somarDias(hoje, -8), 'teste:s3');
           const velho: any = await ferramentas.executar(e, 'indicadores_financeiros', { foco: 'caixa' });
           expect(velho.dados).toMatchObject({ saldo: null, diasQueOSaldoCobre: null, semDados: true });
-          expect(JSON.stringify(velho.dados)).not.toContain('42300');
+          expect(semSorteio(velho.dados)).not.toContain('42300');
           await ins('saldo_banco', 100000, somarDias(hoje, -7), 'teste:s4');
           await ins('saldo_banco', 200000, somarDias(hoje, -7), 'teste:s5');
           const vale: any = await ferramentas.executar(e, 'indicadores_financeiros', { foco: 'caixa' });
