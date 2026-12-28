@@ -18,6 +18,26 @@ import { PrazosPessoasModule } from './prazos-pessoas.module';
 
 export type Como = { vai?: string; consulta?: Record<string, string>; corpo?: object; loja?: string };
 export type Dita = { rota: string; status: number; corpo: any };
+export type Pedir = (u: AuthUser, rota: string, como?: Como) => Promise<{ status: number; corpo: any }>;
+
+/** O que a porta respondeu, guardado com um nome para o roteiro de tela (`doRoteiro`: `common/respostas-do-roteiro.teste-spec.ts`). */
+export function guardarPeloNome(doRoteiro: (nome: string, resposta: unknown) => void, pedir: Pedir) {
+  /** A porta respondeu que sim. */
+  const certo = async (nome: string, u: AuthUser, rota: string, como: Como = {}): Promise<any> => {
+    const { status, corpo } = await pedir(u, rota, como);
+    expect([nome, status, corpo?.code ?? null]).toEqual([nome, 200, null]);
+    doRoteiro(nome, corpo);
+    return corpo;
+  };
+  /** A porta recusou: a tela decide pelo código do HTTP e pelo `code`, então os dois ficam guardados. */
+  const recusa = async (nome: string, code: string, u: AuthUser, rota: string, como: Como = {}): Promise<any> => {
+    const { status, corpo } = await pedir(u, rota, como);
+    expect([nome, corpo?.code]).toEqual([nome, code]);
+    doRoteiro(nome, { status, corpo });
+    return corpo;
+  };
+  return { certo, recusa };
+}
 
 /** Cada rota como o controlador a declara, sem o começo dele: a rota nova entra sozinha nas provas. */
 export const rotasDe = (C: new (...a: any[]) => object): string[] =>

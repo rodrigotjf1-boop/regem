@@ -7,13 +7,13 @@ import type { AuthUser } from '../../auth/auth-user';
 import { escreverXlsx } from '../../common/escrever-planilha';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import type { BancoDosPrazos, Cenario } from './banco-dos-prazos.teste-spec';
-import type { Como } from './porta-dos-prazos.teste-spec';
+import { guardarPeloNome, type Como, type Pedir } from './porta-dos-prazos.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** A porta de verdade, como a spec a chama. */
 export interface PortaDaApi {
-  pedir: (u: AuthUser, rota: string, como?: Como) => Promise<{ status: number; corpo: any }>;
+  pedir: Pedir;
   envio: (campos: Record<string, string>, bytes?: Buffer, nome?: string) => FormData;
   /** O apelido da linha ("exper_ana") e o id dela. */
   idDa: (c: Cenario, nome: string) => string;
@@ -32,21 +32,7 @@ export async function gravarRespostas(banco: BancoDosPrazos, porta: PortaDaApi, 
   const { q, T } = banco;
   const { pedir, envio, idDa, apelidoDe } = porta;
   const doRoteiro = respostasDoRoteiro('prazos-pessoas-respostas.json');
-
-  /** A porta respondeu que sim, e a resposta fica guardada com este nome. */
-  const certo = async (nome: string, u: AuthUser, rota: string, como: Como = {}): Promise<any> => {
-    const { status, corpo } = await pedir(u, rota, como);
-    expect([nome, status, corpo?.code ?? null]).toEqual([nome, 200, null]);
-    doRoteiro(nome, corpo);
-    return corpo;
-  };
-  /** A porta recusou: a tela decide pelo código do HTTP e pelo `code`, então os dois ficam guardados. */
-  const recusa = async (nome: string, code: string, u: AuthUser, rota: string, como: Como = {}): Promise<any> => {
-    const { status, corpo } = await pedir(u, rota, como);
-    expect([nome, corpo?.code]).toEqual([nome, code]);
-    doRoteiro(nome, { status, corpo });
-    return corpo;
-  };
+  const { certo, recusa } = guardarPeloNome(doRoteiro, pedir);
   const toque = (versao: string, extra: object = {}) => ({ versao, pedido: randomUUID(), ...extra });
   /** Várias leituras da mesma rota, cada uma com o nome dela. */
   const varias = async (nome: string, u: AuthUser, rota: string, quais: readonly (readonly [string, Como])[]): Promise<Record<string, any>> => {

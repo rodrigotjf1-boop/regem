@@ -40,6 +40,13 @@ export async function lerRegras(ex: Executor, tenantId: string): Promise<Map<str
   ]));
 }
 
+/** Cada loja da empresa com a regra dela, para os Ajustes. */
+export async function lerRegraDeCadaLoja(ex: Executor, tenantId: string): Promise<{ id: string; nome: string; regra: RegraGravada | null }[]> {
+  const lojas = linhas(await ex.execute(sql`select id::text as id, nome from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null order by nome, id`));
+  const regras = await lerRegras(ex, tenantId);
+  return lojas.map((l) => ({ id: l.id, nome: l.nome, regra: regras.get(l.id) ?? null }));
+}
+
 /** A função é da gerência: nasce fora da divisão. */
 export const DA_GERENCIA: readonly string[] = ['gerente', 'presidente'];
 

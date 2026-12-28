@@ -15,6 +15,7 @@ import { PontoService } from '../../ponto/ponto.service';
 import { recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario, type LojaDoTeste } from '../banco-dos-prazos.teste-spec';
 import type { ConfirmarRegraDto, FecharDto } from '../dto/gorjeta.dto';
 import { chamadorDe, rotasDe, subirOsPrazos, type Como, type Dita } from '../porta-dos-prazos.teste-spec';
+import { PrazosPessoasAjustesService } from '../prazos-pessoas-ajustes.service';
 import { PrazosPessoasPinService } from '../prazos-pessoas-pin.service';
 import { CADASTRO_DO_CONTADOR } from '../textos';
 import { as, BancoDaGorjeta, comoAcabaram, MES, PARTES, TOTAL, WhatsappDeMentira } from './banco-da-gorjeta.teste-spec';
@@ -22,6 +23,7 @@ import { GorjetaEnvioService } from './gorjeta-envio.service';
 import { versaoDoContato, type LojaNaTela } from './gorjeta-na-tela';
 import { GorjetaRecadoService } from './gorjeta-recado.service';
 import { GorjetaController, MinhaGorjetaController } from './gorjeta.controller';
+import { gravarRespostas } from './gorjeta.respostas.teste-spec';
 import { ACOES_DA_GORJETA } from './gorjeta.leitura';
 import { GorjetaService, type Feito, type GorjetaNaTela } from './gorjeta.service';
 import { MinhaGorjetaService } from './minha-gorjeta.service';
@@ -921,12 +923,17 @@ descrever('a gorjeta do mês (Postgres real)', () => {
       await recusado('Falta dizer o regime da loja.');
       await banco.regime(3);
       await recusado('Por enquanto, o Regem só separa uma parte para a loja que está no Simples.');
+      expect((await verRegra(c.presidente)).imposto).toBeNull();
       await banco.deixaFicar(c, 10);
       await recusado('A convenção deixa a loja ficar com até 10%.');
       expect((await verRegra(c.presidente)).reter).toEqual({ ate: 10, porque: null, onde: null, opcoes: [0, 10] });
 
       await banco.deixaFicar(c, 33);
-      expect((await verRegra(c.presidente)).reter).toMatchObject({ ate: 20, opcoes: [0, 10, 20] });
+      // Antes de escolher, a conta de 2027 já está do lado, com o último mês que acabou.
+      expect(await verRegra(c.presidente)).toMatchObject({
+        reter: { ate: 20, opcoes: [0, 10, 20] },
+        imposto: { onde: null, fonte: { lidaEm: '2026-12-14' }, texto: expect.stringContaining('Num mês como novembro, com 8,5% de imposto, são R$ 716,24. Reter 20% guarda R$ 1.685,28 para os encargos.') },
+      });
       expect(await confirmar(c.presidente, { retem: 20 })).toMatchObject({ regra: { retem: 20 } });
       // A conta de 2027 do lado, com o número da loja, sem dizer o que fazer.
       const imposto = (await doCentro(c.presidente)).conferir.find((x) => x.chave === 'imposto')!;
@@ -934,6 +941,20 @@ descrever('a gorjeta do mês (Postgres real)', () => {
         titulo: 'Reter 20% deixa a gorjeta na conta do imposto', falta: false, fonte: { lidaEm: '2026-12-14' },
         texto: 'No Simples, a gorjeta repassada inteira sai da conta do imposto a partir de 01/01/2027. Num mês como este, com 8,5% de imposto, são R$ 716,24. Reter 20% guarda R$ 1.685,28 para os encargos. A contabilidade diz qual fica.',
       });
+    });
+
+    it('os Ajustes dizem como cada loja da empresa divide, com o que fica nela', async () => {
+      const c = await pronto({ regra: false });
+      await banco.loja(T2, 'Loja da vizinha');
+      const nosAjustes = async () => (await new PrazosPessoasAjustesService(banco.db, auditoria).ler(c.presidente)).gorjeta;
+      const semRegra = 'Ainda não definida. O Regem só soma.';
+      const lojas = [{ id: banco.centro.id, loja: 'Loja Centro', texto: semRegra }, { id: banco.norte.id, loja: 'Loja Norte', texto: semRegra }];
+      expect(await nosAjustes()).toEqual(lojas);
+      await banco.deixaFicar(c, 10);
+      await confirmar(c.presidente, { forma: 'igual', origem: 'contrato', retem: 10 });
+      expect(await nosAjustes()).toEqual([{ ...lojas[0], texto: 'Por igual, do contrato. Ficam 10% na loja.' }, lojas[1]]);
+      await confirmar(c.presidente);
+      expect((await nosAjustes())[0].texto).toBe('Horas × pontos da função, da convenção. Nada fica na loja.');
     });
 
     it('a cláusula tirada depois não deixa fechar com a parte guardada, até o presidente acertar a regra', async () => {
@@ -1362,6 +1383,10 @@ descrever('a gorjeta do mês (Postgres real)', () => {
       expect(await pedir(c.presidente, 'POST /fechar', { corpo })).toMatchObject({ status: 400, corpo: { code: 'CORPO_INVALIDO', message: expect.stringContaining('total') } });
       expect(await pedir(c.presidente, 'GET /', { consulta: { ordem: 'nome' } })).toMatchObject({ status: 400, corpo: { code: 'CORPO_INVALIDO' } });
       expect(await gravado()).toEqual(antesDisso);
+    });
+
+    it('cada tela do roteiro recebe o que a porta devolve de verdade', async () => {
+      await gravarRespostas(banco, { pedir, pedirAMinha, sessaoDe }, zap, PIN);
     });
   });
 });

@@ -76,15 +76,18 @@ export const porcentoEscrito = (v: number): string => `${v.toLocaleString('pt-BR
 
 /**
  * O que reter ou repassar muda na conta do imposto. Diz a regra e o número da loja, sem dizer o que fazer: quem escolhe é ela, com a
- * contabilidade. Nulo: a loja não está no Simples, ou não houve taxa no mês. `aliquota`: a efetiva do mês, em %.
+ * contabilidade. Nulo: a loja não está no Simples, ou não houve taxa no mês. `aliquota`: a efetiva do mês, em %. `mes`: o do número, quando a
+ * tela não está aberta num mês.
  */
-export function recadoDoImposto(o: { hoje: string; total: number; retem: number; teto: number; simples: boolean | null; aliquota: number | null }): RecadoDoImposto | null {
+export function recadoDoImposto(
+  o: { hoje: string; total: number; retem: number; teto: number; simples: boolean | null; aliquota: number | null; mes?: string },
+): RecadoDoImposto | null {
   if (!o.simples || o.total <= 0) return null;
   const vai = o.hoje < REPASSADA_FICA_FORA;
   const regra = `No Simples, a gorjeta repassada inteira ${vai ? 'sai da conta do imposto a partir de 01/01/2027' : 'fica fora da conta do imposto desde 01/01/2027'}.`;
   const imposto = o.aliquota === null
     ? 'Falta a receita dos 12 meses para dizer quanto é na sua loja.'
-    : `Num mês como este, com ${porcentoEscrito(o.aliquota)} de imposto, são ${emReais(Math.round((o.total * o.aliquota) / 100))}.`;
+    : `Num mês como ${o.mes ?? 'este'}, com ${porcentoEscrito(o.aliquota)} de imposto, são ${emReais(Math.round((o.total * o.aliquota) / 100))}.`;
   const guarda = o.teto > 0 ? ` Reter ${o.teto}% guarda ${emReais(ficaNaLoja(o.total, o.teto))} para os encargos.` : '';
   return {
     titulo: o.retem > 0 ? `Reter ${o.retem}% deixa a gorjeta na conta do imposto` : 'Repassar tudo tira a gorjeta da conta do imposto',

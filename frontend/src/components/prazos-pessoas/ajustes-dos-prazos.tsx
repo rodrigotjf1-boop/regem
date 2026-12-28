@@ -18,8 +18,8 @@ import { LinkDoRegem } from './pecas';
 import { doErro } from './use-envio';
 
 // PRAZOS E SINDICATO › AJUSTES (protótipo `mockups/regem-prazos-das-pessoas.html`, aba "Ajustes"), só do presidente, no modelo de
-// Configurações. O que não se desliga aparece com o cadeado e a frase, e não tem campo nem aqui nem no servidor. O grupo da gorjeta chega
-// com a gorjeta. Os avisos no celular ainda não saem: a tela diz isso, em vez de prometer.
+// Configurações. O que não se desliga aparece com o cadeado e a frase, e não tem campo nem aqui nem no servidor. A regra da gorjeta é por loja e
+// se muda na parte dela. Os avisos no celular ainda não saem: a tela diz isso, em vez de prometer.
 
 const ID = 'prazos-ajustes';
 type Chave = keyof ValoresDosAjustes;
@@ -42,7 +42,7 @@ const travado = (id: string, rotulo: string, ajuda: string, frase: string): Ajus
   ),
 });
 
-function grupos(contador: AjustesNaTela['contador']): GrupoDeAjustes[] {
+function grupos({ contador, gorjeta }: AjustesNaTela, aoAbrirAGorjeta: () => void): GrupoDeAjustes[] {
   return [
     {
       titulo: 'Os avisos',
@@ -75,9 +75,34 @@ function grupos(contador: AjustesNaTela['contador']): GrupoDeAjustes[] {
       ],
     },
     {
+      titulo: 'Gorjeta',
+      itens: [
+        {
+          id: 'gorjetaRegra', rotulo: 'Como dividir, e o que fica na loja', ajuda: 'Nasce sem regra. Tem de ser a da convenção, do acordo ou do contrato.', tipo: 'livre',
+          palavras: 'regra horas pontos por igual encargos convenção acordo contrato',
+          desenhar: () => (
+            <span className="block min-w-0 space-y-2 text-sm">
+              {gorjeta.map((l) => (
+                <span key={l.id} className="block break-words">
+                  <b className="block">{l.loja}</b>
+                  {l.texto}
+                </span>
+              ))}
+              <Button type="button" variant="outline" size="sm" className="h-auto min-h-10 whitespace-normal" onClick={aoAbrirAGorjeta}>
+                Mudar em Gorjeta
+              </Button>
+            </span>
+          ),
+        },
+        { id: 'gorjetaPessoaVe', rotulo: 'Cada pessoa vê a parte dela', ajuda: 'Em Meu ponto, depois de fechado o mês. Nunca a de outra pessoa.', tipo: 'chave' },
+        travado('gorjetaFechar', 'Fechar o mês', 'Depois de fechado, só reabre com o motivo.', 'Só você, com o PIN'),
+      ],
+    },
+    {
       titulo: 'Quem vê o quê',
       itens: [
         { id: 'gerenciaVe', rotulo: 'A gerência vê os prazos da loja dela', ajuda: 'Sem salário nem custo. Desligado, a tela some do menu dela.', tipo: 'chave' },
+        { id: 'gorjetaGerenciaVe', rotulo: 'A gerência vê a parte de cada um na gorjeta', ajuda: 'Desligado, ela confere só as horas e os pontos.', tipo: 'chave' },
         travado('valores', 'Salário, piso e custo de desligar', 'Cada consulta de custo fica anotada.', 'Só o presidente'),
         travado('motivo', 'Motivo de afastamento ou de proteção', 'Doença, gravidez e deficiência são dado sensível.', 'Nunca é perguntado nem guardado'),
       ],
@@ -96,25 +121,30 @@ function grupos(contador: AjustesNaTela['contador']): GrupoDeAjustes[] {
           ),
         },
         { id: 'prepararRecado', rotulo: 'Preparar o recado de cada prazo', ajuda: 'A renovação, a rescisão e as férias, com as datas.', tipo: 'chave' },
-        travado('pin', 'Mandar dado de uma pessoa', 'Nome, salário e datas.', 'Sempre com o PIN'),
+        travado('pin', 'Mandar dado de uma pessoa', 'Nome, salário, datas e a planilha da gorjeta.', 'Sempre com o PIN'),
       ],
     },
   ];
 }
 
-function Quadro({ a, aoTrocar, aoVoltar }: { a: AjustesNaTela; aoTrocar: (a: AjustesNaTela) => void; aoVoltar: () => void }) {
+/** Sem dizer para onde, volta aos prazos. */
+type AoVoltar = (para?: 'gorjeta') => void;
+
+function Quadro({ a, aoTrocar, aoVoltar }: { a: AjustesNaTela; aoTrocar: (a: AjustesNaTela) => void; aoVoltar: AoVoltar }) {
   /** Só o que a pessoa mudou e ainda não gravou: o resto é sempre o que está guardado. */
   const [mudados, setMudados] = useState<Valores>({});
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  const [saindo, setSaindo] = useState(false);
+  const [saindo, setSaindo] = useState<'prazos' | 'gorjeta' | null>(null);
   // A tela trocou de lugar: quem usa teclado ou leitor de tela começa pelo título dela.
   useEffect(() => document.getElementById(`${ID}-titulo`)?.focus(), []);
 
   const salvos = paraTela(a.valores);
   const valores = { ...salvos, ...mudados };
-  const lista = grupos(a.contador);
+  const irPara = (para: 'prazos' | 'gorjeta') => aoVoltar(para === 'gorjeta' ? para : undefined);
+  const lista = grupos(a, () => sair('gorjeta'));
   const pendentes = alterados(lista, valores, salvos);
+  const sair = (para: 'prazos' | 'gorjeta') => (pendentes.length ? setSaindo(para) : irPara(para));
 
   const salvar = async () => {
     if (salvando || !pendentes.length) return;
@@ -139,7 +169,7 @@ function Quadro({ a, aoTrocar, aoVoltar }: { a: AjustesNaTela; aoTrocar: (a: Aju
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => (pendentes.length ? setSaindo(true) : aoVoltar())}>
+        <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => sair('prazos')}>
           <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
           Voltar aos prazos
         </Button>
@@ -164,13 +194,13 @@ function Quadro({ a, aoTrocar, aoVoltar }: { a: AjustesNaTela; aoTrocar: (a: Aju
         <Dialogo
           alerta
           titulo="Sair sem salvar?"
-          aoFechar={() => setSaindo(false)}
+          aoFechar={() => setSaindo(null)}
           rodape={
             <>
-              <Button type="button" variant="outline" data-foco-inicial onClick={() => setSaindo(false)}>
+              <Button type="button" variant="outline" data-foco-inicial onClick={() => setSaindo(null)}>
                 Continuar editando
               </Button>
-              <Button type="button" variant="destructive" onClick={aoVoltar}>
+              <Button type="button" variant="destructive" onClick={() => irPara(saindo)}>
                 Sair sem salvar
               </Button>
             </>
@@ -183,7 +213,7 @@ function Quadro({ a, aoTrocar, aoVoltar }: { a: AjustesNaTela; aoTrocar: (a: Aju
   );
 }
 
-export function AjustesDosPrazos({ presidente, aoVoltar }: { presidente: boolean; aoVoltar: () => void }) {
+export function AjustesDosPrazos({ presidente, aoVoltar }: { presidente: boolean; aoVoltar: AoVoltar }) {
   if (!presidente)
     return (
       <EmptyState
@@ -191,7 +221,7 @@ export function AjustesDosPrazos({ presidente, aoVoltar }: { presidente: boolean
         title="Estes ajustes são do presidente"
         description='Você vê os prazos da sua loja na parte "Prazos".'
         action={
-          <Button type="button" variant="outline" onClick={aoVoltar}>
+          <Button type="button" variant="outline" onClick={() => aoVoltar()}>
             Voltar aos prazos
           </Button>
         }
@@ -200,12 +230,12 @@ export function AjustesDosPrazos({ presidente, aoVoltar }: { presidente: boolean
   return <DoPresidente aoVoltar={aoVoltar} />;
 }
 
-function DoPresidente({ aoVoltar }: { aoVoltar: () => void }) {
+function DoPresidente({ aoVoltar }: { aoVoltar: AoVoltar }) {
   const leitura = useLeitura<AjustesNaTela>(apiPrazos.ajustes, 0, 'Não consegui ler os ajustes agora.');
   if (leitura.l.tipo === 'ok') return <div className="space-y-4"><Quadro a={leitura.l.v} aoTrocar={leitura.trocar} aoVoltar={aoVoltar} /></div>;
   return (
     <div className="space-y-4">
-      <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={aoVoltar}>
+      <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => aoVoltar()}>
         <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
         Voltar aos prazos
       </Button>

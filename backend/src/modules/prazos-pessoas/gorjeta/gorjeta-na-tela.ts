@@ -230,6 +230,9 @@ export const versaoDoMes = (l: Pick<LidoDaLoja, 'loja' | 'mes' | 'regra' | 'taxa
 
 const COMO_DIVIDE: Readonly<Record<FormaDeDividir, string>> = { horas: 'Horas × pontos da função', igual: 'Por igual' };
 export const regraEscrita = (r: { forma: FormaDeDividir; origem: OrigemDaRegra }): string => `${COMO_DIVIDE[r.forma]}, ${DE_ONDE_VEM[r.origem]}`;
+const quantoFica = (retem: number): string => (retem ? `Ficam ${retem}% na loja` : 'Nada fica na loja');
+/** Como uma loja divide, numa linha só, para os Ajustes. */
+export const regraNosAjustes = (r: RegraGravada | null): string => (r ? `${regraEscrita(r)}. ${quantoFica(r.retem)}.` : 'Ainda não definida. O Regem só soma.');
 
 const NA_FOLHA: Readonly<Record<string, string>> = {
   dinheiro: 'A taxa paga no caixa também vai', pix_transferido: 'Caiu na conta do dono. Vai para a folha do mesmo jeito', sem: 'A forma não ficou gravada na conta. Vai para a folha',
@@ -325,7 +328,7 @@ function mudancaDaRegra(d: Record<string, unknown>, comValores: boolean): string
   if (!para?.forma || !para.origem) partes.push(de?.forma ? 'Tirou a regra da divisão' : 'Mexeu nos pontos das funções');
   else if (de?.forma !== para.forma || de?.origem !== para.origem) partes.push(`Confirmou a regra: ${regraEscrita({ forma: para.forma, origem: para.origem }).toLocaleLowerCase('pt-BR')}`);
   else partes.push('Mudou a regra da divisão');
-  if (comValores && para && (de?.retem ?? 0) !== para.retem) partes.push(para.retem ? `Ficam ${para.retem}% na loja` : 'Nada fica na loja');
+  if (comValores && para && (de?.retem ?? 0) !== para.retem) partes.push(quantoFica(para.retem));
   const ditas = funcoes.map((f) => (!f.entra ? `${f.nome} não entra` : f.pontos === null ? `${f.nome} entra` : `${f.nome}: ${plural(f.pontos, 'ponto', 'pontos')}`));
   if (ditas.length) partes.push(nomes(ditas, 6));
   return partes.join('. ');
@@ -381,7 +384,7 @@ export function lojaNaTela(l: LidoDaLoja, v: QuemOlha): LojaNaTela {
     versao: v.ehPresidente && agora && !fechado ? versaoDoMes(l, agora) : null,
     regra: regra && forma ? {
       forma, texto: regraEscrita(regra),
-      detalhe: `${fechado ? 'A do fechamento, confirmada' : 'Confirmada'} por ${regra.por ?? 'alguém da equipe'} ${quandoFoi(regra.em, l.loja.hoje)}.${v.comValores ? ` ${regra.retem ? `Ficam ${regra.retem}% na loja.` : 'Nada fica na loja.'}` : ''}`,
+      detalhe: `${fechado ? 'A do fechamento, confirmada' : 'Confirmada'} por ${regra.por ?? 'alguém da equipe'} ${quandoFoi(regra.em, l.loja.hoje)}.${v.comValores ? ` ${quantoFica(regra.retem)}.` : ''}`,
     } : null,
     entrou: v.comValores && total > 0 ? oQueEntrou(l, agora) : null,
     divisao: d && forma ? divisaoNaTela(forma, d, v) : null,

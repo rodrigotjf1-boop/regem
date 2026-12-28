@@ -280,8 +280,16 @@ export interface ValoresDosAjustes {
   feriasJuntas: 0 | 1 | 2;
   gerenciaVe: boolean;
   prepararRecado: boolean;
+  gorjetaPessoaVe: boolean;
+  gorjetaGerenciaVe: boolean;
 }
-export interface AjustesNaTela { versao: string; valores: ValoresDosAjustes; contador: { nome: string | null; temWhatsapp: boolean; onde: OndeFica } }
+export interface AjustesNaTela {
+  versao: string;
+  valores: ValoresDosAjustes;
+  contador: { nome: string | null; temWhatsapp: boolean; onde: OndeFica };
+  /** Como cada loja divide a gorjeta, já escrito. Muda na parte "Gorjeta". */
+  gorjeta: { id: string; loja: string; texto: string }[];
+}
 
 // ─── O sindicato ────────────────────────────────────────────────────────────
 

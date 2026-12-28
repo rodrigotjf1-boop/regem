@@ -7,6 +7,8 @@ import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import type { OndeFica } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { AJUSTES_DA_GORJETA, type AjustesDosPrazos } from './ajustes';
 import { SalvarAjustesDto } from './dto/prazos-pessoas.dto';
+import { regraNosAjustes } from './gorjeta/gorjeta-na-tela';
+import { lerRegraDeCadaLoja } from './gorjeta/gorjeta.leitura';
 import {
   anotar, conflito, empresaEContador, exigirDisponivel, exigirPresidente, lerAjustes, naVezDaEmpresa, quemFaz, recusa, versaoDe, type Executor,
 } from './prazos-pessoas.comum';
@@ -20,6 +22,8 @@ export interface AjustesNaTela {
   valores: AjustesDosPrazos;
   /** Quem recebe os recados: o do cadastro da empresa. Aqui só se diz quem é e onde se muda. */
   contador: { nome: string | null; temWhatsapp: boolean; onde: OndeFica };
+  /** Como cada loja divide a gorjeta. A regra é por loja e se muda na parte "Gorjeta": aqui só se lê. */
+  gorjeta: { id: string; loja: string; texto: string }[];
 }
 
 /** Sempre na mesma ordem: a versão é a do que a tela mostrou. */
@@ -66,7 +70,12 @@ export class PrazosPessoasAjustesService {
     exigirPresidente(u);
     const valores = await lerAjustes(this.db, u.tenantId);
     const { contador } = await empresaEContador(this.db, u.tenantId);
-    return { versao: versaoDosAjustes(valores), valores, contador: { nome: contador?.nome ?? null, temWhatsapp: !!contador?.whatsapp, onde: CADASTRO_DO_CONTADOR } };
+    const lojas = await lerRegraDeCadaLoja(this.db, u.tenantId);
+    return {
+      versao: versaoDosAjustes(valores), valores,
+      contador: { nome: contador?.nome ?? null, temWhatsapp: !!contador?.whatsapp, onde: CADASTRO_DO_CONTADOR },
+      gorjeta: lojas.map((l) => ({ id: l.id, loja: l.nome, texto: regraNosAjustes(l.regra) })),
+    };
   }
 
   /** Só o que veio muda. Já está como a pessoa pediu: nada é gravado, e a rede que repete recebe a mesma resposta. */

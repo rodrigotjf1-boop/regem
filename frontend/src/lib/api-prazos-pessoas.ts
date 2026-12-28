@@ -42,7 +42,7 @@ function sessaoExpirou() {
   }
 }
 
-async function chamar(caminho: string, opcoes: RequestInit = {}): Promise<Response> {
+export async function chamar(caminho: string, opcoes: RequestInit = {}): Promise<Response> {
   const token = getJwt();
   const ehFormulario = typeof FormData !== 'undefined' && opcoes.body instanceof FormData;
   let res: Response;
@@ -74,15 +74,15 @@ async function chamar(caminho: string, opcoes: RequestInit = {}): Promise<Respon
   }
   return res;
 }
-async function pedir<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
+export async function pedir<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
   const res = await chamar(caminho, opcoes);
   return (res.status === 204 ? null : await res.json()) as T;
 }
 
 const BASE = '/prazos-pessoas';
-const enviar = <T>(caminho: string, corpo: unknown, headers?: Record<string, string>): Promise<T> => pedir<T>(caminho, { method: 'POST', body: JSON.stringify(corpo), ...(headers ? { headers } : {}) });
+export const enviar = <T>(caminho: string, corpo: unknown, headers?: Record<string, string>): Promise<T> => pedir<T>(caminho, { method: 'POST', body: JSON.stringify(corpo), ...(headers ? { headers } : {}) });
 const doPrazo = (id: string, acao = '') => `${BASE}/prazos/${encodeURIComponent(id)}${acao ? `/${acao}` : ''}`;
-const comConsulta = (caminho: string, q: Record<string, string | number | null | undefined>) => {
+export const comConsulta = (caminho: string, q: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v != null && v !== '') p.set(k, String(v));
   const texto = p.toString();
@@ -90,7 +90,7 @@ const comConsulta = (caminho: string, q: Record<string, string | number | null |
 };
 
 /** O nome que o servidor deu ao arquivo, com os acentos (`filename*`); sem ele, o nome simples do cabeçalho. */
-function nomeNoCabecalho(cabecalho: string | null): string | null {
+export function nomeNoCabecalho(cabecalho: string | null): string | null {
   const m = /filename\*=UTF-8''([^;]+)/i.exec(cabecalho ?? '');
   if (m) {
     try {
@@ -103,7 +103,7 @@ function nomeNoCabecalho(cabecalho: string | null): string | null {
 }
 
 export interface FiltroDosPrazos { situacao?: string; tipo?: string; loja?: string; busca?: string }
-interface Toque { versao: string; pedido: string }
+export interface Toque { versao: string; pedido: string }
 
 export const apiPrazos = {
   /** A leitura leve do menu. */

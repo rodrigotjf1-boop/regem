@@ -1635,6 +1635,10 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect(antes).toEqual({
         versao: expect.stringMatching(/^[0-9a-f]{24}$/), valores: DE_FABRICA,
         contador: { nome: null, temWhatsapp: false, onde: { texto: 'Pessoas › Gerenciamento de ponto › Desligamento de colaborador', rota: '/pessoas' } },
+        gorjeta: [
+          { id: banco.centro.id, loja: 'Loja Centro', texto: 'Ainda não definida. O Regem só soma.' },
+          { id: banco.norte.id, loja: 'Loja Norte', texto: 'Ainda não definida. O Regem só soma.' },
+        ],
       });
       const r = await ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 0, afastamentoCom: 10 });
       expect(r).toMatchObject({ feito: true, repetido: false, ajustes: { valores: { ...DE_FABRICA, feriasJuntas: 0, afastamentoCom: 10 } } });

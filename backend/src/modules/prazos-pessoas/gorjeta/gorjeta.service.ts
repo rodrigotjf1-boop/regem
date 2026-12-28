@@ -39,7 +39,7 @@ import { lerFechados, lerFechamento, lerFuncoes, lerNoFisco, lerRegras, lerSemLo
 import { lerLojaNoMes, type LojaNoMes, type OQueLer } from './loja-no-mes';
 import { deFabrica, type RegraDaLoja } from './mes-da-gorjeta';
 import { planilhaDaGorjeta } from './planilha-da-gorjeta';
-import { FONTES_DA_GORJETA, opcoesDeReter, type OrigemDaRegra, type Teto } from './regras-da-gorjeta';
+import { FONTES_DA_GORJETA, opcoesDeReter, recadoDoImposto, type OrigemDaRegra, type RecadoDoImposto, type Teto } from './regras-da-gorjeta';
 import { lerTaxaDoMes, type TaxaDaLoja } from './taxa-do-mes.leitura';
 
 // PRAZOS E SINDICATO › GORJETA (fase D4; mig 636, só nuvem). A taxa de serviço é da equipe: o Regem soma o que entrou no mês, divide pela regra
@@ -84,6 +84,8 @@ export interface RegraNaTela {
   /** "Confirmada por Daniel Duarte ontem às 10:05". Nula: a loja ainda não disse. */
   confirmada: string | null;
   reter: Teto & { opcoes: number[] };
+  /** O que reter ou repassar muda na conta do imposto, com o número do último mês que acabou. Nulo: não há o que dizer desta loja. */
+  imposto: Pick<RecadoDoImposto, 'texto' | 'onde' | 'fonte'> | null;
   /** A cláusula da gorjeta na ficha da convenção, nas palavras dela. */
   clausula: ItemNaTela | null;
   funcoes: { id: string; nome: string; pessoas: number; gerencia: boolean; entra: boolean; pontos: number | null }[];
@@ -348,9 +350,14 @@ export class GorjetaService {
     if (!dela) throw naoAchei('Esta loja não está aqui. Atualize a tela.', 'LOJA_NAO_ENCONTRADA');
     const regra = (await lerRegras(ex, tenantId)).get(id) ?? null;
     // Também as de quem saiu nos meses que ainda dá para fechar.
-    const oMaisAntigo = mesesDaGorjeta(dataNoFuso(agora)).at(-1)!.mes;
+    const hoje = dataNoFuso(agora);
+    const oMaisAntigo = mesesDaGorjeta(hoje).at(-1)!.mes;
     const valem = await lerFuncoes(ex, tenantId, id, lojas.todas.length === 1, primeiroDiaDoMes(oMaisAntigo));
-    const { teto } = (await lerNoFisco(ex, tenantId, lojas, agora)).get(id)!;
+    const { teto, aliquota } = (await lerNoFisco(ex, tenantId, lojas, agora)).get(id)!;
+    const mes = mesSeguinte(mesDe(hoje), -1);
+    const recorte = aliquota && (await lerRecorte(ex, { tenantId, mes, hoje, loja: id }));
+    const total = recorte ? ((await lerTaxaDoMes(ex, recorte)).find((t) => t.loja.id === id)?.total ?? 0) : 0;
+    const imposto = recadoDoImposto({ hoje, total, retem: regra?.retem ?? 0, teto: teto.ate, simples: aliquota !== null, aliquota: aliquota?.efetiva ?? null, mes: mesEscrito(mes) });
     const convencao = convencaoDaLoja(await lerConvencoes(ex, { tenantId, comValores: true }, lojas), id, lojas);
     const clausula = convencao?.itens.find((i) => i.chave === 'gorj') ?? null;
     return {
@@ -359,7 +366,7 @@ export class GorjetaService {
         loja: id, nome: dela.nome, versao: versaoDe(['regra', id, regra, valem.map((f) => [f.id, f.gerencia, f.dito])]),
         forma: regra?.forma ?? null, origem: regra?.origem ?? null, retem: regra?.retem ?? 0,
         confirmada: regra && `Confirmada por ${regra.por ?? 'alguém da equipe'} ${quandoFoi(regra.em, dela.hoje)}`, reter: { ...teto, opcoes: opcoesDeReter(teto.ate) },
-        clausula: clausula && itemNaTela(clausula),
+        imposto: imposto && { texto: imposto.texto, onde: imposto.onde, fonte: imposto.fonte }, clausula: clausula && itemNaTela(clausula),
         funcoes: valem.map(({ id: funcao, nome, pessoas, gerencia, dito }) => ({ id: funcao, nome, pessoas, gerencia, ...(dito ?? deFabrica(gerencia)) })),
         lei: { texto: A_LEI, fonte: FONTES_DA_GORJETA.lei },
       },
