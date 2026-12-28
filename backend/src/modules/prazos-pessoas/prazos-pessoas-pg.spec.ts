@@ -555,6 +555,20 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect((await abrir('base_rio', c.gerente)).acoes.map((a) => a.chave)).toEqual(['ver_convencao']);
     });
 
+    it('as pessoas que cada um vê vêm com os prazos delas: é por aqui que o Mister acha alguém pelo nome', async () => {
+      const daTela = async (u: AuthUser) => (await lista(u)).linhas.map((l) => l.id);
+      const r = await prazos.pessoas(c.presidente, null);
+      expect([...r.pessoas.flatMap((p) => p.linhas), ...r.daConvencao].sort()).toEqual((await daTela(c.presidente)).sort());
+      expect(r.daConvencao.map((id) => apelidoDe(c, id))).toEqual(['base_rio']);
+      expect(r.pessoas.find((p) => p.nome === 'Otávio Reis')).toMatchObject({ id: c.gente.otavio, loja: banco.centro.id, linhas: [idDa(c, 'pai_otavio'), idDa(c, 'ferias_otavio')] });
+
+      // A gerência acha só quem é da loja dela, e nada de salário entre os prazos.
+      const dela = await prazos.pessoas(c.gerente, c.gerente.unidadeId!);
+      expect([...dela.pessoas.flatMap((p) => p.linhas), ...dela.daConvencao].sort()).toEqual((await daTela(c.gerente)).sort());
+      expect([...new Set(dela.pessoas.map((p) => p.loja))]).toEqual([banco.centro.id]);
+      expect(JSON.stringify(dela)).not.toMatch(/piso_|Davi/);
+    });
+
     it('a gaveta traz a mesma linha, com o diálogo de cada botão e o que aconteceu', async () => {
       const [daLista] = (await lista()).linhas.filter((l) => l.id === idDa(c, 'exper_ana'));
       const g = await abrir('exper_ana');
@@ -758,6 +772,28 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       // O PIN certo devolveu a tentativa, e a errada ficou contada, sem dizer de quem era o prazo.
       expect(await q(`select erros from prazo_pessoa_pin where tenant_id = $1`, [T])).toEqual([{ erros: 1 }]);
       expect(await trilha('pin_errado')).toEqual([{ acao: 'prazos_pessoas_pin_errado', detalhe: { em: 'decidir', restam: 4 }, de: null }]);
+    });
+
+    it('a decisão que o presidente já confirmou na página do Mister não pede o PIN outra vez, e passa pelas mesmas conferências', async () => {
+      const id = idDa(c, 'exper_ana');
+      const { versao } = await abrir('exper_ana');
+      const decidir = (u: AuthUser, extra: object = {}) => acoes.decidirAutorizado(u, loja(u), id, { decisao: 'renovar', dia: null, versao, pedido: randomUUID(), ...extra });
+      await recusaDe(decidir(c.gerente), 'SO_PRESIDENTE');
+      await recusaDe(decidir(await banco.usuario(T, 'Suporte', 'supervisao', banco.centro)), 'SO_LEITURA');
+      await recusaDe(decidir(c.presidente, { versao: '0'.repeat(24) }), 'PRAZO_MUDOU');
+      await recusaDe(decidir(c.presidente, { dia: HOJE }), 'CORPO_INVALIDO');
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        await recusaDe(decidir(c.presidente), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+      expect(await eventos()).toEqual([]);
+
+      const pedido = randomUUID();
+      expect(await decidir(c.presidente, { pedido })).toMatchObject({ repetido: false, gaveta: { titulo: 'Experiência: fica ou encerra', data: { dia: '2027-02-14' } } });
+      expect((await decidir(c.presidente, { pedido })).repetido).toBe(true);
+      expect(await eventos()).toEqual([{ tipo: 'exper', acao: 'renovou', dia: HOJE, ate: '2027-02-14', so_presidente: false }]);
     });
 
     it('cinco PIN errados travam, também para quem acerta depois', async () => {
@@ -1590,6 +1626,33 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect([await quantasNaTrilha('recado') - quantas, (await eventos()).length]).toEqual([0, 1]);
       await recusaDe(mandar({ ...dto, assunto: 'dados' }), 'PEDIDO_USADO');
       await recusaDe(mandar({ ...dto, de: idDa(c, 'rescisao_igor').replace(c.gente.igor, c.gente.bruno) }), 'PEDIDO_USADO');
+    });
+
+    it('o recado que o presidente já confirmou na página do Mister sai com a mensagem pronta, sem pedir o PIN outra vez', async () => {
+      await comContador();
+      const id = idDa(c, 'rescisao_igor');
+      const { versao, texto } = await ver('rescisao', id);
+      const mandar = (u: AuthUser, extra: object = {}) => recado.mandarAutorizado(u, u.unidadeId ?? null, { assunto: 'rescisao', de: id }, { versao, pedido: randomUUID(), ...extra });
+      await recusaDe(mandar(c.gerente), 'SO_PRESIDENTE');
+      await recusaDe(mandar(c.presidente, { versao: '0'.repeat(24) }), 'RECADO_MUDOU');
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        await recusaDe(mandar(c.presidente), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+      expect(await eventos()).toEqual([]);
+
+      const pedido = randomUUID();
+      const r = await mandar(c.presidente, { pedido });
+      expect([r.repetido, new URL(r.whatsapp).searchParams.get('text')]).toEqual([false, texto]);
+      expect(await mandar(c.presidente, { pedido })).toEqual({ ...r, repetido: true });
+      expect((await eventos()).map((e) => e.assunto)).toEqual(['rescisao']);
+
+      // O contato mudou depois de ele ler: nada sai.
+      await q(`update contador set whatsapp = '21900000009' where tenant_id = $1`, [T]);
+      await recusaDe(mandar(c.presidente), 'RECADO_MUDOU');
+      expect(await eventos()).toHaveLength(1);
     });
 
     it('a conta da saída e o piso são só do presidente também no histórico e na trilha; a pergunta da convenção fica na ficha', async () => {

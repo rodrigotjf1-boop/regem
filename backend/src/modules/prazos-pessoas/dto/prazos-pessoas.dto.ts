@@ -201,6 +201,7 @@ export const ANOTAVEIS = [
   'ja_avisei', 'turnos_cobertos', 'salario_certo', 'reajuste_feito', 'papel_entregue', 'ferias_pagas', 'segue', 'fica', 'virou_normal', 'conta_chegou', 'exame_feito', 'papeis_entregues',
 ] as const;
 export const DECISOES = ['renovar', 'renovou_a_tempo', 'encerrar'] as const;
+export type DecisaoDaExperiencia = (typeof DECISOES)[number];
 
 /** O que a pessoa viu, e a chave deste toque: a rede que repete não grava duas vezes (V141, V149). */
 export class DoToque {
@@ -227,7 +228,7 @@ export class AdiarDto extends DoToque {
 
 export class DecidirDto extends DoToque {
   @IsIn(lista(DECISOES), { message: `decisao: uma destas: ${DECISOES.join(', ')}.` })
-  decisao!: (typeof DECISOES)[number];
+  decisao!: DecisaoDaExperiencia;
 
   @IsOptional()
   @Dia()
