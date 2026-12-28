@@ -41,9 +41,11 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
-  // .f99 (28/12/2026, CD4) — os dados pessoais: o cardápio primeiro, o pedido anotado para a loja, e nunca o que a loja tem da pessoa.
-  it('.f99: os dados do cliente pelo pedido_dos_dados, nos dois fluxos do WhatsApp; nos outros canais, não', () => {
-    expect(VERSAO_INSTRUCOES >= '2026-12-28.f99').toBe(true);
+  // .f100 (28/12/2026, CD4) — os dados pessoais: o cardápio primeiro, o pedido anotado para a loja, e nunca o que a loja tem da pessoa.
+  it('.f100: os dados do cliente pelo pedido_dos_dados, nos dois fluxos do WhatsApp; nos outros canais, não', () => {
+    // Como texto, ".f100" vem antes de ".f99": é a data que mantém a versão nova depois das outras.
+    expect(VERSAO_INSTRUCOES >= '2026-12-29.f100').toBe(true);
+    expect(VERSAO_INSTRUCOES > '2026-12-28.f99').toBe(true);
     for (const f of ['1', '2']) {
       const t = instrucoesDoRobo({ loja: 'Burger da Praça' }, f).texto;
       const secao = t.slice(t.indexOf('OS DADOS DO CLIENTE (quando ele fala'), t.indexOf('\n\n', t.indexOf('OS DADOS DO CLIENTE (quando ele fala')));
@@ -1313,7 +1315,7 @@ describe('instruções do robô', () => {
 
   it('só cita as ferramentas que o fluxo 1 tem', () => {
     const citadas = new Set(texto.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []);
-    // resumo_do_pedido (.f93, ERR-1908) e pedido_dos_dados (.f99): da lista comum das ferramentas — os dois fluxos as têm.
+    // resumo_do_pedido (.f93, ERR-1908) e pedido_dos_dados (.f100): da lista comum das ferramentas — os dois fluxos as têm.
     const doFluxo1 = [
       'consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'resumo_do_pedido', 'link_personalizado', 'chamar_atendente',
       'pedido_dos_dados',

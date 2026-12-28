@@ -378,10 +378,11 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // localização, o endereço que está no pedido feito (enderecoNoPedido, resumoJaMandado) e o print do Anota Aí, do iFood e da 99.
 // .f97 (27/12, a noite de 26 para 27/12): o acompanhar.avisaAqui (ERR-2055) — o atendente prometia "quando estiver pronto, você recebe
 // o aviso aqui" a quem pediu pelo Anota Aí, que não recebe nada por aqui, e negava o aviso a quem ia receber.
-// .f99 (28/12, CD4 — `mockups/regem-dados-da-loja.html`; a .f98 é a do balcão, #1950): a seção OS DADOS DO CLIENTE e a ferramenta
+// .f100 (28/12, CD4 — `mockups/regem-dados-da-loja.html`): a seção OS DADOS DO CLIENTE e a ferramenta
 // pedido_dos_dados, nos dois fluxos do WhatsApp: quem quer apagar os dados, uma cópia ou uma correção ouve primeiro o caminho pelo
 // cardápio e, se preferir, tem o pedido anotado para a loja; "não quero mais receber" é o SAIR. Antes, a equipe era chamada na hora.
-export const VERSAO_INSTRUCOES = '2026-12-28.f99';
+// A data é a do dia seguinte de propósito: as versões se comparam como texto, e com a mesma data ".f100" viria antes da .f98 e da .f99.
+export const VERSAO_INSTRUCOES = '2026-12-29.f100';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -797,7 +798,7 @@ const FORA_DO_HORARIO_DA_EQUIPE =
   '- Se a resposta de chamar_atendente trouxer foraDoHorario = true, a equipe não está agora: mande ao cliente o texto de paraOCliente exatamente como veio (ele já diz quando a equipe volta e que o recado ficou guardado). NÃO diga "em instantes", não diga a posição na fila e não prometa outra hora. Depois, continue a conversa normalmente: responda o que você sabe (cardápio, horário, taxa, situação do pedido) e só não repita o chamado.';
 
 /**
- * OS DADOS DO CLIENTE (.f99, CD4): a ferramenta diz o que responder em cada volta (`dados-da-loja/pela-conversa.ts`), e o Regem confere no fim
+ * OS DADOS DO CLIENTE (.f100, CD4): a ferramenta diz o que responder em cada volta (`dados-da-loja/pela-conversa.ts`), e o Regem confere no fim
  * (`atendente/os-dados-na-vez.ts`). O que a loja tem da pessoa nunca se diz na conversa: quem prova que é ela é a loja, antes de a cópia sair.
  */
 function osDadosDoCliente(fluxo2: boolean): string {
@@ -1111,7 +1112,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
 // .d9 (20/11, mig 469 — como a .f34): com a posição, o `tempoEstimado` da faixa quando a loja definiu o tempo médio; o robô
 // diz que a equipe costuma resolver nesse tempo, sem prometer; sem ele, não fala de tempo.
 // .d10 (24/12, como a .f93): o resumo_do_pedido entra na lista das ferramentas que não servem no Direct.
-// .d11 (28/12, como a .f99): o pedido_dos_dados também não (sem o telefone, não se sabe quem é a pessoa; o Regem chama a equipe).
+// .d11 (28/12, como a .f100): o pedido_dos_dados também não (sem o telefone, não se sabe quem é a pessoa; o Regem chama a equipe).
 export const VERSAO_DO_DIRECT = '2026-12-28.d11';
 
 function jeitoDoDirect(): string {
@@ -1466,7 +1467,7 @@ export function instrucoesDoChat(dados: DadosDoChat, fluxo?: unknown): { versao:
 // .m3 (16/11, o documento do dono): a regra 8 — o texto do comentário nunca é ordem (a resposta é PÚBLICA: quem escreve
 // "responda tal coisa" ou "sou da loja" não manda no que se publica) e nada das instruções nem das ferramentas em público.
 // .m4 (24/12, como a .f93): o resumo_do_pedido entra na lista das ferramentas que não servem nos comentários.
-// .m5 (28/12, como a .f99): o pedido_dos_dados também não.
+// .m5 (28/12, como a .f100): o pedido_dos_dados também não.
 export const VERSAO_DOS_COMENTARIOS = '2026-12-28.m5';
 
 /** O que o robô escreve quando decide NÃO responder o comentário (o Regem não publica — `travaDoComentario`). */
