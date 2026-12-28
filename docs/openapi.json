@@ -35435,6 +35435,253 @@
         ]
       }
     },
+    "/api/v1/prazos-pessoas/gorjeta": {
+      "get": {
+        "operationId": "GorjetaController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/conferi": {
+      "post": {
+        "operationId": "GorjetaController_conferi",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/regra": {
+      "get": {
+        "operationId": "GorjetaController_regra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      },
+      "post": {
+        "operationId": "GorjetaController_confirmarRegra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/fechar": {
+      "post": {
+        "operationId": "GorjetaController_fechar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/planilha": {
+      "get": {
+        "operationId": "GorjetaController_planilha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/recado": {
+      "get": {
+        "operationId": "GorjetaController_recado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      },
+      "post": {
+        "operationId": "GorjetaController_mandarRecado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/{id}/mandar": {
+      "post": {
+        "operationId": "GorjetaController_mandar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/{id}/reabrir": {
+      "post": {
+        "operationId": "GorjetaController_reabrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/gorjeta/{id}/folha": {
+      "post": {
+        "operationId": "GorjetaController_folha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gorjeta"
+        ]
+      }
+    },
+    "/api/v1/minha-gorjeta": {
+      "get": {
+        "operationId": "MinhaGorjetaController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MinhaGorjeta"
+        ]
+      }
+    },
     "/api/v1/saude-trabalho": {
       "get": {
         "operationId": "SaudeTrabalhoController_lista",
