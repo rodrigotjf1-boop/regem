@@ -140,12 +140,15 @@ export class ComprasAjustesService {
       if (agoraVale.versao !== d.versao)
         throw conflito('Os dias de entrega mudaram enquanto você olhava. Confira os de agora e salve de novo.', 'ENTREGA_MUDOU', { entrega: agoraVale });
       await adiantarAConta(tx, u.tenantId, agora);
+      // A hora que muda não mede as entregas de antes dela. A primeira que alguém diz é a que já estava combinada por fora.
       await tx.execute(sql`
         insert into compra_fornecedor as x (fornecedor_id, tenant_id, dias, entrega_as, pede_ate, versao, quem_id, quem_nome, updated_at)
         values (${fornecedorId}::uuid, ${u.tenantId}::uuid, ${listaPg(novo.dias.map(String))}::smallint[], ${novo.entregaAs}::time, ${novo.pedeAte}::time, 1,
                 ${u.colaboradorId ?? null}::uuid, ${u.nome ?? null}, ${agora.toISOString()}::timestamptz)
         on conflict (fornecedor_id) do update
            set dias = excluded.dias, entrega_as = excluded.entrega_as, pede_ate = excluded.pede_ate, versao = x.versao + 1,
+               entrega_as_desde = case when x.entrega_as is distinct from excluded.entrega_as and x.entrega_as is not null
+                                       then excluded.updated_at else x.entrega_as_desde end,
                quem_id = excluded.quem_id, quem_nome = excluded.quem_nome, updated_at = excluded.updated_at`);
       return agoraVale;
     });

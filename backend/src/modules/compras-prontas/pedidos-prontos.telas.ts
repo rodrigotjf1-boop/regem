@@ -6,6 +6,7 @@ import {
   acabaPorExtenso, contaPorExtenso, diaBr, diaPorExtenso, duraPorExtenso, embalagemPorExtenso, emLista, emReais, entregaPorExtenso, FALTAS, faltasDaConta,
   limitePorExtenso, quandoPorExtenso, quanto,
 } from './quanto-pedir.textos';
+import type { AvisoDoPlastico } from './plastico';
 import type { LinhaLida, RascunhoLido } from './rascunhos.banco';
 
 // O PEDIDO PRONTO COMO A PESSOA O VÊ: a linha da lista e a gaveta. Os textos saem todos daqui, no relógio da loja, e as telas só mostram.
@@ -75,6 +76,8 @@ export type PedidoNaGaveta = Omit<PedidoNaLista, 'fornecedor' | 'produtos'> & {
   /** Quem mudou as quantidades por último, e quando. */
   quemMexeu: { nome: string | null; quando: string } | null;
   eventos: string[];
+  /** O que a lei do lugar não deixa entregar ao cliente, entre o que vai neste pedido. */
+  plastico: AvisoDoPlastico | null;
   itens: ItemDoPedido[];
 };
 
@@ -108,7 +111,7 @@ export const naLista = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: bool
   produtos: vao(r).map((l) => l.nome),
 });
 
-export const naGaveta = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boolean, envio: DoEnvio): PedidoNaGaveta => ({
+export const naGaveta = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boolean, envio: DoEnvio, plastico: AvisoDoPlastico | null = null): PedidoNaGaveta => ({
   ...comum(r, agoraNaLoja(loja.fuso, instante), ver, envio),
   fornecedor: r.fornecedor,
   situacao: r.situacao,
@@ -119,6 +122,7 @@ export const naGaveta = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boo
   contaEm: quandoNaLoja(r.contaEm, loja, instante),
   quemMexeu: r.mexidoEm ? { nome: r.mexidoPorNome, quando: quandoNaLoja(r.mexidoEm, loja, instante) } : null,
   eventos: eventosPorExtenso(r.linhas),
+  plastico,
   itens: r.linhas.map((l) => itemDaGaveta(l, ver)),
 });
 

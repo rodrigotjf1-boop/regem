@@ -1,6 +1,8 @@
-import { diasEntre } from '../../perfil-cliente/calendario-regra';
+import type { Divergencia } from '../../../common/divergencia';
+import { diaDaSemana, diasEntre } from '../../perfil-cliente/calendario-regra';
 import type { Agora } from '../compras-prontas.comum';
 import { minutosDe } from '../envio/envio';
+import type { Entrega } from '../quanto-pedir';
 
 // COMO O FORNECEDOR ENTREGA (CF-13 e CF-15): o atraso medido, a licença sanitária e a situação dele na lista. Só as regras, sem banco. O atraso
 // mostra datas e horas e nunca diz de quem é a culpa.
@@ -21,6 +23,31 @@ export type EntregaMedida = { dia: string; /** A hora em que a entrega foi lanç
 export function medirEntrega(o: { dia: string; lancada: Agora; combinadaAs: string | null }): EntregaMedida | null {
   if (!o.combinadaAs || o.lancada.dia !== o.dia) return null;
   return { dia: o.dia, hora: o.lancada.hora, minutos: Math.max(0, minutosDe(o.lancada.hora) - minutosDe(o.combinadaAs)) };
+}
+
+/** `em`: o instante do lançamento. `dia`: o da chegada, quando o recebimento diz. */
+export type EntregaLancada = { lojaId: string; em: string; lancada: Agora; dia: string | null };
+/**
+ * As últimas que dá para medir, da mais antiga para a mais nova. Só no dia da semana combinado: a de outro dia se combinou por fora, e a hora dela o
+ * Regem não sabe. Duas notas no mesmo dia são uma viagem só, e vale a primeira. `desde`: quando a hora combinada mudou; antes, era outra.
+ */
+export function medirAsEntregas(entregas: readonly EntregaLancada[], combinado: Entrega | null, desde: string | null): (EntregaMedida & { lojaId: string })[] {
+  const vistas = new Set<string>();
+  return entregas
+    .flatMap((e) => {
+      const dia = e.dia ?? e.lancada.dia;
+      const viagem = `${e.lojaId} ${dia}`;
+      if (!combinado?.dias.includes(diaDaSemana(dia)) || (desde !== null && e.em < desde) || vistas.has(viagem)) return [];
+      vistas.add(viagem);
+      const medida = medirEntrega({ dia, lancada: e.lancada, combinadaAs: combinado.entregaAs });
+      return medida ? [{ ...medida, lojaId: e.lojaId }] : [];
+    })
+    .slice(-ULTIMAS_ENTREGAS);
+}
+/** A hora que o recado sugere: uma antes da combinada. A pessoa muda. */
+export function umaHoraAntes(combinadaAs: string): string {
+  const m = Math.max(0, minutosDe(combinadaAs) - 60);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
 export const atrasadas = (entregas: readonly EntregaMedida[]): EntregaMedida[] => entregas.filter((e) => e.minutos >= LIMITE_DO_ATRASO);
@@ -47,7 +74,7 @@ export function situacaoDaLicenca(o: { vendeAlimento: boolean; licenca: { valida
   return { situacao: dias < 0 ? 'venceu' : dias <= DIAS_PARA_PEDIR ? 'vence' : 'em_dia', dias };
 }
 
-const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 /** O que a loja compra e não come: a embalagem, a limpeza, o gás. */
 const CATEGORIA_QUE_NAO_E_ALIMENTO = /\b(embalage(m|ns)|descartave(l|is)|limpeza|higiene|escritorio|papelaria|uniformes?|utensilios?|gas|combustive(l|is)|manutencao)\b/;
 /** Só pelo começo do nome: "Farinha saco 25 kg" e "Palmito pote" são comida; "Saco de lixo" não é. */
@@ -63,6 +90,19 @@ export function vendeAlimento(resposta: 'sim' | 'nao' | null, itens: readonly OQ
   if (resposta) return resposta === 'sim';
   return !itens.length || itens.some((i) => !CATEGORIA_QUE_NAO_E_ALIMENTO.test(semAcento(i.categoria ?? '')) && !NOME_QUE_NAO_E_ALIMENTO.test(semAcento(i.nome).trim()));
 }
+
+// ─── O que veio diferente ────────────────────────────────────────────────────
+
+/** Entre quantas entregas, e de quantos dias para cá, se conta a que veio diferente. */
+export const ULTIMAS_PARA_ERRADAS = 20;
+export const DIAS_OLHADOS = 180;
+const VEIO_RUIM: readonly Divergencia[] = ['danificado', 'validade_curta', 'item_trocado'];
+/**
+ * A diferença é da entrega dele: faltou mercadoria que a nota cobrou, ou veio o que não serve. A que se explicou sozinha (a nota cobrou só o que
+ * chegou) não é, e a que falta saber quanto a nota cobrou ainda não se sabe.
+ */
+export const veioErrada = (d: { motivo: Divergencia; quantidade: number | null; soOQueChegou: boolean }): boolean =>
+  !d.soOQueChegou && ((d.quantidade ?? 0) > 0 || VEIO_RUIM.includes(d.motivo));
 
 // ─── A situação na lista ─────────────────────────────────────────────────────
 

@@ -147,7 +147,7 @@ descrever('o que chegou diferente (Postgres)', () => {
     expect(outras).toEqual([]);
     expect(d).toMatchObject({
       titulo: 'Vieram 2 caixas a menos do que o pedido', produto: 'Tomate, caixa de 6 kg', fornecedor: 'Hortifrúti Vale Verde', situacao: 'cobrar', selo: 'A cobrar',
-      sub: 'Falta dizer quanto a nota cobrou', valorCentavos: null,
+      sub: 'Falta dizer quanto a nota cobrou', valorCentavos: null, documento: { tipo: 'pedido', id: pedido.id },
     });
     const g = await s.diferencas.ver(renata, p.centro, d.id, agora());
     expect(g).toMatchObject({ foto, nota: '4.812', colunas: { pedido: '10 caixas', nota: 'Falta dizer', chegou: '8 caixas' }, rascunho: null, acoes: ['conferir', 'foto', 'falar', 'acertar'] });
@@ -169,7 +169,7 @@ descrever('o que chegou diferente (Postgres)', () => {
     const id = await so('Tomate');
     await doca.nota('horti', '2027-01-11T10:30', [{ item: 'tomate', pediu: 60, veio: 48, motivo: 'parcial' }], { nota: '4812' });
     const { itens } = await listar();
-    expect(itens).toEqual([expect.objectContaining({ id, titulo: 'Vieram 2 caixas a menos', valorCentavos: 9_600, sub: 'Rascunho 4 pronto' })]);
+    expect(itens).toEqual([expect.objectContaining({ id, titulo: 'Vieram 2 caixas a menos', valorCentavos: 9_600, sub: 'Rascunho 4 pronto', documento: expect.objectContaining({ tipo: 'pedido' }) })]);
     expect(await ver(id)).toMatchObject({ colunas: { pedido: '10 caixas', nota: '10 caixas', chegou: '8 caixas' }, perguntas: [] });
     // E de novo, depois de cobrada: a segunda não aparece.
     await cobrar(id);

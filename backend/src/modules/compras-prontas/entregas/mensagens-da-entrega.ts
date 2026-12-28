@@ -64,13 +64,13 @@ export function mensagemDaCobranca(r: OutroRascunho, delas: readonly DaCobranca[
 export function mensagemDoRecado(r: OutroRascunho, de: string): Mensagem {
   exigirAberta(r.situacao, 1);
   const quem = { empresa: de, loja: '', contato: r.fornecedor.contato };
-  const d = r.dados as { venceEm?: string | null; pede?: string; combinado?: Entrega };
+  const d = r.dados as { venceEm?: string | null; venceu?: boolean; pede?: string; combinado?: Entrega };
   const partes =
     r.recado === 'hora'
       ? { assunto: assuntoDaHora(de, ''), texto: textoDaHora(quem, { combinado: d.combinado as Entrega, pede: d.pede as string }), oQue: 'o pedido de outra hora de entrega' }
       : r.recado === 'contato'
         ? { assunto: assuntoDoContato(de, ''), texto: textoDoContatoMudado({ ...quem, contato: null }, r.fornecedor.nome), oQue: 'o aviso da mudança de contato' }
-        : { assunto: assuntoDaLicenca(de, ''), texto: textoDaLicenca(quem, { venceEm: d.venceEm ?? null }), oQue: 'o pedido da licença sanitária' };
+        : { assunto: assuntoDaLicenca(de, ''), texto: textoDaLicenca(quem, { venceEm: d.venceEm ?? null, venceu: d.venceu }), oQue: 'o pedido da licença sanitária' };
   return {
     ...semDinheiroEMarca,
     semPreco: [], semMarca: [],
@@ -82,7 +82,8 @@ export function mensagemDoRecado(r: OutroRascunho, de: string): Mensagem {
     assunto: partes.assunto,
     texto: partes.texto,
     arquivo: `recado-${r.numero}.pdf`,
-    variaveis: [r.fornecedor.contato || r.fornecedor.nome, de, partes.oQue],
+    // O aviso vai ao contato antigo, e o nome do cadastro já é o do novo.
+    variaveis: [(r.recado === 'contato' ? null : r.fornecedor.contato) || r.fornecedor.nome, de, partes.oQue],
     conferir: () => null,
   };
 }

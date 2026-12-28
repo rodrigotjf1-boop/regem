@@ -11,3 +11,13 @@ import { ehServidorLocal } from './modo';
 
 /** Ligada NESTA instalação? Só na nuvem e só com `COMPRAS_PRONTAS=1` (o dono liga). No servidor da loja é sempre não. */
 export const comprasProntasLigada = (): boolean => !ehServidorLocal() && process.env.COMPRAS_PRONTAS === '1';
+
+/**
+ * O telefone e o e-mail do fornecedor são para onde vão os pedidos (CF-14): com as compras prontas ligadas, o formulário do cadastro, a conversa com o
+ * Mister e "Como ele recebe" não os mudam mais, e respondem por onde se faz.
+ */
+export const CONTATO_PELAS_COMPRAS = {
+  code: 'CONTATO_PELAS_COMPRAS',
+  message:
+    'O telefone e o e-mail do fornecedor são para onde vão os pedidos: só o presidente muda, com o PIN de aprovação. Em Cadastros › Fornecedores, abra o fornecedor e toque em "Mudar o contato".',
+} as const;

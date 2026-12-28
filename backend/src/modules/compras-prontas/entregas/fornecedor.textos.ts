@@ -1,14 +1,30 @@
-import { quemPede } from '../envio/envio.textos';
+import { quemPede, type Impede } from '../envio/envio.textos';
 import type { Entrega } from '../quanto-pedir';
 import { diaBr, emLista } from '../quanto-pedir.textos';
 import { diaComAno } from './diferenca.textos';
-import { LIMITE_DO_ATRASO, atrasadas, mediaDoAtraso, type EntregaMedida, type SituacaoDaLicenca, type SituacaoDoFornecedor } from './fornecedor';
+import {
+  DIAS_OLHADOS, LIMITE_DO_ATRASO, atrasadas, mediaDoAtraso, semAcento, type EntregaMedida, type OQueEleVende, type SituacaoDaLicenca, type SituacaoDoFornecedor,
+} from './fornecedor';
 
 // O QUE SE LÊ de cada fornecedor: como ele entrega, a licença e o recado que a loja pode mandar. O atraso traz datas e horas, e nenhuma frase diz
 // de quem é a culpa: a loja também demora a abrir a porta.
 
 const limpo = (t: string | null | undefined): string => (t ?? '').replace(/\s+/g, ' ').trim();
 const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
+
+/** Sem repetir, sem olhar maiúscula nem acento: fica o primeiro, como foi escrito. */
+const distintos = (nomes: readonly string[]): string[] => nomes.filter((n, i) => nomes.findIndex((o) => semAcento(o) === semAcento(n)) === i);
+/** O nome no meio da frase; a sigla fica como está. */
+const noMeio = (t: string): string => (/^[A-ZÀ-Ý]{2}/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
+/** O que ele vende à loja: as categorias do cadastro, quando todo produto dele tem uma; senão, os produtos. Nulo: nenhum está ligado a ele. */
+export function oQueVende(itens: readonly OQueEleVende[]): string | null {
+  const categorias = itens.map((i) => limpo(i.categoria));
+  const nomes = distintos(categorias.every(Boolean) ? categorias : itens.map((i) => limpo(i.nome)).filter(Boolean));
+  if (!nomes.length) return null;
+  const [primeiro, ...resto] = nomes;
+  const ditos = [primeiro, ...resto.map(noMeio)];
+  return ditos.length > 3 ? `${ditos.slice(0, 2).join(', ')} e mais ${ditos.length - 2}` : emLista(ditos);
+}
 
 /** "40 min", "1h40", "2h" */
 export function duracao(minutos: number): string {
@@ -43,6 +59,14 @@ export const entregaPorExtenso = (e: EntregaMedida): { dia: string; hora: string
 };
 export const COMO_CONTO = (e: Entrega | null): string =>
   `${e ? `O combinado é ${combinado(e)}. ` : ''}Conto como atraso a partir de ${LIMITE_DO_ATRASO} minutos. A hora é a de quando a entrega foi lançada aqui, e só conto a lançada no mesmo dia.`;
+
+/** Por que não há entrega para medir, e o que resolve. */
+export function semMedida(o: { entregou: boolean; entrega: Entrega | null }): string {
+  if (!o.entregou) return `Ainda não entregou.${o.entrega ? ` Combinado: ${combinado(o.entrega)}.` : ''}`;
+  if (!o.entrega) return 'Falta dizer os dias e a hora em que ele entrega, em "Quando entrega".';
+  if (!o.entrega.entregaAs) return 'Falta a hora combinada, em "Quando entrega".';
+  return `Nenhuma entrega lançada no mesmo dia, num dia combinado, nos últimos ${DIAS_OLHADOS} dias.`;
+}
 
 export type Licenca = { situacao: SituacaoDaLicenca; dias: number | null; validade: string | null };
 /** O selo da licença e a linha de baixo. */
@@ -125,9 +149,9 @@ const ola = (contato: string | null, empresa: string, loja: string): string => `
 export type Quem = { empresa: string; loja: string; contato: string | null };
 
 export const assuntoDaLicenca = (empresa: string, loja: string): string => `Licença sanitária: ${quemPede(empresa, loja)}`;
-export const textoDaLicenca = (q: Quem, o: { venceEm: string | null }): string =>
+export const textoDaLicenca = (q: Quem, o: { venceEm: string | null; venceu?: boolean }): string =>
   `${ola(q.contato, q.empresa, q.loja)}\nGuardamos a licença sanitária de quem nos vende alimento. ${
-    o.venceEm ? `A sua que temos vale até ${diaComAno(o.venceEm)}. Pode mandar uma foto da nova` : 'Pode mandar uma foto da sua'
+    o.venceEm ? `A sua que temos ${o.venceu ? 'venceu em' : 'vale até'} ${diaComAno(o.venceEm)}. Pode mandar uma foto da nova` : 'Pode mandar uma foto da sua'
   }, com a validade?`;
 
 export const assuntoDaHora = (empresa: string, loja: string): string => `Horário de entrega: ${quemPede(empresa, loja)}`;
@@ -139,3 +163,29 @@ export const assuntoDoContato = (empresa: string, loja: string): string => `Cont
 /** O aviso ao contato antigo. Não diz o novo: quem lê pode não ser mais da empresa, e a troca pode ter sido um golpe. */
 export const textoDoContatoMudado = (q: Quem, fornecedor: string): string =>
   `${ola(q.contato, q.empresa, q.loja)}\nMudamos o contato para onde vão os nossos pedidos a ${limpo(fornecedor)}. Se você não pediu essa mudança, avise a loja pelo telefone que você já tem.`;
+
+// ─── Depois de mudar o contato (CF-14) ───────────────────────────────────────
+
+/** Por que o aviso ao contato antigo não sai, dito dele: o contato de agora é outro. */
+const NAO_AVISOU: Readonly<Record<Impede, string>> = {
+  sem_email: 'ele não tinha e-mail no cadastro',
+  sem_o_seu_email: 'falta o seu e-mail em Cadastros › Colaboradores',
+  email_fora: 'o Regem não está mandando e-mail agora',
+  sem_telefone: 'ele não tinha telefone no cadastro',
+  sem_aceite: 'ele não tinha aceitado receber pelo WhatsApp da loja',
+  aceite_de_outro: 'ele não tinha aceitado receber pelo WhatsApp da loja',
+  pediu_para_parar: 'ele pediu para não receber mensagens da loja pelo WhatsApp',
+  sem_whatsapp: 'a loja não tem um WhatsApp ligado ao Regem',
+  sem_modelo: 'a Meta ainda não aprovou a mensagem da loja',
+  modelo_em_analise: 'a Meta ainda não aprovou a mensagem da loja',
+  modelo_recusado: 'a Meta ainda não aprovou a mensagem da loja',
+};
+
+export type AvisoDaTroca = { saiu: boolean; texto: string };
+/** `deu`: no que deu o aviso, ou o que o impediu em cada canal. A troca já vale em todos os casos. */
+export function avisoDaTroca(deu: 'mandado' | 'nao_saiu' | 'nao_sei' | readonly Impede[]): AvisoDaTroca {
+  if (deu === 'mandado') return { saiu: true, texto: 'Contato mudado. O antigo foi avisado.' };
+  if (deu === 'nao_sei') return { saiu: false, texto: 'Contato mudado. Não deu para saber se o aviso chegou ao antigo: ligue para ele.' };
+  const motivos = deu === 'nao_saiu' ? [] : [...new Set(deu.map((i) => NAO_AVISOU[i]))];
+  return { saiu: false, texto: `Contato mudado. O aviso ao antigo não saiu${motivos.length ? `: ${motivos.join(', e ')}` : ''}. Ligue para ele.` };
+}

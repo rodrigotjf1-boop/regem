@@ -1,13 +1,16 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { AuthUser } from '../../auth/auth-user';
 import { comprasProntasLigada } from '../../common/compras-prontas';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ComprasService } from '../compras/compras.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
+import { regraDoLugar } from '../vencimento-regras/vencimento-regras';
+import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { lerAjuste } from './compras-ajustes.service';
 import {
-  conflito, exigirLigada, lojaEmUso, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, recusa, UUID, veValores, type Executor, type Loja,
+  agoraNaLoja, conflito, exigirLigada, lojaEmUso, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, recusa, semOsDados, UUID, veValores, type Executor,
+  type Loja,
 } from './compras-prontas.comum';
 import { ContaDaLojaService, lerQuandoFoiFeita } from './conta-da-loja.service';
 import { AbrirDto, QuantidadesDto, VoltarDto } from './dto/compras-prontas.dto';
@@ -15,11 +18,13 @@ import { lerOQueFalta, type OQueFalta } from './o-que-falta.leitura';
 import { lerDoEnvio } from './envio/do-envio.leitura';
 import { lerDosPedidosAbertos } from './envio/envio.banco';
 import { envioNaTela, jaResolvidoPorFora, type DoEnvio, type EnvioNaTela } from './envio/envio.telas';
+import { lerNomesECategoria } from './insumos-da-loja.leitura';
 import { escolhaAMarca, marcasDoPedido, mudouDesdeAConta, nomeDoRascunho, oQueVai, semItens, virarPedido } from './pedido-que-vai';
 import { mudarQuantidades, quantidadeDe, totalDasLinhas } from './pedidos-prontos';
 import {
   naGaveta, naLista, porQueFechou, quandoNaLoja, soInteiraPorExtenso, temCotado, type PedidoNaGaveta, type PedidoNaLista,
 } from './pedidos-prontos.telas';
+import { avisoDoPlastico, plasticoDe, type AvisoDoPlastico } from './plastico';
 import { fecharRascunhos, gravarMudanca, lerRascunhos, quemE, type RascunhoLido } from './rascunhos.banco';
 
 /** A lista de Estoque › Pedidos › "Prontos para mandar". */
@@ -40,11 +45,15 @@ export type ListaDosProntos = {
  */
 @Injectable()
 export class PedidosProntosService {
+  private readonly log = new Logger('PedidosProntos');
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly conta: ContaDaLojaService,
     private readonly compras: ComprasService,
     private readonly auditoria: AuditoriaService,
+    /** A lei do plástico na cidade da loja. Sem ela, o pedido segue sem o aviso. */
+    @Optional() private readonly regras?: VencimentoRegrasService,
   ) {}
 
   /** Sem banco: a tela pergunta antes de mostrar qualquer coisa. */
@@ -192,7 +201,27 @@ export class PedidosProntosService {
 
   private async naTela(ex: Executor, u: AuthUser, r: RascunhoLido, loja: Loja, agora: Date): Promise<PedidoNaGaveta> {
     const envio = await lerDoEnvio(ex, u, await lerAjuste(ex, u.tenantId), [r], new Map([[loja.id, loja]]), agora);
-    return naGaveta(r, loja, agora, veValores(u), envio.get(r.id) as DoEnvio);
+    return naGaveta(r, loja, agora, veValores(u), envio.get(r.id) as DoEnvio, await this.avisoDoPlastico(ex, u.tenantId, loja, r, agora));
+  }
+
+  /** O plástico que a cidade ou o estado da loja não deixa entregar, entre o que vai neste pedido. A regra só se lê quando há o que olhar. */
+  async avisoDoPlastico(ex: Executor, tenantId: string, loja: Loja, r: RascunhoLido, agora: Date): Promise<AvisoDoPlastico | null> {
+    const vao = oQueVai(r);
+    if (!this.regras || !vao.length) return null;
+    try {
+      const cadastro = await lerNomesECategoria(ex, tenantId, vao.map((l) => l.itemId));
+      const insumos = vao.map((l) => ({ nome: l.nome, ...(cadastro.get(l.itemId) ?? { nomes: [l.nome], categoria: null }) }));
+      if (!insumos.some((i) => plasticoDe(i))) return null;
+      const regras = await this.regras.ligadas(ex);
+      const lugar = (await this.regras.lugaresDasLojas(tenantId, [loja.id], regras, ex)).get(loja.id)?.lugar ?? null;
+      const hoje = agoraNaLoja(loja.fuso, agora).dia;
+      return avisoDoPlastico(insumos, (tipo) => regraDoLugar(regras, tipo, lugar, hoje).regra);
+    } catch (e) {
+      // Dentro de uma transação, o erro já a derrubou: quem a abriu precisa saber.
+      if (ex !== this.db) throw e;
+      this.log.warn(`o aviso do plástico não saiu na loja ${loja.id}: ${semOsDados(e)}`);
+      return null;
+    }
   }
 
   /** O rascunho e a loja dele, se a pessoa vê essa loja. */

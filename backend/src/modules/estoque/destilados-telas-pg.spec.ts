@@ -12,8 +12,8 @@ import { ProdutoService } from '../produto/produto.service';
 import { RecebimentoService } from '../recebimento/recebimento.service';
 import { chaveEmGrupos, emitenteDaChave, folhaDaSuspeita } from './destilado-suspeita';
 import { chaveDeTeste, provaDeTeste } from './destilado.teste-spec';
+import { DestiladosController } from './destilados.controller';
 import { DestiladosService } from './destilados.service';
-import { EstoqueController } from './estoque.controller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -99,8 +99,8 @@ descrever('destilado: as telas (Postgres real)', () => {
     const notas = new RecebimentoService(db, auditoria, eventos);
     const destilados = new DestiladosService(db, midia);
     const user = (ver: boolean) => ({ tenantId: t, colaboradorId: ana, nome: 'Ana Exemplo', categoria: ver ? 'presidente' : 'gerente', unidadeId: ver ? null : loja, permissoes: { ver_financeiro: ver } }) as any;
-    const estoque = new EstoqueController({} as any, {} as any, {} as any, destilados);
-    const get = (metodo: string, ver: boolean, o: { params?: any; query?: any } = {}) => pelaRota(estoque, metodo, { user: user(ver), headers: { 'x-unidade-id': loja }, ...o });
+    const porta = new DestiladosController(destilados);
+    const get = (metodo: string, ver: boolean, o: { params?: any; query?: any } = {}) => pelaRota(porta, metodo, { user: user(ver), headers: { 'x-unidade-id': loja }, ...o });
     /** Uma nota de gin que entrou, a R$ `custo`. */
     const receber = async (numero: number, garrafas: number, custo: number) => {
       const n: any = await notas.create(t, { fornecedorId: fornecedor, notaRef: String(numero), itens: [{ itemId: gin, qtdEsperada: garrafas, qtdRecebida: garrafas, custoUnitario: custo }] } as any, loja);
@@ -115,7 +115,7 @@ descrever('destilado: as telas (Postgres real)', () => {
     const c = await casa('da entrada');
     await c.receber(9101, 6, 80);
     const p: any = await c.compras.createLista(c.t, { nome: 'Adega', fornecedorId: c.fornecedor, itens: [{ itemId: c.gin, quantidade: 6, custoUnitario: 40 }, { itemId: await c.insumo('Limão'), quantidade: 3 }] } as any, c.loja);
-    const r = await c.get('destiladosDaEntrada', true, { query: { tipo: 'compra', id: p.id } });
+    const r = await c.get('daEntrada', true, { query: { tipo: 'compra', id: p.id } });
     expect(r).toMatchObject({
       eu: c.ana,
       pessoas: [{ id: c.ana, nome: 'Ana Exemplo' }, { id: c.beto, nome: 'Beto Exemplo' }], // quem saiu não aparece
@@ -123,18 +123,18 @@ descrever('destilado: as telas (Postgres real)', () => {
       linhas: [{ itemId: c.gin, nome: 'Gin da entrada', unidade: 'garrafa', quantidade: 6, custo: 40, anterior: { custo: 80 }, prova: null }],
     });
     doRoteiro('entrada', r);
-    const gerente = await c.get('destiladosDaEntrada', false, { query: { tipo: 'compra', id: p.id } });
+    const gerente = await c.get('daEntrada', false, { query: { tipo: 'compra', id: p.id } });
     expect(gerente.linhas).toEqual([{ ...r.linhas[0], custo: null, anterior: null }]);
-    await expect(c.get('destiladosDaEntrada', true, { query: { tipo: 'outro', id: p.id } })).rejects.toMatchObject({ response: { code: 'CORPO_INVALIDO' } });
-    await expect(c.get('destiladosDaEntrada', true, { query: { tipo: 'recebimento', id: randomUUID() } })).rejects.toMatchObject({ response: { code: 'DOCUMENTO_NAO_ENCONTRADO' } });
+    await expect(c.get('daEntrada', true, { query: { tipo: 'outro', id: p.id } })).rejects.toMatchObject({ response: { code: 'CORPO_INVALIDO' } });
+    await expect(c.get('daEntrada', true, { query: { tipo: 'recebimento', id: randomUUID() } })).rejects.toMatchObject({ response: { code: 'DOCUMENTO_NAO_ENCONTRADO' } });
     const outra = await casa('de outra empresa');
-    await expect(outra.get('destiladosDaEntrada', true, { query: { tipo: 'compra', id: p.id } })).rejects.toMatchObject({ response: { code: 'DOCUMENTO_NAO_ENCONTRADO' } });
+    await expect(outra.get('daEntrada', true, { query: { tipo: 'compra', id: p.id } })).rejects.toMatchObject({ response: { code: 'DOCUMENTO_NAO_ENCONTRADO' } });
   });
 
   it('a primeira compra de um vendedor novo, sem preço de antes', async () => {
     const c = await casa('primeira');
     const n: any = await c.notas.create(c.t, { fornecedorId: c.fornecedor, itens: [{ itemId: c.gin, qtdRecebida: 6, custoUnitario: 28 }] } as any, c.loja);
-    const r = await c.get('destiladosDaEntrada', true, { query: { tipo: 'recebimento', id: n.id } });
+    const r = await c.get('daEntrada', true, { query: { tipo: 'recebimento', id: n.id } });
     expect(r).toMatchObject({ vendedor: { jaVendeu: false }, linhas: [{ quantidade: 6, custo: 28, anterior: null }] });
     doRoteiro('primeira compra', r);
   });

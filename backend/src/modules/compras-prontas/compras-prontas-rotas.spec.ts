@@ -18,6 +18,8 @@ import { ContaDaLojaService } from './conta-da-loja.service';
 import { CotacoesService } from './cotacao/cotacoes.service';
 import { DiferencasService } from './entregas/diferencas.service';
 import { EntregasController } from './entregas/entregas.controller';
+import { FornecedoresDasComprasController } from './entregas/fornecedores.controller';
+import { FornecedoresDasComprasService } from './entregas/fornecedores.service';
 import { EnviosRotina } from './envio/envios.rotina';
 import { EnviosService } from './envio/envios.service';
 import { ModeloDoPedidoService } from './envio/modelo.service';
@@ -30,7 +32,7 @@ import { PrecosService } from './precos.service';
 // AS ROTAS DE COMPRAS PRONTAS (migs 623 e 635): só na nuvem, com login, papel e permissão. O serviço confere de novo quem é presidente, quem
 // manda e quem vê valores: as specs com Postgres chamam por dentro, sem o guarda.
 
-const PORTAS = [ComprasProntasController, EntregasController];
+const PORTAS = [ComprasProntasController, EntregasController, FornecedoresDasComprasController];
 const ROTAS = PORTAS.flatMap((Porta) => {
   const proto = Porta.prototype as any;
   const daRota = (chave: string, metodo: string) => Reflect.getMetadata(chave, proto[metodo]) ?? Reflect.getMetadata(chave, Porta);
@@ -75,11 +77,16 @@ describe('as rotas de compras prontas', () => {
         'POST diferencas/:id/falo', 'POST diferencas/:id/resposta', 'POST diferencas/:id/acertar', 'POST diferencas/:id/reabrir', 'POST diferencas/:id/abater',
         'POST diferencas/:id/desfazer-abate',
       ],
-      'presidente, gerente · estoque criar': ['POST pedidos/:id/pedir-ao-presidente', 'POST envios/previa', 'POST envios', 'POST envios/:id/resolver'],
+      'presidente, gerente · estoque criar': [
+        'POST pedidos/:id/pedir-ao-presidente', 'POST envios/previa', 'POST envios', 'POST envios/:id/resolver', 'POST fornecedores/:id/recado',
+      ],
       'presidente, gerente · estoque ver': ['GET pin'],
       'presidente · estoque ver': ['GET ajustes', 'POST ajustes', 'GET modelo', 'POST modelo'],
-      'presidente, gerente, supervisao · cadastros': ['GET fornecedores/:id/entrega'],
-      'presidente, gerente · cadastros': ['POST fornecedores/:id/entrega', 'POST fornecedores/:id/aceite'],
+      'presidente, gerente, supervisao · cadastros': ['GET fornecedores/:id/entrega', 'GET fornecedores', 'GET fornecedores/:id'],
+      'presidente, gerente · cadastros': [
+        'POST fornecedores/:id/entrega', 'POST fornecedores/:id/aceite', 'POST fornecedores/:id/ficha', 'POST fornecedores/:id/licenca', 'POST fornecedores/:id/licenca/tirar',
+      ],
+      'presidente · cadastros': ['POST fornecedores/:id/contato'],
     });
   });
 
@@ -90,7 +97,7 @@ describe('as rotas de compras prontas', () => {
     expect(ROTAS.filter((r) => r.rota.startsWith('POST') && !passa(r)).map((r) => r.rota)).toEqual([]);
   });
 
-  it('a mensagem ao fornecedor sai de um lugar só, e nada daqui muda o cadastro dele', () => {
+  it('a mensagem ao fornecedor sai de um lugar só, e o cadastro dele só muda na troca de contato', () => {
     const arquivos = readdirSync(__dirname, { recursive: true, encoding: 'utf8' })
       .map((a) => a.replace(/\\/g, '/'))
       .filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts'));
@@ -99,6 +106,10 @@ describe('as rotas de compras prontas', () => {
     const quem = (r: RegExp) => codigo.filter(([, t]) => r.test(t)).map(([a]) => a).sort();
     for (const [a, texto] of codigo)
       expect([a, /\b(insert into|update|delete from) (fornecedor|item_estoque|movimento_estoque)\b/i.test(texto)]).toEqual([a, false]);
+    // O contato, pelo serviço do cadastro e com o PIN; nenhuma outra porta dele se abre daqui.
+    expect(quem(/\bthis\.cadastro\s*\.\s*mudarContato\(/)).toEqual(['entregas/fornecedores.service.ts']);
+    expect(quem(/\bthis\.cadastro\s*\.\s*(?!mudarContato\()\w+/)).toEqual([]);
+    expect(quem(/import \{[^}]*\bFornecedorService\b[^}]*\} from/)).toEqual(['entregas/fornecedores.service.ts']);
     // Quem conhece o WhatsApp e o e-mail: a entrega (que manda), os canais (que dizem se dá) e o modelo que a Meta aprova.
     expect(quem(/from '[^']*(whatsapp|mailer|evolution|fetch-externo)[^']*'/)).toEqual([
       'compras-prontas.module.ts', 'envio/canais.ts', 'envio/entrega.service.ts', 'envio/modelo.service.ts',
@@ -142,12 +153,14 @@ describe('a chave de ligar', () => {
     const conta = new ContaDaLojaService(nada);
     const pedidos = new PedidosProntosService(nada, conta, nada, nada);
     const diferencas = new DiferencasService(nada, nada, nada, nada);
+    const envios = new EnviosService(nada, pedidos, nada, nada, nada, nada, diferencas);
     const portas: Record<string, any> = {
       ComprasProntasController: new ComprasProntasController(
-        pedidos, new PrecosService(nada, nada), new ComprasAjustesService(nada, nada, nada), new EnviosService(nada, pedidos, nada, nada, nada, nada, diferencas),
+        pedidos, new PrecosService(nada, nada), new ComprasAjustesService(nada, nada, nada), envios,
         new ComprasPinService(nada, nada), new ModeloDoPedidoService(nada, nada, nada), new CotacoesService(nada, conta, nada, nada),
       ),
       EntregasController: new EntregasController(diferencas),
+      FornecedoresDasComprasController: new FornecedoresDasComprasController(new FornecedoresDasComprasService(nada, nada, nada, diferencas, envios, nada, nada)),
     };
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
     for (const { porta, metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) {

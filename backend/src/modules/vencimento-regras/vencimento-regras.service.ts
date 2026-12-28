@@ -54,6 +54,19 @@ const CATEGORIAS_COM_REGRA: readonly Categoria[] = ['licenca', 'seguranca', 'hig
 export const TIPOS_COM_REGRA = TIPOS_DE_PAPEL.filter((t) => CATEGORIAS_COM_REGRA.includes(t.categoria));
 export const temRegra = (tipo: unknown): boolean => TIPOS_COM_REGRA.some((t) => t.tipo === tipo);
 
+/**
+ * A regra de lugar que não é papel: o que a loja não pode entregar ao cliente (mig 635). Fica fora de Vencimentos, e quem lê é o pedido pronto,
+ * antes de pedir. Não tem prazo nem folga: a regra se escreve em palavras.
+ */
+export const PROIBIDOS_NO_LUGAR = [
+  { tipo: 'plastico_descartavel', nome: 'Copo, prato e talher de plástico', folga: 0 },
+  { tipo: 'canudo_plastico', nome: 'Canudo de plástico', folga: 0 },
+] as const;
+const ehProibido = (tipo: unknown): boolean => PROIBIDOS_NO_LUGAR.some((t) => t.tipo === tipo);
+/** O que o console oferece. */
+const DO_CONSOLE: readonly { tipo: string; nome: string; folga: number }[] = [...TIPOS_COM_REGRA, ...PROIBIDOS_NO_LUGAR];
+const nomeDoTipo = (tipo: unknown): string => tipoDePapel(tipo)?.nome ?? PROIBIDOS_NO_LUGAR.find((t) => t.tipo === tipo)?.nome ?? String(tipo);
+
 export const ACOES_DA_REGRA = ['regra_vencimento_criou', 'regra_vencimento_editou', 'regra_vencimento_conferiu'] as const;
 
 function erro(message: string, code = 'REGRA_INVALIDA'): BadRequestException {
@@ -99,6 +112,11 @@ export function enderecoDaNorma(v: unknown): string | null {
   if (u.protocol !== 'https:' || u.username || u.password || !/\.[a-z]{2,}$/i.test(u.hostname) || /\s/.test(t))
     throw erro('Endereço da norma: só o endereço oficial que começa por https://.', 'REGRA_ENDERECO_INVALIDO');
   return t;
+}
+
+/** O que não pode ser entregue não vence. */
+function exigirEmPalavras(tipo: unknown, p: Prazo): void {
+  if (ehProibido(tipo) && p.prazoTipo !== 'texto') throw erro('Para este, escreva a regra em palavras: o que não pode ser entregue ao cliente.', 'REGRA_PRAZO_INVALIDO');
 }
 
 /** O prazo inteiro de uma vez (o tipo diz quais campos valem; os outros ficam vazios). */
@@ -176,7 +194,7 @@ export class VencimentoRegrasService {
     const busca = normalizarBusca(q?.busca);
     const s = sqlSituacao(hoje);
     // O nome do papel e o do estado moram no código: a busca vira a lista dos que casam.
-    const tipos = busca ? TIPOS_COM_REGRA.filter((t) => normalizarBusca(t.nome).includes(busca)).map((t) => t.tipo) : [];
+    const tipos = busca ? DO_CONSOLE.filter((t) => normalizarBusca(t.nome).includes(busca)).map((t) => t.tipo) : [];
     const ufs = busca ? Object.keys(NOME_DA_UF).filter((uf) => uf.toLowerCase() === busca || normalizarBusca(NOME_DA_UF[uf]).includes(busca)) : [];
     const ou = [
       sql`position(${busca} in ${semAcento(sql`coalesce(r.municipio, '')`)}) > 0`,
@@ -198,7 +216,7 @@ export class VencimentoRegrasService {
         await this.db.execute(sql`
           select ${COLUNAS} from vencimento_regra r
            where ${filtro} ${situacao ? sql`and r.ativa and ${s} = ${situacao}` : sql``}
-           order by array_position(array[${sql.join(TIPOS_DE_PAPEL.map((t) => sql`${t.tipo}`), sql`, `)}]::text[], r.tipo),
+           order by array_position(array[${sql.join([...TIPOS_DE_PAPEL, ...PROIBIDOS_NO_LUGAR].map((t) => sql`${t.tipo}`), sql`, `)}]::text[], r.tipo),
                     case r.abrangencia when 'brasil' then 0 when 'estado' then 1 else 2 end, r.uf collate "C", r.municipio collate "C", r.id
            limit ${LIMITE_DA_LISTA}`),
       );
@@ -213,7 +231,7 @@ export class VencimentoRegrasService {
       total: situacao ? contagens[situacao as SituacaoDaRegra] : contagens.todas,
       contagens,
       opcoes: {
-        tipos: TIPOS_COM_REGRA.map((t) => ({ tipo: t.tipo, nome: t.nome, folga: t.folga })),
+        tipos: DO_CONSOLE.map((t) => ({ tipo: t.tipo, nome: t.nome, folga: t.folga })),
         ufs: Object.keys(NOME_DA_UF)
           .sort((a, b) => NOME_DA_UF[a].localeCompare(NOME_DA_UF[b], 'pt-BR'))
           .map((uf) => ({ uf, nome: NOME_DA_UF[uf], codigo: CODIGO_DA_UF[uf] })),
@@ -226,7 +244,7 @@ export class VencimentoRegrasService {
     return {
       id: String(l.id),
       tipo: String(l.tipo),
-      papel: tipoDePapel(l.tipo)?.nome ?? String(l.tipo),
+      papel: nomeDoTipo(l.tipo),
       onde: lugarNaTela(l),
       abrangencia: l.abrangencia,
       uf: l.uf ?? null,
@@ -282,11 +300,12 @@ export class VencimentoRegrasService {
   /** "Nova regra": nasce "A confirmar" (quem escreve não é quem confere; a conferência é um passo próprio). */
   async criar(dtoCru: unknown, autor: AutorDaDistribuicao | null) {
     const dto = soOsCampos(dtoCru, CAMPOS_DE_CRIAR);
-    if (!temRegra(dto.tipo)) throw erro('Escolha que papel é.', 'REGRA_TIPO_INVALIDO');
+    if (!DO_CONSOLE.some((t) => t.tipo === dto.tipo)) throw erro('Escolha que papel é.', 'REGRA_TIPO_INVALIDO');
     const tipo = String(dto.tipo);
     if (!(ABRANGENCIAS as readonly string[]).includes(dto.abrangencia)) throw erro('Escolha onde a regra vale.', 'REGRA_LUGAR_INVALIDO');
     const lugar = await this.lugarDoCorpo(dto);
     const p = prazoDoCorpo(dto);
+    exigirEmPalavras(tipo, p);
     const norma = texto(dto.norma, 'Norma', 3, 300);
     if (!norma) throw erro('Escreva qual é a norma.', 'REGRA_SEM_NORMA');
     const normaUrl = enderecoDaNorma(dto.normaUrl);
@@ -317,7 +336,7 @@ export class VencimentoRegrasService {
     } catch (e: any) {
       if (codigoDoErro(e) !== '23505') throw e;
       throw new ConflictException({
-        message: `Já existe a regra de "${tipoDePapel(tipo)!.nome}" para ${lugar.abrangencia === 'brasil' ? 'o Brasil' : lugarNaTela(lugar)}. Mude a que existe.`,
+        message: `Já existe a regra de "${nomeDoTipo(tipo)}" para ${lugar.abrangencia === 'brasil' ? 'o Brasil' : lugarNaTela(lugar)}. Mude a que existe.`,
         code: 'REGRA_JA_EXISTE',
       });
     }
@@ -363,6 +382,7 @@ export class VencimentoRegrasService {
     await this.db.transaction(async (tx: any) => {
       const a = await this.lerRegra(id, tx, true);
       if (Number(a.versao) !== versao) throw mudou();
+      if (p) exigirEmPalavras(a.tipo, p);
       const novo = {
         ...(p ?? { prazoTipo: a.prazoTipo, prazoMeses: a.prazoMeses, prazoDia: a.prazoDia, prazoMes: a.prazoMes, prazoTexto: a.prazoTexto }),
         norma: norma ?? a.norma,
@@ -439,10 +459,13 @@ export class VencimentoRegrasService {
 
   // ───────────────────────────── as lojas e as dependências ─────────────────────────────
 
-  /** As regras ligadas (a escolha por lugar e pela conferência é de `regraDoLugar`). Sem a migration, nenhuma. */
-  async ligadas(): Promise<Regra[]> {
+  /**
+   * As regras ligadas (a escolha por lugar e pela conferência é de `regraDoLugar`). Sem a migration, nenhuma. Quem já está numa transação passa a
+   * dela em `ex`, aqui e nas lojas: outra conexão no meio dela pode esperar para sempre (V136).
+   */
+  async ligadas(ex: Pick<DrizzleDB, 'execute'> = this.db): Promise<Regra[]> {
     try {
-      return linhas(await this.db.execute(sql`select ${COLUNAS} from vencimento_regra r where r.ativa order by r.id`)) as Regra[];
+      return linhas(await ex.execute(sql`select ${COLUNAS} from vencimento_regra r where r.ativa order by r.id`)) as Regra[];
     } catch (e) {
       if (codigoDoErro(e) === '42P01') return [];
       throw e;
@@ -459,18 +482,23 @@ export class VencimentoRegrasService {
    * A cidade de cada loja: a configuração fiscal da loja; depois, o endereço do cardápio dela. A configuração da empresa
    * inteira (sem loja) só serve à empresa de uma loja só — com duas, não se sabe de qual das duas ela fala.
    */
-  async lugaresDasLojas(tenantId: string, lojas: readonly string[], regras: readonly Regra[]): Promise<Map<string, LugarNaTela>> {
+  async lugaresDasLojas(
+    tenantId: string,
+    lojas: readonly string[],
+    regras: readonly Regra[],
+    ex: Pick<DrizzleDB, 'execute'> = this.db,
+  ): Promise<Map<string, LugarNaTela>> {
     const saida = new Map<string, LugarNaTela>(lojas.map((l) => [l, { lugar: null, cidade: null }]));
     if (!lojas.length) return saida;
     const cadastros = linhas(
-      await this.db.execute(sql`
+      await ex.execute(sql`
         select 'fiscal' as de, unidade_id::text as "unidadeId", uf, codigo_municipio as "codigoMunicipio", municipio
           from fiscal_config where tenant_id = ${tenantId}::uuid
         union all
         select 'cardapio', unidade_id::text, end_estado, null, end_cidade
           from cardapio_config where tenant_id = ${tenantId}::uuid`),
     );
-    const [{ n }] = linhas(await this.db.execute(sql`select count(*)::int as n from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null`));
+    const [{ n }] = linhas(await ex.execute(sql`select count(*)::int as n from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null`));
     const lojaUnica = Number(n) === 1;
     const cidades: CidadeComRegra[] = regras
       .filter((r) => r.abrangencia === 'cidade')
@@ -495,7 +523,7 @@ export class VencimentoRegrasService {
         await this.db.execute(sql`select ${COLUNAS} from vencimento_regra r where r.ativa and r.conferida_em is not null order by r.conferida_em, r.id limit ${LIMITE_DA_LISTA}`),
       );
       return lidas.map((l) => ({
-        papel: tipoDePapel(l.tipo)?.nome ?? String(l.tipo),
+        papel: nomeDoTipo(l.tipo),
         onde: lugarNaTela(l),
         norma: String(l.norma),
         situacao: situacaoDaRegra(l.conferidaEm, hoje),

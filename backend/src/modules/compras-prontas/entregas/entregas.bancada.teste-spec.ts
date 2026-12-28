@@ -2,11 +2,46 @@
 // estoque e quem recebeu. Tudo inventado.
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../../auth/auth-user';
-import { insumo, type ChaveFornecedor } from '../compras-prontas.teste-spec';
+import { FORNECEDORES, insumo, type ChaveFornecedor } from '../compras-prontas.teste-spec';
 import { inserir, inserirVarias, linhaDoMovimento, type Consulta, type LojaDoPrototipo } from '../compras-prontas.semente.teste-spec';
 
 /** A hora no relógio da loja: "2027-01-11T09:41". */
 export const em = (quando: string): Date => new Date(`${quando}:00-03:00`);
+
+// ─── Os fornecedores do desenho (Cadastros › Fornecedores) ───────────────────
+
+/** Os sete da tela, na ordem em que ela os mostra. */
+export const DO_DESENHO = ['horti', 'mesa', 'litoral', 'irmaos', 'serra', 'claro', 'queijos'] as const satisfies readonly ChaveFornecedor[];
+export type DoDesenho = (typeof DO_DESENHO)[number];
+/** Cada entrega: o dia e quantos minutos depois do combinado, da mais antiga para a mais nova. */
+export const ENTREGAS_DO_DESENHO: Readonly<Record<DoDesenho, readonly (readonly [dia: string, depois: number])[]>> = {
+  horti: [['2026-12-28', 110], ['2026-12-30', 0], ['2027-01-04', 110], ['2027-01-06', 85], ['2027-01-08', 0], ['2027-01-11', 95]],
+  mesa: [['2026-12-03', 0], ['2026-12-10', 0], ['2026-12-17', 20], ['2026-12-24', 0], ['2026-12-31', 0], ['2027-01-07', 0]],
+  litoral: [['2026-12-02', 0], ['2026-12-09', 0], ['2026-12-16', 0], ['2026-12-23', 40], ['2026-12-30', 0], ['2027-01-06', 0]],
+  irmaos: [],
+  // No desenho, duas destas caem num sábado, e ele entrega terça e sexta: aqui, as seis são de um dia combinado.
+  serra: [['2026-12-15', 0], ['2026-12-18', 0], ['2026-12-22', 0], ['2026-12-29', 0], ['2027-01-05', 0], ['2027-01-08', 0]],
+  claro: [['2026-11-30', 0], ['2026-12-07', 0], ['2026-12-14', 45], ['2026-12-21', 0], ['2026-12-28', 0], ['2027-01-04', 0]],
+  queijos: [['2026-09-16', 0], ['2026-10-14', 0]],
+};
+/** Até quando vale a licença de cada um. Quem não está aqui não mandou a dele. */
+export const LICENCAS_DO_DESENHO: Readonly<Partial<Record<DoDesenho, string>>> = { horti: '2027-04-30', mesa: '2027-01-18', serra: '2027-09-10', queijos: '2027-11-30' };
+/** O que cada um vende, com a categoria do cadastro. */
+export const VENDEM_NO_DESENHO: Readonly<Record<DoDesenho, readonly (readonly [nome: string, categoria: string])[]>> = {
+  horti: [['Tomate', 'Verdura e fruta'], ['Limão', 'Verdura e fruta']],
+  mesa: [['Bacon', 'Bacon'], ['Muçarela', 'Queijo']],
+  litoral: [['Cerveja long neck', 'Cerveja'], ['Refrigerante em lata', 'Refrigerante']],
+  irmaos: [['Queijo coalho', 'Queijo']],
+  serra: [['Blend de carne', 'Carne'], ['Peito de frango', 'Frango']],
+  claro: [['Caixa de hambúrguer', 'Embalagem'], ['Guardanapo', 'Descartáveis']],
+  queijos: [['Queijo de minas', 'Queijo']],
+};
+/** A hora em que a entrega foi lançada: a combinada e os minutos depois dela. */
+export function lancadaAs(chave: DoDesenho, depois: number): string {
+  const [h, m] = (FORNECEDORES[chave].entrega?.entregaAs as string).split(':').map(Number);
+  const min = h * 60 + m + depois;
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+}
 
 /** O que veio de um produto, na unidade do estoque. Sem o custo, vale o da última nota do protótipo; nulo: o recebimento foi lançado sem ele. */
 export type Veio = {

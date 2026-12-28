@@ -31,13 +31,16 @@ import {
   type Medida,
   type ParaCobrar,
 } from './diferenca.textos';
-import { atrasadas, mediaDoAtraso, medirEntrega, situacaoDaLicenca, situacoesDoFornecedor, vendeAlimento, type EntregaMedida } from './fornecedor';
+import {
+  atrasadas, mediaDoAtraso, medirAsEntregas, medirEntrega, situacaoDaLicenca, situacoesDoFornecedor, umaHoraAntes, veioErrada, vendeAlimento, type EntregaLancada, type EntregaMedida,
+} from './fornecedor';
 import {
   comoEntrega,
   combinado,
   duracao,
   entregaPorExtenso,
   faixaDasLicencas,
+  oQueVende,
   licencaPorExtenso,
   textoDaHora,
   textoDaLicenca,
@@ -332,6 +335,64 @@ describe('como o fornecedor entrega', () => {
     expect(medirEntrega({ dia: '2027-01-11', lancada: { dia: '2027-01-11', hora: '06:50' }, combinadaAs: '08:00' })?.minutos).toBe(0);
     expect(comoEntrega({ entregou: false, medidas: [] })).toBe('Nunca entregou');
     expect(comoEntrega({ entregou: true, medidas: [] })).toBe('Sem hora para medir');
+  });
+  describe('quais entregas entram na conta', () => {
+    // Segunda, quarta e sexta, às 08:00 (11/01/2027 é segunda).
+    const combinado = { dias: [1, 3, 5], entregaAs: '08:00', pedeAte: '16:00' };
+    const loja = 'centro';
+    const veio = (dia: string, hora: string, o: Partial<{ dia: string | null; lojaId: string }> = {}): EntregaLancada => ({
+      lojaId: o.lojaId ?? loja, em: `${dia}T${hora}:00.000Z`, lancada: { dia, hora }, dia: o.dia === undefined ? dia : o.dia,
+    });
+    const medidas = (entregas: EntregaLancada[], desde: string | null = null, c: typeof combinado | null = combinado) => medirAsEntregas(entregas, c, desde).map((e) => `${e.dia} ${e.minutos}`);
+
+    it('a nota lançada no dia seguinte não conta, mesmo que ele tenha chegado na hora', () => {
+      expect(medidas([veio('2027-01-12', '09:30', { dia: '2027-01-11' })])).toEqual([]);
+      expect(medidas([veio('2027-01-11', '09:30')])).toEqual(['2027-01-11 90']);
+      // Sem o dia no recebimento, vale o do lançamento.
+      expect(medidas([veio('2027-01-11', '09:30', { dia: null })])).toEqual(['2027-01-11 90']);
+    });
+    it('a de um dia que não é o combinado se acertou por fora: não conta como atraso nem como no horário', () => {
+      expect(medidas([veio('2027-01-12', '15:00'), veio('2027-01-13', '08:10')])).toEqual(['2027-01-13 10']);
+    });
+    it('duas notas no mesmo dia são uma viagem, e vale a primeira; em outra loja, é outra', () => {
+      expect(medidas([veio('2027-01-11', '08:05'), veio('2027-01-11', '15:40')])).toEqual(['2027-01-11 5']);
+      expect(medidas([veio('2027-01-11', '08:05'), veio('2027-01-11', '10:00', { lojaId: 'norte' })])).toEqual(['2027-01-11 5', '2027-01-11 120']);
+    });
+    it('a hora que mudou não mede as de antes dela', () => {
+      const [antes, depois] = [veio('2027-01-08', '09:30'), veio('2027-01-11', '08:10')];
+      expect(medidas([antes, depois], '2027-01-09T12:00:00.000Z')).toEqual(['2027-01-11 10']);
+      expect(medidas([antes, depois])).toEqual(['2027-01-08 90', '2027-01-11 10']);
+    });
+    it('só as últimas seis, e sem o combinado não há o que medir', () => {
+      const dias = ['2026-12-28', '2026-12-30', '2027-01-01', '2027-01-04', '2027-01-06', '2027-01-08', '2027-01-11'];
+      expect(medidas(dias.map((d) => veio(d, '08:00')))).toHaveLength(6);
+      expect(medidas(dias.map((d) => veio(d, '08:00')))[0]).toBe('2026-12-30 0');
+      expect(medidas([veio('2027-01-11', '09:30')], null, null)).toEqual([]);
+      expect(medirAsEntregas([veio('2027-01-11', '09:30')], { ...combinado, entregaAs: null }, null)).toEqual([]);
+    });
+    it('a hora que o recado sugere é uma antes', () => {
+      expect([umaHoraAntes('08:00'), umaHoraAntes('07:30'), umaHoraAntes('00:20')]).toEqual(['07:00', '06:30', '00:00']);
+    });
+    it('a que veio diferente é a que a nota cobrou e não chegou, ou a que não serve', () => {
+      const d = (o: Partial<Parameters<typeof veioErrada>[0]>) => veioErrada({ motivo: 'parcial', quantidade: 2, soOQueChegou: false, ...o });
+      expect(d({})).toBe(true);
+      // A nota cobrou só o que veio: ninguém errou.
+      expect(d({ soOQueChegou: true })).toBe(false);
+      // Ainda não se sabe quanto a nota cobrou.
+      expect(d({ quantidade: null })).toBe(false);
+      expect(d({ quantidade: 0 })).toBe(false);
+      for (const motivo of ['danificado', 'validade_curta', 'item_trocado'] as const) expect(d({ motivo, quantidade: null })).toBe(true);
+    });
+  });
+  it('o que ele vende: as categorias, ou os produtos quando falta a categoria de algum', () => {
+    const v = (nome: string, categoria: string | null = null) => ({ nome, categoria });
+    expect(oQueVende([])).toBeNull();
+    expect(oQueVende([v('Tomate', 'Verdura e fruta'), v('Alface', 'verdura e  fruta')])).toBe('Verdura e fruta');
+    expect(oQueVende([v('Blend', 'Carne'), v('Peito', 'Frango')])).toBe('Carne e frango');
+    expect(oQueVende([v('Muçarela', 'Queijo'), v('Bacon')])).toBe('Muçarela e bacon');
+    expect(oQueVende([v('Alface'), v('Limão'), v('Tomate'), v('Batata')])).toBe('Alface, limão e mais 2');
+    // A sigla não vira minúscula.
+    expect(oQueVende([v('Gelo'), v('GLP P45')])).toBe('Gelo e GLP P45');
   });
   it('a licença do desenho', () => {
     const de = (validade: string | null, vende = true) => {

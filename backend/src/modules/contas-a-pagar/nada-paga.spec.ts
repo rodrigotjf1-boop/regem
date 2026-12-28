@@ -149,7 +149,7 @@ describe('nada aqui paga (portão da AG8)', () => {
 
   describe('o Mister', () => {
     it('no mapa do Regem, esta área é da tela: o Mister não faz nada por estas rotas (as contas têm as ferramentas delas)', () => {
-      const daArea = MAPA_DO_REGEM.filter((f) => /\/contas-a-pagar(\/|$)|\/fornecedores\/(\{id\}\/(recebe|contato|avisar-presidente)|recebe\/pin)$/.test(f.rota));
+      const daArea = MAPA_DO_REGEM.filter((f) => / \/api\/v1\/(contas-a-pagar(\/|$)|fornecedores\/(\{id\}\/(recebe|contato|avisar-presidente)|recebe\/pin)$)/.test(f.rota));
       expect(daArea.map((f) => f.rota.replace('/api/v1', '').replace(/\{id\}/g, ':id')).sort()).toEqual(ROTAS.map((r) => r.rota).sort());
       expect(daArea.filter((f) => f.marca !== 'tela').map((f) => [f.rota, f.marca])).toEqual([
         ['GET /api/v1/contas-a-pagar/pin', 'interna'],

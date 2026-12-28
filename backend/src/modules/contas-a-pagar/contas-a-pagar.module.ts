@@ -51,7 +51,7 @@ import { VoltaDasContasService } from './volta-das-contas.service';
   ],
   exports: [
     PORTA_DAS_CONTAS, ContasLeituraService, ContasPeloMisterService, ContasAPagarService, ContasDeTodoMesService, QuemCobraService, PinDasContasService, ContasParaAvisarService,
-    AvisoAoPresidenteService, GuiaNasContasService, AbatimentoDaContaService,
+    AvisoAoPresidenteService, GuiaNasContasService, AbatimentoDaContaService, FornecedorRecebeService,
   ],
 })
 export class ContasAPagarModule {}

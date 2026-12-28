@@ -1,5 +1,6 @@
 import type { Loja } from '../compras-prontas.comum';
 import { quandoNaLoja } from '../pedidos-prontos.telas';
+import type { AvisoDoPlastico } from '../plastico';
 import type { RascunhoLido } from '../rascunhos.banco';
 import { alertasDoTexto } from './alertas';
 import { MAXIMO_DO_TEXTO, situacaoDoEnvio, type Canal, type Decisao, type SituacaoDoEnvio } from './envio';
@@ -145,13 +146,15 @@ export type PreviaDoEnvio = {
   valorCentavos: number | null;
   /** Só na cobrança: o crédito que se pede (nulo para quem não vê valores) e o que vai junto. */
   credito?: { valorCentavos: number | null; vaiJunto: string };
+  /** Só no pedido que leva plástico que a lei do lugar não deixa entregar. */
+  plastico?: AvisoDoPlastico;
   teto: Linha | null;
   /** Pede o PIN de aprovação, e por quê (além do teto, que já está dito). */
   pin: boolean;
   avisosDoPin: string[];
 };
 
-export function previaNaTela(o: OQueSai, ver: boolean): PreviaDoEnvio {
+export function previaNaTela(o: OQueSai, ver: boolean, plastico: AvisoDoPlastico | null = null): PreviaDoEnvio {
   const { decisao, teto } = o;
   const { credito } = o.saem[0].mensagem;
   const manda = decisao.quem === 'manda';
@@ -178,6 +181,7 @@ export function previaNaTela(o: OQueSai, ver: boolean): PreviaDoEnvio {
     })),
     valorCentavos: ver ? o.valorCentavos : null,
     ...(credito ? { credito: { valorCentavos: ver ? credito.valorCentavos : null, vaiJunto: credito.vaiJunto } } : {}),
+    ...(plastico ? { plastico } : {}),
     teto: teto ? tetoPorExtenso(teto.no, teto.centavos, o.semPreco, ver, manda) : null,
     pin: manda && decisao.pin,
     avisosDoPin: manda ? porQueOPin(decisao.porque, { novos: nomes((s) => s.novo), mudaram: nomes((s) => s.mudou) }) : [],

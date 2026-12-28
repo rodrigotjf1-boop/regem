@@ -149,6 +149,8 @@ export type DiferencaNaLista = {
   fornecedor: string | null;
   dia: string;
   loja: { id: string; nome: string };
+  /** De onde ela nasceu: o pedido ou a nota avulsa que a loja recebeu. */
+  documento: { tipo: 'pedido' | 'nota'; id: string };
   situacao: Situacao;
   selo: string;
   tom: Topo['tom'];
@@ -159,7 +161,8 @@ export type DiferencaNaLista = {
 
 export const naLista = (v: Vista, loja: Pick<Loja, 'id' | 'nome' | 'fuso'>, agora: Date, minimo: number, ver: boolean): DiferencaNaLista => ({
   id: v.id, versao: v.versao, titulo: tituloDaDiferenca(oQueHouve(v)), produto: produtoPorExtenso(v.produto, v.medida), fornecedor: v.fornecedor?.nome ?? null,
-  dia: v.dia, loja: { id: loja.id, nome: loja.nome }, situacao: v.situacao, selo: SELO_DA_SITUACAO[v.situacao].nome, tom: SELO_DA_SITUACAO[v.situacao].tom,
+  dia: v.dia, loja: { id: loja.id, nome: loja.nome }, documento: { tipo: v.origem === 'compra' ? 'pedido' : 'nota', id: v.documentoId },
+  situacao: v.situacao, selo: SELO_DA_SITUACAO[v.situacao].nome, tom: SELO_DA_SITUACAO[v.situacao].tom,
   sub: subDaDiferenca(historiaDe(v, loja.fuso, minimo), agoraNaLoja(loja.fuso, agora).dia), valorCentavos: ver ? v.valorCentavos || null : null,
 });
 

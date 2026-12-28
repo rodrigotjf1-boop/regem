@@ -24,15 +24,16 @@ import { lerEnvio } from '../envio/envio.banco';
 import { envioNaTela } from '../envio/envio.telas';
 import { mediaDaSemana, usoPorDia } from '../quanto-pedir';
 import { asOutrasDaEntrega, cabeNaOutra, comOQueElaDisse, jaDisse, sobreOQue, type OQueElaDisse } from './conferencia';
-import { aberta, parteQueChegou, respostaQueVale } from './diferenca';
+import { aberta, parteQueChegou, porOrdem, respostaQueVale } from './diferenca';
 import { ABATER } from './diferenca.textos';
 import {
   gravarAsContas, gravarCobrancas, gravarPasso, gravarPlano, lerCobrancasAbertas, lerDiferencas, lerGuardadas, MOTIVO, type DiferencaLida, type Quais,
 } from './diferencas.banco';
 import { planejarCobrancas, planejarDiferencas } from './diferencas.plano';
 import {
-  acoesDaDiferenca, asOutrasDaMensagem, comASituacao, contaNaTela, conversando, esperaDesdeODia, listaNaTela, naGaveta, perguntaDaValidade, propostaDaValidade,
-  respondida, SO_DO_PRESIDENTE, vazioPorExtenso, type Acao, type ContaParaAbater, type ContasDoAbate, type DiferencaNaGaveta, type ListaDeDiferencas, type Vista,
+  acoesDaDiferenca, asOutrasDaMensagem, comASituacao, contaNaTela, conversando, esperaDesdeODia, listaNaTela, naGaveta, naLista, perguntaDaValidade, propostaDaValidade,
+  respondida, SO_DO_PRESIDENTE, vazioPorExtenso, type Acao, type ContaParaAbater, type ContasDoAbate, type DiferencaNaGaveta, type DiferencaNaLista,
+  type ListaDeDiferencas, type Vista,
 } from './diferencas.telas';
 import { DIAS_PARA_NASCER, lerEntregas, lerLinhasRecebidas, lerQuantoChegou, lerQuemConferiu } from './entregas.leitura';
 import { daCobranca, type DaCobranca } from './mensagens-da-entrega';
@@ -46,6 +47,7 @@ const ULTIMAS = 6;
 const FOLGA_CENTAVOS = 2;
 
 type Achada = { v: Vista; loja: Loja };
+export type DiferencaDoFornecedor = Pick<DiferencaNaLista, 'id' | 'titulo' | 'produto' | 'dia' | 'selo' | 'tom'>;
 /** O que o passo fez, para a auditoria: sem valor em R$, que nem todos que a leem podem ver. */
 type Feito = { acao: string; detalhe?: Record<string, unknown>; financeiro?: boolean };
 type Passo = {
@@ -95,7 +97,7 @@ export class DiferencasService {
   async listar(u: AuthUser, unidade: string | null, agora = new Date()): Promise<ListaDeDiferencas> {
     exigirLigada();
     const lojas = await exigirLojas(this.db, u, unidade);
-    for (const loja of lojas) await this.refazerSemDerrubar(u.tenantId, loja, agora);
+    await this.porEmDia(u.tenantId, lojas, agora);
     const { cobrarDeCentavos } = await lerAjuste(this.db, u.tenantId);
     const vistas = await this.vistas(this.db, u.tenantId, lojas, { desde: somarDias(agoraNaLoja(lojas[0].fuso, agora).dia, -DIAS_NA_LISTA) });
     const vazio = vistas.some(({ v }) => aberta(v.situacao)) ? null : await this.semNenhumaAberta(u.tenantId, lojas, vistas, agora);
@@ -109,7 +111,23 @@ export class DiferencasService {
     return this.gaveta(u, loja, id, agora);
   }
 
+  /** As deste fornecedor, para a gaveta dele em Cadastros. Sem valor: quem edita o cadastro nem sempre vê os valores em R$. */
+  async doFornecedor(tenantId: string, lojas: readonly Loja[], fornecedor: string, agora: Date): Promise<DiferencaDoFornecedor[]> {
+    const desde = somarDias(agoraNaLoja(lojas[0].fuso, agora).dia, -DIAS_NA_LISTA);
+    const { cobrarDeCentavos } = await lerAjuste(this.db, tenantId);
+    return (await this.vistas(this.db, tenantId, lojas, { desde, fornecedor }))
+      .filter(({ v }) => v.acertada?.como !== 'so_o_que_chegou')
+      .map(({ v, loja }) => naLista(v, loja, agora, cobrarDeCentavos, false))
+      .sort(porOrdem)
+      .map(({ id, titulo, produto, dia, selo, tom }) => ({ id, titulo, produto, dia, selo, tom }));
+  }
+
   // ─── Refazer a conta da loja ───────────────────────────────────────────────
+
+  /** As lojas à vista com a conta de agora. A que não se refaz fica como estava, e quem olha não deixa de ver. */
+  async porEmDia(tenantId: string, lojas: readonly Loja[], agora: Date): Promise<void> {
+    for (const loja of lojas) await this.refazerSemDerrubar(tenantId, loja, agora);
+  }
 
   /** O que nasce, muda e some, e as cobranças prontas com isso. Sem nada a mudar, só lê e não segura ninguém. Verdadeiro: mudou. */
   async refazer(tenantId: string, loja: Loja, agora: Date): Promise<boolean> {

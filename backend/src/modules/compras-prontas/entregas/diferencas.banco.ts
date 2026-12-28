@@ -69,8 +69,11 @@ export type DiferencaLida = Omit<Guardada, 'presa' | 'soOQueChegou'> & {
   acertada: { em: string; como: 'abatida' | 'pessoa' | 'so_o_que_chegou'; texto: string | null; quem: string | null } | null;
 };
 
-/** Quais: esta (`id`), as de uma cobrança pronta (`rascunho`), as abatidas numa conta (`conta`), ou as abertas e as acertadas desde `desde`. */
-export type Quais = { id?: string; rascunho?: string; conta?: string; desde?: string | null };
+/**
+ * Quais: esta (`id`), as de uma cobrança pronta (`rascunho`), as abatidas numa conta (`conta`), ou as abertas e as acertadas desde `desde`.
+ * `fornecedor`: destas, só as dele.
+ */
+export type Quais = { id?: string; rascunho?: string; conta?: string; desde?: string | null; fornecedor?: string };
 
 /** `travar`: até o fim da transação. */
 export async function lerDiferencas(ex: Executor, tenantId: string, lojas: readonly string[], o: Quais, travar = false): Promise<DiferencaLida[]> {
@@ -103,6 +106,7 @@ export async function lerDiferencas(ex: Executor, tenantId: string, lojas: reado
            order by x.situacao in ('mandando', 'mandado', 'nao_sei') desc, x.reservado_em desc, x.id limit 1
         ) e on true
        where d.tenant_id = ${tenantId}::uuid and d.unidade_id = any(${listaPg(lojas)}::uuid[]) and ${quais}
+         ${o.fornecedor ? sql`and d.fornecedor_id = ${o.fornecedor}::uuid` : sql``}
        order by d.dia, d.id ${travar ? sql`for update of d` : sql``}`),
   );
   return lidas.map((d): DiferencaLida => {
@@ -293,6 +297,17 @@ export async function gravarRecado(
     values (${id}::uuid, ${tenantId}::uuid, ${lojaId}::uuid, ${fornecedorId}::uuid, 'licenca', ${await reservarNumeros(tx, tenantId, 1)}::int, ${JSON.stringify(dados)}::jsonb,
             ${em}::timestamptz, ${em}::timestamptz, ${em}::timestamptz, ${quem.id}::uuid, ${quem.nome}::text)`);
   return id;
+}
+
+/** O recado que ficou aberto de outra vez sai da frente: um que está saindo, ou que não se sabe se foi, não sai de novo. */
+export async function fecharRecado(tx: Executor, tenantId: string, lojaId: string, fornecedorId: string, recado: Recado, agora: Date, quem: Quem): Promise<void> {
+  const abertos = linhas(
+    await tx.execute(sql`
+      select id::text as id from compra_rascunho
+       where tenant_id = ${tenantId}::uuid and unidade_id = ${lojaId}::uuid and fornecedor_id = ${fornecedorId}::uuid and tipo = 'licenca' and situacao = 'aberto'
+         and dados->>'recado' = ${recado} for update`),
+  );
+  await fecharRascunhos(tx, tenantId, abertos.map((r) => ({ id: r.id, situacao: 'descartado' })), agora, quem);
 }
 
 /** Os motivos em palavras curtas, para a auditoria. */

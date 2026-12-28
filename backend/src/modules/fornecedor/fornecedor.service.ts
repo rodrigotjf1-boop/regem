@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { fornecedor } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { cnpjLimpo } from '../../common/cnpj';
+import { comprasProntasLigada, CONTATO_PELAS_COMPRAS } from '../../common/compras-prontas';
 import { contasConferidasLigada, RECUSAS_DA_CONTA } from '../../common/contas-conferidas';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
@@ -15,6 +16,9 @@ const chaveValida = (chave: unknown): chave is string => typeof chave === 'strin
  * (`undefined`) continua ausente — no `update`, não mexe na coluna (V16); vazio e `null` ficam como vieram.
  */
 const cnpjGuardado = (v: string | null | undefined) => (v ? cnpjLimpo(v) : v);
+
+/** Alguma parte do cadastro só muda com o PIN: a que confere uma cobrança (CB-7), ou a que diz para onde vão os pedidos (CF-14). */
+const partePedeOPin = (): boolean => contasConferidasLigada() || comprasProntasLigada();
 
 /**
  * O fornecedor já criado com a mesma chave (EST-R1-70, auditoria do Estoque R1b; V149): devolve se é a MESMA intenção — todo
@@ -118,30 +122,41 @@ export class FornecedorService {
    * Com as contas conferidas (CB-7, `common/contas-conferidas.ts`), o CNPJ, o telefone e o e-mail são o que se usa para saber se uma
    * cobrança é de verdade: mudam só com o PIN de aprovação, em "Como ele recebe". O formulário que manda os mesmos de antes passa e
    * não regrava os três (a troca feita com o PIN ao mesmo tempo não se perde); com qualquer um diferente, 409 com o caminho.
+   *
+   * Com as compras prontas (CF-14, `common/compras-prontas.ts`), o telefone e o e-mail são para onde vão os pedidos, e mudam só pelo presidente, com o
+   * PIN dele. Preencher o que estava em branco também é mudar: o pedido seguinte iria para lá sem ninguém ter conferido.
    */
   private async semMudarOQueConfere(tenantId: string, id: string, dto: CreateFornecedorDto): Promise<Partial<CreateFornecedorDto>> {
-    if (!contasConferidasLigada()) return { cnpj: cnpjGuardado(dto.cnpj) as string, telefone: dto.telefone, email: dto.email };
+    const cnpj = cnpjGuardado(dto.cnpj) as string;
+    if (!partePedeOPin()) return { cnpj, telefone: dto.telefone, email: dto.email };
     const [ja] = await this.db
       .select({ cnpj: fornecedor.cnpj, telefone: fornecedor.telefone, email: fornecedor.email })
       .from(fornecedor)
       .where(and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId), isNull(fornecedor.deletedAt)));
     const digitos = (v: unknown) => String(v ?? '').replace(/\D/g, '');
     const minusculo = (v: unknown) => String(v ?? '').trim().toLowerCase();
-    const mudou =
+    const contatoMudou =
       !!ja &&
-      ((dto.cnpj !== undefined && cnpjLimpo(dto.cnpj) !== cnpjLimpo(ja.cnpj)) ||
-        (dto.telefone !== undefined && digitos(dto.telefone) !== digitos(ja.telefone)) ||
-        (dto.email !== undefined && minusculo(dto.email) !== minusculo(ja.email)));
-    if (mudou) throw new ConflictException({ ...RECUSAS_DA_CONTA.fornecedor });
+      ((dto.telefone !== undefined && digitos(dto.telefone) !== digitos(ja.telefone)) || (dto.email !== undefined && minusculo(dto.email) !== minusculo(ja.email)));
+    if (contatoMudou && comprasProntasLigada()) throw new ConflictException({ ...CONTATO_PELAS_COMPRAS });
+    // Só com as compras ligadas, o CNPJ continua mudando aqui.
+    if (!contasConferidasLigada()) return { cnpj };
+    const cnpjMudou = !!ja && dto.cnpj !== undefined && cnpjLimpo(dto.cnpj) !== cnpjLimpo(ja.cnpj);
+    if (contatoMudou || cnpjMudou) throw new ConflictException({ ...RECUSAS_DA_CONTA.fornecedor });
     return {};
+  }
+
+  /** O contato para onde vão os pedidos, na transação de quem já conferiu o PIN do presidente (`modules/compras-prontas`, só na nuvem). */
+  async mudarContato(ex: DrizzleDB, tenantId: string, id: string, novo: { contato: string | null; telefone: string | null; email: string | null }): Promise<void> {
+    await ex.update(fornecedor).set(novo).where(and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId), isNull(fornecedor.deletedAt)));
   }
 
   async update(tenantId: string, id: string, dto: CreateFornecedorDto) {
     const conferem = await this.semMudarOQueConfere(tenantId, id, dto);
     const daEmpresa = and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId), isNull(fornecedor.deletedAt));
     const campos = { nome: dto.nome, contato: dto.contato, obs: dto.obs, ...conferem };
-    // Com as contas conferidas, o pedido que só trazia o CNPJ, o telefone ou o e-mail de antes não tem o que gravar.
-    const nadaMudou = contasConferidasLigada() && Object.values(campos).every((v) => v === undefined);
+    // O pedido que só trazia o CNPJ, o telefone ou o e-mail de antes não tem o que gravar.
+    const nadaMudou = partePedeOPin() && Object.values(campos).every((v) => v === undefined);
     const [row] = nadaMudou
       ? await this.db.select().from(fornecedor).where(daEmpresa)
       : await this.db.update(fornecedor).set(campos).where(daEmpresa).returning();

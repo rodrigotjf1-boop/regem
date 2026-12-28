@@ -4966,6 +4966,7 @@ export const compraFornecedor = pgTable('compra_fornecedor', {
   vende: text('vende'), // alimento | outro; vazio = ninguém disse (mig 635)
   criterio: text('criterio'), // por que a loja compra dele
   fichaVersao: integer('ficha_versao').notNull().default(0),
+  entregaAsDesde: timestamp('entrega_as_desde', { withTimezone: true }), // quando a hora combinada mudou; vazio = a primeira
 });
 
 export const compraInsumo = pgTable('compra_insumo', {

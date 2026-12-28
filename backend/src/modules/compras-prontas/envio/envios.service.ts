@@ -1,29 +1,33 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { AuthUser } from '../../../auth/auth-user';
 import { chaveTelefone } from '../../../common/telefone-chave';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { lerPelaPorta } from '../../convocacao/dto/oferta.dto';
+import { lerAjuste } from '../compras-ajustes.service';
 import {
-  agoraNaLoja, conflito, exigirLigada, exigirValores, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, proibido, recusa, UUID, veValores, type Executor,
-  type Loja,
+  agoraNaLoja, conflito, exigirLigada, exigirValores, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, proibido, recusa, semOsDados, UUID, veValores,
+  type Executor, type Loja,
 } from '../compras-prontas.comum';
 import { ComprasPinService, faltaPin } from '../compras-pin.service';
 import { lerCotacoes, type TextoDaCotacao } from '../cotacao/cotacao.banco';
 import { porQueFechou } from '../cotacao/cotacao.textos';
 import { MandarDto, PedirDto, PreviaDto, ResolverDto, RespostaDto } from '../dto/envio.dto';
-import { lerOutroRascunho } from '../entregas/diferencas.banco';
+import { fecharRecado, gravarRecado, lerOutroRascunho, type OutroRascunho } from '../entregas/diferencas.banco';
 import { DiferencasService } from '../entregas/diferencas.service';
+import { avisoDaTroca, type AvisoDaTroca } from '../entregas/fornecedor.textos';
 import { mensagemDaCobranca, mensagemDoRecado } from '../entregas/mensagens-da-entrega';
 import { exigirAberta } from '../entregas/recusas';
 import { escolhaAMarca, mudouDesdeAConta, oQueVai, semItens, type MarcaEscolhida } from '../pedido-que-vai';
 import type { PedidoNaGaveta } from '../pedidos-prontos.telas';
 import { PedidosProntosService } from '../pedidos-prontos.service';
 import { gravarMarcas, gravarQuemPediu, quemE, type RascunhoLido } from '../rascunhos.banco';
+import { lerCanais, lerVias } from './canais';
 import { DesfechoService } from './desfecho.service';
 import { EntregaService, type Entregue, type FotoAberta, type ParaEntregar } from './entrega.service';
-import { DE_PE, digitouEnviar, situacaoDoEnvio } from './envio';
-import { anotarResposta, lerEnvio, lerTentativa, lerUltimos, reservar, type EnvioLido } from './envio.banco';
+import { DE_PE, digitouEnviar, porOndeVai, situacaoDoEnvio } from './envio';
+import { anotarResposta, lerEnvio, lerTentativa, lerUltimos, reservar, type EnvioLido, type QuemRecebe } from './envio.banco';
 import { envioNaTela, previaNaTela, type EnvioNaTela, type PreviaDoEnvio } from './envio.telas';
 import { conferiuQueNaoChegou, fraseDeEnviar, porQueNaoManda } from './envio.textos';
 import { lerQuemPede, mensagemDaCotacao, mensagemDoPedido, type Mensagem, type TipoDaMensagem } from './mensagens';
@@ -33,7 +37,7 @@ import { lerOQueSai, type OQueSai, type Sai } from './o-que-sai.leitura';
 /** O que a pessoa escolheu, e (ao mandar) a versão que ela viu. */
 type Pedido = { id: string; versao?: number; marcas?: MarcaEscolhida[] };
 /** De onde são: a loja, o número de cada um e, dos textos de uma cotação, qual é ela. `outro`: a cobrança de uma diferença, ou um recado. */
-type DeOnde = { loja: Loja; numeros: number[]; cotacaoId: string | null; outro: 'cobranca' | 'licenca' | null };
+type DeOnde = { loja: Loja; numeros: number[]; cotacaoId: string | null; outro: OutroRascunho['tipo'] | null; recado?: OutroRascunho['recado'] };
 
 /** No que deu: a tela mostra cada mensagem com a situação dela. `repetido`: este toque já tinha chegado, e nada foi mandado de novo. */
 export type Mandado = { repetido: boolean; envios: EnvioNaTela[]; avisos: string[] };
@@ -60,6 +64,8 @@ class MudouPorFora extends Error {
  */
 @Injectable()
 export class EnviosService {
+  private readonly log = new Logger('EnvioAoFornecedor');
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly pedidos: PedidosProntosService,
@@ -75,7 +81,9 @@ export class EnviosService {
     exigirLigada();
     const d = lerPelaPorta(PreviaDto, corpo);
     const onde = await this.deOnde(u, unidade, d.itens, agora);
-    return previaNaTela((await this.montar(this.db, u, onde, d.itens, agora)).o, veValores(u));
+    const { o, rascunhos } = await this.montar(this.db, u, onde, d.itens, agora);
+    const plastico = rascunhos.length ? await this.pedidos.avisoDoPlastico(this.db, u.tenantId, onde.loja, rascunhos[0], agora) : null;
+    return previaNaTela(o, veValores(u), plastico);
   }
 
   async mandar(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<Mandado> {
@@ -118,8 +126,39 @@ export class EnviosService {
     const avisos = new Set<string>();
     for (const [i, { id }] of mandados.novos.entries()) for (const a of await this.desfecho.aoMandar(u.tenantId, loja, id, entregues[i], agora)) avisos.add(a);
     const envios = await lerTentativa(this.db, u.tenantId, d.tentativa);
-    for (const e of envios) await this.anotar(u, NA_AUDITORIA[e.tipo], e, { por: e.canal, situacao: e.situacao });
+    for (const e of envios) await this.anotar(u, NA_AUDITORIA[e.tipo], e, { ...(onde.recado ? { recado: onde.recado } : {}), por: e.canal, situacao: e.situacao });
     return { repetido: false, envios: naTela(envios), avisos: [...avisos] };
+  }
+
+  /**
+   * O aviso a quem recebia os pedidos até agora (CF-14), logo depois de o contato mudar. É parte da troca, que acabou de pedir o PIN: não passa pelo
+   * "enviar" e o número. O contato novo já vale, e nada daqui o desfaz: o que não sai, a pessoa fica sabendo, e liga.
+   */
+  async avisarOContatoDeAntes(u: AuthUser, loja: Loja, antes: QuemRecebe, agora: Date): Promise<AvisoDaTroca> {
+    let deu: Entregue;
+    try {
+      const { mandarPor } = await lerAjuste(this.db, u.tenantId);
+      const canais = await lerCanais(this.db, u);
+      const { email, whatsapp, naConversa } = await lerVias(this.db, u.tenantId, canais, antes);
+      const { via, impede } = porOndeVai(mandarPor, email, whatsapp);
+      if (!via) return avisoDaTroca(impede);
+      const de = await lerQuemPede(this.db, u.tenantId, loja.nome);
+      const { id, vai } = await naVezDaLoja(this.db, loja.id, async (tx) => {
+        await fecharRecado(tx, u.tenantId, loja.id, antes.id, 'contato', agora, quemE(u));
+        const novo = await gravarRecado(tx, u.tenantId, loja.id, antes.id, { recado: 'contato' }, agora, quemE(u));
+        const mensagem = mensagemDoRecado((await lerOutroRascunho(tx, u.tenantId, [loja.id], novo)) as OutroRascunho, de);
+        const sai: Sai = { mensagem, recebe: antes, via, impede: [], naConversa, novo: false, mudou: false };
+        return this.reservar(tx, u, loja, randomUUID(), sai, mensagem.texto, { canais }, [], agora);
+      });
+      [deu] = await this.entrega.entregarTodas([vai]);
+      await this.desfecho.aoMandar(u.tenantId, loja, id, deu, agora);
+      const e = await lerEnvio(this.db, u.tenantId, id).catch(() => null);
+      if (e) await this.anotar(u, NA_AUDITORIA.licenca, e, { recado: 'contato', por: e.canal, situacao: e.situacao });
+    } catch (erro) {
+      this.log.warn(`o aviso da mudança de contato não saiu: ${semOsDados(erro)}`);
+      return avisoDaTroca('nao_saiu');
+    }
+    return avisoDaTroca(deu.situacao);
   }
 
   /** "Não sei se foi": a pessoa conferiu com o fornecedor, e diz se ele recebeu. */
@@ -195,7 +234,7 @@ export class EnviosService {
         // O recebimento pode ter sido corrigido depois da última vez que alguém olhou: a mensagem sai com a conta de agora.
         await this.diferencas.refazer(u.tenantId, loja, agora);
       }
-      return { loja, numeros: [outro.numero], cotacaoId: null, outro: outro.tipo };
+      return { loja, numeros: [outro.numero], cotacaoId: null, outro: outro.tipo, recado: outro.recado };
     }
     const { loja, r } = await this.pedidos.achar(u, unidade, itens[0].id);
     return { loja, numeros: [r.numero], cotacaoId: null, outro: null };
@@ -295,7 +334,7 @@ export class EnviosService {
 
   /** A linha do envio, com o que a pessoa leu: é ela que segura o teto e impede o segundo envio. */
   private async reservar(
-    tx: Executor, u: AuthUser, loja: Loja, tentativa: string, s: Sai, texto: string, o: OQueSai, fotos: readonly FotoAberta[], agora: Date,
+    tx: Executor, u: AuthUser, loja: Loja, tentativa: string, s: Sai, texto: string, o: Pick<OQueSai, 'canais'>, fotos: readonly FotoAberta[], agora: Date,
   ): Promise<{ id: string; vai: ParaEntregar }> {
     const { mensagem: m, recebe } = s;
     const { canal, para } = s.via as NonNullable<Sai['via']>;

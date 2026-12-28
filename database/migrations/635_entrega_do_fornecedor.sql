@@ -27,7 +27,8 @@
 --   saiu da conta a pagar.
 -- compra_licenca — a licença sanitária que cada fornecedor mandou, com a foto. Vale a mais nova que ninguém tirou.
 -- compra_ajuste, compra_fornecedor — os ajustes do grupo "A entrada da mercadoria" e a ficha do fornecedor (o que ele vende e por que a loja
---   compra dele). `ficha_versao` é a da ficha; `versao` continua a dos dias de entrega.
+--   compra dele). `ficha_versao` é a da ficha; `versao` continua a dos dias de entrega. `entrega_as_desde`: quando a hora combinada mudou pela
+--   última vez; a entrega de antes não se mede pela hora de agora. Vazio = é a primeira hora combinada, e ela vale para trás.
 -- compra_rascunho — 'cobranca' e 'licenca' já estavam na lista de tipos (mig 623). 'licenca' é o RECADO ao fornecedor: `dados.recado` diz qual
 --   ('licenca', 'hora' ou 'contato'), e o dia em que a licença foi pedida sai do envio dele. A lista fechada não muda, para nenhuma trava ser
 --   apagada.
@@ -108,7 +109,8 @@ do $$ begin
     -- alimento | outro. Vazio: ninguém disse, e a lista decide pelo que ele vende à loja.
     add column if not exists vende text constraint ck_compra_fornecedor_vende check (vende in ('alimento', 'outro')),
     add column if not exists criterio text,
-    add column if not exists ficha_versao integer not null default 0;
+    add column if not exists ficha_versao integer not null default 0,
+    add column if not exists entrega_as_desde timestamptz;
 
   create table if not exists compra_diferenca (
     id                 uuid primary key default gen_random_uuid(),
@@ -220,13 +222,13 @@ do $$ begin
        conferida_por_nome, criado_por_nome)
     values
       ('0a7f5e0c-3d1b-4c7e-9a52-6f0b7d1c2e35', 'plastico_descartavel', 'cidade', 'SP', 3550308, 'São Paulo', 'texto',
-       'Copo, prato, talher e agitador de bebida de plástico não podem ser entregues ao cliente',
+       'Copo, prato, talher e agitador de bebida de plástico não podem ser entregues ao cliente. Pode o biodegradável, o compostável ou o reutilizável',
        'Lei municipal 17.261/2020, art. 1º',
        'https://legislacao.prefeitura.sp.gov.br/leis/lei-17261-de-13-de-janeiro-de-2020',
        'Vale para hotéis, restaurantes, bares, padarias e outros estabelecimentos. No lugar, material biodegradável, compostável ou reutilizável (art. 2º). A primeira autuação é advertência; a segunda, multa de R$ 1.000,00 (art. 5º).',
        date '2026-12-27', 'Distribuição', 'Distribuição'),
       ('5c2d9b14-8e6a-4f3d-b0c7-1a94e5d7f682', 'canudo_plastico', 'estado', 'SP', null, null, 'texto',
-       'Canudo de plástico não pode ser entregue ao cliente',
+       'Canudo de plástico não pode ser entregue ao cliente. Pode o de papel, o comestível ou o biodegradável',
        'Lei estadual 17.110/2019, art. 1º',
        'https://www.al.sp.gov.br/repositorio/legislacao/lei/2019/lei-17110-12.07.2019.html',
        'Vale para hotéis, restaurantes, bares, padarias e outros estabelecimentos. No lugar, canudo de papel reciclável, comestível ou biodegradável, embalado um a um em envelope do mesmo material.',
@@ -265,7 +267,7 @@ select 'a parte da nuvem (só onde as compras prontas existem)',
            and (select count(*) from information_schema.columns
                  where table_schema = current_schema()
                    and ((table_name = 'compra_ajuste' and column_name in ('cobrar_de_centavos', 'pedir_licenca'))
-                     or (table_name = 'compra_fornecedor' and column_name in ('vende', 'criterio', 'ficha_versao')))) = 5
+                     or (table_name = 'compra_fornecedor' and column_name in ('vende', 'criterio', 'ficha_versao', 'entrega_as_desde')))) = 6
            and to_regclass(current_schema() || '.uq_compra_rascunho_cobranca') is not null
            and to_regclass(current_schema() || '.uq_compra_rascunho_recado') is not null)
 union all

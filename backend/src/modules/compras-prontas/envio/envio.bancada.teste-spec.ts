@@ -2,12 +2,15 @@
 import { randomUUID } from 'node:crypto';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { ComprasService } from '../../compras/compras.service';
+import { FornecedorService } from '../../fornecedor/fornecedor.service';
+import { VencimentoRegrasService } from '../../vencimento-regras/vencimento-regras.service';
 import { ComprasAjustesService } from '../compras-ajustes.service';
 import { ComprasPinService } from '../compras-pin.service';
 import { ContaDaLojaService } from '../conta-da-loja.service';
 import { CotacoesService } from '../cotacao/cotacoes.service';
 import { LeituraDaPropostaService } from '../cotacao/leitura-da-proposta.service';
 import { DiferencasService } from '../entregas/diferencas.service';
+import { FornecedoresDasComprasService } from '../entregas/fornecedores.service';
 import { PedidosProntosService } from '../pedidos-prontos.service';
 import { DesfechoService } from './desfecho.service';
 import { EntregaService } from './entrega.service';
@@ -88,22 +91,27 @@ export class FotosDeMentira {
   };
 }
 
-/** `ia`: a IA de mentira de quem lê a resposta do fornecedor. Sem ela, a empresa não tem IA ligada. `contas`: o abatimento na conta a pagar. */
+/**
+ * `ia`: a IA de mentira de quem lê a resposta do fornecedor. Sem ela, a empresa não tem IA ligada. `contas`: o abatimento na conta a pagar.
+ * `regras`: a lei de cada lugar, para o aviso do plástico. `recebe`: "Como ele recebe", das contas a pagar.
+ */
 export function montarOsServicos(
-  db: any, rede: RedeDeMentira, ia?: { pedir: (...x: any[]) => Promise<any> }, mais: { fotos?: FotosDeMentira; contas?: any } = {},
+  db: any, rede: RedeDeMentira, ia?: { pedir: (...x: any[]) => Promise<any> }, mais: { fotos?: FotosDeMentira; contas?: any; regras?: any; recebe?: any } = {},
 ) {
   const auditoria = new AuditoriaService(db);
   const compras = new ComprasService(db, { emit: () => true } as any, auditoria);
   const conta = new ContaDaLojaService(db);
   const pin = new ComprasPinService(db, auditoria);
-  const pedidos = new PedidosProntosService(db, conta, compras, auditoria);
+  const pedidos = new PedidosProntosService(db, conta, compras, auditoria, mais.regras);
   const entrega = new EntregaService(rede.oficial as any, rede.qr as any);
   const desfecho = new DesfechoService(db, compras);
   const diferencas = new DiferencasService(db, auditoria, pin, (mais.fotos ?? new FotosDeMentira()) as any, mais.contas);
+  const envios = new EnviosService(db, pedidos, entrega, desfecho, pin, auditoria, diferencas);
+  const cadastro = new FornecedorService(db);
   return {
-    auditoria, compras, conta, pin, pedidos, entrega, desfecho, diferencas,
+    auditoria, compras, conta, pin, pedidos, entrega, desfecho, diferencas, envios, cadastro,
+    fornecedores: new FornecedoresDasComprasService(db, auditoria, pin, diferencas, envios, cadastro, mais.regras ?? new VencimentoRegrasService(db), mais.recebe),
     ajustes: new ComprasAjustesService(db, auditoria, pin),
-    envios: new EnviosService(db, pedidos, entrega, desfecho, pin, auditoria, diferencas),
     rotina: new EnviosRotina(db, desfecho),
     modelo: new ModeloDoPedidoService(db, rede.oficial as any, auditoria),
     cotacoes: new CotacoesService(db, conta, new LeituraDaPropostaService(ia as any), auditoria),
