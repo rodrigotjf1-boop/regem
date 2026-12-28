@@ -24,6 +24,7 @@ import {
 } from '@/lib/kds-fila';
 import type { TemaKds } from '@/lib/kds-tema';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
 import { useMarcadosDoCartao } from './use-marcados-do-cartao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -92,6 +93,7 @@ export function KdsCartaoPedido({
   const travado = travadoAgora(p, agoraMs);
   // C12: a pausa do cancelamento pedido pelo cliente — a mesma faixa, "Cliente quer cancelar", sem a hora (prazo técnico).
   const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
+  const pausaDoEndereco = travado && ehPausaDoEndereco(p.travaQuer);
   const esperaCliente = prontoEsperaOCliente(p, agoraMs, proximoNome, etapas);
   const entregador = textoEntregadorDoCanal(p.logistica);
   const lugar = etiquetasDoLugar(p);
@@ -151,13 +153,19 @@ export function KdsCartaoPedido({
               ⏸
             </span>
             <span className="tx">
-              <b>{pausaDeCancelar ? 'Cliente quer cancelar' : 'Cliente alterando'}</b>
+              <b>{pausaDeCancelar ? 'Cliente quer cancelar' : pausaDoEndereco ? 'Conferir o endereço' : 'Cliente alterando'}</b>
               {!pausaDeCancelar && <span>até {hm(new Date(p.travadoAte).getTime())}</span>}
-              <small>{pausaDeCancelar ? 'Segure o pedido: a equipe está vendo com o cliente.' : 'Segure o pedido: não finalize nem despache.'}</small>
+              <small>
+                {pausaDeCancelar
+                  ? 'Segure o pedido: a equipe está vendo com o cliente.'
+                  : pausaDoEndereco
+                    ? 'Parece fora da área de entrega. Segure o pedido: a equipe está conferindo.'
+                    : 'Segure o pedido: não finalize nem despache.'}
+              </small>
             </span>
           </div>
         )}
-        {travado && p.travaQuer && !pausaDeCancelar && (
+        {travado && p.travaQuer && !pausaDeCancelar && !pausaDoEndereco && (
           <p className="k-linha-inf" data-kds-trava-quer>
             <b>O cliente quer:</b> {p.travaQuer}
           </p>
@@ -301,9 +309,15 @@ export function KdsCartaoPedido({
             disabled
             aria-disabled="true"
             data-kds-espera-cliente
-            title={pausaDeCancelar ? 'O cliente quer cancelar este pedido' : 'O cliente está alterando este pedido'}
+            title={
+              pausaDeCancelar
+                ? 'O cliente quer cancelar este pedido'
+                : pausaDoEndereco
+                  ? 'A equipe está conferindo o endereço deste pedido'
+                  : 'O cliente está alterando este pedido'
+            }
           >
-            {pausaDeCancelar ? 'Aguarde a equipe' : 'Aguarde o cliente'}
+            {pausaDeCancelar || pausaDoEndereco ? 'Aguarde a equipe' : 'Aguarde o cliente'}
           </button>
         )}
         {!cancelado && acao && !esperaCliente && (

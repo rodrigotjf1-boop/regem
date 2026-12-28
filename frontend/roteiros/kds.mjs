@@ -704,6 +704,29 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     await ctx.close();
   }
 
+  // ── 4d. CONFERIR O ENDEREÇO (mig 652): o pedido do Anota AI que parece fora da área — a mesma trava, com a hora, sem o "O cliente
+  //       quer" e com o "Aguarde a equipe" (quem decide é ela, não o cliente) ──
+  for (const tema of ['claro', 'escuro']) {
+    Object.assign(S, {
+      pedidos: [...pedidosIniciais(), { ...pedidoTravado(), travaQuer: 'Conferir o endereço antes de fazer: parece fora da área de entrega', travadoAte: daqui(9) }],
+      pausas: [], semSocket: false, nuvem: false, filaFalha: false, vistos: [],
+    });
+    const { ctx, page, erros } = await abrir({ w: 1280, h: 900, tema });
+    const c246 = page.locator('[data-kds-cartao="d246"]');
+    await c246.waitFor({ timeout: 15000 });
+    const faixa = await c246.locator('[data-kds-trava]').innerText();
+    ok(/Conferir o endereço/i.test(faixa) && /até \d{2}:\d{2}/.test(faixa) && /a equipe está conferindo/i.test(faixa),
+      `${tema}: a faixa "Conferir o endereço", com a hora ("${umaLinha(faixa, 110)}")`);
+    ok((await c246.locator('[data-kds-trava-quer]').count()) === 0 && !/cliente alterando/i.test(await c246.innerText()), `${tema}: nada de "O cliente quer" nem "Cliente alterando"`);
+    const espera = c246.locator('[data-kds-espera-cliente]');
+    ok((await espera.count()) === 1 && (await espera.isDisabled()) && /Aguarde a equipe/i.test(await espera.innerText()), `${tema}: o "Pronto" parado ("Aguarde a equipe")`);
+    await page.waitForFunction(() => /Conferir o endereço — Senha D-246/i.test(document.querySelector('.k-pe')?.textContent || ''), null, { timeout: 15000 });
+    ok(true, `${tema}: o rodapé "Pausado" diz que é para conferir o endereço`);
+    await c246.screenshot({ path: foto(`1280-${tema}-conferir-o-endereco.png`) });
+    ok(erros.length === 0, `${tema}: sem erro na página (conferir o endereço): ${erros.join(' | ')}`);
+    await ctx.close();
+  }
+
   // ── 5. os avisos guardados (onda 3, mig 412): o urgente que volta, o "Ciente" no servidor e nas outras telas, o histórico ──
   Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], semSocket: false, nuvem: false, filaFalha: false, cientes: [], avisosK1: null });
   S.pendentes = [

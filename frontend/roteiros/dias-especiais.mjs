@@ -61,6 +61,7 @@ function servidor() {
     // H3: a pausa sozinha do iFood e da 99 (a variável da distribuição); desligada, a tela nem mostra a chave.
     pausaAutomatica: false,
     consultas: [],
+    gravados: [],
     posts: [],
     patches: [],
     deletes: [],
@@ -121,6 +122,10 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
       const u = new URL(req.url());
       const p = u.pathname.replace(/^.*\/api\/v1/, '');
       const corpo = req.postData() ? JSON.parse(req.postData()) : null;
+      if (p === '/cardapio/config' && corpo) {
+        S.gravados.push(corpo);
+        S.config = { ...S.config, ...corpo };
+      }
       if (p === '/cardapio/config') return responder(route, S.config);
       if (p === '/cardapio/dias-especiais/sem-resposta') {
         S.consultas.push(p + u.search);
@@ -188,6 +193,30 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     ok(S.consultas.some((c) => c === '/cardapio/dias-especiais?situacao=passados'), 'Passados vai ao servidor (?situacao=passados)');
     ok(await page.locator('section[aria-labelledby="dias-especiais-titulo"] li button:has-text("Editar")').count() === 0, 'o passado não tem Editar nem Excluir');
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── o horário do balcão (mig 652): sai do "Salvar" da semana, vazio na loja que não informou ──
+  for (const w of [320, 1280]) {
+    const { ctx, page, erros, S } = await abrir(w, 1000);
+    const balcao = page.locator('[data-horario-do-balcao]');
+    await balcao.waitFor({ timeout: 10000 });
+    const t = umaLinha(await balcao.innerText(), 600);
+    ok(/Balcão \(venda na loja\)/i.test(t) && /Sem nenhum dia marcado, ele não fala do balcão/.test(t), `${w}px · balcão: a frase diz quem usa e o que o vazio faz`);
+    ok((await balcao.locator('input[type="checkbox"]:checked').count()) === 0, `${w}px · balcão: nenhum dia marcado de fábrica`);
+    await balcao.locator('label:has-text("Sex") input').check();
+    const horas = balcao.locator('input[type="time"]');
+    await horas.nth(10).fill('19:00');
+    await horas.nth(11).fill('05:30');
+    const sobra = await medir(page);
+    ok(sobra.length === 0, `${w}px · balcão: nada rola para o lado (${sobra.slice(0, 3).join(' | ')})`);
+    await balcao.screenshot({ path: foto(`${w}-balcao.png`) });
+    await page.locator('button:text-is("Salvar")').first().click();
+    for (let i = 0; i < 50 && !S.gravados.length; i++) await page.waitForTimeout(100);
+    const g = S.gravados.at(-1) ?? {};
+    ok(JSON.stringify(g.horariosBalcao) === JSON.stringify([{ dia: 5, abre: '19:00', fecha: '05:30', ativo: true }]), `${w}px · balcão: grava só a sexta, das 19:00 às 05:30 (${JSON.stringify(g.horariosBalcao)})`);
+    ok(!('horarios' in g) && !('horariosRetirada' in g), `${w}px · balcão: o horário dos pedidos não muda junto`);
+    ok(erros.length === 0, `${w}px · balcão: sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }
 

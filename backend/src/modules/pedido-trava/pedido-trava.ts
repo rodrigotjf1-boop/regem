@@ -13,6 +13,7 @@
 // - TR-8: o atendente diz que PEDIU para a cozinha segurar — nunca que a cozinha parou.
 import { horaNoFuso } from '../../common/data';
 import { ehTravaDeCancelar } from '../../common/cancelamento-pelo-cliente';
+import { ehTravaDeEndereco } from '../../common/conferir-endereco';
 import { noPedido } from '../cardapio/robo-mudanca';
 
 /** TR-3: quanto a trava vale sem resposta (o mesmo prazo do Pix do item novo, `VALIDADE_DO_PIX_DO_ADICIONAL_MIN`). */
@@ -69,7 +70,9 @@ export function recusaDaTrava(t: Pick<TravaDoPedido, 'id' | 'ate' | 'quer'>) {
     // C12: a pausa do cancelamento pedido pelo cliente não tem hora para acabar (o prazo é técnico) — a equipe decide.
     message: ehTravaDeCancelar(t.quer)
       ? 'O cliente pediu para cancelar este pedido pelo WhatsApp. Cancele o pedido ou siga com ele (na gaveta do pedido).'
-      : `O cliente está alterando este pedido pelo WhatsApp (até ${horaDaTrava(t.ate)}). Espere a resposta dele ou libere o pedido.`,
+      : ehTravaDeEndereco(t.quer)
+        ? `O endereço deste pedido parece fora da área de entrega (a cozinha espera até ${horaDaTrava(t.ate)}). Confira no mapa e libere o pedido, ou cancele.`
+        : `O cliente está alterando este pedido pelo WhatsApp (até ${horaDaTrava(t.ate)}). Espere a resposta dele ou libere o pedido.`,
     trava: { id: t.id, ate: new Date(t.ate).toISOString(), quer: t.quer },
   };
 }

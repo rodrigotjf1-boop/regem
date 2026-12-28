@@ -166,8 +166,9 @@ export type RespostaDoChamado = {
  * `avaliacao`: a nota baixa do pedido do Regem (mig 453) — quem abre é o Regem, pela página do pedido (o placar a conta com
  * os casos do robô; a avaliação do iFood tem a entrada própria, `registrarAvaliacao`).
  * `retirada`: o pedido pronto que ninguém buscou (mig 629) — quem abre é o Regem, pela rotina (`retirada-nao-buscada.service.ts`).
+ * `fora_da_area`: o endereço do pedido do Anota AI que parece fora da área (mig 652) — quem abre é o Regem, na entrada do pedido.
  */
-export const TIPOS_DO_CHAMADO = ['mudanca', 'erro', 'humano', 'outro', 'cancelamento', 'avaliacao', 'retirada'];
+export const TIPOS_DO_CHAMADO = ['mudanca', 'erro', 'humano', 'outro', 'cancelamento', 'avaliacao', 'retirada', 'fora_da_area'];
 
 /**
  * Abre um chamado (handoff do robô → humano) e avisa a tela em tempo real.

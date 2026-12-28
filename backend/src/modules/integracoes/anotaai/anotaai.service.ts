@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { BadRequestException, forwardRef, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, forwardRef, Inject, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
@@ -15,6 +15,7 @@ import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { atrasoDoStatus } from './anotaai-atraso';
 import { desfechoDoAnotaAi, mensagemDoAnotaAi, recusouNoCorpo, type AcaoDoAnotaAi } from './anotaai-desfecho';
 import { DesfechoNoCanal } from '../../delivery/pedido-envio';
+import { CuidadosAnotaAiService } from '../../cuidados-anotaai/cuidados-anotaai.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da API de Pedidos da Anota Aí (api-parceiros.anota.ai). Auth = token da
@@ -130,6 +131,8 @@ export class AnotaAiService {
     @Inject(forwardRef(() => DeliveryService))
     private readonly delivery: DeliveryService,
     private readonly events: EventEmitter2,
+    // O endereço que parece fora da área (mig 652): o aviso na cozinha e o caso, na loja que ligou.
+    @Optional() private readonly cuidados?: CuidadosAnotaAiService,
   ) {}
 
   private mapRow(r: any): IntegAnota | null {
@@ -378,7 +381,19 @@ export class AnotaAiService {
           const gravado: any = await this.delivery.ingest(tenantId, unidadeId, CANAL, raw, {
             taxaEntrega: Number(raw?.deliveryFee) || 0,
             agendamento: agendamentoAnotaAi(raw) ?? undefined,
-            ...(encerrado ? { naoAutoAceitar: true } : {}),
+            ...(encerrado
+              ? { naoAutoAceitar: true }
+              : {
+                  // Entre a gravação e o aceite, o aviso do endereço chega à cozinha junto com o pedido. Nunca segura o aceite (false).
+                  antesDoAceite: async (row) => {
+                    await this.cuidados?.aoEntrar(
+                      (evento, dado) => this.events.emit(evento, dado),
+                      { ...row, raw },
+                      () => this.delivery.travaValeNaLoja(tenantId, unidadeId),
+                    );
+                    return false;
+                  },
+                }),
             // Perguntado só no pedido que a loja recusaria pelo dia fechado (ERR-1939): só se recusa o que ainda espera o aceite.
             canalJaDecidiu: async () => check !== 0 && check !== -2,
           });

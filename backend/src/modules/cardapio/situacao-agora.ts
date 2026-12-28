@@ -3,6 +3,7 @@ import { agoraEmSaoPaulo, regraDaPausa } from './robo-consultas';
 import { opcoesDePagamento } from './robo-pedido';
 import type { SituacaoConferida } from './situacao-da-loja';
 import { comoFicaHoje, linhaDoAtendente } from './dias-especiais';
+import { linhaDoBalcao, type BalcaoAgora } from './balcao';
 
 /**
  * A SITUAÇÃO DA LOJA AGORA, dentro das instruções do atendente (27/11/2026, teste do dono — ver ERR-629). O atendente lia o
@@ -12,7 +13,12 @@ import { comoFicaHoje, linhaDoAtendente } from './dias-especiais';
  * mensagem: este bloco é lido do cardápio naquela hora (a MESMA regra do cardápio online e do `consultar_loja`, com o
  * veredito conferido com os aplicativos) e vai no fim, dizendo que vale mais que qualquer coisa dita antes na conversa.
  */
-export function situacaoAgoraParaAsInstrucoes(menu: any, conferida: SituacaoConferida | null, agora: Date = new Date()): string {
+export function situacaoAgoraParaAsInstrucoes(
+  menu: any,
+  conferida: SituacaoConferida | null,
+  agora: Date = new Date(),
+  balcao: BalcaoAgora | null = null,
+): string {
   const { diaDaSemana, hora } = agoraEmSaoPaulo(agora);
   const tipos = menu?.tipos ?? {};
   const porTipo = menu?.abertoPorTipo ?? {};
@@ -55,6 +61,8 @@ export function situacaoAgoraParaAsInstrucoes(menu: any, conferida: SituacaoConf
       ? `- Pedidos pausados pela loja${pausa.rotulo ? ` (${pausa.rotulo})` : ''}${pausa.volta?.texto ? `, voltam ${pausa.volta.texto}` : ''}. ${regraDaPausa(!!menu?.loja?.agendado?.ativo)}`
       : null,
     linhaDaRetiradaAceita,
+    // O balcão com o horário dele (mig 652): sem cadastro, sem linha — e o atendente não fala dele.
+    linhaDoBalcao(balcao),
     linhaDeHoje,
     linhaDeOntem,
     linhaDosDias,

@@ -19,6 +19,7 @@ import { Clock } from 'lucide-react';
 import { SeloEntregadorDoCanal, textoEntregadorDoCanal } from '@/components/delivery/logistica-canal';
 import { ondeSaiu } from '@/lib/reimpressao';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante } from '@/lib/comprovante';
 import { Dialogo } from '@/components/ui/sobreposto';
@@ -1206,14 +1207,20 @@ export default function DeliveryPage() {
             data-recusa-trava
           >
             <h3 id="recusa-trava-titulo" className="font-display text-lg font-bold">
-              {ehPausaDeCancelar(recusaTrava.pedido.travaQuer) ? 'O cliente quer cancelar o pedido' : 'O cliente está alterando o pedido'}{' '}
+              {ehPausaDeCancelar(recusaTrava.pedido.travaQuer)
+                ? 'O cliente quer cancelar o pedido'
+                : ehPausaDoEndereco(recusaTrava.pedido.travaQuer)
+                  ? 'Confira o endereço do pedido'
+                  : 'O cliente está alterando o pedido'}{' '}
               {recusaTrava.pedido.numero != null ? `#${recusaTrava.pedido.numero}` : ''}
             </h3>
             <p className="mt-2 text-sm">{recusaTrava.mensagem}</p>
             <p className="mt-2 text-xs text-muted-foreground">
               {ehPausaDeCancelar(recusaTrava.pedido.travaQuer)
                 ? 'Na gaveta do pedido: cancele, ou siga com o pedido e escreva ao cliente por que ele não foi cancelado.'
-                : 'Se precisar seguir agora, libere o pedido: ele sai como estava, sem a mudança.'}
+                : ehPausaDoEndereco(recusaTrava.pedido.travaQuer)
+                  ? 'Se a loja entrega nesse endereço, libere o pedido. Se não entrega, fale com o cliente antes de cancelar.'
+                  : 'Se precisar seguir agora, libere o pedido: ele sai como estava, sem a mudança.'}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" className="flex-1" onClick={() => setRecusaTrava(null)} autoFocus>
@@ -1428,9 +1435,17 @@ function ListaPedidos({
           title={
             ehPausaDeCancelar(p.travaQuer)
               ? 'Cliente quer cancelar — a cozinha segura o pedido até a equipe decidir'
-              : `Cliente alterando até ${horaDe(p.travadoAte)}${p.travaQuer ? `: ${p.travaQuer}` : ''} — a cozinha segura o pedido`
+              : ehPausaDoEndereco(p.travaQuer)
+                ? `Conferir o endereço: parece fora da área — a cozinha espera até ${horaDe(p.travadoAte)}`
+                : `Cliente alterando até ${horaDe(p.travadoAte)}${p.travaQuer ? `: ${p.travaQuer}` : ''} — a cozinha segura o pedido`
           }
-          aria-label={ehPausaDeCancelar(p.travaQuer) ? 'Cliente quer cancelar' : `Cliente alterando até ${horaDe(p.travadoAte)}`}
+          aria-label={
+            ehPausaDeCancelar(p.travaQuer)
+              ? 'Cliente quer cancelar'
+              : ehPausaDoEndereco(p.travaQuer)
+                ? `Conferir o endereço até ${horaDe(p.travadoAte)}`
+                : `Cliente alterando até ${horaDe(p.travadoAte)}`
+          }
           data-pedido-travado-lista
         >
           ⏸

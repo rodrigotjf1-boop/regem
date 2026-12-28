@@ -26,6 +26,7 @@ import { kdsPerguntaQuemLeva } from '@/lib/acerto-entregador';
 import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tema';
 import { botaoDoAviso, lerRefDoAviso, nomeDoAviso } from '@/lib/kds-medidas';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
 import { criarReleituraAgrupada } from '@/lib/releitura-agrupada';
 import {
   AVISOS_DA_TELA,
@@ -659,7 +660,9 @@ export default function KdsPage() {
             // C12: a pausa do cancelamento pedido pelo cliente — sem a hora (o prazo dela é técnico).
             ...(ehPausaDeCancelar(p.travaQuer)
               ? { titulo: `⏸ Cliente quer cancelar — ${identPedido(p)}`, detalhe: 'segure o pedido: a equipe está vendo com o cliente' }
-              : {
+              : ehPausaDoEndereco(p.travaQuer)
+                ? { titulo: `⏸ Conferir o endereço — ${identPedido(p)}`, detalhe: `até ${hm(new Date(p.travadoAte))} · parece fora da área — segure o pedido` }
+                : {
                   titulo: `⏸ Cliente alterando — ${identPedido(p)}`,
                   detalhe: `até ${hm(new Date(p.travadoAte))}${p.travaQuer ? ` · ${p.travaQuer}` : ''} — segure o pedido`,
                 }),
