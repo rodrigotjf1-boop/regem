@@ -428,6 +428,16 @@ export function formaDoPedidoParaOCliente(ped: any): string {
     .join(' + ');
 }
 
+/**
+ * O pagamento do pedido JÁ FEITO para o atendente (`ver_pedido`, ERR-2074): a forma como o cliente lê e o troco que ele pediu. Sem isto,
+ * "o troco de R$ 100 está certo?" ouvia "não consigo ver o valor aqui", logo depois do resumo que o mostrava. O troco só vai quando ainda
+ * conta (`trocoPossivel`: a forma mudou para cartão, não há troco).
+ */
+export function pagamentoDoPedidoFeito(ped: any, p: { trocoPara: number | null; trocoPossivel: boolean }): { forma: string; trocoPara?: string } {
+  const troco = p.trocoPossivel && !pedidoSemCusto(ped) && p.trocoPara != null && p.trocoPara > 0 ? reais(p.trocoPara) : null;
+  return { forma: formaDoPedidoParaOCliente(ped), ...(troco ? { trocoPara: troco } : {}) };
+}
+
 /** O pedido ainda espera o pagamento online — o Pix ou o sinal da encomenda (a régua do `sqlEsperaOPagamentoOnline`, V170). */
 function esperaOPagamentoOnline(ped: any): boolean {
   return ped?.pago !== true && (ped?.statusPagamento === 'aguardando' || ped?.sinalStatus === 'pendente');
