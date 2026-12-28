@@ -41,14 +41,20 @@ export const quemFaz = (u: AuthUser): Quem => ({ id: idDoAutor(u), nome: nomeDoA
 export async function lerAjustes(ex: Executor, tenantId: string): Promise<AjustesDosPrazos> {
   const [l] = linhas(
     await ex.execute(sql`
-      select aviso_experiencia, primeiro_aviso_ferias, afastamento_com, lembrar_reajuste, mostrar_meses, ferias_juntas, gerencia_ve, preparar_recado
-        from prazo_pessoa_ajuste where tenant_id = ${tenantId}::uuid`),
+      select a.tenant_id as dos_prazos, a.aviso_experiencia, a.primeiro_aviso_ferias, a.afastamento_com, a.lembrar_reajuste, a.mostrar_meses, a.ferias_juntas,
+             a.gerencia_ve, a.preparar_recado, g.tenant_id as da_gorjeta, g.pessoa_ve, g.gerencia_ve as gorjeta_gerencia_ve
+        from (select ${tenantId}::uuid as id) e
+        left join prazo_pessoa_ajuste a on a.tenant_id = e.id
+        left join gorjeta_ajuste g on g.tenant_id = e.id`),
   );
-  if (!l) return { ...DE_FABRICA };
   return {
-    avisoDaExperiencia: l.aviso_experiencia, primeiroAvisoDeFerias: l.primeiro_aviso_ferias, afastamentoCom: l.afastamento_com,
-    lembrarDoReajuste: l.lembrar_reajuste, mostrarOsMeses: l.mostrar_meses, feriasJuntas: l.ferias_juntas, gerenciaVe: l.gerencia_ve,
-    prepararRecado: l.preparar_recado,
+    ...DE_FABRICA,
+    ...(l.dos_prazos && {
+      avisoDaExperiencia: l.aviso_experiencia, primeiroAvisoDeFerias: l.primeiro_aviso_ferias, afastamentoCom: l.afastamento_com,
+      lembrarDoReajuste: l.lembrar_reajuste, mostrarOsMeses: l.mostrar_meses, feriasJuntas: l.ferias_juntas, gerenciaVe: l.gerencia_ve,
+      prepararRecado: l.preparar_recado,
+    }),
+    ...(l.da_gorjeta && { gorjetaPessoaVe: l.pessoa_ve, gorjetaGerenciaVe: l.gorjeta_gerencia_ve }),
   };
 }
 

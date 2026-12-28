@@ -69,6 +69,7 @@ import { FERIAS } from '../regras-dos-prazos';
 // |                                      |                                     | afastamentoCom? | 10 ou 13                                |
 // |                                      |                                     | feriasJuntas? | 0 (sem limite), 1 ou 2                    |
 // |                                      |                                     | lembrarDoReajuste?, mostrarOsMeses?, gerenciaVe?, prepararRecado? | sim ou não |
+// |                                      |                                     | gorjetaPessoaVe?, gorjetaGerenciaVe? | sim ou não         |
 
 const lista = (l: readonly string[]) => l as unknown as string[];
 const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
@@ -185,6 +186,12 @@ export class SalvarAjustesDto implements Partial<AjustesDosPrazos> {
 
   @SimOuNao('prepararRecado')
   prepararRecado?: boolean;
+
+  @SimOuNao('gorjetaPessoaVe')
+  gorjetaPessoaVe?: boolean;
+
+  @SimOuNao('gorjetaGerenciaVe')
+  gorjetaGerenciaVe?: boolean;
 }
 
 // ─── O que se faz na gaveta ─────────────────────────────────────────────────────────────

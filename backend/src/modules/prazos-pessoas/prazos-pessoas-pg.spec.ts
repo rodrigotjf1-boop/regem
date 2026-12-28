@@ -27,7 +27,7 @@ import { PrazosPessoasSindicatoService } from './prazos-pessoas-sindicato.servic
 import { PrazosPessoasController } from './prazos-pessoas.controller';
 import { PrazosPessoasModule } from './prazos-pessoas.module';
 import { gravarRespostas } from './prazos-pessoas.respostas.teste-spec';
-import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
+import { lerAjustes, oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
 import { PrazosPessoasService } from './prazos-pessoas.service';
 
@@ -110,17 +110,18 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       ]);
     });
 
-    it('sem a linha da empresa, os ajustes são os de fábrica: os mesmos do código', async () => {
-      const [l] = await q(
-        `insert into prazo_pessoa_ajuste (tenant_id) values ($1)
-         returning aviso_experiencia, primeiro_aviso_ferias, afastamento_com, lembrar_reajuste, mostrar_meses, ferias_juntas, gerencia_ve, preparar_recado`,
-        [T],
-      );
-      expect({
-        avisoDaExperiencia: l.aviso_experiencia, primeiroAvisoDeFerias: l.primeiro_aviso_ferias, afastamentoCom: l.afastamento_com,
-        lembrarDoReajuste: l.lembrar_reajuste, mostrarOsMeses: l.mostrar_meses, feriasJuntas: l.ferias_juntas, gerenciaVe: l.gerencia_ve,
-        prepararRecado: l.preparar_recado,
-      }).toEqual(DE_FABRICA);
+    it('sem a linha da empresa, os ajustes são os de fábrica: os mesmos do código, numa tabela, na outra ou nas duas', async () => {
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      await q(`insert into prazo_pessoa_ajuste (tenant_id) values ($1)`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      await q(`insert into gorjeta_ajuste (tenant_id) values ($1)`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      await q(`delete from prazo_pessoa_ajuste where tenant_id = $1`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      // Mudado o `default` de uma delas ou o do código, a comparação de cima reprova: nenhum campo vem de `null`.
+      await q(`update gorjeta_ajuste set pessoa_ve = false, gerencia_ve = true where tenant_id = $1`, [T]);
+      await q(`insert into prazo_pessoa_ajuste (tenant_id, ferias_juntas) values ($1, 0)`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual({ ...DE_FABRICA, gorjetaPessoaVe: false, gorjetaGerenciaVe: true, feriasJuntas: 0 });
     });
 
     it('o histórico só cresce: nem mudar, nem desfazer duas vezes, nem repetir o mesmo pedido', async () => {
@@ -1656,6 +1657,22 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       await recusaDe(mudar({ gerenciaVe: true }, c.gerente), 'SO_PRESIDENTE');
       // Os de uma empresa não são os da outra.
       expect((await ajustes.ler(await banco.usuario(T2, 'Outra Presidente', 'presidente', null))).valores).toEqual(DE_FABRICA);
+    });
+
+    it('os da gorjeta moram na tabela dela, salvam no mesmo toque dos outros e entram na mesma versão', async () => {
+      const tabelas = async () => [await q(`select ferias_juntas from prazo_pessoa_ajuste where tenant_id = $1`, [T]), await q(`select pessoa_ve, gerencia_ve from gorjeta_ajuste where tenant_id = $1`, [T])];
+      const antes = await ajustes.ler(c.presidente);
+      // Só um deles: a outra tabela nem ganha linha.
+      const um = await ajustes.salvar(c.presidente, { versao: antes.versao, gorjetaGerenciaVe: true });
+      expect([um.ajustes.valores, await tabelas()]).toEqual([{ ...DE_FABRICA, gorjetaGerenciaVe: true }, [[], [{ pessoa_ve: true, gerencia_ve: true }]]]);
+      expect((await trilha('ajustes'))[0].detalhe).toEqual({ de: { gorjetaGerenciaVe: false }, para: { gorjetaGerenciaVe: true } });
+      // A versão é uma só: quem abriu antes não grava por cima, nem num ajuste de prazo.
+      await recusaDe(ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 2 }), 'AJUSTES_MUDARAM');
+      const dois = await ajustes.salvar(c.presidente, { versao: um.ajustes.versao, gorjetaPessoaVe: false, feriasJuntas: 2 });
+      expect([dois.ajustes.valores, await tabelas()]).toEqual([
+        { ...DE_FABRICA, gorjetaGerenciaVe: true, gorjetaPessoaVe: false, feriasJuntas: 2 }, [[{ ferias_juntas: 2 }], [{ pessoa_ve: false, gerencia_ve: true }]],
+      ]);
+      for (const ruim of [{ gorjetaPessoaVe: 'sim' }, { gorjetaGerenciaVe: null }, { gorjetaTodosVeem: true }]) await recusaDe(mudar(ruim), 'CORPO_INVALIDO');
     });
 
     it('cada ajuste vale na hora: a gerência perde a tela, e os recados somem dos botões', async () => {

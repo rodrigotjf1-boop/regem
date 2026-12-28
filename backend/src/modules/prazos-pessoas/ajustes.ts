@@ -20,10 +20,17 @@ export interface AjustesDosPrazos {
   feriasJuntas: (typeof FERIAS_JUNTAS)[number];
   gerenciaVe: boolean;
   prepararRecado: boolean;
+  /** Cada pessoa vê a parte dela da gorjeta, depois de o mês fechar. */
+  gorjetaPessoaVe: boolean;
+  /** O gerente vê a parte de cada um da loja dele. Desligado, só confere as horas e os pontos. */
+  gorjetaGerenciaVe: boolean;
 }
 
-/** Sem a linha da empresa, valem estes: os mesmos `default` da migration 625. */
+/** Os que moram em `gorjeta_ajuste` (mig 636). Os outros, em `prazo_pessoa_ajuste` (mig 625). */
+export const AJUSTES_DA_GORJETA: ReadonlySet<keyof AjustesDosPrazos> = new Set(['gorjetaPessoaVe', 'gorjetaGerenciaVe']);
+
+/** Sem a linha da empresa, valem estes: os mesmos `default` das migrations 625 e 636. */
 export const DE_FABRICA: Readonly<AjustesDosPrazos> = {
   avisoDaExperiencia: 10, primeiroAvisoDeFerias: 90, afastamentoCom: 13, lembrarDoReajuste: true, mostrarOsMeses: true, feriasJuntas: 1,
-  gerenciaVe: true, prepararRecado: true,
+  gerenciaVe: true, prepararRecado: true, gorjetaPessoaVe: true, gorjetaGerenciaVe: false,
 };

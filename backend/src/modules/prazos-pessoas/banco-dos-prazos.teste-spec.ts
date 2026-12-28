@@ -36,9 +36,11 @@ const CADEIA = [
   '598_mister_pin_de_aprovacao', '602_vencimentos', '617_leitor_de_documentos',
 ];
 export const DESTA_FRENTE = '625_prazos_das_pessoas';
+export const A_DA_GORJETA = '636_gorjeta_do_mes';
 
 /** O que a spec apaga entre um teste e outro, dos filhos para os pais. As lojas, os turnos e as funções ficam. */
 const ENTRE_UM_E_OUTRO = [
+  'gorjeta_evento', 'gorjeta_parte', 'gorjeta_fechamento', 'gorjeta_funcao', 'gorjeta_regra', 'gorjeta_ajuste',
   'prazo_pessoa_evento', 'prazo_pessoa_comprovante', 'prazo_pessoa_ferias', 'prazo_pessoa_convencao_loja', 'prazo_pessoa_convencao',
   'prazo_pessoa_dados', 'prazo_pessoa_ajuste', 'prazo_pessoa_pin', 'mister_aprovacao', 'vencimento_papel', 'contrato_envelope', 'admissao',
   'ponto_afastamento', 'funcao_piso', 'evento_loja', 'comanda', 'tarefa_instancia', 'ponto_marcacao', 'secullum_marcacao', 'dia_especial', 'escala_alocacao', 'escala_regra',
@@ -71,6 +73,7 @@ export class BancoDosPrazos {
   readonly T = randomUUID();
   readonly T2 = randomUUID();
   conferencia: LinhaDaConferencia[] = [];
+  conferenciaDaGorjeta: LinhaDaConferencia[] = [];
   /** As duas do protótipo. */
   centro!: LojaDoTeste;
   norte!: LojaDoTeste;
@@ -84,9 +87,8 @@ export class BancoDosPrazos {
     this.pool = new Pool({ connectionString: URL_PG, max: 8, application_name: SCHEMA, options: `-c search_path=${SCHEMA},public -c timezone=UTC` });
     this.db = drizzle(this.pool, { schema });
     for (const nome of CADEIA) await this.aplicar(nome);
-    await this.aplicar(DESTA_FRENTE);
-    const r = await this.aplicar(DESTA_FRENTE);
-    this.conferencia = (Array.isArray(r) ? r[r.length - 1] : r).rows;
+    this.conferencia = await this.duasVezes(DESTA_FRENTE);
+    this.conferenciaDaGorjeta = await this.duasVezes(A_DA_GORJETA);
     await this.q(`insert into empresa (id, nome) values ($1, 'Bar do Teste'), ($2, 'Outra empresa do teste')`, [this.T, this.T2]);
     this.centro = await this.loja(this.T, 'Loja Centro');
     this.norte = await this.loja(this.T, 'Loja Norte');
@@ -107,6 +109,13 @@ export class BancoDosPrazos {
   /** Entre um teste e outro, ninguém e nada do anterior. */
   async limpar(): Promise<void> {
     for (const t of ENTRE_UM_E_OUTRO) await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
+  }
+
+  /** A migration da frente roda duas vezes, como quando o dono repete o Run, e devolve a conferência da segunda. */
+  private async duasVezes(nome: string): Promise<LinhaDaConferencia[]> {
+    await this.aplicar(nome);
+    const r = await this.aplicar(nome);
+    return (Array.isArray(r) ? r[r.length - 1] : r).rows;
   }
 
   protected aplicar(nome: string): Promise<any> {

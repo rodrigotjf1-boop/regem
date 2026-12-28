@@ -5,9 +5,11 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import type { OndeFica } from '../fiscal-conferencia/fiscal-conferencia.textos';
-import type { AjustesDosPrazos } from './ajustes';
+import { AJUSTES_DA_GORJETA, type AjustesDosPrazos } from './ajustes';
 import { SalvarAjustesDto } from './dto/prazos-pessoas.dto';
-import { anotar, conflito, empresaEContador, exigirDisponivel, exigirPresidente, lerAjustes, naVezDaEmpresa, quemFaz, recusa, versaoDe } from './prazos-pessoas.comum';
+import {
+  anotar, conflito, empresaEContador, exigirDisponivel, exigirPresidente, lerAjustes, naVezDaEmpresa, quemFaz, recusa, versaoDe, type Executor,
+} from './prazos-pessoas.comum';
 import { CADASTRO_DO_CONTADOR } from './textos';
 
 // OS AJUSTES dos prazos das pessoas: um conjunto por empresa, só do presidente. O que não se desliga (o último dia seguro da rescisão e do
@@ -22,7 +24,35 @@ export interface AjustesNaTela {
 
 /** Sempre na mesma ordem: a versão é a do que a tela mostrou. */
 const versaoDosAjustes = (a: AjustesDosPrazos): string =>
-  versaoDe([a.avisoDaExperiencia, a.primeiroAvisoDeFerias, a.afastamentoCom, a.lembrarDoReajuste, a.mostrarOsMeses, a.feriasJuntas, a.gerenciaVe, a.prepararRecado]);
+  versaoDe([
+    a.avisoDaExperiencia, a.primeiroAvisoDeFerias, a.afastamentoCom, a.lembrarDoReajuste, a.mostrarOsMeses, a.feriasJuntas, a.gerenciaVe, a.prepararRecado,
+    a.gorjetaPessoaVe, a.gorjetaGerenciaVe,
+  ]);
+
+async function gravarOsDosPrazos(tx: Executor, u: AuthUser, a: AjustesDosPrazos): Promise<void> {
+  const quem = quemFaz(u);
+  await tx.execute(sql`
+    insert into prazo_pessoa_ajuste as x
+           (tenant_id, aviso_experiencia, primeiro_aviso_ferias, afastamento_com, lembrar_reajuste, mostrar_meses, ferias_juntas, gerencia_ve, preparar_recado,
+            atualizado_por, atualizado_por_nome)
+    values (${u.tenantId}::uuid, ${a.avisoDaExperiencia}::smallint, ${a.primeiroAvisoDeFerias}::smallint, ${a.afastamentoCom}::smallint, ${a.lembrarDoReajuste},
+            ${a.mostrarOsMeses}, ${a.feriasJuntas}::smallint, ${a.gerenciaVe}, ${a.prepararRecado}, ${quem.id}::uuid, ${quem.nome})
+    on conflict (tenant_id) do update
+       set aviso_experiencia = excluded.aviso_experiencia, primeiro_aviso_ferias = excluded.primeiro_aviso_ferias, afastamento_com = excluded.afastamento_com,
+           lembrar_reajuste = excluded.lembrar_reajuste, mostrar_meses = excluded.mostrar_meses, ferias_juntas = excluded.ferias_juntas,
+           gerencia_ve = excluded.gerencia_ve, preparar_recado = excluded.preparar_recado, atualizado_por = excluded.atualizado_por,
+           atualizado_por_nome = excluded.atualizado_por_nome, atualizado_em = clock_timestamp()`);
+}
+
+async function gravarOsDaGorjeta(tx: Executor, u: AuthUser, a: AjustesDosPrazos): Promise<void> {
+  const quem = quemFaz(u);
+  await tx.execute(sql`
+    insert into gorjeta_ajuste as x (tenant_id, pessoa_ve, gerencia_ve, atualizado_por, atualizado_por_nome)
+    values (${u.tenantId}::uuid, ${a.gorjetaPessoaVe}, ${a.gorjetaGerenciaVe}, ${quem.id}::uuid, ${quem.nome})
+    on conflict (tenant_id) do update
+       set pessoa_ve = excluded.pessoa_ve, gerencia_ve = excluded.gerencia_ve, atualizado_por = excluded.atualizado_por,
+           atualizado_por_nome = excluded.atualizado_por_nome, atualizado_em = clock_timestamp()`);
+}
 
 @Injectable()
 export class PrazosPessoasAjustesService {
@@ -52,18 +82,9 @@ export class PrazosPessoasAjustesService {
       if (!mudou.length) return 'ja_estava' as const;
       if (versaoDosAjustes(antes) !== versao) return 'mudou' as const;
       const a: AjustesDosPrazos = { ...antes, ...Object.fromEntries(mudou) };
-      const quem = quemFaz(u);
-      await tx.execute(sql`
-        insert into prazo_pessoa_ajuste as x
-               (tenant_id, aviso_experiencia, primeiro_aviso_ferias, afastamento_com, lembrar_reajuste, mostrar_meses, ferias_juntas, gerencia_ve, preparar_recado,
-                atualizado_por, atualizado_por_nome)
-        values (${u.tenantId}::uuid, ${a.avisoDaExperiencia}::smallint, ${a.primeiroAvisoDeFerias}::smallint, ${a.afastamentoCom}::smallint, ${a.lembrarDoReajuste},
-                ${a.mostrarOsMeses}, ${a.feriasJuntas}::smallint, ${a.gerenciaVe}, ${a.prepararRecado}, ${quem.id}::uuid, ${quem.nome})
-        on conflict (tenant_id) do update
-           set aviso_experiencia = excluded.aviso_experiencia, primeiro_aviso_ferias = excluded.primeiro_aviso_ferias, afastamento_com = excluded.afastamento_com,
-               lembrar_reajuste = excluded.lembrar_reajuste, mostrar_meses = excluded.mostrar_meses, ferias_juntas = excluded.ferias_juntas,
-               gerencia_ve = excluded.gerencia_ve, preparar_recado = excluded.preparar_recado, atualizado_por = excluded.atualizado_por,
-               atualizado_por_nome = excluded.atualizado_por_nome, atualizado_em = clock_timestamp()`);
+      const daGorjeta = mudou.filter(([k]) => AJUSTES_DA_GORJETA.has(k)).length;
+      if (daGorjeta) await gravarOsDaGorjeta(tx, u, a);
+      if (daGorjeta < mudou.length) await gravarOsDosPrazos(tx, u, a);
       await anotar(this.auditoria, tx, u, 'ajustes', { de: Object.fromEntries(mudou.map(([k]) => [k, antes[k]])), para: Object.fromEntries(mudou) });
       return 'gravou' as const;
     });
