@@ -7,10 +7,10 @@ import type { AuthUser } from '../../auth/auth-user';
 import { escreverXlsx } from '../../common/escrever-planilha';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import type { BancoDosPrazos, Cenario } from './banco-dos-prazos.teste-spec';
+import type { Como } from './porta-dos-prazos.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export type Como = { vai?: string; consulta?: Record<string, string>; corpo?: object; loja?: string };
 /** A porta de verdade, como a spec a chama. */
 export interface PortaDaApi {
   pedir: (u: AuthUser, rota: string, como?: Como) => Promise<{ status: number; corpo: any }>;

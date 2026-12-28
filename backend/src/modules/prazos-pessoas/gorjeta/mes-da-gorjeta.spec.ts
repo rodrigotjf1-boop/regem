@@ -14,7 +14,7 @@ const bateu = (horas: number, mais: Partial<NoPonto> = {}): NoPonto => ({
 });
 const NADA: NoPonto = { ...bateu(0), trabalhou: false };
 const gente = (id: string, nome: string, funcao: string, ponto: NoPonto, mais: Partial<PessoaDoMes> = {}): PessoaDoMes => ({
-  id, nome, funcaoId: `f-${funcao}`, funcao, gerencia: funcao === 'Gerente', nivel: funcao === 'Gerente' ? 'gerente' : 'execucao', vinculo: 'clt', ponto, ...mais,
+  id, nome, funcaoId: `f-${funcao}`, funcao, gerencia: funcao === 'Gerente', nivel: funcao === 'Gerente' ? 'gerente' : 'execucao', vinculo: 'clt', jaEntrouEm: null, ponto, ...mais,
 });
 const EQUIPE: PessoaDoMes[] = [
   gente('ana', 'Ana Souza', 'Cozinheira', bateu(84)), gente('bruno', 'Bruno Nunes', 'Auxiliar', bateu(182)), gente('carla', 'Carla Dias', 'Auxiliar', bateu(176)),
@@ -25,7 +25,7 @@ const FUNCOES = new Map<string, FuncaoNaGorjeta>([
   ['f-Cozinheira', { entra: true, pontos: 8 }], ['f-Auxiliar', { entra: true, pontos: 6 }], ['f-Garçom', { entra: true, pontos: 10 }],
 ]);
 const mes = (o: Partial<Parameters<typeof dividirOMes>[0]> = {}) =>
-  dividirOMes({ mes: '2026-11', regra: HORAS, teto: SEM_TETO, funcoes: FUNCOES, pessoas: EQUIPE, total: TOTAL, deFora: new Set(), ninguemBateu: false, ...o });
+  dividirOMes({ mes: '2026-11', regra: HORAS, teto: SEM_TETO, funcoes: FUNCOES, pessoas: EQUIPE, total: TOTAL, deFora: new Set(), semPonto: null, ...o });
 const com = (id: string, ponto: NoPonto): PessoaDoMes[] => EQUIPE.map((p) => (p.id === id ? { ...p, ponto } : p));
 
 describe('quem entra na divisão', () => {
@@ -68,6 +68,13 @@ describe('quem entra na divisão', () => {
       ['Quem tem o acesso de presidente não entra', true], ['No cadastro é prestador de serviço, e não empregado', false],
     ]);
     expect(d.dentro).toHaveLength(7);
+  });
+
+  it('quem mudou de loja e já teve a parte dela na outra não recebe duas vezes pelas mesmas horas', () => {
+    const d = mes({ pessoas: EQUIPE.map((p) => (p.id === 'igor' ? { ...p, jaEntrouEm: 'Loja Norte' } : p)) });
+    expect(d.fora.find((p) => p.id === 'igor')).toMatchObject({ porque: 'Já entrou neste mês pela outra loja, Loja Norte', porEscolha: false, soPresidente: false });
+    expect(d.dentro).toHaveLength(6);
+    expect(d.dentro.reduce((s, p) => s + p.centavos!, 0)).toBe(TOTAL);
   });
 
   it('quem não trabalhou no mês fica de fora com o motivo, sem dizer de onde vem o abono', () => {
@@ -122,10 +129,11 @@ describe('o que falta para fechar', () => {
 
   it('a loja em que ninguém bateu o ponto é dita uma vez só; por igual, entra quem estava na escala', () => {
     const pessoas = EQUIPE.map((p) => ({ ...p, ponto: { ...NADA, semBatida: true } }));
-    const d = mes({ pessoas, ninguemBateu: true });
+    const semPonto = 'Ninguém bateu o ponto em novembro nesta loja';
+    const d = mes({ pessoas, semPonto });
     expect(d.faltas.map((f) => [f.chave, f.texto])).toEqual([['sem_ponto', 'Ninguém bateu o ponto em novembro nesta loja. Sem as horas, não dá para dividir por elas.']]);
     expect(d.conta).toBeNull();
-    const igual = mes({ pessoas, ninguemBateu: true, regra: IGUAL });
+    const igual = mes({ pessoas, semPonto, regra: IGUAL });
     expect(igual.faltas).toEqual([]);
     expect(igual.dentro.map((p) => p.nota)).toEqual(Array(7).fill('Na escala, sem batida no mês'));
     expect(igual.dentro.reduce((s, p) => s + p.centavos!, 0)).toBe(TOTAL);

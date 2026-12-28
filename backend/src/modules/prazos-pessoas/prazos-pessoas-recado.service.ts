@@ -195,7 +195,7 @@ export class PrazosPessoasRecadoService {
 /** Sem convenção nenhuma guardada: a pergunta é qual é. */
 const SEM_CONVENCAO = 'nenhuma';
 
-function oQueFaltaNoCadastro(c: Contador | null): Topo | null {
+export function oQueFaltaNoCadastro(c: Contador | null): Topo | null {
   if (!c) return { tom: 'ouro', titulo: 'Falta o contador', texto: `Cadastre em ${CADASTRO_DO_CONTADOR.texto}.` };
   return c.whatsapp ? null : { tom: 'ouro', titulo: `Falta o WhatsApp de ${c.nome}`, texto: `Complete em ${CADASTRO_DO_CONTADOR.texto}.` };
 }

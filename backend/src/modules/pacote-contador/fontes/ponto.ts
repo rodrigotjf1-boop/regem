@@ -12,7 +12,7 @@ import type { PontoOficialConsultaService } from '../../ponto-oficial/ponto-ofic
 import type { Batida } from '../pacote.correcao';
 import type { FatosPonto, Loja, LojaNaSecullum, PessoaNoPonto } from '../pacote.fatos';
 import { EM_PONTO } from '../pacote.folha';
-import { mesDaPessoa, type DiaLido } from '../pacote.ponto';
+import { mesDaPessoa, type DiaLido, type MesDaPessoa } from '../pacote.ponto';
 import { primeiroDiaDoMes, ultimoDiaDoMes } from '../pacote.prazos';
 import { mesEscrito } from '../pacote.textos';
 import { agrupar, daLoja, ligada, linhas, lojaDe, naoLigada, noMes, SEM_LOJA, texto, type Executor, type Lida, type Recorte } from './comum';
@@ -27,7 +27,17 @@ type DiaDoCartao = {
   batidas: { tipo: string; instante: string }[];
   horas: HorasDela | null;
 };
-type NoCartao = { horas: HorasDela | null; dias: DiaLido[]; semHoras: Set<string> };
+type NoCartao = {
+  horas: HorasDela | null;
+  /** Os minutos trabalhados do mês, quando o cálculo da loja tem essa coluna. */
+  trabalhadas: number | null;
+  dias: DiaLido[];
+  /** Os minutos trabalhados de cada dia com o cálculo pronto. */
+  minutos: Map<string, number>;
+  semHoras: Set<string>;
+};
+/** A hora da noite do cálculo é o adicional sobre as mesmas horas: não soma de novo. */
+const trabalhadasDe = (h: HorasDela): number => h.normais + h.extras;
 export type CartoesDoMes = {
   /** Os dias do mês em que cada loja bateu o ponto na Secullum. */
   dias: Map<string, Set<string>>;
@@ -61,7 +71,8 @@ export async function lerCartoes(db: Executor, oficial: Pick<PontoOficialConsult
     const dela = (await oficial.mes(quem, r.loja, { competencia: r.mes, colaboradorId: p.colaboradorId })).pessoas[0];
     const cartao = ((dela?.dias ?? []) as DiaDoCartao[]).filter((d) => d.situacao !== 'nao_lido');
     lido.pessoas.set(p.colaboradorId, {
-      horas: p.horas, dias: cartao.map(doCartao),
+      horas: p.horas, trabalhadas: p.doCalculo?.trabalhadas ?? null, dias: cartao.map(doCartao),
+      minutos: new Map(cartao.flatMap((d) => (d.horas ? [[d.data, trabalhadasDe(d.horas)] as const] : []))),
       semHoras: new Set(cartao.filter((d) => d.batidas.length && !d.horas).map((d) => d.data)),
     });
   }
@@ -93,20 +104,31 @@ async function lerEscala(ex: Executor, r: Recorte): Promise<Map<string, Map<stri
   return escala;
 }
 
-/** Quem teve turno, batida ou ajuste no mês, com quem saiu do cadastro no meio dele. O prestador MEI não marca ponto. */
-async function lerPessoas(ex: Executor, r: Recorte): Promise<{ id: string; nome: string; matricula: string | null; funcao: string | null; loja: string | null }[]> {
+type NoCadastro = {
+  id: string; nome: string; matricula: string | null; funcaoId: string | null; funcao: string | null; loja: string | null;
+  vinculo: string;
+  /** A categoria da função, e o nível que vale: o do perfil de acesso, senão o dela. */
+  categoria: string | null; nivel: string;
+};
+/** Quem teve turno, batida ou ajuste no mês, com quem saiu do cadastro no meio dele. O prestador MEI não marca ponto: só vem a quem o pede. */
+async function lerPessoas(ex: Executor, r: Recorte, comPrestador: boolean): Promise<NoCadastro[]> {
   const [de, ate] = [primeiroDiaDoMes(r.mes), ultimoDiaDoMes(r.mes)];
   const lidas = linhas(await ex.execute(sql`
-    select c.id::text as id, c.nome, c.matricula, f.nome as funcao, c.unidade_id::text as loja
+    select c.id::text as id, c.nome, c.matricula, f.id::text as funcao_id, f.nome as funcao, c.unidade_id::text as loja, c.vinculo::text as vinculo,
+           f.categoria::text as categoria, coalesce(pa.nivel::text, f.categoria::text, 'execucao') as nivel
       from colaborador c left join funcao f on f.id = c.funcao_id and f.tenant_id = c.tenant_id
-     where c.tenant_id = ${r.tenantId}::uuid and c.vinculo::text is distinct from ${VINCULO_PRESTADOR}
+      left join perfil_acesso pa on pa.id = c.perfil_acesso_id and pa.tenant_id = c.tenant_id
+     where c.tenant_id = ${r.tenantId}::uuid ${comPrestador ? sql`` : sql`and c.vinculo::text is distinct from ${VINCULO_PRESTADOR}`}
        and (c.deleted_at is null or ${noPeriodoAte('c.deleted_at', `${de} 00:00:00`, null)}) ${daLoja('c.unidade_id', r)}
        and (exists (select 1 from escala_alocacao ea where ea.tenant_id = c.tenant_id and ea.colaborador_id = c.id and ea.deleted_at is null
                        and ea.status = 'ativa' and ea.data between ${de}::date and ${ate}::date)
          or exists (select 1 from ponto_marcacao m where m.tenant_id = c.tenant_id and m.colaborador_id = c.id and ${noMes('m.marcado_em', r.mes)})
          or exists (select 1 from ponto_ajuste a where a.tenant_id = c.tenant_id and a.colaborador_id = c.id and a.data between ${de}::date and ${ate}::date))
      order by c.nome, c.id`));
-  return lidas.map((l) => ({ id: l.id, nome: String(l.nome).trim(), matricula: texto(l.matricula), funcao: texto(l.funcao), loja: l.loja ?? null }));
+  return lidas.map((l) => ({
+    id: l.id, nome: String(l.nome).trim(), matricula: texto(l.matricula), funcaoId: l.funcao_id ?? null, funcao: texto(l.funcao), loja: l.loja ?? null,
+    vinculo: String(l.vinculo ?? ''), categoria: texto(l.categoria), nivel: String(l.nivel),
+  }));
 }
 
 // ─── O espelho do Regem ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -140,42 +162,90 @@ const doEspelho = (d: DiaDoEspelho, e: NaEscala | undefined): DiaLido => ({
 
 // ─── O mês ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Uma volta por pessoa, pelo mesmo espelho da tela; `cartoes` veio antes, de fora da transação. */
-export async function lerPonto(ex: Executor, r: Recorte, ponto: Pick<PontoService, 'espelho'>, cartoes: CartoesDoMes): Promise<Lida<FatosPonto, EspelhoDaPessoa[]>> {
+/** O mês de uma pessoa como o ponto o conta, antes da forma de cada tela: o pacote e a divisão da gorjeta leem por aqui (V74). */
+export type PontoDaPessoa = Omit<NoCadastro, 'loja'> & {
+  loja: Loja;
+  mes: MesDaPessoa;
+  /** Os dias do ponto do Regem. */
+  espelho: DiaDoEspelho[];
+  /** Só a hora trabalhada: o dia abonado não entra. */
+  trabalhadoMin: number;
+  extraMin: number;
+  noiteMin: number;
+  /** O cálculo da Secullum ainda não trouxe as horas dela: não é zero. */
+  semHoras: boolean;
+  /** Os dias com batida em que esse cálculo ainda não chegou, ou ficou velho. */
+  diasSemHoras: string[];
+  /** A loja bateu o ponto na Secullum em algum dia do mês: o que ainda não chegou dela. Nulo: tudo no Regem. */
+  naSecullum: {
+    /** Os dias de turno que a leitura ainda não trouxe. */
+    faltam: string[];
+    semLigacao: boolean;
+    /** Ela respondeu desta pessoa. */
+    veio: boolean;
+  } | null;
+};
+
+/** Uma volta por pessoa, pelo mesmo espelho da tela; `cartoes` veio antes, de fora da transação. Quem não teve dia nenhum vem com o mês vazio. */
+export async function lerCadaPessoa(
+  ex: Executor, r: Recorte, ponto: Pick<PontoService, 'espelho'>, cartoes: CartoesDoMes, o: { comPrestador?: boolean } = {},
+): Promise<PontoDaPessoa[]> {
   const [de, ate] = [primeiroDiaDoMes(r.mes), ultimoDiaDoMes(r.mes)];
   const escala = await lerEscala(ex, r);
   const inteiras = new Set(lojasComOMesInteiroNaSecullum(cartoes.dias, de));
-  const lidas: { pessoa: PessoaNoPonto; bateu: boolean; espelho: EspelhoDaPessoa | null }[] = [];
-  const pendentes = new Map<string, { semLigacao: Set<string>; semLeitura: Set<string> }>();
-  const pelaMetade: string[] = [];
-
-  for (const p of await lerPessoas(ex, r)) {
+  const lidas: PontoDaPessoa[] = [];
+  for (const p of await lerPessoas(ex, r, o.comPrestador === true)) {
     const chave = p.loja?.toLowerCase() ?? '';
-    const [loja, turnos] = [lojaDe(r, p.loja), escala.get(p.id) ?? new Map<string, NaEscala>()];
+    const turnos = escala.get(p.id) ?? new Map<string, NaEscala>();
     const espelho = inteiras.has(chave) ? [] : (await ponto.espelho(r.tenantId, p.id, de, ate, null, ex)).dias.filter((d) => diaDoRegem(cartoes.dias, p.loja, d.data));
 
     const cartao = cartoes.pessoas.get(p.id);
     const daSecullum = (cartao?.dias ?? []).filter((d) => !diaDoRegem(cartoes.dias, p.loja, d.dia));
-    if (cartoes.dias.has(chave)) {
-      const lidos = new Set(daSecullum.map((d) => d.dia));
-      const faltam = [...turnos.keys()].filter((d) => !diaDoRegem(cartoes.dias, p.loja, d) && !lidos.has(d));
+    const lidos = new Set(daSecullum.map((d) => d.dia));
+    const mes = mesDaPessoa([...espelho.map((d) => doEspelho(d, turnos.get(d.data))), ...daSecullum].sort((a, b) => a.dia.localeCompare(b.dia)));
+    // O mês inteiro na Secullum: as horas são o total do cálculo dela. No mês da troca, a soma dos dias de cada fonte.
+    const inteiro = inteiras.has(chave);
+    const doMes = inteiro ? (cartao?.horas ?? null) : null;
+    const soma = (k: 'extraMin' | 'noiteMin'): number => mes.dias.reduce((s, d) => s + d[k], 0);
+    lidas.push({
+      ...p, loja: lojaDe(r, p.loja), mes, espelho,
+      trabalhadoMin: doMes
+        ? (cartao!.trabalhadas ?? trabalhadasDe(doMes))
+        : espelho.reduce((s, d) => s + d.trabalhadoMin, 0) + daSecullum.reduce((s, d) => s + (cartao!.minutos.get(d.dia) ?? 0), 0),
+      extraMin: doMes ? doMes.extras : soma('extraMin'), noiteMin: doMes ? doMes.noturnas : soma('noiteMin'),
+      semHoras: inteiro ? !cartao?.horas : daSecullum.some((d) => cartao!.semHoras.has(d.dia)),
+      diasSemHoras: daSecullum.filter((d) => cartao!.semHoras.has(d.dia)).map((d) => d.dia),
+      naSecullum: cartoes.dias.has(chave)
+        ? {
+            faltam: [...turnos.keys()].filter((d) => !diaDoRegem(cartoes.dias, p.loja, d) && !lidos.has(d)),
+            semLigacao: cartoes.semLigacao.has(p.id), veio: cartoes.vieram.has(p.id),
+          }
+        : null,
+    });
+  }
+  return lidas;
+}
+
+/** O ponto do mês para o pacote do contador. */
+export async function lerPonto(ex: Executor, r: Recorte, ponto: Pick<PontoService, 'espelho'>, cartoes: CartoesDoMes): Promise<Lida<FatosPonto, EspelhoDaPessoa[]>> {
+  const lidas: { pessoa: PessoaNoPonto; bateu: boolean; espelho: EspelhoDaPessoa | null }[] = [];
+  const pendentes = new Map<string, { semLigacao: Set<string>; semLeitura: Set<string> }>();
+  const pelaMetade: string[] = [];
+
+  for (const p of await lerCadaPessoa(ex, r, ponto, cartoes)) {
+    const { loja, mes, espelho, naSecullum: la } = p;
+    if (la) {
       const da = pendentes.get(loja.id) ?? { semLigacao: new Set<string>(), semLeitura: new Set<string>() };
       pendentes.set(loja.id, da);
-      if (faltam.length || !cartoes.vieram.has(p.id)) pelaMetade.push(p.id);
-      if (cartoes.semLigacao.has(p.id)) { if (faltam.length) da.semLigacao.add(p.id); } else faltam.forEach((d) => da.semLeitura.add(d));
+      if (la.faltam.length || !la.veio) pelaMetade.push(p.id);
+      if (la.semLigacao) { if (la.faltam.length) da.semLigacao.add(p.id); } else la.faltam.forEach((d) => da.semLeitura.add(d));
     }
-
-    const mes = mesDaPessoa([...espelho.map((d) => doEspelho(d, turnos.get(d.data))), ...daSecullum].sort((a, b) => a.dia.localeCompare(b.dia)));
     if (!mes.dias.length && !mes.semBatida) continue;
-    // O mês inteiro na Secullum: as horas são o total do cálculo dela. No mês da troca, a soma dos dias de cada fonte.
-    const doMes = inteiras.has(chave) ? (cartao?.horas ?? null) : null;
-    const soma = (k: 'extraMin' | 'noiteMin'): number => mes.dias.reduce((s, d) => s + d[k], 0);
     lidas.push({
       bateu: mes.bateu,
       pessoa: {
         id: p.id, nome: p.nome, loja, noRegem: espelho.length > 0, semBatida: mes.semBatida, incompletos: mes.incompletos, dias: mes.dias,
-        semHoras: inteiras.has(chave) ? !cartao?.horas : daSecullum.some((d) => cartao!.semHoras.has(d.dia)),
-        extraMin: doMes ? doMes.extras : soma('extraMin'), noiteMin: doMes ? doMes.noturnas : soma('noiteMin'),
+        semHoras: p.semHoras, extraMin: p.extraMin, noiteMin: p.noiteMin,
         faltas: mes.dias.filter((d) => d.vale === 'falta').length, atrasos: mes.dias.filter((d) => d.atraso).length,
       },
       espelho: espelho.length ? { id: p.id, nome: p.nome, matricula: p.matricula, funcao: p.funcao, loja, espelho: semOMotivo(espelho) } : null,

@@ -1,13 +1,8 @@
-import { Global, type INestApplication, Module, RequestMethod, ValidationPipe } from '@nestjs/common';
-import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
-import { APP_GUARD, NestFactory } from '@nestjs/core';
-import { JwtModule, JwtService } from '@nestjs/jwt';
+import type { INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
-import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { escreverXlsx } from '../../common/escrever-planilha';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
-import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { DE_FABRICA } from './ajustes';
@@ -15,6 +10,7 @@ import { BancoDosPrazos, recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario } 
 import { convencaoDaLoja, lerConvencoes } from './convencao.leitura';
 import { EQUIPE, LISTA_DO_PROTOTIPO } from './equipe-do-prototipo.teste-spec';
 import { ACOES_DO_EVENTO } from './eventos-dos-prazos';
+import { chamadorDe, rotasDe, subirOsPrazos, type Como, type Dita } from './porta-dos-prazos.teste-spec';
 import { PrazosPessoasAcoesService } from './prazos-pessoas-acoes.service';
 import { PrazosPessoasAjustesService } from './prazos-pessoas-ajustes.service';
 import { PrazosPessoasDadosService } from './prazos-pessoas-dados.service';
@@ -25,7 +21,6 @@ import { PrazosPessoasRecadoService } from './prazos-pessoas-recado.service';
 import { PrazosPessoasSaidaService } from './prazos-pessoas-saida.service';
 import { PrazosPessoasSindicatoService } from './prazos-pessoas-sindicato.service';
 import { PrazosPessoasController } from './prazos-pessoas.controller';
-import { PrazosPessoasModule } from './prazos-pessoas.module';
 import { gravarRespostas } from './prazos-pessoas.respostas.teste-spec';
 import { lerAjustes, oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
@@ -1704,63 +1699,27 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
   // ───────────────────────────── pela porta ─────────────────────────────
 
   describe('pela porta da API, com os guardas de verdade', () => {
-    type Como = { vai?: string; consulta?: Record<string, string>; corpo?: object; loja?: string };
-    type Dita = { rota: string; status: number; corpo: any };
     let app: INestApplication;
-    let jwt: JwtService;
     let c: Cenario;
 
-    /** O módulo de verdade, com o banco e a trilha da spec. */
-    const subir = async (): Promise<INestApplication> => {
-      @Global()
-      @Module({ providers: [{ provide: DRIZZLE, useValue: banco.db }, { provide: AuditoriaService, useValue: auditoria }], exports: [DRIZZLE, AuditoriaService] })
-      class InfraTeste {}
-      @Module({
-        imports: [InfraTeste, JwtModule.register({ global: true, secret: 'segredo-do-teste-dos-prazos' }), PrazosPessoasModule], providers: [{ provide: APP_GUARD, useClass: CloudOnlyGuard }],
-      })
-      class AppTeste {}
-      const nova = await NestFactory.create(AppTeste, { logger: false });
-      nova.setGlobalPrefix('api/v1');
-      nova.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-      await nova.listen(0, '127.0.0.1');
-      return nova;
-    };
+    const subir = (): Promise<INestApplication> => subirOsPrazos({ db: banco.db, auditoria });
     beforeAll(async () => {
       app = await subir();
-      jwt = app.get(JwtService);
     });
     afterAll(() => app?.close());
     beforeEach(async () => {
       c = await banco.equipeDoPrototipo();
     });
 
-    /** Cada rota como o controller a declara: a rota nova entra sozinha nas provas daqui. */
-    const ROTAS = Object.getOwnPropertyNames(PrazosPessoasController.prototype).flatMap((nome) => {
-      const metodo = nome === 'constructor' ? null : (PrazosPessoasController.prototype as any)[nome];
-      const caminho = metodo && Reflect.getMetadata(PATH_METADATA, metodo);
-      return typeof caminho === 'string' ? [`${RequestMethod[Reflect.getMetadata(METHOD_METADATA, metodo)]} /${caminho.replace(/^\//, '')}`] : [];
-    });
+    /** As da gorjeta têm a volta delas em `gorjeta/gorjeta-pg.spec.ts`. */
+    const ROTAS = rotasDe(PrazosPessoasController);
+    const { chamar, pedir } = chamadorDe(() => app, 'prazos-pessoas');
     const SO_DO_PRESIDENTE = [
       'GET /pin', 'GET /prazos/:id/comprovante', 'POST /prazos/:id/decidir', 'POST /prazos/:id/pagamento', 'POST /dados/planilha/previa', 'GET /antes-de-desligar/pessoas',
       'GET /antes-de-desligar/:pessoa', 'POST /protecao/:pessoa', 'POST /sindicato', 'POST /sindicato/:id', 'POST /sindicato/:id/conferir', 'POST /sindicato/:id/confirmada',
       'POST /sindicato/:id/apagar', 'GET /recado', 'POST /recado', 'GET /ajustes', 'POST /ajustes',
     ];
 
-    const chamar = async (u: AuthUser | null, rota: string, { vai = '', consulta = {}, corpo, loja }: Como = {}, onde = app): Promise<Response> => {
-      const [metodo, caminho] = rota.split(' ');
-      const sessao = u && jwt.sign({ sub: u.colaboradorId, tenant: u.tenantId, cat: u.categoria, perm: u.permissoes, uni: u.unidadeId ?? undefined, nome: u.nome });
-      const arquivo = corpo instanceof FormData;
-      return fetch(`${await onde.getUrl()}/api/v1/prazos-pessoas${caminho.replace(/:\w+/, vai)}?${new URLSearchParams(consulta)}`, {
-        method: metodo,
-        headers: { ...(sessao ? { authorization: `Bearer ${sessao}` } : {}), ...(loja ? { 'x-unidade-id': loja } : {}), ...(corpo && !arquivo ? { 'content-type': 'application/json' } : {}) },
-        ...(corpo ? { body: arquivo ? corpo : JSON.stringify(corpo) } : {}),
-      });
-    };
-    const pedir = async (u: AuthUser | null, rota: string, como: Como = {}, onde = app): Promise<Dita> => {
-      const r = await chamar(u, rota, como, onde);
-      const texto = await r.text();
-      return { rota, status: r.status, corpo: /^[[{]/.test(texto) ? JSON.parse(texto) : texto };
-    };
     const envio = (campos: Record<string, string>, bytes?: Buffer, nome = 'arquivo.pdf') => {
       const f = new FormData();
       for (const [k, v] of Object.entries(campos)) f.append(k, v);

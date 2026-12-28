@@ -48,6 +48,8 @@ export interface PessoaDoMes {
   /** O nível que vale: o do perfil de acesso, senão o da função. */
   nivel: string;
   vinculo: string;
+  /** A loja em que a pessoa já teve a parte dela neste mês: mudou de loja no cadastro, e a parte é uma só. */
+  jaEntrouEm: string | null;
   ponto: NoPonto;
 }
 
@@ -109,6 +111,7 @@ type Lugar = { dentro: true; nota: string | null; falta: string | null } | { den
 function lugarDe(p: PessoaDoMes, f: FuncaoNaGorjeta, forma: FormaDeDividir, deFora: ReadonlySet<string>): Lugar {
   if (p.nivel === 'presidente') return { dentro: false, porque: 'Quem tem o acesso de presidente não entra', soPresidente: true };
   if (!(VINCULOS_DE_EMPREGADO as readonly string[]).includes(p.vinculo)) return { dentro: false, porque: `No cadastro é ${VINCULO[p.vinculo] ?? p.vinculo}, e não empregado` };
+  if (p.jaEntrouEm) return { dentro: false, porque: `Já entrou neste mês pela outra loja, ${p.jaEntrouEm}` };
   if (!f.entra) return { dentro: false, porque: `A função ${p.funcao} não entra` };
   const { ponto } = p;
   const semSaber = ponto.naSecullum ?? (ponto.semBatida ? 'sem nenhuma batida no mês' : ponto.incompleto);
@@ -138,8 +141,8 @@ export function dividirOMes(o: {
   total: number;
   /** Quem o presidente deixou de fora, por falta do ponto. */
   deFora: ReadonlySet<string>;
-  /** Ninguém da loja bateu o ponto no mês. */
-  ninguemBateu: boolean;
+  /** Não há a hora de ninguém da loja: o porquê, dito uma vez só. Nulo: há a de alguém. */
+  semPonto: string | null;
 }): DivisaoDoMes {
   const { forma, retem } = o.regra;
   const porHoras = forma === 'horas';
@@ -163,8 +166,7 @@ export function dividirOMes(o: {
     const semFuncao = porHoras && !p.funcaoId;
     if (semFuncao) falta('funcao', `A função de ${primeiroNome(nome)}`, `${nome} está sem função no cadastro, e os pontos são da função.`, ONDE.colaboradores, id);
     else if (porHoras && f.pontos === null) semPontos.set(p.funcaoId!, funcao);
-    // Na loja em que ninguém bateu o ponto, isso se diz uma vez só, e não pessoa por pessoa.
-    if (lugar.falta && !(porHoras && o.ninguemBateu))
+    if (lugar.falta && !(porHoras && o.semPonto))
       falta('ponto', `As horas de ${primeiroNome(nome)}`, `${comMaiuscula(lugar.falta)}. Corrija antes de fechar, ou deixe ${primeiroNome(nome)} de fora neste mês.`, EM_PONTO, id, true);
     dentro.push({
       id, nome, funcao, pontos: porHoras ? f.pontos : null, minutos: porHoras ? p.ponto.minutos : null, nota: lugar.nota ?? (lugar.falta && comMaiuscula(lugar.falta)),
@@ -172,8 +174,7 @@ export function dividirOMes(o: {
     });
   }
 
-  if (porHoras && o.ninguemBateu && dentro.length)
-    falta('sem_ponto', 'As horas do mês', `Ninguém bateu o ponto em ${mesDe(o.mes)} nesta loja. Sem as horas, não dá para dividir por elas.`, EM_PONTO);
+  if (porHoras && o.semPonto && dentro.length) falta('sem_ponto', 'As horas do mês', `${o.semPonto}. Sem as horas, não dá para dividir por elas.`, EM_PONTO);
   if (semPontos.size) falta('pontos', 'Os pontos de cada função', `Falta dizer os de ${nomes([...semPontos.values()].sort((a, b) => (a < b ? -1 : 1)), 6)}.`);
   if (!dentro.length) falta('ninguem', 'Quem entra na divisão', `Ninguém da loja entra na divisão de ${mesDe(o.mes)}. Confira o ponto, a escala e quais funções entram.`, EM_PONTO);
 

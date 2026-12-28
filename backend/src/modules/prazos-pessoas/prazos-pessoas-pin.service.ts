@@ -11,7 +11,7 @@ import { conflito, exigirDisponivel, exigirPresidente, linhas, proibido, recusa 
 /** Quantas vezes o PIN pode ser errado na mesma coisa, por pessoa, em 24 horas. */
 export const TENTATIVAS_DO_PIN = 5;
 /** Em que a pessoa está usando o PIN: cada um tem o seu teto (o do dia, por pessoa, soma todos). */
-export type AlvoDoPin = `decidir:${string}` | `recado:${string}`;
+export type AlvoDoPin = `decidir:${string}` | `recado:${string}` | `gorjeta:${string}`;
 
 const BLOQUEADO = 'O PIN foi errado 5 vezes aqui. Tente de novo amanhã.';
 

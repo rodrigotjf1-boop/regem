@@ -17,16 +17,16 @@ import { comMaiuscula, diaBr, ncmComPontos, nomes } from './pacote.textos';
 type Coluna = [titulo: string, largura: number];
 type Linha = (Celula | Dinheiro)[];
 
-const folha = (nome: string, colunas: readonly Coluna[], linhas: readonly Linha[]): Folha =>
+export const folha = (nome: string, colunas: readonly Coluna[], linhas: readonly Linha[]): Folha =>
   ({ nome, linhas: [colunas.map(([titulo]) => titulo), ...linhas], larguras: colunas.map(([, largura]) => largura) });
 /** A folha que só existe quando tem o que mostrar. */
 const seHouver = (nome: string, colunas: readonly Coluna[], linhas: readonly Linha[]): Folha[] => (linhas.length ? [folha(nome, colunas, linhas)] : []);
 
-const reais = (centavos: number | null | undefined): Dinheiro | null => (centavos === null || centavos === undefined ? null : { centavos });
+export const reais = (centavos: number | null | undefined): Dinheiro | null => (centavos === null || centavos === undefined ? null : { centavos });
 const quando = (em: Date): string => `${diaBr(dataNoFuso(em))} ${horaNoFuso(em)}`;
 /** "31:20", como as horas entram na folha de pagamento. */
-const horas = (minutos: number): string => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
-const cpfEscrito = (cpf: string | null | undefined): string | null => cpf?.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') ?? null;
+export const horas = (minutos: number): string => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
+export const cpfEscrito = (cpf: string | null | undefined): string | null => cpf?.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') ?? null;
 
 const LOJA: Coluna = ['Loja', 22];
 const VALOR: Coluna = ['Valor', 14];

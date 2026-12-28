@@ -71,9 +71,9 @@ import { FERIAS } from '../regras-dos-prazos';
 // |                                      |                                     | lembrarDoReajuste?, mostrarOsMeses?, gerenciaVe?, prepararRecado? | sim ou não |
 // |                                      |                                     | gorjetaPessoaVe?, gorjetaGerenciaVe? | sim ou não         |
 
-const lista = (l: readonly string[]) => l as unknown as string[];
-const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
-const VERSAO = /^[0-9a-f]{24}$/;
+export const lista = (l: readonly string[]) => l as unknown as string[];
+export const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
+export const VERSAO = /^[0-9a-f]{24}$/;
 
 /** Um dia que existe no calendário (o `Date.parse` aceita 30/02). */
 const Dia = (): PropertyDecorator => (alvo, campo) =>
@@ -203,7 +203,7 @@ export const ANOTAVEIS = [
 export const DECISOES = ['renovar', 'renovou_a_tempo', 'encerrar'] as const;
 
 /** O que a pessoa viu, e a chave deste toque: a rede que repete não grava duas vezes (V141, V149). */
-class DoToque {
+export class DoToque {
   @Matches(VERSAO, { message: 'versao: a que a tela mostrou.' })
   versao!: string;
 
