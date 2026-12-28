@@ -578,6 +578,26 @@ descrever('a gorjeta do mês (Postgres real)', () => {
       expect(await fechar(c.presidente)).toMatchObject({ feito: true });
     });
 
+    it('a porta que o Mister usa confere o mesmo: a gerência e a frente desligada não fecham, nem com a autorização na mão', async () => {
+      const c = await pronto();
+      await banco.contador();
+      const { versao } = await doCentro(c.presidente);
+      let autorizou = 0;
+      const direto = (u: AuthUser) =>
+        s.gorjeta.fecharOMes(u, null, { loja: banco.centro.id, mes: MES, versao: versao!, fora: [] }, randomUUID(), new Date(), async () => { autorizou += 1; });
+      await recusaDe(direto(c.gerente), 'SO_PRESIDENTE');
+      await recusaDe(direto(await banco.usuario(T, 'Davi Supervisão', 'supervisao', banco.centro.id)), 'SO_PRESIDENTE');
+      delete process.env.PRAZOS_DAS_PESSOAS;
+      try {
+        await recusaDe(direto(c.presidente), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+      expect([autorizou, await gravado(), zap.saidas]).toEqual([0, expect.objectContaining({ fechamento: 0, parte: 0, evento: 0 }), []]);
+      expect(await direto(c.presidente)).toMatchObject({ feito: true, repetido: false });
+      expect([autorizou, (await gravado()).fechamento]).toEqual([1, 1]);
+    });
+
     it('a tela velha é recusada com a página de agora: a venda nova, a hora corrigida, o ponto mudado e o contador trocado', async () => {
       const c = await pronto();
       await banco.contador();

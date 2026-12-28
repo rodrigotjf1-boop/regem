@@ -192,10 +192,12 @@ export class GorjetaService {
     return this.fecharOMes(u, unidade, oQue, pedido, agora, (id) => this.pins.conferir(u, `gorjeta:${id}:${oQue.mes}`, pin));
   }
 
-  /** O mesmo fechamento, venha pela tela ou pelo Mister. `autorizar`: o PIN, pedido depois de tudo o que já impede. */
+  /** O mesmo fechamento, venha pela tela ou pelo Mister, com as mesmas conferências (V169). `autorizar`: o PIN, pedido depois de tudo o que já impede. */
   async fecharOMes(
     u: AuthUser, unidade: string | null, { loja, mes, versao, fora }: Pick<FecharDto, 'loja' | 'mes' | 'versao' | 'fora'>, pedido: string, agora: Date, autorizar: (loja: string) => Promise<void>,
   ): Promise<Feito> {
+    exigirDisponivel();
+    exigirPresidente(u);
     const a = await this.abrir(u, unidade, mes, agora);
     const id = lojaDoMes(a, loja);
     const deFora = fora.map((x) => x.toLowerCase()).sort();
