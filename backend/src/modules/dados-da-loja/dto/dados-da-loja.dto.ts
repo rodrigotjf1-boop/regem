@@ -5,6 +5,7 @@ import {
 } from 'class-validator';
 import { ehDia } from '../../../common/regras-escala';
 import { IsTelefoneBr } from '../../../common/validadores-br';
+import { GUARDAS_DO_COMBINADO, MESES_DE_NOVO } from '../cameras.regras';
 import { FECHOS, FOLGAS, Fecho, GUARDA_MAX, POR_ONDE, PorOnde, QUEM, Quem, SITUACOES, SituacaoDoPedido } from '../dados.regras';
 import { CHAVES_DA_CONTAGEM, type Contagem } from '../o-que-tem';
 import type { OndeFicou } from '../pedido-lido';
@@ -45,12 +46,15 @@ import type { OndeFicou } from '../pedido-lido';
 // | GET  /dados-da-loja/equipe (consulta)      | a lista de quem trabalha ou trabalhou    | busca?                    | texto até 80                           |
 // | PUT  /dados-da-loja/ajustes                | Ajustes › "Salvar"                       | porOnde?, folgaDias?,     | as listas; ausente = não muda          |
 // |                                            |                                          | oferecerCardapio?, email? | true ou false; e-mail, ou vazio        |
+// |                                            |                                          | guardaImagemDias?,        | 15, 30 ou 60; 3, 6 ou 12               |
+// |                                            |                                          | perguntarMeses?           |                                        |
+// |                                            |                                          | gerenteCameras?           | true ou false                          |
 // | POST /publico/dados/:endereco/abrir        | a página da cópia                        | codigo                    | 8 letras e números                     |
 
-const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 @ValidatorConstraint({ name: 'diaDoCalendario' })
-class DiaDoCalendario implements ValidatorConstraintInterface {
+export class DiaDoCalendario implements ValidatorConstraintInterface {
   validate(v: unknown) {
     return typeof v === 'string' && ehDia(v);
   }
@@ -60,7 +64,7 @@ class DiaDoCalendario implements ValidatorConstraintInterface {
 }
 
 /** Uma lista de escolhas, com a frase da recusa. */
-const umDe = (campo: string, lista: readonly unknown[]) => IsIn(lista as unknown[], { message: `${campo}: use ${lista.join(', ')}.` });
+export const umDe = (campo: string, lista: readonly unknown[]) => IsIn(lista as unknown[], { message: `${campo}: use ${lista.join(', ')}.` });
 
 export class VersaoDoPedidoDto {
   @IsInt({ message: 'versao: a que veio com o pedido.' })
@@ -292,6 +296,18 @@ export class SalvarAjustesDto {
   @IsOptional()
   @umDe('folgaDias', FOLGAS)
   folgaDias?: number;
+
+  @IsOptional()
+  @umDe('guardaImagemDias', GUARDAS_DO_COMBINADO)
+  guardaImagemDias?: number;
+
+  @IsOptional()
+  @umDe('perguntarMeses', MESES_DE_NOVO)
+  perguntarMeses?: number;
+
+  @IsOptional()
+  @IsBoolean({ message: 'gerenteCameras: true ou false.' })
+  gerenteCameras?: boolean;
 }
 
 /** O código da página da cópia: 8 letras e números, sem os que se confundem (0, O, 1, I, L). */

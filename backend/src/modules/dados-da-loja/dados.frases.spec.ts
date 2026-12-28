@@ -304,6 +304,21 @@ describe('o que a loja tem', () => {
     expect(curto(f.daEquipe(novo, 'copia', null)).map((x) => `${x[0]}: ${x[1]}`)).toEqual(['Cadastro: ', 'Ponto: Só maio', 'Exames: O Regem não guarda. Estão com a contabilidade']);
   });
 
+  it('as férias, a rescisão e o que a cópia pedida pela gerência não leva', () => {
+    const k: ContagemDaEquipe = { contratos: 1, marcacoes: 0, pontoDe: null, pontoAte: null, recibos: 0, fotos: 0, escalas: 0, ferias: 2, comprovantes: 1, semValores: true };
+    expect(curto(f.daEquipe(k, 'copia', 'Rita'))).toEqual([
+      ['Cadastro e contrato', 'Sem o texto do contrato, que traz o salário', 'ok', 'Vai'],
+      ['Férias e licença', '', 'ok', 'Vai'],
+      ['Exames', 'O Regem não guarda. Estão com Rita', 'info', 'Com a contabilidade'],
+      ['Salário e proteção', 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', 'info', 'Fica de fora'],
+      ['Comprovante da rescisão', 'A cópia diz que ele existe. A pessoa vê na loja', 'info', 'Na loja'],
+    ]);
+    // Anotado pelo presidente, ou pela própria pessoa, vai tudo; e no pedido de apagar nada disto muda: o que a lei manda guardar fica.
+    const titulos = (c: ContagemDaEquipe, quer: 'copia' | 'outro') => f.daEquipe(c, quer, null).map((x) => x.titulo);
+    expect(titulos({ ...k, semValores: false, comprovantes: 0 }, 'copia')).toEqual(['Cadastro e contrato', 'Férias e licença', 'Exames']);
+    expect(titulos(k, 'outro')).toEqual(['Cadastro e contrato', 'Férias e licença', 'Exames']);
+  });
+
   it('com a saúde e segurança em uso, o dia dos exames, os treinos e o equipamento vão na cópia; o papel do exame segue com a contabilidade', () => {
     const k: ContagemDaEquipe = { contratos: 0, marcacoes: 0, pontoDe: null, pontoAte: null, recibos: 0, fotos: 0, escalas: 0, exames: 2, treinos: 1, entregas: 3 };
     expect(curto(f.daEquipe(k, 'copia', 'Rita'))).toEqual([
@@ -311,6 +326,10 @@ describe('o que a loja tem', () => {
     ]);
     const prova = 'A loja prova com isso que cumpriu a norma. Sai sozinho, anos depois da saída';
     expect(curto(f.daEquipe({ ...k, treinos: undefined }, 'outro', null)).slice(1)).toEqual([['Treinos e equipamento de proteção', prova, 'neu', 'Fica'], ['Exames', prova, 'neu', 'Fica']]);
+    // A gerência já vê o dia do exame e os treinos em Pessoas › Saúde e segurança: na cópia que ela pediu, eles vão.
+    expect(f.daEquipe({ ...k, semValores: true }, 'copia', 'Rita').map((x) => [x.titulo, x.destino])).toEqual([
+      ['Cadastro', 'Vai'], ['Treinos e equipamento de proteção', 'Vai'], ['Exames', 'Vai'], ['Salário e proteção', 'Fica de fora'],
+    ]);
   });
 
   it('a gravação: o trecho, e onde ele está', () => {

@@ -2,28 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { lerPelaPorta } from '../../convocacao/dto/oferta.dto';
 import { CONTAGEM_VAZIA } from '../o-que-tem';
 import * as d from './dados-da-loja.dto';
+import { Porta, provaDasPortas, recusa } from './portas.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// AS PORTAS DO PEDIDO DE DADOS (CD1; V100 e V158): cada uma lê só os campos que a tela manda, cada um com o valor exato. O que veio a mais, ou
-// torto, volta 400 com o nome do campo, antes de qualquer leitura.
-
-type Classe = new () => object;
-const recusa = (C: Classe, corpo: unknown): string => {
-  try {
-    lerPelaPorta(C as any, corpo);
-  } catch (e: any) {
-    expect(e.getStatus()).toBe(400);
-    expect(e.getResponse().code).toBe('CORPO_INVALIDO');
-    return e.getResponse().message;
-  }
-  throw new Error(`passou: ${JSON.stringify(corpo)}`);
-};
+// AS PORTAS DO PEDIDO DE DADOS (CD1; V100 e V158) e a dos ajustes. A prova de cada uma está em `portas.teste-spec.ts`.
 
 const ID = randomUUID();
 const CONTAGEM = { ...CONTAGEM_VAZIA, cadastros: 1, cashback: 840 };
 /** Um corpo certo de cada porta, com tudo o que ela aceita. */
-const CERTOS: [string, Classe, Record<string, unknown>][] = [
+const CERTOS: Porta[] = [
   ['a lista', d.ListarPedidosDto, { situacao: 'passou', busca: 'bruna', unidadeId: ID, pagina: '2' }],
   ['a busca da equipe', d.BuscarEquipeDto, { busca: 'caio' }],
   ['alguém pediu', d.NovoPedidoDto, {
@@ -40,7 +28,9 @@ const CERTOS: [string, Classe, Record<string, unknown>][] = [
   ['apagar', d.ApagarDadosDto, { versao: 1, visto: CONTAGEM, escrito: 'apagar 51', pin: '482913' }],
   ['a cópia', d.EntregarCopiaDto, { versao: 1, como: 'link', escrito: 'entregar 51', pin: '482913' }],
   ['a gravação', d.EntregarGravacaoDto, { versao: '4', a: 'policia', papel: 'BO 1234/2027', recebeu: 'Marcos Lima', dia: '2027-05-19', pin: '482913' }],
-  ['os ajustes', d.SalvarAjustesDto, { versao: 1, porOnde: 'dois', email: 'contato@loja.exemplo', oferecerCardapio: false, folgaDias: 7 }],
+  ['os ajustes', d.SalvarAjustesDto, {
+    versao: 1, porOnde: 'dois', email: 'contato@loja.exemplo', oferecerCardapio: false, folgaDias: 7, guardaImagemDias: 60, perguntarMeses: 3, gerenteCameras: false,
+  }],
   ['a página da cópia', d.AbrirCopiaDto, { codigo: '7KQ2-MWXP' }],
 ];
 /** O que cada porta aceita que falte. */
@@ -50,10 +40,12 @@ const OPCIONAIS: Record<string, string[]> = {
   'alguém pediu': ['lojaId', 'telefone', 'colaboradorId', 'gravadoDia', 'gravadoDe', 'gravadoAte', 'gravadoOnde', 'guardaDias'],
   'achar o cadastro': ['telefone', 'colaboradorId'],
   fechar: ['nome'],
-  'os ajustes': ['porOnde', 'email', 'oferecerCardapio', 'folgaDias'],
+  'os ajustes': ['porOnde', 'email', 'oferecerCardapio', 'folgaDias', 'guardaImagemDias', 'perguntarMeses', 'gerenteCameras'],
 };
 /** O que nenhum campo daquele nome aceita, em porta nenhuma. */
 const TORTOS: Record<string, unknown[]> = {
+  // Na gravação, a versão vem num formulário, como texto: `@Type` a lê como número.
+  versao: [0, -1, 1.5, 'x', null], guardaImagemDias: [45, '30', 0, true], perguntarMeses: [5, '6', 0], gerenteCameras: ['sim', 1, 'false'],
   situacao: ['aberto', 1, ['passou']], busca: ['x'.repeat(81), 5, {}], unidadeId: ['centro', 7], pagina: ['0', '-1', '1.5', '10000', 'dois', 2],
   chave: ['', 'x', 12, `${ID}0`], nome: ['', 'A', 'x'.repeat(121), 5, null], quem: ['funcionario', '', null], quer: ['promocao', 'ver', null], porOnde: ['instagram', 'x', 3],
   dia: ['19/05/2027', '2027-02-30', '2027-5-1', '', null, 20270519], lojaId: ['centro', 3], telefone: ['123', 'abc', 11987654321], colaboradorId: ['caio', 3],
@@ -64,32 +56,7 @@ const TORTOS: Record<string, unknown[]> = {
   visto: [null, [], 'tudo', { ...CONTAGEM, cadastros: '1' }, { ...CONTAGEM, cadastros: -1 }, { ...CONTAGEM, cadastros: 1.5 }, { ...CONTAGEM, cpf: 1 }, { cadastros: 1 }],
 };
 
-describe.each(CERTOS)('a porta: %s', (nome, C, certo) => {
-  it('aceita o que a tela manda, e só com o obrigatório', () => {
-    const lido = lerPelaPorta(C as any, certo) as Record<string, unknown>;
-    expect(Object.keys(lido).sort()).toEqual(Object.keys(certo).sort());
-    const so = Object.fromEntries(Object.entries(certo).filter(([k]) => !OPCIONAIS[nome]?.includes(k)));
-    expect(Object.keys(lerPelaPorta(C as any, so) as object).sort()).toEqual(Object.keys(so).sort());
-  });
-
-  it('recusa o campo a mais pelo nome, e o corpo que não é um objeto', () => {
-    expect(recusa(C, { ...certo, tenantId: ID })).toContain('Campo que a tela não manda: "tenantId".');
-    for (const x of [null, undefined, 'oi', [certo], 5]) expect(recusa(C, x)).toBe('O pedido precisa vir num objeto JSON.');
-  });
-
-  it('recusa cada valor torto, dizendo o campo; e o obrigatório que faltou', () => {
-    for (const campo of Object.keys(certo)) {
-      // A versão vem como texto só no formulário da gravação: `@Type` a lê como número.
-      const tortos = campo === 'versao' ? [0, -1, 1.5, 'x', null] : TORTOS[campo];
-      expect([campo, Array.isArray(tortos)]).toEqual([campo, true]);
-      // `null` num campo opcional é o mesmo que não mandar.
-      for (const v of tortos.filter((x) => x !== null || !OPCIONAIS[nome]?.includes(campo))) expect(recusa(C, { ...certo, [campo]: v })).toContain(`${campo}: `);
-      if (OPCIONAIS[nome]?.includes(campo)) continue;
-      const { [campo]: _sem, ...resto } = certo;
-      expect(recusa(C, resto)).toContain(`${campo}: `);
-    }
-  });
-});
+provaDasPortas(CERTOS, OPCIONAIS, TORTOS);
 
 it('a versão é um número no corpo; só o formulário da gravação a traz como texto', () => {
   expect(recusa(d.VersaoDoPedidoDto, { versao: '3' })).toContain('versao: ');

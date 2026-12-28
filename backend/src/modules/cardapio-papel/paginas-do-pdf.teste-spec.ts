@@ -4,7 +4,8 @@ import { inflateSync } from 'node:zlib';
 
 /** O texto de cada página (a letra padrão sai em hexadecimal, num trecho comprimido por página). */
 export function paginasDoPdf(pdf: Buffer): string[] {
-  return [...pdf.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+  // Só o "\n" que o pdfkit escreve antes de "endstream": um "\r" ali é o último byte da página (ERR-2071).
+  return [...pdf.toString('latin1').matchAll(/stream\n([\s\S]*?)\nendstream/g)]
     .map((m) => {
       try {
         return inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');

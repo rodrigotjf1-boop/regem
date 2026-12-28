@@ -1019,10 +1019,10 @@ descrever('certidões e caixas do governo (Postgres)', () => {
     expect(new Set(linhas.map((l) => l.acao))).toEqual(
       new Set(['governo_certidao', 'governo_dependencia', 'governo_caixa', 'governo_diario', 'governo_tarefa', 'governo_ajustes', 'governo_advogado', 'governo_pin_errado']),
     );
-    const tudo = JSON.stringify(linhas);
+    const tudo = semSorteio(linhas);
     for (const segredo of [A, B, C, 'outubro', 'crédito', 'cidade.', '98888', 'escritorio.example', PIN, ERRADO, 'PRACA', 'Praça']) expect([segredo, tudo.includes(segredo)]).toEqual([segredo, false]);
     // O que aconteceu fica na trilha que só o presidente lê, sem o PIN e sem o texto da publicação.
-    const trilha = JSON.stringify(await q('select acao, detalhe from governo_evento where tenant_id = $1', [T]));
+    const trilha = semSorteio(await q('select acao, detalhe from governo_evento where tenant_id = $1', [T]));
     for (const segredo of [PIN, ERRADO, 'Fica intimada', '5511988880002']) expect([segredo, trilha.includes(segredo)]).toEqual([segredo, false]);
   });
 

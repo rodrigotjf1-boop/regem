@@ -80,7 +80,11 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'guardar_lista_do_bc',
       'guardar_certidao',
       'certidao_nao_saiu',
+      // Dados pessoais e câmeras da loja, fase CD4 (28/12): do presidente e do gerente, na loja de cada um.
+      'abrir_pedido_de_dados',
+      'abrir_caso_de_vazamento',
     ]);
+    for (const a of ['abrir_pedido_de_dados', 'abrir_caso_de_vazamento'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'dados_da_loja', prazoMin: 10 });
     for (const a of ['confirmar_notas', 'nao_conheco_nota', 'aceitar_diferenca', 'fechar_conciliacao'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', prazoMin: 15 });
     expect(ACOES.criar_tarefa).toMatchObject({ nivel: 'botao', permissao: 'checklist' });
     for (const a of ['corrigir_fiscal', 'corrigir_confirmados'] as const) expect(ACOES[a]).toMatchObject({ nivel: 'pin', permissao: 'conferencia_fiscal', prazoMin: 15 });

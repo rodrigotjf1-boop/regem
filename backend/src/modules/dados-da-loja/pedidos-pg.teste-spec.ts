@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { HOJE, LojaDeTeste, abrirALoja, celular, codigo, em, insere, novo } from './a-loja-de-teste.teste-spec';
 import { CONTAGEM_VAZIA } from './o-que-tem';
@@ -54,7 +55,7 @@ export function provaDosPedidos(url: () => string): void {
         })`),
       );
       expect(r).toMatchObject({
-        papel: 'presidente', hoje: '2027-05-19', total: 6, pagina: 1, oferecerCardapio: true, guarda: [{ lojaId: l.CENTRO, dias: 30 }],
+        papel: 'presidente', hoje: '2027-05-19', total: 6, pagina: 1, oferecerCardapio: true, guarda: [{ lojaId: l.CENTRO, dias: 30, registrado: false }],
         lojas: [{ id: l.CENTRO, nome: 'Loja Centro', hoje: '2027-05-19' }, { id: l.NORTE, nome: 'Loja Norte', hoje: '2027-05-19' }],
       });
     });
@@ -95,7 +96,7 @@ export function provaDosPedidos(url: () => string): void {
         ['Fabiana Luz', 'Gravação da câmera: salão. Pediu em 16/05', 'voce'], ['Um cliente, pelo WhatsApp', 'Pediu em 12/05', 'presidente'], ['Caio Moura', 'Cópia dos dados. Pediu em 06/05', 'voce'],
       ]);
       // Nem por erro de resposta: o nome de quem ela não atende, o que a pessoa quer, o que a loja tem e telefone nenhum.
-      const tudo = JSON.stringify(r);
+      const tudo = semSorteio(r);
       for (const segredo of ['Bruna', 'Teles', 'Apagar', 'cashback', 'pedidos"', 'Talita', 'Norte', ...Object.values(s.fones).map((x) => x.slice(-4))]) expect(tudo.replace('"pedidos":[', '')).not.toContain(segredo);
     });
 
@@ -144,11 +145,18 @@ export function provaDosPedidos(url: () => string): void {
     it('a de quem trabalhou na loja: o que vai na cópia, o que está com a contabilidade, e o contrato assinado no papel conta', async () => {
       const g = await gaveta(s.ids.caio);
       expect([g.topo.tom, g.topo.titulo, g.topo.texto]).toEqual(noDesenho(`topoPed(pedido('caio'))`));
-      expect(g.tem.itens.map((i) => [i.titulo, i.tom, i.destino])).toEqual(
+      // Marina é gerente e anotou o pedido: o salário e a proteção ficam de fora, e a gaveta diz (DP-4, depois do desenho). O resto é o do desenho.
+      const dos = (x: { titulo: string }) => x.titulo === 'Salário e proteção';
+      expect(g.tem.itens.filter(dos)).toEqual([
+        { titulo: 'Salário e proteção', detalhe: 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', tom: 'info', destino: 'Fica de fora' },
+      ]);
+      const doDesenho = g.tem.itens.filter((x) => !dos(x));
+      expect(doDesenho.map((i) => [i.titulo, i.tom, i.destino])).toEqual(
         noDesenho<string[][]>(`temDe(pedido('caio')).map(function (x) { return [x[0], x[2], x[3]]; })`).map((x) => [x[0], x[1], x[2].replace('contadora', 'contabilidade')]),
       );
-      expect(g.tem.itens.map((i) => i.detalhe)).toEqual([
-        '', 'De agosto de 2026 a abril de 2027', '9 meses', 'Só as dos últimos 90 dias. As outras já saíram', 'O Regem não guarda. Estão com Rita', 'Aparece na escala. Sai coberto',
+      expect(doDesenho.map((i) => i.detalhe)).toEqual([
+        'Sem o texto do contrato, que traz o salário', 'De agosto de 2026 a abril de 2027', '9 meses', 'Só as dos últimos 90 dias. As outras já saíram', 'O Regem não guarda. Estão com Rita',
+        'Aparece na escala. Sai coberto',
       ]);
       expect(g.acoes).toEqual(['lembrar', 'codigo', 'documento', 'cadastro', 'responder', 'fechar']);
       expect(g).toMatchObject({ quem: 'equipe', quer: 'copia', contagem: null, quemE: { estado: 'falta' }, tem: { titulo: 'O que vai na cópia' } });

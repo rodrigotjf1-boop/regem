@@ -12,11 +12,12 @@ import { TEXTOS, conflito, linhas, proibido, recusar } from './dados.comum';
 export const TENTATIVAS_DO_PIN = 5;
 
 /** Em que a pessoa está usando o PIN: cada um tem o seu teto (o do dia, por pessoa, soma todos). */
-export type AlvoDoPin = `pedido:${string}`;
+export type AlvoDoPin = `pedido:${string}` | `caso:${string}` | 'advogado:';
 
 /**
- * O PIN DE APROVAÇÃO no pedido de dados: apagar, entregar a cópia e entregar a gravação (CD-2, CD-7 e CD-10). Quem confere é o mesmo lugar de
- * sempre (`conferirPinDoMister`), e o PIN nunca é gravado, nem vai à auditoria.
+ * O PIN DE APROVAÇÃO no pedido de dados: apagar, entregar a cópia e entregar a gravação (CD-2, CD-7 e CD-10); e no caso de vazamento: mandar ao
+ * advogado, decidir não avisar e mudar o contato dele (CD-11 e CD-12). Quem confere é o mesmo lugar de sempre (`conferirPinDoMister`), e o PIN nunca
+ * é gravado, nem vai à auditoria.
  *
  * Chamar DEPOIS de tudo o que já impede (o papel, o pedido, a versão, a conferência de quem é, a frase escrita) e ANTES de qualquer efeito. A
  * tentativa é reservada na mesma instrução que confere o teto (V98): cinco pedidos juntos não passam pelo quinto lugar.

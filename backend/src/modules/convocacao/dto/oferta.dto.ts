@@ -25,9 +25,12 @@ export class RespostaDaOfertaDto {
 
 function frases(erros: ValidationError[]): string[] {
   const out: string[] = [];
-  for (const e of erros)
+  for (const e of erros) {
     for (const msg of Object.values(e.constraints ?? {}))
       out.push(/should not exist/.test(msg) ? `Campo que a tela não manda: "${e.property}".` : msg);
+    // O problema de um item de lista vem dentro dele: sem isto, a recusa saía sem o motivo. O mesmo em vários itens é dito uma vez.
+    if (e.children?.length) out.push(...new Set(frases(e.children)));
+  }
   return out;
 }
 

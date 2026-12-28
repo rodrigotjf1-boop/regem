@@ -19,6 +19,9 @@ const ferramenta = (name: string, description: string, params: Param[] = []) => 
   },
 });
 
+/** O pedido sobre os dados pessoais (CD4): o cardápio, onde o cliente apaga sozinho, ou o pedido anotado para a loja. */
+export const FERRAMENTA_DOS_DADOS = 'pedido_dos_dados';
+
 export const FERRAMENTAS_DO_ATENDENTE = [
   ferramenta(
     'consultar_loja',
@@ -150,6 +153,18 @@ export const FERRAMENTAS_DO_ATENDENTE = [
     'iniciar_pre_entrevista',
     'Começa (ou retoma) a pré-entrevista de quem quer trabalhar na loja: o Regem manda ele mesmo a mensagem (a abertura com os botões, ou a pergunta em que a pessoa parou) e faz as perguntas. Use só quando as instruções do assunto vaga de emprego mandarem. ok = true: já mandou (siga a orientacao). ok = false: siga a orientacao que voltar (o link da ficha ou o recado para o responsável).',
   ),
+  // CD4 (28/12/2026, `mockups/regem-dados-da-loja.html`): quem é a pessoa sai da ficha assinada (V79); a IA só diz o que o cliente pediu e se ele já
+  // escolheu que a loja faça. A resposta nunca traz se ele tem cadastro nem o que a loja tem dele (`dados-da-loja/pela-conversa.ts`).
+  ferramenta(
+    FERRAMENTA_DOS_DADOS,
+    'O cliente fala dos dados pessoais DELE: quer apagar os dados ou o cadastro, quer uma cópia ou saber o que a loja tem dele, quer corrigir um dado, ou não quer mais receber ofertas. Devolve o paraOCliente e a orientacao: siga os dois. Na primeira vez só oferece o caminho (anotado = false); o pedido só fica anotado com aLojaFaz = true. Não serve para cancelar nem mudar pedido de comida.',
+    [
+      ['quer', 'Um destes: apagar, copia (uma cópia, ou saber o que a loja tem dele), corrigir ou ofertas (não quer mais receber promoção). Vazio se ele ainda não disse o que quer', 'string'],
+      ['aLojaFaz', 'true só depois que ele disse que prefere que a loja faça, ou respondeu que pode anotar; na primeira vez, false', 'boolean'],
+      ['quem', 'cliente (o normal), candidato (mandou ficha para trabalhar na loja) ou equipe (trabalha ou já trabalhou na loja)', 'string'],
+      ['nome', 'O nome que ele disse nesta conversa. Vazio se não disse', 'string'],
+    ],
+  ),
 ];
 
 /**
@@ -250,6 +265,7 @@ export type PedidoDaFerramenta =
   | { rota: 'recado' | 'recado_da_cozinha'; query: Record<string, string>; corpo: Record<string, unknown> }
   | { rota: 'resumo'; query: Record<string, string>; corpo: Record<string, unknown> }
   | { rota: 'pre_entrevista' }
+  | { rota: 'dados_do_cliente'; corpo: Record<string, unknown> }
   | { rota: 'itens' | 'entrega' | 'nome' | 'pagamento' | 'registrar' | 'cancelar'; query: Record<string, string>; corpo: Record<string, unknown> };
 
 /**
@@ -353,6 +369,9 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
     case 'iniciar_pre_entrevista':
       // Nada do que a IA escreveu entra: a conversa (telefone, número da loja) vai pela ficha, no serviço.
       return { rota: 'pre_entrevista' };
+    case FERRAMENTA_DOS_DADOS:
+      // Também pela ficha: daqui só sai o que o cliente disse que quer.
+      return { rota: 'dados_do_cliente', corpo: { quer: texto(i.quer), aLojaFaz: booleano(i.aLojaFaz), quem: texto(i.quem), nome: texto(i.nome) } };
     default:
       return null;
   }

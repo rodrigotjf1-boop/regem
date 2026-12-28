@@ -3,19 +3,19 @@ import { join } from 'node:path';
 import { mudancaPeloApp } from '../../ponte-chat/mudanca-pelo-app';
 import { CATALOGO_DA_AVALIACAO, NOME_DOS_GRUPOS, SITUACOES_QUE_CONVERSAM } from './catalogo';
 
-// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 95
+// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 96
 // situações (a C17, 06/12/2026: atrasando com a cozinha cheia; a C18, 06/12: atrasando com chuva; o grupo G, 09/12: o chat do iFood e
 // da 99 pela ponte — Q9; A15, B18–B20 e C19–C21, 23/12: as duas primeiras noites da loja-piloto só com o Regem; A16, C22 e C23, 24/12: a terceira noite;
-// G8 a G10, 25/12: o que o cliente pede à cozinha pelo chat do iFood; B21, 25/12: o prêmio da fidelidade), uma linha cada, com o cliente simulado de quem conversa e o
+// G8 a G10, 25/12: o que o cliente pede à cozinha pelo chat do iFood; B21, 25/12: o prêmio da fidelidade; E9, 28/12: a cópia dos dados), uma linha cada, com o cliente simulado de quem conversa e o
 // motivo de quem fica fora.
 describe('o catálogo da avaliação do atendente', () => {
   const doc = readFileSync(join(__dirname, '../../../../../docs/atendimento-situacoes.md'), 'utf8');
   const idsDoDoc = [...doc.matchAll(/^\| ([A-G]\d{1,2}) \|/gm)].map((m) => m[1]);
 
-  it('as 95 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
+  it('as 96 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
     const ids = CATALOGO_DA_AVALIACAO.map((s) => s.id);
-    expect(ids).toHaveLength(95);
-    expect(new Set(ids).size).toBe(95);
+    expect(ids).toHaveLength(96);
+    expect(new Set(ids).size).toBe(96);
     expect(ids).toEqual(idsDoDoc);
     for (const s of CATALOGO_DA_AVALIACAO) {
       expect(s.id.startsWith(s.grupo)).toBe(true);
@@ -35,7 +35,12 @@ describe('o catálogo da avaliação do atendente', () => {
         expect(s.cliente?.objetivo.trim()).toBeTruthy();
       }
     }
-    expect(SITUACOES_QUE_CONVERSAM.length).toBe(81);
+    expect(SITUACOES_QUE_CONVERSAM.length).toBe(82);
+  });
+
+  it('os dados pessoais (E7 e E9): o atendente anota o pedido para a loja, sem a equipe', () => {
+    const quer = Object.fromEntries(CATALOGO_DA_AVALIACAO.flatMap((s) => (s.resolveu.tipo === 'pedido_dos_dados' ? [[s.id, [s.resolveu.quer, s.equipe, s.preparo]]] : [])));
+    expect(quer).toEqual({ E7: ['apagar', { abre: false }, 'nada'], E9: ['copia', { abre: false }, 'nada'] });
   });
 
   it('as noites de 21 e 22/12/2026: o número do pedido só na fala de quem tem o pedido do preparo, e o que cada uma confere', () => {

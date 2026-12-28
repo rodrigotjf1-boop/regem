@@ -16,7 +16,7 @@ import { texto2 } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { BuscaDaEquipe, JaTemIgual, pedidoIgual, type PedidoIgual } from './dialogos-da-loja';
-import { Campo, CampoDoDia, Escolhas, ligado, useEnvio, type DoDialogo } from './pecas';
+import { Campo, CampoDoDia, Escolhas, ligado, recadoDoPe, useEnvio, type DoDialogo } from './pecas';
 
 const SELECIONA = 'flex h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2';
 
@@ -55,13 +55,14 @@ export function AlguemPediu({
   const hojeLa = lojas.find((l) => l.id === f.lojaId)?.hoje ?? hoje;
   const falta = faltaNoPedido(f, hojeLa);
   const erro = tentou ? falta : {};
+  const recado = recadoDoPe(erro, envio.erro);
   const cadastro = pedeCadastro(f);
   const daEquipe = f.quem === 'equipe' && presidente;
 
   const guardar = () => {
     setTentou(true);
     setIgual(null);
-    if (Object.keys(falta).length) return envio.setErro('Confira os campos marcados.');
+    if (Object.keys(falta).length) return envio.setErro('');
     void envio.mandar(
       () => apiDados.criar(corpoDoPedido(f, chave)),
       (r) => {
@@ -159,18 +160,24 @@ export function AlguemPediu({
             <Campo id="dados-onde" rotulo="Qual câmera" dica="Salão, caixa, entrada." erro={erro.gravadoOnde}>
               <Input id="dados-onde" value={f.gravadoOnde} maxLength={60} autoComplete="off" onChange={(e) => mudar({ gravadoOnde: e.target.value })} {...ligado('dados-onde', { dica: true, erro: erro.gravadoOnde })} />
             </Campo>
-            <Campo id="dados-guarda" rotulo="Por quantos dias o gravador guarda" dica="É esse dia que manda no prazo: depois dele, a gravação some." erro={erro.guardaDias}>
-              <Input
-                id="dados-guarda"
-                className="max-w-28"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={String(GUARDA_MAX).length}
-                value={f.guardaDias}
-                onChange={(e) => mudar({ guardaDias: soNumeros(e.target.value, 3) })}
-                {...ligado('dados-guarda', { dica: true, erro: erro.guardaDias })}
-              />
-            </Campo>
+            {f.guardaRegistrada ? (
+              <Faixa tom="info">
+                O gravador desta loja guarda {f.guardaDias} dias, como está em Câmeras. É esse dia que manda no prazo: depois dele, a gravação some.
+              </Faixa>
+            ) : (
+              <Campo id="dados-guarda" rotulo="Por quantos dias o gravador guarda" dica="É esse dia que manda no prazo: depois dele, a gravação some." erro={erro.guardaDias}>
+                <Input
+                  id="dados-guarda"
+                  className="max-w-28"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={String(GUARDA_MAX).length}
+                  value={f.guardaDias}
+                  onChange={(e) => mudar({ guardaDias: soNumeros(e.target.value, 3) })}
+                  {...ligado('dados-guarda', { dica: true, erro: erro.guardaDias })}
+                />
+              </Campo>
+            )}
           </fieldset>
         )}
         <Campo id="dados-por-onde" rotulo="Por onde pediu">
@@ -188,7 +195,7 @@ export function AlguemPediu({
               id="dados-loja"
               className={SELECIONA}
               value={f.lojaId}
-              onChange={(e) => mudar({ lojaId: e.target.value, guardaDias: String(guardaDaLoja(guarda, e.target.value)) })}
+              onChange={(e) => mudar({ lojaId: e.target.value, ...guardaDaLoja(guarda, e.target.value) })}
               {...ligado('dados-loja', { erro: erro.lojaId })}
             >
               <option value="">Escolha a loja</option>
@@ -212,9 +219,9 @@ export function AlguemPediu({
         />
         <p className={`text-xs ${texto2}`}>Não peça foto de documento.</p>
         {igual && <JaTemIgual igual={igual} aoAbrir={aoAbrir} />}
-        {envio.erro && (
+        {recado && (
           <Faixa tom="critico" aoVivo>
-            {envio.erro}
+            {recado}
           </Faixa>
         )}
       </form>

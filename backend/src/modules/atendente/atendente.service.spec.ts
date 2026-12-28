@@ -12,6 +12,8 @@ import { INSTRUCAO_DO_ASSUNTO, LINHA_DO_TESTE_CALADO, SISTEMA_DA_CONFERENCIA } f
 import { __testeDaConversaCalada, estaCalada, marcarCalada } from '../whatsapp/conversa-calada';
 import { AGENTE_ATENDENTE } from '../agentes/agentes.regras';
 import { AgentesService } from '../agentes/agentes.service';
+import { anotado, oferecerOCardapio, semAnotar } from '../dados-da-loja/pela-conversa';
+import { ANOTOU, SO_OFERECEU } from './os-dados-na-vez';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1364,5 +1366,124 @@ describe('a fala que não espera a IA: o Regem chama a equipe antes de ela respo
     await m.servico.responder({ ...msg, texto: 'passei mal o endereço, é rua 12' });
     expect(m.executadas).toEqual([]);
     expect(falaParaAIa(m.perguntas[0])).toBe('passei mal o endereço, é rua 12');
+  });
+
+  it('os dados pessoais fora do WhatsApp: a equipe é chamada na hora, como sempre, e a ferramenta não entra', async () => {
+    for (const instancia of ['ig:178414', 'fb:102030', 'cm:179001', 'chat:6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f']) {
+      const m = montar([texto('Passei à loja, e uma pessoa vai responder.')], { dados: naFila });
+      await m.servico.responder({ ...msg, provedor: 'instagram', instancia, de: instancia, phoneNumberId: undefined, conversa: null, texto: 'apaga os meus dados' });
+      expect([instancia, chamadas(m).length]).toEqual([instancia, 1]);
+      expect(falaParaAIa(m.perguntas[0])).toContain('JÁ chamou a equipe');
+      expect([instancia, m.executadas]).toEqual([instancia, ['chamar_atendente']]);
+    }
+  });
+});
+
+// CD4 (`mockups/regem-dados-da-loja.html`): no WhatsApp, quem atende o pedido sobre os dados é a IA, com a ferramenta `pedido_dos_dados`; o Regem
+// confere no fim, e a equipe só é chamada quando isso não aconteceu.
+describe('os dados pessoais, no WhatsApp: a ferramenta atende e o Regem confere', () => {
+  afterEach(() => {
+    esquecerAndamentos();
+    __testeDaConversaCalada.limpar();
+  });
+
+  const LINK = 'https://app.exemplo.com/c/tok';
+  const oferta = { ...oferecerOCardapio(), link: LINK };
+  const falaParaAIa = (p: any) => String(p.messages[p.messages.length - 1].content[0].text);
+  const chamadas = (m: any) => m.entradas.filter(([nome]: any[]) => nome === 'chamar_atendente').map(([, e]: any[]) => e);
+  const que = (daFerramenta: any) => (nome: string) => (nome === 'pedido_dos_dados' ? daFerramenta : nome === 'chamar_atendente' ? { ok: true, id: 'caso-1' } : undefined);
+  const apaga = { ...msg, texto: 'quero que vocês apaguem os meus dados' };
+  const ofereceu = { pergunta: apaga.texto, resposta: `${oferta.paraOCliente}\n${LINK}`, consultas: [SO_OFERECEU], hora: '20:00' };
+  const pedir = (aLojaFaz = false) => usar('pedido_dos_dados', { quer: 'apagar', aLojaFaz, quem: 'cliente', nome: '' });
+
+  it('a oferta: a equipe não é chamada antes, a IA recebe o aviso, e o link sai mesmo quando ela o esquece', async () => {
+    for (const dita of [`${oferta.paraOCliente}\n${LINK}`, oferta.paraOCliente!]) {
+      const m = montar([pedir(), texto(dita)], { dados: que(oferta) });
+      const trilha = await m.servico.responder(apaga);
+      expect(m.executadas).toEqual(['pedido_dos_dados']);
+      expect(falaParaAIa(m.perguntas[0])).toContain('A equipe NÃO foi chamada por isto');
+      expect(m.respondidos).toHaveLength(1);
+      expect(m.respondidos[0].texto).toBe(`${oferta.paraOCliente}\n${LINK}`);
+      expect(m.guardados[0][2].consultas).toEqual([SO_OFERECEU]);
+      expect(trilha).toMatchObject({ trava: null, falha: null });
+    }
+  });
+
+  it('o link vai de novo mesmo já tendo ido antes na conversa: é ele o caminho para apagar', async () => {
+    const antes = { pergunta: 'oi', resposta: `Oi! O cardápio está aqui: ${LINK}`, consultas: ['consultar_loja'], hora: '19:00' };
+    const m = montar([pedir(), texto(`${oferta.paraOCliente}\n${LINK}`)], { dados: que(oferta), memoria: [antes] });
+    await m.servico.responder(apaga);
+    expect(m.respondidos[0].texto).toContain(LINK);
+  });
+
+  it('"façam vocês": a mensagem seguinte leva o lembrete, e o pedido fica anotado', async () => {
+    const m = montar([pedir(true), texto(anotado().paraOCliente!)], { dados: que(anotado()), memoria: [ofereceu] });
+    const trilha = await m.servico.responder({ ...msg, texto: 'façam vocês' });
+    expect(falaParaAIa(m.perguntas[0])).toContain('nada foi anotado ainda');
+    expect(m.entradas).toEqual([['pedido_dos_dados', { quer: 'apagar', aLojaFaz: true, quem: 'cliente', nome: '' }]]);
+    expect(m.respondidos[0].texto).toBe(anotado().paraOCliente);
+    expect(m.guardados[0][2].consultas).toEqual([ANOTOU]);
+    expect(trilha.trava).toBeNull();
+  });
+
+  it('disse "anotei" sem chamar a ferramenta: o rascunho não sai, e a segunda tentativa anota de verdade', async () => {
+    const m = montar([texto(anotado().paraOCliente!), pedir(true), texto(anotado().paraOCliente!)], { dados: que(anotado()), memoria: [ofereceu] });
+    const trilha = await m.servico.responder({ ...msg, texto: 'pode ser vocês' });
+    expect(falaParaAIa(m.perguntas[1])).toContain('não passou por pedido_dos_dados');
+    expect(m.executadas).toEqual(['pedido_dos_dados']);
+    expect(m.respondidos).toHaveLength(1);
+    expect(trilha).toMatchObject({ trava: 'dados_sem_ferramenta', falha: null });
+  });
+
+  it('nem na segunda: a equipe é chamada com o assunto certo, e o cliente nunca lê "já apaguei"', async () => {
+    const m = montar([texto('Claro!'), texto('Pronto, já apaguei os seus dados!')], { dados: que(oferta) });
+    const trilha = await m.servico.responder(apaga);
+    expect(chamadas(m)).toEqual([expect.objectContaining({ tipo: 'humano', mensagem: expect.stringContaining(`"${apaga.texto}"`) })]);
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toContain('Já chamei alguém da equipe');
+    expect(trilha).toMatchObject({ trava: 'dados_sem_ferramenta', falha: 'dados_sem_ferramenta' });
+    expect(m.guardados).toEqual([]);
+  });
+
+  it('a ferramenta não deu e a IA chamou a equipe: a resposta dela sai, sem segunda chamada', async () => {
+    const m = montar([pedir(true), usar('chamar_atendente', { tipo: 'humano', mensagem: 'x' }), texto('Passei os seus dados à equipe, que responde por aqui.')], { dados: que(semAnotar('falha')) });
+    const trilha = await m.servico.responder(apaga);
+    expect(chamadas(m)).toHaveLength(1);
+    expect(m.respondidos[0].texto).toBe('Passei os seus dados à equipe, que responde por aqui.');
+    expect(trilha).toMatchObject({ trava: null, falha: null });
+  });
+
+  it('a IA caiu: a equipe é chamada com o assunto dos dados, uma vez só', async () => {
+    const m = montar([new FalhaDaIa('indisponivel', 'lojista')], { dados: que(oferta) });
+    await m.servico.responder(apaga);
+    expect(chamadas(m)).toEqual([expect.objectContaining({ mensagem: expect.stringContaining('dados') })]);
+    expect(m.chamados).toEqual([]);
+    expect(m.respondidos[0].texto).toContain('Já chamei alguém da equipe');
+  });
+
+  it('chegou ENQUANTO a IA respondia: a ferramenta cuidou, ninguém é chamado; não cuidou, a equipe é', async () => {
+    for (const cuidou of [true, false]) {
+      esquecerAndamentos();
+      const m = montar(cuidou ? [texto('Temos coca sim!'), pedir(), texto(`${oferta.paraOCliente}\n${LINK}`)] : [texto('Temos coca sim!'), texto('Temos coca sim!')], { dados: que(oferta) });
+      await entregarSegurando(msg, async () => true);
+      await entregarSegurando({ ...msg, texto: 'e apaga os meus dados por favor', mensagemId: 'w2' }, async () => true);
+      await m.servico.responder(msg);
+      expect([cuidou, chamadas(m).length]).toEqual([cuidou, cuidou ? 0 : 1]);
+      expect(m.respondidos).toHaveLength(1);
+    }
+  });
+
+  it('na conversa de teste do WhatsApp, o mesmo caminho', async () => {
+    const instancia = chaveDoTeste('6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f');
+    const m = montar([pedir(), texto(`${oferta.paraOCliente}\n${LINK}`)], { dados: que(oferta) });
+    await m.servico.responder({ ...msg, provedor: 'evolution', instancia, de: instancia, conversa: null, texto: apaga.texto });
+    expect(m.executadas).toEqual(['pedido_dos_dados']);
+  });
+
+  it('a mensagem seguinte sobre outra coisa segue normal: nada é refeito e ninguém é chamado', async () => {
+    const m = montar([usar('buscar_no_cardapio', { busca: 'coca' }), texto('Temos coca sim! Anotei aqui: 1 Coca.')], { memoria: [ofereceu] });
+    const trilha = await m.servico.responder(msg);
+    expect(m.executadas).toEqual(['buscar_no_cardapio']);
+    expect(trilha).toMatchObject({ trava: null, falha: null });
   });
 });

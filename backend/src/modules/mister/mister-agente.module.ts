@@ -84,6 +84,7 @@ import { MisterRecebiveisService } from './mister-recebiveis.service';
 import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
+import { MisterDadosService } from './mister-dados.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
@@ -237,6 +238,8 @@ import { MisterModule } from './mister.module';
     MisterGovernoService,
     MisterGovernoPapelService,
     MisterGovernoAvisosService,
+    // Dados pessoais e câmeras da loja, fase CD4: a consulta, o pedido e o caso que a pessoa dita. O módulo da área é só da nuvem e é achado na hora.
+    MisterDadosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

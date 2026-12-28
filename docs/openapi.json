@@ -42657,6 +42657,758 @@
         ]
       }
     },
+    "/api/v1/dados-da-loja/cameras": {
+      "get": {
+        "operationId": "CamerasController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cameras"
+        ]
+      },
+      "put": {
+        "operationId": "CamerasController_mudar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cameras"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/cameras/acerto": {
+      "post": {
+        "operationId": "CamerasController_acertar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cameras"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/cameras/conferi": {
+      "post": {
+        "operationId": "CamerasController_conferi",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cameras"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/cameras/fotos/{id}": {
+      "get": {
+        "operationId": "CamerasController_foto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cameras"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/placa": {
+      "get": {
+        "operationId": "CamerasController_placa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cameras"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos": {
+      "get": {
+        "operationId": "CasosController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      },
+      "post": {
+        "operationId": "CasosController_abrir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/opcoes": {
+      "get": {
+        "operationId": "CasosController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}": {
+      "get": {
+        "operationId": "CasosController_ver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/registro": {
+      "get": {
+        "operationId": "CasosController_registro",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/anexos/{anexoId}": {
+      "get": {
+        "operationId": "CasosController_anexo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anexoId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/passo": {
+      "post": {
+        "operationId": "CasosController_passo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/desmarcar": {
+      "post": {
+        "operationId": "CasosController_desmarcar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/sessoes": {
+      "post": {
+        "operationId": "CasosController_sessoes",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/aparelho": {
+      "post": {
+        "operationId": "CasosController_aparelho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/pins": {
+      "post": {
+        "operationId": "CasosController_pins",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/fotos": {
+      "post": {
+        "operationId": "CasosController_fotos",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/respostas": {
+      "post": {
+        "operationId": "CasosController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/corrigir": {
+      "post": {
+        "operationId": "CasosController_corrigir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/dms": {
+      "post": {
+        "operationId": "CasosController_dms",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/advogado": {
+      "post": {
+        "operationId": "CasosController_advogado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/avisei": {
+      "post": {
+        "operationId": "CasosController_avisei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/nao-avisar": {
+      "post": {
+        "operationId": "CasosController_naoAvisar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/declarei": {
+      "post": {
+        "operationId": "CasosController_declarei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/casos/{id}/completei": {
+      "post": {
+        "operationId": "CasosController_completei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Casos"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/advogado": {
+      "get": {
+        "operationId": "AdvogadoDosDadosController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AdvogadoDosDados"
+        ]
+      },
+      "put": {
+        "operationId": "AdvogadoDosDadosController_salvar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AdvogadoDosDados"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/folha": {
+      "get": {
+        "operationId": "FolhaController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Folha"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/folha/conferi": {
+      "post": {
+        "operationId": "FolhaController_conferi",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Folha"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/folha/pdf": {
+      "get": {
+        "operationId": "FolhaController_pdf",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Folha"
+        ]
+      }
+    },
     "/api/v1/publico/dados/{endereco}": {
       "get": {
         "operationId": "CopiaPublicaController_ver",

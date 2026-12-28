@@ -38,7 +38,7 @@ import {
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { contaPodeIrA, contaSoNaConversa, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, prazoDoAvisoDaConta, seNinguemResponderAConta } from './mister-avisos-contas';
-import { dadosPodeIrA, ehDoPedidoDeDados, prazoDoAvisoDosDados, semRespostaNosDados } from './mister-avisos-dados-da-loja';
+import { dadosPodeIrA, ehDosDados, prazoDoAvisoDosDados, semRespostaNosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, prazoDoAvisoDaSaude, saudePodeIrA, semRespostaNaSaude } from './mister-avisos-saude';
 import { ehAvisoDoLeitor, leitorPodeIrA, prazoDoAvisoDoLeitor, semRespostaDoLeitor } from './mister-avisos-leitor';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
@@ -377,7 +377,7 @@ export class MisterParaVoceService {
       situacao,
       tipo: a.tipo,
       // O prazo do pedido de dados sai no mesmo tipo dos papéis da loja, mas o assunto é outro.
-      area: areaDoAviso(ehDoPedidoDeDados(a) ? 'dados_pedido_pronto' : a.tipo),
+      area: areaDoAviso(ehDosDados(a) ? 'dados_pedido_pronto' : a.tipo),
       unidadeId: a.unidadeId,
       loja: null,
       obrigatorio,
@@ -966,7 +966,7 @@ const frase = (t: string | null): string => {
 function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
-  if (ehDoPedidoDeDados(a)) return prazoDoAvisoDosDados(a);
+  if (ehDosDados(a)) return prazoDoAvisoDosDados(a);
   if (ehAvisoDaSaude(a.tipo)) return prazoDoAvisoDaSaude(a);
   if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a));

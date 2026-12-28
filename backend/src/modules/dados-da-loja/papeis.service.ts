@@ -1,19 +1,21 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, StreamableFile } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { disposicaoDoArquivo } from '../contratacao/contratacao.controller';
 import { lerArquivo } from './arquivo-guardado';
 import { campos, secao } from './copia-blocos';
 import { gerarFolha } from './copia-pdf';
 import { TEXTOS, conflito, exigirPresidente, lerEventos, naoAchei } from './dados.comum';
 import * as f from './dados.frases';
+import { COM_O_ANO } from './dados.frases';
 import { umPedido } from './pedido-lido';
 import { PedidosLeituraService } from './pedidos-leitura.service';
 
 export interface Papel { nome: string; mime: string; bytes: Buffer }
+/** O arquivo como a rota o devolve. */
+export const baixar = (p: Papel) => new StreamableFile(p.bytes, { type: p.mime, disposition: disposicaoDoArquivo(p.nome), length: p.bytes.length });
 
-/** Um "hoje" que nunca é o do pedido: as datas da prova saem sempre com o ano. */
-const COM_O_ANO = '0000-01-01';
 
 /** OS PAPÉIS QUE O PRESIDENTE BAIXA: a cópia para imprimir, o pedido assinado da polícia ou da Justiça e a prova do que foi feito. */
 @Injectable()
@@ -68,4 +70,4 @@ export class PapeisService {
   }
 }
 
-const EXTENSAO: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+export const EXTENSAO: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };

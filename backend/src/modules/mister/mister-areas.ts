@@ -73,6 +73,9 @@ const DO_AVISO: Record<string, Area> = {
   // Dados pessoais da loja (CD1): a gerência faz a parte dela e não vê a área Jurídico.
   dados_parte_da_loja: 'Tecnologia e dados',
   dados_pedido_pronto: 'Tecnologia e dados',
+  dados_caso: 'Tecnologia e dados',
+  dados_cameras: 'Tecnologia e dados',
+  dados_folha: 'Tecnologia e dados',
   // Quando o fiscal chega (QF1 e QF2).
   fiscal_na_loja: 'Licenças e vistorias',
   papel_do_fiscal: 'Licenças e vistorias',
@@ -158,5 +161,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   certidao_nao_saiu: 'Contabilidade',
   publicacao_da_empresa: 'Jurídico',
   publicacao_nao_e: 'Jurídico',
+  abrir_pedido_de_dados: 'Tecnologia e dados',
+  abrir_caso_de_vazamento: 'Tecnologia e dados',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

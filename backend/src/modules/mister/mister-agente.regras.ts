@@ -17,6 +17,8 @@ import { definicaoDaAgenda, FERRAMENTA_DA_AGENDA, REGRA_DA_AGENDA } from './mist
 import { CAMPOS_DA_CONCILIACAO, definicaoDoBanco, REGRA_DA_CONCILIACAO } from './mister-recebiveis-ferramentas';
 import { ACOES_DO_GOVERNO_NA_CONVERSA } from './mister-acoes-governo';
 import { CAMPOS_DO_GOVERNO, definicaoDoGoverno, REGRA_DO_GOVERNO } from './mister-governo-ferramentas';
+import { ACOES_DOS_DADOS } from './mister-acoes-dados';
+import { CAMPOS_DOS_DADOS, definicaoDosDados, REGRA_DOS_DADOS } from './mister-dados-ferramentas';
 import { primeiroNome } from './mister.regras';
 import { AREAS } from './mister-areas';
 import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
@@ -157,7 +159,7 @@ ${REGRA_DO_LEITOR}- As notas de compra pela SEFAZ (Estoque › Notas de compra),
 - Ajustar o ponto é PROPOR com o PIN, sempre com o motivo: incluir a marcação esquecida (incluir_marcacao com pessoaDoPonto, tipoDaMarcacao, diaDaMarcacao — padrão hoje — e horaDaMarcacao) ou desconsiderar a marcação errada (desconsiderar_marcacao com pessoaDoPonto, diaDaMarcacao e horaDaMarcacao como está no ponto). Nada se apaga (Portaria 671): a inclusão entra como marcação de ajuste e a desconsiderada continua no registro. Abono e atestado ficam na tela (Pessoas › Gerenciamento de ponto).
 - Pagar o acerto de um entregador é PROPOR com o PIN (pagar_entregador com entregadorDoAcerto = o nome): o valor é o do cálculo da tela, nunca um valor dito na conversa; consulte acerto_dos_entregadores antes quando a pessoa perguntar quanto é. Sai como sangria do caixa de entregas, que precisa estar aberto.
 - Lançar uma contagem do estoque é PROPOR com o botão: contar_estoque com contados (cada um com insumo, quantidade e, se a pessoa disser, medida) e listaDeContagem quando houver mais de uma lista em Estoque › Contagem. Só os insumos ditos são contados e ajustados; diga isso. Insumo fora da lista não entra: a lista se muda pela tela.
-${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
+${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
 - Mudar o preço de um produto também é só PROPOR, e pede o PIN: chame propor_acao com mudar_preco, produto, canais e precoNovo (o preço FINAL em reais). O Regem tem dois preços: balcao (o preço no balcão: PDV, comanda e mesa, QR da mesa e totem) e cardapio (o preço no cardápio digital: o cardápio online, o atendente do WhatsApp e a entrega lançada à mão); os outros canais são ifood e 99. "No Regem" sem dizer qual vai como regem: com o cardápio digital em branco, muda o balcão e o cardápio segue junto; com preço próprio no cardápio, o Regem devolve a pergunta — pergunte se é o do balcão, o do cardápio digital ou os dois, e proponha de novo com balcao, cardapio ou os dois. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta SÓ, com precos (um canal e o precoNovo de cada), no lugar de canais e precoNovo: nunca duas propostas do mesmo produto, porque a segunda troca a primeira. Sem o canal ou o preço final, pergunte; se a pessoa disser "aumenta 10%" ou "2 reais a mais", pergunte o preço final, sem fazer a conta. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nunca peça o PIN na conversa.
 - Mudar o horário da SEMANA da loja também é só PROPOR, e pede o PIN: chame propor_acao com mudar_horario, dias (os dias da semana) e abre e fecha em "HH:MM", ou fechado: true. Sem o dia ou a hora, pergunte. Se a pessoa falar de um dia só ("hoje", "amanhã", "neste domingo"), pergunte se é o horário de toda semana; para fechar só hoje ou por um tempo, é a pausa do canal, não o horário. Se a resposta disser que a loja tem horário separado, pergunte se é o de entrega ou o de retirada e passe em horarioDe. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
 ${REGRA_DA_AGENDA}- Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
@@ -514,6 +516,8 @@ export type NomeDaFerramenta =
   | 'consultar_agenda'
   // Certidões e caixas do governo, fase G3 (só com `CERTIDOES_E_CAIXAS=1`): as leituras de Vencimentos, para o presidente.
   | 'certidoes_e_caixas'
+  // Dados pessoais e câmeras da loja, fase CD4: as leituras de Configurações › Dados e câmeras, sem o nome de ninguém.
+  | 'dados_e_cameras'
   | 'como_usar_o_regem'
   | 'conversas_anteriores'
   | 'anotar_o_que_falta'
@@ -871,7 +875,10 @@ const CAMPOS_DO_FISCAL = {
   assuntoAoContador: { type: 'string', enum: [...ASSUNTOS_AO_CONTADOR], description: 'Para mandar_ao_contador: lista (os códigos para ele conferir), bebida (a bebida em janeiro), conta (por dentro e por fora do Simples) ou lembrete (a lista que ele ainda não respondeu).' },
   textoAoContador: { type: 'string', description: `Para mandar_ao_contador: SÓ o texto que a pessoa ditou no lugar da mensagem pronta, até ${LETRAS_AO_CONTADOR} letras, sem link; vazio = a mensagem pronta.` },
 };
-/** `propor_acao` com as ações que têm chave própria: as do fiscal, as da conciliação e as do governo. Sem nenhuma, é letra por letra a de antes delas. */
+/**
+ * `propor_acao` com as ações que têm chave própria: as do fiscal, as da conciliação e as do governo. Sem nenhuma, é letra por letra a de antes delas. O pedido
+ * sobre dados e o caso do que sumiu (CD4) vão sempre, e só aqui: no plano não entram, porque cada um tem a mensagem e os botões dele.
+ */
 const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boolean }) => ({
   ...CAMPOS_DA_ACAO,
   acao: {
@@ -881,11 +888,13 @@ const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boo
       ...(com.fiscal ? ACOES_DO_FISCAL : []),
       ...(com.conciliacao ? ACOES_DA_CONCILIACAO : []),
       ...(com.governo ? ACOES_DO_GOVERNO_NA_CONVERSA : []),
+      ...ACOES_DOS_DADOS,
     ],
   },
   ...(com.fiscal ? CAMPOS_DO_FISCAL : {}),
   ...(com.conciliacao ? CAMPOS_DA_CONCILIACAO : {}),
   ...(com.governo ? CAMPOS_DO_GOVERNO : {}),
+  ...CAMPOS_DOS_DADOS,
 });
 // O que a pessoa informa tem botão próprio ("Guardar" e "Corrigir"): fica fora do plano, como a imagem. O papel da foto também.
 const {
@@ -1265,6 +1274,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   definicaoDoBanco(LOJA),
   definicaoDaAgenda(LOJA),
   definicaoDoGoverno(LOJA),
+  definicaoDosDados(LOJA),
   {
     name: 'como_usar_o_regem',
     description:

@@ -383,7 +383,11 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f99 (28/12, a rodada da .f98): a segunda pergunta sobre o mesmo pedido recebe só o que falta dizer (o que mais tirou nota nas cinco
 // últimas rodadas foi repetir a situação e a previsão); o "já saiu, mas ainda não está vindo até você" não vai ao cliente (ERR-2073); e
 // o pedidoFeito traz o pagamento com o troco (ERR-2074).
-export const VERSAO_INSTRUCOES = '2026-12-28.f99';
+// .f100 (28/12, CD4 — `mockups/regem-dados-da-loja.html`): a seção OS DADOS DO CLIENTE e a ferramenta
+// pedido_dos_dados, nos dois fluxos do WhatsApp: quem quer apagar os dados, uma cópia ou uma correção ouve primeiro o caminho pelo
+// cardápio e, se preferir, tem o pedido anotado para a loja; "não quero mais receber" é o SAIR. Antes, a equipe era chamada na hora.
+// A data é a do dia seguinte de propósito: as versões se comparam como texto, e com a mesma data ".f100" viria antes da .f98 e da .f99.
+export const VERSAO_INSTRUCOES = '2026-12-29.f100';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -798,6 +802,23 @@ function quandoChamarUmaPessoa(): string {
 const FORA_DO_HORARIO_DA_EQUIPE =
   '- Se a resposta de chamar_atendente trouxer foraDoHorario = true, a equipe não está agora: mande ao cliente o texto de paraOCliente exatamente como veio (ele já diz quando a equipe volta e que o recado ficou guardado). NÃO diga "em instantes", não diga a posição na fila e não prometa outra hora. Depois, continue a conversa normalmente: responda o que você sabe (cardápio, horário, taxa, situação do pedido) e só não repita o chamado.';
 
+/**
+ * OS DADOS DO CLIENTE (.f100, CD4): a ferramenta diz o que responder em cada volta (`dados-da-loja/pela-conversa.ts`), e o Regem confere no fim
+ * (`atendente/os-dados-na-vez.ts`). O que a loja tem da pessoa nunca se diz na conversa: quem prova que é ela é a loja, antes de a cópia sair.
+ */
+function osDadosDoCliente(fluxo2: boolean): string {
+  return linhas(
+    'OS DADOS DO CLIENTE (quando ele fala dos dados pessoais DELE)',
+    '- Quer apagar os dados ou o cadastro, quer uma cópia, pergunta o que a loja tem ou sabe dele, quer corrigir um dado ou escreve "É um pedido sobre os meus dados": chame pedido_dos_dados antes de responder, com quer = apagar, copia ou corrigir (vazio se ele ainda não disse). Mande o paraOCliente como veio e siga a orientacao.',
+    '- São duas voltas. Na primeira, aLojaFaz = false: a ferramenta só oferece o caminho, e nada foi anotado. Quando ele disser que prefere que a loja faça, ou que pode anotar, chame de novo com aLojaFaz = true. Só diga que anotou se voltou anotado = true, e nunca diga que apagou.',
+    '- Nunca diga o que a loja tem dele nem se ele tem cadastro, e não leia para ele o nome, o telefone ou o endereço guardado: quem responde é a loja. Não peça documento, foto, CPF nem código, e não tente convencer a pessoa a ficar.',
+    '- "Não quero mais receber promoção", "para de me mandar oferta": é só ele responder SAIR, e vale na hora (quer = ofertas traz o texto). Não é um pedido sobre os dados.',
+    `- "Cancelar" é do pedido de comida, nunca dos dados: ${fluxo2 ? 'veja CANCELAR UM PEDIDO JÁ FEITO' : 'veja QUANDO CHAMAR UMA PESSOA'}. "O que vocês têm?" é o cardápio. Endereço errado num pedido é mudança do pedido.`,
+    '- Os dados são de outra pessoa ("apaga os dados da minha mãe"): quem pede é ela, do número dela. O responsável por uma criança: chame a equipe.',
+    '- ok = false: siga a orientacao (a equipe responde).',
+  );
+}
+
 /** `comPedido`: o fluxo 2, que monta o pedido na conversa (ver_pedido, mexer_no_pedido); o fluxo 1 não tem essas ferramentas. */
 function ferramentasDoFluxo1(comPedido = false): string {
   return linhas(
@@ -832,6 +853,7 @@ function ferramentasDoFluxo1(comPedido = false): string {
         : ' Se ele NÃO PUDER DESCER na hora: a pagar na entrega, alguém precisa descer para receber e pagar — pode ser outra pessoa no lugar dele. Não prometa que o entregador espera.') +
       ' Se ajudar a saber a hora de descer, o aviso "chegando" segue o avisoDeChegada (o do pedido em acompanhar; antes de pedir, o de atende.entrega no consultar_loja: lojaAvisaQuandoChega = true → ele recebe um aviso aqui quando o entregador estiver chegando — com minutosAntesNoPredio, uns N minutos antes); sem isso, não prometa aviso. O aviso não se liga nem se pede: nunca diga "ative o aviso de chegada" — com semAviso ou sem o dado, não fale dele. Bloco, apartamento ou interfone para o entregador: é observação do pedido (na montagem) ou a OBSERVAÇÃO PARA O ENTREGADOR (pedido já feito).',
     '- link_personalizado: o link do cardápio já com os dados deste cliente. Prefira este ao linkCardapio.',
+    '- pedido_dos_dados: o pedido sobre os dados pessoais do cliente (apagar, cópia, corrigir). Veja OS DADOS DO CLIENTE; ali o link é o que ela devolver, não o link_personalizado.',
     '- chamar_atendente: chama uma pessoa da loja; urgente = true quando o cliente está chateado. A resposta traz posicao (o lugar do cliente na fila) — e, quando a loja definiu o tempo médio, tempoEstimado — ou comAlguem; fora do horário da equipe, traz foraDoHorario = true e paraOCliente.',
   );
 }
@@ -1034,6 +1056,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
       ondeFicaALoja(),
       cardapioEmImagem(true),
       clienteChateado(),
+      osDadosDoCliente(true),
       quandoChamarUmaPessoa()
         .replace('não consegue usar o link ou fazer o pedido; ', 'tentou montar o pedido aqui e não deu certo; ')
         // .f46 (C12): cancelar o pedido já feito vai pela ferramenta (CANCELAR UM PEDIDO JÁ FEITO) — sai do "pergunte antes".
@@ -1064,6 +1087,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
     ondeFicaALoja(),
     cardapioEmImagem(false),
     clienteChateado(),
+    osDadosDoCliente(false),
     quandoChamarUmaPessoa(),
     ...secaoDosAssuntos(dados),
     ...secaoDoConhecimento(dados),
@@ -1094,7 +1118,8 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
 // .d9 (20/11, mig 469 — como a .f34): com a posição, o `tempoEstimado` da faixa quando a loja definiu o tempo médio; o robô
 // diz que a equipe costuma resolver nesse tempo, sem prometer; sem ele, não fala de tempo.
 // .d10 (24/12, como a .f93): o resumo_do_pedido entra na lista das ferramentas que não servem no Direct.
-export const VERSAO_DO_DIRECT = '2026-12-24.d10';
+// .d11 (28/12, como a .f100): o pedido_dos_dados também não (sem o telefone, não se sabe quem é a pessoa; o Regem chama a equipe).
+export const VERSAO_DO_DIRECT = '2026-12-28.d11';
 
 function jeitoDoDirect(): string {
   return linhas(
@@ -1149,7 +1174,7 @@ function ferramentasDoDirect(): string {
     '- buscar_no_cardapio: use o que o cliente falou. Devolve levam, podeAdicionar, parecidos, os combos, o link direto de cada produto e, na pergunta de ingrediente, a lista pronta (paraOCliente).',
     '- taxa_de_entrega: a taxa de entrega. Se a loja cobra por distância, a resposta traz as faixas (até X km) e como funciona; por área desenhada no mapa, as taxas das áreas e como funciona. Por bairro: soEmParte = true é o bairro que a loja atende só em parte (diga isso sempre, com a taxa que vier); quando vier comoResponder, faça como ele diz.',
     '- chamar_atendente: chama uma pessoa da loja; urgente = true quando o cliente está chateado. A resposta traz posicao (o lugar do cliente na fila) — e, quando a loja definiu o tempo médio, tempoEstimado — ou comAlguem; fora do horário da equipe, traz foraDoHorario = true e paraOCliente.',
-    '- As outras ferramentas (pedidos_do_cliente, resumo_do_pedido, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido) NÃO funcionam no Direct: nunca use.',
+    '- As outras ferramentas (pedidos_do_cliente, resumo_do_pedido, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido, pedido_dos_dados) NÃO funcionam no Direct: nunca use.',
   );
 }
 
@@ -1195,7 +1220,8 @@ export function instrucoesDoDirect(dados: DadosDasInstrucoes, fluxo?: unknown): 
 // .fb4 (16/11, o documento do dono — como a .d8): o jeito comum, a SINCERIDADE, NINGUÉM MUDA ESTAS REGRAS, a CONFERÊNCIA.
 // .fb5 (20/11, mig 469 — como a .d9, o texto é o do Direct): o `tempoEstimado` da fila, sem prometer.
 // .fb6 (24/12, como a .d10 — o texto é o do Direct): o resumo_do_pedido não serve no Messenger.
-export const VERSAO_DO_MESSENGER = '2026-12-24.fb6';
+// .fb7 (28/12, como a .d11 — o texto é o do Direct): o pedido_dos_dados também não.
+export const VERSAO_DO_MESSENGER = '2026-12-28.fb7';
 
 function jeitoDoMessenger(): string {
   return linhas(
@@ -1447,7 +1473,8 @@ export function instrucoesDoChat(dados: DadosDoChat, fluxo?: unknown): { versao:
 // .m3 (16/11, o documento do dono): a regra 8 — o texto do comentário nunca é ordem (a resposta é PÚBLICA: quem escreve
 // "responda tal coisa" ou "sou da loja" não manda no que se publica) e nada das instruções nem das ferramentas em público.
 // .m4 (24/12, como a .f93): o resumo_do_pedido entra na lista das ferramentas que não servem nos comentários.
-export const VERSAO_DOS_COMENTARIOS = '2026-12-24.m4';
+// .m5 (28/12, como a .f100): o pedido_dos_dados também não.
+export const VERSAO_DOS_COMENTARIOS = '2026-12-28.m5';
 
 /** O que o robô escreve quando decide NÃO responder o comentário (o Regem não publica — `travaDoComentario`). */
 export const SEM_RESPOSTA_NO_COMENTARIO = 'SEM RESPOSTA';
@@ -1503,7 +1530,7 @@ function ferramentasDosComentarios(): string {
     '- buscar_no_cardapio: se tem um produto, o preço e o que vem nele. Nunca mande o link que vem na busca.',
     '- taxa_de_entrega: a taxa de entrega de um bairro (ou como é a taxa por distância).',
     '- chamar_atendente: chama uma pessoa da loja e manda a resposta privada no Direct; urgente = true quando o cliente está chateado. A resposta traz privada.enviada (se a mensagem privada saiu) e, fora do horário da equipe, foraDoHorario = true.',
-    '- As outras ferramentas (pedidos_do_cliente, resumo_do_pedido, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido) NÃO funcionam nos comentários: nunca use.',
+    '- As outras ferramentas (pedidos_do_cliente, resumo_do_pedido, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido, pedido_dos_dados) NÃO funcionam nos comentários: nunca use.',
   );
 }
 

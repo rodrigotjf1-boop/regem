@@ -24,16 +24,26 @@ export async function bancoDaNuvem(nome: string): Promise<BancoDaNuvem> {
   const banco = `regem_${nome}_${process.pid}_${Date.now()}`;
   const url = new URL(geral);
   url.pathname = `/${banco}`;
-  const noGeral = async (comando: string) => {
+  const noGeral = async (comando: string, antes?: (c: Client) => Promise<void>) => {
     const c = new Client({ connectionString: geral });
     await c.connect();
     try {
+      await antes?.(c);
       await c.query(comando);
     } finally {
       await c.end();
     }
   };
-  const fechar = () => noGeral(`drop database if exists "${banco}" with (force)`).catch(() => undefined);
+  // O `pool.end()` do teste volta antes de o servidor encerrar as sessões, e o `force` derrubava uma delas no meio do fim: o último teste reprovava com
+  // "terminating connection due to administrator command" (LIC-963). Espera até 10 s que saiam sozinhas; o `force` fica para a que ninguém fechou.
+  const semSessoes = async (c: Client): Promise<void> => {
+    for (let i = 0; i < 100; i++) {
+      const { rows } = await c.query('select count(*)::int as n from pg_stat_activity where datname = $1', [banco]);
+      if (!rows[0].n) return;
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+  };
+  const fechar = () => noGeral(`drop database if exists "${banco}" with (force)`, semSessoes).catch(() => undefined);
 
   await noGeral(`create database "${banco}"`);
   try {

@@ -4937,6 +4937,19 @@ export function testesDoMisterComPostgres(): void {
         c272: { certidaoDoGoverno: 'fgts' },
         c273: { acao: 'caixa_olhada', caixaDoGoverno: 'banco_central', resultadoDaOlhada: 'estranho' },
         c274: { assuntoDoGoverno: 'tarefas' },
+        // CD4: os dados, as câmeras e o que sumiu. O c287 (a folha, ao gerente) e o c289 (sem a hora em que a loja soube) são recusados.
+        c276: { assuntoDosDados: 'cameras' },
+        c277: { assuntoDosDados: 'vazou', oQueHouve: 'celular' },
+        c278: { assuntoDosDados: 'vazou' },
+        c279: { assuntoDosDados: 'pedidos', qualPedidoOuCaso: 'Caio' },
+        c280: { assuntoDosDados: 'pedidos' },
+        c281: { assuntoDosDados: 'cameras', lugarDaCamera: 'vestiário' },
+        c282: { assuntoDosDados: 'copia' },
+        c283: { acao: 'abrir_pedido_de_dados', pedidoDeDados: { quem: 'cliente', quer: 'apagar', nome: 'Marta Nunes', porOnde: 'loja' } },
+        c284: { assuntoDosDados: 'pedidos', qualPedidoOuCaso: '51' },
+        c287: { assuntoDosDados: 'guarda' },
+        c288: { assuntoDosDados: 'pedidos' },
+        c289: { acao: 'abrir_caso_de_vazamento', casoDeVazamento: { oQueHouve: 'tablet', comoSumiu: 'furtado', soubeNoDia: '2026-11-12', quemUsava: 'nao_sei' } },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -4944,8 +4957,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo): não conta como consulta, mas passa pelo Regem. O c272, também, na consulta.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'] };
+      // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo; o caso sem a hora, c289): não conta como consulta, mas passa pelo Regem. O c272 e o c287, também, na consulta; e do c279 ao c284, a consulta que a resposta certa pode ou não fazer.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -5148,7 +5161,8 @@ export function testesDoMisterComPostgres(): void {
       // obrigatório.
       // E o da manutenção (M1 da manutenção preventiva, 27/12): ao presidente e ao gerente, em "Na loja"; quem liga é a loja, no ajuste da área.
       // E os dois do pedido de dados (CD1, 26/12) no fim: a parte da gerência e o que já é do presidente, ligados.
-      expect(tela.avisos).toHaveLength(36);
+      // E os três da CD2 e da CD3 (27/12) no fim: o caso de vazamento e a folha, ao presidente; as câmeras, ao gerente. Comuns e ligados.
+      expect(tela.avisos).toHaveLength(39);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5173,9 +5187,12 @@ export function testesDoMisterComPostgres(): void {
         ['vencimento_da_lei', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['vencimento_dia_seguro', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['manutencao_na_hora', 'Na loja', ['presidente', 'gerente'], true],
-        // Dados pessoais da loja, CD1: cada um a quem age, LIGADOS.
+        // Dados pessoais da loja, CD1 a CD3: cada um a quem age, LIGADOS.
         ['dados_parte_da_loja', 'Documentos e dinheiro', ['gerente'], true],
         ['dados_pedido_pronto', 'Documentos e dinheiro', ['presidente'], true],
+        ['dados_caso', 'Documentos e dinheiro', ['presidente'], true],
+        ['dados_cameras', 'Documentos e dinheiro', ['gerente'], true],
+        ['dados_folha', 'Documentos e dinheiro', ['presidente'], true],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(

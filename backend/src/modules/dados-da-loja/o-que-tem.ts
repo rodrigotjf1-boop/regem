@@ -30,6 +30,12 @@ export interface ContagemDaEquipe {
   recibos: number;
   fotos: number;
   escalas: number;
+  /** As últimas férias, as que estão na Escala e a licença do pai: quantas linhas a cópia mostra. O pedido feito antes da mig 625 não tem esta. */
+  ferias?: number;
+  /** Comprovantes do pagamento da rescisão: a cópia diz que existem, e não leva o arquivo. */
+  comprovantes?: number;
+  /** Quem anotou o pedido foi a gerência: a cópia sai sem o salário, sem a proteção e sem o texto do contrato, que traz o salário. */
+  semValores?: boolean;
   /** Da saúde e segurança: os dias de exame, os treinos e o equipamento entregue. Só quando há (o pedido respondido antes dela não tem). */
   exames?: number;
   treinos?: number;
@@ -103,25 +109,34 @@ export const mesmaContagem = (a: Contagem, b: Partial<Contagem>): boolean => CHA
 /** O contrato com as duas assinaturas: pelo celular, ou no papel e anexado. */
 export const CONTRATO_ASSINADO = sql`situacao in ('assinado', 'anexado')`;
 
-/** O que a loja tem de quem trabalha ou trabalhou nela. */
-export async function contarDaEquipe(ex: Executor, tenantId: string, colaboradorId: string, fuso: string | null): Promise<ContagemDaEquipe> {
-  const z = fusoValido(fuso);
+/** As férias que valem são as da Escala; as anotadas e a licença do pai são as dos prazos. A cópia e a contagem leem pela mesma condição (V74). */
+export const FERIAS_NA_ESCALA = sql`tipo = 'ferias' and deleted_at is null`;
+export const FERIAS_ANOTADAS = sql`(ultimas_ferias is not null or nunca_tirou)`;
+export const LICENCA_DO_PAI = sql`coalesce(licenca_certa, licenca_prevista)`;
+
+/** O que a loja tem de quem trabalha ou trabalhou nela. `comValores`: a cópia leva o salário e a proteção. */
+export async function contarDaEquipe(ex: Executor, tenantId: string, colaboradorId: string, o: { fuso: string | null; comValores: boolean }): Promise<ContagemDaEquipe> {
+  const z = fusoValido(o.fuso);
   const dela = sql`tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid`;
   const [l] = linhas(
     await ex.execute(sql`
       select (select count(*)::int from contrato_envelope where ${dela} and ${CONTRATO_ASSINADO}) as contratos,
              m.marcacoes, m.de as ponto_de, m.ate as ponto_ate, m.fotos,
              (select count(distinct to_char(data, 'YYYY-MM'))::int from conta_do_dia where ${dela} and paga_em is not null) as recibos,
-             (select count(*)::int from escala_alocacao where ${dela} and deleted_at is null) as escalas
+             (select count(*)::int from escala_alocacao where ${dela} and deleted_at is null) as escalas,
+             (select count(*)::int from dia_especial where ${dela} and ${FERIAS_NA_ESCALA})
+               + coalesce((select ${FERIAS_ANOTADAS}::int + (${LICENCA_DO_PAI} is not null)::int from prazo_pessoa_dados where ${dela}), 0) as ferias,
+             (select count(*)::int from prazo_pessoa_comprovante where ${dela}) as comprovantes
         from (select count(*)::int as marcacoes, to_char(min(marcado_em at time zone ${z}), 'YYYY-MM') as de, to_char(max(marcado_em at time zone ${z}), 'YYYY-MM') as ate,
                      count(foto_ref)::int as fotos
                 from ponto_marcacao where ${dela}) m`),
   );
   // A mesma leitura que escreve a cópia: o que a tela conta é o que vai no papel.
-  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, fuso);
+  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso);
   const soSeHa = (chave: 'exames' | 'treinos' | 'entregas') => (saude[chave].length ? { [chave]: saude[chave].length } : {});
   return {
     contratos: Number(l.contratos), marcacoes: Number(l.marcacoes), pontoDe: l.ponto_de, pontoAte: l.ponto_ate, recibos: Number(l.recibos), fotos: Number(l.fotos), escalas: Number(l.escalas),
+    ferias: Number(l.ferias), comprovantes: Number(l.comprovantes), semValores: !o.comValores,
     ...soSeHa('exames'), ...soSeHa('treinos'), ...soSeHa('entregas'),
   };
 }

@@ -49,6 +49,17 @@ export function lerConversa(ficha: unknown, agora = Date.now()): Conversa | null
   return k2 ? { tenantId: d.t, telefone: d.f, chave: k2 } : null;
 }
 
+/**
+ * A chave de UM assunto desta conversa, para o pedido repetido cair no mesmo registro: o mesmo telefone, na mesma empresa e com as mesmas `partes`, dá
+ * sempre o mesmo uuid. Leva a senha do robô: quem lê a chave no banco não chega ao telefone (um resumo sem segredo se desfaz testando os números).
+ */
+export function chaveDoAssunto(c: Pick<Conversa, 'tenantId' | 'chave'>, ...partes: readonly (string | number)[]): string | null {
+  const k = chave();
+  if (!k) return null;
+  const hex = createHmac('sha256', k).update(['assunto', c.tenantId, c.chave, ...partes].join('\n')).digest('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
+}
+
 // ───────────────────────── a ficha do DIRECT do Instagram (F4, 07/11/2026 — mig 378) ─────────────────────────
 // O Instagram não manda telefone: o cliente do Direct é o IGSID (o id dele no Instagram, para este app). A ficha do Direct
 // prova que o robô fala com ESTE cliente desta empresa — o "chamar atendente" só abre o caso do Direct com ela. A chave é
