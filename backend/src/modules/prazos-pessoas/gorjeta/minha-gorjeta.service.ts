@@ -14,6 +14,7 @@ import { mesComAno, mesEscrito } from '../../pacote-contador/pacote.textos';
 import { lerAjustes, linhas, prazosDasPessoasDisponivel, type Executor } from '../prazos-pessoas.comum';
 import { mesDe, MESES_PARA_TRAS } from './gorjeta-na-tela';
 import { DA_GERENCIA } from './gorjeta.leitura';
+import { DA_EQUIPE } from './taxa-do-mes.leitura';
 
 // MINHA GORJETA, em Meu ponto: a parte da própria pessoa, e só depois de fechado o mês. Quem é ela sai da sessão, nunca do endereço: não há como
 // pedir a de outra. Quem ficou de fora da divisão não vê nada, nem o porquê: isso é conversa com a gerência.
@@ -103,6 +104,6 @@ async function esperaFechar(ex: Executor, tenantId: string, ela: string, mes: st
   const r: RecorteDasVendas = { tenantId, unidade: c.unica ? null : c.loja, periodo: (coluna) => noMes(coluna, mes) };
   const [t] = linhas(await ex.execute(sql`
     select exists (select 1 from comanda c where ${comandaDaLojaConta(r)} and ${gorjetaComanda('c')} > 0)
-        or exists (select 1 from pedido_externo pe where ${pedidoDoCanalConta(r)} and ${gorjetaPedido('pe')} > 0) as tem`));
+        or exists (select 1 from pedido_externo pe where ${pedidoDoCanalConta(r)} and ${DA_EQUIPE} and ${gorjetaPedido('pe')} > 0) as tem`));
   return t?.tem === true;
 }

@@ -1,10 +1,12 @@
 // A TAXA DE SERVIÇO DO MÊS, por loja e pela forma em que entrou. Quais vendas contam e quanto da conta é taxa saem de `vendasQueContam`: é o
-// mesmo número da linha "Taxa de serviço" do pacote do contador (`gorjeta-pg.spec.ts` compara os dois).
+// mesmo número da linha "Taxa de serviço" do pacote do contador (`gorjeta-pg.spec.ts` compara os dois), menos a gorjeta das entregas.
+//
+// A gorjeta de um PEDIDO DE ENTREGA é de quem entregou (a da 99 chega escrita "Gorjeta do entregador"): não se divide com a equipe (ERR-2075).
 //
 // Por forma não existe número gravado. A taxa de CADA venda se reparte pelas formas que a pagaram, no peso do que cada uma pagou, em centavos;
 // o que sobra fica dentro da própria venda, com quem chegou mais perto do próximo. Assim, a soma das formas é sempre o total, e a venda sem forma
 // gravada aparece com esse nome.
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { vendasQueContam } from '../../../common/vendas-que-contam';
 import { agrupar, inteiro, linhas, lojaDe, noMes, ordemDaLoja, type Executor, type Recorte } from '../../pacote-contador/fontes/comum';
 import { BALCAO, chaveDoCanal, formaEscrita } from '../../pacote-contador/fontes/vendas';
@@ -22,6 +24,9 @@ export interface TaxaDaLoja {
   /** Da que mais trouxe à que menos trouxe. */
   formas: FormaDaTaxa[];
 }
+
+/** A gorjeta deste pedido de aplicativo (apelido `pe`) se divide com a equipe: o cliente buscou ou comeu na loja. */
+export const DA_EQUIPE: SQL = sql`pe.tipo <> 'entrega'`;
 
 /** O crédito, o débito e o cartão sem dizer qual são uma linha só: a pergunta aqui é o que passou na maquininha. */
 const CARTAO: Pick<FormaDaTaxa, 'forma' | 'nome'> = { forma: 'cartao', nome: 'Cartão' };
@@ -43,7 +48,7 @@ export async function lerTaxaDoMes(ex: Executor, r: Pick<Recorte, 'tenantId' | '
             from (${vendasQueContam({ tenantId: r.tenantId, unidade: r.loja, periodo: (coluna) => noMes(coluna, r.mes) })}) v
             left join comanda c on c.id = v.comanda_id and c.tenant_id = ${r.tenantId}::uuid
             left join pedido_externo pe on pe.id = v.pedido_id and pe.tenant_id = ${r.tenantId}::uuid
-           where v.gorj <> 0) x
+           where v.gorj <> 0 and (v.origem = 'loja' or ${DA_EQUIPE})) x
     ), pago as (
       select v.n, p.id, p.forma, round(p.valor * 100)::bigint as peso
         from v join comanda_pagamento p on p.comanda_id = v.comanda_id and p.tenant_id = ${r.tenantId}::uuid

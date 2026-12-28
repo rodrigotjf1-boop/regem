@@ -79,11 +79,11 @@ export class BancoDaGorjeta extends BancoDosPrazos {
   pagou(comanda: string, forma: string, valor: number, t = this.T): Promise<string> {
     return this.novo('comanda_pagamento', { tenant_id: t, comanda_id: comanda, forma, valor });
   }
-  /** Um pedido de aplicativo com gorjeta. */
+  /** Um pedido de aplicativo com gorjeta, que o cliente buscou na loja. */
   pedidoComGorjeta(loja: LojaDoTeste | null, canal: string, gorjeta: number, x: Record<string, unknown> = {}): Promise<string> {
     return this.novo('pedido_externo', {
       tenant_id: this.T, unidade_id: loja?.id ?? null, canal, external_id: `gorjeta-${++this.pedidos}-${this.T}`, status: 'concluido', total: 80 + gorjeta, valor_bruto: 80,
-      criado_em: as(`${MES}-21`), forma_pagamento: 'online', taxas_extras_detalhe: JSON.stringify([{ tipo: 'TIP', valor: gorjeta }]), ...x,
+      tipo: 'retirada', criado_em: as(`${MES}-21`), forma_pagamento: 'online', taxas_extras_detalhe: JSON.stringify([{ tipo: 'TIP', valor: gorjeta }]), ...x,
     });
   }
 

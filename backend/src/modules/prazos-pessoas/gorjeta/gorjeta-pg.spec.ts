@@ -266,9 +266,10 @@ descrever('a gorjeta do mês (Postgres real)', () => {
       expect([t.total, formas(t), outras]).toEqual([3_000, { 'Pix transferido, direto na conta do dono': 2_000, 'Sem a forma gravada': 1_000 }, []]);
     });
 
-    it('a gorjeta dada pelo aplicativo entra, com o nome dele, e a do pedido cancelado não', async () => {
+    it('a gorjeta do pedido que o cliente busca entra, com o nome do aplicativo; a da entrega é de quem entregou, e a do cancelado não conta', async () => {
       await banco.pedidoComGorjeta(banco.centro, 'ifood', 5);
       await banco.pedidoComGorjeta(banco.centro, '99food', 3.5);
+      await banco.pedidoComGorjeta(banco.centro, '99food', 7, { tipo: 'entrega' });
       await banco.pedidoComGorjeta(banco.centro, 'ifood', 9, { status: 'cancelado' });
       expect((await ler()).map((t) => [t.total, formas(t)])).toEqual([[850, { 'Pago no iFood': 500, 'Pago na 99': 350 }]]);
     });
@@ -1153,6 +1154,16 @@ descrever('a gorjeta do mês (Postgres real)', () => {
       // Reaberto, a parte sai da tela até fechar de novo.
       await s.gorjeta.reabrir(c.presidente, null, id, { motivo: 'Faltou uma conta', pedido: randomUUID() });
       expect(await s.minha.ver(elisa)).toMatchObject({ aberto: { mes: MES }, meses: [] });
+    });
+
+    it('o mês que só teve gorjeta de entrega não espera fechamento nenhum: ela é de quem entregou', async () => {
+      const c = await banco.equipeDoPrototipo();
+      await banco.regra(banco.centro);
+      await banco.bateu(c.gente.ana, banco.centro, 2, 8);
+      await banco.pedidoComGorjeta(banco.centro, '99food', 7, { tipo: 'entrega' });
+      expect(await s.minha.ver(dela(c, 'ana'))).toEqual(NADA);
+      await banco.pedidoComGorjeta(banco.centro, '99food', 3);
+      expect(await s.minha.ver(dela(c, 'ana'))).toMatchObject({ aberto: { mes: MES }, meses: [] });
     });
 
     it('com menos de três pessoas na divisão, o total não aparece: ele diria a parte da outra', async () => {
