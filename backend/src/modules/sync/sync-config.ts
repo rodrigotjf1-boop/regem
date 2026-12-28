@@ -112,6 +112,10 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'contador', direcao: 'ambos', cursor: 'updated_at' }, // o contabilista da empresa
   { tabela: 'categoria_item', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'forma_pagamento', direcao: 'ambos', cursor: 'updated_at' },
+  // Os tipos de sangria e o tipo dito depois (mig 640): só a NUVEM escreve (Financeiro › Sangrias e gastos) → só DESCEM. O caixa da
+  // loja mostra a lista, e o resultado do mês dá o mesmo número nos dois lados. O tipo escolhido no caixa sobe em `lancamento_caixa`.
+  { tabela: 'tipo_sangria', direcao: 'desce', cursor: 'updated_at' },
+  { tabela: 'sangria_correcao', direcao: 'desce', cursor: 'updated_at' },
   { tabela: 'kds_cor_config', direcao: 'ambos', cursor: 'updated_at' },
   // O que o painel manda cada KDS mostrar (mig 338, o mapa dos entregadores): marcado na nuvem desce, marcado na loja
   // sobe. Uma linha por KDS (o id é o do equipamento), então as duas pontas geram a mesma e o LWW resolve. Depois de
@@ -168,6 +172,13 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'cozinha_decisao', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'cozinha_oleo', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'cozinha_amostra', direcao: 'ambos', cursor: 'updated_at' },
+  // A manutenção preventiva (mig 627): a equipe anota o que foi feito no servidor da loja, com ou sem internet, e o presidente vê e
+  // muda de fora → SOBE E DESCE. O id vem de quem anota (o do ajuste, da chave da loja). O registro e a parada só se acrescentam;
+  // o ajuste e o serviço mudam: o mais novo vence.
+  { tabela: 'manutencao_config', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'manutencao_servico', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'manutencao_registro', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'aparelho_parada', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', direcao: 'ambos', cursor: 'atualizado_em' },
   { tabela: 'alerta_estoque', direcao: 'ambos', cursor: 'atualizado_em' },
   // Cupom: criado na nuvem (campanha/marketing) e precisa ser honrado no PDV local —
@@ -571,6 +582,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'pedido_repetido_ok',
   // Quem pede para retirar e não busca (mig 629): o que a nuvem marcou antes de a loja receber o `.zip` desce (poucas linhas).
   'retirada_nao_buscada', 'retirada_cliente',
+  // Os tipos de sangria (mig 640): os que o dono cadastrou antes de a loja receber o `.zip` descem (poucas linhas).
+  'tipo_sangria', 'sangria_correcao',
   // O histórico do pedido alterado (mig 362): o que a nuvem gravou antes de a loja receber o `.zip` desce.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem (poucas linhas, de vida curta).
@@ -591,6 +604,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   // histórico inteiro de volta (a planilha se guarda por meses, e fora da janela do espelho).
   'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
   'cozinha_amostra',
+  // A manutenção preventiva (mig 627): idem (poucas linhas; a última limpeza pode ser de um ano atrás, fora da janela do espelho).
+  'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter
@@ -710,6 +725,8 @@ export const LOJA_COLUNA = new Set<string>([
   // As medidas da cozinha (mig 622): tudo é de uma loja só.
   'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
   'cozinha_amostra',
+  // A manutenção preventiva (mig 627): idem.
+  'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {

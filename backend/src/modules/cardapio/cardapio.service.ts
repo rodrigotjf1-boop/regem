@@ -54,6 +54,7 @@ import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
 import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
 import type { LinhaDaForma } from './robo-bandeiras';
+import { PIX_TRANSFERIDO } from '../../common/pix-transferido';
 import { noPeriodoDeDias } from '../../common/fuso-sql';
 import { comandasQueContam } from '../../common/vendas-que-contam';
 import { type CanalDoPerfil, jeitoDoAtendente, perfisDaEmpresa } from './perfis-do-atendente';
@@ -63,7 +64,7 @@ import { type CanalDoTeste, casosSimuladosDoTeste, gravarMensagem, linhaDaSimula
 import { situacaoDaEquipe } from '../atendimento/horario-da-equipe';
 import { opcaoForaDeVenda, origensForaDeVenda as origensForaDeVendaNoBanco } from './opcao-fora-de-venda';
 import { type FormaMarcadaNoCardapio, cardapioTemPix, ehNomeDoPixMarcado, formasDoCardapio } from './formas-do-cardapio';
-import { and, desc, eq, gte, ilike, inArray, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { CANAIS_COM_O_PAGAMENTO_NO_CANAL } from '../delivery/deve-materializar';
 import { randomBytes } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -1265,7 +1266,8 @@ export class CardapioService {
           bandeiras: formaPagamento.bandeiras,
         })
         .from(formaPagamento)
-        .where(and(eq(formaPagamento.tenantId, cfg.tenantId), eq(formaPagamento.ativo, true)))
+        // O Pix transferido é de quem recebe na loja: o cliente nunca o ouve do atendente (PX-5).
+        .where(and(eq(formaPagamento.tenantId, cfg.tenantId), eq(formaPagamento.ativo, true), ne(formaPagamento.tipo, PIX_TRANSFERIDO)))
         .orderBy(formaPagamento.ordem, formaPagamento.nome);
     } catch (e: any) {
       this.logger.warn(`consulta do robô: as formas de pagamento não foram lidas (${e?.message ?? e}); segue sem as bandeiras`);
@@ -2815,7 +2817,7 @@ export class CardapioService {
     return this.db
       .select({ nome: formaPagamento.nome, tipo: formaPagamento.tipo })
       .from(formaPagamento)
-      .where(and(eq(formaPagamento.tenantId, tenantId), eq(formaPagamento.ativo, true), eq(formaPagamento.cardapio, true)))
+      .where(and(eq(formaPagamento.tenantId, tenantId), eq(formaPagamento.ativo, true), eq(formaPagamento.cardapio, true), ne(formaPagamento.tipo, PIX_TRANSFERIDO)))
       .orderBy(formaPagamento.ordem, formaPagamento.nome);
   }
 

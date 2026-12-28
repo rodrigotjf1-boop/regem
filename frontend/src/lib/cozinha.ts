@@ -63,13 +63,20 @@ export interface Comida {
   quemDecide: string;
   destinos: { id: string; nome: string }[];
 }
+/** O que vai para Tarefas › Manutenção, já escrito. */
+export interface PedidoDeConserto {
+  titulo: string;
+  descricao: string;
+  equipamentoRef: string;
+  aparelhoId: string;
+}
 export interface GavetaDoEquipamento {
   equipamento: EquipamentoNaTela;
   loja: string;
   topo: { tom: Tom; titulo: string; texto: string | null };
   conferir: readonly string[];
   comida: (Comida & { medidaId: string; feito: string | null }) | null;
-  conserto: { titulo: string; texto: string; aberto: string | null; pedido: { titulo: string; descricao: string; equipamentoRef: string } } | null;
+  conserto: { titulo: string; texto: string; aberto: string | null; pedido: PedidoDeConserto } | null;
   hoje: LinhaDeHoje[];
   antes: { id: string; quando: string; grau: string; texto: string }[];
   regra: TextoComFonte & { vem: string | null };

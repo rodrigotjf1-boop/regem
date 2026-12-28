@@ -8,6 +8,10 @@ import { toast } from '@/lib/toast';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante } from '@/lib/comprovante';
 import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
+import {
+  cartaoComoTotal, cartaoPareceOTotal, camposDaContagem, formasDaMaquininha, guardarJeitoDeContar, lerJeitoDeContar, listaDeRotulos, MAQUININHA,
+  rotuloCurto, vendasEm, type FormaParaContar, type JeitoDeContar,
+} from '@/lib/contagem-da-maquininha';
 import { intencaoValeParaOTurno, novaIntencao, rascunhoServeParaOTurno, type IntencaoDoCaixa } from '@/lib/intencao-do-caixa';
 import { uuid } from '@/lib/uuid';
 import { movimentoPedeSenha, recusaPedeSenha, type TipoDoMovimento } from '@/lib/senha-do-movimento';
@@ -17,6 +21,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PendenciasTurno, type PendenciasDoTurno } from '@/components/pdv/pendencias-turno';
 import { AgendadosDoTurno } from '@/components/pdv/agendados-do-turno';
+import { ParaQueASangria, type TipoNoCaixa } from '@/components/pdv/para-que-a-sangria';
+import { ResultadoDoFechamento } from '@/components/pdv/resultado-do-fechamento';
 import { AcertoGaveta } from '@/components/delivery/acerto-gaveta';
 import { avisoDoFecharTurno } from '@/lib/acerto-entregador';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
@@ -34,16 +40,6 @@ function textoRecebidosOutroDia(r: { pedidos?: number; valor?: number | null } |
   const n = Number(r?.pedidos) || 0;
   const base = `${n} ${n === 1 ? 'recebimento de pedido de dia anterior' : 'recebimentos de pedidos de dias anteriores'}`;
   return r?.valor != null ? `${base} — ${brl(Number(r.valor))}` : base;
-}
-
-/** O nome curto de cada forma (o do servidor, `rotuloDaFormaDoCaixa`); a forma própria da loja segue como veio. */
-const ROTULO_CURTO: Record<string, string> = { dinheiro: 'Dinheiro', cartao: 'Cartão', pix: 'Pix', vr: 'Vale-refeição', online: 'Pago online' };
-const rotuloCurto = (chave: string, rotulo?: string) => ROTULO_CURTO[chave] ?? rotulo ?? chave;
-
-/** "Cartão e Pix"; "Dinheiro, Cartão e Pix". */
-function listaDeRotulos(formas: { chave: string; rotulo: string }[]): string {
-  const r = formas.map((f) => rotuloCurto(f.chave, f.rotulo));
-  return r.length <= 1 ? r.join('') : `${r.slice(0, -1).join(', ')} e ${r[r.length - 1]}`;
 }
 
 /** As formas da contagem quando o servidor (versão antiga, no servidor da loja) não manda `formasParaContar`. */
@@ -74,6 +70,10 @@ export function CaixaPanel({
   const [mov, setMov] = useState<null | 'sangria' | 'suprimento'>(null);
   const [movValor, setMovValor] = useState('');
   const [movDesc, setMovDesc] = useState('');
+  // Para que é o dinheiro da sangria (SG-1, 27/12/2026): os tipos que o turno traz. Nenhum cadastrado = só o motivo.
+  const tiposDeSangria: TipoNoCaixa[] = Array.isArray(caixa?.tiposDeSangria) ? caixa.tiposDeSangria : [];
+  const [movTipoId, setMovTipoId] = useState<string | null>(null);
+  const [faltaTipo, setFaltaTipo] = useState(false);
   // A senha de quem libera na sangria E no suprimento (pedido do dono, 23/12/2026): o turno diz se o movimento de quem está
   // no caixa pede a senha (`caixa.pedeSenha`, a regra da gravação). Se o servidor pedir e a tela não sabia (perfil mudado
   // depois de a tela abrir), o campo aparece para aquele tipo.
@@ -93,6 +93,13 @@ export function CaixaPanel({
   // EM BRANCO NÃO É ZERO (frente do caixa, 22/12/2026): a forma deixada em branco pede a escolha "Fechar sem contar …" antes de
   // fechar — ela fica NÃO CONFERIDA no fechamento (o servidor não a trata como R$ 0,00). As formas em branco da pergunta aberta.
   const [semContar, setSemContar] = useState<{ chave: string; rotulo: string }[] | null>(null);
+  // A MAQUININHA DÁ UM TOTAL SÓ (27/12/2026, `lib/contagem-da-maquininha.ts`): quem fecha digitava esse total em Cartão, com o Pix e
+  // o vale em branco, e o turno fechava com uma sobra que não existia. Agora escolhe como contar, e o computador lembra.
+  const [jeito, setJeito] = useState<JeitoDeContar>('junto');
+  // Contando separado, só o Cartão foi preenchido: as outras da maquininha que ficaram em branco (a pergunta aberta).
+  const [ehOTotal, setEhOTotal] = useState<FormaParaContar[] | null>(null);
+  // Zero em tudo num turno que tem o que contar (FT-9): a tela pergunta antes de gravar uma falta do turno inteiro.
+  const [tudoZero, setTudoZero] = useState(false);
   // ABRIR O TURNO num diálogo de verdade (frente do caixa, 22/12/2026), no lugar da caixinha de texto do navegador: o troco e, se o turno anterior
   // fechou sem contar alguma forma, o aviso para contar a gaveta e conferir o lote da maquininha e o Pix dele.
   const [abrindo, setAbrindo] = useState(false);
@@ -131,10 +138,12 @@ export function CaixaPanel({
   // O turno em que o rascunho dos campos foi digitado (FIN-R2-01, rodada 3): de outro turno, sai inteiro.
   const turnoDoRascunho = useRef<string | null>(caixa?.id ?? null);
   // A mesma chave voltou com OUTRO valor (FIN-R2-02, rodada 3): o servidor devolve o que ficou gravado e a tela pede a decisão.
-  const [divergente, setDivergente] = useState<null | { original: { valor: number; descricao?: string | null } | null; valor: number }>(null);
+  const [divergente, setDivergente] = useState<null | { original: { valor: number; descricao?: string | null; tipoDaSangria?: string | null } | null; valor: number }>(null);
   function descartarRascunho() {
     setMovValor('');
     setMovDesc('');
+    setMovTipoId(null);
+    setFaltaTipo(false);
     setMovSenha('');
     setInformados({ dinheiro: '', cartao: '', pix: '' });
     setObs('');
@@ -151,6 +160,7 @@ export function CaixaPanel({
     rascunhoDoTurnoDaTela();
     movIntencao.current = novaIntencao(caixa?.id, uuid);
     setDivergente(null);
+    setFaltaTipo(false);
     setMov(tipo);
   }
   // O turno mudou (ou fechou) com um diálogo aberto: ele fecha, sem levar os valores do turno anterior para o novo.
@@ -196,6 +206,9 @@ export function CaixaPanel({
     setPend(null);
     setJustificativa('');
     setSemContar(null);
+    setEhOTotal(null);
+    setTudoZero(false);
+    setJeito(lerJeitoDeContar());
     setFechar(true);
     setConferindo(true);
     setNaRua(null);
@@ -258,6 +271,9 @@ export function CaixaPanel({
   async function confirmarMov() {
     const valor = lerValorDigitado(movValor);
     if (!valorDigitadoValido(valor) || valor <= 0) return toast.error('Informe um valor válido, como 50 ou 1.200,00.');
+    const tipo = mov === 'sangria' ? tiposDeSangria.find((t) => t.id === movTipoId) : undefined;
+    if (mov === 'sangria' && tiposDeSangria.length && !tipo) return setFaltaTipo(true);
+    if (tipo?.pedeDescricao && !movDesc.trim()) return toast.error(`Escreva o que foi: "${tipo.nome}" pede o detalhe.`);
     const comSenha = pedeSenha;
     if (comSenha && !movSenha) return toast.error('Informe a senha de quem libera.');
     // O turno de quando o diálogo abriu (FIN-R2-01): se ele já não é o da tela, não manda nada.
@@ -273,6 +289,7 @@ export function CaixaPanel({
         tipo: mov,
         valor,
         descricao: movDesc.trim() || undefined,
+        ...(tipo ? { tipoSangriaId: tipo.id } : {}),
         origem,
         ...(comSenha ? { senhaAutorizacao: movSenha } : {}),
         // O turno de quando o diálogo abriu: o movimento não cai noutro turno do mesmo terminal (FIN-R1-07, FIN-R2-01, V112).
@@ -290,6 +307,7 @@ export function CaixaPanel({
       setMov(null);
       setMovValor('');
       setMovDesc('');
+      setMovTipoId(null);
       setMovSenha('');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Erro ao movimentar o caixa';
@@ -301,6 +319,11 @@ export function CaixaPanel({
       // O servidor pediu a senha e a tela não sabia (o perfil mudou depois de a tela abrir): mostra o campo em vez de só recusar.
       if (mov && recusaPedeSenha(msg)) setPediuNaRecusa((antes) => ({ ...antes, [mov]: true }));
       toast.error(msg);
+      // A lista de tipos mudou com a janela aberta: o turno relido traz a de agora, e o que foi digitado fica.
+      if (['SANGRIA_PEDE_TIPO', 'TIPO_DE_SANGRIA_MUDOU'].includes((e as any)?.code)) {
+        setMovTipoId(null);
+        onChange();
+      }
       // O turno da tela fechou (e outro pode ter aberto): sai do movimento e atualiza, sem lançar em outro turno.
       if ((e as any)?.code === 'CAIXA_JA_FECHADO') {
         setMov(null);
@@ -329,20 +352,37 @@ export function CaixaPanel({
   }
 
   /** As formas que a contagem pede: as do servidor (`formasParaContar`) ou as três de sempre (servidor antigo da loja). */
-  const formasDaContagem = (): { chave: string; rotulo: string }[] =>
-    (caixa?.formasParaContar as { chave: string; rotulo: string }[] | undefined) ?? FORMAS_PARA_CONTAR;
+  const formasDoTurno: FormaParaContar[] = caixa?.formasParaContar ?? FORMAS_PARA_CONTAR;
+  const naMaquininha = formasDaMaquininha(formasDoTurno);
+
+  function mudarJeito(novo: JeitoDeContar) {
+    setJeito(novo);
+    guardarJeitoDeContar(novo);
+    setSemContar(null);
+    setEhOTotal(null);
+    setTudoZero(false);
+  }
+
+  /** "Sim, é o total da maquininha" (FT-3): o Cartão vira o total, e o fechamento segue de onde estava. */
+  function cartaoEraOTotal() {
+    const digitado = cartaoComoTotal(formasDoTurno, informados);
+    setInformados(digitado);
+    mudarJeito('junto');
+    void confirmarFechar([], { jeito: 'junto', digitado });
+  }
 
   /**
    * "Fechar turno": confere os campos; com alguma forma em BRANCO, pergunta antes ("Fechar sem contar …") — em branco não é zero
-   * (frente do caixa, 22/12/2026). `semContarEscolhidas` = a resposta da pergunta: as formas que a pessoa decidiu não contar.
+   * (frente do caixa, 22/12/2026). `escolhidas` = a resposta da pergunta: as formas que a pessoa decidiu não contar.
    */
-  async function confirmarFechar(semContarEscolhidas?: string[]) {
+  async function confirmarFechar(escolhidas: string[] = [], contagem: { jeito: JeitoDeContar; digitado: Record<string, string>; zeroMesmo?: boolean } = { jeito, digitado: informados }) {
+    const junto = contagem.jeito === 'junto' && naMaquininha.length > 0;
     // O contado que não é valor ("1.200,50" lido como NaN) era DESCARTADO e a forma contava zero no fechamento (C-05):
     // agora a contagem não sai com um campo ilegível — a pessoa corrige antes.
     const valoresInformados: Record<string, number | null> = {};
     const emBranco: { chave: string; rotulo: string }[] = [];
-    for (const f of formasDaContagem()) {
-      const n = lerValorDigitado(informados[f.chave] ?? '');
+    for (const f of camposDaContagem(formasDoTurno, contagem.jeito)) {
+      const n = lerValorDigitado(contagem.digitado[f.chave] ?? '');
       if (n === null) {
         // Em branco: vai como `null` (não conferida), nunca como zero.
         valoresInformados[f.chave] = null;
@@ -352,12 +392,20 @@ export function CaixaPanel({
       if (!valorDigitadoValido(n)) return toast.error(`O valor contado em "${f.rotulo}" não é um valor válido. Digite como 150 ou 1.200,50.`);
       valoresInformados[f.chave] = n;
     }
-    // Forma em branco sem a escolha explícita: a tela pergunta e só fecha com "Fechar sem contar …".
-    if (emBranco.length && !semContarEscolhidas) {
-      setSemContar(emBranco);
+    // Forma em branco sem a escolha explícita: a tela pergunta e só fecha com "Fechar sem contar …". Com só o Cartão da maquininha
+    // preenchido, a pergunta é outra: ele já é o total?
+    if (emBranco.some((f) => !escolhidas.includes(f.chave))) {
+      const outras = junto || escolhidas.length ? [] : cartaoPareceOTotal(formasDoTurno, valoresInformados);
+      setEhOTotal(outras.length ? outras : null);
+      setSemContar(outras.length ? null : emBranco);
       return;
     }
     setSemContar(null);
+    setEhOTotal(null);
+    // Zero em tudo num turno que tem o que contar (FT-9): quase sempre é quem quis fechar sem contar, e viraria a falta do turno inteiro.
+    const contados = Object.values(valoresInformados).filter((v) => v !== null);
+    if (caixa?.temOQueContar === true && !contagem.zeroMesmo && contados.length > 0 && contados.every((v) => v === 0)) return setTudoZero(true);
+    setTudoZero(false);
     // A contagem é do turno de quando ela começou (FIN-R2-01): a do turno A não fecha o B.
     const intencao = fecharIntencao.current;
     if (!intencaoValeParaOTurno(intencao, caixa?.id)) {
@@ -370,7 +418,8 @@ export function CaixaPanel({
       const r: any = await api.fecharCaixa({
         valoresInformados,
         // As formas que a pessoa escolheu fechar sem contar: o servidor grava a escolha na auditoria.
-        ...(emBranco.length ? { fecharSemContar: semContarEscolhidas ?? emBranco.map((f) => f.chave) } : {}),
+        ...(emBranco.length ? { fecharSemContar: emBranco.map((f) => f.chave) } : {}),
+        ...(junto ? { maquininhaJunta: true } : {}),
         obs: obs.trim() || undefined,
         origem,
         // O turno de quando a contagem começou: ela não fecha outro (a confirmação atrasada de outra aba — PDV-C-03, FIN-R2-01).
@@ -378,7 +427,7 @@ export function CaixaPanel({
         ...(justificativa ? { justificativaPendencias: justificativa } : {}),
         agendadosMantidos: [...mantidos],
       });
-      setResultado(r);
+      setResultado({ ...r, juntas: junto ? listaDeRotulos(naMaquininha) : '' });
       // O comprovante do fechamento que não saiu (pedido do dono, 22/12/2026): o servidor diz, e a tela avisa com o motivo.
       avisarComprovante(r, 'O comprovante do fechamento');
     } catch (e) {
@@ -401,6 +450,8 @@ export function CaixaPanel({
     setFechar(false);
     setResultado(null);
     setSemContar(null);
+    setEhOTotal(null);
+    setTudoZero(false);
     setInformados({ dinheiro: '', cartao: '', pix: '' });
     setObs('');
     setPend(null);
@@ -449,6 +500,9 @@ export function CaixaPanel({
                   </p>
                   <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
                     <li>Conte o dinheiro que ficou na gaveta e informe abaixo — é o troco deste turno.</li>
+                    {anterior.naoConferidas.some((f) => f.chave === MAQUININHA) && (
+                      <li>Confira o lote da maquininha do turno anterior.</li>
+                    )}
                     {anterior.naoConferidas.some((f) => f.chave === 'cartao') && (
                       <li>Confira o lote da maquininha (o fechamento do cartão) do turno anterior.</li>
                     )}
@@ -456,7 +510,7 @@ export function CaixaPanel({
                       <li>Confira o Pix recebido no turno anterior no extrato da conta.</li>
                     )}
                     {anterior.naoConferidas
-                      .filter((f) => !['dinheiro', 'cartao', 'pix'].includes(f.chave))
+                      .filter((f) => !['dinheiro', 'cartao', 'pix', MAQUININHA].includes(f.chave))
                       .map((f) => (
                         <li key={f.chave}>Confira o que entrou em {f.rotulo} no turno anterior.</li>
                       ))}
@@ -570,7 +624,7 @@ export function CaixaPanel({
 
       {/* Modal sangria/suprimento */}
       {mov && (
-        <div className="fixed inset-0 z-40 grid place-items-center bg-black/50 p-4" onClick={() => setMov(null)}>
+        <div className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-black/50 p-4" onClick={() => setMov(null)}>
           <Card className="w-full max-w-sm p-5" onClick={(e) => e.stopPropagation()}>
             <h3 className="mb-3 font-display font-semibold capitalize">{mov} (dinheiro)</h3>
             <div className="space-y-3">
@@ -578,10 +632,21 @@ export function CaixaPanel({
                 <Label htmlFor="caixa-mov-valor" className="text-xs">Valor</Label>
                 <Input id="caixa-mov-valor" type="number" inputMode="decimal" value={movValor} onChange={(e) => { setMovValor(e.target.value); setDivergente(null); }} placeholder="0,00" autoFocus />
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="caixa-mov-descricao" className="text-xs">{mov === 'sangria' ? 'Motivo (opcional)' : 'Descrição (opcional)'}</Label>
-                <Input id="caixa-mov-descricao" value={movDesc} onChange={(e) => setMovDesc(e.target.value)} placeholder={mov === 'sangria' ? 'Ex.: retirada p/ cofre' : 'Ex.: troco extra'} />
-              </div>
+              {mov === 'sangria' ? (
+                <ParaQueASangria
+                  tipos={tiposDeSangria}
+                  tipoId={movTipoId}
+                  aoEscolher={(id) => { setMovTipoId(id); setFaltaTipo(false); setDivergente(null); }}
+                  texto={movDesc}
+                  aoEscrever={setMovDesc}
+                  faltaEscolher={faltaTipo}
+                />
+              ) : (
+                <div className="space-y-1">
+                  <Label htmlFor="caixa-mov-descricao" className="text-xs">Descrição (opcional)</Label>
+                  <Input id="caixa-mov-descricao" value={movDesc} onChange={(e) => setMovDesc(e.target.value)} placeholder="Ex.: troco extra" />
+                </div>
+              )}
               {pedeSenha && (
                 <div className="space-y-1">
                   <Label className="text-xs" htmlFor="caixa-mov-senha">Senha de quem libera (presidente, gerente ou supervisão)</Label>
@@ -593,7 +658,8 @@ export function CaixaPanel({
               <div role="alert" className="mt-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
                 <p className="font-semibold">
                   {mov === 'sangria' ? 'Esta sangria já foi registrada' : 'Este suprimento já foi registrado'}
-                  {divergente.original ? ` com ${brl(divergente.original.valor)}` : ''}.
+                  {divergente.original ? ` com ${brl(divergente.original.valor)}` : ''}
+                  {divergente.original?.tipoDaSangria ? `, como "${divergente.original.tipoDaSangria}"` : ''}.
                 </p>
                 <p className="mt-1 text-xs">
                   Você confirmou agora {brl(divergente.valor)}, e nada novo foi lançado. Fique com o que já está no caixa ou lance{' '}
@@ -691,8 +757,27 @@ export function CaixaPanel({
                 <div className="space-y-3">
                   {/* As formas que o servidor manda contar: as três de sempre e as ativas do cadastro (vale-refeição, formas da
                       loja) — FIN-R1-08: sem o campo, a forma contava zero no fechamento. Só os nomes, nunca o esperado. */}
-                  {((caixa?.formasParaContar as { chave: string; rotulo: string }[] | undefined) ?? FORMAS_PARA_CONTAR).map(({ chave: k, rotulo: label }, i) => (
+                  {camposDaContagem(formasDoTurno, jeito).map(({ chave: k, rotulo: label }, i, campos) => (
                     <div key={k} className="space-y-1">
+                      {/* Antes do primeiro campo da maquininha: como ela mostrou os valores. */}
+                      {naMaquininha.length > 0 && i === campos.findIndex((c) => c.naMaquininha || c.chave === MAQUININHA) && (
+                        <div role="group" aria-labelledby="caixa-jeito-maquininha" className="pb-2">
+                          <p id="caixa-jeito-maquininha" className="mb-1 text-xs font-medium">Como a maquininha mostrou os valores?</p>
+                          <div className="flex flex-wrap gap-2">
+                            {([['junto', 'Um total só'], ['separado', `${listaDeRotulos(naMaquininha)} separados`]] as const).map(([j, texto]) => (
+                              <button
+                                key={j}
+                                type="button"
+                                aria-pressed={jeito === j}
+                                onClick={() => mudarJeito(j)}
+                                className={`min-h-11 rounded-lg border px-3 py-1.5 text-left text-sm ${jeito === j ? 'border-primary bg-primary/10 font-semibold' : 'border-border'}`}
+                              >
+                                {texto}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <Label htmlFor={`caixa-fechar-${i}-${k.replace(/\s+/g, '-')}`} className="text-xs">{label}</Label>
                       <Input
                         id={`caixa-fechar-${i}-${k.replace(/\s+/g, '-')}`}
@@ -703,10 +788,15 @@ export function CaixaPanel({
                           setInformados((s) => ({ ...s, [k]: e.target.value }));
                           // Mexeu na contagem: a pergunta "fechar sem contar" sai (vale para o que estava em branco antes).
                           setSemContar(null);
+                          setEhOTotal(null);
+                          setTudoZero(false);
                         }}
                         placeholder="em branco = não conferido"
                         autoFocus={i === 0}
+                        aria-describedby={k === MAQUININHA ? 'caixa-total-maquininha' : k === 'dinheiro' ? 'caixa-dinheiro-dica' : undefined}
                       />
+                      {k === 'dinheiro' && <p id="caixa-dinheiro-dica" className="text-xs text-muted-foreground">Tudo o que está nela, com o troco da abertura.</p>}
+                      {k === MAQUININHA && <p id="caixa-total-maquininha" className="text-xs text-muted-foreground">{listaDeRotulos(naMaquininha)} juntos.</p>}
                     </div>
                   ))}
                   <div className="space-y-1">
@@ -714,7 +804,59 @@ export function CaixaPanel({
                     <Input id="caixa-fechar-obs" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: falta de troco no início" />
                   </div>
                 </div>
-                {semContar ? (
+                {/* PX-1: o que foi direto para a conta do dono. Quantas vendas, sem o valor: não é para contar. */}
+                {((caixa.foraDoCaixa ?? []) as { chave: string; rotulo: string; vendas: number }[]).map((f) => (
+                  <p key={f.chave} data-fora-do-caixa className="mt-3 rounded-md bg-secondary px-3 py-2 text-xs">
+                    {rotuloCurto(f.chave, f.rotulo)} neste turno: <b>{vendasEm(f.vendas)}</b>. Foi direto para a conta do dono e não entra na contagem.
+                  </p>
+                ))}
+                {ehOTotal ? (
+                  <div role="group" aria-labelledby="caixa-eh-total-titulo" className="mt-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                    <p id="caixa-eh-total-titulo" role="alert" className="font-semibold">
+                      O valor de Cartão já tem {ehOTotal.length === 1 ? `o ${listaDeRotulos(ehOTotal)} junto` : `${listaDeRotulos(ehOTotal)} juntos`}?
+                    </p>
+                    <p className="mt-1 text-xs">{listaDeRotulos(ehOTotal)} {ehOTotal.length === 1 ? 'ficou' : 'ficaram'} em branco.</p>
+                    <div className="mt-3 flex flex-col gap-2">
+                      <Button type="button" size="sm" className="h-auto min-h-11 whitespace-normal" onClick={cartaoEraOTotal} disabled={busy} autoFocus>
+                        Sim, é o total da maquininha
+                      </Button>
+                      <Button type="button" size="sm" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={() => setEhOTotal(null)}>
+                        Não, vou contar
+                      </Button>
+                      <Button type="button" size="sm" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={() => void confirmarFechar(ehOTotal.map((f) => f.chave))} disabled={busy}>
+                        {busy ? '…' : `Fechar sem contar ${listaDeRotulos(ehOTotal)}`}
+                      </Button>
+                    </div>
+                  </div>
+                ) : tudoZero ? (
+                  <div role="group" aria-labelledby="caixa-zero-titulo" className="mt-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                    <p id="caixa-zero-titulo" role="alert" className="font-semibold">Zero em tudo. O turno foi contado?</p>
+                    <p className="mt-1 text-xs">Este turno tem o que contar. Sem contar, ele fica como &quot;não conferido&quot;, e não como falta.</p>
+                    <div className="mt-3 flex flex-col gap-2">
+                      <Button type="button" size="sm" className="h-auto min-h-11 whitespace-normal" onClick={() => setTudoZero(false)} autoFocus>Voltar e contar</Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-auto min-h-11 whitespace-normal"
+                        onClick={() => void confirmarFechar(camposDaContagem(formasDoTurno, jeito).map((f) => f.chave), { jeito, digitado: {} })}
+                        disabled={busy}
+                      >
+                        {busy ? '…' : 'Fechar sem contar'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-auto min-h-11 whitespace-normal"
+                        onClick={() => void confirmarFechar(camposDaContagem(formasDoTurno, jeito).map((f) => f.chave), { jeito, digitado: informados, zeroMesmo: true })}
+                        disabled={busy}
+                      >
+                        {busy ? '…' : 'É zero mesmo'}
+                      </Button>
+                    </div>
+                  </div>
+                ) : semContar ? (
                   // EM BRANCO NÃO É ZERO (frente do caixa, 22/12/2026): a escolha explícita antes de fechar com forma em branco.
                   <div role="group" aria-labelledby="caixa-sem-contar-titulo" aria-describedby="caixa-sem-contar-texto" className="mt-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
                     <p id="caixa-sem-contar-titulo" role="alert" className="font-semibold">
@@ -748,64 +890,12 @@ export function CaixaPanel({
                 )}
               </>
             ) : (
-              <>
-                <h3 className="font-display font-semibold text-ok">Turno encerrado ✓</h3>
-                {resultado.alertou && (
-                  <p role="status" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
-                    {/* "Registrada" só quando o servidor confirma que gravou (FIN-R2-16). O servidor antigo da loja não manda o
-                        campo: aí vale o texto de antes. */}
-                    {resultado.ocorrenciaRegistrada === false
-                      ? `Diferença acima do limite (${brl(resultado.limite)}) — a ocorrência para a gestão NÃO foi registrada. Avise o gerente.`
-                      : `Diferença acima do limite (${brl(resultado.limite)}) — ocorrência registrada para a gestão.`}
-                  </p>
-                )}
-                {/* O comparativo POR FORMA (frente do caixa, 22/12/2026): em lista, sem tabela — nenhuma barra de rolagem para o lado
-                    (V45). A forma em branco sai "não conferido", nunca "contado R$ 0,00". */}
-                <ul aria-label="Comparativo do fechamento por forma de pagamento" className="mt-3 divide-y divide-border rounded-md border border-border">
-                  {Object.keys({ ...resultado.esperadoPorForma, ...resultado.informadoPorForma }).map((f) => {
-                    const contado = resultado.informadoPorForma?.[f];
-                    const naoConferida = contado === null;
-                    const dif = Number(resultado.diferencaPorForma?.[f] ?? 0);
-                    return (
-                      <li key={f} data-forma={f} className="px-3 py-1.5">
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                          <span className="font-semibold">{rotuloCurto(f)}</span>
-                          {naoConferida ? (
-                            <span className="text-xs font-bold text-warn">não conferido</span>
-                          ) : (
-                            <span className={`font-mono font-bold ${Math.abs(dif) < 0.01 ? 'text-ok' : 'text-destructive'}`}>{dif > 0 ? '+' : ''}{brl(dif)}</span>
-                          )}
-                        </div>
-                        <p className="font-mono text-xs text-muted-foreground">
-                          {naoConferida ? '' : `contado ${brl(contado ?? 0)} · `}esperado {brl(resultado.esperadoPorForma?.[f] ?? 0)}
-                        </p>
-                      </li>
-                    );
-                  })}
-                  <li className="bg-secondary px-3 py-1.5">
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 font-bold">
-                      <span>{Array.isArray(resultado.naoConferidas) && resultado.naoConferidas.length ? 'Formas contadas' : 'Total'}</span>
-                      <span className={`font-mono ${Math.abs(resultado.diferenca) < 0.01 ? 'text-ok' : 'text-destructive'}`}>{resultado.diferenca > 0 ? '+' : ''}{brl(resultado.diferenca)}</span>
-                    </div>
-                    <p className="font-mono text-xs text-muted-foreground">
-                      contado {brl(resultado.informado)} · esperado {brl(resultado.esperadoContado ?? resultado.esperado)}
-                    </p>
-                  </li>
-                </ul>
-                {Array.isArray(resultado.naoConferidas) && resultado.naoConferidas.length > 0 && (
-                  <p role="note" className="mt-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
-                    <b>Ficou sem contar: {listaDeRotulos(resultado.naoConferidas)}</b> (esperado{' '}
-                    {brl(resultado.naoConferidas.reduce((s: number, f: any) => s + Number(f.esperado || 0), 0))}). Não entra na diferença; o fechamento
-                    registra que não foi conferido. Confira antes de abrir o próximo turno.
-                  </p>
-                )}
-                {Number(resultado.recebidosOutroDia?.pedidos) > 0 && (
-                  <p role="note" className="mt-2 rounded-md border border-border px-3 py-2 text-xs">
-                    {textoRecebidosOutroDia(resultado.recebidosOutroDia)}: entraram neste turno.
-                  </p>
-                )}
-                <Button type="button" className="mt-4 w-full" onClick={encerrarConferencia}>Concluir</Button>
-              </>
+              <ResultadoDoFechamento
+                turno={turno}
+                resultado={resultado}
+                recebidosOutroDia={Number(resultado.recebidosOutroDia?.pedidos) > 0 ? textoRecebidosOutroDia(resultado.recebidosOutroDia) : null}
+                aoConcluir={encerrarConferencia}
+              />
             )}
           </Card>
         </div>

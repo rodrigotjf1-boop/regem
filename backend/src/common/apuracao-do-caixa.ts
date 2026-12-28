@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { paraCentavos, somarCentavos } from '../util/dinheiro';
-import { formaDoCaixa, somarPorFormaDoCaixa } from './forma-do-caixa';
+import { formaDoCaixa, naoEntraNoCaixa, somarPorFormaDoCaixa } from './forma-do-caixa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -83,13 +83,14 @@ export async function lerMovimentoDaSessao(db: any, tenantId: string, sessaoId: 
 
 /**
  * O ESPERADO por forma da sessão, em centavos: o movimento de cada forma pela chave de conferência e a abertura no dinheiro.
- * É a conta do fechamento — e da reconciliação, que a refaz depois para comparar com o que ficou gravado.
+ * É a conta do fechamento — e da reconciliação, que a refaz depois para comparar com o que ficou gravado. O Pix transferido fica de
+ * fora: foi direto para a conta do dono (`foraDoCaixaDaSessao` o mostra à parte).
  */
 export function esperadoPorFormaDaSessao(linhas: MovimentoDaFormaCrua[], valorAbertura: string | number | null | undefined): Record<string, number> {
   const crus: Record<string, number> = {};
   for (const x of linhas) crus[x.forma] = paraCentavos(x.mov);
   // "Dinheiro" (venda do balcão) e "dinheiro" (delivery, sangria) são a mesma linha (PDV-C-01).
-  const esperado = somarPorFormaDoCaixa(crus);
+  const esperado = Object.fromEntries(Object.entries(somarPorFormaDoCaixa(crus)).filter(([chave]) => !naoEntraNoCaixa(chave)));
   esperado['dinheiro'] = somarCentavos(esperado['dinheiro'] ?? 0, paraCentavos(valorAbertura));
   return esperado;
 }
@@ -118,6 +119,58 @@ export function apurarPorFormaDoCaixa(linhas: MovimentoDaFormaCrua[]): ApuracaoD
   }
   for (const a of porChave.values()) a.liquido = somarCentavos(a.vendas, a.estornos, a.outrasSaidas);
   return [...porChave.values()];
+}
+
+/** A conta do turno inteiro, em centavos: as cinco parcelas somadas dão o esperado de todas as formas. Saída e sangria são negativas. */
+export type ContaDoCaixa = { abertura: number; vendas: number; suprimentos: number; sangrias: number; outrasSaidas: number };
+
+/**
+ * A conta que o dono faz no papel (FT-7, 27/12/2026): o troco da abertura, as vendas (já sem o que foi desfeito), o que foi posto e o
+ * que foi tirado, juntando todas as formas. O Pix transferido fica de fora, como no esperado.
+ */
+export function contaDoCaixa(linhas: MovimentoDaFormaCrua[], valorAbertura: string | number | null | undefined): ContaDoCaixa {
+  const noCaixa = apurarPorFormaDoCaixa(linhas).filter((a) => !naoEntraNoCaixa(a.chave));
+  const soma = (parte: (a: ApuracaoDaForma) => number) => somarCentavos(...noCaixa.map(parte));
+  return {
+    abertura: paraCentavos(valorAbertura),
+    vendas: soma((a) => a.vendas + a.estornos),
+    suprimentos: soma((a) => a.suprimentos),
+    sangrias: soma((a) => a.sangrias),
+    outrasSaidas: soma((a) => a.outrasSaidas),
+  };
+}
+
+/** O que foi recebido no turno e NÃO entra no caixa: a chave, quantas vendas e o líquido em centavos (a venda desfeita desconta). */
+export type ForaDoCaixa = { chave: string; vendas: number; valor: number };
+
+/**
+ * O Pix transferido do turno, à parte (PX-1): a tela e o papel do fechamento mostram "fora do caixa", sem entrar na conta. A venda
+ * cancelada depois desconta do valor; com tudo desfeito, a linha fica (as vendas existiram), com R$ 0,00.
+ */
+export function foraDoCaixaDaSessao(linhas: MovimentoDaFormaCrua[]): ForaDoCaixa[] {
+  return apurarPorFormaDoCaixa(linhas)
+    .filter((a) => naoEntraNoCaixa(a.chave) && a.qtdVendas > 0)
+    .map((a) => ({ chave: a.chave, vendas: a.qtdVendas, valor: a.liquido }));
+}
+
+/** O mesmo, de vários turnos numa consulta só: a lista de fechamentos mostra até 300. Só os turnos que têm algo fora do caixa vêm. */
+export async function lerForaDoCaixaDasSessoes(db: any, tenantId: string, sessaoIds: string[]): Promise<Map<string, ForaDoCaixa[]>> {
+  if (!sessaoIds.length) return new Map();
+  const r: any = await db.execute(sql`
+    select l.sessao_id as sessao, l.forma,
+           coalesce(sum(case when l.tipo = 'entrada' then l.valor else -l.valor end), 0) as mov,
+           coalesce(sum(l.valor) filter (where l.tipo = 'entrada' and l.estorno_de is null), 0) as vendas,
+           count(*) filter (where l.tipo = 'entrada' and l.estorno_de is null)::int as qtd_vendas,
+           coalesce(sum(case when l.tipo = 'entrada' then l.valor else -l.valor end) filter (where l.estorno_de is not null), 0) as estornos,
+           count(*) filter (where l.estorno_de is not null)::int as qtd_estornos,
+           0 as outras_saidas, 0 as qtd_outras_saidas, 0 as sangrias, 0 as qtd_sangrias, 0 as suprimentos, 0 as qtd_suprimentos
+      from lancamento_caixa l
+     where l.tenant_id = ${tenantId} and l.sessao_id in (${sql.join(sessaoIds.map((id) => sql`${id}::uuid`), sql`, `)})
+       and l.forma ~* '^ *pix[ _-]+transferido *$'
+     group by l.sessao_id, l.forma`);
+  const porSessao = new Map<string, MovimentoDaFormaCrua[]>();
+  for (const x of (r.rows ?? r) as (MovimentoDaFormaCrua & { sessao: string })[]) porSessao.set(x.sessao, [...(porSessao.get(x.sessao) ?? []), x]);
+  return new Map([...porSessao].map(([id, linhas]) => [id, foraDoCaixaDaSessao(linhas)] as const).filter(([, fora]) => fora.length > 0));
 }
 
 /** Os recebimentos de pedidos de DIAS ANTERIORES num turno: quantos pedidos e quanto entrou no turno por eles (centavos). */
@@ -161,6 +214,8 @@ export function rotuloDaFormaDoCaixa(chave: string): string {
     cartao: 'Cartão',
     vr: 'Vale-refeição',
     online: 'Pago online',
+    maquininha: 'Maquininha',
+    pix_transferido: 'Pix transferido',
   };
   return fixos[chave] ?? chave;
 }

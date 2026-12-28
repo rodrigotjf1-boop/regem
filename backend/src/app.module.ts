@@ -56,6 +56,7 @@ import { ProducaoModule } from './modules/producao/producao.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { OrdemProducaoModule } from './modules/ordem-producao/ordem-producao.module';
 import { PedidoManutencaoModule } from './modules/pedido-manutencao/pedido-manutencao.module';
+import { ManutencaoModule } from './modules/manutencao/manutencao.module';
 import { DesligamentoModule } from './modules/desligamento/desligamento.module';
 import { EtiquetaValidadeModule } from './modules/etiqueta-validade/etiqueta-validade.module';
 import { ProducaoPedidoModule } from './modules/producao-pedido/producao-pedido.module';
@@ -67,6 +68,7 @@ import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { IbptModule } from './modules/fiscal/ibpt/ibpt.module';
 import { FiscalConferenciaModule } from './modules/fiscal-conferencia/fiscal-conferencia.module';
 import { PrazosPessoasModule } from './modules/prazos-pessoas/prazos-pessoas.module';
+import { SaudeTrabalhoModule } from './modules/saude-trabalho/saude-trabalho.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -130,6 +132,7 @@ import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.modu
 import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module';
 import { FiscalizacaoModule } from './modules/fiscalizacao/fiscalizacao.module';
 import { AgendaObrigacoesModule } from './modules/agenda-obrigacoes/agenda-obrigacoes.module';
+import { PacoteContadorModule } from './modules/pacote-contador/pacote-contador.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
 import { TempoEstimadoModule } from './modules/tempo-estimado/tempo-estimado.module';
@@ -176,6 +179,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Pessoas › Prazos e sindicato (fase D1, mig 625): os prazos de cada pessoa, a convenção e o recado à contabilidade — tabelas só da nuvem;
       // nasce desligado (`PRAZOS_DAS_PESSOAS=1`).
       PrazosPessoasModule,
+      // Pessoas › Saúde e segurança (fase SS1, mig 632): o exame, os treinos e o equipamento de cada pessoa, só as datas — tabelas só da nuvem;
+      // nasce desligada (`SAUDE_E_SEGURANCA=1`).
+      SaudeTrabalhoModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621) — tabelas só da nuvem; nasce desligado
@@ -219,6 +225,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Financeiro › Impostos e obrigações (fase O1, mig 620): o que a empresa deve e quando, a guia e o mês que o contador confere —
       // tabelas só da nuvem; nasce desligada (`AGENDA_OBRIGACOES`).
       AgendaObrigacoesModule,
+      // Financeiro › Pacote do contador (fase P1, mig 631): o mês em 11 partes, o envio com o PIN e a página do escritório (`/k/`) —
+      // tabelas só da nuvem; nasce desligado (`PACOTE_DO_CONTADOR`).
+      PacoteContadorModule,
       // O vigia do servidor da loja (mig 414): a nuvem recebe o sinal de todos os servidores; nasce desligado.
       VigiaModule,
       // O agente de IA do Mister (mig 418): responde às perguntas que chegam pelo número da distribuição. Só na nuvem.
@@ -287,6 +296,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     KdsModule,
     OrdemProducaoModule,
     PedidoManutencaoModule,
+    ManutencaoModule, // Tarefas › Manutenção: a agenda e os aparelhos (mig 627), nos dois lados — a loja anota sem internet
     DesligamentoModule,
     EtiquetaValidadeModule,
     ProducaoPedidoModule,

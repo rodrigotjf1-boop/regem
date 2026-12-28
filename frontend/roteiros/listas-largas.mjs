@@ -75,7 +75,7 @@ const ORDENS = {
 const ORDENS_COMPRIDAS = { ...ORDENS, itens: ORDENS.itens.map((o) => ({ ...o, unidade: 'caixas de 24 pacotes de 500 gramas', planejada: 123456.5, produzida: 123456.5, quebra: 1234.5 })) };
 
 /** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? */
-const formaDaLista = (page) =>
+export const formaDaLista = (page) =>
   page.evaluate(
     () =>
       new Promise((pronto) => {

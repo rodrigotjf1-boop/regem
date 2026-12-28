@@ -206,7 +206,7 @@ export async function situacoesDoCanalPausado(db: DrizzleDB, so: SoEmpresas, ago
 }
 
 /** A pausa mais longa é até o fim do dia; o aviso do agendado pode ser da antevéspera do dia fechado. */
-const DIAS_PARA_REABRIR = 4;
+export const DIAS_PARA_REABRIR = 4;
 
 /**
  * UM aviso por pausa (e por canal, loja e dia): o problema que some por um minuto — a pausa estendida volta a ser enviada ao canal — e

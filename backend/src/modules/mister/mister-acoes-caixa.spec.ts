@@ -1,4 +1,4 @@
-import { apresentacaoDoCaixa, conferirCaixa, lerCaixa, nomeDoCaixa, resumoDaSangria, resumoDoFechamento } from './mister-acoes-caixa';
+import { apresentacaoDoCaixa, conferirCaixa, escolherTipo, lerCaixa, nomeDoCaixa, resumoDaSangria, resumoDoFechamento } from './mister-acoes-caixa';
 import { ACOES_DO_MISTER, ACOES, conferirAcao } from './mister-acoes';
 
 describe('o caixa à distância pela conversa (etapa 1 de 24/11)', () => {
@@ -34,14 +34,38 @@ describe('o caixa à distância pela conversa (etapa 1 de 24/11)', () => {
     });
   });
 
-  it('a sangria: valor positivo em reais e o motivo', () => {
+  it('a sangria: valor positivo em reais; o motivo e o tipo são conferidos com a lista da loja', () => {
     expect(conferirCaixa('sangria', { caixaDaLoja: 'balcão', motivoDoCaixa: 'gás' })).toEqual({ erro: 'Diga o valor da sangria em reais.' });
     expect(conferirCaixa('sangria', { caixaDaLoja: 'balcão', valorDaSangria: 0, motivoDoCaixa: 'gás' })).toEqual({ erro: 'Diga o valor da sangria em reais.' });
-    expect(conferirCaixa('sangria', { caixaDaLoja: 'balcão', valorDaSangria: 50 })).toEqual({ erro: 'Diga o motivo da sangria (ex.: "pagar o gás", "dinheiro demais na gaveta").' });
     expect(conferirCaixa('sangria', { caixaDaLoja: 'balcão', valorDaSangria: 200, motivoDoCaixa: 'pagar o gás' })).toEqual({
-      parametros: { acao: 'sangria', caixa: 'pdv', operador: null, valor: 200, motivo: 'pagar o gás' },
+      parametros: { acao: 'sangria', caixa: 'pdv', operador: null, valor: 200, motivo: 'pagar o gás', tipo: null },
       resumo: 'Lançar a sangria de R$ 200,00 (motivo: pagar o gás) no caixa do balcão.',
     });
+  });
+
+  it('o tipo da sangria (mig 640): o da lista da loja, dito como tipo ou como motivo; fora dela, o Mister pergunta com os nomes', () => {
+    const tipos = [
+      { id: 't-feira', nome: 'Feira', pedeDescricao: false },
+      { id: 't-utensilio', nome: 'Utensílio', pedeDescricao: true },
+      { id: 't-diaria', nome: 'Diária de entregador', pedeDescricao: false },
+    ];
+    const p = (tipo: string | null, motivo = '') => ({ valor: 50, tipo, motivo });
+    expect(escolherTipo(p('feira'), tipos)).toEqual({ valor: 50, tipo: 'Feira', tipoSangriaId: 't-feira', motivo: '' });
+    // "sangria de 50 para a diaria de entregador": o nome veio no motivo, sem acento, e não se repete como texto.
+    expect(escolherTipo(p(null, 'diaria de entregador'), tipos)).toEqual({ valor: 50, tipo: 'Diária de entregador', tipoSangriaId: 't-diaria', motivo: '' });
+    expect(escolherTipo(p('Feira', 'tomate e alface'), tipos)).toMatchObject({ tipo: 'Feira', motivo: 'tomate e alface' });
+    expect(escolherTipo(p('gás', 'pagar o gás'), tipos)).toEqual({ erro: 'Para quê? Os tipos da loja: Feira, Utensílio ou Diária de entregador.' });
+    expect(escolherTipo(p(null), tipos)).toEqual({ erro: 'Para quê? Os tipos da loja: Feira, Utensílio ou Diária de entregador.' });
+    // O tipo que pede o detalhe: só o nome dele não serve de detalhe.
+    expect(escolherTipo(p('utensilio', 'utensílio'), tipos)).toEqual({ erro: 'O que foi? O tipo "Utensílio" pede o detalhe (ex.: "2 potes e 1 espátula").' });
+    expect(escolherTipo(p('utensilio', '2 potes'), tipos)).toMatchObject({ tipoSangriaId: 't-utensilio', motivo: '2 potes' });
+  });
+
+  it('a loja sem tipos cadastrados: o motivo escrito, como sempre foi', () => {
+    expect(escolherTipo({ valor: 50, tipo: null, motivo: '' }, [])).toEqual({ erro: 'Diga o motivo da sangria (ex.: "pagar o gás", "dinheiro demais na gaveta").' });
+    expect(escolherTipo({ valor: 50, tipo: null, motivo: 'pagar o gás' }, [])).toEqual({ valor: 50, tipo: null, tipoSangriaId: null, motivo: 'pagar o gás' });
+    // A IA pôs o motivo no campo do tipo: numa loja sem tipos, é o motivo.
+    expect(escolherTipo({ valor: 50, tipo: 'pagar o gás', motivo: '' }, [])).toMatchObject({ tipo: null, motivo: 'pagar o gás' });
   });
 
   it('a conferência geral despacha para a do caixa (a mesma que a avaliação usa)', () => {

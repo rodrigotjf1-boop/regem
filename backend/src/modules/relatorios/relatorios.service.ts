@@ -8,6 +8,9 @@ import { hojeISO, somarDias } from '../../common/data';
 import { noFuso, noPeriodoAte } from '../../common/fuso-sql';
 import { periodoDaTela } from '../../common/periodo';
 import { apurarPorFormaDoCaixa, lerMovimentoDaSessao, rotuloDaFormaDoCaixa } from '../../common/apuracao-do-caixa';
+import { totaisDoGravado } from '../../common/contagem-do-caixa';
+import { naoEntraNoCaixa } from '../../common/forma-do-caixa';
+import { juntarTipoDaSangria } from '../../common/tipo-de-sangria';
 import { paraCentavos } from '../../util/dinheiro';
 import {
   brutoPedido,
@@ -649,6 +652,7 @@ export class RelatoriosService {
       select s.id, s.origem, s.status, s.aberta_em as "abertaEm", s.fechada_em as "fechadaEm",
              s.valor_abertura as "abertura", s.valor_informado as "informado",
              s.valor_esperado as "esperado", s.diferenca,
+             s.valores_informados as informados, s.esperado_por_forma as esperados, s.diferenca_por_forma as diferencas,
              ab.nome as "abertaPor", fe.nome as "fechadaPor",
              coalesce(mov.vendas, 0) as vendas, coalesce(mov.estornos, 0) as estornos,
              coalesce(mov.outras_saidas, 0) as outras_saidas,
@@ -678,11 +682,16 @@ export class RelatoriosService {
         liquido: m((paraCentavos(r.vendas) + paraCentavos(r.estornos) + paraCentavos(r.outras_saidas)) / 100),
         sangrias: m(r.sangrias ?? 0),
         suprimentos: m(r.suprimentos ?? 0),
-        esperado: r.esperado != null ? m(r.esperado) : null,
-        informado: r.informado != null ? m(r.informado) : null,
-        diferenca: r.diferenca != null ? m(r.diferenca) : null,
+        ...this.fechamentoDoTurno(r, m),
       })),
     };
+  }
+
+  /** O esperado, o contado e a diferença do turno INTEIRO, somando todas as formas contadas (FT-7): as colunas antigas são só da gaveta. */
+  private fechamentoDoTurno(r: any, m: (v: any) => any) {
+    const t = totaisDoGravado(r);
+    const reais = (centavos: number | null) => (centavos === null ? null : m((centavos / 100).toFixed(2)));
+    return { esperado: reais(t.esperado), informado: reais(t.informado), diferenca: reais(t.diferenca) };
   }
 
   // Cupom de fechamento de um turno: vendas por forma + sangrias/suprimentos.
@@ -692,6 +701,7 @@ export class RelatoriosService {
       select s.id, s.origem, s.status, s.aberta_em as "abertaEm", s.fechada_em as "fechadaEm",
              s.valor_abertura as "abertura", s.valor_informado as "informado",
              s.valor_esperado as "esperado", s.diferenca,
+             s.valores_informados as informados, s.esperado_por_forma as esperados, s.diferenca_por_forma as diferencas,
              ab.nome as "abertaPor", fe.nome as "fechadaPor"
       from caixa_sessao s
       left join colaborador ab on ab.id = s.aberta_por_id
@@ -707,6 +717,9 @@ export class RelatoriosService {
       .filter((a) => a.qtdVendas + a.qtdEstornos + a.qtdOutrasSaidas > 0)
       .sort((a, b) => b.liquido - a.liquido || (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0));
     const reais = (centavos: number) => m((centavos / 100).toFixed(2));
+    // O Pix transferido foi direto para a conta do dono: não soma com o que o turno contou, e sai à parte (27/12/2026).
+    const noCaixa = apuracao.filter((a) => !naoEntraNoCaixa(a.chave));
+    const fora = apuracao.filter((a) => naoEntraNoCaixa(a.chave));
     // Quanto do que entrou na gaveta é taxa de serviço (gorjeta). O caixa recebe o valor
     // CHEIO — está certo, o dinheiro entra mesmo —, mas esse pedaço é repasse ao
     // funcionário e não faturamento. Sem a linha, o fechamento parece maior que a venda.
@@ -725,11 +738,11 @@ export class RelatoriosService {
                 join comanda c on c.id = nesta.comanda_id
                where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)}) x`);
     const movimentos = await this.rows(sql`
-      select categoria, tipo, valor, descricao, created_at as "em"
-      from lancamento_caixa
-      where tenant_id = ${tenantId} and sessao_id = ${sessaoId}
-        and categoria in ('sangria','suprimento')
-      order by created_at`);
+      select l.categoria, l.tipo, l.valor, l.descricao, l.created_at as "em", ts.nome as "tipoDaSangria"
+      from lancamento_caixa l ${juntarTipoDaSangria('l')}
+      where l.tenant_id = ${tenantId} and l.sessao_id = ${sessaoId}
+        and l.categoria in ('sangria','suprimento')
+      order by l.created_at, l.id`);
     return {
       sessao: {
         id: s.id,
@@ -740,9 +753,7 @@ export class RelatoriosService {
         abertaPor: s.abertaPor,
         fechadaPor: s.fechadaPor,
         abertura: m(s.abertura ?? 0),
-        esperado: s.esperado != null ? m(s.esperado) : null,
-        informado: s.informado != null ? m(s.informado) : null,
-        diferenca: s.diferenca != null ? m(s.diferenca) : null,
+        ...this.fechamentoDoTurno(s, m),
       },
       verFinanceiro: verFin,
       // Decomposição do que a gaveta recebeu: venda + gorjeta. O caixa continua fechando
@@ -753,7 +764,8 @@ export class RelatoriosService {
         gorjeta: m(Number(gorj?.gorjeta ?? 0).toFixed(2)),
       },
       // `total` é o LÍQUIDO da forma (venda + estorno + outras saídas); `qtd`, as vendas. Estorno e outras saídas vêm negativos.
-      porForma: apuracao.map((a) => ({
+      foraDoCaixa: fora.map((a) => ({ forma: rotuloDaFormaDoCaixa(a.chave), chave: a.chave, qtd: a.qtdVendas, total: reais(a.liquido) })),
+      porForma: noCaixa.map((a) => ({
         forma: rotuloDaFormaDoCaixa(a.chave),
         chave: a.chave,
         qtd: a.qtdVendas,
@@ -769,6 +781,7 @@ export class RelatoriosService {
         tipo: r.tipo,
         valor: m(r.valor),
         descricao: r.descricao,
+        tipoDaSangria: r.tipoDaSangria ?? null,
         em: r.em,
       })),
     };

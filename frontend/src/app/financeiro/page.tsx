@@ -12,6 +12,8 @@ import { FormasPagamentoCard } from '@/components/financeiro/formas-pagamento-ca
 import { GavetaDaConta } from '@/components/financeiro/contas/gaveta-da-conta';
 import { usePortaDasContas } from '@/components/financeiro/contas/porta';
 import { SecaoDasContas } from '@/components/financeiro/contas/secao-das-contas';
+import { usePortaDoPacote } from '@/components/financeiro/pacote/porta';
+import { AbaDoPacote } from '@/components/financeiro/pacote/secao-do-pacote';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
@@ -47,6 +49,8 @@ const FILTROS = [
 ];
 /** A aba da agenda de impostos e obrigações: só aparece quando o servidor diz que ela está ligada. */
 const IMPOSTOS = { valor: 'impostos', label: 'Impostos e obrigações' };
+/** A aba do pacote do contador, do mesmo jeito. */
+const PACOTE = { valor: 'pacote', label: 'Pacote do contador' };
 
 /** Contas por página (FIN-R3-13): a lista para em 100 e o "Carregar mais" traz as seguintes — antes, a 301ª nunca aparecia. */
 const PAGINA = 100;
@@ -61,9 +65,13 @@ export default function FinanceiroPage() {
   const [isPresidente, setIsPresidente] = useState<boolean | null>(null);
   const [presidente, setPresidente] = useState(false);
   const [verValores, setVerValores] = useState(false);
+  /** O pacote do contador é do presidente e do gerente, tenha ele a permissão "financeiro" ou não: o que ele vê é só o que falta da loja dele. */
+  const [doPacote, setDoPacote] = useState<boolean | null>(null);
   useEffect(() => {
+    const categoria = getCategoria();
     setIsPresidente(podePerm('financeiro'));
-    setPresidente(getCategoria() === 'presidente');
+    setPresidente(categoria === 'presidente');
+    setDoPacote(categoria === 'presidente' || categoria === 'gerente');
     setVerValores(podeVerFinanceiro());
   }, []);
   // As contas a pagar com a conferência de quem recebe (fase C2): quem diz qual tela mostrar é o servidor. Desligada, a de sempre.
@@ -71,6 +79,7 @@ export default function FinanceiroPage() {
   const ligada = porta.tipo === 'ligada';
   // A agenda de impostos pergunta junto, e a página não espera por ela: desligada, tudo continua como é hoje.
   const agenda = usePortaDaAgenda(isPresidente === true);
+  const pacote = usePortaDoPacote(doPacote === true);
   // Com ela, quem não tem "Ver valores em R$" fica só com a lista das contas a pagar, que já vem do servidor sem os valores; e o
   // gerente vê só os recebidos: as contas pagas de aluguel e de seguro são do presidente.
   const comValores = porta.tipo === 'desligada' || presidente || verValores;
@@ -119,15 +128,21 @@ export default function FinanceiroPage() {
   filtroAtual.current = filtro;
   const naAgenda = filtro === IMPOSTOS.valor;
   const temAgenda = agenda.porta.tipo === 'ligada' || agenda.porta.tipo === 'erro' || (naAgenda && agenda.porta.tipo === 'lendo');
-  // O link de um aviso da agenda (`?obrigacao=`) e o dos ajustes dela (`?impostos=`) abrem na aba dela; com ela desligada, ou se o servidor
-  // a desligou, volta para "A pagar".
+  const noPacote = filtro === PACOTE.valor;
+  const temPacote = pacote.porta.tipo === 'ligada' || pacote.porta.tipo === 'erro' || (noPacote && pacote.porta.tipo === 'lendo');
+  /** Nas abas da agenda e do pacote, nada das contas aparece. */
+  const foraDasContas = naAgenda || noPacote;
+  // O link de um aviso da agenda (`?obrigacao=`) e o dos ajustes dela (`?impostos=`) abrem na aba dela, e o do pacote do contador
+  // (`?pacote=`), na dele; com a aba desligada, ou se o servidor a desligou, volta para "A pagar".
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.has('obrigacao') || q.has('impostos')) setFiltro(IMPOSTOS.valor);
+    else if (q.has('pacote')) setFiltro(PACOTE.valor);
   }, []);
   useEffect(() => {
     if (naAgenda && agenda.porta.tipo === 'desligada') setFiltro('pagar');
-  }, [naAgenda, agenda.porta.tipo]);
+    if (noPacote && (doPacote === false || pacote.porta.tipo === 'desligada')) setFiltro('pagar');
+  }, [naAgenda, agenda.porta.tipo, noPacote, doPacote, pacote.porta.tipo]);
   /** "Ver em Contas a pagar": a gaveta da conta abre pelo endereço, como o link de um aviso. */
   const verNasContas = (contaId: string | null) => {
     window.history.replaceState(null, '', contaId && ligada ? `${window.location.pathname}?conta=${contaId}` : window.location.pathname);
@@ -156,9 +171,10 @@ export default function FinanceiroPage() {
           api.empresaMinha(),
         ]);
         const [tipo, status] = daAba(f, soRecebidos);
-        // As contas a pagar conferidas têm a lista delas (`SecaoDasContas`), e a agenda de impostos também: a de sempre só existe com a
-        // chave desligada.
-        const t = f === IMPOSTOS.valor || (porta.tipo !== 'desligada' && f === 'pagar') ? [] : ((await api.financeiroTitulos(tipo, status, { limite })) as any[]);
+        // As contas a pagar conferidas têm a lista delas (`SecaoDasContas`), e a agenda de impostos e o pacote do contador também: a de
+        // sempre só existe com a chave desligada.
+        const comListaPropria = f === IMPOSTOS.valor || f === PACOTE.valor || (porta.tipo !== 'desligada' && f === 'pagar');
+        const t = comListaPropria ? [] : ((await api.financeiroTitulos(tipo, status, { limite })) as any[]);
         return { res, forn, flx, dr, emp, t };
       },
       ({ res, forn, flx, dr, emp, t }) => {
@@ -632,15 +648,26 @@ export default function FinanceiroPage() {
     </div>
   );
 
-  // As partes que esta pessoa tem: sem os valores, ou com as contas sem abrir, só "A pagar" e a agenda.
-  const partes = [...(porta.tipo === 'erro' || !comValores ? FILTROS.slice(0, 1) : FILTROS), ...(temAgenda ? [IMPOSTOS] : [])];
-  const abas = partes.length > 1 && (ligada || temAgenda) && (
+  // As partes que esta pessoa tem: sem os valores, ou com as contas sem abrir, só "A pagar", a agenda e o pacote do contador.
+  const partes = [...(porta.tipo === 'erro' || !comValores ? FILTROS.slice(0, 1) : FILTROS), ...(temAgenda ? [IMPOSTOS] : []), ...(temPacote ? [PACOTE] : [])];
+  const abas = partes.length > 1 && (ligada || temAgenda || temPacote) && (
     <Partes
       rotulo="Partes do Financeiro"
       partes={partes.map((f) => ({ key: f.valor, label: f.valor === 'pago' && soRecebidos ? 'Recebidos' : f.label }))}
       ativa={filtro}
       aoEscolher={setFiltro}
     />
+  );
+
+  // Sem a permissão "financeiro" não há abas: o pacote do contador, que o gerente também vê, vem embaixo do aviso; ou antes de tudo, quando
+  // foi por ele que a pessoa veio (o item "Pacote do contador" do menu).
+  const doGerente = isPresidente === false && temPacote && (
+    <section className="space-y-3" aria-labelledby="pacote-do-contador">
+      <h2 id="pacote-do-contador" className="font-display text-xl font-bold">
+        {PACOTE.label}
+      </h2>
+      <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} />
+    </section>
   );
 
   // A lista que a porta já leu, uma vez só: voltar para "A pagar" depois lê de novo.
@@ -654,6 +681,7 @@ export default function FinanceiroPage() {
   return (
     <Shell eyebrow="Gestão · financeiro" title="Financeiro">
       <div className="space-y-5">
+        {noPacote && doGerente}
         <FormasPagamentoCard />
 
         {isPresidente === false && (
@@ -663,6 +691,7 @@ export default function FinanceiroPage() {
             opera o caixa/turno no PDV.
           </Card>
         )}
+        {!noPacote && doGerente}
 
         {isPresidente && porta.tipo === 'lendo' && <SkeletonList rows={6} />}
 
@@ -670,7 +699,8 @@ export default function FinanceiroPage() {
         <>
         {abas}
         {naAgenda && <AbaDaAgenda porta={agenda.porta} primeira={agenda.primeira} tentar={agenda.tentar} aoVerNasContas={verNasContas} />}
-        {porta.tipo === 'desligada' && !naAgenda && (
+        {noPacote && <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} />}
+        {porta.tipo === 'desligada' && !foraDasContas && (
           <>
             {totais}
             {formulario}
@@ -678,7 +708,7 @@ export default function FinanceiroPage() {
             {lista}
           </>
         )}
-        {porta.tipo === 'erro' && !naAgenda && (
+        {porta.tipo === 'erro' && !foraDasContas && (
           <Card className="flex flex-wrap items-center gap-3 p-4 text-sm" role="alert">
             <span className="min-w-0 flex-1 basis-60 break-words">{porta.msg}</span>
             <Button type="button" variant="outline" size="sm" onClick={tentar}>
@@ -686,7 +716,7 @@ export default function FinanceiroPage() {
             </Button>
           </Card>
         )}
-        {porta.tipo === 'ligada' && !naAgenda && (
+        {porta.tipo === 'ligada' && !foraDasContas && (
           <>
             {filtro === 'pagar' ? (
               <SecaoDasContas primeira={primeira} presidente={presidente} aoMudar={() => void recarregar()} aoDesligar={tentar} />
@@ -710,7 +740,7 @@ export default function FinanceiroPage() {
             )}
           </>
         )}
-        {(porta.tipo !== 'desligada' || naAgenda) && (comValores && !naAgenda ? totais : erro && <p className="text-destructive">{erro}</p>)}
+        {(porta.tipo !== 'desligada' || foraDasContas) && (comValores && !foraDasContas ? totais : erro && <p className="text-destructive">{erro}</p>)}
 
         {/* Pagar/receber: o valor desta baixa (o saldo, ou menos = parcial) e a forma. */}
         {pagando && (

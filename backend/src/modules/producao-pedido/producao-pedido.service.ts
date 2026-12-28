@@ -2041,7 +2041,12 @@ export class ProducaoPedidoService {
           : [dados.reaproveitado ? 'Insumos: REAPROVEITADOS (voltam ao estoque)' : 'Insumos: PERDA (saem do estoque)'],
       turno: () => (dados.turno != null ? [`Turno ${dados.turno}`] : []),
       terminal: () => (dados.terminal ? [`Terminal: ${dados.terminal}`] : []),
-      aberturaValor: () => (dados.aberturaValor != null ? [`Abertura: ${money(dados.aberturaValor)}`] : []),
+      // No fechamento, a conta do turno inteiro (27/12/2026): a abertura, as vendas e as saídas; a sangria e o suprimento vêm embaixo.
+      aberturaValor: () => [
+        ...(dados.aberturaValor != null ? [`Abertura: ${money(dados.aberturaValor)}`] : []),
+        ...(dados.vendasTotal != null ? [`Vendas: ${money(dados.vendasTotal)}`] : []),
+        ...(dados.outrasSaidasTotal != null ? [`Outras saidas: -${money(dados.outrasSaidasTotal)}`] : []),
+      ],
       // O FECHAMENTO POR FORMA (frente do caixa, 22/12/2026): cada forma com o esperado, o contado e a diferença; a que ficou
       // em branco sai "NAO CONFERIDO" (nunca contado R$ 0,00). O nome da forma própria da loja passa por `textoNaVia`.
       // `totalPorForma` (as linhas prontas de antes) segue para quem ainda manda assim.
@@ -2065,7 +2070,23 @@ export class ProducaoPedidoService {
               `${Number(dados.recebidosOutroDia.pedidos)} recebido${Number(dados.recebidosOutroDia.pedidos) === 1 ? '' : 's'} - ${money(dados.recebidosOutroDia.valor)}`,
             ]
           : [],
-      sangriasTotal: () => (dados.sangriasTotal != null ? [`Sangrias: -${money(dados.sangriasTotal)}`] : []),
+      // O que foi recebido no turno e NÃO entra na contagem (o Pix transferido, 27/12/2026): quem confere o papel não o procura na gaveta.
+      foraDoCaixa: () =>
+        Array.isArray(dados.foraDoCaixa) && dados.foraDoCaixa.length
+          ? [
+              'Fora do caixa:',
+              ...dados.foraDoCaixa.map(
+                (f: any) => `${textoNaVia(f?.rotulo ?? '')}: ${money(f?.valor)} (${Number(f?.vendas)} venda${Number(f?.vendas) === 1 ? '' : 's'})`,
+              ),
+            ]
+          : [],
+      sangriasTotal: () =>
+        dados.sangriasTotal != null
+          ? [
+              `Sangrias: -${money(dados.sangriasTotal)}`,
+              ...(Array.isArray(dados.sangriasPorTipo) ? dados.sangriasPorTipo : []).map((x: any) => `  ${textoNaVia(x?.nome ?? '')}: ${money(x?.valor)} (${Number(x?.vezes)})`),
+            ]
+          : [],
       suprimentosTotal: () => (dados.suprimentosTotal != null ? [`Suprimentos: +${money(dados.suprimentosTotal)}`] : []),
       // Com o detalhe por forma, o total compara só as formas CONTADAS (o esperado delas, o contado e a diferença); o esperado
       // das que ficaram em branco sai à parte, em "Nao conferido".
@@ -2073,6 +2094,7 @@ export class ProducaoPedidoService {
       informado: () =>
         dados.informado != null ? [`${Array.isArray(dados.porForma) ? 'Contado' : 'Informado'}: ${money(dados.informado)}`] : [],
       diferenca: () => [
+        ...(dados.resultado ? [String(dados.resultado)] : []),
         ...(dados.diferenca != null ? [`Diferenca: ${Number(dados.diferenca) > 0 && Array.isArray(dados.porForma) ? '+' : ''}${money(dados.diferenca)}`] : []),
         ...(dados.naoConferidoValor != null ? [`Nao conferido: ${money(dados.naoConferidoValor)}`] : []),
       ],

@@ -96,7 +96,7 @@ import {
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
   CHAVE_DA_POSICAO, posicaoDaLista, proximaPosicao, juntarListas, pagamentosDaLista,
 } from './sync-pedidos-rapido.mjs';
-import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
+import { SQL_BANCO_DESDE, SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
 
 const EDGE_DB = req('EDGE_DATABASE_URL');
@@ -363,6 +363,11 @@ const PUSH_TABLES = [
   { tabela: 'cozinha_decisao', cursor: 'updated_at' },
   { tabela: 'cozinha_oleo', cursor: 'updated_at' },
   { tabela: 'cozinha_amostra', cursor: 'updated_at' },
+  // A manutenção preventiva (mig 627): o que foi feito aqui, com ou sem internet, sobe com a hora de quem anotou.
+  { tabela: 'manutencao_config', cursor: 'updated_at' },
+  { tabela: 'manutencao_servico', cursor: 'updated_at' },
+  { tabela: 'manutencao_registro', cursor: 'updated_at' },
+  { tabela: 'aparelho_parada', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
@@ -563,6 +568,7 @@ async function ensureState() {
   await pool.query(
     `create table if not exists sync_state (chave text primary key, valor text)`,
   );
+  await pool.query(SQL_BANCO_DESDE);
 }
 async function getState(k, d) {
   const r = await pool.query('select valor from sync_state where chave=$1', [k]);
@@ -3017,6 +3023,8 @@ async function restaurarSnapshot() {
   console.log('Restore (snapshot): baixando o arquivo da nuvem…');
   let total = 0, em = null, confirmada = false;
   try {
+    // O serviço que subiu com o banco fora não gravou quando ele nasceu (ERR-2060): grava aqui, antes de as vendas chegarem.
+    await pool.query(SQL_BANCO_DESDE);
     const res = await fetchT(`${CLOUD}/sync/snapshot`, { headers: { 'x-sync-token': TOKEN } }, SNAPSHOT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`snapshot HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const gunzip = zlib.createGunzip();
@@ -4060,6 +4068,8 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_chegada',
   // A espera do pedido de retirada pronto (mig 629): só a nuvem escreve, só desce.
   'retirada_espera',
+  // Os tipos de sangria e o tipo dito depois (mig 640): só a nuvem escreve, só descem.
+  'tipo_sangria', 'sangria_correcao',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
@@ -4410,6 +4420,26 @@ const SO_NUVEM = new Set([
   'obrigacao_evento',
   'obrigacao_pergunta',
   'obrigacao_mes',
+  // O pacote do contador (fase P1, mig 631, @cloud-only): quem recebe no escritório, o retrato de cada mês, os links, os recibos, a
+  // correção, os arquivos cifrados e a fila dos recados. Só a nuvem monta, manda e lê: os dados da equipe e o contato do escritório não
+  // descem ao computador da loja.
+  'pacote_ajuste',
+  'pacote_pessoa',
+  'pacote_contato',
+  'pacote_mes',
+  'pacote_parte',
+  'pacote_correcao',
+  'pacote_mudanca',
+  'pacote_envio',
+  'pacote_abertura',
+  'pacote_recibo',
+  'pacote_pergunta',
+  'pacote_arquivo',
+  'pacote_recado',
+  'pacote_pedido',
+  'pacote_volta',
+  'pacote_evento',
+  'pacote_pin',
   // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
   // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
   'repasse_99_pedido',
@@ -4494,6 +4524,8 @@ const SO_NUVEM = new Set([
   'dados_codigo',
   'dados_arquivo',
   'dados_pin',
+  // O que o presidente respondeu de cada Pix transferido (mig 639, @cloud-only): a conta é dele, e a loja não tem esta tabela.
+  'pix_transferido_resposta',
   // Quando o fiscal chega (fases QF1 e QF2, mig 633): os ajustes, a visita, o caso de cada papel, o que ele apontou, as fotos e o que
   // aconteceu. Só a nuvem grava e lê, como os Vencimentos: o papel é do presidente. O que ele apontou desce à loja como tarefa, pela
   // `tarefa_def` e a `tarefa_instancia` de sempre.
@@ -4528,6 +4560,19 @@ const SO_NUVEM = new Set([
   'prazo_pessoa_convencao_loja',
   'prazo_pessoa_ajuste',
   'prazo_pessoa_pin',
+  // Saúde e segurança do trabalho (fase SS1, mig 632): os ajustes, a clínica de cada loja, o que cada grupo de funções pede, o grupo de
+  // cada função, e de cada pessoa o exame (só a data), a mudança de função marcada, os treinos, o equipamento entregue, a foto do papel
+  // assinado e a mensagem à clínica. Só a nuvem grava e lê: a pessoa confirma pelo Meu Dia ou pela página dela, também na nuvem.
+  'sst_ajuste',
+  'sst_clinica',
+  'sst_grupo',
+  'sst_funcao_grupo',
+  'sst_exame',
+  'sst_mudanca',
+  'sst_treino',
+  'sst_entrega',
+  'sst_papel',
+  'sst_marcacao',
   // O pedido pronto, o preço, o envio e a cotação (Compras e fornecedores, mig 623, @cloud-only): os ajustes, os dias de entrega de
   // cada fornecedor (fora de `fornecedor`, que sincroniza), o que a pessoa disse de cada insumo, os rascunhos, o que saiu a cada
   // fornecedor e o preço público da Conab. Só a nuvem faz a conta e manda; o pedido vira `compra_lista`, que desce para a loja como sempre.

@@ -62,13 +62,17 @@ try {
     assert.equal(D.esperadoDoTurno(r), 23000);
     assert.equal(D.contadoDoTurno(r), 22500);
   });
-  caso('diferenças que se compensam (dinheiro +5, Pix −5) não viram "bateu"', () => {
+  // FT-7 (dono, 27/12/2026): "o importante é essa soma bater a soma das vendas". A forma que cobre a outra não é diferença do caixa.
+  caso('a forma que cobre a outra (dinheiro +5, Pix −5): o total bate, e o turno "bateu"', () => {
     const r = { diferenca: '5', esperadoPorForma: { dinheiro: 100, pix: 50 }, diferencaPorForma: { dinheiro: 5, pix: -5 } };
     assert.equal(D.diferencaDoTurno(r), 0);
-    assert.equal(D.situacaoDoTurno(r), 'entre-formas');
+    assert.equal(D.temDiferencaNaForma(r), true);
+    assert.equal(D.situacaoDoTurno(r), 'bateu');
+    // Com uma forma em branco, a soma zero é só das contadas: continua "não conferido".
+    assert.equal(D.situacaoDoTurno({ ...r, diferencaPorForma: { dinheiro: 5, pix: -5, cartao: null } }), 'nao-conferido');
   });
   caso('tudo certo em todas as formas: bateu; centavos somados sem resto de ponto flutuante', () => {
-    assert.equal(D.situacaoDoTurno({ diferencaPorForma: { dinheiro: 0.1, pix: 0.2, cartao: -0.3 } }), 'entre-formas');
+    assert.equal(D.situacaoDoTurno({ diferencaPorForma: { dinheiro: 0.1, pix: 0.2, cartao: -0.3 } }), 'bateu');
     assert.equal(D.diferencaDoTurno({ diferencaPorForma: { dinheiro: 0.1, pix: 0.2, cartao: -0.3 } }), 0);
     assert.equal(D.situacaoDoTurno({ diferencaPorForma: { dinheiro: 0, pix: 0 } }), 'bateu');
   });
@@ -109,8 +113,12 @@ try {
     const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8').split('\r\n').join('\n');
     assert.doesNotMatch(painel, /\bprompt\(/, 'caixa-panel.tsx: o troco de abertura voltou ao prompt()');
     assert.match(painel, /valoresInformados\[f\.chave\] = null;/, 'a forma em branco não vai como null');
-    assert.match(painel, /if \(emBranco\.length && !semContarEscolhidas\) \{\s*setSemContar\(emBranco\);\s*return;/, 'fecha com forma em branco sem perguntar');
-    assert.match(painel, /fecharSemContar: semContarEscolhidas \?\? emBranco\.map\(\(f\) => f\.chave\)/, 'a escolha não vai ao servidor');
+    assert.match(
+      painel,
+      /if \(emBranco\.some\(\(f\) => !escolhidas\.includes\(f\.chave\)\)\) \{[^}]*setSemContar\(outras\.length \? null : emBranco\);\s*return;\s*\}/,
+      'fecha com forma em branco sem perguntar',
+    );
+    assert.match(painel, /fecharSemContar: emBranco\.map\(\(f\) => f\.chave\)/, 'a escolha não vai ao servidor');
     assert.match(painel, /`Fechar sem contar \$\{listaDeRotulos\(semContar\)\}`/, 'o botão não diz quais formas ficam sem contar');
     assert.match(painel, /api\.caixaAnterior\(origem\)/, 'o diálogo de abrir não lê o turno anterior');
     const retirada = readFileSync(join(aqui, '..', 'src', 'app', 'pdv', 'retirada', 'page.tsx'), 'utf8');

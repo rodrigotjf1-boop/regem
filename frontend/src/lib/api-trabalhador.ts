@@ -1,6 +1,7 @@
 // CLIENTE DA PÁGINA DO TRABALHADOR (`/t/<código>`; frente 3 da contratação, fases 6 a 8, migs 589 a 591; protótipo
 // `mockups/regem-contratacao-intermitente.html`, abas "Convocação", seção 6, e "Conta do dia", seção 3). O intermitente não tem login no Regem: ele abre o
-// link com código que chegou no WhatsApp, e a página mostra só o que é dele — as convocações, os turnos oferecidos e as contas. Fica
+// link com código que chegou no WhatsApp, e a página mostra só o que é dele — as convocações, os turnos oferecidos, as contas e, desde a
+// mig 632, o treino e o equipamento que só ele confirma (também de quem não é intermitente e não tem login). Fica
 // fora do `api.ts` (arquivo de todos) e repete o essencial do `pub` dele, como o `api-admissao-publica.ts`: a origem da API
 // pela MESMA função (`apiBase`, V58), sem cookie nem cabeçalho de sessão (`credentials: 'omit'` — a página não é de quem está
 // logado no Regem), sem cache e sem `Referer`, o 429 em português (ERR-514).
@@ -10,6 +11,7 @@
 import { nomeDoAnexo } from './anexo-do-servidor';
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase } from './api';
 import type { LinhasDoRecibo } from './api-conta-do-dia';
+import type { Confirmou, ItemParaConfirmar, ParaEla } from './saude-trabalho';
 
 export type SituacaoNaPagina = 'esperando' | 'aceita' | 'nao_aceita' | 'sem_resposta' | 'desmarcada';
 
@@ -157,6 +159,21 @@ export async function baixarReciboDoTrabalhador(codigo: string, id: string): Pro
 /** "Confirmo que recebi" (repetir devolve a hora da 1ª vez). A conta se relê depois. */
 export function confirmarRecibo(codigo: string, id: string): Promise<unknown> {
   return pedir(`${daConta(codigo, id)}/confirmar`, postar({}));
+}
+
+/** O treino e o equipamento que esperam a confirmação dela. O 404 vale como nenhum: a API de antes não tem a rota, e do link vencido quem fala é a página. */
+export async function lerSaudeDoTrabalhador(codigo: string): Promise<ItemParaConfirmar[]> {
+  try {
+    return (await pedir<ParaEla>(`${doCodigo(codigo)}/saude`))?.itens ?? [];
+  } catch (e) {
+    if (linkVenceu(e)) return [];
+    throw e;
+  }
+}
+
+/** "Li e entendi", "Fiz este treino", "Recebi" (repetir devolve a hora da 1ª vez). O que não espera mais por ela: 404 `ANOTACAO_NAO_ENCONTRADA`. */
+export function confirmarSaudeDoTrabalhador(codigo: string, que: ItemParaConfirmar['que'], id: string): Promise<Confirmou> {
+  return pedir<Confirmou>(`${doCodigo(codigo)}/saude/${que}/${encodeURIComponent(id)}/confirmar`, postar({}));
 }
 
 /** "Tenho uma dúvida": de 3 a 500 letras; a loja responde pelo WhatsApp. */

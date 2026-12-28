@@ -12,6 +12,17 @@ export const SQL_CONTAGEM_DA_IMPRESSAO = `
     from impressao_job
    where status in ('erro', 'pendente', 'enviando')`;
 
+// QUANDO ESTE BANCO DA LOJA NASCEU (ERR-2060, 27/12/2026): a instalação com banco novo recebe as vendas da nuvem, mas não a memória
+// do que já foi impresso (`impressao_job` e `impressao_edge_feito` são só desta máquina) — e a rotina da impressão mandava ao papel
+// as vendas das últimas 12 h de novo (335 cupons). Gravada uma vez, ANTES de qualquer dado chegar (no começo do serviço e da
+// restauração); quem lê é o `EdgeImpressaoProcessor` (`common/banco-da-loja.ts`). O banco que já existia (já tem a época da batida,
+// que nasce uma vez por banco) fica sem ela: a memória dele está inteira, e a rotina segue como sempre.
+export const SQL_BANCO_DESDE = `
+  insert into sync_state (chave, valor)
+  select 'banco_desde', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+   where not exists (select 1 from sync_state where chave = 'batida_epoca')
+  on conflict (chave) do nothing`;
+
 // DES-R1-04: as linhas de uma tabela pelos ids (o reenvio das que esperam o pai e o reenvio do que falta na nuvem). Antes era
 // sempre `"id"::text = any($1::text[])` — a coluna convertida em texto não usa a chave primária: a tabela inteira era lida a
 // cada lote (120 mil pedidos para achar 200). Com o id `uuid`, a comparação é nativa (`= any($1::uuid[])`, a chave primária);

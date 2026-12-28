@@ -1,0 +1,42 @@
+import { Module } from '@nestjs/common';
+import { MidiaModule } from '../midia/midia.module';
+import { PontoOficialConsultaService } from '../ponto-oficial/ponto-oficial-consulta.service';
+import { PontoModule } from '../ponto/ponto.module';
+import { RelatoriosModule } from '../relatorios/relatorios.module';
+import { WhatsappModule } from '../whatsapp/whatsapp.module';
+import { PacoteAjustesService } from './pacote-ajustes.service';
+import { PacoteArquivosService } from './pacote-arquivos.service';
+import { PacoteBaixarService } from './pacote-baixar.service';
+import { PacoteComparacaoService } from './pacote-comparacao.service';
+import { PacoteCorrecaoService } from './pacote-correcao.service';
+import { PacoteDiaService } from './pacote-dia.service';
+import { PacoteEnvioService } from './pacote-envio.service';
+import { PacoteFontesService } from './pacote-fontes.service';
+import { PacoteLojaService } from './pacote-loja.service';
+import { PacoteMesService } from './pacote-mes.service';
+import { PacoteMesesService } from './pacote-meses.service';
+import { PacotePaginaService } from './pacote-pagina.service';
+import { PacotePessoasService } from './pacote-pessoas.service';
+import { PacotePinService } from './pacote-pin.service';
+import { PacotePublicoController } from './pacote-publico.controller';
+import { PacoteRecadosService } from './pacote-recados.service';
+import { PacoteWhatsappService } from './pacote-whatsapp.service';
+import { PacoteController } from './pacote.controller';
+import { PacoteRotina } from './pacote.rotina';
+
+// O PACOTE DO CONTADOR (mig 631): o mês fechado em 11 partes, o que falta em cada uma, o envio com o PIN do presidente, a página do escritório e o que mudou depois. Só
+// NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`, e nenhum outro módulo o importa (ERR-321: importado por outro, a rota subiria também no servidor da loja).
+//
+// O número de cada parte é o da tela de onde ele sai: a venda vem do `RelatoriosService`, o ponto do `PontoService`, e o da Secullum do `PontoOficialConsultaService`, que
+// só lê as tabelas da nuvem e por isso entra aqui como provider (o módulo dele, que é global, não o exporta). A foto do cupom vem do `MidiaService`, e o código do
+// escritório sai pelo WhatsApp da loja. O PIN de aprovação é o do Mister (as funções de `mister-aprovacao.service.ts`, sem o módulo); a auditoria vem do módulo global.
+@Module({
+  imports: [MidiaModule, PontoModule, RelatoriosModule, WhatsappModule],
+  controllers: [PacoteController, PacotePublicoController],
+  providers: [
+    PacoteFontesService, PacoteMesService, PacoteComparacaoService, PacoteEnvioService, PacoteCorrecaoService, PacoteLojaService, PacoteMesesService, PacoteArquivosService,
+    PacoteBaixarService, PacotePaginaService, PacotePessoasService, PacoteRecadosService, PacoteWhatsappService, PacotePinService, PacoteAjustesService, PacoteDiaService,
+    PacoteRotina, PontoOficialConsultaService,
+  ],
+})
+export class PacoteContadorModule {}

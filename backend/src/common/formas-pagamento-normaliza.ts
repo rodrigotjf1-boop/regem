@@ -7,14 +7,18 @@
 //   débito   = Cartão de débito | DEBIT | debit_card
 //   VR       = Vale-refeição | MEAL_VOUCHER | vr
 //   online   = Pago online | online | DIGITAL_WALLET | OTHER pago no app do iFood
+//   Pix transferido = o Pix direto na conta do dono (nome fixo do cadastro — `common/pix-transferido.ts`)
 //   (entrega/retirada/balcao = TIPO de entrega vazado → tratado como "a combinar")
 
-export type TipoForma = 'dinheiro' | 'pix' | 'credito' | 'debito' | 'vr' | 'online' | 'outro';
+import { ehPixTransferido, NOME_DO_PIX_TRANSFERIDO } from './pix-transferido';
+
+export type TipoForma = 'dinheiro' | 'pix' | 'pix_transferido' | 'credito' | 'debito' | 'vr' | 'online' | 'outro';
 
 // Rótulo canônico por tipo — casa com as formas já cadastradas no Regem quando existem.
 export const LABEL_FORMA: Record<TipoForma, string> = {
   dinheiro: 'Dinheiro',
   pix: 'Pix',
+  pix_transferido: NOME_DO_PIX_TRANSFERIDO,
   credito: 'Cartão de crédito',
   debito: 'Cartão de débito',
   vr: 'Vale-refeição',
@@ -51,7 +55,9 @@ export function normalizarFormaPagamento(
   const detalheCartao = String(pay?.cardSelected ?? pay?.externalId ?? '').toLowerCase();
 
   let tipo: TipoForma;
-  if (/(dinheiro|money|cash|esp[eé]cie)/.test(s)) tipo = 'dinheiro';
+  // Antes do Pix: o "Pix transferido" foi direto para a conta do dono, não passou pela maquininha nem pelo gateway da loja.
+  if (ehPixTransferido(s)) tipo = 'pix_transferido';
+  else if (/(dinheiro|money|cash|esp[eé]cie)/.test(s)) tipo = 'dinheiro';
   else if (/pix/.test(s)) tipo = 'pix';
   else if (/(vale.?refei|meal.?voucher|\bvr\b|ticket|sodexo|alelo|refei[cç])/.test(s)) tipo = 'vr';
   else if (/(d[eé]bito|\bdebit\b)/.test(s)) tipo = 'debito';

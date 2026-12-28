@@ -18,6 +18,8 @@ import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
 import { governoDisponivel } from '../governo/governo.comum';
 import { comACaixaDoTrabalho, ehAvisoDoGoverno } from './mister-avisos-governo';
+import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
+import { ehAvisoDaSaude } from './mister-avisos-saude';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -132,7 +134,9 @@ export class MisterAvisosConfigService {
           (!ehAvisoDaConciliacao(t.tipo) || conciliacaoDisponivel()) &&
           (!ehAvisoDaAgenda(t.tipo) || agendaObrigacoesLigada()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
-          (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()),
+          (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()) &&
+          // Saúde e segurança (SS1): só com `SAUDE_E_SEGURANCA` ligada.
+          (!ehAvisoDaSaude(t.tipo) || saudeESegurancaDisponivel()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

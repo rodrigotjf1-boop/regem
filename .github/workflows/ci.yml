@@ -32,6 +32,11 @@ jobs:
   # Até 06/12/2026 o backend era um job só, ~9,5 minutos, 8 deles nos testes (996 arquivos de spec em 3 processos).
   # Agora: o build à parte, os testes em 3 partes paralelas (cada uma com o seu Postgres) e o "build & test (backend)",
   # que só junta o resultado. O tempo do CI passa a ser o da parte mais lenta. As specs rodam pelo ts-jest, sem o dist.
+  #
+  # Desde 27/12/2026 os tipos são conferidos UMA vez, neste job ("Tipos, com os testes dentro"), e as partes rodam sem
+  # conferi-los (jest.rapido.config.js). Com ~1.490 arquivos de spec, o programa de tipos passou dos 2,5 GB em que o jest
+  # troca o processo: cada arquivo o montava de novo, de 20 a 30 segundos, e as partes foram de ~5 para 30 minutos, o
+  # limite delas (ERR-2063). O common/bateria-do-github.spec.ts confere que as duas metades andam juntas.
   backend-build:
     name: build do backend
     runs-on: ubuntu-latest
@@ -63,6 +68,13 @@ jobs:
         working-directory: backend
         run: npm ci
 
+      # Antes do build, que grava a dist: o tsconfig.json olha a pasta inteira, e leria a dist também.
+      - name: Tipos, com os testes dentro
+        working-directory: backend
+        run: npx --no-install tsc --noEmit --incremental false -p tsconfig.json
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+
       - name: Build
         working-directory: backend
         run: npm run build
@@ -70,8 +82,8 @@ jobs:
   backend-testes:
     name: testes do backend (${{ matrix.parte }}/3)
     runs-on: ubuntu-latest
-    # ~4 a 5 minutos cada. O arquivo mais pesado (sync/descarregar-credencial.spec.ts, ~200 s: sobe o programa de
-    # sincronização de verdade) é o piso da parte em que cair.
+    # O arquivo mais pesado (sync/descarregar-credencial.spec.ts, de 200 a 400 s: sobe o programa de sincronização de
+    # verdade) é o piso da parte em que cair. Parte que se aproxima do limite é aviso: ver onde o tempo vai antes de subir.
     timeout-minutes: 30
     # Postgres para os testes que precisam rodar SQL de verdade (ex.: fila de impressão —
     # a 1.29.0 saiu com a consulta do worker quebrada e nenhum teste a executava). Um por parte.
@@ -126,15 +138,16 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/regem_ci
           EDGE_MODE: 'true'
 
-      # O jest reparte as specs pela quantidade, não pelo tempo: ~332 das 996 em cada parte, e as 3 juntas são a suíte
-      # inteira. O kit de conformidade do Padrão DMS (Hub DMS, em dms-id.http.spec.ts) roda direto no Node 24
+      # O jest reparte as specs pela quantidade, não pelo tempo: um terço em cada parte, e as 3 juntas são a suíte
+      # inteira. A configuração é a de sempre, sem conferir os tipos: quem os confere é o job do build, com as specs dentro.
+      # O kit de conformidade do Padrão DMS (Hub DMS, em dms-id.http.spec.ts) roda direto no Node 24
       # (TypeScript sem compilar), na parte em que cair; com KIT_DMS_OBRIGATORIO, se ele fosse pulado, seria falha.
       # Cada processo do jest pode ir a 6 GB (o padrão do Node é 4; a máquina do GitHub tem 16): o `workerIdleMemoryLimit` só
       # troca o processo ENTRE um arquivo e outro, e no meio de um deles o teto de 4 GB derrubou a parte com "Jest worker ran
       # out of memory and crashed", sem nenhum teste vermelho (ERR-2006).
       - name: Test (parte ${{ matrix.parte }} de 3)
         working-directory: backend
-        run: npm test -- --shard="$PARTE/3"
+        run: npm test -- --config jest.rapido.config.js --shard="$PARTE/3"
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           PARTE: ${{ matrix.parte }}

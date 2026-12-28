@@ -184,6 +184,7 @@ export const CAMPOS_CATALOGO: { key: string; label: string; grupo: GrupoPerfil }
   { key: 'aberturaValor', label: 'Valor de abertura', grupo: 'caixa' },
   { key: 'totalPorForma', label: 'Por forma de pagamento (esperado, contado e diferença)', grupo: 'caixa' },
   { key: 'recebidosOutroDia', label: 'Pedidos de dias anteriores recebidos no turno', grupo: 'caixa' },
+  { key: 'foraDoCaixa', label: 'Recebido fora do caixa (Pix transferido)', grupo: 'caixa' },
   { key: 'sangriasTotal', label: 'Total de sangrias', grupo: 'caixa' },
   { key: 'suprimentosTotal', label: 'Total de suprimentos', grupo: 'caixa' },
   { key: 'esperado', label: 'Valor esperado', grupo: 'caixa' },
@@ -426,6 +427,8 @@ const FECHAMENTO: PerfilCupom = {
     // Os pedidos de dias anteriores recebidos no turno (frente do caixa, 22/12/2026): o perfil personalizado ganha o campo
     // logo depois do "por forma" (`perfilEfetivo`).
     C('recebidosOutroDia', 'Pedidos de dias anteriores recebidos no turno'),
+    // O Pix transferido do turno, que não entra na contagem (27/12/2026): o perfil personalizado também ganha o campo.
+    C('foraDoCaixa', 'Recebido fora do caixa (Pix transferido)'),
     C('sangriasTotal', 'Total de sangrias'),
     C('suprimentosTotal', 'Total de suprimentos'),
     C('esperado', 'Valor esperado (das formas contadas)', { negrito: true }),

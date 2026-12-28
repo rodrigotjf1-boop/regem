@@ -10,6 +10,7 @@
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
+import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
@@ -23,6 +24,7 @@ import { ehAvisoDaFiscalizacao, type TipoDaFiscalizacao } from './mister-avisos-
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno, type TipoDoGoverno } from './mister-avisos-governo';
+import { ehAvisoDaManutencao, type TipoDaManutencao } from './mister-avisos-manutencao';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
@@ -161,6 +163,9 @@ export type TipoDeAviso =
   // Dados pessoais da loja, fase CD1 (protótipo `regem-dados-da-loja.html`; `mister-avisos-dados-da-loja.ts`): a parte da gerência num
   // pedido de dados, e o pedido que só espera o presidente. O último dia seguro dele é o `vencimento_da_lei`.
   | TipoDosDados
+  // Saúde e segurança, fase SS1 (protótipo `regem-saude-e-seguranca.html`; `mister-avisos-saude.ts`): o exame, o treino ou a peça de
+  // alguém que chegou à data. Só com `SAUDE_E_SEGURANCA` ligada, e com o ajuste da loja.
+  | TipoDaSaude
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`; `mister-avisos-recebiveis.ts`): só com `CONCILIACAO` ligada.
   | TipoDaConciliacao
   // Agenda de impostos e obrigações, fase O3 (protótipo `regem-agenda-obrigacoes.html`; `mister-avisos-agenda.ts`): só com
@@ -168,7 +173,10 @@ export type TipoDeAviso =
   | TipoDaAgenda
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`; `mister-avisos-governo.ts`): só com
   // `CERTIDOES_E_CAIXAS` ligada.
-  | TipoDoGoverno;
+  | TipoDoGoverno
+  // Manutenção preventiva, fase M1 (protótipo `regem-manutencao-preventiva.html`; `mister-avisos-manutencao.ts`): só das lojas que ligaram
+  // o lembrete em Configurações › Manutenção.
+  | TipoDaManutencao;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -502,6 +510,16 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Saúde e segurança (SS1; o ajuste "Lembrar dos exames, treinos e equipamentos", que nasce desligado): quem liga é ele.
+  {
+    tipo: 'saude_lembrete',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Exame, treino ou equipamento da equipe',
+    descricao:
+      'Quando o exame ou o treino de alguém chega perto da data, e quando um equipamento espera a troca. Um aviso por pessoa e por data, das 9:00 às 20:00 da loja, sem o porquê do exame. Só sai com "Lembrar dos exames, treinos e equipamentos" ligado em Configurações › Saúde e segurança, onde também se escolhe quantos dias antes. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
   // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
   // DESLIGADAS e vão só ao WhatsApp do presidente e do gerente da loja (`DESTINOS_DA_ROTINA`).
   {
@@ -540,6 +558,16 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     titulo: 'Último dia seguro dos outros papéis',
     descricao:
       'Higiene, contratos, seguros e os outros papéis guardados em Vencimentos: no último dia seguro, a partir das 9:00 da loja, e mais uma vez se a data do papel passar sem a baixa. Contrato, seguro, auto de infração e papel de sócio vão só ao presidente.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  // Manutenção preventiva, fase M1. Texto fixo, sem IA. Quem liga é a loja, no ajuste da área: aqui nasce ligado e não avisa nada sozinho.
+  {
+    tipo: 'manutencao_na_hora',
+    grupo: 'Na loja',
+    titulo: 'Manutenção na hora ou atrasada',
+    descricao:
+      'Quando chega a hora de uma limpeza ou revisão da agenda de Manutenção, e de novo se atrasar. Um aviso por serviço, até 3 novos por dia em cada loja, das 9h às 21h. Só nas lojas com "Lembrar da manutenção de cada aparelho" ligado, em Configurações › Manutenção.',
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
@@ -995,6 +1023,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDosDados(tipo)) return tipo === 'dados_pedido_pronto' ? ['presidente'] : ['presidente', 'gerente'];
+  if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
@@ -1004,6 +1033,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
   if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
   if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo) || ehAvisoDoGoverno(tipo)) return ['presidente'];
+  if (ehAvisoDaManutencao(tipo)) return ['presidente', 'gerente'];
   return [...DESTINOS];
 }
 
@@ -1144,8 +1174,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Vencimentos (V1, VD-2): o papel da loja (contrato e seguro incluídos) não vai à tela do salão, ao KDS nem ao Atendimento.
     if (ehAvisoDeVencimento(tipo) && destinos.some((d) => !(DESTINOS_DO_VENCIMENTO as string[]).includes(d)))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
-    // Leitor de documentos (LD3 e LD4): o papel mandado é só do presidente, e nenhum dos dois tem a quem mais subir.
-    if (ehAvisoDoLeitor(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+    // Leitor de documentos (LD3 e LD4): o papel mandado é só do presidente, e nenhum dos dois tem a quem mais subir. O da manutenção (M1)
+    // também não: a equipe já vê o que é dela em Tarefas.
+    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'papel_mandado' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
@@ -1154,6 +1185,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'dados_pedido_pronto' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
+    // Saúde e segurança (SS1): a data do exame de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é a marca seguinte.
+    if (ehAvisoDaSaude(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir.
     if (ehAvisoDaAgenda(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
@@ -2435,6 +2469,7 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   papel_mandado: '📄',
   dados_parte_da_loja: '🔐',
   dados_pedido_pronto: '🔐',
+  saude_lembrete: '📅',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',
@@ -2473,6 +2508,7 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   governo_certidao: '📄',
   governo_caixa: '📬',
   governo_justica: '⚖️',
+  manutencao_na_hora: '🔧',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

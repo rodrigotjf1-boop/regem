@@ -9123,6 +9123,167 @@
         ]
       }
     },
+    "/api/v1/financeiro/pix-transferido": {
+      "get": {
+        "operationId": "PixTransferidoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
+    "/api/v1/financeiro/pix-transferido/{id}/resposta": {
+      "post": {
+        "operationId": "PixTransferidoController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias": {
+      "get": {
+        "operationId": "SangriasController_listar",
+        "parameters": [
+          {
+            "name": "inicio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fim",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos": {
+      "get": {
+        "operationId": "SangriasController_tipos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      },
+      "post": {
+        "operationId": "SangriasController_criarTipo",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos/sugeridos": {
+      "post": {
+        "operationId": "SangriasController_comecarComOsSugeridos",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos/{id}": {
+      "patch": {
+        "operationId": "SangriasController_mudarTipo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/{id}/tipo": {
+      "post": {
+        "operationId": "SangriasController_dizerTipo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
     "/api/v1/producao/fila": {
       "get": {
         "operationId": "ProducaoPedidoController_fila",
@@ -18223,6 +18384,517 @@
         ]
       }
     },
+    "/api/v1/manutencao/agenda": {
+      "get": {
+        "operationId": "ManutencaoController_agenda",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "post": {
+        "operationId": "ManutencaoController_incluirServico",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/turno": {
+      "get": {
+        "operationId": "ManutencaoController_turno",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/opcoes": {
+      "get": {
+        "operationId": "ManutencaoController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}": {
+      "get": {
+        "operationId": "ManutencaoController_servico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarServico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/feito": {
+      "post": {
+        "operationId": "ManutencaoController_feito",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/falha": {
+      "post": {
+        "operationId": "ManutencaoController_falha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/desfazer": {
+      "post": {
+        "operationId": "ManutencaoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos": {
+      "get": {
+        "operationId": "ManutencaoController_aparelhos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "post": {
+        "operationId": "ManutencaoController_incluirAparelho",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}": {
+      "get": {
+        "operationId": "ManutencaoController_aparelho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarAparelho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/etiqueta": {
+      "post": {
+        "operationId": "ManutencaoController_lerAEtiqueta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}/parada": {
+      "post": {
+        "operationId": "ManutencaoController_parada",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}/loja": {
+      "post": {
+        "operationId": "ManutencaoController_mudarDeLoja",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/ajustes": {
+      "get": {
+        "operationId": "ManutencaoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/ajustes/procurar": {
+      "get": {
+        "operationId": "ManutencaoController_procurar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/etiqueta/da-loja": {
+      "post": {
+        "operationId": "ManutencaoEtiquetaDaLojaController_daLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoEtiquetaDaLoja"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/situacao": {
+      "get": {
+        "operationId": "GraphCliqueController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/iniciar": {
+      "post": {
+        "operationId": "GraphCliqueController_iniciar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IniciarGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/concluir": {
+      "post": {
+        "operationId": "GraphCliqueController_concluir",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConcluirGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/desligar": {
+      "post": {
+        "operationId": "GraphCliqueController_desligar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
     "/api/v1/contadores": {
       "get": {
         "operationId": "DesligamentoController_listar",
@@ -18905,96 +19577,6 @@
         },
         "tags": [
           "CozinhaAparelho"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/situacao": {
-      "get": {
-        "operationId": "GraphCliqueController_situacao",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/iniciar": {
-      "post": {
-        "operationId": "GraphCliqueController_iniciar",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IniciarGraphDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/concluir": {
-      "post": {
-        "operationId": "GraphCliqueController_concluir",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConcluirGraphDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/desligar": {
-      "post": {
-        "operationId": "GraphCliqueController_desligar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
         ]
       }
     },
@@ -34853,6 +35435,722 @@
         ]
       }
     },
+    "/api/v1/saude-trabalho": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/disponivel": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_gaveta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/exame": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_exame",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/mudanca": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_mudanca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/desfazer": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/treino": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_treino",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/entrega": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_entrega",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/trocar": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_trocar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/extintor": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_extintor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/pedir": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_pedir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/papel/{que}/{linha}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_guardarPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linha",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/papel/{papel}": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "papel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/marcar": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verMensagem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_marcar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/datas": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verDatas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarDatas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/funcoes": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verFuncoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_dizerOGrupo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/grupos/{grupo}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_mudarGrupo",
+        "parameters": [
+          {
+            "name": "grupo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/ajustes": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/clinicas/{loja}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarClinica",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/minha-saude": {
+      "get": {
+        "operationId": "MinhaSaudeController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MinhaSaude"
+        ]
+      }
+    },
+    "/api/v1/minha-saude/{que}/{id}/confirmar": {
+      "post": {
+        "operationId": "MinhaSaudeController_confirmar",
+        "parameters": [
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MinhaSaude"
+        ]
+      }
+    },
+    "/api/v1/publico/trabalhador/{codigo}/saude": {
+      "get": {
+        "operationId": "SaudeDoTrabalhadorController_ver",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeDoTrabalhador"
+        ]
+      }
+    },
+    "/api/v1/publico/trabalhador/{codigo}/saude/{que}/{id}/confirmar": {
+      "post": {
+        "operationId": "SaudeDoTrabalhadorController_confirmar",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeDoTrabalhador"
+        ]
+      }
+    },
     "/api/v1/vencimentos/leitor/ajustes": {
       "get": {
         "operationId": "LeitorController_ajustes",
@@ -42704,6 +44002,843 @@
         ]
       }
     },
+    "/api/v1/pacote-contador/disponivel": {
+      "get": {
+        "operationId": "PacoteController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes": {
+      "get": {
+        "operationId": "PacoteController_verOMes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/partes/{parte}": {
+      "get": {
+        "operationId": "PacoteController_parte",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parte",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/sem-nota": {
+      "get": {
+        "operationId": "PacoteController_semNota",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/baixar": {
+      "get": {
+        "operationId": "PacoteController_baixar",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/contador/{pessoaId}": {
+      "get": {
+        "operationId": "PacoteController_comoOContadorVe",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pessoaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/mandar": {
+      "post": {
+        "operationId": "PacoteController_mandar",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/link": {
+      "post": {
+        "operationId": "PacoteController_outroLink",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/cobrar": {
+      "post": {
+        "operationId": "PacoteController_cobrar",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/correcao": {
+      "post": {
+        "operationId": "PacoteController_corrigir",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/pedir": {
+      "post": {
+        "operationId": "PacoteController_pedirAGerencia",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/mes/{mes}/perguntas/{id}/responder": {
+      "post": {
+        "operationId": "PacoteController_responder",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/meses": {
+      "get": {
+        "operationId": "PacoteController_listarMeses",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/meses/{mes}": {
+      "get": {
+        "operationId": "PacoteController_porDentro",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/ajustes": {
+      "get": {
+        "operationId": "PacoteController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      },
+      "patch": {
+        "operationId": "PacoteController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas": {
+      "post": {
+        "operationId": "PacoteController_novaPessoa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas/{id}": {
+      "patch": {
+        "operationId": "PacoteController_mudarPessoa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas/{id}/codigos": {
+      "post": {
+        "operationId": "PacoteController_mandarCodigos",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/pessoas/{id}/remover": {
+      "post": {
+        "operationId": "PacoteController_removerPessoa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}": {
+      "get": {
+        "operationId": "PacotePublicoController_ver",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/codigo": {
+      "post": {
+        "operationId": "PacotePublicoController_codigo",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/abrir": {
+      "post": {
+        "operationId": "PacotePublicoController_abrir",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/outro-link": {
+      "post": {
+        "operationId": "PacotePublicoController_pedirOutro",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/recebi": {
+      "post": {
+        "operationId": "PacotePublicoController_recebi",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/pergunta": {
+      "post": {
+        "operationId": "PacotePublicoController_perguntar",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/arquivos/{id}": {
+      "get": {
+        "operationId": "PacotePublicoController_arquivo",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/tudo": {
+      "get": {
+        "operationId": "PacotePublicoController_tudo",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/contato": {
+      "post": {
+        "operationId": "PacotePublicoController_confirmarContato",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
     "/api/v1/publico/mister/link/{codigo}": {
       "get": {
         "operationId": "MisterLinkController_ver",
@@ -47167,6 +49302,10 @@
           },
           "recebidoForaDaMaquininha": {
             "type": "boolean"
+          },
+          "conferencia": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [

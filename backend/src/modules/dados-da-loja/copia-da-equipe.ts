@@ -3,6 +3,7 @@ import { decifrar } from '../../common/cifra-segredo';
 import { fusoValido } from '../../common/dia-util';
 import type { DocumentoMontado } from '../contrato/textos/comum';
 import { cpfComMascara, telefoneComMascara } from '../contrato/textos/comum';
+import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { linhas } from './a-pessoa';
 import { Bloco, Linha, Secao, campos, cepComTraco, comVirgula, dinheiro, emFrases, limpo, maiuscula, naHora, noDia, secao, soODia } from './copia-blocos';
 import type { Executor } from './dados.comum';
@@ -11,9 +12,10 @@ import { CONTRATO_ASSINADO } from './o-que-tem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O QUE VAI NA CÓPIA DE QUEM TRABALHA OU TRABALHOU NA LOJA (CD1): o cadastro, o contrato, o ponto, os recibos, a escala (só a parte dela) e as fotos
-// do ponto. O exame não está aqui porque o Regem não guarda. O nome de colega não aparece: a escala sai pela alocação dela, e o motivo que a
-// loja escreveu num ajuste do ponto (que pode citar outra pessoa) fica de fora, com o aviso de que ele existe.
+// O QUE VAI NA CÓPIA DE QUEM TRABALHA OU TRABALHOU NA LOJA (CD1): o cadastro, o contrato, o ponto, os recibos, a escala (só a parte dela), as fotos
+// do ponto e o que a saúde e segurança anotou (o dia do exame, os treinos e o equipamento). O papel do exame não está aqui porque o Regem não
+// guarda. O nome de colega não aparece: a escala sai pela alocação dela, e o motivo que a loja escreveu num ajuste do ponto (que pode citar
+// outra pessoa) fica de fora, com o aviso de que ele existe.
 
 const VINCULO: Readonly<Record<string, string>> = { clt: 'CLT', horista: 'Horista', diarista: 'Diarista', pj: 'Pessoa jurídica', autonomo: 'Autônomo', intermitente: 'Intermitente', mei: 'MEI' };
 const MARCACAO: Readonly<Record<string, string>> = { entrada: 'entrada', saida: 'saída', intervalo_inicio: 'saída para o intervalo', intervalo_fim: 'volta do intervalo' };
@@ -45,8 +47,8 @@ const osDocumentos = (conteudo: any): Bloco[] =>
     ],
   }));
 
-/** Tudo o que a loja tem de quem trabalha ou trabalhou nela. Pessoa que não existe mais: `null`. */
-export async function lerACopiaDaEquipe(ex: Executor, tenantId: string, colaboradorId: string, o: { fuso: string | null }): Promise<Secao[] | null> {
+/** Tudo o que a loja tem de quem trabalha ou trabalhou nela. Pessoa que não existe mais: `null`. `contador`: com quem estão os papéis dos exames. */
+export async function lerACopiaDaEquipe(ex: Executor, tenantId: string, colaboradorId: string, o: { fuso: string | null; contador: string | null }): Promise<Secao[] | null> {
   const z = fusoValido(o.fuso);
   const dela = sql`tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid`;
   const ler = async (consulta: ReturnType<typeof sql>): Promise<any[]> => linhas(await ex.execute(consulta));
@@ -75,6 +77,7 @@ export async function lerACopiaDaEquipe(ex: Executor, tenantId: string, colabora
     select ${soODia('e.data')} as dia, t.nome as turno, to_char(coalesce(e.hora_inicio_override, t.hora_inicio), 'HH24:MI') as de, to_char(coalesce(e.hora_fim_override, t.hora_fim), 'HH24:MI') as ate
       from escala_alocacao e left join turno t on t.id = e.turno_id and t.tenant_id = e.tenant_id
      where e.tenant_id = ${tenantId}::uuid and e.colaborador_id = ${colaboradorId}::uuid and e.deleted_at is null order by e.data, de, e.id`);
+  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso);
   const fotos = await ler(sql`select foto_ref as endereco, ${naHora('marcado_em', z)} as quando from ponto_marcacao where ${dela} and foto_ref is not null order by marcado_em desc, nsr desc`);
 
   const porDia = new Map<string, string[]>();
@@ -118,5 +121,18 @@ export async function lerACopiaDaEquipe(ex: Executor, tenantId: string, colabora
       nota: 'Só os seus dias. O nome dos colegas não aparece.',
     }),
     ...secao('Fotos do ponto', { chave: 'fotos', fotos: fotos.map((x) => ({ quando: x.quando, endereco: String(x.endereco) })) }),
+    ...secao(
+      'Exames',
+      { chave: 'exames', linhas: saude.exames },
+      { linhas: [{ texto: `${saude.exames.length ? 'O papel de cada um está' : 'O Regem não guarda. Estão'} com ${o.contador ?? 'a contabilidade da loja'}: peça lá.` }] },
+      { titulo: 'Horário pedido à clínica', linhas: saude.pedidos },
+      { titulo: 'Mudança de função', linhas: saude.mudancas },
+    ),
+    ...secao(
+      'Treinos e equipamento de proteção',
+      { chave: 'treinos', titulo: 'Treinos', linhas: saude.treinos },
+      { chave: 'entregas', titulo: 'Equipamento que você recebeu', linhas: saude.entregas },
+      { linhas: saude.fotos ? [{ texto: 'A foto do papel que você assinou também está guardada. Para conferir, peça na loja.' }] : [] },
+    ),
   ];
 }

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Download, Receipt } from 'lucide-react';
 import { api } from '@/lib/api';
+import { vendasEm } from '@/lib/contagem-da-maquininha';
 import { baixarCsv } from '@/lib/csv';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -39,6 +40,7 @@ function CupomDoTurno({ turno, todas, aoFechar }: { turno: any; todas: boolean; 
   const d = cupom.dados;
   const formas: any[] = d?.porForma ?? [];
   const movimentos: any[] = d?.movimentos ?? [];
+  const fora: any[] = d?.foraDoCaixa ?? []; // o Pix transferido: foi direto para a conta do dono (PX-1)
   return (
     <Gaveta
       titulo="Cupom de fechamento de turno"
@@ -125,6 +127,19 @@ function CupomDoTurno({ turno, todas, aoFechar }: { turno: any; todas: boolean; 
               </ul>
             )}
           </section>
+          {fora.length > 0 && (
+            <section className="space-y-1" aria-label="Fora do caixa">
+              <h3 className={`text-xs font-bold uppercase tracking-wide ${texto2}`}>Fora do caixa</h3>
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {fora.map((f) => (
+                  <li key={f.chave} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm">
+                    <span><span className="font-semibold">{f.forma}</span> <span className={`block text-xs ${texto2}`}>direto na conta do dono</span></span>
+                    <span><span className="whitespace-nowrap font-mono">{rs(f.total)}</span> em {vendasEm(f.qtd)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {movimentos.length > 0 && (
             <section className="space-y-1" aria-label="Sangrias e suprimentos">
               <h3 className={`text-xs font-bold uppercase tracking-wide ${texto2}`}>Sangrias e suprimentos</h3>
@@ -133,7 +148,7 @@ function CupomDoTurno({ turno, todas, aoFechar }: { turno: any; todas: boolean; 
                   <li key={i} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm">
                     <span className="flex min-w-0 flex-wrap items-center gap-2">
                       <Selo tom={m.categoria === 'sangria' ? 'critico' : 'ok'}>{m.categoria}</Selo>
-                      <span className="min-w-0 break-words">{m.descricao ?? 'sem descrição'}</span>
+                      <span className="min-w-0 break-words">{[m.tipoDaSangria, m.descricao].filter(Boolean).join(' · ') || 'sem descrição'}</span>
                     </span>
                     <span className="font-mono">{rs(m.valor)}</span>
                   </li>

@@ -86,6 +86,7 @@ import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
+import { ManutencaoModule } from '../manutencao/manutencao.module';
 import { MisterModule } from './mister.module';
 
 // O AGENTE DE IA DO MISTER (mig 418; `docs/plano-mister.md`, F2): responde às perguntas da fila.
@@ -146,6 +147,8 @@ import { MisterModule } from './mister.module';
     VencimentosModule,
     // Agenda de impostos e obrigações, fase O3: os avisos, a guia pela foto e as perguntas, pelos MESMOS serviços da tela.
     AgendaObrigacoesModule,
+    // Manutenção preventiva, fase M1: o que chegou à hora, pela mesma conta da tela. A área é dos dois lados; quem avisa é só daqui (V42).
+    ManutencaoModule,
   ],
   // Os relatórios (mig 420) moram aqui: escrevem pelo mesmo agente das perguntas. As propostas (F4.1, mig 428) também:
   // os avisos as criam e elas executam pelos serviços das telas.

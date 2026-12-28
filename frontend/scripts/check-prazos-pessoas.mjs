@@ -409,7 +409,8 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   const codigos = new Set(telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1])).filter((x) => !daTela.has(x)));
   assert.ok(codigos.size >= 9, 'achei os códigos que a tela trata');
   for (const code of codigos) assert.ok(new RegExp(`['"]${code}['"]`).test(servidor), `o servidor manda ${code}`);
-  const semComentario = (texto) => texto.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, '')).join('\n');
+  // `\r?\n`: na cópia do Windows o fim de linha é CRLF, e com o `\r` no fim o comentário não saía do texto.
+  const semComentario = (texto) => texto.replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|\s)\/\/.*$/, '')).join('\n');
   for (const t of telas) {
     const texto = semComentario(ler(t));
     const nome = t.slice(front.length + 1);

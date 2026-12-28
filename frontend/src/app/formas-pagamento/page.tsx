@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, getToken, getPermissoes } from '@/lib/api';
+import { api, getCategoria, getToken, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
 import { soAMaisNova, vazioDe, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
 import { mudancasDaForma } from '@/lib/forma-pagamento';
 import { BANDEIRA_MAX_LETRAS, bandeirasDoTipo, chaveDaBandeira, porOutraBandeira, textoDasBandeiras } from '@/lib/bandeiras';
+import { NOME_DO_PIX_TRANSFERIDO, PIX_TRANSFERIDO } from '@/lib/pix-transferido';
 import { uuid } from '@/lib/uuid';
 import { Shell } from '@/components/app-shell/shell';
 import { AbasDasFormas } from '@/components/conciliacao/abas-das-formas';
@@ -29,6 +30,7 @@ const TIPOS = [
   { v: 'vr', l: 'Vale' },
   { v: 'outro', l: 'Outro' },
 ];
+const TIPO_PIX_TRANSFERIDO = { v: PIX_TRANSFERIDO, l: 'Pix transferido (direto na conta do dono)' };
 const TIPOS_PEDIDO = [
   { v: 'delivery', l: 'Delivery', icon: Bike },
   { v: 'retirada', l: 'Retirada', icon: Footprints },
@@ -116,6 +118,7 @@ export default function FormasPagamentoPage() {
     }
   }, [ler]);
   const vazio = vazioDe(estado, formas.length, 'Nenhuma forma cadastrada.');
+  const temPixTransferido = formas.some((f) => f.tipo === PIX_TRANSFERIDO);
   useEffect(() => {
     if (!getToken()) {
       router.replace('/entrar');
@@ -221,7 +224,7 @@ export default function FormasPagamentoPage() {
 
   return (
     <Shell eyebrow="Financeiro" title="Formas de pagamento">
-      <AbasDasFormas>
+      <AbasDasFormas temPixTransferido={temPixTransferido}>
       <div className="space-y-6">
         {/* ── Pagamento online (vitrine — integração em breve) ── */}
         <section className="space-y-3">
@@ -345,7 +348,7 @@ export default function FormasPagamentoPage() {
       </AbasDasFormas>
 
       {/* A chave remonta a janela quando ela troca de forma (a gravada que volta no FORMA_JA_CRIADA abre limpa). */}
-      {edit && <ModalForma key={edit.id ?? edit.chave ?? 'nova'} forma={edit} onFechar={() => !salvando && setEdit(null)} onSalvar={salvar} onRemover={remover} salvando={salvando} />}
+      {edit && <ModalForma key={edit.id ?? edit.chave ?? 'nova'} forma={edit} onFechar={() => !salvando && setEdit(null)} onSalvar={salvar} onRemover={remover} salvando={salvando} temPixTransferido={temPixTransferido} />}
     </Shell>
   );
 }
@@ -375,7 +378,7 @@ function CardOnline({ icon: Icon, titulo, sub, linhas, botao }: any) {
   );
 }
 
-function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
+function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando, temPixTransferido }: any) {
   const [f, setF] = useState<any>({
     ...forma,
     // A taxa gravada aparece do jeito brasileiro ("2,50"), o mesmo que se digita (FIN-R2-29).
@@ -389,6 +392,17 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
   const set = (p: any) => setF((x: any) => ({ ...x, ...p }));
   const toggleArr = (campo: string, v: string) =>
     set({ [campo]: (f[campo] ?? []).includes(v) ? f[campo].filter((x: string) => x !== v) : [...(f[campo] ?? []), v] });
+  // O PIX TRANSFERIDO (protótipo `regem-caixa-que-bate.html`, PX-1 e PX-5): direto na conta do dono, fora do caixa. Uma forma só, com o nome
+  // fixo, criada pelo presidente; o tipo não muda depois, porque as vendas já recebidas nela contariam no caixa. Quem confere é o servidor.
+  const transferido = f.tipo === PIX_TRANSFERIDO;
+  const presidente = getCategoria() === 'presidente';
+  const tipos = forma.id
+    ? transferido ? [TIPO_PIX_TRANSFERIDO] : TIPOS
+    : presidente && !temPixTransferido ? [...TIPOS, TIPO_PIX_TRANSFERIDO] : TIPOS;
+  const escolherTipo = (tipo: string) => {
+    if (tipo === PIX_TRANSFERIDO) set({ tipo, nome: NOME_DO_PIX_TRANSFERIDO, cardapio: false, taxaExtra: '', bandeiras: [] });
+    else set({ tipo, ...(transferido ? { nome: '' } : {}) });
+  };
   // As bandeiras (protótipo `regem-bandeiras-pagamento.html`, aprovado em 03/12/2026): o cartão (crédito e débito) e o Vale — o
   // refeição e o alimentação, os dois do tipo "Vale" — com a lista do tipo, as outras que a loja escreveu e o "＋ Outra bandeira".
   const oferecidas = bandeirasDoTipo(f.tipo);
@@ -424,7 +438,7 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
       fecharNoFundo={false}
       rodape={
         <div className="flex w-full items-center justify-between gap-2">
-          {f.id ? (
+          {f.id && !transferido ? (
             <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => onRemover(f)}>Remover</Button>
           ) : <span />}
           <div className="flex gap-2">
@@ -437,14 +451,30 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
       <div className="space-y-3">
         <label className="block space-y-1">
           <span className="text-xs text-muted-foreground">Nome</span>
-          <Input data-foco-inicial value={f.nome ?? ''} onChange={(e) => set({ nome: e.target.value })} placeholder="Ex.: Cartão de crédito" />
+          <Input data-foco-inicial value={f.nome ?? ''} readOnly={transferido} onChange={(e) => set({ nome: e.target.value })} placeholder="Ex.: Cartão de crédito" />
         </label>
         <label className="block space-y-1">
           <span className="text-xs text-muted-foreground">Tipo</span>
-          <select value={f.tipo ?? 'outro'} onChange={(e) => set({ tipo: e.target.value })} className="h-11 w-full rounded-md border border-input bg-card px-2 text-sm">
-            {TIPOS.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}
+          <select value={f.tipo ?? 'outro'} disabled={!!forma.id && transferido} onChange={(e) => escolherTipo(e.target.value)} className="h-11 w-full rounded-md border border-input bg-card px-2 text-sm">
+            {tipos.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}
           </select>
         </label>
+
+        {transferido ? (
+          <>
+            <label className="block space-y-1">
+              <span className="text-xs text-muted-foreground">Chave que o cliente usa (opcional)</span>
+              <Input value={f.obs ?? ''} readOnly={!presidente} onChange={(e) => set({ obs: e.target.value })} placeholder="Ex.: (21) 90000-0000" />
+              <span className="block text-xs text-muted-foreground">
+                {presidente ? 'Aparece para quem atende, na hora de receber.' : 'Só o presidente muda a chave.'}
+              </span>
+            </label>
+            <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+              O dinheiro vai direto para a conta do dono e fica fora da contagem do caixa. Não aparece no cardápio digital, no totem nem no atendente do WhatsApp.
+            </p>
+          </>
+        ) : (
+          <>
 
         <div className="flex items-center justify-between">
           <span className="text-sm">Mostrar no cardápio digital</span>
@@ -544,6 +574,8 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
         )}
 
         <OCombinadoDaForma tipo={f.tipo} />
+          </>
+        )}
       </div>
     </Dialogo>
   );

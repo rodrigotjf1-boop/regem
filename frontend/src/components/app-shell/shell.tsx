@@ -24,7 +24,10 @@ import {
   Route,
   FileText,
   Flame,
+  FolderArchive,
   HardDrive,
+  HandCoins,
+  HardHat,
   Headset,
   Printer,
   History,
@@ -162,7 +165,7 @@ const NAV: NavNode[] = [
       { href: '/meu-ponto', label: 'Meu ponto', icon: Clock, perm: 'meu_dia' },
       { href: '/meu-dia', label: 'Tarefas', icon: ListChecks, perm: 'meu_dia' },
       { href: '/ordens-producao', label: 'Pedidos de produção', icon: Flame, perm: 'producao_kds' },
-      { href: '/manutencao', label: 'Pedidos de manutenção', icon: Wrench, perm: 'manutencao' },
+      { href: '/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao' },
     ],
   },
   { href: '/escala', label: 'Escalas', icon: CalendarDays, perm: 'escalas', tambem: ['/escala/regras', '/escala/montar'] },
@@ -182,6 +185,11 @@ const NAV: NavNode[] = [
       // As contas a pagar e a receber (a tela já existia sem item no menu — decisão 12 da versão 3 do Mister, 17/11/2026:
       // o "Ver nas contas a pagar" do boleto lançado por foto abre aqui). Mesma permissão da API (`financeiro`).
       { href: '/financeiro', label: 'Contas a pagar', icon: Banknote, perm: 'financeiro', soGestao: true },
+      // Os tipos de sangria e o que saiu do caixa, agrupado (mig 640): presidente e gerente, só na nuvem.
+      { href: '/financeiro/sangrias', label: 'Sangrias e gastos', icon: HandCoins, perm: 'financeiro', soGestao: true, soNuvem: true },
+      // O gerente sem a permissão "financeiro" (o de fábrica) não vê o item de cima: a aba do pacote do contador, com o que falta da loja
+      // dele, abre por aqui. O servidor só liga este item para ele (`modulo.service.ts`).
+      { href: '/financeiro?pacote=mes', label: 'Pacote do contador', icon: FolderArchive, soGestao: true, soNuvem: true, soLigado: 'pacote_contador', tambem: ['/financeiro'] },
       // O extrato do banco (R1 da versão 8 do Mister, mig 499): só o presidente (V8-2, o servidor recusa) e só na nuvem.
       { href: '/financeiro/banco', label: 'Banco e repasses', icon: Landmark, perm: 'financeiro', soPres: true, soNuvem: true },
       { href: '/formas-pagamento', label: 'Formas de pagamento', icon: CreditCard, perm: 'formas_pagamento' },
@@ -205,6 +213,8 @@ const NAV: NavNode[] = [
       { href: '/contratacao', label: 'Contratação', icon: Briefcase, perm: 'candidatos', modulo: 'vagas', soNuvem: true, soGestao: true },
       // Os prazos de cada pessoa e a convenção do sindicato (mig 625, `mockups/regem-prazos-das-pessoas.html`). A gerência, se o presidente deixa.
       { href: '/prazos-pessoas', label: 'Prazos e sindicato', icon: CalendarClock, perm: 'ponto_gerencial', soNuvem: true, soGestao: true, soLigado: 'prazos_pessoas' },
+      // O exame, os treinos e o equipamento de cada pessoa (mig 632, `mockups/regem-saude-e-seguranca.html`). A gerência vê a loja dela.
+      { href: '/saude-trabalho', label: 'Saúde e segurança', icon: HardHat, perm: 'ponto_gerencial', soNuvem: true, soGestao: true, soLigado: 'saude_seguranca' },
     ],
   },
   {
@@ -222,8 +232,13 @@ const NAV: NavNode[] = [
       { href: '/impressao', label: 'Impressoras e cupons', icon: Printer, perm: 'impressoras' },
       // A rotina das medidas, as faixas e o tempo de guardar: o gerente cuida da loja dele. As medidas ficam em Checklist & registros.
       { href: '/config/cozinha', label: 'Cozinha e alimentos', icon: Thermometer, perm: 'checklist', soGestao: true },
+      // O lembrete da agenda, a folga da equipe e quem vê quanto custou: só o presidente muda, e só ele vê o item. A página diz isso a quem
+      // chegar pelo endereço.
+      { href: '/config/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao', soPres: true },
       // Os ajustes do pedido pronto e do aviso de preço (compras prontas, mig 623).
       { href: '/compras-config', label: 'Compras', icon: PackageCheck, perm: 'estoque', soPres: true, soNuvem: true, soLigado: 'compras_prontas' },
+      // O aviso, a clínica de cada loja e como a pessoa confirma (saúde e segurança, mig 632). A equipe fica em Pessoas.
+      { href: '/config/saude', label: 'Saúde e segurança', icon: HardHat, perm: 'ponto_gerencial', soPres: true, soNuvem: true, soLigado: 'saude_seguranca' },
       // Ordens de produção fica só em Tarefas → "Pedidos de produção" (decisão do dono, 07/10/2026):
       // aparecia aqui de novo, com outro nome, apontando para a mesma tela.
       { href: '/wizard', label: 'Config. por ramo', icon: Wand2, perm: 'config_ramo' },

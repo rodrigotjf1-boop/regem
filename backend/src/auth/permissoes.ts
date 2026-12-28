@@ -31,7 +31,7 @@ export interface Permissoes {
   campanha_excluir?: boolean; // excluir campanha de WhatsApp (permanente) — presidente por padrão
   // Rotina
   meu_dia?: boolean;
-  manutencao?: boolean; // pedidos de manutenção (mig 134)
+  manutencao?: boolean; // Tarefas › Manutenção: os pedidos (mig 134), a agenda e os aparelhos (mig 627)
   escalas?: Partial<AcoesModulo>; // CRUD (mig 145): execução só `ver`
   checklist?: boolean;
   mural?: boolean;
@@ -227,7 +227,7 @@ export const CATALOGO_PERMISSOES: CatalogoItem[] = [
   { chave: 'entregador_relatorio', rotulo: 'Entregador · relatório de entregas', grupo: 'Entregador (app)', tipo: 'bool' },
   { chave: 'entregador_tipos', rotulo: 'Entregador · tipos de entrega', grupo: 'Entregador (app)', tipo: 'bool' },
   { chave: 'meu_dia', rotulo: 'Tarefas', grupo: 'Rotina', tipo: 'bool' },
-  { chave: 'manutencao', rotulo: 'Pedidos de manutenção', grupo: 'Rotina', tipo: 'bool' },
+  { chave: 'manutencao', rotulo: 'Manutenção', grupo: 'Rotina', tipo: 'bool' },
   { chave: 'escalas', rotulo: 'Escalas', grupo: 'Rotina', tipo: 'crud' },
   { chave: 'estoque', rotulo: 'Estoque', grupo: 'Rotina', tipo: 'crud' },
   { chave: 'desperdicio', rotulo: 'Desperdício e ponto de baixa', grupo: 'Rotina', tipo: 'bool' },

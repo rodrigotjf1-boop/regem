@@ -239,7 +239,7 @@ function LinhaDeAjuste({
           <label id={idRotulo} htmlFor={idCampo} className="text-sm font-semibold">{it.rotulo}</label>
         )}
         {mudou && <span className="sr-only"> (alterado, ainda não salvo)</span>}
-        {it.ajuda && <span className={`block text-xs ${texto2}`}>{it.ajuda}</span>}
+        {it.ajuda && <span className={`block break-words text-xs ${texto2}`}>{it.ajuda}</span>}
         {it.travado && <span id={idMotivo} className="mt-0.5 block text-xs font-semibold">{it.travado}</span>}
       </div>
       <div className="min-w-0">
