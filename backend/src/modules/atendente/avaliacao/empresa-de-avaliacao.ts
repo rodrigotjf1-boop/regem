@@ -500,6 +500,8 @@ export const TABELAS_DA_RODADA = [
   // entregador (mig 571). A ponte e os ajustes do chat ficam (são o cadastro da loja de avaliação).
   'chat_plataforma_msg',
   'entrega_recado',
+  // O pedido sobre os dados que a E7 e a E9 anotam (mig 624): os eventos dele saem juntos.
+  'dados_pedido',
   'atendimento_chamado',
   'robo_carrinho',
   'pedido_trava',

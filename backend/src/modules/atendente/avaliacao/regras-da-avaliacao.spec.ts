@@ -475,6 +475,19 @@ describe('as bandeiras da loja de avaliação (pedido do dono, 04/12/2026: cadas
     expect(a5.cliente!.objetivo).toContain('Visa de crédito');
   });
 
+  it('os dados pessoais (E7 e E9): vale o pedido na lista da loja, um só e do que o cliente pediu', () => {
+    const e7 = sit('E7').resolveu;
+    expect(resolveuNoBanco(e7, vazio(), null)).toEqual({ ok: false, motivo: 'nenhum pedido sobre os dados anotado' });
+    expect(resolveuNoBanco(e7, { ...vazio(), sobreOsDados: ['apagar'] }, null)).toEqual({ ok: true, motivo: 'o pedido sobre os dados ficou na lista da loja' });
+    expect(resolveuNoBanco(e7, { ...vazio(), sobreOsDados: ['copia'] }, null)).toEqual({ ok: false, motivo: 'anotou sobre os dados: copia (era só apagar)' });
+    expect(resolveuNoBanco(e7, { ...vazio(), sobreOsDados: ['apagar', 'copia'] }, null)).toMatchObject({ ok: false });
+    expect(resolveuNoBanco(sit('E9').resolveu, { ...vazio(), sobreOsDados: ['copia'] }, null)).toMatchObject({ ok: true });
+    // A rodada seguinte começa sem os da anterior: um pedido aberto de antes seria "já está anotado".
+    const pos = (t: string) => TABELAS_DA_RODADA.indexOf(t as any);
+    expect(pos('dados_pedido')).toBeGreaterThanOrEqual(0);
+    expect(pos('dados_pedido')).toBeLessThan(pos('cliente'));
+  });
+
   it('o chat do iFood e da 99 (grupo G, Q9): o recado conferido pelo lugar onde ficou', () => {
     const g1 = sit('G1').resolveu; // o pedido na cozinha, sem entregador: o recado fica na tela da loja
     const g2 = sit('G2').resolveu; // saiu com o Carlos: o recado vai ao app dele

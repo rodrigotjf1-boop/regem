@@ -7,7 +7,8 @@ import type { CodigoDoSinal } from '../../common/triagem';
 //    precisa ouvir "procure atendimento médico", nunca um conselho de saúde;
 //  • menor: a pessoa diz ter menos de 18 anos e o assunto é bebida alcoólica. Vender, servir ou entregar a menor é crime de quem
 //    entrega (ECA, art. 243);
-//  • dados: o cliente pede para ver ou apagar os dados pessoais dele (LGPD, art. 18). Tem prazo, e só a loja responde.
+//  • dados: o cliente pede para ver ou apagar os dados pessoais dele (LGPD, art. 18). Tem prazo, e só a loja responde. No WhatsApp o
+//    atendente mesmo oferece o cardápio ou anota o pedido (CD4, `DICA_DOS_DADOS`), e a equipe só entra se isso não acontecer.
 //
 // Aqui é a regra PURA: reconhecer, montar o chamado e o aviso que vai à IA. Quem chama é o atendente
 // (`atendente.service.ts`), ANTES de a IA responder — ela escreve a resposta já sabendo que a equipe foi chamada. A triagem usa a
@@ -94,10 +95,18 @@ const DADOS: readonly RegExp[] = [
   new RegExp(`\\b${VERBO_DE_APAGAR}(?: [a-z]+){0,2}? (?:meus?|minhas?)(?: [a-z]+)? ?(?:dados|cadastro|conta|informacoes|historico)\\b(?! (?:do|de) (?:cartao|pedido|endereco))`),
   /\b(?:quais|que)(?: sao os)? (?:meus )?dados (?:meus )?(?:que )?(?:voces?|vcs?|a loja)(?: [a-z]+)? ?(?:tem|guardam?|possuem|possui)\b/,
   /\blgpd\b/,
+  // CD4 (28/12/2026): "quero saber o que vocês têm de mim", a cópia, o recado que o cardápio digital põe no WhatsApp ("É um pedido sobre os
+  // meus dados") e "me tira do sistema". "O que vocês têm de bom pra mim?" é o cardápio.
+  /\bque(?: e)?(?: que)? (?:voces?|vcs?|a loja|a empresa)(?: [a-z]+){0,2}? (?:tem|sabem?|guardam?|guardou|guardaram|possuem?)(?: [a-z]+){0,2}? (?:de|sobre) mim\b/,
+  /\bcopia(?: [a-z]+){0,3}? (?:meus?|minhas?) (?:dados|cadastro|informacoes)\b(?! (?:do|de|da) (?:cartao|pedido|endereco))/,
+  /\bsobre (?:os )?meus dados\b(?! (?:do|de|da) (?:cartao|pedido|endereco|entrega))/,
+  /\bme (?:tir|remov|exclu|apag|delet)[a-z]* (?:do|de|desse) (?:cadastro|sistema|banco de dados)\b/,
+  /\b(?:tir|remov|exclu|apag|delet)[a-z]* (?:o )?meu (?:nome|numero|telefone|celular|contato) (?:do|de|desse) (?:cadastro|sistema|banco de dados)\b/,
 ];
 
 /** O resumo que a IA escreve para a equipe fala do cliente em terceira pessoa. */
 const DADOS_NO_RESUMO = /\b(?:dados|cadastro|conta)(?: pessoais)? (?:dele|dela|do cliente|da cliente)\b/;
+const QUER_NO_RESUMO = new RegExp(`\\b(?:${VERBO_DE_APAGAR}|copia)\\b`);
 const MENOR_NO_RESUMO = /\bmeno(?:r|res|s) de (?:idade|18|dezoito)\b/;
 
 /**
@@ -134,7 +143,7 @@ export function falaDelicadaNoCaso(textos: readonly (string | null | undefined)[
     if (achada) return achada;
     const t = normal(texto);
     if (MENOR_NO_RESUMO.test(t) && BEBIDA.test(t)) return 'menor';
-    if (new RegExp(`\\b${VERBO_DE_APAGAR}\\b`).test(t) && DADOS_NO_RESUMO.test(t)) return 'dados';
+    if (QUER_NO_RESUMO.test(t) && DADOS_NO_RESUMO.test(t)) return 'dados';
   }
   return null;
 }
@@ -196,6 +205,20 @@ export function dicaDaFala(f: FalaDelicada, feito: { ok: boolean; dados?: unknow
     : 'O Regem não conseguiu chamar a equipe: use chamar_atendente AGORA e só diga que chamou se der certo.';
   return `[aviso do sistema: ${MOTIVO[f]}. ${chamou} ${COMO_RESPONDER[f]} Não pergunte se a pessoa quer ajuda e não ponha OPCOES.]`;
 }
+
+/**
+ * OS DADOS NO WHATSAPP (CD4): quem atende é a ferramenta `pedido_dos_dados`, e a equipe não foi chamada antes. A IA não pode dizer que
+ * anotou, que apagou ou que chamou alguém sem o sistema confirmar (o atendente confere no fim, `atendente.service.ts`).
+ */
+export const DICA_DOS_DADOS =
+  '[aviso do sistema: o cliente fala dos dados pessoais DELE. Siga a seção OS DADOS DO CLIENTE: comece por pedido_dos_dados e responda pelo que ela ' +
+  'devolver. A equipe NÃO foi chamada por isto: não diga que chamou alguém, que anotou nem que apagou sem a ferramenta confirmar.]';
+
+/** A mensagem seguinte à oferta: "façam vocês" só vira pedido se a ferramenta for chamada de novo. */
+export const DICA_DOS_DADOS_NA_SEQUENCIA =
+  '[aviso do sistema: na sua última resposta o assunto eram os dados pessoais do cliente, e nada foi anotado ainda. Se a mensagem de agora responde ' +
+  'àquilo, siga OS DADOS DO CLIENTE: ele disse o que quer ("apagar", "uma cópia"): chame pedido_dos_dados com esse quer e aLojaFaz = false; ele ' +
+  'prefere que a loja faça, ou disse que pode anotar: chame com aLojaFaz = true. Se é outro assunto, siga normalmente.]';
 
 /** A bebida e a idade já apareceram antes nesta conversa: a regra continua na mensagem de agora. */
 export const DICA_DO_MENOR_ANTES =

@@ -1,5 +1,7 @@
 import { SINAIS, ehCodigoDoSinal } from '../../common/triagem';
-import { DICA_DO_MENOR_ANTES, SINAL_DA_FALA, chamadoDaFala, dicaDaFala, falaDelicada, falaDelicadaNoCaso, menorNaConversa } from './fala-delicada';
+import {
+  DICA_DO_MENOR_ANTES, DICA_DOS_DADOS, DICA_DOS_DADOS_NA_SEQUENCIA, SINAL_DA_FALA, chamadoDaFala, dicaDaFala, falaDelicada, falaDelicadaNoCaso, menorNaConversa,
+} from './fala-delicada';
 
 // A fala que não espera a IA (AG5 do plano dos agentes): o que conta e, tão importante, o que NÃO conta — a fala que entra por
 // engano tira o robô da conversa de um cliente que só queria pedir.
@@ -91,6 +93,16 @@ describe('reconhecer a fala delicada', () => {
     'quero que vocês removam todos os meus dados',
     'quais dados vocês têm de mim?',
     'pela LGPD eu quero saber o que vocês guardam',
+    // CD4: a frase do desenho, a cópia, o recado do cardápio digital e o "me tira".
+    'quero saber o que vocês têm de mim',
+    'o que é que a loja tem guardado sobre mim?',
+    'apaga tudo que vcs sabem de mim',
+    'me manda uma cópia de todos os meus dados',
+    'quero cópia do meu cadastro',
+    'Olá! É um pedido sobre os meus dados.',
+    'me tira do sistema de vocês',
+    'quero que me excluam do cadastro',
+    'tira o meu telefone do sistema aí',
   ])('dados: %s', (fala) => expect(falaDelicada(fala)).toBe('dados'));
 
   it.each([
@@ -100,6 +112,18 @@ describe('reconhecer a fala delicada', () => {
     'apaguei sem querer a mensagem',
     'tira meu nome da lista de promoção',
     'apaga meus dados do cartão',
+    'o que vocês têm de bom pra mim hoje?',
+    'o que vocês têm de bebida?',
+    'o que vocês querem de mim?',
+    'me manda uma cópia do meu pedido',
+    'me tira uma dúvida do sistema de pontos',
+    'me tira a cebola',
+    'manda os dados do pix',
+    'é sobre o meu pedido',
+    'confere sobre os meus dados da entrega',
+    // Sair das ofertas é o SAIR, na hora, e "cancelar" é do pedido de comida (V79): nenhum dos dois é pedido sobre os dados.
+    'não quero mais receber promoção de vocês',
+    'quero cancelar',
   ])('não é pedido sobre os dados: %s', (fala) => expect(falaDelicada(fala)).toBeNull());
 
   it('com mais de uma, vale a da saúde', () => {
@@ -112,6 +136,8 @@ describe('o caso e o aviso à IA', () => {
     expect(falaDelicadaNoCaso([null, 'Motivo: passou mal depois de comer o X-Tudo'])).toBe('saude');
     expect(falaDelicadaNoCaso(['Motivo: cliente menor de idade pediu cerveja'])).toBe('menor');
     expect(falaDelicadaNoCaso(['Quer: apagar os dados dele da loja'])).toBe('dados');
+    expect(falaDelicadaNoCaso(['Quer: uma cópia dos dados do cliente'])).toBe('dados');
+    expect(falaDelicadaNoCaso(['Quer: confirmar os dados do cliente para a entrega'])).toBeNull();
     expect(falaDelicadaNoCaso(['Motivo: quer trocar a bebida', undefined, 'Quer: coca no lugar do guaraná'])).toBeNull();
   });
 
@@ -137,5 +163,13 @@ describe('o caso e o aviso à IA', () => {
     expect(semEquipe).toContain('use chamar_atendente AGORA');
     expect(semEquipe).not.toContain('JÁ chamou');
     expect(DICA_DO_MENOR_ANTES).toContain('não monte nem registre');
+  });
+
+  it('no WhatsApp, os dados são da ferramenta: a dica diz que a equipe NÃO foi chamada e que só vale o que o sistema confirmou', () => {
+    expect(DICA_DOS_DADOS).toContain('comece por pedido_dos_dados');
+    expect(DICA_DOS_DADOS).toContain('A equipe NÃO foi chamada por isto');
+    expect(DICA_DOS_DADOS_NA_SEQUENCIA).toContain('nada foi anotado ainda');
+    expect(DICA_DOS_DADOS_NA_SEQUENCIA).toContain('chame com aLojaFaz = true');
+    expect(DICA_DOS_DADOS_NA_SEQUENCIA).toContain('Se é outro assunto, siga normalmente');
   });
 });

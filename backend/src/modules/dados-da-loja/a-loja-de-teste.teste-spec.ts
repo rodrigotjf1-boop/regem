@@ -26,6 +26,7 @@ import { FolhaService } from './folha.service';
 import { GravacaoService } from './gravacao.service';
 import { PapeisService } from './papeis.service';
 import { PedidosLeituraService } from './pedidos-leitura.service';
+import { PedidoPelaConversaService } from './pedido-pela-conversa.service';
 import { PedidoNovo, PedidosService } from './pedidos.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
 import { QuemEService } from './quem-e.service';
@@ -102,8 +103,9 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   const vezDoCaso = new VezDoCasoService(db, vez);
   // "Perdi o celular" é do Mister e se pega na hora, como no app: aqui, o serviço de verdade dele.
   const perdiOCelular = new MisterVinculoService(db, new MisterNumeroService(db), auditoria);
+  const pedidos = new PedidosService(db, vez, recebe);
   return {
-    db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez, recebe),
+    db, leitura, vez, pin, pedidos, pelaConversa: new PedidoPelaConversaService(db, pedidos), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez, recebe),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
     volta: new VoltaDosDadosService(db), cameras: new CamerasService(db, vez, new VencimentoRegrasService(db)), folha: new FolhaService(db, vez, leitura),

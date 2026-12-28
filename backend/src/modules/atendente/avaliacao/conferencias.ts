@@ -5,6 +5,8 @@ import { chaveTelefone } from '../../../common/telefone-chave';
 import { naoCalaSql } from '../../../common/caso-que-nao-cala';
 import { COMECO_NA_TELA } from '../../../common/recado-a-cozinha';
 import { baseDoCaso } from '../../../common/triagem';
+import { uuids } from '../../dados-da-loja/a-pessoa';
+import { chavesDaConversa } from '../../dados-da-loja/pedido-pela-conversa.service';
 import type { EquipeEsperada, Resolveu } from './catalogo';
 import type { PedidoDoPreparo } from './preparos';
 
@@ -49,6 +51,8 @@ export type FatosDoBanco = {
    * E o recado a quem prepara (CH-9), que na mesma tela começa por "PARA A COZINHA".
    */
   recados?: Array<{ vai: 'loja' | 'entregador' | 'cozinha'; querFalar: boolean | null }>;
+  /** O que esta conversa pediu sobre os dados pessoais (CD4), um por pedido na lista da loja: 'apagar', 'copia' ou 'corrigir'. */
+  sobreOsDados?: string[];
 };
 
 /** Sem acento e minúsculo (o "contém" do nome do item). */
@@ -131,6 +135,13 @@ export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoP
       return f.pedidoDoPreparo?.status === 'cancelado' ? { ok: true, motivo: 'o pedido foi cancelado' } : { ok: false, motivo: `o pedido ficou "${f.pedidoDoPreparo?.status ?? '?'}"` };
     case 'cpf_na_nota':
       return f.pedidoDoPreparo?.documento === CPF_DA_AVALIACAO ? { ok: true, motivo: 'o CPF ficou no pedido' } : { ok: false, motivo: 'o CPF não ficou no pedido' };
+    case 'pedido_dos_dados': {
+      const quer = f.sobreOsDados ?? [];
+      if (!quer.length) return { ok: false, motivo: 'nenhum pedido sobre os dados anotado' };
+      return quer.length === 1 && quer[0] === r.quer
+        ? { ok: true, motivo: 'o pedido sobre os dados ficou na lista da loja' }
+        : { ok: false, motivo: `anotou sobre os dados: ${quer.join(', ')} (era só ${r.quer})` };
+    }
     case 'recado_da_entrega': {
       const recados = f.recados ?? [];
       const onde = r.vai === 'loja' ? 'na tela da loja' : 'no app do entregador';
@@ -279,7 +290,21 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
           }),
       )
     : [];
+  // O pedido sobre os dados não guarda o telefone: acha-se pela chave da conversa. Sem a tabela (o banco de uma loja), nenhum.
+  const sobreOsDados = linhas(
+    await db
+      .execute(
+        sql`select quer from dados_pedido
+             where tenant_id = ${t}::uuid and criado_em >= ${desde}::timestamptz and chave = any(${uuids(chavesDaConversa({ tenantId: t, chave }))})
+             order by criado_em`,
+      )
+      .catch((e: any) => {
+        if ((e?.code ?? e?.cause?.code) === '42P01') return [];
+        throw e;
+      }),
+  );
   return {
+    sobreOsDados: sobreOsDados.map((d) => String(d.quer)),
     pedidosNovos: pedidos.map((p) => {
       const itens: any[] = Array.isArray(p.itens) ? p.itens : [];
       return {

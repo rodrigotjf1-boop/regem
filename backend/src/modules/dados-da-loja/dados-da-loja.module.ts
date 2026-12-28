@@ -23,6 +23,7 @@ import { FolhaController } from './folha.controller';
 import { FolhaService } from './folha.service';
 import { GravacaoService } from './gravacao.service';
 import { PapeisService } from './papeis.service';
+import { PedidoPelaConversaService } from './pedido-pela-conversa.service';
 import { PedidosLeituraService } from './pedidos-leitura.service';
 import { PedidosService } from './pedidos.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
@@ -43,6 +44,7 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
     PedidosLeituraService,
     VezDoPedidoService,
     PedidosService,
+    PedidoPelaConversaService,
     QuemEService,
     QuemRecebeService,
     ApagarService,
@@ -62,6 +64,6 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
     VoltaDosDadosService,
     DadosDaLojaRotina,
   ],
-  exports: [PedidosLeituraService, PedidosService, AjustesDosDadosService],
+  exports: [PedidosLeituraService, PedidosService, PedidoPelaConversaService, AjustesDosDadosService],
 })
 export class DadosDaLojaModule {}
