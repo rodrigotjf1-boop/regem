@@ -145,7 +145,20 @@ export type FatosPonto = {
   pelaMetade: string[];
 };
 
-export type FatosGorjeta = { taxaDeServico: number; fechada: boolean; pessoas: { id: string; nome: string; loja: Loja; centavos: number }[] };
+/** Uma loja que já fechou o mês: a regra do dia em que fechou, a conta dela, o dia e quem fechou. */
+export type GorjetaDaLoja = { loja: Loja; regra: string; total: number; fica: number; dividido: number; pessoas: number; dia: string; por: string | null };
+/** Uma loja com taxa no mês que ainda não fechou: falta ela dizer a regra, ou só fechar. */
+export type GorjetaAberta = { loja: Loja; falta: 'regra' | 'fechar' };
+export type FatosGorjeta = {
+  taxaDeServico: number;
+  /** Todas as lojas com taxa no mês fecharam. */
+  fechada: boolean;
+  pessoas: { id: string; nome: string; loja: Loja; centavos: number }[];
+  porLoja: GorjetaDaLoja[];
+  abertas: GorjetaAberta[];
+  /** A taxa das contas sem loja gravada, numa empresa de várias: não está na parte de ninguém. */
+  semLoja: number;
+};
 
 export type MudancaDaEquipe = {
   chave: string;

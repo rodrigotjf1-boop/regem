@@ -127,4 +127,6 @@ export const jornadaNova = (f: FatosJornada, cadastro: Cadastro): Folha[] => [
 
 export const gorjetaPorPessoa = (f: FatosGorjeta, cadastro: Cadastro): Folha[] => [
   folha('Gorjeta', [...PESSOA, VALOR], f.pessoas.map((p) => [...daPessoa(p.id, p.nome, p.loja, cadastro), reais(p.centavos)])),
+  ...seHouver('Como foi dividida', [LOJA, ['A regra', 48], ['Taxa de serviço', 16], ['Fica na loja', 14], ['Para a equipe', 14], ['Pessoas', 10], ['Fechada em', 12], ['Por', 30]],
+    f.porLoja.map((l) => [l.loja.nome, l.regra, reais(l.total), reais(l.fica), reais(l.dividido), l.pessoas, diaBr(l.dia), l.por])),
 ];

@@ -173,8 +173,15 @@ describe('as planilhas da folha', () => {
     expect(j['Jornada nova'].slice(1)).toEqual([
       ['Helena Castro', '529.982.247-25', '17', 'Loja Centro', 'Atendente', '37.5', '14:00 às 22:00', 'Segunda e terça'], ['Igor Martins', '', '', 'Loja Norte', '', '', '', '', 'Sem o horário na Escala'],
     ]);
-    const g = await folhas('gorjeta', 'gorjeta', ligar('gorjeta', { fechada: true, pessoas: [{ id: 'helena-castro', nome: 'Helena Castro', loja: CENTRO, centavos: 12_345 }] }));
+    const g = await folhas('gorjeta', 'gorjeta', ligar('gorjeta', {
+      fechada: true, abertas: [], pessoas: [{ id: 'helena-castro', nome: 'Helena Castro', loja: CENTRO, centavos: 12_345 }],
+      porLoja: [{ loja: CENTRO, regra: 'Por igual, do contrato', total: 13_000, fica: 655, dividido: 12_345, pessoas: 1, dia: '2027-01-04', por: 'Paula Presidente' }],
+    }));
     expect(g['Gorjeta'].slice(1)).toEqual([['Helena Castro', '529.982.247-25', '17', 'Loja Centro', '123.45']]);
+    expect(g['Como foi dividida']).toEqual([
+      ['Loja', 'A regra', 'Taxa de serviço', 'Fica na loja', 'Para a equipe', 'Pessoas', 'Fechada em', 'Por'],
+      ['Loja Centro', 'Por igual, do contrato', '130.00', '6.55', '123.45', '1', '04/01/2027', 'Paula Presidente'],
+    ]);
   });
 });
 

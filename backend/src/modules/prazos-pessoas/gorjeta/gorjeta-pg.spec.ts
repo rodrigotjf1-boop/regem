@@ -5,7 +5,11 @@ import { folhasDaPlanilha } from '../../../common/abrir-zip.teste-spec';
 import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { lerRecorte } from '../../pacote-contador/fontes/comum';
+import { lerGorjeta } from '../../pacote-contador/fontes/gorjeta';
 import { lerVendas } from '../../pacote-contador/fontes/vendas';
+import { PacoteFontesService } from '../../pacote-contador/pacote-fontes.service';
+import { comporMes } from '../../pacote-contador/pacote.composicao';
+import type { Composta, FatosGorjeta } from '../../pacote-contador/pacote.fatos';
 import { PontoOficialConsultaService } from '../../ponto-oficial/ponto-oficial-consulta.service';
 import { PontoService } from '../../ponto/ponto.service';
 import { recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario, type LojaDoTeste } from '../banco-dos-prazos.teste-spec';
@@ -21,6 +25,7 @@ import { GorjetaController, MinhaGorjetaController } from './gorjeta.controller'
 import { ACOES_DA_GORJETA } from './gorjeta.leitura';
 import { GorjetaService, type Feito, type GorjetaNaTela } from './gorjeta.service';
 import { MinhaGorjetaService } from './minha-gorjeta.service';
+import { NA_GORJETA } from './regras-da-gorjeta';
 import { lerTaxaDoMes, type TaxaDaLoja } from './taxa-do-mes.leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1056,7 +1061,7 @@ descrever('a gorjeta do mês (Postgres real)', () => {
         meses: [{ mes: MES, nome: 'Novembro de 2026', loja: 'Loja Centro', centavos: PARTES.elisa, total: TOTAL, equipe: TOTAL, horas: '171 h', pontos: '10, da função de garçonete' }],
       });
       const { elisa: _, ...outras } = PARTES;
-      for (const v of Object.values(outras)) expect(JSON.stringify(vista)).not.toContain(String(v));
+      for (const v of Object.values(outras)) expect(semSorte(vista)).not.toContain(String(v));
 
       // Reaberto, a parte sai da tela até fechar de novo.
       await s.gorjeta.reabrir(c.presidente, null, id, { motivo: 'Faltou uma conta', pedido: randomUUID() });
@@ -1114,6 +1119,100 @@ descrever('a gorjeta do mês (Postgres real)', () => {
       await retrato('2026-10', 300);
       await fechar(c.presidente);
       expect((await s.minha.ver(dela(c, 'elisa'))).meses.map((m) => [m.mes, m.centavos])).toEqual([[MES, PARTES.elisa], ['2026-10', 300], ['2025-12', 200]]);
+    });
+  });
+
+  // ───────────────────────────── no pacote do contador ─────────────────────────────
+
+  describe('o mês fechado, no pacote do contador', () => {
+    const recorte = async () => (await lerRecorte(banco.db, { tenantId: T, mes: MES, hoje: HOJE, loja: null }))!;
+    const lida = async () => (await lerGorjeta(banco.db, await recorte())).parte;
+    const fatos = async (): Promise<FatosGorjeta> => {
+      const p = await lida();
+      if (!p.ligada) throw new Error(p.porque);
+      return p.fatos;
+    };
+    const composta = async (): Promise<Composta> => comporMes(['gorjeta'], { gorjeta: await lida() }, { mes: MES, hoje: HOJE, lojas: (await recorte()).lojas, valores: true })[0];
+    /** A Loja Norte, com uma pessoa e R$ 100,00 de taxa no mês. */
+    const noNorte = async (): Promise<string> => {
+      const nina = await banco.pessoa(T, 'Nina Norte', banco.norte);
+      await banco.bateu(nina, banco.norte, 2, 8);
+      await banco.conta(banco.norte, 1_100, 'pix');
+      return nina;
+    };
+    const fecharONorte = async (u: AuthUser): Promise<string> => {
+      const loja = banco.norte.id;
+      return (await fechar(u, { loja, versao: (await doCentro(u, { loja })).versao! })).pagina.loja!.fechamento!.id;
+    };
+
+    it('desligada, a frase de sempre; ligada e sem a regra em loja nenhuma, que falta dizer como se divide', async () => {
+      await pronto({ regra: false });
+      expect(await lida()).toEqual({ ligada: false, porque: 'A loja ainda não disse como divide a gorjeta', onde: NA_GORJETA });
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        expect(await lida()).toEqual({ ligada: false, porque: 'A divisão da gorjeta ainda não é feita no Regem', onde: null });
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+    });
+
+    it('com a regra e sem fechar, só a taxa do mês e o que falta em cada loja: a parte de ninguém', async () => {
+      await pronto();
+      await noNorte();
+      expect(await fatos()).toEqual(expect.objectContaining({
+        taxaDeServico: TOTAL + 10_000, fechada: false, pessoas: [], porLoja: [], semLoja: 0,
+        abertas: [{ loja: { id: banco.centro.id, nome: 'Loja Centro' }, falta: 'fechar' }, { loja: { id: banco.norte.id, nome: 'Loja Norte' }, falta: 'regra' }],
+      }));
+      const p = await composta();
+      expect([p.arquivos, p.acao, p.faltas.map((f) => [f.lojaId, f.texto, f.onde])]).toEqual([[], { texto: 'Fechar a gorjeta', onde: NA_GORJETA }, [
+        [banco.centro.id, 'Loja Centro: novembro ainda não foi fechado', NA_GORJETA], [banco.norte.id, 'Loja Norte: falta dizer como a gorjeta se divide', NA_GORJETA],
+      ]]);
+    });
+
+    it('uma loja fechada e a outra não; fechadas as duas, a soma das partes é a taxa do mês, e a correção de depois não muda o que foi dividido', async () => {
+      const c = await pronto();
+      const nina = await noNorte();
+      await fechar(c.presidente);
+      const primeira = await fatos();
+      expect([primeira.fechada, primeira.abertas.map((a) => [a.loja.nome, a.falta]), porApelido(c, primeira.pessoas)]).toEqual([false, [['Loja Norte', 'regra']], PARTES]);
+      expect(primeira.porLoja).toEqual([{
+        loja: { id: banco.centro.id, nome: 'Loja Centro' }, regra: 'Horas × pontos da função, da convenção', total: TOTAL, fica: 0, dividido: TOTAL, pessoas: 7, dia: HOJE, por: 'Paula Presidente',
+      }]);
+
+      await banco.regra(banco.norte, { forma: 'igual', origem: 'contrato', pontos: {} });
+      const doNorte = await fecharONorte(c.presidente);
+      const todas = await fatos();
+      expect([todas.fechada, todas.abertas, todas.taxaDeServico, soma(todas.pessoas)]).toEqual([true, [], TOTAL + 10_000, TOTAL + 10_000]);
+      expect(todas.pessoas.at(-1)).toEqual({ id: nina, nome: 'Nina Norte', loja: { id: banco.norte.id, nome: 'Loja Norte' }, centavos: 10_000 });
+      expect((await composta()).faltas).toEqual([]);
+
+      await banco.conta(banco.centro, 2_200, 'pix');
+      await banco.bateu(c.gente.ana, banco.centro, 1, 8, `${MES}-28`);
+      expect(await fatos()).toEqual(todas);
+
+      // Reaberto, o mês da loja volta a faltar, com a taxa de agora e sem a parte de ninguém dela.
+      await s.gorjeta.reabrir(c.presidente, null, doNorte, { motivo: 'Faltou uma conta', pedido: randomUUID() });
+      const depois = await fatos();
+      expect([depois.fechada, depois.abertas.map((a) => [a.loja.nome, a.falta]), porApelido(c, depois.pessoas), depois.taxaDeServico]).toEqual([false, [['Loja Norte', 'fechar']], PARTES, TOTAL + 10_000]);
+    });
+
+    it('a taxa em conta sem loja se diz à parte, e o mês sem taxa nenhuma não deixa nada a fazer', async () => {
+      await banco.equipeDoPrototipo();
+      expect(await fatos()).toEqual(expect.objectContaining({ taxaDeServico: 0, fechada: true, pessoas: [], porLoja: [], abertas: [], semLoja: 0 }));
+      expect((await composta()).vai).toEqual(['Sem taxa de serviço', 'Nenhuma conta de novembro teve']);
+      await banco.conta(null, 110, 'pix');
+      expect(await fatos()).toEqual(expect.objectContaining({ taxaDeServico: 1_000, fechada: true, abertas: [], semLoja: 1_000 }));
+      expect((await composta()).secoes.at(-1)!.texto).toMatch(/R\$ 10,00 entraram em contas sem a loja gravada, e não estão na parte de ninguém\.$/);
+    });
+
+    it('quem monta o pacote lê o mesmo, com o CPF de quem tem parte para o arquivo da folha', async () => {
+      const c = await pronto();
+      await fechar(c.presidente);
+      const fontes = new PacoteFontesService(banco.db, null as any, ponto, new PontoOficialConsultaService(banco.db));
+      const mes = await fontes.ler(await recorte(), ['gorjeta'], true);
+      expect(Object.keys(mes.fatos)).toEqual(['gorjeta']);
+      expect(mes.fatos.gorjeta).toEqual(await lida());
+      expect([...mes.detalhes.cadastro.keys()].sort()).toEqual(Object.keys(PARTES).map((quem) => c.gente[quem]).sort());
     });
   });
 
