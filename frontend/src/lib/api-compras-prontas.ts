@@ -26,12 +26,13 @@ import type {
 const BASE = '/compras-prontas';
 
 /** A falha do servidor sem código não tem frase para a pessoa ("Internal server error"): sem texto, cada tela diz o que não deu. */
+export const semFraseInterna = (e: unknown): unknown =>
+  e instanceof ApiError && e.status >= 500 && !e.code ? new ApiError({ status: e.status, message: '', requestId: e.requestId }) : e;
 async function pedir<T>(chamada: Promise<unknown>): Promise<T> {
   try {
     return (await chamada) as T;
   } catch (e) {
-    if (e instanceof ApiError && e.status >= 500 && !e.code) throw new ApiError({ status: e.status, message: '', requestId: e.requestId });
-    throw e;
+    throw semFraseInterna(e);
   }
 }
 const ler = <T>(caminho: string) => pedir<T>(api.get(`${BASE}${caminho}`));

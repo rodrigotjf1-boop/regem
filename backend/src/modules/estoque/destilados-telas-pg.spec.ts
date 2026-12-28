@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { hojeISO } from '../../common/data';
 import { pelaRota } from '../../common/pela-rota.teste-spec';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { ComprasController } from '../compras/compras.controller';
 import { ComprasService } from '../compras/compras.service';
 import { ProdutoController } from '../produto/produto.controller';
 import { ProdutoService } from '../produto/produto.service';
+import { RecebimentoController } from '../recebimento/recebimento.controller';
 import { RecebimentoService } from '../recebimento/recebimento.service';
 import { chaveEmGrupos, emitenteDaChave, folhaDaSuspeita } from './destilado-suspeita';
 import { CNPJ_COM_LETRAS, chaveDeTeste, provaDeTeste } from './destilado.teste-spec';
@@ -147,18 +150,67 @@ descrever('destilado: as telas (Postgres real)', () => {
     doRoteiro('primeira compra', r);
   });
 
+  it('o recebimento pelas portas das duas telas: o que abre, a recusa sem a nota, o pedido que entra e a nota com uma bebida que volta', async () => {
+    const c = await casa('da casa');
+    await c.receber(9301, 6, 80);
+    const [vodca, limao] = [await c.insumo('Vodca da casa', true), await c.insumo('Limão')];
+    const [pedidos, notas] = [new ComprasController(c.compras), new RecebimentoController(c.notas)];
+    const pela = (porta: object, metodo: string, o: { params?: any; query?: any; body?: any } = {}) => pelaRota(porta, metodo, { user: c.user(true), headers: { 'x-unidade-id': c.loja }, ...o });
+    const recusa = (p: Promise<unknown>): Promise<any> => p.then(() => { throw new Error('não recusou'); }, (e) => (typeof e.getResponse === 'function' ? e.getResponse() : Promise.reject(e)));
+    const doPedido = [[c.gin, 6, 40], [vodca, 3, 60], [limao, 10, 2]] as const;
+    const p: any = await c.compras.createLista(c.t, { nome: 'Adega de sexta', fornecedorId: c.fornecedor, itens: doPedido.map(([itemId, quantidade, custoUnitario]) => ({ itemId, quantidade, custoUnitario })) } as any, c.loja);
+    const n: any = await c.notas.create(c.t, { fornecedorId: c.fornecedor, notaRef: '9303', itens: doPedido.map(([itemId, qtdRecebida, custoUnitario]) => ({ itemId, qtdEsperada: qtdRecebida, qtdRecebida, custoUnitario })) } as any, c.loja);
+
+    doRoteiro('pedidos · lista', await pela(pedidos, 'listListas', { query: { dias: '30' } }));
+    const aberto = await pela(pedidos, 'getLista', { params: { id: p.id } });
+    expect(aberto.itens.map((i: any) => [i.nome, i.destilado])).toEqual(expect.arrayContaining([['Gin da casa', true], ['Vodca da casa', true], ['Limão', false]]));
+    doRoteiro('pedido · aberto', aberto);
+    const doGin = await c.get('daEntrada', true, { query: { tipo: 'compra', id: p.id } });
+    expect(doGin.linhas.map((l: any) => [l.nome, l.quantidade, l.anterior?.custo ?? null])).toEqual([['Gin da casa', 6, 80], ['Vodca da casa', 3, null]]);
+    doRoteiro('pedido · entrada', doGin);
+    doRoteiro('notas · lista', await pela(notas, 'findAll', { query: { dias: '30' } }));
+    const daNota = await c.get('daEntrada', true, { query: { tipo: 'recebimento', id: n.id } });
+    doRoteiro('nota · entrada', daNota);
+
+    // O pedido: sem a chave, nada entra; com a nota das duas, entra tudo.
+    const linhas = (destilado?: (item: string) => object) =>
+      aberto.itens.map((i: any) => ({ compraItemId: i.id, qtdRecebida: Number(i.quantidade), ...(i.destilado && destilado ? { destilado: destilado(i.itemId) } : {}) }));
+    const receber = (itens: object[]) => pela(pedidos, 'receber', { params: { id: p.id }, body: { itens } });
+    const semNota = await recusa(receber(linhas()));
+    expect(semNota).toMatchObject({ statusCode: 409, code: 'DESTILADO_SEM_NOTA' });
+    doRoteiro('recusa · sem a nota', semNota);
+    const recebido = await receber(linhas((item) => provaDeTeste(c.t, 9302, [c.ana, c.beto], { lote: item === c.gin ? 'L-1' : 'L-2' })));
+    expect(recebido).toMatchObject({ ok: true });
+    doRoteiro('pedido · recebido', recebido);
+
+    // A nota avulsa: a que já entrou não entra de novo. O gin volta ao vendedor, e o resto entra.
+    const [oGin, aVodca] = ['Gin da casa', 'Vodca da casa'].map((nome) => daNota.linhas.find((l: any) => l.nome === nome).linhaId as string);
+    const confirmar = (numero: number) =>
+      pela(notas, 'confirmar', { params: { id: n.id }, body: { destilados: [{ linhaId: oGin, devolver: true }, { linhaId: aVodca, ...provaDeTeste(c.t, numero, [c.ana, c.beto]) }] } });
+    const usada = await recusa(confirmar(9302));
+    expect(usada).toMatchObject({ statusCode: 409, code: 'NOTA_JA_USADA', message: expect.stringMatching(/^Esta nota já deu entrada em 3 garrafas de "Vodca da casa", em \d\d\/\d\d, por Ana\. /) });
+    doRoteiro('recusa · a nota já entrou', usada);
+    const volta = await confirmar(9303);
+    expect(volta).toMatchObject({ ok: true, entradas: 2, devolvidas: 1 });
+    doRoteiro('nota · com a que volta', volta);
+    const depois = await pela(notas, 'findOne', { params: { id: n.id } });
+    expect(depois.itens.find((i: any) => i.id === oGin)).toMatchObject({ obs: expect.stringContaining('Voltou ao vendedor') });
+    doRoteiro('nota · depois', depois);
+  });
+
   it('a suspeita: o que já está junto, o vendido desde a entrada sem a venda cancelada, e tudo que leva a bebida', async () => {
     const c = await casa('suspeito');
     await c.receber(9201, 4, 80);
     await q(`update destilado_entrada set conferida_em = conferida_em - interval '3 days' where tenant_id = $1`, [c.t]);
     await c.receber(9202, 6, 80);
     const [nova] = await q('select id, conferida_em from destilado_entrada where tenant_id = $1 order by conferida_em desc limit 1', [c.t]);
+    const hoje = hojeISO();
     const venda = async (quantidade: number, cancelada = false) => {
       const comanda = randomUUID();
       const um = (tipo: string, ref: string) =>
         q(
-          `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, ref_tipo, ref_id, data) values ($1, $2, $3, $4, $5, 'venda', $6, $7, '2026-12-26')`,
-          [c.t, c.loja, c.gin, tipo, quantidade, ref, comanda],
+          `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, ref_tipo, ref_id, data) values ($1, $2, $3, $4, $5, 'venda', $6, $7, $8)`,
+          [c.t, c.loja, c.gin, tipo, quantidade, ref, comanda, hoje],
         );
       await um('saida', 'venda');
       if (cancelada) await um('entrada', 'estorno');
@@ -189,7 +241,7 @@ descrever('destilado: as telas (Postgres real)', () => {
       produto: { id: c.gin, nome: 'Gin suspeito', unidade: 'garrafa' },
       saldo: 9.25,
       escolhida: nova.id,
-      vendido: { porDia: [{ dia: '2026-12-26', quantidade: 0.75 }], total: 0.75 },
+      vendido: { porDia: [{ dia: hoje, quantidade: 0.75 }], total: 0.75 },
       complementos: ['Dose extra de gin'],
     });
     expect(s.entradas.map((e: any) => [e.nota, e.quantidade, e.chave, e.lote, e.vendedor, e.recebeu, e.pessoas])).toEqual([

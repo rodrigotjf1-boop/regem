@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, api, getCategoria, handleApiError, podePerm } from '@/lib/api';
 import { baixarAnexo } from '@/lib/anexo-do-servidor';
+import { semFraseInterna } from '@/lib/api-compras-prontas';
 import { semResposta } from '@/lib/api-conferencia-fiscal';
 import { totemETvDaLeitura } from '@/lib/catalogo-gestao';
 import { emLista } from '@/lib/compras-prontas';
@@ -56,7 +57,7 @@ export function Suspeita({ item, voltarPara, aoFechar }: { item: { id: string; n
       void ler(
         () => api.suspeitaDoDestilado(item.id, qual ?? undefined),
         (r) => setS(r),
-        (e) => setRecado({ texto: handleApiError(e, 'Não consegui abrir agora o que está guardado desta bebida.'), sumiu: e instanceof ApiError && e.status === 404 }),
+        (e) => setRecado({ texto: handleApiError(semFraseInterna(e), 'Não consegui abrir agora o que está guardado desta bebida.'), sumiu: e instanceof ApiError && e.status === 404 }),
         () => setLendo(false),
       );
     },

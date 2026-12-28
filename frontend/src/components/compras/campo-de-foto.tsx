@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { Camera } from 'lucide-react';
-import { api } from '@/lib/api';
+import { ApiError, api, handleApiError } from '@/lib/api';
 import { fotoNaTela } from '@/lib/api-cozinha';
 import { DialogoDaFoto, useFoto } from '@/components/manutencao/pecas';
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,11 @@ import { texto2 } from '@/components/ui/lista';
 
 const MINIATURA = 'h-20 w-20 flex-none overflow-hidden rounded-md border border-border bg-secondary';
 const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+/** A rede que caiu chega do envio como um erro sem situação. Com ela, a tela diz também o que dá para fazer sem a foto. */
+const mandar = (arquivo: File) =>
+  api.upload(arquivo).catch((e: unknown) => {
+    throw e instanceof ApiError ? e : new ApiError({ status: 0, code: 'NETWORK', message: handleApiError(e) });
+  });
 
 /** A miniatura do que já está guardado: o toque abre a foto inteira. `nome`: "foto do lacre". */
 export function FotoGuardada({ nome, endereco }: { nome: string; endereco: string }) {
@@ -53,7 +58,7 @@ export function CampoDeFoto({ nome, endereco, aoChegar, aoTirar, semFoto, dica, 
   const proprio = useId();
   const campo = id ?? proprio;
   const f = useFoto({
-    mandar: api.upload,
+    mandar,
     // Quem guarda é a tela: daqui em diante, a foto é a do endereço.
     aoChegar: (r: { url: string }) => {
       f.tirar();

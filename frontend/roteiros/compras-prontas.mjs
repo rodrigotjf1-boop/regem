@@ -12,7 +12,7 @@
 import { umaLinha } from './comum.mjs';
 import { ate, avisou, botao, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
 import {
-  ABRIR, AJUSTES, DE_PROPOSITO, DISPONIVEL, ENTREGA, LISTA, MERCADO, NORTE, P, PEDIDO, PERM, PRECOS, PROCURAR, QUANTIDADES, REFAZER, V, VOLTAR,
+  ABRIR, AJUSTES, DE_PROPOSITO, DISPONIVEL, DO_FORNECEDOR, ENTREGA, LISTA, MERCADO, NORTE, P, PEDIDO, PERM, PRECOS, PROCURAR, QUANTIDADES, REFAZER, V, VOLTAR,
   aba, campo, comOAparelhoOcupado, daLoja, dasCompras, envios, focoNaFaixa, focoNo, passosDasCompras, quantos, segurar, servidor, situacao, vezes,
 } from './compras-simuladas.mjs';
 
@@ -212,7 +212,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await irA(t, '/compras-config', '#compras-ajustes-titulo');
     await mostra(
       main,
-      ['Ajustes de compras', '13 ajustes em 4 grupos', 'Deixar o pedido pronto', 'Contar jogo e feriado', '🔒 Nunca fecha sozinho', 'O aviso aparece em Estoque › Preços, para quem vê valores.', 'Avisar altas pequenas seguidas'],
+      ['Ajustes de compras', '17 ajustes em 5 grupos', 'Deixar o pedido pronto', 'Contar jogo e feriado', '🔒 Nunca fecha sozinho', 'O aviso aparece em Estoque › Preços, para quem vê valores.', 'Avisar altas pequenas seguidas', 'Cobrar diferença a partir de', '🔒 Não entra no estoque'],
       `${w}: os ajustes de compras`,
     );
     await page.locator('#compras-ajustes-janelaSemanas').selectOption('8');
@@ -223,9 +223,8 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await botao(main, 'Descartar').click();
     ok(await sumiu(botao(main, 'Descartar')), `${w}: descartar tira a barra`);
 
-    // os dias de entrega, no cadastro do fornecedor
-    await irA(t, '/cadastros?secao=fornecedor', 'main button[aria-label="Quando entrega: Bebidas Litoral"]');
-    await conferir(page, `${w}: o cadastro com "Quando entrega"`, botao(main, 'Quando entrega: Bebidas Litoral'), 'main');
+    // os dias de entrega, na gaveta do fornecedor (o resto dela é do `compras-fornecedores`)
+    await irA(t, '/cadastros?secao=fornecedor', 'main button[aria-label="Abrir: Bebidas Litoral"]');
     g = await abrirEntrega(page);
     await mostra(g, ['Em que dias ele entrega', 'Quarta, às 09:00. O pedido vai até a véspera, às 15:00.'], `${w}: os dias de entrega do fornecedor`);
     await conferir(page, `${w}: os dias de entrega`, g);
@@ -239,7 +238,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await botao(g, 'Guardar').click();
     await mostra(g, ['Os dias de entrega mudaram enquanto você olhava. Confira os de agora e salve de novo.', 'Estes são os dias de agora.'], `${w}: os dias que outra pessoa mudou`);
     await conferir(page, `${w}: os dias que outra pessoa mudou`, g);
-    await esc(page, g, null, `${w}: os dias de entrega`);
+    await esc(page, g, painel(page, 'Bebidas Litoral'), `${w}: os dias de entrega`);
     await fim(t, `${w}`);
 
     // a tela do gerente, sem nenhum valor
@@ -430,7 +429,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await aba(page, 'Pedidos').click();
     await botao(main, 'Preencher: O dia de entrega de 1 fornecedor').click();
     await page.waitForURL('**/cadastros?secao=fornecedor', { timeout: 15000 });
-    ok(await ate(() => botao(main, 'Quando entrega: Adega Porto Novo').isVisible(), 15000), 'o dia de entrega se preenche no cadastro do fornecedor, já aberto');
+    ok(await ate(() => botao(main, 'Abrir: Adega Porto Novo').isVisible(), 15000), 'o dia de entrega se preenche no cadastro do fornecedor, já aberto');
     await page.goto(`${base}/operacao?aba=compras`);
     await botao(main, 'Preencher: A ficha técnica de 1 produto').click();
     await page.waitForURL('**/fichas', { timeout: 15000 });
@@ -540,7 +539,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
   {
     // os dias de entrega
     const S = servidor();
-    const t = await abrir(W, { S, caminho: '/cadastros?secao=fornecedor', espera: 'main button[aria-label^="Quando entrega:"]' });
+    const t = await abrir(W, { S, caminho: '/cadastros?secao=fornecedor', espera: 'main button[aria-label^="Abrir:"]' });
     const { page } = t;
     let g = await abrirEntrega(page);
     ok(!(await botao(g, 'Guardar').isEnabled()), 'sem nada mudado, não há o que guardar');
@@ -557,6 +556,8 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await botao(g, 'Guardar').click();
     ok((await avisou(page, 'Dias de entrega guardados. O próximo pedido pronto já usa.')) && (await sumiu(painel(page, 'Quando entrega: Bebidas Litoral'))), 'guardar avisa e fecha');
     foi(envios(S, ENTREGA).at(-1), { versao: deAgora.versao, dias: deAgora.dias, entregaAs: '10:15', pedeAte: deAgora.pedeAte }, 'guardar de novo parte dos dias que a pessoa acabou de ver');
+    ok(await ate(() => vezes(S, DO_FORNECEDOR) === 2), 'a gaveta do fornecedor, que ficou aberta embaixo, relê');
+    await esc(page, painel(page, 'Bebidas Litoral'), null, 'a gaveta do fornecedor');
     S.entrega = P['entrega · vazia'];
     g = await abrirEntrega(page, 'Adega Porto Novo');
     await mostra(g, ['Sem dia de entrega: o pedido dele não sai pronto.'], 'o fornecedor sem dia de entrega diz o que isso faz');
@@ -592,7 +593,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     ok(await ate(async () => (await aba(page, 'Painel').getAttribute('aria-pressed')) === 'true', 15000), `${rotulo}: o endereço da aba Preços fica no Painel`);
     await page.goto(`${base}/cadastros?secao=fornecedor`);
     await main.getByText('Bebidas Litoral').first().waitFor({ state: 'visible', timeout: 15000 });
-    ok(!(await main.getByRole('button', { name: /^Quando entrega/ }).count()), `${rotulo}: o cadastro do fornecedor é o de sempre`);
+    ok(!(await main.getByRole('button', { name: /^(Abrir:|Quando entrega)/ }).count()), `${rotulo}: o cadastro do fornecedor é o de sempre`);
     await page.goto(`${base}/compras-config`);
     await mostra(
       main,

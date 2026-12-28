@@ -41,17 +41,20 @@ export function DestiladosDaNota({ bebida, temOutros, ocupado, aoMexer }: {
         </Button>
       </Faixa>
     ) : (
-      <ProvaDoDestilado key={l.linhaId} id={blocoDe(l.linhaId)} linha={l} quantidade={l.quantidade} custo={l.custo} vendedor={entrada.vendedor} pessoas={entrada.pessoas}
-        campos={provas[l.linhaId]} seDevolver={seVolta} ocupado={ocupado}
-        aoMudar={(novo) => {
-          bebida.mudar(l.linhaId, novo, todas);
-          aoMexer();
-        }}
-        aoDevolver={() => {
-          bebida.devolver(l.linhaId, true);
-          aoMexer();
-          levarOFoco(`${blocoDe(l.linhaId)}-volta`);
-        }} />
+      <div key={l.linhaId} className="min-w-0 space-y-2">
+        <h3 className="break-words font-display font-bold">{comMedida(l.quantidade, l.unidade)} de {l.nome}</h3>
+        <ProvaDoDestilado id={blocoDe(l.linhaId)} linha={l} quantidade={l.quantidade} custo={l.custo} vendedor={entrada.vendedor} pessoas={entrada.pessoas}
+          campos={provas[l.linhaId]} seDevolver={seVolta} ocupado={ocupado}
+          aoMudar={(novo) => {
+            bebida.mudar(l.linhaId, novo, todas);
+            aoMexer();
+          }}
+          aoDevolver={() => {
+            bebida.devolver(l.linhaId, true);
+            aoMexer();
+            levarOFoco(`${blocoDe(l.linhaId)}-volta`);
+          }} />
+      </div>
     ),
   );
 }

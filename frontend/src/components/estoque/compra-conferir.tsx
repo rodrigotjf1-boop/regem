@@ -80,8 +80,8 @@ export function ConferirCompra({
   const daNotaPorLinha = new Map((daNota?.itens ?? []).map((x) => [x.compraItemId, x]));
   const doPedido: string = lista.fornecedorId ?? '';
   // Os fornecedores do cadastro; o do pedido entra mesmo se a lista não o trouxer (quem não lê o cadastro).
-  const [forns, setForns] = useState<{ id: string; nome: string }[]>(() => {
-    const l = fornecedores.map((f: any) => ({ id: f.id as string, nome: f.nome as string }));
+  const [forns, setForns] = useState<{ id: string; nome: string; cnpj?: string | null }[]>(() => {
+    const l = fornecedores.map((f: any) => ({ id: f.id as string, nome: f.nome as string, cnpj: f.cnpj as string | null | undefined }));
     return doPedido && !l.some((f) => f.id === doPedido) ? [{ id: doPedido, nome: lista.fornecedorNome ?? 'Fornecedor do pedido' }, ...l] : l;
   });
   // Cadastrar fornecedor é de presidente e gerente (a rota confere): os outros escolhem só do cadastro.
@@ -167,7 +167,7 @@ export function ConferirCompra({
     if (intencaoForn.current?.nome !== nome) intencaoForn.current = { nome, chave: uuid() };
     try {
       const f: any = await api.post('/fornecedores', { nome, chave: intencaoForn.current.chave });
-      setForns((l) => (l.some((x) => x.id === f.id) ? l : [...l, { id: f.id, nome: f.nome }]));
+      setForns((l) => (l.some((x) => x.id === f.id) ? l : [...l, { id: f.id, nome: f.nome, cnpj: f.cnpj }]));
       mudar(itemId, { deOnde: f.id });
       setNovoPara(null);
       setNomeNovo('');
@@ -321,11 +321,19 @@ export function ConferirCompra({
                 const meia = c.recebido ? 'col-span-2 sm:col-span-1 lg:px-3 lg:py-2' : fora;
                 const daBebida = c.recebido ? bebida.linhas.find((l) => l.linhaId === it.id) : undefined;
                 const esperaABebida = c.recebido && !!it.destilado && !bebida.entrada;
-                // Do fornecedor do pedido, o servidor já disse o CNPJ e se ele já vendeu; de outro, a tela só sabe o nome.
-                const vendedor: VendedorDaLinha | null = !c.deOnde ? null : c.deOnde === doPedido && bebida.entrada?.vendedor ? bebida.entrada.vendedor : { nome: nomeDoFornecedor(c.deOnde) };
+                // Embaixo do item, na largura toda: se veio com problema (compras prontas) e a prova da bebida. A divisa vem depois da última.
+                const daGarrafa = !!daBebida || esperaABebida;
+                const perguntaDoProblema = c.recebido && comprasLigadas;
+                const divisa = 'border-b border-border last:border-b-0';
+                // Do fornecedor do pedido, o servidor já disse o CNPJ e se ele já vendeu; de outro, a tela sabe o que está no cadastro.
+                const vendedor: VendedorDaLinha | null = !c.deOnde
+                  ? null
+                  : c.deOnde === doPedido && bebida.entrada?.vendedor
+                    ? bebida.entrada.vendedor
+                    : { nome: nomeDoFornecedor(c.deOnde), cnpj: forns.find((f) => f.id === c.deOnde)?.cnpj };
                 return (
                   <Fragment key={it.id}>
-                  <tr className={`grid grid-cols-2 gap-x-3 gap-y-2 border-b border-border p-3 align-top last:border-b-0 lg:table-row lg:p-0 ${c.recebido ? 'bg-ok/10' : ''}`}>
+                  <tr className={`grid grid-cols-2 gap-x-3 gap-y-2 p-3 align-top lg:table-row lg:p-0 ${c.recebido ? 'bg-ok/10' : ''} ${daGarrafa || perguntaDoProblema ? '' : divisa}`}>
                     <td className="col-span-2 lg:px-3 lg:py-2">
                       <label className="flex min-h-11 cursor-pointer items-start gap-3">
                         <input id={`recebido-${it.id}`} type="checkbox" className="mt-0.5 h-6 w-6 flex-none accent-primary" checked={c.recebido}
@@ -375,20 +383,6 @@ export function ConferirCompra({
                           )}
                         </div>
                       )}
-                      {c.recebido && comprasLigadas && (
-                        <div className="mt-1.5 space-y-1 pl-9">
-                          <Label htmlFor={`problema-${it.id}`} className="text-xs">Veio com problema?</Label>
-                          <Select id={`problema-${it.id}`} className="w-full max-w-60" value={c.problema} onChange={(e) => mudar(it.id, { problema: e.target.value })}>
-                            <option value="">Não, chegou certo</option>
-                            {PROBLEMAS.map((p) => <option key={p.valor} value={p.valor}>{p.nome}</option>)}
-                          </Select>
-                          {c.problema && (
-                            <CampoDeFoto nome={`foto de ${titulo}`} endereco={c.foto || null} ocupado={salvando} semFoto="Dá para receber sem ela."
-                              dica="Com a foto, a conversa com o fornecedor fica mais curta."
-                              aoChegar={(foto) => mudar(it.id, { foto })} aoTirar={() => mudar(it.id, { foto: '' })} />
-                          )}
-                        </div>
-                      )}
                     </td>
                     <td className="col-span-2 font-mono lg:px-3 lg:py-2"><RotuloDaColuna>Pedido</RotuloDaColuna>{num(pedida)} <span className="font-sans lg:hidden">{it.unidadeMedida}</span></td>
                     <td className={meia}>
@@ -435,7 +429,7 @@ export function ConferirCompra({
                       {daBebida || esperaABebida ? (
                         <>
                           <RotuloDaColuna>Lote</RotuloDaColuna>
-                          <span className={`block text-xs ${texto2}`}>o do rótulo, abaixo</span>
+                          <span className={`block text-xs lg:w-24 ${texto2}`}>o do rótulo, abaixo</span>
                         </>
                       ) : c.recebido ? (
                         <>
@@ -445,8 +439,24 @@ export function ConferirCompra({
                       ) : <span className={texto2}>—</span>}
                     </td>
                   </tr>
-                  {(daBebida || esperaABebida) && (
-                    <tr className="block border-b border-border bg-ok/10 last:border-b-0 lg:table-row">
+                  {perguntaDoProblema && (
+                    <tr className={`block bg-ok/10 lg:table-row ${daGarrafa ? '' : divisa}`}>
+                      <td colSpan={6} className="block space-y-1 px-3 pb-3 lg:table-cell lg:pl-12">
+                        <Label htmlFor={`problema-${it.id}`} className="text-xs">Veio com problema?</Label>
+                        <Select id={`problema-${it.id}`} className="w-full max-w-60" value={c.problema} onChange={(e) => mudar(it.id, { problema: e.target.value })}>
+                          <option value="">Não, chegou certo</option>
+                          {PROBLEMAS.map((p) => <option key={p.valor} value={p.valor}>{p.nome}</option>)}
+                        </Select>
+                        {c.problema && (
+                          <CampoDeFoto nome={`foto de ${titulo}`} endereco={c.foto || null} ocupado={salvando} semFoto="Dá para receber sem ela."
+                            dica="Com a foto, a conversa com o fornecedor fica mais curta."
+                            aoChegar={(foto) => mudar(it.id, { foto })} aoTirar={() => mudar(it.id, { foto: '' })} />
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  {daGarrafa && (
+                    <tr className={`block bg-ok/10 lg:table-row ${divisa}`}>
                       <td colSpan={6} className="block p-3 pt-0 lg:table-cell">
                         {daBebida && bebida.entrada ? (
                           <ProvaDoDestilado id={`bebida-${it.id}`} linha={daBebida} quantidade={rec > 0 ? rec : pedida} custo={custoDigitado(c.custoUnitario) ?? valorDoPedido}

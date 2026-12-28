@@ -503,6 +503,9 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     const quem = (v) => b.quemEmitiu(CHAVE, v);
     assert.deepEqual([quem({ nome: 'Adega', cnpj: '11.222.333/0001-81' }).mesmo, quem({ nome: 'Adega', cnpj: '11444777000161' }).mesmo, quem({ nome: 'Adega', cnpj: null }).mesmo, quem({ nome: 'Adega' }).mesmo, quem(null).mesmo], [true, false, null, null, null]);
     assert.equal(quem({ nome: 'Adega', cnpj: '11222333000181' }).frase, 'Quem emitiu tem o CNPJ 11.222.333/0001-81, o mesmo de Adega no cadastro.');
+    // "Não tem no cadastro" só de quem a tela leu; do outro, ela pede a conferência.
+    assert.match(quem({ nome: 'Adega', cnpj: null }).frase, /O cadastro de Adega não tem CNPJ para comparar\.$/);
+    assert.match(quem({ nome: 'Adega' }).frase, /Confira se é o de Adega\.$/);
     assert.match(quem({ nome: 'Adega', cnpj: '11444777000161' }).frase, /é 11\.444\.777\/0001-61\. Confirme com o vendedor antes de dar entrada\.$/);
     assert.match(quem(null).frase, /Este recebimento está sem fornecedor\.$/);
     // Com letras, e a do produtor rural pessoa física, que não tem CNPJ dentro.

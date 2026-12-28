@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, handleApiError } from '@/lib/api';
+import { semFraseInterna } from '@/lib/api-compras-prontas';
 import { mudarAProva, provaDeInicio, type CamposDaProva, type EntradaDoDestilado } from '@/lib/destilado';
 
 type Lida = { id: string; entrada: EntradaDoDestilado | null; provas: Record<string, CamposDaProva>; devolvidas: readonly string[]; falhou: string };
@@ -34,7 +35,7 @@ export function useEntradaDoDestilado(tipo: 'compra' | 'recebimento', id: string
       })
       .catch((e: unknown) => {
         if (!viva || (e instanceof ApiError && e.status === 404 && e.code !== 'DOCUMENTO_NAO_ENCONTRADO')) return;
-        setGuardada((antes) => ({ ...desta(antes), falhou: handleApiError(e, 'Não consegui abrir a conferência da bebida.') }));
+        setGuardada((antes) => ({ ...desta(antes), falhou: handleApiError(semFraseInterna(e), 'Não consegui abrir a conferência da bebida.') }));
       });
     return () => {
       viva = false;

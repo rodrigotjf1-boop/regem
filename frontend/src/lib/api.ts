@@ -997,18 +997,25 @@ export const api = {
   /** A pasta em PDF desce com a sessão: um link sozinho não a leva. */
   pastaDaSuspeita: async (itemId: string, entrada?: string): Promise<{ blob: Blob; nome: string }> => {
     const token = getJwt();
+    const semRede = (): never => {
+      throw new ApiError({ status: 0, code: 'NETWORK', message: 'Sem conexão com o servidor. Verifique a internet.' });
+    };
     const res = await fetch(`${apiBase()}/estoque/destilados/${encodeURIComponent(itemId)}/pasta${entrada ? `?entrada=${encodeURIComponent(entrada)}` : ''}`, {
       credentials: ehEdge() ? 'same-origin' : 'include',
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(getUnidadeAtual() ? { 'X-Unidade-Id': getUnidadeAtual() as string } : {}),
       },
-    });
+    }).catch(semRede);
+    if (res.status === 401) {
+      sessaoExpirou();
+      throw new Error('Sessão expirada. Entre novamente.');
+    }
     if (!res.ok) {
       const j = (await res.json().catch(() => ({}))) as { message?: unknown };
       throw new Error(res.status < 500 && typeof j?.message === 'string' ? j.message : 'Não consegui montar a pasta agora.');
     }
-    return { blob: await res.blob(), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? 'bebida-separada.pdf' };
+    return { blob: await res.blob().catch(semRede), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? 'bebida-separada.pdf' };
   },
   compraLista: (id: string) => req(`/compras/listas/${id}`),
   // "Informar a validade" da linha recebida com "não sei" (P1 de "Pedidos e recebimento", mig 504).

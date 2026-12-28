@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
+import { quanto } from '../modules/compras-prontas/quanto-pedir.textos';
 import { FUSO_OPERACAO, dataNoFusoDaLoja } from './data';
 import type { ProvaDoDestiladoDto } from './dto/prova-do-destilado.dto';
 import { ehFotoDaEmpresa } from './foto-da-empresa';
@@ -27,7 +28,6 @@ type Executor = { execute: (q: any) => Promise<any> };
 const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 const lista = (ids: readonly string[]): SQL => sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `);
 const EPS = 1e-6;
-const numero = (n: number): string => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 const aspas = (nomes: readonly string[]): string => [...new Set(nomes)].map((n) => `"${n}"`).join(', ');
 
 export interface Destilado {
@@ -186,7 +186,7 @@ async function recusarNotaJaUsada(
     statusCode: 409,
     code: 'NOTA_JA_USADA',
     message:
-      `Esta nota já deu entrada em ${numero(Number(ja.quanto ?? 0))} ${d.unidade} de "${d.nome}", em ${dia.slice(8, 10)}/${dia.slice(5, 7)}${ja.quem ? `, por ${String(ja.quem).split(' ')[0]}` : ''}. ` +
+      `Esta nota já deu entrada em ${quanto(Number(ja.quanto ?? 0), d.unidade)} de "${d.nome}", em ${dia.slice(8, 10)}/${dia.slice(5, 7)}${ja.quem ? `, por ${String(ja.quem).split(' ')[0]}` : ''}. ` +
       'Se chegou o resto da mesma nota, corrija a quantidade daquela entrada em "Movimentações do produto".',
     details: { itemId: String(ja.item), origem: String(ja.origem), documentoId: String(ja.documento) },
   });
@@ -221,7 +221,7 @@ export async function devolverAoVendedor(
       from (values ${sql.join(
         voltam.map((l) => {
           const cobrou = !!numeroDaNota?.trim() || lerChaveDaNfe(l.chave, ['55', '65']).ok;
-          return sql`(${l.linhaId}::uuid, ${cobrou}::boolean, ${`Voltou ao vendedor, sem entrar no estoque: ${numero(l.quantidade)} ${(destilados.get(l.itemId) as Destilado).unidade}.`}::text)`;
+          return sql`(${l.linhaId}::uuid, ${cobrou}::boolean, ${`Voltou ao vendedor, sem entrar no estoque: ${quanto(l.quantidade, (destilados.get(l.itemId) as Destilado).unidade)}.`}::text)`;
         }),
         sql`, `,
       )}) as v(id, cobrou, recado)
@@ -371,5 +371,5 @@ export async function exigirQueCaiba(
 export const cabeNoQueSaiu = (cabe: number | null, sobe: number): boolean => cabe === null || sobe <= cabe + EPS;
 
 const textoDoAcerto = (d: Destilado & { cabe: number | null }, sobe: number): string =>
-  `"${d.nome}" é destilado, e o saldo dele só sobe até o que saiu desde a última contagem: ${d.cabe ? `${numero(d.cabe)} ${d.unidade}` : 'nada saiu'}. ` +
-  `Este acerto subiria ${numero(sobe)} ${d.unidade}. Se chegaram garrafas, dê entrada com a chave da nota em Estoque › Recebimento.`;
+  `"${d.nome}" é destilado, e o saldo dele só sobe até o que saiu desde a última contagem: ${d.cabe ? quanto(d.cabe, d.unidade) : 'nada saiu'}. ` +
+  `Este acerto subiria ${quanto(sobe, d.unidade)}. Se chegaram garrafas, dê entrada com a chave da nota em Estoque › Recebimento.`;

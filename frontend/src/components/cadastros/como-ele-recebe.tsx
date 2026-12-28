@@ -185,7 +185,7 @@ export function ComoEleRecebe({ id, nome, aoFechar, aoMudar }: { id: string; nom
   return (
     <>
       <Gaveta
-        titulo={estado.tipo === 'pronto' ? estado.f.nome : nome}
+        titulo={`${pelasCompras ? 'Como ele recebe: ' : ''}${estado.tipo === 'pronto' ? estado.f.nome : nome}`}
         aoFechar={aoFechar}
         fecharNoFundo
         rodape={

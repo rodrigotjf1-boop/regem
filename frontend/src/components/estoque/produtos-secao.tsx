@@ -422,7 +422,8 @@ export function ProdutosSecao({
                   <dt className={`text-xs font-bold ${texto2}`}>Mínimo</dt><dd className="text-right">{celMinimo(i)}</dd>
                   {verFin && (<><dt className={`text-xs font-bold ${texto2}`}>Custo médio</dt><dd className="text-right">{celCusto(i)}</dd></>)}
                 </dl>
-                <div className="[&>div]:flex-wrap [&>div]:justify-between [&_button]:flex-1 [&_button]:border-input">{acoes(i, 'inline')}</div>
+                {/* Cada botão parte da largura do próprio texto e desce de linha quando não cabe (ERR-1986). */}
+                <div className="[&>div]:flex-wrap [&_button]:flex-auto [&_button]:border-input">{acoes(i, 'inline')}</div>
               </Card>
             </li>
           ))}

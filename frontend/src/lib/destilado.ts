@@ -163,6 +163,7 @@ export function quemEmitiu(chave: string, vendedor: VendedorDaLinha | null): { c
     return { cnpj: null, mesmo: doCadastro ? false : null, frase: 'Quem emitiu usou um CPF, e não um CNPJ. Confirme com o vendedor antes de dar entrada.' };
   const cnpj = cnpjComMascara(doc);
   if (!vendedor) return { cnpj, mesmo: null, frase: `Quem emitiu tem o CNPJ ${cnpj}. Este recebimento está sem fornecedor.` };
+  if (vendedor.cnpj === undefined) return { cnpj, mesmo: null, frase: `Quem emitiu tem o CNPJ ${cnpj}. Confira se é o de ${vendedor.nome}.` };
   if (!doCadastro) return { cnpj, mesmo: null, frase: `Quem emitiu tem o CNPJ ${cnpj}. O cadastro de ${vendedor.nome} não tem CNPJ para comparar.` };
   return doCadastro === doc
     ? { cnpj, mesmo: true, frase: `Quem emitiu tem o CNPJ ${cnpj}, o mesmo de ${vendedor.nome} no cadastro.` }

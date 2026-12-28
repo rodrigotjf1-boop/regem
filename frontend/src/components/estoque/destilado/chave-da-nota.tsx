@@ -46,8 +46,8 @@ export function ChaveDaNota({ id, valor, ocupado, aoMudar, aoLer }: {
           id={id}
           ref={campo}
           rows={2}
-          // Três linhas no celular, duas no computador: os 11 grupos à vista, sem rolar.
-          className={cn(AREA_DE_TEXTO, 'h-[5.75rem] resize-none font-mono leading-6 sm:h-[4.25rem]', erro && 'border-destructive')}
+          // Três linhas no celular (quatro no mais estreito), duas no computador: os 11 grupos à vista, sem rolar.
+          className={cn(AREA_DE_TEXTO, 'h-[7.25rem] resize-none font-mono leading-6 min-[360px]:h-[5.75rem] sm:h-[4.25rem]', erro && 'border-destructive')}
           inputMode={letras ? 'text' : 'numeric'}
           autoCapitalize={letras ? 'characters' : 'none'}
           autoComplete="off"

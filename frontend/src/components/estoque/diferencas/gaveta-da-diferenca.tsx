@@ -304,7 +304,7 @@ function OQueChegou({ d }: { d: DiferencaNaGaveta }) {
   const colunas = [['Pedido', d.colunas.pedido], ['Nota', d.colunas.nota], ['Chegou', d.colunas.chegou]] as const;
   return (
     <Secao titulo="A diferença">
-      <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1.6fr]">
         {colunas.map(([rotulo, valor]) => (
           <div key={rotulo} className="min-w-0 rounded-md border border-border bg-card p-3 text-sm">
             <dt className={`text-xs font-bold ${texto2}`}>{rotulo}</dt>

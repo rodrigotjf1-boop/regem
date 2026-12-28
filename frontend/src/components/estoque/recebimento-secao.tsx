@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, ClipboardList, Eye, Pencil, Plus } from 'lucide-react';
 import { api, getCategoria, handleApiError, podePerm, podeVerFinanceiro } from '@/lib/api';
+import { semFraseInterna } from '@/lib/api-compras-prontas';
 import { corpoDaNota, porQueNaoEntra } from '@/lib/destilado';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -120,7 +121,7 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque, diferenc
     } catch (e) {
       // A recusa da bebida diz o produto e o que falta: fica no diálogo, ao lado do que a pessoa vai corrigir.
       if (temBebida || faltaODestilado(e)) {
-        setErroDaBebida(handleApiError(e, 'Erro ao confirmar'));
+        setErroDaBebida(handleApiError(semFraseInterna(e), 'Não consegui confirmar agora. Tente de novo.'));
         if (faltaODestilado(e)) bebida.reler();
       } else toast.error(e instanceof Error ? e.message : 'Erro ao confirmar');
     } finally {

@@ -197,7 +197,7 @@ descrever('destilado: nada entra sem a chave da nota (Postgres real)', () => {
           [n.id, c.gin],
         );
       const conta = async (n: { id: string }) => (await q('select valor::float8 as v from titulo_financeiro where origem_id = $1', [n.id])).map((x) => x.v);
-      const RECADO = 'Voltou ao vendedor, sem entrar no estoque: 6 garrafa.';
+      const RECADO = 'Voltou ao vendedor, sem entrar no estoque: 6 garrafas.';
 
       // A nota tem número: ela cobrou as 6, e a linha fica como a do item que não veio.
       const n = await nota(c);
