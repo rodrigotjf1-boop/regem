@@ -176,7 +176,7 @@ descrever('destilado: nada entra sem a chave da nota (Postgres real)', () => {
       const n = await nota(c);
       const sem = await recusa(n.confirmar());
       expect(sem).toMatchObject({ statusCode: 409, code: 'DESTILADO_SEM_NOTA', details: { motivo: 'sem_chave', linhas: [n.linha(c.gin).id] } });
-      expect(sem.message).toContain('tire este item da nota');
+      expect(sem.message).toContain('toque em "Devolver" neste item');
       expect(await recusa(n.confirmar(null, { semConta: true }))).toMatchObject({ code: 'DESTILADO_SEM_NOTA' }); // `mister-notas.service.ts`
       const certa = c.prova(601);
       expect(await recusa(n.confirmar({ ...certa, chave: comDigitoErrado(certa.chave) }))).toMatchObject({ code: 'CHAVE_NAO_CONFERE' });
@@ -186,6 +186,42 @@ descrever('destilado: nada entra sem a chave da nota (Postgres real)', () => {
       await expect(n.confirmar(certa)).resolves.toMatchObject({ ok: true });
       expect([await n.situacao(), await saldo(c.gin), await saldo(c.limao)]).toEqual(['conferido', 6, 10]);
       expect(await provas(c)).toEqual([{ item: c.gin, origem: 'recebimento', chave: certa.chave, lote: 'L-601', viva: true }]);
+    });
+
+    it('a nota avulsa: o destilado devolvido ao vendedor não entra, não vai à conta e não segura o resto; só destilado volta por aqui', async () => {
+      const c = await casa('devolvida');
+      const linhas = async (n: { id: string }) =>
+        q(
+          `select ri.item_id::text as item, ri.qtd_esperada::float8 as esperada, ri.qtd_recebida::float8 as recebida, ri.divergencia, ri.obs
+             from recebimento_item ri where ri.recebimento_id = $1 order by ri.item_id = $2 desc`,
+          [n.id, c.gin],
+        );
+      const conta = async (n: { id: string }) => (await q('select valor::float8 as v from titulo_financeiro where origem_id = $1', [n.id])).map((x) => x.v);
+      const RECADO = 'Voltou ao vendedor, sem entrar no estoque: 6 garrafa.';
+
+      // A nota tem número: ela cobrou as 6, e a linha fica como a do item que não veio.
+      const n = await nota(c);
+      const limao = await recusa(c.notas.confirmar(c.t, c.ana, 'gerente', n.id, c.loja, { destilados: [{ linhaId: n.linha(c.limao).id, devolver: true }] as any }));
+      expect(limao).toMatchObject({ statusCode: 400, code: 'LINHA_INVALIDA' });
+      expect([await n.situacao(), await saldo(c.gin), await saldo(c.limao)]).toEqual(['aberto', 0, 0]);
+      await expect(n.confirmar({ devolver: true })).resolves.toEqual({ ok: true, entradas: 1, devolvidas: 1 });
+      expect([await n.situacao(), await saldo(c.gin), await saldo(c.limao), await provas(c), await conta(n)]).toEqual(['conferido', 0, 10, [], [400]]);
+      expect(await linhas(n)).toEqual([
+        { item: c.gin, esperada: 6, recebida: 0, divergencia: 'nao_veio', obs: RECADO },
+        { item: c.limao, esperada: 10, recebida: 10, divergencia: 'ok', obs: null },
+      ]);
+
+      // Sem número, sem chave: nenhuma nota cobrou. Com a chave digitada antes de devolver, cobrou.
+      const semNumero = async (corpo: object) => {
+        const m: any = await c.notas.create(c.t, { fornecedorId: c.fornecedor, itens: [{ itemId: c.gin, qtdRecebida: 6, custoUnitario: 40, obs: 'Caixa aberta' }] } as any, c.loja);
+        const det: any = await c.notas.findOne(c.t, m.id, c.loja);
+        await expect(c.notas.confirmar(c.t, c.ana, 'gerente', m.id, c.loja, { destilados: [{ linhaId: det.itens[0].id, ...corpo }] as any })).resolves.toEqual({ ok: true, entradas: 0, devolvidas: 1 });
+        return { conta: await conta(m), linha: (await linhas(m))[0] };
+      };
+      expect(await semNumero({ devolver: true })).toEqual({ conta: [], linha: { item: c.gin, esperada: 0, recebida: 0, divergencia: 'ok', obs: `Caixa aberta · ${RECADO}` } });
+      expect(await semNumero({ devolver: true, chave: c.prova(611).chave })).toMatchObject({ linha: { esperada: 6, recebida: 0, divergencia: 'nao_veio' } });
+      expect([await saldo(c.gin), await provas(c)]).toEqual([0, []]);
+      expect((await q(`select detalhe from audit_log where tenant_id = $1 and acao = 'confirmou_recebimento' order by seq limit 1`, [c.t]))[0].detalhe).toEqual({ entradas: 1, devolvidas: 1 });
     });
 
     it('o lançamento à mão: a entrada é recusada; a saída e o acerto para menos passam', async () => {

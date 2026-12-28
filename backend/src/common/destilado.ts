@@ -16,7 +16,8 @@ import { lerChaveDaNfe } from './nota-por-foto';
 // volta: tudo entra como sempre. O servidor da loja roda o mesmo código sem internet, porque o dígito da chave se confere sozinho.
 //
 // TODA porta por onde o saldo sobe chama este arquivo, com o produto já travado e ANTES da primeira gravação (V86):
-//  • o recebimento do pedido e a nota avulsa, também a que o Mister lança: `provasDaEntrada`, e `gravarProvas` na mesma transação;
+//  • o recebimento do pedido e a nota avulsa, também a que o Mister lança: `provasDaEntrada`, e `gravarProvas` na mesma transação. O que voltou ao
+//    vendedor não pede nada: no pedido, é o item sem marcar; na nota avulsa, `devolverAoVendedor`;
 //  • o lançamento à mão e a produção: `recusarSemNota`;
 //  • o que acerta o saldo sem mercadoria chegando (o ajuste, a contagem e a correção): `quantoPodeSubir` e `exigirQueCaiba`.
 // A planilha só cria produto novo, que nasce sem a marca; a venda cancelada devolve o que já tinha entrado. `destilado.spec.ts` lê o código e
@@ -117,7 +118,7 @@ export async function provasDaEntrada(
     throw semNota(
       'sem_chave',
       `Destilado sem a chave de 44 números da nota não entra no estoque: ${aspas(semChave.map(nomeDe))}. Digite a chave que fica embaixo do código de barras. ` +
-        `Se a nota não veio, ${doc.origem === 'compra' ? 'deixe este item sem marcar' : 'tire este item da nota'} e receba o resto.`,
+        `Se a nota não veio, ${doc.origem === 'compra' ? 'deixe este item sem marcar' : 'toque em "Devolver" neste item'} e receba o resto.`,
       { itemIds: [...new Set(semChave.map((l) => l.itemId))], linhas: semChave.map((l) => l.linhaId) },
     );
 
@@ -189,6 +190,42 @@ async function recusarNotaJaUsada(
       'Se chegou o resto da mesma nota, corrija a quantidade daquela entrada em "Movimentações do produto".',
     details: { itemId: String(ja.item), origem: String(ja.origem), documentoId: String(ja.documento) },
   });
+}
+
+/** Uma linha da nota avulsa que a loja não aceitou, com o que a pessoa já tinha dito dela. */
+export interface LinhaQueVolta {
+  linhaId: string;
+  itemId: string;
+  quantidade: number;
+  /** A chave que a pessoa digitou antes de devolver, se digitou. */
+  chave?: string;
+}
+/**
+ * A bebida que a loja não aceitou volta ao vendedor (sem a nota, com o lacre torto): a linha fica com zero, guarda quanto voltou, e as outras da nota
+ * não esperam por ela. Só destilado volta por aqui. Havendo uma nota (`numeroDaNota` ou a chave), ela cobrou a bebida, e a linha fica como a de todo
+ * item que não entrou: a diferença nasce dela. Sem nota nenhuma, não há o que cobrar de ninguém.
+ */
+export async function devolverAoVendedor(
+  tx: Executor, tenantId: string, notaId: string, numeroDaNota: string | null | undefined, voltam: readonly LinhaQueVolta[],
+): Promise<void> {
+  if (!voltam.length) return;
+  const destilados = await destiladosEntre(tx, tenantId, voltam.map((l) => l.itemId));
+  if (voltam.some((l) => !destilados.has(l.itemId)))
+    throw new BadRequestException({
+      statusCode: 400, code: 'LINHA_INVALIDA', message: 'Só o produto marcado como destilado volta ao vendedor por aqui. Feche e abra a nota de novo.',
+    });
+  await tx.execute(sql`
+    update recebimento_item ri
+       set qtd_esperada = case when v.cobrou then greatest(ri.qtd_esperada, ri.qtd_recebida) else 0 end, qtd_recebida = 0,
+           divergencia = case when v.cobrou then 'nao_veio' else 'ok' end, obs = concat_ws(' · ', nullif(btrim(ri.obs), ''), v.recado)
+      from (values ${sql.join(
+        voltam.map((l) => {
+          const cobrou = !!numeroDaNota?.trim() || lerChaveDaNfe(l.chave, ['55', '65']).ok;
+          return sql`(${l.linhaId}::uuid, ${cobrou}::boolean, ${`Voltou ao vendedor, sem entrar no estoque: ${numero(l.quantidade)} ${(destilados.get(l.itemId) as Destilado).unidade}.`}::text)`;
+        }),
+        sql`, `,
+      )}) as v(id, cobrou, recado)
+     where ri.id = v.id and ri.tenant_id = ${tenantId} and ri.recebimento_id = ${notaId}::uuid`);
 }
 
 export interface ProvaParaGravar extends LinhaQueEntra {

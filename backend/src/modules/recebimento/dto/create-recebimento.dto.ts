@@ -121,11 +121,16 @@ export class CreateRecebimentoDto {
 export class DestiladoDaNotaDto extends ProvaDoDestiladoDto {
   @IsUUID('loose')
   linhaId!: string;
+
+  /** A loja não aceitou esta bebida: ela volta ao vendedor, não entra no estoque, e as outras linhas não esperam por ela. */
+  @IsOptional()
+  @IsBoolean({ message: 'devolver: sim ou não.' })
+  devolver?: boolean;
 }
 
 /**
  * "Confirmar" da nota avulsa (POST /recebimentos/:id/confirmar). O corpo só existe quando a nota traz destilado (mig 635): cada linha dele leva a
- * chave da nota, as fotos, o lote e as duas pessoas. Sem destilado, a rota continua aceitando o pedido sem corpo.
+ * chave da nota, as fotos, o lote e as duas pessoas, ou `devolver`. Sem destilado, a rota continua aceitando o pedido sem corpo.
  */
 export class ConfirmarRecebimentoDto {
   @IsOptional()

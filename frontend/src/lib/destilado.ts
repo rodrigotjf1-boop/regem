@@ -6,7 +6,7 @@ import { cnpjComMascara, cnpjLimpo, cnpjValido, cpfValido } from './br';
 import { canaisPausados, destinosDoTodos, pausaNoRegem, type CanalDeFora, type CanalDoTodos } from './catalogo-gestao';
 import { emLista, reaisDe } from './compras-prontas';
 import { chaveUnidade } from './conversao-unidade';
-import { chaveEmGrupos, limparChave } from './notas-compra';
+import { chaveEmGrupos, FORMA_DA_CHAVE, limparChave } from './notas-compra';
 
 // ─── O que a porta devolve ───────────────────────────────────────────────────
 
@@ -101,8 +101,6 @@ const dataInteira = (dia: string): string => `${dia.slice(8, 10)}/${dia.slice(5,
 // ─── A chave da nota ─────────────────────────────────────────────────────────
 
 export const NUMEROS_DA_CHAVE = 44;
-/** Letra, só nas 12 primeiras posições do CNPJ de quem emitiu (o CNPJ novo, desde 06/07/2026): a mesma forma da porta. */
-const FORMA_DA_CHAVE = /^\d{6}[0-9A-Z]{12}\d{26}$/;
 /** A chave começa em número: a letra colada na frente ("NFe", "Chave de acesso:") não é dela. As de dentro ficam, sempre. */
 const semOPrefixo = (t: string): string => limparChave(t).replace(/^[A-Z]+/, '');
 /** E termina em número. É a limpeza da porta, e o que vai para ela. */
@@ -138,6 +136,14 @@ export function erroNaChave(t: string): ErroNaChave | null {
   if (c.length !== NUMEROS_DA_CHAVE) return 'tamanho';
   if (!FORMA_DA_CHAVE.test(c) || numeroQueConfere(c.slice(0, 43)) !== Number(c[43]) || !documentoDaChave(c)) return 'digito';
   return MODELOS.includes(c.slice(20, 22)) ? null : 'modelo';
+}
+/** Com as 44 posições escritas, é hora de dizer que ela não confere. Antes, a pessoa ainda está no meio. */
+export const erroNoCampo = (t: string): ErroNaChave | null => (semOPrefixo(t).length < NUMEROS_DA_CHAVE ? null : erroNaChave(t));
+/** O que a câmera leu: o código de barras da nota é a própria chave, e o QR Code do cupom a leva dentro do endereço. Nulo: não é uma chave que confere. */
+export function chaveDoQueACameraLeu(texto: string): string | null {
+  const noEndereco = /(?:[?&]p=|chNFe=)([0-9A-Z]{44})(?![0-9A-Z])/i.exec(texto);
+  const chave = noEndereco ? noEndereco[1] : texto;
+  return erroNaChave(chave) ? null : chaveNoCampo(chave);
 }
 export const TEXTO_DO_ERRO_NA_CHAVE: Readonly<Record<ErroNaChave, string>> = {
   tamanho: 'A chave da nota tem 44 números. Se o CNPJ de quem vendeu tem letras, elas entram também. Confira se faltou ou sobrou algum.',
@@ -208,6 +214,15 @@ export const corpoDaProva = (c: CamposDaProva) => ({
   chave: chaveLimpa(c.chave), fotoLacre: c.fotoLacre, fotoRotulo: c.fotoRotulo, lote: c.lote.trim(), pessoas: [c.pessoas[0], c.pessoas[1]],
 });
 export type CorpoDaProva = ReturnType<typeof corpoDaProva>;
+/** Cada bebida da nota avulsa, no "Confirmar" (`DestiladoDaNotaDto`): a prova dela, ou que volta ao vendedor. */
+export type CorpoDoDestilado = { linhaId: string } & (CorpoDaProva | { devolver: true; chave?: string });
+/** A chave que já conferia vai com a que volta: ela diz que uma nota cobrou a bebida, e a loja tem o que acertar com o vendedor. */
+export const corpoDaNota = (linhas: readonly Pick<LinhaDoDestilado, 'linhaId'>[], provas: Readonly<Record<string, CamposDaProva>>, devolvidas: readonly string[]): CorpoDoDestilado[] =>
+  linhas.map(({ linhaId }) => {
+    const c = provas[linhaId];
+    if (!devolvidas.includes(linhaId)) return { linhaId, ...corpoDaProva(c) };
+    return { linhaId, devolver: true, ...(erroNaChave(c.chave) ? {} : { chave: chaveLimpa(c.chave) }) };
+  });
 
 /**
  * Uma nota costuma trazer mais de uma bebida: a chave conferida e as duas pessoas de uma linha passam às outras do mesmo fornecedor (`irmas`) que

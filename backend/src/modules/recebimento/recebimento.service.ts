@@ -24,7 +24,7 @@ import { contasConferidasLigada, PORTA_DAS_CONTAS, type PortaDasContas } from '.
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
-import { gravarProvas, provasDaEntrada, type ProvaParaGravar } from '../../common/destilado';
+import { devolverAoVendedor, gravarProvas, provasDaEntrada, type ProvaParaGravar } from '../../common/destilado';
 import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
 import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
@@ -463,7 +463,8 @@ export class RecebimentoService {
   // Confirma: lança as entradas no ledger, cria lotes (se validade) e fecha.
   // `semConta` (M3b, a nota do fornecedor pelo Mister): não cria a conta a pagar pela soma dos itens do estoque — quem
   // chama cria as contas pelo TOTAL da nota, uma por parcela (a nota tem item fora do estoque, frete e mais de uma parcela).
-  // `destilados` (mig 635): a prova de cada linha de produto marcado como destilado. Sem ela, a nota não entra.
+  // `destilados` (mig 635): a prova de cada linha de produto marcado como destilado, ou `devolver`, na que volta ao vendedor. Sem uma das duas, a
+  // nota não entra.
   async confirmar(
     tenantId: string,
     atorId: string,
@@ -498,6 +499,16 @@ export class RecebimentoService {
         .select()
         .from(recebimentoItem)
         .where(eq(recebimentoItem.recebimentoId, id));
+      const provaDaLinha = new Map((opcoes.destilados ?? []).map((d) => [d.linhaId, d]));
+      if ([...provaDaLinha.keys()].some((linha) => !itens.some((it) => it.id === linha)))
+        throw new BadRequestException({ statusCode: 400, code: 'LINHA_INVALIDA', message: 'Um dos produtos não é desta nota. Feche e abra a nota de novo.' });
+      // O destilado que a loja não aceitou vale zero daqui em diante: não pede prova nem validade, não soma na conta e não segura as outras linhas.
+      const devolvidas = itens.filter((it) => provaDaLinha.get(it.id)?.devolver && Number(it.qtdRecebida) > 0);
+      await devolverAoVendedor(
+        tx, tenantId, id, rec.notaRef,
+        devolvidas.map((it) => ({ linhaId: it.id, itemId: it.itemId, quantidade: Number(it.qtdRecebida), chave: provaDaLinha.get(it.id)?.chave })),
+      );
+      for (const it of devolvidas) it.qtdRecebida = '0';
       // Os números de novo, sobre o que está GRAVADO (EST-R1-41): o rascunho salvo antes da regra (ou por outro caminho) com custo
       // ou quantidade negativos é recusado inteiro, antes de qualquer movimento, lote, custo médio ou conta a pagar.
       conferirNumerosDaNota(itens, true);
@@ -512,9 +523,6 @@ export class RecebimentoService {
       // não recebe estoque — 409 `PRODUTO_EXCLUIDO` com o nome, antes da 1ª gravação (a nota segue aberta).
       await conferirInsumosVivos(tx, tenantId, queEntram, 'confirmar a nota');
       // DESTILADO SÓ COM A NOTA (mig 635): a mesma trava do pedido, antes do 1º movimento. A nota sem produto marcado passa direto.
-      const provaDaLinha = new Map((opcoes.destilados ?? []).map((d) => [d.linhaId, d]));
-      if ([...provaDaLinha.keys()].some((linha) => !itens.some((it) => it.id === linha)))
-        throw new BadRequestException({ statusCode: 400, code: 'LINHA_INVALIDA', message: 'Um dos produtos não é desta nota. Feche e abra a nota de novo.' });
       const provas = await provasDaEntrada(
         tx, tenantId, { origem: 'recebimento', id },
         itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => ({ linhaId: it.id, itemId: it.itemId, prova: provaDaLinha.get(it.id) })),
@@ -646,7 +654,10 @@ export class RecebimentoService {
         })
         .where(eq(recebimento.id, id));
 
-      return { ok: true, entradas, ...(contaMantida ? { contaMantida: true } : {}), ...(contaSegurada ? { contaSegurada: true } : {}) };
+      return {
+        ok: true, entradas, ...(contaMantida ? { contaMantida: true } : {}), ...(contaSegurada ? { contaSegurada: true } : {}),
+        ...(devolvidas.length ? { devolvidas: devolvidas.length } : {}),
+      };
     });
 
     await this.auditoria.registrar({
@@ -657,7 +668,7 @@ export class RecebimentoService {
       acao: 'confirmou_recebimento',
       entidadeTipo: 'recebimento',
       entidadeId: id,
-      detalhe: { entradas: res.entradas },
+      detalhe: { entradas: res.entradas, ...(res.devolvidas ? { devolvidas: res.devolvidas } : {}) },
     });
     // Reposição de estoque → o cardápio despausa sozinho os que voltaram a ter insumo.
     this.events.emit('estoque.baixado', { tenantId });

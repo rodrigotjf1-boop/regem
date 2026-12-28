@@ -13,7 +13,7 @@ import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
 import type { ModoDaMontagem, Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
 import type { EstadoDaConversa, FalaDaConversa, LeituraDaConversa } from './conversa-da-escala';
-import type { CorpoDaProva, EntradaDoDestilado, SuspeitaDoDestilado } from './destilado';
+import type { CorpoDoDestilado, EntradaDoDestilado, SuspeitaDoDestilado } from './destilado';
 import { ofertasNoFormato, type Oferta } from './oferta-ao-prestador';
 import {
   camposDaConsulta,
@@ -3353,8 +3353,8 @@ export const api = {
   recebimento: (id: string) => req(`/recebimentos/${id}`),
   criarRecebimento: (body: Record<string, unknown>) =>
     req('/recebimentos', { method: 'POST', body: JSON.stringify(body) }),
-  // Com destilado na nota (mig 635), vai a prova de cada linha dele; sem nenhum, a chamada é a de sempre, sem corpo.
-  confirmarRecebimento: (id: string, destilados: ({ linhaId: string } & CorpoDaProva)[] = []) =>
+  // Com destilado na nota (mig 635), vai a prova de cada linha dele, ou que ela volta ao vendedor; sem nenhum, a chamada é a de sempre, sem corpo.
+  confirmarRecebimento: (id: string, destilados: CorpoDoDestilado[] = []) =>
     req(`/recebimentos/${id}/confirmar`, { method: 'POST', ...(destilados.length ? { body: JSON.stringify({ destilados }) } : {}) }),
   lotes: () => req('/lotes'),
   etiquetas: () => req('/etiquetas'),
