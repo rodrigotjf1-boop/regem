@@ -28,11 +28,12 @@ import { PrazosPessoasPinService } from '../prazos-pessoas-pin.service';
 import type { Fonte } from '../regras-dos-prazos';
 import { itemNaTela, type ItemNaTela } from '../sindicato';
 import { comMaiuscula, diaBr } from '../textos';
+import { avisoDaGorjeta, type AvisoDaGorjeta } from './aviso-da-gorjeta';
 import type { FormaDeDividir } from './conta-da-gorjeta';
 import { GorjetaEnvioService, idDoFechamento, planilhaDoFechado, type QuemRecebe } from './gorjeta-envio.service';
 import {
-  comoVai, lojaNaLista, lojaNaTela, mesDe, mesesDaGorjeta, podeConferir, regraEscrita, semLojaNaTela, situacaoDaLoja, versaoDasHoras, versaoDoMes, type LojaNaLista,
-  type LojaNaTela, type SituacaoDaLoja,
+  comoVai, lojaNaLista, lojaNaTela, mesDe, mesesDaGorjeta, podeConferir, regraEscrita, semLojaNaTela, situacaoDaLoja, versaoDasHoras, versaoDoMes, type LidoDaLoja,
+  type LojaNaLista, type LojaNaTela, type SituacaoDaLoja,
 } from './gorjeta-na-tela';
 import { doMesmoToque, funcoesMudadas, gravarEvento, gravarFechamento, gravarFuncoes, gravarRegra, reabrirFechamento, toqueDe } from './gorjeta.gravacao';
 import { lerFechados, lerFechamento, lerFuncoes, lerNoFisco, lerRegras, lerSemLoja, type FuncaoDaLoja, type RegraGravada } from './gorjeta.leitura';
@@ -130,32 +131,37 @@ export class GorjetaService {
     const deFora = idsDeFora(q.fora);
     if (deFora.length && !ehPresidente(u)) throw proibido('Só o presidente deixa alguém de fora.', 'SO_PRESIDENTE');
     const a = await this.abrir(u, unidade, q.mes, agora);
-    const { v, lojas, r, hoje } = a;
+    const { v, r, hoje } = a;
     const { tenantId, mes } = r;
-    const taxas = await lerTaxaDoMes(this.db, r);
-    const regras = await lerRegras(this.db, tenantId);
-    const { fechados, reabertos } = await lerFechados(this.db, tenantId, mes);
-    const taxaDe = (id: string): TaxaDaLoja | null => taxas.find((t) => t.loja.id === id) ?? null;
-    const lista = r.lojas.map((l) => lojaNaLista(l, situacaoDaLoja({
-      mes, hoje: lojas.de(l.id).hoje, temRegra: regras.has(l.id), taxa: taxaDe(l.id)?.total ?? 0, fechado: fechados.has(l.id), reaberto: reabertos.has(l.id),
-    })));
+    const { taxaDe, lista } = await this.lerCadaLoja(a);
     const pedida = q.loja?.toLowerCase();
     const escolhida = (pedida ? lista.find((l) => l.id === pedida) : (lista.find((l) => PEDEM.includes(l.situacao)) ?? lista[0])) ?? null;
     if (pedida && !escolhida) throw naoAchei('Esta loja não está aqui. Atualize a tela.', 'LOJA_NAO_ENCONTRADA');
 
     const ehDele = ehPresidente(u);
     const comValores = ehDele || (ehGerente(u) && v.ajustes.gorjetaGerenciaVe);
-    let loja: LojaNaTela | null = null;
-    if (escolhida) {
-      const o = await this.oQueLer(u, a, escolhida.id, deFora, agora, COM_A_CONTA.includes(escolhida.situacao));
-      const { lido } = await this.db.transaction((tx) => lerLojaNoMes(tx, { ...o, taxa: taxaDe(escolhida.id) }), RETRATO);
-      loja = lojaNaTela(lido, { eu: u.colaboradorId, ehPresidente: ehDele, comValores, podeGravar: podeGravar(u) });
-    }
+    const lido = escolhida && (await this.lerUmaLoja(u, a, escolhida, taxaDe(escolhida.id), deFora, agora));
+    const loja = lido && lojaNaTela(lido, { eu: u.colaboradorId, ehPresidente: ehDele, comValores, podeGravar: podeGravar(u) });
     const varias = ehDele && !r.loja && r.lojas.length > 1;
     return {
       hoje, mes, nomeDoMes: mesComAno(mes), meses: mesesDaGorjeta(hoje), ehPresidente: ehDele, comValores, comRecado: ehDele && v.ajustes.prepararRecado, lojas: lista,
       semLoja: varias ? semLojaNaTela(taxaDe(SEM_LOJA.id)?.total ?? 0, await lerSemLoja(this.db, tenantId, mes)) : null, loja,
     };
+  }
+
+  /** O mês que acabou, em cada loja que ainda pede o presidente, como a tela o mostra a ele. Quem lê é a volta dos avisos do Mister. */
+  async paraAvisar(tenantId: string, agora = new Date()): Promise<AvisoDaGorjeta[]> {
+    exigirDisponivel();
+    const u = { tenantId, colaboradorId: NIL_UUID, categoria: 'presidente', unidadeId: null } as AuthUser;
+    const a = await this.abrir(u, null, undefined, agora);
+    const { taxaDe, lista } = await this.lerCadaLoja(a);
+    const avisos: AvisoDaGorjeta[] = [];
+    for (const l of lista.filter((x) => PEDEM.includes(x.situacao))) {
+      const lido = await this.lerUmaLoja(u, a, l, taxaDe(l.id), [], agora);
+      const aviso = avisoDaGorjeta(lojaNaTela(lido, { eu: u.colaboradorId, ehPresidente: true, comValores: true, podeGravar: true }), { mes: a.r.mes, fuso: a.lojas.fusoDe(l.id) });
+      if (aviso) avisos.push(aviso);
+    }
+    return avisos;
   }
 
   /** O gerente: as horas e os pontos conferidos. Mudou uma hora ou um ponto depois, a conferência deixa de valer e a tela diz. */
@@ -389,6 +395,24 @@ export class GorjetaService {
     const r = await lerRecorte(this.db, { tenantId: u.tenantId, mes: oMes, hoje, loja: v.unidade ?? dele });
     if (!r) throw naoAchei('Esta loja não está na empresa.', 'LOJA_NAO_ENCONTRADA');
     return { v, lojas, r, hoje };
+  }
+
+  /** Quanto cada loja teve de taxa no mês e em que pé está. */
+  private async lerCadaLoja({ lojas, r }: Aberta): Promise<{ taxaDe: (id: string) => TaxaDaLoja | null; lista: LojaNaLista[] }> {
+    const { tenantId, mes } = r;
+    const taxas = await lerTaxaDoMes(this.db, r);
+    const regras = await lerRegras(this.db, tenantId);
+    const { fechados, reabertos } = await lerFechados(this.db, tenantId, mes);
+    const taxaDe = (id: string): TaxaDaLoja | null => taxas.find((t) => t.loja.id === id) ?? null;
+    const lista = r.lojas.map((l) => lojaNaLista(l, situacaoDaLoja({
+      mes, hoje: lojas.de(l.id).hoje, temRegra: regras.has(l.id), taxa: taxaDe(l.id)?.total ?? 0, fechado: fechados.has(l.id), reaberto: reabertos.has(l.id),
+    })));
+    return { taxaDe, lista };
+  }
+
+  private async lerUmaLoja(u: AuthUser, a: Aberta, l: LojaNaLista, taxa: TaxaDaLoja | null, deFora: readonly string[], agora: Date): Promise<LidoDaLoja> {
+    const o = await this.oQueLer(u, a, l.id, deFora, agora, COM_A_CONTA.includes(l.situacao));
+    return (await this.db.transaction((tx) => lerLojaNoMes(tx, { ...o, taxa }), RETRATO)).lido;
   }
 
   /** O que a leitura de uma loja pede. A Secullum se lê pelo banco do serviço dela: por isso vem antes, fora da transação (V136). */

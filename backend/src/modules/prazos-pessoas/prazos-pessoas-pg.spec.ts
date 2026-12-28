@@ -643,6 +643,12 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       });
       expect(de('igor', 'rescisao').detalhe).toContain('Também falta, no mesmo prazo: o exame de saída');
       expect(de('igor', 'rescisao').acoes).toEqual(expect.arrayContaining(['paguei', 'recado_rescisao', 'exame_feito']));
+      expect(avisos.every((a) => a.variasLojas)).toBe(true);
+      // Onde a saúde e segurança avisa do exame, a rescisão não fala dele; e quando só falta ele, ela não avisa.
+      const semOExame = async () => (await prazos.paraAvisar(T, new Date('2026-12-30T15:00:00Z'), { exameComASaude: true })).filter((a) => a.colaboradorId === c.gente.igor);
+      const [semEle] = await semOExame();
+      expect(semEle).toMatchObject({ tipo: 'rescisao', titulo: de('igor', 'rescisao').titulo, marca: de('igor', 'rescisao').marca });
+      expect(`${semEle.detalhe} ${semEle.acoes.join(' ')}`).not.toContain('exame');
       // Contrato, dinheiro e afastamento são do presidente; férias, papel e licença também são da gerência.
       expect(avisos.filter((a) => !a.soPresidente).map((a) => a.tipo)).toEqual(expect.arrayContaining(['rescisao', 'ferias', 'pai']));
       expect(new Set(avisos.filter((a) => a.soPresidente).map((a) => a.tipo))).toEqual(new Set(['exper', 'afasta', 'piso', 'base'].filter((t) => avisos.some((a) => a.tipo === t))));
@@ -805,6 +811,15 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       // A trilha diz que veio o comprovante, sem o nome do arquivo.
       expect((await trilha('paguei')).map((x) => x.detalhe.comComprovante ?? false)).toEqual([true, false]);
       expect(JSON.stringify(await trilha('paguei'))).not.toContain('Pix do Igor');
+    });
+
+    it('quando só falta o exame de saída, a rescisão avisa dele, menos onde a saúde e segurança já avisa', async () => {
+      await acoes.pagamento(c.presidente, null, idDa(c, 'rescisao_igor'), await toque('rescisao_igor', { dia: '2026-12-27' }), comprovante());
+      await anotarNa('rescisao_igor', { acao: 'papeis_entregues', dia: HOJE });
+      const daRescisao = async (exameComASaude: boolean) =>
+        (await prazos.paraAvisar(T, undefined, { exameComASaude })).filter((a) => a.tipo === 'rescisao').map((a) => a.titulo);
+      expect(await daRescisao(false)).toEqual(['Loja Centro · Igor Martins: a rescisão está paga, e falta o exame de saída']);
+      expect(await daRescisao(true)).toEqual([]);
     });
 
     it('desfazer volta o prazo e deixa escrito o que foi desfeito; duas vezes não desfaz outra coisa', async () => {

@@ -247,6 +247,15 @@ export interface EventoDaGorjeta {
   perfil: string | null;
   em: string;
 }
+/** Quando cada empresa mexeu na gorjeta pela última vez: o que se leu antes disso não vale mais. */
+export async function lerUltimasMudancas(ex: Executor, empresas: readonly string[]): Promise<Map<string, Date>> {
+  if (!empresas.length) return new Map();
+  const lidas = linhas(await ex.execute(sql`
+    select tenant_id::text as empresa, to_char(max(criado_em) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as em
+      from gorjeta_evento where tenant_id = any(${listaPg(empresas)}::uuid[]) group by tenant_id`));
+  return new Map(lidas.map((l) => [l.empresa as string, new Date(l.em)]));
+}
+
 /** Os de um mês da loja e as mudanças da regra dela, do mais novo ao mais velho. Quem não é o presidente não recebe os que são só dele. */
 export async function lerEventos(ex: Executor, tenantId: string, loja: string, mes: string, ehPresidente: boolean): Promise<EventoDaGorjeta[]> {
   return linhas(await ex.execute(sql`

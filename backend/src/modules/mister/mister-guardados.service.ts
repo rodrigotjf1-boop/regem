@@ -8,6 +8,7 @@ import { areaDoAviso, ehArea } from './mister-areas';
 import { fiscalPelaConexao } from './mister-avisos-fiscal';
 import { conciliacaoPelaConexao } from './mister-avisos-recebiveis';
 import { governoPelaConexao } from './mister-avisos-governo';
+import { prazosPelaConexao } from './mister-avisos-prazos';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
 import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { avisoPelaConexao } from './mister-avisos-notas-compra';
@@ -338,7 +339,7 @@ export class MisterGuardadosService implements OnModuleInit {
         const semJanela = await this.numero.semJanela();
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)
-          : governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela);
+          : prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela);
         // Leitor de documentos (LD3): o papel que espera na caixa vai com o cartão inteiro, montado agora; o que já saiu dela não volta.
         const daCaixa = await this.avisos.papelDaCaixa(a, { tenantId: p.tenantId, colaboradorId: p.colaboradorId, telefone: p.telefone }, `Você pediu para eu voltar a falar disto: ${a.titulo}.`);
         if (daCaixa === null) entrega.motivo = 'saiu_da_caixa';

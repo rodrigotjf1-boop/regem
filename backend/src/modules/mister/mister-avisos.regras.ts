@@ -11,6 +11,7 @@ import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
+import { destinosDosPrazos, ehAvisoDosPrazos, type TipoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
@@ -172,7 +173,10 @@ export type TipoDeAviso =
   | TipoDoGoverno
   // Manutenção preventiva, fase M1 (protótipo `regem-manutencao-preventiva.html`; `mister-avisos-manutencao.ts`): só das lojas que ligaram
   // o lembrete em Configurações › Manutenção.
-  | TipoDaManutencao;
+  | TipoDaManutencao
+  // Prazos das pessoas e gorjeta, fase D5 (protótipo `regem-prazos-das-pessoas.html`; `mister-avisos-prazos.ts`): só com
+  // `PRAZOS_DAS_PESSOAS` ligada.
+  | TipoDosPrazos;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -514,6 +518,35 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'Quando o exame ou o treino de alguém chega perto da data, e quando um equipamento espera a troca. Um aviso por pessoa e por data, das 9:00 às 20:00 da loja, sem o porquê do exame. Só sai com "Lembrar dos exames, treinos e equipamentos" ligado em Configurações › Saúde e segurança, onde também se escolhe quantos dias antes. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
     padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  // Prazos das pessoas e gorjeta (D5). Os três nascem ligados e comuns: a pessoa pode desligar e calar, também o do último dia seguro, que
+  // espera o sim do dono para virar obrigatório (DP-15; `OS_DOIS_NAO_SE_DESLIGAM`).
+  {
+    tipo: 'prazo_da_equipe',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Prazos da equipe',
+    descricao:
+      'A experiência que acaba, o papel e o pagamento das férias, a rescisão, o afastamento que chega perto dos 15 dias, a licença do pai, o salário abaixo do piso e o reajuste. Um aviso por prazo, e de novo em cada data que chega, das 9:00 às 20:00 da loja. A gerência só recebe o que vê na tela, sem valor nenhum. Quantos dias antes, cada empresa escolhe em Pessoas › Prazos e sindicato › Ajustes. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'prazo_dia_seguro',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Último dia seguro da rescisão e das férias',
+    descricao:
+      'No último dia com banco para pagar uma rescisão, e no último dia para entregar o papel das férias. Perder o primeiro custa um salário a mais, para a pessoa. Perder o segundo pode levar parte das férias a sair em dobro. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'gorjeta_do_mes',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Gorjeta do mês',
+    descricao:
+      'A partir do dia 1º, com a conta do mês que acabou: o que entrou, o que falta acertar e, quando estiver tudo certo, o botão de fechar com o PIN. Nunca diz a parte de alguém. Vai só ao presidente. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente']),
     jaFunciona: true,
   },
   // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
@@ -1001,6 +1034,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDosDados(tipo)) return tipo === 'dados_pedido_pronto' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
+  if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
   if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1161,6 +1195,10 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Saúde e segurança (SS1): a data do exame de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é a marca seguinte.
     if (ehAvisoDaSaude(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver".` };
+    // Prazos das pessoas (D5): o nome e o contrato de alguém também não vão a essas telas, e quem cobra é a data seguinte. A gorjeta é só do
+    // presidente.
+    if (ehAvisoDosPrazos(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'gorjeta_do_mes' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir.
     if (ehAvisoDaAgenda(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
@@ -2443,6 +2481,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   dados_parte_da_loja: '🔐',
   dados_pedido_pronto: '🔐',
   saude_lembrete: '📅',
+  // Prazos das pessoas (D5): o último dia seguro é alerta (⚠️).
+  prazo_da_equipe: '📅',
+  gorjeta_do_mes: '💰',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',

@@ -1,3 +1,4 @@
+import { avisoDaGorjeta } from './aviso-da-gorjeta';
 import type { EventoDaGorjeta, Fechamento, RegraGravada } from './gorjeta.leitura';
 import {
   lojaNaLista, lojaNaTela, mesesDaGorjeta, semLojaNaTela, situacaoDaLoja, versaoDasHoras, versaoDoMes, type LidoDaLoja, type LojaNaTela, type QuemOlha,
@@ -265,6 +266,60 @@ describe('o que o gerente vê', () => {
     expect(t.divisao!.linhas.every((l) => l.centavos! > 0)).toBe(true);
     expect(t).toMatchObject({ versao: null, envio: null, fechar: null, conferir: [], fechamento: null });
     expect(t.historico[0].texto).toBe('Reabriu novembro');
+  });
+});
+
+describe('o aviso ao presidente', () => {
+  const NA_TELA = 'Está em Pessoas › Prazos e sindicato › Gorjeta.';
+  const avisar = (mais: Partial<LidoDaLoja> = {}) => avisoDaGorjeta(lojaNaTela(lido(mais), PRESIDENTE), { mes: '2026-11', fuso: null });
+  const daEquipe = EQUIPE.map((p) => p.nome.split(' ')[0]);
+
+  it('a conta pronta: o total, como se divide, como entrou e o que acontece ao fechar', () => {
+    expect(avisar()).toEqual({
+      chave: 'gorjeta:centro:2026-11', loja: 'centro', mes: '2026-11', momento: 'pronta', fuso: null, titulo: 'Loja Centro: a gorjeta de novembro está pronta para fechar',
+      detalhe: [
+        'São R$ 8.426,40, por horas e pontos, para 7 pessoas.', 'Entrou assim: cartão R$ 7.128,30, Pix R$ 942,10 e dinheiro R$ 356,00. Tudo vai para a folha.',
+        'A planilha vai a Paula Reis, pelo WhatsApp da loja. Cada pessoa passa a ver a parte dela. Para reabrir, só com o motivo.', NA_TELA,
+      ].join('\n\n'),
+    });
+  });
+
+  it('com uma parte para a loja, diz quanto fica e quanto se divide', () => {
+    const regra = { ...REGRA, retem: 20 };
+    expect(avisar({ regra, agora: conta(EQUIPE, regra) })!.detalhe).toMatch(
+      /^Entraram R\$ 8\.426,40\. Ficam na loja R\$ 1\.685,28, como a regra diz, e R\$ 6\.741,12 se dividem por horas e pontos, para 7 pessoas\.\n/,
+    );
+  });
+
+  it('falta acertar: diz o quê, sem a conta de ninguém', () => {
+    const a = avisar({ agora: conta(SEM_A_SAIDA) })!;
+    expect(a).toMatchObject({ chave: 'gorjeta:centro:2026-11', momento: 'falta', titulo: 'Loja Centro: falta acertar a gorjeta de novembro' });
+    expect(a.detalhe).toBe(
+      `Entraram R$ 8.426,40 de taxa de serviço. A parte de cada um só sai com as horas e os pontos de todos.\n\nFalta acertar: as horas de Helena.\n\n${NA_TELA}`,
+    );
+  });
+
+  it('sem a regra, um aviso só para a loja, que não diz quanto cabe a ninguém', () => {
+    const a = avisar({ regra: null, agora: null })!;
+    expect(a).toMatchObject({ chave: 'gorjeta:centro:regra', momento: 'regra', titulo: 'Loja Centro: falta a regra para dividir a gorjeta' });
+    expect(a.detalhe).toContain('Sem a regra confirmada, eu só somo: não digo quanto cabe a ninguém.');
+    expect(a.detalhe).not.toMatch(/pessoas\./);
+  });
+
+  it('o título nunca leva valor, e o texto nunca leva a parte de alguém', () => {
+    const partes = conta(EQUIPE).dentro.map((p) => (p.centavos! / 100).toFixed(2).replace('.', ',').replace(/(\d)(\d{3},)/, '$1.$2'));
+    expect(partes).toHaveLength(7);
+    for (const a of [avisar()!, avisar({ agora: conta(SEM_A_SAIDA) })!, avisar({ regra: null, agora: null })!]) {
+      expect(a.titulo).not.toMatch(/R\$|\.$/);
+      expect(partes.filter((x) => a.detalhe.includes(x))).toEqual([]);
+    }
+    expect(daEquipe.filter((nome) => avisar()!.detalhe.includes(nome))).toEqual([]);
+  });
+
+  it.each([
+    ['fechado', fechado()], ['em curso', { mes: '2026-12', agora: null }], ['sem taxa', { taxa: null, agora: null }],
+  ])('o mês %s não pede nada', (_nome, mais) => {
+    expect(avisar(mais)).toBeNull();
   });
 });
 

@@ -30,6 +30,8 @@ export interface AvisoDoPrazo {
   unidadeId: string | null;
   marca: string;
   marcaEm: string;
+  /** Até quando faz diferença responder: o último dia seguro e, depois dele, o da lei. Nulo quando não há mais um dia assim. */
+  ate: string | null;
   /** O último dia seguro da rescisão ou do papel das férias chegou, ou já passou. */
   diaSeguro: boolean;
   /** Não se desliga nem se adia. */
@@ -40,6 +42,8 @@ export interface AvisoDoPrazo {
 const DEPOIS_DO_PRIMEIRO: Record<AjustesDosPrazos['primeiroAvisoDeFerias'], readonly number[]> = { 120: [120, 60, 45], 90: [90, 60, 45], 60: [60, 45, 30] };
 const ANTES_DO_FIM: Record<AjustesDosPrazos['avisoDaExperiencia'], readonly number[]> = { 15: [15, 5], 10: [10, 3], 3: [3] };
 const NO_ULTIMO_DIA = 0;
+/** Nestes, a data da linha é outra coisa: o limite do período, o primeiro dia das férias e até quando a soma vale. */
+const SO_O_DIA_SEGURO: readonly TipoDePrazo[] = ['ferias', 'papel', 'afasta'];
 
 const antes = (dia: string, dias: readonly number[], temDiaSeguro = false): MarcaDoAviso[] =>
   dias.map((n) => ({ marca: `${n}`, dia: somarDias(dia, -n), diaSeguro: temDiaSeguro && n === NO_ULTIMO_DIA }));
@@ -88,7 +92,8 @@ export function avisoDeHoje(l: LinhaDoPrazo, a: AjustesDosPrazos, hoje: string):
   const diaSeguro = alcancadas.some((x) => x.diaSeguro);
   const obrigatorio = diaSeguro && OS_DOIS_NAO_SE_DESLIGAM;
   if (l.adiadoAte && !obrigatorio) return null;
+  const ate = [l.seguro, SO_O_DIA_SEGURO.includes(l.tipo) ? null : l.data].find((d) => !!d && d >= hoje) ?? null;
   return {
-    chave: l.chave, linhaId: l.id, tipo: l.tipo, colaboradorId: l.colaboradorId, unidadeId: l.unidadeId, marca: m.marca, marcaEm: m.dia, diaSeguro, obrigatorio,
+    chave: l.chave, linhaId: l.id, tipo: l.tipo, colaboradorId: l.colaboradorId, unidadeId: l.unidadeId, marca: m.marca, marcaEm: m.dia, ate, diaSeguro, obrigatorio,
   };
 }

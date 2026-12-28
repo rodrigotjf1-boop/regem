@@ -1,3 +1,4 @@
+import { EXAME } from '../saude-trabalho/regras-da-saude';
 import { afastamentosDeHoje, licencaDoPai, margemDaDataBase, prazoDaRescisao, somarDias } from './contas-dos-prazos';
 import { escolherAsFerias, semEscolha } from './escolha-das-ferias';
 import { corpoDaGaveta, type ChaveDaAcao, type ContextoDaGaveta, type Topo } from './gaveta-do-prazo';
@@ -19,7 +20,11 @@ export interface UmPorCento {
   centavos: number;
   faltam: number;
 }
-export type ContextoDoAviso = Omit<ContextoDaGaveta, 'comValores' | 'ehPresidente'> & { umPorCento?: UmPorCento | null };
+export type ContextoDoAviso = Omit<ContextoDaGaveta, 'comValores' | 'ehPresidente'> & {
+  umPorCento?: UmPorCento | null;
+  /** O exame de saída já sai no aviso da saúde e segurança, que sabe quando ele é dispensado: a rescisão não fala dele. */
+  exameComASaude?: boolean;
+};
 
 /** O fim do título e as frases, na ordem. A frase vazia não sai. */
 type Dito = readonly [oQue: string, ...frases: string[]];
@@ -86,8 +91,12 @@ const rescisao: Dizer = (p, c, topo) => {
   const { hoje } = c;
   const r = p.rescisao;
   const { prazo, seguro } = prazoDaRescisao(p.saiuEm!, c.loja.feriadosDaCidade);
-  const falta = faltaNaRescisao(r);
-  if (r.pagoEm) return [`a rescisão está paga, e falta ${nomes(falta)}`, `O prazo ${hoje > prazo ? 'era' : 'é'} o mesmo do pagamento: ${diaComSemana(prazo, hoje)}.`];
+  const falta = faltaNaRescisao(r, !c.exameComASaude);
+  // O Regem só sabe do último exame onde a saúde e segurança está em uso. Aqui ele não sabe, e diz.
+  const doExame = r.exameEm || c.exameComASaude
+    ? ''
+    : `O exame de saída pode não ser preciso, se o último foi há menos de ${EXAME.diasQueDispensamODeSaida} dias: a clínica confirma.`;
+  if (r.pagoEm) return [`a rescisão está paga, e falta ${nomes(falta)}`, `O prazo ${hoje > prazo ? 'era' : 'é'} o mesmo do pagamento: ${diaComSemana(prazo, hoje)}.`, doExame];
   const oQue = hoje < seguro
     ? `a rescisão tem de ser paga ${ateQueDia(seguro, hoje)}`
     : hoje === seguro
@@ -97,7 +106,7 @@ const rescisao: Dizer = (p, c, topo) => {
         : `o prazo da rescisão era ${diaComSemana(prazo, hoje)}`;
   const resto = falta.filter((x) => x !== 'pagar');
   return [
-    oQue, topo.texto, r.contaEm ? '' : 'A contabilidade ainda não mandou a conta.', resto.length ? `Também falta, no mesmo prazo: ${nomes(resto)}.` : '',
+    oQue, topo.texto, r.contaEm ? '' : 'A contabilidade ainda não mandou a conta.', [resto.length ? `Também falta, no mesmo prazo: ${nomes(resto)}.` : '', doExame].filter(Boolean).join(' '),
     hoje > prazo ? '' : 'Atrasar custa um salário a mais, para a pessoa.',
   ];
 };
@@ -148,5 +157,8 @@ export function escreverOAviso(l: LinhaDoPrazo, c: ContextoDoAviso): AvisoEscrit
   const { topo, acoes } = corpoDaGaveta(l, { ...c, comValores: false, ehPresidente: true });
   const [oQue, ...frases] = l.tipo === 'base' ? reajuste(l, topo, c) : DA_PESSOA[l.tipo as keyof typeof DA_PESSOA](c.pessoa!, c, topo, l);
   const deQuem = c.pessoa ? `${c.loja.nome ? `${deFora(c.loja.nome, 40)} · ` : ''}${deFora(c.pessoa.nome, 40)}: ` : '';
-  return { titulo: deQuem ? `${deQuem}${oQue}` : comMaiuscula(oQue), detalhe: [...frases.filter(Boolean), AQUI].join('\n\n'), acoes: acoes.map((a) => a.chave) };
+  return {
+    titulo: deQuem ? `${deQuem}${oQue}` : comMaiuscula(oQue), detalhe: [...frases.filter(Boolean), AQUI].join('\n\n'),
+    acoes: acoes.map((a) => a.chave).filter((a) => a !== 'exame_feito' || !c.exameComASaude),
+  };
 }

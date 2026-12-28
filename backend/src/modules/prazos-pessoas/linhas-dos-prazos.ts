@@ -242,12 +242,12 @@ function experiencia(p: PessoaDosPrazos, hoje: string): Rascunho | null {
     : null;
 }
 
-/** O que ainda falta para fechar a rescisão. Vazio: tudo feito. */
-export function faltaNaRescisao(r: PassosDaRescisao): string[] {
+/** O que ainda falta para fechar a rescisão. Vazio: tudo feito. `comExame` = falso: o exame de saída é avisado em outro lugar. */
+export function faltaNaRescisao(r: PassosDaRescisao, comExame = true): string[] {
   const falta: string[] = [];
   if (!r.pagoEm) falta.push('pagar');
   else if (!r.comComprovante) falta.push('o comprovante');
-  if (!r.exameEm) falta.push('o exame de saída');
+  if (comExame && !r.exameEm) falta.push('o exame de saída');
   if (!r.papeisEm) falta.push('entregar os papéis');
   return falta;
 }

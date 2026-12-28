@@ -91,7 +91,8 @@ describe('o aviso de cada prazo', () => {
 
   it('a rescisão: o último dia com banco, o que falta e o que o atraso custa', () => {
     const igor = pessoa('igor');
-    const falta = ['A contabilidade ainda não mandou a conta.', 'Também falta, no mesmo prazo: o exame de saída e entregar os papéis.'];
+    const talvez = 'O exame de saída pode não ser preciso, se o último foi há menos de 135 dias: a clínica confirma.';
+    const falta = ['A contabilidade ainda não mandou a conta.', `Também falta, no mesmo prazo: o exame de saída e entregar os papéis. ${talvez}`];
     expect(lido(dizer(igor, 'rescisao', CENTRO))).toEqual([
       'Loja Centro · Igor Martins: a rescisão tem de ser paga até quarta, 30/12', 'O prazo cai no feriado de Ano-Novo, e na véspera os bancos não atendem.', ...falta,
       'Atrasar custa um salário a mais, para a pessoa.',
@@ -107,8 +108,24 @@ describe('o aviso de cada prazo', () => {
     expect(lido(dizer(comExame, 'rescisao', CENTRO)).slice(2)).toEqual(['Também falta, no mesmo prazo: entregar os papéis.', 'Atrasar custa um salário a mais, para a pessoa.']);
     const paga = { ...igor, rescisao: { ...igor.rescisao, contaEm: '2026-12-26', pagoEm: '2026-12-28', comComprovante: true } };
     expect(lido(dizer(paga, 'rescisao', CENTRO))).toEqual([
-      'Loja Centro · Igor Martins: a rescisão está paga, e falta o exame de saída e entregar os papéis', 'O prazo é o mesmo do pagamento: sexta, 01/01/2027.',
+      'Loja Centro · Igor Martins: a rescisão está paga, e falta o exame de saída e entregar os papéis', 'O prazo é o mesmo do pagamento: sexta, 01/01/2027.', talvez,
     ]);
+  });
+
+  it('o exame de saída que a saúde e segurança já avisa não entra no aviso da rescisão, nem no botão', () => {
+    const igor = pessoa('igor');
+    const comASaude = { exameComASaude: true };
+    const semOExame = dizer(igor, 'rescisao', CENTRO, HOJE, comASaude);
+    expect(`${semOExame.titulo} ${semOExame.detalhe}`).not.toMatch(/exame/i);
+    expect(lido(semOExame)[3]).toBe('Também falta, no mesmo prazo: entregar os papéis.');
+    expect(semOExame.acoes).toEqual(expect.arrayContaining(['paguei', 'papeis_entregues']));
+    expect(semOExame.acoes).not.toContain('exame_feito');
+    expect(dizer(igor, 'rescisao', CENTRO).acoes).toContain('exame_feito');
+    // Paga, com o comprovante: só os papéis.
+    const paga = { ...igor, rescisao: { ...igor.rescisao, contaEm: '2026-12-26', pagoEm: '2026-12-28', comComprovante: true } };
+    expect(dizer(paga, 'rescisao', CENTRO, HOJE, comASaude).titulo).toBe('Loja Centro · Igor Martins: a rescisão está paga, e falta entregar os papéis');
+    // Nos outros prazos, nada muda.
+    expect(dizer(pessoa('ana'), 'exper', CENTRO, HOJE, comASaude)).toEqual(dizer(pessoa('ana'), 'exper', CENTRO));
   });
 
   it('o afastamento que soma: nunca o motivo', () => {

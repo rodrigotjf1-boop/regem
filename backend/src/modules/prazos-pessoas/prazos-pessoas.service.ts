@@ -15,8 +15,8 @@ import { escreverOAviso, type AvisoEscrito, type UmPorCento } from './frases-do-
 import { corpoDaGaveta, SEM_DETALHES, type AcaoDaGaveta, type ContextoDaGaveta, type CorpoDaGaveta, type DetalhesDaGaveta } from './gaveta-do-prazo';
 import type { PassoDoHistorico } from './historico-dos-prazos';
 import {
-  frasePedindo, linhaDaConvencao, linhasDaPessoa, naOrdem, oQueFalta, parteDaExperiencia, PEDE, pedeAgora, recortar, TIPOS_DE_PRAZO, type ContagemDosPrazos,
-  type LinhaDoPrazo, type LojaDosPrazos, type RegrasDaLista, type TipoDePrazo,
+  faltaNaRescisao, frasePedindo, linhaDaConvencao, linhasDaPessoa, naOrdem, oQueFalta, parteDaExperiencia, PEDE, pedeAgora, recortar, TIPOS_DE_PRAZO,
+  type ContagemDosPrazos, type LinhaDoPrazo, type LojaDosPrazos, type RegrasDaLista, type TipoDePrazo,
 } from './linhas-dos-prazos';
 import { papelDaRenovacao, papelDasFerias, papelDoFimDaExperiencia, type Papel, type QuemAssina } from './papeis';
 import { foraDaLista } from './prazos-pessoas-dados.service';
@@ -95,11 +95,11 @@ function umPorCento({ convencoes, equipe }: ODia, l: LinhaDoPrazo): UmPorCento |
 export interface AvisoParaMandar extends AvisoDoPrazo, AvisoEscrito {
   /** O dia na loja. */
   hoje: string;
-  /** Até quando faz diferença responder. */
-  ate: string | null;
   fuso: string | null;
   /** Não é da gerência: o prazo só se resolve com o presidente, é de alguém do nível dela, ou o ajuste está desligado. */
   soPresidente: boolean;
+  /** A empresa tem mais de uma loja: quem é da gerência e não tem loja não vê os prazos de nenhuma. */
+  variasLojas: boolean;
 }
 
 /** Os botões que só olham: valem para quem só lê. */
@@ -280,8 +280,11 @@ export class PrazosPessoasService {
       : papelDaRenovacao(q, { entrou: p.admissao!, fim: e.fim1, vaiAte: e.fim2 });
   }
 
-  /** O que avisar hoje, da empresa inteira, na ordem da lista. Ninguém manda daqui: quem manda é a volta dos avisos do Mister. */
-  async paraAvisar(tenantId: string, agora = new Date()): Promise<AvisoParaMandar[]> {
+  /**
+   * O que avisar hoje, da empresa inteira, na ordem da lista. Ninguém manda daqui: quem manda é a volta dos avisos do Mister. `exameComASaude`:
+   * nesta empresa, o exame de saída já é avisado pela saúde e segurança.
+   */
+  async paraAvisar(tenantId: string, agora = new Date(), { exameComASaude = false } = {}): Promise<AvisoParaMandar[]> {
     exigirDisponivel();
     const ajustes = await lerAjustes(this.db, tenantId);
     const dia = await lerODia(this.db, { tenantId, unidade: null, comValores: true, ajustes }, agora);
@@ -291,15 +294,18 @@ export class PrazosPessoasService {
       const loja = x?.loja ?? dia.lojas.de(null);
       const a = avisoDeHoje(l, ajustes, loja.hoje);
       if (!a) continue;
+      // Só falta o exame, e dele já avisam: a rescisão não tem o que dizer.
+      if (l.tipo === 'rescisao' && exameComASaude && x && !faltaNaRescisao(x.p.rescisao, false).length) continue;
       // O ponto e a Escala só se leem das linhas que têm o que avisar.
       const detalhes = x ? await lerDetalhes(this.db, tenantId, l, x, agora) : SEM_DETALHES;
       avisos.push({
         ...a,
         ...escreverOAviso(l, {
           hoje: loja.hoje, pessoa: x?.p ?? null, loja, convencao: null, detalhes, comRecado: ajustes.prepararRecado, umPorCento: l.tipo === 'base' ? umPorCento(dia, l) : null,
+          exameComASaude,
         }),
-        hoje: loja.hoje, ate: l.seguro && l.seguro >= loja.hoje ? l.seguro : l.data, fuso: dia.lojas.fusoDe(loja.id),
-        soPresidente: !ajustes.gerenciaVe || !DA_GERENCIA.includes(l.tipo) || !x || ['presidente', 'gerente'].includes(x.nivel),
+        hoje: loja.hoje, fuso: dia.lojas.fusoDe(loja.id),
+        soPresidente: !ajustes.gerenciaVe || !DA_GERENCIA.includes(l.tipo) || !x || ['presidente', 'gerente'].includes(x.nivel), variasLojas: dia.lojas.todas.length > 1,
       });
     }
     return avisos;

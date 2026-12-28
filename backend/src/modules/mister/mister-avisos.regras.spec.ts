@@ -138,6 +138,10 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'ponto_oficial_parou',
       // Saúde e segurança, SS1 (27/12): o exame, o treino e a peça de alguém; a tela só o mostra com `SAUDE_E_SEGURANCA`.
       'saude_lembrete',
+      // Prazos das pessoas e gorjeta, D5 (28/12): ligados e comuns, também o último dia seguro; a tela só os mostra com `PRAZOS_DAS_PESSOAS`.
+      'prazo_da_equipe',
+      'prazo_dia_seguro',
+      'gorjeta_do_mes',
       // AG5 (20/12): a rotina da loja que saiu do normal, ao presidente, DESLIGADOS.
       'venda_abaixo',
       'caixa_repete',
@@ -218,6 +222,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       padrao: { ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null },
       jaFunciona: true,
     });
+    // DP-15: os dois que o desenho não deixa desligar esperam o sim do dono. A gorjeta é só do presidente (DP-14).
+    for (const [t, destinos] of [['prazo_da_equipe', ['presidente', 'gerente']], ['prazo_dia_seguro', ['presidente', 'gerente']], ['gorjeta_do_mes', ['presidente']]] as const)
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Pessoas e ponto', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
     for (const t of ['pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_em_aberto_repete'])
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
         grupo: 'Pessoas e ponto',
@@ -386,6 +393,20 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     for (const destino of ['tela', 'kds', 'atendimento']) expect(salva({ destinos: ['gerente', destino] }).erro).toBe(recusa);
     expect(salva({ destinos: ['gerente'], escalaMin: 15, escalaPara: ['presidente'] }).erro).toBe(recusa);
     expect(destinosAceitos('saude_lembrete')).toEqual(['presidente', 'gerente']);
+  });
+  it('os dos prazos das pessoas também não, e a gorjeta é só do presidente; os três se desligam', () => {
+    const regra = { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null };
+    const salva = (tipo: string, x: Record<string, unknown> = {}) => conferirRegras({ regras: [{ tipo, ...regra, ...x }] }) as any;
+    for (const tipo of ['prazo_da_equipe', 'prazo_dia_seguro', 'gorjeta_do_mes']) {
+      const titulo = TIPOS_DE_AVISO.find((x) => x.tipo === tipo)!.titulo;
+      const daGerencia = tipo !== 'gorjeta_do_mes';
+      const recusa = `"${titulo}" vai só pelo WhatsApp do presidente${daGerencia ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`;
+      expect(salva(tipo)).toEqual([{ tipo, regra }]);
+      expect(salva(tipo, { ligado: false, destinos: [] })).toEqual([{ tipo, regra: { ...regra, ligado: false, destinos: [] } }]);
+      for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { escalaMin: 15, escalaPara: ['presidente'] }]) expect(salva(tipo, x).erro).toBe(recusa);
+      expect(salva(tipo, { destinos: ['presidente', 'gerente'] }).erro).toBe(daGerencia ? undefined : recusa);
+    }
+    expect([destinosAceitos('prazo_dia_seguro'), destinosAceitos('gorjeta_do_mes')]).toEqual([['presidente', 'gerente'], ['presidente']]);
   });
 });
 

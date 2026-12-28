@@ -227,10 +227,17 @@ describe('o que avisar', () => {
     ]);
     expect(avisoDeHoje(linha('bruno', 'ferias'), DE_FABRICA, HOJE)).toEqual({
       chave: 'ferias:bruno:2025-03-04', linhaId: 'ferias_bruno', tipo: 'ferias', colaboradorId: 'bruno', unidadeId: 'centro', marca: '2', marcaEm: '2026-12-28',
-      diaSeguro: false, obrigatorio: false,
+      ate: '2026-12-30', diaSeguro: false, obrigatorio: false,
     });
     // O que apareceu não tem dia: assim, o último dia seguro dele ainda vira lembrete.
     expect(avisos.find((a) => a.linhaId === 'pai_otavio')).toMatchObject({ marca: 'apareceu', marcaEm: '' });
+  });
+
+  it('responder até quando: o último dia seguro e, depois dele, o da lei; a data que não é um prazo não entra', () => {
+    const ate = (quem: string, tipo: LinhaDoPrazo['tipo'], hoje = HOJE) => avisoDeHoje(linha(quem, tipo), DE_FABRICA, hoje)!.ate;
+    expect(['2026-12-28', '2026-12-31', '2027-01-02'].map((dia) => ate('igor', 'rescisao', dia))).toEqual(['2026-12-30', '2027-01-01', null]);
+    // Nas férias, a data da linha é o limite do período; no afastamento, até quando a soma vale.
+    expect([ate('bruno', 'ferias'), ate('davi', 'ferias'), ate('fabio', 'afasta')]).toEqual(['2026-12-30', null, null]);
   });
 
   it('adiado fica quieto até o dia pedido, e nele o aviso volta', () => {

@@ -17,14 +17,14 @@ import type { ConfirmarRegraDto, FecharDto } from '../dto/gorjeta.dto';
 import { chamadorDe, rotasDe, subirOsPrazos, type Como, type Dita } from '../porta-dos-prazos.teste-spec';
 import { PrazosPessoasAjustesService } from '../prazos-pessoas-ajustes.service';
 import { PrazosPessoasPinService } from '../prazos-pessoas-pin.service';
-import { CADASTRO_DO_CONTADOR } from '../textos';
+import { CADASTRO_DO_CONTADOR, emReais } from '../textos';
 import { as, BancoDaGorjeta, comoAcabaram, MES, PARTES, TOTAL, WhatsappDeMentira } from './banco-da-gorjeta.teste-spec';
 import { GorjetaEnvioService } from './gorjeta-envio.service';
 import { versaoDoContato, type LojaNaTela } from './gorjeta-na-tela';
 import { GorjetaRecadoService } from './gorjeta-recado.service';
 import { GorjetaController, MinhaGorjetaController } from './gorjeta.controller';
 import { gravarRespostas } from './gorjeta.respostas.teste-spec';
-import { ACOES_DA_GORJETA } from './gorjeta.leitura';
+import { ACOES_DA_GORJETA, lerUltimasMudancas } from './gorjeta.leitura';
 import { GorjetaService, type Feito, type GorjetaNaTela } from './gorjeta.service';
 import { MinhaGorjetaService } from './minha-gorjeta.service';
 import { NA_GORJETA } from './regras-da-gorjeta';
@@ -472,6 +472,52 @@ descrever('a gorjeta do mês (Postgres real)', () => {
     });
   });
 
+  // ───────────────────────────── o aviso do mês ─────────────────────────────
+
+  describe('o que o Mister avisa do mês', () => {
+    const avisos = async (agora = MEIO_DIA) => (await s.gorjeta.paraAvisar(T, agora)).map((a) => [a.loja, a.momento, a.chave]);
+
+    it('um por loja que ainda pede algo: a regra, um acerto ou fechar; a fechada, a sem taxa e a da empresa vizinha não avisam', async () => {
+      const c = await pronto({ regra: false });
+      const [centro, norte] = [banco.centro.id, banco.norte.id];
+      expect(await avisos()).toEqual([[centro, 'regra', `gorjeta:${centro}:regra`]]);
+      await banco.regra(banco.centro);
+      await banco.regra(banco.norte);
+      await banco.conta(banco.norte, 5_000, 'pix'); // e ninguém de lá tem o ponto no mês
+      const doNorte = [norte, 'falta', `gorjeta:${norte}:${MES}`];
+      expect(await avisos()).toEqual([[centro, 'pronta', `gorjeta:${centro}:${MES}`], doNorte]);
+      const id = await fechado(c.presidente);
+      expect(await avisos()).toEqual([doNorte]);
+      await s.gorjeta.reabrir(c.presidente, null, id, { motivo: 'Faltou uma hora', pedido: randomUUID() });
+      expect(await avisos()).toEqual([[centro, 'pronta', `gorjeta:${centro}:${MES}`], doNorte]);
+      expect(await s.gorjeta.paraAvisar(T2, MEIO_DIA)).toEqual([]);
+    });
+
+    it('é o mês que acabou no relógio da loja, com o total dela e a parte de ninguém; desligada, não lê', async () => {
+      await pronto();
+      const dia1 = [new Date('2026-12-01T02:59:00Z'), new Date('2026-12-01T03:00:00Z')];
+      expect([await avisos(dia1[0]), (await avisos(dia1[1])).map((a) => a[1])]).toEqual([[], ['pronta']]);
+      const [a] = await s.gorjeta.paraAvisar(T, MEIO_DIA);
+      expect([a.titulo, a.detalhe.includes('R$ 8.426,40')]).toEqual(['Loja Centro: a gorjeta de novembro está pronta para fechar', true]);
+      expect(Object.values(PARTES).filter((parte) => a.detalhe.includes(emReais(parte)))).toEqual([]);
+      expect(a.detalhe).not.toMatch(/Ana|Bruno|Carla|Elisa|Helena|Igor|Otávio/);
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        await recusaDe(s.gorjeta.paraAvisar(T, MEIO_DIA), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+    });
+
+    it('sabe quando cada empresa mexeu na gorjeta pela última vez', async () => {
+      const c = await pronto();
+      const mudancas = () => lerUltimasMudancas(banco.db, [T, T2]);
+      expect([await mudancas(), await lerUltimasMudancas(banco.db, [])]).toEqual([new Map(), new Map()]);
+      await fechar(c.presidente);
+      expect(await mudancas()).toEqual(new Map([[T, MEIO_DIA]]));
+    });
+  });
+
   // ───────────────────────────── quem confere ─────────────────────────────
 
   describe('"Conferi as horas e os pontos"', () => {
@@ -586,7 +632,7 @@ descrever('a gorjeta do mês (Postgres real)', () => {
       const direto = (u: AuthUser) =>
         s.gorjeta.fecharOMes(u, null, { loja: banco.centro.id, mes: MES, versao: versao!, fora: [] }, randomUUID(), new Date(), async () => { autorizou += 1; });
       await recusaDe(direto(c.gerente), 'SO_PRESIDENTE');
-      await recusaDe(direto(await banco.usuario(T, 'Davi Supervisão', 'supervisao', banco.centro.id)), 'SO_PRESIDENTE');
+      await recusaDe(direto(await banco.usuario(T, 'Davi Supervisão', 'supervisao', banco.centro)), 'SO_PRESIDENTE');
       delete process.env.PRAZOS_DAS_PESSOAS;
       try {
         await recusaDe(direto(c.presidente), 'PRAZOS_INDISPONIVEIS');

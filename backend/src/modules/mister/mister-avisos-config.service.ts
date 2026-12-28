@@ -18,6 +18,8 @@ import { governoDisponivel } from '../governo/governo.comum';
 import { comACaixaDoTrabalho, ehAvisoDoGoverno } from './mister-avisos-governo';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { ehAvisoDaSaude } from './mister-avisos-saude';
+import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
+import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -133,7 +135,9 @@ export class MisterAvisosConfigService {
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
           (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()) &&
           // Saúde e segurança (SS1): só com `SAUDE_E_SEGURANCA` ligada.
-          (!ehAvisoDaSaude(t.tipo) || saudeESegurancaDisponivel()),
+          (!ehAvisoDaSaude(t.tipo) || saudeESegurancaDisponivel()) &&
+          // Prazos das pessoas e gorjeta (D5): só com `PRAZOS_DAS_PESSOAS` ligada.
+          (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,
