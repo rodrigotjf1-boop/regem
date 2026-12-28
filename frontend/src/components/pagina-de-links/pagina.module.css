@@ -1,0 +1,116 @@
+/* A página de links da Mister Burguer (`/l/mister-burguer`). A arte é da LOJA, não do Regem: as cores e as letras são da
+   marca dela, e por isso não usam os tokens do app. Protótipo: mockups/regem-pagina-de-links.html. */
+body:has(.pagina) { background: #0d0b09; }
+
+.pagina {
+  --verde: #00522a;      /* o verde do "MR." */
+  --queijo: #ffb71b;     /* o laranja do "BURGUER" */
+  --alface: #93d14a;
+  --carne: #7a3415;      /* o marrom do ponto da logo */
+  --caixa: #0d0b09;      /* a caixa preta do lanche */
+  --tinta: #06301a;
+  --titulo: var(--font-lanche), "Arial Black", sans-serif;
+  color-scheme: only light;
+  min-height: 100dvh; overflow-x: clip; background: var(--caixa); color: #fff;
+  font: 700 16px/1.35 var(--font-conversa), "Trebuchet MS", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+.pagina * { min-width: 0; }
+.pagina a { color: inherit; text-decoration: none; }
+.pagina a:focus-visible { outline: 4px solid #fff; outline-offset: -6px; border-radius: 12px; }
+.pagina img { display: block; max-width: none; height: auto; }
+
+/* ---------- O lanche ---------- */
+.topo {
+  container-type: inline-size;
+  padding: 16px 0 42px; text-align: center; overflow: clip; background: var(--verde);
+}
+.marca { margin: 0; }
+.marca img { width: 128px; margin: 0 auto; }
+
+.pagina .lanche {
+  --w: min(104cqw, 640px);
+  --folga: calc(var(--w) * .185);          /* o quanto o pão sobe para o queijo entrar */
+  position: relative; display: block; width: var(--w);
+  left: 50%; translate: -50% 0; margin-top: 12px;
+}
+.lanche img { width: 100%; }
+.pao { position: relative; z-index: 3; display: block; width: 77%; margin-left: 13.3%; transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+.queijo {
+  position: relative; z-index: 2; display: block;
+  width: 86%; margin: calc(var(--w) * -.036) auto 0; padding: calc(var(--w) * .052) 12px calc(var(--w) * .072);
+  color: #2b1400;
+}
+.queijo svg {
+  position: absolute; inset: 0 0 auto; width: 100%; height: 138%; z-index: -1;
+  filter: drop-shadow(0 7px 5px rgb(38 10 0 / .5));
+}
+.queijo b { display: block; font: 400 clamp(25px, calc(var(--w) * .072), 44px)/1.05 var(--titulo); }
+.queijo small { display: block; margin-top: 3px; font-size: clamp(14px, calc(var(--w) * .036), 20px); }
+.lanche .recheio { position: relative; z-index: 1; margin-top: calc(var(--w) * -.066); }
+.lanche::after {                            /* a sombra no "prato" */
+  content: ""; position: absolute; z-index: 0; left: 16%; right: 13%; bottom: -3%; height: 8%;
+  background: radial-gradient(closest-side, rgb(0 20 8 / .75), transparent);
+}
+.lanche:active .pao { transform: translateY(calc(var(--folga) * .16)); }
+@media (hover: hover) { .lanche:hover .pao { transform: translateY(-9px) rotate(-1.6deg); } }
+
+@keyframes abre { from { transform: translateY(var(--folga)); } }
+@keyframes derrete { from { transform: scale(.8, .05); opacity: 0; } 30% { opacity: 1; } }
+@keyframes surge { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .pao img { animation: abre .75s .4s cubic-bezier(.25, 1.55, .45, 1) both; }
+  .queijo { animation: derrete .6s .45s cubic-bezier(.2, 1.3, .5, 1) both; transform-origin: 50% 85%; }
+  .queijo span { display: block; animation: surge .3s .8s both; }
+}
+
+.hora { margin: 14px 20px 0; font-size: 17px; }
+.hora::before {
+  content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 8px; border-radius: 50%;
+  background: var(--queijo);
+}
+.aberta::before { background: #a6f05a; }
+
+/* ---------- As faixas ---------- */
+.faixas { container-type: inline-size; position: relative; display: grid; grid-template-columns: 1fr 1fr; }
+.faixas a {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 96px; padding: 16px 22px; transition: padding .2s;
+}
+.faixas .toda { grid-column: 1 / -1; }
+.faixas b { display: block; font: 400 24px/1.1 var(--titulo); }
+.faixas small { display: block; margin-top: 4px; font-size: 15px; }
+.faixas a:not(.toda) b { font-size: clamp(18px, 5.2cqw, 28px); white-space: nowrap; }
+.faixas .icone { flex: none; width: 38px; height: 38px; }
+.faixas a:active { filter: brightness(.9); }
+@media (hover: hover) { .faixas a:hover { padding-left: 30px; } }
+
+.faixas .zap { background: var(--alface); color: var(--tinta); min-height: 104px; }
+.onda { position: absolute; left: 0; bottom: calc(100% - 1px); width: 100%; height: 26px; fill: var(--alface); }
+.faixas .ifood { background: #d9101f; }
+.faixas .noventa { background: #ffdd00; color: #1a1400; }
+.faixas .vagas { background: var(--carne); min-height: 112px; }
+.faixas .chegar { background: #fff; color: var(--verde); }
+.faixas .google { background: #fff; color: var(--verde); border-left: 2px solid #d9e6dc; }
+.faixas .site { background: var(--queijo); color: #2b1400; }
+
+/* ---------- A caixa ---------- */
+.rodape { position: relative; background: var(--caixa); }
+.rodape img { width: 100%; }
+.rodape::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 -24px 24px -10px var(--caixa); }
+
+/* ---------- Computador e tablet deitado ---------- */
+@media (min-width: 900px) {
+  .pagina { display: grid; grid-template-columns: 1.15fr 1fr; overflow-x: visible; }
+  .topo { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 24px 0; }
+  .pagina .lanche { --w: min(92cqw, 720px, 82vh); }
+  .marca img { width: 168px; }
+  .onda { display: none; }
+  .faixas a { padding: 20px 26px; min-height: 120px; }
+  .faixas b { font-size: 28px; }
+  .faixas small { font-size: 17px; }
+}
+@media (max-width: 350px) {
+  .faixas b { font-size: 21px; }
+  .faixas a { padding: 14px 16px; }
+}
