@@ -38,7 +38,7 @@ export class BancoDaGorjeta extends BancoDosPrazos {
     await this.aplicar('631_pacote_do_contador');
   }
   override async limpar(): Promise<void> {
-    for (const t of DAQUI) await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
+    await this.esvaziar(DAQUI);
     await super.limpar();
   }
   override async desmontar(): Promise<void> {

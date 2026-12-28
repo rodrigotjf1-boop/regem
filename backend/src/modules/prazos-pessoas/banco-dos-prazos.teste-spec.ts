@@ -10,6 +10,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { perfilPadrao } from '../../auth/permissoes';
 import { cifrar } from '../../common/cifra-segredo';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import * as schema from '../../db/schema';
 import { itensDaConvencao, resumoDaConvencao, type ItemDigitado } from './convencao';
 import { EQUIPE, FERIADOS, FERIADOS_DA_CIDADE, HOJE, ITENS_DO_RIO, RIO } from './equipe-do-prototipo.teste-spec';
@@ -108,7 +109,15 @@ export class BancoDosPrazos {
 
   /** Entre um teste e outro, ninguém e nada do anterior. */
   async limpar(): Promise<void> {
-    for (const t of ENTRE_UM_E_OUTRO) await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
+    await this.esvaziar(ENTRE_UM_E_OUTRO);
+  }
+
+  /**
+   * Um comando por vez, e de novo quando o banco o derruba por impasse (ERR-481): apagar uma pessoa segura a `empresa` e espera as tabelas que
+   * apontam para ela, e a migration que outra spec aplica no mesmo banco segura a tabela nova e espera a `empresa`.
+   */
+  async esvaziar(tabelas: readonly string[], empresas: readonly string[] = [this.T, this.T2]): Promise<void> {
+    for (const t of tabelas) await repetirNoImpasse(() => this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]));
   }
 
   /** A migration da frente roda duas vezes, como quando o dono repete o Run, e devolve a conferência da segunda. */

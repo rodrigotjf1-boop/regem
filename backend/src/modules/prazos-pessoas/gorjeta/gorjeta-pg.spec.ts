@@ -95,7 +95,7 @@ descrever('a gorjeta do mês (Postgres real)', () => {
     zap.denovo();
     await banco.limpar();
     // A loja da empresa vizinha é de cada teste: a que sobra de um faria a empresa "de uma loja só" de outro ter duas.
-    for (const t of ['turno', 'setor', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [T2]);
+    await banco.esvaziar(['turno', 'setor', 'unidade'], [T2]);
   });
 
   // ─── O que os testes repetem ──────────────────────────────────────────────
