@@ -3,6 +3,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ACAO_KDS, type TemaKds } from '@/lib/kds-tema';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { EtiquetaKds } from '@/components/kds/kds-cartao-pedido';
 import { KdsLados } from '@/components/kds/kds-lados';
@@ -187,6 +188,7 @@ export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function K
         const travado = !cancelado && travadoAgora(p, agoraMs);
         // C12: a pausa do cancelamento pedido pelo cliente — "Cliente quer cancelar", sem a hora (prazo técnico).
         const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
+        const pausaDoEndereco = travado && ehPausaDoEndereco(p.travaQuer);
         const segura = travado && principal?.acao === 'pronto';
         const itens = agregarItens(p.itens ?? []);
         const fs = (px: number) => Math.round(px * esc);
@@ -219,14 +221,20 @@ export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function K
                   ⏸
                 </span>
                 <span className="tx">
-                  <b>{pausaDeCancelar ? 'Cliente quer cancelar' : 'Cliente alterando'}</b>
+                  <b>{pausaDeCancelar ? 'Cliente quer cancelar' : pausaDoEndereco ? 'Conferir o endereço' : 'Cliente alterando'}</b>
                   {!pausaDeCancelar && <span>até {hmDe(p.travadoAte)}</span>}
-                  <small>{pausaDeCancelar ? 'Segure o pedido: a equipe está vendo com o cliente.' : 'Segure o pedido: não despache.'}</small>
+                  <small>
+                    {pausaDeCancelar
+                      ? 'Segure o pedido: a equipe está vendo com o cliente.'
+                      : pausaDoEndereco
+                        ? 'Parece fora da área de entrega. Segure o pedido: a equipe está conferindo.'
+                        : 'Segure o pedido: não despache.'}
+                  </small>
                 </span>
               </div>
             )}
             <div className="flex flex-1 flex-col gap-2 px-3 py-2">
-              {travado && p.travaQuer && !pausaDeCancelar && (
+              {travado && p.travaQuer && !pausaDeCancelar && !pausaDoEndereco && (
                 <p className="font-bold" style={{ fontSize: fs(15) }} data-kds-trava-quer>
                   O cliente quer: {p.travaQuer}
                 </p>
@@ -313,14 +321,16 @@ export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function K
                     segura
                       ? pausaDeCancelar
                         ? 'O cliente quer cancelar este pedido'
-                        : 'O cliente está alterando este pedido'
+                        : pausaDoEndereco
+                          ? 'A equipe está conferindo o endereço deste pedido'
+                          : 'O cliente está alterando este pedido'
                       : principal.liberada
                         ? undefined
                         : 'Libera quando todas as estações terminarem'
                   }
                   data-kds-espera-cliente={segura ? '' : undefined}
                 >
-                  {segura ? (pausaDeCancelar ? 'Aguarde a equipe' : 'Aguarde o cliente') : ocupado === p.comandaId ? 'Aguarde…' : principal.rotulo}
+                  {segura ? (pausaDeCancelar || pausaDoEndereco ? 'Aguarde a equipe' : 'Aguarde o cliente') : ocupado === p.comandaId ? 'Aguarde…' : principal.rotulo}
                 </button>
                 {forcar && !segura && (
                   <button

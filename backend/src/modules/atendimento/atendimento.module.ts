@@ -17,6 +17,7 @@ import { EquipamentoModule } from '../equipamento/equipamento.module';
 import { SyncTokenGuard } from '../sync/sync-token.guard';
 import { ChegadaModule } from '../chegada/chegada.module';
 import { RetiradaNaoBuscadaModule } from '../retirada-nao-buscada/retirada-nao-buscada.module';
+import { CuidadosAnotaAiModule } from '../cuidados-anotaai/cuidados-anotaai.module';
 import { PedidoRepetidoService } from '../pedido-repetido/pedido-repetido.service';
 import { ProducaoPedidoModule } from '../producao-pedido/producao-pedido.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
@@ -43,7 +44,7 @@ import { TreinoDoAtendenteService } from './treino.service';
   // InstagramModule (migs 377/378): o Direct — o grupo dos ajustes, a conversa do caso e da loja, e "Conversas agora".
   // MessengerModule (mig 386): o Messenger do Facebook — o grupo dos ajustes, a conversa do caso e da loja, "Conversas agora".
   // IaModule (mig 415): a IA da empresa — o copiloto pede a sugestão pela chave do lojista (ou a da distribuição) e soma no medidor.
-  imports: [DeliveryModule, forwardRef(() => IntegracoesModule), EquipamentoModule, ChegadaModule, RetiradaNaoBuscadaModule, ProducaoPedidoModule, WhatsappModule, PonteChatModule, InstagramModule, MessengerModule, IaModule],
+  imports: [DeliveryModule, forwardRef(() => IntegracoesModule), EquipamentoModule, ChegadaModule, RetiradaNaoBuscadaModule, CuidadosAnotaAiModule, ProducaoPedidoModule, WhatsappModule, PonteChatModule, InstagramModule, MessengerModule, IaModule],
   // AtendimentoAppController: o app "Regem Atendimento" (mig 353) — entrar com o PIN e "Disponível / Ocupado". O
   // AuthService vem do AuthModule (global); o EquipamentoService, do EquipamentoModule (o celular pareado).
   // TreinoDoAtendenteController (mig 382): "Testar o atendente" e "O que ele aprendeu" (gerente e presidente, só a nuvem).

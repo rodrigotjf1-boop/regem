@@ -230,6 +230,7 @@ import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
 import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
+import { prontoAvisadoPeloRegem } from '../cuidados-anotaai/pronto-do-anotaai';
 import { avisarEntregador } from '../../common/aviso-ao-entregador';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -1545,12 +1546,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const prazo = (await prazoParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
       // O aviso "chegando" (F6 da 10ª rodada, 03/12): sai sozinho só com o app do entregador ligado e em rota. Nunca rejeita.
       const avisoDeChegada = (await avisoDeChegadaDosPedidos(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
+      const prontoAvisado = (await prontoAvisadoPeloRegem(this.db, tenantId, [ped])).has(String(ped.id));
       return acompanharPedido(ped, {
         basePublica: basePublicaDoApp(),
         chegaPorVoltaDe: chega,
         esperaAVez: esperaAVez && !vezNaoLida,
         prazo,
         avisoDeChegada,
+        prontoAvisado,
         ...(doEntregador ?? {}),
         ...(vezNaoLida ? { contatoDoEntregador: null } : {}),
       });

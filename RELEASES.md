@@ -22,6 +22,14 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O pedido do Anota AI avisado e conferido, e o balcão depois dos pedidos (28/12; mig 652, NAS DUAS PONTAS; instruções .f98) — depois do `.exe` 1.30.24;
+  a nuvem vale com o deploy do merge, com os dois ajustes desligados e o horário do balcão vazio.** O que já funciona sem instalar nada na loja: o aviso de "ficou pronto"
+  da retirada do Anota AI, o caso "Endereço fora da área" em Atendimento, a pausa de 10 minutos na cozinha e o que o atendente diz do balcão.
+  **O que só chega com o próximo `.zip` ou `.exe`:** os textos próprios da pausa nas telas do servidor da loja. Na 1.30.24 a cozinha já segura o pedido, mas a faixa
+  diz "Cliente alterando" com "O cliente quer: Conferir o endereço antes de fazer: parece fora da área de entrega"; depois da atualização diz "Conferir o endereço" e
+  "Aguarde a equipe". Também entram a mensagem de quem tenta despachar o pedido e as colunas da mig 652 (a loja recebe as linhas sem elas até lá, sem erro).
+  **Para ligar (o presidente ou o gerente):** Delivery › Configurações › Atendimento › "Pedidos do Anota AI" (os dois ajustes; o grupo só aparece com a integração do
+  Anota AI ligada) e Delivery › Configurações › Horários › "Balcão (venda na loja)". Rodar a avaliação do atendente no Console depois do deploy (instruções .f98).
 - **Quando o fiscal chega, fases QF1 e QF2: o papel que o fiscal deixa, com o último dia e o dia seguro, e "O fiscal está aqui" (28/12; mig 633, só nuvem) —
   depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip`
   nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem a parte nova de Vencimentos. O único arquivo de lá que mudou é a lista
