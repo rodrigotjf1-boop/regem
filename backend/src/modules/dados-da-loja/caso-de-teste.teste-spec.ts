@@ -31,7 +31,7 @@ export const LINHA_DO_CASO = (id: string): [string, unknown[]] => ['select 1 fro
 /** Pela porta ninguém apaga um caso: entre um teste e outro, só por fora das travas do banco. */
 export const semCasos = (l: LojaDeTeste): Promise<void> =>
   l.semTravas(async (c) => {
-    for (const t of ['dados_anexo', 'dados_caso_envio', 'dados_caso_evento', 'dados_caso', 'dados_pin', 'dados_ajuste']) await c.query(`delete from ${t} where tenant_id = $1`, [l.T]);
+    for (const t of ['dados_anexo', 'dados_caso_envio', 'dados_caso_evento', 'dados_caso', 'dados_pin', 'dados_ajuste']) await c.query(`delete from ${t} where tenant_id in ($1, $2)`, [l.T, l.OUTRA]);
   });
 export const oCaso = async (l: LojaDeTeste, id: string) => (await l.q(`select * from dados_caso where id = $1`, [id]))[0];
 export const eventosDoCaso = (l: LojaDeTeste, id: string) => l.q(`select tipo, por_id, por_nome, detalhe from dados_caso_evento where caso_id = $1 order by ordem`, [id]);

@@ -5148,7 +5148,8 @@ export function testesDoMisterComPostgres(): void {
       // obrigatório.
       // E o da manutenção (M1 da manutenção preventiva, 27/12): ao presidente e ao gerente, em "Na loja"; quem liga é a loja, no ajuste da área.
       // E os dois do pedido de dados (CD1, 26/12) no fim: a parte da gerência e o que já é do presidente, ligados.
-      expect(tela.avisos).toHaveLength(36);
+      // E os três da CD2 e da CD3 (27/12) no fim: o caso de vazamento e a folha, ao presidente; as câmeras, ao gerente. Comuns e ligados.
+      expect(tela.avisos).toHaveLength(39);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5173,9 +5174,12 @@ export function testesDoMisterComPostgres(): void {
         ['vencimento_da_lei', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['vencimento_dia_seguro', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['manutencao_na_hora', 'Na loja', ['presidente', 'gerente'], true],
-        // Dados pessoais da loja, CD1: cada um a quem age, LIGADOS.
+        // Dados pessoais da loja, CD1 a CD3: cada um a quem age, LIGADOS.
         ['dados_parte_da_loja', 'Documentos e dinheiro', ['gerente'], true],
         ['dados_pedido_pronto', 'Documentos e dinheiro', ['presidente'], true],
+        ['dados_caso', 'Documentos e dinheiro', ['presidente'], true],
+        ['dados_cameras', 'Documentos e dinheiro', ['gerente'], true],
+        ['dados_folha', 'Documentos e dinheiro', ['presidente'], true],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(

@@ -130,7 +130,7 @@ export function provaDosCasos(url: () => string): void {
         await aparelho('Velho', l.CENTRO, { ativo: false, revogado_em: new Date(Date.now() - 30 * 86_400_000) });
         await aparelho('Do Norte', l.NORTE);
         const r = await l.casosLeitura.opcoes(l.paulo, null, l.CENTRO, HOJE);
-        expect([r.lojaId, r.hoje, r.hora]).toEqual([l.CENTRO, '2027-05-19', '09:20']);
+        expect([r.lojaId, r.hoje, r.hora, r.avisa]).toEqual([l.CENTRO, '2027-05-19', '09:20', null]);
         const dela = r.aparelhos.filter((a) => nomes.includes(a.nome));
         expect(dela.map((a) => a.nome)).toEqual(['Caixa rápido', 'Servidor', 'Balcão A']);
         expect(dela.map((a) => a.detalhe.replace(/\d\d\/\d\d(\/\d{4})?$/, 'DIA'))).toEqual(['Terminal de PDV', 'Servidor local', 'Terminal de PDV · desligado em DIA']);
@@ -210,7 +210,7 @@ export function provaDosCasos(url: () => string): void {
         const daGerencia = await daMarina(r.id);
         expect(Object.keys(daGerencia).sort()).toEqual(['anexos', 'aparelho', 'cabeca', 'dias', 'faixa', 'fotos', 'id', 'numero', 'papel', 'passos', 'quemUsava', 'titulo', 'versao']);
         expect(daGerencia).toMatchObject({
-          papel: 'gerente', titulo: 'Celular furtado', cabeca: 'Loja Centro · terça, 18/05, às 22:05 · Paulo', faixa: { titulo: 'O celular da loja sumiu', texto: 'Faça nesta ordem. Fale também com o presidente.' },
+          papel: 'gerente', titulo: 'Celular furtado', cabeca: 'Loja Centro · terça, 18/05, às 22:05 · Paulo', faixa: { titulo: 'O celular da loja sumiu', texto: 'Faça nesta ordem. Quem abriu o caso foi o presidente.' },
           quemUsava: { nome: 'Paulo Reis', voce: false }, fotos: { tem: null }, dias: { hoje: '2027-05-19', hora: '09:20', desde: '2027-05-18' },
         });
         expect(daGerencia.passos[0]).toMatchObject({ id: 'equipe', titulo: 'A equipe está bem?' });

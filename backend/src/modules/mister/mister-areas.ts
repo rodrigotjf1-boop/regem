@@ -73,6 +73,9 @@ const DO_AVISO: Record<string, Area> = {
   // Dados pessoais da loja (CD1): a gerência faz a parte dela e não vê a área Jurídico.
   dados_parte_da_loja: 'Tecnologia e dados',
   dados_pedido_pronto: 'Tecnologia e dados',
+  dados_caso: 'Tecnologia e dados',
+  dados_cameras: 'Tecnologia e dados',
+  dados_folha: 'Tecnologia e dados',
   conta_aviso_de_corte: 'Financeiro',
   conta_fornecedor_mudou: 'Financeiro',
   conta_segurada: 'Financeiro',

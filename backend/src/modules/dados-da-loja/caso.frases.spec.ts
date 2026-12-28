@@ -1,4 +1,4 @@
-import { instanteDoRelogio } from '../../common/relogio-no-fuso';
+import { ALCANCE, AVISADO, HOJE, VAZ, quando, semAparelho, umCaso } from './caso-do-desenho.teste-spec';
 import type { AnexoDoCaso, CasoComConta, CasoLido, EnvioDoCaso, EventoDoCasoLido, PassosFeitos } from './caso-lido';
 import {
   aDecisao, acoesDoCaso, asPerguntas, casoNaLoja, casoNosProximosDias, dicaDosPrazos, faixaDaGerencia, faixaDoCaso, faixaEmPedidos, faltamPassos, fraseDoEventoDoCaso, noDia, oQueEstavaNele,
@@ -7,38 +7,11 @@ import {
 import { oRegistro } from './caso-registro';
 import { aoAdvogado, comOsRascunhos, comoEleEscreveu, oQueVaiADms, osRascunhos } from './caso-textos';
 import { faixaDoDesenho, listaDoDesenho, noDesenho, pecasDoDesenho, quadroDoDesenho, semMarcas } from './prototipo.teste-spec';
-import { Alcance, OQueHouve, PERGUNTAS, SEM_ALCANCE, eventosDoCaso, prazosDoCaso, situacaoDoCaso } from './vazamento.regras';
+import { Alcance, PERGUNTAS, SEM_ALCANCE, eventosDoCaso } from './vazamento.regras';
 
 // OS TEXTOS DO CASO DE VAZAMENTO contra o próprio desenho (`mockups/regem-dados-da-loja.html`, aba "Vazou", nos três momentos dele). Onde a frase
 // daqui é outra de propósito, a troca está escrita na prova, com o motivo. Depois, os casos que o desenho não tem.
 
-const HOJE = noDesenho<string>('HOJE');
-const SP = 'America/Sao_Paulo';
-type VazDoDesenho = Record<'foi' | 'soube' | 'fechou', [string, string]> & { clientes: number; conversas: number; saude: number; avisou: string; perdidos: number };
-const VAZ = noDesenho<VazDoDesenho>('VAZ');
-const quando = ([dia, hora]: readonly string[]): Date => instanteDoRelogio(`${dia}T${hora}`, SP)!;
-
-/** O alcance do desenho: o que o acesso de quem usava mostrava. */
-const ALCANCE: Alcance = { ...SEM_ALCANCE, grupos: ['clientes', 'conversas'], clientes: VAZ.clientes, conversas: VAZ.conversas, saude: VAZ.saude };
-/** O caso do desenho, no formato do servidor. Quem usava não tinha PIN, e o aparelho não era pareado: por isso são cinco passos. */
-function umCaso(d: Partial<CasoLido> = {}, hoje = HOJE, feriados: string[] = []): CasoComConta {
-  const c: CasoLido = {
-    id: 'c1', tenantId: 'e1', numero: 52, versao: 1, lojaId: 'norte', loja: 'Loja Norte', fuso: SP, oQue: 'aparelho', aparelho: 'celular', como: 'furtado', descricao: null,
-    foiEm: quando(VAZ.foi), soubeEm: quando(VAZ.soube), soubeDia: VAZ.soube[0], usavaId: 'paulo', usavaNome: 'Paulo Lima', usavaPin: null, equipamentoId: null, equipamentoNome: null, equipamentoTipo: null,
-    whatsappNele: true, fotosNele: null, alcance: ALCANCE, respostas: {}, decisao: null, decididoDia: null, decididoPor: null, decididoPorNome: null, motivo: null, quemAjudou: null,
-    avisouPessoasDia: null, receberam: null, avisouPor: null, avisouAnpdDia: null, anpdNumero: null, declarouDia: null, completouDia: null, criadoPor: 'nilo', criadoPorNome: 'Nilo Prado',
-    criadoEm: quando(VAZ.soube), ...d,
-  };
-  const prazos = prazosDoCaso(c, feriados);
-  return { ...c, hoje, prazos, situacao: situacaoDoCaso(c, prazos, hoje) };
-}
-/** Um caso sem aparelho: os dados e a conta são de quem abriu. */
-const semAparelho = (oQue: OQueHouve, d: Partial<CasoLido> = {}): CasoComConta =>
-  umCaso({ oQue, aparelho: null, como: null, usavaId: null, usavaNome: null, whatsappNele: null, alcance: SEM_ALCANCE, ...d });
-const AVISADO: Partial<CasoLido> = {
-  decisao: 'avisar', decididoDia: VAZ.avisou, decididoPor: 'eu', decididoPorNome: 'Paulo Reis', quemAjudou: 'Dr. Reis', avisouPessoasDia: VAZ.avisou, avisouAnpdDia: VAZ.avisou,
-  receberam: VAZ.clientes - VAZ.perdidos, avisouPor: 'whatsapp',
-};
 /** Os passos do desenho, com o nome que o servidor dá a cada um. */
 const NOME: Record<string, 'sessoes' | 'whatsapp' | 'chip' | 'senhas' | 'boletim'> = { perdi: 'sessoes', wa: 'whatsapp', chip: 'chip', senhas: 'senhas', bo: 'boletim' };
 const PASSOS = noDesenho<{ id: string; em: [string, string] }[]>('PASSOS.map(function (p) { return { id: p.id, em: p.em }; })');
@@ -55,7 +28,7 @@ describe('o caso de vazamento, contra o desenho', () => {
     const p = pecasDoDesenho('renderVaz', { 'z-mom': 'hora' });
     const c = umCaso({}, VAZ.soube[0]);
     const nilo = { eu: 'nilo', presidente: false, desliga: true };
-    expect(faixaDaGerencia(c, 5, true)).toEqual(faixaDoDesenho(p['z-faixa']));
+    expect(faixaDaGerencia(c, 5, 'recebeu')).toEqual(faixaDoDesenho(p['z-faixa']));
     const l = listaDoDesenho(p['z-passos']);
     const meus = osPassos(c, {}, { ...nilo, eu: 'paulo' });
     // "O do furtado" virou "O do que sumiu": o aparelho pode ter sido perdido.
@@ -66,8 +39,9 @@ describe('o caso de vazamento, contra o desenho', () => {
     expect(doNilo[1]).toMatchObject({ id: 'sessoes', texto: 'Quem usava era Paulo. Só essa pessoa ou o presidente tira', marca: 'Com o presidente', botao: null, primeiro: false });
     expect(doNilo.find((x) => x.primeiro)?.id).toBe('whatsapp');
     // Sem a entrega do aviso gravada, a tela não diz que o presidente já sabe.
-    expect(faixaDaGerencia(c, 5, false).texto).toBe('Faça nesta ordem. Fale também com o presidente.');
-    expect(faixaDaGerencia(c, 0, true)).toEqual({ tom: 'ok', titulo: 'Os passos estão feitos', texto: 'O resto é com o presidente.' });
+    expect(faixaDaGerencia(c, 5, null).texto).toBe('Faça nesta ordem. Fale também com o presidente.');
+    expect(faixaDaGerencia(c, 5, 'abriu').texto).toBe('Faça nesta ordem. Quem abriu o caso foi o presidente.');
+    expect(faixaDaGerencia(c, 0, 'recebeu')).toEqual({ tom: 'ok', titulo: 'Os passos estão feitos', texto: 'O resto é com o presidente.' });
   });
 
   it('no dia seguinte: a decisão, os prazos, o que estava nele e as perguntas da lei', () => {

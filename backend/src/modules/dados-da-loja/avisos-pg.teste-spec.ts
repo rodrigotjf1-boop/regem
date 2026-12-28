@@ -1,20 +1,25 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { AuthUser } from '../../auth/auth-user';
 import { feriadosDaLoja, feriadosDeCada } from '../../common/dia-util';
 import { MisterAvisosConfigService } from '../mister/mister-avisos-config.service';
 import { situacoesDosDados } from '../mister/mister-avisos-dados-da-loja.leitura';
 import { MisterAvisosService } from '../mister/mister-avisos.service';
 import { ModuloService } from '../modulo/modulo.service';
-import { HOJE, LojaDeTeste, abrirALoja, celular, em, insere, novo } from './a-loja-de-teste.teste-spec';
+import { HOJE, LojaDeTeste, PIN, abrirALoja, celular, em, insere, novo } from './a-loja-de-teste.teste-spec';
+import { comPerfil, haPouco, oCelular, semCasos } from './caso-de-teste.teste-spec';
+import type { ComoAvisa } from './quem-recebe.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// OS AVISOS DO PEDIDO DE DADOS com Postgres: a volta de verdade do Mister, com esta fonte só e o WhatsApp de mentira. O que cada um diz e a que
-// horas sai estão em `mister/mister-avisos-dados-da-loja.spec.ts`; aqui, quem recebe, uma vez só, e o que fica quando não há pedido.
+// OS AVISOS DOS DADOS DA LOJA com Postgres: a volta de verdade do Mister, com esta fonte só e o WhatsApp de mentira. O que cada um diz e a que
+// horas sai estão em `mister/mister-avisos-dados-da-loja.spec.ts` e `mister/mister-avisos-dos-casos.spec.ts`; aqui, quem recebe, uma vez só, e o que
+// fica quando não há nada aberto.
 
 const so = (t: string) => (col: string): SQL => sql`and ${sql.raw(col)} = ${t}::uuid`;
 
 export function provaDosAvisos(url: () => string): void {
-  describe('o pedido de dados pelo Mister', () => {
+  describe('os dados da loja pelo Mister', () => {
     let l: LojaDeTeste;
     let mister: MisterAvisosService;
     const ligados = process.env.MISTER_AVISOS_LIGADOS;
@@ -26,7 +31,7 @@ export function provaDosAvisos(url: () => string): void {
       telefones.set(telefone, nome);
       await insere(l.pool, 'mister_vinculo', { tenant_id: l.T, colaborador_id: u.colaboradorId, telefone, ligado_em: new Date('2026-01-01T12:00:00Z') });
     };
-    const avisos = (agora: Date, t = l.T) => situacoesDosDados(l.db, so(t), agora);
+    const avisos = (agora: Date, t: string = l.T) => situacoesDosDados(l.db, so(t), agora);
     const tipos = async (agora = HOJE): Promise<string[]> => (await avisos(agora)).map((s) => s.tipo).sort();
     /** Uma volta inteira naquela hora, com todos dentro das 24 horas da Meta. Devolve a quem foi e a primeira linha. */
     const volta = async (agora = HOJE): Promise<string[]> => {
@@ -69,6 +74,9 @@ export function provaDosAvisos(url: () => string): void {
       await l.q(`delete from mister_aviso where tenant_id = $1`, [l.T]);
       await l.q(`delete from mister_aviso_regra where tenant_id = $1`, [l.T]);
       await l.q(`delete from dados_pedido where tenant_id in ($1, $2)`, [l.T, l.OUTRA]);
+      await l.q(`delete from dados_camera_loja where tenant_id = $1`, [l.T]);
+      await l.semTravas(async (c) => void (await c.query(`delete from dados_folha_conferida where tenant_id = $1`, [l.T])));
+      await semCasos(l);
     });
 
     it('sem pedido nenhum, nada sai: nem aviso, nem mensagem, nem cópia', async () => {
@@ -211,6 +219,167 @@ export function provaDosAvisos(url: () => string): void {
       expect(continuam.map((s) => [s.tipo, s.chave]).sort()).toEqual([['dados_parte_da_loja', `dados:${p.id}:parte`], ['vencimento_da_lei', `dados:${p.id}:2027-06-03`]]);
       expect(continuam.map((s) => Object.keys(s.dados as object)).flat()).not.toContain('marcoAnterior');
       expect(await situacoesDosDados(caiu('42P01'), so(l.T), HOJE)).toEqual([]);
+    });
+
+    describe('o caso de vazamento', () => {
+      const SUMIU = em('2027-05-18', '22:12');
+      const nilo = (): AuthUser => comPerfil(l.nilo);
+      /** O celular da Loja Norte, na noite de terça. O banco grava com o relógio de hoje: a linha vai para a hora da história. */
+      const sumiu = async (u = nilo(), lojaId = l.NORTE): Promise<string> => {
+        const { id } = await l.casos.abrir(u, u.categoria === 'gerente' ? lojaId : null, oCelular({ lojaId, usavaId: l.paulo.colaboradorId }), SUMIU);
+        await l.q(`update dados_caso set criado_em = $2 where id = $1`, [id, SUMIU]);
+        return id;
+      };
+      const faixaDe = async (id: string, u = nilo(), agora = HOJE): Promise<string> => (await l.casosLeitura.ver(u, u.unidadeId ?? null, id, agora)).faixa.texto;
+      const so1 = (s: string): string => `paulo: 🚨 Celular furtado, Loja Norte: ${s}.`;
+      const lembrete = (s: string): string[] => [`paulo: 🔔 Lembrete: Celular furtado, Loja Norte: ${s}.`];
+
+      it('do começo ao fim: na hora, só ao presidente; de manhã, no dia seguro e no último; decidiu, fecha', async () => {
+        const id = await sumiu();
+        // Antes da volta, a tela do gerente não diz que o presidente já sabe.
+        expect(await faixaDe(id)).toBe('Faça nesta ordem. Fale também com o presidente.');
+        const textos: string[] = [];
+        const rodar = async (dia: string, hora: string): Promise<string[]> => {
+          const r = await volta(em(dia, hora));
+          textos.push(...ditas.map((d) => d.texto));
+          for (const d of ditas) expect(d.botoes ?? []).toEqual([]);
+          return r;
+        };
+        expect(await rodar('2027-05-18', '22:13')).toEqual([so1('decida até quinta, 20/05, se avisa as pessoas')]);
+        expect(await faixaDe(id)).toBe('Faça nesta ordem. O presidente já recebeu o aviso.');
+        expect(await rodar('2027-05-18', '22:14')).toEqual([]);
+        expect(await rodar('2027-05-19', '08:59')).toEqual([]);
+        expect(await rodar('2027-05-19', '09:00')).toEqual(lembrete('decida até amanhã se avisa as pessoas'));
+        expect(await rodar('2027-05-20', '09:00')).toEqual(lembrete('decida hoje se avisa as pessoas'));
+        expect(await rodar('2027-05-20', '18:00')).toEqual([]);
+        expect(await rodar('2027-05-21', '09:00')).toEqual(lembrete('decida hoje se avisa as pessoas'));
+        expect(await rodar('2027-05-24', '09:00')).toEqual([]);
+        const { versao } = (await l.casosLeitura.ver(l.paulo, null, id, em('2027-05-24', '10:00')));
+        await l.casos.naoAvisar(l.paulo, null, id, { versao, motivo: 'O aparelho voltou no mesmo dia.', pin: PIN }, em('2027-05-24', '10:00'));
+        // Quem decidiu viu na tela: o aviso fecha calado.
+        expect(await rodar('2027-05-24', '10:01')).toEqual([]);
+        expect(await l.q(`select distinct tipo, situacao from mister_aviso where tenant_id = $1`, [l.T])).toEqual([{ tipo: 'dados_caso', situacao: 'resolvido' }]);
+        expect(textos).toHaveLength(4);
+        expect(textos[0]).toContain('Faltam 5 passos na loja. Avise também a DMS, até quarta, 19/05, às 22:05.');
+        expect(textos.join('\n')).not.toMatch(/Paulo|Reis|Nilo/);
+        expect(JSON.stringify(await l.q(`select titulo, detalhe, dados from mister_aviso where tenant_id = $1`, [l.T]))).not.toMatch(/Paulo|Reis|Nilo/);
+      });
+
+      it('com o relógio de verdade: o aviso sai na primeira volta depois do toque', async () => {
+        const { id } = await l.casos.abrir(nilo(), l.NORTE, haPouco());
+        expect(await volta(new Date())).toEqual([expect.stringMatching(/^paulo: 🚨 Celular furtado, Loja Norte: decida /)]);
+        expect(await faixaDe(id, nilo(), new Date())).toContain('O presidente já recebeu o aviso.');
+      });
+
+      it('quem abriu foi o presidente: a gerência vê, e o aviso começa na manhã seguinte', async () => {
+        for (const u of [l.paulo, l.sonia]) {
+          const id = await sumiu(u);
+          expect([await faixaDe(id), await tipos(em('2027-05-18', '22:13')), await tipos(em('2027-05-19', '09:00'))]).toEqual(['Faça nesta ordem. Quem abriu o caso foi o presidente.', [], ['dados_caso']]);
+          await semCasos(l);
+        }
+      });
+
+      it('a tela só diz que o presidente recebeu, ou que vai receber, quando é verdade; os Ajustes dizem por quê', async () => {
+        const regra = (tipo: string, ligado = false) => insere(l.pool, 'mister_aviso_regra', { tenant_id: l.T, tipo, ligado, destinos: ['presidente'] });
+        const vinculo = (o: string) => l.q(`update mister_vinculo set ${o} where colaborador_id = $1`, [l.paulo.colaboradorId]);
+        type Caso = [string, () => Promise<unknown>, boolean, ComoAvisa, ComoAvisa];
+        const casos: Caso[] = [
+          ['tudo ligado', async () => undefined, true, 'ligado', 'ligado'],
+          ['o presidente pausou os avisos', () => vinculo('pausado_em = now()'), false, 'ninguem', 'ligado'],
+          ['nenhum presidente ligou o WhatsApp', () => vinculo('ligado_em = null'), false, 'ninguem', 'ligado'],
+          ['a empresa desligou este aviso', () => regra('dados_caso'), false, 'desligado', 'ligado'],
+          ['a empresa desligou o da cópia parada', () => regra('servidor_tecnico'), true, 'ligado', 'desligado'],
+          ['o Mister está desligado nesta loja', () => l.q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, $2, 'mister', false)`, [l.T, l.NORTE]), false, 'ligado', 'ligado'],
+          ['os avisos do Mister estão desligados', async () => void delete process.env.MISTER_AVISOS_LIGADOS, false, 'desligado', 'desligado'],
+        ];
+        for (const [nome, liga, avisa, caso, copiaParada] of casos) {
+          await liga();
+          const antes = await l.casosLeitura.opcoes(nilo(), l.NORTE, undefined, HOJE);
+          const { avisa: ajustes, advogado } = await l.ajustes.ver(l.paulo, HOJE);
+          const id = await sumiu();
+          // Com os avisos desligados no servidor, a rotina nem começa a volta.
+          if (process.env.MISTER_AVISOS_LIGADOS) await volta(em('2027-05-18', '22:13'));
+          expect([nome, antes.avisa, await faixaDe(id), ajustes, advogado]).toEqual([
+            nome, avisa, `Faça nesta ordem. ${avisa ? 'O presidente já recebeu o aviso.' : 'Fale também com o presidente.'}`, { caso, copia: copiaParada }, null,
+          ]);
+          process.env.MISTER_AVISOS_LIGADOS = '1';
+          await vinculo(`pausado_em = null, ligado_em = '2026-01-01T12:00:00Z'`);
+          await l.q(`delete from mister_aviso where tenant_id = $1`, [l.T]);
+          await l.q(`delete from mister_aviso_regra where tenant_id = $1`, [l.T]);
+          await l.q(`delete from modulo_ativacao where tenant_id = $1 and unidade_id is not null`, [l.T]);
+          await semCasos(l);
+        }
+        // Quem abre é o presidente: a tela não tem o que dizer.
+        expect((await l.casosLeitura.opcoes(l.paulo, null, l.NORTE, HOJE)).avisa).toBeNull();
+        await insere(l.pool, 'advogado', { tenant_id: l.T, escritorio: 'Dr. Exemplo', email: 'escritorio@exemplo.com' });
+        try {
+          expect((await l.ajustes.ver(l.paulo, HOJE)).advogado).toBe('Dr. Exemplo');
+        } finally {
+          await l.q(`delete from advogado where tenant_id = $1`, [l.T]);
+        }
+      });
+
+      it('a leitura que falha não fecha o aviso do caso, e não derruba os outros; cada empresa só com os dela', async () => {
+        const id = await sumiu();
+        const pedido = await copia();
+        await volta(HOJE);
+        const caiuEm = (tabela: string): any => ({
+          execute: (q: SQL) => {
+            const { sql: texto } = new PgDialect().sqlToQuery(q);
+            return texto.includes(tabela) && !texto.includes('from mister_aviso') ? Promise.reject(Object.assign(new Error('caiu'), { code: '57014' })) : l.db.execute(q);
+          },
+        });
+        const chaves = async (db: any): Promise<string[]> => (await situacoesDosDados(db, so(l.T), HOJE)).map((s) => s.chave).sort();
+        const certas = await chaves(l.db);
+        expect(certas).toEqual([`dados:caso:${id}:avisar`, `dados:${pedido.id}:parte`].sort());
+        for (const tabela of ['dados_caso', 'dados_caso_evento', 'dados_pedido', 'dados_camera_loja', 'dados_folha_conferida']) expect([tabela, await chaves(caiuEm(tabela))]).toEqual([tabela, certas]);
+
+        const outro = await l.casos.abrir(l.vizinho, null, oCelular({ lojaId: l.DA_OUTRA }), SUMIU);
+        const casosDe = async (t: string): Promise<unknown[]> => (await avisos(em('2027-05-20', '09:00'), t)).filter((s) => s.tipo === 'dados_caso').map((s) => [s.tenantId, (s.dados as any).casoId]);
+        expect([await casosDe(l.T), await casosDe(l.OUTRA)]).toEqual([[[l.T, id]], [[l.OUTRA, outro.id]]]);
+        await l.q(`update empresa set deleted_at = now() where id = $1`, [l.OUTRA]);
+        try {
+          expect(await casosDe(l.OUTRA)).toEqual([]);
+        } finally {
+          await l.q(`update empresa set deleted_at = null where id = $1`, [l.OUTRA]);
+        }
+      });
+    });
+
+    it('as câmeras: uma vez por conferência, ao gerente da loja, ou ao presidente quando ele não cuida delas', async () => {
+      const conferiu = (unidadeId: string, dia: string) => insere(l.pool, 'dados_camera_loja', { tenant_id: l.T, unidade_id: unidadeId, tem_camera: false, conferida_em: dia });
+      await conferiu(l.CENTRO, '2026-11-19');
+      await conferiu(l.NORTE, '2026-11-20');
+      expect(await volta(em('2027-05-19', '08:59'))).toEqual([]);
+      expect(await volta(em('2027-05-19', '09:00'))).toEqual(['marina: 📷 Confira as câmeras da Loja Centro.']);
+      expect(await volta(em('2027-05-19', '09:01'))).toEqual([]);
+      // A empresa passou a cuidar das câmeras com o presidente: o da Loja Norte vai a ele. E doze meses são doze meses.
+      await insere(l.pool, 'dados_ajuste', { tenant_id: l.T, gerente_cameras: false });
+      expect(await volta(em('2027-05-20', '09:00'))).toEqual(['paulo: 📷 Confira as câmeras da Loja Norte.']);
+      await l.q(`update dados_ajuste set perguntar_meses = 12 where tenant_id = $1`, [l.T]);
+      expect(await tipos(em('2027-05-20', '10:00'))).toEqual([]);
+      // A loja que nunca respondeu, e a que fechou, não recebem.
+      await l.q(`update dados_ajuste set perguntar_meses = 3 where tenant_id = $1`, [l.T]);
+      await l.q(`update dados_camera_loja set conferida_em = null where unidade_id = $1`, [l.CENTRO]);
+      expect((await avisos(HOJE)).map((s) => s.unidadeId)).toEqual([l.NORTE]);
+      await l.q(`update unidade set deleted_at = now() where id = $1`, [l.NORTE]);
+      try {
+        expect(await avisos(HOJE)).toEqual([]);
+      } finally {
+        await l.q(`update unidade set deleted_at = null where id = $1`, [l.NORTE]);
+      }
+    });
+
+    it('a folha: quinze dias antes de fechar um ano, só ao presidente; conferiu de novo, fecha', async () => {
+      const conferiu = (dia: string) => insere(l.pool, 'dados_folha_conferida', { tenant_id: l.T, dia, por_id: l.paulo.colaboradorId, por_nome: 'Paulo Reis', prazos: '{}' });
+      await conferiu('2025-01-10');
+      await conferiu('2026-06-03');
+      expect(await volta(em('2027-05-18', '09:00'))).toEqual([]);
+      expect(await volta(em('2027-05-19', '09:00'))).toEqual(['paulo: 🔐 A folha do que a loja guarda: confira até quinta, 03/06.']);
+      expect(await volta(em('2027-05-25', '09:00'))).toEqual([]);
+      await conferiu('2027-05-25');
+      expect(await volta(em('2027-05-25', '10:00'))).toEqual([]);
+      expect(await l.q(`select situacao from mister_aviso where tenant_id = $1`, [l.T])).toEqual([{ situacao: 'resolvido' }]);
     });
 
     it('os feriados de muitas lojas numa consulta: os mesmos de uma em uma', async () => {

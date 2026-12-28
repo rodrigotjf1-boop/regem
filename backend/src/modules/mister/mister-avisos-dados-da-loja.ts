@@ -16,17 +16,20 @@ import type { Situacao } from './mister-avisos.regras';
 //    quando o presidente toca em "Lembrar".
 //  • `dados_pedido_pronto`: a loja fez a parte dela, e o que falta é do presidente. Quem fez a parte já sabe: não recebe.
 //
-// Nenhum diz o nome de quem pediu, nem o que alguém escreveu no pedido. O texto é sempre o daqui, nunca escrito pela IA.
+// Nenhum diz o nome de quem pediu, nem o que alguém escreveu no pedido. O texto é sempre o daqui, nunca escrito pela IA. O caso de vazamento, as câmeras
+// a conferir e a folha estão em `mister-avisos-dos-casos.ts`.
 
-export const AVISOS_DOS_DADOS = ['dados_parte_da_loja', 'dados_pedido_pronto'] as const;
+export const AVISOS_DOS_DADOS = ['dados_parte_da_loja', 'dados_pedido_pronto', 'dados_caso', 'dados_cameras', 'dados_folha'] as const;
 export type TipoDosDados = (typeof AVISOS_DOS_DADOS)[number];
 export const ehAvisoDosDados = (t: unknown): t is TipoDosDados => (AVISOS_DOS_DADOS as readonly unknown[]).includes(t);
+/** Os que só o presidente recebe: entregar, apagar, decidir se avisa e conferir a folha são dele (CD-13). */
+export const soDoPresidenteNosDados = (t: string): boolean => t === 'dados_pedido_pronto' || t === 'dados_caso' || t === 'dados_folha';
 
-/** A chave de todo aviso de um pedido de dados começa assim: separa o prazo dele do prazo dos papéis, que usa o mesmo tipo. */
+/** A chave de todo aviso dos dados começa assim: separa o prazo de um pedido do prazo dos papéis, que usa o mesmo tipo. */
 export const CHAVE_DOS_DADOS = 'dados:';
 
-/** O aviso é de um pedido de dados? O do prazo tem o tipo dos papéis da loja. */
-export const ehDoPedidoDeDados = (a: { tipo: string; dados?: unknown }): boolean =>
+/** O aviso é dos dados pessoais da loja? O do prazo de um pedido tem o tipo dos papéis. */
+export const ehDosDados = (a: { tipo: string; dados?: unknown }): boolean =>
   ehAvisoDosDados(a.tipo) || (a.tipo === 'vencimento_da_lei' && typeof (a.dados as any)?.pedidoId === 'string');
 
 export interface PedidoParaAvisar extends OQueFaltaSaber, Pick<PedidoLido, 'tenantId' | 'id' | 'numero' | 'lojaId' | 'loja' | 'fuso' | 'gravadoDe' | 'gravadoAte' | 'lembrarEm'> {
@@ -144,26 +147,32 @@ export function situacoesDoPedido(p: PedidoParaAvisar, agora: Date): Situacao[] 
   return [doPrazo(p, c, agora), daParteDaLoja(p, c, agora), doPronto(p, c, agora)].filter((s): s is Situacao => !!s);
 }
 
-/** Este aviso pode ir a esta pessoa? O que já é do presidente não vai à gerência. A mesma régua na entrega, no toque e no "Para você". */
+/**
+ * Este aviso pode ir a esta pessoa? O que é do presidente não vai à gerência, nem a pergunta das câmeras quando ela não cuida delas. A mesma régua na
+ * entrega, no toque e no "Para você".
+ */
 export function dadosPodeIrA(a: { tipo: string; dados?: unknown }, nivel: string | null | undefined): boolean {
-  return a.tipo !== 'dados_pedido_pronto' || nivel === 'presidente';
+  if (nivel === 'presidente' || !ehAvisoDosDados(a.tipo)) return true;
+  return !soDoPresidenteNosDados(a.tipo) && (a.dados as any)?.soPresidente !== true;
 }
 
 const EH_DIA = /^\d{4}-\d{2}-\d{2}$/;
 const dia = (v: unknown): string | null => (typeof v === 'string' && EH_DIA.test(v) ? v : null);
 
-/** Até quando faz diferença responder: o dia seguro, e o último depois que o seguro chegou. */
+/** Até quando faz diferença responder: o dia seguro, e o último depois que o seguro chegou. O caso já traz o dele (`prazo`). */
 export function prazoDoAvisoDosDados(a: { tipo: string; dados?: any }): string | null {
-  return dia(a.tipo === 'vencimento_da_lei' ? a.dados?.ultimoDia : a.dados?.diaSeguro);
+  return dia(a.tipo === 'vencimento_da_lei' ? a.dados?.ultimoDia : (a.dados?.prazo ?? a.dados?.diaSeguro));
 }
 
-/** O que acontece se ninguém responder. `null` = o aviso não é de um pedido de dados. */
+/** O que acontece se ninguém responder. `null` = o aviso não é dos dados. */
 export function semRespostaNosDados(a: { tipo: string; dados?: any }, hoje: string): string | null {
-  if (!ehDoPedidoDeDados(a)) return null;
+  if (!ehDosDados(a)) return null;
+  if (a.tipo === 'dados_cameras' || a.tipo === 'dados_folha') return 'fica valendo o que está escrito, e a pergunta continua aberta';
+  const oQue = a.tipo === 'dados_caso' ? 'caso' : 'pedido';
   const ultimo = dia(a.dados?.ultimoDia);
-  if (!ultimo) return 'o pedido continua aberto';
+  if (!ultimo) return `o ${oQue} continua aberto`;
   const quando = diaCurto(ultimo, hoje);
   const passou = ultimo < hoje;
   if (a.dados?.gravacao === true) return passou ? `o gravador já apagou, em ${quando}, e o pedido continua aberto` : `o gravador apaga em ${quando}, e o pedido continua aberto`;
-  return passou ? `o último dia da lei foi ${quando}, e o pedido continua aberto` : `o prazo da lei corre até ${quando}, e o pedido continua aberto`;
+  return passou ? `o último dia da lei foi ${quando}, e o ${oQue} continua aberto` : `o prazo da lei corre até ${quando}, e o ${oQue} continua aberto`;
 }

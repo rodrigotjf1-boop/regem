@@ -1,19 +1,27 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Logger } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
-import { somarDias } from '../../common/data';
+import { dataNoFuso, somarDias } from '../../common/data';
 import { feriadosDeCada } from '../../common/dia-util';
 import type { DrizzleDB } from '../../db/drizzle.module';
+import { uuids } from '../dados-da-loja/a-pessoa';
+import { MESES_DE_NOVO } from '../dados-da-loja/cameras.regras';
+import { avisouADms, casosInteiros, lerCasos } from '../dados-da-loja/caso-lido';
+import { pedeADms, quantosFaltam } from '../dados-da-loja/caso.frases';
 import { FOLGA_PADRAO, ultimoDia } from '../dados-da-loja/dados.regras';
+import { MESES_DA_FOLHA } from '../dados-da-loja/folha.regras';
 import { paraAConta } from '../dados-da-loja/pedido-lido';
-import { AVISOS_DOS_DADOS, CHAVE_DOS_DADOS, situacoesDoPedido, type PedidoParaAvisar } from './mister-avisos-dados-da-loja';
+import { CHAVE_DOS_DADOS, situacoesDoPedido, type PedidoParaAvisar } from './mister-avisos-dados-da-loja';
+import { situacaoDaFolhaDaEmpresa, situacaoDasCamerasDaLoja, situacoesDoCaso, type CamerasParaAvisar } from './mister-avisos-dos-casos';
 import type { Situacao } from './mister-avisos.regras';
 
-// AS SITUAÇÕES DO PEDIDO DE DADOS para a volta dos avisos (CD1; as regras e os textos estão em `mister-avisos-dados-da-loja.ts`). Duas
-// consultas para todas as empresas: os pedidos abertos e os feriados que cada loja marcou perto do prazo. Sem pedido aberto, nenhuma situação:
-// nada sai. O nome de quem pediu nem é lido.
+// AS SITUAÇÕES DOS DADOS PESSOAIS DA LOJA para a volta dos avisos. As regras e os textos estão em `mister-avisos-dados-da-loja.ts` (o pedido, CD1) e em
+// `mister-avisos-dos-casos.ts` (o caso de vazamento, as câmeras e a folha, CD2 e CD3).
 //
-// O que não deu para ler continua como está: o aviso aberto volta igual, e a rotina não o fecha (V37).
+// O pedido sai em duas consultas para todas as empresas: os abertos e os feriados que cada loja marcou perto do prazo. O caso é raro: cada empresa
+// com um caso correndo é lida como a tela lê. Sem nada aberto, nenhuma situação: nada sai. O nome de quem pediu, e o de quem usava o aparelho, não vão.
+//
+// O que não deu para ler continua como está: o aviso aberto volta igual, e a rotina não o fecha (V37). Um assunto que falha não derruba os outros (V84).
 
 const logger = new Logger('MisterAvisosDosDados');
 const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
@@ -31,22 +39,94 @@ const nivelDe = (col: string): SQL => sql`(
 type SoEmpresas = (col: string) => SQL;
 
 export async function situacoesDosDados(db: DrizzleDB, so: SoEmpresas, agora: Date): Promise<Situacao[]> {
+  return [
+    ...(await ouComoEstao(db, so, 'pedidos de dados', ['vencimento_da_lei', 'dados_parte_da_loja', 'dados_pedido_pronto'], async () => (await pedidosAbertos(db, so)).flatMap((p) => situacoesDoPedido(p, agora)))),
+    ...(await ouComoEstao(db, so, 'casos de vazamento', ['dados_caso'], () => dosCasos(db, so, agora))),
+    ...(await ouComoEstao(db, so, 'conferência das câmeras', ['dados_cameras'], () => dasCameras(db, so, agora))),
+    ...(await ouComoEstao(db, so, 'conferência da folha', ['dados_folha'], () => dasFolhas(db, so, agora))),
+  ];
+}
+
+/** A leitura, ou os avisos abertos destes tipos do jeito que estão. O banco sem a tabela (a migration ainda não rodou) não tem nenhum. */
+async function ouComoEstao(db: DrizzleDB, so: SoEmpresas, oQue: string, tipos: readonly Situacao['tipo'][], ler: () => Promise<Situacao[]>): Promise<Situacao[]> {
   try {
-    const abertos = await pedidosAbertos(db, so);
-    return abertos.flatMap((p) => situacoesDoPedido(p, agora));
+    return await ler();
   } catch (e: any) {
     if (semTabela(e)) return [];
-    logger.warn(`pedidos de dados: não consegui ler; os avisos abertos continuam como estão — ${e?.message ?? e}`);
+    logger.warn(`${oQue}: não consegui ler; os avisos abertos continuam como estão (${e?.code ?? e?.cause?.code ?? 'erro'})`);
     return linhas(
       await db.execute(sql`
         select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe, coalesce(dados, '{}'::jsonb) - 'marcoAnterior' - 'cientes' as dados
           from mister_aviso
-         where situacao = 'aberto' and tipo in ('vencimento_da_lei', ${sql.join(AVISOS_DOS_DADOS.map((t) => sql`${t}`), sql`, `)})
-           and chave like ${`${CHAVE_DOS_DADOS}%`} ${so('tenant_id')}`),
+         where situacao = 'aberto' and tipo in (${sql.join(tipos.map((t) => sql`${t}`), sql`, `)}) and chave like ${`${CHAVE_DOS_DADOS}%`} ${so('tenant_id')}`),
     ).map((a) => ({ ...a, unidadeId: a.unidadeId ?? null })) as Situacao[];
   }
 }
 
+// ── o caso de vazamento ───────────────────────────────────────────────────────
+/** Quanto depois de avisar a ANPD um caso ainda pode ter o que completar: os 20 dias úteis cabem com folga. */
+const AINDA_COMPLETA_DIAS = 60;
+
+/** Os casos que ainda correm: sem decisão, com alguém por avisar, sem a declaração à ANPD, ou no prazo de completar. */
+async function dosCasos(db: DrizzleDB, so: SoEmpresas, agora: Date): Promise<Situacao[]> {
+  const correndo = sql`p.decisao is distinct from 'nao_avisar'
+    and not (p.avisou_pessoas_dia is not null and p.declarou_dia is not null and (p.completou_dia is not null or p.avisou_anpd_dia < ${somarDias(dataNoFuso(agora), -AINDA_COMPLETA_DIAS)}::date))`;
+  const empresas = linhas(
+    await db.execute(sql`
+      select p.tenant_id::text as id from dados_caso p join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
+       where ${correndo} ${so('p.tenant_id')} group by p.tenant_id order by p.tenant_id`),
+  ).map((l): string => l.id);
+  const fora: Situacao[] = [];
+  for (const id of empresas) {
+    const soEla: SoEmpresas = (col) => sql`and ${sql.raw(col)} = ${id}::uuid`;
+    fora.push(
+      ...(await ouComoEstao(db, soEla, 'casos de uma empresa', ['dados_caso'], async () => {
+        const casos = await casosInteiros(db, id, await lerCasos(db, id, correndo), agora);
+        const niveis = linhas(await db.execute(sql`select p.id::text as id, ${nivelDe('p.criado_por')} as nivel from dados_caso p where p.tenant_id = ${id}::uuid and p.id = any(${uuids(casos.map((x) => x.c.id))})`));
+        const nivel = new Map(niveis.map((l) => [l.id as string, (l.nivel ?? null) as string | null]));
+        return casos.flatMap(({ c, feitos, envios }) =>
+          situacoesDoCaso({ c, faltam: quantosFaltam(c, feitos), faltaADms: pedeADms(c.alcance) && !avisouADms(envios), abriuNivel: nivel.get(c.id) ?? null }, agora),
+        );
+      })),
+    );
+  }
+  return fora;
+}
+
+// ── as câmeras e a folha a conferir ───────────────────────────────────────────
+/** As lojas que já conferiram uma vez há mais tempo que o menor intervalo. O dia certo de cada uma quem diz é a regra. */
+async function dasCameras(db: DrizzleDB, so: SoEmpresas, agora: Date): Promise<Situacao[]> {
+  const ate = somarDias(dataNoFuso(agora), 1 - 28 * Math.min(...MESES_DE_NOVO));
+  const lidas = linhas(
+    await db.execute(sql`
+      select p.tenant_id::text as "tenantId", p.unidade_id::text as "unidadeId", u.nome as loja, u.timezone as fuso, p.conferida_em::text as "conferidaEm", aj.perguntar_meses as meses,
+             coalesce(aj.gerente_cameras, true) as gerente
+        from dados_camera_loja p
+        join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
+        join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id and u.deleted_at is null
+        left join dados_ajuste aj on aj.tenant_id = p.tenant_id
+       where p.conferida_em <= ${ate}::date ${so('p.tenant_id')}
+       order by p.tenant_id, p.unidade_id`),
+  );
+  return lidas.flatMap((l) => situacaoDasCamerasDaLoja({ ...l, fuso: l.fuso ?? null, gerente: l.gerente === true } as CamerasParaAvisar, agora) ?? []);
+}
+
+/** A última conferência de cada empresa que já passou de onze meses. */
+async function dasFolhas(db: DrizzleDB, so: SoEmpresas, agora: Date): Promise<Situacao[]> {
+  const ate = somarDias(dataNoFuso(agora), 1 - 28 * (MESES_DA_FOLHA - 1));
+  const lidas = linhas(
+    await db.execute(sql`
+      select x."tenantId", x.dia::text as "conferidaDia"
+        from (select distinct on (p.tenant_id) p.tenant_id::text as "tenantId", p.dia
+                from dados_folha_conferida p join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
+               where true ${so('p.tenant_id')}
+               order by p.tenant_id, p.ordem desc) x
+       where x.dia <= ${ate}::date order by 1`),
+  );
+  return lidas.flatMap((l) => situacaoDaFolhaDaEmpresa({ tenantId: l.tenantId, conferidaDia: l.conferidaDia }, agora) ?? []);
+}
+
+// ── os pedidos ────────────────────────────────────────────────────────────────
 /** Os pedidos que ainda esperam alguém, das empresas que continuam aqui. Loja fechada também: o prazo da lei não fecha com ela. */
 async function pedidosAbertos(db: DrizzleDB, so: SoEmpresas): Promise<PedidoParaAvisar[]> {
   const lidos = linhas(

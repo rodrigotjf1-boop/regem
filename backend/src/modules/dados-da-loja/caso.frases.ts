@@ -116,10 +116,13 @@ export function faixaDoCaso(c: CasoComConta, eu: string): Faixa {
   return { tom: 'ok', titulo: 'O caso está guardado', texto: fica };
 }
 
+/** Como o presidente soube do caso: recebeu a mensagem do Mister, ou foi ele que abriu. */
+export type ComoSabe = 'recebeu' | 'abriu';
+const JA_SABE: Record<ComoSabe, string> = { recebeu: 'O presidente já recebeu o aviso.', abriu: 'Quem abriu o caso foi o presidente.' };
 /** A faixa da gerência: só os passos. O prazo, a decisão e o que estava nele são do presidente (CD-13). */
-export function faixaDaGerencia(c: CasoComConta, faltam: number, avisado: boolean): Faixa {
+export function faixaDaGerencia(c: CasoComConta, faltam: number, sabe: ComoSabe | null): Faixa {
   if (!faltam) return { tom: 'ok', titulo: 'Os passos estão feitos', texto: 'O resto é com o presidente.' };
-  return { tom: 'crit', titulo: SUMIU(c), texto: `Faça nesta ordem. ${avisado ? 'O presidente já recebeu o aviso.' : 'Fale também com o presidente.'}` };
+  return { tom: 'crit', titulo: SUMIU(c), texto: `Faça nesta ordem. ${sabe ? JA_SABE[sabe] : 'Fale também com o presidente.'}` };
 }
 
 // ── os passos ─────────────────────────────────────────────────────────────────
@@ -178,6 +181,12 @@ export interface PrazoNaTela extends LinhaDaLista { botao: 'dms' | 'declarei' | 
 /** O contrato da DMS com o iFood é sobre dado de cliente: o caso que só tem equipe ou candidato não pede o aviso a ela. */
 export const pedeADms = (a: Alcance): boolean => !a.grupos.length || a.grupos.some((g) => g === 'clientes' || g === 'conversas' || g === 'notas');
 
+/** Até quando avisar a DMS: "hoje, às 22:05", "quarta, 19/05, às 22:05". */
+export function quandoADms(c: CasoComConta): string {
+  const ate = naHoraDaLoja(c, c.prazos.dmsAte);
+  return ate.dia === c.hoje ? `hoje, às ${ate.hora}` : emQue(ate, c.hoje);
+}
+
 export function osPrazos(c: CasoComConta, envios: readonly EnvioDoCaso[], agora: Date): PrazoNaTela[] {
   const { hoje, prazos: p } = c;
   const linha = (id: string, titulo: string, texto: string, tom: Tom, marca: string, botao: PrazoNaTela['botao'] = null): PrazoNaTela => ({ id, titulo, texto, tom, marca, botao });
@@ -186,8 +195,7 @@ export function osPrazos(c: CasoComConta, envios: readonly EnvioDoCaso[], agora:
   const dms = avisouADms(envios);
   if (dms) l.push(linha('dms', 'Avisar a DMS', feitoEm(naHoraDaLoja(c, dms.em).dia), 'ok', 'Feito'));
   else if (pedeADms(c.alcance)) {
-    const ate = naHoraDaLoja(c, p.dmsAte);
-    const quando = ate.dia === hoje ? `hoje, às ${ate.hora}` : emQue(ate, hoje);
+    const quando = quandoADms(c);
     const passou = p.dmsAte < agora;
     l.push(linha('dms', 'Avisar a DMS', passou ? `Era até ${quando}. Avise agora` : `Até ${quando}`, passou ? 'crit' : 'warn', passou ? 'Passou' : 'Falta', 'dms'));
   }

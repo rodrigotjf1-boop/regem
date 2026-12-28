@@ -3,16 +3,22 @@ import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFuso } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { lerAdvogado } from '../governo/governo.comum';
 import { TEXTOS, conflito, exigirPresidente, nomeDoAutor, recusar } from './dados.comum';
 import { diaCurto } from './dados.frases';
 import { DIAS_DA_LEI } from './dados.regras';
 import type { SalvarAjustesDto } from './dto/dados-da-loja.dto';
 import { OsAjustes, lerAjustes } from './os-ajustes';
+import { AvisosNosAjustes, QuemRecebeService } from './quem-recebe.service';
 import { VezDoPedidoService } from './vez-do-pedido.service';
 
 export interface AjustesNaTela extends OsAjustes {
   /** Os da lei: a loja não muda. */
   diasDaLei: number;
+  /** O advogado que ajuda a decidir, quando vaza. O contato muda em outra porta, com o PIN. */
+  advogado: string | null;
+  /** Os avisos do Mister que esta tela mostra, como estão agora. Eles mudam em Mister › Avisos e relatórios. */
+  avisa: AvisosNosAjustes;
   versao: number;
   quem: string | null;
   quando: string | null;
@@ -25,12 +31,14 @@ export class AjustesDosDadosService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly vez: VezDoPedidoService,
+    private readonly recebe: QuemRecebeService,
   ) {}
 
   async ver(u: AuthUser, agora = new Date()): Promise<AjustesNaTela> {
     exigirPresidente(u);
     const { em, ...a } = await lerAjustes(this.db, u.tenantId);
-    return { ...a, diasDaLei: DIAS_DA_LEI, quando: em ? diaCurto(dataNoFuso(em), dataNoFuso(agora)) : null };
+    const advogado = (await lerAdvogado(this.db, u.tenantId))?.escritorio ?? null;
+    return { ...a, diasDaLei: DIAS_DA_LEI, advogado, avisa: await this.recebe.nosAjustes(u.tenantId), quando: em ? diaCurto(dataNoFuso(em), dataNoFuso(agora)) : null };
   }
 
   /** Só o que a pessoa mudou vem no corpo; o que não vem fica como está (V16). Quem salva por cima de outro recebe os de agora. */

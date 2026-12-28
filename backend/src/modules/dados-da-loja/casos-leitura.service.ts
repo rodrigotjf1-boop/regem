@@ -20,6 +20,7 @@ import { Faixa, LinhaDeDados, Tom, diaComSemana, naLoja, quandoFoi } from './dad
 import { aEquipeQuePodeVer } from './cameras-lidas';
 import { deQuemFala } from './de-quem-fala';
 import { EXTENSAO, Papel } from './papeis.service';
+import { QuemRecebeService } from './quem-recebe.service';
 import { quemOlha } from './vez-do-caso.service';
 import { GrupoDeDado, OQueHouve, SituacaoDoCaso, compararCasos } from './vazamento.regras';
 
@@ -49,6 +50,8 @@ export interface OpcoesDoCaso extends AgoraNaLoja {
   equipe: { id: string; nome: string; detalhe: string }[];
   /** Vazio também para quem não abre "Servidor local": a lista de aparelhos é de lá. */
   aparelhos: AparelhoDaLoja[];
+  /** O Mister avisa o presidente quando este caso for aberto? Nulo: quem abre é o presidente. */
+  avisa: boolean | null;
 }
 
 interface DoCasoNaTela {
@@ -101,7 +104,10 @@ export interface CasoDoPresidente extends DoCasoNaTela {
  */
 @Injectable()
 export class CasosLeituraService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    private readonly recebe: QuemRecebeService,
+  ) {}
 
   async listar(u: AuthUser, unidade: string | null, agora = new Date()): Promise<ListaDeCasos> {
     const { lojas, onde } = await recorteDe(this.db, u, unidade);
@@ -128,6 +134,7 @@ export class CasosLeituraService {
     const relogio = this.agoraNaLoja(agora, loja.fuso);
     return {
       lojaId: loja.id, ...relogio, equipe: await aEquipeQuePodeVer(this.db, u, loja.id), aparelhos: abreOsAparelhos(u) ? await osAparelhos(this.db, u.tenantId, loja, relogio.hoje) : [],
+      avisa: await this.recebe.doCaso(u, loja.id),
     };
   }
 
@@ -140,7 +147,7 @@ export class CasosLeituraService {
     const anexos = (await lerAnexos(this.db, u.tenantId, c.id)).filter((a) => presidente || a.tipo === 'boletim');
     const comum: DoCasoNaTela = {
       id: c.id, numero: c.numero, versao: c.versao, titulo: tituloDoCaso(c), cabeca: cabecaDoCaso(c, eu),
-      faixa: presidente ? faixaDoCaso(c, eu) : faixaDaGerencia(c, quantosFaltam(c, feitos), false),
+      faixa: presidente ? faixaDoCaso(c, eu) : faixaDaGerencia(c, quantosFaltam(c, feitos), await this.recebe.presidenteSabe(c)),
       passos: osPassos(c, feitos, quemOlha(u)),
       fotos: c.oQue === 'aparelho' ? { tem: c.fotosNele } : null,
       quemUsava: c.usavaId ? { nome: c.usavaNome ?? '', voce: c.usavaId === eu } : null,

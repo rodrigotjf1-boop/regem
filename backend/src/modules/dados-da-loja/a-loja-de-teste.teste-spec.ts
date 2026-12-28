@@ -96,11 +96,11 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   // "Perdi o celular" é do Mister e se pega na hora, como no app: aqui, o serviço de verdade dele.
   const perdiOCelular = new MisterVinculoService(db, new MisterNumeroService(db), auditoria);
   return {
-    db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez),
+    db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez, recebe),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
     volta: new VoltaDosDadosService(db), cameras: new CamerasService(db, vez, new VencimentoRegrasService(db)), folha: new FolhaService(db, vez, leitura),
-    casos: new CasosService(db, vezDoCaso, pin, new EquipamentoService(db, auditoria), { get: () => perdiOCelular } as any), casosLeitura: new CasosLeituraService(db),
+    casos: new CasosService(db, vezDoCaso, pin, new EquipamentoService(db, auditoria), { get: () => perdiOCelular } as any), casosLeitura: new CasosLeituraService(db, recebe),
     casoEnvios: new CasoEnviosService(db, vezDoCaso, pin), advogado: new AdvogadoDosDadosService(db, auditoria, pin),
   };
 }

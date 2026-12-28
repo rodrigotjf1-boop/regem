@@ -9,7 +9,7 @@
 
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
-import { ehAvisoDosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
+import { ehAvisoDosDados, soDoPresidenteNosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
@@ -706,6 +706,33 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Dados e câmeras, CD2 e CD3 (`mister-avisos-dos-casos.ts`). Comuns: "Sempre avisa" no caso de vazamento espera o sim do dono.
+  {
+    tipo: 'dados_caso',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Sumiu um aparelho ou vazou um dado',
+    descricao:
+      'Quando alguém da loja abre um caso: celular ou computador que sumiu, WhatsApp clonado, dado com a pessoa errada. Chega na hora, de dia ou de noite, e volta às 9:00 da manhã seguinte, do último dia seguro e do último dia de avisar as pessoas e a ANPD. Sem o nome de ninguém. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'dados_cameras',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Conferir as câmeras da loja',
+    descricao:
+      'Pergunta se as câmeras, a placa e quem vê as imagens ainda são os mesmos, de tantos em tantos meses: quantos, você escolhe em Configurações › Dados e câmeras. Se o gerente não cuida das câmeras da loja dele, vai ao presidente.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'dados_folha',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Conferir a folha do que a loja guarda',
+    descricao: 'Uma vez por ano, quinze dias antes do dia de conferir de novo a folha de Configurações › Dados e câmeras. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`, "No celular" e Ajustes; CN-10 a CN-12). Texto fixo, sem IA. A tela só os
   // mostra com `CONCILIACAO` ligada; os dias de espera, o valor mínimo e o dia de lembrar são os da conciliação.
   {
@@ -999,7 +1026,7 @@ const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornece
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
-  if (ehAvisoDosDados(tipo)) return tipo === 'dados_pedido_pronto' ? ['presidente'] : ['presidente', 'gerente'];
+  if (ehAvisoDosDados(tipo)) return soDoPresidenteNosDados(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
@@ -1156,7 +1183,7 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Dados pessoais da loja (CD1): o pedido de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é o prazo dele.
     if (ehAvisoDosDados(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
-        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'dados_pedido_pronto' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${soDoPresidenteNosDados(tipo) ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
     // Saúde e segurança (SS1): a data do exame de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é a marca seguinte.
     if (ehAvisoDaSaude(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
@@ -2442,6 +2469,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   papel_mandado: '📄',
   dados_parte_da_loja: '🔐',
   dados_pedido_pronto: '🔐',
+  dados_caso: '🚨',
+  dados_cameras: '📷',
+  dados_folha: '🔐',
   saude_lembrete: '📅',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',

@@ -1058,8 +1058,8 @@ export class MisterAvisosService implements OnModuleInit {
     // 18b) O leitor de documentos (LD3 e LD4; protótipo `regem-leitor-de-documentos.html`): o papel que o gerente mandou ao presidente e
     //      o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
     fora.push(...(await situacoesDoLeitor(this.db, so, (tenantId, unidadeId) => this.modulos.ativo(tenantId, unidadeId, MODULO).catch(() => false), agora)));
-    // 18c) Os pedidos de dados (CD1; protótipo `regem-dados-da-loja.html`): o último dia seguro (obrigatório), a parte da gerência e o
-    //      que está pronto para o presidente. Sem pedido aberto, nada; a leitura que falha não fecha o que está aberto.
+    // 18c) Dados e câmeras (protótipo `regem-dados-da-loja.html`): os pedidos de dados (CD1; o último dia seguro é obrigatório), o caso de
+    //      vazamento, as câmeras e a folha a conferir (CD2 e CD3, comuns). A leitura que falha não fecha o que está aberto.
     fora.push(...(await situacoesDosDados(this.db, so, agora)));
     // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
     //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
