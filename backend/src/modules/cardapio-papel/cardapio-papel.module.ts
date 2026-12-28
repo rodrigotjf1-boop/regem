@@ -6,5 +6,6 @@ import { CardapioPapelService } from './cardapio-papel.service';
 @Module({
   controllers: [CardapioPapelController],
   providers: [CardapioPapelService],
+  exports: [CardapioPapelService],
 })
 export class CardapioPapelModule {}

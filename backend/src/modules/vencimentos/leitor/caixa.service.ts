@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { AuthUser } from '../../../auth/auth-user';
 import { idDoAutor, nomeDoAutor } from '../../../common/autor-da-acao';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { acaoDoPapelDeFiscal } from '../../fiscalizacao/alinhar';
 import { sha256, type MimeDoPapel } from '../arquivo-do-papel';
 import { LIMITE_DO_PAPEL, tipoDePapel } from '../vencimentos.regras';
 import { fotosEmPdf } from './pdf-minimo';
@@ -336,7 +337,7 @@ export class CaixaDoPresidenteService {
       atorId: idDoAutor(user),
       atorPerfil: user.categoria,
       tipo: 'gestao',
-      acao,
+      acao: acaoDoPapelDeFiscal(acao, detalhe.tipo),
       entidadeTipo: 'vencimento_mandado',
       entidadeId,
       detalhe,

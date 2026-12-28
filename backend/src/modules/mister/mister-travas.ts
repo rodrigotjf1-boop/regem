@@ -44,6 +44,9 @@ export const GUARDADO_COM_O_MISTER_PARADO = 'guardado: o Mister estava parado';
  * último dia seguro para responder a uma nota (`nota_compra_dia_seguro`) — depois do prazo, a compra passa a valer como feita. O repasse
  * retido da conciliação (CN5): o protótipo aprovado diz que ele sempre avisa (CN-11). O da agenda de impostos e obrigações (O3, AO-9): o
  * último dia seguro do que se paga e tem multa, uma vez por obrigação (`obrigacao_dia_seguro`).
+ *
+ * `fiscal_na_loja` (o fiscal na loja; o protótipo diz que ele sempre avisa) espera o sim do dono: com ele, é uma linha a mais nesta lista. O último dia seguro do papel do
+ * fiscal também espera: a linha dele é em `CATEGORIAS_DA_LEI` (`vencimentos.regras.ts`).
  */
 export const AVISOS_OBRIGATORIOS = [
   'servidor_sem_sinal',

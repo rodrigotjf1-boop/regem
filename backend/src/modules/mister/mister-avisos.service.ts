@@ -147,6 +147,8 @@ import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIr
 import { situacoesDasContas } from './mister-avisos-contas.leitura';
 import { AVISOS_DO_LEITOR, botoesDoAvisoDoLeitor, ehAvisoDoLeitor, guardouAConta, leitorPelaConexao, leitorPodeIrA } from './mister-avisos-leitor';
 import { situacoesDoLeitor } from './mister-avisos-leitor.leitura';
+import { AVISOS_DA_FISCALIZACAO, ehAvisoDaFiscalizacao, fechouNaFiscalizacao, fiscalizacaoPodeIrA } from './mister-avisos-fiscalizacao';
+import { papeisDeFiscal, SEM_OS_DO_FISCAL, situacoesDaFiscalizacao } from './mister-avisos-fiscalizacao.leitura';
 import { AVISOS_DOS_DADOS, CHAVE_DOS_DADOS, dadosPodeIrA } from './mister-avisos-dados-da-loja';
 import { situacoesDosDados } from './mister-avisos-dados-da-loja.leitura';
 import { AVISOS_DA_SAUDE, saudePodeIrA } from './mister-avisos-saude';
@@ -273,6 +275,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DO_FISCAL,
   // Vencimentos (V1): o papel renovado, apagado ou com a data mudada sai calado — a baixa foi feita por alguém na tela.
   ...TIPOS_DE_VENCIMENTO,
+  // Quando o fiscal chega (QF1 e QF2): a visita que acabou, o papel conferido e a decisão anotada também. Quem fez viu na tela.
+  ...AVISOS_DA_FISCALIZACAO,
   // Contas a pagar (C3): a conta paga, liberada, descartada ou que chegou sai calada — quem resolveu já teve a resposta.
   ...TIPOS_DAS_CONTAS,
   // Leitor de documentos (LD3 e LD4): o papel que saiu da caixa já teve a resposta, e a conta do mês deixa de ser novidade.
@@ -601,6 +605,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Leitor de documentos (LD3): o papel mandado, também. A agenda de obrigações (O3), inteira.
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
+    // Quando o fiscal chega (QF1 e QF2), também.
+    if (!fiscalizacaoPodeIrA(a, v!.nivel)) return false;
     // Dados pessoais da loja (CD1): o pedido pronto, também.
     if (!dadosPodeIrA(a, v!.nivel)) return false;
     // Saúde e segurança (SS1): o de quem é gerente, também.
@@ -616,6 +622,8 @@ export class MisterAvisosService implements OnModuleInit {
       // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
       a.situacao === 'aberto' || a.tipo === 'consumo_fora_do_normal'
         ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: (ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo)) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
+        : ehAvisoDaFiscalizacao(a.tipo)
+          ? fechouNaFiscalizacao(a)
         : a.tipo === 'papel_mandado'
           ? TEXTOS_DO_PAPEL.saiuDaCaixa
           : ehAvisoDaManutencao(a.tipo)
@@ -1055,6 +1063,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
     fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    // 18a) Quando o fiscal chega (QF1 e QF2; protótipo `regem-quando-o-fiscal-chega.html`): a visita aberta na loja, a decisão que não chegou e, sem o leitor, o papel que
+    //      espera o presidente. Só com `FISCALIZACAO` ligada; o último dia seguro do papel é o aviso acima.
+    fora.push(...(await situacoesDaFiscalizacao(this.db, so, agora)));
     // 18b) O leitor de documentos (LD3 e LD4; protótipo `regem-leitor-de-documentos.html`): o papel que o gerente mandou ao presidente e
     //      o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
     fora.push(...(await situacoesDoLeitor(this.db, so, (tenantId, unidadeId) => this.modulos.ativo(tenantId, unidadeId, MODULO).catch(() => false), agora)));
@@ -1195,10 +1206,14 @@ export class MisterAvisosService implements OnModuleInit {
    *
    * Com o leitor ligado (LD1), o papel com várias datas sai daqui e vai por `papeisComVariasDatas`: o aviso é o da data que
    * vale. O papel de uma data só, ou só com datas que informam, continua pelo `vence_em` dele.
+   *
+   * Com a Fiscalização ligada (QF1), o papel do fiscal sai com as duas datas dela, e só por `papeisDeFiscal`: fora das outras duas consultas.
    */
   private async vencimentosNasSituacoes(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
     try {
-      const comDatas = leitorLigado() ? await this.papeisComVariasDatas(so, agora) : null;
+      const doFiscal = await papeisDeFiscal(this.db, so, agora);
+      const semEles = doFiscal ? SEM_OS_DO_FISCAL : sql``;
+      const comDatas = leitorLigado() ? await this.papeisComVariasDatas(so, agora, semEles) : null;
       // O aditivo não avisa à parte: quem avisa é o contrato, com a data que o aditivo mudou.
       const vence = sql.raw(comDatas ? 'coalesce(ad.vence_em, p.vence_em)' : 'p.vence_em');
       const folga = sql.raw(comDatas ? 'coalesce(ad.folga_dias, p.folga_dias)' : 'p.folga_dias');
@@ -1218,9 +1233,9 @@ export class MisterAvisosService implements OnModuleInit {
                        and p.encerrado_em is null ${semOsAditivos}`
                  : sql``
              }
-             ${so('p.tenant_id')}`),
+             ${semEles} ${so('p.tenant_id')}`),
       );
-      const fora: Situacao[] = (comDatas ?? []).flatMap((p) => situacoesDasDatas(p, agora));
+      const fora: Situacao[] = [...(comDatas ?? []), ...(doFiscal ?? [])].flatMap((p) => situacoesDasDatas(p, agora));
       for (const p of papeis) {
         const s = situacaoDoVencimento({ ...p, folgaDias: Number(p.folgaDias) || 0, loja: String(p.loja ?? '') }, agora);
         if (s) fora.push(s);
@@ -1246,9 +1261,9 @@ export class MisterAvisosService implements OnModuleInit {
    * Os papéis lidos que têm várias datas (leitor de documentos, LD1; mig 617), com as datas e os dois ajustes de "avisar antes".
    * O filtro só tira o que está longe; quem decide é o `situacoesDasDatas`, com o dia de cada loja. A conta de luz, água ou gás
    * que já venceu fica de fora: há uma por mês e o Regem não sabe por aqui se ela foi paga. O auto com a defesa entregue ou a
-   * multa paga também: não há mais o que avisar. `null` = banco sem a 617.
+   * multa paga também: não há mais o que avisar. `sem`: os que já saem por outra leitura (os do fiscal). `null` = banco sem a 617.
    */
-  private async papeisComVariasDatas(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<PapelComDatas[] | null> {
+  private async papeisComVariasDatas(so: (col: string) => ReturnType<typeof sql>, agora: Date, sem: ReturnType<typeof sql>): Promise<PapelComDatas[] | null> {
     const hoje = dataNoFuso(agora);
     const contas = sql.join(TIPOS_COM_FICHA.filter((t) => consumoDoTipo(t)).map((t) => sql`${t}`), sql`, `);
     try {
@@ -1270,7 +1285,7 @@ export class MisterAvisosService implements OnModuleInit {
                 from (${datasQueValem}) x) d
             left join vencimento_leitura_ajuste a on a.tenant_id = p.tenant_id
            where p.situacao = 'guardado' and p.apagado_em is null and p.substituido_em is null and p.encerrado_em is null
-             and d.datas is not null and (d.perto or p.tipo = 'aluguel') ${semOsAditivos}
+             and d.datas is not null and (d.perto or p.tipo = 'aluguel') ${semOsAditivos} ${sem}
              and (p.tipo not in (${contas}) or d.ultima >= ${somarDias(hoje, -1)}::date)
              ${so('p.tenant_id')}`),
       ).map((p) => ({ ...p, loja: String(p.loja ?? ''), avisoAluguelMeses: Number(p.avisoAluguelMeses), avisoSeguroDias: Number(p.avisoSeguroDias) }) as PapelComDatas);
@@ -2471,6 +2486,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
+        // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
+        ...AVISOS_DA_FISCALIZACAO,
       ];
       const abertos = linhas(
         await this.db.execute(sql`
@@ -2574,6 +2591,7 @@ export class MisterAvisosService implements OnModuleInit {
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
       vencimentoPodeIrA(a, l.nivel) &&
+      fiscalizacaoPodeIrA(a, l.nivel) &&
       notaPodeIrA(a, l.nivel) &&
       fiscalPodeIrA(a, l.nivel) &&
       contaPodeIrA(a, l.nivel) &&

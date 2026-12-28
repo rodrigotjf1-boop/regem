@@ -223,7 +223,9 @@ export const TEXTOS_DO_VENCIMENTO = {
   /** `semNovo`: o auto de infração e a conta não têm papel novo a pedir (`semPapelNovo`). */
   resolvendo: (nome: string, desde: string, semNovo = false) => `Anotei: ${nome} está em andamento desde ${desde}.${semNovo ? '' : PEDE_O_PAPEL_NOVO}`,
   jaEstava: (nome: string, desde: string | null, semNovo = false) => `${nome} já estava em andamento${desde ? ` desde ${desde}` : ''}.${semNovo ? '' : PEDE_O_PAPEL_NOVO}`,
-  ver: (nome: string, link: string) => `${nome} está em Vencimentos: ${link}`,
+  ver: (nome: string, link: string, onde = 'Vencimentos') => `${nome} está em ${onde}: ${link}`,
+  /** Quando o fiscal chega (QF1): "Estou resolvendo" não para o prazo do papel do fiscal, e o papel dele não se renova. */
+  prazoDoFiscal: 'O prazo continua correndo. Quando entregar, anote o protocolo em Vencimentos › Fiscalização: é ele que para a conta.',
   naoAchado: 'Não achei esse papel. Ele pode ter sido renovado ou apagado: confira em Vencimentos.',
   semPrazo: 'Esse papel não está esperando renovação: confira em Vencimentos.',
   /** O auto com a defesa entregue ou a multa paga (leitor de documentos). */

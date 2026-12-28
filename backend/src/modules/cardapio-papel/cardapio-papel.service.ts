@@ -100,6 +100,18 @@ export class CardapioPapelService {
     };
   }
 
+  /**
+   * O cardápio que está na mesa, para quem precisa saber se ele está em dia (o fiscal do Procon pede): as folhas que a loja ainda usa. Com uma delas errada, é a data
+   * dela que volta. A empresa que nunca imprimiu não lê o cadastro.
+   */
+  async folhaEmUso(tenantId: string): Promise<{ saiuEm: string; mudou: boolean; taxaServico: boolean } | null> {
+    const folhas = (await this.ultimasFolhas(tenantId)).filter((f) => f.opcoes.tipo === 'mesa' && !f.dispensada).sort((a, b) => (a.instante < b.instante ? 1 : -1));
+    if (!folhas.length) return null;
+    const cadastro = await this.lerCadastro(tenantId);
+    const errada = folhas.find((f) => papelErrado(mudancasDaFolha(f.precos, cadastro, f.opcoes)));
+    return { saiuEm: (errada ?? folhas[0]).saiuEm, mudou: !!errada, taxaServico: folhas.some((f) => f.opcoes.taxaServico) };
+  }
+
   /** Monta e devolve o arquivo da folha, e guarda os preços que ela escreveu. */
   async gerar(user: AuthUser, unidadeId: string | null, corpo: unknown): Promise<ArquivoDaFolha> {
     const opcoes = lerOpcoesDaFolha(corpo);

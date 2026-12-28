@@ -166,6 +166,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // Dados pessoais da loja, CD1 (26/12): a parte da gerência num pedido de dados, e o que já é do presidente.
       'dados_parte_da_loja',
       'dados_pedido_pronto',
+      // Quando o fiscal chega, QF1 e QF2 (27/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `FISCALIZACAO`.
+      'fiscal_na_loja',
+      'papel_do_fiscal',
       // Conciliação, fase CN5 (25/12): só ao presidente, e o repasse retido é obrigatório; a tela só os mostra com `CONCILIACAO`.
       'conciliacao_nao_caiu',
       'conciliacao_taxa',

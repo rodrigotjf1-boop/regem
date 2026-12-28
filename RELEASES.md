@@ -22,6 +22,27 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Quando o fiscal chega, fases QF1 e QF2: o papel que o fiscal deixa, com o último dia e o dia seguro, e "O fiscal está aqui" (28/12; mig 633, só nuvem) —
+  depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip`
+  nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem a parte nova de Vencimentos. O único arquivo de lá que mudou é a lista
+  `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  Com ela ligada: Vencimentos › Fiscalização. O presidente vê cada papel com as duas datas e a conta delas, "O que pede você", "Os próximos dias", "Anotar o
+  protocolo", "Chegou a decisão" e o que a loja tem de arrumar, que vira tarefa da loja; o gerente vê só as visitas da loja dele e a parte que é dele. "O
+  fiscal está aqui" é para usar com o fiscal ao lado: quem veio, o que fazer, o que não fazer e os papéis para mostrar. O auto de infração que já está em
+  Vencimentos aparece lá sem ninguém digitar de novo.
+  **Dois avisos novos do Mister, ligados de fábrica e só ao presidente** (Mister › Avisos e relatórios, em "Documentos e dinheiro"): "O fiscal chegou à loja", em até
+  um minuto, e "Papel do fiscal que espera o presidente", que pergunta a cada 30 dias se a decisão chegou. Eles só aparecem com a peça ligada. O último dia seguro
+  do auto continua no aviso de Vencimentos.
+  **O que muda em Vencimentos quando ela é ligada:** o dia seguro do auto passa a ser o da Fiscalização (5 dias antes para o advogado, 3 para a contabilidade),
+  também nos que já estão guardados, em até 15 minutos; a folga dele se muda em Fiscalização › Ajustes; e na gaveta dele entra "Abrir em Fiscalização" e sai "Já
+  renovei". Desligar depois não devolve a folga de antes.
+  **Para começar:** (1) o contato do advogado (Vencimentos › Caixas do governo › Ajustes, da peça das certidões) e o do contador (Financeiro › Impostos e obrigações ›
+  Ajustes, da agenda): sem eles, a tela diz "o advogado" e "a contabilidade", e a mensagem pronta abre sem o destinatário; (2) Fiscalização › Ajustes: de quantos dias
+  cada um precisa, e se o gerente abre os papéis para mostrar; (3) o WhatsApp do presidente ligado em Mister › Pessoas: sem ele o aviso da chegada não sai, e a tela
+  da loja manda ligar para o presidente; (4) mostrar "O fiscal está aqui" ao gerente de cada loja antes do dia em que ele precisar.
+  Funciona com o leitor de documentos desligado: a pessoa confere o papel à mão. Sem outra variável, sem APK, sem IA e sem custo fixo (a mensagem do Mister fora das
+  24 horas é cobrada pela Meta, como as outras). **Com a peça desligada, nada muda na tela nem nos avisos.**
+
 - **O total decide o fechamento, e a sangria diz para que é o dinheiro (27/12; mig 640, das duas pontas) — depois do `.exe` 1.30.24; PEDE
   `.zip` E `.exe`** (as duas tabelas novas entram no `sync-config` e no `backend/edge/sync-daemon.mjs`, e só descem para a loja). O caixa roda no servidor
   da loja: **até a 1.30.25, nada muda no caixa da loja com servidor.** A nuvem recebe com o deploy do merge (a mig 640 aplicada antes: a conferência dela

@@ -21,7 +21,11 @@ async function recebe(nivel: 'presidente' | 'gerente', db: DrizzleDB, modulos: M
   if (modulos && !(await modulos.ativo(tenantId, lojaId, 'mister'))) return false;
   const [salva] = linhas(await db.execute(sql`select ligado, destinos from mister_aviso_regra where tenant_id = ${tenantId}::uuid and tipo = ${tipo}`));
   const regra = regraQueVale(tipo, (salva ?? null) as Partial<RegraDoAviso> | null);
-  if (!regra.ligado || !regra.destinos.includes(nivel)) return false;
+  return regra.ligado && regra.destinos.includes(nivel) && alguemNoWhatsapp(nivel, db, tenantId, lojaId, tipo);
+}
+
+/** Alguém deste nível tem o WhatsApp ligado ao Mister para receber este aviso? Não olha o módulo nem a regra da empresa: quem pergunta por uma loja usa os dois de baixo. */
+export async function alguemNoWhatsapp(nivel: 'presidente' | 'gerente', db: DrizzleDB, tenantId: string, lojaId: string | null, tipo: TipoDeAviso): Promise<boolean> {
   const alguem = linhas(
     await db.execute(sql`
       select 1 from mister_vinculo g
