@@ -712,7 +712,7 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Documentos e dinheiro',
     titulo: 'Sumiu um aparelho ou vazou um dado',
     descricao:
-      'Quando alguém da loja abre um caso: celular ou computador que sumiu, WhatsApp clonado, dado com a pessoa errada. Chega na hora, de dia ou de noite, e volta às 9:00 da manhã seguinte, do último dia seguro e do último dia de avisar as pessoas e a ANPD. Sem o nome de ninguém. Vai só ao presidente.',
+      'Quando alguém da loja abre um caso: celular ou computador que sumiu, WhatsApp clonado, dado com a pessoa errada. Chega na hora, de dia ou de noite (no seu horário de ficar quieto, logo depois dele), e volta às 9:00 da manhã seguinte, do último dia seguro e do último dia de avisar as pessoas e a ANPD. Sem o nome de ninguém. Vai só ao presidente.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },

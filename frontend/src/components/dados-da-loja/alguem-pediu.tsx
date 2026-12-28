@@ -16,7 +16,7 @@ import { texto2 } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { BuscaDaEquipe, JaTemIgual, pedidoIgual, type PedidoIgual } from './dialogos-da-loja';
-import { Campo, CampoDoDia, Escolhas, ligado, useEnvio, type DoDialogo } from './pecas';
+import { Campo, CampoDoDia, Escolhas, ligado, recadoDoPe, useEnvio, type DoDialogo } from './pecas';
 
 const SELECIONA = 'flex h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2';
 
@@ -55,13 +55,14 @@ export function AlguemPediu({
   const hojeLa = lojas.find((l) => l.id === f.lojaId)?.hoje ?? hoje;
   const falta = faltaNoPedido(f, hojeLa);
   const erro = tentou ? falta : {};
+  const recado = recadoDoPe(erro, envio.erro);
   const cadastro = pedeCadastro(f);
   const daEquipe = f.quem === 'equipe' && presidente;
 
   const guardar = () => {
     setTentou(true);
     setIgual(null);
-    if (Object.keys(falta).length) return envio.setErro('Confira os campos marcados.');
+    if (Object.keys(falta).length) return envio.setErro('');
     void envio.mandar(
       () => apiDados.criar(corpoDoPedido(f, chave)),
       (r) => {
@@ -218,9 +219,9 @@ export function AlguemPediu({
         />
         <p className={`text-xs ${texto2}`}>Não peça foto de documento.</p>
         {igual && <JaTemIgual igual={igual} aoAbrir={aoAbrir} />}
-        {envio.erro && (
+        {recado && (
           <Faixa tom="critico" aoVivo>
-            {envio.erro}
+            {recado}
           </Faixa>
         )}
       </form>

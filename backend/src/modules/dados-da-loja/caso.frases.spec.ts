@@ -76,7 +76,7 @@ describe('o caso de vazamento, contra o desenho', () => {
     expect(faixaDoCaso(c, 'eu')).toEqual(faixaDoDesenho(p['z-faixa']));
     expect(osPassos(c, feitosAte(5), EU).map((x) => [x.titulo, x.texto, x.marca])).toEqual(listaDoDesenho(p['z-passos']).map((x) => [x.titulo, x.texto, x.marca]));
     expect(osPrazos(c, [envio()], agora).map((x) => ({ titulo: x.titulo, texto: x.texto, tom: x.tom, marca: x.marca }))).toEqual(listaDoDesenho(p['z-prazos']));
-    expect(osPrazos(c, [envio()], agora).map((x) => x.botao)).toEqual([null, null, 'declarei', 'completei']);
+    expect(osPrazos(c, [envio()], agora).every((x) => x.botao === null)).toBe(true);
     expect(oQueEstavaNele(c, evento({ detalhe: { tem: false } }), 'eu').map((x) => ({ titulo: x.titulo, texto: x.texto, tom: x.tom, marca: x.marca }))).toEqual(
       listaDoDesenho(p['z-tinha']).map((x) => ({ ...x, texto: comoEscrevo(x.texto) })),
     );

@@ -16,7 +16,7 @@ import { texto2 } from '@/components/ui/lista';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { BOTAO_DO_PE, Faixa, Marca, Secao } from '@/components/financeiro/contas/pecas';
-import { Campo, CampoDoDia, Escolhas, ligado, useEnvio, type DoDialogo } from './pecas';
+import { Campo, CampoDoDia, Escolhas, ligado, recadoDoPe, useEnvio, useTentativa, type DoDialogo } from './pecas';
 
 // "MUDAR" AS CÂMERAS DE UMA LOJA (CD-8 e CD-9): onde tem, quem vê, a placa, quantos dias o gravador guarda, o som e o aviso que a equipe confirmou. A loja
 // inteira vai de uma vez, com a versão que a pessoa viu. O que ela não sabe fica em branco e aparece em "Para acertar", nunca com um valor inventado.
@@ -35,7 +35,7 @@ function comoAbre(loja: CamerasDaLoja, comeco: Comeco): FormDasCameras {
 
 export function MudarCameras({ loja, comeco, aoFechar, aoMudar }: DoDialogo & { loja: CamerasDaLoja; comeco: Comeco }) {
   const [f, setF] = useState<FormDasCameras>(() => comoAbre(loja, comeco));
-  const [tentou, setTentou] = useState(false);
+  const { formulario, tentou, tentar } = useTentativa();
   // O que foi escolhido na lista e ainda não entrou: guardar assim perderia a escolha sem dizer.
   const [quemEscolhido, setQuemEscolhido] = useState('');
   const [placaEscolhida, setPlacaEscolhida] = useState<LugarDaPlaca | ''>('');
@@ -84,10 +84,11 @@ export function MudarCameras({ loja, comeco, aoFechar, aoMudar }: DoDialogo & { 
   const naLista = 'Toque em "Acrescentar" para pôr na lista.';
   const falta: Record<string, string> = { ...faltaNasCameras(f, loja.hoje), ...(f.tem && quemEscolhido ? { quem: naLista } : {}), ...(f.tem && placaEscolhida ? { placa: naLista } : {}) };
   const erro = tentou ? falta : {};
+  const recado = recadoDoPe(erro, envio.erro);
   const guardar = () => {
-    setTentou(true);
+    tentar();
     setMudou(false);
-    if (Object.keys(falta).length) return envio.setErro('Confira os campos marcados.');
+    if (Object.keys(falta).length) return envio.setErro('');
     void envio.mandar(
       () => apiDados.mudarCameras(corpoDasCameras(f, loja.id, loja.versao)),
       () => {
@@ -117,10 +118,10 @@ export function MudarCameras({ loja, comeco, aoFechar, aoMudar }: DoDialogo & { 
       aoFechar={aoFechar}
       rodape={
         <>
-          {envio.erro && (
+          {recado && (
             <div className="w-full">
               <Faixa tom="critico" aoVivo>
-                {envio.erro}
+                {recado}
               </Faixa>
             </div>
           )}
@@ -147,6 +148,7 @@ export function MudarCameras({ loja, comeco, aoFechar, aoMudar }: DoDialogo & { 
       }
     >
       <form
+        ref={formulario}
         id={FORMULARIO}
         className="space-y-5 text-sm"
         noValidate
@@ -155,18 +157,16 @@ export function MudarCameras({ loja, comeco, aoFechar, aoMudar }: DoDialogo & { 
           guardar();
         }}
       >
-        <div className="space-y-1.5">
-          <Escolhas
-            legenda="Esta loja tem câmera?"
-            opcoes={[
-              { v: 'sim', rotulo: 'Tem' },
-              { v: 'nao', rotulo: 'Não tem' },
-            ]}
-            valor={f.tem === null ? null : f.tem ? 'sim' : 'nao'}
-            aoMudar={(v) => mudar({ tem: v === 'sim', ...(v === 'sim' && !f.cameras.length ? { cameras: [cameraEmBranco(uuid())] } : {}) })}
-          />
-          {erro.tem && <p className="text-xs font-semibold text-destructive">{erro.tem}</p>}
-        </div>
+        <Escolhas
+          legenda="Esta loja tem câmera?"
+          opcoes={[
+            { v: 'sim', rotulo: 'Tem' },
+            { v: 'nao', rotulo: 'Não tem' },
+          ]}
+          valor={f.tem === null ? null : f.tem ? 'sim' : 'nao'}
+          aoMudar={(v) => mudar({ tem: v === 'sim', ...(v === 'sim' && !f.cameras.length ? { cameras: [cameraEmBranco(uuid())] } : {}) })}
+          erro={erro.tem}
+        />
         {f.tem === false && tinha && (
           <Faixa tom="aviso">Ao guardar, saem daqui as câmeras, as placas e quem vê. O que já foi conferido continua no histórico.</Faixa>
         )}

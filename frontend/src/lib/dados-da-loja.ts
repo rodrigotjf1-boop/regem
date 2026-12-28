@@ -3,6 +3,7 @@
 // mostra. O `check:dados-da-loja` compara as listas daqui com as do servidor.
 import { telefoneValido } from './br';
 import type { CamerasNaParteDela } from './cameras-da-loja';
+import type { CasoEmPedidos } from './casos-da-loja';
 
 export type TomDoServidor = 'crit' | 'warn' | 'info' | 'ok' | 'neu';
 /** A cor de cada tom nas peças da tela (`Selo`, `Faixa`). */
@@ -52,6 +53,8 @@ export interface ListaDoPresidente {
   lojas: LojaNaTela[];
   oferecerCardapio: boolean;
   guarda: GuardaDoGravador[];
+  /** O que vazou e ainda pede uma decisão: a faixa vem antes da dos pedidos. */
+  casos: { faixa: FaixaDoPedido | null; pede: CasoEmPedidos[] };
   faixa: FaixaDoPedido | null;
   pede: { id: string; nome: string; texto: string }[];
   dias: { id: string; dia: string; texto: string; qual: string; tom: TomDoServidor }[];
@@ -81,6 +84,8 @@ export interface ListaDaGerencia {
   loja: LojaNaTela | null;
   oferecerCardapio: boolean;
   guarda: GuardaDoGravador[];
+  /** Os casos em que ainda falta algum passo na loja. */
+  casos: CasoEmPedidos[];
   /** O que as câmeras da loja pedem a ela. Vazio quando o ajuste deixa as câmeras só com o presidente. */
   cameras: CamerasNaParteDela[];
   partes: ParteDaGerencia[];
@@ -181,6 +186,8 @@ export const FOLGAS: readonly number[] = [3, 5, 7];
 /** Por quantos dias se combina guardar as imagens, e de quantos em quantos meses o Regem pergunta das câmeras. */
 export const GUARDAS_DO_COMBINADO: readonly number[] = [15, 30, 60];
 export const MESES_DE_NOVO: readonly number[] = [3, 6, 12];
+/** Como está um aviso do Mister que só existe por causa daqui. Nulo: o servidor não conseguiu ler agora. */
+export type AvisoDoMister = 'sempre' | 'ligado' | 'ninguem' | 'desligado' | null;
 export interface AjustesDosDados {
   porOnde: PorOndePedem;
   /** O e-mail da loja para esses pedidos. O WhatsApp é o de Configurações › Loja. */
@@ -190,6 +197,10 @@ export interface AjustesDosDados {
   guardaImagemDias: number;
   perguntarMeses: number;
   gerenteCameras: boolean;
+  /** Quem ajuda a decidir num vazamento. Nulo: ninguém cadastrado. */
+  advogado: { nome: string | null } | null;
+  /** Quando alguém abre um caso, e quando a cópia de segurança para. */
+  avisa: { caso: AvisoDoMister; copia: AvisoDoMister };
   diasDaLei: number;
   versao: number;
   quem: string | null;
@@ -345,13 +356,20 @@ export const fraseQueConfirma = (verbo: VerboQueConfirma, numero: number): strin
 export const confirmouEscrevendo = (verbo: VerboQueConfirma, numero: number, escrito: string): boolean =>
   escrito.trim().toLowerCase().replace(/\s+/g, ' ') === fraseQueConfirma(verbo, numero);
 
-/** As recusas em que o pedido, ou a loja em Câmeras, já não está como a pessoa viu: a tela lê de novo e diz como ficou. */
+/** As recusas em que o pedido, o caso ou a loja em Câmeras já não está como a pessoa viu: a tela lê de novo e diz como ficou. */
 export const PEDE_RELER: ReadonlySet<string> = new Set([
   'MUDOU', 'JA_FEITO', 'JA_CONFERIDO', 'JA_SEPARADA', 'FALTA_CONFERIR', 'NAO_CABE', 'CONTAGEM_MUDOU', 'PEDIDO_EM_ANDAMENTO', 'PEDIDO_NAO_ENCONTRADO', 'COPIA_SAIU',
-  'SAIU_DA_LISTA', 'RESPONDA_ANTES', 'FALTA_ACERTAR',
+  'SAIU_DA_LISTA', 'RESPONDA_ANTES', 'FALTA_ACERTAR', 'CASO_NAO_ENCONTRADO', 'JA_AVISADO', 'SEM_ADVOGADO', 'SEM_WHATSAPP', 'SEM_EMAIL',
 ]);
 /** As recusas em que o código que a pessoa esperava não vale mais: o diálogo volta a oferecer outro. */
 export const CODIGO_ACABOU: ReadonlySet<string> = new Set(['CODIGO_FECHOU', 'CODIGO_VENCEU', 'SEM_CODIGO']);
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** O id que veio no endereço da tela (`?pedido=`, `?caso=`). Sem a forma de um id, ele não vale. */
+export function idDoEndereco(q: { get: (nome: string) => string | null }, nome: 'pedido' | 'caso'): string | null {
+  const id = q.get(nome);
+  return id && UUID.test(id) ? id : null;
+}
 
 export const soNumeros = (t: string, quantos: number): string => digitos(t).slice(0, quantos);
 /** O código da cópia como a pessoa digita: letras e números, em maiúscula, com o traço no meio ("ABCD-2345"). */

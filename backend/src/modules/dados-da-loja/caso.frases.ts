@@ -177,7 +177,8 @@ export const quantosFaltam = (c: CasoLido, feitos: PassosFeitos): number => pass
 export const faltamPassos = (n: number): string => (n ? `${n === 1 ? 'Falta' : 'Faltam'} ${plural(n, 'passo', 'passos')}` : 'Os passos estão feitos');
 
 // ── os prazos ─────────────────────────────────────────────────────────────────
-export interface PrazoNaTela extends LinhaDaLista { botao: 'dms' | 'declarei' | 'completei' | null }
+/** Só a DMS tem botão ao lado do prazo. O que se marca depois do aviso fica nas ações do caso, como no desenho. */
+export interface PrazoNaTela extends LinhaDaLista { botao: 'dms' | null }
 /** O contrato da DMS com o iFood é sobre dado de cliente: o caso que só tem equipe ou candidato não pede o aviso a ela. */
 export const pedeADms = (a: Alcance): boolean => !a.grupos.length || a.grupos.some((g) => g === 'clientes' || g === 'conversas' || g === 'notas');
 
@@ -213,10 +214,10 @@ export function osPrazos(c: CasoComConta, envios: readonly EnvioDoCaso[], agora:
       l.push(
         declarou
           ? linha('declarar', 'Dizer à ANPD que as pessoas receberam', feitoEm(declarou), 'ok', 'Feito')
-          : linha('declarar', 'Dizer à ANPD que as pessoas receberam', `${atrasou ? 'O último dia foi' : 'Até'} ${diaComSemana(p.declararAte, hoje)}`, atrasou ? 'crit' : 'warn', 'Falta', 'declarei'),
+          : linha('declarar', 'Dizer à ANPD que as pessoas receberam', `${atrasou ? 'O último dia foi' : 'Até'} ${diaComSemana(p.declararAte, hoje)}`, atrasou ? 'crit' : 'warn', 'Falta'),
         completou
           ? linha('completar', 'Completar o que ficou sem resposta', feitoEm(completou), 'ok', 'Feito')
-          : linha('completar', 'Completar o que ficou sem resposta', `${(p.completarAte as string) < hoje ? 'O último dia foi' : 'Até'} ${diaComSemana(p.completarAte as string, hoje)}`, 'neu', 'Se precisar', 'completei'),
+          : linha('completar', 'Completar o que ficou sem resposta', `${(p.completarAte as string) < hoje ? 'O último dia foi' : 'Até'} ${diaComSemana(p.completarAte as string, hoje)}`, 'neu', 'Se precisar'),
       );
     }
     return l;

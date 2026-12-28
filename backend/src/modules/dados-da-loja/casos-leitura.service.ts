@@ -47,7 +47,8 @@ export interface ListaDeCasos {
 }
 export interface OpcoesDoCaso extends AgoraNaLoja {
   lojaId: string;
-  equipe: { id: string; nome: string; detalhe: string }[];
+  /** `voce`: quem está com a tela aberta, para ele se achar na lista. */
+  equipe: { id: string; nome: string; detalhe: string; voce: boolean }[];
   /** Vazio também para quem não abre "Servidor local": a lista de aparelhos é de lá. */
   aparelhos: AparelhoDaLoja[];
   /** O Mister avisa o presidente quando este caso for aberto? Nulo: quem abre é o presidente. */
@@ -132,8 +133,9 @@ export class CasosLeituraService {
     exigirDaLoja(u);
     const loja = await lojaDaEscrita(this.db, u, unidade, lojaId);
     const relogio = this.agoraNaLoja(agora, loja.fuso);
+    const equipe = (await aEquipeQuePodeVer(this.db, u, loja.id)).map((p) => ({ ...p, voce: p.id === u.colaboradorId }));
     return {
-      lojaId: loja.id, ...relogio, equipe: await aEquipeQuePodeVer(this.db, u, loja.id), aparelhos: abreOsAparelhos(u) ? await osAparelhos(this.db, u.tenantId, loja, relogio.hoje) : [],
+      lojaId: loja.id, ...relogio, equipe, aparelhos: abreOsAparelhos(u) ? await osAparelhos(this.db, u.tenantId, loja, relogio.hoje) : [],
       avisa: await this.recebe.doCaso(u, loja.id),
     };
   }

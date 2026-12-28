@@ -136,6 +136,7 @@ export function provaDosCasos(url: () => string): void {
         expect(dela.map((a) => a.detalhe.replace(/\d\d\/\d\d(\/\d{4})?$/, 'DIA'))).toEqual(['Terminal de PDV', 'Servidor local', 'Terminal de PDV · desligado em DIA']);
         expect(r.aparelhos.some((a) => ['Velho', 'Do Norte'].includes(a.nome))).toBe(false);
         expect(r.equipe.map((p) => p.nome)).toEqual(expect.arrayContaining(['Paulo Reis', 'Marina Alves', 'Nilo Ramos']));
+        expect(r.equipe.filter((p) => p.voce).map((p) => p.nome)).toEqual(['Paulo Reis']);
         // Quem não abre "Servidor local" não recebe a lista de aparelhos; e o gerente só vê a equipe que é dele.
         const daGerente = await l.casosLeitura.opcoes(comPerfil(l.marina, { servidor: false }), l.CENTRO, undefined, HOJE);
         expect([daGerente.aparelhos, daGerente.equipe.some((p) => p.nome === 'Nilo Ramos')]).toEqual([[], false]);

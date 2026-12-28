@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { confirmouEscrevendo, fraseQueConfirma, PEDE_RELER, TOM, type FaixaDoPedido, type LinhaDeDados, type VerboQueConfirma } from '@/lib/dados-da-loja';
 import { toast } from '@/lib/toast';
@@ -18,9 +18,26 @@ import { GavetaDoPinDeAprovacao } from '@/components/mister/pin-de-aprovacao';
 // As peças das gavetas e dos diálogos dos pedidos de dados: a faixa e os pares com a frase do servidor, o envio que trata cada resposta, o quadro do
 // diálogo, as escolhas em cartões, o dia e a frase que confirma o que não tem volta.
 
+/** A data, a hora, o valor em reais e o número com o que ele conta ("3 dias úteis" quebra depois de "dias"). */
+const INTEIRO = /(R\$\s?[\d.]+(?:,\d{2})?|\d{1,2}\/\d{2}(?:\/\d{4})?|\d{1,2}:\d{2}|\d[\d.]* \p{L}+)/u;
+/** A linha quebra em volta de uma data ou de um valor, nunca no meio dele. */
+export const SemPartir = ({ texto }: { texto: string }) => (
+  <>
+    {texto.split(INTEIRO).map((t, i) =>
+      i % 2 ? (
+        <span key={i} className="whitespace-nowrap">
+          {t}
+        </span>
+      ) : (
+        t
+      ),
+    )}
+  </>
+);
+
 export const FaixaDe = ({ faixa, aoVivo }: { faixa: FaixaDoPedido; aoVivo?: boolean }) => (
   <Faixa tom={TOM[faixa.tom]} titulo={faixa.titulo} aoVivo={aoVivo}>
-    {faixa.texto}
+    <SemPartir texto={faixa.texto} />
   </Faixa>
 );
 
@@ -28,8 +45,12 @@ export const ParesDe = ({ linhas }: { linhas: readonly LinhaDeDados[] }) => (
   <Pares>
     {linhas.map((l) => (
       <Par key={l.rotulo} rotulo={l.rotulo}>
-        {l.valor}
-        {l.nota && <span className={`block text-xs ${texto2}`}>{l.nota}</span>}
+        <SemPartir texto={l.valor} />
+        {l.nota && (
+          <span className={`block text-xs ${texto2}`}>
+            <SemPartir texto={l.nota} />
+          </span>
+        )}
       </Par>
     ))}
   </Pares>
@@ -41,8 +62,14 @@ export const Linhas = ({ rotulo, itens }: { rotulo?: string; itens: readonly { c
     {itens.map((i) => (
       <li key={i.chave} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2">
         <span className="min-w-0 flex-1 basis-44 break-words">
-          <b>{i.titulo}</b>
-          {i.texto && <span className={`block text-xs ${texto2}`}>{i.texto}</span>}
+          <b>
+            <SemPartir texto={i.titulo} />
+          </b>
+          {i.texto && (
+            <span className={`block text-xs ${texto2}`}>
+              <SemPartir texto={i.texto} />
+            </span>
+          )}
         </span>
         {i.lado}
       </li>
@@ -113,12 +140,26 @@ export function useEnvio({ aoFechar, aoMudar }: DoDialogo, p?: PinAberto) {
 }
 export type Envio = Pick<ReturnType<typeof useEnvio>, 'enviando' | 'erro'>;
 
+/** O recado no pé de um formulário: há campo marcado, ou o que o servidor respondeu. O dos campos sai sozinho quando a pessoa acerta o último. */
+export const recadoDoPe = (marcados: object, erro: string): string => (Object.keys(marcados).length ? 'Confira os campos marcados.' : erro);
+
+/** Os erros aparecem depois do primeiro toque em guardar, e o foco vai para o primeiro campo que falta: no celular, ele pode estar fora da tela. */
+export function useTentativa() {
+  const formulario = useRef<HTMLFormElement>(null);
+  const [vez, setVez] = useState(0);
+  useEffect(() => {
+    if (vez) formulario.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-falta]')?.focus();
+  }, [vez]);
+  return { formulario, tentou: vez > 0, tentar: () => setVez((n) => n + 1) };
+}
+
 /** O quadro de todo diálogo: "Voltar" e a ação no pé; quem ainda não tem o PIN de aprovação cria dali mesmo. */
 export function Quadro({
   titulo,
   botao,
   pronto,
   perigo = false,
+  larga = false,
   envio,
   p,
   aoFechar,
@@ -129,6 +170,8 @@ export function Quadro({
   botao: string;
   pronto: boolean;
   perigo?: boolean;
+  /** Um texto comprido para conferir. */
+  larga?: boolean;
   envio: Envio;
   p?: PinAberto;
   aoFechar: () => void;
@@ -151,6 +194,7 @@ export function Quadro({
       titulo={titulo}
       aoFechar={aoFechar}
       fecharNoFundo={false}
+      largura={larga ? 'lg' : 'md'}
       rodape={
         <>
           <Button type="button" variant="outline" disabled={envio.enviando} onClick={aoFechar}>
@@ -180,23 +224,25 @@ export function Quadro({
   );
 }
 
-/** Uma escolha só, em cartões. `foco`: quem abriu a gaveta veio por causa desta pergunta. */
+/** Uma escolha só, em cartões. `foco`: quem abriu a gaveta veio por causa desta pergunta. `erro`: falta escolher. */
 export function Escolhas<K extends string>({
   legenda,
   opcoes,
   valor,
   aoMudar,
   foco = false,
+  erro,
 }: {
   legenda: string;
   opcoes: readonly { v: K; rotulo: string; dica?: string }[];
   valor: K | null;
   aoMudar: (v: K) => void;
   foco?: boolean;
+  erro?: string;
 }) {
   const nome = useId();
   return (
-    <fieldset className="min-w-0 space-y-2">
+    <fieldset className="min-w-0 space-y-2" aria-describedby={erro ? `${nome}-erro` : undefined}>
       <legend className="mb-1 text-sm font-semibold">{legenda}</legend>
       {opcoes.map((o, i) => (
         <label
@@ -210,6 +256,7 @@ export function Escolhas<K extends string>({
             name={nome}
             checked={valor === o.v}
             data-foco-inicial={foco && (valor === null ? i === 0 : valor === o.v) ? '' : undefined}
+            data-falta={erro && i === 0 ? '' : undefined}
             onChange={() => aoMudar(o.v)}
             className="mt-0.5 h-4 w-4 flex-none accent-[hsl(var(--primary))]"
           />
@@ -219,6 +266,11 @@ export function Escolhas<K extends string>({
           </span>
         </label>
       ))}
+      {erro && (
+        <p id={`${nome}-erro`} className="break-words text-xs font-semibold text-destructive">
+          {erro}
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -256,6 +308,55 @@ export function CampoDoDia({ id, rotulo, valor, aoMudar, de, ate, dica, erro }: 
   );
 }
 export const diaCabe = (dia: string, de: string, ate: string): boolean => !!dia && dia >= de && dia <= ate;
+
+/** O dia e a hora de uma coisa só: a dica e o erro valem para os dois. */
+export function DiaEHora({
+  id,
+  legenda,
+  dia,
+  hora,
+  aoMudar,
+  de,
+  ate,
+  dica,
+  erro,
+}: {
+  id: string;
+  legenda: string;
+  dia: string;
+  hora: string;
+  aoMudar: (v: { dia: string; hora: string }) => void;
+  de: string;
+  ate: string;
+  dica?: string;
+  erro?: string;
+}) {
+  return (
+    <fieldset className="min-w-0 space-y-1.5">
+      <legend className="mb-1 text-sm font-semibold">{legenda}</legend>
+      <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={`${id}-dia`}>Dia</Label>
+          <Input id={`${id}-dia`} type="date" min={de} max={ate} value={dia} onChange={(e) => aoMudar({ dia: e.target.value, hora })} {...ligado(id, { dica, erro })} />
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={`${id}-hora`}>Hora</Label>
+          <Input id={`${id}-hora`} type="time" value={hora} onChange={(e) => aoMudar({ dia, hora: e.target.value })} {...ligado(id, { dica, erro })} />
+        </div>
+      </div>
+      {dica && (
+        <p id={`${id}-dica`} className={`break-words text-xs ${texto2}`}>
+          {dica}
+        </p>
+      )}
+      {erro && (
+        <p id={`${id}-erro`} className="break-words text-xs font-semibold text-destructive">
+          {erro}
+        </p>
+      )}
+    </fieldset>
+  );
+}
 
 /** "Para apagar, escreva: apagar 51". */
 export function EscrevaParaConfirmar({ id, verbo, para, numero, valor, aoMudar, aoEnviar }: { id: string; verbo: VerboQueConfirma; para: string; numero: number; valor: string; aoMudar: (v: string) => void; aoEnviar?: () => void }) {

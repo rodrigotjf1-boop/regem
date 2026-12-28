@@ -12,8 +12,9 @@ import type { Situacao } from './mister-avisos.regras';
 // OS AVISOS DAS CÂMERAS, DA FOLHA E DO QUE VAZOU (CD2 e CD3; protótipo `mockups/regem-dados-da-loja.html`). As regras puras: quem lê o banco é o
 // `mister-avisos-dados-da-loja.leitura.ts`, e quem entrega é a volta dos avisos.
 //
-//  • `dados_caso`: alguém da loja abriu um caso. Vai na hora, de dia ou de noite, só ao presidente; e volta às 9h da manhã seguinte, do último dia
-//    seguro e do último dia. Depois de avisar, lembra de dizer à ANPD que as pessoas receberam e de completar o que faltou.
+//  • `dados_caso`: alguém da loja abriu um caso. Vai na hora, de dia ou de noite, só ao presidente (quem marcou um horário de ficar quieto recebe logo
+//    depois dele); e volta às 9h da manhã seguinte, do último dia seguro e do último dia. Depois de avisar, lembra de dizer à ANPD que as pessoas
+//    receberam e de completar o que faltou.
 //  • `dados_cameras`: passaram os meses que a empresa escolheu. Vai ao gerente da loja; se ele não cuida das câmeras, ao presidente.
 //  • `dados_folha`: está na hora de conferir a folha do que a loja guarda. Só ao presidente.
 //

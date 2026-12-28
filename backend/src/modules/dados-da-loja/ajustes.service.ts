@@ -15,8 +15,8 @@ import { VezDoPedidoService } from './vez-do-pedido.service';
 export interface AjustesNaTela extends OsAjustes {
   /** Os da lei: a loja não muda. */
   diasDaLei: number;
-  /** O advogado que ajuda a decidir, quando vaza. O contato muda em outra porta, com o PIN. */
-  advogado: string | null;
+  /** O advogado que ajuda a decidir, quando vaza. Nulo: ninguém cadastrado. O contato muda em outra porta, com o PIN. */
+  advogado: { nome: string | null } | null;
   /** Os avisos do Mister que esta tela mostra, como estão agora. Eles mudam em Mister › Avisos e relatórios. */
   avisa: AvisosNosAjustes;
   versao: number;
@@ -37,8 +37,8 @@ export class AjustesDosDadosService {
   async ver(u: AuthUser, agora = new Date()): Promise<AjustesNaTela> {
     exigirPresidente(u);
     const { em, ...a } = await lerAjustes(this.db, u.tenantId);
-    const advogado = (await lerAdvogado(this.db, u.tenantId))?.escritorio ?? null;
-    return { ...a, diasDaLei: DIAS_DA_LEI, advogado, avisa: await this.recebe.nosAjustes(u.tenantId), quando: em ? diaCurto(dataNoFuso(em), dataNoFuso(agora)) : null };
+    const quem = await lerAdvogado(this.db, u.tenantId);
+    return { ...a, diasDaLei: DIAS_DA_LEI, advogado: quem ? { nome: quem.escritorio } : null, avisa: await this.recebe.nosAjustes(u.tenantId), quando: em ? diaCurto(dataNoFuso(em), dataNoFuso(agora)) : null };
   }
 
   /** Só o que a pessoa mudou vem no corpo; o que não vem fica como está (V16). Quem salva por cima de outro recebe os de agora. */

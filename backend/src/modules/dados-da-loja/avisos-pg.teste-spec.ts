@@ -313,7 +313,10 @@ export function provaDosAvisos(url: () => string): void {
         expect((await l.casosLeitura.opcoes(l.paulo, null, l.NORTE, HOJE)).avisa).toBeNull();
         await insere(l.pool, 'advogado', { tenant_id: l.T, escritorio: 'Dr. Exemplo', email: 'escritorio@exemplo.com' });
         try {
-          expect((await l.ajustes.ver(l.paulo, HOJE)).advogado).toBe('Dr. Exemplo');
+          expect((await l.ajustes.ver(l.paulo, HOJE)).advogado).toEqual({ nome: 'Dr. Exemplo' });
+          // Só com o e-mail, sem o nome: continua cadastrado.
+          await l.q(`update advogado set escritorio = null where tenant_id = $1`, [l.T]);
+          expect((await l.ajustes.ver(l.paulo, HOJE)).advogado).toEqual({ nome: null });
         } finally {
           await l.q(`delete from advogado where tenant_id = $1`, [l.T]);
         }

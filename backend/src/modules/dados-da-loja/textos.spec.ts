@@ -20,6 +20,7 @@ const SOLTOS: [string, number][] = [
   ['backend/src/modules/mister/mister-avisos-dos-casos.ts', 15],
   ['frontend/src/lib/dados-da-loja.ts', 40],
   ['frontend/src/lib/cameras-da-loja.ts', 20],
+  ['frontend/src/lib/casos-da-loja.ts', 20],
   ['frontend/src/lib/api-dados-da-loja.ts', 20],
   ['frontend/src/lib/api-copia-publica.ts', 5],
   ['frontend/src/lib/pedir-dados.ts', 3],
