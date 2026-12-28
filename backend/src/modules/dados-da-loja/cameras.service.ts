@@ -60,6 +60,32 @@ export interface CamerasNaTela {
   loja: CamerasDaLoja | null;
 }
 
+/** Tudo o que a tela mostra de uma loja, do que já foi lido. A avaliação do Mister monta a loja inventada por aqui (ERR-639). */
+export function camerasDaLoja(
+  l: LojaNaTela, c: CamerasLidas,
+  o: { combinado: number; meses: number; eu: string; equipe: cf.AEquipeSabe; lei: LeiDaPlaca; opcoes: CamerasDaLoja['opcoes'] },
+): CamerasDaLoja {
+  const { combinado, meses, eu, equipe, lei, opcoes } = o;
+  const comFoto = (x: cf.LinhaDaLista, id: string | undefined): ComFoto => ({ ...x, foto: (id && c.fotos.get(id)) || null });
+  return {
+    id: l.id, nome: l.nome, hoje: l.hoje, versao: c.versao, tem: c.tem,
+    onde: cf.ondeEQuando(l.nome, c.conferidaEm),
+    faixa: cf.faixaDasCameras(c, combinado, meses, l.hoje),
+    situacao: situacaoDasCameras(c, combinado, meses, l.hoje),
+    acertar: paraAcertar(c, combinado),
+    cameras: cf.ondeTemCamera(c).map((x) => comFoto(x, x.id)),
+    placas: cf.asPlacas(c).map((x) => comFoto(x, c.placas.find((p) => p.lugar === x.id)?.id)),
+    lei: { ...lei, lidaEm: lei.lidaEm && dataInteira(lei.lidaEm) },
+    combinado: cf.oCombinado(c, { combinado, meses, hoje: l.hoje, eu, equipe }),
+    deNovo: meses,
+    estado: {
+      cameras: c.cameras.map((x) => ({ ...x })), quem: c.quem.map(({ saiu: _, ...q }) => q), placas: c.placas.map(({ lugar: onde, postaEm }) => ({ lugar: onde, postaEm })),
+      guardaDias: c.guardaDias, som: c.som, avisoDocumentoId: equipe.titulo === null ? null : c.avisoId,
+    },
+    opcoes,
+  };
+}
+
 /** Antes disso, a data de uma placa é engano de digitação. */
 const NUNCA_ANTES_DE = '2000-01-01';
 const NA_ORDEM: readonly SituacaoDasCameras[] = ['acertar', 'sem_resposta', 'perguntar', 'certa', 'sem_camera'];
@@ -130,28 +156,10 @@ export class CamerasService {
   }
 
   private async daLoja(u: AuthUser, l: LojaNaTela, c: CamerasLidas, a: AjustesLidos): Promise<CamerasDaLoja> {
-    const [combinado, meses] = [a.guardaImagemDias, a.perguntarMeses];
     const equipe = await aEquipeSabe(this.db, u.tenantId, l.id, c.avisoId);
     const lugar = (await this.regras.lugaresDasLojas(u.tenantId, [l.id], CIDADES_DA_PLACA as any)).get(l.id)?.lugar ?? null;
-    const lei = leiDaPlaca(lugar);
-    const comFoto = (x: cf.LinhaDaLista, id: string | undefined): ComFoto => ({ ...x, foto: (id && c.fotos.get(id)) || null });
-    return {
-      id: l.id, nome: l.nome, hoje: l.hoje, versao: c.versao, tem: c.tem,
-      onde: cf.ondeEQuando(l.nome, c.conferidaEm),
-      faixa: cf.faixaDasCameras(c, combinado, meses, l.hoje),
-      situacao: situacaoDasCameras(c, combinado, meses, l.hoje),
-      acertar: paraAcertar(c, combinado),
-      cameras: cf.ondeTemCamera(c).map((x) => comFoto(x, x.id)),
-      placas: cf.asPlacas(c).map((x) => comFoto(x, c.placas.find((p) => p.lugar === x.id)?.id)),
-      lei: { ...lei, lidaEm: lei.lidaEm && dataInteira(lei.lidaEm) },
-      combinado: cf.oCombinado(c, { combinado, meses, hoje: l.hoje, eu: u.colaboradorId, equipe }),
-      deNovo: meses,
-      estado: {
-        cameras: c.cameras.map((x) => ({ ...x })), quem: c.quem.map(({ saiu: _, ...q }) => q), placas: c.placas.map(({ lugar: onde, postaEm }) => ({ lugar: onde, postaEm })),
-        guardaDias: c.guardaDias, som: c.som, avisoDocumentoId: equipe.titulo === null ? null : c.avisoId,
-      },
-      opcoes: { equipe: await aEquipeQuePodeVer(this.db, u, l.id), avisos: await osAvisos(this.db, u.tenantId, l.id) },
-    };
+    const opcoes = { equipe: await aEquipeQuePodeVer(this.db, u, l.id), avisos: await osAvisos(this.db, u.tenantId, l.id) };
+    return camerasDaLoja(l, c, { combinado: a.guardaImagemDias, meses: a.perguntarMeses, eu: u.colaboradorId, equipe, lei: leiDaPlaca(lugar), opcoes });
   }
 
   /** A foto da câmera no teto ou a da placa, de uma loja que a pessoa vê. */

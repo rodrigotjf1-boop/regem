@@ -158,5 +158,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   certidao_nao_saiu: 'Contabilidade',
   publicacao_da_empresa: 'Jurídico',
   publicacao_nao_e: 'Jurídico',
+  abrir_pedido_de_dados: 'Tecnologia e dados',
+  abrir_caso_de_vazamento: 'Tecnologia e dados',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

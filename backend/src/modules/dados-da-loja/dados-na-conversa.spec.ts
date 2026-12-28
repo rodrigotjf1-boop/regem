@@ -5,6 +5,7 @@ import { AVISADO, HOJE, quando, semAparelho, umCaso } from './caso-do-desenho.te
 import * as d from './dados-na-conversa';
 import { FOLGA_PADRAO } from './dados.regras';
 import { CasoConferido, O_QUE_HOUVE_DITO, PedidoConferido, QuemUsava } from './ditado-na-conversa';
+import { oSuporteVe } from './folha.regras';
 import { PedidoComConta, PedidoLido, comConta } from './pedido-lido';
 
 // O QUE O MISTER RECEBE E MOSTRA DOS DADOS E DAS CÂMERAS (CD4). Os nomes daqui só existem nesta spec: nenhum pode sair do que a consulta responde. O "hoje"
@@ -169,6 +170,13 @@ describe('as câmeras', () => {
       const r = d.lugarNaConversa('salão') as { recusado: boolean; porQue: string };
       expect(r.recusado).toBe(false);
       expect(r.porQue).toBe('Esse lugar não está entre os que o Regem recusa. Não sei dizer se há outra regra para ele.');
+    });
+    it('numa loja só, vai junto a câmera que já está virada para onde não pode; quem vê as imagens é outra conversa', () => {
+      const aNorte = [{ id: 'n', nome: 'Loja Norte', hoje: HOJE, situacao: 'acertar' as const, acertos: 2 }];
+      expect(d.lugarNaLoja('vestiário', tela(umaLoja(), aNorte))).toEqual({ ...d.lugarNaConversa('vestiário'), aLojaJaTem: ['Virar a câmera do corredor. Ela pega a porta do vestiário'] });
+      // Com duas lojas não se sabe de qual se fala; sem poder ver as câmeras, ou com elas certas, vai só a resposta de sempre.
+      const duas = [...aNorte, { ...aNorte[0], id: 'c', nome: 'Loja Centro' }];
+      for (const v of [null, tela(umaLoja(), duas), tela(umaLoja({ acertar: [] }), aNorte), tela(null)]) expect(d.lugarNaLoja('vestiário', v)).toEqual(d.lugarNaConversa('vestiário'));
     });
   });
 });
@@ -406,12 +414,13 @@ describe('a cópia, a folha e o resumo', () => {
     const r = d.folhaNaConversa({
       hoje: HOJE, situacao: 'conferir', faixa: { tom: 'info', titulo: 'Falta conferir', texto: 'Leia uma vez por ano.' },
       linhas: [{ id: 'clientes', titulo: 'Clientes', oQue: 'Nome e telefone', paraQue: 'Entregar o pedido', quemVe: 'A gerência', perfis: [`Perfil da ${ONDINA}`], ateQuando: 'Até a pessoa pedir', nota: null, tem: false }],
-      suporte: { texto: 'Ninguém entrou nos últimos 90 dias', onde: 'Está em Auditoria' }, naoSai: ['A nota fiscal'], aviso: null,
+      suporte: oSuporteVe('bloqueado'), naoSai: ['A nota fiscal'], aviso: null,
     } as unknown as Parameters<typeof d.folhaNaConversa>[0]);
     expect(r).toEqual({
       conferencia: 'Falta conferir. Leia uma vez por ano.',
       aLojaGuarda: [{ dado: 'Clientes', oQueE: 'Nome e telefone', paraQue: 'Entregar o pedido', quemVe: 'A gerência', ateQuando: 'Até a pessoa pedir', hoje: 'Não há nada guardado' }],
-      suporteDaDms: 'Ninguém entrou nos últimos 90 dias. Está em Auditoria', oQueNaoSaiQuandoApagam: ['A nota fiscal'], comoFalar: d.COMO_FALAR.guarda,
+      suporteDaDms: 'O suporte da DMS está bloqueado nesta empresa: não abre nada. Muda em Configurações › Acessos & perfis, em Suporte.',
+      oQueNaoSaiQuandoApagam: ['A nota fiscal'], comoFalar: d.COMO_FALAR.guarda,
     });
     semNomes(r);
   });

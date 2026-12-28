@@ -61,7 +61,8 @@ export function provaDoQueOMisterLe(url: () => string): void {
           for (const loja of lojas) {
             for (const p of perguntas) {
               const r = await perguntar(u, loja, p);
-              expect([p, r.ok]).toEqual([p, true]);
+              const soDoPresidente = u.categoria !== 'presidente' && ['guarda', 'copia'].includes((p as Record<string, string>).assuntoDosDados);
+              expect([p, r.ok]).toEqual([p, !soDoPresidente]);
               expect(JSON.stringify(r.dados)).not.toMatch(NOMES);
               // Nem o telefone, nem o que existe no cadastro.
               expect(JSON.stringify(r)).not.toMatch(/8888|7777/);
@@ -95,8 +96,7 @@ export function provaDoQueOMisterLe(url: () => string): void {
         await l.q(`insert into dados_ajuste (tenant_id, gerente_cameras) values ($1, false) on conflict (tenant_id) do update set gerente_cameras = false`, [l.T]);
         const nilo = comPerfil(l.nilo);
         const r = await perguntar(nilo, l.NORTE, { assuntoDosDados: 'cameras' });
-        expect([r.ok, r.rota]).toEqual([false, null]);
-        expect(r.dados.erro).toMatch(/presidente/);
+        expect(r).toEqual({ ok: false, dados: { erro: expect.stringMatching(/presidente/) }, rota: null, quemPode: 'o presidente' });
         expect((await perguntar(nilo, l.NORTE, { lugarDaCamera: 'vestiário' })).dados).toMatchObject({ recusado: true });
         const resumo = await perguntar(nilo, l.NORTE);
         expect([resumo.ok, 'cameras' in resumo.dados]).toEqual([true, false]);
@@ -132,11 +132,10 @@ export function provaDoQueOMisterLe(url: () => string): void {
         }
       });
 
-      it('a folha e a cópia de segurança são do presidente; o motivo vai na recusa', async () => {
+      it('a folha e a cópia de segurança são do presidente; o motivo e quem pode vão na recusa', async () => {
         for (const assuntoDosDados of ['guarda', 'copia']) {
           const r = await perguntar(comPerfil(l.marina), l.CENTRO, { assuntoDosDados });
-          expect(Object.keys(r.dados)).toEqual(['recusa']);
-          expect(r.dados.recusa).toMatch(/com o presidente/);
+          expect(r).toEqual({ ok: false, dados: { erro: expect.stringMatching(/é com o presidente/) }, rota: null, quemPode: 'o presidente' });
         }
         const folha = (await perguntar(l.paulo, null, { assuntoDosDados: 'guarda' })) as any;
         expect(folha.dados.aLojaGuarda.map((x: any) => x.dado)).toContain('Clientes');

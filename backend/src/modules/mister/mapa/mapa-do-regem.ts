@@ -1307,7 +1307,9 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/csp/relato', marca: 'interna', frase: 'seguranca da tela: relato do navegador (so contagem)' },
   { rota: 'POST /api/v1/dados-da-loja/cameras/acerto', marca: 'tela', frase: 'dados e câmeras: anotar um acerto das câmeras (virou, tirou o acesso, mudou o gravador, desligou o som ou pôs a placa), com a foto' },
   { rota: 'POST /api/v1/dados-da-loja/cameras/conferi', marca: 'tela', frase: 'dados e câmeras: dizer que as câmeras da loja continuam como combinado' },
-  { rota: 'POST /api/v1/dados-da-loja/casos', marca: 'tela', frase: 'dados e câmeras: abrir um caso de vazamento (celular que sumiu, WhatsApp clonado, dado com a pessoa errada)' },
+  // Abrir um caso e anotar um pedido têm ação própria na conversa (CD4), com o mesmo serviço. Aqui ficam `tela`: pelo caminho geral das tarefas, a proposta guardaria
+  // o nome que a pessoa ditou.
+  { rota: 'POST /api/v1/dados-da-loja/casos', marca: 'tela', frase: 'dados e câmeras: abrir um caso de vazamento (celular que sumiu, WhatsApp clonado, dado com a pessoa errada); na conversa, propor_acao com abrir_caso_de_vazamento' },
   { rota: 'POST /api/v1/dados-da-loja/casos/{id}/advogado', marca: 'tela', frase: 'dados e câmeras: mandar um caso de vazamento ao advogado, por e-mail com o PIN de aprovação ou abrindo o WhatsApp (só o presidente)' },
   { rota: 'POST /api/v1/dados-da-loja/casos/{id}/aparelho', marca: 'tela', frase: 'dados e câmeras: desligar do Regem o aparelho que sumiu' },
   { rota: 'POST /api/v1/dados-da-loja/casos/{id}/avisei', marca: 'tela', frase: 'dados e câmeras: marcar que as pessoas ou a ANPD foram avisadas de um vazamento (só o presidente)' },
@@ -1323,7 +1325,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/dados-da-loja/casos/{id}/respostas', marca: 'tela', frase: 'dados e câmeras: responder as perguntas da lei de um caso de vazamento (só o presidente)' },
   { rota: 'POST /api/v1/dados-da-loja/casos/{id}/sessoes', marca: 'tela', frase: 'dados e câmeras: tirar o Regem de todos os aparelhos de quem usava o que sumiu' },
   { rota: 'POST /api/v1/dados-da-loja/folha/conferi', marca: 'tela', frase: 'dados e câmeras: dizer que a folha do que a loja guarda está certa (só o presidente)' },
-  { rota: 'POST /api/v1/dados-da-loja/pedidos', marca: 'tela', frase: 'dados e câmeras: anotar que alguém pediu os dados, para apagar, para corrigir ou uma gravação' },
+  { rota: 'POST /api/v1/dados-da-loja/pedidos', marca: 'tela', frase: 'dados e câmeras: anotar que alguém pediu os dados, para apagar, para corrigir ou uma gravação; na conversa, propor_acao com abrir_pedido_de_dados' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos/{id}/apagar', marca: 'tela', frase: 'dados e câmeras: apagar os dados da pessoa, com o PIN de aprovação (só o presidente; não tem volta)' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos/{id}/cadastro', marca: 'tela', frase: 'dados e câmeras: ligar o pedido ao cadastro da pessoa' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos/{id}/cashback', marca: 'tela', frase: 'dados e câmeras: avisar a pessoa do cashback que ela perde antes de apagar (só o presidente)' },

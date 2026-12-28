@@ -9,17 +9,17 @@ import { deFora } from '../governo/governo.textos';
 import { aEquipeQuePodeVer } from './cameras-lidas';
 import { CamerasNaTela, CamerasService } from './cameras.service';
 import { conferirOsFatos, osFatos } from './caso-fatos';
-import { CasoInteiro, casosInteiros, lerCasos } from './caso-lido';
+import { CasoInteiro, CasoLido, casosInteiros, lerCasos } from './caso-lido';
 import { CasosLeituraService } from './casos-leitura.service';
 import { CasosService } from './casos.service';
 import {
-  VouFazer, aberto, anotado, camerasNaConversa, casoEmFoco, copiaNaConversa, ehOMesmo, folhaNaConversa, lugarNaConversa, osQueBatem, passosDeAgora, pedidosNaConversa, resumoNaConversa,
-  vazouNaConversa, vouAbrir, vouAnotar,
+  SO_COM_O_PRESIDENTE, VouFazer, aberto, anotado, camerasNaConversa, casoEmFoco, copiaNaConversa, ehOMesmo, folhaNaConversa, lugarNaConversa, lugarNaLoja, osQueBatem, passosDeAgora,
+  pedidosNaConversa, resumoNaConversa, vazouNaConversa, vouAbrir, vouAnotar,
 } from './dados-na-conversa';
 import { conflito, exigirDaLoja, lojaDaEscrita, papelDe, recorteDe, type Loja } from './dados.comum';
 import { naLoja } from './dados.frases';
-import { DIAS_NA_GERENCIA } from './dados.regras';
-import { CasoConferido, PedidoConferido, PerguntaDosDados, casoDitado, pedidoDitado } from './ditado-na-conversa';
+import { DIAS_NA_GERENCIA, ONDE_FICAM } from './dados.regras';
+import { CasoConferido, DaEquipe, PedidoConferido, PerguntaDosDados, casoDitado, pedidoDitado } from './ditado-na-conversa';
 import type { NovoCasoDto } from './dto/casos.dto';
 import { FolhaService } from './folha.service';
 import { lerAjustes } from './os-ajustes';
@@ -32,8 +32,9 @@ import { quemOlha } from './vez-do-caso.service';
 
 const TELA = '/dados-da-loja';
 
-/** `rota`: a parte da tela que o link abre. `ok` falso: `dados.erro` diz por quê. */
-export interface NaConversa { ok: boolean; dados: Record<string, unknown>; rota: string | null }
+/** `rota`: a parte da tela que o link abre. `ok` falso: `dados.erro` diz por quê, e `quemPode`, de quem é. */
+export interface NaConversa { ok: boolean; dados: Record<string, unknown>; rota: string | null; quemPode?: string }
+const doPresidente = (erro: string): NaConversa => ({ ok: false, dados: { erro }, rota: null, quemPode: 'o presidente' });
 /** O que se vai fazer, conferido: o que a mensagem mostra e o que o toque grava (`ditado`, com o que é da pessoa). */
 export type Pronto<T> = VouFazer & { lojaId: string; ditado: T };
 type OuErro<T> = T | { erro: string };
@@ -71,14 +72,16 @@ export class DadosPeloMisterService {
   async consultar(u: AuthUser, unidade: string | null, q: PerguntaDosDados, agora = new Date()): Promise<NaConversa> {
     try {
       exigirDaLoja(u);
+      if ((q.assunto === 'guarda' || q.assunto === 'copia') && papelDe(u) !== 'presidente') return doPresidente(SO_COM_O_PRESIDENTE[q.assunto]);
       return { ok: true, ...(await this.responder(u, unidade, q, agora)) };
     } catch (e) {
-      if (e instanceof HttpException) return { ok: false, dados: { erro: oMotivo(e) }, rota: null };
-      throw e;
+      const { erro } = aRecusa(e);
+      const codigo = ((e as HttpException).getResponse() as any)?.code;
+      return codigo === 'CAMERAS_DO_PRESIDENTE' ? doPresidente(erro) : { ok: false, dados: { erro }, rota: null };
     }
   }
 
-  private async responder(u: AuthUser, unidade: string | null, q: PerguntaDosDados, agora: Date): Promise<Omit<NaConversa, 'ok'>> {
+  private async responder(u: AuthUser, unidade: string | null, q: PerguntaDosDados, agora: Date): Promise<{ dados: Record<string, unknown>; rota: string }> {
     const papel = papelDe(u);
     switch (q.assunto) {
       case 'pedidos': {
@@ -98,11 +101,9 @@ export class DadosPeloMisterService {
         return { dados: vazouNaConversa(casos, foco, q, quemOlha(u), agora), rota: x ? `${TELA}?caso=${x.c.id}` : `${TELA}?parte=vazou` };
       }
       case 'guarda':
-      case 'copia': {
-        if (papel !== 'presidente') return { dados: { recusa: SO_DO_PRESIDENTE[q.assunto] }, rota: null };
-        const dados = q.assunto === 'guarda' ? folhaNaConversa(await this.folha.semNomes(u, agora)) : copiaNaConversa(await this.folha.copias(u, unidade, agora));
-        return { dados, rota: `${TELA}?parte=guarda` };
-      }
+        return { dados: folhaNaConversa(await this.folha.semNomes(u, agora)), rota: `${TELA}?parte=guarda` };
+      case 'copia':
+        return { dados: copiaNaConversa(await this.folha.copias(u, unidade, agora)), rota: `${TELA}?parte=guarda` };
       default: {
         const pedidos = await this.osPedidos(u, unidade, agora, null);
         const casos = await this.osCasos(u, unidade, agora);
@@ -125,11 +126,7 @@ export class DadosPeloMisterService {
   }
 
   private async asCameras(u: AuthUser, unidade: string | null, q: PerguntaDosDados, agora: Date): Promise<Record<string, unknown>> {
-    if (!q.lugar) return camerasNaConversa(await this.cameras.ver(u, unidade, undefined, agora));
-    // Com uma loja só, a que já pega a porta aparece aqui: é o que virar hoje.
-    const v = await this.camerasSePode(u, unidade, agora);
-    const virar = v?.lojas.length === 1 ? (v.loja?.acertar ?? []).filter((a) => a.tipo === 'virei').map((a) => `${deFora(a.titulo, 120)}. ${a.detalhe}`) : [];
-    return { ...lugarNaConversa(q.lugar), ...(virar.length ? { aLojaJaTem: virar } : {}) };
+    return q.lugar ? lugarNaLoja(q.lugar, await this.camerasSePode(u, unidade, agora)) : camerasNaConversa(await this.cameras.ver(u, unidade, undefined, agora));
   }
 
   /** Nulo: nesta empresa, quem cuida das câmeras é o presidente. */
@@ -145,13 +142,7 @@ export class DadosPeloMisterService {
   // ── "Alguém pediu", ditado ────────────────────────────────────────────────────
 
   async prepararPedido(u: AuthUser, unidade: string | null, ditado: unknown, falas: readonly string[], agora = new Date()): Promise<OuErro<Pronto<PedidoConferido>>> {
-    return this.naLojaDela(u, unidade, async (loja) => {
-      const hoje = dataNoFusoDaLoja(agora, loja.fuso);
-      const r = pedidoDitado(ditado, falas, hoje);
-      if ('erro' in r) return r;
-      conferirOsDias(r.pedido, hoje);
-      return { lojaId: loja.id, ditado: r.pedido, ...vouAnotar(r.pedido, loja.nome, hoje) };
-    });
+    return this.naLojaDela(u, unidade, async (loja) => pedidoPronto(ditado, falas, loja, agora));
   }
 
   /** O toque. A recusa sobe com o motivo da tela; gravado, a resposta diz o número, também se a leitura de depois falhar. */
@@ -159,7 +150,7 @@ export class DadosPeloMisterService {
     const { id, numero } = await this.pedidos.criar(u, lojaId, { ...d, chave, lojaId }, agora);
     const papel = papelDe(u);
     const aqui = endereco(papel === 'presidente' ? `${TELA}?pedido=${id}` : `${TELA}?parte=pedidos`);
-    return this.contar('o pedido', `Pedido nº ${numero} anotado. Está em Configurações › Dados e câmeras: ${aqui}`, async () => {
+    return this.contar('o pedido', `Pedido nº ${numero} anotado. Está em ${ONDE_FICAM}: ${aqui}`, async () => {
       const { folgaDias } = await lerAjustes(this.db, u.tenantId);
       const [p] = await pedidosComConta(this.db, u.tenantId, await lerPedidos(this.db, u.tenantId, sql`p.id = ${id}::uuid`), folgaDias, agora);
       return anotado(p, papel, aqui);
@@ -170,32 +161,25 @@ export class DadosPeloMisterService {
 
   async prepararCaso(u: AuthUser, unidade: string | null, ditado: unknown, falas: readonly string[], agora = new Date()): Promise<OuErro<Pronto<CasoConferido>>> {
     return this.naLojaDela(u, unidade, async (loja) => {
-      const { dia: hoje, hora } = naLoja(agora, loja.fuso);
       const equipe = (await aEquipeQuePodeVer(this.db, u, loja.id)).map((p) => ({ id: p.id, nome: p.nome, voce: p.id === u.colaboradorId }));
-      const r = casoDitado(ditado, falas, { hoje, hora }, equipe);
-      if ('erro' in r) return r;
-      conferirOsFatos(r.caso.oQue, osFatos(comoNaTela(r.caso, loja.id), fusoValido(loja.fuso)), agora);
-      const ja = await this.jaContado(u, loja.id, r.caso, null, agora);
-      if (ja) return { erro: `${jaAberto(ja)} Consulte dados_e_cameras com esse número e siga por ele. Se é outro aparelho, a pessoa abre o caso na tela.` };
-      return { lojaId: loja.id, ditado: r.caso, ...vouAbrir(r.caso, loja.nome, hoje) };
+      return casoPronto(ditado, falas, loja, equipe, await this.casosDaLoja(u, loja.id, null), agora);
     });
   }
 
   async abrirCaso(u: AuthUser, lojaId: string, d: CasoConferido, chave: string, endereco: Endereco, agora = new Date()): Promise<string> {
-    const ja = await this.jaContado(u, lojaId, d, chave, agora);
+    const ja = oMesmoCaso(await this.casosDaLoja(u, lojaId, chave), d, agora);
     if (ja) throw conflito(jaAberto(ja), 'JA_ABERTO');
     const { id, numero } = await this.casos.abrir(u, lojaId, { ...comoNaTela(d, lojaId), chave }, agora);
     const aqui = endereco(`${TELA}?caso=${id}`);
-    return this.contar('o caso', `Caso nº ${numero} aberto. Os passos estão em Configurações › Dados e câmeras, em Vazou: ${aqui}`, async () => {
+    return this.contar('o caso', `Caso nº ${numero} aberto. Os passos estão em ${ONDE_FICAM}, em Vazou: ${aqui}`, async () => {
       const [x] = await casosInteiros(this.db, u.tenantId, await lerCasos(this.db, u.tenantId, sql`p.id = ${id}::uuid`), agora);
       return aberto(x, quemOlha(u), { endereco: aqui, avisa: await this.recebe.doCaso(u, lojaId) });
     });
   }
 
-  /** O registro não se apaga: o mesmo sumiço, contado por duas pessoas ou duas vezes, não vira dois casos. `chave`: a desta tentativa, que não conta. */
-  private async jaContado(u: AuthUser, lojaId: string, d: CasoConferido, chave: string | null, agora: Date): Promise<number | null> {
-    const daLoja = await lerCasos(this.db, u.tenantId, sql`p.unidade_id = ${lojaId}::uuid and p.chave is distinct from ${chave}::uuid`);
-    return daLoja.find((c) => ehOMesmo(c, d, agora))?.numero ?? null;
+  /** `chave`: a desta tentativa, que não conta. */
+  private casosDaLoja(u: AuthUser, lojaId: string, chave: string | null): Promise<CasoLido[]> {
+    return lerCasos(this.db, u.tenantId, sql`p.unidade_id = ${lojaId}::uuid and p.chave is distinct from ${chave}::uuid`);
   }
 
   // ── por dentro ────────────────────────────────────────────────────────────────
@@ -206,8 +190,7 @@ export class DadosPeloMisterService {
       exigirDaLoja(u);
       return await f(await lojaDaEscrita(this.db, u, unidade, undefined));
     } catch (e) {
-      if (e instanceof HttpException) return { erro: oMotivo(e) };
-      throw e;
+      return aRecusa(e);
     }
   }
 
@@ -222,10 +205,37 @@ export class DadosPeloMisterService {
   }
 }
 
-const SO_DO_PRESIDENTE = {
-  guarda: 'A folha do que a loja guarda é com o presidente. A lista dos dados das pessoas não sai do Regem para ninguém, por conversa.',
-  copia: 'A cópia de segurança é com o presidente. Se o computador da loja parou, avise quem cuida dele.',
-} as const;
+// ── o que foi ditado, conferido inteiro ───────────────────────────────────────
+// Sem banco: a loja de verdade e a inventada da avaliação do Mister passam pelas mesmas duas funções (ERR-639).
+
+export function pedidoPronto(ditado: unknown, falas: readonly string[], loja: Loja, agora: Date): OuErro<Pronto<PedidoConferido>> {
+  try {
+    const hoje = dataNoFusoDaLoja(agora, loja.fuso);
+    const r = pedidoDitado(ditado, falas, hoje);
+    if ('erro' in r) return r;
+    conferirOsDias(r.pedido, hoje);
+    return { lojaId: loja.id, ditado: r.pedido, ...vouAnotar(r.pedido, loja.nome, hoje) };
+  } catch (e) {
+    return aRecusa(e);
+  }
+}
+
+export function casoPronto(ditado: unknown, falas: readonly string[], loja: Loja, equipe: readonly DaEquipe[], casosDaLoja: readonly CasoLido[], agora: Date): OuErro<Pronto<CasoConferido>> {
+  try {
+    const { dia: hoje, hora } = naLoja(agora, loja.fuso);
+    const r = casoDitado(ditado, falas, { hoje, hora }, equipe);
+    if ('erro' in r) return r;
+    conferirOsFatos(r.caso.oQue, osFatos(comoNaTela(r.caso, loja.id), fusoValido(loja.fuso)), agora);
+    const ja = oMesmoCaso(casosDaLoja, r.caso, agora);
+    if (ja) return { erro: `${jaAberto(ja)} Consulte dados_e_cameras com esse número e siga por ele. Se é outro aparelho, a pessoa abre o caso na tela.` };
+    return { lojaId: loja.id, ditado: r.caso, ...vouAbrir(r.caso, loja.nome, hoje) };
+  } catch (e) {
+    return aRecusa(e);
+  }
+}
+
+/** O registro não se apaga: o mesmo sumiço, contado por duas pessoas ou duas vezes, não vira dois casos. */
+const oMesmoCaso = (casosDaLoja: readonly CasoLido[], d: CasoConferido, agora: Date): number | null => casosDaLoja.find((c) => ehOMesmo(c, d, agora))?.numero ?? null;
 const jaAberto = (numero: number): string => `O caso nº ${numero}, desta loja, já está aberto e parece ser o mesmo.`;
 
 /** O caso como o diálogo da tela o manda. */
@@ -234,6 +244,11 @@ const comoNaTela = (c: CasoConferido, lojaId: string): Omit<NovoCasoDto, 'chave'
   foiDia: c.foiDia ?? undefined, foiHora: c.foiHora ?? undefined, usavaId: c.usava && typeof c.usava === 'object' ? c.usava.id : undefined, whatsappNele: c.whatsappNele ?? undefined,
 });
 
+/** A recusa volta com o motivo; a falha de verdade sobe. */
+function aRecusa(e: unknown): { erro: string } {
+  if (e instanceof HttpException) return { erro: oMotivo(e) };
+  throw e;
+}
 /** O motivo da recusa, como a tela o diz; o que só faz sentido na tela vira o que perguntar. */
 function oMotivo(e: HttpException): string {
   const r = e.getResponse() as any;

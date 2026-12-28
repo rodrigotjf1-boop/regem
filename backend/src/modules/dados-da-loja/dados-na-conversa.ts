@@ -9,7 +9,7 @@ import {
   quantosFaltam, tituloDoCaso,
 } from './caso.frases';
 import { comoAcabou, diaComSemana, horaCurta, notaDaSituacao, oQuePede, oQueQuer, parteDaGerencia, pedidoParaAGerencia, plural } from './dados.frases';
-import { DIAS_DA_LEI, PorOnde, Quem, compararPedidos } from './dados.regras';
+import { DIAS_DA_LEI, ONDE_FICAM, PorOnde, Quem, compararPedidos } from './dados.regras';
 import { CasoConferido, NO_CASO, OQueHouveDito, PedidoConferido, PerguntaDosDados, mesmoNome } from './ditado-na-conversa';
 import type { FolhaService } from './folha.service';
 import type { Desfecho, PedidoComConta } from './pedido-lido';
@@ -137,6 +137,12 @@ export function lugarNaConversa(lugar: string): Dados {
   };
 }
 
+/** O mesmo, com o que a loja já tem de errado: numa loja só, a câmera que pega a porta é a que virar hoje. Nulo: quem cuida das câmeras é outra pessoa. */
+export function lugarNaLoja(lugar: string, v: CamerasNaTela | null): Dados {
+  const virar = v?.lojas.length === 1 ? (v.loja?.acertar ?? []).filter((a) => a.tipo === 'virei').map((a) => `${daLojaMesmo(a.titulo)}. ${a.detalhe}`) : [];
+  return { ...lugarNaConversa(lugar), ...(virar.length ? { aLojaJaTem: virar } : {}) };
+}
+
 // ── se vazou ──────────────────────────────────────────────────────────────────
 const SE_ESTAO_BEM = 'Pergunte se todos estão bem. Se alguém se machucou, isso vem antes de tudo.';
 /** O aparelho que estava na lista da loja se desliga em Equipamentos: o caso aberto pela conversa ainda não sabe qual era. */
@@ -216,11 +222,16 @@ export function vazouNaConversa(l: readonly CasoInteiro[], foco: CasoEmFoco | nu
 }
 
 // ── o que a loja guarda, e a cópia de segurança ───────────────────────────────
+/** O que a gerência ouve quando pergunta do que é só do presidente. */
+export const SO_COM_O_PRESIDENTE = {
+  guarda: 'A folha do que a loja guarda é com o presidente. A lista dos dados das pessoas não sai do Regem para ninguém, por conversa.',
+  copia: 'A cópia de segurança é com o presidente. Se o computador da loja parou, avise quem cuida dele.',
+} as const;
 export const folhaNaConversa = (x: Awaited<ReturnType<FolhaService['semNomes']>>): Dados => ({
   conferencia: `${x.faixa.titulo}. ${x.faixa.texto}`,
   // Os perfis que abrem cada parte têm o nome que a loja deu, e às vezes é o de alguém: ficam na tela.
   aLojaGuarda: x.linhas.map((l) => ({ dado: l.titulo, oQueE: l.oQue, paraQue: l.paraQue, quemVe: l.quemVe, ateQuando: l.ateQuando, ...(l.nota ? { nota: l.nota } : {}), ...(l.tem ? {} : { hoje: 'Não há nada guardado' }) })),
-  suporteDaDms: `${x.suporte.texto}. ${x.suporte.onde}`,
+  suporteDaDms: `${x.suporte.texto} Muda em ${x.suporte.onde}.`,
   oQueNaoSaiQuandoApagam: x.naoSai,
   ...(x.aviso ? { foraDoCombinado: x.aviso } : {}),
   comoFalar: COMO_FALAR.guarda,
@@ -288,8 +299,6 @@ export function vouAbrir(c: CasoConferido, loja: string, hoje: string): VouFazer
 }
 
 // ── o que ficou feito ─────────────────────────────────────────────────────────
-export const ONDE_FICAM = 'Configurações › Dados e câmeras';
-
 export function anotado(p: PedidoComConta, papel: 'presidente' | 'gerente', endereco: string): string {
   const parte = papel === 'gerente' ? parteDaGerencia(p) : null;
   const falta = papel === 'presidente' ? `${oQuePede(p)}.` : parte ? `A sua parte: ${noMeio(aParte(parte))}. O resto é com o presidente.` : 'O resto é com o presidente.';

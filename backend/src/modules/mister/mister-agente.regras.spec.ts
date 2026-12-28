@@ -299,6 +299,8 @@ describe('Mister — o que o modelo recebe', () => {
       'consultar_agenda',
       // Certidões e caixas do governo, fase G3 (fora da conversa até `CERTIDOES_E_CAIXAS=1`).
       'certidoes_e_caixas',
+      // Dados pessoais e câmeras da loja, fase CD4 (como a tela, sem chave de ambiente).
+      'dados_e_cameras',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',

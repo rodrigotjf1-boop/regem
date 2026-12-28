@@ -9,6 +9,9 @@ import { diaDaSemana, diasEntre, eventosDaRegra } from '../perfil-cliente/calend
 // antes (a loja muda para 3 ou 7), puxado para trás até cair num dia com gente trabalhando. A gravação da câmera não tem prazo da
 // lei: vale o dia em que o gravador apaga por cima, menos 1. "Hoje" é sempre o dia da LOJA (V46), nunca o do servidor.
 
+/** Onde tudo isto fica, como o menu diz. */
+export const ONDE_FICAM = 'Configurações › Dados e câmeras';
+
 /** Os dias da lei para responder a quem pede os dados (LGPD, art. 19). O dobro da empresa pequena tem exceções: não conta. */
 export const DIAS_DA_LEI = 15;
 /** Quantos dias o pedido feito, ou o caso com os passos prontos, segue à vista da gerência (e na conversa com o Mister). */

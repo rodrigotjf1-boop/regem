@@ -1,3 +1,4 @@
+import { provaDosDadosNoMister } from '../mister/mister-dados-pg.teste-spec';
 import { provaDoApagarPelaTela } from './apagar-pela-tela.teste-spec';
 import { provaDoApagarPeloMapa } from './apagar-pelo-mapa.teste-spec';
 import { provaDosAvisos } from './avisos-pg.teste-spec';
@@ -44,6 +45,7 @@ descrever('dados da loja (Postgres com todas as migrations)', () => {
   provaDosCasos(() => banco.url);
   provaDaDecisao(() => banco.url);
   provaDoQueOMisterLe(() => banco.url);
+  provaDosDadosNoMister(() => banco.url);
   provaDasRespostas(() => banco.url);
   provaDasRespostasDasCameras(() => banco.url);
 });
