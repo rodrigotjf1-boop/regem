@@ -22,6 +22,26 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **A gorjeta do mês e os prazos da equipe no Mister, fases D4 e D5 dos Prazos das pessoas (28/12; mig 636, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM:
+  vale com o deploy do merge, desligada pela mesma chave das fases D1 a D3 (`PRAZOS_DAS_PESSOAS=1` no serviço `regem-api`).** **A 636 entra na nuvem ANTES do
+  merge.** No servidor da loja nada disto existe; o único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas
+  novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  **Com a chave ligada, Pessoas › Prazos e sindicato ganha a parte "Gorjeta".** Em cada loja, o presidente diz como a gorjeta se divide (pelas horas e os pontos de
+  cada função, ou por igual) e de onde vem essa regra; sem ela, o Regem só soma. A taxa é a mesma dos relatórios de venda, as horas são as do ponto, e a soma das
+  partes é sempre o total, no centavo. Fechar o mês pede o PIN de aprovação e guarda a conta como estava: a venda ou a batida corrigida depois vira aviso, e o que já
+  foi dividido não muda. A planilha para a contabilidade se baixa ali ou vai pelo WhatsApp da loja, com o PIN; com o Pacote do contador ligado, a divisão vai dentro
+  dele, com uma folha que diz a regra. O gerente vê as horas e os pontos da loja dele e confere; a parte de cada um, só se o presidente ligar em Ajustes. Cada pessoa
+  vê só a parte dela, em Meu ponto › Minha gorjeta, depois de fechado o mês.
+  **Três avisos novos do Mister, ligados de fábrica** (Mister › Avisos e relatórios, em "Pessoas e ponto"): "Prazos da equipe", "Último dia seguro da rescisão e das
+  férias" e "Gorjeta do mês" (este, só ao presidente). São avisos comuns: dá para desligar, e eles respeitam o horário de ficar quieto. **Pela conversa** dá para
+  renovar ou encerrar a experiência, combinar as férias, anotar a data de uma licença, guardar o comprovante da rescisão paga, mandar o recado à contabilidade e
+  fechar a gorjeta. O que decide contrato, manda dado para fora ou fecha o mês pede o PIN; o resto, um toque. Ele não diz quem deve sair, não diz à gerência quanto
+  outra pessoa ganha, não muda salário e não pergunta nem guarda gravidez, doença ou motivo de afastamento.
+  **O exame de saída é avisado uma vez só:** pela Saúde e segurança, na empresa em que o lembrete dela está ligado; nas outras, junto da rescisão.
+  **Para começar:** (1) com a chave ligada, abrir a parte "Gorjeta" e, em cada loja, "Dizer como dividir" (a contabilidade sabe o que diz a convenção), com os pontos de
+  cada função; (2) em Ajustes, conferir quem vê o quê; (3) no Console, depois do deploy, rodar a avaliação do Mister (15 perguntas novas). Sem variável nova no
+  serviço, sem `.zip` e sem APK.
+
 - **Dados pessoais e câmeras da loja, fases CD2 a CD4: as câmeras de cada loja, a folha do que ela guarda, o caso do que sumiu ou vazou, e o pedido pela
   conversa (28/12; mig 634, só nuvem; instruções do atendente .f100) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, sem chave para ligar, e a
   loja não instala nada por causa dela.** **A 634 entra na nuvem ANTES do merge:** o cardápio digital lê três colunas novas de `dados_ajuste`. No servidor da loja
