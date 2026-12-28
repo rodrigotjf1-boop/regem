@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { HOJE, LojaDeTeste, abrirALoja, celular, codigo, em, insere, novo } from './a-loja-de-teste.teste-spec';
 import { CONTAGEM_VAZIA } from './o-que-tem';
@@ -95,7 +96,7 @@ export function provaDosPedidos(url: () => string): void {
         ['Fabiana Luz', 'Gravação da câmera: salão. Pediu em 16/05', 'voce'], ['Um cliente, pelo WhatsApp', 'Pediu em 12/05', 'presidente'], ['Caio Moura', 'Cópia dos dados. Pediu em 06/05', 'voce'],
       ]);
       // Nem por erro de resposta: o nome de quem ela não atende, o que a pessoa quer, o que a loja tem e telefone nenhum.
-      const tudo = JSON.stringify(r);
+      const tudo = semSorteio(r);
       for (const segredo of ['Bruna', 'Teles', 'Apagar', 'cashback', 'pedidos"', 'Talita', 'Norte', ...Object.values(s.fones).map((x) => x.slice(-4))]) expect(tudo.replace('"pedidos":[', '')).not.toContain(segredo);
     });
 

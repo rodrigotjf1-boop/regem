@@ -31,7 +31,17 @@ export function provaDosAvisos(url: () => string): void {
       telefones.set(telefone, nome);
       await insere(l.pool, 'mister_vinculo', { tenant_id: l.T, colaborador_id: u.colaboradorId, telefone, ligado_em: new Date('2026-01-01T12:00:00Z') });
     };
-    const avisos = (agora: Date, t: string = l.T) => situacoesDosDados(l.db, so(t), agora);
+    /** O banco grava com o relógio de hoje, e a história se passa em 19/05/2027: o que se gravou num pedido é de um minuto antes dela, em qualquer dia do ano. */
+    const naHistoria = (): Promise<unknown> =>
+      l.q(
+        `update dados_pedido set criado_em = $3, prova_em = case when prova_em is not null then $3::timestamptz end, separado_em = case when separado_em is not null then $3::timestamptz end
+          where tenant_id in ($1, $2)`,
+        [l.T, l.OUTRA, new Date(HOJE.getTime() - 60_000)],
+      );
+    const avisos = async (agora: Date, t: string = l.T) => {
+      await naHistoria();
+      return situacoesDosDados(l.db, so(t), agora);
+    };
     const tipos = async (agora = HOJE): Promise<string[]> => (await avisos(agora)).map((s) => s.tipo).sort();
     /** Uma volta inteira naquela hora, com todos dentro das 24 horas da Meta. Devolve a quem foi e a primeira linha. */
     const volta = async (agora = HOJE): Promise<string[]> => {

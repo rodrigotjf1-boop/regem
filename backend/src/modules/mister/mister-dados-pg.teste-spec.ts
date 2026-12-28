@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { hojeISO, somarDias } from '../../common/data';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { abrirALoja, insere, type LojaDeTeste } from '../dados-da-loja/a-loja-de-teste.teste-spec';
 import { semCasos } from '../dados-da-loja/caso-de-teste.teste-spec';
@@ -206,12 +207,12 @@ export function provaDosDadosNoMister(url: () => string): void {
         expect(m.texto).toMatch(/^Anotar um pedido sobre dados \(Loja Centro\)\.\n[^]*Júlia Campos[^]*\n\nAnoto assim\? A pergunta vale por 10 minutos\.$/);
         expect(m.botoes!.map((b) => b.titulo)).toEqual(['Anotar', 'Agora não']);
         // À IA, à memória da conversa e ao que fica na proposta, a versão sem nome.
-        expect(JSON.stringify([r.dados, m.memoria])).not.toMatch(/Júlia|Campos|95555|4444/);
+        expect(semSorteio([r.dados, m.memoria])).not.toMatch(/Júlia|Campos|95555|4444/);
         const [antes] = await propostasDe();
         const { pessoal, ...resto } = antes.parametros;
         expect(antes).toMatchObject({ procedimento: 'abrir_pedido_de_dados', situacao: 'proposta', loja: l.CENTRO });
         expect(pessoal.ditado).toMatchObject({ nome: 'Júlia Campos', telefone: expect.stringContaining('955554444') });
-        expect(JSON.stringify(resto)).not.toMatch(/Júlia|Campos|95555|4444|veio aqui/);
+        expect(semSorteio(resto)).not.toMatch(/Júlia|Campos|95555|4444|veio aqui/);
         expect((await naTela(l.marina))[0]).toMatchObject({ titulo: expect.stringContaining('Júlia Campos'), situacao: 'proposta' });
         expect(await naTela(l.nilo)).toEqual([]);
         expect(await daEmpresa('dados_pedido')).toEqual([]);
@@ -232,7 +233,7 @@ export function provaDosDadosNoMister(url: () => string): void {
         const trilha = await l.q(`select acao, detalhe from audit_log where tenant_id = $1 and entidade_id = $2 order by seq`, [l.T, depois.id]);
         expect(trilha.map((t) => t.acao)).toEqual(['mister_proposta_autorizada', 'mister_proposta_executada', 'mister_proposta_feita']);
         expect(trilha[2].detalhe).toEqual({ resultado: NA_AUDITORIA_DOS_DADOS });
-        expect(JSON.stringify(trilha)).not.toMatch(/Júlia|Campos|95555/);
+        expect(semSorteio(trilha)).not.toMatch(/Júlia|Campos|95555/);
 
         expect(textos(await toca(l.marina, botao(m, 'Anotar')))).toEqual([TEXTOS_DA_PROPOSTA.jaRespondida]);
         expect(await daEmpresa('dados_pedido')).toHaveLength(1);
@@ -326,7 +327,7 @@ export function provaDosDadosNoMister(url: () => string): void {
         jest.spyOn(l.peloMister, 'anotarPedido').mockRejectedValue(Object.assign(new Error('Failed query: insert … params: Júlia Campos, 11955554444'), { cause: { code: '40001' } }));
         expect(textos(await toca(l.marina, botao(m, 'Anotar')))).toEqual(['Anotando agora…', `Não deu: ${T.falhou}`]);
         expect(log()).toMatch(/40001/);
-        expect(log()).not.toMatch(/Júlia|Campos|95555/);
+        expect(semSorteio(log())).not.toMatch(/Júlia|Campos|95555/);
         expect((await propostasDe())[0].parametros).not.toHaveProperty('pessoal');
       });
     });

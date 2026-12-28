@@ -57,8 +57,8 @@ export const FOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAA
 export const HOJE = new Date('2027-05-19T12:20:00Z');
 /** O dia e a hora no relógio da loja. */
 export const em = (dia: string, hora: string): Date => new Date(`${dia}T${hora}:00-03:00`);
-/** Um celular que não se repete no banco. */
-export const celular = (): string => `119${randomInt(6, 10)}${String(randomInt(0, 10_000_000)).padStart(7, '0')}`;
+/** Um celular que não se repete no banco. Os quatro últimos nunca parecem um ano: há prova que procura o final do telefone num papel cheio de datas. */
+export const celular = (): string => `119${randomInt(6, 10)}${String(randomInt(0, 1_000)).padStart(3, '0')}${randomInt(3_000, 10_000)}`;
 
 /** `naConversa`: a que fica na caixa de conversas da loja, onde a equipe lê. */
 export interface Mandada { via: 'cloud' | 'qr' | 'cardapio'; para: string; texto: string; codigo: string; naConversa?: true }
@@ -175,7 +175,10 @@ export async function abrirALoja(url: string) {
       await c.query(`set local session_replication_role = 'replica'`);
       await fn(c);
     });
-  /** O banco grava com o relógio de hoje, e a história se passa em maio de 2027: o que acabou de ser gravado neste pedido vai para a hora dela. O prazo segue o mesmo. */
+  /**
+   * O banco grava com o relógio de hoje, e a história se passa em maio de 2027: o que acabou de ser gravado neste pedido vai para a hora dela. O prazo segue o
+   * mesmo. Depois que esse dia passar, ele pula dias inteiros até valer de novo, na mesma hora do relógio: quem confere o vencimento é o banco, pelo agora dele.
+   */
   const naHora = (pedidoId: string, quando: Date): Promise<void> =>
     semTravas(async (c) => {
       const deAgora = (coluna: string) => `${coluna} between now() - interval '10 minutes' and now() + interval '1 minute'`;
@@ -184,8 +187,9 @@ export async function abrirALoja(url: string) {
       // O código e o arquivo que valem são o último gravado: ele vai para `quando`, e o de antes continua antes. No mesmo instante, o sorteio do id escolhia.
       for (const tabela of ['dados_codigo', 'dados_arquivo']) {
         await c.query(
-          `update ${tabela} t set vence_em = d.para + date_trunc('second', t.vence_em - t.criado_em + interval '0.5 second'), criado_em = d.para
-             from (select id, $2::timestamptz - (max(criado_em) over () - criado_em) as para from ${tabela} where pedido_id = $1 and ${deAgora('criado_em')}) d
+          `update ${tabela} t set vence_em = d.vence + make_interval(days => greatest(0, ceil(extract(epoch from now() + interval '1 minute' - d.vence) / 86400))::int), criado_em = d.para
+             from (select id, para, para + date_trunc('second', vence_em - criado_em + interval '0.5 second') as vence
+                     from (select id, vence_em, criado_em, $2::timestamptz - (max(criado_em) over () - criado_em) as para from ${tabela} where pedido_id = $1 and ${deAgora('criado_em')}) x) d
             where t.id = d.id`,
           [pedidoId, quando],
         );

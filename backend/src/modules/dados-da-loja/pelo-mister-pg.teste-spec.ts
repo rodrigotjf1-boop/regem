@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { HOJE, LojaDeTeste, abrirALoja, codigo, comOMister, novo } from './a-loja-de-teste.teste-spec';
 import { semearAsCameras } from './as-cameras-do-desenho.teste-spec';
@@ -65,7 +66,7 @@ export function provaDoQueOMisterLe(url: () => string): void {
               expect([p, r.ok]).toEqual([p, !soDoPresidente]);
               expect(JSON.stringify(r.dados)).not.toMatch(NOMES);
               // Nem o telefone, nem o que existe no cadastro.
-              expect(JSON.stringify(r)).not.toMatch(/8888|7777/);
+              expect(semSorteio(r)).not.toMatch(/8888|7777/);
             }
           }
         }
