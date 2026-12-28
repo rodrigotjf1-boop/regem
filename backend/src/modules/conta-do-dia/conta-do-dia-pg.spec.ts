@@ -1549,8 +1549,9 @@ descrever('a conta do dia · Postgres', () => {
     // uma linha apagada e uma de outro status não contam
     const apagada = await naEscala(joana.pessoa, naData(M, 20), '07:00', '19:00');
     await q(`update escala_alocacao set deleted_at = now() where id = $1`, [apagada]);
-    // Bruno, 5x2, começa no dia 16 de M: o dia 10 (antes do início) não conta; o salário é proporcional; sem a ficha, sem o valor do dia
-    const bruno = await clt('Bruno Mês', 41, { vinculo: 'clt_5x2', salario: 200000, inicio: naData(M, 16) });
+    // Bruno, 5x2, começa no dia 14 de M: o dia 10 (antes do início) não conta; o salário é proporcional; sem a ficha, sem o valor do dia. No dia
+    // 14, os 6% passam do vale também em fevereiro, de 28 dias (ERR-2070).
+    const bruno = await clt('Bruno Mês', 41, { vinculo: 'clt_5x2', salario: 200000, inicio: naData(M, 14) });
     for (const d of [10, 16, 17, 18, 19, 20, 23, 24]) await naEscala(bruno.pessoa, naData(M, d), '09:00', '17:00');
     // de fora: sem o pedido do vale, em andamento, intermitente, começa depois do mês e a outra loja (lida pela loja A)
     await clt('Carla Sem Vale', 42, { salario: 190000, vt: false });
@@ -1573,7 +1574,7 @@ descrever('a conta do dia · Postgres', () => {
       origem: 'pelo que a pessoa disse na ficha', loja: null,
     });
     const b = l.linhas.find((x: any) => x.nome === 'Bruno Mês');
-    const diasB = diasDeContratoNoMes(M, naData(M, 16));
+    const diasB = diasDeContratoNoMes(M, naData(M, 14));
     expect(b).toMatchObject({
       vinculo: 'CLT 5x2', diasEscalados: 7, faltasAntes: 0, valorDiaCentavos: null, creditoCentavos: null, descontoCentavos: null, lojaCentavos: null,
       faltaOValor: true, diasDeContrato: diasB, baseCentavos: Math.floor((200000 * diasB) / 30),
