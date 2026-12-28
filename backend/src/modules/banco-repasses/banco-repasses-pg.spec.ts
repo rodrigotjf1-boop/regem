@@ -41,7 +41,7 @@ const MIG_RODADA7 = join(__dirname, '../../../../database/migrations/532_banco_l
 const MIG_REPASSES_99 = join(__dirname, '../../../../database/migrations/549_99_repasses_pela_api.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
-const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
+const semHexa = (v: unknown) => semSorteio(v).replace(/\b[0-9a-f]{32,}\b/gi, '');
 
 const NOME_CRU = 'FULANO DE TAL';
 const CPF_CRU = '123.456.789-00';
