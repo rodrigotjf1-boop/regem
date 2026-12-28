@@ -306,9 +306,3 @@ export function planoDaPausa(drinques: readonly DrinqueDaSuspeita[], ligados: Pa
 export const quantosProdutos = (n: number): string => `${n} ${n === 1 ? 'produto' : 'produtos'}`;
 const NOME_DO_CANAL: Readonly<Record<CanalDeFora, string>> = { ifood: 'o iFood', '99food': 'a 99', gogem: 'o totem', regemboard: 'a TV' };
 export const canaisSemLeitura = (faltam: readonly CanalDeFora[]): string => emLista(faltam.map((c) => NOME_DO_CANAL[c]));
-
-// ─── A marca em Estoque › Produtos ───────────────────────────────────────────
-
-export type MarcaDoDestilado = 'sim' | 'nao' | null;
-/** A pergunta só faz sentido na bebida com álcool. Se o álcool deixa de ser "sim", a marca sai junto: é a regra do servidor. */
-export const destiladoDepoisDoAlcool = (alcool: 'sim' | 'nao' | null, destilado: MarcaDoDestilado): MarcaDoDestilado => (alcool === 'sim' ? destilado : null);

@@ -52,6 +52,13 @@ try {
     assert.match(mensagemDaConfirmacao(1), /1 entrada no estoque/);
     assert.match(mensagemDaConfirmacao(3), /3 entradas no estoque/);
   });
+  caso('a bebida que voltou ao vendedor: o aviso diz o que entrou e pede para separar o resto', () => {
+    const separe = 'Deixe separado o que volta ao vendedor.';
+    assert.deepEqual([[2, 1], [1, 3], [0, 1]].map(([n, v]) => mensagemDaConfirmacao(n, v)), [
+      `Recebimento confirmado: 2 entradas no estoque. ${separe}`, `Recebimento confirmado: 1 entrada no estoque. ${separe}`, `Nada entrou no estoque. ${separe}`,
+    ]);
+    assert.equal(mensagemDaConfirmacao(3, undefined), mensagemDaConfirmacao(3));
+  });
   caso('resposta sem o número (servidor antigo): não promete o estoque', () => {
     assert.equal(mensagemDaConfirmacao(undefined), 'Recebimento confirmado.');
   });

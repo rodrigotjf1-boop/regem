@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { camposDe, contador, dtosDe, emJs, funcaoDe, listaDe, palavras, rotasDe, semNbsp, tiposDe, valorDe } from './tipos-dos-dois-lados.mjs';
+import { camposDe, contador, dtosDe, emJs, fonteDe, funcaoDe, listaDe, palavras, rotasDe, semNbsp, tiposDe, valorDe } from './tipos-dos-dois-lados.mjs';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const lib = join(aqui, '..', 'src', 'lib');
@@ -17,6 +17,7 @@ const servidor = join(aqui, '..', '..', 'backend', 'src');
 const porta = join(servidor, 'modules', 'compras-prontas');
 const entregas = join(porta, 'entregas');
 const estoque = join(servidor, 'modules', 'estoque');
+const componentes = join(aqui, '..', 'src', 'components');
 const tmp = mkdtempSync(join(tmpdir(), 'check-compras-entrega-'));
 const { caso, quantos } = contador();
 
@@ -24,6 +25,8 @@ const camposDoDto = dtosDe(
   ...['compras-prontas', 'entregas', 'fornecedores'].map((a) => join(porta, 'dto', `${a}.dto.ts`)),
   join(servidor, 'common', 'dto', 'prova-do-destilado.dto.ts'),
   join(servidor, 'modules', 'produto', 'dto', 'pausar-varios.dto.ts'),
+  join(servidor, 'modules', 'recebimento', 'dto', 'create-recebimento.dto.ts'),
+  join(servidor, 'modules', 'compras', 'dto', 'receber-compra.dto.ts'),
 );
 const gravadas = (nome) => JSON.parse(readFileSync(join(aqui, '..', 'roteiros', `${nome}-respostas.json`), 'utf8'));
 
@@ -199,6 +202,30 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.deepEqual(camposDoDto('ProvaDoDestiladoDto'), Object.keys(prova).sort());
     assert.deepEqual([camposDoDto('PausarVariosDto'), camposDoDto('ProdutoParaPausar')], [['produtos'], ['canais', 'id']]);
     assert.deepEqual(Object.keys(bebida['pausar os drinques']).sort(), ['jaPausados', 'mudaram']);
+  });
+
+  await caso('cada recusa que a tela trata pelo código existe no servidor', () => {
+    const telas = [join('estoque', 'diferencas'), join('estoque', 'destilado')].map((p) => fonteDe(join(componentes, p)));
+    const libs = ['diferencas-da-entrega', 'fornecedores-das-compras', 'destilado'].map((n) => readFileSync(join(lib, `${n}.ts`), 'utf8'));
+    const codigos = [...new Set([...[...telas, ...libs].join('\n').matchAll(/'([A-Z]+(?:_[A-Z]+)+)'/g)].map((m) => m[1]))];
+    const doServidor = [porta, estoque, join(servidor, 'common')].map(fonteDe).join('\n');
+    assert.ok(codigos.includes('DESTILADO_SEM_NOTA'), `a varredura achou só ${codigos}`);
+    for (const codigo of codigos) assert.ok(doServidor.includes(`'${codigo}'`), `${codigo} não existe no servidor`);
+  });
+
+  await caso('a conferência do pedido: cada campo do corpo é um que a porta lê', () => {
+    const tela = readFileSync(join(componentes, 'estoque', 'compra-conferir.tsx'), 'utf8').replace(/\r/g, '');
+    const corpo = /return \{\n\s+compraItemId: it\.id,\n([\s\S]*?)\n\s+\};/.exec(tela)[1];
+    const manda = [...corpo.matchAll(/^\s+(\w+):/gm)].map((m) => m[1]);
+    const le = camposDoDto('ConferenciaItemDto');
+    for (const campo of ['divergencia', 'fotoRef', 'destilado']) assert.ok(manda.includes(campo), `${campo} não vai no corpo`);
+    for (const campo of manda) assert.ok(le.includes(campo), `${campo} não está no ConferenciaItemDto`);
+    // O que só quem viu a mercadoria sabe: as três respostas de "Veio com problema?" são motivos que a porta aceita.
+    const aceitos = listaDe(join(servidor, 'common', 'divergencia.ts'), 'DIVERGENCIAS');
+    for (const motivo of ['danificado', 'validade_curta', 'item_trocado']) {
+      assert.ok(aceitos.includes(motivo), `${motivo} não é um motivo da porta`);
+      assert.ok(tela.includes(`'${motivo}'`), `${motivo} não está na tela`);
+    }
   });
 
   await caso('os tetos do que a pessoa escreve são os da porta', () => {
@@ -417,6 +444,30 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.equal(irmas.vodca.chave, grupos);
   });
 
+  await caso('a chave no campo e na câmera: o erro espera as 44 posições, e o QR Code do cupom a leva dentro do endereço', () => {
+    const errada = CHAVE.slice(0, 43) + ((Number(CHAVE[43]) + 1) % 10);
+    assert.deepEqual(['', '3526', CHAVE.slice(0, 43), CHAVE, errada, montar('57')].map(b.erroNoCampo), [null, null, null, null, 'digito', 'modelo']);
+    const cupom = montar('65');
+    for (const [lido, chave] of [
+      [CHAVE, CHAVE],
+      [` ${COM_LETRAS} `, COM_LETRAS],
+      [`https://www.exemplo.gov.br/qrcode?p=${cupom}|2|1|1|0A1B2C`, cupom],
+      [`http://www.exemplo.gov.br/consulta?x=1&p=${cupom}`, cupom],
+      [`https://www.exemplo.gov.br/consulta?chNFe=${cupom}&nVersao=100`, cupom],
+    ])
+      assert.equal(b.chaveDoQueACameraLeu(lido), b.chaveNoCampo(chave), lido);
+    for (const lido of ['', '7891234567895', 'https://www.exemplo.com.br', `https://www.exemplo.gov.br/?p=${cupom}9`, CHAVE.slice(1), errada, montar('57')]) assert.equal(b.chaveDoQueACameraLeu(lido), null, lido);
+  });
+
+  await caso('a nota avulsa: a bebida com a nota leva a prova, a que volta ao vendedor leva só isso, e a chave que já conferia vai junto', () => {
+    const provas = { l1: pronta(), l2: pronta({ chave: '3526' }), l3: pronta({ chave: b.chaveNoCampo(CHAVE) }) };
+    const corpo = b.corpoDaNota([{ linhaId: 'l1' }, { linhaId: 'l2' }, { linhaId: 'l3' }], provas, ['l2', 'l3']);
+    assert.deepEqual(corpo, [{ linhaId: 'l1', ...b.corpoDaProva(pronta()) }, { linhaId: 'l2', devolver: true }, { linhaId: 'l3', devolver: true, chave: CHAVE }]);
+    const le = camposDoDto('DestiladoDaNotaDto');
+    for (const campo of corpo.flatMap(Object.keys)) assert.ok(le.includes(campo), `${campo} não está no DestiladoDaNotaDto`);
+    assert.deepEqual(camposDoDto('ConfirmarRecebimentoDto'), ['destilados']);
+  });
+
   await caso('quem emitiu mora dentro da chave: é o do cadastro, é outro, ou não há com o que comparar', () => {
     const quem = (v) => b.quemEmitiu(CHAVE, v);
     assert.deepEqual([quem({ nome: 'Adega', cnpj: '11.222.333/0001-81' }).mesmo, quem({ nome: 'Adega', cnpj: '11444777000161' }).mesmo, quem({ nome: 'Adega', cnpj: null }).mesmo, quem({ nome: 'Adega' }).mesmo, quem(null).mesmo], [true, false, null, null, null]);
@@ -487,7 +538,10 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
   });
 
   await caso('nenhuma frase da tela diz que a bebida é boa, segura ou falsa', () => {
-    const fonte = readFileSync(join(lib, 'destilado.ts'), 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '').replace(/https?:\S+/g, '');
+    const telas = [fonteDe(join(componentes, 'estoque', 'destilado')), readFileSync(join(componentes, 'alergenos', 'pergunta-do-destilado.tsx'), 'utf8')];
+    const semComentario = (t) => t.replace(/\{?\/\*[\s\S]*?\*\/\}?/g, '').replace(/^\s*\/\/.*$/gm, '').replace(/https?:\S+/g, '');
+    // As duas que dizem que NÃO se sabe são as únicas em que a palavra aparece.
+    const fonte = [readFileSync(join(lib, 'destilado.ts'), 'utf8'), ...telas].map(semComentario).join('\n').replace(/Não diz (?:que|se) ela é segura/g, '');
     assert.doesNotMatch(fonte, /falsificad|\bfals[ao]\b|segur[ao]|adulterad|\bboa\b|metanol|verdadeir/i);
   });
 
@@ -512,10 +566,6 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     const semLer = b.planoDaPausa([{ ...parado, codigo: 'P0001' }], { ...nada, totem: null });
     assert.deepEqual(semLer, { produtos: [], linhas: [], jaPausados: [], faltam: ['gogem'] });
     assert.deepEqual([b.quantosProdutos(1), b.quantosProdutos(4), b.canaisSemLeitura(['ifood', 'gogem'])], ['1 produto', '4 produtos', 'o iFood e o totem']);
-  });
-
-  await caso('a marca do destilado só existe na bebida com álcool', () => {
-    assert.deepEqual([['sim', 'sim'], ['sim', null], ['nao', 'sim'], [null, 'sim']].map(([a, m]) => b.destiladoDepoisDoAlcool(a, m)), ['sim', null, null, null]);
   });
 } finally {
   rmSync(tmp, { recursive: true, force: true });

@@ -17,6 +17,7 @@ import type { ListaDeUnidades } from '@/lib/unidade-da-lista';
 import { ProdutoForm, equivalencia, type FichaDoProduto } from './produto-form';
 import { ImportarProdutos } from './importar-produtos';
 import { GavetaMovimentacoes } from './movimentacoes/gaveta-movimentacoes';
+import { Suspeita } from './destilado/suspeita';
 import { fecharSeForADoEnvio } from '@/lib/importar-planilha';
 import { semLinhasDaLista, type ListaLida } from '@/lib/lista-lida';
 import { uuid } from '@/lib/uuid';
@@ -71,6 +72,8 @@ export function ProdutosSecao({
   const [soAbaixo, setSoAbaixo] = useState(false);
   // Os produtos com "Validade obrigatória no recebimento" (mig 504).
   const [soObrigatoria, setSoObrigatoria] = useState(false);
+  // A bebida com cara de destilado, sem resposta (mig 635).
+  const [soPareceDestilado, setSoPareceDestilado] = useState(false);
   const [setores, setSetores] = useState<Opt[]>([]);
   const [unidades, setUnidades] = useState<string[]>([]);
   const [listaDeUnidades, setListaDeUnidades] = useState<ListaDeUnidades | null>(null);
@@ -84,6 +87,7 @@ export function ProdutosSecao({
   const [versaoDasMovimentacoes, setVersaoDasMovimentacoes] = useState(0);
   const [movimentar, setMovimentar] = useState<any>(null);
   const [excluir, setExcluir] = useState<any>(null);
+  const [suspeita, setSuspeita] = useState<{ id: string; nome: string } | null>(null);
   // A importação aberta tem um NÚMERO por abertura (EST-R4-08, auditoria do Estoque, rodada 4): a resposta de uma planilha
   // enviada e fechada antes de responder fechava a conferência de OUTRA planilha aberta depois. Cada diálogo só fecha o dele.
   const [importar, setImportar] = useState<number | null>(null);
@@ -123,6 +127,8 @@ export function ProdutosSecao({
   const podeCriar = podePerm('estoque', 'criar');
   const podeEditar = podePerm('estoque', 'editar');
   const podeExcluir = gestor && podeEditar;
+  // "Desconfiei desta bebida" (mig 635), só no destilado marcado: a mesma régua da porta.
+  const podeSuspeitar = ['presidente', 'gerente', 'supervisao'].includes(getCategoria() ?? '');
   const podeImportar = gestor && podeCriar;
   // O produto da gaveta Movimentações sai da lista (a mais nova): some se o produto sair (excluído).
   const itemDaGaveta = useMemo(() => (movimentacoes ? itens.find((x) => x.id === movimentacoes) ?? null : null), [itens, movimentacoes]);
@@ -143,15 +149,18 @@ export function ProdutosSecao({
         (!categoria || i.categoriaItemId === categoria) &&
         (!fornecedor || (i.fornecedorIds ?? []).includes(fornecedor)) &&
         (!soAbaixo || (i.abaixoMinimo ?? Number(i.saldo) < Number(i.estoqueMinimo))) &&
-        (!soObrigatoria || i.validadeObrigatoria === true),
+        (!soObrigatoria || i.validadeObrigatoria === true) &&
+        (!soPareceDestilado || i.pareceDestilado === true),
     );
-  }, [itens, busca, categoria, fornecedor, soAbaixo, soObrigatoria]);
-  const filtrando = !!(busca.trim() || categoria || fornecedor || soAbaixo || soObrigatoria);
+  }, [itens, busca, categoria, fornecedor, soAbaixo, soObrigatoria, soPareceDestilado]);
+  const filtrando = !!(busca.trim() || categoria || fornecedor || soAbaixo || soObrigatoria || soPareceDestilado);
   const nObrigatoria = itens.filter((i) => i.validadeObrigatoria === true).length;
+  /** O nome lembra destilado e ninguém respondeu: a pergunta é de quem edita o cadastro. */
+  const nPareceDestilado = podeEditar ? itens.filter((i) => i.pareceDestilado === true).length : 0;
   const sugestoesDeMarca = useMemo(() => marcasConhecidas(itens), [itens]);
   const nAbaixo = itens.filter(abaixo).length;
   const valor = lista.reduce((s, i) => s + Number(i.valorEstoque ?? 0), 0);
-  const limpar = () => { setBusca(''); setCategoria(''); setFornecedor(''); setSoAbaixo(false); setSoObrigatoria(false); };
+  const limpar = () => { setBusca(''); setCategoria(''); setFornecedor(''); setSoAbaixo(false); setSoObrigatoria(false); setSoPareceDestilado(false); };
   // Sem produto na tela, o porquê (EST-R1-45, V37): "nenhum cadastrado" só com a leitura que deu certo e veio vazia; a leitura que
   // falhou sem nenhuma boa antes diz que não leu (com "Tentar de novo"); a recusa diz o motivo. Com a última lista boa, ela fica.
   const semLinhas = leitura ? semLinhasDaLista(leitura) : itens.length ? null : 'vazio';
@@ -226,6 +235,14 @@ export function ProdutosSecao({
         <span className={`block break-words text-xs ${texto2}`}>{marcasDe(i).length === 1 ? 'Marca' : 'Marcas'}: {marcasDe(i).join(', ')}</span>
       )}
       {i.validadeObrigatoria && <span className="block text-xs font-semibold">Validade obrigatória no recebimento</span>}
+      {i.destilado === 'sim' && <span className="block text-xs font-semibold">Destilado: só entra com a nota</span>}
+      {i.destilado === 'sim' && podeSuspeitar && (
+        <button type="button" id={`suspeita-${i.id}`} aria-label={`Desconfiei desta bebida: ${i.nome}`} onClick={() => setSuspeita({ id: String(i.id), nome: String(i.nome) })}
+          className={`-ml-1 inline-flex min-h-10 items-center rounded-md px-1 text-left text-xs font-semibold underline underline-offset-2 ${texto2} hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}>
+          Desconfiei desta bebida
+        </button>
+      )}
+      {i.pareceDestilado === true && podeEditar && <span className="block text-xs font-semibold">Parece destilado: responda no cadastro</span>}
       {/* MV-12: a última entrada com custo saiu da faixa da anterior (menos da metade ou mais do dobro). Só vem com "Ver valores em R$". */}
       {i.custoForaDaFaixa && (
         <span className="mt-1 inline-block rounded-full bg-warn/20 px-2 py-0.5 text-xs font-semibold">Entrada fora do custo</span>
@@ -335,6 +352,14 @@ export function ProdutosSecao({
             }`}>
             Validade obrigatória <span className="font-mono">{nObrigatoria}</span>
           </button>
+          {(nPareceDestilado > 0 || soPareceDestilado) && (
+            <button type="button" aria-pressed={soPareceDestilado} onClick={() => setSoPareceDestilado((v) => !v)}
+              className={`inline-flex min-h-11 items-center justify-center gap-2 self-end whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                soPareceDestilado ? 'border-primary bg-primary/10 text-foreground' : 'border-input bg-card text-foreground hover:bg-secondary'
+              }`}>
+              Parece destilado <span className="font-mono">{nPareceDestilado}</span>
+            </button>
+          )}
         </Card>
       )}
 
@@ -432,6 +457,7 @@ export function ProdutosSecao({
           aoMudou={() => reload()}
         />
       )}
+      {suspeita && <Suspeita item={suspeita} voltarPara={`suspeita-${suspeita.id}`} aoFechar={() => setSuspeita(null)} />}
       {/* Depois da gaveta: o diálogo fica por cima e o Esc fecha só ele (a pilha do `sobreposto`). */}
       {movimentar && (
         <MovimentarDialogo

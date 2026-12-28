@@ -330,7 +330,7 @@ export const ida: Tela = {} as Linha; export const campos: [keyof Linha, keyof T
   // O cadastro do insumo: a gaveta aberta desde cedo não apaga o que outra pessoa respondeu.
   const INSUMO = camposDoDto(doServidor('modules/estoque/dto/create-item.dto'), 'CreateItemDto');
   const noEstoque = { id: 'i1', alergenos: conferida, alcool: 'nao', marcas: ['Forno Norte'], fornecedorId: null, fornecedorIds: [] };
-  const comoEstava = { alergenos: conferida, alcool: 'nao', conferiu: false };
+  const comoEstava = { alergenos: conferida, alcool: 'nao', destilado: null, conferiu: false };
   const doCadastro = (muda, troca = null, i = noEstoque) => R.corpoDoCadastro(i, { ...comoEstava, ...muda }, troca);
   assert.deepEqual(doCadastro({}), {}, 'salvar o preço não manda o rótulo');
   assert.deepEqual([doCadastro({ alcool: null }), doCadastro({ alcool: 'sim' })], [{ alcool: null }, { alcool: 'sim' }]);
@@ -339,9 +339,17 @@ export const ida: Tela = {} as Linha; export const campos: [keyof Linha, keyof T
   assert.deepEqual(doCadastro({ conferiu: true }), {}, 'sem troca, não há o que conferir');
   assert.deepEqual(doCadastro({ alergenos: { ...conferida, contem: ['Trigo', 'Leite'] } }, 'A marca X entrou'), { alergenos: { ...conferida, contem: ['Trigo', 'Leite'] }, alcool: 'nao' });
   assert.deepEqual([doCadastro({}, null, null), doCadastro({ alergenos: nada, alcool: null }, null, null)], [{ alergenos: conferida, alcool: 'nao' }, { alergenos: null, alcool: null }], 'o produto novo manda como está');
-  for (const k of ['alergenos', 'alcool', 'rotuloConferido']) assert.equal(INSUMO[k], false, `${k} é opcional no DTO do insumo`);
+  for (const k of ['alergenos', 'alcool', 'destilado', 'rotuloConferido']) assert.equal(INSUMO[k], false, `${k} é opcional no DTO do insumo`);
+  // A marca do destilado (mig 635) só existe na bebida com álcool, e só vai quando a resposta mudou. Sem o álcool, quem a tira é o servidor.
+  const gin = { ...noEstoque, alcool: 'sim', destilado: 'sim' };
+  const naBebida = (muda, i = gin) => R.corpoDoCadastro(i, { ...comoEstava, alcool: 'sim', destilado: 'sim', ...muda }, null);
+  assert.deepEqual([naBebida({}), naBebida({ destilado: 'nao' }), naBebida({ destilado: null }), naBebida({ alcool: 'nao' })], [{}, { destilado: 'nao' }, { destilado: null }, { alcool: 'nao' }]);
+  assert.deepEqual([naBebida({}, { ...gin, destilado: null }), naBebida({}, noEstoque)], [{ destilado: 'sim' }, { alcool: 'sim', destilado: 'sim' }]);
+  assert.deepEqual([naBebida({}, null), naBebida({ destilado: null }, null)].map((c) => [c.alcool, 'destilado' in c && c.destilado]), [['sim', 'sim'], ['sim', false]], 'no produto novo, a pergunta sem resposta não vai');
+  assert.deepEqual([gin, { ...gin, alcool: 'nao' }, { ...gin, destilado: 'talvez' }, {}, null].map(R.destiladoGravado), ['sim', null, null, null, null]);
   // "Duplicar" é outra marca: nenhum "não" e nenhuma conferência passam para a cópia.
-  assert.deepEqual(R.rotuloDaCopia({ ...noEstoque, alergenos: { ...conferida, lactose: 'nao' } }), { alergenos: { ...conferida, conferido: false }, alcool: null, rotuloConferido: null, trocaDoRotulo: null });
+  assert.deepEqual(R.rotuloDaCopia({ ...noEstoque, alergenos: { ...conferida, lactose: 'nao' } }), { alergenos: { ...conferida, conferido: false }, alcool: null, destilado: null, rotuloConferido: null, trocaDoRotulo: null });
+  assert.deepEqual([gin, { ...gin, destilado: 'nao' }].map((i) => R.rotuloDaCopia(i).destilado), ['sim', null], 'a cópia do destilado marcado também só entra com a nota');
   assert.deepEqual([R.rotuloDaCopia({ alergenos: { ...nada, conferido: true } }).alergenos, R.rotuloDaCopia({ alcool: 'sim' }).alcool], [null, 'sim']);
 
   // ───────────────────────────── cada chamada, contra a rota e o DTO dela ─────────────────────────────

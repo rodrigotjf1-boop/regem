@@ -1,3 +1,4 @@
+import { nomeDoAnexo } from './anexo-do-servidor';
 import { baseDaApi } from './origem-api';
 import { VERSAO_DA_TELA } from './versao-da-tela';
 import type { CanalConferido, FotosDaLoja, RespostaDaConferencia, TipoConferido } from './conferencia-apps';
@@ -993,8 +994,8 @@ export const api = {
     req(`/estoque/destilados/entrada?tipo=${tipo}&id=${encodeURIComponent(id)}`) as Promise<EntradaDoDestilado>,
   suspeitaDoDestilado: (itemId: string, entrada?: string) =>
     req(`/estoque/destilados/${encodeURIComponent(itemId)}${entrada ? `?entrada=${encodeURIComponent(entrada)}` : ''}`) as Promise<SuspeitaDoDestilado>,
-  // A pasta em PDF (com auth), como object URL. Quem pediu solta a URL.
-  pastaDaSuspeitaUrl: async (itemId: string, entrada?: string): Promise<string> => {
+  /** A pasta em PDF desce com a sessão: um link sozinho não a leva. */
+  pastaDaSuspeita: async (itemId: string, entrada?: string): Promise<{ blob: Blob; nome: string }> => {
     const token = getJwt();
     const res = await fetch(`${apiBase()}/estoque/destilados/${encodeURIComponent(itemId)}/pasta${entrada ? `?entrada=${encodeURIComponent(entrada)}` : ''}`, {
       credentials: ehEdge() ? 'same-origin' : 'include',
@@ -1007,7 +1008,7 @@ export const api = {
       const j = (await res.json().catch(() => ({}))) as { message?: unknown };
       throw new Error(res.status < 500 && typeof j?.message === 'string' ? j.message : 'Não consegui montar a pasta agora.');
     }
-    return URL.createObjectURL(await res.blob());
+    return { blob: await res.blob(), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? 'bebida-separada.pdf' };
   },
   compraLista: (id: string) => req(`/compras/listas/${id}`),
   // "Informar a validade" da linha recebida com "não sei" (P1 de "Pedidos e recebimento", mig 504).
