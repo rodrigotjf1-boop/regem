@@ -11,7 +11,7 @@
 import { dataNoFuso, somarDias } from '../../common/data';
 import { ACOES_DA_GERENCIA, type ChaveDaAcao } from '../prazos-pessoas/gaveta-do-prazo';
 import type { AvisoDaGorjeta, MomentoDaGorjeta } from '../prazos-pessoas/gorjeta/aviso-da-gorjeta';
-import type { TipoDePrazo } from '../prazos-pessoas/linhas-dos-prazos';
+import { TIPOS_DE_PRAZO, type TipoDePrazo } from '../prazos-pessoas/linhas-dos-prazos';
 import type { AvisoParaMandar } from '../prazos-pessoas/prazos-pessoas.service';
 import { comoEsta, type AvisoVisto } from './mister-avisos-fiscal';
 import { RESPONDA_NA_TELA } from './mister-avisos-notas-compra';
@@ -127,16 +127,22 @@ const ROTULO: Partial<Record<ChaveDaAcao, string>> = {
   turnos_cobertos: 'Já cobri os turnos', recado_previdencia: 'Avisar o contador', ja_avisei: 'Já avisei', recado_piso: 'Pedir a correção', salario_certo: 'O salário está certo',
   reajuste_feito: 'Já está na folha',
 };
+/** O recado que cabe logo depois de renovar, encerrar ou combinar as férias: o botão vai junto do "Feito". */
+const DEPOIS: Partial<Record<ChaveDaAcao, string>> = { recado_renovacao: 'Avisar o contador', recado_encerramento: 'Avisar o contador', recado_ferias: 'Avisar o contador' };
 /** `ver`: abre a tela. `depois`: "Me lembra amanhã". `fechar` e `partes`: da gorjeta. */
 const DO_AVISO = ['ver', 'depois', 'fechar', 'partes'] as const;
 export type AcaoDoBotaoDosPrazos = ChaveDaAcao | (typeof DO_AVISO)[number];
 type Botao = { id: string; titulo: string };
-const BOTAO = new RegExp(`^${PREFIXO_DOS_PRAZOS}(${[...Object.keys(ROTULO), ...DO_AVISO].join('|')}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`, 'i');
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const DO_BOTAO = [...new Set([...Object.keys(ROTULO), ...Object.keys(DEPOIS), ...DO_AVISO])].join('|');
+const BOTAO = new RegExp(`^${PREFIXO_DOS_PRAZOS}(${DO_BOTAO}):(?:(${UUID})|((?:${TIPOS_DE_PRAZO.join('|')})_${UUID}))$`, 'i');
 
-export function lerBotaoDosPrazos(id: string): { acao: AcaoDoBotaoDosPrazos; aviso: string } | null {
+/** O botão de um aviso leva o id dele; o que vai junto do "Feito" leva o da linha da lista. */
+export function lerBotaoDosPrazos(id: string): { acao: AcaoDoBotaoDosPrazos; aviso: string | null; linha: string | null } | null {
   const m = BOTAO.exec(id);
-  return m ? { acao: m[1].toLowerCase() as AcaoDoBotaoDosPrazos, aviso: m[2].toLowerCase() } : null;
+  return m ? { acao: m[1].toLowerCase() as AcaoDoBotaoDosPrazos, aviso: m[2]?.toLowerCase() ?? null, linha: m[3]?.toLowerCase() ?? null } : null;
 }
+export const botaoDepoisDosPrazos = (chave: ChaveDaAcao, linha: string): Botao => ({ id: `${PREFIXO_DOS_PRAZOS}${chave}:${linha}`, titulo: DEPOIS[chave] ?? 'Ver na tela' });
 
 /** Até três por aviso. Na gerência, só o que ela pode anotar. */
 export function botoesDosPrazos(a: { id: string; tipo: string; dados?: any }, nivel: string): Botao[] {

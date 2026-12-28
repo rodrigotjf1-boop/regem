@@ -32,6 +32,20 @@ describe('mister — a memória: o que pode ser anotado', () => {
     for (const t of ['a senha do wi-fi é 4321abc', 'meu PIN é 1234', `a chave é sk-ant-api03-${'a'.repeat(30)}`])
       expect([t, conferirMemoria(t)]).toEqual([t, { erro: RECUSAS_DA_MEMORIA.segredo }]);
   });
+
+  it('com os prazos das pessoas ligados, a saúde de alguém não fica; sem eles, como antes', () => {
+    const saude = [
+      'A Helena está grávida', 'Gravidez da Helena: cuidado com a escala', 'a Helena engravidou em outubro', 'Carla é gestante', 'O Fábio está doente', 'O Fábio teve uma doença grave',
+      'Bruno adoeceu em novembro', 'A Elisa fez cirurgia', 'Davi está afastado porque brigou', 'Davi afastado por dor nas costas', 'o afastamento por depressão acaba em março',
+      'A Carla tem deficiência', 'Igor entrou de licença médica',
+    ];
+    const daLoja = [
+      'O Fábio volta dia 10', 'Davi afastado por 15 dias', 'Gestantes têm atendimento preferencial', 'O molho tem alergia de amendoim', 'O atestado vai para a contabilidade',
+      'Treinar a equipe sobre doença transmitida por alimento', 'Helena prefere o turno da noite', 'A Ana é a gerente da noite',
+    ];
+    for (const t of saude) expect([t, conferirMemoria(t, { semSaude: true }), conferirMemoria(t)]).toEqual([t, { erro: RECUSAS_DA_MEMORIA.saude }, { texto: t }]);
+    for (const t of daLoja) expect([t, conferirMemoria(t, { semSaude: true })]).toEqual([t, { texto: t }]);
+  });
 });
 
 describe('mister — a memória: os limites do Hermes', () => {

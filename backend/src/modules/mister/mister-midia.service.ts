@@ -16,6 +16,7 @@ import { ehDeConsumo } from './mister-leitor';
 import { MisterAgendaService } from './mister-agenda.service';
 import { MisterLeitorService, type FotoDoPapel, type RespostaDoLeitor } from './mister-leitor.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
+import { MisterPrazosToquesService } from './mister-prazos-toques.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { FRASES_DO_PAPEL_DE_SAUDE } from '../vencimentos/leitura-do-papel';
 import { ListaLida, NOTA_DA_LISTA_INCOMPLETA, instrucoesDaListaLida, lerListaLida, notaDaListaLida, pareceListaDeCompras } from './mister-lista';
@@ -85,6 +86,8 @@ async function dentroDoPrazo<T>(promessa: Promise<T>, ms: number): Promise<T | n
  *    Graph lê no que sobrar do prazo total (V106). Nenhum dos dois: "não consegui ver a foto";
  *  • boleto ou nota: vai aos documentos (que leem e lançam como sempre); se eles não estiverem ligados, vira pergunta;
  *  • com `CERTIDOES_E_CAIXAS`, a certidão da empresa e o relatório do Banco Central são com o `MisterGovernoPapelService`;
+ *  • com `PRAZOS_DAS_PESSOAS`, o comprovante de uma rescisão que a conversa espera é com o `MisterPrazosToquesService`, também na empresa
+ *    sem o DMS Graph e quando ninguém conseguiu ler: quem diz se é ele é a pessoa, no botão;
  *  • com o leitor de documentos ligado, o papel da loja é com o `MisterLeitorService`: ele lê e responde com o cartão. O PDF comprido vai
  *    a ele antes da leitura geral, que sairia cara; e a conta de luz, água ou gás, depois dos documentos;
  *  • o resto: vira a pergunta (o que a foto mostra + a legenda), que a entrada põe na fila do agente.
@@ -118,6 +121,8 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly agenda?: MisterAgendaService,
     // A certidão, a tela do órgão e o relatório do Banco Central (fase G3). Sem ele, ou desligado, seguem como arquivo comum.
     @Optional() private readonly governo?: MisterGovernoPapelService,
+    // O comprovante de uma rescisão (fase D5 dos prazos das pessoas). Sem ele, ou desligado, o arquivo segue como os outros.
+    @Optional() private readonly rescisoes?: MisterPrazosToquesService,
   ) {}
 
   /** A foto chega pela entrada do WhatsApp, que mora no módulo de baixo. */
@@ -224,7 +229,10 @@ export class MisterMidiaService implements OnModuleInit {
     const comGoverno = this.governo?.ligado() === true;
     try {
       const lig = await this.graph.ligacaoParaFoto(quem.tenantId);
-      if (!lig) return 'sem_graph';
+      if (!lig) {
+        const r = await this.rescisoes?.oComprovante(quem, midia, null);
+        return r ? this.oQueOLeitorFez(r, midia) : 'sem_graph';
+      }
       // O leitor de fotos parado (fase 3 dos agentes): nem baixa. (O áudio, lá em cima, é a conversa: segue.)
       if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
       const arquivo = await this.numero.baixarMidia(midia.id);
@@ -262,6 +270,8 @@ export class MisterMidiaService implements OnModuleInit {
         );
       }
       if (!visto) {
+        const r = await this.rescisoes?.oComprovante(quem, foto!, null);
+        if (r) return this.oQueOLeitorFez(r, midia);
         await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoViu);
         return 'tratada';
       }
@@ -273,6 +283,8 @@ export class MisterMidiaService implements OnModuleInit {
         await this.falar(quem.telefone, FRASES_DO_PAPEL_DE_SAUDE.conversa);
         return 'tratada';
       }
+      const daRescisao = await this.rescisoes?.oComprovante(quem, foto!, visto);
+      if (daRescisao) return this.oQueOLeitorFez(daRescisao, midia);
       if (visto.governo) {
         const r = await this.governo!.daFoto(quem, foto!, visto.governo);
         if (r) return this.oQueOLeitorFez(r, midia);

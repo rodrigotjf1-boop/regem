@@ -159,5 +159,13 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   certidao_nao_saiu: 'Contabilidade',
   publicacao_da_empresa: 'Jurídico',
   publicacao_nao_e: 'Jurídico',
+  // Prazos das pessoas e gorjeta do mês (D5).
+  prazo_anotar: 'Pessoas',
+  prazo_decidir: 'Pessoas',
+  prazo_ferias: 'Pessoas',
+  prazo_licenca: 'Pessoas',
+  rescisao_paga: 'Pessoas',
+  prazo_recado: 'Pessoas',
+  gorjeta_fechar: 'Pessoas',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

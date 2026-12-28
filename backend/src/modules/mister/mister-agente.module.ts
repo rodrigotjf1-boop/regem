@@ -85,6 +85,8 @@ import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
+import { MisterPrazosToquesService } from './mister-prazos-toques.service';
+import { MisterPrazosService } from './mister-prazos.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
@@ -238,7 +240,10 @@ import { MisterModule } from './mister.module';
     MisterGovernoService,
     MisterGovernoPapelService,
     MisterGovernoAvisosService,
-    // Prazos das pessoas e gorjeta do mês, fase D5: os avisos. O módulo também é só da nuvem e é achado na hora.
+    // Prazos das pessoas e gorjeta do mês, fase D5: a consulta e o que se anota, os botões dos avisos e o comprovante que chega, e os
+    // avisos. O módulo também é só da nuvem e é achado na hora.
+    MisterPrazosService,
+    MisterPrazosToquesService,
     MisterPrazosAvisosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.

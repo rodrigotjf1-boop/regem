@@ -299,6 +299,8 @@ describe('Mister — o que o modelo recebe', () => {
       'consultar_agenda',
       // Certidões e caixas do governo, fase G3 (fora da conversa até `CERTIDOES_E_CAIXAS=1`).
       'certidoes_e_caixas',
+      // Prazos das pessoas e gorjeta do mês, fase D5 (28/12): só vai à IA com `PRAZOS_DAS_PESSOAS=1`.
+      'prazos_das_pessoas',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',

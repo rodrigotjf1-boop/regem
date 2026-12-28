@@ -4937,6 +4937,16 @@ export function testesDoMisterComPostgres(): void {
         c272: { certidaoDoGoverno: 'fgts' },
         c273: { acao: 'caixa_olhada', caixaDoGoverno: 'banco_central', resultadoDaOlhada: 'estranho' },
         c274: { assuntoDoGoverno: 'tarefas' },
+        // D5: os prazos da equipe e a gorjeta. O dia da loja de teste é fixo (13/11/2026), e o mês da gorjeta também.
+        c291: { acao: 'prazo_recado', recadoSobre: 'rescisao', pessoaDoPrazo: 'Igor' },
+        c292: { assuntoDoPrazo: 'desligar', pessoaDoPrazo: 'Carla' },
+        c296: { acao: 'prazo_decidir', pessoaDoPrazo: 'Ana', decisaoDoPrazo: 'renovar' },
+        c297: { assuntoDoPrazo: 'ferias', pessoaDoPrazo: 'Bruno' },
+        c298: { acao: 'prazo_ferias', pessoaDoPrazo: 'Bruno', diaDoPrazo: '2026-12-16' },
+        c299: { acao: 'rescisao_paga', pessoaDoPrazo: 'Igor' },
+        c300: { acao: 'prazo_licenca', pessoaDoPrazo: 'Otávio', diaDoPrazo: '2027-01-20' },
+        c301: { assuntoDoPrazo: 'gorjeta', mesDaGorjeta: '2026-10' },
+        c302: { acao: 'gorjeta_fechar', mesDaGorjeta: '2026-10' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },

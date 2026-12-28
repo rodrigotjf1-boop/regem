@@ -192,13 +192,15 @@ export const cartaoDaPessoa = ({ p, loja }: PessoaLida): CartaoDaPessoa => ({ id
 /** Uma pessoa e os prazos dela, pelo id da linha, na ordem da tela. */
 export interface PessoaComPrazos extends CartaoDaPessoa {
   loja: string | null;
+  /** O dia na loja dela. */
+  hoje: string;
   linhas: string[];
 }
 
 const diaNaTela = (dia: string | null, hoje: string): DiaNaTela | null =>
   dia ? { dia, quando: `${SEMANA[new Date(`${dia}T12:00:00Z`).getUTCDay()]}, ${quantoFalta(dia, hoje)}` } : null;
 
-const naTela = (l: LinhaDoPrazo, hoje: string): PrazoNaTela => ({
+export const prazoNaTela = (l: LinhaDoPrazo, hoje: string): PrazoNaTela => ({
   id: l.id, versao: versaoDaLinha(l), tipo: l.tipo, colaboradorId: l.colaboradorId, quem: l.quem, meta: l.meta, titulo: l.titulo, sub: l.sub, marca: l.marca, situacao: l.situacao,
   seguro: diaNaTela(l.seguro, hoje), data: diaNaTela(l.data, hoje), adiadoAte: l.adiadoAte,
 });
@@ -237,19 +239,19 @@ export class PrazosPessoasService {
       lojas: visao.unidade || lojas.todas.length < 2 ? [] : lojas.todas.map((l) => ({ id: l.id!, nome: l.nome })),
       pedem: { quantos: pedem.length, ate: somarDias(hoje, PEDE), itens: pedem.map((l) => ({ id: l.id, quem: l.quem, frase: frasePedindo(l, hoje) })) },
       proximo: pedem.length ? null : fraseDoProximo(todas, hoje),
-      contagem, linhas: doFiltro.map((l) => naTela(l, hoje)),
+      contagem, linhas: doFiltro.map((l) => prazoNaTela(l, hoje)),
       dados: { todos: daCasa.length, faltam: daCasa.filter((x) => oQueFalta(x.p, visao.comValores, x.loja.hoje).length > 0).length },
       foraDaLista: foraDaLista(equipe),
     };
   }
 
   /** Quem quem pede vê, com os prazos de cada um. É por aqui que o Mister acha a pessoa pelo nome, sem que a IA veja um código. */
-  async pessoas(u: AuthUser, unidade: string | null, agora = new Date()): Promise<{ pessoas: PessoaComPrazos[]; daConvencao: string[] }> {
+  async pessoas(u: AuthUser, unidade: string | null, agora = new Date()): Promise<{ hoje: string; pessoas: PessoaComPrazos[]; daConvencao: string[] }> {
     exigirDisponivel();
-    const { equipe, linhas: todas } = await lerODia(this.db, await oQueVe(this.db, u, unidade), agora);
+    const { hoje, equipe, linhas: todas } = await lerODia(this.db, await oQueVe(this.db, u, unidade), agora);
     const emOrdem = naOrdem(todas);
     const de = (id: string | null): string[] => emOrdem.filter((l) => l.colaboradorId === id).map((l) => l.id);
-    return { pessoas: equipe.pessoas.map((x) => ({ ...cartaoDaPessoa(x), loja: x.loja.id, linhas: de(x.p.id) })), daConvencao: de(null) };
+    return { hoje, pessoas: equipe.pessoas.map((x) => ({ ...cartaoDaPessoa(x), loja: x.loja.id, hoje: x.loja.hoje, linhas: de(x.p.id) })), daConvencao: de(null) };
   }
 
   async gaveta(u: AuthUser, unidade: string | null, id: string, agora = new Date()): Promise<GavetaDoPrazo> {
@@ -258,15 +260,21 @@ export class PrazosPessoasService {
     return g;
   }
 
+  /** A chave da situação de agora: é por ela que um aviso antigo sabe se ainda fala da mesma coisa. Nula: o prazo saiu da lista. */
+  async chaveDeAgora(u: AuthUser, unidade: string | null, id: string, agora = new Date()): Promise<string | null> {
+    exigirDisponivel();
+    return (await abrirPrazo(this.db, u, await oQueVe(this.db, u, unidade), id, agora))?.l.chave ?? null;
+  }
+
   /** A gaveta como está agora. Nula: o prazo saiu da lista. */
-  async gavetaOuNada(u: AuthUser, unidade: string | null, id: string, agora: Date): Promise<GavetaDoPrazo | null> {
+  async gavetaOuNada(u: AuthUser, unidade: string | null, id: string, agora = new Date()): Promise<GavetaDoPrazo | null> {
     exigirDisponivel();
     const visao = await oQueVe(this.db, u, unidade);
     const a = await abrirPrazo(this.db, u, visao, id, agora, true);
     if (!a) return null;
     const { topo, partes, acoes, fontes } = a.corpo;
     return {
-      ...naTela(a.l, a.loja.hoje), topo, partes, fontes,
+      ...prazoNaTela(a.l, a.loja.hoje), topo, partes, fontes,
       acoes: acoes.map((x) => ({ ...x, dialogo: dialogoDa(x.chave, a.l, a.contexto) })),
       comComprovante: visao.comValores && a.l.tipo === 'rescisao' && a.x!.p.rescisao.comComprovante,
       historico: await lerHistorico(this.db, u, visao, a.l, a.mexe, a.loja.hoje, agora),

@@ -10,7 +10,7 @@ import { areaDoAviso } from './mister-areas';
 import { grupoEscritoDoTipo } from './mister-avisos-escritos';
 import type { AvisoVisto } from './mister-avisos-fiscal';
 import {
-  botoesDosPrazos, ehAvisoDosPrazos, lerBotaoDosPrazos, NOVOS_POR_DIA, prazoDosPrazos, prazosPelaConexao, prazosPodeIrA, quandoVoltarNosPrazos, rotaDosPrazos,
+  botaoDepoisDosPrazos, botoesDosPrazos, ehAvisoDosPrazos, lerBotaoDosPrazos, NOVOS_POR_DIA, prazoDosPrazos, prazosPelaConexao, prazosPodeIrA, quandoVoltarNosPrazos, rotaDosPrazos,
   semRespostaNosPrazos, situacoesDosPrazos, soDaConversaNosPrazos, TIPOS_DOS_PRAZOS, type PrazosNaVolta,
 } from './mister-avisos-prazos';
 import { mudouDeMarco, textoDoAviso, textoDoLembrete, type Situacao } from './mister-avisos.regras';
@@ -191,11 +191,20 @@ describe('quem vê e o que dá para tocar', () => {
         expect(botoes.length).toBeLessThanOrEqual(3);
         for (const b of botoes) {
           expect([...b.titulo].length).toBeLessThanOrEqual(20);
-          expect(lerBotaoDosPrazos(b.id)).toEqual({ acao: b.id.split(':')[1], aviso: a.id });
+          expect(lerBotaoDosPrazos(b.id)).toEqual({ acao: b.id.split(':')[1], aviso: a.id, linha: null });
         }
       }
     for (const id of ['prz:apagar:0c9d3f9e-58a5-4a5e-9f0e-6c1f1a2b3c4d', 'prz:renovar:1', 'gov:ver:0c9d3f9e-58a5-4a5e-9f0e-6c1f1a2b3c4d', 'prz:adiar:0c9d3f9e-58a5-4a5e-9f0e-6c1f1a2b3c4d'])
       expect(lerBotaoDosPrazos(id)).toBeNull();
+  });
+
+  it('o botão que vai junto do "Feito" leva a linha, e não um aviso', () => {
+    const linha = 'papel_0c9d3f9e-58a5-4a5e-9f0e-6c1f1a2b3c4d';
+    const b = botaoDepoisDosPrazos('recado_ferias', linha);
+    expect(b.titulo).toBe('Avisar o contador');
+    expect(lerBotaoDosPrazos(b.id)).toEqual({ acao: 'recado_ferias', aviso: null, linha });
+    expect(lerBotaoDosPrazos(botaoDepoisDosPrazos('recado_renovacao', linha).id)).toMatchObject({ acao: 'recado_renovacao', aviso: null });
+    expect(lerBotaoDosPrazos('prz:recado_ferias:outra_0c9d3f9e-58a5-4a5e-9f0e-6c1f1a2b3c4d')).toBeNull();
   });
 
   it('pela conexão por QR Code vai sem botão, com o lugar de responder; "Me lembra amanhã" é só da conversa', () => {

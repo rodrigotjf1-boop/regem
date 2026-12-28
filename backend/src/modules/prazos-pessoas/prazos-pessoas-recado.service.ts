@@ -15,7 +15,7 @@ import {
 import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
 import { abrirPrazo, lerODia, PrazosPessoasService, type GavetaDoPrazo } from './prazos-pessoas.service';
 import { ehDaGaveta, recadoDoPrazo } from './recado-do-prazo';
-import { levaNomeDePessoa, NOME_DO_RECADO, textoDoRecado, tituloDoRecado, type AssuntoDoRecado, type Recado } from './recados';
+import { NOME_DO_RECADO, porQuePedePin, textoDoRecado, tituloDoRecado, type AssuntoDoRecado, type Recado } from './recados';
 import { CADASTRO_DO_CONTADOR, diaBr } from './textos';
 
 // O RECADO À CONTABILIDADE. O Regem escreve a mensagem com as datas e os números; a pessoa lê, muda se quiser e confirma com o PIN de
@@ -155,9 +155,7 @@ export class PrazosPessoasRecadoService {
       ...m, contador,
       naTela: {
         assunto, versao: versaoDe(['recado', assunto, texto, contador?.nome ?? null, contador?.whatsapp ?? null]), titulo: tituloDoRecado(m.recado),
-        para: contador?.nome ?? null, falta: oQueFaltaNoCadastro(contador), cadastro: CADASTRO_DO_CONTADOR, texto,
-        porQuePin: levaNomeDePessoa(assunto) ? 'Vai o nome de uma pessoa da equipe. Por isso pede o PIN.' : 'O recado vai em nome da loja. Por isso pede o PIN.',
-        confirmar: 'Mandar',
+        para: contador?.nome ?? null, falta: oQueFaltaNoCadastro(contador), cadastro: CADASTRO_DO_CONTADOR, texto, porQuePin: porQuePedePin(assunto), confirmar: 'Mandar',
       },
     };
   }
