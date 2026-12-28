@@ -1,3 +1,4 @@
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import type { AuthUser } from '../../auth/auth-user';
 import { FOTO, HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, novo } from './a-loja-de-teste.teste-spec';
@@ -50,7 +51,7 @@ export function provaDaGravacao(url: () => string): void {
 
       const trilha = await l.trilha(p.id);
       expect(trilha[trilha.length - 1]).toMatchObject({ acao: 'dados.gravacao', tipo: 'lgpd', detalhe: { numero: p.numero, dia: '2027-05-19', letrasDoPapel: 16, letrasDeQuemRecebeu: 18, comFoto: true } });
-      const escrito = JSON.stringify([trilha, await l.eventos(p.id)]);
+      const escrito = semSorteio([trilha, await l.eventos(p.id)]);
       for (const x of ['1234', 'Nunes', 'Fabiana']) expect(escrito).not.toContain(x);
 
       const g = await aGaveta(p.id);

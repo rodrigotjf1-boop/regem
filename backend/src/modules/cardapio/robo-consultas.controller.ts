@@ -12,6 +12,7 @@ import { aplicarNoResumo } from './situacao-da-loja';
 import { aplicativoPerguntado, respostaDoAplicativo, type AplicativoPerguntado, type NoAplicativo } from './situacao-no-aplicativo';
 import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
+import { balcaoNoResumo } from './balcao';
 import { fluxoComFerramentas26, instrucoesDoChat, instrucoesDoDirect, instrucoesDoMessenger, instrucoesDosComentarios, instrucoesDoRobo } from './robo-instrucoes';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 
@@ -52,7 +53,7 @@ export class RoboConsultasController {
     const perguntado = aplicativoPerguntado(aplicativo);
     // A loja está atendendo AGORA (15/11): o horário do cardápio é dado fixo — confere a 99, a pausa do Regem e o servidor
     // da loja; fechada pelos aplicativos dentro do horário = `abertaAgora` false (`situacao-da-loja.ts`).
-    const [conferida, agora, avisoDeChegada, formasDoCadastro, noAplicativo, avisoNoInicio] = await Promise.all([
+    const [conferida, agora, avisoDeChegada, formasDoCadastro, noAplicativo, avisoNoInicio, balcao] = await Promise.all([
       this.service.situacaoConferida(token, resumo.abertaAgora && !resumo.pausadaPelaLoja),
       // O tempo de espera AGORA (26/11, `tempo-de-espera.ts`): com a cozinha mais lenta que o normal, a faixa de agora junto
       // do tempo configurado; sem isso, nada (vale o configurado).
@@ -65,6 +66,8 @@ export class RoboConsultasController {
       perguntado ? this.noAplicativo(token, perguntado) : Promise.resolve(null),
       // O "Avisar no início" (F2b do tempo estimado, mig 561): a loja ligou e a cozinha está na alta demanda agora. Falha: false.
       this.service.avisoNoInicioAgora(token),
+      // O balcão depois dos pedidos (mig 652): o horário dele e se está vendendo agora. Sem cadastro ou sem ler: null.
+      this.service.balcaoDoRobo(token),
     ]);
     // + as formas de pagar de cada tipo, como saem no fechamento ("Cartão na retirada — débito ou crédito na maquininha" — B2 da
     // avaliação, 02/12/2026), e as bandeiras de cada forma de cartão e de vale, com a resposta para a perguntada.
@@ -99,6 +102,7 @@ export class RoboConsultasController {
       ...aplicado,
       categoriasParaOferecer: categoriasPorPapel(menu),
       ...(noAplicativo ? { noAplicativo } : {}),
+      ...(balcao ? { balcao: balcaoNoResumo(balcao) } : {}),
       // Só com a loja aberta agora (o horário e a conferência): o aviso é do começo de um pedido que pode ser feito agora.
       ...(avisoNoInicio && aplicado.abertaAgora === true ? { avisoNoInicio: true } : {}),
     };
@@ -250,13 +254,11 @@ export class RoboConsultasController {
     // as instruções).
     // A mesma entrada do `consultar_loja`: aberta pelo horário e sem a loja fechada à mão nem pausada (`resumoDaLoja`).
     const abertaParaConferir = !!(menu as any)?.abertaAgora && (menu as any)?.loja?.aberto !== false && !(menu as any)?.pausa;
-    let conferida: Awaited<ReturnType<CardapioService['situacaoConferida']>> | null = null;
-    try {
-      conferida = await this.service.situacaoConferida(token, abertaParaConferir);
-    } catch {
-      conferida = null;
-    }
-    const agora = situacaoAgoraParaAsInstrucoes(menu, conferida);
+    const [conferida, balcao] = await Promise.all([
+      this.service.situacaoConferida(token, abertaParaConferir).catch(() => null),
+      this.service.balcaoDoRobo(token),
+    ]);
+    const agora = situacaoAgoraParaAsInstrucoes(menu, conferida, new Date(), balcao);
     return instrucoesDoRobo(
       { loja, jeito, assuntos, conhecimento, printAjuda, pedidoAgendado, ferramentas26: fluxoComFerramentas26(versaoDoFluxo), agora },
       fluxo,

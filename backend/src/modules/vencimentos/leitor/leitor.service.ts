@@ -8,6 +8,7 @@ import { feriadosDaLoja } from '../../../common/dia-util';
 import { exigirBooleano } from '../../../common/exigir';
 import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { aFichaMudou, diaSeguroDoAuto } from '../../fiscalizacao/alinhar';
 import type { MimeDoPapel } from '../arquivo-do-papel';
 import { FRASES_DA_LEITURA } from '../leitura-do-papel';
 import { VencimentoLeituraService } from '../vencimento-leitura.service';
@@ -393,6 +394,11 @@ export class LeitorService {
       datas.sort(porDia);
     }
     const decide = datas.find((d) => d.decide);
+    // O auto, com a Fiscalização ligada: o dia seguro é o da conta de lá, o mesmo que vale depois de guardar.
+    if (decide && tipo === 'auto_infracao') {
+      const chegou = f.campos.find((x) => x.chave === 'ciencia')?.partes?.dia;
+      Object.assign(decide, await diaSeguroDoAuto(this.db, user.tenantId, loja.id, { ultimoDia: decide.dia, chegou: typeof chegou === 'string' ? chegou : null, papelId: c.papelId ?? null }));
+    }
     const { sha256 } = c;
     const conferir = c.contrato ? await this.conferirOAditivo(user, loja, tipo, c.contrato.conjunto, f, datas, c.ajustes) : await this.conferirAgora(user, loja, tipo, f, datas, c.ajustes);
     return {
@@ -869,7 +875,7 @@ export class LeitorService {
     const paginas = await this.paginasDoGuardado(user, p);
     const daFicha = numeroEOrgao(p.tipo, ficha?.campos ?? []);
     const folgaDias = leitura?.folgaDias ?? p.folgaDias;
-    await repetirNoImpasse(
+    const ficou = await repetirNoImpasse(
       () =>
         this.db.transaction(async (tx: any) => {
           if (contrato) await this.papelQueSeLe(user, unidade, contrato.id, tx, lojas);
@@ -881,11 +887,13 @@ export class LeitorService {
                    numero = coalesce(numero, ${daFicha.numero}::text), orgao = coalesce(orgao, ${daFicha.orgao}::text), atualizado_em = clock_timestamp()
              where id = ${p.id}::uuid and tenant_id = ${user.tenantId}::uuid`);
           await this.gravar(tx, user, p.loja, p.id, { tipo: p.tipo, ficha, leitura, suspeito, aditivoDe: contrato?.id ?? null, paginas, trocarConta });
+          return p.tipo === 'auto_infracao' ? aFichaMudou(tx, user, p.id) : null;
         }),
       { aoRepetir: (n, e: any) => this.log.warn(`a ficha do papel repetiu a gravação (${n}): ${e?.code ?? e?.message}`) },
     );
-    await this.vencimentos.auditar(user, p.unidadeId, 'vencimento.ficha', p.id, { tipo: p.tipo, suspeito, venceEm: decide?.dia ?? null, origem: ficha?.origem ?? null });
-    return { id: p.id as string, venceEm: decide?.dia ?? null, diaSeguro: decide?.diaSeguro ?? null, folgaDias, datas: leitura?.datas ?? [], contaAConferir: leitura?.contaAConferir ?? null };
+    const valem = ficou ?? { venceEm: decide?.dia ?? null, folgaDias };
+    await this.vencimentos.auditar(user, p.unidadeId, 'vencimento.ficha', p.id, { tipo: p.tipo, suspeito, venceEm: valem.venceEm, origem: ficha?.origem ?? null });
+    return { id: p.id as string, ...valem, diaSeguro: diaSeguro(valem.venceEm, valem.folgaDias), datas: leitura?.datas ?? [], contaAConferir: leitura?.contaAConferir ?? null };
   }
 
   private async paginasDoGuardado(user: AuthUser, p: { id: string; arquivoMime: string | null; arquivoBytes: unknown }): Promise<number | null> {

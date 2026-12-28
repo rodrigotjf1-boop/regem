@@ -137,6 +137,7 @@ export function GavetaDoLeitor({
   opcoes,
   leitor,
   origem: veio,
+  comFiscalizacao = false,
   aoFechar,
   aoMudar,
   aoVer,
@@ -144,6 +145,8 @@ export function GavetaDoLeitor({
   opcoes: OpcoesDeVencimentos;
   leitor: OpcoesDoLeitor;
   origem: OrigemDaLeitura;
+  /** Com a Fiscalização ligada, é ela que conta o dia seguro do auto de infração. */
+  comFiscalizacao?: boolean;
   aoFechar: () => void;
   /** Algo foi gravado, ou saiu da caixa: a lista por baixo lê de novo. */
   aoMudar: () => void;
@@ -450,6 +453,7 @@ export function GavetaDoLeitor({
       <GavetaGuardar
         opcoes={opcoes}
         chegou={etapa.chegou}
+        comFiscalizacao={comFiscalizacao}
         aoVoltarAoLeitor={origem.de === 'mandado' ? aoFechar : (outroPapel) => (outroPapel ? recomecar() : voltarAsFotos())}
         aoFechar={aoFechar}
         aoGuardar={aoMudar}
@@ -716,7 +720,7 @@ export function GavetaDoLeitor({
             )}
           </div>
           {doc.motivo && <Faixa tom="info" titulo={doc.motivo} />}
-          <ConferirOPapel c={c} papel={aoLado} hoje={hoje} folga aoTirarDeNovo={papel.fotos.length ? (pagina) => escolher('foto', { pagina, relerComo: doc.tipo }) : null}>
+          <ConferirOPapel c={c} papel={aoLado} hoje={hoje} folga={!(comFiscalizacao && doc.tipo === 'auto_infracao')} aoTirarDeNovo={papel.fotos.length ? (pagina) => escolher('foto', { pagina, relerComo: doc.tipo }) : null}>
             {origem.de === 'renova' ? (
               <p className={`text-sm ${texto2}`}>O nome, quem cuida e quem abre continuam os do papel de antes.</p>
             ) : origem.de === 'papel' ? null : (

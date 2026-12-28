@@ -308,6 +308,10 @@ export function testesDoFiscalNoMister(h: ArreioDoFiscal): void {
     });
     beforeEach(async () => {
       await limpar();
+      // O relógio destes testes é o de verdade (`as`). As datas do fiscal (01/03/2027, a conta e a janela do Simples) valem por meses seguidos e entrariam no meio dos
+      // outros avisos: ficam desligadas, e o teste delas as liga. E a conta de uma data fica guardada por horas no processo: a de um teste não serve ao seguinte (ERR-2070).
+      (conferencia as any).contas.clear();
+      await q(`insert into fiscal_conferencia_ajuste (tenant_id, lembrar_marco, conta_dentro_fora) values ($1, 'nao', false)`, [C]);
       process.env.FISCAL_CONFERENCIA = '1';
       process.env.MISTER_AVISOS_LIGADOS = '1';
       await acertar(...Object.keys(PRODUTOS));
@@ -713,6 +717,7 @@ export function testesDoFiscalNoMister(h: ArreioDoFiscal): void {
     // ─── As datas, a tela e a chave ─────────────────────────────────────────────────────
 
     it('as datas saem das contas da tela: a bebida em janeiro, o que falta para 01/03, a conta antes da janela e na janela', async () => {
+      await q(`delete from fiscal_conferencia_ajuste where tenant_id = $1`, [C]); // os de fábrica: as datas ligadas
       await aliquota('2026-12');
       await vender('lata', 1000, '2026-12-10T12:00:00-03:00');
       await vender('smash', 5000, '2026-12-10T12:00:00-03:00');

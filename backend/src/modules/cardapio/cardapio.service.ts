@@ -198,6 +198,7 @@ import {
   type PausaVigente,
 } from '../../common/pausa-do-canal';
 import { sinalDoServidor, VENDENDO_AGORA_MIN, vereditoDaLoja, type SinalDoCanal, type SituacaoConferida } from './situacao-da-loja';
+import { balcaoAgora, type BalcaoAgora } from './balcao';
 import { atrasoDaCozinha, tempoAgoraDoTipo, type AmostraDaCozinha, type TempoAgora } from './tempo-de-espera';
 import { gravarOrigemPedido, medicaoDeAnuncios } from './origem-pedido';
 import { escolhaNoCheckout, promocoesDaLoja } from './promocoes-cardapio';
@@ -904,7 +905,7 @@ export class CardapioService {
       const t = cfg.tenantId;
       const u = cfg.unidadeId ?? null;
       const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
-      const [i99, pausas, edge, vendas] = await Promise.all([
+      const [i99, pausas, batida, vendas] = await Promise.all([
         this.db.execute(sql`
           select config #> '{situacaoDaLoja}' as s from integracao
            where tenant_id = ${t} and canal = '99food' and ativo = true and (unidade_id is null or unidade_id = ${u}::uuid)
@@ -914,16 +915,7 @@ export class CardapioService {
            where tenant_id = ${t} and canal in ('ifood', 'food99') and ate > ${agora.toISOString()}::timestamptz
              and (unidade_id is null or unidade_id = ${u}::uuid) and coalesce(externo_situacao, '') <> 'erro'
            order by ate desc`),
-        // Só a nuvem tem a `edge_status` (a rota do robô é @CloudOnly); a loja sem servidor não tem linha.
-        this.db
-          .execute(sql`
-            select max(recebido_em) as ultima from edge_status
-             where tenant_id = ${t} and (unidade_id is null or unidade_id = ${u}::uuid)
-               and recebido_em > ${new Date(agora.getTime() - 7 * 86_400_000).toISOString()}::timestamptz`)
-          .catch((e: any) => {
-            if (e?.code === '42P01') return { rows: [] };
-            throw e;
-          }),
+        this.ultimaBatidaDoServidor(t, u, agora),
         // ERR-1476: os canais com pedido ACEITO há pouco (nem "novo", nem cancelado) — a loja está vendendo por eles agora.
         // Pelo índice `idx_pedido_externo_periodo` (tenant_id, criado_em); a loja do cardápio, ou todas se ele é da empresa.
         this.db.execute(sql`
@@ -959,10 +951,54 @@ export class CardapioService {
         canais.push({ nome, estado: 'pausada', motivo: rotuloDoMotivo(p.motivo, p.motivo_texto), ate: new Date(p.ate).toISOString(), fonte: 'regem' });
       }
       const vendendoAgora = linhas(vendas).map((r) => String(r.canal ?? '')).filter(Boolean);
-      return vereditoDaLoja({ cardapioAberto, canais, servidor: sinalDoServidor(linhas(edge)[0]?.ultima ?? null, agora), vendendoAgora, agora });
+      return vereditoDaLoja({ cardapioAberto, canais, servidor: sinalDoServidor(batida, agora), vendendoAgora, agora });
     } catch (e: any) {
       this.logger.warn(`situação conferida da loja: ${e?.message ?? e} — segue o horário do cardápio`);
       return vereditoDaLoja({ cardapioAberto, canais: [], servidor: null, agora });
+    }
+  }
+
+  /** A última batida do servidor da loja. Só a nuvem tem a `edge_status` (a rota do robô é @CloudOnly); sem servidor, null. */
+  private async ultimaBatidaDoServidor(tenantId: string, unidadeId: string | null, agora: Date): Promise<Date | string | null> {
+    try {
+      const r: any = await this.db.execute(sql`
+        select max(recebido_em) as ultima from edge_status
+         where tenant_id = ${tenantId} and (unidade_id is null or unidade_id = ${unidadeId}::uuid)
+           and recebido_em > ${new Date(agora.getTime() - 7 * 86_400_000).toISOString()}::timestamptz`);
+      return (r?.rows ?? r ?? [])[0]?.ultima ?? null;
+    } catch (e: any) {
+      if ((e?.code ?? e?.cause?.code) === '42P01') return null;
+      throw e;
+    }
+  }
+
+  /**
+   * O BALCÃO AGORA, para o atendente (mig 652, `balcao.ts`): o horário que a loja cadastrou para ele e a prova de que alguém está
+   * vendendo — um caixa do balcão aberto há menos de 24 horas. O servidor da loja sem sinal: o caixa que a nuvem vê pode já ter
+   * fechado, então não se confirma. Falhou a leitura: null, e o atendente não fala do balcão.
+   */
+  async balcaoDoRobo(token: string, agora: Date = new Date()): Promise<BalcaoAgora | null> {
+    try {
+      const cfg = await this.resolver(token);
+      const semOCaixa = balcaoAgora({ horarios: cfg.horariosBalcao, especiais: cfg.diasEspeciais, caixaAberto: null }, agora);
+      if (!semOCaixa || semOCaixa.estado === 'fechado') return semOCaixa;
+      const u = cfg.unidadeId ?? null;
+      const [caixa, batida] = await Promise.all([
+        this.db.execute(sql`
+          select 1 from caixa_sessao
+           where tenant_id = ${cfg.tenantId} and status = 'aberta' and origem = 'pdv'
+             and aberta_em > ${new Date(agora.getTime() - 86_400_000).toISOString()}::timestamptz
+             and (${u}::uuid is null or unidade_id is null or unidade_id = ${u}::uuid) limit 1`),
+        this.ultimaBatidaDoServidor(cfg.tenantId, u, agora),
+      ]);
+      const aberto = ((caixa as any)?.rows ?? caixa ?? []).length > 0;
+      return balcaoAgora(
+        { horarios: cfg.horariosBalcao, especiais: cfg.diasEspeciais, caixaAberto: sinalDoServidor(batida, agora) === 'sem_sinal' ? null : aberto },
+        agora,
+      );
+    } catch (e: any) {
+      this.logger.warn(`balcão da loja não lido (${e?.message ?? e}): o atendente não fala dele`);
+      return null;
     }
   }
 
@@ -1460,6 +1496,8 @@ export class CardapioService {
       horarios: Array.isArray(dto.horarios) ? dto.horarios : row?.horarios ?? [],
       horariosRetirada: Array.isArray(dto.horariosRetirada) ? dto.horariosRetirada : row?.horariosRetirada ?? [],
       horarioUnico: dto.horarioUnico != null ? !!dto.horarioUnico : row?.horarioUnico ?? true,
+      // Até que horas o balcão vende (mig 652): só o atendente virtual usa.
+      horariosBalcao: Array.isArray(dto.horariosBalcao) ? dto.horariosBalcao : row?.horariosBalcao ?? [],
       // A frase de cautela dos alérgenos (mig 454, A9): ausente mantém; vazia é recusada (sem ela o cliente leria "não
       // contém" como garantia); até 240 letras.
       alergenosCautela: 'alergenosCautela' in dto ? fraseDeCautelaDoDto(dto.alergenosCautela) : row?.alergenosCautela ?? null,

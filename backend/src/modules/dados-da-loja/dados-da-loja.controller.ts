@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Post, Put, Query, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
@@ -9,7 +9,6 @@ import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { ENVIO_DA_ADMISSAO } from '../admissao/arquivo-da-admissao';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { disposicaoDoArquivo } from '../contratacao/contratacao.controller';
 import { AjustesDosDadosService } from './ajustes.service';
 import { ApagarService } from './apagar.service';
 import { CopiaService } from './copia.service';
@@ -18,7 +17,7 @@ import {
   NovoPedidoDto, SalvarAjustesDto, SepareiDto, VersaoDoPedidoDto,
 } from './dto/dados-da-loja.dto';
 import { GravacaoService } from './gravacao.service';
-import { PapeisService, type Papel } from './papeis.service';
+import { PapeisService, baixar } from './papeis.service';
 import { PedidosLeituraService } from './pedidos-leitura.service';
 import { PedidosService } from './pedidos.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
@@ -28,8 +27,6 @@ import { QuemEService } from './quem-e.service';
 
 /** O freio da porta que pede o PIN; quem conta as tentativas erradas é o banco (`pin-dos-dados.service.ts`). */
 const COM_PIN = { default: { ttl: 60000, limit: 10 } };
-
-const baixar = (p: Papel) => new StreamableFile(p.bytes, { type: p.mime, disposition: disposicaoDoArquivo(p.nome), length: p.bytes.length });
 
 // Configurações › Dados e câmeras (fase CD1; protótipo `mockups/regem-dados-da-loja.html`, CD-1 a CD-14; mig 624). Só NUVEM: registrado em
 // CLOUD_ONLY_IMPORTS do `app.module.ts`; no servidor da loja a rota nem existe.

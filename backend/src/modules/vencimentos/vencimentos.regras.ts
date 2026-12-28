@@ -31,7 +31,10 @@ export const NOME_DA_CATEGORIA: Record<Categoria, string> = {
 export const CATEGORIAS_RESERVADAS: readonly Categoria[] = ['contrato_seguro', 'auto_infracao', 'socio'];
 export const ehReservada = (c: unknown): boolean => (CATEGORIAS_RESERVADAS as readonly string[]).includes(String(c));
 
-/** VD-4: o aviso do último dia seguro destas categorias é OBRIGATÓRIO (não se cala): licença, taxa e segurança contra incêndio. */
+/**
+ * VD-4: o aviso do último dia seguro destas categorias é OBRIGATÓRIO (não se cala): licença, taxa e segurança contra incêndio. O auto de infração (`auto_infracao`; o
+ * protótipo "Quando o fiscal chega" diz que ele sempre avisa) espera o sim do dono: com ele, é um nome a mais nesta lista.
+ */
 export const CATEGORIAS_DA_LEI: readonly Categoria[] = ['licenca', 'taxa', 'seguranca'];
 export const ehDaLei = (c: unknown): boolean => (CATEGORIAS_DA_LEI as readonly string[]).includes(String(c));
 

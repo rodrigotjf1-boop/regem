@@ -38,7 +38,7 @@ import {
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { contaPodeIrA, contaSoNaConversa, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, prazoDoAvisoDaConta, seNinguemResponderAConta } from './mister-avisos-contas';
-import { dadosPodeIrA, ehDoPedidoDeDados, prazoDoAvisoDosDados, semRespostaNosDados } from './mister-avisos-dados-da-loja';
+import { dadosPodeIrA, ehDosDados, prazoDoAvisoDosDados, semRespostaNosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, prazoDoAvisoDaSaude, saudePodeIrA, semRespostaNaSaude } from './mister-avisos-saude';
 import { prazoDosPrazos, prazosPodeIrA, semRespostaNosPrazos, soDaConversaNosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoLeitor, leitorPodeIrA, prazoDoAvisoDoLeitor, semRespostaDoLeitor } from './mister-avisos-leitor';
@@ -47,6 +47,7 @@ import { agendaPodeIrA, ehAvisoDaAgenda, jaNoObrigatorio, prazoDoAvisoDaAgenda, 
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
 import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
 import { ehAvisoDeVencimento, semRespostaDasDatas, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { fiscalizacaoPodeIrA, semRespostaNaFiscalizacao } from './mister-avisos-fiscalizacao';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { ehAvisoDoFiscal, fiscalPodeIrA, prazoDoFiscal, semRespostaNoFiscal, soDaConversaNoFiscal } from './mister-avisos-fiscal';
 import { conciliacaoPodeIrA, prazoDaConciliacao, semRespostaNaConciliacao, soDaConversaNaConciliacao } from './mister-avisos-recebiveis';
@@ -318,6 +319,8 @@ export class MisterParaVoceService {
     if (ehAvisoDoMarketing(a.tipo) && !recebeOAvisoDoMarketing(a.tipo as any, e.nivel, marketingDoGerente)) return false;
     // Vencimentos (V1, VD-2): o papel reservado só para o presidente, nem pela trilha.
     if (!vencimentoPodeIrA(a, e.nivel)) return false;
+    // Quando o fiscal chega (QF1 e QF2): a visita e o papel dele são só do presidente.
+    if (!fiscalizacaoPodeIrA(a, e.nivel)) return false;
     // Notas de compra (N3): as que bateram, o "não chegou" e o fornecedor fora do cadastro, também.
     if (!notaPodeIrA(a, e.nivel)) return false;
     // O fiscal, só o presidente — nem pela trilha de quem mudou de perfil.
@@ -377,7 +380,7 @@ export class MisterParaVoceService {
       situacao,
       tipo: a.tipo,
       // O prazo do pedido de dados sai no mesmo tipo dos papéis da loja, mas o assunto é outro.
-      area: areaDoAviso(ehDoPedidoDeDados(a) ? 'dados_pedido_pronto' : a.tipo),
+      area: areaDoAviso(ehDosDados(a) ? 'dados_pedido_pronto' : a.tipo),
       unidadeId: a.unidadeId,
       loja: null,
       obrigatorio,
@@ -410,6 +413,9 @@ export class MisterParaVoceService {
       const quando = new Date(Date.parse(a.abertoEm) + r.escalaMin * 60_000);
       return `às ${horaNoFuso(quando)} vai também para ${r.escalaPara.map((d) => NOME_DO_DESTINO[d]).join(' e ')}`;
     }
+    // Quando o fiscal chega (QF1 e QF2): a visita e o papel continuam onde estão, até alguém mexer.
+    const doFiscal = semRespostaNaFiscalizacao(a);
+    if (doFiscal) return doFiscal;
     // Dados pessoais da loja (CD1): o prazo da lei, ou o dia em que o gravador apaga.
     const dosDados = semRespostaNosDados(a, hojeISO());
     if (dosDados) return dosDados;
@@ -963,7 +969,7 @@ const frase = (t: string | null): string => {
 function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
-  if (ehDoPedidoDeDados(a)) return prazoDoAvisoDosDados(a);
+  if (ehDosDados(a)) return prazoDoAvisoDosDados(a);
   if (ehAvisoDaSaude(a.tipo)) return prazoDoAvisoDaSaude(a);
   if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a));

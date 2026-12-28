@@ -98,3 +98,9 @@ export const ENVIO_DAS_FOTOS = [
   ArquivoDoPapelGrande,
   FilesInterceptor('fotos', FOTOS_DO_PAPEL, { defParamCharset: 'utf8', storage: fotosNaMemoria, limits: { fileSize: LIMITE_DO_PAPEL, fields: 5, fieldSize: 4096 } }),
 ] as const;
+
+/** As fotos do papel que o fiscal deixou, com o que a loja sabe dele (mig 633): os mesmos limites, e mais campos. */
+export const ENVIO_DO_PAPEL_DO_FISCAL = [
+  ArquivoDoPapelGrande,
+  FilesInterceptor('fotos', FOTOS_DO_PAPEL, { defParamCharset: 'utf8', storage: fotosNaMemoria, limits: { fileSize: LIMITE_DO_PAPEL, fields: 10, fieldSize: 1024 } }),
+] as const;

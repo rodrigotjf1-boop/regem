@@ -8,18 +8,31 @@ import { cifrar } from '../../common/cifra-segredo';
 import { comCaminhoPorEmpresa } from '../../db/drizzle.module';
 import { PoolComEmpresa } from '../../db/pool-com-empresa';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { EquipamentoService } from '../equipamento/equipamento.service';
+import { MisterNumeroService } from '../mister/mister-numero.service';
+import { MisterVinculoService } from '../mister/mister-vinculo.service';
 import { ModuloService } from '../modulo/modulo.service';
+import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
+import { AdvogadoDosDadosService } from './advogado-dos-dados.service';
 import { AjustesDosDadosService } from './ajustes.service';
 import { ApagarService } from './apagar.service';
+import { CamerasService } from './cameras.service';
+import { CasoEnviosService } from './caso-envios.service';
+import { CasosLeituraService } from './casos-leitura.service';
+import { CasosService } from './casos.service';
 import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
+import { DadosPeloMisterService } from './dados-pelo-mister.service';
+import { FolhaService } from './folha.service';
 import { GravacaoService } from './gravacao.service';
 import { PapeisService } from './papeis.service';
 import { PedidosLeituraService } from './pedidos-leitura.service';
+import { PedidoPelaConversaService } from './pedido-pela-conversa.service';
 import { PedidoNovo, PedidosService } from './pedidos.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
 import { QuemEService } from './quem-e.service';
 import { QuemRecebeService } from './quem-recebe.service';
+import { VezDoCasoService } from './vez-do-caso.service';
 import { VezDoPedidoService } from './vez-do-pedido.service';
 import { VoltaDosDadosService } from './volta-dos-dados.service';
 
@@ -31,14 +44,21 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
 export const PIN = '730951';
 export const PIN_ERRADO = '111222';
 export const codigo = (code: string, details?: Record<string, unknown>) => ({ response: expect.objectContaining({ code, ...(details ? { details } : {}) }) });
+/** O que a tela recebe quando o servidor recusa. */
+export async function recusa(chamada: Promise<unknown>): Promise<unknown> {
+  const e: any = await chamada.then(() => new Error('era para recusar'), (x) => x);
+  if (typeof e.getResponse !== 'function') throw e;
+  const { code, message, details } = e.getResponse();
+  return { status: e.getStatus(), code, message, ...(details ? { details } : {}) };
+}
 /** Um PNG de um ponto só: abre em qualquer leitor, e é pelos primeiros bytes que o arquivo se conhece. */
 export const FOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 /** Quarta, 19/05/2027, às 09:20 da loja: o "hoje" do protótipo. */
 export const HOJE = new Date('2027-05-19T12:20:00Z');
 /** O dia e a hora no relógio da loja. */
 export const em = (dia: string, hora: string): Date => new Date(`${dia}T${hora}:00-03:00`);
-/** Um celular que não se repete no banco. */
-export const celular = (): string => `119${randomInt(6, 10)}${String(randomInt(0, 10_000_000)).padStart(7, '0')}`;
+/** Um celular que não se repete no banco. Os quatro últimos nunca parecem um ano: há prova que procura o final do telefone num papel cheio de datas. */
+export const celular = (): string => `119${randomInt(6, 10)}${String(randomInt(0, 1_000)).padStart(3, '0')}${randomInt(3_000, 10_000)}`;
 
 /** `naConversa`: a que fica na caixa de conversas da loja, onde a equipe lê. */
 export interface Mandada { via: 'cloud' | 'qr' | 'cardapio'; para: string; texto: string; codigo: string; naConversa?: true }
@@ -81,11 +101,20 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   const vez = new VezDoPedidoService(db, leitura, auditoria);
   const pin = new PinDosDadosService(db, auditoria);
   const recebe = new QuemRecebeService(db, new ModuloService(db, auditoria));
+  const vezDoCaso = new VezDoCasoService(db, vez);
+  // "Perdi o celular" é do Mister e se pega na hora, como no app: aqui, o serviço de verdade dele.
+  const perdiOCelular = new MisterVinculoService(db, new MisterNumeroService(db), auditoria);
+  const pedidos = new PedidosService(db, vez, recebe);
+  const cameras = new CamerasService(db, vez, new VencimentoRegrasService(db));
+  const folha = new FolhaService(db, vez, leitura);
+  const casos = new CasosService(db, vezDoCaso, pin, new EquipamentoService(db, auditoria), { get: () => perdiOCelular } as any);
+  const casosLeitura = new CasosLeituraService(db, recebe);
   return {
-    db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez),
+    db, leitura, vez, pin, pedidos, pelaConversa: new PedidoPelaConversaService(db, pedidos), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez, recebe),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
-    volta: new VoltaDosDadosService(db),
+    volta: new VoltaDosDadosService(db), cameras, folha, casos, casosLeitura, casoEnvios: new CasoEnviosService(db, vezDoCaso, pin), advogado: new AdvogadoDosDadosService(db, auditoria, pin),
+    peloMister: new DadosPeloMisterService(db, pedidos, cameras, casos, casosLeitura, folha, recebe),
   };
 }
 
@@ -146,7 +175,10 @@ export async function abrirALoja(url: string) {
       await c.query(`set local session_replication_role = 'replica'`);
       await fn(c);
     });
-  /** O banco grava com o relógio de hoje, e a história se passa em maio de 2027: o que acabou de ser gravado neste pedido vai para a hora dela. O prazo segue o mesmo. */
+  /**
+   * O banco grava com o relógio de hoje, e a história se passa em maio de 2027: o que acabou de ser gravado neste pedido vai para a hora dela. O prazo segue o
+   * mesmo. Depois que esse dia passar, ele pula dias inteiros até valer de novo, na mesma hora do relógio: quem confere o vencimento é o banco, pelo agora dele.
+   */
   const naHora = (pedidoId: string, quando: Date): Promise<void> =>
     semTravas(async (c) => {
       const deAgora = (coluna: string) => `${coluna} between now() - interval '10 minutes' and now() + interval '1 minute'`;
@@ -155,8 +187,9 @@ export async function abrirALoja(url: string) {
       // O código e o arquivo que valem são o último gravado: ele vai para `quando`, e o de antes continua antes. No mesmo instante, o sorteio do id escolhia.
       for (const tabela of ['dados_codigo', 'dados_arquivo']) {
         await c.query(
-          `update ${tabela} t set vence_em = d.para + date_trunc('second', t.vence_em - t.criado_em + interval '0.5 second'), criado_em = d.para
-             from (select id, $2::timestamptz - (max(criado_em) over () - criado_em) as para from ${tabela} where pedido_id = $1 and ${deAgora('criado_em')}) d
+          `update ${tabela} t set vence_em = d.vence + make_interval(days => greatest(0, ceil(extract(epoch from now() + interval '1 minute' - d.vence) / 86400))::int), criado_em = d.para
+             from (select id, para, para + date_trunc('second', vence_em - criado_em + interval '0.5 second') as vence
+                     from (select id, vence_em, criado_em, $2::timestamptz - (max(criado_em) over () - criado_em) as para from ${tabela} where pedido_id = $1 and ${deAgora('criado_em')}) x) d
             where t.id = d.id`,
           [pedidoId, quando],
         );
@@ -220,3 +253,31 @@ export async function abrirALoja(url: string) {
   };
 }
 export type LojaDeTeste = Awaited<ReturnType<typeof abrirALoja>>;
+
+/** Com o módulo do Mister na empresa, o WhatsApp destas pessoas ligado a ele e os avisos no ar. `fone`: o começo de um número que não existe. */
+export async function comOMister<R>(l: LojaDeTeste, pessoas: readonly AuthUser[], fone: string, fn: () => Promise<R>): Promise<R> {
+  await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, modulo: 'mister', ativo: true });
+  for (const [n, u] of pessoas.entries()) await insere(l.pool, 'mister_vinculo', { tenant_id: l.T, colaborador_id: u.colaboradorId, telefone: `${fone}${n}`, ligado_em: new Date('2026-01-01T12:00:00Z') });
+  const antes = process.env.MISTER_AVISOS_LIGADOS;
+  process.env.MISTER_AVISOS_LIGADOS = '1';
+  try {
+    return await fn();
+  } finally {
+    if (antes === undefined) delete process.env.MISTER_AVISOS_LIGADOS;
+    else process.env.MISTER_AVISOS_LIGADOS = antes;
+  }
+}
+
+/** Um computador do Regem, com a última cópia de segurança dele e a hora em que deu notícia. */
+export async function umServidor(l: LojaDeTeste, tenantId: string, unidadeId: string | null, copia: Date, noticia = new Date(HOJE.getTime() - 120_000)): Promise<void> {
+  const [maquina, iso] = [randomUUID(), copia.toISOString()];
+  const e = await insere(l.pool, 'equipamento', { tenant_id: tenantId, unidade_id: unidadeId, tipo: 'servidor_local', nome: 'Servidor', token: randomUUID(), fingerprint: maquina });
+  await insere(l.pool, 'ativacao', { tenant_id: tenantId, token_hash: randomUUID(), status: 'ativado', device_fingerprint: maquina });
+  await insere(l.pool, 'edge_status', {
+    equipamento_id: e.id, tenant_id: tenantId, unidade_id: unidadeId, fingerprint: maquina, recebido_em: noticia, disco_livre_mb: 90_000,
+    saude: { fimDeCicloEm: noticia.toISOString(), backup: { ok: true, em: iso, copia: { em: iso, mb: 120, integridade: 'conferida', verificadaEm: iso } } },
+  });
+}
+/** Uma nota fiscal autorizada, com o arquivo guardado. */
+export const umaNota = (l: LojaDeTeste, numero: number, unidadeId: string | null, emitida: Date, d: Record<string, unknown> = {}, tenantId = l.T): Promise<any> =>
+  insere(l.pool, 'nota_fiscal', { tenant_id: tenantId, unidade_id: unidadeId, serie: 1, numero, status: 'autorizada', xml: '<nfe/>', emitida_em: emitida, ...d });

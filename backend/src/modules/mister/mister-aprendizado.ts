@@ -4,6 +4,7 @@ import { semDadoPessoal } from '../graph/graph.regras';
 import { palavrasDoTexto } from './mapa/busca-no-mapa';
 import { ehAcaoDoMister } from './mister-acoes';
 import { ACOES_DO_GOVERNO } from './mister-acoes-governo';
+import { ACOES_DOS_DADOS } from './mister-acoes-dados';
 import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { semValoresNoTexto } from './mister-agente.regras';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
@@ -45,6 +46,8 @@ const NAO_VIRAM_EXEMPLO = [
   'aceitar_diferenca', 'fechar_conciliacao',
   // Certidões e caixas do governo (G3): o que havia numa caixa, numa publicação ou num relatório é só do presidente.
   ...ACOES_DO_GOVERNO,
+  // Dados pessoais e câmeras da loja (CD4): cada um é de uma pessoa ou de um aparelho só.
+  ...ACOES_DOS_DADOS,
   // Prazos das pessoas e gorjeta (D5): cada uma é sobre uma pessoa, ou leva o dinheiro da equipe.
   ...ACOES_DOS_PRAZOS,
 ];

@@ -260,6 +260,9 @@ const EQUIPE: LinhaDoMapa[] = [
   ...fica('equipe', 'O mês mandado ao contador, com o ponto e com quem entrou, saiu ou se afastou: fica cifrado, e o arquivo com dado de pessoa se apaga quando nenhum link vale mais.',
     'pacote_parte', 'pacote_arquivo', 'pacote_mudanca'),
   ...fica('equipe', 'O insumo do estoque, com quem conferiu o rótulo: é o que prova que alguém olhou.', 'item_estoque'),
+  ...fica('equipe', 'Quem vê as imagens das câmeras da loja. A imagem fica no gravador da loja, nunca aqui.', 'dados_camera_quem'),
+  ...fica('equipe', 'O registro de um vazamento, com quem usava o aparelho, quem decidiu e as provas: a regra da ANPD manda guardar por 5 anos.',
+    'dados_caso', 'dados_caso_evento', 'dados_caso_envio', 'dados_anexo'),
   ...fica('equipe', 'A trilha de quem fez o quê: não se apaga.', 'audit_log'),
   ...fica('equipe', MISTER,
     'mister_aprendizado', 'mister_aprovacao', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
@@ -281,6 +284,8 @@ const OUTROS: LinhaDoMapa[] = [
   ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta, certidão, guia de imposto.',
     'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada', 'obrigacao_guia', 'certidao_documento', 'certidao_pendencia', 'governo_evento'),
   ...fica('outros', 'O advogado e o contador da loja, com quem olhou cada caixa do governo.', 'advogado', 'governo_caixa_olhada'),
+  ...fica('outros', 'O papel do fiscal, a visita com o nome e a matrícula dele, o que ele apontou e as fotos: é com isto que a loja se defende.',
+    'fiscalizacao_visita', 'fiscalizacao_caso', 'fiscalizacao_ponto', 'fiscalizacao_foto', 'fiscalizacao_evento'),
   ...fica('outros', 'O que saiu no Diário da Justiça com o nome da empresa ou com um parecido: é público, traz gente de fora da loja e pode ser um processo dela.', 'diario_publicacao'),
   ...fica('outros', 'A clínica que faz os exames da equipe.', 'sst_clinica'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
@@ -315,6 +320,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'nome de setor, função, turno, lugar, aparelho, lista ou regra da loja': [
     'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'aparelho', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
     'horario_especial', 'feriado', 'evento_loja', 'pulso_evento', 'tipo_ocorrencia', 'tipo_sangria', 'sangria_correcao', 'forma_pagamento', 'cardapio_area_entrega', 'cardapio_bairro', 'vaga', 'vaga_qr',
+    'dados_camera',
   ],
   'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
   'texto que a loja escreve para todos': [

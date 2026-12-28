@@ -51,15 +51,17 @@ export async function novaFoto(arquivo: Blob): Promise<FotoDoPapel> {
   return { arquivo: foto, url: URL.createObjectURL(foto) };
 }
 
+/** As páginas do envio, na ordem. */
+export async function paginasParaMandar(fotos: readonly FotoDoPapel[]): Promise<File[]> {
+  const paginas = fotos.map((f) => f.arquivo);
+  if (paginas.length === 1 || paginas.reduce((n, f) => n + f.size, 0) <= FOLGA_DO_ENVIO) return paginas;
+  const menores: File[] = [];
+  // Uma por vez: vinte fotos abertas juntas pesam no celular.
+  for (const p of paginas) menores.push(await emJpeg(p, MENOR));
+  return menores;
+}
+
 /** O arquivo que se lê e se guarda: a foto, ou as fotos num PDF só. */
 export async function juntarAsFotos(fotos: readonly FotoDoPapel[]): Promise<File> {
-  if (fotos.length === 1) return fotos[0].arquivo;
-  let paginas = fotos.map((f) => f.arquivo);
-  if (paginas.reduce((n, f) => n + f.size, 0) > FOLGA_DO_ENVIO) {
-    const menores: File[] = [];
-    // Uma por vez: vinte fotos abertas juntas pesam no celular.
-    for (const p of paginas) menores.push(await emJpeg(p, MENOR));
-    paginas = menores;
-  }
-  return apiLeitor.juntar(paginas);
+  return fotos.length === 1 ? fotos[0].arquivo : apiLeitor.juntar(await paginasParaMandar(fotos));
 }

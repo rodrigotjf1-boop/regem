@@ -104,6 +104,11 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
        on conflict (tenant_id, nome, idioma) do update set status = excluded.status, meta_id = excluded.meta_id`, [T, MODELO_DO_PEDIDO, status, meta]);
   const previa = (id = litoral) => s.envios.previa(renata, p.centro, { itens: [{ id }] }, AGORA);
   const mandar = async (id = litoral) => s.envios.mandar(renata, p.centro, comoATelaManda(await previa(id)), AGORA);
+  /** Esta loja vive em 12/01/2027, e a resposta se mede no relógio de verdade, até 7 dias depois do envio: mandado, o pedido passa a ter saído há pouco. */
+  const mandarAgora = async (id = litoral, haMin = 10) => {
+    await mandar(id);
+    await q(`update compra_envio set reservado_em = now() - make_interval(mins => $2::int) where rascunho_id = $1`, [id, haMin]);
+  };
   const envio = async (id = litoral) => (await q('select * from compra_envio where rascunho_id = $1 order by reservado_em desc, id limit 1', [id]))[0];
   const naTela = async (id = litoral, quem = renata) => (await s.pedidos.ver(quem, p.centro, id, AGORA)).envio.ultimo!;
 
@@ -261,7 +266,7 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
       // Antes de a loja escrever a ele, é um número como outro qualquer.
       await chega({ texto: 'boa tarde' });
       expect(aoRobo.map((m) => m.texto)).toEqual(['boa tarde']);
-      await mandar();
+      await mandarAgora();
       await chega({ texto: 'Confirmo. Entrego quarta.', de: SEM_O_NONO });
       await chega({ foto: true });
       await chega({ texto: 'vocês abrem hoje?', de: OUTRA_PESSOA });
@@ -272,14 +277,14 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
     });
 
     it('a mesma mensagem duas vezes fica uma vez só', async () => {
-      await mandar();
+      await mandarAgora();
       for (let i = 0; i < 2; i++) await chega({ texto: 'Confirmo', id: 'a-mesma' });
       expect((await envio()).respostas).toHaveLength(1);
       expect(aoRobo).toEqual([]);
     });
 
     it('o que ele escreve é só dado: nenhum cadastro, pedido, ajuste ou envio muda por causa disso', async () => {
-      await mandar();
+      await mandarAgora();
       const tudo = async () => {
         const linhas: Record<string, unknown> = {};
         for (const t of ['fornecedor', 'compra_fornecedor', 'compra_rascunho', 'compra_lista', 'compra_item', 'compra_ajuste', 'item_fornecedor', 'marketing_optout'])
@@ -300,7 +305,7 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
     });
 
     it('o fornecedor que também é cliente, com pedido andando, é atendido', async () => {
-      await mandar();
+      await mandarAgora();
       await pedidoDoCliente();
       await chega({ texto: 'cadê meu lanche?' });
       expect(aoRobo.map((m) => m.texto)).toEqual(['cadê meu lanche?']);
@@ -313,8 +318,8 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
 
     it('com dois pedidos esperando, a resposta fica em um só: o mais novo', async () => {
       await aceitou('horti');
-      await mandar();
-      await s.envios.mandar(renata, p.centro, comoATelaManda(await previa(horti)), new Date(AGORA.getTime() + 60_000));
+      await mandarAgora();
+      await mandarAgora(horti, 5);
       await chega({ texto: 'Confirmo' });
       expect([(await envio(litoral)).respostas.length, (await envio(horti)).respostas.length]).toEqual([0, 1]);
     });
@@ -334,7 +339,7 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
     });
 
     it('com a chave desligada, tudo como antes: nem uma consulta às compras', async () => {
-      await mandar();
+      await mandarAgora();
       delete process.env.COMPRAS_PRONTAS;
       const consultas = jest.spyOn(bancada.pool, 'query');
       await chega({ texto: 'Confirmo' });
@@ -345,7 +350,7 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
     });
 
     it('as compras fora do ar não calam o atendente', async () => {
-      await mandar();
+      await mandarAgora();
       const consulta = bancada.pool.query.bind(bancada.pool) as any;
       jest.spyOn(bancada.pool, 'query').mockImplementation(((c: any, ...resto: any[]) =>
         String(c?.text ?? c).includes('compra_envio') ? Promise.reject(Object.assign(new Error('caiu'), { code: '57P01' })) : consulta(c, ...resto)) as any);
@@ -358,8 +363,8 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
     const { chega } = entradas['pela API oficial'];
     await modeloEsta('aprovado');
     for (const f of ['litoral', 'horti']) await aceitou(f);
-    await mandar();
-    await s.envios.mandar(renata, p.centro, comoATelaManda(await previa(horti)), new Date(AGORA.getTime() + 60_000));
+    await mandarAgora();
+    await mandarAgora(horti, 5);
     const { provedor_id: cita } = await envio(litoral);
     await chega({ texto: 'Este vai quarta', cita });
     await q(`update compra_envio set respondido_em = now() - interval '3 days' where rascunho_id = $1`, [litoral]);
@@ -372,7 +377,7 @@ descrever('o pedido pelo WhatsApp da loja (Postgres)', () => {
   it('quem não vê valores não lê o preço que veio na resposta', async () => {
     await nestaEmpresa('cardapio_config', `provedor = 'evolution'`);
     await aceitou();
-    await mandar();
+    await mandarAgora();
     await entradas['pelo QR Code'].chega({ texto: 'Fechado em R$ 1.835,40, entrego quarta' });
     expect((await naTela()).respostas[0].texto).toContain('R$ 1.835,40');
     const daBruna = JSON.stringify([await s.pedidos.ver(bruna, p.centro, litoral, AGORA), await s.pedidos.listar(bruna, p.centro, AGORA)]);

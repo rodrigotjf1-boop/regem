@@ -2,6 +2,8 @@
 // listas dos formulários e as contas sem tela. A situação, as datas, as frases e o que dá para fazer em cada pedido vêm prontos do servidor, e a tela
 // mostra. O `check:dados-da-loja` compara as listas daqui com as do servidor.
 import { telefoneValido } from './br';
+import type { CamerasNaParteDela } from './cameras-da-loja';
+import type { CasoEmPedidos } from './casos-da-loja';
 
 export type TomDoServidor = 'crit' | 'warn' | 'info' | 'ok' | 'neu';
 /** A cor de cada tom nas peças da tela (`Selo`, `Faixa`). */
@@ -26,7 +28,10 @@ export interface LinhaDeDados { rotulo: string; valor: string; nota?: string }
 export interface LojaNaTela { id: string; nome: string; hoje: string }
 /** Um código mandado e ainda valendo: até que horas, e quantas vezes ainda dá para errar. */
 export interface CodigoValendo { ate: string; restam: number }
-export interface GuardaDoGravador { lojaId: string | null; dias: number }
+/** `registrado`: é o que está em Câmeras, e quem anota um pedido não diz de novo. */
+export interface GuardaDoGravador { lojaId: string | null; dias: number; registrado: boolean }
+/** Uma linha das listas de Câmeras e da folha: o nome, o detalhe e a marca ao lado. */
+export interface LinhaMarcada { id: string; titulo: string; texto: string; tom: TomDoServidor; marca: string }
 
 export interface LinhaDaLista {
   tipo: 'pedido' | 'saida';
@@ -48,6 +53,8 @@ export interface ListaDoPresidente {
   lojas: LojaNaTela[];
   oferecerCardapio: boolean;
   guarda: GuardaDoGravador[];
+  /** O que vazou e ainda pede uma decisão: a faixa vem antes da dos pedidos. */
+  casos: { faixa: FaixaDoPedido | null; pede: CasoEmPedidos[] };
   faixa: FaixaDoPedido | null;
   pede: { id: string; nome: string; texto: string }[];
   dias: { id: string; dia: string; texto: string; qual: string; tom: TomDoServidor }[];
@@ -77,6 +84,10 @@ export interface ListaDaGerencia {
   loja: LojaNaTela | null;
   oferecerCardapio: boolean;
   guarda: GuardaDoGravador[];
+  /** Os casos em que ainda falta algum passo na loja. */
+  casos: CasoEmPedidos[];
+  /** O que as câmeras da loja pedem a ela. Vazio quando o ajuste deixa as câmeras só com o presidente. */
+  cameras: CamerasNaParteDela[];
   partes: ParteDaGerencia[];
   pedidos: { id: string; titulo: string; texto: string; com: 'voce' | 'presidente' | 'feito' }[];
 }
@@ -129,6 +140,40 @@ export interface CodigoMandado { saiu: boolean; telefone?: string }
 export interface PessoaDaEquipe { id: string; nome: string; detalhe: string }
 export interface PedidoNoAtendimento { id: string; titulo: string; texto: string; nota: string; situacao: SituacaoDoPedido }
 
+// ── o que a loja guarda (fase CD2) ───────────────────────────────────────────
+
+export interface LinhaDaFolha {
+  id: string;
+  titulo: string;
+  oQue: string;
+  paraQue: string;
+  quemVe: string;
+  /** Os perfis que abrem essas telas, pelo nome que a loja deu. */
+  perfis: string[];
+  ateQuando: string;
+  nota: string | null;
+  /** Há alguma coisa guardada hoje? */
+  tem: boolean;
+}
+export interface FolhaDaLoja {
+  hoje: string;
+  situacao: 'nunca' | 'conferir' | 'em_dia';
+  faixa: FaixaDoPedido;
+  linhas: LinhaDaFolha[];
+  /** O suporte da DMS também pode abrir, e onde se muda isso. */
+  suporte: { texto: string; onde: string };
+  naoSai: string[];
+  /** Uma linha por loja. Nulo: o servidor não conseguiu ler agora. */
+  copias: LinhaMarcada[] | null;
+  notas: LinhaMarcada[] | null;
+  conferida: { dia: string; quem: string } | null;
+  /** Quando a pergunta volta, se for conferida hoje. */
+  deNovo: string;
+  aviso: string | null;
+  /** O que a pessoa está vendo: volta no "Conferi". */
+  visto: string;
+}
+
 // ── os ajustes ───────────────────────────────────────────────────────────────
 
 export type PorOndePedem = 'whatsapp' | 'email' | 'dois';
@@ -138,19 +183,34 @@ export const POR_ONDE_PEDEM: readonly { v: PorOndePedem; rotulo: string }[] = [
   { v: 'dois', rotulo: 'Os dois' },
 ];
 export const FOLGAS: readonly number[] = [3, 5, 7];
+/** Por quantos dias se combina guardar as imagens, e de quantos em quantos meses o Regem pergunta das câmeras. */
+export const GUARDAS_DO_COMBINADO: readonly number[] = [15, 30, 60];
+export const MESES_DE_NOVO: readonly number[] = [3, 6, 12];
+/** Como está um aviso do Mister que só existe por causa daqui. Nulo: o servidor não conseguiu ler agora. */
+export type AvisoDoMister = 'sempre' | 'ligado' | 'ninguem' | 'desligado' | null;
 export interface AjustesDosDados {
   porOnde: PorOndePedem;
   /** O e-mail da loja para esses pedidos. O WhatsApp é o de Configurações › Loja. */
   email: string | null;
   oferecerCardapio: boolean;
   folgaDias: number;
+  guardaImagemDias: number;
+  perguntarMeses: number;
+  gerenteCameras: boolean;
+  /** Quem ajuda a decidir num vazamento. Nulo: ninguém cadastrado. */
+  advogado: { nome: string | null } | null;
+  /** Quando alguém abre um caso, e quando a cópia de segurança para. */
+  avisa: { caso: AvisoDoMister; copia: AvisoDoMister };
   diasDaLei: number;
   versao: number;
   quem: string | null;
   quando: string | null;
 }
 /** Os ajustes como a tela edita: a lista mostra texto, e o servidor recebe o número. */
-export const ajustesNaTela = (a: AjustesDosDados) => ({ porOnde: a.porOnde, email: a.email ?? '', oferecerCardapio: a.oferecerCardapio, folgaDias: String(a.folgaDias) });
+export const ajustesNaTela = (a: AjustesDosDados) => ({
+  porOnde: a.porOnde, email: a.email ?? '', oferecerCardapio: a.oferecerCardapio, folgaDias: String(a.folgaDias),
+  guardaImagemDias: String(a.guardaImagemDias), perguntarMeses: String(a.perguntarMeses), gerenteCameras: a.gerenteCameras,
+});
 /** Vai só o que a pessoa mudou, com a versão que ela viu. */
 export function corpoDosAjustes(valores: Record<string, string | number | boolean>, mudaram: readonly string[], versao: number) {
   return {
@@ -159,6 +219,9 @@ export function corpoDosAjustes(valores: Record<string, string | number | boolea
     ...(mudaram.includes('email') ? { email: String(valores.email).trim() } : {}),
     ...(mudaram.includes('oferecerCardapio') ? { oferecerCardapio: valores.oferecerCardapio === true } : {}),
     ...(mudaram.includes('folgaDias') ? { folgaDias: Number(valores.folgaDias) } : {}),
+    ...(mudaram.includes('guardaImagemDias') ? { guardaImagemDias: Number(valores.guardaImagemDias) } : {}),
+    ...(mudaram.includes('perguntarMeses') ? { perguntarMeses: Number(valores.perguntarMeses) } : {}),
+    ...(mudaram.includes('gerenteCameras') ? { gerenteCameras: valores.gerenteCameras === true } : {}),
   };
 }
 
@@ -210,17 +273,22 @@ export interface FormDoPedido {
   gravadoAte: string;
   gravadoOnde: string;
   guardaDias: string;
+  /** Os dias já estão em Câmeras: o formulário não pergunta, e o servidor usa os de lá. */
+  guardaRegistrada: boolean;
 }
 export type CampoDoPedido = 'nome' | 'dia' | 'lojaId' | 'telefone' | 'gravadoDia' | 'gravadoDe' | 'gravadoOnde' | 'guardaDias';
 
-/** Quantos dias o gravador guarda naquela loja, como o último pedido dela disse. */
-export const guardaDaLoja = (guarda: readonly GuardaDoGravador[], lojaId: string): number => (guarda.find((g) => g.lojaId === lojaId) ?? guarda.find((g) => g.lojaId === null))?.dias ?? GUARDA_PADRAO;
+/** Quantos dias o gravador guarda naquela loja: o que está em Câmeras; sem ele, o que o último pedido dela disse. */
+export function guardaDaLoja(guarda: readonly GuardaDoGravador[], lojaId: string): Pick<FormDoPedido, 'guardaDias' | 'guardaRegistrada'> {
+  const g = guarda.find((x) => x.lojaId === lojaId) ?? guarda.find((x) => x.lojaId === null);
+  return { guardaDias: String(g?.dias ?? GUARDA_PADRAO), guardaRegistrada: g?.registrado === true };
+}
 
 export function pedidoEmBranco(lojas: readonly LojaNaTela[], guarda: readonly GuardaDoGravador[], hoje: string): FormDoPedido {
   const lojaId = lojas.length === 1 ? lojas[0].id : '';
   return {
     nome: '', quem: 'cliente', quer: 'copia', porOnde: 'whatsapp', dia: hoje, lojaId, telefone: '', pessoa: null,
-    gravadoDia: '', gravadoDe: '', gravadoAte: '', gravadoOnde: '', guardaDias: String(guardaDaLoja(guarda, lojaId)),
+    gravadoDia: '', gravadoDe: '', gravadoAte: '', gravadoOnde: '', ...guardaDaLoja(guarda, lojaId),
   };
 }
 
@@ -248,7 +316,7 @@ export function faltaNoPedido(f: FormDoPedido, hoje: string): Partial<Record<Cam
   else if (f.gravadoDia > f.dia || f.gravadoDia < primeiroDia(hoje)) e.gravadoDia = 'A gravação é de um dia até o do pedido.';
   if (f.gravadoAte && !f.gravadoDe) e.gravadoDe = 'Diga também a hora em que começa.';
   if (f.gravadoOnde.trim().length === 1) e.gravadoOnde = 'Escreva o lugar da câmera.';
-  if (!/^\d{1,3}$/.test(f.guardaDias) || Number(f.guardaDias) < 1 || Number(f.guardaDias) > GUARDA_MAX) e.guardaDias = `De 1 a ${GUARDA_MAX} dias.`;
+  if (!f.guardaRegistrada && (!/^\d{1,3}$/.test(f.guardaDias) || Number(f.guardaDias) < 1 || Number(f.guardaDias) > GUARDA_MAX)) e.guardaDias = `De 1 a ${GUARDA_MAX} dias.`;
   return e;
 }
 
@@ -270,7 +338,7 @@ export function corpoDoPedido(f: FormDoPedido, chave: string) {
           ...(f.gravadoDe ? { gravadoDe: f.gravadoDe } : {}),
           ...(f.gravadoAte ? { gravadoAte: f.gravadoAte } : {}),
           ...(f.gravadoOnde.trim() ? { gravadoOnde: f.gravadoOnde.trim() } : {}),
-          guardaDias: Number(f.guardaDias),
+          ...(f.guardaRegistrada ? {} : { guardaDias: Number(f.guardaDias) }),
         }
       : {}),
   };
@@ -288,12 +356,20 @@ export const fraseQueConfirma = (verbo: VerboQueConfirma, numero: number): strin
 export const confirmouEscrevendo = (verbo: VerboQueConfirma, numero: number, escrito: string): boolean =>
   escrito.trim().toLowerCase().replace(/\s+/g, ' ') === fraseQueConfirma(verbo, numero);
 
-/** As recusas em que o pedido já não está como a pessoa viu: a tela lê de novo e diz como ele ficou. */
+/** As recusas em que o pedido, o caso ou a loja em Câmeras já não está como a pessoa viu: a tela lê de novo e diz como ficou. */
 export const PEDE_RELER: ReadonlySet<string> = new Set([
   'MUDOU', 'JA_FEITO', 'JA_CONFERIDO', 'JA_SEPARADA', 'FALTA_CONFERIR', 'NAO_CABE', 'CONTAGEM_MUDOU', 'PEDIDO_EM_ANDAMENTO', 'PEDIDO_NAO_ENCONTRADO', 'COPIA_SAIU',
+  'SAIU_DA_LISTA', 'RESPONDA_ANTES', 'FALTA_ACERTAR', 'CASO_NAO_ENCONTRADO', 'JA_AVISADO', 'SEM_ADVOGADO', 'SEM_WHATSAPP', 'SEM_EMAIL',
 ]);
 /** As recusas em que o código que a pessoa esperava não vale mais: o diálogo volta a oferecer outro. */
 export const CODIGO_ACABOU: ReadonlySet<string> = new Set(['CODIGO_FECHOU', 'CODIGO_VENCEU', 'SEM_CODIGO']);
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** O id que veio no endereço da tela (`?pedido=`, `?caso=`). Sem a forma de um id, ele não vale. */
+export function idDoEndereco(q: { get: (nome: string) => string | null }, nome: 'pedido' | 'caso'): string | null {
+  const id = q.get(nome);
+  return id && UUID.test(id) ? id : null;
+}
 
 export const soNumeros = (t: string, quantos: number): string => digitos(t).slice(0, quantos);
 /** O código da cópia como a pessoa digita: letras e números, em maiúscula, com o traço no meio ("ABCD-2345"). */

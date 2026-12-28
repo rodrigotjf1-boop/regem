@@ -1205,7 +1205,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok((await page.locator('button:has-text("7 dias")').getAttribute('aria-pressed')) === 'true', 'atalho "7 dias": fica marcado');
     // período invertido: avisa e não pede
     const n = daIa(S, 'GET', '/ia/uso').length;
-    await page.locator('input[type="date"]').first().fill('2027-01-01');
+    await page.locator('input[type="date"]').first().fill(new Date(Date.parse(ate) + 86_400_000).toISOString().slice(0, 10));
     await page.waitForSelector('text=A data inicial vem depois da final.');
     await page.waitForTimeout(300);
     ok(daIa(S, 'GET', '/ia/uso').length === n, 'período invertido: avisa e não pede ao servidor');

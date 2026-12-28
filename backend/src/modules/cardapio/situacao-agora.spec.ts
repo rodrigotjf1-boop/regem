@@ -104,6 +104,7 @@ describe('a situação da loja agora, nas instruções (ERR-629)', () => {
         printDeAjudaDoRobo: async () => false,
         agendadoDoRobo: async () => false,
         situacaoConferida: jest.fn(conferida),
+        balcaoDoRobo: async () => null,
       };
       return { ctl: new RoboConsultasController(service), service };
     };

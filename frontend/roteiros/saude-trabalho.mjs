@@ -571,7 +571,8 @@ async function aClinica({ abrir, fim, ok }) {
   ok(CHAVE.test(ultimo(S, rota)?.pedido) && envios(S, rota).length === 1, 'clínica: uma vez só, com a chave do toque');
   let pronta = painel(page, 'Falta apertar enviar');
   ok((await chega(pronta, [R.marcado.feito, 'O texto da mensagem não fica guardado.'])).ok, 'clínica: diz que falta apertar enviar');
-  ok((await contou(page, 'lista · depois do pedido')) && !(await botao(quadro(page, 'O que pede você'), `Marcar: ${doExameDaDupla}`).count()), 'clínica: e o pedido sai do que pede você');
+  // O pedido não muda a contagem: a lista nova se conhece pelo botão que some.
+  ok((await sumiu(botao(quadro(page, 'O que pede você'), `Marcar: ${doExameDaDupla}`))) && (await contou(page, 'lista · depois do pedido')), 'clínica: e o pedido sai do que pede você');
   await botao(pronta, 'Fechar').last().click();
   ok((await chega(pronta, ['A conversa ainda não abriu', 'Sem abrir e apertar enviar, a clínica não recebe nada.'])).ok && (await botao(pronta, 'Fechar assim mesmo').count()) === 1, 'clínica: fechar sem abrir a conversa avisa');
   const conversa = elo(pronta, 'Abrir o WhatsApp');

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { NAO_ESTA, toque } from './anotar-pg.teste-spec';
 import { codigos, recusou, WhatsappDeMentira, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { suporteDe } from './lista-pg.teste-spec';
@@ -181,7 +182,7 @@ export function provaDoCelular(banco: BancoDaSaude): void {
       // O link é dela: nem quem pediu, nem a trilha.
       const doRegem = JSON.stringify([comTexto, comModelo, await q(`select * from audit_log where tenant_id = $1`, [T])]);
       for (const s of zap.saidas) expect(doRegem).not.toContain(codigoDe(s));
-      expect(doRegem).not.toMatch(/\/t\/|90000/);
+      expect(semSorteio(doRegem)).not.toMatch(/\/t\/|90000/);
       expect((await banco.trilha('pedir')).slice(0, 2).map((x) => x.detalhe)).toEqual([{ pessoa: 'Téo', itens: 'treino do moedor' }, { pessoa: 'Luana', itens: 'texto do extintor, bota antiderrapante' }]);
     });
 

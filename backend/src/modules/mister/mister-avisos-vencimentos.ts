@@ -31,6 +31,11 @@ export function diaDoAvisoDaLoja(agora: Date, fuso: string | null | undefined): 
   const hora = Number(agora.toLocaleTimeString('en-GB', { timeZone: f, hour12: false }).slice(0, 2)) % 24;
   return hora < HORA_DO_AVISO_DO_VENCIMENTO ? somarDias(hoje, -1) : hoje;
 }
+/** "2027-04-08 15:00": o relógio da loja agora. */
+function relogioDaLoja(agora: Date, fuso: string | null): string {
+  const timeZone = fusoValido(fuso);
+  return `${dataNoFusoDaLoja(agora, timeZone)} ${agora.toLocaleTimeString('en-GB', { timeZone, hour12: false }).slice(0, 5)}`;
+}
 
 export interface PapelPertoDoPrazo {
   tenantId: string;
@@ -93,11 +98,17 @@ export interface DataNoAviso {
   conta: string | null;
   folgaDias: number | null;
   decide: boolean;
+  /** "15:00": o papel do fiscal que dá o prazo em horas. O comum é o dia inteiro. */
+  hora?: string | null;
+  /** Até que hora do último dia seguro, no prazo em horas. */
+  horaSegura?: string | null;
 }
 
 export interface PapelComDatas extends Omit<PapelPertoDoPrazo, 'venceEm' | 'folgaDias'> {
   tipo: string;
   datas: readonly DataNoAviso[];
+  /** O papel do fiscal com a peça ligada (`FISCALIZACAO`): as duas datas são as de Vencimentos › Fiscalização, e é lá que ele se resolve. */
+  fiscalizacao?: boolean;
   /** O primeiro aviso da renovação do aluguel, em meses antes do fim (18 ou 13). */
   avisoAluguelMeses: number;
   /** O primeiro aviso da renovação do seguro, em dias antes do fim (60 ou 30). */
@@ -115,6 +126,30 @@ const O_QUE_FAZER: Partial<Record<Familia, string>> = {
   conta: 'Em Vencimentos, abra a conta para ver o valor e o consumo.',
 };
 const DAR_BAIXA = 'Em Vencimentos, use "Estou resolvendo" ou dê baixa com o papel novo em "Já renovei".';
+const NA_FISCALIZACAO = 'Em Vencimentos › Fiscalização, abra o papel para ver a conta do prazo. Quando entregar, anote o protocolo: é ele que para a conta.';
+
+/** O que se entrega ao fiscal. Os outros papéis vencem. */
+const PRAZO_DE: Record<string, string> = { defesa: 'o prazo da defesa', resposta: 'o prazo da resposta' };
+const as = (hora: string | null | undefined): string => (hora ? `, às ${hora}` : '');
+
+/** O título do aviso da data que vale: o que ela é no `dia` do aviso. O prazo em horas diz a hora, e se ela já passou no relógio da loja. */
+function oQueADataPede(vale: DataNoAviso, seguro: string, dia: string, relogio: string): string {
+  const prazo = PRAZO_DE[vale.chave];
+  const passou = (d: string, hora: string | null | undefined): boolean => !!hora && `${d} ${hora}` < relogio;
+  if (vale.dia < dia) return `${prazo ? `${prazo} acabou` : 'venceu'} em ${dataNaTela(vale.dia)}${as(vale.hora)}`;
+  if (vale.dia === dia) {
+    if (passou(vale.dia, vale.hora)) return `${prazo ?? 'o prazo'} acabou hoje${as(vale.hora)}`;
+    return prazo || vale.chave === 'fecha' ? `o prazo acaba hoje${as(vale.hora)}` : 'vence hoje';
+  }
+  if (vale.horaSegura) {
+    const quando = `${dataNaTela(seguro)}${as(vale.horaSegura)}`;
+    if (seguro < dia) return `passou do horário seguro (${quando})`;
+    if (seguro > dia) return `o horário seguro vai até ${quando}`;
+    return `o horário seguro ${passou(seguro, vale.horaSegura) ? 'acabou' : 'acaba'} hoje${as(vale.horaSegura)}`;
+  }
+  if (seguro < dia) return `passou do último dia seguro (${dataNaTela(seguro)})`;
+  return seguro === dia ? 'hoje é o último dia seguro' : `o último dia seguro é ${dataNaTela(seguro)}`;
+}
 
 /** Os avisos deste papel neste instante: o da data que vale e os das outras datas que estão perto. */
 export function situacoesDasDatas(p: PapelComDatas, agora: Date): Situacao[] {
@@ -149,29 +184,16 @@ export function situacoesDasDatas(p: PapelComDatas, agora: Date): Situacao[] {
     ];
     const chegaram = marcos.filter(([, desde]) => desde <= dia).sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
     const marco = chegaram[chegaram.length - 1]?.[0];
-    if (marco) {
-      const defesa = vale.chave === 'defesa';
-      const titulo =
-        vale.dia < dia
-          ? `${defesa ? 'o prazo da defesa acabou' : 'venceu'} em ${dataNaTela(vale.dia)}`
-          : vale.dia === dia
-            ? defesa || vale.chave === 'fecha'
-              ? 'o prazo acaba hoje'
-              : 'vence hoje'
-            : seguro < dia
-              ? `passou do último dia seguro (${dataNaTela(seguro)})`
-              : seguro === dia
-                ? 'hoje é o último dia seguro'
-                : `o último dia seguro é ${dataNaTela(seguro)}`;
+    if (marco)
       por(vale, {
         chave: vale.dia,
         marco,
-        titulo,
-        detalhe: `${vale.nome}: ${dataNaTela(vale.dia)}. ${(familia && O_QUE_FAZER[familia]) ?? DAR_BAIXA}`,
+        titulo: oQueADataPede(vale, seguro, dia, relogioDaLoja(agora, p.fuso)),
+        detalhe: `${vale.nome}: ${dataNaTela(vale.dia)}${as(vale.hora)}. ${p.fiscalizacao ? NA_FISCALIZACAO : ((familia && O_QUE_FAZER[familia]) ?? DAR_BAIXA)}`,
         tipo: ehDaLei(p.categoria) ? 'vencimento_da_lei' : 'vencimento_dia_seguro',
-        dados: { diaSeguro: seguro, ...(semPapelNovo(p.tipo) ? { semBaixa: true } : {}) },
+        // No papel do fiscal, o "Já entreguei" se desfaz: o mesmo aviso volta a ficar aberto, sem outra mensagem.
+        dados: { diaSeguro: seguro, ...(semPapelNovo(p.tipo) ? { semBaixa: true } : {}), ...(p.fiscalizacao ? { semResolvido: true } : {}) },
       });
-    }
   }
 
   const perto = (chave: string, antes: number, titulo: (quando: string) => string, detalhe: (d: DataNoAviso) => string): void => {

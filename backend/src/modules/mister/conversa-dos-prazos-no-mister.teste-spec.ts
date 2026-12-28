@@ -59,7 +59,7 @@ export class ConversaDosPrazos {
     this.prazos = new MisterPrazosService(db, this.ferramentas, numero, moduleRef);
     const toques = new MisterPrazosToquesService(db, this.ferramentas, this.propostas, numero, this.prazos, entrada, new MisterPreferenciaService(db), moduleRef);
     // As peças que esta parte usa: nas ações, os prazos são a última; na mídia, quem espera o comprovante.
-    const acoes: MisterAcoesService = new (MisterAcoesService as any)(db, this.ferramentas, this.propostas, numero, undefined, undefined, auditoria, ...Array(20).fill(undefined), this.prazos);
+    const acoes: MisterAcoesService = new (MisterAcoesService as any)(db, this.ferramentas, this.propostas, numero, undefined, undefined, auditoria, ...Array(21).fill(undefined), this.prazos);
     this.midia = new (MisterMidiaService as any)(numero, ia, entrada, graph, ...Array(6).fill(undefined), toques);
     for (const s of [this.propostas, this.prazos, toques, acoes]) s.onModuleInit();
   }

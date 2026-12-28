@@ -181,6 +181,18 @@ export function pontoNoContorno(contorno: unknown, lat: number, lng: number, fol
 }
 
 /**
+ * A quantos metros o ponto está das áreas ATIVAS (a borda mais perto): 0 = dentro de uma delas; null = não há área desenhada no
+ * ar, ou o ponto não vale — não se sabe.
+ */
+export function metrosForaDasAreas(areas: readonly AreaDesenhada[], lat: number, lng: number): number | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const contornos = areas.filter((a) => a.ativo).map((a) => [[a.poligono]]).filter(contornoValido);
+  if (!contornos.length) return null;
+  if (contornos.some((c) => dentroDoContorno(c, lat, lng))) return 0;
+  return Math.min(...contornos.map((c) => distanciaDaBordaM(c, lat, lng)));
+}
+
+/**
  * Quanto do bairro as áreas ATIVAS cobrem, por uma grade de pontos dentro do contorno (sem a faixa de `FOLGA_DA_BORDA_DO_BAIRRO_M`
  * junto da borda):
  *  • `inteiro` — todos os pontos numa área, e as áreas que eles tocam cobram igual (taxa, mínimo, frete grátis): a área de

@@ -21,6 +21,7 @@ import { ClassificarLancamentoDto } from './dto/classificar-lancamento.dto';
 import { Food99RepassesService } from '../integracoes/food99/food99-repasses.service';
 import { linhasDaFatura } from '../integracoes/food99/food99-repasses.regras';
 import { hojeISO, somarDias } from '../../common/data';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -40,7 +41,7 @@ const MIG_RODADA7 = join(__dirname, '../../../../database/migrations/532_banco_l
 const MIG_REPASSES_99 = join(__dirname, '../../../../database/migrations/549_99_repasses_pela_api.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
-const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
+const semHexa = (v: unknown) => semSorteio(v).replace(/\b[0-9a-f]{32,}\b/gi, '');
 
 const NOME_CRU = 'FULANO DE TAL';
 const CPF_CRU = '123.456.789-00';
@@ -1514,7 +1515,7 @@ descrever('Banco e repasses (Postgres)', () => {
       await q(`update repasse_99_leitura set erro_em = clock_timestamp(), erro_codigo = '10001' where integracao_id = $1`, [ig]);
       const comErro = await situacao();
       expect(comErro.situacao).toBe('erro');
-      expect(JSON.stringify(comErro)).not.toContain('10001'); // o motivo é da distribuição
+      expect(semSorteio(comErro)).not.toContain('10001'); // o motivo é da distribuição
     });
 
     describe('a leitura (a 99 simulada)', () => {

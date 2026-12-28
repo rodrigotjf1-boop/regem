@@ -14,10 +14,17 @@ const PASTAS: [string, number][] = [
   ['frontend/src/app/dados-da-loja', 5],
   ['frontend/src/app/d', 2],
 ];
-/** O que fala do pedido de dados fora das pastas: o aviso do Mister, as contas da tela, e por onde pedir, no cardápio e na página de vagas. */
+/** O que fala do pedido de dados fora das pastas: os avisos e a conversa do Mister, as contas da tela, e por onde pedir, no cardápio e na página de vagas. */
 const SOLTOS: [string, number][] = [
   ['backend/src/modules/mister/mister-avisos-dados-da-loja.ts', 20],
+  ['backend/src/modules/mister/mister-avisos-dos-casos.ts', 15],
+  ['backend/src/modules/mister/mister-dados-ferramentas.ts', 40],
+  ['backend/src/modules/mister/mister-acoes-dados.ts', 30],
+  ['backend/src/modules/mister/mister-dados.service.ts', 5],
+  ['backend/src/modules/mister/mister-dados-avaliacao.ts', 10],
   ['frontend/src/lib/dados-da-loja.ts', 40],
+  ['frontend/src/lib/cameras-da-loja.ts', 20],
+  ['frontend/src/lib/casos-da-loja.ts', 20],
   ['frontend/src/lib/api-dados-da-loja.ts', 20],
   ['frontend/src/lib/api-copia-publica.ts', 5],
   ['frontend/src/lib/pedir-dados.ts', 3],

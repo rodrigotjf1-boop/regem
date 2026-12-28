@@ -195,7 +195,7 @@ descrever('mandar ao fornecedor pelo Regem (Postgres)', () => {
     expect(passos.find((x) => x.acao === 'mandou_pedido_ao_fornecedor')).toMatchObject({
       detalhe: { numero: 4, fornecedor: 'Bebidas Litoral', por: 'email', situacao: 'mandado' }, entidade_id: pedido.id, unidade_id: p.centro,
     });
-    expect(JSON.stringify([passos, registros])).not.toMatch(/exemplo\.test|loja\.test|90000|long neck/);
+    expect(semSorteio([passos, registros])).not.toMatch(/exemplo\.test|loja\.test|90000|long neck/);
   });
 
   it('acima do teto, o PIN de aprovação: sem ele não vai, errado não vai, certo vai', async () => {

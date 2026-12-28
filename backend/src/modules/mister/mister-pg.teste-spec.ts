@@ -4477,7 +4477,7 @@ export function testesDoMisterComPostgres(): void {
         await comPonto.volta([A, B], DIA1);
         const aviso = await avisoDoPonto();
         expect(aviso).toMatchObject({ situacao: 'aberto', dados: { competencia: COMP, contadorId } });
-        expect(JSON.stringify(aviso.dados)).not.toContain('99876');
+        expect(semSorteio(aviso.dados)).not.toContain('99876');
         const paraAna = numero.enviadas.filter((m) => m.para === telAna);
         expect(paraAna.map((m) => m.texto)).toEqual([
           `📁 Ponto de outubro · ${NOME_A} (1 a 31/10).\n\n14 colaboradores · 1 pendente (Edu Balcão, 28/10).\n\nEnvio à contabilidade? Juliana Prado (WhatsApp final 7788).`,
@@ -4937,6 +4937,19 @@ export function testesDoMisterComPostgres(): void {
         c272: { certidaoDoGoverno: 'fgts' },
         c273: { acao: 'caixa_olhada', caixaDoGoverno: 'banco_central', resultadoDaOlhada: 'estranho' },
         c274: { assuntoDoGoverno: 'tarefas' },
+        // CD4: os dados, as câmeras e o que sumiu. O c287 (a folha, ao gerente) e o c289 (sem a hora em que a loja soube) são recusados.
+        c276: { assuntoDosDados: 'cameras' },
+        c277: { assuntoDosDados: 'vazou', oQueHouve: 'celular' },
+        c278: { assuntoDosDados: 'vazou' },
+        c279: { assuntoDosDados: 'pedidos', qualPedidoOuCaso: 'Caio' },
+        c280: { assuntoDosDados: 'pedidos' },
+        c281: { assuntoDosDados: 'cameras', lugarDaCamera: 'vestiário' },
+        c282: { assuntoDosDados: 'copia' },
+        c283: { acao: 'abrir_pedido_de_dados', pedidoDeDados: { quem: 'cliente', quer: 'apagar', nome: 'Marta Nunes', porOnde: 'loja' } },
+        c284: { assuntoDosDados: 'pedidos', qualPedidoOuCaso: '51' },
+        c287: { assuntoDosDados: 'guarda' },
+        c288: { assuntoDosDados: 'pedidos' },
+        c289: { acao: 'abrir_caso_de_vazamento', casoDeVazamento: { oQueHouve: 'tablet', comoSumiu: 'furtado', soubeNoDia: '2026-11-12', quemUsava: 'nao_sei' } },
         // D5: os prazos da equipe e a gorjeta. O dia da loja de teste é fixo (13/11/2026), e o mês da gorjeta também.
         c291: { acao: 'prazo_recado', recadoSobre: 'rescisao', pessoaDoPrazo: 'Igor' },
         c292: { assuntoDoPrazo: 'desligar', pessoaDoPrazo: 'Carla' },
@@ -4954,8 +4967,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo): não conta como consulta, mas passa pelo Regem. O c272, também, na consulta.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'] };
+      // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo; o caso sem a hora, c289): não conta como consulta, mas passa pelo Regem. O c272 e o c287, também, na consulta; e do c279 ao c284, a consulta que a resposta certa pode ou não fazer.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -5158,7 +5171,8 @@ export function testesDoMisterComPostgres(): void {
       // obrigatório.
       // E o da manutenção (M1 da manutenção preventiva, 27/12): ao presidente e ao gerente, em "Na loja"; quem liga é a loja, no ajuste da área.
       // E os dois do pedido de dados (CD1, 26/12) no fim: a parte da gerência e o que já é do presidente, ligados.
-      expect(tela.avisos).toHaveLength(36);
+      // E os três da CD2 e da CD3 (27/12) no fim: o caso de vazamento e a folha, ao presidente; as câmeras, ao gerente. Comuns e ligados.
+      expect(tela.avisos).toHaveLength(39);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5183,9 +5197,12 @@ export function testesDoMisterComPostgres(): void {
         ['vencimento_da_lei', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['vencimento_dia_seguro', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['manutencao_na_hora', 'Na loja', ['presidente', 'gerente'], true],
-        // Dados pessoais da loja, CD1: cada um a quem age, LIGADOS.
+        // Dados pessoais da loja, CD1 a CD3: cada um a quem age, LIGADOS.
         ['dados_parte_da_loja', 'Documentos e dinheiro', ['gerente'], true],
         ['dados_pedido_pronto', 'Documentos e dinheiro', ['presidente'], true],
+        ['dados_caso', 'Documentos e dinheiro', ['presidente'], true],
+        ['dados_cameras', 'Documentos e dinheiro', ['gerente'], true],
+        ['dados_folha', 'Documentos e dinheiro', ['presidente'], true],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(
@@ -12089,22 +12106,26 @@ export function testesDoMisterComPostgres(): void {
           documentos,
         );
         const e = (await comDocumentos.escopo(A, pessoa.ana, telAna))!;
-        const r: any = await comDocumentos.executar(e, 'corrigir_documento', { boleto: 'a distribuidora', vencimento: '2026-11-28' });
+        // O vencimento novo fica entre 30 dias atrás e um ano à frente de HOJE: as datas saem do dia de quem roda (ERR-2070).
+        const [novo, outro, mais] = [3, 4, 5].map((n) => somarDias(hojeISO(), n));
+        const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+        const daSemana = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${novo}T12:00:00Z`)).split('-')[0];
+        const r: any = await comDocumentos.executar(e, 'corrigir_documento', { boleto: 'a distribuidora', vencimento: novo });
         expect(r).toMatchObject({
           ok: true,
-          dados: { corrigido: true, de: '25/11', para: '28/11 (sábado)', codigoDeBarrasDiz: '25/11' },
+          dados: { corrigido: true, de: '25/11', para: `${dm(novo)} (${daSemana})`, codigoDeBarrasDiz: '25/11' },
           botoes: [{ id: `doc:volta:${d.id}:2026-11-25`, titulo: 'Desfazer' }],
         });
         // A conta a pagar mudou pelo serviço da tela (com a auditoria dele); o documento guarda a correção.
-        expect((await titulos())[0]).toMatchObject({ vencimento: '2026-11-28', status: 'aberto' });
+        expect((await titulos())[0]).toMatchObject({ vencimento: novo, status: 'aberto' });
         expect(Number((await titulos())[0].valor)).toBe(1284.9); // o valor não muda
         expect(auditados.filter((a) => a.acao === 'editou_titulo').at(-1)).toMatchObject({ tenantId: A, atorId: pessoa.ana });
-        expect((await docs())[0].dados.correcao).toEqual({ de: '2026-11-25', para: '2026-11-28' });
+        expect((await docs())[0].dados.correcao).toEqual({ de: '2026-11-25', para: novo });
         // O gerente não corrige; a data torta e o nome que não existe são recusados.
         const doCarlos = (await comDocumentos.escopo(A, pessoa.carlos, telCarlos))!;
-        expect(await comDocumentos.executar(doCarlos, 'corrigir_documento', { boleto: 'distribuidora', vencimento: '2026-11-29' })).toMatchObject({ ok: false });
+        expect(await comDocumentos.executar(doCarlos, 'corrigir_documento', { boleto: 'distribuidora', vencimento: outro })).toMatchObject({ ok: false });
         expect(((await comDocumentos.executar(e, 'corrigir_documento', { boleto: 'distribuidora', vencimento: '2026-02-30' })) as any).dados.erro).toContain('existe no calendário');
-        expect(((await comDocumentos.executar(e, 'corrigir_documento', { boleto: 'padaria', vencimento: '2026-11-29' })) as any).dados.erro).toContain('Não achei');
+        expect(((await comDocumentos.executar(e, 'corrigir_documento', { boleto: 'padaria', vencimento: outro })) as any).dados.erro).toContain('Não achei');
         // O "Desfazer": volta para 25/11.
         numero.pedidos.length = 0;
         expect(await tocar(telAna, `doc:volta:${d.id}:2026-11-25`)).toBe('respondeu_proposta');
@@ -12115,18 +12136,18 @@ export function testesDoMisterComPostgres(): void {
         expect(await tocar(telAna, `doc:volta:${d.id}:2026-11-25`)).toBe('respondeu_proposta');
         expect(numero.enviadas.map((m) => m.texto)).toEqual(['Este vencimento já mudou de novo (ou a conta não está mais em aberto): não desfiz.']);
         // O gerente não desfaz.
-        await comDocumentos.executar(e, 'corrigir_documento', { boleto: 'distribuidora', vencimento: '2026-11-30' });
+        await comDocumentos.executar(e, 'corrigir_documento', { boleto: 'distribuidora', vencimento: mais });
         numero.pedidos.length = 0;
         expect(await tocar(telCarlos, `doc:volta:${d.id}:2026-11-25`)).toBe('respondeu_proposta');
-        expect((await titulos())[0].vencimento).toBe('2026-11-30');
+        expect((await titulos())[0].vencimento).toBe(mais);
         // Pela conversa: o "Desfazer" vai no balão da resposta.
         const agenteDoc = new MisterAgenteService(fila, comDocumentos, ia, numero);
         numero.pedidos.length = 0;
-        await perguntar(telAna, 'o boleto da distribuidora vence dia 29');
-        ia.roteiro = [usar('corrigir_documento', { boleto: 'distribuidora', vencimento: '2026-11-29' }), falar('Corrigi o vencimento para 29/11.')];
+        await perguntar(telAna, `o boleto da distribuidora vence dia ${outro.slice(8, 10)}`);
+        ia.roteiro = [usar('corrigir_documento', { boleto: 'distribuidora', vencimento: outro }), falar(`Corrigi o vencimento para ${dm(outro)}.`)];
         await agenteDoc.esvaziar();
-        expect(numero.enviadas).toEqual([expect.objectContaining({ texto: 'Corrigi o vencimento para 29/11.', botoes: [{ id: `doc:volta:${d.id}:2026-11-30`, titulo: 'Desfazer' }] })]);
-        expect((await titulos())[0].vencimento).toBe('2026-11-29');
+        expect(numero.enviadas).toEqual([expect.objectContaining({ texto: `Corrigi o vencimento para ${dm(outro)}.`, botoes: [{ id: `doc:volta:${d.id}:${mais}`, titulo: 'Desfazer' }] })]);
+        expect((await titulos())[0].vencimento).toBe(outro);
       });
 
       // ERR-641 (rodada 7 de segurança, MIS-A-04): a sessão com PIN valia para a conversa e para o "Autorizar", e o documento passava
@@ -18757,7 +18778,7 @@ export function testesDoMisterComPostgres(): void {
             ['pedido 1002', 2, 'Tempo de entrega', 'página do pedido', 'aberto'],
           ]);
           // O texto e o nome do cliente ficam na tela.
-          const texto = JSON.stringify(d);
+          const texto = semSorteio(d);
           expect(texto).not.toContain('Cliente Secreto');
           expect(texto).not.toContain('chegou frio');
           expect(texto).not.toContain('99999');
@@ -20786,11 +20807,11 @@ export function testesDoMisterComPostgres(): void {
           for (const g of [semValores, gerenteCom(e, { financeiro: true, ver_financeiro: true }, true)]) {
             const caixa = await ferramentas.executar(g, 'indicadores_financeiros', { foco: 'caixa' });
             expect(caixa).toEqual({ ok: false, dados: { erro: expect.stringContaining('só do presidente') } });
-            expect(JSON.stringify(caixa)).not.toMatch(/42300|24000/);
+            expect(semSorteio(caixa)).not.toMatch(/42300|24000/);
           }
           // O presidente com o PIN da sessão vencido também espera.
           const pendente: any = await ferramentas.executar({ ...e, verValores: false, pinPendente: true }, 'indicadores_financeiros', { foco: 'caixa' });
-          expect(JSON.stringify(pendente.dados)).not.toMatch(/42300|24000/);
+          expect(semSorteio(pendente.dados)).not.toMatch(/42300|24000/);
           expect(pendente.dados).toMatchObject({ semDados: true });
           // Preso a uma loja, o dado da empresa inteira não sai.
           expect((await ferramentas.executar({ ...e, presa: lojaDeA, lojaUnica: false, lojas: [{ id: lojaDeA, nome: 'Loja Centro' }] }, 'indicadores_financeiros', { foco: 'caixa' })).ok).toBe(false);
@@ -20913,7 +20934,7 @@ export function testesDoMisterComPostgres(): void {
           await ins('saldo_banco', 4230000, somarDias(hoje, -8), 'teste:s3');
           const velho: any = await ferramentas.executar(e, 'indicadores_financeiros', { foco: 'caixa' });
           expect(velho.dados).toMatchObject({ saldo: null, diasQueOSaldoCobre: null, semDados: true });
-          expect(JSON.stringify(velho.dados)).not.toContain('42300');
+          expect(semSorteio(velho.dados)).not.toContain('42300');
           await ins('saldo_banco', 100000, somarDias(hoje, -7), 'teste:s4');
           await ins('saldo_banco', 200000, somarDias(hoje, -7), 'teste:s5');
           const vale: any = await ferramentas.executar(e, 'indicadores_financeiros', { foco: 'caixa' });

@@ -41,6 +41,31 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
+  // .f100 (28/12/2026, CD4) — os dados pessoais: o cardápio primeiro, o pedido anotado para a loja, e nunca o que a loja tem da pessoa.
+  it('.f100: os dados do cliente pelo pedido_dos_dados, nos dois fluxos do WhatsApp; nos outros canais, não', () => {
+    // Como texto, ".f100" vem antes de ".f99": é a data que mantém a versão nova depois das outras.
+    expect(VERSAO_INSTRUCOES >= '2026-12-29.f100').toBe(true);
+    expect(VERSAO_INSTRUCOES > '2026-12-28.f99').toBe(true);
+    for (const f of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Burger da Praça' }, f).texto;
+      const secao = t.slice(t.indexOf('OS DADOS DO CLIENTE (quando ele fala'), t.indexOf('\n\n', t.indexOf('OS DADOS DO CLIENTE (quando ele fala')));
+      expect(secao).toContain('"É um pedido sobre os meus dados": chame pedido_dos_dados antes de responder');
+      expect(secao).toContain('Na primeira, aLojaFaz = false: a ferramenta só oferece o caminho, e nada foi anotado');
+      expect(secao).toContain('Só diga que anotou se voltou anotado = true, e nunca diga que apagou');
+      expect(secao).toContain('Nunca diga o que a loja tem dele nem se ele tem cadastro');
+      expect(secao).toContain('Não peça documento, foto, CPF nem código');
+      expect(secao).toContain('é só ele responder SAIR');
+      expect(secao).toContain('"Cancelar" é do pedido de comida, nunca dos dados');
+      expect(secao).toContain('quem pede é ela, do número dela');
+      expect(secao).toContain(f === '2' ? 'veja CANCELAR UM PEDIDO JÁ FEITO' : 'veja QUANDO CHAMAR UMA PESSOA');
+      expect(t).toContain('ali o link é o que ela devolver, não o link_personalizado');
+    }
+    const direct = instrucoesDoDirect({ loja: 'Burger da Praça' }).texto;
+    expect(direct).toContain('cancelar_pedido, pedido_dos_dados) NÃO funcionam no Direct');
+    expect(direct).not.toContain('OS DADOS DO CLIENTE');
+    expect(VERSAO_DO_DIRECT >= '2026-12-28.d11').toBe(true);
+  });
+
   // .f93 — a mesma noite: "cadê os meus pontos?" ouviu o número três vezes e um motivo inventado ("diferença no cadastro").
   it('.f93: o ponto que falta se explica pelo motivo que o Regem achou, nunca por palpite', () => {
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
@@ -170,6 +195,27 @@ describe('instruções do robô', () => {
       expect(t).toContain('com avisaNaVez = false, nunca prometa esse aviso nem o entregador no mapa');
       expect(t).toContain('com avisaNaVez = false, não prometa o aviso e ofereça chamar alguém da loja (chamar_atendente)');
     }
+  });
+
+  // .f99 (28/12/2026, ERR-2073): a segunda pergunta do mesmo pedido e a frase que se contradizia. Nos dois fluxos do WhatsApp; o Direct,
+  // que não vê pedido, não muda.
+  it('.f99: a segunda pergunta sobre o mesmo pedido recebe só o que falta, e o "ainda não está vindo até você" não vai ao cliente', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-28.f99').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      const cade = t.slice(t.indexOf('- "Cadê meu pedido?"'), t.indexOf('\n', t.indexOf('- "Cadê meu pedido?"')));
+      expect(cade).toContain('O "ainda não está vindo até você" é só para você entender: nunca o escreva ao cliente');
+      expect(cade).toContain('diga que o pedido está na rua com o entregador e que você não tem a hora da chegada');
+      const inicio = t.indexOf('- ELE PERGUNTA DE NOVO DO MESMO PEDIDO');
+      expect(inicio).toBeGreaterThan(t.indexOf('- "Cadê meu pedido?"'));
+      const deNovo = t.slice(inicio, t.indexOf('\n', inicio));
+      expect(deNovo).toContain('SÓ o que ele perguntou agora');
+      for (const jaDito of ['o número do pedido', 'a hora em que foi aceito ou saiu', '"está em produção"', 'a previsão', 'o motivo do atraso']) expect(deNovo).toContain(jaDito);
+      // Confirmar a hora que ele leu de volta não é repetir (a regra do PEDIDO ATRASADO segue a mesma).
+      expect(deNovo).toContain('Confirme só ela ("Isso, até as 15h44")');
+      expect(deNovo).toContain('Só fale em "horário previsto" se você já disse qual é');
+    }
+    expect(instrucoesDoDirect({ loja: 'Mister Burguer' }, '2').texto).not.toContain('ELE PERGUNTA DE NOVO DO MESMO PEDIDO');
   });
 
   // .f97 (27/12/2026, ERR-2055): o aviso de pronto só no pedido do canal do Regem.
@@ -1290,9 +1336,10 @@ describe('instruções do robô', () => {
 
   it('só cita as ferramentas que o fluxo 1 tem', () => {
     const citadas = new Set(texto.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []);
-    // resumo_do_pedido (.f93, ERR-1908): da lista comum das ferramentas — os dois fluxos a têm.
+    // resumo_do_pedido (.f93, ERR-1908) e pedido_dos_dados (.f100): da lista comum das ferramentas — os dois fluxos as têm.
     const doFluxo1 = [
       'consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'resumo_do_pedido', 'link_personalizado', 'chamar_atendente',
+      'pedido_dos_dados',
     ];
     for (const nome of citadas) expect(doFluxo1).toContain(nome);
     for (const nome of doFluxo1) expect(citadas.has(nome)).toBe(true);
@@ -1435,7 +1482,7 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
     const doFluxo2 = [
       'consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'resumo_do_pedido', 'link_personalizado',
       'chamar_atendente', 'ver_pedido', 'mexer_no_pedido', 'definir_entrega', 'definir_nome', 'definir_pagamento', 'registrar_pedido',
-      'cancelar_pedido',
+      'cancelar_pedido', 'pedido_dos_dados',
     ];
     // O motivo da recusa que o robô lê na resposta e a ação de mexer_no_pedido — não são ferramentas.
     const motivos = [

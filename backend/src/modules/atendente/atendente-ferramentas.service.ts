@@ -6,7 +6,10 @@ import { RoboPedidoController } from '../cardapio/robo-pedido.controller';
 import { RoboVozController } from '../cardapio/robo-voz.controller';
 import { ClientePublicoController } from '../cliente/cliente.controller';
 import { ORIENTACAO_JA_MANDOU } from '../cardapio/robo-pedido.service';
+import { semAnotar } from '../dados-da-loja/pela-conversa';
+import { PedidoPelaConversaService } from '../dados-da-loja/pedido-pela-conversa.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
+import { linkDoCardapioDaLoja } from '../whatsapp/links-do-robo';
 import { RoboRespostaService } from '../whatsapp/robo-resposta.service';
 import { WhatsappController } from '../whatsapp/whatsapp.controller';
 import { PreEntrevistaService } from '../vagas/pre-entrevista/pre-entrevista.service';
@@ -37,6 +40,8 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
   private graph!: GraphFotoService;
   /** A pré-entrevista da vaga (frente 1 da contratação): à parte — sem ela, só a ferramenta dela devolve "não dá". */
   private preEntrevista: PreEntrevistaService | null = null;
+  /** O pedido sobre os dados pessoais (CD4), só na nuvem: sem ele, a ferramenta manda chamar a equipe. */
+  private pedidoDosDados: PedidoPelaConversaService | null = null;
   private pronto = false;
 
   constructor(private readonly modulos: ModuleRef) {}
@@ -63,6 +68,12 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
     } catch (e: any) {
       this.logger.warn(`a pré-entrevista não foi encontrada (a ferramenta dela devolve "não dá"): ${e?.message ?? e}`);
       this.preEntrevista = null;
+    }
+    try {
+      this.pedidoDosDados = this.modulos.get(PedidoPelaConversaService, { strict: false });
+    } catch (e: any) {
+      this.logger.warn(`o pedido sobre os dados não foi encontrado (a ferramenta dele manda chamar a equipe): ${e?.message ?? e}`);
+      this.pedidoDosDados = null;
     }
   }
 
@@ -264,6 +275,14 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
                 orientacao: 'A pré-entrevista não está disponível agora. Deixe o RECADO PARA O RESPONSÁVEL da vaga (chamar_atendente com tipo = vaga).',
               };
           dados = r.ok ? { ok: true, jaMandou: r.jaMandou, orientacao: ORIENTACAO_JA_MANDOU } : r;
+          break;
+        }
+        case 'dados_do_cliente': {
+          // O serviço confere a ficha (V79) e nunca lança. O link é o do cardápio da loja: o personalizado cria cadastro para quem não tem.
+          const r = this.pedidoDosDados
+            ? await this.pedidoDosDados.pedir({ instancia: c.instancia, phoneNumberId: c.phoneNumberId, de: c.de, nome: c.nome, ficha: c.ficha }, p.corpo)
+            : semAnotar('indisponivel');
+          dados = r.oferece === 'cardapio' ? { ...r, link: linkDoCardapioDaLoja(c.cardapioToken) } : r;
           break;
         }
       }

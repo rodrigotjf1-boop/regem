@@ -13,3 +13,6 @@ export const semSorteio = (valor: unknown): string =>
     .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?/g, '<hora>')
     // Pelo menos uma letra: um código de barras tem mais de 32 algarismos, e esse tem de aparecer.
     .replace(/\b(?=\d*[a-f])[0-9a-f]{32,}\b/gi, '<resumo>');
+
+/** Só a guarda usa: o número curto que mora no arquivo vizinho. */
+export const PIN_DA_GUARDA = '4321';

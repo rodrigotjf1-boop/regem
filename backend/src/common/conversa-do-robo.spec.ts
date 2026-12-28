@@ -1,4 +1,4 @@
-import { assinarConversa, lerConversa, VALIDADE_DA_CONVERSA_MS } from './conversa-do-robo';
+import { assinarConversa, chaveDoAssunto, lerConversa, VALIDADE_DA_CONVERSA_MS } from './conversa-do-robo';
 
 // A ficha da conversa (Fase 5, F3): só o Regem assina; a loja e o telefone vêm dela; vence em 12 h; mexeu, não vale.
 describe('ficha da conversa do robô', () => {
@@ -42,5 +42,38 @@ describe('ficha da conversa do robô', () => {
     delete process.env.BOT_RESOLVER_SECRET;
     expect(assinarConversa(T, '5521987654321')).toBeNull();
     expect(lerConversa(f)).toBeNull();
+  });
+
+  // O pedido sobre os dados pela conversa (fase CD4): repetir o pedido não faz dois.
+  describe('a chave do assunto', () => {
+    const conversa = (telefone: string, tenantId = T) => lerConversa(assinarConversa(tenantId, telefone))!;
+
+    it('é um uuid, e a mesma conversa com o mesmo assunto dá sempre o mesmo, com ou sem o 55 e o nono dígito', () => {
+      const uma = chaveDoAssunto(conversa('5521987654321'), 'dados', 'apagar', 0);
+      expect(uma).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      expect(chaveDoAssunto(conversa('552187654321'), 'dados', 'apagar', 0)).toBe(uma);
+      expect(chaveDoAssunto(conversa('21987654321'), 'dados', 'apagar', 0)).toBe(uma);
+    });
+
+    it('muda com o assunto, a vez, o telefone e a empresa', () => {
+      const c = conversa('5521987654321');
+      const chaves = [
+        chaveDoAssunto(c, 'dados', 'apagar', 0),
+        chaveDoAssunto(c, 'dados', 'apagar', 1),
+        chaveDoAssunto(c, 'dados', 'copia', 0),
+        chaveDoAssunto(conversa('5521987654322'), 'dados', 'apagar', 0),
+        chaveDoAssunto(conversa('5521987654321', '99999999-2222-3333-4444-555555555555'), 'dados', 'apagar', 0),
+      ];
+      expect(new Set(chaves).size).toBe(chaves.length);
+    });
+
+    it('leva a senha do robô: com outra senha é outra chave, e sem senha não há chave', () => {
+      const c = conversa('5521987654321');
+      const uma = chaveDoAssunto(c, 'dados', 'apagar', 0);
+      process.env.BOT_RESOLVER_SECRET = 'outra';
+      expect(chaveDoAssunto(c, 'dados', 'apagar', 0)).not.toBe(uma);
+      delete process.env.BOT_RESOLVER_SECRET;
+      expect(chaveDoAssunto(c, 'dados', 'apagar', 0)).toBeNull();
+    });
   });
 });

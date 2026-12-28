@@ -47,7 +47,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'prazos'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : p === 'vencimentos' || p === 'notas_compra' ? false : podeAcessar(perm, p);
@@ -59,8 +59,9 @@ export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, 
   (def.permissao !== 'conferencia_fiscal' &&
     def.permissao !== 'conciliacao' &&
     def.permissao !== 'governo' &&
-    // Vencimentos: a rota é do presidente e do gerente (`@Roles`), sem chave de perfil; o que cada um vê fica no serviço (VD-2).
-    (def.permissao === 'vencimentos'
+    // Vencimentos, e os dados e as câmeras da loja: a rota é do presidente e do gerente (`@Roles`), sem chave de perfil; o que cada um vê fica no serviço
+    // (VD-2 e CD-13).
+    (def.permissao === 'vencimentos' || def.permissao === 'dados_da_loja'
       ? e.nivel === 'gerente'
       : // Prazos das pessoas (D5): a rota pede o Gerenciamento de ponto; decidir, falar com a contabilidade e fechar a gorjeta são do presidente.
         def.permissao === 'prazos'

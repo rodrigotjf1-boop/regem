@@ -127,6 +127,10 @@ import { MisterRecebiveisService } from './mister-recebiveis.service';
 import { ehAcaoDoGoverno, perguntaDoGoverno, TEXTOS_DO_GOVERNO_NO_MISTER, type ParametrosDoGoverno } from './mister-acoes-governo';
 import { botoesDoPedidoDoGoverno } from './mister-governo-conversa';
 import { MisterGovernoService } from './mister-governo.service';
+import { BOTOES_DOS_DADOS, ehAcaoDosDados, perguntaDosDados, TEXTOS_DOS_DADOS_NO_MISTER } from './mister-acoes-dados';
+import { MisterDadosService } from './mister-dados.service';
+import { pilhaSemOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
+import { codigoDoErro } from '../governo/governo.comum';
 import { ehAcaoDosPrazos, perguntaDosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER, type ParametrosDosPrazos } from './mister-acoes-prazos';
 import { botoesDoPedidoDosPrazos } from './mister-prazos-conversa';
 import { MisterPrazosService, type MaisDoFeito } from './mister-prazos.service';
@@ -186,6 +190,8 @@ export interface AcaoPreparada {
   unidadeId: string | null;
   parametros: Record<string, unknown>;
   resumo: string;
+  /** O resumo sem o que é de uma pessoa: é o que vai à IA, à memória da conversa e à proposta. A mensagem com os botões mostra o inteiro. */
+  paraAIa?: string;
   /** A chave do alvo: a mesma ação no mesmo alvo é a mesma proposta. */
   alvo: string;
 }
@@ -239,6 +245,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly recebiveis?: MisterRecebiveisService,
     // Certidões e caixas do governo, fase G3: o "Já olhei", o Diário e o papel que chegou, pelos MESMOS serviços da tela.
     @Optional() private readonly governo?: MisterGovernoService,
+    // Dados pessoais e câmeras da loja, fase CD4: o pedido e o caso que a pessoa dita, pelos MESMOS serviços da tela.
+    @Optional() private readonly dadosDaLoja?: MisterDadosService,
     // Prazos das pessoas e gorjeta do mês, fase D5: o que se anota, decide e fecha, pelos MESMOS serviços da tela.
     @Optional() private readonly prazos?: MisterPrazosService,
   ) {}
@@ -295,12 +303,13 @@ export class MisterAcoesService implements OnModuleInit {
         return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
       }
       const { acao, def, unidadeId, parametros: conferidos, resumo, alvo } = pronta;
+      const paraAIa = pronta.paraAIa ?? resumo;
       // Versão 10, C7: o pedido nas palavras da pessoa e o "Vou fazer" ficam na proposta — é o que vira exemplo, se ela der certo.
-      // As do governo não viram exemplo, e a fala pode trazer o que a mensagem de um órgão diz: não fica guardada.
-      // As dos prazos da equipe também não: a fala pode contar da saúde de alguém, e o resumo do recado é o recado inteiro.
+      // As do governo não viram exemplo, e a fala pode trazer o que a mensagem de um órgão diz: não fica guardada. As dos dados da loja, igual: ela traz o
+      // nome de quem pediu. As dos prazos da equipe também não: a fala pode contar da saúde de alguém, e o resumo do recado é o recado inteiro.
       const dosPrazos = ehAcaoDosPrazos(acao);
-      const fala = ehAcaoDoGoverno(acao) || dosPrazos ? undefined : origemDe(en.__origem).falas[0];
-      const parametros = { ...conferidos, ...(fala ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}), ...(dosPrazos ? {} : { resumoDaAcao: textoAprendido(resumo, FEITO_MAX) }) };
+      const fala = ehAcaoDoGoverno(acao) || ehAcaoDosDados(acao) || dosPrazos ? undefined : origemDe(en.__origem).falas[0];
+      const parametros = { ...conferidos, ...(fala ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}), ...(dosPrazos ? {} : { resumoDaAcao: textoAprendido(paraAIa, FEITO_MAX) }) };
       const p = await this.gravar(e, acao, unidadeId, parametros, alvo);
       if (!p) return recusa('Essa mesma ação já foi autorizada e está em andamento; o resultado chega na conversa.');
       if (acao === 'pagar_conta' && contasConferidasLigada()) await this.contas?.umaBaixaSo(e, String(conferidos.tituloId), p.id);
@@ -312,14 +321,16 @@ export class MisterAcoesService implements OnModuleInit {
       return {
         ok: true,
         dados: {
-          oQueVouFazer: resumo,
+          oQueVouFazer: paraAIa,
           siga: sigaDaAcao(acao),
         },
-        mensagens: [this.mensagemDaProposta(acao, p.id, resumo, def.prazoMin, parametros)],
+        mensagens: [this.mensagemDaProposta(acao, p.id, resumo, def.prazoMin, paraAIa, parametros)],
       };
     } catch (err: any) {
       if (semTabela(err)) return recusa('As ações do Mister ainda não estão disponíveis neste servidor.');
-      this.logger.error(`a ação não foi proposta: ${String(err?.message ?? err).slice(0, 300)}`, err?.stack);
+      // O erro do banco pode trazer o que ia ser gravado: nas dos dados da loja, o nome e o telefone de alguém.
+      if (ehAcaoDosDados(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
+      else this.logger.error(`a ação não foi proposta: ${String(err?.message ?? err).slice(0, 300)}`, err?.stack);
       return recusa('Não consegui preparar a ação agora.');
     }
   }
@@ -345,7 +356,7 @@ export class MisterAcoesService implements OnModuleInit {
       // A de PIN vai pelo link, que também sai pela conexão por QR Code (escrito na mensagem).
       if (def.nivel === 'botao' && this.numero && (await this.numero.ler()).provedor === 'evolution')
         return {
-          erro: ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
+          erro: ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
           motivo: MOTIVO_DO_QR,
         };
       if (ehAcaoDosPrazos(c.parametros.acao)) {
@@ -366,6 +377,7 @@ export class MisterAcoesService implements OnModuleInit {
       let resumo = c.resumo;
       const parametros: Record<string, unknown> = { ...c.parametros, colaboradorId: e.colaboradorId, nivel: e.nivel };
       let alvo: string = c.parametros.acao;
+      let paraAIa: string | undefined;
       if (c.parametros.acao === 'aceitar_pedido' || c.parametros.acao === 'pedido_pronto' || c.parametros.acao === 'despachar_pedido') {
         const achado = await this.acharPedido(e.tenantId, c.parametros.numero, e.lojaUnica && !loja.atual ? null : lojas);
         if ('erro' in achado) return recusa(achado.erro);
@@ -682,6 +694,17 @@ export class MisterAcoesService implements OnModuleInit {
         alvo = r.alvo;
         unidadeId = r.unidadeId;
       }
+      if (ehAcaoDosDados(c.parametros.acao)) {
+        // Dados pessoais e câmeras da loja (CD4): o pedido ou o caso que a PESSOA ditou (V132), com as recusas da tela. Quem grava é o serviço dela.
+        if (!this.dadosDaLoja) return recusa(TEXTOS_DOS_DADOS_NO_MISTER.indisponivel);
+        const r = await this.dadosDaLoja.preparar(e, c.parametros.acao, en, loja, origemDe(en.__origem).falas);
+        if ('erro' in r) return recusa(r.erro);
+        Object.assign(parametros, r.parametros);
+        resumo = r.resumo;
+        paraAIa = r.paraAIa;
+        alvo = r.alvo;
+        unidadeId = r.unidadeId;
+      }
       // M6l: cada pedido de imagem é um alvo (o mesmo pedido repetido é a mesma proposta e não paga de novo).
       if (c.parametros.acao === 'criar_imagem') {
         // C10a: número da loja na imagem só com origem (a consulta desta pergunta ou a fala da pessoa); os que importam
@@ -691,7 +714,7 @@ export class MisterAcoesService implements OnModuleInit {
         parametros.numeros = numerosParaConferir(c.parametros.pedido);
         alvo = `${c.parametros.proporcao}:${c.parametros.pedido}`;
       }
-      return { acao: c.parametros.acao, def, unidadeId, parametros, resumo, alvo: `${alvo}:${unidadeId ?? 'empresa'}` };
+      return { acao: c.parametros.acao, def, unidadeId, parametros, resumo, ...(paraAIa ? { paraAIa } : {}), alvo: `${alvo}:${unidadeId ?? 'empresa'}` };
     }
   }
 
@@ -2038,8 +2061,8 @@ export class MisterAcoesService implements OnModuleInit {
 
   // ───────────────────────────── C6b: pedir ao presidente ─────────────────────────────
 
-  /** A mensagem da proposta de botão, com os botões de cada tipo (a mesma do `propor`). */
-  private mensagemDaProposta(acao: AcaoDoMister, id: string, resumo: string, prazoMin: number, parametros?: Record<string, unknown>): { texto: string; botoes: { id: string; titulo: string }[] } {
+  /** A mensagem da proposta de botão, com os botões de cada tipo (a mesma do `propor`). `memoria`: o que fica guardado dela, sem o que é de uma pessoa. */
+  private mensagemDaProposta(acao: AcaoDoMister, id: string, resumo: string, prazoMin: number, paraAIa = resumo, parametros?: Record<string, unknown>): { texto: string; botoes: { id: string; titulo: string }[]; memoria?: string } {
     return acao === 'criar_imagem'
       ? { texto: TEXTOS_DAS_ACOES.perguntaDaImagem(resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DA_IMAGEM) }
       : ehDadoInformado(acao)
@@ -2050,6 +2073,8 @@ export class MisterAcoesService implements OnModuleInit {
           ? { texto: resumo, botoes: botoesDaProposta(id, BOTOES_DO_CONTADOR) }
         : ehAcaoDoGoverno(acao)
           ? { texto: perguntaDoGoverno(acao, resumo, prazoMin), botoes: botoesDoPedidoDoGoverno({ id, procedimento: acao }) }
+        : ehAcaoDosDados(acao)
+          ? { texto: perguntaDosDados(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DOS_DADOS[acao]), memoria: perguntaDosDados(acao, paraAIa, prazoMin) }
         : ehAcaoDosPrazos(acao)
           ? { texto: perguntaDosPrazos(resumo, prazoMin), botoes: botoesDoPedidoDosPrazos({ id, parametros }) }
           : { texto: TEXTOS_DAS_ACOES.pergunta(resumo, prazoMin), botoes: botoesDaProposta(id) };
@@ -2795,6 +2820,7 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoFiscal(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'corrigir os códigos fiscais e mandar ao contador é só do presidente. Nada foi feito.' };
     if (ehAcaoDaConciliacao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'aceitar a diferença e fechar o mês é só do presidente. Nada foi feito.' };
     if (ehAcaoDoGoverno(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'as certidões, as caixas do governo e o Diário são só do presidente. Nada foi feito.' };
+    if (ehAcaoDosDados(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DOS_DADOS_NO_MISTER.semAcesso };
     if (ehAcaoDosPrazos(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'o seu perfil não dá mais acesso a isto nos prazos da equipe. Nada foi feito.' };
     if (!e || !podeFazer(e, def)) {
       const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : def.permissao === 'vencimentos' ? 'a Vencimentos' : def.permissao === 'notas_compra' ? 'à resposta à SEFAZ (é só do presidente)' : 'ao Delivery';
@@ -2845,6 +2871,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDoGoverno(parametros.acao)) {
       if (!this.governo) return { feita: false, texto: 'as certidões e as caixas do governo não estão disponíveis agora. Nada foi feito.' };
       return this.governo.executar(p, e);
+    }
+    // Dados pessoais e câmeras da loja (CD4): o pedido ou o caso que a mensagem mostrou, pelo serviço da tela.
+    if (ehAcaoDosDados(parametros.acao)) {
+      if (!this.dadosDaLoja) return { feita: false, texto: TEXTOS_DOS_DADOS_NO_MISTER.desligado };
+      return this.dadosDaLoja.executar(p, e);
     }
     // Prazos das pessoas e gorjeta do mês (D5): o que a mensagem mostrou, com a versão que ela viu.
     if (ehAcaoDosPrazos(parametros.acao)) {

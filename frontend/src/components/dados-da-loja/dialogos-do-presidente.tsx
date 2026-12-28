@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { baixarAnexo } from '@/lib/anexo-do-servidor';
 import { apiDados } from '@/lib/api-dados-da-loja';
 import { confirmouEscrevendo, type Fecho, type LinkDaCopia, type MensagemAPessoa, type PedidoAberto } from '@/lib/dados-da-loja';
-import { ACEITA_DA_FOTO, FOTO_NAO_ABRIU, pareceFoto } from '@/lib/foto-para-mandar';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,7 +11,7 @@ import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { AREA_DE_TEXTO, BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { BlocoDoPin, usePin } from '@/components/financeiro/contas/pin';
-import { ehPdf, novaFoto } from '@/components/vencimentos/leitor/fotos';
+import { CampoDoArquivo, useArquivo } from './arquivo-para-guardar';
 import { Campo, CampoDoDia, copiar, diaCabe, Escolhas, EscrevaParaConfirmar, ligado, ParesDe, Quadro, useEnvio, type Alvo, type DoDialogo } from './pecas';
 
 // O QUE SÓ O PRESIDENTE E O C&O FAZEM num pedido de dados (CD-2, CD-7 e CD-10): apagar, entregar a cópia, avisar do cashback, responder, encerrar e dizer
@@ -309,23 +308,6 @@ export function DialogoCorrigi({ alvo, aberto, aoFechar, aoMudar }: DoDialogo & 
   );
 }
 
-/** O limite do servidor para a foto do pedido assinado. */
-const LIMITE_DO_PAPEL = 5 * 1024 * 1024;
-/** A foto vira um JPG menor; o PDF vai como está. */
-async function oPapel(arquivo: File): Promise<File> {
-  if (ehPdf(arquivo)) {
-    if (arquivo.size > LIMITE_DO_PAPEL) throw new Error('O PDF passa de 5 MB. Mande uma foto do papel.');
-    return arquivo;
-  }
-  if (!pareceFoto(arquivo)) throw new Error('Mande uma foto ou um PDF.');
-  const foto = await novaFoto(arquivo).catch(() => {
-    throw new Error(FOTO_NAO_ABRIU);
-  });
-  URL.revokeObjectURL(foto.url);
-  if (foto.arquivo.size > LIMITE_DO_PAPEL) throw new Error('A foto ficou grande demais. Tire outra mais de perto.');
-  return foto.arquivo;
-}
-
 export function DialogoEntregarGravacao({ alvo, trecho, de, hoje, aoFechar, aoMudar }: DoDialogo & { alvo: Alvo; trecho: string; de: string; hoje: string }) {
   const p = usePin(apiDados.pin);
   const envio = useEnvio({ aoFechar, aoMudar }, p);
@@ -333,27 +315,12 @@ export function DialogoEntregarGravacao({ alvo, trecho, de, hoje, aoFechar, aoMu
   const [papel, setPapel] = useState('');
   const [recebeu, setRecebeu] = useState('');
   const [dia, setDia] = useState(hoje);
-  const [foto, setFoto] = useState<File | null>(null);
-  const [lendo, setLendo] = useState(false);
-  const [erroDaFoto, setErroDaFoto] = useState('');
-  const pronto = !!a && papel.trim().length >= 2 && recebeu.trim().length >= 2 && diaCabe(dia, de, hoje) && !lendo && !erroDaFoto && p.completo && !p.travado;
-  const escolher = async (arquivo: File | null) => {
-    setFoto(null);
-    setErroDaFoto('');
-    if (!arquivo) return;
-    setLendo(true);
-    try {
-      setFoto(await oPapel(arquivo));
-    } catch (e) {
-      setErroDaFoto(e instanceof Error ? e.message : FOTO_NAO_ABRIU);
-    } finally {
-      setLendo(false);
-    }
-  };
+  const foto = useArquivo({ comPdf: true });
+  const pronto = !!a && papel.trim().length >= 2 && recebeu.trim().length >= 2 && diaCabe(dia, de, hoje) && foto.pronto && p.completo && !p.travado;
   const guardar = () => {
     if (!pronto || !a) return;
     void envio.mandar(
-      () => apiDados.entregarGravacao(alvo.id, { versao: alvo.versao, a, papel: papel.trim(), recebeu: recebeu.trim(), dia, pin: p.pin }, foto),
+      () => apiDados.entregarGravacao(alvo.id, { versao: alvo.versao, a, papel: papel.trim(), recebeu: recebeu.trim(), dia, pin: p.pin }, foto.arquivo),
       () => {
         toast.success('Guardado, com quem recebeu e quando.');
         aoMudar();
@@ -362,7 +329,6 @@ export function DialogoEntregarGravacao({ alvo, trecho, de, hoje, aoFechar, aoMu
     );
   };
   const id = 'dados-entregar';
-  const dicaDaFoto = lendo ? 'Um instante, estou abrindo o arquivo.' : 'Foto ou PDF, se tiver. Até 5 MB.';
   return (
     <Quadro titulo="Entregar a gravação" botao="Guardar" pronto={pronto} envio={envio} p={p} aoFechar={aoFechar} aoEnviar={guardar}>
       {trecho && <p>{trecho}</p>}
@@ -374,15 +340,7 @@ export function DialogoEntregarGravacao({ alvo, trecho, de, hoje, aoFechar, aoMu
         <Input id={`${id}-recebeu`} value={recebeu} maxLength={80} autoComplete="off" onChange={(e) => setRecebeu(e.target.value)} />
       </Campo>
       <CampoDoDia id={`${id}-dia`} rotulo="Entregue em" valor={dia} aoMudar={setDia} de={de} ate={hoje} erro={dia && !diaCabe(dia, de, hoje) ? 'Do dia da gravação até hoje.' : undefined} />
-      <Campo id={`${id}-foto`} rotulo="Foto do pedido assinado" dica={dicaDaFoto} erro={erroDaFoto || undefined}>
-        <Input
-          id={`${id}-foto`}
-          type="file"
-          accept={`${ACEITA_DA_FOTO},application/pdf,.pdf`}
-          onChange={(e) => void escolher(e.target.files?.[0] ?? null)}
-          {...ligado(`${id}-foto`, { dica: true, erro: erroDaFoto || undefined })}
-        />
-      </Campo>
+      <CampoDoArquivo id={`${id}-foto`} rotulo="Foto do pedido assinado" dica="Foto ou PDF, se tiver. Até 5 MB." a={foto} />
       <p className={`text-xs ${texto2}`}>A gravação é entregue por você, em mãos. O Regem não recebe o vídeo.</p>
       <BlocoDoPin p={p} id={`${id}-pin`} oQue="Entregar a gravação" aoConfirmar={guardar} />
     </Quadro>

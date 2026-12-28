@@ -340,11 +340,11 @@ descrever('montar e publicar a escala · Postgres', () => {
     expect(((await montar()).previa as any).mudancas).toEqual([]);
     if (trocou) await trocar(trocou[0], trocou[1], true);
 
-    // O horário mudado num dia só também fica.
+    // O horário mudado num dia só também fica. Mais curto, e não mais longo: desde 16/12/2027 a 5x2 tem o máximo de 8 horas por dia (ERR-2070).
     const alvo = linhas.find((x) => x.c === gente.rosa);
-    await q(`update escala_alocacao set hora_inicio_override = '18:30' where id = $1`, [alvo.id]);
+    await q(`update escala_alocacao set hora_inicio_override = '19:30' where id = $1`, [alvo.id]);
     const v = await montar();
-    expect((v.previa as any).turnos.find((t: any) => t.p === gente.rosa && t.d === alvo.d)).toMatchObject({ hi: '18:30', hf: '03:40' });
+    expect((v.previa as any).turnos.find((t: any) => t.p === gente.rosa && t.d === alvo.d)).toMatchObject({ hi: '19:30', hf: '03:40' });
     expect((v.previa as any).mudancas).toEqual([]);
     await q(`update escala_alocacao set hora_inicio_override = null where id = $1`, [alvo.id]);
 

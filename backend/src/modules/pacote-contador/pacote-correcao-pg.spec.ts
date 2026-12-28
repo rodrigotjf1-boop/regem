@@ -62,7 +62,7 @@ comBanco('a correção do que mudou depois do envio (Postgres)', () => {
 
       // Nada entra calado no que já foi: a página é a do dia do envio, e nenhum e-mail saiu.
       expect(await pagina.ver(paulo.endereco, sessao)).toEqual({ tipo: 'mes', estado: 'aberta', pagina: comoFoi });
-      expect([correio.emails, JSON.stringify(comoFoi).includes('23:00')]).toEqual([[], false]);
+      expect([correio.emails, semSorteio(comoFoi).includes('23:00')]).toEqual([[], false]);
 
       // A do dia seguinte acha o mesmo, e não conta de novo.
       const vista = await q('select id, vista_em from pacote_mudanca where tenant_id = $1', [casa.t]);

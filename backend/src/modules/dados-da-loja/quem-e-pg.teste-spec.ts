@@ -270,7 +270,7 @@ export function provaDeQuemE(url: () => string): void {
     afterAll(() => l?.fechar());
 
     it('os de fábrica; salvar só o que mudou deixa o resto como está; o repetido não grava de novo', async () => {
-      const FABRICA = { porOnde: 'whatsapp', email: null, oferecerCardapio: true, folgaDias: 5, diasDaLei: 15, versao: 1, quem: null, quando: null };
+      const FABRICA = { porOnde: 'whatsapp', email: null, oferecerCardapio: true, folgaDias: 5, diasDaLei: 15, guardaImagemDias: 30, perguntarMeses: 6, gerenteCameras: true, advogado: null, avisa: { caso: 'desligado', copia: 'desligado' }, versao: 1, quem: null, quando: null };
       expect(await l.ajustes.ver(l.paulo, HOJE)).toEqual(FABRICA);
       const r = await l.ajustes.salvar(l.paulo, { versao: 1, folgaDias: 7 }, HOJE);
       expect(r).toEqual({ ...FABRICA, folgaDias: 7, versao: 2, quem: 'Paulo Reis', quando: expect.any(String) });

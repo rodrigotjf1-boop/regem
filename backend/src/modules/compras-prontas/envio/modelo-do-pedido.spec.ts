@@ -7,9 +7,9 @@ import { modeloNaTela } from './modelo.service';
 
 // O MODELO DA META e o PDF do pedido: o que a Meta analisa, o que o fornecedor recebe e o que o presidente lê em Configurações › Compras.
 
-/** O que está escrito no PDF (as letras saem em hexadecimal, num trecho comprimido por página). */
+/** O que está escrito no PDF (as letras saem em hexadecimal, num trecho comprimido por página). Um "\r" antes do fim é o último byte da página (ERR-2071). */
 const textoDoPdf = (pdf: Buffer): string =>
-  [...pdf.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+  [...pdf.toString('latin1').matchAll(/stream\n([\s\S]*?)\nendstream/g)]
     .map((m) => {
       try {
         return inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');

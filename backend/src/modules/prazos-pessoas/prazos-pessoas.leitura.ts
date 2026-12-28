@@ -133,7 +133,7 @@ export interface EquipeLida {
 }
 
 /** O contrato de hoje. Nulo: a loja ainda não disse, e pelo tempo de casa ainda pode ser experiência. */
-function contratoDeHoje(dito: Contrato | null, vinculo: string, admissao: string | null, hoje: string): Contrato | null {
+export function contratoDeHoje(dito: Contrato | null, vinculo: string, admissao: string | null, hoje: string): Contrato | null {
   const acabou = admissao !== null && diasEntre(admissao, hoje) >= FIM_DE_TODA_EXPERIENCIA;
   if (dito === 'experiencia') return acabou ? 'clt' : 'experiencia';
   return dito ?? (vinculo === 'intermitente' ? 'intermitente' : acabou ? 'clt' : null);

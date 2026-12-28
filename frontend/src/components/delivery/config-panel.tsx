@@ -936,6 +936,15 @@ export function ConfigPanel({
                         </div>
                       </div>
                     )}
+                    {/* O balcão depois dos pedidos (mig 652): só o atendente virtual usa. */}
+                    <div className="mt-4 border-t border-border pt-3" data-horario-do-balcao>
+                      <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">🧾 Balcão (venda na loja)</p>
+                      <p className="mb-2 text-sm text-muted-foreground">
+                        Até que horas a loja vende para quem vai comprar pessoalmente. Só o atendente virtual usa: com os pedidos encerrados, ele diz que o
+                        balcão ainda está vendendo, e só com um caixa do balcão aberto. Sem nenhum dia marcado, ele não fala do balcão.
+                      </p>
+                      <Horarios value={loja.horariosBalcao ?? []} onChange={(h) => up({ horariosBalcao: h })} pode={isGestor} />
+                    </div>
                     <SalvarBar onSalvar={salvarLoja} salvando={salvando} pode={isGestor} />
                     {/* Os dias especiais (H1b, mig 512): gravam pelas próprias rotas, sem o "Salvar" da semana. */}
                     <DiasEspeciais semana={loja} pode={isGestor} />

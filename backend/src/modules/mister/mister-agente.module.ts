@@ -84,6 +84,7 @@ import { MisterRecebiveisService } from './mister-recebiveis.service';
 import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
+import { MisterDadosService } from './mister-dados.service';
 import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 import { MisterPrazosToquesService } from './mister-prazos-toques.service';
 import { MisterPrazosService } from './mister-prazos.service';
@@ -240,6 +241,8 @@ import { MisterModule } from './mister.module';
     MisterGovernoService,
     MisterGovernoPapelService,
     MisterGovernoAvisosService,
+    // Dados pessoais e câmeras da loja, fase CD4: a consulta, o pedido e o caso que a pessoa dita. O módulo da área é só da nuvem e é achado na hora.
+    MisterDadosService,
     // Prazos das pessoas e gorjeta do mês, fase D5: a consulta e o que se anota, os botões dos avisos e o comprovante que chega, e os
     // avisos. O módulo também é só da nuvem e é achado na hora.
     MisterPrazosService,

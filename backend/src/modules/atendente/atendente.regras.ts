@@ -1412,15 +1412,16 @@ export function chaveDaMemoria(msg: any, contexto: any): string {
 
 // ───────────────────────────── a conferência (trava do 2.9.2) ─────────────────────────────
 
-export type MotivoDeTentarDeNovo = 'vazia' | 'sem_ferramenta' | 'opcoes_sem_ferramenta';
+export type MotivoDeTentarDeNovo = 'vazia' | 'dados_sem_ferramenta' | 'sem_ferramenta' | 'opcoes_sem_ferramenta';
 
 /**
  * O nó "Confere a resposta" (2.9.2). Tenta de novo, UMA vez, quando a resposta veio VAZIA, quando há pedido sendo montado
  * e a resposta não usou ferramenta (ERR-663), ou quando oferece OPÇÕES sem ter consultado nada. A segunda tentativa nunca
  * tenta de novo. Q3 (o jeito, 02/12/2026): com a mensagem do passo já enviada pelo Regem nesta resposta (`oSistemaMandou`), a
- * resposta sem texto é a CERTA — o cliente já recebeu o que precisava —, não vazia.
+ * resposta sem texto é a CERTA — o cliente já recebeu o que precisava —, não vazia. CD4: também quando o pedido sobre os dados ficou
+ * sem a ferramenta dele (`faltamOsDados`, `os-dados-na-vez.ts`).
  */
-export function conferirResposta(r: { texto: string; usouFerramenta: boolean; emCurso: boolean; tentativa: number; oSistemaMandou?: boolean }): {
+export function conferirResposta(r: { texto: string; usouFerramenta: boolean; emCurso: boolean; tentativa: number; oSistemaMandou?: boolean; faltamOsDados?: boolean }): {
   vazia: boolean;
   tentarDeNovo: boolean;
   motivo: MotivoDeTentarDeNovo | null;
@@ -1430,6 +1431,7 @@ export function conferirResposta(r: { texto: string; usouFerramenta: boolean; em
   const ofereceOpcoes = /(^|\n)[ \t]*OPCOES[ \t]*:/i.test(texto);
   let motivo: MotivoDeTentarDeNovo | null = null;
   if (vazia) motivo = 'vazia';
+  else if (r.faltamOsDados) motivo = 'dados_sem_ferramenta';
   else if (!r.usouFerramenta && r.emCurso) motivo = 'sem_ferramenta';
   else if (!r.usouFerramenta && ofereceOpcoes) motivo = 'opcoes_sem_ferramenta';
   return { vazia, tentarDeNovo: !!motivo && r.tentativa < 1, motivo };
@@ -1448,6 +1450,15 @@ const RASCUNHO_NAO_SAIU =
 
 /** O nó "Pergunta de novo" (2.9.2): o aviso que vai junto da MESMA pergunta na segunda tentativa. */
 export function avisoParaTentarDeNovo(motivo: MotivoDeTentarDeNovo | null, usouFerramenta: boolean): string {
+  if (motivo === 'dados_sem_ferramenta') {
+    return (
+      '\n\n[aviso do sistema: o assunto são os dados pessoais do cliente, e o rascunho que você acabou de escrever para esta mensagem não passou por pedido_dos_dados — nada foi anotado nem apagado. ' +
+      RASCUNHO_NAO_SAIU +
+      ' Chame pedido_dos_dados agora (aLojaFaz = true só se ele já disse que prefere que a loja faça, ou que pode anotar) e responda pelo paraOCliente que voltar. ' +
+      NUNCA_SEM_ACESSO +
+      ']'
+    );
+  }
   if (motivo === 'sem_ferramenta') {
     return (
       '\n\n[aviso do sistema: há um pedido sendo montado nesta conversa e o rascunho que você acabou de escrever para esta mensagem não consultou o sistema — nada do que ele dizia foi gravado. ' +

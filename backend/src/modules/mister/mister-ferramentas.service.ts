@@ -740,6 +740,8 @@ export class MisterFerramentasService {
         return this.agenda ? this.agenda(e, en, loja) : Promise.resolve(recusa('A agenda de impostos ainda não está disponível neste servidor.'));
       case 'certidoes_e_caixas':
         return this.certidoesECaixas ? this.certidoesECaixas(e, en, loja) : Promise.resolve(recusa('As certidões e as caixas do governo ainda não estão disponíveis neste servidor.'));
+      case 'dados_e_cameras':
+        return this.dadosECameras ? this.dadosECameras(e, en, loja) : Promise.resolve(recusa('Os dados e as câmeras da loja ainda não estão disponíveis neste servidor.'));
       case 'prazos_das_pessoas':
         return this.prazosDasPessoas ? this.prazosDasPessoas(e, en, loja) : Promise.resolve(recusa('Os prazos da equipe ainda não estão disponíveis neste servidor.'));
       case 'conciliacao_do_periodo':
@@ -996,6 +998,11 @@ export class MisterFerramentasService {
   private certidoesECaixas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarCertidoesECaixas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.certidoesECaixas = f;
+  }
+  // Dados pessoais e câmeras da loja, fase CD4: a consulta `dados_e_cameras`, pelo `MisterDadosService`.
+  private dadosECameras: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarDadosECameras(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.dadosECameras = f;
   }
   // Prazos das pessoas e gorjeta do mês, fase D5: a consulta `prazos_das_pessoas`, pelo `MisterPrazosService`.
   private prazosDasPessoas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
