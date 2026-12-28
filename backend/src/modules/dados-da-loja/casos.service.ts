@@ -106,7 +106,7 @@ export class CasosService {
     const [c] = await lerCasos(ex, u.tenantId, sql`p.chave = ${d.chave}::uuid`);
     if (!c) return null;
     const igual = c.lojaId === lojaId && c.criadoPor === u.colaboradorId && c.oQue === d.oQue && c.aparelho === (d.aparelho ?? null) && c.como === (d.como ?? null) && osMesmosFatos(c, f);
-    if (!igual) throw conflito(TEXTOS.chaveUsada, 'CHAVE_USADA');
+    if (!igual) throw conflito(TEXTOS.casoJaAberto, 'CHAVE_USADA');
     return oGuardado(c);
   }
 

@@ -120,10 +120,10 @@ try {
   });
   assert.deepEqual(v.O_QUE_HOUVE.map((x) => [x.v, x.rotulo]), sv.O_QUE_HOUVE.map((x) => [x, sv.NOME_DO_QUE_HOUVE[x]]), 'o que houve, na ordem, com o nome');
   assert.deepEqual(v.GRUPOS.map((x) => [x.v, x.rotulo]), sv.GRUPOS.map((g) => [g, sv.NOME_DO_GRUPO[g]]), 'que dado dava para ver, na ordem, com o nome');
-  for (const [nome, lista] of [['Aparelho', v.APARELHOS], ['Como', v.COMOS], ['AvisouPor', v.AVISOU_POR]]) assert.deepEqual(lista.map((x) => x.v), uniaoDe(casoLido, nome), `as escolhas de ${nome}`);
+  for (const [nome, lista, arquivo = casoLido] of [['Aparelho', v.APARELHOS, regrasDoVazamento], ['Como', v.COMOS], ['AvisouPor', v.AVISOU_POR]]) assert.deepEqual(lista.map((x) => x.v), uniaoDe(arquivo, nome), `as escolhas de ${nome}`);
   for (const [daTela, arquivo, doServidor = daTela] of [
-    ...['OQueHouve', 'GrupoDeDado', 'PassoDoRegem', 'PassoDaLoja', 'PerguntaId', 'Resposta'].map((n) => [n, regrasDoVazamento]),
-    ...['Aparelho', 'Como', 'AvisouPor', 'AnexoDoCaso.tipo', 'EnvioDoCaso.porOnde'].map((n) => [n, casoLido]),
+    ...['OQueHouve', 'Aparelho', 'GrupoDeDado', 'PassoDoRegem', 'PassoDaLoja', 'PerguntaId', 'Resposta'].map((n) => [n, regrasDoVazamento]),
+    ...['Como', 'AvisouPor', 'AnexoDoCaso.tipo', 'EnvioDoCaso.porOnde'].map((n) => [n, casoLido]),
     ['EnvioDoCaso.situacao', casoLido, 'SituacaoDoEnvio'], ['EnvioDoCaso.para', casoLido, 'ParaOnde'], ['CasoDoPresidente.situacao', regrasDoVazamento, 'SituacaoDoCaso'], ['AcaoDoCaso', frasesDoCaso],
   ])
     assert.deepEqual(ordenada(uniaoDe(telaDosCasos, daTela)), ordenada(uniaoDe(arquivo, doServidor)), daTela);

@@ -34,6 +34,8 @@ export const NOME_DO_QUE_HOUVE: Record<OQueHouve, string> = {
   pessoa_errada: 'Dado mandado à pessoa errada',
   outro: 'Outra coisa',
 };
+/** Que aparelho sumiu. */
+export type Aparelho = 'celular' | 'tablet' | 'computador';
 
 // ── os prazos ─────────────────────────────────────────────────────────────────
 export type Decisao = 'avisar' | 'nao_avisar';
@@ -148,6 +150,14 @@ const DO_APARELHO: readonly Passo[] = [
   P('senhas', 'Trocar as senhas salvas nele', 'E-mail da loja e iFood'),
   P('boletim', 'Fazer o boletim de ocorrência', 'Pela internet ou na delegacia'),
 ];
+/**
+ * Num computador não há chip: mandar bloquear deixaria a loja sem o próprio número. E o WhatsApp dele é uma conexão do celular da loja, que continua com
+ * ela: é por esse celular que ele sai. O tablet pode ter chip, ou não.
+ */
+const DO_COMPUTADOR: readonly Passo[] = DO_APARELHO.flatMap((p) =>
+  p.id === 'chip' ? [] : [p.id === 'whatsapp' ? P('aparelhos_ligados', 'Tirar o computador do WhatsApp da loja', 'No celular da loja: Configurações, Aparelhos conectados') : p],
+);
+const DO_TABLET: readonly Passo[] = DO_APARELHO.map((p) => (p.id === 'chip' ? { ...p, detalhe: 'Por telefone, se ele tinha chip' } : p));
 const DO_CASO: Record<OQueHouve, readonly Passo[]> = {
   aparelho: DO_APARELHO,
   whatsapp: [
@@ -172,6 +182,7 @@ export const PASSOS_DA_LOJA: readonly PassoDaLoja[] = [...new Set(Object.values(
 /** O que o caso tem, para saber que passos cabem. */
 export interface OQueOCasoTem {
   oQue: OQueHouve;
+  aparelho: Aparelho | null;
   /** Quem usava o Regem no aparelho foi escolhido? Essa pessoa tinha PIN quando o caso abriu? E há um aparelho pareado? */
   temQuemUsava: boolean;
   temPin: boolean;
@@ -179,13 +190,15 @@ export interface OQueOCasoTem {
   /** O WhatsApp da loja estava nele? Nulo: não se sabe, e o passo aparece. */
   whatsappNele: boolean | null;
 }
+const osDaLista = (c: OQueOCasoTem): readonly Passo[] => (c.aparelho === 'computador' ? DO_COMPUTADOR : c.aparelho === 'tablet' ? DO_TABLET : DO_CASO[c.oQue]);
 /** Os passos deste caso, na ordem de fazer. Passo que não tem em quem agir não aparece. */
 export const passosDoCaso = (c: OQueOCasoTem): Passo[] =>
-  DO_CASO[c.oQue].filter((p) => {
+  osDaLista(c).filter((p) => {
     if (p.id === 'sessoes') return c.temQuemUsava;
     if (p.id === 'pins') return c.temQuemUsava && c.temPin;
     if (p.id === 'aparelho') return c.temAparelho;
-    return p.id === 'whatsapp' ? c.whatsappNele !== false : true;
+    const oWhatsappDele = c.oQue === 'aparelho' && (p.id === 'whatsapp' || p.id === 'aparelhos_ligados');
+    return !oWhatsappDele || c.whatsappNele !== false;
   });
 /** Que passos a loja marca à mão neste caso (os do Regem se provam sozinhos). */
 export const marcaDaLoja = (c: OQueOCasoTem, passo: unknown): passo is PassoDaLoja => passosDoCaso(c).some((p) => p.id === passo && !ehDoRegem(p.id));

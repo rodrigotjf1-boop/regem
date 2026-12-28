@@ -132,7 +132,7 @@ describe('onde o caso está', () => {
 });
 
 describe('os passos', () => {
-  const noAparelho: OQueOCasoTem = { oQue: 'aparelho', temQuemUsava: true, temPin: true, temAparelho: true, whatsappNele: null };
+  const noAparelho: OQueOCasoTem = { oQue: 'aparelho', aparelho: 'celular', temQuemUsava: true, temPin: true, temAparelho: true, whatsappNele: null };
   it('os do desenho estão todos, na mesma ordem e com as mesmas palavras', () => {
     const nossos = passosDoCaso(noAparelho);
     const doProto = noDesenho<{ o: string; sub: string }[]>('PASSOS.map(function (p) { return { o: p.o, sub: p.sub }; })');
@@ -152,6 +152,18 @@ describe('os passos', () => {
     expect(ids({ whatsappNele: false })).not.toContain('whatsapp');
     expect(ids({ whatsappNele: true })).toContain('whatsapp');
     for (const oQue of ['whatsapp', 'pessoa_errada', 'outro'] as const) expect(ids({ oQue }).some((p) => ehDoRegem(p))).toBe(false);
+  });
+  it('no computador não há chip para bloquear, e o WhatsApp sai pelo celular da loja; no tablet, só se ele tinha chip', () => {
+    const nele = (c: Partial<OQueOCasoTem>) => passosDoCaso({ ...noAparelho, ...c });
+    const noComputador = nele({ aparelho: 'computador' });
+    expect(noComputador.map((p) => p.id)).toEqual(['sessoes', 'aparelho', 'aparelhos_ligados', 'pins', 'senhas', 'boletim']);
+    expect(noComputador[2]).toMatchObject({ titulo: 'Tirar o computador do WhatsApp da loja', detalhe: 'No celular da loja: Configurações, Aparelhos conectados' });
+    expect(nele({ aparelho: 'computador', whatsappNele: false }).map((p) => p.id)).not.toContain('aparelhos_ligados');
+    expect(marcaDaLoja({ ...noAparelho, aparelho: 'computador' }, 'chip')).toBe(false);
+    expect(marcaDaLoja({ ...noAparelho, aparelho: 'computador' }, 'aparelhos_ligados')).toBe(true);
+    expect((['celular', 'tablet'] as const).map((aparelho) => nele({ aparelho }).find((p) => p.id === 'chip')?.detalhe)).toEqual(['Por telefone', 'Por telefone, se ele tinha chip']);
+    // No WhatsApp clonado, os outros aparelhos saem sempre: ali ninguém pergunta se o WhatsApp estava nele.
+    expect(nele({ oQue: 'whatsapp', aparelho: null, whatsappNele: false }).map((p) => p.id)).toContain('aparelhos_ligados');
   });
   it('o que o Regem faz não se marca à mão, e passo de outro caso também não', () => {
     expect((['sessoes', 'aparelho', 'pins'] as const).map((p) => marcaDaLoja(noAparelho, p))).toEqual([false, false, false]);

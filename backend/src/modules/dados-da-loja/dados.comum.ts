@@ -61,6 +61,7 @@ export const TEXTOS = {
   semFoto: 'Esta foto não está mais aqui.',
   semCaso: 'Caso não encontrado.',
   casoMudou: 'Este caso mudou enquanto você olhava. Veja como ele está agora e tente de novo.',
+  casoJaAberto: 'Este caso já tinha sido aberto, com outros dados. Veja como ele ficou.',
   casoNaoCabe: 'Isto não cabe neste caso, do jeito que ele está agora.',
   soEmAparelho: 'O aparelho, quem usava e o WhatsApp só entram quando um aparelho sumiu.',
   qualAparelho: 'Diga qual aparelho sumiu e se foi furtado ou perdido.',

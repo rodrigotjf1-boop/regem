@@ -5,7 +5,7 @@ import { uuids } from './a-pessoa';
 import { TEXTOS, UUID, linhas, naoAchei, recorteDe, type Executor } from './dados.comum';
 import { naLoja } from './dados.frases';
 import {
-  Alcance, CasoParaAConta, Decisao, GRUPOS, GrupoDeDado, OQueHouve, OQueOCasoTem, PERGUNTAS, PassoDoRegem, PassoId, PrazosDoCaso, Respostas, SituacaoDoCaso, prazosDoCaso, situacaoDoCaso,
+  Alcance, Aparelho, CasoParaAConta, Decisao, GRUPOS, GrupoDeDado, OQueHouve, OQueOCasoTem, PERGUNTAS, PassoDoRegem, PassoId, PrazosDoCaso, Respostas, SituacaoDoCaso, prazosDoCaso, situacaoDoCaso,
   valeParaOCaso,
 } from './vazamento.regras';
 
@@ -14,7 +14,7 @@ import {
 // UM CASO DE VAZAMENTO, como o banco guarda, com as contas dele e com o que o banco PROVA dos três passos do Regem (a sessão cortada, o aparelho
 // desligado, o PIN trocado). A tela, o registro, o aviso do Mister e a parte Pedidos leem por aqui.
 
-export type Aparelho = 'celular' | 'tablet' | 'computador';
+export type { Aparelho } from './vazamento.regras';
 export type Como = 'furtado' | 'perdido';
 export type AvisouPor = 'whatsapp' | 'email' | 'telefone' | 'pessoalmente' | 'varios';
 
@@ -231,7 +231,7 @@ function osFeitos(c: CasoLido, eventos: readonly EventoDoCasoLido[], quem: NoBan
 
 /** O que o caso tem, para saber que passos cabem. */
 export const oQueTem = (c: CasoLido): OQueOCasoTem => ({
-  oQue: c.oQue, temQuemUsava: !!c.usavaId, temPin: !!c.usavaPin, temAparelho: !!c.equipamentoId, whatsappNele: c.whatsappNele,
+  oQue: c.oQue, aparelho: c.aparelho, temQuemUsava: !!c.usavaId, temPin: !!c.usavaPin, temAparelho: !!c.equipamentoId, whatsappNele: c.whatsappNele,
 });
 
 /** Quando o Regem saiu do aparelho: o que veio primeiro, o corte das sessões ou o desligar do aparelho. */
