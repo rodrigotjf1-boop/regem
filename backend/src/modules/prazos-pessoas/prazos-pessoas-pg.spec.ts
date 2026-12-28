@@ -560,6 +560,7 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       const r = await prazos.pessoas(c.presidente, null);
       expect([...r.pessoas.flatMap((p) => p.linhas), ...r.daConvencao].sort()).toEqual((await daTela(c.presidente)).sort());
       expect(r.daConvencao.map((id) => apelidoDe(c, id))).toEqual(['base_rio']);
+      expect([r.hoje, ...new Set(r.pessoas.map((p) => p.hoje))]).toEqual([HOJE, HOJE]);
       expect(r.pessoas.find((p) => p.nome === 'Otávio Reis')).toMatchObject({ id: c.gente.otavio, loja: banco.centro.id, linhas: [idDa(c, 'pai_otavio'), idDa(c, 'ferias_otavio')] });
 
       // A gerência acha só quem é da loja dela, e nada de salário entre os prazos.
@@ -794,6 +795,24 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect(await decidir(c.presidente, { pedido })).toMatchObject({ repetido: false, gaveta: { titulo: 'Experiência: fica ou encerra', data: { dia: '2027-02-14' } } });
       expect((await decidir(c.presidente, { pedido })).repetido).toBe(true);
       expect(await eventos()).toEqual([{ tipo: 'exper', acao: 'renovou', dia: HOJE, ate: '2027-02-14', so_presidente: false }]);
+    });
+
+    it('a chave de agora diz ao aviso antigo se ele ainda fala da mesma coisa: muda com a decisão, e não existe para quem não vê o prazo', async () => {
+      const chave = (nome: string, u: AuthUser = c.presidente) => prazos.chaveDeAgora(u, loja(u), idDa(c, nome));
+      expect([await chave('exper_ana'), await chave('exper_ana', c.gerente)]).toEqual([`exper:${c.gente.ana}:2026-12-31`, `exper:${c.gente.ana}:2026-12-31`]);
+      // A outra loja e o que fala de salário não existem para a gerência.
+      expect([await chave('exper_gustavo', c.gerente), await chave('piso_elisa', c.gerente), await chave('piso_elisa')]).toEqual([null, null, expect.stringContaining('piso:')]);
+      const { versao } = await abrir('exper_ana');
+      await acoes.decidirAutorizado(c.presidente, null, idDa(c, 'exper_ana'), { decisao: 'renovar', dia: null, versao, pedido: randomUUID() });
+      expect(await chave('exper_ana')).toBe(`exper:${c.gente.ana}:2027-02-14`);
+      await acoes.anotar(c.presidente, null, idDa(c, 'piso_elisa'), await toque('piso_elisa', { acao: 'salario_certo' }));
+      expect(await chave('piso_elisa')).toBeNull();
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        await recusaDe(chave('exper_ana'), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
     });
 
     it('cinco PIN errados travam, também para quem acerta depois', async () => {

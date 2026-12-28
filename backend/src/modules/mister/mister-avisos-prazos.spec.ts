@@ -242,7 +242,7 @@ describe('o que se lê no aviso e em Mister › Para você', () => {
     for (const momento of ['regra', 'falta', 'pronta']) expect(semRespostaNosPrazos(dados({ assunto: 'gorjeta', momento }, 'gorjeta_do_mes'))).toMatch(/^(eu continuo só somando|o mês continua aberto)/);
     expect(semRespostaNosPrazos({ tipo: 'boleto_vencendo' })).toBeNull();
     expect([rotaDosPrazos(ana.dados as any), rotaDosPrazos({ assunto: 'gorjeta', loja: 'centro', mes: '2026-11' }), rotaDosPrazos(null)]).toEqual([
-      '/prazos-pessoas?abrir=exper_ana', '/prazos-pessoas?parte=gorjeta&loja=centro&mes=2026-11', '/prazos-pessoas',
+      '/prazos-pessoas?prazo=exper_ana', '/prazos-pessoas?parte=gorjeta&loja=centro&mes=2026-11', '/prazos-pessoas',
     ]);
   });
 

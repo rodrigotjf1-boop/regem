@@ -136,10 +136,11 @@ describe('a gorjeta do mês', () => {
       expect([nome, doSistema(dita)]).toEqual([nome, []]);
       const partes = (dita.divisao ?? []).flatMap((p: any) => (p.parteEmReais === undefined ? [] : [Math.round(p.parteEmReais * 100)]));
       if (partes.length) expect([nome, partes.reduce((s: number, c: number) => s + c, 0)]).toEqual([nome, Math.round(dita.paraDividir.reais * 100)]);
-      // O PIN da sessão venceu, ou é a gerência sem o ajuste: nem o total, nem a parte de ninguém.
+      // Quem não vê reais na conversa, na tela ou não: nem o total, nem a parte de ninguém.
       const semValores = gorjetaNaConversa(v, false);
       expect([nome, emReal(semValores)]).toEqual([nome, false]);
-      expect(semValores).toMatchObject({ valores: 'só com o presidente: não diga quanto entrou nem a parte de ninguém' });
+      const porque = v.comValores ? 'só na tela: o perfil desta pessoa não mostra reais na conversa' : 'só com o presidente';
+      expect(semValores).toMatchObject({ valores: `${porque}. Não diga quanto entrou nem a parte de ninguém` });
     }
   });
 

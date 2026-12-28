@@ -210,5 +210,5 @@ export const SAIU_DOS_PRAZOS = 'Isto saiu dos avisos: já foi anotado, ou algo m
 /** Onde a tela abre o assunto do aviso. */
 export function rotaDosPrazos(d: Record<string, any> | null | undefined): string {
   if (d?.assunto === 'gorjeta') return `/prazos-pessoas?parte=gorjeta&loja=${d.loja}&mes=${d.mes}`;
-  return d?.linha ? `/prazos-pessoas?abrir=${d.linha}` : '/prazos-pessoas';
+  return d?.linha ? `/prazos-pessoas?prazo=${d.linha}` : '/prazos-pessoas';
 }

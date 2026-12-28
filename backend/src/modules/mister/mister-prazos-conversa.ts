@@ -223,7 +223,7 @@ export function gorjetaNaConversa(v: GorjetaNaTela, comValores: boolean): Record
   if (!l) return { ...base, situacao: 'nenhuma loja com taxa de serviço para mostrar' };
   const e = comValores ? l.entrou : null;
   const faltam = l.conferir.filter((x) => x.falta);
-  // O presidente com o PIN da conversa vencido lê a página inteira na tela, mas aqui os valores esperam o PIN.
+  // Quem vê os valores na tela, mas não na conversa, também não recebe daqui a mudança que traz um valor.
   const mudou = (l.fechamento?.mudou ?? []).filter((t) => comValores || !t.includes('R$'));
   return {
     ...base,
@@ -235,7 +235,7 @@ export function gorjetaNaConversa(v: GorjetaNaTela, comValores: boolean): Record
           ...(e.fica ? { ficaNaLoja: { reais: Math.abs(reais(e.fica.centavos)), porque: e.fica.detalhe } } : {}),
           ...(e.dividir ? { paraDividir: { reais: reais(e.dividir.centavos), entre: e.dividir.detalhe } } : {}),
         }
-      : { valores: comValores ? 'nenhum neste mês' : 'só com o presidente: não diga quanto entrou nem a parte de ninguém' }),
+      : { valores: comValores ? 'nenhum neste mês' : `${v.comValores ? 'só na tela: o perfil desta pessoa não mostra reais na conversa' : 'só com o presidente'}. Não diga quanto entrou nem a parte de ninguém` }),
     ...(l.regra && l.divisao
       ? {
           divisao: l.divisao.linhas.map((p) => ({

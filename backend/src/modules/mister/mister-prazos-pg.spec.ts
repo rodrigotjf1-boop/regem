@@ -1,6 +1,7 @@
 import { SO_O_RELOGIO, URL_PG } from '../prazos-pessoas/banco-dos-prazos.teste-spec';
 import { provaDosAvisosNaVolta } from './avisos-dos-prazos-pg.teste-spec';
 import { BancoDosPrazosNoMister, MisterDosPrazos } from './banco-dos-prazos-no-mister.teste-spec';
+import { provaDaConversaDosPrazos } from './conversa-dos-prazos-pg.teste-spec';
 
 // OS PRAZOS DAS PESSOAS E A GORJETA DO MÊS NO MISTER (fase D5), contra o Postgres de verdade. As migrations são só da nuvem e a spec aplica as
 // dela, num schema próprio (ERR-451: uma cadeia só, com as provas em arquivos à parte).
@@ -11,7 +12,7 @@ if (!URL_PG) console.warn('mister-prazos-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(120_000);
 
 const MEIO_DIA = new Date('2026-12-28T15:00:00Z');
-const AMBIENTE: Readonly<Record<string, string>> = { PRAZOS_DAS_PESSOAS: '1', MISTER_AVISOS_LIGADOS: '1' };
+const AMBIENTE: Readonly<Record<string, string>> = { PRAZOS_DAS_PESSOAS: '1', MISTER_AVISOS_LIGADOS: '1', MISTER_MIDIA: '1', JWT_SECRET: 'segredo-de-teste-dos-prazos-na-conversa' };
 const FORA_DAQUI = ['EDGE_MODE', 'APP_URL', 'SAUDE_E_SEGURANCA', 'PACOTE_DO_CONTADOR'];
 
 descrever('os prazos das pessoas e a gorjeta no Mister (Postgres)', () => {
@@ -41,4 +42,5 @@ descrever('os prazos das pessoas e a gorjeta no Mister (Postgres)', () => {
   });
 
   provaDosAvisosNaVolta(mister);
+  provaDaConversaDosPrazos(mister);
 });

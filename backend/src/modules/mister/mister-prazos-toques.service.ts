@@ -200,8 +200,8 @@ export class MisterPrazosToquesService implements OnModuleInit {
   // ─── O comprovante da rescisão ─────────────────────────────────────────────
 
   /**
-   * O arquivo que chega enquanto a conversa espera o comprovante de uma rescisão vira a pergunta "é este?". `visto`: o que a leitura da foto
-   * achou; nulo: ninguém leu. Devolve nulo quando não é com ele. Nunca lança.
+   * O arquivo que chega enquanto a conversa espera o comprovante de uma rescisão vira a pergunta "é este?". Outro que chegue antes do "Guardar"
+   * toma o lugar dele. `visto`: o que a leitura da foto achou; nulo: ninguém leu. Devolve nulo quando não é com ele. Nunca lança.
    */
   async oComprovante(quem: QuemMandou, arquivo: ArquivoQueChegou, visto: OQueViu | null): Promise<RespostaDoLeitor> {
     const s = servicosDosPrazos(this.moduleRef);
@@ -209,7 +209,7 @@ export class MisterPrazosToquesService implements OnModuleInit {
     try {
       const e = await this.ferramentas.escopo(quem.tenantId, quem.colaboradorId, quem.telefone);
       if (!e || e.nivel !== 'presidente') return null;
-      const [espera] = await this.prazos.abertas(e, sql`procedimento = 'rescisao_paga' and parametros ->> 'espera' = 'comprovante'`);
+      const [espera] = await this.prazos.abertas(e, sql`procedimento = 'rescisao_paga'`);
       if (!espera) return null;
       const { linha, dia, quem: nome } = espera.parametros;
       // O pagamento já foi anotado pela tela: o arquivo segue como qualquer outro.

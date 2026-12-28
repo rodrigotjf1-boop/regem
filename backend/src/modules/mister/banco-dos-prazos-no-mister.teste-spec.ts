@@ -7,7 +7,11 @@ import { as, BancoDaGorjeta, WhatsappDeMentira } from '../prazos-pessoas/gorjeta
 import { GorjetaEnvioService } from '../prazos-pessoas/gorjeta/gorjeta-envio.service';
 import { GorjetaService } from '../prazos-pessoas/gorjeta/gorjeta.service';
 import { PrazosPessoasAcoesService } from '../prazos-pessoas/prazos-pessoas-acoes.service';
+import { PrazosPessoasFeriasService } from '../prazos-pessoas/prazos-pessoas-ferias.service';
+import { PrazosPessoasLicencaService } from '../prazos-pessoas/prazos-pessoas-licenca.service';
 import { PrazosPessoasPinService } from '../prazos-pessoas/prazos-pessoas-pin.service';
+import { PrazosPessoasRecadoService } from '../prazos-pessoas/prazos-pessoas-recado.service';
+import { PrazosPessoasSaidaService } from '../prazos-pessoas/prazos-pessoas-saida.service';
 import { PrazosPessoasService } from '../prazos-pessoas/prazos-pessoas.service';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { situacoesDaSaude, type MemoriaDaSaude } from './mister-avisos-saude.leitura';
@@ -26,7 +30,10 @@ const POR_CIMA = [
   '590_convocacao', '592_mister_diario', '595_mister_para_voce', '607_uniforme_da_loja', '632_saude_e_seguranca',
 ];
 /** O que é da empresa; o que é da pessoa sai com ela. */
-const DAQUI = ['mister_proposta', 'mister_documento', 'mister_aviso', 'mister_aviso_regra', 'mister_mensagem', 'mister_conversa', 'mister_vinculo', 'sst_ajuste', 'sst_funcao_grupo'];
+const DAQUI = [
+  'mister_proposta', 'mister_documento', 'mister_aviso', 'mister_aviso_regra', 'mister_mensagem', 'mister_conversa', 'mister_conversa_config', 'mister_vinculo', 'sst_ajuste',
+  'sst_funcao_grupo',
+];
 
 export class BancoDosPrazosNoMister extends BancoDaGorjeta {
   override async montar(): Promise<void> {
@@ -67,9 +74,14 @@ export class MisterDosPrazos {
   /** A saúde e segurança avisa na mesma volta. */
   comASaude = false;
   private memoriaDaSaude: MemoriaDaSaude = new Map();
-  /** Do telefone a quem ele é no teste. */
+  /** Do telefone a quem ele é no teste, e de cada pessoa ao telefone dela. */
   private readonly quemE = new Map<string, string>();
+  private readonly telefones = new Map<string, string>();
   private carimbados: string[] = [];
+  /** O que a tela tem, para quem procura pelo Nest. */
+  private servicos = new Map<unknown, unknown>();
+  /** Os arquivos que o WhatsApp ainda guarda. */
+  readonly midias = new Map<string, Buffer>();
 
   constructor(readonly banco: BancoDosPrazosNoMister) {}
 
@@ -78,6 +90,7 @@ export class MisterDosPrazos {
     ler: async () => ({ ligado: true, provedor: 'oficial' }),
     enviar: async (para: string, m: Omit<Dita, 'quem'>) => this.disse(para, m),
     enviarModelo: async (para: string, modelo: any, partes: string[]) => this.disse(para, { texto: partes.join(' · '), modelo: modelo.nome }),
+    baixarMidia: async (id: string) => (this.midias.has(id) ? { buffer: this.midias.get(id), mime: 'application/pdf' } : null),
   };
   private disse(para: string, m: Omit<Dita, 'quem'>): void {
     const d = { quem: this.quemE.get(para) ?? para, ...m };
@@ -87,7 +100,7 @@ export class MisterDosPrazos {
   readonly modulos: any = { ativo: async () => true, ativoNasLojas: async (_t: string, lojas: string[]) => new Set(lojas) };
   readonly moduleRef: any = {
     get: (peca: unknown) => {
-      const dele = new Map<unknown, unknown>([[PrazosPessoasService, this.prazos], [GorjetaService, this.gorjeta], [PrazosPessoasAcoesService, this.acoesDaTela]]).get(peca);
+      const dele = this.servicos.get(peca);
       if (!dele) throw new Error('fora do teste');
       return dele;
     },
@@ -103,6 +116,13 @@ export class MisterDosPrazos {
     this.prazos = new PrazosPessoasService(db);
     this.acoesDaTela = new PrazosPessoasAcoesService(db, this.auditoria, this.prazos, pins);
     this.gorjeta = new GorjetaService(db, this.auditoria, ponto, new PontoOficialConsultaService(db), pins, envio);
+    this.servicos = new Map<unknown, unknown>([
+      [PrazosPessoasService, this.prazos], [GorjetaService, this.gorjeta], [PrazosPessoasAcoesService, this.acoesDaTela],
+      [PrazosPessoasFeriasService, new PrazosPessoasFeriasService(db, this.auditoria, this.prazos)],
+      [PrazosPessoasLicencaService, new PrazosPessoasLicencaService(db, this.auditoria, this.prazos)],
+      [PrazosPessoasSaidaService, new PrazosPessoasSaidaService(db, this.auditoria)],
+      [PrazosPessoasRecadoService, new PrazosPessoasRecadoService(db, this.auditoria, this.prazos, pins)],
+    ]);
     this.config = new MisterAvisosConfigService(db, this.auditoria);
     this.denovo();
   }
@@ -111,7 +131,7 @@ export class MisterDosPrazos {
   denovo(): void {
     [this.comASaude, this.memoriaDaSaude, this.carimbados] = [false, new Map(), []];
     this.ditas.length = this.todas.length = 0;
-    this.quemE.clear();
+    for (const m of [this.quemE, this.telefones, this.midias]) m.clear();
     this.comABase(this.banco.db);
   }
   /** Os avisos lidos deste banco: o de verdade, ou o que falha de propósito. */
@@ -132,8 +152,14 @@ export class MisterDosPrazos {
   async ligar(u: AuthUser, apelido: string): Promise<AuthUser> {
     const telefone = `5521900001${String(this.quemE.size).padStart(3, '0')}`;
     this.quemE.set(telefone, apelido);
+    this.telefones.set(u.colaboradorId!, telefone);
     await this.banco.novo('mister_vinculo', { tenant_id: u.tenantId, colaborador_id: u.colaboradorId, telefone, ligado_em: '2026-01-01T12:00:00Z' });
     return u;
+  }
+  telefoneDe(u: AuthUser): string {
+    const tel = this.telefones.get(u.colaboradorId!);
+    if (!tel) throw new Error('esta pessoa não ligou o WhatsApp dela no teste');
+    return tel;
   }
 
   /**
