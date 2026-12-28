@@ -249,6 +249,7 @@ descrever('o crédito na conta a pagar (Postgres)', () => {
     await compras.receber(e.t, pedido.id, e.paulo.colaboradorId, {
       notaRef: '9.106', itens: [{ compraItemId: linha('blend'), qtdRecebida: 38.2, divergencia: 'parcial' }, { compraItemId: linha('frango'), qtdRecebida: 30, divergencia: 'danificado' }],
     } as any, e.centro);
+    await doca.noDia(pedido.id, '2027-01-08T07:52');
     const [{ id: dela }] = await q(`select id::text as id from titulo_financeiro where tenant_id = $1 and origem = 'compra' and origem_id = $2`, [e.t, pedido.id]);
     expect(await vale(dela)).toBe(193_234);
 

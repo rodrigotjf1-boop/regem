@@ -73,6 +73,7 @@ import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTOS_DA_ESCALA, apresentacaoDaEscala, ehDaEscala } from './mister-escala';
 import { ehDaAgenda } from './mister-agenda';
 import { PROCEDIMENTO_DE_LANCAR, apresentacaoDasContas, ehDasContas, nomeDoPedido } from './mister-contas';
+import { PROCEDIMENTO_DE_MANDAR, TEXTOS_DAS_COMPRAS, apresentacaoDeMandar, ehDasCompras, esperaAFrase, nomeDoPedidoDeMandar } from './mister-compras';
 import { apresentacaoDaNota, ehAcaoDaNota } from './mister-acoes-notas-compra';
 import { apresentacaoDaConciliacao, ehAcaoDaConciliacao } from './mister-acoes-recebiveis';
 import { apresentacaoDoGoverno, ehAcaoDoGoverno, NA_AUDITORIA, ondeConferir, recusadaNoGoverno } from './mister-acoes-governo';
@@ -238,6 +239,12 @@ export class MisterPropostasService implements OnModuleInit {
   private agenda: ((p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
   registrarAgenda(f: (p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
     this.agenda = f;
+  }
+
+  // As compras (fase F5): mandar ao fornecedor a mensagem que a pessoa viu e confirmou digitando "enviar" e o número mora no `MisterComprasService`.
+  private compras: ((p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
+  registrarCompras(f: (p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
+    this.compras = f;
   }
 
   /**
@@ -497,13 +504,20 @@ export class MisterPropostasService implements OnModuleInit {
     const doPedido = p.procedimento === PROCEDIMENTO_DO_PEDIDO;
     // C4: a tarefa pelo mapa também é de quem pediu.
     // E5: a escala também — as regras e a publicação são de quem pediu. As contas a pagar, igual.
-    const acao = ehAcaoDoMister(p.procedimento) || plano || doPedido || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehDaEscala(p.procedimento) || ehDasContas(p.procedimento) || ehDaAgenda(p.procedimento);
+    const acao =
+      ehAcaoDoMister(p.procedimento) || plano || doPedido || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehDaEscala(p.procedimento) || ehDasContas(p.procedimento) || ehDaAgenda(p.procedimento) ||
+      ehDasCompras(p.procedimento);
     if (acao && v.colaboradorId !== String(p.parametros?.colaboradorId ?? '')) {
       await this.falar(quem.telefone, TEXTOS_DAS_ACOES.naoDisponivel);
       return true;
     }
     if (!acao && v.nivel !== 'presidente') {
       await this.falar(quem.telefone, TEXTOS_DA_PROPOSTA.soPresidente);
+      return true;
+    }
+    // A mensagem ao fornecedor não sai por botão, nem com o id montado à mão: só `autorizarPelaFrase`, ou o PIN.
+    if (b.autorizar && ehDasCompras(p.procedimento)) {
+      await this.falar(quem.telefone, TEXTOS_DAS_COMPRAS.digite(String(p.parametros?.frase ?? 'enviar')));
       return true;
     }
     // Versão 6, M6d: com a sessão com PIN ligada e o PIN desta pessoa vencido, a ação de botão espera o PIN — a proposta
@@ -562,6 +576,28 @@ export class MisterPropostasService implements OnModuleInit {
     await this.falar(quem.telefone, resposta);
     // A execução não segura a resposta ao WhatsApp: segue sozinha (e a rotina pega a que ficar para trás).
     if (b.autorizar) void this.executar(p.id).catch((e) => this.logger.error(`a proposta ${p.id} não executou — ${e?.message ?? e}`));
+    return true;
+  }
+
+  /**
+   * A mensagem ao fornecedor sai com a frase que a pessoa DIGITOU ("enviar 4"), e não com um botão. Quem chama leu a frase e conferiu que a
+   * mensagem é a que ela viu; aqui, a mesma gravação condicional do botão: de quem pediu, no prazo e uma vez só. Na tela, espera a resposta.
+   */
+  async autorizarPelaFrase(propostaId: string, q: { tenantId: string; colaboradorId: string; nivel: string; telefone: string; naTela: boolean }): Promise<boolean> {
+    const final = q.telefone.slice(-4);
+    const [mudou] = linhas(
+      await this.db.execute(sql`
+        update mister_proposta
+           set situacao = 'autorizada', respondida_em = now(), autorizada_por = ${q.colaboradorId}::uuid, telefone_final = ${final}
+         where id = ${propostaId}::uuid and tenant_id = ${q.tenantId}::uuid and procedimento = ${PROCEDIMENTO_DE_MANDAR} and nivel = 'botao'
+           and parametros ->> 'colaboradorId' = ${q.colaboradorId} and situacao = 'proposta' and vence_em > now()
+        returning id`),
+    );
+    if (!mudou) return false;
+    await this.auditar(q.tenantId, q.colaboradorId, 'mister_proposta_autorizada', propostaId, { procedimento: PROCEDIMENTO_DE_MANDAR, final, pela: 'frase' }, q.naTela ? 'tela' : 'whatsapp', q.nivel);
+    if (!q.naTela) await this.falar(q.telefone, TEXTOS_DAS_COMPRAS.mandando);
+    const vai = this.executar(propostaId).catch((e) => this.logger.error(`a proposta ${propostaId} não executou: ${e?.code ?? e?.name ?? 'erro'}`));
+    if (q.naTela) await vai;
     return true;
   }
 
@@ -700,6 +736,17 @@ export class MisterPropostasService implements OnModuleInit {
       } catch (e: any) {
         this.logger.error(`a guia da proposta ${p.id} falhou: ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
         return this.concluir(p, false, 'não deu agora no Regem. Nada foi confirmado: confira em Financeiro › Impostos e obrigações.');
+      }
+    }
+    // F5: a mensagem ao fornecedor, pelo serviço da tela, como a pessoa.
+    if (ehDasCompras(p.procedimento)) {
+      if (!this.compras) return this.concluir(p, false, 'as compras pelo Mister não estão disponíveis agora. Nada foi mandado.');
+      try {
+        const r = await this.compras(p);
+        return this.concluir(p, r.feita, r.texto);
+      } catch (e: any) {
+        this.logger.error(`a mensagem ao fornecedor da proposta ${p.id} falhou: ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
+        return this.concluir(p, false, TEXTOS_DAS_COMPRAS.naoConfirmado);
       }
     }
     // Versão 10, C6b: o toque do gerente em "Pedir ao presidente" — a proposta da ação nasce para o presidente e vai a ele.
@@ -948,7 +995,7 @@ export class MisterPropostasService implements OnModuleInit {
       // A resposta à SEFAZ, as do fiscal, as da conciliação, as do governo e a conta a pagar conferida saem sempre com a frase do Regem: elas trazem o nome
       // que o fornecedor escreveu na nota, o do produto no cadastro, o endereço da contabilidade ou o de quem cobra, e esse texto não vai à
       // IA que reescreve. O papel que o leitor leu, igual.
-      const semIa = ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || !!p.parametros?.lido;
+      const semIa = ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehDasCompras(p.procedimento) || !!p.parametros?.lido;
       await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo));
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
@@ -1018,6 +1065,7 @@ export class MisterPropostasService implements OnModuleInit {
       let oQue = `para ${(PROCEDIMENTOS as Record<string, { nome: string } | undefined>)[v.procedimento]?.nome ?? 'um procedimento'}`;
       if (v.procedimento === 'cancelar_pedido') oQue = TEXTOS_DO_CANCELAMENTO.doCancelamento((await this.lerPedido(v.tenantId, v.parametros?.pedidoId))?.nome ?? '');
       if (ehDasContas(v.procedimento) || ehDaAgenda(v.procedimento)) oQue = nomeDoPedido(v.parametros ?? {});
+      if (ehDasCompras(v.procedimento)) oQue = nomeDoPedidoDeMandar(v.parametros);
       await this.falar(quem.telefone, TEXTOS_DO_LINK.vencida(oQue.trim(), horaNoFuso(new Date(v.venceEm))));
     }
     return vencidas.length;
@@ -1151,6 +1199,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (p.procedimento === PROCEDIMENTO_DA_TAREFA && p.parametros?.resumo) apresentacao = apresentacaoDaTarefa(p.parametros);
     if (p.procedimento === PROCEDIMENTO_DE_PUBLICAR) apresentacao = apresentacaoDaEscala(p.parametros ?? {});
     if (ehDasContas(p.procedimento) || ehDaAgenda(p.procedimento)) apresentacao = apresentacaoDasContas(p.procedimento, p.parametros ?? {});
+    if (ehDasCompras(p.procedimento)) apresentacao = apresentacaoDeMandar(p.parametros ?? {});
     // Notas de compra (N3): as notas e o motivo como a mensagem mostrou (guardados na proposta, nunca relidos de fora).
     apresentacao = apresentacaoDaNota(p) ?? apresentacao;
     apresentacao = apresentacaoDaConciliacao(p) ?? apresentacao;
@@ -1189,7 +1238,7 @@ export class MisterPropostasService implements OnModuleInit {
       empresa: String(p.empresa ?? ''),
       ...apresentacao,
       pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, porDoPin(p.procedimento, por)),
-      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || p.procedimento === PROCEDIMENTO_DE_LANCAR || ehDaEscala(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
+      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || p.procedimento === PROCEDIMENTO_DE_LANCAR || ehDaEscala(p.procedimento) || ehDasCompras(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
       valeAte: new Date(p.venceEm).toISOString(),
       valeAteHora: horaNoFuso(new Date(p.venceEm)),
       restam: tentativasQueRestam(p.pinErros),
@@ -1402,13 +1451,14 @@ export class MisterPropostasService implements OnModuleInit {
     const par = p.parametros ?? {};
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return textoDoPlano(Array.isArray(par.passos) ? par.passos : []);
     if (p.procedimento === PROCEDIMENTO_DO_PEDIDO) return `Pedir ao presidente: ${resumoGuardado(par)}`;
+    if (ehDasCompras(p.procedimento)) return esperaAFrase(par);
     const resumo = par.resumoDaAcao ?? par.resumo;
     if (typeof resumo === 'string' && resumo.trim()) return resumo.trim();
     return p.procedimento in PROCEDIMENTOS ? perguntaDaProposta(p.procedimento) : 'Um pedido feito pela conversa.';
   }
 
   private botoesNaTela(p: any): { id: string; titulo: string }[] {
-    if (p.nivel === 'pin') return [];
+    if (p.nivel === 'pin' || ehDasCompras(p.procedimento)) return [];
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return botoesDoPlano(p.id, Array.isArray(p.parametros?.passos) ? p.parametros.passos.length : 0);
     if (p.procedimento === PROCEDIMENTO_DO_PEDIDO) return botoesDaProposta(p.id, BOTOES_DO_PEDIDO);
     if (p.procedimento === 'criar_imagem') return botoesDaProposta(p.id, BOTOES_DA_IMAGEM);
@@ -1628,8 +1678,10 @@ const ehSoDoPresidente = (procedimento: unknown): boolean =>
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).
 // E5: publicar a escala, com o PIN do gerente (EC-8), só na loja dele — a execução confere a loja de novo.
 // C3: lançar uma conta que o Regem conferiu, na loja dele (CB-4); liberar e dar baixa são só do presidente.
+// F5: a mensagem ao fornecedor da loja dele; o que ele não manda (o teto, a cobrança), a porta das compras recusa.
 const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
-  'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTO_DE_LANCAR, ...ACOES_DE_PIN.filter((a) => !ehSoDoPresidente(a)),
+  'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTO_DE_LANCAR, PROCEDIMENTO_DE_MANDAR,
+  ...ACOES_DE_PIN.filter((a) => !ehSoDoPresidente(a)),
 ];
 
 /**
@@ -1639,11 +1691,12 @@ const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
 const ehContaConferida = (procedimento: string): boolean => ehDasContas(procedimento) || ehDaAgenda(procedimento) || (contasConferidasLigada() && (procedimento === 'lancar_conta' || procedimento === 'pagar_conta'));
 
 /**
- * A resposta à SEFAZ, a correção do código fiscal, a conciliação e a conta a pagar conferida saem só com o PIN de APROVAÇÃO, em qualquer
- * lugar em que a pessoa confirme (NS-2, V169, CN-12 e CB-4; a mesma régua das telas delas): no link e na voz, quem ainda não criou o dele
- * não passa com o do dia a dia.
+ * A resposta à SEFAZ, a correção do código fiscal, a conciliação, a conta a pagar conferida e a mensagem ao fornecedor saem só com o PIN de
+ * APROVAÇÃO, em qualquer lugar em que a pessoa confirme (NS-2, V169, CN-12, CB-4 e CF-3; a mesma régua das telas delas): no link e na voz,
+ * quem ainda não criou o dele não passa com o do dia a dia.
  */
-const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma => (ehSoDoPresidente(procedimento) || ehContaConferida(procedimento) ? 'tela' : por);
+const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma =>
+  ehSoDoPresidente(procedimento) || ehContaConferida(procedimento) || ehDasCompras(procedimento) ? 'tela' : por;
 /** ERR-644: a autorização que ficou parada (reinício, deploy) além disto não executa — a pessoa pede de novo. */
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */

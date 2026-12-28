@@ -155,5 +155,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   certidao_nao_saiu: 'Contabilidade',
   publicacao_da_empresa: 'Jurídico',
   publicacao_nao_e: 'Jurídico',
+  // Compras (F5): a mensagem que a pessoa confere antes de mandar.
+  mandar_ao_fornecedor: 'Compras',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

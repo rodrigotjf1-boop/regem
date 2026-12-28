@@ -87,6 +87,8 @@ import { MisterGovernoService } from './mister-governo.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
+import { ComprasProntasModule } from '../compras-prontas/compras-prontas.module';
+import { MisterComprasService } from './mister-compras.service';
 import { MisterModule } from './mister.module';
 
 // O AGENTE DE IA DO MISTER (mig 418; `docs/plano-mister.md`, F2): responde às perguntas da fila.
@@ -149,6 +151,8 @@ import { MisterModule } from './mister.module';
     AgendaObrigacoesModule,
     // Manutenção preventiva, fase M1: o que chegou à hora, pela mesma conta da tela. A área é dos dois lados; quem avisa é só daqui (V42).
     ManutencaoModule,
+    // Compras e fornecedores, fase F5: a consulta, a mensagem ao fornecedor e os avisos, pelos MESMOS serviços das telas. Só da nuvem, como este.
+    ComprasProntasModule,
   ],
   // Os relatórios (mig 420) moram aqui: escrevem pelo mesmo agente das perguntas. As propostas (F4.1, mig 428) também:
   // os avisos as criam e elas executam pelos serviços das telas.
@@ -237,6 +241,8 @@ import { MisterModule } from './mister.module';
     MisterGovernoService,
     MisterGovernoPapelService,
     MisterGovernoAvisosService,
+    // Compras e fornecedores, fase F5: as duas ferramentas, o "enviar" com o número e os botões dos avisos.
+    MisterComprasService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

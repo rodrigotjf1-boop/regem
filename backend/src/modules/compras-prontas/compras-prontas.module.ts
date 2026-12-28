@@ -29,6 +29,7 @@ import { PrecosService } from './precos.service';
 // entrega (mig 635). Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`, e nenhum módulo que sobe na loja o importa (ERR-321): o
 // WhatsApp guarda a resposta do fornecedor por `common/resposta-do-fornecedor.ts`. O pedido aberto daqui nasce pelo `ComprasService` de sempre, o
 // cadastro muda pelo `FornecedorService`, e o crédito e o contato conferido passam pelos serviços de Contas a pagar, que são globais.
+// O Mister (`mister-agente.module.ts`, também só nuvem) lê e manda por estes mesmos serviços: a conversa não tem conta nem porta própria.
 @Module({
   imports: [ComprasModule, WhatsappModule, IaModule, MidiaModule, VencimentoRegrasModule, FornecedorModule],
   controllers: [ComprasProntasController, EntregasController, FornecedoresDasComprasController],
@@ -36,5 +37,6 @@ import { PrecosService } from './precos.service';
     ContaDaLojaService, PedidosProntosService, PedidosProntosRotina, PrecosService, ConabRotina, ComprasAjustesService, ComprasPinService, EntregaService,
     DesfechoService, EnviosService, EnviosRotina, ModeloDoPedidoService, CotacoesService, LeituraDaPropostaService, DiferencasService, FornecedoresDasComprasService,
   ],
+  exports: [PedidosProntosService, PrecosService, CotacoesService, EnviosService, DiferencasService, FornecedoresDasComprasService, ComprasPinService],
 })
 export class ComprasProntasModule {}

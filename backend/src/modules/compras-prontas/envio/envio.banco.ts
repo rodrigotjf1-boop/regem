@@ -121,6 +121,20 @@ export async function lerDosPedidosAbertos(ex: Executor, tenantId: string, lojas
   ).map(montar);
 }
 
+/** Um rascunho pelo número, de qualquer tipo e em qualquer situação: o que dá para fazer com ele, quem diz é a prévia. */
+export type RascunhoAchado = { id: string; numero: number; lojaId: string };
+
+/** Os rascunhos destes números, nestas lojas. O número é um só na empresa inteira, e serve a pedido, cotação, cobrança e recado. */
+export async function lerPelosNumeros(ex: Executor, tenantId: string, lojas: readonly string[], numeros: readonly number[]): Promise<RascunhoAchado[]> {
+  if (!lojas.length || !numeros.length) return [];
+  return linhas(
+    await ex.execute(sql`
+      select id::text as id, numero, unidade_id::text as loja from compra_rascunho
+       where tenant_id = ${tenantId}::uuid and unidade_id = any(${listaPg(lojas)}::uuid[]) and numero = any(${listaPg(numeros.map(String))}::int[])
+       order by numero`),
+  ).map((r): RascunhoAchado => ({ id: r.id, numero: Number(r.numero), lojaId: r.loja }));
+}
+
 /** O que o Regem já mandou hoje nesta loja, contando o que está saindo e o que não se sabe se foi: é o que gasta o teto do dia. */
 export async function lerMandadoNoDia(ex: Executor, tenantId: string, lojaId: string, dia: string): Promise<number> {
   const [r] = linhas(

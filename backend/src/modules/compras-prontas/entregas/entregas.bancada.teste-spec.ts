@@ -97,6 +97,18 @@ export function naDoca(q: Consulta, tenantId: string, p: LojaDoPrototipo, quemRe
       return { id, linha, lancamento };
     },
 
+    /**
+     * O pedido recebido pela porta de verdade (`ComprasService.receber`), que grava com o relógio de hoje, levado ao dia da história, com a
+     * entrada dele: senão a prova só passa enquanto hoje for antes dela (ERR-2070).
+     */
+    async noDia(pedido: string, quando: string): Promise<void> {
+      await q('update compra_lista set recebida_em = $3, created_at = $3 where tenant_id = $1 and id = $2', [tenantId, pedido, em(quando).toISOString()]);
+      await q(
+        `update movimento_estoque set data = $3::date where tenant_id = $1 and ref_tipo = 'compra_item' and ref_id in (select id from compra_item where tenant_id = $1 and lista_id = $2)`,
+        [tenantId, pedido, quando.slice(0, 10)],
+      );
+    },
+
     /** A nota avulsa, confirmada em Estoque › Recebimento. `dia`: o da entrega, quando ela foi lançada depois. */
     async nota(de: ChaveFornecedor | null, quando: string, itens: Veio[], o: { nota?: string; loja?: string; dia?: string; quem?: AuthUser } = {}): Promise<Recebido> {
       const [loja, dia] = [o.loja ?? p.centro, o.dia ?? quando.slice(0, 10)];

@@ -12,11 +12,13 @@ export const MAXIMO_DO_TEXTO = 4096;
 
 // ─── O que a pessoa digita ───────────────────────────────────────────────────
 
+/** Os mesmos números, em qualquer ordem. Nenhum não é igual a nenhum: sem número, não há o que mandar. */
+export const mesmosNumeros = (a: readonly number[], b: readonly number[]): boolean => b.length > 0 && a.length === b.length && b.every((n) => a.includes(n));
+
 /** Ela digitou "enviar" e exatamente estes números? Maiúscula, espaço, vírgula e "e" não contam. */
 export function digitouEnviar(texto: string, numeros: readonly number[]): boolean {
   const m = /^\s*enviar\s+([\d\s,e]+)$/i.exec(texto);
-  const ditos = (m?.[1].match(/\d+/g) ?? []).map(Number);
-  return numeros.length > 0 && ditos.length === numeros.length && numeros.every((n) => ditos.includes(n));
+  return mesmosNumeros((m?.[1].match(/\d+/g) ?? []).map(Number), numeros);
 }
 
 // ─── O texto que vai ─────────────────────────────────────────────────────────

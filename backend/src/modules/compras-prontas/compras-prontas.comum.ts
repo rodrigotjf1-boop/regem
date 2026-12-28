@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
+import { pode } from '../../auth/permissoes';
 import { comprasProntasLigada } from '../../common/compras-prontas';
 import { dataNoFusoDaLoja } from '../../common/data';
 import { fusoValido } from '../../common/dia-util';
@@ -79,6 +80,10 @@ export const veValores = (u: Pick<AuthUser, 'categoria' | 'permissoes'>): boolea
 export function exigirValores(u: Pick<AuthUser, 'categoria' | 'permissoes'>): void {
   if (!veValores(u)) throw proibido('Os preços aparecem só para quem vê os valores em R$.', 'SEM_VALORES');
 }
+
+/** Quem manda mensagem a fornecedor: a régua da rota dos envios, para a porta que não passa por ela (o Mister). */
+export const podeMandar = (u: Pick<AuthUser, 'categoria' | 'permissoes'>): boolean =>
+  ehPresidente(u) || (u.categoria === 'gerente' && pode(u.permissoes, 'estoque', 'criar'));
 
 export type Loja = {
   id: string;
