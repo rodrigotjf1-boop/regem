@@ -120,6 +120,32 @@ export const corpoDoContato = (c: CamposDoContato, versao: string, pin: string) 
 });
 export type CorpoDoContato = ReturnType<typeof corpoDoContato>;
 
+// ─── O que se pede a ele ─────────────────────────────────────────────────────
+
+export type PedidoAoFornecedor = Extract<AcaoNoFornecedor, 'pedir_licenca' | 'pedir_hora'>;
+/** O que vai no pé da gaveta: a licença que falta vem antes da hora, e o outro fica na parte dele. */
+export const pedidoDoPe = (f: Pick<FornecedorNaGaveta, 'acoes'>): PedidoAoFornecedor | null =>
+  f.acoes.includes('pedir_licenca') ? 'pedir_licenca' : f.acoes.includes('pedir_hora') ? 'pedir_hora' : null;
+
+const foi = (e: EnvioNaTela | null): boolean => !!e && e.situacao !== 'nao_saiu' && e.situacao !== 'nao_entregue';
+export function nomeDoPedido(qual: PedidoAoFornecedor, f: Pick<FornecedorNaGaveta, 'licencaGuardada' | 'recados'>): string {
+  if (qual === 'pedir_hora') return foi(f.recados.hora) ? 'Pedir outra hora de novo' : 'Pedir outra hora';
+  if (f.licencaGuardada) return 'Pedir a licença nova';
+  return foi(f.recados.licenca) ? 'Pedir a licença de novo' : 'Pedir a licença';
+}
+
+// ─── O formulário do cadastro ────────────────────────────────────────────────
+
+/** `contas`: a conferência das contas a pagar está ligada, e com ela "Como ele recebe". */
+type OQueEstaLigado = { contas: boolean; compras: boolean };
+/** O que o formulário não muda: com isto se confere uma cobrança, e é para onde vão os pedidos. O servidor recusa a troca feita por ali. */
+export const camposForaDoFormulario = ({ contas, compras }: OQueEstaLigado): string[] => [...(contas ? ['cnpj'] : []), ...(contas || compras ? ['telefone', 'email'] : [])];
+export function ondeMudam({ contas, compras }: OQueEstaLigado): string | null {
+  if (compras)
+    return `O telefone e o e-mail são para onde vão os pedidos: só o presidente muda, em "Mudar o contato", com o PIN de aprovação.${contas ? ' O CNPJ muda em "Como ele recebe".' : ''}`;
+  return contas ? 'O CNPJ, o telefone e o e-mail mudam em "Como ele recebe", com o PIN de aprovação: é com eles que o Regem confere cada cobrança.' : null;
+}
+
 // ─── O que a recusa traz junto ───────────────────────────────────────────────
 
 /** O fornecedor de agora, quando alguém mexeu nele enquanto a pessoa lia. */

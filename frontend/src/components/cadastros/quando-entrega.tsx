@@ -24,7 +24,13 @@ import { AceiteDoWhatsapp } from './aceite-do-whatsapp';
 type NaTela = Pick<EntregaDoFornecedor, 'dias' | 'entregaAs' | 'pedeAte'>;
 type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string; sumiu: boolean } | { tipo: 'pronto'; e: EntregaDoFornecedor };
 
-export function QuandoEntrega({ id, nome, aoFechar }: { id: string; nome: string; aoFechar: () => void }) {
+export function QuandoEntrega({ id, nome, aoFechar, aoMudar }: {
+  id: string;
+  nome: string;
+  aoFechar: () => void;
+  /** Os dias, as horas ou o aceite foram guardados: quem abriu relê. */
+  aoMudar?: () => void;
+}) {
   const base = useId();
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [novo, setNovo] = useState<NaTela>({ dias: [], entregaAs: null, pedeAte: null });
@@ -63,6 +69,7 @@ export function QuandoEntrega({ id, nome, aoFechar }: { id: string; nome: string
     try {
       mostrar(await apiCompras.salvarEntrega(id, { versao: gravada.versao, ...novo }));
       toast.success(semDia ? 'Dias de entrega apagados.' : 'Dias de entrega guardados. O próximo pedido pronto já usa.');
+      aoMudar?.();
       aoFechar();
     } catch (x) {
       const agora = x instanceof ApiError ? entregaDaRecusa(x.details) : null;
@@ -135,7 +142,11 @@ export function QuandoEntrega({ id, nome, aoFechar }: { id: string; nome: string
             {gravada.em && <p className={`break-words text-xs ${texto2}`}>Mudado {gravada.quem ? `por ${gravada.quem} ` : ''}em {dataCompleta(gravada.em)}, às {horaNaLoja(gravada.em)}.</p>}
           </Secao>
           {/* O aceite se guarda sozinho: os dias que a pessoa ainda não guardou, e a versão deles, ficam como estão. */}
-          <AceiteDoWhatsapp fornecedorId={id} e={gravada} aoMudar={({ telefone, aceite }) => setEstado({ tipo: 'pronto', e: { ...gravada, telefone, aceite } })} />
+          <AceiteDoWhatsapp fornecedorId={id} e={gravada}
+            aoMudar={({ telefone, aceite }) => {
+              setEstado({ tipo: 'pronto', e: { ...gravada, telefone, aceite } });
+              aoMudar?.();
+            }} />
         </div>
       )}
     </Gaveta>

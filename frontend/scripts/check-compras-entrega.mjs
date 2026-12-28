@@ -205,7 +205,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
   });
 
   await caso('cada recusa que a tela trata pelo código existe no servidor', () => {
-    const telas = [join('estoque', 'diferencas'), join('estoque', 'destilado')].map((p) => fonteDe(join(componentes, p)));
+    const telas = [join('estoque', 'diferencas'), join('estoque', 'destilado'), join('cadastros', 'fornecedores')].map((p) => fonteDe(join(componentes, p)));
     const libs = ['diferencas-da-entrega', 'fornecedores-das-compras', 'destilado'].map((n) => readFileSync(join(lib, `${n}.ts`), 'utf8'));
     const codigos = [...new Set([...[...telas, ...libs].join('\n').matchAll(/'([A-Z]+(?:_[A-Z]+)+)'/g)].map((m) => m[1]))];
     const doServidor = [porta, estoque, join(servidor, 'common')].map(fonteDe).join('\n');
@@ -343,6 +343,37 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.deepEqual(f.errosDoContato({ nome: '', telefone: '99', email: 'sonia' }), { telefone: 'Confira o número, com o DDD.', email: 'Confira o e-mail.' });
     assert.deepEqual(f.errosDoContato({ nome: '', telefone: '', email: '' }), {});
     assert.equal('pin' in f.corpoDoContato(c, '9', ''), false);
+  });
+
+  await caso('o que se pede ao fornecedor: a licença vem antes da hora, e o que já foi pedido se pede de novo', () => {
+    const [horti, mesa, litoral] = ['horti', 'mesa', 'litoral'].map((n) => forn[`fornecedor · ${n}`]);
+    const noPe = (g) => {
+      const qual = f.pedidoDoPe(g);
+      return qual && f.nomeDoPedido(qual, g);
+    };
+    assert.deepEqual([horti, mesa, litoral].map(noPe), ['Pedir outra hora', 'Pedir a licença nova', 'Pedir a licença']);
+    assert.equal(noPe({ ...horti, acoes: ['pedir_licenca', 'pedir_hora'] }), 'Pedir a licença nova');
+    assert.equal(noPe(forn['fornecedor · serra']), null);
+    assert.deepEqual([noPe(forn['fornecedor · litoral · licença pedida']), noPe(forn['fornecedor · horti · pediu outra hora'])], ['Pedir a licença de novo', 'Pedir outra hora de novo']);
+    // O recado que não saiu não conta como pedido.
+    const naoSaiu = { ...litoral, recados: { licenca: { ...forn['fornecedor · litoral · licença pedida'].recados.licenca, situacao: 'nao_saiu' }, hora: null } };
+    assert.equal(noPe(naoSaiu), 'Pedir a licença');
+    // Cada ação que a porta devolve tem o seu lugar na gaveta.
+    const gaveta = readFileSync(join(componentes, 'cadastros', 'fornecedores', 'gaveta-do-fornecedor.tsx'), 'utf8');
+    for (const acao of situacao(tiposDe(join(entregas, 'fornecedores.telas.ts')), 'Acao')) assert.ok(gaveta.includes(`'${acao}'`), `${acao} não está na gaveta`);
+  });
+
+  await caso('o formulário do cadastro: o que pede o PIN não está nele, e a tela diz onde muda', () => {
+    const o = (contas, compras) => ({ contas, compras });
+    assert.deepEqual([o(false, false), o(true, false), o(false, true), o(true, true)].map(f.camposForaDoFormulario), [[], ['cnpj', 'telefone', 'email'], ['telefone', 'email'], ['cnpj', 'telefone', 'email']]);
+    assert.equal(f.ondeMudam(o(false, false)), null);
+    assert.ok(f.ondeMudam(o(true, false)).includes('mudam em "Como ele recebe", com o PIN de aprovação'));
+    // O caminho é o mesmo da recusa do servidor, e o botão existe na gaveta.
+    const recusa = readFileSync(join(servidor, 'common', 'compras-prontas.ts'), 'utf8');
+    const gaveta = readFileSync(join(componentes, 'cadastros', 'fornecedores', 'gaveta-do-fornecedor.tsx'), 'utf8');
+    for (const texto of [f.ondeMudam(o(false, true)), f.ondeMudam(o(true, true)), recusa]) assert.ok(texto.includes('"Mudar o contato"'));
+    assert.ok(gaveta.includes('>Mudar o contato<'));
+    assert.ok(!f.ondeMudam(o(false, true)).includes('CNPJ') && f.ondeMudam(o(true, true)).includes('O CNPJ muda em "Como ele recebe"'));
   });
 
   await caso('os botões da gaveta: o que cada situação pede primeiro, só entre o que a porta deixa', () => {
