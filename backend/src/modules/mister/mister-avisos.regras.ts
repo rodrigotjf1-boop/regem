@@ -20,6 +20,7 @@ import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { type EmailPronto, escaparHtml } from '../../common/email-a-diretoria';
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
+import { ehAvisoDaFiscalizacao, type TipoDaFiscalizacao } from './mister-avisos-fiscalizacao';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno, type TipoDoGoverno } from './mister-avisos-governo';
@@ -143,6 +144,9 @@ export type TipoDeAviso =
   // de um papel da loja. O da licença, da taxa e da segurança contra incêndio é obrigatório; o dos outros papéis, não.
   | 'vencimento_da_lei'
   | 'vencimento_dia_seguro'
+  // Quando o fiscal chega, fases QF1 e QF2 (protótipo `regem-quando-o-fiscal-chega.html`; `mister-avisos-fiscalizacao.ts`): o fiscal na loja, e o papel dele que
+  // espera o presidente. Só com `FISCALIZACAO` ligada. O último dia seguro do papel é o `vencimento_dia_seguro`.
+  | TipoDaFiscalizacao
   // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, "No celular", NS-4 a NS-8;
   // `mister-avisos-notas-compra.ts`): as que bateram e o fornecedor fora do cadastro (ao presidente), a diferença (ao
   // gerente), o "não chegou" do gerente (ao presidente) e o último dia seguro para responder — obrigatório.
@@ -706,6 +710,25 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Quando o fiscal chega (QF1 e QF2; QF-1, QF-8 e QF-14). Texto fixo, sem IA. A tela só os mostra com `FISCALIZACAO` ligada.
+  {
+    tipo: 'fiscal_na_loja',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O fiscal chegou à loja',
+    descricao:
+      'Quando alguém da loja toca em "O fiscal está aqui": quem veio, em qual loja e a que horas, em até um minuto. Lembra no dia seguinte se ninguém disse como a visita terminou. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'papel_do_fiscal',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Papel do fiscal que espera o presidente',
+    descricao:
+      'A cada 30 dias depois da defesa entregue, pergunta se a decisão chegou. O papel que a loja manda entra aqui só quando a leitura de papéis está desligada. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`, "No celular" e Ajustes; CN-10 a CN-12). Texto fixo, sem IA. A tela só os
   // mostra com `CONCILIACAO` ligada; os dias de espera, o valor mínimo e o dia de lembrar são os da conciliação.
   {
@@ -1003,6 +1026,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
+  if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
@@ -1134,6 +1158,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Certidões e caixas do governo (G3, CG-12): a gerência não recebe nada daqui.
     if (ehAvisoDoGoverno(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": as certidões e as caixas do governo ficam com ele.` };
+    // Quando o fiscal chega (QF1 e QF2; QF-11): a gerência já tem na tela o que fazer com ele na loja, e o papel é do presidente.
+    if (ehAvisoDaFiscalizacao(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": quem responde ao fiscal é ele.` };
     // Frente 1 da contratação: o nome do candidato só no WhatsApp de quem pode ver os candidatos.
     if (ehAvisoDeCandidato(tipo) && destinos.some((d) => !(DESTINOS_DE_CANDIDATO as string[]).includes(d)))
       return {
@@ -2450,6 +2477,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   feriado_chegando: '📅',
   marketing_aprovacao_vencendo: '⏱️',
   marketing_plano_acabando: '📅',
+  // Quando o fiscal chega (QF1 e QF2): nenhum é alarme. O último dia seguro do papel é alerta (⚠️).
+  fiscal_na_loja: '🔎',
+  papel_do_fiscal: '📄',
   // Frente 1 da contratação (o protótipo, "Pré-entrevista" bloco 5 e "Vaga CLT").
   pre_entrevista_concluida: '📝',
   candidato_quer_pessoa: '🙋',

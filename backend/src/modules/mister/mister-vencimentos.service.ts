@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFuso } from '../../common/data';
+import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256 } from '../vencimentos/arquivo-do-papel';
 import { ajustesDoLeitor } from '../vencimentos/leitor/ajustes-do-leitor';
@@ -374,8 +375,12 @@ export class MisterVencimentosService implements OnModuleInit {
     try {
       const d: any = await this.vencimentos.detalhe(user, unidade, b.papelId);
       const nome = `${d.nome} · ${d.loja}`;
+      const doFiscal = await this.ehDoFiscal(b.papelId, d.tipo);
       if (b.acao === 'ver') {
-        await this.falar(quem.telefone, TEXTOS_DO_VENCIMENTO.ver(nome, `${enderecoDoApp()}/vencimentos?papel=${b.papelId}`));
+        const texto = doFiscal
+          ? TEXTOS_DO_VENCIMENTO.ver(nome, `${enderecoDoApp()}/vencimentos?parte=fiscalizacao&abrir=${b.papelId}`, 'Vencimentos › Fiscalização')
+          : TEXTOS_DO_VENCIMENTO.ver(nome, `${enderecoDoApp()}/vencimentos?papel=${b.papelId}`);
+        await this.falar(quem.telefone, texto);
         return true;
       }
       const jaResolvido = await this.encerrado(v.tenantId, b.papelId, d.hoje);
@@ -385,9 +390,10 @@ export class MisterVencimentosService implements OnModuleInit {
       }
       const r: any = await this.vencimentos.resolvendo(user, unidade, b.papelId, {});
       const desde = r.andamentoDesde ? dataNaTela(dataNoFuso(new Date(r.andamentoDesde))) : null;
-      const semNovo = leitorLigado() && semPapelNovo(d.tipo);
-      if (b.acao === 'renovei') await this.falar(quem.telefone, TEXTOS_DO_VENCIMENTO.renovei);
-      else await this.falar(quem.telefone, r.jaEstava ? TEXTOS_DO_VENCIMENTO.jaEstava(nome, desde, semNovo) : TEXTOS_DO_VENCIMENTO.resolvendo(nome, desde ?? 'hoje', semNovo));
+      const semNovo = doFiscal || (leitorLigado() && semPapelNovo(d.tipo));
+      const andando = r.jaEstava ? TEXTOS_DO_VENCIMENTO.jaEstava(nome, desde, semNovo) : TEXTOS_DO_VENCIMENTO.resolvendo(nome, desde ?? 'hoje', semNovo);
+      if (doFiscal) await this.falar(quem.telefone, `${andando} ${TEXTOS_DO_VENCIMENTO.prazoDoFiscal}`);
+      else await this.falar(quem.telefone, b.acao === 'renovei' ? TEXTOS_DO_VENCIMENTO.renovei : andando);
       return true;
     } catch (err: any) {
       const code = err?.response?.code;
@@ -398,9 +404,15 @@ export class MisterVencimentosService implements OnModuleInit {
     }
   }
 
-  /** "Defesa entregue em 14/01, protocolo 123", do auto já resolvido na gaveta. Com o leitor desligado, nada da mig 617 é lido. */
+  /** O papel do fiscal com a Fiscalização ligada: é lá que ele se resolve. O suspeito, que pede Pix para uma pessoa, não é de fiscal nenhum, e fica em Vencimentos. */
+  private async ehDoFiscal(papelId: string, tipo: unknown): Promise<boolean> {
+    if (tipo !== 'auto_infracao' || !fiscalizacaoLigada()) return false;
+    return !linhas(await this.db.execute(sql`select 1 from vencimento_ficha f where f.papel_id = ${papelId}::uuid and f.suspeito`)).length;
+  }
+
+  /** "Defesa entregue em 14/01, protocolo 123", do auto já resolvido na gaveta. Com o leitor e a Fiscalização desligados, nada da mig 617 é lido. */
   private async encerrado(tenantId: string, papelId: string, hoje: string): Promise<string | null> {
-    if (!leitorLigado()) return null;
+    if (!leitorLigado() && !fiscalizacaoLigada()) return null;
     const [l] = linhas(await this.db.execute(sql`select ${sqlEncerramento} as e from vencimento_papel p where p.id = ${papelId}::uuid and p.tenant_id = ${tenantId}::uuid`));
     return encerramentoNaTela(l?.e, hoje)?.frase ?? null;
   }
@@ -435,7 +447,7 @@ export class MisterVencimentosService implements OnModuleInit {
       situacao: i.encerrado ? `resolvido: ${i.encerrado.frase}` : (NOME[i.situacao] ?? i.situacao),
       ...(i.emAndamento ? { emAndamento: true } : {}),
     }));
-    const semNovo = (i: any): boolean => leitorLigado() && semPapelNovo(i.tipo);
+    const semNovo = (i: any): boolean => semPapelNovo(i.tipo) && (leitorLigado() || (i.tipo === 'auto_infracao' && fiscalizacaoLigada()));
     const atencao = (r.itens as any[])
       .filter((i) => i.situacao === 'vencido' || i.situacao === 'passou')
       .slice(0, 8)

@@ -10,6 +10,7 @@ import { texto2 } from '@/components/ui/lista';
 import { toast } from '@/lib/toast';
 import { apiLeitor } from '@/lib/api-leitor';
 import { apiVencimentos, type CamposDoPapel, type OpcoesDeVencimentos, type PapelDetalhe, type PapelLido } from '@/lib/api-vencimentos';
+import { A_FOLGA_FICA_LA } from '@/lib/fiscalizacao';
 import { ACEITA_O_ARQUIVO, dataCheia, mensagemDoErro, tamanhoDoArquivo, ultimoDiaSeguro } from './partes';
 import { RegraEmDuasLinhas } from './regra-da-cidade';
 
@@ -76,6 +77,7 @@ export function GavetaGuardar({
   editar,
   preenchido,
   chegou,
+  comFiscalizacao = false,
   aoVoltarAoLeitor,
   aoFechar,
   aoGuardar,
@@ -85,6 +87,8 @@ export function GavetaGuardar({
   editar?: PapelDetalhe;
   preenchido?: Preenchido;
   chegou?: Chegou;
+  /** Com a Fiscalização ligada, é ela que conta o dia seguro do auto de infração. */
+  comFiscalizacao?: boolean;
   /** Com o papel que veio do leitor: "Voltar" às fotos dele, ou outro papel do começo. */
   aoVoltarAoLeitor?: (outroPapel: boolean) => void;
   aoFechar: () => void;
@@ -151,6 +155,7 @@ export function GavetaGuardar({
 
   const saude = tipoEscolhido?.categoria === 'saude';
   const reservado = !!tipoEscolhido?.soPresidente;
+  const contaLa = comFiscalizacao && tipo === 'auto_infracao';
   const pessoas = useMemo(() => opcoes.pessoas.filter((p) => !p.unidadeId || !unidadeId || p.unidadeId === unidadeId), [opcoes.pessoas, unidadeId]);
   const folgaN = /^\d{1,3}$/.test(folga.trim()) ? Number(folga.trim()) : null;
   const folgaRuim = folga.trim() !== '' && (folgaN === null || folgaN > 365);
@@ -665,7 +670,13 @@ export function GavetaGuardar({
           </section>
         )}
 
-        {tipoEscolhido && (
+        {tipoEscolhido && contaLa && (
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-bold">O último dia seguro</h3>
+            <p className={`text-sm ${texto2}`}>{A_FOLGA_FICA_LA}</p>
+          </section>
+        )}
+        {tipoEscolhido && !contaLa && (
           <section className="space-y-2">
             <h3 className="font-display text-base font-bold">O último dia seguro</h3>
             {seguro ? (

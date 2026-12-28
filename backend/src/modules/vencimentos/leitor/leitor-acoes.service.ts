@@ -5,6 +5,7 @@ import { AuthUser } from '../../../auth/auth-user';
 import { idDoAutor, nomeDoAutor } from '../../../common/autor-da-acao';
 import { exigirBooleano } from '../../../common/exigir';
 import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
+import { oEncerramentoMudou } from '../../fiscalizacao/alinhar';
 import { dataNaTela, type ComoEncerrou } from '../vencimentos.regras';
 import { VencimentosService, dataOpcional, erro, linhas, soOsCampos, textoOpcional, type Loja } from '../vencimentos.service';
 import { ajustesDoLeitor } from './ajustes-do-leitor';
@@ -124,6 +125,7 @@ export class LeitorAcoesService {
       );
       if (!e) throw this.mudou();
       await this.vencimentos.anotar(tx, user, p.id, 'encerrou', { como, dia, protocolo });
+      await oEncerramentoMudou(tx, user, p.id, { como, dia, protocolo });
       return { p, encerrado: encerramentoNaTela(e.encerrado, hoje)!, jaEstava: false };
     });
     if (!feito.jaEstava) await this.vencimentos.auditar(user, feito.p.unidadeId, 'vencimento.encerrou', feito.p.id, { como, dia, semProtocolo: !protocolo });
@@ -146,6 +148,7 @@ export class LeitorAcoesService {
                atualizado_em = clock_timestamp()
          where id = ${auto.id}::uuid and tenant_id = ${user.tenantId}::uuid`);
       await this.vencimentos.anotar(tx, user, auto.id, 'reabriu', { como: auto.encerrado.como, dia: auto.encerrado.dia });
+      await oEncerramentoMudou(tx, user, auto.id, null);
       return { p: auto, jaEstava: false };
     });
     if (!jaEstava) await this.vencimentos.auditar(user, p.unidadeId, 'vencimento.reabriu', p.id, {});
