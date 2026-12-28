@@ -5,7 +5,9 @@ import { Lock } from 'lucide-react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiDados } from '@/lib/api-dados-da-loja';
 import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
-import { ajustesNaTela, corpoDosAjustes, faltaOEmail, FOLGAS, GUARDAS_DO_COMBINADO, MESES_DE_NOVO, POR_ONDE_PEDEM, type AjustesDosDados } from '@/lib/dados-da-loja';
+import {
+  ajustesNaTela, corpoDosAjustes, faltaOEmail, FOLGAS, GUARDAS_DO_COMBINADO, MESES_DE_NOVO, POR_ONDE_PEDEM, type AjustesDosDados, type AvisoDoMister,
+} from '@/lib/dados-da-loja';
 import { toast } from '@/lib/toast';
 import { Parte } from '@/components/relatorios/bloco';
 import { useLeitura } from '@/components/relatorios/leitura';
@@ -13,10 +15,11 @@ import { Ajustes, alterados, type Ajuste, type GrupoDeAjustes, type Valores } fr
 import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
+import { DialogoDoContato } from './contato-do-advogado';
 
 // OS AJUSTES (protótipo `mockups/regem-dados-da-loja.html`, "Ajustes"), só do presidente: por onde as pessoas pedem, o cardápio oferecido primeiro, os
-// dias de folga e o combinado das câmeras. O que é da lei e o que é de quem decide aparece com o cadeado. No modelo de Configurações, com a barra do que
-// ainda não foi salvo.
+// dias de folga, o combinado das câmeras e quem ajuda a decidir se vazar. O que é da lei e o que é de quem decide aparece com o cadeado; o aviso do
+// Mister aparece como está agora, e se muda lá. No modelo de Configurações, com a barra do que ainda não foi salvo.
 
 const ID = 'dados-ajustes';
 
@@ -34,7 +37,24 @@ const fixo = (id: string, rotulo: string, valor: string, ajuda?: string): Ajuste
   ),
 });
 
-const gruposDe = (a: AjustesDosDados, porOnde: string): GrupoDeAjustes[] => [
+const COMO_AVISA: Record<Exclude<AvisoDoMister, 'sempre' | null>, string> = {
+  ligado: 'Ligado',
+  ninguem: 'Ligado, mas ninguém recebe. Ligue o seu WhatsApp em Mister › Pessoas.',
+  desligado: 'Desligado',
+};
+/** Um aviso do Mister, como está agora. O cadeado é só do que ninguém desliga; os outros se mudam na tela do Mister. */
+const doMister = (id: string, rotulo: string, como: AvisoDoMister, ajuda: string): Ajuste =>
+  como === 'sempre'
+    ? fixo(id, rotulo, 'Sempre avisa', ajuda)
+    : {
+        id,
+        rotulo,
+        ajuda: `${ajuda} Muda em Mister › Avisos e relatórios.`,
+        tipo: 'livre',
+        desenhar: () => <span className="block min-w-0 text-sm font-semibold">{como ? COMO_AVISA[como] : 'Não consegui ler agora'}</span>,
+      };
+
+const gruposDe = (a: AjustesDosDados, porOnde: string, aoVerOContato: () => void): GrupoDeAjustes[] => [
   {
     titulo: 'Pedidos',
     itens: [
@@ -83,6 +103,31 @@ const gruposDe = (a: AjustesDosDados, porOnde: string): GrupoDeAjustes[] => [
     ],
   },
   {
+    titulo: 'Se vazar',
+    itens: [
+      doMister('avisaDoCaso', 'Avisar você na hora', a.avisa.caso, 'Quando alguém da loja abre um caso. No seu horário de ficar quieto, logo depois dele.'),
+      {
+        id: 'advogado',
+        rotulo: 'Quem ajuda a decidir',
+        ajuda: 'O contato é o mesmo de Vencimentos.',
+        tipo: 'livre',
+        desenhar: () => (
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+            <span className="min-w-0 break-words font-semibold">{a.advogado ? (a.advogado.nome ?? 'Cadastrado, sem o nome') : 'Ninguém ainda'}</span>
+            <Button type="button" size="sm" variant="outline" onClick={aoVerOContato}>
+              {a.advogado ? 'Ver o contato' : 'Cadastrar'}
+            </Button>
+          </span>
+        ),
+      },
+      fixo('registroDoCaso', 'Guardar o registro do que aconteceu', '5 anos', 'Vale também para o caso em que a loja decide não avisar.'),
+    ],
+  },
+  {
+    titulo: 'Cópia de segurança',
+    itens: [doMister('avisaDaCopia', 'Avisar se a cópia parar', a.avisa.copia, 'Depois de 48 horas sem uma cópia conferida.')],
+  },
+  {
     titulo: 'Gerente',
     itens: [
       { id: 'gerenteCameras', rotulo: 'Cuida das câmeras da loja dele', ajuda: 'Diz onde tem câmera e acerta o que falta. Desligado, só o presidente.', tipo: 'chave' },
@@ -105,9 +150,10 @@ function Formulario({ dados, aoGravar, aoMudarPendentes }: { dados: AjustesDosDa
   const salvos: Valores = ajustesNaTela(dados);
   const [valores, setValores] = useState<Valores>(salvos);
   const [conferindo, setConferindo] = useState(false);
+  const [noContato, setNoContato] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  const grupos = gruposDe(dados, String(valores.porOnde));
+  const grupos = gruposDe(dados, String(valores.porOnde), () => setNoContato(true));
   const mudaram = alterados(grupos, valores, salvos);
   const pendentes = mudaram.length;
   useEffect(() => aoMudarPendentes(pendentes), [pendentes, aoMudarPendentes]);
@@ -168,6 +214,15 @@ function Formulario({ dados, aoGravar, aoMudarPendentes }: { dados: AjustesDosDa
         <p className={`mt-3 text-xs ${texto2}`}>
           Última mudança: {dados.quem}, em {dados.quando}.
         </p>
+      )}
+      {noContato && (
+        <DialogoDoContato
+          aoFechar={() => setNoContato(false)}
+          aoSalvar={(c) => {
+            aoGravar({ ...dados, advogado: { nome: c.escritorio } });
+            setNoContato(false);
+          }}
+        />
       )}
       {conferindo && (
         <Dialogo

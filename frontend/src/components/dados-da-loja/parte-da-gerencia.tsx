@@ -10,18 +10,31 @@ import { DialogoDoCodigo, DialogoDoDocumento, DialogoSeparei } from './dialogos-
 import { DialogoDoAcerto } from './dialogos-das-cameras';
 import { Linhas, NinguemPediu, Quadrinho } from './pecas';
 
-// A PARTE DA GERÊNCIA (CD-13): ver o documento de quem está na loja, separar o trecho da gravação, acertar as câmeras da loja dela, e saber que existe um
-// pedido. O servidor não manda a ela o que a loja tem da pessoa, nem o telefone, nem o nome de quem já não depende dela.
+// A PARTE DA GERÊNCIA (CD-13): fazer os passos do que sumiu ou vazou, ver o documento de quem está na loja, separar o trecho da gravação, acertar as
+// câmeras da loja dela, e saber que existe um pedido. O servidor não manda a ela o que a loja tem da pessoa, nem o telefone, nem o nome de quem já não
+// depende dela.
 
 const COM = { voce: { tom: 'aviso', rotulo: 'Falta a sua parte' }, presidente: { tom: 'info', rotulo: 'Com o presidente' }, feito: { tom: 'ok', rotulo: 'Feito' } } as const;
 type Qual = 'documento' | 'codigo' | 'separei';
 
-export function ParteDaGerencia({ dados, botao, aoMudar, aoIrParaCameras }: { dados: ListaDaGerencia; botao: React.ReactNode; aoMudar: () => void; aoIrParaCameras: () => void }) {
+export function ParteDaGerencia({
+  dados,
+  botoes,
+  aoMudar,
+  aoIrParaCameras,
+  aoIrParaVazou,
+}: {
+  dados: ListaDaGerencia;
+  botoes: React.ReactNode;
+  aoMudar: () => void;
+  aoIrParaCameras: () => void;
+  aoIrParaVazou: (caso: string) => void;
+}) {
   const [aberto, setAberto] = useState<{ qual: Qual; parte: Parte } | null>(null);
   const [acerto, setAcerto] = useState<Acerto | null>(null);
   if (!dados.loja) return <Faixa tom="info">Escolha a sua loja no alto da tela para ver a parte dela.</Faixa>;
-  const n = dados.partes.length + dados.cameras.length;
-  if (!dados.pedidos.length && !n) return <NinguemPediu botao={botao} />;
+  const n = dados.casos.length + dados.partes.length + dados.cameras.length;
+  if (!dados.pedidos.length && !n) return <NinguemPediu botao={botoes} />;
 
   // A lista pode ter sido lida de novo com o diálogo aberto: vale a versão de agora.
   const parte = aberto && (dados.partes.find((p) => p.id === aberto.parte.id) ?? aberto.parte);
@@ -35,6 +48,17 @@ export function ParteDaGerencia({ dados, botao, aoMudar, aoIrParaCameras }: { da
         <Quadrinho id="dados-sua-parte" titulo="A sua parte" vazio={null}>
           <Linhas
             itens={[
+              // O que sumiu vem na frente: enquanto o Regem está aberto no aparelho, cada minuto conta.
+              ...dados.casos.map((c) => ({
+                chave: c.id,
+                titulo: c.nome,
+                texto: c.texto,
+                lado: (
+                  <Button type="button" size="sm" className={BOTAO_DO_PE} aria-label={`Ver os passos: ${c.nome}`} onClick={() => aoIrParaVazou(c.id)}>
+                    Ver os passos
+                  </Button>
+                ),
+              })),
               ...dados.partes.map((p) => ({
                 chave: p.id,
                 titulo: p.titulo,
@@ -80,7 +104,7 @@ export function ParteDaGerencia({ dados, botao, aoMudar, aoIrParaCameras }: { da
           <h2 id="dados-na-loja" className="font-display text-base font-bold">
             Pedidos na sua loja
           </h2>
-          {botao}
+          {botoes}
         </div>
         {dados.pedidos.length ? (
           <Linhas itens={dados.pedidos.map((p) => ({ chave: p.id, titulo: p.titulo, texto: p.texto, lado: <Selo tom={COM[p.com].tom}>{COM[p.com].rotulo}</Selo> }))} />

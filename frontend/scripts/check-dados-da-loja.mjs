@@ -1,8 +1,8 @@
-// Confere Configurações › Dados e câmeras (`src/lib/dados-da-loja.ts`, `src/lib/cameras-da-loja.ts` e `src/lib/api-dados-da-loja.ts`; protótipo
+// Confere Configurações › Dados e câmeras (`src/lib/dados-da-loja.ts`, `cameras-da-loja.ts`, `casos-da-loja.ts` e `api-dados-da-loja.ts`; protótipo
 // `regem-dados-da-loja`, CD-1 a CD-14; migs 624 e 634): as listas da tela contra as do servidor, com os nomes (V74); cada chamada do cliente contra a
 // rota e o DTO dela (o caminho existe, e o corpo leva todos os campos obrigatórios e nenhum a mais — V100, V158); toda ação que o servidor devolve tem
-// onde aparecer na gaveta; a gaveta das câmeras, campo a campo; os códigos de recusa que a tela trata; os caminhos de menu dos textos (V65); a página
-// da cópia, aberta com o código (V127); e o "por onde pedir", que o cardápio e a página de vagas mostram.
+// onde aparecer; a gaveta das câmeras e a do caso de vazamento, campo a campo; os códigos de recusa que a tela trata; os caminhos de menu dos textos
+// (V65); a página da cópia, aberta com o código (V127); e o "por onde pedir", que o cardápio e a página de vagas mostram.
 // Uso: npm run check:dados-da-loja
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,13 +21,15 @@ const tmp = mkdtempSync(join(tmpdir(), 'check-dados-da-loja-'));
 
 const ler = (arquivo) => readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
 const fonteDe = (arquivo) => ts.createSourceFile(arquivo, ler(arquivo), ts.ScriptTarget.ES2022, true);
-/** Os textos de um `export type NOME = 'a' | 'b'`. */
+/** Os textos de um `export type NOME = 'a' | 'b'`, ou os do campo de uma interface ("NOME.campo"). */
 function uniaoDe(arquivo, nome) {
-  let lista = null;
+  const [tipo, campo] = nome.split('.');
+  let achado = null;
   fonteDe(arquivo).forEachChild((n) => {
-    if (ts.isTypeAliasDeclaration(n) && n.name.text === nome)
-      lista = (ts.isUnionTypeNode(n.type) ? n.type.types : [n.type]).map((t) => (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal) ? t.literal.text : null));
+    if (campo ? !ts.isInterfaceDeclaration(n) : !ts.isTypeAliasDeclaration(n)) return;
+    if (n.name.text === tipo) achado = campo ? n.members.find((m) => m.name?.getText() === campo)?.type : n.type;
   });
+  const lista = achado && (ts.isUnionTypeNode(achado) ? achado.types : [achado]).map((t) => (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal) ? t.literal.text : null));
   assert.ok(lista && !lista.includes(null), `${nome} em ${arquivo}: só textos`);
   return lista;
 }
@@ -45,12 +47,15 @@ function camposDoDto(classe) {
   assert.ok(campos, `${classe} não está nos DTOs`);
   return campos;
 }
-/** As rotas de um controlador, "MÉTODO /caminho". */
+/** As rotas de cada controlador do arquivo, "MÉTODO /caminho": cada um com o prefixo dele. */
 function rotasDe(arquivo) {
-  const texto = ler(arquivo);
-  const base = /@Controller\('([^']+)'\)/.exec(texto)?.[1];
-  assert.ok(base, `o prefixo de ${arquivo}`);
-  return [...texto.matchAll(/^ {2}@(Get|Post|Put|Patch|Delete)\((?:'([^']*)')?\)/gm)].map(([, m, c]) => `${m.toUpperCase()} /${base}${c ? `/${c}` : ''}`);
+  const [, ...cada] = ler(arquivo).split(/^(?=@Controller\()/m);
+  assert.ok(cada.length, `nenhum controlador em ${arquivo}`);
+  return cada.flatMap((texto) => {
+    const base = /^@Controller\('([^']+)'\)/.exec(texto)?.[1];
+    assert.ok(base, `o prefixo de ${arquivo}`);
+    return [...texto.matchAll(/^ {2}@(Get|Post|Put|Patch|Delete)\((?:'([^']*)')?\)/gm)].map(([, m, c]) => `${m.toUpperCase()} /${base}${c ? `/${c}` : ''}`);
+  });
 }
 /** O módulo em JavaScript, no rascunho, com os vizinhos trocados pelos que já estão lá. */
 async function abrir(nome, arquivo, vizinhos = {}) {
@@ -66,7 +71,9 @@ const trechos = (pasta) => readdirSync(pasta, { withFileTypes: true }).flatMap((
 
 try {
   // O servidor de verdade nas contas puras: só o calendário, que esta conferência não usa, fica de fora.
-  writeFileSync(join(tmp, 'calendario.mjs'), ['somarDias', 'somarMeses', 'diaDaSemana', 'diasEntre', 'eventosDaRegra'].map((f) => `export const ${f} = () => { throw new Error('o calendário não entra nesta conferência'); };`).join('\n'));
+  const deFora = (nomes, porque) => nomes.map((f) => `export const ${f} = () => { throw new Error('${porque} não entra nesta conferência'); };`).join('\n');
+  writeFileSync(join(tmp, 'calendario.mjs'), deFora(['somarDias', 'somarMeses', 'diaDaSemana', 'diasEntre', 'eventosDaRegra', 'somarExpedientes'], 'o calendário'));
+  writeFileSync(join(tmp, 'quem-abre.mjs'), deFora(['abre'], 'o perfil'));
   const s = await abrir('regras', join(porta, 'dados.regras.ts'), { '../../common/data': 'calendario', '../perfil-cliente/calendario-regra': 'calendario' });
   await abrir('br', join(front, 'lib', 'br.ts'));
   const c = await abrir('dados', join(front, 'lib', 'dados-da-loja.ts'), { './br': 'br' });
@@ -103,6 +110,30 @@ try {
   const numeroDe = (arquivo, nome) => Number(new RegExp(`const ${nome} = (\\d+)`).exec(ler(arquivo))?.[1]);
   for (const nome of ['MAX_CAMERAS', 'MAX_DE_QUEM_VE']) assert.equal(cam[nome], numeroDe(dtoDasCameras, nome), nome);
   assert.equal(numeroDe(telaDasCameras, 'GUARDA_MAX'), s.GUARDA_MAX, 'quantos dias o gravador pode guardar');
+
+  // ── Se vazar: o que houve, o aparelho, os grupos de dado, os passos, as perguntas e como cada coisa saiu são os do servidor ──
+  const [telaDosCasos, regrasDoVazamento, casoLido, frasesDoCaso] = [join(front, 'lib', 'casos-da-loja.ts'), ...['vazamento.regras.ts', 'caso-lido.ts', 'caso.frases.ts'].map((a) => join(porta, a))];
+  const v = await abrir('casos', telaDosCasos, { './dados-da-loja': 'dados' });
+  const sv = await abrir('vazamento', regrasDoVazamento, {
+    '../../common/data': 'calendario', '../governo/governo.dias': 'calendario', '../perfil-cliente/calendario-regra': 'calendario', '../vencimento-regras/vencimento-regras': 'calendario',
+    './dados.regras': 'regras', './quem-abre': 'quem-abre',
+  });
+  assert.deepEqual(v.O_QUE_HOUVE.map((x) => [x.v, x.rotulo]), sv.O_QUE_HOUVE.map((x) => [x, sv.NOME_DO_QUE_HOUVE[x]]), 'o que houve, na ordem, com o nome');
+  assert.deepEqual(v.GRUPOS.map((x) => [x.v, x.rotulo]), sv.GRUPOS.map((g) => [g, sv.NOME_DO_GRUPO[g]]), 'que dado dava para ver, na ordem, com o nome');
+  for (const [nome, lista] of [['Aparelho', v.APARELHOS], ['Como', v.COMOS], ['AvisouPor', v.AVISOU_POR]]) assert.deepEqual(lista.map((x) => x.v), uniaoDe(casoLido, nome), `as escolhas de ${nome}`);
+  for (const [daTela, arquivo, doServidor = daTela] of [
+    ...['OQueHouve', 'GrupoDeDado', 'PassoDoRegem', 'PassoDaLoja', 'PerguntaId', 'Resposta'].map((n) => [n, regrasDoVazamento]),
+    ...['Aparelho', 'Como', 'AvisouPor', 'AnexoDoCaso.tipo', 'EnvioDoCaso.porOnde'].map((n) => [n, casoLido]),
+    ['EnvioDoCaso.situacao', casoLido, 'SituacaoDoEnvio'], ['EnvioDoCaso.para', casoLido, 'ParaOnde'], ['CasoDoPresidente.situacao', regrasDoVazamento, 'SituacaoDoCaso'], ['AcaoDoCaso', frasesDoCaso],
+  ])
+    assert.deepEqual(ordenada(uniaoDe(telaDosCasos, daTela)), ordenada(uniaoDe(arquivo, doServidor)), daTela);
+  // Cada ação tem o diálogo dela, e as duas que não descem ao pé têm o botão no quadro. Os passos do Regem não passam pelo "Já fiz".
+  const oCaso = ler(join(front, 'components', 'dados-da-loja', 'o-caso.tsx'));
+  const acoesDoCaso = uniaoDe(frasesDoCaso, 'AcaoDoCaso');
+  for (const a of acoesDoCaso) assert.ok(a === 'registro' ? oCaso.includes("a === 'registro' ? void baixar(") : oCaso.includes(`case '${a}':`), `o caso abre "${a}"`);
+  assert.deepEqual(acoesDoCaso.filter((a) => !v.acoesDoPeDoCaso([a]).length).sort(), ['dms', 'responder'], 'as que ficam no quadro delas');
+  for (const a of ['dms', 'responder']) assert.ok(oCaso.includes(`onClick={() => aoAbrir({ qual: '${a}' })}`), `"${a}" tem o botão no quadro`);
+  for (const p of sv.PASSOS_DO_REGEM) assert.ok(oCaso.includes(`aberto.passo.id === '${p}'`), `o passo "${p}" tem o diálogo dele`);
 
   // ── Toda ação que o servidor devolve tem onde aparecer na gaveta ──
   const gaveta = ler(join(front, 'components', 'dados-da-loja', 'gaveta-do-pedido.tsx'));
@@ -178,6 +209,18 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   const base = 'GET /dados-da-loja';
   const post = (acao) => `POST /dados-da-loja/pedidos/:id/${acao}`;
   const AJUSTES = { porOnde: 'dois', email: 'a@loja.invalid', oferecerCardapio: false, folgaDias: '3', guardaImagemDias: '15', perguntarMeses: '12', gerenteCameras: false };
+  // Dois casos: o celular furtado, com tudo dito, e o dado que foi à pessoa errada. Em cada um, o que sobrou de outra escolha, para ver que não vai.
+  const doCaso = (acao) => `POST /dados-da-loja/casos/:id/${acao}`;
+  const emBranco = { ...v.casoEmBranco([{ id: 'l1' }]), soubeDia: HOJE, soubeHora: '08:05' };
+  const sumiu = {
+    ...emBranco, oQue: 'aparelho', aparelho: 'celular', como: 'furtado', foiDia: HOJE, foiHora: '07:50', usavaId: 'p1', equipamentoId: 'e1', whatsappNele: 'sim', descricao: ' sobrou ', dados: ['notas'], quantas: '3',
+  };
+  const errada = { ...emBranco, oQue: 'pessoa_errada', descricao: ' A planilha foi ao grupo errado. ', dados: ['clientes', 'notas'], quantas: '40', aparelho: 'tablet', como: 'perdido', usavaId: 'p1', whatsappNele: 'nao' };
+  const PASSO = { dia: HOJE, hora: '08:40', numero: '' };
+  const AVISO = { pessoas: true, anpd: true, dia: HOJE, numero: ' 00261.000001 ', receberam: '1167', porOnde: 'varios' };
+  const AO_ADVOGADO = { versao, texto: 'Sumiu um celular da loja.', escrito: 'enviar 12', pin };
+  const NAO_AVISAR = { versao, motivo: 'O aparelho estava bloqueado e voltou no mesmo dia.', pin };
+  const CONTATO = { escritorio: null, whatsapp: '(11) 90000-0000', email: 'a@loja.invalid', visto: 'a1b2', pin };
   /** [a chamada, a rota, o DTO, quais campos opcionais vão] */
   const CASOS = [
     [() => apiDados.listar(), `${base}/pedidos`, null, []],
@@ -226,12 +269,44 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
     [() => apiDados.folha(), `${base}/folha`, null, []],
     [() => apiDados.conferiFolha('a1b2'), 'POST /dados-da-loja/folha/conferi', 'ConferiFolhaDto', []],
     [() => apiDados.baixarFolha(), `${base}/folha/pdf`, null, []],
+    [() => apiDados.casos(), `${base}/casos`, null, []],
+    [() => apiDados.opcoesDoCaso('l1'), `${base}/casos/opcoes`, 'OpcoesDoCasoDto', ['lojaId']],
+    [() => apiDados.abrirCaso(v.corpoDoCaso(sumiu, 'k')), 'POST /dados-da-loja/casos', 'NovoCasoDto', ['lojaId', 'foiDia', 'foiHora', 'aparelho', 'como', 'usavaId', 'equipamentoId', 'whatsappNele']],
+    [() => apiDados.abrirCaso(v.corpoDoCaso(errada, 'k')), 'POST /dados-da-loja/casos', 'NovoCasoDto', ['lojaId', 'descricao', 'dados', 'quantas']],
+    [() => apiDados.caso('x1'), `${base}/casos/:id`, null, []],
+    [() => apiDados.passoFeito('x1', v.corpoDoPasso(versao, 'chip', PASSO), null), doCaso('passo'), 'PassoFeitoDto', []],
+    [() => apiDados.passoFeito('x1', v.corpoDoPasso(versao, 'boletim', { ...PASSO, numero: ' 1234/2027 ' }), foto), doCaso('passo'), 'PassoFeitoDto', ['numero', 'arquivo']],
+    [() => apiDados.desmarcarPasso('x1', versao, 'chip'), doCaso('desmarcar'), 'DesmarcarPassoDto', []],
+    [() => apiDados.tirarDosAparelhos('x1', versao), doCaso('sessoes'), 'SoAVersaoDto', []],
+    [() => apiDados.desligarAparelho('x1', versao), doCaso('aparelho'), 'DesligarAparelhoDto', []],
+    [() => apiDados.desligarAparelho('x1', versao, 'Servidor do Centro'), doCaso('aparelho'), 'DesligarAparelhoDto', ['nome']],
+    [() => apiDados.conferirOPin('x1', versao), doCaso('pins'), 'SoAVersaoDto', []],
+    [() => apiDados.fotosDoAparelho('x1', versao, true), doCaso('fotos'), 'FotosDoAparelhoDto', []],
+    [() => apiDados.responderPerguntas('x1', versao, { saude: 'sim' }), doCaso('respostas'), 'ResponderDto', []],
+    [() => apiDados.corrigirCaso('x1', v.corpoDaCorrecao(sumiu, versao)), doCaso('corrigir'), 'CorrigirCasoDto', []],
+    [() => apiDados.avisarADms('x1', versao), doCaso('dms'), 'SoAVersaoDto', []],
+    // Por e-mail quem manda é o Regem: vão a frase e o PIN. Pelo WhatsApp só abre a conversa.
+    [() => apiDados.mandarPorEmail('x1', AO_ADVOGADO), doCaso('advogado'), 'MandarAoAdvogadoDto', ['escrito', 'pin']],
+    [() => apiDados.abrirNoWhatsapp('x1', versao, AO_ADVOGADO.texto), doCaso('advogado'), 'MandarAoAdvogadoDto', []],
+    [() => apiDados.jaAvisei('x1', v.corpoDoAviso(versao, { ...AVISO, numero: '', receberam: '', porOnde: '' }), null), doCaso('avisei'), 'JaAviseiDto', []],
+    [() => apiDados.jaAvisei('x1', v.corpoDoAviso(versao, AVISO), foto), doCaso('avisei'), 'JaAviseiDto', ['numero', 'receberam', 'porOnde', 'arquivo']],
+    [() => apiDados.naoAvisar('x1', NAO_AVISAR), doCaso('nao-avisar'), 'NaoAvisarDto', []],
+    [() => apiDados.naoAvisar('x1', { ...NAO_AVISAR, quemAjudou: 'Dr. Exemplo' }), doCaso('nao-avisar'), 'NaoAvisarDto', ['quemAjudou']],
+    [() => apiDados.jaDeclarei('x1', versao, HOJE, null), doCaso('declarei'), 'DeclareiDto', []],
+    [() => apiDados.jaDeclarei('x1', versao, HOJE, foto), doCaso('declarei'), 'DeclareiDto', ['arquivo']],
+    [() => apiDados.jaCompletei('x1', versao, HOJE), doCaso('completei'), 'CompleteiDto', []],
+    [() => apiDados.baixarRegistro('x1', 12), `${base}/casos/:id/registro`, null, []],
+    [() => apiDados.baixarAnexoDoCaso('x1', 'a1', 'boletim-caso-12'), `${base}/casos/:id/anexos/:anexoId`, null, []],
+    [() => apiDados.advogado(), `${base}/advogado`, null, []],
+    [() => apiDados.salvarAdvogado(CONTATO), 'PUT /dados-da-loja/advogado', 'SalvarAdvogadoDto', []],
     [() => publica.verCopia('e1'), 'GET /publico/dados/:endereco', null, []],
     [() => publica.abrirCopia('e1', 'K7PX-9MTR'), 'POST /publico/dados/:endereco/abrir', 'AbrirCopiaDto', []],
   ];
   /** As portas em que um arquivo pode ir junto: ele chega ao lado dos campos, e não é um deles. */
-  const COM_ARQUIVO = { EntregarGravacaoDto: 'dados-da-loja.controller.ts', AcertarCameraDto: 'cameras.controller.ts' };
-  for (const onde of Object.values(COM_ARQUIVO)) assert.ok(ler(join(porta, onde)).includes('@UseInterceptors(...ENVIO_DA_ADMISSAO)'), `${onde}: o arquivo entra pelo mesmo envio dos papéis da admissão`);
+  const COM_ARQUIVO = ['EntregarGravacaoDto', 'AcertarCameraDto', 'PassoFeitoDto', 'JaAviseiDto', 'DeclareiDto'];
+  const cadaPorta = controladores.flatMap((a) => ler(a).split('\n\n'));
+  for (const classe of COM_ARQUIVO)
+    assert.ok(cadaPorta.some((p) => p.includes(`lerPelaPorta(${classe}, corpo)`) && p.includes('@UseInterceptors(...ENVIO_DA_ADMISSAO)')), `${classe}: o arquivo entra pelo mesmo envio dos papéis da admissão`);
   assert.ok(ler(join(back, 'modules', 'admissao', 'arquivo-da-admissao.ts')).includes("FileInterceptor('arquivo'"), 'o campo do arquivo é o que a porta espera');
   const caminho = (rota) => new RegExp(`^${rota.replace(/^\w+ /, '').replace(/:\w+/g, '[^/?]+')}$`);
   for (const [chamar, rota, classe, opcionais] of CASOS) {
@@ -247,7 +322,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
       assert.ok(!consulta && Object.keys(corpo ?? {}).length === 0, `${rota}: não leva nada`);
       continue;
     }
-    const campos = { ...camposDoDto(classe), ...(COM_ARQUIVO[classe] ? { arquivo: false } : {}) };
+    const campos = { ...camposDoDto(classe), ...(COM_ARQUIVO.includes(classe) ? { arquivo: false } : {}) };
     const mandados = consulta ? [...new URLSearchParams(consulta).keys()] : Object.keys(corpo);
     const obrigatorios = Object.keys(campos).filter((k) => campos[k]);
     assert.deepEqual(ordenada(mandados), ordenada([...obrigatorios, ...opcionais]), `${rota}: os campos que vão e os de ${classe}`);
@@ -307,6 +382,33 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   assert.equal(cam.pedeNome({ ...nomes[2], comNome: true }, nomes), true, 'o campo que apareceu não some enquanto a pessoa escreve');
   assert.deepEqual(['dizer_onde', 'dizer_quem', 'virei', 'placa'].map((tipo) => cam.soFaltaDizer({ tipo })), [true, true, false, false]);
 
+  // ── O caso de vazamento: cada escolha leva só o que é dela, e "Corrigir" sem mexer devolve os fatos como estão ──
+  const SOUBE = { chave: 'k', lojaId: 'l1', soubeDia: HOJE, soubeHora: '08:05' };
+  assert.deepEqual(v.corpoDoCaso(sumiu, 'k'), { ...SOUBE, oQue: 'aparelho', foiDia: HOJE, foiHora: '07:50', aparelho: 'celular', como: 'furtado', usavaId: 'p1', equipamentoId: 'e1', whatsappNele: true });
+  assert.deepEqual(v.corpoDoCaso(errada, 'k'), { ...SOUBE, oQue: 'pessoa_errada', descricao: 'A planilha foi ao grupo errado.', dados: ['clientes', 'notas'], quantas: 40 });
+  assert.deepEqual(v.corpoDoCaso({ ...sumiu, oQue: 'whatsapp', foiHora: '' }, 'k'), { ...SOUBE, oQue: 'whatsapp' }, 'o dia sem a hora não vai pela metade');
+  const naoSabe = v.corpoDoCaso({ ...sumiu, usavaId: v.NINGUEM, equipamentoId: '', whatsappNele: 'nao_sei' }, 'k');
+  assert.deepEqual(['usavaId', 'equipamentoId', 'whatsappNele'].filter((k) => k in naoSabe), [], 'o que ninguém sabe não vai como resposta');
+  const nada = { foiDia: null, foiHora: null, descricao: null, usavaId: null, equipamentoId: null, whatsappNele: null, dados: [], quantas: null };
+  for (const corrige of [{ ...nada, soubeDia: HOJE, soubeHora: '08:05' }, { ...nada, soubeDia: HOJE, soubeHora: '08:05', foiDia: HOJE, foiHora: '07:50', usavaId: 'p1', whatsappNele: false }, { ...nada, soubeDia: HOJE, soubeHora: '08:05', descricao: 'Foi ao grupo errado.', dados: ['clientes'], quantas: 40 }])
+    assert.deepEqual(v.corpoDaCorrecao(v.formDoCaso({ oQue: 'aparelho', aparelho: 'celular', como: 'perdido', lojaId: 'l1', ...corrige }), versao), { versao, ...corrige });
+  const faltaNoCaso = (de, campos = {}) => Object.keys(v.faltaNoCaso({ ...de, ...campos }, HOJE));
+  assert.deepEqual([faltaNoCaso(sumiu), faltaNoCaso(errada), faltaNoCaso({ ...emBranco, oQue: 'whatsapp' })], [[], [], []]);
+  assert.deepEqual(faltaNoCaso(v.casoEmBranco([{ id: 'l1' }, { id: 'l2' }])), ['lojaId', 'oQue', 'soube'], 'com duas lojas, a pessoa escolhe');
+  assert.deepEqual(faltaNoCaso(sumiu, { aparelho: null, como: null, usavaId: '' }), ['aparelho', 'como', 'usavaId'], 'quem usava nunca vem escolhido');
+  assert.deepEqual(faltaNoCaso(sumiu, { usavaId: v.NINGUEM }), [], '"Ninguém, ou não sei" é resposta');
+  for (const soube of [{ soubeHora: '' }, { soubeDia: '2027-05-21' }]) assert.deepEqual(faltaNoCaso(emBranco, { oQue: 'whatsapp', ...soube }), ['soube'], JSON.stringify(soube));
+  for (const foi of [{ foiHora: '' }, { foiHora: '08:06' }]) assert.deepEqual(faltaNoCaso(sumiu, foi), ['foi'], JSON.stringify(foi));
+  assert.deepEqual([faltaNoCaso(errada, { oQue: 'outro', descricao: ' ' }), faltaNoCaso(errada, { descricao: '' }), faltaNoCaso(errada, { descricao: 'ab' }), faltaNoCaso(errada, { quantas: '0' })], [['descricao'], [], ['descricao'], ['quantas']]);
+  // "Já avisei": o que é das pessoas só vai com elas marcadas; o número, com a ANPD.
+  assert.deepEqual(v.corpoDoAviso(versao, { ...AVISO, pessoas: false }), { versao: '3', pessoas: 'false', anpd: 'true', dia: HOJE, numero: '00261.000001' });
+  assert.deepEqual(v.corpoDoAviso(versao, { ...AVISO, anpd: false }), { versao: '3', pessoas: 'true', anpd: 'false', dia: HOJE, receberam: '1167', porOnde: 'varios' });
+  const perguntas = [{ id: 'saude', resposta: 'sim' }, { id: 'cartao', resposta: null }];
+  assert.deepEqual([v.respostasQueMudaram(perguntas, { saude: 'sim', cartao: null }), v.respostasQueMudaram(perguntas, { saude: null, cartao: 'nao' })], [{}, { saude: null, cartao: 'nao' }], 'vai só o que mudou, e o nulo tira a resposta');
+  // O endereço que o aviso abre: só o id de verdade.
+  const ID = '0d9f3a1e-5b6c-4d7e-8f90-1a2b3c4d5e6f';
+  assert.deepEqual([[`caso=${ID}`, 'caso'], [`caso=${ID}`, 'pedido'], ['caso=x1', 'caso'], ['', 'caso']].map(([q, qual]) => c.idDoEndereco(new URLSearchParams(q), qual)), [ID, null, null, null]);
+
   // ── O que falta em cada formulário ──
   const falta = (campos) => Object.keys(c.faltaNoPedido({ ...comTelefone, ...campos }, HOJE));
   assert.deepEqual(falta({}), []);
@@ -363,7 +465,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
 
   // ── Os arquivos das telas ──
   const telas = [
-    ...['dados-da-loja.ts', 'cameras-da-loja.ts', 'api-dados-da-loja.ts', 'api-copia-publica.ts', 'pedir-dados.ts'].map((a) => join(front, 'lib', a)),
+    ...['dados-da-loja.ts', 'cameras-da-loja.ts', 'casos-da-loja.ts', 'api-dados-da-loja.ts', 'api-copia-publica.ts', 'pedir-dados.ts'].map((a) => join(front, 'lib', a)),
     ...['dados-da-loja', 'copia-publica'].flatMap((p) => trechos(join(front, 'components', p))),
     ...trechos(join(front, 'app', 'dados-da-loja')),
     ...trechos(join(front, 'app', 'd')),
@@ -390,9 +492,14 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   assert.match(menu, /\{ href: '\/dados-da-loja', label: 'Dados e câmeras',[^}]*soGestao: true, soNuvem: true \}/, 'o item do menu, só da gestão e só na nuvem');
   /** O item de um grupo do menu, pelo nome dos dois. */
   const noMenu = (grupo, item) => () => menu.includes(`label: '${grupo}'`) && menu.includes(`label: '${item}'`);
+  /** Uma parte da tela do Mister, pelo nome que ela tem lá. */
+  const noMister = (parte) => () => menu.includes("label: 'Mister'") && ler(join(front, 'app', 'mister', 'page.tsx')).includes(`: '${parte}'`);
   const ONDE = {
+    'Mister › Avisos e relatórios': noMister('Avisos e relatórios'),
+    'Mister › Pessoas': noMister('Pessoas'),
     'Configurações › Dados e câmeras': noMenu('Configurações', 'Dados e câmeras'),
     'Configurações › Loja': noMenu('Configurações', 'Loja'),
+    'Configurações › Equipamentos': noMenu('Configurações', 'Equipamentos'),
     'Configurações › Servidor local': noMenu('Configurações', 'Servidor local'),
     'Configurações › Acessos & perfis': noMenu('Configurações', 'Acessos & perfis'),
     'Financeiro › Notas fiscais': noMenu('Financeiro', 'Notas fiscais'),
@@ -401,8 +508,8 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
     'Cadastros › Colaboradores': () => menu.includes("label: 'Cadastros'") && /titulo: 'Colaboradores'/.test(ler(join(front, 'components', 'cadastros', 'build-secoes.ts'))),
   };
   const citados = new Set();
-  const doMister = ler(join(back, 'modules', 'mister', 'mister-avisos-dados-da-loja.ts'));
-  for (const texto of [...telas.map(ler), servidor, doMister])
+  const doMister = ['mister-avisos-dados-da-loja.ts', 'mister-avisos-dos-casos.ts'].map((a) => ler(join(back, 'modules', 'mister', a)));
+  for (const texto of [...telas.map(ler), servidor, ...doMister])
     for (const linha of texto.replaceAll('&quot;', '"').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)))
       for (const [achado] of linha.matchAll(/(Configurações|Cadastros|Pessoas|Atendimento|Delivery|Mister|Financeiro|Estoque) › [A-ZÀ-Ú][^."'`<>,;:(){}]*/g)) citados.add(achado.trim());
   assert.ok(citados.size >= 3, 'achei os caminhos citados');
