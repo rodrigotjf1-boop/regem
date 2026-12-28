@@ -22,6 +22,25 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Dados pessoais e câmeras da loja, fases CD2 a CD4: as câmeras de cada loja, a folha do que ela guarda, o caso do que sumiu ou vazou, e o pedido pela
+  conversa (28/12; mig 634, só nuvem; instruções do atendente .f100) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, sem chave para ligar, e a
+  loja não instala nada por causa dela.** **A 634 entra na nuvem ANTES do merge:** o cardápio digital lê três colunas novas de `dados_ajuste`. No servidor da loja
+  a tela não existe; o único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as nove tabelas novas (V21): vai junto no próximo
+  `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  **Em Configurações › Dados e câmeras entram três partes.** **Câmeras** (o presidente e o gerente da loja): onde tem câmera, quem vê, por quantos dias o gravador
+  guarda, o som, a placa para imprimir e o que falta acertar. O Regem não vê, não recebe e não guarda imagem de câmera, e recusa câmera em banheiro, vestiário,
+  provador e dormitório. **Vazou** (os dois): o celular, o tablet ou o computador que sumiu, o WhatsApp clonado e o dado que foi parar com a pessoa errada, com os
+  passos na ordem, os prazos e, só para o presidente, a decisão com o advogado, os textos prontos e o registro de 5 anos. **O que a loja guarda** (só o presidente):
+  a folha por tipo de dado, também em PDF, com a cópia de segurança e as notas do mês numa linha por loja.
+  **Três avisos novos do Mister, ligados de fábrica** (Mister › Avisos e relatórios, em "Documentos e dinheiro"): "Sumiu um aparelho ou vazou um dado", "Conferir
+  as câmeras da loja" e "Conferir a folha do que a loja guarda". São avisos comuns: dá para desligar, e eles respeitam o horário de ficar quieto.
+  **No WhatsApp da loja, o atendente passa a atender quem fala dos próprios dados:** oferece o caminho do cardápio (Sua conta › Perfil › Excluir conta) e, se a
+  pessoa não quiser, anota o pedido em Dados e câmeras. Antes, chamava a equipe na hora. SAIR continua sendo SAIR. **O Mister** responde pelas câmeras, pelos pedidos
+  e pelos casos, sem o nome de ninguém, e anota um pedido ou abre um caso com o toque de quem pediu.
+  **Para começar:** (1) em cada loja, abrir Câmeras, dizer se tem câmera e imprimir a placa; (2) em Ajustes, pôr o contato do advogado (é o mesmo de Vencimentos ›
+  Caixas do governo › Ajustes); (3) conferir a folha uma vez; (4) no Console, depois do deploy, rodar a avaliação do atendente (`.f100`, 96 situações) e a do Mister
+  (14 perguntas novas). Sem variável nova no serviço, sem `.zip` e sem APK.
+
 - **As peças da semana: a API, o tempo real, a tela e a conferência do GitHub (28/12; as atualizações do Dependabot #1945 a
   #1948 num PR só, com o `ws`; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge e, na loja, com o
   próximo `.zip`.** Nada muda para quem usa. O NestJS de 11.2.14 a 11.2.15, o `ws` (o tempo real) de 8.23.2 a 8.23.4, o SDK da IA
