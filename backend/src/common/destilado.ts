@@ -73,7 +73,7 @@ export interface Prova {
 }
 
 const CHAVE_ERRADA = {
-  tamanho: 'a chave da nota tem 44 números. Confira se faltou ou sobrou algum.',
+  tamanho: 'a chave da nota tem 44 números. Se o CNPJ de quem vendeu tem letras, elas entram também. Confira se faltou ou sobrou algum.',
   digito: 'a chave da nota não confere. Leia de novo os 44 números embaixo do código de barras.',
   modelo: 'esta chave não é de uma nota de compra. Use a da nota que veio com a bebida.',
 } as const;

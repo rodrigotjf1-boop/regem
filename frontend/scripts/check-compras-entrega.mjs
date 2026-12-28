@@ -28,7 +28,7 @@ const camposDoDto = dtosDe(
 const gravadas = (nome) => JSON.parse(readFileSync(join(aqui, '..', 'roteiros', `${nome}-respostas.json`), 'utf8'));
 
 try {
-  const LIBS = ['br', 'conversao-unidade', 'catalogo-gestao', 'compras-prontas', 'envio-ao-fornecedor', 'diferencas-da-entrega', 'fornecedores-das-compras', 'destilado', 'api-compras-prontas'];
+  const LIBS = ['br', 'conversao-unidade', 'catalogo-gestao', 'compras-prontas', 'envio-ao-fornecedor', 'diferencas-da-entrega', 'fornecedores-das-compras', 'notas-compra', 'destilado', 'api-compras-prontas'];
   for (const nome of LIBS) {
     const js = emJs(readFileSync(join(lib, `${nome}.ts`), 'utf8')).replace(/from '\.\/api'/, "from './api-de-mentira'");
     writeFileSync(join(tmp, `${nome}.mjs`), js.replace(/from '\.\/([\w-]+)'/g, "from './$1.mjs'"));
@@ -42,18 +42,24 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
   );
   // As contas da porta que a tela também faz, tiradas do servidor como estão.
   const textosDaConta = join(porta, 'quanto-pedir.textos.ts');
+  const [comum, notaPorFoto] = [(a) => join(servidor, 'common', a), join(servidor, 'common', 'nota-por-foto.ts')];
+  writeFileSync(join(tmp, 'cnpj-da-porta.mjs'), emJs(readFileSync(comum('cnpj.ts'), 'utf8')));
   writeFileSync(
     join(tmp, 'da-porta.mjs'),
     emJs(
       [
         "import { chaveUnidade } from './conversao-unidade.mjs';",
-        "const soDigitos = (s: unknown) => String(s ?? '').replace(/\\D/g, '');",
+        "import { cnpjLimpo, cnpjValido } from './cnpj-da-porta.mjs';",
+        `const digitos = ${valorDe(comum('validadores-br.ts'), 'digitos').getText()};`,
+        funcaoDe(comum('validadores-br.ts'), 'cpfValido'),
         funcaoDe(join(servidor, 'modules', 'fiscal', 'chave.ts'), 'dvModulo11'),
-        funcaoDe(join(servidor, 'common', 'nota-por-foto.ts'), 'lerChaveDaNfe'),
+        `const FORMA_DA_CHAVE = ${valorDe(notaPorFoto, 'FORMA_DA_CHAVE').getText()};`,
+        ...['chaveLimpa', 'documentoDaChave', 'lerChaveDaNfe'].map((nome) => funcaoDe(notaPorFoto, nome)),
+        `export const CHAVE_ERRADA = ${valorDe(comum('destilado.ts'), 'CHAVE_ERRADA').getText()};`,
         funcaoDe(textosDaConta, 'numero'),
         funcaoDe(textosDaConta, 'unidadeCom'),
         `export const quanto = ${valorDe(textosDaConta, 'quanto').getText()};`,
-        funcaoDe(join(servidor, 'common', 'destilado.ts'), 'faltaNaProva'),
+        funcaoDe(comum('destilado.ts'), 'faltaNaProva'),
       ].join('\n'),
     ),
   );
@@ -320,6 +326,9 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     return base + daPorta.dvModulo11(base);
   };
   const CHAVE = montar('55');
+  /** A de quem tem CNPJ com letras: 12.ABC.345/01DE-35 é o exemplo oficial da Receita Federal. */
+  const COM_LETRAS = '35261212ABC34501DE35550010000003111000000038';
+  const pronta = (o = {}) => ({ chave: CHAVE, fotoLacre: 'a', fotoRotulo: 'b', lote: 'L-1', pessoas: ['p1', 'p2'], ...o });
 
   await caso('a chave da nota: a tela confere com a mesma conta da porta', () => {
     const trocado = CHAVE.slice(0, 10) + (CHAVE[10] === '9' ? '0' : '9') + CHAVE.slice(11);
@@ -329,14 +338,45 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
       assert.equal(b.erroNaChave(texto), la.ok ? null : la.motivo, texto);
     }
     assert.deepEqual(casos.map(b.erroNaChave), [null, null, null, 'modelo', 'digito', 'tamanho', 'tamanho', 'tamanho', 'tamanho', null]);
-    // Os 43 primeiros números de qualquer nota: o último sai igual dos dois lados.
+    // Os 43 primeiros números de qualquer nota deste CNPJ: o último sai igual dos dois lados.
     for (let n = 0; n < 200; n++) {
-      const base = Array.from({ length: 43 }, (_, i) => (i === 20 || i === 21 ? 5 : (n * 7 + i * (n % 9)) % 10)).join('');
+      const solto = Array.from({ length: 43 }, (_, i) => (n * 7 + i * (n % 9)) % 10).join('');
+      const base = `${solto.slice(0, 6)}1122233300018155${solto.slice(22)}`;
       assert.equal(b.erroNaChave(base + daPorta.dvModulo11(base)), null, base);
     }
     assert.match(b.chaveNoCampo(CHAVE), /^(\d{4} ){10}\d{4}$/);
     assert.equal(b.chaveNoCampo(`NFe${CHAVE}99`), b.chaveNoCampo(CHAVE));
     assert.deepEqual(['', '35 26', `${CHAVE}123`].map(b.quantosNumeros), ['0 de 44', '4 de 44', '44 de 44']);
+    const [tamanho, naTela] = [daPorta.CHAVE_ERRADA.tamanho, b.TEXTO_DO_ERRO_NA_CHAVE.tamanho];
+    assert.equal(naTela.charAt(0).toLowerCase() + naTela.slice(1), tamanho);
+  });
+
+  await caso('a chave de quem tem CNPJ com letras: entra igual dos dois lados, e nenhuma letra se perde no campo', () => {
+    const trocar = (i, por) => COM_LETRAS.slice(0, i) + por + COM_LETRAS.slice(i + 1);
+    const grupos = COM_LETRAS.replace(/(.{4})(?=.)/g, '$1 ');
+    const certas = [COM_LETRAS, grupos, grupos.toLowerCase(), `NFe${COM_LETRAS}`, `Chave de acesso: ${grupos}`, `${grupos} (NF-e)`, montar('55', '12ABC34501DE35'), montar('65', '12ABC34501DE35'), montar('55', '00052998224725')];
+    // O último número, uma letra por outra, a letra onde só há número, o CNPJ e o CPF que não fecham.
+    const erradas = [trocar(43, '9'), trocar(8, 'B'), trocar(1, 'S'), trocar(18, 'O'), trocar(30, 'I'), montar('55', '12ABC34501DE36'), montar('55', '00052998224726')];
+    const curtas = [COM_LETRAS.replace(/[A-Z]/g, ''), COM_LETRAS.slice(0, 43), `${COM_LETRAS.slice(0, 43)}A`, 'NFe', '12ABC'];
+    for (const texto of [...certas, ...erradas, ...curtas]) {
+      const la = daPorta.lerChaveDaNfe(texto, ['55', '65']);
+      assert.equal(b.erroNaChave(texto), la.ok ? null : la.motivo, texto);
+      // O que a tela manda é o que a porta lê do que a pessoa escreveu.
+      if (la.ok) assert.equal(b.corpoDaProva({ chave: b.chaveNoCampo(texto), fotoLacre: '', fotoRotulo: '', lote: '', pessoas: ['', ''] }).chave, la.chave, texto);
+    }
+    assert.deepEqual([certas, erradas, curtas].map((l) => [...new Set(l.map(b.erroNaChave))]), [[null], ['digito'], ['tamanho']]);
+    // Digitada uma a uma, com o campo refeito a cada tecla, também em minúscula.
+    let campo = '';
+    for (let i = 0; i < 44; i++) {
+      campo = b.chaveNoCampo(campo + COM_LETRAS[i].toLowerCase());
+      assert.equal(campo.replace(/ /g, ''), COM_LETRAS.slice(0, i + 1));
+      assert.equal(b.quantosNumeros(campo), `${i + 1} de 44`);
+    }
+    assert.equal(campo, '3526 1212 ABC3 4501 DE35 5500 1000 0003 1110 0000 0038');
+    assert.deepEqual([campo, '3526 1212 a', CHAVE, 'NFe 3526', ''].map(b.chaveTemLetras), [true, true, false, false, false]);
+    assert.equal(b.porQueNaoEntra('Gin', pronta({ chave: COM_LETRAS })), null);
+    const irmas = b.mudarAProva({ gin: pronta({ chave: '' }), vodca: pronta({ chave: '' }) }, 'gin', { chave: grupos }, ['vodca']);
+    assert.equal(irmas.vodca.chave, grupos);
   });
 
   await caso('quem emitiu mora dentro da chave: é o do cadastro, é outro, ou não há com o que comparar', () => {
@@ -345,6 +385,12 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.equal(quem({ nome: 'Adega', cnpj: '11222333000181' }).frase, 'Quem emitiu tem o CNPJ 11.222.333/0001-81, o mesmo de Adega no cadastro.');
     assert.match(quem({ nome: 'Adega', cnpj: '11444777000161' }).frase, /é 11\.444\.777\/0001-61\. Confirme com o vendedor antes de dar entrada\.$/);
     assert.match(quem(null).frase, /Este recebimento está sem fornecedor\.$/);
+    // Com letras, e a do produtor rural pessoa física, que não tem CNPJ dentro.
+    assert.equal(b.quemEmitiu(COM_LETRAS, { nome: 'Adega', cnpj: '12.abc.345/01de-35' }).frase, 'Quem emitiu tem o CNPJ 12.ABC.345/01DE-35, o mesmo de Adega no cadastro.');
+    assert.equal(b.quemEmitiu(COM_LETRAS, { nome: 'Adega', cnpj: '11222333000181' }).mesmo, false);
+    const produtor = montar('55', '00052998224725');
+    assert.deepEqual([{ nome: 'Sítio', cnpj: '11222333000181' }, { nome: 'Sítio', cnpj: null }, null].map((v) => b.quemEmitiu(produtor, v)).map((x) => [x.cnpj, x.mesmo]), [[null, false], [null, null], [null, null]]);
+    assert.equal(b.quemEmitiu(produtor, null).frase, 'Quem emitiu usou um CPF, e não um CNPJ. Confirme com o vendedor antes de dar entrada.');
   });
 
   await caso('a quantidade com a medida: a mesma escrita do servidor', () => {
@@ -353,7 +399,6 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.deepEqual([b.comMedida(6, 'garrafa'), b.comMedida(1, 'garrafa'), b.comMedida(6, 'UN')], ['6 garrafas', '1 garrafa', '6 UN']);
   });
 
-  const pronta = (o = {}) => ({ chave: CHAVE, fotoLacre: 'a', fotoRotulo: 'b', lote: 'L-1', pessoas: ['p1', 'p2'], ...o });
   await caso('o que falta na prova: a mesma lista da porta, na mesma ordem, e a linha pronta não diz nada', () => {
     for (const p of [pronta(), pronta({ fotoLacre: '' }), pronta({ fotoRotulo: 'a' }), pronta({ fotoRotulo: '', lote: ' ' }), pronta({ pessoas: ['p1', 'p1'] }), pronta({ pessoas: ['', 'p2'] }), pronta({ fotoLacre: '', fotoRotulo: '', lote: '', pessoas: ['', ''] })])
       assert.deepEqual(b.faltaNaProva(p), daPorta.faltaNaProva(p), JSON.stringify(p));

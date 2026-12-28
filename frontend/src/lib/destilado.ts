@@ -2,10 +2,11 @@
 // as portas `/estoque/destilados` devolvem e as regras puras das duas telas — a entrada (o pedido e a nota avulsa) e a bebida separada para
 // conferência. Quem trava é o servidor (`backend/src/common/destilado.ts`), na nuvem e no servidor da loja: a tela só diz antes o que ele vai dizer.
 // A nota mostra de onde a bebida veio. Não diz que ela é boa, e nenhum texto daqui diz. O `npm run check:compras-entrega` compara com o servidor.
-import { cnpjComMascara, cnpjLimpo } from './br';
+import { cnpjComMascara, cnpjLimpo, cnpjValido, cpfValido } from './br';
 import { canaisPausados, destinosDoTodos, pausaNoRegem, type CanalDeFora, type CanalDoTodos } from './catalogo-gestao';
 import { emLista, reaisDe } from './compras-prontas';
 import { chaveUnidade } from './conversao-unidade';
+import { chaveEmGrupos, limparChave } from './notas-compra';
 
 // ─── O que a porta devolve ───────────────────────────────────────────────────
 
@@ -100,33 +101,46 @@ const dataInteira = (dia: string): string => `${dia.slice(8, 10)}/${dia.slice(5,
 // ─── A chave da nota ─────────────────────────────────────────────────────────
 
 export const NUMEROS_DA_CHAVE = 44;
-export const soNumeros = (t: string): string => String(t ?? '').replace(/\D/g, '');
-/** O que se digita, cola ou fotografa vira número, de quatro em quatro, como na nota. */
-export const chaveNoCampo = (t: string): string => soNumeros(t).slice(0, NUMEROS_DA_CHAVE).replace(/(\d{4})(?=\d)/g, '$1 ');
-export const quantosNumeros = (t: string): string => `${Math.min(soNumeros(t).length, NUMEROS_DA_CHAVE)} de ${NUMEROS_DA_CHAVE}`;
+/** Letra, só nas 12 primeiras posições do CNPJ de quem emitiu (o CNPJ novo, desde 06/07/2026): a mesma forma da porta. */
+const FORMA_DA_CHAVE = /^\d{6}[0-9A-Z]{12}\d{26}$/;
+/** A chave começa em número: a letra colada na frente ("NFe", "Chave de acesso:") não é dela. As de dentro ficam, sempre. */
+const semOPrefixo = (t: string): string => limparChave(t).replace(/^[A-Z]+/, '');
+/** E termina em número. É a limpeza da porta, e o que vai para ela. */
+const chaveLimpa = (t: string): string => semOPrefixo(t).replace(/[A-Z]+$/, '');
+/** O que se digita, cola ou fotografa, de quatro em quatro, como na nota. A letra do fim fica: quem digita ainda está no meio do CNPJ. */
+export const chaveNoCampo = (t: string): string => chaveEmGrupos(semOPrefixo(t).slice(0, NUMEROS_DA_CHAVE));
+export const quantosNumeros = (t: string): string => `${Math.min(semOPrefixo(t).length, NUMEROS_DA_CHAVE)} de ${NUMEROS_DA_CHAVE}`;
+/** A que já tem letra abre com o teclado de letras. */
+export const chaveTemLetras = (t: string): boolean => /[A-Z]/.test(semOPrefixo(t));
 
 export type ErroNaChave = 'tamanho' | 'digito' | 'modelo';
 /** Nota de compra e cupom fiscal: os dois documentos com que uma bebida chega. */
 const MODELOS = ['55', '65'];
-/** O último número confere os outros 43 (módulo 11, pesos 2 a 9 da direita para a esquerda). Vale sem internet. */
+/** O último número confere as outras 43 posições (módulo 11, pesos 2 a 9 da direita para a esquerda; cada uma vale o código ASCII menos 48). Vale sem internet. */
 function numeroQueConfere(base: string): number {
   let soma = 0;
   let peso = 2;
   for (let i = base.length - 1; i >= 0; i--) {
-    soma += Number(base[i]) * peso;
+    soma += (base.charCodeAt(i) - 48) * peso;
     peso = peso === 9 ? 2 : peso + 1;
   }
   const resto = soma % 11;
   return resto < 2 ? 0 : 11 - resto;
 }
+/** Quem emitiu mora dentro da própria chave: o CNPJ ou, na do produtor rural pessoa física, o CPF com três zeros na frente. */
+function documentoDaChave(chave: string): 'cnpj' | 'cpf' | null {
+  const doc = chave.slice(6, 20);
+  if (cnpjValido(doc)) return 'cnpj';
+  return /^000\d{11}$/.test(doc) && cpfValido(doc.slice(3)) ? 'cpf' : null;
+}
 export function erroNaChave(t: string): ErroNaChave | null {
-  const c = soNumeros(t);
+  const c = chaveLimpa(t);
   if (c.length !== NUMEROS_DA_CHAVE) return 'tamanho';
-  if (numeroQueConfere(c.slice(0, 43)) !== Number(c[43])) return 'digito';
+  if (!FORMA_DA_CHAVE.test(c) || numeroQueConfere(c.slice(0, 43)) !== Number(c[43]) || !documentoDaChave(c)) return 'digito';
   return MODELOS.includes(c.slice(20, 22)) ? null : 'modelo';
 }
 export const TEXTO_DO_ERRO_NA_CHAVE: Readonly<Record<ErroNaChave, string>> = {
-  tamanho: 'A chave da nota tem 44 números. Confira se faltou algum.',
+  tamanho: 'A chave da nota tem 44 números. Se o CNPJ de quem vendeu tem letras, elas entram também. Confira se faltou ou sobrou algum.',
   digito: 'A chave não confere. Leia de novo os 44 números embaixo do código de barras.',
   modelo: 'Esta chave não é de uma nota de compra. Use a da nota que veio com a bebida.',
 };
@@ -134,11 +148,14 @@ export const TEXTO_DO_ERRO_NA_CHAVE: Readonly<Record<ErroNaChave, string>> = {
 /** De quem a linha veio, como a tela sabe agora. `cnpj` e `jaVendeu` ausentes: a pessoa trocou o fornecedor, e ninguém leu isso dele. */
 export type VendedorDaLinha = { nome: string; cnpj?: string | null; jaVendeu?: boolean };
 
-/** O CNPJ de quem emitiu mora dentro da própria chave. `mesmo` nulo: não há com o que comparar. */
-export function quemEmitiu(chave: string, vendedor: VendedorDaLinha | null): { cnpj: string; mesmo: boolean | null; frase: string } {
-  const doc = soNumeros(chave).slice(6, 20);
-  const cnpj = cnpjComMascara(doc);
+/** Quem emitiu, tirado da chave e comparado com o cadastro. `cnpj` nulo: a nota é de uma pessoa física. `mesmo` nulo: não há com o que comparar. */
+export function quemEmitiu(chave: string, vendedor: VendedorDaLinha | null): { cnpj: string | null; mesmo: boolean | null; frase: string } {
+  const limpa = chaveLimpa(chave);
+  const doc = limpa.slice(6, 20);
   const doCadastro = vendedor?.cnpj ? cnpjLimpo(vendedor.cnpj) : null;
+  if (documentoDaChave(limpa) === 'cpf')
+    return { cnpj: null, mesmo: doCadastro ? false : null, frase: 'Quem emitiu usou um CPF, e não um CNPJ. Confirme com o vendedor antes de dar entrada.' };
+  const cnpj = cnpjComMascara(doc);
   if (!vendedor) return { cnpj, mesmo: null, frase: `Quem emitiu tem o CNPJ ${cnpj}. Este recebimento está sem fornecedor.` };
   if (!doCadastro) return { cnpj, mesmo: null, frase: `Quem emitiu tem o CNPJ ${cnpj}. O cadastro de ${vendedor.nome} não tem CNPJ para comparar.` };
   return doCadastro === doc
@@ -179,7 +196,7 @@ export const textoDoQueFalta = (falta: readonly FaltaNaProva[]): string => emLis
 
 /** Por que esta linha ainda não entra. Nulo: está pronta. É a recusa do servidor, dita antes de confirmar. */
 export function porQueNaoEntra(nome: string, c: CamposDaProva | undefined): string | null {
-  if (!c || !soNumeros(c.chave)) return `"${nome}" é destilado e só entra no estoque com a chave de 44 números da nota.`;
+  if (!c || !chaveLimpa(c.chave)) return `"${nome}" é destilado e só entra no estoque com a chave de 44 números da nota.`;
   const erro = erroNaChave(c.chave);
   if (erro) return `"${nome}": ${TEXTO_DO_ERRO_NA_CHAVE[erro].charAt(0).toLowerCase()}${TEXTO_DO_ERRO_NA_CHAVE[erro].slice(1)}`;
   const falta = faltaNaProva(c);
@@ -188,7 +205,7 @@ export function porQueNaoEntra(nome: string, c: CamposDaProva | undefined): stri
 
 /** A prova como a porta do recebimento a lê (`ProvaDoDestiladoDto`). */
 export const corpoDaProva = (c: CamposDaProva) => ({
-  chave: soNumeros(c.chave), fotoLacre: c.fotoLacre, fotoRotulo: c.fotoRotulo, lote: c.lote.trim(), pessoas: [c.pessoas[0], c.pessoas[1]],
+  chave: chaveLimpa(c.chave), fotoLacre: c.fotoLacre, fotoRotulo: c.fotoRotulo, lote: c.lote.trim(), pessoas: [c.pessoas[0], c.pessoas[1]],
 });
 export type CorpoDaProva = ReturnType<typeof corpoDaProva>;
 
@@ -203,7 +220,7 @@ export function mudarAProva(provas: Readonly<Record<string, CamposDaProva>>, lin
   for (const id of irmas) {
     const c = provas[id];
     if (!c || id === linhaId) continue;
-    depois[id] = { ...c, ...(chave && !soNumeros(c.chave) ? { chave } : {}), ...(pessoas && !c.pessoas[1] ? { pessoas } : {}) };
+    depois[id] = { ...c, ...(chave && !chaveLimpa(c.chave) ? { chave } : {}), ...(pessoas && !c.pessoas[1] ? { pessoas } : {}) };
   }
   return depois;
 }

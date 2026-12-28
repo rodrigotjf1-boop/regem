@@ -4,8 +4,10 @@ import { dvModulo11 } from '../fiscal/chave';
 // As peças dos testes do destilado (mig 635). Nada aqui é de verdade: o CNPJ é o dos exemplos, a chave nasce do número pedido.
 
 export const CNPJ_DO_EXEMPLO = '11222333000181';
+/** O exemplo oficial da Receita Federal para o CNPJ com letras. */
+export const CNPJ_COM_LETRAS = '12ABC34501DE35';
 
-/** Uma chave de 44 números com o dígito certo. */
+/** Uma chave de 44 posições com o dígito certo. */
 export function chaveDeTeste(numero: number, o: { cnpj?: string; modelo?: string } = {}): string {
   const base = `352612${o.cnpj ?? CNPJ_DO_EXEMPLO}${o.modelo ?? '55'}001${String(numero).padStart(9, '0')}1${String(numero * 7).padStart(8, '0').slice(-8)}`;
   return base + String(dvModulo11(base));

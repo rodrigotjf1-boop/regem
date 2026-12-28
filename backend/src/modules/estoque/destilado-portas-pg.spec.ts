@@ -9,7 +9,7 @@ import { ComprasService } from '../compras/compras.service';
 import { ContagemService } from '../contagem/contagem.service';
 import { ProducaoService } from '../producao/producao.service';
 import { RecebimentoService } from '../recebimento/recebimento.service';
-import { chaveDeTeste, comDigitoErrado, fotoDeTeste, provaDeTeste } from './destilado.teste-spec';
+import { CNPJ_COM_LETRAS, chaveDeTeste, comDigitoErrado, fotoDeTeste, provaDeTeste } from './destilado.teste-spec';
 import { EstoqueService } from './estoque.service';
 import { MovimentacoesService } from './movimentacoes.service';
 import { ProdutosPlanilhaService } from './produtos-planilha.service';
@@ -290,6 +290,24 @@ descrever('destilado: nada entra sem a chave da nota (Postgres real)', () => {
       await expect(p1.receber(c.prova(801))).resolves.toMatchObject({ ok: true });
       expect(await saldo(c.gin)).toBe(6);
       expect((await provas(c)).filter((x) => x.item === c.gin).map((x) => x.viva)).toEqual([false, true]);
+    });
+
+    it('a nota de quem tem CNPJ com letras: entra, com a chave inteira guardada, e a mesma de novo é recusada', async () => {
+      const c = await casa('com letras');
+      const chave = chaveDeTeste(851, { cnpj: CNPJ_COM_LETRAS });
+      const p = await pedido(c);
+      expect(await recusa(p.receber({ ...c.prova(851), chave: comDigitoErrado(chave) }))).toMatchObject({ statusCode: 400, code: 'CHAVE_NAO_CONFERE', details: { motivo: 'digito' } });
+      const curta = await recusa(p.receber({ ...c.prova(851), chave: chave.replace(/[A-Z]/g, '') }));
+      expect(curta).toMatchObject({ statusCode: 400, code: 'CHAVE_NAO_CONFERE', details: { motivo: 'tamanho' } });
+      expect(curta.message).toContain('Se o CNPJ de quem vendeu tem letras, elas entram também.');
+      expect(await saldo(c.gin)).toBe(0);
+
+      const escrita = `NFe ${chave.toLowerCase().replace(/(.{4})/g, '$1 ')}`;
+      await expect(p.receber({ ...c.prova(851), chave: escrita })).resolves.toMatchObject({ ok: true });
+      expect([await saldo(c.gin), (await provas(c)).map((x) => x.chave)]).toEqual([6, [chave]]);
+      const n = await nota(c);
+      expect(await recusa(n.confirmar({ ...c.prova(851), chave }))).toMatchObject({ statusCode: 409, code: 'NOTA_JA_USADA', details: { itemId: c.gin, origem: 'compra', documentoId: p.id } });
+      expect(await saldo(c.gin)).toBe(6);
     });
 
     it('a produção: o destilado feito na casa não entra enquanto tiver a marca', async () => {

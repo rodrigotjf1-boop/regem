@@ -5,7 +5,7 @@ import { ArrayMaxSize, IsArray, IsOptional, IsString, IsUUID, MaxLength } from '
  * formato: quem diz o que falta, com o nome do produto, é a conferência, e a tela mostra uma coisa de cada vez.
  */
 export class ProvaDoDestiladoDto {
-  /** Os 44 números, com ou sem espaço. */
+  /** Os 44 números, com ou sem espaço, e as letras do CNPJ de quem vendeu, quando ele as tem. */
   @IsOptional()
   @IsString()
   @MaxLength(120)

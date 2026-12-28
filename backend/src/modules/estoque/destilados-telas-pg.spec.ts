@@ -11,7 +11,7 @@ import { ProdutoController } from '../produto/produto.controller';
 import { ProdutoService } from '../produto/produto.service';
 import { RecebimentoService } from '../recebimento/recebimento.service';
 import { chaveEmGrupos, emitenteDaChave, folhaDaSuspeita } from './destilado-suspeita';
-import { chaveDeTeste, provaDeTeste } from './destilado.teste-spec';
+import { CNPJ_COM_LETRAS, chaveDeTeste, provaDeTeste } from './destilado.teste-spec';
 import { DestiladosController } from './destilados.controller';
 import { DestiladosService } from './destilados.service';
 
@@ -42,8 +42,16 @@ describe('a folha da bebida separada (sem banco)', () => {
     expect(arquivo).toBe('bebida-separada-2026-12-22.pdf'); // o dia da loja, não o do servidor
     expect(papel.sub).toEqual(['Loja Exemplo', 'Feita em 22/12/2026, às 23:10, por Ana Exemplo.']);
     expect(chaveEmGrupos(chave).split(' ')).toHaveLength(11);
-    expect(emitenteDaChave(chave)).toBe('11.222.333/0001-81');
+    expect(emitenteDaChave(chave)).toEqual(['CNPJ de quem emitiu', '11.222.333/0001-81']);
     for (const t of ['11.222.333/0001-81', 'Adega Exemplo', 'L-55', 'Ana Exemplo e Beto Exemplo', '20/12/2026, às 09:41, por Ana Exemplo', '21/12/2026']) expect(texto(papel)).toContain(t);
+  });
+  it('a chave de quem tem CNPJ com letras sai inteira, de quatro em quatro; a do produtor rural não mostra o CPF à parte', () => {
+    const folha = (cnpj: string) => texto(folhaDaSuspeita({ ...s, entradas: [{ ...entrada, chave: chaveDeTeste(56, { cnpj }) }] }, de).papel);
+    const comLetras = folha(CNPJ_COM_LETRAS);
+    for (const t of ['"3526 1212 ABC3 4501 DE35 5500 1000 0000 5610 0000 392', '"12.ABC.345/01DE-35"']) expect(comLetras).toContain(t);
+    const produtor = folha('00052998224725');
+    expect(produtor).toContain('["Quem emitiu","Pessoa física, com o CPF dentro da chave"]');
+    expect(produtor).not.toMatch(/CNPJ de quem emitiu|529\.982\.247-25/);
   });
   it('não conclui nada sobre a bebida', () => {
     const t = texto(folhaDaSuspeita(s, de).papel).toLowerCase();

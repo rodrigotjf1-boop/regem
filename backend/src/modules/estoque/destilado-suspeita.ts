@@ -1,5 +1,6 @@
 import { cnpjComMascara } from '../../common/cnpj';
 import { dataNoFusoDaLoja } from '../../common/data';
+import { documentoDaChave } from '../../common/nota-por-foto';
 import { diaBr, emLista, quanto } from '../compras-prontas/quanto-pedir.textos';
 import type { Secao } from '../dados-da-loja/copia-blocos';
 import type { FolhaEmPdf } from '../dados-da-loja/copia-pdf';
@@ -48,9 +49,11 @@ export interface Suspeita {
 
 const dataBr = (dia: string): string => `${diaBr(dia)}/${dia.slice(0, 4)}`;
 /** A chave como a nota a imprime: de quatro em quatro. */
-export const chaveEmGrupos = (chave: string): string => chave.replace(/(\d{4})(?=\d)/g, '$1 ');
-/** O CNPJ de quem emitiu mora dentro da própria chave. */
-export const emitenteDaChave = (chave: string): string => cnpjComMascara(chave.slice(6, 20));
+export const chaveEmGrupos = (chave: string): string => chave.replace(/(.{4})(?=.)/g, '$1 ');
+/** Quem emitiu mora dentro da própria chave: o CNPJ, com letras ou não. O produtor rural pessoa física tem o CPF no lugar dele. */
+export function emitenteDaChave(chave: string): [string, string] {
+  return documentoDaChave(chave)?.tipo === 'cpf' ? ['Quem emitiu', 'Pessoa física, com o CPF dentro da chave'] : ['CNPJ de quem emitiu', cnpjComMascara(chave.slice(6, 20))];
+}
 const horaNaLoja = (em: Date, fuso: string): string => em.toLocaleTimeString('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 export function folhaDaSuspeita(s: Suspeita, de: { loja: string; quem: string | null; em: Date; fuso: string }): { arquivo: string; papel: FolhaEmPdf } {
@@ -65,7 +68,7 @@ export function folhaDaSuspeita(s: Suspeita, de: { loja: string; quem: string | 
         campos: [
           ...(e.nota ? ([['Número anotado', e.nota]] as [string, string][]) : []),
           ['Chave de acesso', chaveEmGrupos(e.chave)],
-          ['CNPJ de quem emitiu', emitenteDaChave(e.chave)],
+          emitenteDaChave(e.chave),
           ['Vendedor no cadastro', e.vendedor ?? 'Não informado'],
           ['Lote no rótulo', e.lote],
           ['Quantidade que entrou', quanto(e.quantidade, unidade)],
