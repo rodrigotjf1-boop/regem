@@ -21,6 +21,7 @@ import { ClassificarLancamentoDto } from './dto/classificar-lancamento.dto';
 import { Food99RepassesService } from '../integracoes/food99/food99-repasses.service';
 import { linhasDaFatura } from '../integracoes/food99/food99-repasses.regras';
 import { hojeISO, somarDias } from '../../common/data';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1514,7 +1515,7 @@ descrever('Banco e repasses (Postgres)', () => {
       await q(`update repasse_99_leitura set erro_em = clock_timestamp(), erro_codigo = '10001' where integracao_id = $1`, [ig]);
       const comErro = await situacao();
       expect(comErro.situacao).toBe('erro');
-      expect(JSON.stringify(comErro)).not.toContain('10001'); // o motivo é da distribuição
+      expect(semSorteio(comErro)).not.toContain('10001'); // o motivo é da distribuição
     });
 
     describe('a leitura (a 99 simulada)', () => {

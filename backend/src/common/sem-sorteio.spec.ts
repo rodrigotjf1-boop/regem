@@ -23,11 +23,14 @@ function amostra(): { ids: string[]; horas: string[] } {
 }
 const { ids, horas } = amostra();
 
+/** Cinco algarismos casam com um id a cada 40 mil, e a amostra mal os vê. Só que a trilha inteira leva dezenas de ids e de resumos (o CI do #1950). */
+const CINCO = /^[0-9a-f]{5}$/i;
 /**
  * A procura casa com um id ou com uma hora POR SORTE: com alguns, e não com todos (quem casa com todos procura a própria forma do id, e
- * essa conferência é de propósito). Quatro algarismos casam com uns 15 dos 60 mil ids; cinco, com menos de um, e ficam de fora.
+ * essa conferência é de propósito). Quatro algarismos casam com uns 15 dos 60 mil ids; os de cinco se conhecem pela forma.
  */
 export function casaPorSorte(procura: RegExp): boolean {
+  if (procura.source.split('|').some((x) => CINCO.test(x))) return true;
   return [ids, horas].some((lista) => {
     const casos = lista.filter((x) => procura.test(x)).length;
     return casos >= 5 && casos < lista.length;
@@ -119,6 +122,9 @@ describe('o teste não fica vermelho por sorte: número curto não se procura em
     expect(teste(`const texto = await (await pede()).text();\nfor (const p of ['Rua', '4321', '21099000']) expect(texto).not.toContain(p);`)).toEqual(['4 · 4321']);
     expect(teste(`const SEGREDOS = ['1990'] as const;\nconst t = JSON.stringify(r);\nfor (const s of SEGREDOS) expect(t).not.toContain(s);`)).toEqual(['5 · 1990']);
     expect(teste(`expect(JSON.stringify(r)).not.toMatch(/FULANO|\\d{8}/);`)).toHaveLength(1);
+    // Cinco algarismos, sozinhos ou entre as alternativas.
+    expect(teste(`expect(JSON.stringify(r)).not.toContain('54321');`)).toEqual(['3 · 54321']);
+    expect(teste(`expect(JSON.stringify(r)).not.toMatch(/FULANO|90000/);`)).toHaveLength(1);
     // O valor escrito que casa com o décimo de segundo da hora.
     expect(teste(`expect(JSON.stringify(r)).not.toContain('52.9');`)).toHaveLength(1);
 

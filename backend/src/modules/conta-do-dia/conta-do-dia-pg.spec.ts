@@ -15,6 +15,7 @@ import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { inssDaConta, tabelaDoInss } from '../../common/inss-do-mes';
 import { PONTO_SEM_RELOGIO, type CartaoDoDia, type PontoOficialLeitura } from '../../common/ponto-oficial-leitura';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ConvocacaoService } from '../convocacao/convocacao.service';
 import { criarLinksDoTrabalhador } from '../convocacao/link-do-trabalhador';
@@ -941,7 +942,7 @@ descrever('a conta do dia · Postgres', () => {
     expect(auditoria).toEqual([
       expect.objectContaining({ acao: 'conta_do_dia.pagar', detalhe: { convocacaoId: noite.id, valorCentavos: 61713 - inss1, competencia: mes, inssCentavos: inss1, valeDescontoCentavos: 0 } }),
     ]);
-    expect(JSON.stringify(auditoria)).not.toMatch(/exemplo\.com|52998224725|99998/);
+    expect(semSorteio(auditoria)).not.toMatch(/exemplo\.com|52998224725|99998/);
 
     // V149: a mesma chave com os mesmos dados devolve a 1ª, sem mandar de novo; outra hora ou outro arquivo, 409; outra chave, já paga
     const rep = await pagamentos.lancar(gerente(), lojaA, noite.id, corpo, { buffer: PDF });
@@ -1231,7 +1232,7 @@ descrever('a conta do dia · Postgres', () => {
       pagoTexto: `pago no Pix às ${horaNoFusoDaLoja(l.pago_em, SP)}`, confirmadaEm: null, duvidas: [], podeConfirmar: true, podeDuvidar: true,
     });
     expect(conta.corpo.parcelas.parcelas.at(-1)).toEqual(['Líquido, no Pix', '515,60']);
-    expect(JSON.stringify(conta.corpo)).not.toMatch(/exemplo\.com|5521999980|99998/);
+    expect(semSorteio(conta.corpo)).not.toMatch(/exemplo\.com|5521999980|99998/);
     expect((await http(`${raiz}/contas/${conferindo}`)).corpo).toMatchObject({ situacao: 'conferindo', detalhe: 'O recibo aparece aqui quando a loja pagar.', bruto: null, parcelas: null, podeConfirmar: false, podeDuvidar: false });
     const pdf = await fetch(`${base}/api/v1/${raiz}/contas/${id}/recibo`);
     expect([pdf.status, pdf.headers.get('content-type'), pdf.headers.get('content-disposition'), pdf.headers.get('x-content-type-options')]).toEqual([
@@ -1549,8 +1550,9 @@ descrever('a conta do dia · Postgres', () => {
     // uma linha apagada e uma de outro status não contam
     const apagada = await naEscala(joana.pessoa, naData(M, 20), '07:00', '19:00');
     await q(`update escala_alocacao set deleted_at = now() where id = $1`, [apagada]);
-    // Bruno, 5x2, começa no dia 16 de M: o dia 10 (antes do início) não conta; o salário é proporcional; sem a ficha, sem o valor do dia
-    const bruno = await clt('Bruno Mês', 41, { vinculo: 'clt_5x2', salario: 200000, inicio: naData(M, 16) });
+    // Bruno, 5x2, começa no dia 14 de M: o dia 10 (antes do início) não conta; o salário é proporcional; sem a ficha, sem o valor do dia. No dia
+    // 14, os 6% passam do vale também em fevereiro, de 28 dias (ERR-2070).
+    const bruno = await clt('Bruno Mês', 41, { vinculo: 'clt_5x2', salario: 200000, inicio: naData(M, 14) });
     for (const d of [10, 16, 17, 18, 19, 20, 23, 24]) await naEscala(bruno.pessoa, naData(M, d), '09:00', '17:00');
     // de fora: sem o pedido do vale, em andamento, intermitente, começa depois do mês e a outra loja (lida pela loja A)
     await clt('Carla Sem Vale', 42, { salario: 190000, vt: false });
@@ -1573,7 +1575,7 @@ descrever('a conta do dia · Postgres', () => {
       origem: 'pelo que a pessoa disse na ficha', loja: null,
     });
     const b = l.linhas.find((x: any) => x.nome === 'Bruno Mês');
-    const diasB = diasDeContratoNoMes(M, naData(M, 16));
+    const diasB = diasDeContratoNoMes(M, naData(M, 14));
     expect(b).toMatchObject({
       vinculo: 'CLT 5x2', diasEscalados: 7, faltasAntes: 0, valorDiaCentavos: null, creditoCentavos: null, descontoCentavos: null, lojaCentavos: null,
       faltaOValor: true, diasDeContrato: diasB, baseCentavos: Math.floor((200000 * diasB) / 30),

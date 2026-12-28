@@ -162,12 +162,18 @@ const daAba = (r: { dados: any }) => r.dados as Record<string, any>;
 const DINHEIRO = /R\$|12345[.,]?67|456[.,]78|9876[.,]?54|343[.,]21|12939|20711|18565|16419|1234567|45678/;
 
 const chaveDeAntes = process.env.FISCAL_CONFERENCIA;
+const SO_O_RELOGIO: any[] = ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'];
 beforeEach(() => {
   process.env.FISCAL_CONFERENCIA = '1';
+  // O dia é o do protótipo: a data escrita sai sem o ano só enquanto ele é o de agora (ERR-2070).
+  jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: new Date(`${HOJE}T15:00:00Z`) });
   // A frase do PIN desta loja de teste não abre: a leitura avisa no log e segue.
   jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 afterAll(() => {
   if (chaveDeAntes === undefined) delete process.env.FISCAL_CONFERENCIA;
   else process.env.FISCAL_CONFERENCIA = chaveDeAntes;

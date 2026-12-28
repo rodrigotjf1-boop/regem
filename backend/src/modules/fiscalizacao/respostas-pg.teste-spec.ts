@@ -178,7 +178,7 @@ export function provaDasRespostas(url: () => string): void {
 
     describe('desfazer', () => {
       it('volta cada passo, um por vez, até o começo, exatamente como estava', async () => {
-        const g = await novo({ hora: '14:40' });
+        const g = await novo({ hora: '14:40', quando: em('2027-04-01', '14:45') });
         const doComeco = await retrato(g);
         const as = <R>(hora: string, fn: () => Promise<R>): Promise<R> => l.noDia(em('2027-04-08', hora), fn);
         await as('11:00', () => entregar(g.id, 2, {}, outraFoto()));

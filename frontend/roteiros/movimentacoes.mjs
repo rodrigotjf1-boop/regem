@@ -312,11 +312,11 @@ export default async function roteiroMovimentacoes({ nav, base, ok, foto, largur
     await page.goto(base + '/operacao?aba=contagem');
     await page.waitForSelector('text=Contagem semanal de insumos', { timeout: 20000 });
     await visivel(page, 'button[aria-label="Histórico: Contagem semanal de insumos"]').click();
-    // O rótulo leva a data como a coluna mostra (`dataBr`: dia/mês, sem o ano).
-    await visivel(page, 'button[aria-label="Abrir a contagem de 01/12"]').waitFor({ timeout: 10000 });
+    // O rótulo leva a data como a coluna mostra (`dataBr`: dia/mês; o ano só quando não é o de agora — ERR-2070).
+    await visivel(page, 'button[aria-label^="Abrir a contagem de 01/12"]').waitFor({ timeout: 10000 });
     m = await medir(page);
     ok(m.length === 0, `${w}: histórico da contagem com "Abrir", sem barra lateral ${m.slice(0, 3).join(' | ')}`);
-    await visivel(page, 'button[aria-label="Abrir a contagem de 01/12"]').click();
+    await visivel(page, 'button[aria-label^="Abrir a contagem de 01/12"]').click();
     await page.waitForSelector('[role="dialog"] >> text=Saldo da contagem', { timeout: 10000 });
     await page.waitForTimeout(150);
     m = await medir(page);
