@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **As peças da semana: a API, o tempo real, a tela e a conferência do GitHub (28/12; as atualizações do Dependabot #1945 a
+  #1948 num PR só, com o `ws`; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge e, na loja, com o
+  próximo `.zip`.** Nada muda para quem usa. O NestJS de 11.2.14 a 11.2.15, o `ws` (o tempo real) de 8.23.2 a 8.23.4, o SDK da IA
+  (`@anthropic-ai/sdk`) de 1.22.0 a 1.25.0 (o atendente, o Mister e a avaliação), o lucide-react de 1.94.0 a 1.96.0 (só a tela) e o
+  `harden-runner` de 2.24.0 a 2.24.1 (só os workflows). Nenhuma peça nova com script de instalação. Sem `.exe`: o sincronismo não usa
+  nenhuma delas.
+
 - **O pedido do Anota AI avisado e conferido, e o balcão depois dos pedidos (28/12; mig 652, NAS DUAS PONTAS; instruções .f98) — depois do `.exe` 1.30.24;
   a nuvem vale com o deploy do merge, com os dois ajustes desligados e o horário do balcão vazio.** O que já funciona sem instalar nada na loja: o aviso de "ficou pronto"
   da retirada do Anota AI, o caso "Endereço fora da área" em Atendimento, a pausa de 10 minutos na cozinha e o que o atendente diz do balcão.
