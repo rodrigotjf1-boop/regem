@@ -213,6 +213,56 @@ export function contaDeInicio(contas: ContasDoAbate | null): string {
 }
 export const corpoDoAbate = (versao: number, conta: Pick<ContaParaAbater, 'id' | 'versao'>, pin: string) => ({ versao, contaId: conta.id, contaVersao: conta.versao, ...(pin ? { pin } : {}) });
 
+// ─── Os botões da gaveta ─────────────────────────────────────────────────────
+
+/** Ele respondeu à cobrança, e ninguém disse ainda o que a resposta vale. */
+export const respondeuSemLeitura = (d: Pick<DiferencaNaGaveta, 'situacao' | 'topo'>): boolean => d.situacao === 'cobrada' && d.topo.tom === 'gold';
+/** Há uma conta dele em que o crédito cabe. */
+export const temOndeAbater = (d: Pick<DiferencaNaGaveta, 'contas'>): boolean => !!d.contas?.itens.some((c) => c.porQueNao === null);
+/** As que o Regem recebeu à cobrança, menos a que uma pessoa já leu: essa aparece à parte, com o que ela vale. */
+export const respostasPorLer = (d: Pick<DiferencaNaGaveta, 'respostas' | 'escreveu'>): RespostaDele[] =>
+  d.respostas.filter((r) => !d.escreveu || r.texto !== d.escreveu.texto);
+
+export type BotoesDaDiferenca = { principal: AcaoNaDiferenca | null; aoLado: AcaoNaDiferenca | null; outras: AcaoNaDiferenca[] };
+/**
+ * O que cada situação pede primeiro, entre o que a porta deixa. A conferência e a foto têm lugar próprio no corpo; "Abater" só aparece com uma conta
+ * em que o crédito cabe, porque sem ela o próprio corpo diz o que falta.
+ */
+export function botoesDaDiferenca(d: Pick<DiferencaNaGaveta, 'situacao' | 'topo' | 'contas' | 'acoes'>): BotoesDaDiferenca {
+  const pode = (a: AcaoNaDiferenca): boolean => d.acoes.includes(a) && (a !== 'abater' || temOndeAbater(d));
+  const primeira = (...quais: AcaoNaDiferenca[]): AcaoNaDiferenca | null => quais.find(pode) ?? null;
+  const cobrada = d.situacao === 'cobrada';
+  const principal =
+    d.situacao === 'abater'
+      ? primeira('abater', 'acertar')
+      : cobrada
+        ? primeira(...((respondeuSemLeitura(d) ? ['ler_a_resposta', 'acertar'] : ['acertar']) as AcaoNaDiferenca[]))
+        : primeira('mandar', 'ler_a_mensagem');
+  const depois: Partial<Record<AcaoNaDiferenca, AcaoNaDiferenca>> = cobrada
+    ? { acertar: 'ler_a_resposta', ler_a_resposta: 'acertar' }
+    : { mandar: 'falar', abater: 'acertar', acertar: 'ler_a_resposta' };
+  const seguinte = principal ? depois[principal] : undefined;
+  const aoLado = principal ? (seguinte && pode(seguinte) ? seguinte : null) : primeira('desfazer', 'reabrir');
+  const noCorpo: readonly AcaoNaDiferenca[] = ['conferir', 'foto'];
+  return { principal, aoLado, outras: d.acoes.filter((a) => a !== principal && a !== aoLado && !noCorpo.includes(a) && pode(a)) };
+}
+
+const NOME_DA_ACAO: Readonly<Record<AcaoNaDiferenca, string>> = {
+  conferir: 'Responder',
+  foto: 'Pôr a foto',
+  mandar: 'Mandar a cobrança',
+  ler_a_mensagem: 'Ver a mensagem',
+  falar: 'Eu falo com ele',
+  ler_a_resposta: 'Ele respondeu',
+  acertar: 'Já acertei',
+  abater: 'Abater com o PIN',
+  desfazer: 'Desfazer',
+  reabrir: 'Abrir de novo',
+};
+/** O que chegou pelo Regem se lê; o que ele disse por fora, a pessoa conta. */
+export const nomeDaAcao = (a: AcaoNaDiferenca, d: Pick<DiferencaNaGaveta, 'situacao' | 'topo' | 'escreveu'>): string =>
+  a !== 'ler_a_resposta' ? NOME_DA_ACAO[a] : respondeuSemLeitura(d) ? 'Ler a resposta' : d.escreveu ? 'Ele respondeu de novo' : NOME_DA_ACAO[a];
+
 // ─── O que a recusa traz junto ───────────────────────────────────────────────
 
 /** A diferença de agora, quando alguém mexeu nela enquanto a pessoa lia. */

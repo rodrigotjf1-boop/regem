@@ -318,6 +318,44 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.equal('pin' in f.corpoDoContato(c, '9', ''), false);
   });
 
+  await caso('os botões da gaveta: o que cada situação pede primeiro, só entre o que a porta deixa', () => {
+    const da = (g) => {
+      const { principal, aoLado, outras } = d.botoesDaDiferenca(g);
+      return [principal, aoLado, outras].flat().map((a) => (a ? d.nomeDaAcao(a, g) : null));
+    };
+    const [refri, tomate, blend, cheddar, caixa] = ['refri', 'tomate', 'blend', 'cheddar', 'caixa'].map((n) => dif[`diferença · ${n}`]);
+    assert.deepEqual(da(tomate), ['Mandar a cobrança', 'Eu falo com ele', 'Já acertei']);
+    // Ele já tinha combinado uma vez.
+    assert.deepEqual(da(refri), ['Mandar a cobrança', 'Eu falo com ele', 'Ele respondeu de novo', 'Já acertei']);
+    // Sem conta em que o crédito caiba, "Abater" não aparece: a gaveta diz o que falta.
+    assert.ok(blend.acoes.includes('abater') && !d.temOndeAbater(blend));
+    assert.deepEqual(da(blend), ['Já acertei', 'Ele respondeu de novo']);
+    assert.deepEqual(da(credito['diferença']), ['Abater com o PIN', 'Já acertei', 'Ele respondeu de novo']);
+    assert.deepEqual(da(cheddar), ['Já acertei', 'Ele respondeu', 'Eu falo com ele']);
+    assert.deepEqual(da(dif['diferença · tomate · ele respondeu']).slice(0, 2), ['Ler a resposta', 'Já acertei']);
+    assert.deepEqual(da(caixa), [null, 'Abrir de novo']);
+    assert.deepEqual(da(credito.abatida), [null, 'Desfazer']);
+    // O gerente confere e junta a prova; quem vê valores lê a mensagem.
+    assert.deepEqual(da(dif['diferença · tomate · gerente']), [null, null]);
+    assert.deepEqual(da(dif['diferença · tomate · gerente que vê valores']), ['Ver a mensagem', null]);
+    // Cada ação da porta tem um lugar só: um botão, a pergunta ou a foto.
+    for (const g of [...Object.values(dif), ...Object.values(credito)].filter((x) => Array.isArray(x?.acoes) && x?.topo)) {
+      const { principal, aoLado, outras } = d.botoesDaDiferenca(g);
+      const postas = [principal, aoLado, ...outras].filter(Boolean);
+      assert.equal(new Set(postas).size, postas.length);
+      const semBotao = g.acoes.filter((a) => !postas.includes(a));
+      assert.deepEqual(semBotao.filter((a) => !['conferir', 'foto'].includes(a) && !(a === 'abater' && !d.temOndeAbater(g))), [], g.titulo);
+    }
+  });
+
+  await caso('as respostas dele: a que uma pessoa já leu não aparece duas vezes', () => {
+    const chegou = dif['diferença · tomate · ele respondeu'];
+    assert.equal(d.respostasPorLer(chegou).length, chegou.respostas.length);
+    const lida = dif['diferença · tomate · lida'];
+    assert.ok(lida.escreveu && lida.respostas.some((r) => r.texto === lida.escreveu.texto));
+    assert.equal(d.respostasPorLer(lida).some((r) => r.texto === lida.escreveu.texto), false);
+  });
+
   // ── o destilado ──
 
   /** Uma chave que confere, com o CNPJ de exemplo da Receita. */

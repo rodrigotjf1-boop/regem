@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Eye, Pencil, Plus } from 'lucide-react';
+import { Check, ClipboardList, Eye, Pencil, Plus } from 'lucide-react';
 import { api, getCategoria, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { RecebimentoForm } from '@/components/recebimento/recebimento-form';
+import { abertaAinda, doDocumento, type DiferencaNaLista } from '@/lib/diferencas-da-entrega';
 import { mensagemDaConfirmacao, notaParecida, seloDaValidadeNaNota } from '@/lib/recebimento-avulso';
 import {
   SITUACOES_DO_RECEBIMENTO, acoesDoRecebimento, linhaDaNota, linhaDoPedido, ordenarRecebimentos, seloDoRecebimento, textoDaDivergencia,
@@ -33,12 +34,19 @@ const DIVERGENCIA: Record<string, string> = {
   ok: 'ok', parcial: 'parcial / faltou', nao_veio: 'não veio', danificado: 'danificado', excedente: 'excedente', validade_curta: 'validade curta', item_trocado: 'veio outro produto',
 };
 const ID_TITULO = 'recebimento-titulo';
+export const ID_DO_RECEBIMENTO = ID_TITULO;
+const SEM_DIFERENCAS: readonly DiferencaNaLista[] = [];
 
 // Aba Recebimento: TUDO o que chega na loja, numa lista só (decisão do dono, 10/10/2026) — os pedidos
 // de compra que aguardam conferência (e os já conferidos no período) e as notas avulsas. O pedido se
 // confere aqui, com o marcador e os valores da nota (`compra-conferir.tsx`); a nota avulsa abre na
 // gaveta e confirmar pede a confirmação num diálogo (é o passo que entra no estoque e gera a conta).
-export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { itens: any[]; fornecedores: any[]; aoMudarEstoque: () => void }) {
+export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque, diferencas = SEM_DIFERENCAS, aoVerDiferenca }: {
+  itens: any[]; fornecedores: any[]; aoMudarEstoque: () => void;
+  /** O que chegou diferente do pedido ou da nota (compras prontas): a linha recebida que tem uma abre a gaveta dela. */
+  diferencas?: readonly DiferencaNaLista[];
+  aoVerDiferenca?: (id: string) => void;
+}) {
   const [lista, setLista] = useState<Linha[] | null>(null);
   const [erro, setErro] = useState('');
   const [periodo, setPeriodo] = useState<string>(PERIODO_PADRAO);
@@ -124,6 +132,11 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
   const podeConfirmar = ['presidente', 'gerente', 'suporte'].includes(getCategoria() ?? '') && podePerm('estoque', 'editar');
   const podeConferirPedido = podePerm('estoque', 'editar');
   const podeGerarPedido = gestao && podePerm('estoque', 'criar');
+  // A que mais pede alguém vem primeiro; as outras da mesma entrega aparecem dentro da gaveta.
+  const verDiferenca = (r: Linha): Acao<Linha>[] => {
+    const [primeira] = r.recebido ? doDocumento(diferencas, r.tipo, r.id) : SEM_DIFERENCAS;
+    return primeira && aoVerDiferenca ? [{ rotulo: 'Ver a diferença', icone: ClipboardList, aoClicar: () => aoVerDiferenca(primeira.id), tom: abertaAinda(primeira) ? 'primaria' : undefined }] : [];
+  };
   const prazo = (r: Linha) => {
     if (!r.data) return 'sem data marcada';
     const d = diasAte(r.data);
@@ -189,9 +202,10 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
               },
             },
           ]}
-          acoes={(r) =>
+          acoes={(r) => [
+            ...verDiferenca(r),
             // As ações pelo estado que o SERVIDOR devolveu (EST-R1-84): "Corrigir" só existe com conferência.
-            acoesDoRecebimento(r, { conferirPedido: podeConferirPedido, confirmarNota: podeConfirmar }).map((a): Acao<Linha> =>
+            ...acoesDoRecebimento(r, { conferirPedido: podeConferirPedido, confirmarNota: podeConfirmar }).map((a): Acao<Linha> =>
               a === 'conferir'
                 ? { rotulo: 'Conferir', icone: Check, aoClicar: (x: Linha) => abrirPedido(x, 'conferir'), tom: 'primaria' as const }
                 : a === 'confirmar'
@@ -199,8 +213,8 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
                   : a === 'ver'
                     ? { rotulo: 'Ver', icone: Eye, aoClicar: (x: Linha) => (x.tipo === 'pedido' ? abrirPedido(x, 'ver') : setVer(x.bruto)) }
                     : { rotulo: 'Corrigir', icone: Pencil, aoClicar: (x: Linha) => setCorrigindo({ tipo: x.tipo, id: x.id }) },
-            )
-          }
+            ),
+          ]}
         />
       )}
       {filtrando && linhas.length > 0 && (
@@ -211,7 +225,8 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
         <RecebimentoForm fornecedores={fornecedores} itens={itens} onCancel={() => setNovo(false)} onCreated={() => { setNovo(false); carregar(); }} />
       )}
       {conferindo && (
-        <ConferirCompra lista={conferindo} aoFechar={() => setConferindo(null)}
+        // Com as diferenças ligadas, cada item precisa dizer de quem veio: é a ele que a loja cobra.
+        <ConferirCompra lista={conferindo} fornecedores={aoVerDiferenca ? fornecedores : undefined} aoFechar={() => setConferindo(null)}
           aoReceber={async (itensComFalta) => {
             const recebidoAgora = conferindo;
             setConferindo(null);

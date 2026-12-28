@@ -29,7 +29,7 @@ import { ContagemSecao } from '@/components/estoque/contagem-secao';
 import { ComprasSecao } from '@/components/estoque/compras-secao';
 import { PrecosSecao } from '@/components/estoque/precos-secao';
 import { EtiquetasSecao } from '@/components/estoque/etiquetas-secao';
-import { RecebimentoSecao } from '@/components/estoque/recebimento-secao';
+import { RecebimentoEmPartes } from '@/components/estoque/recebimento-em-partes';
 import { ValidadesSecao } from '@/components/estoque/validades-secao';
 import { DesperdicioSecao } from '@/components/estoque/desperdicio-secao';
 import { VistoriasSecao } from '@/components/estoque/vistorias-secao';
@@ -230,7 +230,7 @@ export default function EstoquePage() {
         {secao === 'precos' && <PrecosSecao />}
 
         {/* ---------- RECEBIMENTO ---------- */}
-        {secao === 'recebimento' && <RecebimentoSecao itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload} />}
+        {secao === 'recebimento' && <RecebimentoEmPartes itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload} />}
 
         {/* ---------- NOTAS DE COMPRA (SEFAZ) — só na nuvem (NS-12) ---------- */}
         {secao === 'notas' &&
