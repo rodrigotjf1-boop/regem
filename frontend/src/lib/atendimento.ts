@@ -266,6 +266,8 @@ export const ROTULO_DO_TIPO: Record<string, string> = {
   avaliacao: 'Avaliação',
   // O pedido pronto que ninguém buscou (mig 629).
   retirada: 'Retirada não buscada',
+  // O endereço do pedido do Anota AI que parece fora da área (mig 652).
+  fora_da_area: 'Endereço fora da área',
   cancelamento_99: 'Cancelamento pedido à 99',
   reembolso_99: 'Reembolso pedido à 99',
   // A mensagem do cliente no chat do iFood ou da 99, trazida pela ponte (Etapa 2).

@@ -21,6 +21,7 @@ import { MotivoDoCancelamento, useMotivoDoCancelamento } from './motivo-do-cance
 import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 import { numerosDoCartao } from '@/lib/numero-do-pedido';
@@ -78,6 +79,8 @@ export function PedidoDetalhe({
   // C12: a pausa do cancelamento pedido pelo cliente (`mockups/regem-cancelamento-pelo-cliente.html`): a equipe cancela ou
   // segue com o pedido — o "Liberar" vira "Seguir com o pedido" e o motivo é a mensagem que o cliente recebe.
   const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
+  // O pedido do Anota AI que parece fora da área (mig 652): a equipe confere e libera, ou cancela. O cliente não recebe nada sozinho.
+  const pausaDoEndereco = travado && ehPausaDoEndereco(p.travaQuer);
   const [modo, setModo] = useState<'view' | 'cancelar' | 'alterar' | 'perda' | 'liberar' | 'devolver'>(
     modoInicial === 'alterar' && editavel ? 'alterar' : modoInicial === 'liberar' && travado ? 'liberar' : 'view',
   );
@@ -157,7 +160,9 @@ export function PedidoDetalhe({
         toast.success(
           pausaDeCancelar
             ? 'O pedido segue: o cliente recebe a sua mensagem pelo WhatsApp.'
-            : `Pedido liberado${r.liberadoPor ? ` por ${r.liberadoPor}` : ''}: segue como estava.`,
+            : pausaDoEndereco
+              ? `Endereço conferido${r.liberadoPor ? ` por ${r.liberadoPor}` : ''}: a cozinha segue com o pedido.`
+              : `Pedido liberado${r.liberadoPor ? ` por ${r.liberadoPor}` : ''}: segue como estava.`,
         );
       else toast.info(r.mensagem || 'O pedido já não estava travado.');
       setSenha('');
@@ -420,7 +425,24 @@ export function PedidoDetalhe({
                 </div>
               </div>
             )}
-            {travado && !pausaDeCancelar && (
+            {pausaDoEndereco && (
+              <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-pedido-travado data-pausa-do-endereco>
+                <p className="font-bold text-warn">⏸ Confira o endereço: parece fora da área de entrega</p>
+                <p className="text-foreground">
+                  A cozinha espera até {hora(p.travadoAte)}; depois, o pedido segue. Se a loja entrega nesse endereço, libere. Se não entrega, fale com
+                  o cliente antes de cancelar.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setModo('liberar')} disabled={busy}>
+                    Liberar o pedido
+                  </Button>
+                  <Button type="button" size="sm" variant="destructive" onClick={() => setModo('cancelar')} disabled={busy}>
+                    Cancelar o pedido
+                  </Button>
+                </div>
+              </div>
+            )}
+            {travado && !pausaDeCancelar && !pausaDoEndereco && (
               <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-pedido-travado>
                 <p className="font-bold text-warn">⏸ O cliente está alterando este pedido pelo WhatsApp</p>
                 <p className="text-foreground">
@@ -573,6 +595,10 @@ export function PedidoDetalhe({
                 A pausa acaba e o pedido segue <strong>como estava</strong>. O cliente recebe pelo WhatsApp a mensagem que você escrever — diga
                 por que o pedido não foi cancelado.
               </p>
+            ) : pausaDoEndereco ? (
+              <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">
+                O endereço foi conferido e a cozinha segue com o pedido. O cliente não recebe nenhuma mensagem.
+              </p>
             ) : (
               <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">
                 O pedido segue <strong>como estava</strong>, sem a mudança. A mudança é descartada, o Pix do item é cancelado se houver um aberto
@@ -589,7 +615,7 @@ export function PedidoDetalhe({
                   value={motivo}
                   onChange={(e) => setMotivo(e.target.value)}
                   maxLength={200}
-                  placeholder={pausaDeCancelar ? 'Ex.: o seu pedido já estava saindo e não conseguimos cancelar' : 'Ex.: o entregador já está aqui'}
+                  placeholder={pausaDeCancelar ? 'Ex.: o seu pedido já estava saindo e não conseguimos cancelar' : pausaDoEndereco ? 'Ex.: a loja entrega nessa rua' : 'Ex.: o entregador já está aqui'}
                   autoFocus
                 />
               </div>

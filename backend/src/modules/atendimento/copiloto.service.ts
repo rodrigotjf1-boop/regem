@@ -45,6 +45,7 @@ const ROTULO_DO_TIPO: Record<string, string> = {
   disputa: 'disputa do iFood',
   avaliacao: 'avaliação do iFood',
   retirada: 'pedido pronto que o cliente não veio buscar',
+  fora_da_area: 'endereço que parece fora da área de entrega',
   cancelamento_99: 'pedido de cancelamento na 99',
   reembolso_99: 'pedido de reembolso na 99',
   chat: 'mensagem no chat',

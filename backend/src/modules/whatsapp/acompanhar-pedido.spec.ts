@@ -65,6 +65,9 @@ describe('o acompanhamento do pedido para o atendente', () => {
     expect(avisa({ status: 'pronto', tipo: 'retirada', canal: 'cardapio' })).toBeNull();
     expect(avisa({ status: 'confirmado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'IFOOD' } } })).toBeNull();
     expect(avisa({ status: 'confirmado', tipo: 'entrega' })).toBeNull(); // sem o canal, não se sabe
+    // Mig 652: a retirada do Anota AI na loja que ligou o aviso de "pronto"; a entrega dele e o que já ficou pronto, não.
+    const ligado = (p: any) => acompanharPedido({ canal: 'anotaai', ...p }, { basePublica: BASE, prontoAvisado: true })!.avisaAqui;
+    expect([ligado({ status: 'confirmado', tipo: 'retirada' }), ligado({ status: 'confirmado', tipo: 'entrega' }), ligado({ status: 'pronto', tipo: 'retirada' })]).toEqual([true, false, null]);
   });
 
   // F6 da 10ª rodada (03/12/2026): o aviso "chegando" só na entrega da LOJA e só se bate com a situação de agora.

@@ -255,6 +255,8 @@ export function grupoDoPlacar(l: LinhaDoCaso): GrupoDosCasos | null {
   if (l.tipo === 'messenger') return null;
   // O pedido pronto que ninguém buscou (mig 629): quem abre é a rotina, não o cliente — não há resposta a medir.
   if (l.tipo === 'retirada') return null;
+  // O endereço que parece fora da área (mig 652): quem abre é o Regem, na entrada do pedido — também não há resposta a medir.
+  if (l.tipo === 'fora_da_area') return null;
   if (l.paraOResponsavel) return null; // o recado para o responsável (mig 381) não conta no tempo de espera
   if (l.tipo === 'disputa') return 'disputa';
   if (l.tipo === 'cancelamento_99' || l.tipo === 'reembolso_99') return 'pedido99';

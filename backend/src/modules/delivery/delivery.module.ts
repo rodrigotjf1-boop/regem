@@ -43,6 +43,8 @@ import { OfertaAoPrestadorProcessor } from './oferta-ao-prestador.processor';
 import { OfertaAoPrestadorService } from './oferta-ao-prestador.service';
 import { PacoteDaEntregaController } from './pacote-da-entrega.controller';
 import { PacoteDaEntregaService } from './pacote-da-entrega.service';
+import { AvisoProntoAnotaAiProcessor } from './aviso-pronto-anotaai.processor';
+import { CuidadosAnotaAiModule } from '../cuidados-anotaai/cuidados-anotaai.module';
 
 @Module({
   imports: [
@@ -56,6 +58,7 @@ import { PacoteDaEntregaService } from './pacote-da-entrega.service';
     ModuloModule, // ModuloGuard (@RequireModulo('kds')) do mapa no KDS precisa do ModuloService
     WhatsappModule, // o código de entrega da loja na API oficial sai pelo próprio Regem (ERR-332)
     ChegadaModule, // "Cheguei" na retirada (mig 354): a marca da Retirada e o botão no aviso de pronto
+    CuidadosAnotaAiModule, // o "ficou pronto" da retirada do Anota AI (mig 652): a rotina do aviso
     RetiradaNaoBuscadaModule, // a retirada que ninguém busca (mig 629): o contador, o aviso, o caso e a marca no cancelamento
     OrzuniModule, // F5 da pausa: a pausa da loja no iFood pelo Orzuni (`OrzuniPausaService`)
     PedidoTravaModule, // a trava do pedido enquanto o cliente altera (mig 517): "Pronto"/"Despachar" recusam com ela
@@ -66,7 +69,7 @@ import { PacoteDaEntregaService } from './pacote-da-entrega.service';
     DeliveryAcertoController, // frente 2: o "Quem leva?", o acerto do entregador e os pedidos do dia e do turno
     OfertaAoPrestadorController, // frente 5 da contratação: o pedido oferecido ao MEI prestador (mig 594)
     PacoteDaEntregaController], // o cartão "O pacote da entrega" de Avisos ao cliente e o papel de teste (mig 628)
-  providers: [DeliveryService, SyncTokenGuard, CredencialDoTotemGuard, EdgePedidosProcessor,
+  providers: [DeliveryService, AvisoProntoAnotaAiProcessor, SyncTokenGuard, CredencialDoTotemGuard, EdgePedidosProcessor,
     TotemExpiracaoProcessor, CloudFallbackProcessor, PedidoEnvioProcessor, EntregadoresAoVivoService,
     AvisoDeAtrasoProcessor, // o aviso automático de atraso (mig 347), só na nuvem
     RetiradaEsperandoProcessor, // o aviso e o caso da retirada que ninguém busca (mig 629), só na nuvem
