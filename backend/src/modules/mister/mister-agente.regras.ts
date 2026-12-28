@@ -1989,6 +1989,7 @@ export const ASSUNTO_DO_CASO: Record<string, string> = {
   disputa: 'Disputa',
   avaliacao: 'Avaliação',
   retirada: 'Retirada não buscada',
+  fora_da_area: 'Endereço fora da área',
   cancelamento_99: 'Cancelamento pedido à 99',
   reembolso_99: 'Reembolso pedido à 99',
   chat: 'Mensagem no chat',
