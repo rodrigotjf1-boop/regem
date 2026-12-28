@@ -171,7 +171,8 @@ export async function abrirALoja(url: string) {
     });
   /**
    * O relógio do Regem vai para `quando`, e o que o banco carimbar com o de hoje vai junto: a história de dezembro a abril de 2027 cabe num teste. Dois passos na mesma
-   * hora continuam na ordem em que aconteceram: o tempo desde que a loja abriu entra encolhido, em milésimos.
+   * hora continuam na ordem em que aconteceram: o tempo desde que a loja abriu entra encolhido, em milésimos. O que veio antes deste passo com a hora de verdade fica
+   * antes dele também quando a de verdade já passou da história: sem isso, estes testes reprovariam sozinhos a partir de abril de 2027 (ERR-2070).
    */
   const noDia = async <R>(quando: Date, fn: () => Promise<R>): Promise<R> => {
     const antes = new Date();
@@ -182,11 +183,17 @@ export async function abrirALoja(url: string) {
     } finally {
       await semTravas(async (c) => {
         for (const [tabela, colunas] of Object.entries(CARIMBOS))
-          for (const col of colunas)
+          for (const col of colunas) {
+            await c.query(
+              `update ${tabela} set ${col} = $2::timestamptz - ($3::timestamptz - ${col}) / 50
+                where tenant_id = any($1::uuid[]) and ${col} between $4::timestamptz and $3::timestamptz and ${col} > $2::timestamptz`,
+              [[T, OUTRA], quando, desde, aberta],
+            );
             await c.query(
               `update ${tabela} set ${col} = $2::timestamptz + (${col} - $4::timestamptz) / 50 where tenant_id = any($1::uuid[]) and ${col} between $3::timestamptz and clock_timestamp()`,
               [[T, OUTRA], quando, desde, aberta],
             );
+          }
       });
       jest.setSystemTime(antes);
     }
