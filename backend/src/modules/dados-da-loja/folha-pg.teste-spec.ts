@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { perfilPadrao } from '../../auth/permissoes';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
-import { HOJE, LojaDeTeste, abrirALoja, codigo, em, insere } from './a-loja-de-teste.teste-spec';
+import { HOJE, LojaDeTeste, abrirALoja, codigo, em, insere, umServidor, umaNota } from './a-loja-de-teste.teste-spec';
 import type { MudarCamerasDto } from './dto/cameras.dto';
 import * as lida from './folha-lida';
 import { IdDaLinha, LINHAS } from './folha.regras';
@@ -89,16 +89,7 @@ export function provaDaFolha(url: () => string): void {
     });
 
     describe('a cópia de segurança e as notas, uma linha por loja', () => {
-      /** Um computador do Regem, com a última cópia dele e a hora em que deu notícia. */
-      const servidor = async (tenantId: string, unidadeId: string | null, copia: Date, noticia = new Date(HOJE.getTime() - 120_000)): Promise<void> => {
-        const [maquina, iso] = [randomUUID(), copia.toISOString()];
-        const e = await insere(l.pool, 'equipamento', { tenant_id: tenantId, unidade_id: unidadeId, tipo: 'servidor_local', nome: 'Servidor', token: randomUUID(), fingerprint: maquina });
-        await insere(l.pool, 'ativacao', { tenant_id: tenantId, token_hash: randomUUID(), status: 'ativado', device_fingerprint: maquina });
-        await insere(l.pool, 'edge_status', {
-          equipamento_id: e.id, tenant_id: tenantId, unidade_id: unidadeId, fingerprint: maquina, recebido_em: noticia, disco_livre_mb: 90_000,
-          saude: { fimDeCicloEm: noticia.toISOString(), backup: { ok: true, em: iso, copia: { em: iso, mb: 120, integridade: 'conferida', verificadaEm: iso } } },
-        });
-      };
+      const servidor = (tenantId: string, unidadeId: string | null, copia: Date) => umServidor(l, tenantId, unidadeId, copia);
 
       it('a boa e a parada saem com as palavras do protótipo; o computador sem loja marcada ganha a linha dele', async () => {
         const COPIA = noDesenho<Record<'centro' | 'norte', [string, string]>>('COPIA');
@@ -116,8 +107,7 @@ export function provaDaFolha(url: () => string): void {
 
       it('as notas do mês passado e deste, no relógio de cada loja; a recusada e a de teste não contam, e a sem loja aparece', async () => {
         let numero = randomInt(1, 1e8);
-        const nota = (unidadeId: string | null, emitida: Date, d: Record<string, unknown> = {}, tenantId = l.T) =>
-          insere(l.pool, 'nota_fiscal', { tenant_id: tenantId, unidade_id: unidadeId, serie: 1, numero: ++numero, status: 'autorizada', xml: '<nfe/>', emitida_em: emitida, ...d });
+        const nota = (unidadeId: string | null, emitida: Date, d: Record<string, unknown> = {}, tenantId = l.T) => umaNota(l, ++numero, unidadeId, emitida, d, tenantId);
         const textos = async (u = l.paulo) => (await ver(u)).notas!.map((x) => [x.titulo, x.texto, x.marca]);
         await l.q(`update unidade set timezone = 'America/Rio_Branco' where id = $1`, [l.NORTE]);
         try {

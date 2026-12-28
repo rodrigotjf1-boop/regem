@@ -42,6 +42,13 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
 export const PIN = '730951';
 export const PIN_ERRADO = '111222';
 export const codigo = (code: string, details?: Record<string, unknown>) => ({ response: expect.objectContaining({ code, ...(details ? { details } : {}) }) });
+/** O que a tela recebe quando o servidor recusa. */
+export async function recusa(chamada: Promise<unknown>): Promise<unknown> {
+  const e: any = await chamada.then(() => new Error('era para recusar'), (x) => x);
+  if (typeof e.getResponse !== 'function') throw e;
+  const { code, message, details } = e.getResponse();
+  return { status: e.getStatus(), code, message, ...(details ? { details } : {}) };
+}
 /** Um PNG de um ponto só: abre em qualquer leitor, e é pelos primeiros bytes que o arquivo se conhece. */
 export const FOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 /** Quarta, 19/05/2027, às 09:20 da loja: o "hoje" do protótipo. */
@@ -236,3 +243,31 @@ export async function abrirALoja(url: string) {
   };
 }
 export type LojaDeTeste = Awaited<ReturnType<typeof abrirALoja>>;
+
+/** Com o módulo do Mister na empresa, o WhatsApp destas pessoas ligado a ele e os avisos no ar. `fone`: o começo de um número que não existe. */
+export async function comOMister<R>(l: LojaDeTeste, pessoas: readonly AuthUser[], fone: string, fn: () => Promise<R>): Promise<R> {
+  await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, modulo: 'mister', ativo: true });
+  for (const [n, u] of pessoas.entries()) await insere(l.pool, 'mister_vinculo', { tenant_id: l.T, colaborador_id: u.colaboradorId, telefone: `${fone}${n}`, ligado_em: new Date('2026-01-01T12:00:00Z') });
+  const antes = process.env.MISTER_AVISOS_LIGADOS;
+  process.env.MISTER_AVISOS_LIGADOS = '1';
+  try {
+    return await fn();
+  } finally {
+    if (antes === undefined) delete process.env.MISTER_AVISOS_LIGADOS;
+    else process.env.MISTER_AVISOS_LIGADOS = antes;
+  }
+}
+
+/** Um computador do Regem, com a última cópia de segurança dele e a hora em que deu notícia. */
+export async function umServidor(l: LojaDeTeste, tenantId: string, unidadeId: string | null, copia: Date, noticia = new Date(HOJE.getTime() - 120_000)): Promise<void> {
+  const [maquina, iso] = [randomUUID(), copia.toISOString()];
+  const e = await insere(l.pool, 'equipamento', { tenant_id: tenantId, unidade_id: unidadeId, tipo: 'servidor_local', nome: 'Servidor', token: randomUUID(), fingerprint: maquina });
+  await insere(l.pool, 'ativacao', { tenant_id: tenantId, token_hash: randomUUID(), status: 'ativado', device_fingerprint: maquina });
+  await insere(l.pool, 'edge_status', {
+    equipamento_id: e.id, tenant_id: tenantId, unidade_id: unidadeId, fingerprint: maquina, recebido_em: noticia, disco_livre_mb: 90_000,
+    saude: { fimDeCicloEm: noticia.toISOString(), backup: { ok: true, em: iso, copia: { em: iso, mb: 120, integridade: 'conferida', verificadaEm: iso } } },
+  });
+}
+/** Uma nota fiscal autorizada, com o arquivo guardado. */
+export const umaNota = (l: LojaDeTeste, numero: number, unidadeId: string | null, emitida: Date, d: Record<string, unknown> = {}, tenantId = l.T): Promise<any> =>
+  insere(l.pool, 'nota_fiscal', { tenant_id: tenantId, unidade_id: unidadeId, serie: 1, numero, status: 'autorizada', xml: '<nfe/>', emitida_em: emitida, ...d });

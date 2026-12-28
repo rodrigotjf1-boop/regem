@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { FOTO, HOJE, LojaDeTeste, abrirALoja, codigo, em, insere, novo } from './a-loja-de-teste.teste-spec';
-import { Lugar, LugarDaPlaca } from './cameras.regras';
+import { semearAsCameras } from './as-cameras-do-desenho.teste-spec';
 import type { MudarCamerasDto } from './dto/cameras.dto';
 import type { ListaDaGerencia, ListaDoPresidente } from './pedidos-leitura.service';
-import { faixaDoDesenho, listaDoDesenho, noDesenho, pecasDoDesenho, quadroDoDesenho } from './prototipo.teste-spec';
+import { faixaDoDesenho, listaDoDesenho, pecasDoDesenho, quadroDoDesenho } from './prototipo.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -71,23 +71,8 @@ export function provaDasCameras(url: () => string): void {
     });
 
     it('as duas lojas do protótipo, pela porta: a faixa, os acertos, as câmeras, a placa e o combinado saem iguais aos do desenho', async () => {
-      const outroPaulo = await l.equipe('Paulo Dias', null);
-      type Cam = { cams: [string, string, string, string][]; veem: string[]; dias: number; som: boolean; placas: [string, string][]; conf: string };
-      const CAM = noDesenho<Record<'norte' | 'centro', Cam>>('CAM');
-      const LUGAR: Record<string, Lugar> = { Salão: 'salao', Caixa: 'caixa', Corredor: 'corredor', Estoque: 'estoque', Cozinha: 'cozinha', 'Porta dos fundos': 'fundos' };
-      const PLACA: Record<string, LugarDaPlaca> = { 'Na entrada': 'entrada', 'Na porta dos fundos': 'fundos' };
-      const QUEM: Record<string, Corpo['quem'][number]> = {
-        você: { papel: 'equipe', colaboradorId: l.paulo.colaboradorId }, Paulo: { papel: 'equipe', colaboradorId: outroPaulo }, Marina: { papel: 'equipe', colaboradorId: l.marina.colaboradorId },
-        'o técnico que instalou': { papel: 'instalou' },
-      };
+      await semearAsCameras(l);
       for (const [k, lojaId] of [['norte', l.NORTE], ['centro', l.CENTRO]] as const) {
-        const d = CAM[k];
-        // "Pega a porta do vestiário" entra sem a marca: o servidor lê o texto e marca a câmera para virar.
-        await mudar(lojaId, {
-          cameras: d.cams.map(([nome, mostra]) => ({ lugar: LUGAR[nome], mostra, pegaPorta: false })), quem: d.veem.map((v) => QUEM[v]), guardaDias: d.dias, som: d.som,
-          placas: d.placas.map(([onde, postaEm]) => ({ lugar: PLACA[onde], postaEm })),
-        });
-        await l.q(`update dados_camera_loja set conferida_em = $2 where unidade_id = $1`, [lojaId, d.conf]);
         const pecas = pecasDoDesenho('renderCam', { 'k-loja': k });
         const r = await daLoja(lojaId);
         expect(r.faixa).toEqual(faixaDoDesenho(pecas['k-faixa']));

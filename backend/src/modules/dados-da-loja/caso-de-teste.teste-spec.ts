@@ -26,6 +26,22 @@ export const haPouco = (d: Partial<NovoCasoDto> = {}): NovoCasoDto => {
 /** A mesma pessoa com o perfil padrão do gerente, que abre "Servidor local"; ou com o que o teste quiser mudar nele. */
 export const comPerfil = (u: AuthUser, d: Partial<Permissoes> = {}): AuthUser => ({ ...u, permissoes: { ...perfilPadrao('gerente').permissoes, ...d } });
 
+/**
+ * O banco grava com o relógio de hoje, e a história se passa em maio de 2027: o que acabou de ser gravado neste caso vai para a hora dela. Vai junto o
+ * que o Regem fez fora dele (o corte das sessões, o aparelho desligado): é de lá que sai o "feito" desses passos.
+ */
+export const naHoraDoCaso = (l: LojaDeTeste, id: string, quando: Date): Promise<void> =>
+  l.semTravas(async (c) => {
+    const muda = (tabela: string, coluna: string, onde: string) =>
+      c.query(`update ${tabela} set ${coluna} = $2 where ${onde} and ${coluna} between now() - interval '10 minutes' and now() + interval '1 minute'`, [id, quando]);
+    await muda('dados_caso', 'criado_em', 'id = $1');
+    for (const [tabela, coluna] of [['dados_caso_evento', 'criado_em'], ['dados_caso_envio', 'criado_em'], ['dados_caso_envio', 'resolvido_em'], ['dados_anexo', 'criado_em']]) await muda(tabela, coluna, 'caso_id = $1');
+    const doCaso = (coluna: string) => `(select ${coluna} from dados_caso where id = $1)`;
+    await muda('sessao_corte', 'desde', `id = ${doCaso('usava_id')}`);
+    await muda('equipamento', 'revogado_em', `id = ${doCaso('equipamento_id')}`);
+    await muda('audit_log', 'created_at', `entidade_id in (${doCaso('usava_id')}, ${doCaso('equipamento_id')})`);
+  });
+
 /** A linha do caso, para forçar o cruzamento. */
 export const LINHA_DO_CASO = (id: string): [string, unknown[]] => ['select 1 from dados_caso where id = $1 for update', [id]];
 /** Pela porta ninguém apaga um caso: entre um teste e outro, só por fora das travas do banco. */
