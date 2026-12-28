@@ -91,3 +91,16 @@ Se um dia for preciso montar um serviço de novo, os valores são os da tabela d
 5. Domínio com a porta do contêiner da tabela e HTTPS.
 6. Autodeploy ligado, com os Watch Paths da tabela.
 7. Deploy, e a conferência da seção 5.
+
+## 9. Endereço de uma loja (a página de links da bio)
+
+A página de links (`mockups/regem-pagina-de-links.html`) abre em `https://app.dmsregem.com/l/<código>` e, com o endereço
+da própria loja, só pela raiz dele. O primeiro é `links.misterburguer.com.br`. Para pôr outro, nesta ordem:
+
+1. No código: a loja em `PAGINAS` (`frontend/src/lib/pagina-de-links.ts`), a arte dela, e o endereço em `DOMINIOS_DE_LINKS`
+   (`frontend/next.config.mjs`). O `check:pagina-de-links` confere que os dois batem. Mesclar e esperar a tela subir.
+2. Na zona de DNS do domínio da loja: um registro **A** com o nome (`links`) apontando para o IP da VPS, o mesmo das
+   outras entradas do Dokploy.
+3. Dokploy → projeto `regem` → `regem-web` → aba **Domains** → novo domínio: o endereço inteiro em Host, a porta da tabela da
+   seção 1, HTTPS ligado e certificado **Let's Encrypt**. O certificado só sai com o DNS já respondendo.
+4. Conferir de fora: o endereço abre a página (200, cadeado válido) e qualquer outro caminho dele, como `/entrar`, volta à raiz.

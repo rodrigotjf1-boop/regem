@@ -54,6 +54,28 @@ const TUDO_MENOS_O_CARDAPIO = '/:caminho((?!c(?:/|$)).*)';
 /** Só no endereço da nuvem. */
 const NA_NUVEM = [{ type: 'host', value: 'app.dmsregem.com' }];
 
+/**
+ * Os endereços das lojas que abrem a página de links delas (a bio do Instagram): só a RAIZ, com a página do código. O resto do
+ * app não existe ali — qualquer outro caminho volta à raiz, para ninguém digitar senha do Regem fora de app.dmsregem.com.
+ * Endereço novo: o registro no DNS da loja e o domínio no serviço `regem-web` do Dokploy (`DEPLOY-DOKPLOY.md`).
+ */
+export const DOMINIOS_DE_LINKS = [{ dominio: 'links.misterburguer.com.br', codigo: 'mister-burguer' }];
+const noDominio = (dominio) => [{ type: 'host', value: dominio }];
+/** A página de links não carrega nem manda nada para fora; a API fica pelo aviso de erro da tela. */
+const POLITICA_DOS_LINKS = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://api.dmsregem.com",
+  ...BASICAS,
+  "form-action 'none'",
+  SEM_MOLDURA,
+  'upgrade-insecure-requests',
+  'report-uri https://api.dmsregem.com/api/v1/csp/relato',
+].join('; ');
+
 const nextConfig = {
   // 'standalone' gera um server.js autossuficiente para rodar em container (Dokploy/Docker).
   output: 'standalone',
@@ -61,6 +83,12 @@ const nextConfig = {
   eslint: { ignoreDuringBuilds: true },
   // Sem o `X-Powered-By: Next.js`: não conta a quem varre o site qual é a pilha.
   poweredByHeader: false,
+  async rewrites() {
+    return { beforeFiles: DOMINIOS_DE_LINKS.map((d) => ({ source: '/', has: noDominio(d.dominio), destination: `/l/${d.codigo}` })) };
+  },
+  async redirects() {
+    return DOMINIOS_DE_LINKS.map((d) => ({ source: '/:resto((?!_next/|robots\\.txt$).+)', has: noDominio(d.dominio), destination: '/', permanent: false }));
+  },
   // Os cabeçalhos de segurança do app (avaliação interna de segurança, 16/11/2026, e a A33). Este arquivo serve a NUVEM
   // (app.dmsregem.com) e o SERVIDOR DA LOJA (regem.local) ao mesmo tempo (LIC-517): cada regra diz em qual vale. Quando
   // duas regras dão o mesmo cabeçalho a uma página, vale a de BAIXO.
@@ -113,6 +141,15 @@ const nextConfig = {
         has: NA_NUVEM,
         headers: [{ key: 'Content-Security-Policy', value: `${POLITICA_DA_NUVEM}; ${SEM_MOLDURA}` }],
       },
+      // Os endereços das lojas (a página de links): HTTPS sempre, sem falar pelos outros endereços do domínio da loja.
+      ...DOMINIOS_DE_LINKS.map((d) => ({
+        source: '/:caminho*',
+        has: noDominio(d.dominio),
+        headers: [
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+          { key: 'Content-Security-Policy', value: POLITICA_DOS_LINKS },
+        ],
+      })),
     ];
   },
 };
