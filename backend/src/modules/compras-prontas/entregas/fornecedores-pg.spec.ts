@@ -7,7 +7,7 @@ import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import { cnpjDeTeste, montarContas, PIN as PIN_DAS_CONTAS, type EmpresaDeTeste } from '../../contas-a-pagar/contas-pg.teste-spec';
 import { fotoDeTeste } from '../../estoque/destilado.teste-spec';
 import {
-  abrirABancada, aParteDaNuvem, CIDADE, deram, inserir, inserirVarias, recusa, semearALojaDoPrototipo, type Bancada, type LojaDoPrototipo,
+  abrirABancada, aParteDaNuvem, CIDADE, deram, emailDe, inserir, inserirVarias, recusa, semearALojaDoPrototipo, type Bancada, type LojaDoPrototipo,
 } from '../compras-prontas.semente.teste-spec';
 import { AGORA, FORNECEDORES, HOJE, type ChaveFornecedor } from '../compras-prontas.teste-spec';
 import { lerQuemRecebe } from '../envio/envio.banco';
@@ -64,7 +64,7 @@ descrever('o fornecedor em Cadastros (Postgres)', () => {
     ana = daDoca(await bancada.pessoa(T, 'Ana', 'supervisao', p.centro));
     await inserir(q, 'unidade', { tenant_id: V, nome: 'Única' });
     vera = await bancada.pessoa(V, 'Vera', 'presidente', null);
-    for (const u of [renata, bruna, vera]) await q('update colaborador set email = $2 where id = $1', [u.colaboradorId, `${u.nome!.toLowerCase()}@loja.test`]);
+    await bancada.comEmail(renata, bruna, vera);
     for (const u of [renata, bruna, vera]) await bancada.comPin(u, PIN, 'girassol na varanda');
 
     // A Adega só existe na aba Preços: aqui, ela já saiu do cadastro. Cada um dos sete vende o que o desenho diz.
@@ -296,7 +296,7 @@ descrever('o fornecedor em Cadastros (Postgres)', () => {
     expect(pr.mensagens[0].texto).toBe('Olá, Caio. Aqui é Burger da Praça, loja Centro.\nGuardamos a licença sanitária de quem nos vende alimento. Pode mandar uma foto da sua, com a validade?');
     await recusa(s.envios.mandar(renata, p.centro, comoATelaManda(pr, { enviar: 'enviar 9' }), AGORA), 'FRASE_ERRADA');
     expect(await mandar(id)).toMatchObject({ situacao: 'mandado' });
-    expect(rede.saidas).toEqual([expect.objectContaining({ por: 'email', para: 'litoral@exemplo.test', assunto: 'Licença sanitária: Burger da Praça, loja Centro', responderPara: 'renata@loja.test' })]);
+    expect(rede.saidas).toEqual([expect.objectContaining({ por: 'email', para: 'litoral@exemplo.test', assunto: 'Licença sanitária: Burger da Praça, loja Centro', responderPara: emailDe(renata) })]);
 
     expect((await naLista('litoral')).licenca).toEqual({ nome: 'Não mandou', tom: 'gold', sub: 'Pedida em 12/01' });
     const pedida = await ver('litoral');
@@ -374,7 +374,7 @@ descrever('o fornecedor em Cadastros (Postgres)', () => {
     expect((await trilha()).map((x) => [x.acao, x.detalhe.campos ?? x.detalhe.recado ?? x.detalhe.em])).toEqual([
       ['compra_pin_errado', 'contato'], ['mudou_contato_do_fornecedor', ['nome', 'telefone', 'email']], ['mandou_recado_ao_fornecedor', 'contato'],
     ]);
-    expect(JSON.stringify([await trilha(), registros])).not.toMatch(/exemplo\.test|98888|90000|Prado|Mudamos/);
+    expect(semSorteio([await trilha(), registros])).not.toMatch(/exemplo\.test|98888|90000|Prado|Mudamos/);
   });
 
   it('só o nome não avisa ninguém; sem por onde avisar, a tela manda ligar; e a troca vale mesmo quando o aviso falha', async () => {
@@ -535,7 +535,7 @@ descrever('o contato, com a conferência das contas ligada (Postgres)', () => {
     process.env.COMPRAS_PRONTAS = '1';
     process.env.RESEND_API_KEY = 're_de_mentira';
     e = await c.novaEmpresa();
-    await q(`update colaborador set email = 'paulo@loja.test' where id = $1`, [e.paulo.colaboradorId]);
+    await q('update colaborador set email = $2 where id = $1', [e.paulo.colaboradorId, emailDe(e.paulo)]);
     mesa = await c.fornecedor(e, { nome: 'Distribuidora Boa Mesa', cnpj: cnpjDeTeste(81), telefone: '(21) 90000-0000', email: 'mesa@exemplo.test' });
     // A volta da rotina tira o retrato do cadastro: é por ele que se confirma uma cobrança.
     await c.volta.volta(e.t);

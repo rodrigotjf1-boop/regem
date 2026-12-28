@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
 import { respostasDoRoteiro } from '../../../common/respostas-do-roteiro.teste-spec';
+import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import * as schema from '../../../db/schema';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { ComprasService } from '../../compras/compras.service';
@@ -153,7 +154,7 @@ descrever('o crédito na conta a pagar (Postgres)', () => {
     // A auditoria não leva o valor: nem todos que a leem podem ver.
     const dela = c.auditados.filter((a) => /abat/.test(a.acao));
     expect(dela.map((a) => [a.acao, a.tipo])).toEqual([['abateu_credito_na_conta', 'financeiro'], ['desfez_abatimento_na_conta', 'financeiro'], ['abateu_credito_na_conta', 'financeiro']]);
-    expect(JSON.stringify(dela)).not.toMatch(/6066|60,66|2005|1944|descontar/);
+    expect(semSorteio(dela)).not.toMatch(/6066|60,66|2005|1944|descontar/);
   });
 
   // ─── O que não abate ─────────────────────────────────────────────────────

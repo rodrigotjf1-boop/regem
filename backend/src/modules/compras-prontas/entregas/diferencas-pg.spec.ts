@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import type { AuthUser } from '../../../auth/auth-user';
@@ -6,7 +6,7 @@ import { respostasDoRoteiro } from '../../../common/respostas-do-roteiro.teste-s
 import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import { fotoDeTeste } from '../../estoque/destilado.teste-spec';
 import { MovimentacoesService } from '../../estoque/movimentacoes.service';
-import { abrirABancada, CIDADE, deram, inserir, recusa, semearALojaDoPrototipo, type Bancada, type LojaDoPrototipo } from '../compras-prontas.semente.teste-spec';
+import { abrirABancada, CIDADE, deram, emailDe, inserir, recusa, semearALojaDoPrototipo, type Bancada, type LojaDoPrototipo } from '../compras-prontas.semente.teste-spec';
 import { HOJE } from '../compras-prontas.teste-spec';
 import { comoATelaManda, FotosDeMentira, montarOsServicos, RedeDeMentira, type Servicos } from '../envio/envio.bancada.teste-spec';
 import { IMPEDE, oQueImpede } from '../envio/envio.textos';
@@ -64,7 +64,7 @@ descrever('o que chegou diferente (Postgres)', () => {
     ana = daDoca(await bancada.pessoa(T, 'Ana', 'supervisao', p.centro));
     await inserir(q, 'unidade', { tenant_id: V, nome: 'Única' });
     vera = await bancada.pessoa(V, 'Vera', 'presidente', null);
-    for (const u of [renata, gil]) await q(`update colaborador set email = $2 where id = $1`, [u.colaboradorId, `${u.nome!.toLowerCase()}@loja.test`]);
+    await bancada.comEmail(renata, gil);
     for (const u of [renata, gil]) await bancada.comPin(u, PIN, 'girassol na varanda');
   });
   afterAll(() => bancada?.fechar([T, V]));
@@ -366,7 +366,7 @@ descrever('o que chegou diferente (Postgres)', () => {
     const foi = await mandar(corpo);
     expect(foi).toMatchObject({ repetido: false, avisos: [], envios: [{ numero: 4, situacao: 'mandado', selo: 'Esperando a resposta', para: 'Marcos, por e-mail' }] });
     expect(rede.saidas).toMatchObject([
-      { por: 'email', para: 'horti@exemplo.test', responderPara: 'renata@loja.test', chave: foi.envios[0].id, anexos: [{ nome: 'conferencia-1.jpg', mime: 'image/jpeg', bytes: 52_000 }] },
+      { por: 'email', para: 'horti@exemplo.test', responderPara: emailDe(renata), chave: foi.envios[0].id, anexos: [{ nome: 'conferencia-1.jpg', mime: 'image/jpeg', bytes: 52_000 }] },
     ]);
     expect(rede.saidas[0].texto).toContain('Pode dar o crédito de R$ 96,00? Obrigada!');
     expect(await mandar(corpo)).toMatchObject({ repetido: true });
@@ -427,7 +427,7 @@ descrever('o que chegou diferente (Postgres)', () => {
     const [CAIO, DO_CAIO] = ['(21) 99999-0031', '5521999990031'];
     const config = await inserir(q, 'cardapio_config', {
       tenant_id: T, unidade_id: null, token: randomUUID(), ativo: true, nome_publico: 'Burger da Praça', provedor: 'cloud', robo_ativo: true,
-      wa_cloud_phone_id: String(Date.now()), evolution_instancia: `praca-${T.slice(0, 8)}`,
+      wa_cloud_phone_id: String(randomInt(1e14)), evolution_instancia: `praca-${T.slice(0, 8)}`,
     });
     const modelo = (nome: string) =>
       q(`insert into whatsapp_template (tenant_id, nome, idioma, categoria, corpo, formato, status, meta_id) values ($1, $2, 'pt_BR', 'UTILITY', 'x', 'padrao', 'aprovado', '1')`, [T, nome]);
@@ -614,7 +614,7 @@ descrever('o que chegou diferente (Postgres)', () => {
     const feito = await trilha();
     expect(feito.map((x) => x.acao)).toEqual(['conferiu_diferenca', 'mandou_cobranca_ao_fornecedor', 'marcou_resposta_do_fornecedor', 'leu_resposta_do_fornecedor', 'acertou_diferenca']);
     expect(feito[0].detalhe).toEqual({ fornecedor: 'Hortifrúti Vale Verde', motivo: 'veio menos', sobre: 'nota', quantas: 1 });
-    expect(JSON.stringify([feito, registros])).not.toMatch(/R\$|96,00|9600|exemplo\.test|90000|descontar|Abateu/);
+    expect(semSorteio([feito, registros])).not.toMatch(/R\$|96,00|9600|exemplo\.test|90000|descontar|Abateu/);
   });
 
   // ─── O que a tela recebe ─────────────────────────────────────────────────

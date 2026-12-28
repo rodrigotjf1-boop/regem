@@ -39,6 +39,8 @@ export const depois = (minutos: number, de = AGORA) => new Date(de.getTime() + m
 /** A recusa pelo `code`, e o que ela traz junto quando o teste diz. */
 export const recusa = (p: Promise<unknown>, code: string, details?: unknown) =>
   expect(p).rejects.toMatchObject({ response: { code, ...(details === undefined ? {} : { details }) } });
+/** O e-mail de quem entra no Regem é único no banco inteiro, e as specs correm juntas no mesmo banco: ele leva a empresa dentro (ERR-2066). */
+export const emailDe = (u: Pick<AuthUser, 'tenantId' | 'nome'>) => `${u.nome!.toLowerCase()}.${u.tenantId.slice(0, 8)}@loja.test`;
 /** No que deu cada um dos que correram juntos: "fez", ou o código da recusa. */
 export const deram = (r: PromiseSettledResult<unknown>[]) =>
   r.map((x) => (x.status === 'fulfilled' ? 'fez' : ((x.reason as any)?.response?.code ?? String(x.reason))));
@@ -87,6 +89,8 @@ export type Bancada = {
   pessoa(tenantId: string, nome: string, categoria: string, unidade: string | null, verValores?: boolean): Promise<AuthUser>;
   /** O PIN de aprovação e a frase secreta de alguém. */
   comPin(u: AuthUser, pin: string, frase: string): Promise<void>;
+  /** O e-mail de cada um, o de `emailDe`: é para lá que vai a resposta do fornecedor. */
+  comEmail(...quem: AuthUser[]): Promise<void>;
   /** Segura a vez da loja noutra conexão até `quantas` ficarem na fila atrás dela, e só então solta (V72). */
   comAVezPresa(lojaId: string, quantas: number, disparar: () => Promise<unknown>[], comTodasNaFila?: () => Promise<unknown>): Promise<PromiseSettledResult<unknown>[]>;
   /** Apaga o que as empresas do teste deixaram e devolve o ambiente como estava. */
@@ -170,6 +174,9 @@ export async function abrirABancada(nome: string, { envio = false } = {}): Promi
       await q('insert into mister_aprovacao (tenant_id, colaborador_id, pin_hash, frase) values ($1, $2, $3, $4)', [
         u.tenantId, u.colaboradorId, await bcrypt.hash(pin, 4), cifrar(frase),
       ]);
+    },
+    comEmail: async (...quem) => {
+      for (const u of quem) await q('update colaborador set email = $2 where id = $1', [u.colaboradorId, emailDe(u)]);
     },
     comAVezPresa: async (lojaId, quantas, disparar, comTodasNaFila) => {
       const c = await pool.connect();
