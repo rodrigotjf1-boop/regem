@@ -604,6 +604,7 @@ descrever('mandar ao fornecedor pelo Regem (Postgres)', () => {
     doRoteiro('previa · pelo WhatsApp', await previa(renata, mesa, 6));
     await q(`update cardapio_config set provedor = 'cloud', wa_cloud_phone_id = 'fone-de-teste' where id = $1`, [config]);
     doRoteiro('modelo · falta', await s.modelo.ver(renata));
+    doRoteiro('modelo da cobrança · falta', await s.modelo.ver(renata, 'cobranca'));
     const modeloEm = async (status: string, meta: string | null, motivo: string | null = null) => {
       await q('delete from whatsapp_template where tenant_id = $1', [T]);
       await q(`insert into whatsapp_template (tenant_id, nome, categoria, idioma, corpo, status, meta_id, motivo_rejeicao) values ($1, 'pedido_de_compra', 'UTILITY', 'pt_BR', 'x', $2, $3, $4)`, [T, status, meta, motivo]);

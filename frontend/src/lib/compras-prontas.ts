@@ -1,8 +1,8 @@
 // COMPRAS PRONTAS (fase F1; protótipo `mockups/regem-compras-e-fornecedores.html`, CF-1 a CF-15; mig 623, só nuvem): os corpos que a
 // porta `/compras-prontas` devolve e as regras puras das telas (Estoque › Pedidos, Estoque › Preços, Configurações › Compras e "Quando
-// entrega" no cadastro do fornecedor). O envio mora em `envio-ao-fornecedor.ts`, e a cotação, em `cotacoes.ts`. As contas e as frases são
-// do servidor (V74): aqui só se junta, se ordena o que a pessoa escreveu e se diz o que falta. O `npm run check:compras-prontas` compara
-// as listas daqui com as da porta.
+// entrega" no cadastro do fornecedor). O envio mora em `envio-ao-fornecedor.ts`; a cotação, em `cotacoes.ts`; o que chegou diferente, em
+// `diferencas-da-entrega.ts`; e o fornecedor, em `fornecedores-das-compras.ts`. As contas e as frases são do servidor (V74): aqui só se
+// junta, se ordena o que a pessoa escreveu e se diz o que falta. O `npm run check:compras-prontas` compara as listas daqui com as da porta.
 import { quemPediu, type DoEnvio, type EnvioNaTela } from './envio-ao-fornecedor';
 
 // ─── Quem vê ─────────────────────────────────────────────────────────────────
@@ -81,7 +81,11 @@ export type PedidoNaGaveta = Omit<PedidoNaLista, 'fornecedor' | 'produtos'> & {
   quemMexeu: { nome: string | null; quando: string } | null;
   eventos: string[];
   itens: ItemDoPedido[];
+  /** O pedido leva plástico que a lei do lugar não deixa entregar ao cliente. */
+  plastico: AvisoDoPlastico | null;
 };
+/** O que a lei do lugar diz do plástico que vai no pedido: uma parte para cada lei. */
+export type AvisoDoPlastico = { titulo: string; partes: { itens: string; regra: string; norma: string; url: string | null }[] };
 export type QuantoDoItem = { itemId: string; embalagens: number };
 export type MarcaDoItem = { itemId: string; marca: string };
 
@@ -148,6 +152,9 @@ export type AjustesDasCompras = {
   mandarPor: MandarPor;
   responderEm: ResponderEm;
   cotarCom: number;
+  /** Abaixo disto, a diferença fica anotada e entra na próxima cobrança. Zero: qualquer valor. */
+  cobrarDeCentavos: number;
+  pedirLicenca: boolean;
 };
 export type AjustesLidos = { valores: AjustesDasCompras; deFabrica: AjustesDasCompras };
 export type EntregaDoFornecedor = {
@@ -295,7 +302,7 @@ export const MAX_EMBALAGENS = 100_000;
  * O que a pessoa escreveu num campo de quantidade. "1.200" é mil e duzentos, e "1,5" é um e meio; vazio é não escolher, e a tela pede o
  * número em vez de supor zero.
  */
-export function lerQuantidade(texto: string, inteira: boolean): { valor: number } | { erro: string } {
+export function lerQuantidade(texto: string, inteira: boolean, ate = MAX_EMBALAGENS): { valor: number } | { erro: string } {
   const t = texto.replace(/\s/g, '');
   if (!t) return { erro: 'Escreva a quantidade. Para não pedir, use 0.' };
   const milhar = /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t);
@@ -304,7 +311,7 @@ export function lerQuantidade(texto: string, inteira: boolean): { valor: number 
   const valor = Number(normal);
   if (inteira && !Number.isInteger(valor)) return { erro: 'Aqui só vai número inteiro.' };
   if (Math.round(valor * 1000) / 1000 !== valor) return { erro: 'Até três casas depois da vírgula.' };
-  if (valor > MAX_EMBALAGENS) return { erro: `Até ${MAX_EMBALAGENS.toLocaleString('pt-BR')}.` };
+  if (valor > ate) return { erro: `Até ${ate.toLocaleString('pt-BR')}.` };
   return { valor };
 }
 
@@ -368,6 +375,8 @@ export const OPCOES_DAS_ALTAS = ALTAS.map((n) => ({ v: String(n), rotulo: n ? `A
 /** Em centavos; zero é sem teto. */
 export const TETOS = [0, 100_000, 250_000, 500_000] as const;
 export const COTAR_COM = [2, 3] as const;
+/** Em centavos; zero é qualquer valor. */
+export const COBRAR_DE = [0, 2_000, 5_000] as const;
 const ROTULO_DO_CANAL: Readonly<Record<MandarPor, string>> = {
   email: 'E-mail, e WhatsApp se não houver',
   whatsapp: 'WhatsApp, e e-mail se não houver',
@@ -380,10 +389,11 @@ export const OPCOES_DO_TETO = TETOS.map((n) => ({ v: String(n), rotulo: n ? rotu
 export const OPCOES_DO_CANAL = opcoesDe(ROTULO_DO_CANAL);
 export const OPCOES_DO_PRAZO = opcoesDe(ROTULO_DO_PRAZO);
 export const OPCOES_DE_COTAR = COTAR_COM.map((n) => ({ v: String(n), rotulo: `Até ${n} fornecedores` }));
+export const OPCOES_DE_COBRAR = COBRAR_DE.map((n) => ({ v: String(n), rotulo: n ? rotuloDoTeto(n) : 'Qualquer valor' }));
 
 type NaTela = Record<string, string | number | boolean>;
 /** O que vai à porta como número: a seleção da tela guarda texto. */
-const NUMEROS: readonly string[] = ['janelaSemanas', 'avisarAcimaPontos', 'altasSeguidas', 'tetoDiaCentavos', 'cotarCom'];
+const NUMEROS: readonly string[] = ['janelaSemanas', 'avisarAcimaPontos', 'altasSeguidas', 'tetoDiaCentavos', 'cotarCom', 'cobrarDeCentavos'];
 export const ajustesNaTela = (a: AjustesDasCompras): NaTela => ({
   deixarPronto: a.deixarPronto,
   janelaSemanas: String(a.janelaSemanas),
@@ -393,6 +403,8 @@ export const ajustesNaTela = (a: AjustesDasCompras): NaTela => ({
   avisarAcimaPontos: String(a.avisarAcimaPontos),
   altasSeguidas: String(a.altasSeguidas),
   cotarCom: String(a.cotarCom),
+  cobrarDeCentavos: String(a.cobrarDeCentavos),
+  pedirLicenca: a.pedirLicenca,
   mandarPor: a.mandarPor,
   responderEm: a.responderEm,
 });

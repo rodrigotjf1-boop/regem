@@ -6,8 +6,8 @@ import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { getCategoria, handleApiError } from '@/lib/api';
 import { apiCompras, perguntarPelasCompras } from '@/lib/api-compras-prontas';
 import {
-  OPCOES_DAS_ALTAS, OPCOES_DA_JANELA, OPCOES_DE_COTAR, OPCOES_DO_CANAL, OPCOES_DO_PRAZO, OPCOES_DO_TETO, OPCOES_DOS_PONTOS, ajustesNaTela, corpoDosAjustes, mudouOTeto,
-  type AjustesLidos,
+  OPCOES_DAS_ALTAS, OPCOES_DA_JANELA, OPCOES_DE_COBRAR, OPCOES_DE_COTAR, OPCOES_DO_CANAL, OPCOES_DO_PRAZO, OPCOES_DO_TETO, OPCOES_DOS_PONTOS, ajustesNaTela, corpoDosAjustes,
+  mudouOTeto, type AjustesLidos,
 } from '@/lib/compras-prontas';
 import { toast } from '@/lib/toast';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
@@ -21,8 +21,8 @@ import { DialogoDoTeto } from './dialogo-do-teto';
 import { ModeloDaMeta } from './envio/modelo-da-meta';
 
 // CONFIGURAÇÕES › COMPRAS (protótipo `mockups/regem-compras-e-fornecedores.html`, "Ajustes"), só do presidente: o que a conta do pedido
-// olha, quem manda e até quanto, quando a tela de Preços pede atenção e por onde a mensagem sai. Nenhum destes ajustes manda nada a
-// fornecedor nenhum. Só o que mudou vai à porta (V16), e mudar o teto pede o PIN de aprovação.
+// olha, quem manda e até quanto, quando a tela de Preços pede atenção, o que se cobra na entrada da mercadoria e por onde a mensagem sai.
+// Nenhum destes ajustes manda nada a fornecedor nenhum. Só o que mudou vai à porta (V16), e mudar o teto pede o PIN de aprovação.
 
 const ID = 'compras-ajustes';
 const cadeado = (texto: string) => () => <span className="block text-sm font-semibold">🔒 {texto}</span>;
@@ -54,7 +54,7 @@ const GRUPOS: GrupoDeAjustes[] = [
         opcoes: OPCOES_DO_TETO,
       },
       { id: 'gerenteManda', rotulo: 'O gerente manda o da loja dele', ajuda: 'Só dentro do teto. Acima, o pedido espera por você.', tipo: 'chave' },
-      { id: 'novo', rotulo: 'Fornecedor novo ou contato que mudou', ajuda: 'Vale para pedido e cotação.', tipo: 'livre', desenhar: cadeado('Sempre com o PIN') },
+      { id: 'novo', rotulo: 'Fornecedor novo ou contato que mudou', ajuda: 'Vale para pedido, cotação e recado. A cobrança pede o PIN sempre.', tipo: 'livre', desenhar: cadeado('Sempre com o PIN') },
     ],
   },
   {
@@ -64,6 +64,21 @@ const GRUPOS: GrupoDeAjustes[] = [
       { id: 'avisarAcimaPontos', rotulo: 'Avisar quando subir acima do mercado', ajuda: 'Em pontos: a alta da sua nota menos a do mercado.', tipo: 'selecao', opcoes: OPCOES_DOS_PONTOS },
       { id: 'altasSeguidas', rotulo: 'Avisar altas pequenas seguidas', ajuda: 'Nenhuma assusta sozinha, e juntas pesam.', tipo: 'selecao', opcoes: OPCOES_DAS_ALTAS },
       { id: 'cotarCom', rotulo: 'Cotar com', ajuda: 'Os já cadastrados para aquele insumo vêm primeiro.', tipo: 'selecao', opcoes: OPCOES_DE_COTAR },
+    ],
+  },
+  {
+    titulo: 'A entrada da mercadoria',
+    itens: [
+      { id: 'cobrarDeCentavos', rotulo: 'Cobrar diferença a partir de', ajuda: 'Abaixo disso, ela fica anotada e entra na próxima cobrança.', tipo: 'selecao', opcoes: OPCOES_DE_COBRAR },
+      { id: 'pedirLicenca', rotulo: 'Pedir a licença ao fornecedor de alimento', ajuda: 'Ele pede uma vez, guarda e lembra 30 dias antes de vencer. Não trava a compra.', tipo: 'chave' },
+      {
+        id: 'destilado',
+        rotulo: 'Destilado sem a chave da nota',
+        ajuda: 'Com a nota, pede ainda a foto do lacre e do lote. Vale para o produto marcado em Estoque › Produtos. No servidor da loja, vale depois da atualização.',
+        tipo: 'livre',
+        palavras: 'bebida',
+        desenhar: cadeado('Não entra no estoque'),
+      },
     ],
   },
   {
@@ -83,7 +98,15 @@ const GRUPOS: GrupoDeAjustes[] = [
         ajuda: 'A Meta aprova uma vez o texto que acompanha o pedido.',
         tipo: 'livre',
         palavras: 'Meta aprovar',
-        desenhar: () => <ModeloDaMeta />,
+        desenhar: () => <ModeloDaMeta qual="pedido" />,
+      },
+      {
+        id: 'modeloDaCobranca',
+        rotulo: 'Modelo do WhatsApp para a cobrança',
+        ajuda: 'O texto é outro, e a foto da conferência vai junto. A Meta aprova uma vez.',
+        tipo: 'livre',
+        palavras: 'Meta aprovar diferença',
+        desenhar: () => <ModeloDaMeta qual="cobranca" />,
       },
     ],
   },
@@ -97,7 +120,7 @@ export function AjustesDasCompras() {
   if (NO_SERVIDOR_DA_LOJA)
     return <EmptyState icon={ICONE} title="Os ajustes de compras ficam na nuvem" description="A conta do pedido e os preços saem do Regem na nuvem. Abra esta mesma tela por lá." />;
   if (presidente === null) return <Lendo />;
-  if (!presidente) return <EmptyState icon={ICONE} title="Estes ajustes são do presidente" description="Você vê os pedidos prontos da sua loja em Estoque › Pedidos." />;
+  if (!presidente) return <EmptyState icon={ICONE} title="Estes ajustes são do presidente" description="Você vê os pedidos e as diferenças da sua loja em Estoque." />;
   return <DoPresidente />;
 }
 

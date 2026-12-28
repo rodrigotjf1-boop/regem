@@ -1,9 +1,13 @@
-// CLIENTE DA API DAS COMPRAS PRONTAS (fases F1 a F3; `backend/src/modules/compras-prontas`). Só nuvem e desligadas de fábrica: a tela
+// CLIENTE DA API DAS COMPRAS PRONTAS (fases F1 a F4; `backend/src/modules/compras-prontas`). Só nuvem e desligadas de fábrica: a tela
 // pergunta `disponivel` antes de mostrar qualquer coisa. Os corpos levam só os campos que a porta lê (V100, V158 — a tabela está no alto
-// de `dto/compras-prontas.dto.ts`, `dto/envio.dto.ts` e `dto/cotacao.dto.ts`, e o `npm run check:compras-prontas` compara).
+// de cada arquivo de `dto/`, e o `npm run check:compras-prontas` compara).
 import { ApiError, api } from './api';
 import type { CotacaoNaLista, CotacaoNaTela, CotacaoNova, ParaCotar, PediuCom, PropostaAnotada, RespostaLida } from './cotacoes';
-import { corpoDaPrevia, type CorpoDoEnvio, type EnvioNaTela, type Mandado, type ModeloNaTela, type PreviaDoEnvio, type QuemVai } from './envio-ao-fornecedor';
+import type { corpoDoAbate, DiferencaNaGaveta, ListaDeDiferencas, RespostaPronta } from './diferencas-da-entrega';
+import {
+  corpoDaPrevia, type CorpoDoEnvio, type EnvioNaTela, type Mandado, type ModeloNaTela, type PreviaDoEnvio, type QualModelo, type QuemVai,
+} from './envio-ao-fornecedor';
+import type { ContatoMudado, CorpoDaLicenca, CorpoDoContato, FornecedorNaGaveta, ListaDeFornecedores } from './fornecedores-das-compras';
 import type { PinDaPagina } from './mister-link';
 import type {
   AjustesDasCompras,
@@ -69,8 +73,8 @@ export const apiCompras = {
   /** "Ele respondeu": a resposta veio por fora do Regem. */
   respondeu: (envioId: string, texto: string) => mandar<EnvioNaTela>(`/envios/${no(envioId)}/resposta`, texto ? { texto } : {}),
   pedirAoPresidente: (id: string, versao: number) => mandar<PedidoNaGaveta>(`/pedidos/${no(id)}/pedir-ao-presidente`, { versao }),
-  modelo: () => ler<ModeloNaTela>('/modelo'),
-  mandarOModelo: () => mandar<ModeloNaTela>('/modelo'),
+  modelo: (qual: QualModelo) => ler<ModeloNaTela>(`/modelo?qual=${qual}`),
+  mandarOModelo: (qual: QualModelo) => mandar<ModeloNaTela>(`/modelo?qual=${qual}`),
 
   // A cotação (F3).
   cotacoes: () => ler<{ cotacoes: CotacaoNaLista[] }>('/cotacoes').then((r) => r.cotacoes),
@@ -81,6 +85,30 @@ export const apiCompras = {
   anotarProposta: (id: string, rascunhoId: string, p: PropostaAnotada) => mandar<CotacaoNaTela>(`/cotacoes/${no(id)}/propostas/${no(rascunhoId)}`, { ...p }),
   pedirCom: (id: string, versao: number, rascunhoId: string) => mandar<PediuCom>(`/cotacoes/${no(id)}/pedir`, { versao, rascunhoId }),
   encerrarCotacao: (id: string, versao: number) => mandar<CotacaoNaTela>(`/cotacoes/${no(id)}/encerrar`, { versao }),
+
+  // O que chegou diferente (F4). Cada passo leva a versão que a tela mostrou e devolve a diferença como ficou.
+  diferencas: () => ler<ListaDeDiferencas>('/diferencas'),
+  diferenca: (id: string) => ler<DiferencaNaGaveta>(`/diferencas/${no(id)}`),
+  conferirDiferenca: (id: string, resposta: RespostaPronta) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/conferir`, resposta),
+  porFotoNaDiferenca: (id: string, versao: number, foto: string) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/foto`, { versao, foto }),
+  /** "Eu falo com ele": nada sai pelo Regem. */
+  faloComEle: (id: string, versao: number) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/falo`, { versao }),
+  dizerOQueVale: (id: string, leitura: RespostaPronta) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/resposta`, leitura),
+  acertarDiferenca: (id: string, versao: number, texto: string) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/acertar`, texto ? { versao, texto } : { versao }),
+  reabrirDiferenca: (id: string, versao: number) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/reabrir`, { versao }),
+  abaterNaConta: (id: string, abate: ReturnType<typeof corpoDoAbate>) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/abater`, abate),
+  desfazerAbate: (id: string, versao: number, pin: string) => mandar<DiferencaNaGaveta>(`/diferencas/${no(id)}/desfazer-abate`, pin ? { versao, pin } : { versao }),
+
+  // O fornecedor (F4). O contato é só do presidente, com o PIN.
+  fornecedores: () => ler<ListaDeFornecedores>('/fornecedores'),
+  fornecedor: (id: string) => ler<FornecedorNaGaveta>(`/fornecedores/${no(id)}`),
+  mudarFicha: (id: string, versao: number, mudou: { vende?: 'alimento' | 'outro'; criterio?: string }) =>
+    mandar<FornecedorNaGaveta>(`/fornecedores/${no(id)}/ficha`, { versao, ...mudou }),
+  guardarLicenca: (id: string, licenca: CorpoDaLicenca) => mandar<FornecedorNaGaveta>(`/fornecedores/${no(id)}/licenca`, licenca),
+  tirarLicenca: (id: string, licencaId: string) => mandar<FornecedorNaGaveta>(`/fornecedores/${no(id)}/licenca/tirar`, { licencaId }),
+  /** Deixa o recado pronto. Quem manda é a pessoa, no diálogo de sempre. */
+  prepararRecado: (id: string, recado: 'licenca' | 'hora', pede?: string) => mandar<{ id: string }>(`/fornecedores/${no(id)}/recado`, pede ? { recado, pede } : { recado }),
+  mudarContato: (id: string, contato: CorpoDoContato) => mandar<ContatoMudado>(`/fornecedores/${no(id)}/contato`, contato),
 
   precos: () => ler<ListaDosPrecos>('/precos'),
   preco: (itemId: string) => ler<PrecoNaGaveta>(`/precos/${no(itemId)}`),

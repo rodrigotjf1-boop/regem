@@ -6,94 +6,23 @@
 // anotado, os ajustes e a entrega.
 // Uso: npm run check:compras-prontas
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import { camposDe, chavesDe, contador, dtosDe, emJs, fonteDe, funcaoDe, listaDe, palavras, rotasDe, semNbsp, textos, tiposDe } from './tipos-dos-dois-lados.mjs';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const lib = join(aqui, '..', 'src', 'lib');
 const porta = join(aqui, '..', '..', 'backend', 'src', 'modules', 'compras-prontas');
 const tmp = mkdtempSync(join(tmpdir(), 'check-compras-prontas-'));
 
-const ler = (arquivo) => ts.createSourceFile(arquivo, readFileSync(arquivo, 'utf8'), ts.ScriptTarget.ES2022, true);
-/** Os `type` de vários arquivos, pelo nome. */
-const tiposDe = (...arquivos) => new Map(arquivos.flatMap((a) => ler(a).statements.filter(ts.isTypeAliasDeclaration).map((t) => [t.name.text, t.type])));
-const nulo = (t) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword;
-const textos = (t) => (ts.isUnionTypeNode(t) ? [...t.types] : [t]).filter((x) => ts.isLiteralTypeNode(x) && ts.isStringLiteral(x.literal)).map((x) => x.literal.text);
-/** As palavras de um tipo feito de textos, com as dos tipos que ele junta, em ordem. */
-const palavras = (tipos, t) =>
-  (ts.isUnionTypeNode(t) ? [...t.types] : [t])
-    .flatMap((x) => (ts.isTypeReferenceNode(x) && tipos.has(x.typeName.getText()) ? palavras(tipos, tipos.get(x.typeName.getText())) : textos(x)))
-    .sort();
-
-/** Os campos de um tipo, abertos até as folhas: ".entrega.dia", ".limite.hora?" (pode vir nulo), ".itens[].nome". */
-function campos(tipo, tipos, onde = '') {
-  if (ts.isParenthesizedTypeNode(tipo) || ts.isTypeOperatorNode(tipo)) return campos(tipo.type, tipos, onde);
-  if (ts.isArrayTypeNode(tipo)) return campos(tipo.elementType, tipos, `${onde}[]`);
-  if (ts.isTypeLiteralNode(tipo)) return tipo.members.flatMap((m) => campos(m.type, tipos, `${onde}.${m.name.text}`));
-  if (ts.isIntersectionTypeNode(tipo)) return tipo.types.flatMap((t) => campos(t, tipos, onde));
-  if (ts.isUnionTypeNode(tipo)) {
-    const cheios = tipo.types.filter((t) => !nulo(t));
-    const lugar = cheios.length < tipo.types.length ? `${onde}?` : onde;
-    return cheios.length === 1 ? campos(cheios[0], tipos, lugar) : [lugar];
-  }
-  if (ts.isTypeReferenceNode(tipo)) {
-    const nome = tipo.typeName.getText();
-    const [de, quais] = tipo.typeArguments ?? [];
-    if (nome === 'Pick') return textos(quais).map((c) => `${onde}.${c}`);
-    if (nome === 'Omit') return campos(de, tipos, onde).filter((c) => !textos(quais).includes(c.slice(onde.length + 1).split(/[.?[]/)[0]));
-    // A lista de situações e o que vem de outro arquivo contam como folha.
-    if (tipos.has(nome) && !textos(tipos.get(nome)).length) return campos(tipos.get(nome), tipos, onde);
-  }
-  return [onde];
-}
-const camposDe = (tipos, nome) => {
-  assert.ok(tipos.has(nome), `o tipo ${nome} não foi achado`);
-  return campos(tipos.get(nome), tipos).sort();
-};
-
-/** O valor de um `export const NOME = …`. */
-function valorDe(arquivo, nome) {
-  for (const n of ler(arquivo).statements.filter(ts.isVariableStatement))
-    for (const d of n.declarationList.declarations) if (d.name.getText() === nome) return ts.isAsExpression(d.initializer) ? d.initializer.expression : d.initializer;
-  throw new Error(`${nome} não está em ${arquivo}`);
-}
-const listaDe = (arquivo, nome) => valorDe(arquivo, nome).elements.map((e) => (ts.isNumericLiteral(e) ? Number(e.text) : e.text));
-const chavesDe = (arquivo, nome) => valorDe(arquivo, nome).properties.map((p) => p.name.getText()).sort();
-/** O texto de uma função exportada, para rodar aqui a da porta. */
-const funcaoDe = (arquivo, nome) => ler(arquivo).statements.find((n) => ts.isFunctionDeclaration(n) && n.name?.text === nome).getText();
-/** Os campos de um DTO, com os do que ele estende. */
-const DTOS = ['compras-prontas', 'envio', 'cotacao'].flatMap((a) => [...ler(join(porta, 'dto', `${a}.dto.ts`)).statements].filter(ts.isClassDeclaration));
-function camposDoDto(classe) {
-  const c = DTOS.find((n) => n.name?.text === classe);
-  assert.ok(c, `${classe} não está nos DTOs`);
-  const mae = c.heritageClauses?.[0]?.types[0].expression.getText();
-  return [...(mae ? camposDoDto(mae) : []), ...c.members.filter(ts.isPropertyDeclaration).map((m) => m.name.getText())].sort();
-}
-
-let casos = 0;
-const caso = async (nome, conferir) => {
-  try {
-    await conferir();
-  } catch (e) {
-    e.message = `${nome}: ${e.message}`;
-    throw e;
-  }
-  casos++;
-};
-const semNbsp = (s) => String(s).replace(/\u00a0|\u202f/g, ' ');
-/** Todo arquivo de código de uma pasta, juntos: para saber se um texto existe nela. */
-const fonteDe = (pasta) =>
-  readdirSync(pasta, { withFileTypes: true })
-    .map((a) => (a.isDirectory() ? fonteDe(join(pasta, a.name)) : /\.tsx?$/.test(a.name) && !/spec\.ts$/.test(a.name) ? readFileSync(join(pasta, a.name), 'utf8') : ''))
-    .join('\n');
+const camposDoDto = dtosDe(...['compras-prontas', 'envio', 'cotacao'].map((a) => join(porta, 'dto', `${a}.dto.ts`)));
+const { caso, quantos } = contador();
 
 try {
-  const emJs = (texto) => ts.transpileModule(texto, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
   const montar = (nome, trocar = (t) => t) =>
-    writeFileSync(join(tmp, `${nome}.mjs`), trocar(emJs(readFileSync(join(lib, `${nome}.ts`), 'utf8'))).replace(/from '\.\/(compras-prontas|envio-ao-fornecedor|cotacoes)'/g, "from './$1.mjs'"));
+    writeFileSync(join(tmp, `${nome}.mjs`), trocar(emJs(readFileSync(join(lib, `${nome}.ts`), 'utf8'))).replace(/from '\.\/(compras-prontas|envio-ao-fornecedor|cotacoes|diferencas-da-entrega|fornecedores-das-compras)'/g, "from './$1.mjs'"));
   for (const nome of ['compras-prontas', 'envio-ao-fornecedor', 'cotacoes']) montar(nome);
   montar('api-compras-prontas', (t) => t.replace(/from '\.\/api'/, "from './api-de-mentira.mjs'"));
   writeFileSync(join(tmp, 'da-porta.mjs'), emJs(funcaoDe(join(porta, 'envio', 'envio.ts'), 'digitouEnviar')));
@@ -121,7 +50,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
 
   await caso('cada resposta tem os mesmos campos dos dois lados, e os mesmos podem vir nulos', () => {
     const daTela = tiposDe(join(lib, 'envio-ao-fornecedor.ts'), join(lib, 'compras-prontas.ts'));
-    const doServidor = naPorta(...ENVIO_NA_PORTA, 'pedidos-prontos.telas.ts', 'pedidos-prontos.service.ts', 'o-que-falta.leitura.ts', 'precos.telas.ts', 'preco-do-insumo.ts', 'preco-do-insumo.textos.ts');
+    const doServidor = naPorta(...ENVIO_NA_PORTA, 'plastico.ts', 'pedidos-prontos.telas.ts', 'pedidos-prontos.service.ts', 'o-que-falta.leitura.ts', 'precos.telas.ts', 'preco-do-insumo.ts', 'preco-do-insumo.textos.ts');
     for (const nome of ['ListaDosProntos', 'PedidoNaGaveta', 'ListaDosPrecos', 'PrecoNaGaveta', 'ProdutoProposto'])
       assert.deepEqual(camposDe(daTela, nome), camposDe(doServidor, nome), nome);
     // A comparação abriu os tipos até o fundo: sem isto, dois nomes iguais passariam sem ninguém olhar dentro.
@@ -139,7 +68,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
       for (const nome of nomes) assert.deepEqual(camposDe(tela, nome), camposDe(servidor, nome), nome);
     };
     const daTela = tiposDe(join(lib, 'compras-prontas.ts'), join(lib, 'envio-ao-fornecedor.ts'), join(lib, 'cotacoes.ts'));
-    const doEnvio = naPorta(...ENVIO_NA_PORTA, 'envio/envios.service.ts');
+    const doEnvio = naPorta(...ENVIO_NA_PORTA, 'plastico.ts', 'envio/mensagens.ts', 'envio/envios.service.ts');
     const doModelo = naPorta('envio/modelo.service.ts');
     const daCotacao = naPorta(...ENVIO_NA_PORTA, ...['cotacao.banco.ts', 'cotacao.textos.ts', 'cotacao.telas.ts', 'cotacoes.service.ts', 'leitura-da-proposta.ts'].map((a) => `cotacao/${a}`));
     iguais(daTela, doEnvio, ['EnvioNaTela', 'DoEnvio', 'PreviaDoEnvio', 'Mandado']);
@@ -156,6 +85,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.deepEqual(campoDe(daTela, 'MensagemNaTela', 'canal'), situacao(doEnvio, 'Canal'));
     for (const nome of ['SituacaoDaCotacao', 'SituacaoDoFornecedor']) assert.deepEqual(situacao(daTela, nome), situacao(daCotacao, nome), nome);
     for (const nome of ['MandarPor', 'ResponderEm']) assert.deepEqual(situacao(daTela, nome), situacao(doEnvio, nome), nome);
+    assert.deepEqual(campoDe(daTela, 'PreviaDoEnvio', 'tipo'), situacao(doEnvio, 'TipoDaMensagem'));
   });
 
   await caso('o que o servidor devolve sem um tipo com nome: os ajustes, a entrega do fornecedor e o PIN', () => {
@@ -180,6 +110,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
   await caso('as escolhas dos ajustes, o teto da quantidade e quem vê são os da porta', () => {
     const dto = join(porta, 'dto', 'compras-prontas.dto.ts');
     for (const nome of ['JANELAS', 'PONTOS', 'ALTAS', 'TETOS', 'COTAR_COM']) assert.deepEqual([...c[nome]], listaDe(dto, nome), nome);
+    assert.deepEqual([...c.COBRAR_DE], listaDe(join(porta, 'entregas', 'diferenca.ts'), 'MINIMOS'));
     for (const [nome, opcoes] of [['MANDAR_POR', c.OPCOES_DO_CANAL], ['RESPONDER_EM', c.OPCOES_DO_PRAZO]]) assert.deepEqual(opcoes.map((o) => o.v), listaDe(dto, nome), nome);
     // Os tetos do que a pessoa escreve: a tela segura no mesmo número em que a porta recusa.
     const comPontos = (n) => String(n).replace(/(\d)(?=(\d{3})+$)/g, '$1_');
@@ -198,8 +129,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
   });
 
   await caso('cada envio leva só os campos que a porta lê, no endereço dela', async () => {
-    const doControlador = readFileSync(join(porta, 'compras-prontas.controller.ts'), 'utf8');
-    const rotas = [...doControlador.matchAll(/@(Get|Post)\('([^']+)'\)/g)].map((m) => `${m[1].toUpperCase()} /compras-prontas/${m[2].replace(/:\w+/g, 'x')}`);
+    const rotas = rotasDe(join(porta, 'compras-prontas.controller.ts'), '/compras-prontas');
     const chamou = async (fazer) => {
       chamadas.length = 0;
       await fazer();
@@ -248,7 +178,10 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     await leva('AceiteDto', { em: '2026-10-05', telefone: '(21) 90000-0000' }, () => apiCompras.anotarAceite('x', '2026-10-05', '(21) 90000-0000'));
     await leva('AceiteDto', { em: null, telefone: null }, () => apiCompras.anotarAceite('x', null, null));
     assert.deepEqual(camposDoDto('AceiteDto'), ['em', 'telefone']);
-    assert.deepEqual((await chamou(apiCompras.mandarOModelo)).corpo, {});
+    for (const qual of ['pedido', 'cobranca']) {
+      const { caminho, corpo: vazio } = await chamou(() => apiCompras.mandarOModelo(qual));
+      assert.deepEqual([caminho, vazio], [`/compras-prontas/modelo?qual=${qual}`, {}]);
+    }
 
     // a cotação
     const nova = { itemId: 'i', quantidade: 40, unidade: 'kg', fornecedores: ['f'], chave: 'c' };
@@ -261,7 +194,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     await leva('LerRespostaDto', {}, () => apiCompras.lerResposta('x', 'x', ''));
     await leva('PedirComDto', { versao: 4, rascunhoId: 'a' }, () => apiCompras.pedirCom('x', 4, 'a'));
     await leva('EncerrarDto', { versao: 4 }, () => apiCompras.encerrarCotacao('x', 4));
-    for (const fazer of [apiCompras.pin, apiCompras.modelo, apiCompras.cotacoes, () => apiCompras.cotacao('x'), () => apiCompras.prepararCotacao('x')]) await chamou(fazer);
+    for (const fazer of [apiCompras.pin, () => apiCompras.modelo('cobranca'), apiCompras.cotacoes, () => apiCompras.cotacao('x'), () => apiCompras.prepararCotacao('x')]) await chamou(fazer);
 
     // Toda rota da porta tem quem a chame, menos a pergunta "está ligado?", que tem o caso dela.
     const cliente = readFileSync(join(lib, 'api-compras-prontas.ts'), 'utf8').replace(/\$\{no\(\w+\)\}/g, 'x');
@@ -353,6 +286,8 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
       ['2,5', true, /número inteiro/], ['0,1234', false, /três casas/], ['100001', true, /Até 100\.000/],
     ])
       assert.match(c.lerQuantidade(texto, inteira).erro, erro, texto);
+    // Quem chama pode dizer outro teto: a diferença da entrega conta em unidades.
+    assert.deepEqual([c.lerQuantidade('100001', false, 1_000_000), c.lerQuantidade('1.000.001', false, 1_000_000).erro], [{ valor: 100001 }, 'Até 1.000.000.']);
     // O campo abre com o que a leitura entende de volta.
     for (const n of [25, 0.5, 1200, 12.375]) assert.deepEqual(c.lerQuantidade(c.noCampo(n), false), { valor: n });
   });
@@ -461,6 +396,11 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
   await caso('o que se diz depois de mandar, e a mensagem que ainda pode ter ido', () => {
     assert.equal(e.recadoDeMandado('pedido', [{ para: 'Caio, por e-mail' }]), 'Mandado: Caio, por e-mail. Acompanhe a resposta em Estoque › Pedidos.');
     assert.equal(e.recadoDeMandado('cotacao', [{ para: 'a' }, { para: 'b' }, { para: 'c' }]), 'Mandadas 3 mensagens. Acompanhe as respostas na cotação.');
+    // Os recados da entrega não prometem o que o Regem não faz: a licença se guarda com a foto, e a hora só muda com a pessoa.
+    const depois = (tipo) => e.recadoDeMandado(tipo, [{ para: 'Caio, por e-mail' }]).replace('Mandado: Caio, por e-mail. ', '');
+    assert.deepEqual(['cobranca', 'licenca', 'hora'].map(depois), [
+      'Quando ele responder, a resposta aparece na diferença.', 'Quando a licença chegar, guarde a foto dela no cadastro dele.', 'Se ele aceitar, a hora do cadastro só muda com você.',
+    ]);
     assert.deepEqual(Object.keys(e.TOM_DO_ENVIO).filter((situacao) => e.envioEmAberto({ situacao })), ['mandando', 'nao_sei']);
     assert.deepEqual([e.envioEmAberto(null), e.quemPediu(null)], [false, null]);
     const [um, dois] = [{ id: '1', selo: 'a' }, { id: '2', selo: 'b' }];
@@ -552,7 +492,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
   await caso('os ajustes: na tela e de volta, só o que mudou', () => {
     const a = {
       deixarPronto: true, janelaSemanas: 4, contarEventos: false, avisarAcimaPontos: 5, altasSeguidas: 0,
-      tetoDiaCentavos: 250000, gerenteManda: false, mandarPor: 'so_email', responderEm: '1d', cotarCom: 2,
+      tetoDiaCentavos: 250000, gerenteManda: false, mandarPor: 'so_email', responderEm: '1d', cotarCom: 2, cobrarDeCentavos: 5000, pedirLicenca: false,
     };
     // O PIN vai junto quando o teto muda, e não é um ajuste.
     assert.deepEqual([...Object.keys(a), 'pin'].sort(), camposDoDto('AjustesDasComprasDto'));
@@ -562,7 +502,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.deepEqual([c.mudouOTeto({ tetoDiaCentavos: 0 }), c.mudouOTeto({ cotarCom: 2 })], [true, false]);
     const opcoes = {
       janelaSemanas: c.OPCOES_DA_JANELA, avisarAcimaPontos: c.OPCOES_DOS_PONTOS, altasSeguidas: c.OPCOES_DAS_ALTAS, tetoDiaCentavos: c.OPCOES_DO_TETO,
-      mandarPor: c.OPCOES_DO_CANAL, responderEm: c.OPCOES_DO_PRAZO, cotarCom: c.OPCOES_DE_COTAR,
+      mandarPor: c.OPCOES_DO_CANAL, responderEm: c.OPCOES_DO_PRAZO, cotarCom: c.OPCOES_DE_COTAR, cobrarDeCentavos: c.OPCOES_DE_COBRAR,
     };
     for (const valores of [a, gravadas.ajustes.deFabrica])
       for (const [campo, lista] of Object.entries(opcoes)) assert.ok(lista.some((o) => o.v === c.ajustesNaTela(valores)[campo]), campo);
@@ -588,7 +528,7 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     assert.match(readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'modulo', 'modulo.service.ts'), 'utf8'), /out\.compras_prontas = comprasProntasLigada\(\)/);
   });
 
-  console.log(`check:compras-prontas — ${casos} casos ok`);
+  console.log(`check:compras-prontas — ${quantos()} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

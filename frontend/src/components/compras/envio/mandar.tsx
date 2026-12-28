@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { handleApiError } from '@/lib/api';
 import { apiCompras } from '@/lib/api-compras-prontas';
 import { emLista, reaisDe, type PedidoNaGaveta } from '@/lib/compras-prontas';
-import { recadoDeMandado, textoIgual, type EnvioNaTela, type PreviaDoEnvio, type QuemVai } from '@/lib/envio-ao-fornecedor';
+import { recadoDeMandado, textoIgual, type EnvioNaTela, type OQueSeManda, type PreviaDoEnvio, type QuemVai } from '@/lib/envio-ao-fornecedor';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,18 +16,32 @@ import { Faixa } from '@/components/fiscal/conferencia/faixa';
 import { AREA_DE_TEXTO, BOTAO_DO_PE, Par, Pares } from '@/components/financeiro/contas/pecas';
 import { BlocoDoPin } from '@/components/financeiro/contas/pin';
 import { GavetaDoPinDeAprovacao } from '@/components/mister/pin-de-aprovacao';
+import { FaixaDoPlastico } from '../faixa-do-plastico';
 import { OEnvio } from './envio';
 import { useMandar, type Mandando, type Recado } from './usar-mandar';
 
-// "MANDAR O PEDIDO?" (protótipo `mockups/regem-compras-e-fornecedores.html`, CF-7 a CF-9): um diálogo só, para o pedido e para a cotação.
-// Mostra para quem vai, quanto é, se cabe no teto do dia e a mensagem, que dá para mudar. Só sai depois de a pessoa digitar "enviar" e o
-// número; acima do teto, ou para quem nunca entregou, com o PIN de aprovação também. O gerente acima do teto pede ao presidente.
+// "MANDAR O PEDIDO?" (protótipo `mockups/regem-compras-e-fornecedores.html`, CF-7 a CF-10): um diálogo só, para o pedido, a cotação, a
+// cobrança da diferença e os dois recados ao fornecedor (a licença e outra hora). Mostra para quem vai, quanto é, se cabe no teto do dia e a
+// mensagem, que dá para mudar. Só sai depois de a pessoa digitar "enviar" e o número; acima do teto, para quem nunca entregou e em toda
+// cobrança, com o PIN de aprovação também. O gerente acima do teto pede ao presidente, e a cobrança ele só lê.
 
-const TITULO = { pedido: 'Mandar o pedido', cotacao: 'Mandar a cotação' } as const;
-const DEPOIS = { pedido: 'em Estoque › Pedidos', cotacao: 'na cotação, em Estoque › Preços' } as const;
+const TITULO: Readonly<Record<OQueSeManda, string>> = {
+  pedido: 'Mandar o pedido', cotacao: 'Mandar a cotação', cobranca: 'Mandar a cobrança', licenca: 'Pedir a licença', hora: 'Pedir outra hora',
+};
+const DEPOIS: Readonly<Record<OQueSeManda, string>> = {
+  pedido: 'em Estoque › Pedidos', cotacao: 'na cotação, em Estoque › Preços', cobranca: 'na diferença, em Estoque › Recebimento', licenca: 'no cadastro dele', hora: 'no cadastro dele',
+};
+/** Sem e-mail e sem WhatsApp que valha: o que a pessoa faz com o texto. */
+const POR_FORA: Readonly<Record<OQueSeManda, string>> = {
+  pedido: 'Volte e abra a mensagem pronta no seu WhatsApp ou no seu e-mail.',
+  cotacao: 'Copie o texto abaixo e mande por fora. Depois, anote o preço que ele responder.',
+  cobranca: 'Copie o texto abaixo e mande por fora. Depois, toque em "Eu falo com ele" na diferença.',
+  licenca: 'Copie o texto abaixo e mande por fora. Quando a licença chegar, guarde a foto dela no cadastro dele.',
+  hora: 'Copie o texto abaixo e mande por fora. Se ele aceitar, mude a hora em "Quando entrega".',
+};
 
 export function Mandar({ tipo, itens, limite, voltarPara, aoFechar, aoMandar, aoPedir }: {
-  tipo: PreviaDoEnvio['tipo'];
+  tipo: OQueSeManda;
   itens: readonly QuemVai[];
   /** "Mande até hoje, 15:00": o prazo do pedido, para quem pede ao presidente. */
   limite?: string;
@@ -110,9 +124,15 @@ export function Mandar({ tipo, itens, limite, voltarPara, aoFechar, aoMandar, ao
               <Button type="button" variant="outline" size="sm" className="mt-2 bg-card" onClick={() => m.lerPrevia()}>Tentar de novo</Button>
             </Faixa>
           )}
-          {conferindo && p.acao === 'mandar' && <Conferir p={p} m={m} id={id} />}
+          {conferindo && p.acao === 'mandar' && <Conferir tipo={tipo} p={p} m={m} id={id} />}
           {conferindo && p.acao === 'pedir' && <Pedir p={p} limite={limite} />}
-          {conferindo && p.acao === 'nao' && <Faixa tom="neutro" titulo={p.porque ?? 'Você não manda pedido ao fornecedor.'} />}
+          {conferindo && p.acao === 'nao' && (
+            <>
+              <Faixa tom="neutro" titulo={p.porque ?? 'Você não manda pedido ao fornecedor.'} />
+              {/* O gerente que vê valores lê a cobrança que ele preparou: quem manda é o presidente. */}
+              {tipo === 'cobranca' && <SoLer p={p} />}
+            </>
+          )}
           {momento === 'mandando' && (
             <Faixa id={id('andamento')} tom="info" titulo="Mandando…" texto={`Se você fechar agora, a mensagem continua saindo, e a situação aparece ${DEPOIS[tipo]}.`} />
           )}
@@ -142,15 +162,56 @@ export function Mandar({ tipo, itens, limite, voltarPara, aoFechar, aoMandar, ao
   );
 }
 
-function tituloDe(tipo: PreviaDoEnvio['tipo'], p: PreviaDoEnvio | null): string {
+function tituloDe(tipo: OQueSeManda, p: PreviaDoEnvio | null): string {
   if (!p) return TITULO[tipo];
-  if (p.acao !== 'mandar') return p.acao === 'pedir' ? 'Pedir ao presidente?' : TITULO[tipo];
+  if (p.acao === 'pedir') return 'Pedir ao presidente?';
+  if (p.acao !== 'mandar') return tipo === 'cobranca' ? 'A mensagem da cobrança' : TITULO[tipo];
+  if (tipo === 'cobranca') return `${TITULO.cobranca}?`;
   const quem = p.mensagens.length === 1 ? p.mensagens[0].fornecedor.nome : `${p.mensagens.length} fornecedores`;
-  return `${TITULO[tipo]} para ${quem}?`;
+  return `${TITULO[tipo]} ${tipo === 'licenca' || tipo === 'hora' ? 'a' : 'para'} ${quem}?`;
+}
+
+/** Para quem a mensagem vai, e por onde. */
+function VaiPara({ p }: { p: PreviaDoEnvio }) {
+  return (
+    <Par rotulo="Vai para">
+      {p.mensagens.map((x) => (
+        <span key={x.rascunhoId} className="block break-words">
+          {p.mensagens.length > 1 && <b>{x.fornecedor.nome}: </b>}
+          {x.quem}
+          {x.onde && <span className={`block break-words text-xs ${texto2}`}>{x.onde}</span>}
+        </span>
+      ))}
+    </Par>
+  );
+}
+/** O crédito que se pede, e o que vai junto dele. */
+function OCredito({ credito }: { credito: NonNullable<PreviaDoEnvio['credito']> }) {
+  return (
+    <>
+      {credito.valorCentavos !== null && <Par rotulo="Valor"><b className="whitespace-nowrap font-mono">{reaisDe(credito.valorCentavos)}</b></Par>}
+      <Par rotulo="Vai junto">{credito.vaiJunto}</Par>
+    </>
+  );
+}
+
+/** A cobrança pronta, para o gerente conferir: nada aqui manda. */
+function SoLer({ p }: { p: PreviaDoEnvio }) {
+  return (
+    <>
+      <Pares>
+        {p.mensagens.some((x) => x.canal) && <VaiPara p={p} />}
+        {p.credito && <OCredito credito={p.credito} />}
+      </Pares>
+      {p.mensagens.map((x) => (
+        <p key={x.rascunhoId} className="whitespace-pre-wrap break-words rounded-md border border-border bg-secondary p-3 text-sm">{x.texto}</p>
+      ))}
+    </>
+  );
 }
 
 /** O que sai, para quem, quanto é, e a frase que a pessoa digita. */
-function Conferir({ p, m, id }: { p: PreviaDoEnvio; m: Mandando; id: (parte: string) => string }) {
+function Conferir({ tipo, p, m, id }: { tipo: OQueSeManda; p: PreviaDoEnvio; m: Mandando; id: (parte: string) => string }) {
   const { pin } = m;
   const caixas = textoIgual(p.mensagens) ? [p.mensagens] : p.mensagens.map((x) => [x]);
   return (
@@ -162,24 +223,14 @@ function Conferir({ p, m, id }: { p: PreviaDoEnvio; m: Mandando; id: (parte: str
           {p.mensagens.map((x) => (
             <span key={x.rascunhoId} className="block break-words">{p.mensagens.length > 1 ? `${x.fornecedor.nome}: ` : ''}{x.impede.join(' ')}</span>
           ))}
-          <span className="mt-1 block break-words">
-            {p.tipo === 'pedido' ? 'Volte e abra a mensagem pronta no seu WhatsApp ou no seu e-mail.' : 'Copie o texto abaixo e mande por fora. Depois, anote o preço que ele responder.'}
-          </span>
+          <span className="mt-1 block break-words">{POR_FORA[tipo]}</span>
         </Faixa>
       )}
+      {p.plastico && <FaixaDoPlastico aviso={p.plastico} />}
       <Pares>
-        {!m.semCanalNenhum && (
-          <Par rotulo="Vai para">
-            {p.mensagens.map((x) => (
-              <span key={x.rascunhoId} className="block break-words">
-                {p.mensagens.length > 1 && <b>{x.fornecedor.nome}: </b>}
-                {x.quem}
-                {x.onde && <span className={`block break-words text-xs ${texto2}`}>{x.onde}</span>}
-              </span>
-            ))}
-          </Par>
-        )}
+        {!m.semCanalNenhum && <VaiPara p={p} />}
         {p.valorCentavos !== null && <Par rotulo="Valor"><b className="whitespace-nowrap font-mono">{reaisDe(p.valorCentavos)}</b></Par>}
+        {p.credito && <OCredito credito={p.credito} />}
         {p.teto && (
           <Par rotulo="Teto do dia">
             <b>{p.teto.titulo}</b>
