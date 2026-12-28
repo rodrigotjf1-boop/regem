@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { somarCentavos } from '../util/dinheiro';
+import { formatarReais, somarCentavos } from '../util/dinheiro';
 import { formaDoCaixa } from './forma-do-caixa';
 import { rotuloDaFormaDoCaixa } from './apuracao-do-caixa';
 
@@ -184,6 +184,39 @@ export function naoConferidasDoGravado(informados: unknown, esperados: unknown, 
   return [...new Set([...emBranco, ...zeradas])].sort();
 }
 
+/** O fechamento gravado de um turno, como as colunas de `caixa_sessao` o guardam (reais). */
+export type FechamentoGravado = {
+  informados: unknown;
+  esperados: unknown;
+  diferencas: unknown;
+  /** As colunas antigas, só o dinheiro da gaveta: valem para o turno que não guardou o detalhe por forma. */
+  informado: unknown;
+  esperado: unknown;
+  diferenca: unknown;
+};
+
+/**
+ * Os totais de um turno FECHADO, em centavos, somando TODAS as formas contadas (FT-7, 27/12/2026). As colunas antigas guardam só o
+ * dinheiro da gaveta: Relatórios de vendas › Turnos e o Mister diziam "faltou" no turno em que a falta do dinheiro estava na
+ * maquininha. A forma em branco fica fora dos três números; nenhuma contada: contado e diferença `null` (não conferido), com o
+ * esperado inteiro. É a mesma régua da tela Turnos (`frontend/src/lib/diferenca-do-turno.ts`).
+ */
+export function totaisDoGravado(g: FechamentoGravado): { esperado: number | null; informado: number | null; diferenca: number | null } {
+  const cent = (v: unknown): number => Math.round(Number(v ?? 0) * 100) || 0;
+  const mapa = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+  const esp = mapa(g.esperados);
+  const dif = Object.entries(mapa(g.diferencas));
+  if (!dif.length || !Object.keys(esp).length) {
+    const ou = (v: unknown) => (v === null || v === undefined ? null : cent(v));
+    return { esperado: ou(g.esperado), informado: ou(g.informado), diferenca: ou(g.diferenca) };
+  }
+  const contadas = dif.filter(([, v]) => v !== null && v !== undefined);
+  if (!contadas.length) return { esperado: somarCentavos(...Object.values(esp).map(cent)), informado: null, diferenca: null };
+  const esperado = somarCentavos(...contadas.map(([f]) => cent(esp[f])));
+  const diferenca = somarCentavos(...contadas.map(([, v]) => cent(v)));
+  return { esperado, informado: somarCentavos(esperado, diferenca), diferenca };
+}
+
 /**
  * O troco de abertura em centavos, conferido no servidor (V111, V158): ausente = R$ 0,00 (a chamada antiga, sem o campo);
  * número ou texto de número (até duas casas), nunca negativo e no máximo R$ 1.000.000,00. O resto é 400 com o motivo.
@@ -197,6 +230,16 @@ export function valorDeAbertura(v: unknown): number {
   if (c > ABERTURA_MAXIMA_CENTAVOS)
     throw new BadRequestException('Valor de abertura acima de R$ 1.000.000,00. Confira o valor digitado.');
   return c;
+}
+
+/**
+ * O resultado no papel do fechamento (FT-7): o turno bateu, faltou ou sobrou, pela soma de tudo o que foi contado. Com alguma forma
+ * sem contar, `null`: quem lê o papel vê o "Nao conferido", e ninguém diz que bateu.
+ */
+export function resultadoDoFechamento(ap: Pick<ApuracaoDoFechamento, 'diferenca' | 'naoConferidas'>): string | null {
+  if (ap.naoConferidas.some((f) => f.esperado !== 0)) return null;
+  if (ap.diferenca === 0) return 'O CAIXA BATEU';
+  return `${ap.diferenca < 0 ? 'FALTARAM' : 'SOBRARAM'} ${formatarReais(Math.abs(ap.diferenca))}`;
 }
 
 /** Um rótulo para a lista de formas não conferidas ("Cartão e Pix"; "Dinheiro, Cartão e Pix"). */

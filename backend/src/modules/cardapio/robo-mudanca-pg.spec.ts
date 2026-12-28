@@ -329,6 +329,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     // O robô vê o pedido feito, com os itens numerados e que dá para mudar.
     const v: any = await robo.ver(c);
     expect(v.pedidoFeito).toMatchObject({ numero: '57', situacao: 'em produção', podeMudar: true, total: 'R$ 45,00' });
+    // ERR-2074: a forma e o troco do pedido feito vão junto (o cliente pergunta "o troco está certo?").
+    expect(v.pedidoFeito.pagamento).toEqual({ forma: 'Dinheiro', trocoPara: 'R$ 50,00' });
     expect(v.pedidoFeito.itens).toEqual([
       { linha: 1, item: '1x X-Bacon de teste', valor: 'R$ 32,00' },
       { linha: 2, item: '1x Suco de teste', valor: 'R$ 7,00' },

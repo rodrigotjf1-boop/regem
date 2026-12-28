@@ -147,10 +147,11 @@ descrever('relatórios do caixa e do turno (sessão do banco em %s)', (fusoDaSes
     // A composição: só a venda de R$ 33 ficou no turno (R$ 30 + R$ 3 de serviço); a de R$ 100 foi estornada aqui.
     expect(cupom.composicao).toEqual({ faturamento: 30, gorjeta: 3 });
 
-    // A lista de turnos: a venda, o estorno e o líquido do mesmo turno.
+    // A lista de turnos: a venda, o estorno e o líquido do mesmo turno. O esperado é o de TODAS as formas (27/12/2026, FT-7), não só o
+    // dinheiro da gaveta: 58 de líquido + 50 de abertura + 10 de suprimento − 40 de sangria.
     const lista: any = await relatorios.turnos(t, undefined, undefined, true, loja);
     expect(lista.turnos).toHaveLength(1);
-    expect(lista.turnos[0]).toMatchObject({ id: s, vendas: 163, estornos: -100, outrasSaidas: -5, liquido: 58, sangrias: 40, suprimentos: 10, esperado: 48 });
+    expect(lista.turnos[0]).toMatchObject({ id: s, vendas: 163, estornos: -100, outrasSaidas: -5, liquido: 58, sangrias: 40, suprimentos: 10, esperado: 78 });
     // Quem não vê valores recebe as partes anuladas.
     const semValores: any = await relatorios.turnoDetalhe(t, s, false, loja);
     expect(semValores.porForma.find((f: any) => f.chave === 'pix')).toMatchObject({ vendas: null, estornos: null, total: null, qtd: 1, qtdEstornos: 1 });

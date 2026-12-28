@@ -224,11 +224,13 @@ export const comAHora = (sinais: readonly Sinal[], agora: Date = new Date()): Si
   sinais.map((s) => (s.em ? s : { ...s, em: agora.toISOString() }));
 
 /**
- * O nível padrão do TIPO do caso quando a IA não propõe e nenhum sinal pesa (TR-9): mudança, erro e cancelamento — Urgente;
+ * O nível padrão do TIPO do caso quando a IA não propõe e nenhum sinal pesa (TR-9): o endereço que parece fora da área (a cozinha
+ * espera a resposta por 10 minutos, mig 652) — Muito urgente; mudança, erro e cancelamento — Urgente;
  * humano e outro — Pouco urgente; avaliação e os recados (fornecedor, vaga, parceria) — Não urgente.
  */
 export function nivelPadraoDoTipo(tipo: unknown): Nivel {
   const t = String(tipo ?? '');
+  if (t === 'fora_da_area') return 2;
   if (t === 'mudanca' || t === 'erro' || t === 'cancelamento' || t === 'retirada') return 3;
   if (t === 'avaliacao' || t === 'fornecedor' || t === 'vaga' || t === 'parceria') return 5;
   return 4;
@@ -540,7 +542,7 @@ export function nivelAgoraSql(x: string, agora: Date, a: AjustesDaTriagem): SQL 
     .map(([codigo, s]) => `('${codigo}', ${s.nivel})`)
     .join(', ');
   const base = `coalesce(${x}.nivel, least(case when ${x}.prioridade = 'urgente' then 2 else 5 end, case ${x}.tipo
-      when 'mudanca' then 3 when 'erro' then 3 when 'cancelamento' then 3 when 'retirada' then 3
+      when 'fora_da_area' then 2 when 'mudanca' then 3 when 'erro' then 3 when 'cancelamento' then 3 when 'retirada' then 3
       when 'avaliacao' then 5 when 'fornecedor' then 5 when 'vaga' then 5 when 'parceria' then 5 else 4 end,
       coalesce((select min(cat.n) from jsonb_array_elements(case when jsonb_typeof(${x}.sinais) = 'array' then ${x}.sinais else '[]'::jsonb end) s
                  join (values ${catalogo}) as cat(c, n) on cat.c = (s ->> 'codigo')), 5)))`;

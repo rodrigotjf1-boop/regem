@@ -322,6 +322,30 @@ descrever('cardápio de papel (Postgres)', () => {
     for (const corpo of [null, {}, { ids: [] }, { ids: ['x'] }, { ids: 'x' }]) await expect(svc.dispensar(pessoa(), corpo)).rejects.toThrow('Diga qual folha');
   });
 
+  it('o cardápio que está na mesa, para quem precisa saber se ele está em dia: sem folha, em dia, com preço antigo e fora de uso', async () => {
+    expect(await svc.folhaEmUso(T)).toBeNull();
+    // A lista da porta não é o cardápio que o cliente lê na mesa.
+    await svc.gerar(pessoa(), lojaA, { ...MESA, tipo: 'porta' });
+    expect(await svc.folhaEmUso(T)).toBeNull();
+    const naData = (quando: string) => q(`update cardapio_papel set criado_em = $2::timestamptz where tenant_id = $1 and criado_em > now() - interval '1 hour'`, [T, quando]);
+    await svc.gerar(pessoa(), lojaA, { ...MESA, categorias: [bebidas] });
+    await naData('2026-01-10 12:00:00-03');
+    await svc.gerar(pessoa(), lojaA, { ...MESA, taxaServico: true });
+    await naData('2026-02-20 12:00:00-03');
+    expect(await svc.folhaEmUso(T)).toEqual({ saiuEm: '2026-02-20T15:00:00Z', mudou: false, taxaServico: true });
+    expect(await svc.folhaEmUso(T2)).toBeNull();
+    await q(`update produto_variacao set preco_venda = 9 where produto_id = $1 and nome = '300 ml'`, [suco]);
+    try {
+      // As duas folhas da mesa trazem a bebida: a data é a da mais nova que está errada.
+      expect(await svc.folhaEmUso(T)).toMatchObject({ saiuEm: '2026-02-20T15:00:00Z', mudou: true });
+      const { folhas: velhas } = await svc.situacao(pessoa());
+      await svc.dispensar(pessoa(), { ids: velhas.filter((f) => f.categorias === null && f.opcoes.tipo === 'mesa').map((f) => f.id) });
+      expect(await svc.folhaEmUso(T)).toEqual({ saiuEm: '2026-01-10T15:00:00Z', mudou: true, taxaServico: false });
+    } finally {
+      await q(`update produto_variacao set preco_venda = 8 where produto_id = $1 and nome = '300 ml'`, [suco]);
+    }
+  });
+
   it('a outra empresa só vê e só imprime o dela', async () => {
     await svc.gerar(pessoa(), lojaA, MESA);
     const a = await svc.gerar(pessoa(T2), null, { ...MESA, tipo: 'braile' });

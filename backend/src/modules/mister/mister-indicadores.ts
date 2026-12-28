@@ -480,13 +480,15 @@ export const saldoVale = (dia: string, hoje: string): boolean => {
   return idade >= 0 && idade <= VALIDADE_DO_SALDO_DIAS;
 };
 
-/** O que não é despesa: mexe no dinheiro da loja sem gastar (sangria), devolve uma venda (estorno) ou é o próprio caixa. */
+/** O que não é despesa: mexe no dinheiro da loja sem gastar (a sangria guardada ou sem tipo), devolve uma venda (estorno) ou é o próprio caixa. */
 const SAIDAS_QUE_NAO_SAO_DESPESA: ReadonlySet<string> = new Set(['sangria', 'estorno', 'venda', 'troco', 'suprimento']);
 const CATEGORIA_DE_FOLHA = /\b(folha|salarios?|pessoal|holerite|pro labore|prolabore)\b/;
 
 export interface SaidaDoMes {
   categoria: string;
   centavos: number;
+  /** Sangria de um tipo que é gasto: despesa, mas não prova que as contas da loja estão lançadas. */
+  peloCaixa?: boolean;
 }
 
 export function classificarSaidas(saidas: ReadonlyArray<SaidaDoMes>): { despesasCentavos: number; folhaLancadaCentavos: number; foraDaContaCentavos: number } {
@@ -495,7 +497,7 @@ export function classificarSaidas(saidas: ReadonlyArray<SaidaDoMes>): { despesas
   let foraDaContaCentavos = 0;
   for (const s of saidas) {
     const c = semAcentoMinusculo(s.categoria).replace(/[_-]+/g, ' ');
-    if (SAIDAS_QUE_NAO_SAO_DESPESA.has(c)) foraDaContaCentavos += s.centavos;
+    if (!s.peloCaixa && SAIDAS_QUE_NAO_SAO_DESPESA.has(c)) foraDaContaCentavos += s.centavos;
     else if (CATEGORIA_DE_FOLHA.test(c)) folhaLancadaCentavos += s.centavos;
     else despesasCentavos += s.centavos;
   }
@@ -526,10 +528,10 @@ export function indicadorDeCaixa(o: EntradaDoCaixa): Record<string, unknown> {
   // Só com pagamento de entregador lançado, a conta ignoraria fornecedor e aluguel e diria que o saldo dura muito mais do que dura.
   const temContaDaLoja = o.saidas.some((x) => {
     const c = semAcentoMinusculo(x.categoria).replace(/[_-]+/g, ' ');
-    return x.centavos > 0 && !SAIDAS_QUE_NAO_SAO_DESPESA.has(c) && !CATEGORIA_DE_FOLHA.test(c) && c !== 'pagamento entregador';
+    return x.centavos > 0 && !x.peloCaixa && !SAIDAS_QUE_NAO_SAO_DESPESA.has(c) && !CATEGORIA_DE_FOLHA.test(c) && c !== 'pagamento entregador';
   });
   if (s.despesasCentavos <= 0 && !s.folhaLancadaCentavos) oQueFalta.push(`Nenhuma saída de despesa lançada em ${o.mes.nome}. Para lançar: ${ondeLancarConta('pagar')}.`);
-  else if (!temContaDaLoja) oQueFalta.push(`Em ${o.mes.nome} só há entregador ou folha lançados: fornecedor, aluguel e as outras contas não estão no Regem, e a conta diria mais dias do que o saldo aguenta. Para lançar: ${ondeLancarConta('pagar')}.`);
+  else if (!temContaDaLoja) oQueFalta.push(`Em ${o.mes.nome} só há entregador, folha ou gasto pelo caixa lançados: fornecedor, aluguel e as outras contas não estão no Regem, e a conta diria mais dias do que o saldo aguenta. Para lançar: ${ondeLancarConta('pagar')}.`);
 
   // A folha informada vale no lugar da folha lançada: as duas juntas contariam o mesmo dinheiro duas vezes.
   const folha = o.folha ? o.folha.centavos : null;
@@ -550,7 +552,7 @@ export function indicadorDeCaixa(o: EntradaDoCaixa): Record<string, unknown> {
       lancadas: reais(s.despesasCentavos + s.folhaLancadaCentavos),
       comAFolhaInformada: comFolha !== null ? reais(comFolha) : null,
       foraDaConta: reais(s.foraDaContaCentavos),
-      oQueFicaFora: 'Sangria, estorno e devolução não são despesa e ficam fora.',
+      oQueFicaFora: 'A sangria guardada ou sem tipo, o estorno e a devolução não são despesa e ficam fora.',
     },
     diasQueOSaldoCobre: diasQueCobre,
     burnRate: null,

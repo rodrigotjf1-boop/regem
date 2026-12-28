@@ -22,6 +22,55 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **As peças da semana: a API, o tempo real, a tela e a conferência do GitHub (28/12; as atualizações do Dependabot #1945 a
+  #1948 num PR só, com o `ws`; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge e, na loja, com o
+  próximo `.zip`.** Nada muda para quem usa. O NestJS de 11.2.14 a 11.2.15, o `ws` (o tempo real) de 8.23.2 a 8.23.4, o SDK da IA
+  (`@anthropic-ai/sdk`) de 1.22.0 a 1.25.0 (o atendente, o Mister e a avaliação), o lucide-react de 1.94.0 a 1.96.0 (só a tela) e o
+  `harden-runner` de 2.24.0 a 2.24.1 (só os workflows). Nenhuma peça nova com script de instalação. Sem `.exe`: o sincronismo não usa
+  nenhuma delas.
+
+- **O pedido do Anota AI avisado e conferido, e o balcão depois dos pedidos (28/12; mig 652, NAS DUAS PONTAS; instruções .f98) — depois do `.exe` 1.30.24;
+  a nuvem vale com o deploy do merge, com os dois ajustes desligados e o horário do balcão vazio.** O que já funciona sem instalar nada na loja: o aviso de "ficou pronto"
+  da retirada do Anota AI, o caso "Endereço fora da área" em Atendimento, a pausa de 10 minutos na cozinha e o que o atendente diz do balcão.
+  **O que só chega com o próximo `.zip` ou `.exe`:** os textos próprios da pausa nas telas do servidor da loja. Na 1.30.24 a cozinha já segura o pedido, mas a faixa
+  diz "Cliente alterando" com "O cliente quer: Conferir o endereço antes de fazer: parece fora da área de entrega"; depois da atualização diz "Conferir o endereço" e
+  "Aguarde a equipe". Também entram a mensagem de quem tenta despachar o pedido e as colunas da mig 652 (a loja recebe as linhas sem elas até lá, sem erro).
+  **Para ligar (o presidente ou o gerente):** Delivery › Configurações › Atendimento › "Pedidos do Anota AI" (os dois ajustes; o grupo só aparece com a integração do
+  Anota AI ligada) e Delivery › Configurações › Horários › "Balcão (venda na loja)". Rodar a avaliação do atendente no Console depois do deploy (instruções .f98).
+- **Quando o fiscal chega, fases QF1 e QF2: o papel que o fiscal deixa, com o último dia e o dia seguro, e "O fiscal está aqui" (28/12; mig 633, só nuvem) —
+  depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip`
+  nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem a parte nova de Vencimentos. O único arquivo de lá que mudou é a lista
+  `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  Com ela ligada: Vencimentos › Fiscalização. O presidente vê cada papel com as duas datas e a conta delas, "O que pede você", "Os próximos dias", "Anotar o
+  protocolo", "Chegou a decisão" e o que a loja tem de arrumar, que vira tarefa da loja; o gerente vê só as visitas da loja dele e a parte que é dele. "O
+  fiscal está aqui" é para usar com o fiscal ao lado: quem veio, o que fazer, o que não fazer e os papéis para mostrar. O auto de infração que já está em
+  Vencimentos aparece lá sem ninguém digitar de novo.
+  **Dois avisos novos do Mister, ligados de fábrica e só ao presidente** (Mister › Avisos e relatórios, em "Documentos e dinheiro"): "O fiscal chegou à loja", em até
+  um minuto, e "Papel do fiscal que espera o presidente", que pergunta a cada 30 dias se a decisão chegou. Eles só aparecem com a peça ligada. O último dia seguro
+  do auto continua no aviso de Vencimentos.
+  **O que muda em Vencimentos quando ela é ligada:** o dia seguro do auto passa a ser o da Fiscalização (5 dias antes para o advogado, 3 para a contabilidade),
+  também nos que já estão guardados, em até 15 minutos; a folga dele se muda em Fiscalização › Ajustes; e na gaveta dele entra "Abrir em Fiscalização" e sai "Já
+  renovei". Desligar depois não devolve a folga de antes.
+  **Para começar:** (1) o contato do advogado (Vencimentos › Caixas do governo › Ajustes, da peça das certidões) e o do contador (Financeiro › Impostos e obrigações ›
+  Ajustes, da agenda): sem eles, a tela diz "o advogado" e "a contabilidade", e a mensagem pronta abre sem o destinatário; (2) Fiscalização › Ajustes: de quantos dias
+  cada um precisa, e se o gerente abre os papéis para mostrar; (3) o WhatsApp do presidente ligado em Mister › Pessoas: sem ele o aviso da chegada não sai, e a tela
+  da loja manda ligar para o presidente; (4) mostrar "O fiscal está aqui" ao gerente de cada loja antes do dia em que ele precisar.
+  Funciona com o leitor de documentos desligado: a pessoa confere o papel à mão. Sem outra variável, sem APK, sem IA e sem custo fixo (a mensagem do Mister fora das
+  24 horas é cobrada pela Meta, como as outras). **Com a peça desligada, nada muda na tela nem nos avisos.**
+
+- **O total decide o fechamento, e a sangria diz para que é o dinheiro (27/12; mig 640, das duas pontas) — depois do `.exe` 1.30.24; PEDE
+  `.zip` E `.exe`** (as duas tabelas novas entram no `sync-config` e no `backend/edge/sync-daemon.mjs`, e só descem para a loja). O caixa roda no servidor
+  da loja: **até a 1.30.25, nada muda no caixa da loja com servidor.** A nuvem recebe com o deploy do merge (a mig 640 aplicada antes: a conferência dela
+  devolve cinco linhas com `ok = true`).
+  **Muda para todos, sem ligar nada:** (1) o fechamento mostra primeiro "O caixa bateu", "Sobraram" ou "Faltaram", pela soma de tudo o que foi contado contra a
+  abertura, as vendas, os suprimentos e as sangrias, com a conta embaixo; a venda registrada numa forma e paga na outra é dita sem cor de erro; (2) a
+  ocorrência e o aviso à gestão saem só pelo total: a diferença de uma forma compensada em outra fica na auditoria; (3) zero em todos os campos, num turno que
+  tem o que contar, vira a pergunta "O turno foi contado?"; (4) Relatórios › Turnos, o relatório de vendas, o papel do fechamento e o Mister leem a diferença de
+  todas as formas, e não mais só a do dinheiro.
+  **A sangria com tipo nasce vazia:** sem nenhum tipo cadastrado, o caixa pede o motivo como sempre. Para começar: Financeiro › Sangrias e gastos › Tipos de
+  sangria › "Começar com os 9 sugeridos", ou criar os próprios. Daí em diante a sangria pede "Para quê?", e o que é gasto entra no resultado do mês, no grupo
+  dele. ⚠️ **Com tipos cadastrados e a loja ainda na 1.30.24**, a sangria feita lá sobe sem tipo e espera em "Sem tipo": dá para dizer o tipo pela tela, na
+  nuvem. O "Pagar entregador" passa a aparecer no resultado do mês como "Entregadores". Sem variável nova, sem APK.
 - **Pacote do contador, fases P1 a P3: o mês junto em onze partes, mandado por um link com código, com o recibo de cada pessoa e o que mudou
   depois (27/12; mig 631, só nuvem) — depois do `.exe` 1.30.24; PEDE `.exe` só pela lista do `backend/edge/sync-daemon.mjs` (as 17 tabelas
   novas entram no `SO_NUVEM`); não pede `.zip`.** Vale na nuvem com o deploy do merge (a mig 631 aplicada antes: a conferência dela devolve 80

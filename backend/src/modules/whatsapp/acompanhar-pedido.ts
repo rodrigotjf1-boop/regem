@@ -111,7 +111,8 @@ export type Acompanhar = {
   avisoDeChegada: AvisoDeChegada | null;
   /**
    * O Regem avisa o cliente SOZINHO, nesta conversa, na próxima mudança do pedido — pronto para retirar, ou saiu para a entrega? Só o
-   * do canal do Regem (`canalAvisaPeloWhatsapp`): o do Anota AI e o de outro aplicativo não recebem nada por aqui. ERR-2055 (a noite
+   * do canal do Regem (`canalAvisaPeloWhatsapp`): o de outro aplicativo não recebe nada por aqui, e o do Anota AI, só a retirada da
+   * loja que ligou o aviso de "pronto" (`prontoAvisado`, mig 652). ERR-2055 (a noite
    * de 26/12/2026): sem o campo, o atendente prometeu "quando estiver pronto, você recebe o aviso aqui" a quem pediu pelo Anota AI,
    * e disse "não consigo te mandar um aviso" a quem ia receber. null = esse aviso já passou, ou a entrega é da plataforma.
    */
@@ -159,6 +160,8 @@ export function acompanharPedido(
     avisoDeChegada?: AvisoDeChegada | null;
     /** O prazo da loja para este pedido (`prazoParaOAcompanhar`); sem ele, sem previsão nem atraso. */
     prazo?: PrazoDoPedido | null;
+    /** A retirada de outro canal que o Regem avisa quando fica pronta (`prontoAvisadoPeloRegem`, mig 652). */
+    prontoAvisado?: boolean;
     /** O relógio da conta (os testes fixam; o padrão é agora). */
     agora?: Date;
   },
@@ -203,7 +206,9 @@ export function acompanharPedido(
     // "já saiu"/"vai avisar" num pedido que ainda não saiu (ou o contrário) não vale — confere com a situação de agora.
     avisoDeChegada: avisoDoAcompanhar(extra.avisoDeChegada ?? null, quemEntrega, saiu),
     avisaAqui:
-      !canal || quemEntrega === 'plataforma' || status === 'despachado' || (status === 'pronto' && quemEntrega === 'retirada') ? null : canalAvisaPeloWhatsapp(canal),
+      !canal || quemEntrega === 'plataforma' || status === 'despachado' || (status === 'pronto' && quemEntrega === 'retirada')
+        ? null
+        : canalAvisaPeloWhatsapp(canal) || (quemEntrega === 'retirada' && extra.prontoAvisado === true),
   };
 }
 

@@ -110,6 +110,27 @@ export const esmagados = (page, sel) =>
     return [...new Set(achados)];
   }, sel);
 
+/** O valor em reais partido no meio ("R$ 16.000,0" numa linha e "0" na outra, ERR-2065): cabe na caixa e não rola, e só a linha conta. */
+export const valoresPartidos = (page, sel) =>
+  page.evaluate((s) => {
+    const achados = [];
+    for (const raiz of document.querySelectorAll(s)) {
+      const w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) {
+        const t = w.currentNode;
+        if (!t.parentElement?.getClientRects().length || t.parentElement.closest('.sr-only, option, select')) continue;
+        for (const m of t.textContent.matchAll(/[-−+]?\s?R\$\s*[\d.]+,\d\d/g)) {
+          const r = document.createRange();
+          r.setStart(t, m.index);
+          r.setEnd(t, m.index + m[0].length);
+          const tops = [...r.getClientRects()].filter((c) => c.width > 1).map((c) => Math.round(c.top));
+          if (new Set(tops).size > 1) achados.push(`valor partido "${m[0].trim()}"`);
+        }
+      }
+    }
+    return [...new Set(achados)];
+  }, sel);
+
 /** ERR-227: a data e o número carregados cabem inteiros no campo, com o ícone do calendário ou as setas do número. */
 export const camposCortados = (page, sel) =>
   page.evaluate((s) => {

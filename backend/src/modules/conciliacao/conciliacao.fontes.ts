@@ -3,6 +3,7 @@ import { dataNoFuso, somarDias } from '../../common/data';
 import { pedidoVale } from '../../common/faturamento';
 import { noFuso, noPeriodoAte, noPeriodoDeDias } from '../../common/fuso-sql';
 import { GATEWAYS_DO_PIX } from '../../common/prazo-estorno-pix';
+import { juntarTipoDaSangria, SANGRIA_E_GASTO } from '../../common/tipo-de-sangria';
 import { vendasQueContam } from '../../common/vendas-que-contam';
 import { sqlVendasPorForma } from '../../common/vendas-por-forma';
 import { paraCentavos } from '../../util/dinheiro';
@@ -314,12 +315,16 @@ async function lerPixDoCardapio(ex: Executor, tenantId: string, de: string, ate:
   return linhasDe(r).map(somaDoDia);
 }
 
-/** O dinheiro que saiu do caixa em sangria, sem o que foi estornado. O dia já é o da loja: quem grava o informa. */
+/**
+ * O dinheiro que saiu do caixa em sangria para ser depositado, sem o que foi estornado. O dia já é o da loja: quem grava o informa. A
+ * sangria de um tipo que é GASTO já foi paga em dinheiro (SG-10, mig 640): esperar o depósito dela acusaria falta no banco.
+ */
 async function lerSangrias(ex: Executor, tenantId: string, de: string, ate: string): Promise<SomaDoDia[]> {
   const r = await ex.execute(sql`
     select l.unidade_id::text as loja, l.data::text as dia, count(*)::int as n, sum(l.valor) as total
-      from lancamento_caixa l
+      from lancamento_caixa l ${juntarTipoDaSangria('l')}
      where l.tenant_id = ${tenantId} and l.tipo = 'saida' and l.categoria = 'sangria' and lower(coalesce(l.forma, 'dinheiro')) = 'dinheiro'
+       and not ${SANGRIA_E_GASTO}
        and l.data between ${de}::date and ${ate}::date
        and not exists (select 1 from lancamento_caixa e where e.estorno_de = l.id and e.tenant_id = l.tenant_id)
      group by 1, 2

@@ -13,6 +13,7 @@ import { ACOES_EQUIPAMENTO } from '@/lib/auditoria-equipamentos';
 import { ACOES_KDS } from '@/lib/auditoria-kds';
 import { ACOES_DO_PACOTE } from '@/lib/auditoria-pacote';
 import { ACOES_DOS_PRAZOS } from '@/lib/auditoria-prazos';
+import { ACOES_DA_FISCALIZACAO } from '@/lib/auditoria-fiscalizacao';
 import { ACOES_DA_SAUDE } from '@/lib/auditoria-saude';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -88,6 +89,8 @@ const ACAO_LABEL: Record<string, string> = {
   ...ACOES_DA_SAUDE,
   // o pacote do contador: quem recebe, o envio, a correção, o link, a cobrança, a resposta e os ajustes
   ...ACOES_DO_PACOTE,
+  // o papel que o fiscal deixou, a visita dele e o que a loja arruma
+  ...ACOES_DA_FISCALIZACAO,
 };
 const acaoLabel = (a: string) => ACAO_LABEL[a] ?? a.replace(/_/g, ' ');
 

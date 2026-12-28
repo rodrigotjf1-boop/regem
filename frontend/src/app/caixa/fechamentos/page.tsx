@@ -67,11 +67,9 @@ const SITUACOES: Situacao<any>[] = [
   { rotulo: 'Com forma não conferida', filtro: (r) => formasNaoConferidas(r).length > 0, tom: 'aviso' },
 ];
 
-function SeloDiferenca({ valor, entreFormas = false, semContar = false }: { valor: number; entreFormas?: boolean; semContar?: boolean }) {
-  // Total zero com formas trocadas (dinheiro +5, Pix −5) não é "bateu": o detalhe por forma aparece ao lado. Nem o turno com
-  // forma sem contar: a diferença zero é só das formas contadas.
-  if (Math.abs(valor) < 0.005)
-    return entreFormas ? <Selo tom="aviso">diferença entre formas</Selo> : semContar ? <Selo tom="aviso">não conferido</Selo> : <Selo tom="ok">bateu</Selo>;
+function SeloDiferenca({ valor, semContar = false }: { valor: number; semContar?: boolean }) {
+  // O total decide (FT-7). O turno com forma sem contar não é "bateu": a diferença zero é só das formas contadas.
+  if (Math.abs(valor) < 0.005) return semContar ? <Selo tom="aviso">não conferido</Selo> : <Selo tom="ok">bateu</Selo>;
   return <Selo tom={valor < 0 ? 'critico' : 'aviso'}><span className="font-mono">{comSinal(valor)}</span></Selo>;
 }
 
@@ -233,7 +231,7 @@ export default function TurnosPage() {
                       const semContar = textoNaoConferidas(r);
                       return (
                         <>
-                          <SeloDiferenca valor={dif(r)} entreFormas={temDiferencaNaForma(r)} semContar={!!semContar} />
+                          <SeloDiferenca valor={dif(r)} semContar={!!semContar} />
                           {formas.length > 0 && <span className={`mt-0.5 block text-xs ${texto2}`}>{formas.map(([f, v]) => `${rotuloCurto(f)} ${comSinal(v)}`).join(' · ')}</span>}
                           {semContar && <span className="mt-0.5 block text-xs font-semibold text-warn">{semContar}</span>}
                         </>
@@ -279,7 +277,7 @@ export default function TurnosPage() {
               { rotulo: 'Abertura', valor: brl(vendo.valorAbertura) },
               { rotulo: formasNaoConferidas(vendo).length > 0 ? 'Esperado (formas contadas)' : 'Esperado', valor: brl(esperado(vendo)) },
               { rotulo: 'Contado', valor: brl(contado(vendo)) },
-              { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} entreFormas={temDiferencaNaForma(vendo)} semContar={formasNaoConferidas(vendo).length > 0} /> },
+              { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} semContar={formasNaoConferidas(vendo).length > 0} /> },
             ]} />
             {/* FT-5: o Cartão contado era o total da maquininha. Só explica; o que foi gravado não muda. */}
             {vendo.leitura && (
@@ -330,6 +328,9 @@ export default function TurnosPage() {
                     </div>
                   ))}
                 </dl>
+              )}
+              {Math.abs(dif(vendo)) < 0.005 && temDiferencaNaForma(vendo) && (
+                <p data-troca-entre-formas className={texto2}>Uma forma cobre a outra: a venda entrou numa e foi paga na outra. Não muda o total.</p>
               )}
             </div>
             {(vendo.foraDoCaixa ?? []).length > 0 && (

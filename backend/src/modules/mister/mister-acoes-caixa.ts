@@ -6,7 +6,8 @@
 export type CaixaDaLoja = 'pdv' | 'delivery';
 export type ParametrosDoCaixa =
   | { acao: 'fechar_caixa'; caixa: CaixaDaLoja; operador: string | null; dinheiroContado: number | null; semContagem: boolean; motivo: string | null }
-  | { acao: 'sangria'; caixa: CaixaDaLoja; operador: string | null; valor: number; motivo: string };
+  /** `tipo`: o nome dito na conversa, até `escolherTipo` o achar na lista da loja. `tipoSangriaId`: o achado (mig 640). */
+  | { acao: 'sangria'; caixa: CaixaDaLoja; operador: string | null; valor: number; motivo: string; tipo?: string | null; tipoSangriaId?: string | null };
 
 const texto = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -31,9 +32,8 @@ export function conferirCaixa(acao: ParametrosDoCaixa['acao'], en: Record<string
   if (acao === 'sangria') {
     const v = en.valorDaSangria;
     if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > MAX_REAIS) return { erro: 'Diga o valor da sangria em reais.' };
-    const motivo = texto(en.motivoDoCaixa).slice(0, 200);
-    if (motivo.length < 3) return { erro: 'Diga o motivo da sangria (ex.: "pagar o gás", "dinheiro demais na gaveta").' };
-    return { parametros: { acao, caixa, operador, valor: Math.round(v * 100) / 100, motivo }, resumo: `Lançar a sangria de ${reais(Math.round(v * 100) / 100)} (motivo: ${motivo}) no caixa do ${caixa === 'delivery' ? 'delivery' : 'balcão'}.` };
+    const p = { acao, caixa, operador, valor: Math.round(v * 100) / 100, motivo: texto(en.motivoDoCaixa).slice(0, 200), tipo: texto(en.tipoDaSangria).slice(0, 80) || null };
+    return { parametros: p, resumo: `Lançar a sangria de ${reais(p.valor)}${paraQue(p)} no caixa do ${caixa === 'delivery' ? 'delivery' : 'balcão'}.` };
   }
   const semContagem = en.semContagem === true;
   const d = en.dinheiroContado;
@@ -52,6 +52,35 @@ export function conferirCaixa(acao: ParametrosDoCaixa['acao'], en: Record<string
   };
 }
 
+/** " (tipo: Feira; motivo: tomate)", só com o que há. */
+function paraQue(p: { tipo?: string | null; motivo?: string | null }): string {
+  const partes = [p.tipo ? `tipo: ${p.tipo}` : '', p.motivo ? `motivo: ${p.motivo}` : ''].filter(Boolean);
+  return partes.length ? ` (${partes.join('; ')})` : '';
+}
+
+const lista = (nomes: readonly string[]) => (nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} ou ${nomes[nomes.length - 1]}` : (nomes[0] ?? ''));
+
+/**
+ * Para que é o dinheiro, pela lista da LOJA (SG-1, mig 640): o Mister escolhe, e aqui o nome tem de ser um dos cadastrados — dito como tipo
+ * ou como motivo ("tira 60, é feira"). Fora da lista, a resposta traz os nomes, e a pessoa escolhe. A loja sem tipos segue só com o motivo.
+ */
+export function escolherTipo<P extends { tipo?: string | null; motivo: string }>(
+  p: P,
+  tipos: readonly { id: string; nome: string; pedeDescricao: boolean }[],
+): (P & { tipoSangriaId: string | null }) | { erro: string } {
+  if (!tipos.length) {
+    const motivo = p.motivo || (p.tipo ?? '');
+    if (motivo.length < 3) return { erro: 'Diga o motivo da sangria (ex.: "pagar o gás", "dinheiro demais na gaveta").' };
+    return { ...p, motivo, tipo: null, tipoSangriaId: null };
+  }
+  const chamado = (dito: string | null | undefined) => (dito ? tipos.find((t) => semAcento(t.nome) === semAcento(dito)) : undefined);
+  const achado = chamado(p.tipo) ?? chamado(p.motivo);
+  if (!achado) return { erro: `Para quê? Os tipos da loja: ${lista(tipos.map((t) => t.nome))}.` };
+  const motivo = semAcento(p.motivo) === semAcento(achado.nome) ? '' : p.motivo;
+  if (achado.pedeDescricao && motivo.length < 3) return { erro: `O que foi? O tipo "${achado.nome}" pede o detalhe (ex.: "2 potes e 1 espátula").` };
+  return { ...p, motivo, tipo: achado.nome, tipoSangriaId: achado.id };
+}
+
 /** O caixa achado, como aparece na pergunta: "o caixa do balcão (PDV 1, aberto por Bruna em 23/11 18:02, há 26 h)". */
 export function nomeDoCaixa(c: { caixa: CaixaDaLoja; terminal: string | null; abertoPor: string | null; abertoEm: string; abertoHaHoras: number }): string {
   const desde = `aberto${c.abertoPor ? ` por ${c.abertoPor}` : ''} em ${c.abertoEm}, há ${c.abertoHaHoras.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} h`;
@@ -67,13 +96,13 @@ export function resumoDoFechamento(nome: string, p: Extract<ParametrosDoCaixa, {
 }
 
 export function resumoDaSangria(nome: string, p: Extract<ParametrosDoCaixa, { acao: 'sangria' }>): string {
-  return `Lançar a sangria de ${reais(p.valor)} (motivo: ${p.motivo}) no ${nome.replace(/^o /, '')}. O comprovante sai na impressora do caixa; o dinheiro sai da gaveta de quem está lá.`;
+  return `Lançar a sangria de ${reais(p.valor)}${paraQue(p)} no ${nome.replace(/^o /, '')}. O comprovante sai na impressora do caixa; o dinheiro sai da gaveta de quem está lá.`;
 }
 
 /** A página do PIN: o fechamento sem o esperado (é cego) e a sangria com o valor em destaque. */
 export function apresentacaoDoCaixa(p: Record<string, any>): { titulo: string; itens: string[]; detalhe: string | null; valor: number | null; botao: string } {
   if (p.acao === 'sangria')
-    return { titulo: 'Lançar a sangria', itens: [`Caixa: ${p.nomeDoCaixa}`, `Motivo: ${p.motivo}`], detalhe: 'O comprovante sai na impressora do caixa.', valor: Number(p.valor), botao: 'Lançar a sangria' };
+    return { titulo: 'Lançar a sangria', itens: [`Caixa: ${p.nomeDoCaixa}`, ...(p.tipo ? [`Tipo: ${p.tipo}`] : []), ...(p.motivo ? [`Motivo: ${p.motivo}`] : [])], detalhe: 'O comprovante sai na impressora do caixa.', valor: Number(p.valor), botao: 'Lançar a sangria' };
   return {
     titulo: 'Fechar o caixa',
     itens: [

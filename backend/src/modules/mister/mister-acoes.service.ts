@@ -90,7 +90,7 @@ import { resumoDaConta, descontoDoCupom, reaisBr, resumoDoProduto, resumoDoForne
 import { EscalaService } from '../escala/escala.service';
 import { resumoDaClassificacao, type ParametrosDaClassificacao } from './mister-acoes-banco';
 import { excluidosAntesDeLancar, resumoDaContagem, soExcluidosNaContagem, type ParametrosDaContagem } from './mister-acoes-contagem';
-import { MOTIVO_MINIMO, nomeDoCaixa, resumoDaSangria, resumoDoFechamento, type ParametrosDoCaixa } from './mister-acoes-caixa';
+import { escolherTipo, MOTIVO_MINIMO, nomeDoCaixa, resumoDaSangria, resumoDoFechamento, type ParametrosDoCaixa } from './mister-acoes-caixa';
 import { acharEntregador, recusaDoAcerto, resumoDoPagamento, type LinhaDoAcerto, type ParametrosDoEntregador } from './mister-acoes-entregador';
 import { marcacoesDoDia, resumoDoPonto, type ParametrosDoPonto } from './mister-acoes-ponto';
 import { NOME_DO_CANAL, resumoDaPrevisao, resumoDaValidade, resumoDoEnvio, type ParametrosDaPrevisao, type ParametrosDaValidade, type ParametrosDoEnvio } from './mister-acoes-compra';
@@ -1052,7 +1052,16 @@ export class MisterAcoesService implements OnModuleInit {
     const s = abertos[0];
     const nome = nomeDoCaixa({ caixa: x.caixa, terminal: s.terminal ?? null, abertoPor: s.abertoPor ?? null, abertoEm: String(s.abertoEm), abertoHaHoras: Number(s.horas) });
     const base = { sessaoId: s.id, terminalId: s.terminalId ?? null, nomeDoCaixa: nome };
-    if (x.acao === 'sangria') return { parametros: base, resumo: resumoDaSangria(nome, x), alvo: `caixa:${s.id}:sangria:${x.valor}`, unidadeId: s.unidadeId ?? null };
+    if (x.acao === 'sangria') {
+      const p = escolherTipo(x, (await this.financeiro?.tiposDeSangriaAtivos(e.tenantId)) ?? []);
+      if ('erro' in p) return p;
+      return {
+        parametros: { ...base, tipo: p.tipo, tipoSangriaId: p.tipoSangriaId, motivo: p.motivo },
+        resumo: resumoDaSangria(nome, p),
+        alvo: `caixa:${s.id}:sangria:${p.valor}${p.tipoSangriaId ? `:${p.tipoSangriaId}` : ''}`,
+        unidadeId: s.unidadeId ?? null,
+      };
+    }
     let pendencias = 0;
     if (x.caixa === 'delivery') {
       const pend = await pendenciasDoTurno(this.db, e.tenantId, null, 'delivery');
@@ -1082,7 +1091,10 @@ export class MisterAcoesService implements OnModuleInit {
     try {
       if (x.acao === 'sangria') {
         const antes = Number((linhas(await this.db.execute(sql`select count(*)::int as n from lancamento_caixa where sessao_id = ${x.sessaoId}::uuid and categoria = 'sangria'`))[0] ?? {}).n ?? 0);
-        const feito: any = await this.financeiro.movimentarCaixa(p.tenantId, quem, e.nivel, { tipo: 'sangria', valor: x.valor, descricao: `${x.motivo} (pelo Mister)`, origem: x.caixa === 'delivery' ? 'delivery' : 'pdv', terminalId: x.terminalId });
+        const feito: any = await this.financeiro.movimentarCaixa(p.tenantId, quem, e.nivel, {
+          tipo: 'sangria', valor: x.valor, descricao: x.motivo ? `${x.motivo} (pelo Mister)` : 'pelo Mister', tipoSangriaId: x.tipoSangriaId ?? null,
+          origem: x.caixa === 'delivery' ? 'delivery' : 'pdv', terminalId: x.terminalId,
+        });
         const papel = feito?.comprovante?.aviso ? ' O comprovante NÃO saiu na impressora do caixa: confira a impressora.' : ' O comprovante sai na impressora do caixa.';
         const depois = Number((linhas(await this.db.execute(sql`select count(*)::int as n from lancamento_caixa where sessao_id = ${x.sessaoId}::uuid and categoria = 'sangria'`))[0] ?? {}).n ?? 0);
         if (depois <= antes) return { feita: false, texto: 'a sangria não apareceu no caixa. Confira no relatório de turnos.' };

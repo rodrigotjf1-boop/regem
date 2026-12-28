@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Mister Burguer</title>
+<meta name="claude:search" content="Página de links da hamburgueria Mister Burguer para a bio do Instagram, no lugar do Linktree. Um hambúrguer de verdade se abre e o botão de fazer o pedido aparece como a fatia de queijo; embaixo, faixas coloridas levam ao WhatsApp, iFood, 99Food, vagas de emprego, como chegar, avaliação no Google e site.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#00522a">
+<!-- Página de links da loja (bio do Instagram), no lugar do Linktree. APROVADA pelo dono em 28/12/2026. No ar em
+     frontend/src/components/pagina-de-links/ (a rota é /l/[codigo]); aqui o horário e as vagas são de exemplo. -->
+<style>
+@font-face{font-family:'Paytone One';src:url('../frontend/src/fonts/paytone-one.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:'Quicksand';src:url('../frontend/src/fonts/quicksand-var.woff2') format('woff2');font-weight:300 700;font-display:swap}
+</style>
+<style>
+:root {
+  --verde: #00522a;      /* o verde do "MR." */
+  --queijo: #ffb71b;     /* o laranja do "BURGUER" */
+  --alface: #93d14a;
+  --carne: #7a3415;      /* o marrom do ponto da logo */
+  --caixa: #0d0b09;      /* a caixa preta do lanche */
+  --tinta: #06301a;
+  color-scheme: only light;
+}
+* { box-sizing: border-box; min-width: 0; }
+body {
+  margin: 0; background: var(--caixa); color: #fff; overflow-x: clip;
+  font: 700 16px/1.35 Quicksand, "Trebuchet MS", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+a { color: inherit; text-decoration: none; }
+a:focus-visible { outline: 4px solid #fff; outline-offset: -6px; border-radius: 12px; }
+img { display: block; max-width: none; }
+
+/* ---------- O lanche ---------- */
+.topo {
+  container-type: inline-size;
+  padding: 16px 0 42px; text-align: center; overflow: clip; background: var(--verde);
+}
+h1 { margin: 0; }
+h1 img { width: 128px; height: auto; margin: 0 auto; }
+
+.lanche {
+  --w: min(104cqw, 640px);
+  --folga: calc(var(--w) * .185);          /* o quanto o pão sobe para o queijo entrar */
+  position: relative; display: block; width: var(--w);
+  left: 50%; translate: -50% 0; margin-top: 12px;
+}
+.lanche img { width: 100%; height: auto; }
+.pao { position: relative; z-index: 3; width: 77%; margin-left: 13.3%; transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+.queijo {
+  position: relative; z-index: 2; display: block;
+  width: 86%; margin: calc(var(--w) * -.036) auto 0; padding: calc(var(--w) * .052) 12px calc(var(--w) * .072);
+  color: #2b1400;
+}
+.queijo svg {
+  position: absolute; inset: 0 0 auto; width: 100%; height: 138%; z-index: -1;
+  filter: drop-shadow(0 7px 5px rgb(38 10 0 / .5));
+}
+.queijo b { display: block; font: 400 clamp(25px, calc(var(--w) * .072), 44px)/1.05 "Paytone One", Rubik, "Arial Black", sans-serif; }
+.queijo small { display: block; margin-top: 3px; font-size: clamp(14px, calc(var(--w) * .036), 20px); }
+.recheio { position: relative; z-index: 1; margin-top: calc(var(--w) * -.066); }
+.lanche::after {                            /* a sombra no "prato" */
+  content: ""; position: absolute; z-index: 0; left: 16%; right: 13%; bottom: -3%; height: 8%;
+  background: radial-gradient(closest-side, rgb(0 20 8 / .75), transparent);
+}
+.lanche:active .pao { transform: translateY(calc(var(--folga) * .16)); }
+@media (hover: hover) { .lanche:hover .pao { transform: translateY(-9px) rotate(-1.6deg); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pao img { animation: abre .75s .4s cubic-bezier(.25, 1.55, .45, 1) both; }
+  .queijo { animation: derrete .6s .45s cubic-bezier(.2, 1.3, .5, 1) both; transform-origin: 50% 85%; }
+  .queijo span { display: block; animation: surge .3s .8s both; }
+  @keyframes abre { from { transform: translateY(var(--folga)); } }
+  @keyframes derrete { from { transform: scale(.8, .05); opacity: 0; } 30% { opacity: 1; } }
+  @keyframes surge { from { opacity: 0; } }
+}
+
+.hora { margin: 14px 20px 0; font-size: 17px; }
+.hora::before {
+  content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 8px; border-radius: 50%;
+  background: var(--queijo);
+}
+.hora.aberto::before { background: #a6f05a; }
+
+/* ---------- As faixas ---------- */
+nav { container-type: inline-size; position: relative; display: grid; grid-template-columns: 1fr 1fr; }
+nav a {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 96px; padding: 16px 22px; transition: padding .2s;
+}
+nav .toda { grid-column: 1 / -1; }
+nav b { display: block; font: 400 24px/1.1 "Paytone One", Rubik, "Arial Black", sans-serif; }
+nav small { display: block; margin-top: 4px; font-size: 15px; }
+nav a:not(.toda) b { font-size: clamp(18px, 5.2cqw, 28px); white-space: nowrap; }
+nav svg.ic { flex: none; width: 38px; height: 38px; }
+nav a:active { filter: brightness(.9); }
+@media (hover: hover) { nav a:hover { padding-left: 30px; } }
+
+.zap { background: var(--alface); color: var(--tinta); min-height: 104px; }
+.onda { position: absolute; left: 0; bottom: calc(100% - 1px); width: 100%; height: 26px; fill: var(--alface); }
+.ifood { background: #d9101f; }
+.noventa { background: #ffdd00; color: #1a1400; }
+.vagas { background: var(--carne); min-height: 112px; }
+.chegar { background: #fff; color: var(--verde); }
+.google { background: #fff; color: var(--verde); border-left: 2px solid #d9e6dc; }
+.site { background: var(--queijo); color: #2b1400; }
+
+/* ---------- A caixa ---------- */
+footer { position: relative; background: var(--caixa); }
+footer img { width: 100%; height: auto; }
+footer::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 -24px 24px -10px var(--caixa); }
+
+/* ---------- Computador e tablet deitado ---------- */
+@media (min-width: 900px) {
+  main { display: grid; grid-template-columns: 1.15fr 1fr; }
+  .topo { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 24px 0; }
+  .lanche { --w: min(92cqw, 720px, 82vh); }
+  h1 img { width: 168px; }
+  .onda { display: none; }
+  nav a { padding: 20px 26px; min-height: 120px; }
+  nav b { font-size: 28px; }
+  nav small { font-size: 17px; }
+}
+@media (max-width: 350px) { nav b { font-size: 21px; } nav a { padding: 14px 16px; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="topo">
+    <h1><img src="../frontend/src/components/pagina-de-links/arte/logo.webp" width="420" height="355" alt="Mister Burguer Steakhouse"></h1>
+
+    <a class="lanche" href="https://app.dmsregem.com/c/525ad7a2c822" target="_blank" rel="noopener">
+      <span class="pao" style="display:block"><img src="../frontend/src/components/pagina-de-links/arte/pao.webp" width="960" height="381" alt=""></span>
+      <span class="queijo">
+        <svg viewBox="0 0 340 138" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="q" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffc736"/><stop offset=".55" stop-color="#ffb71b"/><stop offset="1" stop-color="#ffa800"/>
+          </linearGradient></defs>
+          <path fill="url(#q)" d="M10 2 Q170 -3 330 2 Q337 2 337 9 L340 84 Q340 92 331 93 L296 95 Q288 96 283 101 L259 130 Q252 138 245 130 L219 102 Q214 97 206 97 L132 98 Q124 98 118 102 L88 121 Q80 126 73 120 L49 100 Q44 96 37 95 L9 93 Q0 92 0 84 L3 9 Q3 2 10 2Z"/>
+          <path fill="none" stroke="#ffe08a" stroke-width="1.8" stroke-linecap="round" opacity=".7" d="M222 100 L246 126 Q252 132 258 125 L280 99 M52 98 L75 116 Q81 120 87 116 L112 101"/>
+        </svg>
+        <span><b>Fazer meu pedido</b><small>Direto da loja, sem preço de aplicativo</small></span>
+      </span>
+      <img class="recheio" src="../frontend/src/components/pagina-de-links/arte/recheio.webp" width="1240" height="478" alt="">
+    </a>
+
+    <p class="hora" id="hora">Entrega e retirada toda noite</p>
+  </header>
+
+  <div>
+    <nav aria-label="Links da loja">
+      <a class="toda zap" href="https://wa.me/5521969724431?text=Oi!%20Vim%20pelo%20Instagram." target="_blank" rel="noopener">
+        <svg class="onda" viewBox="0 0 390 26" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26V14C16 2 32 2 49 14S82 26 98 14 130 2 146 14s33 12 49 0 33-12 49 0 32 12 48 0 33-12 49 0 33 12 49 0v12Z"/></svg>
+        <span><b>Chamar no WhatsApp</b><small>Peça ou tire sua dúvida</small></span>
+        <svg class="ic" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M16 3A13 13 0 0 0 4.900 22.700L3 29l6.500-1.800A13 13 0 1 0 16 3Zm0 23.600a10.600 10.600 0 0 1-5.500-1.500l-.4-.2-3.700 1 1-3.600-.2-.4A10.600 10.600 0 1 1 16 26.600Zm6-7.900c-.3-.2-1.900-1-2.200-1.100s-.5-.2-.7.200-.9 1.100-1 1.300-.4.200-.7.100a8.700 8.700 0 0 1-4.300-3.800c-.3-.6.300-.5.900-1.700a.6.600 0 0 0 0-.6l-1-2.300c-.3-.6-.5-.6-.7-.6h-.6a1.200 1.200 0 0 0-.9.400 3.600 3.600 0 0 0-1.100 2.700 6.300 6.300 0 0 0 1.300 3.300 14.300 14.300 0 0 0 5.500 4.900c2 .9 2.900 1 3.900.8a3.300 3.300 0 0 0 2.200-1.500 2.700 2.700 0 0 0 .2-1.600c-.1-.100-.3-.2-.8-.5Z"/></svg>
+      </a>
+      <a class="ifood" href="https://www.ifood.com.br/delivery/rio-de-janeiro-rj/mister-burguer-steakhouse-penha/55baf034-141e-4c7a-9371-1b9bc26c8fdf" target="_blank" rel="noopener">
+        <span><b>iFood</b><small>Pedir pelo app</small></span>
+      </a>
+      <a class="noventa" href="https://oia.99app.com/dlp9/kkrnVF" target="_blank" rel="noopener">
+        <span><b>99Food</b><small>Pedir pelo app</small></span>
+      </a>
+      <a class="toda vagas" href="https://app.dmsregem.com/v/mister-burguer-steakhouse?o=instagram" target="_blank" rel="noopener">
+        <span><b>Trabalhe com a gente</b><small>Vagas na cozinha, no atendimento, na entrega e na liderança</small></span>
+        <!-- a cartola do mascote -->
+        <svg class="ic" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M11 27 9.500 8.500C16 6 24 6 30.500 8.500L29 27"/><path d="M10.700 21.500c6 2 12.600 2 18.600 0"/><path d="M11 25C6 24 3 25.500 3 28c0 4 8 6 17 6s17-2 17-6c0-2.500-3-4-8-3"/></svg>
+      </a>
+      <a class="chegar" href="https://g.page/r/CW3OMaT82a27EAE" target="_blank" rel="noopener">
+        <span><b>Como chegar</b><small>Penha, RJ</small></span>
+      </a>
+      <a class="google" href="https://g.page/r/CW3OMaT82a27EAE/review" target="_blank" rel="noopener">
+        <span><b>Avaliar a loja</b><small>Sua nota no Google</small></span>
+      </a>
+      <a class="toda site" href="https://misterburguer.com.br" target="_blank" rel="noopener">
+        <span><b>Conhecer nosso site</b><small>misterburguer.com.br</small></span>
+        <svg class="ic" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="20" cy="20" r="15"/><ellipse cx="20" cy="20" rx="6.500" ry="15"/><path d="M5.500 20h29"/></svg>
+      </a>
+    </nav>
+    <footer>
+      <img src="../frontend/src/components/pagina-de-links/arte/caixa.webp" width="1000" height="1200" loading="lazy" alt="Hambúrguer em cima da caixa da loja, onde se lê: O Mister não promete o crush certo, mas entrega o hambúrguer perfeito! Desde 2010, servindo qualidade.">
+    </footer>
+  </div>
+</main>
+
+<script>
+{
+  // Os horários do cadastro da loja no Regem (domingo = 0). Na versão no ar, a página lê do Regem.
+  const ENTREGA = [['19:00', '00:30'], ['19:00', '00:30'], ['18:00', '00:30'], ['19:00', '00:30'], ['19:00', '00:30'], ['19:00', '00:30'], ['19:00', '00:30']];
+  const RETIRADA = Array(7).fill(['19:00', '02:30']);
+  const FECHADO = { '2026-12-31': 'Hoje não abrimos. Feliz Ano Novo!' };
+
+  const min = (h) => { const [a, b] = h.split(':').map(Number); return a * 60 + b; };
+  const fala = (h) => { const [a, b] = h.split(':'); return b === '00' ? `${Number(a)}h` : `${a}h${b}`; };
+  // o dia e a hora na loja (Rio), seja qual for o fuso do celular
+  const naLoja = (d) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value]));
+    return { dia: `${p.year}-${p.month}-${p.day}`, min: p.hour * 60 + +p.minute };
+  };
+  const mais = (dia, n) => { const d = new Date(`${dia}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const semana = (dia) => new Date(`${dia}T12:00:00Z`).getUTCDay();
+
+  // até que horas está aberto agora (olha também a noite de ontem, que passa da meia-noite)
+  const abertoAte = (tabela, agora) => {
+    for (const n of [0, -1]) {
+      const dia = mais(agora.dia, n);
+      if (FECHADO[dia]) continue;
+      const [abre, fecha] = tabela[semana(dia)], a = min(abre), f = min(fecha) <= a ? min(fecha) + 1440 : min(fecha);
+      const m = agora.min - n * 1440;
+      if (m >= a && m < f) return fecha;
+    }
+    return null;
+  };
+  const situacao = (data) => {
+    const agora = naLoja(data);
+    const entrega = abertoAte(ENTREGA, agora);
+    if (entrega) return ['Aberto agora, entrega até ' + fala(entrega), true];
+    const retirada = abertoAte(RETIRADA, agora);
+    if (retirada) return ['Retirada na loja até ' + fala(retirada), true];
+    if (FECHADO[agora.dia]) return [FECHADO[agora.dia], false];
+    return ['Abre hoje às ' + fala(ENTREGA[semana(agora.dia)][0]), false];
+  };
+  const p = document.getElementById('hora');
+  const mostra = () => { const [t, a] = situacao(new Date()); p.textContent = t; p.classList.toggle('aberto', a); };
+  mostra(); setInterval(mostra, 60000);
+  window.situacaoDaLoja = situacao; // para a conferência
+}
+</script>
+</body>
+</html>

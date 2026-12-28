@@ -76,6 +76,9 @@ const DO_AVISO: Record<string, Area> = {
   dados_caso: 'Tecnologia e dados',
   dados_cameras: 'Tecnologia e dados',
   dados_folha: 'Tecnologia e dados',
+  // Quando o fiscal chega (QF1 e QF2).
+  fiscal_na_loja: 'Licenças e vistorias',
+  papel_do_fiscal: 'Licenças e vistorias',
   conta_aviso_de_corte: 'Financeiro',
   conta_fornecedor_mudou: 'Financeiro',
   conta_segurada: 'Financeiro',

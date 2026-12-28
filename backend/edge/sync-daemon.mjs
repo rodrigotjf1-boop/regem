@@ -4068,6 +4068,8 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_chegada',
   // A espera do pedido de retirada pronto (mig 629): só a nuvem escreve, só desce.
   'retirada_espera',
+  // Os tipos de sangria e o tipo dito depois (mig 640): só a nuvem escreve, só descem.
+  'tipo_sangria', 'sangria_correcao',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
@@ -4535,6 +4537,15 @@ const SO_NUVEM = new Set([
   'dados_anexo',
   // O que o presidente respondeu de cada Pix transferido (mig 639, @cloud-only): a conta é dele, e a loja não tem esta tabela.
   'pix_transferido_resposta',
+  // Quando o fiscal chega (fases QF1 e QF2, mig 633): os ajustes, a visita, o caso de cada papel, o que ele apontou, as fotos e o que
+  // aconteceu. Só a nuvem grava e lê, como os Vencimentos: o papel é do presidente. O que ele apontou desce à loja como tarefa, pela
+  // `tarefa_def` e a `tarefa_instancia` de sempre.
+  'fiscalizacao_ajuste',
+  'fiscalizacao_visita',
+  'fiscalizacao_caso',
+  'fiscalizacao_ponto',
+  'fiscalizacao_foto',
+  'fiscalizacao_evento',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
   // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
   // existe na nuvem (mig 499), e só ela grava e lê.

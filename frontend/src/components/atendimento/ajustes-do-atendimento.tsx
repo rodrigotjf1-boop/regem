@@ -203,6 +203,8 @@ const DA_RETIRADA: Record<string, string> = {
   retiradaPagaAntes: 'bloqueadoPagaAntes',
 };
 const RETIRADA_EM_NUMERO = ['retiradaPrazo1', 'retiradaPrazo2', 'retiradaBloqueiaCom'];
+// Os pedidos do Anota AI (mig 652): a chave da tela → o campo.
+const DO_ANOTAAI: Record<string, string> = { anotaaiPronto: 'avisaPronto', anotaaiArea: 'confereArea' };
 // Pedido igual em até 30 min (mig 360; protótipo `mockups/regem-alteracao-pedido.html`, vista "Ajustes").
 const DO_REPETIDO: Record<string, string> = { repetidoAtivo: 'ativo', repetidoMin: 'minutos' };
 const JANELAS_REPETIDO_PADRAO = [10, 15, 20, 30, 45, 60];
@@ -290,6 +292,8 @@ type Resposta = {
     temCardapio: boolean;
   } | null;
   retiradaOpcoes?: { prazos1: number[]; prazos2: number[]; bloqueiaCom: number[] };
+  // Os pedidos do Anota AI (mig 652), da loja em uso: só aparece com a integração ligada e o cardápio online (onde moram).
+  anotaai?: { avisaPronto: boolean; confereArea: boolean; temCardapio: boolean; ligado: boolean } | null;
   repetido?: { ativo: boolean; minutos: number; temCardapio: boolean; janelas?: number[] };
   alterado?: {
     som: string;
@@ -406,6 +410,7 @@ const paraValores = (r: Resposta): Valores => ({
         retiradaPagaAntes: r.retirada.bloqueadoPagaAntes,
       }
     : {}),
+  ...(r.anotaai?.temCardapio && r.anotaai.ligado ? { anotaaiPronto: r.anotaai.avisaPronto, anotaaiArea: r.anotaai.confereArea } : {}),
   ...(r.cheguei?.temCardapio
     ? {
         chegueiAtivo: r.cheguei.ativo,
@@ -824,6 +829,29 @@ export function AjustesDoAtendimento() {
         opcoes: deNovoCheguei.map((m) => ({ v: String(m), rotulo: `${m} min` })),
         ajuda: 'Uma vez, com o tempo de espera. O cliente também pode avisar de novo depois desse tempo.',
         palavras: 'cheguei avisar de novo minutos espera',
+      },
+    ],
+  };
+  // Os pedidos do Anota AI (mig 652): o aviso de "ficou pronto" e a conferência do endereço, os dois desligados de fábrica.
+  const grupoDoAnotaAi: GrupoDeAjustes = {
+    titulo: 'Pedidos do Anota AI',
+    nota: 'Vale para a loja em uso.',
+    itens: [
+      {
+        id: 'anotaaiPronto',
+        rotulo: 'Avisar quando a retirada ficar pronta',
+        tipo: 'chave',
+        ajuda:
+          'Quando a cozinha marca "Pronto", quem pediu para retirar pelo Anota AI recebe o aviso pelo WhatsApp da loja, uma vez. Para quem escreveu para a loja nas últimas 24 horas, vai como mensagem comum; para os outros, vai pelo modelo aprovado pela Meta, que é cobrado por ela. Se o próprio Anota AI já avisa os seus clientes, deixe desligado.',
+        palavras: 'anota ai retirada pronto avisar cliente whatsapp',
+      },
+      {
+        id: 'anotaaiArea',
+        rotulo: 'Conferir o endereço que parece fora da área',
+        tipo: 'chave',
+        ajuda:
+          'Na entrada do pedido, o Regem compara o endereço com as áreas desenhadas em Delivery › Configurações › Área de atendimento. O que parece fora, e onde a loja nunca entregou, vira um caso em Atendimento e segura o pedido na cozinha por 10 minutos. Ninguém respondeu, o pedido segue. O Regem nunca cancela nem fala com o cliente sozinho.',
+        palavras: 'anota ai endereço fora da área entrega bairro conferir cozinha segurar',
       },
     ],
   };
@@ -1490,6 +1518,7 @@ export function AjustesDoAtendimento() {
     ...(resp?.assuntos ? [grupoDosAssuntos] : []),
     ...(resp?.cheguei?.temCardapio ? [grupoDoCheguei] : []),
     ...(resp?.retirada?.temCardapio ? [grupoDaRetirada] : []),
+    ...(resp?.anotaai?.temCardapio && resp.anotaai.ligado ? [grupoDoAnotaAi] : []),
     grupoDaFila,
     // A triagem (mig 534): os quatro grupos do protótipo, logo depois de "Fila e avisos".
     ...(resp?.triagem ? gruposDaTriagem() : []),
@@ -1521,6 +1550,7 @@ export function AjustesDoAtendimento() {
     const ajuste99: Record<string, unknown> = {};
     const cheguei: Record<string, unknown> = {};
     const retirada: Record<string, unknown> = {}; // a retirada que ninguém busca (mig 629)
+    const anotaai: Record<string, unknown> = {}; // os pedidos do Anota AI (mig 652)
     const repetido: Record<string, unknown> = {};
     const pausa: { minutos?: number; som?: string; mensagem?: string | null; audio?: boolean } = {}; // "Pausa dos pedidos" (F2–F4, migs 393/394/396)
     let alterado: {
@@ -1703,6 +1733,7 @@ export function AjustesDoAtendimento() {
         cheguei[DO_CHEGUEI[k]] =
           k === 'chegueiDeNovoMin' ? Number(valores[k]) : k === 'chegueiTodasTelas' ? valores[k] === 'sim' : valores[k];
       else if (DA_RETIRADA[k]) retirada[DA_RETIRADA[k]] = RETIRADA_EM_NUMERO.includes(k) ? Number(valores[k]) : valores[k];
+      else if (DO_ANOTAAI[k]) anotaai[DO_ANOTAAI[k]] = valores[k];
       else if (DO_REPETIDO[k]) repetido[DO_REPETIDO[k]] = k === 'repetidoMin' ? Number(valores[k]) : valores[k];
       else if (k === 'pausaAvisoMin') pausa.minutos = Number(valores[k]);
       else if (k === 'pausaSom') pausa.som = String(valores[k]);
@@ -1723,6 +1754,7 @@ export function AjustesDoAtendimento() {
         ...(Object.keys(ajuste99).length ? { ajuste99 } : {}),
         ...(Object.keys(cheguei).length ? { cheguei } : {}),
         ...(Object.keys(retirada).length ? { retirada } : {}),
+        ...(Object.keys(anotaai).length ? { anotaai } : {}),
         ...(Object.keys(repetido).length ? { repetido } : {}),
         ...(Object.keys(pausa).length ? { pausa } : {}),
         ...(alterado ? { alterado } : {}),

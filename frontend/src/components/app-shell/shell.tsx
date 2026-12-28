@@ -26,6 +26,7 @@ import {
   Flame,
   FolderArchive,
   HardDrive,
+  HandCoins,
   HardHat,
   Headset,
   Printer,
@@ -184,6 +185,8 @@ const NAV: NavNode[] = [
       // As contas a pagar e a receber (a tela já existia sem item no menu — decisão 12 da versão 3 do Mister, 17/11/2026:
       // o "Ver nas contas a pagar" do boleto lançado por foto abre aqui). Mesma permissão da API (`financeiro`).
       { href: '/financeiro', label: 'Contas a pagar', icon: Banknote, perm: 'financeiro', soGestao: true },
+      // Os tipos de sangria e o que saiu do caixa, agrupado (mig 640): presidente e gerente, só na nuvem.
+      { href: '/financeiro/sangrias', label: 'Sangrias e gastos', icon: HandCoins, perm: 'financeiro', soGestao: true, soNuvem: true },
       // O gerente sem a permissão "financeiro" (o de fábrica) não vê o item de cima: a aba do pacote do contador, com o que falta da loja
       // dele, abre por aqui. O servidor só liga este item para ele (`modulo.service.ts`).
       { href: '/financeiro?pacote=mes', label: 'Pacote do contador', icon: FolderArchive, soGestao: true, soNuvem: true, soLigado: 'pacote_contador', tambem: ['/financeiro'] },

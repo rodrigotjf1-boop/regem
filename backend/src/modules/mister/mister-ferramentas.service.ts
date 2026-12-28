@@ -191,6 +191,7 @@ import { type CartaoDoMarketing, type RespostaDoMarketing, cartaoDoMarketing, mo
 import { lerAjustesDoMarketing, lerMarketingDasLojas, semTabelaDoMarketing } from './mister-marketing.leitura';
 import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { sqlLeituraComDiferenca } from '../contagem/diferenca-da-leitura';
+import { lerRetiradas, resumirRetiradas, type SomaDaRetirada } from '../financeiro/sangrias.leitura';
 import { JANELA_DA_COMPARACAO, TIPOS_DE_COMPARACAO, type TipoDeComparacao, compararDias, diasDeChuva, diasDoTipo, nomeDaComparacao } from './mister-comparacao-dias';
 import {
   ParteDoVencimento,
@@ -3888,6 +3889,8 @@ export class MisterFerramentasService {
     const turnos = (doPeriodo?.turnos ?? []) as any[];
     const fechados = turnos.filter((t) => t.status !== 'aberta');
     const operacoes: any = await this.relatorios.operacoesCaixa(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
+    const gastos = resumirRetiradas(await lerRetiradas(this.db, { tenantId: e.tenantId, inicio: p.de, fim: p.ate, unidade: loja.atual }), e.verValores);
+    const parte = (s: SomaDaRetirada) => ({ valor: e.verValores ? s.centavos / 100 : null, retiradas: s.n });
     return {
       ok: true,
       dados: {
@@ -3913,6 +3916,14 @@ export class MisterFerramentasService {
             suprimentos: reais(m.suprimentos),
             quantosSuprimentos: inteiro(m.qtdSuprimentos),
           })),
+        },
+        // Financeiro › Sangrias e gastos: a mesma leitura da tela (`sangrias.leitura.ts`).
+        gastosPeloCaixa: {
+          ...parte(gastos.gastos),
+          porGrupo: gastos.grupos.map((g) => ({ grupo: g.grupo, ...parte(g), tipos: g.tipos.map((t) => ({ tipo: t.nome, ...parte(t) })) })),
+          guardado: parte(gastos.guardado),
+          semTipo: parte(gastos.semTipo),
+          comoContei: 'Gasto: a sangria com um tipo que a loja marcou como gasto e o "Pagar entregador" do Delivery. Guardado não é gasto. Sem tipo fica fora dos gastos até alguém dizer o tipo em Financeiro › Sangrias e gastos.',
         },
       },
     };

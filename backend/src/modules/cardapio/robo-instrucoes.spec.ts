@@ -197,6 +197,27 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f99 (28/12/2026, ERR-2073): a segunda pergunta do mesmo pedido e a frase que se contradizia. Nos dois fluxos do WhatsApp; o Direct,
+  // que não vê pedido, não muda.
+  it('.f99: a segunda pergunta sobre o mesmo pedido recebe só o que falta, e o "ainda não está vindo até você" não vai ao cliente', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-28.f99').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      const cade = t.slice(t.indexOf('- "Cadê meu pedido?"'), t.indexOf('\n', t.indexOf('- "Cadê meu pedido?"')));
+      expect(cade).toContain('O "ainda não está vindo até você" é só para você entender: nunca o escreva ao cliente');
+      expect(cade).toContain('diga que o pedido está na rua com o entregador e que você não tem a hora da chegada');
+      const inicio = t.indexOf('- ELE PERGUNTA DE NOVO DO MESMO PEDIDO');
+      expect(inicio).toBeGreaterThan(t.indexOf('- "Cadê meu pedido?"'));
+      const deNovo = t.slice(inicio, t.indexOf('\n', inicio));
+      expect(deNovo).toContain('SÓ o que ele perguntou agora');
+      for (const jaDito of ['o número do pedido', 'a hora em que foi aceito ou saiu', '"está em produção"', 'a previsão', 'o motivo do atraso']) expect(deNovo).toContain(jaDito);
+      // Confirmar a hora que ele leu de volta não é repetir (a regra do PEDIDO ATRASADO segue a mesma).
+      expect(deNovo).toContain('Confirme só ela ("Isso, até as 15h44")');
+      expect(deNovo).toContain('Só fale em "horário previsto" se você já disse qual é');
+    }
+    expect(instrucoesDoDirect({ loja: 'Mister Burguer' }, '2').texto).not.toContain('ELE PERGUNTA DE NOVO DO MESMO PEDIDO');
+  });
+
   // .f97 (27/12/2026, ERR-2055): o aviso de pronto só no pedido do canal do Regem.
   it('.f97: "me avisa quando ficar pronto?" pelo avisaAqui — promete só com true, e no de outro aplicativo oferece o link', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-27.f97').toBe(true);

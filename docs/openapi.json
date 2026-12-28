@@ -9167,6 +9167,123 @@
         ]
       }
     },
+    "/api/v1/financeiro/sangrias": {
+      "get": {
+        "operationId": "SangriasController_listar",
+        "parameters": [
+          {
+            "name": "inicio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fim",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos": {
+      "get": {
+        "operationId": "SangriasController_tipos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      },
+      "post": {
+        "operationId": "SangriasController_criarTipo",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos/sugeridos": {
+      "post": {
+        "operationId": "SangriasController_comecarComOsSugeridos",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos/{id}": {
+      "patch": {
+        "operationId": "SangriasController_mudarTipo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/{id}/tipo": {
+      "post": {
+        "operationId": "SangriasController_dizerTipo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
     "/api/v1/producao/fila": {
       "get": {
         "operationId": "ProducaoPedidoController_fila",
@@ -42590,6 +42707,696 @@
         },
         "tags": [
           "CopiaPublica"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/disponivel": {
+      "get": {
+        "operationId": "FiscalizacaoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/papeis": {
+      "get": {
+        "operationId": "FiscalizacaoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      },
+      "post": {
+        "operationId": "FiscalizacaoController_mandar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}": {
+      "get": {
+        "operationId": "FiscalizacaoController_abrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      },
+      "put": {
+        "operationId": "FiscalizacaoController_corrigir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/arquivo": {
+      "get": {
+        "operationId": "FiscalizacaoController_arquivo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/conferir": {
+      "post": {
+        "operationId": "FiscalizacaoController_conferir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/descartar": {
+      "post": {
+        "operationId": "FiscalizacaoController_descartar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/protocolo": {
+      "post": {
+        "operationId": "FiscalizacaoController_protocolo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/decisao": {
+      "post": {
+        "operationId": "FiscalizacaoController_decisao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/desfazer": {
+      "post": {
+        "operationId": "FiscalizacaoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pontos": {
+      "post": {
+        "operationId": "FiscalizacaoController_novosPontos",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/pontos/{id}/feito": {
+      "post": {
+        "operationId": "FiscalizacaoController_feito",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/pontos/{id}/desfazer": {
+      "post": {
+        "operationId": "FiscalizacaoController_desfazerPonto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/pontos/{id}/tirar": {
+      "post": {
+        "operationId": "FiscalizacaoController_tirarPonto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/fotos/{id}": {
+      "get": {
+        "operationId": "FiscalizacaoController_foto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas": {
+      "get": {
+        "operationId": "FiscalizacaoController_verVisitas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      },
+      "post": {
+        "operationId": "FiscalizacaoController_comecarVisita",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/mostrar": {
+      "get": {
+        "operationId": "FiscalizacaoController_paraMostrar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas/{id}": {
+      "put": {
+        "operationId": "FiscalizacaoController_corrigirVisita",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas/{id}/fiscal": {
+      "post": {
+        "operationId": "FiscalizacaoController_quemEOFiscal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas/{id}/perguntas": {
+      "post": {
+        "operationId": "FiscalizacaoController_pergunta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas/{id}/fotos": {
+      "post": {
+        "operationId": "FiscalizacaoController_fotoDaVisita",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas/{id}/saiu": {
+      "post": {
+        "operationId": "FiscalizacaoController_saiu",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas/{id}/orientou": {
+      "post": {
+        "operationId": "FiscalizacaoController_orientou",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/visitas/{id}/engano": {
+      "post": {
+        "operationId": "FiscalizacaoController_engano",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/ajustes": {
+      "get": {
+        "operationId": "FiscalizacaoController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      },
+      "put": {
+        "operationId": "FiscalizacaoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
         ]
       }
     },

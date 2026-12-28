@@ -6393,7 +6393,7 @@ export class DeliveryService {
       this.registrarAviso(tenantId, ped.id, 'cliente_whatsapp', evento, resultado, motivo);
       return { saiu: false, motivo };
     };
-    // O cliente da 99 não acompanha pelo cardápio online: o motivo não promete que o aviso "ficou" lá.
+    // O cliente da 99 e o do Anota AI não acompanham pelo cardápio online: o motivo não promete que o aviso "ficou" lá.
     const fica = opcoes.paraOTelefone ? '' : ': o aviso ficou no cardápio online';
     try {
       if (!this.whatsappOficial) return nao('o WhatsApp oficial não está disponível neste servidor');
@@ -6407,7 +6407,7 @@ export class DeliveryService {
         .limit(1);
       let para: string | null = ultima?.telefone ? String(ultima.telefone) : null;
       if (!para) {
-        // Sem conversa: só o cliente da 99 recebe, pelo celular do pedido (o modelo — fora da janela por definição).
+        // Sem conversa: só o cliente da 99 e o do Anota AI recebem, pelo celular do pedido (o modelo — fora da janela por definição).
         const e164 = opcoes.paraOTelefone ? telefoneE164(ped.clienteTelefone) : null;
         if (!opcoes.paraOTelefone) return nao(`o cliente nunca escreveu para a loja no WhatsApp${fica}`);
         if (!e164) return nao('o telefone do cliente não é um celular do Brasil');
@@ -6711,6 +6711,28 @@ export class DeliveryService {
     }
   }
 
+  /**
+   * O "FICOU PRONTO" da retirada feita pelo Anota AI, pelo WhatsApp da loja (mig 652, o "sim" do dono de 28/12/2026). Quem chama é a
+   * rotina da nuvem (`AvisoProntoAnotaAiProcessor`), que já pegou a vez e conferiu o ajuste da loja. Nunca rejeita.
+   */
+  async avisarProntoDoAnotaAi(tenantId: string, pedidoId: string): Promise<{ saiu: boolean; motivo?: string }> {
+    try {
+      const [ped] = await this.db
+        .select()
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
+      if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
+      if (ped.canal !== 'anotaai' || ped.tipo !== 'retirada' || ped.status !== 'pronto')
+        return { saiu: false, motivo: 'o pedido já não está esperando a retirada' };
+      return await this.enviarPeloWhatsappDaLoja(tenantId, ped, 'pronto_retirada', null);
+    } catch (e: any) {
+      this.logger.warn(`[aviso-pronto-anotaai] pedido ${pedidoId}: não avisado — ${e?.message ?? e}`);
+      const motivo = `o WhatsApp recusou: ${String(e?.message ?? e).slice(0, 160)}`;
+      this.registrarAviso(tenantId, pedidoId, 'cliente_whatsapp', 'pronto_retirada', 'falhou', motivo);
+      return { saiu: false, motivo };
+    }
+  }
+
   /** O pedido de um aviso do entregador, com as travas: existe, é entrega a caminho, tem telefone, o canal pode receber. */
   private async pedidoParaOEntregadorAvisar(tenantId: string, pedidoId: string): Promise<any> {
     const [ped] = await this.db
@@ -6777,7 +6799,7 @@ export class DeliveryService {
    * Um aviso ao cliente pela via da LOJA: oficial → `avisoPelaOficial` (o cliente da 99, que nunca conversou com a loja,
    * recebe o modelo no celular que a 99 mandou); WhatsApp por QR → o próprio Regem manda o texto pela Evolution com o link
    * escrito no fim (o n8n não trata estes avisos). O cliente do cardápio digital também vê o aviso no cardápio online; o da
-   * 99 não tem cardápio online. `link` = o botão/link do aviso; sem ele, o rastreio do pedido.
+   * 99 e o do Anota AI não têm cardápio online. `link` = o botão/link do aviso; sem ele, o rastreio do pedido.
    */
   private async enviarPeloWhatsappDaLoja(
     tenantId: string,
@@ -6786,15 +6808,15 @@ export class DeliveryService {
     link: { url: string; rotulo: string } | null,
     eventoDoModelo?: string,
   ): Promise<{ saiu: boolean; motivo?: string }> {
-    const da99 = String(p.canal ?? '') === '99food';
+    const semCardapioOnline = ['99food', 'anotaai'].includes(String(p.canal ?? ''));
     const nao = (motivo: string) => {
       this.registrarAviso(tenantId, p.id, 'cliente_whatsapp', evento, 'nao_enviado', motivo);
       return { saiu: false, motivo };
     };
     const [cfg] = await this.db.select({ provedor: cardapioConfig.provedor }).from(cardapioConfig).where(eq(cardapioConfig.tenantId, tenantId));
     if ((cfg?.provedor ?? 'evolution') === 'cloud') {
-      if (!da99) await this.gravarNotificacaoPedido(tenantId, p, evento);
-      return this.avisoPelaOficial(tenantId, p, evento, { paraOTelefone: da99, link: link ?? undefined, eventoDoModelo });
+      if (!semCardapioOnline) await this.gravarNotificacaoPedido(tenantId, p, evento);
+      return this.avisoPelaOficial(tenantId, p, evento, { paraOTelefone: semCardapioOnline, link: link ?? undefined, eventoDoModelo });
     }
     if (!this.whatsappQr) return nao('o WhatsApp da loja não está disponível neste servidor');
     const para = telefoneE164(p.clienteTelefone);
@@ -6804,9 +6826,9 @@ export class DeliveryService {
     const rotulo = evento === 'saiu_entrega' ? 'Acompanhe aqui' : 'Veja onde ele está';
     // A resposta do entregador a um aviso (mig 391) vai sem link: o "cheguei" e o "voltando com o que faltou" não pedem
     // o rastreio (depois da entrega ele já mostra "entregue").
-    const fim = url && !['chegando', 'retirada_esperando'].includes(evento) && !evento.startsWith('entregador_') ? `\n\n${rotulo}: ${url}` : '';
+    const fim = url && !['chegando', 'retirada_esperando', 'pronto_retirada'].includes(evento) && !evento.startsWith('entregador_') ? `\n\n${rotulo}: ${url}` : '';
     await this.whatsappQr.enviar(tenantId, para.slice(1), `*${t.titulo}*\n${t.texto}${fim}`);
-    if (!da99) await this.gravarNotificacaoPedido(tenantId, p, evento);
+    if (!semCardapioOnline) await this.gravarNotificacaoPedido(tenantId, p, evento);
     this.registrarAviso(tenantId, p.id, 'cliente_whatsapp', evento, 'enviado');
     return { saiu: true };
   }

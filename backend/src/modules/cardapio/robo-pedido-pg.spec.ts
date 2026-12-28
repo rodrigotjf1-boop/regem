@@ -1809,6 +1809,8 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.cozinhaComecaAs).toMatch(/^\d{2}:\d{2}$/);
     expect(r.cozinhaComecaAs < '21:00').toBe(true);
     expect(r.orientacao).toContain('cozinhaComecaAs');
+    // ERR-2073: o aviso já levou tudo; pedir "confirme" fazia a IA repetir o dia e a hora logo embaixo dele (C11 em cinco rodadas).
+    expect(r.orientacao).toContain('só uma despedida curta, sem número, dia nem hora');
     const [mudou] = await q(`select agendamento from pedido_externo where id = $1`, [ped.id]);
     expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe('21:00');
   });

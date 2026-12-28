@@ -34,6 +34,7 @@ import {
 } from './pedido-pelo-numero-do-cliente';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
+import { prontoAvisadoPeloRegem } from '../cuidados-anotaai/pronto-do-anotaai';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { caminhoDaAvaliacao, responderPelaAvaliacao } from '../../common/avaliacao-do-atendente';
 
@@ -1502,6 +1503,8 @@ export class WhatsappService {
     const prazos = await prazoParaOAcompanhar(this.db, tenantId, vivos);
     // O aviso "chegando" (F6 da 10ª rodada, 03/12): sai sozinho só com o app do entregador ligado e em rota. Nunca rejeita.
     const avisos = await avisoDeChegadaDosPedidos(this.db, tenantId, vivos);
+    // A retirada do Anota AI na loja que ligou o "ficou pronto" (mig 652). Nunca rejeita.
+    const prontos = await prontoAvisadoPeloRegem(this.db, tenantId, vivos);
     for (const r of vivos) {
       const daLoja = r.status === 'despachado' && modoEntrega({ tipo: r.tipo, canal: r.canal, raw: r.raw }) !== 'logistica_canal' && r.tipo !== 'retirada';
       const espera = daLoja && foraDaVez.has(String(r.id).toLowerCase());
@@ -1515,6 +1518,7 @@ export class WhatsappService {
         esperaAVez: espera,
         prazo: prazos.get(String(r.id)) ?? null,
         avisoDeChegada: avisos.get(String(r.id)) ?? null,
+        prontoAvisado: prontos.has(String(r.id)),
         ...entregador,
         // A vez não lida: o contato do entregador não vai (pode ser que ele ainda tenha outra entrega antes).
         ...(vezNaoLida && daLoja ? { contatoDoEntregador: null } : {}),

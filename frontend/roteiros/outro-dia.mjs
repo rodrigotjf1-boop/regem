@@ -132,15 +132,18 @@ export default async function outroDia({ nav, base, ok }) {
   await provado.close();
   ok(trocou && prova.pronta && prova.refez.length > 0, 'a página com o título de outro dia no que veio pronto é acusada (a conferência enxerga)');
 
+  const aindaSeRefez = new Set();
   for (const visita of VISITAS) {
     const ctx = await novoContexto(visita);
     const abertas = await abrirTodas(ctx, base, rotas);
     await ctx.close();
     for (const [rota, r] of abertas) {
       ok(r.pronta, `${rota} — o React assumiu a página (${visita.quem})`);
-      const conhecida = AINDA_SE_REFAZEM[rota];
-      if (conhecida) ok(r.refez.length > 0, `${rota} — ainda se refaz ao abrir, como anotado (${conhecida}); se não se refaz mais, tire da lista`);
-      else ok(!r.refez.length, `${rota} — não se refaz ao abrir (${visita.quem})${r.refez.length ? `: ${umaLinha(r.refez[0], 200)}` : ''}`);
+      if (!(rota in AINDA_SE_REFAZEM)) ok(!r.refez.length, `${rota} — não se refaz ao abrir (${visita.quem})${r.refez.length ? `: ${umaLinha(r.refez[0], 200)}` : ''}`);
+      else if (r.refez.length) aindaSeRefez.add(rota);
     }
   }
+  // A anotada vale pela soma das visitas, e não por visita: de segunda a quinta, a semana da Escala é a mesma três dias depois (ERR-2070).
+  for (const [rota, porque] of Object.entries(AINDA_SE_REFAZEM))
+    ok(aindaSeRefez.has(rota), `${rota} — ainda se refaz ao abrir, como anotado (${porque}); se não se refaz mais, tire da lista`);
 }

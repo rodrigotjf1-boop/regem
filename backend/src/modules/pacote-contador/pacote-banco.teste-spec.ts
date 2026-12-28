@@ -132,8 +132,14 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   };
 
   const novaEmpresa = async () => {
-    const { t, centro, norte, paulo, pessoa, extrato, lancamento, combinado, contador } = await c.novaEmpresa({ extrato: false });
+    const { t, centro, norte, paulo, pessoa: cadastrar, extrato, lancamento, combinado, contador } = await c.novaEmpresa({ extrato: false });
     empresas.push(t);
+    /** No cadastro desde antes de dezembro, como a equipe: o pacote só leva quem já estava na loja no fim do mês (ERR-2070). */
+    const pessoa: typeof cadastrar = async (...quem) => {
+      const nova = await cadastrar(...quem);
+      await q('update colaborador set created_at = $2 where id = $1', [nova.colaboradorId, as('2026-02-02')]);
+      return nova;
+    };
     const por = (tabela: string, linha: Record<string, unknown>) => inserir(tabela, { tenant_id: t, ...linha });
     const setor = await por('setor', { unidade_id: centro, nome: 'Salão' });
     // O WhatsApp da loja ligado pela conexão por QR Code: `peloOficial` e `semWhatsapp` mudam.

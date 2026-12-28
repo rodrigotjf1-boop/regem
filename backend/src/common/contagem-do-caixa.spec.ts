@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { contaDoCaixa, esperadoPorFormaDaSessao, type MovimentoDaFormaCrua } from './apuracao-do-caixa';
 import {
   ABERTURA_MAXIMA_CENTAVOS,
   apurarFechamento,
@@ -10,6 +11,8 @@ import {
   formasSemContarEscolhidas,
   listaDeFormas,
   naoConferidasDoGravado,
+  resultadoDoFechamento,
+  totaisDoGravado,
   valorDeAbertura,
 } from './contagem-do-caixa';
 
@@ -156,6 +159,55 @@ describe('contagem do caixa (pura)', () => {
     expect(valorDeAbertura(1_000_000)).toBe(ABERTURA_MAXIMA_CENTAVOS);
     for (const ruim of [-1, '-5', 'abc', '1.200,00', '', Number.NaN, {}, 1_000_000.01, '10000000'])
       expect(() => valorDeAbertura(ruim)).toThrow(BadRequestException);
+  });
+
+  // O TOTAL DECIDE (FT-7, regra do dono de 27/12/2026: "o importante é essa soma bater a soma das vendas, somando a abertura").
+  it('a conta do turno: abertura + vendas + suprimentos − sangrias − outras saídas é o esperado de todas as formas somadas', () => {
+    const forma = (f: string, x: Partial<MovimentoDaFormaCrua>): MovimentoDaFormaCrua => ({
+      forma: f, mov: 0, vendas: 0, qtd_vendas: 0, estornos: 0, qtd_estornos: 0, outras_saidas: 0, qtd_outras_saidas: 0, sangrias: 0, qtd_sangrias: 0, suprimentos: 0, qtd_suprimentos: 0, ...x,
+    });
+    const linhas = [
+      forma('Dinheiro', { mov: '190.10', vendas: '300.10', estornos: '-20', outras_saidas: '-24', sangrias: '-116', suprimentos: '50' }),
+      forma('Cartão de crédito', { mov: '400', vendas: '400' }),
+      forma('Cartão de débito', { mov: '80.20', vendas: '80.20' }),
+      // Fora do caixa (PX-1): não entra em parte nenhuma da conta.
+      forma('Pix transferido', { mov: '999', vendas: '999', qtd_vendas: 1 }),
+    ];
+    const conta = contaDoCaixa(linhas, '200.00');
+    expect(conta).toEqual({ abertura: 20000, vendas: 76030, suprimentos: 5000, sangrias: -11600, outrasSaidas: -2400 });
+    const esperado = Object.values(esperadoPorFormaDaSessao(linhas, '200.00')).reduce((s, v) => s + v, 0);
+    expect(Object.values(conta).reduce((s, v) => s + v, 0)).toBe(esperado);
+    expect(contaDoCaixa([], null)).toEqual({ abertura: 0, vendas: 0, suprimentos: 0, sangrias: 0, outrasSaidas: 0 });
+  });
+
+  it('o resultado no papel: bateu, faltou ou sobrou pelo total; com forma sem contar, ninguém diz que bateu', () => {
+    const esperado = { dinheiro: 43000, cartao: 40000, pix: 25000 };
+    // R$ 50 de dinheiro pagos no cartão: a soma bate.
+    expect(resultadoDoFechamento(apurarFechamento(esperado, { dinheiro: 38000, cartao: 45000, pix: 25000 }))).toBe('O CAIXA BATEU');
+    expect(resultadoDoFechamento(apurarFechamento(esperado, { dinheiro: 42000, cartao: 40000, pix: 25000 }))).toMatch(/^FALTARAM R\$\s10,00$/);
+    expect(resultadoDoFechamento(apurarFechamento(esperado, { dinheiro: 43000, cartao: 40000, pix: 125000 }))).toMatch(/^SOBRARAM R\$\s1\.000,00$/);
+    expect(resultadoDoFechamento(apurarFechamento(esperado, { dinheiro: 43000, cartao: 40000, pix: null }))).toBeNull();
+    // A forma em branco que não tinha nada a conferir não segura o "bateu".
+    expect(resultadoDoFechamento(apurarFechamento({ dinheiro: 43000, pix: 0 }, { dinheiro: 43000, pix: null }))).toBe('O CAIXA BATEU');
+  });
+
+  it('os totais do turno gravado somam todas as formas contadas, não só o dinheiro da gaveta', () => {
+    const colunas = { informado: '380.00', esperado: '430.00', diferenca: '-50.00' };
+    expect(totaisDoGravado({ ...colunas, informados: { dinheiro: 380, cartao: 700 }, esperados: { dinheiro: 430, cartao: 650 }, diferencas: { dinheiro: -50, cartao: 50 } })).toEqual({
+      esperado: 108000, informado: 108000, diferenca: 0,
+    });
+    // O Pix em branco fica fora dos três números.
+    expect(totaisDoGravado({ ...colunas, informados: { dinheiro: 380, pix: null }, esperados: { dinheiro: 430, pix: 90 }, diferencas: { dinheiro: -50, pix: null } })).toEqual({
+      esperado: 43000, informado: 38000, diferenca: -5000,
+    });
+    // Nada contado: sem contado e sem diferença, com o esperado inteiro.
+    expect(totaisDoGravado({ ...colunas, informados: { dinheiro: null, pix: null }, esperados: { dinheiro: 430, pix: 90 }, diferencas: { dinheiro: null, pix: null } })).toEqual({
+      esperado: 52000, informado: null, diferenca: null,
+    });
+    // O turno antigo, sem o detalhe por forma: as colunas, que eram só o dinheiro.
+    expect(totaisDoGravado({ ...colunas, informados: null, esperados: null, diferencas: null })).toEqual({ esperado: 43000, informado: 38000, diferenca: -5000 });
+    // O turno aberto: nada gravado.
+    expect(totaisDoGravado({ informados: null, esperados: null, diferencas: null, informado: null, esperado: null, diferenca: null })).toEqual({ esperado: null, informado: null, diferenca: null });
   });
 
   it('a lista das formas para a frase ("Cartão e Pix")', () => {
