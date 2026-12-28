@@ -631,13 +631,26 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect((await lista(outra)).linhas).toEqual([]);
     });
 
-    it('o que avisar hoje é da empresa inteira, com a chave de cada aviso', async () => {
-      // No último dia seguro da rescisão, o aviso dela não se desliga.
+    it('o que avisar hoje é da empresa inteira, um por prazo, com o texto pronto e a quem ele pode ir', async () => {
       const avisos = await prazos.paraAvisar(T, new Date('2026-12-30T15:00:00Z'));
       expect(avisos.length).toBeGreaterThan(3);
       expect(new Set(avisos.map((a) => a.chave)).size).toBe(avisos.length);
-      const doIgor = avisos.find((a) => a.chave.includes(c.gente.igor))!;
-      expect(doIgor.obrigatorio).toBe(true);
+      const de = (quem: string, tipo: string) => avisos.find((a) => a.colaboradorId === c.gente[quem] && a.tipo === tipo)!;
+      // O último dia seguro da rescisão: é um dos dois da DP-15, que por enquanto são avisos comuns.
+      expect(de('igor', 'rescisao')).toMatchObject({
+        diaSeguro: true, obrigatorio: false, hoje: '2026-12-30', ate: '2026-12-30', unidadeId: banco.centro.id, soPresidente: false,
+        titulo: 'Loja Centro · Igor Martins: hoje é o último dia seguro para pagar a rescisão',
+      });
+      expect(de('igor', 'rescisao').detalhe).toContain('Também falta, no mesmo prazo: o exame de saída');
+      expect(de('igor', 'rescisao').acoes).toEqual(expect.arrayContaining(['paguei', 'recado_rescisao', 'exame_feito']));
+      // Contrato, dinheiro e afastamento são do presidente; férias, papel e licença também são da gerência.
+      expect(avisos.filter((a) => !a.soPresidente).map((a) => a.tipo)).toEqual(expect.arrayContaining(['rescisao', 'ferias', 'pai']));
+      expect(new Set(avisos.filter((a) => a.soPresidente).map((a) => a.tipo))).toEqual(new Set(['exper', 'afasta', 'piso', 'base'].filter((t) => avisos.some((a) => a.tipo === t))));
+      expect(avisos.filter((a) => a.tipo !== 'base').some((a) => /R\$/.test(`${a.titulo} ${a.detalhe}`))).toBe(false);
+      // Com o ajuste desligado, a gerência não vê a tela, e o aviso também não vai a ela.
+      await banco.q(`insert into prazo_pessoa_ajuste (tenant_id, gerencia_ve) values ($1, false) on conflict (tenant_id) do update set gerencia_ve = false`, [T]);
+      expect((await prazos.paraAvisar(T, new Date('2026-12-30T15:00:00Z'))).every((a) => a.soPresidente)).toBe(true);
+      await banco.q(`update prazo_pessoa_ajuste set gerencia_ve = true where tenant_id = $1`, [T]);
       expect(await prazos.paraAvisar(T2)).toEqual([]);
       process.env.PRAZOS_DAS_PESSOAS = '';
       await recusaDe(prazos.paraAvisar(T), 'PRAZOS_INDISPONIVEIS');

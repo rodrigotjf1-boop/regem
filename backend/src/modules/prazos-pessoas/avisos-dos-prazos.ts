@@ -1,29 +1,39 @@
 import type { AjustesDosPrazos } from './ajustes';
 import { somarDias } from './contas-dos-prazos';
-import { frasePedindo, type LinhaDoPrazo, type TipoDePrazo } from './linhas-dos-prazos';
+import type { LinhaDoPrazo, TipoDePrazo } from './linhas-dos-prazos';
 
 // O QUE AVISAR, e quando (protótipo, "As regras e quando ele avisa"): funções puras sobre as MESMAS linhas da tela. Aqui não sai mensagem
-// nenhuma: quem manda (a fase D5) pega o aviso de hoje de cada prazo e guarda a `chave`, para não repetir.
-//
-// Dois não se desligam (DP-15): o último dia seguro da rescisão e o do papel das férias. Eles saem mesmo com o prazo adiado.
+// nenhuma: o que ela diz está em `frases-do-aviso.ts`, e quem manda é a volta dos avisos do Mister (`mister/mister-avisos-prazos.ts`), que
+// guarda a marca da última mensagem para não repetir.
+
+/**
+ * Os dois que o desenho diz que não se desligam (DP-15): o último dia seguro da rescisão e o do papel das férias. ESPERA O SIM DO DONO: até
+ * lá são avisos comuns, ligados de fábrica, que a pessoa pode adiar, calar e desligar. Com o sim, isto vira `true` e `prazo_dia_seguro` entra
+ * em `AVISOS_OBRIGATORIOS` (`mister/mister-travas.ts`); a spec do Mister cobra os dois juntos.
+ */
+export const OS_DOIS_NAO_SE_DESLIGAM: boolean = false;
 
 export interface MarcaDoAviso {
   marca: string;
+  /** O dia em que ela chega. Vazio: desde que o prazo apareceu. */
   dia: string;
-  obrigatorio: boolean;
+  /** É um dos dois da DP-15. */
+  diaSeguro: boolean;
 }
 
 export interface AvisoDoPrazo {
-  /** Um aviso por prazo e por marca: a mesma chave nunca sai duas vezes. */
+  /** A do prazo: um aviso por prazo. A marca é que diz se é hora de falar de novo. */
   chave: string;
   linhaId: string;
   tipo: TipoDePrazo;
   colaboradorId: string | null;
   unidadeId: string | null;
   marca: string;
+  marcaEm: string;
+  /** O último dia seguro da rescisão ou do papel das férias chegou, ou já passou. */
+  diaSeguro: boolean;
+  /** Não se desliga nem se adia. */
   obrigatorio: boolean;
-  /** Sem valor em reais: serve ao presidente e ao gerente. Quem recebe cada tipo é decidido por quem manda. */
-  texto: string;
 }
 
 /** Os outros dois avisos de férias, conforme o primeiro. */
@@ -31,14 +41,11 @@ const DEPOIS_DO_PRIMEIRO: Record<AjustesDosPrazos['primeiroAvisoDeFerias'], read
 const ANTES_DO_FIM: Record<AjustesDosPrazos['avisoDaExperiencia'], readonly number[]> = { 15: [15, 5], 10: [10, 3], 3: [3] };
 const NO_ULTIMO_DIA = 0;
 
-const antes = (dia: string, dias: readonly number[], obrigatorioNoUltimo = false): MarcaDoAviso[] =>
-  dias.map((n) => ({ marca: `${n}`, dia: somarDias(dia, -n), obrigatorio: obrigatorioNoUltimo && n === NO_ULTIMO_DIA }));
+const antes = (dia: string, dias: readonly number[], temDiaSeguro = false): MarcaDoAviso[] =>
+  dias.map((n) => ({ marca: `${n}`, dia: somarDias(dia, -n), diaSeguro: temDiaSeguro && n === NO_ULTIMO_DIA }));
 
-/** Os dias em que este prazo avisa, do primeiro ao último. O que não tem data (falta o dado) não avisa: a lista é que mostra. */
-export function marcasDoAviso(l: Pick<LinhaDoPrazo, 'tipo' | 'data' | 'seguro' | 'situacao'>, a: AjustesDosPrazos): MarcaDoAviso[] {
+function marcasDoTipo(l: Pick<LinhaDoPrazo, 'tipo' | 'data' | 'seguro'> & { data: string }, a: AjustesDosPrazos): MarcaDoAviso[] {
   const { data, seguro } = l;
-  if (l.situacao === 'falta' || !data) return [];
-  const desdeQueApareceu: MarcaDoAviso = { marca: 'apareceu', dia: '', obrigatorio: false };
   switch (l.tipo) {
     case 'exper':
       return antes(data, ANTES_DO_FIM[a.avisoDaExperiencia]);
@@ -54,7 +61,7 @@ export function marcasDoAviso(l: Pick<LinhaDoPrazo, 'tipo' | 'data' | 'seguro' |
     case 'afasta':
     case 'pai':
     case 'piso':
-      return [desdeQueApareceu, ...(seguro ? antes(seguro, [NO_ULTIMO_DIA]) : [])];
+      return [{ marca: 'apareceu', dia: '', diaSeguro: false }, ...(seguro ? antes(seguro, [NO_ULTIMO_DIA]) : [])];
     case 'base':
       return a.lembrarDoReajuste ? antes(data, [60, 30, 7]) : [];
     default:
@@ -63,19 +70,25 @@ export function marcasDoAviso(l: Pick<LinhaDoPrazo, 'tipo' | 'data' | 'seguro' |
 }
 
 /**
- * O aviso que vale hoje: a última marca já alcançada, e não uma mensagem por marca perdida. O prazo adiado fica quieto até o dia escolhido,
- * menos nos dois que não se desligam.
+ * Os dias em que este prazo avisa, do primeiro ao último. O que não tem data (falta o dado) não avisa: a lista é que mostra. O dia que a pessoa
+ * pediu em "Lembrar depois" é mais um deles.
  */
+export function marcasDoAviso(l: Pick<LinhaDoPrazo, 'tipo' | 'data' | 'seguro' | 'situacao' | 'lembrarEm'>, a: AjustesDosPrazos): MarcaDoAviso[] {
+  if (l.situacao === 'falta' || !l.data) return [];
+  const marcas = marcasDoTipo({ ...l, data: l.data }, a);
+  if (!marcas.length || !l.lembrarEm) return marcas;
+  return [...marcas, { marca: `lembrar:${l.lembrarEm}`, dia: l.lembrarEm, diaSeguro: false }].sort((x, y) => (x.dia === y.dia ? 0 : x.dia < y.dia ? -1 : 1));
+}
+
+/** O aviso que vale hoje: a última marca já alcançada, e não uma mensagem por marca perdida. O prazo adiado fica quieto até o dia pedido. */
 export function avisoDeHoje(l: LinhaDoPrazo, a: AjustesDosPrazos, hoje: string): AvisoDoPrazo | null {
   const alcancadas = marcasDoAviso(l, a).filter((m) => m.dia <= hoje);
   const m = alcancadas[alcancadas.length - 1];
-  if (!m || (l.adiadoAte && !m.obrigatorio)) return null;
+  if (!m) return null;
+  const diaSeguro = alcancadas.some((x) => x.diaSeguro);
+  const obrigatorio = diaSeguro && OS_DOIS_NAO_SE_DESLIGAM;
+  if (l.adiadoAte && !obrigatorio) return null;
   return {
-    chave: `${l.chave}@${m.marca}`, linhaId: l.id, tipo: l.tipo, colaboradorId: l.colaboradorId, unidadeId: l.unidadeId, marca: m.marca,
-    obrigatorio: m.obrigatorio, texto: `${l.quem}: ${frasePedindo(l, hoje)}`,
+    chave: l.chave, linhaId: l.id, tipo: l.tipo, colaboradorId: l.colaboradorId, unidadeId: l.unidadeId, marca: m.marca, marcaEm: m.dia, diaSeguro, obrigatorio,
   };
 }
-
-/** Todos os avisos de hoje, na ordem das linhas. */
-export const avisosDeHoje = (linhas: readonly LinhaDoPrazo[], a: AjustesDosPrazos, hoje: string): AvisoDoPrazo[] =>
-  linhas.map((l) => avisoDeHoje(l, a, hoje)).filter((x): x is AvisoDoPrazo => x !== null);

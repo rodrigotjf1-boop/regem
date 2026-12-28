@@ -146,6 +146,8 @@ export interface LinhaDoPrazo {
   seguro: string | null;
   situacao: SituacaoDoPrazo;
   adiadoAte: string | null;
+  /** O dia pedido em "Lembrar depois", quando ele já chegou: é hora de falar de novo. */
+  lembrarEm: string | null;
 }
 
 /**
@@ -401,7 +403,7 @@ function fechar(r: Rascunho, de: Pick<LinhaDoPrazo, 'colaboradorId' | 'unidadeId
   return {
     id: r.id, chave: r.chave, tipo: r.tipo, grupo: GRUPO_DO_TIPO[r.tipo], ...de, titulo: r.titulo, sub: r.sub, marca: r.marca ?? null,
     data: r.data, seguro: r.seguro, situacao: situacaoDoPrazo({ semDado: r.semDado === true, data: r.data, seguro: r.seguro }, hoje),
-    adiadoAte: adiado && adiado > hoje ? adiado : null,
+    adiadoAte: adiado && adiado > hoje ? adiado : null, lembrarEm: adiado && adiado <= hoje ? adiado : null,
   };
 }
 

@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { avisosDeHoje, type AvisoDoPrazo } from './avisos-dos-prazos';
+import { avisoDeHoje, type AvisoDoPrazo } from './avisos-dos-prazos';
 import { prazoDaRescisao, somarDias } from './contas-dos-prazos';
 import { convencaoDaLoja, lerConvencoes, paraAGaveta, paraALista, type ConvencaoLida } from './convencao.leitura';
 import { lerDetalhes, lerHistorico } from './detalhes-da-gaveta';
@@ -11,11 +11,12 @@ import { dialogoDa, type DialogoDaAcao } from './dialogos-da-gaveta';
 import { FiltroDosPrazosDto } from './dto/prazos-pessoas.dto';
 import { datasDasFerias, periodoDeFerias } from './ferias';
 import { diasDas } from './ferias-em-aberto';
+import { escreverOAviso, type AvisoEscrito, type UmPorCento } from './frases-do-aviso';
 import { corpoDaGaveta, SEM_DETALHES, type AcaoDaGaveta, type ContextoDaGaveta, type CorpoDaGaveta, type DetalhesDaGaveta } from './gaveta-do-prazo';
 import type { PassoDoHistorico } from './historico-dos-prazos';
 import {
-  frasePedindo, linhaDaConvencao, linhasDaPessoa, oQueFalta, parteDaExperiencia, PEDE, pedeAgora, recortar, TIPOS_DE_PRAZO, type ContagemDosPrazos, type LinhaDoPrazo,
-  type LojaDosPrazos, type RegrasDaLista, type TipoDePrazo,
+  frasePedindo, linhaDaConvencao, linhasDaPessoa, naOrdem, oQueFalta, parteDaExperiencia, PEDE, pedeAgora, recortar, TIPOS_DE_PRAZO, type ContagemDosPrazos,
+  type LinhaDoPrazo, type LojaDosPrazos, type RegrasDaLista, type TipoDePrazo,
 } from './linhas-dos-prazos';
 import { papelDaRenovacao, papelDasFerias, papelDoFimDaExperiencia, type Papel, type QuemAssina } from './papeis';
 import { foraDaLista } from './prazos-pessoas-dados.service';
@@ -77,6 +78,29 @@ export interface PrazoAberto {
 
 /** O que a pessoa viu da linha: mudou uma destas, ela confere de novo antes de gravar (V141). */
 export const versaoDaLinha = (l: LinhaDoPrazo): string => versaoDe([l.id, l.chave, l.titulo, l.sub, l.marca, l.data, l.seguro, l.adiadoAte]);
+
+/** Os prazos em que o gerente tem o que fazer: combinar as férias, entregar o papel, cobrir os turnos, e o exame e os papéis de quem saiu. */
+const DA_GERENCIA: readonly TipoDePrazo[] = ['ferias', 'papel', 'pai', 'rescisao'];
+
+/** Quanto custa cada 1% do reajuste, nas lojas em que a convenção vale. Quem recebe por hora não tem salário e não entra. */
+function umPorCento({ convencoes, equipe }: ODia, l: LinhaDoPrazo): UmPorCento | null {
+  const lojas = convencoes.find((c) => l.id === `base_${c.id}`)?.lojas ?? [];
+  const daqui = equipe.pessoas.filter((x) => !x.p.saiuEm && x.loja.id !== null && lojas.includes(x.loja.id));
+  const salarios = daqui.flatMap((x) => (x.p.salario === null ? [] : [x.p.salario]));
+  if (!salarios.length) return null;
+  return { centavos: Math.round(salarios.reduce((s, v) => s + v, 0) / 100), faltam: daqui.filter((x) => oQueFalta(x.p, true, x.loja.hoje).includes('salario')).length };
+}
+
+/** O aviso pronto para mandar, com a hora da loja e a quem ele pode ir. */
+export interface AvisoParaMandar extends AvisoDoPrazo, AvisoEscrito {
+  /** O dia na loja. */
+  hoje: string;
+  /** Até quando faz diferença responder. */
+  ate: string | null;
+  fuso: string | null;
+  /** Não é da gerência: o prazo só se resolve com o presidente, é de alguém do nível dela, ou o ajuste está desligado. */
+  soPresidente: boolean;
+}
 
 /** Os botões que só olham: valem para quem só lê. */
 const SO_OLHAM = ['imprimir', 'ver_convencao'] as const;
@@ -256,11 +280,28 @@ export class PrazosPessoasService {
       : papelDaRenovacao(q, { entrou: p.admissao!, fim: e.fim1, vaiAte: e.fim2 });
   }
 
-  /** O que avisar hoje, da empresa inteira. Ninguém manda daqui: quem manda pega esta lista e guarda a chave de cada um. */
-  async paraAvisar(tenantId: string, agora = new Date()): Promise<AvisoDoPrazo[]> {
+  /** O que avisar hoje, da empresa inteira, na ordem da lista. Ninguém manda daqui: quem manda é a volta dos avisos do Mister. */
+  async paraAvisar(tenantId: string, agora = new Date()): Promise<AvisoParaMandar[]> {
     exigirDisponivel();
     const ajustes = await lerAjustes(this.db, tenantId);
-    const { linhas: todas, hoje } = await lerODia(this.db, { tenantId, unidade: null, comValores: true, ajustes }, agora);
-    return avisosDeHoje(todas, ajustes, hoje);
+    const dia = await lerODia(this.db, { tenantId, unidade: null, comValores: true, ajustes }, agora);
+    const avisos: AvisoParaMandar[] = [];
+    for (const l of naOrdem(dia.linhas)) {
+      const x = dia.equipe.pessoas.find((y) => y.p.id === l.colaboradorId) ?? null;
+      const loja = x?.loja ?? dia.lojas.de(null);
+      const a = avisoDeHoje(l, ajustes, loja.hoje);
+      if (!a) continue;
+      // O ponto e a Escala só se leem das linhas que têm o que avisar.
+      const detalhes = x ? await lerDetalhes(this.db, tenantId, l, x, agora) : SEM_DETALHES;
+      avisos.push({
+        ...a,
+        ...escreverOAviso(l, {
+          hoje: loja.hoje, pessoa: x?.p ?? null, loja, convencao: null, detalhes, comRecado: ajustes.prepararRecado, umPorCento: l.tipo === 'base' ? umPorCento(dia, l) : null,
+        }),
+        hoje: loja.hoje, ate: l.seguro && l.seguro >= loja.hoje ? l.seguro : l.data, fuso: dia.lojas.fusoDe(loja.id),
+        soPresidente: !ajustes.gerenciaVe || !DA_GERENCIA.includes(l.tipo) || !x || ['presidente', 'gerente'].includes(x.nivel),
+      });
+    }
+    return avisos;
   }
 }
