@@ -455,6 +455,8 @@ descrever('o vigia de código no console (Postgres)', () => {
     const pendentes = async () => Number((await q(`select count(*)::int c from vigia_codigo_volta where hub_em is null`))[0].c);
     const daFila = (chaveDoAchado: string, o: object = {}) => ({ chave: chaveDoAchado, codigo: 'A-0009', situacao: 'decidir', desfecho: null, motivo: null, tarefa: null, vale_ate: null, visto_em: '2026-12-20T12:00:00Z', fechado_em: null, ...o });
     const N = (titulo: string, o: object = {}) => ({ ...MEDIO, titulo, arquivo: 'backend/src/fila.ts', ...o });
+    // Fechado lá há 3 dias: a memória do vigia só guarda o decidido nos últimos 30, contados de hoje.
+    const FECHADO_EM = new Date(Math.floor(Date.now() / 1000) * 1000 - 3 * 86_400_000).toISOString();
 
     beforeEach(async () => {
       no.falso = new HubDeMentira();
@@ -573,17 +575,17 @@ descrever('o vigia de código no console (Postgres)', () => {
       for (const x of ['aberto', 'tarefa', 'corrigido', 'não se aplica', 'grave', 'volta 1']) ids[x] = await achadoDe(`Fila: ${x}`);
       no.falso.noHub = [
         daFila(ids['aberto'].impressao, { codigo: 'A-0001', situacao: 'tarefa', tarefa: 'https://github.com/x/y/pull/8' }),
-        daFila(ids['tarefa'].impressao, { codigo: 'A-0002', situacao: 'fechado', desfecho: 'corrigido', motivo: 'O vigia conferiu de novo e não achou mais.', fechado_em: '2026-12-20T15:00:00Z' }),
+        daFila(ids['tarefa'].impressao, { codigo: 'A-0002', situacao: 'fechado', desfecho: 'corrigido', motivo: 'O vigia conferiu de novo e não achou mais.', fechado_em: FECHADO_EM }),
         daFila(ids['corrigido'].impressao, { codigo: 'A-0003' }),
         daFila(ids['não se aplica'].impressao, { codigo: 'A-0004' }),
-        daFila(ids['grave'].impressao, { codigo: 'A-0005', situacao: 'fechado', desfecho: 'alarme_falso', motivo: 'O vigia leu um exemplo da documentação.', fechado_em: '2026-12-20T15:00:00Z' }),
+        daFila(ids['grave'].impressao, { codigo: 'A-0005', situacao: 'fechado', desfecho: 'alarme_falso', motivo: 'O vigia leu um exemplo da documentação.', fechado_em: FECHADO_EM }),
         daFila(ids['volta 1'].impressao, { codigo: 'A-0006' }),
         daFila('f'.repeat(64), { codigo: 'A-0007' }),
       ];
       expect(await no.sincronizar()).toBe('ok');
       expect(await achadoDe('Fila: aberto')).toMatchObject({ hub_codigo: 'A-0001', situacao: 'tarefa', decisao_link: 'https://github.com/x/y/pull/8', decidido_por: 'Fila de achados do hub' });
       expect(await achadoDe('Fila: tarefa')).toMatchObject({ situacao: 'corrigido', decisao_link: null, decisao_motivo: 'O vigia conferiu de novo e não achou mais.' });
-      expect(new Date((await achadoDe('Fila: tarefa')).decidido_em).toISOString()).toBe('2026-12-20T15:00:00.000Z');
+      expect(new Date((await achadoDe('Fila: tarefa')).decidido_em).toISOString()).toBe(FECHADO_EM);
       // Reaberto lá: o corrigido daqui "voltou"; o "não se aplica" volta a ser novo. Sem decisão pendurada.
       expect(await achadoDe('Fila: corrigido')).toMatchObject({ situacao: 'voltou', decidido_em: null, decidido_por: null });
       expect(await achadoDe('Fila: não se aplica')).toMatchObject({ situacao: 'novo', decisao_motivo: null });
@@ -611,7 +613,7 @@ descrever('o vigia de código no console (Postgres)', () => {
 
       // O vigia vê de novo o que estava corrigido enquanto a leitura corre: aqui "voltou"; a resposta velha do hub não desfaz.
       const t1 = await achadoDe('Fila: tarefa');
-      no.falso.noHub = [daFila(t1.impressao, { codigo: 'A-0002', situacao: 'fechado', desfecho: 'corrigido', motivo: 'ok', fechado_em: '2026-12-20T15:00:00Z' })];
+      no.falso.noHub = [daFila(t1.impressao, { codigo: 'A-0002', situacao: 'fechado', desfecho: 'corrigido', motivo: 'ok', fechado_em: FECHADO_EM })];
       no.falso.durante = async () => void (await svc.entregar(chave, volta([N('Fila: tarefa')])));
       expect(await no.sincronizar()).toBe('ok');
       expect(await achadoDe('Fila: tarefa')).toMatchObject({ situacao: 'voltou' });
