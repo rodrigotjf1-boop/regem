@@ -4,6 +4,7 @@ import { semDadoPessoal } from '../graph/graph.regras';
 import { palavrasDoTexto } from './mapa/busca-no-mapa';
 import { ehAcaoDoMister } from './mister-acoes';
 import { ACOES_DO_GOVERNO } from './mister-acoes-governo';
+import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
 import { ACOES_DOS_DADOS } from './mister-acoes-dados';
 import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { semValoresNoTexto } from './mister-agente.regras';
@@ -50,6 +51,8 @@ const NAO_VIRAM_EXEMPLO = [
   ...ACOES_DOS_DADOS,
   // Prazos das pessoas e gorjeta (D5): cada uma é sobre uma pessoa, ou leva o dinheiro da equipe.
   ...ACOES_DOS_PRAZOS,
+  // Manutenção preventiva (M4): cada uma é de um aparelho e de um dia só.
+  ...ACOES_DA_MANUTENCAO,
 ];
 
 /** O texto que fica guardado: sem dado pessoal (e-mail, 9 dígitos), uma linha, cortado. */

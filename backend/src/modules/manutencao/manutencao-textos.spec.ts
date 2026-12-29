@@ -5,17 +5,38 @@ import { avisoDaManutencao, type ManutencaoNoAviso } from './manutencao-textos';
 import { SERVICOS, TIPOS_DE_APARELHO } from './prazos-sugeridos';
 
 // O QUE O REGEM NUNCA DIZ SOBRE A MANUTENÇÃO (o "O que ele nunca faz" do protótipo): que contratou, pagou ou aprovou orçamento; que mexeu na
-// regulagem ou desligou um aparelho; que o duto está limpo ou que não há vazamento; que é para trocar; nem que se economiza desligando a
-// geladeira. A varredura lê o servidor e as telas da área.
+// regulagem ou desligou um aparelho; que o duto está limpo ou que não há vazamento; que é para trocar; que se economiza desligando a
+// geladeira; nem que a distribuidora tem de pagar, ou que ele falou com ela. A varredura lê o servidor e as telas da área, e as duas partes
+// (`manutencao`, que roda também na loja, e `manutencao-nuvem`).
 
 const RAIZ = join(__dirname, '../../../..');
-const PASTAS = ['backend/src/modules/manutencao', 'frontend/src/components/manutencao', 'frontend/src/app/manutencao', 'frontend/src/app/config/manutencao'];
+const PASTAS = [
+  'backend/src/modules/manutencao',
+  'backend/src/modules/manutencao-nuvem',
+  'frontend/src/components/manutencao',
+  'frontend/src/components/manutencao-nuvem',
+  'frontend/src/app/manutencao',
+  'frontend/src/app/config/manutencao',
+];
 const SOLTOS = [
   'frontend/src/lib/api-manutencao.ts',
+  'frontend/src/lib/api-manutencao-nuvem.ts',
   'frontend/src/lib/manutencao.ts',
+  'frontend/src/lib/manutencao-nuvem.ts',
   'frontend/src/components/tarefa/manutencao-do-turno.tsx',
+  // O que o Mister diz e propõe. `mister-manutencao-ferramentas.ts` fica de fora: é a instrução à IA, que cita o que a pessoa pergunta ("está seguro?") e
+  // o que ela não pode responder. A loja de teste da avaliação também: lá está, de propósito, o que uma empresa escreveu.
+  'backend/src/modules/mister/mister-acoes-manutencao.ts',
+  'backend/src/modules/mister/mister-manutencao.service.ts',
+  'backend/src/modules/mister/mister-manutencao-fotos.service.ts',
+  'backend/src/modules/mister/mister-orcamentos.ts',
+  'backend/src/modules/mister/mister-orcamentos.service.ts',
   'backend/src/modules/mister/mister-avisos-manutencao.ts',
   'backend/src/modules/mister/mister-avisos-manutencao.leitura.ts',
+  'backend/src/modules/mister/mister-avisos-manutencao-nuvem.ts',
+  'backend/src/modules/mister/mister-avisos-manutencao-nuvem.leitura.ts',
+  'backend/src/modules/mister/mister-toques-da-manutencao.ts',
+  'backend/src/modules/mister/mister-manutencao-avisos.service.ts',
 ];
 
 function arquivos(pasta: string, serve: (nome: string) => boolean): string[] {
@@ -50,8 +71,10 @@ const PROIBIDOS: [RegExp, string][] = [
   [/\beconomi[zs]\w+\s+(luz|energia|deslig\w+)/i, 'economiza desligando'],
   // A data parte do que foi feito: não existe "todo dia 31".
   [/\btodo dia \d/i, 'promete um dia do mês'],
-  // De outras fases: nada aparece antes de funcionar.
-  [/\bconsertar ou trocar\b|\bqueimou com a luz\b|\bpedir or[çc]amentos?\b/i, 'mostra o que ainda não faz'],
+  // A queda de luz (M3): quem decide é a distribuidora, e quem fala com ela é uma pessoa da loja.
+  [/\b(distribuidora|eles|ela)\s+(tem|t[êe]m|deve|devem|vai|v[ãa]o|[ée] obrigad[ao]|s[ãa]o obrigad[ao]s)\s+(de\s+|que\s+|a\s+)?(te\s+|lhe\s+)?(pagar|ressarcir|indenizar)\b/i, 'promete que vão pagar'],
+  [/\b(pedido|caso)\s+(vai|deve)\s+ser\s+(aceito|aprovado)\b|\bvoc[êe] tem direito\b/i, 'promete o resultado'],
+  [/\b(falei|reclamei|liguei)\s+(com|para|na|à)\s+(a\s+)?(distribuidora|ouvidoria|aneel)\b|\b(abri|registrei)\s+(o|um)\s+protocolo\b/i, 'fala com a distribuidora'],
 ];
 
 const porqueNao = (t: string): string[] => PROIBIDOS.filter(([re]) => re.test(t)).map(([, porque]) => porque);
@@ -83,10 +106,24 @@ describe('os textos da manutenção', () => {
       'Troque por um novo.',
       'O aparelho está seguro.',
       'Todo dia 31',
-      'Pedir orçamento',
+      'A distribuidora tem de pagar o conserto.',
+      'Eles vão pagar em 20 dias.',
+      'O pedido vai ser aceito.',
+      'Falei com a distribuidora.',
+      'Abri o protocolo.',
     ];
     for (const r of ruins) expect([r, PROIBIDOS.some(([re]) => re.test(r))]).toEqual([r, true]);
-    const boas = ['Todo dia', 'Está em Vencimentos', 'O aparelho está fora de uso', 'Limpeza do duto, com laudo', 'Procurar vazamento'];
+    const boas = [
+      'Todo dia',
+      'Está em Vencimentos',
+      'O aparelho está fora de uso',
+      'Limpeza do duto, com laudo',
+      'Procurar vazamento',
+      'Consertar ou trocar?',
+      'Eles têm até quinta, 28/01 para consertar, trocar ou pagar',
+      'A distribuidora é obrigada a dar o número e os prazos.',
+      'Pedir orçamento',
+    ];
     for (const b of boas) expect([b, porqueNao(b)]).toEqual([b, []]);
     expect(textosDe("const a = 'Desliguei o freezer.'; // Troque o ar\n<p>Pedir orçamento</p>")).toEqual(['Desliguei o freezer.', 'Pedir orçamento']);
   });

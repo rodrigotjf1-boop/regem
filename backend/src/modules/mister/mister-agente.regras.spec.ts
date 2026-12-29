@@ -303,6 +303,9 @@ describe('Mister — o que o modelo recebe', () => {
       'dados_e_cameras',
       // Prazos das pessoas e gorjeta do mês, fase D5 (28/12): só vai à IA com `PRAZOS_DAS_PESSOAS=1`.
       'prazos_das_pessoas',
+      // Manutenção preventiva, fase M4 (como a tela, sem chave de ambiente).
+      'manutencao_da_loja',
+      'pedir_orcamento_da_manutencao',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',
@@ -369,6 +372,10 @@ describe('Mister — o que o modelo recebe', () => {
     // C3: as três guardam ou perguntam — não leem dado para responder — e vão uma de cada vez.
     for (const n of ['conferir_cobranca', 'golpe_na_cobranca', 'conta_do_fornecedor_mudou']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);
     expect(ehConsulta('gasto_do_whatsapp')).toBe(true);
+    // M4: o que as telas da manutenção mostram só se lê: roda junto e entra no relatório.
+    expect([ehConsulta('manutencao_da_loja'), podeRodarJunto('manutencao_da_loja')]).toEqual([true, true]);
+    // O pedido de orçamento nasce ao ser mostrado: uma ferramenta de cada vez, e nunca num relatório.
+    expect([ehConsulta('pedir_orcamento_da_manutencao'), podeRodarJunto('pedir_orcamento_da_manutencao')]).toEqual([false, false]);
     // PC11b: o marketing do Liame só lê (roda junto e entra no relatório, que só aceita consulta).
     expect([ehConsulta('marketing_da_loja'), podeRodarJunto('marketing_da_loja')]).toEqual([true, true]);
     // C3: ler a tela é consulta (o dado vai à resposta e é origem dos números); procurar no mapa não lê dado da loja, mas roda junto.

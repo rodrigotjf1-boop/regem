@@ -9207,6 +9207,29 @@
         ]
       }
     },
+    "/api/v1/financeiro/caixa/{id}/vendas": {
+      "get": {
+        "operationId": "FinanceiroController_vendasDoTurno",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Financeiro"
+        ]
+      }
+    },
     "/api/v1/financeiro/caixa/{id}/reconciliar": {
       "post": {
         "operationId": "FinanceiroController_reconciliarCaixa",
@@ -16395,7 +16418,14 @@
         ],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -45009,6 +45039,696 @@
         },
         "tags": [
           "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/pede": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_pede",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/consertos": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/consertos/{id}": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_ficha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/consertos/{id}/conserto": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_anotarConserto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/consertos/{id}/preco-de-um-novo": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_precoDeUmNovo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/consertos/{id}/decisao": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_decidir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/consertos/{id}/desfazer": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_desfazerAnotacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/novo": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_novoOrcamento",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/empresas": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_empresas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/pin": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_pinDoOrcamento",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/do-servico/{id}": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_orcamentoDoServico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/{id}": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_verOrcamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_pedirOrcamento",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/{id}/previa": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_previaDoOrcamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/{id}/mandar": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_mandarOrcamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/{id}/resolver": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_resolverEnvio",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/{id}/resposta": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_anotarResposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/{id}/escolher": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_escolher",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/orcamentos/{id}/encerrar": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_encerrarOrcamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/luz": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_luz",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/luz/novo": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_casoNovo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/luz/quedas/{id}/resposta": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_responderDaQueda",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/luz/casos": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_abrirCaso",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/luz/casos/{id}": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_verCaso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoNuvemController_mudarCaso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/luz/casos/{id}/passo": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_anotarPasso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/luz/casos/{id}/desfazer": {
+      "post": {
+        "operationId": "ManutencaoNuvemController_desfazerPasso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      }
+    },
+    "/api/v1/manutencao-nuvem/ajustes": {
+      "get": {
+        "operationId": "ManutencaoNuvemController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoNuvemController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ManutencaoNuvem"
         ]
       }
     },

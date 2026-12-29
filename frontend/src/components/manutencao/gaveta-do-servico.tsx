@@ -11,19 +11,27 @@ import { InputMoeda } from '@/components/ui/input-moeda';
 import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
+import { ParteDosOrcamentos, useOrcamentoDoServico, type OrcamentoNoServico } from '@/components/manutencao-nuvem/gaveta-do-orcamento';
+import { QuadrosDoOrcamento } from '@/components/manutencao-nuvem/orcamentos';
 import { apiManutencao } from '@/lib/api-manutencao';
+import { NA_LOJA } from '@/lib/api-manutencao-nuvem';
 import { corpoDaProposta, corpoDoFeito, emFrase, lerLitros, noCampo, notaCurta, TOM_NA_TELA, VALOR_ATE, type AnotacaoNaTela, type TelaDoServico } from '@/lib/manutencao';
+import { reaisNoCampo } from '@/lib/manutencao-nuvem';
+import type { OQueAbre } from './agenda';
 import { FormularioDoServico } from './formulario-do-servico';
 import { Alto, CampoDaFoto, Carregando, DialogoDaFoto, LinhasDaFicha, useEnvio, useFocoNoTopo, useFoto, useTela, type DaGaveta } from './pecas';
 
 // A GAVETA DE UMA MANUTENÇÃO (protótipo `mockups/regem-manutencao-preventiva.html`): quando é a próxima, de onde veio o prazo, a última vez, o
 // papel que fica em Vencimentos e tudo o que foi anotado. Anotar é de quem está na loja; mudar o prazo e tirar da agenda, do gerente e do
-// presidente. Cada diálogo fica com o que a pessoa viu ao abrir: se alguém anotou no meio, o servidor avisa e a gaveta relê.
+// presidente. Cada diálogo fica com o que a pessoa viu ao abrir: se alguém anotou no meio, o servidor avisa e a gaveta relê. Na nuvem, a
+// gaveta tem também os orçamentos (`components/manutencao-nuvem/`).
 
 type Quadros = { que: 'feito' | 'falha' | 'proposta' | 'quantoTem' | 'tirar' | 'mudar'; d: TelaDoServico } | { que: 'desfazer'; d: TelaDoServico; a: AnotacaoNaTela } | { que: 'foto'; titulo: string; endereco: string };
 
-export function GavetaDoServico({ id, nome, vez, aoMudar, aoFechar, voltarPara }: DaGaveta) {
+/** Sem `aoAbrir` (em Tarefas, para quem está no turno), a gaveta é a de anotar, sem os orçamentos. */
+export function GavetaDoServico({ id, nome, vez, aoMudar, aoFechar, voltarPara, aoAbrir }: DaGaveta & { aoAbrir?: (o: OQueAbre) => void }) {
   const { l, carregar } = useTela(() => apiManutencao.servico(id), vez, 'Não consegui abrir esta manutenção agora.');
+  const orcamento = useOrcamentoDoServico(id, vez, !!aoAbrir);
   const [quadro, setQuadro] = useState<Quadros | null>(null);
   const d = l.tipo === 'ok' ? l.v : null;
   useFocoNoTopo(d);
@@ -56,11 +64,11 @@ export function GavetaDoServico({ id, nome, vez, aoMudar, aoFechar, voltarPara }
               {l.v.que} · {l.v.loja.nome}
             </Alto>
             {l.velha && <Falhou msg={`${l.velha} O que está aqui é da leitura de antes.`} tentar={carregar} />}
-            <Conteudo d={l.v} abrir={setQuadro} aoMudar={aoMudar} />
+            <Conteudo d={l.v} orcamento={orcamento} abrir={setQuadro} aoAbrir={aoAbrir} aoMudar={aoMudar} />
           </div>
         )}
       </Gaveta>
-      {quadro?.que === 'feito' && <DialogoFeito d={quadro.d} {...comum} />}
+      {quadro?.que === 'feito' && <DialogoFeito d={quadro.d} escolhida={orcamento.escolhida} {...comum} />}
       {quadro?.que === 'falha' && <DialogoFalha d={quadro.d} {...comum} />}
       {quadro?.que === 'proposta' && <DialogoDaProposta d={quadro.d} {...comum} />}
       {quadro?.que === 'quantoTem' && <DialogoQuantoTem d={quadro.d} {...comum} />}
@@ -68,11 +76,12 @@ export function GavetaDoServico({ id, nome, vez, aoMudar, aoFechar, voltarPara }
       {quadro?.que === 'desfazer' && <DialogoDesfazer d={quadro.d} a={quadro.a} {...comum} />}
       {quadro?.que === 'mudar' && <FormularioDoServico servico={quadro.d} {...comum} />}
       {quadro?.que === 'foto' && <DialogoDaFoto titulo={quadro.titulo} endereco={quadro.endereco} aoFechar={fecharQuadro} />}
+      <QuadrosDoOrcamento quadro={orcamento.quadro} aoMudar={aoMudar} aoFechar={() => orcamento.setQuadro(null)} />
     </>
   );
 }
 
-function Conteudo({ d, abrir, aoMudar }: { d: TelaDoServico; abrir: (q: Quadros) => void; aoMudar: () => void }) {
+function Conteudo({ d, orcamento, abrir, aoAbrir, aoMudar }: { d: TelaDoServico; orcamento: OrcamentoNoServico; abrir: (q: Quadros) => void; aoAbrir?: (o: OQueAbre) => void; aoMudar: () => void }) {
   return (
     <>
       <Faixa tom={TOM_NA_TELA[d.topo.tom]} titulo={d.topo.titulo}>
@@ -120,6 +129,7 @@ function Conteudo({ d, abrir, aoMudar }: { d: TelaDoServico; abrir: (q: Quadros)
           </Button>
         )}
       </Secao>
+      {!NA_LOJA && aoAbrir && <ParteDosOrcamentos o={orcamento} de={{ id: d.id, nome: d.nome }} aoAbrir={aoAbrir} aoMudar={aoMudar} />}
       <UltimaVez d={d} abrir={abrir} />
       {d.antes.length > 0 && (
         <Secao titulo="O que foi anotado">
@@ -252,11 +262,12 @@ const DeQue = ({ d }: { d: TelaDoServico }) => (
 );
 const NOTA_CURTA = 'Escreva um pouco mais na observação, ou deixe em branco.';
 
-function DialogoFeito({ d, aoFechar, aoMudar }: DoQuadro) {
+/** `escolhida`: a empresa do orçamento já vem escrita, com o preço dela, e a pessoa corrige se foi outra coisa. */
+function DialogoFeito({ d, escolhida, aoFechar, aoMudar }: DoQuadro & { escolhida: OrcamentoNoServico['escolhida'] }) {
   const [campoDoDia, campoDeQuem, campoDoValor, campoDaNota] = [useId(), useId(), useId(), useId()];
   const [dia, setDia] = useState(d.feito.max);
-  const [quemFez, setQuemFez] = useState(d.feito.quem ?? '');
-  const [reais, setReais] = useState('');
+  const [quemFez, setQuemFez] = useState((escolhida?.nome ?? d.feito.quem ?? '').slice(0, 60));
+  const [reais, setReais] = useState(d.feito.custa ? reaisNoCampo(escolhida?.precoCentavos) : '');
   const [nota, setNota] = useState('');
   const [fotoRef, setFotoRef] = useState<string | null>(null);
   const foto = useFoto({ mandar: apiManutencao.subirFoto, aoChegar: (r) => setFotoRef(r.url), semFoto: 'Você pode guardar sem ela.' });

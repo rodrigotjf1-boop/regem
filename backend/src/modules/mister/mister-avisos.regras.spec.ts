@@ -80,6 +80,7 @@ import {
   TIPOS_DE_CANDIDATO,
   type TurnoSemGenteDoAviso,
 } from './mister-avisos.regras';
+import { ehAvisoObrigatorio } from './mister-travas';
 import { REGRAS_DO_VIGIA } from '../vigia/vigia.regras';
 import { diasParaVencer } from '../fiscal/certificado';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
@@ -151,6 +152,10 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'vencimento_dia_seguro',
       // Manutenção preventiva, M1 (27/12): a limpeza ou a revisão que chegou à hora; em "Na loja". Quem liga é a loja, no ajuste da área.
       'manutencao_na_hora',
+      // A parte da nuvem da manutenção, M4 (29/12): a queda e o prazo da distribuidora, os orçamentos, e consertar ou trocar. Comuns e ligados.
+      'manutencao_luz',
+      'manutencao_orcamento',
+      'manutencao_conta',
       // Notas de compra pela SEFAZ, fase N3 (24/12): o último dia seguro é obrigatório; a diferença vai ao gerente, o resto ao presidente.
       'nota_compra_prontas',
       'nota_compra_diferenca',
@@ -225,6 +230,11 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       padrao: { ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null },
       jaFunciona: true,
     });
+    // M4: a conta "consertar ou trocar" é só do presidente. Nenhum é obrigatório.
+    for (const [t, destinos] of [['manutencao_luz', ['presidente', 'gerente']], ['manutencao_orcamento', ['presidente', 'gerente']], ['manutencao_conta', ['presidente']]] as const) {
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Na loja', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+      expect(ehAvisoObrigatorio(t)).toBe(false);
+    }
     // LD-6 e LD-8: o papel mandado é só do presidente; o consumo vai também ao gerente. Nenhum é obrigatório.
     for (const [t, destinos] of [['papel_mandado', ['presidente']], ['consumo_fora_do_normal', ['presidente', 'gerente']]] as const)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
@@ -385,6 +395,15 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     expect(salva('manutencao_na_hora', { ligado: false, destinos: [] })).not.toHaveProperty('erro');
     for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { destinos: ['atendimento'] }, { destinos: ['dms'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
       expect(salva('manutencao_na_hora', x).erro).toBe('"Manutenção na hora ou atrasada" vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver".');
+    // Os da parte da nuvem (M4), também; a conta fica só com o presidente.
+    expect(['manutencao_luz', 'manutencao_orcamento', 'manutencao_conta'].map((t) => destinosAceitos(t as any))).toEqual([['presidente', 'gerente'], ['presidente', 'gerente'], ['presidente']]);
+    for (const t of ['manutencao_luz', 'manutencao_orcamento']) {
+      expect(salva(t, { destinos: ['gerente'] })).not.toHaveProperty('erro');
+      for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { destinos: ['atendimento'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
+        expect(salva(t, x).erro).toMatch(/ vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver"\.$/);
+    }
+    expect(salva('manutencao_conta', { ligado: false, destinos: [] })).not.toHaveProperty('erro');
+    expect(salva('manutencao_conta', { destinos: ['presidente', 'gerente'] }).erro).toBe('"Consertar ou trocar um aparelho" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".');
     // Os das compras: a cobrança e o crédito só ao presidente; os outros, a um dos dois ou aos dois.
     for (const t of TIPOS_DAS_COMPRAS) {
       const so = t === 'compra_diferenca';

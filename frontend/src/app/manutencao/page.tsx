@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
-import type { OQueAbre } from '@/components/manutencao/agenda';
+import type { NaGaveta, ParteDaAgenda } from '@/components/manutencao/agenda-e-aparelhos';
 import { AgendaEAparelhos } from '@/components/manutencao/agenda-e-aparelhos';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { Partes } from '@/components/ui/partes';
 import { ehId } from '@/components/vencimentos/partes';
+import { NA_LOJA } from '@/lib/api-manutencao-nuvem';
 import { Plus, Wrench, X } from 'lucide-react';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -28,17 +29,23 @@ const PRIORIDADE: Record<string, string> = {
 };
 const selectCls = 'flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm';
 
-// TAREFAS › MANUTENÇÃO EM TRÊS PARTES (protótipo `mockups/regem-manutencao-preventiva.html`): os pedidos, como sempre foram, a agenda das
-// limpezas e revisões e a ficha dos aparelhos. Abre nos pedidos.
-type Parte = 'pedidos' | 'agenda' | 'aparelhos';
+// TAREFAS › MANUTENÇÃO EM PARTES (protótipo `mockups/regem-manutencao-preventiva.html`): os pedidos, como sempre foram, a agenda das limpezas e
+// revisões, a ficha dos aparelhos e, só na nuvem, "Queimou com a luz". Abre nos pedidos.
+type Parte = 'pedidos' | ParteDaAgenda;
 const PARTES: { key: Parte; label: string }[] = [
   { key: 'pedidos', label: 'Pedidos' },
   { key: 'agenda', label: 'Agenda' },
   { key: 'aparelhos', label: 'Aparelhos' },
+  ...(NA_LOJA ? [] : [{ key: 'luz' as const, label: 'Queimou com a luz' }]),
 ];
+const NO_ENDERECO: Record<ParteDaAgenda, Pick<NaGaveta, 'que' | 'nome'>> = {
+  agenda: { que: 'servico', nome: 'Manutenção' },
+  aparelhos: { que: 'aparelho', nome: 'Aparelho' },
+  luz: { que: 'caso', nome: 'O caso' },
+};
 interface NaTela {
   parte: Parte;
-  inicio: OQueAbre | null;
+  inicio: NaGaveta | null;
 }
 
 /** O "Ver" de um aviso: `?parte=agenda&abrir=<id>` já abre na gaveta. */
@@ -47,7 +54,7 @@ function doEndereco(): NaTela {
   const parte = PARTES.find((p) => p.key === q.get('parte'))?.key ?? 'pedidos';
   const id = q.get('abrir');
   if (parte === 'pedidos' || !ehId(id)) return { parte, inicio: null };
-  return { parte, inicio: parte === 'agenda' ? { que: 'servico', id, nome: 'Manutenção' } : { que: 'aparelho', id, nome: 'Aparelho' } };
+  return { parte, inicio: { id, ...NO_ENDERECO[parte] } as NaGaveta };
 }
 
 export default function ManutencaoPage() {
@@ -80,7 +87,7 @@ export default function ManutencaoPage() {
         (parte === 'pedidos' ? (
           <Pedidos show={show} aoFechar={() => setShow(false)} />
         ) : (
-          <AgendaEAparelhos key={parte} parte={parte} inicio={naTela.inicio} />
+          <AgendaEAparelhos key={parte} parte={parte} inicio={naTela.inicio} aoIrPara={ir} />
         ))}
     </Shell>
   );

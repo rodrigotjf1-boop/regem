@@ -26,6 +26,7 @@ import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno, type TipoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDaManutencao, type TipoDaManutencao } from './mister-avisos-manutencao';
+import { ehAvisoDaManutencaoNaNuvem, soDoPresidenteNaManutencao, type TipoDaManutencaoNaNuvem } from './mister-avisos-manutencao-nuvem';
 import { ehAvisoDasCompras, type TipoDasCompras } from './mister-avisos-compras';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
@@ -182,6 +183,9 @@ export type TipoDeAviso =
   // Manutenção preventiva, fase M1 (protótipo `regem-manutencao-preventiva.html`; `mister-avisos-manutencao.ts`): só das lojas que ligaram
   // o lembrete em Configurações › Manutenção.
   | TipoDaManutencao
+  // Manutenção preventiva, fase M4 (o mesmo protótipo; `mister-avisos-manutencao-nuvem.ts`): a queda de luz e o prazo da distribuidora, os
+  // orçamentos, e consertar ou trocar.
+  | TipoDaManutencaoNaNuvem
   // Prazos das pessoas e gorjeta, fase D5 (protótipo `regem-prazos-das-pessoas.html`; `mister-avisos-prazos.ts`): só com
   // `PRAZOS_DAS_PESSOAS` ligada.
   | TipoDosPrazos;
@@ -606,6 +610,34 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'Quando chega a hora de uma limpeza ou revisão da agenda de Manutenção, e de novo se atrasar. Um aviso por serviço, até 3 novos por dia em cada loja, das 9h às 21h. Só nas lojas com "Lembrar da manutenção de cada aparelho" ligado, em Configurações › Manutenção.',
     padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  // Manutenção preventiva, fase M4: três avisos comuns, com texto fixo e sem IA. Só avisam a loja que usa a parte.
+  {
+    tipo: 'manutencao_luz',
+    grupo: 'Na loja',
+    titulo: 'Queda de luz e prazo da distribuidora',
+    descricao:
+      'Depois de uma queda, a pergunta se algum aparelho parou, só nas lojas com "Perguntar se algum aparelho parou" ligado, em Configurações › Manutenção: na hora, com a loja aberta. E os prazos do aparelho que queimou: o pedido que falta fazer, o dia da vistoria, ninguém veio e a resposta que não chegou. Um aviso por situação, sem lembrete.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'manutencao_orcamento',
+    grupo: 'Na loja',
+    titulo: 'Orçamento da manutenção',
+    descricao:
+      'Os preços que chegaram, a resposta que falta anotar, quem não respondeu no prazo e a véspera do dia marcado. Um aviso por situação, das 9h às 21h. O preço só vai a quem vê quanto custou.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'manutencao_conta',
+    grupo: 'Na loja',
+    titulo: 'Consertar ou trocar um aparelho',
+    descricao:
+      'Quando os consertos de 2 anos chegam ao limite marcado em "Mostrar a conta quando os consertos passarem de", em Configurações › Manutenção. Mostra a conta, e quem decide é você.',
+    padrao: regra(['presidente']),
     jaFunciona: true,
   },
   // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, NS-4 a NS-8): só com a busca das notas
@@ -1145,6 +1177,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
   if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo) || ehAvisoDoGoverno(tipo)) return ['presidente'];
   if (ehAvisoDaManutencao(tipo)) return ['presidente', 'gerente'];
+  if (ehAvisoDaManutencaoNaNuvem(tipo)) return soDoPresidenteNaManutencao(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDasCompras(tipo)) return tipo === 'compra_diferenca' ? ['presidente'] : ['presidente', 'gerente'];
   return [...DESTINOS];
 }
@@ -1291,6 +1324,11 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDasCompras(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`,
+      };
+    // A parte da nuvem da manutenção (M4): o preço e o prazo de fora não vão à tela do salão, ao KDS nem ao Atendimento.
+    if (ehAvisoDaManutencaoNaNuvem(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return {
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${soDoPresidenteNaManutencao(tipo) ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
     // Dados pessoais da loja (CD1): o pedido de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é o prazo dele.
     if (ehAvisoDosDados(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
@@ -2631,6 +2669,10 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   governo_caixa: '📬',
   governo_justica: '⚖️',
   manutencao_na_hora: '🔧',
+  // A parte da nuvem (M4): a queda é pergunta, e por isso não é alerta.
+  manutencao_luz: '🔌',
+  manutencao_orcamento: '🧾',
+  manutencao_conta: '🔧',
   // Compras e fornecedores (F5): nenhum é alarme.
   compra_pedido: '🛒',
   compra_preco: '🏷️',

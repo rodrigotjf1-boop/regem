@@ -3,7 +3,7 @@ import { respostasGuardadas } from '../../common/respostas-do-roteiro.teste-spec
 import type { MensagemNaTela, PreviaDoEnvio } from '../compras-prontas/envio/envio.telas';
 import {
   apresentacaoDeMandar, botaoDePedir, desfechoDeMandar, ehDasCompras, esperaAFrase, lerEnviar, linhasDoPedido, mensagemMostrada, mostreiOMesmo, nomeDoPedidoDeMandar, oAvisoMostrou, oQueMostrei,
-  oUltimoPedido, pedeEsteEnviar, podeMandarAoFornecedor, podeVerAsCompras, porQueNaoVai, porQueOPinNaConversa, quantoFoiDito, resumoDeMandar,
+  oUltimoPedido, pedeEsteEnviar, podeMandarAoFornecedor, podeVerAsCompras, porQueNaoVai, porQueOPinNaConversa, quantoFoiDito, resumoDeMandar, TEXTOS_DAS_COMPRAS,
 } from './mister-compras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -45,6 +45,13 @@ describe('a frase que manda', () => {
     expect(oUltimoPedido([doFiscal, das], [6])).toBeNull();
     expect(oUltimoPedido([outra], [6])).toBeNull();
     expect(oUltimoPedido([], [6])).toBeNull();
+    // O que o Mister responde no meio do caminho também pede a frase: depois dele, ela continua valendo.
+    for (const pede of [TEXTOS_DAS_COMPRAS.digite, TEXTOS_DAS_COMPRAS.semPin])
+      expect([oUltimoPedido([pede('enviar 6'), doFiscal], [6]), oUltimoPedido([pede('enviar 1 e 2'), doFiscal], [1, 2])]).toEqual([pede('enviar 6'), pede('enviar 1 e 2')]);
+    expect([TEXTOS_DAS_COMPRAS.digite('enviar 6'), TEXTOS_DAS_COMPRAS.semPin('enviar 1 e 2')]).toEqual([
+      'Botão não manda mensagem a fornecedor. Para mandar o rascunho 6, digite "enviar 6" aqui na conversa.',
+      'Falta criar o seu PIN de aprovação, em Mister › Pessoas. Depois, digite "enviar 1 e 2" de novo para mandar os rascunhos 1 e 2.',
+    ]);
   });
 
   it('quanto cotar: na medida da loja, ou não se sabe', () => {

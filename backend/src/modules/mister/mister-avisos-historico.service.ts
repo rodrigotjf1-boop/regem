@@ -43,6 +43,7 @@ const MOTIVO: Record<string, string> = {
   vai_no_resumo: 'fica para o próximo resumo da pessoa',
   saiu_da_caixa: 'o papel já tinha saído da caixa',
   guardou_a_conta: 'quem guardou a conta já tinha visto',
+  quem_anotou_ja_sabe: 'quem anotou a novidade já sabia',
 };
 
 export interface PassoDaTrilha {

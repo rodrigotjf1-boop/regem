@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { FiltroBusca, Filtros, FiltroSelect, ListaDados, NomeComApoio, Selo, semAcento, SituacoesContadas, texto2, TituloLista, type Coluna } from '@/components/ui/lista';
+import { OQuePedeVoce, temOQuePede, useOQuePede, type DaNuvemQuePede } from '@/components/manutencao-nuvem/pede';
 import { apiManutencao } from '@/lib/api-manutencao';
 import { TOM_NA_TELA, type ServicoNaLista, type SituacaoDoServico, type TelaDaAgenda } from '@/lib/manutencao';
 import { Carregando, Cartao, DE_NOVO_MS, nomeDaLinha, useTela } from './pecas';
@@ -15,7 +16,15 @@ import { Carregando, Cartao, DE_NOVO_MS, nomeDaLinha, useTela } from './pecas';
 // TAREFAS › MANUTENÇÃO › AGENDA (protótipo `mockups/regem-manutencao-preventiva.html`, a aba "Agenda"): o que está atrasado, o que pede
 // você, o que é de todo dia e a lista de tudo o que tem data, com a origem de cada prazo.
 
-export type OQueAbre = { que: 'servico' | 'aparelho'; id: string; nome: string };
+/** O que uma lista, uma gaveta ou "O que pede você" manda abrir. Do caso da luz em diante, só existe na nuvem (`components/manutencao-nuvem/`). */
+export type OQueAbre =
+  | { que: 'servico' | 'aparelho' | 'caso'; id: string; nome: string }
+  /** `mandar`: as empresas que acabaram de entrar no pedido: a gaveta já abre na conferência da mensagem. */
+  | { que: 'orcamento'; id: string; nome: string; mandar?: readonly string[] }
+  | { que: 'pedir-orcamento'; de: 'servico' | 'aparelho'; id: string; nome: string }
+  /** `id` = o aparelho que não ligou de novo. */
+  | { que: 'caso-novo'; id: string; nome: string; quedaId?: string }
+  | { que: 'queda' | 'aparelho-novo' };
 interface Acoes {
   aoAbrir: (o: OQueAbre) => void;
   aoIncluir: () => void;
@@ -24,12 +33,17 @@ interface Acoes {
 
 export function Agenda({ vez, ...acoes }: { vez: number } & Acoes) {
   const { l, carregar } = useTela(apiManutencao.agenda, vez, 'Não consegui carregar a agenda agora. Nenhuma data foi mudada.', DE_NOVO_MS);
+  const nuvem = useOQuePede(vez);
   if (l.tipo === 'lendo') return <Carregando texto="Carregando a agenda…" />;
   if (l.tipo === 'erro')
     return (
-      <Card className="p-4">
-        <Falhou msg={l.msg} tentar={carregar} />
-      </Card>
+      <div className="space-y-5">
+        <Card className="p-4">
+          <Falhou msg={l.msg} tentar={carregar} />
+        </Card>
+        {/* A queda de luz tem prazo de um dia: não some porque a agenda não veio. */}
+        {nuvem.itens.length > 0 && <OQuePedeVoce nuvem={nuvem} aoAbrir={acoes.aoAbrir} />}
+      </div>
     );
   return (
     <div className="space-y-5">
@@ -38,7 +52,14 @@ export function Agenda({ vez, ...acoes }: { vez: number } & Acoes) {
           <Falhou msg={`${l.velha} A lista é a da leitura de antes.`} tentar={carregar} />
         </Card>
       )}
-      {l.v.primeiraVez ? <PrimeiraVez podeMudar={l.v.podeMudar} {...acoes} /> : <ComItens d={l.v} {...acoes} />}
+      {l.v.primeiraVez ? (
+        <>
+          <OQuePedeVoce nuvem={nuvem} aoAbrir={acoes.aoAbrir} />
+          <PrimeiraVez podeMudar={l.v.podeMudar} {...acoes} />
+        </>
+      ) : (
+        <ComItens d={l.v} nuvem={nuvem} {...acoes} />
+      )}
     </div>
   );
 }
@@ -67,7 +88,7 @@ function PrimeiraVez({ podeMudar, aoIncluir, aoFotografar }: { podeMudar: boolea
   );
 }
 
-function ComItens({ d, aoAbrir, aoIncluir }: { d: TelaDaAgenda } & Acoes) {
+function ComItens({ d, nuvem, aoAbrir, aoIncluir }: { d: TelaDaAgenda; nuvem: DaNuvemQuePede } & Acoes) {
   return (
     <>
       {d.faixa && (
@@ -75,26 +96,9 @@ function ComItens({ d, aoAbrir, aoIncluir }: { d: TelaDaAgenda } & Acoes) {
           {d.faixa.texto}
         </Faixa>
       )}
-      {(d.pede.length > 0 || d.todoDia.length > 0) && (
+      {(temOQuePede(d.pede, nuvem) || d.todoDia.length > 0) && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {d.pede.length > 0 && (
-            <Cartao titulo="O que pede você">
-              <ul className="divide-y divide-border">
-                {d.pede.map((x) => (
-                  <li key={x.chave} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 text-sm">
-                    <span className="min-w-0 flex-1 basis-72">
-                      <b className="block break-words">{x.titulo}</b>
-                      <span className={`block break-words ${texto2}`}>{[x.loja, x.texto].filter(Boolean).join(' · ')}</span>
-                    </span>
-                    <Button type="button" size="sm" variant="outline" aria-label={`Abrir: ${nomeDaLinha(x.titulo, x.loja)}`} onClick={() => aoAbrir({ ...x.abre, nome: x.titulo })}>
-                      Abrir
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              {d.mais > 0 && <p className={`text-sm ${texto2}`}>E mais {d.mais}, na lista abaixo.</p>}
-            </Cartao>
-          )}
+          <OQuePedeVoce agenda={d.pede} mais={d.mais} nuvem={nuvem} aoAbrir={aoAbrir} />
           {d.todoDia.length > 0 && (
             <Cartao titulo="Todo dia, em Tarefas">
               <ul className="divide-y divide-border">

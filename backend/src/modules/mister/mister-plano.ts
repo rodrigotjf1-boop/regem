@@ -5,6 +5,7 @@ import { ehAcaoDaConciliacao } from './mister-acoes-recebiveis';
 import { ehAcaoDoGoverno } from './mister-acoes-governo';
 import { ehAcaoDosDados, TEXTOS_DOS_DADOS_NO_MISTER } from './mister-acoes-dados';
 import { ehAcaoDosPrazos } from './mister-acoes-prazos';
+import { ehAcaoDaManutencao, TEXTOS_DA_MANUTENCAO_NO_MISTER } from './mister-acoes-manutencao';
 import { botoesDaProposta } from './mister-procedimentos';
 
 // VÁRIAS TAREFAS NUM PEDIDO (versão 7, V7c; decisões V7-1, V7-2 e V7-3; protótipo `mockups/regem-mister-v7.html`, "Várias
@@ -79,6 +80,8 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehAcaoDosDados(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DOS_DADOS_NO_MISTER.noPlano}` };
     // Prazos das pessoas (D5): cada um é de uma pessoa ou de um mês, e a mensagem mostra as datas dele antes do toque ou do PIN.
     if (ehAcaoDosPrazos(passo.acao)) return { erro: `Passo ${i + 1}: os prazos da equipe e a gorjeta vão num pedido à parte, com a confirmação deles. Proponha os outros passos sem ele.` };
+    // Manutenção preventiva (M4): a mensagem mostra o dia, o prazo ou o que houve, e a pessoa confere antes do toque.
+    if (ehAcaoDaManutencao(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_MANUTENCAO_NO_MISTER.noPlano}` };
     // A loja é uma só para o plano inteiro: um passo não escolhe outra.
     if (passo.loja !== undefined && passo.loja !== null && passo.loja !== '') return { erro: `Passo ${i + 1}: a loja vai no plano, não em cada passo.` };
     passos.push(passo);

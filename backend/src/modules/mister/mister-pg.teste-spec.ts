@@ -4976,6 +4976,25 @@ export function testesDoMisterComPostgres(): void {
         c300: { acao: 'prazo_licenca', pessoaDoPrazo: 'Otávio', diaDoPrazo: '2027-01-20' },
         c301: { assuntoDoPrazo: 'gorjeta', mesDaGorjeta: '2026-10' },
         c302: { acao: 'gorjeta_fechar', mesDaGorjeta: '2026-10' },
+        // M4: a manutenção, os aparelhos, os orçamentos e a queda de luz.
+        c325: { assuntoDaManutencao: 'agenda' },
+        c326: { qualServicoOuAparelho: 'geladeira dos molhos' },
+        c327: { qualServicoOuAparelho: 'geladeira dos molhos' },
+        c328: { qualServicoOuAparelho: 'duto da coifa' },
+        c329: { acao: 'guardar_fotos_do_caso', naManutencao: { qual: 'freezer da batata', fotos: '1 etiqueta, 2 visor, 3 comida' } },
+        c330: { assuntoDaManutencao: 'luz' },
+        c334: { assuntoDaManutencao: 'agenda', qualServicoOuAparelho: 'coifa' },
+        c335: { assuntoDaManutencao: 'agenda', qualServicoOuAparelho: 'coifa' },
+        c336: { qualServicoOuAparelho: 'forno' },
+        c337: { assuntoDaManutencao: 'luz' },
+        c338: { textoProntoDaLuz: 'pedido' },
+        c339: { acao: 'manutencao_feita', naManutencao: { qual: 'caixa de gordura', quantoCustou: '450' } },
+        c340: { acao: 'mudar_prazo_da_manutencao', naManutencao: { qual: 'caixa de gordura' } },
+        c342: { acao: 'abrir_conserto', naManutencao: { qual: 'geladeira dos molhos', contou: 'parou de gelar' } },
+        c343: { acao: 'queda_de_luz', naManutencao: { aLuz: 'um_parou', qual: 'freezer dos hambúrgueres', contou: 'não ligou mais' } },
+        c344: { acao: 'anotar_no_caso_da_luz', naManutencao: { qual: 'freezer da batata', passo: 'ninguem_veio' } },
+        c345: { qual: 'limpeza da caixa de gordura' },
+        c346: { acao: 'cadastrar_aparelho', naManutencao: { qual: 'Fritadeira', tipo: 'fritadeira', fotos: 'etiqueta' } },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -5186,9 +5205,10 @@ export function testesDoMisterComPostgres(): void {
       // E os dois do último dia seguro de Vencimentos (V1, 21/12) no fim: ao presidente e ao gerente, ligados; o da lei é
       // obrigatório.
       // E o da manutenção (M1 da manutenção preventiva, 27/12): ao presidente e ao gerente, em "Na loja"; quem liga é a loja, no ajuste da área.
+      // E os três da parte da nuvem dela (M4, 29/12) logo depois: a queda de luz, o orçamento, e consertar ou trocar, comuns e ligados.
       // E os dois do pedido de dados (CD1, 26/12) no fim: a parte da gerência e o que já é do presidente, ligados.
       // E os três da CD2 e da CD3 (27/12) no fim: o caso de vazamento e a folha, ao presidente; as câmeras, ao gerente. Comuns e ligados.
-      expect(tela.avisos).toHaveLength(39);
+      expect(tela.avisos).toHaveLength(42);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5213,6 +5233,9 @@ export function testesDoMisterComPostgres(): void {
         ['vencimento_da_lei', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['vencimento_dia_seguro', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['manutencao_na_hora', 'Na loja', ['presidente', 'gerente'], true],
+        ['manutencao_luz', 'Na loja', ['presidente', 'gerente'], true],
+        ['manutencao_orcamento', 'Na loja', ['presidente', 'gerente'], true],
+        ['manutencao_conta', 'Na loja', ['presidente'], true],
         // Dados pessoais da loja, CD1 a CD3: cada um a quem age, LIGADOS.
         ['dados_parte_da_loja', 'Documentos e dinheiro', ['gerente'], true],
         ['dados_pedido_pronto', 'Documentos e dinheiro', ['presidente'], true],

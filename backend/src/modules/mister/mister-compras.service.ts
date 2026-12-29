@@ -98,7 +98,7 @@ export class MisterComprasService implements OnModuleInit {
 
   onModuleInit(): void {
     this.entrada.registrarBotao(PREFIXO_DAS_COMPRAS, (botaoId, quem) => this.tocar(botaoId, quem));
-    this.entrada.registrarEnviar((texto, quem) => this.enviar(texto, quem));
+    this.entrada.registrarEnviar('compras', (texto, quem) => this.enviar(texto, quem));
     this.propostas.registrarCompras((p) => this.executar(p));
     this.ferramentas.registrarCompras((nome, e, en, loja) => this.atender(nome, e, en, loja));
   }

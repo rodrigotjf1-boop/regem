@@ -74,6 +74,9 @@ const DO_AVISO: Record<string, Area> = {
   papel_mandado: 'Licenças e vistorias',
   consumo_fora_do_normal: 'Manutenção',
   manutencao_na_hora: 'Manutenção',
+  manutencao_luz: 'Manutenção',
+  manutencao_orcamento: 'Manutenção',
+  manutencao_conta: 'Manutenção',
   // Dados pessoais da loja (CD1): a gerência faz a parte dela e não vê a área Jurídico.
   dados_parte_da_loja: 'Tecnologia e dados',
   dados_pedido_pronto: 'Tecnologia e dados',
@@ -183,5 +186,14 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   gorjeta_fechar: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.
   mandar_ao_fornecedor: 'Compras',
+  // Manutenção preventiva (M4).
+  manutencao_feita: 'Manutenção',
+  mudar_prazo_da_manutencao: 'Manutenção',
+  abrir_conserto: 'Manutenção',
+  queda_de_luz: 'Manutenção',
+  anotar_no_caso_da_luz: 'Manutenção',
+  guardar_fotos_do_caso: 'Manutenção',
+  cadastrar_aparelho: 'Manutenção',
+  mandar_orcamento_da_manutencao: 'Manutenção',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

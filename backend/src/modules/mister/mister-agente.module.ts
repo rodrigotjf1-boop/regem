@@ -85,9 +85,13 @@ import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { MisterDadosService } from './mister-dados.service';
+import { MisterManutencaoAvisosService } from './mister-manutencao-avisos.service';
 import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 import { MisterPrazosToquesService } from './mister-prazos-toques.service';
 import { MisterPrazosService } from './mister-prazos.service';
+import { MisterManutencaoFotosService } from './mister-manutencao-fotos.service';
+import { MisterManutencaoService } from './mister-manutencao.service';
+import { MisterOrcamentosService } from './mister-orcamentos.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
@@ -254,6 +258,13 @@ import { MisterModule } from './mister.module';
     MisterPrazosAvisosService,
     // Compras e fornecedores, fase F5: as duas ferramentas, o "enviar" com o número e os botões dos avisos.
     MisterComprasService,
+    // Manutenção preventiva, fase M4: a consulta da agenda, dos aparelhos, da conta e do caso da luz. O módulo da área é só da nuvem e é achado na hora.
+    MisterManutencaoFotosService,
+    MisterManutencaoService,
+    // E o pedido de orçamento: a mensagem mostrada, o "enviar" digitado e o que deu.
+    MisterOrcamentosService,
+    // E o toque nos avisos dela: a pergunta da queda de luz e a visita da distribuidora.
+    MisterManutencaoAvisosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

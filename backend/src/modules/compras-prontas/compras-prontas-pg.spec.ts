@@ -68,7 +68,7 @@ descrever('compras e fornecedores (Postgres)', () => {
   };
 
   beforeAll(async () => {
-    bancada = await abrirABancada('compras-prontas-pg');
+    bancada = await abrirABancada('compras-prontas-pg', { denovo: true });
     ({ db } = bancada);
     const auditoria = new AuditoriaService(db);
     conta = new ContaDaLojaService(db);

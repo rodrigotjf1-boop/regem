@@ -941,7 +941,7 @@ export default async function roteiroCamerasEVazamento({ nav, base, ok, foto, la
   await parte('os casos que não carregaram', () => abrir(W, { S: servidor({ falhas: { [CASOS]: 1, [CASO]: 1 } }), caminho: noCaso(ID.aparelho) }), async ({ main }) => {
     await mostra(main, ['Não foi possível carregar os casos.'], 'a lista que não carregou diz que não carregou');
     await semNada(main, ['Nenhum caso até agora'], 'e não vira "nenhum caso"');
-    ok((await botao(main, 'Tentar de novo').count()) === 2, 'a lista e o caso se tentam de novo, cada um por si');
+    ok(await ate(async () => (await botao(main, 'Tentar de novo').count()) === 2), 'a lista e o caso se tentam de novo, cada um por si');
     await botao(main, 'Tentar de novo').last().click();
     await mostra(main, textosDoCaso(C('aberto, com quem ajuda')), 'o caso abre mesmo sem a lista');
     await botao(main, 'Tentar de novo').first().click();
@@ -951,7 +951,8 @@ export default async function roteiroCamerasEVazamento({ nav, base, ok, foto, la
   await parte('muitos casos, e o trocado no meio', () => abrir(W, { S: servidor({ casos: muitos }), caminho: noCaso(ID.aparelho) }), async ({ S, main }) => {
     await mostra(main, [C('aberto').cabeca], 'o caso do endereço');
     const lista = main.getByRole('group', { name: 'Casos', exact: true });
-    foi(await lista.getByRole('button').count(), 7, 'seis casos, e "Ver todos"');
+    // O caso e a lista se leem cada um por si: a contagem espera a lista chegar.
+    ok(await ate(async () => (await lista.getByRole('button').count()) === 7), 'seis casos, e "Ver todos"');
     await botao(lista, 'Ver todos (8)').click();
     await mostra(lista, ['Outro caso 1', 'Outro caso 2'], 'ver todos traz os outros');
     const soltar = segurar(S, CASO);

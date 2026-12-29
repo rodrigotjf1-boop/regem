@@ -131,6 +131,7 @@ import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.mod
 import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.module';
 import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module';
 import { FiscalizacaoModule } from './modules/fiscalizacao/fiscalizacao.module';
+import { ManutencaoNuvemModule } from './modules/manutencao-nuvem/manutencao-nuvem.module';
 import { AgendaObrigacoesModule } from './modules/agenda-obrigacoes/agenda-obrigacoes.module';
 import { PacoteContadorModule } from './modules/pacote-contador/pacote-contador.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
@@ -222,6 +223,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Vencimentos › Fiscalização (fase QF1, mig 633): o papel que o fiscal deixou, com o último dia e o dia seguro, o que a loja arruma e o protocolo.
       // Tabelas só da nuvem; nasce desligada (`FISCALIZACAO`). Nenhum outro módulo o importa.
       FiscalizacaoModule,
+      // Tarefas › Manutenção, as fases M2 e M3 (mig 641): a conta "consertar ou trocar?", os orçamentos e o caso do aparelho que queimou com a luz.
+      // Tabelas só da nuvem; a pergunta da queda nasce desligada na loja. O ManutencaoModule (a agenda e a ficha) segue nos dois lados e não o importa.
+      ManutencaoNuvemModule,
       // Financeiro › Impostos e obrigações (fase O1, mig 620): o que a empresa deve e quando, a guia e o mês que o contador confere —
       // tabelas só da nuvem; nasce desligada (`AGENDA_OBRIGACOES`).
       AgendaObrigacoesModule,
