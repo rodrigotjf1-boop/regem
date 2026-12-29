@@ -929,7 +929,8 @@ nuvem: no servidor da loja essa parte não roda (V1).
   pedido:
   A regra Q-5 ("sozinho antes do preparo") esbarrou num dado: o Regem não sabe quando o preparo começa — o "iniciar" do KDS
   foi marcado em 3 de 3.356 cartões em 30 dias, e o aceite leva 19 s na mediana (10 pedidos do cardápio). O dono definiu:
-  um ajuste "O cliente cancela pelo atendente", **ligado de fábrica**; em análise ou em produção, o atendente cancela sozinho
+  um ajuste "O cliente cancela pelo atendente", **ligado de fábrica**; em análise ou em produção (desde 29/12/2026, regra do
+  dono, só até 20 minutos em produção: depois, a cozinha segura e a equipe decide — CP-9), o atendente cancela sozinho
   (pelo serviço do painel, com o estorno do Pix) e a cozinha recebe "cancelado pelo cliente"; em rota, diz que já saiu, o
   nome do entregador (da loja, com o app) e o contato se ele compartilha e o cliente quer, e o "não vou receber" avisa o
   entregador e vai para a equipe; desligado, o pedido que não saiu fica em pausa e vai para a equipe. Decisões CP-1 a CP-8 no

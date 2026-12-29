@@ -321,6 +321,10 @@ export async function prepararSituacao(
       await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'despachado' }));
       await relogio(60);
       break;
+    case 'pedido_na_cozinha_ha_25':
+      // Passou dos 20 minutos em que o cliente cancela sozinho, ainda dentro da previsão de 40 (sem atraso no meio da conversa).
+      await relogio(25);
+      break;
     case 'pedido_atrasado':
       // A previsão é de 40 min: feito e aceito há 75 min.
       await relogio(75);

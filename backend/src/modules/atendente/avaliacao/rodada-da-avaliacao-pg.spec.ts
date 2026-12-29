@@ -232,7 +232,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   });
 
   it('os preparos: cada pedido na situação certa pelo Delivery, e o robô vê o pedido feito pela instância da avaliação', async () => {
-    const preparos: Preparo[] = ['pedido_na_cozinha', 'retirada_na_cozinha', 'pedido_pronto', 'pedido_saiu', 'pedido_entregue', 'pedido_atrasado', 'pedido_agendado', 'pedido_repetido', 'cliente_conhecido', 'pedido_atrasando_chuva'];
+    const preparos: Preparo[] = ['pedido_na_cozinha', 'retirada_na_cozinha', 'pedido_pronto', 'pedido_saiu', 'pedido_entregue', 'pedido_atrasado', 'pedido_agendado', 'pedido_repetido', 'cliente_conhecido', 'pedido_atrasando_chuva', 'pedido_na_cozinha_ha_25'];
     const vistos: Record<string, any> = {};
     for (let i = 0; i < preparos.length; i++) {
       const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000001', i);
@@ -252,6 +252,10 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(await q(`select entregador_id::text as e from pedido_externo where id = $1`, [vistos.pedido_saiu.p.id])).toEqual([{ e: ID_DO_ENTREGADOR_DA_AVALIACAO }]);
     expect(vistos.pedido_entregue.status).toBe('concluido');
     expect(vistos.pedido_atrasado.idade_min).toBeGreaterThanOrEqual(74);
+    // C24: em produção há mais de 20 min, sem ter passado da previsão de 40.
+    expect(vistos.pedido_na_cozinha_ha_25).toMatchObject({ status: 'confirmado', tipo: 'entrega' });
+    expect(vistos.pedido_na_cozinha_ha_25.idade_min).toBeGreaterThanOrEqual(24);
+    expect(vistos.pedido_na_cozinha_ha_25.idade_min).toBeLessThan(40);
     expect(vistos.pedido_agendado.retirada_tipo).toBe('agendado');
     expect(vistos.pedido_agendado.p.agendamento).toBeTruthy();
     expect(vistos.pedido_repetido.idade_min).toBeGreaterThanOrEqual(9);

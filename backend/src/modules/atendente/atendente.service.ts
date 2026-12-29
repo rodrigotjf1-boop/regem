@@ -91,6 +91,7 @@ import {
 } from './fora-do-assunto';
 import { desmarcarCalada, marcarCalada } from '../whatsapp/conversa-calada';
 import { chegadaDeQuemAcabouDePedir } from '../cardapio/robo-resumo';
+import { clienteEscreveEmIngles, tirarOIngles } from './tirar-o-ingles';
 import { DICA_DO_PEDIDO_QUE_NAO_CHEGOU, ESPERA_DO_PEDIDO, querAcompanharOPedido, temPedidoParaAcompanhar } from './esperar-o-pedido';
 import { dicaDoResumoDaChegada, resumoDaChegadaAchou } from './resumo-da-chegada';
 
@@ -666,8 +667,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // C7 e C10 da 20ª rodada (ERR-1402): a fala de bastidor ("Sua resposta pode ficar vazia.", "Empty response since…") sai já
     // aqui — antes do "Confere a resposta", para a resposta que era só isso contar como vazia.
     // O papo fora do assunto: a linha `ASSUNTO: fora` sai antes de tudo (o cliente nunca a vê; sozinha, a resposta é vazia).
+    // A frase em inglês que escapa sai aqui também — menos para quem escreve em inglês (a noite de 27/12/2026).
+    const emIngles = clienteEscreveEmIngles([pergunta, ...falasDeAntes]);
     const textoDe = (r: FimDoLaco) => {
-      const texto = r.motivo === null ? tirarFalaDeBastidor(separarOAssunto(r.texto).texto) : '';
+      const semBastidor = r.motivo === null ? tirarFalaDeBastidor(separarOAssunto(r.texto).texto) : '';
+      const texto = emIngles ? semBastidor : tirarOIngles(semBastidor);
       return veu ? veu.descobrir(texto) : texto;
     };
     let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);

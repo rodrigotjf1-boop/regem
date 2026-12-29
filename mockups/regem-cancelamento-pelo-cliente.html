@@ -230,7 +230,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <!-- ═════════════ 1. NO WHATSAPP ═════════════ -->
 <section class="vista" id="v-robo" aria-labelledby="t-robo">
   <h1 id="t-robo">No WhatsApp</h1>
-  <p class="intro">O cliente pede para cancelar. O que o atendente faz depende de <b>onde o pedido está</b> e do ajuste <b>"O cliente cancela pelo atendente"</b> (ligado de fábrica). Em análise ou em produção, com o ajuste ligado, ele cancela sozinho — pelo mesmo serviço do painel, com o estorno do Pix. Pronto (esperando sair) ou com o ajuste desligado, ele pede para a cozinha <b>segurar</b> e passa à equipe. Em rota, ele diz que já saiu, quem leva e, se o cliente não vai receber, avisa o entregador e passa à equipe.</p>
+  <p class="intro">O cliente pede para cancelar. O que o atendente faz depende de <b>onde o pedido está</b> e do ajuste <b>"O cliente cancela pelo atendente"</b> (ligado de fábrica). Em análise ou em produção <b>há até 20 minutos</b> (regra do dono, 29/12/2026), com o ajuste ligado, ele cancela sozinho — pelo mesmo serviço do painel, com o estorno do Pix. Com mais de 20 minutos em produção, pronto (esperando sair) ou com o ajuste desligado, ele pede para a cozinha <b>segurar</b> e passa à equipe. Em rota, ele diz que já saiu, quem leva e, se o cliente não vai receber, avisa o entregador e passa à equipe.</p>
   <div class="ctls">
     <div class="ctl"><span>O ajuste:</span>
       <button type="button" data-grupo="aj" data-valor="ligado">ligado (de fábrica)</button>
@@ -521,7 +521,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <div class="g-cab"><span>Pedido alterado</span><span class="cont">4 ajustes</span></div>
       <div class="aj-linha"><div><b>O robô faz mudanças simples</b><p>Pôr, tirar ou trocar um produto e mudar o endereço — quantas vezes o cliente pedir, uma de cada vez —, com o pedido em produção e pago na entrega.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O robô faz mudanças simples"></button></div>
       <div class="aj-linha"><div><b>O robô cobra no Pix o item posto em pedido já pago</b><p>O Pix só da diferença, que vale 10 minutos; a cozinha segura o pedido até o pagamento cair.</p></div><button type="button" class="sw" role="switch" aria-checked="false" aria-label="O robô cobra no Pix"></button></div>
-      <div class="aj-linha" data-teste="ajuste-cancela"><div><b>O cliente cancela pelo atendente <span class="novo-tag">novo</span></b><p>Ligado: com o pedido em análise ou em produção, o atendente cancela quando o cliente pede (e confirma), pelo mesmo serviço do painel; o Pix pago volta sozinho e a cozinha recebe "Cancelado pelo cliente". Desligado: a cozinha segura o pedido e o cancelamento vai para a equipe (Atendimento). Pronto ou em rota: sempre com a equipe.</p></div><button type="button" class="sw" role="switch" data-grupo="aj" data-valor-sw="1" aria-checked="true" aria-label="O cliente cancela pelo atendente"></button></div>
+      <div class="aj-linha" data-teste="ajuste-cancela"><div><b>O cliente cancela pelo atendente <span class="novo-tag">novo</span></b><p>Ligado: com o pedido em análise ou em produção há até 20 minutos, o atendente cancela quando o cliente pede (e confirma), pelo mesmo serviço do painel; o Pix pago volta sozinho e a cozinha recebe "Cancelado pelo cliente". Desligado: a cozinha segura o pedido e o cancelamento vai para a equipe (Atendimento). Mais de 20 minutos em produção, pronto ou em rota: sempre com a equipe.</p></div><button type="button" class="sw" role="switch" data-grupo="aj" data-valor-sw="1" aria-checked="true" aria-label="O cliente cancela pelo atendente"></button></div>
       <div class="aj-linha"><div><b>Som do KDS no pedido alterado</b><p>O aviso grande "PEDIDO ALTERADO" fica no cartão até alguém da cozinha tocar em Visto.</p></div><select class="sel" aria-label="Som do KDS no pedido alterado"><option>Sino</option></select></div>
     </div>
     <p class="mini">Vale para todas as lojas da empresa, como "O robô faz mudanças simples". Nasce <b>ligado</b>, a pedido do dono. Pedidos do iFood e da 99 não entram: o cancelamento deles é pela plataforma.</p>
@@ -545,7 +545,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <caption class="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">O que o atendente faz em cada situação</caption>
       <thead><tr><th>O pedido</th><th>Ajuste ligado (de fábrica)</th><th>Ajuste desligado</th></tr></thead>
       <tbody>
-        <tr><td data-rotulo="O pedido">Em análise ou em produção</td><td data-rotulo="Ligado">Cancela sozinho depois do "Sim, cancelar"; Pix volta; KDS "Cancelado pelo cliente"</td><td data-rotulo="Desligado">Pausa + caso urgente no Atendimento</td></tr>
+        <tr><td data-rotulo="O pedido">Em análise ou em produção há até 20 min</td><td data-rotulo="Ligado">Cancela sozinho depois do "Sim, cancelar"; Pix volta; KDS "Cancelado pelo cliente"</td><td data-rotulo="Desligado">Pausa + caso urgente no Atendimento</td></tr>
+        <tr><td data-rotulo="O pedido">Em produção há mais de 20 min</td><td data-rotulo="Ligado">Pausa + caso urgente (CP-9)</td><td data-rotulo="Desligado">Pausa + caso urgente</td></tr>
         <tr><td data-rotulo="O pedido">Pronto, esperando sair</td><td data-rotulo="Ligado">Pausa + caso urgente (CP-3)</td><td data-rotulo="Desligado">Pausa + caso urgente</td></tr>
         <tr><td data-rotulo="O pedido">Em rota</td><td data-rotulo="Ligado" colspan="2">Diz que saiu, quem leva (entregador da loja com o app) e a previsão; o contato só se ele compartilha e o cliente pede; "não vou receber" → aviso ao entregador no app + caso urgente</td></tr>
         <tr><td data-rotulo="O pedido">iFood ou 99</td><td data-rotulo="Ligado" colspan="2">O cancelamento é pela plataforma: o atendente orienta pelo app dela; insistindo, caso para a equipe</td></tr>
@@ -562,7 +563,9 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="dec"><h3>CP-3 · O pedido pronto, esperando sair</h3><ol>
       <li>Pausa + equipe, mesmo com o ajuste ligado: a comida já está feita <span class="rec">recomendada</span></li>
       <li>Cancela sozinho, como em produção.</li></ol></div>
-    <div class="dec"><h3>CP-4 · A pausa (ajuste desligado ou pronto)</h3><ol>
+    <div class="dec"><h3>CP-9 · Até quando o cliente cancela sozinho (29/12/2026)</h3><ol>
+      <li>Só em produção há até 20 minutos, e ainda em produção; depois disso, só o atendimento cancela. Conta da hora em que o pedido entrou em produção, e o prazo é o mesmo para todas as lojas <span class="dono">do dono</span></li></ol></div>
+    <div class="dec"><h3>CP-4 · A pausa (ajuste desligado, pronto ou mais de 20 min em produção)</h3><ol>
       <li>A trava do pedido em alteração (mig 517) com o motivo "cliente quer cancelar", <b>sem prazo</b>: fica até a equipe cancelar ou seguir; o caso nasce urgente <span class="rec">recomendada</span></li>
       <li>10 minutos e segue sozinho (o pedido sairia sem ninguém ter respondido ao cliente).</li></ol></div>
     <div class="dec"><h3>CP-5 · "Seguir com o pedido"</h3><ol>

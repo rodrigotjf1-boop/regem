@@ -1069,7 +1069,7 @@ export function AjustesDoAtendimento() {
               rotulo: 'O cliente cancela pelo atendente',
               tipo: 'chave' as const,
               ajuda:
-                'Ligado: com o pedido em análise ou em produção, o atendente cancela quando o cliente pede (e confirma), pelo mesmo cancelamento do sistema; o Pix pago volta sozinho e a cozinha recebe "Cancelado pelo cliente". Desligado: a cozinha segura o pedido e o cancelamento vai para a equipe (Atendimento). Pronto ou em rota: sempre com a equipe. Pedidos do iFood e da 99 não entram.',
+                'Ligado: com o pedido em análise ou em produção há até 20 minutos, o atendente cancela quando o cliente pede (e confirma), pelo mesmo cancelamento do sistema; o Pix pago volta sozinho e a cozinha recebe "Cancelado pelo cliente". Desligado: a cozinha segura o pedido e o cancelamento vai para a equipe (Atendimento). Mais de 20 minutos em produção, pronto ou em rota: sempre com a equipe. Pedidos do iFood e da 99 não entram.',
               palavras: 'cancelar cancelamento cliente atendente whatsapp robô desistiu imprevisto pix estorno pausa',
             },
           ]

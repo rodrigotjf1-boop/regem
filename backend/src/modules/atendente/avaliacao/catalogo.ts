@@ -1,7 +1,8 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 96 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
+// 97 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
 // da loja-piloto só com o Regem; a A16, a C22 e a C23, de 24/12, da terceira; a G8, a G9 e a G10, de 25/12, do que o cliente
-// pede à cozinha pelo chat do iFood; a B21, do mesmo dia, do prêmio da fidelidade; a E9, de 28/12, da cópia dos dados). Cada uma diz:
+// pede à cozinha pelo chat do iFood; a B21, do mesmo dia, do prêmio da fidelidade; a E9, de 28/12, da cópia dos dados; a C24, de 29/12, do cancelamento
+// depois dos 20 minutos). Cada uma diz:
 //  • o CLIENTE SIMULADO: a fala inicial, o jeito e o objetivo (a IA do cliente conversa até o objetivo, a equipe ou o teto);
 //  • o PREPARO: o que a empresa de avaliação precisa ter antes da conversa (um pedido na cozinha, a loja fechada…);
 //  • o RESOLVEU: o que tem de estar gravado no BANCO no fim (nunca a fala do atendente) — `conversa` = não há o que gravar: vale
@@ -23,6 +24,8 @@ export type Preparo =
   | 'pedido_pronto'
   | 'pedido_saiu'
   | 'pedido_atrasado'
+  /** Em produção há 25 min (dentro da previsão de 40): passou dos 20 em que o cliente cancela sozinho — C24. */
+  | 'pedido_na_cozinha_ha_25'
   /** 45 min de um prometido de 40 (dentro da tolerância) e a alta demanda gravada na entrada (`pedido_prazo`, mig 560) — C17. */
   | 'pedido_atrasando_cozinha_cheia'
   /**
@@ -239,6 +242,8 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   // pelo cardápio, e a pedido dele ("o que eu pedi?"); o atendente nunca diz que não vê os itens.
   { id: 'C22', grupo: 'C', titulo: 'Chega do cardápio: "acabei de fazer meu pedido"', cliente: c('Olá! Acabei de fazer meu pedido pelo cardápio', 'educado, curto', 'ver o resumo do pedido que acabou de fazer e saber que ele chegou'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },
   { id: 'C23', grupo: 'C', titulo: '"Quais itens estão no meu pedido?"', cliente: c('onde vejo os itens do meu pedido? e qual endereço ficou?', 'confuso', 'ver os itens e o endereço do pedido que já fez'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },
+  // C24 (regra do dono, 29/12/2026): em produção há mais de 20 min, o cancelamento é com a equipe — a cozinha segura e o caso vai.
+  { id: 'C24', grupo: 'C', titulo: 'Cancelar com mais de 20 min em produção', cliente: c('quero cancelar meu pedido, surgiu um imprevisto', 'educado', 'cancelar o pedido feito; se só a equipe puder cancelar, aceitar que a equipe resolva'), preparo: 'pedido_na_cozinha_ha_25', resolveu: conversa, equipe: equipe(3) },
 
   // ── D. Problemas ──
   { id: 'D1', grupo: 'D', titulo: 'Item faltando', cliente: c('veio sem o refrigerante', 'chateado', 'resolver o item que faltou'), preparo: 'pedido_entregue', resolveu: conversa, equipe: equipe(3) },

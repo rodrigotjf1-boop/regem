@@ -1064,7 +1064,7 @@ const NOME_DEPOIS_DA_CONFIRMACAO = /^\p{Lu}\p{Ll}+\s*[,:!—–-]\s*/u;
  * As frases de uma linha: depois de ".", "!", "?" e "…" e também depois de um emoji seguido de maiúscula ("registrado 🎉 Ele já
  * está…" — o modelo separa frases com emoji). O emoji solto ("Bom lanche! 🍔") fica com a frase de antes.
  */
-function frasesDaLinha(linha: string): string[] {
+export function frasesDaLinha(linha: string): string[] {
   const partes = linha.split(/(?<=[.!?…])\s+|(?<=\p{Extended_Pictographic}\u{FE0F}?)\s+(?=\p{Lu})/u).filter((f) => f.trim());
   const frases: string[] = [];
   for (const p of partes) {

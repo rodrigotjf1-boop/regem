@@ -28,7 +28,7 @@ import { validarCredencialRede } from '../../common/erede';
 import { ChaveSegredosAusente } from '../../common/cifra-segredo';
 import { compararVersao } from '../edge/release-selecao';
 import { createHmac, randomBytes, randomUUID } from 'crypto';
-import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { OnEvent, EventEmitter2 } from '@nestjs/event-emitter';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_TOTEM } from '../../common/senha-origem';
@@ -3750,6 +3750,9 @@ export class DeliveryService {
     return via ? { ...row, via } : row;
   }
 
+  /** O "Avisar pronto" não repete o aviso que o cliente acabou de receber: outro lembrete, só depois deste tempo. */
+  static readonly MINUTOS_ENTRE_AVISOS_DE_PRONTO = 2;
+
   // "Avisar pronto": marca o pedido como pronto (dispara os status-backs dos canais
   // integrados) e, no cardápio próprio, notifica o cliente pelo robô (n8n). mig 132.
   async avisarPronto(tenantId: string, id: string) {
@@ -3759,11 +3762,23 @@ export class DeliveryService {
     // Ainda em produção? avança para "pronto" (isso já dispara os canais).
     const avancou = ped.status === 'confirmado';
     if (avancou) await this.avancar(tenantId, id, { de: 'confirmado' });
+    // Já estava pronto (a noite de 27/12/2026): o KDS deu o "Pronto", o cliente recebeu o "pode vir buscar" e, segundos depois, o
+    // toque no botão mandava o mesmo aviso de novo. O lembrete de propósito continua saindo, passado o tempo; a condição vai na
+    // gravação, então dois toques juntos mandam um só. Na entrega o "ficou pronto" não avisa o cliente: ali só conta o botão.
+    const desde = new Date(Date.now() - DeliveryService.MINUTOS_ENTRE_AVISOS_DE_PRONTO * 60_000);
+    const prontoJaAvisou = DeliveryService.acaoDoAviso(ped, 'status') === DeliveryService.acaoDoAviso(ped, 'pronto');
     const [row] = await this.db
       .update(pedidoExterno)
       .set({ avisadoProntoEm: new Date() })
-      .where(eq(pedidoExterno.id, id))
+      .where(
+        and(
+          eq(pedidoExterno.id, id),
+          avancou ? undefined : or(isNull(pedidoExterno.avisadoProntoEm), lt(pedidoExterno.avisadoProntoEm, desde)),
+          avancou || !prontoJaAvisou ? undefined : or(isNull(pedidoExterno.prontoEm), lt(pedidoExterno.prontoEm, desde)),
+        ),
+      )
       .returning();
+    if (!row) return { ...ped, avisadoHaPouco: true };
     // Cardápio próprio (Regem): dispara a notificação ao cliente pelo robô. O avanço de agora já pediu o MESMO aviso (o "pronto
     // para retirar" da retirada): o botão não pede outro no mesmo segundo — o cliente recebia dois (noite de 22/12/2026,
     // ERR-1898). O "Avisar pronto" de um pedido que JÁ estava pronto é o lembrete de propósito: esse sai.

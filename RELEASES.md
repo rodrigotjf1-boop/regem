@@ -22,6 +22,15 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O cliente cancela sozinho só até 20 minutos em produção, e o atendente depois da noite de 27/12 (29/12; sem migration; instruções do atendente
+  .f101) — depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) regra do dono: o cliente cancela pelo atendente com o pedido em análise ou em
+  produção há até 20 minutos; passou disso, a cozinha segura o pedido e o caso vai para a equipe (Atendimento), que cancela ou segue; (2) a mudança pedida segundos
+  depois do pedido espera ele entrar (até 40 segundos) e a conferência sai na mesma conversa, no lugar de "mande de novo daqui a pouquinho"; (3) o atendente vê as mudanças
+  que o cliente já fez, com o desfecho, e não volta atrás quando o total já conta com elas; (4) o nome de uma ladeira ou de um morro não é recusado antes de ele perguntar em
+  que bairro fica; (5) "Pix 20 e o resto em dinheiro" na montagem recebe o caminho inteiro; (6) a frase em inglês que escapa não sai.
+  **No servidor da loja (pede o `.zip` ou o `.exe`):** o "Avisar pronto" de Balcão › Retirada / Encomendas não manda outro aviso igual nos 2 minutos seguintes ao "Pronto" ou
+  ao toque anterior, e a tela diz isso. Até lá, na loja com servidor o botão segue como estava.
+
 - **Dados pessoais e câmeras da loja, fases CD2 a CD4: as câmeras de cada loja, a folha do que ela guarda, o caso do que sumiu ou vazou, e o pedido pela
   conversa (28/12; mig 634, só nuvem; instruções do atendente .f100) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, sem chave para ligar, e a
   loja não instala nada por causa dela.** **A 634 entra na nuvem ANTES do merge:** o cardápio digital lê três colunas novas de `dados_ajuste`. No servidor da loja

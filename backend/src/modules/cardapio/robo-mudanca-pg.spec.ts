@@ -145,7 +145,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       }
     });
 
+  const esperaDeFabrica = { ...RoboPedidoService.ESPERA_DE_ENTRAR };
   beforeAll(async () => {
+    RoboPedidoService.ESPERA_DE_ENTRAR = { ...esperaDeFabrica, totalMs: 0 }; // a espera do pedido que entra tem o teste dela
     process.env.BOT_RESOLVER_SECRET = SENHA;
     delete process.env.EDGE_MODE; // como NUVEM (o jest do CI roda sem EDGE_MODE — V44)
     delete process.env.OSRM_URL; // a distância do caso em linha reta (sem rede)
@@ -739,6 +741,62 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     // A situação sobe: muda por aqui.
     await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
     expect(await visao()).toMatchObject({ podeMudar: true, situacao: 'em produção' });
+  });
+
+  // As noites de 26 a 28/12/2026: quatro clientes pediram o troco 15 a 50 segundos depois de pedir e ouviram "mande de novo daqui a
+  // pouquinho"; um não voltou, e o entregador saiu sem o troco.
+  it('a mudança pedida segundos depois do pedido: o Regem espera ele entrar e manda a conferência; o de minutos atrás não espera', async () => {
+    expect(esperaDeFabrica).toEqual({ totalMs: 40_000, cadaMs: 3_000, ateMin: 3 }); // cabe nos 75 s da resposta
+    const l = await loja();
+    const p = await pedidoAceito(l, { troco: 100, semAviso: true });
+    await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
+    const c = await l.ctx();
+    RoboPedidoService.ESPERA_DE_ENTRAR = { totalMs: 6_000, cadaMs: 150, ateMin: 3 };
+    try {
+      const mudou = robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' });
+      await new Promise((ok) => setTimeout(ok, 700));
+      expect(l.doCliente()).toHaveLength(0); // ainda esperando
+      await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
+      expect(await mudou).toMatchObject({ ok: true });
+      expect(ultimo().texto).toContain('Mudança no pedido nº 57');
+
+      // Não entrou no tempo da espera: a recusa de sempre.
+      await robo.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
+      await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
+      RoboPedidoService.ESPERA_DE_ENTRAR = { totalMs: 500, cadaMs: 150, ateMin: 3 };
+      expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: false, motivo: 'chegando' });
+
+      // Feito há mais de 3 minutos e ainda "novo" (a loja que aceita à mão): responde na hora, sem segurar o cliente.
+      await q(`update pedido_externo set criado_em = now() - interval '4 minutes' where id = $1`, [p.id]);
+      RoboPedidoService.ESPERA_DE_ENTRAR = { totalMs: 60_000, cadaMs: 20_000, ateMin: 3 };
+      const antes = Date.now();
+      expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: false, motivo: 'chegando' });
+      expect(Date.now() - antes).toBeLessThan(10_000);
+    } finally {
+      RoboPedidoService.ESPERA_DE_ENTRAR = { ...esperaDeFabrica, totalMs: 0 };
+    }
+  });
+
+  // A noite de 27/12/2026: a Coca entrou, o total subiu, e o atendente voltou atrás porque a lista de itens ainda não a mostrava.
+  it('a mudança que já entrou vai com o pedido, com o desfecho; a da equipe e a de outro pedido não vão', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { troco: 100 });
+    const c = await l.ctx();
+    const visao = async () => ((await robo.ver(c)) as any).pedidoFeito;
+    expect(await visao()).not.toHaveProperty('mudancasDoCliente');
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: true });
+    expect(await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' })).toMatchObject({ ok: true });
+    const [m, ...resto] = (await visao()).mudancasDoCliente;
+    expect(resto).toEqual([]);
+    expect(m.mudanca).toMatch(/gua/i);
+    expect(m.pedidaAs).toMatch(/^\d\dh\d\d$/);
+    expect(m.situacao).toContain('já entrou no pedido: o total do pedido já conta com ela');
+    // A mudança que a equipe fez no painel não é "do cliente".
+    await q(
+      `insert into pedido_alteracao (id, tenant_id, pedido_id, origem, situacao, mudanca, pedido_do_cliente) values ($1,$2,$3,'equipe','aplicada','{}'::jsonb,'troca feita pela equipe')`,
+      [randomUUID(), l.t, p.id],
+    );
+    expect((await visao()).mudancasDoCliente).toHaveLength(1);
   });
 
   // A noite de 24/12/2026: a luz caiu com o pedido já na loja. A nuvem não aceita mais por ela (`delivery/pedido-na-loja.ts`), e
@@ -1453,6 +1511,35 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const quantos = l.doCliente().length;
       await roboCancela.avisarFimDasTravas(); // a outra volta (ou réplica): nada de novo
       expect(l.doCliente()).toHaveLength(quantos);
+    });
+
+    it('em produção há mais de 20 minutos (regra do dono, 29/12/2026): pergunta igual, a cozinha segura e só a equipe cancela', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const naCozinhaHa = (min: number) =>
+        q(`update pedido_externo set criado_em = now() - interval '2 hours', confirmado_em = now() - make_interval(mins => $2) where id = $1`, [p.id, min]);
+      const c = await l.ctx();
+      // Aos 19 o cliente pergunta; quando confirma, já passou dos 20: vale o relógio da confirmação.
+      await naCozinhaHa(19);
+      expect(await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito' })).toMatchObject({ ok: false, motivo: 'confirmar_cancelamento' });
+      await naCozinhaHa(21);
+      const r: any = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar: demorou' });
+      expect(r).toMatchObject({ ok: true, numero: '57', pausado: true, chamouEquipe: true });
+      expect(r.cancelado).toBeUndefined();
+      expect(await situacao(p.id)).toBe('confirmado'); // o cliente não cancela mais sozinho
+      expect(await q(`select quer, situacao from pedido_trava where pedido_id = $1`, [p.id])).toEqual([{ quer: 'Cancelar o pedido', situacao: 'ativa' }]);
+      const [caso] = await casos(p.id);
+      expect(caso).toMatchObject({ tipo: 'cancelamento', prioridade: 'urgente', pedido_numero: '57' });
+      expect(caso.mensagem).toContain('quer cancelar o pedido nº 57 (está em produção há mais de 20 minutos) — "demorou"');
+    });
+
+    it('aos 19 minutos em produção o cliente ainda cancela, mesmo com o pedido feito há mais tempo (o Pix que demorou a cair)', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await q(`update pedido_externo set criado_em = now() - interval '29 minutes', confirmado_em = now() - interval '19 minutes' where id = $1`, [p.id]);
+      const r: any = await roboCancela.mexerNosItens(await l.ctx(), { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' });
+      expect(r).toMatchObject({ ok: true, cancelado: true });
+      expect(await situacao(p.id)).toBe('cancelado');
     });
 
     it('pronto, esperando sair: a pausa mesmo com o ajuste ligado (CP-3); a equipe cancela e a pausa acaba', async () => {
