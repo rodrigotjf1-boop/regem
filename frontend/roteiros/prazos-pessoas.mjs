@@ -13,8 +13,9 @@
 //   de largura não fecha o diálogo (ERR-347); em volta da largura em que a tabela vira cartões, 1 px por vez, nenhuma barra (ERR-2031).
 // `ROTEIRO_SO=aRescisao,asFerias`: só esses blocos (para acertar uma tela).
 import { isDeepStrictEqual } from 'node:util';
-import { comALojaEscolhida, umaLinha } from './comum.mjs';
-import { alerta, ate, avisou, chega, conferencias, focoEm, semAvisos, sumiu } from './medidas.mjs';
+import { umaLinha } from './comum.mjs';
+import { alerta, ate, avisou, chega, conferencias, espacos as limpo, focoEm, semAvisos, sumiu } from './medidas.mjs';
+import { CHAVE, aViradaDaTabela, aparece, botao, campo, comeca, dialogo, elo, envios, grupo, inteiro, levou, marca, osBlocos, paginas, painel, quadro, semPedido, texto, ultimo } from './pecas-da-tela.mjs';
 import {
   AGORA, CENTRO, COMPROVANTE, DAVI_COM_DATA, GERENTE, HOJE, NORTE, PAPEL_LIDO, PAPEL_SEM_LER, PESSOA, PIN, PIN_BLOQUEADO, PRAZO, PRESIDENTE, R, SUPERVISAO, doGerente, filtrar, ligarServidor, servidor,
 } from './prazos-pessoas-simulada.mjs';
@@ -24,36 +25,12 @@ const TITULO = '#prazos-titulo';
 const SINDICATO = '#sindicato-titulo';
 const FOTOS = [375, 1280];
 
-const limpo = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
-const escapado = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s');
-/** O nome inteiro da peça: o espaço duro que vem depois do "R$" vale como espaço. */
-const inteiro = (t) => new RegExp(`^${escapado(t)}$`);
-const comeca = (t) => new RegExp(`^${escapado(t)}`);
-const painel = (page, nome) => page.getByRole('dialog', { name: inteiro(nome) });
-const quadro = (page, nome) => page.getByRole('region', { name: inteiro(nome) });
-const botao = (onde, nome) => onde.getByRole('button', { name: inteiro(nome) });
-const elo = (onde, nome) => onde.getByRole('link', { name: comeca(nome) });
-const marca = (onde, nome) => onde.getByRole('checkbox', { name: comeca(nome) });
-const campo = (onde, nome) => onde.getByLabel(nome, { exact: true });
-const grupo = (page, nome) => page.getByRole('group', { name: inteiro(nome) });
 const ficha = (page, nome) => page.locator('main [role="group"][aria-label="Situação"]').getByRole('button', { name: new RegExp(`^${nome} \\d+$`) });
-const aparece = (loc, prazo = 8000) => loc.first().waitFor({ state: 'visible', timeout: prazo }).then(() => true, () => false);
-const texto = (x) => umaLinha(JSON.stringify(x), 300);
 /** "2026-12-31" escrito como a tela escreve. */
 const dia = (iso) => iso.split('-').reverse().join('/');
 
 /** As leituras da lista (sem a gaveta, os dados e o resto). */
 const leituras = (S) => S.pedidos.filter((p) => /^GET \/prazos-pessoas(\?|$)/.test(p));
-const envios = (S, rota) => S.envios.filter((e) => e.rota === rota);
-const ultimo = (S, rota) => envios(S, rota).at(-1)?.corpo;
-const semPedido = (corpo) => {
-  if (!corpo) return corpo;
-  const { pedido, ...resto } = corpo;
-  return resto;
-};
-/** O último envio da rota levou este corpo (sem a chave do toque). Espera por ele. */
-const levou = (S, rota, corpo) => ate(() => isDeepStrictEqual(semPedido(ultimo(S, rota)), corpo));
-const CHAVE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const doPrazo = (apelido, acao = '') => `${TELA}/prazos/${PRAZO(apelido).id}${acao && `/${acao}`}`;
 
 const SITUACAO = { passou: 'Passou do dia seguro', chegando: 'Chegando', falta: 'Falta o dado', emdia: 'Em dia' };
@@ -76,14 +53,6 @@ const aGaveta = async (page, titulo) => {
 async function abrirPrazo(page, apelido, p = PRAZO(apelido)) {
   await botao(page.locator('main'), toqueDa(p)).first().click();
   return aGaveta(page, p.titulo);
-}
-/** O diálogo aberto por um botão; `espera`: o campo que chega depois de ler o servidor (o PIN). */
-async function dialogo(page, onde, toque, titulo, espera) {
-  await botao(onde, toque).first().click();
-  const d = painel(page, titulo);
-  await aparece(d);
-  if (espera) await aparece(d.locator(espera));
-  return d;
 }
 /** Abre "Antes de desligar", "Dados das pessoas" ou outra tela de dentro, pelo botão do alto da lista. */
 async function telaDeDentro(page, nome, caminho = `Prazos › ${nome}`) {
@@ -286,10 +255,11 @@ async function aRescisao({ abrir, fim, ok }) {
   ok((await sumiu(d)) && !(await botao(g, 'Exame feito').count()), 'rescisão: o botão do que já foi feito sai da gaveta');
   ok(await ate(() => leituras(S).length === 2), `rescisão: a lista é lida de novo — ${leituras(S).length}`);
 
-  // desfazer pelo histórico
+  // desfazer pelo histórico. O texto do passo vem da resposta: ele só diz o dia quando não é o da gravação.
   const passo = R['feito · exame_feito'].evento;
-  d = await dialogo(page, g, 'Desfazer: O exame de saída foi feito, no dia 28/12/2026', 'Desfazer esta anotação?');
-  ok((await chega(d, ['O exame de saída foi feito, no dia 28/12/2026', 'O prazo volta a contar como antes. As duas linhas ficam no histórico.'])).ok, 'rescisão: desfazer diz o que sai');
+  const feito = R['feito · exame_feito'].gaveta.historico.itens.find((x) => x.id === passo.id).texto;
+  d = await dialogo(page, g, `Desfazer: ${feito}`, 'Desfazer esta anotação?');
+  ok((await chega(d, [feito, 'O prazo volta a contar como antes. As duas linhas ficam no histórico.'])).ok, 'rescisão: desfazer diz o que sai');
   await botao(d, 'Desfazer').click();
   ok(await levou(S, `POST ${TELA}/eventos/${passo.id}/desfazer`, {}), 'rescisão: desfaz só aquela anotação');
   ok((await avisou(page, 'Desfeito. O prazo voltou a contar como antes.')) && (await aparece(botao(g, 'Exame feito'))), 'rescisão: e o botão volta');
@@ -830,8 +800,11 @@ async function osAjustes({ abrir, fim, ok }) {
   const chaveDo = (nome) => main.getByRole('switch', { name: inteiro(nome) });
   await page.locator('#prazos-abrir-ajustes').click();
   ok((await focoEm(page, 'prazos-ajustes-titulo')) && page.url().endsWith('?parte=ajustes'), 'ajustes: abrem com o cursor no título, e o endereço guarda a parte');
-  let t = await chega(main, ['Os avisos', 'Férias', 'Quem vê o quê', 'A contabilidade', 'Rita Moraes, Contábil Horizonte', 'Nunca é perguntado nem guardado', 'Sempre com o PIN', 'Sempre na lista']);
-  ok(t.ok, `ajustes: os quatro grupos, com o que não se desliga — faltou ${t.faltam.join(' | ')}`);
+  let t = await chega(main, ['Os avisos', 'Eles saem pelo Mister, no WhatsApp de quem se ligou a ele.', 'Férias', 'Gorjeta', 'Quem vê o quê', 'A contabilidade', 'Rita Moraes, Contábil Horizonte', 'Nunca é perguntado nem guardado', 'Sempre com o PIN', 'Só você, com o PIN']);
+  ok(t.ok, `ajustes: os cinco grupos, com o que não se desliga — faltou ${t.faltam.join(' | ')}`);
+  const diaSeguro = (p) => grupo(p, 'Último dia seguro da rescisão e das férias');
+  t = await chega(diaSeguro(page), ['Ligado', 'Muda em Mister › Avisos e relatórios']);
+  ok(t.ok && (await elo(diaSeguro(page), 'Mister › Avisos e relatórios').getAttribute('href')) === '/mister?parte=avisos', `ajustes: o último dia seguro, como está no Mister, com o caminho — faltou ${t.faltam.join(' | ')}`);
   await page.locator(AJUSTE('primeiroAvisoDeFerias')).selectOption('120');
   await chaveDo('Lembrar do reajuste').click();
   ok((await chega(main, ['2 alterações ainda não salvas'])).ok && !S.envios.length, 'ajustes: conta o que mudou, sem gravar');
@@ -862,6 +835,13 @@ async function osAjustes({ abrir, fim, ok }) {
   await botao(b.page.locator('main'), 'Tentar de novo').click();
   ok((await chega(b.page.locator('main'), ['Ninguém no cadastro ainda'])).ok, 'ajustes: sem contador no cadastro, diz que falta');
   await fim('ajustes sem contador', b);
+
+  // o aviso que a empresa desligou no Mister e, se um dia ele não se desligar, o cadeado no lugar do caminho
+  for (const [nome, frase, caminhos] of [['ajustes · aviso desligado', 'Desligado', 1], ['ajustes · sempre avisa', 'Sempre avisa', 0]]) {
+    const x = await abrir(1280, { S: servidor({ ajustes: nome }), caminho: `${TELA}?parte=ajustes`, espera: '#prazos-ajustes-titulo' });
+    ok((await chega(diaSeguro(x.page), [frase])).ok && (await diaSeguro(x.page).getByRole('link').count()) === caminhos, `${nome}: o último dia seguro diz "${frase}"`);
+    await fim(nome, x);
+  }
 
   const c = await abrir(1280, { S: doGerente(), token: GERENTE, caminho: `${TELA}?parte=ajustes`, espera: 'main' });
   ok((await chega(c.page.locator('main'), ['Estes ajustes são do presidente'])).ok && !c.S.doPresidente.length, 'ajustes: o gerente não os abre nem os pede');
@@ -1356,85 +1336,16 @@ async function oLayout({ abrir, fim, ok, foto, larguras }) {
 }
 
 // ── a virada da tabela para os cartões, 1 px por vez (ERR-2031) ──────────────────────────
-/** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? */
-const formaDaLista = (page) =>
-  page.evaluate(
-    () =>
-      new Promise((pronto) => {
-        const ver = () =>
-          pronto({
-            tabela: !!document.querySelector('main table'),
-            rolam: [...document.querySelectorAll('main *')]
-              .filter((el) => el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
-              .map((el) => `${el.tagName.toLowerCase()} ${el.scrollWidth}>${el.clientWidth}`),
-          });
-        requestAnimationFrame(() => requestAnimationFrame(ver));
-      }),
-  );
 async function aVirada({ abrir, fim, ok }) {
   for (const [nome, caminho, espera] of [['prazos', TELA, TITULO], ['sindicato', `${TELA}?parte=sindicato`, SINDICATO]]) {
     const a = await abrir(1720, { caminho, espera });
-    const { page } = a;
-    await aparece(page.locator('main table'));
-    const rolaram = [];
-    const em = async (w) => {
-      await page.setViewportSize({ width: w, height: 900 });
-      let f = await formaDaLista(page);
-      // A barra do instante antes da medida não conta: ela tem de sumir.
-      for (let i = 0; i < 20 && f.rolam.length; i++) {
-        await page.waitForTimeout(25);
-        f = await formaDaLista(page);
-      }
-      if (f.rolam.length) rolaram.push(`${w}: ${f.rolam[0]}`);
-      return f.tabela;
-    };
-    const viradas = [];
-    let antes = await em(1720);
-    for (let w = 1712; w >= 320; w -= 8) {
-      const agora = await em(w);
-      if (agora !== antes) viradas.push(w);
-      antes = agora;
-    }
-    for (const v of viradas) for (let w = v + 10; w >= v - 2; w--) await em(w);
-    ok(viradas.length > 0, `virada, ${nome}: a tabela vira cartões (em ${viradas.join(', ') || 'nenhuma largura'})`);
-    ok(!rolaram.length, `virada, ${nome}: em volta da mudança, 1 px por vez, nenhuma barra ${rolaram.slice(0, 5).join(' | ')}`);
+    await aViradaDaTabela(a.page, ok, nome);
     await fim(`virada, ${nome}`, a);
   }
 }
 
+const BLOCOS = [aSimulacao, aLista, osEstados, asGavetas, aRescisao, aExperiencia, oQueFecha, asFerias, aLicenca, osDados, antesDeDesligar, osAjustes, oSindicato, oPapelEOPiso, oGerente, oMenu, oEspelho, aVirada, oLayout];
 export default async function roteiroDosPrazos({ nav, base, ok, foto, larguras }) {
-  /** Abre a página com a API simulada e o relógio parado no dia do exemplo. `S` guarda o que a tela pediu. */
-  async function abrir(w, { S = servidor(), token = PRESIDENTE, caminho = TELA, espera = TITULO } = {}) {
-    const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
-    await comALojaEscolhida(ctx, CENTRO);
-    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
-    // O papel chama a impressão sozinho: aqui só se anota que chamou.
-    await ctx.addInitScript(() => {
-      window.print = () => {
-        window.__imprimiu = true;
-      };
-    });
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(15_000);
-    await page.clock.setFixedTime(AGORA);
-    const erros = [];
-    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
-    await ligarServidor(page, S);
-    await page.goto(base + caminho);
-    await page.waitForSelector(espera);
-    return { ctx, page, S, erros };
-  }
-  /** Fecha a página: nenhum erro nela, e nenhuma chamada que o servidor de exemplo não tenha gravado. */
-  async function fim(r, { ctx, S, erros }) {
-    ok(!erros.length, `${r}: sem erro na página${erros.length ? ` — ${umaLinha(erros[0])}` : ''}`);
-    ok(!S.desconhecidos.length, `${r}: nenhuma chamada sem resposta gravada${S.desconhecidos.length ? ` — ${S.desconhecidos.join(' | ')}` : ''}`);
-    await ctx.close();
-  }
-  const pecas = { abrir, fim, ok, foto, larguras };
-  const so = (process.env.ROTEIRO_SO ?? '').split(',').filter(Boolean);
-  // O bloco que para vira falha dele e não esconde os outros.
-  for (const bloco of [aSimulacao, aLista, osEstados, asGavetas, aRescisao, aExperiencia, oQueFecha, asFerias, aLicenca, osDados, antesDeDesligar, osAjustes, oSindicato, oPapelEOPiso, oGerente, oMenu, oEspelho, aVirada, oLayout]) {
-    if (so.length && !so.includes(bloco.name)) continue;
-    await bloco(pecas).catch((e) => ok(false, `${bloco.name}: o bloco parou — ${umaLinha(e?.message ?? e, 420)}`));
-  }
+  const padrao = { servidor, token: PRESIDENTE, caminho: TELA, espera: TITULO };
+  await osBlocos(BLOCOS, { ...paginas({ nav, base, ok, ligar: ligarServidor, loja: CENTRO, agora: AGORA, padrao }), ok, foto, larguras });
 }

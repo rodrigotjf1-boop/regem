@@ -22,6 +22,15 @@ import { doErro, useEnvio } from './use-envio';
 
 const LIMITE = 1000;
 
+/** O recado pronto, sem o assunto: quem o abriu sabe qual é. */
+type RecadoPronto = Omit<RecadoNaTela, 'assunto'>;
+/** De onde vem a mensagem e por onde ela é confirmada. `qual`: o que identifica este recado, na chave do toque. */
+export interface PortaDoRecado<R extends { whatsapp: string }> {
+  qual: object;
+  ler: () => Promise<RecadoPronto>;
+  mandar: (c: { texto: string; versao: string; pin: string; pedido: string }) => Promise<R>;
+}
+
 /** Depois do sim: a conversa abre pelo toque da pessoa (aberta sozinha depois da resposta, o navegador barra). */
 function Mandado({ whatsapp, aoFechar }: { whatsapp: string; aoFechar: () => void }) {
   return (
@@ -49,7 +58,7 @@ function Mandado({ whatsapp, aoFechar }: { whatsapp: string; aoFechar: () => voi
   );
 }
 
-function Quadro({ q, primeiro, voltarPara, aoFechar, aoMandar }: { q: QualRecado; primeiro: RecadoNaTela; voltarPara?: string; aoFechar: () => void; aoMandar: (g: GavetaDoPrazo | null) => void }) {
+function Quadro<R extends { whatsapp: string }>({ porta, primeiro, voltarPara, aoFechar, aoMandar }: { porta: PortaDoRecado<R>; primeiro: RecadoPronto; voltarPara?: string; aoFechar: () => void; aoMandar: (r: R) => void }) {
   const p = usePin(apiPrazos.pin);
   const envio = useEnvio(p);
   const [r, setR] = useState(primeiro);
@@ -85,15 +94,15 @@ function Quadro({ q, primeiro, voltarPara, aoFechar, aoMandar }: { q: QualRecado
   const enviar = () => {
     if (!limpo || !p.completo) return;
     void envio.mandar(
-      { ...q, texto: limpo, versao: r.versao },
-      (pedido) => apiPrazos.mandarRecado({ ...q, texto: limpo, versao: r.versao, pin: p.pin, pedido }),
+      { ...porta.qual, texto: limpo, versao: r.versao },
+      (pedido) => porta.mandar({ texto: limpo, versao: r.versao, pin: p.pin, pedido }),
       (f) => {
         setMandado(f.whatsapp);
-        aoMandar(f.gaveta);
+        aoMandar(f);
       },
       (e) => {
         // A mensagem ou o contato mudou no meio: a nova aparece no lugar, e nada saiu.
-        const agora = doErro<{ recado: RecadoNaTela }>(e).recado;
+        const agora = doErro<{ recado: RecadoPronto }>(e).recado;
         if (e.code !== 'RECADO_MUDOU' || !agora) return false;
         setR(agora);
         setTexto(agora.texto);
@@ -128,9 +137,10 @@ function Quadro({ q, primeiro, voltarPara, aoFechar, aoMandar }: { q: QualRecado
   );
 }
 
-export function DialogoDoRecado({ q, voltarPara, aoFechar, aoMandar }: { q: QualRecado; voltarPara?: string; aoFechar: () => void; aoMandar?: (g: GavetaDoPrazo | null) => void }) {
-  const leitura = useLeitura<RecadoNaTela>(() => apiPrazos.recado(q), 0, 'Não consegui preparar o recado agora. Nada foi mandado.');
-  if (leitura.l.tipo === 'ok') return <Quadro q={q} primeiro={leitura.l.v} voltarPara={voltarPara} aoFechar={aoFechar} aoMandar={(g) => aoMandar?.(g)} />;
+/** O recado de qualquer parte de Prazos e sindicato: a mesma conferência, o mesmo PIN e a mesma conversa aberta no fim. */
+export function RecadoPelaPorta<R extends { whatsapp: string }>({ porta, voltarPara, aoFechar, aoMandar }: { porta: PortaDoRecado<R>; voltarPara?: string; aoFechar: () => void; aoMandar?: (r: R) => void }) {
+  const leitura = useLeitura<RecadoPronto>(porta.ler, 0, 'Não consegui preparar o recado agora. Nada foi mandado.');
+  if (leitura.l.tipo === 'ok') return <Quadro porta={porta} primeiro={leitura.l.v} voltarPara={voltarPara} aoFechar={aoFechar} aoMandar={(r) => aoMandar?.(r)} />;
   return (
     <Dialogo
       titulo="Recado à contabilidade"
@@ -153,5 +163,16 @@ export function DialogoDoRecado({ q, voltarPara, aoFechar, aoMandar }: { q: Qual
         </div>
       )}
     </Dialogo>
+  );
+}
+
+export function DialogoDoRecado({ q, voltarPara, aoFechar, aoMandar }: { q: QualRecado; voltarPara?: string; aoFechar: () => void; aoMandar?: (g: GavetaDoPrazo | null) => void }) {
+  return (
+    <RecadoPelaPorta
+      porta={{ qual: q, ler: () => apiPrazos.recado(q), mandar: (c) => apiPrazos.mandarRecado({ ...q, ...c }) }}
+      voltarPara={voltarPara}
+      aoFechar={aoFechar}
+      aoMandar={(r) => aoMandar?.(r.gaveta)}
+    />
   );
 }

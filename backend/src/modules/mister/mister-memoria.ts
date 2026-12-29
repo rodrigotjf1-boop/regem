@@ -50,13 +50,20 @@ export const RECUSAS_DA_MEMORIA = {
   pessoa: 'Sem telefone, e-mail ou documento: dado de pessoa não fica na memória.',
   segredo: 'Senha, código, PIN ou chave não ficam na memória.',
   caixa: 'Saldo e folha não ficam na memória: informe na conversa, que eu guardo com a data e só o presidente vê.',
+  saude: 'Gravidez, doença e o motivo de um afastamento não ficam anotados. Do Regem, só até quando a pessoa tem proteção, sem o motivo: o presidente anota em Pessoas › Prazos e sindicato.',
 } as const;
+
+// D5 (28/12/2026), só com os prazos das pessoas ligados: a saúde de alguém não tem lugar no Regem. "Alergia" fica de fora, porque é do
+// cardápio; "afastada por 15 dias" é tempo, e não motivo.
+const SAUDE_DE_ALGUEM =
+  /\b(gravida|gravidez|engravid\w+|(esta|ficou|e) gestante|doente|doenca(?! transmitid)|adoec\w+|cancer|depressao|burnout|cirurgia|quimioterapia|hiv|licenca medica|(tem|com) deficiencia|deficiente (fisic|visual|auditiv|mental)\w*|afastad[oa]s? (por(?! \d)|porque|pel[oa])|afastamento (por(?! \d)|porque))\b/;
+export const falaDeSaude = (texto: string): boolean => SAUDE_DE_ALGUEM.test(texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase());
 
 /**
  * Confere a anotação antes de gravar: o texto limpo, ou o motivo da recusa. A mesma conferência vale para a tela e para
- * a conversa (a ferramenta `lembrar`).
+ * a conversa (a ferramenta `lembrar`). `semSaude`: os prazos das pessoas estão ligados.
  */
-export function conferirMemoria(v: unknown): { texto: string } | { erro: string } {
+export function conferirMemoria(v: unknown, { semSaude = false } = {}): { texto: string } | { erro: string } {
   const texto = textoDaMemoria(v);
   if (!texto) return { erro: RECUSAS_DA_MEMORIA.vazio };
   if (texto.length > TEXTO_DA_MEMORIA_MAX) return { erro: RECUSAS_DA_MEMORIA.longo };
@@ -65,6 +72,7 @@ export function conferirMemoria(v: unknown): { texto: string } | { erro: string 
   if (VALOR.test(texto)) return { erro: RECUSAS_DA_MEMORIA.valor };
   if (LINK.test(texto)) return { erro: RECUSAS_DA_MEMORIA.link };
   if (EMAIL.test(texto) || DADO_DE_PESSOA.test(texto) || temCnpjComLetrasNoTexto(texto)) return { erro: RECUSAS_DA_MEMORIA.pessoa };
+  if (semSaude && falaDeSaude(texto)) return { erro: RECUSAS_DA_MEMORIA.saude };
   return { texto };
 }
 

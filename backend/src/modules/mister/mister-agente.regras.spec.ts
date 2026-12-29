@@ -301,6 +301,8 @@ describe('Mister — o que o modelo recebe', () => {
       'certidoes_e_caixas',
       // Dados pessoais e câmeras da loja, fase CD4 (como a tela, sem chave de ambiente).
       'dados_e_cameras',
+      // Prazos das pessoas e gorjeta do mês, fase D5 (28/12): só vai à IA com `PRAZOS_DAS_PESSOAS=1`.
+      'prazos_das_pessoas',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',

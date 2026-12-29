@@ -231,9 +231,9 @@ describe('o reajuste e as respostas', () => {
   it('adiado: continua na lista, sai de quem pede você e volta no dia', () => {
     const adiado = { ...COM_VALORES, adiados: new Map([[so(pessoa('bruno'), 'ferias')[0].chave, daqui(1)]]) };
     const hoje = so(pessoa('bruno'), 'ferias', HOJE, adiado)[0];
-    expect([hoje.adiadoAte, hoje.situacao, pedeAgora(hoje, HOJE)]).toEqual([daqui(1), 'chegando', false]);
+    expect([hoje.adiadoAte, hoje.lembrarEm, hoje.situacao, pedeAgora(hoje, HOJE)]).toEqual([daqui(1), null, 'chegando', false]);
     const amanha = so(pessoa('bruno'), 'ferias', daqui(1), adiado)[0];
-    expect([amanha.adiadoAte, pedeAgora(amanha, daqui(1))]).toEqual([null, true]);
+    expect([amanha.adiadoAte, amanha.lembrarEm, pedeAgora(amanha, daqui(1))]).toEqual([null, daqui(1), true]);
   });
   it('o piso respondido não volta até a convenção mudar o piso', () => {
     const certo = { ...COM_VALORES, resolvidos: new Set(['piso:elisa:2026-03-01']) };

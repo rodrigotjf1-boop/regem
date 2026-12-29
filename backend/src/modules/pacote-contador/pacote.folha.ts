@@ -3,12 +3,12 @@
 import { EM_COLABORADORES } from '../agenda-obrigacoes/agenda-na-tela';
 import type { LinhaGuardada } from './pacote.correcao';
 import type {
-  Composta, Contexto, DiaIncompleto, DiaNoPonto, Falta, FatosEquipe, FatosGorjeta, FatosJornada, FatosPonto, JornadaDaPessoa, LinhaDaGaveta, Loja, MudancaDaEquipe,
-  PessoaNoPonto,
+  Composta, Contexto, DiaIncompleto, DiaNoPonto, Falta, FatosEquipe, FatosGorjeta, FatosJornada, FatosPonto, GorjetaAberta, GorjetaDaLoja, JornadaDaPessoa, LinhaDaGaveta, Loja,
+  MudancaDaEquipe, PessoaNoPonto,
 } from './pacote.fatos';
 import { linha, secao } from './pacote.fiscal';
 import { JORNADA_ATE } from './pacote.prazos';
-import { comMaiuscula, comoChamarCada, diaDoMes, diaEscrito, diasJuntos, emReais, horasEscritas, mesEscrito, nomes, nomesDeArquivo, quantos, type OndeFica } from './pacote.textos';
+import { comMaiuscula, comoChamarCada, diaBr, diaDoMes, diaEscrito, diasJuntos, emReais, horasEscritas, mesEscrito, nomes, nomesDeArquivo, quantos, type OndeFica } from './pacote.textos';
 
 export const EM_PONTO: OndeFica = { texto: 'Pessoas › Gerenciamento de ponto', rota: '/pessoas' };
 export const EM_ESCALAS: OndeFica = { texto: 'Escalas', rota: '/escala' };
@@ -104,21 +104,46 @@ export function ponto(f: FatosPonto, c: Contexto): Composta {
 
 // ─── Gorjeta ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+const FALTA_NA_GORJETA: Readonly<Record<GorjetaAberta['falta'], { frase: (doMes: string) => string; marca: string; acao: string }>> = {
+  regra: { frase: () => 'falta dizer como a gorjeta se divide', marca: 'Falta a regra', acao: 'Dizer a regra da gorjeta' },
+  fechar: { frase: (doMes) => `${doMes} ainda não foi fechado`, marca: 'Ainda não fechada', acao: 'Fechar a gorjeta' },
+};
+const comoFechou = (l: GorjetaDaLoja): string => `${l.regra}. Fechada em ${diaBr(l.dia)}${l.por ? `, por ${l.por}` : ''}`;
+
 export function gorjeta(f: FatosGorjeta, c: Contexto, onde: OndeFica | null): Composta {
   const doMes = mesEscrito(c.mes);
+  // Na empresa de uma loja só, o nome dela não diz nada.
+  const varias = c.lojas.length > 1;
+  const daLoja = (loja: Loja, frase: string): string => (varias ? `${loja.nome}: ${frase}` : comMaiuscula(frase));
+  const fica = f.porLoja.reduce((s, l) => s + l.fica, 0);
+  const falta = f.abertas.find((a) => a.falta === 'fechar') ?? f.abertas[0];
   return {
     id: 'gorjeta', ligada: true,
-    vai: [emReais(f.taxaDeServico), 'A parte de cada pessoa'],
-    faltas: f.fechada ? [] : [{ chave: 'gorjeta|fechar', lojaId: null, onde, texto: `${comMaiuscula(doMes)} ainda não foi fechado` }],
+    vai: f.taxaDeServico || f.porLoja.length ? [emReais(f.taxaDeServico), 'A parte de cada pessoa'] : ['Sem taxa de serviço', `Nenhuma conta de ${doMes} teve`],
+    faltas: f.abertas.map((a): Falta => ({ chave: `gorjeta|${a.falta}|${a.loja.id}`, lojaId: a.loja.id, onde, texto: daLoja(a.loja, FALTA_NA_GORJETA[a.falta].frase(doMes)) })),
     secoes: [
       secao('A conta', [
         linha(`Taxa de serviço de ${doMes}`, { centavos: f.taxaDeServico }),
-        linha('A divisão', { marca: f.fechada ? { tom: 'ok', texto: 'Fechada' } : { tom: 'ouro', texto: 'Ainda não fechada' } }),
+        ...(fica ? [linha('Fica na loja, para os encargos', { centavos: fica })] : []),
+        ...(f.porLoja.length || f.abertas.length
+          ? [linha('A divisão', {
+              marca: f.fechada ? { tom: 'ok', texto: 'Fechada' } : { tom: 'ouro', texto: 'Ainda não fechada' }, detalhe: !varias && f.porLoja.length ? comoFechou(f.porLoja[0]) : null,
+            })]
+          : []),
       ]),
-      secao('O que vai', [], 'A parte de cada pessoa e a regra usada. A contabilidade põe no contracheque.'),
+      ...(varias && f.porLoja.length
+        ? [secao('Para a equipe de cada loja', [
+            ...f.porLoja.map((l) => linha(l.loja.nome, { centavos: l.dividido, detalhe: comoFechou(l) })),
+            ...f.abertas.map((a) => linha(a.loja.nome, { marca: { tom: 'ouro', texto: FALTA_NA_GORJETA[a.falta].marca } })),
+          ])]
+        : []),
+      secao('O que vai', [], [
+        'A parte de cada pessoa e a regra usada. A contabilidade põe no contracheque.',
+        ...(f.semLoja ? [`${emReais(f.semLoja)} entraram em contas sem a loja gravada, e não estão na parte de ninguém.`] : []),
+      ].join(' ')),
     ],
     arquivos: f.pessoas.length ? [{ tipo: 'gorjeta', alvo: null, lojaId: null, nome: 'gorjeta-por-pessoa.xlsx', detalhe: 'A parte de cada um e a regra da divisão' }] : [],
-    acao: f.fechada || !onde ? null : { texto: 'Fechar a gorjeta', onde },
+    acao: falta && onde ? { texto: FALTA_NA_GORJETA[falta.falta].acao, onde } : null,
     linhas: [
       { c: 'taxa', o: 'Taxa de serviço', v: emReais(f.taxaDeServico), n: { centavos: f.taxaDeServico } },
       ...f.pessoas.map((p): LinhaGuardada => ({ c: p.id, p: p.id, l: p.loja.id, o: 'gorjeta', v: emReais(p.centavos), n: { centavos: p.centavos } })),

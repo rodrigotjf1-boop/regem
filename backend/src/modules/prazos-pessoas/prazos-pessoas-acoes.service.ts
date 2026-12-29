@@ -8,7 +8,7 @@ import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from '../
 import { anotarLicenca } from './datas-da-pessoa.gravacao';
 import { colunasDoEvento, comoEvento } from './detalhes-da-gaveta';
 import { dialogoDa, eventoDa, O_QUE_GRAVA } from './dialogos-da-gaveta';
-import { AdiarDto, AnotarDto, DecidirDto, DesfazerFeriasDto, exigirSemCorpo, NasceuDto, PagamentoDto } from './dto/prazos-pessoas.dto';
+import { AdiarDto, AnotarDto, DecidirDto, DesfazerFeriasDto, exigirSemCorpo, NasceuDto, PagamentoDto, type DecisaoDaExperiencia } from './dto/prazos-pessoas.dto';
 import { doMesmoToque, gravarEvento, linhaDoEvento, pedidoUsado, type NovoEvento } from './eventos.gravacao';
 import { tirarFerias } from './ferias.gravacao';
 import { ACOES_DA_GERENCIA, type ChaveDaAcao } from './gaveta-do-prazo';
@@ -86,6 +86,16 @@ export class PrazosPessoasAcoesService {
     exigirPresidente(u);
     const { decisao, dia, pin, versao, pedido } = lerPelaPorta(DecidirDto, corpo);
     return this.fazer(u, unidade, id, { chave: decisao, dito: dia ?? null, pin, versao, pedido }, agora);
+  }
+
+  /** A decisão de quem já confirmou com o PIN de aprovação na página do Mister. As conferências são as mesmas (V169). */
+  async decidirAutorizado(
+    u: AuthUser, unidade: string | null, id: string, { decisao, dia, versao, pedido }: { decisao: DecisaoDaExperiencia; dia: string | null; versao: string; pedido: string },
+    agora = new Date(),
+  ): Promise<Feito> {
+    this.exigirQuemMexe(u);
+    exigirPresidente(u);
+    return this.fazer(u, unidade, id, { chave: decisao, dito: dia, versao, pedido }, agora);
   }
 
   /** "Já paguei" a rescisão, com o comprovante. Sem ele o prazo continua aberto, e dá para mandá-lo depois. */

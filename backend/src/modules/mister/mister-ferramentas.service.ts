@@ -742,6 +742,8 @@ export class MisterFerramentasService {
         return this.certidoesECaixas ? this.certidoesECaixas(e, en, loja) : Promise.resolve(recusa('As certidões e as caixas do governo ainda não estão disponíveis neste servidor.'));
       case 'dados_e_cameras':
         return this.dadosECameras ? this.dadosECameras(e, en, loja) : Promise.resolve(recusa('Os dados e as câmeras da loja ainda não estão disponíveis neste servidor.'));
+      case 'prazos_das_pessoas':
+        return this.prazosDasPessoas ? this.prazosDasPessoas(e, en, loja) : Promise.resolve(recusa('Os prazos da equipe ainda não estão disponíveis neste servidor.'));
       case 'conciliacao_do_periodo':
         return this.conciliacao(e, en, loja);
       case 'contas_a_pagar_e_receber':
@@ -1001,6 +1003,11 @@ export class MisterFerramentasService {
   private dadosECameras: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarDadosECameras(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.dadosECameras = f;
+  }
+  // Prazos das pessoas e gorjeta do mês, fase D5: a consulta `prazos_das_pessoas`, pelo `MisterPrazosService`.
+  private prazosDasPessoas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarPrazosDasPessoas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.prazosDasPessoas = f;
   }
   // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
   private papeis:

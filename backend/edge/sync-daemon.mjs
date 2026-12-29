@@ -4571,6 +4571,14 @@ const SO_NUVEM = new Set([
   'prazo_pessoa_convencao_loja',
   'prazo_pessoa_ajuste',
   'prazo_pessoa_pin',
+  // A gorjeta do mês (fase D4, mig 636): como cada loja divide, os pontos de cada função, o mês fechado com a parte de cada um, o
+  // histórico e quem vê o quê. Só a nuvem soma a venda das duas pontas e lê o ponto oficial: a loja não tem estas tabelas.
+  'gorjeta_regra',
+  'gorjeta_funcao',
+  'gorjeta_fechamento',
+  'gorjeta_parte',
+  'gorjeta_evento',
+  'gorjeta_ajuste',
   // Saúde e segurança do trabalho (fase SS1, mig 632): os ajustes, a clínica de cada loja, o que cada grupo de funções pede, o grupo de
   // cada função, e de cada pessoa o exame (só a data), a mudança de função marcada, os treinos, o equipamento entregue, a foto do papel
   // assinado e a mensagem à clínica. Só a nuvem grava e lê: a pessoa confirma pelo Meu Dia ou pela página dela, também na nuvem.

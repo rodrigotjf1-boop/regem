@@ -35,6 +35,7 @@ const soResumo = (rotulo: string): ItemDaqui => ({
   rotulo, pergunta: rotulo, partes: [parteDaqui('resumo', 'O que diz', 'texto', null, MAX_DO_RESUMO)], precisa: (p) => !!p.resumo, texto: (p) => comMaiuscula(String(p.resumo)),
 });
 const porcento = (v: ValorDaParte): string => `${String(v).replace('.', ',')}%`;
+const PARTE_DA_GORJETA_NA_LOJA = 'gorjeta_loja';
 
 const DAQUI: Readonly<Record<string, ItemDaqui>> = {
   reajuste: {
@@ -54,6 +55,13 @@ const DAQUI: Readonly<Record<string, ItemDaqui>> = {
     partes: [parteDaqui('ate', 'Fazer até', 'dia'), parteDaqui('resumo', 'O que acontece sem ele', 'texto', null, MAX_DO_RESUMO)],
     precisa: (p) => !!p.ate,
     texto: (p) => `Até ${diaBr(String(p.ate))}${p.resumo ? `. ${comMaiuscula(String(p.resumo))}` : ''}`,
+  },
+  // O que o leitor traz da gorjeta é só o resumo em palavras. Este é o número que a divisão do mês usa (`gorjeta/regras-da-gorjeta.ts`).
+  [PARTE_DA_GORJETA_NA_LOJA]: {
+    rotulo: 'Parte da gorjeta na loja', pergunta: 'Parte da gorjeta que a loja pode guardar',
+    partes: [parteDaqui('porcento', 'Até quanto, em %', 'inteiro', 1, 33)],
+    precisa: (p) => p.porcento !== null,
+    texto: (p) => `Até ${porcento(p.porcento)}, para os encargos`,
   },
   quebra_material: soResumo('Quebra de material'),
   contribuicao: soResumo('Contribuição'),
@@ -200,7 +208,7 @@ export function itensDaConvencao(doPapel: readonly CampoLido[], digitados: reado
 }
 
 /** O que a gerência lê da convenção: o que ela manda na rotina da loja. Piso, reajuste, multa e o que estiver escrito em reais são do presidente. */
-const DA_GERENCIA = /^(?:vig|homologacao|cadastro|atest|gorj|quebra_material|uniforme|refeicao|seguro_vida|quebra_caixa|esc_.+)$/;
+const DA_GERENCIA = /^(?:vig|homologacao|cadastro|atest|gorj|gorjeta_loja|quebra_material|uniforme|refeicao|seguro_vida|quebra_caixa|esc_.+)$/;
 const EM_REAIS = /R\$|\breais\b|\d,\d{2}(?!\d)/i;
 export const soOQueAGerenciaVe = (itens: readonly ItemDaConvencao[]): ItemDaConvencao[] =>
   itens.filter((i) => DA_GERENCIA.test(i.chave) && !EM_REAIS.test(i.texto)).map((i) => (i.trecho && EM_REAIS.test(i.trecho) ? { ...i, trecho: null } : i));
@@ -234,6 +242,8 @@ export interface ValoresDaConvencao {
   multa: number | null;
   /** Mais de tantos anos de casa homologa no sindicato. Zero: toda saída. */
   homologaDepoisDe: number | null;
+  /** Quanto da gorjeta a loja pode guardar, em %. Nulo: a cláusula não está marcada. */
+  gorjetaNaLoja: number | null;
   pisos: PisoDaConvencao[];
 }
 
@@ -245,11 +255,13 @@ export function valoresDaConvencao(itens: readonly ItemDaConvencao[]): ValoresDa
   const { inicio, fim, dataBaseDia: dia, dataBaseMes: mes } = partes('vig');
   const multa = partes('multa');
   const { anos } = partes('homologacao');
+  const { porcento: naLoja } = partes(PARTE_DA_GORJETA_NA_LOJA);
   return {
     inicio: texto(inicio), fim: texto(fim),
     dataBase: typeof dia === 'number' && typeof mes === 'number' ? { dia, mes } : null,
     multa: multa.por === 'trabalhador' ? centavos(multa.valor) : null,
     homologaDepoisDe: typeof anos === 'number' ? anos : null,
+    gorjetaNaLoja: typeof naLoja === 'number' ? naLoja : null,
     pisos: itens.flatMap((i) => {
       const valor = i.chave.startsWith('piso_') ? centavos(i.partes.valor) : null;
       return valor === null ? [] : [{ chave: i.chave, funcao: String(i.partes.funcao ?? ''), nome: i.rotulo, centavos: valor, especial: centavos(i.partes.especial), onde: i.onde }];

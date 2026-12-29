@@ -215,6 +215,8 @@ describe('o teste não fica vermelho por sorte: número curto não se procura em
     expect(semSorteio(sorteado)).toBe('{"versao":"<resumo>","loja_id":"<uuid>","gerado_em":"<hora>","do_banco":"<hora>"}');
     expect(semSorteio(JSON.stringify(sorteado))).toBe(semSorteio(sorteado));
     expect(semSorteio(undefined)).toBe('');
+    // O resumo cortado, como a versão que a tela devolve; o CNPJ com letras tem 14, e continua à vista.
+    expect(semSorteio({ versao: '9c45000e1b7a4f02', outra: 'a1b2c345000d5e6f70819a2b', cnpj: '12ABC34501DE35' })).toBe('{"versao":"<resumo>","outra":"<resumo>","cnpj":"12ABC34501DE35"}');
 
     expect(semSorteio({ preco_centavos: 4550, preco: '45.50', telefone: '9999999999' })).toBe('{"preco_centavos":4550,"preco":"45.50","telefone":"9999999999"}');
     // O código de barras (44 algarismos) não é um resumo.

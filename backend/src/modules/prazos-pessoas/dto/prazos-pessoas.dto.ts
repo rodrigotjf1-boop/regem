@@ -69,10 +69,11 @@ import { FERIAS } from '../regras-dos-prazos';
 // |                                      |                                     | afastamentoCom? | 10 ou 13                                |
 // |                                      |                                     | feriasJuntas? | 0 (sem limite), 1 ou 2                    |
 // |                                      |                                     | lembrarDoReajuste?, mostrarOsMeses?, gerenciaVe?, prepararRecado? | sim ou não |
+// |                                      |                                     | gorjetaPessoaVe?, gorjetaGerenciaVe? | sim ou não         |
 
-const lista = (l: readonly string[]) => l as unknown as string[];
-const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
-const VERSAO = /^[0-9a-f]{24}$/;
+export const lista = (l: readonly string[]) => l as unknown as string[];
+export const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
+export const VERSAO = /^[0-9a-f]{24}$/;
 
 /** Um dia que existe no calendário (o `Date.parse` aceita 30/02). */
 const Dia = (): PropertyDecorator => (alvo, campo) =>
@@ -185,6 +186,12 @@ export class SalvarAjustesDto implements Partial<AjustesDosPrazos> {
 
   @SimOuNao('prepararRecado')
   prepararRecado?: boolean;
+
+  @SimOuNao('gorjetaPessoaVe')
+  gorjetaPessoaVe?: boolean;
+
+  @SimOuNao('gorjetaGerenciaVe')
+  gorjetaGerenciaVe?: boolean;
 }
 
 // ─── O que se faz na gaveta ─────────────────────────────────────────────────────────────
@@ -194,9 +201,10 @@ export const ANOTAVEIS = [
   'ja_avisei', 'turnos_cobertos', 'salario_certo', 'reajuste_feito', 'papel_entregue', 'ferias_pagas', 'segue', 'fica', 'virou_normal', 'conta_chegou', 'exame_feito', 'papeis_entregues',
 ] as const;
 export const DECISOES = ['renovar', 'renovou_a_tempo', 'encerrar'] as const;
+export type DecisaoDaExperiencia = (typeof DECISOES)[number];
 
 /** O que a pessoa viu, e a chave deste toque: a rede que repete não grava duas vezes (V141, V149). */
-class DoToque {
+export class DoToque {
   @Matches(VERSAO, { message: 'versao: a que a tela mostrou.' })
   versao!: string;
 
@@ -220,7 +228,7 @@ export class AdiarDto extends DoToque {
 
 export class DecidirDto extends DoToque {
   @IsIn(lista(DECISOES), { message: `decisao: uma destas: ${DECISOES.join(', ')}.` })
-  decisao!: (typeof DECISOES)[number];
+  decisao!: DecisaoDaExperiencia;
 
   @IsOptional()
   @Dia()

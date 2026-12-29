@@ -83,8 +83,18 @@ describe('Mister · ações — o catálogo e os canais', () => {
       // Dados pessoais e câmeras da loja, fase CD4 (28/12): do presidente e do gerente, na loja de cada um.
       'abrir_pedido_de_dados',
       'abrir_caso_de_vazamento',
+      // Prazos das pessoas e gorjeta do mês, fase D5 (28/12): as quatro que decidem sobre alguém ou mexem com dinheiro são só do presidente.
+      'prazo_anotar',
+      'prazo_decidir',
+      'prazo_ferias',
+      'prazo_licenca',
+      'rescisao_paga',
+      'prazo_recado',
+      'gorjeta_fechar',
     ]);
     for (const a of ['abrir_pedido_de_dados', 'abrir_caso_de_vazamento'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'dados_da_loja', prazoMin: 10 });
+    for (const a of ['prazo_decidir', 'prazo_recado', 'gorjeta_fechar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'prazos', prazoMin: 15 });
+    for (const a of ['prazo_anotar', 'prazo_ferias', 'prazo_licenca', 'rescisao_paga'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'prazos' });
     for (const a of ['confirmar_notas', 'nao_conheco_nota', 'aceitar_diferenca', 'fechar_conciliacao'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', prazoMin: 15 });
     expect(ACOES.criar_tarefa).toMatchObject({ nivel: 'botao', permissao: 'checklist' });
     for (const a of ['corrigir_fiscal', 'corrigir_confirmados'] as const) expect(ACOES[a]).toMatchObject({ nivel: 'pin', permissao: 'conferencia_fiscal', prazoMin: 15 });

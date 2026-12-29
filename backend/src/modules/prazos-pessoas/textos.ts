@@ -1,11 +1,15 @@
 import { diaCurto } from '../../common/horario-da-data';
 import { diasEntre } from '../../common/regras-escala';
-import { CADASTRO_DO_CONTADOR, comMaiuscula, deFora, diaBr, diaComSemana, emReais, mesEscrito, noDia, nomes, plural } from '../fiscal-conferencia/fiscal-conferencia.textos';
+import {
+  CADASTRO_DO_CONTADOR, comMaiuscula, deFora, diaBr, diaComSemana, emReais, mesEscrito, noDia, nomes, plural, type OndeFica,
+} from '../fiscal-conferencia/fiscal-conferencia.textos';
 
 // AS PALAVRAS dos prazos das pessoas: a data como a pessoa lê, quanto falta e os caminhos do menu. As que já existiam vêm da conferência
 // fiscal; ninguém monta a frase de novo (V74).
 
 export { CADASTRO_DO_CONTADOR, comMaiuscula, deFora, diaBr, diaComSemana, diaCurto, emReais, mesEscrito, noDia, nomes, plural };
+
+export const NOS_AVISOS_DO_MISTER: OndeFica = { texto: 'Mister › Avisos e relatórios', rota: '/mister?parte=avisos' };
 
 export const SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'] as const;
 
