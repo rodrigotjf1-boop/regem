@@ -58,7 +58,7 @@ export function recusar(message: string, code: string, status: number = HttpStat
 }
 export const conflito = (message: string, code: string, details?: unknown) => new ConflictException({ message, code, ...(details ? { details } : {}) });
 export const naoAchei = (message: string, code: string) => new NotFoundException({ message, code });
-export const proibido = (message: string, code: string) => new ForbiddenException({ message, code });
+export const proibido = (message: string, code: string, details?: unknown) => new ForbiddenException({ message, code, ...(details ? { details } : {}) });
 
 /** Equipamento, hora e faixa são do gerente da loja e do presidente; medir é de quem está no turno. */
 export const podeMudar = (u: { categoria: string }): boolean => ehGestor(u.categoria);

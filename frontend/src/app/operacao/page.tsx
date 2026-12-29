@@ -32,6 +32,7 @@ import { PrecosSecao } from '@/components/estoque/precos-secao';
 import { EtiquetasSecao } from '@/components/estoque/etiquetas-secao';
 import { RecebimentoEmPartes } from '@/components/estoque/recebimento-em-partes';
 import { ValidadesSecao } from '@/components/estoque/validades-secao';
+import { ValidadesERecolhidos } from '@/components/seguranca-alimentos/validades-e-recolhidos';
 import { DesperdicioSecao } from '@/components/estoque/desperdicio-secao';
 import { VistoriasSecao } from '@/components/estoque/vistorias-secao';
 import { Shell } from '@/components/app-shell/shell';
@@ -249,14 +250,16 @@ export default function EstoquePage() {
 
         {/* ---------- VALIDADES ---------- */}
         {secao === 'validades' && (
-          <ValidadesSecao
-            itens={itens}
-            aoMudarEstoque={reload}
-            aoEtiquetar={(l) => {
-              setGerarPara(`lote:${l.id}`);
-              setSecao('etiquetas');
-            }}
-          />
+          <ValidadesERecolhidos>
+            <ValidadesSecao
+              itens={itens}
+              aoMudarEstoque={reload}
+              aoEtiquetar={(l) => {
+                setGerarPara(`lote:${l.id}`);
+                setSecao('etiquetas');
+              }}
+            />
+          </ValidadesERecolhidos>
         )}
 
         {/* ---------- ETIQUETAS DE VALIDADE ---------- */}

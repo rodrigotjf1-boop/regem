@@ -389,6 +389,11 @@ export class MisterAgenteService implements OnModuleInit {
       for (const m of fim.mensagens) {
         try {
           const texto = semLinksNoTexto(m.texto);
+          // S5: a planilha da cozinha, com o texto na legenda. O que a consulta respondeu à IA já está na conversa.
+          if (m.documento) {
+            await this.numero.enviarDocumento(ultima.telefone, m.documento.pdf, m.documento.nome, texto);
+            continue;
+          }
           await this.numero.enviar(ultima.telefone, m.botoes?.length ? { texto, botoes: m.botoes } : { texto }, m.memoria ? { ...guardar, texto: m.memoria } : guardar);
         } catch (e: any) {
           this.logger.warn(`mister: a mensagem da ação não saiu para ${mascarar(ultima.telefone)} (${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)})`);
@@ -470,7 +475,7 @@ export class MisterAgenteService implements OnModuleInit {
       links: { url: string; vence: Date }[];
       abrir: LinkParaAbrir[];
       graficos: PlanoDoGrafico[];
-      mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; memoria?: string }[];
+      mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; memoria?: string; documento?: { pdf: Buffer; nome: string } }[];
     }
   > {
     // O laço é o de `mister-laco.ts` (o mesmo da avaliação de regressão): aqui as portas são a IA da empresa, com o
@@ -494,7 +499,7 @@ export class MisterAgenteService implements OnModuleInit {
     // Versão 5, M5d.2: os gráficos que `mostrar_grafico` montou (não vão ao modelo; a imagem vai antes do texto).
     const graficos: PlanoDoGrafico[] = [];
     // Versão 6, M6g: as mensagens que uma ação manda depois da resposta (não vão ao modelo).
-    const mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; chave?: string; memoria?: string }[] = [];
+    const mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; chave?: string; memoria?: string; documento?: { pdf: Buffer; nome: string } }[] = [];
     // M2b: o texto no ar. A leitura que falha não segura a resposta: vai o texto do código (e o log diz por quê).
     const instrucoes = this.instrucoes
       ? await this.instrucoes.noAr().then(

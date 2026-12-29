@@ -409,6 +409,34 @@ export function falaDaPessoa(pergunta: unknown): string {
 }
 
 /**
+ * O que mostram as fotos que a PRÓPRIA pessoa mandou nesta pergunta, uma por foto (o resumo e a descrição). A foto encaminhada fica de fora:
+ * quem fotografou foi outra pessoa, em outra hora (V126). Serve para conferir de onde saiu um número, nunca como fala dela.
+ */
+export function fotosDaPessoa(pergunta: unknown): string[] {
+  const fotos: string[] = [];
+  let lida: string[] | null = null;
+  for (const linha of String(pergunta ?? '').split('\n')) {
+    if (linha.startsWith(MARCA_DA_FOTO)) lida = [linha.slice(MARCA_DA_FOTO.length).trim()];
+    else if (lida) {
+      const fim = FIM_DA_FOTO.find((f) => linha.startsWith(f));
+      if (!fim) lida.push(linha);
+      else {
+        if (fim === ESCREVEU_JUNTO || fim === SEM_LEGENDA) fotos.push(lida.join('\n'));
+        lida = null;
+      }
+    }
+  }
+  return fotos;
+}
+
+/** Veio alguma coisa encaminhada nesta pergunta? O texto e o áudio trazem a marca; a foto, a linha que fecha a parte dela. */
+export const veioEncaminhada = (pergunta: unknown): boolean =>
+  temEncaminhada(pergunta) ||
+  String(pergunta ?? '')
+    .split('\n')
+    .some((l) => l.startsWith(LEGENDA_ENCAMINHADA) || l.startsWith(ENCAMINHADA_SEM_LEGENDA));
+
+/**
  * A pergunta como a TELA a mostra (a conversa na tela): o que a pessoa escreveu, com uma marca curta no lugar das explicações
  * que vão à IA — 🎧 o áudio transcrito, 📷 o que a foto mostra, ↪ o que ela encaminhou.
  */

@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
+import { sqlForaDaConversaDoCaso } from '../../common/passou-mal';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { naoCalaSql } from '../../common/caso-que-nao-cala';
 import { TETOS, VezDaConversa, blocoDoQueAconteceuDepois, horaEmBrasilia } from './atendente.regras';
@@ -181,13 +182,14 @@ export class AtendenteMemoriaService {
     }
   }
 
-  /** A limpeza diária (LGPD): o texto das conversas sai em 30 dias. Só na nuvem. */
+  /** A limpeza diária (LGPD): o texto das conversas sai em 30 dias; o de um "passei mal" aberto, quando o caso fecha. Só na nuvem. */
   @Cron('0 20 6 * * *')
   async limpar(): Promise<number> {
     if (ehServidorLocal()) return 0;
     try {
       const r: any = await this.db.execute(sql`
-        delete from atendente_turno where criado_em < clock_timestamp() - make_interval(days => ${TETOS.retencaoDias})`);
+        delete from atendente_turno t where t.criado_em < clock_timestamp() - make_interval(days => ${TETOS.retencaoDias})
+          ${sqlForaDaConversaDoCaso({ tenant: sql`t.tenant_id`, telefone: sql`split_part(t.conversa, ':', 2)`, em: sql`t.criado_em` })}`);
       return Number(r?.rowCount ?? 0);
     } catch (e: any) {
       if (!semTabela(e)) this.logger.warn(`a limpeza da memória do atendente falhou: ${e?.code ?? e?.message ?? e}`);

@@ -138,6 +138,37 @@ export const NUMEROS_DA_REGRA = {
   /** O PACOTE DA ENTREGA leva o lacre, com o aviso de não consumir se ele estiver rompido, e a frase do consumo imediato (1 = manda). */
   pacote_lacre: [cvs('art. 112', 23, 1)],
   pacote_frase: [cvs('art. 113', 23, 1)],
+  /** O CURSO de boas práticas de quem manipula a comida: quantas horas, no mínimo, com o comprovante de cada um. A nacional pede o curso
+   *  com certificado só de quem responde pela manipulação (item 4.12.2), sem dizer as horas; à equipe, "capacitados periodicamente" (item
+   *  4.6.7), sem dizer de quanto em quanto: quem diz é a loja, no ajuste. */
+  curso_horas: [cvs('art. 22', 8, 8)],
+  curso_do_responsavel: [rdc('item 4.12.2', 1), cvs('art. 22', 8, 1)],
+  curso_repetir: [rdc('item 4.6.7', 1)],
+  /** O EXAME de quem manipula a comida: de quantos em quantos meses, no máximo. A nacional (item 4.11.8) deixa a loja escrever isso no
+   *  procedimento dela. */
+  exame_meses: [cvs('art. 9º', 6, 12)],
+  /** Quem está com ferida, tosse ou mal-estar sai da comida enquanto durar (1 = manda). */
+  sair_da_comida: [rdc('item 4.6.2', 1), cvs('art. 11', 6, 1)],
+  /** Quantos PROCEDIMENTOS escritos e assinados, no mínimo, além do manual de boas práticas. */
+  procedimentos: [rdc('item 4.11.4', 4), cvs('art. 170', 32, 9)],
+  manual: [rdc('item 4.11.1', 1), cvs('art. 170', 31, 1)],
+  /** O CARTAZ de lavar as mãos na pia (1 = manda). */
+  cartaz_das_maos: [rdc('item 4.6.4', 1), cvs('art. 18', 8, 1)],
+  /** A caixa-d'água: de quantos em quantos meses se limpa, no máximo. */
+  agua_meses: [rdc('item 4.4.4', 6), cvs('art. 122', 25, 6)],
+  /** A CHEGADA DA MERCADORIA: até quantos graus, por tipo (o quente, acima de quantos). A nacional (item 4.7.3) manda conferir e não dá o
+   *  número. Quando o fabricante diz outra no rótulo, vale a dele. */
+  chegada_congelado: [cvs('art. 30', 10, -12)],
+  chegada_peixe: [cvs('art. 30', 10, 3)],
+  chegada_carne: [cvs('art. 30', 10, 7)],
+  chegada_frio: [cvs('art. 30', 10, 10)],
+  chegada_quente: [cvs('art. 30', 10, 60, FORA_O_PROPRIO_NUMERO)],
+  /** Por quantos segundos se esfregam as mãos. A nacional manda escrever as etapas e não dá o tempo. */
+  maos_segundos: [cvs('art. 18, § 1º', 8, 40)],
+  /** DUAS OU MAIS PESSOAS com sinais parecidos depois da mesma comida: a regra chama de surto, e manda avisar a Vigilância na hora, parar o
+   *  prato, separar o que sobrou e guardar os registros. */
+  surto_pessoas: [cvs('art. 7º, XLVIII', 5, 2)],
+  surto_avisar: [cvs('art. 100', 21, 1)],
 } as const satisfies Record<string, readonly LinhaDaRegra[]>;
 
 export type AssuntoDaRegra = keyof typeof NUMEROS_DA_REGRA;
@@ -180,6 +211,19 @@ export function normaQueVem(uf: string | null, dia: string): { norma: Norma; fal
   if (!futuras.length) return null;
   const dias = (iso: string) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) / 86_400_000;
   return { norma: futuras[0], faltam: dias(futuras[0].desde) - dias(dia) };
+}
+
+/** O número que o assunto vai ter na loja: o de hoje ou, quando a regra do estado ainda vai começar e muda o assunto, o que vem. */
+export interface NumeroQueVem extends NumeroDaRegra {
+  /** Nulo: já vale. Senão, o primeiro dia da regra e quantos dias faltam. */
+  comeca: { dia: string; faltam: number } | null;
+}
+export function numeroQueValeOuVem(assunto: AssuntoDaRegra, uf: string | null, dia: string): NumeroQueVem | null {
+  const hoje = numeroDaRegra(assunto, uf, dia);
+  const vem = normaQueVem(uf, dia);
+  const depois = vem ? numeroDaRegra(assunto, uf, vem.norma.desde) : null;
+  if (vem && depois && depois.norma.id === vem.norma.id) return { ...depois, comeca: { dia: vem.norma.desde, faltam: vem.faltam } };
+  return hoje ? { ...hoje, comeca: null } : null;
 }
 
 /** A regra que MANDA fazer (as linhas de valor 1): já vale na loja, vai valer, ou não pede. */

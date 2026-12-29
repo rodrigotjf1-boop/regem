@@ -8,6 +8,6 @@ import { PrazosDaEtiquetaService } from './prazos-da-etiqueta.service';
   imports: [DesperdicioModule],
   controllers: [EtiquetaValidadeController],
   providers: [EtiquetaValidadeService, PrazosDaEtiquetaService],
-  exports: [EtiquetaValidadeService], // usado pelo job de alertas (JobsModule)
+  exports: [EtiquetaValidadeService, PrazosDaEtiquetaService], // o job de alertas (JobsModule) e "O que falta" da segurança dos alimentos
 })
 export class EtiquetaValidadeModule {}

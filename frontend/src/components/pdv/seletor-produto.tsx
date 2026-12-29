@@ -7,7 +7,9 @@ import { gruposPorCategoria } from '@/lib/balcao';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { GrupoDeOpcoes } from '@/components/pdv/grupo-de-opcoes';
+import { foraDeVenda, recadoForaDeVenda } from '@/lib/fora-de-venda';
 import { precoNoCardapioDigital } from '@/lib/preco-do-canal';
+import { toast } from '@/lib/toast';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -75,6 +77,8 @@ export function SeletorProduto({
     } catch {
       /* usa o resumo */
     }
+    // Tirado de venda (mig 637): o detalhe, lido agora, vale mais que a grade, que pode ser de minutos atrás.
+    if (foraDeVenda(full)) return void toast.error(recadoForaDeVenda(p.nome), 9000);
     const variacoes = full.variacoes ?? [];
     const complementos = full.complementos ?? [];
     // Produto simples entra em 1 toque (sem abrir o modal) — mais rápido no salão.
@@ -178,6 +182,7 @@ export function SeletorProduto({
                 </div>
                 <div className="flex flex-1 flex-col gap-0.5 p-1.5">
                   <span className="line-clamp-2 text-[11px] font-bold leading-tight">{p.nome}</span>
+                  {foraDeVenda(p) && <span className="text-[11px] font-bold leading-tight text-destructive">fora de venda</span>}
                   <span className="mt-auto font-mono text-xs font-bold text-primary">{brl(precoNoCanal(p, canalDoPreco))}</span>
                   {p.tipo === 'variavel' && <span className="text-[10px] text-muted-foreground">escolher tamanho</span>}
                 </div>

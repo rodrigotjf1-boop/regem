@@ -88,7 +88,8 @@ export function folhaDoMes({ r, p, decisoes, registros }: MesParaOPapel, quemBai
 const TINTA = '#000000';
 const TEXTO = '#333333';
 const LINHA = '#B8C2CB';
-const MARGEM = 40;
+export const MARGEM_DA_FOLHA = 40;
+const MARGEM = MARGEM_DA_FOLHA;
 const COLUNA_DO_DIA = 58;
 const CELULAS = 3;
 const VAO = 8;
@@ -104,6 +105,21 @@ export function pdfDaPlanilha(f: FolhaDoMes): Promise<Buffer> {
     doc.on('end', () => ok(Buffer.concat(pedacos)));
     doc.on('error', falhou);
   });
+  desenharPlanilha(doc, f);
+  const { start, count } = doc.bufferedPageRange();
+  for (let i = 0; i < count; i++) {
+    doc.switchToPage(start + i);
+    // O pé fica dentro da margem de baixo: com ela de pé, o PDF abriria uma folha nova só para ele.
+    doc.page.margins.bottom = 0;
+    doc.font('Helvetica').fontSize(8).fillColor(TEXTO);
+    doc.text(noPapel(`${f.loja}. ${f.titulo}. Folha ${i + 1} de ${count}`), MARGEM, doc.page.height - MARGEM, { width: doc.page.width - 2 * MARGEM, lineBreak: false });
+  }
+  doc.end();
+  return pronto;
+}
+
+/** O mês escrito do alto da folha aberta em diante, sem o pé: a pasta do fiscal junta vários meses num arquivo só. */
+export function desenharPlanilha(doc: PDFKit.PDFDocument, f: FolhaDoMes): void {
   const largura = doc.page.width - 2 * MARGEM;
   const fundo = doc.page.height - MARGEM - 18;
   let y = MARGEM;
@@ -170,16 +186,6 @@ export function pdfDaPlanilha(f: FolhaDoMes): Promise<Buffer> {
     }
     y += 8;
   }
-
-  const { start, count } = doc.bufferedPageRange();
-  for (let i = 0; i < count; i++) {
-    doc.switchToPage(start + i);
-    // O pé fica dentro da margem de baixo: com ela de pé, o PDF abriria uma folha nova só para ele.
-    doc.page.margins.bottom = 0;
-    letra(8, false, TEXTO).text(noPapel(`${f.loja}. ${f.titulo}. Folha ${i + 1} de ${count}`), MARGEM, doc.page.height - MARGEM, { width: largura, lineBreak: false });
-  }
-  doc.end();
-  return pronto;
 }
 
 /** "Medidas da cozinha - janeiro de 2027 - Loja Centro.pdf". */

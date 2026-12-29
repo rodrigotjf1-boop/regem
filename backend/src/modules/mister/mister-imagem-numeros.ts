@@ -95,6 +95,8 @@ function numerosNosTextos(resultados: unknown[]): number[] {
 export interface OrigemDosNumeros {
   resultados: unknown[];
   falas: string[];
+  /** As perguntas como chegaram, com as marcas de foto e de encaminhada: a de agora e as de até 15 minutos atrás, da mais nova à mais velha. */
+  deAgora?: string[];
 }
 
 /** A origem que o laço do agente passa ao `propor_acao` (fora disso, vazia: nenhum número passa). */
@@ -103,6 +105,7 @@ export function origemDe(v: unknown): OrigemDosNumeros {
   return {
     resultados: Array.isArray(o.resultados) ? o.resultados : [],
     falas: Array.isArray(o.falas) ? o.falas.filter((f): f is string => typeof f === 'string') : [],
+    ...(Array.isArray(o.deAgora) ? { deAgora: o.deAgora.filter((f): f is string => typeof f === 'string') } : {}),
   };
 }
 

@@ -3,6 +3,7 @@ import { FUSO_OPERACAO } from '../../common/data';
 import { semDadoPessoal } from '../graph/graph.regras';
 import { palavrasDoTexto } from './mapa/busca-no-mapa';
 import { ehAcaoDoMister } from './mister-acoes';
+import { ACOES_DA_COZINHA } from './mister-acoes-cozinha';
 import { ACOES_DO_GOVERNO } from './mister-acoes-governo';
 import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
 import { ACOES_DOS_DADOS } from './mister-acoes-dados';
@@ -51,6 +52,8 @@ const NAO_VIRAM_EXEMPLO = [
   ...ACOES_DOS_DADOS,
   // Prazos das pessoas e gorjeta (D5): cada uma é sobre uma pessoa, ou leva o dinheiro da equipe.
   ...ACOES_DOS_PRAZOS,
+  // Segurança dos alimentos (S5): a medida é de uma hora só, e o resumo leva o nome de quem recebe a tarefa ou o curso.
+  ...ACOES_DA_COZINHA,
   // Manutenção preventiva (M4): cada uma é de um aparelho e de um dia só.
   ...ACOES_DA_MANUTENCAO,
 ];

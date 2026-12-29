@@ -26,5 +26,6 @@ import { CozinhaController, CozinhaVisorDaLojaController } from './cozinha.contr
   imports: [EstoqueModule, EtiquetaValidadeModule, MidiaModule, EquipamentoModule, KdsModule, ModuloModule, ...(ehServidorLocal() ? [] : [GraphModule])],
   controllers: [CozinhaController, CozinhaVisorDaLojaController, CozinhaKdsController, CozinhaAparelhoController],
   providers: [CozinhaLeituraService, CozinhaMedidasService, CozinhaAjustesService, CozinhaVisorService, CozinhaPedidosService, SyncTokenGuard, KdsAparelhoGuard],
+  exports: [CozinhaLeituraService, CozinhaMedidasService], // a pasta do fiscal e a conversa com o Mister (`SegurancaAlimentosModule`, só na nuvem)
 })
 export class CozinhaModule {}

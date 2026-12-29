@@ -31,6 +31,7 @@ import { LinhaDoPedido, type ItemDoPedido } from '@/components/pdv/balcao/linha-
 import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
 import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
 import { chaveDoDono } from '@/lib/forma-recebida';
+import { foraDeVenda, recadoDaVendaPaga, recadoForaDeVenda } from '@/lib/fora-de-venda';
 import { ehPixTransferido } from '@/lib/pix-transferido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -204,6 +205,8 @@ export default function PdvPage() {
     } catch {
       /* usa o resumo */
     }
+    // Tirado de venda (mig 637): o detalhe, lido agora, vale mais que a grade, que pode ser de minutos atrás.
+    if (foraDeVenda(full)) return void toast.error(recadoForaDeVenda(p.nome), 9000);
     const variacoes = full.variacoes ?? [];
     const complementos = full.complementos ?? [];
     // Produto simples (sem variação/complemento) entra em 1 toque — balcão rápido.
@@ -530,6 +533,8 @@ export default function PdvPage() {
     else if (r?.encomendas?.length)
       toast.success(`Venda registrada. ${r.encomendas.length} encomenda(s) agendada(s).`);
     else toast.success(r?.idempotente ? 'Venda já registrada.' : 'Venda registrada.');
+    // O prato saiu de venda enquanto a maquininha cobrava: a venda paga vale, e o caixa fica sabendo.
+    if (Array.isArray(r?.foraDeVenda) && r.foraDeVenda.length) toast.error(recadoDaVendaPaga(r.foraDeVenda), 15000);
   }
 
   // Recebe: sem argumento, a forma única escolhida na tela; com `pagamentos`, a conta dividida. `senhaGestor`: a parte recebida por

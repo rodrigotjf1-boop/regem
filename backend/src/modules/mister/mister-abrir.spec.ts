@@ -168,6 +168,11 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     if (antesDoLeitor === undefined) delete process.env.LEITOR_DE_PAPEIS;
     else process.env.LEITOR_DE_PAPEIS = antesDoLeitor;
   });
+  const antesDosAlimentos = process.env.SEGURANCA_DOS_ALIMENTOS;
+  afterEach(() => {
+    if (antesDosAlimentos === undefined) delete process.env.SEGURANCA_DOS_ALIMENTOS;
+    else process.env.SEGURANCA_DOS_ALIMENTOS = antesDosAlimentos;
+  });
   const antesDasCompras = process.env.COMPRAS_PRONTAS;
   afterEach(() => {
     if (antesDasCompras === undefined) delete process.env.COMPRAS_PRONTAS;
@@ -218,6 +223,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.CONCILIACAO = '1';
     process.env.AGENDA_OBRIGACOES = '1';
     process.env.COMPRAS_PRONTAS = '1';
+    process.env.SEGURANCA_DOS_ALIMENTOS = '1';
     delete process.env.MISTER_LINKS;
     expect(linksNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('abrir_no_regem');

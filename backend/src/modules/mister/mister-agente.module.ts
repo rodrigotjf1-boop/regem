@@ -89,6 +89,8 @@ import { MisterManutencaoAvisosService } from './mister-manutencao-avisos.servic
 import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 import { MisterPrazosToquesService } from './mister-prazos-toques.service';
 import { MisterPrazosService } from './mister-prazos.service';
+import { MisterCozinhaService } from './mister-cozinha.service';
+import { MisterCozinhaAvisosService } from './mister-cozinha-avisos.service';
 import { MisterManutencaoFotosService } from './mister-manutencao-fotos.service';
 import { MisterManutencaoService } from './mister-manutencao.service';
 import { MisterOrcamentosService } from './mister-orcamentos.service';
@@ -258,6 +260,9 @@ import { MisterModule } from './mister.module';
     MisterPrazosAvisosService,
     // Compras e fornecedores, fase F5: as duas ferramentas, o "enviar" com o número e os botões dos avisos.
     MisterComprasService,
+    // Segurança dos alimentos, fase S5: a consulta, as seis ações e os botões da comida. O módulo é só da nuvem, e a porta dele é achada na hora.
+    MisterCozinhaService,
+    MisterCozinhaAvisosService,
     // Manutenção preventiva, fase M4: a consulta da agenda, dos aparelhos, da conta e do caso da luz. O módulo da área é só da nuvem e é achado na hora.
     MisterManutencaoFotosService,
     MisterManutencaoService,

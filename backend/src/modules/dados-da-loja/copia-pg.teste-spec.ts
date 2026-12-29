@@ -450,7 +450,12 @@ export function provaDaCopia(url: () => string): void {
         await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2027-02-27', tipo: 'rotina', pode: false, desfeito_em: new Date(), desfeito_por_nome: 'Quem Anotou' });
         await insere(l.pool, 'sst_entrega', { ...anotado(), peca: 'Luva de aço', peca_chave: 'luva de aco', protecao: true, ca: '12345', dia: '2027-03-06', quantidade: 2 });
         await insere(l.pool, 'sst_marcacao', { ...dele, numero: 1, unidade_id: l.CENTRO, exame: 'rotina', para_o_dia: '2027-04-07', clinica: 'Clínica da Praça', por_onde: 'whatsapp', pedido: randomUUID(), mandado_em: em('2027-04-01', '21:30') });
-        const conta = { exames: 2, treinos: 1, entregas: 1 };
+        // O que a cozinha tem dele: o curso conta com os treinos, e o dia fora da comida vai sem o motivo, que o Regem não guarda.
+        const naCozinha = { ...dele, unidade_id: l.CENTRO };
+        await insere(l.pool, 'sst_curso', { ...anotado(), dia: '2027-03-07', horas: 8, certificado: true, escola: 'Escola de Teste' });
+        await insere(l.pool, 'alimentos_fora_da_comida', { ...naCozinha, dia: '2027-03-08', pedido: randomUUID(), tirado_por_nome: 'Quem Anotou' });
+        await insere(l.pool, 'alimentos_mandado', { ...naCozinha, o_que: 'curso', prazo: '2027-04-30', para_o_dia: '2027-03-06', pedido: randomUUID(), mandado_por_nome: 'Quem Anotou', mandado_em: em('2027-03-04', '21:30') });
+        const conta = { exames: 2, treinos: 2, entregas: 1 };
         const naTela = (await l.leitura.abrir(l.paulo, null, p.id, HOJE)) as any;
         expect(JSON.stringify(naTela)).toContain('O dia e o tipo. O papel de cada um está com Rita');
 
@@ -459,6 +464,7 @@ export function provaDaCopia(url: () => string): void {
         for (const x of [
           '04/08/2026', 'Exame.', '08/02/2027', 'Exame da volta. No papel: pode trabalhar na função.', 'O papel de cada um está com Rita: peça lá.', '01/04/2027', 'Horário pedido à Clínica da Praça, para 07/04/2027.',
           'Treinos e equipamento de proteção', 'Moedor de carne. Você confirmou em 05/03/2027.', 'Luva de aço, 2 unidades. CA 12345. Falta você confirmar.', 'A foto do papel que você assinou também está guardada.',
+          'Curso de manipulação de alimentos, 8 horas. Com o certificado, Escola de Teste.', '08/03/2027', 'Fora da comida neste dia. O Regem não guarda o motivo.', '04/03/2027', 'O curso, para terminar até 30/04/2027.',
         ]) expect(texto).toContain(semEspacos(x));
         for (const x of ['27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia']) expect(texto).not.toContain(semEspacos(x));
         expect((await l.pedido(p.id)).resultado.equipe).toMatchObject(conta);

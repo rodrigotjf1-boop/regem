@@ -199,6 +199,16 @@ export function podeAcessar(
   return typeof v === 'object' ? !!(v as Partial<AcoesModulo>).ver : !!v;
 }
 
+/**
+ * Uma área do perfil, para a porta que aceita mais de uma (`@RequirePermUmaDe`): a chave ou, nos módulos com ações, o par [módulo, ação].
+ * A chave do módulo sozinha vale o "ver": a rota que grava diz a ação.
+ */
+export type AreaDoPerfil = keyof Permissoes | readonly [modulo: ModuloAcao, acao: keyof AcoesModulo];
+
+/** Tem ao menos uma das áreas. Lista vazia não abre a ninguém. */
+export const temUmaDe = (perm: Permissoes | undefined | null, areas: readonly AreaDoPerfil[]): boolean =>
+  areas.some((a) => (typeof a === 'string' ? podeAcessar(perm, a) : pode(perm, a[0], a[1])));
+
 // ===== Catálogo (para o editor de perfis e para a navegação por permissão) =====
 export type CatalogoItem = {
   chave: keyof Permissoes;

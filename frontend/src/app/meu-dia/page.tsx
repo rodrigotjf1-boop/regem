@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Shell } from '@/components/app-shell/shell';
 import { temPermissao } from '@/components/cozinha/pecas';
+import { CozinhaParaLer } from '@/components/tarefa/cozinha-para-ler';
 import { ManutencaoDoTurno } from '@/components/tarefa/manutencao-do-turno';
 import { MedidasDoTurno } from '@/components/tarefa/medidas-do-turno';
 import { NovaTarefaForm } from '@/components/tarefa/nova-tarefa-form';
@@ -127,6 +128,8 @@ export default function MeuDiaPage() {
       {temPermissao('manutencao') && <ManutencaoDoTurno />}
       {/* O treino e o equipamento que só quem entrou confirma. Sem nada esperando por ela, nada aparece aqui. */}
       <SaudeParaConfirmar />
+      {/* O curso que a loja mandou e o procedimento da cozinha para ler. Sem nada esperando por ela, nada aparece aqui. */}
+      <CozinhaParaLer />
       {erro && (
         <p role="alert" className="mb-4 text-destructive">
           {erro}

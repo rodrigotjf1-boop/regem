@@ -25,9 +25,10 @@ import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
   agruparPorCategoria, aplicarPausaDoCanal, avisoDaLeituraDoTotemETv, avisoDoTodosSemLeitura, CANAL_DA_TV, CANAL_DO_TOTEM, destinosDoTodos, esgotadoNaTv, esgotado,
-  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, naoFechamDaLeitura, precoDoCardapioDigitado, principalSeTambemAqui, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
+  motivoDoEsgotado, pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, naoFechamDaLeitura, precoDoCardapioDigitado, principalSeTambemAqui, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
   type CanalDoPrecoDaGestao, type CanalDoTodos, type CategoriaDaGestao, type EtapaQueTrava, type TotemETv,
 } from '@/lib/catalogo-gestao';
+import { foraDeVenda } from '@/lib/fora-de-venda';
 import { fraseDosInativos, produtosQueVendem } from '@/lib/produto-varias-categorias';
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
 import { horaDaPublicacao, publicarNoTotemDaTela } from '@/lib/publicar-no-totem';
@@ -161,10 +162,13 @@ export default function CatalogoPage() {
     void carregar();
   }, [carregar, router]);
 
+  const temForaDeVenda = !!produtos?.some(foraDeVenda);
   const situacoes = useMemo<Situacao<any>[]>(
     () => [
       { rotulo: 'Pausados em algum canal', filtro: (p) => pausadoEmAlgumCanal(p, comIfood, com99, comTotem, comTv), tom: 'aviso' },
-      { rotulo: 'Esgotados pelo estoque', filtro: esgotado, tom: 'aviso' },
+      { rotulo: 'Esgotados pelo estoque', filtro: (p) => esgotado(p) && !foraDeVenda(p), tom: 'aviso' },
+      // Tirado de venda por um caso ou um aviso da Anvisa (mig 637): a situação só existe quando há algum.
+      ...(temForaDeVenda ? [{ rotulo: 'Fora de venda', filtro: foraDeVenda, tom: 'critico' as const }] : []),
       // TT-9: o que está pausado em cada um dos dois novos, só com a ligação viva.
       ...(comTotem ? [{ rotulo: 'Pausados no totem', filtro: (p: any) => vaiAoTotem(p) && pausadoNoTotem(p), tom: 'aviso' as const }] : []),
       ...(comTv ? [{ rotulo: 'Esgotados na TV', filtro: (p: any) => esgotadoNaTv(p), tom: 'aviso' as const }] : []),
@@ -177,7 +181,7 @@ export default function CatalogoPage() {
         : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [comIfood, com99, comTotem, comTv, fotos],
+    [comIfood, com99, comTotem, comTv, fotos, temForaDeVenda],
   );
   // A lista de situações muda com o iFood e a 99: a escolhida que sumiu volta para "Todos".
   useEffect(() => {
@@ -470,7 +474,7 @@ export default function CatalogoPage() {
         <ChipPausa pausado={pz} onde="no iFood" nome={p.nome} ocupado={ocupado.has(`${p.id}|ifood`)} aoMudar={() => void pausar(p, 'ifood', !pz)} />
         {botaoCalcular(p, 'ifood')}
         {seloDaFoto(p, 'ifood')}
-        {esgotado(p) && !pz && <span className={`w-full text-xs ${texto2}`}>pausado pelo estoque</span>}
+        {esgotado(p) && !pz && <span className={`w-full text-xs ${texto2}`}>{motivoDoEsgotado(p).noCanal}</span>}
         {enviados.has(p.id) && (
           <span className="block w-full min-w-0 text-left">
             <UltimoEnvioIfood alvo="produto" id={p.id} />
@@ -489,7 +493,7 @@ export default function CatalogoPage() {
         <ChipPausa pausado={pz} onde="na 99" nome={p.nome} ocupado={ocupado.has(`${p.id}|99food`)} aoMudar={() => void pausar(p, '99food', !pz)} />
         {botaoCalcular(p, '99food')}
         {seloDaFoto(p, '99food')}
-        {esgotado(p) && !pz && <span className={`w-full text-xs ${texto2}`}>pausado pelo estoque</span>}
+        {esgotado(p) && !pz && <span className={`w-full text-xs ${texto2}`}>{motivoDoEsgotado(p).noCanal}</span>}
         {enviados99.has(p.id) && (
           <span className="block w-full min-w-0 text-left">
             <UltimoEnvioIfood alvo="produto" id={p.id} canal="99food" />
@@ -734,7 +738,7 @@ export default function CatalogoPage() {
                                 também aqui · principal: {p._tambemAqui}
                               </Selo>
                             )}
-                            {esgotado(p) && <Selo tom="aviso">Esgotado pelo estoque</Selo>}
+                            {esgotado(p) && <Selo tom={motivoDoEsgotado(p).tom}>{motivoDoEsgotado(p).selo}</Selo>}
                           </NomeComApoio>
                         </span>
                       </span>

@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Opt
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
+import { sqlForaDaConversaDoCaso } from '../../common/passou-mal';
 import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { assinarConversa, ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoMessenger } from '../../common/conversa-do-robo';
@@ -3576,7 +3577,7 @@ export class WhatsappCloudService {
   }
 
   // Expurgo do histórico Cloud conforme a retenção de cada loja (só nuvem). A cada 6h
-  // apaga whatsapp_mensagem além do prazo (wa_retencao_dias > 0). Best-effort.
+  // apaga whatsapp_mensagem além do prazo (wa_retencao_dias > 0). Best-effort. A de um "passei mal" aberto espera o caso fechar.
   // Na mesma volta, as marcas da fala do robô com mais de 30 dias (mig 385 — Evolution e API oficial; nunca rejeita).
   @Interval(6 * 60 * 60 * 1000)
   async expurgarHistorico() {
@@ -3587,7 +3588,8 @@ export class WhatsappCloudService {
         using cardapio_config c
         where c.tenant_id = m.tenant_id
           and coalesce(c.wa_retencao_dias, 0) > 0
-          and m.criado_em < now() - (c.wa_retencao_dias || ' days')::interval`);
+          and m.criado_em < now() - (c.wa_retencao_dias || ' days')::interval
+          ${sqlForaDaConversaDoCaso({ tenant: sql`m.tenant_id`, telefone: sql`m.telefone`, em: sql`m.criado_em` })}`);
     } catch {
       /* expurgo best-effort */
     }

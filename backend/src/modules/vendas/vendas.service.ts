@@ -112,6 +112,7 @@ import {
 } from './conferencia-do-totem';
 import { foraDeVendaNoTotem } from '../totem/fora-de-venda-no-totem';
 import { servidorDaLojaParadoHa } from '../../common/edge-ativo';
+import { exigirEmVenda, foraDeVendaAqui, recusaForaDeVenda } from '../../common/fora-de-venda';
 import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { paraCentavos } from '../../util/dinheiro';
@@ -1374,6 +1375,17 @@ export class VendasService {
     const gestorDaParteFora = senhaGestor ? await autorizarPorSenhaDeGestor(this.db, tenantId, senhaGestor, atorId) : null;
     // O Pix transferido (27/12/2026): o comprovante visto e a resposta do dono, antes de gravar qualquer coisa.
     const pixTransferido = await conferirPixTransferido(this.db, tenantId, dto.pagamentos?.length ? dto.pagamentos : [{ forma: dto.forma }]);
+    // O TIRADO DE VENDA (`common/fora-de-venda.ts`) não passa no balcão. A exceção é o dinheiro que já saiu do cliente (o cartão aprovado
+    // na maquininha, o Pix transferido): recusar deixaria a cobrança sem venda. Aí ela entra e a resposta diz o que não pode ser entregue.
+    const foraDeVenda = await foraDeVendaAqui(
+      this.db,
+      tenantId,
+      dto.unidadeId ?? null,
+      dto.itens.map((it) => it.produtoId),
+      dto.itens.flatMap((it) => ((it as any).complementos ?? []) as string[]),
+    );
+    const jaPago = !!dto.tefPagamentoIds?.length || !!dto.pagamentos?.some((p) => (p as any).tefPagamentoId) || pixTransferido.some(Boolean);
+    if (foraDeVenda.length && !jaPago) throw recusaForaDeVenda(foraDeVenda);
 
     // Encomendas de atacado a criar APÓS o commit (evita ordem órfã se a venda
     // falhar/rolar back). Preenchido no loop de itens quando há split.
@@ -1816,6 +1828,8 @@ export class VendasService {
       ...res,
       nfce: nota ? { status: nota.status, chave: nota.chave, numero: nota.numero } : null,
       encomendas: encomendasCriadas,
+      // Já estava pago quando o prato saiu de venda: a tela manda não entregar e devolver o valor dele.
+      ...(foraDeVenda.length ? { foraDeVenda: foraDeVenda.map((p) => p.nome) } : {}),
     };
   }
 
@@ -2417,7 +2431,7 @@ export class VendasService {
       return null;
     });
     if (paradoHa != null) throw new TerceiroIndisponivelException(textoDoServidorParado(paradoHa), 'servidor da loja');
-    let pausados: string[] = [];
+    let pausados: string[] = []; // os esgotados e os pausados: o tirado de venda já foi recusado acima
     try {
       pausados = await foraDeVendaNoTotem(this.db, tenantId, ctx.unidadeId ?? null, itens);
     } catch (e: any) {
@@ -2427,15 +2441,38 @@ export class VendasService {
   }
 
   /**
-   * O que faria esta venda ser recusada DEPOIS de o cliente pagar: o total que o totem cobraria não é o da venda, ou a
-   * nota fiscal não sairia. Nulo = pode cobrar. Vale para o pagamento feito no totem; o dinheiro é cobrado no caixa.
+   * O pedido do totem leva um produto TIRADO DE VENDA (`common/fora-de-venda.ts`)? Sai com o código que o GoGeM já conhece (o de item que
+   * não está mais no cardápio): o cliente lê que um item saiu e que nada foi cobrado, e refaz o pedido. Só ANTES de cobrar: a venda que
+   * chega paga é aceita (`venderTotem`).
+   */
+  async foraDeVendaAntesDoTotem(
+    tenantId: string,
+    unidadeId: string | null,
+    itens: { produto: any; escolhas?: { opcaoId?: string | null }[] | null }[],
+  ): Promise<RecusaDoTotem | null> {
+    const travados = await foraDeVendaAqui(
+      this.db,
+      tenantId,
+      unidadeId,
+      itens.map((it) => it.produto.id as string),
+      itens.flatMap((it) => (it.escolhas ?? []).map((e) => e.opcaoId)),
+    );
+    if (!travados.length) return null;
+    return { code: RECUSA_DO_TOTEM.codigoNaoEncontrado, message: `Fora de venda nesta loja: ${travados.map((p) => p.nome).join(', ')}. Nada foi cobrado.` };
+  }
+
+  /**
+   * O que faria esta venda ser recusada DEPOIS de o cliente pagar: um produto tirado de venda, o total que o totem cobraria não é o da
+   * venda, ou a nota fiscal não sairia. Nulo = pode cobrar. Vale para o pagamento feito no totem; o dinheiro é cobrado no caixa.
    */
   async impedimentoDaVendaTotem(
     tenantId: string,
     ctx: { unidadeId: string | null; equipamentoId?: string | null },
-    itens: { produto: any; quantidade: number; precoUnitario: number }[],
+    itens: { produto: any; quantidade: number; precoUnitario: number; escolhas?: { opcaoId?: string | null }[] | null }[],
     cobranca: { totalCentavos: number; taxaServicoPct?: number },
   ): Promise<RecusaDoTotem | null> {
+    const travado = await this.foraDeVendaAntesDoTotem(tenantId, ctx.unidadeId ?? null, itens);
+    if (travado) return travado;
     const conta = contaDoTotem(itens, cobranca.taxaServicoPct);
     if (cobranca.totalCentavos !== conta.totalCentavos)
       return {
@@ -3754,6 +3791,40 @@ export class VendasService {
     return this.reimprimirViasExterno(tenantId, atorId, comandaId, alvoPreferido, null, terminalId);
   }
 
+  /**
+   * A alteração do pedido põe um produto TIRADO DE VENDA (`common/fora-de-venda.ts`)? Recusa (409) antes de gravar. Conta o que entra A
+   * MAIS: deixar o mesmo item com menos quantidade, ou só mexer no resto do pedido que já o levava, não é vender de novo.
+   */
+  async exigirItensNovosEmVenda(
+    tenantId: string,
+    comandaId: string,
+    adicionar: { produtoId: string; quantidade?: number; complementos?: string[] | null }[],
+    remover: string[],
+  ): Promise<void> {
+    if (!adicionar.length) return;
+    const [c] = await this.db
+      .select({ unidadeId: comanda.unidadeId })
+      .from(comanda)
+      .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
+    const saem: any[] = remover.length
+      ? await this.db
+          .select({ produtoId: comandaItem.produtoId, quantidade: comandaItem.quantidade })
+          .from(comandaItem)
+          .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId), inArray(comandaItem.id, [...new Set(remover)])))
+      : [];
+    const saldo = new Map<string, number>();
+    for (const it of adicionar) saldo.set(it.produtoId, (saldo.get(it.produtoId) ?? 0) + (Number(it.quantidade) || 1));
+    for (const it of saem) if (it.produtoId) saldo.set(it.produtoId, (saldo.get(it.produtoId) ?? 0) - Number(it.quantidade));
+    const aMais = adicionar.filter((it) => (saldo.get(it.produtoId) ?? 0) > 0);
+    await exigirEmVenda(
+      this.db,
+      tenantId,
+      c?.unidadeId ?? null,
+      aMais.map((it) => it.produtoId),
+      aMais.flatMap((it) => it.complementos ?? []),
+    );
+  }
+
   // Altera os itens de um pedido de canal (comanda 'fechada') DENTRO da transação da alteração (`DeliveryService.alterar`,
   // mig 362): tira e põe itens, recalcula o total da venda e ajusta o lançamento no financeiro. A baixa de estoque só
   // ocorre na conclusão, então NÃO há estorno aqui. A cozinha (cartões, NOVO/TIRAR) e as vias ficam com quem chama —
@@ -4306,6 +4377,8 @@ export class VendasService {
     );
     preco += precoDelta;
     const qtd = quantidadeDaLinha(dto.quantidade);
+    // O tirado de venda não entra na comanda nem na mesa (`common/fora-de-venda.ts`): recusa antes de gravar e antes da cozinha.
+    await exigirEmVenda(this.db, tenantId, c.unidadeId ?? null, [p.id], snapshots.map((s: any) => s.opcaoId));
     // Atacado por volume (mig 184): desconto por quantidade nesta linha da comanda.
     if (p.atacadoAtivo) {
       const faixas = await this.faixasAtacadoDe(this.db, tenantId, p.id);

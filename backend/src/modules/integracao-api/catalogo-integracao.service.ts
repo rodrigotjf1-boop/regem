@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import type { IntegracaoCtxData } from './integracao-token.guard';
 import { CANAL_DA_TV, CLIENTE_DA_TV, montarCatalogo, montarFichas } from './catalogo-integracao';
 import { MODULO_MESMA_EMBALAGEM } from '../../common/embalagem-da-ficha';
+import { sqlForaDeVenda } from '../../common/fora-de-venda';
 import { ConsultaComVersao, daLojaDoToken, responderComVersao } from './leitura-na-hora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -54,13 +55,13 @@ export class CatalogoIntegracaoService {
     const ifood = ctx.escopos.includes('catalogo.ifood.ler');
     // A disponibilidade (RegeMBoard, mig 429): o esgotado de todas as lojas e o desta loja (`produto_pausa_estoque`, a
     // regra de `common/pausa-loja.ts`); o do adicional, da opção reutilizável. O acesso sem loja (da empresa inteira) só
-    // vê o esgotado de todas as lojas — não há "esta loja" para conferir.
+    // vê o esgotado de todas as lojas — não há "esta loja" para conferir — e o TIRADO DE VENDA em alguma (`common/fora-de-venda.ts`).
     const disponibilidade = ctx.escopos.includes('catalogo.disponibilidade.ler');
     const pausadoNaLoja = ctx.unidadeId
       ? sql`exists (select 1 from produto_pausa_estoque pe
                      where pe.tenant_id = p.tenant_id and pe.produto_id = p.id and pe.unidade_id = ${ctx.unidadeId}::uuid
                        and pe.pausado = true and pe.deleted_at is null)`
-      : sql`false`;
+      : sqlForaDeVenda('p', null);
     // "Esgotado na TV" (TT-4): a pausa do canal da TV vale só na leitura da própria TV — para outro leitor da
     // disponibilidade, a TV não é canal dele (o produto segue à venda).
     const pausadoNaTv =

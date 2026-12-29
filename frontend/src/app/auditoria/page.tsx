@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { cn } from '@/lib/utils';
+import { ACOES_DOS_ALIMENTOS } from '@/lib/auditoria-alimentos';
 import { ACOES_EQUIPAMENTO } from '@/lib/auditoria-equipamentos';
 import { ACOES_KDS } from '@/lib/auditoria-kds';
 import { ACOES_DO_PACOTE } from '@/lib/auditoria-pacote';
@@ -43,6 +44,7 @@ const TIPO_LABEL: Record<string, string> = {
   modulos: 'Módulos & apps',
   producao: 'Produção',
   pacote_contador: 'Pacote do contador',
+  seguranca_alimentos: 'Segurança dos alimentos',
 };
 const tipoLabel = (t?: string | null) =>
   (t && (TIPO_LABEL[t] ?? t)) || '—';
@@ -91,6 +93,8 @@ const ACAO_LABEL: Record<string, string> = {
   ...ACOES_DO_PACOTE,
   // o papel que o fiscal deixou, a visita dele e o que a loja arruma
   ...ACOES_DA_FISCALIZACAO,
+  // a equipe da cozinha, os procedimentos, os recolhidos, o prato tirado de venda e o caso do cliente
+  ...ACOES_DOS_ALIMENTOS,
 };
 const acaoLabel = (a: string) => ACAO_LABEL[a] ?? a.replace(/_/g, ' ');
 

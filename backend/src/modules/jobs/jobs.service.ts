@@ -11,6 +11,7 @@ import { PedidoManutencaoService } from '../pedido-manutencao/pedido-manutencao.
 import { EtiquetaValidadeService } from '../etiqueta-validade/etiqueta-validade.service';
 import { PontoService, competenciaMesAnterior } from '../ponto/ponto.service';
 import { ehServidorLocal } from '../../common/modo';
+import { sqlForaDoCasoAberto } from '../../common/passou-mal';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { PREFIXO_DA_MIDIA_LOCAL, esteLadoApaga, padraoDasFotosDoLado } from './expurgo-de-fotos';
 
@@ -317,7 +318,8 @@ export class JobsService {
   }
 
   // As fotos de comprovação de tarefas vencidas (retenção 30d). Uma tarefa pode ter fotos dos DOIS lados: cada lado apaga as
-  // dele, e a tarefa só sai do expurgo quando não sobrar nenhuma.
+  // dele, e a tarefa só sai do expurgo quando não sobrar nenhuma. As dos dias de um "passei mal" aberto esperam o caso fechar,
+  // aqui e nas de perda e vistoria (`sqlForaDoCasoAberto`).
   @Cron('5 3 * * *') // 03:05 todos os dias
   async expurgarFotosTarefa(soEmpresas?: string[]) {
     const padrao = this.padraoDasFotos();
@@ -333,6 +335,7 @@ export class JobsService {
                 select 1 from jsonb_array_elements_text(case when jsonb_typeof(fotos) = 'array' then fotos else '[]'::jsonb end) f(u)
                  where f.u like ${padrao}))
           and id > ${depoisDe}::uuid
+          ${sqlForaDoCasoAberto({ tenant: sql`tarefa_instancia.tenant_id`, loja: sql`tarefa_instancia.unidade_id`, em: sql`tarefa_instancia.data` })}
         order by id limit ${n}`,
       async (rows) => {
         for (const row of rows) {
@@ -373,6 +376,7 @@ export class JobsService {
           where foto_ref like ${padrao}
             and created_at < now() - (${RETENCAO_DIAS} * interval '1 day') ${this.soAs(soEmpresas)}
             and id > ${depoisDe}::uuid
+            ${sqlForaDoCasoAberto({ tenant: sql`${sql.raw(tabela)}.tenant_id`, loja: sql`${sql.raw(tabela)}.unidade_id`, em: sql`${sql.raw(tabela)}.created_at` })}
           order by id limit ${n}`,
         async (rows) => {
           for (const row of rows) {

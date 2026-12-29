@@ -41,6 +41,7 @@ import { textoDaSugestao } from './mister-padroes';
 import { ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
 import { ehAvisoDasCompras } from './mister-avisos-compras';
 import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
+import { ehAvisoDaCozinha } from './mister-avisos-cozinha';
 import { ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { MisterPreferenciaService } from './mister-preferencia.service';
@@ -280,10 +281,11 @@ export class MisterDecisaoService {
         if (ehAvisoDasCompras(a.tipo)) a.detalhe = null;
         // O que caiu no banco não vai à IA sem alguém perguntar (CN-18): da conciliação, só o título. Das certidões e das caixas do governo
         // (G3), também, com o dia até quando responder faz diferença: é ele que faz a IA falar mais cedo (CG-13). Dos prazos das pessoas
-        // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar.
+        // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar. Da cozinha e dos alimentos (S5), só o
+        // título: o resto pode trazer o que um cliente contou da saúde dele.
         const soOTitulo = ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo);
         const prazo = soOTitulo ? a.oPrazo : a.prazo;
-        saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
+        saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) || ehAvisoDaCozinha(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
       }
     }
     const sugestoes = doTipo('sugestao');

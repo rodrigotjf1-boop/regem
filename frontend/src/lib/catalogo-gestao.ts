@@ -41,6 +41,9 @@ export type ProdutoDaGestao = {
   canaisPausados?: unknown;
   pausadoEstoque?: boolean;
   permiteNegativo?: boolean;
+  /** Tirado de venda (mig 637): fora de todos os canais até voltar com o PIN. */
+  foraDeVenda?: boolean;
+  lojasForaDeVenda?: string[];
 };
 export type CategoriaDaGestao = { id: string; nome: string; ordem?: number | null };
 
@@ -171,7 +174,7 @@ export function aplicarPausaDoCanal<T extends ProdutoDaGestao>(
  * (nem vira "Reativar") até a leitura dizer.
  */
 export function destinosDoTodos(
-  p: Pick<ProdutoDaGestao, 'noIfood' | 'na99' | 'codigo' | 'pausadoEstoque' | 'permiteNegativo'>,
+  p: Pick<ProdutoDaGestao, 'noIfood' | 'na99' | 'codigo' | 'pausadoEstoque' | 'permiteNegativo' | 'foraDeVenda'>,
   ligados: { ifood: boolean | null; n99: boolean | null; totem?: boolean | null; tv?: boolean | null },
 ): { canais: CanalDoTodos[]; faltam: CanalDeFora[] } {
   const canais: CanalDoTodos[] = ['regem'];
@@ -206,8 +209,18 @@ export function avisoDoTodosSemLeitura(nome: string, faltam: CanalDeFora[]): str
   return `"${nome}": não deu para conferir agora ${lista} — nada foi mudado. Toque em "Tentar de novo" no topo antes de usar o "em todos".`;
 }
 
-/** Esgotado pelo estoque (todas as lojas): pausa o balcão, o cardápio, o iFood e a 99, até o estoque voltar. */
-export const esgotado = (p: Pick<ProdutoDaGestao, 'pausadoEstoque' | 'permiteNegativo'>) => p.pausadoEstoque === true && p.permiteNegativo !== true;
+/**
+ * Esgotado pelo estoque (todas as lojas): pausa o balcão, o cardápio, o iFood e a 99, até o estoque voltar. O tirado de venda conta junto,
+ * mesmo com "vende sem estoque": está fora de tudo do mesmo jeito, só que volta com o PIN (`motivoDoEsgotado` diz qual dos dois).
+ */
+export const esgotado = (p: Pick<ProdutoDaGestao, 'pausadoEstoque' | 'permiteNegativo' | 'foraDeVenda'>) =>
+  p.foraDeVenda === true || (p.pausadoEstoque === true && p.permiteNegativo !== true);
+
+/** Os textos do esgotado na Gestão, pelo motivo: o estoque repõe, o tirado de venda só o PIN devolve. */
+export const motivoDoEsgotado = (p: Pick<ProdutoDaGestao, 'foraDeVenda'>): { selo: string; noCanal: string; ateQuando: string; tom: 'aviso' | 'critico' } =>
+  p.foraDeVenda === true
+    ? { selo: 'Fora de venda', noCanal: 'fora de venda', ateQuando: 'até voltar com o PIN', tom: 'critico' }
+    : { selo: 'Esgotado pelo estoque', noCanal: 'pausado pelo estoque', ateQuando: 'até repor', tom: 'aviso' };
 
 const temValor = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== '';
 

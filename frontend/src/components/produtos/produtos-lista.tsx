@@ -4,6 +4,7 @@ import { Pencil, Copy, Eye, Trash2, Link2, Tag } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { KebabMenu } from '@/components/ui/kebab-menu';
 import { brl } from '@/components/produtos/types';
+import { foraDeVenda, seloForaDeVenda } from '@/lib/fora-de-venda';
 import { precoNoCardapioDigital } from '@/lib/preco-do-canal';
 import { CampoCodigoPdv } from '@/components/produtos/campo-codigo-pdv';
 import type { CodigosPdv } from '@/components/produtos/use-codigos-pdv';
@@ -148,7 +149,9 @@ function ProdutoRow({
   codigos?: CodigosPdv;
 }) {
   const off = pausado(p);
-  const esgotado = p.pausadoEstoque && !p.permiteNegativo;
+  // Tirado de venda (mig 637): volta só com o PIN, na faixa do alto. O estoque não o devolve, então o selo e o menu são outros.
+  const fora = foraDeVenda(p);
+  const esgotado = p.pausadoEstoque && !p.permiteNegativo && !fora;
   const promo = p.precoPromocional != null && Number(p.precoPromocional) > 0;
   // Os dois preços (mig 609): o do balcão e o do cardápio digital (em branco = o do balcão). A promoção ("de/por") só vale
   // no cardápio digital e se mede contra o preço dele (P-5).
@@ -161,7 +164,7 @@ function ProdutoRow({
     <div
       className={`flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-secondary/40 ${
         primeiro ? '' : 'border-t border-border'
-      } ${off ? 'opacity-60' : ''} ${comCodigo ? 'flex-wrap' : ''}`}
+      } ${off ? 'opacity-60' : ''} ${comCodigo || fora ? 'flex-wrap' : ''}`}
     >
       {p.imagemRef ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -193,6 +196,7 @@ function ProdutoRow({
           {off && p.ativo !== false && (
             <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-foreground">pausado no Regem</span>
           )}
+
           {esgotado && (
             // Em "todas as lojas", diz em quais esgotou (a pausa por estoque é por loja).
             <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-bold text-destructive">
@@ -236,6 +240,12 @@ function ProdutoRow({
           { label: 'Excluir', icon: <Trash2 className="h-4 w-4" />, onClick: () => onRemover(p.id, p.nome), destructive: true },
         ]}
       />
+      {/* Numa linha só dela: ao lado do preço, no celular, os nomes das lojas viravam uma palavra por linha. */}
+      {fora && (
+        <p className="basis-full">
+          <span className="inline-block break-words rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-bold text-destructive">{seloForaDeVenda(p)}</span>
+        </p>
+      )}
     </div>
   );
 }

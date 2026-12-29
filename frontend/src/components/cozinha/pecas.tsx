@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState } from 'react';
 import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
+import type { Ajuste } from '@/components/ui/ajustes';
 import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
@@ -23,6 +24,15 @@ export interface OndeSeMede {
 
 /** O presidente tem todas as permissões. Aqui só se esconde o que a pessoa não pode: quem confere é o servidor. */
 export const temPermissao = (chave: string): boolean => getCategoria() === 'presidente' || podePerm(chave);
+
+/** O ajuste que a tela só mostra: a frase no lugar do controle. */
+export const soParaLer = (id: string, rotulo: string, texto: string, ajuda?: string): Ajuste => ({
+  id,
+  rotulo,
+  ajuda,
+  tipo: 'livre',
+  desenhar: () => <span className="block text-sm font-semibold">{texto}</span>,
+});
 
 export function FaixaDaCozinha({ faixa }: { faixa: FaixaDaTela }) {
   return (

@@ -184,6 +184,7 @@ import {
 } from '../../db/schema';
 import { condUnidadeOuRede, sqlUnidade } from '../../common/filtro-unidade';
 import { EDGE_JANELA_MIN, edgeAtivo } from '../../common/edge-ativo';
+import { exigirEmVenda, sqlForaDeVenda } from '../../common/fora-de-venda';
 import { normalizarFormaPagamento } from '../../common/formas-pagamento-normaliza';
 import { fetchNoIpConferido, urlPublicaSegura } from '../../common/ssrf-guard';
 import { marcarAvisoAutomatico } from '../../common/avisos-automaticos';
@@ -1065,6 +1066,8 @@ export class DeliveryService {
     const filtroCanal = canal && !opcoes.comPausados
       ? sql`and (canais_pausados is null or not jsonb_exists(canais_pausados, ${canal}))`
       : sql``;
+    // O TIRADO DE VENDA em alguma loja não é exportado (`common/fora-de-venda.ts`); com os pausados, vai marcado e quem chama o pausa lá.
+    const filtroForaDeVenda = opcoes.comPausados ? sql`` : sql`and not ${sqlForaDeVenda('produto', null)}`;
     const p: any = await this.db.execute(sql`
       select id, nome, codigo, preco_venda, preco_custo, categoria_id, descricao, canais_pausados, preco_99,
              na_99, pausado_estoque,
@@ -1072,10 +1075,10 @@ export class DeliveryService {
                ? sql`exists (select 1 from produto_pausa_estoque pe
                               where pe.produto_id = produto.id and pe.unidade_id = ${opcoes.unidadeId}
                                 and pe.pausado and pe.deleted_at is null)`
-               : sql`false`} as esgotado_na_loja
+               : sqlForaDeVenda('produto', null)} as esgotado_na_loja
       from produto
       where tenant_id = ${tenantId} and deleted_at is null and disponivel_cardapio = true
-      ${filtroCanal}`);
+      ${filtroCanal} ${filtroForaDeVenda}`);
     return { categorias: (c?.rows ?? c) ?? [], produtos: (p?.rows ?? p) ?? [] };
   }
 
@@ -4868,6 +4871,9 @@ export class DeliveryService {
       // a forma recusada (já pago, soma errada) não é "nada muda": a recusa sai com o motivo, na gravação
       !(pagamentoPedido && !((r) => r?.ok === true && r.igual)(pagamentoDe(base)));
     if (nadaMuda(ped)) throw new BadRequestException('Nenhuma mudança para salvar.');
+    // O tirado de venda não entra no pedido alterado — na nuvem antes de pedir ao servidor da loja, e nele antes de aplicar. O item novo que
+    // o cliente ACABOU de pagar no Pix passa: recusar deixaria o dinheiro sem o pedido.
+    if (adicionar.length && pagoNaHora == null) await this.vendas.exigirItensNovosEmVenda(tenantId, ped.comandaId, adicionar, remover);
 
     const agora = new Date();
     const porNome = user.nome ?? (user.colaboradorId ? await this.nomeDoColaborador(user.colaboradorId) : null);
@@ -8199,6 +8205,8 @@ export class DeliveryService {
         opcaoIds: escolhido.opcaoIds, // gravadas na venda no aceite (baixa de estoque)
       });
     }
+    // O tirado de venda não entra no pedido lançado à mão (`common/fora-de-venda.ts`).
+    await exigirEmVenda(this.db, tenantId, unidadeId, itens.map((i) => i.produtoId), itens.flatMap((i) => i.opcaoIds ?? []));
     const total = itens.reduce((s, i) => s + i.precoUnitario * i.quantidade, 0);
     const tipo = tipoDoPedido;
     const enderecoStr = [dto.enderecoRua, dto.enderecoNumero, dto.enderecoBairro]
@@ -8286,19 +8294,22 @@ export class DeliveryService {
     // O que faria a venda ser recusada DEPOIS de o cliente pagar (o total não é o do cadastro, a nota não sairia) barra o
     // pedido agora, antes da senha e da cobrança. O dinheiro não passa por aqui: quem cobra é o caixa, pelo cadastro.
     const vaiCobrar = Math.round(Number(dto.totalCentavos) || 0);
-    if (eletronico && vaiCobrar > 0) {
-      const recusa = await this.vendas.impedimentoDaVendaTotem(
-        tenantId,
-        { unidadeId: ctx.unidadeId ?? (await this.unidadePadrao(tenantId)), equipamentoId: ctx.equipamentoId ?? null },
-        linhas,
-        { totalCentavos: vaiCobrar },
+    const lojaDoPedido = ctx.unidadeId ?? (await this.unidadePadrao(tenantId));
+    // O tirado de venda barra também o pedido em dinheiro: nada foi pago ainda, e o caixa não poderia vendê-lo.
+    const recusa =
+      eletronico && vaiCobrar > 0
+        ? await this.vendas.impedimentoDaVendaTotem(
+            tenantId,
+            { unidadeId: lojaDoPedido, equipamentoId: ctx.equipamentoId ?? null },
+            linhas,
+            { totalCentavos: vaiCobrar },
+          )
+        : await this.vendas.foraDeVendaAntesDoTotem(tenantId, lojaDoPedido, linhas);
+    if (recusa) {
+      this.logger.warn(
+        `pedido do totem barrado antes de cobrar: ${recusa.code} — ${recusa.message} (tenant ${tenantId}, equipamento ${ctx.equipamentoId ?? '-'})`,
       );
-      if (recusa) {
-        this.logger.warn(
-          `pedido do totem barrado antes de cobrar: ${recusa.code} — ${recusa.message} (tenant ${tenantId}, equipamento ${ctx.equipamentoId ?? '-'})`,
-        );
-        throw new BadRequestException(recusa);
-      }
+      throw new BadRequestException(recusa);
     }
     const itens = linhas.map((it) => ({
       produtoId: it.produto.id,

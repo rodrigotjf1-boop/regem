@@ -22,6 +22,33 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Segurança dos alimentos, fases S3 a S5: o curso e os procedimentos da equipe, os produtos que a Anvisa manda recolher, o painel do "passei mal", "Tirar de venda" e as
+  conversas com o Mister (29/12; mig 637, só nuvem) — depois do `.exe` 1.30.24; PEDE `.zip` e `.exe`; desligadas de fábrica (`SEGURANCA_DOS_ALIMENTOS=1` no serviço
+  `regem-api`).** **A 637 entra na nuvem ANTES do merge.** Sem a chave, a aba, a leitura da Anvisa, o painel do caso, os avisos e as ferramentas do Mister não existem, e o
+  pedido que vai à IA é letra por letra o de antes.
+  **Com a chave ligada:** em Checklist & registros, a aba "Equipe e procedimentos": o curso de cada pessoa, a data do exame (só a data), o dia fora da comida (sem lugar para
+  escrever o motivo), o manual e os procedimentos escritos com os dados da loja, para ler e assinar com o PIN de aprovação, as pias com o cartaz de lavar as mãos, o que
+  falta para a regra do estado e a pasta do fiscal em PDF. Em Estoque › Validades, a parte "Recolhidos": a lista pública da Anvisa, lida toda manhã às 05:50 e comparada com
+  o que cada loja comprou, para uma pessoa conferir o lote. No Atendimento, o painel do caso em que o cliente passou mal: o que a loja já sabe do pedido, o que fazer, o
+  texto pronto e o telefone da Vigilância da cidade. E "Tirar de venda" com um toque do gerente ou do presidente, no caso e no recolhido: o prato e os combos que o levam
+  saem de todos os canais que o Regem controla, nenhum pedido é cancelado, e só voltam com o PIN, em Cadastros › Cardápio.
+  **No servidor da loja (por isso o `.zip` e o `.exe`):** a venda no balcão, a comanda, a mesa, o garçom, o totem e o pedido lançado à mão passam a recusar o prato tirado de
+  venda, e o recálculo do estoque e o sincronismo nunca o põem de volta. **A loja que ainda está na versão anterior continua vendendo o prato no balcão**, e a tela de quem
+  tirou diz isso e manda avisar o caixa. A primeira versão que obedece está escrita como **1.30.25** em `VERSAO_DA_LOJA_QUE_OBEDECE`
+  (`backend/src/modules/seguranca-alimentos/canais-do-prato.ts`): **se a 1.30.25 sair sem esta entrega, subir esse número junto.** Sem prato tirado de venda, a venda grava e
+  responde o mesmo de hoje, provado em 25 caminhos, com 1 leitura a mais por venda no balcão e por item na comanda.
+  As fotos de tarefa, de perda e de vistoria dos dias de um caso aberto de "passei mal" não são mais apagadas pela limpeza por prazo; na loja isto vale sempre, e na nuvem, com
+  a chave ligada.
+  **O Mister**, com a chave: uma consulta nova e seis ações com botão (anotar a medida, o que houve com a comida, o prazo da etiqueta, pedir que alguém confira o lote, tirar um
+  prato de venda e mandar o curso) e cinco avisos ligados de fábrica, em Mister › Avisos e relatórios, em "Na loja". São avisos comuns: dá para desligar, e eles respeitam o
+  horário de ficar quieto. O recolhido e o "passei mal" esperam o sim do dono para virar obrigatórios.
+  **Para começar:** (1) `SEGURANCA_DOS_ALIMENTOS=1` no `regem-api`; para anotar a data do exame, também `SAUDE_E_SEGURANCA=1`; para ler o certificado do curso pela foto,
+  `LEITOR_DE_PAPEIS=1`; (2) em Configurações › Cozinha e alimentos, em cada loja, dizer que funções mexem com a comida, quem responde pela cozinha e o endereço do curso; (3) no
+  Console › Regras por cidade, o telefone da Vigilância Sanitária de cada cidade com loja: sem ele, a tela diz que não tem; (4) no Console, depois do deploy e com a chave
+  ligada, rodar a avaliação do Mister (20 perguntas novas, c305 a c324); (5) para o gerente e o presidente serem chamados no "passei mal", "Gerente no WhatsApp" ligado em
+  Delivery › Configurações › Atendimento. A lista da Anvisa tem cerca de 100 MB, é baixada uma vez por dia para todas as lojas e não fica guardada: só os avisos de alimento
+  dos últimos 24 meses. Sem APK.
+
 - **Manutenção preventiva, fases M2 a M4: quanto cada aparelho já custou e a conta "Consertar ou trocar?", os orçamentos lado a lado, "Queimou com a luz" e as
   conversas com o Mister (29/12; mig 641, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, sem chave para ligar.** **A 641 entra na
   nuvem ANTES do merge.** No servidor da loja nada disto existe: a agenda e os aparelhos seguem como estão, e Configurações › Manutenção diz que estes ajustes ficam

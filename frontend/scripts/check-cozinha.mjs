@@ -744,6 +744,10 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
     ...readdirSync(porta).filter((a) => a.endsWith('.ts') && !a.includes('spec')).map((a) => ler(join(porta, a))),
     ler(dto),
     ler(join(back, 'modules', 'kds', 'alerta-kds.service.ts')),
+    // A tela dos ajustes grava também os da peça "Segurança dos alimentos", na mesma barra.
+    ler(join(back, 'modules', 'seguranca-alimentos', 'ajustes.service.ts')),
+    // A falha de dentro sai com um código comum, em todas as rotas.
+    ler(join(back, 'common', 'errors', 'error-codes.ts')),
   ].join('\n');
   const semComentario = (texto) => texto.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const codigos = new Set(telas.flatMap((t) => [...semComentario(ler(t)).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1])));

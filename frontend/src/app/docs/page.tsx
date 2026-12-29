@@ -12,6 +12,7 @@ import { ChecklistCard } from '@/components/docs/checklist-card';
 import { DocumentoCard } from '@/components/docs/documento-card';
 import { Shell } from '@/components/app-shell/shell';
 import { SecaoDaCozinha } from '@/components/cozinha/secao-da-cozinha';
+import { SecaoDaEquipe } from '@/components/seguranca-alimentos/secao-da-equipe';
 import { Partes } from '@/components/ui/partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -22,34 +23,66 @@ const TIPOS_DOC = [
   { value: 'outro', label: 'Outro' },
 ];
 
-type Parte = 'documentos' | 'cozinha';
+type Parte = 'documentos' | 'cozinha' | 'equipe';
 const PARTES: { key: Parte; label: string }[] = [
   { key: 'documentos', label: 'Checklists e documentos' },
   { key: 'cozinha', label: 'Cozinha' },
 ];
+/** Só com a peça ligada (`seguranca_alimentos`, em `/modulos/meus`), para o presidente e o gerente. */
+const DA_EQUIPE: { key: Parte; label: string } = { key: 'equipe', label: 'Equipe e procedimentos' };
+const TITULOS: Record<Parte, { eyebrow: string; title: string }> = {
+  documentos: { eyebrow: 'Qualidade', title: 'Documentos' },
+  cozinha: { eyebrow: 'Checklist & registros', title: 'Cozinha' },
+  equipe: { eyebrow: 'Checklist & registros', title: 'Equipe e procedimentos' },
+};
+const ENDERECO: Record<Parte, string> = { documentos: '/docs', cozinha: '/docs?aba=cozinha', equipe: '/docs?aba=equipe' };
 
-// Checklist & registros, em duas partes: os checklists e documentos de sempre e as medidas da cozinha (protótipo
-// `mockups/regem-seguranca-dos-alimentos.html`, SA-1). Cada parte só lê o que é dela quando aparece.
+// Checklist & registros, em partes: os checklists e documentos de sempre, as medidas da cozinha e, com a peça ligada, a equipe da cozinha com
+// os procedimentos (protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-1). Cada parte só lê o que é dela quando aparece.
 export default function DocsPage() {
   const router = useRouter();
   /** Nula até ler o endereço: `/docs?aba=cozinha` abre direto na cozinha, sem antes buscar os documentos. */
   const [parte, setParte] = useState<Parte | null>(null);
+  const [comEquipe, setComEquipe] = useState(false);
+  const [lojaPedida, setLojaPedida] = useState('');
   useEffect(() => {
     if (!getToken()) return router.replace('/entrar');
-    setParte(new URLSearchParams(window.location.search).get('aba') === 'cozinha' ? 'cozinha' : 'documentos');
+    const q = new URLSearchParams(window.location.search);
+    const pedida = q.get('aba');
+    setLojaPedida(q.get('loja') ?? '');
+    if (pedida !== 'equipe') setParte(pedida === 'cozinha' ? 'cozinha' : 'documentos');
+    let aberta = true;
+    // Quem chega por `/docs?aba=equipe` espera saber se ela existe aqui. Sem a resposta, a própria parte tenta, e o servidor decide.
+    void (api.modulosMeus() as Promise<Record<string, boolean> | null>).then(
+      (m) => {
+        if (!aberta) return;
+        const ligada = m?.seguranca_alimentos === true;
+        setComEquipe(ligada);
+        if (pedida === 'equipe') setParte(ligada ? 'equipe' : 'documentos');
+      },
+      () => {
+        if (!aberta || pedida !== 'equipe') return;
+        setComEquipe(true);
+        setParte('equipe');
+      },
+    );
+    return () => {
+      aberta = false;
+    };
   }, [router]);
   // A parte fica no endereço: o aparelho da cozinha que recarrega a página volta para ela.
   function escolher(p: Parte) {
     setParte(p);
-    window.history.replaceState(null, '', p === 'cozinha' ? '/docs?aba=cozinha' : '/docs');
+    window.history.replaceState(null, '', ENDERECO[p]);
   }
-  const naCozinha = parte === 'cozinha';
+  const { eyebrow, title } = TITULOS[parte ?? 'documentos'];
   return (
-    <Shell eyebrow={naCozinha ? 'Checklist & registros' : 'Qualidade'} title={naCozinha ? 'Cozinha' : 'Documentos'}>
+    <Shell eyebrow={eyebrow} title={title}>
       <div className="space-y-6">
-        <Partes partes={PARTES} ativa={parte ?? 'documentos'} aoEscolher={escolher} rotulo="Partes de Checklist & registros" />
+        <Partes partes={comEquipe ? [...PARTES, DA_EQUIPE] : PARTES} ativa={parte ?? 'documentos'} aoEscolher={escolher} rotulo="Partes de Checklist & registros" />
         {parte === 'documentos' && <ChecklistsEDocumentos />}
-        {naCozinha && <SecaoDaCozinha />}
+        {parte === 'cozinha' && <SecaoDaCozinha />}
+        {parte === 'equipe' && <SecaoDaEquipe lojaInicial={lojaPedida} />}
       </div>
     </Shell>
   );

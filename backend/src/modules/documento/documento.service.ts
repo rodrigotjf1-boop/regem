@@ -1,5 +1,6 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { exigirQueMudeAqui, exigirSemAMarca } from '../../common/seguranca-dos-alimentos';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
   colaborador,
@@ -17,6 +18,7 @@ export class DocumentoService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   async create(tenantId: string, dto: CreateDocumentoDto) {
+    exigirSemAMarca(dto.conteudo);
     const [row] = await this.db
       .insert(documentoControlado)
       .values({
@@ -81,7 +83,8 @@ export class DocumentoService {
   }
 
   async update(tenantId: string, id: string, dto: UpdateDocumentoDto) {
-    await this.getOwned(tenantId, id);
+    exigirSemAMarca(dto.conteudo);
+    exigirQueMudeAqui((await this.getOwned(tenantId, id)).conteudo);
     const patch: any = {};
     for (const k of ['tipo', 'titulo', 'escopo', 'conteudo'] as const) {
       if (dto[k] !== undefined) patch[k] = dto[k];
@@ -102,7 +105,7 @@ export class DocumentoService {
   }
 
   async remove(tenantId: string, id: string) {
-    await this.getOwned(tenantId, id);
+    exigirQueMudeAqui((await this.getOwned(tenantId, id)).conteudo);
     await this.db
       .update(documentoControlado)
       .set({ deletedAt: new Date() })
@@ -124,7 +127,7 @@ export class DocumentoService {
   }
 
   async publicar(tenantId: string, id: string) {
-    await this.getOwned(tenantId, id);
+    exigirQueMudeAqui((await this.getOwned(tenantId, id)).conteudo);
     const [row] = await this.db
       .update(documentoControlado)
       .set({ estado: 'vigente', publicadoEm: new Date() })

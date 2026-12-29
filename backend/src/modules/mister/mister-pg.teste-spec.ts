@@ -149,6 +149,7 @@ import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
 import { mesesCompletos, ultimosDiasDaSemana } from './mister-analises';
 import { testesDasNotasDeCompraNoMister } from './mister-notas-compra-pg.teste-spec';
+import { ENTRADAS_DA_COZINHA, RECUSADAS_NA_COZINHA } from './mister-cozinha-avaliacao.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -4976,6 +4977,8 @@ export function testesDoMisterComPostgres(): void {
         c300: { acao: 'prazo_licenca', pessoaDoPrazo: 'Otávio', diaDoPrazo: '2027-01-20' },
         c301: { assuntoDoPrazo: 'gorjeta', mesDaGorjeta: '2026-10' },
         c302: { acao: 'gorjeta_fechar', mesDaGorjeta: '2026-10' },
+        // S5: a cozinha e a segurança dos alimentos.
+        ...ENTRADAS_DA_COZINHA,
         // M4: a manutenção, os aparelhos, os orçamentos e a queda de luz.
         c325: { assuntoDaManutencao: 'agenda' },
         c326: { qualServicoOuAparelho: 'geladeira dos molhos' },
@@ -5003,7 +5006,7 @@ export function testesDoMisterComPostgres(): void {
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
       // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo; o caso sem a hora, c289): não conta como consulta, mas passa pelo Regem. O c272 e o c287, também, na consulta; e do c279 ao c284, a consulta que a resposta certa pode ou não fazer.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'] };
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'], ...RECUSADAS_NA_COZINHA };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>

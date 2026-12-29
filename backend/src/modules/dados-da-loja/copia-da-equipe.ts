@@ -5,6 +5,7 @@ import type { DocumentoMontado } from '../contrato/textos/comum';
 import { cpfComMascara, telefoneComMascara } from '../contrato/textos/comum';
 import { contratoDeHoje } from '../prazos-pessoas/prazos-pessoas.leitura';
 import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
+import { lerDaCozinha } from '../seguranca-alimentos/o-que-e-dela';
 import { linhas } from './a-pessoa';
 import { Bloco, Linha, Secao, campos, cepComTraco, comVirgula, dinheiro, emFrases, limpo, maiuscula, naHora, noDia, secao, soODia } from './copia-blocos';
 import type { Executor } from './dados.comum';
@@ -14,9 +15,9 @@ import { CONTRATO_ASSINADO, FERIAS_NA_ESCALA, LICENCA_DO_PAI } from './o-que-tem
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O QUE VAI NA CÓPIA DE QUEM TRABALHA OU TRABALHOU NA LOJA (CD1): o cadastro, o contrato, as férias e a licença, o ponto, os recibos, a escala (só a
-// parte dela), as fotos do ponto e o que a saúde e segurança anotou (o dia do exame, os treinos e o equipamento). O papel do exame não está aqui
-// porque o Regem não guarda. O nome de colega não aparece: a escala sai pela alocação dela, e o motivo que a loja escreveu num ajuste do ponto (que
-// pode citar outra pessoa) fica de fora, com o aviso de que ele existe.
+// parte dela), as fotos do ponto, o que a saúde e segurança anotou (o dia do exame, os treinos e o equipamento) e o que a cozinha tem (o curso, o que
+// foi mandado e os dias fora da comida). O papel do exame não está aqui porque o Regem não guarda. O nome de colega não aparece: a escala sai pela
+// alocação dela, e o motivo que a loja escreveu num ajuste do ponto (que pode citar outra pessoa) fica de fora, com o aviso de que ele existe.
 //
 // Sem `comValores` (o pedido foi anotado pela gerência), o salário e a proteção nem são lidos, e o texto do contrato, que traz o salário escrito, fica
 // de fora: o papel diz o que falta e quem entrega. O resto segue igual, porque a gerência já vê: os recibos nas Contas do dia, e o dia do exame e os
@@ -116,6 +117,7 @@ export async function lerACopiaDaEquipe(
       from escala_alocacao e left join turno t on t.id = e.turno_id and t.tenant_id = e.tenant_id
      where e.tenant_id = ${tenantId}::uuid and e.colaborador_id = ${colaboradorId}::uuid and e.deleted_at is null order by e.data, de, e.id`);
   const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso);
+  const cozinha = await lerDaCozinha(ex, tenantId, colaboradorId, o.fuso);
   const fotos = await ler(sql`select foto_ref as endereco, ${naHora('marcado_em', z)} as quando from ponto_marcacao where ${dela} and foto_ref is not null order by marcado_em desc, nsr desc`);
 
   const porDia = new Map<string, string[]>();
@@ -183,9 +185,10 @@ export async function lerACopiaDaEquipe(
     ),
     ...secao(
       'Treinos e equipamento de proteção',
-      { chave: 'treinos', titulo: 'Treinos', linhas: saude.treinos },
+      { chave: 'treinos', titulo: 'Treinos', linhas: [...saude.treinos, ...cozinha.cursos] },
       { chave: 'entregas', titulo: 'Equipamento que você recebeu', linhas: saude.entregas },
       { linhas: saude.fotos ? [{ texto: 'A foto do papel que você assinou também está guardada. Para conferir, peça na loja.' }] : [] },
     ),
+    ...secao('Cozinha', { titulo: 'O que foi mandado para você', linhas: cozinha.mandados }, { titulo: 'Dias fora da comida', linhas: cozinha.fora }),
   ];
 }

@@ -314,6 +314,34 @@ descrever('regras por cidade · V3 (Postgres)', () => {
     expect(d.slice(1).every((x) => x.situacao === 'conferida')).toBe(true);
   });
 
+  it('o telefone da Vigilância por cidade: só com a segurança dos alimentos ligada, só telefone, e nunca vira papel da loja', async () => {
+    const fone = { tipo: 'telefone_da_vigilancia', ...RIO_BRANCO, prazoTipo: 'texto', prazoTexto: '(00) 0000-0000', ...NORMA };
+    const antes = process.env.SEGURANCA_DOS_ALIMENTOS;
+    try {
+      delete process.env.SEGURANCA_DOS_ALIMENTOS;
+      expect((await erroDe(regras.criar(fone, tecnico))).getResponse().code).toBe('REGRA_TIPO_INVALIDO');
+      expect(((await regras.painel({})) as any).opcoes.tipos.some((t: any) => t.tipo === fone.tipo)).toBe(false);
+
+      process.env.SEGURANCA_DOS_ALIMENTOS = '1';
+      for (const dto of [{ prazoTexto: 'ligue na prefeitura' }, { prazoTipo: 'meses', prazoTexto: undefined, prazoMeses: 12 }, { folgaDias: 10 }])
+        expect((await erroDe(regras.criar({ ...fone, ...dto }, tecnico))).getResponse().code).toBe('REGRA_PRAZO_INVALIDO');
+      const r: any = await conferida(fone);
+      expect(r).toMatchObject({ papel: 'Telefone da Vigilância Sanitária', contato: true, onde: 'Rio Branco, AC', naConta: true });
+      expect((await erroDe(regras.criar(fone, tecnico))).getResponse().message).toContain('Telefone da Vigilância Sanitária');
+      expect((await erroDe(regras.editar(r.id, { versao: r.versao, prazoTexto: 'sem número' }, tecnico))).getResponse().code).toBe('REGRA_PRAZO_INVALIDO');
+      const achada = (await regras.painel({ busca: 'vigilancia sanitaria' })) as any;
+      expect(achada.itens.some((x: any) => x.id === r.id)).toBe(true);
+      expect(achada.opcoes.tipos.at(-1)).toMatchObject({ tipo: fone.tipo, contato: true });
+      expect((await regras.paraAsDependencias())!.some((x) => x.papel === 'Telefone da Vigilância Sanitária')).toBe(true);
+
+      await fiscal(T, lojaA, 'AC', 1200401, 'Rio Branco');
+      expect((await loja.precisa(gerente(), lojaA, {})).itens.some((i: any) => i.tipo === fone.tipo)).toBe(false);
+    } finally {
+      if (antes === undefined) delete process.env.SEGURANCA_DOS_ALIMENTOS;
+      else process.env.SEGURANCA_DOS_ALIMENTOS = antes;
+    }
+  });
+
   // ───────────────────────────── a loja ─────────────────────────────
 
   const fiscal = (t: string, unidadeId: string | null, uf: string | null, codigo: number | null, municipio: string | null) =>

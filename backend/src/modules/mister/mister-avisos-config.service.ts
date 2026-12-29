@@ -22,6 +22,8 @@ import { governoDisponivel } from '../governo/governo.comum';
 import { comACaixaDoTrabalho, ehAvisoDoGoverno } from './mister-avisos-governo';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { ehAvisoDaSaude } from './mister-avisos-saude';
+import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alimentos';
+import { ehAvisoDaCozinha } from './mister-avisos-cozinha';
 import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoObrigatorio } from './mister-travas';
@@ -143,6 +145,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()) &&
           // Saúde e segurança (SS1): só com `SAUDE_E_SEGURANCA` ligada.
           (!ehAvisoDaSaude(t.tipo) || saudeESegurancaDisponivel()) &&
+          // Segurança dos alimentos (S5): só com `SEGURANCA_DOS_ALIMENTOS` ligada.
+          (!ehAvisoDaCozinha(t.tipo) || segurancaDosAlimentosDisponivel()) &&
           // Prazos das pessoas e gorjeta (D5): só com `PRAZOS_DAS_PESSOAS` ligada.
           (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()),
       ).map((t) => ({

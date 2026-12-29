@@ -6,6 +6,7 @@ import { AVISOS_DO_LEITOR } from './mister-avisos-leitor';
 import { TIPOS_DA_CONCILIACAO } from './mister-avisos-recebiveis';
 import { TIPOS_DO_GOVERNO } from './mister-avisos-governo';
 import { TIPOS_DA_MANUTENCAO } from './mister-avisos-manutencao';
+import { AVISOS_DA_COZINHA } from './mister-avisos-cozinha';
 import { TIPOS_DA_MANUTENCAO_NA_NUVEM } from './mister-avisos-manutencao-nuvem';
 import { TIPOS_DAS_COMPRAS } from './mister-avisos-compras';
 import { TIPOS_DE_AVISO, type TipoDeAviso } from './mister-avisos.regras';
@@ -42,10 +43,11 @@ const GRUPO_ESCRITO: Record<string, GrupoDeAvisoEscrito> = {
  * o que saiu de um papel, com a data e a conta feitas pelo Regem. Os da conciliação, também: o que caiu no banco não vai à IA sem alguém
  * perguntar (CN-18). Os das certidões e das caixas do governo levam a data do Regem e o que a lei diz de cada caixa. Os do pedido de
  * dados, o prazo da lei e o que a loja nunca faz. O da manutenção leva a data e de onde veio o prazo, que não podem mudar de palavra; e os da
- * parte da nuvem, o prazo da distribuidora, a conta e a pergunta da queda, que não vira afirmação. Os das
+ * parte da nuvem, o prazo da distribuidora, a conta e a pergunta da queda, que não vira afirmação. Os da
+ * cozinha e dos alimentos, a medida, o que a regra diz e o que um cliente contou da saúde dele: nada disso vai à IA que escreve. Os das
  * compras levam o pedido linha por linha, o "enviar" e o número, e o que o fornecedor escreveu.
  */
-const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR, ...TIPOS_DA_CONCILIACAO, ...TIPOS_DO_GOVERNO, ...AVISOS_DOS_DADOS, ...TIPOS_DA_MANUTENCAO, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS]);
+const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR, ...TIPOS_DA_CONCILIACAO, ...TIPOS_DO_GOVERNO, ...AVISOS_DOS_DADOS, ...TIPOS_DA_MANUTENCAO, ...AVISOS_DA_COZINHA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS]);
 export function grupoEscritoDoTipo(tipo: string): GrupoDeAvisoEscrito | null {
   if (SEMPRE_FIXO.has(tipo)) return null;
   const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo);

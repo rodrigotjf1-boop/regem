@@ -32,7 +32,7 @@ const comFalhaNaPausaDaLoja = (base: any): any =>
         return (fn: (tx: any) => Promise<unknown>, ...resto: any[]) => alvo.transaction((tx: any) => fn(comFalhaNaPausaDaLoja(tx)), ...resto);
       if (prop === 'execute')
         return async (q: any) => {
-          if (/produto_pausa_estoque/.test(textoDoSql(q))) throw new Error('falha de gravação simulada (pausa da loja)');
+          if (/update produto_pausa_estoque/.test(textoDoSql(q))) throw new Error('falha de gravação simulada (pausa da loja)');
           return alvo.execute(q);
         };
       if (prop === 'update')

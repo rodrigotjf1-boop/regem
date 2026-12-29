@@ -74,6 +74,12 @@ const DO_AVISO: Record<string, Area> = {
   papel_mandado: 'Licenças e vistorias',
   consumo_fora_do_normal: 'Manutenção',
   manutencao_na_hora: 'Manutenção',
+  // Segurança dos alimentos (S5).
+  cozinha_medida: 'Segurança dos alimentos',
+  cozinha_recolhido: 'Segurança dos alimentos',
+  cozinha_passou_mal: 'Segurança dos alimentos',
+  cozinha_regra_nova: 'Segurança dos alimentos',
+  cozinha_cadastro: 'Segurança dos alimentos',
   manutencao_luz: 'Manutenção',
   manutencao_orcamento: 'Manutenção',
   manutencao_conta: 'Manutenção',
@@ -186,6 +192,13 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   gorjeta_fechar: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.
   mandar_ao_fornecedor: 'Compras',
+  // Segurança dos alimentos (S5).
+  anotar_medida: 'Segurança dos alimentos',
+  comida_da_medida: 'Segurança dos alimentos',
+  mudar_prazo_da_etiqueta: 'Segurança dos alimentos',
+  pedir_conferencia_do_lote: 'Segurança dos alimentos',
+  tirar_de_venda: 'Segurança dos alimentos',
+  mandar_curso: 'Segurança dos alimentos',
   // Manutenção preventiva (M4).
   manutencao_feita: 'Manutenção',
   mudar_prazo_da_manutencao: 'Manutenção',

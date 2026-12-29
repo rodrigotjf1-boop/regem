@@ -77,12 +77,17 @@ const mesmoPrazo = (a: Campos, b: Campos) => JSON.stringify(prazoDe(a)) === JSON
 const soNumeros = (v: string, max: number) => v.replace(/\D/g, '').slice(0, max);
 
 /** O que falta para gravar, na ordem dos campos (o servidor confere tudo de novo). */
-function oQueFalta(c: Campos, nova: boolean): string {
+function oQueFalta(c: Campos, nova: boolean, contato: boolean): string {
   if (nova) {
     if (!c.tipo) return 'Escolha que papel é.';
     if (c.abrangencia !== 'brasil' && !c.uf) return 'Escolha o estado.';
     if (c.abrangencia === 'cidade' && !c.municipio.trim()) return 'Escreva o nome da cidade.';
     if (c.abrangencia === 'cidade' && !/^\d{7}$/.test(c.codigoMunicipio)) return 'O código da cidade no IBGE tem 7 números.';
+  }
+  if (contato) {
+    if (!/\d{3}/.test(c.prazoTexto.replace(/[\s().-]/g, ''))) return 'Escreva o telefone, com o DDD quando houver.';
+    if (c.norma.trim().length < 3) return 'Escreva de onde o telefone saiu.';
+    return c.normaUrl.trim() && !/^https:\/\/\S+$/.test(c.normaUrl.trim()) ? 'O endereço da página começa por https://.' : '';
   }
   if (c.prazoTipo === 'meses' && !Number(c.prazoMeses)) return 'Diga de quantos em quantos meses.';
   if (c.prazoTipo === 'dia_fixo' && (!Number(c.prazoDia) || !c.prazoMes)) return 'Escolha o dia e o mês.';
@@ -121,6 +126,13 @@ export function GavetaDeEditarRegra({
   };
 
   const tipo = opcoes.tipos.find((x) => x.tipo === c.tipo);
+  // O telefone de um órgão da cidade mora na mesma tabela: o número vai no lugar do prazo em palavras, e não há folga.
+  const contato = regra ? regra.contato === true : tipo?.contato === true;
+  const escolherOTipo = (qual: string) => {
+    const vira = opcoes.tipos.find((x) => x.tipo === qual)?.contato === true;
+    if (vira === contato) return mudar({ tipo: qual });
+    mudar({ tipo: qual, prazoTipo: vira ? 'texto' : NOVA.prazoTipo, prazoTexto: '', folgaDias: '' });
+  };
   const mudouOPrazo = !mesmoPrazo(antes, c);
   const mudouANorma = antes.norma !== c.norma.trim();
   const mudancas: Record<string, unknown> = {};
@@ -135,7 +147,7 @@ export function GavetaDeEditarRegra({
   async function gravar(e: React.FormEvent) {
     e.preventDefault();
     if (ocupado || nadaMudou) return;
-    const falta = oQueFalta(c, nova);
+    const falta = oQueFalta(c, nova, contato);
     if (falta) {
       setErro(falta);
       return;
@@ -146,7 +158,8 @@ export function GavetaDeEditarRegra({
     try {
       if (regra) {
         const r = (await distApi.mudarRegra(regra.id, { versao: regra.versao, ...mudancas })) as RegraAberta;
-        aoGravar(r, perdeAConferencia ? 'Regra mudada. Falta conferir a norma: até lá, ela não entra na conta das lojas.' : 'Regra mudada.');
+        const faltaConferir = contato ? 'Telefone mudado. Falta conferir: até lá, ele não aparece para as lojas.' : 'Regra mudada. Falta conferir a norma: até lá, ela não entra na conta das lojas.';
+        aoGravar(r, perdeAConferencia ? faltaConferir : contato ? 'Telefone mudado.' : 'Regra mudada.');
       } else {
         const corpo: Record<string, unknown> = { tipo: c.tipo, abrangencia: c.abrangencia, ...prazoDe(c), norma: c.norma.trim() };
         if (c.abrangencia !== 'brasil') corpo.uf = c.uf;
@@ -155,7 +168,7 @@ export function GavetaDeEditarRegra({
         if (c.normaUrl.trim()) corpo.normaUrl = c.normaUrl.trim();
         if (c.observacao.trim()) corpo.observacao = c.observacao.trim();
         const r = (await distApi.criarRegra(corpo)) as RegraAberta;
-        aoGravar(r, 'Regra criada. Falta conferir a norma: até lá, ela não entra na conta das lojas.');
+        aoGravar(r, contato ? 'Telefone guardado. Falta conferir: até lá, ele não aparece para as lojas.' : 'Regra criada. Falta conferir a norma: até lá, ela não entra na conta das lojas.');
       }
     } catch (err) {
       setErro(mensagemDe(err, 'Não consegui gravar a regra.'));
@@ -189,7 +202,7 @@ export function GavetaDeEditarRegra({
               <label htmlFor={`${id}-tipo`} className={rotulo}>
                 Papel
               </label>
-              <select id={`${id}-tipo`} value={c.tipo} onChange={(e) => mudar({ tipo: e.target.value })} className={CAMPO} data-foco-inicial>
+              <select id={`${id}-tipo`} value={c.tipo} onChange={(e) => escolherOTipo(e.target.value)} className={CAMPO} data-foco-inicial>
                 <option value="">Escolha</option>
                 {opcoes.tipos.map((x) => (
                   <option key={x.tipo} value={x.tipo}>
@@ -259,6 +272,25 @@ export function GavetaDeEditarRegra({
           </p>
         )}
 
+        {contato ? (
+          <div>
+            <label htmlFor={`${id}-telefone`} className={rotulo}>
+              Telefone
+            </label>
+            <input
+              id={`${id}-telefone`}
+              value={c.prazoTexto}
+              onChange={(e) => mudar({ prazoTexto: e.target.value })}
+              maxLength={40}
+              autoComplete="off"
+              aria-describedby={`${id}-telefone-dica`}
+              className={`${CAMPO} font-mono`}
+            />
+            <p id={`${id}-telefone-dica`} className={dica}>
+              Com o DDD quando houver. Números curtos, como o da prefeitura, também valem.
+            </p>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor={`${id}-prazo`} className={rotulo}>
@@ -329,16 +361,17 @@ export function GavetaDeEditarRegra({
             </p>
           </div>
         </div>
+        )}
 
         <div>
           <label htmlFor={`${id}-norma`} className={rotulo}>
-            Norma
+            {contato ? 'De onde saiu' : 'Norma'}
           </label>
           <input id={`${id}-norma`} value={c.norma} onChange={(e) => mudar({ norma: e.target.value })} maxLength={300} autoComplete="off" className={CAMPO} />
         </div>
         <div>
           <label htmlFor={`${id}-url`} className={rotulo}>
-            Endereço oficial da norma (opcional)
+            {contato ? 'Endereço da página oficial (opcional)' : 'Endereço oficial da norma (opcional)'}
           </label>
           <input
             id={`${id}-url`}
@@ -365,7 +398,9 @@ export function GavetaDeEditarRegra({
 
         {perdeAConferencia && (
           <p className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-amber-100" role="status">
-            Ao mudar o prazo ou a norma, a conferência antiga deixa de valer. A regra volta para &quot;A confirmar&quot; e sai da conta das lojas até alguém conferir.
+            {contato
+              ? 'Ao mudar o telefone ou de onde ele saiu, a conferência antiga deixa de valer, e ele some das lojas até alguém conferir.'
+              : 'Ao mudar o prazo ou a norma, a conferência antiga deixa de valer. A regra volta para "A confirmar" e sai da conta das lojas até alguém conferir.'}
           </p>
         )}
         {erro && (

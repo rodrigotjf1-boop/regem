@@ -43,6 +43,8 @@ const MOTIVO: Record<string, string> = {
   vai_no_resumo: 'fica para o próximo resumo da pessoa',
   saiu_da_caixa: 'o papel já tinha saído da caixa',
   guardou_a_conta: 'quem guardou a conta já tinha visto',
+  // Segurança dos alimentos (S5): quem mediu, e quem o Atendimento já tinha chamado.
+  ja_sabia: 'quem receberia já sabia',
   quem_anotou_ja_sabe: 'quem anotou a novidade já sabia',
 };
 

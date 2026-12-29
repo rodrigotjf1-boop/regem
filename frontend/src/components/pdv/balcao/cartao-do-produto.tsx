@@ -1,6 +1,7 @@
 'use client';
 
 import { SlidersHorizontal, UtensilsCrossed } from 'lucide-react';
+import { foraDeVenda } from '@/lib/fora-de-venda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -38,6 +39,8 @@ export function CartaoDoProduto({
   const p = produto;
   const variavel = p.tipo === 'variavel';
   const grande = tamanho === 'grande';
+  // Tirado de venda (mig 637): fica na grade, apagado e com a marca, para o caixa não procurar à toa. O toque diz como volta.
+  const fora = foraDeVenda(p);
   return (
     <button
       type="button"
@@ -45,7 +48,8 @@ export function CartaoDoProduto({
       data-tamanho={tamanho}
       onClick={aoTocar}
       title={p.nome}
-      aria-label={`${p.nome}, ${variavel ? 'a partir de ' : ''}${brl(Number(p.precoVenda))}${qtd ? `, ${qtd} no pedido` : ''}`}
+      aria-disabled={fora || undefined}
+      aria-label={`${p.nome}, ${fora ? 'fora de venda, ' : ''}${variavel ? 'a partir de ' : ''}${brl(Number(p.precoVenda))}${qtd ? `, ${qtd} no pedido` : ''}`}
       className={`group relative flex min-w-0 flex-col overflow-hidden border bg-card text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0 ${
         grande ? 'rounded-2xl' : 'rounded-xl'
       } ${qtd ? 'border-primary ring-2 ring-primary' : 'border-border'}`}
@@ -63,6 +67,11 @@ export function CartaoDoProduto({
         ) : (
           <span className="grid h-full w-full place-items-center text-muted-foreground/70">
             <UtensilsCrossed className={grande ? 'h-10 w-10' : 'h-7 w-7'} aria-hidden="true" />
+          </span>
+        )}
+        {fora && (
+          <span className="absolute inset-0 grid place-items-center bg-card/75 p-2">
+            <span className="rounded-md bg-destructive px-2 py-1 text-center text-sm font-bold leading-tight text-destructive-foreground">Fora de venda</span>
           </span>
         )}
         {p.codigo && (

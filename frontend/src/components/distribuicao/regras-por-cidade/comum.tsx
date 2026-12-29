@@ -13,6 +13,8 @@ export type RegraNoConsole = {
   id: string;
   tipo: string;
   papel: string;
+  /** O telefone de um órgão da cidade: o "prazo" é o número, a "norma" é a página de onde ele saiu, e não há folga. */
+  contato?: true;
   onde: string;
   abrangencia: Abrangencia;
   uf: string | null;
@@ -41,7 +43,7 @@ export type RegraNoConsole = {
 export type RegraAberta = RegraNoConsole & { historico: { frase: string; quem: string | null; em: string }[] };
 
 export type OpcoesDaRegra = {
-  tipos: { tipo: string; nome: string; folga: number }[];
+  tipos: { tipo: string; nome: string; folga: number; contato?: true }[];
   ufs: { uf: string; nome: string; codigo: number }[];
 };
 
@@ -93,6 +95,13 @@ export function folgaNaGaveta(r: RegraNoConsole): string {
 
 /** O que a regra faz na loja, como ela está agora. */
 export function oQueMudaParaAsLojas(r: RegraNoConsole): string {
+  if (r.contato) {
+    const semEle = 'No caso de quem passou mal, a loja lê que o Regem ainda não tem este telefone e que ele está no site da prefeitura.';
+    if (!r.ativa) return `Está desligado. ${semEle}`;
+    if (r.situacao === 'a_confirmar') return `Ainda não aparece para as lojas. ${semEle}`;
+    if (r.situacao === 'conferir_de_novo') return r.naConta ? `Continua aparecendo até ${dataBr(r.valeAte)}. Sem conferência até lá, sai da tela das lojas.` : `Saiu da tela das lojas: valeu até ${dataBr(r.valeAte)}. ${semEle}`;
+    return 'As lojas deste lugar veem o telefone no caso de quem passou mal. Quem liga é a loja.';
+  }
   if (!r.ativa) return 'Está desligada e não entra em conta nenhuma. As lojas usam a regra mais geral que existir (estado ou Brasil) ou, sem ela, a data escrita no papel.';
   if (r.situacao === 'a_confirmar') return 'Esta regra ainda não entra em conta nenhuma. As lojas usam a data escrita no papel.';
   if (r.situacao === 'conferir_de_novo') {

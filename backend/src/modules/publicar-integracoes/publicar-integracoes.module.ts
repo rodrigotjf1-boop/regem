@@ -13,5 +13,7 @@ import { PublicarIntegracoesService } from './publicar-integracoes.service';
   imports: [EquipamentoModule, GogemModule],
   controllers: [PublicarIntegracoesController, PublicarIntegracoesLojaController],
   providers: [PublicarIntegracoesService],
+  // O "tirar de venda" da segurança dos alimentos diz o que acontece em cada canal e avisa o totem na hora.
+  exports: [PublicarIntegracoesService],
 })
 export class PublicarIntegracoesModule {}

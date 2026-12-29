@@ -51,6 +51,8 @@ export function DocumentoCard({
   const gestor = cat === 'presidente' || cat === 'gerente';
   const st = ESTADO[doc.estado] ?? ESTADO.rascunho;
   const texto = textoDe(doc.conteudo);
+  // O procedimento da cozinha assinado (mig 637) aparece aqui para a equipe ler e dar ciência; quem o muda e assina é a tela dele.
+  const daCozinha = !!doc.conteudo?.procedimento;
 
   async function acao(fn: () => Promise<unknown>, ok?: string) {
     setBusy(true);
@@ -175,6 +177,8 @@ export function DocumentoCard({
         </p>
       )}
 
+      {daCozinha && gestor && <p className="text-sm text-muted-foreground">Este texto muda em Checklist & registros › Equipe e procedimentos, com a assinatura.</p>}
+
       {/* Ciência */}
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         <Users className="h-4 w-4" />
@@ -231,7 +235,7 @@ export function DocumentoCard({
             Dar ciência
           </Button>
         )}
-        {gestor && doc.estado !== 'vigente' && (
+        {gestor && !daCozinha && doc.estado !== 'vigente' && (
           <Button
             type="button"
             onClick={() =>
@@ -244,7 +248,7 @@ export function DocumentoCard({
             Publicar
           </Button>
         )}
-        {gestor && (
+        {gestor && !daCozinha && (
           <Button
             type="button"
             variant="outline"
@@ -254,7 +258,7 @@ export function DocumentoCard({
             <Pencil className="h-4 w-4" /> Editar
           </Button>
         )}
-        {gestor && (
+        {gestor && !daCozinha && (
           <Button
             type="button"
             variant="ghost"

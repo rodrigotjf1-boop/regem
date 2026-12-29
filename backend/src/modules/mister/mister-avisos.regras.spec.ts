@@ -156,6 +156,13 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'manutencao_luz',
       'manutencao_orcamento',
       'manutencao_conta',
+      // Segurança dos alimentos, S5 (29/12): a medida, o produto recolhido, o cliente que passou mal, a regra nova e o cadastro; a tela só os
+      // mostra com `SEGURANCA_DOS_ALIMENTOS`. As regras deles estão em `mister-avisos-cozinha.spec.ts`.
+      'cozinha_medida',
+      'cozinha_recolhido',
+      'cozinha_passou_mal',
+      'cozinha_regra_nova',
+      'cozinha_cadastro',
       // Notas de compra pela SEFAZ, fase N3 (24/12): o último dia seguro é obrigatório; a diferença vai ao gerente, o resto ao presidente.
       'nota_compra_prontas',
       'nota_compra_diferenca',

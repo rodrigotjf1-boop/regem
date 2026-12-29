@@ -388,11 +388,11 @@ describe('os números da regra têm fonte', () => {
     for (const [assunto, linhas] of Object.entries(NUMEROS_DA_REGRA))
       for (const l of linhas) {
         expect([assunto, typeof l.valor, /^(item|art\.) \d/.test(l.onde)]).toEqual([assunto, 'number', true]);
-        expect([assunto, l.norma === 'cvs_3_2026' ? l.pagina! >= 12 && l.pagina! <= 34 : l.pagina === null]).toEqual([assunto, true]);
+        expect([assunto, l.norma === 'cvs_3_2026' ? l.pagina! >= 5 && l.pagina! <= 34 : l.pagina === null]).toEqual([assunto, true]);
       }
-    // A letra "inferior a" / "superior a" está em duas linhas da nacional, e em nenhuma das usadas de São Paulo.
+    // A letra "inferior a" / "superior a" está em duas linhas da nacional e em uma de São Paulo: o alimento quente que chega, "acima de 60 °C".
     const deixamDeFora = Object.entries(NUMEROS_DA_REGRA).flatMap(([assunto, linhas]) => linhas.filter((l) => l.exclui).map((l) => `${assunto} ${l.norma}`));
-    expect(deixamDeFora).toEqual(['frio_max rdc_216_2004', 'quente_min rdc_216_2004']);
+    expect(deixamDeFora).toEqual(['frio_max rdc_216_2004', 'quente_min rdc_216_2004', 'chegada_quente cvs_3_2026']);
     for (const n of Object.values(NORMAS) as Norma[]) {
       expect([n.desde, n.lidaEm].every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))).toBe(true);
       expect(n.endereco).toMatch(/^https:\/\//);

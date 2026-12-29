@@ -299,6 +299,8 @@ async function atender(route, S) {
 /** O resto do app, vazio. */
 function doResto(route, S, metodo, p) {
   if (p === '/modulos/meus') return responder(route, {});
+  // A equipe da cozinha, os recolhidos e o "passei mal" têm os roteiros deles. Aqui a peça está desligada, e a porta responde como o servidor.
+  if (p.startsWith('/seguranca-alimentos/')) return responder(route, { statusCode: 409, message: 'A segurança dos alimentos ainda não está disponível.', code: 'ALIMENTOS_INDISPONIVEL' }, 409);
   if (p === '/unidades') return responder(route, S.noAlto ? [{ ...soEsta(CENTRO)[0], tipo: 'matriz' }, { ...soEsta(NORTE)[0], tipo: 'filial' }] : []);
   if (p === '/tarefas-instancias/politica-foto') return responder(route, { conclusao: false, parcial: false });
   // O cartão da manutenção, em Tarefas, com o lembrete da loja desligado.

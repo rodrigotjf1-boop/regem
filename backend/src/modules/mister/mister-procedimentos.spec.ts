@@ -33,6 +33,11 @@ import { ehAcaoDosPrazos } from './mister-acoes-prazos';
 // `mister-pg.teste-spec.ts` (rodado pela `ia/ia-empresa-pg.spec.ts`).
 
 const NOTA = '0e1b9a54-7f3a-4c2d-9b8e-1a2b3c4d5e6f';
+/**
+ * Segurança dos alimentos (S5): a medida é de agora, e vale os 10 minutos de sempre. O que o Regem confere de novo na hora de gravar espera mais:
+ * o que foi feito com a comida, o lote e o curso, o turno; o prazo da etiqueta e o prato, uma hora.
+ */
+const DA_COZINHA: Record<string, number> = { anotar_medida: 10, comida_da_medida: 12 * 60, pedir_conferencia_do_lote: 12 * 60, mandar_curso: 12 * 60, mudar_prazo_da_etiqueta: 60, tirar_de_venda: 60 };
 
 describe('o catálogo das propostas do Mister', () => {
   it('os de botão valem 10 minutos e nascem de um aviso; o cancelamento é de PIN, vale 15 minutos e nasce da pergunta', () => {
@@ -44,7 +49,7 @@ describe('o catálogo das propostas do Mister', () => {
       else if (p.id === 'cancelar_pedido' || p.id === 'abrir_sessao' || p.id === 'ligar_pin_falado' || p.id === 'mudar_preco' || p.id === 'mudar_horario' || p.id === 'pagar_conta' || p.id === 'criar_cupom' || p.id === 'lancar_conta' || p.id === 'classificar_banco' || p.id === 'fechar_caixa' || p.id === 'sangria' || p.id === 'pagar_entregador' || p.id === 'incluir_marcacao' || p.id === 'desconsiderar_marcacao' || p.id === 'promocao_do_produto' || p.id === 'repetir_campanha' || p.id === 'confirmar_notas' || p.id === 'nao_conheco_nota' || p.id === 'corrigir_fiscal' || p.id === 'corrigir_confirmados' || p.id === 'aceitar_diferenca' || p.id === 'fechar_conciliacao') expect(p).toMatchObject({ nivel: 'pin', prazoMin: 15, tipoDoAviso: null });
       // Vencimentos (V2): o papel lido pela foto vale 72 horas — a pessoa confere a data com o papel na mão. A certidão e o relatório do Banco Central (G3), também.
       // Fiscal do restaurante: a mensagem ao contador espera o dia inteiro — a pessoa lê com calma antes de mandar.
-      else expect(p).toMatchObject({ nivel: 'botao', prazoMin: p.id === 'criar_imagem' ? 30 : ['guardar_papel', 'guardar_certidao', 'certidao_nao_saiu', 'guardar_lista_do_bc'].includes(p.id) ? 72 * 60 : p.id === 'mandar_ao_contador' ? 24 * 60 : 10 });
+      else expect(p).toMatchObject({ nivel: 'botao', prazoMin: p.id in DA_COZINHA ? DA_COZINHA[p.id] : p.id === 'criar_imagem' ? 30 : ['guardar_papel', 'guardar_certidao', 'certidao_nao_saiu', 'guardar_lista_do_bc'].includes(p.id) ? 72 * 60 : p.id === 'mandar_ao_contador' ? 24 * 60 : 10 });
       // M6j: as ações da porta `propor_acao` são de botão e nascem da conversa (de quem pediu), não de um aviso.
       if (p.nivel === 'botao') expect(p.tipoDoAviso === null).toBe(ehAcaoDoMister(p.id));
       expect(p.conferirMin).toBeGreaterThan(0);
@@ -57,6 +62,9 @@ describe('o catálogo das propostas do Mister', () => {
     expect(TEXTOS_DA_PROPOSTA.autorizada('criar_imagem')).toBe('Gerando a imagem. Pode levar até um minuto, e ela chega aqui.');
     expect(TEXTOS_DA_PROPOSTA.autorizada('consultar_nota')).toBe('Autorizado. Consultando a SEFAZ…');
     expect(TEXTOS_DA_PROPOSTA.autorizada('mandar_ao_contador')).toBe('Mandando…');
+    expect(Object.keys(DA_COZINHA).map((a) => TEXTOS_DA_PROPOSTA.autorizada(a as any))).toEqual([
+      'Anotando agora…', 'Anotando agora…', 'Pedindo agora…', 'Mandando agora…', 'Mudando agora…', 'Tirando de venda agora…',
+    ]);
     expect(TEXTOS_DA_PROPOSTA.autorizada('corrigir_fiscal')).toBe('Autorizado. Fazendo agora…');
     expect(TEXTOS_DA_PROPOSTA.recusadaAcao).toBe('Certo, não faço nada.');
   });

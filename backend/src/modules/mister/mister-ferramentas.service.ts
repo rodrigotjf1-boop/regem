@@ -55,6 +55,7 @@ import { PlanoDoGrafico, nomeDoCanal, planoCanais, planoMaisVendidos, planoVenda
 import { GRAFICO_GUARDADO_MIN, refazerPlano } from './grafico/refazer-do-grafico';
 import { lerGraficoLivre, planoLivre, valoresSemOrigem } from './grafico/plano-livre';
 import { numerosSemOrigem, origemDe } from './mister-imagem-numeros';
+import { FERRAMENTA_DA_COZINHA } from './mister-cozinha-ferramentas';
 import { TIPOS_DE_GRAFICO_DA_ANALISE, TipoDeGraficoDaAnalise, planoDaMercadoria, planoDasFases, planoDoPico, planoDosCancelamentos } from './grafico/plano-da-analise';
 import {
   FOCOS_DA_ANALISE,
@@ -311,6 +312,8 @@ export interface ResultadoDaFerramenta {
     chave?: string;
     /** O que fica na memória da conversa no lugar do texto (LD3: o que está escrito num papel não volta à IA pela citação). */
     memoria?: string;
+    /** O arquivo que vai com o texto na legenda (a planilha da cozinha, S5). */
+    documento?: { pdf: Buffer; nome: string };
   }[];
   /** M3d: a imagem da tela do "como faço" (o endereço público do PNG dos roteiros) — NÃO vai ao modelo; vai antes do texto. */
   imagens?: { url: string; legenda: string }[];
@@ -745,6 +748,8 @@ export class MisterFerramentasService {
         return this.dadosECameras ? this.dadosECameras(e, en, loja) : Promise.resolve(recusa('Os dados e as câmeras da loja ainda não estão disponíveis neste servidor.'));
       case 'prazos_das_pessoas':
         return this.prazosDasPessoas ? this.prazosDasPessoas(e, en, loja) : Promise.resolve(recusa('Os prazos da equipe ainda não estão disponíveis neste servidor.'));
+      case FERRAMENTA_DA_COZINHA:
+        return this.cozinha ? this.cozinha(e, en, loja) : Promise.resolve(recusa('A segurança dos alimentos ainda não está disponível neste servidor.'));
       case 'manutencao_da_loja':
         return this.manutencao ? this.manutencao(e, en, loja) : Promise.resolve(recusa('A manutenção da loja ainda não está disponível neste servidor.'));
       case 'pedir_orcamento_da_manutencao':
@@ -1016,6 +1021,11 @@ export class MisterFerramentasService {
   private prazosDasPessoas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarPrazosDasPessoas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.prazosDasPessoas = f;
+  }
+  // Segurança dos alimentos, fase S5: a consulta `cozinha_e_alimentos`, pelo `MisterCozinhaService`.
+  private cozinha: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarCozinha(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.cozinha = f;
   }
   // Manutenção preventiva, fase M4: a consulta `manutencao_da_loja`, pelo `MisterManutencaoService`.
   private manutencao: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
