@@ -24,17 +24,38 @@ export function hostDe(endereco: unknown): string | null {
   }
 }
 
+/** O endereço como se compara: sem o protocolo, o "www." e a barra do fim ("Pedido.site.com/loja/x/" = "pedido.site.com/loja/x"). */
+export function enderecoIgual(endereco: unknown): string | null {
+  const s = String(endereco ?? '').trim().replace(PONTUACAO_NO_FIM, '');
+  if (!s) return null;
+  try {
+    const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+    return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Os endereços escritos num texto, sem a pontuação do fim. */
+export function enderecosDoTexto(texto: unknown): string[] {
+  return [...String(texto ?? '').matchAll(ENDERECO)].map((m) => m[0].replace(PONTUACAO_NO_FIM, '')).filter(Boolean);
+}
+
 /**
  * Troca todo endereço cujo site não seja o do cardápio da loja (ou um dos `outrosPermitidos`, como o site próprio da
  * loja) pelo link do cardápio. Se o link certo já está na mensagem, o de fora sai sem repetir o certo.
+ * `ensinados`: os links que a PRÓPRIA LOJA escreveu numa resposta ensinada (29/12/2026, ERR-2086) — passam só pelo endereço
+ * inteiro, nunca pelo site: outra página do mesmo site continua sendo invenção da IA.
  */
 export function soLinksDaLoja(
   texto: string,
   linkDaLoja: string,
   outrosPermitidos: (string | null | undefined)[] = [],
+  ensinados: readonly string[] = [],
 ): { texto: string; trocados: number } {
   const hostDaLoja = hostDe(linkDaLoja);
   const permitidos = new Set([hostDaLoja, ...outrosPermitidos.map(hostDe)].filter(Boolean) as string[]);
+  const daLoja = new Set(ensinados.map(enderecoIgual).filter(Boolean) as string[]);
   const jaTemOCerto = String(texto ?? '').includes(linkDaLoja);
   let trocados = 0;
   let saida = String(texto ?? '').replace(ENDERECO, (achado) => {
@@ -42,6 +63,7 @@ export function soLinksDaLoja(
     const endereco = fim ? achado.slice(0, -fim.length) : achado;
     const host = hostDe(endereco);
     if (host && permitidos.has(host)) return achado;
+    if (daLoja.has(enderecoIgual(endereco) ?? '')) return achado;
     trocados++;
     return (jaTemOCerto ? '' : linkDaLoja) + fim;
   });

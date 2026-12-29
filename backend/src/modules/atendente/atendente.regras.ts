@@ -1160,6 +1160,29 @@ function assuntoDoLink(linha: string): 'acompanhar' | 'cardapio' | null {
   if (FALA_DE_ACOMPANHAR.test(linha)) return 'acompanhar';
   return FALA_DE_PEDIR.test(linha) ? 'cardapio' : null;
 }
+/**
+ * O nome do site como se fala, sem ponto, espaço nem acento: "pedido.anota.ai" → "anotaai", "www.ifood.com.br" → "ifood". O fim curto
+ * (.ai, .me) faz parte do nome; o comum (.com, .com.br, .app) não. Nome de menos de 4 letras não serve para reconhecer.
+ */
+function nomeDoSite(endereco: string): string | null {
+  let partes: string[];
+  try {
+    partes = new URL(endereco).hostname.toLowerCase().split('.');
+  } catch {
+    return null;
+  }
+  const comum = /^(?:br|com|net|org|app|delivery|site|online|store|menu|link)$/;
+  while (partes.length > 1 && comum.test(partes[partes.length - 1])) partes.pop();
+  const fim = partes[partes.length - 1] ?? '';
+  const nome = fim.length <= 3 && partes.length > 1 ? partes.slice(-2).join('') : fim;
+  return nome.length >= 4 ? nome : null;
+}
+/** O link ensinado pela loja cujo site a linha cita ("o cardápio do Anota Aí" → o do anota.ai), ou null. */
+export function linkDoSiteCitado(linha: string, ensinados: readonly string[]): string | null {
+  if (!ensinados.length) return null;
+  const falado = String(linha ?? '').normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+  return ensinados.find((l) => falado.includes(nomeDoSite(l) ?? '\n')) ?? null;
+}
 /** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
 const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;
 
@@ -1177,8 +1200,17 @@ const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\b
  *
  * A LINHA QUE NÃO DIZ DE QUE LINK FALA (C18, ERR-1984): com o pedido consultado nesta resposta, é o de acompanhar — a não ser que a IA
  * tenha pedido o do cardápio (`cardapioPedido`: a link_personalizado; o que veio junto do horário, no consultar_loja, não conta).
+ *
+ * O LINK DE OUTRO LUGAR (29/12/2026, ERR-2086): a linha que cita o site de um link que a LOJA ensinou ("pelo link do Anota Aí 👇") é
+ * dele — com o do nosso cardápio no lugar, o cliente iria usar os pontos de lá aqui.
  */
-export function porOLinkAnunciado(texto: string, url: string | null | undefined, acompanhar?: string | null, cardapioPedido = true): string {
+export function porOLinkAnunciado(
+  texto: string,
+  url: string | null | undefined,
+  acompanhar?: string | null,
+  cardapioPedido = true,
+  ensinados: readonly string[] = [],
+): string {
   const t = String(texto ?? '');
   const valido = (u: string | null | undefined) => {
     const s = String(u ?? '').trim();
@@ -1186,12 +1218,12 @@ export function porOLinkAnunciado(texto: string, url: string | null | undefined,
   };
   const doCardapio = valido(url);
   const doAcompanhar = valido(acompanhar);
-  if ((!doCardapio && !doAcompanhar) || TEM_ENDERECO.test(t)) return t;
+  if ((!doCardapio && !doAcompanhar && !ensinados.length) || TEM_ENDERECO.test(t)) return t;
   const linhas = t.split('\n');
   const i = linhas.findIndex((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
   if (i < 0) return t;
   const assunto = assuntoDoLink(linhas[i]) ?? (doAcompanhar && !(doCardapio && cardapioPedido) ? 'acompanhar' : 'cardapio');
-  const link = assunto === 'acompanhar' ? doAcompanhar : doCardapio;
+  const link = valido(linkDoSiteCitado(linhas[i], ensinados)) ?? (assunto === 'acompanhar' ? doAcompanhar : doCardapio);
   if (!link) return t;
   const seta = linhas[i].indexOf('👇');
   if (seta >= 0) {
@@ -1207,11 +1239,11 @@ export function porOLinkAnunciado(texto: string, url: string | null | undefined,
  * o link sem chamar link_personalizado e o cliente recebeu a frase pendurada; quem chama busca o link para ele ir junto. Com o link de
  * acompanhar já devolvido nesta resposta (`acompanhar`), a linha que não diz de que link fala é a dele (ERR-1984).
  */
-export function anunciaLinkDoCardapioSemEndereco(texto: string, acompanhar?: string | null): boolean {
+export function anunciaLinkDoCardapioSemEndereco(texto: string, acompanhar?: string | null, ensinados: readonly string[] = []): boolean {
   const t = String(texto ?? '');
   if (TEM_ENDERECO.test(t)) return false;
   const linha = t.split('\n').find((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
-  if (linha == null) return false;
+  if (linha == null || linkDoSiteCitado(linha, ensinados)) return false;
   const assunto = assuntoDoLink(linha);
   return assunto === 'cardapio' || (assunto == null && !acompanhar);
 }

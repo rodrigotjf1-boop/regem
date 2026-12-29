@@ -50,6 +50,24 @@ describe('só o link da loja na resposta do robô', () => {
   });
 });
 
+// ERR-2086 (29/12/2026): a loja ensinou uma resposta com o link do cardápio antigo ("use os pontos de lá") e a trava o trocava pelo
+// link do nosso cardápio — o cliente iria usar aqui os pontos que só valem lá.
+describe('o link que a própria loja ensinou', () => {
+  const ANTIGO = 'https://pedido.outrocardapio.ai/loja/burger-da-praca';
+
+  it('sai como está (com ou sem a barra do fim, o "www." e a pontuação)', () => {
+    for (const t of [`Para usar os pontos de lá: ${ANTIGO}`, `É por aqui: ${ANTIGO}/. Valem até 15/01.`, 'Peça em www.pedido.outrocardapio.ai/loja/burger-da-praca'])
+      expect(soLinksDaLoja(t, LOJA, [], [ANTIGO])).toEqual({ texto: t, trocados: 0 });
+  });
+
+  it('só aquele endereço: outra página do mesmo site e o resto continuam trocados; sem nada ensinado, como antes', () => {
+    expect(soLinksDaLoja('Veja https://pedido.outrocardapio.ai/loja/outra-loja', LOJA, [], [ANTIGO]).texto).toBe(`Veja ${LOJA}`);
+    expect(soLinksDaLoja(`Veja ${ANTIGO}?cupom=GANHEI`, LOJA, [], [ANTIGO]).trocados).toBe(1);
+    expect(soLinksDaLoja(`Lá: ${ANTIGO} e aqui: https://goomer.app/x`, LOJA, [], [ANTIGO])).toEqual({ texto: `Lá: ${ANTIGO} e aqui: ${LOJA}`, trocados: 1 });
+    expect(soLinksDaLoja(`Veja ${ANTIGO}`, LOJA).texto).toBe(`Veja ${LOJA}`);
+  });
+});
+
 // Pedido do dono (30/10/2026): na API oficial, o link do cardápio num botão "Ver cardápio" — o texto sai sem ele. As
 // frases são respostas reais do robô no teste.
 describe('link do cardápio separado do texto (para o botão)', () => {

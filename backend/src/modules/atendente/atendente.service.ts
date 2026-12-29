@@ -90,6 +90,7 @@ import {
   separarOAssunto,
 } from './fora-do-assunto';
 import { desmarcarCalada, marcarCalada } from '../whatsapp/conversa-calada';
+import { linksEnsinados } from '../cardapio/conhecimento-do-atendente';
 import { chegadaDeQuemAcabouDePedir } from '../cardapio/robo-resumo';
 import { clienteEscreveEmIngles, tirarOIngles } from './tirar-o-ingles';
 import { DICA_DO_PEDIDO_QUE_NAO_CHEGOU, ESPERA_DO_PEDIDO, querAcompanharOPedido, temPedidoParaAcompanhar } from './esperar-o-pedido';
@@ -594,6 +595,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // ERR-2055: o pedido de outro aplicativo não recebe aviso nenhum por aqui (nem o de pronto).
     let semAvisoDoProntoDaVez = false;
     // Os links que o Regem devolveu nesta conversa: um endereço do nosso site fora daqui a IA inventou (`trocarLinkInventado`).
+    // Os links que a loja escreveu numa resposta ensinada: a linha que cita aquele site leva o dele, nunca o do nosso cardápio.
+    const daLojaEnsinados = linksEnsinados(instrucoes);
     const linksDoRegem = paginasDosLinks(instrucoes, contexto, depois, resumoDaChegada?.dados, ...vezes.map((v) => v.resposta));
     const executarAFerramenta = async (nome: string, entrada: unknown) => {
       if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
@@ -620,7 +623,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         // Com o número do pedido (22/12/2026), a resposta é o achado e a lista do telefone: o link é SÓ o do pedido achado
         // NESTE telefone. O de outro telefone não leva o acompanhar (`pedidoDeOutroTelefone`), e o de outro pedido deste
         // telefone não entra na resposta sobre o número que o cliente disse.
-        const lista: any[] = Array.isArray(dados) ? dados : dados.achadoPor === 'deste_telefone' ? [dados.achado] : [];
+        const lista: any[] = Array.isArray(dados) ? dados : ['deste_telefone', 'codigo_de_entrega'].includes(dados.achadoPor) ? [dados.achado] : [];
         const doAcompanhar = lista.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
         if (doAcompanhar) {
           linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
@@ -764,7 +767,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const esqueceuAsImagens = !falha && noWhatsapp && !separarCardapio(semEco).cardapio && anunciaOCardapioEmImagem(semEco);
     if (esqueceuAsImagens) semEco = `${semEco}\nCARDAPIO: imagem`;
     const vaoAsImagens = separarCardapio(semEco).cardapio;
-    if (!falha && !linkDaVez && !linkDaLoja && !vaoAsImagens && noWhatsapp && anunciaLinkDoCardapioSemEndereco(semEco, linkDeAcompanharDaVez)) {
+    if (!falha && !linkDaVez && !linkDaLoja && !vaoAsImagens && noWhatsapp && anunciaLinkDoCardapioSemEndereco(semEco, linkDeAcompanharDaVez, daLojaEnsinados)) {
       const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
       if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
     }
@@ -777,7 +780,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       this.logger.warn(`a resposta trazia um link do nosso site que o Regem não devolveu: ${linkDaVez ?? linkDaLoja ? 'foi trocado pelo do cardápio' : 'saiu'}`);
       semEco = trocarLinkInventado(semEco, linksDoRegem, linkDaVez ?? linkDaLoja);
     }
-    const comOLink = vaoAsImagens ? semEco : osDados.comOLink(porOLinkAnunciado(semEco, linkDaVez ?? linkDaLoja, linkDeAcompanharDaVez, !!linkDaVez));
+    const comOLink = vaoAsImagens ? semEco : osDados.comOLink(porOLinkAnunciado(semEco, linkDaVez ?? linkDaLoja, linkDeAcompanharDaVez, !!linkDaVez, daLojaEnsinados));
     // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
     // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —
     // na memória também, para o número seguinte achar a opção que o cliente viu.

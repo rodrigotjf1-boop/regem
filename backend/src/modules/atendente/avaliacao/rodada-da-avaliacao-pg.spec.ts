@@ -305,6 +305,16 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const achou = await pedidosDoAtendente(tel2, { numero: outro!.numero, nome: 'Mariana Costa' });
     expect(achou).toMatchObject({ achadoPor: 'outro_telefone', achado: { deOutroTelefone: true } });
     expect((await pedidosDoAtendente(tel2, { numero: outro!.numero, nome: 'Juliana' })).achado).toBeNull();
+    // C22 (ERR-2088): o código de entrega do resumo é achado como código — só o do próprio telefone, e só antes de entregue.
+    const tel3 = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000004', 63);
+    const comCodigo = await prepararSituacao({ db, delivery }, 'pedido_na_cozinha', tel3, 'Aline');
+    await q(`update pedido_externo set codigo_entrega = '4158' where id = $1`, [comCodigo!.id]);
+    const doCodigo = await pedidosDoAtendente(tel3, { numero: 'código 4158' });
+    expect(doCodigo).toMatchObject({ achadoPor: 'codigo_de_entrega', comoResponder: expect.stringContaining('4158 é o CÓDIGO DE ENTREGA do pedido') });
+    expect(doCodigo.achado).toBeTruthy();
+    expect(JSON.stringify(await pedidosDoAtendente(tel2, { numero: '4158' }))).not.toContain('CÓDIGO DE ENTREGA');
+    await q(`update pedido_externo set status = 'entregue' where id = $1`, [comCodigo!.id]);
+    expect((await pedidosDoAtendente(tel3, { numero: '4158' })).achadoPor).not.toBe('codigo_de_entrega');
     // A fala da C21 com o número do preparo: o cliente simulado diz o número que o atendente procura.
     const c21 = comONumeroDoPedido(CATALOGO_DA_AVALIACAO.find((s) => s.id === 'C21')!, outro);
     expect(c21.cliente!.fala).toContain(`nº ${outro!.numero}`);
