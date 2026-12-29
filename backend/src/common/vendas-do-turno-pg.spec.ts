@@ -1,0 +1,174 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import * as schema from '../db/schema';
+import { FinanceiroController } from '../modules/financeiro/financeiro.controller';
+import { FinanceiroService } from '../modules/financeiro/financeiro.service';
+import { repetirNaCorridaDeCatalogo } from './corrida-de-catalogo';
+import { resumoDasVendasDosTurnos } from './vendas-do-turno';
+import { vendasQueContam } from './vendas-que-contam';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// AS VENDAS DO TURNO (pedido do dono, 29/12/2026), contra Postgres (TEST_PG_URL): o faturamento e a lista das vendas de cada turno, só
+// para o presidente. Cada venda num turno só — a soma dos turnos é a mesma dos Relatórios de vendas.
+
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('vendas-do-turno-pg.spec: sem TEST_PG_URL — PULADO');
+jest.setTimeout(120_000);
+
+descrever('as vendas de cada turno (Postgres)', () => {
+  const pool = new Pool({ connectionString: URL_PG, max: 4 });
+  const db = drizzle(pool, { schema }) as any;
+  const q = async (s: string, p: any[] = []) => (await repetirNaCorridaDeCatalogo(() => pool.query(s, p))).rows;
+  const financeiro = new FinanceiroService(db, { registrar: async () => undefined } as any, {} as any);
+  const T = randomUUID();
+  const OUTRA = randomUUID();
+  let loja: string;
+  let filial: string;
+  // A noite: o PDV 1 das 19h às 2h, o PDV 2 das 20h à 1h e o caixa do delivery das 19h30 à 1h30 (de Brasília).
+  let pdv1: string;
+  let pdv2: string;
+  let entregas: string;
+  let daFilial: string;
+  const as = (hora: string) => new Date(`2026-12-${Number(hora.slice(0, 2)) < 12 ? '06' : '05'}T${hora}:00-03:00`);
+
+  const turno = async (origem: 'pdv' | 'delivery', de: string, ate: string, onde: string | null, tenant = T) =>
+    (await q(
+      `insert into caixa_sessao (tenant_id, unidade_id, origem, status, turno_numero, valor_abertura, aberta_em, fechada_em)
+       values ($1, $2, $3, 'fechada', 1, 0, $4, $5) returning id`,
+      [tenant, onde, origem, as(de), as(ate)],
+    ))[0].id as string;
+  const comanda = async (hora: string, total: number, mais: Record<string, unknown> = {}) => {
+    const c: Record<string, unknown> = { tenant_id: T, unidade_id: loja, status: 'fechada', total, aberta_em: as(hora), fechada_em: as(hora), ...mais };
+    const nomes = Object.keys(c);
+    return (await q(`insert into comanda (${nomes.join(', ')}) values (${nomes.map((_, i) => `$${i + 1}`).join(', ')}) returning id`, Object.values(c)))[0].id as string;
+  };
+  const recebeu = async (c: string, hora: string, valor: number, forma: string, sessao: string | null, estornoDe: string | null = null) =>
+    (await q(
+      `insert into lancamento_caixa (tenant_id, unidade_id, comanda_id, sessao_id, tipo, categoria, valor, forma, data, created_at, estorno_de)
+       values ($1, $2, $3, $4, $5, 'venda', $6, $7, $8::timestamptz::date, $8, $9) returning id`,
+      [T, loja, c, sessao, estornoDe ? 'saida' : 'entrada', valor, forma, as(hora), estornoDe],
+    ))[0].id as string;
+  const pedido = async (hora: string, numero: number, total: number, tipo: 'entrega' | 'retirada', mais: Record<string, unknown> = {}) => {
+    const p: Record<string, unknown> = {
+      tenant_id: T, unidade_id: loja, canal: 'cardapio', external_id: randomUUID(), numero, tipo, total, status: 'concluido', pago: true, forma_pagamento: 'pix', criado_em: as(hora), ...mais,
+    };
+    const nomes = Object.keys(p);
+    await q(`insert into pedido_externo (${nomes.join(', ')}) values (${nomes.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(p));
+  };
+  const dosTurnos = async (...ids: string[]) => resumoDasVendasDosTurnos(db, T, ids);
+  const valores = (r: any) => ({ total: r.total, noCaixa: r.noCaixa, foraDoCaixa: r.foraDoCaixa, aReceber: r.aReceber });
+
+  beforeAll(async () => {
+    await q(`insert into empresa (id, nome) values ($1, 'teste vendas do turno'), ($2, 'teste outra empresa')`, [T, OUTRA]);
+    const nova = async (nome: string) => (await q(`insert into unidade (tenant_id, nome) values ($1, $2) returning id`, [T, nome]))[0].id as string;
+    loja = await nova('Loja Centro');
+    filial = await nova('Loja Praia');
+    pdv1 = await turno('pdv', '19:00', '02:00', loja);
+    pdv2 = await turno('pdv', '20:00', '01:00', loja);
+    entregas = await turno('delivery', '19:30', '01:30', null);
+    daFilial = await turno('pdv', '18:00', '02:00', filial);
+
+    // Balcão: recebida no PDV 2 em duas formas, com 10% de serviço (R$ 55 na gaveta, R$ 50 de venda).
+    const dividida = await comanda('21:00', 55, { taxa_servico_pct: 10, senha: 12, senha_prefixo: 'B' });
+    await recebeu(dividida, '21:00', 30, 'Dinheiro', pdv2);
+    await recebeu(dividida, '21:00', 25, 'Cartão de crédito', pdv2);
+    // Recebida no PDV 2, desfeita, e recebida de novo no PDV 1: é do PDV 1.
+    const refeita = await comanda('21:30', 40, { senha: 13, senha_prefixo: 'B' });
+    const primeira = await recebeu(refeita, '21:30', 40, 'dinheiro', pdv2);
+    await recebeu(refeita, '21:31', 40, 'dinheiro', pdv2, primeira);
+    await recebeu(refeita, '21:35', 40, 'pix', pdv1);
+    // Cancelada depois de paga: não é venda de turno nenhum.
+    const cancelada = await comanda('21:40', 99, { status: 'cancelada', cancelada_em: as('21:50') });
+    await recebeu(cancelada, '21:40', 99, 'pix', pdv1);
+    // Totem: o cartão é pago no próprio totem, sem passar por caixa. Vai para o PDV que abriu primeiro.
+    const totem = await comanda('22:00', 28, { senha: 4, senha_prefixo: 'T' });
+    await recebeu(totem, '22:00', 28, 'credito', null);
+
+    // Entrega recebida pelo caixa do delivery (dinheiro na porta) e entrega paga no Pix do cardápio (sem caixa).
+    const naPorta = await comanda('22:10', 60);
+    await recebeu(naPorta, '23:00', 60, 'dinheiro', entregas);
+    await pedido('22:10', 101, 60, 'entrega', { comanda_id: naPorta, forma_pagamento: 'dinheiro' });
+    const online = await comanda('22:20', 70);
+    await recebeu(online, '22:20', 70, 'pix', null);
+    await pedido('22:20', 102, 70, 'entrega', { comanda_id: online });
+    // Entrega do iFood que ainda não virou comanda, e outra que chegou 20 minutos antes de o caixa do delivery abrir.
+    await pedido('22:30', 103, 35, 'entrega', { canal: 'ifood', forma_pagamento: 'online' });
+    await pedido('19:10', 104, 45, 'entrega');
+    // Retirada paga no Pix do cardápio: é do balcão. A que ainda vai pagar no balcão fica "a receber".
+    await pedido('22:40', 105, 25, 'retirada');
+    await pedido('23:30', 106, 33, 'entrega', { status: 'despachado', pago: false, forma_pagamento: 'dinheiro' });
+    // O pedido que ninguém aceitou e o cancelado não contam.
+    await pedido('23:00', 107, 500, 'entrega', { status: 'novo', pago: false });
+    await pedido('23:00', 108, 500, 'entrega', { status: 'cancelado' });
+    // Outra loja, no mesmo horário: a venda sem caixa é do turno dela.
+    const praia = await comanda('22:00', 17, { unidade_id: filial, senha: 5, senha_prefixo: 'T' });
+    await recebeu(praia, '22:00', 17, 'pix', null);
+  });
+  afterAll(async () => {
+    for (const t of ['pedido_externo', 'lancamento_caixa', 'comanda', 'caixa_sessao', 'unidade'])
+      await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [[T, OUTRA]]).catch(() => undefined);
+    await pool.query(`delete from empresa where id = any($1::uuid[])`, [[T, OUTRA]]).catch(() => undefined);
+    await pool.end();
+  });
+
+  it('separa o que passou pelo caixa, o que foi pago fora dele e o que falta receber', async () => {
+    const [um, dois, delivery, praia] = await dosTurnos(pdv1, pdv2, entregas, daFilial);
+    expect(valores(um)).toEqual({
+      total: { vendas: 3, valor: 93 }, noCaixa: { vendas: 1, valor: 40 }, foraDoCaixa: { vendas: 2, valor: 53 }, aReceber: { vendas: 0, valor: 0 },
+    });
+    // R$ 55 na gaveta, R$ 50 de venda: os 10% são da equipe.
+    expect(valores(dois)).toEqual({
+      total: { vendas: 1, valor: 50 }, noCaixa: { vendas: 1, valor: 50 }, foraDoCaixa: { vendas: 0, valor: 0 }, aReceber: { vendas: 0, valor: 0 },
+    });
+    expect(dois.gorjeta).toBe(5);
+    expect(valores(delivery)).toEqual({
+      total: { vendas: 5, valor: 243 }, noCaixa: { vendas: 1, valor: 60 }, foraDoCaixa: { vendas: 3, valor: 150 }, aReceber: { vendas: 1, valor: 33 },
+    });
+    expect(praia.total).toEqual({ vendas: 1, valor: 17 });
+  });
+
+  it('a soma dos turnos é a dos Relatórios de vendas, e um turno sozinho dá o mesmo que junto', async () => {
+    const todos = await dosTurnos(pdv1, pdv2, entregas, daFilial);
+    const r = await db.execute(sql`select count(*)::int as n, sum(v.fat)::float8 as fat
+      from (${vendasQueContam({ tenantId: T, unidade: null, periodo: (c) => sql`${sql.raw(c)} >= ${as('18:00').toISOString()}::timestamptz` })}) v`);
+    expect({ n: todos.reduce((s, t) => s + t.total.vendas, 0), fat: todos.reduce((s, t) => s + t.total.valor, 0) }).toEqual(r.rows[0]);
+    for (const t of todos) expect(await dosTurnos(t.sessaoId)).toEqual([t]);
+  });
+
+  it('a lista traz cada venda com o número, por onde veio e a forma como o caixa a conhece', async () => {
+    const { vendas } = await financeiro.vendasDoTurno(T, entregas, null);
+    expect(vendas.map((v) => [v.numero, v.onde, v.plataforma, v.valor, v.formas, v.noCaixa, v.aReceber])).toEqual([
+      ['#106', 'entrega', 'cardapio', 33, ['Dinheiro'], false, true],
+      ['#103', 'entrega', 'ifood', 35, ['Pago online'], false, false],
+      ['#102', 'entrega', 'cardapio', 70, ['Pix'], false, false],
+      ['#101', 'entrega', 'cardapio', 60, ['Dinheiro'], true, false],
+      ['#104', 'entrega', 'cardapio', 45, ['Pix'], false, false],
+    ]);
+    const balcao = await financeiro.vendasDoTurno(T, pdv2, null);
+    expect(balcao.vendas.map((v) => [v.numero, v.onde, v.valor, v.formas])).toEqual([['B-12', 'balcao', 50, ['Cartão', 'Dinheiro']]]);
+    const primeiro = await financeiro.vendasDoTurno(T, pdv1, null);
+    expect(primeiro.vendas.map((v) => [v.numero, v.onde])).toEqual([['#105', 'retirada'], ['T-4', 'totem'], ['B-13', 'balcao']]);
+  });
+
+  it('só o presidente recebe: o gerente fica sem o campo na lista e sem a rota das vendas', async () => {
+    const pedir = (categoria: string) =>
+      new FinanceiroController(financeiro).fechamentos({ tenantId: T, colaboradorId: randomUUID(), categoria } as any, null) as Promise<any[]>;
+    const doPresidente = await pedir('presidente');
+    expect(doPresidente.find((f) => f.id === entregas).vendasDoTurno.total).toEqual({ vendas: 5, valor: 243 });
+    const doGerente = await pedir('gerente');
+    expect(doGerente).toHaveLength(4);
+    expect(doGerente.some((f) => 'vendasDoTurno' in f)).toBe(false);
+    expect(Reflect.getMetadata('roles', FinanceiroController.prototype.vendasDoTurno)).toEqual(['presidente']);
+  });
+
+  it('o turno de outra empresa, o que não existe e o texto solto no endereço são "não encontrado"', async () => {
+    const alheio = await turno('pdv', '19:00', '02:00', null, OUTRA);
+    for (const id of [alheio, randomUUID(), 'fechamentos'])
+      await expect(financeiro.vendasDoTurno(T, id, null)).rejects.toMatchObject({ status: 404 });
+    expect(await dosTurnos()).toEqual([]);
+  });
+});

@@ -464,7 +464,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <li>O entregador escolhido precisa ser da empresa (a regra que já existe, S3-01).</li>
     <li>Despachar vários pedidos vira <b>uma chamada só</b>, e cada pedido é gravado como hoje (a etapa vista, a trava do cliente alterando).</li>
     <li>O pedido entregue pelo entregador do iFood ou da 99 (a logística do canal) não passa por aqui.</li>
-    <li>Escolheu errado? No acerto, a comanda passa para o entregador certo, e a auditoria registra (AE-9).</li>
+    <li>Escolheu errado? No Painel, "Trocar entregador" ao lado do nome de quem leva; no acerto, "Não está com…". A auditoria registra quem trocou, de quem para quem (AE-9 e AE-16).</li>
   </ul>
 </section>
 
@@ -1211,6 +1211,9 @@ Impresso por Paulo · 22:10</pre>
     <div class="dec"><h3>AE-15 · Os pedidos do dia e do turno (pedido do dono, 07/12)</h3><ol>
       <li>Delivery › Relatórios de entrega entra no menu e ganha a parte "Pedidos": hoje, um turno do caixa de entregas (o aberto ou um anterior) ou outro dia; os filtros por forma de pagamento (o pedido dividido entra com a parte de cada forma) e por entregador (com "Sem entregador" e "Entregador do iFood ou da 99"), a busca e as situações com a quantidade; a soma por forma, fora os cancelados; "🖨 Reimprimir" na linha (a mesma via do delivery do Painel, com o QR do entregador) e "🖨 Imprimir a lista" (todos os do filtro, não só os da tela, em ordem do pedido, na impressora do caixa). Com o filtro de um entregador, "Em aberto com a loja" abre o acerto dele. Quem vê é quem já vê os Relatórios de entrega. <span class="rec">aprovada em 07/12</span></li>
       <li>Um filtro a mais no Painel do Delivery. O Painel mostra o que está em andamento; o dia inteiro e o turno ficam melhor num relatório.</li></ol></div>
+    <div class="dec"><h3>AE-16 · Trocar o entregador depois de o pedido sair (pedido do dono, 29/12)</h3><ol>
+      <li>Um botão no Painel do Delivery, ao lado do nome de quem leva: "Trocar entregador", ou "Informar quem levou" no pedido que saiu sem ninguém. Abre a mesma lista do acerto, sem nada marcado. Vale para o pedido em rota ou entregue, <b>também o já pago</b>, até ele ser finalizado; o pedido que o entregador da plataforma leva não troca. Se outra pessoa trocou antes, a tela diz com quem o pedido está. <span class="rec">recomendada</span></li>
+      <li>Só no acerto. O pedido pago não passa por lá, e o erro ficaria no pagamento do entregador.</li></ol></div>
 
     <h2>O plano</h2>
     <div class="pr"><h3>A1 · O servidor</h3><ul>

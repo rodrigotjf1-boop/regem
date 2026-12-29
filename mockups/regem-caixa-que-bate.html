@@ -287,6 +287,44 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     </div>
   </div>
   <p class="mini">O cartão que veio sem dizer crédito ou débito abre sem nada marcado, e o botão espera a escolha. "Cobrar e entregar", em Balcão › Retirada, segue a mesma regra.</p>
+
+  <h2 class="sub-t">Na retirada, as mesmas opções do balcão</h2>
+  <p class="mini">Pedido do dono, 29/12/2026: "na encomenda/retirada (…) a caixa que abre deveria ter as mesmas opções do PDV, formas de pagamento, quando dinheiro colocar valor e informar troco, opção de dividir conta".</p>
+  <div class="ctls">
+    <div class="ctl"><span>O cliente paga:</span>
+      <button type="button" data-grupo="ret" data-valor="dinheiro">em dinheiro</button>
+      <button type="button" data-grupo="ret" data-valor="dividir">dividindo por item</button></div>
+  </div>
+  <div class="dlg-fixo" data-mostra="ret:dinheiro">
+    <div class="dlg" role="dialog" aria-labelledby="ret-t">
+      <h3 id="ret-t">Cobrar retirada #501</h3>
+      <p class="resumo"><b style="min-width:0">No pedido:</b> <span>Dinheiro, troco para R$&nbsp;100,00</span></p>
+      <span class="campo">Forma recebida</span>
+      <div class="opcoes" role="group" aria-label="Forma recebida na retirada">
+        <span class="op on">Dinheiro</span><span class="op">Pix</span><span class="op">Cartão de crédito</span><span class="op">Cartão de débito</span><span class="op">Voucher</span><span class="op">Dividir conta</span>
+      </div>
+      <span class="campo">Valor recebido em dinheiro</span><span class="inp" style="display:flex;align-items:center">100,00</span>
+      <div class="opcoes" style="margin-top:8px"><span class="op">R$&nbsp;65,00</span><span class="op">R$&nbsp;70,00</span><span class="op">R$&nbsp;80,00</span><span class="op on">R$&nbsp;100,00</span></div>
+      <p class="resumo" style="margin-top:12px"><b style="min-width:0">Total a receber</b> <span class="ped-v">R$&nbsp;60,21</span></p>
+      <p class="resumo"><b style="min-width:0">Troco</b> <span class="ped-v">R$&nbsp;39,79</span></p>
+      <div class="bts" style="margin-top:12px"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Receber e entregar</button></div>
+    </div>
+  </div>
+  <div class="dlg-fixo" data-mostra="ret:dividir">
+    <div class="dlg" role="dialog" aria-labelledby="ret-d">
+      <h3 id="ret-d">Dividir conta</h3>
+      <p>Total <b>R$&nbsp;60,21</b>, com o desconto de R$&nbsp;6,69 já dentro de cada item</p>
+      <div class="opcoes" role="group" aria-label="Como dividir"><span class="op">Por pessoas</span><span class="op">Por valor</span><span class="op on">Por item</span></div>
+      <div class="linhas" style="margin-top:12px">
+        <div class="lin"><div><b>1× TRIO X-BURG</b><small>R$&nbsp;42,21</small></div><div class="opcoes"><span class="op on">P1</span><span class="op">P2</span></div></div>
+        <div class="lin"><div><b>2× Milk shake</b><small>R$&nbsp;18,00</small></div><div class="opcoes"><span class="op">P1</span><span class="op on">P2</span></div></div>
+        <div class="lin"><div><b>Pessoa 1</b><small>Cartão de crédito</small></div><div class="ped-v">R$&nbsp;42,21</div></div>
+        <div class="lin"><div><b>Pessoa 2</b><small>Dinheiro, recebido R$&nbsp;20,00, troco R$&nbsp;2,00</small></div><div class="ped-v">R$&nbsp;18,00</div></div>
+      </div>
+      <div class="bts" style="margin-top:12px"><button type="button" class="bt-a">Voltar ao pedido</button><button type="button" class="bt-a pri">Receber R$&nbsp;60,21</button></div>
+    </div>
+  </div>
+  <p class="mini">O valor em branco quer dizer que o cliente deu o valor certo. Com dinheiro a menos, o botão espera e diz quanto falta. O pedido que já chegou dividido abre com as partes dele.</p>
 </section>
 
 <!-- ═════════════ 3. FECHAR O TURNO ═════════════ -->
@@ -465,6 +503,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="dec"><h3>FT-8 · Quando a gestão é avisada</h3><ol><li>Só quando o total passa do limite da loja. A troca entre formas fica na auditoria. <span class="rec">recomendada</span></li><li>Também quando uma forma passa do limite.</li></ol></div>
     <div class="dec"><h3>FT-9 · Zero digitado em tudo</h3><ol><li>Perguntar se o turno foi contado. Sem contar, fica "não conferido". <span class="rec">recomendada</span></li><li>Aceitar como falta do turno inteiro.</li></ol></div>
 
+    <div class="dec"><h3>FT-10 · Receber na retirada</h3><ol><li>A janela do balcão: as formas em botões grandes, o dinheiro com o troco e "Dividir conta" por pessoas, por valor ou por item. <span class="rec">recomendada</span> <span class="dono">pedido do dono</span></li><li>Só a forma, como era.</li></ol></div>
+
     <h2>O Pix transferido, com a recomendada primeiro</h2>
     <div class="dec"><h3>PX-1 · Como entra no caixa</h3><ol><li>Fora da conta e da contagem do turno, com uma linha à parte. A venda conta no faturamento e na nota. <span class="rec">recomendada</span> <span class="dono">pedido do dono</span></li></ol></div>
     <div class="dec"><h3>PX-2 · O dono ainda não respondeu</h3><ol><li>A venda fecha e fica "Esperando você". <span class="rec">recomendada</span></li><li>A venda espera. De madrugada, a fila para.</li></ol></div>
@@ -489,7 +529,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 </main>
 <script>
 (() => {
-  const estado = { vista: 'achei', era: 'cartao', porta: 'igual', maq: 'junto', branco: 'nao', passo: 'contar', conf: 'sim', viu: 'sim', lst: 'com', fin: 'debito', deu: 'bateu', zero: 'nao' };
+  const estado = { vista: 'achei', era: 'cartao', porta: 'igual', maq: 'junto', branco: 'nao', passo: 'contar', conf: 'sim', viu: 'sim', lst: 'com', fin: 'debito', deu: 'bateu', zero: 'nao', ret: 'dinheiro' };
   const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
     const [g, v] = c.split(':');
     return v.split('|').includes(estado[g]);

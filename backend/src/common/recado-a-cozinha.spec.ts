@@ -74,6 +74,17 @@ describe('de que item o cliente falou', () => {
     expect(nomes('lata de coca')).toEqual(['Coca-Cola lata 350ml']); // a palavra curta ("de") não conta
     expect(nomes('lata de guaraná')).toBe('pedido todo'); // uma das palavras não está no nome
   });
+  it('as escolhas em linha própria também valem, depois do nome (o cartão do pedido do cardápio, 29/12/2026)', () => {
+    const trios = [
+      { descricao: 'TRIO 09', complementosTexto: '+ Batata Frita - Grande · + Coca Cola - Lata' },
+      { descricao: 'TRIO 10', complementosTexto: '+ Batata Frita - Media · + Sprite - Lata 350ml' },
+      { descricao: 'Batata Frita', complementosTexto: null },
+    ];
+    const deQuem = (item: string) => itensDoRecado(trios, item).itens.map((i) => i.descricao);
+    expect(deQuem('batata frita')).toEqual(['Batata Frita']); // o nome vence as escolhas dos outros
+    expect(deQuem('sprite')).toEqual(['TRIO 10']);
+    expect(deQuem('trio 09 com batata grande')).toEqual(['TRIO 09']);
+  });
   it('não disse, ou disse um nome que não está no pedido: o pedido todo, nunca o recado perdido', () => {
     for (const v of ['', '   ', null, undefined, 'pizza']) expect(nomes(v)).toBe('pedido todo');
     expect(itensDoRecado(itens, 'pizza').itens).toHaveLength(4);

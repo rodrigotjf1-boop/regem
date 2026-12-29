@@ -7792,8 +7792,10 @@ export class DeliveryService {
   }
 
   /**
-   * "É DO CARLOS" / "NÃO ESTÁ COM O CARLOS" (AE-9): marca ou troca quem levou um pedido A RECEBER que já saiu (em rota ou
-   * entregue, ainda não recebido) — é por ele que o débito cai no acerto certo. Conferido contra o entregador que a tela viu
+   * "É DO CARLOS" / "NÃO ESTÁ COM O CARLOS" (AE-9) e o "TROCAR O ENTREGADOR" do Painel (pedido do dono, 29/12/2026: "em situações
+   * de erro ou selecionar errado"): marca ou troca quem levou um pedido que já saiu (em rota ou entregue, ainda não finalizado). No
+   * pedido a receber, é por ele que o débito cai no acerto certo; no PAGO, é por ele que saem o nome que o cliente vê, o app e o
+   * relatório de entregas — até 29/12 o pago era recusado aqui. Conferido contra o entregador que a tela viu
    * (`de`, V141): outro já trocou → 409 com o motivo. O novo é desta empresa (S3-01); o nome e o telefone saem do cadastro; a
    * auditoria guarda o de e o para. A saída de várias paradas do app fica como está: quem monta a saída é o próprio entregador,
    * pelo QR, e ela já leva o nome dele.
@@ -7810,8 +7812,7 @@ export class DeliveryService {
     if (ped.tipo === 'retirada' || modoEntrega(ped) === 'logistica_canal')
       throw new BadRequestException('Este pedido não é entregue pelo entregador da loja.');
     if (ped.status !== 'despachado' && ped.status !== 'entregue')
-      throw new BadRequestException('Só o pedido em rota ou entregue, ainda não recebido, muda de entregador.');
-    if (ped.pago === true) throw new BadRequestException('O pedido pago não entra no acerto: ele finaliza sozinho depois de entregue.');
+      throw new BadRequestException('Só o pedido em rota ou entregue, ainda não finalizado, muda de entregador.');
     const [ent] = await this.db
       .select({ nome: colaborador.nome, telefone: colaborador.telefone })
       .from(colaborador)
@@ -7828,7 +7829,6 @@ export class DeliveryService {
           eq(pedidoExterno.id, id),
           eq(pedidoExterno.tenantId, tenantId),
           inArray(pedidoExterno.status, ['despachado', 'entregue']),
-          eq(pedidoExterno.pago, false),
           dados.de ? eq(pedidoExterno.entregadorId, dados.de) : isNull(pedidoExterno.entregadorId),
         ),
       )

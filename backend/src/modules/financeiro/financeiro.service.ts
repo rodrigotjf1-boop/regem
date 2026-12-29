@@ -69,6 +69,7 @@ import {
   valorDeAbertura,
 } from '../../common/contagem-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
+import { resumoDasVendasDosTurnos, vendasDoTurno } from '../../common/vendas-do-turno';
 import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { CreateTituloDto } from './dto/create-titulo.dto';
 import { PagarTituloDto } from './dto/pagar-titulo.dto';
@@ -2690,7 +2691,8 @@ export class FinanceiroService {
 
   // Relatório de fechamentos (gerente/presidente): sessões fechadas com operador e
   // diferenças, mais recentes primeiro. Filtro opcional por período (fechadaEm).
-  async fechamentos(tenantId: string, inicio?: string, fim?: string, atual: string | null = null) {
+  // `comVendas`: o faturamento de cada turno, SÓ para o presidente (pedido do dono, 29/12/2026) — o gerente não recebe o campo.
+  async fechamentos(tenantId: string, inicio?: string, fim?: string, atual: string | null = null, comVendas = false) {
     const cond = [eq(caixaSessao.tenantId, tenantId), eq(caixaSessao.status, 'fechada')];
     const cu = condUnidade(caixaSessao.unidadeId, atual);
     if (cu) cond.push(cu);
@@ -2721,11 +2723,13 @@ export class FinanceiroService {
       .orderBy(desc(caixaSessao.fechadaEm))
       .limit(300);
     const fora = await lerForaDoCaixaDasSessoes(this.db, tenantId, linhas.map((l) => l.id));
+    const vendas = new Map((comVendas ? await resumoDasVendasDosTurnos(this.db, tenantId, linhas.map((l) => l.id)) : []).map((v) => [v.sessaoId, v]));
     // A leitura do turno em que o Cartão contado parece ser o total da maquininha (FT-5): só explica, o fechamento gravado não muda.
     return linhas.map(({ valoresInformados, ...f }) => {
       const l = lerCartaoComoMaquininha(valoresInformados, f.esperadoPorForma);
       return {
         ...f,
+        ...(comVendas ? { vendasDoTurno: vendas.get(f.id) } : {}),
         foraDoCaixa: (fora.get(f.id) ?? []).map((x) => ({ chave: x.chave, rotulo: rotuloDaFormaDoCaixa(x.chave), vendas: x.vendas, valor: paraReais(x.valor) })),
         leitura: l && {
           juntas: l.juntas.map(rotuloDaFormaDoCaixa),
@@ -2738,6 +2742,19 @@ export class FinanceiroService {
         },
       };
     });
+  }
+
+  // As vendas de um turno, uma a uma (só o presidente, na tela Relatórios › Turnos). O papel do fechamento não traz esta lista
+  // nem o total dela: quem fecha o caixa continua contando sem ver o que a loja vendeu.
+  async vendasDoTurno(tenantId: string, sessaoId: string, atual: string | null) {
+    const [s] = UUID_RE.test(sessaoId)
+      ? await this.db
+          .select({ id: caixaSessao.id })
+          .from(caixaSessao)
+          .where(and(eq(caixaSessao.id, sessaoId), eq(caixaSessao.tenantId, tenantId), condUnidade(caixaSessao.unidadeId, atual)))
+      : [];
+    if (!s) throw new NotFoundException('Turno não encontrado.');
+    return { vendas: await vendasDoTurno(this.db, tenantId, s.id) };
   }
 
   // ===== Verificador de reconciliação (P3) =====

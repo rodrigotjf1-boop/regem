@@ -11,7 +11,12 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CaixaPanel } from '@/components/pdv/caixa-panel';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
-import { FormaDoRecebimento, useRecebimento } from '@/components/pdv/forma-do-recebimento';
+import { DividirConta, type PagamentoDaVenda } from '@/components/pdv/balcao/dividir-conta';
+import { FormaDoRecebimento, ID_DIVIDIR_CONTA, useRecebimento } from '@/components/pdv/forma-do-recebimento';
+import { itemComEscolhas } from '@/lib/escolhas-do-item';
+import { ehDinheiro, formaParaEnviar } from '@/lib/forma-recebida';
+import { itensParaDividir } from '@/lib/itens-para-dividir';
+import { ehPixTransferido, type CorpoDoRecebimento } from '@/lib/pix-transferido';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante, avisarViaDaRetirada } from '@/lib/comprovante';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
@@ -791,19 +796,26 @@ function CobrarModal({
     aberturaDoTurno: caixaAbertaEm,
     fuso: fusoDoPedidoNoTurno(pedido.unidadeId, caixaUnidadeId, fusosDasLojas),
   });
-  // Abre com a forma que o cliente escolheu no pedido (ERR-2061), pela mesma peça do "Finalizar e pagar" do delivery.
-  const r = useRecebimento({ naPorta: pedido.naPorta, cadastro: formas, total: Number(pedido.total || 0) });
+  // Abre com a forma que o cliente escolheu no pedido (ERR-2061), pela mesma peça do "Finalizar e pagar" do delivery — com as opções do
+  // balcão (pedido do dono, 29/12/2026): o dinheiro recebido com o troco e o "Dividir conta".
+  const total = Number(pedido.total || 0);
+  const r = useRecebimento({ naPorta: pedido.naPorta, cadastro: formas, total, recebidoOpcional: true });
+  const [dividindo, setDividindo] = useState(false);
 
-  async function confirmar() {
-    const corpo = r.corpo(false);
+  async function confirmar(partes?: PagamentoDaVenda[]) {
+    const corpo: CorpoDoRecebimento = partes
+      ? { pagamentos: partes.map((p) => ({ forma: formaParaEnviar(p.forma, r.formas), valor: p.valor, ...(p.conferencia ? { conferencia: p.conferencia } : {}) })) }
+      : r.corpo(false);
+    const comPix = partes ? partes.some((p) => ehPixTransferido(p.forma)) : r.temPix;
+    const troco = !partes && r.trocoCent > 0 ? ` Troco: ${brl(r.trocoCent / 100)}.` : '';
     setBusy(true);
     try {
       if (modo === 'receber') {
         await api.receberPagamentoTotem(pedido.id, corpo);
-        toast.success('Pagamento recebido. Pedido foi pra produção.');
+        toast.success(`Pagamento recebido.${troco} Pedido foi pra produção.`);
       } else {
         const v = await api.entregarBalcao(pedido.id, corpo);
-        toast.success(r.temPix ? 'Cobrado e entregue. O Pix transferido fica fora do caixa.' : 'Cobrado e entregue. Valor no seu caixa.');
+        toast.success(`${comPix ? 'Cobrado e entregue. O Pix transferido fica fora do caixa.' : 'Cobrado e entregue. Valor no seu caixa.'}${troco}`);
         avisarViaDaRetirada(v);
       }
       onDone();
@@ -813,16 +825,33 @@ function CobrarModal({
     }
   }
 
+  if (dividindo) {
+    const { itens, servico } = itensParaDividir(pedido.itens, total, (it: any) => itemComEscolhas(it).nome);
+    return (
+      <DividirConta
+        total={total}
+        servico={servico}
+        itens={itens}
+        formas={r.formas.map((f) => ({ ...f, id: f.id ?? f.nome }))}
+        enviando={busy}
+        impedido={temCaixa ? '' : 'Abra o caixa do PDV antes de cobrar.'}
+        voltarPara={ID_DIVIDIR_CONTA}
+        aoReceber={(partes) => void confirmar(partes)}
+        aoFechar={() => setDividindo(false)}
+      />
+    );
+  }
+
   return (
     <Modal
+      largo
       onClose={onClose}
       titulo={`${modo === 'receber' ? 'Receber pagamento' : 'Cobrar retirada'} ${pedidoNoTitulo(pedido)}`}
     >
       <p className="text-sm text-muted-foreground">
-        Total <span className="font-mono font-bold text-foreground">{brl(Number(pedido.total))}</span> —
         {r.temPix
-          ? r.dividir ? ' a parte em Pix transferido fica fora do seu caixa' : ' vai direto para a conta do dono, fora do seu caixa'
-          : modo === 'receber' ? ' o valor entra no seu caixa' : ' o valor entra no turno aberto do seu caixa'}
+          ? r.dividir ? 'A parte em Pix transferido fica fora do seu caixa' : 'Vai direto para a conta do dono, fora do seu caixa'
+          : modo === 'receber' ? 'O valor entra no seu caixa' : 'O valor entra no turno aberto do seu caixa'}
         {modo === 'receber' ? ' e o pedido vai pra produção.' : '.'}
       </p>
       {!temCaixa && (
@@ -837,13 +866,22 @@ function CobrarModal({
         </p>
       )}
       <div className="mt-3">
-        <FormaDoRecebimento r={r} />
+        <FormaDoRecebimento r={r} aoDividirConta={() => setDividindo(true)} />
       </div>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancelar</Button>
-        <Button onClick={confirmar} disabled={busy || !temCaixa || !!r.falta}>
-          {modo === 'receber' ? 'Receber e produzir' : 'Confirmar'}
-        </Button>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+        <div data-total-a-receber>
+          <span className="block text-sm font-semibold text-secondary-foreground">Total a receber</span>
+          <span className="whitespace-nowrap font-mono text-3xl font-bold leading-none">{brl(total)}</span>
+          {!r.dividir && ehDinheiro(r.forma, r.formas) && r.valor && !r.falta && (
+            <span className="mt-1 block text-base font-semibold" aria-live="polite">Troco <b className="whitespace-nowrap font-mono text-ok">{brl(r.trocoCent / 100)}</b></span>
+          )}
+        </div>
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancelar</Button>
+          <Button size="lg" className="h-auto min-h-12 whitespace-normal text-base font-bold" onClick={() => void confirmar()} disabled={busy || !temCaixa || !!r.falta}>
+            {busy ? 'Recebendo…' : modo === 'receber' ? 'Receber e produzir' : 'Receber e entregar'}
+          </Button>
+        </div>
       </div>
     </Modal>
   );
@@ -923,14 +961,14 @@ function CancelarModal({
   );
 }
 
-function Modal({ titulo, children, onClose }: { titulo: string; children: React.ReactNode; onClose: () => void }) {
+function Modal({ titulo, children, onClose, largo = false }: { titulo: string; children: React.ReactNode; onClose: () => void; largo?: boolean }) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-background p-4 shadow-xl sm:rounded-2xl"
+        className={`max-h-[92vh] w-full ${largo ? 'max-w-xl' : 'max-w-md'} overflow-y-auto rounded-t-2xl bg-background p-4 shadow-xl sm:rounded-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="mb-3 text-base font-bold">{titulo}</h3>

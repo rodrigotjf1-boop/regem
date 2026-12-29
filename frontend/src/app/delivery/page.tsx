@@ -43,6 +43,7 @@ import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
+import { TrocarEntregador } from '@/components/delivery/trocar-entregador';
 import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
 import { recusasDoAvancar, recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
 import { avisoDosQuePedemCodigo, planoDoFinalizar, resultadoDoFinalizar, semOsMarcados } from '@/lib/finalizar-marcados';
@@ -1099,7 +1100,7 @@ export default function DeliveryPage() {
 
             {/* Coluna direita: preview + painel de botões */}
             <div className="flex min-w-0 flex-col gap-3 lg:min-h-0">
-              <PreviewPedido className="lg:min-h-0 lg:flex-1" pedido={sel} onAbrirDetalhe={() => { if (sel) { setDetalheModo('view'); setDetalhe(sel); } }} />
+              <PreviewPedido className="lg:min-h-0 lg:flex-1" pedido={sel} onTrocouEntregador={() => void reload()} onAbrirDetalhe={() => { if (sel) { setDetalheModo('view'); setDetalhe(sel); } }} />
               <PainelAcoes
                 acoes={acoes}
                 temSel={!!sel}
@@ -1697,7 +1698,7 @@ function ListaPedidos({
 }
 
 // ---- Preview do pedido (detalhe estilo cupom, painel direito) ----
-function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; onAbrirDetalhe: () => void; className?: string }) {
+function PreviewPedido({ pedido: p, onAbrirDetalhe, onTrocouEntregador, className }: { pedido: any; onAbrirDetalhe: () => void; onTrocouEntregador: () => void; className?: string }) {
   if (!p) {
     return (
       <Card className={`grid min-h-[200px] place-items-center p-6 text-center ${className ?? ''}`}>
@@ -1740,7 +1741,7 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
             </p>
           )}
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5 border-y border-border py-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-y border-border py-1.5 text-xs">
           <span className="text-muted-foreground">{dataCurta(p.criadoEm)} · {hora(p.criadoEm)}</span>
           {/* "Sem custo": o prêmio do plano, o cupom ou o cashback cobriu tudo — não tem forma de pagamento (25/12/2026). */}
           {pedidoSemCusto(p) ? (
@@ -1754,6 +1755,8 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
           {textoEntregadorDoCanal(p.logistica)
             ? <SeloEntregadorDoCanal l={p.logistica} />
             : p.entregadorNome && <span className="font-medium">🛵 {p.entregadorNome}</span>}
+          {/* Marcou a pessoa errada no despacho: troca aqui, com o pedido já na rua (dono, 29/12/2026). */}
+          <TrocarEntregador key={`trocar-${p.id}`} pedido={p} aoTrocar={onTrocouEntregador} />
           {p.agendamento && <span className="text-info">agendado {dataCurta(p.agendamento)} {hora(p.agendamento)}</span>}
           {p.cupom && <span className="text-muted-foreground">cupom {p.cupom}</span>}
         </div>

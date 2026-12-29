@@ -279,7 +279,16 @@ export class FinanceiroController {
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
   ) {
-    return this.service.fechamentos(user.tenantId, inicio, fim, atual);
+    // O faturamento do turno é só do presidente (pedido do dono, 29/12/2026): o gerente recebe a lista sem ele.
+    return this.service.fechamentos(user.tenantId, inicio, fim, atual, user.categoria === 'presidente');
+  }
+
+  // As vendas de um turno, para a gaveta do fechamento — só o presidente.
+  @Get('caixa/:id/vendas')
+  @Roles('presidente')
+  @RequirePerm('turnos')
+  vendasDoTurno(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string) {
+    return this.service.vendasDoTurno(user.tenantId, id, atual);
   }
 
   // Verificador de reconciliação (P3): recomputa o esperado do ledger imutável e

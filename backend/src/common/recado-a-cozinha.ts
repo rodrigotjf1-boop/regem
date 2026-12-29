@@ -83,7 +83,10 @@ const temAsPalavras = (a: string, b: string) => !!a && !!b && ` ${a} `.includes(
  * que tem todas as palavras ditas. Dois itens com o nome ("hambúrguer" com o simples e o duplo): os dois. Nada disso, ou o
  * cliente não disse: o pedido todo — a cozinha vê em todos os itens, nunca o recado perdido por um nome escrito de outro jeito.
  */
-export function itensDoRecado<T extends { descricao: string }>(itens: T[], item: unknown): { itens: T[]; pedidoTodo: boolean } {
+export function itensDoRecado<T extends { descricao: string; complementosTexto?: string | null }>(
+  itens: T[],
+  item: unknown,
+): { itens: T[]; pedidoTodo: boolean } {
   const q = semAcento(item);
   if (!q) return { itens, pedidoTodo: true };
   const palavras = q.split(' ').filter((p) => p.length >= 3);
@@ -92,11 +95,16 @@ export function itensDoRecado<T extends { descricao: string }>(itens: T[], item:
     (n) => temAsPalavras(n, q) || temAsPalavras(q, n),
     (n) => palavras.length > 0 && palavras.every((p) => temAsPalavras(n, p)),
   ];
-  const nomes = itens.map((i) => semAcento(i.descricao));
-  for (const regra of regras) {
-    const achados = itens.filter((_, k) => regra(nomes[k]));
-    if (achados.length) return { itens: achados, pedidoTodo: false };
-  }
+  // Primeiro pelo nome; depois pelo nome com as escolhas, que ficam em linha própria no cartão ("a batata" é a do TRIO).
+  const nomes = [
+    itens.map((i) => semAcento(i.descricao)),
+    itens.map((i) => semAcento([i.descricao, i.complementosTexto].filter(Boolean).join(' '))),
+  ];
+  for (const lista of nomes)
+    for (const regra of regras) {
+      const achados = itens.filter((_, k) => regra(lista[k]));
+      if (achados.length) return { itens: achados, pedidoTodo: false };
+    }
   return { itens, pedidoTodo: true };
 }
 

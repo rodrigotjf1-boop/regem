@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Seis pontos da loja (pedido do dono, 29/12; sem migration) — depois do `.exe` 1.30.24. PEDE `.zip` E `.exe`: na loja com servidor, quase tudo aqui só muda com a
+  versão nova.** **No servidor da loja:** (1) KDS: no pedido do cardápio do Regem, as escolhas e os adicionais saem em vermelho, numa linha própria, e não mais entre
+  parênteses no nome (vale para o cartão que nascer depois da atualização); (2) Balcão › Retirada: "Cobrar e entregar" com as opções do balcão — as formas em botões, o
+  dinheiro com o troco e "Dividir conta"; (3) Painel do Delivery: "Trocar entregador" (ou "Informar quem levou") no pedido que já saiu, também no pago.
+  **Da nuvem, vale com o deploy do merge:** Relatórios › Turnos, para o presidente: o faturamento do turno e as vendas uma a uma, que não saem na impressão do fechamento.
+  O faturamento usa as vendas que a loja já manda à nuvem: não espera a versão nova.
+
 - **O prêmio que o cliente já ganhou, e a resposta que não aparecia no teste do atendente (29/12; sem migration; instruções do atendente .f102) —
   depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) quem completou os pontos da fidelidade e tem o prêmio pronto ouve do prêmio, e não "0 de
   10" (os pontos recomeçam quando o prêmio sai); (2) Atendimento › Testar o atendente: a tela segue lendo depois do aviso de ferramenta e mostra a resposta; (3) a correção de

@@ -28,6 +28,7 @@ import {
 import { BarraPeriodo, usePeriodo } from '@/components/relatorios/periodo';
 import { useEscopoDeLoja } from '@/components/relatorios/escopo';
 import { AvisoDeLimite, ErroDeLeitura, Indicadores } from '@/components/relatorios/pecas';
+import { VendasDoTurno } from '@/components/relatorios/vendas-do-turno';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -164,12 +165,21 @@ export default function TurnosPage() {
   const filtrando = !!(busca.trim() || origem || operador || sit >= 0);
   const limpar = () => { setBusca(''); setOrigem(''); setOperador(''); setSit(-1); };
   const somada = linhas.reduce((s, r) => s + dif(r), 0);
+  // O faturamento de cada turno só vem do servidor para o presidente (pedido do dono, 29/12/2026): sem ele, a coluna não existe.
+  const comVendas = todos.some((r) => r.vendasDoTurno);
+  const vendido = linhas.reduce((s, r) => s + Math.round(Number(r.vendasDoTurno?.total?.valor ?? 0) * 100), 0) / 100;
   const exportar = () =>
     baixarCsv('turnos', linhas.map((r) => ({
       turno: numero(r), origem: origemDe(r), operador: r.operador ?? '', 'fechado em': quando(r.fechadaEm),
       abertura: Number(r.valorAbertura || 0), 'esperado (formas contadas)': esperado(r), contado: contado(r), diferenca: dif(r),
       'nao conferido': formasNaoConferidas(r).map((f) => rotuloCurto(f)).join(', '),
       'nao conferido (esperado)': formasNaoConferidas(r).length ? esperadoSemContar(r) : '',
+      ...(comVendas
+        ? {
+            'vendas do turno': r.vendasDoTurno?.total?.vendas ?? '', 'faturamento do turno': r.vendasDoTurno?.total?.valor ?? '',
+            'recebido neste caixa': r.vendasDoTurno?.noCaixa?.valor ?? '', 'pago fora do caixa': r.vendasDoTurno?.foraDoCaixa?.valor ?? '',
+          }
+        : {}),
       observacao: r.obs ?? '',
     })));
 
@@ -186,7 +196,7 @@ export default function TurnosPage() {
         ) : (
           <section className="space-y-3" aria-labelledby={ID_TITULO}>
             <TituloLista id={ID_TITULO} titulo="Turnos fechados no período" total={todos.length} mostrando={linhas.length} um="turno" varios="turnos"
-              extra={linhas.length ? `diferença somada ${somada < -0.005 ? '−' : ''}${brl(Math.abs(somada))}` : undefined}>
+              extra={linhas.length ? `diferença somada ${somada < -0.005 ? '−' : ''}${brl(Math.abs(somada))}${comVendas ? ` · faturamento ${brl(vendido)}` : ''}` : undefined}>
               {linhas.length > 0 && <Button type="button" variant="outline" onClick={exportar}><Download className="h-4 w-4" aria-hidden="true" /> Exportar CSV</Button>}
             </TituloLista>
             <AvisoDeLimite linhas={todos.length} limite={LIMITE} oQue="os fechamentos" />
@@ -210,6 +220,17 @@ export default function TurnosPage() {
                 colunas={[
                   { titulo: 'Turno', celula: (r) => <NomeComApoio nome={`Turno ${numero(r)}`} apoio={`fechado em ${quando(r.fechadaEm)}`}><Selo>{origemDe(r)}</Selo></NomeComApoio> },
                   { titulo: 'Operador', celula: (r) => r.operador ?? '—' },
+                  ...(comVendas
+                    ? [{
+                        titulo: 'Faturamento',
+                        celula: (r: any) => (
+                          <>
+                            <span className="whitespace-nowrap font-mono">{brl(r.vendasDoTurno?.total?.valor ?? 0)}</span>
+                            <span className={`mt-0.5 block text-xs ${texto2}`}>{vendasEm(r.vendasDoTurno?.total?.vendas ?? 0)}</span>
+                          </>
+                        ),
+                      }]
+                    : []),
                   {
                     titulo: 'Esperado',
                     celula: (r) => (
@@ -279,6 +300,7 @@ export default function TurnosPage() {
               { rotulo: 'Contado', valor: brl(contado(vendo)) },
               { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} semContar={formasNaoConferidas(vendo).length > 0} /> },
             ]} />
+            {vendo.vendasDoTurno && <VendasDoTurno key={vendo.id} turnoId={vendo.id} resumo={vendo.vendasDoTurno} />}
             {/* FT-5: o Cartão contado era o total da maquininha. Só explica; o que foi gravado não muda. */}
             {vendo.leitura && (
               <div className="space-y-1" data-leitura>

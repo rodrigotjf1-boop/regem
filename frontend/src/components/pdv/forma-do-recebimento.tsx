@@ -1,10 +1,14 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { Users } from 'lucide-react';
+import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
 import { ConferenciaPixTransferido } from '@/components/pdv/conferencia-pix-transferido';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { InputMoeda } from '@/components/ui/input-moeda';
 import { api } from '@/lib/api';
+import { notasSugeridas } from '@/lib/balcao';
 import {
   chaveDoDono, comecoDoRecebimento, diferenteDoPedido, ehDinheiro, formaParaEnviar, formasParaReceber, textoDoPedido,
   type FormaDoCadastro, type ParteNaPorta,
@@ -16,6 +20,10 @@ import { lerValorDigitado } from '@/lib/valor-digitado';
 // RECEBER UM PEDIDO (ERR-2061, 27/12/2026; protótipo `mockups/regem-caixa-que-bate.html`, FT-1): a mesma peça em "Finalizar e pagar" do
 // delivery e em "Cobrar e entregar" da retirada. Abre com a forma que o cliente escolheu no pedido, oferece as formas ligadas no
 // cadastro e segura o botão enquanto falta alguma coisa — com o que falta escrito.
+//
+// NA RETIRADA a janela é a do balcão (pedido do dono, 29/12/2026: "deveria ter as mesmas opções do PDV, formas de pagamento, quando
+// dinheiro colocar valor e informar troco, opção de dividir conta"): os botões grandes com o ícone, o dinheiro recebido com as notas e o
+// troco, e o "Dividir conta" do balcão (`aoDividirConta`). No delivery continua a conferência do que o entregador trouxe.
 
 const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const emTexto = (n: number) => n.toFixed(2).replace('.', ',');
@@ -25,6 +33,11 @@ const centavos = (texto: string) => {
 };
 
 type Linha = { forma: string; valor: string };
+
+const BOTAO_DA_FORMA =
+  'flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg border-2 px-2 py-1.5 text-center text-base font-bold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+/** O botão "Dividir conta" da janela: é para ele que o foco volta quando a divisão fecha. */
+export const ID_DIVIDIR_CONTA = 'dividir-a-conta-do-pedido';
 
 /** As formas do cadastro, lidas quando a janela abre. `null` = lendo. Sem o cadastro, as de sempre: não trava o recebimento. */
 export function useFormasDoCadastro(ligado: boolean): FormaDoCadastro[] | null {
@@ -47,7 +60,13 @@ export function useFormasDoCadastro(ligado: boolean): FormaDoCadastro[] | null {
  * O estado do recebimento de UM pedido. Quem usa põe `key={pedido.id}` na janela: sem ela, a forma e o valor do pedido anterior
  * ficavam no próximo da fila (ERR-2061).
  */
-export function useRecebimento({ naPorta, cadastro, total }: { naPorta?: ParteNaPorta[] | null; cadastro: FormaDoCadastro[]; total: number }) {
+export function useRecebimento({ naPorta, cadastro, total, recebidoOpcional = false }: {
+  naPorta?: ParteNaPorta[] | null;
+  cadastro: FormaDoCadastro[];
+  total: number;
+  /** Como no balcão: o dinheiro recebido começa em branco, e em branco é o valor certo (sem troco). */
+  recebidoOpcional?: boolean;
+}) {
   // As formas ficam as da abertura: a lista relida por trás não troca o que a pessoa está escolhendo.
   const [formas] = useState(() => formasParaReceber(cadastro));
   const [comeco] = useState(() => {
@@ -57,7 +76,7 @@ export function useRecebimento({ naPorta, cadastro, total }: { naPorta?: ParteNa
   const [dividir, setDividir] = useState(comeco.dividir);
   const [forma, setForma] = useState(comeco.forma);
   const [linhas, setLinhas] = useState<Linha[]>(comeco.linhas);
-  const [valor, setValor] = useState(emTexto(total));
+  const [valor, setValor] = useState(recebidoOpcional ? '' : emTexto(total));
   const [pix, setPix] = useState(CONFERENCIA_VAZIA);
 
   const totalCent = Math.round(total * 100);
@@ -65,7 +84,10 @@ export function useRecebimento({ naPorta, cadastro, total }: { naPorta?: ParteNa
   const restanteCent = totalCent - linhas.reduce((s, l) => s + centavos(l.valor), 0);
   const temPix = dividir ? partes.some((l) => ehPixTransferido(l.forma)) : ehPixTransferido(forma);
   // Dinheiro a menos NÃO quita o pedido (CAR-C-04): o botão espera e o servidor também recusa.
-  const faltaDinheiroCent = !dividir && ehDinheiro(forma, formas) ? Math.max(0, totalCent - centavos(valor)) : 0;
+  const emBranco = recebidoOpcional && !valor.trim();
+  const emDinheiro = !dividir && ehDinheiro(forma, formas);
+  const faltaDinheiroCent = emDinheiro && !emBranco ? Math.max(0, totalCent - centavos(valor)) : 0;
+  const trocoCent = emDinheiro && !emBranco ? Math.max(0, centavos(valor) - totalCent) : 0;
 
   const falta = (() => {
     if (dividir) {
@@ -87,15 +109,24 @@ export function useRecebimento({ naPorta, cadastro, total }: { naPorta?: ParteNa
     };
   };
 
-  return { formas, naPorta: naPorta ?? [], grupo: comeco.grupo, totalCent, dividir, setDividir, forma, setForma, linhas, setLinhas, valor, setValor, pix, setPix, temPix, restanteCent, falta, corpo };
+  return { formas, naPorta: naPorta ?? [], grupo: comeco.grupo, totalCent, dividir, setDividir, forma, setForma, linhas, setLinhas, valor, setValor, pix, setPix, temPix, restanteCent, trocoCent, falta, corpo };
 }
 export type Recebimento = ReturnType<typeof useRecebimento>;
 
-export function FormaDoRecebimento({ r, comValor = false }: { r: Recebimento; comValor?: boolean }) {
+export function FormaDoRecebimento({ r, comValor = false, aoDividirConta }: {
+  r: Recebimento;
+  comValor?: boolean;
+  /** Ligado = a janela do balcão (a retirada): quem usa abre o "Dividir conta" do balcão. */
+  aoDividirConta?: () => void;
+}) {
   const id = useId();
   const { formas, linhas, setLinhas } = r;
   const dinheiro = ehDinheiro(r.forma, formas);
-  const trocoCent = dinheiro ? Math.max(0, centavos(r.valor) - r.totalCent) : 0;
+  const comoNoBalcao = !!aoDividirConta;
+  // As notas de sempre e a que o cliente disse no pedido ("troco para R$ 100,00").
+  const totalDoPedido = r.totalCent / 100;
+  const disse = r.naPorta.map((p) => Number(p.trocoPara) || 0).filter((v) => v > totalDoPedido);
+  const notas = [...new Set([...notasSugeridas(totalDoPedido), ...disse])].sort((a, b) => a - b);
   const mudarLinha = (i: number, parte: Partial<Linha>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...parte } : l)));
 
   // Dividir começa do que já estava escolhido; a parte que falta entra na linha nova.
@@ -117,6 +148,20 @@ export function FormaDoRecebimento({ r, comValor = false }: { r: Recebimento; co
         <>
           <div role="group" aria-labelledby={`${id}-forma`}>
             <p id={`${id}-forma`} className="mb-1 text-sm font-medium">Forma recebida</p>
+            {comoNoBalcao ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,7rem),1fr))] gap-2">
+                {formas.map((f) => (
+                  <button key={f.nome} type="button" onClick={() => r.setForma(f.nome)} aria-pressed={r.forma === f.nome} className={cn(BOTAO_DA_FORMA, r.forma === f.nome ? 'border-primary bg-primary/15 text-foreground' : 'border-input bg-card hover:bg-secondary')}>
+                    <IconeDaForma tipo={f.tipo} />
+                    <span className="max-w-full break-words">{f.nome}</span>
+                  </button>
+                ))}
+                <button id={ID_DIVIDIR_CONTA} type="button" onClick={aoDividirConta} className={cn(BOTAO_DA_FORMA, 'border-dashed border-input bg-card hover:bg-secondary')}>
+                  <Users className="h-5 w-5 flex-none" aria-hidden="true" />
+                  <span className="max-w-full break-words">Dividir conta</span>
+                </button>
+              </div>
+            ) : (
             <div className="flex flex-wrap gap-2">
               {formas.map((f) => (
                 <button
@@ -130,15 +175,27 @@ export function FormaDoRecebimento({ r, comValor = false }: { r: Recebimento; co
                 </button>
               ))}
             </div>
+            )}
           </div>
           {diferenteDoPedido(r.grupo, r.forma, formas) && (
             <p className="text-sm" role="status">Diferente do pedido. O caixa registra <b>{r.forma}</b>.</p>
+          )}
+          {comoNoBalcao && dinheiro && (
+            <div role="group" aria-label="Dinheiro recebido" className="flex flex-wrap items-center gap-2">
+              {/* O campo guarda "100.00"; a janela lê "100,00", como o digitado. */}
+              <InputMoeda ariaLabel="Valor recebido em dinheiro" value={r.valor ? centavos(r.valor) / 100 : ''} onChange={(v) => r.setValor(v ? emTexto(Number(v)) : '')} placeholder="recebido" className="w-36" />
+              {notas.map((nota) => (
+                <button key={nota} type="button" onClick={() => r.setValor(emTexto(nota))} className="min-h-12 rounded-full border border-input bg-card px-3 font-mono text-base font-bold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {brl(nota)}
+                </button>
+              ))}
+            </div>
           )}
           {comValor && dinheiro && (
             <div>
               <label htmlFor={`${id}-valor`} className="mb-1 block text-sm font-medium">Valor recebido</label>
               <Input id={`${id}-valor`} value={r.valor} inputMode="decimal" onChange={(e) => r.setValor(e.target.value)} />
-              <p className="mt-1 text-sm">Troco: <span className="font-mono">{brl(trocoCent / 100)}</span></p>
+              <p className="mt-1 text-sm">Troco: <span className="font-mono">{brl(r.trocoCent / 100)}</span></p>
             </div>
           )}
         </>
@@ -173,10 +230,13 @@ export function FormaDoRecebimento({ r, comValor = false }: { r: Recebimento; co
         </div>
       )}
       {r.temPix && <ConferenciaPixTransferido valor={r.pix} aoMudar={r.setPix} chave={chaveDoDono(formas)} />}
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" className="h-5 w-5 flex-none accent-primary" checked={r.dividir} onChange={(e) => dividir(e.target.checked)} />
-        Dividir pagamento (mais de uma forma)
-      </label>
+      {/* No balcão quem divide é o "Dividir conta"; o pedido que já chegou em duas formas abre dividido, e aqui dá para desfazer. */}
+      {(!comoNoBalcao || r.dividir) && (
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" className="h-5 w-5 flex-none accent-primary" checked={r.dividir} onChange={(e) => dividir(e.target.checked)} />
+          Dividir pagamento (mais de uma forma)
+        </label>
+      )}
       {/* O que falta do Pix a conferência já escreve. */}
       {r.falta && !(r.temPix && r.falta === faltaNaConferencia(r.pix)) && <p className="text-sm font-semibold" role="status">{r.falta}</p>}
     </div>

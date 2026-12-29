@@ -171,7 +171,7 @@ export interface ItemProducao {
   comandaItemId?: string | null;
   opcaoIds?: string[]; // opções/complementos escolhidos (roteamento por opção/etapa — mig 127/Fase 1)
   // As escolhas gravadas (tipo + nome). Com elas, a via tira da descrição a lista que o nosso cardápio escreve no fim
-  // ("X-Burger (2x Bacon)") e destaca as escolhas numa linha própria. Só para o papel: o cartão do KDS não muda.
+  // ("X-Burger (2x Bacon)") e destaca as escolhas numa linha própria — e, desde 29/12/2026, o cartão do KDS também (`itemNoCartao`).
   escolhas?: Escolha[];
   combo?: string[]; // itens do combo na via ("2x Batata frita") — preenchido na hora da via (`marcarCombos`)
   // Entrou numa alteração do pedido (mig 362): a via de "PEDIDO ALTERADO" marca a linha com "<< NOVO".
@@ -211,6 +211,25 @@ export function itemNaVia(it: { descricao?: string | null; complementosTexto?: s
 } {
   if (Array.isArray(it.escolhas) && it.escolhas.length) return separarEscolhas(it.descricao, it.escolhas);
   return { descricao: String(it.descricao ?? ''), escolhas: it.complementosTexto ?? null };
+}
+
+/**
+ * A descrição e as escolhas de um item NO CARTÃO DO KDS (pedido do dono, 29/12/2026): a cozinha lê as escolhas em vermelho, numa
+ * linha própria, e o pedido do nosso cardápio chegava com elas entre parênteses no nome ("TRIO X-BURG (Batata Frita - Grande)") —
+ * só o papel as separava. Quando a lista está no fim do nome, ela sai de lá e vira a linha; o item que já tem a linha própria
+ * (balcão, iFood, 99, Anota AI, totem) fica como estava.
+ */
+export function itemNoCartao(it: { descricao?: string | null; complementosTexto?: string | null; escolhas?: Escolha[] | null }): {
+  descricao: string;
+  complementosTexto: string | null;
+} {
+  const inteira = String(it.descricao ?? '');
+  const texto = it.complementosTexto || null;
+  if (!it.escolhas?.length) return { descricao: inteira, complementosTexto: texto };
+  const { descricao, escolhas } = separarEscolhas(inteira, it.escolhas);
+  if (descricao === inteira) return { descricao: inteira, complementosTexto: texto ?? escolhas };
+  // A lista saiu do nome; o que o texto do canal trazia a mais (o que falta conferir) continua depois dela.
+  return { descricao, complementosTexto: texto && texto !== escolhas ? [escolhas, texto].join(SEPARADOR_ESCOLHAS) : escolhas };
 }
 
 /**
@@ -1239,9 +1258,8 @@ export class ProducaoPedidoService {
           tenantId: ctx.tenantId,
           pedidoId: cartao.id,
           comandaItemId: it.comandaItemId ?? null,
-          descricao: it.descricao,
+          ...itemNoCartao(it),
           quantidade: String(it.quantidade),
-          complementosTexto: it.complementosTexto ?? null,
           observacao: it.observacao ?? null,
           // O tempo do item ao entrar (mig 536, KDS-R4-05): a alteração recalcula o prazo do cartão sem o catálogo de depois.
           tempoPreparoMin: Number(it.produto?.tempoPreparoMin) || null,
@@ -4482,9 +4500,8 @@ export class ProducaoPedidoService {
             tenantId: a.tenantId,
             pedidoId: alvo!.id,
             comandaItemId: it.comandaItemId ?? null,
-            descricao: it.descricao,
+            ...itemNoCartao(it),
             quantidade: String(it.quantidade),
-            complementosTexto: it.complementosTexto ?? null,
             observacao: it.observacao ?? null,
             status: 'novo',
             mudouEm: a.agora,
@@ -4870,9 +4887,14 @@ export class ProducaoPedidoService {
           .orderBy(producaoPedido.criadoEm, producaoPedido.id)
           .for('update');
         const emProducao = cartoes.filter((c) => c.status === 'recebido' || c.status === 'preparo');
-        const itens: { id: string; cartaoId: string; descricao: string }[] = emProducao.length
+        const itens: { id: string; cartaoId: string; descricao: string; complementosTexto: string | null }[] = emProducao.length
           ? await tx
-              .select({ id: producaoPedidoItem.id, cartaoId: producaoPedidoItem.pedidoId, descricao: producaoPedidoItem.descricao })
+              .select({
+                id: producaoPedidoItem.id,
+                cartaoId: producaoPedidoItem.pedidoId,
+                descricao: producaoPedidoItem.descricao,
+                complementosTexto: producaoPedidoItem.complementosTexto,
+              })
               .from(producaoPedidoItem)
               .where(
                 and(

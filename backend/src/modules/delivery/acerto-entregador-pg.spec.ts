@@ -702,6 +702,76 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
     });
   });
 
+  // ── "Trocar o entregador" de um pedido que já saiu (pedido do dono, 29/12/2026) ────────────────────────────────────────
+
+  describe('trocar o entregador depois de o pedido ter saído', () => {
+    let T: string;
+    let CARLOS: string;
+    let JONAS: string;
+    let quem: any;
+    const trocar = (id: string, para: string, de: string | null) => delivery.trocarEntregador(T, quem, id, { entregadorId: para, de });
+
+    beforeAll(async () => {
+      ({ t: T } = await empresa('teste acerto · trocar o entregador'));
+      CARLOS = await entregador(T, 'Carlos');
+      JONAS = await entregador(T, 'Jonas');
+      quem = { colaboradorId: await pessoa(T, 'gerente', 'Gerente da troca'), nivel: 'gerente' };
+    });
+
+    it('o PAGO em rota e o entregue passam para o outro, com a auditoria de quem para quem; o a receber como sempre', async () => {
+      const comCarlos = { id: CARLOS, nome: 'Carlos' };
+      const pago = await pedido(T, { pago: true, forma: 'pix', status: 'despachado', entregador: comCarlos });
+      // Antes: 400 "O pedido pago não entra no acerto…" — escolhido o entregador errado no pedido pago, não havia volta.
+      expect(await trocar(pago.id, JONAS, CARLOS)).toMatchObject({ ok: true, entregadorId: JONAS, entregadorNome: 'Jonas' });
+      expect(await lerPedido(pago.id)).toMatchObject({ status: 'despachado', pago: true, entregador: JONAS, entregador_nome: 'Jonas' });
+      const pagoEntregue = await pedido(T, { pago: true, forma: 'pix', status: 'entregue', entregador: comCarlos });
+      await trocar(pagoEntregue.id, JONAS, CARLOS);
+      expect(await lerPedido(pagoEntregue.id)).toMatchObject({ status: 'entregue', entregador: JONAS });
+      // O pago que saiu sem ninguém marcado ganha quem levou.
+      const semNinguem = await pedido(T, { pago: true, forma: 'pix', status: 'despachado' });
+      await trocar(semNinguem.id, CARLOS, null);
+      expect(await lerPedido(semNinguem.id)).toMatchObject({ entregador: CARLOS, entregador_nome: 'Carlos' });
+      const aReceber = await pedido(T, { status: 'despachado', entregador: comCarlos });
+      await trocar(aReceber.id, JONAS, CARLOS);
+      expect(await lerPedido(aReceber.id)).toMatchObject({ entregador: JONAS });
+      const registros = await trilha(T, 'trocou_entregador');
+      expect(registros).toHaveLength(4);
+      expect(registros[0]).toMatchObject({
+        entidade: pago.id,
+        perfil: 'gerente',
+        detalhe: { de: { id: CARLOS, nome: 'Carlos' }, para: { id: JONAS, nome: 'Jonas' } },
+      });
+    });
+
+    it('a segunda tela, que ainda via o primeiro entregador, recebe o aviso; o mesmo toque de novo não grava outra vez', async () => {
+      const x = await pedido(T, { pago: true, forma: 'pix', status: 'despachado', entregador: { id: CARLOS, nome: 'Carlos' } });
+      await trocar(x.id, JONAS, CARLOS);
+      const n = (await trilha(T, 'trocou_entregador')).length;
+      expect(await trocar(x.id, JONAS, CARLOS)).toMatchObject({ ok: true, jaFeito: true });
+      const outro = await entregador(T, 'Marcos');
+      expect(codigoDe(await erroDe(trocar(x.id, outro, CARLOS)))).toBe('ENTREGADOR_MUDOU');
+      expect(await lerPedido(x.id)).toMatchObject({ entregador: JONAS });
+      expect(await trilha(T, 'trocou_entregador')).toHaveLength(n);
+    });
+
+    it('não troca o que ainda não saiu, o finalizado, a retirada, o da plataforma nem para quem é de outra empresa', async () => {
+      const comCarlos = { id: CARLOS, nome: 'Carlos' };
+      for (const status of ['pronto', 'concluido', 'cancelado']) {
+        const x = await pedido(T, { pago: true, forma: 'pix', status, entregador: comCarlos });
+        expect((await erroDe(trocar(x.id, JONAS, CARLOS)))?.message).toMatch(/em rota ou entregue, ainda não finalizado/);
+      }
+      const retirada = await pedido(T, { tipo: 'retirada', pago: true, status: 'entregue' });
+      expect((await erroDe(trocar(retirada.id, JONAS, null)))?.message).toMatch(/não é entregue pelo entregador da loja/);
+      const daPlataforma = await pedido(T, { canal: 'ifood', pago: true, status: 'despachado', raw: { delivery: { deliveredBy: 'IFOOD' } } });
+      expect((await erroDe(trocar(daPlataforma.id, JONAS, null)))?.message).toMatch(/não é entregue pelo entregador da loja/);
+      const { t: outraEmpresa } = await empresa('teste acerto · outra empresa da troca');
+      const deFora = await entregador(outraEmpresa, 'De fora');
+      const x = await pedido(T, { pago: true, forma: 'pix', status: 'despachado', entregador: comCarlos });
+      expect((await erroDe(trocar(x.id, deFora, CARLOS)))?.message).toMatch(/não é desta empresa/);
+      expect(await lerPedido(x.id)).toMatchObject({ entregador: CARLOS });
+    });
+  });
+
   // ── Receber do entregador (AE-1 a AE-7) e a folha do acerto (AE-12) ─────────────────────────────────────────────────────
 
   describe('receber do entregador (AE-1 a AE-7) e a folha do acerto (AE-12)', () => {
