@@ -4,26 +4,36 @@ import { useId, useState } from 'react';
 import { api } from '@/lib/api';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Button } from '@/components/ui/button';
+import { SkeletonList } from '@/components/ui/skeleton';
+import { ErroDeLeitura } from '@/components/relatorios/pecas';
 import { numeroDoPedido, type ComandaDoAcerto } from '@/lib/acerto-entregador';
 
 // "NÃO ESTÁ COM CARLOS" / "É DE OUTRO" (AE-9 — `mockups/regem-acerto-entregador.html`, vista "Acerto do entregador"): o pedido a
 // receber que já saiu passa para quem o levou. A troca confere quem a tela mostrava (`de`; mudou no meio = 409 com o motivo) e a
-// auditoria registra quem mudou. Nada vem marcado.
+// auditoria registra quem mudou. Nada vem marcado. O "Trocar entregador" do Painel usa o mesmo diálogo, com o texto dele.
 
 export function AcertoPassarDialogo({
   comanda,
   de,
   deNome,
   opcoes,
+  titulo,
+  explicacao,
+  falha = null,
   aoFechar,
   aoPassar,
 }: {
-  comanda: ComandaDoAcerto;
+  comanda: Pick<ComandaDoAcerto, 'pedidoId' | 'numero' | 'displayId'>;
   /** Quem a tela mostrava com o pedido (`null` = saiu sem entregador). */
   de: string | null;
   deNome: string | null;
-  /** Os entregadores para escolher (sem quem está com ele agora). */
-  opcoes: { id: string; nome: string | null }[];
+  /** Os entregadores para escolher (sem quem está com ele agora); `null` = ainda lendo. */
+  opcoes: { id: string; nome: string | null }[] | null;
+  /** O título e o texto de quem abre fora do acerto (o Painel). */
+  titulo?: string;
+  explicacao?: string;
+  /** A lista de entregadores não veio: diz o motivo e deixa tentar de novo. */
+  falha?: { motivo: string; tentar: () => void; ocupado: boolean } | null;
   aoFechar: () => void;
   aoPassar: (nome: string | null) => void;
 }) {
@@ -33,7 +43,7 @@ export function AcertoPassarDialogo({
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const n = numeroDoPedido(comanda);
-  const nome = escolhido ? opcoes.find((o) => o.id === escolhido)?.nome ?? null : null;
+  const nome = escolhido ? opcoes?.find((o) => o.id === escolhido)?.nome ?? null : null;
 
   async function passar() {
     if (!escolhido || enviando) return;
@@ -50,7 +60,7 @@ export function AcertoPassarDialogo({
 
   return (
     <Dialogo
-      titulo={`Passar ${n} para quem?`}
+      titulo={titulo ?? `Passar ${n} para quem?`}
       aoFechar={aoFechar}
       fecharNoFundo={!enviando}
       rodape={
@@ -66,7 +76,7 @@ export function AcertoPassarDialogo({
     >
       <div className="space-y-3 text-sm">
         <p className="break-words">
-          {de
+          {explicacao ? `${explicacao} A auditoria registra.` : de
             ? `Escolha quem levou o ${n}. Ele sai do acerto de ${deNome ?? 'quem estava'} e entra no de quem você escolher; a auditoria registra a troca.`
             : `O ${n} saiu sem ninguém marcado. Escolha quem levou: ele entra no acerto dessa pessoa, e a auditoria registra.`}
         </p>
@@ -74,7 +84,11 @@ export function AcertoPassarDialogo({
           <legend id={legenda} className="sr-only">
             Quem levou
           </legend>
-          {opcoes.length === 0 ? (
+          {falha ? (
+            <ErroDeLeitura oQue="os entregadores" motivo={falha.motivo} aoTentar={falha.tentar} ocupado={falha.ocupado} />
+          ) : !opcoes ? (
+            <SkeletonList rows={2} />
+          ) : opcoes.length === 0 ? (
             <p className="text-muted-foreground">Nenhum outro entregador cadastrado.</p>
           ) : (
             <ul className="space-y-1.5">

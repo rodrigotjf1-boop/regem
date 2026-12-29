@@ -32,6 +32,8 @@ try {
   const F = await carregar('forma-recebida');
   const M = await carregar('contagem-da-maquininha');
   const G = await carregar('sangrias');
+  const D = await carregar('itens-para-dividir');
+  const B = await carregar('balcao');
 
   // ── A forma com que a janela abre (FT-1) ──
   const CADASTRO = [
@@ -189,6 +191,37 @@ try {
     assert.equal(G.faltaNoTipo({ ...t, nome: '  ' }), 'Escreva o nome do tipo.');
     assert.equal(G.faltaNoTipo({ ...t, grupo: ' ' }), 'Escolha o grupo do gasto.');
     assert.equal(G.faltaNoTipo({ ...t, contaComoGasto: false, grupo: '' }), '', 'o que foi só guardado não tem grupo');
+  });
+
+  // ── A retirada com as opções do balcão (pedido do dono, 29/12/2026) ──
+  const NOME = (it) => it.descricao;
+  const porItem = (itens, total) => {
+    const d = D.itensParaDividir(itens, total, NOME);
+    return B.partesPorItem(d.itens.map((i) => i.valor), d.itens.map((_, i) => i % 2), 2, d.servico);
+  };
+  const somaCent = (l) => l.reduce((a, v) => a + Math.round(v * 100), 0);
+  caso('dividir por item: a soma das partes é sempre o total do pedido, com desconto ou com adicional fora do item', () => {
+    const itens = [{ descricao: 'Lanche', quantidade: 2, precoUnitario: 19.9 }, { descricao: 'Batata', quantidade: 1, precoUnitario: '12.35' }, { descricao: 'Molho', quantidade: 1, precoUnitario: 0 }];
+    const certo = D.itensParaDividir(itens, 52.15, NOME);
+    assert.deepEqual(certo, { itens: [{ key: '0', rotulo: '2× Lanche', valor: 39.8 }, { key: '1', rotulo: '1× Batata', valor: 12.35 }], servico: 0 });
+    for (const total of [52.15, 46.94, 0.01, 33.33, 58.2, 100]) assert.equal(somaCent(porItem(itens, total)), Math.round(total * 100), `total ${total}`);
+    assert.equal(somaCent(D.itensParaDividir(itens, 46.94, NOME).itens.map((i) => i.valor)), 4694, 'o desconto sai dos itens, no centavo');
+    assert.equal(D.itensParaDividir(itens, 60, NOME).servico, 7.85, 'o adicional que não veio no item entra na proporção');
+    assert.deepEqual(D.itensParaDividir([{ descricao: 'Lanche', quantidade: 3, precoUnitario: 10, total: 27 }], 27, NOME).itens[0].valor, 27, 'vale o total que o pedido gravou');
+    for (const vazio of [null, undefined, [], [{ descricao: 'Sem preço' }]]) assert.deepEqual(D.itensParaDividir(vazio, 30, NOME), { itens: [], servico: 0 });
+  });
+  caso('a retirada abre a janela do balcão; o delivery segue com a conferência do que o entregador trouxe', () => {
+    const retirada = tela('app/pdv/retirada/page.tsx');
+    assert.match(retirada, /<FormaDoRecebimento r=\{r\} aoDividirConta=/);
+    assert.match(retirada, /recebidoOpcional: true/);
+    assert.match(retirada, /<DividirConta/);
+    assert.match(tela('components/delivery/conferencia-recebimento.tsx'), /<FormaDoRecebimento r=\{r\} comValor \/>/);
+  });
+  caso('o faturamento do turno: só na tela, e só quando o servidor o manda; nada na impressão do fechamento', () => {
+    const t = tela('app/caixa/fechamentos/page.tsx');
+    assert.match(t, /vendo\.vendasDoTurno && <VendasDoTurno/);
+    assert.match(t, /comVendas = todos\.some\(\(r\) => r\.vendasDoTurno\)/);
+    for (const c of ['components/pdv/caixa-panel.tsx', 'components/pdv/resultado-do-fechamento.tsx']) assert.doesNotMatch(tela(c), /vendasDoTurno/, c);
   });
 
   console.log(`check:caixa-que-bate — ${n} casos ok`);

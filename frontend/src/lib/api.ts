@@ -3215,6 +3215,8 @@ export const api = {
     const q = p.toString();
     return req(`/financeiro/caixa/fechamentos${q ? `?${q}` : ''}`, daRede(todas));
   },
+  /** As vendas de um turno, uma a uma (só o presidente; o servidor recusa os outros). */
+  vendasDoTurno: (id: string) => req(`/financeiro/caixa/${encodeURIComponent(id)}/vendas`),
   // P3: recomputa o esperado do ledger imutável e compara com o gravado (verificador).
   reconciliarCaixa: (id: string) =>
     req(`/financeiro/caixa/${id}/reconciliar`, { method: 'POST', body: '{}' }),

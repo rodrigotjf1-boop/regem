@@ -37,6 +37,8 @@ export function DividirConta({
   itens,
   formas,
   enviando,
+  voltarPara = 'busca-balcao',
+  impedido = '',
   aoReceber,
   aoFechar,
 }: {
@@ -45,6 +47,10 @@ export function DividirConta({
   itens: { key: string; rotulo: string; valor: number }[];
   formas: any[]; // formas de pagamento ativas (id, nome, tipo)
   enviando: boolean;
+  /** Para onde o foco volta ao fechar (na retirada, o botão "Dividir conta"). */
+  voltarPara?: string;
+  /** Um motivo de fora que segura o recebimento (na retirada, o caixa fechado). */
+  impedido?: string;
   aoReceber: (pagamentos: PagamentoDaVenda[]) => void;
   aoFechar: () => void;
 }) {
@@ -85,6 +91,7 @@ export function DividirConta({
   else if (cobradas.some((p) => !forma(p.formaId))) motivo = modo === 'valor' ? 'Escolha a forma de cada pagamento' : 'Escolha a forma de cada pessoa';
   else if (emDinheiro > 0 && rec != null && centavos(rec) < centavos(emDinheiro)) motivo = 'O recebido é menor que a parte em dinheiro';
   else if (emPix.length) motivo = faltaNaConferencia(pix);
+  motivo = impedido || motivo;
 
   const receber = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -122,7 +129,7 @@ export function DividirConta({
       aoFechar={aoFechar}
       largura="lg"
       fecharNoFundo={false}
-      voltarPara="busca-balcao"
+      voltarPara={voltarPara}
       rodape={
         <>
           <p role="status" className={`mr-auto self-center text-sm font-semibold ${motivo ? 'text-foreground' : 'text-ok'}`}>
@@ -144,7 +151,7 @@ export function DividirConta({
             <p className="font-mono text-3xl font-bold leading-tight">{brl(total)}</p>
           </div>
           <div role="group" aria-label="Como dividir" className="flex flex-wrap gap-1 rounded-lg border border-border bg-secondary p-1">
-            {MODOS.map(([m, rotulo]) => (
+            {MODOS.filter(([m]) => m !== 'itens' || itens.length > 0).map(([m, rotulo]) => (
               <button
                 key={m}
                 type="button"

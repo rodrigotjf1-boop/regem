@@ -626,6 +626,22 @@ const PARTE = { ordEstoque: 'mais', agrup: 'dia', calor: 30 };
 
 // ══ 1. TURNOS ═══════════════════════════════════════════════════════════════════════════════
 const fechados = () => (novo() ? [] : TURNOS.filter((t) => !t.aberto && noPeriodo(t)));
+// O que o turno vendeu (pedido do dono, 29/12/2026): só o presidente recebe. O que passou pelo caixa, o que foi pago fora dele e o que falta receber.
+const vendido = (t) => {
+  const fora = Math.round(t.vendas * (t.origem === 'Delivery' ? 0.9 : 0.08)), receber = t.origem === 'Delivery' ? 33 : 0;
+  const q = (v) => (v ? Math.max(1, Math.round(v / 45)) : 0);
+  return { total: t.vendas + fora + receber, n: q(t.vendas) + q(fora) + q(receber), caixa: [t.vendas, q(t.vendas)], fora: [fora, q(fora)], receber: [receber, q(receber)] };
+};
+const blocoVendido = (t) => {
+  const v = vendido(t), um = (n) => plural(n, 'venda', 'vendas');
+  const linhas = t.origem === 'Delivery'
+    ? [['Entrega #106 · Cardápio Regem', 'Dinheiro', selo('warn', 'a receber'), 33], ['Entrega #103 · iFood', 'Pago online', selo('neutro', 'fora do caixa'), 58.9], ['Entrega #101 · Anota AI', 'Cartão e Dinheiro', '', 60]]
+    : [['Balcão B-12', 'Cartão', '', 41.5], ['Totem T-4', 'Cartão', selo('neutro', 'fora do caixa'), 28], ['Retirada #105 · Cardápio Regem', 'Pix', selo('neutro', 'fora do caixa'), 33.9]];
+  return `<div><span class="rot">Vendas do turno</span>
+    ${kpis([['Faturamento do turno', brl(v.total), um(v.n)], ['Recebido neste caixa', brl(v.caixa[0]), um(v.caixa[1])], ['Pago fora do caixa', brl(v.fora[0]), um(v.fora[1])], v.receber[1] ? ['Ainda a receber', brl(v.receber[0]), um(v.receber[1])] : null])}
+    <p class="ajuda" style="margin:6px 0">Conta o que foi vendido enquanto este caixa estava aberto, também o que foi pago no aplicativo, no Pix do cardápio ou no totem. Só a presidência vê, e não sai na impressão do fechamento.</p>
+    <details class="ver-tab"><summary>Ver as ${um(v.n)}</summary><ul style="list-style:none;margin:8px 0 0;padding:0">${linhas.map(([o, f, s, val]) => `<li style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1 1 190px;min-width:0"><b>${o}</b><span class="ajuda" style="display:block">${f}</span></span><span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">${s}<span class="num" style="white-space:nowrap">${brl(val)}</span></span></li>`).join('')}</ul></details></div>`;
+};
 function gavetaFechamento(t) {
   const formas = Object.entries(t.porForma);
   painel({
@@ -633,6 +649,7 @@ function gavetaFechamento(t) {
     rodape: `${VER.perfil === 'pres' ? `<button class="bt" id="gRec">Reconciliar</button>` : ''}<button class="bt pri" data-fechar>Fechar</button>`,
     corpo: `<p class="ajuda" style="margin:0">${t.origem} · aberto em ${dh(t.d, t.hA)} · fechado em ${dh(t.d, t.hF, 12)} por <b>${t.oper}</b></p>
       ${kpis([['Abertura', brl(t.abertura)], ['Esperado', brl(t.esperado)], ['Contado', brl(t.esperado + t.dif)], ['Diferença', seloDif(t.dif, true)]])}
+      ${VER.perfil === 'pres' ? blocoVendido(t) : ''}
       <div><span class="rot">Diferença por forma de pagamento</span>
       ${formas.length ? tab(['Forma', 'Diferença'], formas.map(([f, v]) => [f, `<span class="num">${v > 0 ? '+' : '−'}${brl(Math.abs(v))}</span>`]), 'Diferença por forma de pagamento') : '<p class="ajuda" style="margin:4px 0 0">Todas as formas bateram com o esperado.</p>'}</div>
       ${t.obs ? `<div><span class="rot">Observação de quem fechou</span><p style="margin:4px 0 0">${t.obs}</p></div>` : ''}`,
@@ -663,6 +680,7 @@ TELAS.turnos = {
     'Se a lista não carregar, aparece o erro com “Tentar de novo”. Hoje aparece “Nenhum fechamento no período”, como se não houvesse turno.',
     'Quando o período tem mais de 300 fechamentos, a tela avisa que mostrou os 300 mais recentes. Hoje corta sem dizer.',
     'Entra “Exportar CSV”. Hoje não tem.',
+    '<b>Só para a presidência (29/12/2026):</b> cada turno mostra o faturamento e as vendas registradas nele, uma a uma, com o que passou pelo caixa e o que foi pago fora dele. O gerente não recebe esse dado, e ele não sai na impressão do fechamento.',
   ],
   secoes: [{
     nome: 'Fechados', tipo: 'lista', titulo: 'Turnos fechados no período', um: 'turno', varios: 'turnos', oque: 'os turnos fechados',
@@ -674,16 +692,17 @@ TELAS.turnos = {
     sits: [['Bateu', (t) => t.dif === 0], ['Faltou dinheiro', (t) => t.dif < 0, 'crit'], ['Sobrou dinheiro', (t) => t.dif > 0, 'warn']],
     selects: [['Origem', 'PDV e delivery', (t) => t.origem], ['Operador', 'Todos os operadores', (t) => t.oper]],
     acesso: gestor, semAcesso: 'ela é liberada para presidência e gerência, com a permissão “Turnos”',
-    resumo: (l) => (l.length ? `diferença somada ${brl(l.reduce((s, t) => s + t.dif, 0))}` : ''),
+    resumo: (l) => (l.length ? `diferença somada ${brl(l.reduce((s, t) => s + t.dif, 0))}${VER.perfil === 'pres' ? ` · faturamento ${brl(l.reduce((s, t) => s + vendido(t).total, 0))}` : ''}` : ''),
     botoes: [['Exportar CSV', () => avisar(`Baixaria “turnos.csv” com ${plural(fechados().length, 'turno', 'turnos')}.`)]],
     vazio: 'Nenhum turno fechado neste período. O turno aparece aqui quando o caixa é fechado no PDV ou no delivery.',
-    colunas: [
+    get colunas() { return [
       ['Turno', (t) => `<span class="nome">Turno ${String(t.n).padStart(2, '0')}</span> ${selo('neutro', t.origem)}<div class="sub-t">fechado em ${dh(t.d, t.hF, 12)}</div>`],
       ['Operador', (t) => t.oper],
+      ...(VER.perfil === 'pres' ? [['Faturamento', (t) => `<span class="num">${brl(vendido(t).total)}</span><div class="sub-t">${plural(vendido(t).n, 'venda', 'vendas')}</div>`]] : []),
       ['Esperado', (t) => `<span class="num">${brl(t.esperado)}</span>`],
       ['Contado', (t) => `<span class="num">${brl(t.esperado + t.dif)}</span>`],
       ['Diferença', (t) => seloDif(t.dif, true) + (Object.keys(t.porForma).length ? `<div class="sub-t">${Object.entries(t.porForma).map(([f, v]) => `${f} ${v > 0 ? '+' : '−'}${brl(Math.abs(v))}`).join(' · ')}</div>` : '')],
-    ],
+    ]; },
     acoes: (t) => [['▤', 'Ver fechamento', 'ver'], ...(VER.perfil === 'pres' ? [['⇄', 'Reconciliar', 'rec']] : [])],
     aoAcao: (a, t) => (a === 'ver' ? gavetaFechamento(t) : dialogoReconciliar(t)),
   }],

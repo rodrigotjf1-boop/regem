@@ -406,8 +406,10 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   quando o produto é salvo de novo — case pelo `codigo` (ou nome). Item que foi retirado da venda
   sai com `removido: true` e sem produto; item de canal que não casou com produto do catálogo sai
   só com a `descricao`.
-- `itens[].descricao` é o texto que a cozinha lê. No pedido feito pelo cardápio do Regem ele já
-  traz as escolhas entre parênteses, e aí `adicionais_texto` vem `null`.
+- `itens[].descricao` é o texto que a cozinha lê. Desde 29/12/2026, o pedido do cardápio do Regem traz as escolhas em
+  `adicionais_texto`, como os outros canais. Antes elas vinham entre parênteses no fim da `descricao`, com
+  `adicionais_texto` `null` — e é assim que segue vindo da loja com servidor próprio até ela receber a 1.30.25, e nos
+  pedidos antigos. Leia os dois.
 - `itens[].adicionais`: as escolhas do item, com o mesmo formato de `acrescenta` e `retira` do
   catálogo (§4) e o mesmo `opcao_id` (fixo). `vezes` = quantas vezes a escolha foi feita naquele
   item; `quantidade_estoque` é de **uma** vez. `opcao_id: null` = opção criada só naquele produto.

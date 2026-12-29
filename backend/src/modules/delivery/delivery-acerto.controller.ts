@@ -60,7 +60,7 @@ export class DeliveryAcertoController {
     return this.delivery.despacharVarios(user.tenantId, c.pedidos, c.entregadorId);
   }
 
-  /** "É do Carlos" / a troca de quem levou um pedido a receber que já saiu, conferida contra o que a tela viu. */
+  /** "É do Carlos" / "Trocar o entregador": a troca de quem levou um pedido que já saiu, conferida contra o que a tela viu. */
   @Post('pedidos/:id/trocar-entregador')
   trocarEntregador(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: unknown) {
     return this.delivery.trocarEntregador(user.tenantId, quemConclui(user), id, corpoDaTrocaDeEntregador(dto));
