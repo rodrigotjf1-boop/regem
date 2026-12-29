@@ -11,23 +11,28 @@ import { Label } from '@/components/ui/label';
 import { Selo, texto2 } from '@/components/ui/lista';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
+import { GarantiaAntes, PartesDaNuvem, QuadrosDaNuvem, topoNaNuvem, useFichaNaNuvem, type FichaNaNuvem } from '@/components/manutencao-nuvem/ficha-na-nuvem';
 import { abrirConserto } from '@/lib/api-cozinha';
 import { apiManutencao } from '@/lib/api-manutencao';
+import { NA_LOJA } from '@/lib/api-manutencao-nuvem';
 import { notaCurta, TOM_NA_TELA, type TelaDoAparelho } from '@/lib/manutencao';
 import { toast } from '@/lib/toast';
+import type { OQueAbre } from './agenda';
 import { MudarAFicha } from './formulario-do-aparelho';
 import { FormularioDoServico } from './formulario-do-servico';
 import { Alto, Carregando, DialogoDaFoto, LinhasDaFicha, useEnvio, useFocoNoTopo, useTela, type DaGaveta } from './pecas';
 
 // A FICHA DE UM APARELHO (protótipo `mockups/regem-manutencao-preventiva.html`): o que se sabe dele, a garantia, o que vem aí, quando parou e
-// quando voltou. Anotar que parou é de quem está na loja; mudar a ficha, do gerente e do presidente; mudar de loja, só do presidente.
+// quando voltou. Anotar que parou é de quem está na loja; mudar a ficha, do gerente e do presidente; mudar de loja, só do presidente. Na nuvem, a
+// ficha tem também o que já quebrou, a conta, os orçamentos e a queda de luz (`components/manutencao-nuvem/ficha-na-nuvem.tsx`).
 
 const ACOMPANHE = 'Acompanhe em Tarefas › Manutenção, em Pedidos.';
 
 type Quadros = { que: 'parada' | 'conserto' | 'loja' | 'uso' | 'ficha' | 'etiqueta' | 'foto' | 'servico'; d: TelaDoAparelho };
 
-export function GavetaDoAparelho({ id, nome, vez, aoMudar, aoFechar, voltarPara }: DaGaveta) {
+export function GavetaDoAparelho({ id, nome, vez, aoMudar, aoFechar, voltarPara, aoAbrir }: DaGaveta & { aoAbrir: (o: OQueAbre) => void }) {
   const { l, carregar } = useTela(() => apiManutencao.aparelho(id), vez, 'Não consegui abrir a ficha agora.');
+  const nuvem = useFichaNaNuvem(id, vez);
   const [quadro, setQuadro] = useState<Quadros | null>(null);
   const d = l.tipo === 'ok' ? l.v : null;
   useFocoNoTopo(d);
@@ -65,7 +70,7 @@ export function GavetaDoAparelho({ id, nome, vez, aoMudar, aoFechar, voltarPara 
               {l.v.nomeDoTipo} · {l.v.loja.nome}
             </Alto>
             {l.velha && <Falhou msg={`${l.velha} O que está aqui é da leitura de antes.`} tentar={carregar} />}
-            <Conteudo d={l.v} abrir={(que) => setQuadro({ que, d: l.v })} />
+            <Conteudo d={l.v} nuvem={nuvem} abrir={(que) => setQuadro({ que, d: l.v })} aoAbrir={aoAbrir} />
           </div>
         )}
       </Gaveta>
@@ -76,16 +81,19 @@ export function GavetaDoAparelho({ id, nome, vez, aoMudar, aoFechar, voltarPara 
       {(quadro?.que === 'ficha' || quadro?.que === 'etiqueta') && <MudarAFicha d={quadro.d} naFoto={quadro.que === 'etiqueta'} {...comum} />}
       {quadro?.que === 'servico' && <FormularioDoServico aparelho={{ id: quadro.d.id, lojaId: quadro.d.loja.id }} {...comum} />}
       {quadro?.que === 'foto' && <DialogoDaFoto titulo={`Etiqueta: ${quadro.d.nome}`} endereco={quadro.d.etiqueta!} aoFechar={fecharQuadro} />}
+      <QuadrosDaNuvem f={nuvem} aoMudar={aoMudar} />
     </>
   );
 }
 
-function Conteudo({ d, abrir }: { d: TelaDoAparelho; abrir: (que: Quadros['que']) => void }) {
+function Conteudo({ d, nuvem, abrir, aoAbrir }: { d: TelaDoAparelho; nuvem: FichaNaNuvem; abrir: (que: Quadros['que']) => void; aoAbrir: (o: OQueAbre) => void }) {
+  const topo = topoNaNuvem(nuvem) ?? d.topo;
   return (
     <>
-      <Faixa tom={TOM_NA_TELA[d.topo.tom]} titulo={d.topo.titulo}>
-        {d.topo.texto}
+      <Faixa tom={TOM_NA_TELA[topo.tom]} titulo={topo.titulo}>
+        {topo.texto}
       </Faixa>
+      <GarantiaAntes f={nuvem} />
       {d.conserto.aberto && (
         <Faixa tom="info" titulo={d.conserto.aberto}>
           {ACOMPANHE}
@@ -137,6 +145,7 @@ function Conteudo({ d, abrir }: { d: TelaDoAparelho; abrir: (que: Quadros['que']
           )}
         </Secao>
       )}
+      {!NA_LOJA && <PartesDaNuvem f={nuvem} emUso={d.emUso} aoAbrir={aoAbrir} />}
       <Secao titulo="Quando parou">
         {d.paradas.length > 0 ? (
           <ol className="divide-y divide-border">

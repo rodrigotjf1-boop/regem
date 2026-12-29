@@ -239,8 +239,9 @@ export const TEXTOS_DAS_COMPRAS = {
   semInsumo: (nome: string): string => `Não achei um insumo com nota e com o nome "${nome}". O que a loja nunca comprou se cota em Estoque › Preços.`,
   semCobranca: 'A cobrança ainda não está escrita: falta dizer o que a nota cobrou, ou o valor ficou abaixo do que a loja cobra. A pessoa responde em Estoque › Recebimento, em Diferenças.',
   pedirPelaTela: 'Peça a ele em Estoque › Pedidos, no pedido pronto.',
-  digite: (frase: string): string => `Botão não manda mensagem a fornecedor. Para mandar, digite "${frase}" aqui na conversa.`,
-  semPin: (frase: string): string => `Falta criar o seu PIN de aprovação, em Mister › Pessoas. Depois, digite "${frase}" de novo.`,
+  // As duas dizem "rascunho": é por essa palavra que o "enviar 4" digitado em seguida é reconhecido como das compras (`oUltimoPedido`).
+  digite: (frase: string): string => `Botão não manda mensagem a fornecedor. Para mandar ${osRascunhos(lerEnviar(frase) ?? [])}, digite "${frase}" aqui na conversa.`,
+  semPin: (frase: string): string => `Falta criar o seu PIN de aprovação, em Mister › Pessoas. Depois, digite "${frase}" de novo para mandar ${osRascunhos(lerEnviar(frase) ?? [])}.`,
   mandando: 'Mandando agora. Já digo no que deu.',
   emAndamento: 'Esta mensagem já está saindo. Já digo no que deu.',
   faltaSoOPin: (hora: string): string => `Falta só o seu PIN: abra o botão que mandei logo acima. Ele vale até ${hora}.`,

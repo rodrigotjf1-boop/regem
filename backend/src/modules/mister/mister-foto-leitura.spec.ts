@@ -136,12 +136,12 @@ describe('o caminho da foto', () => {
   const quem: any = { telefone: '5521900000000', tenantId: 't', colaboradorId: 'c', unidadeId: null, nivel: 'presidente', nome: 'Ana' };
   const midia: any = { tipo: 'imagem', id: 'm1', mime: 'image/jpeg', legenda: 'faz o pedido' };
 
-  function montar(analisar: (...a: any[]) => Promise<OQueViu | null>, pedir: (p: any) => Promise<any>) {
+  function montar(analisar: (...a: any[]) => Promise<OQueViu | null>, pedir: (p: any) => Promise<any>, manutencao?: any) {
     const ia = { temAcesso: jest.fn(async () => true), pedir: jest.fn(async (_t: string, p: any) => pedir(p)) };
     const entrada = { registrarMidia: jest.fn(), guardarListaLida: jest.fn(async () => true) };
     const numero = { baixarMidia: jest.fn(async () => ({ buffer: Buffer.from('foto'), mime: 'image/jpeg' })), enviar: jest.fn(async () => ({ wamid: null })) };
     const graph = { ligacaoParaFoto: jest.fn(async () => ({})), analisar: jest.fn(analisar) };
-    return { s: new MisterMidiaService(numero as any, ia as any, entrada as any, graph as any), ia, entrada, graph };
+    return { s: new (MisterMidiaService as any)(numero, ia, entrada, graph, ...Array(7).fill(undefined), manutencao) as MisterMidiaService, ia, entrada, graph };
   }
 
   it('a Anthropic lê primeiro, com o modelo melhor, e o Graph nem é chamado', async () => {
@@ -167,6 +167,19 @@ describe('o caminho da foto', () => {
     expect((graph.analisar.mock.calls[0] as any[])[3]).toBeLessThanOrEqual(25_000);
     expect((graph.analisar.mock.calls[0] as any[])[3]).toBeGreaterThan(20_000);
     expect(r.pergunta).toContain('lido pelo DMS Graph, porque a IA da empresa não leu;');
+  });
+
+  it('a foto comum passa pela manutenção, e o que ela sabe vai junto; a conta e a lista já têm para onde ir', async () => {
+    const daFoto = jest.fn(async () => 'esta é a foto 2');
+    const ler = (tipo: string) => async (p: any) => (p.maxTokens === 8000 ? { texto: `RESUMO: Uma foto\nTIPO: ${tipo}\nDESCRICAO: o que ela mostra` } : { texto: JSON.stringify({ total: 1, itens: [{ texto: 'Arroz', quantidade: 2 }] }) });
+    const comum: any = await montar(async () => null, ler('outro'), { daFoto }).s.olhar(quem, midia, 'w6');
+    expect(daFoto.mock.calls).toEqual([[quem, 'm1', Buffer.from('foto')]]);
+    expect(comum.pergunta.split('\n')[1]).toBe('esta é a foto 2');
+
+    const conta: any = await montar(async () => null, ler('boleto'), { daFoto }).s.olhar(quem, midia, 'w7');
+    const lista: any = await montar(async () => ({ resumo: 'Lista de compras', descricao: 'Lista', financeiro: false }), async (p) => { if (p.maxTokens === 8000) throw new Error('fora do ar'); return ler('outro')(p); }, { daFoto }).s.olhar(quem, midia, 'w8');
+    expect(daFoto).toHaveBeenCalledTimes(1);
+    expect([conta.documento, lista.pergunta.includes('LISTA LIDA')]).toEqual([true, true]);
   });
 
   it('nenhum dos dois leu: diz que não viu a foto', async () => {

@@ -8,13 +8,16 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { FiltroBusca, Filtros, FiltroSelect, ListaDados, NomeComApoio, Selo, semAcento, SituacoesContadas, texto2, TituloLista, type Coluna } from '@/components/ui/lista';
+import { ContaNaLista, FaltaOsConsertos, temConta, useConsertos } from '@/components/manutencao-nuvem/conta-na-lista';
 import { apiManutencao } from '@/lib/api-manutencao';
-import { TOM_NA_TELA, type AparelhoNaLista, type SituacaoDoAparelho, type TelaDosAparelhos } from '@/lib/manutencao';
+import { TOM_NA_TELA, type TelaDosAparelhos } from '@/lib/manutencao';
+import { juntarOsAparelhos, type LinhaDoAparelho, type SituacaoNaNuvem, type TelaDosConsertos } from '@/lib/manutencao-nuvem';
 import { NadaComEsteFiltro, type OQueAbre } from './agenda';
 import { Carregando, Cartao, DE_NOVO_MS, nomeDaLinha, useEnvio, useTela } from './pecas';
 
 // TAREFAS › MANUTENÇÃO › APARELHOS (protótipo `mockups/regem-manutencao-preventiva.html`, a aba "Aparelhos"): a lista com a garantia e a
-// situação de cada um, a soma do ar-condicionado e os que saíram de uso. Os que a cozinha mede são os mesmos daqui: um cadastro só.
+// situação de cada um, a soma do ar-condicionado e os que saíram de uso. Os que a cozinha mede são os mesmos daqui: um cadastro só. Quanto cada
+// um já custou, "Repete defeito" e a conta vêm da nuvem, e a lista não espera por eles.
 
 interface Acoes {
   aoAbrir: (o: OQueAbre) => void;
@@ -24,6 +27,7 @@ interface Acoes {
 
 export function Aparelhos({ vez, ...acoes }: { vez: number } & Acoes) {
   const { l, carregar } = useTela(apiManutencao.aparelhos, vez, 'Não consegui carregar os aparelhos agora.', DE_NOVO_MS);
+  const nuvem = useConsertos(vez);
   if (l.tipo === 'lendo') return <Carregando texto="Carregando os aparelhos…" />;
   if (l.tipo === 'erro')
     return (
@@ -61,8 +65,10 @@ export function Aparelhos({ vez, ...acoes }: { vez: number } & Acoes) {
               {x.texto}
             </Faixa>
           ))}
-          <Lista d={d} aoAbrir={acoes.aoAbrir} aoFotografar={acoes.aoFotografar} />
+          <FaltaOsConsertos c={nuvem} />
+          <Lista d={d} nuvem={nuvem.d} aoAbrir={acoes.aoAbrir} aoFotografar={acoes.aoFotografar} />
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {temConta(nuvem.d) && <ContaNaLista d={nuvem.d} aoAbrir={acoes.aoAbrir} />}
             {d.soma.length > 0 && <SomaDoAr d={d} />}
             {d.foraDeUso.length > 0 && <ForaDeUso d={d} aoMudar={acoes.aoMudar} />}
           </div>
@@ -72,9 +78,11 @@ export function Aparelhos({ vez, ...acoes }: { vez: number } & Acoes) {
   );
 }
 
-const colunas: Coluna<AparelhoNaLista>[] = [
+const quantoCustou: Coluna<LinhaDoAparelho> = { titulo: 'Consertos em 2 anos', classe: 'min-w-40', celula: (a) => a.consertos ?? 'Ainda não sei' };
+const colunas = (comConsertos: boolean): Coluna<LinhaDoAparelho>[] => [
   { titulo: 'Aparelho', classe: 'min-w-56', celula: (a) => <NomeComApoio nome={a.nome} apoio={[a.marca, a.loja].filter(Boolean).join(' · ')} /> },
   { titulo: 'Garantia', classe: 'min-w-40', celula: (a) => a.garantia },
+  ...(comConsertos ? [quantoCustou] : []),
   {
     titulo: 'Situação',
     classe: 'min-w-40',
@@ -86,17 +94,17 @@ const colunas: Coluna<AparelhoNaLista>[] = [
     ),
   },
 ];
-const COR_DO_FILTRO: Partial<Record<SituacaoDoAparelho, 'aviso' | 'critico'>> = { parado: 'critico', garantia: 'aviso' };
+const COR_DO_FILTRO: Partial<Record<SituacaoNaNuvem, 'aviso' | 'critico'>> = { parado: 'critico', defeito: 'aviso', garantia: 'aviso' };
 
-function Lista({ d, aoAbrir, aoFotografar }: { d: TelaDosAparelhos } & Pick<Acoes, 'aoAbrir' | 'aoFotografar'>) {
-  const [situacao, setSituacao] = useState<SituacaoDoAparelho | null>(null);
+function Lista({ d, nuvem, aoAbrir, aoFotografar }: { d: TelaDosAparelhos; nuvem: TelaDosConsertos | null } & Pick<Acoes, 'aoAbrir' | 'aoFotografar'>) {
+  const [situacao, setSituacao] = useState<SituacaoNaNuvem | null>(null);
   const [busca, setBusca] = useState('');
   const [loja, setLoja] = useState('');
   const procura = semAcento(busca);
   const daLoja = d.lojas.some((x) => x.id === loja) ? loja : '';
-  const base = d.aparelhos.filter((a) => (!daLoja || a.lojaId === daLoja) && (!procura || semAcento(nomeDaLinha(a.nome, a.marca, a.loja)).includes(procura)));
-  const quantos = (id: SituacaoDoAparelho) => base.filter((a) => a.situacao === id).length;
-  const opcoes = d.filtros.filter((f) => quantos(f.id) > 0 || f.id === situacao);
+  const base = juntarOsAparelhos(d.aparelhos, nuvem).filter((a) => (!daLoja || a.lojaId === daLoja) && (!procura || semAcento(nomeDaLinha(a.nome, a.marca, a.loja)).includes(procura)));
+  const quantos = (id: SituacaoNaNuvem) => base.filter((a) => a.situacao === id).length;
+  const opcoes = (nuvem?.filtros ?? d.filtros).filter((f) => quantos(f.id) > 0 || f.id === situacao);
   const linhas = situacao ? base.filter((a) => a.situacao === situacao) : base;
   return (
     <section aria-labelledby="aparelhos-titulo" className="space-y-3">
@@ -123,7 +131,7 @@ function Lista({ d, aoAbrir, aoFotografar }: { d: TelaDosAparelhos } & Pick<Acoe
           linhas={linhas}
           chave={(a) => a.id}
           nome={(a) => nomeDaLinha(a.nome, a.loja)}
-          colunas={colunas}
+          colunas={colunas(!!nuvem)}
           acoes={() => [{ rotulo: 'Abrir a ficha', icone: FolderOpen, aoClicar: (a) => aoAbrir({ que: 'aparelho', id: a.id, nome: a.nome }) }]}
         />
       ) : (

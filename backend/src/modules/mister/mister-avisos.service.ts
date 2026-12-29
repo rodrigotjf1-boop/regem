@@ -177,6 +177,9 @@ import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { ManutencaoParaAvisarService } from '../manutencao/manutencao-para-avisar.service';
 import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO, TIPOS_DA_MANUTENCAO } from './mister-avisos-manutencao';
 import { situacoesDaManutencaoNaVolta } from './mister-avisos-manutencao.leitura';
+import { ehAvisoDaManutencaoNaNuvem, jaSabeDaManutencao, manutencaoPodeIrA, TEXTOS_DA_MANUTENCAO_NOS_AVISOS, TIPOS_DA_MANUTENCAO_NA_NUVEM } from './mister-avisos-manutencao-nuvem';
+import { situacoesDaManutencaoNaNuvem, type MemoriaDaManutencao } from './mister-avisos-manutencao-nuvem.leitura';
+import { botoesDaManutencaoNaNuvem, manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { ComprasParaAvisarService } from '../compras-prontas/compras-para-avisar.service';
 import { botoesDasCompras, comprasPelaConexao, comprasPodeIrA, ehAvisoDasCompras, oTextoDasCompras, TEXTOS_DO_AVISO_DAS_COMPRAS, TIPOS_DAS_COMPRAS, type Leitor } from './mister-avisos-compras';
 import { situacoesDasComprasNaVolta } from './mister-avisos-compras.leitura';
@@ -258,6 +261,9 @@ export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'pont
   turno_sem_gente: 'admissoes',
   // Manutenção preventiva (M1): a agenda é de quem tem Manutenção no perfil.
   manutencao_na_hora: 'manutencao',
+  manutencao_luz: 'manutencao',
+  manutencao_orcamento: 'manutencao',
+  manutencao_conta: 'manutencao',
   // Saúde e segurança (SS1): o nome de alguém e a data do exame, só ao gerente que abre a tela da equipe.
   saude_lembrete: 'ponto_gerencial',
   // Prazos das pessoas (D5): a tela deles pede a mesma permissão.
@@ -305,6 +311,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DO_GOVERNO,
   // Manutenção preventiva (M1): a que foi anotada como feita, também — e a que só mudou de data não foi resolvida.
   ...TIPOS_DA_MANUTENCAO,
+  // A parte da nuvem dela (M4): o prazo passou, alguém anotou ou a pergunta venceu. Nada disso é um problema "resolvido".
+  ...TIPOS_DA_MANUTENCAO_NA_NUVEM,
 ];
 /** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
 const TENTATIVAS_DO_EMAIL = 3;
@@ -382,6 +390,8 @@ export class MisterAvisosService implements OnModuleInit {
   private rodando = false;
   /** Saúde e segurança (SS1): o que cada empresa tinha a avisar na última leitura, que vale por cinco minutos. */
   private readonly memoriaDaSaude: MemoriaDaSaude = new Map();
+  /** A parte da nuvem da manutenção (M4), também. */
+  private readonly memoriaDaManutencao: MemoriaDaManutencao = new Map();
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -636,6 +646,10 @@ export class MisterAvisosService implements OnModuleInit {
     if (!governoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Manutenção preventiva (M1): só a quem ainda tem Manutenção no perfil.
     if (ehAvisoDaManutencao(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'manutencao'))) return false;
+    // A parte da nuvem dela (M4): também, e com a régua de agora de quem vê os preços.
+    const daNuvem = ehAvisoDaManutencaoNaNuvem(a.tipo);
+    const vePrecos = daNuvem && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId)));
+    if (daNuvem && (!manutencaoPodeIrA(a, { nivel: v!.nivel, veValores: vePrecos }) || !(await this.temNoPerfil(a.tenantId, v!, 'manutencao')))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto = leitor
       ? a.situacao === 'aberto'
@@ -643,13 +657,15 @@ export class MisterAvisosService implements OnModuleInit {
         : TEXTOS_DO_AVISO_DAS_COMPRAS.fechou(a)
       : // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
       a.situacao === 'aberto' || a.tipo === 'consumo_fora_do_normal'
-        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: (ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo)) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
+        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: vePrecos || ((ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo)) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId)))) })
         : ehAvisoDaFiscalizacao(a.tipo)
           ? fechouNaFiscalizacao(a)
         : a.tipo === 'papel_mandado'
           ? TEXTOS_DO_PAPEL.saiuDaCaixa
           : ehAvisoDaManutencao(a.tipo)
             ? TEXTOS_DO_AVISO_DA_MANUTENCAO.saiu
+            : daNuvem
+              ? TEXTOS_DA_MANUTENCAO_NOS_AVISOS.saiu
             : ehAvisoDosPrazos(a.tipo)
               ? SAIU_DOS_PRAZOS
               : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
@@ -755,6 +771,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDasCompras(a.tipo)) return leitor && a.chave ? botoesDasCompras({ ...a, chave: a.chave }, leitor) : [];
         if (ehAvisoDasContas(a.tipo)) return botoesDoAvisoDasContas(a, nivel);
         if (ehAvisoDaAgenda(a.tipo)) return botoesDoAvisoDaAgenda(a, nivel);
+        // A parte da nuvem da manutenção (M4): uma palavra grava no toque; o resto só pergunta à conversa.
+        if (ehAvisoDaManutencaoNaNuvem(a.tipo)) return botoesDaManutencaoNaNuvem(a);
         // Prazos das pessoas (D5): o que a gaveta do prazo oferece e, na gorjeta, fechar o mês com o PIN.
         if (ehAvisoDosPrazos(a.tipo)) return botoesDosPrazos(a, nivel);
         // Conciliação (CN5): o texto para quem paga, "Reconheço", fechar o mês com o PIN e a tela.
@@ -1139,7 +1157,10 @@ export class MisterAvisosService implements OnModuleInit {
     // 26) A saúde e segurança (SS1; protótipo `regem-saude-e-seguranca.html`): o exame, o treino e a peça que chegaram à data, uma por
     //     pessoa. Só com `SAUDE_E_SEGURANCA` ligada e o ajuste da empresa; a leitura que falha não fecha o que está aberto.
     fora.push(...(await situacoesDaSaude(this.db, this.memoriaDaSaude, so, agora)));
-    // 27) Os prazos das pessoas e a gorjeta do mês (D5; protótipo `regem-prazos-das-pessoas.html`): um aviso por prazo, e a conta do mês a
+    // 27) A parte da nuvem da manutenção (M4; protótipo `regem-manutencao-preventiva.html`): a queda de luz e o prazo da distribuidora, os
+    //     orçamentos, e consertar ou trocar. Só a empresa que usa é lida; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDaManutencaoNaNuvem(this.db, this.memoriaDaManutencao, soEmpresas, agora)));
+    // 28) Os prazos das pessoas e a gorjeta do mês (D5; protótipo `regem-prazos-das-pessoas.html`): um aviso por prazo, e a conta do mês a
     //     partir do dia 1º. Só com `PRAZOS_DAS_PESSOAS` ligada; a leitura que falha não fecha o que está aberto.
     if (this.dosPrazos) fora.push(...(await this.dosPrazos.situacoes(soEmpresas, agora)));
     return fora;
@@ -2364,8 +2385,8 @@ export class MisterAvisosService implements OnModuleInit {
             from jsonb_to_recordset(${JSON.stringify(valendo.map((v) => v.s))}::jsonb)
                  as x("tenantId" uuid, "unidadeId" uuid, tipo text, chave text, titulo text, detalhe text, dados jsonb)
            -- Notas de compra (N3): a pergunta respondida DURANTE esta volta (a leitura foi antes do toque) não abre de novo. Na agenda (O3), a
-           -- que a pessoa disse que cuida também não volta. Nas compras (F5), idem.
-           where not (x.tipo in (${sql.join([...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DA_AGENDA, ...TIPOS_DAS_COMPRAS].map((t) => sql`${t}`), sql`, `)})
+           -- que a pessoa disse que cuida também não volta. Na manutenção (M4), a queda e a visita que alguém já respondeu. Nas compras (F5), idem.
+           where not (x.tipo in (${sql.join([...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DA_AGENDA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS].map((t) => sql`${t}`), sql`, `)})
                       and exists (select 1 from mister_aviso r
                                    where r.tenant_id = x."tenantId" and r.tipo = x.tipo and r.chave = x.chave
                                      and r.situacao = 'resolvido' and r.dados ->> 'respondidoEm' is not null))
@@ -2635,8 +2656,13 @@ export class MisterAvisosService implements OnModuleInit {
     const gerenteVeOMarketing = ehAvisoDoMarketing(a.tipo) ? (await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO)).gerente : true;
     // Vencimentos (V1, VD-2): o papel reservado (contrato, seguro, auto de infração, sócio, "Só presidente e C&O") só ao
     // presidente — sem ele, o do gerente vai ao presidente, como o de quem não tem gerente ligado.
+    const vePrecos = (l: any): boolean => l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'ver_financeiro');
+    // Quem acabou de anotar já viu: a conta do consumo (LD4), e o preço que fez este aviso da manutenção (M4). Não é falta de quem receba.
+    const jaSabe = (l: any): boolean => guardouAConta(a, l.colaboradorId) || jaSabeDaManutencao(a, l.colaboradorId);
     const podeVer = (l: any) =>
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
+      manutencaoPodeIrA(a, { nivel: l.nivel, veValores: vePrecos(l) }) &&
+      !jaSabeDaManutencao(a, l.colaboradorId) &&
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
       vencimentoPodeIrA(a, l.nivel) &&
       fiscalizacaoPodeIrA(a, l.nivel) &&
@@ -2656,11 +2682,10 @@ export class MisterAvisosService implements OnModuleInit {
     for (const papel of papeis) {
       let quem = ligados.filter((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && podeVer(l));
       let motivo: string | undefined;
-      // Quem guardou a conta já viu o consumo ao conferir (LD4): não é falta de quem receba.
-      const jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && guardouAConta(a, l.colaboradorId));
+      const jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && jaSabe(l));
       if (papel === 'gerente' && !quem.length && !jaViu) {
         const barrado = ehAvisoDoMarketing(a.tipo) && !gerenteVeOMarketing && ligados.some((l) => l.nivel === 'gerente' && daLoja(l));
-        quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l));
+        quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l) && !jaSabe(l));
         motivo = barrado ? 'gerente_sem_o_marketing_foi_ao_presidente' : 'sem_gerente_ligado_foi_ao_presidente';
       }
       // Quem receberia e pausou: os do papel e, quando o do gerente iria ao presidente por falta de gerente, os presidentes.
@@ -2668,7 +2693,7 @@ export class MisterAvisosService implements OnModuleInit {
         (l) => l.pausado && podeVer(l) && ((l.nivel === papel && (papel === 'presidente' || daLoja(l))) || (papel === 'gerente' && !quem.length && l.nivel === 'presidente')),
       );
       for (const l of pausou) if (!pausados.has(l.colaboradorId)) pausados.set(l.colaboradorId, l);
-      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: pausou.length ? 'pausou_os_avisos' : jaViu ? 'guardou_a_conta' : 'ninguem_ligado' });
+      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: pausou.length ? 'pausou_os_avisos' : jaViu ? (ehAvisoDaManutencaoNaNuvem(a.tipo) ? 'quem_anotou_ja_sabe' : 'guardou_a_conta') : 'ninguem_ligado' });
       for (const l of quem) if (!alvo.has(l.telefone)) alvo.set(l.telefone, { destino: papel, l, motivo });
     }
     const daVez = (l: any) => ({ tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: String(l.colaboradorId), origem: 'aviso' as const, assunto: a.tipo, ref: a.id, fase, obrigatorio });
@@ -2738,18 +2763,18 @@ export class MisterAvisosService implements OnModuleInit {
         // M4c: o texto escrito pelo Mister (ou o fixo, com o motivo) — o mesmo para todos que recebem nesta fase.
         const t: TextoDoWhatsapp = escrever && !parado ? await escrever() : { texto: fixo };
         // O aviso de corte leva o valor só a quem vê valores (C3).
-        const paraEsta = oTextoDasCompras(paraEstaPessoa(t.texto, a, { nivel: l.nivel, veValores: l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'ver_financeiro') }), a, l);
+        const paraEsta = oTextoDasCompras(paraEstaPessoa(t.texto, a, { nivel: l.nivel, veValores: vePrecos(l) }), a, l);
         const comProposta = proposta && l.nivel === 'presidente';
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
         const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''), l);
-        // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3), conciliação (CN5) e agenda de obrigações (O3): pela conexão
-        // por QR, sem os botões e com o lugar de responder. As compras (F5), também.
+        // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3), conciliação (CN5), agenda de obrigações (O3) e manutenção
+        // (M4): pela conexão por QR, sem os botões e com o lugar de responder. As compras (F5), também.
         const { texto, botoes } = ehAvisoDasCompras(a.tipo) ? comprasPelaConexao(paraEsta, doAviso, semJanela) : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela);
+          : manutencaoSemPergunta(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela });
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

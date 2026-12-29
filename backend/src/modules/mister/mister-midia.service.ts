@@ -17,6 +17,7 @@ import { MisterAgendaService } from './mister-agenda.service';
 import { MisterLeitorService, type FotoDoPapel, type RespostaDoLeitor } from './mister-leitor.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterPrazosToquesService } from './mister-prazos-toques.service';
+import { MisterManutencaoService } from './mister-manutencao.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { FRASES_DO_PAPEL_DE_SAUDE } from '../vencimentos/leitura-do-papel';
 import { ListaLida, NOTA_DA_LISTA_INCOMPLETA, instrucoesDaListaLida, lerListaLida, notaDaListaLida, pareceListaDeCompras } from './mister-lista';
@@ -123,6 +124,8 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly governo?: MisterGovernoPapelService,
     // O comprovante de uma rescisão (fase D5 dos prazos das pessoas). Sem ele, ou desligado, o arquivo segue como os outros.
     @Optional() private readonly rescisoes?: MisterPrazosToquesService,
+    // A manutenção (fase M4): a foto do aparelho que queimou com a luz, ou a etiqueta de um novo. Sem ela, a foto segue como a de sempre.
+    @Optional() private readonly manutencao?: MisterManutencaoService,
   ) {}
 
   /** A foto chega pela entrada do WhatsApp, que mora no módulo de baixo. */
@@ -307,8 +310,10 @@ export class MisterMidiaService implements OnModuleInit {
       // VD-2: o papel reservado (contrato, seguro, auto, sócio) que o gerente fotografou não leva o texto dele à conversa.
       if (doPapel?.reservado) visto = { ...visto, resumo: 'um papel que fica com o presidente', descricao: 'papel reservado ao presidente e ao C&O (nada foi copiado)', transcricao: undefined };
       const notaDaLista = doPapel ? doPapel.nota : await this.notaDaLista(quem, arquivo.buffer, mime, visto, midia.legenda);
+      // Papel, conta e lista já têm para onde ir.
+      const daManutencao = notaDaLista || visto.financeiro ? null : ((await this.manutencao?.daFoto(quem, midia.id, arquivo.buffer)) ?? null);
       return {
-        pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true),
+        pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true, daManutencao),
         documento: visto.financeiro,
         // A conta de luz, água ou gás: os documentos lançam primeiro, e o consumo do mês sai daqui.
         ...(leitor && deConsumo && visto.financeiro ? { depois: (tratada: boolean) => this.aContaDeConsumo(leitor, quem, foto!, midia, tratada) } : {}),

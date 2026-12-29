@@ -745,6 +745,10 @@ export class MisterFerramentasService {
         return this.dadosECameras ? this.dadosECameras(e, en, loja) : Promise.resolve(recusa('Os dados e as câmeras da loja ainda não estão disponíveis neste servidor.'));
       case 'prazos_das_pessoas':
         return this.prazosDasPessoas ? this.prazosDasPessoas(e, en, loja) : Promise.resolve(recusa('Os prazos da equipe ainda não estão disponíveis neste servidor.'));
+      case 'manutencao_da_loja':
+        return this.manutencao ? this.manutencao(e, en, loja) : Promise.resolve(recusa('A manutenção da loja ainda não está disponível neste servidor.'));
+      case 'pedir_orcamento_da_manutencao':
+        return this.orcamentos ? this.orcamentos(e, en, loja) : Promise.resolve(recusa('A manutenção da loja ainda não está disponível neste servidor.'));
       case 'conciliacao_do_periodo':
         return this.conciliacao(e, en, loja);
       case 'contas_a_pagar_e_receber':
@@ -1012,6 +1016,16 @@ export class MisterFerramentasService {
   private prazosDasPessoas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarPrazosDasPessoas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.prazosDasPessoas = f;
+  }
+  // Manutenção preventiva, fase M4: a consulta `manutencao_da_loja`, pelo `MisterManutencaoService`.
+  private manutencao: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarManutencao(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.manutencao = f;
+  }
+  // E o pedido de orçamento (`pedir_orcamento_da_manutencao`), pelo `MisterOrcamentosService`: ele mostra a mensagem, e quem manda é a pessoa.
+  private orcamentos: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarOrcamentos(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.orcamentos = f;
   }
   // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
   private papeis:

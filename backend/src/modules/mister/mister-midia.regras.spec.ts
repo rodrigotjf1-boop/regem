@@ -9,6 +9,7 @@ import {
   MIMES_DO_MISTER_NA_IA,
   TEXTOS_DA_MIDIA,
   duracaoDoOggOpus,
+  falaDaPessoa,
   instrucoesDaFotoDoMister,
   lerOQueAIaViu,
   linhaDaMidia,
@@ -218,6 +219,12 @@ describe('a foto no Mister (M5a): as regras', () => {
     expect(p).toContain('lido pelo DMS Graph');
     expect(p).toContain('A pessoa escreveu junto: dá até sábado?');
     expect(p.length).toBeLessThanOrEqual(TETOS.pergunta);
+    // O que o Regem sabe da foto vai numa linha só, antes dela, e não encurta nada; não é fala da pessoa.
+    const comNota = perguntaComFoto({ ...v, descricao: 'x'.repeat(5000) }, 'y'.repeat(300), 'graph', null, false, `esta é a foto 2\nA pessoa escreveu junto: ${'z'.repeat(900)}`);
+    expect(comNota.split('\n').map((l) => l.slice(0, 17))).toEqual(['⟦foto⟧ Três caixa', 'esta é a foto 2 /', 'O que a foto most', 'A pessoa escreveu']);
+    expect(comNota).toContain('x'.repeat(5000));
+    expect(comNota.length).toBeLessThanOrEqual(TETOS.perguntaComFoto);
+    expect(falaDaPessoa(comNota)).toBe('y'.repeat(300));
     expect(perguntaComFoto(v, null, 'ia')).toContain('lido pela IA da empresa');
     expect(perguntaComFoto(v, '', 'ia')).toContain('A pessoa mandou a foto sem escrever nada.');
     expect(veioDeFoto(p)).toBe(true);

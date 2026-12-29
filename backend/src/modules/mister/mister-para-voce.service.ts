@@ -54,6 +54,8 @@ import { conciliacaoPodeIrA, prazoDaConciliacao, semRespostaNaConciliacao, soDaC
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { governoPodeIrA, prazoDoGoverno, semRespostaNoGoverno, soDaConversaNoGoverno } from './mister-avisos-governo';
 import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO } from './mister-avisos-manutencao';
+import { ehAvisoDaManutencaoNaNuvem, manutencaoPodeIrA, semRespostaNaManutencao } from './mister-avisos-manutencao-nuvem';
+import { manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { botoesDasCompras, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, leitorDoEscopo, prazoDasCompras, semRespostaNasCompras } from './mister-avisos-compras';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
@@ -344,6 +346,8 @@ export class MisterParaVoceService {
     if (!agendaPodeIrA(a, e.nivel)) return false;
     // Certidões e caixas do governo (G3), também.
     if (!governoPodeIrA(a, e.nivel)) return false;
+    // A parte da nuvem da manutenção (M4): consertar ou trocar é do presidente, e os preços para comparar, de quem vê valores.
+    if (!manutencaoPodeIrA(a, { nivel: e.nivel, veValores: e.verValores })) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
     if (a.barrou || a.entregas.some((x) => x.colaboradorId === e.colaboradorId)) return true;
     const r = ehTipoDeAviso(a.tipo) ? regras.get(a.tipo) : undefined;
@@ -370,13 +374,15 @@ export class MisterParaVoceService {
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
     const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id);
     const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel).filter((b) => !soNaConversa(b.id));
-    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : ehAvisoDasCompras(a.tipo) ? botoesDasCompras(a, leitorDoEscopo(e), 'tela') : doAviso;
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
     const falaDaNota = adiado?.ate && ehAvisoDeNotaDeCompra(a.tipo) ? adiarAteODiaSeguro(a.dados)?.fala : undefined;
     // Contas a pagar (C3): o valor só a quem o vê, e sem prometer a mensagem seguinte. A venda ao lado do consumo (LD4), também. Nos outros
     // avisos, o texto é o gravado.
-    const detalhe = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : ehAvisoDasCompras(a.tipo) ? corpoDasCompras(a, leitorDoEscopo(e), 'tela') : a.detalhe;
+    // A parte da nuvem da manutenção (M4), também: e o botão que só pergunta, que não vale na tela, vira o lugar de continuar.
+    const dito = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : ehAvisoDasCompras(a.tipo) ? corpoDasCompras(a, leitorDoEscopo(e), 'tela') : a.detalhe;
+    const { texto: detalhe, botoes: naTela } = manutencaoSemPergunta(a, { texto: dito, botoes: doAviso }, { naTela: true });
+    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : ehAvisoDasCompras(a.tipo) ? botoesDasCompras(a, leitorDoEscopo(e), 'tela') : naTela;
     return {
       id: `aviso:${a.id}`,
       fonte: 'aviso',
@@ -449,7 +455,7 @@ export class MisterParaVoceService {
     // Contas a pagar (C3), agenda de obrigações (O3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
       semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || seNinguemResponderDaAgenda(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) ||
-      semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || 'continua aberto até se resolver'
+      semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
     );
   }
 
@@ -979,7 +985,7 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehDosDados(a)) return prazoDoAvisoDosDados(a);
   if (ehAvisoDaSaude(a.tipo)) return prazoDoAvisoDaSaude(a);
   if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a));
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */

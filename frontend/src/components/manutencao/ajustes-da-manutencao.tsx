@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { X } from 'lucide-react';
 import { EscolherDoCadastro } from '@/components/cozinha/escolher-do-cadastro';
 import { Falhou } from '@/components/financeiro/contas/leitura';
+import { ajusteDaConta, daLoja, FaltaDaNuvem, gruposDaNuvem, useAjustesDaNuvem, type LeituraDosAjustes } from '@/components/manutencao-nuvem/ajustes-da-nuvem';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -14,12 +15,15 @@ import { Select } from '@/components/ui/select';
 import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiManutencao } from '@/lib/api-manutencao';
+import { apiManutencaoNuvem } from '@/lib/api-manutencao-nuvem';
 import { corpoDosAjustes, dosCampos, lerLista, nosCampos, type AjustesNaTela } from '@/lib/manutencao';
+import { corpoDosAjustesDaNuvem, dosCamposDaNuvem, nosCamposDaNuvem, soOsCampos } from '@/lib/manutencao-nuvem';
 import { toast } from '@/lib/toast';
 import { Carregando, useTela } from './pecas';
 
 // CONFIGURAÇÕES › MANUTENÇÃO (protótipo `mockups/regem-manutencao-preventiva.html`, a aba "Ajustes"), só do presidente e uma loja por vez: o
-// lembrete, a folga da equipe, o que fazer quando o prazo não está dando, quem vê quanto custou e as tarefas de todo dia que a agenda mostra.
+// lembrete, a folga da equipe, o que fazer quando o prazo não está dando, quem vê quanto custou e as tarefas de todo dia que a agenda mostra. Os
+// que são só da nuvem (a conta, os orçamentos e a queda de luz) entram na mesma lista, e cada lado se salva no lugar dele.
 
 const ID = 'manutencao-ajustes';
 
@@ -29,6 +33,7 @@ export function AjustesDaManutencao() {
   const [vez, setVez] = useState(0);
   const [pendentes, setPendentes] = useState(0);
   const { l, carregar, aceitar } = useTela(() => apiManutencao.ajustes(lojaId || null), vez, 'Não consegui ler os ajustes da manutenção agora.');
+  const nuvem = useAjustesDaNuvem(lojaId, vez);
   const lido = l.tipo === 'ok' ? l.v : null;
   const d = lido && (!lojaId || lido.loja.id === lojaId) ? lido : null;
   return (
@@ -70,15 +75,25 @@ export function AjustesDaManutencao() {
       ) : (
         !d && <Carregando texto="Carregando os ajustes…" linhas={6} />
       )}
-      {d && <DaLoja key={d.loja.id} d={d} aoMudar={aceitar} aoReler={carregar} aoMudarPendentes={setPendentes} />}
+      {d && <DaLoja key={d.loja.id} d={d} nuvem={nuvem} aoMudar={aceitar} aoReler={carregar} aoMudarPendentes={setPendentes} />}
     </div>
   );
 }
 
-function DaLoja({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; aoMudar: (d: AjustesNaTela) => void; aoReler: () => void; aoMudarPendentes: (n: number) => void }) {
+interface DaTela {
+  d: AjustesNaTela;
+  nuvem: LeituraDosAjustes;
+  aoMudar: (d: AjustesNaTela) => void;
+  aoReler: () => void;
+  aoMudarPendentes: (n: number) => void;
+}
+function DaLoja({ d, nuvem, aoMudar, aoReler, aoMudarPendentes }: DaTela) {
   const { ajustes, opcoes } = d;
-  const salvos: Valores = nosCampos(ajustes);
-  const [valores, setValores] = useState<Valores>(salvos);
+  const n = daLoja(nuvem, d.loja.id);
+  const salvos: Valores = { ...nosCampos(ajustes), ...(n ? nosCamposDaNuvem(n.ajustes) : {}) };
+  const [mexidos, setValores] = useState<Valores>(salvos);
+  // Os da nuvem chegam depois: até a pessoa mexer, vale o que está gravado.
+  const valores: Valores = { ...salvos, ...mexidos };
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [escolhendo, setEscolhendo] = useState(false);
@@ -128,6 +143,7 @@ function DaLoja({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
     {
       titulo: 'Quanto custou',
       itens: [
+        ...(n ? [ajusteDaConta(n)] : []),
         {
           id: 'gerenteVeValor',
           rotulo: 'O gerente vê quanto custou',
@@ -137,6 +153,7 @@ function DaLoja({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
         },
       ],
     },
+    ...(n ? gruposDaNuvem(n) : []),
     {
       titulo: 'Todo dia',
       itens: [
@@ -169,32 +186,53 @@ function DaLoja({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
     if (salvando) return;
     const enviados = valores;
     const corpo = corpoDosAjustes(d.loja.id, ajustes, dosCampos(ajustes.versao, enviados));
-    if (!corpo) return descartar();
+    const corpoDaNuvem = n && corpoDosAjustesDaNuvem(d.loja.id, n.ajustes, dosCamposDaNuvem(n.ajustes.versao, enviados));
+    if (!corpo && !corpoDaNuvem) return descartar();
     const foco = document.activeElement;
     setSalvando(true);
     setErro('');
-    try {
-      const novo = await apiManutencao.mudarAjustes(corpo);
-      // O que a pessoa mexeu enquanto salvava continua na tela, como alteração ainda não salva.
-      const gravado: Valores = nosCampos(novo.ajustes);
-      antes.current = gravado;
-      setValores((v) => valoresDepoisDeSalvar(enviados, v, gravado));
-      aoMudar(novo);
-      toast.success(corpo.lembrar === true ? 'Lembrete ligado para esta loja.' : corpo.lembrar === false ? 'Lembrete desligado. A agenda continua.' : 'Ajustes salvos.');
-      if (document.activeElement === foco || document.activeElement === document.body) noTitulo();
-    } catch (e) {
-      const mudaram = e instanceof ApiError && e.code === 'AJUSTES_MUDARAM';
-      setErro(mudaram ? 'alguém mudou os ajustes enquanto você estava aqui. O que você mexeu continua na tela: confira e salve de novo.' : handleApiError(e, 'tente de novo.'));
-      if (mudaram) aoReler();
-    } finally {
-      setSalvando(false);
-    }
+    /** O que a pessoa mexeu enquanto salvava continua na tela, como alteração ainda não salva; o outro lado não muda. */
+    const gravou = (gravado: Valores) => {
+      const campos = Object.keys(gravado);
+      antes.current = { ...antes.current, ...gravado };
+      setValores((v) => ({ ...v, ...valoresDepoisDeSalvar(soOsCampos(enviados, campos), soOsCampos(v, campos), gravado) }));
+    };
+    const falhas: string[] = [];
+    let salvou = false;
+    const tentar = async (mandar: () => Promise<void>, relerEste: () => void) => {
+      try {
+        await mandar();
+        salvou = true;
+      } catch (e) {
+        const mudaram = e instanceof ApiError && e.code === 'AJUSTES_MUDARAM';
+        falhas.push(mudaram ? 'alguém mudou os ajustes enquanto você estava aqui. O que você mexeu continua na tela: confira e salve de novo.' : handleApiError(e, 'tente de novo.'));
+        if (mudaram) relerEste();
+      }
+    };
+    if (corpo)
+      await tentar(async () => {
+        const novo = await apiManutencao.mudarAjustes(corpo);
+        gravou(nosCampos(novo.ajustes));
+        aoMudar(novo);
+      }, aoReler);
+    if (corpoDaNuvem)
+      await tentar(async () => {
+        const novo = await apiManutencaoNuvem.mudarAjustes(corpoDaNuvem);
+        gravou(nosCamposDaNuvem(novo.ajustes));
+        nuvem.aceitar(novo);
+      }, nuvem.carregar);
+    setSalvando(false);
+    if (falhas.length) return setErro(`${salvou ? 'uma parte foi salva, e a que ainda está na barra não: ' : ''}${[...new Set(falhas)].join(' ')}`);
+    toast.success(corpo?.lembrar === true ? 'Lembrete ligado para esta loja.' : corpo?.lembrar === false ? 'Lembrete desligado. A agenda continua.' : 'Ajustes salvos.');
+    if (document.activeElement === foco || document.activeElement === document.body) noTitulo();
   }
+  const mudado = [d.mudado, n?.mudado ?? null].filter((m) => m !== null).sort((a, b) => `${b.dia} ${b.hora}`.localeCompare(`${a.dia} ${a.hora}`))[0];
 
   return (
     <>
       <Ajustes id={ID} titulo="Ajustes" grupos={grupos} valores={valores} salvos={salvos} aoMudar={mudar} aoSalvar={() => void salvar()} aoDescartar={descartar} salvando={salvando} erro={erro} />
-      {d.mudado && <p className={`break-words text-xs ${texto2}`}>{`Última mudança dos ajustes: ${d.mudado.por ? `${d.mudado.por}, ` : ''}${dataBr(d.mudado.dia)}, às ${d.mudado.hora}.`}</p>}
+      <FaltaDaNuvem n={nuvem} lojaId={d.loja.id} />
+      {mudado && <p className={`break-words text-xs ${texto2}`}>{`Última mudança dos ajustes: ${mudado.por ? `${mudado.por}, ` : ''}${dataBr(mudado.dia)}, às ${mudado.hora}.`}</p>}
       {escolhendo && (
         <EscolherDoCadastro
           procurar={async (busca) => {

@@ -22,6 +22,30 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Manutenção preventiva, fases M2 a M4: quanto cada aparelho já custou e a conta "Consertar ou trocar?", os orçamentos lado a lado, "Queimou com a luz" e as
+  conversas com o Mister (29/12; mig 641, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, sem chave para ligar.** **A 641 entra na
+  nuvem ANTES do merge.** No servidor da loja nada disto existe: a agenda e os aparelhos seguem como estão, e Configurações › Manutenção diz que estes ajustes ficam
+  na nuvem. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as oito tabelas novas (V21): vai junto no próximo `.exe`, sem
+  pressa, porque a loja não cria tabela `@cloud-only`.
+  **Em Tarefas › Manutenção › Aparelhos, cada aparelho guarda o que já quebrou:** o dia, a peça e quanto custou. Com o preço de um novo, que a pessoa informa, a ficha
+  mostra a conta "Consertar ou trocar?": os consertos de 2 anos e o orçamento de agora contra o preço de um novo. Ela aparece a partir de 50% (dá para mudar por loja),
+  e a decisão é da pessoa: o Regem não manda trocar. **Na Agenda e na ficha do aparelho, "Pedir orçamento"** escreve para até três empresas de cada vez, pelo WhatsApp
+  ou pelo e-mail, com "enviar" e o número, e as respostas ficam lado a lado, com o preço, o dia e o que inclui. Contato novo ou mais de uma empresa pede também o PIN de
+  aprovação.
+  **A parte nova "Queimou com a luz"** junta as provas, escreve o pedido à distribuidora e conta os prazos da Resolução ANEEL 1.000/2021 (a vistoria, a resposta, o
+  pagamento, a Ouvidoria), sempre com o artigo. Quem pede, leva o protocolo e conserta é a pessoa.
+  **O gerente vê a loja dele e não vê os preços**, a não ser com "O gerente vê quanto custou" ligado na loja e "Ver valores em R$" no perfil dele.
+  **Três avisos novos do Mister, ligados de fábrica** (Mister › Avisos e relatórios, em "Na loja"): "Queda de luz e prazo da distribuidora", "Orçamento da manutenção" e
+  "Consertar ou trocar um aparelho" (este, só ao presidente). São avisos comuns: dá para desligar, e eles respeitam o horário de ficar quieto.
+  **Pela conversa**, o Mister responde o que está na hora de fazer, como está cada aparelho, a conta e o caso da luz. Com um toque, ele anota o que foi feito, encurta o
+  prazo que não está dando, abre o pedido de conserto, guarda as fotos do caso, anota o protocolo e a vistoria e cadastra o aparelho pela foto da etiqueta. O pedido de
+  orçamento só sai com "enviar" e o número. Ele não contrata, não paga, não escolhe empresa, não abre protocolo, não desliga aparelho e não diz que algo está seguro.
+  O texto e as ferramentas do Mister cresceram cerca de 4% em toda empresa que o usa.
+  **Para começar:** (1) em Configurações › Manutenção, em cada loja com servidor, ligar "Perguntar se algum aparelho parou" (nasce desligado; a queda é vista pelo sinal do
+  servidor da loja) e conferir quem manda o pedido de orçamento; (2) na ficha dos aparelhos que mais quebram, anotar os consertos e o preço de um novo; (3) para mandar o
+  pedido pelo Regem, `COMPRAS_PRONTAS=1` no serviço `regem-api` (a chave das Compras), o contato em Cadastros › Fornecedores e o PIN de aprovação: sem isso, sai o texto
+  para copiar; (4) no Console, depois do deploy, rodar a avaliação do Mister (23 perguntas novas, c325 a c347). Sem variável nova no serviço, sem `.zip` e sem APK.
+
 - **"Pagamento online" no turno, e o frete grátis da loja fora do faturamento (pedido do dono, 29/12; sem migration; ERR-2087) —
   depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) em Relatórios › Turnos, "Pago fora do caixa" vira
   "Pagamento online" (iFood, 99, Anota AI e Pix do cardápio), com "Pago no totem" e "Pix transferido" à parte; o "Recebido neste caixa"

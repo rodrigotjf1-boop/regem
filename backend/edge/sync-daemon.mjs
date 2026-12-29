@@ -4611,6 +4611,17 @@ const SO_NUVEM = new Set([
   'compra_pin',
   'conab_preco',
   'conab_leitura',
+  // Manutenção preventiva, as fases M2 e M3 (mig 641, @cloud-only): os ajustes da conta e da queda, o que se anota de cada aparelho (o conserto com
+  // o preço, o preço de um novo, a decisão), os orçamentos, o caso de quem queimou com a luz e qual foto a pessoa mandou ao Mister. A ficha, a
+  // agenda e o pedido de conserto continuam sincronizando como antes.
+  'manutencao_ajuste',
+  'aparelho_anotacao',
+  'manutencao_orcamento',
+  'manutencao_orcamento_empresa',
+  'queda_de_luz',
+  'caso_de_luz',
+  'caso_de_luz_passo',
+  'manutencao_foto_da_conversa',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

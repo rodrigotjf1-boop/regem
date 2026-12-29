@@ -38,6 +38,8 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
     ? TEXTOS_DAS_ACOES.semPermissaoNotas
     : p === 'vencimentos'
     ? TEXTOS_DAS_ACOES.semPermissaoVencimentos
+    : p === 'manutencao'
+    ? TEXTOS_DAS_ACOES.semPermissaoManutencao
     : p === 'meu_dia'
     ? TEXTOS_DAS_ACOES.semPermissaoTarefas
     : p === 'loja'

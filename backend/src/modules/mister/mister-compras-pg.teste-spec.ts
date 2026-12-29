@@ -123,7 +123,7 @@ export async function abrirOMisterDasCompras(nome: string, mais: readonly string
   compras.onModuleInit();
   // As mesmas portas, com o instante da história.
   entrada.registrarBotao(PREFIXO_DAS_COMPRAS, (id, quem) => compras.tocar(id, quem, estado.agora));
-  entrada.registrarEnviar((texto, quem) => compras.enviar(texto, quem, estado.agora));
+  entrada.registrarEnviar('compras', (texto, quem) => compras.enviar(texto, quem, estado.agora));
   propostas.registrarCompras((p) => compras.executar(p, estado.agora));
   ferramentas.registrarCompras((qual, e, en, loja) => compras.atender(qual, e, en, loja, estado.agora));
 

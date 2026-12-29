@@ -129,6 +129,9 @@ import { botoesDoPedidoDoGoverno } from './mister-governo-conversa';
 import { MisterGovernoService } from './mister-governo.service';
 import { BOTOES_DOS_DADOS, ehAcaoDosDados, perguntaDosDados, TEXTOS_DOS_DADOS_NO_MISTER } from './mister-acoes-dados';
 import { MisterDadosService } from './mister-dados.service';
+import { BOTOES_DA_MANUTENCAO, ehAcaoDaManutencao, perguntaDaManutencao, querQueOPresidenteDecida, TEXTOS_DA_MANUTENCAO_NO_MISTER } from './mister-acoes-manutencao';
+import { MisterManutencaoService } from './mister-manutencao.service';
+import { primeiroNome } from './mister.regras';
 import { pilhaSemOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
 import { codigoDoErro } from '../governo/governo.comum';
 import { ehAcaoDosPrazos, perguntaDosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER, type ParametrosDosPrazos } from './mister-acoes-prazos';
@@ -250,6 +253,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly dadosDaLoja?: MisterDadosService,
     // Prazos das pessoas e gorjeta do mês, fase D5: o que se anota, decide e fecha, pelos MESMOS serviços da tela.
     @Optional() private readonly prazos?: MisterPrazosService,
+    // Manutenção preventiva, fase M4: o que foi feito, o prazo, o conserto, a queda de luz e o aparelho novo, pelos MESMOS serviços das telas.
+    @Optional() private readonly manutencao?: MisterManutencaoService,
   ) {}
 
   onModuleInit(): void {
@@ -303,13 +308,16 @@ export class MisterAcoesService implements OnModuleInit {
         }
         return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
       }
+      // Manutenção preventiva (M4): o gerente pode mudar o prazo, mas quer que o presidente decida. O pedido é o da C6b, e sem ele a pessoa sabe o caminho.
+      if (e.nivel === 'gerente' && querQueOPresidenteDecida(pronta.acao, en)) return await this.levarAoPresidente(e, en, loja);
       const { acao, def, unidadeId, parametros: conferidos, resumo, alvo } = pronta;
       const paraAIa = pronta.paraAIa ?? resumo;
       // Versão 10, C7: o pedido nas palavras da pessoa e o "Vou fazer" ficam na proposta — é o que vira exemplo, se ela der certo.
       // As do governo não viram exemplo, e a fala pode trazer o que a mensagem de um órgão diz: não fica guardada. As dos dados da loja, igual: ela traz o
-      // nome de quem pediu. As dos prazos da equipe também não: a fala pode contar da saúde de alguém, e o resumo do recado é o recado inteiro.
+      // nome de quem pediu. As dos prazos da equipe também não: a fala pode contar da saúde de alguém, e o resumo do recado é o recado inteiro. As da
+      // manutenção são de um aparelho e de um dia só.
       const dosPrazos = ehAcaoDosPrazos(acao);
-      const fala = ehAcaoDoGoverno(acao) || ehAcaoDosDados(acao) || dosPrazos ? undefined : origemDe(en.__origem).falas[0];
+      const fala = ehAcaoDoGoverno(acao) || ehAcaoDosDados(acao) || dosPrazos || ehAcaoDaManutencao(acao) ? undefined : origemDe(en.__origem).falas[0];
       const parametros = { ...conferidos, ...(fala ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}), ...(dosPrazos ? {} : { resumoDaAcao: textoAprendido(paraAIa, FEITO_MAX) }) };
       const p = await this.gravar(e, acao, unidadeId, parametros, alvo);
       if (!p) return recusa('Essa mesma ação já foi autorizada e está em andamento; o resultado chega na conversa.');
@@ -330,7 +338,7 @@ export class MisterAcoesService implements OnModuleInit {
     } catch (err: any) {
       if (semTabela(err)) return recusa('As ações do Mister ainda não estão disponíveis neste servidor.');
       // O erro do banco pode trazer o que ia ser gravado: nas dos dados da loja, o nome e o telefone de alguém.
-      if (ehAcaoDosDados(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
+      if (ehAcaoDosDados(en.acao) || ehAcaoDaManutencao(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
       else this.logger.error(`a ação não foi proposta: ${String(err?.message ?? err).slice(0, 300)}`, err?.stack);
       return recusa('Não consegui preparar a ação agora.');
     }
@@ -339,8 +347,9 @@ export class MisterAcoesService implements OnModuleInit {
   /**
    * Toda a conferência da ação, sem gravar nada: o formato, a permissão do perfil, o alvo e o "o que vou fazer". É a porta
    * única: `propor_acao` passa por aqui e cada passo do plano (V7c) também, ao propor e de novo na hora de fazer. Pode lançar.
+   * `falasConferidas`: o pedido que o gerente já fez chega ao presidente sem a conversa dele, e as falas foram conferidas quando ele pediu.
    */
-  async preparar(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<AcaoPreparada | { erro: string; motivo?: MotivoDaFerramenta }> {
+  async preparar(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }, falasConferidas = false): Promise<AcaoPreparada | { erro: string; motivo?: MotivoDaFerramenta }> {
     const recusa = (erro: string) => ({ erro });
     {
       if (e.nivel !== 'presidente' && e.nivel !== 'gerente') return { erro: TEXTOS_DAS_ACOES.soGestor, motivo: motivoDoPerfil('o presidente ou o gerente') };
@@ -357,7 +366,7 @@ export class MisterAcoesService implements OnModuleInit {
       // A de PIN vai pelo link, que também sai pela conexão por QR Code (escrito na mensagem).
       if (def.nivel === 'botao' && this.numero && (await this.numero.ler()).provedor === 'evolution')
         return {
-          erro: ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
+          erro: ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoDaManutencao(def.id) ? TEXTOS_DA_MANUTENCAO_NO_MISTER.semBotao : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
           motivo: MOTIVO_DO_QR,
         };
       if (ehAcaoDosPrazos(c.parametros.acao)) {
@@ -703,6 +712,16 @@ export class MisterAcoesService implements OnModuleInit {
         Object.assign(parametros, r.parametros);
         resumo = r.resumo;
         paraAIa = r.paraAIa;
+        alvo = r.alvo;
+        unidadeId = r.unidadeId;
+      }
+      if (ehAcaoDaManutencao(c.parametros.acao)) {
+        // Manutenção preventiva (M4): o que a tela mostra com o que a PESSOA disse (V132), e as recusas da tela antes da pergunta. Quem grava é o serviço dela.
+        if (!this.manutencao) return recusa(TEXTOS_DA_MANUTENCAO_NO_MISTER.indisponivel);
+        const r = await this.manutencao.preparar(e, c.parametros.acao, en, loja, falasConferidas ? null : origemDe(en.__origem).falas);
+        if ('erro' in r) return recusa(r.erro);
+        Object.assign(parametros, r.parametros);
+        resumo = r.resumo;
         alvo = r.alvo;
         unidadeId = r.unidadeId;
       }
@@ -2081,6 +2100,8 @@ export class MisterAcoesService implements OnModuleInit {
           ? { texto: perguntaDosDados(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DOS_DADOS[acao]), memoria: perguntaDosDados(acao, paraAIa, prazoMin) }
         : ehAcaoDosPrazos(acao)
           ? { texto: perguntaDosPrazos(resumo, prazoMin), botoes: botoesDoPedidoDosPrazos({ id, parametros }) }
+        : ehAcaoDaManutencao(acao)
+          ? { texto: perguntaDaManutencao(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DA_MANUTENCAO[acao]) }
           : { texto: TEXTOS_DAS_ACOES.pergunta(resumo, prazoMin), botoes: botoesDaProposta(id) };
   }
 
@@ -2142,6 +2163,18 @@ export class MisterAcoesService implements OnModuleInit {
     return { presidente: pres.nome, mensagem: { texto: TEXTOS_DO_PEDIDO.perguntaAoGerente(pres.nome, resumoAoGerente), botoes: botoesDaProposta(p.id, BOTOES_DO_PEDIDO) } };
   }
 
+  /** Manutenção preventiva (M4): o gerente quer que o presidente decida o prazo. Nada muda agora, e o pedido só vai com o toque dele. */
+  private async levarAoPresidente(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
+    const oferta = pedirAoPresidenteLigado()
+      ? await this.ofertaDoPedido(e, en, loja).catch((err: unknown) => {
+          this.logger.warn(`o pedido ao presidente não foi oferecido (${codigoDoErro(err)})`);
+          return null;
+        })
+      : null;
+    if (!oferta) return { ok: true, dados: { siga: TEXTOS_DA_MANUTENCAO_NO_MISTER.semLevarAoPresidente } };
+    return { ok: true, dados: { siga: TEXTOS_DA_MANUTENCAO_NO_MISTER.comOPresidente(primeiroNome(oferta.presidente)) }, mensagens: [oferta.mensagem] };
+  }
+
   /**
    * C6b: o toque do gerente em "Pedir ao presidente". Confere a ação de novo como o presidente (o perfil, o alvo e o valor
    * podem ter mudado), grava a proposta da ação PARA ELE (só ele autoriza, com o botão ou o PIN de sempre; quem pediu fica nos
@@ -2154,7 +2187,7 @@ export class MisterAcoesService implements OnModuleInit {
     const pres = await this.presidenteDoPedido(p.tenantId, String(par.para ?? ''));
     const ep = pres ? await this.ferramentas.escopoDaTela(p.tenantId, pres.id) : null;
     if (!pres || !ep || ep.nivel !== 'presidente') return { feita: false, texto: TEXTOS_DO_PEDIDO.pedidoSemPresidente };
-    const pronta = await this.preparar(ep, (par.entrada ?? {}) as Record<string, unknown>, { atual: par.loja ?? null, nome: String(par.lojaNome ?? '') });
+    const pronta = await this.preparar(ep, (par.entrada ?? {}) as Record<string, unknown>, { atual: par.loja ?? null, nome: String(par.lojaNome ?? '') }, true);
     if ('erro' in pronta) return { feita: false, texto: TEXTOS_DO_PEDIDO.pedidoRecusadoNaConferencia(pronta.erro) };
     const [g] = linhas(await this.db.execute(sql`select nome from colaborador where id = ${gerenteId}::uuid and tenant_id = ${p.tenantId}::uuid`));
     const gerenteNome = String(g?.nome ?? 'o gerente');
@@ -2826,6 +2859,7 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDoGoverno(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'as certidões, as caixas do governo e o Diário são só do presidente. Nada foi feito.' };
     if (ehAcaoDosDados(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DOS_DADOS_NO_MISTER.semAcesso };
     if (ehAcaoDosPrazos(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'o seu perfil não dá mais acesso a isto nos prazos da equipe. Nada foi feito.' };
+    if (ehAcaoDaManutencao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DA_MANUTENCAO_NO_MISTER.semAcesso };
     if (!e || !podeFazer(e, def)) {
       const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : def.permissao === 'vencimentos' ? 'a Vencimentos' : def.permissao === 'notas_compra' ? 'à resposta à SEFAZ (é só do presidente)' : 'ao Delivery';
       return { feita: false, texto: `o seu perfil não dá mais acesso ${a}. Nada foi feito.` };
@@ -2885,6 +2919,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDosPrazos(parametros.acao)) {
       if (!this.prazos) return { feita: false, texto: 'os prazos da equipe não estão disponíveis agora. Nada foi feito.' };
       return this.prazos.executar(p, e);
+    }
+    // Manutenção preventiva (M4): o que a mensagem mostrou, pelo serviço da tela.
+    if (ehAcaoDaManutencao(parametros.acao)) {
+      if (!this.manutencao) return { feita: false, texto: TEXTOS_DA_MANUTENCAO_NO_MISTER.desligado };
+      return this.manutencao.executar(p, e);
     }
     if (ehCadastro(parametros.acao)) return this.aplicarCadastro(p, parametros as any, e, quem);
     if (ehDaLoja(parametros.acao)) return this.aplicarDaLoja(p, parametros as any, e, quem);

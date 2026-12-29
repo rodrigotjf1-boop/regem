@@ -91,6 +91,14 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'rescisao_paga',
       'prazo_recado',
       'gorjeta_fechar',
+      // Manutenção preventiva, fase M4 (29/12): do presidente e do gerente com "Manutenção" no perfil.
+      'manutencao_feita',
+      'mudar_prazo_da_manutencao',
+      'abrir_conserto',
+      'queda_de_luz',
+      'anotar_no_caso_da_luz',
+      'guardar_fotos_do_caso',
+      'cadastrar_aparelho',
     ]);
     for (const a of ['abrir_pedido_de_dados', 'abrir_caso_de_vazamento'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'dados_da_loja', prazoMin: 10 });
     for (const a of ['prazo_decidir', 'prazo_recado', 'gorjeta_fechar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'prazos', prazoMin: 15 });

@@ -22,6 +22,8 @@ import { ACOES_DOS_DADOS } from './mister-acoes-dados';
 import { CAMPOS_DOS_DADOS, definicaoDosDados, REGRA_DOS_DADOS } from './mister-dados-ferramentas';
 import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { CAMPOS_DOS_PRAZOS, definicaoDosPrazos, FERRAMENTA_DOS_PRAZOS, REGRA_DOS_PRAZOS } from './mister-prazos-ferramentas';
+import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
+import { CAMPOS_DA_MANUTENCAO, definicaoDaManutencao, definicaoDoOrcamento, FERRAMENTA_DO_ORCAMENTO, REGRA_DA_MANUTENCAO } from './mister-manutencao-ferramentas';
 import { primeiroNome } from './mister.regras';
 import { AREAS } from './mister-areas';
 import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
@@ -166,7 +168,7 @@ ${REGRA_DO_LEITOR}- As notas de compra pela SEFAZ (Estoque › Notas de compra),
 - Ajustar o ponto é PROPOR com o PIN, sempre com o motivo: incluir a marcação esquecida (incluir_marcacao com pessoaDoPonto, tipoDaMarcacao, diaDaMarcacao — padrão hoje — e horaDaMarcacao) ou desconsiderar a marcação errada (desconsiderar_marcacao com pessoaDoPonto, diaDaMarcacao e horaDaMarcacao como está no ponto). Nada se apaga (Portaria 671): a inclusão entra como marcação de ajuste e a desconsiderada continua no registro. Abono e atestado ficam na tela (Pessoas › Gerenciamento de ponto).
 - Pagar o acerto de um entregador é PROPOR com o PIN (pagar_entregador com entregadorDoAcerto = o nome): o valor é o do cálculo da tela, nunca um valor dito na conversa; consulte acerto_dos_entregadores antes quando a pessoa perguntar quanto é. Sai como sangria do caixa de entregas, que precisa estar aberto.
 - Lançar uma contagem do estoque é PROPOR com o botão: contar_estoque com contados (cada um com insumo, quantidade e, se a pessoa disser, medida) e listaDeContagem quando houver mais de uma lista em Estoque › Contagem. Só os insumos ditos são contados e ajustados; diga isso. Insumo fora da lista não entra: a lista se muda pela tela.
-${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
+${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}${REGRA_DA_MANUTENCAO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
 - Mudar o preço de um produto também é só PROPOR, e pede o PIN: chame propor_acao com mudar_preco, produto, canais e precoNovo (o preço FINAL em reais). O Regem tem dois preços: balcao (o preço no balcão: PDV, comanda e mesa, QR da mesa e totem) e cardapio (o preço no cardápio digital: o cardápio online, o atendente do WhatsApp e a entrega lançada à mão); os outros canais são ifood e 99. "No Regem" sem dizer qual vai como regem: com o cardápio digital em branco, muda o balcão e o cardápio segue junto; com preço próprio no cardápio, o Regem devolve a pergunta — pergunte se é o do balcão, o do cardápio digital ou os dois, e proponha de novo com balcao, cardapio ou os dois. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta SÓ, com precos (um canal e o precoNovo de cada), no lugar de canais e precoNovo: nunca duas propostas do mesmo produto, porque a segunda troca a primeira. Sem o canal ou o preço final, pergunte; se a pessoa disser "aumenta 10%" ou "2 reais a mais", pergunte o preço final, sem fazer a conta. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nunca peça o PIN na conversa.
 - Mudar o horário da SEMANA da loja também é só PROPOR, e pede o PIN: chame propor_acao com mudar_horario, dias (os dias da semana) e abre e fecha em "HH:MM", ou fechado: true. Sem o dia ou a hora, pergunte. Se a pessoa falar de um dia só ("hoje", "amanhã", "neste domingo"), pergunte se é o horário de toda semana; para fechar só hoje ou por um tempo, é a pausa do canal, não o horário. Se a resposta disser que a loja tem horário separado, pergunte se é o de entrega ou o de retirada e passe em horarioDe. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
 ${REGRA_DA_AGENDA}- Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
@@ -527,6 +529,10 @@ export type NomeDaFerramenta =
   | 'dados_e_cameras'
   // Prazos das pessoas e gorjeta do mês, fase D5 (só com `PRAZOS_DAS_PESSOAS=1`): o que Pessoas › Prazos e sindicato mostra a quem pergunta.
   | 'prazos_das_pessoas'
+  // Manutenção preventiva, fase M4: a agenda, os aparelhos, a conta de consertar ou trocar, os orçamentos e o caso da luz, pelos serviços das telas.
+  | 'manutencao_da_loja'
+  // E o pedido de orçamento, que o Regem mostra e a pessoa manda digitando "enviar" e o número.
+  | 'pedir_orcamento_da_manutencao'
   | 'como_usar_o_regem'
   | 'conversas_anteriores'
   | 'anotar_o_que_falta'
@@ -712,6 +718,8 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   FERRAMENTA_DO_PAPEL,
   // F5: mostra a mensagem ao fornecedor, que sai pronta em outra mensagem; `compras_e_fornecedores` é consulta.
   FERRAMENTA_DA_MENSAGEM,
+  // M4: escreve o pedido de orçamento e o mostra em outra mensagem; quem manda é a pessoa.
+  FERRAMENTA_DO_ORCAMENTO,
 ];
 // F4.2b: cancelar_pedido (de PIN) nasce da pergunta, preso ao pedido que a pessoa disse — não a um aviso.
 export const PROCEDIMENTOS_QUE_A_IA_PROPOE = ['imprimir_teste', 'consultar_nota', 'cancelar_pedido'] as const;
@@ -890,7 +898,8 @@ const CAMPOS_DO_FISCAL = {
 };
 /**
  * `propor_acao` com as ações que têm chave própria: as do fiscal, as da conciliação, as do governo e as dos prazos da equipe. Sem nenhuma, é letra por letra
- * a de antes delas. O pedido sobre dados e o caso do que sumiu (CD4) vão sempre, e só aqui: no plano não entram, porque cada um tem a mensagem e os botões dele.
+ * a de antes delas. O pedido sobre dados e o caso do que sumiu (CD4) vão sempre, e só aqui: no plano não entram, porque cada um tem a mensagem e os botões
+ * dele. As da manutenção (M4), igual.
  */
 const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boolean; prazos: boolean }) => ({
   ...CAMPOS_DA_ACAO,
@@ -903,6 +912,7 @@ const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boo
       ...(com.governo ? ACOES_DO_GOVERNO_NA_CONVERSA : []),
       ...ACOES_DOS_DADOS,
       ...(com.prazos ? ACOES_DOS_PRAZOS : []),
+      ...ACOES_DA_MANUTENCAO,
     ],
   },
   ...(com.fiscal ? CAMPOS_DO_FISCAL : {}),
@@ -910,6 +920,7 @@ const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boo
   ...(com.governo ? CAMPOS_DO_GOVERNO : {}),
   ...CAMPOS_DOS_DADOS,
   ...(com.prazos ? CAMPOS_DOS_PRAZOS : {}),
+  ...CAMPOS_DA_MANUTENCAO,
 });
 // O que a pessoa informa tem botão próprio ("Guardar" e "Corrigir"): fica fora do plano, como a imagem. O papel da foto também.
 const {
@@ -1291,6 +1302,8 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   definicaoDoGoverno(LOJA),
   definicaoDosDados(LOJA),
   definicaoDosPrazos(LOJA),
+  definicaoDaManutencao(LOJA),
+  definicaoDoOrcamento(LOJA),
   {
     name: 'como_usar_o_regem',
     description:

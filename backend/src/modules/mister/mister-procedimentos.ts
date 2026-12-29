@@ -13,6 +13,7 @@ import { TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
 import { comecouOGoverno, ehAcaoDoGoverno } from './mister-acoes-governo';
 import { comecouOsDados, ehAcaoDosDados } from './mister-acoes-dados';
 import { comecouNosPrazos, ehAcaoDosPrazos } from './mister-acoes-prazos';
+import { comecouAManutencao, ehAcaoDaManutencao } from './mister-acoes-manutencao';
 
 // Versão 6, M6j: as AÇÕES da porta `propor_acao` (`mister-acoes.ts`) também são propostas — de botão, de quem pediu.
 export type ProcedimentoDoMister = 'consultar_nota' | 'imprimir_teste' | 'cancelar_pedido' | 'reiniciar_impressao' | 'abrir_sessao' | 'ligar_pin_falado' | AcaoDoMister;
@@ -155,6 +156,8 @@ export const TEXTOS_DA_PROPOSTA = {
       ? comecouOsDados(p)
       : ehAcaoDosPrazos(p)
       ? comecouNosPrazos(p)
+      : ehAcaoDaManutencao(p)
+      ? comecouAManutencao(p)
       : p === 'criar_imagem'
       ? TEXTOS_DAS_ACOES.imagemGerando
       : ehDadoInformado(p)

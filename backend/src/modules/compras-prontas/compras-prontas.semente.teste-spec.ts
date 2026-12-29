@@ -97,8 +97,18 @@ export type Bancada = {
   fechar(empresas: readonly string[]): Promise<void>;
 };
 
-/** O Postgres com as migrations da frente, na nuvem e com a chave ligada. `envio`: também o PIN de aprovação e o WhatsApp da loja. */
-export async function abrirABancada(nome: string, { envio = false } = {}): Promise<Bancada> {
+/**
+ * A migration daqui roda ao lado de quem grava: ela já segura as tabelas das compras quando pede a do estoque, e o recebimento faz o contrário. No
+ * cruzamento o Postgres espera 1 segundo e derruba um dos dois, às vezes o vizinho. Com a espera menor que isso, quem desiste é a migration, e ela
+ * tenta de novo.
+ */
+const ESPERA_CURTA = "set local lock_timeout = '300ms';";
+
+/**
+ * O Postgres com as migrations da frente, na nuvem e com a chave ligada. `envio`: também o PIN de aprovação e o WhatsApp da loja. `denovo`: passa a 623
+ * por cima dela mesma, para provar que ela pode rodar duas vezes. Basta uma spec fazer isso.
+ */
+export async function abrirABancada(nome: string, { envio = false, denovo = false } = {}): Promise<Bancada> {
   const antes = CHAVES_DO_AMBIENTE.map((k) => [k, process.env[k]] as const);
   for (const k of CHAVES_DO_AMBIENTE) delete process.env[k];
   process.env.COMPRAS_PRONTAS = '1';
@@ -108,7 +118,9 @@ export async function abrirABancada(nome: string, { envio = false } = {}): Promi
   const aplicar = (arq: string, forcar = false) =>
     repetirNaCorridaDeCatalogo(async () => {
       // A 226 e a 227 também mexem na campanha, que nada daqui usa e que o banco do teste pode não ter.
-      const texto = readFileSync(join(__dirname, '../../../../database/migrations', arq), 'utf8').replace(/^alter table campanha\b[^;]*;/gm, '');
+      const texto = readFileSync(join(__dirname, '../../../../database/migrations', arq), 'utf8')
+        .replace(/^alter table campanha\b[^;]*;/gm, '')
+        .replace(/^set local lock_timeout = '\d+s';/m, ESPERA_CURTA);
       const c = await pool.connect();
       try {
         await c.query('begin');
@@ -120,7 +132,7 @@ export async function abrirABancada(nome: string, { envio = false } = {}): Promi
       } finally {
         c.release();
       }
-    });
+    }, 15, 100);
   /**
    * A 635 roda nas duas pontas, e o banco do teste já nasce com a parte da loja. Falta o bloco da nuvem, que pede a trava de tabelas que o banco
    * inteiro usa (o insumo, pela chave estrangeira): só o primeiro o aplica, e quem vem depois confere com a `empresa` travada e pula (ERR-539).
@@ -152,8 +164,7 @@ export async function abrirABancada(nome: string, { envio = false } = {}): Promi
   };
   try {
     for (const arq of ['461_calendario_da_loja.sql', '470_pulso_eventos_e_clima.sql', '623_pedido_pronto_e_precos.sql']) await aplicar(arq);
-    // De novo: a segunda passa por cima do que já existe.
-    await aplicar('623_pedido_pronto_e_precos.sql', true);
+    if (denovo) await aplicar('623_pedido_pronto_e_precos.sql', true);
     await aplicarAParteDaNuvem();
     for (const [arq, tabela, coluna] of envio ? DO_ENVIO : []) {
       const ja = await q('select 1 from pg_attribute where attrelid = to_regclass($1) and attname = $2 and not attisdropped', [tabela, coluna]);
