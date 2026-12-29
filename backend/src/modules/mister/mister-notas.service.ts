@@ -37,6 +37,7 @@ import {
   pendenciaDaLeitura,
   podePerguntar,
 } from '../../common/duvida-da-nota';
+import { destiladosEntre } from '../../common/destilado';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { cnpjLimpo } from '../../common/cnpj';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
@@ -80,6 +81,7 @@ import {
   type CandidatoDoPedido,
   type ResumoDoPedidoRecebido,
 } from './mister-nota-pedido';
+import { destiladoParaAIa, lerDeixarFora, oQueEntraria, passoDaEntrada, respostaDoDestilado } from './mister-nota-destilado';
 import type { PedidoDaNota } from '../../common/nota-por-foto';
 import { Resposta } from './mister.regras';
 import { TEXTOS_DO_CADASTRO_NA_CONVERSA } from './mister-acoes-cadastro';
@@ -94,6 +96,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PRAZO_DA_NOTA_MS = 60_000;
 /** Quantos insumos a sugestão olha (o cadastro inteiro de uma loja cabe). */
 const MAX_INSUMOS = 3000;
+/** O documento que segue, e o passo em que ele está. */
+interface Seguir {
+  tenantId: string;
+  id: string;
+  nota: NotaNoMister;
+  motivo: string;
+}
 
 /**
  * A unidade impressa na nota ("UN", "UND", "PCT", "CX") pela MESMA lista de apelidos do cadastro do estoque (`unidades.ts`),
@@ -271,6 +280,9 @@ export class MisterNotasService implements OnModuleInit {
         x.fornecedor = achado;
       }
       nota.pedido.decisoes = lidas.decisoes;
+      // Com a decisão nova: a bebida destilada da nota, ou a que veio de outro lugar, não entra por foto (CF-12). Nada disto se grava.
+      const bebidas = await this.destiladosNoPasso({ tenantId: e.tenantId, nota, motivo: 'diferencas' }, tx);
+      if (bebidas.length) return { erro: destiladoParaAIa(nota, bebidas) };
       const prox = this.proximoPasso(nota);
       await tx.execute(sql`
         update mister_documento
@@ -282,7 +294,7 @@ export class MisterNotasService implements OnModuleInit {
     await this.auditoria
       ?.registrar({ tenantId: e.tenantId, atorId: e.colaboradorId, atorPerfil: e.nivel, tipo: 'mister', acao: 'mister_documento_diferencas', entidadeTipo: 'mister_documento', entidadeId: r.id, detalhe: { decisoes: r.nota.pedido?.decisoes ?? null } } as any)
       .catch(() => undefined);
-    const proxima = this.respostaDoPasso(r.id, r.nota, r.motivo);
+    const proxima = await this.falaDoPasso({ tenantId: e.tenantId, ...r });
     const faltam = r.motivo === 'diferencas' ? diferencasSemDecisao(r.nota.pedido, diferencasDoPedido(r.nota)) : 0;
     // A próxima fala sai pronta, menos no meio das decisões (aí a IA pergunta o que falta do jeito dela). Depois de trocar de
     // pedido ela sai sempre: é o passo seguinte ("Lançar no estoque?") ou as diferenças do pedido novo.
@@ -598,11 +610,11 @@ export class MisterNotasService implements OnModuleInit {
            set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${prox.situacao},
                motivo = ${prox.motivo}, atualizado_em = clock_timestamp()
          where id = ${d.id}::uuid`);
-      return { achou: true, seguir: { id: d.id as string, nota, motivo: prox.motivo } } as const;
+      return { achou: true, seguir: { tenantId: d.tenantId as string, id: d.id as string, nota, motivo: prox.motivo } } as const;
     });
     if (!resultado.achou) return false;
     if ('resposta' in resultado && resultado.resposta) await this.falar(quem.telefone, resultado.resposta);
-    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir.id, resultado.seguir.nota, resultado.seguir.motivo);
+    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir);
     return true;
   }
 
@@ -643,11 +655,11 @@ export class MisterNotasService implements OnModuleInit {
            set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${passo.situacao},
                motivo = ${passo.motivo}, atualizado_em = clock_timestamp()
          where id = ${d.id}::uuid`);
-      return { achou: true, seguir: { id: d.id as string, nota, motivo: passo.motivo } } as const;
+      return { achou: true, seguir: { tenantId: d.tenantId as string, id: d.id as string, nota, motivo: passo.motivo } } as const;
     });
     if (!resultado.achou) return false;
     if ('resposta' in resultado && resultado.resposta) await this.falar(quem.telefone, resultado.resposta);
-    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir.id, resultado.seguir.nota, resultado.seguir.motivo);
+    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir);
     return true;
   }
 
@@ -683,11 +695,11 @@ export class MisterNotasService implements OnModuleInit {
            set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${passo.situacao}, motivo = ${passo.motivo},
                atualizado_em = clock_timestamp()
          where id = ${d.id}::uuid`);
-      return { achou: true, seguir: { id: d.id as string, nota, motivo: passo.motivo } } as const;
+      return { achou: true, seguir: { tenantId: d.tenantId as string, id: d.id as string, nota, motivo: passo.motivo } } as const;
     });
     if (!resultado.achou) return false;
     if ('resposta' in resultado && resultado.resposta) await this.falar(quem.telefone, resultado.resposta);
-    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir.id, resultado.seguir.nota, resultado.seguir.motivo);
+    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir);
     return true;
   }
 
@@ -939,7 +951,7 @@ export class MisterNotasService implements OnModuleInit {
 
   /** A primeira resposta à foto. NS-13: a do cupom do caixa leva no fim, na mesma mensagem, a linha que lembra de pedir a nota. */
   private async responderALeitura(quem: QuemMandou, id: string, nota: NotaNoMister, motivo: string, cnpjDoCupom: string | null): Promise<void> {
-    const r = this.respostaDoPasso(id, nota, motivo);
+    const r = await this.falaDoPasso({ tenantId: quem.tenantId, id, nota, motivo });
     const linha = `\n\n${TEXTOS_DA_NOTA_NO_MISTER.lembreteDoCupom}`;
     // O envio corta o que passa do limite do WhatsApp: sem lugar para a linha inteira, ela fica para o próximo cupom.
     const cabe = r.texto.length + linha.length <= (r.botoes?.length || r.link ? 1024 : 4096);
@@ -959,8 +971,57 @@ export class MisterNotasService implements OnModuleInit {
     return this.respostaDeSeguir(id, nota);
   }
 
-  private async falarDepoisDaLeitura(telefone: string, id: string, nota: NotaNoMister, motivo: string): Promise<void> {
-    await this.falar(telefone, this.respostaDoPasso(id, nota, motivo));
+  /** As bebidas destiladas que esta nota poria no estoque, pelo nome. Antes do passo da entrada, nenhuma: ainda pode ser só a despesa. */
+  private async destiladosNoPasso({ tenantId, nota, motivo }: Omit<Seguir, 'id'>, ex: any = this.db): Promise<string[]> {
+    if (!passoDaEntrada(motivo)) return [];
+    return [...(await destiladosEntre(ex, tenantId, oQueEntraria(nota))).values()].map((d) => d.nome);
+  }
+
+  /** A fala do passo. Com bebida destilada no da entrada, ela diz por que não dá por foto e onde se faz (CF-12). */
+  private async falaDoPasso(s: Seguir): Promise<Resposta> {
+    const bebidas = await this.destiladosNoPasso(s);
+    return bebidas.length ? respostaDoDestilado(s.id, s.nota, bebidas) : this.respostaDoPasso(s.id, s.nota, s.motivo);
+  }
+
+  private async falarDepoisDaLeitura(telefone: string, seguir: Seguir): Promise<void> {
+    await this.falar(telefone, await this.falaDoPasso(seguir));
+  }
+
+  /** O toque em "Deixar fora": a bebida destilada não vai para o estoque, e o resto da nota segue. Só o presidente, e só a nota sem pedido. */
+  async deixarForaODestilado(botaoId: string, quem: QuemTocou): Promise<boolean> {
+    const documentoId = lerDeixarFora(botaoId);
+    const empresas = quem.vinculos.map((v) => v.tenantId);
+    if (!documentoId || !empresas.length) return false;
+    const resultado = await this.db.transaction(async (tx: any) => {
+      const [d] = linhas(
+        await tx.execute(sql`
+          select id::text as id, tenant_id::text as "tenantId", situacao, tipo, dados
+            from mister_documento
+           where id = ${documentoId}::uuid and tenant_id in (${sql.join(empresas.map((t) => sql`${t}::uuid`), sql`, `)})
+           for update`),
+      );
+      if (!d || d.tipo !== 'nota') return { achou: false } as const;
+      const v = quem.vinculos.find((x) => x.tenantId === d.tenantId)!;
+      if (v.nivel !== 'presidente') return { achou: true, resposta: { texto: 'Lançar nota por foto, por enquanto, é só com o presidente.' } } as const;
+      const nota: NotaNoMister | undefined = d.dados?.nota;
+      const bebidas = nota?.itens && ['falta', 'confirmar'].includes(d.situacao) ? await destiladosEntre(tx, d.tenantId, oQueEntraria(nota)) : null;
+      if (!nota || !bebidas?.size) return { achou: true, resposta: { texto: 'Esta nota já foi respondida.' } } as const;
+      if (recebePedido(nota)) return { achou: true, resposta: respostaDoDestilado(d.id, nota, [...bebidas.values()].map((b) => b.nome)) } as const;
+      // Só nesta nota: a memória do fornecedor não aprende, senão a próxima garrafa ficaria fora sem ninguém perguntar.
+      for (const it of nota.itens)
+        if (it.insumoId && bebidas.has(it.insumoId))
+          Object.assign(it, { estado: 'fora', insumoId: null, insumoNome: null, unidadeDoEstoque: null, fator: null, fatorProposto: null, duvida: null, pelaIa: false, propostaDaIa: false });
+      const prox = this.proximoPasso(nota);
+      await tx.execute(sql`
+        update mister_documento
+           set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${prox.situacao}, motivo = ${prox.motivo}, atualizado_em = clock_timestamp()
+         where id = ${d.id}::uuid`);
+      return { achou: true, seguir: { tenantId: d.tenantId as string, id: d.id as string, nota, motivo: prox.motivo } } as const;
+    });
+    if (!resultado.achou) return false;
+    if ('resposta' in resultado && resultado.resposta) await this.falar(quem.telefone, resultado.resposta);
+    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir);
+    return true;
   }
 
   /** O item sem insumo ligado, com as sugestões pelo nome que vale agora. */
@@ -993,11 +1054,11 @@ export class MisterNotasService implements OnModuleInit {
         update mister_documento
            set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${prox.situacao}, motivo = ${prox.motivo}, atualizado_em = clock_timestamp()
          where id = ${d.id}::uuid`);
-      return { achou: true, seguir: { id: d.id as string, nota, motivo: prox.motivo } } as const;
+      return { achou: true, seguir: { tenantId: d.tenantId as string, id: d.id as string, nota, motivo: prox.motivo } } as const;
     });
     if (!resultado.achou) return false;
     if ('resposta' in resultado && resultado.resposta) await this.falar(quem.telefone, resultado.resposta);
-    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir.id, resultado.seguir.nota, resultado.seguir.motivo);
+    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir);
     return true;
   }
 
@@ -1227,13 +1288,13 @@ export class MisterNotasService implements OnModuleInit {
         update mister_documento
            set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${prox.situacao}, motivo = ${prox.motivo}, atualizado_em = clock_timestamp()
          where id = ${d.id}::uuid`);
-      return { achou: true, aceitas: mexidos.length, seguir: { id: d.id as string, nota, motivo: prox.motivo } } as const;
+      return { achou: true, aceitas: mexidos.length, seguir: { tenantId: d.tenantId as string, id: d.id as string, nota, motivo: prox.motivo } } as const;
     });
     if (!resultado.achou) return false;
     if ('resposta' in resultado && resultado.resposta) await this.falar(quem.telefone, resultado.resposta);
     if ('seguir' in resultado && resultado.seguir) {
-      const { id, nota, motivo } = resultado.seguir;
-      const proxima = this.respostaDoPasso(id, nota, motivo);
+      const { nota } = resultado.seguir;
+      const proxima = await this.falaDoPasso(resultado.seguir);
       // O toque sempre diz o que fez: quantas aceitou e se ainda falta algo (antes, a mesma lista voltava e parecia que não valeu).
       const faltam = nota.itens.filter((x) => x.estado === 'item' || x.estado === 'fator').length;
       const aceitas = resultado.aceitas ?? 0;
@@ -1282,6 +1343,7 @@ export class MisterNotasService implements OnModuleInit {
                  jsonb_array_length(coalesce(dados->'nota'->'itens', '[]'::jsonb))::int as linhas
             from mister_documento where ${aberto} order by atualizado_em desc offset 1 limit 5`),
       ).map((o) => ({ recebidoEm: String(o.recebidoEm), emitente: limpo(o.emitente) || null, linhas: Number(o.linhas) }));
+      const bebidas = await this.destiladosNoPasso({ tenantId: e.tenantId, nota, motivo: String(d.motivo ?? '') });
       return {
         ok: true,
         dados: {
@@ -1289,8 +1351,10 @@ export class MisterNotasService implements OnModuleInit {
           recebidoEm: d.hora,
           emitente: limpo(nota.emitenteNome) || null,
           ...(e.verValores ? { total: nota.valorTotalCentavos / 100 } : {}),
-          situacao:
-            d.situacao === 'confirmar'
+          ...(bebidas.length ? { porQueNaoLanca: destiladoParaAIa(nota, bebidas) } : {}),
+          situacao: bebidas.length
+            ? 'parado: tem bebida destilada, e o motivo está em porQueNaoLanca'
+            : d.situacao === 'confirmar'
               ? 'pronto, esperando o toque em "Lançar"'
               : d.motivo === 'loja'
                 ? 'falta a loja: cada loja tem o próprio estoque — a pessoa diz em qual loja a mercadoria entrou, e você grava com acao alterar e loja'
@@ -1353,6 +1417,11 @@ export class MisterNotasService implements OnModuleInit {
         lojaEscolhida = { id: String(viva.id), nome: String(viva.nome) };
         nota.loja = lojaEscolhida;
       }
+      // A bebida destilada deixada fora é só desta nota: a memória do fornecedor não aprende, senão a próxima ficaria fora sem ninguém perguntar.
+      const doInsumo = (linha: number) => nota.itens[linha - 1]?.insumoId ?? '';
+      const queSaem = lidas.alteracoes.filter((a) => a.tipo === 'fora').map((a) => a.linha);
+      const bebidas = await destiladosEntre(tx, e.tenantId, queSaem.map(doInsumo));
+      const semLembrar = new Set(queSaem.filter((linha) => bebidas.has(doInsumo(linha))));
       for (const a of lidas.alteracoes) {
         const i = a.linha - 1;
         const it = nota.itens[i];
@@ -1414,7 +1483,7 @@ export class MisterNotasService implements OnModuleInit {
         );
       conferirEmbalagens(nota, await this.cadastrosDaConferencia(e.tenantId, d.unidadeId ?? null, nota, tx));
       // Tudo conferido: só agora grava. Corrigir o nome ou o valor não ensina nada à memória do fornecedor.
-      for (const a of lidas.alteracoes) if (a.tipo !== 'corrigir') await this.lembrar(tx, e.tenantId, nota.emitenteCnpj, nota.itens[a.linha - 1], e.colaboradorId);
+      for (const a of lidas.alteracoes) if (a.tipo !== 'corrigir' && !semLembrar.has(a.linha)) await this.lembrar(tx, e.tenantId, nota.emitenteCnpj, nota.itens[a.linha - 1], e.colaboradorId);
       const prox = this.proximoPasso(nota);
       await tx.execute(sql`
         update mister_documento
@@ -1443,7 +1512,7 @@ export class MisterNotasService implements OnModuleInit {
         },
       } as any)
       .catch(() => undefined);
-    const proxima = this.respostaDoPasso(r.id, r.nota, r.motivo);
+    const proxima = await this.falaDoPasso({ tenantId: e.tenantId, ...r });
     return {
       ok: true,
       dados: {
@@ -1464,6 +1533,17 @@ export class MisterNotasService implements OnModuleInit {
    * documento como "não deu" com o motivo (frente I, V125); a falha de agora, sem nada feito, volta a "confirmar".
    */
   async lancar(documentoId: string, tenantId: string, colaboradorId: string, unidadeId: string | null): Promise<Resposta> {
+    // A bebida marcada como destilada depois do resumo: a nota segue aberta, e nada do que a trava do estoque recusaria chega a começar.
+    const [antesDeLancar] = linhas(
+      await this.db.execute(sql`
+        select dados, motivo from mister_documento
+         where id = ${documentoId}::uuid and tenant_id = ${tenantId}::uuid and tipo = 'nota' and situacao = 'confirmar'`),
+    );
+    const parada: NotaNoMister | undefined = antesDeLancar?.dados?.nota;
+    if (parada?.itens) {
+      const s: Seguir = { tenantId, id: documentoId, nota: parada, motivo: String(antesDeLancar.motivo ?? '') };
+      if ((await this.destiladosNoPasso(s)).length) return this.falaDoPasso(s);
+    }
     const [d] = linhas(
       await this.db.execute(sql`
         update mister_documento set situacao = 'lancado', respondido_em = now(), atualizado_em = clock_timestamp()
