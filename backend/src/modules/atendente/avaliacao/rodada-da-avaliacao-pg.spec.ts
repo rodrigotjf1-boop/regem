@@ -495,6 +495,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       expect(await prepararSituacao({ db, delivery }, 'pontos_de_outro_app', telA16, 'Ana')).toBeNull();
       const v16: any = await robo.ver(await robo.contexto(SENHA, assinarConversa(T, telA16)!, undefined, PHONE_ID_DA_AVALIACAO));
       expect(v16.beneficios.fidelidade[0]).toMatchObject({ pontos: PONTOS_DE_OUTRO_APP_DO_PREPARO.pontos, faltam: 9 });
+      expect(v16.beneficios.fidelidade[0]).not.toHaveProperty('jaGanhou'); // sem prêmio pronto, só a conta
       expect(v16.beneficios.fidelidadeNaoContou.pedidos).toEqual({ 'feitos pelo Anota Aí (outro app)': PONTOS_DE_OUTRO_APP_DO_PREPARO.pedidos });
       expect(v16.beneficios.fidelidadeNaoContou.regra).toContain('Conta o pedido feito neste cardápio ou aqui pelo WhatsApp');
       expect(v16.pedidoFeito).toBeUndefined(); // os cinco são de semanas atrás: nenhum em andamento
@@ -507,7 +508,10 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       expect(v21.beneficios.premiosParaUsar).toEqual([
         { premio: premioDaLoja.recompensa, escolhaEntre: premioDaLoja.escolhaEntre, valeAte: expect.stringMatching(/^\d{2}\/\d{2}\/\d{4}$/) },
       ]);
-      expect(v21.beneficios.fidelidade[0]).toMatchObject({ pontos: 0, faltam: 10 });
+      // Os pontos recomeçaram; o plano diz que o prêmio já saiu, e o prêmio vem antes deles (ERR-2081).
+      expect(v21.beneficios.fidelidade[0]).toMatchObject({ pontos: 0, faltam: 10, jaGanhou: expect.stringContaining('PRÓXIMO prêmio') });
+      expect(Object.keys(v21.beneficios).indexOf('premiosParaUsar')).toBeLessThan(Object.keys(v21.beneficios).indexOf('fidelidade'));
+      expect(v21.beneficios.dica).toContain('Ele JÁ TEM prêmio para usar (premiosParaUsar): comece por ele');
       const [{ agora: desde }] = await q(`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as agora`);
       const comPremio = await prepararSituacao({ db, delivery }, 'retirada_na_cozinha', telB21, 'Ana');
       const usado = async () => (await lerFatosDoBanco(db, telB21, desde, null)).pedidosNovos.map((x) => [x.id, x.premio]);
