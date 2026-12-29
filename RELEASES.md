@@ -22,6 +22,12 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **"Pagamento online" no turno, e o frete grátis da loja fora do faturamento (pedido do dono, 29/12; sem migration; ERR-2087) —
+  depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) em Relatórios › Turnos, "Pago fora do caixa" vira
+  "Pagamento online" (iFood, 99, Anota AI e Pix do cardápio), com "Pago no totem" e "Pix transferido" à parte; o "Recebido neste caixa"
+  passa a ser só o que entrou nele, sem o cupom que o aplicativo paga. (2) O cupom de frete grátis bancado pela loja no Anota AI e no
+  iFood contava como venda em todos os relatórios, no Painel, na Visão C&O, no Mister e na venda mandada aos parceiros: os números
+  de meses passados caem um pouco. Na loja, vai no `.zip`; não pede `.exe` nem APK.
 - **Seis pontos da loja (pedido do dono, 29/12; sem migration) — depois do `.exe` 1.30.24. PEDE `.zip` E `.exe`: na loja com servidor, quase tudo aqui só muda com a
   versão nova.** **No servidor da loja:** (1) KDS: no pedido do cardápio do Regem, as escolhas e os adicionais saem em vermelho, numa linha própria, e não mais entre
   parênteses no nome (vale para o cartão que nascer depois da atualização); (2) Balcão › Retirada: "Cobrar e entregar" com as opções do balcão — as formas em botões, o

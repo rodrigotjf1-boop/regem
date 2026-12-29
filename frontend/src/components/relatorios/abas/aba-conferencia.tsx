@@ -104,7 +104,7 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
                   )}
                   {verFin && Number(t.descontoLojaFrete) > 0 && (
                     <p>
-                      <b className="text-foreground">{rs(t.descontoLojaFrete)} de desconto na entrega</b> você bancou, mas ele <b>não</b> reduz o faturamento de novo: a taxa de entrega já chega com o desconto aplicado.
+                      <b className="text-foreground">{rs(t.descontoLojaFrete)} de desconto na entrega</b> você bancou. O faturamento acima já está sem esse valor, que ninguém pagou.
                     </p>
                   )}
                 </div>

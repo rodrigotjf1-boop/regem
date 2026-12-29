@@ -45,7 +45,7 @@ describe('faturamento — fórmulas compartilhadas', () => {
   });
 
   it('entrega da loja e de terceiro são complementares (nenhuma taxa fica de fora nem conta duas vezes)', () => {
-    expect(render(taxaEntregaLoja('pe'))).toContain(`= 'loja'`);
+    expect(render(taxaEntregaLoja('pe'))).toContain(`is distinct from 'loja' then 0`);
     expect(render(taxaEntregaTerceiro('pe'))).toContain(`is distinct from 'loja'`);
   });
 

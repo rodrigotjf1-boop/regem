@@ -216,6 +216,15 @@ describe('valores fiscais lidos da linha do pedido', () => {
     expect(valoresFiscaisDoPedido({ taxa_entrega: '9', taxa_entrega_dono: 'loja' }).taxaEntrega).toBe(9);
   });
 
+  // ERR-2087: a Anota AI grava a taxa cheia e o cupom de frete à parte — a nota saía R$ 6 maior do que o cliente pagou.
+  it('o frete grátis que a loja deu não entra na nota; o que o iFood bancou entra (volta no repasse)', () => {
+    const pedido = (canal: string, taxa: string, quemBanca: string) =>
+      valoresFiscaisDoPedido({ canal, taxa_entrega: taxa, taxa_entrega_dono: 'loja', descontos: [{ valor: 6, quemBanca, alvo: 'DELIVERY_FEE' }] });
+    expect(pedido('anotaai', '6.00', 'loja')).toEqual({ taxaEntrega: 0, desconto: 0 });
+    expect(pedido('ifood', '6.00', 'marketplace')).toEqual({ taxaEntrega: 6, desconto: 0 });
+    expect(pedido('99food', '6.00', 'loja')).toEqual({ taxaEntrega: 6, desconto: 0 }); // a taxa da 99 já vem sem o desconto
+  });
+
   it('só o desconto bancado pela loja é desconto fiscal, e o de frete fica fora', () => {
     const r = valoresFiscaisDoPedido({
       descontos: [

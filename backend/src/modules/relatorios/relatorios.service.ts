@@ -905,9 +905,8 @@ export class RelatoriosService {
         pedidos: linhas.reduce((a: number, l: any) => a + n(l.pedidos), 0),
         vendaBruta: mt('venda_bruta'),
         descontoLoja: mt('desconto_loja'),
-        // Desconto da loja que caiu no FRETE. Fica fora da conta do faturamento porque a
-        // taxa de entrega já chega líquida dele — descontar de novo tirava o mesmo
-        // dinheiro duas vezes (era a diferença de R$ 1.090,50 na conferência do 99food).
+        // Desconto da loja que caiu no FRETE, só para mostrar: a taxa de entrega acima já está sem ele
+        // (`taxaEntregaLoja`) — descontar de novo tirava o mesmo dinheiro duas vezes.
         descontoLojaFrete: mt('desconto_loja_frete'),
         // Quanto os marketplaces bancaram = o que deve voltar no repasse.
         descontoMarketplace: mt('desconto_marketplace'),
