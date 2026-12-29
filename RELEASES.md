@@ -24,8 +24,8 @@
 
 - **O prêmio que o cliente já ganhou, e a resposta que não aparecia no teste do atendente (29/12; sem migration; instruções do atendente .f102) —
   depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) quem completou os pontos da fidelidade e tem o prêmio pronto ouve do prêmio, e não "0 de
-  10" (os pontos recomeçam quando o prêmio sai); (2) Atendimento › Testar o atendente: a tela segue lendo depois do aviso de ferramenta e mostra a resposta. Nada para o
-  servidor da loja.
+  10" (os pontos recomeçam quando o prêmio sai); (2) Atendimento › Testar o atendente: a tela segue lendo depois do aviso de ferramenta e mostra a resposta; (3) a correção de
+  lançamento do estoque (corrigir, desfazer o recebimento, corrigir a contagem) é refeita sozinha quando o banco a derruba num impasse. **No servidor da loja (pede `.zip`):** só o (3).
 - **O cliente cancela sozinho só até 20 minutos em produção, e o atendente depois da noite de 27/12 (29/12; sem migration; instruções do atendente
   .f101) — depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) regra do dono: o cliente cancela pelo atendente com o pedido em análise ou em
   produção há até 20 minutos; passou disso, a cozinha segura o pedido e o caso vai para a equipe (Atendimento), que cancela ou segue; (2) a mudança pedida segundos
