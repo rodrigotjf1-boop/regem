@@ -104,6 +104,33 @@ descrever('estoque: movimentações, corrigir e desfazer (Postgres real)', () =>
   const ator = (gerente: string, ver = true) => ({ colaboradorId: gerente, categoria: 'gerente', permissoes: { ver_financeiro: ver } });
   const chave = () => `chave-${randomUUID()}`;
 
+  it('o banco derruba a correção num impasse: ela é refeita e grava uma vez só (ERR-2082)', async () => {
+    const { t, loja, gerente } = await empresa('Impasse na correção');
+    const s: any = svc();
+    const mai = await insumo(t, 'Maionese', 12);
+    const errada = await mov(t, loja, mai, { tipo: 'entrada', q: 24, custo: 2, ref: 'compra_item', motivo: 'compra', min: 30 });
+    const real = s.db;
+    let correcoes = 0;
+    // A 1ª tentativa da CORREÇÃO (a senha tem a transação dela, antes) grava tudo e cai no fim, como a que o Postgres derruba.
+    s.db = new Proxy(real, {
+      get(alvo: any, p) {
+        if (p !== 'transaction') return typeof alvo[p] === 'function' ? alvo[p].bind(alvo) : alvo[p];
+        return (fn: any) =>
+          alvo.transaction(async (tx: any) => {
+            const r = await fn(tx);
+            const doCorrigir = !!r && typeof r === 'object' && 'estornoId' in (r as object);
+            if (doCorrigir && ++correcoes === 1) throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+            return r;
+          });
+      },
+    });
+    const corpo = { quantidade: 4, custoUnitario: 12, motivo: 'embalagem da nota', linhaVista: errada, senha: 'senha-gerente', chave: chave() };
+    expect(await s.corrigir(t, errada, corpo, null, ator(gerente))).toMatchObject({ ok: true, saldo: { depois: 4 } });
+    expect(correcoes).toBe(2);
+    expect(await linhas(mai)).toHaveLength(3); // a errada, o estorno e a nova: nada da tentativa que caiu
+    expect(await saldo(mai)).toBe(4);
+  });
+
   it('o caso do dono: 10 a R$ 12 e 24 a R$ 2 (errado) → corrigido para 4 a R$ 12: saldo 14, custo médio 12; prévia, reenvio e 409', async () => {
     const { t, loja, gerente } = await empresa('Caso do dono');
     const s = svc();

@@ -302,6 +302,9 @@ function trocoPossivelNaPorta(ped: any): boolean {
   return pedeTroco(ped?.formaPagamento);
 }
 
+/** O que acompanha a conta dos pontos de um plano que o cliente já completou (ERR-2081): sem isso, "0 de 10" parecia "ainda não ganhou". */
+const PONTOS_DO_PROXIMO_PREMIO = 'ele já completou este plano e o prêmio está em premiosParaUsar, pronto para usar; estes pontos já são do PRÓXIMO prêmio';
+
 /**
  * TR-8 (mig 517): o que a IA ouve quando a conferência saiu com a trava — "pedi", nunca "a cozinha parou". Sem a frase proibida
  * escrita (LIC-758: a orientação que vai junto do dado e traz "nunca diga X" faz a IA passar o X ao cliente — o C13 da 10ª rodada).
@@ -839,10 +842,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         r.cashbackVenceEm = new Date(b.cashbackVenceEm).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
       if (pontos > 0) r.pontosCashback = pontos;
       if (b.vales.length) r.vales = b.vales.map((v: any) => `${v.descricao ?? 'Vale'} — ${reais(Number(v.valor) || 0)}`);
-      if (fid.length) r.fidelidade = fid;
-      // "Cadê os meus pontos?" (ERR-1914, a noite de 23/12/2026): só com o número, a IA o repetiu três vezes a um cliente e disse a outro
-      // que "pode ser uma diferença no cadastro" — os pedidos deles eram do Anota Aí, um cancelado e um sem item do plano.
-      if (b.fidelidadeNaoContou) r.fidelidadeNaoContou = b.fidelidadeNaoContou;
+      // O prêmio pronto vem ANTES dos pontos, e o plano que ele completou diz isso (ERR-2081): quando o prêmio sai, os pontos recomeçam —
+      // com "0 de 10" e o prêmio soltos, a IA leu só o número e disse a quem tinha o prêmio que ele não estava disponível.
       if (b.premios.length)
         r.premiosParaUsar = b.premios.map((p) => ({
           premio: p.nome,
@@ -851,8 +852,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             ? { valeAte: new Date(p.prazoEm).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' }) }
             : {}),
         }));
+      const completos = new Set(b.premios.map((p) => p.plano));
+      if (fid.length) r.fidelidade = fid.map((f) => (completos.has(f.plano) ? { ...f, jaGanhou: PONTOS_DO_PROXIMO_PREMIO } : f));
+      // "Cadê os meus pontos?" (ERR-1914, a noite de 23/12/2026): só com o número, a IA o repetiu três vezes a um cliente e disse a outro
+      // que "pode ser uma diferença no cadastro" — os pedidos deles eram do Anota Aí, um cancelado e um sem item do plano.
+      if (b.fidelidadeNaoContou) r.fidelidadeNaoContou = b.fidelidadeNaoContou;
       if (!Object.keys(r).length) return null;
       const dicas = ['Só fale disto se o cliente perguntar; o Regem pergunta do cashback e do prêmio antes do pagamento.'];
+      if (b.premios.length) dicas.push('Ele JÁ TEM prêmio para usar (premiosParaUsar): comece por ele. A conta dos pontos que vem depois já é do próximo prêmio.');
       // O prêmio como ele é (ERR-1977): "1 trio à sua escolha, por nossa conta", com os trios que ele pode escolher.
       if (fid.length || b.premios.length)
         dicas.push(

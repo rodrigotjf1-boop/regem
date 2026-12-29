@@ -67,6 +67,20 @@ describe('as escolhas do teste', () => {
     expect(esperandoResposta([{ autor: 'cliente', criadoEm: em(5_000) }, { autor: 'sistema', criadoEm: em(1_000) }], agora)).toBe(false);
   });
 
+  it('o aviso de uma ferramenta no meio da resposta não encerra a espera; a fala do robô e a trava da plataforma, sim (ERR-2080)', () => {
+    const agora = new Date('2026-12-29T07:44:20Z');
+    const em = (ms: number) => new Date(agora.getTime() - ms).toISOString();
+    const cliente = { autor: 'cliente', criadoEm: em(6_000), simulado: null };
+    const aviso = (tipo: string) => ({ autor: 'sistema', criadoEm: em(5_000), simulado: { tipo } });
+    for (const tipo of ['pedido', 'link', 'equipe', 'recado', 'responsavel', 'nao']) expect(esperandoResposta([cliente, aviso(tipo)], agora)).toBe(true);
+    expect(esperandoResposta([cliente, aviso('pedido'), aviso('link')], agora)).toBe(true);
+    expect(esperandoResposta([cliente, aviso('pedido'), { autor: 'robo', criadoEm: em(1_000), simulado: null }], agora)).toBe(false);
+    expect(esperandoResposta([cliente, { autor: 'robo', criadoEm: em(4_000), simulado: null }, aviso('pedido')], agora)).toBe(false);
+    expect(esperandoResposta([cliente, aviso('plataforma')], agora)).toBe(false);
+    // o limite de 90 s continua contando da fala do cliente
+    expect(esperandoResposta([{ ...cliente, criadoEm: em(ESPERA_DA_RESPOSTA_MS) }, aviso('pedido')], agora)).toBe(false);
+  });
+
   it('o robô só está disponível na nuvem, com o endereço do fluxo único e a senha do robô', () => {
     const antes = { u: process.env.N8N_ROBO_WEBHOOK_URL, s: process.env.BOT_RESOLVER_SECRET, e: process.env.EDGE_MODE };
     try {
