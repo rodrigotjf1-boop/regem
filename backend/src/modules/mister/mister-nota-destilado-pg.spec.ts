@@ -23,7 +23,7 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('mister-nota-destilado-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(180_000);
 
-const DAS_NOTAS = ['439_mister_documento.sql', '441_mister_nota.sql', '503_mister_modelos_de_compra.sql', '518_mister_documento_codigo_unico.sql'];
+const DAS_NOTAS = ['439_mister_documento.sql', '441_mister_nota.sql', '475_mister_lista_compra.sql', '495_mister_lista_lida.sql', '503_mister_modelos_de_compra.sql', '518_mister_documento_codigo_unico.sql'];
 const LIGADAS = { MISTER_DOCUMENTOS: '1', MISTER_NOTAS: '1', MISTER_CUPOM: '1' };
 /** O fornecedor inventado, com um CNPJ que só fecha a conta do dígito. */
 const CNPJ = '11444777000161';

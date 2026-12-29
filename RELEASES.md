@@ -22,6 +22,29 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Compras e fornecedores, fases F4 e F5: o que chegou diferente do pedido, a cobrança e o crédito, a bebida destilada que só entra com a nota, o fornecedor e
+  as conversas com o Mister (29/12; mig 635, na nuvem E no servidor da loja) — depois do `.exe` 1.30.24. PEDE `.zip` E `.exe`, os da versão seguinte.**
+  **A 635 entra na nuvem ANTES do merge:** o estoque e o recebimento da API nova leem as colunas dela.
+  **Vale sem ligar nada, na nuvem com o deploy e no servidor da loja com o `.zip`:** em Estoque › Produtos, o produto que contém álcool ganha a pergunta "É bebida
+  destilada?". O nome só propõe; quem responde é a pessoa. O marcado só entra no estoque com a chave da nota (digitada, colada ou lida pela câmera), a foto do lacre,
+  a do rótulo, o lote e as duas pessoas que abriram a caixa, por qualquer caminho: o pedido, a nota avulsa, Movimentações, a correção, a contagem, a produção e a foto
+  da nota no Mister, que diz o motivo e a tela. Sem a nota, "Devolver" tira só a bebida, e o resto entra. "Desconfiei desta bebida" junta o que já está guardado, monta
+  a pasta em PDF e pausa o que leva a bebida. **Quem não marca nenhum produto recebe a mercadoria como hoje.** Vão junto, para todos: a chave de 44 posições de quem tem
+  CNPJ com letras, na foto da nota e na câmera de "Notas de compra", e os botões do cartão de Estoque › Produtos, que passavam da borda.
+  **Com `COMPRAS_PRONTAS=1` no serviço `regem-api` (só na nuvem):** Estoque › Recebimento ganha a parte "Diferenças" (o pedido, a nota e o que chegou, a cobrança, o crédito
+  que o fornecedor prometeu e o "Abater na conta", com o PIN), e a conferência do pedido pergunta "Veio com problema?"; Cadastros › Fornecedores mostra a entrega de cada
+  um, a licença sanitária e o contato, que passa a mudar só ali, pelo presidente com o PIN; Configurações › Compras ganha "A entrada da mercadoria" e o segundo modelo do
+  WhatsApp; e o plástico que a lei do lugar proíbe é dito antes de mandar o pedido. No Mister, as perguntas e as mensagens ao fornecedor ("enviar" e o número, com o PIN
+  quando passa do teto) e **cinco avisos novos, ligados de fábrica e comuns** (Mister › Avisos e relatórios, em "Documentos e dinheiro"). Sem a chave, nada disto aparece.
+  **No servidor da loja:** o `.zip` leva a migration, a trava e as telas do recebimento; o `.exe`, a lista do `sync-daemon` com a prova da entrada (`destilado_entrada`, nos
+  dois sentidos) e as duas tabelas que nunca descem (V21). A trava funciona sem internet. **Enquanto a loja estiver na versão anterior**, a entrada feita na tela do
+  servidor dela não pede a nota; a feita pela nuvem pede.
+  **Para começar:** (1) em Estoque › Produtos, responder os que o filtro "Parece destilado" mostra e, logo depois, contar esses produtos: a primeira contagem diz o que já
+  estava na casa, e daí em diante a contagem só sobe até o que saiu; (2) em Cadastros › Fornecedores, conferir a hora em que cada um entrega (sem ela, o atraso não se
+  mede) e se ele vende alimento; (3) depois do deploy da tela, em Configurações › Compras, mandar para a Meta o modelo da cobrança (`acerto_de_entrega`): sem ele, na API
+  oficial, a cobrança pelo WhatsApp só chega a quem escreveu à loja nas últimas 24 horas, e pelo e-mail sai do mesmo jeito; (4) no Console, rodar a avaliação do Mister
+  (vinte perguntas novas, c240 a c259). Sem variável nova no serviço, sem custo fixo e sem APK.
+
 - **A gorjeta do mês e os prazos da equipe no Mister, fases D4 e D5 dos Prazos das pessoas (28/12; mig 636, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM:
   vale com o deploy do merge, desligada pela mesma chave das fases D1 a D3 (`PRAZOS_DAS_PESSOAS=1` no serviço `regem-api`).** **A 636 entra na nuvem ANTES do
   merge.** No servidor da loja nada disto existe; o único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas
