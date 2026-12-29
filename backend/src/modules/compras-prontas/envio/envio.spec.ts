@@ -217,6 +217,7 @@ describe('a resposta', () => {
 
   it('o endereço não vai para o log, e o preço que ele escreveu só quem vê valores lê', () => {
     expect(semEnderecos('Falha para caio.vendas@exemplo.test e +55 (21) 90000-0000, código 131026')).toBe('Falha para (e-mail) e (número), código 131026');
+    expect(semEnderecos('Ligue (21) 90000-0000 ou 21 90000-0000.')).toBe('Ligue (número) ou (número).');
     for (const comValor of ['fica R$ 40', '37,50 o quilo', 'são 40 reais']) expect([comValor, semDinheiro(comValor)]).toEqual([comValor, expect.stringContaining('quem vê os valores')]);
     expect(semDinheiro('Confirmado, entrego quarta às 9.')).toBe('Confirmado, entrego quarta às 9.');
   });

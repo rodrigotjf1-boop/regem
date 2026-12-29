@@ -3,7 +3,8 @@
 // do código, sem IA").
 //
 // Aqui só o que é puro (sem banco, rede ou relógio):
-//   · a chave de acesso da NF-e (44 dígitos) conferida pelo dígito verificador — o MESMO módulo 11 do fiscal;
+//   · a chave de acesso da NF-e (44 posições; letra, só no CNPJ de quem emitiu) conferida pelo dígito verificador — o MESMO
+//     módulo 11 do fiscal;
 //   · as instruções da IA e a leitura do JSON que ela devolve (o emitente, o número, o total, as duplicatas e os itens);
 //   · a conferência da nota (a chave casa com o emitente; os itens somam o total; as duplicatas também);
 //   · a sugestão do insumo do estoque para cada item (pela descrição, com as medidas "56 g" contando muito).
@@ -12,8 +13,10 @@
 import { dvModulo11 } from '../modules/fiscal/chave';
 import { chaveUnidade, fatorParaEstoque, proporcaoFixa, unidadesDoProduto, type Conversao } from './conversao-unidade';
 import { custoForaDaFaixa } from './custo-fora-da-faixa';
-import { cnpjDoCampo } from './cnpj';
+import { cnpjDoCampo, cnpjLimpo, cnpjValido } from './cnpj';
+import { cpfValido } from './validadores-br';
 
+/** Do NÚMERO da nota ("000.048.213"). A chave nunca passa por aqui: o CNPJ dentro dela pode ter letras (`chaveLimpa`). */
 const soDigitos = (s: unknown) => String(s ?? '').replace(/\D/g, '');
 
 // ───────────────────────────── a chave de acesso ─────────────────────────────
@@ -23,13 +26,38 @@ export type ChaveDaNfe =
   | { ok: false; motivo: 'tamanho' | 'digito' | 'modelo' };
 
 /**
- * A chave de 44 dígitos (com ou sem espaço), conferida pelo dígito verificador. Por padrão só NF-e (modelo 55); a versão 6
- * (M6h, o cupom fiscal de compra) aceita também a NFC-e (modelo 65) pela leitura da nota.
+ * A forma da chave desde 06/07/2026: estado e mês, o CNPJ de quem emitiu (as 12 primeiras posições dele com letras ou números)
+ * e o resto só de números. Nota Técnica Conjunta 2025.001 (CNPJ Alfanumérico), v1.00 de 25/04/2025, ENCAT, item 5 e Anexo II.
+ */
+export const FORMA_DA_CHAVE = /^\d{6}[0-9A-Z]{12}\d{26}$/;
+
+/**
+ * A chave como se guarda e se compara: em maiúscula, sem espaço nem pontuação, e sem as letras coladas nas pontas ("NFe",
+ * "Chave de acesso:"): ela começa e termina em número. As letras de dentro ficam, porque são do CNPJ de quem emitiu.
+ */
+export function chaveLimpa(entrada: unknown): string {
+  return cnpjLimpo(entrada).replace(/^[A-Z]+|[A-Z]+$/g, '');
+}
+
+/**
+ * De quem é a nota, pela própria chave: o CNPJ ou, na do produtor rural pessoa física, o CPF com três zeros na frente (NT
+ * 2018.001, séries 920 a 969). Nulo: nenhum dos dois fecha os dígitos dele.
+ */
+export function documentoDaChave(chave: string): { tipo: 'cnpj' | 'cpf'; numero: string } | null {
+  const doc = chave.slice(6, 20);
+  if (cnpjValido(doc)) return { tipo: 'cnpj', numero: doc };
+  return /^000\d{11}$/.test(doc) && cpfValido(doc.slice(3)) ? { tipo: 'cpf', numero: doc.slice(3) } : null;
+}
+
+/**
+ * A chave de 44 posições (com ou sem espaço), conferida pela forma, pelo dígito verificador e pelo documento de quem emitiu.
+ * Por padrão só NF-e (modelo 55); a versão 6 (M6h, o cupom fiscal de compra) aceita também a NFC-e (modelo 65) pela leitura da
+ * nota.
  */
 export function lerChaveDaNfe(entrada: unknown, modelos: readonly string[] = ['55']): ChaveDaNfe {
-  const c = soDigitos(entrada);
+  const c = chaveLimpa(entrada);
   if (c.length !== 44) return { ok: false, motivo: 'tamanho' };
-  if (dvModulo11(c.slice(0, 43)) !== Number(c[43])) return { ok: false, motivo: 'digito' };
+  if (!FORMA_DA_CHAVE.test(c) || dvModulo11(c.slice(0, 43)) !== Number(c[43]) || !documentoDaChave(c)) return { ok: false, motivo: 'digito' };
   const modelo = c.slice(20, 22);
   if (!modelos.includes(modelo)) return { ok: false, motivo: 'modelo' };
   return {
@@ -107,7 +135,7 @@ export function instrucoesDaNota(): string {
     ' "duvida": {"campo": "quantidade"|"valor"|"descricao", "texto": string}|null}], "legivel": true|false}',
     'Regras:',
     '- especie: "cupom" para o cupom fiscal (DANFE NFC-e, "Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica"); "nota" para o DANFE da NF-e.',
-    '- chave: os 44 dígitos da "chave de acesso", só os números. Se não ler TODOS com certeza, null. Nunca complete dígito.',
+    '- chave: os 44 números da "chave de acesso", sem espaço nem ponto. Se o CNPJ de quem emitiu tem letras, elas entram também, em maiúscula, no lugar em que estão. Se não ler TODOS com certeza, null. Nunca complete número nem letra.',
     '- emitente: quem emitiu a nota (o fornecedor, a loja), com o CNPJ sem a pontuação (só os números; no CNPJ novo, que tem letras, as letras em maiúscula e os números, na ordem). numero: o número da nota (N.º).',
     '- dataEmissao: a data de emissão impressa. valorTotal: o "valor total" (no cupom, o "valor a pagar"), como impresso (ex.: "2.640,00").',
     '- desconto: o desconto total impresso, se houver; senão null. formaPagamento: a forma impressa no cupom (cartão de débito, de crédito, pix, dinheiro); sem ler, null.',
@@ -166,8 +194,7 @@ export function lerLeituraDaNota(saida: unknown): LeituraDaNota | null {
   const chave = lerChaveDaNfe(j.chave, ['55', '65']);
   const especie: 'nota' | 'cupom' = chave.ok ? (chave.modelo === '65' ? 'cupom' : 'nota') : j.especie === 'cupom' ? 'cupom' : 'nota';
   const forma = String(j.formaPagamento ?? '').trim().toLowerCase() as FormaDoCupom;
-  // O CNPJ numérico ou com letras (AG0, C4), sem a pontuação. A chave de acesso segue só de números (`lerChaveDaNfe`): a
-  // chave com letras do leiaute novo (NT 2026.004) não se lê aqui ainda — sem ela, a nota segue sem a conferência da chave.
+  // O CNPJ numérico ou com letras (AG0, C4), sem a pontuação: o mesmo que mora na chave de acesso (`conferirNota` compara os dois).
   const cnpj = cnpjDoCampo(j.emitenteCnpj);
   const itens: ItemDaNota[] = (Array.isArray(j.itens) ? j.itens : [])
     .slice(0, MAX_ITENS_DA_NOTA)
@@ -883,6 +910,12 @@ function entramComCusto(it: ItemNoMister, fator: number): string {
   return `entram ${comUnidade(total, it.unidadeDoEstoque)}${custo != null ? ` a R$ ${reaisDoCusto(custo)}` : ''}`;
 }
 
+/** Quantas linhas da nota entram no estoque: "2 itens". */
+function itensQueEntram(n: Pick<NotaNoMister, 'itens'>): string {
+  const quantos = n.itens.filter((x) => x.estado === 'ligado').length;
+  return `${quantos} ${quantos === 1 ? 'item' : 'itens'}`;
+}
+
 export const FRASES_DA_NOTA = {
   problema: (p: ProblemaDaNota[]): string =>
     p.includes('chave_de_outro_emitente')
@@ -945,7 +978,7 @@ export const FRASES_DA_NOTA = {
     `${(n.lojas ?? []).map((l, i) => `${i + 1}. ${l.nome}`).join('\n')}\n\nResponda o nome ou o número da loja.`,
   /** `seguradas` = as parcelas que a conferência das contas não deixou entrar (o valor acima do dobro da média do fornecedor). */
   lancada: (n: NotaNoMister, contas: number, custos: string[] = [], onde = 'Estoque › Recebimento', seguradas = 0): string =>
-    `Lancei em ${onde}${seguradas && !contas ? '' : ` e nas contas a pagar${contas > 1 ? ` (${contas} parcelas)` : ''}`}: ${n.itens.filter((x) => x.estado === 'ligado').length} itens no estoque.` +
+    `Lancei em ${onde}${seguradas && !contas ? '' : ` e nas contas a pagar${contas > 1 ? ` (${contas} parcelas)` : ''}`}: ${itensQueEntram(n)} no estoque.` +
     (seguradas
       ? `\n\n⚠️ ${seguradas === 1 ? (contas ? '1 parcela ficou segurada e não entrou' : 'A conta ficou segurada e não entrou') : `${seguradas} parcelas ficaram seguradas e não entraram`}: o valor está bem acima do comum deste fornecedor. Veja em Financeiro › Contas a pagar.`
       : '') +

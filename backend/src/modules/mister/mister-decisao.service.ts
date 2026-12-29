@@ -39,6 +39,7 @@ import { MisterMemoriaService } from './mister-memoria.service';
 import { partesDoTexto } from './mister-para-voce';
 import { textoDaSugestao } from './mister-padroes';
 import { ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
+import { ehAvisoDasCompras } from './mister-avisos-compras';
 import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
@@ -275,6 +276,8 @@ export class MisterDecisaoService {
       for (const l of avisos) {
         const a = lidos.get(l.ref);
         if (!a) continue;
+        // Das compras (F5), só o título, que já diz a hora: o texto leva o telefone do fornecedor e o que ele escreveu.
+        if (ehAvisoDasCompras(a.tipo)) a.detalhe = null;
         // O que caiu no banco não vai à IA sem alguém perguntar (CN-18): da conciliação, só o título. Das certidões e das caixas do governo
         // (G3), também, com o dia até quando responder faz diferença: é ele que faz a IA falar mais cedo (CG-13). Dos prazos das pessoas
         // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar.

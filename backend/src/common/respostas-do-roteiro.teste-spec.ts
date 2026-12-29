@@ -34,10 +34,13 @@ export const diferencas = (guardada: any, agora: any, onde = 'resposta'): string
   return [...new Set([...Object.keys(guardada), ...Object.keys(agora)])].flatMap((campo) => diferencas(guardada[campo], agora[campo], `${onde}.${campo}`));
 };
 
+/** O que está guardado num arquivo, para a spec pura de quem lê o que o serviço devolve (o Mister). */
+export const respostasGuardadas = (arquivo: string): Record<string, any> => JSON.parse(readFileSync(join(ROTEIROS, arquivo), 'utf8'));
+
 /** O `doRoteiro(nome, resposta)` de um arquivo da pasta dos roteiros: grava com GRAVAR_RESPOSTAS=1; sem isso, confere os campos. */
 export function respostasDoRoteiro(arquivo: string): (nome: string, resposta: unknown) => void {
   const caminho = join(ROTEIROS, arquivo);
-  const guardadas: Record<string, any> = GRAVANDO ? {} : JSON.parse(readFileSync(caminho, 'utf8'));
+  const guardadas: Record<string, any> = GRAVANDO ? {} : respostasGuardadas(arquivo);
   /** Os ids nascem outros a cada rodada: no arquivo, cada um é um número, na ordem em que aparece. */
   const ids = new Map<string, string>();
   const comIdsFixos = (resposta: unknown): any =>

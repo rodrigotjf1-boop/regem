@@ -471,6 +471,62 @@ export class ProdutoService {
     };
   }
 
+  /**
+   * "Pausar os N drinques" (mig 635): a bebida que a loja separou para conferência sai de venda nos canais que a prévia mostrou, em todos os
+   * produtos que a levam, numa gravação só. Cada canal como na `pausaDoCanal`: `regem` desliga o balcão e o cardápio digital; o outro entra em
+   * `canais_pausados`, sem regravar a lista. O que já estava pausado não grava nem audita. Um produto que não existe mais recusa todos.
+   */
+  async pausarVarios(tenantId: string, pedidos: readonly { id: string; canais: readonly unknown[] }[], ator: Ator) {
+    const pares = pedidos.map((p) => ({ id: exigirIdDoProduto(p.id), canais: [...new Set(p.canais.map(exigirCanalDePausaDoProduto))] }));
+    if (!pares.length) throw new BadRequestException('Escolha ao menos um produto.');
+    const mudaram = await repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        const r: any = await tx.execute(sql`
+          select id::text as id, nome, disponivel_balcao or disponivel_cardapio as a_venda, coalesce(canais_pausados, '[]'::jsonb) as pausados
+            from produto
+           where tenant_id = ${tenantId} and deleted_at is null and id in (${sql.join(pares.map((p) => sql`${p.id}::uuid`), sql`, `)})
+           order by id for update`);
+        const hoje = new Map(((r?.rows ?? r ?? []) as any[]).map((l) => [String(l.id), l]));
+        if (pares.some((p) => !hoje.has(p.id.toLowerCase())))
+          throw new NotFoundException({ statusCode: 404, code: 'PRODUTO_NAO_ENCONTRADO', message: 'Um destes produtos não está mais no cardápio. Nada foi pausado: abra de novo.' });
+        const mudam = pares
+          .map((p) => {
+            const h = hoje.get(p.id.toLowerCase());
+            const pausados: string[] = Array.isArray(h.pausados) ? h.pausados : [];
+            return { id: p.id, nome: String(h.nome), canais: p.canais.filter((c) => (c === 'regem' ? h.a_venda === true : !pausados.includes(c))) };
+          })
+          .filter((p) => p.canais.length);
+        if (mudam.length)
+          await tx.execute(sql`
+            update produto p
+               set disponivel_balcao = p.disponivel_balcao and not v.regem,
+                   disponivel_cardapio = p.disponivel_cardapio and not v.regem,
+                   canais_pausados = case when v.outros = '[]'::jsonb then p.canais_pausados else coalesce(p.canais_pausados, '[]'::jsonb) || v.outros end,
+                   updated_at = now()
+              from (values ${sql.join(
+                mudam.map((p) => sql`(${p.id}::uuid, ${p.canais.includes('regem')}::boolean, ${JSON.stringify(p.canais.filter((c) => c !== 'regem'))}::jsonb)`),
+                sql`, `,
+              )}) as v(id, regem, outros)
+             where p.id = v.id and p.tenant_id = ${tenantId}`);
+        return mudam;
+      }),
+    );
+    if (mudaram.length) void this.flash.flashProdutos(mudaram.map((p) => p.id));
+    for (const p of mudaram)
+      for (const canal of p.canais)
+        await this.auditoria.registrar({
+          tenantId,
+          atorId: ator.id,
+          atorPerfil: ator.perfil,
+          tipo: 'cadastro',
+          acao: 'pausou_produto_no_canal',
+          entidadeTipo: 'produto',
+          entidadeId: p.id,
+          detalhe: { nome: p.nome, canal },
+        });
+    return { mudaram: mudaram.map((p) => ({ id: p.id, canais: p.canais })), jaPausados: pares.length - mudaram.length };
+  }
+
   // ----- Gestão do catálogo › Complementos (R3 F3a; regras em `produto-canais.ts`) -----
 
   /**

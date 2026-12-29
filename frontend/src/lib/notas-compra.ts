@@ -389,10 +389,12 @@ export function problemaDaChave(chave: string): string | null {
   if (chave.slice(20, 22) !== '55') return 'A busca pela chave é só para a nota fiscal (modelo 55). O cupom fiscal não chega pela SEFAZ.';
   return null;
 }
+/** A forma da chave: letra, só nas 12 primeiras posições do CNPJ de quem emitiu (Nota Técnica Conjunta 2025.001, item 5; em produção desde 06/07/2026). */
+export const FORMA_DA_CHAVE = /^\d{6}[0-9A-Z]{12}\d{26}$/;
 /** O código de barras do DANFE é a chave (Code 128); a câmera pode ler outra coisa — só a chave de 44 vale. */
 export function chaveDoCodigoDeBarras(lido: string): string | null {
   const c = limparChave(lido);
-  return chaveCompleta(c) && /^\d{44}$/.test(c) ? c : null;
+  return FORMA_DA_CHAVE.test(c) ? c : null;
 }
 
 // ── A busca na SEFAZ: a faixa do topo ────────────────────────────────────────────────────────────────────────────────────────

@@ -116,6 +116,12 @@ const DO_AVISO: Record<string, Area> = {
   nota_compra_diferenca: 'Compras',
   nota_compra_faltou: 'Compras',
   nota_compra_dia_seguro: 'Compras',
+  // Compras e fornecedores (F5).
+  compra_pedido: 'Compras',
+  compra_preco: 'Compras',
+  compra_diferenca: 'Compras',
+  compra_resposta: 'Compras',
+  compra_atraso: 'Compras',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
   pin_de_aprovacao: 'Tecnologia e dados',
@@ -175,5 +181,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   rescisao_paga: 'Pessoas',
   prazo_recado: 'Pessoas',
   gorjeta_fechar: 'Pessoas',
+  // Compras (F5): a mensagem que a pessoa confere antes de mandar.
+  mandar_ao_fornecedor: 'Compras',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

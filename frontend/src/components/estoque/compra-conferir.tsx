@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { uuid } from '@/lib/uuid';
 import { api, getCategoria, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
@@ -12,12 +12,29 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, brl, num, texto2 } from '@/components/ui/lista';
 import { marcasDe, nomeDeApoio, nomeDeCompra, quantoFaltou, textoDaMarcaPedida } from '@/lib/produto-compra';
 import { custoDigitado, resumoDaConferencia } from '@/lib/conferencia-da-compra';
+import { comMedida, corpoDaProva, porQueNaoEntra, type VendedorDaLinha } from '@/lib/destilado';
 import { numeroComPontos } from '@/lib/notas-compra';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
+import { CampoDeFoto } from '@/components/compras/campo-de-foto';
+import { useComprasLigadas } from '@/components/compras/use-compras-ligadas';
+import { Faixa } from '@/components/fiscal/conferencia/faixa';
+import { ProvaDoDestilado } from './destilado/prova-do-destilado';
+import { faltaODestilado, useEntradaDoDestilado } from './destilado/usar-entrada-do-destilado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Conferência: o que de fato chegou, por linha da compra. `recebido` é o MARCADOR — sem ele o
 // item fica registrado como "não veio" e nada entra no estoque.
-type Conf = { recebido: boolean; qtdRecebida: string; custoUnitario: string; validade: string; indefinida: boolean; naoSei: boolean; loteCodigo: string; marcaRecebida: string; deOnde: string };
+type Conf = {
+  recebido: boolean; qtdRecebida: string; custoUnitario: string; validade: string; indefinida: boolean; naoSei: boolean; loteCodigo: string; marcaRecebida: string; deOnde: string;
+  /** "Veio com problema?" (compras prontas): vazio é "chegou certo", ou ninguém disse. A foto é a prova da diferença. */
+  problema: string; foto: string;
+};
+// O que só quem viu a mercadoria sabe. A falta e o que veio a mais, o servidor vê pela quantidade (`common/divergencia.ts`).
+const PROBLEMAS = [
+  { valor: 'danificado', nome: 'Estragado ou amassado' },
+  { valor: 'validade_curta', nome: 'Validade curta demais' },
+  { valor: 'item_trocado', nome: 'Veio outro item' },
+] as const;
 
 // Valor da opção "＋ cadastrar novo" no "De onde veio" (P2, mig 505).
 const NOVO_FORNECEDOR = '__novo__';
@@ -63,8 +80,8 @@ export function ConferirCompra({
   const daNotaPorLinha = new Map((daNota?.itens ?? []).map((x) => [x.compraItemId, x]));
   const doPedido: string = lista.fornecedorId ?? '';
   // Os fornecedores do cadastro; o do pedido entra mesmo se a lista não o trouxer (quem não lê o cadastro).
-  const [forns, setForns] = useState<{ id: string; nome: string }[]>(() => {
-    const l = fornecedores.map((f: any) => ({ id: f.id as string, nome: f.nome as string }));
+  const [forns, setForns] = useState<{ id: string; nome: string; cnpj?: string | null }[]>(() => {
+    const l = fornecedores.map((f: any) => ({ id: f.id as string, nome: f.nome as string, cnpj: f.cnpj as string | null | undefined }));
     return doPedido && !l.some((f) => f.id === doPedido) ? [{ id: doPedido, nome: lista.fornecedorNome ?? 'Fornecedor do pedido' }, ...l] : l;
   });
   // Cadastrar fornecedor é de presidente e gerente (a rota confere): os outros escolhem só do cadastro.
@@ -92,6 +109,8 @@ export function ConferirCompra({
           loteCodigo: '',
           marcaRecebida: it.marca ?? '', // vem a pedida; troca quem recebe, se veio a 2ª opção
           deOnde: doPedido, // vem o fornecedor do pedido; a lista de compras escolhe item a item
+          problema: '',
+          foto: '',
         },
         ];
       }),
@@ -102,6 +121,12 @@ export function ConferirCompra({
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const mudar = (id: string, patch: Partial<Conf>) => setConf((c) => ({ ...c, [id]: { ...c[id], ...patch } }));
+  // Com as compras prontas, quem confere diz o que veio com problema: é daí que nasce a diferença a acertar com o fornecedor.
+  const comprasLigadas = useComprasLigadas();
+  const levarOFoco = useLevarOFoco();
+  // A bebida destilada só entra com a chave da nota, as fotos, o lote e as duas pessoas (mig 635). Pedido sem ela: nada muda aqui.
+  const bebida = useEntradaDoDestilado('compra', lista.id, itens.some((it) => it.destilado));
+  const provaDe = (it: any) => (bebida.linhas.some((l) => l.linhaId === it.id) ? bebida.provas[it.id] : undefined);
 
   const marcados = itens.filter((it) => conf[it.id]?.recebido);
   const naoVieram = itens.length - marcados.length;
@@ -142,7 +167,7 @@ export function ConferirCompra({
     if (intencaoForn.current?.nome !== nome) intencaoForn.current = { nome, chave: uuid() };
     try {
       const f: any = await api.post('/fornecedores', { nome, chave: intencaoForn.current.chave });
-      setForns((l) => (l.some((x) => x.id === f.id) ? l : [...l, { id: f.id, nome: f.nome }]));
+      setForns((l) => (l.some((x) => x.id === f.id) ? l : [...l, { id: f.id, nome: f.nome, cnpj: f.cnpj }]));
       mudar(itemId, { deOnde: f.id });
       setNovoPara(null);
       setNomeNovo('');
@@ -174,6 +199,11 @@ export function ConferirCompra({
       setErro(`"${nomeDeCompra(semValidade)}" tem validade obrigatória: informe a validade, marque "sem validade" ou "não sei".`);
       return;
     }
+    const semProva = marcados.filter((it) => provaDe(it)).map((it) => porQueNaoEntra(nomeDeCompra(it), provaDe(it))).find(Boolean);
+    if (semProva) {
+      setErro(semProva);
+      return;
+    }
     setErro('');
     setSalvando(true);
     try {
@@ -194,6 +224,9 @@ export function ConferirCompra({
             marcaRecebida: marcasDe(it).length >= 2 ? c.marcaRecebida || undefined : undefined,
             // Só o que difere do pedido viaja: o do pedido é o padrão do servidor.
             fornecedorId: c.deOnde && c.deOnde !== doPedido ? c.deOnde : undefined,
+            divergencia: (comprasLigadas && c.problema) || undefined,
+            fotoRef: (comprasLigadas && c.problema && c.foto) || undefined,
+            destilado: provaDe(it) && corpoDaProva(provaDe(it)!),
           };
         }),
       });
@@ -201,6 +234,7 @@ export function ConferirCompra({
       toast.success(`Compra conferida e recebida — estoque atualizado${contas > 1 ? `, com ${contas} contas a pagar` : ''}.`);
       aoReceber(Number(r?.itensComFalta) || 0);
     } catch (e) {
+      if (faltaODestilado(e)) bebida.reler(); // alguém marcou o produto como destilado com o recebimento aberto
       setErro(e instanceof Error ? e.message : 'Erro ao receber');
       setSalvando(false);
     }
@@ -285,11 +319,24 @@ export function ConferirCompra({
                 // não há o que conferir. Empilhado: quantidade e validade lado a lado a partir de 640 px.
                 const fora = 'hidden lg:table-cell lg:px-3 lg:py-2';
                 const meia = c.recebido ? 'col-span-2 sm:col-span-1 lg:px-3 lg:py-2' : fora;
+                const daBebida = c.recebido ? bebida.linhas.find((l) => l.linhaId === it.id) : undefined;
+                const esperaABebida = c.recebido && !!it.destilado && !bebida.entrada;
+                // Embaixo do item, na largura toda: se veio com problema (compras prontas) e a prova da bebida. A divisa vem depois da última.
+                const daGarrafa = !!daBebida || esperaABebida;
+                const perguntaDoProblema = c.recebido && comprasLigadas;
+                const divisa = 'border-b border-border last:border-b-0';
+                // Do fornecedor do pedido, o servidor já disse o CNPJ e se ele já vendeu; de outro, a tela sabe o que está no cadastro.
+                const vendedor: VendedorDaLinha | null = !c.deOnde
+                  ? null
+                  : c.deOnde === doPedido && bebida.entrada?.vendedor
+                    ? bebida.entrada.vendedor
+                    : { nome: nomeDoFornecedor(c.deOnde), cnpj: forns.find((f) => f.id === c.deOnde)?.cnpj };
                 return (
-                  <tr key={it.id} className={`grid grid-cols-2 gap-x-3 gap-y-2 border-b border-border p-3 align-top last:border-b-0 lg:table-row lg:p-0 ${c.recebido ? 'bg-ok/10' : ''}`}>
+                  <Fragment key={it.id}>
+                  <tr className={`grid grid-cols-2 gap-x-3 gap-y-2 p-3 align-top lg:table-row lg:p-0 ${c.recebido ? 'bg-ok/10' : ''} ${daGarrafa || perguntaDoProblema ? '' : divisa}`}>
                     <td className="col-span-2 lg:px-3 lg:py-2">
                       <label className="flex min-h-11 cursor-pointer items-start gap-3">
-                        <input type="checkbox" className="mt-0.5 h-6 w-6 flex-none accent-primary" checked={c.recebido}
+                        <input id={`recebido-${it.id}`} type="checkbox" className="mt-0.5 h-6 w-6 flex-none accent-primary" checked={c.recebido}
                           {...(n === 0 ? { 'data-foco-inicial': true } : {})}
                           aria-label={`Recebido: ${titulo}`} onChange={(e) => mudar(it.id, { recebido: e.target.checked })} />
                         <span className="min-w-0">
@@ -379,7 +426,12 @@ export function ConferirCompra({
                       ) : <span className={texto2}>—</span>}
                     </td>
                     <td className={meia}>
-                      {c.recebido ? (
+                      {daBebida || esperaABebida ? (
+                        <>
+                          <RotuloDaColuna>Lote</RotuloDaColuna>
+                          <span className={`block text-xs lg:w-24 ${texto2}`}>o do rótulo, abaixo</span>
+                        </>
+                      ) : c.recebido ? (
                         <>
                           <RotuloDaColuna>Lote</RotuloDaColuna>
                           <Input className="w-full lg:w-36" value={c.loteCodigo} placeholder="opcional" aria-label={`Código do lote de ${titulo}`} onChange={(e) => mudar(it.id, { loteCodigo: e.target.value })} />
@@ -387,6 +439,51 @@ export function ConferirCompra({
                       ) : <span className={texto2}>—</span>}
                     </td>
                   </tr>
+                  {perguntaDoProblema && (
+                    <tr className={`block bg-ok/10 lg:table-row ${daGarrafa ? '' : divisa}`}>
+                      <td colSpan={6} className="block space-y-1 px-3 pb-3 lg:table-cell lg:pl-12">
+                        <Label htmlFor={`problema-${it.id}`} className="text-xs">Veio com problema?</Label>
+                        <Select id={`problema-${it.id}`} className="w-full max-w-60" value={c.problema} onChange={(e) => mudar(it.id, { problema: e.target.value })}>
+                          <option value="">Não, chegou certo</option>
+                          {PROBLEMAS.map((p) => <option key={p.valor} value={p.valor}>{p.nome}</option>)}
+                        </Select>
+                        {c.problema && (
+                          <CampoDeFoto nome={`foto de ${titulo}`} endereco={c.foto || null} ocupado={salvando} semFoto="Dá para receber sem ela."
+                            dica="Com a foto, a conversa com o fornecedor fica mais curta."
+                            aoChegar={(foto) => mudar(it.id, { foto })} aoTirar={() => mudar(it.id, { foto: '' })} />
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  {daGarrafa && (
+                    <tr className={`block bg-ok/10 lg:table-row ${divisa}`}>
+                      <td colSpan={6} className="block p-3 pt-0 lg:table-cell">
+                        {daBebida && bebida.entrada ? (
+                          <ProvaDoDestilado id={`bebida-${it.id}`} linha={daBebida} quantidade={rec > 0 ? rec : pedida} custo={custoDigitado(c.custoUnitario) ?? valorDoPedido}
+                            vendedor={vendedor} pessoas={bebida.entrada.pessoas} campos={bebida.provas[it.id]} ocupado={salvando}
+                            seDevolver="O item fica como não veio neste pedido: não entra no estoque nem na conta. Separe tudo até a coleta."
+                            aoMudar={(novo) => {
+                              setErro('');
+                              // A mesma nota costuma trazer as outras bebidas do mesmo vendedor.
+                              bebida.mudar(it.id, novo, itens.filter((o) => conf[o.id].deOnde === c.deOnde).map((o) => o.id));
+                            }}
+                            aoDevolver={() => {
+                              setErro('');
+                              mudar(it.id, { recebido: false });
+                              levarOFoco(`recebido-${it.id}`);
+                              toast.success(`${comMedida(rec > 0 ? rec : pedida, it.unidadeMedida ?? '')} de ${titulo} fora deste recebimento. Separe até a coleta.`);
+                            }} />
+                        ) : bebida.falhou ? (
+                          <Faixa tom="critico" texto={bebida.falhou} alerta>
+                            <Button type="button" variant="outline" className="mt-2" onClick={bebida.reler}>Tentar de novo</Button>
+                          </Faixa>
+                        ) : (
+                          <p role="status" className={texto2}>Abrindo a conferência da bebida…</p>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>

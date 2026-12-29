@@ -5,8 +5,9 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { MidiaService } from './midia.service';
 
-// Colunas de imagem que o edge reconcilia (local → nuvem): as do catálogo, a foto do visor de uma medida da cozinha (mig 622) e as da
-// manutenção (mig 627): a do que foi feito e a da etiqueta do aparelho.
+// Colunas de imagem que o edge reconcilia (local → nuvem): as do catálogo, a foto do visor de uma medida da cozinha (mig 622), as da
+// manutenção (mig 627) — a do que foi feito e a da etiqueta do aparelho — e as da mercadoria que chegou (mig 635): o que veio diferente, no
+// pedido e na nota avulsa, e o lacre e o rótulo de cada destilado. Sem isso, a cobrança do fornecedor sairia da nuvem sem a prova.
 const ALVOS: { tabela: string; col: string }[] = [
   { tabela: 'produto', col: 'imagem_ref' },
   { tabela: 'categoria_produto', col: 'imagem_ref' },
@@ -15,6 +16,10 @@ const ALVOS: { tabela: string; col: string }[] = [
   { tabela: 'cozinha_medida', col: 'foto_ref' },
   { tabela: 'manutencao_registro', col: 'foto_ref' },
   { tabela: 'aparelho', col: 'etiqueta_ref' },
+  { tabela: 'compra_item', col: 'foto_ref' },
+  { tabela: 'recebimento_item', col: 'foto_ref' },
+  { tabela: 'destilado_entrada', col: 'foto_lacre_ref' },
+  { tabela: 'destilado_entrada', col: 'foto_rotulo_ref' },
 ];
 
 /**
@@ -45,7 +50,7 @@ export class MidiaReconcileProcessor {
   private rodando = false;
   /** Linhas por tabela a cada ciclo (o teste diminui para provar o rodízio). */
   lote = 25;
-  /** Por tabela: o último id visto — o ciclo seguinte continua dali; a página curta recomeça do início. */
+  /** Por coluna de imagem: o último id visto — o ciclo seguinte continua dali; a página curta recomeça do início. */
   private readonly depoisDe = new Map<string, string>();
 
   constructor(
@@ -68,7 +73,8 @@ export class MidiaReconcileProcessor {
       for (const alvo of ALVOS) {
         const col = sql.raw(alvo.col);
         const tabela = sql.raw(alvo.tabela);
-        const cursor = this.depoisDe.get(alvo.tabela) ?? ZERO;
+        const vez = `${alvo.tabela}.${alvo.col}`; // a mesma tabela pode ter duas fotos, cada uma com o seu rodízio
+        const cursor = this.depoisDe.get(vez) ?? ZERO;
         // Só o que É arquivo local (a mesma regra do `ehUrlLocal`), em ordem, a partir de onde o ciclo anterior parou.
         const res: any = await this.db.execute(sql`
           select id, ${col} as ref
@@ -80,7 +86,7 @@ export class MidiaReconcileProcessor {
           limit ${this.lote}
         `);
         const linhas = (res.rows ?? res) as any[];
-        this.depoisDe.set(alvo.tabela, linhas.length < this.lote ? ZERO : String(linhas[linhas.length - 1].id));
+        this.depoisDe.set(vez, linhas.length < this.lote ? ZERO : String(linhas[linhas.length - 1].id));
         for (const l of linhas) {
           if (!this.midia.ehUrlLocal(l.ref)) continue; // conferência em dobro: o `where` já traz só o que é local
           const novo = await this.midia.replicarViaNuvem(l.ref).catch(() => null);

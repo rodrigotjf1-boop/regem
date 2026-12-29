@@ -118,7 +118,7 @@ export function GavetaDaCotacao({ abrir, podeMudar, manda, voltarPara, aoFechar,
   const alvo = aberto && 'quem' in aberto ? (c?.fornecedores.find((f) => f.rascunhoId === aberto.quem) ?? null) : null;
   return (
     <>
-      <Gaveta larga titulo={`Cotação: ${c?.titulo ?? titulo}`} aoFechar={aoFechar} voltarPara={voltarPara}
+      <Gaveta larga titulo={['Cotação', c?.titulo ?? titulo].filter(Boolean).join(': ')} aoFechar={aoFechar} voltarPara={voltarPara}
         rodape={
           <>
             {aMexer && <Button type="button" variant="outline" className={BOTAO_DO_PE} onClick={() => setAberto({ que: 'encerrar' })}>Encerrar a cotação</Button>}

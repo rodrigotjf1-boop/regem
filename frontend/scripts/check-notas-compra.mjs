@@ -129,6 +129,12 @@ try {
   assert.equal(n.chaveEmGrupos(chave), '3526 1212 3456 7800 0195 5500 1000 0482 1310 0048 2135');
   assert.equal(n.chaveDoCodigoDeBarras(` ${chave} `), chave);
   assert.equal(n.chaveDoCodigoDeBarras('7891234567895'), null, 'o EAN de um produto não é chave');
+  // O CNPJ de quem emitiu pode ter letras (NT Conjunta 2025.001, em produção desde 06/07/2026), e só ele: a câmera lê a chave dele também.
+  const comLetras = '35261212ABC34501DE35550010000003111000000038';
+  assert.equal(n.chaveDoCodigoDeBarras(comLetras), comLetras, 'a chave de quem tem CNPJ com letras');
+  assert.equal(n.chaveDoCodigoDeBarras(comLetras.toLowerCase()), comLetras);
+  assert.equal(n.chaveDoCodigoDeBarras(`A${comLetras.slice(1)}`), null, 'letra fora do CNPJ não é chave');
+  assert.equal(n.chaveDoCodigoDeBarras(`${comLetras.slice(0, 18)}A${comLetras.slice(19)}`), null, 'nem nos dois números que conferem o CNPJ');
   assert.equal(n.problemaDaChave(chave), null);
   assert.equal(n.problemaDaChave(''), null);
   assert.equal(n.problemaDaChave(chave.slice(0, 43)), 'A chave de acesso tem 44 posições. Faltam 1.');

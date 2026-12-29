@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
+import { assuntoDaCobranca, textoDaCobranca } from '../entregas/diferenca.textos';
 import { textoDoPedido } from './envio.textos';
-import { CORPO_DO_MODELO, corpoDeExemplo, EXEMPLO_DO_MODELO, MENSAGEM_DE_EXEMPLO, PDF_DE_EXEMPLO, pdfDaMensagem, variavel } from './modelo-do-pedido';
-import { modeloNaTela } from './modelo.service';
+import {
+  COBRANCA_DE_EXEMPLO, CORPO_DO_MODELO, corpoDeExemplo, EXEMPLO_DO_MODELO, MENSAGEM_DE_EXEMPLO, MODELOS, PDF_DE_EXEMPLO, pdfDaMensagem, variavel,
+} from './modelo-do-pedido';
+import { modeloNaTela, qualModelo } from './modelo.service';
 
 // O MODELO DA META e o PDF do pedido: o que a Meta analisa, o que o fornecedor recebe e o que o presidente lê em Configurações › Compras.
 
@@ -27,6 +30,20 @@ describe('o modelo do pedido no WhatsApp oficial', () => {
     // A Meta recusa a variável no começo ou no fim, e o texto acima de 1.024 letras.
     expect(CORPO_DO_MODELO).toMatch(/^[^{].*[^}]$/);
     expect(corpoDeExemplo()).toBe('Olá, Caio. Aqui é Burger da Praça, loja Centro. Segue o pedido de compra nº 4, no documento acima. Pode responder por aqui?');
+  });
+
+  it('a cobrança tem o modelo dela: quem recebe um acerto lê do que se trata', () => {
+    expect(Object.values(MODELOS).map((m) => m.nome)).toEqual(['pedido_de_compra', 'acerto_de_entrega']);
+    for (const { corpo, exemplo } of Object.values(MODELOS)) {
+      expect([...corpo.matchAll(/\{\{(\d)\}\}/g)].map((m) => m[1])).toEqual(exemplo.map((_, i) => String(i + 1)));
+      expect(corpo).toMatch(/^[^{].*[^}]$/);
+      expect(corpo.length).toBeLessThan(1024);
+    }
+    expect(corpoDeExemplo('cobranca')).toBe(
+      'Olá, Rosa. Aqui é Burger da Praça, loja Centro. Conferimos a sua entrega, e falta acertar uma diferença. O detalhe está no documento acima, no acerto da entrega nº 3. Pode responder por aqui?',
+    );
+    expect([undefined, '', 'pedido', 'cobranca'].map(qualModelo)).toEqual(['pedido', 'pedido', 'pedido', 'cobranca']);
+    for (const outro of ['toda', null, ['cobranca'], { qual: 'cobranca' }]) expect(() => qualModelo(outro)).toThrow('Diga qual é o modelo');
   });
 
   it('a variável vai numa linha só, sem espaço repetido e nunca vazia', () => {
@@ -65,6 +82,31 @@ describe('o modelo do pedido no WhatsApp oficial', () => {
     // Um pedido grande ocupa mais de uma página, e o último produto está lá.
     const muitos = Array.from({ length: 120 }, (_, i) => `• Produto ${i + 1}: 1 caixa`).join('\n');
     expect(textoDoPdf(await pdfDaMensagem({ assunto, texto: `${assunto}\n${muitos}` }))).toContain('Produto 120: 1 caixa');
+  });
+
+  it('as fotos da conferência vão no PDF, cada uma com o produto; a que ele não abre não vira arquivo', async () => {
+    const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const paginas = (pdf: Buffer) => pdf.toString('latin1').match(/\/Type \/Page\b(?!s)/g)!.length;
+    expect((await pdfDaMensagem(COBRANCA_DE_EXEMPLO)).includes('/Subtype /Image')).toBe(false);
+    const pdf = await pdfDaMensagem(COBRANCA_DE_EXEMPLO, ['Tomate', 'Alface', 'Cebola'].map((titulo) => ({ titulo, conteudo: PIXEL })));
+    expect(pdf.includes('/Subtype /Image')).toBe(true);
+    expect(textoDoPdf(pdf).match(/A foto da conferência: (Tomate|Alface|Cebola)/g)).toHaveLength(3);
+    expect(paginas(pdf)).toBe(2);
+    await expect((async () => pdfDaMensagem(COBRANCA_DE_EXEMPLO, [{ titulo: 'Tomate', conteudo: Buffer.from('não é foto') }]))()).rejects.toThrow();
+  });
+
+  it('o PDF de exemplo da cobrança também está publicado, com o texto que sai de uma diferença', () => {
+    const texto = textoDoPdf(readFileSync(join(__dirname, '../../../../../frontend/public', MODELOS.cobranca.pdf)));
+    expect(texto).toContain(COBRANCA_DE_EXEMPLO.assunto);
+    expect(texto).toMatch(/Pode dar o crédito de R\$ 96,00\?/);
+    const medida = { unidade: 'kg', embalagem: { unidade: 'caixa', fator: 6, origem: 'cadastro' as const } };
+    const tomate = {
+      motivo: 'parcial' as const, medida, pedido: 60, nota: 60, chegou: 48, naoServe: null, validade: null, dia: '2027-01-11', notaRef: '4.812', produto: 'Tomate', valorCentavos: 9_600,
+      temFoto: false, prometeu: null, entregouDepois: null,
+    };
+    const [empresa, loja] = ['Burger da Praça', 'Centro'];
+    expect(textoDaCobranca({ empresa, loja, contato: 'Rosa', diferencas: [tomate] })).toBe(COBRANCA_DE_EXEMPLO.texto);
+    expect(assuntoDaCobranca(empresa, loja)).toBe(COBRANCA_DE_EXEMPLO.assunto);
   });
 
   it('o PDF de exemplo que a Meta baixa está na tela publicada, com a mensagem de verdade', () => {

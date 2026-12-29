@@ -32,7 +32,7 @@ export function erroDoContado(valor: string | undefined | null): string | null {
 
 export type ItemParaRecontar = {
   itemId: string;
-  motivo: 'leitura_mais_nova' | 'movimento_entre_marcas' | 'movimento_na_hora' | 'movimento_sem_hora' | 'ja_contado' | string;
+  motivo: 'leitura_mais_nova' | 'movimento_entre_marcas' | 'movimento_na_hora' | 'movimento_sem_hora' | 'ja_contado' | 'destilado_sem_nota' | string;
 };
 
 // O RELÓGIO DA CONTAGEM (EST-R3-07, auditoria do Estoque, rodada 3): a hora de cada leitura vinha do aparelho. Com o relógio 35 s
@@ -94,7 +94,15 @@ export function avisoDaContagem(
   // aparelho recebia "Contagem já concluída". Servidor antigo (sem `concluida`): o aviso de sempre.
   const faltam = r?.concluida === false ? Number(r?.faltam) || 0 : 0;
   const aberta = faltam > 0 ? ` Faltam ${faltam === 1 ? '1 produto' : `${faltam} produtos`}: a contagem continua aberta até todos serem contados.` : '';
-  const recontar = Array.isArray(r?.recontar) ? r!.recontar! : [];
+  const todos = Array.isArray(r?.recontar) ? r!.recontar! : [];
+  // O DESTILADO com mais garrafas do que as notas cobrem (mig 635): contar de novo não resolve, então o aviso diz por onde elas entram.
+  const semNota = todos.filter((x) => x.motivo === 'destilado_sem_nota').map((x) => nomeDe(x.itemId));
+  const recontar = todos.filter((x) => x.motivo !== 'destilado_sem_nota');
+  const daNota = semNota.length
+    ? ` Você contou mais ${semNota.join(', ')} do que o estoque tinha, e destilado só entra com a chave da nota: se chegaram garrafas, dê entrada em Estoque › Recebimento. ` +
+      'O saldo não mudou.'
+    : '';
+  if (semNota.length && !recontar.length) return { tipo: 'atencao', texto: `${salva}.${daNota}${aberta}` };
   if (recontar.length) {
     const porque = (m: string) =>
       m === 'leitura_mais_nova'
@@ -109,7 +117,7 @@ export function avisoDaContagem(
     const partes = recontar.map((x) => `${nomeDe(x.itemId)} (${porque(x.motivo)})`);
     return {
       tipo: 'atencao',
-      texto: `${salva}, mas ${recontar.length === 1 ? 'este produto ficou' : `${recontar.length} produtos ficaram`} sem ajuste — conte de novo: ${partes.join('; ')}.${aberta}`,
+      texto: `${salva}, mas ${recontar.length === 1 ? 'este produto ficou' : `${recontar.length} produtos ficaram`} sem ajuste — conte de novo: ${partes.join('; ')}.${daNota}${aberta}`,
     };
   }
   const moveram = Number(r?.itensComMovimento) || 0;

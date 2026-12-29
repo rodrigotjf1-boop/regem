@@ -82,6 +82,7 @@ export function tetoPorExtenso(t: NoTeto, tetoCentavos: number, semPreco: readon
 /** Por que o PIN entra, além do teto: a frase que fica em cima do campo. */
 export function porQueOPin(porque: readonly PorQuePin[], fornecedores: { novos: readonly string[]; mudaram: readonly string[] }): string[] {
   return [
+    ...(porque.includes('cobranca') ? ['Toda cobrança pede o seu PIN de aprovação.'] : []),
     ...(porque.includes('novo') ? [`${emLista(fornecedores.novos)} ainda não ${fornecedores.novos.length > 1 ? 'entregaram' : 'entregou'} nada a você. Confira o contato antes de mandar.`] : []),
     ...(porque.includes('mudou')
       ? [`O contato de ${emLista(fornecedores.mudaram)} mudou desde o último envio. Se a mudança chegou por mensagem, ligue antes, no número que você já tinha.`]
@@ -92,7 +93,12 @@ export function porQueOPin(porque: readonly PorQuePin[], fornecedores: { novos: 
 /** Por que quem olha não manda, ou pede ao presidente; nulo: ele manda. */
 export function porQueNaoManda(d: Decisao): string | null {
   if (d.quem === 'manda') return null;
-  if (d.quem === 'ninguem') return d.porque === 'perfil' ? 'Quem manda é o presidente ou o gerente da loja.' : 'O presidente deixou os envios só com ele.';
+  if (d.quem === 'ninguem')
+    return {
+      perfil: 'Quem manda é o presidente ou o gerente da loja.',
+      desligado: 'O presidente deixou os envios só com ele.',
+      cobranca: 'Quem manda a cobrança é o presidente.',
+    }[d.porque];
   return {
     sem_teto: 'A loja ainda não tem teto do dia. Até lá, quem manda é o presidente.',
     passa: 'Este pedido passa do teto do dia.',
@@ -116,6 +122,8 @@ export const IMPEDE = {
   modelo_recusado: 'A Meta não aprovou o modelo do pedido.',
 } as const;
 export type Impede = keyof typeof IMPEDE;
+/** A cobrança tem o modelo dela na Meta: a mesma falta, dita com o nome certo. */
+export const oQueImpede = (i: Impede, cobranca: boolean): string => (cobranca ? IMPEDE[i].replace('modelo do pedido', 'modelo da cobrança') : IMPEDE[i]);
 
 // ─── Depois de mandar ────────────────────────────────────────────────────────
 
@@ -157,7 +165,7 @@ export const SELOS: Readonly<Record<SituacaoDoEnvio, string>> = {
 };
 
 /** O número e o endereço não vão para o log nem para o motivo que a pessoa lê. */
-export const semEnderecos = (t: string): string => t.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '(e-mail)').replace(/\+?\d[\d\s().-]{6,}\d/g, '(número)');
+export const semEnderecos = (t: string): string => t.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '(e-mail)').replace(/(?:\(\d{2,3}\)\s?|\+?\d)[\d\s().-]{6,}\d/g, '(número)');
 
-/** Quem não vê valores não lê o preço que o fornecedor escreveu. */
-export const semDinheiro = (t: string): string => (/r\$|\d+[.,]\d{2}\b|\breais\b/i.test(t) ? 'Respondeu com valores: quem vê os valores em R$ lê o texto aqui.' : t);
+/** Quem não vê valores não lê o preço que o fornecedor escreveu, nem o que a loja escreveu a ele. */
+export const semDinheiro = (t: string, frase = 'Respondeu com valores: quem vê os valores em R$ lê o texto aqui.'): string => (/r\$|\d+[.,]\d{2}\b|\breais\b/i.test(t) ? frase : t);

@@ -1,4 +1,6 @@
 import { ehServidorLocal } from '../../common/modo';
+import { ehFotoDaEmpresa } from '../../common/foto-da-empresa';
+import { buscarUrlPublica, lerCorpoAte } from '../../common/ssrf-guard';
 import {
   BadRequestException,
   Injectable,
@@ -462,6 +464,26 @@ export class MidiaService {
     if (Number(res.headers.get('content-length') ?? 0) > maxBytes) return null;
     const buffer = Buffer.from(await res.arrayBuffer());
     if (!buffer.length || buffer.length > maxBytes) return null;
+    const mime = detectarImagem(buffer);
+    return mime && mime !== 'image/gif' ? { buffer, mime } : null;
+  }
+
+  /**
+   * Os bytes de uma foto DESTA empresa, nas duas pontas: do disco, quando ela foi tirada neste servidor e ainda não subiu; senão, da nuvem. O
+   * servidor da loja não tem a chave do armazenamento e busca pelo endereço público. `null`: não é foto da empresa, não existe ou passou do teto.
+   */
+  async abrirDaEmpresa(tenantId: string, ref: unknown, maxBytes: number): Promise<{ buffer: Buffer; mime: string } | null> {
+    if (!ehFotoDaEmpresa(ref, tenantId)) return null;
+    const local = this.ehUrlLocal(ref);
+    let buffer: Buffer | null = null;
+    if (local) buffer = (await this.lerLocal(local.tenant, local.arquivo).catch(() => null))?.buffer ?? null;
+    else if (this.temNuvem()) return this.lerDaEmpresa(tenantId, ref, maxBytes);
+    else {
+      const res = await buscarUrlPublica(ref, { signal: AbortSignal.timeout(10_000) });
+      if (res?.ok) buffer = await lerCorpoAte(res, maxBytes);
+      else await res?.body?.cancel().catch(() => undefined);
+    }
+    if (!buffer?.length || buffer.length > maxBytes) return null;
     const mime = detectarImagem(buffer);
     return mime && mime !== 'image/gif' ? { buffer, mime } : null;
   }

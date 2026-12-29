@@ -19,6 +19,7 @@ import { Faixa } from '@/components/fiscal/conferencia/faixa';
 import { BOTAO_DO_PE, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
 import { OEnvio } from '@/components/compras/envio/envio';
 import { Mandar } from '@/components/compras/envio/mandar';
+import { FaixaDoPlastico } from '@/components/compras/faixa-do-plastico';
 import { ItensDoPronto, MudarQuantidades } from './itens-do-pronto';
 
 // A GAVETA DO PEDIDO PRONTO (protótipo `mockups/regem-compras-e-fornecedores.html`, "O que pedir" › Abrir): até quando mandar, o que vai
@@ -287,6 +288,7 @@ export function GavetaDoPronto({ id, podePedir, voltarPara, aoFechar, aoMudar, a
                 )}
               </>
             )}
+            {p.plastico && !p.fechado && <FaixaDoPlastico aviso={p.plastico} />}
             {mudando ? (
               <>
                 <MudarQuantidades itens={p.itens} escritos={escritos} erros={erros} idDoCampo={idDoCampo}

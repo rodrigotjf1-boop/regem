@@ -6,11 +6,14 @@ import { cnpjDaNfce } from './cnpj-na-nfce';
 // Determinístico e testável — não depende do certificado.
 
 // DV por módulo 11 (pesos 2..9 da direita p/ esquerda). Resto 0/1 → DV 0.
+// Cada posição vale o código ASCII dela menos 48: o número vale ele mesmo, e a letra do CNPJ novo entra na conta (Nota Técnica
+// Conjunta 2025.001, CNPJ Alfanumérico, item 5 e Anexo II; em produção desde 06/07/2026). Quem EMITE pelo Regem segue só de
+// números: `montarChave` recusa a letra antes (`cnpjDaNfce`).
 export function dvModulo11(chave43: string): number {
   let peso = 2;
   let soma = 0;
   for (let i = chave43.length - 1; i >= 0; i--) {
-    soma += Number(chave43[i]) * peso;
+    soma += (chave43.charCodeAt(i) - 48) * peso;
     peso = peso === 9 ? 2 : peso + 1;
   }
   const resto = soma % 11;

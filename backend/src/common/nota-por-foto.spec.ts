@@ -1,4 +1,4 @@
-import { montarChave } from '../modules/fiscal/chave';
+import { dvModulo11, montarChave } from '../modules/fiscal/chave';
 import {
   FRASES_DA_NOTA,
   ItemNoMister,
@@ -7,6 +7,7 @@ import {
   custosQueMudaram,
   destinosDosItens,
   formaDoPagamento,
+  instrucoesDaNota,
   lerChaveDaNfe,
   lerComoLancar,
   lerLeituraDaNota,
@@ -20,6 +21,13 @@ import {
 
 const CNPJ = '12345678000195';
 const CHAVE = montarChave({ codigoUf: 33, ano2: '26', mes2: '11', cnpj: CNPJ, modelo: '55', serie: 1, numero: 48213, tpEmis: 1, cNF: '12345678' });
+/** A de quem tem CNPJ com letras: 12.ABC.345/01DE-35 é o exemplo oficial da Receita Federal. O `montarChave` não faz esta: o Regem só emite com o de números. */
+const CHAVE_COM_LETRAS = '35261212ABC34501DE35550010000003111000000038';
+/** Uma chave com este documento dentro e o último número certo. */
+const comDocumento = (doc: string): string => {
+  const base = `352612${doc}55001000000311100000003`;
+  return base + String(dvModulo11(base));
+};
 
 describe('a chave de acesso da NF-e', () => {
   it('confere pelo dígito e separa as partes (com espaços, como impressa no DANFE)', () => {
@@ -32,6 +40,37 @@ describe('a chave de acesso da NF-e', () => {
     expect(lerChaveDaNfe(CHAVE.slice(1))).toEqual({ ok: false, motivo: 'tamanho' });
     const nfce = montarChave({ codigoUf: 33, ano2: '26', mes2: '11', cnpj: CNPJ, modelo: '65', serie: 1, numero: 10, tpEmis: 1, cNF: '12345678' });
     expect(lerChaveDaNfe(nfce)).toEqual({ ok: false, motivo: 'modelo' });
+  });
+  it('a de quem tem CNPJ com letras: a letra entra na conta e fica na chave, escrita de qualquer jeito', () => {
+    expect(comDocumento('12ABC34501DE35')).toBe(CHAVE_COM_LETRAS);
+    const lida = { ok: true, chave: CHAVE_COM_LETRAS, uf: '35', ano: '26', mes: '12', cnpj: '12ABC34501DE35', modelo: '55', serie: 1, numero: 311 };
+    expect(lerChaveDaNfe(CHAVE_COM_LETRAS)).toEqual(lida);
+    const grupos = CHAVE_COM_LETRAS.replace(/(.{4})(?=.)/g, '$1 ');
+    for (const escrita of [grupos, grupos.toLowerCase(), `NFe${CHAVE_COM_LETRAS}`, `Chave de acesso: ${grupos}.`, `${grupos} (NF-e)`]) expect(lerChaveDaNfe(escrita)).toEqual(lida);
+    for (const escrita of [`NFe${CHAVE}`, `Chave de acesso: ${CHAVE}`]) expect(lerChaveDaNfe(escrita)).toMatchObject({ ok: true, chave: CHAVE });
+  });
+  it('com letras: número trocado, letra trocada ou fora do CNPJ e CNPJ que não fecha não passam', () => {
+    const trocar = (i: number, por: string) => CHAVE_COM_LETRAS.slice(0, i) + por + CHAVE_COM_LETRAS.slice(i + 1);
+    // O último número, a letra B que era A, a letra no estado, no dígito do CNPJ e no número da nota.
+    for (const errada of [trocar(43, '9'), trocar(8, 'B'), trocar(1, 'S'), trocar(18, 'O'), trocar(30, 'I')]) expect(lerChaveDaNfe(errada)).toEqual({ ok: false, motivo: 'digito' });
+    expect(lerChaveDaNfe(comDocumento('12ABC34501DE36'))).toEqual({ ok: false, motivo: 'digito' });
+    expect(lerChaveDaNfe(comDocumento('12345678000196'))).toEqual({ ok: false, motivo: 'digito' });
+    // Sem as letras sobram 37: era assim que ela ficava de fora.
+    expect(lerChaveDaNfe(CHAVE_COM_LETRAS.replace(/\D/g, ''))).toEqual({ ok: false, motivo: 'tamanho' });
+  });
+  it('a do produtor rural pessoa física: o CPF no lugar do CNPJ, com três zeros na frente', () => {
+    expect(lerChaveDaNfe(comDocumento('00052998224725'))).toMatchObject({ ok: true, cnpj: '00052998224725' });
+    expect(lerChaveDaNfe(comDocumento('00052998224726'))).toEqual({ ok: false, motivo: 'digito' });
+  });
+  it('a conta do dígito para a chave só de números é a de sempre', () => {
+    const deAntes = (c: string): number => {
+      const soma = [...c].reverse().reduce((s, n, i) => s + Number(n) * ((i % 8) + 2), 0);
+      return 11 - (soma % 11) >= 10 ? 0 : 11 - (soma % 11);
+    };
+    for (let n = 0; n < 300; n++) {
+      const base = Array.from({ length: 43 }, (_, i) => (n * 7 + i * (n % 9) + ((i * i) % 5)) % 10).join('');
+      expect([base, dvModulo11(base)]).toEqual([base, deAntes(base)]);
+    }
   });
 });
 
@@ -66,6 +105,15 @@ describe('o que a IA devolve da nota', () => {
     expect(l.emitenteCnpj).toBe('12ABC34501DE35');
     expect(conferirNota(l)).toEqual(['chave_de_outro_emitente']);
     expect(conferirNota({ ...l, chave: null })).toEqual([]);
+  });
+  it('a chave com letras casa com o CNPJ do emitente, e a de outro não; a instrução pede as letras', () => {
+    const l = lerLeituraDaNota(leitura({ chave: CHAVE_COM_LETRAS.toLowerCase(), emitenteCnpj: '12.ABC.345/01DE-35' }))!;
+    expect(l).toMatchObject({ chave: CHAVE_COM_LETRAS, emitenteCnpj: '12ABC34501DE35', especie: 'nota' });
+    expect(conferirNota(l)).toEqual([]);
+    expect(conferirNota({ ...l, emitenteCnpj: CNPJ })).toEqual(['chave_de_outro_emitente']);
+    const daChave = instrucoesDaNota().split('\n').find((x) => x.startsWith('- chave:'));
+    expect(daChave).toContain('Se o CNPJ de quem emitiu tem letras, elas entram também, em maiúscula');
+    expect(daChave).not.toMatch(/só os números/);
   });
   it('a chave que não confere cai (fica null); fora do formato, nada', () => {
     expect(lerLeituraDaNota(leitura({ chave: CHAVE.slice(0, 43) + ((Number(CHAVE[43]) + 1) % 10) }))!.chave).toBeNull();

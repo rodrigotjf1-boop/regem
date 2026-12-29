@@ -1,8 +1,9 @@
-// MANDAR AO FORNECEDOR (fase F2 das compras; protótipo `mockups/regem-compras-e-fornecedores.html`, CF-7 a CF-9): o que a porta
-// `/compras-prontas/envios` devolve antes e depois de mandar, e as regras puras do diálogo "Mandar", que é um só para o pedido e para a
-// cotação. Nada sai sem a pessoa digitar "enviar" e o número. A mesma mensagem nunca sai duas vezes: o mesmo toque leva sempre a mesma
-// `tentativa`, e quem não sabe se foi pergunta de novo em vez de mandar outra. O `npm run check:compras-prontas` compara com a porta.
-import type { MarcaDoItem } from './compras-prontas';
+// MANDAR AO FORNECEDOR (fase F2 das compras; protótipo `mockups/regem-compras-e-fornecedores.html`, CF-7 a CF-10): o que a porta
+// `/compras-prontas/envios` devolve antes e depois de mandar, e as regras puras do diálogo "Mandar", que é um só para o pedido, a cotação, a
+// cobrança da diferença e o recado (F4). Nada sai sem a pessoa digitar "enviar" e o número. A mesma mensagem nunca sai duas vezes: o mesmo
+// toque leva sempre a mesma `tentativa`, e quem não sabe se foi pergunta de novo em vez de mandar outra. O `npm run check:compras-prontas`
+// compara com a porta.
+import type { AvisoDoPlastico, MarcaDoItem } from './compras-prontas';
 
 // ─── O que a porta devolve ───────────────────────────────────────────────────
 
@@ -60,13 +61,18 @@ export type MensagemNaTela = {
   marcas: { itemId: string; nome: string; marcas: string[] }[];
 };
 export type PreviaDoEnvio = {
-  tipo: 'pedido' | 'cotacao';
+  /** `licenca`: um recado, o que pede a licença ou o que pede outra hora de entrega. */
+  tipo: 'pedido' | 'cotacao' | 'cobranca' | 'licenca';
   /** O que a pessoa digita: "enviar 4". */
   frase: string;
   acao: AcaoDoEnvio;
   porque: string | null;
   mensagens: MensagemNaTela[];
   valorCentavos: number | null;
+  /** Só na cobrança: o crédito que se pede e o que vai junto dela. */
+  credito?: { valorCentavos: number | null; vaiJunto: string };
+  /** Só no pedido que leva plástico que a lei do lugar não deixa entregar ao cliente. */
+  plastico?: AvisoDoPlastico;
   teto: { titulo: string; texto: string } | null;
   pin: boolean;
   avisosDoPin: string[];
@@ -74,7 +80,8 @@ export type PreviaDoEnvio = {
 export type Mandado = { repetido: boolean; envios: EnvioNaTela[]; avisos: string[] };
 
 export type SituacaoDoModelo = 'sem_whatsapp' | 'dispensa' | 'falta' | 'em_analise' | 'aprovado' | 'recusado';
-/** A mensagem que a Meta tem de aprovar para o pedido sair pelo WhatsApp fora de uma conversa aberta. */
+/** A mensagem que a Meta tem de aprovar para o pedido, ou a cobrança, sair pelo WhatsApp fora de uma conversa aberta. */
+export type QualModelo = 'pedido' | 'cobranca';
 export type ModeloNaTela = { situacao: SituacaoDoModelo; texto: string; motivo: string | null; podeMandar: boolean };
 
 // ─── Como cada situação aparece ──────────────────────────────────────────────
@@ -159,10 +166,19 @@ export function escritosQueValem(escritos: Readonly<Record<string, string>>, ant
 /** Troca, na lista, o envio que mudou. */
 export const comOEnvio = (envios: readonly EnvioNaTela[], novo: EnvioNaTela): EnvioNaTela[] => envios.map((e) => (e.id === novo.id ? novo : e));
 
+/** O que se manda, como a tela o abriu: os dois recados ao fornecedor (a licença e a outra hora) são o mesmo tipo na porta. */
+export type OQueSeManda = PreviaDoEnvio['tipo'] | 'hora';
+const DEPOIS_DE_MANDADO: Readonly<Record<OQueSeManda, string>> = {
+  pedido: 'Acompanhe a resposta em Estoque › Pedidos.',
+  cotacao: 'Acompanhe as respostas na cotação.',
+  cobranca: 'Quando ele responder, a resposta aparece na diferença.',
+  licenca: 'Quando a licença chegar, guarde a foto dela no cadastro dele.',
+  hora: 'Se ele aceitar, a hora do cadastro só muda com você.',
+};
 /** O recado de quando tudo foi: o fecho do diálogo, e onde a resposta aparece. */
-export function recadoDeMandado(tipo: PreviaDoEnvio['tipo'], envios: readonly Pick<EnvioNaTela, 'para'>[]): string {
+export function recadoDeMandado(tipo: OQueSeManda, envios: readonly Pick<EnvioNaTela, 'para'>[]): string {
   const foi = envios.length === 1 ? `Mandado: ${envios[0].para}.` : `Mandadas ${envios.length} mensagens.`;
-  return `${foi} ${tipo === 'pedido' ? 'Acompanhe a resposta em Estoque › Pedidos.' : 'Acompanhe as respostas na cotação.'}`;
+  return `${foi} ${DEPOIS_DE_MANDADO[tipo]}`;
 }
 /** "Bruna pediu ao presidente hoje, às 07:01." */
 export const quemPediu = (pediu: DoEnvio['pediu']): string | null => (pediu ? `${pediu.nome ?? 'Alguém da loja'} pediu ao presidente ${pediu.quando}.` : null);

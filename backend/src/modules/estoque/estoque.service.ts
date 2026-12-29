@@ -27,7 +27,9 @@ import {
 import { arredondarEstoque, CASAS_INFORMADO, chaveUnidade, fatorParaEstoque, type Conversao } from '../../common/conversao-unidade';
 import { chaveNome, limparMarcas, limparNome } from './produto-nome';
 import { lerMarcacaoDeAlergenos } from '../../common/alergenos';
-import { alcoolDoDto, avisosDaLinhaDoInsumo, avisosDoInsumoMudado, avisosDoInsumoNovo, gravarRotuloPelaLoja, type MudancaDosAvisos } from './avisos-do-insumo';
+import {
+  alcoolDoDto, avisosDaLinhaDoInsumo, avisosDoInsumoMudado, avisosDoInsumoNovo, destiladoDoDto, gravarRotuloPelaLoja, type MudancaDosAvisos,
+} from './avisos-do-insumo';
 import { produtosComEntradaForaDoCusto } from '../../common/custo-fora-da-faixa';
 import { apelidosDeUnidade, conferirConversoes, exigirUnidade, normalizarUnidade, UNIDADES_ESTOQUE } from './unidades';
 import { ConferirRotuloDto } from './dto/conferir-rotulo.dto';
@@ -41,6 +43,7 @@ import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
+import { exigirQueCaiba, recusarSemNota } from '../../common/destilado';
 import { sqlEntradaDeCompra } from '../../common/custo-refeito';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -157,6 +160,7 @@ export class EstoqueService {
     const marcas = limparMarcas(dto.marcas);
     const alergenos = alergenosDoDto(dto.alergenos) ?? null;
     const alcool = alcoolDoDto(dto.alcool) ?? null;
+    const destilado = destiladoDoDto(dto.destilado);
     const row = await this.db.transaction(async (tx) => {
       await this.travarNomes(tx, tenantId);
       await this.exigirNomeLivre(tx, tenantId, nome, unidadeId);
@@ -167,7 +171,7 @@ export class EstoqueService {
         : null;
       await exigirCategoriaAtiva(tx, tenantId, dto.categoriaItemId); // H2: só a categoria ativa desta empresa, travada
       await exigirFornecedoresDaEmpresa(tx, tenantId, [principal, ...(dto.fornecedorIds ?? [])]); // V130: só fornecedor desta empresa
-      const avisos = await avisosDoInsumoNovo(tx, tenantId, { marcacao: alergenos, alcool, marcas, fornecedores: [principal, ...(dto.fornecedorIds ?? [])] }, ator?.colaboradorId ?? null);
+      const avisos = await avisosDoInsumoNovo(tx, tenantId, { marcacao: alergenos, alcool, destilado, marcas, fornecedores: [principal, ...(dto.fornecedorIds ?? [])] }, ator?.colaboradorId ?? null);
       const [novo] = await tx
         .insert(itemEstoque)
         .values({
@@ -177,7 +181,7 @@ export class EstoqueService {
           nomeComercial: limparNome(dto.nomeComercial) || null,
           marcas,
           alergenos,
-          ...avisos, // contém álcool e o retrato do rótulo conferido (mig 628)
+          ...avisos, // contém álcool e o retrato do rótulo conferido (mig 628); destilado e desde quando (mig 635)
           fichaId,
           unidadeMedida,
           estoqueMinimo:
@@ -335,6 +339,7 @@ export class EstoqueService {
             {
               marcacao: dto.alergenos === undefined ? undefined : alergenosDoDto(dto.alergenos),
               alcool: alcoolDoDto(dto.alcool),
+              destilado: destiladoDoDto(dto.destilado),
               marcas: dto.marcas === undefined ? undefined : limparMarcas(dto.marcas),
               fornecedorIds: dto.fornecedorIds,
               fornecedorId: dto.fornecedorId,
@@ -395,6 +400,7 @@ export class EstoqueService {
     let fichasAjustadas = 0;
     let vinculosAjustados = 0;
     const alcool = alcoolDoDto(dto.alcool);
+    const destilado = destiladoDoDto(dto.destilado);
     let mudancaDosAvisos: MudancaDosAvisos | null = null;
     const row = await this.db.transaction(async (tx) => {
       // A TROCA DA UNIDADE PRINCIPAL e o movimento do mesmo insumo em FILA (EST-R1-23 da auditoria do Estoque, 04/12/2026): a
@@ -535,6 +541,7 @@ export class EstoqueService {
         {
           marcacao: patch.alergenos as ReturnType<typeof alergenosDoDto> | undefined,
           alcool,
+          destilado,
           marcas: patch.marcas as string[] | undefined,
           fornecedorIds: dto.fornecedorIds,
           fornecedorId: dto.fornecedorId,
@@ -984,8 +991,8 @@ export class EstoqueService {
              -- Como o produto é comprado e as marcas dele (mig 311); o nome continua o da ficha.
              i.nome_comercial as "nomeComercial", i.marcas,
              -- Alérgenos pelo rótulo (mig 454): a gaveta mostra e edita; null = ninguém conferiu. Contém álcool e o retrato da
-             -- conferência (mig 628): o retrato não vai à tela, só o que ele diz.
-             i.alergenos, i.alcool, i.rotulo,
+             -- conferência (mig 628): o retrato não vai à tela, só o que ele diz. Destilado (mig 635).
+             i.alergenos, i.alcool, i.rotulo, i.destilado,
              -- Feito na loja (mig 314): a ficha que o produz — só a que ainda existe.
              ft.id as "fichaId", ft.nome as "fichaNome",
              sum(${sqlMinimoDaLoja}) as "estoqueMinimo",
@@ -1257,6 +1264,9 @@ export class EstoqueService {
       } else {
         quantidade = String(Number(dto.quantidade));
       }
+      // DESTILADO (mig 635): só entra com a chave da nota, pelo recebimento. O ajuste para mais vai até o que saiu desde a última contagem.
+      if (dto.tipo === 'entrada') await recusarSemNota(tx, tenantId, dto.itemId, 'lancamento');
+      if (dto.tipo === 'ajuste') await exigirQueCaiba(tx, tenantId, unidadeId, { itemId: dto.itemId, sobe: Number(quantidade) });
       const [row] = await tx
         .insert(movimentoEstoque)
         .values({

@@ -6,10 +6,10 @@ import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { canalDoTrabalhador, type CanalDaLoja } from '../../convocacao/canal-do-trabalhador';
 import { baseDoApp } from '../../vagas/pagina-para-o-robo';
 import { WhatsappCloudService } from '../../whatsapp/whatsapp-cloud.service';
-import { conflito, exigirLigada, exigirPresidente, linhas, naAuditoria } from '../compras-prontas.comum';
+import { conflito, exigirLigada, exigirPresidente, linhas, naAuditoria, recusa } from '../compras-prontas.comum';
 import { comPrazo } from './entrega.service';
 import { semEnderecos } from './envio.textos';
-import { CORPO_DO_MODELO, corpoDeExemplo, EXEMPLO_DO_MODELO, MODELO_DO_PEDIDO, PDF_DE_EXEMPLO } from './modelo-do-pedido';
+import { corpoDeExemplo, MODELOS, type QualModelo } from './modelo-do-pedido';
 
 /** A tela não espera mais que isto pela Meta: sem resposta, vale o que já se sabia. */
 const PRAZO_DA_LEITURA_MS = 5_000;
@@ -34,8 +34,15 @@ type Linha = { status: string; metaId: string | null; motivo: string | null; min
 /** A mesma regra do "pode mandar" no banco (`reservar`): o que a tela oferece é o que a gravação aceita. */
 const nuncaChegou = (l: Linha): boolean => l.status === 'rascunho' || (!l.metaId && (l.status === 'rejeitado' || (l.status === 'pendente' && l.minutos >= MANDANDO_MIN)));
 
-export function modeloNaTela(tipo: CanalDaLoja['tipo'], l: Linha | null): ModeloNaTela {
-  const na = (situacao: ModeloNaTela['situacao'], podeMandar = false, motivo: string | null = null): ModeloNaTela => ({ situacao, texto: corpoDeExemplo(), motivo, podeMandar });
+/** Qual dos dois a tela pediu. Sem dizer, é o do pedido. */
+export function qualModelo(v: unknown): QualModelo {
+  if (v === undefined || v === '' || v === 'pedido') return 'pedido';
+  if (v === 'cobranca') return 'cobranca';
+  throw recusa('Diga qual é o modelo: o do pedido ou o da cobrança.', 'MODELO_INVALIDO');
+}
+
+export function modeloNaTela(tipo: CanalDaLoja['tipo'], l: Linha | null, qual: QualModelo = 'pedido'): ModeloNaTela {
+  const na = (situacao: ModeloNaTela['situacao'], podeMandar = false, motivo: string | null = null): ModeloNaTela => ({ situacao, texto: corpoDeExemplo(qual), motivo, podeMandar });
   if (tipo === 'sem_whatsapp') return na('sem_whatsapp');
   if (tipo === 'qr') return na('dispensa');
   if (l?.status === 'aprovado') return na('aprovado');
@@ -59,23 +66,27 @@ export class ModeloDoPedidoService {
   ) {}
 
   /** A situação de agora. O que está em análise se lê na Meta, sem segurar a tela. */
-  async ver(u: AuthUser): Promise<ModeloNaTela> {
+  async ver(u: AuthUser, pedido?: unknown): Promise<ModeloNaTela> {
     exigirLigada();
     exigirPresidente(u);
-    const { tipo } = await canalDoTrabalhador(this.db, u.tenantId, MODELO_DO_PEDIDO);
-    const antes = await this.ler(u.tenantId);
+    const qual = qualModelo(pedido);
+    const { nome } = MODELOS[qual];
+    const { tipo } = await canalDoTrabalhador(this.db, u.tenantId, nome);
+    const antes = await this.ler(u.tenantId, nome);
     if (tipo === 'cloud' && antes && (antes.status === 'pendente' || (antes.status === 'rejeitado' && !antes.metaId)))
-      await comPrazo(this.oficial.atualizarModelo(u.tenantId, MODELO_DO_PEDIDO), PRAZO_DA_LEITURA_MS).catch(() => undefined);
-    return modeloNaTela(tipo, await this.ler(u.tenantId));
+      await comPrazo(this.oficial.atualizarModelo(u.tenantId, nome), PRAZO_DA_LEITURA_MS).catch(() => undefined);
+    return modeloNaTela(tipo, await this.ler(u.tenantId, nome), qual);
   }
 
   /** "Mandar para a Meta aprovar". O toque duplo não manda duas vezes: só um pega a vez, e o outro vê a análise em curso. */
-  async mandar(u: AuthUser): Promise<ModeloNaTela> {
+  async mandar(u: AuthUser, pedido?: unknown): Promise<ModeloNaTela> {
     exigirLigada();
     exigirPresidente(u);
-    const { tipo } = await canalDoTrabalhador(this.db, u.tenantId, MODELO_DO_PEDIDO);
+    const qual = qualModelo(pedido);
+    const { nome } = MODELOS[qual];
+    const { tipo } = await canalDoTrabalhador(this.db, u.tenantId, nome);
     if (tipo !== 'cloud') throw conflito('Só o WhatsApp oficial da Meta precisa do modelo.', 'SEM_API_OFICIAL');
-    const id = await this.reservar(u.tenantId);
+    const id = await this.reservar(u.tenantId, qual);
     if (id) {
       try {
         await this.oficial.submeterTemplate(u.tenantId, id);
@@ -86,37 +97,40 @@ export class ModeloDoPedidoService {
             update whatsapp_template set status = 'rascunho', atualizado_em = now()
              where id = ${id}::uuid and tenant_id = ${u.tenantId}::uuid and status = 'pendente' and meta_id is null returning id`),
         );
-        this.log.warn(`o modelo do pedido não foi aceito: ${semEnderecos(String((erro as Error)?.message ?? erro)).slice(0, 240)}`);
+        this.log.warn(`o modelo ${nome} não foi aceito: ${semEnderecos(String((erro as Error)?.message ?? erro)).slice(0, 240)}`);
         if (voltou) throw conflito('Não consegui mandar o modelo agora. Tente de novo daqui a pouco.', 'MODELO_NAO_FOI');
       }
-      const depois = await this.ler(u.tenantId);
-      await this.auditoria.registrar(naAuditoria(u, 'mandou_modelo_do_pedido', { situacao: depois?.status ?? null }));
+      const depois = await this.ler(u.tenantId, nome);
+      await this.auditoria.registrar(
+        naAuditoria(u, qual === 'cobranca' ? 'mandou_modelo_da_cobranca' : 'mandou_modelo_do_pedido', { situacao: depois?.status ?? null }),
+      );
     }
-    return modeloNaTela(tipo, await this.ler(u.tenantId));
+    return modeloNaTela(tipo, await this.ler(u.tenantId, nome), qual);
   }
 
-  private async ler(tenantId: string): Promise<Linha | null> {
+  private async ler(tenantId: string, nome: string): Promise<Linha | null> {
     const [l] = linhas(
       await this.db.execute(sql`
         select status, meta_id, motivo_rejeicao, floor(extract(epoch from now() - atualizado_em) / 60)::int as minutos from whatsapp_template
-         where tenant_id = ${tenantId}::uuid and nome = ${MODELO_DO_PEDIDO} and idioma = 'pt_BR'`),
+         where tenant_id = ${tenantId}::uuid and nome = ${nome} and idioma = 'pt_BR'`),
     );
     return l ? { status: String(l.status), metaId: l.meta_id ?? null, motivo: l.motivo_rejeicao ?? null, minutos: Number(l.minutos) } : null;
   }
 
   /** O modelo com o texto de agora, já marcado como "indo". Nulo: não há o que mandar (em análise, aprovado, ou outro toque pegou a vez). */
-  private async reservar(tenantId: string): Promise<string | null> {
-    const exemplo = JSON.stringify(EXEMPLO_DO_MODELO);
-    const pdf = `${baseDoApp()}${PDF_DE_EXEMPLO}`;
+  private async reservar(tenantId: string, qual: QualModelo): Promise<string | null> {
+    const m = MODELOS[qual];
+    const exemplo = JSON.stringify(m.exemplo);
+    const pdf = `${baseDoApp()}${m.pdf}`;
     await this.db.execute(sql`
       insert into whatsapp_template (tenant_id, nome, idioma, categoria, evento, cabecalho_formato, cabecalho_midia_ref, corpo, exemplo, formato, status)
-      values (${tenantId}::uuid, ${MODELO_DO_PEDIDO}, 'pt_BR', 'UTILITY', ${MODELO_DO_PEDIDO}, 'document', ${pdf}, ${CORPO_DO_MODELO}, ${exemplo}::jsonb, 'padrao', 'rascunho')
+      values (${tenantId}::uuid, ${m.nome}, 'pt_BR', 'UTILITY', ${m.nome}, 'document', ${pdf}, ${m.corpo}, ${exemplo}::jsonb, 'padrao', 'rascunho')
       on conflict (tenant_id, nome, idioma) do nothing`);
     const [l] = linhas(
       await this.db.execute(sql`
         update whatsapp_template
-           set status = 'pendente', corpo = ${CORPO_DO_MODELO}, exemplo = ${exemplo}::jsonb, cabecalho_midia_ref = ${pdf}, motivo_rejeicao = null, atualizado_em = now()
-         where tenant_id = ${tenantId}::uuid and nome = ${MODELO_DO_PEDIDO} and idioma = 'pt_BR'
+           set status = 'pendente', corpo = ${m.corpo}, exemplo = ${exemplo}::jsonb, cabecalho_midia_ref = ${pdf}, motivo_rejeicao = null, atualizado_em = now()
+         where tenant_id = ${tenantId}::uuid and nome = ${m.nome} and idioma = 'pt_BR'
            and (status = 'rascunho' or (meta_id is null and (status = 'rejeitado' or (status = 'pendente' and atualizado_em <= now() - make_interval(mins => ${MANDANDO_MIN}::int)))))
         returning id::text as id`),
     );

@@ -133,6 +133,7 @@ import { ASSUNTOS_DO_LINK, AssuntoDoLink, TELA_DO_ASSUNTO, acharPessoa, endereco
 import { FERRAMENTAS_DA_ESCALA, type FerramentaDaEscala } from './mister-escala';
 import type { FerramentaDasContas } from './mister-contas';
 import type { FerramentaDoLeitor } from './mister-leitor-ferramentas';
+import type { FerramentaDasCompras } from './mister-compras-ferramentas';
 import { MisterPropostasService, PropostaPendente } from './mister-propostas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo, motivoDoPerfil } from './mister-motivo';
@@ -823,6 +824,9 @@ export class MisterFerramentasService {
       case 'ficha_do_papel':
       case 'mexer_no_papel':
         return this.leitorDePapeis ? this.leitorDePapeis.atender(nome, e, en, loja) : Promise.resolve(recusa('A leitura de papéis ainda não está disponível neste servidor.'));
+      case 'compras_e_fornecedores':
+      case 'mensagem_ao_fornecedor':
+        return this.compras ? this.compras(nome, e, en, loja) : Promise.resolve(recusa('As compras ainda não estão disponíveis neste servidor.'));
     }
   }
 
@@ -1040,6 +1044,11 @@ export class MisterFerramentasService {
   private leitorDePapeis: PortaDoLeitor | null = null;
   registrarLeitorDePapeis(f: PortaDoLeitor): void {
     this.leitorDePapeis = f;
+  }
+  // Compras e fornecedores (fase F5), pelo `MisterComprasService`: a consulta e a mensagem que a pessoa confere antes de mandar.
+  private compras: ((nome: FerramentaDasCompras, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarCompras(f: (nome: FerramentaDasCompras, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.compras = f;
   }
   // O que mais espera uma palavra da pessoa (as certidões e as caixas do governo, G3): uma linha por pedido.
   private readonly andamentos: ((e: EscopoDoMister) => Promise<string[]>)[] = [];

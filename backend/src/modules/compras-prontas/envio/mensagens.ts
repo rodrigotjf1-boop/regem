@@ -11,8 +11,11 @@ import { assuntoDaCotacao, assuntoDoPedido, oQueCota, quemPede, textoDaCotacao, 
 
 // A MENSAGEM DE UM RASCUNHO, montada com o que o banco tem agora: a mesma na tela, antes de mandar, e na reserva, com o rascunho travado.
 
+/** `licenca`: o recado ao fornecedor (a licença, outra hora de entrega, o aviso ao contato antigo). */
+export type TipoDaMensagem = 'pedido' | 'cotacao' | 'cobranca' | 'licenca';
+
 export type Mensagem = {
-  tipo: 'pedido' | 'cotacao';
+  tipo: TipoDaMensagem;
   rascunhoId: string;
   numero: number;
   versao: number;
@@ -30,6 +33,10 @@ export type Mensagem = {
   marcas: ReadonlyMap<string, string>;
   /** Os que têm duas marcas ou mais e nenhuma escolhida: a pessoa escolhe antes. */
   semMarca: LinhaLida[];
+  /** Na cobrança: o crédito que se pede, e o que vai junto ("A foto e o número da nota"). */
+  credito?: { valorCentavos: number; vaiJunto: string };
+  /** As fotos que vão com ela: anexo no e-mail, dentro do PDF no WhatsApp. */
+  fotos?: { ref: string; titulo: string }[];
   /** Por que este texto não pode ir; nulo: pode. */
   conferir: (escrito: string) => string | null;
 };

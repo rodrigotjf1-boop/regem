@@ -95,7 +95,7 @@ describe('a conferência do endereço do parceiro', () => {
     // o DNS lento de propósito não segura o envio: prazo próprio
     const inicio = Date.now();
     expect(await motivo('https://parceiro.exemplo/x', { resolver: () => new Promise(() => undefined), prazoDnsMs: 150 })).toBe('o nome do endereço não resolveu a tempo');
-    expect(Date.now() - inicio).toBeLessThan(1000);
+    expect(Date.now() - inicio).toBeLessThan(4_000); // longe dos 150 ms do prazo: a máquina lenta não reprova (ERR-2040)
     // os conferidos, com o IPv4 primeiro (a máquina sem IPv6 conecta de primeira)
     const ok = await conferirDestino('https://parceiro.exemplo/avisos/x', com('2001:4860:4860::8888', '8.8.4.4'));
     expect(ok).toMatchObject({

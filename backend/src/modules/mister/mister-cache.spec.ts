@@ -4,6 +4,7 @@ import { FERRAMENTA_DA_AGENDA, REGRA_DA_AGENDA } from './mister-agenda-ferrament
 import { ACOES_DO_GOVERNO_NA_CONVERSA } from './mister-acoes-governo';
 import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa, instrucoesDaConversa } from './mister-agente.regras';
+import { FERRAMENTAS_DAS_COMPRAS, REGRA_DAS_COMPRAS, REGRA_DO_DESTILADO } from './mister-compras-ferramentas';
 import { CAMPOS_DO_GOVERNO, FERRAMENTA_DO_GOVERNO, REGRA_DO_GOVERNO } from './mister-governo-ferramentas';
 import { PortasDoLaco, cacheDeUmaHora, responderComFerramentas } from './mister-laco';
 import { REGRA_DO_LEITOR } from './mister-leitor-ferramentas';
@@ -98,13 +99,13 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; e em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, e com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; e em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`, com as compras e os fornecedores, que só vão com `COMPRAS_PRONTAS=1`, e com a regra da bebida destilada, que vai sempre). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 61_431,
-  letrasDasFerramentas: 141_191,
-  ferramentas: 78,
+  letrasDasInstrucoes: 63_462,
+  letrasDasFerramentas: 144_898,
+  ferramentas: 80,
   ferramentasDaConversa: 57,
 };
 
@@ -252,6 +253,25 @@ describe('o retrato do pedido do Mister', () => {
     } finally {
       if (antes === undefined) delete process.env.CERTIDOES_E_CAIXAS;
       else process.env.CERTIDOES_E_CAIXAS = antes;
+    }
+  });
+
+  it('com as compras desligadas, o pedido é letra por letra o de antes; ligadas, entram a regra e as duas ferramentas; a da bebida destilada vai sempre', () => {
+    const antes = process.env.COMPRAS_PRONTAS;
+    const dasCompras = (nome: string) => (FERRAMENTAS_DAS_COMPRAS as readonly string[]).includes(nome);
+    try {
+      delete process.env.COMPRAS_PRONTAS;
+      const [instrucao, ferramentas] = [instrucoesDaConversa(), ferramentasDaConversa()];
+      expect(instrucao).toContain(REGRA_DO_DESTILADO);
+      expect([...FERRAMENTAS_DAS_COMPRAS, REGRA_DAS_COMPRAS].filter((n) => (instrucao + JSON.stringify(ferramentas)).includes(n))).toEqual([]);
+      process.env.COMPRAS_PRONTAS = '1';
+      expect(instrucoesDaConversa()).toContain(REGRA_DAS_COMPRAS);
+      expect(instrucoesDaConversa().replace(REGRA_DAS_COMPRAS, '')).toBe(instrucao);
+      expect(ferramentasDaConversa().filter((f) => !dasCompras(f.name))).toEqual(ferramentas);
+      expect(ferramentasDaConversa().filter((f) => dasCompras(f.name)).map((f) => f.name)).toEqual([...FERRAMENTAS_DAS_COMPRAS]);
+    } finally {
+      if (antes === undefined) delete process.env.COMPRAS_PRONTAS;
+      else process.env.COMPRAS_PRONTAS = antes;
     }
   });
 });

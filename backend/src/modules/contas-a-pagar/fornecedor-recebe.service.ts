@@ -4,12 +4,13 @@ import type { AuthUser } from '../../auth/auth-user';
 import { chaveSegredosDisponivel, cifrar } from '../../common/cifra-segredo';
 import { cnpjComMascara, cnpjLimpo, cnpjValido } from '../../common/cnpj';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
+import { comprasProntasLigada, CONTATO_PELAS_COMPRAS } from '../../common/compras-prontas';
 import { hojeISO } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { lojaOuUnica, micros, STATUS_DO_TITULO } from './conta-agora';
-import { conflito, cortar, ehPresidente, exigirLigada, exigirPresidente, linhas, naoAchei, quemFaz, recusar, retratar, UUID, type Executor } from './contas.comum';
+import { conflito, cortar, ehPresidente, exigirLigada, exigirPresidente, linhas, naoAchei, quemFaz, recusar, retratar, UUID, type Executor, type QuemFaz } from './contas.comum';
 import { pessoaNaTela, quandoFoi } from './contas-na-tela';
 import { ComoRecebeDto, ContatoDoFornecedorDto } from './dto/contas-a-pagar.dto';
 import { GravacaoDasContas } from './gravacao-das-contas.service';
@@ -22,7 +23,8 @@ import { abrir, QuemRecebeService, type Lugar } from './quem-recebe.service';
 // COMO CADA FORNECEDOR RECEBE (CB-7; Cadastros › Fornecedores › "Como ele recebe") — é com isto que cada cobrança é comparada, e é no
 // telefone daqui que a pessoa liga para conferir. Só muda por aqui, na tela, com o PIN de aprovação:
 //   · o CNPJ, a conta e o Pix: só o presidente, com a marca de que ligou no número que já estava aqui e com quem falou;
-//   · o telefone e o e-mail: o presidente ou o gerente.
+//   · o telefone e o e-mail: o presidente ou o gerente. Com as compras prontas ligadas, só o presidente, por "Mudar o contato" (CF-14): é
+//     para lá que vão os pedidos, e o contato antigo recebe um aviso (`compras-prontas/entregas/fornecedores.service.ts`).
 // Nenhuma mensagem, documento, foto ou IA chega a estas portas. A conta do banco e a chave Pix entram cifradas, e a tela, a trilha e a
 // auditoria só veem a máscara; o gerente vê só que estão cadastradas.
 
@@ -51,6 +53,7 @@ interface Cadastro {
   semPin: { campo: 'cnpj' | 'telefone' | 'email'; hoje: string | null }[];
 }
 type ComoFica = Pick<Cadastro, 'cnpj' | 'banco' | 'agencia' | 'conta' | 'contaMascara' | 'pixTipo' | 'pix' | 'pixMascara'>;
+type Contato = Pick<Cadastro, 'telefone' | 'email'>;
 
 interface Pedido { cnpj: string | null; banco: string | null; agencia: string | null; conta: string | null; pixTipo: PixNoCadastro | null; pix: string | null }
 
@@ -136,7 +139,7 @@ export class FornecedorRecebeService {
       oQueMudou: presidente ? [...mudancas.map(({ contaDeAntes: _, ...m }) => m), { quando: `em ${mesAno(f.desde)}`, quem: null, texto: 'O fornecedor foi cadastrado.' }] : [],
       // "A conta mudou" por mensagem costuma chegar junto com uma cobrança que não confere: a gaveta diz o que fazer e leva até ela.
       segurada: presidente ? await this.segurada(tenantId, f.id, unidade) : null,
-      acoes: presidente ? ['mudar', 'contato'] : ['contato', 'avisar_presidente'],
+      acoes: presidente ? ['mudar', 'contato'] : [...(comprasProntasLigada() ? [] : ['contato']), 'avisar_presidente'],
       // O formulário de "Mudar como ele recebe": a conta e a chave nunca voltam inteiras (em branco, ficam as de antes).
       formulario: presidente
         ? { cnpj: f.cnpj ? cnpjComMascara(f.cnpj) : '', banco: f.banco ?? '', agencia: f.agencia ?? '', conta: f.contaMascara, pixTipo: f.pixTipo ?? '', pix: f.pixTipo === 'cnpj' ? null : f.pixMascara, marca: marcaDaMudanca(f.telefone) }
@@ -245,6 +248,7 @@ export class FornecedorRecebeService {
   /** Quem troca o telefone por um falso faz a conferência cair no golpista: por isso ele também pede o PIN de aprovação. */
   async mudarContato(user: AuthUser, id: string, corpo: unknown, unidade: string | null = null) {
     exigirLigada();
+    if (comprasProntasLigada()) throw conflito(CONTATO_PELAS_COMPRAS.message, CONTATO_PELAS_COMPRAS.code);
     const d = lerPelaPorta(ContatoDoFornecedorDto, corpo);
     const { tenantId } = user;
     const quem = quemFaz(user);
@@ -258,18 +262,10 @@ export class FornecedorRecebeService {
       const agora = await this.doCadastro(tx, tenantId, id, true);
       if (await this.jaMudei(tx, user, agora, d.versao, 'contato', igual(agora), null)) return false;
       exigirAMesma(agora, d.versao);
-      const mudancas: MudancaDoCadastro[] = [
-        ...(digitos(agora.telefone) !== digitos(pedido.telefone) ? [{ campo: 'telefone' as const, de: agora.telefone, para: pedido.telefone }] : []),
-        ...(minusculo(agora.email) !== minusculo(pedido.email) ? [{ campo: 'email' as const, de: agora.email, para: pedido.email }] : []),
-      ];
-      await retratar(tx, tenantId, agora.id);
-      await tx.execute(sql`
-        update fornecedor_recebe set telefone = ${pedido.telefone}, email = ${pedido.email}, updated_at = clock_timestamp()
-         where fornecedor_id = ${agora.id}::uuid and tenant_id = ${tenantId}::uuid`);
+      const mudancas = await this.guardar(tx, quem, agora, pedido);
       await tx.execute(sql`
         update fornecedor set telefone = ${pedido.telefone}, email = ${pedido.email}
          where id = ${agora.id}::uuid and tenant_id = ${tenantId}::uuid and (telefone is distinct from ${pedido.telefone} or email is distinct from ${pedido.email})`);
-      await this.escrever(tx, quem, agora.id, 'contato', mudancas, {});
       depois(() => this.auditoria.registrar({
         tenantId, atorId: quem.colaboradorId, atorPerfil: quem.categoria, tipo: 'financeiro', acao: 'fornecedor_contato_mudou', entidadeTipo: 'fornecedor', entidadeId: agora.id,
         detalhe: { campos: mudancas.map((m) => m.campo) },
@@ -279,7 +275,32 @@ export class FornecedorRecebeService {
     return { ...(await this.ver(user, id, unidade)), ...(feito ? {} : { repetido: true }) };
   }
 
+  // ── o mesmo, pela porta das compras (CF-14) ─────────────────────────────────────────────────
+
+  /** O contato que VALE para conferir uma cobrança. `semPin`: o do cadastro mudou por outro caminho, e ninguém confirmou. */
+  async contatoQueVale(ex: Executor, tenantId: string, id: string): Promise<Contato & { semPin: boolean }> {
+    const f = await this.doCadastro(ex, tenantId, id);
+    return { telefone: f.telefone, email: f.email, semPin: f.semPin.some((s) => s.campo !== 'cnpj') };
+  }
+  /** O contato novo passa a valer, e a história guarda o de antes. Na transação de quem já conferiu o PIN, ANTES de mudar o cadastro: o retrato nasce dele. */
+  async guardarContato(tx: Executor, quem: QuemFaz, id: string, novo: Contato): Promise<MudancaDoCadastro[]> {
+    return this.guardar(tx, quem, await this.doCadastro(tx, quem.tenantId, id, true), novo);
+  }
+
   // ── as peças das duas portas ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  private async guardar(tx: Executor, quem: QuemFaz, antes: Cadastro, novo: Contato): Promise<MudancaDoCadastro[]> {
+    const mudancas: MudancaDoCadastro[] = [
+      ...(digitos(antes.telefone) !== digitos(novo.telefone) ? [{ campo: 'telefone' as const, de: antes.telefone, para: novo.telefone }] : []),
+      ...(minusculo(antes.email) !== minusculo(novo.email) ? [{ campo: 'email' as const, de: antes.email, para: novo.email }] : []),
+    ];
+    await retratar(tx, quem.tenantId, antes.id);
+    await tx.execute(sql`
+      update fornecedor_recebe set telefone = ${novo.telefone}, email = ${novo.email}, updated_at = clock_timestamp()
+       where fornecedor_id = ${antes.id}::uuid and tenant_id = ${quem.tenantId}::uuid`);
+    await this.escrever(tx, quem, antes.id, 'contato', mudancas, {});
+    return mudancas;
+  }
 
   /** O mesmo pedido outra vez (a resposta não chegou): já está como a pessoa pediu, e foi ela quem mudou por último. */
   private async jaMudei(ex: Executor, user: AuthUser, f: Cadastro, vista: string, oQue: 'recebe' | 'contato', igual: boolean, falouCom: string | null): Promise<boolean> {

@@ -149,7 +149,7 @@ describe('nada aqui paga (portão da AG8)', () => {
 
   describe('o Mister', () => {
     it('no mapa do Regem, esta área é da tela: o Mister não faz nada por estas rotas (as contas têm as ferramentas delas)', () => {
-      const daArea = MAPA_DO_REGEM.filter((f) => /\/contas-a-pagar(\/|$)|\/fornecedores\/(\{id\}\/(recebe|contato|avisar-presidente)|recebe\/pin)$/.test(f.rota));
+      const daArea = MAPA_DO_REGEM.filter((f) => / \/api\/v1\/(contas-a-pagar(\/|$)|fornecedores\/(\{id\}\/(recebe|contato|avisar-presidente)|recebe\/pin)$)/.test(f.rota));
       expect(daArea.map((f) => f.rota.replace('/api/v1', '').replace(/\{id\}/g, ':id')).sort()).toEqual(ROTAS.map((r) => r.rota).sort());
       expect(daArea.filter((f) => f.marca !== 'tela').map((f) => [f.rota, f.marca])).toEqual([
         ['GET /api/v1/contas-a-pagar/pin', 'interna'],
@@ -163,12 +163,14 @@ describe('nada aqui paga (portão da AG8)', () => {
     it('as ferramentas que falam de conta, boleto ou fornecedor são estas, e nenhuma paga', () => {
       const nomes = FERRAMENTAS.map((f) => String(f.name));
       expect(nomes.filter((n) => /^conta|_conta|boleto|pix|fornecedor|titulo|documento|repasse|extrato|cobranca/.test(n)).sort()).toEqual([
+        'compras_e_fornecedores', // só lê: o pedido pronto, o preço, a cotação, o que chegou diferente e como o fornecedor entrega
         'conferir_cobranca', // compara quem recebe com o cadastro
         'conta_do_fornecedor_mudou', // avisa o presidente; não muda nada
         'contas_a_pagar_e_receber',
         'corrigir_documento',
         'documento_em_andamento',
         'golpe_na_cobranca', // diz como pedir a devolução; quem pede é a pessoa, no banco
+        'mensagem_ao_fornecedor', // escreve a mensagem e a mostra; quem manda é a pessoa, digitando "enviar" e o número
       ]);
       expect(nomes.filter((n) => /paga(?!r_e_receber)|transfer|pix|remessa/.test(n))).toEqual([]);
     });

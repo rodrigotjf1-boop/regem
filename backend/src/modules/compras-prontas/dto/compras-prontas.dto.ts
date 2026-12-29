@@ -4,6 +4,7 @@ import {
   ValidateIf, ValidateNested,
 } from 'class-validator';
 import { FONTES, type Fonte } from '../conab';
+import { MINIMOS, type Minimo } from '../entregas/diferenca';
 
 // AS PORTAS DO PEDIDO PRONTO E DOS PREÇOS (fase F1) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, que
 // recusa o campo de fora (`lerPelaPorta`, `convocacao/dto/oferta.dto.ts`): 400 com o nome, nada lido nem gravado. Quem manda cada campo
@@ -30,6 +31,8 @@ import { FONTES, type Fonte } from '../conab';
 // |                                       |                                         | mandarPor?     | email, whatsapp ou so_email              |
 // |                                       |                                         | responderEm?   | 2h, 4h ou 1d                             |
 // |                                       |                                         | cotarCom?      | 2 ou 3                                   |
+// |                                       |                                         | cobrarDeCentavos? | 0 (qualquer valor), 2.000 ou 5.000    |
+// |                                       |                                         | pedirLicenca?  | ligado ou desligado                      |
 // |                                       |                                         | pin?           | o de aprovação, quando o teto muda       |
 // | POST /fornecedores/:id/entrega        | Cadastros › Fornecedores › "Quando entrega" | versao     | a que a tela mostrou (0 = nada gravado)  |
 // |                                       |                                         | dias           | 0 (domingo) a 6 (sábado), sem repetir; vazio = tirar |
@@ -161,6 +164,14 @@ export class AjustesDasComprasDto {
   @IsOptional()
   @IsIn(lista(COTAR_COM), { message: `cotarCom: ${COTAR_COM.join(', ')}.` })
   cotarCom?: (typeof COTAR_COM)[number];
+
+  @IsOptional()
+  @IsIn(lista(MINIMOS), { message: `cobrarDeCentavos: ${MINIMOS.join(', ')}.` })
+  cobrarDeCentavos?: Minimo;
+
+  @IsOptional()
+  @IsBoolean({ message: 'pedirLicenca: ligado ou desligado.' })
+  pedirLicenca?: boolean;
 
   @IsOptional()
   @IsString({ message: 'pin: o PIN de aprovação.' })

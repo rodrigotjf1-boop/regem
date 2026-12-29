@@ -3901,6 +3901,554 @@
         ]
       }
     },
+    "/api/v1/estoque/destilados/entrada": {
+      "get": {
+        "operationId": "DestiladosController_daEntrada",
+        "parameters": [
+          {
+            "name": "tipo",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Destilados"
+        ]
+      }
+    },
+    "/api/v1/estoque/destilados/{id}": {
+      "get": {
+        "operationId": "DestiladosController_suspeita",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entrada",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Destilados"
+        ]
+      }
+    },
+    "/api/v1/estoque/destilados/{id}/pasta": {
+      "get": {
+        "operationId": "DestiladosController_pasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entrada",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Destilados"
+        ]
+      }
+    },
+    "/api/v1/midia/upload": {
+      "post": {
+        "operationId": "MidiaController_upload",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Midia"
+        ]
+      }
+    },
+    "/api/v1/midia/edge/upload": {
+      "post": {
+        "operationId": "MidiaController_uploadEdge",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Midia"
+        ]
+      }
+    },
+    "/api/v1/publico/midia/{tenant}/{arquivo}": {
+      "get": {
+        "operationId": "MidiaPublicoController_servir",
+        "parameters": [
+          {
+            "name": "tenant",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "arquivo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "MidiaPublico"
+        ]
+      }
+    },
+    "/api/v1/equipamento": {
+      "get": {
+        "operationId": "EquipamentoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      },
+      "post": {
+        "operationId": "EquipamentoController_criar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEquipamentoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/historico": {
+      "get": {
+        "operationId": "EquipamentoController_historico",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/edge-ativo": {
+      "get": {
+        "operationId": "EquipamentoController_edgeAtivo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/impressoras": {
+      "get": {
+        "operationId": "EquipamentoController_impressoras",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      },
+      "put": {
+        "operationId": "EquipamentoController_salvarImpressora",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/impressoras/{id}": {
+      "delete": {
+        "operationId": "EquipamentoController_removerImpressora",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/parear": {
+      "post": {
+        "operationId": "EquipamentoController_parear",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/codigo": {
+      "post": {
+        "operationId": "EquipamentoController_gerarCodigo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/trocar-maquina": {
+      "post": {
+        "operationId": "EquipamentoController_trocarMaquina",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/impressora": {
+      "patch": {
+        "operationId": "EquipamentoController_setImpressora",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/papeis": {
+      "patch": {
+        "operationId": "EquipamentoController_setPapeis",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/impressao-etapa": {
+      "patch": {
+        "operationId": "EquipamentoController_setImpressaoEtapa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/proximo-kds": {
+      "patch": {
+        "operationId": "EquipamentoController_setProximoKds",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}": {
+      "patch": {
+        "operationId": "EquipamentoController_atualizar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/revogar": {
+      "patch": {
+        "operationId": "EquipamentoController_revogar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/equipamento/{id}/reativar": {
+      "patch": {
+        "operationId": "EquipamentoController_reativar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Equipamento"
+        ]
+      }
+    },
+    "/api/v1/publico/terminal/parear": {
+      "post": {
+        "operationId": "PareamentoController_parear",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pareamento"
+        ]
+      }
+    },
     "/api/v1/dashboard": {
       "get": {
         "operationId": "DashboardController_resumo",
@@ -4549,447 +5097,6 @@
         },
         "tags": [
           "Agentes"
-        ]
-      }
-    },
-    "/api/v1/midia/upload": {
-      "post": {
-        "operationId": "MidiaController_upload",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Midia"
-        ]
-      }
-    },
-    "/api/v1/midia/edge/upload": {
-      "post": {
-        "operationId": "MidiaController_uploadEdge",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Midia"
-        ]
-      }
-    },
-    "/api/v1/publico/midia/{tenant}/{arquivo}": {
-      "get": {
-        "operationId": "MidiaPublicoController_servir",
-        "parameters": [
-          {
-            "name": "tenant",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "arquivo",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "MidiaPublico"
-        ]
-      }
-    },
-    "/api/v1/equipamento": {
-      "get": {
-        "operationId": "EquipamentoController_listar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      },
-      "post": {
-        "operationId": "EquipamentoController_criar",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateEquipamentoDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/historico": {
-      "get": {
-        "operationId": "EquipamentoController_historico",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/edge-ativo": {
-      "get": {
-        "operationId": "EquipamentoController_edgeAtivo",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/impressoras": {
-      "get": {
-        "operationId": "EquipamentoController_impressoras",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      },
-      "put": {
-        "operationId": "EquipamentoController_salvarImpressora",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/impressoras/{id}": {
-      "delete": {
-        "operationId": "EquipamentoController_removerImpressora",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/parear": {
-      "post": {
-        "operationId": "EquipamentoController_parear",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/codigo": {
-      "post": {
-        "operationId": "EquipamentoController_gerarCodigo",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/trocar-maquina": {
-      "post": {
-        "operationId": "EquipamentoController_trocarMaquina",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/impressora": {
-      "patch": {
-        "operationId": "EquipamentoController_setImpressora",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/papeis": {
-      "patch": {
-        "operationId": "EquipamentoController_setPapeis",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/impressao-etapa": {
-      "patch": {
-        "operationId": "EquipamentoController_setImpressaoEtapa",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/proximo-kds": {
-      "patch": {
-        "operationId": "EquipamentoController_setProximoKds",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}": {
-      "patch": {
-        "operationId": "EquipamentoController_atualizar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/revogar": {
-      "patch": {
-        "operationId": "EquipamentoController_revogar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/equipamento/{id}/reativar": {
-      "patch": {
-        "operationId": "EquipamentoController_reativar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Equipamento"
-        ]
-      }
-    },
-    "/api/v1/publico/terminal/parear": {
-      "post": {
-        "operationId": "PareamentoController_parear",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Pareamento"
         ]
       }
     },
@@ -12047,6 +12154,20 @@
             }
           }
         },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Produto"
+        ]
+      }
+    },
+    "/api/v1/produtos/pausar-varios": {
+      "post": {
+        "operationId": "ProdutoController_pausarVarios",
+        "parameters": [],
         "responses": {
           "201": {
             "description": ""
@@ -38746,7 +38867,14 @@
     "/api/v1/compras-prontas/modelo": {
       "get": {
         "operationId": "ComprasProntasController_lerModelo",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "qual",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -38765,7 +38893,14 @@
       },
       "post": {
         "operationId": "ComprasProntasController_mandarModelo",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "qual",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -38847,6 +38982,484 @@
         },
         "tags": [
           "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas": {
+      "get": {
+        "operationId": "EntregasController_listarDiferencas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}": {
+      "get": {
+        "operationId": "EntregasController_verDiferenca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/conferir": {
+      "post": {
+        "operationId": "EntregasController_conferirDiferenca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/foto": {
+      "post": {
+        "operationId": "EntregasController_porFotoNaDiferenca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/falo": {
+      "post": {
+        "operationId": "EntregasController_faloComEle",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/resposta": {
+      "post": {
+        "operationId": "EntregasController_lerARespostaDele",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/acertar": {
+      "post": {
+        "operationId": "EntregasController_acertarDiferenca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/reabrir": {
+      "post": {
+        "operationId": "EntregasController_reabrirDiferenca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/abater": {
+      "post": {
+        "operationId": "EntregasController_abaterNaConta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/diferencas/{id}/desfazer-abate": {
+      "post": {
+        "operationId": "EntregasController_desfazerOAbate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Entregas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores": {
+      "get": {
+        "operationId": "FornecedoresDasComprasController_listarFornecedores",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedoresDasCompras"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}": {
+      "get": {
+        "operationId": "FornecedoresDasComprasController_verFornecedor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedoresDasCompras"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/ficha": {
+      "post": {
+        "operationId": "FornecedoresDasComprasController_mudarFicha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedoresDasCompras"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/licenca": {
+      "post": {
+        "operationId": "FornecedoresDasComprasController_guardarLicenca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedoresDasCompras"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/licenca/tirar": {
+      "post": {
+        "operationId": "FornecedoresDasComprasController_tirarLicenca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedoresDasCompras"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/recado": {
+      "post": {
+        "operationId": "FornecedoresDasComprasController_prepararRecado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedoresDasCompras"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/contato": {
+      "post": {
+        "operationId": "FornecedoresDasComprasController_mudarContato",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedoresDasCompras"
         ]
       }
     },
@@ -48167,6 +48780,35 @@
           "itens"
         ]
       },
+      "ProvaDoDestiladoDto": {
+        "type": "object",
+        "properties": {
+          "chave": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "fotoLacre": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "fotoRotulo": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "lote": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "pessoas": {
+            "maxItems": 2,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "ConferenciaItemDto": {
         "type": "object",
         "properties": {
@@ -48210,8 +48852,17 @@
               "parcial",
               "nao_veio",
               "danificado",
-              "excedente"
+              "excedente",
+              "validade_curta",
+              "item_trocado"
             ]
+          },
+          "fotoRef": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "destilado": {
+            "$ref": "#/components/schemas/ProvaDoDestiladoDto"
           }
         },
         "required": [
@@ -48642,6 +49293,14 @@
             ],
             "type": "string"
           },
+          "destilado": {
+            "nullable": true,
+            "enum": [
+              "sim",
+              "nao"
+            ],
+            "type": "string"
+          },
           "rotuloConferido": {
             "type": "boolean"
           },
@@ -48749,6 +49408,146 @@
         "required": [
           "itemId",
           "tipo"
+        ]
+      },
+      "CreateEquipamentoDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "kds",
+              "terminal_ponto",
+              "servidor_local",
+              "impressora",
+              "pdv",
+              "salao",
+              "ponto_baixa",
+              "estacao_impressao",
+              "tela_senhas",
+              "atendimento",
+              "ponte_chat"
+            ]
+          },
+          "nome": {
+            "type": "string"
+          },
+          "unidadeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mac": {
+            "type": "string"
+          },
+          "escopo": {
+            "type": "string",
+            "enum": [
+              "producao",
+              "avisos",
+              "entrega",
+              "despacho"
+            ]
+          },
+          "papel": {
+            "type": "string",
+            "enum": [
+              "producao",
+              "cupom"
+            ]
+          },
+          "fazCupom": {
+            "type": "boolean"
+          },
+          "fazProducao": {
+            "type": "boolean"
+          },
+          "setorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conexao": {
+            "type": "string",
+            "enum": [
+              "rede",
+              "local"
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "porta": {
+            "type": "number"
+          },
+          "dispositivo": {
+            "type": "string"
+          },
+          "largura": {
+            "type": "number",
+            "enum": [
+              58,
+              80
+            ]
+          },
+          "codepage": {
+            "type": "string",
+            "enum": [
+              "cp860",
+              "cp850"
+            ]
+          },
+          "setoresAtendidos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "padrao": {
+            "type": "boolean"
+          },
+          "formaProducao": {
+            "type": "string",
+            "enum": [
+              "itens",
+              "completo"
+            ]
+          },
+          "impressoraPadraoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "imprimeAoAvancar": {
+            "type": "boolean"
+          },
+          "imprimeNoStatus": {
+            "type": "string",
+            "enum": [
+              "recebido",
+              "preparo",
+              "pronto",
+              "entregue"
+            ]
+          },
+          "impressoraDestinoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pdvMainId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "estacaoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chave": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,100}$"
+          }
+        },
+        "required": [
+          "tipo",
+          "nome"
         ]
       },
       "CreateTipoOcorrenciaDto": {
@@ -49139,146 +49938,6 @@
           }
         }
       },
-      "CreateEquipamentoDto": {
-        "type": "object",
-        "properties": {
-          "tipo": {
-            "type": "string",
-            "enum": [
-              "kds",
-              "terminal_ponto",
-              "servidor_local",
-              "impressora",
-              "pdv",
-              "salao",
-              "ponto_baixa",
-              "estacao_impressao",
-              "tela_senhas",
-              "atendimento",
-              "ponte_chat"
-            ]
-          },
-          "nome": {
-            "type": "string"
-          },
-          "unidadeId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "mac": {
-            "type": "string"
-          },
-          "escopo": {
-            "type": "string",
-            "enum": [
-              "producao",
-              "avisos",
-              "entrega",
-              "despacho"
-            ]
-          },
-          "papel": {
-            "type": "string",
-            "enum": [
-              "producao",
-              "cupom"
-            ]
-          },
-          "fazCupom": {
-            "type": "boolean"
-          },
-          "fazProducao": {
-            "type": "boolean"
-          },
-          "setorId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "conexao": {
-            "type": "string",
-            "enum": [
-              "rede",
-              "local"
-            ]
-          },
-          "host": {
-            "type": "string"
-          },
-          "porta": {
-            "type": "number"
-          },
-          "dispositivo": {
-            "type": "string"
-          },
-          "largura": {
-            "type": "number",
-            "enum": [
-              58,
-              80
-            ]
-          },
-          "codepage": {
-            "type": "string",
-            "enum": [
-              "cp860",
-              "cp850"
-            ]
-          },
-          "setoresAtendidos": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "padrao": {
-            "type": "boolean"
-          },
-          "formaProducao": {
-            "type": "string",
-            "enum": [
-              "itens",
-              "completo"
-            ]
-          },
-          "impressoraPadraoId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "imprimeAoAvancar": {
-            "type": "boolean"
-          },
-          "imprimeNoStatus": {
-            "type": "string",
-            "enum": [
-              "recebido",
-              "preparo",
-              "pronto",
-              "entregue"
-            ]
-          },
-          "impressoraDestinoId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "pdvMainId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "estacaoId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "chave": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{8,100}$"
-          }
-        },
-        "required": [
-          "tipo",
-          "nome"
-        ]
-      },
       "CreateJanelaPicoDto": {
         "type": "object",
         "properties": {
@@ -49374,7 +50033,9 @@
               "parcial",
               "nao_veio",
               "danificado",
-              "excedente"
+              "excedente",
+              "validade_curta",
+              "item_trocado"
             ]
           },
           "validade": {

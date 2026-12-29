@@ -54,6 +54,7 @@ import { conciliacaoPodeIrA, prazoDaConciliacao, semRespostaNaConciliacao, soDaC
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { governoPodeIrA, prazoDoGoverno, semRespostaNoGoverno, soDaConversaNoGoverno } from './mister-avisos-governo';
 import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO } from './mister-avisos-manutencao';
+import { botoesDasCompras, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, leitorDoEscopo, prazoDasCompras, semRespostaNasCompras } from './mister-avisos-compras';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
@@ -323,6 +324,8 @@ export class MisterParaVoceService {
     if (!fiscalizacaoPodeIrA(a, e.nivel)) return false;
     // Notas de compra (N3): as que bateram, o "não chegou" e o fornecedor fora do cadastro, também.
     if (!notaPodeIrA(a, e.nivel)) return false;
+    // Compras e fornecedores (F5): pela loja e pelo perfil de agora, como as telas.
+    if (!comprasPodeIrA(a, leitorDoEscopo(e))) return false;
     // O fiscal, só o presidente — nem pela trilha de quem mudou de perfil.
     if (!fiscalPodeIrA(a, e.nivel)) return false;
     // Contas a pagar (C3): a segurada, o golpe, o extrato, e a de aluguel e seguro, também.
@@ -367,13 +370,13 @@ export class MisterParaVoceService {
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
     const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id);
     const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel).filter((b) => !soNaConversa(b.id));
-    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : doAviso;
+    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : ehAvisoDasCompras(a.tipo) ? botoesDasCompras(a, leitorDoEscopo(e), 'tela') : doAviso;
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
     const falaDaNota = adiado?.ate && ehAvisoDeNotaDeCompra(a.tipo) ? adiarAteODiaSeguro(a.dados)?.fala : undefined;
     // Contas a pagar (C3): o valor só a quem o vê, e sem prometer a mensagem seguinte. A venda ao lado do consumo (LD4), também. Nos outros
     // avisos, o texto é o gravado.
-    const detalhe = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : a.detalhe;
+    const detalhe = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : ehAvisoDasCompras(a.tipo) ? corpoDasCompras(a, leitorDoEscopo(e), 'tela') : a.detalhe;
     return {
       id: `aviso:${a.id}`,
       fonte: 'aviso',
@@ -422,6 +425,9 @@ export class MisterParaVoceService {
     // Saúde e segurança (SS1): o Regem não marca o exame nem anota a data sozinho.
     const daSaude = semRespostaNaSaude(a);
     if (daSaude) return daSaude;
+    // Compras e fornecedores (F5): nada sai nem muda sozinho.
+    const dasCompras = semRespostaNasCompras(a);
+    if (dasCompras) return dasCompras;
     // Vencimentos (fase V2): o prazo do papel é a proposta — o que acontece sem resposta é o vencimento dele.
     if (ehAvisoDeVencimento(a.tipo) && typeof a.dados?.venceEm === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.dados.venceEm)) {
       const dasDatas = semRespostaDasDatas(a.dados);
@@ -967,6 +973,7 @@ const frase = (t: string | null): string => {
 };
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
+  if (ehAvisoDasCompras(a.tipo)) return prazoDasCompras(a);
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
   if (ehDosDados(a)) return prazoDoAvisoDosDados(a);

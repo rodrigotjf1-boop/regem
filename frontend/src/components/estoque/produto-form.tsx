@@ -15,9 +15,10 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { MarcarAlergenos } from '@/components/alergenos/marcar-alergenos';
 import { PerguntaDoAlcool } from '@/components/alergenos/pergunta-do-alcool';
+import { PerguntaDoDestilado } from '@/components/alergenos/pergunta-do-destilado';
 import { Faixa } from '@/components/financeiro/contas/pecas';
 import { marcacaoDe, type MarcacaoDeAlergenos, type SimNao } from '@/lib/alergenos';
-import { alcoolGravado, corpoDoCadastro, quemConferiu, trocaNoCadastro } from '@/lib/rotulo-do-insumo';
+import { alcoolGravado, corpoDoCadastro, destiladoGravado, quemConferiu, trocaNoCadastro } from '@/lib/rotulo-do-insumo';
 import { arredondarInformado, unidadesDoProduto } from '@/lib/conversao-unidade';
 import { avisosDasConversoes, TOM_DO_AVISO } from '@/lib/aviso-conversao';
 import { MARCAS_MAX, MARCA_MAX, chaveDaMarca, juntarMarca, marcasDe } from '@/lib/produto-compra';
@@ -120,6 +121,7 @@ export function ProdutoForm({
   // O que o rótulo diz (migs 454 e 628): os alérgenos, o álcool e a conferência do rótulo novo. Sem resposta = "ninguém conferiu".
   const [alergenos, setAlergenos] = useState<MarcacaoDeAlergenos>(() => marcacaoDe(item?.alergenos));
   const [alcool, setAlcool] = useState<SimNao | null>(() => alcoolGravado(item));
+  const [destilado, setDestilado] = useState<SimNao | null>(() => destiladoGravado(item));
   const [conferiu, setConferiu] = useState(false);
   const [novaMarca, setNovaMarca] = useState('');
   // FEITO NA LOJA (mig 314): a ficha técnica que produz este produto ('' = produto comprado).
@@ -237,7 +239,7 @@ export function ProdutoForm({
       nome: nome.trim(),
       nomeComercial: nomeComercial.trim(), // vazio limpa: a compra volta a usar o nome do produto
       marcas: juntarMarca(marcas, novaMarca), // a marca digitada e ainda não adicionada entra junto
-      ...corpoDoCadastro(item, { alergenos, alcool, conferiu }, rotuloNovo), // migs 454 e 628: na edição, só o que mudou
+      ...corpoDoCadastro(item, { alergenos, alcool, destilado, conferiu }, rotuloNovo), // migs 454, 628 e 635: na edição, só o que mudou
       fichaId: fichaId || null, // null desfaz a ligação
       unidadeMedida: unidade || undefined,
       estoqueMinimo: estoqueMinimo ? Number(estoqueMinimo) : undefined,
@@ -610,6 +612,7 @@ export function ProdutoForm({
           )}
           {item?.pareceAlcool && <Faixa tom="info">O nome lembra bebida alcoólica, e ninguém respondeu. Responda abaixo.</Faixa>}
           <PerguntaDoAlcool valor={alcool} aoMudar={setAlcool} />
+          {alcool === 'sim' && <PerguntaDoDestilado valor={destilado} parece={item?.pareceDestilado === true} aoMudar={setDestilado} />}
           <MarcarAlergenos modo="insumo" valor={alergenos} aoMudar={setAlergenos} />
         </section>
 

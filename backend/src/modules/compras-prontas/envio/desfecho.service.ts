@@ -6,6 +6,7 @@ import { ComprasService } from '../../compras/compras.service';
 import { feriadosNacionais, somarDias } from '../../perfil-cliente/calendario-regra';
 import { lerAjuste } from '../compras-ajustes.service';
 import { agoraNaLoja, instanteNaLoja, naVezDaLoja, semOsDados, type Executor, type Loja } from '../compras-prontas.comum';
+import { cobrancaSaiu } from '../entregas/diferencas.banco';
 import { marcasDoPedido, oQueVai, virarPedido } from '../pedido-que-vai';
 import { fecharRascunhos, lerRascunhos } from '../rascunhos.banco';
 import { responderAte, type ResponderEm, type SituacaoGravada } from './envio';
@@ -95,6 +96,7 @@ export class DesfechoService {
       }
     }
     await fecharRascunhos(tx, tenantId, [{ id: e.rascunhoId, situacao: 'enviado' }], agora, e.quem);
+    if (e.tipo === 'cobranca') await cobrancaSaiu(tx, tenantId, e.rascunhoId, agora);
     return e.tipo !== 'pedido';
   }
 

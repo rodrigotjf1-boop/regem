@@ -1,39 +1,55 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { AuthUser } from '../../../auth/auth-user';
 import { chaveTelefone } from '../../../common/telefone-chave';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { lerPelaPorta } from '../../convocacao/dto/oferta.dto';
+import { lerAjuste } from '../compras-ajustes.service';
 import {
-  agoraNaLoja, conflito, exigirLigada, exigirValores, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, proibido, recusa, UUID, veValores, type Executor,
-  type Loja,
+  agoraNaLoja, conflito, ehPresidente, exigirLigada, exigirValores, lojasVisiveis, naAuditoria, naoAchei, naVezDaLoja, podeMandar, proibido, recusa, semOsDados,
+  UUID, veValores, type Executor, type Loja,
 } from '../compras-prontas.comum';
 import { ComprasPinService, faltaPin } from '../compras-pin.service';
 import { lerCotacoes, type TextoDaCotacao } from '../cotacao/cotacao.banco';
 import { porQueFechou } from '../cotacao/cotacao.textos';
 import { MandarDto, PedirDto, PreviaDto, ResolverDto, RespostaDto } from '../dto/envio.dto';
+import { fecharRecado, gravarRecado, lerOutroRascunho, type OutroRascunho } from '../entregas/diferencas.banco';
+import { DiferencasService } from '../entregas/diferencas.service';
+import { avisoDaTroca, type AvisoDaTroca } from '../entregas/fornecedor.textos';
+import { mensagemDaCobranca, mensagemDoRecado } from '../entregas/mensagens-da-entrega';
+import { exigirAberta } from '../entregas/recusas';
 import { escolhaAMarca, mudouDesdeAConta, oQueVai, semItens, type MarcaEscolhida } from '../pedido-que-vai';
-import type { PedidoNaGaveta } from '../pedidos-prontos.telas';
+import { quandoNaLoja, type PedidoNaGaveta } from '../pedidos-prontos.telas';
 import { PedidosProntosService } from '../pedidos-prontos.service';
 import { gravarMarcas, gravarQuemPediu, quemE, type RascunhoLido } from '../rascunhos.banco';
+import { lerCanais, lerVias } from './canais';
 import { DesfechoService } from './desfecho.service';
-import { EntregaService, type Entregue, type ParaEntregar } from './entrega.service';
-import { DE_PE, digitouEnviar, situacaoDoEnvio } from './envio';
-import { anotarResposta, lerEnvio, lerTentativa, lerUltimos, reservar, type EnvioLido } from './envio.banco';
+import { EntregaService, type Entregue, type FotoAberta, type ParaEntregar } from './entrega.service';
+import { DE_PE, digitouEnviar, porOndeVai, situacaoDoEnvio } from './envio';
+import { anotarResposta, lerEnvio, lerPelosNumeros, lerTentativa, lerUltimos, reservar, type EnvioLido, type QuemRecebe, type RascunhoAchado } from './envio.banco';
 import { envioNaTela, previaNaTela, type EnvioNaTela, type PreviaDoEnvio } from './envio.telas';
 import { conferiuQueNaoChegou, fraseDeEnviar, porQueNaoManda } from './envio.textos';
-import { lerQuemPede, mensagemDaCotacao, mensagemDoPedido, type Mensagem } from './mensagens';
+import { lerQuemPede, mensagemDaCotacao, mensagemDoPedido, type Mensagem, type TipoDaMensagem } from './mensagens';
+import { modeloDaMensagem } from './modelo-do-pedido';
 import { lerOQueSai, type OQueSai, type Sai } from './o-que-sai.leitura';
+import { lerPropostaConfirmada } from './proposta-do-mister';
 
 /** O que a pessoa escolheu, e (ao mandar) a versão que ela viu. */
 type Pedido = { id: string; versao?: number; marcas?: MarcaEscolhida[] };
-/** De onde são: a loja, o número de cada um e, dos textos de uma cotação, qual é ela. */
-type DeOnde = { loja: Loja; numeros: number[]; cotacaoId: string | null };
+/** De onde são: a loja, o número de cada um e, dos textos de uma cotação, qual é ela. `outro`: a cobrança de uma diferença, ou um recado. */
+type DeOnde = { loja: Loja; numeros: number[]; cotacaoId: string | null; outro: OutroRascunho['tipo'] | null; recado?: OutroRascunho['recado'] };
 
 /** No que deu: a tela mostra cada mensagem com a situação dela. `repetido`: este toque já tinha chegado, e nada foi mandado de novo. */
 export type Mandado = { repetido: boolean; envios: EnvioNaTela[]; avisos: string[] };
+/** O mesmo, para a conversa do Mister: até quando se espera a resposta ("hoje, às 15:00") e se alguma foi por e-mail, onde o Regem não a lê. */
+export type MandadoPeloMister = Mandado & { responderAte: string | null; porEmail: boolean };
 
 const PEDE_O_PIN = 'Este envio pede o seu PIN de aprovação.';
+const QUEM_MANDA = 'Quem manda mensagem a fornecedor é o presidente, ou o gerente que cria pedidos no Estoque.';
+const NA_AUDITORIA: Readonly<Record<TipoDaMensagem, string>> = {
+  pedido: 'mandou_pedido_ao_fornecedor', cotacao: 'mandou_cotacao', cobranca: 'mandou_cobranca_ao_fornecedor', licenca: 'mandou_recado_ao_fornecedor',
+};
 
 /** Chegou mercadoria, ou alguém pediu por outro caminho. A conta se refaz fora da vez da loja: dentro dela, esperaria por si mesma. */
 class MudouPorFora extends Error {
@@ -52,6 +68,8 @@ class MudouPorFora extends Error {
  */
 @Injectable()
 export class EnviosService {
+  private readonly log = new Logger('EnvioAoFornecedor');
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly pedidos: PedidosProntosService,
@@ -59,6 +77,7 @@ export class EnviosService {
     private readonly desfecho: DesfechoService,
     private readonly pin: ComprasPinService,
     private readonly auditoria: AuditoriaService,
+    private readonly diferencas: DiferencasService,
   ) {}
 
   /** O diálogo "Mandar": para quem vai, por onde, o texto, o valor, o teto e o que ela digita. Nada é gravado. */
@@ -66,12 +85,44 @@ export class EnviosService {
     exigirLigada();
     const d = lerPelaPorta(PreviaDto, corpo);
     const onde = await this.deOnde(u, unidade, d.itens, agora);
-    return previaNaTela((await this.montar(this.db, u, onde, d.itens, agora)).o, veValores(u));
+    const { o, rascunhos } = await this.montar(this.db, u, onde, d.itens, agora);
+    const plastico = rascunhos.length ? await this.pedidos.avisoDoPlastico(this.db, u.tenantId, onde.loja, rascunhos[0], agora) : null;
+    return previaNaTela(o, veValores(u), plastico);
   }
 
   async mandar(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<Mandado> {
     exigirLigada();
-    const d = lerPelaPorta(MandarDto, corpo);
+    return this.fazer(u, unidade, lerPelaPorta(MandarDto, corpo), false, agora);
+  }
+
+  /**
+   * A mensagem que o Mister mostrou e a pessoa confirmou na conversa, digitando "enviar" e o número (fase F5). A chave, o perfil, a loja e a
+   * confirmação se conferem aqui dentro, e não na conversa (V169); o que vai é o que ficou guardado quando ela viu, e o resto do caminho é o
+   * da tela. A proposta que passou pelo PIN de aprovação não o pede de novo; a que passou só pela frase, e agora pede o PIN, não vai.
+   */
+  async mandarPelaProposta(u: AuthUser, propostaId: string, agora = new Date()): Promise<MandadoPeloMister> {
+    exigirLigada();
+    if (!podeMandar(u)) throw proibido(QUEM_MANDA, 'NAO_MANDA');
+    const p = await lerPropostaConfirmada(this.db, u.tenantId, u.colaboradorId, propostaId);
+    if (!p) throw conflito('Esta mensagem não está confirmada por você.', 'NAO_CONFIRMADA');
+    const loja = (await lojasVisiveis(this.db, u, ehPresidente(u) ? null : (u.unidadeId ?? null))).find((l) => l.id === p.loja);
+    if (!loja) throw proibido('Esta mensagem é de uma loja que você não vê.', 'OUTRA_LOJA');
+    const feito = await this.fazer(u, p.loja, lerPelaPorta(MandarDto, { enviar: p.frase, itens: p.itens, tentativa: p.tentativa }), p.comPin, agora);
+    const foram = (await lerTentativa(this.db, u.tenantId, p.tentativa)).filter((e) => e.situacao === 'mandado');
+    const [ate] = foram.flatMap((e) => (e.responderAte && !e.respondidoEm ? [e.responderAte] : [])).sort().reverse();
+    return { ...feito, responderAte: ate ? quandoNaLoja(ate, loja, agora) : null, porEmail: foram.some((e) => e.canal === 'email') };
+  }
+
+  /** "O 4", dito na conversa: os rascunhos destes números que a pessoa vê, de qualquer tipo. Nada é gravado. */
+  async acharPelosNumeros(u: AuthUser, unidade: string | null, numeros: readonly number[]): Promise<RascunhoAchado[]> {
+    exigirLigada();
+    if (!podeMandar(u)) throw proibido(QUEM_MANDA, 'NAO_MANDA');
+    const lojas = await lojasVisiveis(this.db, u, unidade);
+    return lerPelosNumeros(this.db, u.tenantId, lojas.map((l) => l.id), numeros);
+  }
+
+  /** `comOPin`: o PIN de aprovação já foi conferido na página do Mister. Sem isso, quem confere é aqui. */
+  private async fazer(u: AuthUser, unidade: string | null, d: MandarDto, comOPin: boolean, agora: Date): Promise<Mandado> {
     const onde = await this.deOnde(u, unidade, d.itens, agora);
     const { loja, numeros } = onde;
     const naTela = (envios: readonly EnvioLido[]) => envios.map((e) => envioNaTela(e, loja, agora, veValores(u)));
@@ -81,12 +132,15 @@ export class EnviosService {
     if (!digitouEnviar(d.enviar, numeros)) throw recusa(`Para mandar, digite ${fraseDeEnviar(numeros)}.`, 'FRASE_ERRADA');
 
     const mandados = await this.comAContaDeAgora(u, loja, agora, async () => {
-      // Tudo o que impede vem antes do PIN: a tentativa só se gasta com o resto certo.
-      const { decisao } = await this.conferir(this.db, u, onde, d.itens, agora);
-      const comPin = decisao.quem === 'manda' && decisao.pin;
-      if (comPin) {
+      // Tudo o que impede vem antes do PIN: a tentativa só se gasta com o resto certo. A foto também: a que não abre segura a mensagem.
+      const { decisao, saem } = await this.conferir(this.db, u, onde, d.itens, agora);
+      const comPin = comOPin || (decisao.quem === 'manda' && decisao.pin);
+      const fotos = new Map<string, FotoAberta[]>();
+      for (const s of saem)
+        if (s.mensagem.fotos?.length) fotos.set(s.mensagem.rascunhoId, await this.diferencas.abrirFotos(u.tenantId, s.mensagem.fotos, s.via?.canal === 'whatsapp'));
+      if (comPin && !comOPin) {
         if (!d.pin) throw faltaPin(PEDE_O_PIN);
-        await this.pin.conferir(u, 'mandar', d.pin, ['presidente', 'gerente']);
+        await this.pin.conferir(u, 'mandar', d.pin, onde.outro === 'cobranca' ? ['presidente'] : ['presidente', 'gerente']);
       }
       return naVezDaLoja(this.db, loja.id, async (tx) => {
         const chegouAntes = await this.jaFoi(tx, u, loja, d, agora);
@@ -95,7 +149,8 @@ export class EnviosService {
         // Outro pedido saiu enquanto ela digitava, e este passou a pedir o PIN.
         if (o.decisao.quem === 'manda' && o.decisao.pin && !comPin) throw faltaPin(PEDE_O_PIN);
         const novos: { id: string; vai: ParaEntregar }[] = [];
-        for (const [i, s] of o.saem.entries()) novos.push(await this.reservar(tx, u, loja, d.tentativa, s, d.itens[i].texto, o, agora));
+        for (const [i, s] of o.saem.entries())
+          novos.push(await this.reservar(tx, u, loja, d.tentativa, s, d.itens[i].texto, o, fotos.get(s.mensagem.rascunhoId) ?? [], agora));
         return { repetidos: null, novos };
       });
     });
@@ -105,8 +160,39 @@ export class EnviosService {
     const avisos = new Set<string>();
     for (const [i, { id }] of mandados.novos.entries()) for (const a of await this.desfecho.aoMandar(u.tenantId, loja, id, entregues[i], agora)) avisos.add(a);
     const envios = await lerTentativa(this.db, u.tenantId, d.tentativa);
-    for (const e of envios) await this.anotar(u, e.tipo === 'pedido' ? 'mandou_pedido_ao_fornecedor' : 'mandou_cotacao', e, { por: e.canal, situacao: e.situacao });
+    for (const e of envios) await this.anotar(u, NA_AUDITORIA[e.tipo], e, { ...(onde.recado ? { recado: onde.recado } : {}), por: e.canal, situacao: e.situacao });
     return { repetido: false, envios: naTela(envios), avisos: [...avisos] };
+  }
+
+  /**
+   * O aviso a quem recebia os pedidos até agora (CF-14), logo depois de o contato mudar. É parte da troca, que acabou de pedir o PIN: não passa pelo
+   * "enviar" e o número. O contato novo já vale, e nada daqui o desfaz: o que não sai, a pessoa fica sabendo, e liga.
+   */
+  async avisarOContatoDeAntes(u: AuthUser, loja: Loja, antes: QuemRecebe, agora: Date): Promise<AvisoDaTroca> {
+    let deu: Entregue;
+    try {
+      const { mandarPor } = await lerAjuste(this.db, u.tenantId);
+      const canais = await lerCanais(this.db, u);
+      const { email, whatsapp, naConversa } = await lerVias(this.db, u.tenantId, canais, antes);
+      const { via, impede } = porOndeVai(mandarPor, email, whatsapp);
+      if (!via) return avisoDaTroca(impede);
+      const de = await lerQuemPede(this.db, u.tenantId, loja.nome);
+      const { id, vai } = await naVezDaLoja(this.db, loja.id, async (tx) => {
+        await fecharRecado(tx, u.tenantId, loja.id, antes.id, 'contato', agora, quemE(u));
+        const novo = await gravarRecado(tx, u.tenantId, loja.id, antes.id, { recado: 'contato' }, agora, quemE(u));
+        const mensagem = mensagemDoRecado((await lerOutroRascunho(tx, u.tenantId, [loja.id], novo)) as OutroRascunho, de);
+        const sai: Sai = { mensagem, recebe: antes, via, impede: [], naConversa, novo: false, mudou: false };
+        return this.reservar(tx, u, loja, randomUUID(), sai, mensagem.texto, { canais }, [], agora);
+      });
+      [deu] = await this.entrega.entregarTodas([vai]);
+      await this.desfecho.aoMandar(u.tenantId, loja, id, deu, agora);
+      const e = await lerEnvio(this.db, u.tenantId, id).catch(() => null);
+      if (e) await this.anotar(u, NA_AUDITORIA.licenca, e, { recado: 'contato', por: e.canal, situacao: e.situacao });
+    } catch (erro) {
+      this.log.warn(`o aviso da mudança de contato não saiu: ${semOsDados(erro)}`);
+      return avisoDaTroca('nao_saiu');
+    }
+    return avisoDaTroca(deu.situacao);
   }
 
   /** "Não sei se foi": a pessoa conferiu com o fornecedor, e diz se ele recebeu. */
@@ -145,7 +231,7 @@ export class EnviosService {
     const { loja } = await this.pedidos.achar(u, unidade, id);
     const pediu = await this.comAContaDeAgora(u, loja, agora, () =>
       naVezDaLoja(this.db, loja.id, async (tx) => {
-        const { o, rascunhos } = await this.montar(tx, u, { loja, numeros: [], cotacaoId: null }, [{ id, versao: d.versao }], agora, true);
+        const { o, rascunhos } = await this.montar(tx, u, { loja, numeros: [], cotacaoId: null, outro: null }, [{ id, versao: d.versao }], agora, true);
         if (rascunhos[0].pediu) return null;
         if (o.decisao.quem === 'ninguem') throw proibido(porQueNaoManda(o.decisao) as string, 'NAO_MANDA');
         if (o.decisao.quem === 'manda') throw conflito('Este pedido cabe no teto do dia: você mesmo pode mandar.', 'PODE_MANDAR');
@@ -170,11 +256,22 @@ export class EnviosService {
       // O preço de quem respondeu só existe para quem vê valores: quem não vê também não pergunta.
       exigirValores(u);
       const textos = itens.flatMap((i) => c.textos.find((t) => t.id === i.id) ?? []);
-      if (textos.length === itens.length) return { loja: lojas.find((l) => l.id === c.loja.id) as Loja, numeros: textos.map((t) => t.numero), cotacaoId: c.id };
+      if (textos.length === itens.length)
+        return { loja: lojas.find((l) => l.id === c.loja.id) as Loja, numeros: textos.map((t) => t.numero), cotacaoId: c.id, outro: null };
     }
-    if (itens.length > 1) throw recusa('Mande um pedido por vez.', 'UM_DE_CADA_VEZ');
+    const outro = await lerOutroRascunho(this.db, u.tenantId, lojas.map((l) => l.id), itens[0].id);
+    if (itens.length > 1) throw recusa(outro ? 'Mande uma mensagem por vez.' : 'Mande um pedido por vez.', 'UM_DE_CADA_VEZ');
+    if (outro) {
+      const loja = lojas.find((l) => l.id === outro.lojaId) as Loja;
+      if (outro.tipo === 'cobranca') {
+        exigirValores(u);
+        // O recebimento pode ter sido corrigido depois da última vez que alguém olhou: a mensagem sai com a conta de agora.
+        await this.diferencas.refazer(u.tenantId, loja, agora);
+      }
+      return { loja, numeros: [outro.numero], cotacaoId: null, outro: outro.tipo, recado: outro.recado };
+    }
     const { loja, r } = await this.pedidos.achar(u, unidade, itens[0].id);
-    return { loja, numeros: [r.numero], cotacaoId: null };
+    return { loja, numeros: [r.numero], cotacaoId: null, outro: null };
   }
 
   /**
@@ -204,10 +301,15 @@ export class EnviosService {
 
   /** Cada mensagem, na versão que a pessoa viu, com tudo o que decide se ela sai. */
   private async montar(
-    ex: Executor, u: AuthUser, { loja, cotacaoId }: DeOnde, itens: readonly Pedido[], agora: Date, travar = false,
+    ex: Executor, u: AuthUser, { loja, cotacaoId, outro }: DeOnde, itens: readonly Pedido[], agora: Date, travar = false,
   ): Promise<{ o: OQueSai; rascunhos: RascunhoLido[] }> {
     const de = await lerQuemPede(ex, u.tenantId, loja.nome);
     if (cotacaoId) return { o: await lerOQueSai(ex, u, loja, await this.daCotacao(ex, u, loja, cotacaoId, itens, de, agora, travar), agora), rascunhos: [] };
+    if (outro) {
+      // Travada, a cobrança se refaz antes: ela leva o que o recebimento diz agora.
+      if (travar && outro === 'cobranca') await this.diferencas.atualizar(ex, u.tenantId, loja, agora);
+      return { o: await lerOQueSai(ex, u, loja, [await this.daEntrega(ex, u, loja, itens[0], de, agora, travar)], agora), rascunhos: [] };
+    }
     const rascunhos: RascunhoLido[] = [];
     const mensagens: Mensagem[] = [];
     for (const i of itens) {
@@ -237,6 +339,17 @@ export class EnviosService {
     });
   }
 
+  /** A cobrança de uma diferença, ou um recado ao fornecedor. */
+  private async daEntrega(ex: Executor, u: AuthUser, loja: Loja, item: Pedido, de: string, agora: Date, travar: boolean): Promise<Mensagem> {
+    const r = await lerOutroRascunho(ex, u.tenantId, [loja.id], item.id, travar);
+    if (!r) throw naoAchei('Mensagem não encontrada.', 'ENVIO_NAO_ENCONTRADO');
+    await this.exigirQueNaoFoi(ex, u, loja, [item], agora);
+    exigirAberta(r.situacao, 1);
+    if (r.versao !== (item.versao ?? r.versao))
+      throw conflito(`A mensagem a ${r.fornecedor.nome} mudou enquanto você olhava. Confira antes de mandar.`, 'MENSAGEM_MUDOU');
+    return r.tipo === 'cobranca' ? mensagemDaCobranca(r, await this.diferencas.paraCobrar(ex, u.tenantId, loja, r.id), de) : mensagemDoRecado(r, de);
+  }
+
   /** O que a pessoa manda contra o que vale agora, na ordem em que ela resolve. Nada é gravado aqui. */
   private async conferir(ex: Executor, u: AuthUser, onde: DeOnde, itens: MandarDto['itens'], agora: Date, travar = false): Promise<OQueSai> {
     const { o } = await this.montar(ex, u, onde, itens, agora, travar);
@@ -254,7 +367,9 @@ export class EnviosService {
   }
 
   /** A linha do envio, com o que a pessoa leu: é ela que segura o teto e impede o segundo envio. */
-  private async reservar(tx: Executor, u: AuthUser, loja: Loja, tentativa: string, s: Sai, texto: string, o: OQueSai, agora: Date): Promise<{ id: string; vai: ParaEntregar }> {
+  private async reservar(
+    tx: Executor, u: AuthUser, loja: Loja, tentativa: string, s: Sai, texto: string, o: Pick<OQueSai, 'canais'>, fotos: readonly FotoAberta[], agora: Date,
+  ): Promise<{ id: string; vai: ParaEntregar }> {
     const { mensagem: m, recebe } = s;
     const { canal, para } = s.via as NonNullable<Sai['via']>;
     await gravarMarcas(tx, u.tenantId, m.rascunhoId, m.marcas);
@@ -271,7 +386,14 @@ export class EnviosService {
       vai: {
         id, tenantId: u.tenantId, canal, para, assunto: m.assunto, texto, arquivo: m.arquivo,
         responderPara: canal === 'email' ? o.canais.meuEmail : null,
-        loja: canal === 'whatsapp' ? { tipo: o.canais.loja.tipo === 'cloud' ? 'cloud' : 'qr', naConversa: s.naConversa, variaveis: m.variaveis } : null,
+        loja:
+          canal === 'whatsapp'
+            ? {
+                tipo: o.canais.loja.tipo === 'cloud' ? 'cloud' : 'qr', naConversa: s.naConversa, variaveis: m.variaveis,
+                ...(m.tipo === 'cobranca' ? { modelo: modeloDaMensagem('cobranca') } : {}),
+              }
+            : null,
+        ...(fotos.length ? { fotos } : {}),
       },
     };
   }

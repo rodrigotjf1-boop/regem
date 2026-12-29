@@ -19,11 +19,12 @@ export type Canais = {
   loja: CanalDaLoja;
 };
 
-export async function lerCanais(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'colaboradorId'>): Promise<Canais> {
+/** `modelo`: o que a Meta tem de ter aprovado para esta mensagem sair fora da conversa aberta. */
+export async function lerCanais(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'colaboradorId'>, modelo: string = MODELO_DO_PEDIDO): Promise<Canais> {
   const [eu] = u.colaboradorId
     ? linhas(await ex.execute(sql`select email from colaborador where id = ${u.colaboradorId}::uuid and tenant_id = ${u.tenantId}::uuid and deleted_at is null`))
     : [];
-  return { meuEmail: emailParaEnvio(eu?.email), loja: await canalDoTrabalhador(ex, u.tenantId, MODELO_DO_PEDIDO) };
+  return { meuEmail: emailParaEnvio(eu?.email), loja: await canalDoTrabalhador(ex, u.tenantId, modelo) };
 }
 
 export type Vias = {

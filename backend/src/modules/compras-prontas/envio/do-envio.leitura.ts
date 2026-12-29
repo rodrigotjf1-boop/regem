@@ -12,7 +12,7 @@ import { doEnvio, type DoEnvio } from './envio.telas';
  * O fornecedor novo e o contato que mudou só pedem o PIN, e isso o diálogo diz: o botão é o mesmo.
  */
 export async function lerDoEnvio(
-  ex: Executor, u: AuthUser, ajuste: Ajuste, rascunhos: readonly RascunhoLido[], lojas: ReadonlyMap<string, Loja>, agora: Date,
+  ex: Executor, u: Pick<AuthUser, 'tenantId' | 'categoria' | 'permissoes'>, ajuste: Ajuste, rascunhos: readonly RascunhoLido[], lojas: ReadonlyMap<string, Loja>, agora: Date,
 ): Promise<Map<string, DoEnvio>> {
   if (!rascunhos.length) return new Map();
   const ultimos = await lerUltimos(ex, u.tenantId, rascunhos.map((r) => r.id));

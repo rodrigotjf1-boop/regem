@@ -18,22 +18,24 @@ import type { Regua } from './preco-do-insumo';
 
 export type Ajuste = Required<Omit<AjustesDasComprasDto, 'pin'>>;
 
-/** Sem a linha da empresa, valem os de fábrica: os mesmos `default` da mig 623. */
+/** Sem a linha da empresa, valem os de fábrica: os mesmos `default` das migs 623 e 635. */
 export const DE_FABRICA: Readonly<Ajuste> = {
   deixarPronto: true, janelaSemanas: 4, contarEventos: true, avisarAcimaPontos: 5, altasSeguidas: 3,
-  tetoDiaCentavos: 0, gerenteManda: true, mandarPor: 'email', responderEm: '4h', cotarCom: 3,
+  tetoDiaCentavos: 0, gerenteManda: true, mandarPor: 'email', responderEm: '4h', cotarCom: 3, cobrarDeCentavos: 2_000, pedirLicenca: true,
 };
 
 /** O que vale agora para a empresa. A conta, a lista dos preços, o envio e a rotina leem por aqui. */
 export async function lerAjuste(ex: Executor, tenantId: string): Promise<Ajuste> {
   const [l] = linhas(await ex.execute(sql`
-    select deixar_pronto, janela_semanas, contar_eventos, avisar_acima_pontos, altas_seguidas, teto_dia_centavos, gerente_manda, mandar_por, responder_em, cotar_com
+    select deixar_pronto, janela_semanas, contar_eventos, avisar_acima_pontos, altas_seguidas, teto_dia_centavos, gerente_manda, mandar_por, responder_em, cotar_com,
+           cobrar_de_centavos, pedir_licenca
       from compra_ajuste where tenant_id = ${tenantId}::uuid`));
   if (!l) return { ...DE_FABRICA };
   return {
     deixarPronto: l.deixar_pronto, janelaSemanas: l.janela_semanas, contarEventos: l.contar_eventos, avisarAcimaPontos: l.avisar_acima_pontos,
     altasSeguidas: l.altas_seguidas, tetoDiaCentavos: Number(l.teto_dia_centavos) as Ajuste['tetoDiaCentavos'], gerenteManda: l.gerente_manda,
-    mandarPor: l.mandar_por, responderEm: l.responder_em, cotarCom: l.cotar_com,
+    mandarPor: l.mandar_por, responderEm: l.responder_em, cotarCom: l.cotar_com, cobrarDeCentavos: Number(l.cobrar_de_centavos) as Ajuste['cobrarDeCentavos'],
+    pedirLicenca: l.pedir_licenca,
   };
 }
 export const reguaDe = (a: Ajuste): Regua => ({ pontosAcima: a.avisarAcimaPontos, altasSeguidas: a.altasSeguidas });
@@ -101,14 +103,15 @@ export class ComprasAjustesService {
       await tx.execute(sql`
         insert into compra_ajuste as x
                (tenant_id, deixar_pronto, janela_semanas, contar_eventos, avisar_acima_pontos, altas_seguidas, teto_dia_centavos, gerente_manda, mandar_por,
-                responder_em, cotar_com, versao, quem_id, quem_nome, updated_at)
+                responder_em, cotar_com, cobrar_de_centavos, pedir_licenca, versao, quem_id, quem_nome, updated_at)
         values (${u.tenantId}::uuid, ${a.deixarPronto}, ${a.janelaSemanas}::smallint, ${a.contarEventos}, ${a.avisarAcimaPontos}::smallint,
                 ${a.altasSeguidas}::smallint, ${a.tetoDiaCentavos}::bigint, ${a.gerenteManda}, ${a.mandarPor}, ${a.responderEm}, ${a.cotarCom}::smallint,
-                1, ${u.colaboradorId ?? null}::uuid, ${u.nome ?? null}, ${agora.toISOString()}::timestamptz)
+                ${a.cobrarDeCentavos}::bigint, ${a.pedirLicenca}, 1, ${u.colaboradorId ?? null}::uuid, ${u.nome ?? null}, ${agora.toISOString()}::timestamptz)
         on conflict (tenant_id) do update
            set deixar_pronto = excluded.deixar_pronto, janela_semanas = excluded.janela_semanas, contar_eventos = excluded.contar_eventos,
                avisar_acima_pontos = excluded.avisar_acima_pontos, altas_seguidas = excluded.altas_seguidas, teto_dia_centavos = excluded.teto_dia_centavos,
                gerente_manda = excluded.gerente_manda, mandar_por = excluded.mandar_por, responder_em = excluded.responder_em, cotar_com = excluded.cotar_com,
+               cobrar_de_centavos = excluded.cobrar_de_centavos, pedir_licenca = excluded.pedir_licenca,
                versao = x.versao + 1, quem_id = excluded.quem_id, quem_nome = excluded.quem_nome, updated_at = excluded.updated_at`);
       return { valem: a, de: Object.fromEntries(mudou.map(([chave]) => [chave, antes[chave]])), para: Object.fromEntries(mudou) };
     });
@@ -137,12 +140,15 @@ export class ComprasAjustesService {
       if (agoraVale.versao !== d.versao)
         throw conflito('Os dias de entrega mudaram enquanto você olhava. Confira os de agora e salve de novo.', 'ENTREGA_MUDOU', { entrega: agoraVale });
       await adiantarAConta(tx, u.tenantId, agora);
+      // A hora que muda não mede as entregas de antes dela. A primeira que alguém diz é a que já estava combinada por fora.
       await tx.execute(sql`
         insert into compra_fornecedor as x (fornecedor_id, tenant_id, dias, entrega_as, pede_ate, versao, quem_id, quem_nome, updated_at)
         values (${fornecedorId}::uuid, ${u.tenantId}::uuid, ${listaPg(novo.dias.map(String))}::smallint[], ${novo.entregaAs}::time, ${novo.pedeAte}::time, 1,
                 ${u.colaboradorId ?? null}::uuid, ${u.nome ?? null}, ${agora.toISOString()}::timestamptz)
         on conflict (fornecedor_id) do update
            set dias = excluded.dias, entrega_as = excluded.entrega_as, pede_ate = excluded.pede_ate, versao = x.versao + 1,
+               entrega_as_desde = case when x.entrega_as is distinct from excluded.entrega_as and x.entrega_as is not null
+                                       then excluded.updated_at else x.entrega_as_desde end,
                quem_id = excluded.quem_id, quem_nome = excluded.quem_nome, updated_at = excluded.updated_at`);
       return agoraVale;
     });

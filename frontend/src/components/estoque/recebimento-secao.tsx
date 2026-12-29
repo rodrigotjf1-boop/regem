@@ -1,13 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Eye, Pencil, Plus } from 'lucide-react';
-import { api, getCategoria, podePerm, podeVerFinanceiro } from '@/lib/api';
+import { Check, ClipboardList, Eye, Pencil, Plus } from 'lucide-react';
+import { api, getCategoria, handleApiError, podePerm, podeVerFinanceiro } from '@/lib/api';
+import { semFraseInterna } from '@/lib/api-compras-prontas';
+import { corpoDaNota, porQueNaoEntra } from '@/lib/destilado';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { RecebimentoForm } from '@/components/recebimento/recebimento-form';
+import { abertaAinda, doDocumento, type DiferencaNaLista } from '@/lib/diferencas-da-entrega';
 import { mensagemDaConfirmacao, notaParecida, seloDaValidadeNaNota } from '@/lib/recebimento-avulso';
 import {
   SITUACOES_DO_RECEBIMENTO, acoesDoRecebimento, linhaDaNota, linhaDoPedido, ordenarRecebimentos, seloDoRecebimento, textoDaDivergencia,
@@ -15,6 +18,8 @@ import {
 } from '@/lib/recebimento-lista';
 import { nomeDeApoio, nomeDeCompra } from '@/lib/produto-compra';
 import { ConferirCompra } from './compra-conferir';
+import { DestiladosDaNota } from './destilado/destilados-da-nota';
+import { faltaODestilado, useEntradaDoDestilado } from './destilado/usar-entrada-do-destilado';
 import { GavetaDoDocumento } from './movimentacoes/gaveta-do-documento';
 import { GerarListaDoQueFaltou, VerItensDaCompra } from './compra-itens';
 import {
@@ -29,14 +34,23 @@ import {
 type Linha = LinhaDoRecebimento;
 const ORIGEM = { pedido: 'Pedido', nota: 'Nota avulsa' } as const;
 const SITUACOES: Situacao<Linha>[] = SITUACOES_DO_RECEBIMENTO;
-const DIVERGENCIA: Record<string, string> = { ok: 'ok', parcial: 'parcial / faltou', nao_veio: 'não veio', danificado: 'danificado', excedente: 'excedente' };
+const DIVERGENCIA: Record<string, string> = {
+  ok: 'ok', parcial: 'parcial / faltou', nao_veio: 'não veio', danificado: 'danificado', excedente: 'excedente', validade_curta: 'validade curta', item_trocado: 'veio outro produto',
+};
 const ID_TITULO = 'recebimento-titulo';
+export const ID_DO_RECEBIMENTO = ID_TITULO;
+const SEM_DIFERENCAS: readonly DiferencaNaLista[] = [];
 
 // Aba Recebimento: TUDO o que chega na loja, numa lista só (decisão do dono, 10/10/2026) — os pedidos
 // de compra que aguardam conferência (e os já conferidos no período) e as notas avulsas. O pedido se
 // confere aqui, com o marcador e os valores da nota (`compra-conferir.tsx`); a nota avulsa abre na
 // gaveta e confirmar pede a confirmação num diálogo (é o passo que entra no estoque e gera a conta).
-export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { itens: any[]; fornecedores: any[]; aoMudarEstoque: () => void }) {
+export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque, diferencas = SEM_DIFERENCAS, aoVerDiferenca }: {
+  itens: any[]; fornecedores: any[]; aoMudarEstoque: () => void;
+  /** O que chegou diferente do pedido ou da nota (compras prontas): a linha recebida que tem uma abre a gaveta dela. */
+  diferencas?: readonly DiferencaNaLista[];
+  aoVerDiferenca?: (id: string) => void;
+}) {
   const [lista, setLista] = useState<Linha[] | null>(null);
   const [erro, setErro] = useState('');
   const [periodo, setPeriodo] = useState<string>(PERIODO_PADRAO);
@@ -47,6 +61,10 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
   const [novo, setNovo] = useState(false);
   const [confirmar, setConfirmar] = useState<any>(null);
   const [confirmando, setConfirmando] = useState(false);
+  // A bebida destilada da nota que se confirma entra com a chave, as fotos e o lote, ou volta ao vendedor (mig 635).
+  const bebida = useEntradaDoDestilado('recebimento', confirmar?.id ?? null);
+  const temBebida = bebida.linhas.length > 0;
+  const [erroDaBebida, setErroDaBebida] = useState('');
   const [ver, setVer] = useState<any>(null);
   // Pedido aberto para conferir, para ver os itens ou para gerar o pedido do que faltou.
   const [conferindo, setConferindo] = useState<any>(null);
@@ -87,18 +105,25 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
   // duas contas a pagar. O servidor recusa a segunda, mas o botão não pode nem deixar tentar.
   async function confirmarRecebimento() {
     if (!confirmar || confirmando) return;
+    const falta = bebida.linhas.filter((l) => !bebida.devolvidas.includes(l.linhaId)).map((l) => porQueNaoEntra(l.nome, bebida.provas[l.linhaId])).find(Boolean);
+    setErroDaBebida(falta ?? '');
+    if (falta) return;
     setConfirmando(true);
     try {
-      const r: any = await api.confirmarRecebimento(confirmar.id);
+      const r: any = await api.confirmarRecebimento(confirmar.id, corpoDaNota(bebida.linhas, bebida.provas, bebida.devolvidas));
       // A frase pelo que o servidor gravou (EST-R2-19): com zero entradas, nada mudou no estoque.
-      toast.success(mensagemDaConfirmacao(r?.entradas));
+      toast.success(mensagemDaConfirmacao(r?.entradas, r?.devolvidas));
       setConfirmar(null);
       await carregar();
       // O botão "Confirmar" da linha deixou de existir: o foco vai para o título.
       document.getElementById(ID_TITULO)?.focus();
       aoMudarEstoque();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao confirmar');
+      // A recusa da bebida diz o produto e o que falta: fica no diálogo, ao lado do que a pessoa vai corrigir.
+      if (temBebida || faltaODestilado(e)) {
+        setErroDaBebida(handleApiError(semFraseInterna(e), 'Não consegui confirmar agora. Tente de novo.'));
+        if (faltaODestilado(e)) bebida.reler();
+      } else toast.error(e instanceof Error ? e.message : 'Erro ao confirmar');
     } finally {
       setConfirmando(false);
     }
@@ -122,6 +147,11 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
   const podeConfirmar = ['presidente', 'gerente', 'suporte'].includes(getCategoria() ?? '') && podePerm('estoque', 'editar');
   const podeConferirPedido = podePerm('estoque', 'editar');
   const podeGerarPedido = gestao && podePerm('estoque', 'criar');
+  // A que mais pede alguém vem primeiro; as outras da mesma entrega aparecem dentro da gaveta.
+  const verDiferenca = (r: Linha): Acao<Linha>[] => {
+    const [primeira] = r.recebido ? doDocumento(diferencas, r.tipo, r.id) : SEM_DIFERENCAS;
+    return primeira && aoVerDiferenca ? [{ rotulo: 'Ver a diferença', icone: ClipboardList, aoClicar: () => aoVerDiferenca(primeira.id), tom: abertaAinda(primeira) ? 'primaria' : undefined }] : [];
+  };
   const prazo = (r: Linha) => {
     if (!r.data) return 'sem data marcada';
     const d = diasAte(r.data);
@@ -187,18 +217,19 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
               },
             },
           ]}
-          acoes={(r) =>
+          acoes={(r) => [
+            ...verDiferenca(r),
             // As ações pelo estado que o SERVIDOR devolveu (EST-R1-84): "Corrigir" só existe com conferência.
-            acoesDoRecebimento(r, { conferirPedido: podeConferirPedido, confirmarNota: podeConfirmar }).map((a): Acao<Linha> =>
+            ...acoesDoRecebimento(r, { conferirPedido: podeConferirPedido, confirmarNota: podeConfirmar }).map((a): Acao<Linha> =>
               a === 'conferir'
                 ? { rotulo: 'Conferir', icone: Check, aoClicar: (x: Linha) => abrirPedido(x, 'conferir'), tom: 'primaria' as const }
                 : a === 'confirmar'
-                  ? { rotulo: 'Confirmar', icone: Check, aoClicar: (x: Linha) => setConfirmar(x.bruto), tom: 'primaria' as const }
+                  ? { rotulo: 'Confirmar', icone: Check, aoClicar: (x: Linha) => { setErroDaBebida(''); setConfirmar(x.bruto); }, tom: 'primaria' as const }
                   : a === 'ver'
                     ? { rotulo: 'Ver', icone: Eye, aoClicar: (x: Linha) => (x.tipo === 'pedido' ? abrirPedido(x, 'ver') : setVer(x.bruto)) }
                     : { rotulo: 'Corrigir', icone: Pencil, aoClicar: (x: Linha) => setCorrigindo({ tipo: x.tipo, id: x.id }) },
-            )
-          }
+            ),
+          ]}
         />
       )}
       {filtrando && linhas.length > 0 && (
@@ -209,7 +240,8 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
         <RecebimentoForm fornecedores={fornecedores} itens={itens} onCancel={() => setNovo(false)} onCreated={() => { setNovo(false); carregar(); }} />
       )}
       {conferindo && (
-        <ConferirCompra lista={conferindo} aoFechar={() => setConferindo(null)}
+        // Com as diferenças ligadas, cada item precisa dizer de quem veio: é a ele que a loja cobra.
+        <ConferirCompra lista={conferindo} fornecedores={aoVerDiferenca ? fornecedores : undefined} aoFechar={() => setConferindo(null)}
           aoReceber={async (itensComFalta) => {
             const recebidoAgora = conferindo;
             setConferindo(null);
@@ -229,7 +261,8 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
           aoGerar={async () => { setFaltou(null); await carregar(); document.getElementById(ID_TITULO)?.focus(); }} />
       )}
       {confirmar && (
-        <Dialogo alerta titulo="Confirmar o recebimento" aoFechar={() => setConfirmar(null)}
+        // Com a bebida, o diálogo tem campos: fica largo, e um toque fora não apaga o que já foi mostrado.
+        <Dialogo alerta={!temBebida} largura={temBebida ? 'lg' : undefined} fecharNoFundo={!temBebida} titulo="Confirmar o recebimento" aoFechar={() => setConfirmar(null)}
           rodape={
             <>
               <Button type="button" variant="outline" data-foco-inicial onClick={() => setConfirmar(null)} disabled={confirmando}>Cancelar</Button>
@@ -252,6 +285,8 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
             <p className="rounded-md border-l-4 border-info bg-info/10 px-3 py-2">
               A quantidade recebida entra no estoque, os lotes com validade são criados e a conta a pagar do fornecedor é gerada. Para corrigir depois, use "Corrigir" na linha da nota: pede a senha de quem libera.
             </p>
+            <DestiladosDaNota bebida={bebida} temOutros={Number(confirmar.itens) > bebida.linhas.length} ocupado={confirmando} aoMexer={() => setErroDaBebida('')} />
+            {erroDaBebida && <p role="alert" className="break-words rounded-md bg-destructive/10 px-3 py-2 font-medium">{erroDaBebida}</p>}
           </div>
         </Dialogo>
       )}
@@ -333,7 +368,9 @@ function VerRecebimento({ resumo, aoFechar }: { resumo: any; aoFechar: () => voi
                           return selo ? <span className="font-sans"><Selo tom={selo.tom} quebrar>{selo.texto}</Selo></span> : '—';
                         })()}
                       </td>
-                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Conferência</RotuloNaLinha>{i.divergencia && i.divergencia !== 'ok' ? <Selo tom="critico">{DIVERGENCIA[i.divergencia] ?? i.divergencia}</Selo> : <Selo tom="ok">ok</Selo>}</td>
+                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Conferência</RotuloNaLinha>{i.divergencia && i.divergencia !== 'ok' ? <Selo tom="critico">{DIVERGENCIA[i.divergencia] ?? i.divergencia}</Selo> : <Selo tom="ok">ok</Selo>}
+                        {i.obs && <span className={`mt-0.5 block break-words text-xs ${texto2}`}>{i.obs}</span>}
+                      </td>
                     </tr>
                   ))}
                   {itens.length === 0 && <tr className="block sm:table-row"><td colSpan={5} className={`block px-3 py-6 text-center sm:table-cell ${texto2}`}>Sem itens.</td></tr>}

@@ -7,6 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { lerPratos } from '../fichas/custo-do-prato';
 import { carregarEstruturaDasFichas } from '../fichas/fichas-carga';
+import { somarDias } from '../perfil-cliente/calendario-regra';
 import { somarMeses } from '../vencimento-regras/vencimento-regras';
 import { lerAjuste, reguaDe } from './compras-ajustes.service';
 import { agoraNaLoja, exigirLigada, exigirLojas, exigirValores, naAuditoria, naoAchei, recusa, UUID, type Loja } from './compras-prontas.comum';
@@ -14,6 +15,8 @@ import { parecidosNaConab, procurarNaConab } from './conab';
 import { lerUso } from './consumo-do-insumo.leitura';
 import { BuscarNoMercadoDto, DePropositoDto, LigarAoMercadoDto } from './dto/compras-prontas.dto';
 import { lerIdsDosInsumos, lerInsumosDoPreco, type InsumoDoPreco } from './insumos-da-loja.leitura';
+import type { Situacao } from './preco-do-insumo';
+import { avisoDoPreco } from './preco-do-insumo.textos';
 import {
   estadoDoMercado, lerCatalogo, lerGastoDoMes, lerMercado, lerNotas, lerUfs, chaveDoMercado, type EstadoDoMercado, type ProdutoDoMercado, type ProdutoPublicado,
 } from './precos-do-insumo.leitura';
@@ -25,6 +28,13 @@ import { arred, mediaDaSemana, usoPorDia } from './quanto-pedir';
 
 /** De onde e de quando são os preços desta leitura. `loja` nula: todas as lojas da empresa. */
 type Onde = { lojas: Loja[]; loja: Loja | null; hoje: string; estado: EstadoDoMercado };
+/** O que a mudança fez nos pratos que levam este insumo. */
+type NosPratos = (insumo: InsumoDoPreco, precos: { antes: number; agora: number }) => PratosNaGaveta | null;
+
+/** O preço que mudou nestes dias, para o aviso: a frase da faixa e a mesma gaveta que a pessoa abre. */
+export type PrecoParaAvisar = { situacao: SituacaoQueAvisa; dia: string; aviso: string; gaveta: PrecoNaGaveta };
+type SituacaoQueAvisa = 'subiu' | 'aos_poucos' | 'barato';
+const queAvisa = (s: Situacao): s is SituacaoQueAvisa => s === 'subiu' || s === 'aos_poucos' || s === 'barato';
 
 /** Quantos a busca na Conab mostra de uma vez. */
 const ACHADOS = 20;
@@ -65,10 +75,38 @@ export class PrecosService {
     const comparados = precosComparados(p);
     const [uso, pratos, propostas] = await Promise.all([
       comparados ? this.usoPorDia(u.tenantId, onde, itemId, semanas) : null,
-      comparados ? this.pratos(u.tenantId, onde, insumo, comparados) : null,
+      comparados ? this.nosPratos(u.tenantId, onde).then((conta) => conta(insumo, comparados)) : null,
       insumo.mercado.fonte === null && onde.estado.uf ? lerCatalogo(this.db, onde.estado.uf, onde.hoje).then((c) => parecidosNaConab(c)(insumo.nomes)) : [],
     ]);
-    return naGavetaDoPreco(p, q, { usoPorDia: uso, pratos, propostas, diaDe: (em) => agoraNaLoja(onde.loja?.fuso ?? null, new Date(em)).dia });
+    return naGavetaDoPreco(p, q, { usoPorDia: uso, pratos, propostas, diaDe: this.diaNaLoja(onde) });
+  }
+
+  /**
+   * Os que pedem um olhar nesta loja e têm nota destes últimos dias, o que mais pesa no gasto na frente. É para os avisos: não há pessoa pedindo,
+   * e quem os entrega só os leva a quem vê valores.
+   */
+  async paraAvisar(tenantId: string, loja: Loja, o: { dias: number; ate: number }, agora = new Date()): Promise<PrecoParaAvisar[]> {
+    exigirLigada();
+    const onde = await this.nasLojas(tenantId, [loja], agora);
+    const { olhados, q, semanas } = await this.olhar(tenantId, onde, await lerInsumosDoPreco(this.db, tenantId, loja));
+    const desde = somarDias(onde.hoje, -o.dias);
+    const novos = naOrdem(olhados)
+      .flatMap((p) => {
+        const [situacao, dia] = [p.situacoes[0], p.notas[p.notas.length - 1].dia];
+        return queAvisa(situacao) && dia >= desde ? [{ p, situacao, dia }] : [];
+      })
+      .slice(0, o.ate);
+    if (!novos.length) return [];
+    const nosPratos = await this.nosPratos(tenantId, onde);
+    const prontos: PrecoParaAvisar[] = [];
+    for (const { p, situacao, dia } of novos) {
+      const comparados = precosComparados(p);
+      const usoPorDia = comparados ? await this.usoPorDia(tenantId, onde, p.insumo.id, semanas) : null;
+      const pratos = comparados ? nosPratos(p.insumo, comparados) : null;
+      const gaveta = naGavetaDoPreco(p, q, { usoPorDia, pratos, propostas: [], diaDe: this.diaNaLoja(onde) });
+      prontos.push({ situacao, dia, aviso: avisoDoPreco(situacao, p) ?? gaveta.topo.titulo, gaveta });
+    }
+    return prontos;
   }
 
   // ── O produto da Conab: a pessoa procura, confirma ou diz que não tem ────────
@@ -144,9 +182,14 @@ export class PrecosService {
   private async onde(u: AuthUser, unidade: string | null, agora: Date): Promise<Onde> {
     exigirLigada();
     exigirValores(u);
-    const lojas = await exigirLojas(this.db, u, unidade);
+    return this.nasLojas(u.tenantId, await exigirLojas(this.db, u, unidade), agora);
+  }
+  private async nasLojas(tenantId: string, lojas: Loja[], agora: Date): Promise<Onde> {
     const loja = lojas.length === 1 ? lojas[0] : null;
-    return { lojas, loja, hoje: agoraNaLoja(loja?.fuso ?? null, agora).dia, estado: estadoDoMercado(await lerUfs(this.db, u.tenantId, lojas)) };
+    return { lojas, loja, hoje: agoraNaLoja(loja?.fuso ?? null, agora).dia, estado: estadoDoMercado(await lerUfs(this.db, tenantId, lojas)) };
+  }
+  private diaNaLoja(onde: Onde): (em: string) => string {
+    return (em) => agoraNaLoja(onde.loja?.fuso ?? null, new Date(em)).dia;
   }
 
   private async achar(u: AuthUser, onde: Onde, itemId: string): Promise<InsumoDoPreco> {
@@ -186,14 +229,15 @@ export class PrecosService {
     return uso ? mediaDaSemana(uso) : null;
   }
 
-  private async pratos(tenantId: string, onde: Onde, insumo: InsumoDoPreco, precos: { antes: number; agora: number }): Promise<PratosNaGaveta | null> {
+  /** Lê as fichas, os custos e os pratos uma vez; a conta de cada insumo sai dali, sem voltar ao banco. */
+  private async nosPratos(tenantId: string, onde: Onde): Promise<NosPratos> {
     const [estrutura, custos, pratos] = await Promise.all([
       carregarEstruturaDasFichas(this.db, tenantId),
       lerCustosMedios(this.db, tenantId),
       lerPratos(this.db, tenantId, onde.loja && !onde.loja.sozinha ? onde.loja.id : null),
     ]);
-    return pratosQueMudaram({
-      estrutura, pratos, insumo, ...precos, custoDe: (id) => custos(id, onde.loja?.id ?? null), lojas: new Map(onde.lojas.map((l) => [l.id, l.nome])),
-    });
+    const lojas = new Map(onde.lojas.map((l) => [l.id, l.nome]));
+    return (insumo, { antes, agora }) =>
+      pratosQueMudaram({ estrutura, pratos, insumo, antes, agora, custoDe: (id) => custos(id, onde.loja?.id ?? null), lojas });
   }
 }

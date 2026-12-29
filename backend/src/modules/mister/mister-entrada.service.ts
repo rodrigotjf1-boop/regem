@@ -22,6 +22,7 @@ import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 import { PROCEDIMENTOS_DA_ESCALA } from './mister-escala';
 import { ehDaAgenda } from './mister-agenda';
 import { ehDasContas } from './mister-contas';
+import { ehDasCompras, lerEnviar, PROCEDIMENTO_DE_MANDAR } from './mister-compras';
 import type { ListaLida } from './mister-lista';
 import { PREFIXO_DE_CALAR } from './mister-meus-avisos';
 import { AgentesService, OndeAge } from '../agentes/agentes.service';
@@ -113,10 +114,11 @@ const MENSAGEM_VELHA_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * ERR-648 (rodada 7, MIS-A-09): a autorização que só QUEM PEDIU decide (a mesma regra do `responder` das propostas): a ação, o
- * plano, o pedido ao presidente, a tarefa pelo mapa, as contas a pagar e a guia da agenda. As outras (os avisos), só o presidente.
+ * plano, o pedido ao presidente, a tarefa pelo mapa, as contas a pagar, a guia da agenda e a mensagem ao fornecedor. As outras (os avisos), só
+ * o presidente.
  */
 export function decididaPorQuemPediu(procedimento: unknown): boolean {
-  return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || ehDaAgenda(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
+  return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || ehDaAgenda(procedimento) || ehDasCompras(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
 }
 
 /** M3a (versão 3 do protótipo): a foto ou o documento que chegou na conversa. O arquivo se baixa pelo `id` da Meta. */
@@ -246,6 +248,8 @@ export type Desfecho =
   | 'limite_de_midia'
   /** Versão 10, C5: o áudio era o PIN falado (conferido pelo código; nada seguiu para a fila nem para a IA). */
   | 'pin_falado'
+  /** As compras (fase F5): "enviar 4" digitado, em resposta à mensagem que o Regem mostrou. Conferido pelo código, sem a IA. */
+  | 'enviar_digitado'
   /** Fase 3 dos agentes: o Mister estava parado. Sem resposta, e a mensagem não é respondida depois. */
   | 'mister_parado'
   /** O leitor de fotos estava parado: nada foi lido. `foto_parada_avisada` é gravado quando ele volta e a pessoa é avisada. */
@@ -325,6 +329,26 @@ export class MisterEntradaService {
   private pinFalado: ((quem: QuemMandou, midia: MidiaDoMister, wamid: string | null) => Promise<'tratado' | null>) | null = null;
   registrarPinFalado(tratar: (quem: QuemMandou, midia: MidiaDoMister, wamid: string | null) => Promise<'tratado' | null>): void {
     this.pinFalado = tratar;
+  }
+
+  /**
+   * As compras (fase F5): quem trata o "enviar 4" que a pessoa DIGITOU depois de ver a mensagem ao fornecedor. Devolve se a frase era resposta
+   * a ela; senão, segue como pergunta.
+   */
+  private enviar: ((texto: string, quem: QuemTocou) => Promise<boolean>) | null = null;
+  registrarEnviar(tratar: (texto: string, quem: QuemTocou) => Promise<boolean>): void {
+    this.enviar = tratar;
+  }
+  /** Só a frase sozinha chega a quem trata: "pode mandar o 4", o áudio e o texto encaminhado são conversa. */
+  private async enviou(texto: string, quem: QuemTocou): Promise<boolean> {
+    if (!this.enviar || !lerEnviar(texto)) return false;
+    try {
+      return await this.enviar(texto, quem);
+    } catch (err: any) {
+      // Sem saber a que a frase responde, ela segue como pergunta: a IA mostra a mensagem de novo. O erro do banco traz a consulta com os dados.
+      this.logger.error(`mister: o "enviar" de ${mascarar(quem.telefone)} não foi tratado — ${String(err?.code ?? err?.name ?? 'erro')}`);
+      return false;
+    }
   }
 
   constructor(
@@ -454,6 +478,8 @@ export class MisterEntradaService {
             left join perfil_acesso pa on pa.id = co.perfil_acesso_id
             left join mister_conversa cv on cv.telefone = ${tel}
            where p.situacao = 'proposta' and p.nivel = 'botao' and p.vence_em > now()
+             -- A mensagem ao fornecedor não tem botão nem "1": a pessoa digita a frase.
+             and p.procedimento <> ${PROCEDIMENTO_DE_MANDAR}
              and not exists (select 1 from mister_conversa c
                               where c.telefone = ${tel} and c.perguntada_em > now() - make_interval(mins => ${PENDENTE_VALE_MIN}))
            order by p.criada_em desc
@@ -972,6 +998,8 @@ export class MisterEntradaService {
     }
     const comando = await this.comandoDosAvisos(tel, v, texto, 'whatsapp');
     if (comando) return { desfecho: comando, tenantId: v.tenantId };
+    const daConversa = { tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, empresa: v.empresa };
+    if (!midia && (await this.enviou(texto, { telefone: tel, vinculos: [daConversa], wamid }))) return { desfecho: 'enviar_digitado', tenantId: v.tenantId };
     if (!texto.trim()) {
       // Mensagem sem texto (áudio, foto, figurinha, reação): o Mister diz que só lê texto, no máximo uma vez a cada
       // meia hora (gravação condicional; o relógio é a coluna `provisoria_em` da conversa).
@@ -1030,6 +1058,12 @@ export class MisterEntradaService {
 
   /** O mesmo comando escrito na conversa da tela: o que ele responde, ou null quando o texto não é comando. */
   async comandoPelaTela(quem: QuemTocou, texto: string): Promise<Resposta[] | null> {
+    if (lerEnviar(texto)) {
+      // Parado, nada sai: a tela diz isso, como a qualquer mensagem.
+      if (await this.misterParado(quem.vinculos[0])) return null;
+      const { valor, respostas } = await this.numero.comEco(quem.telefone, () => this.enviou(texto, quem));
+      return valor ? respostas : null;
+    }
     if (!ehPararAvisos(texto) && !ehVoltarAvisos(texto)) return null;
     const meu = quem.vinculos[0];
     const v = (await this.vinculosDoTelefone(quem.telefone)).find((x) => x.tenantId === meu.tenantId && x.colaboradorId === meu.colaboradorId);

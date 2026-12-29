@@ -54,6 +54,12 @@ export class CreateItemDto {
   @IsIn(['sim', 'nao'], { message: 'Contém álcool: responda sim, não ou deixe sem resposta.' })
   alcool?: 'sim' | 'nao' | null;
 
+  // Destilado (mig 635): cachaça, gin, vodca, uísque, rum e licor. Só vale no produto que contém álcool; `null` = ninguém disse; ausente
+  // mantém. Com 'sim', o produto só entra no estoque com a chave da nota.
+  @IsOptional()
+  @IsIn(['sim', 'nao'], { message: 'Destilado: responda sim, não ou deixe sem resposta.' })
+  destilado?: 'sim' | 'nao' | null;
+
   // "Conferi com o rótulo novo" (mig 628): a pessoa olhou o rótulo da marca ou do fornecedor que entrou, e a marcação vale para ele.
   @IsOptional()
   @IsBoolean()

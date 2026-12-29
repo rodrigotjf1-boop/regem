@@ -1,3 +1,4 @@
+import { nomeDoAnexo } from './anexo-do-servidor';
 import { baseDaApi } from './origem-api';
 import { VERSAO_DA_TELA } from './versao-da-tela';
 import type { CanalConferido, FotosDaLoja, RespostaDaConferencia, TipoConferido } from './conferencia-apps';
@@ -14,6 +15,7 @@ import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
 import type { ModoDaMontagem, Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
 import type { EstadoDaConversa, FalaDaConversa, LeituraDaConversa } from './conversa-da-escala';
+import type { CorpoDoDestilado, EntradaDoDestilado, SuspeitaDoDestilado } from './destilado';
 import { ofertasNoFormato, type Oferta } from './oferta-ao-prestador';
 import {
   camposDaConsulta,
@@ -988,6 +990,34 @@ export const api = {
     req(`/compras/listas/${id}`, { method: 'DELETE' }),
   receberCompra: (id: string, body: unknown) =>
     req(`/compras/listas/${id}/receber`, { method: 'POST', body: JSON.stringify(body) }),
+  // A bebida destilada (mig 635), na nuvem e no servidor da loja: o que a entrada precisa mostrar, e o que juntar da que ficou separada.
+  destiladosDaEntrada: (tipo: 'compra' | 'recebimento', id: string) =>
+    req(`/estoque/destilados/entrada?tipo=${tipo}&id=${encodeURIComponent(id)}`) as Promise<EntradaDoDestilado>,
+  suspeitaDoDestilado: (itemId: string, entrada?: string) =>
+    req(`/estoque/destilados/${encodeURIComponent(itemId)}${entrada ? `?entrada=${encodeURIComponent(entrada)}` : ''}`) as Promise<SuspeitaDoDestilado>,
+  /** A pasta em PDF desce com a sessão: um link sozinho não a leva. */
+  pastaDaSuspeita: async (itemId: string, entrada?: string): Promise<{ blob: Blob; nome: string }> => {
+    const token = getJwt();
+    const semRede = (): never => {
+      throw new ApiError({ status: 0, code: 'NETWORK', message: 'Sem conexão com o servidor. Verifique a internet.' });
+    };
+    const res = await fetch(`${apiBase()}/estoque/destilados/${encodeURIComponent(itemId)}/pasta${entrada ? `?entrada=${encodeURIComponent(entrada)}` : ''}`, {
+      credentials: ehEdge() ? 'same-origin' : 'include',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(getUnidadeAtual() ? { 'X-Unidade-Id': getUnidadeAtual() as string } : {}),
+      },
+    }).catch(semRede);
+    if (res.status === 401) {
+      sessaoExpirou();
+      throw new Error('Sessão expirada. Entre novamente.');
+    }
+    if (!res.ok) {
+      const j = (await res.json().catch(() => ({}))) as { message?: unknown };
+      throw new Error(res.status < 500 && typeof j?.message === 'string' ? j.message : 'Não consegui montar a pasta agora.');
+    }
+    return { blob: await res.blob().catch(semRede), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? 'bebida-separada.pdf' };
+  },
   compraLista: (id: string) => req(`/compras/listas/${id}`),
   // "Informar a validade" da linha recebida com "não sei" (P1 de "Pedidos e recebimento", mig 504).
   informarValidadeCompra: (listaId: string, itemId: string, body: { validade?: string; validadeIndefinida?: boolean }) =>
@@ -1065,6 +1095,9 @@ export const api = {
       valor: string | null;
       mudou: boolean;
     }>,
+  // "Pausar os N produtos" da bebida separada para conferência (mig 635): cada um nos canais que a prévia mostrou, numa gravação só.
+  pausarVarios: (produtos: { id: string; canais: string[] }[]) =>
+    req('/produtos/pausar-varios', { method: 'POST', body: JSON.stringify({ produtos }) }) as Promise<{ mudaram: { id: string; canais: string[] }[]; jaPausados: number }>,
   pausaDoCanal: (id: string, canal: string, pausado: boolean) =>
     req(`/produtos/${id}/pausa-canal`, { method: 'PUT', body: JSON.stringify({ canal, pausado }) }) as Promise<{
       canal: string;
@@ -3340,8 +3373,9 @@ export const api = {
   recebimento: (id: string) => req(`/recebimentos/${id}`),
   criarRecebimento: (body: Record<string, unknown>) =>
     req('/recebimentos', { method: 'POST', body: JSON.stringify(body) }),
-  confirmarRecebimento: (id: string) =>
-    req(`/recebimentos/${id}/confirmar`, { method: 'POST' }),
+  // Com destilado na nota (mig 635), vai a prova de cada linha dele, ou que ela volta ao vendedor; sem nenhum, a chamada é a de sempre, sem corpo.
+  confirmarRecebimento: (id: string, destilados: CorpoDoDestilado[] = []) =>
+    req(`/recebimentos/${id}/confirmar`, { method: 'POST', ...(destilados.length ? { body: JSON.stringify({ destilados }) } : {}) }),
   lotes: () => req('/lotes'),
   etiquetas: () => req('/etiquetas'),
   turnos: () => req('/turnos'),

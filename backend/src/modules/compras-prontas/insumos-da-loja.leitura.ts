@@ -28,7 +28,7 @@ export type InsumoDaLoja = {
 export const marcasDe = (v: unknown): string[] => (Array.isArray(v) ? v.map((m) => String(m ?? '').trim()).filter(Boolean) : []);
 
 /** As embalagens do cadastro. O insumo é o `i` da consulta de fora. */
-const sqlConversoes = (tenantId: string): SQL => sql`
+export const sqlConversoes = (tenantId: string): SQL => sql`
              coalesce((select jsonb_agg(jsonb_build_object('unidadeDe', c.unidade_de, 'fator', c.fator, 'unidadePara', c.unidade_para) order by c.created_at, c.id)
                          from item_conversao c where c.tenant_id = ${tenantId}::uuid and c.item_id = i.id), '[]'::jsonb)`;
 
@@ -113,6 +113,44 @@ export async function lerInsumosDoPreco(ex: Executor, tenantId: string, loja: Pi
     mercado: { fonte: l.mercado_fonte ?? null, chave: l.mercado_chave ?? null, nome: l.mercado_nome ?? null, quem: l.mercado_por_nome ?? null, em: l.mercado_em ?? null },
     umSo: l.um_so_ate ? { ate: l.um_so_ate, quem: l.um_so_por_nome ?? null, em: l.um_so_em ?? null } : null,
   }));
+}
+
+// ─── O nome e a categoria ────────────────────────────────────────────────────
+
+/** A categoria do cadastro; a escrita à mão, de antes dela, só sem a outra. O insumo é o `i` da consulta de fora. */
+const COM_A_CATEGORIA = sql`left join categoria_item cat on cat.id = i.categoria_item_id and cat.tenant_id = i.tenant_id and cat.deleted_at is null`;
+const CATEGORIA = sql`coalesce(cat.nome, nullif(btrim(i.categoria), ''))`;
+
+/** O nome da ficha, o comercial e a categoria destes insumos: por eles se vê o que é de plástico. */
+export async function lerNomesECategoria(ex: Executor, tenantId: string, so: readonly string[]): Promise<Map<string, { nomes: string[]; categoria: string | null }>> {
+  if (!so.length) return new Map();
+  const lidos = linhas(
+    await ex.execute(sql`
+      select i.id::text as id, i.nome, nullif(btrim(i.nome_comercial), '') as comercial, ${CATEGORIA} as categoria
+        from item_estoque i ${COM_A_CATEGORIA}
+       where i.tenant_id = ${tenantId}::uuid and i.id = any(${listaPg(so)}::uuid[])`),
+  );
+  return new Map(lidos.map((i) => [String(i.id), { nomes: [i.comercial, i.nome].filter(Boolean).map(String), categoria: i.categoria ?? null }]));
+}
+
+export type OQueVende = { nome: string; categoria: string | null };
+/** O que cada fornecedor vende à empresa, pelo cadastro: de quem ele é o principal e de quem é mais um. */
+export async function lerOQueVendem(ex: Executor, tenantId: string, fornecedores: readonly string[]): Promise<Map<string, OQueVende[]>> {
+  const mapa = new Map<string, OQueVende[]>();
+  if (!fornecedores.length) return mapa;
+  const lidos = linhas(
+    await ex.execute(sql`
+      select v.fornecedor::text as fornecedor, coalesce(nullif(btrim(i.nome_comercial), ''), i.nome) as nome, ${CATEGORIA} as categoria
+        from (select i.id as item, i.fornecedor_id as fornecedor from item_estoque i where i.tenant_id = ${tenantId}::uuid and i.fornecedor_id is not null
+              union
+              select l.item_id, l.fornecedor_id from item_fornecedor l where l.tenant_id = ${tenantId}::uuid) v
+        join item_estoque i on i.id = v.item and i.tenant_id = ${tenantId}::uuid and i.deleted_at is null
+        ${COM_A_CATEGORIA}
+       where v.fornecedor = any(${listaPg(fornecedores)}::uuid[])
+       order by lower(coalesce(nullif(btrim(i.nome_comercial), ''), i.nome)), i.id`),
+  );
+  for (const l of lidos) mapa.set(l.fornecedor, [...(mapa.get(l.fornecedor) ?? []), { nome: String(l.nome ?? ''), categoria: l.categoria ?? null }]);
+  return mapa;
 }
 
 /** Os insumos vivos da empresa. */

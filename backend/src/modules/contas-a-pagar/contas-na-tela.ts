@@ -188,6 +188,7 @@ export function eventoNaTela(e: EventoDaConta, o: { eu: string; hoje: string; ve
   const quem = e.quem_id || e.quem_nome ? pessoaNaTela({ por: e.quem_id, nome: e.quem_nome, perfil: e.perfil }, o.eu) : 'Regem';
   const dia = typeof d.dia === 'string' ? diaCurto(d.dia) : null;
   const parte = d.parcial ? ` Foi uma parte da conta${o.veValores && d.valorCentavos != null ? `: R$ ${reais(Number(d.valorCentavos))}` : ''}.` : '';
+  const dePara = o.veValores && d.deCentavos != null && d.paraCentavos != null ? `: de R$ ${reais(Number(d.deCentavos))} para R$ ${reais(Number(d.paraCentavos))}` : '';
   const texto = (() => {
     switch (e.acao) {
       case 'chegou': return `${chegada(String(d.origem ?? 'digitada'), quem)}.${d.jaNasContas ? ' Já estava nas contas: nada foi lançado de novo.' : ''}`;
@@ -220,7 +221,9 @@ export function eventoNaTela(e: EventoDaConta, o: { eu: string; hoje: string; ve
       case 'provas_do_pix': return 'Juntou as provas do Pix num PDF.';
       case 'pediu_devolucao': return 'Pediu a devolução do Pix no banco.';
       case 'golpe_encerrado': return d.voltou === true ? 'O banco devolveu o Pix.' : d.voltou === false ? 'O banco não devolveu o Pix.' : 'O prazo para pedir a devolução do Pix passou.';
-      case 'mudou_na_loja': return `O valor mudou no computador da loja, sem o PIN${o.veValores && d.deCentavos != null && d.paraCentavos != null ? `: de R$ ${reais(Number(d.deCentavos))} para R$ ${reais(Number(d.paraCentavos))}` : ''}.`;
+      case 'mudou_na_loja': return `O valor mudou no computador da loja, sem o PIN${dePara}.`;
+      case 'abateu': return `Abatido o crédito que o fornecedor confirmou, com o PIN de aprovação${dePara}.`;
+      case 'desfez_abatimento': return `O crédito abatido voltou para a conta, com o PIN de aprovação${dePara}.`;
       default: return 'A conta mudou.';
     }
   })();

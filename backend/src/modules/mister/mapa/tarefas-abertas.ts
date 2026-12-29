@@ -95,7 +95,7 @@ function camposDoDiaEspecial(criar: boolean): readonly CampoDaTarefa[] {
 // C4 Onda 1: as opções de cada rota, como os DTOs as aceitam (nomes exatos).
 /** A lista fechada de unidades do estoque (`estoque/unidades.ts`): a mesma que o serviço confere. */
 const UNIDADES: Readonly<Record<string, string>> = Object.fromEntries(UNIDADES_ESTOQUE.map((u) => [u, u]));
-const DIVERGENCIAS = { ok: 'veio certo', parcial: 'veio em parte', nao_veio: 'não veio', danificado: 'veio danificado', excedente: 'veio a mais' } as const;
+const DIVERGENCIAS = { ok: 'veio certo', parcial: 'veio em parte', nao_veio: 'não veio', danificado: 'veio danificado', excedente: 'veio a mais', validade_curta: 'veio com a validade curta', item_trocado: 'veio outro produto' } as const;
 const RECORRENCIAS_DA_CONTAGEM = { diaria: 'todo dia', semanal: 'toda semana', mensal: 'todo mês', avulsa: 'só uma vez' } as const;
 const DECISOES_DA_MANUTENCAO = { manter: 'manter aberto', concluir: 'concluir', excluir: 'descartar' } as const;
 const MOTIVOS_DO_DESPERDICIO = { Validade: 'validade', Preparo: 'preparo', Queda: 'queda', Transporte: 'transporte', Cancelamento: 'cancelamento', Outro: 'outro' } as const;

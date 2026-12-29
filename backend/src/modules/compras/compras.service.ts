@@ -31,6 +31,8 @@ import {
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
+import { gravarProvas, provasDaEntrada } from '../../common/destilado';
+import { ehFotoDaEmpresa } from '../../common/foto-da-empresa';
 import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
 import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
@@ -402,6 +404,8 @@ export class ComprasService {
         validadeObrigatoria: itemEstoque.validadeObrigatoria, // o produto pede a validade no recebimento (mig 504)
         loteCodigo: compraItem.loteCodigo,
         divergencia: compraItem.divergencia,
+        fotoRef: compraItem.fotoRef, // a foto do que veio diferente (mig 635)
+        destilado: sql<boolean>`coalesce(${itemEstoque.destilado} = 'sim', false)`, // a entrada dele pede a chave da nota (mig 635)
         custoPedido: compraItem.custoPedido, // o valor do pedido, quando a nota veio com outro (mig 313)
         fornecedorId: compraItem.fornecedorId, // de onde a linha veio (mig 505); null = o do pedido
         fornecedorNome: fornecedor.nome,
@@ -635,6 +639,12 @@ export class ComprasService {
       // O produto AINDA ATIVO, relido depois da trava (lateral do EST-R1-74): a exclusão que terminou com este recebimento na fila
       // da trava não recebe estoque — 409 `PRODUTO_EXCLUIDO` com o nome, antes da 1ª gravação (o pedido segue aguardando).
       await conferirInsumosVivos(tx, tenantId, queEntram, 'receber o pedido');
+      // DESTILADO SÓ COM A NOTA (mig 635): a linha do produto marcado traz a chave, as fotos, o lote e as duas pessoas, ou a entrada inteira para
+      // aqui, antes da 1ª gravação. O pedido sem produto marcado passa direto.
+      const provas = await provasDaEntrada(
+        tx, tenantId, { origem: 'compra', id },
+        itens.filter((it) => Number(conf.get(it.id)!.qtdRecebida) > 0).map((it) => ({ linhaId: it.id, itemId: it.itemId, prova: conf.get(it.id)!.destilado })),
+      );
 
       // EM DUAS FASES (EST-R1-08, auditoria do Estoque, 29/11/2026): o laço gravava LINHA A LINHA — a conferência da linha, o
       // movimento e o lote, cada um uma ida ao banco (500 linhas = 1.001 escritas, na transação que trava os insumos). Agora a
@@ -675,6 +685,8 @@ export class ComprasService {
         // (o item entra e a validade fica pendente). Nos outros, a data é opcional e o "não sei" não cria pendência.
         // Antes, TODA linha exigia a data ou "indefinida" — e quem não sabia não conseguia receber.
         const produto = produtoDe.get(it.itemId);
+        if (c.fotoRef && !ehFotoDaEmpresa(c.fotoRef, tenantId))
+          throw new BadRequestException({ statusCode: 400, code: 'FOTO_INVALIDA', message: `"${produto?.nomeComercial || produto?.nome}": a foto não veio pelo Regem. Tire de novo.` });
         const obrigatoria = produto?.validadeObrigatoria === true;
         const pendente = obrigatoria && !!c.validadePendente && !c.validade && !c.validadeIndefinida;
         if ([!!c.validade, !!c.validadeIndefinida, !!c.validadePendente].filter(Boolean).length > 1)
@@ -717,7 +729,7 @@ export class ComprasService {
 
         recebidas.push({
           it, c, qtd, custo, custoDaNota, custoDoPedido, mudou, marcaRecebida, pendente,
-          codigo: c.loteCodigo?.trim() || null,
+          codigo: c.loteCodigo?.trim() || provas.get(it.id)?.lote || null, // o lote do rótulo do destilado vale como o do fabricante
           divergencia: c.divergencia ?? this.divergenciaDe(pedida, qtd),
         });
         // EM CENTAVOS (EST-R4-01, auditoria do Estoque, rodada 4): a soma em ponto flutuante com `toFixed(2)` no fim dava R$ 9,99
@@ -745,6 +757,7 @@ export class ComprasService {
             marcaRecebida: null,
             fornecedorId: null,
             divergencia: 'nao_veio',
+            fotoRef: null,
             updatedAt: new Date(),
           })
           .where(and(inArray(compraItem.id, naoVeio), eq(compraItem.tenantId, tenantId)));
@@ -757,16 +770,17 @@ export class ComprasService {
             lote_codigo = v.codigo, marca_recebida = v.marca, fornecedor_id = v.fornecedor,
             custo_unitario = case when v.custo_nota is null then ci.custo_unitario else v.custo_nota end,
             custo_pedido = case when v.custo_nota is null then ci.custo_pedido else v.custo_pedido end,
-            divergencia = v.divergencia, updated_at = now()
+            divergencia = v.divergencia, foto_ref = v.foto, updated_at = now()
           from (values ${sql.join(
             recebidas.map(
               (r) => sql`(${r.it.id}::uuid, ${String(r.qtd)}::numeric, ${r.c.validade ?? null}::date, ${!!r.c.validadeIndefinida}::boolean,
                           ${r.pendente}::boolean, ${r.codigo}::text, ${r.marcaRecebida}::text, ${r.c.fornecedorId ?? null}::uuid,
                           ${r.custoDaNota != null ? String(r.custoDaNota) : null}::numeric,
-                          ${r.custoDaNota != null && r.mudou ? String(r.custoDoPedido) : null}::numeric, ${r.divergencia}::text)`,
+                          ${r.custoDaNota != null && r.mudou ? String(r.custoDoPedido) : null}::numeric, ${r.divergencia}::text,
+                          ${r.c.fotoRef || null}::text)`,
             ),
             sql`, `,
-          )}) as v(id, qtd, validade, indefinida, pendente, codigo, marca, fornecedor, custo_nota, custo_pedido, divergencia)
+          )}) as v(id, qtd, validade, indefinida, pendente, codigo, marca, fornecedor, custo_nota, custo_pedido, divergencia, foto)
           where ci.id = v.id and ci.tenant_id = ${tenantId}`);
 
         // RECEBER DE NOVO (MV-9, frente "Movimentações do estoque"): a linha que já entrou e foi desfeita ("Desfazer o
@@ -853,6 +867,12 @@ export class ComprasService {
           }
           for (const g of grupos.values()) await refazerCustoDaCorrecao(tx, tenantId, g.item, g.unidade, g.ids);
         }
+
+        // A prova de cada destilado, presa à primeira linha da entrada dele no razão (a mesma quando o recebimento é refeito).
+        await gravarProvas(
+          tx, tenantId, { origem: 'compra', id, unidadeId: loja }, atorId ?? null, provas,
+          recebidas.map((r) => ({ linhaId: r.it.id, itemId: r.it.itemId, movimentoId: movDaLinha.get(r.it.id) ?? deNovo.get(r.it.id)!.raiz.id })),
+        );
       }
 
       // CONTA A PAGAR — `compras.receber()` entrava com a mercadoria e não gerava

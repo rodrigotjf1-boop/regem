@@ -45,9 +45,10 @@ export function problemaNosNumeros(linhas: { qtdEsperada: string; qtdRecebida: s
   return null;
 }
 
-/** A frase do aviso depois de confirmar, pelo número de entradas que o servidor gravou. */
-export function mensagemDaConfirmacao(entradas: unknown): string {
+/** A frase do aviso depois de confirmar, pelo número de entradas que o servidor gravou. `devolvidas`: as bebidas que voltaram ao vendedor. */
+export function mensagemDaConfirmacao(entradas: unknown, devolvidas: unknown = 0): string {
   const n = Number(entradas);
+  if (Number(devolvidas) > 0) return `${n > 0 ? `Recebimento confirmado: ${n} ${n === 1 ? 'entrada' : 'entradas'} no estoque.` : 'Nada entrou no estoque.'} Deixe separado o que volta ao vendedor.`;
   if (!Number.isFinite(n)) return 'Recebimento confirmado.';
   if (n <= 0) return 'Recebimento conferido — nenhuma unidade chegou, o estoque não mudou.';
   return `Recebimento confirmado — ${n} ${n === 1 ? 'entrada' : 'entradas'} no estoque.`;
