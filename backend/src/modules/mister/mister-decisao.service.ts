@@ -41,6 +41,7 @@ import { textoDaSugestao } from './mister-padroes';
 import { ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
 import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno } from './mister-avisos-governo';
+import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { AVISOS_OBRIGATORIOS } from './mister-travas';
 
@@ -275,10 +276,11 @@ export class MisterDecisaoService {
         const a = lidos.get(l.ref);
         if (!a) continue;
         // O que caiu no banco não vai à IA sem alguém perguntar (CN-18): da conciliação, só o título. Das certidões e das caixas do governo
-        // (G3), também, com o dia até quando responder faz diferença: é ele que faz a IA falar mais cedo (CG-13).
-        const doGoverno = ehAvisoDoGoverno(a.tipo);
-        const prazo = doGoverno ? a.oPrazo : a.prazo;
-        saida.set(l.id, { titulo: String(a.titulo), detalhe: doGoverno || ehAvisoDaConciliacao(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
+        // (G3), também, com o dia até quando responder faz diferença: é ele que faz a IA falar mais cedo (CG-13). Dos prazos das pessoas
+        // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar.
+        const soOTitulo = ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo);
+        const prazo = soOTitulo ? a.oPrazo : a.prazo;
+        saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
       }
     }
     const sugestoes = doTipo('sugestao');

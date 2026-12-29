@@ -11,6 +11,8 @@ export type AssuntoDoRecado = (typeof ASSUNTOS_DO_RECADO)[number];
 
 /** O único que não fala de ninguém. */
 export const levaNomeDePessoa = (a: AssuntoDoRecado): boolean => a !== 'convencao';
+export const porQuePedePin = (a: AssuntoDoRecado): string =>
+  levaNomeDePessoa(a) ? 'Vai o nome de uma pessoa da equipe. Por isso pede o PIN.' : 'O recado vai em nome da loja. Por isso pede o PIN.';
 
 /** Como o recado aparece em "o que aconteceu". */
 export const NOME_DO_RECADO: Record<AssuntoDoRecado, string> = {

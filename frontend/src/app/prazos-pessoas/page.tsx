@@ -6,6 +6,7 @@ import { getCategoria, getToken } from '@/lib/api';
 import { apiPrazos } from '@/lib/api-prazos-pessoas';
 import { Shell } from '@/components/app-shell/shell';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
+import { ParteGorjeta } from '@/components/gorjeta/parte-gorjeta';
 import { AjustesDosPrazos } from '@/components/prazos-pessoas/ajustes-dos-prazos';
 import { PartePrazos } from '@/components/prazos-pessoas/parte-prazos';
 import { ParteSindicato } from '@/components/prazos-pessoas/parte-sindicato';
@@ -16,20 +17,22 @@ import { Partes } from '@/components/ui/partes';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
-// PESSOAS › PRAZOS E SINDICATO (protótipo `mockups/regem-prazos-das-pessoas.html`; mig 625): os prazos de cada pessoa com as duas datas (a
-// da lei e o último dia seguro) e a convenção que a loja segue. Só na nuvem, com a frente ligada; presidente e gerente (este, só as datas da
-// loja dele, se o presidente deixa). A tela só esconde: quem decide o que cada um recebe é o servidor.
+// PESSOAS › PRAZOS E SINDICATO (protótipo `mockups/regem-prazos-das-pessoas.html`; migs 625 e 636): os prazos de cada pessoa com as duas
+// datas (a da lei e o último dia seguro), a convenção que a loja segue e a gorjeta do mês. Só na nuvem, com a frente ligada; presidente e
+// gerente (este, só a loja dele, se o presidente deixa). A tela só esconde: quem decide o que cada um recebe é o servidor.
 
-type Parte = 'prazos' | 'sindicato' | 'ajustes';
-const PARTES: { key: 'prazos' | 'sindicato'; label: string }[] = [
+type Parte = 'prazos' | 'sindicato' | 'gorjeta' | 'ajustes';
+const PARTES: { key: Exclude<Parte, 'ajustes'>; label: string }[] = [
   { key: 'prazos', label: 'Prazos' },
   { key: 'sindicato', label: 'Sindicato' },
+  { key: 'gorjeta', label: 'Gorjeta' },
 ];
+const ROTULO_DAS_PARTES = 'Partes de Prazos e sindicato';
 const ABRIR_AJUSTES = 'prazos-abrir-ajustes';
 
 function parteDoEndereco(): Parte {
   const p = new URLSearchParams(window.location.search).get('parte');
-  return p === 'sindicato' || p === 'ajustes' ? p : 'prazos';
+  return p === 'sindicato' || p === 'gorjeta' || p === 'ajustes' ? p : 'prazos';
 }
 
 /** Só monta no navegador, depois de o perfil ser conhecido: por isso já nasce com a parte do endereço. */
@@ -43,6 +46,11 @@ function DaGestao({ presidente }: { presidente: boolean }) {
     setParte(p);
     if (p === 'prazos') setAbriuPrazos(true);
     window.history.replaceState(null, '', p === 'prazos' ? window.location.pathname : `${window.location.pathname}?parte=${p}`);
+  };
+  /** O botão que leva a outra parte some com a parte dele: o cursor vai ao nome da que abriu. */
+  const irPara = (p: Parte) => {
+    escolher(p);
+    setTimeout(() => document.querySelector<HTMLElement>(`[aria-label="${ROTULO_DAS_PARTES}"] [aria-pressed="true"]`)?.focus(), 0);
   };
 
   if (acesso.l.tipo === 'lendo') return <SkeletonList rows={3} />;
@@ -65,7 +73,7 @@ function DaGestao({ presidente }: { presidente: boolean }) {
     <>
       {parte !== 'ajustes' && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Partes partes={PARTES} ativa={parte} aoEscolher={escolher} rotulo="Partes de Prazos e sindicato" />
+          <Partes partes={PARTES} ativa={parte} aoEscolher={escolher} rotulo={ROTULO_DAS_PARTES} />
           {presidente && (
             <Button id={ABRIR_AJUSTES} type="button" variant="outline" className="min-h-11" onClick={() => escolher('ajustes')}>
               <Settings className="mr-1.5 h-4 w-4" aria-hidden="true" />
@@ -80,10 +88,12 @@ function DaGestao({ presidente }: { presidente: boolean }) {
         </div>
       )}
       {parte === 'sindicato' && <ParteSindicato />}
+      {parte === 'gorjeta' && <ParteGorjeta aoVerSindicato={() => irPara('sindicato')} />}
       {parte === 'ajustes' && (
         <AjustesDosPrazos
           presidente={presidente}
-          aoVoltar={() => {
+          aoVoltar={(para) => {
+            if (para) return irPara(para);
             escolher('prazos');
             setTimeout(() => document.getElementById(ABRIR_AJUSTES)?.focus(), 0);
           }}

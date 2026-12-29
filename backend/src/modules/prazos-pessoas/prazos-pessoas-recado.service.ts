@@ -15,7 +15,7 @@ import {
 import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
 import { abrirPrazo, lerODia, PrazosPessoasService, type GavetaDoPrazo } from './prazos-pessoas.service';
 import { ehDaGaveta, recadoDoPrazo } from './recado-do-prazo';
-import { levaNomeDePessoa, NOME_DO_RECADO, textoDoRecado, tituloDoRecado, type AssuntoDoRecado, type Recado } from './recados';
+import { NOME_DO_RECADO, porQuePedePin, textoDoRecado, tituloDoRecado, type AssuntoDoRecado, type Recado } from './recados';
 import { CADASTRO_DO_CONTADOR, diaBr } from './textos';
 
 // O RECADO À CONTABILIDADE. O Regem escreve a mensagem com as datas e os números; a pessoa lê, muda se quiser e confirma com o PIN de
@@ -86,15 +86,33 @@ export class PrazosPessoasRecadoService {
     const { pin, pedido, versao, texto, ...alvo } = lerPelaPorta(MandarRecadoDto, corpo);
     const mensagem = texto.trim();
     if (!mensagem) throw recusa('Escreva a mensagem.', 'TEXTO_FALTA');
+    return this.registrar(u, unidade, alvo, { pin, pedido, versao, mensagem }, agora);
+  }
+
+  /** O recado como está pronto, de quem já confirmou com o PIN de aprovação na página do Mister. As conferências são as mesmas (V169). */
+  async mandarAutorizado(u: AuthUser, unidade: string | null, alvo: Alvo, { versao, pedido }: { versao: string; pedido: string }, agora = new Date()): Promise<RecadoMandado> {
+    exigirDisponivel();
+    exigirPresidente(u);
+    return this.registrar(u, unidade, alvo, { pedido, versao }, agora);
+  }
+
+  // ─── Por dentro ────────────────────────────────────────────────────────────────
+
+  /** `mensagem`: o que a pessoa escreveu na tela; sem ela, vai a pronta. `pin`: só quem ainda não o confirmou. */
+  private async registrar(
+    u: AuthUser, unidade: string | null, alvo: Alvo, { pin, pedido, versao, ...dito }: { pin?: string; pedido: string; versao: string; mensagem?: string }, agora: Date,
+  ): Promise<RecadoMandado> {
     return this.comAGaveta(u, unidade, alvo, agora, async () => {
-      if (!(await this.oMesmoToque(this.db, u, alvo, pedido))) {
+      let { mensagem } = dito;
+      if (pin !== undefined && !(await this.oMesmoToque(this.db, u, alvo, pedido))) {
         // Tudo o que impede, antes de gastar uma tentativa do PIN.
         await this.conferir(this.db, u, unidade, alvo, versao, agora);
         await this.pins.conferir(u, `recado:${alvo.assunto}:${alvo.de ?? SEM_CONVENCAO}`, pin);
       }
       const repetido = await naVezDaEmpresa(this.db, u.tenantId, async (tx) => {
         if (await this.oMesmoToque(tx, u, alvo, pedido)) return true;
-        const { evento, hoje, quem, unidadeId, contador } = await this.conferir(tx, u, unidade, alvo, versao, agora);
+        const { evento, hoje, quem, unidadeId, contador, naTela } = await this.conferir(tx, u, unidade, alvo, versao, agora);
+        mensagem ??= naTela.texto;
         await gravarEvento(tx, u, { ...evento, acao: 'recado', assunto: alvo.assunto, dia: hoje, pedido });
         await anotar(
           this.auditoria, tx, u, 'recado', { assunto: NOME_DO_RECADO[alvo.assunto], quem, para: contador!.nome },
@@ -102,6 +120,7 @@ export class PrazosPessoasRecadoService {
         );
         return false;
       });
+      mensagem ??= (await this.preparar(this.db, u, unidade, alvo, agora)).naTela.texto;
       const { contador } = await empresaEContador(this.db, u.tenantId);
       return {
         feito: true, repetido, whatsapp: linkParaOContador(contador, mensagem),
@@ -109,8 +128,6 @@ export class PrazosPessoasRecadoService {
       };
     });
   }
-
-  // ─── Por dentro ────────────────────────────────────────────────────────────────
 
   private async comAGaveta<R>(u: AuthUser, unidade: string | null, alvo: Alvo, agora: Date, fn: () => Promise<R>): Promise<R> {
     try {
@@ -138,9 +155,7 @@ export class PrazosPessoasRecadoService {
       ...m, contador,
       naTela: {
         assunto, versao: versaoDe(['recado', assunto, texto, contador?.nome ?? null, contador?.whatsapp ?? null]), titulo: tituloDoRecado(m.recado),
-        para: contador?.nome ?? null, falta: oQueFaltaNoCadastro(contador), cadastro: CADASTRO_DO_CONTADOR, texto,
-        porQuePin: levaNomeDePessoa(assunto) ? 'Vai o nome de uma pessoa da equipe. Por isso pede o PIN.' : 'O recado vai em nome da loja. Por isso pede o PIN.',
-        confirmar: 'Mandar',
+        para: contador?.nome ?? null, falta: oQueFaltaNoCadastro(contador), cadastro: CADASTRO_DO_CONTADOR, texto, porQuePin: porQuePedePin(assunto), confirmar: 'Mandar',
       },
     };
   }
@@ -195,7 +210,7 @@ export class PrazosPessoasRecadoService {
 /** Sem convenção nenhuma guardada: a pergunta é qual é. */
 const SEM_CONVENCAO = 'nenhuma';
 
-function oQueFaltaNoCadastro(c: Contador | null): Topo | null {
+export function oQueFaltaNoCadastro(c: Contador | null): Topo | null {
   if (!c) return { tom: 'ouro', titulo: 'Falta o contador', texto: `Cadastre em ${CADASTRO_DO_CONTADOR.texto}.` };
   return c.whatsapp ? null : { tom: 'ouro', titulo: `Falta o WhatsApp de ${c.nome}`, texto: `Complete em ${CADASTRO_DO_CONTADOR.texto}.` };
 }

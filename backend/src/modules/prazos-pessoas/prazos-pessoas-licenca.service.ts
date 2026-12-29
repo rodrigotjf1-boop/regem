@@ -102,7 +102,7 @@ export class PrazosPessoasLicencaService {
   }
 }
 
-const campoDaLicenca = (hoje: string): CampoDeDia => ({ rotulo: 'O bebê chega ou nasceu em', min: somarDias(hoje, -ATRAS), max: somarDias(hoje, ADIANTE), valor: null });
+export const campoDaLicenca = (hoje: string): CampoDeDia => ({ rotulo: 'O bebê chega ou nasceu em', min: somarDias(hoje, -ATRAS), max: somarDias(hoje, ADIANTE), valor: null });
 
 function naTela(x: PessoaLida): LicencaDeUmaPessoa {
   const { licenca: l, id } = x.p;

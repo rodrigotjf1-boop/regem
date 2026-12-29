@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { DrizzleDB } from '../../db/drizzle.module';
-import { semTabela } from '../contas-a-pagar/contas.comum';
+import { listaPg, semTabela } from '../contas-a-pagar/contas.comum';
 import { prazosDasPessoasDisponivel, prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
 import { avisosDaSaude, type AvisoDaSaude } from '../saude-trabalho/avisos-da-saude';
 import { linhas, oErro, saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
@@ -58,6 +58,24 @@ async function comOAvisoLigado(db: DrizzleDB, so: SoEmpresas): Promise<string[]>
     select aj.tenant_id::text as id from sst_ajuste aj join empresa emp on emp.id = aj.tenant_id and emp.deleted_at is null
      where aj.lembrar ${so('aj.tenant_id')} order by 1`);
   return linhas(lidas).map((l) => l.id);
+}
+
+/**
+ * Destas empresas, as em que o exame sai por aqui: a peça, o ajuste e o aviso ligados. Nelas, o aviso da rescisão não fala do exame de saída
+ * (`mister-prazos-avisos.service.ts`). A leitura que falha sobe: sem saber, quem pergunta espera a volta seguinte.
+ */
+export async function ondeASaudeAvisa(db: DrizzleDB, empresas: readonly string[]): Promise<ReadonlySet<string>> {
+  if (!saudeESegurancaDisponivel() || !empresas.length) return new Set();
+  try {
+    const lidas = await db.execute(sql`
+      select aj.tenant_id::text as id from sst_ajuste aj
+       where aj.lembrar and aj.tenant_id = any(${listaPg(empresas)}::uuid[])
+         and not exists (select 1 from mister_aviso_regra r where r.tenant_id = aj.tenant_id and r.tipo = 'saude_lembrete' and not r.ligado)`);
+    return new Set(linhas(lidas).map((l) => String(l.id)));
+  } catch (e) {
+    if (semTabela(e)) return new Set();
+    throw e;
+  }
 }
 
 /** Os avisos abertos, na forma em que a volta os renova: devolvidos assim, eles não mudam. */

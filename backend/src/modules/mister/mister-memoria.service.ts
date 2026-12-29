@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Opt
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
 import {
   ItemDaMemoria,
   LIMITE_DA_EMPRESA,
@@ -9,6 +10,7 @@ import {
   OrigemDaMemoria,
   acharPeloTrecho,
   conferirMemoria,
+  falaDeSaude,
   faltaParaCaber,
   letrasUsadas,
   usoEmLetras,
@@ -65,7 +67,10 @@ export class MisterMemoriaService {
   async paraAConversa(tenantId: string, colaboradorId: string): Promise<{ empresa: ItemDaMemoria[]; pessoa: ItemDaMemoria[] }> {
     try {
       const [empresa, pessoa] = await Promise.all([this.doDono(this.db, tenantId, null), this.doDono(this.db, tenantId, colaboradorId)]);
-      return { empresa, pessoa };
+      if (!prazosDasPessoasDisponivel()) return { empresa, pessoa };
+      // O que alguém anotou antes de a frente ligar continua na tela, para apagar, e não volta à conversa.
+      const semSaude = (itens: ItemDaMemoria[]): ItemDaMemoria[] => itens.filter((i) => !falaDeSaude(i.texto));
+      return { empresa: semSaude(empresa), pessoa: semSaude(pessoa) };
     } catch (e: any) {
       if (semTabela(e)) return { empresa: [], pessoa: [] };
       throw e;
@@ -126,7 +131,7 @@ export class MisterMemoriaService {
    * a trava da empresa. O texto igual a um que já existe para o mesmo dono não duplica: devolve o que existe.
    */
   async anotar(quem: QuemMexe, sobre: Sobre, texto: unknown): Promise<Resultado> {
-    const c = conferirMemoria(texto);
+    const c = conferirMemoria(texto, { semSaude: prazosDasPessoasDisponivel() });
     if ('erro' in c) return { ok: false, erro: c.erro };
     if (sobre && sobre !== quem.colaboradorId && !quem.presidente) return { ok: false, erro: 'Só o presidente anota sobre outra pessoa.' };
     // Rodada 7, MIS-E-05 (ERR-656): a memória da EMPRESA entra na conversa de todos (decisão 5 do protótipo: o presidente vê e
@@ -161,7 +166,7 @@ export class MisterMemoriaService {
 
   /** Troca o texto de uma anotação (pelo id — a tela — ou pelo trecho — a conversa). Mesmas conferências do anotar. */
   async trocar(quem: QuemMexe, alvo: { id: string } | { sobre: Sobre; trecho: unknown }, texto: unknown): Promise<Resultado> {
-    const c = conferirMemoria(texto);
+    const c = conferirMemoria(texto, { semSaude: prazosDasPessoasDisponivel() });
     if ('erro' in c) return { ok: false, erro: c.erro };
     try {
       const r = await this.db.transaction(async (tx: any) => {

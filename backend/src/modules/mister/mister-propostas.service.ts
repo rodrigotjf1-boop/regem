@@ -17,6 +17,7 @@ import { ModuloService } from '../modulo/modulo.service';
 import { CANAL_NA_TELA, pedidoComoNoQuadro, semValoresNoTexto } from './mister-agente.regras';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
+import type { Resposta } from './mister.regras';
 import { pessoaVale } from './mister-vinculo.service';
 import {
   CANAIS_DE_FORA,
@@ -79,6 +80,8 @@ import { apresentacaoDoGoverno, ehAcaoDoGoverno, NA_AUDITORIA, ondeConferir, rec
 import { apresentacaoDosDados, BOTOES_DOS_DADOS, ehAcaoDosDados, NA_AUDITORIA_DOS_DADOS, oQueFicaDosDados, recusadaNosDados } from './mister-acoes-dados';
 import { ONDE_FICAM as ONDE_FICAM_OS_DADOS } from '../dados-da-loja/dados.regras';
 import { botoesDoPedidoDoGoverno } from './mister-governo-conversa';
+import { apresentacaoDosPrazos, ehAcaoDosPrazos, NA_AUDITORIA_DOS_PRAZOS, ondeConferirOsPrazos, recusadaNosPrazos, soDoPresidenteNosPrazos } from './mister-acoes-prazos';
+import { botoesDoPedidoDosPrazos } from './mister-prazos-conversa';
 import { TEXTOS_DO_PIN_FALADO, pinFaladoLigado } from './mister-pin-falado';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -194,8 +197,9 @@ export class MisterPropostasService implements OnModuleInit {
 
   // Versão 6, M6j: as ações da porta `propor_acao` moram no `MisterAcoesService`, que se apresenta (nenhum injeta o outro
   // nos dois sentidos). Ele executa pelo serviço da tela, confere o efeito e devolve o desfecho — o "feito" sai daqui.
-  private acao: ((p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
-  registrarAcao(f: (p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
+  // `mais`: o link ou os botões que vão na mesma mensagem do desfecho.
+  private acao: ((p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string; mais?: Partial<Resposta> }>) | null = null;
+  registrarAcao(f: (p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string; mais?: Partial<Resposta> }>): void {
     this.acao = f;
   }
 
@@ -554,6 +558,8 @@ export class MisterPropostasService implements OnModuleInit {
           ? recusadaNoGoverno(p.procedimento)
         : ehAcaoDosDados(p.procedimento)
           ? recusadaNosDados(p.procedimento)
+        : ehAcaoDosPrazos(p.procedimento)
+          ? recusadaNosPrazos(p.procedimento, p.parametros)
         : p.procedimento === 'criar_imagem'
           ? TEXTOS_DAS_ACOES.imagemMudar
           : p.procedimento === 'guardar_papel'
@@ -722,12 +728,12 @@ export class MisterPropostasService implements OnModuleInit {
       if (!this.acao) return this.concluir(p, false, 'as ações do Mister não estão disponíveis agora. Nada foi feito.');
       try {
         const r = await this.acao(p);
-        return this.concluir(p, r.feita, r.texto);
+        return this.concluir(p, r.feita, r.texto, r.mais);
       } catch (e: any) {
-        // A do governo e a dos dados da loja, sem a mensagem do erro: a do banco traz a consulta e o que ia ser gravado.
-        if (ehAcaoDoGoverno(p.procedimento) || ehAcaoDosDados(p.procedimento)) this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
+        // A do governo, a dos dados da loja e a dos prazos da equipe, sem a mensagem do erro: a do banco traz a consulta e o que ia ser gravado.
+        if (ehAcaoDoGoverno(p.procedimento) || ehAcaoDosDados(p.procedimento) || ehAcaoDosPrazos(p.procedimento)) this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
         else this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.message ?? e}`, e?.stack);
-        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : ehAcaoDaConciliacao(p.procedimento) ? `em ${ONDE_FICA_A_CONCILIACAO}` : ehAcaoDoGoverno(p.procedimento) ? `em ${ondeConferir(p.procedimento)}` : ehAcaoDosDados(p.procedimento) ? `em ${ONDE_FICAM_OS_DADOS}` : 'no painel do Delivery'}.`);
+        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : ehAcaoDaConciliacao(p.procedimento) ? `em ${ONDE_FICA_A_CONCILIACAO}` : ehAcaoDoGoverno(p.procedimento) ? `em ${ondeConferir(p.procedimento)}` : ehAcaoDosDados(p.procedimento) ? `em ${ONDE_FICAM_OS_DADOS}` : ehAcaoDosPrazos(p.procedimento) ? `em ${ondeConferirOsPrazos(p.procedimento)}` : 'no painel do Delivery'}.`);
       }
     }
     if (p.procedimento === 'consultar_nota') {
@@ -923,7 +929,7 @@ export class MisterPropostasService implements OnModuleInit {
    * Fecha a proposta que está executando (condicional: uma vez só) e avisa quem autorizou. Devolve a situação final, ou
    * null quando outra volta já fechou.
    */
-  private async concluir(p: { id: string; tenantId: string; unidadeId?: string | null; autorizadaPor: string | null; parametros?: any; procedimento?: string }, feita: boolean, resultado: string): Promise<string | null> {
+  private async concluir(p: { id: string; tenantId: string; unidadeId?: string | null; autorizadaPor: string | null; parametros?: any; procedimento?: string }, feita: boolean, resultado: string, mais?: Partial<Resposta>): Promise<string | null> {
     const situacao = feita ? 'feita' : 'nao_deu';
     const [fechou] = linhas(
       await this.db.execute(sql`
@@ -932,7 +938,7 @@ export class MisterPropostasService implements OnModuleInit {
         returning concluida_em as "concluidaEm"`),
     );
     if (!fechou) return null;
-    await this.auditar(p.tenantId, p.autorizadaPor, feita ? 'mister_proposta_feita' : 'mister_proposta_nao_deu', p.id, { resultado: ehAcaoDoGoverno(p.procedimento) ? NA_AUDITORIA : ehAcaoDosDados(p.procedimento) ? NA_AUDITORIA_DOS_DADOS : resultado.slice(0, 200) }, 'whatsapp', perfilDe(p));
+    await this.auditar(p.tenantId, p.autorizadaPor, feita ? 'mister_proposta_feita' : 'mister_proposta_nao_deu', p.id, { resultado: ehAcaoDoGoverno(p.procedimento) ? NA_AUDITORIA : ehAcaoDosDados(p.procedimento) ? NA_AUDITORIA_DOS_DADOS : ehAcaoDosPrazos(p.procedimento) ? NA_AUDITORIA_DOS_PRAZOS : resultado.slice(0, 200) }, 'whatsapp', perfilDe(p));
     // Versão 10, C7: a tarefa que deu certo pode virar exemplo da empresa (com o ajuste ligado). Não segura a resposta e não lança.
     if (feita && this.aprender) void this.aprender(p).catch((e) => this.logger.warn(`o aprendizado da proposta ${p.id} não foi gravado — ${e?.message ?? e}`));
     // V7c: o passo de um plano não fala sozinho: o plano diz tudo numa mensagem só, no fim.
@@ -951,9 +957,10 @@ export class MisterPropostasService implements OnModuleInit {
       const fixo = textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)));
       // A resposta à SEFAZ, as do fiscal, as da conciliação, as do governo e a conta a pagar conferida saem sempre com a frase do Regem: elas trazem o nome
       // que o fornecedor escreveu na nota, o do produto no cadastro, o endereço da contabilidade ou o de quem cobra, e esse texto não vai à
-      // IA que reescreve. O papel que o leitor leu, igual. Os passos de quem perdeu um aparelho e o prazo da lei também vão como o Regem os escreveu.
-      const semIa = ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || !!p.parametros?.lido;
-      await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo));
+      // IA que reescreve. O papel que o leitor leu, igual. Os passos de quem perdeu um aparelho e o prazo da lei também vão como o Regem os escreveu,
+      // e o que se anota de alguém da equipe, que leva o nome e as datas da lei.
+      const semIa = ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || !!p.parametros?.lido;
+      await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo), mais);
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
     await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => (feita ? TEXTOS_DO_PEDIDO.presidenteFez(nome, resultado) : TEXTOS_DO_PEDIDO.presidenteNaoDeu(nome, resultado)), p.autorizadaPor);
@@ -1158,7 +1165,7 @@ export class MisterPropostasService implements OnModuleInit {
     // Notas de compra (N3): as notas e o motivo como a mensagem mostrou (guardados na proposta, nunca relidos de fora).
     apresentacao = apresentacaoDaNota(p) ?? apresentacao;
     apresentacao = apresentacaoDaConciliacao(p) ?? apresentacao;
-    return apresentacao;
+    return apresentacaoDosPrazos(p) ?? apresentacao;
   }
 
   private async vistaDoLink(p: any, por: 'link' | 'tela', erro: string | null = null): Promise<VistaDoLink> {
@@ -1401,7 +1408,7 @@ export class MisterPropostasService implements OnModuleInit {
       const a = await this.apresentacaoDe(p);
       return [a.titulo, ...a.itens, a.detalhe].filter(Boolean).join('\n');
     }
-    const pronta = apresentacaoDoFiscal(p) ?? apresentacaoDoGoverno(p) ?? apresentacaoDosDados(p);
+    const pronta = apresentacaoDoFiscal(p) ?? apresentacaoDoGoverno(p) ?? apresentacaoDosDados(p) ?? apresentacaoDosPrazos(p);
     if (pronta) return [pronta.titulo, ...pronta.itens, pronta.detalhe].filter(Boolean).join('\n');
     const par = p.parametros ?? {};
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return textoDoPlano(Array.isArray(par.passos) ? par.passos : []);
@@ -1419,6 +1426,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (p.procedimento === 'mandar_ao_contador') return botoesDaProposta(p.id, BOTOES_DO_CONTADOR);
     if (ehAcaoDoGoverno(p.procedimento)) return botoesDoPedidoDoGoverno(p);
     if (ehAcaoDosDados(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DOS_DADOS[p.procedimento]);
+    if (ehAcaoDosPrazos(p.procedimento)) return botoesDoPedidoDosPrazos(p);
     // Vencimentos (fase V2): o papel lido da foto. Sem a loja, ainda não dá para guardar: a pessoa responde na conversa.
     // O do leitor de documentos traz os botões do cartão, os mesmos da conversa.
     if (p.procedimento === 'guardar_papel') return botoesGuardados(p.parametros, p.id) ?? (p.parametros?.lojaId ? botoesDaProposta(p.id, BOTOES_DO_PAPEL) : []);
@@ -1600,9 +1608,9 @@ export class MisterPropostasService implements OnModuleInit {
 
   // ───────────────────────────── apoio ─────────────────────────────
 
-  private async falar(telefone: string, texto: string): Promise<void> {
+  private async falar(telefone: string, texto: string, mais?: Partial<Resposta>): Promise<void> {
     try {
-      await this.numero.enviar(telefone, { texto });
+      await this.numero.enviar(telefone, { texto, ...mais });
     } catch (e: any) {
       this.logger.warn(`a resposta da proposta não saiu — ${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)}`);
     }
@@ -1625,9 +1633,12 @@ export class MisterPropostasService implements OnModuleInit {
   }
 }
 
-/** A resposta a uma nota de compra à SEFAZ (NS-5), as ações do fiscal (FR-3), as da conciliação (CN-13) e as do governo (CG-12): nenhum perfil de gerente libera. */
+/**
+ * A resposta a uma nota de compra à SEFAZ (NS-5), as ações do fiscal (FR-3), as da conciliação (CN-13), as do governo (CG-12) e, nos prazos
+ * das pessoas, decidir, pagar, falar com a contabilidade e fechar a gorjeta (DP-14): nenhum perfil de gerente libera.
+ */
 const ehSoDoPresidente = (procedimento: unknown): boolean =>
-  ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) || ehAcaoDaConciliacao(procedimento) || ehAcaoDoGoverno(procedimento);
+  ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) || ehAcaoDaConciliacao(procedimento) || ehAcaoDoGoverno(procedimento) || soDoPresidenteNosPrazos(procedimento) !== null;
 
 /** Os procedimentos de PIN que o gerente autoriza, com o PIN dele: a sessão e as ações de PIN que ele mesmo pediu. */
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).

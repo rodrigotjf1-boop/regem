@@ -146,6 +146,8 @@ export interface LinhaDoPrazo {
   seguro: string | null;
   situacao: SituacaoDoPrazo;
   adiadoAte: string | null;
+  /** O dia pedido em "Lembrar depois", quando ele já chegou: é hora de falar de novo. */
+  lembrarEm: string | null;
 }
 
 /**
@@ -240,12 +242,12 @@ function experiencia(p: PessoaDosPrazos, hoje: string): Rascunho | null {
     : null;
 }
 
-/** O que ainda falta para fechar a rescisão. Vazio: tudo feito. */
-export function faltaNaRescisao(r: PassosDaRescisao): string[] {
+/** O que ainda falta para fechar a rescisão. Vazio: tudo feito. `comExame` = falso: o exame de saída é avisado em outro lugar. */
+export function faltaNaRescisao(r: PassosDaRescisao, comExame = true): string[] {
   const falta: string[] = [];
   if (!r.pagoEm) falta.push('pagar');
   else if (!r.comComprovante) falta.push('o comprovante');
-  if (!r.exameEm) falta.push('o exame de saída');
+  if (comExame && !r.exameEm) falta.push('o exame de saída');
   if (!r.papeisEm) falta.push('entregar os papéis');
   return falta;
 }
@@ -401,7 +403,7 @@ function fechar(r: Rascunho, de: Pick<LinhaDoPrazo, 'colaboradorId' | 'unidadeId
   return {
     id: r.id, chave: r.chave, tipo: r.tipo, grupo: GRUPO_DO_TIPO[r.tipo], ...de, titulo: r.titulo, sub: r.sub, marca: r.marca ?? null,
     data: r.data, seguro: r.seguro, situacao: situacaoDoPrazo({ semDado: r.semDado === true, data: r.data, seguro: r.seguro }, hoje),
-    adiadoAte: adiado && adiado > hoje ? adiado : null,
+    adiadoAte: adiado && adiado > hoje ? adiado : null, lembrarEm: adiado && adiado <= hoje ? adiado : null,
   };
 }
 

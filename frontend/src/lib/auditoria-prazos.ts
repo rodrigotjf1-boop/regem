@@ -33,6 +33,13 @@ const ACOES: Record<string, string> = {
   convencao_conferiu: 'Conferiu a convenção',
   convencao_confirmou: 'Confirmou a convenção com a contabilidade',
   convencao_apagou: 'Apagou a convenção',
+  gorjeta_regra: 'Mudou a regra da gorjeta',
+  gorjeta_conferiu: 'Conferiu as horas e os pontos da gorjeta',
+  gorjeta_fechou: 'Fechou a gorjeta do mês',
+  gorjeta_reabriu: 'Reabriu a gorjeta do mês',
+  gorjeta_mandou: 'Mandou a planilha da gorjeta à contabilidade',
+  gorjeta_folha: 'Disse se a gorjeta foi para a folha',
+  gorjeta_baixou: 'Baixou a planilha da gorjeta',
   ajustes: 'Mudou os ajustes dos prazos',
 };
 

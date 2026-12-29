@@ -90,7 +90,7 @@ export const FATOS: Fatos = {
     { id: 'c2', nome: 'Loja Norte', final: '2020', lojaId: 'norte', ate: '2026-12-29', faltam: ['2026-12-30', '2026-12-31'], movimentos: 287, foraDaLoja: 2 },
   ] } },
   ponto: { ligada: true, fatos: { naSecullum: [], semPonto: [], pelaMetade: [], pessoas: [...EQUIPE_DO_CENTRO, ...EQUIPE_DO_NORTE] } },
-  gorjeta: { ligada: true, fatos: { taxaDeServico: 931820, fechada: false, pessoas: [], onde: { texto: 'Pessoas › Prazos e sindicato', rota: '/pessoas/prazos' } } },
+  gorjeta: { ligada: true, fatos: { taxaDeServico: 931820, fechada: false, pessoas: [], porLoja: [], abertas: [{ loja: CENTRO, falta: 'fechar' }], semLoja: 0, onde: { texto: 'Pessoas › Prazos e sindicato', rota: '/pessoas/prazos' } } },
   equipe: { ligada: true, fatos: { mudancas: [
     { chave: 'paula|entrou', pessoaId: 'paula', nome: 'Paula Ferraz', loja: NORTE, tipo: 'entrou', dia: '2026-12-07', texto: 'Entrou em 07/12/2026', detalhe: 'Atendente, CLT, em experiência', falta: null, onde: null },
     { chave: 'igor|saiu', pessoaId: 'igor', nome: 'Igor Martins', loja: CENTRO, tipo: 'saiu', dia: '2026-12-22', texto: 'Saiu em 22/12/2026', detalhe: 'Cozinheiro. A rescisão foi paga em 30/12/2026', falta: null, onde: null },

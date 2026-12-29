@@ -18,6 +18,7 @@ export function GavetaDeEditar({
   envio,
   porSalvar,
   pronto,
+  confirmar = 'Salvar',
   aoFechar,
   aoSalvar,
   children,
@@ -29,6 +30,8 @@ export function GavetaDeEditar({
   /** O que se perde se a pessoa sair agora ("3 datas preenchidas"). Vazio: nada. */
   porSalvar: string;
   pronto: boolean;
+  /** O nome do botão, quando ele faz mais do que salvar. */
+  confirmar?: string;
   aoFechar: () => void;
   aoSalvar: () => void;
   children: React.ReactNode;
@@ -47,7 +50,7 @@ export function GavetaDeEditar({
               Fechar
             </Button>
             <Button type="button" className={BOTAO_DO_PE} disabled={!pronto || envio.enviando} onClick={aoSalvar}>
-              {envio.enviando ? 'Salvando…' : 'Salvar'}
+              {envio.enviando ? 'Salvando…' : confirmar}
             </Button>
           </>
         }

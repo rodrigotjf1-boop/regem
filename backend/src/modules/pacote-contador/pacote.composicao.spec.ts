@@ -28,7 +28,7 @@ describe('o dezembro do protótipo', () => {
     expect(TODAS.filter((p) => p.faltas.length).map((p) => [p.id, porque(p.faltas), p.faltas[0].onde?.texto])).toEqual([
       ['extrato', 'Loja Norte: faltam 30 e 31/12', 'Financeiro › Banco e repasses'],
       ['ponto', 'Helena: sem a saída em 14 e 21/12', 'Pessoas › Gerenciamento de ponto'],
-      ['gorjeta', 'Dezembro ainda não foi fechado', 'Pessoas › Prazos e sindicato'],
+      ['gorjeta', 'Loja Centro: dezembro ainda não foi fechado', 'Pessoas › Prazos e sindicato'],
       ['equipe', 'Carla: o dia da volta', 'Cadastros › Colaboradores'],
     ]);
     expect(quantasFaltam(TODAS)).toBe(4);
@@ -75,7 +75,7 @@ describe('o dezembro do protótipo', () => {
   it('os 17 arquivos, 11 do fiscal e 6 da folha, com o nome de cada loja', () => {
     const doLado = (lado: 'fiscal' | 'folha'): string[] => TODAS.filter((p) => PARTE[p.id].lado === lado).flatMap((p) => p.arquivos.map((a) => a.nome));
     // A gorjeta de dezembro ainda não foi dividida: o arquivo dela só existe com as pessoas.
-    const comGorjeta = { ...FATOS, gorjeta: { ligada: true, fatos: { taxaDeServico: 931820, fechada: true, onde: null, pessoas: [{ id: 'a', nome: 'Ana', loja: CENTRO, centavos: 1 }] } } } as Fatos;
+    const comGorjeta = { ...FATOS, gorjeta: { ligada: true, fatos: { taxaDeServico: 931820, fechada: true, onde: null, pessoas: [{ id: 'a', nome: 'Ana', loja: CENTRO, centavos: 1 }], porLoja: [], abertas: [], semLoja: 0 } } } as Fatos;
     expect(doLado('fiscal')).toEqual([
       'notas-emitidas-centro.zip', 'notas-emitidas-norte.zip', 'relacao-das-notas.xlsx', 'notas-de-compra.zip', 'cupons-do-atacarejo.pdf', 'vendas-de-dezembro.xlsx',
       'bebida-de-revenda.xlsx', 'contagem-31-12.xlsx', 'a-receber-em-31-12.xlsx', 'extrato-centro.ofx', 'extrato-norte.ofx',
@@ -178,6 +178,51 @@ describe('o que falta em cada parte', () => {
     const sem = (n: number) => com('jornada', { pessoas: L.map((x, i) => (i < n ? { ...x, horasPorSemana: null, falta: 'jornada' as const } : x)) });
     expect(textos(sem(1))).toEqual(['Helena: a jornada não está no cadastro']);
     expect(textos(sem(9))).toEqual(['Loja Centro: 7 pessoas sem a jornada no cadastro', 'Loja Norte: 2 pessoas sem a jornada no cadastro']);
+  });
+  describe('gorjeta', () => {
+    const FECHOU = { loja: CENTRO, regra: 'Horas × pontos da função, da convenção', total: 600000, fica: 60000, dividido: 540000, pessoas: 2, dia: '2027-01-04', por: 'Paula Presidente' };
+    const PESSOAS = [{ id: 'ana', nome: 'Ana Souza', loja: CENTRO, centavos: 300000 }, { id: 'igor', nome: 'Igor Martins', loja: CENTRO, centavos: 240000 }];
+    const daSecao = (p: Composta, titulo: string): Secao | undefined => p.secoes.find((s) => s.titulo === titulo);
+    /** Numa empresa que só tem a Loja Centro. */
+    const deUmaLoja = (fatos: object): Composta =>
+      comporMes(['gorjeta'], { gorjeta: { ligada: true, fatos: { ...(FATOS.gorjeta as { fatos: object }).fatos, ...fatos } } } as Partial<Fatos>, { ...doPresidente, lojas: [CENTRO] })[0];
+
+    it('o que falta sai loja por loja, com o caminho e o que fazer', () => {
+      const onde = { texto: 'Pessoas › Prazos e sindicato', rota: '/pessoas/prazos' };
+      const p = com('gorjeta', { abertas: [{ loja: CENTRO, falta: 'regra' }, { loja: NORTE, falta: 'fechar' }] });
+      expect(p.faltas).toEqual([
+        { chave: 'gorjeta|regra|centro', lojaId: 'centro', onde, texto: 'Loja Centro: falta dizer como a gorjeta se divide' },
+        { chave: 'gorjeta|fechar|norte', lojaId: 'norte', onde, texto: 'Loja Norte: dezembro ainda não foi fechado' },
+      ]);
+      expect([p.acao, p.arquivos]).toEqual([{ texto: 'Fechar a gorjeta', onde }, []]);
+      expect(com('gorjeta', { abertas: [{ loja: CENTRO, falta: 'regra' }] }).acao).toEqual({ texto: 'Dizer a regra da gorjeta', onde });
+      expect(textos(deUmaLoja({}))).toEqual(['Dezembro ainda não foi fechado']);
+    });
+
+    it('uma loja fechada e a outra não: a conta de uma, o que falta na outra, e a parte de quem já tem', () => {
+      const p = com('gorjeta', { porLoja: [FECHOU], pessoas: PESSOAS, abertas: [{ loja: NORTE, falta: 'fechar' }] });
+      expect(linhasDe(daSecao(p, 'A conta'))).toEqual([['Taxa de serviço de dezembro', 931820, null], ['Fica na loja, para os encargos', 60000, null], ['A divisão', 'Ainda não fechada', null]]);
+      expect(linhasDe(daSecao(p, 'Para a equipe de cada loja'))).toEqual([
+        ['Loja Centro', 540000, 'Horas × pontos da função, da convenção. Fechada em 04/01/2027, por Paula Presidente'], ['Loja Norte', 'Ainda não fechada', null],
+      ]);
+      expect([p.arquivos.map((a) => a.nome), p.linhas.map((l) => [l.c, l.n?.centavos])]).toEqual([['gorjeta-por-pessoa.xlsx'], [['taxa', 931820], ['ana', 300000], ['igor', 240000]]]);
+    });
+
+    it('fechada: nada falta, e na empresa de uma loja só o nome dela não aparece', () => {
+      const p = deUmaLoja({ taxaDeServico: 600000, fechada: true, porLoja: [FECHOU], pessoas: PESSOAS, abertas: [] });
+      expect([p.vai, p.faltas, p.acao, p.secoes.map((s) => s.titulo)]).toEqual([['R$ 6.000,00', 'A parte de cada pessoa'], [], null, ['A conta', 'O que vai']]);
+      expect(linhasDe(daSecao(p, 'A conta')).at(-1)).toEqual(['A divisão', 'Fechada', 'Horas × pontos da função, da convenção. Fechada em 04/01/2027, por Paula Presidente']);
+    });
+
+    it('a taxa das contas sem loja se diz, e o mês sem taxa também: nenhuma das duas é coisa a fazer', () => {
+      const p = com('gorjeta', { fechada: true, abertas: [], porLoja: [FECHOU], pessoas: PESSOAS, semLoja: 1000 });
+      expect([p.faltas, daSecao(p, 'O que vai')?.texto]).toEqual([[], [
+        'A parte de cada pessoa e a regra usada. A contabilidade põe no contracheque.', 'R$ 10,00 entraram em contas sem a loja gravada, e não estão na parte de ninguém.',
+      ].join(' ')]);
+      const nada = com('gorjeta', { taxaDeServico: 0, fechada: true, abertas: [] });
+      expect([nada.vai, nada.faltas, nada.arquivos, nada.acao]).toEqual([['Sem taxa de serviço', 'Nenhuma conta de dezembro teve'], [], [], null]);
+      expect(linhasDe(daSecao(nada, 'A conta'))).toEqual([['Taxa de serviço de dezembro', 0, null]]);
+    });
   });
   it('a parte que ainda não está ligada não é falta: vai dita, sem arquivo', () => {
     const [p] = comporMes(['gorjeta'], { gorjeta: { ligada: false, porque: 'A divisão da gorjeta ainda não está no Regem', onde: null } }, doPresidente);

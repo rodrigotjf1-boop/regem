@@ -1,13 +1,8 @@
-import { Global, type INestApplication, Module, RequestMethod, ValidationPipe } from '@nestjs/common';
-import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
-import { APP_GUARD, NestFactory } from '@nestjs/core';
-import { JwtModule, JwtService } from '@nestjs/jwt';
+import type { INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
-import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { escreverXlsx } from '../../common/escrever-planilha';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
-import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { DE_FABRICA } from './ajustes';
@@ -15,6 +10,7 @@ import { BancoDosPrazos, recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario } 
 import { convencaoDaLoja, lerConvencoes } from './convencao.leitura';
 import { EQUIPE, LISTA_DO_PROTOTIPO } from './equipe-do-prototipo.teste-spec';
 import { ACOES_DO_EVENTO } from './eventos-dos-prazos';
+import { chamadorDe, rotasDe, subirOsPrazos, type Como, type Dita } from './porta-dos-prazos.teste-spec';
 import { PrazosPessoasAcoesService } from './prazos-pessoas-acoes.service';
 import { PrazosPessoasAjustesService } from './prazos-pessoas-ajustes.service';
 import { PrazosPessoasDadosService } from './prazos-pessoas-dados.service';
@@ -25,9 +21,8 @@ import { PrazosPessoasRecadoService } from './prazos-pessoas-recado.service';
 import { PrazosPessoasSaidaService } from './prazos-pessoas-saida.service';
 import { PrazosPessoasSindicatoService } from './prazos-pessoas-sindicato.service';
 import { PrazosPessoasController } from './prazos-pessoas.controller';
-import { PrazosPessoasModule } from './prazos-pessoas.module';
 import { gravarRespostas } from './prazos-pessoas.respostas.teste-spec';
-import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
+import { lerAjustes, oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
 import { PrazosPessoasService } from './prazos-pessoas.service';
 
@@ -110,17 +105,18 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       ]);
     });
 
-    it('sem a linha da empresa, os ajustes são os de fábrica: os mesmos do código', async () => {
-      const [l] = await q(
-        `insert into prazo_pessoa_ajuste (tenant_id) values ($1)
-         returning aviso_experiencia, primeiro_aviso_ferias, afastamento_com, lembrar_reajuste, mostrar_meses, ferias_juntas, gerencia_ve, preparar_recado`,
-        [T],
-      );
-      expect({
-        avisoDaExperiencia: l.aviso_experiencia, primeiroAvisoDeFerias: l.primeiro_aviso_ferias, afastamentoCom: l.afastamento_com,
-        lembrarDoReajuste: l.lembrar_reajuste, mostrarOsMeses: l.mostrar_meses, feriasJuntas: l.ferias_juntas, gerenciaVe: l.gerencia_ve,
-        prepararRecado: l.preparar_recado,
-      }).toEqual(DE_FABRICA);
+    it('sem a linha da empresa, os ajustes são os de fábrica: os mesmos do código, numa tabela, na outra ou nas duas', async () => {
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      await q(`insert into prazo_pessoa_ajuste (tenant_id) values ($1)`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      await q(`insert into gorjeta_ajuste (tenant_id) values ($1)`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      await q(`delete from prazo_pessoa_ajuste where tenant_id = $1`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual(DE_FABRICA);
+      // Mudado o `default` de uma delas ou o do código, a comparação de cima reprova: nenhum campo vem de `null`.
+      await q(`update gorjeta_ajuste set pessoa_ve = false, gerencia_ve = true where tenant_id = $1`, [T]);
+      await q(`insert into prazo_pessoa_ajuste (tenant_id, ferias_juntas) values ($1, 0)`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual({ ...DE_FABRICA, gorjetaPessoaVe: false, gorjetaGerenciaVe: true, feriasJuntas: 0 });
     });
 
     it('o histórico só cresce: nem mudar, nem desfazer duas vezes, nem repetir o mesmo pedido', async () => {
@@ -559,6 +555,21 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect((await abrir('base_rio', c.gerente)).acoes.map((a) => a.chave)).toEqual(['ver_convencao']);
     });
 
+    it('as pessoas que cada um vê vêm com os prazos delas: é por aqui que o Mister acha alguém pelo nome', async () => {
+      const daTela = async (u: AuthUser) => (await lista(u)).linhas.map((l) => l.id);
+      const r = await prazos.pessoas(c.presidente, null);
+      expect([...r.pessoas.flatMap((p) => p.linhas), ...r.daConvencao].sort()).toEqual((await daTela(c.presidente)).sort());
+      expect(r.daConvencao.map((id) => apelidoDe(c, id))).toEqual(['base_rio']);
+      expect([r.hoje, ...new Set(r.pessoas.map((p) => p.hoje))]).toEqual([HOJE, HOJE]);
+      expect(r.pessoas.find((p) => p.nome === 'Otávio Reis')).toMatchObject({ id: c.gente.otavio, loja: banco.centro.id, linhas: [idDa(c, 'pai_otavio'), idDa(c, 'ferias_otavio')] });
+
+      // A gerência acha só quem é da loja dela, e nada de salário entre os prazos.
+      const dela = await prazos.pessoas(c.gerente, c.gerente.unidadeId!);
+      expect([...dela.pessoas.flatMap((p) => p.linhas), ...dela.daConvencao].sort()).toEqual((await daTela(c.gerente)).sort());
+      expect([...new Set(dela.pessoas.map((p) => p.loja))]).toEqual([banco.centro.id]);
+      expect(JSON.stringify(dela)).not.toMatch(/piso_|Davi/);
+    });
+
     it('a gaveta traz a mesma linha, com o diálogo de cada botão e o que aconteceu', async () => {
       const [daLista] = (await lista()).linhas.filter((l) => l.id === idDa(c, 'exper_ana'));
       const g = await abrir('exper_ana');
@@ -635,13 +646,32 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect((await lista(outra)).linhas).toEqual([]);
     });
 
-    it('o que avisar hoje é da empresa inteira, com a chave de cada aviso', async () => {
-      // No último dia seguro da rescisão, o aviso dela não se desliga.
+    it('o que avisar hoje é da empresa inteira, um por prazo, com o texto pronto e a quem ele pode ir', async () => {
       const avisos = await prazos.paraAvisar(T, new Date('2026-12-30T15:00:00Z'));
       expect(avisos.length).toBeGreaterThan(3);
       expect(new Set(avisos.map((a) => a.chave)).size).toBe(avisos.length);
-      const doIgor = avisos.find((a) => a.chave.includes(c.gente.igor))!;
-      expect(doIgor.obrigatorio).toBe(true);
+      const de = (quem: string, tipo: string) => avisos.find((a) => a.colaboradorId === c.gente[quem] && a.tipo === tipo)!;
+      // O último dia seguro da rescisão: é um dos dois da DP-15, que por enquanto são avisos comuns.
+      expect(de('igor', 'rescisao')).toMatchObject({
+        diaSeguro: true, obrigatorio: false, hoje: '2026-12-30', ate: '2026-12-30', unidadeId: banco.centro.id, soPresidente: false,
+        titulo: 'Loja Centro · Igor Martins: hoje é o último dia seguro para pagar a rescisão',
+      });
+      expect(de('igor', 'rescisao').detalhe).toContain('Também falta, no mesmo prazo: o exame de saída');
+      expect(de('igor', 'rescisao').acoes).toEqual(expect.arrayContaining(['paguei', 'recado_rescisao', 'exame_feito']));
+      expect(avisos.every((a) => a.variasLojas)).toBe(true);
+      // Onde a saúde e segurança avisa do exame, a rescisão não fala dele; e quando só falta ele, ela não avisa.
+      const semOExame = async () => (await prazos.paraAvisar(T, new Date('2026-12-30T15:00:00Z'), { exameComASaude: true })).filter((a) => a.colaboradorId === c.gente.igor);
+      const [semEle] = await semOExame();
+      expect(semEle).toMatchObject({ tipo: 'rescisao', titulo: de('igor', 'rescisao').titulo, marca: de('igor', 'rescisao').marca });
+      expect(`${semEle.detalhe} ${semEle.acoes.join(' ')}`).not.toContain('exame');
+      // Contrato, dinheiro e afastamento são do presidente; férias, papel e licença também são da gerência.
+      expect(avisos.filter((a) => !a.soPresidente).map((a) => a.tipo)).toEqual(expect.arrayContaining(['rescisao', 'ferias', 'pai']));
+      expect(new Set(avisos.filter((a) => a.soPresidente).map((a) => a.tipo))).toEqual(new Set(['exper', 'afasta', 'piso', 'base'].filter((t) => avisos.some((a) => a.tipo === t))));
+      expect(avisos.filter((a) => a.tipo !== 'base').some((a) => /R\$/.test(`${a.titulo} ${a.detalhe}`))).toBe(false);
+      // Com o ajuste desligado, a gerência não vê a tela, e o aviso também não vai a ela.
+      await banco.q(`insert into prazo_pessoa_ajuste (tenant_id, gerencia_ve) values ($1, false) on conflict (tenant_id) do update set gerencia_ve = false`, [T]);
+      expect((await prazos.paraAvisar(T, new Date('2026-12-30T15:00:00Z'))).every((a) => a.soPresidente)).toBe(true);
+      await banco.q(`update prazo_pessoa_ajuste set gerencia_ve = true where tenant_id = $1`, [T]);
       expect(await prazos.paraAvisar(T2)).toEqual([]);
       process.env.PRAZOS_DAS_PESSOAS = '';
       await recusaDe(prazos.paraAvisar(T), 'PRAZOS_INDISPONIVEIS');
@@ -745,6 +775,46 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect(await trilha('pin_errado')).toEqual([{ acao: 'prazos_pessoas_pin_errado', detalhe: { em: 'decidir', restam: 4 }, de: null }]);
     });
 
+    it('a decisão que o presidente já confirmou na página do Mister não pede o PIN outra vez, e passa pelas mesmas conferências', async () => {
+      const id = idDa(c, 'exper_ana');
+      const { versao } = await abrir('exper_ana');
+      const decidir = (u: AuthUser, extra: object = {}) => acoes.decidirAutorizado(u, loja(u), id, { decisao: 'renovar', dia: null, versao, pedido: randomUUID(), ...extra });
+      await recusaDe(decidir(c.gerente), 'SO_PRESIDENTE');
+      await recusaDe(decidir(await banco.usuario(T, 'Suporte', 'supervisao', banco.centro)), 'SO_LEITURA');
+      await recusaDe(decidir(c.presidente, { versao: '0'.repeat(24) }), 'PRAZO_MUDOU');
+      await recusaDe(decidir(c.presidente, { dia: HOJE }), 'CORPO_INVALIDO');
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        await recusaDe(decidir(c.presidente), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+      expect(await eventos()).toEqual([]);
+
+      const pedido = randomUUID();
+      expect(await decidir(c.presidente, { pedido })).toMatchObject({ repetido: false, gaveta: { titulo: 'Experiência: fica ou encerra', data: { dia: '2027-02-14' } } });
+      expect((await decidir(c.presidente, { pedido })).repetido).toBe(true);
+      expect(await eventos()).toEqual([{ tipo: 'exper', acao: 'renovou', dia: HOJE, ate: '2027-02-14', so_presidente: false }]);
+    });
+
+    it('a chave de agora diz ao aviso antigo se ele ainda fala da mesma coisa: muda com a decisão, e não existe para quem não vê o prazo', async () => {
+      const chave = (nome: string, u: AuthUser = c.presidente) => prazos.chaveDeAgora(u, loja(u), idDa(c, nome));
+      expect([await chave('exper_ana'), await chave('exper_ana', c.gerente)]).toEqual([`exper:${c.gente.ana}:2026-12-31`, `exper:${c.gente.ana}:2026-12-31`]);
+      // A outra loja e o que fala de salário não existem para a gerência.
+      expect([await chave('exper_gustavo', c.gerente), await chave('piso_elisa', c.gerente), await chave('piso_elisa')]).toEqual([null, null, expect.stringContaining('piso:')]);
+      const { versao } = await abrir('exper_ana');
+      await acoes.decidirAutorizado(c.presidente, null, idDa(c, 'exper_ana'), { decisao: 'renovar', dia: null, versao, pedido: randomUUID() });
+      expect(await chave('exper_ana')).toBe(`exper:${c.gente.ana}:2027-02-14`);
+      await acoes.anotar(c.presidente, null, idDa(c, 'piso_elisa'), await toque('piso_elisa', { acao: 'salario_certo' }));
+      expect(await chave('piso_elisa')).toBeNull();
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        await recusaDe(chave('exper_ana'), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+    });
+
     it('cinco PIN errados travam, também para quem acerta depois', async () => {
       await banco.comPin(c.presidente, PIN);
       const tentar = async (pin: string) => acoes.decidir(c.presidente, null, idDa(c, 'exper_ana'), await toque('exper_ana', { decisao: 'encerrar', pin }));
@@ -796,6 +866,15 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       // A trilha diz que veio o comprovante, sem o nome do arquivo.
       expect((await trilha('paguei')).map((x) => x.detalhe.comComprovante ?? false)).toEqual([true, false]);
       expect(JSON.stringify(await trilha('paguei'))).not.toContain('Pix do Igor');
+    });
+
+    it('quando só falta o exame de saída, a rescisão avisa dele, menos onde a saúde e segurança já avisa', async () => {
+      await acoes.pagamento(c.presidente, null, idDa(c, 'rescisao_igor'), await toque('rescisao_igor', { dia: '2026-12-27' }), comprovante());
+      await anotarNa('rescisao_igor', { acao: 'papeis_entregues', dia: HOJE });
+      const daRescisao = async (exameComASaude: boolean) =>
+        (await prazos.paraAvisar(T, undefined, { exameComASaude })).filter((a) => a.tipo === 'rescisao').map((a) => a.titulo);
+      expect(await daRescisao(false)).toEqual(['Loja Centro · Igor Martins: a rescisão está paga, e falta o exame de saída']);
+      expect(await daRescisao(true)).toEqual([]);
     });
 
     it('desfazer volta o prazo e deixa escrito o que foi desfeito; duas vezes não desfaz outra coisa', async () => {
@@ -1568,6 +1647,33 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       await recusaDe(mandar({ ...dto, de: idDa(c, 'rescisao_igor').replace(c.gente.igor, c.gente.bruno) }), 'PEDIDO_USADO');
     });
 
+    it('o recado que o presidente já confirmou na página do Mister sai com a mensagem pronta, sem pedir o PIN outra vez', async () => {
+      await comContador();
+      const id = idDa(c, 'rescisao_igor');
+      const { versao, texto } = await ver('rescisao', id);
+      const mandar = (u: AuthUser, extra: object = {}) => recado.mandarAutorizado(u, u.unidadeId ?? null, { assunto: 'rescisao', de: id }, { versao, pedido: randomUUID(), ...extra });
+      await recusaDe(mandar(c.gerente), 'SO_PRESIDENTE');
+      await recusaDe(mandar(c.presidente, { versao: '0'.repeat(24) }), 'RECADO_MUDOU');
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        await recusaDe(mandar(c.presidente), 'PRAZOS_INDISPONIVEIS');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+      expect(await eventos()).toEqual([]);
+
+      const pedido = randomUUID();
+      const r = await mandar(c.presidente, { pedido });
+      expect([r.repetido, new URL(r.whatsapp).searchParams.get('text')]).toEqual([false, texto]);
+      expect(await mandar(c.presidente, { pedido })).toEqual({ ...r, repetido: true });
+      expect((await eventos()).map((e) => e.assunto)).toEqual(['rescisao']);
+
+      // O contato mudou depois de ele ler: nada sai.
+      await q(`update contador set whatsapp = '21900000009' where tenant_id = $1`, [T]);
+      await recusaDe(mandar(c.presidente), 'RECADO_MUDOU');
+      expect(await eventos()).toHaveLength(1);
+    });
+
     it('a conta da saída e o piso são só do presidente também no histórico e na trilha; a pergunta da convenção fica na ficha', async () => {
       await comContador();
       await banco.comPin(c.presidente, PIN);
@@ -1639,6 +1745,11 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect(antes).toEqual({
         versao: expect.stringMatching(/^[0-9a-f]{24}$/), valores: DE_FABRICA,
         contador: { nome: null, temWhatsapp: false, onde: { texto: 'Pessoas › Gerenciamento de ponto › Desligamento de colaborador', rota: '/pessoas' } },
+        gorjeta: [
+          { id: banco.centro.id, loja: 'Loja Centro', texto: 'Ainda não definida. O Regem só soma.' },
+          { id: banco.norte.id, loja: 'Loja Norte', texto: 'Ainda não definida. O Regem só soma.' },
+        ],
+        diaSeguro: { texto: 'Ligado', onde: { texto: 'Mister › Avisos e relatórios', rota: '/mister?parte=avisos' } },
       });
       const r = await ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 0, afastamentoCom: 10 });
       expect(r).toMatchObject({ feito: true, repetido: false, ajustes: { valores: { ...DE_FABRICA, feriasJuntas: 0, afastamentoCom: 10 } } });
@@ -1654,8 +1765,26 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
         await recusaDe(mudar(ruim), 'CORPO_INVALIDO');
       await recusaDe(ajustes.ler(c.gerente), 'SO_PRESIDENTE');
       await recusaDe(mudar({ gerenciaVe: true }, c.gerente), 'SO_PRESIDENTE');
-      // Os de uma empresa não são os da outra.
-      expect((await ajustes.ler(await banco.usuario(T2, 'Outra Presidente', 'presidente', null))).valores).toEqual(DE_FABRICA);
+      // Os de uma empresa não são os da outra, nem o aviso que ela desligou no Mister.
+      await q(`insert into mister_aviso_regra (tenant_id, tipo, ligado) values ($1, 'prazo_dia_seguro', false), ($1, 'prazo_da_equipe', true)`, [T]);
+      const daOutra = await ajustes.ler(await banco.usuario(T2, 'Outra Presidente', 'presidente', null));
+      expect([daOutra.valores, daOutra.diaSeguro.texto, (await ajustes.ler(c.presidente)).diaSeguro.texto]).toEqual([DE_FABRICA, 'Ligado', 'Desligado']);
+    });
+
+    it('os da gorjeta moram na tabela dela, salvam no mesmo toque dos outros e entram na mesma versão', async () => {
+      const tabelas = async () => [await q(`select ferias_juntas from prazo_pessoa_ajuste where tenant_id = $1`, [T]), await q(`select pessoa_ve, gerencia_ve from gorjeta_ajuste where tenant_id = $1`, [T])];
+      const antes = await ajustes.ler(c.presidente);
+      // Só um deles: a outra tabela nem ganha linha.
+      const um = await ajustes.salvar(c.presidente, { versao: antes.versao, gorjetaGerenciaVe: true });
+      expect([um.ajustes.valores, await tabelas()]).toEqual([{ ...DE_FABRICA, gorjetaGerenciaVe: true }, [[], [{ pessoa_ve: true, gerencia_ve: true }]]]);
+      expect((await trilha('ajustes'))[0].detalhe).toEqual({ de: { gorjetaGerenciaVe: false }, para: { gorjetaGerenciaVe: true } });
+      // A versão é uma só: quem abriu antes não grava por cima, nem num ajuste de prazo.
+      await recusaDe(ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 2 }), 'AJUSTES_MUDARAM');
+      const dois = await ajustes.salvar(c.presidente, { versao: um.ajustes.versao, gorjetaPessoaVe: false, feriasJuntas: 2 });
+      expect([dois.ajustes.valores, await tabelas()]).toEqual([
+        { ...DE_FABRICA, gorjetaGerenciaVe: true, gorjetaPessoaVe: false, feriasJuntas: 2 }, [[{ ferias_juntas: 2 }], [{ pessoa_ve: false, gerencia_ve: true }]],
+      ]);
+      for (const ruim of [{ gorjetaPessoaVe: 'sim' }, { gorjetaGerenciaVe: null }, { gorjetaTodosVeem: true }]) await recusaDe(mudar(ruim), 'CORPO_INVALIDO');
     });
 
     it('cada ajuste vale na hora: a gerência perde a tela, e os recados somem dos botões', async () => {
@@ -1687,63 +1816,27 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
   // ───────────────────────────── pela porta ─────────────────────────────
 
   describe('pela porta da API, com os guardas de verdade', () => {
-    type Como = { vai?: string; consulta?: Record<string, string>; corpo?: object; loja?: string };
-    type Dita = { rota: string; status: number; corpo: any };
     let app: INestApplication;
-    let jwt: JwtService;
     let c: Cenario;
 
-    /** O módulo de verdade, com o banco e a trilha da spec. */
-    const subir = async (): Promise<INestApplication> => {
-      @Global()
-      @Module({ providers: [{ provide: DRIZZLE, useValue: banco.db }, { provide: AuditoriaService, useValue: auditoria }], exports: [DRIZZLE, AuditoriaService] })
-      class InfraTeste {}
-      @Module({
-        imports: [InfraTeste, JwtModule.register({ global: true, secret: 'segredo-do-teste-dos-prazos' }), PrazosPessoasModule], providers: [{ provide: APP_GUARD, useClass: CloudOnlyGuard }],
-      })
-      class AppTeste {}
-      const nova = await NestFactory.create(AppTeste, { logger: false });
-      nova.setGlobalPrefix('api/v1');
-      nova.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-      await nova.listen(0, '127.0.0.1');
-      return nova;
-    };
+    const subir = (): Promise<INestApplication> => subirOsPrazos({ db: banco.db, auditoria });
     beforeAll(async () => {
       app = await subir();
-      jwt = app.get(JwtService);
     });
     afterAll(() => app?.close());
     beforeEach(async () => {
       c = await banco.equipeDoPrototipo();
     });
 
-    /** Cada rota como o controller a declara: a rota nova entra sozinha nas provas daqui. */
-    const ROTAS = Object.getOwnPropertyNames(PrazosPessoasController.prototype).flatMap((nome) => {
-      const metodo = nome === 'constructor' ? null : (PrazosPessoasController.prototype as any)[nome];
-      const caminho = metodo && Reflect.getMetadata(PATH_METADATA, metodo);
-      return typeof caminho === 'string' ? [`${RequestMethod[Reflect.getMetadata(METHOD_METADATA, metodo)]} /${caminho.replace(/^\//, '')}`] : [];
-    });
+    /** As da gorjeta têm a volta delas em `gorjeta/gorjeta-pg.spec.ts`. */
+    const ROTAS = rotasDe(PrazosPessoasController);
+    const { chamar, pedir } = chamadorDe(() => app, 'prazos-pessoas');
     const SO_DO_PRESIDENTE = [
       'GET /pin', 'GET /prazos/:id/comprovante', 'POST /prazos/:id/decidir', 'POST /prazos/:id/pagamento', 'POST /dados/planilha/previa', 'GET /antes-de-desligar/pessoas',
       'GET /antes-de-desligar/:pessoa', 'POST /protecao/:pessoa', 'POST /sindicato', 'POST /sindicato/:id', 'POST /sindicato/:id/conferir', 'POST /sindicato/:id/confirmada',
       'POST /sindicato/:id/apagar', 'GET /recado', 'POST /recado', 'GET /ajustes', 'POST /ajustes',
     ];
 
-    const chamar = async (u: AuthUser | null, rota: string, { vai = '', consulta = {}, corpo, loja }: Como = {}, onde = app): Promise<Response> => {
-      const [metodo, caminho] = rota.split(' ');
-      const sessao = u && jwt.sign({ sub: u.colaboradorId, tenant: u.tenantId, cat: u.categoria, perm: u.permissoes, uni: u.unidadeId ?? undefined, nome: u.nome });
-      const arquivo = corpo instanceof FormData;
-      return fetch(`${await onde.getUrl()}/api/v1/prazos-pessoas${caminho.replace(/:\w+/, vai)}?${new URLSearchParams(consulta)}`, {
-        method: metodo,
-        headers: { ...(sessao ? { authorization: `Bearer ${sessao}` } : {}), ...(loja ? { 'x-unidade-id': loja } : {}), ...(corpo && !arquivo ? { 'content-type': 'application/json' } : {}) },
-        ...(corpo ? { body: arquivo ? corpo : JSON.stringify(corpo) } : {}),
-      });
-    };
-    const pedir = async (u: AuthUser | null, rota: string, como: Como = {}, onde = app): Promise<Dita> => {
-      const r = await chamar(u, rota, como, onde);
-      const texto = await r.text();
-      return { rota, status: r.status, corpo: /^[[{]/.test(texto) ? JSON.parse(texto) : texto };
-    };
     const envio = (campos: Record<string, string>, bytes?: Buffer, nome = 'arquivo.pdf') => {
       const f = new FormData();
       for (const [k, v] of Object.entries(campos)) f.append(k, v);

@@ -113,7 +113,7 @@ export class PacoteFontesService {
         const ponto = await lerPonto(tx, recorte, this.ponto, cartoes);
         [fatos.ponto, detalhes.espelhos] = [ponto.parte, ponto.detalhe ?? []];
       }
-      if (quer('gorjeta')) fatos.gorjeta = lerGorjeta().parte;
+      if (quer('gorjeta')) fatos.gorjeta = (await lerGorjeta(tx, recorte)).parte;
       if (quer('equipe')) fatos.equipe = (await lerEquipe(tx, recorte)).parte;
       if (quer('jornada')) fatos.jornada = (await lerJornada(tx, recorte)).parte;
       if (comArquivos) {

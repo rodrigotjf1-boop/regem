@@ -11,8 +11,9 @@ export const semSorteio = (valor: unknown): string =>
   (typeof valor === 'string' ? valor : (JSON.stringify(valor) ?? ''))
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<uuid>')
     .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?/g, '<hora>')
-    // Pelo menos uma letra: um código de barras tem mais de 32 algarismos, e esse tem de aparecer.
-    .replace(/\b(?=\d*[a-f])[0-9a-f]{32,}\b/gi, '<resumo>');
+    // De 16 em diante: a versão que a tela devolve é um resumo cortado em 16 ou 24, e "45000" caiu dentro de um deles (o CI do #1955). Pelo
+    // menos uma letra: um código de barras tem 44 algarismos, e esse tem de aparecer.
+    .replace(/\b(?=\d*[a-f])[0-9a-f]{16,}\b/gi, '<resumo>');
 
 /** Só a guarda usa: o número curto que mora no arquivo vizinho. */
 export const PIN_DA_GUARDA = '4321';
