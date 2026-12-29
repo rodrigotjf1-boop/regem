@@ -6,6 +6,7 @@ import { MidiaModule } from '../midia/midia.module';
 import { VencimentoRegrasModule } from '../vencimento-regras/vencimento-regras.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { ComprasAjustesService } from './compras-ajustes.service';
+import { ComprasParaAvisarService } from './compras-para-avisar.service';
 import { ComprasPinService } from './compras-pin.service';
 import { ComprasProntasController } from './compras-prontas.controller';
 import { ConabRotina } from './conab.rotina';
@@ -36,7 +37,10 @@ import { PrecosService } from './precos.service';
   providers: [
     ContaDaLojaService, PedidosProntosService, PedidosProntosRotina, PrecosService, ConabRotina, ComprasAjustesService, ComprasPinService, EntregaService,
     DesfechoService, EnviosService, EnviosRotina, ModeloDoPedidoService, CotacoesService, LeituraDaPropostaService, DiferencasService, FornecedoresDasComprasService,
+    ComprasParaAvisarService,
   ],
-  exports: [PedidosProntosService, PrecosService, CotacoesService, EnviosService, DiferencasService, FornecedoresDasComprasService, ComprasPinService],
+  exports: [
+    PedidosProntosService, PrecosService, CotacoesService, EnviosService, DiferencasService, FornecedoresDasComprasService, ComprasPinService, ComprasParaAvisarService,
+  ],
 })
 export class ComprasProntasModule {}

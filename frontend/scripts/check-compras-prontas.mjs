@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { camposDe, chavesDe, contador, dtosDe, emJs, fonteDe, funcaoDe, listaDe, palavras, rotasDe, semNbsp, textos, tiposDe } from './tipos-dos-dois-lados.mjs';
+import { camposDe, chavesDe, contador, dtosDe, emJs, fonteDe, funcaoDe, listaDe, palavras, rotasDe, semNbsp, textos, tiposDe, valorDe } from './tipos-dos-dois-lados.mjs';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const lib = join(aqui, '..', 'src', 'lib');
@@ -25,7 +25,8 @@ try {
     writeFileSync(join(tmp, `${nome}.mjs`), trocar(emJs(readFileSync(join(lib, `${nome}.ts`), 'utf8'))).replace(/from '\.\/(compras-prontas|envio-ao-fornecedor|cotacoes|diferencas-da-entrega|fornecedores-das-compras)'/g, "from './$1.mjs'"));
   for (const nome of ['compras-prontas', 'envio-ao-fornecedor', 'cotacoes']) montar(nome);
   montar('api-compras-prontas', (t) => t.replace(/from '\.\/api'/, "from './api-de-mentira.mjs'"));
-  writeFileSync(join(tmp, 'da-porta.mjs'), emJs(funcaoDe(join(porta, 'envio', 'envio.ts'), 'digitouEnviar')));
+  const doEnvio = join(porta, 'envio', 'envio.ts');
+  writeFileSync(join(tmp, 'da-porta.mjs'), emJs(`const mesmosNumeros = ${valorDe(doEnvio, 'mesmosNumeros').getText()};\n${funcaoDe(doEnvio, 'digitouEnviar')}`));
   writeFileSync(
     join(tmp, 'api-de-mentira.mjs'),
     `export class ApiError extends Error { constructor(o) { super(o.message); Object.assign(this, o); } }

@@ -46,7 +46,7 @@ const ULTIMAS = 6;
 /** Cada preço do recebimento se arredonda sozinho: a soma pode diferir da conta por isto. */
 const FOLGA_CENTAVOS = 2;
 
-type Achada = { v: Vista; loja: Loja };
+export type Achada = { v: Vista; loja: Loja };
 export type DiferencaDoFornecedor = Pick<DiferencaNaLista, 'id' | 'titulo' | 'produto' | 'dia' | 'selo' | 'tom'>;
 /** O que o passo fez, para a auditoria: sem valor em R$, que nem todos que a leem podem ver. */
 type Feito = { acao: string; detalhe?: Record<string, unknown>; financeiro?: boolean };
@@ -120,6 +120,13 @@ export class DiferencasService {
       .map(({ v, loja }) => naLista(v, loja, agora, cobrarDeCentavos, false))
       .sort(porOrdem)
       .map(({ id, titulo, produto, dia, selo, tom }) => ({ id, titulo, produto, dia, selo, tom }));
+  }
+
+  /** As abertas destas lojas com a conta de agora. É para os avisos: não há pessoa pedindo, e quem os entrega só os leva ao presidente. */
+  async paraAvisar(tenantId: string, lojas: readonly Loja[], agora = new Date()): Promise<Achada[]> {
+    exigirLigada();
+    await this.porEmDia(tenantId, lojas, agora);
+    return this.vistas(this.db, tenantId, lojas, { desde: null });
   }
 
   // ─── Refazer a conta da loja ───────────────────────────────────────────────

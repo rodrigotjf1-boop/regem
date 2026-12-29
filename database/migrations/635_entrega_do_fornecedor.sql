@@ -189,12 +189,16 @@ do $$ begin
   create index if not exists ix_compra_diferenca_fornecedor on compra_diferenca (fornecedor_id, dia desc);
   create index if not exists ix_compra_diferenca_rascunho on compra_diferenca (rascunho_id) where rascunho_id is not null;
   create index if not exists ix_compra_diferenca_conta on compra_diferenca (conta_id) where conta_id is not null;
+  -- Os avisos do Mister olham as abertas de todas as empresas de minuto em minuto.
+  create index if not exists ix_compra_diferenca_aberta on compra_diferenca (tenant_id) where acertada_em is null;
 
   -- Uma cobrança aberta por fornecedor em cada loja: a diferença nova entra nela. E um recado aberto de cada tipo.
   create unique index if not exists uq_compra_rascunho_cobranca on compra_rascunho (tenant_id, unidade_id, fornecedor_id)
     where tipo = 'cobranca' and situacao = 'aberto';
   create unique index if not exists uq_compra_rascunho_recado on compra_rascunho (tenant_id, unidade_id, fornecedor_id, (dados->>'recado'))
     where tipo = 'licenca' and situacao = 'aberto';
+  -- Os avisos do Mister olham, de todas as empresas, o que foi mandado nestes dias: quem não respondeu e quem acabou de responder.
+  create index if not exists ix_compra_envio_terminou on compra_envio (terminou_em) where situacao = 'mandado';
 
   create table if not exists compra_licenca (
     id             uuid primary key default gen_random_uuid(),
@@ -269,7 +273,9 @@ select 'a parte da nuvem (só onde as compras prontas existem)',
                    and ((table_name = 'compra_ajuste' and column_name in ('cobrar_de_centavos', 'pedir_licenca'))
                      or (table_name = 'compra_fornecedor' and column_name in ('vende', 'criterio', 'ficha_versao', 'entrega_as_desde')))) = 6
            and to_regclass(current_schema() || '.uq_compra_rascunho_cobranca') is not null
-           and to_regclass(current_schema() || '.uq_compra_rascunho_recado') is not null)
+           and to_regclass(current_schema() || '.uq_compra_rascunho_recado') is not null
+           and to_regclass(current_schema() || '.ix_compra_diferenca_aberta') is not null
+           and to_regclass(current_schema() || '.ix_compra_envio_terminou') is not null)
 union all
 select 'a lei do plástico (só onde as regras por cidade existem)',
        case when to_regclass(current_schema() || '.vencimento_regra') is null then true

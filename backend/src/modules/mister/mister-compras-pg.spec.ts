@@ -27,7 +27,8 @@ jest.setTimeout(180_000);
 const PIN = '482913';
 const TETO = 250_000;
 const CIDADE_DAQUI = CIDADE + 6;
-const FOI = 'A resposta vai para o seu e-mail: quando ela chegar, marque no Regem.';
+/** A promessa de avisar vale porque alguém desta empresa recebe o aviso da resposta (`mister-avisos-compras-pg.spec.ts`). */
+const FOI = 'A resposta vai para o seu e-mail: quando ela chegar, marque no Regem. Se não responderem até hoje, às 12:00, eu aviso.';
 /** O que nunca vai para o log: o endereço, o contato, o telefone, o dinheiro e o texto da mensagem. */
 const NAO_VAI_AO_LOG = /@exemplo\.test|@loja\.test|90000-0000|5500\d{9}|\bCaio\b|\bMarcos\b|\bSônia\b|Bebidas Litoral|R\$|Pedido de compra/;
 

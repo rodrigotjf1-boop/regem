@@ -163,12 +163,14 @@ describe('nada aqui paga (portão da AG8)', () => {
     it('as ferramentas que falam de conta, boleto ou fornecedor são estas, e nenhuma paga', () => {
       const nomes = FERRAMENTAS.map((f) => String(f.name));
       expect(nomes.filter((n) => /^conta|_conta|boleto|pix|fornecedor|titulo|documento|repasse|extrato|cobranca/.test(n)).sort()).toEqual([
+        'compras_e_fornecedores', // só lê: o pedido pronto, o preço, a cotação, o que chegou diferente e como o fornecedor entrega
         'conferir_cobranca', // compara quem recebe com o cadastro
         'conta_do_fornecedor_mudou', // avisa o presidente; não muda nada
         'contas_a_pagar_e_receber',
         'corrigir_documento',
         'documento_em_andamento',
         'golpe_na_cobranca', // diz como pedir a devolução; quem pede é a pessoa, no banco
+        'mensagem_ao_fornecedor', // escreve a mensagem e a mostra; quem manda é a pessoa, digitando "enviar" e o número
       ]);
       expect(nomes.filter((n) => /paga(?!r_e_receber)|transfer|pix|remessa/.test(n))).toEqual([]);
     });

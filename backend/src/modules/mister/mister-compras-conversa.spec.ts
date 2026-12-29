@@ -2,7 +2,7 @@ import { respostasGuardadas } from '../../common/respostas-do-roteiro.teste-spec
 import { comprasNaAvaliacao } from './mister-compras-avaliacao';
 import {
   asCotacoes, asDiferencas, COMO_LER_O_FORNECEDOR, comONomeTodo, dito, osFornecedores, osNumeros, osPedidos, osPrecos, peloNome, qualCobranca, qualCotacao, qualDiferenca, qualFornecedor, qualPedido, qualPreco,
-  umaCotacao, umaDiferenca, umFornecedor, umPedido, umPreco,
+  umaCotacao, umaDiferenca, umFornecedor, umPedido, umPreco, type Dito,
 } from './mister-compras-conversa';
 import { ASSUNTOS_DAS_COMPRAS, FERRAMENTA_DA_MENSAGEM, FERRAMENTA_DAS_COMPRAS, SIGA_DAS_COMPRAS, TIPOS_DE_MENSAGEM } from './mister-compras-ferramentas';
 
@@ -18,7 +18,7 @@ const COTACAO = respostasGuardadas('cotacao-respostas.json');
 const DIFERENCAS = respostasGuardadas('diferencas-respostas.json');
 const FORNECEDORES = respostasGuardadas('fornecedores-respostas.json');
 const ONDE = { loja: 'Loja Centro', lidoAs: '10:15' };
-const NADA = { numero: null, fornecedor: null, insumo: null };
+const NADA: Dito = { numero: null, fornecedor: null, insumo: null };
 const tudo = (x: unknown): string => JSON.stringify(x);
 const um = (q: any): any => q.um;
 const dados = (q: any): any => q.dados;
@@ -66,7 +66,7 @@ describe('os pedidos prontos', () => {
 
   it('de qual pedido se fala: pelo número, pelo fornecedor ou pelo produto; de nenhum, a lista com o que há', () => {
     const l = PEDIDOS['lista'];
-    const qual = (o: Partial<typeof NADA>, paraMandar = false) => qualPedido(l, { ...NADA, ...o }, ONDE, false, paraMandar);
+    const qual = (o: Partial<Dito>, paraMandar = false) => qualPedido(l, { ...NADA, ...o }, ONDE, false, paraMandar);
     expect([qual({ numero: 5 }), qual({ fornecedor: 'litoral' }), qual({ insumo: 'cebolas' }), qual({ fornecedor: 'boa mesa', insumo: 'bacon' })].map((q) => um(q)?.numero)).toEqual([5, 4, 5, 6]);
     expect(dados(qual({}))).toHaveProperty('prontosParaMandar');
     // Para mandar, sem dizer qual, a pessoa escolhe; com um só, é ele.

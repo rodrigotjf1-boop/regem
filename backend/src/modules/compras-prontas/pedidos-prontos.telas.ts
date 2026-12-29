@@ -182,7 +182,7 @@ function saidasPorExtenso(s: ContaGuardada['saidas'], unidade: string): string |
 }
 
 /** "Domingo, 17/01, tem jogo (A x B). Pelos dias parecidos, somei 60 garrafas e 40 latas." */
-function eventosPorExtenso(linhas: readonly Pick<LinhaDoRascunho, 'conta'>[]): string[] {
+export function eventosPorExtenso(linhas: readonly Pick<LinhaDoRascunho, 'conta'>[]): string[] {
   const eventos = new Map<string, { dia: string; nome: string; tipo: string; soma: Map<string, number> }>();
   for (const { conta } of linhas)
     for (const x of conta.extras) {

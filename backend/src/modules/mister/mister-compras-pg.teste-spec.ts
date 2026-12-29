@@ -18,6 +18,7 @@ import { MisterComprasService } from './mister-compras.service';
 import { MisterEntradaService, type Desfecho, type QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService, type EscopoDoMister, type ResultadoDaFerramenta } from './mister-ferramentas.service';
 import { MisterNumeroService } from './mister-numero.service';
+import { MisterPreferenciaService } from './mister-preferencia.service';
 import { MisterPropostasService } from './mister-propostas.service';
 import { MisterTelaService } from './mister-tela.service';
 import type { RespostaNaTela } from './mister.regras';
@@ -40,7 +41,7 @@ const lerMigration = (arq: string): string => readFileSync(join(__dirname, '../.
 /** O que saiu no WhatsApp do Mister. */
 export interface Dita { para: string; texto: string; botoes?: { id: string; titulo: string }[]; link?: { titulo: string; url: string }; proposta?: string }
 /** O id do botão, como a mensagem o levou. */
-export const botao = (d: Dita | undefined, titulo: string): string => {
+export const botao = (d: Pick<Dita, 'botoes'> | undefined, titulo: string): string => {
   const achado = d?.botoes?.find((b) => b.titulo === titulo);
   if (!achado) throw new Error(`a mensagem não tem o botão "${titulo}": ${(d?.botoes ?? []).map((b) => b.titulo).join(', ') || 'nenhum'}`);
   return achado.id;
@@ -48,7 +49,8 @@ export const botao = (d: Dita | undefined, titulo: string): string => {
 /** O desfecho sem a hora, que é a do relógio de quem roda. */
 export const semHora = (t: string): string => t.replace(/\b\d\d:\d\d\b/, 'HH:MM');
 
-export async function abrirOMisterDasCompras(nome: string) {
+/** `mais`: as migrations de outra parte do Mister que a spec também usa. */
+export async function abrirOMisterDasCompras(nome: string, mais: readonly string[] = []) {
   const esquema = `teste_${nome.replace(/-/g, '_')}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   const antes = Object.keys(AMBIENTE).map((k) => [k, process.env[k]] as const);
   const bancada = await abrirABancada(nome, { envio: true });
@@ -75,7 +77,7 @@ export async function abrirOMisterDasCompras(nome: string) {
       const c = await pool.connect();
       try {
         await c.query('begin');
-        for (const [i, arq] of DO_MISTER.entries()) await c.query(i ? lerMigration(arq) : comTravaDaEmpresa(lerMigration(arq)));
+        for (const [i, arq] of [...DO_MISTER, ...mais].entries()) await c.query(i ? lerMigration(arq) : comTravaDaEmpresa(lerMigration(arq)));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => undefined);
@@ -113,8 +115,9 @@ export async function abrirOMisterDasCompras(nome: string) {
   const propostas = new MisterPropostasService(db, numero, entrada, undefined, s.auditoria, modulos);
   const ferramentas: MisterFerramentasService = new (MisterFerramentasService as any)(db, modulos, ...Array(9).fill({}));
   const tela = new MisterTelaService(db);
+  const precos = new PrecosService(db, s.auditoria);
   const compras = new MisterComprasService(
-    db, ferramentas, propostas, entrada, numero, s.pedidos, new PrecosService(db, s.auditoria), s.cotacoes, s.diferencas, s.fornecedores, s.envios, s.pin,
+    db, ferramentas, propostas, entrada, numero, s.pedidos, precos, s.cotacoes, s.diferencas, s.fornecedores, s.envios, s.pin, modulos, new MisterPreferenciaService(db),
   );
   propostas.onModuleInit();
   compras.onModuleInit();

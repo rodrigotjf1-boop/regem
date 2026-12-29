@@ -24,6 +24,7 @@ import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno, type TipoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDaManutencao, type TipoDaManutencao } from './mister-avisos-manutencao';
+import { ehAvisoDasCompras, type TipoDasCompras } from './mister-avisos-compras';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
@@ -167,6 +168,9 @@ export type TipoDeAviso =
   // Agenda de impostos e obrigações, fase O3 (protótipo `regem-agenda-obrigacoes.html`; `mister-avisos-agenda.ts`): só com
   // `AGENDA_OBRIGACOES` ligada.
   | TipoDaAgenda
+  // Compras e fornecedores, fase F5 (protótipo `regem-compras-e-fornecedores.html`; `mister-avisos-compras.ts`): só com `COMPRAS_PRONTAS`
+  // ligada.
+  | TipoDasCompras
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`; `mister-avisos-governo.ts`): só com
   // `CERTIDOES_E_CAIXAS` ligada.
   | TipoDoGoverno
@@ -856,6 +860,52 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Compras e fornecedores (F5). Texto fixo, sem IA: a quantidade, o valor e a hora saem das telas. A tela só os mostra com `COMPRAS_PRONTAS`
+  // ligada.
+  {
+    tipo: 'compra_pedido',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Pedido ao fornecedor que precisa sair hoje',
+    descricao:
+      'No dia em que um pedido pronto tem de sair, com o que vai nele e o que digitar para mandar. Volta uma hora antes, se ninguém mandou. E quando a gerência pede para o presidente mandar. O Mister não compra nem manda sozinho.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'compra_preco',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Preço de compra que mudou',
+    descricao:
+      'Quando a nota de um insumo sobe mais do que o mercado, sobe aos poucos em várias notas ou vem barata demais. Até três por dia em cada loja. Os limites ficam em Configurações › Compras. O gerente só recebe se vê valores em R$.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'compra_diferenca',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Entrega diferente da nota, e crédito que não veio',
+    descricao:
+      'Quando a entrega não bate com a nota e a cobrança já está escrita, e quando o fornecedor entrega de novo depois de prometer um crédito. Nada é cobrado antes de você conferir. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'compra_resposta',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Resposta do fornecedor, ou a falta dela',
+    descricao:
+      'Quando ele responde a uma mensagem da loja, e quando passa do prazo sem responder. O prazo fica em Configurações › Compras. Quem liga é a pessoa: o Mister não cobra resposta sozinho.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'compra_atraso',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Entrega de quem costuma atrasar',
+    descricao: 'Na véspera, a partir das 17:00, com quanto ele atrasa e a hora que dá para pedir. No máximo uma vez por semana para cada fornecedor.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
 ];
 
 /** Notas de compra (N3): para onde cada aviso pode ir — o que é só do presidente (`NOTAS_SO_DO_PRESIDENTE`) e o resto ao gerente também. */
@@ -1010,6 +1060,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
   if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo) || ehAvisoDoGoverno(tipo)) return ['presidente'];
   if (ehAvisoDaManutencao(tipo)) return ['presidente', 'gerente'];
+  if (ehAvisoDasCompras(tipo)) return tipo === 'compra_diferenca' ? ['presidente'] : ['presidente', 'gerente'];
   return [...DESTINOS];
 }
 
@@ -1148,10 +1199,10 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (ehAvisoDeVencimento(tipo) && destinos.some((d) => !(DESTINOS_DO_VENCIMENTO as string[]).includes(d)))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
     // Leitor de documentos (LD3 e LD4): o papel mandado é só do presidente, e nenhum dos dois tem a quem mais subir. O da manutenção (M1)
-    // também não: a equipe já vê o que é dela em Tarefas.
-    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+    // também não: a equipe já vê o que é dela em Tarefas. Os das compras (F5) também: têm contato, preço e o que o fornecedor escreveu.
+    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDasCompras(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
-        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'papel_mandado' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`,
       };
     // Dados pessoais da loja (CD1): o pedido de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é o prazo dele.
     if (ehAvisoDosDados(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
@@ -2479,6 +2530,12 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   governo_caixa: '📬',
   governo_justica: '⚖️',
   manutencao_na_hora: '🔧',
+  // Compras e fornecedores (F5): nenhum é alarme.
+  compra_pedido: '🛒',
+  compra_preco: '🏷️',
+  compra_diferenca: '📦',
+  compra_resposta: '💬',
+  compra_atraso: '🚚',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

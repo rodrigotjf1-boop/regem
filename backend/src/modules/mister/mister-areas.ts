@@ -106,6 +106,12 @@ const DO_AVISO: Record<string, Area> = {
   nota_compra_diferenca: 'Compras',
   nota_compra_faltou: 'Compras',
   nota_compra_dia_seguro: 'Compras',
+  // Compras e fornecedores (F5).
+  compra_pedido: 'Compras',
+  compra_preco: 'Compras',
+  compra_diferenca: 'Compras',
+  compra_resposta: 'Compras',
+  compra_atraso: 'Compras',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
   pin_de_aprovacao: 'Tecnologia e dados',

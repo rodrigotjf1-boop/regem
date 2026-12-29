@@ -13,6 +13,7 @@ import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mi
 import { avisoPelaConexao } from './mister-avisos-notas-compra';
 import { agendaPelaConexao } from './mister-avisos-agenda';
 import { leitorPelaConexao } from './mister-avisos-leitor';
+import { comprasPelaConexao, ehAvisoDasCompras, leitorDoEscopo, oTextoDasCompras } from './mister-avisos-compras';
 import { Entrega, avisosLigados, MisterAvisosService } from './mister-avisos.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
@@ -43,8 +44,9 @@ import { pessoaVale } from './mister-vinculo.service';
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => ['42P01', '42703'].includes(e?.code) || ['42P01', '42703'].includes(e?.cause?.code);
 const enderecoDaTela = () => `${String(process.env.APP_URL || 'https://app.dmsregem.com').replace(/\/+$/, '')}/mister?parte=para-voce`;
-/** O texto do aviso para esta pessoa: o de uma conta (C3) leva o valor só a quem o vê. */
-const oTextoDela = (e: Pick<EscopoDoMister, 'nivel' | 'verValores'>, a: AvisoDoBanco): string => paraEstaPessoa(textoDoAviso(a), a, { nivel: e.nivel, veValores: e.verValores });
+/** O texto do aviso para esta pessoa: o de uma conta (C3) leva o valor só a quem o vê. O das compras (F5), também. */
+const oTextoDela = (e: Pick<EscopoDoMister, 'nivel' | 'verValores' | 'permissoes' | 'presa' | 'lojaUnica'>, a: AvisoDoBanco): string =>
+  oTextoDasCompras(paraEstaPessoa(textoDoAviso(a), a, { nivel: e.nivel, veValores: e.verValores }), a, leitorDoEscopo(e));
 
 /** Até quanto tempo depois do fim do silêncio a mensagem ainda sai (a nuvem parada de madrugada), e as novas tentativas. */
 export const FIM_VALE_MIN = 180;
@@ -334,9 +336,9 @@ export class MisterGuardadosService implements OnModuleInit {
         // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3), conciliação (CN5) e agenda (O3): pela conexão por QR, sem os
         // botões e com o lugar de responder — como quando o aviso abre.
         const inteiro = `Você pediu para eu voltar a falar disto:\n\n${oTextoDela(e, a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
-        const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso({ ...a, tenantId: p.tenantId }, e.nivel);
+        const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso({ ...a, tenantId: p.tenantId }, e.nivel, leitorDoEscopo(e));
         const semJanela = await this.numero.semJanela();
-        const { texto, botoes } = ehDeUmaConta(a)
+        const { texto, botoes } = ehAvisoDasCompras(a.tipo) ? comprasPelaConexao(inteiro, doAviso, semJanela) : ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)
           : governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela);
         // Leitor de documentos (LD3): o papel que espera na caixa vai com o cartão inteiro, montado agora; o que já saiu dela não volta.

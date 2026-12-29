@@ -6,7 +6,7 @@ import { comprasProntasLigada } from '../../common/compras-prontas';
 import { horaNoFuso } from '../../common/data';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { linhas, listaPg, semOsDados, UUID } from '../compras-prontas/compras-prontas.comum';
+import { agoraNaLoja, instanteNaLoja, linhas, listaPg, semOsDados, UUID } from '../compras-prontas/compras-prontas.comum';
 import { ComprasPinService } from '../compras-prontas/compras-pin.service';
 import { CotacoesService } from '../compras-prontas/cotacao/cotacoes.service';
 import { DiferencasService } from '../compras-prontas/entregas/diferencas.service';
@@ -16,6 +16,13 @@ import type { PreviaDoEnvio } from '../compras-prontas/envio/envio.telas';
 import { EnviosService } from '../compras-prontas/envio/envios.service';
 import { PedidosProntosService } from '../compras-prontas/pedidos-prontos.service';
 import { PrecosService } from '../compras-prontas/precos.service';
+import { quandoPorExtenso } from '../compras-prontas/quanto-pedir.textos';
+import { ModuloService } from '../modulo/modulo.service';
+import { somarDias } from '../perfil-cliente/calendario-regra';
+import { enderecoDoApp } from './link-de-conferencia';
+import {
+  aContaDoPedido, botoesDasCompras, comprasPodeIrA, ehAvisoDasCompras, leitorDoEscopo, lerBotaoDoAviso, TEXTOS_DO_AVISO_DAS_COMPRAS as A, type AcaoDoAviso, type TipoDasCompras,
+} from './mister-avisos-compras';
 import {
   comONomeTodo, dito, ficaComOPresidente, mostrada, oQueDisse, osNumeros, peloNome, qualCobranca, qualCotacao, qualDeles, qualDiferenca, qualFornecedor, qualPedido, qualPreco, umaCotacao, umaDiferenca,
   umFornecedor, umPedido, umPreco, type Dito, type Onde,
@@ -33,7 +40,9 @@ import { MisterEntradaService, type QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService, type EscopoDoMister, type ResultadoDaFerramenta } from './mister-ferramentas.service';
 import { comMotivo, motivoDoPerfil, MOTIVO_DO_PIN } from './mister-motivo';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
+import { MisterPreferenciaService } from './mister-preferencia.service';
 import { MisterPropostasService } from './mister-propostas.service';
+import { gerenciaRecebe, presidenteRecebe } from './presidente-recebe';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,6 +64,10 @@ type Desfecho = { feita: boolean; texto: string };
 type Quais = { ids: string[]; unidade: string | null } | { dados: Dados };
 /** A proposta que espera a frase ou o PIN, ou que já anda. */
 type Aberta = { id: string; nivel: string; situacao: string; venceEm: string; parametros: PropostaDeMandar };
+/** O aviso em que a pessoa tocou, como está agora. */
+type AvisoTocado = { id: string; tenantId: string; unidadeId: string; tipo: string; chave: string; aberto: boolean; dados: any };
+/** Calar o aviso e abrir a tela não mostram nem mudam nada: não esperam o PIN da sessão. */
+const SEM_O_PIN: readonly AcaoDoAviso[] = ['agoranao', 'abrir'];
 
 const recusa = (erro: string): ResultadoDaFerramenta => ({ ok: false, dados: { erro } });
 const nao = (texto: string): Desfecho => ({ feita: false, texto });
@@ -79,6 +92,8 @@ export class MisterComprasService implements OnModuleInit {
     private readonly fornecedores: FornecedoresDasComprasService,
     private readonly envios: EnviosService,
     private readonly pin: ComprasPinService,
+    private readonly modulos: ModuloService,
+    private readonly preferencia: MisterPreferenciaService,
   ) {}
 
   onModuleInit(): void {
@@ -213,10 +228,13 @@ export class MisterComprasService implements OnModuleInit {
     const deles = peloNome(l.precos, (p) => p.nome, insumo);
     if (deles.length > 1) return { dados: qualDeles(nomes(deles), onde) };
     if (!deles.length) return { dados: { erro: T.semInsumo(insumo) } };
+    return this.cotar(u, loja.atual, deles[0].itemId, onde, quantidade, para, agora);
+  }
 
-    const p = await this.cotacoes.preparar(u, loja.atual, deles[0].itemId, agora);
+  private async cotar(u: AuthUser, unidade: string | null, itemId: string, onde: Onde, quantidade: string | null, para: unknown, agora: Date): Promise<Quais> {
+    const p = await this.cotacoes.preparar(u, unidade, itemId, agora);
     if (p.aberta) {
-      const c = await this.cotacoes.ver(u, loja.atual, p.aberta, agora);
+      const c = await this.cotacoes.ver(u, unidade, p.aberta, agora);
       return c.porMandar ? { ids: c.porMandar.ids, unidade: c.loja.id } : { dados: { jaMandada: 'As mensagens desta cotação já foram.', ...umaCotacao(c, onde) } };
     }
     const quanto = quantidade === null ? p.quantidade : quantoFoiDito(quantidade, p.unidade);
@@ -225,12 +243,20 @@ export class MisterComprasService implements OnModuleInit {
 
     const todos = [...p.fornecedores, ...p.outros];
     const pedidos = (Array.isArray(para) ? para : []).flatMap((x) => dito(x) ?? []).map((nome) => ({ nome, achados: comONomeTodo(todos, (f) => f.nome, nome) }));
+    const deSempre = p.fornecedores.filter((f) => f.marcado);
     const errado = pedidos.find((q) => q.achados.length !== 1);
     if (errado) return { dados: errado.achados.length ? qualDeles(nomes(errado.achados), onde) : { erro: `Não achei um fornecedor com o nome "${errado.nome}".`, fornecedores: nomes(todos) } };
-    const aQuem = [...new Set(pedidos.length ? pedidos.map((q) => q.achados[0].id) : p.fornecedores.filter((f) => f.marcado).map((f) => f.id))];
-    if (!aQuem.length) return { dados: { erro: `Pergunte a quais fornecedores pedir o preço de ${p.produto.nome} (até ${p.ate}) e chame de novo com os nomes.`, fornecedores: nomes(todos) } };
+    const aQuem = [...new Set(pedidos.length ? pedidos.map((q) => q.achados[0].id) : deSempre.map((f) => f.id))];
+    // O preço só de quem já vende não se compara com nada: havendo outros no cadastro, a pessoa diz a quem mais pedir.
+    if (!aQuem.length || (!pedidos.length && aQuem.length === 1 && todos.length > 1))
+      return {
+        dados: {
+          erro: `${aQuem.length ? `Só ${deSempre[0].nome} vende ${p.produto.nome} para a loja. ` : ''}Pergunte a quais fornecedores pedir o preço de ${p.produto.nome} (até ${p.ate}) e chame de novo com os nomes.`,
+          fornecedores: nomes(todos),
+        },
+      };
     if (aQuem.length > p.ate) return { dados: { erro: `A loja cota com até ${p.ate} fornecedores por vez. O presidente muda isso em Configurações › Compras.` } };
-    const c = await this.cotacoes.criar(u, loja.atual, { itemId: p.produto.id, quantidade: quanto, unidade: p.unidade, fornecedores: aQuem, chave: randomUUID() }, agora);
+    const c = await this.cotacoes.criar(u, unidade, { itemId: p.produto.id, quantidade: quanto, unidade: p.unidade, fornecedores: aQuem, chave: randomUUID() }, agora);
     return { ids: c.porMandar?.ids ?? [], unidade: c.loja.id };
   }
 
@@ -297,7 +323,8 @@ export class MisterComprasService implements OnModuleInit {
     if (p?.nivel === 'pin') return T.faltaSoOPin(horaNoFuso(new Date(p.venceEm)));
     const e = await this.ferramentas.escopoDaTela(v.tenantId, v.colaboradorId);
     if (!e || !podeMandarAoFornecedor(e)) return T.semMandar;
-    if (await this.propostas.sessaoPendente(v.tenantId, v.colaboradorId, quem.telefone)) return null;
+    // No WhatsApp, espera o PIN da sessão. A tela já é a pessoa dentro do Regem.
+    if (quem.wamid && (await this.propostas.sessaoPendente(v.tenantId, v.colaboradorId, quem.telefone))) return null;
 
     const u = usuarioDaTela(e);
     const quais = await this.pelosNumeros(u, e.presa, numeros);
@@ -320,7 +347,7 @@ export class MisterComprasService implements OnModuleInit {
   }
 
   /** A mensagem inteira, como está agora, ou por que ela não sai. */
-  private async mostrarDeNovo(e: EscopoDoMister, u: AuthUser, q: { ids: string[]; unidade: string | null }, antes: string, v: Vinculo, telefone: string, agora: Date): Promise<string | null> {
+  private async mostrarDeNovo(e: EscopoDoMister, u: AuthUser, q: { ids: string[]; unidade: string | null }, antes: string | null, v: Vinculo, telefone: string, agora: Date): Promise<string | null> {
     const r = await this.mostrarEstes(e, u, q.ids, q.unidade, antes, agora);
     if (!r.mensagens?.length) return String(r.dados.erro ?? T.falhou);
     const deQuem = { tenantId: v.tenantId, unidadeId: v.unidadeId, colaboradorId: v.colaboradorId, tipo: 'resposta' as const };
@@ -364,7 +391,8 @@ export class MisterComprasService implements OnModuleInit {
     if (!e || !podeMandarAoFornecedor(e)) return nao(T.mudouOAcesso);
     try {
       const r = await this.envios.mandarPelaProposta(usuarioDaTela(e), p.id, agora);
-      return desfechoDeMandar(r.envios, r.avisos, { avisa: false, ate: r.responderAte, porEmail: r.porEmail });
+      const avisa = !!r.responderAte && (await this.recebem(e, par.loja ?? null, 'compra_resposta'));
+      return desfechoDeMandar(r.envios, r.avisos, { avisa, ate: r.responderAte, porEmail: r.porEmail });
     } catch (err) {
       const motivo = motivoDaTela(err);
       if (motivo) return nao(MUDOU.includes(motivo.codigo ?? '') ? T.mudouNoMeio : minuscula(motivo.frase));
@@ -373,10 +401,21 @@ export class MisterComprasService implements OnModuleInit {
     }
   }
 
+  /** Este aviso sai agora para alguém do nível desta pessoa? É a régua da entrega. Sem conseguir ler, o Mister não promete. */
+  private recebem(e: EscopoDoMister, loja: string | null, tipo: TipoDasCompras): Promise<boolean> {
+    const recebe = e.nivel === 'presidente' ? presidenteRecebe : gerenciaRecebe;
+    return recebe(this.db, this.modulos, e.tenantId, loja, tipo).catch(() => false);
+  }
+
   // ── os botões ───────────────────────────────────────────────────────────────────────
 
   /** A pessoa, a loja e o que o botão aponta se conferem de novo a cada toque: a mensagem pode ter dias. */
   async tocar(botaoId: string, quem: QuemTocou, agora = new Date()): Promise<boolean> {
+    const doAviso = lerBotaoDoAviso(botaoId);
+    return doAviso ? this.tocarNoAviso(botaoId, doAviso, quem, agora) : this.pedirAoPresidente(botaoId, quem, agora);
+  }
+
+  private async pedirAoPresidente(botaoId: string, quem: QuemTocou, agora: Date): Promise<boolean> {
     const m = /^cfo:pedir:([0-9a-f-]{36}):(\d{1,9})$/i.exec(String(botaoId));
     if (!m || !UUID.test(m[1])) return false;
     if (!comprasProntasLigada()) return this.dizer(quem.telefone, T.desligadas);
@@ -388,7 +427,7 @@ export class MisterComprasService implements OnModuleInit {
     if (!v) return false;
     const e = await this.ferramentas.escopoDaTela(v.tenantId, v.colaboradorId);
     if (!e || !podeMandarAoFornecedor(e)) return this.dizer(quem.telefone, T.semMandar);
-    if (await this.propostas.sessaoPendente(v.tenantId, v.colaboradorId, quem.telefone)) return true;
+    if (quem.wamid && (await this.propostas.sessaoPendente(v.tenantId, v.colaboradorId, quem.telefone))) return true;
     try {
       await this.envios.pedir(usuarioDaTela(e), e.presa ?? dela.loja, m[1], { versao: Number(m[2]) }, agora);
       return this.dizer(quem.telefone, T.pediuAoPresidente);
@@ -397,15 +436,102 @@ export class MisterComprasService implements OnModuleInit {
     }
   }
 
-  private oQueDeuErrado(err: unknown, oQue: string): string {
-    const motivo = motivoDaTela(err);
-    if (!motivo) this.logger.error(`${oQue} falhou: ${semOsDados(err)}`);
-    return motivo?.frase ?? T.falhou;
+  /** Vale o acesso de agora, e só o botão que o aviso ainda mostra a esta pessoa. */
+  private async tocarNoAviso(botaoId: string, { acao, aviso }: { acao: AcaoDoAviso; aviso: string }, quem: QuemTocou, agora: Date): Promise<boolean> {
+    const [a] = linhas(
+      await this.db.execute(sql`
+        select id::text as id, tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, situacao = 'aberto' as aberto, coalesce(dados, '{}'::jsonb) as dados
+          from mister_aviso where id = ${aviso}::uuid and tenant_id = any(${listaPg(quem.vinculos.map((v) => v.tenantId))}::uuid[])`),
+    ) as AvisoTocado[];
+    const v = quem.vinculos.find((x) => x.tenantId === a?.tenantId);
+    if (!v || !ehAvisoDasCompras(a.tipo)) return false;
+    const { telefone } = quem;
+    if (!comprasProntasLigada()) return this.dizer(telefone, T.desligadas);
+    const e = await this.ferramentas.escopoDaTela(v.tenantId, v.colaboradorId);
+    if (!e || !comprasPodeIrA(a, leitorDoEscopo(e))) return this.dizer(telefone, A.naoESeu);
+    if (!a.aberto) return this.dizer(telefone, A.fechou(a));
+    if (!botoesDasCompras(a, leitorDoEscopo(e)).some((b) => b.id === botaoId)) return this.dizer(telefone, A.mudou(a));
+    if (quem.wamid && !SEM_O_PIN.includes(acao) && (await this.propostas.sessaoPendente(v.tenantId, v.colaboradorId, telefone))) return true;
+    try {
+      const r = await this.responderAoAviso(acao, a, { ...e, naTela: !quem.wamid }, v, telefone, agora);
+      return r === null || this.dizer(telefone, r);
+    } catch (err) {
+      return this.dizer(telefone, this.oQueDeuErrado(err, `o botão "${acao}" do aviso`, A.falhou));
+    }
   }
 
-  private async dizer(telefone: string, texto: string): Promise<true> {
+  /** O que dizer. Nula: a resposta já saiu. Nenhum botão manda mensagem ao fornecedor: o que ele escreve espera o "enviar" digitado. */
+  private async responderAoAviso(acao: AcaoDoAviso, a: AvisoTocado, e: EscopoDoMister, v: Vinculo, telefone: string, agora: Date): Promise<string | null> {
+    const { unidadeId: loja, dados: d } = a;
+    const u = usuarioDaTela(e);
+    const mostrar = (ids: string[]) => this.mostrarDeNovo(e, u, { ids, unidade: loja }, null, v, telefone, agora);
+    switch (acao) {
+      case 'conta':
+        return aContaDoPedido(await this.pedidos.ver(u, loja, d.rascunho, agora));
+      case 'abrir':
+        await this.dizer(telefone, A.abra(a), this.oLink(d.rota));
+        return null;
+      case 'mostrar':
+        return mostrar([d.rascunho]);
+      case 'cotar': {
+        const onde = this.onde({ atual: loja, nome: e.lojas.find((l) => l.id === loja)?.nome ?? '' }, agora);
+        const q = await this.cotar(u, loja, d.item, onde, null, [], agora);
+        if ('ids' in q) return this.fechar(a, v, acao, await mostrar(q.ids));
+        if ('jaMandada' in q.dados) return A.cotacaoJaFoi;
+        await this.dizer(telefone, A.cotarComQuem(d.insumo), this.oLink(d.rota));
+        return null;
+      }
+      case 'hora': {
+        const { id } = await this.fornecedores.prepararRecado(u, loja, d.fornecedor, { recado: 'hora', pede: d.pede }, agora);
+        return this.fechar(a, v, acao, await mostrar([id]));
+      }
+      case 'falo': {
+        for (const id of d.diferencas as string[]) await this.diferencas.falo(u, loja, id, { versao: (await this.diferencas.ver(u, loja, id, agora)).versao }, agora);
+        return this.fechar(a, v, acao, A.falo(await this.recebem(e, loja, 'compra_diferenca')));
+      }
+      case 'veio': {
+        const [id] = d.diferencas as string[];
+        await this.diferencas.acertar(u, loja, id, { versao: (await this.diferencas.ver(u, loja, id, agora)).versao, texto: 'O crédito veio.' }, agora);
+        return this.fechar(a, v, acao, A.veio);
+      }
+      case 'respondeu':
+        await this.envios.responder(u, loja, d.envio, {}, agora);
+        return this.fechar(a, v, acao, A.respondeu(a));
+      default:
+        return this.depois(a, e, agora);
+    }
+  }
+
+  private oLink = (rota: string): { titulo: string; url: string } => ({ titulo: 'Abrir no Regem', url: `${enderecoDoApp()}${rota}` });
+
+  /** A pessoa respondeu: o aviso fecha para todos, calado, e não volta. */
+  private async fechar<R>(a: AvisoTocado, v: Vinculo, resposta: AcaoDoAviso, dito: R): Promise<R> {
+    await this.db.execute(sql`
+      update mister_aviso
+         set situacao = 'resolvido', resolvido_em = clock_timestamp(),
+             dados = coalesce(dados, '{}'::jsonb) || ${JSON.stringify({ resposta, respondidoPor: v.colaboradorId })}::jsonb || jsonb_build_object('respondidoEm', clock_timestamp())
+       where id = ${a.id}::uuid and tenant_id = ${a.tenantId}::uuid and situacao = 'aberto'`);
+    return dito;
+  }
+
+  /** "Agora não" cala o aviso só para esta pessoa, até a manhã seguinte. A entrega de quem atrasa não volta: a hora combinada segue valendo. */
+  private async depois(a: AvisoTocado, e: EscopoDoMister, agora: Date): Promise<string> {
+    const { dia, hora } = agoraNaLoja(a.dados.fuso ?? null, agora);
+    const volta = a.dados.assunto === 'atrasa' ? null : { dia: hora < '05:00' ? dia : somarDias(dia, 1), hora: '09:00' };
+    await this.preferencia.calar(e, { escopo: 'caso', alvo: a.id, motivo: 'agora_nao', ate: volta && instanteNaLoja(volta.dia, volta.hora, a.dados.fuso ?? null) });
+    await this.preferencia.anotar(e, { sinal: 'adiou', onde: e.naTela ? 'tela' : 'whatsapp', assunto: a.tipo, ref: a.id });
+    return A.depois(volta && quandoPorExtenso(volta, dia));
+  }
+
+  private oQueDeuErrado(err: unknown, oQue: string, falhou: string = T.falhou): string {
+    const motivo = motivoDaTela(err);
+    if (!motivo) this.logger.error(`${oQue} falhou: ${semOsDados(err)}`);
+    return motivo?.frase ?? falhou;
+  }
+
+  private async dizer(telefone: string, texto: string, link?: { titulo: string; url: string }): Promise<true> {
     try {
-      await this.numero.enviar(telefone, { texto });
+      await this.numero.enviar(telefone, { texto, ...(link ? { link } : {}) });
     } catch (err) {
       this.logger.warn(`a resposta das compras não saiu: ${err instanceof FalhaDoEnvioDoMister ? err.motivo : semOsDados(err)}`);
     }

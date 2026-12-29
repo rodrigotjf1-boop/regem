@@ -4,8 +4,10 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
+import { comprasProntasLigada } from '../../common/compras-prontas';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
+import { ehAvisoDasCompras } from './mister-avisos-compras';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { leitorLigado } from '../vencimentos/leitor/leitor.regras';
@@ -126,6 +128,8 @@ export class MisterAvisosConfigService {
       avisos: tiposNaTela(contasConferidasLigada()).filter(
         (t) =>
           (!ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()) &&
+          // Compras e fornecedores (F5): só com `COMPRAS_PRONTAS` ligada.
+          (!ehAvisoDasCompras(t.tipo) || comprasProntasLigada()) &&
           (!ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()) &&
           (!ehAvisoDoLeitor(t.tipo) || leitorLigado()) &&
           (!ehAvisoDaConciliacao(t.tipo) || conciliacaoDisponivel()) &&

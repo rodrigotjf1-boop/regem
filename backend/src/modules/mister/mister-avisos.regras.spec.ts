@@ -85,6 +85,7 @@ import { diasParaVencer } from '../fiscal/certificado';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import type { ChatMudo } from '../ponte-chat/canal-mudo';
 import { TIPOS_DA_AGENDA } from './mister-avisos-agenda';
+import { TIPOS_DAS_COMPRAS } from './mister-avisos-compras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
 
 // Os avisos do Mister (mig 419): o padrão aprovado pelo dono em 14/11/2026, a conferência do que a tela salva, de onde vem
@@ -186,7 +187,20 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'governo_certidao',
       'governo_caixa',
       'governo_justica',
+      // Compras e fornecedores, fase F5 (28/12): nenhum é obrigatório; a tela só os mostra com `COMPRAS_PRONTAS`.
+      'compra_pedido',
+      'compra_preco',
+      'compra_diferenca',
+      'compra_resposta',
+      'compra_atraso',
     ]);
+    // CF-3 e CF-15: a cobrança e o crédito são do presidente; o resto, também do gerente que manda na loja dele.
+    for (const t of TIPOS_DAS_COMPRAS)
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
+        grupo: 'Documentos e dinheiro',
+        padrao: { ligado: true, destinos: t === 'compra_diferenca' ? ['presidente'] : ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null },
+        jaFunciona: true,
+      });
     // CD-13: a gerência faz a parte dela; apagar e entregar são do presidente. Nenhum é obrigatório: o prazo da lei é o `vencimento_da_lei`.
     for (const [t, destinos] of [['dados_parte_da_loja', ['gerente']], ['dados_pedido_pronto', ['presidente']]] as const)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
@@ -355,6 +369,16 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     expect(salva('manutencao_na_hora', { ligado: false, destinos: [] })).not.toHaveProperty('erro');
     for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { destinos: ['atendimento'] }, { destinos: ['dms'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
       expect(salva('manutencao_na_hora', x).erro).toBe('"Manutenção na hora ou atrasada" vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver".');
+    // Os das compras: a cobrança e o crédito só ao presidente; os outros, a um dos dois ou aos dois.
+    for (const t of TIPOS_DAS_COMPRAS) {
+      const so = t === 'compra_diferenca';
+      expect(destinosAceitos(t)).toEqual(so ? ['presidente'] : ['presidente', 'gerente']);
+      expect(salva(t)).toEqual([{ tipo: t, regra }]);
+      expect('erro' in salva(t, { destinos: ['gerente'] })).toBe(so);
+      expect(salva(t, { ligado: false, destinos: [] })).not.toHaveProperty('erro');
+      for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
+        expect(salva(t, x).erro).toContain(so ? 'vai só pelo WhatsApp do presidente, sem' : 'vai só pelo WhatsApp do presidente ou do gerente da loja, sem');
+    }
     // Os da agenda de impostos seguem a mesma régua (AO-15).
     for (const t of TIPOS_DA_AGENDA) {
       expect(destinosAceitos(t)).toEqual(['presidente']);

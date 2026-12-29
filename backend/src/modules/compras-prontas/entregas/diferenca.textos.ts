@@ -266,7 +266,7 @@ const daNota = (d: Pick<ParaCobrar, 'notaRef'>): string => (limpo(d.notaRef) ? `
 const entreParenteses = (d: Pick<ParaCobrar, 'notaRef'>): string => (limpo(d.notaRef) ? ` (nota ${limpo(d.notaRef)})` : '');
 
 /** O fato, com a nota: "a nota 4.812 cobrou 10 caixas de Tomate, e chegaram 8". */
-function oFato(d: ParaCobrar): string {
+export function oFato(d: ParaCobrar): string {
   // Sem a nota conferida (o que veio estragado ou para vencer), o recado fala só do que não serve.
   const [produto, nota] = [limpo(d.produto), d.nota ?? d.chegou];
   const chegaram = (n: number): string => (umSo(n, d.medida) ? 'chegou' : 'chegaram');

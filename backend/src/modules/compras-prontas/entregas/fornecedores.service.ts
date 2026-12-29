@@ -102,6 +102,12 @@ export class FornecedoresDasComprasService {
     return this.gaveta(u, lojas, id, agora);
   }
 
+  /** Os que costumam atrasar nesta loja e têm hora combinada, para o aviso da véspera. */
+  async queAtrasam(tenantId: string, loja: Loja, agora = new Date()): Promise<Vista[]> {
+    exigirLigada();
+    return (await this.vistas(this.db, tenantId, [loja], agora)).filter((v) => v.situacoes.includes('atrasa') && !!v.f.entrega?.entregaAs);
+  }
+
   // ─── A ficha: se é alimento, e por que a loja compra dele ──────────────────
 
   async mudarFicha(u: AuthUser, unidade: string | null, id: string, corpo: unknown, agora = new Date()): Promise<FornecedorNaGaveta> {
