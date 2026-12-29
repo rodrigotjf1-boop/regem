@@ -5,6 +5,7 @@ import { STATUS_ALTERAVEL, valoresDepois, type RecusaDosValores } from '../pedid
 import { OPCAO_MANDAR_PIX, VALIDADE_DO_PIX_DO_ADICIONAL_MIN, avisoDoPixNaConferencia } from './adicional-pix';
 import { type BaseDaDevolucao, type MotivoDaDevolucao, devolucaoDaSaida, motivoDaBase, reaisDe } from '../pedido-alterado/devolucao-pix';
 import { numeroParaOCliente, pediuPorDoCanal } from '../whatsapp/pedidos-do-robo';
+import type { MudancaDoCliente } from '../pedido-alterado/mudancas-do-cliente';
 
 // O ROBÔ MUDA O PEDIDO JÁ FEITO (PR 3 do pedido repetido/alterado; pedido do dono de 03/11/2026 — protótipo
 // `mockups/regem-alteracao-pedido.html`, vista "Robô do WhatsApp"; decisões 3A, 4A, 7 e 8 aprovadas no mesmo dia).
@@ -116,6 +117,8 @@ export type PedidoFeito = {
    * aceita é ela, e nada do que se mude aqui chega lá até o sinal voltar. Não é "em 1 minuto dá para mudar": é com a equipe.
    */
   lojaSemSinal?: boolean;
+  /** O que o cliente já mudou neste pedido por esta conversa, com o desfecho de cada mudança (`mudancas-do-cliente.ts`). */
+  mudancas?: MudancaDoCliente[];
   /** Há outro pedido em andamento deste número (o pedido igual, por exemplo): qual mudar, a equipe confere com o cliente. */
   outroEmAndamento: boolean;
   /**
@@ -407,6 +410,19 @@ export function vaiPelaDevolucao(p: PedidoFeito, op: OperacaoDoRobo): boolean {
  */
 const registrando = (n: string) =>
   `A loja já aceitou o ${n} e ele está entrando no sistema agora: em 1 ou 2 minutos dá para mudar por aqui. Peça ao cliente para mandar de novo o que quer mudar daqui a pouquinho.`;
+
+/**
+ * O PEDIDO QUE ESTÁ ENTRANDO AGORA (as noites de 26 a 28/12/2026): quatro clientes pediram o troco ou outra mudança de 15 a 50
+ * segundos depois de pedir, ouviram "mande de novo daqui a pouquinho" e um deles nunca voltou — o entregador saiu sem o troco. Quem
+ * espera agora é o Regem (`esperarOPedidoEntrar`), não o cliente: a ferramenta segura uns segundos, o pedido entra e a conferência sai.
+ */
+export const MOTIVOS_DE_QUEM_ENTRA: readonly string[] = ['registrando', 'chegando'];
+const textoDeQuemEntra = (p: PedidoFeito) =>
+  p.aceitoNaLoja
+    ? `A loja já aceitou o ${noPedido(p.numero)} e ele está entrando no sistema agora.`
+    : `O ${noPedido(p.numero)} está chegando à loja agora.`;
+const COMO_MUDAR_QUEM_ENTRA =
+  'Se o cliente já disse o que quer mudar (item, troco, forma de pagar, endereço, observação), chame mexer_no_pedido AGORA com a mudança: o sistema espera o pedido entrar e manda a conferência sozinho. Só peça para ele mandar de novo se a ferramenta voltar com este mesmo motivo.';
 
 /** ERR-1921: o pedido está na loja e a loja está sem sinal (`lojaSemSinal`) — sem hora para voltar: a equipe confere. */
 const naLojaSemSinal = (n: string) =>
@@ -1048,8 +1064,10 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
       ...(i.pronto ? { prontoNaCozinha: true } : {}),
     })),
     total: valor(p.total),
+    ...(p.mudancas?.length ? { mudancasDoCliente: p.mudancas } : {}),
     podeMudar: !motivo,
-    ...(motivo ? { motivo: motivo.motivo, mensagem: motivo.mensagem, chamaEquipe: motivo.chamaEquipe } : {}),
+    ...(motivo ? { motivo: motivo.motivo, mensagem: MOTIVOS_DE_QUEM_ENTRA.includes(motivo.motivo) ? textoDeQuemEntra(p) : motivo.mensagem, chamaEquipe: motivo.chamaEquipe } : {}),
+    ...(motivo && MOTIVOS_DE_QUEM_ENTRA.includes(motivo.motivo) ? { comoMudar: COMO_MUDAR_QUEM_ENTRA } : {}),
     ...(motivo
       ? {}
       : p.pagoAntes && p.pagoNoPix && !!p.devolucao?.ligado && !motivoDaBase(p.devolucao, p.numero)

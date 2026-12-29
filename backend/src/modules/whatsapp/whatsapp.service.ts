@@ -36,6 +36,7 @@ import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../.
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prontoAvisadoPeloRegem } from '../cuidados-anotaai/pronto-do-anotaai';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
+import { mudancasDosPedidos } from '../pedido-alterado/mudancas-do-cliente';
 import { caminhoDaAvaliacao, responderPelaAvaliacao } from '../../common/avaliacao-do-atendente';
 
 /**
@@ -1369,7 +1370,12 @@ export class WhatsappService {
     // acabou de receber "pedido aceito": o "cadê meu pedido?" não responde "recebemos, ele entra em preparo já já".
     const aceitos = await aceitesJaAvisados(this.db, cfg.tenantId, lidos.filter((r) => r.status === 'novo').map((r) => String(r.id)));
     const rows = aceitos.size ? lidos.map((r) => (aceitos.has(String(r.id)) ? { ...r, status: 'confirmado' } : r)) : lidos;
-    const acompanhar = await this.acompanharDosPedidos(cfg.tenantId, rows);
+    const [acompanhar, mudancas] = await Promise.all([
+      this.acompanharDosPedidos(cfg.tenantId, rows),
+      // O que o cliente já mudou por aqui, com o desfecho (a noite de 27/12/2026). O pedido de outro telefone não leva
+      // (`pedidoDeOutroTelefone`: só a situação).
+      mudancasDosPedidos(this.db, cfg.tenantId, rows.filter((r) => r.canal === 'cardapio').map((r) => r.id)),
+    ]);
     // O nome do entregador da loja só com a permissão dele (a regra do rastreio — `common/entregador-para-o-cliente.ts`).
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);
     return comNome.map((r: any) => {
@@ -1386,6 +1392,7 @@ export class WhatsappService {
         pediuPor: pediuPorDoCanal(r.canal),
         statusTexto: this.textoStatusPedido(r, cfg),
         ...(enderecoNoPedido ? { enderecoNoPedido } : {}),
+        ...(mudancas.has(String(id)) ? { mudancasDoCliente: mudancas.get(String(id)) } : {}),
         ...(a ? { acompanhar: a } : {}),
       };
     });

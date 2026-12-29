@@ -262,6 +262,8 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // Bairro fora da lista: "não cobre a região" (e a retirada como saída); depois o Centro, com a taxa e o complemento.
     r = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'Barra da Tijuca' });
     expect(r).toMatchObject({ ok: false, motivo: 'fora_da_area', mensagem: 'Infelizmente nosso delivery não cobre a região.', alternativa: 'O cliente pode retirar na loja.' });
+    // Antes do não, a pergunta: o nome dito pode ser uma ladeira ou um morro de um bairro que a loja atende (27/12/2026).
+    expect(r).toMatchObject({ nomeDito: 'Barra da Tijuca', bairrosAtendidos: expect.arrayContaining(['Centro']), antesDeRecusar: expect.stringContaining('em que bairro fica') });
     r = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'centro' });
     expect(r.pedido.entrega).toMatchObject({ tipo: 'entrega', endereco: 'Rua A, 10 · Centro', taxa: 'R$ 5,00', foraDaArea: false });
     expect(r.pedido.falta.map((f: any) => f.campo)).toEqual(['referencia', 'nome', 'pagamento']);
@@ -272,6 +274,11 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // Pagamento: o Pix online é aceito pela conversa (26/11 — antes era "só pelo link") e o cliente muda de ideia para o
     // dinheiro; "Dinheiro" com "sem troco" que a IA marcou SOZINHA não vale (o teste do dono); só o troco chega depois, sem
     // repetir a forma; troco menor que o total não vale.
+    // Duas formas de uma vez: a montagem leva uma, e a resposta diz o caminho inteiro (28/12/2026). Nada é gravado.
+    r = await robo.definirPagamento(c, { forma: 'Pix 20 e o resto em dinheiro' });
+    expect(r).toMatchObject({ ok: false, motivo: 'duas_formas' });
+    expect(r.comoResponder).toContain('acao = pedido_pagamento');
+    expect(r.pedido.pagamento?.forma ?? null).toBeNull();
     r = await robo.definirPagamento(c, { forma: 'quero pagar no pix' });
     expect(r.ok).not.toBe(false);
     expect(r.pedido.pagamento.forma).toBe('Pix (pague agora, pelo código que mandamos)');

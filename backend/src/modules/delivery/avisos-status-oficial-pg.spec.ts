@@ -982,6 +982,29 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
         // Na entrega o "pronto" do avanço não avisa o cliente (o aviso é o "saiu"): o do botão segue como era.
         await svc.avisarPronto(t, await novo('entrega', 'confirmado'));
         expect(eventos()).toEqual(['status', 'pronto']);
+
+        // A noite de 27/12/2026: o KDS deu o "Pronto" (o cliente já foi avisado) e o toque no botão logo depois mandava outro igual.
+        const ha = (id: string, coluna: 'pronto_em' | 'avisado_pronto_em', min: number) =>
+          q(`update pedido_externo set ${coluna} = now() - make_interval(mins => $2) where id = $1`, [id, min]);
+        const r = await novo('retirada', 'pronto');
+        await ha(r, 'pronto_em', 0);
+        disparo.mockClear();
+        expect(await svc.avisarPronto(t, r)).toMatchObject({ id: r, avisadoHaPouco: true });
+        expect(eventos()).toEqual([]);
+        // Passados os 2 minutos, é o lembrete de propósito: sai uma vez, também com dois toques juntos.
+        await ha(r, 'pronto_em', 3);
+        const dois = await Promise.all([svc.avisarPronto(t, r), svc.avisarPronto(t, r)]);
+        expect(dois.filter((x: any) => x.avisadoHaPouco)).toHaveLength(1);
+        expect(eventos()).toEqual(['pronto']);
+        await ha(r, 'avisado_pronto_em', 3);
+        expect(await svc.avisarPronto(t, r)).not.toHaveProperty('avisadoHaPouco');
+        expect(eventos()).toEqual(['pronto', 'pronto']);
+        // Na entrega o "ficou pronto" não avisa ninguém: o botão sai mesmo com o "Pronto" de agora.
+        const e = await novo('entrega', 'pronto');
+        await ha(e, 'pronto_em', 0);
+        disparo.mockClear();
+        expect(await svc.avisarPronto(t, e)).not.toHaveProperty('avisadoHaPouco');
+        expect(eventos()).toEqual(['pronto']);
       } finally {
         disparo.mockRestore();
         avanco.mockRestore();

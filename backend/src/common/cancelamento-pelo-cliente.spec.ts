@@ -1,10 +1,12 @@
 import {
+  MINUTOS_QUE_O_CLIENTE_CANCELA,
   QUER_CANCELAR,
   caminhoDoCancelamento,
   ehCanceladoPeloCliente,
   ehTravaDeCancelar,
   motivoDoCancelamentoNaTrilha,
   motivoDoCancelamentoPeloCliente,
+  naCozinhaDesde,
   rotuloDoAvisoPeloTexto,
   textoDoNaoVaiReceber,
   textoDoPedidoCanceladoAoEntregador,
@@ -28,6 +30,37 @@ describe('o cancelamento pelo cliente', () => {
     for (const s of ['entregue', 'concluido', 'cancelado']) expect(caminhoDoCancelamento(s, 'entrega', true)).toBe('encerrado');
     // situação desconhecida: a equipe decide
     expect(caminhoDoCancelamento('qualquer', 'entrega', true)).toBe('pausa');
+  });
+
+  // Regra do dono (29/12/2026): "até uns 20 min depois e ainda estar em produção. depois disso só o atendimento consegue cancelar".
+  it('em produção, o cliente cancela até os 20 minutos; depois, só a equipe', () => {
+    const agora = new Date('2026-12-29T20:00:00-03:00');
+    const ha = (min: number, seg = 0) => new Date(agora.getTime() - min * 60_000 - seg * 1000);
+    const em = (status: string, desde: Date | null, liga = true) => caminhoDoCancelamento(status, 'entrega', liga, desde, agora);
+    expect(MINUTOS_QUE_O_CLIENTE_CANCELA).toBe(20);
+    expect(em('confirmado', ha(0))).toBe('cancela');
+    expect(em('confirmado', ha(20))).toBe('cancela'); // aos 20 em ponto
+    expect(em('confirmado', ha(20, 1))).toBe('pausa');
+    expect(em('confirmado', ha(90))).toBe('pausa');
+    // O ajuste desligado e o pronto não mudam: a equipe, também nos primeiros minutos.
+    expect(em('confirmado', ha(1), false)).toBe('pausa');
+    expect(em('pronto', ha(1))).toBe('pausa');
+    // Em rota e encerrado: o caminho de cada um, em qualquer tempo.
+    expect(em('despachado', ha(90))).toBe('rota');
+    expect(em('entregue', ha(90))).toBe('encerrado');
+  });
+
+  it('os 20 minutos contam da entrada em produção; sem ela, da hora do pedido; esperando o Pix, não contam', () => {
+    const criadoEm = new Date('2026-12-29T19:00:00-03:00');
+    const confirmadoEm = new Date('2026-12-29T19:09:00-03:00');
+    expect(naCozinhaDesde({ criadoEm, confirmadoEm })).toEqual(confirmadoEm);
+    expect(naCozinhaDesde({ criadoEm, confirmadoEm: confirmadoEm.toISOString() })).toEqual(confirmadoEm);
+    // A loja aceitou sem sinal: aqui o pedido ainda está "em análise", mas a cozinha já pode estar fazendo.
+    expect(naCozinhaDesde({ criadoEm, confirmadoEm: null })).toEqual(criadoEm);
+    // O Pix que não caiu: a cozinha nem recebeu.
+    expect(naCozinhaDesde({ criadoEm, confirmadoEm: null }, true)).toBeNull();
+    expect(naCozinhaDesde({ criadoEm: 'não é data' })).toBeNull();
+    expect(caminhoDoCancelamento('novo', 'entrega', true, null)).toBe('cancela');
   });
 
   it('o motivo gravado e a marca "pelo cliente" (o KDS recebe só a marca)', () => {

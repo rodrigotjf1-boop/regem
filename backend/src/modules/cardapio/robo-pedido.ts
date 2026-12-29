@@ -553,6 +553,22 @@ export function acharBairro(menu: any, nome: unknown): { ok: true; bairro: { id:
   return { ok: false, parecidos: parecidos.map((b) => String(b.nome)) };
 }
 
+/**
+ * O NOME QUE NÃO É DA LISTA DE BAIRROS (a noite de 27/12/2026): o cliente disse o nome de uma ladeira de um bairro que a loja atende e
+ * ouviu "não cobrimos a região". O nome de uma ladeira, de um morro ou de uma rua não é "fora da área": falta saber em que bairro
+ * fica. A recusa leva a lista da loja e pede a pergunta antes do não.
+ */
+export function bairroForaDaLista(nome: unknown, bairros: readonly any[]): Record<string, unknown> {
+  const dito = texto(nome, 80);
+  const atendidos = [...new Set((Array.isArray(bairros) ? bairros : []).map((b) => nomeDoBairroLimpo(b?.nome)).filter(Boolean))].slice(0, 80);
+  if (!dito || !atendidos.length) return {};
+  return {
+    nomeDito: dito,
+    bairrosAtendidos: atendidos,
+    antesDeRecusar: `"${dito}" não está na lista de bairros da loja. Se for ladeira, morro, comunidade, rua, conjunto ou um lugar conhecido (ou se você não tem certeza de que é um bairro), pergunte primeiro, uma vez, em que bairro fica — e, se você souber que é dentro de um dos bairrosAtendidos, pergunte se é nele. Com a resposta, chame definir_entrega de novo com o bairro certo e "${dito}" na referência. Só diga que a entrega não chega lá se for mesmo um bairro fora da lista.`,
+  };
+}
+
 /** "Rua A, 10 · Centro · ref: portão azul" — o texto do endereço para o robô repetir ao cliente. */
 export function textoDoEndereco(e: EntregaDoCarrinho | null | undefined): string | null {
   if (!e || e.tipo !== 'entrega') return null;
@@ -655,6 +671,18 @@ export function opcoesDePagamento(menu: any, tipo: 'entrega' | 'retirada' | null
 export function formasDePagarPorTipo(menu: any): { entrega: string[]; retirada: string[] } {
   const de = (tipo: 'entrega' | 'retirada') => opcoesDePagamento(menu, tipo).map((o) => opcaoComDetalhe(o.titulo, o.detalhe));
   return { entrega: de('entrega'), retirada: de('retirada') };
+}
+
+/**
+ * O cliente quer pagar em DUAS formas ("pix 20 e o resto em dinheiro", "metade no cartão, metade no dinheiro", "cartão 30 +
+ * dinheiro")? Só com as duas ditas e ligadas — "dinheiro ou cartão" é dúvida, e "vale no cartão" é uma forma só.
+ */
+export function querDuasFormas(v: unknown): boolean {
+  const t = normalizar(texto(v, 160));
+  if (!t) return false;
+  const tipos = [/\bpix\b/, /\b(dinheiro|especie)\b/, /\b(cartao|cartoes|credito|debito|maquininha)\b/, /\b(vale|voucher|vr|va)\b/].filter((r) => r.test(t)).length;
+  if (/\bduas formas\b/.test(t)) return true;
+  return tipos >= 2 && /\+|\be\b|\bmais\b|\bresto\b|\brestante\b|\bmetade\b|\bparte\b|\bdivid/.test(`${t} ${/\+/.test(String(v)) ? '+' : ''}`);
 }
 
 /** A forma do cardápio pelo que o cliente disse ("dinheiro", "cartão na entrega", "pix na entrega", o botão tocado). */

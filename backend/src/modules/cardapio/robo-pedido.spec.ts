@@ -3,6 +3,8 @@ import {
   PremioNaConducao,
   acharBairro,
   acharForma,
+  bairroForaDaLista,
+  querDuasFormas,
   formaDitaNaPorta,
   soOPix,
   acharProduto,
@@ -319,6 +321,12 @@ describe('a entrega', () => {
     expect(acharBairro(MENU, 'sao cristovao')).toEqual({ ok: true, bairro: { id: 'b-sc', nome: 'São Cristóvão' } });
     expect(acharBairro(MENU, 'SaoCristovao')).toEqual({ ok: true, bairro: { id: 'b-sc', nome: 'São Cristóvão' } });
     expect(acharBairro(MENU, 'Histórico')).toEqual({ ok: false, parecidos: ['Centro Histórico'] });
+    // A noite de 27/12/2026: o nome de uma ladeira não é "fora da área" — a recusa leva a lista e a pergunta antes do não.
+    const fora: any = bairroForaDaLista('Ladeira do Sol', [{ nome: 'Centro' }, { nome: 'Jardim América (Parcial Consultar area)' }, { nome: 'Centro' }, { nome: '' }]);
+    expect(fora).toMatchObject({ nomeDito: 'Ladeira do Sol', bairrosAtendidos: ['Centro', 'Jardim América'] });
+    expect(fora.antesDeRecusar).toContain('pergunte primeiro, uma vez, em que bairro fica');
+    expect(bairroForaDaLista('', [{ nome: 'Centro' }])).toEqual({});
+    expect(bairroForaDaLista('Ladeira do Sol', [])).toEqual({}); // sem a lista, a recusa de sempre
     expect(acharBairro(MENU, 'Barra da Tijuca')).toEqual({ ok: false, parecidos: [] });
   });
   it('referência: "não tem" fica marcado como perguntado; o texto do endereço', () => {
@@ -849,5 +857,14 @@ describe('o nome e o telefone', () => {
   it('as formas do número no cadastro: com/sem 55 e com/sem o nono dígito', () => {
     expect(formasDaChave('21987654321')).toEqual(['21987654321', '5521987654321', '2187654321', '552187654321']);
     expect(formasDaChave('2133334444')).toEqual(['2133334444', '552133334444']); // fixo: sem nono dígito
+  });
+});
+
+describe('pagar em duas formas na montagem (a noite de 28/12/2026)', () => {
+  it('só as duas ditas e ligadas contam; dúvida entre duas, uma forma só e o nome da forma da loja, não', () => {
+    for (const t of ['Pix 20 e o resto em dinheiro', 'pix 20 + dinheiro', 'metade no pix metade no cartão', 'cartão 30 e dinheiro', 'parte no débito, parte no dinheiro', 'quero dividir em duas formas', 'vale e cartão'])
+      expect([t, querDuasFormas(t)]).toEqual([t, true]);
+    for (const t of ['Pix', 'Dinheiro', 'dinheiro ou cartão', 'Pagar na entrega (dinheiro ou maquininha)', 'cartão de crédito', 'crédito e débito', 'vale refeição no cartão', 'Cartão na entrega', 'dinheiro, troco para 100', '', null])
+      expect([t, querDuasFormas(t)]).toEqual([t, false]);
   });
 });

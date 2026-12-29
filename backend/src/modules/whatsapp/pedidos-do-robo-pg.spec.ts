@@ -60,7 +60,7 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
   afterAll(async () => {
     if (antes === undefined) delete process.env.BOT_RESOLVER_SECRET;
     else process.env.BOT_RESOLVER_SECRET = antes;
-    for (const t of ['pedido_envio', 'pedido_externo', 'cardapio_config']) await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+    for (const t of ['pedido_envio', 'pedido_alteracao', 'pedido_externo', 'cardapio_config']) await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
     await q('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     await pool.end();
   });
@@ -91,6 +91,25 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     expect(await wa.statusPedidoBot(INST, SENHA, `55${VIZINHO}`, '9103', '', assinarConversa(T, CLIENTE))).toMatchObject({ encontrado: false });
     // sem telefone nenhum (o fluxo antigo): o mais recente com o número, como antes
     expect(await wa.statusPedidoBot(INST, SENHA, '', '9103')).toMatchObject({ encontrado: true });
+  });
+
+  // A noite de 27/12/2026: o cliente pôs um item, o total subiu e a lista de itens ainda não mostrava — o atendente voltou atrás.
+  it('a mudança que o cliente fez vai com o pedido dele, com o desfecho; o pedido de outro telefone nunca leva a do dono', async () => {
+    const TEL = '21987650077';
+    await pedido(T, '9301', TEL);
+    const [{ id }] = await q(`select id from pedido_externo where tenant_id = $1 and display_id = '9301'`, [T]);
+    const lista = async (tel = TEL) => (await wa.pedidosPorTelefoneBot(INST, SENHA, tel)) as any[];
+    expect((await lista())[0]).not.toHaveProperty('mudancasDoCliente');
+    await q(
+      `insert into pedido_alteracao (id, tenant_id, pedido_id, origem, situacao, mudanca, pedido_do_cliente) values ($1,$2,$3,'robo','aplicada','{}'::jsonb,'➕ 1 Coca — R$ 15,00')`,
+      [randomUUID(), T, id],
+    );
+    expect((await lista())[0].mudancasDoCliente).toEqual([
+      { mudanca: '➕ 1 Coca — R$ 15,00', pedidaAs: expect.stringMatching(/^\d\dh\d\d$/), situacao: expect.stringContaining('já entrou no pedido') },
+    ]);
+    for (const p of await lista(CLIENTE)) expect(p).not.toHaveProperty('mudancasDoCliente');
+    const [{ id: outro }] = await q(`select id from pedido_externo where tenant_id = $1 and display_id = '9101'`, [T]);
+    expect(String(outro)).not.toBe(String(id));
   });
 
   // A noite de 23/12/2026 (ERR-1909): o servidor da loja aceita, o cliente recebe "pedido aceito" na hora e a situação daqui só muda

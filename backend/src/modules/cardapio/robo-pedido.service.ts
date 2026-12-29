@@ -80,6 +80,8 @@ import {
   PagamentoDoCarrinho,
   acharBairro,
   acharForma,
+  bairroForaDaLista,
+  querDuasFormas,
   acharProduto,
   acharVariacao,
   adicionaisDoItem,
@@ -198,9 +200,11 @@ import {
   textoDaConferenciaPelaDevolucao,
   vaiPelaDevolucao,
   semPedidoFeitoPorAqui,
+  MOTIVOS_DE_QUEM_ENTRA,
   REFAZER_O_QUE_VENCEU,
   type PedidoDeOutroCanal,
 } from './robo-mudanca';
+import { mudancasDoCliente } from '../pedido-alterado/mudancas-do-cliente';
 import { DevolucaoPixService } from './devolucao-pix.service';
 import {
   type BaseDaDevolucao,
@@ -237,9 +241,12 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import {
   HORAS_DA_PAUSA_DE_CANCELAR,
   QUER_CANCELAR,
+  MINUTOS_QUE_O_CLIENTE_CANCELA,
   SITUACOES_QUE_O_CLIENTE_CANCELA,
   caminhoDoCancelamento,
   motivoDoCancelamentoPeloCliente,
+  naCozinhaDesde,
+  passouDaHoraDeCancelar,
   textoDoNaoVaiReceber,
   textoDoRecadoDoCliente,
   textoDoSeguirComOPedido,
@@ -387,6 +394,19 @@ const AVISO_DO_HORARIO_NO_ITEM =
 const AVISO_DO_HORARIO_NO_PEDIDO =
   'O dia e a hora do pedido não entram na observação do pedido: marque com mexer_no_pedido, acao = agendar e observacao = o dia e a hora, se ainda não marcou.';
 const juntarAvisos = (...avisos: Array<string | null | undefined>): string | null => avisos.filter(Boolean).join(' ') || null;
+/** As mudanças do pedido já feito que esperam ele entrar (`esperarOPedidoEntrar`) — o "sim" e o "deixar como estava" não. */
+const ACOES_QUE_ESPERAM_ENTRAR: readonly string[] = [
+  ...ACOES_DA_MUDANCA.por,
+  ...ACOES_DA_MUDANCA.tirar,
+  ...ACOES_DA_MUDANCA.trocar,
+  ...ACOES_DA_MUDANCA.troco,
+  ...ACOES_DA_MUDANCA.endereco,
+  ...ACOES_DA_MUDANCA.entrega,
+  ...ACOES_DA_MUDANCA.retirada,
+  ...ACOES_DA_MUDANCA.obs,
+  ...ACOES_DA_MUDANCA.forma,
+];
+
 const ACOES = {
   adicionar: ['adicionar', 'incluir', 'add'],
   escolher: ['escolher', 'escolha', 'completar', 'responder'],
@@ -1131,9 +1151,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   /**
    * O CLIENTE CANCELA O PEDIDO JÁ FEITO PELO ATENDENTE (C12, protótipo aprovado em 30/11/2026 —
    * `common/cancelamento-pelo-cliente.ts`). O agendado segue o caminho dele. A decisão é pela situação do pedido e pelo
-   * ajuste "O cliente cancela pelo atendente" (ligado de fábrica): em análise ou em produção, cancela pelo serviço do
-   * sistema (com o estorno do Pix pela rotina de sempre); pronto ou com o ajuste desligado, a cozinha segura e a equipe
-   * decide; em rota, o que dá para dizer e, no "não vou receber", o aviso ao entregador e a equipe. Sempre com o "Sim,
+   * ajuste "O cliente cancela pelo atendente" (ligado de fábrica): em análise ou em produção há até 20 minutos (regra do dono,
+   * 29/12/2026), cancela pelo serviço do sistema (com o estorno do Pix pela rotina de sempre); passou dos 20, pronto ou com o
+   * ajuste desligado, a cozinha segura e a equipe decide; em rota, o que dá para dizer e, no "não vou receber", o aviso ao entregador e a equipe. Sempre com o "Sim,
    * cancelar" do cliente antes de cancelar ou de segurar (CP-2).
    */
   private async cancelarPedidoFeito(ctx: Contexto, dto: any) {
@@ -1144,7 +1164,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (f.ped.retiradaTipo === 'agendado' && f.ped.agendamento) return this.cancelarAgendadoRegistrado(ctx, { ...dto, linha: f.p.numero });
     const tenantId = ctx.cfg.tenantId;
     const numero = f.p.numero ?? '';
-    const caminho = caminhoDoCancelamento(f.ped.status, f.ped.tipo, await this.clienteCancela(tenantId));
+    const liga = await this.clienteCancela(tenantId);
+    const desde = naCozinhaDesde(f.ped, f.p.pixAguardando);
+    const caminho = caminhoDoCancelamento(f.ped.status, f.ped.tipo, liga, desde);
     const dito = String(dto?.observacao ?? '').trim();
     if (caminho === 'encerrado') return recusa('encerrado', `O pedido nº ${numero} já foi entregue ou encerrado: não há o que cancelar por aqui.`);
     if (caminho === 'rota') return this.cancelarEmRota(ctx, f, cli, dito);
@@ -1190,7 +1212,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (depois === 'encerrado') return recusa('encerrado', `O pedido nº ${numero} acabou de ser entregue: não há o que cancelar por aqui.`);
     }
     if (teto) return this.pausarParaCancelar(ctx, f, cli, motivoDoCliente, teto);
-    return this.pausarParaCancelar(ctx, f, cli, motivoDoCliente, caminho === 'cancela' ? 'ficou pronto enquanto o cliente confirmava' : f.ped.status === 'pronto' ? 'já estava pronto' : 'o ajuste "O cliente cancela pelo atendente" está desligado');
+    const porque =
+      caminho === 'cancela'
+        ? 'ficou pronto enquanto o cliente confirmava'
+        : f.ped.status === 'pronto'
+          ? 'já estava pronto'
+          : !liga
+            ? 'o ajuste "O cliente cancela pelo atendente" está desligado'
+            : passouDaHoraDeCancelar(desde)
+              ? `está em produção há mais de ${MINUTOS_QUE_O_CLIENTE_CANCELA} minutos`
+              : 'a situação do pedido é com a equipe';
+    return this.pausarParaCancelar(ctx, f, cli, motivoDoCliente, porque);
   }
 
   /**
@@ -1381,6 +1413,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const produtos = new Map<string, any>((menu?.produtos ?? []).map((p: any) => [p.id, p]));
     const temLinha = Number(dto?.linha) > 0;
 
+    // Pedida segundos depois de pedir, com o pedido ainda entrando: quem espera é o Regem.
+    if (ACOES_QUE_ESPERAM_ENTRAR.includes(acao)) await this.esperarOPedidoEntrar(ctx);
     // A mudança do pedido JÁ FEITO (PR 3) — ações próprias, para nunca se confundirem com o pedido em montagem.
     if (ACOES_DA_MUDANCA.por.includes(acao)) return this.mudarPedidoFeito(ctx, menu, 'por', dto, produtos);
     if (ACOES_DA_MUDANCA.tirar.includes(acao)) return this.mudarPedidoFeito(ctx, menu, 'tirar', dto, produtos);
@@ -1621,23 +1655,54 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Os pedidos do cardápio em andamento desta conversa (as últimas 12 horas), pelo telefone ou pelo cadastro. */
+  private pedidosEmAndamentoDaConversa(ctx: Contexto, cli: ClienteDaConversa) {
+    const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
+    return and(
+      eq(pedidoExterno.tenantId, ctx.cfg.tenantId),
+      eq(pedidoExterno.canal, 'cardapio'),
+      gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`),
+      sql`${pedidoExterno.status} not in ('concluido', 'entregue', 'cancelado')`,
+      isNull(pedidoExterno.deletedAt),
+      cli?.id ? or(peloTelefone, eq(pedidoExterno.clienteId, cli.id)) : peloTelefone,
+    );
+  }
+
+  /**
+   * A MUDANÇA PEDIDA SEGUNDOS DEPOIS DO PEDIDO (as noites de 26 a 28/12/2026): entre o cliente fechar o pedido e ele poder mudar aqui
+   * passam uns 70 segundos (a loja aceita e a situação sobe no ciclo do sync). Em vez de mandar o cliente voltar depois, o Regem espera
+   * o pedido entrar — só o pedido feito há poucos minutos, e nunca além do prazo da resposta (75 s — `TETOS.prazoMs`). Nunca rejeita:
+   * passou da espera, quem responde é a recusa de sempre.
+   */
+  static ESPERA_DE_ENTRAR = { totalMs: 40_000, cadaMs: 3_000, ateMin: 3 };
+  private async esperarOPedidoEntrar(ctx: Contexto): Promise<void> {
+    const { totalMs, cadaMs, ateMin } = RoboPedidoService.ESPERA_DE_ENTRAR;
+    const fim = Date.now() + totalMs;
+    try {
+      const cli = await this.clienteDaConversa(ctx);
+      while (Date.now() + cadaMs <= fim) {
+        const [ultimo] = await this.db
+          .select({ status: pedidoExterno.status, agora: sql<boolean>`${pedidoExterno.criadoEm} > now() - make_interval(mins => ${ateMin})` })
+          .from(pedidoExterno)
+          .where(this.pedidosEmAndamentoDaConversa(ctx, cli))
+          .orderBy(desc(pedidoExterno.criadoEm))
+          .limit(1);
+        if (ultimo?.status !== 'novo' || !ultimo.agora) return;
+        const f = await this.pedidoFeitoDaConversa(ctx, cli);
+        if (!f || !MOTIVOS_DE_QUEM_ENTRA.includes(motivoParaNaoMudar(f.p)?.motivo ?? '')) return;
+        await new Promise((ok) => setTimeout(ok, cadaMs));
+      }
+    } catch (e: any) {
+      this.logger.warn(`[robo-pedido] a espera do pedido que está entrando parou (${e?.message ?? e})`);
+    }
+  }
+
   private async pedidoFeitoDaConversa(ctx: Contexto, cli: ClienteDaConversa): Promise<{ p: PedidoFeito; ped: any } | null> {
     const tenantId = ctx.cfg.tenantId;
-    const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
-    const doCliente = cli?.id ? or(peloTelefone, eq(pedidoExterno.clienteId, cli.id)) : peloTelefone;
     const pedidos = await this.db
       .select()
       .from(pedidoExterno)
-      .where(
-        and(
-          eq(pedidoExterno.tenantId, tenantId),
-          eq(pedidoExterno.canal, 'cardapio'),
-          gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`),
-          sql`${pedidoExterno.status} not in ('concluido', 'entregue', 'cancelado')`,
-          isNull(pedidoExterno.deletedAt),
-          doCliente,
-        ),
-      )
+      .where(this.pedidosEmAndamentoDaConversa(ctx, cli))
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(2);
     const ped: any = pedidos[0];
@@ -1645,7 +1710,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma, aceiteAvisado, naLojaDesde] = await Promise.all([
       ped.comandaId ? this.itensDoPedidoFeito(tenantId, ped.comandaId, ped.itens) : Promise.resolve([] as ItemDoPedidoFeito[]),
       this.db
-        .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca })
+        .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca, pedidoDoCliente: pedidoAlteracao.pedidoDoCliente })
         .from(pedidoAlteracao)
         .where(and(eq(pedidoAlteracao.tenantId, tenantId), eq(pedidoAlteracao.pedidoId, ped.id), eq(pedidoAlteracao.origem, 'robo'))),
       this.mudancaDesligada(tenantId),
@@ -1712,6 +1777,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       aceitoNaLoja: ped.status === 'novo' && aceiteAvisado && quemAplica !== 'nuvem',
       aceiteAvisado,
       lojaSemSinal: ped.status === 'novo' && naLojaDesde !== null && quemAplica === 'nuvem',
+      mudancas: mudancasDoCliente(alteracoes),
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
       lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',
@@ -4332,7 +4398,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             ? recusa('bairro', `Não achei o bairro "${e.bairro}" na lista de entrega. Pergunte se é um destes.`, { parecidos: b.parecidos })
             : o.aceitaForaDaArea
               ? { ok: true, e, foraDaArea: true }
-              : this.foraDaArea(oferecidos, abertos, null);
+              : this.foraDaArea(oferecidos, abertos, null, bairroForaDaLista(e.bairro, lista));
         e.bairro = nomeDoBairroLimpo(b.bairro.nome);
         e.bairroId = b.bairro.id;
       }
@@ -4402,10 +4468,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** "Infelizmente nosso delivery não cobre a região" — e a retirada, quando a loja faz e está aberta. */
-  private foraDaArea(oferecidos: string[], abertos: string[], km: number | null): Recusa {
+  private foraDaArea(oferecidos: string[], abertos: string[], km: number | null, extra: Record<string, unknown> = {}): Recusa {
     const retirada = oferecidos.includes('retirada') && abertos.includes('retirada');
     return recusa('fora_da_area', 'Infelizmente nosso delivery não cobre a região.', {
       ...(km != null ? { distanciaKm: Math.round(km * 10) / 10 } : {}),
+      ...extra,
       alternativa: retirada ? 'O cliente pode retirar na loja.' : null,
     });
   }
@@ -4420,6 +4487,24 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ───────────────────────── pagamento ─────────────────────────
+
+  /**
+   * "PIX 20 E O RESTO EM DINHEIRO" NA MONTAGEM (a noite de 28/12/2026): o atendente ofereceu a divisão e, na hora de gravar, disse que
+   * não dava. O pedido em montagem leva uma forma só; quem divide é a mudança do pedido já feito (FP-7). A resposta diz o caminho
+   * inteiro de uma vez — ou que é com a equipe, quando a loja desligou a troca da forma.
+   */
+  private async duasFormasNaMontagem(tenantId: string): Promise<Recusa> {
+    const [mudaForma, cobraNoPix] = await Promise.all([this.mudaFormaLigada(tenantId), this.adicionalPix ? this.cobraAdicionalNoPix(tenantId) : Promise.resolve(false)]);
+    return recusa(
+      'duas_formas',
+      'O pedido é registrado com uma forma de pagamento; dividir em duas vem logo depois.',
+      {
+        comoResponder: mudaForma
+          ? `diga numa frase que dá para dividir: primeiro o pedido entra com a parte que ele paga na entrega (dinheiro ou cartão — chame definir_pagamento com ela agora; o pedido pago inteiro no Pix não se divide) e, assim que for registrado, você já divide. Depois do registro, chame mexer_no_pedido com acao = pedido_pagamento e observacao = as duas partes como ele disse ("cartão 30 + dinheiro"${cobraNoPix ? ', "pix 20 + dinheiro"' : ''}), sem ele precisar pedir de novo${cobraNoPix ? '' : '. Nesta loja a parte no Pix é com a equipe'}`
+          : 'diga que o pedido entra com uma forma só e que dividir em duas é com a equipe da loja; pergunte com qual ele quer registrar',
+      },
+    );
+  }
 
   /**
    * A forma de pagamento e o troco. "Dinheiro" e "Cartão na entrega" são o "pagar na entrega" do cardápio com o MEIO
@@ -4439,6 +4524,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const { oferecidos } = this.tipos(menu);
     const tipo = ((atual?.entrega as any)?.tipo as 'entrega' | 'retirada' | undefined) ?? (oferecidos.length === 1 ? oferecidos[0] : null);
     const antes = (atual?.pagamento as PagamentoDoCarrinho | null) ?? null;
+    if (querDuasFormas(dto?.forma)) return this.semMudar(ctx, menu, await this.duasFormasNaMontagem(ctx.cfg.tenantId));
     let forma: string;
     let meio: Meio | null;
     if (!String(dto?.forma ?? '').trim() && antes?.forma) {

@@ -237,8 +237,10 @@ export default function RetiradaPage() {
   async function avisarPronto(p: any) {
     setBusy(p.id);
     try {
-      await api.avisarProntoDelivery(p.id);
-      toast.success('Cliente avisado que está pronto.');
+      const r: any = await api.avisarProntoDelivery(p.id);
+      // O aviso acabou de sair (o "Pronto" da cozinha ou o toque anterior): o servidor não manda outro igual.
+      if (r?.avisadoHaPouco) toast.info('O cliente já foi avisado agora há pouco. Para lembrar de novo, espere 2 minutos.');
+      else toast.success('Cliente avisado que está pronto.');
       await reload();
     } catch (e: any) {
       toast.error(e?.message || 'Falha ao avisar.');

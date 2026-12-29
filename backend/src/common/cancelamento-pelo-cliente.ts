@@ -7,9 +7,10 @@ import { SEM_LOGISTICA_DO_CANAL } from '../modules/entregador/modo-entrega';
 // preparo") esbarrou num dado: o "iniciar" do KDS foi marcado em 3 de 3.356 cartões em 30 dias — o Regem não sabe quando o
 // preparo começa. O dono definiu pela SITUAÇÃO do pedido e por um ajuste ligado de fábrica (`robo_config.cliente_cancela`,
 // mig 529):
-//   • em análise ou em produção, com o ajuste ligado → o atendente cancela (depois do "Sim, cancelar"), pelo serviço do
-//     sistema, com o estorno do Pix pela rotina de sempre e a cozinha avisada "cancelado pelo cliente";
-//   • pronto (a comida está feita — CP-3) ou com o ajuste desligado → a cozinha SEGURA o pedido (a trava da mig 517, com o
+//   • em análise ou em produção HÁ ATÉ 20 MINUTOS, com o ajuste ligado → o atendente cancela (depois do "Sim, cancelar"), pelo
+//     serviço do sistema, com o estorno do Pix pela rotina de sempre e a cozinha avisada "cancelado pelo cliente". Os 20 minutos
+//     são regra do dono, de 29/12/2026: "até uns 20 min depois e ainda estar em produção. depois disso só o atendimento";
+//   • em produção há mais de 20 minutos, pronto (a comida está feita — CP-3) ou com o ajuste desligado → a cozinha SEGURA o pedido (a trava da mig 517, com o
 //     "quer" = QUER_CANCELAR e sem prazo de verdade — CP-4) e o caso vai urgente para a equipe, que cancela ou segue;
 //   • em rota → o atendente diz que já saiu, quem leva e a previsão; o "não vou receber" avisa o entregador (aguardar a loja)
 //     e vai urgente para a equipe. Cancelado depois, o entregador recebe "desconsidere e siga para a próxima entrega" (ou
@@ -29,16 +30,39 @@ export const HORAS_DA_PAUSA_DE_CANCELAR = 12;
 /** O que o atendente faz com o pedido que o cliente quer cancelar. */
 export type CaminhoDoCancelamento = 'cancela' | 'pausa' | 'rota' | 'encerrado';
 
+/** Até quantos minutos depois de entrar em produção o cliente cancela sozinho (regra do dono, 29/12/2026). */
+export const MINUTOS_QUE_O_CLIENTE_CANCELA = 20;
+
 /**
- * A decisão pela situação do pedido e pelo ajuste (o fluxo do dono). `encerrado` = entregue, concluído ou já cancelado:
- * não há o que cancelar por aqui.
+ * Desde quando o pedido está com a cozinha: a hora em que entrou em produção; sem ela, a do pedido (o que a loja aceitou sem
+ * sinal ainda está "em análise" aqui). O que espera o Pix não está com a cozinha: null, sem prazo.
  */
-export function caminhoDoCancelamento(status: unknown, tipo: unknown, clienteCancela: boolean): CaminhoDoCancelamento {
+export function naCozinhaDesde(ped: { confirmadoEm?: unknown; criadoEm?: unknown }, esperandoOPix = false): Date | null {
+  const quando = ped.confirmadoEm ?? (esperandoOPix ? null : ped.criadoEm);
+  const d = quando == null ? null : new Date(quando as string | Date);
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+/** Passou dos 20 minutos? Aos 20 em ponto o cliente ainda cancela. */
+export const passouDaHoraDeCancelar = (desde: Date | null, agora: Date = new Date()): boolean =>
+  !!desde && agora.getTime() - desde.getTime() > MINUTOS_QUE_O_CLIENTE_CANCELA * 60_000;
+
+/**
+ * A decisão pela situação do pedido, pelo tempo na cozinha e pelo ajuste (o fluxo do dono). `encerrado` = entregue, concluído ou
+ * já cancelado: não há o que cancelar por aqui.
+ */
+export function caminhoDoCancelamento(
+  status: unknown,
+  tipo: unknown,
+  clienteCancela: boolean,
+  desde: Date | null = null,
+  agora: Date = new Date(),
+): CaminhoDoCancelamento {
   const s = String(status ?? '');
   if (['entregue', 'concluido', 'cancelado'].includes(s)) return 'encerrado';
   if (s === 'despachado' && String(tipo ?? '') !== 'retirada') return 'rota';
   if (s === 'pronto' || s === 'despachado') return 'pausa'; // pronto (CP-3); retirada "despachada" = na mão da loja
-  if (['novo', 'confirmado'].includes(s)) return clienteCancela ? 'cancela' : 'pausa';
+  if (['novo', 'confirmado'].includes(s)) return clienteCancela && !passouDaHoraDeCancelar(desde, agora) ? 'cancela' : 'pausa';
   return 'pausa'; // situação que o atendente não conhece: a equipe decide
 }
 

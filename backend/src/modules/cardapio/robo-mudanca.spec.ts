@@ -370,6 +370,23 @@ describe('a mudança de endereço com o pedido em produção (PR 3b, decisão 8)
     );
   });
 
+  it('as mudanças que o cliente já fez vão junto do pedido; o que está entrando agora pede a ferramenta, não "mande de novo"', () => {
+    // A noite de 27/12/2026: sem nenhuma mudança, nem o campo.
+    expect(visaoDoPedidoFeito(pedido(), 'em produção', null)).not.toHaveProperty('mudancasDoCliente');
+    const mudancas = [{ mudanca: '➕ 1 Coca', pedidaAs: '21h54', situacao: 'já entrou no pedido' }];
+    expect(visaoDoPedidoFeito(pedido({ mudancas }), 'em produção', null)).toMatchObject({ mudancasDoCliente: mudancas });
+    // Quem espera o pedido entrar é o Regem: a IA chama a ferramenta, e o cliente não precisa voltar depois.
+    for (const [aceitoNaLoja, motivo, texto] of [
+      [true, 'registrando', 'A loja já aceitou o pedido nº 57 e ele está entrando no sistema agora.'],
+      [false, 'chegando', 'O pedido nº 57 está chegando à loja agora.'],
+    ] as const) {
+      const entra: any = visaoDoPedidoFeito(pedido({ status: 'novo', aceitoNaLoja }), 'recebido', null);
+      expect(entra).toMatchObject({ podeMudar: false, motivo, mensagem: texto, chamaEquipe: false });
+      expect(entra.comoMudar).toContain('chame mexer_no_pedido AGORA');
+      expect(entra.mensagem).not.toMatch(/daqui a pouquinho|em 1 minuto/);
+    }
+  });
+
   it('o robô vê o endereço do pedido e se dá para mudá-lo; na retirada, não', () => {
     const v: any = visaoDoPedidoFeito(pedido(), 'em produção', null);
     expect(v).toMatchObject({ endereco: 'Rua das Flores, 120 · Centro', podeMudar: true, podeMudarEndereco: true });
