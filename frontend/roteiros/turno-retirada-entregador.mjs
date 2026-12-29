@@ -47,7 +47,7 @@ const DA_RETIRADA = {
   id: 'r1', numero: 501, displayId: '501', canal: 'cardapio', grupoCanal: 'regem', tipo: 'retirada', retiradaTipo: 'retirada', status: 'pronto', criadoEm: ha(30), clienteNome: 'Elisa Retira de Teste',
   clientePedidosCount: 2, endereco: null, observacao: null, comandaId: 'com-r1', pago: false, statusPagamento: 'na_entrega', formaPagamento: 'dinheiro', formaPagamentoLabel: 'Dinheiro', senha: 501, senhaPrefixo: 'D',
   chegada: null, total: '60.21', taxaEntrega: '0.00', desconto: '6.69', descontos: [], descontoLinhas: [], pagamentos: [{ rotulo: 'Dinheiro', valor: 60.21, prepago: false }],
-  naPorta: [{ grupo: 'dinheiro', rotulo: 'Dinheiro', valor: 60.21, trocoPara: 100, bandeira: null }],
+  naPorta: [{ grupo: 'dinheiro', rotulo: 'Dinheiro', valor: 60.21, trocoPara: 150, bandeira: null }],
   itens: [
     { descricao: 'TRIO X-BURG (batata grande, refrigerante lata)', quantidade: 1, precoUnitario: '46.90', opcaoIds: ['o1', 'o2'] },
     { descricao: 'Milk shake', quantidade: 2, precoUnitario: '10.00' },
@@ -139,7 +139,7 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     const { page, S } = x;
     await page.getByRole('button', { name: /Ver fechamento/ }).first().waitFor({ timeout: 20000 });
     const lista = await texto(page.locator('main'));
-    ok(/Faturamento/.test(lista) && /R\$ 11\.234,99 5 vendas/.test(lista) && /· faturamento R\$ 11\.234,99/.test(lista), `turnos: a lista do presidente traz o faturamento de cada turno e a soma (${lista.slice(0, 400)})`);
+    ok(/ faturamento /i.test(lista) && /R\$ 11\.234,99 5 vendas/.test(lista) && /· faturamento R\$ 11\.234,99/.test(lista), `turnos: a lista do presidente traz o faturamento de cada turno e a soma (${lista.slice(0, 400)})`);
     await emCadaLargura(page, 'turnos-lista', page.locator('main'), 'main');
     ok(!S.lidas.includes('/financeiro/caixa/cx-1/vendas'), 'turnos: as vendas uma a uma só são lidas quando se pede');
     await page.getByRole('button', { name: /Ver fechamento/ }).first().click();
@@ -201,7 +201,9 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     const { page, janela, confirma } = x;
     const nomes = (await janela.getByRole('group', { name: 'Forma recebida' }).getByRole('button').allInnerTexts()).map(espacos);
     ok(isDeepStrictEqual(nomes, ['Dinheiro', 'Pix', 'Cartão de crédito', 'Cartão de débito', 'Voucher', 'Dividir conta']), `retirada: as formas do balcão e o "Dividir conta" (${nomes.join(', ')})`);
-    ok(/No pedido: Dinheiro, troco para R\$ 100,00/.test(await texto(janela)) && /Total a receber R\$ 60,21/.test(await texto(janela)), 'retirada: o que o cliente disse no pedido e o total');
+    ok(/No pedido: Dinheiro, troco para R\$ 150,00/.test(await texto(janela)) && /Total a receber R\$ 60,21/.test(await texto(janela)), 'retirada: o que o cliente disse no pedido e o total');
+    const notas = (await janela.getByRole('group', { name: 'Dinheiro recebido' }).getByRole('button').allInnerTexts()).map(espacos);
+    ok(isDeepStrictEqual(notas, ['R$ 65,00', 'R$ 70,00', 'R$ 80,00', 'R$ 100,00', 'R$ 150,00']), `retirada: as notas de sempre e a que o cliente disse no pedido (${notas.join(', ')})`);
     const recebido = janela.getByLabel('Valor recebido em dinheiro');
     ok((await recebido.inputValue()) === '' && (await confirma.isEnabled()), 'retirada: em branco é o valor certo, sem obrigar a digitar');
     await recebido.fill('5000');
@@ -245,7 +247,7 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
   // ── PAINEL: trocar o entregador do pedido que já saiu ───────────────────────────────────────────────────────────────────────
   {
     const pedidos = NA_RUA();
-    let lerFalha = 1;
+    let lerFalha = 0; // armada logo antes do clique: o Painel também lê esta lista ao abrir (as ofertas ao MEI)
     let recusar = false;
     const x = await abrir('/delivery', 1280, {
       rotas: (r, corpo) => {
@@ -272,6 +274,7 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     await escolher('Clara do iFood de Teste');
     ok((await trocar.count()) === 0, 'painel: o pedido que o entregador da plataforma leva não troca');
     await escolher('Ana em Rota de Teste');
+    lerFalha = 1;
     await botao(page, 'Trocar entregador').click();
     const janela = painel(page, 'Trocar o entregador do #301');
     await janela.getByText('Sem resposta do servidor.').waitFor({ timeout: 8000 });

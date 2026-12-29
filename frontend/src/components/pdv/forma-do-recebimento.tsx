@@ -123,6 +123,10 @@ export function FormaDoRecebimento({ r, comValor = false, aoDividirConta }: {
   const { formas, linhas, setLinhas } = r;
   const dinheiro = ehDinheiro(r.forma, formas);
   const comoNoBalcao = !!aoDividirConta;
+  // As notas de sempre e a que o cliente disse no pedido ("troco para R$ 100,00").
+  const totalDoPedido = r.totalCent / 100;
+  const disse = r.naPorta.map((p) => Number(p.trocoPara) || 0).filter((v) => v > totalDoPedido);
+  const notas = [...new Set([...notasSugeridas(totalDoPedido), ...disse])].sort((a, b) => a - b);
   const mudarLinha = (i: number, parte: Partial<Linha>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...parte } : l)));
 
   // Dividir começa do que já estava escolhido; a parte que falta entra na linha nova.
@@ -180,7 +184,7 @@ export function FormaDoRecebimento({ r, comValor = false, aoDividirConta }: {
             <div role="group" aria-label="Dinheiro recebido" className="flex flex-wrap items-center gap-2">
               {/* O campo guarda "100.00"; a janela lê "100,00", como o digitado. */}
               <InputMoeda ariaLabel="Valor recebido em dinheiro" value={r.valor ? centavos(r.valor) / 100 : ''} onChange={(v) => r.setValor(v ? emTexto(Number(v)) : '')} placeholder="recebido" className="w-36" />
-              {notasSugeridas(r.totalCent / 100).slice(0, 3).map((nota) => (
+              {notas.map((nota) => (
                 <button key={nota} type="button" onClick={() => r.setValor(emTexto(nota))} className="min-h-12 rounded-full border border-input bg-card px-3 font-mono text-base font-bold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {brl(nota)}
                 </button>
