@@ -21,13 +21,13 @@ const FECHADO = {
   valorAbertura: 100, valorEsperado: 600, valorInformado: 600, diferenca: 0, obs: null,
   esperadoPorForma: { dinheiro: 600 }, valoresInformados: { dinheiro: 600 }, diferencaPorForma: { dinheiro: 0 }, leitura: null, foraDoCaixa: [],
 };
-const RESUMO = { sessaoId: 'cx-1', total: parte(5, 11234.99), noCaixa: parte(1, 60), foraDoCaixa: parte(3, 11141.99), aReceber: parte(1, 33), gorjeta: 5 };
-const venda = (numero, onde, plataforma, valor, formas, extra = {}) => ({ chave: numero, numero, onde, plataforma, quando: '2026-12-29T01:20:00.000Z', valor, formas, noCaixa: false, aReceber: false, ...extra });
+const RESUMO = { sessaoId: 'cx-1', total: parte(5, 11234.99), noCaixa: parte(1, 53.99), online: parte(2, 11120), onlineDasDoCaixa: 6.01, noTotem: parte(1, 28), pixTransferido: parte(0, 0), aReceber: parte(1, 33), gorjeta: 5 };
+const venda = (numero, onde, plataforma, valor, formas, extra = {}) => ({ chave: numero, numero, onde, plataforma, quando: '2026-12-29T01:20:00.000Z', valor, formas, paga: 'online', online: valor, ...extra });
 const VENDAS = [
-  venda('#106', 'entrega', 'cardapio', 33, ['Dinheiro'], { aReceber: true }),
+  venda('#106', 'entrega', 'cardapio', 33, ['Dinheiro'], { paga: 'a_receber', online: 0 }),
   venda('#103', 'entrega', 'ifood', 11000, ['Pago online']),
-  venda('#101', 'entrega', 'anotaai', 60, ['Cartão', 'Dinheiro'], { noCaixa: true }),
-  venda('T-4', 'totem', null, 28, ['Cartão']),
+  venda('#101', 'entrega', 'ifood', 60, ['Cartão', 'Dinheiro'], { paga: 'caixa', online: 6.01 }),
+  venda('T-4', 'totem', null, 28, ['Cartão'], { paga: 'totem', online: 0 }),
   venda('#105', 'retirada', 'cardapio', 113.99, ['Pix']),
 ];
 
@@ -148,9 +148,10 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     const bloco = gaveta.locator('[data-vendas-do-turno]');
     const t = await texto(bloco);
     ok(
-      /Faturamento do turno R\$ 11\.234,99 5 vendas/.test(t) && /Recebido neste caixa R\$ 60,00 1 venda /.test(t) && /Pago fora do caixa R\$ 11\.141,99 3 vendas/.test(t) && /Ainda a receber R\$ 33,00 1 venda /.test(t),
+      /Faturamento do turno R\$ 11\.234,99 5 vendas/.test(t) && /Recebido neste caixa R\$ 53,99 1 venda /.test(t) && /Pagamento online R\$ 11\.120,00 2 vendas/.test(t) && /Pago no totem R\$ 28,00 1 venda /.test(t) && !/Pix transferido/.test(t) && /Ainda a receber R\$ 33,00 1 venda /.test(t),
       `turnos: o total e as partes (${t})`,
     );
+    ok(/Dele, R\$ 6,01 são de vendas recebidas aqui/.test(t), `turnos: a parte online da venda recebida no caixa é dita (${t})`);
     ok(/sem os R\$ 5,00 de taxa de serviço/.test(t) && /não sai na impressão do fechamento/.test(t), 'turnos: a tela diz o que entra na conta e que não sai no papel');
     ok(/Esperado R\$ 600,00/.test(await texto(gaveta)) && /Contado R\$ 600,00/.test(await texto(gaveta)), 'turnos: o que o fechamento já mostrava continua');
     await botao(bloco, 'Ver as 5 vendas').click();
@@ -159,9 +160,9 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     await botao(bloco, 'Tentar de novo').click();
     await bloco.getByText('#106').waitFor({ timeout: 8000 });
     const linhas = (await bloco.locator('li').allInnerTexts()).map(espacos);
-    ok(linhas.length === 5 && /^Entrega #106 · Cardápio 28\/12.* · Dinheiro a receber R\$ 33,00$/.test(linhas[0]) && /^Entrega #101 · Anota AI .* · Cartão e Dinheiro R\$ 60,00$/.test(linhas[2]) && /^Totem T-4 .*Cartão fora do caixa R\$ 28,00$/.test(linhas[3]), `turnos: cada venda com o número, por onde veio, a forma e o valor (${linhas.join(' | ')})`);
+    ok(linhas.length === 5 && /^Entrega #106 · Cardápio 28\/12.* · Dinheiro a receber R\$ 33,00$/.test(linhas[0]) && /^Entrega #103 · iFood .* pagamento online R\$ 11\.000,00$/.test(linhas[1]) && /^Entrega #101 · iFood .* · Cartão e Dinheiro R\$ 6,01 online R\$ 60,00$/.test(linhas[2]) && /^Totem T-4 .*Cartão pago no totem R\$ 28,00$/.test(linhas[3]), `turnos: cada venda com o número, por onde veio, a forma e o valor (${linhas.join(' | ')})`);
     await emCadaLargura(page, 'turnos-vendas', bloco);
-    await bloco.getByRole('button', { name: /^Pagas fora do caixa/ }).click();
+    await bloco.getByRole('button', { name: /^Pagamento online/ }).click();
     ok((await bloco.locator('li').count()) === 3, 'turnos: a situação filtra a lista');
     ok((await bloco.getByRole('button', { name: /^Mesa/ }).count()) === 0, 'turnos: só aparecem as situações que o turno tem');
     await semErro(x, 'turnos');

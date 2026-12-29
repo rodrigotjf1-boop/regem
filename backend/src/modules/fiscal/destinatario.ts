@@ -1,3 +1,4 @@
+import { taxaEntregaDaLojaDoPedido } from '../../common/faturamento';
 import { cnpjValido, cpfValido } from '../../common/validadores-br';
 import { NfceDestinatario, NfceIntermediador, NfceTransportador } from './nfce-xml.builder';
 import { documentoComLetras, MOTIVO_NFCE_CNPJ_COM_LETRAS } from './cnpj-na-nfce';
@@ -240,11 +241,13 @@ const num = (v: any) => {
  *
  *  • taxa de entrega → só quando a LOJA é dona do valor. Com a logística do marketplace, a
  *    entrega é serviço DELE cobrado do cliente: não é operação da loja e não entra na nota dela.
+ *    O frete grátis que a LOJA deu sai da taxa pela mesma regra do faturamento (`taxaEntregaLoja`): a Anota AI e o iFood
+ *    gravam a taxa cheia, e a nota sairia maior do que o cliente pagou (ERR-2087).
  *  • desconto → o bancado pela LOJA e, do marketplace, só o que vem marcado `naNota`: o subsídio do
  *    iFood no carrinho e no item, que passa a ser desconto da nota em 01/01/2027 (`subsidio-ifood.ts`).
  *    O resto do marketplace não é desconto fiscal (a loja recebe o valor cheio no repasse, então a
- *    base é cheia). Desconto de FRETE também fica fora: a taxa já chega líquida dele, e abater de
- *    novo criaria nota menor do que o cliente pagou.
+ *    base é cheia). Desconto de FRETE também fica fora: ele já saiu da taxa, e abater de novo criaria
+ *    nota menor do que o cliente pagou.
  *
  * Recebe o pedido como JSON (`to_jsonb`) de propósito: numa loja com o edge desatualizado as
  * colunas novas simplesmente não vêm, e ler o que existe é melhor do que a consulta inteira
@@ -252,7 +255,7 @@ const num = (v: any) => {
  */
 export function valoresFiscaisDoPedido(p: any | null): { taxaEntrega: number; desconto: number } {
   if (!p) return { taxaEntrega: 0, desconto: 0 };
-  const taxa = String(p.taxa_entrega_dono ?? '') === 'loja' ? num(p.taxa_entrega) : 0;
+  const taxa = taxaEntregaDaLojaDoPedido({ canal: p.canal, taxaEntrega: p.taxa_entrega, dono: p.taxa_entrega_dono, descontos: p.descontos });
   const desconto =
     p.descontos == null
       ? num(p.desconto_loja)

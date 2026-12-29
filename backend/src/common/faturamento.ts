@@ -103,12 +103,9 @@ export function taxaExtraEhDaPlataforma(a = 'pe'): SQL {
 /**
  * Desconto bancado pela LOJA que incide sobre PRODUTO.
  *
- * Exclui o desconto com alvo DELIVERY_FEE de propósito: `taxa_entrega` já chega
- * LÍQUIDA do desconto de entrega em pelo menos um canal — o 99food grava
- * `price.delivery_price`, que é a taxa DEPOIS da promoção. Subtrair o desconto de
- * frete por cima tirava o mesmo dinheiro duas vezes (era a diferença de R$ 1.090,50
- * que aparecia na conferência do 99food). Pedido sem detalhe (anterior à mig 241)
- * cai no `desconto_loja` agregado.
+ * Exclui o desconto com alvo DELIVERY_FEE de propósito: ele não é do produto, é da
+ * taxa de entrega, e sai de lá (`taxaEntregaLoja`). Pedido sem detalhe (anterior à
+ * mig 241) cai no `desconto_loja` agregado.
  */
 export function descontoLojaProduto(a = 'pe'): SQL {
   const t = alias(a);
@@ -120,7 +117,7 @@ export function descontoLojaProduto(a = 'pe'): SQL {
              end`;
 }
 
-/** Desconto da loja que caiu no frete — separado só para relatório (não reduz faturamento). */
+/** Desconto da loja que caiu no frete, para o relatório mostrar à parte: na conta, ele já saiu da taxa (`taxaEntregaLoja`). */
 export function descontoLojaFrete(a = 'pe'): SQL {
   const t = alias(a);
   return sql`coalesce((select sum((d->>'valor')::numeric)
@@ -135,11 +132,34 @@ export function brutoPedido(a = 'pe'): SQL {
   return sql`coalesce(${t}.valor_bruto, ${t}.total, 0)`;
 }
 
-/** Taxa de entrega que é RECEITA da loja (a loja é dona do valor). */
+// O desconto da loja no frete ainda está DENTRO da taxa gravada? Cada canal grava a taxa de um jeito:
+//   • Anota AI e iFood gravam a taxa CHEIA, e o cupom de frete grátis vem à parte, na lista de descontos;
+//   • a 99 grava a taxa já LÍQUIDA (`price.delivery_price`, a taxa depois da promoção), e o nosso cardápio grava zero.
+// Tirar da líquida contava o mesmo desconto duas vezes (a diferença de R$ 1.090,50 na conferência do 99food); não tirar da
+// cheia contava como receita a entrega que ninguém pagou (280 pedidos em 60 dias, achado em 29/12/2026 — ERR-2087). Conferido
+// contra o total de cada pedido, de julho a dezembro de 2026: nos dois primeiros a taxa gravada nunca é menor que o desconto;
+// na 99 e no cardápio, sempre é.
+const CANAL_DA_TAXA_LIQUIDA = '99food';
+
+/** Taxa de entrega que é RECEITA da loja (a loja é dona do valor), sem o que ela mesma descontou do frete. */
 export function taxaEntregaLoja(a = 'pe'): SQL {
   const t = alias(a);
-  return sql`case when ${t}.taxa_entrega_dono = 'loja'
-                  then coalesce(${t}.taxa_entrega, 0) else 0 end`;
+  return sql`case when ${t}.taxa_entrega_dono is distinct from 'loja' then 0
+                  when lower(${t}.canal) = ${sql.raw(`'${CANAL_DA_TAXA_LIQUIDA}'`)} then coalesce(${t}.taxa_entrega, 0)
+                  else coalesce(${t}.taxa_entrega, 0)
+                       - (select case when f.valor <= coalesce(${t}.taxa_entrega, 0) then f.valor else 0 end
+                            from (select ${descontoLojaFrete(a)} as valor) f) end`;
+}
+
+/** A MESMA `taxaEntregaLoja`, em reais, a partir do pedido já lido — é a taxa que a nota fiscal declara. */
+export function taxaEntregaDaLojaDoPedido(p: { canal?: unknown; taxaEntrega?: unknown; dono?: unknown; descontos?: unknown }): number {
+  const taxa = Math.round((Number(p.taxaEntrega) || 0) * 100);
+  if (String(p.dono ?? '') !== 'loja' || taxa <= 0) return 0;
+  if (String(p.canal ?? '').toLowerCase() === CANAL_DA_TAXA_LIQUIDA) return taxa / 100;
+  const doFrete = (Array.isArray(p.descontos) ? p.descontos : [])
+    .filter((d: any) => d?.alvo === 'DELIVERY_FEE' && String(d?.quemBanca ?? 'indefinido') !== 'marketplace')
+    .reduce((s: number, d: any) => s + Math.round((Number(d?.valor) || 0) * 100), 0);
+  return (doFrete <= taxa ? taxa - doFrete : taxa) / 100;
 }
 
 /** Taxa de entrega que é do TERCEIRO (logística do marketplace) — nunca receita da loja. */

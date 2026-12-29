@@ -3,7 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import * as schema from '../db/schema';
-import { faturamentoPedido, taxasServicoPedido } from './faturamento';
+import { faturamentoPedido, taxaEntregaDaLojaDoPedido, taxaEntregaLoja, taxasServicoPedido } from './faturamento';
 import { adaptarIfood } from '../modules/delivery/adapters';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -79,5 +79,30 @@ descrever('o faturamento não conta a taxa da plataforma (Postgres)', () => {
     expect(await conta(daLoja)).toEqual({ faturamento: 42, servico: 2 });
     const outroCanal = await pedido({ canal: 'cardapio_web', bruto: 30, desconto: 0, entrega: 0, taxas: [{ tipo: 'service_fee', rotulo: 'Taxa', valor: 3 }] });
     expect(await conta(outroCanal)).toEqual({ faturamento: 33, servico: 3 });
+  });
+
+  // ERR-2087 (29/12/2026): o cupom de frete grátis da loja. A Anota AI e o iFood gravam a taxa cheia e o desconto à parte; a 99 grava a
+  // taxa já sem ele, e o cardápio grava zero. A consulta e a conta do pedido já lido (a da nota fiscal) dão o mesmo.
+  const frete = (valor: number, quemBanca = 'loja') => ({ alvo: 'DELIVERY_FEE', valor, quemBanca, rotulo: 'frete' });
+  it.each([
+    ['Anota AI, frete grátis da loja: o cliente pagou 46', 'anotaai', 46, 6, 'loja', [frete(6)], 0, 46],
+    ['Anota AI, metade do frete pela loja', 'anotaai', 46, 6, 'loja', [frete(2.5)], 3.5, 49.5],
+    ['iFood: 5 pela loja e 2 pelo iFood — a parte do iFood volta no repasse', 'ifood', 42, 7, 'loja', [frete(5), frete(2, 'marketplace')], 2, 44],
+    ['iFood paga o frete inteiro: a loja recebe cheio', 'ifood', 42, 7, 'loja', [frete(7, 'marketplace')], 7, 49],
+    ['99: a taxa já veio sem o desconto', '99food', 50, 4, 'loja', [frete(3)], 4, 54],
+    ['99: frete grátis, taxa zero', '99food', 50, 0, 'loja', [frete(7)], 0, 50],
+    ['cardápio do Regem: frete grátis, taxa zero e sem dono', 'cardapio', 50, 0, null, [frete(6)], 0, 50],
+    ['a entrega do marketplace não é da loja', 'ifood', 50, 9, 'marketplace', [frete(3)], 0, 50],
+    ['sem desconto nenhum', 'anotaai', 50, 6, 'loja', null, 6, 56],
+    ['o detalhe que não é lista não derruba a conta', 'anotaai', 50, 6, 'loja', { frete: 6 }, 6, 56],
+  ])('frete: %s', async (_nome, canal, bruto, taxa, dono, descontos, esperada, faturamento) => {
+    const id = (await q(
+      `insert into pedido_externo (tenant_id, canal, tipo, itens, total, status, valor_bruto, taxa_entrega, taxa_entrega_dono, descontos)
+       values ($1, $2, 'entrega', '[]', $3, 'concluido', $3, $4, $5, $6::jsonb) returning id`,
+      [T, canal, bruto, taxa, dono, descontos === null ? null : JSON.stringify(descontos)],
+    ))[0].id;
+    const r: any = await db.execute(sql`select ${taxaEntregaLoja('pe')} as taxa, ${faturamentoPedido('pe')} as fat from pedido_externo pe where pe.id = ${id}`);
+    expect({ taxa: Number(r.rows[0].taxa), fat: Number(r.rows[0].fat) }).toEqual({ taxa: esperada, fat: faturamento });
+    expect(taxaEntregaDaLojaDoPedido({ canal, taxaEntrega: taxa, dono, descontos })).toBe(esperada);
   });
 });

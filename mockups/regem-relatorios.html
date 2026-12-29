@@ -626,20 +626,20 @@ const PARTE = { ordEstoque: 'mais', agrup: 'dia', calor: 30 };
 
 // ══ 1. TURNOS ═══════════════════════════════════════════════════════════════════════════════
 const fechados = () => (novo() ? [] : TURNOS.filter((t) => !t.aberto && noPeriodo(t)));
-// O que o turno vendeu (pedido do dono, 29/12/2026): só o presidente recebe. O que passou pelo caixa, o que foi pago fora dele e o que falta receber.
+// O que o turno vendeu (pedido do dono, 29/12/2026): só o presidente recebe. O que passou pelo caixa, o pagamento online, o do totem e o que falta receber.
 const vendido = (t) => {
-  const fora = Math.round(t.vendas * (t.origem === 'Delivery' ? 0.9 : 0.08)), receber = t.origem === 'Delivery' ? 33 : 0;
+  const entrega = t.origem === 'Delivery', online = Math.round(t.vendas * (entrega ? 0.9 : 0.05)), totem = entrega ? 0 : Math.round(t.vendas * 0.04), receber = entrega ? 33 : 0;
   const q = (v) => (v ? Math.max(1, Math.round(v / 45)) : 0);
-  return { total: t.vendas + fora + receber, n: q(t.vendas) + q(fora) + q(receber), caixa: [t.vendas, q(t.vendas)], fora: [fora, q(fora)], receber: [receber, q(receber)] };
+  return { total: t.vendas + online + totem + receber, n: q(t.vendas) + q(online) + q(totem) + q(receber), caixa: [t.vendas, q(t.vendas)], online: [online, q(online)], totem: [totem, q(totem)], receber: [receber, q(receber)] };
 };
 const blocoVendido = (t) => {
   const v = vendido(t), um = (n) => plural(n, 'venda', 'vendas');
   const linhas = t.origem === 'Delivery'
-    ? [['Entrega #106 · Cardápio Regem', 'Dinheiro', selo('warn', 'a receber'), 33], ['Entrega #103 · iFood', 'Pago online', selo('neutro', 'fora do caixa'), 58.9], ['Entrega #101 · Anota AI', 'Cartão e Dinheiro', '', 60]]
-    : [['Balcão B-12', 'Cartão', '', 41.5], ['Totem T-4', 'Cartão', selo('neutro', 'fora do caixa'), 28], ['Retirada #105 · Cardápio Regem', 'Pix', selo('neutro', 'fora do caixa'), 33.9]];
+    ? [['Entrega #106 · Cardápio Regem', 'Dinheiro', selo('warn', 'a receber'), 33], ['Entrega #103 · iFood', 'Pago online', selo('neutro', 'pagamento online'), 58.9], ['Entrega #102 · iFood', 'Dinheiro', selo('neutro', 'R$ 6,01 online'), 39], ['Entrega #101 · Anota AI', 'Cartão e Dinheiro', '', 60]]
+    : [['Balcão B-12', 'Cartão', '', 41.5], ['Totem T-4', 'Cartão', selo('neutro', 'pago no totem'), 28], ['Retirada #105 · Cardápio Regem', 'Pix', selo('neutro', 'pagamento online'), 33.9]];
   return `<div><span class="rot">Vendas do turno</span>
-    ${kpis([['Faturamento do turno', brl(v.total), um(v.n)], ['Recebido neste caixa', brl(v.caixa[0]), um(v.caixa[1])], ['Pago fora do caixa', brl(v.fora[0]), um(v.fora[1])], v.receber[1] ? ['Ainda a receber', brl(v.receber[0]), um(v.receber[1])] : null])}
-    <p class="ajuda" style="margin:6px 0">Conta o que foi vendido enquanto este caixa estava aberto, também o que foi pago no aplicativo, no Pix do cardápio ou no totem. Só a presidência vê, e não sai na impressão do fechamento.</p>
+    ${kpis([['Faturamento do turno', brl(v.total), um(v.n)], ['Recebido neste caixa', brl(v.caixa[0]), um(v.caixa[1])], ['Pagamento online', brl(v.online[0]), um(v.online[1])], v.totem[1] ? ['Pago no totem', brl(v.totem[0]), um(v.totem[1])] : null, v.receber[1] ? ['Ainda a receber', brl(v.receber[0]), um(v.receber[1])] : null])}
+    <p class="ajuda" style="margin:6px 0">Conta o que foi vendido enquanto este caixa estava aberto. “Pagamento online” é o que foi pago no iFood, na 99, no Anota AI ou no Pix do cardápio, sem passar por este caixa${t.origem === 'Delivery' ? '. Dele, R$ 6,01 são de vendas recebidas aqui: o cupom que o aplicativo paga ou a parte paga antes' : ''}. Só a presidência vê, e não sai na impressão do fechamento.</p>
     <details class="ver-tab"><summary>Ver as ${um(v.n)}</summary><ul style="list-style:none;margin:8px 0 0;padding:0">${linhas.map(([o, f, s, val]) => `<li style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1 1 190px;min-width:0"><b>${o}</b><span class="ajuda" style="display:block">${f}</span></span><span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">${s}<span class="num" style="white-space:nowrap">${brl(val)}</span></span></li>`).join('')}</ul></details></div>`;
 };
 function gavetaFechamento(t) {

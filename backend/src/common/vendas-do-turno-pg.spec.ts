@@ -60,7 +60,8 @@ descrever('as vendas de cada turno (Postgres)', () => {
     await q(`insert into pedido_externo (${nomes.join(', ')}) values (${nomes.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(p));
   };
   const dosTurnos = async (...ids: string[]) => resumoDasVendasDosTurnos(db, T, ids);
-  const valores = (r: any) => ({ total: r.total, noCaixa: r.noCaixa, foraDoCaixa: r.foraDoCaixa, aReceber: r.aReceber });
+  const nada = { vendas: 0, valor: 0 };
+  const partes = (r: any) => ({ total: r.total, noCaixa: r.noCaixa, online: r.online, noTotem: r.noTotem, pixTransferido: r.pixTransferido, aReceber: r.aReceber });
 
   beforeAll(async () => {
     await q(`insert into empresa (id, nome) values ($1, 'teste vendas do turno'), ($2, 'teste outra empresa')`, [T, OUTRA]);
@@ -115,20 +116,59 @@ descrever('as vendas de cada turno (Postgres)', () => {
     await pool.end();
   });
 
-  it('separa o que passou pelo caixa, o que foi pago fora dele e o que falta receber', async () => {
+  it('separa o que passou pelo caixa, o pagamento online, o do totem e o que falta receber', async () => {
     const [um, dois, delivery, praia] = await dosTurnos(pdv1, pdv2, entregas, daFilial);
-    expect(valores(um)).toEqual({
-      total: { vendas: 3, valor: 93 }, noCaixa: { vendas: 1, valor: 40 }, foraDoCaixa: { vendas: 2, valor: 53 }, aReceber: { vendas: 0, valor: 0 },
+    expect(partes(um)).toEqual({
+      total: { vendas: 3, valor: 93 }, noCaixa: { vendas: 1, valor: 40 }, online: { vendas: 1, valor: 25 }, noTotem: { vendas: 1, valor: 28 },
+      pixTransferido: nada, aReceber: nada,
     });
     // R$ 55 na gaveta, R$ 50 de venda: os 10% são da equipe.
-    expect(valores(dois)).toEqual({
-      total: { vendas: 1, valor: 50 }, noCaixa: { vendas: 1, valor: 50 }, foraDoCaixa: { vendas: 0, valor: 0 }, aReceber: { vendas: 0, valor: 0 },
+    expect(partes(dois)).toEqual({
+      total: { vendas: 1, valor: 50 }, noCaixa: { vendas: 1, valor: 50 }, online: nada, noTotem: nada, pixTransferido: nada, aReceber: nada,
     });
     expect(dois.gorjeta).toBe(5);
-    expect(valores(delivery)).toEqual({
-      total: { vendas: 5, valor: 243 }, noCaixa: { vendas: 1, valor: 60 }, foraDoCaixa: { vendas: 3, valor: 150 }, aReceber: { vendas: 1, valor: 33 },
+    expect(partes(delivery)).toEqual({
+      total: { vendas: 5, valor: 243 }, noCaixa: { vendas: 1, valor: 60 }, online: { vendas: 3, valor: 150 }, noTotem: nada,
+      pixTransferido: nada, aReceber: { vendas: 1, valor: 33 },
     });
     expect(praia.total).toEqual({ vendas: 1, valor: 17 });
+    // A tela aberta desde antes desta versão ainda lê o nome antigo: a soma do que não passou pelo caixa.
+    expect([um.foraDoCaixa, delivery.foraDoCaixa]).toEqual([{ vendas: 2, valor: 53 }, { vendas: 3, valor: 150 }]);
+  });
+
+  // Na noite de 28/12, o "Recebido neste caixa" vinha maior do que o que entrou na gaveta e na maquininha.
+  it('a parte que o aplicativo paga, a paga antes e o Pix transferido não são "recebido neste caixa"', async () => {
+    const outro = await turno('delivery', '12:00', '16:00', loja);
+    const entrega = async (hora: string, numero: number, recebido: number, forma: string, mais: Record<string, unknown>) => {
+      const c = await comanda(hora, recebido);
+      await recebeu(c, hora, recebido, forma, outro);
+      await pedido(hora, numero, recebido, 'entrega', { comanda_id: c, taxa_entrega_dono: 'loja', forma_pagamento: 'dinheiro', ...mais });
+    };
+    const frete = (valor: number, quemBanca: string) => JSON.stringify([{ alvo: 'DELIVERY_FEE', valor, quemBanca }]);
+    // iFood: 42 − 10 de desconto da loja + 7 de entrega, que o iFood banca. O cliente paga 32,99 na porta, com 0,99 de taxa do iFood.
+    await entrega('13:00', 201, 32.99, 'dinheiro', {
+      canal: 'ifood', valor_bruto: 42, taxa_entrega: 7, desconto_loja: 10,
+      descontos: JSON.stringify([{ alvo: 'ITEM', valor: 10, quemBanca: 'loja' }, { alvo: 'DELIVERY_FEE', valor: 7, quemBanca: 'marketplace' }]),
+      taxas_extras_detalhe: JSON.stringify([{ tipo: 'SERVICO', valor: 0.99, dono: 'plataforma' }]),
+    });
+    // Anota AI com o frete grátis da loja: o cliente pagou 46, e a venda é 46 (contava 52 — ERR-2087).
+    await entrega('13:10', 202, 46, 'dinheiro', { canal: 'anotaai', valor_bruto: 46, taxa_entrega: 6, descontos: frete(6, 'loja') });
+    // Metade paga antes no Pix, metade na porta: só a segunda passou pelo caixa.
+    const dupla = await comanda('13:20', 100);
+    await recebeu(dupla, '13:20', 40, 'Cartão de crédito', outro);
+    await pedido('13:20', 203, 100, 'entrega', { comanda_id: dupla, pagamentos: JSON.stringify([{ rotulo: 'Pix', valor: 60, prepago: true }, { rotulo: 'Cartão', valor: 40, prepago: false }]) });
+    // A maquininha travou: o cliente mandou o Pix para o dono.
+    await entrega('13:30', 204, 30, 'Pix transferido', { canal: 'cardapio' });
+    const [r] = await dosTurnos(outro);
+    expect(partes(r)).toEqual({
+      total: { vendas: 4, valor: 215 }, noCaixa: { vendas: 3, valor: 118.99 }, online: { vendas: 0, valor: 66.01 }, noTotem: nada,
+      pixTransferido: { vendas: 1, valor: 30 }, aReceber: nada,
+    });
+    expect(r.onlineDasDoCaixa).toBe(66.01);
+    const { vendas } = await financeiro.vendasDoTurno(T, outro, null);
+    expect(vendas.map((v) => [v.numero, v.paga, v.valor, v.online])).toEqual([
+      ['#204', 'pix_transferido', 30, 0], ['#203', 'caixa', 100, 60], ['#202', 'caixa', 46, 0], ['#201', 'caixa', 39, 6.01],
+    ]);
   });
 
   it('a soma dos turnos é a dos Relatórios de vendas, e um turno sozinho dá o mesmo que junto', async () => {
@@ -141,17 +181,19 @@ descrever('as vendas de cada turno (Postgres)', () => {
 
   it('a lista traz cada venda com o número, por onde veio e a forma como o caixa a conhece', async () => {
     const { vendas } = await financeiro.vendasDoTurno(T, entregas, null);
-    expect(vendas.map((v) => [v.numero, v.onde, v.plataforma, v.valor, v.formas, v.noCaixa, v.aReceber])).toEqual([
-      ['#106', 'entrega', 'cardapio', 33, ['Dinheiro'], false, true],
-      ['#103', 'entrega', 'ifood', 35, ['Pago online'], false, false],
-      ['#102', 'entrega', 'cardapio', 70, ['Pix'], false, false],
-      ['#101', 'entrega', 'cardapio', 60, ['Dinheiro'], true, false],
-      ['#104', 'entrega', 'cardapio', 45, ['Pix'], false, false],
+    expect(vendas.map((v) => [v.numero, v.onde, v.plataforma, v.valor, v.formas, v.paga])).toEqual([
+      ['#106', 'entrega', 'cardapio', 33, ['Dinheiro'], 'a_receber'],
+      ['#103', 'entrega', 'ifood', 35, ['Pago online'], 'online'],
+      ['#102', 'entrega', 'cardapio', 70, ['Pix'], 'online'],
+      ['#101', 'entrega', 'cardapio', 60, ['Dinheiro'], 'caixa'],
+      ['#104', 'entrega', 'cardapio', 45, ['Pix'], 'online'],
     ]);
     const balcao = await financeiro.vendasDoTurno(T, pdv2, null);
     expect(balcao.vendas.map((v) => [v.numero, v.onde, v.valor, v.formas])).toEqual([['B-12', 'balcao', 50, ['Cartão', 'Dinheiro']]]);
     const primeiro = await financeiro.vendasDoTurno(T, pdv1, null);
-    expect(primeiro.vendas.map((v) => [v.numero, v.onde])).toEqual([['#105', 'retirada'], ['T-4', 'totem'], ['B-13', 'balcao']]);
+    expect(primeiro.vendas.map((v) => [v.numero, v.onde, v.paga])).toEqual([
+      ['#105', 'retirada', 'online'], ['T-4', 'totem', 'totem'], ['B-13', 'balcao', 'caixa'],
+    ]);
   });
 
   it('só o presidente recebe: o gerente fica sem o campo na lista e sem a rota das vendas', async () => {
@@ -160,7 +202,7 @@ descrever('as vendas de cada turno (Postgres)', () => {
     const doPresidente = await pedir('presidente');
     expect(doPresidente.find((f) => f.id === entregas).vendasDoTurno.total).toEqual({ vendas: 5, valor: 243 });
     const doGerente = await pedir('gerente');
-    expect(doGerente).toHaveLength(4);
+    expect(doGerente).toHaveLength(doPresidente.length);
     expect(doGerente.some((f) => 'vendasDoTurno' in f)).toBe(false);
     expect(Reflect.getMetadata('roles', FinanceiroController.prototype.vendasDoTurno)).toEqual(['presidente']);
   });

@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Ligar e desligar o KDS (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO — "Ligar e desligar o KDS" (versão 1, A APROVAR, TK-1 a TK-9 com a recomendada primeiro). Pedido do dono, 29/12/2026:
+   "queria criar uma forma de ligar e desligar o KDS, acho que depois de instalar o Linux o controle não está tão eficaz". Continua o
+   plano de reiniciar aparelhos (protótipo da bandeja, RA-4). Dados de exemplo; nada aqui fala com o Regem. Tokens do Regem
+   (.app-light). Nenhuma barra de rolagem horizontal em largura nenhuma (V45). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --ink-3:#5F7286; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#157F5A; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --radius:12px; --soft:#F7F9FB; --foco:#3A7FB8;
+  --display:'Archivo',system-ui,sans-serif; --body:'Figtree',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+[hidden]{display:none!important}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--navy);color:#C9D6E2;padding:16px 10px}
+.lado .marca{padding:4px 8px 16px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado a{display:block;padding:9px 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}
+.lado a.sub{padding-left:26px;font-weight:500}
+.lado a[aria-current]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+main{min-width:0;padding:20px 24px 80px;container-type:inline-size}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8A5E0E}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 14px;text-wrap:balance}
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.aba{min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);font-weight:600;font-size:14px}
+.aba[aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.prot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#FFF8EA;border:1px dashed #D9A649;border-radius:10px;padding:8px 10px;margin-bottom:14px;font-size:13px}
+.prot b{color:#6B4505}
+.prot button{min-height:32px;padding:4px 10px;border-radius:8px;border:1px solid #D9A649;background:var(--card);font-weight:600;font-size:13px}
+.prot button[aria-pressed="true"]{background:#6B4505;border-color:#6B4505;color:#fff}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:6px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-3)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.aviso{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 12px;border-radius:8px;font-size:14px;margin-bottom:12px}
+.aviso.info{border-color:var(--info);background:var(--info-bg)}
+.aviso p{margin:0} .aviso p + p{margin-top:4px} .aviso .acoes{margin-top:8px}
+.sub{font-size:13px;color:var(--ink-2)}
+.quadro{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;display:grid;gap:10px;margin-bottom:16px;min-width:0}
+.quadro h2{font-family:var(--display);font-size:18px;margin:0;text-wrap:balance}
+.quadro p{margin:0;max-width:82ch}
+.quadro ul,.quadro ol{margin:0;padding-left:20px;display:grid;gap:8px}
+.quadro li{max-width:88ch}
+.rec{display:inline-block;background:var(--ok-bg);color:#116A4A;font-weight:700;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.lados{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin-bottom:16px}
+.lado-q{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px;align-content:start;background:var(--card);min-width:0}
+.lado-q > b{font-family:var(--display);font-size:14px}
+.lado-q p{margin:0}
+.cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.telas{list-style:none!important;margin:0!important;padding:0!important;gap:0!important;border:1px solid var(--line);border-radius:var(--radius)}
+.telas li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:12px 14px;border-bottom:1px solid var(--line);max-width:none}
+.telas li:last-child{border-bottom:none}
+.telas .nome{flex:1 1 220px;min-width:0}
+.telas .nome b{display:block}
+.selo{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:700;background:#EEF2F6;color:var(--ink-2)}
+.selo.ok{background:var(--ok-bg);color:#116A4A}
+.selo.warn{background:var(--warn-bg);color:var(--warn)}
+.op{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:start;border:1px solid var(--line-2);border-radius:12px;padding:10px 12px;background:var(--card)}
+.op input{margin-top:3px;width:18px;height:18px;accent-color:#9A6A12}
+.op small,.op .escolha{grid-column:2;color:var(--ink-2);font-size:13px}
+.escolha select{min-height:36px;border:1px solid var(--line-2);border-radius:8px;background:var(--card);padding:4px 8px;color:var(--ink);max-width:100%}
+dialog{border:0;border-radius:16px;padding:0;max-width:min(460px,calc(100vw - 28px));width:100%;color:var(--ink);box-shadow:0 20px 60px rgba(15,34,48,.35)}
+dialog::backdrop{background:rgba(15,34,48,.5)}
+dialog .corpo{padding:18px;display:grid;gap:10px}
+dialog h3{font-family:var(--display);font-size:18px;margin:0}
+dialog p{margin:0}
+/* a cozinha */
+.cozinha{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,300px);gap:16px;align-items:start}
+.tv{background:#0B1219;border:10px solid #1C2732;border-radius:14px;min-height:320px;padding:14px;color:#E8EEF4;display:grid;gap:12px;align-content:start}
+.tv.apagada{background:#000;place-content:center;align-content:center;text-align:center;color:#5C6B78}
+.tv header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-family:var(--display);font-weight:700}
+.tv .bt{background:#1C2732;border-color:#3A4956;color:#E8EEF4}
+.cartoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px}
+.cartao{background:#16212B;border:1px solid #33424F;border-radius:10px;padding:10px;display:grid;gap:4px}
+.cartao b{font-family:var(--mono)}
+.controle{background:#20262C;color:#fff;border-radius:28px;padding:18px;display:grid;gap:12px;justify-items:center}
+.controle button{border-radius:999px;border:0;min-width:64px;min-height:64px;background:#C23B3B;color:#fff;font-weight:700;font-size:22px}
+.controle span{font-size:13px;color:#C9D2DA;text-align:center}
+@container (max-width:760px){.cozinha{grid-template-columns:minmax(0,1fr)}}
+#toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:22px;background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;max-width:calc(100% - 32px)}
+@media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.lado{display:none}main{padding:16px 14px 80px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="lado" aria-label="Menu do Regem">
+    <div class="marca">Regem</div>
+    <a href="#">Painel</a><a href="#">Vendas</a><a href="#">Delivery</a><a href="#">Estoque</a><a href="#">Configurações</a>
+    <a href="#" class="sub" aria-current="page">Produção &amp; KDS</a><a href="#" class="sub">Equipamentos</a>
+  </nav>
+  <main>
+    <div class="trilha">Configurações › Produção &amp; KDS › Telas de KDS</div>
+    <h1>Ligar e desligar o KDS</h1>
+    <div class="abas" role="tablist" aria-label="Partes do protótipo">
+      <button class="aba" role="tab" id="t1" aria-controls="p1" aria-selected="true">O que achei</button>
+      <button class="aba" role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1">No Regem</button>
+      <button class="aba" role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1">Na cozinha</button>
+      <button class="aba" role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1">Notas e decisões</button>
+    </div>
+
+    <section id="p1" role="tabpanel" aria-labelledby="t1">
+      <div class="quadro">
+        <h2>Por que o controle parou</h2>
+        <p>No Android de fábrica, a caixinha conhecia os botões do controle. O Linux enxerga o sensor do controle, mas ninguém disse a ele o que cada botão faz. O controle manda o sinal e nada acontece.</p>
+        <p>Por isso as telas ficam ligadas direto. Em 29/12/2026, as seis caixinhas (cinco KDS e a TV de senhas) estavam ligadas havia quase dois dias.</p>
+        <p>Cada caixinha também tem como apagar a imagem e, pelo cabo HDMI, pedir à TV para desligar e ligar. Nada disso foi testado ainda: se a TV obedece, só o teste em cada uma diz.</p>
+      </div>
+      <div class="lados">
+        <div class="lado-q"><b>1. Pelo controle</b><p>O botão vermelho volta a desligar e ligar a tela. Não depende de versão nova do Regem.</p></div>
+        <div class="lado-q"><b>2. Pelo Regem</b><p>Um botão para cada tela e um para todas, no computador ou no celular.</p></div>
+        <div class="lado-q"><b>3. Sozinha</b><p>A tela apaga depois que o último caixa fecha e acende antes de a loja abrir.</p></div>
+      </div>
+      <div class="quadro">
+        <h2>O que desliga e o que continua ligado</h2>
+        <p>Desliga a <b>tela</b>. A caixinha continua ligada na tomada, parada, para poder acender de novo à distância. Desligada por inteiro, ela só volta quando alguém tira e põe a tomada.</p>
+        <p>Com a tela apagada, um pedido novo acende a tela sozinho. Nenhum pedido fica escondido.</p>
+      </div>
+    </section>
+
+    <section id="p2" role="tabpanel" aria-labelledby="t2" hidden>
+      <div class="prot" role="group" aria-label="Estado mostrado">
+        <b>Ver:</b>
+        <button type="button" data-estado="aberta" aria-pressed="true">loja aberta</button>
+        <button type="button" data-estado="fechada" aria-pressed="false">loja fechada</button>
+        <button type="button" data-estado="vazio" aria-pressed="false">nenhuma preparada</button>
+        <button type="button" data-estado="erro" aria-pressed="false">não carregou</button>
+      </div>
+      <div class="quadro" id="bloco">
+        <div class="cab">
+          <div><h2>Telas da cozinha</h2><span class="sub" id="resumo"></span></div>
+          <div class="acoes"><button type="button" class="bt" id="ligar-todas">Ligar todas</button><button type="button" class="bt" id="desligar-todas">Desligar todas</button></div>
+        </div>
+        <ul class="telas" id="telas"></ul>
+      </div>
+      <div class="quadro" id="outro" hidden></div>
+      <div class="quadro" id="horario">
+        <h2>Ligar e desligar sozinhas</h2>
+        <label class="op"><input type="checkbox" id="h-des"><b>Desligar depois que a loja fecha</b><small>Conta a partir do último caixa fechado, e não de uma hora fixa: na sexta e no sábado a loja fecha mais tarde. Com pedido na tela, ela espera.</small>
+          <span class="escolha"><select aria-label="Quanto tempo depois do último caixa"><option>15 minutos depois</option><option selected>30 minutos depois</option><option>1 hora depois</option></select></span></label>
+        <label class="op"><input type="checkbox" id="h-lig"><b>Ligar antes de a loja abrir</b><small>Pelo horário da loja e pelos dias especiais. No dia fechado, as telas ficam apagadas.</small>
+          <span class="escolha"><select aria-label="Quanto tempo antes de abrir"><option>15 minutos antes</option><option selected>30 minutos antes</option><option>1 hora antes</option></select></span></label>
+        <div class="acoes"><button type="button" class="bt pri" id="salvar">Salvar o horário</button></div>
+      </div>
+      <p class="sub">A lista "Telas de KDS", com o jeito como cada uma abre, continua embaixo, como hoje.</p>
+    </section>
+
+    <section id="p3" role="tabpanel" aria-labelledby="t3" hidden>
+      <div class="prot" role="group" aria-label="O que acontece na cozinha">
+        <b>Testar:</b>
+        <button type="button" id="c-pedido">chega um pedido</button>
+        <button type="button" id="c-toque">tocar na tela ou no teclado</button>
+      </div>
+      <div class="cozinha">
+        <div class="tv" id="tv" aria-live="polite"></div>
+        <div class="controle"><button type="button" id="c-controle" aria-label="Botão liga e desliga do controle">⏻</button><span>O botão do controle desliga e liga a tela.</span></div>
+      </div>
+      <p class="sub" id="c-nota">Quem está na cozinha também desliga pelo ⚙ do KDS. Para ligar, basta tocar na tela, apertar uma tecla ou o botão do controle.</p>
+    </section>
+
+    <section id="p4" role="tabpanel" aria-labelledby="t4" hidden>
+      <div class="quadro">
+        <h2>Decisões (a recomendada primeiro)</h2>
+        <ol>
+          <li><b>TK-1 · O que desliga.</b> Só a tela; a caixinha fica ligada. <span class="rec">recomendada</span> Outra opção: desligar tudo, e alguém religa na tomada.</li>
+          <li><b>TK-2 · Começar pelo controle.</b> O botão do controle primeiro, porque não espera versão nova; o botão no Regem e o horário vêm na versão seguinte. <span class="rec">recomendada</span></li>
+          <li><b>TK-3 · Onde fica.</b> Em Configurações › Produção &amp; KDS › Telas de KDS, com a TV de senhas junto. <span class="rec">recomendada</span></li>
+          <li><b>TK-4 · Quem desliga pelo Regem.</b> Presidente, gerente e supervisão. Na cozinha, qualquer pessoa, porque um toque liga de novo. <span class="rec">recomendada</span></li>
+          <li><b>TK-5 · O horário.</b> Pelo último caixa fechado e pelo horário da loja, e nasce desligado. <span class="rec">recomendada</span> Outra opção: uma hora fixa.</li>
+          <li><b>TK-6 · Pedido novo acende a tela,</b> de qualquer jeito que ela tenha sido desligada. <span class="rec">recomendada</span></li>
+          <li><b>TK-7 · Desligar com pedido na tela.</b> O Regem diz quantos são e pergunta antes. <span class="rec">recomendada</span></li>
+          <li><b>TK-8 · Reiniciar a caixinha.</b> Fica no "⋯" de cada tela, para quando ela travar. Volta em cerca de um minuto. <span class="rec">recomendada</span></li>
+          <li><b>TK-9 · A TV que não obedece.</b> Se a TV não ligar sozinha, o Regem apaga só a imagem, e a TV fica em espera. A loja decide se usa o controle da própria TV. <span class="rec">recomendada</span></li>
+        </ol>
+      </div>
+      <div class="quadro">
+        <h2>Como entra</h2>
+        <ul>
+          <li><b>Fase 1, o controle.</b> Só nas caixinhas. Pede um teste em uma tela, com a loja fechada e alguém na frente dela com o controle. Dando certo, vai para as outras.</li>
+          <li><b>Fase 2, o Regem.</b> O botão, o horário, o "chegou pedido" e o reiniciar. Vai na versão seguinte do servidor da loja, com um programa pequeno em cada caixinha.</li>
+          <li>A confirmar no teste: se cada TV desliga e liga pelo cabo, quanto tempo a imagem leva para voltar e se o controle de uma caixinha mexe na do lado.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+<dialog id="dlg" aria-labelledby="d-t"><div class="corpo"><h3 id="d-t"></h3><p id="d-p"></p><div class="acoes"><button type="button" class="bt pri" id="d-sim"></button><button type="button" class="bt" id="d-nao">Cancelar</button></div></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+  const toast = (t) => { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (el.hidden = true), 2800); };
+  const abas = $$('.aba');
+  const ir = (aba) => abas.forEach((a) => { const sim = a === aba; a.setAttribute('aria-selected', String(sim)); a.tabIndex = sim ? 0 : -1; $('#' + a.getAttribute('aria-controls')).hidden = !sim; });
+  abas.forEach((a, i) => {
+    a.addEventListener('click', () => ir(a));
+    a.addEventListener('keydown', (e) => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const n = abas[(i + (e.key === 'ArrowRight' ? 1 : abas.length - 1)) % abas.length]; n.focus(); ir(n); });
+  });
+  const perguntar = (titulo, texto, sim, fazer) => { $('#d-t').textContent = titulo; $('#d-p').textContent = texto; $('#d-sim').textContent = sim; $('#d-sim').onclick = () => { $('#dlg').close(); fazer(); }; $('#dlg').showModal(); };
+  $('#d-nao').onclick = () => $('#dlg').close();
+
+  // ── No Regem ──
+  const BASE = [['Chapa', 'KDS de produção', 3], ['Fritadeira', 'KDS de produção', 1], ['Montagem', 'KDS de produção', 2], ['Despacho do balcão', 'KDS de despacho', 0], ['Despacho do delivery', 'KDS de despacho', 2], ['TV de senhas', 'Tela do salão', 0]];
+  let telas = [];
+  const pedidos = (n) => (n === 1 ? '1 pedido na tela' : n + ' pedidos na tela');
+  const pintar = () => {
+    const on = telas.filter((t) => t.sit === 'ligada').length, off = telas.filter((t) => t.sit === 'desligada').length, sem = telas.length - on - off;
+    $('#resumo').textContent = [on && on + (on === 1 ? ' ligada' : ' ligadas'), off && off + (off === 1 ? ' desligada' : ' desligadas'), sem && sem + ' sem sinal'].filter(Boolean).join(' · ');
+    $('#ligar-todas').disabled = !off; $('#desligar-todas').disabled = !on;
+    $('#telas').innerHTML = telas.map((t, i) => `<li><span class="nome"><b>${t.nome}</b><span class="sub">${t.tipo}${t.sit === 'ligada' && t.n ? ' · ' + pedidos(t.n) : ''}${t.sit === 'sem' ? ' · último sinal às 02:10. Confira a tomada e o cabo de rede' : ''}</span></span>
+      <span class="selo ${t.sit === 'ligada' ? 'ok' : t.sit === 'sem' ? 'warn' : ''}">${t.sit === 'ligada' ? 'Ligada' : t.sit === 'sem' ? 'Sem sinal' : 'Desligada'}</span>
+      <span class="acoes">${t.sit === 'sem' ? '' : `<button type="button" class="bt" data-troca="${i}">${t.sit === 'ligada' ? 'Desligar a tela' : 'Ligar a tela'}</button><button type="button" class="bt" data-reinicia="${i}" aria-label="Reiniciar a caixinha: ${t.nome}">Reiniciar</button>`}</span></li>`).join('');
+    $$('[data-troca]').forEach((b) => (b.onclick = () => {
+      const t = telas[+b.dataset.troca];
+      const fazer = () => { t.sit = t.sit === 'ligada' ? 'desligada' : 'ligada'; pintar(); toast(`${t.nome}: tela ${t.sit}.`); };
+      if (t.sit === 'ligada' && t.n) perguntar(`Desligar a tela ${t.nome}?`, `Ela tem ${pedidos(t.n)}. Os pedidos continuam nela, e a tela acende sozinha quando chegar outro.`, 'Desligar a tela', fazer); else fazer();
+    }));
+    $$('[data-reinicia]').forEach((b) => (b.onclick = () => { const t = telas[+b.dataset.reinicia]; perguntar(`Reiniciar a caixinha ${t.nome}?`, 'A tela fica apagada por cerca de um minuto e volta no KDS. Nenhum pedido se perde.', 'Reiniciar', () => toast(`${t.nome}: reiniciando. Volta em cerca de um minuto.`)); }));
+  };
+  const todas = (para) => { telas.forEach((t) => { if (t.sit !== 'sem') t.sit = para; }); pintar(); toast(para === 'ligada' ? 'Telas ligadas.' : 'Telas desligadas.'); };
+  $('#ligar-todas').onclick = () => todas('ligada');
+  $('#desligar-todas').onclick = () => { const n = telas.reduce((s, t) => s + (t.sit === 'ligada' ? t.n : 0), 0); if (n) perguntar('Desligar todas as telas?', `Há ${pedidos(n)} no total. A tela que receber um pedido novo acende sozinha.`, 'Desligar todas', () => todas('desligada')); else todas('desligada'); };
+  $('#salvar').onclick = () => toast($('#h-des').checked || $('#h-lig').checked ? 'Horário salvo.' : 'Salvo: as telas só mudam pelo botão ou pelo controle.');
+  const estado = (v) => {
+    const outro = { vazio: '<h2>Nenhuma tela preparada para isto</h2><p>O ligar e desligar vale para a caixinha preparada pelo Regem. O KDS aberto num computador ou num tablet desliga pelo próprio aparelho.</p>', erro: '<h2>Não deu para ler as telas agora</h2><p>O servidor da loja não respondeu.</p><div class="acoes"><button type="button" class="bt">Tentar de novo</button></div>' }[v];
+    $('#bloco').hidden = $('#horario').hidden = !!outro; $('#outro').hidden = !outro; $('#outro').innerHTML = outro || '';
+    telas = BASE.map(([nome, tipo, n], i) => ({ nome, tipo, n: v === 'fechada' ? 0 : n, sit: v === 'fechada' ? (i === 3 ? 'sem' : 'desligada') : 'ligada' }));
+    pintar();
+  };
+  $$('[data-estado]').forEach((b) => (b.onclick = () => { $$('[data-estado]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); estado(b.dataset.estado); }));
+  estado('aberta');
+
+  // ── Na cozinha ──
+  let acesa = true, fila = ['A-41', 'A-42'];
+  const cozinha = () => {
+    $('#tv').classList.toggle('apagada', !acesa);
+    $('#tv').innerHTML = acesa
+      ? `<header><span>Chapa</span><button type="button" class="bt" id="c-des">⏻ Desligar a tela</button></header><div class="cartoes">${fila.map((s) => `<div class="cartao"><b>${s}</b><span>1x X-Burger</span><span>1x Batata média</span></div>`).join('')}</div>`
+      : '<span>Tela desligada</span>';
+    if (acesa) $('#c-des').onclick = () => { acesa = false; cozinha(); };
+  };
+  $('#c-controle').onclick = () => { acesa = !acesa; cozinha(); };
+  $('#c-toque').onclick = () => { if (!acesa) { acesa = true; cozinha(); } else toast('A tela já está ligada.'); };
+  $('#c-pedido').onclick = () => { const estava = acesa; fila = [...fila, 'A-' + (41 + fila.length)].slice(-6); acesa = true; cozinha(); toast(estava ? 'Pedido novo na tela.' : 'Pedido novo: a tela acendeu sozinha.'); };
+  cozinha();
+})();
+</script>
+</body>
+</html>
