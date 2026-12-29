@@ -21,6 +21,7 @@ import {
   perguntaDoAudio,
   perguntaDoTexto,
   MENSAGEM_NAO_SUPORTADA,
+  linkDoSiteCitado,
   porOLinkAnunciado,
   prepararResposta,
   blocoDoQueAconteceuDepois,
@@ -297,6 +298,25 @@ describe('o link anunciado sem o endereço (A9 da 9ª rodada, ERR-1252)', () => 
     expect(porOLinkAnunciado('Segue o link do cardápio, já com os seus dados.\nQualquer dúvida, me chama.', LINK)).toBe(
       `Segue o link do cardápio, já com os seus dados.\n${LINK}\nQualquer dúvida, me chama.`,
     );
+  });
+
+  // ERR-2086 (29/12/2026): a loja ensinou o link do cardápio antigo, onde os pontos de lá se usam.
+  it('a linha que cita o site de um link ensinado leva o DELE, nunca o do nosso cardápio; as outras, como antes', () => {
+    const ANTIGO = 'https://pedido.anota.ai/loja/burger-da-praca';
+    const deLa = 'Os pontos do Anota Aí valem lá até 15/01. É só pedir pelo link do Anota Aí 👇';
+    expect(porOLinkAnunciado(deLa, LINK, null, true, [ANTIGO])).toBe(`${deLa}\n${ANTIGO}`);
+    expect(porOLinkAnunciado(deLa, null, null, false, [ANTIGO])).toBe(`${deLa}\n${ANTIGO}`);
+    expect(anunciaLinkDoCardapioSemEndereco('Peça pelo cardápio do Anota AI, por este link 👇', null, [ANTIGO])).toBe(false);
+    const daqui = 'Segue o link do nosso cardápio 👇';
+    expect(porOLinkAnunciado(daqui, LINK, null, true, [ANTIGO])).toBe(`${daqui}\n${LINK}`);
+    expect(anunciaLinkDoCardapioSemEndereco(daqui, null, [ANTIGO])).toBe(true);
+    // Sem nada ensinado, nada muda.
+    expect(porOLinkAnunciado(daqui, null, null, false, [])).toBe(daqui);
+    expect([linkDoSiteCitado('pede pelo iFood', ['https://www.ifood.com.br/delivery/x']), linkDoSiteCitado('Anota aí', []), linkDoSiteCitado('no meu site', ['https://ab.co/x'])]).toEqual([
+      'https://www.ifood.com.br/delivery/x',
+      null,
+      null,
+    ]);
   });
 
   it('fica como veio: o link já está no texto, nada anuncia um link, o link é o que já foi, ou não há link buscado nesta resposta', () => {

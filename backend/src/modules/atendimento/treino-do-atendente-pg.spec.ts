@@ -421,6 +421,27 @@ descrever('treinar o atendente (Postgres)', () => {
     expect(partes.filter((p) => !p.startsWith(TITULO_DO_CONHECIMENTO)).join('\n\n')).toBe(semAgora(semNada.w));
   });
 
+  // ERR-2086 (29/12/2026): "nos pontos de lá, peça por este link" — a trava trocava o link ensinado pelo do nosso cardápio.
+  it('o link que a loja escreveu numa resposta ensinada sai como está; apagada a resposta (ou de outra empresa), volta a trava', async () => {
+    const ANTIGO = 'https://pedido.outrocardapio.ai/loja/burger-da-praca';
+    const manda = async () => {
+      const t = await novoTeste();
+      await resposta.responder(SENHA, { instancia: chaveDoTeste(t), para: chaveDoTeste(t), texto: `Os pontos de lá valem lá: ${ANTIGO}` } as any);
+      const [m] = await q(`select texto from atendente_teste_msg where teste_id = $1 and autor = 'robo' order by criado_em desc limit 1`, [t]);
+      return m.texto as string;
+    };
+    expect(await manda()).not.toContain('outrocardapio');
+    await q(
+      `insert into atendente_conhecimento (tenant_id, assunto, pergunta, resposta, origem) values ($1, 'outro', 'e os pontos?', $2, 'manual')`,
+      [T2, `Use lá: ${ANTIGO}`],
+    );
+    expect(await manda()).not.toContain('outrocardapio');
+    const criado: any = await treino.criarConhecimento(ana(), { assunto: 'outro', pergunta: 'e os meus pontos?', resposta: `Use lá: ${ANTIGO}`, origem: 'teste' });
+    expect(await manda()).toBe(`Os pontos de lá valem lá: ${ANTIGO}`);
+    await treino.apagarConhecimento(ana(), criado.id);
+    expect(await manda()).not.toContain('outrocardapio');
+  });
+
   // ───────────────────────── o "chamar atendente" simulado ─────────────────────────
 
   const semAvisos = () => avisos.filter((a) => a.ev.startsWith('atendimento.'));

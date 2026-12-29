@@ -29,7 +29,8 @@ import { idDoEnvio, marcarDoRobo } from './mensagens-do-robo';
 import { fimDaResposta } from './resposta-em-andamento';
 import { botoesJaEnviados } from './botoes-repetidos';
 import { pararDigitando, renovarDigitando, renovarNaEvolution } from './digitando-renovado';
-import { linkDoCardapioDaLoja, separarLinkDoCardapio, soLinksDaLoja } from './links-do-robo';
+import { soLinksDaLojaOuEnsinados } from '../cardapio/conhecimento-do-atendente';
+import { linkDoCardapioDaLoja, separarLinkDoCardapio } from './links-do-robo';
 import {
   escolherProduto,
   fotoServe,
@@ -316,9 +317,10 @@ export class RoboRespostaService {
     const lida = lerResposta(p, paraOWhatsapp);
     const bruto = lida.texto;
     const reacao = lida.reacao;
-    // Só o link do cardápio da loja sai (o modelo já escreveu o endereço da loja em outros sistemas — links-do-robo.ts).
+    // Só o link do cardápio da loja sai (o modelo já escreveu o endereço da loja em outros sistemas — links-do-robo.ts), e o que a
+    // própria loja escreveu numa resposta ensinada (ERR-2086).
     const { texto: textoDaLoja, trocados } = cfg.token
-      ? soLinksDaLoja(bruto, linkDoCardapioDaLoja(cfg.token), [cfg.site, cfg.instagram ? 'instagram.com' : null])
+      ? await soLinksDaLojaOuEnsinados(this.db, loja.tenantId, bruto, linkDoCardapioDaLoja(cfg.token), [cfg.site, cfg.instagram ? 'instagram.com' : null])
       : { texto: bruto, trocados: 0 };
     if (trocados) this.logger.warn(`resposta do robô: ${trocados} link(s) de fora trocado(s) pelo do cardápio (${via})`);
     // Na conexão por QR Code não há o botão "Enviar localização": o caminho no WhatsApp vai escrito, garantido no envio (V133).
@@ -574,7 +576,7 @@ export class RoboRespostaService {
     const { bruto, opcoes } = semFormatacaoNoCanal(p);
     const temAudio = !!String(p?.audio?.base64 ?? '').trim();
     if (!bruto && !opcoes.length && !temAudio) throw new BadRequestException('Nada para enviar (texto, opções ou áudio).');
-    const { texto: daLoja, trocados } = soLinksDaLoja(bruto, link, [alvo.cardapio.site, alvo.cardapio.instagram ? 'instagram.com' : null]);
+    const { texto: daLoja, trocados } = await soLinksDaLojaOuEnsinados(this.db, alvo.tenantId, bruto, link, [alvo.cardapio.site, alvo.cardapio.instagram ? 'instagram.com' : null]);
     if (trocados) this.logger.warn(`resposta do robô: ${trocados} link(s) de fora trocado(s) pelo do cardápio (instagram)`);
     const texto = comOrigemDoDirect(opcoes.length ? menuNumerado(daLoja, opcoes) : daLoja, link).trim();
     if (!texto) return { ok: true, enviado: false, motivo: 'sem_voz_no_direct' };
@@ -595,7 +597,7 @@ export class RoboRespostaService {
     const { bruto, opcoes } = semFormatacaoNoCanal(p);
     const temAudio = !!String(p?.audio?.base64 ?? '').trim();
     if (!bruto && !opcoes.length && !temAudio) throw new BadRequestException('Nada para enviar (texto, opções ou áudio).');
-    const { texto: daLoja, trocados } = soLinksDaLoja(bruto, link, [alvo.cardapio.site, alvo.cardapio.instagram ? 'instagram.com' : null]);
+    const { texto: daLoja, trocados } = await soLinksDaLojaOuEnsinados(this.db, alvo.tenantId, bruto, link, [alvo.cardapio.site, alvo.cardapio.instagram ? 'instagram.com' : null]);
     if (trocados) this.logger.warn(`resposta do robô: ${trocados} link(s) de fora trocado(s) pelo do cardápio (messenger)`);
     const texto = comOrigemDoMessenger(opcoes.length ? menuNumerado(daLoja, opcoes) : daLoja, link).trim();
     if (!texto) return { ok: true, enviado: false, motivo: 'sem_voz_no_messenger' };
@@ -684,7 +686,7 @@ export class RoboRespostaService {
     let texto = bruto;
     if (bruto && teste.cardapio?.token) {
       const link = linkDoCardapioDaLoja(teste.cardapio.token);
-      texto = soLinksDaLoja(bruto, link, [teste.cardapio.site, teste.cardapio.instagram ? 'instagram.com' : null]).texto;
+      texto = (await soLinksDaLojaOuEnsinados(this.db, teste.tenantId, bruto, link, [teste.cardapio.site, teste.cardapio.instagram ? 'instagram.com' : null])).texto;
       if (teste.canal === 'direct') texto = comOrigemDoDirect(texto, link).trim();
     }
     if (!texto && temAudio) texto = AUDIO_NO_TESTE;

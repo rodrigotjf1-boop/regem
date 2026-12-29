@@ -41,6 +41,20 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
+  // .f103 (29/12/2026, o dono) — "não podemos confundir os pontos de lá e os pontos do Regem"; o link que a loja ensinou (ERR-2086).
+  it('.f103: os pontos de outro aplicativo são outra conta, e o link da resposta ensinada pode ir só naquele assunto', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-29.f103').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Burger da Praça' }, '2').texto;
+    expect(f2).toContain('- Pontos de OUTRO aplicativo');
+    expect(f2).toContain('recebe as duas contas na mesma resposta, mesmo que o cliente não diga de qual fala');
+    expect(f2).toContain('São contas separadas, cada uma vale no lugar dela: primeiro a daqui, como o ver_pedido trouxe; depois, numa frase, a de lá, com o que a loja ensinou');
+    expect(VERSAO_DO_DIRECT >= '2026-12-29.d12').toBe(true);
+    for (const texto of [f2, instrucoesDoDirect({ loja: 'Burger da Praça' }).texto]) {
+      expect(texto).toContain('o link que estiver escrito numa resposta de O QUE A LOJA ENSINOU — esse, só quando o assunto é o daquela resposta');
+      expect(texto).toContain('Nunca mande outro link de site ou aplicativo');
+    }
+  });
+
   // .f102 (29/12/2026) — a rodada da .f101: "completei os pontos, quero o prêmio" ouvia "0 de 10" (ERR-2081).
   it('.f102: o prêmio que o cliente já ganhou vem antes da conta dos pontos, que recomeça', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-29.f102').toBe(true);
