@@ -30,15 +30,15 @@
   a do rótulo, o lote e as duas pessoas que abriram a caixa, por qualquer caminho: o pedido, a nota avulsa, Movimentações, a correção, a contagem, a produção e a foto
   da nota no Mister, que diz o motivo e a tela. Sem a nota, "Devolver" tira só a bebida, e o resto entra. "Desconfiei desta bebida" junta o que já está guardado, monta
   a pasta em PDF e pausa o que leva a bebida. **Quem não marca nenhum produto recebe a mercadoria como hoje.** Vão junto, para todos: a chave de 44 posições de quem tem
-  CNPJ com letras, na foto da nota e na câmera de "Notas de compra", e os botões do cartão de Estoque › Produtos, que passavam da borda.
+  CNPJ com letras, na foto da nota e na câmera de "Notas de compra" (ERR-2076), e os botões do cartão de Estoque › Produtos, que passavam da borda.
   **Com `COMPRAS_PRONTAS=1` no serviço `regem-api` (só na nuvem):** Estoque › Recebimento ganha a parte "Diferenças" (o pedido, a nota e o que chegou, a cobrança, o crédito
   que o fornecedor prometeu e o "Abater na conta", com o PIN), e a conferência do pedido pergunta "Veio com problema?"; Cadastros › Fornecedores mostra a entrega de cada
   um, a licença sanitária e o contato, que passa a mudar só ali, pelo presidente com o PIN; Configurações › Compras ganha "A entrada da mercadoria" e o segundo modelo do
   WhatsApp; e o plástico que a lei do lugar proíbe é dito antes de mandar o pedido. No Mister, as perguntas e as mensagens ao fornecedor ("enviar" e o número, com o PIN
   quando passa do teto) e **cinco avisos novos, ligados de fábrica e comuns** (Mister › Avisos e relatórios, em "Documentos e dinheiro"). Sem a chave, nada disto aparece.
   **No servidor da loja:** o `.zip` leva a migration, a trava e as telas do recebimento; o `.exe`, a lista do `sync-daemon` com a prova da entrada (`destilado_entrada`, nos
-  dois sentidos) e as duas tabelas que nunca descem (V21). A trava funciona sem internet. **Enquanto a loja estiver na versão anterior**, a entrada feita na tela do
-  servidor dela não pede a nota; a feita pela nuvem pede.
+  dois sentidos) e as duas tabelas que nunca descem (V21). A trava funciona sem internet. **A trava do destilado no computador da loja só vale depois da próxima versão
+  dele:** até lá, a entrada feita na tela do servidor da loja não pede a nota; a feita pela nuvem pede.
   **Para começar:** (1) em Estoque › Produtos, responder os que o filtro "Parece destilado" mostra e, logo depois, contar esses produtos: a primeira contagem diz o que já
   estava na casa, e daí em diante a contagem só sobe até o que saiu; (2) em Cadastros › Fornecedores, conferir a hora em que cada um entrega (sem ela, o atraso não se
   mede) e se ele vende alimento; (3) depois do deploy da tela, em Configurações › Compras, mandar para a Meta o modelo da cobrança (`acerto_de_entrega`): sem ele, na API
