@@ -437,6 +437,57 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await fim(t, 'o que falta preencher');
   }
   {
+    // o endereço de um aviso do Mister: abre o pedido, já na loja dele, e sai da barra
+    const PEDIDOS = '/operacao?aba=compras';
+    const NA_GAVETA = '[role="dialog"] [data-pedido-pronto]';
+    const pelaMensagem = (mais = '', resto = {}) => {
+      const lojas = [];
+      const S = servidor({ respostas: { [PEDIDO]: (r) => (lojas.push(r.loja), r.S.rascunhos.get(r.id)) } });
+      return abrir(W, { S, caminho: `${PEDIDOS}&pronto=${LITORAL.id}${mais}`, espera: NA_GAVETA, ...resto }).then((t) => ({ ...t, lojas }));
+    };
+    const lojaEmUso = (page) => page.evaluate(() => localStorage.getItem('regen_unidade_atual'));
+
+    const t = await pelaMensagem();
+    await mostra(painel(t.page, 'Bebidas Litoral'), ['Rascunho 4'], 'o endereço de um aviso abre o pedido dele');
+    ok(await ate(() => t.page.url().endsWith(PEDIDOS)), `e sai da barra (${t.page.url()})`);
+    await t.page.reload();
+    await mostra(t.main, ['3 pedidos prontos'], 'recarregar mostra a lista', 15000);
+    ok(!(await t.page.getByRole('dialog').count()), 'e não abre o pedido de novo');
+    await fim(t, 'o endereço do pedido');
+
+    const tn = await pelaMensagem(`&loja=${NORTE.id}`);
+    foi([tn.lojas, await lojaEmUso(tn.page)], [[NORTE.id], NORTE.id], 'o pedido de outra loja abre já na loja dele, e só se lê nela');
+    ok(await ate(() => tn.page.url().endsWith(PEDIDOS)), `e a loja também sai do endereço (${tn.page.url()})`);
+    ok((await tn.page.getByLabel('Selecionar unidade', { exact: true }).inputValue()) === NORTE.id, 'o seletor do topo mostra a loja em que se está');
+    await fim(tn, 'o endereço com a loja');
+
+    const tg = await pelaMensagem(`&loja=${NORTE.id}`, { token: daLoja('gerente') });
+    foi([tg.lojas, await lojaEmUso(tg.page)], [[LITORAL.loja.id], LITORAL.loja.id], 'quem não é presidente não troca de loja por um endereço');
+    await fim(tg, 'o endereço com a loja, para a gerente');
+
+    // a loja que não existe mais volta à matriz, e a página não fica recarregando sozinha
+    const sumida = NORTE.id.replace(/..$/, 'ff');
+    const ts = await pelaMensagem(`&loja=${sumida}`, { espera: '#compras-titulo' });
+    ok(await ate(async () => (await lojaEmUso(ts.page)) === LITORAL.loja.id, 15000), 'a loja que não existe mais volta à matriz');
+    await mostra(ts.main, ['3 pedidos prontos'], 'com os pedidos dela', 15000);
+    const lidas = vezes(ts.S, 'GET /unidades');
+    await ts.page.waitForTimeout(1500);
+    ok(vezes(ts.S, 'GET /unidades') === lidas && lidas <= 3, `e a página parou de recarregar (${lidas} leituras das lojas)`);
+    await fim(ts, 'a loja que não existe mais');
+  }
+  {
+    // e o do insumo, em Preços
+    const doInsumo = (id) => `/operacao?aba=precos&insumo=${id}`;
+    const t = await abrir(W, { caminho: doInsumo(MUCARELA), espera: '[role="dialog"] [data-preco]' });
+    ok(await painel(t.page, 'Muçarela').isVisible(), 'o endereço de um aviso abre o insumo dele, com o nome');
+    ok(await ate(() => t.page.url().endsWith('/operacao?aba=precos')), `e sai da barra (${t.page.url()})`);
+    await fim(t, 'o endereço do insumo');
+
+    const tn = await abrir(W, { caminho: doInsumo(MUCARELA.replace(/.{4}$/, 'ffff')), espera: '[role="dialog"] [role="alert"]' });
+    await mostra(painel(tn.page, 'Insumo'), ['Insumo não encontrado.'], 'o insumo que não existe mais é dito');
+    await fim(tn, 'o endereço do insumo que não existe');
+  }
+  {
     // os preços: o que cada resposta manda
     const S = servidor({ precos: V['lista · a confirmar'] });
     S.insumos.set(MUCARELA, V['insumo · a confirmar']);

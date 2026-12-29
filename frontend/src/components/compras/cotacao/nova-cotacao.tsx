@@ -23,8 +23,8 @@ import { FornecedorNovo } from './fornecedor-novo';
 // até o limite de Configurações › Compras. O texto é um só para todos. Aqui ele só é escrito: quem manda é a pessoa, na cotação que se
 // abre em seguida, com "enviar" e o número.
 
-/** A cotação a abrir: a que nasceu agora vem inteira; da que já existia, só se sabe qual é. */
-export type CotacaoAAbrir = { id: string; titulo: string; lida?: CotacaoNaTela };
+/** A cotação a abrir: a que nasceu agora vem inteira; da que já existia, só se sabe qual é. Quem chega pelo endereço não sabe o título. */
+export type CotacaoAAbrir = { id: string; titulo?: string; lida?: CotacaoNaTela };
 type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string } | { tipo: 'pronto'; p: ParaCotar };
 type Pessoa = { id: string; nome: string; relacao: string };
 const CADASTRAR = '*novo';

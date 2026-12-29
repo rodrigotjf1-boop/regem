@@ -104,7 +104,7 @@ function comAsCompras(cadastro) {
   return { cadastro, fornecedores: { ...F.lista, itens: cadastro.map(linha) }, gavetas: new Map(cadastro.map((c) => [c.id, gaveta(c)])) };
 }
 
-/** O que cada rota devolve: o corpo pronto, ou a conta dele. O roteiro põe as dele por cima (`servidor({ respostas })`). */
+/** O que cada rota devolve: o corpo pronto, ou a conta dele (com a loja do seletor em `loja`). O roteiro põe as dele por cima (`servidor({ respostas })`). */
 const DE_SEMPRE = {
   [DISPONIVEL]: ({ S }) => ({ ligado: S.ligado }),
   [LISTA]: ({ S }) => S.prontos,
@@ -222,7 +222,7 @@ async function atender(route, S) {
   if (S.recusas[rota]?.length) return devolver(route, S.recusas[rota].shift());
 
   const r = S.respostas[rota];
-  if (r) return devolver(route, typeof r === 'function' ? r({ S, id, ids, corpo, u }) : r);
+  if (r) return devolver(route, typeof r === 'function' ? r({ S, id, ids, corpo, u, loja: req.headers()['x-unidade-id'] ?? null }) : r);
   if (p.startsWith('/compras-prontas')) {
     S.desconhecidos.push(rota);
     return responder(route, { statusCode: 404, message: `Cannot ${metodo} /api/v1${p}` }, 404);

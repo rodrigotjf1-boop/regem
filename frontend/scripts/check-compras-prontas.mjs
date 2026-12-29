@@ -3,7 +3,7 @@
 // os campos de cada resposta e quais podem vir vazios (V74, ERR-1919), o corpo exato de cada envio (V100, V158), as listas dos ajustes e das
 // situações, os códigos de recusa que a tela trata, quem vê e quem manda. E as regras puras: a faixa de cima de Estoque › Pedidos, a
 // quantidade que a pessoa escreve, a marca que vai, o "enviar" com o número, o que fazer com cada recusa do envio, a cotação e o preço
-// anotado, os ajustes e a entrega.
+// anotado, os ajustes, a entrega e o endereço com que um aviso do Mister abre a tela.
 // Uso: npm run check:compras-prontas
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +24,7 @@ try {
   const montar = (nome, trocar = (t) => t) =>
     writeFileSync(join(tmp, `${nome}.mjs`), trocar(emJs(readFileSync(join(lib, `${nome}.ts`), 'utf8'))).replace(/from '\.\/(compras-prontas|envio-ao-fornecedor|cotacoes|diferencas-da-entrega|fornecedores-das-compras)'/g, "from './$1.mjs'"));
   for (const nome of ['compras-prontas', 'envio-ao-fornecedor', 'cotacoes']) montar(nome);
-  montar('api-compras-prontas', (t) => t.replace(/from '\.\/api'/, "from './api-de-mentira.mjs'"));
+  for (const nome of ['api-compras-prontas', 'loja-do-endereco']) montar(nome, (t) => t.replace(/from '\.\/api'/, "from './api-de-mentira.mjs'"));
   const doEnvio = join(porta, 'envio', 'envio.ts');
   writeFileSync(join(tmp, 'da-porta.mjs'), emJs(`const mesmosNumeros = ${valorDe(doEnvio, 'mesmosNumeros').getText()};\n${funcaoDe(doEnvio, 'digitouEnviar')}`));
   writeFileSync(
@@ -33,14 +33,19 @@ try {
 export const chamadas = [];
 export const responder = { com: () => ({}) };
 const chamar = (metodo) => (caminho, corpo) => { chamadas.push({ metodo, caminho, corpo }); return Promise.resolve().then(() => responder.com(caminho)); };
-export const api = { get: chamar('GET'), post: chamar('POST') };`,
+export const api = { get: chamar('GET'), post: chamar('POST') };
+export const aparelho = { categoria: 'presidente', loja: null };
+export const getCategoria = () => aparelho.categoria;
+export const getUnidadeAtual = () => aparelho.loja;
+export const setUnidadeAtual = (loja) => { aparelho.loja = loja; };`,
   );
   const abrir = (nome) => import(pathToFileURL(join(tmp, `${nome}.mjs`)).href);
   const c = await abrir('compras-prontas');
   const e = await abrir('envio-ao-fornecedor');
   const q = await abrir('cotacoes');
   const { apiCompras, lerComprasDisponiveis } = await abrir('api-compras-prontas');
-  const { ApiError, chamadas, responder } = await abrir('api-de-mentira');
+  const { irParaALojaDoEndereco } = await abrir('loja-do-endereco');
+  const { ApiError, aparelho, chamadas, responder } = await abrir('api-de-mentira');
   /** O que o servidor devolveu de verdade, gravado pelas specs dele: o que os tipos da tela não dizem sozinhos. */
   const gravadas = JSON.parse(readFileSync(join(aqui, '..', 'roteiros', 'envio-do-pedido-respostas.json'), 'utf8'));
   const cotadas = JSON.parse(readFileSync(join(aqui, '..', 'roteiros', 'cotacao-respostas.json'), 'utf8'));
@@ -527,6 +532,38 @@ export const api = { get: chamar('GET'), post: chamar('POST') };`,
     // O item nasce escondido: só o presidente, só na nuvem e só com a parte ligada.
     assert.match(item('/compras-config')[2], /soPres: true.*soNuvem: true.*soLigado: 'compras_prontas'/);
     assert.match(readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'modulo', 'modulo.service.ts'), 'utf8'), /out\.compras_prontas = comprasProntasLigada\(\)/);
+  });
+
+  await caso('o endereço do aviso do Mister: cada nome que ele leva tem uma tela que o lê', () => {
+    const doAviso = readFileSync(join(porta, '..', 'mister', 'mister-avisos-compras.ts'), 'utf8');
+    const quemLe = {
+      pronto: 'components/estoque/compras-secao.tsx', insumo: 'components/estoque/precos-secao.tsx', cotacao: 'components/estoque/precos-secao.tsx',
+      diferenca: 'components/estoque/recebimento-em-partes.tsx', parte: 'components/estoque/recebimento-em-partes.tsx',
+      fornecedor: 'components/cadastros/fornecedores/fornecedores-das-compras.tsx', loja: 'lib/loja-do-endereco.ts',
+    };
+    const levados = [...new Set([...doAviso.matchAll(/[?&](\w+)=(?:\$\{|diferencas)/g)].map((m) => m[1]))].sort();
+    assert.deepEqual(levados, Object.keys(quemLe).sort());
+    for (const [nome, arquivo] of Object.entries(quemLe)) assert.match(readFileSync(join(aqui, '..', 'src', arquivo), 'utf8'), new RegExp(`(get|has)\\('${nome}'\\)`), nome);
+  });
+
+  await caso('a loja do endereço: só o presidente troca, e ela sai dele antes de a página recarregar', () => {
+    const [aqui1, outra] = ['3f6a1c52-7d0e-4b8f-9a21-5c4d3e2f1a01', '3f6a1c52-7d0e-4b8f-9a21-5c4d3e2f1a02'];
+    const chegar = (search, categoria = 'presidente') => {
+      Object.assign(aparelho, { categoria, loja: aqui1 });
+      const passos = [];
+      globalThis.window = { location: { pathname: '/operacao', search, reload: () => passos.push('recarregou') }, history: { replaceState: (_estado, _titulo, endereco) => passos.push(endereco) } };
+      try {
+        return [irParaALojaDoEndereco(), aparelho.loja === outra, ...passos];
+      } finally {
+        delete globalThis.window;
+      }
+    };
+    assert.deepEqual(chegar(`?aba=compras&pronto=7&loja=${outra}`), [true, true, '/operacao?aba=compras&pronto=7', 'recarregou']);
+    // Já nesta loja, de outro perfil, ou com o que não é uma loja: o endereço se limpa, e nada troca nem recarrega.
+    assert.deepEqual(chegar(`?aba=precos&loja=${aqui1}`), [false, false, '/operacao?aba=precos']);
+    assert.deepEqual(chegar(`?aba=precos&loja=${outra}`, 'gerente'), [false, false, '/operacao?aba=precos']);
+    assert.deepEqual(chegar('?loja=centro'), [false, false, '/operacao']);
+    assert.deepEqual(chegar('?aba=precos'), [false, false]);
   });
 
   console.log(`check:compras-prontas — ${quantos()} casos ok`);

@@ -910,6 +910,12 @@ function entramComCusto(it: ItemNoMister, fator: number): string {
   return `entram ${comUnidade(total, it.unidadeDoEstoque)}${custo != null ? ` a R$ ${reaisDoCusto(custo)}` : ''}`;
 }
 
+/** Quantas linhas da nota entram no estoque: "2 itens". */
+function itensQueEntram(n: Pick<NotaNoMister, 'itens'>): string {
+  const quantos = n.itens.filter((x) => x.estado === 'ligado').length;
+  return `${quantos} ${quantos === 1 ? 'item' : 'itens'}`;
+}
+
 export const FRASES_DA_NOTA = {
   problema: (p: ProblemaDaNota[]): string =>
     p.includes('chave_de_outro_emitente')
@@ -972,7 +978,7 @@ export const FRASES_DA_NOTA = {
     `${(n.lojas ?? []).map((l, i) => `${i + 1}. ${l.nome}`).join('\n')}\n\nResponda o nome ou o número da loja.`,
   /** `seguradas` = as parcelas que a conferência das contas não deixou entrar (o valor acima do dobro da média do fornecedor). */
   lancada: (n: NotaNoMister, contas: number, custos: string[] = [], onde = 'Estoque › Recebimento', seguradas = 0): string =>
-    `Lancei em ${onde}${seguradas && !contas ? '' : ` e nas contas a pagar${contas > 1 ? ` (${contas} parcelas)` : ''}`}: ${n.itens.filter((x) => x.estado === 'ligado').length} itens no estoque.` +
+    `Lancei em ${onde}${seguradas && !contas ? '' : ` e nas contas a pagar${contas > 1 ? ` (${contas} parcelas)` : ''}`}: ${itensQueEntram(n)} no estoque.` +
     (seguradas
       ? `\n\n⚠️ ${seguradas === 1 ? (contas ? '1 parcela ficou segurada e não entrou' : 'A conta ficou segurada e não entrou') : `${seguradas} parcelas ficaram seguradas e não entraram`}: o valor está bem acima do comum deste fornecedor. Veja em Financeiro › Contas a pagar.`
       : '') +
