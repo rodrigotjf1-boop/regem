@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LineChart, TrendingUp } from 'lucide-react';
 import { getCategoria, podePerm } from '@/lib/api';
 import { apiCompras } from '@/lib/api-compras-prontas';
@@ -35,6 +35,17 @@ export function PrecosSecao() {
   const [cotacao, setCotacao] = useState<CotacaoAAbrir | null>(null);
   const podeMudar = podePerm('estoque', 'criar');
   const { dados, erro, carregando, falhaAoAtualizar, semAcesso, recarregar } = leitura;
+
+  // `?insumo=<id>` e `?cotacao=<id>` abrem direto: é por onde um aviso manda a pessoa. O nome chega com a leitura da gaveta.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const [insumo, daCotacao] = [q.get('insumo'), q.get('cotacao')];
+    if (!insumo && !daCotacao) return;
+    if (daCotacao) setCotacao({ id: daCotacao });
+    else if (insumo) setAberto({ itemId: insumo, nome: 'Insumo' });
+    // O endereço já foi atendido: recarregar a página não abre a gaveta de novo.
+    window.history.replaceState(null, '', `${window.location.pathname}?aba=precos`);
+  }, []);
 
   if (semAcesso)
     return <EmptyState icon={<TrendingUp className="h-6 w-6" aria-hidden="true" />} title="Os preços aparecem para quem vê valores" description="Peça a permissão “Ver valores em R$” a quem cuida dos perfis." />;

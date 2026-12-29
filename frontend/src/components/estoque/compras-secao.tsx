@@ -98,6 +98,14 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
   const prontas = useComprasLigadas();
   const leituraDosProntos = useLeitura(apiCompras.pedidos, 'prontos', prontas);
   const [pronto, setPronto] = useState<string | null>(null);
+  // `?pronto=<id>` abre direto: é por onde um aviso manda a pessoa.
+  useEffect(() => {
+    const id = prontas ? new URLSearchParams(window.location.search).get('pronto') : null;
+    if (!id) return;
+    setPronto(id);
+    // O endereço já foi atendido: recarregar a página não abre a gaveta de novo.
+    window.history.replaceState(null, '', `${window.location.pathname}?aba=compras`);
+  }, [prontas]);
   // O pedido que o Regem mandou, aberto em "O caminho".
   const [mandado, setMandado] = useState<any>(null);
   const [refazendo, setRefazendo] = useState(false);

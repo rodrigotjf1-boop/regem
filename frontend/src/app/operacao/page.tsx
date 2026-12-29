@@ -16,6 +16,7 @@ import {
 } from '@/lib/lista-lida';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { lerComprasDisponiveis } from '@/lib/api-compras-prontas';
+import { irParaALojaDoEndereco } from '@/lib/loja-do-endereco';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -107,6 +108,8 @@ export default function EstoquePage() {
       router.replace('/entrar');
       return;
     }
+    // O aviso do Mister traz a loja dele: a página recarrega já nela, e lê tudo de uma vez só.
+    if (irParaALojaDoEndereco()) return;
     // Quem vem de `/fichas` (ou de um link) chega com a aba na URL: `/operacao?aba=validades`.
     const pedida = new URLSearchParams(window.location.search).get('aba');
     // "Notas de compra" só para quem a porta deixa ler (presidente e gerente); os outros ficam no Painel.
