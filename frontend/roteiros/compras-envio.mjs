@@ -28,6 +28,7 @@ const NAO_SAIU = E['mandado · não saiu'].envios[0];
 const NAO_SEI = E['mandado · não sei'].envios[0];
 const MANDADO = E.mandado.envios[0];
 const NOME_DO_PEDIDO = E['listas · depois de mandar'][0].nome;
+const DA_COBRANCA = E['modelo da cobrança · falta'];
 /** A lista do gerente com o teto do dia: os dois primeiros cabem nele, e o nº 6 passa. */
 const DO_GERENTE = {
   ...P['lista · gerente'],
@@ -56,7 +57,7 @@ const doEnvio = (mudou = {}) =>
       [RESOLVER]: ({ corpo }) => (corpo.recebeu ? { repetido: false, envios: [{ ...MANDADO, id: NAO_SEI.id }], avisos: [] } : E['resolvido · não chegou']),
       [RESPOSTA]: E.respondeu,
       [PEDIR_AO_PRESIDENTE]: E['pediu ao presidente'],
-      [MODELO]: ({ S }) => (S.modelo = E['modelo · em análise']),
+      [MODELO]: ({ S, u }) => (u.searchParams.get('qual') === 'cobranca' ? (S.modeloDaCobranca = { ...DA_COBRANCA, situacao: 'em_analise', podeMandar: false }) : (S.modelo = E['modelo · em análise'])),
       [ACEITE]: ({ corpo }) => E[corpo.em === null ? 'entrega · sem aceite' : 'entrega · com aceite'],
     },
     ...mudou,
@@ -206,8 +207,9 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     ]) {
       S.modelo = E[`modelo · ${qual}`];
       await irA(t, '/compras-config', '#compras-ajustes-titulo');
-      await mostra(main, ['Quem manda e quanto', 'As mensagens', 'Sempre com o PIN', ...trechos], `${w}: os ajustes, com o modelo da Meta (${qual})`);
-      await conferir(page, `${w}: os ajustes, com o modelo da Meta (${qual})`, main.locator(`[data-modelo="${qual}"]`), 'main');
+      S.modeloDaCobranca = DA_COBRANCA;
+      await mostra(main, ['Quem manda e quanto', 'As mensagens', 'Sempre com o PIN', 'Modelo do WhatsApp para a cobrança', ...trechos], `${w}: os ajustes, com o modelo da Meta (${qual})`);
+      await conferir(page, `${w}: os ajustes, com o modelo da Meta (${qual})`, main.locator(`[data-qual="pedido"][data-modelo="${qual}"]`), 'main');
     }
     await tirar('ajustes', w < 700 ? 3000 : 1700);
     await ajuste(page, 'tetoDiaCentavos').selectOption('100000');
@@ -223,7 +225,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     await esc(page, d, null, `${w}: mudar o teto do dia`);
 
     // o sim do fornecedor ao WhatsApp da loja
-    await irA(t, '/cadastros?secao=fornecedor', 'main button[aria-label="Quando entrega: Bebidas Litoral"]');
+    await irA(t, '/cadastros?secao=fornecedor', 'main button[aria-label="Abrir: Bebidas Litoral"]');
     for (const [qual, entrega, trechos] of [
       ['falta', E['entrega · sem aceite'], ['O Regem só escreve a ele pelo WhatsApp da loja depois de ele dizer que aceita.', 'Telefone do cadastro: (21) 90000-0000', 'O dia em que ele aceitou']],
       ['vale', E['entrega · com aceite'], ['Aceitou receber no (21) 90000-0000 em 05/10/2026. Quem anotou foi Renata.', 'Ele não aceita mais']],
@@ -238,7 +240,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
         await peca(g, ['Diga o dia em que ele aceitou: hoje ou antes.'], 'o sim sem o dia');
         await tirar('aceite', w < 700 ? 1200 : 1000);
       }
-      await esc(page, g, null, `${w}: o sim do fornecedor (${qual})`);
+      await esc(page, g, painel(page, 'Bebidas Litoral'), `${w}: o sim do fornecedor (${qual})`);
     }
     await fim(t, `${w}`);
 
@@ -593,6 +595,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     const S = doEnvio({ modelo: E['modelo · sem WhatsApp'] });
     const t = await abrir(W, { S, caminho: '/compras-config', espera: '#compras-ajustes-titulo' });
     const { page, main } = t;
+    const oModelo = (qual) => main.locator(`[data-qual="${qual}"]`);
     for (const [qual, trechos] of [
       ['sem WhatsApp', ['A loja não tem um WhatsApp ligado ao Regem', 'Até lá, os pedidos vão por e-mail.']],
       ['dispensa', ['Não precisa', 'O WhatsApp ligado pelo QR Code manda sem modelo.']],
@@ -602,22 +605,33 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     ]) {
       S.modelo = E[`modelo · ${qual}`];
       await irA(t, '/compras-config', '#compras-ajustes-titulo');
-      await mostra(main.locator('[data-modelo]'), trechos, `o modelo da Meta: ${qual}`);
-      ok((await botao(main, 'Mandar para a Meta aprovar').count()) === (qual === 'falta' ? 1 : 0), `${qual}: o botão só aparece quando há o que mandar`);
+      await mostra(oModelo('pedido'), trechos, `o modelo da Meta: ${qual}`);
+      ok((await botao(oModelo('pedido'), 'Mandar para a Meta aprovar').count()) === (qual === 'falta' ? 1 : 0), `${qual}: o botão só aparece quando há o que mandar`);
     }
     S.recusas[MODELO] = [{ status: 409, code: 'MODELO_NAO_FOI', message: 'Não consegui mandar o modelo agora. Tente de novo daqui a pouco.' }];
-    await botao(main, 'Mandar para a Meta aprovar').click();
+    await botao(oModelo('pedido'), 'Mandar para a Meta aprovar').click();
     await mostra(main, ['Não consegui mandar o modelo agora. Tente de novo daqui a pouco.'], 'o modelo que não foi é dito');
-    await botao(main, 'Mandar para a Meta aprovar').click();
+    await botao(oModelo('pedido'), 'Mandar para a Meta aprovar').click();
     ok(await avisou(page, 'Modelo mandado para a Meta.'), 'mandar o modelo avisa');
-    await mostra(main, ['A Meta está analisando'], 'e a situação muda');
+    await mostra(oModelo('pedido'), ['A Meta está analisando'], 'e a situação muda');
     foi(envios(S, MODELO), [{}, {}], 'mandar o modelo não leva nada no corpo');
+
+    // o da cobrança é outro texto, com o pedido de aprovação à parte
+    await mostra(oModelo('cobranca'), ['Não precisa'], 'com o WhatsApp do QR Code, a cobrança também não precisa de modelo');
+    S.modeloDaCobranca = DA_COBRANCA;
+    await irA(t, '/compras-config', '#compras-ajustes-titulo');
+    await mostra(oModelo('cobranca'), ['Falta mandar para a Meta aprovar', 'Sem isso, a cobrança só sai pelo WhatsApp para quem escreveu à loja nas últimas 24 horas.', DA_COBRANCA.texto], 'o modelo da cobrança que falta');
+    await semAvisos(page);
+    await botao(oModelo('cobranca'), 'Mandar para a Meta aprovar').click();
+    ok(await avisou(page, 'Modelo mandado para a Meta.'), 'mandar o da cobrança avisa');
+    await mostra(oModelo('cobranca'), ['A Meta está analisando'], 'e a situação dele muda');
+    foi(S.pedidos.filter((x) => x.startsWith(MODELO)).map((x) => x.split('?')[1]), ['qual=pedido', 'qual=pedido', 'qual=cobranca'], 'cada um vai com o nome dele, e só o que a pessoa mandou');
     await fim(t, 'o modelo da Meta');
   }
   {
     // o sim do fornecedor: o dia, o telefone que a pessoa viu, e desfazer
     const S = doEnvio();
-    const t = await abrir(W, { S, caminho: '/cadastros?secao=fornecedor', espera: 'main button[aria-label^="Quando entrega:"]' });
+    const t = await abrir(W, { S, caminho: '/cadastros?secao=fornecedor', espera: 'main button[aria-label^="Abrir:"]' });
     const { page } = t;
     const g = await abrirEntrega(page);
     await campo(g, 'O dia em que ele aceitou').fill('2027-01-13');

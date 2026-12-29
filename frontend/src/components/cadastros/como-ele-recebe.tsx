@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ApiError, handleApiError } from '@/lib/api';
+import { ApiError, getCategoria, handleApiError } from '@/lib/api';
 import { apiContas } from '@/lib/api-contas-a-pagar';
 import { depoisDeMudarORecebe, type ComoRecebe } from '@/lib/contas-a-pagar';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
@@ -11,9 +11,11 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Gaveta } from '@/components/ui/sobreposto';
+import { useSabeDasCompras } from '@/components/compras/use-compras-ligadas';
 import { useAvisarOPresidente } from '@/components/financeiro/contas/avisar';
 import { BOTAO_DO_PE, ComTelefone, Faixa, Historico, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
 import { DialogoDeMudarComoRecebe, DialogoDeMudarOContato } from './como-ele-recebe-dialogos';
+import { ContatoPelasCompras } from './fornecedores/contato-pelas-compras';
 
 // CADASTROS › FORNECEDORES › "COMO ELE RECEBE" (CB-7; protótipo `mockups/regem-contas-a-pagar.html`, aba "Fornecedor"): o contato para
 // conferir, o CNPJ, a conta e o Pix com que o Regem compara cada cobrança, e a história de cada mudança. O gerente vê que a conta e o Pix
@@ -61,6 +63,9 @@ export function ComoEleRecebe({ id, nome, aoFechar, aoMudar }: { id: string; nom
   const [passo, setPasso] = useState<'mudar' | 'contato' | null>(null);
   const [feito, setFeito] = useState('');
   const { avisando, avisar } = useAvisarOPresidente();
+  // Com as compras ligadas, o telefone e o e-mail são para onde vão os pedidos: só o presidente muda, e pela porta delas, que avisa o contato antigo.
+  const pelasCompras = useSabeDasCompras();
+  const mudaOContato = pelasCompras === false || (pelasCompras === true && getCategoria() === 'presidente');
   const ler = useRef(soAMaisNova()).current;
 
   const carregar = useCallback(() => {
@@ -123,7 +128,7 @@ export function ComoEleRecebe({ id, nome, aoFechar, aoMudar }: { id: string; nom
             </Par>
             <Par rotulo="E-mail">{f.contato.email ?? 'Não informado'}</Par>
           </Pares>
-          {f.acoes.includes('contato') && (
+          {f.acoes.includes('contato') && mudaOContato && (
             <Button type="button" variant="outline" size="sm" className={BOTAO_DO_PE} onClick={() => setPasso('contato')}>
               Mudar o telefone ou o e-mail
             </Button>
@@ -180,7 +185,7 @@ export function ComoEleRecebe({ id, nome, aoFechar, aoMudar }: { id: string; nom
   return (
     <>
       <Gaveta
-        titulo={estado.tipo === 'pronto' ? estado.f.nome : nome}
+        titulo={`${pelasCompras ? 'Como ele recebe: ' : ''}${estado.tipo === 'pronto' ? estado.f.nome : nome}`}
         aoFechar={aoFechar}
         fecharNoFundo
         rodape={
@@ -203,7 +208,10 @@ export function ComoEleRecebe({ id, nome, aoFechar, aoMudar }: { id: string; nom
           }}
         />
       )}
-      {passo === 'contato' && estado.tipo === 'pronto' && (
+      {passo === 'contato' && pelasCompras && (
+        <ContatoPelasCompras id={id} nome={nome} aoFechar={dialogo.aoFechar} aoMudar={dialogo.aoReler} />
+      )}
+      {passo === 'contato' && !pelasCompras && estado.tipo === 'pronto' && (
         <DialogoDeMudarOContato
           {...dialogo}
           f={estado.f}

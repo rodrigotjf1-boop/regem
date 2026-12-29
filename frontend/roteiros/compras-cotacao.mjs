@@ -620,6 +620,19 @@ export default async function roteiroComprasCotacao({ nav, base, ok, foto, largu
     await fim(t, 'a leitura das cotações');
   }
   {
+    // o endereço de um aviso do Mister abre a cotação, e sai da barra
+    const daMensagem = (S, espera) => abrir(W, { S, caminho: `${ABA.caminho}&cotacao=${C.criada.id}`, espera });
+    const t = await daMensagem(daCotacao({ cotacao: C['comparação'], cotacoes: ABERTA }), '[role="dialog"] [data-cotacao]');
+    ok(await painel(t.page, `Cotação: ${TITULO}`).isVisible(), 'o endereço de um aviso abre a cotação dele, com o título');
+    ok(await ate(() => t.page.url().endsWith(ABA.caminho)), `e sai da barra (${t.page.url()})`);
+    await fim(t, 'o endereço da cotação');
+
+    const tn = await daMensagem(daCotacao({ cotacao: { status: 404, code: 'COTACAO_NAO_ENCONTRADA', message: 'Cotação não encontrada.' } }), '[role="dialog"] [role="alert"]');
+    await mostra(painel(tn.page, 'Cotação'), ['Cotação não encontrada.'], 'a cotação que não existe mais é dita');
+    ok(!(await botao(painel(tn.page, 'Cotação'), 'Tentar de novo').count()), 'e não há o que tentar de novo');
+    await fim(tn, 'o endereço da cotação que não existe');
+  }
+  {
     // cada perfil: a supervisão cota e não manda; quem só vê não muda nada; sem "Ver valores em R$", a cotação não existe
     const S = daCotacao({ cotacoes: ABERTA });
     const t = await abrir(W, { S, ...ABA, token: daLoja('supervisao', PERM, LOJA) });

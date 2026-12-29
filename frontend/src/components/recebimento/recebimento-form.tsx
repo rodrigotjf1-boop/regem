@@ -39,6 +39,8 @@ const DIVERGENCIAS = [
   { value: 'nao_veio', label: 'Não veio' },
   { value: 'danificado', label: 'Danificado' },
   { value: 'excedente', label: 'Excedente' },
+  { value: 'validade_curta', label: 'Validade curta demais' },
+  { value: 'item_trocado', label: 'Veio outro produto' },
 ];
 
 function sugere(esp: string, rec: string) {

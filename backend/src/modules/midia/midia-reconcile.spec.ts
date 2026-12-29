@@ -50,7 +50,7 @@ descrever('a réplica das imagens do catálogo (Postgres)', () => {
 
   afterAll(async () => {
     for (const T of empresas) {
-      for (const tab of ['produto', 'categoria_produto', 'opcao', 'cardapio_config', 'cozinha_medida', 'manutencao_registro', 'aparelho']) await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => undefined);
+      for (const tab of ['produto', 'categoria_produto', 'opcao', 'cardapio_config', 'cozinha_medida', 'manutencao_registro', 'aparelho', 'destilado_entrada', 'recebimento_item', 'recebimento', 'compra_item', 'compra_lista', 'item_estoque']) await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => undefined);
       await q(`delete from empresa where id = $1`, [T]).catch(() => undefined);
     }
     if (antes === undefined) delete process.env.EDGE_MODE;
@@ -144,6 +144,35 @@ descrever('a réplica das imagens do catálogo (Postgres)', () => {
       { tipo: 'feito', dia: '2027-01-19', quem_fez: 'Duto Limpo', valor_centavos: 28000, foto_ref: naNuvem(doFeito), na_hora: true, carimbada: true },
     ]);
     expect(await q(`select nome, tipo, etiqueta_ref from aparelho where id = $1`, [aparelho])).toEqual([{ nome: 'Geladeira', tipo: 'refrigerado', etiqueta_ref: naNuvem(daEtiqueta) }]);
+  });
+
+  it('as fotos da mercadoria também sobem: o que veio diferente, no pedido e na nota avulsa, e o lacre e o rótulo do destilado, cada uma na sua vez', async () => {
+    const m = await montar(async (ref) => `${STORAGE}/t/${ref.split('/').pop()}`);
+    const [item, lista, nota] = [randomUUID(), randomUUID(), randomUUID()];
+    const [doPedido, daNota] = [local(m.T), local(m.T)];
+    await q(`insert into item_estoque (id, tenant_id, nome, unidade_medida, destilado, alcool) values ($1, $2, 'Gin', 'un', 'sim', 'sim')`, [item, m.T]);
+    await q(`insert into compra_lista (id, tenant_id, nome) values ($1, $2, 'Pedido da adega')`, [lista, m.T]);
+    await q(`insert into compra_item (id, tenant_id, lista_id, item_id, quantidade, divergencia, foto_ref) values ($1, $2, $3, $4, 12, 'danificado', $5)`, [randomUUID(), m.T, lista, item, doPedido]);
+    await q(`insert into recebimento (id, tenant_id, data) values ($1, $2, '2027-01-19')`, [nota, m.T]);
+    await q(`insert into recebimento_item (id, tenant_id, recebimento_id, item_id, qtd_esperada, qtd_recebida, divergencia, foto_ref) values ($1, $2, $3, $4, 12, 10, 'parcial', $5)`, [randomUUID(), m.T, nota, item, daNota]);
+    // Duas fotos na MESMA linha, e um lote de uma linha por vez: o rodízio de uma não pode andar o da outra.
+    const provas = [randomUUID(), randomUUID()].sort().map((id) => ({ id, lacre: local(m.T), rotulo: local(m.T) }));
+    for (const p of provas)
+      await q(
+        `insert into destilado_entrada (id, tenant_id, item_id, movimento_id, origem, origem_id, linha_id, chave, lote, foto_lacre_ref, foto_rotulo_ref, pessoa1_id, pessoa2_id)
+         values ($1, $2, $3, $4, 'compra', $5, $6, 'chave', 'L-1', $7, $8, $9, $10)`,
+        [p.id, m.T, item, randomUUID(), lista, randomUUID(), p.lacre, p.rotulo, randomUUID(), randomUUID()],
+      );
+    m.proc.lote = 1;
+    await m.proc.reconciliar([m.T]);
+    expect(m.pedidos).toEqual([doPedido, daNota, provas[0].lacre, provas[0].rotulo]);
+    await m.proc.reconciliar([m.T]);
+    expect(m.pedidos.slice(4)).toEqual([provas[1].lacre, provas[1].rotulo]);
+    const naNuvem = (ref: string) => `${STORAGE}/t/${ref.split('/').pop()}`;
+    expect(await q(`select foto_lacre_ref as lacre, foto_rotulo_ref as rotulo, lote from destilado_entrada where tenant_id = $1 order by id`, [m.T]))
+      .toEqual(provas.map((p) => ({ lacre: naNuvem(p.lacre), rotulo: naNuvem(p.rotulo), lote: 'L-1' })));
+    expect(await q(`select foto_ref from compra_item where tenant_id = $1 union all select foto_ref from recebimento_item where tenant_id = $1`, [m.T]))
+      .toEqual([{ foto_ref: naNuvem(doPedido) }, { foto_ref: naNuvem(daNota) }]);
   });
 
   it('só a empresa pedida é tocada; e fora do servidor da loja o processo não faz nada', async () => {

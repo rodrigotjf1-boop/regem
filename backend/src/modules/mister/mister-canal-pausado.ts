@@ -211,7 +211,8 @@ export const DIAS_PARA_REABRIR = 4;
 /**
  * UM aviso por pausa (e por canal, loja e dia): o problema que some por um minuto — a pausa estendida volta a ser enviada ao canal — e
  * volta é o MESMO aviso. Sem isto, a volta fecharia o primeiro e abriria outro, com outra mensagem no WhatsApp. Reabre, antes da
- * gravação da volta, o último aviso fechado de cada situação que não tem "resolvido"; o resto segue o caminho de sempre.
+ * gravação da volta, o último aviso fechado de cada situação que não tem "resolvido"; o resto segue o caminho de sempre. O que a pessoa
+ * respondeu com esta volta no meio continua fechado.
  */
 export async function reabrirCalados(db: DrizzleDB, situacoes: Situacao[], agora: Date): Promise<void> {
   const caladas = situacoes.filter((s) => (s.dados as any)?.semResolvido === true).map((s) => ({ tenantId: s.tenantId, tipo: s.tipo, chave: s.chave }));
@@ -225,7 +226,7 @@ export async function reabrirCalados(db: DrizzleDB, situacoes: Situacao[], agora
                   on x."tenantId" = m.tenant_id and x.tipo = m.tipo and x.chave = m.chave
                where m.aberto_em > ${new Date(agora.getTime() - DIAS_PARA_REABRIR * 86_400_000).toISOString()}::timestamptz
                order by m.tenant_id, m.tipo, m.chave, (m.situacao = 'aberto') desc, m.aberto_em desc) ultimo
-       where a.id = ultimo.id and ultimo.situacao = 'resolvido' and a.situacao = 'resolvido'`);
+       where a.id = ultimo.id and ultimo.situacao = 'resolvido' and a.situacao = 'resolvido' and a.dados ->> 'respondidoEm' is null`);
   } catch (e: any) {
     // No pior caso sai uma mensagem a mais; a volta não para por isto.
     if (!semTabela(e)) logger.warn(`canais pausados: não reabri o aviso — ${e?.message ?? e}`);

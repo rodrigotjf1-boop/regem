@@ -17,6 +17,7 @@ import { contarLojas, custoMedioNaLoja } from '../../common/custo-loja';
 import { ORIGENS_QUE_PONDERAM, refazerCustoDaCorrecao, voltaDoCusto } from '../../common/custo-refeito';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
+import { desfazerProvas, exigirProvaDaEntrada, exigirQueCaiba } from '../../common/destilado';
 import { custoForaDaFaixa } from '../../common/custo-fora-da-faixa';
 import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -1186,6 +1187,13 @@ export class MovimentacoesService {
               details: { em: depois.em },
             });
         }
+        // DESTILADO (mig 635): a entrada só aumenta com a nota guardada, e o ajuste para mais vai até o que saiu desde a última contagem.
+        // Diminuir e desfazer passam sempre; a saída devolve só o que ela mesma tirou.
+        if (qNova != null && qNova > qViva + EPS) {
+          if (viva.tipo === 'entrada') await exigirProvaDaEntrada(tx, tenantId, est.raiz.item_id, est.raiz.id);
+          if (viva.tipo === 'ajuste')
+            await exigirQueCaiba(tx, tenantId, loja, { itemId: est.raiz.item_id, sobe: qNova, ate: est.raiz.criado, sem: [est.raiz.id, est.raiz.ref_id] });
+        }
 
         const saldoAntes = await this.saldoNaLoja(tx, tenantId, est.raiz.item_id, loja);
         const autorizado = liberou?.id ?? null;
@@ -1219,6 +1227,8 @@ export class MovimentacoesService {
             });
           throw e;
         }
+
+        if (viva.tipo === 'entrada' && qNova == null) await desfazerProvas(tx, tenantId, [est.raiz.id]); // a nota do destilado volta a valer
 
         // OS LOTES. Entrada: a diferença no lote que ela criou (para menos, consome dele primeiro e o resto em FEFO; para mais,
         // devolve a ele). Saída e ajuste para menos: o que a linha viva levou volta aos lotes de origem e o novo consome em FEFO.
@@ -1615,6 +1625,8 @@ export class MovimentacoesService {
             throw e;
           }
 
+        await desfazerProvas(tx, tenantId, vivas.map((x) => x.raiz.id)); // a nota do destilado volta a valer para receber de novo
+
         // OS LOTES: o lote da leitura (o mais novo da linha) perde o que ela pôs; o que já saiu dele sai em FEFO dos outros.
         for (const { raiz, viva } of vivas) {
           const l = await this.loteDaEntrada(tx, tenantId, raiz);
@@ -1636,7 +1648,7 @@ export class MovimentacoesService {
         if (ePedido) {
           await tx.execute(sql`
             update compra_item set qtd_recebida = null, validade = null, validade_indefinida = false, validade_pendente = false,
-                   lote_codigo = null, marca_recebida = null, divergencia = 'ok', updated_at = now()
+                   lote_codigo = null, marca_recebida = null, divergencia = 'ok', foto_ref = null, updated_at = now()
              where lista_id = ${doc.id} and tenant_id = ${tenantId}`);
           await tx.execute(sql`
             update compra_lista set status = 'aberta', recebida_em = null, updated_at = now() where id = ${doc.id} and tenant_id = ${tenantId}`);
@@ -1914,6 +1926,8 @@ export class MovimentacoesService {
             message: textoDaContagemDepois(depois.em),
             details: { em: depois.em },
           });
+        // Destilado (mig 635): o contado corrigido para mais também só vai até o que tinha saído.
+        await exigirQueCaiba(tx, tenantId, loja, { itemId, sobe: qNova, ate: String(ci.contado_em), sem: [ciId] });
 
         const saldoAntes = await this.saldoNaLoja(tx, tenantId, itemId, loja);
         // O dia da contagem, no fuso da loja (EST-R4-10): o ajuste é DELA, não de hoje. O `created_at` é agora — o sync do razão

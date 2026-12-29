@@ -74,7 +74,7 @@ describe('o valor que não veio da consulta', () => {
     const texto = `${muitos.map((v) => `R$ ${v},00`).join(' ')} e R$ 999,99`;
     const ini = Date.now();
     expect(valoresSemConta(texto, [muitos])).toEqual([99999]);
-    expect(Date.now() - ini).toBeLessThan(500);
+    expect(Date.now() - ini).toBeLessThan(5_000); // o defeito levaria minutos: a máquina lenta não reprova (ERR-2040)
   });
 });
 

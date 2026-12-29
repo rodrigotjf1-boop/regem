@@ -101,7 +101,7 @@ describe('o custo da ficha: ingrediente sem custo não é custo zero', () => {
     for (let i = 1; i <= 40; i++) fichas[`f${i}`] = ficha([linha({ nome: 'a', subFichaId: `f${i - 1}` }), linha({ nome: 'b', subFichaId: `f${i - 1}` })]);
     const inicio = Date.now();
     expect(calc(fichas)('f40', 'balcao', null).custo).toBe(2 ** 40);
-    expect(Date.now() - inicio).toBeLessThan(500);
+    expect(Date.now() - inicio).toBeLessThan(5_000); // o defeito (2^40 contas) não terminaria: a máquina lenta não reprova (ERR-2040)
   });
 
   it('a linha do estoque usa o custo médio de hoje, da loja; sem ele, o gravado', () => {

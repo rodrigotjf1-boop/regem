@@ -10,11 +10,16 @@ import { type Secao } from '@/components/cadastros/build-secoes';
 import { useConfirmarMei } from '@/components/cadastros/confirmar-mei';
 import { DadosPessoais, veDadosPessoais } from '@/components/cadastros/dados-pessoais';
 import { ComoEleRecebe } from '@/components/cadastros/como-ele-recebe';
+import { FornecedoresDasCompras, ID_DOS_FORNECEDORES } from '@/components/cadastros/fornecedores/fornecedores-das-compras';
 import { usePortaDoFornecedor } from '@/components/cadastros/porta-do-fornecedor';
 import { QuandoEntrega } from '@/components/cadastros/quando-entrega';
 import { useComprasLigadas } from '@/components/compras/use-compras-ligadas';
+import { useLeitura } from '@/components/relatorios/leitura';
+import { Gaveta } from '@/components/ui/sobreposto';
 import { getCategoria } from '@/lib/api';
+import { apiCompras } from '@/lib/api-compras-prontas';
 import { cnpjComMascara } from '@/lib/br';
+import { camposForaDoFormulario, ondeMudam } from '@/lib/fornecedores-das-compras';
 import { cn } from '@/lib/utils';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -34,8 +39,6 @@ function toDefault(field: FieldDef, row: any): string {
   return s;
 }
 
-// Fornecedores com as contas conferidas (mig 613): estes três são o que confere uma cobrança, e mudam em "Como ele recebe", com o PIN.
-const COM_O_PIN = ['cnpj', 'telefone', 'email'];
 
 // Detalhe de uma seção: cadastro + lista dos itens já cadastrados (editar/excluir).
 export function SecaoDetalhe({
@@ -60,10 +63,16 @@ export function SecaoDetalhe({
   const comoRecebe = porta.tipo === 'ligada';
   const [recebendo, setRecebendo] = useState<{ id: string; nome: string } | null>(null);
   // "Quando entrega" (compras prontas, mig 623): os dias do fornecedor, só com a chave ligada e para quem a porta deixa mudar.
-  const prontas = useComprasLigadas();
-  const quandoEntrega = !!sec.comoRecebe && prontas && getCategoria() !== 'supervisao';
+  const prontas = useComprasLigadas() && !!sec.comoRecebe;
+  const quandoEntrega = prontas && getCategoria() !== 'supervisao';
   const [entregando, setEntregando] = useState<{ id: string; nome: string } | null>(null);
   const comBotoes = comoRecebe || quandoEntrega;
+  // Com as compras ligadas (mig 635), a lista dos fornecedores traz quem atrasa, quem entrega errado e de quem falta a licença. Enquanto ela não
+  // chega, se não chega e enquanto alguém edita na linha, a lista é a de sempre.
+  const dasCompras = useLeitura(apiCompras.fornecedores, 'fornecedores', prontas, ver);
+  const comAsCompras = !!dasCompras.dados && editId === null;
+  const [naGaveta, setNaGaveta] = useState<string | null>(null);
+  const doPin = { contas: comoRecebe, compras: prontas };
   const rows: any[] = sec.rows ?? [];
   const label = sec.rowLabel ?? ((r: any) => r.nome ?? r.id);
   const podeEditar = !!sec.update;
@@ -93,9 +102,27 @@ export function SecaoDetalhe({
 
   function editFields(row: any): FieldDef[] {
     return sec.fields
-      .filter((f) => !(sec.editHide ?? []).includes(f.name) && !(comoRecebe && COM_O_PIN.includes(f.name)))
+      .filter((f) => !(sec.editHide ?? []).includes(f.name) && !camposForaDoFormulario(doPin).includes(f.name))
       .map((f) => ({ ...f, defaultValue: toDefault(f, row), ...(f.optionsFromRow ? { options: f.optionsFromRow(row) } : {}), ...(f.requiredFromRow ? { required: f.requiredFromRow(row) } : {}) }));
   }
+
+  const edicao = (r: any, fechar: () => void) => (
+    <>
+      <EntityForm
+        key={`edit-${r.id}-${ver}`}
+        fields={editFields(r)}
+        submitLabel="Salvar alterações"
+        onSubmit={async (v) => {
+          await comConfirmacao((confirma) => sec.update!(r.id, { ...v, ...confirma }));
+          fechar();
+          await reload();
+          toast.success('Alterações salvas.');
+        }}
+      />
+      {ondeMudam(doPin) && <p className="break-words text-xs text-muted-foreground">{ondeMudam(doPin)}</p>}
+    </>
+  );
+  const editando = naGaveta === null ? undefined : rows.find((r) => r.id === naGaveta);
 
   return (
     <div className="space-y-4">
@@ -149,7 +176,28 @@ export function SecaoDetalhe({
         </div>
       )}
 
-      {rows.length > 0 && (
+      {!dasCompras.dados && dasCompras.erro && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 basis-60 break-words">Não consegui ler as entregas e as licenças dos fornecedores. {dasCompras.erro}</span>
+          <Button type="button" variant="outline" size="sm" onClick={dasCompras.recarregar} disabled={dasCompras.carregando}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
+
+      {rows.length > 0 && comAsCompras && dasCompras.dados && (
+        <FornecedoresDasCompras leitura={dasCompras} lista={dasCompras.dados} cadastrados={rows} comoRecebe={comoRecebe} excluindo={excluindo}
+          aoEditar={podeEditar ? setNaGaveta : undefined}
+          aoExcluir={podeExcluir ? (id) => void excluir(rows.find((r) => r.id === id) ?? { id }) : undefined}
+          aoMudarCadastro={() => void reload()} />
+      )}
+      {editando && (
+        <Gaveta titulo={`Editar: ${label(editando)}`} aoFechar={() => setNaGaveta(null)} voltarPara={ID_DOS_FORNECEDORES}>
+          <div className="space-y-3">{edicao(editando, () => setNaGaveta(null))}</div>
+        </Gaveta>
+      )}
+
+      {rows.length > 0 && !comAsCompras && (
         <Card className="p-4">
           <p className="mb-3 text-sm font-medium text-muted-foreground">
             Cadastrados ({rows.length})
@@ -172,22 +220,7 @@ export function SecaoDetalhe({
                         <X className="h-4 w-4" /> Cancelar
                       </Button>
                     </div>
-                    <EntityForm
-                      key={`edit-${r.id}-${ver}`}
-                      fields={editFields(r)}
-                      submitLabel="Salvar alterações"
-                      onSubmit={async (v) => {
-                        await comConfirmacao((confirma) => sec.update!(r.id, { ...v, ...confirma }));
-                        setEditId(null);
-                        await reload();
-                        toast.success('Alterações salvas.');
-                      }}
-                    />
-                    {comoRecebe && (
-                      <p className="break-words text-xs text-muted-foreground">
-                        O CNPJ, o telefone e o e-mail mudam em &quot;Como ele recebe&quot;, com o PIN de aprovação: é com eles que o Regem confere cada cobrança.
-                      </p>
-                    )}
+                    {edicao(r, () => setEditId(null))}
                     {/* Fora do formulário acima: botão e gravação próprios (só o presidente e o gerente veem). */}
                     {sec.dadosPessoais && <DadosPessoais colaboradorId={r.id} nome={r.nome} />}
                   </div>

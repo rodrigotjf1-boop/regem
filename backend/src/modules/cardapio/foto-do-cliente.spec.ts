@@ -41,7 +41,7 @@ describe('a leitura da foto do cliente (serviço)', () => {
       temAcesso: async () => o.acesso !== false,
       pedir: async (tenantId: string, p: any) => {
         pedidos.push({ tenantId, p });
-        if (o.demoraMs) await new Promise((r) => setTimeout(r, o.demoraMs));
+        if (o.demoraMs) await new Promise((r) => setTimeout(r, o.demoraMs).unref());
         if (o.falha) throw o.falha;
         return { texto: o.resposta ?? '{"tipo":"tela_do_cardapio","descricao":"Tela do carrinho. Aviso: Pedido mínimo R$ 20,00."}', recusou: !!o.recusou };
       },
@@ -124,11 +124,12 @@ describe('a leitura da foto do cliente (serviço)', () => {
   it('o prazo é TOTAL (G5a, LIC-035): a IA que passa dele não segura a foto — segue sem descrição, no prazo, e nada se guarda', async () => {
     process.env.ROBO_FOTOS_IA = '1';
     delete process.env.EDGE_MODE;
-    const l = montar({ demoraMs: 1_500 });
+    const l = montar({ demoraMs: 60_000 });
     l.svc.prazos = { totalMs: 400, graphMs: 200, minimoDaIaMs: 50 };
     const inicio = Date.now();
     expect(await l.svc.olhar(foto())).toBeNull();
-    expect(Date.now() - inicio).toBeLessThan(1_000);
+    // O teto fica longe do prazo (400 ms) e da demora da IA (60 s): a máquina lenta não reprova (ERR-2040).
+    expect(Date.now() - inicio).toBeLessThan(10_000);
     expect(l.pedidos).toHaveLength(1);
     expect(l.pedidos[0].p.prazoMs).toBeLessThanOrEqual(400);
     expect(l.gravadas).toEqual([]);

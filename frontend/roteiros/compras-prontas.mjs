@@ -12,7 +12,7 @@
 import { umaLinha } from './comum.mjs';
 import { ate, avisou, botao, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
 import {
-  ABRIR, AJUSTES, DE_PROPOSITO, DISPONIVEL, ENTREGA, LISTA, MERCADO, NORTE, P, PEDIDO, PERM, PRECOS, PROCURAR, QUANTIDADES, REFAZER, V, VOLTAR,
+  ABRIR, AJUSTES, DE_PROPOSITO, DISPONIVEL, DO_FORNECEDOR, ENTREGA, LISTA, MERCADO, NORTE, P, PEDIDO, PERM, PRECOS, PROCURAR, QUANTIDADES, REFAZER, V, VOLTAR,
   aba, campo, comOAparelhoOcupado, daLoja, dasCompras, envios, focoNaFaixa, focoNo, passosDasCompras, quantos, segurar, servidor, situacao, vezes,
 } from './compras-simuladas.mjs';
 
@@ -212,7 +212,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await irA(t, '/compras-config', '#compras-ajustes-titulo');
     await mostra(
       main,
-      ['Ajustes de compras', '13 ajustes em 4 grupos', 'Deixar o pedido pronto', 'Contar jogo e feriado', '🔒 Nunca fecha sozinho', 'O aviso aparece em Estoque › Preços, para quem vê valores.', 'Avisar altas pequenas seguidas'],
+      ['Ajustes de compras', '17 ajustes em 5 grupos', 'Deixar o pedido pronto', 'Contar jogo e feriado', '🔒 Nunca fecha sozinho', 'O aviso aparece em Estoque › Preços, para quem vê valores.', 'Avisar altas pequenas seguidas', 'Cobrar diferença a partir de', '🔒 Não entra no estoque'],
       `${w}: os ajustes de compras`,
     );
     await page.locator('#compras-ajustes-janelaSemanas').selectOption('8');
@@ -223,9 +223,8 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await botao(main, 'Descartar').click();
     ok(await sumiu(botao(main, 'Descartar')), `${w}: descartar tira a barra`);
 
-    // os dias de entrega, no cadastro do fornecedor
-    await irA(t, '/cadastros?secao=fornecedor', 'main button[aria-label="Quando entrega: Bebidas Litoral"]');
-    await conferir(page, `${w}: o cadastro com "Quando entrega"`, botao(main, 'Quando entrega: Bebidas Litoral'), 'main');
+    // os dias de entrega, na gaveta do fornecedor (o resto dela é do `compras-fornecedores`)
+    await irA(t, '/cadastros?secao=fornecedor', 'main button[aria-label="Abrir: Bebidas Litoral"]');
     g = await abrirEntrega(page);
     await mostra(g, ['Em que dias ele entrega', 'Quarta, às 09:00. O pedido vai até a véspera, às 15:00.'], `${w}: os dias de entrega do fornecedor`);
     await conferir(page, `${w}: os dias de entrega`, g);
@@ -239,7 +238,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await botao(g, 'Guardar').click();
     await mostra(g, ['Os dias de entrega mudaram enquanto você olhava. Confira os de agora e salve de novo.', 'Estes são os dias de agora.'], `${w}: os dias que outra pessoa mudou`);
     await conferir(page, `${w}: os dias que outra pessoa mudou`, g);
-    await esc(page, g, null, `${w}: os dias de entrega`);
+    await esc(page, g, painel(page, 'Bebidas Litoral'), `${w}: os dias de entrega`);
     await fim(t, `${w}`);
 
     // a tela do gerente, sem nenhum valor
@@ -430,12 +429,63 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await aba(page, 'Pedidos').click();
     await botao(main, 'Preencher: O dia de entrega de 1 fornecedor').click();
     await page.waitForURL('**/cadastros?secao=fornecedor', { timeout: 15000 });
-    ok(await ate(() => botao(main, 'Quando entrega: Adega Porto Novo').isVisible(), 15000), 'o dia de entrega se preenche no cadastro do fornecedor, já aberto');
+    ok(await ate(() => botao(main, 'Abrir: Adega Porto Novo').isVisible(), 15000), 'o dia de entrega se preenche no cadastro do fornecedor, já aberto');
     await page.goto(`${base}/operacao?aba=compras`);
     await botao(main, 'Preencher: A ficha técnica de 1 produto').click();
     await page.waitForURL('**/fichas', { timeout: 15000 });
     ok(true, 'a ficha se preenche em Fichas técnicas');
     await fim(t, 'o que falta preencher');
+  }
+  {
+    // o endereço de um aviso do Mister: abre o pedido, já na loja dele, e sai da barra
+    const PEDIDOS = '/operacao?aba=compras';
+    const NA_GAVETA = '[role="dialog"] [data-pedido-pronto]';
+    const pelaMensagem = (mais = '', resto = {}) => {
+      const lojas = [];
+      const S = servidor({ respostas: { [PEDIDO]: (r) => (lojas.push(r.loja), r.S.rascunhos.get(r.id)) } });
+      return abrir(W, { S, caminho: `${PEDIDOS}&pronto=${LITORAL.id}${mais}`, espera: NA_GAVETA, ...resto }).then((t) => ({ ...t, lojas }));
+    };
+    const lojaEmUso = (page) => page.evaluate(() => localStorage.getItem('regen_unidade_atual'));
+
+    const t = await pelaMensagem();
+    await mostra(painel(t.page, 'Bebidas Litoral'), ['Rascunho 4'], 'o endereço de um aviso abre o pedido dele');
+    ok(await ate(() => t.page.url().endsWith(PEDIDOS)), `e sai da barra (${t.page.url()})`);
+    await t.page.reload();
+    await mostra(t.main, ['3 pedidos prontos'], 'recarregar mostra a lista', 15000);
+    ok(!(await t.page.getByRole('dialog').count()), 'e não abre o pedido de novo');
+    await fim(t, 'o endereço do pedido');
+
+    const tn = await pelaMensagem(`&loja=${NORTE.id}`);
+    foi([tn.lojas, await lojaEmUso(tn.page)], [[NORTE.id], NORTE.id], 'o pedido de outra loja abre já na loja dele, e só se lê nela');
+    ok(await ate(() => tn.page.url().endsWith(PEDIDOS)), `e a loja também sai do endereço (${tn.page.url()})`);
+    ok((await tn.page.getByLabel('Selecionar unidade', { exact: true }).inputValue()) === NORTE.id, 'o seletor do topo mostra a loja em que se está');
+    await fim(tn, 'o endereço com a loja');
+
+    const tg = await pelaMensagem(`&loja=${NORTE.id}`, { token: daLoja('gerente') });
+    foi([tg.lojas, await lojaEmUso(tg.page)], [[LITORAL.loja.id], LITORAL.loja.id], 'quem não é presidente não troca de loja por um endereço');
+    await fim(tg, 'o endereço com a loja, para a gerente');
+
+    // a loja que não existe mais volta à matriz, e a página não fica recarregando sozinha
+    const sumida = NORTE.id.replace(/..$/, 'ff');
+    const ts = await pelaMensagem(`&loja=${sumida}`, { espera: '#compras-titulo' });
+    ok(await ate(async () => (await lojaEmUso(ts.page)) === LITORAL.loja.id, 15000), 'a loja que não existe mais volta à matriz');
+    await mostra(ts.main, ['3 pedidos prontos'], 'com os pedidos dela', 15000);
+    const lidas = vezes(ts.S, 'GET /unidades');
+    await ts.page.waitForTimeout(1500);
+    ok(vezes(ts.S, 'GET /unidades') === lidas && lidas <= 3, `e a página parou de recarregar (${lidas} leituras das lojas)`);
+    await fim(ts, 'a loja que não existe mais');
+  }
+  {
+    // e o do insumo, em Preços
+    const doInsumo = (id) => `/operacao?aba=precos&insumo=${id}`;
+    const t = await abrir(W, { caminho: doInsumo(MUCARELA), espera: '[role="dialog"] [data-preco]' });
+    ok(await painel(t.page, 'Muçarela').isVisible(), 'o endereço de um aviso abre o insumo dele, com o nome');
+    ok(await ate(() => t.page.url().endsWith('/operacao?aba=precos')), `e sai da barra (${t.page.url()})`);
+    await fim(t, 'o endereço do insumo');
+
+    const tn = await abrir(W, { caminho: doInsumo(MUCARELA.replace(/.{4}$/, 'ffff')), espera: '[role="dialog"] [role="alert"]' });
+    await mostra(painel(tn.page, 'Insumo'), ['Insumo não encontrado.'], 'o insumo que não existe mais é dito');
+    await fim(tn, 'o endereço do insumo que não existe');
   }
   {
     // os preços: o que cada resposta manda
@@ -540,7 +590,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
   {
     // os dias de entrega
     const S = servidor();
-    const t = await abrir(W, { S, caminho: '/cadastros?secao=fornecedor', espera: 'main button[aria-label^="Quando entrega:"]' });
+    const t = await abrir(W, { S, caminho: '/cadastros?secao=fornecedor', espera: 'main button[aria-label^="Abrir:"]' });
     const { page } = t;
     let g = await abrirEntrega(page);
     ok(!(await botao(g, 'Guardar').isEnabled()), 'sem nada mudado, não há o que guardar');
@@ -557,6 +607,8 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await botao(g, 'Guardar').click();
     ok((await avisou(page, 'Dias de entrega guardados. O próximo pedido pronto já usa.')) && (await sumiu(painel(page, 'Quando entrega: Bebidas Litoral'))), 'guardar avisa e fecha');
     foi(envios(S, ENTREGA).at(-1), { versao: deAgora.versao, dias: deAgora.dias, entregaAs: '10:15', pedeAte: deAgora.pedeAte }, 'guardar de novo parte dos dias que a pessoa acabou de ver');
+    ok(await ate(() => vezes(S, DO_FORNECEDOR) === 2), 'a gaveta do fornecedor, que ficou aberta embaixo, relê');
+    await esc(page, painel(page, 'Bebidas Litoral'), null, 'a gaveta do fornecedor');
     S.entrega = P['entrega · vazia'];
     g = await abrirEntrega(page, 'Adega Porto Novo');
     await mostra(g, ['Sem dia de entrega: o pedido dele não sai pronto.'], 'o fornecedor sem dia de entrega diz o que isso faz');
@@ -592,7 +644,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     ok(await ate(async () => (await aba(page, 'Painel').getAttribute('aria-pressed')) === 'true', 15000), `${rotulo}: o endereço da aba Preços fica no Painel`);
     await page.goto(`${base}/cadastros?secao=fornecedor`);
     await main.getByText('Bebidas Litoral').first().waitFor({ state: 'visible', timeout: 15000 });
-    ok(!(await main.getByRole('button', { name: /^Quando entrega/ }).count()), `${rotulo}: o cadastro do fornecedor é o de sempre`);
+    ok(!(await main.getByRole('button', { name: /^(Abrir:|Quando entrega)/ }).count()), `${rotulo}: o cadastro do fornecedor é o de sempre`);
     await page.goto(`${base}/compras-config`);
     await mostra(
       main,

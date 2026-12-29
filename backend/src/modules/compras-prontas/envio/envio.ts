@@ -12,11 +12,13 @@ export const MAXIMO_DO_TEXTO = 4096;
 
 // ─── O que a pessoa digita ───────────────────────────────────────────────────
 
+/** Os mesmos números, em qualquer ordem. Nenhum não é igual a nenhum: sem número, não há o que mandar. */
+export const mesmosNumeros = (a: readonly number[], b: readonly number[]): boolean => b.length > 0 && a.length === b.length && b.every((n) => a.includes(n));
+
 /** Ela digitou "enviar" e exatamente estes números? Maiúscula, espaço, vírgula e "e" não contam. */
 export function digitouEnviar(texto: string, numeros: readonly number[]): boolean {
   const m = /^\s*enviar\s+([\d\s,e]+)$/i.exec(texto);
-  const ditos = (m?.[1].match(/\d+/g) ?? []).map(Number);
-  return numeros.length > 0 && ditos.length === numeros.length && numeros.every((n) => ditos.includes(n));
+  return mesmosNumeros((m?.[1].match(/\d+/g) ?? []).map(Number), numeros);
 }
 
 // ─── O texto que vai ─────────────────────────────────────────────────────────
@@ -67,12 +69,12 @@ export function noTeto(tetoCentavos: number, jaFoiCentavos: number, valorCentavo
 
 // ─── Quem manda, e com quê (CF-3) ────────────────────────────────────────────
 
-export type PorQuePin = 'sem_teto' | 'passa' | 'sem_preco' | 'novo' | 'mudou';
+export type PorQuePin = 'sem_teto' | 'passa' | 'sem_preco' | 'novo' | 'mudou' | 'cobranca';
 export type Decisao =
   | { quem: 'manda'; pin: boolean; porque: PorQuePin[] }
   /** O gerente passa do teto (ou a loja não tem teto): ele pede ao presidente. */
   | { quem: 'pede'; porque: 'sem_teto' | 'passa' | 'sem_preco' | 'desligado' }
-  | { quem: 'ninguem'; porque: 'desligado' | 'perfil' };
+  | { quem: 'ninguem'; porque: 'desligado' | 'perfil' | 'cobranca' };
 
 export type ParaDecidir = {
   categoria: string;
@@ -83,17 +85,20 @@ export type ParaDecidir = {
   novo: boolean;
   /** O contato do cadastro não é o do último envio. */
   mudou: boolean;
+  /** É a cobrança de uma diferença: só o presidente, e sempre com o PIN (CF-10). */
+  cobranca?: boolean;
 };
 
 export function quemManda(p: ParaDecidir): Decisao {
   const presidente = p.categoria === 'presidente';
+  if (!presidente && p.cobranca) return { quem: 'ninguem', porque: 'cobranca' };
   if (!presidente && p.categoria !== 'gerente') return { quem: 'ninguem', porque: 'perfil' };
   const fora = p.teto && p.teto.situacao !== 'cabe' ? p.teto.situacao : null;
   if (!presidente) {
     if (!p.gerenteManda) return p.teto ? { quem: 'pede', porque: 'desligado' } : { quem: 'ninguem', porque: 'desligado' };
     if (fora) return { quem: 'pede', porque: fora };
   }
-  const porque: PorQuePin[] = [...(fora ? [fora] : []), ...(p.novo ? (['novo'] as const) : []), ...(p.mudou ? (['mudou'] as const) : [])];
+  const porque: PorQuePin[] = [...(p.cobranca ? (['cobranca'] as const) : []), ...(fora ? [fora] : []), ...(p.novo ? (['novo'] as const) : []), ...(p.mudou ? (['mudou'] as const) : [])];
   return { quem: 'manda', pin: porque.length > 0, porque };
 }
 
@@ -131,7 +136,7 @@ const ABRE = 8 * 60;
 const FECHA = 18 * 60;
 /** "1 dia" é um dia comercial inteiro: a mesma hora do dia útil seguinte. */
 const MINUTOS: Readonly<Record<ResponderEm, number>> = { '2h': 120, '4h': 240, '1d': FECHA - ABRE };
-const minutosDe = (hora: string): number => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
+export const minutosDe = (hora: string): number => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
 const horaDe = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 /** Até quando esperar a resposta, contando só das 8h às 18h de segunda a sexta. `feriados`: os dias em que o comércio não atende. */

@@ -4,7 +4,7 @@ import type { AuthUser } from '../../../auth/auth-user';
 import { respostasDoRoteiro } from '../../../common/respostas-do-roteiro.teste-spec';
 import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import {
-  abrirABancada, apagarOsJogos, CIDADE, deram, depois, inserir, recusa, semearALojaDoPrototipo, semearOsJogos, type Bancada, type LojaDoPrototipo,
+  abrirABancada, apagarOsJogos, CIDADE, deram, depois, emailDe, inserir, recusa, semearALojaDoPrototipo, semearOsJogos, type Bancada, type LojaDoPrototipo,
 } from '../compras-prontas.semente.teste-spec';
 import { AGORA, FORNECEDORES } from '../compras-prontas.teste-spec';
 import { comoATelaManda, montarOsServicos, RedeDeMentira, type Servicos } from './envio.bancada.teste-spec';
@@ -51,7 +51,7 @@ descrever('mandar ao fornecedor pelo Regem (Postgres)', () => {
     sandro = await bancada.pessoa(T, 'Sandro', 'supervisao', p.centro);
     await inserir(q, 'unidade', { tenant_id: V, nome: 'Única' });
     vera = await bancada.pessoa(V, 'Vera', 'presidente', null);
-    for (const u of [renata, bruna, lia]) await q(`update colaborador set email = $2 where id = $1`, [u.colaboradorId, `${u.nome!.toLowerCase()}@loja.test`]);
+    await bancada.comEmail(renata, bruna, lia);
     await bancada.comPin(renata, PIN, FRASE);
     await bancada.comPin(bruna, PIN, FRASE);
   });
@@ -176,7 +176,7 @@ descrever('mandar ao fornecedor pelo Regem (Postgres)', () => {
     });
     // O que saiu: um e-mail só, com a chave deste envio, e a resposta a quem mandou.
     expect(rede.saidas).toHaveLength(1);
-    expect(rede.saidas[0]).toMatchObject({ por: 'email', para: 'litoral@exemplo.test', chave: e.id, responderPara: 'renata@loja.test', assunto: 'Pedido de compra nº 4: Burger da Praça, loja Centro' });
+    expect(rede.saidas[0]).toMatchObject({ por: 'email', para: 'litoral@exemplo.test', chave: e.id, responderPara: emailDe(renata), assunto: 'Pedido de compra nº 4: Burger da Praça, loja Centro' });
     expect(rede.saidas[0].texto).toContain('• Cerveja long neck: 7 caixas de 24 garrafas');
     expect(rede.saidas[0].texto).not.toContain('R$');
     // O pedido de sempre nasceu, já como enviado, e o rascunho se fechou.
@@ -223,7 +223,7 @@ descrever('mandar ao fornecedor pelo Regem (Postgres)', () => {
     expect(rede.saidas).toHaveLength(1);
 
     const outra = await bancada.pessoa(T, 'Olga', 'presidente', null);
-    await q(`update colaborador set email = 'olga@loja.test' where id = $1`, [outra.colaboradorId]);
+    await bancada.comEmail(outra);
     await recusa(mandar(outra, comoATelaManda(await previa(outra, mesa), { pin: PIN })), 'SEM_PIN');
     expect(await q('select erros from compra_pin where colaborador_id = $1', [outra.colaboradorId])).toEqual([{ erros: 0 }]);
   });
@@ -604,6 +604,7 @@ descrever('mandar ao fornecedor pelo Regem (Postgres)', () => {
     doRoteiro('previa · pelo WhatsApp', await previa(renata, mesa, 6));
     await q(`update cardapio_config set provedor = 'cloud', wa_cloud_phone_id = 'fone-de-teste' where id = $1`, [config]);
     doRoteiro('modelo · falta', await s.modelo.ver(renata));
+    doRoteiro('modelo da cobrança · falta', await s.modelo.ver(renata, 'cobranca'));
     const modeloEm = async (status: string, meta: string | null, motivo: string | null = null) => {
       await q('delete from whatsapp_template where tenant_id = $1', [T]);
       await q(`insert into whatsapp_template (tenant_id, nome, categoria, idioma, corpo, status, meta_id, motivo_rejeicao) values ($1, 'pedido_de_compra', 'UTILITY', 'pt_BR', 'x', $2, $3, $4)`, [T, status, meta, motivo]);

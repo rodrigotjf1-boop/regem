@@ -496,6 +496,8 @@ export class MisterDocumentosService implements OnModuleInit {
     if (String(botaoId ?? '').startsWith('doc:pd:')) return this.notas ? this.notas.pedidoDaNota(botaoId, quem) : false;
     // L2b: o "Lançar assim" da nota cuja soma não fecha ("doc:ns:…").
     if (String(botaoId ?? '').startsWith('doc:ns:')) return this.notas ? this.notas.lancarAssim(botaoId, quem) : false;
+    // O "Deixar fora" da bebida destilada, que não entra no estoque por foto ("doc:sd:…").
+    if (String(botaoId ?? '').startsWith('doc:sd:')) return this.notas ? this.notas.deixarForaODestilado(botaoId, quem) : false;
     // Versão 9, O1: o "Aceitar as sugestões" da nota ligada pela IA ("doc:ia:…").
     if (String(botaoId ?? '').startsWith('doc:ia:')) return this.notas ? this.notas.aceitarSugestoes(botaoId, quem) : false;
     // M3g: o "Desfazer" da correção do vencimento.

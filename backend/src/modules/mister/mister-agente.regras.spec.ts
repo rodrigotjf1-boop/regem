@@ -356,7 +356,13 @@ describe('Mister — o que o modelo recebe', () => {
       // Leitor de documentos, fase LD3 (fora da conversa até `LEITOR_DE_PAPEIS=1`).
       'ficha_do_papel',
       'mexer_no_papel',
+      // Compras e fornecedores, fase F5 (fora da conversa até `COMPRAS_PRONTAS=1`).
+      'compras_e_fornecedores',
+      'mensagem_ao_fornecedor',
     ]);
+    // F5: o pedido pronto, o preço e o que chegou são consulta; mostrar a mensagem ao fornecedor guarda o que a pessoa viu, e vai uma de cada vez.
+    expect([ehConsulta('compras_e_fornecedores'), podeRodarJunto('compras_e_fornecedores')]).toEqual([true, true]);
+    expect([ehConsulta('mensagem_ao_fornecedor'), podeRodarJunto('mensagem_ao_fornecedor')]).toEqual([false, false]);
     // LD3: o que está escrito no papel é consulta e roda junto; mandar o texto, corrigir, ler e mostrar os botões, não.
     expect([ehConsulta('ficha_do_papel'), podeRodarJunto('ficha_do_papel')]).toEqual([true, true]);
     expect([ehConsulta('mexer_no_papel'), podeRodarJunto('mexer_no_papel')]).toEqual([false, false]);

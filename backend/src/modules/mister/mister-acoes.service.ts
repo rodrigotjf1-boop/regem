@@ -135,6 +135,7 @@ import { ehAcaoDosPrazos, perguntaDosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER, type P
 import { botoesDoPedidoDosPrazos } from './mister-prazos-conversa';
 import { MisterPrazosService, type MaisDoFeito } from './mister-prazos.service';
 import { MisterContasService } from './mister-contas.service';
+import { comprasProntasLigada, CONTATO_PELAS_COMPRAS } from '../../common/compras-prontas';
 import { contasConferidasLigada, RECUSAS_DA_CONTA } from '../../common/contas-conferidas';
 import { NOME_DA_CATEGORIA } from '../contas-a-pagar/contas.regras';
 import { GraphImagemService } from '../graph/graph-imagem.service';
@@ -853,8 +854,11 @@ export class MisterAcoesService implements OnModuleInit {
       };
     }
     if (x.acao === 'mudar_fornecedor') {
-      // Contas a pagar conferidas (CB-7): o telefone e o e-mail são por onde se confirma uma cobrança; só mudam na tela, com o PIN.
-      if (contasConferidasLigada() && (x.telefone || x.email)) return { erro: RECUSAS_DA_CONTA.fornecedor.message };
+      // O telefone e o e-mail só mudam na tela, com o PIN: são para onde vão os pedidos (CF-14) e por onde se confirma uma cobrança (CB-7).
+      if (x.telefone || x.email) {
+        if (comprasProntasLigada()) return { erro: CONTATO_PELAS_COMPRAS.message };
+        if (contasConferidasLigada()) return { erro: RECUSAS_DA_CONTA.fornecedor.message };
+      }
       const f = await this.acharFornecedor(e.tenantId, x.fornecedor);
       if ('erro' in f) return f;
       if (x.nomeNovo && x.nomeNovo.toLowerCase() !== f.nome.toLowerCase()) {

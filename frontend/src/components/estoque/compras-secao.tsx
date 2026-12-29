@@ -19,6 +19,7 @@ import { GerarListaDoQueFaltou, VerItensDaCompra } from './compra-itens';
 import { EscolhaProdutos, type Escolha } from './escolha-produtos';
 import { EnviarPedido, textoDoEnvio } from './pedido-enviar';
 import { PreviaDoPedido } from './pedido-previa';
+import { useDiferencas } from './diferencas/usar-diferencas';
 import { FaixaDosProntos, type OndePreencher } from './pedidos-prontos/faixa-dos-prontos';
 import { GavetaDoPronto } from './pedidos-prontos/gaveta-do-pronto';
 import { buscaDoPronto, comOsProntos, linhaDoPronto } from './pedidos-prontos/linhas-dos-prontos';
@@ -27,6 +28,7 @@ import { useComprasLigadas } from '@/components/compras/use-compras-ligadas';
 import { useLeitura } from '@/components/relatorios/leitura';
 import { apiCompras } from '@/lib/api-compras-prontas';
 import { mandaAoFornecedor, minuscula } from '@/lib/compras-prontas';
+import { abertaAinda, doDocumento } from '@/lib/diferencas-da-entrega';
 import { TOM_DO_ENVIO } from '@/lib/envio-ao-fornecedor';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import {
@@ -41,6 +43,8 @@ const recebida = (l: any) => l.status === 'recebida';
 const atrasada = (l: any) => !recebida(l) && !!l.dataRecebimento && diasAte(l.dataRecebimento) < 0;
 // Itens da lista RECEBIDA que vieram a menos do que o pedido (uma parte, ou nada).
 const comFalta = (l: any) => (recebida(l) ? Number(l.itensComFalta) || 0 : 0);
+// Itens da lista RECEBIDA que vieram diferentes: a menos, estragados, vencendo, outro produto.
+const comDivergencia = (l: any) => recebida(l) && Number(l.itensComDivergencia) > 0;
 // O que o valor da linha é (EST-R1-68): conferido só com a quantidade aferida em toda linha (`conferida` do servidor; o servidor
 // antigo, sem o campo, segue como antes); recebido sem conferência é a estimativa do pedido.
 const rotuloDoValor = (l: any) => (!recebida(l) ? 'estimado' : l.conferida === false ? 'estimativa · recebido sem conferência' : 'conferido');
@@ -94,9 +98,22 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
   const prontas = useComprasLigadas();
   const leituraDosProntos = useLeitura(apiCompras.pedidos, 'prontos', prontas);
   const [pronto, setPronto] = useState<string | null>(null);
+  // `?pronto=<id>` abre direto: é por onde um aviso manda a pessoa.
+  useEffect(() => {
+    const id = prontas ? new URLSearchParams(window.location.search).get('pronto') : null;
+    if (!id) return;
+    setPronto(id);
+    // O endereço já foi atendido: recarregar a página não abre a gaveta de novo.
+    window.history.replaceState(null, '', `${window.location.pathname}?aba=compras`);
+  }, [prontas]);
   // O pedido que o Regem mandou, aberto em "O caminho".
   const [mandado, setMandado] = useState<any>(null);
   const [refazendo, setRefazendo] = useState(false);
+  // O que chegou diferente num pedido recebido: só se lê quando algum da tela veio assim. Receber um pedido lê de novo.
+  const [recebidosAgora, setRecebidosAgora] = useState(0);
+  const { itens: diferencas, abrir: verDiferenca, gaveta: gavetaDaDiferenca } = useDiferencas({
+    ligada: prontas && !!listas?.some(comDivergencia), versao: recebidosAgora, fornecedores, voltarPara: ID_TITULO,
+  });
   // O que a pessoa acabou de resolver sai da tela quando os prontos releem: o foco que estava ali vai ao título, em vez de se perder.
   const resolveu = useRef(false);
   const lendoProntos = leituraDosProntos.carregando;
@@ -200,6 +217,8 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
     const e = caminhoDe(l);
     return e && <span className="mt-1 block"><Selo tom={TOM_DO_ENVIO[e.situacao]}>{minuscula(e.selo)}</Selo></span>;
   };
+  // A que mais pede alguém; as outras do mesmo pedido aparecem dentro da gaveta.
+  const diferencaDe = (l: any) => (recebida(l) ? doDocumento(diferencas, 'pedido', l.id)[0] : undefined);
   const manda = mandaAoFornecedor(getCategoria());
   const todas: any[] = [...prontos, ...listas];
   const situacoes = daConta?.ligado ? [PRONTOS, ...SITUACOES] : SITUACOES;
@@ -286,6 +305,12 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
                       {comFalta(l)} {comFalta(l) === 1 ? 'item' : 'itens'} com falta{l.temListaDoQueFaltou ? ' · já pedido de novo' : ''}
                     </span>
                   )}
+                  {diferencaDe(l) && (
+                    <span className="mt-0.5 block text-xs">
+                      <b className="block break-words">{diferencaDe(l)?.titulo}</b>
+                      <span className={`block break-words ${texto2}`}>{diferencaDe(l)?.sub}</span>
+                    </span>
+                  )}
                   {pendentes(l) > 0 && (
                     <span className="mt-1 block">
                       <Selo tom="aviso">validade pendente</Selo>
@@ -300,6 +325,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
             ...(!recebida(l) && podeReceber ? [{ rotulo: 'Conferir e receber', icone: Check, aoClicar: (x: any) => abrir(x, 'conferir'), tom: 'primaria' as const }] : []),
             ...(pendentes(l) > 0 && podeReceber ? [{ rotulo: 'Informar a validade', icone: CalendarClock, aoClicar: (x: any) => abrir(x, 'validade'), tom: 'primaria' as const }] : []),
             ...(caminhoDe(l) ? [{ rotulo: 'Ver o caminho', icone: MessageSquareText, aoClicar: setMandado }] : []),
+            ...[diferencaDe(l)].flatMap((d) => (d ? [{ rotulo: 'Ver a diferença', icone: ClipboardList, aoClicar: () => verDiferenca(d.id), tom: abertaAinda(d) ? ('primaria' as const) : undefined }] : [])),
             ...(comFalta(l) > 0 && !l.temListaDoQueFaltou && podeCriar ? [{ rotulo: 'Gerar pedido com o que faltou', icone: ListPlus, aoClicar: (x: any) => abrir(x, 'faltou') }] : []),
             ...(!recebida(l) && podeCriar ? [{ rotulo: 'Enviar ao fornecedor', icone: Send, aoClicar: setEnviando }] : []),
             { rotulo: 'Ver itens', icone: List, aoClicar: (x: any) => abrir(x, 'ver') },
@@ -326,6 +352,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
           aoEscrever={(feito) => { setPronto(null); setEnviando(feito); carregar(); }}
           aoMandar={() => { setPronto(null); relerProntos(); carregar(); }} />
       )}
+      {gavetaDaDiferenca}
       {mandado && caminhoDe(mandado) && (
         <GavetaDoCaminho key={mandado.id} nome={mandado.nome} envio={caminhoDe(mandado)!} manda={manda} voltarPara={ID_TITULO} aoFechar={() => setMandado(null)} aoMudar={relerAConta}
           aoReceber={podeReceber ? () => { setMandado(null); abrir(mandado, 'conferir'); } : undefined}
@@ -336,6 +363,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
           aoReceber={async (itensComFalta) => {
             const recebidaAgora = conferindo;
             setConferindo(null);
+            setRecebidosAgora((n) => n + 1);
             await carregar();
             document.getElementById(ID_TITULO)?.focus(); // o botão "Conferir e receber" da linha deixou de existir
             aoMudarEstoque?.();

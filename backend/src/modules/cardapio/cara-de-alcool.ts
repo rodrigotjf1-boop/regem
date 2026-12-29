@@ -33,6 +33,18 @@ export function nomeComCaraDeAlcool(nome: unknown): boolean {
   return citaBebidaAlcoolica(semTamanho) || !REFRIGERANTE.test(semTamanho);
 }
 
+/** O que se destila e chega à loja em garrafa. Cerveja, vinho, saquê e vermute não são destilados. */
+const DESTILADOS =
+  /\b(?:cachacas?|aguardentes?|pinga|gins?|vodcas?|vodkas?|uisques?|whisky|whiskies|whiskeys?|scotch|bourbon|rum|runs|tequilas?|mezcal|conhaques?|cognac|brandy|grappa|bagaceira|pisco|absinto|steinhaeger|licor(?:es)?|cointreau|triple sec|amaretto|limoncello|jagermeister|sambuca|amarula|baileys|kahlua|drambuie)\b/;
+/** O que leva destilado, mas não é a garrafa dele. */
+const FEITO_COM = /\b(?:molhos?|caldas?|recheios?|bombo(?:m|ns)|trufas?|sorvetes?|bolos?|geleias?|essencias?|aromas?|copos?|tacas?|doses?|drinks?|drinques?|caipi\w*|tonica)\b/;
+
+/** O nome lembra um destilado? É a pergunta que a tela faz no produto que contém álcool (mig 635). Nunca é a marca. */
+export function nomeComCaraDeDestilado(nome: unknown): boolean {
+  const t = normal(nome);
+  return !!t && !NAO_E.test(t) && DESTILADOS.test(t) && !FEITO_COM.test(t);
+}
+
 /** Vale perguntar "contém álcool?" a uma pessoa? Pelo nome ou pelo código fiscal. O "sem álcool" escrito no nome vence o código. */
 export function pareceTerAlcool(p: { nome: unknown; ncm?: string | null }): boolean {
   return nomeComCaraDeAlcool(p.nome) || (bebidaAlcoolica(p.ncm) && !NAO_E.test(normal(p.nome)));

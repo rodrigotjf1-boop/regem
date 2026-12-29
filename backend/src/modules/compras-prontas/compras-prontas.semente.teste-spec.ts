@@ -8,7 +8,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import { cifrar } from '../../common/cifra-segredo';
-import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo, TRAVA_DA_EMPRESA } from '../../common/corrida-de-catalogo';
 import * as schema from '../../db/schema';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import {
@@ -39,6 +39,8 @@ export const depois = (minutos: number, de = AGORA) => new Date(de.getTime() + m
 /** A recusa pelo `code`, e o que ela traz junto quando o teste diz. */
 export const recusa = (p: Promise<unknown>, code: string, details?: unknown) =>
   expect(p).rejects.toMatchObject({ response: { code, ...(details === undefined ? {} : { details }) } });
+/** O e-mail de quem entra no Regem é único no banco inteiro, e as specs correm juntas no mesmo banco: ele leva a empresa dentro (ERR-2066). */
+export const emailDe = (u: Pick<AuthUser, 'tenantId' | 'nome'>) => `${u.nome!.toLowerCase()}.${u.tenantId.slice(0, 8)}@loja.test`;
 /** No que deu cada um dos que correram juntos: "fez", ou o código da recusa. */
 export const deram = (r: PromiseSettledResult<unknown>[]) =>
   r.map((x) => (x.status === 'fulfilled' ? 'fez' : ((x.reason as any)?.response?.code ?? String(x.reason))));
@@ -61,12 +63,23 @@ const DO_ENVIO: readonly [arquivo: string, tabela: string, coluna: string][] = [
 ];
 /** O que as specs daqui deixam em cada empresa, na ordem em que sai. */
 const TABELAS = [
-  'compra_envio', 'compra_rascunho', 'compra_cotacao', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_pin', 'compra_item', 'compra_lista',
+  'compra_diferenca', 'compra_licenca', 'destilado_entrada', 'compra_envio', 'compra_rascunho', 'compra_cotacao', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_pin', 'compra_item', 'compra_lista',
   'mister_aprovacao', 'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa', 'marketing_optout', 'marketing_consentimento', 'pedido_externo',
+  // A conta a pagar que o pedido recebido cria.
+  'titulo_financeiro',
   'movimento_estoque', 'recebimento_item',
   'recebimento', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_fornecedor', 'item_conversao', 'item_estoque_unidade', 'item_estoque', 'fornecedor', 'comanda',
   'fiscal_config', 'cardapio_config', 'evento_loja', 'colaborador', 'funcao', 'unidade',
 ];
+
+/** O que a migration 635 só faz onde as compras prontas existem: as diferenças, a licença, os ajustes e a lei do plástico. */
+export function aParteDaNuvem(): string {
+  const texto = readFileSync(join(__dirname, '../../../../database/migrations/635_entrega_do_fornecedor.sql'), 'utf8').replace(/\r\n/g, '\n');
+  const inicio = texto.indexOf(`do $$ begin\n  if to_regclass(current_schema() || '.compra_rascunho') is null then return; end if;`);
+  const fim = texto.indexOf('-- ===== Conferência');
+  if (inicio < 0 || fim < inicio) throw new Error('não achei a parte da nuvem na 635');
+  return texto.slice(inicio, fim);
+}
 
 export type Bancada = {
   pool: Pool;
@@ -76,6 +89,8 @@ export type Bancada = {
   pessoa(tenantId: string, nome: string, categoria: string, unidade: string | null, verValores?: boolean): Promise<AuthUser>;
   /** O PIN de aprovação e a frase secreta de alguém. */
   comPin(u: AuthUser, pin: string, frase: string): Promise<void>;
+  /** O e-mail de cada um, o de `emailDe`: é para lá que vai a resposta do fornecedor. */
+  comEmail(...quem: AuthUser[]): Promise<void>;
   /** Segura a vez da loja noutra conexão até `quantas` ficarem na fila atrás dela, e só então solta (V72). */
   comAVezPresa(lojaId: string, quantas: number, disparar: () => Promise<unknown>[], comTodasNaFila?: () => Promise<unknown>): Promise<PromiseSettledResult<unknown>[]>;
   /** Apaga o que as empresas do teste deixaram e devolve o ambiente como estava. */
@@ -106,6 +121,26 @@ export async function abrirABancada(nome: string, { envio = false } = {}): Promi
         c.release();
       }
     });
+  /**
+   * A 635 roda nas duas pontas, e o banco do teste já nasce com a parte da loja. Falta o bloco da nuvem, que pede a trava de tabelas que o banco
+   * inteiro usa (o insumo, pela chave estrangeira): só o primeiro o aplica, e quem vem depois confere com a `empresa` travada e pula (ERR-539).
+   */
+  const aplicarAParteDaNuvem = () =>
+    repetirNaCorridaDeCatalogo(async () => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        await c.query(TRAVA_DA_EMPRESA);
+        const { rows } = await c.query(`select to_regclass(current_schema() || '.compra_licenca') is not null as existe`);
+        if (!rows[0].existe) await c.query(aParteDaNuvem());
+        await c.query('commit');
+      } catch (e) {
+        await c.query('rollback').catch(() => undefined);
+        throw e;
+      } finally {
+        c.release();
+      }
+    });
   const fechar = async (empresas: readonly string[]) => {
     for (const [k, v] of antes)
       if (v === undefined) delete process.env[k];
@@ -119,6 +154,7 @@ export async function abrirABancada(nome: string, { envio = false } = {}): Promi
     for (const arq of ['461_calendario_da_loja.sql', '470_pulso_eventos_e_clima.sql', '623_pedido_pronto_e_precos.sql']) await aplicar(arq);
     // De novo: a segunda passa por cima do que já existe.
     await aplicar('623_pedido_pronto_e_precos.sql', true);
+    await aplicarAParteDaNuvem();
     for (const [arq, tabela, coluna] of envio ? DO_ENVIO : []) {
       const ja = await q('select 1 from pg_attribute where attrelid = to_regclass($1) and attname = $2 and not attisdropped', [tabela, coluna]);
       if (!ja.length) await aplicar(arq, true);
@@ -138,6 +174,9 @@ export async function abrirABancada(nome: string, { envio = false } = {}): Promi
       await q('insert into mister_aprovacao (tenant_id, colaborador_id, pin_hash, frase) values ($1, $2, $3, $4)', [
         u.tenantId, u.colaboradorId, await bcrypt.hash(pin, 4), cifrar(frase),
       ]);
+    },
+    comEmail: async (...quem) => {
+      for (const u of quem) await q('update colaborador set email = $2 where id = $1', [u.colaboradorId, emailDe(u)]);
     },
     comAVezPresa: async (lojaId, quantas, disparar, comTodasNaFila) => {
       const c = await pool.connect();

@@ -24,6 +24,8 @@ import { podeAcessar } from '../../auth/permissoes';
 import { CreateProdutoDto } from './dto/create-produto.dto';
 import { UpdateProdutoDto } from './dto/update-produto.dto';
 import { CreateCategoriaDto } from './dto/create-categoria.dto';
+import { PausarVariosDto } from './dto/pausar-varios.dto';
+import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
 
@@ -320,6 +322,13 @@ export class ProdutoController {
   @RequirePermUmaDe(...QUEM_VENDE_LE)
   listar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
     return this.service.listar(user.tenantId, !!user.permissoes?.ver_financeiro, atual);
+  }
+
+  // "Pausar os N drinques" da bebida separada para conferência (mig 635): vários produtos, cada um nos canais dele, tudo ou nada.
+  @Post('pausar-varios')
+  @Roles(...GESTOR)
+  pausarVarios(@CurrentUser() user: AuthUser, @Body() corpo: unknown) {
+    return this.service.pausarVarios(user.tenantId, lerPelaPorta(PausarVariosDto, corpo).produtos, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
   }
 
   // "Juntar cópias" (mig 610, VC-8): os produtos sem código que são cópia de um produto com código, em outra categoria.

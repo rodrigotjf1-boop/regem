@@ -16,6 +16,7 @@ import {
 } from '@/lib/lista-lida';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { lerComprasDisponiveis } from '@/lib/api-compras-prontas';
+import { irParaALojaDoEndereco } from '@/lib/loja-do-endereco';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -29,7 +30,7 @@ import { ContagemSecao } from '@/components/estoque/contagem-secao';
 import { ComprasSecao } from '@/components/estoque/compras-secao';
 import { PrecosSecao } from '@/components/estoque/precos-secao';
 import { EtiquetasSecao } from '@/components/estoque/etiquetas-secao';
-import { RecebimentoSecao } from '@/components/estoque/recebimento-secao';
+import { RecebimentoEmPartes } from '@/components/estoque/recebimento-em-partes';
 import { ValidadesSecao } from '@/components/estoque/validades-secao';
 import { DesperdicioSecao } from '@/components/estoque/desperdicio-secao';
 import { VistoriasSecao } from '@/components/estoque/vistorias-secao';
@@ -107,6 +108,8 @@ export default function EstoquePage() {
       router.replace('/entrar');
       return;
     }
+    // O aviso do Mister traz a loja dele: a página recarrega já nela, e lê tudo de uma vez só.
+    if (irParaALojaDoEndereco()) return;
     // Quem vem de `/fichas` (ou de um link) chega com a aba na URL: `/operacao?aba=validades`.
     const pedida = new URLSearchParams(window.location.search).get('aba');
     // "Notas de compra" só para quem a porta deixa ler (presidente e gerente); os outros ficam no Painel.
@@ -230,7 +233,7 @@ export default function EstoquePage() {
         {secao === 'precos' && <PrecosSecao />}
 
         {/* ---------- RECEBIMENTO ---------- */}
-        {secao === 'recebimento' && <RecebimentoSecao itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload} />}
+        {secao === 'recebimento' && <RecebimentoEmPartes itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload} />}
 
         {/* ---------- NOTAS DE COMPRA (SEFAZ) — só na nuvem (NS-12) ---------- */}
         {secao === 'notas' &&

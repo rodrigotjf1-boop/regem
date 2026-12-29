@@ -5,7 +5,7 @@ import { respostasDoRoteiro } from '../../../common/respostas-do-roteiro.teste-s
 import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import { FalhaDaIa } from '../../ia/ia-empresa.service';
 import {
-  abrirABancada, apagarOsJogos, CIDADE, deram, depois, inserir, recusa, semearALojaDoPrototipo, semearOsJogos, type Bancada, type LojaDoPrototipo,
+  abrirABancada, apagarOsJogos, CIDADE, deram, depois, emailDe, inserir, recusa, semearALojaDoPrototipo, semearOsJogos, type Bancada, type LojaDoPrototipo,
 } from '../compras-prontas.semente.teste-spec';
 import { AGORA, type ChaveFornecedor } from '../compras-prontas.teste-spec';
 import { comoATelaManda, montarOsServicos, RedeDeMentira, type Servicos } from '../envio/envio.bancada.teste-spec';
@@ -61,7 +61,7 @@ descrever('a cotação (Postgres)', () => {
     lia = await bancada.pessoa(T, 'Lia', 'gerente', p.norte, true);
     await inserir(q, 'unidade', { tenant_id: V, nome: 'Única' });
     vera = await bancada.pessoa(V, 'Vera', 'presidente', null);
-    for (const u of [renata, paula]) await q(`update colaborador set email = $2 where id = $1`, [u.colaboradorId, `${u.nome!.toLowerCase()}@loja.test`]);
+    await bancada.comEmail(renata, paula);
     await bancada.comPin(renata, PIN, FRASE);
     await bancada.comPin(paula, PIN, FRASE);
   });
@@ -251,7 +251,7 @@ descrever('a cotação (Postgres)', () => {
 
     const foi = await mandar(corpo);
     expect(foi).toMatchObject({ repetido: false, avisos: [], envios: [7, 8, 9].map((numero) => ({ numero, situacao: 'mandado', listaId: null })) });
-    expect(rede.saidas.map((x) => [x.para, x.responderPara])).toEqual(OS_TRES.map((x) => [`${x}@exemplo.test`, 'renata@loja.test']));
+    expect(rede.saidas.map((x) => [x.para, x.responderPara])).toEqual(OS_TRES.map((x) => [`${x}@exemplo.test`, emailDe(renata)]));
     // O mesmo a todos: nem um sabe do outro. Embaixo, o e-mail diz para onde vai a resposta.
     expect(new Set(rede.saidas.map((x) => x.texto)).size).toBe(1);
     expect(rede.saidas[0].texto.startsWith(texto)).toBe(true);

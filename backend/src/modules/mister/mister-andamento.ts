@@ -1,9 +1,11 @@
 import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
+import { destiladosEntre } from '../../common/destilado';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { semDadoPessoal } from '../graph/graph.regras';
 import { DOCUMENTO_ABERTO_H, linhaCurtaDoItem } from './mister-documento-conversa';
+import { destiladoParaAIa, oQueEntraria, passoDaEntrada } from './mister-nota-destilado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -26,6 +28,8 @@ export type DocumentoEmAndamento = {
   valorCentavos: number | null;
   beneficiario: string | null;
   nota: any;
+  /** As bebidas destiladas que pararam a nota, pelo nome. */
+  destilados?: string[];
 };
 export type ListaEmAndamento = { situacao: string; hora: string; itens: any[]; leitura: any; pedidoCriado: boolean };
 
@@ -86,6 +90,8 @@ function linhaDoDocumento(d: DocumentoEmAndamento, verValores: boolean): string 
   const centavos = Number(d.nota?.valorTotalCentavos ?? d.valorCentavos);
   if (verValores && Number.isFinite(centavos) && centavos > 0) partes.push(reais(centavos));
   const cabeca = `- ${nomeDoDocumento(d)} recebido às ${d.hora}${partes.length ? ` (${partes.join(', ')})` : ''}`;
+  // Sem isto, a IA mandaria tocar num "Lançar" que a pessoa não recebeu (CF-12).
+  if (d.destilados?.length) return `${cabeca}: lido e PARADO. ${destiladoParaAIa(d.nota, d.destilados.map((x) => limpo(x)))}`;
   if (d.situacao === 'falta') {
     const q = d.tipo === 'nota' ? perguntaDaNota(d) : null;
     return `${cabeca}: lido e parado esperando resposta. ${q ? `Pergunta em aberto: ${q}` : 'Falta um dado para lançar.'}`;
@@ -184,8 +190,12 @@ export async function lerAndamento(db: DrizzleDB, tenantId: string, colaboradorI
        order by atualizada_em desc
        limit ${MAX_LISTAS}`),
   ]);
+  const documentos = rows(docs).map((d) => ({ ...d, valorCentavos: d.valorCentavos == null ? null : Number(d.valorCentavos) })) as DocumentoEmAndamento[];
+  const noEstoque = documentos.filter((d) => d.tipo === 'nota' && Array.isArray(d.nota?.itens) && ['falta', 'confirmar'].includes(d.situacao) && passoDaEntrada(String(d.motivo ?? '')));
+  const bebidas = await destiladosEntre(db as any, tenantId, noEstoque.flatMap((d) => oQueEntraria(d.nota)));
+  for (const d of noEstoque) d.destilados = [...new Set(oQueEntraria(d.nota))].flatMap((id) => bebidas.get(id)?.nome ?? []);
   return {
-    documentos: rows(docs).map((d) => ({ ...d, valorCentavos: d.valorCentavos == null ? null : Number(d.valorCentavos) })) as DocumentoEmAndamento[],
+    documentos,
     listas: rows(listas).map((l) => ({ ...l, itens: Array.isArray(l.itens) ? l.itens : [] })) as ListaEmAndamento[],
   };
 }

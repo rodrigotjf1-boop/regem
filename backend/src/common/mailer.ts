@@ -27,6 +27,10 @@ export async function enviarEmail(
 /** Este servidor manda e-mail? */
 export const emailLigado = (): boolean => !!process.env.RESEND_API_KEY?.trim();
 
+/** Todos os anexos de um e-mail somados. O Resend aceita 40 MB já no formato do envio, que aumenta o arquivo em um terço. */
+export const MAXIMO_DOS_ANEXOS = 20 * 1024 * 1024;
+export type Anexo = { nome: string; mime: string; conteudo: Buffer };
+
 export type EmailParaMandar = {
   para: string;
   assunto: string;
@@ -35,6 +39,8 @@ export type EmailParaMandar = {
   responderPara?: string;
   /** O mesmo envio com a mesma chave não sai duas vezes em 24 horas (`Idempotency-Key` do Resend, até 256 letras). */
   chave?: string;
+  /** Os arquivos que vão junto. Acima do teto, nada sai. */
+  anexos?: readonly Anexo[];
 };
 /**
  * `recusado`: nada saiu. `nao_sei`: o Resend pode ter recebido, e a resposta dele se perdeu — quem chama não manda de novo por conta
@@ -50,6 +56,8 @@ const semEndereco = (t: string): string => t.replace(/[^\s"'<>@]+@[^\s"'<>@]+/g,
 export async function mandarEmail(e: EmailParaMandar): Promise<EmailMandado> {
   const from = process.env.MAIL_FROM?.trim() || 'Regem <nao-responda@dmsregem.com>';
   if (!emailLigado()) return { situacao: 'recusado', motivo: 'RESEND_API_KEY ausente' };
+  const anexos = e.anexos ?? [];
+  if (anexos.reduce((n, a) => n + a.conteudo.length, 0) > MAXIMO_DOS_ANEXOS) return { situacao: 'recusado', motivo: 'os anexos passam do teto' };
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -60,9 +68,10 @@ export async function mandarEmail(e: EmailParaMandar): Promise<EmailMandado> {
       },
       body: JSON.stringify({
         from, to: [e.para], subject: e.assunto, html: e.html, ...(e.texto ? { text: e.texto } : {}), ...(e.responderPara ? { reply_to: e.responderPara } : {}),
+        ...(anexos.length ? { attachments: anexos.map((a) => ({ filename: a.nome, content: a.conteudo.toString('base64'), content_type: a.mime })) } : {}),
       }),
-      // Sem prazo, o Resend parado segurava quem chamou (a volta dos avisos, o cadastro) até os 5 min do Node.
-      signal: AbortSignal.timeout(15_000),
+      // Sem prazo, o Resend parado segurava quem chamou (a volta dos avisos, o cadastro) até os 5 min do Node. Com anexo, subir demora mais.
+      signal: AbortSignal.timeout(anexos.length ? 60_000 : 15_000),
     });
     if (res.ok) {
       const corpo = (await res.json().catch(() => null)) as { id?: unknown } | null;
