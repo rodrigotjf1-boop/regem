@@ -12,7 +12,7 @@ import { vendasQueContam } from './vendas-que-contam';
  * valor total na impressão de fechamento"). Só a tela do presidente usa; o papel e a tela de fechar o caixa não mudam.
  *
  * O fechamento só conhece o que passou pela gaveta. A venda paga no aplicativo, no Pix do cardápio ou no totem não passa: na
- * noite de 28/12, 28 entregas (R$ 1.252) não estavam em turno nenhum. A venda aqui é a de `common/vendas-que-contam.ts` — a mesma
+ * noite de 28/12, 28 entregas não estavam em turno nenhum. A venda aqui é a de `common/vendas-que-contam.ts` — a mesma
  * dos Relatórios de vendas, sem a gorjeta —, e cada uma entra em UM turno só, para a soma dos turnos não contar nada em dobro:
  *   • a que foi recebida num caixa é do turno que a recebeu (o último recebimento que não foi desfeito);
  *   • a que não passou por caixa nenhum é do turno que estava aberto na hora dela — a entrega, do caixa do delivery; o balcão, a
