@@ -73,10 +73,17 @@ export const referenciaDoPedido = (p: { displayId?: unknown; numero?: unknown },
 
 /** Como a IA responde, em cada desfecho da busca pelo número (V131: o motivo exato e "sem acrescentar outro"). */
 export function comoResponderPeloNumero(
-  desfecho: 'deste_telefone' | 'outro_telefone' | 'pedir_o_nome' | 'nome_nao_confere' | 'numero_invalido',
+  desfecho: 'deste_telefone' | 'codigo_de_entrega' | 'outro_telefone' | 'pedir_o_nome' | 'nome_nao_confere' | 'numero_invalido',
   ref: string,
+  dito = '',
 ): string {
   switch (desfecho) {
+    // C22 da rodada da .f102 (29/12/2026, ERR-2088): o código que o próprio resumo mostrou era procurado como número de pedido.
+    case 'codigo_de_entrega':
+      return (
+        `${dito} é o CÓDIGO DE ENTREGA do pedido ${ref} deste cliente (o que veio no resumo). Confirme isso: ele informa esse código ao entregador, só quando o pedido chegar. ` +
+        'Se ele também perguntou do pedido, diga a situação pelo statusTexto e pelo acompanhar.'
+      );
     case 'deste_telefone':
       return `É o pedido ${ref} deste cliente: diga a situação dele pelo statusTexto e pelo acompanhar, como no "cadê meu pedido".`;
     case 'outro_telefone':

@@ -125,6 +125,11 @@ describe('o canal da avaliação do atendente na API oficial', () => {
       }),
     ).toEqual({ tipo: 'link', texto: '[foto] O X-Bacon:\n[Ver no cardápio] https://app/c/t?produto=1' });
     expect(s({ to: '55219', type: 'interactive', interactive: { type: 'flow', body: { text: 'Avalie' }, action: { parameters: { flow_cta: 'Dar nota' } } } })).toEqual({ tipo: 'formulario', texto: 'Avalie\n[Dar nota]' });
+    // ERR-2089: o botão de localização e o interativo desconhecido entram na conversa — a juíza via "(não respondeu)".
+    expect(
+      s({ to: '55219', type: 'interactive', interactive: { type: 'location_request_message', body: { text: 'Me manda a localização' }, action: { name: 'send_location' } } }),
+    ).toEqual({ tipo: 'localizacao', texto: 'Me manda a localização\n[Enviar localização]' });
+    expect(s({ to: '55219', type: 'interactive', interactive: { type: 'novo_tipo', body: { text: 'Oi' } } })).toEqual({ tipo: 'texto', texto: 'Oi' });
     expect(s({ to: '55219', type: 'audio', audio: { id: 'm1', voice: true } })).toEqual({ tipo: 'audio', texto: '[o atendente mandaria um áudio]' });
     expect(s({ to: '55219', type: 'image', image: { link: 'https://x/p.png' } })).toEqual({ tipo: 'imagem', texto: '[imagem]' });
     expect(s({ to: '55219', type: 'location', location: { latitude: 1, longitude: 2, name: 'Lanchonete' } })).toEqual({ tipo: 'localizacao', texto: 'Lanchonete' });

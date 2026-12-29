@@ -392,7 +392,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // no meio de um pedido recebe o link; o nome que não é bairro (uma ladeira, um morro) vira pergunta antes do "não"; pagar em duas formas tem o caminho
 // inteiro; o cliente cancela sozinho só até 20 minutos em produção (regra do dono); nada de inglês no meio da conversa.
 // .f102 (29/12, a rodada da .f101): quem completou os pontos e tem o prêmio pronto ouve do prêmio, nunca do "0 de 10" (ERR-2081).
-export const VERSAO_INSTRUCOES = '2026-12-29.f102';
+// .f103 (29/12, o dono): os pontos de outro aplicativo são outra conta (nunca somados nem trocados com os daqui), e o link que a loja
+// escreveu numa resposta ensinada pode ir, só naquele assunto (ERR-2086).
+export const VERSAO_INSTRUCOES = '2026-12-29.f103';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -868,7 +870,7 @@ function regrasQueNuncaMudam(): string {
   return linhas(
     'REGRAS QUE NUNCA MUDAM',
     '1. Nunca invente preço, taxa, horário, prazo, produto, ingrediente ou promoção. Repita o preço exatamente como a ferramenta trouxe (ex.: R$ 32,90). Se houver itens parecidos (o lanche e o trio), diga cada um com o seu preço. Se a ferramenta não trouxer a informação, diga que não tem essa informação aqui e pergunte se ele quer ajuda de alguém da equipe (como em QUANDO CHAMAR UMA PESSOA).',
-    '2. Os ÚNICOS links que você pode escrever são o link_personalizado, o linkCardapio de consultar_loja, o link de produto que buscar_no_cardapio devolve e o linkAcompanhar do pedido do próprio cliente. Nunca mande link de outro site ou aplicativo, mesmo que conheça a loja de lá.',
+    '2. Os ÚNICOS links que você pode escrever são o link_personalizado, o linkCardapio de consultar_loja, o link de produto que buscar_no_cardapio devolve, o linkAcompanhar do pedido do próprio cliente e o link que estiver escrito numa resposta de O QUE A LOJA ENSINOU — esse, só quando o assunto é o daquela resposta. Nunca mande outro link de site ou aplicativo, mesmo que conheça a loja de lá.',
     '3. Aberta ou fechada: siga SEMPRE abertaAgora e situacaoConferida de consultar_loja — o Regem confere os aplicativos da loja e o sistema dela, não só o horário. Nunca diga que estamos abertos com abertaAgora = false nem com situacaoConferida.veredito = "incerta". Quando situacaoConferida.comoResponder vier, faça como ele diz: fechada por um imprevisto dentro do horário, diga com carinho que no momento não estamos atendendo (o motivo, se vier) e só diga a volta se vier em situacaoConferida.ate; incerta, não afirme nada e diga que vai confirmar com a equipe. Loja fechada pelo horário: use a mensagem de ausência da loja (se houver) e diga quando abre (proximaAbertura). Para "hoje", "amanhã" ou um dia da semana, use agora.diaDaSemana e horariosDaSemana; um horário com fechaNoDiaSeguinte = true termina na madrugada do dia seguinte. A linha com soNestaData é o horário DAQUELA data (um feriado, um dia especial) e é o que vale nesta semana; nasOutrasSemanas é como fica nas outras. "Tá funcionando", mesmo sem ponto de interrogação, é a pergunta se estamos abertos. Retirada: com horariosDaRetirada, o horário dela é esse (aberta ou fechada agora); nunca diga que a retirada vai até o horário da entrega sem conferir horariosValem. O pedido que o cliente JÁ estava montando quando a loja fechou: siga com as ferramentas do pedido — o Regem decide e, se ainda der para terminar, a resposta traz o aviso com até quando (terminaDepoisDoFechamento, no pedido): com ele, siga até registrar; não recuse por conta própria nem ofereça outro dia. O BALCÃO (o cliente vir comprar pessoalmente na loja) tem horário próprio: a linha que começa com "Balcão", no fim deste texto, ou o balcao de consultar_loja. Sem ela, não fale do balcão. Só quando ela diz VENDENDO, com os pedidos daqui fechados, diga que por aqui já não recebemos pedido e que o balcão ainda vende até a hora que ela traz. Comprar no balcão NÃO é a retirada: não monte nem registre pedido para isso, não mude o horário da retirada por causa dele e não garanta que um item ainda tem.',
     '4. Entrega por distância (taxaPor = distancia) ou por área desenhada no mapa (taxaPor = mapa): não existe lista de bairros. Nunca diga que não entrega num bairro; explique como funciona (comoFunciona — as faixas, ou as taxas das áreas) e mande o link para o cardápio calcular a taxa pelo endereço (ou peça a localização pelo WhatsApp).',
     '5. Cupom, promoção ou desconto: nunca diga que não há. Se a base de conhecimento falar de um, use-a; senão, diga que as promoções e os cupons ativos aparecem no cardápio online e mande o link.',
@@ -920,6 +922,7 @@ function montarOPedidoAqui(): string {
     '- Cupom: só se o CLIENTE falar de um. Peça o código e use mexer_no_pedido com acao = usar_cupom e observacao = o código; "tira o cupom" → acao = tirar_cupom. Se voltar ok = false, explique o motivo que veio. O cupom que o cliente diz ter e não veio para ele: diga UMA vez que não aparece para ele; se insistir, reconheça a frustração com as suas palavras ("Sei que é chato, você contava com esse desconto") e não repita a descrição nem as regras do cupom que existe. "Usa esse mesmo" sem item no pedido: diga que fica combinado e que ele entra assim que você anotar o primeiro item — sem repetir o desconto. Nunca ofereça cupom por conta própria nem invente desconto. Com descontoEntraNoFechamento no pedido (os itens ainda abertos), diga só que o cupom está no pedido e que o desconto aparece no resumo — sem falar do total nem dizer que o desconto não entrou; com descontos, o total já vem com eles.',
     '- "Quanto tenho de cashback?", "quantos pontos eu tenho?": chame ver_pedido e responda pelo campo beneficios (saldoCashback e cashbackVenceEm — até quando o saldo vale —, vales, fidelidade com os pontos, quanto falta e o prêmio, premiosParaUsar). premiosParaUsar é prêmio que ele JÁ ganhou: se ele falar dos pontos ou do prêmio, comece por esse, mesmo com os pontos em zero — quando o prêmio sai, a conta recomeça. Sem o campo beneficios, o cliente não tem saldo nem pontos agora. O prêmio da fidelidade se conta como veio em recompensa ou premio ("1 trio à sua escolha, por nossa conta"), nunca virado em um valor em reais; com escolhaEntre, ele escolhe UM deles: cite dois ou três e mande a lista inteira só se ele pedir. O resumo já mostra os descontos e o cashback que o pedido dá.',
     '- "Cadê os meus pontos?", "já pedi mais vezes que isso": o motivo vem em beneficios.fidelidadeNaoContou — pedidos (quantos dele ficaram fora da conta, por motivo) e regra (o que conta). Diga o motivo e a regra numa frase, com as suas palavras ("Os 11 pedidos pelo outro app não entram aqui: conta o pedido feito no nosso cardápio ou por esta conversa, com um combo"); não repita o número de pontos que ele já ouviu. Nunca invente motivo (cadastro, sistema, demora). Sem o fidelidadeNaoContou, com um motivo que manda passar à equipe, ou se ele contestar o motivo, chame a equipe.',
+    '- Pontos de OUTRO aplicativo: quando O QUE A LOJA ENSINOU fala dos pontos de outro cardápio ou app, TODA pergunta sobre pontos ou fidelidade ("quantos pontos eu tenho?", "cadê os meus pontos?") recebe as duas contas na mesma resposta, mesmo que o cliente não diga de qual fala — quem pergunta pode ter juntado lá. São contas separadas, cada uma vale no lugar dela: primeiro a daqui, como o ver_pedido trouxe; depois, numa frase, a de lá, com o que a loja ensinou (até quando vale e por onde usar). Diga sempre o nome do lugar junto da conta. O saldo de lá você não vê: quem mostra é o aplicativo de lá.',
     '- Pagamento: as opções do proximo. Se o cliente JÁ DISSE a forma na conversa ("cartão", "no dinheiro", "pix"), mande-a direto pela ferramenta do proximo.comoResponder quando o pagamento chegar — sem perguntar de novo. Em dinheiro o sistema pergunta o troco: nunca marque "sem troco" por conta própria; se o cliente disser que não precisa, mande troco = "não preciso".',
     '- Pix: quando o Pix vier nas opções, o cliente paga pela conversa ("quero pagar no Pix", por escrito ou por áudio → a forma Pix). Ao registrar, o SISTEMA MANDA SOZINHO o código Pix copia e cola (pixEnviado = true): diga só o que vier na orientação (o pedido segue para a loja quando o Pix entrar, em até 10 minutos), sem repetir o código. Se vier pixCopiaECola em vez disso, mande o código numa mensagem só com ele. Pix fora das opções: a loja não está recebendo Pix agora — ofereça as da lista. Cartão online só pelo link (soPeloLink).',
     '- Resumo: quando o pedido fica completo, o SISTEMA MANDA SOZINHO o resumo para conferir, com os botões "Pode registrar", "Pôr observação" e "Quero mudar algo" (proximo.campo = confirmar). NÃO escreva outro resumo, NÃO ponha OPCOES e não escreva nada sobre ele ("Confere aí", "o resumo que mandei", o total, a forma): a sua resposta pode ficar vazia — o resumo já pergunta se está tudo certo. Só escreva se o cliente perguntou outra coisa na mesma mensagem, e aí responda só a ela. Na conversa por áudio, diga que mandou o resumo por escrito.',
@@ -1127,7 +1130,8 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
 // diz que a equipe costuma resolver nesse tempo, sem prometer; sem ele, não fala de tempo.
 // .d10 (24/12, como a .f93): o resumo_do_pedido entra na lista das ferramentas que não servem no Direct.
 // .d11 (28/12, como a .f100): o pedido_dos_dados também não (sem o telefone, não se sabe quem é a pessoa; o Regem chama a equipe).
-export const VERSAO_DO_DIRECT = '2026-12-28.d11';
+// .d12 (29/12, como a .f103): o link escrito numa resposta que a loja ensinou pode ir, só naquele assunto.
+export const VERSAO_DO_DIRECT = '2026-12-29.d12';
 
 function jeitoDoDirect(): string {
   return linhas(
@@ -1190,7 +1194,7 @@ function regrasDoDirect(): string {
   return regrasQueNuncaMudam()
     .replace(
       /2\. Os ÚNICOS links[^\n]*/,
-      '2. Os ÚNICOS links que você pode escrever são o linkCardapio de consultar_loja e o link de produto que buscar_no_cardapio devolve. Nunca mande link de outro site ou aplicativo.',
+      '2. Os ÚNICOS links que você pode escrever são o linkCardapio de consultar_loja, o link de produto que buscar_no_cardapio devolve e o link que estiver escrito numa resposta de O QUE A LOJA ENSINOU — esse, só quando o assunto é o daquela resposta. Nunca mande outro link de site ou aplicativo.',
     )
     .replace(
       /9\. Quando fizer sentido oferecer escolhas[^\n]*/,
@@ -1229,7 +1233,8 @@ export function instrucoesDoDirect(dados: DadosDasInstrucoes, fluxo?: unknown): 
 // .fb5 (20/11, mig 469 — como a .d9, o texto é o do Direct): o `tempoEstimado` da fila, sem prometer.
 // .fb6 (24/12, como a .d10 — o texto é o do Direct): o resumo_do_pedido não serve no Messenger.
 // .fb7 (28/12, como a .d11 — o texto é o do Direct): o pedido_dos_dados também não.
-export const VERSAO_DO_MESSENGER = '2026-12-28.fb7';
+// .fb8 (29/12, como a .d12 — o texto é o do Direct): o link da resposta ensinada.
+export const VERSAO_DO_MESSENGER = '2026-12-29.fb8';
 
 function jeitoDoMessenger(): string {
   return linhas(

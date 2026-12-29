@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { ehServidorLocal } from '../../common/modo';
+import { enderecosDoTexto, soLinksDaLoja } from '../whatsapp/links-do-robo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -126,7 +127,7 @@ export const TITULO_DO_CONHECIMENTO = 'O QUE A LOJA ENSINOU (respostas corrigida
 
 /** A regra dos números — a resposta ensinada dá o JEITO de responder, nunca o valor (a tela promete isto: V39). */
 export const REGRA_DOS_NUMEROS =
-  '- Preço, taxa, prazo e horário vêm SEMPRE das ferramentas (o cadastro da loja), mesmo que a resposta ensinada traga um valor: a resposta ensinada dá o jeito de responder, não o número. Se um número daqui for diferente do que a ferramenta trouxer, vale o da ferramenta.';
+  '- Preço, taxa, prazo e horário vêm SEMPRE das ferramentas (o cadastro da loja), mesmo que a resposta ensinada traga um valor: a resposta ensinada dá o jeito de responder, não o número. Se um número daqui for diferente do que a ferramenta trouxer, vale o da ferramenta. A data que nenhuma ferramenta traz (até quando vale um aviso da loja) vai como a loja escreveu, e o link escrito numa resposta daqui vai inteiro, sem mudar nada — no canal em que você pode mandar link.';
 
 const CABECA_DO_CONHECIMENTO = [
   TITULO_DO_CONHECIMENTO,
@@ -172,7 +173,41 @@ export function blocoDoConhecimento(itens: ReadonlyArray<Pick<ItemDoConhecimento
   return linhas.join('\n');
 }
 
+/**
+ * Os links que a loja escreveu nas RESPOSTAS ensinadas, tirados do texto das instruções (as linhas "Responda: …" da seção). A
+ * pergunta não conta: o cliente cita qualquer endereço.
+ */
+export function linksEnsinados(instrucoes: string | null | undefined): string[] {
+  const t = String(instrucoes ?? '');
+  const i = t.indexOf(TITULO_DO_CONHECIMENTO);
+  if (i < 0) return [];
+  const secao = t.slice(i).split(/\n\s*\n/)[0];
+  return [...new Set(secao.split('\n').filter((l) => /^\s+Responda: /.test(l)).flatMap(enderecosDoTexto))];
+}
+
 // ───────────────────────── o banco ─────────────────────────
+
+/**
+ * A trava do envio (`soLinksDaLoja`) com o que a loja ensinou: o link que ela escreveu numa resposta sai como está. O banco só é
+ * lido quando a trava ia trocar um link — a resposta comum não paga a consulta. A leitura que falha mantém a trava de sempre.
+ */
+export async function soLinksDaLojaOuEnsinados(
+  db: any,
+  tenantId: string,
+  texto: string,
+  linkDaLoja: string,
+  outrosPermitidos: (string | null | undefined)[] = [],
+): Promise<{ texto: string; trocados: number }> {
+  const semEnsinados = soLinksDaLoja(texto, linkDaLoja, outrosPermitidos);
+  if (!semEnsinados.trocados) return semEnsinados;
+  try {
+    const ensinados = (await itensParaAsInstrucoes(db, tenantId)).flatMap((i) => enderecosDoTexto(i.resposta));
+    return ensinados.length ? soLinksDaLoja(texto, linkDaLoja, outrosPermitidos, ensinados) : semEnsinados;
+  } catch (e: any) {
+    logger.warn(`links ensinados não lidos (empresa ${tenantId}; vale só o link do cardápio): ${e?.message ?? e}`);
+    return semEnsinados;
+  }
+}
 
 const linhasDe = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString());

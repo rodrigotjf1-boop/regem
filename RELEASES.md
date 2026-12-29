@@ -35,6 +35,10 @@
   **Da nuvem, vale com o deploy do merge:** Relatórios › Turnos, para o presidente: o faturamento do turno e as vendas uma a uma, que não saem na impressão do fechamento.
   O faturamento usa as vendas que a loja já manda à nuvem: não espera a versão nova.
 
+- **O link que a loja ensina ao atendente, e os pontos de outro aplicativo (29/12; sem migration; instruções do atendente .f103, .d12 e .fb8) —
+  depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) o link escrito numa resposta ensinada sai como a loja escreveu (antes era trocado pelo do
+  cardápio), só aquele endereço; (2) os pontos de outro aplicativo são tratados como outra conta, nunca somados aos do Regem; (3) o cliente que pergunta do código de
+  entrega do resumo ouve que é para o entregador; (4) a avaliação passa a ler a fala com o botão de localização. Nada para o servidor da loja.
 - **O prêmio que o cliente já ganhou, e a resposta que não aparecia no teste do atendente (29/12; sem migration; instruções do atendente .f102) —
   depois do `.exe` 1.30.24.** **Da nuvem, vale com o deploy do merge:** (1) quem completou os pontos da fidelidade e tem o prêmio pronto ouve do prêmio, e não "0 de
   10" (os pontos recomeçam quando o prêmio sai); (2) Atendimento › Testar o atendente: a tela segue lendo depois do aviso de ferramenta e mostra a resposta; (3) a correção de

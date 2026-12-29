@@ -68,6 +68,14 @@ describe('como o atendente responde', () => {
     expect(t).toContain('é com a equipe');
   });
 
+  // ERR-2088 (29/12/2026): "o código 4158 é pro entregador?" ouviu "não encontrei o nº 4158 neste telefone".
+  it('o código de entrega do resumo: diz de qual pedido é e que vai ao entregador na chegada', () => {
+    const t = comoResponderPeloNumero('codigo_de_entrega', 'Nº 31', '4158');
+    expect(t).toContain('4158 é o CÓDIGO DE ENTREGA do pedido Nº 31');
+    expect(t).toContain('informa esse código ao entregador, só quando o pedido chegar');
+    expect(t).not.toContain('Não achei');
+  });
+
   it('sem o nome e com o nome que não confere: nunca diz se o pedido existe, nem fala de outro pedido no lugar', () => {
     for (const d of ['pedir_o_nome', 'nome_nao_confere'] as const) {
       const t = comoResponderPeloNumero(d, 'Nº 98');

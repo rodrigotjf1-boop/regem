@@ -9,6 +9,7 @@ import {
   blocoDoConhecimento,
   lerMudancaDoItem,
   lerNovoItem,
+  linksEnsinados,
 } from './conhecimento-do-atendente';
 import { instrucoesDoDirect, instrucoesDoRobo, VERSAO_DO_DIRECT, VERSAO_INSTRUCOES } from './robo-instrucoes';
 import { blocoDasInstrucoes } from './assuntos-do-atendente';
@@ -91,6 +92,21 @@ describe('a seção "O QUE A LOJA ENSINOU"', () => {
     expect(REGRA_DOS_NUMEROS).toContain('Preço, taxa, prazo e horário vêm SEMPRE das ferramentas');
     expect(REGRA_DOS_NUMEROS).toContain('mesmo que a resposta ensinada traga um valor: a resposta ensinada dá o jeito de responder, não o número');
     expect(t).not.toContain('\n\n'); // a seção é UMA parte das instruções (as partes se separam por linha em branco)
+  });
+
+  // ERR-2086 (29/12/2026): a data que só a loja sabe e o link que ela escreveu vão como estão.
+  it('a data que nenhuma ferramenta traz e o link da resposta vão como a loja escreveu; os links saem só das respostas', () => {
+    expect(REGRA_DOS_NUMEROS).toContain('A data que nenhuma ferramenta traz');
+    expect(REGRA_DOS_NUMEROS).toContain('o link escrito numa resposta daqui vai inteiro, sem mudar nada — no canal em que você pode mandar link');
+    const ANTIGO = 'https://pedido.outrocardapio.ai/loja/burger-da-praca';
+    const bloco = blocoDoConhecimento([
+      item('outro', 'posso pedir por https://goomer.app/x?', `Para usar os pontos de lá, é por aqui: ${ANTIGO}. Valem até 15/01.`, '2026-12-29T10:00:00Z'),
+      item('entrega', 'demora?', 'Uns 40 min.', '2026-12-29T10:00:00Z'),
+    ]);
+    const instrucoes = `ANTES\n  Responda: https://nada.com.br/a\n\n${bloco}\n\nDEPOIS\n  Responda: https://nada.com.br/b`;
+    expect(linksEnsinados(instrucoes)).toEqual([ANTIGO]);
+    expect(linksEnsinados('sem a seção')).toEqual([]);
+    expect(linksEnsinados(null)).toEqual([]);
   });
 
   it('passando do teto (~6.000 letras): entram os MAIS NOVOS; o mais velho sai primeiro', () => {

@@ -1433,6 +1433,24 @@ export class WhatsappService {
       const [{ ordem: _o, maisRecente: _m, ...p }] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, deste.linhas));
       return { ...base, achado: p, achadoPor: 'deste_telefone', comoResponder: comoResponderPeloNumero('deste_telefone', referenciaDoPedido(p, dito.texto)) };
     }
+    // O CÓDIGO DE ENTREGA de um pedido em andamento deste telefone (ERR-2088): "o código 4158 é pro entregador?" — o resumo o mostra.
+    const doCodigo = await this.db
+      .select(this.colunasDoPedidoParaORobo())
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, cfg.tenantId),
+          eq(pedidoExterno.codigoEntrega, dito.texto),
+          sql`${pedidoExterno.status} not in ('entregue', 'concluido', 'cancelado')`,
+          doTelefone,
+        ),
+      )
+      .orderBy(desc(pedidoExterno.criadoEm))
+      .limit(1);
+    if (doCodigo.length) {
+      const [{ ordem: _o, maisRecente: _m, ...p }] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, doCodigo));
+      return { ...base, achado: p, achadoPor: 'codigo_de_entrega', comoResponder: comoResponderPeloNumero('codigo_de_entrega', referenciaDoPedido(p, dito.texto), dito.texto) };
+    }
     // OUTRO telefone: o nome que o cliente disse vale mais que o do perfil; sem nenhum dos dois, nem procura (a resposta é a
     // mesma). O nome entra em cada etapa — o pedido de outra pessoa com o mesmo código não segura a busca da senha.
     const nomes = [procura.nome, procura.nomeDoPerfil].map((n) => String(n ?? '').trim().slice(0, 80)).filter(Boolean);

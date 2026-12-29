@@ -157,7 +157,10 @@ export function saidaDaGraph(url: string, corpo: unknown): SaidaDaAvaliacao {
       return { tipo: 'link', numero, texto: `${foto}${corpoDela}\n[${String(p?.display_text ?? '')}] ${String(p?.url ?? '')}`.trim(), em };
     }
     if (i?.type === 'flow') return { tipo: 'formulario', numero, texto: `${corpoDela}\n[${String(i?.action?.parameters?.flow_cta ?? '')}]`.trim(), em };
-    return { tipo: 'outro', numero, texto: corpoDela || null, em };
+    // O botão "Enviar localização" (`location_request_message`) caía no "outro" e a fala sumia da conversa avaliada: a juíza via "(não
+    // respondeu)" (D6 da rodada da .f102, ERR-2089). O interativo que ainda não se conhece também entra, com o texto dele.
+    if (i?.type === 'location_request_message') return { tipo: 'localizacao', numero, texto: `${corpoDela}\n[Enviar localização]`.trim(), em };
+    return corpoDela ? { tipo: 'texto', numero, texto: corpoDela, em } : { tipo: 'outro', numero, texto: null, em };
   }
   if (j?.type === 'audio') return { tipo: 'audio', numero, texto: '[o atendente mandaria um áudio]', em };
   if (j?.type === 'image') return { tipo: 'imagem', numero, texto: String(j?.image?.caption ?? '') || '[imagem]', em };
