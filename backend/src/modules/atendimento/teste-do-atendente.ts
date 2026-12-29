@@ -81,9 +81,17 @@ export function lerTextoDoCliente(dto: unknown): string {
   return t;
 }
 
-/** A tela espera a resposta do robô? A última fala é do "cliente" e tem menos de 90 s (pelo relógio do banco). */
-export function esperandoResposta(mensagens: ReadonlyArray<{ autor: string; criadoEm: string }>, agora: Date): boolean {
-  const ultima = mensagens[mensagens.length - 1];
+/**
+ * A tela espera a resposta do robô? A última fala é do "cliente" e tem menos de 90 s (pelo relógio do banco). A linha que uma
+ * FERRAMENTA deixa no meio da resposta ("no teste o pedido não é montado", "chamaria a equipe") não é a resposta: a tela segue lendo
+ * (ERR-2080 — ela parava ali, e o texto do atendente, que chegava 3 segundos depois, nunca aparecia). Encerram: a fala do robô, a
+ * linha sem `simulado` (não recebeu, ficou calado, só reagiu) e a trava da plataforma, que já é o desfecho.
+ */
+export function esperandoResposta(mensagens: ReadonlyArray<{ autor: string; criadoEm: string; simulado?: { tipo: string } | null }>, agora: Date): boolean {
+  const doMeio = (m: { autor: string; simulado?: { tipo: string } | null }) => m.autor === 'sistema' && !!m.simulado && m.simulado.tipo !== 'plataforma';
+  let i = mensagens.length - 1;
+  while (i >= 0 && doMeio(mensagens[i])) i--;
+  const ultima = mensagens[i];
   if (!ultima || ultima.autor !== 'cliente') return false;
   const idade = agora.getTime() - new Date(ultima.criadoEm).getTime();
   return idade < ESPERA_DA_RESPOSTA_MS;

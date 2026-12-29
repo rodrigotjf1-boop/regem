@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -22,6 +23,7 @@ import { custoForaDaFaixa } from '../../common/custo-fora-da-faixa';
 import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { autorizarComTentativas } from '../../common/senha-com-tentativas';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import { COLUNAS_DA_LINHA, LinhaDoRazao, cadeiasDoDocumento, estadoDaCadeia, lerLinha } from '../../common/cadeia-da-correcao';
 import { FUSO_OPERACAO, dataNoFusoDaLoja, somarDias } from '../../common/data';
@@ -222,6 +224,8 @@ class PreviaFeita extends Error {
 
 @Injectable()
 export class MovimentacoesService {
+  private readonly logger = new Logger('MovimentacoesService');
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
@@ -1058,7 +1062,7 @@ export class MovimentacoesService {
 
     let resultado: any;
     try {
-      resultado = await this.db.transaction(async (tx) => {
+      resultado = await this.naTransacao(async (tx) => {
         await travarInsumos(tx, tenantId, [achado.item]);
         const cadeia = await this.lerCadeia(tx, tenantId, achado.raiz);
         const est = estadoDaCadeia(achado.raiz, cadeia);
@@ -1333,6 +1337,16 @@ export class MovimentacoesService {
     return resultado;
   }
 
+  /**
+   * A transação de uma correção, refeita se o banco a derrubar num impasse (V93, ERR-2082): cada linha tem o id da chave da intenção,
+   * tudo volta junto na queda e o aviso ao resto do sistema só sai depois do commit. Sem isto, uma venda no mesmo instante virava erro.
+   */
+  private naTransacao<T>(fn: (tx: any) => Promise<T>): Promise<T> {
+    return repetirNoImpasse(() => this.db.transaction(fn), {
+      aoRepetir: (n, e) => this.logger.warn(`correção do estoque: impasse na tentativa ${n}, repetindo (${(e as Error)?.message ?? e})`),
+    });
+  }
+
   /** O saldo ANTES da posição da raiz, sem as linhas da cadeia (a base do acerto pelo saldo contado). */
   private async saldoAntesDaRaiz(tx: any, tenantId: string, raiz: LinhaDoRazao, loja: string | null): Promise<number> {
     const [s] = rows(
@@ -1460,7 +1474,7 @@ export class MovimentacoesService {
 
     let resultado: any;
     try {
-      resultado = await this.db.transaction(async (tx) => {
+      resultado = await this.naTransacao(async (tx) => {
         const cab = await this.cabecalhoDoDocumento(tx, tenantId, doc, true);
         if (!cab) throw naoAchou();
         const documento = { tipo: doc.tipo, id: doc.id, nome: cab.nome };
@@ -1818,7 +1832,7 @@ export class MovimentacoesService {
 
     let resultado: any;
     try {
-      resultado = await this.db.transaction(async (tx) => {
+      resultado = await this.naTransacao(async (tx) => {
         await travarInsumos(tx, tenantId, [itemId]);
         const [ci] = rows(
           await tx.execute(sql`

@@ -41,6 +41,14 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
+  // .f102 (29/12/2026) — a rodada da .f101: "completei os pontos, quero o prêmio" ouvia "0 de 10" (ERR-2081).
+  it('.f102: o prêmio que o cliente já ganhou vem antes da conta dos pontos, que recomeça', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-29.f102').toBe(true);
+    expect(instrucoesDoRobo({ loja: 'Burger da Praça' }, '2').texto).toContain(
+      'premiosParaUsar é prêmio que ele JÁ ganhou: se ele falar dos pontos ou do prêmio, comece por esse, mesmo com os pontos em zero',
+    );
+  });
+
   // .f101 (29/12/2026) — a noite de 27/12 e a regra do dono dos 20 minutos para o cliente cancelar sozinho.
   it('.f101: a mudança que já entrou, a pedida logo depois do pedido, o cardápio a pedido, os 20 minutos e nada de inglês', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-29.f101').toBe(true);
