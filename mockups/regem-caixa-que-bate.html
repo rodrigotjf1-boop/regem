@@ -14,7 +14,9 @@
    QR Code. O colaborador confere pedindo visualização e confirmação do dono (…) esse pagamento, como vai direto na conta do dono, não
    entra no caixa para cálculo."
    Vistas: (1) O que achei; (2) Finalizar e pagar; (3) Fechar o turno; (4) Relatórios › Turnos; (5) Pix transferido; (6) O dono confere;
-   (7) Notas e decisões (FT-1 a FT-6 e PX-1 a PX-8). */
+   (7) Notas e decisões (FT-1 a FT-9 e PX-1 a PX-8).
+   Versão 2 (27/12/2026), pedido do dono: "o importante é essa soma bater a soma das vendas, somando a abertura, o caixa bater zerado,
+   sem diferença; isso considerando os casos de suprimento ou sangria". As sangrias com tipo: regem-sangrias-e-gastos.html. */
 :root{
   --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
   --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
@@ -209,7 +211,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <body>
 <header class="proto">
   <strong>Protótipo · o caixa que bate e o Pix transferido</strong>
-  <span class="obs">versão 1 · 27/12/2026 · segue com as recomendadas · nada aqui fala com o Regem</span>
+  <span class="obs">versão 2 · 27/12/2026 · segue com as recomendadas · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="finalizar">Finalizar e pagar</button>
@@ -301,18 +303,25 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="ctl"><span>A tela:</span>
       <button type="button" data-grupo="passo" data-valor="contar">contando</button>
       <button type="button" data-grupo="passo" data-valor="fim">depois de confirmar</button></div>
+    <div class="ctl" data-mostra="passo:fim"><span>O turno:</span>
+      <button type="button" data-grupo="deu" data-valor="bateu">bateu</button>
+      <button type="button" data-grupo="deu" data-valor="faltou">faltou</button></div>
+    <div class="ctl" data-mostra="passo:contar"><span>O que foi digitado:</span>
+      <button type="button" data-grupo="zero" data-valor="nao">os valores</button>
+      <button type="button" data-grupo="zero" data-valor="sim">zero em tudo</button></div>
   </div>
   <div class="dlg-fixo">
     <div class="dlg" role="dialog" aria-labelledby="fec-t" data-mostra="passo:contar">
       <h3 id="fec-t">Fechar turno 01</h3>
       <p class="mini" style="margin-top:0">Conte cada forma e informe o valor. A comparação aparece depois de confirmar.</p>
-      <span class="campo">Dinheiro na gaveta</span><span class="inp" style="display:flex;align-items:center">850,00</span>
+      <span class="campo">Dinheiro na gaveta</span><span class="inp" style="display:flex;align-items:center"><span data-mostra="zero:nao">850,00</span><span data-mostra="zero:sim">0,00</span></span>
+      <p class="mini" style="margin:4px 0 0">Tudo o que está nela, com o troco da abertura.</p>
       <span class="campo">Como a maquininha mostrou os valores?</span>
       <div class="opcoes" role="group" aria-label="Como a maquininha mostrou os valores">
         <span class="op" data-on="maq:junto">Um total só</span><span class="op" data-on="maq:separado">Cartão, Pix e Voucher separados</span>
       </div>
       <div data-mostra="maq:junto">
-        <span class="campo">Total da maquininha</span><span class="inp" style="display:flex;align-items:center">750,00</span>
+        <span class="campo">Total da maquininha</span><span class="inp" style="display:flex;align-items:center"><span data-mostra="zero:nao">750,00</span><span data-mostra="zero:sim">0,00</span></span>
         <p class="mini" style="margin:4px 0 0">Cartão, Pix e Voucher juntos.</p>
       </div>
       <div data-mostra="maq:separado">
@@ -325,18 +334,33 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <span style="font-weight:500">Pix e Voucher ficaram em branco.</span>
         <div class="acoes-l" style="margin:4px 0 0"><button type="button" class="bt-a pri">Sim, é o total da maquininha</button><button type="button" class="bt-a">Não, vou contar</button><button type="button" class="bt-a">Fechar sem contar Pix e Voucher</button></div>
       </div>
+      <div class="travado" data-mostra="zero:sim" style="margin-top:12px">
+        <b>Zero em tudo. O turno foi contado?</b>
+        <span style="font-weight:500">Este turno tem o que contar. Sem contar, ele fica como "não conferido", e não como falta.</span>
+        <div class="acoes-l" style="margin:4px 0 0"><button type="button" class="bt-a pri">Voltar e contar</button><button type="button" class="bt-a">Fechar sem contar</button><button type="button" class="bt-a">É zero mesmo</button></div>
+      </div>
       <p class="resumo" style="margin-top:12px">Pix transferido neste turno: <b style="min-width:0">1 venda</b>. Foi direto para a conta do dono e não entra na contagem.</p>
       <div class="bts" style="margin-top:12px"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Fechar turno</button></div>
     </div>
 
     <div class="dlg" role="dialog" aria-labelledby="fim-t" data-mostra="passo:fim">
-      <h3 id="fim-t" style="color:var(--ok)">Turno encerrado ✓</h3>
+      <h3 id="fim-t">Turno 01 encerrado</h3>
+      <div data-mostra="deu:bateu" style="background:var(--ok-bg);color:var(--ok);border-radius:12px;padding:14px;text-align:center"><b style="font-family:var(--display);font-size:22px;display:block">O caixa bateu</b><span class="ped-v">diferença R$ 0,00</span></div>
+      <div data-mostra="deu:faltou" style="background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:14px;text-align:center"><b style="font-family:var(--display);font-size:22px;display:block">Faltaram R$ 30,00</b><span style="font-weight:600">acima do limite de R$ 5,00: a gestão foi avisada</span></div>
+      <table class="tabela-fluxo" style="margin-top:10px"><tbody>
+        <tr><td>Troco da abertura</td><td class="ped-v" style="text-align:right">R$ 200,00</td></tr>
+        <tr><td>Vendas do turno</td><td class="ped-v" style="text-align:right">R$ 1.420,00</td></tr>
+        <tr><td>Suprimentos</td><td class="ped-v" style="text-align:right">+R$ 40,00</td></tr>
+        <tr><td>Sangrias</td><td class="ped-v" style="text-align:right">−R$ 60,00</td></tr>
+        <tr><td><b>Tinha de ter</b></td><td class="ped-v" style="text-align:right"><b>R$ 1.600,00</b></td></tr>
+        <tr><td><b>Foi contado</b></td><td class="ped-v" style="text-align:right"><b><span data-mostra="deu:bateu">R$ 1.600,00</span><span data-mostra="deu:faltou">R$ 1.570,00</span></b></td></tr>
+      </tbody></table>
+      <span class="campo">Por forma</span>
       <div class="linhas">
-        <div class="lin"><div><b>Dinheiro</b><small>contado R$ 850,00 · esperado R$ 900,00</small></div><b class="ped-v" style="color:var(--crit)">−R$ 50,00</b></div>
-        <div class="lin"><div><b>Maquininha</b><small>Cartão, Pix e Voucher · contado R$ 750,00 · esperado R$ 700,00</small></div><b class="ped-v" style="color:var(--warn)">+R$ 50,00</b></div>
-        <div class="lin" style="background:var(--bg)"><div><b>Total</b><small>contado R$ 1.600,00 · esperado R$ 1.600,00</small></div><b class="ped-v" style="color:var(--ok)">R$ 0,00</b></div>
+        <div class="lin"><div><b>Dinheiro</b><small>contado <span data-mostra="deu:bateu">R$ 850,00</span><span data-mostra="deu:faltou">R$ 820,00</span> · esperado R$ 900,00</small></div><b class="ped-v"><span data-mostra="deu:bateu">−R$ 50,00</span><span data-mostra="deu:faltou">−R$ 80,00</span></b></div>
+        <div class="lin"><div><b>Maquininha</b><small>Cartão, Pix e Voucher · contado R$ 750,00 · esperado R$ 700,00</small></div><b class="ped-v">+R$ 50,00</b></div>
       </div>
-      <p class="resumo" style="margin-top:10px"><b style="min-width:0">O turno bateu no total.</b> R$ 50,00 parecem ter sido registrados em Dinheiro e pagos na maquininha.</p>
+      <p class="mini" data-mostra="deu:bateu">R$ 50,00 parecem ter sido registrados em Dinheiro e pagos na maquininha. Não muda o total.</p>
       <p class="mini">Fora do caixa: Pix transferido, R$ 80,00 em 1 venda.</p>
       <div class="bts" style="margin-top:12px"><button type="button" class="bt-a pri">Concluir</button></div>
     </div>
@@ -437,6 +461,10 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="dec"><h3>FT-5 · Os turnos já fechados</h3><ol><li>Ficam como estão, com a leitura na gaveta. <span class="rec">recomendada</span></li><li>Regravar os fechamentos antigos. Fechamento é registro: não se muda depois.</li></ol></div>
     <div class="dec"><h3>FT-6 · Os 59 pedidos que entraram como dinheiro</h3><ol><li>Ficam como estão. <span class="rec">recomendada</span> Alguém pode ter mesmo pago em dinheiro na porta.</li><li>Trocar pela forma do pedido.</li></ol></div>
 
+    <div class="dec"><h3>FT-7 · O que o fechamento mostra primeiro</h3><ol><li>O total do turno: a abertura, as vendas, os suprimentos e as sangrias contra tudo o que foi contado. As formas vêm embaixo, sem cor de erro. <span class="rec">recomendada</span> <span class="dono">pedido do dono</span></li><li>Forma por forma, como antes.</li></ol></div>
+    <div class="dec"><h3>FT-8 · Quando a gestão é avisada</h3><ol><li>Só quando o total passa do limite da loja. A troca entre formas fica na auditoria. <span class="rec">recomendada</span></li><li>Também quando uma forma passa do limite.</li></ol></div>
+    <div class="dec"><h3>FT-9 · Zero digitado em tudo</h3><ol><li>Perguntar se o turno foi contado. Sem contar, fica "não conferido". <span class="rec">recomendada</span></li><li>Aceitar como falta do turno inteiro.</li></ol></div>
+
     <h2>O Pix transferido, com a recomendada primeiro</h2>
     <div class="dec"><h3>PX-1 · Como entra no caixa</h3><ol><li>Fora da conta e da contagem do turno, com uma linha à parte. A venda conta no faturamento e na nota. <span class="rec">recomendada</span> <span class="dono">pedido do dono</span></li></ol></div>
     <div class="dec"><h3>PX-2 · O dono ainda não respondeu</h3><ol><li>A venda fecha e fica "Esperando você". <span class="rec">recomendada</span></li><li>A venda espera. De madrugada, a fila para.</li></ol></div>
@@ -461,7 +489,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 </main>
 <script>
 (() => {
-  const estado = { vista: 'achei', era: 'cartao', porta: 'igual', maq: 'junto', branco: 'nao', passo: 'contar', conf: 'sim', viu: 'sim', lst: 'com', fin: 'debito' };
+  const estado = { vista: 'achei', era: 'cartao', porta: 'igual', maq: 'junto', branco: 'nao', passo: 'contar', conf: 'sim', viu: 'sim', lst: 'com', fin: 'debito', deu: 'bateu', zero: 'nao' };
   const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
     const [g, v] = c.split(':');
     return v.split('|').includes(estado[g]);

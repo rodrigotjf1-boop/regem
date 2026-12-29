@@ -9,8 +9,13 @@ import { diaDaSemana, diasEntre, eventosDaRegra } from '../perfil-cliente/calend
 // antes (a loja muda para 3 ou 7), puxado para trás até cair num dia com gente trabalhando. A gravação da câmera não tem prazo da
 // lei: vale o dia em que o gravador apaga por cima, menos 1. "Hoje" é sempre o dia da LOJA (V46), nunca o do servidor.
 
+/** Onde tudo isto fica, como o menu diz. */
+export const ONDE_FICAM = 'Configurações › Dados e câmeras';
+
 /** Os dias da lei para responder a quem pede os dados (LGPD, art. 19). O dobro da empresa pequena tem exceções: não conta. */
 export const DIAS_DA_LEI = 15;
+/** Quantos dias o pedido feito, ou o caso com os passos prontos, segue à vista da gerência (e na conversa com o Mister). */
+export const DIAS_NA_GERENCIA = 30;
 /** Os dias de folga antes do último que a loja pode escolher, e o de fábrica. */
 export const FOLGAS: readonly number[] = [3, 5, 7];
 export const FOLGA_PADRAO = 5;
@@ -197,6 +202,10 @@ export interface EventoDoPrazo {
   faltam: number;
 }
 
+/** Do dia mais perto ao mais longe; no mesmo dia, o último antes do seguro. O caso de vazamento entra na mesma lista (`juntarEventos`). */
+export const compararEventos = (a: Pick<EventoDoPrazo, 'dia' | 'qual'>, b: Pick<EventoDoPrazo, 'dia' | 'qual'>): number =>
+  a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.qual === b.qual ? 0 : a.qual === 'ultimo' ? -1 : 1;
+
 /** "Os próximos dias": o dia seguro e o último de cada pedido aberto, de hoje até 14 dias à frente; no mesmo dia, o último antes. */
 export function proximosDias(l: readonly PedidoContado[], hoje: string): EventoDoPrazo[] {
   const e: EventoDoPrazo[] = [];
@@ -207,7 +216,7 @@ export function proximosDias(l: readonly PedidoContado[], hoje: string): EventoD
     }
   }
   // O `sort` é estável: no mesmo dia e no mesmo tipo, segue a ordem da lista.
-  return e.sort((a, b) => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.qual === b.qual ? 0 : a.qual === 'ultimo' ? -1 : 1));
+  return e.sort(compararEventos);
 }
 
 /** Como o pedido se fecha pela mão do presidente. Apagar, entregar a cópia e entregar a gravação têm o caminho deles, e fecham sozinhos. */

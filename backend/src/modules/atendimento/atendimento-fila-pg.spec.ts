@@ -324,7 +324,7 @@ descrever('fila da central de atendimento (Postgres)', () => {
       const estado = sorte(['fila', 'fila', 'pego', 'pego_antes', 'aguardando', 'com_alguem_sem_marca', 'aguardando_com_alguem']);
       const marca = em(Math.min(0, inicio + sorte([1, 10, 31, 50])));
       await chamado({
-        tipo: sorte(['humano', 'mudanca', 'avaliacao', 'erro', 'outro', 'vaga']),
+        tipo: sorte(['humano', 'mudanca', 'avaliacao', 'erro', 'outro', 'vaga', 'fora_da_area']),
         prioridade: sorte(['normal', 'normal', 'urgente']),
         nivel: sorte([null, null, 1, 2, 3, 4, 5]),
         sinais: sorte(SINAIS_GRAVADOS),

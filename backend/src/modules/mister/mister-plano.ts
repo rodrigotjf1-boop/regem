@@ -3,6 +3,8 @@ import { ehAcaoDaNota } from './mister-acoes-notas-compra';
 import { ehAcaoFiscal } from './mister-acoes-fiscal';
 import { ehAcaoDaConciliacao } from './mister-acoes-recebiveis';
 import { ehAcaoDoGoverno } from './mister-acoes-governo';
+import { ehAcaoDosDados, TEXTOS_DOS_DADOS_NO_MISTER } from './mister-acoes-dados';
+import { ehAcaoDosPrazos } from './mister-acoes-prazos';
 import { botoesDaProposta } from './mister-procedimentos';
 
 // VÁRIAS TAREFAS NUM PEDIDO (versão 7, V7c; decisões V7-1, V7-2 e V7-3; protótipo `mockups/regem-mister-v7.html`, "Várias
@@ -73,6 +75,10 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehAcaoDaConciliacao(passo.acao)) return { erro: `Passo ${i + 1}: a conciliação vai num pedido à parte, com o PIN de aprovação. Proponha os outros passos sem ela.` };
     // Certidões e caixas do governo (G3): a mensagem mostra o que vai ficar anotado, e a pessoa confere antes do toque.
     if (ehAcaoDoGoverno(passo.acao)) return { erro: `Passo ${i + 1}: as caixas do governo e o Diário vão num pedido à parte, com o botão "Anotar". Proponha os outros passos sem ele.` };
+    // Dados pessoais e câmeras da loja (CD4): a mensagem mostra o nome e o que houve, e a pessoa confere antes do toque.
+    if (ehAcaoDosDados(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DOS_DADOS_NO_MISTER.noPlano}` };
+    // Prazos das pessoas (D5): cada um é de uma pessoa ou de um mês, e a mensagem mostra as datas dele antes do toque ou do PIN.
+    if (ehAcaoDosPrazos(passo.acao)) return { erro: `Passo ${i + 1}: os prazos da equipe e a gorjeta vão num pedido à parte, com a confirmação deles. Proponha os outros passos sem ele.` };
     // A loja é uma só para o plano inteiro: um passo não escolhe outra.
     if (passo.loja !== undefined && passo.loja !== null && passo.loja !== '') return { erro: `Passo ${i + 1}: a loja vai no plano, não em cada passo.` };
     passos.push(passo);

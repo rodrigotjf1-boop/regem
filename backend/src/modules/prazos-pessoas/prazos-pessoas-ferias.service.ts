@@ -8,7 +8,9 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import type { DialogoDaAcao } from './dialogos-da-gaveta';
 import { CombinarFeriasDto, EscolhaDasFeriasDto } from './dto/prazos-pessoas.dto';
-import { avisoDeFeriasJuntas, dialogoDeCombinar, escolherAsFerias, semEscolha, type EscolhaDasFerias, type JeitoDasFerias, type SemEscolha } from './escolha-das-ferias';
+import {
+  avisoDeFeriasJuntas, dialogoDeCombinar, escolhaNaTela, escolherAsFerias, semEscolha, type EscolhaDasFerias, type JeitoDasFerias, type SemEscolha,
+} from './escolha-das-ferias';
 import { doMesmoToque, pedidoUsado } from './eventos.gravacao';
 import { combinarFerias, escalaDaChave } from './ferias.gravacao';
 import { diasDas } from './ferias-em-aberto';
@@ -81,8 +83,6 @@ class FeriasMudaram extends Error {
     super(message);
   }
 }
-
-const DIVIDIR = 'Dividir precisa do acordo da pessoa: uma parte de 14 dias ou mais, nenhuma menor que 5.';
 
 @Injectable()
 export class PrazosPessoasFeriasService {
@@ -172,11 +172,9 @@ export class PrazosPessoasFeriasService {
     // O dia que não serve não tem datas, nem o que avisar.
     const aviso = e.datas.length ? avisoDeFeriasJuntas(e.comeca!, e.dias, outras, visao.ajustes.feriasJuntas) : null;
     return {
-      ...tela,
-      periodo: { inicio: e.f.inicio, fim: e.f.fim, limite: e.f.limite, semData: e.f.semData, partes: e.f.partes.map((m) => ({ dias: diasDas(m), de: m.comeca, ate: m.termina })) },
-      jeitos: e.jeitos, dias: e.dias, sobreDividir: e.jeitos.length > 1 ? DIVIDIR : null, campo: e.campo, servem: e.servem, sobreOsDias: e.sobreOsDias, comeca: e.comeca,
-      resultado: mexe ? e.resultado : { ...e.resultado, texto: `${e.resultado.texto} Quem combina as férias de ${primeiroNome(x.p.nome)} é o presidente.` },
-      datas: e.datas, aviso, dialogo: e.pode ? dialogoDeCombinar(x.p, x.loja, e, await turnosNosDias(this.db, u.tenantId, id, e), aviso) : null,
+      ...tela, ...escolhaNaTela(e), aviso,
+      ...(mexe ? {} : { resultado: { ...e.resultado, texto: `${e.resultado.texto} Quem combina as férias de ${primeiroNome(x.p.nome)} é o presidente.` } }),
+      dialogo: e.pode ? dialogoDeCombinar(x.p, x.loja, e, await turnosNosDias(this.db, u.tenantId, id, e), aviso) : null,
     };
   }
 

@@ -11,6 +11,8 @@ import { ehAvisoDasCompras } from './mister-avisos-compras';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { leitorLigado } from '../vencimentos/leitor/leitor.regras';
+import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
+import { ehAvisoDaFiscalizacao } from './mister-avisos-fiscalizacao';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { ehAvisoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
@@ -20,6 +22,8 @@ import { governoDisponivel } from '../governo/governo.comum';
 import { comACaixaDoTrabalho, ehAvisoDoGoverno } from './mister-avisos-governo';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { ehAvisoDaSaude } from './mister-avisos-saude';
+import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
+import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -123,8 +127,8 @@ export class MisterAvisosConfigService {
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
       // Os avisos das notas de compra (N3), do fiscal do restaurante (FR4), das contas a pagar (C3), do leitor de documentos (LD3), da
-      // conciliação (CN5) e da agenda de obrigações (O3) só aparecem com a chave de cada um ligada (`NOTAS_SEFAZ`, `FISCAL_CONFERENCIA`,
-      // `CONTAS_CONFERIDAS`, `LEITOR_DE_PAPEIS`, `CONCILIACAO` e `AGENDA_OBRIGACOES`).
+      // conciliação (CN5), da agenda de obrigações (O3) e de quando o fiscal chega (QF1) só aparecem com a chave de cada um ligada (`NOTAS_SEFAZ`,
+      // `FISCAL_CONFERENCIA`, `CONTAS_CONFERIDAS`, `LEITOR_DE_PAPEIS`, `CONCILIACAO`, `AGENDA_OBRIGACOES` e `FISCALIZACAO`).
       avisos: tiposNaTela(contasConferidasLigada()).filter(
         (t) =>
           (!ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()) &&
@@ -132,12 +136,15 @@ export class MisterAvisosConfigService {
           (!ehAvisoDasCompras(t.tipo) || comprasProntasLigada()) &&
           (!ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()) &&
           (!ehAvisoDoLeitor(t.tipo) || leitorLigado()) &&
+          (!ehAvisoDaFiscalizacao(t.tipo) || fiscalizacaoLigada()) &&
           (!ehAvisoDaConciliacao(t.tipo) || conciliacaoDisponivel()) &&
           (!ehAvisoDaAgenda(t.tipo) || agendaObrigacoesLigada()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
           (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()) &&
           // Saúde e segurança (SS1): só com `SAUDE_E_SEGURANCA` ligada.
-          (!ehAvisoDaSaude(t.tipo) || saudeESegurancaDisponivel()),
+          (!ehAvisoDaSaude(t.tipo) || saudeESegurancaDisponivel()) &&
+          // Prazos das pessoas e gorjeta (D5): só com `PRAZOS_DAS_PESSOAS` ligada.
+          (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

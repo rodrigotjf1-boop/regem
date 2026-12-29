@@ -129,6 +129,7 @@ for (const origem of deFora) assert.ok(scriptSrc.includes(origem), `o programa d
 const connectSrc = completa.get('connect-src') ?? [];
 const RECEBEM_O_ENDERECO = new Map([
   ['src/app/c/[token]/layout.tsx', 'lida no servidor do Next, não no navegador'],
+  ['src/components/pagina-de-links/leitura.ts', 'lida no servidor do Next, não no navegador'],
   ['src/lib/conferencia-apps.ts', 'só a foto que casa com LEITURA_DIRETA_DE_FOTO (conferida aqui embaixo)'],
 ]);
 const leituras = { api: 0, fora: new Set(), prontas: new Map() };

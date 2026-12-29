@@ -9,6 +9,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { dataNoFuso, somarDias } from '../../common/data';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
@@ -263,7 +264,7 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       ]);
       expect(r.itens[4]).toMatchObject({ orgao: 'São Paulo · ICMS e dívida ativa', emAndamento: true, andamentoAte: '2026-12-28', modo: 'sempre', dependeAte: '2027-01-15' });
       expect(r).toMatchObject({ hoje: HOJE, empresa: 'Burger da Praça', total: 7, naoPrecisa: [], contador: { nome: 'Contabilidade Exemplo', temWhatsapp: true } });
-      expect(JSON.stringify(r)).not.toContain('99999');
+      expect(semSorteio(r)).not.toContain('99999');
       // Empatadas, a ordem é a de sempre, igual em toda empresa: quem está começando vê a federal primeiro.
       expect((await certidoes.listar(vera, null, {}, AGORA)).itens.map((i) => [i.nome, i.situacao])).toEqual([
         ['Certidão federal', 'faltando'], ['Certidão trabalhista', 'faltando'], ['Certidão da cidade', 'faltando'], ['Certidão do FGTS', 'pedir'], ['Certidão do estado', 'pedir'],
@@ -1018,10 +1019,10 @@ descrever('certidões e caixas do governo (Postgres)', () => {
     expect(new Set(linhas.map((l) => l.acao))).toEqual(
       new Set(['governo_certidao', 'governo_dependencia', 'governo_caixa', 'governo_diario', 'governo_tarefa', 'governo_ajustes', 'governo_advogado', 'governo_pin_errado']),
     );
-    const tudo = JSON.stringify(linhas);
+    const tudo = semSorteio(linhas);
     for (const segredo of [A, B, C, 'outubro', 'crédito', 'cidade.', '98888', 'escritorio.example', PIN, ERRADO, 'PRACA', 'Praça']) expect([segredo, tudo.includes(segredo)]).toEqual([segredo, false]);
     // O que aconteceu fica na trilha que só o presidente lê, sem o PIN e sem o texto da publicação.
-    const trilha = JSON.stringify(await q('select acao, detalhe from governo_evento where tenant_id = $1', [T]));
+    const trilha = semSorteio(await q('select acao, detalhe from governo_evento where tenant_id = $1', [T]));
     for (const segredo of [PIN, ERRADO, 'Fica intimada', '5511988880002']) expect([segredo, trilha.includes(segredo)]).toEqual([segredo, false]);
   });
 

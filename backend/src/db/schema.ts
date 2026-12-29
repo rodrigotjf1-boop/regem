@@ -1144,7 +1144,38 @@ export const lancamentoCaixa = pgTable('lancamento_caixa', {
   comandaId: uuid('comanda_id'), // venda que originou (p/ estorno no cancelamento)
   criadoPorId: uuid('criado_por_id'),
   conferencia: jsonb('conferencia'), // só no Pix transferido: { viuComprovante, donoConfirmou } (mig 638)
+  tipoSangriaId: uuid('tipo_sangria_id'), // só na sangria: o tipo escolhido no caixa (mig 640); a correção de `sangria_correcao` vence
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Os tipos de sangria da empresa (mig 640): gasto ou guardado, o grupo e se pede o texto. Só a nuvem escreve; desce para a loja.
+export const tipoSangria = pgTable('tipo_sangria', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  nome: text('nome').notNull(),
+  contaComoGasto: boolean('conta_como_gasto').notNull().default(true),
+  grupo: text('grupo').notNull().default(''),
+  pedeDescricao: boolean('pede_descricao').notNull().default(false),
+  ordem: integer('ordem').notNull().default(0),
+  ativo: boolean('ativo').notNull().default(true),
+  versao: integer('versao').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// O tipo dito depois para uma sangria (mig 640): o `id` É o do lançamento do caixa. Só a nuvem escreve; desce para a loja.
+export const sangriaCorrecao = pgTable('sangria_correcao', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tipoSangriaId: uuid('tipo_sangria_id').notNull(),
+  versao: integer('versao').notNull().default(1),
+  porId: uuid('por_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 // Sessão de caixa (abertura → fechamento cego). Fase J/J5.
@@ -2924,6 +2955,7 @@ export const retiradaEspera = pgTable('retirada_espera', {
   respondeu: text('respondeu'), // 'a_caminho' | 'nao_vou' | null
   respondeuEm: timestamp('respondeu_em', { withTimezone: true }),
   casoEm: timestamp('caso_em', { withTimezone: true }),
+  prontoAvisadoEm: timestamp('pronto_avisado_em', { withTimezone: true }), // o "ficou pronto" da retirada do Anota AI (mig 652)
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -3599,6 +3631,8 @@ export const cardapioConfig = pgTable('cardapio_config', {
   horarios: jsonb('horarios').notNull().default('[]'),
   horariosRetirada: jsonb('horarios_retirada').notNull().default('[]'),
   horarioUnico: boolean('horario_unico').notNull().default(true),
+  // Até que horas o BALCÃO vende em cada noite (mig 652), no formato de `horarios`: só o atendente virtual usa; vazio = não fala dele.
+  horariosBalcao: jsonb('horarios_balcao').notNull().default('[]'),
   // A frase de cautela dos alérgenos (mig 454, A9): null = a padrão de `common/alergenos.ts`.
   alergenosCautela: text('alergenos_cautela'),
   // Robô de auto atendimento (mensagens; IA depois)
@@ -3647,6 +3681,9 @@ export const cardapioConfig = pgTable('cardapio_config', {
   retiradaBloqueia: boolean('retirada_bloqueia').notNull().default(false),
   retiradaBloqueiaCom: integer('retirada_bloqueia_com').notNull().default(3),
   retiradaBloqueadoPagaAntes: boolean('retirada_bloqueado_paga_antes').notNull().default(false),
+  // Os pedidos do Anota AI (mig 652): o "ficou pronto" da retirada pelo WhatsApp e a conferência do endereço. Nascem desligados.
+  anotaaiAvisaPronto: boolean('anotaai_avisa_pronto').notNull().default(false),
+  anotaaiConfereArea: boolean('anotaai_confere_area').notNull().default(false),
   // A pausa dos pedidos, F2 (mig 393): o painel avisa N min antes de reabrir (0 = não avisa) com o som escolhido.
   pausaAvisoMin: integer('pausa_aviso_min').notNull().default(5),
   pausaSom: text('pausa_som').notNull().default('bipe'),

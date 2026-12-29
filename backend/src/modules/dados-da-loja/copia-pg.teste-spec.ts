@@ -14,6 +14,7 @@ import * as f from './dados.frases';
 import type { EntregarCopiaDto } from './dto/dados-da-loja.dto';
 import { CHAVES_DA_CONTAGEM, CONTAGEM_VAZIA, contarDaPessoa } from './o-que-tem';
 import { conferirPeloCodigo, quemTrabalhou } from './os-seis-pedidos.teste-spec';
+import { pedidaPelaGerencia, umPedido } from './pedido-lido';
 import type { PedidoNovo } from './pedidos.service';
 import { Gente, marcasDe, novaPessoa, semearAPessoa } from './semear-a-pessoa.teste-spec';
 import { semEspacos, textoDoPdf } from './texto-do-pdf.teste-spec';
@@ -342,9 +343,9 @@ export function provaDaCopia(url: () => string): void {
     describe('quem trabalhou na loja', () => {
       const PIX = 'caio@exemplo.com.br';
       /** Cada pessoa da empresa tem o seu CPF: o banco não aceita repetido. */
-      const CPFS = ['52998224725', '11144477735', '12345678909'];
-      /** Caio, com o cadastro da admissão, o contrato com os textos, o ponto com quatro fotos e um colega no mesmo turno. */
-      const oCaio = async (fotosGuardadas: number) => {
+      const CPFS = ['52998224725', '11144477735', '39053344705', '86288366757', '12345678909'];
+      /** Caio, com o cadastro da admissão, o contrato com os textos, os prazos, o ponto com quatro fotos e um colega no mesmo turno. `anotou`: quem abriu o pedido. */
+      const oCaio = async (fotosGuardadas: number, anotou = l.paulo) => {
         const telefone = celular();
         const caio = await l.equipe('Caio Moura', l.CENTRO, { funcao: 'Chapeiro', telefone, saiu: true });
         const colega = await l.equipe('Colega Sigiloso', l.CENTRO, { funcao: 'Copeiro' });
@@ -355,8 +356,17 @@ export function provaDaCopia(url: () => string): void {
             end_cidade: 'São Paulo', end_uf: 'SP', end_cep: '01000000', dependentes: JSON.stringify([{ nome: 'Lia Moura', nascimento: '2024-02-10' }]), pix_tipo: 'email', pix_chave_cifrada: cifrar(PIX),
           });
           await c.query(`update contrato_envelope set conteudo = $2 where colaborador_id = $1`, [
-            caio, JSON.stringify({ documentos: [{ titulo: 'Contrato de trabalho', abertura: 'A loja contrata.', clausulas: [{ titulo: 'Horário', texto: 'Das 9h às 17h20.' }], aceite: 'Li e aceito.' }] }),
+            caio, JSON.stringify({ documentos: [{ titulo: 'Contrato de trabalho', abertura: 'A loja contrata.', clausulas: [{ titulo: 'Horário', texto: 'Das 9h às 17h20.' }, { titulo: 'Salário', texto: 'R$ 2.345,67 por mês.' }], aceite: 'Li e aceito.' }] }),
           ]);
+          await insere(c, 'prazo_pessoa_dados', {
+            tenant_id: l.T, colaborador_id: caio, admissao: '2026-08-02', admissao_origem: 'planilha', contrato: 'experiencia', contrato_origem: 'informado', salario_centavos: 234_567, salario_origem: 'informado',
+            nunca_tirou: true, ferias_origem: 'informado', protegida_ate: '2027-09-30', licenca_prevista: '2027-02-08', licenca_certa: '2027-02-09', licenca_anotada_em: '2027-01-10',
+          });
+          await insere(c, 'dia_especial', { tenant_id: l.T, unidade_id: l.CENTRO, colaborador_id: caio, nome: 'Férias', tipo: 'ferias', data: '2027-08-02', data_fim: '2027-08-31' });
+          await insere(c, 'dia_especial', { tenant_id: l.T, unidade_id: l.CENTRO, colaborador_id: colega, nome: 'Férias do Sigiloso', tipo: 'ferias', data: '2027-06-01', data_fim: '2027-06-30' });
+          await insere(c, 'prazo_pessoa_comprovante', {
+            tenant_id: l.T, colaborador_id: caio, chave: `rescisao:${caio}`, arquivo: FOTO, arquivo_nome: 'comprovante-secreto.png', arquivo_mime: 'image/png', arquivo_bytes: FOTO.length, arquivo_sha256: 'a'.repeat(64),
+          });
           const turno = randomUUID();
           await insere(c, 'turno', { id: turno, tenant_id: l.T, unidade_id: l.CENTRO, nome: 'Manhã', hora_inicio: '09:00', hora_fim: '17:20' });
           for (const colaborador_id of [caio, colega]) {
@@ -366,7 +376,7 @@ export function provaDaCopia(url: () => string): void {
           await insere(c, 'ponto_afastamento', { tenant_id: l.T, unidade_id: l.CENTRO, colaborador_id: caio, primeiro_dia: '2027-02-02', dias: 3, dias_abonados: 3 });
         });
         for (const n of [15, 16, 17, 18].slice(0, fotosGuardadas)) l.fotos.guardadas.set(`foto-${n}`, { buffer: FOTO, mime: 'image/png' });
-        const { id, numero, versao } = await l.pedidos.criar(l.marina, l.CENTRO, novo({ nome: 'Caio Moura', quem: 'equipe', quer: 'copia', porOnde: 'loja', dia: '2027-05-06', telefone }), HOJE);
+        const { id, numero, versao } = await l.pedidos.criar(anotou, l.CENTRO, novo({ nome: 'Caio Moura', quem: 'equipe', quer: 'copia', porOnde: 'loja', dia: '2027-05-06', telefone }), HOJE);
         await l.pedidos.documento(l.marina, l.CENTRO, id, { versao, ehEla: true, dia: '2027-05-19' }, HOJE);
         return { id, numero, caio };
       };
@@ -380,13 +390,52 @@ export function provaDaCopia(url: () => string): void {
           f.DE_ONDE_VEM_DA_EQUIPE, 'Caio Moura da Silva', '529.982.247-25', 'Rua Inventada 9, 90, Centro, São Paulo/SP, CEP 01000-000', 'Lia Moura', `${PIX} (e-mail)`, 'Contrato de trabalho', 'Das 9h às 17h20.', 'Li e aceito.',
           '10/08/2026', 'Entrada 09:00, saída 17:20.', 'Abono. 30 min.', '3 dias. O Regem não guarda o motivo.', 'Recebeu R$ 111,00.', 'Manhã, das 09:00 às 17:20.', '10/04/2027 às 09:00',
           'Vão 3 fotos, de 4. As outras, peça para ver na loja.', 'O Regem não guarda. Estão com Rita: peça lá.',
+          // Dos prazos das pessoas: a experiência acabou com 90 dias de casa, e o contrato de hoje é CLT.
+          'Entrou em', '02/08/2026', 'Salário por mês', 'R$ 2.345,67', 'Tem proteção no emprego até', '30/09/2027', 'Você ainda não tirou.', 'De 02/08/2027 a 31/08/2027.', 'A partir de 09/02/2027.',
+          'O comprovante do pagamento está guardado na loja. Para ver, peça lá.',
         ]) expect(texto).toContain(semEspacos(x));
-        expect(texto).not.toMatch(/Sigiloso|undefined|null|NaN/);
+        expect(texto).toContain(semEspacos('Contrato CLT'));
+        expect(texto).not.toMatch(/Sigiloso|undefined|null|NaN|naexperiência|Oquenãoestáaqui|01\/06\/2027|comprovante-secreto/);
         expect(bytes.toString('latin1').match(/\/Subtype \/Image/g)?.length).toBeGreaterThanOrEqual(1);
-        expect((await l.pedido(p.id)).resultado).toEqual({ contador: 'Rita', equipe: { contratos: 1, marcacoes: 18, pontoDe: '2026-08', pontoAte: '2027-04', recibos: 9, fotos: 4, escalas: 2 } });
+        expect((await l.pedido(p.id)).resultado).toEqual({
+          contador: 'Rita', equipe: { contratos: 1, marcacoes: 18, pontoDe: '2026-08', pontoAte: '2027-04', recibos: 9, fotos: 4, escalas: 2, ferias: 3, comprovantes: 1, semValores: false },
+        });
         expect((await arquivos(p.id))[0]).toMatchObject({ colaborador_id: p.caio, cliente_id: null, candidato_id: null });
         const trilha = JSON.stringify(await l.trilha(p.id));
         for (const x of ['Caio', 'Rita', 'Sigiloso']) expect(trilha).not.toContain(x);
+      });
+
+      it('pedida pela gerência, a cópia sai sem o salário, sem a proteção e sem o texto do contrato, e diz quem entrega; o dia do exame e o treino vão', async () => {
+        const p = await oCaio(4, l.marina);
+        const anotado = { tenant_id: l.T, colaborador_id: p.caio, anotado_por_nome: 'Quem Anotou' };
+        await insere(l.pool, 'sst_exame', { ...anotado, pedido: randomUUID(), dia: '2027-02-08', tipo: 'volta', pode: true });
+        await insere(l.pool, 'sst_treino', { ...anotado, pedido: randomUUID(), treino: 'moedor', como: 'pratica', dia: '2027-03-05', ensinou: 'Sofia' });
+        const naTela = await aGaveta(p.id);
+        expect(naTela.tem.itens.map((x: any) => [x.titulo, x.destino])).toEqual(
+          expect.arrayContaining([['Salário e proteção', 'Fica de fora'], ['Férias e licença', 'Vai'], ['Comprovante da rescisão', 'Na loja'], ['Exames', 'Vai'], ['Treinos e equipamento de proteção', 'Vai']]),
+        );
+        await entregar(p.id, await corpo(p.id, 'impressa'));
+        const texto = textoDoPdf((await l.papeis.impressa(l.paulo, null, p.id)).bytes);
+        for (const x of [
+          'O salário, a data de proteção no emprego e o texto do que você assinou não estão nesta cópia. Quem entrega é o presidente da empresa: peça a ele.',
+          'Entrou em', '02/08/2026', 'De 02/08/2027 a 31/08/2027.', 'A partir de 09/02/2027.', 'Recebeu R$ 111,00.', 'O comprovante do pagamento está guardado na loja.',
+          'Exame da volta. No papel: pode trabalhar na função.', 'Moedor de carne. Falta você confirmar.',
+        ]) expect(texto).toContain(semEspacos(x));
+        for (const x of ['2.345,67', '30/09/2027', 'Das 9h às 17h20.', 'Salário por mês', 'Tem proteção no emprego até']) expect(texto).not.toContain(semEspacos(x));
+        expect((await l.pedido(p.id)).resultado.equipe).toMatchObject({ ferias: 3, comprovantes: 1, semValores: true, exames: 1, treinos: 1 });
+        // Entregue, a gaveta continua dizendo o que ficou de fora.
+        expect((await aGaveta(p.id)).tem.itens.map((x: any) => x.titulo)).toEqual(naTela.tem.itens.map((x: any) => x.titulo));
+      });
+
+      it('vale o nível de hoje de quem anotou; o que não está mais no cadastro não é o presidente', async () => {
+        const { id } = await oCaio(4, l.marina);
+        const p = await umPedido(l.db, l.paulo, null, id);
+        expect(await pedidaPelaGerencia(l.db, p)).toBe(true);
+        for (const [quem, dela] of [[l.paulo, false], [l.sonia, false], [l.nilo, true], [l.vizinho, true]] as const) {
+          expect([quem.nome, await pedidaPelaGerencia(l.db, { ...p, criadoPor: quem.colaboradorId })]).toEqual([quem.nome, dela]);
+        }
+        expect(await pedidaPelaGerencia(l.db, { ...p, criadoPor: null })).toBe(false);
+        expect(await pedidaPelaGerencia(l.db, { ...p, criadoPor: randomUUID() })).toBe(true);
       });
 
       it('vão também o dia de cada exame, os treinos e o equipamento, ditos a ele, e a tela conta o mesmo; o que foi desfeito, não', async () => {
@@ -398,7 +447,7 @@ export function provaDaCopia(url: () => string): void {
         await insere(l.pool, 'sst_papel', { tenant_id: l.T, treino_id: treino.id, arquivo: FOTO, arquivo_mime: 'image/png', arquivo_bytes: FOTO.length, arquivo_sha256: 'x' });
         await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2026-08-04', tipo: null, pode: null });
         await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2027-02-08', tipo: 'volta', pode: true });
-        await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2027-02-09', tipo: 'rotina', pode: false, desfeito_em: new Date(), desfeito_por_nome: 'Quem Anotou' });
+        await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2027-02-27', tipo: 'rotina', pode: false, desfeito_em: new Date(), desfeito_por_nome: 'Quem Anotou' });
         await insere(l.pool, 'sst_entrega', { ...anotado(), peca: 'Luva de aço', peca_chave: 'luva de aco', protecao: true, ca: '12345', dia: '2027-03-06', quantidade: 2 });
         await insere(l.pool, 'sst_marcacao', { ...dele, numero: 1, unidade_id: l.CENTRO, exame: 'rotina', para_o_dia: '2027-04-07', clinica: 'Clínica da Praça', por_onde: 'whatsapp', pedido: randomUUID(), mandado_em: em('2027-04-01', '21:30') });
         const conta = { exames: 2, treinos: 1, entregas: 1 };
@@ -411,7 +460,7 @@ export function provaDaCopia(url: () => string): void {
           '04/08/2026', 'Exame.', '08/02/2027', 'Exame da volta. No papel: pode trabalhar na função.', 'O papel de cada um está com Rita: peça lá.', '01/04/2027', 'Horário pedido à Clínica da Praça, para 07/04/2027.',
           'Treinos e equipamento de proteção', 'Moedor de carne. Você confirmou em 05/03/2027.', 'Luva de aço, 2 unidades. CA 12345. Falta você confirmar.', 'A foto do papel que você assinou também está guardada.',
         ]) expect(texto).toContain(semEspacos(x));
-        for (const x of ['09/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia']) expect(texto).not.toContain(semEspacos(x));
+        for (const x of ['27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia']) expect(texto).not.toContain(semEspacos(x));
         expect((await l.pedido(p.id)).resultado.equipe).toMatchObject(conta);
       });
 

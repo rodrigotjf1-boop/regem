@@ -24,9 +24,15 @@ const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julh
 
 /** "19/05", com o ano quando não é o de `hoje`. */
 export const diaCurto = (iso: string, hoje: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}${iso.slice(0, 4) === hoje.slice(0, 4) ? '' : `/${iso.slice(0, 4)}`}`;
+/** "18/05/2027", com o ano sempre: a data que fica no papel. */
+export const dataInteira = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 /** "quarta, 19/05". */
 export const diaComSemana = (iso: string, hoje: string): string => `${SEMANA[diaDaSemana(iso)]}, ${diaCurto(iso, hoje)}`;
+/** Um "hoje" que nunca é o de ninguém: com ele, as datas de um papel que se guarda saem sempre com o ano. */
+export const COM_O_ANO = '0000-01-01';
 export const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
+/** "1.204". */
+export const mil = (n: number): string => n.toLocaleString('pt-BR');
 /** "há 5 dias", "hoje", "amanhã", "em 6 dias". */
 export function quandoCai(dia: string, hoje: string): string {
   const n = diasEntre(hoje, dia);
@@ -38,9 +44,11 @@ export const horaCurta = (h: string): string => {
   return `${Number(a)}h${b === '00' ? '' : b}`;
 };
 export const reais = (centavos: number): string => `R$ ${reaisSemCifrao(centavos)}`;
-const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+export const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
-const primeiroNome = (t: string | null | undefined): string => String(t ?? '').trim().split(/\s+/)[0] ?? '';
+export const primeiroNome = (t: string | null | undefined): string => String(t ?? '').trim().split(/\s+/)[0] ?? '';
+/** "a, b e c". */
+export const junta = (l: readonly string[]): string => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`);
 /** O dia e a hora de um instante, no relógio da loja. */
 export function naLoja(em: Date, fuso: string | null): { dia: string; hora: string } {
   const timeZone = fusoValido(fuso);
@@ -325,8 +333,10 @@ export function daEquipe(c: ContagemDaEquipe, quer: 'copia' | 'outro', contador:
   const comQuem = contador ?? 'a contabilidade';
   const periodo = c.pontoDe && c.pontoAte ? (c.pontoDe === c.pontoAte ? `Só ${deMesAMes(c.pontoDe, c.pontoAte)}` : `De ${deMesAMes(c.pontoDe, c.pontoAte)}`) : '';
   const copia = quer === 'copia';
+  const semOTexto = c.contratos && c.semValores ? 'Sem o texto do contrato, que traz o salário' : '';
   return [
-    item(c.contratos ? 'Cadastro e contrato' : 'Cadastro', copia ? '' : guardar, tom, destino),
+    item(c.contratos ? 'Cadastro e contrato' : 'Cadastro', copia ? semOTexto : guardar, tom, destino),
+    ...(c.ferias ? [item('Férias e licença', copia ? '' : guardar, tom, destino)] : []),
     ...(c.marcacoes ? [item('Ponto', copia ? periodo : guardar, tom, destino)] : []),
     ...(c.recibos ? [item('Recibos de pagamento', copia ? plural(c.recibos, 'mês', 'meses') : guardar, tom, destino)] : []),
     ...(c.fotos ? [item('Fotos do ponto', copia ? 'Só as dos últimos 90 dias. As outras já saíram' : 'Cada uma sai sozinha, 90 dias depois', tom, destino)] : []),
@@ -334,6 +344,9 @@ export function daEquipe(c: ContagemDaEquipe, quer: 'copia' | 'outro', contador:
     c.exames
       ? item('Exames', copia ? `O dia e o tipo. O papel de cada um está com ${comQuem}` : prova, tom, destino)
       : item('Exames', `O Regem não guarda. Estão com ${comQuem}`, 'info', 'Com a contabilidade'),
+    // O que a gerência não vê não vai na cópia que ela pediu: o presidente entrega (DP-4).
+    ...(copia && c.semValores ? [item('Salário e proteção', 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', 'info', 'Fica de fora')] : []),
+    ...(copia && c.comprovantes ? [item('Comprovante da rescisão', 'A cópia diz que ele existe. A pessoa vê na loja', 'info', 'Na loja')] : []),
     ...(copia && c.escalas ? [item('Nome de colega', 'Aparece na escala. Sai coberto', 'neu', 'Fica de fora')] : []),
   ];
 }
@@ -457,7 +470,7 @@ export function respostaDepoisDeApagar(nome: string | null, numero: number, c: C
 /** A primeira linha da cópia: de onde os dados vieram e para que servem. */
 export const DE_ONDE_VEM =
   'Os dados vieram de você: dos seus pedidos, do cardápio, das mensagens e da ficha da vaga. A loja usa para preparar e entregar o pedido, emitir a nota e responder a você.';
-export const DE_ONDE_VEM_DA_EQUIPE = 'Os dados vieram da sua admissão, do ponto e da escala. A loja usa para registrar o trabalho e pagar.';
+export const DE_ONDE_VEM_DA_EQUIPE = 'Os dados vieram da sua admissão, do ponto, da escala e do que a loja anotou do contrato, das férias, dos exames e dos treinos. A loja usa para registrar o trabalho, pagar, cuidar dos prazos e da segurança.';
 /** A mensagem com o link, para o presidente copiar e mandar. O código não vai nela. */
 export const textoDoLink = (nome: string | null, url: string, ate: string, assinatura: string): string =>
   [

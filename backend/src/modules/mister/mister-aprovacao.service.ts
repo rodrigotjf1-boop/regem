@@ -94,6 +94,8 @@ export const ACAO_PIN_ERRADO_NOS_PRAZOS = 'prazos_pessoas_pin_errado';
 export const ACAO_PIN_ERRADO_NO_GOVERNO = 'governo_pin_errado';
 /** E ao mandar um pedido de compra ao fornecedor, ou mudar o teto do dia (mig 623). */
 export const ACAO_PIN_ERRADO_NA_COMPRA = 'compra_pin_errado';
+/** E no pacote do contador: quem recebe, o envio e a correção (mig 631). */
+export const ACAO_PIN_ERRADO_NO_PACOTE = 'pacote_contador_pin_errado';
 
 /**
  * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA nas últimas 24 horas, somando todo lugar em que ela digita o PIN de
@@ -108,7 +110,8 @@ export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: 
          and actor_id = ${colaboradorId}::uuid
          and acao in ('mister_proposta_pin_errado', ${ACAO_PIN_ERRADO_NA_ESCALA}, ${ACAO_PIN_ERRADO_NA_CONTA}, ${ACAO_PIN_ERRADO_NA_NOTA},
                       ${ACAO_PIN_ERRADO_NO_FISCAL}, ${ACAO_PIN_ERRADO_NA_CONCILIACAO}, ${ACAO_PIN_ERRADO_NO_GOVERNO},
-                      ${ACAO_PIN_ERRADO_NOS_DADOS}, ${ACAO_PIN_ERRADO_NA_COMPRA}, ${ACAO_PIN_ERRADO_NOS_PRAZOS})`),
+                      ${ACAO_PIN_ERRADO_NOS_DADOS}, ${ACAO_PIN_ERRADO_NA_COMPRA}, ${ACAO_PIN_ERRADO_NOS_PRAZOS},
+                      ${ACAO_PIN_ERRADO_NO_PACOTE})`),
   );
   return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
 }

@@ -27,6 +27,7 @@ import {
   equipamento,
   ocorrencia,
   tipoOcorrencia,
+  tipoSangria,
 } from '../../db/schema';
 import { AuditoriaService, type AuditEntry } from '../auditoria/auditoria.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
@@ -38,6 +39,7 @@ import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
 import { exigirBooleano } from '../../common/exigir';
 import { formaDoCaixa, naoEntraNoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
 import {
+  contaDoCaixa,
   esperadoPorFormaDaSessao,
   foraDoCaixaDaSessao,
   lerForaDoCaixaDasSessoes,
@@ -54,6 +56,7 @@ import {
   trocaEntreFormas,
 } from '../../common/maquininha-no-fechamento';
 import { ehPixTransferido, NOME_DO_PIX_TRANSFERIDO, PIX_TRANSFERIDO } from '../../common/pix-transferido';
+import { chaveDoNome, GRUPO_DOS_ENTREGADORES, juntarTipoDaSangria, motivoDaSangria, SANGRIA_E_GASTO } from '../../common/tipo-de-sangria';
 import { fraseDosAtrasados, servidoresAtrasados } from '../../common/servidores-da-empresa';
 import {
   apurarFechamento,
@@ -62,6 +65,7 @@ import {
   formasSemContarDoTurno,
   formasSemContarEscolhidas,
   naoConferidasDoGravado,
+  resultadoDoFechamento,
   valorDeAbertura,
 } from '../../common/contagem-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
@@ -1306,12 +1310,12 @@ export class FinanceiroService {
     // projeção no FIN-R2-24): a venda com gorjeta que entrava entre a leitura das entradas e a da gorjeta tirava das receitas
     // uma gorjeta que elas ainda não tinham — "Receitas" negativas na tela.
     return this.db.transaction(
-      async (tx: any) => this.dreNoInstante(tx, tenantId, inicio, fim, atual, estornados, naoInterno, entradas),
+      async (tx: any) => this.dreNoInstante(tx, tenantId, inicio, fim, atual, estornados, entradas),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
   }
 
-  private async dreNoInstante(tx: any, tenantId: string, inicio: string, fim: string, atual: string | null, estornados: any, naoInterno: any, entradas: any) {
+  private async dreNoInstante(tx: any, tenantId: string, inicio: string, fim: string, atual: string | null, estornados: any, entradas: any) {
     const rec: any = await tx.execute(sql`select coalesce(sum(valor),0) as v ${entradas}`);
     // A gorjeta (taxa de serviço) entra no caixa junto com a venda, mas é repasse ao funcionário, não receita
     // (`common/faturamento.ts`): sai das receitas e aparece à parte — a de cada comanda uma vez, mesmo dividida em formas.
@@ -1344,24 +1348,35 @@ export class FinanceiroService {
         join comanda c on c.id = e.comanda_id and c.tenant_id = ${tenantId}
         left join lateral ${pedidoDaComanda} pc on true
         left join lateral ${recebidoAntes} ant on true`);
+    // A sangria de um tipo que é GASTO entra pelo grupo dele (SG-4 e SG-5, 27/12/2026): a feira paga com o dinheiro do caixa é despesa.
+    // A sem tipo e a guardada no cofre seguem fora. O "Pagar entregador" entra no mesmo grupo da diária dada por sangria.
     const desp: any = await tx.execute(sql`
-      select coalesce(categoria,'outros') as categoria, coalesce(sum(valor),0) as v
-      from lancamento_caixa
-      where tenant_id=${tenantId} and tipo='saida' and estorno_de is null and ${naoInterno}
-        and id not in (${estornados})
-        and data between ${inicio} and ${fim} ${sqlUnidade('unidade_id', atual)}
-      group by coalesce(categoria,'outros')
-      order by v desc
+      select x.categoria, coalesce(sum(x.valor),0) as v
+        from (select case when l.categoria = 'sangria' then ts.grupo
+                          when l.categoria = 'pagamento_entregador' then ${GRUPO_DOS_ENTREGADORES}
+                          else coalesce(l.categoria, 'outros') end as categoria, l.valor
+                from lancamento_caixa l ${juntarTipoDaSangria('l')}
+               where l.tenant_id=${tenantId} and l.tipo='saida' and l.estorno_de is null
+                 and (coalesce(l.categoria, '') not in ('sangria', 'suprimento') or (l.categoria = 'sangria' and ${SANGRIA_E_GASTO}))
+                 and l.id not in (${estornados})
+                 and l.data between ${inicio} and ${fim} ${sqlUnidade('l.unidade_id', atual)}) x
+       group by x.categoria
+       order by v desc, x.categoria collate "C"
     `);
     // Em CENTAVOS inteiros (FIN-R4-11 da auditoria de 29/11/2026): somar R$ 0,10 + R$ 0,20 em número de ponto flutuante dava
     // totalDespesas = 0.30000000000000004 na API.
     const gorjetaCent = paraCentavos((gorj.rows ?? gorj)[0].v);
     const receitasCent = paraCentavos((rec.rows ?? rec)[0].v) - gorjetaCent;
-    const despesas = (desp.rows ?? desp).map((d: any) => ({
-      categoria: d.categoria,
-      valor: paraReais(paraCentavos(d.v)),
-    }));
-    const despesasCent = (desp.rows ?? desp).reduce((s: number, d: any) => s + paraCentavos(d.v), 0);
+    // "Outros" (o grupo) e "outros" (a conta sem categoria) são a mesma linha: fica o nome da maior.
+    const porNome = new Map<string, { categoria: string; cent: number }>();
+    for (const d of desp.rows ?? desp) {
+      const chave = chaveDoNome(String(d.categoria));
+      const linha = porNome.get(chave) ?? { categoria: d.categoria, cent: 0 };
+      linha.cent += paraCentavos(d.v);
+      porNome.set(chave, linha);
+    }
+    const despesas = [...porNome.values()].sort((a, b) => b.cent - a.cent).map((d) => ({ categoria: d.categoria, valor: paraReais(d.cent) }));
+    const despesasCent = [...porNome.values()].reduce((s, d) => s + d.cent, 0);
     return {
       periodo: { inicio, fim },
       receitas: paraReais(receitasCent),
@@ -1553,6 +1568,7 @@ export class FinanceiroService {
         .where(eq(colaborador.id, s.abertaPorId));
       operadorNome = c?.nome ?? null;
     }
+    const movimento = await lerMovimentoDaSessao(this.db, tenantId, s.id);
     // Há quanto tempo o turno está aberto, pelo relógio do servidor: passou de 24 h, a tela pede o fechamento (pedido do
     // dono, 12/11/2026 — `common/turno.ts`).
     return {
@@ -1564,12 +1580,16 @@ export class FinanceiroService {
       recebidosOutroDia: { pedidos: deOutroDia.pedidos, valor: verValores ? paraReais(deOutroDia.valor) : null },
       // O que foi recebido no turno e NÃO entra na contagem (o Pix transferido, PX-1): a tela diz quantas vendas, para ninguém
       // procurar esse dinheiro na gaveta. O valor, com a mesma régua de cima.
-      foraDoCaixa: foraDoCaixaDaSessao(await lerMovimentoDaSessao(this.db, tenantId, s.id)).map((x) => ({
+      foraDoCaixa: foraDoCaixaDaSessao(movimento).map((x) => ({
         chave: x.chave,
         rotulo: rotuloDaFormaDoCaixa(x.chave),
         vendas: x.vendas,
         valor: verValores ? paraReais(x.valor) : null,
       })),
+      // O turno tem algo a contar? Só o sim ou não (a contagem é cega): com tudo digitado zero, a tela pergunta se foi contado (FT-9).
+      temOQueContar: Object.values(esperadoPorFormaDaSessao(movimento, s.valorAbertura)).some((v) => v !== 0),
+      // Os tipos que a sangria oferece (SG-1). Vazio = a loja não cadastrou: o motivo escrito, como sempre foi.
+      tiposDeSangria: (await this.tiposDeSangriaAtivos(tenantId)).map((t) => ({ id: t.id, nome: t.nome, pedeDescricao: t.pedeDescricao })),
       // A MESMA regra da gravação (pedido do dono, 23/12/2026): o campo da senha aparece antes de confirmar, nos dois tipos.
       pedeSenha: ator ? await this.pedeSenhaNoCaixa(tenantId, ator.id, ator.perfil) : null,
     };
@@ -1937,6 +1957,38 @@ export class FinanceiroService {
     return { sangria: await this.sangriaPedeSenha(tenantId, atorId), suprimento: false };
   }
 
+  /** Os tipos de sangria que o caixa oferece, na ordem da lista (mig 640). */
+  tiposDeSangriaAtivos(tenantId: string): Promise<{ id: string; nome: string; pedeDescricao: boolean }[]> {
+    return this.db
+      .select({ id: tipoSangria.id, nome: tipoSangria.nome, pedeDescricao: tipoSangria.pedeDescricao })
+      .from(tipoSangria)
+      .where(and(eq(tipoSangria.tenantId, tenantId), eq(tipoSangria.ativo, true)))
+      .orderBy(tipoSangria.ordem, tipoSangria.nome, tipoSangria.id);
+  }
+
+  /**
+   * O tipo escolhido para uma sangria NOVA (SG-1): obrigatório quando a loja tem tipos, e sempre um que está na lista de agora — o que saiu
+   * dela com a tela aberta é recusado, e a tela relê. Sem nenhum tipo cadastrado, a sangria segue só com o motivo escrito.
+   */
+  private async tipoDaSangriaNova(tenantId: string, escolhido: unknown, descricao: unknown): Promise<{ id: string; nome: string } | null> {
+    const ativos = await this.tiposDeSangriaAtivos(tenantId);
+    if (escolhido == null || escolhido === '') {
+      if (!ativos.length) return null;
+      throw new BadRequestException({ message: 'Escolha para que é o dinheiro. Se a lista não aparece, atualize a página.', code: 'SANGRIA_PEDE_TIPO' });
+    }
+    const tipo = ativos.find((t) => t.id === escolhido);
+    if (!tipo) throw new BadRequestException({ message: 'Este tipo saiu da lista. Escolha outro.', code: 'TIPO_DE_SANGRIA_MUDOU' });
+    if (tipo.pedeDescricao && !String(descricao ?? '').trim())
+      throw new BadRequestException({ message: `Escreva o que foi: "${tipo.nome}" pede o detalhe.`, code: 'SANGRIA_PEDE_DETALHE' });
+    return tipo;
+  }
+
+  private async nomeDoTipoDeSangria(tenantId: string, id: string | null): Promise<string | null> {
+    if (!id) return null;
+    const [t] = await this.db.select({ nome: tipoSangria.nome }).from(tipoSangria).where(and(eq(tipoSangria.id, id), eq(tipoSangria.tenantId, tenantId)));
+    return t?.nome ?? null;
+  }
+
   // Sangria (retira dinheiro) / suprimento (coloca dinheiro) — sempre em dinheiro.
   async movimentarCaixa(
     tenantId: string,
@@ -1953,6 +2005,8 @@ export class FinanceiroService {
       sessaoId?: string | null;
       /** A intenção da tela (FIN-R2-02): a mesma no reenvio — o movimento nasce com o id dela e não entra duas vezes. */
       chave?: string | null;
+      /** Só na sangria: para que é o dinheiro (`tipo_sangria.id`, mig 640). Obrigatório quando a loja tem tipos cadastrados. */
+      tipoSangriaId?: string | null;
     },
   ) {
     // A SENHA DE QUEM LIBERA (decisão do dono, 23/10/2026; o suprimento desde 23/12/2026): quando `pedeSenhaNoCaixa` pede, o
@@ -1965,6 +2019,7 @@ export class FinanceiroService {
     }
     if (!(Number(dto.valor) > 0))
       throw new BadRequestException('Informe um valor válido.');
+    if (dto.tipoSangriaId && dto.tipo !== 'sangria') throw new BadRequestException('Só a sangria tem tipo.');
     const s = await this.sessaoAberta(
       tenantId,
       dto.origem === 'delivery' ? 'delivery' : 'pdv',
@@ -1987,6 +2042,12 @@ export class FinanceiroService {
     // aberto na tela): o reenvio acha o primeiro e devolve "ok" sem lançar, auditar nem imprimir de novo. Dois suprimentos
     // de verdade do mesmo valor são dois diálogos — duas chaves.
     const idMovimento = chaveDaIntencao(dto.chave) ? uuidDeChave('caixa-movimento', tenantId, dto.chave) : null;
+    // O tipo é conferido só na sangria NOVA (V149): a repetição de uma já gravada responde pela gravada, mesmo que o tipo tenha saído da
+    // lista no meio.
+    const [jaGravado] = sangria && idMovimento
+      ? await this.db.select({ id: lancamentoCaixa.id }).from(lancamentoCaixa).where(and(eq(lancamentoCaixa.id, idMovimento), eq(lancamentoCaixa.tenantId, tenantId)))
+      : [];
+    const tipo = sangria && !jaGravado ? await this.tipoDaSangriaNova(tenantId, dto.tipoSangriaId, dto.descricao) : null;
     let repetido = false;
     // O que ficou gravado com esta chave quando ela se repete (FIN-R2-02, rodada 3): o mesmo diálogo confirmado de novo com
     // OUTRO valor ("50" perdeu a resposta, a pessoa corrigiu para "60") não é "já estava registrado" — é outra intenção.
@@ -2026,6 +2087,7 @@ export class FinanceiroService {
           categoria: dto.tipo,
           forma: 'dinheiro',
           descricao: dto.descricao,
+          tipoSangriaId: tipo?.id ?? null,
           criadoPorId: atorId,
         })
         .onConflictDoNothing({ target: lancamentoCaixa.id })
@@ -2034,7 +2096,10 @@ export class FinanceiroService {
         repetido = true;
         // Lido na mesma transação: o `on conflict do nothing` esperou o primeiro terminar, e esta leitura já o enxerga.
         [gravado] = await tx
-          .select({ valor: lancamentoCaixa.valor, tipo: lancamentoCaixa.tipo, sessaoId: lancamentoCaixa.sessaoId, descricao: lancamentoCaixa.descricao })
+          .select({
+            valor: lancamentoCaixa.valor, tipo: lancamentoCaixa.tipo, sessaoId: lancamentoCaixa.sessaoId, descricao: lancamentoCaixa.descricao,
+            tipoSangriaId: lancamentoCaixa.tipoSangriaId,
+          })
           .from(lancamentoCaixa)
           .where(and(eq(lancamentoCaixa.id, idMovimento!), eq(lancamentoCaixa.tenantId, tenantId)));
       }
@@ -2042,24 +2107,29 @@ export class FinanceiroService {
     });
     if (repetido) {
       // (Gravado dentro da transação: o TypeScript não acompanha a atribuição feita na função.)
-      const original = gravado as { valor: string; tipo: string; sessaoId: string | null; descricao: string | null } | null;
+      const original = gravado as { valor: string; tipo: string; sessaoId: string | null; descricao: string | null; tipoSangriaId: string | null } | null;
       // A repetição só é "a mesma" com o mesmo valor, o mesmo tipo e o mesmo turno. Divergiu: devolve o original e pede a
       // decisão explícita — a tela mostra o que foi gravado e oferece lançar OUTRO movimento (outra chave), nunca em silêncio.
       const mesmo =
         !!original &&
         paraCentavos(original.valor) === valorCent &&
         original.tipo === (dto.tipo === 'suprimento' ? 'entrada' : 'saida') &&
-        original.sessaoId === s.id;
+        original.sessaoId === s.id &&
+        (original.tipoSangriaId ?? null) === (dto.tipoSangriaId || null);
       if (!mesmo) {
         const nome = dto.tipo === 'sangria' ? 'sangria' : 'suprimento';
+        const tipoGravado = await this.nomeDoTipoDeSangria(tenantId, original?.tipoSangriaId ?? null);
+        const outroTipo = !!original && paraCentavos(original.valor) === valorCent && (original.tipoSangriaId ?? null) !== (dto.tipoSangriaId || null);
         throw new ConflictException({
           message: original
-            ? `${nome === 'sangria' ? 'Esta sangria já foi registrada' : 'Este suprimento já foi registrado'} com ${formatarReais(paraCentavos(original.valor))}, não com ${formatarReais(valorCent)}. Confira o caixa antes de lançar mais.`
+            ? outroTipo
+              ? `Esta sangria já foi registrada ${tipoGravado ? `como "${tipoGravado}"` : 'sem tipo'}. O tipo se corrige em Financeiro › Sangrias e gastos.`
+              : `${nome === 'sangria' ? 'Esta sangria já foi registrada' : 'Este suprimento já foi registrado'} com ${formatarReais(paraCentavos(original.valor))}, não com ${formatarReais(valorCent)}. Confira o caixa antes de lançar mais.`
             : 'Esta operação já foi usada para outro lançamento. Feche a janela e faça de novo.',
           code: 'CAIXA_MOVIMENTO_DIVERGENTE',
           codigo: 'CAIXA_MOVIMENTO_DIVERGENTE',
           details: original
-            ? { original: { tipo: original.tipo === 'entrada' ? 'suprimento' : 'sangria', valor: paraReais(paraCentavos(original.valor)), descricao: original.descricao ?? null, mesmoTurno: original.sessaoId === s.id } }
+            ? { original: { tipo: original.tipo === 'entrada' ? 'suprimento' : 'sangria', valor: paraReais(paraCentavos(original.valor)), descricao: original.descricao ?? null, tipoDaSangria: tipoGravado, mesmoTurno: original.sessaoId === s.id } }
             : null,
         });
       }
@@ -2083,6 +2153,7 @@ export class FinanceiroService {
       detalhe: {
         valor: Number(dto.valor),
         motivo: dto.descricao ?? null,
+        ...(tipo ? { tipoDaSangria: tipo.nome, tipoSangriaId: tipo.id } : {}),
         ...(liberou ? { autorizadoPor: liberou.nome, autorizadoPorId: liberou.id } : {}),
         ...(esperadoNaGaveta != null ? { esperadoNaGaveta: paraReais(esperadoNaGaveta), acimaDoEsperado } : {}),
       },
@@ -2101,7 +2172,7 @@ export class FinanceiroService {
         {
           tipoMovimento: dto.tipo === 'sangria' ? 'SANGRIA' : 'SUPRIMENTO',
           valorMovimento: Number(dto.valor),
-          motivo: dto.descricao,
+          motivo: motivoDaSangria(tipo?.nome, dto.descricao),
           operador,
           terminal,
           turno: (s as any).turnoNumero,
@@ -2347,12 +2418,10 @@ export class FinanceiroService {
       const esperadoPorForma: Record<string, number> = {};
       const informadoPorForma: Record<string, number | null> = {};
       const diferencaPorForma: Record<string, number | null> = {};
-      let excedeu = false;
       for (const f of ap.formas) {
         esperadoPorForma[f.chave] = paraReais(f.esperado);
         informadoPorForma[f.chave] = f.contado === null ? null : paraReais(f.contado);
         diferencaPorForma[f.chave] = f.diferenca === null ? null : paraReais(f.diferenca);
-        if (f.diferenca !== null && Math.abs(f.diferenca) > limiteCent) excedeu = true;
       }
       // O esperado do turno é o de TODAS as formas; o contado e a diferença, só os das formas contadas — a forma não conferida
       // aparece à parte, com o esperado dela, e nunca como falta.
@@ -2360,11 +2429,12 @@ export class FinanceiroService {
       const esperadoContado = paraReais(ap.esperadoContado);
       const informado = paraReais(ap.contado);
       const diferenca = paraReais(ap.diferenca);
-      if (Math.abs(ap.diferenca) > limiteCent) excedeu = true;
-      // Falta numa forma e a mesma sobra em outra, com o turno batendo no total (FT-4): a venda foi registrada numa e paga na outra. Não
-      // sumiu dinheiro — a tela explica, a auditoria guarda, e ninguém ganha ocorrência de diferença de caixa por isso.
+      // O TOTAL DECIDE (FT-7, regra do dono de 27/12/2026: "o importante é essa soma bater a soma das vendas… sem diferença"): a ocorrência
+      // só nasce quando a soma de tudo o que foi contado passa do limite. O dinheiro que falta numa forma e sobra em outra não sumiu.
+      const excedeu = Math.abs(ap.diferenca) > limiteCent;
+      // Falta numa forma e a mesma sobra em outra (FT-4): a venda foi registrada numa e paga na outra. A tela explica e a auditoria guarda.
       const troca = trocaEntreFormas(ap.formas, limiteCent);
-      if (troca) excedeu = false;
+      const conta = contaDoCaixa(movimento, s.valorAbertura);
       const naoConferidas = ap.naoConferidas.map((f) => ({ chave: f.chave, rotulo: f.rotulo, esperado: paraReais(f.esperado) }));
       const recebidosOutroDia = await lerRecebimentosDeOutroDia(tx, tenantId, s.id);
       const dinheiro = ap.formas.find((f) => f.chave === 'dinheiro');
@@ -2410,7 +2480,7 @@ export class FinanceiroService {
       }
       return {
         row, ap, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, esperadoContado, informado, diferenca, excedeu,
-        fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia,
+        fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia, conta,
         juntasNaMaquininha: junta?.juntas ?? null,
         foraDoCaixa: foraDoCaixa.map((x) => ({ chave: x.chave, rotulo: rotuloDaFormaDoCaixa(x.chave), vendas: x.vendas, valor: paraReais(x.valor) })),
         troca: troca && {
@@ -2422,7 +2492,7 @@ export class FinanceiroService {
     });
     const {
       row, ap, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, esperadoContado, informado, diferenca, excedeu,
-      fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia, juntasNaMaquininha, foraDoCaixa, troca,
+      fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia, conta, juntasNaMaquininha, foraDoCaixa, troca,
     } = fechou;
 
     await this.auditoria.registrar({
@@ -2484,11 +2554,14 @@ export class FinanceiroService {
     let comprovante: { enfileirados: number; aviso: string | null };
     try {
       const { operador, terminal } = await this.dadosOperadorTerminal(atorId, dto.terminalId);
-      const mov: any = await this.db.execute(sql`
-        select coalesce(sum(case when categoria='sangria' then valor else 0 end),0) as sangrias,
-               coalesce(sum(case when categoria='suprimento' then valor else 0 end),0) as suprimentos
-        from lancamento_caixa where sessao_id=${s.id}`);
-      const mr = (mov.rows ?? mov)[0] ?? {};
+      // As sangrias do turno por tipo (SG-1): quem confere o papel vê para onde foi o dinheiro.
+      const porTipo: any = await this.db.execute(sql`
+        select ts.nome, count(*)::int as n, sum(l.valor) as valor
+          from lancamento_caixa l ${juntarTipoDaSangria('l')}
+         where l.tenant_id = ${tenantId} and l.sessao_id = ${s.id} and l.categoria = 'sangria'
+         group by ts.id, ts.nome, ts.ordem
+         order by ts.ordem nulls last, ts.nome`);
+      const sangriasPorTipo = (porTipo.rows ?? porTipo).map((x: any) => ({ nome: x.nome ?? 'Sem tipo', vezes: Number(x.n), valor: Number(x.valor) }));
       // O PAPEL DO FECHAMENTO POR FORMA (frente do caixa, 22/12/2026): antes saía só o esperado de cada forma e o total — a
       // diferença da loja-piloto não dizia que o cartão tinha sobrado, o dinheiro faltado e o Pix ficado sem contar.
       // Agora cada forma traz o esperado, o contado e a diferença, e a forma em branco sai "NAO CONFERIDO". É o mesmo
@@ -2505,8 +2578,12 @@ export class FinanceiroService {
           turno: (s as any).turnoNumero,
           aberturaValor: Number(s.valorAbertura),
           porForma: ap.formas.map(emReais),
-          sangriasTotal: Number(mr.sangrias) || 0,
-          suprimentosTotal: Number(mr.suprimentos) || 0,
+          resultado: resultadoDoFechamento(ap),
+          vendasTotal: paraReais(conta.vendas),
+          outrasSaidasTotal: conta.outrasSaidas ? paraReais(-conta.outrasSaidas) : null,
+          sangriasTotal: paraReais(-conta.sangrias),
+          sangriasPorTipo: sangriasPorTipo.some((x: any) => x.nome !== 'Sem tipo') ? sangriasPorTipo : [],
+          suprimentosTotal: paraReais(conta.suprimentos),
           esperado: esperadoContado,
           informado,
           diferenca,
@@ -2528,6 +2605,11 @@ export class FinanceiroService {
     return {
       comprovante,
       esperado, esperadoContado, informado, diferenca,
+      // A conta do turno (FT-7): abertura + vendas + suprimentos − sangrias = o que tinha de ter. Saída e sangria vêm negativas.
+      conta: {
+        abertura: paraReais(conta.abertura), vendas: paraReais(conta.vendas), suprimentos: paraReais(conta.suprimentos),
+        sangrias: paraReais(conta.sangrias), outrasSaidas: paraReais(conta.outrasSaidas),
+      },
       esperadoPorForma, informadoPorForma, diferencaPorForma,
       // A forma em branco (frente do caixa, 22/12/2026): quais ficaram sem contar, com o esperado de cada uma.
       naoConferidas,

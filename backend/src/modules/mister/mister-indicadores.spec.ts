@@ -101,7 +101,7 @@ describe('o custo da ficha: ingrediente sem custo não é custo zero', () => {
     for (let i = 1; i <= 40; i++) fichas[`f${i}`] = ficha([linha({ nome: 'a', subFichaId: `f${i - 1}` }), linha({ nome: 'b', subFichaId: `f${i - 1}` })]);
     const inicio = Date.now();
     expect(calc(fichas)('f40', 'balcao', null).custo).toBe(2 ** 40);
-    expect(Date.now() - inicio).toBeLessThan(500);
+    expect(Date.now() - inicio).toBeLessThan(5_000); // o defeito (2^40 contas) não terminaria: a máquina lenta não reprova (ERR-2040)
   });
 
   it('a linha do estoque usa o custo médio de hoje, da loja; sem ele, o gravado', () => {
@@ -314,6 +314,12 @@ describe('caixa', () => {
       folhaLancadaCentavos: 450,
       foraDaContaCentavos: 300,
     });
+    // A sangria de um tipo que é gasto (mig 640) vem com o grupo dela: despesa, mesmo num grupo com nome de saída que não é.
+    expect(classificarSaidas([{ categoria: 'sangria', centavos: 100 }, { categoria: 'Feira e insumos', centavos: 60, peloCaixa: true }, { categoria: 'Troco', centavos: 5, peloCaixa: true }])).toEqual({
+      despesasCentavos: 65,
+      folhaLancadaCentavos: 0,
+      foraDaContaCentavos: 100,
+    });
     const r: any = indicadorDeCaixa({ saldo: { centavos: 100000, dia: hoje }, folha: { centavos: 200000, dia: hoje }, saidas: [{ categoria: 'aluguel', centavos: 100000 }, { categoria: 'folha', centavos: 180000 }], mes, hoje });
     expect(r.saidasDoMes.comAFolhaInformada).toBe(3000);
     expect(r.avisos.join(' ')).toContain('para não contar duas vezes');
@@ -339,6 +345,10 @@ describe('caixa', () => {
       expect(r.oQueFalta.join(' ')).toContain('fornecedor, aluguel');
     }
     expect(so('fornecedor').diasQueOSaldoCobre).not.toBeNull();
+    // O gasto pago pela gaveta também não prova que as contas da loja estão lançadas.
+    const peloCaixa: any = indicadorDeCaixa({ saldo: { centavos: 4230000, dia: hoje }, folha: { centavos: 2400000, dia: hoje }, saidas: [{ categoria: 'Feira e insumos', centavos: 50000, peloCaixa: true }], mes, hoje });
+    expect(peloCaixa).toMatchObject({ diasQueOSaldoCobre: null, semDados: true });
+    expect(peloCaixa.oQueFalta.join(' ')).toContain('gasto pelo caixa');
   });
   it('dias entre datas não depende do fuso', () => {
     expect(diasEntreDatas('2026-10-31', '2026-11-01')).toBe(1);

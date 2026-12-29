@@ -9,8 +9,9 @@
 
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
-import { ehAvisoDosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
+import { ehAvisoDosDados, soDoPresidenteNosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
+import { destinosDosPrazos, ehAvisoDosPrazos, type TipoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
@@ -20,6 +21,7 @@ import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { type EmailPronto, escaparHtml } from '../../common/email-a-diretoria';
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
+import { ehAvisoDaFiscalizacao, type TipoDaFiscalizacao } from './mister-avisos-fiscalizacao';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno, type TipoDoGoverno } from './mister-avisos-governo';
@@ -144,6 +146,9 @@ export type TipoDeAviso =
   // de um papel da loja. O da licença, da taxa e da segurança contra incêndio é obrigatório; o dos outros papéis, não.
   | 'vencimento_da_lei'
   | 'vencimento_dia_seguro'
+  // Quando o fiscal chega, fases QF1 e QF2 (protótipo `regem-quando-o-fiscal-chega.html`; `mister-avisos-fiscalizacao.ts`): o fiscal na loja, e o papel dele que
+  // espera o presidente. Só com `FISCALIZACAO` ligada. O último dia seguro do papel é o `vencimento_dia_seguro`.
+  | TipoDaFiscalizacao
   // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, "No celular", NS-4 a NS-8;
   // `mister-avisos-notas-compra.ts`): as que bateram e o fornecedor fora do cadastro (ao presidente), a diferença (ao
   // gerente), o "não chegou" do gerente (ao presidente) e o último dia seguro para responder — obrigatório.
@@ -176,7 +181,10 @@ export type TipoDeAviso =
   | TipoDoGoverno
   // Manutenção preventiva, fase M1 (protótipo `regem-manutencao-preventiva.html`; `mister-avisos-manutencao.ts`): só das lojas que ligaram
   // o lembrete em Configurações › Manutenção.
-  | TipoDaManutencao;
+  | TipoDaManutencao
+  // Prazos das pessoas e gorjeta, fase D5 (protótipo `regem-prazos-das-pessoas.html`; `mister-avisos-prazos.ts`): só com
+  // `PRAZOS_DAS_PESSOAS` ligada.
+  | TipoDosPrazos;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -520,6 +528,35 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  // Prazos das pessoas e gorjeta (D5). Os três nascem ligados e comuns: a pessoa pode desligar e calar, também o do último dia seguro, que
+  // espera o sim do dono para virar obrigatório (DP-15; `OS_DOIS_NAO_SE_DESLIGAM`).
+  {
+    tipo: 'prazo_da_equipe',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Prazos da equipe',
+    descricao:
+      'A experiência que acaba, o papel e o pagamento das férias, a rescisão, o afastamento que chega perto dos 15 dias, a licença do pai, o salário abaixo do piso e o reajuste. Um aviso por prazo, e de novo em cada data que chega, das 9:00 às 20:00 da loja. A gerência só recebe o que vê na tela, sem valor nenhum. Quantos dias antes, cada empresa escolhe em Pessoas › Prazos e sindicato › Ajustes. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'prazo_dia_seguro',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Último dia seguro da rescisão e das férias',
+    descricao:
+      'No último dia com banco para pagar uma rescisão, e no último dia para entregar o papel das férias. Perder o primeiro custa um salário a mais, para a pessoa. Perder o segundo pode levar parte das férias a sair em dobro. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'gorjeta_do_mes',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Gorjeta do mês',
+    descricao:
+      'A partir do dia 1º, com a conta do mês que acabou: o que entrou, o que falta acertar e, quando estiver tudo certo, o botão de fechar com o PIN. Nunca diz a parte de alguém. Vai só ao presidente. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
   // DESLIGADAS e vão só ao WhatsApp do presidente e do gerente da loja (`DESTINOS_DA_ROTINA`).
   {
@@ -707,6 +744,52 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Documentos e dinheiro',
     titulo: 'Pedido de dados pronto para o presidente',
     descricao: 'Quando a loja conferiu quem é, ou separou a gravação, e só falta você. Das 9:00 às 20:00 da loja, sem o nome de quem pediu. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Dados e câmeras, CD2 e CD3 (`mister-avisos-dos-casos.ts`). Comuns: "Sempre avisa" no caso de vazamento espera o sim do dono.
+  {
+    tipo: 'dados_caso',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Sumiu um aparelho ou vazou um dado',
+    descricao:
+      'Quando alguém da loja abre um caso: celular ou computador que sumiu, WhatsApp clonado, dado com a pessoa errada. Chega na hora, de dia ou de noite (no seu horário de ficar quieto, logo depois dele), e volta às 9:00 da manhã seguinte, do último dia seguro e do último dia de avisar as pessoas e a ANPD. Sem o nome de ninguém. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'dados_cameras',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Conferir as câmeras da loja',
+    descricao:
+      'Pergunta se as câmeras, a placa e quem vê as imagens ainda são os mesmos, de tantos em tantos meses: quantos, você escolhe em Configurações › Dados e câmeras. Se o gerente não cuida das câmeras da loja dele, vai ao presidente.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'dados_folha',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Conferir a folha do que a loja guarda',
+    descricao: 'Uma vez por ano, quinze dias antes do dia de conferir de novo a folha de Configurações › Dados e câmeras. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Quando o fiscal chega (QF1 e QF2; QF-1, QF-8 e QF-14). Texto fixo, sem IA. A tela só os mostra com `FISCALIZACAO` ligada.
+  {
+    tipo: 'fiscal_na_loja',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O fiscal chegou à loja',
+    descricao:
+      'Quando alguém da loja toca em "O fiscal está aqui": quem veio, em qual loja e a que horas, em até um minuto. Lembra no dia seguinte se ninguém disse como a visita terminou. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'papel_do_fiscal',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Papel do fiscal que espera o presidente',
+    descricao:
+      'A cada 30 dias depois da defesa entregue, pergunta se a decisão chegou. O papel que a loja manda entra aqui só quando a leitura de papéis está desligada. Vai só ao presidente.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -1049,10 +1132,12 @@ const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornece
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
-  if (ehAvisoDosDados(tipo)) return tipo === 'dados_pedido_pronto' ? ['presidente'] : ['presidente', 'gerente'];
+  if (ehAvisoDosDados(tipo)) return soDoPresidenteNosDados(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
+  if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
   if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
+  if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
@@ -1185,6 +1270,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Certidões e caixas do governo (G3, CG-12): a gerência não recebe nada daqui.
     if (ehAvisoDoGoverno(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": as certidões e as caixas do governo ficam com ele.` };
+    // Quando o fiscal chega (QF1 e QF2; QF-11): a gerência já tem na tela o que fazer com ele na loja, e o papel é do presidente.
+    if (ehAvisoDaFiscalizacao(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": quem responde ao fiscal é ele.` };
     // Frente 1 da contratação: o nome do candidato só no WhatsApp de quem pode ver os candidatos.
     if (ehAvisoDeCandidato(tipo) && destinos.some((d) => !(DESTINOS_DE_CANDIDATO as string[]).includes(d)))
       return {
@@ -1207,11 +1295,15 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Dados pessoais da loja (CD1): o pedido de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é o prazo dele.
     if (ehAvisoDosDados(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
-        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'dados_pedido_pronto' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${soDoPresidenteNosDados(tipo) ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
     // Saúde e segurança (SS1): a data do exame de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é a marca seguinte.
     if (ehAvisoDaSaude(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver".` };
+    // Prazos das pessoas (D5): o nome e o contrato de alguém também não vão a essas telas, e quem cobra é a data seguinte. A gorjeta é só do
+    // presidente.
+    if (ehAvisoDosPrazos(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'gorjeta_do_mes' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir.
     if (ehAvisoDaAgenda(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
@@ -2493,7 +2585,13 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   papel_mandado: '📄',
   dados_parte_da_loja: '🔐',
   dados_pedido_pronto: '🔐',
+  dados_caso: '🚨',
+  dados_cameras: '📷',
+  dados_folha: '🔐',
   saude_lembrete: '📅',
+  // Prazos das pessoas (D5): o último dia seguro é alerta (⚠️).
+  prazo_da_equipe: '📅',
+  gorjeta_do_mes: '💰',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',
@@ -2501,6 +2599,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   feriado_chegando: '📅',
   marketing_aprovacao_vencendo: '⏱️',
   marketing_plano_acabando: '📅',
+  // Quando o fiscal chega (QF1 e QF2): nenhum é alarme. O último dia seguro do papel é alerta (⚠️).
+  fiscal_na_loja: '🔎',
+  papel_do_fiscal: '📄',
   // Frente 1 da contratação (o protótipo, "Pré-entrevista" bloco 5 e "Vaga CLT").
   pre_entrevista_concluida: '📝',
   candidato_quer_pessoa: '🙋',

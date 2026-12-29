@@ -112,6 +112,10 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'contador', direcao: 'ambos', cursor: 'updated_at' }, // o contabilista da empresa
   { tabela: 'categoria_item', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'forma_pagamento', direcao: 'ambos', cursor: 'updated_at' },
+  // Os tipos de sangria e o tipo dito depois (mig 640): só a NUVEM escreve (Financeiro › Sangrias e gastos) → só DESCEM. O caixa da
+  // loja mostra a lista, e o resultado do mês dá o mesmo número nos dois lados. O tipo escolhido no caixa sobe em `lancamento_caixa`.
+  { tabela: 'tipo_sangria', direcao: 'desce', cursor: 'updated_at' },
+  { tabela: 'sangria_correcao', direcao: 'desce', cursor: 'updated_at' },
   { tabela: 'kds_cor_config', direcao: 'ambos', cursor: 'updated_at' },
   // O que o painel manda cada KDS mostrar (mig 338, o mapa dos entregadores): marcado na nuvem desce, marcado na loja
   // sobe. Uma linha por KDS (o id é o do equipamento), então as duas pontas geram a mesma e o LWW resolve. Depois de
@@ -581,6 +585,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'pedido_repetido_ok',
   // Quem pede para retirar e não busca (mig 629): o que a nuvem marcou antes de a loja receber o `.zip` desce (poucas linhas).
   'retirada_nao_buscada', 'retirada_cliente',
+  // Os tipos de sangria (mig 640): os que o dono cadastrou antes de a loja receber o `.zip` descem (poucas linhas).
+  'tipo_sangria', 'sangria_correcao',
   // O histórico do pedido alterado (mig 362): o que a nuvem gravou antes de a loja receber o `.zip` desce.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem (poucas linhas, de vida curta).

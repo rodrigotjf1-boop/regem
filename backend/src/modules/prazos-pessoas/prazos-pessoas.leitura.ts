@@ -36,6 +36,8 @@ export interface Lojas {
   todas: LojaDosPrazos[];
   /** A loja de uma pessoa. Quem não tem (ou tem uma que fechou) fica com a única da empresa, ou com os feriados que valem em todas. */
   de(id: string | null): LojaDosPrazos;
+  /** O fuso da loja, para a hora de avisar. Nulo: o da operação. */
+  fusoDe(id: string | null): string | null;
 }
 
 /** Como as frases chamam os feriados do país: "há o feriado de São Jorge no dia seguinte". */
@@ -87,7 +89,9 @@ export async function lerLojas(ex: Executor, tenantId: string, agora: Date): Pro
   const todas = lidas.map((l) => montar(l.id, String(l.nome ?? ''), l.timezone ?? null));
   const porId = new Map(todas.map((l) => [l.id, l]));
   const semLoja = soUma ? todas[0] : montar(null, '', null);
-  return { todas, de: (id) => (id ? porId.get(id) : undefined) ?? semLoja };
+  const de_ = (id: string | null): LojaDosPrazos => (id ? porId.get(id) : undefined) ?? semLoja;
+  const fusos = new Map(lidas.map((l) => [l.id as string, l.timezone ? fusoValido(l.timezone) : null]));
+  return { todas, de: de_, fusoDe: (id) => fusos.get(de_(id).id ?? '') ?? null };
 }
 
 // ─── Os dados de cada um ──────────────────────────────────────────────────────
@@ -129,7 +133,7 @@ export interface EquipeLida {
 }
 
 /** O contrato de hoje. Nulo: a loja ainda não disse, e pelo tempo de casa ainda pode ser experiência. */
-function contratoDeHoje(dito: Contrato | null, vinculo: string, admissao: string | null, hoje: string): Contrato | null {
+export function contratoDeHoje(dito: Contrato | null, vinculo: string, admissao: string | null, hoje: string): Contrato | null {
   const acabou = admissao !== null && diasEntre(admissao, hoje) >= FIM_DE_TODA_EXPERIENCIA;
   if (dito === 'experiencia') return acabou ? 'clt' : 'experiencia';
   return dito ?? (vinculo === 'intermitente' ? 'intermitente' : acabou ? 'clt' : null);

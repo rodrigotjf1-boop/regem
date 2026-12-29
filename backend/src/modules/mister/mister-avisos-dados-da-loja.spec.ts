@@ -1,12 +1,13 @@
 import { TIPOS_DE_AVISO, regraQueVale, tipoDoAviso } from './mister-avisos.regras';
 import {
-  AVISOS_DOS_DADOS, dadosPodeIrA, ehAvisoDosDados, ehDoPedidoDeDados, jaPodeSair, prazoDoAvisoDosDados, semRespostaNosDados, situacoesDoPedido, type PedidoParaAvisar,
+  dadosPodeIrA, ehAvisoDosDados, ehDosDados, jaPodeSair, prazoDoAvisoDosDados, semRespostaNosDados, situacoesDoPedido, type PedidoParaAvisar,
 } from './mister-avisos-dados-da-loja';
 import { ehAvisoObrigatorio } from './mister-travas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// OS AVISOS DO PEDIDO DE DADOS (CD1), só a regra: o último dia seguro (obrigatório), a parte da gerência e o pedido que só espera o presidente.
+// OS AVISOS DO PEDIDO DE DADOS (CD1), só a regra: o último dia seguro (obrigatório), a parte da gerência e o pedido que só espera o presidente. Os do
+// caso de vazamento, das câmeras e da folha estão em `mister-avisos-dos-casos.spec.ts`.
 
 const T = '11111111-1111-4111-8111-111111111111';
 const LOJA = '22222222-2222-4222-8222-222222222222';
@@ -184,7 +185,7 @@ describe('o que vale para os três', () => {
 
   it('nenhum diz o nome de quem pediu, nem o que alguém escreveu no pedido', () => {
     const l = todos();
-    expect(new Set(l.map((s) => s.tipo))).toEqual(new Set(['vencimento_da_lei', ...AVISOS_DOS_DADOS]));
+    expect(new Set(l.map((s) => s.tipo))).toEqual(new Set(['vencimento_da_lei', 'dados_parte_da_loja', 'dados_pedido_pronto']));
     expect(JSON.stringify(l)).not.toMatch(/Bruna|Marina|balcão/);
     for (const s of l) {
       expect(s.detalhe).toMatch(/\n\nAbra em Configurações › Dados e câmeras\.$/);
@@ -202,9 +203,9 @@ describe('o que vale para os três', () => {
   });
 
   it('o prazo do pedido se separa do prazo dos papéis, que usa o mesmo tipo', () => {
-    expect(ehDoPedidoDeDados(oPrazo(pedido(), as('2027-05-14', '09:00'))!)).toBe(true);
-    expect(ehDoPedidoDeDados({ tipo: 'vencimento_da_lei', dados: { papelId: ID } })).toBe(false);
-    expect([ehDoPedidoDeDados({ tipo: 'vencimento_da_lei' }), ehDoPedidoDeDados({ tipo: 'dados_parte_da_loja' })]).toEqual([false, true]);
+    expect(ehDosDados(oPrazo(pedido(), as('2027-05-14', '09:00'))!)).toBe(true);
+    expect(ehDosDados({ tipo: 'vencimento_da_lei', dados: { papelId: ID } })).toBe(false);
+    expect([ehDosDados({ tipo: 'vencimento_da_lei' }), ehDosDados({ tipo: 'dados_parte_da_loja' })]).toEqual([false, true]);
     expect([ehAvisoDosDados('dados_parte_da_loja'), ehAvisoDosDados('vencimento_da_lei'), ehAvisoDosDados(undefined)]).toEqual([true, false, false]);
   });
 

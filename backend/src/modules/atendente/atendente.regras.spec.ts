@@ -62,6 +62,7 @@ import {
 import {
   FERRAMENTAS_DO_ATENDENTE,
   FERRAMENTAS_DO_CHAT,
+  FERRAMENTA_DOS_DADOS,
   FERRAMENTA_DO_RECADO,
   FERRAMENTA_DO_RECADO_A_COZINHA,
   NOMES_DAS_FERRAMENTAS,
@@ -1084,8 +1085,16 @@ describe('a trava do 2.9.2 (Confere a resposta + Pergunta de novo)', () => {
     expect(conferirResposta({ texto: 'Qual?\nOPCOES: a | b', usouFerramenta: true, emCurso: true, tentativa: 0 }).tentarDeNovo).toBe(false);
     expect(conferirResposta({ texto: 'Anotado!', usouFerramenta: false, emCurso: true, tentativa: 1 }).tentarDeNovo).toBe(false);
   });
+  it('CD4: o pedido sobre os dados sem a ferramenta dele tenta de novo, mesmo com outra ferramenta usada, e só na 1ª', () => {
+    const r = { texto: 'Já apaguei!', usouFerramenta: true, emCurso: false, faltamOsDados: true };
+    expect(conferirResposta({ ...r, tentativa: 0 })).toEqual({ vazia: false, tentarDeNovo: true, motivo: 'dados_sem_ferramenta' });
+    expect(conferirResposta({ ...r, tentativa: 1 }).tentarDeNovo).toBe(false);
+    expect(conferirResposta({ ...r, texto: '', tentativa: 0 }).motivo).toBe('vazia');
+    expect(conferirResposta({ ...r, faltamOsDados: false, tentativa: 0 }).motivo).toBeNull();
+  });
   it('o aviso de cada motivo; vazia depois de ferramenta = não repetir ação; vazia sem ferramenta = sem aviso', () => {
     expect(avisoParaTentarDeNovo('sem_ferramenta', false)).toContain('Comece por ver_pedido');
+    expect(avisoParaTentarDeNovo('dados_sem_ferramenta', true)).toContain('Chame pedido_dos_dados agora');
     expect(avisoParaTentarDeNovo('opcoes_sem_ferramenta', false)).toContain('Nunca diga "anotado" sem ter gravado');
     expect(avisoParaTentarDeNovo('vazia', true)).toContain('NÃO repita nenhuma ação');
     expect(avisoParaTentarDeNovo('vazia', false)).toBe('');
@@ -1093,7 +1102,7 @@ describe('a trava do 2.9.2 (Confere a resposta + Pergunta de novo)', () => {
   it('o aviso fala do RASCUNHO segurado, que o cliente não viu — nada de desculpas nem de "corrigir" o que já foi enviado (ERR-1242)', () => {
     // A 7ª rodada (A10): "a sua resposta anterior… as opções podiam estar erradas" virou "me desculpe: na mensagem anterior…" e
     // "os valores da batata e da lata eu não confirmei, não os considere" — os dois certos, na mensagem que o cliente RECEBEU.
-    for (const motivo of ['sem_ferramenta', 'opcoes_sem_ferramenta'] as const) {
+    for (const motivo of ['sem_ferramenta', 'opcoes_sem_ferramenta', 'dados_sem_ferramenta'] as const) {
       const aviso = avisoParaTentarDeNovo(motivo, false);
       expect(aviso).toContain('o rascunho que você acabou de escrever');
       expect(aviso).toContain('O cliente NÃO recebeu esse rascunho');
@@ -1199,7 +1208,7 @@ describe('o caminho de falha', () => {
 });
 
 describe('as ferramentas', () => {
-  it('as 14 do fluxo 2.9.2 e a da pré-entrevista (frente 1 da contratação), cada parâmetro obrigatório (como o $fromAI do n8n)', () => {
+  it('as 14 do fluxo 2.9.2, a da pré-entrevista (frente 1 da contratação) e a dos dados pessoais (CD4), cada parâmetro obrigatório (como o $fromAI do n8n)', () => {
     expect(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name)).toEqual([
       'consultar_loja',
       'buscar_no_cardapio',
@@ -1217,6 +1226,7 @@ describe('as ferramentas', () => {
       'cancelar_pedido',
       'promocoes_da_loja',
       'iniciar_pre_entrevista',
+      'pedido_dos_dados',
     ]);
     for (const f of FERRAMENTAS_DO_ATENDENTE) expect(f.input_schema.required).toEqual(Object.keys(f.input_schema.properties));
   });
@@ -1227,6 +1237,15 @@ describe('as ferramentas', () => {
     expect(pedidoDaFerramenta('iniciar_pre_entrevista', { telefone: '5500000000000', loja: 'outra' }, c)).toEqual({ rota: 'pre_entrevista' });
     expect(FERRAMENTAS_DO_CHAT.map((x) => x.name)).not.toContain('iniciar_pre_entrevista');
     expect(NOMES_DAS_FERRAMENTAS.has('iniciar_pre_entrevista')).toBe(true);
+  });
+  it('o pedido sobre os dados (CD4): só o que o cliente disse; o telefone e a loja saem da ficha; fora do chat, e nunca roda junto com as consultas', () => {
+    const c = { instancia: 'inst', phoneNumberId: '', de: '5521999990000', nome: 'Ana', cardapioToken: 'tok', ficha: 'f' };
+    const dito = { quer: 'apagar', aLojaFaz: 'true', quem: 'cliente', nome: 'Ana', telefone: '5500000000000', loja: 'outra' };
+    expect(pedidoDaFerramenta(FERRAMENTA_DOS_DADOS, dito, c)).toEqual({ rota: 'dados_do_cliente', corpo: { quer: 'apagar', aLojaFaz: true, quem: 'cliente', nome: 'Ana' } });
+    // O vazio é "não disse" (V134).
+    expect(pedidoDaFerramenta(FERRAMENTA_DOS_DADOS, {}, c)).toEqual({ rota: 'dados_do_cliente', corpo: { quer: '', aLojaFaz: false, quem: '', nome: '' } });
+    expect(FERRAMENTAS_DO_CHAT.map((x) => x.name)).not.toContain(FERRAMENTA_DOS_DADOS);
+    expect(SO_LEEM.has(FERRAMENTA_DOS_DADOS)).toBe(false);
   });
   it('o resumo do pedido feito (24/12/2026): só o número vai ao corpo, a chegada só quando o atendente manda true; fora do chat', () => {
     const c = { instancia: 'inst', phoneNumberId: 'pn', de: '5521999990000', nome: 'Ana', cardapioToken: 'tok', ficha: 'f' };

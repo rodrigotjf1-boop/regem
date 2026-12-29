@@ -82,7 +82,8 @@ describe('a convenção digitada', () => {
   it('todo campo do formulário tem nome, tipo e um item que se grava', () => {
     const catalogo = catalogoDaConvencao();
     expect(catalogo.map((c) => c.chave)).toEqual([
-      'vig', 'pisos', 'escala', 'atest', 'gorj', 'multa', 'reajuste', 'homologacao', 'cadastro', 'quebra_material', 'contribuicao', 'seguro_vida', 'refeicao', 'uniforme', 'quebra_caixa',
+      'vig', 'pisos', 'escala', 'atest', 'gorj', 'multa', 'reajuste', 'homologacao', 'cadastro', 'gorjeta_loja', 'quebra_material', 'contribuicao', 'seguro_vida', 'refeicao',
+      'uniforme', 'quebra_caixa',
     ]);
     expect(catalogo.every((c) => c.rotulo && c.partes.length && c.partes.every((p) => p.nome && p.tipo))).toBe(true);
   });
@@ -111,13 +112,26 @@ describe('o que a convenção vale para as contas', () => {
 
   it('os valores em centavos, a data-base e a homologação', () => {
     expect(valoresDaConvencao(doRio)).toEqual({
-      inicio: RIO.inicio, fim: RIO.fim, dataBase: RIO.dataBase, multa: RIO.multa, homologaDepoisDe: 1,
+      inicio: RIO.inicio, fim: RIO.fim, dataBase: RIO.dataBase, multa: RIO.multa, homologaDepoisDe: 1, gorjetaNaLoja: null,
       pisos: [{ chave: 'piso_garcom', funcao: 'garcom', nome: 'Piso do garçom', centavos: RIO.piso, especial: RIO.especial, onde: 'Cláusula 3ª, página 2' }],
     });
-    expect(valoresDaConvencao([])).toEqual({ inicio: null, fim: null, dataBase: null, multa: null, homologaDepoisDe: null, pisos: [] });
+    expect(valoresDaConvencao([])).toEqual({ inicio: null, fim: null, dataBase: null, multa: null, homologaDepoisDe: null, gorjetaNaLoja: null, pisos: [] });
     // A multa por cláusula não é "por pessoa": a frase não pode dizer que é.
     const porClausula = ITENS_DO_RIO.map((i) => (i.chave === 'multa' ? { ...i, partes: { valor: 450, por: 'clausula' } } : i));
     expect(valoresDaConvencao(itensDaConvencao([], porClausula)).multa).toBeNull();
+  });
+
+  it('quanto da gorjeta fica na loja é um número marcado na ficha: o resumo em palavras não vira conta', () => {
+    const comClausula = itensDaConvencao([], itens([...ITENS_DO_RIO, { chave: 'gorjeta_loja', partes: { porcento: '20' }, clausula: '9ª' }]));
+    expect(comClausula.find((i) => i.chave === 'gorjeta_loja')).toMatchObject({ rotulo: 'Parte da gorjeta na loja', texto: 'Até 20%, para os encargos', onde: 'Cláusula 9ª' });
+    expect([valoresDaConvencao(comClausula).gorjetaNaLoja, valoresDaConvencao(doRio).gorjetaNaLoja]).toEqual([20, null]);
+    // O "gorj" do Rio diz "até 20%" em palavras, e continua sendo só um texto.
+    expect(doRio.find((i) => i.chave === 'gorj')!.texto).toContain('até 20%');
+    // A gerência lê a cláusula, e a mudança dela pede conferir de novo.
+    expect(soOQueAGerenciaVe(comClausula).map((i) => i.chave)).toContain('gorjeta_loja');
+    expect(resumoDaConvencao(comClausula)).not.toBe(resumoDaConvencao(doRio));
+    for (const porcento of [0, 34, '12,5', 'vinte', null, ''])
+      expect(erroDe([{ chave: 'gorjeta_loja', partes: { porcento } }])).toMatch(/^Parte da gorjeta que a loja pode guardar: (?:confira "Até quanto, em %"|falta preencher)\.$/);
   });
 
   it('o piso especial é achado pelo valor do piso; com dois diferentes, ninguém escolhe pela loja', () => {

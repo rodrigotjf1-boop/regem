@@ -53,6 +53,7 @@ describe('relato da política de segurança da tela', () => {
   it('a página: a raiz é "/", e o que não é uma parte simples vira "/outro"', () => {
     expect(paginaDoRelato('https://app.dmsregem.com/')).toBe('/');
     expect(paginaDoRelato('https://app.dmsregem.com/Painel/vendas')).toBe('/painel');
+    expect(paginaDoRelato('https://app.dmsregem.com/k/Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0?x=1')).toBe('/k'); // a do escritório do contador
     expect(paginaDoRelato('https://app.dmsregem.com/%3Cscript%3E/x')).toBe('/outro');
     expect(paginaDoRelato('sem endereço')).toBe('/outro');
     expect(paginaDoRelato(42)).toBe('/outro');

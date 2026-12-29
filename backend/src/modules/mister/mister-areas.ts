@@ -63,6 +63,10 @@ const DO_AVISO: Record<string, Area> = {
   ponto_oficial_parou: 'Pessoas',
   // Saúde e segurança (SS1).
   saude_lembrete: 'Pessoas',
+  // Prazos das pessoas e gorjeta do mês (D5).
+  prazo_da_equipe: 'Pessoas',
+  prazo_dia_seguro: 'Pessoas',
+  gorjeta_do_mes: 'Pessoas',
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',
@@ -73,6 +77,12 @@ const DO_AVISO: Record<string, Area> = {
   // Dados pessoais da loja (CD1): a gerência faz a parte dela e não vê a área Jurídico.
   dados_parte_da_loja: 'Tecnologia e dados',
   dados_pedido_pronto: 'Tecnologia e dados',
+  dados_caso: 'Tecnologia e dados',
+  dados_cameras: 'Tecnologia e dados',
+  dados_folha: 'Tecnologia e dados',
+  // Quando o fiscal chega (QF1 e QF2).
+  fiscal_na_loja: 'Licenças e vistorias',
+  papel_do_fiscal: 'Licenças e vistorias',
   conta_aviso_de_corte: 'Financeiro',
   conta_fornecedor_mudou: 'Financeiro',
   conta_segurada: 'Financeiro',
@@ -161,6 +171,16 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   certidao_nao_saiu: 'Contabilidade',
   publicacao_da_empresa: 'Jurídico',
   publicacao_nao_e: 'Jurídico',
+  abrir_pedido_de_dados: 'Tecnologia e dados',
+  abrir_caso_de_vazamento: 'Tecnologia e dados',
+  // Prazos das pessoas e gorjeta do mês (D5).
+  prazo_anotar: 'Pessoas',
+  prazo_decidir: 'Pessoas',
+  prazo_ferias: 'Pessoas',
+  prazo_licenca: 'Pessoas',
+  rescisao_paga: 'Pessoas',
+  prazo_recado: 'Pessoas',
+  gorjeta_fechar: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.
   mandar_ao_fornecedor: 'Compras',
 };

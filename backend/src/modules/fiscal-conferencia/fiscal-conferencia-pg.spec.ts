@@ -11,6 +11,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { codigosDoCadastro, type Codigos } from '../../common/codigos-fiscais';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { dataNoFuso, somarDias } from '../../common/data';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerXlsx } from '../cliente/ler-xlsx';
@@ -544,7 +545,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
       expect(produtoDele).not.toHaveProperty('venda');
       const lojas = await conferencia.lojas(gerson, loja.centro);
       expect(lojas.lojas.map((l) => [l.nome, l.aliquota])).toEqual([['Centro', null]]);
-      const recebido = JSON.stringify([lista, produtoDele, lojas]).replace(/[0-9a-f-]{24,}/g, '');
+      const recebido = semSorteio([lista, produtoDele, lojas]);
       for (const valor of ['5670', '5.670', '1440000', '1.440.000', '9.1375', '9,1375']) expect([valor, recebido.includes(valor)]).toEqual([valor, false]);
 
       const [visto] = await naTela(['caipi']);

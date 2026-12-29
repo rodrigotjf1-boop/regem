@@ -45,6 +45,11 @@ export class Recusa extends Error {
   }
 }
 const recusa = (nome, details) => new Recusa(R[`recusa · ${nome}`], details);
+/** O que é só do presidente, pedido por outra pessoa: a tela não pode chegar a pedir. */
+export function negar(S, rota) {
+  S.doPresidente.push(rota);
+  throw new Recusa({ status: 403, corpo: { code: 'SO_PRESIDENTE', message: 'Só o presidente.' } });
+}
 export const PIN_BLOQUEADO = { statusCode: 403, code: 'PIN_BLOQUEADO', message: 'O PIN foi errado 5 vezes nos prazos das pessoas. Tente de novo amanhã.', details: { restam: 0 } };
 
 // ── o estado ─────────────────────────────────────────────────────────────────────────────
@@ -267,10 +272,7 @@ function daFrente(S, metodo, p, q, corpo) {
   const rota = `${metodo} ${p}`;
   if (rota === 'GET /disponivel') return { disponivel: S.ligada };
   if (!S.ligada) throw recusa('desligada');
-  if (S.nivel !== 'presidente' && SO_DO_PRESIDENTE.test(rota)) {
-    S.doPresidente.push(rota);
-    throw new Recusa({ status: 403, corpo: { code: 'SO_PRESIDENTE', message: 'Só o presidente.' } });
-  }
+  if (S.nivel !== 'presidente' && SO_DO_PRESIDENTE.test(rota)) negar(S, rota);
   const [, parte, id = '', resto = ''] = p.split('/');
   switch (`${metodo} ${parte}`) {
     case 'GET ': return aLista(S, q);
@@ -331,12 +333,13 @@ function deFora(S, rota, corpo) {
   }
 }
 
-function rotear(S, metodo, caminho, q, corpo) {
-  if (!/^\/prazos-pessoas(\/|$)/.test(caminho)) return deFora(S, `${metodo} ${caminho}`, corpo);
-  // A mesma tentativa de novo: o que já foi feito, sem fazer outra vez.
-  if (corpo.pedido && S.feitos[corpo.pedido]) return { ...S.feitos[corpo.pedido], repetido: true };
-  const p = caminho.slice('/prazos-pessoas'.length) || '/';
-  const r = daFrente(S, metodo, p, q, corpo);
+/**
+ * O que `responder` achou nas respostas gravadas. A mesma tentativa de novo devolve o que já foi feito, sem fazer outra vez (`deNovo`), e o que
+ * ninguém gravou fica em `desconhecidos`.
+ */
+export function gravado(S, { metodo, caminho, q, corpo }, responder, deNovo = (r) => ({ ...r, repetido: true })) {
+  if (corpo.pedido && S.feitos[corpo.pedido]) return deNovo(S.feitos[corpo.pedido]);
+  const r = responder();
   if (r === undefined) {
     S.desconhecidos.push(`${metodo} ${caminho}${Object.keys(q).length ? `?${new URLSearchParams(q)}` : ''}`);
     throw new Recusa({ status: 404, corpo: { message: 'O roteiro não tem esta resposta gravada.' } });
@@ -344,13 +347,23 @@ function rotear(S, metodo, caminho, q, corpo) {
   if (corpo.pedido) S.feitos[corpo.pedido] = r;
   return r;
 }
+export function rotear(S, metodo, caminho, q, corpo) {
+  if (!/^\/prazos-pessoas(\/|$)/.test(caminho)) return deFora(S, `${metodo} ${caminho}`, corpo);
+  const p = caminho.slice('/prazos-pessoas'.length) || '/';
+  return gravado(S, { metodo, caminho, q, corpo }, () => daFrente(S, metodo, p, q, corpo));
+}
 
 /** Os arquivos que a tela abre: o comprovante da rescisão e o PDF da convenção. */
 export const COMPROVANTE = 'Pix da rescisão.pdf';
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
 const ARQUIVOS = [[/^\/prazos-pessoas\/prazos\/[^/]+\/comprovante$/, COMPROVANTE], [/^\/vencimentos\/[^/]+\/arquivo$/, 'convencao.pdf']];
+function oArquivo(S, caminho) {
+  const nome = ARQUIVOS.find(([rota]) => rota.test(caminho))?.[1];
+  return nome && { nome, tipo: 'application/pdf', bytes: PDF };
+}
 
-export async function ligarServidor(page, S) {
+/** `rotas`: quem responde os pedidos. `arquivoDe`: o arquivo que um pedido baixa, ou nada. Outra tela da mesma frente traz os dela. */
+export async function ligarServidor(page, S, { rotas = rotear, arquivoDe = oArquivo } = {}) {
   await page.route('**/socket.io/**', (r) => r.abort());
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request();
@@ -381,16 +394,16 @@ export async function ligarServidor(page, S) {
     try {
       const q = Object.fromEntries(u.searchParams);
       // `aplica`: gravou, e a resposta se perdeu no caminho.
-      if (falha?.aplica) rotear(S, req.method(), p, q, corpo);
+      if (falha?.aplica) rotas(S, req.method(), p, q, corpo);
       if (falha?.semRede) return await route.abort('failed');
       if (falha) return await responder(route, falha.corpo ?? { statusCode: falha.status, message: 'Internal server error' }, falha.status);
-      const arquivo = req.method() === 'GET' && ARQUIVOS.find(([r]) => r.test(p));
+      const arquivo = req.method() === 'GET' && arquivoDe(S, p, q);
       if (arquivo) {
         if (S.nivel !== 'presidente') S.doPresidente.push(chave);
-        const nome = `attachment; filename="${semAcento(arquivo[1])}"; filename*=UTF-8''${encodeURIComponent(arquivo[1])}`;
-        return await route.fulfill({ status: 200, contentType: 'application/pdf', headers: { 'Content-Disposition': nome, 'Access-Control-Expose-Headers': 'Content-Disposition' }, body: PDF });
+        const nome = `attachment; filename="${semAcento(arquivo.nome)}"; filename*=UTF-8''${encodeURIComponent(arquivo.nome)}`;
+        return await route.fulfill({ status: 200, contentType: arquivo.tipo, headers: { 'Content-Disposition': nome, 'Access-Control-Expose-Headers': 'Content-Disposition' }, body: arquivo.bytes });
       }
-      const r = rotear(S, req.method(), p, q, corpo);
+      const r = rotas(S, req.method(), p, q, corpo);
       return await responder(route, r ?? (req.method() === 'GET' ? [] : {}), chave === 'POST /contratacao/pisos' ? 201 : 200);
     } catch (e) {
       if (e instanceof Recusa) return await responder(route, e.corpo, e.status).catch(() => {});

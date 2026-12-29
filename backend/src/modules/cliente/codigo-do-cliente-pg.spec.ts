@@ -24,7 +24,8 @@ const quantas = (lista: string[], frase: string) => lista.filter((f) => f === fr
 
 /** O texto escrito nas páginas de um PDF do pdfkit (letra padrão: o texto sai em hexadecimal, dentro de um trecho comprimido). */
 function textoDoPdf(pdf: Buffer): string {
-  return [...pdf.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+  // Só o "\n" que o pdfkit escreve antes de "endstream": um "\r" ali é o último byte da página (ERR-2071).
+  return [...pdf.toString('latin1').matchAll(/stream\n([\s\S]*?)\nendstream/g)]
     .map((m) => inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1'))
     .flatMap((s) => [...s.matchAll(/<([0-9a-f]+)>/g)].map((h) => Buffer.from(h[1], 'hex').toString('latin1')))
     .join('');

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AuthUser } from '../../auth/auth-user';
@@ -114,7 +114,8 @@ export class BancoDaSaude extends BancoDosPrazos {
   async whatsapp(tipo: 'cloud' | 'evolution', modelo: 'aprovado' | 'pendente' | null = null): Promise<void> {
     await this.novo('cardapio_config', {
       tenant_id: this.T, token: `t-${randomUUID()}`, ativo: true, nome_publico: 'Burger da Praça', provedor: tipo,
-      wa_cloud_phone_id: tipo === 'cloud' ? '100200300' : null, evolution_instancia: tipo === 'cloud' ? null : 'loja-do-teste',
+      // Único no banco inteiro (ERR-2066).
+      wa_cloud_phone_id: tipo === 'cloud' ? String(randomInt(1e14)) : null, evolution_instancia: tipo === 'cloud' ? null : 'loja-do-teste',
     });
     if (modelo) await this.novo('whatsapp_template', { tenant_id: this.T, nome: 'convocacao_aviso', categoria: 'UTILITY', corpo: 'x', status: modelo });
   }

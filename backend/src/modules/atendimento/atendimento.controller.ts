@@ -42,6 +42,7 @@ import { FilaEAvisosService, lerAjusteDaFila, MINUTOS_DO_AVISO, TEMPO_MEDIO_MAX,
 import { ChegadaService } from '../chegada/chegada.service';
 import { BLOQUEIA_COM, lerAjusteDaRetirada, PRAZOS_1, PRAZOS_2 } from '../retirada-nao-buscada/retirada-nao-buscada';
 import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
+import { CuidadosAnotaAiService, lerAjusteDoAnotaAi } from '../cuidados-anotaai/cuidados-anotaai.service';
 import { lerAjusteCheguei, MINUTOS_DE_NOVO } from '../chegada/chegada';
 import { PedidoRepetidoService } from '../pedido-repetido/pedido-repetido.service';
 import { lerAjusteRepetido } from '../pedido-repetido/pedido-repetido';
@@ -117,6 +118,8 @@ export class AtendimentoController {
     @Optional() private readonly modulos?: ModuleRef,
     // A retirada que ninguém busca (mig 629): o grupo "Retirada · pedido que ninguém busca" dos ajustes.
     @Optional() private readonly retirada?: RetiradaNaoBuscadaService,
+    // Os pedidos do Anota AI (mig 652): o grupo com o aviso de "ficou pronto" e a conferência do endereço.
+    @Optional() private readonly anotaai?: CuidadosAnotaAiService,
   ) {}
 
   private devolucoesPix(): DevolucaoPixService {
@@ -448,6 +451,7 @@ export class AtendimentoController {
     const triagem = (await this.service.ajustesDaTriagem?.(user, unidade))?.triagem ?? null;
     // "Retirada · pedido que ninguém busca" (mig 629): os da loja em uso (sem linha dela, os da empresa).
     const retirada = (await this.retirada?.ajustes(user.tenantId, unidade)) ?? null;
+    const anotaai = (await this.anotaai?.ajustes(user.tenantId, unidade)) ?? null;
     const alterado = {
       som,
       sons: SONS_DO_ALTERADO,
@@ -483,6 +487,7 @@ export class AtendimentoController {
       cheguei,
       retirada,
       retiradaOpcoes: { prazos1: PRAZOS_1, prazos2: PRAZOS_2, bloqueiaCom: BLOQUEIA_COM },
+      anotaai,
       minutosDeNovoCheguei: MINUTOS_DE_NOVO,
       repetido,
       alterado,
@@ -521,6 +526,8 @@ export class AtendimentoController {
     // "Retirada · pedido que ninguém busca" (mig 629): cada campo e os dois prazos com o que já está gravado (V86).
     const retirada = dto?.retirada !== undefined && this.retirada ? lerAjusteDaRetirada(dto.retirada) : null;
     if (retirada) await this.retirada?.conferirAjustes(user.tenantId, unidade, retirada);
+    const anotaai = dto?.anotaai !== undefined && this.anotaai ? lerAjusteDoAnotaAi(dto.anotaai) : null;
+    if (anotaai) await this.anotaai?.conferirAjustes(user.tenantId, unidade, anotaai);
     const repetido = dto?.repetido !== undefined ? lerAjusteRepetido(dto.repetido) : null;
     const alterado = dto?.alterado !== undefined ? lerAjusteAlterado(dto.alterado) : null;
     const gestorWa = dto?.gestorWa !== undefined ? lerAjusteGestorWa(dto.gestorWa) : null;
@@ -553,6 +560,7 @@ export class AtendimentoController {
     if (dto?.ifood !== undefined) await this.chatIfood.salvarAjustes(user, dto.ifood);
     if (cheguei) await this.chegada.salvarAjustes(user, unidade, cheguei);
     if (retirada) await this.retirada?.salvarAjustes(user, unidade, retirada);
+    if (anotaai) await this.anotaai?.salvarAjustes(user, unidade, anotaai);
     if (repetido) await this.repetido.salvarAjustes(user, unidade, repetido);
     if (alterado?.som !== undefined)
       await this.producao.salvarSomDoAlterado(user.tenantId, unidade, alterado.som, { id: user.colaboradorId, perfil: user.categoria });

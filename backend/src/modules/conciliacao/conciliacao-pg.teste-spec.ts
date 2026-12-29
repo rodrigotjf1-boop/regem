@@ -7,6 +7,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import type { AuthUser } from '../../auth/auth-user';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { BancoRepassesService } from '../banco-repasses/banco-repasses.service';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { ConciliacaoAjustesService } from './conciliacao-ajustes.service';
@@ -40,8 +41,8 @@ export const PIN = '730951';
 export const PIN_ERRADO = '111111';
 export const codigo = (code: string, details?: unknown) => ({ response: expect.objectContaining({ code, ...(details ? { details } : {}) }) });
 export const recusou = (r: PromiseSettledResult<unknown>) => (r.status === 'rejected' ? r.reason?.response?.code ?? String(r.reason) : 'passou');
-/** O que foi à tela, sem os códigos internos: um pedaço de uuid não pode passar por valor nem por conta. */
-export const semCodigos = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{16,}\b/gi, '');
+/** O que foi à tela, sem os códigos internos e sem as horas: um pedaço de uuid, ou o milésimo de uma hora, não pode passar por valor nem por conta. */
+export const semCodigos = (v: unknown) => semSorteio(v).replace(/\b[0-9a-f]{16,}\b/gi, '');
 
 interface Loja99 {
   refeicao: number;

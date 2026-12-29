@@ -56,7 +56,7 @@ descrever('os avisos das compras no Mister (Postgres)', () => {
   let noMeioDaVolta: (() => Promise<unknown>) | null = null;
   const modulos: any = { ativo: async () => true };
   /** As peças dos avisos, com as compras na última: o construtor tem 21. */
-  const pecas = () => [m.db, config, m.numero, modulos, undefined, undefined, m.entrada, m.propostas, ...Array(12).fill(undefined), paraAvisar];
+  const pecas = () => [m.db, config, m.numero, modulos, undefined, undefined, m.entrada, m.propostas, ...Array(13).fill(undefined), paraAvisar];
 
   beforeAll(async () => {
     m = await abrirOMisterDasCompras('mister-avisos-compras-pg');

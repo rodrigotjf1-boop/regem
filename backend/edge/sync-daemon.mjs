@@ -4070,6 +4070,8 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_chegada',
   // A espera do pedido de retirada pronto (mig 629): só a nuvem escreve, só desce.
   'retirada_espera',
+  // Os tipos de sangria e o tipo dito depois (mig 640): só a nuvem escreve, só descem.
+  'tipo_sangria', 'sangria_correcao',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
@@ -4420,6 +4422,26 @@ const SO_NUVEM = new Set([
   'obrigacao_evento',
   'obrigacao_pergunta',
   'obrigacao_mes',
+  // O pacote do contador (fase P1, mig 631, @cloud-only): quem recebe no escritório, o retrato de cada mês, os links, os recibos, a
+  // correção, os arquivos cifrados e a fila dos recados. Só a nuvem monta, manda e lê: os dados da equipe e o contato do escritório não
+  // descem ao computador da loja.
+  'pacote_ajuste',
+  'pacote_pessoa',
+  'pacote_contato',
+  'pacote_mes',
+  'pacote_parte',
+  'pacote_correcao',
+  'pacote_mudanca',
+  'pacote_envio',
+  'pacote_abertura',
+  'pacote_recibo',
+  'pacote_pergunta',
+  'pacote_arquivo',
+  'pacote_recado',
+  'pacote_pedido',
+  'pacote_volta',
+  'pacote_evento',
+  'pacote_pin',
   // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
   // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
   'repasse_99_pedido',
@@ -4504,8 +4526,28 @@ const SO_NUVEM = new Set([
   'dados_codigo',
   'dados_arquivo',
   'dados_pin',
+  // As câmeras da loja, a folha do que ela guarda e o caso de vazamento (fases CD2 e CD3, mig 634, @cloud-only): o que a loja combinou de
+  // cada câmera (nunca a imagem), a conferência da folha, o caso com o registro de 5 anos, os envios e as fotos cifradas.
+  'dados_camera_loja',
+  'dados_camera',
+  'dados_camera_quem',
+  'dados_camera_placa',
+  'dados_folha_conferida',
+  'dados_caso',
+  'dados_caso_evento',
+  'dados_caso_envio',
+  'dados_anexo',
   // O que o presidente respondeu de cada Pix transferido (mig 639, @cloud-only): a conta é dele, e a loja não tem esta tabela.
   'pix_transferido_resposta',
+  // Quando o fiscal chega (fases QF1 e QF2, mig 633): os ajustes, a visita, o caso de cada papel, o que ele apontou, as fotos e o que
+  // aconteceu. Só a nuvem grava e lê, como os Vencimentos: o papel é do presidente. O que ele apontou desce à loja como tarefa, pela
+  // `tarefa_def` e a `tarefa_instancia` de sempre.
+  'fiscalizacao_ajuste',
+  'fiscalizacao_visita',
+  'fiscalizacao_caso',
+  'fiscalizacao_ponto',
+  'fiscalizacao_foto',
+  'fiscalizacao_evento',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
   // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
   // existe na nuvem (mig 499), e só ela grava e lê.
@@ -4531,6 +4573,14 @@ const SO_NUVEM = new Set([
   'prazo_pessoa_convencao_loja',
   'prazo_pessoa_ajuste',
   'prazo_pessoa_pin',
+  // A gorjeta do mês (fase D4, mig 636): como cada loja divide, os pontos de cada função, o mês fechado com a parte de cada um, o
+  // histórico e quem vê o quê. Só a nuvem soma a venda das duas pontas e lê o ponto oficial: a loja não tem estas tabelas.
+  'gorjeta_regra',
+  'gorjeta_funcao',
+  'gorjeta_fechamento',
+  'gorjeta_parte',
+  'gorjeta_evento',
+  'gorjeta_ajuste',
   // Saúde e segurança do trabalho (fase SS1, mig 632): os ajustes, a clínica de cada loja, o que cada grupo de funções pede, o grupo de
   // cada função, e de cada pessoa o exame (só a data), a mudança de função marcada, os treinos, o equipamento entregue, a foto do papel
   // assinado e a mensagem à clínica. Só a nuvem grava e lê: a pessoa confirma pelo Meu Dia ou pela página dela, também na nuvem.

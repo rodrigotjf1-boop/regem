@@ -5,6 +5,9 @@ import { apiVencimentos, type OpcoesDeVencimentos } from '@/lib/api-vencimentos'
 import { CAIXAS_DO_GOVERNO } from '@/lib/governo';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { Partes } from '@/components/ui/partes';
+import { AjustesDaFiscalizacao } from './fiscalizacao/ajustes-da-fiscalizacao';
+import { Fiscalizacao, TITULO_DA_PARTE } from './fiscalizacao/fiscalizacao';
+import { usePortaDoFiscal } from './fiscalizacao/porta';
 import { AjustesDoGoverno } from './governo/ajustes-do-governo';
 import { CaixasDoGoverno } from './governo/caixas';
 import { DiarioDaJustica } from './governo/diario';
@@ -16,23 +19,35 @@ import { ehId } from './partes';
 import { PapeisEPrazos } from './vencimentos';
 
 // VENCIMENTOS EM PARTES (protótipo `mockups/regem-certidoes-e-caixas.html`): "Papéis e prazos", com as certidões no meio dos papéis, "Caixas
-// do governo" e "Diário da Justiça". A faixa das partes só existe para o presidente, e só com a frente ligada no servidor: sem isso, a tela
-// é só a lista dos papéis, como sempre foi. A lista dos papéis nunca sai da tela por dentro: os filtros dela ficam enquanto a pessoa vai a
-// outra parte ou aos ajustes.
+// do governo" e "Diário da Justiça". Essas duas são só do presidente, e só com a frente ligada no servidor. Entre os papéis e elas entra a
+// "Fiscalização" (`mockups/regem-quando-o-fiscal-chega.html`), do presidente e do gerente, com a peça dela ligada. Sem nenhuma das duas, a tela
+// é só a lista dos papéis, como sempre foi, e a faixa das partes nem aparece. A lista dos papéis nunca sai da tela por dentro: os filtros dela
+// ficam enquanto a pessoa vai a outra parte ou aos ajustes.
 
-type Parte = 'papeis' | 'caixas' | 'diario';
+type Parte = 'papeis' | 'fiscalizacao' | 'caixas' | 'diario';
 const PARTES: { key: Parte; label: string }[] = [
   { key: 'papeis', label: 'Papéis e prazos' },
+  { key: 'fiscalizacao', label: 'Fiscalização' },
   { key: 'caixas', label: 'Caixas do governo' },
   { key: 'diario', label: 'Diário da Justiça' },
 ];
-const TITULO: Record<Parte, string> = { papeis: 'venc-titulo', caixas: 'caixas-titulo', diario: 'diario-titulo' };
-const VOLTAR: Record<Parte, string> = { papeis: 'Voltar aos papéis', caixas: 'Voltar às caixas', diario: 'Voltar ao Diário' };
+const TITULO: Record<Parte, string> = { papeis: 'venc-titulo', fiscalizacao: TITULO_DA_PARTE, caixas: 'caixas-titulo', diario: 'diario-titulo' };
+const VOLTAR: Record<Parte, string> = {
+  papeis: 'Voltar aos papéis',
+  fiscalizacao: 'Voltar à Fiscalização',
+  caixas: 'Voltar às caixas',
+  diario: 'Voltar ao Diário',
+};
+type Ajustes = 'leitor' | 'governo' | 'fiscal';
 
-/** O "Ver" do Mister: `?parte=caixas&abrir=receita` e `?parte=diario&abrir=<id>` já abrem na gaveta. */
-function doEndereco(): { parte: Parte; abrir: string | null } {
+interface Aberta { parte: Parte; abrir: string | null; visita: string | null }
+/**
+ * O "Ver" do Mister: `?parte=caixas&abrir=receita`, `?parte=diario&abrir=<id>` e `?parte=fiscalizacao&abrir=<id>` já abrem na gaveta, e
+ * `?parte=fiscalizacao&visita=<id>`, na tela da visita que ainda não acabou.
+ */
+function doEndereco(): Aberta {
   const q = new URLSearchParams(window.location.search);
-  return { parte: PARTES.find((p) => p.key === q.get('parte'))?.key ?? 'papeis', abrir: q.get('abrir') };
+  return { parte: PARTES.find((p) => p.key === q.get('parte'))?.key ?? 'papeis', abrir: q.get('abrir'), visita: q.get('visita') };
 }
 
 /** As lojas, os tipos de papel e o leitor. A lista, as gavetas e os ajustes usam os mesmos. */
@@ -61,15 +76,26 @@ function useOpcoes() {
 export function Vencimentos() {
   const { opcoes, erro, carregar } = useOpcoes();
   const { porta, tentar } = usePortaDoGoverno();
-  const [{ parte, abrir }, setAberta] = useState(doEndereco);
-  const [ajustando, setAjustando] = useState<'leitor' | 'governo' | null>(null);
+  const { porta: portaDoFiscal, tentar: tentarOFiscal } = usePortaDoFiscal();
+  const [{ parte, abrir, visita }, setAberta] = useState<Aberta>(doEndereco);
+  const [ajustando, setAjustando] = useState<Ajustes | null>(null);
   const [vez, setVez] = useState(0);
+  const [vezDosPapeis, setVezDosPapeis] = useState(0);
 
   const presidente = porta.tipo === 'ligada' && porta.presidente;
-  // Desligada ou sem resposta, só há os papéis. Enquanto o servidor não responde, a parte que o endereço pediu espera por ele.
-  const naTela: Parte | null = parte === 'papeis' || porta.tipo === 'desligada' || porta.tipo === 'erro' ? 'papeis' : porta.tipo === 'lendo' ? null : parte;
-  const ir = (para: Parte, oQueAbrir: string | null = null) => setAberta({ parte: para, abrir: oQueAbrir });
-  const ajustar = (oQue: 'leitor' | 'governo') => {
+  const fiscal = portaDoFiscal.tipo === 'ligada' ? portaDoFiscal : null;
+  // Cada parte espera a resposta do servidor sobre ela. Desligada ou sem resposta, só há os papéis. Enquanto o servidor não responde, a parte que
+  // o endereço pediu espera por ele.
+  const daParte = parte === 'fiscalizacao' ? portaDoFiscal : porta;
+  const naTela: Parte | null = parte === 'papeis' || daParte.tipo === 'desligada' || daParte.tipo === 'erro' ? 'papeis' : daParte.tipo === 'lendo' ? null : parte;
+  const partes = PARTES.filter((p) => p.key === 'papeis' || (p.key === 'fiscalizacao' ? !!fiscal : presidente));
+  const ir = (para: Parte, oQueAbrir: string | null = null) => setAberta({ parte: para, abrir: oQueAbrir, visita: null });
+  /** O auto de infração é o mesmo papel nas duas partes: o que muda em Fiscalização muda a lista dos papéis e a caixa do presidente. */
+  const mudouUmPapel = () => {
+    setVezDosPapeis((n) => n + 1);
+    if (opcoes?.leitor) carregar(true);
+  };
+  const ajustar = (oQue: Ajustes) => {
     setAjustando(oQue);
     // Na volta, a gaveta que o endereço abriu não abre de novo.
     ir(parte);
@@ -82,9 +108,9 @@ export function Vencimentos() {
 
   return (
     <>
-      {presidente && !ajustando && (
+      {partes.length > 1 && !ajustando && (
         <div className="mb-4">
-          <Partes partes={PARTES} ativa={parte} aoEscolher={(p) => ir(p)} rotulo="Partes de Vencimentos" />
+          <Partes partes={partes} ativa={naTela ?? parte} aoEscolher={(p) => ir(p)} rotulo="Partes de Vencimentos" />
         </div>
       )}
       {porta.tipo === 'erro' && !ajustando && (
@@ -95,16 +121,33 @@ export function Vencimentos() {
           </NaoAbriu>
         </div>
       )}
+      {portaDoFiscal.tipo === 'erro' && !ajustando && (
+        <div className="mb-4">
+          <NaoAbriu tentar={tentarOFiscal}>Não consegui ver agora a Fiscalização. Os papéis abaixo não dependem disso.</NaoAbriu>
+        </div>
+      )}
       <PapeisEPrazos
         opcoes={opcoes}
         erroOpcoes={erro}
         carregarOpcoes={carregar}
         governo={porta.tipo === 'ligada' ? { presidente } : null}
         vez={vez}
+        vezDosPapeis={vezDosPapeis}
+        aoAbrirNaFiscalizacao={fiscal?.presidente ? (id) => ir('fiscalizacao', id) : undefined}
         escondida={!!ajustando || naTela !== 'papeis'}
         aoAjustar={ajustar}
       />
       {!ajustando && naTela === null && <Carregando oQue="Abrindo…" />}
+      {!ajustando && naTela === 'fiscalizacao' && fiscal && (
+        <Fiscalizacao
+          presidente={fiscal.presidente}
+          opcoes={opcoes}
+          inicial={ehId(abrir) ? abrir : null}
+          visitaInicial={ehId(visita) ? visita : null}
+          aoMudarPapel={mudouUmPapel}
+          aoAjustar={() => ajustar('fiscal')}
+        />
+      )}
       {!ajustando && naTela === 'caixas' && (
         presidente ? (
           <CaixasDoGoverno inicial={CAIXAS_DO_GOVERNO.find((c) => c === abrir) ?? null} aoAjustar={aosDoGoverno} />
@@ -138,6 +181,7 @@ export function Vencimentos() {
           outra={opcoes?.leitor ? { rotulo: 'Ajustes da leitura dos papéis', aoIr: () => ajustar('leitor') } : undefined}
         />
       )}
+      {ajustando === 'fiscal' && <AjustesDaFiscalizacao voltar={VOLTAR.fiscalizacao} aoVoltar={sairDosAjustes} aoSalvar={mudouUmPapel} />}
     </>
   );
 }

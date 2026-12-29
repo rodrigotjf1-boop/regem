@@ -27,6 +27,8 @@ import { conferirPapel, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-a
 import { conferirNota, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
 import { conferirConciliacao, ehAcaoDaConciliacao, type ParametrosDaConciliacao } from './mister-acoes-recebiveis';
 import { ACOES_DO_GOVERNO, conferirGoverno, DEFINICOES_DO_GOVERNO, ehAcaoDoGoverno, sigaDoGoverno, type ParametrosDoGoverno } from './mister-acoes-governo';
+import { ACOES_DOS_DADOS, conferirDados, DEFINICOES_DOS_DADOS, ehAcaoDosDados, sigaDosDados, type ParametrosDosDados } from './mister-acoes-dados';
+import { ACOES_DOS_PRAZOS, conferirPrazos, DEFINICOES_DOS_PRAZOS, ehAcaoDosPrazos, sigaDosPrazos, type ParametrosDosPrazos } from './mister-acoes-prazos';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -117,6 +119,10 @@ export const ACOES_DO_MISTER = [
   'fechar_conciliacao',
   // Certidões e caixas do governo (G3): o que a pessoa olhou, leu ou decidiu, anotado pelo serviço da tela.
   ...ACOES_DO_GOVERNO,
+  // Dados pessoais e câmeras da loja (CD4): o pedido de quem fala dos próprios dados e o caso do que sumiu ou vazou.
+  ...ACOES_DOS_DADOS,
+  // Prazos das pessoas e gorjeta do mês (D5): o que a pessoa fez ou decidiu, anotado pelo serviço da tela.
+  ...ACOES_DOS_PRAZOS,
 ] as const;
 export type AcaoDoMister = (typeof ACOES_DO_MISTER)[number];
 export const ehAcaoDoMister = (p: unknown): p is AcaoDoMister => (ACOES_DO_MISTER as readonly string[]).includes(String(p));
@@ -132,7 +138,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -232,6 +238,8 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   aceitar_diferenca: { id: 'aceitar_diferenca', nivel: 'pin', permissao: 'conciliacao', prazoMin: 15, nome: 'aceitar uma diferença da conciliação' },
   fechar_conciliacao: { id: 'fechar_conciliacao', nivel: 'pin', permissao: 'conciliacao', prazoMin: 15, nome: 'fechar o mês da conciliação' },
   ...DEFINICOES_DO_GOVERNO,
+  ...DEFINICOES_DOS_DADOS,
+  ...DEFINICOES_DOS_PRAZOS,
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */
@@ -250,6 +258,10 @@ export const BOTOES_DA_IMAGEM = { autorizar: 'Gerar', naoAgora: 'Mudar' } as con
 export const sigaDaAcao = (acao: AcaoDoMister): string =>
   ehAcaoDoGoverno(acao)
     ? sigaDoGoverno(acao)
+    : ehAcaoDosDados(acao)
+    ? sigaDosDados(acao)
+    : ehAcaoDosPrazos(acao)
+    ? sigaDosPrazos(acao)
     : ehDadoInformado(acao)
     ? 'Mostre o "oQueVouFazer" como veio e diga que os botões "Guardar" e "Corrigir" chegam logo abaixo. Nada fica guardado antes do toque. Não diga que guardou.'
     : acao === 'pagar_conta'
@@ -763,7 +775,9 @@ export type ParametrosDaAcao =
   | ParametrosDoPapel
   | ParametrosDaNota
   | ParametrosDaConciliacao
-  | ParametrosDoGoverno;
+  | ParametrosDoGoverno
+  | ParametrosDosDados
+  | ParametrosDosPrazos;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
 
@@ -788,6 +802,8 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDaNota(acao)) return conferirNota(acao, en);
   if (ehAcaoDaConciliacao(acao)) return conferirConciliacao(acao, en);
   if (ehAcaoDoGoverno(acao)) return conferirGoverno(acao, en);
+  if (ehAcaoDosDados(acao)) return conferirDados(acao);
+  if (ehAcaoDosPrazos(acao)) return conferirPrazos(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);
   if (acao === 'pausar_canal' || acao === 'reabrir_canal') {

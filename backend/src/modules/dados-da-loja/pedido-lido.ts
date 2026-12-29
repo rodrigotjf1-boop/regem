@@ -2,7 +2,7 @@ import { SQL, sql } from 'drizzle-orm';
 import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { feriadosDaLoja } from '../../common/dia-util';
 import { ACENTOS, SEM_ACENTOS, semAcento } from '../whatsapp/conversa-na-tela';
-import { TEXTOS, UUID, linhas, naoAchei, recorteDe, type Executor } from './dados.comum';
+import { TEXTOS, UUID, ehPresidente, linhas, naoAchei, recorteDe, type Executor } from './dados.comum';
 import {
   GUARDA_MAX, NOME_DE_QUEM, NOME_DO_QUE_QUER, PedidoContado, PedidoParaAConta, PorOnde, Prova, Quem, Quer, diaSeguro, semMaisPrazo, situacaoDoPedido, ultimoDia,
 } from './dados.regras';
@@ -118,6 +118,24 @@ export async function umPedido(
     if (p) return p;
   }
   throw naoAchei(TEXTOS.naoAchei, 'PEDIDO_NAO_ENCONTRADO');
+}
+
+/**
+ * A cópia de quem trabalha na loja, pedida pela gerência, sai sem o salário e sem a proteção: esses, só o presidente vê e entrega (DP-4). Conta o
+ * nível de HOJE de quem anotou; quem não está mais no cadastro também não é o presidente. O pedido que a própria pessoa abriu pela conversa não é da
+ * gerência.
+ */
+export async function pedidaPelaGerencia(ex: Executor, p: Pick<PedidoLido, 'tenantId' | 'criadoPor'>): Promise<boolean> {
+  if (!p.criadoPor) return false;
+  const [l] = linhas(
+    await ex.execute(sql`
+      select coalesce(a.nivel, f.categoria::text) as nivel
+        from colaborador c
+        left join funcao f on f.id = c.funcao_id and f.tenant_id = c.tenant_id
+        left join perfil_acesso a on a.id = c.perfil_acesso_id and a.tenant_id = c.tenant_id
+       where c.id = ${p.criadoPor}::uuid and c.tenant_id = ${p.tenantId}::uuid`),
+  );
+  return !ehPresidente({ categoria: String(l?.nivel ?? '') });
 }
 
 /** Os feriados que cada loja marcou, uma leitura por loja: todos os pedidos dela usam a mesma. */

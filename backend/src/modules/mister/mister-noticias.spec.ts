@@ -31,6 +31,11 @@ describe('as notícias do ramo no Mister', () => {
   const antesDaConferencia = process.env.FISCAL_CONFERENCIA;
   const antesDasNotas = process.env.NOTAS_SEFAZ;
   const antesDasContas = process.env.CONTAS_CONFERIDAS;
+  const antesDosPrazos = process.env.PRAZOS_DAS_PESSOAS;
+  afterEach(() => {
+    if (antesDosPrazos === undefined) delete process.env.PRAZOS_DAS_PESSOAS;
+    else process.env.PRAZOS_DAS_PESSOAS = antesDosPrazos;
+  });
   const antesDoGoverno = process.env.CERTIDOES_E_CAIXAS;
   afterEach(() => {
     if (antesDoGoverno === undefined) delete process.env.CERTIDOES_E_CAIXAS;
@@ -87,6 +92,7 @@ describe('as notícias do ramo no Mister', () => {
     process.env.CONTAS_CONFERIDAS = '1';
     process.env.FISCAL_CONFERENCIA = '1';
     process.env.CERTIDOES_E_CAIXAS = '1';
+    process.env.PRAZOS_DAS_PESSOAS = '1';
     process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';
     process.env.AGENDA_OBRIGACOES = '1';

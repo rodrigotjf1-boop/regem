@@ -249,7 +249,7 @@ descrever('EDGE-R1-132: a coluna que chega com a reconciliação já paginada re
       // a nuvem mandou `a` e `b`, que este servidor não tinha; a atualização criou `a` (e `b`, no controle)
       ['sync_colunas_ausentes', JSON.stringify({ produto: ['a', 'b'] })],
       // o envio já tinha passado da atualização: o fim da reconciliação o volta
-      ['push_produto', `2026-12-31T00:00:00.000Z|${ZERO}`],
+      ['push_produto', `${new Date(Date.now() + 86_400_000).toISOString()}|${ZERO}`],
     ]);
     const recon = m.criarReconciliacao({
       query: (s: string, p: any[]) => c.query(s, p),

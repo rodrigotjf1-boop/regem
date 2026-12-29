@@ -38,7 +38,7 @@ const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Marina Al
 const de = (cat) => tokenFalso({ cat, perfil: cat, nome: 'Ana Exemplo', uni: CENTRO.id });
 
 /** Uma foto de verdade (PNG cinza), para o papel assinado virar JPG na tela. */
-function imagem() {
+export function imagem() {
   const [larg, alt] = [600, 800];
   const bloco = (tipo, dados) => {
     const corpo = Buffer.concat([Buffer.from(tipo, 'latin1'), dados]);
@@ -58,7 +58,7 @@ function imagem() {
 }
 
 // ── o servidor simulado ──────────────────────────────────────────────────────────────────────
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const LISTA = 'GET /dados-da-loja/pedidos';
 const PEDIDO = 'GET /dados-da-loja/pedidos/:id';
 const CRIAR = 'POST /dados-da-loja/pedidos';
@@ -137,7 +137,7 @@ const servidor = (mudou = {}) => {
   };
 };
 /** A próxima chamada da rota fica sem resposta até o `soltar()`. */
-function segurar(S, rota) {
+export function segurar(S, rota) {
   let soltar;
   S.portoes[rota] = new Promise((r) => {
     soltar = r;
@@ -146,7 +146,7 @@ function segurar(S, rota) {
 }
 
 /** O corpo do envio: o multipart lido campo a campo (o arquivo vira o nome dele) ou o JSON. */
-function corpoDo(req) {
+export function corpoDo(req) {
   const cru = req.postDataBuffer();
   if (!cru?.length) return {};
   const fronteira = /boundary=(.+)$/.exec(req.headers()['content-type'] ?? '')?.[1];
@@ -160,14 +160,14 @@ function corpoDo(req) {
 }
 
 /** A recusa gravada leva a situação dela; o resto é 200. */
-function devolver(route, r) {
+export function devolver(route, r) {
   if (!r.code) return responder(route, r);
   const { status, ...corpo } = r;
   return responder(route, { statusCode: status, ...corpo }, status);
 }
-const arquivoPdf = (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: Buffer.from('%PDF-1.4 exemplo') });
+export const arquivoPdf = (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: Buffer.from('%PDF-1.4 exemplo') });
 /** O que veio antes da resposta: a espera, a falha ou a recusa marcadas para a rota. `true` = já respondeu. */
-async function antes(route, S, rota) {
+export async function antes(route, S, rota) {
   if (S.portoes[rota]) {
     const portao = S.portoes[rota];
     delete S.portoes[rota];
@@ -262,6 +262,11 @@ async function atenderOLink(route, S) {
 const VER = 'GET /publico/dados/:endereco';
 const ABRIR = 'POST /publico/dados/:endereco/abrir';
 
+/** O que a parte da gerência conta: o que sumiu, o que os pedidos pedem e o que falta das câmeras. */
+const suaParte = (d) => {
+  const n = d.casos.length + d.partes.length + d.cameras.length;
+  return `Aqui está a sua parte: ${n === 1 ? '1 coisa' : `${n} coisas`} para fazer.`;
+};
 const envios = (S, rota) => S.envios.filter((e) => e.rota === rota).map((e) => e.corpo);
 /** As consultas da lista, em ordem: {}, { situacao: 'feito' }… */
 const consultas = (S, rota = LISTA) => S.pedidos.filter((x) => x === rota || x.startsWith(`${rota}?`)).map((x) => Object.fromEntries(new URLSearchParams(x.slice(rota.length))));
@@ -600,7 +605,7 @@ export default async function roteiroDadosDaLoja({ nav, base, ok, foto, larguras
 
     // a parte da gerência
     const m = await abrir(w, { S: servidor({ nivel: 'gerente' }) });
-    await mostra(m.main, ['Os dados das pessoas ficam com o presidente', 'Aqui está a sua parte: 2 coisas para fazer.', ...R['lista · gerente'].partes.flatMap((x) => [x.titulo, x.texto]), ...R['lista · gerente'].pedidos.flatMap((x) => [x.titulo, x.texto]), 'Falta a sua parte', 'Com o presidente'], `${w}: a parte da gerência`);
+    await mostra(m.main, ['Os dados das pessoas ficam com o presidente', suaParte(R['lista · gerente']), ...[...R['lista · gerente'].partes, ...R['lista · gerente'].cameras].flatMap((x) => [x.titulo, x.texto]), ...R['lista · gerente'].pedidos.flatMap((x) => [x.titulo, x.texto]), 'Falta a sua parte', 'Com o presidente'], `${w}: a parte da gerência`);
     await conferir(m.page, `${w}: a parte da gerência`, m.page.locator('#dados-sua-parte'), 'main');
     await tirar('gerencia', w < 700 ? 1500 : undefined, m.page);
     d = await dialogo(m.page, m.main, 'Já vi', 'O documento de Caio Moura');
@@ -1178,7 +1183,7 @@ export default async function roteiroDadosDaLoja({ nav, base, ok, foto, larguras
   // a gerência: a parte dela, do começo ao fim, e nada além
   const seguinte = (S) => S.envios.map(({ rota, corpo }) => [rota.split('/').pop(), corpo]);
   await parte('a gerência, pelo código', () => abrir(W, { S: servidor({ nivel: 'gerente' }) }), async ({ S, page, main }) => {
-    await mostra(main, ['Aqui está a sua parte: 2 coisas para fazer.'], 'a parte da gerência');
+    await mostra(main, [suaParte(R['lista · gerente'])], 'a parte da gerência');
     await semNada(main, ['Bruna Teles', 'Talita Souza', 'Renato Dias', '9****'], 'sem o nome de quem não é com ela, e sem telefone');
     ok((await main.getByRole('button', { name: /^(Abrir|Ver o pedido)/ }).count()) === 0, 'e sem abrir pedido nenhum');
     let d = await dialogo(page, main, 'Mandar o código', 'Mandar o código');
@@ -1191,12 +1196,12 @@ export default async function roteiroDadosDaLoja({ nav, base, ok, foto, larguras
     await escrever(d, 'dados-codigo', '123456');
     await botao(d, 'Conferir').click();
     ok(await avisou(page, 'Guardado. O presidente vê na tela.'), 'a gerência não recebe o que o presidente vai fazer');
-    await mostra(main, ['Aqui está a sua parte: 1 coisa para fazer.', 'Alguém da equipe, na loja'], 'depois de conferido, sobra a gravação');
+    await mostra(main, [suaParte(R['lista · gerente, documento visto']), 'Alguém da equipe, na loja'], 'depois de conferido, sobra a gravação');
     await semNada(main, ['Caio Moura'], 'e o nome sai da tela dela');
     await semAvisos(page);
     d = await dialogo(page, main, 'Já separei', 'A gravação foi separada?');
     await botao(d, 'Guardar').click();
-    await mostra(main, ['Nada espera você agora.', 'Um cliente, na loja'], 'tudo feito');
+    await mostra(main, [suaParte(R['lista · gerente, tudo feito']), 'Um cliente, na loja'], 'os pedidos feitos: sobra dizer se a loja tem câmera');
     await semNada(main, ['Fabiana Luz'], 'o nome sai quando já não é com ela');
     foi(seguinte(S), [['codigo', { versao: 1 }], ['conferir-codigo', { codigo: '123456' }], ['separei', { versao: 1, onde: 'pendrive', dia: R.hoje }]], 'cada passo da gerência, campo a campo');
     ok(!S.pedidos.some((x) => x.startsWith('GET /dados-da-loja/pedidos/')), 'e a tela dela nunca pede um pedido por dentro');
@@ -1224,8 +1229,14 @@ export default async function roteiroDadosDaLoja({ nav, base, ok, foto, larguras
   await parte('a gerência sem loja', () => abrir(W, { S: servidor({ nivel: 'gerente', lista: R['lista · gerente, sem loja'] }), loja: 'todas' }), async ({ main }) => {
     await mostra(main, ['Escolha a sua loja no alto da tela para ver a parte dela.'], 'sem a loja escolhida, a tela pede a loja');
   });
-  await parte('a gerência sem pedido', () => abrir(W, { S: servidor({ nivel: 'gerente', lista: R['lista · gerente, vazia'] }) }), async ({ main }) => {
-    await mostra(main, ['Ninguém pediu nada até agora'], 'a loja sem pedido');
+  await parte('a gerência sem pedido', () => abrir(W, { S: servidor({ nivel: 'gerente', lista: R['lista · gerente, vazia'] }) }), async ({ S, page, main }) => {
+    await mostra(main, [suaParte(R['lista · gerente, vazia']), 'Ninguém pediu nada nesta loja até agora.'], 'a loja sem pedido, com as câmeras por responder');
+    S.lista = { ...R['lista · gerente, vazia'], cameras: [] };
+    await page.reload();
+    await mostra(main, ['Ninguém pediu nada até agora'], 'a loja sem pedido e com as câmeras em dia');
+    S.lista = { ...R['lista · gerente, tudo feito'], cameras: [] };
+    await page.reload();
+    await mostra(main, ['Nada espera você agora.', 'Um cliente, na loja'], 'tudo feito');
   });
 
   // a página do link: o código, a falha e o link que não abre

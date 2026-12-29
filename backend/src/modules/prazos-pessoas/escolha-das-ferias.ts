@@ -91,6 +91,13 @@ export interface EscolhaDasFerias {
   pode: boolean;
 }
 
+const DIVIDIR = 'Dividir precisa do acordo da pessoa: uma parte de 14 dias ou mais, nenhuma menor que 5.';
+/** O que a tela mostra da escolha. Quem chama acrescenta de quem é, quem mais está fora e o diálogo que confirma. */
+export const escolhaNaTela = ({ f, jeitos, dias, campo, servem, sobreOsDias, comeca, resultado, datas }: EscolhaDasFerias) => ({
+  periodo: { inicio: f.inicio, fim: f.fim, limite: f.limite, semData: f.semData, partes: f.partes.map((m) => ({ dias: diasDas(m), de: m.comeca, ate: m.termina })) },
+  jeitos, dias, sobreDividir: jeitos.length > 1 ? DIVIDIR : null, campo, servem, sobreOsDias, comeca, resultado, datas,
+});
+
 const juntas = (a: { comeca: string; termina: string }, b: { comeca: string; termina: string }): boolean => a.comeca <= b.termina && b.comeca <= a.termina;
 
 /** Quem chama já conferiu `semEscolha`: há período completo, folga na Escala e ao menos um jeito. */

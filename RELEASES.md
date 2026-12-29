@@ -22,6 +22,112 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **A gorjeta do mês e os prazos da equipe no Mister, fases D4 e D5 dos Prazos das pessoas (28/12; mig 636, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM:
+  vale com o deploy do merge, desligada pela mesma chave das fases D1 a D3 (`PRAZOS_DAS_PESSOAS=1` no serviço `regem-api`).** **A 636 entra na nuvem ANTES do
+  merge.** No servidor da loja nada disto existe; o único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas
+  novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  **Com a chave ligada, Pessoas › Prazos e sindicato ganha a parte "Gorjeta".** Em cada loja, o presidente diz como a gorjeta se divide (pelas horas e os pontos de
+  cada função, ou por igual) e de onde vem essa regra; sem ela, o Regem só soma. A taxa é a mesma dos relatórios de venda, as horas são as do ponto, e a soma das
+  partes é sempre o total, no centavo. Fechar o mês pede o PIN de aprovação e guarda a conta como estava: a venda ou a batida corrigida depois vira aviso, e o que já
+  foi dividido não muda. A planilha para a contabilidade se baixa ali ou vai pelo WhatsApp da loja, com o PIN; com o Pacote do contador ligado, a divisão vai dentro
+  dele, com uma folha que diz a regra. O gerente vê as horas e os pontos da loja dele e confere; a parte de cada um, só se o presidente ligar em Ajustes. Cada pessoa
+  vê só a parte dela, em Meu ponto › Minha gorjeta, depois de fechado o mês.
+  **Três avisos novos do Mister, ligados de fábrica** (Mister › Avisos e relatórios, em "Pessoas e ponto"): "Prazos da equipe", "Último dia seguro da rescisão e das
+  férias" e "Gorjeta do mês" (este, só ao presidente). São avisos comuns: dá para desligar, e eles respeitam o horário de ficar quieto. **Pela conversa** dá para
+  renovar ou encerrar a experiência, combinar as férias, anotar a data de uma licença, guardar o comprovante da rescisão paga, mandar o recado à contabilidade e
+  fechar a gorjeta. O que decide contrato, manda dado para fora ou fecha o mês pede o PIN; o resto, um toque. Ele não diz quem deve sair, não diz à gerência quanto
+  outra pessoa ganha, não muda salário e não pergunta nem guarda gravidez, doença ou motivo de afastamento.
+  **O exame de saída é avisado uma vez só:** pela Saúde e segurança, na empresa em que o lembrete dela está ligado; nas outras, junto da rescisão.
+  **Para começar:** (1) com a chave ligada, abrir a parte "Gorjeta" e, em cada loja, "Dizer como dividir" (a contabilidade sabe o que diz a convenção), com os pontos de
+  cada função; (2) em Ajustes, conferir quem vê o quê; (3) no Console, depois do deploy, rodar a avaliação do Mister (15 perguntas novas). Sem variável nova no
+  serviço, sem `.zip` e sem APK.
+
+- **Dados pessoais e câmeras da loja, fases CD2 a CD4: as câmeras de cada loja, a folha do que ela guarda, o caso do que sumiu ou vazou, e o pedido pela
+  conversa (28/12; mig 634, só nuvem; instruções do atendente .f100) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, sem chave para ligar, e a
+  loja não instala nada por causa dela.** **A 634 entra na nuvem ANTES do merge:** o cardápio digital lê três colunas novas de `dados_ajuste`. No servidor da loja
+  a tela não existe; o único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as nove tabelas novas (V21): vai junto no próximo
+  `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  **Em Configurações › Dados e câmeras entram três partes.** **Câmeras** (o presidente e o gerente da loja): onde tem câmera, quem vê, por quantos dias o gravador
+  guarda, o som, a placa para imprimir e o que falta acertar. O Regem não vê, não recebe e não guarda imagem de câmera, e recusa câmera em banheiro, vestiário,
+  provador e dormitório. **Vazou** (os dois): o celular, o tablet ou o computador que sumiu, o WhatsApp clonado e o dado que foi parar com a pessoa errada, com os
+  passos na ordem, os prazos e, só para o presidente, a decisão com o advogado, os textos prontos e o registro de 5 anos. **O que a loja guarda** (só o presidente):
+  a folha por tipo de dado, também em PDF, com a cópia de segurança e as notas do mês numa linha por loja.
+  **Três avisos novos do Mister, ligados de fábrica** (Mister › Avisos e relatórios, em "Documentos e dinheiro"): "Sumiu um aparelho ou vazou um dado", "Conferir
+  as câmeras da loja" e "Conferir a folha do que a loja guarda". São avisos comuns: dá para desligar, e eles respeitam o horário de ficar quieto.
+  **No WhatsApp da loja, o atendente passa a atender quem fala dos próprios dados:** oferece o caminho do cardápio (Sua conta › Perfil › Excluir conta) e, se a
+  pessoa não quiser, anota o pedido em Dados e câmeras. Antes, chamava a equipe na hora. SAIR continua sendo SAIR. **O Mister** responde pelas câmeras, pelos pedidos
+  e pelos casos, sem o nome de ninguém, e anota um pedido ou abre um caso com o toque de quem pediu.
+  **Para começar:** (1) em cada loja, abrir Câmeras, dizer se tem câmera e imprimir a placa; (2) em Ajustes, pôr o contato do advogado (é o mesmo de Vencimentos ›
+  Caixas do governo › Ajustes); (3) conferir a folha uma vez; (4) no Console, depois do deploy, rodar a avaliação do atendente (`.f100`, 96 situações) e a do Mister
+  (14 perguntas novas). Sem variável nova no serviço, sem `.zip` e sem APK.
+
+- **As peças da semana: a API, o tempo real, a tela e a conferência do GitHub (28/12; as atualizações do Dependabot #1945 a
+  #1948 num PR só, com o `ws`; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge e, na loja, com o
+  próximo `.zip`.** Nada muda para quem usa. O NestJS de 11.2.14 a 11.2.15, o `ws` (o tempo real) de 8.23.2 a 8.23.4, o SDK da IA
+  (`@anthropic-ai/sdk`) de 1.22.0 a 1.25.0 (o atendente, o Mister e a avaliação), o lucide-react de 1.94.0 a 1.96.0 (só a tela) e o
+  `harden-runner` de 2.24.0 a 2.24.1 (só os workflows). Nenhuma peça nova com script de instalação. Sem `.exe`: o sincronismo não usa
+  nenhuma delas.
+
+- **O pedido do Anota AI avisado e conferido, e o balcão depois dos pedidos (28/12; mig 652, NAS DUAS PONTAS; instruções .f98) — depois do `.exe` 1.30.24;
+  a nuvem vale com o deploy do merge, com os dois ajustes desligados e o horário do balcão vazio.** O que já funciona sem instalar nada na loja: o aviso de "ficou pronto"
+  da retirada do Anota AI, o caso "Endereço fora da área" em Atendimento, a pausa de 10 minutos na cozinha e o que o atendente diz do balcão.
+  **O que só chega com o próximo `.zip` ou `.exe`:** os textos próprios da pausa nas telas do servidor da loja. Na 1.30.24 a cozinha já segura o pedido, mas a faixa
+  diz "Cliente alterando" com "O cliente quer: Conferir o endereço antes de fazer: parece fora da área de entrega"; depois da atualização diz "Conferir o endereço" e
+  "Aguarde a equipe". Também entram a mensagem de quem tenta despachar o pedido e as colunas da mig 652 (a loja recebe as linhas sem elas até lá, sem erro).
+  **Para ligar (o presidente ou o gerente):** Delivery › Configurações › Atendimento › "Pedidos do Anota AI" (os dois ajustes; o grupo só aparece com a integração do
+  Anota AI ligada) e Delivery › Configurações › Horários › "Balcão (venda na loja)". Rodar a avaliação do atendente no Console depois do deploy (instruções .f98).
+- **Quando o fiscal chega, fases QF1 e QF2: o papel que o fiscal deixa, com o último dia e o dia seguro, e "O fiscal está aqui" (28/12; mig 633, só nuvem) —
+  depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip`
+  nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem a parte nova de Vencimentos. O único arquivo de lá que mudou é a lista
+  `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  Com ela ligada: Vencimentos › Fiscalização. O presidente vê cada papel com as duas datas e a conta delas, "O que pede você", "Os próximos dias", "Anotar o
+  protocolo", "Chegou a decisão" e o que a loja tem de arrumar, que vira tarefa da loja; o gerente vê só as visitas da loja dele e a parte que é dele. "O
+  fiscal está aqui" é para usar com o fiscal ao lado: quem veio, o que fazer, o que não fazer e os papéis para mostrar. O auto de infração que já está em
+  Vencimentos aparece lá sem ninguém digitar de novo.
+  **Dois avisos novos do Mister, ligados de fábrica e só ao presidente** (Mister › Avisos e relatórios, em "Documentos e dinheiro"): "O fiscal chegou à loja", em até
+  um minuto, e "Papel do fiscal que espera o presidente", que pergunta a cada 30 dias se a decisão chegou. Eles só aparecem com a peça ligada. O último dia seguro
+  do auto continua no aviso de Vencimentos.
+  **O que muda em Vencimentos quando ela é ligada:** o dia seguro do auto passa a ser o da Fiscalização (5 dias antes para o advogado, 3 para a contabilidade),
+  também nos que já estão guardados, em até 15 minutos; a folga dele se muda em Fiscalização › Ajustes; e na gaveta dele entra "Abrir em Fiscalização" e sai "Já
+  renovei". Desligar depois não devolve a folga de antes.
+  **Para começar:** (1) o contato do advogado (Vencimentos › Caixas do governo › Ajustes, da peça das certidões) e o do contador (Financeiro › Impostos e obrigações ›
+  Ajustes, da agenda): sem eles, a tela diz "o advogado" e "a contabilidade", e a mensagem pronta abre sem o destinatário; (2) Fiscalização › Ajustes: de quantos dias
+  cada um precisa, e se o gerente abre os papéis para mostrar; (3) o WhatsApp do presidente ligado em Mister › Pessoas: sem ele o aviso da chegada não sai, e a tela
+  da loja manda ligar para o presidente; (4) mostrar "O fiscal está aqui" ao gerente de cada loja antes do dia em que ele precisar.
+  Funciona com o leitor de documentos desligado: a pessoa confere o papel à mão. Sem outra variável, sem APK, sem IA e sem custo fixo (a mensagem do Mister fora das
+  24 horas é cobrada pela Meta, como as outras). **Com a peça desligada, nada muda na tela nem nos avisos.**
+
+- **O total decide o fechamento, e a sangria diz para que é o dinheiro (27/12; mig 640, das duas pontas) — depois do `.exe` 1.30.24; PEDE
+  `.zip` E `.exe`** (as duas tabelas novas entram no `sync-config` e no `backend/edge/sync-daemon.mjs`, e só descem para a loja). O caixa roda no servidor
+  da loja: **até a 1.30.25, nada muda no caixa da loja com servidor.** A nuvem recebe com o deploy do merge (a mig 640 aplicada antes: a conferência dela
+  devolve cinco linhas com `ok = true`).
+  **Muda para todos, sem ligar nada:** (1) o fechamento mostra primeiro "O caixa bateu", "Sobraram" ou "Faltaram", pela soma de tudo o que foi contado contra a
+  abertura, as vendas, os suprimentos e as sangrias, com a conta embaixo; a venda registrada numa forma e paga na outra é dita sem cor de erro; (2) a
+  ocorrência e o aviso à gestão saem só pelo total: a diferença de uma forma compensada em outra fica na auditoria; (3) zero em todos os campos, num turno que
+  tem o que contar, vira a pergunta "O turno foi contado?"; (4) Relatórios › Turnos, o relatório de vendas, o papel do fechamento e o Mister leem a diferença de
+  todas as formas, e não mais só a do dinheiro.
+  **A sangria com tipo nasce vazia:** sem nenhum tipo cadastrado, o caixa pede o motivo como sempre. Para começar: Financeiro › Sangrias e gastos › Tipos de
+  sangria › "Começar com os 9 sugeridos", ou criar os próprios. Daí em diante a sangria pede "Para quê?", e o que é gasto entra no resultado do mês, no grupo
+  dele. ⚠️ **Com tipos cadastrados e a loja ainda na 1.30.24**, a sangria feita lá sobe sem tipo e espera em "Sem tipo": dá para dizer o tipo pela tela, na
+  nuvem. O "Pagar entregador" passa a aparecer no resultado do mês como "Entregadores". Sem variável nova, sem APK.
+- **Pacote do contador, fases P1 a P3: o mês junto em onze partes, mandado por um link com código, com o recibo de cada pessoa e o que mudou
+  depois (27/12; mig 631, só nuvem) — depois do `.exe` 1.30.24; PEDE `.exe` só pela lista do `backend/edge/sync-daemon.mjs` (as 17 tabelas
+  novas entram no `SO_NUVEM`); não pede `.zip`.** Vale na nuvem com o deploy do merge (a mig 631 aplicada antes: a conferência dela devolve 80
+  linhas, e as 17 de `tabela` com `rls=true`). **Nasce desligado:** sem `PACOTE_DO_CONTADOR=1` no serviço `regem-api`, a aba não aparece, as
+  portas respondem que a peça ainda não está disponível, a rotina não monta mês nenhum e o ponto do mês continua indo como hoje.
+  **O que muda para todos, sem ligar nada:** Financeiro › Contas a pagar pergunta, ao abrir, se a peça está ligada; a Auditoria sabe o nome de
+  onze ações novas; e, nas telas de ajustes, uma palavra comprida na explicação (um e-mail) quebra a linha em vez de passar da caixa.
+  **Para ligar (o dono):** a variável `PACOTE_DO_CONTADOR=1` no `regem-api`, que já precisa ter a `SEGREDOS_CHAVE` (a mesma dos certificados:
+  sem ela, a peça diz que não tem como guardar o pacote). Cada empresa precisa do PIN de aprovação do presidente e do WhatsApp da loja ligado,
+  porque o código da página sai por ele. Daí, Financeiro › Contas a pagar › Pacote do contador: escolher quem recebe no escritório, e a própria
+  pessoa confirma o contato com os dois códigos. O envio só abre depois disso. O gerente sem a permissão "Financeiro (DRE)", que é o de fábrica,
+  ganha com a peça ligada o item Financeiro › Pacote do contador, com o que falta da loja dele.
+  **O que ainda não faz:** receber as guias pela página (P4) e conversar sobre o pacote com o Mister (P5). Até a P5, quem ligar a peça continua
+  recebendo no Mister o aviso "Arquivo do ponto do mês", além de o ponto ir no pacote: para não mandar duas vezes, desligar esse aviso em Mister ›
+  Avisos e relatórios, ou o ajuste "O ponto vai dentro do pacote".
+  No servidor da loja a peça não existe, e nada muda lá, nem na versão anterior. Sem APK. A instrução e as ferramentas do Mister e do atendente
+  não mudaram: entram no mapa do Mister as 29 rotas novas.
+
 - **Saúde e segurança do trabalho, fase SS1: o que cada função pede, o exame, os treinos e o equipamento de proteção de cada pessoa (27/12;
   mig 632, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `SAUDE_E_SEGURANCA=1` no serviço
   `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem o item

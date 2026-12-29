@@ -20,6 +20,7 @@ import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from
 import { somarDias } from '../../common/data';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { segundaDaSemana } from '../../common/regras-escala';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EscalaService } from '../escala/escala.service';
 import { MisterAvisosService } from '../mister/mister-avisos.service';
@@ -789,7 +790,7 @@ descrever('convocação · Postgres', () => {
         detalhe: { alocacaoId: a10, data: D(10), funcao: 'Atendente de salão', avisados: 4 },
         origem: 'web',
       });
-      expect(JSON.stringify(auditoria)).not.toContain('99999');
+      expect(semSorteio(auditoria)).not.toContain('99999');
       expect(modelosPedidos).toEqual([]);
     });
 
@@ -958,7 +959,7 @@ descrever('convocação · Postgres', () => {
         ],
       });
       expect(Date.parse(v.pessoas[0].respondidoEm)).toBeLessThanOrEqual(Date.parse(v.pessoas[1].respondidoEm));
-      expect(JSON.stringify(v)).not.toContain('99999');
+      expect(semSorteio(v)).not.toContain('99999');
       // Com "Todas as lojas", o presidente lê.
       expect((await svc.ver(presidente(), null, oferta10.id)).id).toBe(oferta10.id);
       // O id fora do formato ou que não existe, a outra empresa, a outra loja e a loja fora do formato: 404.
@@ -1697,7 +1698,7 @@ descrever('convocação · Postgres', () => {
           origem: 'web',
         }),
       ]);
-      expect(JSON.stringify(auditoria)).not.toContain('99999');
+      expect(semSorteio(auditoria)).not.toContain('99999');
       expect(await linksDe(p7.otavio)).toBe(linksAntes + 1);
       // A loja na API oficial sem os modelos da convocação: o Regem pede os dois à Meta.
       expect(modelosPedidos).toEqual(expect.arrayContaining([`${T}:convocacao_turno`, `${T}:convocacao_aviso`]));

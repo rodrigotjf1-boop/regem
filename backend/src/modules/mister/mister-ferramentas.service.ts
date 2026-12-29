@@ -192,6 +192,7 @@ import { type CartaoDoMarketing, type RespostaDoMarketing, cartaoDoMarketing, mo
 import { lerAjustesDoMarketing, lerMarketingDasLojas, semTabelaDoMarketing } from './mister-marketing.leitura';
 import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { sqlLeituraComDiferenca } from '../contagem/diferenca-da-leitura';
+import { lerRetiradas, resumirRetiradas, type SomaDaRetirada } from '../financeiro/sangrias.leitura';
 import { JANELA_DA_COMPARACAO, TIPOS_DE_COMPARACAO, type TipoDeComparacao, compararDias, diasDeChuva, diasDoTipo, nomeDaComparacao } from './mister-comparacao-dias';
 import {
   ParteDoVencimento,
@@ -740,6 +741,10 @@ export class MisterFerramentasService {
         return this.agenda ? this.agenda(e, en, loja) : Promise.resolve(recusa('A agenda de impostos ainda não está disponível neste servidor.'));
       case 'certidoes_e_caixas':
         return this.certidoesECaixas ? this.certidoesECaixas(e, en, loja) : Promise.resolve(recusa('As certidões e as caixas do governo ainda não estão disponíveis neste servidor.'));
+      case 'dados_e_cameras':
+        return this.dadosECameras ? this.dadosECameras(e, en, loja) : Promise.resolve(recusa('Os dados e as câmeras da loja ainda não estão disponíveis neste servidor.'));
+      case 'prazos_das_pessoas':
+        return this.prazosDasPessoas ? this.prazosDasPessoas(e, en, loja) : Promise.resolve(recusa('Os prazos da equipe ainda não estão disponíveis neste servidor.'));
       case 'conciliacao_do_periodo':
         return this.conciliacao(e, en, loja);
       case 'contas_a_pagar_e_receber':
@@ -997,6 +1002,16 @@ export class MisterFerramentasService {
   private certidoesECaixas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarCertidoesECaixas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.certidoesECaixas = f;
+  }
+  // Dados pessoais e câmeras da loja, fase CD4: a consulta `dados_e_cameras`, pelo `MisterDadosService`.
+  private dadosECameras: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarDadosECameras(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.dadosECameras = f;
+  }
+  // Prazos das pessoas e gorjeta do mês, fase D5: a consulta `prazos_das_pessoas`, pelo `MisterPrazosService`.
+  private prazosDasPessoas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarPrazosDasPessoas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.prazosDasPessoas = f;
   }
   // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
   private papeis:
@@ -3890,6 +3905,8 @@ export class MisterFerramentasService {
     const turnos = (doPeriodo?.turnos ?? []) as any[];
     const fechados = turnos.filter((t) => t.status !== 'aberta');
     const operacoes: any = await this.relatorios.operacoesCaixa(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
+    const gastos = resumirRetiradas(await lerRetiradas(this.db, { tenantId: e.tenantId, inicio: p.de, fim: p.ate, unidade: loja.atual }), e.verValores);
+    const parte = (s: SomaDaRetirada) => ({ valor: e.verValores ? s.centavos / 100 : null, retiradas: s.n });
     return {
       ok: true,
       dados: {
@@ -3915,6 +3932,14 @@ export class MisterFerramentasService {
             suprimentos: reais(m.suprimentos),
             quantosSuprimentos: inteiro(m.qtdSuprimentos),
           })),
+        },
+        // Financeiro › Sangrias e gastos: a mesma leitura da tela (`sangrias.leitura.ts`).
+        gastosPeloCaixa: {
+          ...parte(gastos.gastos),
+          porGrupo: gastos.grupos.map((g) => ({ grupo: g.grupo, ...parte(g), tipos: g.tipos.map((t) => ({ tipo: t.nome, ...parte(t) })) })),
+          guardado: parte(gastos.guardado),
+          semTipo: parte(gastos.semTipo),
+          comoContei: 'Gasto: a sangria com um tipo que a loja marcou como gasto e o "Pagar entregador" do Delivery. Guardado não é gasto. Sem tipo fica fora dos gastos até alguém dizer o tipo em Financeiro › Sangrias e gastos.',
         },
       },
     };

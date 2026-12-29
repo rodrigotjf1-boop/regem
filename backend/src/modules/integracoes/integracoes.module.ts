@@ -14,6 +14,7 @@ import { Food99CatalogoEnvioService } from './food99/food99-catalogo-envio.servi
 import { Food99LojaController } from './food99/food99-loja.controller';
 import { Food99RepassesService } from './food99/food99-repasses.service';
 import { EquipamentoModule } from '../equipamento/equipamento.module';
+import { CuidadosAnotaAiModule } from '../cuidados-anotaai/cuidados-anotaai.module';
 import { AnotaAiService } from './anotaai/anotaai.service';
 import { AnotaAiController } from './anotaai/anotaai.controller';
 import { AnotaAiPoller } from './anotaai/anotaai.poller';
@@ -25,7 +26,8 @@ import { AnotaAiPoller } from './anotaai/anotaai.poller';
 // controller); a ingestão de pedidos (webhook/adapter) entra na F2.
 @Module({
   // EquipamentoModule: o `SyncTokenGuard` da rota do servidor da loja (Food99LojaController) injeta o EquipamentoService (V81).
-  imports: [forwardRef(() => DeliveryModule), EquipamentoModule],
+  // CuidadosAnotaAiModule: o endereço do pedido do Anota AI que parece fora da área (mig 652).
+  imports: [forwardRef(() => DeliveryModule), EquipamentoModule, CuidadosAnotaAiModule],
   controllers: [CardapioWebController, Food99Controller, Food99LojaController, AnotaAiController, IfoodController],
   // IfoodAvaliacoesPoller: as avaliações do iFood viram caso na central (só nuvem, com o ajuste ligado — 06/11/2026).
   providers: [

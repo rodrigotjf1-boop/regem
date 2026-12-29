@@ -10,6 +10,7 @@ import type { RepasseDa99 } from './banco-repasses';
 import type { PedidoDeCancelamento } from './pedidos-de-cancelamento';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { CorpoDoRecebimento, ListaDoPix, PixRecebido, RespostaDoPix } from './pix-transferido';
+import type { CamposDoTipo, ListaDeTipos, Sangria, SangriasDoPeriodo } from './sangrias';
 import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
 import type { ModoDaMontagem, Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
@@ -3189,6 +3190,17 @@ export const api = {
     } | null>,
   movimentarCaixa: (body: Record<string, unknown>) =>
     req('/financeiro/caixa/movimentar', { method: 'POST', body: JSON.stringify(body) }),
+  // Financeiro › Sangrias e gastos (mig 640): o que saiu do caixa e a lista de tipos. Só na nuvem; cada mudança num tipo devolve a lista inteira.
+  sangrias: (inicio: string, fim: string, todas?: boolean) =>
+    req(`/financeiro/sangrias?${new URLSearchParams({ inicio, fim })}`, daRede(todas)) as Promise<SangriasDoPeriodo>,
+  dizerTipoDaSangria: (id: string, body: { tipoId: string; versao: number }, todas?: boolean) =>
+    req(`/financeiro/sangrias/${id}/tipo`, { method: 'POST', body: JSON.stringify(body), ...daRede(todas) }) as Promise<Sangria>,
+  tiposDeSangria: () => req('/financeiro/sangrias/tipos') as Promise<ListaDeTipos>,
+  comecarTiposDeSangria: () => req('/financeiro/sangrias/tipos/sugeridos', { method: 'POST' }) as Promise<ListaDeTipos>,
+  criarTipoDeSangria: (body: CamposDoTipo) =>
+    req('/financeiro/sangrias/tipos', { method: 'POST', body: JSON.stringify(body) }) as Promise<ListaDeTipos>,
+  mudarTipoDeSangria: (id: string, body: Partial<CamposDoTipo> & { ativo?: boolean; versao: number }) =>
+    req(`/financeiro/sangrias/tipos/${id}`, { method: 'PATCH', body: JSON.stringify(body) }) as Promise<ListaDeTipos>,
   // Pedidos do turno ainda sem baixa (entregas no delivery, retiradas no balcão) e a baixa
   // administrativa das antigas (só gerente/presidente).
   caixaPendencias: (origem: string) => req(`/financeiro/caixa/pendencias?origem=${encodeURIComponent(origem)}`),

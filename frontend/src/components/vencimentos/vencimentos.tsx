@@ -148,6 +148,8 @@ export function PapeisEPrazos({
   carregarOpcoes,
   governo,
   vez,
+  vezDosPapeis,
+  aoAbrirNaFiscalizacao,
   escondida,
   aoAjustar,
 }: {
@@ -159,6 +161,10 @@ export function PapeisEPrazos({
   governo: { presidente: boolean } | null;
   /** Muda quando os ajustes das certidões mudam: a folga e o modo refazem a situação de cada uma. */
   vez: number;
+  /** Muda quando um papel muda na parte "Fiscalização": a lista lê de novo. */
+  vezDosPapeis: number;
+  /** Só para o presidente, com a Fiscalização ligada: o auto de infração abre lá. */
+  aoAbrirNaFiscalizacao?: (id: string) => void;
   /** Outra parte está na tela: esta não aparece, e guarda os filtros. */
   escondida: boolean;
   aoAjustar: (oQue: 'leitor' | 'governo') => void;
@@ -228,7 +234,7 @@ export function PapeisEPrazos({
       (dados) => setEstado({ tipo: 'pronto', dados, soAContagem }),
       () => setEstado({ tipo: 'erro' }),
     );
-  }, [lerLista, lePapeis, soAContagem, situacaoDoPapel, categoria, loja, buscaAplicada, recarga]);
+  }, [lerLista, lePapeis, soAContagem, situacaoDoPapel, categoria, loja, buscaAplicada, recarga, vezDosPapeis]);
 
   const leitor = opcoes?.leitor;
   // O aviso do papel que a gerência mandou traz o presidente direto à caixa dele: `/vencimentos?caixa=1`. Para o gerente, e com o leitor
@@ -555,6 +561,13 @@ export function PapeisEPrazos({
             setAberto(null);
             setLendo(o);
           }}
+          aoAbrirNaFiscalizacao={
+            aoAbrirNaFiscalizacao &&
+            ((id) => {
+              setAberto(null);
+              aoAbrirNaFiscalizacao(id);
+            })
+          }
         />
       )}
       {guardar && opcoes && (
@@ -562,6 +575,7 @@ export function PapeisEPrazos({
           opcoes={opcoes}
           editar={guardar.editar}
           preenchido={guardar.preenchido}
+          comFiscalizacao={!!aoAbrirNaFiscalizacao}
           aoFechar={() => setGuardar(null)}
           aoGuardar={recarregar}
           aoVerNaLista={verNaLista}
@@ -623,7 +637,15 @@ export function PapeisEPrazos({
         <NaoDependeMais d={janela.tirar} aoFechar={() => setJanela(null)} aoTirar={fecharERelerCertidoes} aoReler={fecharERelerCertidoes} />
       )}
       {lendo && opcoes && leitor && (
-        <GavetaDoLeitor opcoes={opcoes} leitor={leitor} origem={lendo} aoFechar={() => setLendo(null)} aoMudar={recarregar} aoVer={verNaLista} />
+        <GavetaDoLeitor
+          opcoes={opcoes}
+          leitor={leitor}
+          origem={lendo}
+          comFiscalizacao={!!aoAbrirNaFiscalizacao}
+          aoFechar={() => setLendo(null)}
+          aoMudar={recarregar}
+          aoVer={verNaLista}
+        />
       )}
       {caixa && (
         <CaixaDoPresidente

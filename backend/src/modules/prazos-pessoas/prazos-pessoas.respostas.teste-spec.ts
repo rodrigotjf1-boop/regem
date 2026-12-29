@@ -6,14 +6,15 @@ import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { escreverXlsx } from '../../common/escrever-planilha';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
+import { diaSeguroNosAjustes } from './avisos-dos-prazos';
 import type { BancoDosPrazos, Cenario } from './banco-dos-prazos.teste-spec';
+import { guardarPeloNome, type Como, type Pedir } from './porta-dos-prazos.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export type Como = { vai?: string; consulta?: Record<string, string>; corpo?: object; loja?: string };
 /** A porta de verdade, como a spec a chama. */
 export interface PortaDaApi {
-  pedir: (u: AuthUser, rota: string, como?: Como) => Promise<{ status: number; corpo: any }>;
+  pedir: Pedir;
   envio: (campos: Record<string, string>, bytes?: Buffer, nome?: string) => FormData;
   /** O apelido da linha ("exper_ana") e o id dela. */
   idDa: (c: Cenario, nome: string) => string;
@@ -32,21 +33,7 @@ export async function gravarRespostas(banco: BancoDosPrazos, porta: PortaDaApi, 
   const { q, T } = banco;
   const { pedir, envio, idDa, apelidoDe } = porta;
   const doRoteiro = respostasDoRoteiro('prazos-pessoas-respostas.json');
-
-  /** A porta respondeu que sim, e a resposta fica guardada com este nome. */
-  const certo = async (nome: string, u: AuthUser, rota: string, como: Como = {}): Promise<any> => {
-    const { status, corpo } = await pedir(u, rota, como);
-    expect([nome, status, corpo?.code ?? null]).toEqual([nome, 200, null]);
-    doRoteiro(nome, corpo);
-    return corpo;
-  };
-  /** A porta recusou: a tela decide pelo código do HTTP e pelo `code`, então os dois ficam guardados. */
-  const recusa = async (nome: string, code: string, u: AuthUser, rota: string, como: Como = {}): Promise<any> => {
-    const { status, corpo } = await pedir(u, rota, como);
-    expect([nome, corpo?.code]).toEqual([nome, code]);
-    doRoteiro(nome, { status, corpo });
-    return corpo;
-  };
+  const { certo, recusa } = guardarPeloNome(doRoteiro, pedir);
   const toque = (versao: string, extra: object = {}) => ({ versao, pedido: randomUUID(), ...extra });
   /** Várias leituras da mesma rota, cada uma com o nome dela. */
   const varias = async (nome: string, u: AuthUser, rota: string, quais: readonly (readonly [string, Como])[]): Promise<Record<string, any>> => {
@@ -139,6 +126,11 @@ export async function gravarRespostas(banco: BancoDosPrazos, porta: PortaDaApi, 
     ['convencao', { consulta: { assunto: 'convencao' } }],
   ]);
   await certo('ajustes', P, 'GET /ajustes');
+  // O aviso do último dia seguro desligado no Mister e, depois do sim do dono, sem como desligar.
+  await q(`insert into mister_aviso_regra (tenant_id, tipo, ligado) values ($1, 'prazo_dia_seguro', false)`, [T]);
+  const desligado = await certo('ajustes · aviso desligado', P, 'GET /ajustes');
+  doRoteiro('ajustes · sempre avisa', { ...desligado, diaSeguro: diaSeguroNosAjustes(false, true) });
+  await banco.esvaziar(['mister_aviso_regra']);
 
   // A planilha: um que entra inteiro, um com uma linha que não deu para ler, um diferente, um igual, e quem não é da equipe.
   const planilha = escreverXlsx([

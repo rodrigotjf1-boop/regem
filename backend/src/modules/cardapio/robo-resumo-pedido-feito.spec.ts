@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { chegadaDeQuemAcabouDePedir, conferirCorpoDoResumo, formaDoPedidoParaOCliente, textoDoPedidoFeito } from './robo-resumo';
+import { chegadaDeQuemAcabouDePedir, conferirCorpoDoResumo, formaDoPedidoParaOCliente, pagamentoDoPedidoFeito, textoDoPedidoFeito } from './robo-resumo';
 import { dicaDoResumoDaChegada, resumoDaChegadaAchou } from '../atendente/resumo-da-chegada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -229,6 +229,19 @@ describe('o corpo da rota do resumo (V158)', () => {
     expect(() => conferirCorpoDoResumo({ chegada: 'sim' })).toThrow(BadRequestException);
     expect(() => conferirCorpoDoResumo({ numero: '9'.repeat(31) })).toThrow(BadRequestException);
     expect(() => conferirCorpoDoResumo([])).toThrow(BadRequestException);
+  });
+});
+
+// ERR-2074 (28/12/2026): o cliente confirma o troco que o resumo mostrou, e o atendente dizia "não consigo ver o valor aqui".
+describe('o pagamento do pedido feito, para o atendente', () => {
+  it('em dinheiro, a forma e o troco que ele pediu', () => {
+    expect(pagamentoDoPedidoFeito(PEDIDO, { trocoPara: 100, trocoPossivel: true })).toEqual({ forma: 'Dinheiro', trocoPara: 'R$ 100,00' });
+  });
+  it('sem troco pedido, com a forma que mudou para cartão ou com o pedido sem custo: nenhum troco', () => {
+    expect(pagamentoDoPedidoFeito(PEDIDO, { trocoPara: null, trocoPossivel: true })).toEqual({ forma: 'Dinheiro' });
+    expect(pagamentoDoPedidoFeito({ ...PEDIDO, formaPagamento: 'Cartão' }, { trocoPara: 100, trocoPossivel: false })).not.toHaveProperty('trocoPara');
+    const semCusto = { ...PEDIDO, total: '0.00', valorPagoCliente: '0.00', desconto: '64.00', formaPagamento: 'a_combinar', pagamentos: [] };
+    expect(pagamentoDoPedidoFeito(semCusto, { trocoPara: 100, trocoPossivel: true })).not.toHaveProperty('trocoPara');
   });
 });
 

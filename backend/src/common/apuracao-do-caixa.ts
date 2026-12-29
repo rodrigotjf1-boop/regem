@@ -121,6 +121,25 @@ export function apurarPorFormaDoCaixa(linhas: MovimentoDaFormaCrua[]): ApuracaoD
   return [...porChave.values()];
 }
 
+/** A conta do turno inteiro, em centavos: as cinco parcelas somadas dão o esperado de todas as formas. Saída e sangria são negativas. */
+export type ContaDoCaixa = { abertura: number; vendas: number; suprimentos: number; sangrias: number; outrasSaidas: number };
+
+/**
+ * A conta que o dono faz no papel (FT-7, 27/12/2026): o troco da abertura, as vendas (já sem o que foi desfeito), o que foi posto e o
+ * que foi tirado, juntando todas as formas. O Pix transferido fica de fora, como no esperado.
+ */
+export function contaDoCaixa(linhas: MovimentoDaFormaCrua[], valorAbertura: string | number | null | undefined): ContaDoCaixa {
+  const noCaixa = apurarPorFormaDoCaixa(linhas).filter((a) => !naoEntraNoCaixa(a.chave));
+  const soma = (parte: (a: ApuracaoDaForma) => number) => somarCentavos(...noCaixa.map(parte));
+  return {
+    abertura: paraCentavos(valorAbertura),
+    vendas: soma((a) => a.vendas + a.estornos),
+    suprimentos: soma((a) => a.suprimentos),
+    sangrias: soma((a) => a.sangrias),
+    outrasSaidas: soma((a) => a.outrasSaidas),
+  };
+}
+
 /** O que foi recebido no turno e NÃO entra no caixa: a chave, quantas vendas e o líquido em centavos (a venda desfeita desconta). */
 export type ForaDoCaixa = { chave: string; vendas: number; valor: number };
 

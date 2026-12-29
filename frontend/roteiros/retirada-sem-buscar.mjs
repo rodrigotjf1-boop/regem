@@ -83,11 +83,14 @@ const AJUSTES = {
   ajuste99: null, conectado99: false, conectadoIfood: false, horasPermitidas: [1, 2, 4], minutosDoAviso: [1, 2, 3], fila: { avisarGerenteMin: 0, dizerPosicao: false },
   retirada: { avisaCliente: false, abreCaso: false, prazo1Min: 10, prazo2Min: 20, contaDe: 'prometida', bloqueia: false, bloqueiaCom: 3, bloqueadoPagaAntes: false, temCardapio: true },
   retiradaOpcoes: { prazos1: [5, 10, 15, 20, 30], prazos2: [10, 15, 20, 30, 40, 60], bloqueiaCom: [2, 3, 4, 5] },
+  // Mig 652: os dois avisos dos pedidos do Anota AI, no grupo ao lado.
+  anotaai: { avisaPronto: false, confereArea: false, temCardapio: true, ligado: true },
 };
 const ROTULOS = [
   'Lembrar o cliente que não veio buscar', 'Avisar o atendimento no segundo prazo', 'Primeiro prazo (atenção)', 'Segundo prazo (não buscou)', 'Contar o tempo a partir de',
   'Bloquear a retirada de quem não busca', 'Quantos pedidos sem buscar bloqueiam', 'Bloqueado ainda retira se pagar antes no Pix',
 ];
+const ROTULOS_DO_ANOTAAI = ['Pedidos do Anota AI', 'Avisar quando a retirada ficar pronta', 'Conferir o endereço que parece fora da área'];
 
 // ── o cardápio online ───────────────────────────────────────────────────────────────────────────────────────────
 const LOJA = 'loja-demo-retirada';
@@ -159,7 +162,12 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
       if (p === '/atendimento/fila') return responder(route, FILA);
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
       if (p === '/atendimento/ajustes') {
-        if (grava) return responder(route, { ...AJUSTES, retirada: { ...AJUSTES.retirada, ...(S.envios.at(-1)[1].retirada ?? {}) } });
+        if (grava)
+          return responder(route, {
+            ...AJUSTES,
+            retirada: { ...AJUSTES.retirada, ...(S.envios.at(-1)[1].retirada ?? {}) },
+            anotaai: { ...AJUSTES.anotaai, ...(S.envios.at(-1)[1].anotaai ?? {}) },
+          });
         return responder(route, AJUSTES);
       }
       if (p === '/financeiro/caixa') return responder(route, null);
@@ -324,6 +332,9 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         const t = limpo(await page.locator('main').innerText());
         const faltam = ROTULOS.filter((r) => !t.includes(r));
         ok(!faltam.length, `${w}px · Ajustes: os 8 ajustes na tela${faltam.length ? ` (faltam: ${faltam.join(', ')})` : ''}`);
+        const semOAnotaAi = ROTULOS_DO_ANOTAAI.filter((r) => !t.includes(r));
+        ok(!semOAnotaAi.length, `${w}px · Ajustes: o grupo "Pedidos do Anota AI" com os dois avisos${semOAnotaAi.length ? ` (faltam: ${semOAnotaAi.join(', ')})` : ''}`);
+        await page.locator('#atend-ajustes-anotaaiPronto').click();
         await page.locator('#atend-ajustes-retiradaAvisa').click();
         await page.locator('#atend-ajustes-retiradaPrazo2').selectOption('30');
         await semSobra(page, `${w}px · Ajustes, com alterações`);
@@ -331,7 +342,7 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         await page.getByRole('button', { name: /^Salvar/ }).first().click();
         for (let i = 0; i < 50 && !S.envios.length; i++) await page.waitForTimeout(100);
         ok(
-          JSON.stringify(S.envios[0] ?? []) === JSON.stringify(['/atendimento/ajustes', { retirada: { avisaCliente: true, prazo2Min: 30 } }]),
+          JSON.stringify(S.envios[0] ?? []) === JSON.stringify(['/atendimento/ajustes', { retirada: { avisaCliente: true, prazo2Min: 30 }, anotaai: { avisaPronto: true } }]),
           `${w}px · Ajustes: vai só o que mudou, com o prazo em número (${umaLinha(JSON.stringify(S.envios[0] ?? []))})`,
         );
         semErro(erros, `${w}px · Ajustes`);

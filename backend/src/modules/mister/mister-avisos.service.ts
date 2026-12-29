@@ -147,10 +147,14 @@ import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIr
 import { situacoesDasContas } from './mister-avisos-contas.leitura';
 import { AVISOS_DO_LEITOR, botoesDoAvisoDoLeitor, ehAvisoDoLeitor, guardouAConta, leitorPelaConexao, leitorPodeIrA } from './mister-avisos-leitor';
 import { situacoesDoLeitor } from './mister-avisos-leitor.leitura';
+import { AVISOS_DA_FISCALIZACAO, ehAvisoDaFiscalizacao, fechouNaFiscalizacao, fiscalizacaoPodeIrA } from './mister-avisos-fiscalizacao';
+import { papeisDeFiscal, SEM_OS_DO_FISCAL, situacoesDaFiscalizacao } from './mister-avisos-fiscalizacao.leitura';
 import { AVISOS_DOS_DADOS, CHAVE_DOS_DADOS, dadosPodeIrA } from './mister-avisos-dados-da-loja';
 import { situacoesDosDados } from './mister-avisos-dados-da-loja.leitura';
 import { AVISOS_DA_SAUDE, saudePodeIrA } from './mister-avisos-saude';
 import { situacoesDaSaude, type MemoriaDaSaude } from './mister-avisos-saude.leitura';
+import { botoesDosPrazos, ehAvisoDosPrazos, prazosPelaConexao, prazosPodeIrA, SAIU_DOS_PRAZOS, TIPOS_DOS_PRAZOS } from './mister-avisos-prazos';
+import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
@@ -256,6 +260,9 @@ export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'pont
   manutencao_na_hora: 'manutencao',
   // Saúde e segurança (SS1): o nome de alguém e a data do exame, só ao gerente que abre a tela da equipe.
   saude_lembrete: 'ponto_gerencial',
+  // Prazos das pessoas (D5): a tela deles pede a mesma permissão.
+  prazo_da_equipe: 'ponto_gerencial',
+  prazo_dia_seguro: 'ponto_gerencial',
 };
 const SEM_RESOLVIDO: string[] = [
   'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'feriado_chegando',
@@ -276,6 +283,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DO_FISCAL,
   // Vencimentos (V1): o papel renovado, apagado ou com a data mudada sai calado — a baixa foi feita por alguém na tela.
   ...TIPOS_DE_VENCIMENTO,
+  // Quando o fiscal chega (QF1 e QF2): a visita que acabou, o papel conferido e a decisão anotada também. Quem fez viu na tela.
+  ...AVISOS_DA_FISCALIZACAO,
   // Contas a pagar (C3): a conta paga, liberada, descartada ou que chegou sai calada — quem resolveu já teve a resposta.
   ...TIPOS_DAS_CONTAS,
   // Leitor de documentos (LD3 e LD4): o papel que saiu da caixa já teve a resposta, e a conta do mês deixa de ser novidade.
@@ -284,6 +293,8 @@ const SEM_RESOLVIDO: string[] = [
   ...AVISOS_DOS_DADOS,
   // Saúde e segurança (SS1): a data nova foi anotada por alguém na tela, ou a pessoa saiu da loja.
   ...AVISOS_DA_SAUDE,
+  // Prazos das pessoas (D5): quem anotou já viu na tela, e a data que mudou não foi "resolvida".
+  ...TIPOS_DOS_PRAZOS,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
   ...TIPOS_DA_AGENDA,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -407,6 +418,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly doGoverno?: MisterGovernoAvisosService,
     // Manutenção preventiva (M1): o que chegou à hora na agenda, pela mesma conta da tela. Sem ele, nada.
     @Optional() private readonly manutencao?: ManutencaoParaAvisarService,
+    // Prazos das pessoas e gorjeta do mês (D5): só com `PRAZOS_DAS_PESSOAS` ligada. Sem ele, nada.
+    @Optional() private readonly dosPrazos?: MisterPrazosAvisosService,
     // Compras e fornecedores (F5): o que as compras têm a avisar, pelas contas das telas. Sem ele, nada.
     @Optional() private readonly compras?: ComprasParaAvisarService,
   ) {}
@@ -609,10 +622,14 @@ export class MisterAvisosService implements OnModuleInit {
     if (leitor && !comprasPodeIrA(a, leitor)) return false;
     // Leitor de documentos (LD3): o papel mandado, também. A agenda de obrigações (O3), inteira.
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
+    // Quando o fiscal chega (QF1 e QF2), também.
+    if (!fiscalizacaoPodeIrA(a, v!.nivel)) return false;
     // Dados pessoais da loja (CD1): o pedido pronto, também.
     if (!dadosPodeIrA(a, v!.nivel)) return false;
     // Saúde e segurança (SS1): o de quem é gerente, também.
     if (!saudePodeIrA(a, v!.nivel)) return false;
+    // Prazos das pessoas (D5): o contrato e a gorjeta também, e o resto só a quem ainda abre a tela deles.
+    if (!prazosPodeIrA(a, v!) || (ehAvisoDosPrazos(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'ponto_gerencial')))) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Certidões e caixas do governo (G3), também.
@@ -627,11 +644,15 @@ export class MisterAvisosService implements OnModuleInit {
       : // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
       a.situacao === 'aberto' || a.tipo === 'consumo_fora_do_normal'
         ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: (ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo)) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
+        : ehAvisoDaFiscalizacao(a.tipo)
+          ? fechouNaFiscalizacao(a)
         : a.tipo === 'papel_mandado'
           ? TEXTOS_DO_PAPEL.saiuDaCaixa
           : ehAvisoDaManutencao(a.tipo)
             ? TEXTOS_DO_AVISO_DA_MANUTENCAO.saiu
-            : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
+            : ehAvisoDosPrazos(a.tipo)
+              ? SAIU_DOS_PRAZOS
+              : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // Com o Mister parado, só o obrigatório, e sem nada que ele mesmo faria; os outros continuam em Mister › Para você.
     const parado = !!(await this.travas?.misterParado(a));
     if (parado && !ehAvisoObrigatorio(a.tipo)) return true;
@@ -734,6 +755,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDasCompras(a.tipo)) return leitor && a.chave ? botoesDasCompras({ ...a, chave: a.chave }, leitor) : [];
         if (ehAvisoDasContas(a.tipo)) return botoesDoAvisoDasContas(a, nivel);
         if (ehAvisoDaAgenda(a.tipo)) return botoesDoAvisoDaAgenda(a, nivel);
+        // Prazos das pessoas (D5): o que a gaveta do prazo oferece e, na gorjeta, fechar o mês com o PIN.
+        if (ehAvisoDosPrazos(a.tipo)) return botoesDosPrazos(a, nivel);
         // Conciliação (CN5): o texto para quem paga, "Reconheço", fechar o mês com o PIN e a tela.
         return ehAvisoDoLeitor(a.tipo) ? botoesDoAvisoDoLeitor(a, nivel) : botoesDaConciliacao(a, nivel);
     }
@@ -1080,11 +1103,14 @@ export class MisterAvisosService implements OnModuleInit {
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
     fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    // 18a) Quando o fiscal chega (QF1 e QF2; protótipo `regem-quando-o-fiscal-chega.html`): a visita aberta na loja, a decisão que não chegou e, sem o leitor, o papel que
+    //      espera o presidente. Só com `FISCALIZACAO` ligada; o último dia seguro do papel é o aviso acima.
+    fora.push(...(await situacoesDaFiscalizacao(this.db, so, agora)));
     // 18b) O leitor de documentos (LD3 e LD4; protótipo `regem-leitor-de-documentos.html`): o papel que o gerente mandou ao presidente e
     //      o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
     fora.push(...(await situacoesDoLeitor(this.db, so, (tenantId, unidadeId) => this.modulos.ativo(tenantId, unidadeId, MODULO).catch(() => false), agora)));
-    // 18c) Os pedidos de dados (CD1; protótipo `regem-dados-da-loja.html`): o último dia seguro (obrigatório), a parte da gerência e o
-    //      que está pronto para o presidente. Sem pedido aberto, nada; a leitura que falha não fecha o que está aberto.
+    // 18c) Dados e câmeras (protótipo `regem-dados-da-loja.html`): os pedidos de dados (CD1; o último dia seguro é obrigatório), o caso de
+    //      vazamento, as câmeras e a folha a conferir (CD2 e CD3, comuns). A leitura que falha não fecha o que está aberto.
     fora.push(...(await situacoesDosDados(this.db, so, agora)));
     // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
     //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
@@ -1113,6 +1139,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 26) A saúde e segurança (SS1; protótipo `regem-saude-e-seguranca.html`): o exame, o treino e a peça que chegaram à data, uma por
     //     pessoa. Só com `SAUDE_E_SEGURANCA` ligada e o ajuste da empresa; a leitura que falha não fecha o que está aberto.
     fora.push(...(await situacoesDaSaude(this.db, this.memoriaDaSaude, so, agora)));
+    // 27) Os prazos das pessoas e a gorjeta do mês (D5; protótipo `regem-prazos-das-pessoas.html`): um aviso por prazo, e a conta do mês a
+    //     partir do dia 1º. Só com `PRAZOS_DAS_PESSOAS` ligada; a leitura que falha não fecha o que está aberto.
+    if (this.dosPrazos) fora.push(...(await this.dosPrazos.situacoes(soEmpresas, agora)));
     return fora;
   }
 
@@ -1223,10 +1252,14 @@ export class MisterAvisosService implements OnModuleInit {
    *
    * Com o leitor ligado (LD1), o papel com várias datas sai daqui e vai por `papeisComVariasDatas`: o aviso é o da data que
    * vale. O papel de uma data só, ou só com datas que informam, continua pelo `vence_em` dele.
+   *
+   * Com a Fiscalização ligada (QF1), o papel do fiscal sai com as duas datas dela, e só por `papeisDeFiscal`: fora das outras duas consultas.
    */
   private async vencimentosNasSituacoes(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
     try {
-      const comDatas = leitorLigado() ? await this.papeisComVariasDatas(so, agora) : null;
+      const doFiscal = await papeisDeFiscal(this.db, so, agora);
+      const semEles = doFiscal ? SEM_OS_DO_FISCAL : sql``;
+      const comDatas = leitorLigado() ? await this.papeisComVariasDatas(so, agora, semEles) : null;
       // O aditivo não avisa à parte: quem avisa é o contrato, com a data que o aditivo mudou.
       const vence = sql.raw(comDatas ? 'coalesce(ad.vence_em, p.vence_em)' : 'p.vence_em');
       const folga = sql.raw(comDatas ? 'coalesce(ad.folga_dias, p.folga_dias)' : 'p.folga_dias');
@@ -1246,9 +1279,9 @@ export class MisterAvisosService implements OnModuleInit {
                        and p.encerrado_em is null ${semOsAditivos}`
                  : sql``
              }
-             ${so('p.tenant_id')}`),
+             ${semEles} ${so('p.tenant_id')}`),
       );
-      const fora: Situacao[] = (comDatas ?? []).flatMap((p) => situacoesDasDatas(p, agora));
+      const fora: Situacao[] = [...(comDatas ?? []), ...(doFiscal ?? [])].flatMap((p) => situacoesDasDatas(p, agora));
       for (const p of papeis) {
         const s = situacaoDoVencimento({ ...p, folgaDias: Number(p.folgaDias) || 0, loja: String(p.loja ?? '') }, agora);
         if (s) fora.push(s);
@@ -1274,9 +1307,9 @@ export class MisterAvisosService implements OnModuleInit {
    * Os papéis lidos que têm várias datas (leitor de documentos, LD1; mig 617), com as datas e os dois ajustes de "avisar antes".
    * O filtro só tira o que está longe; quem decide é o `situacoesDasDatas`, com o dia de cada loja. A conta de luz, água ou gás
    * que já venceu fica de fora: há uma por mês e o Regem não sabe por aqui se ela foi paga. O auto com a defesa entregue ou a
-   * multa paga também: não há mais o que avisar. `null` = banco sem a 617.
+   * multa paga também: não há mais o que avisar. `sem`: os que já saem por outra leitura (os do fiscal). `null` = banco sem a 617.
    */
-  private async papeisComVariasDatas(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<PapelComDatas[] | null> {
+  private async papeisComVariasDatas(so: (col: string) => ReturnType<typeof sql>, agora: Date, sem: ReturnType<typeof sql>): Promise<PapelComDatas[] | null> {
     const hoje = dataNoFuso(agora);
     const contas = sql.join(TIPOS_COM_FICHA.filter((t) => consumoDoTipo(t)).map((t) => sql`${t}`), sql`, `);
     try {
@@ -1298,7 +1331,7 @@ export class MisterAvisosService implements OnModuleInit {
                 from (${datasQueValem}) x) d
             left join vencimento_leitura_ajuste a on a.tenant_id = p.tenant_id
            where p.situacao = 'guardado' and p.apagado_em is null and p.substituido_em is null and p.encerrado_em is null
-             and d.datas is not null and (d.perto or p.tipo = 'aluguel') ${semOsAditivos}
+             and d.datas is not null and (d.perto or p.tipo = 'aluguel') ${semOsAditivos} ${sem}
              and (p.tipo not in (${contas}) or d.ultima >= ${somarDias(hoje, -1)}::date)
              ${so('p.tenant_id')}`),
       ).map((p) => ({ ...p, loja: String(p.loja ?? ''), avisoAluguelMeses: Number(p.avisoAluguelMeses), avisoSeguroDias: Number(p.avisoSeguroDias) }) as PapelComDatas);
@@ -2498,9 +2531,11 @@ export class MisterAvisosService implements OnModuleInit {
         // Compras e fornecedores (F5): também — cada um tem a sua régua de quem lê, e o nome do fornecedor vem de fora.
         ...TIPOS_DAS_COMPRAS,
         ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR, ...AVISOS_DOS_DADOS,
-        ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA,
+        ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA, ...TIPOS_DOS_PRAZOS,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
+        // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
+        ...AVISOS_DA_FISCALIZACAO,
       ];
       const abertos = linhas(
         await this.db.execute(sql`
@@ -2548,7 +2583,7 @@ export class MisterAvisosService implements OnModuleInit {
   }
 
   /** O perfil de AGORA tem esta permissão? O presidente tem todas. */
-  private async temNoPerfil(tenantId: string, v: { colaboradorId: string; nivel: string }, permissao: 'delivery' | 'manutencao'): Promise<boolean> {
+  private async temNoPerfil(tenantId: string, v: { colaboradorId: string; nivel: string }, permissao: 'delivery' | 'manutencao' | 'ponto_gerencial'): Promise<boolean> {
     if (v.nivel === 'presidente') return true;
     const [p] = linhas(
       await this.db.execute(sql`
@@ -2604,6 +2639,7 @@ export class MisterAvisosService implements OnModuleInit {
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
       vencimentoPodeIrA(a, l.nivel) &&
+      fiscalizacaoPodeIrA(a, l.nivel) &&
       notaPodeIrA(a, l.nivel) &&
       fiscalPodeIrA(a, l.nivel) &&
       contaPodeIrA(a, l.nivel) &&
@@ -2611,6 +2647,7 @@ export class MisterAvisosService implements OnModuleInit {
       leitorPodeIrA(a, l) &&
       dadosPodeIrA(a, l.nivel) &&
       saudePodeIrA(a, l.nivel) &&
+      prazosPodeIrA(a, l) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel);
@@ -2712,7 +2749,7 @@ export class MisterAvisosService implements OnModuleInit {
         // por QR, sem os botões e com o lugar de responder. As compras (F5), também.
         const { texto, botoes } = ehAvisoDasCompras(a.tipo) ? comprasPelaConexao(paraEsta, doAviso, semJanela) : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela);
+          : prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

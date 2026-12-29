@@ -1,6 +1,6 @@
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import type { AuthUser } from '../../auth/auth-user';
-import { FOTO, HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, insere, novo } from './a-loja-de-teste.teste-spec';
+import { FOTO, HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, comOMister, insere, novo, recusa } from './a-loja-de-teste.teste-spec';
 import { OsSeis, conferirPeloCodigo, semearOsSeis } from './os-seis-pedidos.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -14,14 +14,6 @@ const FONES: OsSeis['fones'] = { renato: '11900000001', caio: '11900000002', bru
 const [FONE_DA_LIA, FONE_DO_RUI, FONE_DA_INES] = ['11900000006', '11900000007', '11900000008'];
 /** O endereço e o código do link são sorteados a cada cópia. No arquivo, sempre estes. */
 const [LINK, CODIGO_DO_LINK] = [{ url: 'https://regem.exemplo/d/abcdefghjkmnpqrstuvwxyz23456789a' }, 'ABCD-2345'];
-
-/** O que a tela recebe quando o servidor recusa. */
-async function recusa(chamada: Promise<unknown>): Promise<unknown> {
-  const e: any = await chamada.then(() => new Error('era para recusar'), (x) => x);
-  if (typeof e.getResponse !== 'function') throw e;
-  const { code, message, details } = e.getResponse();
-  return { status: e.getStatus(), code, message, ...(details ? { details } : {}) };
-}
 
 export function provaDasRespostas(url: () => string): void {
   describe('as respostas que o roteiro de tela usa', () => {
@@ -95,21 +87,12 @@ export function provaDasRespostas(url: () => string): void {
     });
 
     it('com o WhatsApp ligado ao Mister, a tela diz que o aviso sai', async () => {
-      await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, modulo: 'mister', ativo: true });
-      for (const [n, u] of [l.paulo, l.marina].entries()) {
-        await insere(l.pool, 'mister_vinculo', { tenant_id: l.T, colaborador_id: u.colaboradorId, telefone: `551190000001${n}`, ligado_em: new Date('2026-01-01T12:00:00Z') });
-      }
-      const antes = process.env.MISTER_AVISOS_LIGADOS;
-      process.env.MISTER_AVISOS_LIGADOS = '1';
-      try {
+      await comOMister(l, [l.paulo, l.marina], '551190000001', async () => {
         const g = await criar({ nome: 'Otto Braga', quer: 'gravacao', gravadoDia: '2027-05-18', gravadoDe: '12:00', gravadoAte: '13:00', gravadoOnde: 'caixa', guardaDias: 30 });
         doRoteiro('lembrar · alguém recebe', await l.pedidos.lembrar(l.paulo, null, g.id, g.versao, HOJE));
         doRoteiro('separei · o presidente recebe', await l.pedidos.separei(l.marina, l.CENTRO, g.id, await pelaVersao(g.id, { onde: 'computador' as const, dia: '2027-05-19' }), HOJE));
         await l.q(`delete from dados_pedido where id = $1`, [g.id]);
-      } finally {
-        if (antes === undefined) delete process.env.MISTER_AVISOS_LIGADOS;
-        else process.env.MISTER_AVISOS_LIGADOS = antes;
-      }
+      });
     });
 
     it('a cópia impressa e a gravação entregue', async () => {

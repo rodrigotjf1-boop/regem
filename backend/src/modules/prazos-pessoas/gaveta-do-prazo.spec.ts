@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DE_FABRICA } from './ajustes';
-import { avisoDeHoje, avisosDeHoje, marcasDoAviso } from './avisos-dos-prazos';
+import { avisoDeHoje, diaSeguroNosAjustes, marcasDoAviso } from './avisos-dos-prazos';
 import { SAIDA_DO_INTERMITENTE } from './conta-da-saida';
 import { CENTRO, COM_VALORES, CONVENCAO, daqui, EQUIPE, HOJE, NORTE, pessoa, RIO, SEM_VALORES } from './equipe-do-prototipo.teste-spec';
 import { datasDasFerias } from './ferias';
@@ -205,9 +205,9 @@ describe('a gaveta, com as palavras do protótipo', () => {
 
 describe('o que avisar', () => {
   const linha = (id: string, tipo: LinhaDoPrazo['tipo']) => linhasDaPessoa(pessoa(id), CENTRO, COM_VALORES).find((l) => l.tipo === tipo)!;
-  const marcas = (l: LinhaDoPrazo, a = DE_FABRICA) => marcasDoAviso(l, a).map((m) => [m.marca, m.dia, m.obrigatorio]);
+  const marcas = (l: LinhaDoPrazo, a = DE_FABRICA) => marcasDoAviso(l, a).map((m) => [m.marca, m.dia, m.diaSeguro]);
 
-  it('cada tipo nos dias da tabela, com os dois que não se desligam', () => {
+  it('cada tipo nos dias da tabela, com o último dia seguro da rescisão e do papel das férias', () => {
     expect(marcas(linha('ana', 'exper'))).toEqual([['10', '2026-12-21', false], ['3', '2026-12-28', false]]);
     expect(marcas(linha('elisa', 'ferias'))).toEqual([
       ['90', '2026-12-11', false], ['60', '2027-01-10', false], ['45', '2027-01-25', false], ['2', '2027-03-09', false], ['0', '2027-03-11', true],
@@ -220,23 +220,44 @@ describe('o que avisar', () => {
   });
 
   it('hoje sai um por prazo, o da última marca alcançada, com a chave que não repete', () => {
-    const l = EQUIPE.flatMap((x) => linhasDaPessoa(x.p, x.loja, COM_VALORES));
-    expect(avisosDeHoje(l, DE_FABRICA, HOJE).map((a) => [a.linhaId, a.marca, a.obrigatorio])).toEqual([
+    const avisos = EQUIPE.flatMap((x) => linhasDaPessoa(x.p, x.loja, COM_VALORES)).flatMap((l) => avisoDeHoje(l, DE_FABRICA, HOJE) ?? []);
+    expect(avisos.map((a) => [a.linhaId, a.marca, a.diaSeguro])).toEqual([
       ['exper_ana', '3', false], ['ferias_bruno', '2', false], ['ferias_davi', '0', true], ['piso_elisa', 'apareceu', false], ['ferias_elisa', '90', false],
       ['afasta_fabio', 'apareceu', false], ['rescisao_igor', '2', false], ['pai_otavio', 'apareceu', false],
     ]);
-    const bruno = avisoDeHoje(linha('bruno', 'ferias'), DE_FABRICA, HOJE)!;
-    expect(bruno).toEqual({
-      chave: 'ferias:bruno:2025-03-04@2', linhaId: 'ferias_bruno', tipo: 'ferias', colaboradorId: 'bruno', unidadeId: 'centro', marca: '2', obrigatorio: false,
-      texto: 'Bruno Nunes: férias: entregar o papel do aviso, em 2 dias.',
+    expect(avisoDeHoje(linha('bruno', 'ferias'), DE_FABRICA, HOJE)).toEqual({
+      chave: 'ferias:bruno:2025-03-04', linhaId: 'ferias_bruno', tipo: 'ferias', colaboradorId: 'bruno', unidadeId: 'centro', marca: '2', marcaEm: '2026-12-28',
+      ate: '2026-12-30', diaSeguro: false, obrigatorio: false,
     });
+    // O que apareceu não tem dia: assim, o último dia seguro dele ainda vira lembrete.
+    expect(avisos.find((a) => a.linhaId === 'pai_otavio')).toMatchObject({ marca: 'apareceu', marcaEm: '' });
   });
 
-  it('adiado fica quieto, menos no último dia seguro da rescisão e do papel', () => {
+  it('responder até quando: o último dia seguro e, depois dele, o da lei; a data que não é um prazo não entra', () => {
+    const ate = (quem: string, tipo: LinhaDoPrazo['tipo'], hoje = HOJE) => avisoDeHoje(linha(quem, tipo), DE_FABRICA, hoje)!.ate;
+    expect(['2026-12-28', '2026-12-31', '2027-01-02'].map((dia) => ate('igor', 'rescisao', dia))).toEqual(['2026-12-30', '2027-01-01', null]);
+    // Nas férias, a data da linha é o limite do período; no afastamento, até quando a soma vale.
+    expect([ate('bruno', 'ferias'), ate('davi', 'ferias'), ate('fabio', 'afasta')]).toEqual(['2026-12-30', null, null]);
+  });
+
+  it('adiado fica quieto até o dia pedido, e nele o aviso volta', () => {
     const adiada = { ...linha('igor', 'rescisao'), adiadoAte: daqui(5) };
     expect(avisoDeHoje(adiada, DE_FABRICA, HOJE)).toBeNull();
-    expect(avisoDeHoje(adiada, DE_FABRICA, '2026-12-30')).toMatchObject({ marca: '0', obrigatorio: true });
-    expect(avisoDeHoje({ ...linha('ana', 'exper'), adiadoAte: daqui(1) }, DE_FABRICA, HOJE)).toBeNull();
+    // Enquanto o dono não diz o sim à DP-15, o último dia seguro se adia como os outros.
+    expect(avisoDeHoje(adiada, DE_FABRICA, '2026-12-30')).toBeNull();
+    expect(avisoDeHoje(linha('igor', 'rescisao'), DE_FABRICA, '2026-12-31')).toMatchObject({ marca: '0', diaSeguro: true, obrigatorio: false });
+    // No dia pedido há o que dizer de novo, mesmo entre uma marca e outra da tabela.
+    const elisa = { ...linha('elisa', 'ferias'), lembrarEm: daqui(3) };
+    expect(avisoDeHoje(elisa, DE_FABRICA, daqui(3))).toMatchObject({ marca: `lembrar:${daqui(3)}`, marcaEm: daqui(3) });
+    expect(avisoDeHoje(elisa, DE_FABRICA, '2027-01-10')).toMatchObject({ marca: '60' });
+    // Pedir para lembrar não faz avisar o que os ajustes calaram.
+    expect(marcas({ ...linhaDaConvencao(CONVENCAO, HOJE, COM_VALORES)!, lembrarEm: HOJE }, { ...DE_FABRICA, lembrarDoReajuste: false })).toEqual([]);
+  });
+
+  it('nos Ajustes, o último dia seguro aparece como está no Mister; com o sim do dono, ele perde o caminho e ganha o cadeado', () => {
+    const onde = { texto: 'Mister › Avisos e relatórios', rota: '/mister?parte=avisos' };
+    expect([diaSeguroNosAjustes(true), diaSeguroNosAjustes(false)]).toEqual([{ texto: 'Ligado', onde }, { texto: 'Desligado', onde }]);
+    expect(diaSeguroNosAjustes(false, true)).toEqual({ texto: 'Sempre avisa', onde: null });
   });
 });
 
