@@ -65,7 +65,18 @@ function SituacaoDoEnvio({ m, ponteResponde }: { m: Mensagem; ponteResponde: boo
   return <span className="font-semibold text-destructive">✕ não saiu{porque ? `: ${porque}` : ''}</span>;
 }
 
-export function ChatDaPlataforma({ caso: c, aberto, podeResponder }: { caso: CasoDaFila; aberto: boolean; podeResponder: boolean }) {
+export function ChatDaPlataforma({
+  caso: c,
+  aberto,
+  podeResponder,
+  rascunho,
+}: {
+  caso: CasoDaFila;
+  aberto: boolean;
+  podeResponder: boolean;
+  /** Um texto que outro bloco do caso leva ao campo; `n` novo = aplicar de novo. A pessoa confere e envia. */
+  rascunho?: { texto: string; n: number } | null;
+}) {
   const doCanal = c.canal === 'ifood' ? 'do iFood' : 'da 99';
   const pelo = c.canal === 'ifood' ? 'pelo iFood' : 'pela 99';
   const ondeResponder = c.canal === 'ifood' ? 'Gestor de Pedidos do iFood' : 'portal da 99';
@@ -86,6 +97,16 @@ export function ChatDaPlataforma({ caso: c, aberto, podeResponder }: { caso: Cas
   const ultimaLeitura = useRef(0);
   const fim = useRef<HTMLDivElement>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
+  // Só o que chegou DEPOIS de abrir esta conversa, como na do WhatsApp.
+  const rascunhoAplicado = useRef(rascunho?.n ?? 0);
+  useEffect(() => {
+    if (!rascunho || rascunho.n === rascunhoAplicado.current) return;
+    rascunhoAplicado.current = rascunho.n;
+    setTexto(rascunho.texto);
+    setAviso('');
+    campo.current?.focus();
+    campo.current?.scrollIntoView({ block: 'nearest' });
+  }, [rascunho]);
 
   const ler = useCallback(async (id: string) => {
     const n = ++ultimaLeitura.current;

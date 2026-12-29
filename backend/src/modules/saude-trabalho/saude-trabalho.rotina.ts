@@ -86,7 +86,7 @@ export class SaudeTrabalhoRotina {
 }
 
 /** `c` é a pessoa e `a`, os ajustes da empresa dela. O dia é o último de trabalho; sem ele, o da exclusão do cadastro. Sem nenhum, ninguém sai. */
-function passouDoPrazo(hoje: string): SQL {
+export function passouDoPrazo(hoje: string): SQL {
   const limite = sql.join(ANOS_GUARDADOS.map((anos) => sql`when ${anos}::int then ${somarMeses(hoje, -12 * anos)}::date`), sql` `);
   return sql`(c.status <> 'ativo' or c.deleted_at is not null)
     and coalesce(c.desligamento_data, ${noFuso('c.deleted_at')}::date) < case coalesce(a.guardar_anos, ${AJUSTES_DE_FABRICA.guardarAnos}::int)::int ${limite} end`;

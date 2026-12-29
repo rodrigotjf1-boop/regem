@@ -26,6 +26,8 @@ import { ProdutosLista } from '@/components/produtos/produtos-lista';
 import { CardapioDePapel } from '@/components/produtos/cardapio-de-papel';
 import { PapelComPrecoAntigo } from '@/components/produtos/papel-com-preco-antigo';
 import { JuntarCopias } from '@/components/produtos/juntar-copias';
+import { ForaDeVendaNoCardapio } from '@/components/seguranca-alimentos/fora-de-venda';
+import { foraDeVenda } from '@/lib/fora-de-venda';
 import { PublicarIntegracoes } from '@/components/produtos/publicar-integracoes';
 import { AvisosAoCliente } from '@/components/produtos/avisos-ao-cliente';
 import { AvisosDoProdutoCard } from '@/components/produtos/avisos-do-produto-card';
@@ -66,6 +68,10 @@ export default function ProdutosPage() {
   const [f, setF] = useState<any>(vazio());
   const [editId, setEditId] = useState<string | null>(null);
   const [aba, setAba] = useState<'produtos' | 'complementos' | 'opcoes' | 'avisos'>('produtos');
+  // Quem vem de outra tela completar os avisos chega neles: `/produtos?aba=avisos`.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('aba') === 'avisos') setAba('avisos');
+  }, []);
   const [formAberto, setFormAberto] = useState(false); // cadastro/edição em modal
   const [modalAba, setModalAba] = useState<'info' | 'complementos' | 'disponibilidade'>('info');
   const [catSel, setCatSel] = useState<string>(''); // categoria selecionada (filtra a grade)
@@ -993,6 +999,8 @@ export default function ProdutosPage() {
                     (&quot;Preço e pausa&quot; no menu ⋮ de cada produto).
                   </p>
                   {imprime && <PapelComPrecoAntigo versao={`${versaoLista}.${folhasBaixadas}`} />}
+                  {/* Tirado de venda (mig 637): só aparece quando a lista traz algum, e volta com o PIN. */}
+                  <ForaDeVendaNoCardapio nomes={(produtos ?? []).filter(foraDeVenda).map((p) => String(p.nome))} aoVoltar={() => void reload()} />
                   {/* VC-8: as cópias sem código com o nome de outro produto, com o "Juntar ao original". */}
                   <JuntarCopias versao={versaoLista} aoJuntar={() => void reload()} />
                   <ProdutosLista

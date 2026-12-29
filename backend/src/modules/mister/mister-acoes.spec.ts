@@ -91,6 +91,13 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'rescisao_paga',
       'prazo_recado',
       'gorjeta_fechar',
+      // Segurança dos alimentos, fase S5 (29/12): nenhuma pede o PIN; o que pede (voltar a vender, assinar) é só da tela.
+      'anotar_medida',
+      'comida_da_medida',
+      'mudar_prazo_da_etiqueta',
+      'pedir_conferencia_do_lote',
+      'tirar_de_venda',
+      'mandar_curso',
       // Manutenção preventiva, fase M4 (29/12): do presidente e do gerente com "Manutenção" no perfil.
       'manutencao_feita',
       'mudar_prazo_da_manutencao',

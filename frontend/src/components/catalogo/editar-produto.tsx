@@ -13,6 +13,7 @@ import { texto2 } from '@/components/ui/lista';
 import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { FotosDosApps } from '@/components/catalogo/fotos-dos-apps';
 import type { FotosDoProduto } from '@/lib/conferencia-apps';
+import { foraDeVenda, ONDE_VOLTA_A_VENDER } from '@/lib/fora-de-venda';
 import {
   analisarEdicao, edicaoInicial, esgotado, pausaNoRegem, type CategoriaDaGestao, type EdicaoDoProduto, type ProdutoDaGestao,
 } from '@/lib/catalogo-gestao';
@@ -325,7 +326,14 @@ export function EditarProduto({
               </p>
             </div>
           )}
-          {esgotado(p) && (
+          {foraDeVenda(p) && (
+            <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs">
+              <b>Fora de venda</b>
+              {p.lojasForaDeVenda?.length ? ` (${p.lojasForaDeVenda.join(', ')})` : ''}: não aparece em canal nenhum. Só volta com o PIN, em {ONDE_VOLTA_A_VENDER}. O que você mudar aqui fica
+              guardado para quando ele voltar.
+            </p>
+          )}
+          {esgotado(p) && !foraDeVenda(p) && (
             <p className="rounded-md bg-warn/15 px-3 py-2 text-xs">
               <b>Esgotado pelo estoque</b>
               {Array.isArray(p.lojasPausadas) && p.lojasPausadas.length ? ` (${p.lojasPausadas.join(', ')})` : ''}: fica fora do balcão, do cardápio digital

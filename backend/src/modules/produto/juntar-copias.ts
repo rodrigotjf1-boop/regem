@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { conferirEtapasDaLinha, regraDaEtapa, type EtapaDaLinha } from '../../common/adicionais';
 import { hojeISO } from '../../common/data';
+import { exigirLivreEmTodasAsLojas } from '../../common/fora-de-venda';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { categoriasExtrasDosProdutos, trocarCategoriasExtras } from './categorias-extras';
 
@@ -759,6 +760,8 @@ export async function juntarCopia(
           details: { usos: par.usos },
         });
       }
+      // Tirado de venda em alguma loja (a cópia ou o original): juntar venderia pelo outro cadastro o que só o PIN devolve.
+      await exigirLivreEmTodasAsLojas(tx, tenantId, [copia, originalId]);
       const { original, efeito } = par;
       const novas = efeito.categoriasAcrescentadas.map((c) => c.id);
       const recorrencias = trocas.get(copia) ?? [];

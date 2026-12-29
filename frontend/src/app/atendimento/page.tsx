@@ -43,6 +43,8 @@ import { CartaoDoCliente } from '@/components/atendimento/cartao-do-cliente';
 import { PremioDeDesculpas } from '@/components/atendimento/premio-de-desculpas';
 import { SeloDoNivel } from '@/components/atendimento/selo-do-nivel';
 import { PorQueDoNivel } from '@/components/atendimento/por-que-do-nivel';
+import { PassouMalDoCaso } from '@/components/atendimento/passou-mal/painel';
+import { SINAL_DO_PAINEL } from '@/lib/seguranca-alimentos';
 import { HistoricoDaCor } from '@/components/atendimento/historico-da-cor';
 import {
   CORES_DO_NIVEL,
@@ -867,6 +869,10 @@ function Caso({
   const { ponte, triagem } = useFilaDeAtendimento();
   const daPlataforma = c.canal === 'ifood' || c.canal === '99food';
   const comChat = daPlataforma && (CASO_DO_CHAT.has(c.tipo) || (CASO_DA_PLATAFORMA.has(c.tipo) && ponte?.ligada === true));
+  // "Passei mal" (mig 637): o painel do que fazer e do que a loja já sabe. `semPainel`: o caso em que ele disse que não vale (a peça está
+  // desligada, a pessoa não alcança), e a tela fica a de sempre.
+  const [semPainel, setSemPainel] = useState<string | null>(null);
+  const passouMal = !!c.triagem?.sinais?.some((s) => s.codigo === SINAL_DO_PAINEL);
 
   async function fazer(fn: () => Promise<unknown>, ok: string) {
     if (enviando) return;
@@ -940,6 +946,17 @@ function Caso({
         {/* A TRIAGEM (Q2): por que este nível — a IA, os sinais, a espera, a mudança à mão — com "Mudar o nível". */}
         {c.triagem && <PorQueDoNivel key={`por-que-${c.id}`} caso={c} agora={agora} triagemDaLoja={triagem} aoMudar={aoMudar} />}
 
+        {passouMal && (
+          <PassouMalDoCaso
+            key={`passou-mal-${c.id}`}
+            casoId={c.id}
+            aoFicarDeFora={() => setSemPainel(c.id)}
+            aoFalar={
+              aberto && podeResponder && ((c.telefone && c.canal === 'whatsapp') || comChat) ? (texto) => setRascunho((r) => ({ texto, n: (r?.n ?? 0) + 1 })) : undefined
+            }
+          />
+        )}
+
         {c.tipo === 'disputa' && c.detalhe?.disputa ? (
           <DisputaIfood caso={c} agora={agora} aoMudar={aoMudar} />
         ) : c.tipo === 'avaliacao' && c.detalhe?.avaliacao ? (
@@ -967,7 +984,8 @@ function Caso({
             <CartaoDoCliente casoId={c.id} />
 
             {/* O prêmio de desculpas do Clube (A1b): só com o gatilho "Depois de uma reclamação" ligado. */}
-            <PremioDeDesculpas casoId={c.id} />
+            {/* No "passei mal", com o painel na tela, não: dar um prêmio parece admitir, e quem decide isso é o dono. */}
+            {(!passouMal || semPainel === c.id) && <PremioDeDesculpas casoId={c.id} />}
 
             {/* O resumo do robô (PR 4) no lugar do texto corrido; o texto inteiro (com o que foi somado depois) fica a um clique. */}
             {c.detalhe?.robo && resumoCurto(c.detalhe.robo) ? (
@@ -1052,7 +1070,7 @@ function Caso({
         {c.pedidoId && <AvisarOEntregador key={`entregador-${c.id}`} caso={c} aberto={aberto} />}
 
         {/* O chat do iFood e da 99 pela ponte (Etapa 2): a conversa do pedido e a resposta, que a ponte digita no chat. */}
-        {comChat && <ChatDaPlataforma key={`chat-${c.id}`} caso={c} aberto={aberto} podeResponder={podeResponder} />}
+        {comChat && <ChatDaPlataforma key={`chat-${c.id}`} caso={c} aberto={aberto} podeResponder={podeResponder} rascunho={rascunho} />}
 
         {/* O Instagram Direct (mig 377): a conversa e a resposta pela conta da loja, dentro da janela de 24 h. */}
         {c.tipo === 'instagram' && <ConversaDoInstagram key={`instagram-${c.id}`} caso={c} aberto={aberto} podeResponder={podeResponder} />}

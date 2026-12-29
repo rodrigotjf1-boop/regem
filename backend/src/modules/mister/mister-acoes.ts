@@ -29,6 +29,7 @@ import { conferirConciliacao, ehAcaoDaConciliacao, type ParametrosDaConciliacao 
 import { ACOES_DO_GOVERNO, conferirGoverno, DEFINICOES_DO_GOVERNO, ehAcaoDoGoverno, sigaDoGoverno, type ParametrosDoGoverno } from './mister-acoes-governo';
 import { ACOES_DOS_DADOS, conferirDados, DEFINICOES_DOS_DADOS, ehAcaoDosDados, sigaDosDados, type ParametrosDosDados } from './mister-acoes-dados';
 import { ACOES_DOS_PRAZOS, conferirPrazos, DEFINICOES_DOS_PRAZOS, ehAcaoDosPrazos, sigaDosPrazos, type ParametrosDosPrazos } from './mister-acoes-prazos';
+import { ACOES_DA_COZINHA, conferirCozinha, DEFINICOES_DA_COZINHA, ehAcaoDaCozinha, sigaDaCozinha, type ParametrosDaCozinha } from './mister-acoes-cozinha';
 import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
 import { conferirManutencao, DEFINICOES_DA_MANUTENCAO, ehAcaoDaManutencao, sigaDaManutencao, type ParametrosDaManutencao } from './mister-acoes-manutencao';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
@@ -125,6 +126,8 @@ export const ACOES_DO_MISTER = [
   ...ACOES_DOS_DADOS,
   // Prazos das pessoas e gorjeta do mês (D5): o que a pessoa fez ou decidiu, anotado pelo serviço da tela.
   ...ACOES_DOS_PRAZOS,
+  // Segurança dos alimentos (S5): a medida e o que foi feito, o prazo da etiqueta, o lote, tirar de venda e o curso, pelos serviços da tela.
+  ...ACOES_DA_COZINHA,
   // Manutenção preventiva (M4): o que foi feito, o prazo que não está dando, o conserto, a queda de luz e o aparelho novo, pelos serviços das telas.
   ...ACOES_DA_MANUTENCAO,
 ] as const;
@@ -142,7 +145,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'manutencao';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'fora_de_venda' | 'manutencao';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -244,6 +247,7 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   ...DEFINICOES_DO_GOVERNO,
   ...DEFINICOES_DOS_DADOS,
   ...DEFINICOES_DOS_PRAZOS,
+  ...DEFINICOES_DA_COZINHA,
   ...DEFINICOES_DA_MANUTENCAO,
 };
 
@@ -267,6 +271,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? sigaDosDados(acao)
     : ehAcaoDosPrazos(acao)
     ? sigaDosPrazos(acao)
+    : ehAcaoDaCozinha(acao)
+    ? sigaDaCozinha(acao)
     : ehAcaoDaManutencao(acao)
     ? sigaDaManutencao(acao)
     : ehDadoInformado(acao)
@@ -785,6 +791,7 @@ export type ParametrosDaAcao =
   | ParametrosDoGoverno
   | ParametrosDosDados
   | ParametrosDosPrazos
+  | ParametrosDaCozinha
   | ParametrosDaManutencao;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
@@ -812,6 +819,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDoGoverno(acao)) return conferirGoverno(acao, en);
   if (ehAcaoDosDados(acao)) return conferirDados(acao);
   if (ehAcaoDosPrazos(acao)) return conferirPrazos(acao, en);
+  if (ehAcaoDaCozinha(acao)) return conferirCozinha(acao, en);
   if (ehAcaoDaManutencao(acao)) return conferirManutencao(acao);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);

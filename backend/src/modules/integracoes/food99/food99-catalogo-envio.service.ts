@@ -4,6 +4,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { Client } from 'pg';
 import { DRIZZLE, DrizzleDB, resolverSsl } from '../../../db/drizzle.module';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { sqlForaDeVenda } from '../../../common/fora-de-venda';
 import { ehServidorLocal } from '../../../common/modo';
 import { Food99Service, IntegFood99 } from './food99.service';
 import {
@@ -616,7 +617,7 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
                ? sql`exists (select 1 from produto_pausa_estoque pe
                               where pe.produto_id = p.id and pe.unidade_id = ${ig.unidadeId}
                                 and pe.pausado and pe.deleted_at is null)`
-               : sql`false`} as esgotado_na_loja
+               : sqlForaDeVenda('p', null) /* a 99 de todas as lojas: o esgotado de uma não a pausa, o TIRADO DE VENDA pausa */} as esgotado_na_loja
         from produto p where p.id = ${envio.ref_id} and p.tenant_id = ${envio.tenant_id}`);
     const p = (r.rows ?? r)[0];
     if (!p || p.deleted_at) return { dispensar: 'produto excluído' };

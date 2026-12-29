@@ -93,7 +93,7 @@ export function GavetaDaRegra({
       </button>
       {r.ativa && (
         <button type="button" className={PRIMARIO} disabled={ocupado} onClick={() => setPergunta('conferir')}>
-          Conferi a norma hoje
+          {r?.contato ? 'Conferi o telefone hoje' : 'Conferi a norma hoje'}
         </button>
       )}
     </>
@@ -131,9 +131,9 @@ export function GavetaDaRegra({
             </p>
             <Bloco titulo="A regra">
               <dl className="space-y-2">
-                <Linha rotulo="Prazo">{r.prazo}</Linha>
-                <Linha rotulo="Folga sugerida">{folgaNaGaveta(r)}</Linha>
-                <Linha rotulo="Norma">
+                <Linha rotulo={r.contato ? 'Telefone' : 'Prazo'}>{r.prazo}</Linha>
+                {!r.contato && <Linha rotulo="Folga sugerida">{folgaNaGaveta(r)}</Linha>}
+                <Linha rotulo={r.contato ? 'De onde saiu' : 'Norma'}>
                   {r.norma}
                   {r.normaUrl ? (
                     <span className="mt-0.5 block text-xs">
@@ -179,7 +179,7 @@ export function GavetaDaRegra({
           alerta
           largura="sm"
           fecharNoFundo={!ocupado}
-          titulo={pergunta === 'conferir' ? 'Conferir a norma' : pergunta === 'ligar' ? 'Ligar a regra' : 'Desligar a regra'}
+          titulo={r.contato ? (pergunta === 'conferir' ? 'Conferir o telefone' : pergunta === 'ligar' ? 'Ligar o telefone' : 'Desligar o telefone') : pergunta === 'conferir' ? 'Conferir a norma' : pergunta === 'ligar' ? 'Ligar a regra' : 'Desligar a regra'}
           aoFechar={() => !ocupado && setPergunta(null)}
           rodape={
             <>
@@ -198,7 +198,11 @@ export function GavetaDaRegra({
             </p>
             {pergunta === 'conferir' && (
               <>
-                <p>Só confirme depois de abrir a norma e ler que o prazo é este. O seu nome e a data de hoje ficam na regra, e as lojas deste lugar passam a ver o prazo como conferido.</p>
+                <p>
+                  {r.contato
+                    ? 'Só confirme depois de abrir a página oficial e ler que o número é este. O seu nome e a data de hoje ficam guardados, e as lojas deste lugar passam a ver o telefone.'
+                    : 'Só confirme depois de abrir a norma e ler que o prazo é este. O seu nome e a data de hoje ficam na regra, e as lojas deste lugar passam a ver o prazo como conferido.'}
+                </p>
                 {r.normaUrl && (
                   <p className="text-xs">
                     <LinkDeFora href={r.normaUrl}>Abrir no site oficial ↗</LinkDeFora>
@@ -206,7 +210,13 @@ export function GavetaDaRegra({
                 )}
               </>
             )}
-            {pergunta === 'desligar' && <p>As lojas deste lugar deixam de ver este prazo e esta norma. O que elas já guardaram não muda. Dá para ligar de novo por aqui.</p>}
+            {pergunta === 'desligar' && (
+              <p>
+                {r.contato
+                  ? 'As lojas deste lugar deixam de ver este telefone. Dá para ligar de novo por aqui.'
+                  : 'As lojas deste lugar deixam de ver este prazo e esta norma. O que elas já guardaram não muda. Dá para ligar de novo por aqui.'}
+              </p>
+            )}
             {pergunta === 'ligar' && <p>Ela volta a valer para as lojas deste lugar, com a última conferência que teve.</p>}
           </div>
         </Dialogo>

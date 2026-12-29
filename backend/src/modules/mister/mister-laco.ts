@@ -31,7 +31,9 @@ import type { ResultadoDaFerramenta } from './mister-ferramentas.service';
 import type { Trilha } from './mister-fila.service';
 import { FERRAMENTA_DE_CONFERIR } from './mister-contas';
 import { FERRAMENTA_DO_PAPEL } from './mister-leitor-ferramentas';
+import { FERRAMENTA_DA_COZINHA } from './mister-cozinha-ferramentas';
 import { falaDaPessoa } from './mister-midia.regras';
+import { horaNoFuso } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -48,6 +50,15 @@ import { falaDaPessoa } from './mister-midia.regras';
 //    ferramentas de uma mesma volta: a pergunta que pede o resumo, as vendas e o estoque não espera uma depois da outra.
 //    Se a vez traz uma ação (propor, mandar o link, corrigir), tudo roda uma de cada vez, na ordem pedida. A resposta ao
 //    modelo, a trilha e o `colher` seguem SEMPRE a ordem do pedido, termine quem terminar primeiro.
+
+/**
+ * As perguntas de até `minutos` atrás, da mais nova à mais velha, como chegaram (com as marcas de foto e de encaminhada). A medida da cozinha
+ * entra com a hora de agora: o número tem de ser de agora também, e não o que a pessoa contou de manhã.
+ */
+export function perguntasDeAgora(memoria: readonly TrocaDaMemoria[], agora: string, minutos = 15): string[] {
+  const min = (h: string): number => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+  return memoria.filter((m) => (min(agora) - min(m.hora) + 1440) % 1440 <= minutos).map((m) => m.pergunta).reverse();
+}
 
 /** Quantas ferramentas rodam ao mesmo tempo NESTE PROCESSO, somadas todas as conversas. Quem espera não segura conexão. */
 export class Vagas {
@@ -260,12 +271,15 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       // C3: a cobrança escrita se confere no texto como ele chegou (a mensagem encaminhada, que não é fala da pessoa, entra aqui como
       // dado): a de agora e as anteriores, da mais nova para a mais velha.
       const textos = [pergunta, ...memoria.map((m) => m.pergunta).reverse()];
+      // S5: a medida da cozinha só vale com um número de agora, dito por ela ou lido da foto dela.
+      const deAgora = [pergunta, ...perguntasDeAgora(memoria, horaNoFuso(new Date()))];
       const entradaDe = (p: any) => {
         if (!p.input || typeof p.input !== 'object') return p.input;
         if (p.name === FERRAMENTA_DE_CONFERIR) return { ...p.input, __origem: { textos } };
         // LD3: a correção de um papel só vale com o que a pessoa disse.
-        const comOrigem = ['propor_acao', 'grafico_livre', 'fazer_no_regem', 'regras_da_escala', FERRAMENTA_DO_PAPEL].includes(p.name);
-        return comOrigem ? { ...p.input, __origem: { resultados: [...resultados], falas } } : p.input;
+        // S5: a consulta da cozinha responde, junto do dado, o que a pessoa pediu e o Mister não faz.
+        const comOrigem = ['propor_acao', 'grafico_livre', 'fazer_no_regem', 'regras_da_escala', FERRAMENTA_DO_PAPEL, FERRAMENTA_DA_COZINHA].includes(p.name);
+        return comOrigem ? { ...p.input, __origem: { resultados: [...resultados], falas, deAgora } } : p.input;
       };
       const rodados = await rodarNaOrdem(
         aRodar.map(({ p }) => async () => {

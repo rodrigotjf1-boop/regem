@@ -51,6 +51,8 @@ interface Opcoes {
   metodo?: 'POST' | 'PUT';
   corpo?: unknown;
   arquivo?: File;
+  /** O que vai junto do arquivo, no mesmo envio. */
+  campos?: Record<string, string>;
   /** A loja da anotação que esperou a rede: o seletor pode ter mudado. */
   lojaId?: string;
   /** O KDS que entra só com o código dele: sem pessoa e sem cookie. */
@@ -78,6 +80,7 @@ async function chamar<T>(caminho: string, o: Opcoes, ler: (res: Response) => Pro
   let form: FormData | undefined;
   if (o.arquivo) {
     form = new FormData();
+    for (const [nome, valor] of Object.entries(o.campos ?? {})) form.append(nome, valor);
     form.append('file', o.arquivo);
   }
   let res: Response;
@@ -107,8 +110,10 @@ async function chamar<T>(caminho: string, o: Opcoes, ler: (res: Response) => Pro
   }
   if (res.status === 429) throw new ApiError({ status: 429, code: 'MUITAS_CHAMADAS', message: MSG_MUITAS_CHAMADAS });
   const msg = Array.isArray(corpo?.message) ? corpo.message.join('; ') : String(corpo?.message ?? '');
-  // A falha do servidor sem o código do serviço ("Internal server error") não vai à tela: cada uma diz o que não deu.
-  throw new ApiError({ status: res.status, message: res.status >= 500 && !corpo?.code ? '' : msg || `Erro ${res.status}`, code: corpo?.code, details: corpo?.details });
+  // A falha do servidor sem o motivo do serviço não vai à tela ("Ocorreu um erro interno.", que chega com o código `INTERNAL_ERROR`): cada uma
+  // diz o que não deu.
+  const semMotivo = res.status >= 500 && (!corpo?.code || corpo.code === 'INTERNAL_ERROR');
+  throw new ApiError({ status: res.status, message: semMotivo ? '' : msg || `Erro ${res.status}`, code: corpo?.code, details: corpo?.details });
 }
 
 // `pedir`, `enviar` e `consulta` servem também à Manutenção (`api-manutencao.ts`): as mesmas regras de prazo, de sessão e de loja.
@@ -122,6 +127,9 @@ export async function pedir<T>(caminho: string, o: Opcoes = {}): Promise<T> {
   });
 }
 export const enviar = <T>(metodo: 'POST' | 'PUT', caminho: string, corpo: unknown, o: Opcoes = {}) => pedir<T>(caminho, { ...o, metodo, corpo });
+/** O PDF desce com a sessão: um link sozinho não a leva. `nome`: o do arquivo, quando o servidor não disser. */
+export const baixar = (caminho: string, nome: string): Promise<{ blob: Blob; nome: string }> =>
+  chamar(caminho, { prazo: PRAZO_DA_FOTO }, async (res) => ({ blob: await res.blob(), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? nome }));
 export const consulta = (campos: Record<string, string | null | undefined>): string => {
   const q = new URLSearchParams(Object.entries(campos).filter((c): c is [string, string] => !!c[1]));
   return q.size ? `?${q}` : '';
@@ -148,12 +156,7 @@ export const apiCozinha = {
   turno: () => pedir<TurnoDaCozinha>('/cozinha/medidas/turno'),
   equipamento: (eq: string) => pedir<EquipamentoAberto>(`/cozinha/medidas/equipamentos/${id(eq)}`),
   planilha: (q: { lojaId: string; mes?: string }) => pedir<PlanilhaAberta>(`/cozinha/medidas/planilha${consulta(q)}`),
-  /** O PDF desce com a sessão: um link sozinho não a leva. */
-  planilhaEmPdf: (q: { lojaId: string; mes: string }) =>
-    chamar(`/cozinha/medidas/planilha.pdf${consulta(q)}`, { prazo: PRAZO_DA_FOTO }, async (res) => ({
-      blob: await res.blob(),
-      nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? `medidas-da-cozinha-${q.mes}.pdf`,
-    })),
+  planilhaEmPdf: (q: { lojaId: string; mes: string }) => baixar(`/cozinha/medidas/planilha.pdf${consulta(q)}`, `medidas-da-cozinha-${q.mes}.pdf`),
 
   /** As lojas que quem está nesta porta vê, seja qual for a do seletor. A fila só mostra e manda o que é delas. */
   lojas: (porta: PortaDaMedida) => pedir<{ agora: number; lojas: string[] }>(`${PORTAS[porta]}/lojas`, entrada(porta)),

@@ -188,7 +188,19 @@ import { CashbackService } from '../cashback/cashback.service';
 import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { MAX_BANNERS, bannerNoPeriodo, lerBannersLidos, lerDestinoDoBanner, lerPeriodoDoBanner, lerImagemAnimadaDoBanner, lerTextoDoBanner, mesmosBanners } from './banner-destino';
 import { edgeAtivo } from '../../common/edge-ativo';
-import { lojaDoCanal, lojasAtivas, pausadosNaLoja } from '../../common/pausa-loja';
+import {
+  ehTrava,
+  foraDeVendaAqui,
+  MOTIVO_EM_TODAS,
+  MOTIVO_FORA_DE_VENDA,
+  opcoesDosForaDeVenda,
+  produtosForaDeVenda,
+  sqlForaDeVendaEmTodas,
+  sqlTrava,
+  sqlTravaNoProduto,
+  textoAoCliente,
+} from '../../common/fora-de-venda';
+import { lojaDoCanal, lojasAtivas, pausadosNaLoja, pausasDaLoja } from '../../common/pausa-loja';
 import {
   montarMensagemDaPausa,
   pausaReabertaPelaEquipe,
@@ -378,7 +390,8 @@ export class CardapioService {
   //    `updated_at` — a loja com servidor recebe pelo sync): sem a regra, não há quem a tire depois;
   //  · LIGAR recalcula na hora as lojas que ESTE lado calcula (`sincronizarEsgotados`: a nuvem, as lojas sem servidor; o
   //    servidor, a dele); o outro lado reconcilia as dele quando o ajuste chega (`reconciliarAutoPausaMudada`).
-  // A pausa MANUAL (`disponivel_cardapio`, os canais) não é mexida.
+  // A pausa MANUAL (`disponivel_cardapio`, os canais) não é mexida, e o produto TIRADO DE VENDA continua fora (`common/fora-de-venda.ts`):
+  // a linha é a mesma, mas aquela pausa não veio do estoque e só o PIN a tira.
   async setAutoPausa(tenantId: string, ativo: boolean) {
     if (!ativo) {
       let pausas: string[] = [];
@@ -387,16 +400,15 @@ export class CardapioService {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
         await gravarEntitlement(tx, tenantId, 'cardapio_auto_pausa', false); // dois salvamentos juntos: ERR-391
         const r: any = await tx.execute(sql`
-          update produto_pausa_estoque set pausado = false, motivo = null, updated_at = now()
-           where tenant_id = ${tenantId} and pausado and deleted_at is null
-          returning id`);
+          update produto_pausa_estoque pe set pausado = false, motivo = null, updated_at = now()
+           where pe.tenant_id = ${tenantId} and pe.pausado and pe.deleted_at is null and not ${sqlTrava('pe')}
+          returning pe.id`);
         pausas = (r.rows ?? r).map((x: any) => String(x.id));
-        const p = await tx
-          .update(produto)
-          .set({ pausadoEstoque: false, pausaMotivo: null, updatedAt: new Date() })
-          .where(and(eq(produto.tenantId, tenantId), eq(produto.pausadoEstoque, true)))
-          .returning({ id: produto.id });
-        produtos = p.map((x: any) => String(x.id));
+        const p: any = await tx.execute(sql`
+          update produto p set pausado_estoque = false, pausa_motivo = null, updated_at = now()
+           where p.tenant_id = ${tenantId} and p.pausado_estoque and not ${sqlForaDeVendaEmTodas('p')}
+          returning p.id`);
+        produtos = (p.rows ?? p).map((x: any) => String(x.id));
       });
       this.invalidarEstoque(tenantId);
       if (produtos.length) void this.flash.flashProdutos(produtos);
@@ -503,6 +515,7 @@ export class CardapioService {
         itemId: produto.itemId, // revenda (mig 148): sem isto o produto nunca esgota
         controlaEstoque: produto.controlaEstoque,
         pausadoEstoque: produto.pausadoEstoque,
+        pausaMotivo: produto.pausaMotivo,
         permiteNegativo: produto.permiteNegativo,
       })
       .from(produto)
@@ -528,10 +541,16 @@ export class CardapioService {
 
     // Estado atual de todas as lojas (para o "pausado em todas" do campo antigo).
     const atuais: any = await tx.execute(sql`
-      select produto_id, unidade_id, pausado from produto_pausa_estoque
+      select produto_id, unidade_id, pausado, motivo from produto_pausa_estoque
        where tenant_id = ${tenantId} and deleted_at is null`);
     const pausado = new Map<string, boolean>();
-    for (const x of atuais.rows ?? atuais) pausado.set(`${x.produto_id}|${x.unidade_id}`, x.pausado === true);
+    // O tirado de venda (`common/fora-de-venda.ts`): a conta do estoque não lê nem grava a linha dele — nem o repõe à venda quando o
+    // insumo volta, nem troca o motivo quando acaba. Pausado ele já está; "em todas as lojas" segue contando com ele.
+    const foraDeVenda = new Set<string>();
+    for (const x of atuais.rows ?? atuais) {
+      pausado.set(`${x.produto_id}|${x.unidade_id}`, x.pausado === true);
+      if (x.pausado === true && ehTrava(x.motivo)) foraDeVenda.add(`${x.produto_id}|${x.unidade_id}`);
+    }
 
     const pausasMudadas: string[] = []; // ids das linhas (flash-sync)
     for (const loja of calcular) {
@@ -541,7 +560,7 @@ export class CardapioService {
       for (const p of produtos) {
         const agora = esgotados.has(p.id);
         const antes = pausado.get(`${p.id}|${loja}`) ?? false;
-        if (agora === antes) continue;
+        if (agora === antes || foraDeVenda.has(`${p.id}|${loja}`)) continue;
         mudar.push({ produtoId: p.id, pausar: agora });
         pausado.set(`${p.id}|${loja}`, agora);
         if (agora) novos.push(p.nome);
@@ -572,6 +591,7 @@ export class CardapioService {
     const ligar: string[] = [];
     const desligar: string[] = [];
     for (const p of produtos) {
+      if (p.pausadoEstoque && ehTrava(p.pausaMotivo)) continue; // tirado de venda antes de a empresa ter loja: só o PIN mexe
       const todas = lojas.every((l) => pausado.get(`${p.id}|${l}`) === true);
       if (todas && !p.pausadoEstoque) ligar.push(p.id);
       else if (!todas && p.pausadoEstoque) desligar.push(p.id);
@@ -601,6 +621,7 @@ export class CardapioService {
     const novos: string[] = [];
     const idsMudados: string[] = [];
     for (const p of produtos) {
+      if (p.pausadoEstoque && ehTrava(p.pausaMotivo)) continue; // tirado de venda: só o PIN mexe
       const agora = esgotados.has(p.id);
       if (agora && !p.pausadoEstoque) {
         await tx
@@ -619,6 +640,114 @@ export class CardapioService {
     }
     if (idsMudados.length) depois.push(() => void this.flash.flashProdutos(idsMudados));
     if (novos.length) await this.avisarEsgotados(tx, tenantId, null, novos, depois);
+  }
+
+  // ===== O produto TIRADO DE VENDA (segurança dos alimentos; a regra e quem a respeita em `common/fora-de-venda.ts`) =====
+  //
+  // Os dois rodam DENTRO da transação de quem chama (que grava junto quem tirou, quando e por quê) e pegam a vez da pausa por estoque da
+  // empresa: o recálculo que estiver no meio termina antes, e o seguinte já vê a trava. Depois de gravar, quem chama passa o que voltou
+  // a `pausaMudada`.
+
+  /** Tira os produtos de venda nas lojas dadas. `lojas` nulo = a empresa não tem loja: a trava fica no próprio produto. */
+  async travarForaDeVenda(tx: any, tenantId: string, lojas: string[] | null, produtoIds: string[]): Promise<{ pausas: string[]; produtos: string[] }> {
+    if (!produtoIds.length || (lojas && !lojas.length)) return { pausas: [], produtos: [] };
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+    const ids = sql`(${sql.join(produtoIds.map((i) => sql`${i}::uuid`), sql`, `)})`;
+    if (!lojas) {
+      const r: any = await tx.execute(sql`
+        update produto p set pausado_estoque = true, pausa_motivo = ${MOTIVO_FORA_DE_VENDA}, updated_at = now()
+         where p.tenant_id = ${tenantId}::uuid and p.id in ${ids} and p.deleted_at is null and not ${sqlTravaNoProduto('p')}
+        returning p.id::text as id`);
+      return { pausas: [], produtos: (r.rows ?? r).map((x: any) => String(x.id)) };
+    }
+    const r: any = await tx.execute(sql`
+      insert into produto_pausa_estoque as pe (id, tenant_id, produto_id, unidade_id, pausado, motivo)
+      select md5(p.id::text || u.id::text)::uuid, p.tenant_id, p.id, u.id, true, ${MOTIVO_FORA_DE_VENDA}::text
+        from produto p
+        join unidade u on u.tenant_id = p.tenant_id and u.deleted_at is null
+       where p.tenant_id = ${tenantId}::uuid and p.id in ${ids} and p.deleted_at is null
+         and u.id in (${sql.join(lojas.map((l) => sql`${l}::uuid`), sql`, `)})
+      on conflict (id) do update set pausado = true, motivo = excluded.motivo, deleted_at = null, updated_at = now()
+        where not ${sqlTrava('pe')}
+      returning pe.id::text as id`);
+    return { pausas: (r.rows ?? r).map((x: any) => String(x.id)), produtos: await this.acertarPausadoEmTodas(tx, tenantId, produtoIds) };
+  }
+
+  /**
+   * Volta a vender os produtos nesta loja (nula = a empresa não tem loja). O estoque é conferido na hora: o que está zerado volta como
+   * ESGOTADO comum, e a conta automática o religa quando o insumo entrar. A trava posta no produto quando a empresa ainda não tinha loja
+   * sai inteira.
+   */
+  async destravarForaDeVenda(
+    tx: any,
+    tenantId: string,
+    loja: string | null,
+    produtoIds: string[],
+  ): Promise<{ pausas: string[]; produtos: string[]; esgotados: string[] }> {
+    if (!produtoIds.length) return { pausas: [], produtos: [], esgotados: [] };
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+    this.invalidarEstoque(tenantId); // na vez: o saldo de agora
+    const prods = await tx
+      .select({
+        id: produto.id,
+        tipo: produto.tipo,
+        fichaId: produto.fichaId,
+        itemId: produto.itemId,
+        controlaEstoque: produto.controlaEstoque,
+        permiteNegativo: produto.permiteNegativo,
+      })
+      .from(produto)
+      .where(and(eq(produto.tenantId, tenantId), inArray(produto.id, produtoIds)));
+    const zerados = (await this.autoPausaConfig(tenantId, tx)).ativo
+      ? await this.computeEsgotados(tenantId, prods, loja, { db: tx, semCache: true })
+      : new Set<string>();
+    const pausas: string[] = [];
+    const mudados = new Set<string>();
+    for (const zerado of [false, true]) {
+      const ids = prods.map((p: any) => String(p.id)).filter((id: string) => zerados.has(id) === zerado);
+      if (!ids.length) continue;
+      const lista = sql`(${sql.join(ids.map((i: string) => sql`${i}::uuid`), sql`, `)})`;
+      const motivo = zerado ? 'Estoque do insumo esgotado' : null;
+      if (loja) {
+        const r: any = await tx.execute(sql`
+          update produto_pausa_estoque pe set pausado = ${zerado}, motivo = ${motivo}::text, updated_at = now()
+           where pe.tenant_id = ${tenantId}::uuid and pe.unidade_id = ${loja}::uuid and pe.produto_id in ${lista} and ${sqlTrava('pe')}
+          returning pe.id::text as id`);
+        for (const x of r.rows ?? r) pausas.push(String(x.id));
+      }
+      const r: any = await tx.execute(sql`
+        update produto p set pausado_estoque = ${zerado}, pausa_motivo = ${motivo}::text, updated_at = now()
+         where p.tenant_id = ${tenantId}::uuid and p.id in ${lista} and ${sqlTravaNoProduto('p')}
+        returning p.id::text as id`);
+      for (const x of r.rows ?? r) mudados.add(String(x.id));
+    }
+    if (loja) for (const id of await this.acertarPausadoEmTodas(tx, tenantId, produtoIds)) mudados.add(id);
+    return { pausas, produtos: [...mudados], esgotados: [...zerados] };
+  }
+
+  /** `produto.pausado_estoque` = pausado em TODAS as lojas (a regra do recálculo), só nestes produtos. Não toca na trava posta no produto. */
+  private async acertarPausadoEmTodas(tx: any, tenantId: string, produtoIds: string[]): Promise<string[]> {
+    const r: any = await tx.execute(sql`
+      update produto p
+         set pausado_estoque = x.todas, pausa_motivo = case when x.todas then ${MOTIVO_EM_TODAS}::text end, updated_at = now()
+        from (select q.id, not exists (
+                       select 1 from unidade u
+                        where u.tenant_id = q.tenant_id and u.deleted_at is null
+                          and not exists (select 1 from produto_pausa_estoque pe
+                                           where pe.tenant_id = q.tenant_id and pe.produto_id = q.id and pe.unidade_id = u.id
+                                             and pe.pausado and pe.deleted_at is null)) as todas
+                from produto q
+               where q.tenant_id = ${tenantId}::uuid and q.id in (${sql.join(produtoIds.map((i) => sql`${i}::uuid`), sql`, `)})) x
+       where p.tenant_id = ${tenantId}::uuid and p.id = x.id and p.pausado_estoque is distinct from x.todas and not ${sqlTravaNoProduto('p')}
+      returning p.id::text as id`);
+    return (r.rows ?? r).map((x: any) => String(x.id));
+  }
+
+  /** Depois de gravada a trava (ou a volta): o saldo guardado cai e, no servidor da loja, o cardápio online sabe na hora. Nunca rejeita. */
+  pausaMudada(tenantId: string, mudou: { pausas: string[]; produtos: string[] }): void {
+    this.invalidarEstoque(tenantId);
+    if (mudou.produtos.length) void this.flash.flashProdutos(mudou.produtos);
+    if (mudou.pausas.length) void this.flash.flashPausas(mudou.pausas);
   }
 
   // Aviso geral em tempo real (KDS da loja) + alerta persistido (painel da loja).
@@ -3207,7 +3336,7 @@ export class CardapioService {
     // Loja do cardápio (a pausa por estoque é por loja — mig 260) e o que está pausado nela.
     const lojaCardapio = lojaDoCanal(this.db, cfg.tenantId, cfg.unidadeId);
     const pausadosAqui = lojaCardapio.then((loja) =>
-      loja ? pausadosNaLoja(this.db, cfg.tenantId, loja) : null,
+      loja ? pausasDaLoja(this.db, cfg.tenantId, loja) : null,
     );
 
     // NIVEL 2 — precisam dos produtos (ids/lista).
@@ -3252,7 +3381,12 @@ export class CardapioService {
             .where(and(inArray(produtoVariacao.produtoId, ids), isNull(produtoVariacao.deletedAt)))
         : Promise.resolve([] as any[]),
     ]);
-    const pausados = await pausadosAqui;
+    const pausasAqui = await pausadosAqui;
+    const pausados = pausasAqui?.pausados ?? null;
+    // Tirado de venda (`common/fora-de-venda.ts`): no cardápio da rede, sem loja, vale o travado em ALGUMA delas. A opção que É o produto
+    // travado (o sanduíche escolhido dentro do combo) some junto. Sem trava na loja, nenhuma leitura a mais.
+    const foraDeVenda = pausasAqui ? pausasAqui.foraDeVenda : await produtosForaDeVenda(this.db, cfg.tenantId, null);
+    const opcoesTravadas = await opcoesDosForaDeVenda(this.db, cfg.tenantId, foraDeVenda);
     const opcoes = grupos.length ? opcoesRaw : ([] as any[]);
     // Regra de cada grupo (uma / várias sem / várias COM repetição) — vem do
     // complemento reutilizável de origem (o grupo materializado não a guarda).
@@ -3290,7 +3424,7 @@ export class CardapioService {
     const imgPorOrigem = new Map(imgs.map((o) => [o.id, o.imagemRef]));
     // Adicional esgotado/desativado na opção de origem não aparece (o pedido também recusa — opcao-fora-de-venda.ts).
     const origemForaDeVenda = new Set(imgs.filter((o: any) => opcaoForaDeVenda(o)).map((o: any) => o.id));
-    const opcaoEmVenda = (o: any) => !(o.origemOpcaoId && origemForaDeVenda.has(o.origemOpcaoId));
+    const opcaoEmVenda = (o: any) => !(o.origemOpcaoId && origemForaDeVenda.has(o.origemOpcaoId)) && !opcoesTravadas.has(o.id);
     // As etapas de cada produto, as opções de cada etapa e as variações de cada produto, agrupadas UMA vez (DES-R1-09,
     // auditoria de desempenho, rodada 1): cada produto filtrava as listas INTEIRAS da empresa — 200 produtos com 400 etapas,
     // 2.000 opções e 400 variações davam ~1,4 milhão de comparações por abertura do cardápio. O agrupamento mantém a ordem
@@ -3535,6 +3669,7 @@ export class CardapioService {
             esgotados.has(p.id) ||
             p.disponivelCardapio === false ||
             (pausados ? pausados.has(p.id) : p.pausadoEstoque === true) ||
+            foraDeVenda.has(p.id) ||
             (gruposDoProduto.get(p.id) ?? []).some((g) => {
               const doGrupo = opcoesDoGrupo.get(g.id) ?? [];
               if (!doGrupo.length) return false;
@@ -5535,7 +5670,9 @@ export class CardapioService {
     // O preço do canal desta abertura, a mesma régua do menu (mig 609): no QR da mesa, o do balcão.
     const canalDoPreco: CanalDoPreco = canalDoCardapio(cfg.modo, mesa);
     const carrinho = (produtosCsv ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-    const excluir = new Set(carrinho);
+    // O tirado de venda não é sugerido (`common/fora-de-venda.ts`).
+    const foraDeVenda = await produtosForaDeVenda(this.db, cfg.tenantId, await lojaDoCanal(this.db, cfg.tenantId, cfg.unidadeId));
+    const excluir = new Set([...carrinho, ...foraDeVenda]);
     const disp = (p: any) => p.ativo !== false && p.disponivelCardapio !== false && !excluir.has(p.id);
     const mapProd = (p: any, variacoes: { precoVenda: unknown; precoCardapio: unknown }[]) => ({
       id: p.id,
@@ -5694,7 +5831,7 @@ export class CardapioService {
       if (exige.has(id)) throw new BadRequestException(`Escolha uma opção de ${porId.get(id)?.nome ?? 'um item do pedido'}.`);
   }
 
-  async conferirProdutosDoPedido(cfg: any, itens: { produtoId: string }[]) {
+  async conferirProdutosDoPedido(cfg: any, itens: { produtoId: string; complementos?: string[] | null }[]) {
     // O item sem produto (ERR-1917): o "Peça de novo" punha na sacola o pedido do Anota AI, que não traz `produtoId`, e a lista
     // com `undefined` virava `in ()` — erro 500 no fechamento. A recusa vem antes de qualquer consulta.
     if (itens.some((i) => !ehUuid(i?.produtoId))) throw new BadRequestException(RECUSA_DO_ITEM_SEM_PRODUTO);
@@ -5741,6 +5878,10 @@ export class CardapioService {
     // Pausa por estoque DA LOJA do cardápio (mig 260); sem loja, o campo antigo do produto.
     const lojaPedido = await lojaDoCanal(this.db, cfg.tenantId, cfg.unidadeId);
     const pausadosPedido = lojaPedido ? await pausadosNaLoja(this.db, cfg.tenantId, lojaPedido, ids) : null;
+    // O tirado de venda (`common/fora-de-venda.ts`), também como parte fixa do combo e como opção escolhida: a recusa ao cliente não diz por quê.
+    const opcoes = itens.flatMap((i) => (Array.isArray(i.complementos) ? i.complementos.filter(ehUuid) : []));
+    const travados = await foraDeVendaAqui(this.db, cfg.tenantId, lojaPedido, ids, opcoes);
+    if (travados.length) throw new BadRequestException(textoAoCliente(travados));
     // E o que esgotou AGORA e a pausa ainda não gravou (EST-R2-07): o recálculo espera 1,5 s para juntar as baixas — nesse
     // intervalo o carrinho aberto fechava o pedido com o produto que acabou de esgotar.
     const esgotadosAgora = await this.esgotadosAgora(cfg.tenantId, lojaPedido, prods);

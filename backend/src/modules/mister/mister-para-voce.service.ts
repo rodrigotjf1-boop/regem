@@ -54,6 +54,7 @@ import { conciliacaoPodeIrA, prazoDaConciliacao, semRespostaNaConciliacao, soDaC
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { governoPodeIrA, prazoDoGoverno, semRespostaNoGoverno, soDaConversaNoGoverno } from './mister-avisos-governo';
 import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO } from './mister-avisos-manutencao';
+import { cozinhaPodeIrA, ehAvisoDaCozinha, prazoNaCozinha, seNinguemResponderNaCozinha } from './mister-avisos-cozinha';
 import { ehAvisoDaManutencaoNaNuvem, manutencaoPodeIrA, semRespostaNaManutencao } from './mister-avisos-manutencao-nuvem';
 import { manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { botoesDasCompras, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, leitorDoEscopo, prazoDasCompras, semRespostaNasCompras } from './mister-avisos-compras';
@@ -346,6 +347,8 @@ export class MisterParaVoceService {
     if (!agendaPodeIrA(a, e.nivel)) return false;
     // Certidões e caixas do governo (G3), também.
     if (!governoPodeIrA(a, e.nivel)) return false;
+    // Segurança dos alimentos (S5): ao gerente, só com a tela daquele assunto no perfil.
+    if (!cozinhaPodeIrA(a, e)) return false;
     // A parte da nuvem da manutenção (M4): consertar ou trocar é do presidente, e os preços para comparar, de quem vê valores.
     if (!manutencaoPodeIrA(a, { nivel: e.nivel, veValores: e.verValores })) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
@@ -373,7 +376,7 @@ export class MisterParaVoceService {
     // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
     const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id);
-    const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel).filter((b) => !soNaConversa(b.id));
+    const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel, e.colaboradorId).filter((b) => !soNaConversa(b.id));
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
     const falaDaNota = adiado?.ate && ehAvisoDeNotaDeCompra(a.tipo) ? adiarAteODiaSeguro(a.dados)?.fala : undefined;
@@ -431,6 +434,8 @@ export class MisterParaVoceService {
     // Saúde e segurança (SS1): o Regem não marca o exame nem anota a data sozinho.
     const daSaude = semRespostaNaSaude(a);
     if (daSaude) return daSaude;
+    // Segurança dos alimentos (S5): a medida, o lote e o caso esperam por uma pessoa.
+    if (ehAvisoDaCozinha(a.tipo)) return seNinguemResponderNaCozinha(a);
     // Compras e fornecedores (F5): nada sai nem muda sozinho.
     const dasCompras = semRespostaNasCompras(a);
     if (dasCompras) return dasCompras;
@@ -985,6 +990,7 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehDosDados(a)) return prazoDoAvisoDosDados(a);
   if (ehAvisoDaSaude(a.tipo)) return prazoDoAvisoDaSaude(a);
   if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
+  if (ehAvisoDaCozinha(a.tipo)) return prazoNaCozinha(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }

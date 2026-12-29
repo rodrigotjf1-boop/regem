@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { Archive, Pencil, Plus, RotateCcw, X } from 'lucide-react';
 import { Falhou } from '@/components/financeiro/contas/leitura';
 import { Faixa } from '@/components/financeiro/contas/pecas';
+import { EscolherFuncoes } from '@/components/seguranca-alimentos/escolher-funcoes';
+import { BOTAO_DAS_FUNCOES, camposDaPeca, corpoDaPeca, gruposDaPeca, problemaDoEndereco, useAjustesDaPeca } from '@/components/seguranca-alimentos/nos-ajustes';
 import { Ajustes, alterados, type Ajuste, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -14,6 +16,7 @@ import { Select } from '@/components/ui/select';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiCozinha } from '@/lib/api-cozinha';
+import { apiEquipe } from '@/lib/api-seguranca-alimentos';
 import {
   corpoDosAjustes,
   dosCampos,
@@ -33,7 +36,7 @@ import { toast } from '@/lib/toast';
 import { CamposDeHora } from './campos-de-hora';
 import { EscolherDoCadastro, type Escolhido } from './escolher-do-cadastro';
 import { GavetaDoCadastro } from './gaveta-do-cadastro';
-import { RegraComFonte } from './pecas';
+import { RegraComFonte, soParaLer } from './pecas';
 
 // CONFIGURAÇÕES › COZINHA E ALIMENTOS (protótipo `mockups/regem-seguranca-dos-alimentos.html`, a aba "Ajustes"; SA-2, SA-3, SA-5, SA-7 e
 // SA-9): os equipamentos que a equipe mede e, no modelo de Configurações, a rotina, as faixas, o aviso da etiqueta, a frase do pacote e o
@@ -203,19 +206,16 @@ function Equipamentos({ d, aoMudar, aoReler }: { d: AjustesNaTela; aoMudar: (d: 
 
 // ───────────────────────────────────────────── a rotina, as faixas e o que se guarda ──────────────
 
-/** O que esta tela só mostra: a frase no lugar do controle. */
-const soParaLer = (id: string, rotulo: string, texto: string, ajuda?: string): Ajuste => ({
-  id,
-  rotulo,
-  ajuda,
-  tipo: 'livre',
-  desenhar: () => <span className="block text-sm font-semibold">{texto}</span>,
-});
 
 function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; aoMudar: (d: AjustesNaTela) => void; aoReler: () => void; aoMudarPendentes: (n: number) => void }) {
   const { ajustes, opcoes } = d;
-  const salvos: Valores = nosCampos(ajustes);
-  const [valores, setValores] = useState<Valores>(salvos);
+  // A equipe, os recolhidos e o "passei mal" são gravados à parte: com a peça desligada, os grupos deles não existem.
+  const peca = useAjustesDaPeca(d.loja.id);
+  const [funcoes, setFuncoes] = useState(false);
+  const salvos: Valores = { ...nosCampos(ajustes), ...camposDaPeca(peca.a) };
+  const [naTela, setValores] = useState<Valores>(salvos);
+  // Os da peça chegam depois: até entrarem na tela, valem os gravados, e nada aparece como mexido.
+  const valores: Valores = { ...salvos, ...naTela };
   const [outrasHoras, setOutrasHoras] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
@@ -237,6 +237,7 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
   const mexeuNasHoras = !mesmasHoras(horas, ajustes.horasFrio);
   const vaiLigar = valores.ligada === true && !ajustes.ligada;
   const problema = problemaDasHoras(horas, mexeuNasHoras || vaiLigar ? opcoes.minimoDeVezes : null);
+  const problemaDoCurso = problemaDoEndereco(valores);
   const temEquipamento = d.equipamentos.some((e) => e.emUso);
   const daGeladeira = opcoes.geladeira.find((o) => (o.valor === null ? '' : String(o.valor)) === valores.frioMax);
   const nomeDo = (id: string) => nomeDoEscolhido(id, escolhidos, d.oleo.produtos, 'Produto fora do cardápio');
@@ -388,6 +389,7 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
         ]
       : []),
     ...(opcoes.pacote ? [grupoDoPacote(opcoes.pacote, valores)] : []),
+    ...(peca.a ? gruposDaPeca(peca.a, () => setFuncoes(true)) : []),
     {
       titulo: 'Guardar e medir sozinho',
       itens: [
@@ -418,26 +420,44 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
     noTitulo();
   }
   async function salvar() {
-    if (salvando || problema) return;
+    if (salvando || problema || problemaDoCurso) return;
     const corpo = corpoDosAjustes(d.loja.id, ajustes, dosCampos(ajustes.versao, valores));
-    if (!corpo) return descartar();
+    const daPeca = corpoDaPeca(peca.a, valores);
+    if (!corpo && !daPeca) return descartar();
     const [enviados, comOutrasHoras, foco] = [valores, outrasHoras, document.activeElement];
+    // O que a pessoa mexeu enquanto salvava continua na tela, como alteração ainda não salva.
+    const entrou = (gravado: Valores) => {
+      const agora = { ...antes.current, ...gravado };
+      const de = Object.fromEntries(Object.keys(agora).map((k) => [k, k in gravado ? enviados[k] : antes.current[k]])) as Valores;
+      antes.current = agora;
+      setValores((v) => juntarCampos(v, de, agora));
+    };
     setSalvando(true);
     setErro('');
+    let salvouAsMedidas = false;
     try {
-      const novo = await apiCozinha.mudarAjustes(corpo);
-      // O que a pessoa mexeu enquanto salvava continua na tela, como alteração ainda não salva.
-      const gravado = nosCampos(novo.ajustes);
-      antes.current = gravado;
-      setValores((v) => juntarCampos(v, enviados, gravado));
-      setOutrasHoras((o) => (o === comOutrasHoras ? false : o));
-      aoMudar(novo);
-      toast.success(corpo.ligada === true ? 'Rotina ligada. As medidas aparecem em Checklist & registros › Cozinha.' : 'Ajustes salvos.', 7000);
+      if (corpo) {
+        const novo = await apiCozinha.mudarAjustes(corpo);
+        entrou(nosCampos(novo.ajustes));
+        setOutrasHoras((o) => (o === comOutrasHoras ? false : o));
+        aoMudar(novo);
+        salvouAsMedidas = true;
+      }
+      if (daPeca) {
+        const { ajustes: novos } = await apiEquipe.mudarAjustes(daPeca);
+        entrou(camposDaPeca(novos));
+        peca.trocar(novos);
+      }
+      toast.success(corpo?.ligada === true ? 'Rotina ligada. As medidas aparecem em Checklist & registros › Cozinha.' : 'Ajustes salvos.', 7000);
       if (document.activeElement === foco || document.activeElement === document.body) noTitulo();
     } catch (e) {
-      const mudaram = e instanceof ApiError && e.code === 'AJUSTES_MUDARAM';
-      setErro(mudaram ? 'alguém mudou os ajustes enquanto você estava aqui. O que você mexeu continua na tela: confira e salve de novo.' : handleApiError(e, 'tente de novo.'));
-      if (mudaram) aoReler();
+      // As duas gravações são à parte: a que entrou sai da barra, e a frase diz qual ficou.
+      const ficou = salvouAsMedidas ? 'os ajustes das medidas foram salvos; os da equipe, dos recolhidos e do "passei mal", não. ' : '';
+      const codigo = e instanceof ApiError ? e.code : undefined;
+      const mudaram = codigo === 'AJUSTES_MUDARAM' || codigo === 'MUDOU';
+      setErro(ficou + (mudaram ? 'alguém mudou os ajustes enquanto você estava aqui. O que você mexeu continua na tela: confira e salve de novo.' : handleApiError(e, 'tente de novo.')));
+      if (codigo === 'AJUSTES_MUDARAM') aoReler();
+      else if (codigo === 'MUDOU' || codigo === 'PESSOA_NAO_ENCONTRADA') peca.carregar();
     } finally {
       setSalvando(false);
     }
@@ -456,8 +476,14 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
         aoDescartar={descartar}
         salvando={salvando}
         erro={erro}
-        erros={problema ? { horasFrio: problema } : undefined}
+        erros={problema || problemaDoCurso ? { horasFrio: problema ?? undefined, cursoOnde: problemaDoCurso } : undefined}
       />
+      {peca.msg && (
+        <Card className="p-4">
+          <Falhou msg={peca.msg} tentar={peca.carregar} />
+        </Card>
+      )}
+      {funcoes && <EscolherFuncoes voltarPara={BOTAO_DAS_FUNCOES} aoFechar={() => setFuncoes(false)} aoMudar={() => undefined} />}
       {d.mudado && (
         <p className={`break-words text-xs ${texto2}`}>
           {`Última mudança dos ajustes: ${d.mudado.por ? `${d.mudado.por}, ` : ''}${dataBr(d.mudado.dia)}, às ${d.mudado.hora}.`}

@@ -45,6 +45,7 @@ import {
 } from '../../common/ponto-na-secullum';
 import type { SyncCtxData } from './sync-token.guard';
 import { registrarNaLoja } from '../delivery/pedido-na-loja';
+import { ehTrava as ehProdutoForaDeVenda, sqlTrava } from '../../common/fora-de-venda';
 
 /** As situações com desfecho da ordem de produção — as `ENCERRADAS` do `OrdemProducaoService` (o ordem-encerrada.spec
  *  confere que são as mesmas, e as mesmas do `ESTADOS_TERMINAIS` do sync-daemon). */
@@ -1279,6 +1280,24 @@ export class SyncService {
     return { linhas, recusadas };
   }
 
+  /**
+   * O produto tirado de venda cuja cópia da loja chegou SEM a trava: a linha daqui (que não mudou) ganha uma data mais nova que a da loja,
+   * para descer de novo no próximo recebimento dela. A cópia que já traz a trava não mexe em nada, senão a linha iria e voltaria sem parar.
+   * A data da loja com o relógio adiantado conta até 10 min à frente: a posição de leitura dela não pode pular para o futuro.
+   */
+  private async reenviarForaDeVenda(tx: any, tenantId: string, linhas: any[]): Promise<void> {
+    const semTrava = linhas.filter((l) => !(l.pausado === true && l.deleted_at == null && ehProdutoForaDeVenda(l.motivo)) && UUID.test(String(l.id)));
+    if (!semTrava.length) return;
+    await tx.execute(sql`
+      update produto_pausa_estoque pe
+         set updated_at = greatest(clock_timestamp(), least(v.em + interval '1 millisecond', clock_timestamp() + interval '10 minutes'))
+        from (values ${sql.join(
+          semTrava.map((l) => sql`(${String(l.id)}::uuid, ${l.updated_at ?? null}::timestamptz)`),
+          sql`, `,
+        )}) as v(id, em)
+       where pe.id = v.id and pe.tenant_id = ${tenantId}::uuid and ${sqlTrava('pe')}`);
+  }
+
   async push(
     ctx: SyncCtxData,
     lotes: LoteSyncDto[],
@@ -1601,6 +1620,11 @@ export class SyncService {
         const ehTrava = lote.tabela === 'pedido_trava' && colunas.has('situacao');
         const travaNaoReabre = ehTrava ? sql` and not (pedido_trava.situacao <> 'ativa' and excluded.situacao = 'ativa')` : sql``;
         const fimDaTravaVence = ehTrava ? sql` or (excluded.situacao <> 'ativa' and pedido_trava.situacao = 'ativa')` : sql``;
+        // O PRODUTO TIRADO DE VENDA (`common/fora-de-venda.ts`): a trava nasce e morre só AQUI, com o PIN. A cópia da loja não a
+        // desfaz (o servidor dela que ainda não a conhece religa o produto quando o estoque entra) e não a traz de volta depois de
+        // liberada. A que foi recusada desce de novo (`reenviarForaDeVenda`). Mesma regra no pull (sync-daemon, `condicaoSobrescrever`).
+        const ehPausa = lote.tabela === 'produto_pausa_estoque' && colunas.has('motivo');
+        const naoMexeNoForaDeVenda = ehPausa ? sql` and not ${sqlTrava('produto_pausa_estoque')} and not ${sqlTrava('excluded')}` : sql``;
         // O "CIENTE" DO AVISO DO KDS (mig 412) não se desfaz: o que subiu com "Ciente" vence mesmo mais velho, e a cópia
         // sem "Ciente" não apaga o daqui. Mesma regra no pull do servidor da loja (sync-daemon, `condicaoSobrescrever`).
         const ehAviso = lote.tabela === 'alerta_kds' && colunas.has('ciente_em');
@@ -1665,7 +1689,7 @@ export class SyncService {
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(desempate)} < excluded.${sql.identifier(desempate)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${vendaCanceladaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${etapaAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoDescancelaVenda}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaEtapa}${naoVoltaItem}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(desempate)} < excluded.${sql.identifier(desempate)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${vendaCanceladaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${etapaAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoDescancelaVenda}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaEtapa}${naoVoltaItem}${naoMexeNoForaDeVenda}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo
@@ -1776,6 +1800,7 @@ export class SyncService {
             if (resumo.length) this.logger.warn(`push ${lote.tabela}: linha(s) recusada(s) pelo banco — ${resumo.join(', ')}`);
             if (adotadas) this.logger.log(`push ${lote.tabela}: ${adotadas} linha(s) com o mesmo par entraram com o id da loja (ERR-1316)`);
           }
+          if (ehPausa) await this.reenviarForaDeVenda(tx, tenantId, linhas);
           // Exclusões que vieram do edge (mig 262): apaga a mesma linha aqui, na MESMA
           // transação marcada — então não gera outro registro de exclusão (sem eco). Só em
           // tabela sincronizada com estado e só dentro da empresa do token.

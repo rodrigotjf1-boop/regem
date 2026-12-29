@@ -19,6 +19,7 @@ import {
   ultimoDiaUtil,
   valeAte,
 } from './vencimento-regras';
+import { contatosPorCidade, oQueFaltaNoContato, TELEFONE_DA_VIGILANCIA } from './contatos-por-cidade';
 import { TIPOS_COM_REGRA, enderecoDaNorma, fraseDoHistorico, temRegra } from './vencimento-regras.service';
 import { ehReservada } from '../vencimentos/vencimentos.regras';
 
@@ -197,6 +198,24 @@ describe('regras por cidade — o que o console aceita', () => {
     expect(TIPOS_COM_REGRA.map((t) => t.tipo)).toEqual(expect.arrayContaining(['alvara', 'avcb', 'licenca_sanitaria', 'caixa_dagua', 'pragas', 'extintores', 'taxa_prefeitura']));
     expect(TIPOS_COM_REGRA.some((t) => ehReservada(t.categoria))).toBe(false);
     for (const fora of ['seguro', 'aluguel', 'auto_infracao', 'socio', 'saude', 'outro', '', null, undefined]) expect(temRegra(fora)).toBe(false);
+  });
+
+  it('o telefone da Vigilância: só com a peça ligada, nunca como papel de loja, e com um número de verdade', () => {
+    const antes = process.env.SEGURANCA_DOS_ALIMENTOS;
+    try {
+      delete process.env.SEGURANCA_DOS_ALIMENTOS;
+      expect(contatosPorCidade()).toEqual([]);
+      process.env.SEGURANCA_DOS_ALIMENTOS = '1';
+      expect(contatosPorCidade().map((c) => [c.tipo, c.nome])).toEqual([['telefone_da_vigilancia', 'Telefone da Vigilância Sanitária']]);
+    } finally {
+      if (antes === undefined) delete process.env.SEGURANCA_DOS_ALIMENTOS;
+      else process.env.SEGURANCA_DOS_ALIMENTOS = antes;
+    }
+    expect(temRegra(TELEFONE_DA_VIGILANCIA)).toBe(false);
+    const falta = (prazoTexto: string | null, folga: number | null = null, prazoTipo: 'texto' | 'meses' = 'texto') => oQueFaltaNoContato({ prazoTipo, prazoTexto }, folga);
+    expect([falta('156'), falta('(00) 0000-0000, das 8:00 às 17:00')]).toEqual([null, null]);
+    expect([falta('ligue na prefeitura'), falta('1 5'), falta(null), falta(null, null, 'meses')]).toEqual(Array(4).fill('Escreva o telefone, com o DDD quando houver.'));
+    expect(falta('156', 10)).toBe('O telefone não tem folga.');
   });
 
   it('o endereço da norma: só https, com domínio, sem usuário e senha', () => {

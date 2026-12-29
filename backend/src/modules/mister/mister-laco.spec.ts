@@ -1,6 +1,8 @@
 import { ClienteDeIa, FalhaDaIa, IaEmpresaService, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { FERRAMENTAS, FERRAMENTAS_QUE_NAO_SAO_CONSULTA, FERRAMENTA_DE_PROCURAR, FERRAMENTA_DO_QUE_FALTA, SAIDA_DO_RELATORIO, TETOS, podeRodarJunto } from './mister-agente.regras';
 import { PortasDoLaco, Vagas, responderComFerramentas, rodarNaOrdem } from './mister-laco';
+import { perguntaComFoto } from './mister-midia.regras';
+import { horaNoFuso } from '../../common/data';
 import type { ResultadoDaFerramenta } from './mister-ferramentas.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -85,6 +87,22 @@ describe('mister — o laço com as consultas juntas', () => {
     await responderComFerramentas(l.portas, [], 'resolve a impressora');
     expect(l.maximo()).toBe(1);
     expect(l.comecou).toEqual(['resumo_do_dia', 'propor_procedimento', 'servidor_e_incidentes']);
+  });
+
+  it('a ação e a consulta da cozinha recebem a pergunta como chegou, com as de até 15 minutos atrás; as outras consultas, não', async () => {
+    const l = montar([pede(['cozinha_e_alimentos', 'a', { __origem: { deAgora: ['inventado pelo modelo'] } }], ['propor_acao', 'b'], ['resumo_do_dia', 'c']), fala('Li.')], () => 0);
+    const vistos: Record<string, any> = {};
+    const portas = { ...l.portas, executar: async (nome: any, en: any) => ((vistos[nome] = en), { ok: true, dados: {} }) as ResultadoDaFerramenta };
+    const ha = (min: number) => horaNoFuso(new Date(Date.now() - min * 60_000));
+    const foto = perguntaComFoto({ resumo: 'Um visor', descricao: 'Visor marcando -18,4', tipo: 'outro' } as any, '', 'ia');
+    const memoria = [
+      { pergunta: 'deu 3,8 na dos molhos', resposta: 'ok', hora: ha(90), consultas: [] },
+      { pergunta: foto, resposta: 'De qual?', hora: ha(3), consultas: [] },
+    ];
+    await responderComFerramentas(portas, memoria, 'é do freezer da batata');
+    expect(vistos.propor_acao.__origem).toMatchObject({ deAgora: ['é do freezer da batata', foto], falas: ['é do freezer da batata', 'deu 3,8 na dos molhos', ''] });
+    expect(vistos.cozinha_e_alimentos.__origem.deAgora).toEqual(['é do freezer da batata', foto]);
+    expect(vistos.resumo_do_dia).not.toHaveProperty('__origem');
   });
 
   it(`no máximo ${TETOS.consultasJuntas} consultas juntas por vez`, async () => {

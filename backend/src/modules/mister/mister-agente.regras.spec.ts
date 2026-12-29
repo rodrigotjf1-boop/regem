@@ -303,6 +303,8 @@ describe('Mister — o que o modelo recebe', () => {
       'dados_e_cameras',
       // Prazos das pessoas e gorjeta do mês, fase D5 (28/12): só vai à IA com `PRAZOS_DAS_PESSOAS=1`.
       'prazos_das_pessoas',
+      // Segurança dos alimentos, fase S5 (fora da conversa até `SEGURANCA_DOS_ALIMENTOS=1`).
+      'cozinha_e_alimentos',
       // Manutenção preventiva, fase M4 (como a tela, sem chave de ambiente).
       'manutencao_da_loja',
       'pedir_orcamento_da_manutencao',

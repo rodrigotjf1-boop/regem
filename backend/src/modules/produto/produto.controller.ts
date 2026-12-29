@@ -352,14 +352,14 @@ export class ProdutoController {
   // o PATCH não aceita `ativo` (inativar é só pelo "Juntar", que confere onde o produto é usado).
   @Post(':id/reativar')
   @Roles(...GESTOR)
-  reativar(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.service.reativarProduto(user.tenantId, id, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
+  reativar(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @UnidadeAtual() atual: string | null = null) {
+    return this.service.reativarProduto(user.tenantId, id, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null }, atual);
   }
 
   @Get(':id')
   @RequirePermUmaDe(...QUEM_VENDE_LE)
-  getOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.service.getOne(user.tenantId, id, { comCusto: veCustoDoProduto(user) });
+  getOne(@CurrentUser() user: AuthUser, @Param('id') id: string, @UnidadeAtual() atual: string | null = null) {
+    return this.service.getOne(user.tenantId, id, { comCusto: veCustoDoProduto(user), unidadeAtual: atual });
   }
 
   @Post()
@@ -375,13 +375,14 @@ export class ProdutoController {
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
     @Body() dto: UpdateProdutoDto,
+    @UnidadeAtual() atual: string | null = null,
   ) {
     // Mudar o preço do produto (o do balcão ou o do cardápio digital, mig 609) pede "Ver valores em R$" — a mesma régua da
     // Gestão do catálogo (`preco-canal`), em todas as portas.
     if (dto.precoVenda !== undefined || dto.precoCardapio !== undefined) exigirVerValores(user);
     // O preço das VARIAÇÕES (os dois) o serviço confere contra o de hoje, dentro da troca: a tela manda a lista inteira, e só o
     // preço que MUDA (ou a variação nova) pede "Ver valores em R$" (achados 3 e 7 da revisão).
-    return this.service.atualizar(user.tenantId, id, dto, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null }, podeVerValores(user));
+    return this.service.atualizar(user.tenantId, id, dto, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null }, podeVerValores(user), atual);
   }
 
   // ----- Gestão do catálogo › Produtos e preços (R3 F1): o preço e a pausa de UM canal, com auditoria -----
@@ -396,8 +397,8 @@ export class ProdutoController {
 
   @Put(':id/pausa-canal')
   @Roles(...GESTOR)
-  pausaDoCanal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: { canal?: unknown; pausado?: unknown }) {
-    return this.service.pausaDoCanal(user.tenantId, id, dto?.canal, dto?.pausado, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
+  pausaDoCanal(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: { canal?: unknown; pausado?: unknown }, @UnidadeAtual() atual: string | null = null) {
+    return this.service.pausaDoCanal(user.tenantId, id, dto?.canal, dto?.pausado, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null }, atual);
   }
 
   @Delete(':id')
@@ -420,8 +421,9 @@ export class ProdutoController {
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
     @Body() dto: { ativo?: boolean },
+    @UnidadeAtual() atual: string | null = null,
   ) {
-    return this.service.permiteNegativo(user.tenantId, id, dto?.ativo !== false);
+    return this.service.permiteNegativo(user.tenantId, id, dto?.ativo !== false, atual);
   }
 
   // ----- Complementos (opcionais/adicionais) -----

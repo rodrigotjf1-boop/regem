@@ -16,6 +16,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { horaNoFuso } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
+import { sqlEAVezDesteGestor } from '../../common/passou-mal';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
@@ -411,7 +412,8 @@ export class GestorWhatsappService {
                or (t.tipo = 'ninguem_pegou' and rc.gestor_wa_ninguem_pegou
                      and ch.responsavel_id is null and ch.aguardando_desde is null
                      and ch.detalhe -> 'escalado' ->> 'em' is not null
-                     and (ch.detalhe -> 'escalado' ->> 'em')::timestamptz > now() - make_interval(mins => ${NINGUEM_PEGOU_ATE_MIN}))
+                     and (ch.detalhe -> 'escalado' ->> 'em')::timestamptz > now() - make_interval(mins => ${NINGUEM_PEGOU_ATE_MIN})
+                     ${sqlEAVezDesteGestor(sql`coalesce(p.nivel, f.categoria::text)`)})
              )
              and not exists (select 1 from aviso_gestor_whatsapp a
                               where a.chamado_id = ch.id and a.colaborador_id = g.colaborador_id and a.tipo = t.tipo

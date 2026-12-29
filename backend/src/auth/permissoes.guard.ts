@@ -7,7 +7,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { REQUIRE_PERM, type PermSpec } from './require-perm.decorator';
 import { AuthUser } from './auth-user';
-import { pode, podeAcessar, type Permissoes } from './permissoes';
+import { pode, podeAcessar, temUmaDe, type Permissoes } from './permissoes';
 
 // Aplica o RBAC configurável: checa a permissão exigida por @RequirePerm contra
 // o pacote de permissões do perfil (no JWT). Sem @RequirePerm → deixa passar
@@ -35,8 +35,7 @@ export class PermissoesGuard implements CanActivate {
 
     // `@RequirePermUmaDe(...)`: basta uma das áreas. Lista vazia não abre a ninguém (fail-closed).
     if ('umaDe' in spec) {
-      const umaDe = Array.isArray(spec.umaDe) ? spec.umaDe : [];
-      if (!umaDe.some((m) => podeAcessar(perm, m as keyof Permissoes))) {
+      if (!temUmaDe(perm, Array.isArray(spec.umaDe) ? spec.umaDe : [])) {
         throw new ForbiddenException('Seu perfil de acesso não permite esta ação.');
       }
       return true;

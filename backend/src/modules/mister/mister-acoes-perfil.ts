@@ -1,6 +1,8 @@
-import { pode, podeAcessar, type Permissoes } from '../../auth/permissoes';
+import { pode, podeAcessar, temUmaDe, type Permissoes } from '../../auth/permissoes';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
+import { TIRA_DE_VENDA } from '../seguranca-alimentos/alimentos.comum';
 import { ACOES, TEXTOS_DAS_ACOES, type AcaoDoMister, type DefinicaoDaAcao } from './mister-acoes';
+import { TEXTOS_DA_COZINHA_NO_MISTER } from './mister-acoes-cozinha';
 import { ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
 import { ehAcaoDoGoverno, TEXTOS_DO_GOVERNO_NO_MISTER } from './mister-acoes-governo';
 import { ehAcaoDosPrazos, soDoPresidenteNosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER } from './mister-acoes-prazos';
@@ -38,6 +40,8 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
     ? TEXTOS_DAS_ACOES.semPermissaoNotas
     : p === 'vencimentos'
     ? TEXTOS_DAS_ACOES.semPermissaoVencimentos
+    : p === 'fora_de_venda'
+    ? TEXTOS_DA_COZINHA_NO_MISTER.semPermissaoDeTirar
     : p === 'manutencao'
     ? TEXTOS_DAS_ACOES.semPermissaoManutencao
     : p === 'meu_dia'
@@ -52,7 +56,8 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
 const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
-  p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : p === 'vencimentos' || p === 'notas_compra' ? false : podeAcessar(perm, p);
+  // Tirar de venda (S5) é de quem tem uma das áreas da rota da tela.
+  p === 'fora_de_venda' ? temUmaDe(perm, TIRA_DE_VENDA) : p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : p === 'vencimentos' || p === 'notas_compra' ? false : podeAcessar(perm, p);
 
 /** A permissão da ação: a da rota e, no preço, "Ver valores em R$" (o `exigirVerValores` da rota). O presidente pode tudo. */
 export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, def: (typeof ACOES)[AcaoDoMister]) =>
@@ -104,7 +109,9 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
           ? TEXTOS_DAS_ACOES.semPermissaoPreco
           : def.id === 'lancar_conta'
             ? TEXTOS_DAS_ACOES.semPermissaoLancarConta
-            : semPermissaoDe(def.permissao);
+            : def.id === 'mudar_prazo_da_etiqueta'
+              ? TEXTOS_DA_COZINHA_NO_MISTER.semPermissaoDoPrazo
+              : semPermissaoDe(def.permissao);
     // Notas de compra (N3): responder à SEFAZ é só do presidente — nenhum perfil de gerente libera (NS-3).
     return { erro, motivo: motivoDoPerfil(def.permissao === 'notas_compra' ? 'o presidente' : QUEM_PODE_PELA_PERMISSAO) };
   }

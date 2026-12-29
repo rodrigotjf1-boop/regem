@@ -626,6 +626,10 @@ function condicaoSobrescrever(tabela, cols) {
       ` and ${a}.destino_equipamento_id is not distinct from ${b}.destino_equipamento_id and ${etapa(a)} > ${etapa(b)}`
     );
   };
+  // O PRODUTO TIRADO DE VENDA: a linha da pausa por loja com ESTE motivo é uma trava que nasce e morre só na nuvem, com o PIN. O MESMO
+  // texto do `MOTIVO_FORA_DE_VENDA` (`src/common/fora-de-venda.ts`; o `common/fora-de-venda.spec.ts` confere os dois). Aqui dentro pelo
+  // mesmo motivo do `nPassagens`.
+  const foraDeVenda = (t) => `(${t}.pausado and ${t}.deleted_at is null and coalesce(${t}.motivo, '') = 'Tirado de venda: volta com o PIN')`;
   const revogacao = tabela === 'equipamento' && cols.has('revogado_em');
   // CADASTRO DA LOJA (fase 3B): o que a NUVEM excluiu (`deleted_at`) ou bloqueou/desligou (colaborador) vale AQUI mesmo
   // com a cópia local "mais nova" — a loja pode ter mexido na pessoa antes de o bloqueio descer. A nuvem recusa a cópia
@@ -699,6 +703,11 @@ function condicaoSobrescrever(tabela, cols) {
     // — desce mesmo com a data daqui mais nova (a trava ativa daqui não segura o pedido depois do fim).
     if (tabela === 'pedido_trava' && cols.has('situacao')) {
       vence.push(`(excluded.situacao <> 'ativa' and ${q(tabela)}.situacao = 'ativa')`);
+    }
+    // O TIRADO DE VENDA E A VOLTA DELE VÊM DA NUVEM, SEM OLHAR A DATA: o recálculo do estoque daqui pode ter mexido na linha depois de a
+    // nuvem travar, e o "voltar a vender" de lá vale mesmo com a cópia daqui mais nova. Mesma regra no envio (sync.service).
+    if (tabela === 'produto_pausa_estoque' && cols.has('motivo')) {
+      vence.push(foraDeVenda('excluded'), foraDeVenda(q(tabela)));
     }
     // O "CIENTE" DO AVISO DO KDS VENCE, MESMO MAIS VELHO (mig 412): dado na nuvem, desce mesmo com a data daqui mais nova.
     if (tabela === 'alerta_kds' && cols.has('ciente_em')) {
@@ -4611,6 +4620,26 @@ const SO_NUVEM = new Set([
   'compra_pin',
   'conab_preco',
   'conab_leitura',
+  // Segurança dos alimentos, a equipe, os recolhidos e o caso do cliente que passou mal (fases S3 a S5, mig 637, @cloud-only): os ajustes,
+  // quem mexe com a comida, o curso, o que foi mandado para Tarefas, as pias, os procedimentos assinados, a lista da Anvisa, a conferência
+  // do lote e quem tirou um prato de venda. Só a nuvem grava e lê. O que a loja precisa desce pelas tabelas de sempre: a tarefa, o documento
+  // e a trava do prato, que é uma linha de `produto_pausa_estoque`.
+  'alimentos_config',
+  'alimentos_funcao',
+  'sst_curso',
+  'alimentos_mandado',
+  'alimentos_fora_da_comida',
+  'alimentos_pia',
+  'alimentos_procedimento',
+  'alimentos_assinatura',
+  'alimentos_pin',
+  'anvisa_aviso',
+  'anvisa_leitura',
+  'alimentos_recolhido',
+  'alimentos_cruzamento',
+  'alimentos_lote',
+  'alimentos_caso_passo',
+  'alimentos_fora_de_venda',
   // Manutenção preventiva, as fases M2 e M3 (mig 641, @cloud-only): os ajustes da conta e da queda, o que se anota de cada aparelho (o conserto com
   // o preço, o preço de um novo, a decisão), os orçamentos, o caso de quem queimou com a luz e qual foto a pessoa mandou ao Mister. A ficha, a
   // agenda e o pedido de conserto continuam sincronizando como antes.

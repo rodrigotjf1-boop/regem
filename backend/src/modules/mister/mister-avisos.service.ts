@@ -177,6 +177,10 @@ import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { ManutencaoParaAvisarService } from '../manutencao/manutencao-para-avisar.service';
 import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO, TIPOS_DA_MANUTENCAO } from './mister-avisos-manutencao';
 import { situacoesDaManutencaoNaVolta } from './mister-avisos-manutencao.leitura';
+import {
+  AVISOS_DA_COZINHA, botoesDoAvisoDaCozinha, cozinhaPelaConexao, cozinhaPodeIrA, ehAvisoDaCozinha, jaSabeDaCozinha, saiuDosAvisosDaCozinha, type QuemReceberia,
+} from './mister-avisos-cozinha';
+import { MisterCozinhaAvisosService } from './mister-cozinha-avisos.service';
 import { ehAvisoDaManutencaoNaNuvem, jaSabeDaManutencao, manutencaoPodeIrA, TEXTOS_DA_MANUTENCAO_NOS_AVISOS, TIPOS_DA_MANUTENCAO_NA_NUVEM } from './mister-avisos-manutencao-nuvem';
 import { situacoesDaManutencaoNaNuvem, type MemoriaDaManutencao } from './mister-avisos-manutencao-nuvem.leitura';
 import { botoesDaManutencaoNaNuvem, manutencaoSemPergunta } from './mister-toques-da-manutencao';
@@ -311,6 +315,9 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DO_GOVERNO,
   // Manutenção preventiva (M1): a que foi anotada como feita, também — e a que só mudou de data não foi resolvida.
   ...TIPOS_DA_MANUTENCAO,
+  // Segurança dos alimentos (S5): a medida que voltou à faixa e o lote conferido, também. O caso do cliente que passou mal nunca se dá por
+  // "resolvido" aqui: quem fecha é a loja, em Atendimento.
+  ...AVISOS_DA_COZINHA,
   // A parte da nuvem dela (M4): o prazo passou, alguém anotou ou a pergunta venceu. Nada disso é um problema "resolvido".
   ...TIPOS_DA_MANUTENCAO_NA_NUVEM,
 ];
@@ -432,6 +439,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly dosPrazos?: MisterPrazosAvisosService,
     // Compras e fornecedores (F5): o que as compras têm a avisar, pelas contas das telas. Sem ele, nada.
     @Optional() private readonly compras?: ComprasParaAvisarService,
+    // Segurança dos alimentos (S5): as medidas, os recolhidos, o "passou mal", a regra nova e o cadastro. Sem ele, ou desligada, nada.
+    @Optional() private readonly daCozinha?: MisterCozinhaAvisosService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -646,6 +655,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!governoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Manutenção preventiva (M1): só a quem ainda tem Manutenção no perfil.
     if (ehAvisoDaManutencao(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'manutencao'))) return false;
+    // Segurança dos alimentos (S5): só a quem ainda tem no perfil a tela daquele assunto.
+    if (ehAvisoDaCozinha(a.tipo) && !cozinhaPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
     // A parte da nuvem dela (M4): também, e com a régua de agora de quem vê os preços.
     const daNuvem = ehAvisoDaManutencaoNaNuvem(a.tipo);
     const vePrecos = daNuvem && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId)));
@@ -664,6 +675,8 @@ export class MisterAvisosService implements OnModuleInit {
           ? TEXTOS_DO_PAPEL.saiuDaCaixa
           : ehAvisoDaManutencao(a.tipo)
             ? TEXTOS_DO_AVISO_DA_MANUTENCAO.saiu
+          : ehAvisoDaCozinha(a.tipo)
+            ? saiuDosAvisosDaCozinha(a)
             : daNuvem
               ? TEXTOS_DA_MANUTENCAO_NOS_AVISOS.saiu
             : ehAvisoDosPrazos(a.tipo)
@@ -677,7 +690,7 @@ export class MisterAvisosService implements OnModuleInit {
     // Ainda aberto, com os mesmos botões do aviso (o "Como religar?" do ponto oficial também: o toque no modelo é só da API oficial).
     // O servidor ainda sem sinal: a pausa dos canais, a quem pode pausar agora (fica fora de `botoesDoAviso`: a tela não a oferece).
     const daPausa = !parado && a.situacao === 'aberto' && a.tipo === 'servidor_sem_sinal' && (await this.podePausarOsCanais(a.tenantId, v!)) ? botoesDoServidorSemSinal() : [];
-    const botoes = daPausa.length ? daPausa : a.situacao === 'aberto' && valeComOMisterParado(a.tipo, parado) ? this.botoesDoAviso(a, String(v!.nivel ?? ''), leitor) : [];
+    const botoes = daPausa.length ? daPausa : a.situacao === 'aberto' && valeComOMisterParado(a.tipo, parado) ? this.botoesDoAviso(a, String(v!.nivel ?? ''), v!.colaboradorId, leitor) : [];
     try {
       // O papel que espera na caixa vai com o cartão inteiro; o que saiu dela no meio disso, só com a notícia.
       const daCaixa = a.situacao === 'aberto' ? await this.papelDaCaixa(a, { tenantId: a.tenantId, colaboradorId: v!.colaboradorId, telefone: quem.telefone }) : undefined;
@@ -725,9 +738,10 @@ export class MisterAvisosService implements OnModuleInit {
    * Os botões de um aviso ABERTO para quem o recebe — os mesmos na mensagem que abre, no toque do modelo e na tela "Para você":
    * o boleto ("Já paguei"), o arquivo do ponto do mês ("Enviar ao contador" e "Ver antes"), o celular ligado ("Não reconheço"),
    * o pedido atrasado ("Já chegou" e "Mudar a previsão"), o feriado e a senha da Secullum ("Como religar?", que só pergunta).
+   * `colaboradorId`: quem recebe, para não lhe oferecer pedir algo a ele mesmo.
    * `leitor`: nas compras (F5), os botões saem também da loja e das permissões. Sem ele, nenhum.
    */
-  botoesDoAviso(a: { id: string; tenantId: string; tipo: string; chave?: string; unidadeId?: string | null; dados?: any }, nivel: string, leitor: Leitor | null = null): { id: string; titulo: string }[] {
+  botoesDoAviso(a: { id: string; tenantId: string; tipo: string; chave?: string; unidadeId?: string | null; dados?: any }, nivel: string, colaboradorId?: string | null, leitor: Leitor | null = null): { id: string; titulo: string }[] {
     const presidente = nivel === 'presidente';
     switch (a.tipo) {
       case 'boleto_vencendo':
@@ -771,6 +785,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDasCompras(a.tipo)) return leitor && a.chave ? botoesDasCompras({ ...a, chave: a.chave }, leitor) : [];
         if (ehAvisoDasContas(a.tipo)) return botoesDoAvisoDasContas(a, nivel);
         if (ehAvisoDaAgenda(a.tipo)) return botoesDoAvisoDaAgenda(a, nivel);
+        // Segurança dos alimentos (S5): quem trata o toque é o `mister-cozinha.service.ts`, que confere tudo de novo.
+        if (ehAvisoDaCozinha(a.tipo)) return botoesDoAvisoDaCozinha(a, colaboradorId);
         // A parte da nuvem da manutenção (M4): uma palavra grava no toque; o resto só pergunta à conversa.
         if (ehAvisoDaManutencaoNaNuvem(a.tipo)) return botoesDaManutencaoNaNuvem(a);
         // Prazos das pessoas (D5): o que a gaveta do prazo oferece e, na gorjeta, fechar o mês com o PIN.
@@ -1163,6 +1179,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 28) Os prazos das pessoas e a gorjeta do mês (D5; protótipo `regem-prazos-das-pessoas.html`): um aviso por prazo, e a conta do mês a
     //     partir do dia 1º. Só com `PRAZOS_DAS_PESSOAS` ligada; a leitura que falha não fecha o que está aberto.
     if (this.dosPrazos) fora.push(...(await this.dosPrazos.situacoes(soEmpresas, agora)));
+    // 29) A segurança dos alimentos (S5; protótipo `regem-seguranca-dos-alimentos.html`): a medida, o produto recolhido, o cliente que passou
+    //     mal, a regra nova do estado e o cadastro. Só com `SEGURANCA_DOS_ALIMENTOS` ligada; a leitura que falha não fecha o que está aberto.
+    if (this.daCozinha) fora.push(...(await this.daCozinha.situacoes(soEmpresas, agora)));
     return fora;
   }
 
@@ -2557,6 +2576,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DO_GOVERNO,
         // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
         ...AVISOS_DA_FISCALIZACAO,
+        // Segurança dos alimentos (S5): também — o cliente que passou mal não entra no texto de outro aviso, e a régua de quem vê é por assunto.
+        ...AVISOS_DA_COZINHA,
       ];
       const abertos = linhas(
         await this.db.execute(sql`
@@ -2614,6 +2635,17 @@ export class MisterAvisosService implements OnModuleInit {
     return !!p && podeAcessar((p.permissoes ?? perfilPadrao(v.nivel as any).permissoes) as any, permissao);
   }
 
+  /** O nível e as permissões de AGORA desta pessoa. Quem não é mais da empresa fica sem nível nenhum. */
+  private async perfilDeAgora(tenantId: string, colaboradorId: string | null | undefined): Promise<QuemReceberia> {
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select coalesce(p.nivel, f.categoria::text) as nivel, p.permissoes
+          from colaborador c left join funcao f on f.id = c.funcao_id left join perfil_acesso p on p.id = c.perfil_acesso_id
+         where c.id = ${colaboradorId ?? null}::uuid and c.tenant_id = ${tenantId}::uuid`),
+    );
+    return { nivel: String(p?.nivel ?? ''), permissoes: p?.permissoes ?? null };
+  }
+
   /**
    * Quem recebe pelo WhatsApp: os ligados que ainda valem e não pararam os avisos. Sem gerente ligado na loja, vai ao presidente.
    * Cada mensagem pede a vez ao teto contra enxurrada (mig 592); o aviso obrigatório passa sempre. Quem respondeu PARAR AVISOS
@@ -2657,8 +2689,9 @@ export class MisterAvisosService implements OnModuleInit {
     // Vencimentos (V1, VD-2): o papel reservado (contrato, seguro, auto de infração, sócio, "Só presidente e C&O") só ao
     // presidente — sem ele, o do gerente vai ao presidente, como o de quem não tem gerente ligado.
     const vePrecos = (l: any): boolean => l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'ver_financeiro');
-    // Quem acabou de anotar já viu: a conta do consumo (LD4), e o preço que fez este aviso da manutenção (M4). Não é falta de quem receba.
-    const jaSabe = (l: any): boolean => guardouAConta(a, l.colaboradorId) || jaSabeDaManutencao(a, l.colaboradorId);
+    // Quem acabou de anotar já viu: a conta do consumo (LD4), o preço que fez este aviso da manutenção (M4), a medida da cozinha e o caso em que
+    // o Atendimento já chamou a pessoa (S5). Não é falta de quem receba.
+    const jaSabe = (l: any): boolean => guardouAConta(a, l.colaboradorId) || jaSabeDaManutencao(a, l.colaboradorId) || jaSabeDaCozinha(a, l.colaboradorId);
     const podeVer = (l: any) =>
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
       manutencaoPodeIrA(a, { nivel: l.nivel, veValores: vePrecos(l) }) &&
@@ -2676,16 +2709,18 @@ export class MisterAvisosService implements OnModuleInit {
       prazosPodeIrA(a, l) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
-      governoPodeIrA(a, l.nivel);
+      governoPodeIrA(a, l.nivel) &&
+      cozinhaPodeIrA(a, l);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
-      let quem = ligados.filter((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && podeVer(l));
+      let quem = ligados.filter((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && podeVer(l) && !jaSabe(l));
       let motivo: string | undefined;
-      const jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && jaSabe(l));
+      let jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && jaSabe(l));
       if (papel === 'gerente' && !quem.length && !jaViu) {
         const barrado = ehAvisoDoMarketing(a.tipo) && !gerenteVeOMarketing && ligados.some((l) => l.nivel === 'gerente' && daLoja(l));
         quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l) && !jaSabe(l));
+        jaViu = !quem.length && ligados.some((l) => l.nivel === 'presidente' && jaSabe(l));
         motivo = barrado ? 'gerente_sem_o_marketing_foi_ao_presidente' : 'sem_gerente_ligado_foi_ao_presidente';
       }
       // Quem receberia e pausou: os do papel e, quando o do gerente iria ao presidente por falta de gerente, os presidentes.
@@ -2693,7 +2728,7 @@ export class MisterAvisosService implements OnModuleInit {
         (l) => l.pausado && podeVer(l) && ((l.nivel === papel && (papel === 'presidente' || daLoja(l))) || (papel === 'gerente' && !quem.length && l.nivel === 'presidente')),
       );
       for (const l of pausou) if (!pausados.has(l.colaboradorId)) pausados.set(l.colaboradorId, l);
-      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: pausou.length ? 'pausou_os_avisos' : jaViu ? (ehAvisoDaManutencaoNaNuvem(a.tipo) ? 'quem_anotou_ja_sabe' : 'guardou_a_conta') : 'ninguem_ligado' });
+      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: pausou.length ? 'pausou_os_avisos' : jaViu ? (ehAvisoDaCozinha(a.tipo) ? 'ja_sabia' : ehAvisoDaManutencaoNaNuvem(a.tipo) ? 'quem_anotou_ja_sabe' : 'guardou_a_conta') : 'ninguem_ligado' });
       for (const l of quem) if (!alvo.has(l.telefone)) alvo.set(l.telefone, { destino: papel, l, motivo });
     }
     const daVez = (l: any) => ({ tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: String(l.colaboradorId), origem: 'aviso' as const, assunto: a.tipo, ref: a.id, fase, obrigatorio });
@@ -2769,12 +2804,12 @@ export class MisterAvisosService implements OnModuleInit {
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
-        const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''), l);
-        // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3), conciliação (CN5), agenda de obrigações (O3) e manutenção
-        // (M4): pela conexão por QR, sem os botões e com o lugar de responder. As compras (F5), também.
+        const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''), l.colaboradorId, l);
+        // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3), conciliação (CN5), agenda de obrigações (O3), manutenção (M4) e
+        // segurança dos alimentos (S5): pela conexão por QR, sem os botões e com o lugar de responder. As compras (F5), também.
         const { texto, botoes } = ehAvisoDasCompras(a.tipo) ? comprasPelaConexao(paraEsta, doAviso, semJanela) : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : manutencaoSemPergunta(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela });
+          : cozinhaPelaConexao(a, manutencaoSemPergunta(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

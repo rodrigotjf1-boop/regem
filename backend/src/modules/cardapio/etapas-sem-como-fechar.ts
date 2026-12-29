@@ -2,6 +2,7 @@
 import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import { complemento, complementoGrupo, complementoOpcao, produto } from '../../db/schema';
 import { etapaSemComoFechar, regraDaEtapa } from '../../common/adicionais';
+import { opcoesDosForaDeVenda, produtosForaDeVenda } from '../../common/fora-de-venda';
 import { origensForaDeVenda } from './opcao-fora-de-venda';
 
 /** A primeira etapa do produto que ninguém consegue completar: o nome dela, quantas escolhas pede e quantas opções tem à venda. */
@@ -13,9 +14,12 @@ export type EtapaQueTrava = { etapa: string; pede: number; tem: number };
  * mostrava "Esgotado" e a Gestão do catálogo, "No ar". A conta é a `etapaSemComoFechar`, a mesma do cardápio digital (`menu`) e
  * a mesma do totem; "à venda" é a régua única da opção (`origensForaDeVenda`).
  *
- * Só leitura, em três consultas, e só do que pode travar (etapa que exige escolha de produto ativo). A chave é o id do produto.
+ * A opção que É um produto tirado de venda (`common/fora-de-venda.ts`) também não conta, como no catálogo do totem: o da loja pedida
+ * (`unidadeId`) ou, sem loja, o de alguma.
+ *
+ * Só leitura, em poucas consultas, e só do que pode travar (etapa que exige escolha de produto ativo). A chave é o id do produto.
  */
-export async function produtosQueNaoFecham(db: any, tenantId: string): Promise<Record<string, EtapaQueTrava>> {
+export async function produtosQueNaoFecham(db: any, tenantId: string, unidadeId: string | null = null): Promise<Record<string, EtapaQueTrava>> {
   const etapas: any[] = await db
     .select({
       id: complementoGrupo.id,
@@ -41,7 +45,7 @@ export async function produtosQueNaoFecham(db: any, tenantId: string): Promise<R
     .orderBy(complementoGrupo.produtoId, complementoGrupo.ordem, complementoGrupo.id);
   if (!etapas.length) return {};
   const opcoes: any[] = await db
-    .select({ grupoId: complementoOpcao.grupoId, origemOpcaoId: complementoOpcao.origemOpcaoId })
+    .select({ id: complementoOpcao.id, grupoId: complementoOpcao.grupoId, origemOpcaoId: complementoOpcao.origemOpcaoId })
     .from(complementoOpcao)
     .where(
       and(
@@ -51,9 +55,10 @@ export async function produtosQueNaoFecham(db: any, tenantId: string): Promise<R
       ),
     );
   const fora = await origensForaDeVenda(db, tenantId, [...new Set(opcoes.map((o) => o.origemOpcaoId).filter(Boolean))] as string[]);
+  const tiradas = await opcoesDosForaDeVenda(db, tenantId, await produtosForaDeVenda(db, tenantId, unidadeId));
   const aVenda = new Map<string, number>();
   for (const o of opcoes) {
-    if (!(o.origemOpcaoId && fora.has(o.origemOpcaoId))) aVenda.set(o.grupoId, (aVenda.get(o.grupoId) ?? 0) + 1);
+    if (!(o.origemOpcaoId && fora.has(o.origemOpcaoId)) && !tiradas.has(o.id)) aVenda.set(o.grupoId, (aVenda.get(o.grupoId) ?? 0) + 1);
   }
   const travam: Record<string, EtapaQueTrava> = {};
   for (const e of etapas) {

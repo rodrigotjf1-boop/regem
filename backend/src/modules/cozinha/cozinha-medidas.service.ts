@@ -71,8 +71,8 @@ const FOLGA_DO_RELOGIO = 2 * MINUTO;
 /** Quem anota depois diz a que horas saiu do fogo: até 12 horas atrás. */
 const SAIU_DO_FOGO_ATE = 12 * 60 * MINUTO;
 
-/** Por onde a medida entrou. */
-export type PortaDaMedida = 'tela' | 'kds';
+/** Por onde a medida entrou. No KDS, que é de todos, a pessoa escolhe o nome; na tela e na conversa com o Mister, quem mede é quem está nela. */
+export type PortaDaMedida = 'tela' | 'kds' | 'mister';
 type OndeMediu = { loja: LojaDaCozinha; tipo: TipoDeEquipamento | null; emUso: boolean };
 type MedidaDaLoja = MedidaGravada & { lojaId: string };
 
@@ -100,7 +100,7 @@ export class CozinhaMedidasService {
     if (dto.lido !== undefined && !dto.fotoRef) recusar('O número lido vem com a foto do visor.', 'CORPO_INVALIDO');
     if ((dto.medidoEm === undefined) !== (dto.margemMs === undefined)) recusar('A hora do aparelho vem com a margem dela.', 'CORPO_INVALIDO');
     // Na tela, quem mede é quem está nela. Só o KDS (que é de todos) e a fila do aparelho (que sobe depois) dizem quem foi.
-    if (dto.quemId && porta === 'tela' && dto.medidoEm === undefined) recusar('Quem mede é quem está na tela.', 'CORPO_INVALIDO');
+    if (dto.quemId && porta !== 'kds' && dto.medidoEm === undefined) recusar('Quem mede é quem está na tela.', 'CORPO_INVALIDO');
     const lojas = await lojasVisiveis(this.db, u, unidade);
     const ja = await lerMedida(this.db, u.tenantId, dto.id);
     if (ja) return this.aMesmaMedida(u.tenantId, lojas, ja, dto, agora);
@@ -305,7 +305,7 @@ export class CozinhaMedidasService {
   async decidir(u: QuemPede, unidade: string | null, dto: DecisaoDto, porta: PortaDaMedida, agora = Date.now()) {
     if (!dto.medidaId === !dto.esfriamentoId) recusar('Diga de qual medida, ou do que esfriou.', 'CORPO_INVALIDO');
     if (!dto.destino && !dto.nota) recusar('Escolha o que foi feito, ou escreva.', 'CORPO_INVALIDO');
-    if (dto.quemId && porta === 'tela') recusar('Quem decide é quem está na tela.', 'CORPO_INVALIDO');
+    if (dto.quemId && porta !== 'kds') recusar('Quem decide é quem está na tela.', 'CORPO_INVALIDO');
     const lojas = await lojasVisiveis(this.db, u, unidade);
     const nota = dto.nota ? cortar(dto.nota, 200) : null;
     const lerJa = async () =>

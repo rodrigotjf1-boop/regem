@@ -361,11 +361,17 @@ export class PublicarIntegracoesService {
     const totem = registro === 'nao_lido' ? null : registro != null;
     if (!totem) return { totem, tv, semConexao: false };
     // O "Esgotado" do totem que não é pausa nem estoque: a etapa sem opções que bastem. A falha não derruba as colunas.
-    const naoFecham = await produtosQueNaoFecham(this.db, tenantId).catch((e: any) => {
+    const naoFecham = await produtosQueNaoFecham(this.db, tenantId, unidadeId).catch((e: any) => {
       this.log.warn(`as etapas sem como fechar não lidas (empresa ${tenantId}): ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
       return undefined;
     });
     return { totem, tv, semConexao: false, ...(naoFecham ? { naoFecham } : {}) };
+  }
+
+  /** O GoGeM ligado nesta loja? Nulo: não deu para ler agora. A leitura leve de quem só precisa disso (a segurança dos alimentos). */
+  async totemLigado(tenantId: string, unidadeId: string | null): Promise<boolean | null> {
+    const registro = await lerRegistroDoGogem(this.db, tenantId, unidadeId);
+    return registro === 'nao_lido' ? null : registro != null;
   }
 
   /**

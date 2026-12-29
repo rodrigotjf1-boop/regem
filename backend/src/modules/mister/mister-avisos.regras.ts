@@ -26,6 +26,7 @@ import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDoGoverno, type TipoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDaManutencao, type TipoDaManutencao } from './mister-avisos-manutencao';
+import { ehAvisoDaCozinha, type TipoDaCozinha } from './mister-avisos-cozinha';
 import { ehAvisoDaManutencaoNaNuvem, soDoPresidenteNaManutencao, type TipoDaManutencaoNaNuvem } from './mister-avisos-manutencao-nuvem';
 import { ehAvisoDasCompras, type TipoDasCompras } from './mister-avisos-compras';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
@@ -183,6 +184,10 @@ export type TipoDeAviso =
   // Manutenção preventiva, fase M1 (protótipo `regem-manutencao-preventiva.html`; `mister-avisos-manutencao.ts`): só das lojas que ligaram
   // o lembrete em Configurações › Manutenção.
   | TipoDaManutencao
+  // Segurança dos alimentos, fase S5 (protótipo `regem-seguranca-dos-alimentos.html`; `mister-avisos-cozinha.ts`): a medida fora da faixa
+  // ou que ninguém fez, o produto recolhido, o cliente que passou mal, a regra nova do estado e o cadastro. Só com
+  // `SEGURANCA_DOS_ALIMENTOS` ligada.
+  | TipoDaCozinha
   // Manutenção preventiva, fase M4 (o mesmo protótipo; `mister-avisos-manutencao-nuvem.ts`): a queda de luz e o prazo da distribuidora, os
   // orçamentos, e consertar ou trocar.
   | TipoDaManutencaoNaNuvem
@@ -638,6 +643,53 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'Quando os consertos de 2 anos chegam ao limite marcado em "Mostrar a conta quando os consertos passarem de", em Configurações › Manutenção. Mostra a conta, e quem decide é você.',
     padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Segurança dos alimentos, fase S5. Texto fixo, sem IA, e nenhum dá a comida por boa nem por ruim. O desenho traz o recolhido e o "passou
+  // mal" com o cadeado: aqui nascem ligados e comuns, e virar obrigatório espera o sim do dono (`mister-avisos-cozinha.ts`).
+  {
+    tipo: 'cozinha_medida',
+    grupo: 'Na loja',
+    titulo: 'Medida da cozinha fora da faixa, ou que ninguém fez',
+    descricao:
+      'Quando uma medida sai da faixa, quando chega a hora de medir de novo e, uma vez por dia, enquanto ela continuar fora. E quando ninguém fez a medida de uma hora, até 3 avisos por dia em cada loja. Quem fez a medida não recebe o aviso dela. Só nas lojas com "Pedir as medidas" ligado em Configurações › Cozinha e alimentos.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'cozinha_recolhido',
+    grupo: 'Na loja',
+    titulo: 'Produto recolhido que a loja comprou',
+    descricao:
+      'Quando um produto que a loja comprou entra na lista de recolhimento da Anvisa, com o dia da compra e o que ainda deve ter no estoque. Até 3 por dia em cada loja, das 7:30 às 21:00. Fecha quando alguém confere o lote em Estoque › Validades › Recolhidos. Só nas lojas com "Ler a lista da Anvisa todo dia" ligado em Configurações › Cozinha e alimentos.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'cozinha_passou_mal',
+    grupo: 'Na loja',
+    titulo: 'Cliente que passou mal',
+    descricao:
+      'Quando um cliente escreve que passou mal, a qualquer hora, com o que o Regem já juntou do pedido dele. Quem o Atendimento já chamou não recebe de novo. Se mais de uma pessoa passar mal, um aviso diz para tratar como surto. E, meia hora antes, a hora em que a loja ficou de voltar a falar com o cliente. O Mister não responde ao cliente nem fala com a Vigilância.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'cozinha_regra_nova',
+    grupo: 'Na loja',
+    titulo: 'Regra nova da cozinha no seu estado',
+    descricao:
+      'Quanto falta para a regra nova do seu estado valer e o que cada loja ainda tem de resolver: faltando 60, 30, 14, 7, 3 e 1 dia, e no dia em que ela começa, das 9:00 às 20:00. Fecha quando não falta mais nada. Só nos estados com regra própria que o Regem conhece.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'cozinha_cadastro',
+    grupo: 'Na loja',
+    titulo: 'Etiqueta com prazo maior que a regra, e prato sem informação',
+    descricao:
+      'Uma vez por semana, a etiqueta de validade que sai com mais dias do que a regra deixa, com o botão de mudar o prazo. Nos outros dias, um prato que ninguém informou o que tem. No máximo um aviso por dia em toda a empresa, das 11:00 às 20:00. O prato continua à venda, como "não informado".',
+    padrao: regra(['gerente']),
     jaFunciona: true,
   },
   // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, NS-4 a NS-8): só com a busca das notas
@@ -1176,7 +1228,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
   if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
   if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo) || ehAvisoDoGoverno(tipo)) return ['presidente'];
-  if (ehAvisoDaManutencao(tipo)) return ['presidente', 'gerente'];
+  if (ehAvisoDaManutencao(tipo) || ehAvisoDaCozinha(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDaManutencaoNaNuvem(tipo)) return soDoPresidenteNaManutencao(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDasCompras(tipo)) return tipo === 'compra_diferenca' ? ['presidente'] : ['presidente', 'gerente'];
   return [...DESTINOS];
@@ -1320,8 +1372,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (ehAvisoDeVencimento(tipo) && destinos.some((d) => !(DESTINOS_DO_VENCIMENTO as string[]).includes(d)))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
     // Leitor de documentos (LD3 e LD4): o papel mandado é só do presidente, e nenhum dos dois tem a quem mais subir. O da manutenção (M1)
-    // também não: a equipe já vê o que é dela em Tarefas. Os das compras (F5) também: têm contato, preço e o que o fornecedor escreveu.
-    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDasCompras(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+    // também não: a equipe já vê o que é dela em Tarefas. Os das compras (F5) também: têm contato, preço e o que o fornecedor escreveu. Os da
+    // cozinha e dos alimentos (S5), também: a medida já aparece no KDS e em Tarefas, e o cliente que passou mal, em Atendimento.
+    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDaCozinha(tipo) || ehAvisoDasCompras(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`,
       };
@@ -2669,6 +2722,11 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   governo_caixa: '📬',
   governo_justica: '⚖️',
   manutencao_na_hora: '🔧',
+  // Segurança dos alimentos (S5): o produto recolhido é alerta (⚠️).
+  cozinha_medida: '🌡️',
+  cozinha_passou_mal: '🔴',
+  cozinha_regra_nova: '📋',
+  cozinha_cadastro: '🏷️',
   // A parte da nuvem (M4): a queda é pergunta, e por isso não é alerta.
   manutencao_luz: '🔌',
   manutencao_orcamento: '🧾',

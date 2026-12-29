@@ -116,6 +116,18 @@ try {
     assert.equal(c.esgotado({}), false);
   });
 
+  caso('tirado de venda (mig 637): fora de tudo, também o que vende sem estoque, e os textos dizem que só volta com o PIN', () => {
+    assert.equal(c.esgotado({ foraDeVenda: true }), true);
+    assert.equal(c.esgotado({ foraDeVenda: true, pausadoEstoque: true, permiteNegativo: true }), true);
+    assert.equal(c.esgotado({ foraDeVenda: false, pausadoEstoque: true, permiteNegativo: true }), false);
+    assert.deepEqual(c.motivoDoEsgotado({ foraDeVenda: true }), { selo: 'Fora de venda', noCanal: 'fora de venda', ateQuando: 'até voltar com o PIN', tom: 'critico' });
+    // Sem a marca, os textos são os de sempre.
+    assert.deepEqual(c.motivoDoEsgotado({}), { selo: 'Esgotado pelo estoque', noCanal: 'pausado pelo estoque', ateQuando: 'até repor', tom: 'aviso' });
+    // O "em todos" não oferece o totem nem a TV, como no esgotado: nada religa por ali.
+    const tirado = { codigo: '2051', noIfood: false, na99: false, foraDeVenda: true, permiteNegativo: true };
+    assert.deepEqual(c.destinosDoTodos(tirado, { ifood: false, n99: false, totem: true, tv: true }), { canais: ['regem'], faltam: [] });
+  });
+
   caso('sem preço no iFood: só quem está no iFood e sem o preço de lá', () => {
     assert.equal(c.semPrecoNoIfood({ noIfood: true, precoIfood: null }), true);
     assert.equal(c.semPrecoNoIfood({ noIfood: true, precoIfood: '' }), true);

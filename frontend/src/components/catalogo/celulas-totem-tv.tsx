@@ -2,7 +2,7 @@
 
 import { brl, Selo, texto2 } from '@/components/ui/lista';
 import { ChipPausa } from '@/components/catalogo/chip-pausa';
-import { esgotado, esgotadoNaTv, type EtapaQueTrava, fraseDaEtapaQueTrava, pausadoNoTotem, vaiAoTotem } from '@/lib/catalogo-gestao';
+import { esgotado, esgotadoNaTv, type EtapaQueTrava, fraseDaEtapaQueTrava, motivoDoEsgotado, pausadoNoTotem, vaiAoTotem } from '@/lib/catalogo-gestao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -44,8 +44,8 @@ export function CelulaTotem({
       </span>
       {esgotado(p) ? (
         <>
-          <Selo tom="aviso">Esgotado no estoque</Selo>
-          <span className={linha}>some do totem até repor{pz ? ' · também pausado no totem' : ''}</span>
+          <Selo tom={motivoDoEsgotado(p).tom}>{p.foraDeVenda ? motivoDoEsgotado(p).selo : 'Esgotado no estoque'}</Selo>
+          <span className={linha}>some do totem {motivoDoEsgotado(p).ateQuando}{pz ? ' · também pausado no totem' : ''}</span>
         </>
       ) : (
         <>
@@ -101,8 +101,8 @@ export function CelulaTv({
     <span className="inline-flex max-w-full flex-wrap items-center justify-end gap-1.5 xl:justify-start">
       {esgotado(p) ? (
         <>
-          <Selo tom="aviso">Esgotado no estoque</Selo>
-          <span className={linha}>some da TV até repor{pz ? ' · também esgotado na TV' : ''}</span>
+          <Selo tom={motivoDoEsgotado(p).tom}>{p.foraDeVenda ? motivoDoEsgotado(p).selo : 'Esgotado no estoque'}</Selo>
+          <span className={linha}>some da TV {motivoDoEsgotado(p).ateQuando}{pz ? ' · também esgotado na TV' : ''}</span>
         </>
       ) : (
         <>

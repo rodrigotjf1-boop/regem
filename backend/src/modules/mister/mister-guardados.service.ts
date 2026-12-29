@@ -8,6 +8,7 @@ import { areaDoAviso, ehArea } from './mister-areas';
 import { fiscalPelaConexao } from './mister-avisos-fiscal';
 import { conciliacaoPelaConexao } from './mister-avisos-recebiveis';
 import { governoPelaConexao } from './mister-avisos-governo';
+import { cozinhaPelaConexao } from './mister-avisos-cozinha';
 import { prazosPelaConexao } from './mister-avisos-prazos';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
 import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
@@ -338,11 +339,11 @@ export class MisterGuardadosService implements OnModuleInit {
         // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3), conciliação (CN5), agenda (O3) e manutenção (M4): pela conexão
         // por QR, sem os botões e com o lugar de responder — como quando o aviso abre.
         const inteiro = `Você pediu para eu voltar a falar disto:\n\n${oTextoDela(e, a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
-        const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso({ ...a, tenantId: p.tenantId }, e.nivel, leitorDoEscopo(e));
+        const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso({ ...a, tenantId: p.tenantId }, e.nivel, e.colaboradorId, leitorDoEscopo(e));
         const semJanela = await this.numero.semJanela();
         const { texto, botoes } = ehAvisoDasCompras(a.tipo) ? comprasPelaConexao(inteiro, doAviso, semJanela) : ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)
-          : manutencaoSemPergunta(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela });
+          : cozinhaPelaConexao(a, manutencaoSemPergunta(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela);
         // Leitor de documentos (LD3): o papel que espera na caixa vai com o cartão inteiro, montado agora; o que já saiu dela não volta.
         const daCaixa = await this.avisos.papelDaCaixa(a, { tenantId: p.tenantId, colaboradorId: p.colaboradorId, telefone: p.telefone }, `Você pediu para eu voltar a falar disto: ${a.titulo}.`);
         if (daCaixa === null) entrega.motivo = 'saiu_da_caixa';

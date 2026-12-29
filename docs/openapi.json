@@ -12388,7 +12388,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -36546,6 +36553,987 @@
         },
         "tags": [
           "SaudeDoTrabalhador"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/fora-de-venda": {
+      "get": {
+        "operationId": "ForaDeVendaController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ForaDeVenda"
+        ]
+      },
+      "post": {
+        "operationId": "ForaDeVendaController_tirar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ForaDeVenda"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/fora-de-venda/aprovacao": {
+      "get": {
+        "operationId": "ForaDeVendaController_aprovacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ForaDeVenda"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/fora-de-venda/{produtoId}": {
+      "get": {
+        "operationId": "ForaDeVendaController_retrato",
+        "parameters": [
+          {
+            "name": "produtoId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ForaDeVenda"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/fora-de-venda/{produtoId}/voltar": {
+      "post": {
+        "operationId": "ForaDeVendaController_voltar",
+        "parameters": [
+          {
+            "name": "produtoId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ForaDeVenda"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/para-mim": {
+      "get": {
+        "operationId": "ParaMimController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ParaMim"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/para-mim/li": {
+      "post": {
+        "operationId": "ParaMimController_li",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ParaMim"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/equipe": {
+      "get": {
+        "operationId": "EquipeDaCozinhaController_aba",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pessoas/{id}": {
+      "get": {
+        "operationId": "EquipeDaCozinhaController_pessoa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pessoas/{id}/curso": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_anotarCurso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/cursos/ler": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_lerCertificado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/cursos/mandar": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_mandarCurso",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/cursos/{id}/desfazer": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_desfazerCurso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pessoas/{id}/fora-da-comida": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_tirarDaComida",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pessoas/{id}/voltou": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_voltou",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/procedimentos/{peca}": {
+      "get": {
+        "operationId": "EquipeDaCozinhaController_procedimento",
+        "parameters": [
+          {
+            "name": "peca",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/procedimentos/{peca}/respostas": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_responder",
+        "parameters": [
+          {
+            "name": "peca",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/procedimentos/{peca}/texto": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_mudarTexto",
+        "parameters": [
+          {
+            "name": "peca",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/procedimentos/{peca}/assinar": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_assinar",
+        "parameters": [
+          {
+            "name": "peca",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/procedimentos/{peca}/mandar": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_mandarProcedimento",
+        "parameters": [
+          {
+            "name": "peca",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pias": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_incluirPia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pias/{id}": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_mudarPia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pias/{id}/foto": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_fotoDaPia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pias/{id}/tirar": {
+      "post": {
+        "operationId": "EquipeDaCozinhaController_tirarPia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/cartaz.pdf": {
+      "get": {
+        "operationId": "EquipeDaCozinhaController_cartaz",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/pasta.pdf": {
+      "get": {
+        "operationId": "EquipeDaCozinhaController_aPasta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/funcoes": {
+      "get": {
+        "operationId": "EquipeDaCozinhaController_funcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      },
+      "post": {
+        "operationId": "EquipeDaCozinhaController_responderFuncoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/ajustes": {
+      "get": {
+        "operationId": "EquipeDaCozinhaController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      },
+      "post": {
+        "operationId": "EquipeDaCozinhaController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EquipeDaCozinha"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/recolhidos": {
+      "get": {
+        "operationId": "RecolhidosController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Recolhidos"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/recolhidos/ler-agora": {
+      "post": {
+        "operationId": "RecolhidosController_lerAgora",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Recolhidos"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/recolhidos/{id}": {
+      "get": {
+        "operationId": "RecolhidosController_abrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Recolhidos"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/recolhidos/{id}/lote": {
+      "post": {
+        "operationId": "RecolhidosController_conferir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Recolhidos"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/recolhidos/{id}/lote/ler": {
+      "post": {
+        "operationId": "RecolhidosController_lerLote",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Recolhidos"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/recolhidos/{id}/etiquetas": {
+      "post": {
+        "operationId": "RecolhidosController_etiquetas",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Recolhidos"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/casos/{id}": {
+      "get": {
+        "operationId": "CasoController_abrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caso"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/casos/{id}/pdf": {
+      "get": {
+        "operationId": "CasoController_pdf",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caso"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/casos/{id}/passos": {
+      "post": {
+        "operationId": "CasoController_marcar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caso"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/casos/{id}/passos/{marca}/desfazer": {
+      "post": {
+        "operationId": "CasoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "marca",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caso"
+        ]
+      }
+    },
+    "/api/v1/seguranca-alimentos/casos/{id}/etiquetas": {
+      "post": {
+        "operationId": "CasoController_etiquetas",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caso"
         ]
       }
     },

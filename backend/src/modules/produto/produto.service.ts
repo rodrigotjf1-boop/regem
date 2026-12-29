@@ -22,6 +22,19 @@ import {
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import { lojasAtivas, pausasPorProduto } from '../../common/pausa-loja';
+import {
+  ehTrava,
+  emQueLojas,
+  exigirLivreEmTodasAsLojas,
+  exigirQueNaoEstejaTravado,
+  ondeEstaTravado,
+  opcoesDosForaDeVenda,
+  produtosForaDeVenda,
+  recusaForaDeVenda,
+  sqlForaDeVendaEmTodas,
+  sqlTrava,
+  travaValeAqui,
+} from '../../common/fora-de-venda';
 import { conferirDestinosDeProducao, destinosDeProducaoConferidos } from '../../common/destino-producao';
 import { FichasService } from '../fichas/fichas.service';
 import { exigirUnidade, unidadeOuPadrao } from '../estoque/unidades';
@@ -410,12 +423,17 @@ export class ProdutoService {
    * A pausa de UM canal, com auditoria. `regem` liga ou desliga o balcão e o cardápio digital juntos (decisão 12); `ifood`
    * e `99food` põem ou tiram SÓ aquele canal de `canais_pausados`, na própria instrução (a lista nunca é regravada
    * inteira: o totem também mexe nela). Já no estado pedido: não grava nem audita.
+   *
+   * Reativar o produto TIRADO DE VENDA na loja em uso é recusado: só o PIN o devolve (`common/fora-de-venda.ts`). Fora de venda só em outra
+   * loja, o canal volta para as demais e `lojasForaDeVenda` diz onde ele segue fora.
    */
-  async pausaDoCanal(tenantId: string, idBruto: string, canalBruto: unknown, pausadoBruto: unknown, ator: Ator) {
+  async pausaDoCanal(tenantId: string, idBruto: string, canalBruto: unknown, pausadoBruto: unknown, ator: Ator, unidadeAtual: string | null = null) {
     const id = exigirIdDoProduto(idBruto);
     // Os da Gestão e, desde a F7, os outros canais de integração do Cadastros (`canais_pausados`, um por vez).
     const canal = exigirCanalDePausaDoProduto(canalBruto);
     const pausado = exigirBooleano(pausadoBruto, 'pausado');
+    const preso = pausado ? null : await exigirQueNaoEstejaTravado(this.db, tenantId, unidadeAtual, id);
+    const seguem = preso ? { lojasForaDeVenda: preso.lojas.map((l) => l.nome) } : {};
     const lista = sql`coalesce(p.canais_pausados, '[]'::jsonb)`;
     const r: any = await this.db.execute(
       canal === 'regem'
@@ -448,7 +466,7 @@ export class ProdutoService {
     if (!mudado) {
       const p = await estado();
       if (!p) throw new NotFoundException('Produto não encontrado');
-      return { canal, pausado, mudou: false, ...p };
+      return { canal, pausado, mudou: false, ...p, ...seguem };
     }
     void this.flash.flashProdutos([id]);
     await this.auditoria.registrar({
@@ -468,6 +486,7 @@ export class ProdutoService {
       disponivelBalcao: mudado.disponivel_balcao,
       disponivelCardapio: mudado.disponivel_cardapio,
       canaisPausados: mudado.canais_pausados,
+      ...seguem,
     };
   }
 
@@ -1906,12 +1925,17 @@ export class ProdutoService {
     ]);
     const rows = rows0.map((p0) => {
       const p = { ...p0, categoriasExtras: extras.get(String(p0.id)) ?? [] };
-      if (!lojas.length) return { ...p, lojasPausadas: [] };
+      // O produto TIRADO DE VENDA (`common/fora-de-venda.ts`) ganha `foraDeVenda` e, em "todas as lojas", em quais. Os outros não ganham
+      // campo nenhum.
+      if (!lojas.length)
+        return { ...p, lojasPausadas: [], ...(p.pausadoEstoque === true && ehTrava(p.pausaMotivo) ? { foraDeVenda: true, lojasForaDeVenda: [] } : {}) };
       const emQuais = pausas.get(p.id) ?? [];
+      const fora = emQuais.filter((l) => l.foraDeVenda && (!atual || l.id === atual));
       return {
         ...p,
         pausadoEstoque: atual ? emQuais.some((l) => l.id === atual) : emQuais.length > 0,
         lojasPausadas: lojas.length > 1 && !atual ? emQuais.map((l) => l.nome) : [],
+        ...(fora.length ? { foraDeVenda: true, lojasForaDeVenda: lojas.length > 1 && !atual ? fora.map((l) => l.nome) : [] } : {}),
       };
     });
     // Custo derivado: só quem pode ver financeiro recebe os valores.
@@ -2090,6 +2114,11 @@ export class ProdutoService {
     const regraDaOrigem = new Map(etapasDeOrigem.map((c) => [c.id, c.regra]));
     // Pausa por estoque DA LOJA do dispositivo (mig 260); sem loja, o campo antigo.
     const pausasCat = unidadeId ? await pausasPorProduto(this.db, tenantId) : null;
+    // O TIRADO DE VENDA (`common/fora-de-venda.ts`): o da loja do dispositivo ou, sem loja, o de alguma. A opção que é o produto sai junto.
+    const tirados = pausasCat
+      ? new Set([...pausasCat].filter(([, onde]) => onde.some((l) => l.id === unidadeId && l.foraDeVenda)).map(([id]) => id))
+      : await produtosForaDeVenda(this.db, tenantId, null);
+    const opcoesTiradas = await opcoesDosForaDeVenda(this.db, tenantId, tirados);
     const itens = (produtos as any[]).map((p) => {
       const gruposDoProduto = gruposPorProduto.get(p.id) ?? [];
       return {
@@ -2110,7 +2139,7 @@ export class ProdutoService {
         // Pausado por estoque (esgotado) — o GoGeM reflete como indisponível.
         pausadoEstoque: pausasCat
           ? (pausasCat.get(p.id) ?? []).some((l) => l.id === unidadeId)
-          : p.pausadoEstoque ?? false,
+          : (p.pausadoEstoque ?? false) || tirados.has(p.id),
         ativo: p.ativo,
         grupos: gruposDoProduto.map((g) => ({
           id: g.id,
@@ -2132,7 +2161,7 @@ export class ProdutoService {
             // URL pública da foto da opção (como a `imagem` do produto) ou null.
             imagem: fotosDasOpcoes.get(o.id) ?? null,
             // false = fora de venda no Regem; o totem não mostra a opção.
-            disponivel: !(o.origemOpcaoId && foraDeVenda.has(o.origemOpcaoId)),
+            disponivel: !(o.origemOpcaoId && foraDeVenda.has(o.origemOpcaoId)) && !opcoesTiradas.has(o.id),
           })),
         })),
       };
@@ -2184,7 +2213,8 @@ export class ProdutoService {
 
   // `comCusto: false` (quem só vende — Balcão, Mesa, Delivery — sem "Ver valores em R$"): o custo manual não sai. Os outros
   // campos são os mesmos. Padrão `true`: os chamadores internos e o editor do cadastro seguem como antes.
-  async getOne(tenantId: string, id: string, opcoes: { comCusto?: boolean } = {}) {
+  // `unidadeAtual`: a loja em uso (nula = todas), para o TIRADO DE VENDA: o produto vem com `foraDeVenda` e a opção que é um deles não vem.
+  async getOne(tenantId: string, id: string, opcoes: { comCusto?: boolean; unidadeAtual?: string | null } = {}) {
     const comCusto = opcoes.comCusto !== false;
     const [p] = await this.db
       .select()
@@ -2199,8 +2229,11 @@ export class ProdutoService {
       .select()
       .from(produtoComboItem)
       .where(and(eq(produtoComboItem.comboProdutoId, id), isNull(produtoComboItem.deletedAt)));
-    // Para VENDER (balcão, comandas, seletor do PDV): sem a opção pausada no Regem (R3 F3a).
-    const complementos = await this.complementosDe(tenantId, id, { paraVender: true });
+    const tirados = await produtosForaDeVenda(this.db, tenantId, opcoes.unidadeAtual ?? null);
+    const opcoesTiradas = await opcoesDosForaDeVenda(this.db, tenantId, tirados);
+    // Para VENDER (balcão, comandas, seletor do PDV): sem a opção pausada no Regem (R3 F3a) e sem a que é um produto tirado de venda.
+    const lidos = await this.complementosDe(tenantId, id, { paraVender: true });
+    const complementos = opcoesTiradas.size ? lidos.map((g) => ({ ...g, opcoes: g.opcoes.filter((o) => !opcoesTiradas.has(o.id)) })) : lidos;
     const faixas = await this.db
       .select()
       .from(produtoFaixaPreco)
@@ -2209,7 +2242,17 @@ export class ProdutoService {
     const sugestoes = await this.sugestoesDe(tenantId, id);
     // "Também aparece em" (mig 610): o que a tela lê e devolve como `categoriasExtrasAntes` ao salvar.
     const categoriasExtras = (await categoriasExtrasDosProdutos(this.db, tenantId, [id])).get(id) ?? [];
-    return { ...p, ...(comCusto ? {} : { precoCusto: null }), variacoes, combo, complementos, faixas, sugestoes, categoriasExtras };
+    return {
+      ...p,
+      ...(comCusto ? {} : { precoCusto: null }),
+      ...(tirados.has(p.id) ? { foraDeVenda: true } : {}),
+      variacoes,
+      combo,
+      complementos,
+      faixas,
+      sugestoes,
+      categoriasExtras,
+    };
   }
 
   /**
@@ -2261,7 +2304,7 @@ export class ProdutoService {
    * vender). Gravação condicional (`ativo = false`, a linha travada): dois toques, uma gravação; o já ativo devolve
    * `repetido` sem gravar (a resposta do 1º se perdeu — V149).
    */
-  async reativarProduto(tenantId: string, id: string, ator: Ator) {
+  async reativarProduto(tenantId: string, id: string, ator: Ator, unidadeAtual: string | null = null) {
     const r = await this.db.transaction(async (tx: any) => {
       const lidas: any = await tx.execute(sql`
         select id::text as id, nome, codigo, ativo from produto
@@ -2270,6 +2313,7 @@ export class ProdutoService {
       const [p] = lidas?.rows ?? lidas ?? [];
       if (!p) throw new NotFoundException('Produto não encontrado');
       if (p.ativo !== false) return { id: p.id as string, ativo: true as const, repetido: true };
+      await exigirQueNaoEstejaTravado(tx, tenantId, unidadeAtual, p.id); // tirado de venda: só o PIN o devolve
       await tx.execute(sql`update produto set ativo = true, updated_at = now() where tenant_id = ${tenantId} and id = ${id} and ativo = false`);
       await this.auditoria.registrarNaTransacao(tx, {
         tenantId,
@@ -2297,6 +2341,7 @@ export class ProdutoService {
       .from(produto)
       .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId), isNull(produto.deletedAt)));
     if (!orig) throw new NotFoundException('Produto não encontrado');
+    await exigirLivreEmTodasAsLojas(this.db, tenantId, [orig.id]); // tirado de venda: a cópia venderia o mesmo prato, sem a trava
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const { id: _i, createdAt: _c, updatedAt: _u, deletedAt: _d, ...rest } = orig;
     /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -2341,7 +2386,8 @@ export class ProdutoService {
   // (não bloqueia mais por saldo — contagem negativa) e o tira da pausa. Desmarcar
   // (ativo=false) volta ao controle normal. O controle de estoque (baixa) continua,
   // por isso o saldo do insumo fica negativo (informativo).
-  async permiteNegativo(tenantId: string, id: string, ativo: boolean) {
+  // O produto TIRADO DE VENDA na loja em uso é recusado (só o PIN o devolve); fora de venda só em outra loja, ela fica como está.
+  async permiteNegativo(tenantId: string, id: string, ativo: boolean, unidadeAtual: string | null = null) {
     const patch: Record<string, unknown> = { permiteNegativo: ativo, updatedAt: new Date() };
     if (ativo) {
       patch.pausadoEstoque = false;
@@ -2352,8 +2398,11 @@ export class ProdutoService {
     // soltas, e a falha entre elas deixava o produto liberado (contagem negativa) com as lojas ainda pausadas — o cardápio da
     // loja seguia escondendo o que a tela dizia "reativado". Na vez do recálculo das pausas (a mesma trava do `setAutoPausa` e
     // do `sincronizarEsgotados`): o recálculo que corre junto espera e já lê o produto liberado, sem pausar de novo.
+    let lojasForaDeVenda: string[] = [];
     const lojasLiberadas = await this.db.transaction(async (tx: any) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+      const preso = ativo ? await exigirQueNaoEstejaTravado(tx, tenantId, unidadeAtual, id) : null;
+      lojasForaDeVenda = preso ? preso.lojas.map((l) => l.nome) : [];
       const [row] = await tx
         .update(produto)
         .set(patch)
@@ -2364,9 +2413,9 @@ export class ProdutoService {
       // A reativação vale para o produto inteiro: tira a pausa por estoque de TODAS as lojas. `updated_at` anda (também pelo
       // gatilho de carimbo da mig 260) para a pausa desfeita descer ao servidor da loja.
       const res: any = await tx.execute(sql`
-        update produto_pausa_estoque set pausado = false, motivo = null, updated_at = now()
-         where tenant_id = ${tenantId} and produto_id = ${id} and pausado = true
-        returning deleted_at`);
+        update produto_pausa_estoque pe set pausado = false, motivo = null, updated_at = now()
+         where pe.tenant_id = ${tenantId} and pe.produto_id = ${id} and pe.pausado = true and not ${sqlTrava('pe')}
+        returning pe.deleted_at`);
       return ((res?.rows ?? res) as any[]).filter((x) => x.deleted_at == null).length;
     });
     // O resultado conferido DEPOIS do commit: o que ficou gravado, não o que se pediu.
@@ -2376,7 +2425,7 @@ export class ProdutoService {
       .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)));
     // Reativar/despausar reflete no cardápio online já (bloqueio/liberação do item).
     void this.flash.flashProdutos([id]);
-    return { ok: true, permiteNegativo: confirmado?.permiteNegativo ?? ativo, lojasLiberadas };
+    return { ok: true, permiteNegativo: confirmado?.permiteNegativo ?? ativo, lojasLiberadas, ...(lojasForaDeVenda.length ? { lojasForaDeVenda } : {}) };
   }
 
   async sugestoesDe(tenantId: string, produtoId: string) {
@@ -2883,6 +2932,7 @@ export class ProdutoService {
         ? dto.setorProducaoId
         : await this.setorDosOutrosProdutos(tenantId, dto.categoriaId);
     recusarNaoPelosInsumos(dto.alcool, !!dto.fichaId || !!dto.itemId || !!dto.combo?.length);
+    if (dto.combo?.length) await exigirLivreEmTodasAsLojas(this.db, tenantId, dto.combo.map((c) => c.componenteProdutoId));
     const row = await this.db.transaction(async (tx) => {
       const [p] = await tx
         .insert(produto)
@@ -3060,8 +3110,55 @@ export class ProdutoService {
   }
 
   /**
+   * O produto TIRADO DE VENDA (`common/fora-de-venda.ts`) na edição: ligar de novo um canal dele ("Retomar", o canal que sai dos pausados)
+   * é recusado, porque a tela diria "no ar" com ele fora de venda; mudar o preço, a foto ou a ficha segue. E um produto tirado de venda não
+   * ENTRA num combo (a parte que já estava lá fica). Sem trava nenhuma, é uma leitura curta só quando a edição mexe nisso.
+   */
+  private async recusarReligarForaDeVenda(
+    tenantId: string,
+    id: string,
+    dto: Partial<CreateProdutoDto> & { ativo?: boolean },
+    unidadeAtual: string | null,
+  ): Promise<void> {
+    const mexeNosCanais = dto.disponivelBalcao === true || dto.disponivelCardapio === true || dto.ativo === true || Array.isArray(dto.canaisPausados);
+    const partes = (dto.combo ?? []).map((c) => String(c.componenteProdutoId).toLowerCase());
+    if (!mexeNosCanais && !partes.length) return;
+    const onde = await ondeEstaTravado(this.db, tenantId, [...new Set([String(id).toLowerCase(), ...partes])]);
+    if (!onde.size) return;
+    const deste = onde.get(String(id).toLowerCase());
+    if (mexeNosCanais && deste && travaValeAqui(deste, unidadeAtual)) {
+      const [p] = await this.db
+        .select({
+          disponivelBalcao: produto.disponivelBalcao,
+          disponivelCardapio: produto.disponivelCardapio,
+          canaisPausados: produto.canaisPausados,
+          ativo: produto.ativo,
+        })
+        .from(produto)
+        .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)));
+      const ficam = new Set((Array.isArray(dto.canaisPausados) ? dto.canaisPausados : []).map(String));
+      const pausadosHoje = Array.isArray(p?.canaisPausados) ? (p.canaisPausados as unknown[]).map(String) : [];
+      const religa =
+        !!p &&
+        ((dto.disponivelBalcao === true && p.disponivelBalcao === false) ||
+          (dto.disponivelCardapio === true && p.disponivelCardapio === false) ||
+          (dto.ativo === true && p.ativo === false) ||
+          (Array.isArray(dto.canaisPausados) && pausadosHoje.some((c) => !ficam.has(c))));
+      if (religa) throw recusaForaDeVenda([{ id, nome: deste.nome }], emQueLojas(deste));
+    }
+    const travadas = partes.filter((c) => onde.has(c));
+    if (!travadas.length) return;
+    const r: any = await this.db.execute(sql`
+      select componente_produto_id::text as id from produto_combo_item
+       where tenant_id = ${tenantId}::uuid and combo_produto_id = ${id}::uuid and deleted_at is null`);
+    const jaEstavam = new Set(((r?.rows ?? r) as any[]).map((x) => String(x.id)));
+    await exigirLivreEmTodasAsLojas(this.db, tenantId, travadas.filter((c) => !jaEstavam.has(c)));
+  }
+
+  /**
    * `podeValores`: quem chama tem "Ver valores em R$" (a rota passa; fechado por padrão — V48). Vale para o preço das VARIAÇÕES,
-   * conferido contra o de hoje dentro da troca (o do produto a rota já confere antes).
+   * conferido contra o de hoje dentro da troca (o do produto a rota já confere antes). `unidadeAtual`: a loja em uso (nula = todas),
+   * para o produto tirado de venda.
    */
   async atualizar(
     tenantId: string,
@@ -3069,6 +3166,7 @@ export class ProdutoService {
     dto: Partial<CreateProdutoDto> & { versao?: string | null; categoriasExtrasAntes?: string[]; ativo?: boolean },
     ator?: Ator,
     podeValores = false,
+    unidadeAtual: string | null = null,
   ) {
     // Se o campo veio no payload, não pode vir vazio (limpar categoria é proibido).
     if (dto.categoriaId !== undefined) this.exigirCategoria(dto.categoriaId);
@@ -3083,6 +3181,7 @@ export class ProdutoService {
       conferirPrecoBalcao(v.precoVenda, `O preço no balcão da variação "${v.nome}"`);
       precoCardapioDoPedido(v.precoCardapio, `O preço no cardápio digital da variação "${v.nome}"`);
     }
+    await this.recusarReligarForaDeVenda(tenantId, id, dto, unidadeAtual);
     const mudaPreco = dto.precoVenda !== undefined || precoCardapio !== undefined;
     const patch: any = { updatedAt: new Date() };
     const set = (k: string, v: any) => {
@@ -3193,10 +3292,13 @@ export class ProdutoService {
     // "Reativar estoque" (`permiteNegativo`). Produto que não controla estoque nunca esgota por saldo (`computeEsgotados`),
     // mas a pausa só saía no próximo `sincronizarEsgotados`, que roda numa baixa de estoque — e, na loja com servidor
     // local, só no servidor: desligado pela nuvem com a loja fechada, o produto seguia "esgotado" (ERR-635).
+    // O produto TIRADO DE VENDA continua fora (a trava não é do estoque): a linha dele por loja não é tocada, e o "em todas as lojas" só
+    // sai de quem não está fora de venda em todas.
     const desligouEstoque = dto.controlaEstoque === false;
     if (desligouEstoque) {
-      patch.pausadoEstoque = false;
-      patch.pausaMotivo = null;
+      const presoEmTodas = sqlForaDeVendaEmTodas('produto');
+      patch.pausadoEstoque = sql`case when ${presoEmTodas} then ${produto.pausadoEstoque} else false end`;
+      patch.pausaMotivo = sql`case when ${presoEmTodas} then ${produto.pausaMotivo} end`;
     }
     // A VERSÃO que a tela leu, ao trocar o combo (EST-R2-05, conferência da R2, 30/11/2026): a 2ª edição ao mesmo tempo esperava
     // a 1ª e gravava por cima sem avisar — a composição que a 1ª pessoa salvou sumia. Com a versão, o `update` só acha o produto
@@ -3250,9 +3352,9 @@ export class ProdutoService {
       if (desligouEstoque) {
         // `updated_at` anda (também pelo gatilho de carimbo da mig 262) para a pausa desfeita descer ao servidor da loja.
         const res: any = await tx.execute(sql`
-          update produto_pausa_estoque set pausado = false, motivo = null, updated_at = now()
-           where tenant_id = ${tenantId} and produto_id = ${id} and pausado = true and deleted_at is null
-          returning id`);
+          update produto_pausa_estoque pe set pausado = false, motivo = null, updated_at = now()
+           where pe.tenant_id = ${tenantId} and pe.produto_id = ${id} and pe.pausado = true and pe.deleted_at is null and not ${sqlTrava('pe')}
+          returning pe.id`);
         liberadas = ((res?.rows ?? res) as any[]).map((x) => String(x.id));
       }
       // Substitui variações/combo quando enviados (edição completa) — DENTRO da transação, depois do `update` do produto, que
