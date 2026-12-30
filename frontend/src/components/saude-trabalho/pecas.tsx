@@ -1,17 +1,21 @@
 'use client';
 
+import Link from 'next/link';
 import { handleApiError, type ApiError } from '@/lib/api';
 import { apiSaude } from '@/lib/api-saude-trabalho';
 import { baixarAnexo } from '@/lib/anexo-do-servidor';
-import type { Anotado, Botao, ComoConfirma, DialogosDaPessoa, GavetaDaPessoa, LinhaDaGaveta, Mandado } from '@/lib/saude-trabalho';
+import { diaBr, type Fonte } from '@/lib/prazos-pessoas';
+import type { Anotado, BotaoNaTela, ComoConfirma, DialogosDaPessoa, GavetaDaPessoa, LinhaDaGaveta, LinhaNaTela, Mandado } from '@/lib/saude-trabalho';
 import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 import { SeloDoPrazo } from '@/components/prazos-pessoas/pecas';
 import { ACEITA_COMPROVANTE, CampoDoArquivo, recusaDoComprovante } from '@/components/prazos-pessoas/quadro-do-envio';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 
-// AS PEÇAS DA SAÚDE E SEGURANÇA: a linha com os botões que o servidor mandou, a foto do papel assinado e o que todo diálogo da pessoa recebe.
-// Nenhuma regra aqui: o selo, a frase e os botões chegam prontos, já com a régua de quem olha.
+// AS PEÇAS DA SAÚDE E SEGURANÇA: a linha com os botões que o servidor mandou (na gaveta da pessoa, na da loja e no caso do acidente), a fonte
+// da regra, a foto e o que todo diálogo da pessoa recebe. Nenhuma regra aqui: o selo, a frase e os botões chegam prontos, já com a régua de
+// quem olha.
 
 export function Dica({ children }: { children: React.ReactNode }) {
   return <p className={`break-words text-sm ${texto2}`}>{children}</p>;
@@ -41,8 +45,37 @@ export interface PropsDoDialogo {
   aoErro: (e: ApiError) => boolean;
 }
 
-/** Uma linha da gaveta: o que é e o selo no alto, e os botões que valem agora. O que a linha pede vem cheio; os outros, como links. */
-export function LinhaComBotoes({ l, parada, aoTocar }: { l: LinhaDaGaveta; parada: boolean; aoTocar: (b: Botao, l: LinhaDaGaveta) => void }) {
+interface PropsDosBotoes<F extends string> {
+  parada: boolean;
+  aoTocar: (b: BotaoNaTela<F>, l: LinhaNaTela<F>) => void;
+  /** O botão que leva a outra tela é um link de verdade: abre em outra aba, e o leitor de tela diz o que ele é. */
+  rotaDe?: (b: BotaoNaTela<F>) => string | null;
+}
+const CHEIO = 'h-auto min-h-10 whitespace-normal';
+const DE_TEXTO = `inline-flex min-h-10 max-w-full items-center break-words rounded-md px-2 text-left text-sm font-semibold underline underline-offset-2 hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${texto2}`;
+
+function BotaoDaLinha<F extends string>({ b, l, parada, aoTocar, rotaDe }: PropsDosBotoes<F> & { b: BotaoNaTela<F>; l: LinhaNaTela<F> }) {
+  const para = rotaDe?.(b);
+  const nome = `${b.rotulo}: ${l.titulo}`;
+  if (para)
+    return (
+      <Link href={para} aria-label={nome} className={b.destaque ? cn(buttonVariants({ variant: 'outline', size: 'sm' }), CHEIO) : DE_TEXTO}>
+        {b.rotulo}
+      </Link>
+    );
+  return b.destaque ? (
+    <Button type="button" size="sm" variant="outline" className={CHEIO} disabled={parada} aria-label={nome} onClick={() => aoTocar(b, l)}>
+      {b.rotulo}
+    </Button>
+  ) : (
+    <button type="button" className={DE_TEXTO} disabled={parada} aria-label={nome} onClick={() => aoTocar(b, l)}>
+      {b.rotulo}
+    </button>
+  );
+}
+
+/** Uma linha: o que é e o selo no alto, e os botões que valem agora. O que a linha pede vem cheio; os outros, como links. */
+export function LinhaComBotoes<F extends string>({ l, ...botoes }: PropsDosBotoes<F> & { l: LinhaNaTela<F> }) {
   const pede = l.botoes.filter((b) => b.destaque);
   const outros = l.botoes.filter((b) => !b.destaque);
   return (
@@ -56,9 +89,7 @@ export function LinhaComBotoes({ l, parada, aoTocar }: { l: LinhaDaGaveta; parad
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             {l.selo && <SeloDoPrazo tom={l.selo.tom}>{l.selo.texto}</SeloDoPrazo>}
             {pede.map((b) => (
-              <Button key={b.rotulo} type="button" size="sm" variant="outline" className="h-auto min-h-10 whitespace-normal" disabled={parada} aria-label={`${b.rotulo}: ${l.titulo}`} onClick={() => aoTocar(b, l)}>
-                {b.rotulo}
-              </Button>
+              <BotaoDaLinha key={b.rotulo} b={b} l={l} {...botoes} />
             ))}
           </div>
         )}
@@ -66,16 +97,7 @@ export function LinhaComBotoes({ l, parada, aoTocar }: { l: LinhaDaGaveta; parad
       {outros.length > 0 && (
         <div className="-ml-2 flex flex-wrap">
           {outros.map((b) => (
-            <button
-              key={b.rotulo}
-              type="button"
-              disabled={parada}
-              aria-label={`${b.rotulo}: ${l.titulo}`}
-              onClick={() => aoTocar(b, l)}
-              className={`min-h-10 max-w-full break-words rounded-md px-2 text-left text-sm font-semibold underline underline-offset-2 hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${texto2}`}
-            >
-              {b.rotulo}
-            </button>
+            <BotaoDaLinha key={b.rotulo} b={b} l={l} {...botoes} />
           ))}
         </div>
       )}
@@ -83,21 +105,71 @@ export function LinhaComBotoes({ l, parada, aoTocar }: { l: LinhaDaGaveta; parad
   );
 }
 
-export function Linhas({ linhas, parada, aoTocar }: { linhas: readonly LinhaDaGaveta[]; parada: boolean; aoTocar: (b: Botao, l: LinhaDaGaveta) => void }) {
+export function Linhas<F extends string>({ linhas, ...botoes }: PropsDosBotoes<F> & { linhas: readonly LinhaNaTela<F>[] }) {
   return (
     <ul className="divide-y divide-border">
       {linhas.map((l) => (
-        <LinhaComBotoes key={l.chave} l={l} parada={parada} aoTocar={aoTocar} />
+        <LinhaComBotoes key={l.chave} l={l} {...botoes} />
       ))}
     </ul>
   );
 }
 
-// ─── A foto do papel assinado ───────────────────────────────────────────────
+/** A lei de uma parte da tela, em uma linha. O endereço só vira link se for uma página da internet. */
+export function FonteDaRegra({ f }: { f: Fonte }) {
+  return (
+    <p className={`break-words text-xs ${texto2}`}>
+      A regra:{' '}
+      {/^https?:\/\//i.test(f.url) ? (
+        <a href={f.url} target="_blank" rel="noopener noreferrer" className="inline-block min-h-6 underline">
+          {f.nome}
+          <span className="sr-only"> (abre em outra aba)</span>
+        </a>
+      ) : (
+        f.nome
+      )}
+      . Lida em {diaBr(f.lidaEm)}.
+    </p>
+  );
+}
 
-/** A lista do treino ou o recibo da entrega. O papel do exame não tem onde entrar, e por isso não há este campo nele. */
-export function CampoDaFoto({ id, rotulo, foto, aoEscolher, desligado }: { id: string; rotulo: string; foto: File | null; aoEscolher: (f: File | null) => void; desligado?: boolean }) {
-  return <CampoDoArquivo id={id} rotulo={rotulo} dica="Foto (JPG, PNG ou WebP) ou PDF, até 10 MB." aceita={ACEITA_COMPROVANTE} arquivo={foto} recusa={recusaDoComprovante} aoEscolher={aoEscolher} desligado={desligado} />;
+// ─── As fotos e os papéis ───────────────────────────────────────────────────
+
+const SO_FOTO = ['image/jpeg', 'image/png', 'image/webp'];
+const recusaDaFoto = (f: File): string =>
+  !SO_FOTO.includes(f.type) ? 'Este arquivo não é uma foto. Mande JPG, PNG ou WebP.' : f.size > 10 * 1024 * 1024 ? 'A foto passa de 10 MB. Tire outra menor.' : '';
+
+/**
+ * A lista do treino, o recibo da entrega ou o papel do programa de riscos. `soFoto`: como a ação ficou, ou o lugar do acidente. O papel do
+ * exame não tem onde entrar, e por isso não há este campo nele.
+ */
+export function CampoDaFoto({
+  id,
+  rotulo,
+  foto,
+  aoEscolher,
+  desligado,
+  soFoto = false,
+}: {
+  id: string;
+  rotulo: string;
+  foto: File | null;
+  aoEscolher: (f: File | null) => void;
+  desligado?: boolean;
+  soFoto?: boolean;
+}) {
+  return (
+    <CampoDoArquivo
+      id={id}
+      rotulo={rotulo}
+      dica={soFoto ? 'Foto (JPG, PNG ou WebP), até 10 MB.' : 'Foto (JPG, PNG ou WebP) ou PDF, até 10 MB.'}
+      aceita={soFoto ? SO_FOTO.join(',') : ACEITA_COMPROVANTE}
+      arquivo={foto}
+      recusa={soFoto ? recusaDaFoto : recusaDoComprovante}
+      aoEscolher={aoEscolher}
+      desligado={desligado}
+    />
+  );
 }
 
 /**
@@ -115,10 +187,10 @@ export async function comAFoto(pessoa: string, confirma: ComoConfirma, anotado: 
 }
 
 /** Abre a foto em outra aba, que nasce no toque: aberta depois da leitura, o navegador a barra. Barrada, a foto é baixada. */
-export async function verPapel(pessoa: string, papel: string): Promise<void> {
+export async function abrirEmOutraAba(buscar: () => Promise<{ blob: Blob; nome: string }>): Promise<void> {
   const aba = window.open('', '_blank');
   try {
-    const { blob, nome } = await apiSaude.papel(pessoa, papel);
+    const { blob, nome } = await buscar();
     if (!aba) return baixarAnexo(blob, nome);
     const url = URL.createObjectURL(blob);
     aba.location.href = url;
@@ -128,3 +200,4 @@ export async function verPapel(pessoa: string, papel: string): Promise<void> {
     toast.error(handleApiError(e, 'Não consegui abrir a foto agora. Tente de novo.'));
   }
 }
+export const verPapel = (pessoa: string, papel: string): Promise<void> => abrirEmOutraAba(() => apiSaude.papel(pessoa, papel));

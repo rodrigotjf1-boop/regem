@@ -303,6 +303,9 @@ describe('Mister — o que o modelo recebe', () => {
       'dados_e_cameras',
       // Prazos das pessoas e gorjeta do mês, fase D5 (28/12): só vai à IA com `PRAZOS_DAS_PESSOAS=1`.
       'prazos_das_pessoas',
+      // Saúde e segurança do trabalho, fase SS4 (29/12): só vão à IA com `SAUDE_E_SEGURANCA=1`.
+      'saude_e_seguranca',
+      'pedir_exame_a_clinica',
       // Segurança dos alimentos, fase S5 (fora da conversa até `SEGURANCA_DOS_ALIMENTOS=1`).
       'cozinha_e_alimentos',
       // Manutenção preventiva, fase M4 (como a tela, sem chave de ambiente).
@@ -365,6 +368,9 @@ describe('Mister — o que o modelo recebe', () => {
       'compras_e_fornecedores',
       'mensagem_ao_fornecedor',
     ]);
+    // SS4: a equipe, a loja e os acidentes são consulta; mostrar a mensagem à clínica guarda o que a pessoa viu, e vai uma de cada vez.
+    expect([ehConsulta('saude_e_seguranca'), podeRodarJunto('saude_e_seguranca')]).toEqual([true, true]);
+    expect([ehConsulta('pedir_exame_a_clinica'), podeRodarJunto('pedir_exame_a_clinica')]).toEqual([false, false]);
     // F5: o pedido pronto, o preço e o que chegou são consulta; mostrar a mensagem ao fornecedor guarda o que a pessoa viu, e vai uma de cada vez.
     expect([ehConsulta('compras_e_fornecedores'), podeRodarJunto('compras_e_fornecedores')]).toEqual([true, true]);
     expect([ehConsulta('mensagem_ao_fornecedor'), podeRodarJunto('mensagem_ao_fornecedor')]).toEqual([false, false]);

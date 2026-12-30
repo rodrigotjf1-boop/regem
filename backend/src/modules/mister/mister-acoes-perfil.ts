@@ -7,6 +7,7 @@ import { ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal'
 import { ehAcaoDoGoverno, TEXTOS_DO_GOVERNO_NO_MISTER } from './mister-acoes-governo';
 import { ehAcaoDosPrazos, soDoPresidenteNosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER } from './mister-acoes-prazos';
 import { ehAcaoDaConciliacao, TEXTOS_DA_CONCILIACAO_NO_MISTER } from './mister-acoes-recebiveis';
+import { ehAcaoDoAcidente, QUEM_CUIDA_DA_SAUDE, TEXTOS_DA_SAUDE_NO_MISTER, veASaude } from './mister-acoes-saude';
 import { MOTIVO_DO_PIN, motivoDoPerfil, type MotivoDaFerramenta } from './mister-motivo';
 
 // A CONFERÊNCIA DO PERFIL das ações do Mister (o que a rota da tela pede), pura: o serviço das ações (`preparar`) e a avaliação
@@ -53,7 +54,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   // Tirar de venda (S5) é de quem tem uma das áreas da rota da tela.
@@ -73,6 +74,8 @@ export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, 
       : // Prazos das pessoas (D5): a rota pede o Gerenciamento de ponto; decidir, falar com a contabilidade e fechar a gorjeta são do presidente.
         def.permissao === 'prazos'
       ? e.nivel === 'gerente' && !soDoPresidenteNosPrazos(def.id) && podeAcessar(e.permissoes, 'ponto_gerencial')
+      : def.permissao === 'saude_trabalho'
+      ? veASaude(e)
       : temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro)));
 
 /** Quem pode, dito na recusa: o presidente, ou o gerente com a permissão da tela. */
@@ -91,6 +94,8 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
     const soEle = e.nivel === 'gerente' ? soDoPresidenteNosPrazos(acao) : null;
     return { erro: soEle ?? TEXTOS_DOS_PRAZOS_NO_MISTER.semAcesso, motivo: motivoDoPerfil(soEle ? 'o presidente' : QUEM_PODE_PELA_PERMISSAO) };
   }
+  // Saúde e segurança (SS4): alguém se machucou, e a pressa vem antes do perfil. O motivo já traz o que fazer agora.
+  if (ehAcaoDoAcidente(acao) && !podeFazer(e, def)) return { erro: TEXTOS_DA_SAUDE_NO_MISTER.acidenteSemAcesso, motivo: motivoDoPerfil(QUEM_CUIDA_DA_SAUDE) };
   if (ehAcaoDaConciliacao(acao)) {
     if (e.nivel !== 'presidente') return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };
     // O pedido mostra o valor: espera o PIN da sessão.

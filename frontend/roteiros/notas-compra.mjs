@@ -482,14 +482,14 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
       if (p === '/notas-compra/disponivel') {
         if (S.falharDisponivel > 0) {
           S.falharDisponivel--;
-          return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+          return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
         }
         return responder(route, { disponivel: S.disponivel });
       }
       if (p === '/notas-compra/situacao') {
         if (S.falharSituacao > 0) {
           S.falharSituacao--;
-          return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+          return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
         }
         return responder(route, situacaoDoServidor(S));
       }
@@ -507,7 +507,7 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
         if (S.lista403) return responder(route, { statusCode: 403, code: 'AUTH_FORBIDDEN', message: 'Sem permissão.' }, 403);
         if (S.falharLista > 0) {
           S.falharLista--;
-          return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+          return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
         }
         return responder(route, listaDoServidor(S, u.searchParams));
       }
@@ -1158,7 +1158,7 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
     ok(await page.locator('main [aria-busy="true"]').isVisible(), 'carregando: o esqueleto');
     ok((await resumo(page)) === '—', `carregando: o título sem contagem, nunca "0" (${await resumo(page)})`);
     let r = await chega(main(page), ['Não consegui ler a situação da busca na SEFAZ.', 'Não consegui abrir as notas de compra agora. A busca na SEFAZ e os prazos continuam.']);
-    ok(r.ok && !r.t.includes('Internal server error'), `o erro da situação e da lista, sem a frase crua do servidor (falta: ${r.faltam.join(' | ')})`);
+    ok(r.ok && !r.t.includes('Ocorreu um erro interno.'), `o erro da situação e da lista, sem a frase crua do servidor (falta: ${r.faltam.join(' | ')})`);
     await page.locator('main [role="alert"]', { hasText: 'Não consegui abrir as notas' }).getByRole('button', { name: 'Tentar de novo' }).click();
     r = await chega(main(page), ['Atacado Exemplo de Alimentos Ltda', 'Última busca na SEFAZ hoje às 10:05']);
     ok(r.ok, `"Tentar de novo" lê a lista e a situação de uma vez (falta: ${r.faltam.join(' | ')})`);

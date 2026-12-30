@@ -380,13 +380,23 @@ describe('as regras', () => {
       ['Exame de rotina', 'Todo ano para quem tem risco no programa de riscos. A cada 2 anos para os demais.', 'NR-7, item 7.5.8, II'],
       ['Exame da volta', 'Antes de voltar ao posto, para quem ficou 30 dias ou mais fora.', 'NR-7, item 7.5.9'],
       ['Exame de saída', 'Até 10 dias da saída. Dispensado se o último tem menos de 135 dias.', 'NR-7, item 7.5.11'],
+      ['Programa de riscos', 'A lista dos riscos e as ações, com dono e data. Rever a cada 2 anos, quando algo muda e depois de um acidente.', 'NR-1, item 1.5.4.4.6'],
+      ['Saúde mental', 'Entra no mesmo programa: excesso de trabalho, humilhação, cliente agressivo. Desde 26/05/2026.', 'NR-1, item 1.5.3.1.4'],
+      ['O treino dela', '12 horas. O curso feito há menos de 2 anos ainda vale.', 'NR-5, itens 5.7.3 e 5.7.4'],
+      ['Comissão de prevenção', 'Com 51 pessoas no endereço, ela é eleita (CIPA).', 'NR-5, Quadro I'],
+      ['Banheiro', 'Um conjunto para cada 20 pessoas, separado por sexo. Até 10, um banheiro com privacidade basta.', 'NR-24, item 24.2.2'],
+      ['Câmara fria', '20 minutos de descanso depois de cada 1 hora e 40, que contam como trabalho.', 'CLT, art. 253'],
+      ['Entregador de moto registrado', '30% a mais no salário, com laudo.', 'CLT, art. 193, e NR-16, Anexo V'],
+      ['Vacina e exame preventivo', 'Avisar das campanhas e dos 3 dias por ano para o exame preventivo, sem desconto.', 'CLT, arts. 169-A e 473, XII'],
+      ['Dias parados', 'A loja paga até 15 dias. Do seguinte em diante, é a Previdência.', 'Lei 8.213/1991, art. 60'],
+      ['Emprego garantido', '12 meses depois que o auxílio da Previdência pelo acidente acaba.', 'Lei 8.213/1991, art. 118'],
     ]);
     // Cada número da tabela aparece na regra da fonte dele, e nenhuma fonte fica sem regra.
     for (const chave of Object.keys(EXAME) as Array<keyof typeof EXAME>) expect(REGRAS.some((r) => r.fonte === FONTE_DO_NUMERO[chave])).toBe(true);
     expect(new Set(REGRAS.map((r) => r.fonte)).size).toBe(Object.keys(FONTES).length);
     for (const f of Object.values(FONTES)) {
-      expect(f.nome).toMatch(/^NR-\d+, (item|itens) /);
-      expect(f.url).toMatch(/^https:\/\/www\.gov\.br\//);
+      expect(f.nome).toMatch(/^(NR-\d+, (item|itens|Quadro) |CLT, arts?\. |Lei [\d.]+\/\d{4}, art\. )/);
+      expect(f.url).toMatch(/^https:\/\/www\.(gov|planalto\.gov)\.br\//);
       expect(f.lidaEm).toMatch(/^2026-12-\d\d$/);
     }
   });

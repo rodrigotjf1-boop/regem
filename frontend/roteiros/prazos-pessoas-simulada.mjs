@@ -396,7 +396,7 @@ export async function ligarServidor(page, S, { rotas = rotear, arquivoDe = oArqu
       // `aplica`: gravou, e a resposta se perdeu no caminho.
       if (falha?.aplica) rotas(S, req.method(), p, q, corpo);
       if (falha?.semRede) return await route.abort('failed');
-      if (falha) return await responder(route, falha.corpo ?? { statusCode: falha.status, message: 'Internal server error' }, falha.status);
+      if (falha) return await responder(route, falha.corpo ?? { statusCode: falha.status, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, falha.status);
       const arquivo = req.method() === 'GET' && arquivoDe(S, p, q);
       if (arquivo) {
         if (S.nivel !== 'presidente') S.doPresidente.push(chave);

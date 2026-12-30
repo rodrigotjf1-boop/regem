@@ -26,7 +26,7 @@ export function pontosDoTexto(texto: string | null | undefined): string[] {
 }
 
 /** Quem cuida da loja: a função da gerência e, quando a loja tem uma pessoa só nela, a pessoa. Sem gerente no cadastro, `null`. */
-async function gerenciaDaLoja(ex: Executor, tenantId: string, lojaId: string): Promise<{ funcaoId: string | null; pessoaId: string | null } | null> {
+export async function gerenciaDaLoja(ex: Executor, tenantId: string, lojaId: string): Promise<{ funcaoId: string | null; pessoaId: string | null } | null> {
   const r = linhas(
     await ex.execute(sql`
       select c.id::text as id, c.funcao_id::text as "funcaoId"

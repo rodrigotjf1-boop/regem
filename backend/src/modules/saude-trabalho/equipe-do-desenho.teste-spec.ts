@@ -1,6 +1,7 @@
 import type { LojaDosPrazos } from '../prazos-pessoas/linhas-dos-prazos';
-import { contaDaPessoa, mesmaPeca, type Exame, type OQueVale, type PecaEntregue, type PessoaDaSaude, type TreinoFeito } from './contas-da-saude';
-import { AJUSTE_DE_FABRICA, DE_FABRICA, type Grupo, type MotivoDaTroca } from './regras-da-saude';
+import { contaDaPessoa, mesmaPeca, treinosFeitos, type Exame, type OQueVale, type PecaEntregue, type PessoaDaSaude, type TreinoFeito } from './contas-da-saude';
+import { AJUSTE_DE_FABRICA, DE_FABRICA, ehMaquina, type Grupo, type MotivoDaTroca } from './regras-da-saude';
+import type { Maquina } from './no-titulo';
 import type { EntregaLida, ExameLido, PessoaLida, QuemSaiu, TreinoLido } from './saude-trabalho.leitura';
 
 // AS 16 PESSOAS DO DESENHO (`PES`, no script de `mockups/regem-saude-e-seguranca.html`), na forma que as contas pedem: nomes inventados,
@@ -92,7 +93,8 @@ export function lida(p: PessoaDoDesenho, resto: Resto = {}, v: OQueVale = V_DO_D
     }));
   return {
     p, conta: contaDaPessoa(p, v), loja: lojaDoDesenho(p.loja, v.hoje), lojaDoCadastro: p.loja, fuso: FUSO, nivel: 'execucao', funcaoId: `f-${p.funcao}`, temTelefone: true, voltouDe: null,
-    sai: null, mudanca: p.mudanca ? { id: `${p.id}-m`, dia: p.mudanca.dia, funcaoId: 'f-nova', por: 'Presidente', em: EM } : null, marcacao: null, versao: 'v',
+    sai: null, mudanca: p.mudanca ? { id: `${p.id}-m`, dia: p.mudanca.dia, funcaoId: 'f-nova', por: 'Presidente', em: EM } : null, marcacao: null, nomeada: null,
+    usos: p.usou && ehMaquina(p.usou.treino) && !treinosFeitos(p).has(p.usou.treino) ? [{ treino: p.usou.treino as Maquina, dia: p.usou.dia }] : [], versao: 'v',
     ...resto, exames, treinos, entregas,
   };
 }

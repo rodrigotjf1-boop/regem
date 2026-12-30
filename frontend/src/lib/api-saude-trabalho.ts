@@ -1,4 +1,5 @@
-// CLIENTE DA API DA SAÚDE E SEGURANÇA DO TRABALHO (protótipo `mockups/regem-saude-e-seguranca.html`; mig 632). Fica fora do `api.ts` (arquivo
+// CLIENTE DA API DA SAÚDE E SEGURANÇA DO TRABALHO (protótipo `mockups/regem-saude-e-seguranca.html`; mig 632), e a chamada que o da parte
+// "Loja" (`api-saude-loja.ts`) e o dos acidentes (`api-saude-acidentes.ts`) usam. Fica fora do `api.ts` (arquivo
 // de todos) e repete o essencial do `req` dele, como o dos prazos das pessoas: o cookie da nuvem ou o Bearer, a loja em uso no
 // `X-Unidade-Id`, a sessão expirada (401) que volta ao "Entrar" e o erro com o `code` e os `details` do servidor. Só na nuvem.
 //
@@ -18,6 +19,7 @@ import type {
   GavetaDaPessoa,
   Grupo,
   GrupoParaMudar,
+  ItemParaConfirmar,
   ListaDaEquipe,
   Mandado,
   Maquina,
@@ -76,16 +78,21 @@ async function chamar(caminho: string, opcoes: RequestInit = {}): Promise<Respon
     const dito = Array.isArray(corpo?.message) ? corpo.message.join('; ') : corpo?.message;
     const msg = corpo?.code === 'CORPO_INVALIDO' && typeof dito === 'string' ? semONomeDoCampo(dito) : dito;
     // A falha do servidor sem o código do serviço ("Internal server error") não vai à tela: cada uma diz o que não deu.
-    throw new ApiError({ status: res.status, message: res.status >= 500 && !corpo?.code ? '' : msg || `Erro ${res.status}`, code: corpo?.code, details: corpo?.details });
+    throw new ApiError({ status: res.status, message: res.status >= 500 && (!corpo?.code || corpo.code === 'INTERNAL_ERROR') ? '' : msg || `Erro ${res.status}`, code: corpo?.code, details: corpo?.details });
   }
   return res;
 }
-const pedir = async <T>(caminho: string, opcoes: RequestInit = {}): Promise<T> => (await (await chamar(caminho, opcoes)).json()) as T;
-const enviar = <T>(caminho: string, corpo: unknown): Promise<T> => pedir<T>(caminho, { method: 'POST', body: JSON.stringify(corpo) });
+export const pedir = async <T>(caminho: string, opcoes: RequestInit = {}): Promise<T> => (await (await chamar(caminho, opcoes)).json()) as T;
+export const enviar = <T>(caminho: string, corpo: unknown): Promise<T> => pedir<T>(caminho, { method: 'POST', body: JSON.stringify(corpo) });
+/** Uma foto ou um papel guardado. `nome`: o que o arquivo leva se o servidor não disser outro. */
+export const arquivoDa = async (caminho: string, nome: string): Promise<{ blob: Blob; nome: string }> => {
+  const res = await chamar(caminho);
+  return { blob: await res.blob(), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? nome };
+};
 
 const BASE = '/saude-trabalho';
 const daPessoa = (id: string, acao = '') => `${BASE}/pessoas/${encodeURIComponent(id)}${acao ? `/${acao}` : ''}`;
-const comConsulta = (caminho: string, q: Record<string, string | null | undefined>) => {
+export const comConsulta = (caminho: string, q: Record<string, string | null | undefined>) => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
   const texto = p.toString();
@@ -93,7 +100,8 @@ const comConsulta = (caminho: string, q: Record<string, string | null | undefine
 };
 
 export interface FiltroDaEquipe { situacao?: string; loja?: string; busca?: string }
-interface Toque { versao: string; pedido: string }
+/** O estado que a pessoa viu e a chave do toque. */
+export interface Toque { versao: string; pedido: string }
 
 export const apiSaude = {
   /** A leitura leve do menu. */
@@ -118,10 +126,7 @@ export const apiSaude = {
     f.append('arquivo', arquivo, arquivo.name);
     return pedir<Anotado>(`${daPessoa(id, 'papel')}/${encodeURIComponent(que)}/${encodeURIComponent(linha)}`, { method: 'POST', body: f });
   },
-  papel: async (id: string, papel: string): Promise<{ blob: Blob; nome: string }> => {
-    const res = await chamar(`${daPessoa(id, 'papel')}/${encodeURIComponent(papel)}`);
-    return { blob: await res.blob(), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? 'papel-assinado' };
-  },
+  papel: (id: string, papel: string) => arquivoDa(`${daPessoa(id, 'papel')}/${encodeURIComponent(papel)}`, 'papel-assinado'),
 
   /** A mensagem à clínica, como sairia agora. Sem o dia, o que a loja tem de mais calmo. */
   marcar: (pessoas: readonly string[], dia?: string) => pedir<PedidoNaTela>(comConsulta(`${BASE}/marcar`, { pessoas: pessoas.join(','), dia })),
@@ -145,5 +150,5 @@ export const apiSaude = {
 /** O que espera quem entrou confirmar, em Tarefas. Ninguém confirma por outra pessoa: a rota não recebe de quem é. */
 export const apiMinhaSaude = {
   ler: () => pedir<ParaEla>('/minha-saude'),
-  confirmar: (que: 'treino' | 'entrega', id: string) => enviar<Confirmou>(`/minha-saude/${que}/${encodeURIComponent(id)}/confirmar`, {}),
+  confirmar: (que: ItemParaConfirmar['que'], id: string) => enviar<Confirmou>(`/minha-saude/${que}/${encodeURIComponent(id)}/confirmar`, {}),
 };

@@ -47,12 +47,14 @@ const CURTO: Record<string, string> = {
 /** "Feriado municipal de São Jorge" → "São Jorge". */
 const semFeriadoDe = (nome: string): string => nome.trim().replace(/^feriado(\s+(municipal|estadual|local|da cidade))?(\s+(de|do|da))?\s+/i, '') || nome.trim();
 
-export async function lerLojas(ex: Executor, tenantId: string, agora: Date): Promise<Lojas> {
+/** `desde`: o dia mais antigo que quem lê vai olhar, quando ele é de antes dos últimos 90. Os feriados da cidade vêm a partir dele. */
+export async function lerLojas(ex: Executor, tenantId: string, agora: Date, desde?: string): Promise<Lojas> {
   const lidas = linhas(
     await ex.execute(sql`select id::text as id, nome, timezone from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null order by nome, id`),
   );
   const hoje = dataNoFuso(agora);
-  const de = somarDias(hoje, -90);
+  const recente = somarDias(hoje, -90);
+  const de = desde && desde < recente ? desde : recente;
   const ate = somarDias(hoje, 800);
   const doPais = new Map<string, string>();
   for (let ano = Number(de.slice(0, 4)); ano <= Number(ate.slice(0, 4)); ano++)

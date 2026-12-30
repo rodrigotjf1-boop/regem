@@ -102,8 +102,9 @@ describe('a gaveta', () => {
     expect(rotulos(linhaDe(g, 'Bota antiderrapante').botoes)).toEqual(['*Mandar a foto do papel [entrega/luana-p2]', 'Precisa trocar [luana-p2]', 'Desfazer [entrega/luana-p2]']);
     expect(g.esperando).toBeNull();
     const aLer: TreinoLido = { ...lida(doDesenho('bia')).treinos[0], id: 'l1', dia: null, confirmadoEm: null, confirmadoComo: null };
-    expect(esperaPorEla({ treinos: [aLer], entregas: lida(doDesenho('luana')).entregas }, 'papel')).toMatchObject({ treinos: [{ id: 'l1' }], entregas: [] });
-    expect(esperaPorEla({ treinos: [aLer], entregas: lida(doDesenho('luana')).entregas }, 'celular')).toMatchObject({ treinos: [{ id: 'l1' }], entregas: [{ id: 'luana-p2' }] });
+    const dela = { treinos: [aLer], entregas: lida(doDesenho('luana')).entregas, nomeada: null };
+    expect(esperaPorEla(dela, 'papel')).toMatchObject({ treinos: [{ id: 'l1' }], entregas: [], nomeada: null });
+    expect(esperaPorEla(dela, 'celular')).toMatchObject({ treinos: [{ id: 'l1' }], entregas: [{ id: 'luana-p2' }], nomeada: null });
   });
 
   it('a peça a trocar: o motivo, o dia, e a nova é o que a gaveta pede', () => {

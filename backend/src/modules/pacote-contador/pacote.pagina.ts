@@ -15,10 +15,10 @@ import { diaEscrito, mesComAno, mesEscrito, quandoFoi } from './pacote.textos';
 
 /** `codigo`: o link abre, e pede o código. Os outros não abrem mais. */
 export type EstadoDoLink = 'codigo' | Exclude<SituacaoDoLink, 'vale'>;
-export type LinkNaPagina = {
+/** O que a página diz antes do código, no link do mês e no do papel avulso. */
+export type LinkFechado = {
   estado: EstadoDoLink;
   empresa: string;
-  mes: string;
   topo: string;
   titulo: string;
   texto: string;
@@ -27,18 +27,23 @@ export type LinkNaPagina = {
   /** "Pedir outro link". `feito`: a loja já vê o pedido. */
   outro: { pode: boolean; feito: boolean };
 };
-export type ParaOLink = {
-  empresa: string; mes: string; nome: string; final: string; valeAte: string; hoje: string; situacao: SituacaoDoLink;
+export type LinkNaPagina = LinkFechado & { mes: string };
+export type DoLinkFechado = {
+  empresa: string; nome: string; final: string; valeAte: string; hoje: string; situacao: SituacaoDoLink;
   /** O código já foi pedido vezes demais por este link. */
   semMaisCodigos: boolean;
   /** O link mais novo desta pessoa neste mês, quando não é este. */
   maisNovo: { em: Date; vale: boolean } | null;
   pediuOutro: boolean;
 };
+export type ParaOLink = DoLinkFechado & { mes: string };
 
 const PECA = 'Peça outro à loja: ela manda com um toque.';
 
-export function linkNaPagina(d: ParaOLink): LinkNaPagina {
+export const linkNaPagina = ({ mes, ...d }: ParaOLink): LinkNaPagina => ({ ...linkFechado(d, (valeAte) => topoDaPagina(mes, d.nome, valeAte, d.hoje)), mes });
+
+/** `topo`: a linha de cima, que muda do mês para o papel avulso. O dia vem só no link que ainda abre. */
+export function linkFechado(d: DoLinkFechado, topo: (valeAte: string | null) => string): LinkFechado {
   // Com um mais novo que abre, é ele que interessa, tenha este parado por que motivo for.
   const estado: EstadoDoLink = d.maisNovo?.vale ? 'trocado' : d.situacao === 'vale' ? (d.semMaisCodigos ? 'esgotou' : 'codigo') : d.situacao;
   const TEXTO: Readonly<Record<EstadoDoLink, [titulo: string, texto: string]>> = {
@@ -54,7 +59,7 @@ export function linkNaPagina(d: ParaOLink): LinkNaPagina {
   const feito = pode && d.pediuOutro;
   const [titulo, texto] = TEXTO[estado];
   return {
-    estado, empresa: d.empresa, mes: d.mes, topo: topoDaPagina(d.mes, d.nome, estado === 'codigo' ? d.valeAte : null, d.hoje), titulo,
+    estado, empresa: d.empresa, topo: topo(estado === 'codigo' ? d.valeAte : null), titulo,
     texto: feito ? texto.replace(PECA, 'O seu pedido já está com a loja, e o link novo chega no seu e-mail.') : texto,
     final: estado === 'codigo' ? d.final : null, outro: { pode, feito },
   };

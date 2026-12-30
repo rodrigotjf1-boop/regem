@@ -6,6 +6,7 @@ import { PontoOficialConsultaService } from '../ponto-oficial/ponto-oficial-cons
 import { PontoService } from '../ponto/ponto.service';
 import { PacoteAjustesService } from './pacote-ajustes.service';
 import { PacoteArquivosService, type Baixa } from './pacote-arquivos.service';
+import { PacoteAvulsoService } from './pacote-avulso.service';
 import { PacoteBaixarService } from './pacote-baixar.service';
 import { PacoteComparacaoService } from './pacote-comparacao.service';
 import { PacoteCorrecaoService } from './pacote-correcao.service';
@@ -16,7 +17,7 @@ import { PacoteFontesService } from './pacote-fontes.service';
 import { PacoteLojaService } from './pacote-loja.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacoteMesesService } from './pacote-meses.service';
-import { PacotePaginaService } from './pacote-pagina.service';
+import { PacotePaginaService, type Aberta, type Anotado } from './pacote-pagina.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
@@ -33,14 +34,14 @@ export const DEZEMBRO = '2026-12';
 /** O que alguém escreveu num lugar em que não devia ter saído. Nenhuma resposta e nenhum arquivo pode levar estas palavras. */
 export const SEGREDOS = { afastamento: 'hérnia de disco M51', desligamento: 'brigou com o chefe da cozinha', cancelamento: 'cliente reclamou do cabelo' };
 
-/** Só da nuvem, além das do cenário da conciliação. A 631 vai duas vezes: a segunda não muda nada nem falha. */
+/** Só da nuvem, além das do cenário da conciliação. A 631 vai duas vezes: a segunda não muda nada nem falha. A 642 traz o papel avulso, e a 632 é a de que ela precisa. */
 const DAS_OUTRAS_AREAS = [
   '389_vagas_e_candidatos.sql', '397_candidato_distancia.sql', '427_candidato_confirmacao.sql', '430_vaga_abertura.sql', '576_colaborador_dados_pessoais.sql',
   '580_pre_entrevista.sql', '581_vaga_clt.sql', '583_admissao.sql', '584_contrato.sql', '585_esocial.sql', '588_ponto_secullum.sql',
   '415_ia_por_empresa.sql', '602_vencimentos.sql', '617_leitor_de_documentos.sql',
   '439_mister_documento.sql', '441_mister_nota.sql', '518_mister_documento_codigo_unico.sql', '612_notas_compra_sefaz.sql',
   '195_campanhas.sql', '215_whatsapp_mensagem.sql', '227_whatsapp_template.sql',
-  '631_pacote_do_contador.sql', '631_pacote_do_contador.sql',
+  '631_pacote_do_contador.sql', '631_pacote_do_contador.sql', '632_saude_e_seguranca.sql', '642_saude_loja_e_acidente.sql',
 ];
 /** Do servidor da loja também, e por isso no banco de todas as specs: a limpeza é daqui, da filha para a mãe. */
 const DO_CENARIO = [
@@ -52,7 +53,8 @@ const DO_CENARIO = [
 /** O que o banco carimba no pacote com o relógio dele, e a tela mostra como dia e hora. */
 const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
   pacote_pessoa: ['confirmado_em'], pacote_mes: ['lido_em', 'mandado_em'], pacote_parte: ['lida_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
-  pacote_correcao: ['mandada_em'], pacote_mudanca: ['vista_em'], pacote_pergunta: ['criado_em', 'respondida_em'], pacote_pedido: ['criado_em', 'resolvido_em'], pacote_recado: ['criado_em'],
+  pacote_correcao: ['mandada_em'], pacote_mudanca: ['vista_em'], pacote_pergunta: ['criado_em', 'respondida_em'], pacote_pedido: ['criado_em', 'resolvido_em'], pacote_recado: ['criado_em', 'fechado_em'],
+  pacote_avulso: ['criado_em', 'aberto_em', 'recebido_em', 'pediu_outro_em', 'parado_em'],
   pacote_evento: ['criado_em'],
 };
 /** Soma o primeiro argumento às outras colunas, quando elas acabaram de ser carimbadas (ou, no vencimento, sempre). */
@@ -83,6 +85,12 @@ const CNPJ = '12345678000195';
 /** Uma chave de acesso com o ano e o mês da emissão no lugar deles: 44 números. */
 export const chaveDa = (mes: string, numero: number, serie = 1): string =>
   `35${mes.slice(2, 4)}${mes.slice(5, 7)}${CNPJ}65${String(serie).padStart(3, '0')}${String(numero).padStart(9, '0')}1${String(numero).padStart(8, '0')}0`;
+
+/** A página do escritório como as specs do mês a leem. A do papel avulso responde `papel` no lugar de `pagina`. */
+type PaginaDoMes = Omit<PacotePaginaService, 'abrir' | 'recebi'> & {
+  abrir: (endereco: string, corpo: unknown) => Promise<Aberta>;
+  recebi: (endereco: string, sessao: string | undefined) => Promise<Anotado>;
+};
 
 export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const c = montarConciliacao(nome, { hoje, mais: DAS_OUTRAS_AREAS });
@@ -116,7 +124,9 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     },
   });
   const baixar = new PacoteBaixarService(c.db, fontes, arquivos);
-  const pagina = new PacotePaginaService(c.db, mes, pessoas, whatsapp, baixar, c.auditoria);
+  const avulso = new PacoteAvulsoService(c.db, recados, whatsapp, c.auditoria);
+  const portaDaPagina = new PacotePaginaService(c.db, mes, pessoas, whatsapp, baixar, c.auditoria, avulso);
+  const pagina = portaDaPagina as PaginaDoMes;
   const meses = new PacoteMesesService(c.db, mes, envio, recados, arquivos, baixar);
   const dia = new PacoteDiaService(c.db, mes, comparacao, envio, recados);
   let n = 0;
@@ -337,7 +347,8 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     await q(ACERTAR_RELOGIO);
     for (const [tabela, colunas] of Object.entries(CARIMBOS))
       await q(`create or replace trigger carimbo_no_dia_do_teste before insert or update on ${tabela} for each row execute function acertar_relogio('${salto}', 'agora', ${colunas.map((x) => `'${x}'`).join(', ')})`);
-    await q(`create or replace trigger vence_no_relogio_do_banco before insert on pacote_envio for each row execute function acertar_relogio('${volta}', 'sempre', 'vence_em')`);
+    for (const tabela of ['pacote_envio', 'pacote_avulso'])
+      await q(`create or replace trigger vence_no_relogio_do_banco before insert on ${tabela} for each row execute function acertar_relogio('${volta}', 'sempre', 'vence_em')`);
   };
 
   /** Passa a outro dia: o relógio do JavaScript, o que o banco carimba daqui em diante e, esse tanto mais perto, o que vence pelo relógio dele. */
@@ -346,7 +357,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     const passou = `${(chega.getTime() - Date.now()) / 1000} seconds`;
     jest.setSystemTime(chega);
     await acertarRelogios();
-    for (const [tabela, colunas] of [['pacote_envio', ['vence_em']], ['pacote_mes', ['proxima_em']], ['pacote_recado', ['proxima_em', 'pego_em']]] as const)
+    for (const [tabela, colunas] of [['pacote_envio', ['vence_em']], ['pacote_avulso', ['vence_em']], ['pacote_mes', ['proxima_em']], ['pacote_recado', ['proxima_em', 'pego_em']]] as const)
       await q(`update ${tabela} set ${colunas.map((x) => `${x} = ${x} - $1::interval`).join(', ')}`, [passou]);
   };
 
@@ -367,7 +378,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer, irPara,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina, meses, dia,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina, portaDaPagina, avulso, meses, dia,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

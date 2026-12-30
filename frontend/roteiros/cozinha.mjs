@@ -218,7 +218,7 @@ async function atender(route, S) {
   }
   if (S.falhas[rota] > 0) {
     S.falhas[rota]--;
-    return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+    return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
   }
   /** Cada leitura leva a hora de agora do servidor: é por ela que a tela acerta o relógio do aparelho. A recusa leva a situação dela. */
   const devolver = (r) => {

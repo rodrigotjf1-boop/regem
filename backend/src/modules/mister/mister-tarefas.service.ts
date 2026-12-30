@@ -16,6 +16,7 @@ import { horaNoFuso } from '../../common/data';
 import { PRAZO_DA_TAREFA_MIN, PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS, chamadaDaTarefaConfere, pedidoDaTarefa, sigaDaTarefa, tarefasNoMister } from './mister-tarefas';
 import { MisterTelasService } from './mister-telas.service';
 import { PEDIDO_MAX, textoAprendido } from './mister-aprendizado';
+import { contaAcidente } from './mister-acidente-nao-fica';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -69,6 +70,7 @@ export class MisterTarefasService implements OnModuleInit {
       // Pela conexão por QR Code não há o botão "Autorizar" (o link do PIN funciona).
       if (!comPin && this.numero && (await this.numero.ler()).provedor === 'evolution') return comMotivo(TEXTOS_DAS_ACOES.semBotao, MOTIVO_DO_QR);
       const avisoId = idDaTarefa(e.tenantId, e.colaboradorId, p.f.rota, unidadeId, p.caminho, p.corpo);
+      const fala = origemDe(en.__origem).falas[0];
       const prop = await this.propostas.gravarDaConversa(
         e.tenantId,
         unidadeId,
@@ -76,7 +78,7 @@ export class MisterTarefasService implements OnModuleInit {
         PROCEDIMENTO_DA_TAREFA,
         comPin ? 'pin' : 'botao',
         // C7: o pedido nas palavras da pessoa vai junto (vira exemplo, se a tarefa der certo).
-        { colaboradorId: e.colaboradorId, nivel: e.nivel, rota: p.f.rota, metodo: p.metodo, caminho: p.caminho, corpo: p.corpo, loja: unidadeId, frase: p.f.frase, resumo: p.resumo, ...(origemDe(en.__origem).falas[0] ? { pedidoDaPessoa: textoAprendido(origemDe(en.__origem).falas[0], PEDIDO_MAX) } : {}) },
+        { colaboradorId: e.colaboradorId, nivel: e.nivel, rota: p.f.rota, metodo: p.metodo, caminho: p.caminho, corpo: p.corpo, loja: unidadeId, frase: p.f.frase, resumo: p.resumo, ...(fala && !contaAcidente(fala) ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}) },
         PRAZO_DA_TAREFA_MIN,
       );
       if (!prop) return recusa('Essa mesma tarefa já foi autorizada e está em andamento; o resultado chega na conversa.');

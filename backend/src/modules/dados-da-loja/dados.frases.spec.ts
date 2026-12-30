@@ -332,6 +332,17 @@ describe('o que a loja tem', () => {
     ]);
   });
 
+  it('a nomeação vai com os treinos; o acidente, na cópia do presidente, e na da gerência ele fica de fora sem dizer se houve', () => {
+    const k: ContagemDaEquipe = { contratos: 0, marcacoes: 0, pontoDe: null, pontoAte: null, recibos: 0, fotos: 0, escalas: 0, exames: 1, nomeacoes: 1, acidentes: 2 };
+    expect(curto(f.daEquipe(k, 'copia', 'Rita')).slice(1, 3)).toEqual([
+      ['Treinos e equipamento de proteção', '', 'ok', 'Vai'], ['Acidentes de trabalho', 'O que a loja anotou. O papel do médico não está no Regem', 'ok', 'Vai'],
+    ]);
+    expect(f.daEquipe(k, 'outro', null).find((x) => x.titulo === 'Acidentes de trabalho')).toMatchObject({ destino: 'Fica' });
+    const daGerencia = f.daEquipe({ ...k, acidentes: undefined, semValores: true, semAcidentes: true }, 'copia', 'Rita');
+    expect(daGerencia.map((x) => x.titulo)).toEqual(['Cadastro', 'Treinos e equipamento de proteção', 'Exames', 'Salário, proteção e acidente de trabalho']);
+    expect(daGerencia[3]).toMatchObject({ destino: 'Fica de fora', detalhe: 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega' });
+  });
+
   it('a gravação: o trecho, e onde ele está', () => {
     expect(curto(f.daGravacao(fabiana()))).toEqual([
       ['Câmera: salão', 'Sábado, 15/05, das 20h às 21h', 'warn', 'Falta separar'], ['Cadastro', 'Nenhum ligado a este pedido', 'neu', 'Nada'],

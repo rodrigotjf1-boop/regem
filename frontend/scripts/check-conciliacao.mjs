@@ -409,7 +409,7 @@ export const getUnidadeAtual = () => 'loja-do-topo'; export let categoria = 'pre
     ler(join(modulos, 'mister', 'mister-aprovacao.service.ts')),
   ].join('\n');
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
-  const daTela = new Set(['NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']);
+  const daTela = new Set(['INTERNAL_ERROR', 'NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']);
   const codigos = new Set([...c.PEDE_RELER, ...telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1]))].filter((x) => !daTela.has(x)));
   assert.ok(codigos.size >= 18, 'achei os códigos que a tela trata');
   for (const code of codigos) assert.ok(new RegExp(`['"]${code}['"]`).test(servidor), `o servidor manda ${code}`);

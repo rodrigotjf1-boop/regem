@@ -5,7 +5,7 @@
 //  • O e-mail leva o endereço da página e nunca o código que a abre; o WhatsApp, o contrário.
 import { escaparHtml } from '../../common/email-a-diretoria';
 import { diaCurto } from '../../common/horario-da-data';
-import { deFora, diaEscrito, mesComAno, mesEscrito, quandoFoi, quantos, soONome } from './pacote.textos';
+import { comMaiuscula, deFora, diaEscrito, mesComAno, mesEscrito, quandoFoi, quantos, soONome } from './pacote.textos';
 
 export type Email = { assunto: string; html: string; texto: string };
 type Corpo = { assunto: string; partes: string[]; codigo?: { rotulo: string; valor: string }; botao?: { rotulo: string; url: string }; pe: string };
@@ -66,7 +66,7 @@ export const avisoDaTroca = (d: { nome: string; empresa: string; saiu: boolean; 
 // ─── O mês ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type ParaAbrir = { nome: string; empresa: string; mes: string; url: string; final: string; valeAte: string; hoje: string };
-const comoAbre = (d: ParaAbrir): string => `Ao abrir, a página pede um código, que vai ao seu WhatsApp, de final ${d.final}. Ela vale até ${diaEscrito(d.valeAte, d.hoje)} e abre até 10 vezes.`;
+const comoAbre = (d: Pick<ParaAbrir, 'final' | 'valeAte' | 'hoje'>): string => `Ao abrir, a página pede um código, que vai ao seu WhatsApp, de final ${d.final}. Ela vale até ${diaEscrito(d.valeAte, d.hoje)} e abre até 10 vezes.`;
 
 /** O pacote do mês. `semLigar`: as partes que ainda não têm de onde sair, ditas para ninguém esperar por elas. */
 export const emailDoMes = (d: ParaAbrir & { partes: string; semLigar: string | null }): Email =>
@@ -111,8 +111,56 @@ export const emailDaCobranca = (d: { empresa: string; mes: string; texto: string
     pe: SO_PELA_PAGINA,
   });
 
+// ─── O papel avulso ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+// O e-mail passa por muitas mãos: ele diz de que loja o papel veio e até quando resolver, e nunca do que ele fala. Isso, só a página aberta diz.
+
+export type ParaOPapel = { nome: string; empresa: string; url: string; final: string; valeAte: string; ate: string | null; hoje: string };
+const SEM_RESPOSTA = 'Este e-mail é automático e não recebe resposta. Para falar com a loja, use o telefone que você já tem.';
+const aEmpresa = (nome: string): string => comMaiuscula(daEmpresa(nome));
+/** " Ele precisa ser resolvido até quarta, 06/01." Vazio: o papel não tem prazo. */
+const prazoDoPapel = (d: Pick<ParaOPapel, 'ate' | 'hoje'>): string =>
+  !d.ate ? '' : d.ate === d.hoje ? ' Ele precisa ser resolvido hoje.' : d.ate > d.hoje ? ` Ele precisa ser resolvido até ${diaEscrito(d.ate, d.hoje)}.` : ` O prazo dele era ${diaEscrito(d.ate, d.hoje)}.`;
+
+/** `outro`: já foi um link deste papel, que parou quando este saiu. */
+export const emailDoPapel = (d: ParaOPapel & { outro: boolean }): Email =>
+  emailPronto({
+    assunto: `${aEmpresa(d.empresa)} mandou um papel${d.ate ? ' com prazo' : ''}`,
+    partes: [
+      `${ola(d.nome)} ${aEmpresa(d.empresa)} mandou um papel para você.${prazoDoPapel(d)}`,
+      ...(d.outro ? ['Este link vale no lugar do anterior, que não abre mais.'] : []),
+      `${comoAbre(d)} Depois de ler, toque em "Recebi".`,
+    ],
+    botao: { rotulo: 'Abrir o papel', url: d.url },
+    pe: SEM_RESPOSTA,
+  });
+/** A loja ainda espera a resposta. `mandadoEm`: quando o papel foi. */
+export const emailDoLembrete = (d: ParaOPapel & { mandadoEm: Date; vale: boolean }): Email =>
+  emailPronto({
+    assunto: `${aEmpresa(d.empresa)} espera a sua resposta${d.ate === d.hoje ? ', e o prazo é hoje' : ''}`,
+    partes: [
+      `${ola(d.nome)} ${aEmpresa(d.empresa)} ainda espera a sua resposta sobre o papel que mandou em ${quandoFoi(d.mandadoEm, d.hoje)}.${prazoDoPapel(d)}`,
+      d.vale ? `A página vale até ${diaEscrito(d.valeAte, d.hoje)}.` : 'O link venceu. Abra a página e toque em "Pedir outro link".',
+    ],
+    botao: { rotulo: 'Abrir o papel', url: d.url },
+    pe: SEM_RESPOSTA,
+  });
+/** A loja mandou por engano e desfez. Quem já tinha feito alguma coisa precisa saber. */
+export const emailDoPapelCancelado = (d: Pick<ParaOPapel, 'nome' | 'empresa' | 'hoje'> & { mandadoEm: Date }): Email =>
+  emailPronto({
+    assunto: `${aEmpresa(d.empresa)} cancelou o papel que mandou`,
+    partes: [
+      `${ola(d.nome)} ${aEmpresa(d.empresa)} cancelou o papel que mandou a você em ${quandoFoi(d.mandadoEm, d.hoje)}. O link dele não abre mais.`,
+      'Se você já tinha feito alguma coisa com ele, fale com a loja pelo telefone que você já tem.',
+    ],
+    pe: SEM_RESPOSTA,
+  });
+
 // ─── O código que abre a página ──────────────────────────────────────────────────────────────────────────────────────────
 
 export const MINUTOS_DO_CODIGO = 10;
 export const whatsappDoCodigo = (d: { empresa: string; mes: string; codigo: string }): string =>
-  `${d.codigo} é o código para abrir o pacote de ${mesEscrito(d.mes)} de ${daEmpresa(d.empresa)}. Ele vale por ${MINUTOS_DO_CODIGO} minutos. Se não foi você que pediu, ignore: a página não abre sem ele.`;
+  oCodigoAbre(d.codigo, `o pacote de ${mesEscrito(d.mes)} de ${daEmpresa(d.empresa)}`);
+export const whatsappDoCodigoDoPapel = (d: { empresa: string; codigo: string }): string => oCodigoAbre(d.codigo, `o papel que ${daEmpresa(d.empresa)} mandou`);
+const oCodigoAbre = (codigo: string, oQue: string): string =>
+  `${codigo} é o código para abrir ${oQue}. Ele vale por ${MINUTOS_DO_CODIGO} minutos. Se não foi você que pediu, ignore: a página não abre sem ele.`;

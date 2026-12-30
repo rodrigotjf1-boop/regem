@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api';
 import { apiPagina } from '@/lib/api-pacote-publico';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
-import { quandoFoi, type Aberta, type CodigoNaPagina, type ConferenciaNaPagina, type LinkNaPagina } from '@/lib/pacote-contador';
+import { quandoFoi, type Aberta, type AbertaComPapel, type CodigoNaPagina, type ConferenciaNaPagina, type LinkDoPapel, type LinkNaPagina } from '@/lib/pacote-contador';
 import { cn } from '@/lib/utils';
 import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -117,11 +117,11 @@ function usePedirCodigo(endereco: string, recusar: Recusar, primeiro: CodigoNaPa
 
 export function OCodigo({ endereco, link, fechou, recusar, aoAbrir, aoReler }: {
   endereco: string;
-  link: LinkNaPagina;
+  link: LinkNaPagina | LinkDoPapel;
   /** A página estava aberta e fechou: por quê. */
   fechou: string;
   recusar: Recusar;
-  aoAbrir: (a: Aberta) => void;
+  aoAbrir: (a: Aberta | AbertaComPapel) => void;
   aoReler: () => void;
 }) {
   const { pedindo, codigo, frase, erro: erroDoPedido, pedir } = usePedirCodigo(endereco, recusar, null, 'Outro código a caminho. O anterior não vale mais.');
@@ -258,7 +258,7 @@ export function OContato({ endereco, c, recusar, aoConfirmar, aoParar }: {
 
 // ─────────────────────────────── o link que não abre mais ───────────────────────────────
 
-export function OLinkFechado({ endereco, link, recusar }: { endereco: string; link: LinkNaPagina; recusar: Recusar }) {
+export function OLinkFechado({ endereco, link, recusar }: { endereco: string; link: LinkNaPagina | LinkDoPapel; recusar: Recusar }) {
   const [pedindo, setPedindo] = useState(false);
   const [frase, setFrase] = useState('');
   const [erro, setErro] = useState('');

@@ -265,6 +265,15 @@ export function provaDosToques(mundo: () => MundoDosToques): void {
         expect(await voltam('09:01')).toEqual([]);
       });
 
+      it('o "me lembre" tocado em Mister › Para você conta uma vez, como adiar', async () => {
+        await daRegra();
+        const [cartao] = (await m.paraVoce.daTela(paula, {})).itens as any[];
+        const lembrar = cartao.botoes.find((b: any) => b.titulo === 'Me lembre na quinta');
+        const { respostas } = await m.paraVoce.tocar(paula, cartao.id, lembrar.id);
+        expect(respostas[0].texto).toMatch(/^Certo\. Volto a falar disso/);
+        expect(await m.banco.q(`select sinal, onde, assunto from mister_sinal where tenant_id = $1`, [m.banco.T])).toEqual([{ sinal: 'adiou', onde: 'tela', assunto: 'cozinha_regra_nova' }]);
+      });
+
       it('com o endereço guardado, o "me lembre" oferece mandar o curso a quem falta, e só manda depois do sim', async () => {
         await m.banco.q(`update alimentos_config set curso_onde = $2 where unidade_id = $1`, [m.banco.norte.id, CURSO]);
         const [r, ...mais] = await toca(paula, await daRegra(), 'Me lembre na quinta');

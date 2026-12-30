@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { servicoDaEquipe } from './acidente-pg.teste-spec';
 import { recusou, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { doDesenho } from './equipe-do-desenho.teste-spec';
-import { SaudeTrabalhoService, type ListaDaEquipe } from './saude-trabalho.service';
+import type { ListaDaEquipe } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -13,7 +14,7 @@ export const suporteDe = (gerente: AuthUser): AuthUser => ({ ...gerente, categor
 
 export function provaDaLista(banco: BancoDaSaude): void {
   const { q, T, T2 } = banco;
-  const servico = (db: any = banco.db): SaudeTrabalhoService => new SaudeTrabalhoService(db);
+  const servico = (db: any = banco.db) => servicoDaEquipe(banco, db);
   const nomes = (l: ListaDaEquipe): string[] => l.linhas.map((x) => x.nome);
   const pede = (l: ListaDaEquipe): string[] => l.pede.map((x) => `${x.titulo} | ${x.texto} [${x.fazer}]`);
 

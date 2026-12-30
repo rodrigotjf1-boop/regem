@@ -89,8 +89,19 @@ export const TIPOS_DO_LEITOR: readonly TipoDePapel[] = [
 ];
 export const ehTipoDoLeitor = (t: unknown): boolean => TIPOS_DO_LEITOR.some((x) => x.tipo === t);
 
-/** O tipo pelo código — também os do leitor: o papel guardado com ele ligado continua com o nome e a categoria certos. */
-export const tipoDePapel = (t: unknown): TipoDePapel | undefined => TIPOS_DE_PAPEL.find((x) => x.tipo === t) ?? TIPOS_DO_LEITOR.find((x) => x.tipo === t);
+/**
+ * Os papéis da saúde e segurança do trabalho (mig 642), fora da tabela de cima pelo mesmo motivo: só com `SAUDE_E_SEGURANCA=1` a gaveta os
+ * oferece. A data do programa de riscos é a de Pessoas › Saúde e segurança: lá se diz que ele foi revisto, e o papel novo entra aqui junto.
+ */
+export const TIPO_DO_PROGRAMA = 'programa_riscos';
+export const TIPOS_DA_SAUDE: readonly TipoDePapel[] = [
+  { tipo: TIPO_DO_PROGRAMA, nome: 'Programa de riscos', categoria: 'outro', folga: 60 },
+  { tipo: 'laudo_moto', nome: 'Laudo do entregador de moto', categoria: 'outro', folga: 30 },
+];
+export const ehTipoDaSaude = (t: unknown): boolean => TIPOS_DA_SAUDE.some((x) => x.tipo === t);
+
+/** O tipo pelo código — também os do leitor e os da saúde: o papel guardado com a peça ligada continua com o nome e a categoria certos. */
+export const tipoDePapel = (t: unknown): TipoDePapel | undefined => [...TIPOS_DE_PAPEL, ...TIPOS_DO_LEITOR, ...TIPOS_DA_SAUDE].find((x) => x.tipo === t);
 
 /** Os tipos de "O que esta loja precisa ter", na ordem do protótipo. */
 export const TIPOS_QUE_A_LOJA_PRECISA: readonly TipoDePapel[] = TIPOS_DE_PAPEL.filter((t) => !!t.precisa);

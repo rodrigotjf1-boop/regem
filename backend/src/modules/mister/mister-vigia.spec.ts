@@ -7,6 +7,7 @@ import {
   referenciaDoCaixa,
   referenciaDoCanal,
   textoDaMudanca,
+  LEMBRETE_SEM_O_ACIDENTE,
   conferirTextoDoLembrete,
   fimDaNoite,
   idDaReferencia,
@@ -58,6 +59,10 @@ describe('mister — o vigia: o lembrete', () => {
     expect(conferirTextoDoLembrete('x'.repeat(201))).toEqual({ erro: 'O lembrete cabe em 200 letras.' });
     expect(conferirTextoDoLembrete('ver https://exemplo.com')).toEqual({ erro: 'O lembrete não guarda link.' });
     expect(conferirTextoDoLembrete('a senha do wi-fi é 1234')).toEqual({ erro: 'O lembrete não guarda senha, PIN ou código.' });
+    // Com a saúde e segurança ligada, o que houve com alguém não fica num lembrete. O que a pessoa tem a fazer, sim.
+    const doAcidente = 'ver como está a Bia, que queimou a mão';
+    expect([conferirTextoDoLembrete(doAcidente, { semAcidente: true }), conferirTextoDoLembrete(doAcidente)]).toEqual([{ erro: LEMBRETE_SEM_O_ACIDENTE }, { texto: doAcidente }]);
+    expect(conferirTextoDoLembrete('ligar para o contador às 9h', { semAcidente: true })).toEqual({ texto: 'ligar para o contador às 9h' });
   });
 
   it('o dia como na conversa: hoje, amanhã, ou o dia da semana', () => {

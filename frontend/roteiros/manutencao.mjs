@@ -199,7 +199,7 @@ async function atender(route, S) {
     await portao;
   }
   if (cortada) return route.abort('connectionreset');
-  if (falhou) return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+  if (falhou) return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
   if (!resposta) {
     S.desconhecidos.push(`${metodo} ${p}`);
     return responder(route, { statusCode: 404, message: `Cannot ${metodo} /api/v1${p}` }, 404);

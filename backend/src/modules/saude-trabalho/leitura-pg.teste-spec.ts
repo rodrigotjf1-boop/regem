@@ -5,7 +5,7 @@ import { SCHEMA, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { contaDaPessoa, contarSituacoes, ordemDaLista } from './contas-da-saude';
 import { EQUIPE_DO_DESENHO, HOJE_DO_DESENHO, V_DO_DESENHO } from './equipe-do-desenho.teste-spec';
 import { AJUSTES_DE_FABRICA, DE_FABRICA } from './regras-da-saude';
-import { lerEquipeDaSaude, lerOQuePede, type EquipeDaSaude } from './saude-trabalho.leitura';
+import { lerAjustes, lerEquipeDaSaude, lerOQuePede, type EquipeDaSaude } from './saude-trabalho.leitura';
 import { oQueVe, oQueVeDaPessoa, type Visao } from './saude-trabalho.comum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -28,8 +28,13 @@ export function provaDaLeitura(banco: BancoDaSaude): void {
     });
 
     it('sem a linha da empresa, os ajustes são os de fábrica: os mesmos do código', async () => {
-      const [l] = await q(`insert into sst_ajuste (tenant_id) values ($1) returning lembrar, avisar, exames, maquinas, confirma, guardar_anos`, [T]);
-      expect({ lembrar: l.lembrar, avisar: l.avisar, exames: l.exames, maquinas: l.maquinas, confirma: l.confirma, guardarAnos: l.guardar_anos }).toEqual(AJUSTES_DE_FABRICA);
+      const [l] = await q(`insert into sst_ajuste (tenant_id) values ($1) returning *`, [T]);
+      expect({
+        lembrar: l.lembrar, avisar: l.avisar, exames: l.exames, maquinas: l.maquinas, confirma: l.confirma, guardarAnos: l.guardar_anos, maquinaSoTreinado: l.maquina_so_treinado,
+        lembrarPausa: l.lembrar_pausa, gerenteVeAcidentes: l.gerente_ve_acidentes, segurarPressa: l.segurar_pressa, canalDenuncia: l.canal_denuncia,
+      }).toEqual(AJUSTES_DE_FABRICA);
+      await q(`delete from sst_ajuste where tenant_id = $1`, [T]);
+      expect(await lerAjustes(banco.db, T)).toEqual(AJUSTES_DE_FABRICA);
     });
   });
 
@@ -37,7 +42,7 @@ export function provaDaLeitura(banco: BancoDaSaude): void {
     it('dá as mesmas contas do desenho: a situação e a ordem de cada pessoa', async () => {
       await banco.equipeDoDesenho();
       const lida = await ler();
-      // "Usou o moedor sem o treino" vem com a tarefa da máquina (SS2): aqui ninguém disse isso ainda.
+      // "Usou o moedor sem o treino" vem da tarefa que ele deu como feita, na prova da loja: aqui ninguém fez nenhuma.
       const doDesenho = EQUIPE_DO_DESENHO.map((p) => ({ nome: p.nome, id: p.id, conta: contaDaPessoa({ ...p, usou: null }, V_DO_DESENHO) }));
       const emOrdem = <X extends { nome: string; id: string; conta: any }>(lista: X[]) => [...lista].sort(ordemDaLista).map((x) => [x.nome, x.conta.situacao, x.conta.proxima]);
       expect(emOrdem(lida.pessoas.map((x) => ({ nome: x.p.nome, id: x.p.id, conta: x.conta })))).toEqual(emOrdem(doDesenho));
@@ -252,15 +257,28 @@ export function provaDaLeitura(banco: BancoDaSaude): void {
       );
       // Coluna nova de texto entra aqui com o que guarda. As de lista fechada têm a lista na própria migration.
       expect(textos).toEqual([
-        { tabela: 'sst_ajuste', colunas: 'atualizado_por_nome avisar confirma exames maquinas' },
+        // `o_que`: o que a loja vai fazer. `quem`: o nome de quem faz.
+        { tabela: 'sst_acao', colunas: 'anotado_por_nome desfeito_por_nome feita_por_nome o_que quem' },
+        // Onde foi, o que fazia, quem viu e o que falhou são curtos, com a recusa de `falaDeSaude`; a parte do corpo e o equipamento são listas.
+        { tabela: 'sst_acidente', colunas: 'anotado_por_nome atendida_onde desfeito_por_nome entendido_por_nome equipamento fazia numero numero_por_nome o_que_falhou onde parte viu' },
+        { tabela: 'sst_ajuste', colunas: 'atualizado_por_nome avisar canal_denuncia confirma exames maquinas' },
+        // `quem`: os ids de quem entrou.
+        { tabela: 'sst_camara', colunas: 'anotado_por_nome quem' },
         { tabela: 'sst_clinica', colunas: 'atualizado_por_nome email nome telefone' },
         { tabela: 'sst_entrega', colunas: 'anotado_por_nome ca confirmado_como desfeito_por_nome peca peca_chave troca_motivo trocar_motivo' },
         { tabela: 'sst_exame', colunas: 'anotado_por_nome desfeito_por_nome tipo' },
+        { tabela: 'sst_foto', colunas: 'arquivo_mime arquivo_sha256 enviado_por_nome' },
         { tabela: 'sst_funcao_grupo', colunas: 'atualizado_por_nome grupo' },
         { tabela: 'sst_grupo', colunas: 'atualizado_por_nome equipamento grupo maquinas origem' },
         { tabela: 'sst_marcacao', colunas: 'clinica exame mandado_por_nome por_onde' },
         { tabela: 'sst_mudanca', colunas: 'anotado_por_nome desfeito_por_nome' },
+        { tabela: 'sst_mural', colunas: 'anotado_por_nome' },
+        { tabela: 'sst_nomeacao', colunas: 'anotado_por_nome confirmado_como desfeito_por_nome' },
         { tabela: 'sst_papel', colunas: 'arquivo_mime arquivo_sha256 enviado_por_nome' },
+        { tabela: 'sst_pin', colunas: 'alvo' },
+        { tabela: 'sst_programa', colunas: 'anotado_por_nome desfeito_por_nome' },
+        // O texto de uma promoção, como foi escrito.
+        { tabela: 'sst_texto', colunas: 'anotado_por_nome decidido_por_nome decisao nome onde que texto trecho' },
         { tabela: 'sst_treino', colunas: 'anotado_por_nome como confirmado_como desfeito_por_nome ensinou treino' },
       ]);
     });

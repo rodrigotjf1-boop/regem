@@ -44,6 +44,7 @@ import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDaCozinha } from './mister-avisos-cozinha';
 import { ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
+import { ehAvisoDaSaude, prazoDoAvisoDaSaude } from './mister-avisos-saude';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { AVISOS_OBRIGATORIOS } from './mister-travas';
 
@@ -270,7 +271,7 @@ export class MisterDecisaoService {
       const lidos = new Map(
         linhas(
           await this.db.execute(sql`
-            select id::text as id, tipo, titulo, detalhe, ${iso('aberto_em')} as desde, coalesce(dados ->> 'vencimento', dados ->> 'data') as prazo, dados ->> 'prazo' as "oPrazo"
+            select id::text as id, tipo, titulo, detalhe, ${iso('aberto_em')} as desde, coalesce(dados ->> 'vencimento', dados ->> 'data') as prazo, dados ->> 'prazo' as "oPrazo", dados ->> 'dia' as "oDia"
               from mister_aviso where tenant_id = ${e.tenantId}::uuid and id in (${ids(avisos)})`),
         ).map((a) => [a.id, a]),
       );
@@ -281,10 +282,11 @@ export class MisterDecisaoService {
         if (ehAvisoDasCompras(a.tipo)) a.detalhe = null;
         // O que caiu no banco não vai à IA sem alguém perguntar (CN-18): da conciliação, só o título. Das certidões e das caixas do governo
         // (G3), também, com o dia até quando responder faz diferença: é ele que faz a IA falar mais cedo (CG-13). Dos prazos das pessoas
-        // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar. Da cozinha e dos alimentos (S5), só o
-        // título: o resto pode trazer o que um cliente contou da saúde dele.
-        const soOTitulo = ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo);
-        const prazo = soOTitulo ? a.oPrazo : a.prazo;
+        // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar. Da saúde e segurança (SS4), também. Da cozinha
+        // e dos alimentos (S5), só o título: o resto pode trazer o que um cliente contou da saúde dele.
+        const daSaude = ehAvisoDaSaude(a.tipo);
+        const soOTitulo = ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || daSaude;
+        const prazo = daSaude ? prazoDoAvisoDaSaude({ tipo: a.tipo, dados: { dia: a.oDia } }) : soOTitulo ? a.oPrazo : a.prazo;
         saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) || ehAvisoDaCozinha(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
       }
     }

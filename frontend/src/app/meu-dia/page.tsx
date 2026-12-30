@@ -141,6 +141,7 @@ export default function MeuDiaPage() {
           <NovaTarefaForm
             data={data}
             onCancel={() => setShow(false)}
+            onSemDono={carregar}
             onCreated={() => {
               setShow(false);
               carregar();

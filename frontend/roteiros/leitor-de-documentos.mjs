@@ -226,7 +226,7 @@ async function atender(route, S) {
   }
   if (S.falhas[rota] > 0) {
     S.falhas[rota]--;
-    return responder(route, { statusCode: 500, message: 'Ocorreu um erro interno.' }, 500);
+    return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
   }
   if (S.recusas[rota]?.length) return devolver(route, S.recusas[rota].shift());
 
@@ -905,7 +905,7 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     S.falhas[LER] = 1;
     const lidos = envios(S, LER).length;
     g = await lerUm(page, 'auto.pdf');
-    ok(await avisou(page, 'Ocorreu um erro interno.'), 'a leitura que falhou é dita');
+    ok(await avisou(page, 'Não deu para ler o papel agora. Tente de novo.'), 'a leitura que falhou é dita, sem a frase do servidor');
     await semAvisos(page);
     await botao(g, 'Ler o papel').click();
     await mostra(g, ['Auto de infração · Loja Centro'], 'e o arquivo continua ali, para tentar de novo');

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { servicoDaEquipe } from './acidente-pg.teste-spec';
 import { toque } from './anotar-pg.teste-spec';
 import { codigos, recusou, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { suporteDe } from './lista-pg.teste-spec';
@@ -7,7 +8,6 @@ import type { GavetaDaPessoa } from './pessoa-na-tela';
 import { SaudeTrabalhoDatasService } from './saude-trabalho-datas.service';
 import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
 import { SaudeTrabalhoPapelService } from './saude-trabalho-papel.service';
-import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -20,7 +20,7 @@ export function provaDasDatasEDoPapel(banco: BancoDaSaude): void {
   const datas = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoDatasService(db, trilha);
   const papeis = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoPapelService(db, trilha);
   const entregas = () => new SaudeTrabalhoEntregasService(banco.db, banco.auditoria);
-  const abrir = (u: AuthUser, id: string, unidade: string | null = null) => new SaudeTrabalhoService(banco.db).gaveta(u, unidade, id);
+  const abrir = (u: AuthUser, id: string, unidade: string | null = null) => servicoDaEquipe(banco).gaveta(u, unidade, id);
 
   describe('preencher as datas', () => {
     /** Duas do Centro e uma do Norte sem data nenhuma, e a Dora, que já tem. */

@@ -473,7 +473,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   const servidor = trechos(porta).filter((a) => !a.includes('teste-spec')).map(ler).join('\n');
   // Cada recusa que a tela trata pelo código é uma que o servidor manda. As três da lista são da própria tela: a rede, a sessão e o limite por minuto.
   const codigos = new Set([...c.PEDE_RELER, ...c.CODIGO_ACABOU, ...telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1]))]);
-  for (const daTela of ['NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']) codigos.delete(daTela);
+  for (const daTela of ['INTERNAL_ERROR', 'NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']) codigos.delete(daTela);
   assert.ok(codigos.size >= 15, 'achei os códigos que a tela trata');
   for (const code of codigos) assert.ok(servidor.includes(`'${code}'`), `o servidor manda ${code}`);
   for (const t of telas) {

@@ -2429,7 +2429,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -2452,7 +2459,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -36421,6 +36435,1054 @@
         ]
       }
     },
+    "/api/v1/saude-trabalho/loja": {
+      "get": {
+        "operationId": "SaudeLojaController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/pin": {
+      "get": {
+        "operationId": "SaudeLojaController_oPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/nomeacao": {
+      "post": {
+        "operationId": "SaudeLojaController_nomear",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/nomeacao/{id}/treino": {
+      "post": {
+        "operationId": "SaudeLojaController_treinoDaPrevencao",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/nomeacao/{id}/desfazer": {
+      "post": {
+        "operationId": "SaudeLojaController_desfazerNomeacao",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/saida/foto": {
+      "post": {
+        "operationId": "SaudeLojaController_pedirFoto",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/saida/todo-dia": {
+      "post": {
+        "operationId": "SaudeLojaController_saidaTodoDia",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/vistoria": {
+      "post": {
+        "operationId": "SaudeLojaController_vistoria",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/mural": {
+      "post": {
+        "operationId": "SaudeLojaController_publicarNoMural",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/mural/{id}/lembrar": {
+      "post": {
+        "operationId": "SaudeLojaController_lembrarDoMural",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/camara": {
+      "post": {
+        "operationId": "SaudeLojaController_entraram",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/camara/{id}/sairam": {
+      "post": {
+        "operationId": "SaudeLojaController_sairam",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/textos/{id}": {
+      "post": {
+        "operationId": "SaudeLojaController_decidirTexto",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/programa": {
+      "post": {
+        "operationId": "SaudeLojaController_programa",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/programa/{id}/desfazer": {
+      "post": {
+        "operationId": "SaudeLojaController_desfazerPrograma",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/acoes": {
+      "post": {
+        "operationId": "SaudeLojaController_acao",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/acoes/{id}/feita": {
+      "post": {
+        "operationId": "SaudeLojaController_acaoFeita",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/acoes/{id}/desfazer": {
+      "post": {
+        "operationId": "SaudeLojaController_tirarAcao",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/loja/{loja}/fotos/{foto}": {
+      "get": {
+        "operationId": "SaudeLojaController_foto",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "foto",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeLoja"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes": {
+      "get": {
+        "operationId": "SaudeAcidentesController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeAcidentesController_abrir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/quem": {
+      "get": {
+        "operationId": "SaudeAcidentesController_quem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}": {
+      "get": {
+        "operationId": "SaudeAcidentesController_ver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/ficha": {
+      "post": {
+        "operationId": "SaudeAcidentesController_ficha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/foto": {
+      "post": {
+        "operationId": "SaudeAcidentesController_foto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/fotos/{foto}": {
+      "get": {
+        "operationId": "SaudeAcidentesController_verFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "foto",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/fotos/{foto}/tirar": {
+      "post": {
+        "operationId": "SaudeAcidentesController_tirarFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "foto",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/afastamento": {
+      "post": {
+        "operationId": "SaudeAcidentesController_afastamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/desfazer": {
+      "post": {
+        "operationId": "SaudeAcidentesController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/mandar": {
+      "post": {
+        "operationId": "SaudeAcidentesController_mandar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/papeis/{papel}": {
+      "get": {
+        "operationId": "SaudeAcidentesController_papel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "papel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/numero": {
+      "post": {
+        "operationId": "SaudeAcidentesController_numero",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/numero/desfazer": {
+      "post": {
+        "operationId": "SaudeAcidentesController_desfazerNumero",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/acidentes/{id}/causa": {
+      "post": {
+        "operationId": "SaudeAcidentesController_causa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeAcidentes"
+        ]
+      }
+    },
     "/api/v1/minha-saude": {
       "get": {
         "operationId": "MinhaSaudeController_ver",
@@ -36553,6 +37615,614 @@
         },
         "tags": [
           "SaudeDoTrabalhador"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/ajustes": {
+      "get": {
+        "operationId": "LeitorController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      },
+      "put": {
+        "operationId": "LeitorController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/conta": {
+      "post": {
+        "operationId": "LeitorController_conta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/juntar": {
+      "post": {
+        "operationId": "LeitorController_juntar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/guardar": {
+      "post": {
+        "operationId": "LeitorController_guardar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandar": {
+      "post": {
+        "operationId": "LeitorController_mandar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados": {
+      "get": {
+        "operationId": "LeitorController_mandados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}/arquivo": {
+      "get": {
+        "operationId": "LeitorController_arquivoDoMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}/ler": {
+      "post": {
+        "operationId": "LeitorController_lerMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}": {
+      "delete": {
+        "operationId": "LeitorController_descartarMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/consumo": {
+      "get": {
+        "operationId": "LeitorController_consumo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/fichas": {
+      "get": {
+        "operationId": "LeitorController_fichas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/ler": {
+      "post": {
+        "operationId": "LeitorController_lerPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/ficha": {
+      "put": {
+        "operationId": "LeitorController_gravarFicha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/conferi": {
+      "post": {
+        "operationId": "LeitorController_conferi",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/encerrar": {
+      "post": {
+        "operationId": "LeitorController_encerrar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/reabrir": {
+      "post": {
+        "operationId": "LeitorController_reabrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos": {
+      "get": {
+        "operationId": "VencimentosController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      },
+      "post": {
+        "operationId": "VencimentosController_guardar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/opcoes": {
+      "get": {
+        "operationId": "VencimentosController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/precisa": {
+      "get": {
+        "operationId": "VencimentosController_precisa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      },
+      "post": {
+        "operationId": "VencimentosController_marcarPrecisa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/ler": {
+      "post": {
+        "operationId": "VencimentosController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/{id}": {
+      "get": {
+        "operationId": "VencimentosController_detalhe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      },
+      "put": {
+        "operationId": "VencimentosController_editar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      },
+      "delete": {
+        "operationId": "VencimentosController_apagar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/{id}/resolvendo": {
+      "post": {
+        "operationId": "VencimentosController_resolvendo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/{id}/renovar": {
+      "post": {
+        "operationId": "VencimentosController_renovar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/{id}/manutencao": {
+      "post": {
+        "operationId": "VencimentosController_manutencao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/{id}/arquivo": {
+      "get": {
+        "operationId": "VencimentosController_arquivo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vencimentos"
         ]
       }
     },
@@ -37534,614 +39204,6 @@
         },
         "tags": [
           "Caso"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/ajustes": {
-      "get": {
-        "operationId": "LeitorController_ajustes",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      },
-      "put": {
-        "operationId": "LeitorController_mudarAjustes",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/conta": {
-      "post": {
-        "operationId": "LeitorController_conta",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/juntar": {
-      "post": {
-        "operationId": "LeitorController_juntar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/guardar": {
-      "post": {
-        "operationId": "LeitorController_guardar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/mandar": {
-      "post": {
-        "operationId": "LeitorController_mandar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/mandados": {
-      "get": {
-        "operationId": "LeitorController_mandados",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/mandados/{id}/arquivo": {
-      "get": {
-        "operationId": "LeitorController_arquivoDoMandado",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/mandados/{id}/ler": {
-      "post": {
-        "operationId": "LeitorController_lerMandado",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/mandados/{id}": {
-      "delete": {
-        "operationId": "LeitorController_descartarMandado",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/consumo": {
-      "get": {
-        "operationId": "LeitorController_consumo",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/fichas": {
-      "get": {
-        "operationId": "LeitorController_fichas",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/papeis/{id}/ler": {
-      "post": {
-        "operationId": "LeitorController_lerPapel",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/papeis/{id}/ficha": {
-      "put": {
-        "operationId": "LeitorController_gravarFicha",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/papeis/{id}/conferi": {
-      "post": {
-        "operationId": "LeitorController_conferi",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/papeis/{id}/encerrar": {
-      "post": {
-        "operationId": "LeitorController_encerrar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/leitor/papeis/{id}/reabrir": {
-      "post": {
-        "operationId": "LeitorController_reabrir",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Leitor"
-        ]
-      }
-    },
-    "/api/v1/vencimentos": {
-      "get": {
-        "operationId": "VencimentosController_listar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      },
-      "post": {
-        "operationId": "VencimentosController_guardar",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/opcoes": {
-      "get": {
-        "operationId": "VencimentosController_opcoes",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/precisa": {
-      "get": {
-        "operationId": "VencimentosController_precisa",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      },
-      "post": {
-        "operationId": "VencimentosController_marcarPrecisa",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/ler": {
-      "post": {
-        "operationId": "VencimentosController_ler",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/{id}": {
-      "get": {
-        "operationId": "VencimentosController_detalhe",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      },
-      "put": {
-        "operationId": "VencimentosController_editar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      },
-      "delete": {
-        "operationId": "VencimentosController_apagar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/{id}/resolvendo": {
-      "post": {
-        "operationId": "VencimentosController_resolvendo",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/{id}/renovar": {
-      "post": {
-        "operationId": "VencimentosController_renovar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/{id}/manutencao": {
-      "post": {
-        "operationId": "VencimentosController_manutencao",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Vencimentos"
-        ]
-      }
-    },
-    "/api/v1/vencimentos/{id}/arquivo": {
-      "get": {
-        "operationId": "VencimentosController_arquivo",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Vencimentos"
         ]
       }
     },

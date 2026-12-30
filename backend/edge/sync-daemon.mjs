@@ -4451,6 +4451,8 @@ const SO_NUVEM = new Set([
   'pacote_volta',
   'pacote_evento',
   'pacote_pin',
+  // Um papel que vai ao escritório fora do mês (mig 642): o do acidente de trabalho. Cifrado, e só a nuvem manda.
+  'pacote_avulso',
   // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
   // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
   'repasse_99_pedido',
@@ -4603,6 +4605,18 @@ const SO_NUVEM = new Set([
   'sst_entrega',
   'sst_papel',
   'sst_marcacao',
+  // A loja e o acidente (fases SS2 a SS4, mig 642): o dia do programa de riscos, as ações com dono, a pessoa da prevenção, o aviso da vacina
+  // no mural, quem entrou na câmara fria, o texto que prometia pressa, o acidente (sem nada do que o médico escreveu), as fotos e o teto de
+  // PIN errado. O acidente é dado de saúde: não desce ao computador da loja.
+  'sst_programa',
+  'sst_acao',
+  'sst_nomeacao',
+  'sst_mural',
+  'sst_camara',
+  'sst_texto',
+  'sst_acidente',
+  'sst_foto',
+  'sst_pin',
   // O pedido pronto, o preço, o envio e a cotação (Compras e fornecedores, mig 623, @cloud-only): os ajustes, os dias de entrega de
   // cada fornecedor (fora de `fornecedor`, que sincroniza), o que a pessoa disse de cada insumo, os rascunhos, o que saiu a cada
   // fornecedor e o preço público da Conab. Só a nuvem faz a conta e manda; o pedido vira `compra_lista`, que desce para a loja como sempre.

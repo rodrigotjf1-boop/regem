@@ -52,7 +52,8 @@ export class TarefaInstanciaController {
   @RequirePerm('meu_dia')
   async findAll(@CurrentUser() user: AuthUser, @Query('data') data?: string) {
     await this.exigeAppColaborador(user);
-    return this.service.findAll(user.tenantId, data);
+    // Quem distribui as tarefas vê por que a da máquina está sem dono, e quem tem o treino.
+    return user.categoria === 'execucao' ? this.service.findAll(user.tenantId, data) : this.service.listaDeQuemDistribui(user.tenantId, data);
   }
 
   // Escalados de uma função (+setor) numa data, para escolher o responsável.

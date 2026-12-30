@@ -2,6 +2,7 @@
 // a que a porta da API devolveu num banco de teste (`pacote-contador-respostas.json`, gravada por `backend/src/modules/pacote-contador/pacote-telas-pg.spec.ts` com
 // GRAVAR_RESPOSTAS=1; ERR-1919). Aqui só se escolhe qual delas vale, se guarda o que mudou para a leitura seguinte e se confere o que a tela mandou, na ordem do serviço. O que
 // ninguém gravou não é inventado: fica em `desconhecidos`, e o roteiro reprova. Nada é de verdade: nem as pessoas, nem as lojas, nem o escritório.
+// O papel que a loja manda fora do mês (mig 642) usa a mesma página: as respostas dele são as de `papel-avulso-respostas.json`, gravadas por `pacote-avulso-pg.spec.ts`.
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { responder, tokenFalso } from './comum.mjs';
@@ -16,7 +17,10 @@ const andar = (v, trocar, chave = '') =>
 // O prazo dos códigos do contato novo sai do relógio do banco, que não parou junto com o do teste.
 const PRAZO = '2027-01-07T12:00:00.000Z';
 const comPrazo = (k, v) => (k === 'esperaAte' && v ? PRAZO : v?.tipo === 'contato' ? { ...v, valeAte: PRAZO } : v);
-export const R = andar(JSON.parse(readFileSync(new URL('./pacote-contador-respostas.json', import.meta.url), 'utf8')), comPrazo);
+const gravadas = (arquivo) => JSON.parse(readFileSync(new URL(`./${arquivo}`, import.meta.url), 'utf8'));
+export const R = andar(gravadas('pacote-contador-respostas.json'), comPrazo);
+/** As do papel avulso. */
+export const P = gravadas('papel-avulso-respostas.json');
 
 export const [MES, NOVEMBRO, OUTUBRO] = ['2026-12', '2026-11', '2026-10'];
 export const PIN = '730951';
@@ -47,7 +51,7 @@ class Recusa extends Error {
     this.corpo = { statusCode: status, ...corpo };
   }
 }
-const recusa = (nome) => new Recusa(R[`recusa · ${nome}`]);
+const recusa = (nome, de = R) => new Recusa(de[`recusa · ${nome}`]);
 
 // ── em que pé está o mês ────────────────────────────────────────────────────────────────────────────
 const falta = {
@@ -89,6 +93,14 @@ export function filtrar(partes, { situacao = '', busca = '', lado = '' } = {}) {
   return { contagens, partes: situacao ? cabem.filter((p) => p.situacao === situacao) : cabem };
 }
 
+/** As duas coisas que um endereço `/k/` abre, pelas mesmas portas: as respostas de cada uma, onde vem o que ela mostra e o nome de cada desfecho. */
+const LINKS = {
+  mes: { de: R, tipo: 'mes', dentro: 'pagina', parou: 'página · parou', pediu: 'feito · pediu outro link', jaPediu: 'página · venceu, já pediu', recebi: 'página · recebi' },
+  papel: { de: P, tipo: 'avulso', dentro: 'papel', parou: 'papel · parou', pediu: 'papel · pediu outro link', jaPediu: 'papel · venceu, já pediu', recebi: 'papel · recebi' },
+};
+/** O endereço de um papel avulso, no lugar do de um mês. */
+export const DO_PAPEL = { que: 'papel', link: 'papel · código', codigo: 'papel · código a caminho', aberta: 'papel · aberta' };
+
 // ── o estado ────────────────────────────────────────────────────────────────────────────────────────
 export function servidor(campos = {}) {
   return {
@@ -101,8 +113,8 @@ export function servidor(campos = {}) {
     paginas: 1,
     /** A última coisa antes de responder: nomes compridos, milhões. */
     trocar: (corpo) => corpo,
-    /** O que a página do escritório tem: o link, o código e a página aberta, pelo nome da resposta. */
-    k: { link: 'página · código', codigo: 'página · código a caminho', aberta: 'página · aberta', cedo: false, erros: 0, sessao: null, caiu: false, pagina: null, ...campos.k },
+    /** O que a página do escritório tem: de que é o endereço, o link, o código e a página aberta, pelo nome da resposta. */
+    k: { que: 'mes', link: 'página · código', codigo: 'página · código a caminho', aberta: 'página · aberta', cedo: false, erros: 0, sessao: null, caiu: false, pagina: null, ...campos.k },
     falhas: [], atrasos: {}, pedidos: [], envios: [], outros: [], desconhecidos: [], doPresidente: [], feitos: new Map(), repetidos: 0,
     /** O que a página do escritório pediu levando o login do Regem que estava no aparelho: nunca pode ter nada. */
     comLogin: [],
@@ -302,35 +314,40 @@ function daPagina(S, metodo, caminho, corpo, sessao) {
   const { k } = S;
   const [endereco, acao, id] = caminho.split('/').slice(1);
   if (endereco !== ENDERECO || !k.link) throw recusa('link vencido');
+  const { de, tipo, dentro, ...nomes } = LINKS[k.que];
   const aberta = !!sessao && sessao === k.sessao && !k.caiu;
   const comSessao = (fazer) => {
-    if (!aberta) throw recusa('sessão vencida');
+    if (!aberta) throw recusa('sessão vencida', de);
     return fazer();
   };
   const anotar = (nome) => {
-    k.pagina = R[nome].pagina;
-    return R[nome];
+    k.pagina = de[nome][dentro];
+    return de[nome];
   };
+  /** Do papel não se pergunta nem se baixa: a tela nem oferece, e quem pedisse ficaria em `desconhecidos`. */
+  if (k.que === 'papel' && !['', 'codigo', 'abrir', 'outro-link', 'recebi'].includes(acao ?? '')) return undefined;
   switch (`${metodo} ${acao ?? ''}`) {
     case 'GET ':
-      return aberta ? { tipo: 'mes', estado: 'aberta', pagina: k.pagina } : R[k.link];
+      return aberta ? { tipo, estado: 'aberta', [dentro]: k.pagina } : de[k.link];
     case 'POST codigo':
-      if (k.cedo) throw recusa('outro código cedo');
-      return R[k.codigo];
+      // O link que parou depois de a página abrir: a recusa diz que ele não abre, e a página lê de novo.
+      if (k.que === 'papel' && de[k.link].estado !== 'codigo') throw recusa('o link não abre mais', de);
+      if (k.cedo) throw recusa('outro código cedo', de);
+      return de[k.codigo];
     case 'POST abrir':
       if (corpo.codigo !== CODIGO) {
         k.erros += 1;
-        if (k.erros < 5) throw recusa('código errado');
-        k.link = 'página · parou';
-        throw recusa('o código parou o link');
+        if (k.erros < 5) throw recusa('código errado', de);
+        k.link = nomes.parou;
+        throw recusa('o código parou o link', de);
       }
-      Object.assign(k, { sessao: R[k.aberta].sessao, caiu: false, pagina: k.pagina ?? R[k.aberta].pagina });
-      return { ...R[k.aberta], pagina: k.pagina };
+      Object.assign(k, { sessao: de[k.aberta].sessao, caiu: false, pagina: k.pagina ?? de[k.aberta][dentro] });
+      return { ...de[k.aberta], [dentro]: k.pagina };
     case 'POST outro-link':
-      k.link = 'página · venceu, já pediu';
-      return R['feito · pediu outro link'];
+      k.link = nomes.jaPediu;
+      return de[nomes.pediu];
     case 'POST recebi':
-      return comSessao(() => anotar(k.aberta === 'página · com a correção' ? 'página · recebi a correção' : 'página · recebi'));
+      return comSessao(() => anotar(k.aberta === 'página · com a correção' ? 'página · recebi a correção' : nomes.recebi));
     case 'POST pergunta':
       return comSessao(() => umaVez(S, corpo, () => anotar('página · pergunta')));
     case 'GET arquivos':
@@ -350,7 +367,8 @@ function daPagina(S, metodo, caminho, corpo, sessao) {
 const COMPRIDOS = [
   ['Rita Moraes', 'Rita de Cássia Moraes Albuquerque de Vasconcelos'], ['Paulo Siqueira', 'Paulo Henrique Siqueira do Nascimento Filho'], ['Ivo Braga', 'Ivo Sebastião Braga de Almeida Figueiredo'],
   ['Marina Alves', 'Marina Aparecida Alves de Oliveira Bittencourt'], ['Loja Centro', 'Loja Centro Comercial Praia Grande'], ['Loja Norte', 'Loja Norte do Aeroporto Internacional'],
-  ['Burger da Praça', 'Burger da Praça Comércio de Alimentos e Bebidas'], ['@contabilhorizonte.exemplo', '.departamento.fiscal@escritoriodecontabilidadehorizonte.exemplo'],
+  ['Burger da Praça', 'Burger da Praça Comércio de Alimentos e Bebidas'], ['Rede de Teste', 'Rede de Teste Comércio de Alimentos e Bebidas'],
+  ['https://exemplo.invalid', `https://exemplo.invalid/${'umenderecosemondequebrar'.repeat(6)}`], ['@contabilhorizonte.exemplo', '.departamento.fiscal@escritoriodecontabilidadehorizonte.exemplo'],
   // No nome do arquivo, a loja vai sem o "Loja" (`nomesDeArquivo`, no servidor).
   ['notas-emitidas-centro.zip', 'notas-emitidas-centro-comercial-praia-grande.zip'], ['ponto-centro.pdf', 'ponto-centro-comercial-praia-grande.pdf'],
 ];
@@ -399,7 +417,7 @@ async function atender(route, S) {
     // `aplica`: o servidor fez, e a resposta se perdeu no caminho.
     if (falha?.aplica) fazer();
     if (falha?.semRede) return await route.abort('connectionfailed');
-    if (falha) return await responder(route, { statusCode: falha.status, message: 'Internal server error', ...falha.corpo }, falha.status);
+    if (falha) return await responder(route, { statusCode: falha.status, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.', ...falha.corpo }, falha.status);
     const r = fazer();
     if (r instanceof Arquivo) {
       const disposicao = `attachment; filename="${r.nome}"; filename*=UTF-8''${encodeURIComponent(r.nome)}`;

@@ -1,4 +1,5 @@
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
+import { contaUmAcidente } from '../saude-trabalho/conta-acidente';
 import { pareceSegredo } from './mister-agente.regras';
 
 // O "FICA DE OLHO" E O LEMBRETE (versão 4, fase M4d, mig 452; protótipo `mockups/regem-mister-jeito-memoria.html`, aprovado
@@ -50,13 +51,18 @@ export function lerQuando(texto: unknown, agora: Date): { quando: Date } | { err
   return { quando };
 }
 
-/** O texto do lembrete: uma linha, até 200 letras, sem link e sem segredo. */
-export function conferirTextoDoLembrete(texto: unknown): { texto: string } | { erro: string } {
+/** Quem se machucou não fica num lembrete: a pessoa continua podendo lembrar do que tem a fazer. */
+export const LEMBRETE_SEM_O_ACIDENTE =
+  'O lembrete não guarda o que houve com alguém, e o prazo de um acidente de trabalho já tem o aviso dele. Dá para lembrar sem dizer o que foi: "ligar para o contador".';
+
+/** O texto do lembrete: uma linha, até 200 letras, sem link e sem segredo. `semAcidente`: a saúde e segurança está ligada. */
+export function conferirTextoDoLembrete(texto: unknown, { semAcidente = false } = {}): { texto: string } | { erro: string } {
   const t = String(texto ?? '').replace(/\s+/g, ' ').trim();
   if (!t) return { erro: 'Diga do que é para lembrar.' };
   if (t.length > ROTULO_DO_VIGIA_MAX) return { erro: `O lembrete cabe em ${ROTULO_DO_VIGIA_MAX} letras.` };
   if (/https?:\/\/|www\./i.test(t)) return { erro: 'O lembrete não guarda link.' };
   if (pareceSegredo(t) || /\b(senha|pin)\b/i.test(t)) return { erro: 'O lembrete não guarda senha, PIN ou código.' };
+  if (semAcidente && contaUmAcidente(t)) return { erro: LEMBRETE_SEM_O_ACIDENTE };
   return { texto: t };
 }
 

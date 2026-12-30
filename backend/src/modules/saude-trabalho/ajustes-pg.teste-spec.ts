@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
+import { servicoDaEquipe } from './acidente-pg.teste-spec';
 import { codigos, recusou, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { AJUSTES_DE_FABRICA, DE_FABRICA } from './regras-da-saude';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
-import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -29,6 +29,30 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
       expect((await ajustes().salvar(p, corpo)).repetido).toBe(true);
       expect(await banco.naTrilha('ajustes')).toBe(antes + 1);
       expect((await q(`select lembrar, avisar, atualizado_por_nome as quem from sst_ajuste where tenant_id = $1`, [T]))[0]).toEqual({ lembrar: true, avisar: '30_7', quem: 'Paula Presidente' });
+    });
+
+    it('os da loja e do acidente: nascem ligados, cada um muda sozinho, e o canal aceita ficar vazio de novo', async () => {
+      const p = await banco.usuario(T, 'Paula Presidente', 'presidente', null);
+      let { versao } = await ajustes().ler(p);
+      for (const muda of [{ maquinaSoTreinado: false }, { lembrarPausa: false }, { gerenteVeAcidentes: false }, { segurarPressa: false }, { canalDenuncia: 'canal.example/bar-do-teste' }, { canalDenuncia: null }]) {
+        const antes = (await ajustes().ler(p)).valores;
+        const r = await ajustes().salvar(p, { versao, ...muda });
+        expect([r.repetido, r.ajustes.valores]).toEqual([false, { ...antes, ...muda }]);
+        versao = r.ajustes.versao;
+      }
+      for (const canalDenuncia of ['x', ' com espaço', 'a<b>c', 7]) expect((await recusou(ajustes().salvar(p, { versao, canalDenuncia })))[1]).toBe('CORPO_INVALIDO');
+    });
+
+    it('o prazo de comunicar um acidente nasce ligado, e se muda no Mister: aqui só se lê', async () => {
+      const p = await banco.usuario(T, 'Paula Presidente', 'presidente', null);
+      const lido = async () => (await ajustes().ler(p)).prazoDoAcidente;
+      const onde = { texto: 'Mister › Avisos e relatórios', rota: '/mister?parte=avisos' };
+      expect(await lido()).toEqual({ texto: 'Ligado', onde });
+      await banco.novo('mister_aviso_regra', { tenant_id: T2, tipo: 'saude_acidente', ligado: false });
+      await banco.novo('mister_aviso_regra', { tenant_id: T, tipo: 'saude_lembrete', ligado: false });
+      expect(await lido()).toEqual({ texto: 'Ligado', onde });
+      await banco.novo('mister_aviso_regra', { tenant_id: T, tipo: 'saude_acidente', ligado: false });
+      expect(await lido()).toEqual({ texto: 'Desligado', onde });
     });
 
     it('dois aparelhos com a mesma tela aberta: vale o primeiro, e o segundo recebe como ficou, sem gravar por cima', async () => {
@@ -115,7 +139,7 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
       const [barman, pizzaiolo] = [await banco.funcao(T, 'Barman'), await banco.funcao(T, 'Pizzaiolo')];
       const primeiras = async () => (await grupos().ler(p)).funcoes.slice(0, 2).map((f) => [f.nome, f.grupo, f.pessoas]);
       expect(await primeiras()).toEqual([['Barman', null, 2], ['Pizzaiolo', null, 1]]);
-      const lista = async () => (await new SaudeTrabalhoService(banco.db).lista(p, null, {})).pede.map((x) => `${x.titulo} | ${x.texto}`);
+      const lista = async () => (await servicoDaEquipe(banco).lista(p, null, {})).pede.map((x) => `${x.titulo} | ${x.texto}`);
       expect(await lista()).toContain('Falta dizer o grupo de 2 funções | Barman e Pizzaiolo. É ele que diz o exame, os treinos e o equipamento');
 
       const corpo = { funcoes: [{ id: barman, grupo: 'salao' }, { id: pizzaiolo.toUpperCase(), grupo: 'cozinha' }] };
@@ -156,7 +180,7 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
       expect([r.repetido, r.grupo]).toMatchObject([false, { meses: 6, origem: 'programa', maquinas: ['moedor', 'serra_fita'], equipamento: ['Luva térmica', 'Avental', 'Touca'] }]);
       expect((await grupos().mudar(p, 'cozinha', { ...corpo, maquinas: ['moedor', 'serra_fita'] })).repetido).toBe(true);
 
-      const servico = new SaudeTrabalhoService(banco.db);
+      const servico = servicoDaEquipe(banco);
       const naLista = (await servico.lista(p, null, {})).cadaFuncao[0];
       expect(naLista).toMatchObject({ selo: 'Exame a cada 6 meses', deOnde: 'Do programa de riscos', maquinas: ['Moedor de carne', 'Serra fita'], equipamento: ['Luva térmica', 'Avental', 'Touca'] });
       const bia = await servico.gaveta(p, null, gente.bia);

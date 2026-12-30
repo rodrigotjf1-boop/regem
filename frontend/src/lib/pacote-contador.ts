@@ -271,10 +271,34 @@ export type PaginaDoEscritorio = {
   perguntas: { texto: string; em: string; resposta: string | null; respondidaEm: string | null }[];
 };
 export type PaginaAberta = { tipo: 'mes'; estado: 'aberta'; pagina: PaginaDoEscritorio };
-export type NaPagina = ConferenciaNaPagina | LinkNaPagina | PaginaAberta;
 /** `sessao` volta em cada pedido, no cabeçalho. Ela mora só na memória da aba. */
 export type Aberta = { sessao: string; ate: string; pagina: PaginaDoEscritorio };
 export type Anotado = { frase: string; pagina: PaginaDoEscritorio };
+
+/** `desfeito`: a loja cancelou o papel, e não há outro para pedir. */
+export type EstadoDoPapel = LinkNaPagina['estado'] | 'desfeito';
+/** O papel que a loja mandou fora do pacote do mês (mig 642). Antes do código, só de que loja veio. */
+export type LinkDoPapel = Omit<LinkNaPagina, 'tipo' | 'mes' | 'estado'> & { tipo: 'avulso'; estado: EstadoDoPapel };
+export type PapelNaPagina = {
+  empresa: string;
+  topo: string;
+  valeAte: string;
+  /** Até quando resolver e, depois do toque, a confirmação. */
+  faixas: Topo[];
+  titulo: string;
+  /** De outra pessoa: só como texto, com as quebras de linha dela. */
+  texto: string;
+  mandado: string;
+  recibo: { rotulo: 'Recebi' | null; confirmouEm: string | null };
+};
+export type PapelAberto = { tipo: 'avulso'; estado: 'aberta'; papel: PapelNaPagina };
+export type AbertaComPapel = { sessao: string; ate: string; papel: PapelNaPagina };
+export type AnotadoNoPapel = { frase: string; papel: PapelNaPagina };
+
+export type NaPagina = ConferenciaNaPagina | LinkNaPagina | PaginaAberta | LinkDoPapel | PapelAberto;
+/** O que o código e o "Recebi" devolvem vira a página aberta: o mês, ou o papel. */
+export const abertaCom = (r: { pagina: PaginaDoEscritorio } | { papel: PapelNaPagina }): PaginaAberta | PapelAberto =>
+  'papel' in r ? { tipo: 'avulso', estado: 'aberta', papel: r.papel } : { tipo: 'mes', estado: 'aberta', pagina: r.pagina };
 
 // ─────────────────────────────── a porta ───────────────────────────────
 

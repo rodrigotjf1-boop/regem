@@ -147,7 +147,15 @@ descrever('códigos e PIN: o teto vale com pedidos em paralelo (Postgres real)',
 
   it('código do cadastro: o código certo duas vezes ao mesmo tempo cria UMA conta', async () => {
     const { email, cnpj } = await pendente('777777');
-    const r = await Promise.allSettled([auth.verificarCadastro(email, '777777'), auth.verificarCadastro(email, '777777')]);
+    // As duas leem o pendente antes de qualquer uma gravar. Sem isto, com o banco ocupado, a segunda só chegava depois de a primeira
+    // terminar, e a recusa era outra: o teste passava por sorte (ERR-2098).
+    const desfazer = juntarNaGravacao(pool, 'cadastro_pendente', 2);
+    let r: PromiseSettledResult<unknown>[];
+    try {
+      r = await Promise.allSettled([auth.verificarCadastro(email, '777777'), auth.verificarCadastro(email, '777777')]);
+    } finally {
+      desfazer();
+    }
     const certas = r.filter((x) => x.status === 'fulfilled') as PromiseFulfilledResult<any>[];
     const recusadas = r.filter((x) => x.status === 'rejected') as PromiseRejectedResult[];
     expect(certas).toHaveLength(1);
@@ -157,6 +165,39 @@ descrever('códigos e PIN: o teto vale com pedidos em paralelo (Postgres real)',
     expect(await q(`select 1 from empresa where cnpj = $1`, [cnpj])).toHaveLength(1);
     expect(await q(`select 1 from colaborador where email = $1`, [email])).toHaveLength(1);
     expect(await q(`select 1 from cadastro_pendente where email = $1`, [email])).toHaveLength(0);
+  });
+
+  it('código do cadastro: quem esperou a outra confirmação terminar lê que a conta já existe, e não "refaça o cadastro"', async () => {
+    const { email } = await pendente('888888');
+    const outra = await pool.connect();
+    let segunda: Promise<any>;
+    try {
+      // A outra confirmação, no meio da transação dela: já gastou o pendente e criou a conta, e ainda não gravou.
+      const [{ pid }] = (await outra.query('select pg_backend_pid() as pid')).rows;
+      await outra.query('begin');
+      await outra.query(`delete from cadastro_pendente where email = $1`, [email]);
+      const t = randomUUID();
+      await outra.query(`insert into empresa (id, nome) values ($1, 'Empresa de teste do segundo toque')`, [t]);
+      const [{ id: funcao }] = (await outra.query(`insert into funcao (tenant_id, nome, categoria) values ($1, 'Presidente', 'presidente') returning id`, [t])).rows;
+      await outra.query(`insert into colaborador (tenant_id, nome, funcao_id, email) values ($1, 'Pessoa de teste', $2, $3)`, [t, funcao, email]);
+      segunda = auth.verificarCadastro(email, '888888').catch((e) => e);
+      // Só solta quando a segunda estiver presa atrás desta conexão (V72).
+      for (let i = 0; ; i++) {
+        const [{ n }] = await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]);
+        if (n) break;
+        if (i > 400) throw new Error('a segunda confirmação não ficou esperando pela primeira');
+        await new Promise((ok) => setTimeout(ok, 15));
+      }
+      await outra.query('commit');
+    } catch (e) {
+      await outra.query('rollback').catch(() => {});
+      throw e;
+    } finally {
+      outra.release();
+    }
+    const recusa = await segunda;
+    expect(recusa).toBeInstanceOf(ConflictException);
+    expect(recusa.message).toBe('Este cadastro já foi concluído. Faça login.');
   });
 
   it('reenvio: três ao mesmo tempo mandam UM código; os outros esperam o minuto', async () => {
