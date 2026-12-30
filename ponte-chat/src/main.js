@@ -21,7 +21,9 @@
 //  • (v0.7, Etapa 4b) com "Responder pela 99 neste PC" ligado (desde a 0.7.8 vem ligado com a 99 aberta — ERR-543;
 //    desmarcar = só ler), ENVIA pela 99 o que a nuvem enfileira
 //    (avisos, robô, equipe): busca o pedido, abre a conversa com clique de mouse pelo depurador, confere o número duas
-//    vezes, escreve, aperta o "Enviar" da conversa e confirma pela resposta da 99 — `envio-99.js`; a mesma fila de saída.
+//    vezes, escreve, aperta o "Enviar" da conversa e confirma pela resposta da 99 — `envio-99.js`; a mesma fila de saída;
+//  • (0.8.2) acompanha as PÁGINAS do iFood e da 99: a que não abriu (sem internet, em branco, travou) é tentada de novo sem
+//    parar, e a ponte diz "não abriu" em vez de "sem login" — `pagina-do-portal.js`.
 
 // Aberto do terminal do VS Code, o Electron herda ELECTRON_RUN_AS_NODE e roda como Node puro (ERR-363): reabre sem ela.
 if (process.env.ELECTRON_RUN_AS_NODE) {
@@ -53,6 +55,7 @@ const { Saida } = require('./saida');
 const { INSTALAR_VIGIA, ESTADO_DA_TELA, ABRIR_PEDIDOS, avaliarTela, deveVoltarAoQuadro, mexeuDesde } = require('./tela-livre');
 const local = require('./estado-local');
 const loginDoIfood = require('./login-do-ifood');
+const { PaginaDoPortal, prazosNaEscala, fraseDoMotivo } = require('./pagina-do-portal');
 const { pesoDasMetricas } = require('./peso');
 
 const GESTOR = process.env.REGEM_PONTE_GESTOR || 'https://gestordepedidos.ifood.com.br/';
@@ -76,6 +79,10 @@ const LOGADA_99_MS = Number(process.env.REGEM_PONTE_99_LOGADA_MS) || 5 * 60 * 10
 // 0.7.8: o iFood sem login — chama a pessoa depois de 1 min sem login e insiste a cada 10 min (a prova de tela encurta)
 const LOGIN_CONFIRMAR_MS = Number(process.env.REGEM_PONTE_LOGIN_CONFIRMAR_MS) || loginDoIfood.CONFIRMAR_MS;
 const LOGIN_REPETIR_MS = Number(process.env.REGEM_PONTE_LOGIN_REPETIR_MS) || loginDoIfood.REPETIR_MS;
+// 0.8.2: a página do portal que não abre é tentada de novo (a prova encurta os prazos); quem mexeu na janela há menos de
+// USO_MS ainda pode estar nela: a ponte não recarrega
+const PRAZOS_DA_PAGINA = prazosNaEscala(process.env.REGEM_PONTE_PAGINA_ESCALA);
+const USO_MS = 5 * 60 * 1000;
 const ICONE = path.join(__dirname, '..', 'assets', 'regem.ico');
 
 app.setName('Regem Ponte do chat');
@@ -101,8 +108,13 @@ if (!app.requestSingleInstanceLock()) {
     pausadaEm: cfg.pausadaEm(),
   };
   let gestor = null;
+  let paginaIfood = null; // a página do Gestor: abriu? (0.8.2)
   let janela99 = null; // o portal da 99 (4a), com a conta principal da loja (0.7.3)
   let leitor99 = null;
+  let pagina99 = null;
+  // desde quando a internet da loja responde, medida pela conversa com a nuvem; null = a última chamada ficou sem resposta.
+  // Pelo relógio do processo, que não anda para trás quando o Windows acerta a hora (V144).
+  let redeBoaDesde = 0;
   let janelaDoEstado = null;
   let pareamento = null;
   let testeEnvio = null;
@@ -153,8 +165,14 @@ if (!app.requestSingleInstanceLock()) {
   function textoDaSituacao() {
     if (SO_OBSERVAR) return 'Só observando (sem nuvem) — diagnóstico ligado';
     if (!cfg.credencial()) return 'Falta parear este PC';
-    const da99 = !cfg.usar99() ? '' : !estado.logadoNa99 ? ' · 99: sem login' : cfg.responder99() ? ' · 99: lê e responde' : ' · 99: lendo';
-    const ifood = `${estado.logadoNoIfood ? 'iFood: logado' : 'iFood: entre com o login da loja'}${da99}`;
+    const da99 = !cfg.usar99()
+      ? ''
+      : !estado.logadoNa99
+        ? ` · 99: ${local.semChat(situacaoDa(pagina99), 'sem login')}`
+        : cfg.responder99()
+          ? ' · 99: lê e responde'
+          : ' · 99: lendo';
+    const ifood = `${estado.logadoNoIfood ? 'iFood: logado' : `iFood: ${local.semChat(situacaoDa(paginaIfood), 'entre com o login da loja')}`}${da99}`;
     if (estado.pausadaEm) return `PAUSADA neste PC desde ${local.hora(estado.pausadaEm)} · ${ifood}`;
     const n = {
       ok: estado.ligada ? (estado.papel === 'responde' ? 'ponte ligada · este PC responde' : 'ponte ligada · este PC é reserva') : 'ponte DESLIGADA nos ajustes do Regem',
@@ -192,6 +210,8 @@ if (!app.requestSingleInstanceLock()) {
       pausadaEm: estado.pausadaEm,
       usar99: cfg.usar99(),
       responder99: cfg.responder99(),
+      paginaIfood: situacaoDa(paginaIfood),
+      pagina99: situacaoDa(pagina99),
       saida: saida ? { situacao: saida.situacao, enviadas: saida.enviadas } : null,
       saida99: saida99 && cfg.responder99() ? { situacao: saida99.situacao, enviadas: saida99.enviadas } : null,
       abrir: { exe: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] },
@@ -213,7 +233,9 @@ if (!app.requestSingleInstanceLock()) {
     const sit = textoDaSituacao();
     if (gestor && !gestor.isDestroyed()) gestor.setTitle(`Regem · Ponte do chat — ${sit}`);
     if (janela99 && !janela99.isDestroyed())
-      janela99.setTitle(`Regem · Ponte do chat — 99 (conta principal da loja; a 99 fica aberta só aqui) — ${estado.logadoNa99 ? 'lendo o chat' : 'sem login'}`);
+      janela99.setTitle(
+        `Regem · Ponte do chat — 99 (conta principal da loja; a 99 fica aberta só aqui) — ${estado.logadoNa99 ? 'lendo o chat' : local.semChat(situacaoDa(pagina99), 'sem login')}`,
+      );
     publicarEstado();
     if (!bandeja) return;
     bandeja.setToolTip(`Regem · Ponte do chat\n${sit}`.slice(0, 127));
@@ -247,6 +269,8 @@ if (!app.requestSingleInstanceLock()) {
 
   function tratarClassificacao(c) {
     estado.nuvem = c;
+    if (c === 'rede') redeBoaDesde = null;
+    else if (redeBoaDesde === null) redeBoaDesde = performance.now();
     if (c === 'revogado') {
       cfg.esquecerPareamento();
       fila.esvaziar();
@@ -280,6 +304,66 @@ if (!app.requestSingleInstanceLock()) {
     const naTela = /(^|\.)99app\.com$/i.test(u.hostname) || Boolean(process.env.REGEM_PONTE_99);
     const ultimo = leitor99.ultimoPolling();
     return naTela && ultimo > 0 && Date.now() - ultimo <= LOGADA_99_MS;
+  }
+
+  // ---------- as páginas do iFood e da 99 (0.8.2 — a regra em `pagina-do-portal.js`) ----------
+
+  const situacaoDa = (pagina) => (pagina ? pagina.situacao() : null);
+  const naoAbriu = (pagina) => !!pagina && pagina.situacao().estado === 'nao_abriu';
+
+  /**
+   * Acompanha a página de um portal enquanto a janela existir: aqui só se anota e se mostra o que ela decide.
+   * @param {{ canal: string, endereco: string, nome: string, de: string, escuta: () => object | null, emUso: () => Promise<boolean> }} o
+   */
+  function acompanharPagina(janela, { canal, endereco, nome, de, escuta, emUso }) {
+    return new PaginaDoPortal(janela.webContents, {
+      endereco,
+      nome,
+      emUso,
+      prazos: PRAZOS_DA_PAGINA,
+      // Só abre o portal depois de a escuta da rede estar ligada (ERR-376: conexão do chat aberta antes dela passava sem ser
+      // lida). A escuta só termina de ligar com uma página carregada: antes da primeira vez, uma página em branco.
+      preparar: async (primeira) => {
+        if (primeira) await janela.loadURL('about:blank');
+        const l = escuta();
+        await Promise.race([l && l.pronto, new Promise((r) => setTimeout(r, 3000))]);
+      },
+      aoTrocarDePagina: () => {
+        const l = escuta();
+        if (l) l.esquecerConexoes();
+      },
+      aoMudar: (agora, antes) => {
+        const anotar = (ev) => {
+          if (diagnostico) diagnostico.anotar({ canal, ...ev });
+        };
+        if (agora.estado === 'nao_abriu') {
+          anotar({ ev: 'pagina_nao_abriu', motivo: agora.motivo, codigo: agora.codigo });
+          registrarErro(`a página ${de} não abriu (${fraseDoMotivo(agora.motivo)}): a ponte tenta de novo sozinha`);
+        } else if (agora.estado === 'aberta' && antes.estado === 'nao_abriu') {
+          anotar({ ev: 'pagina_abriu', depoisMs: Math.round(antes.haMs), tentativas: agora.tentativas });
+          registrarErro(`a página ${de} abriu`);
+        } else if (agora.motivo === 'chat_nao_voltou') {
+          anotar({ ev: 'pagina_recarregada', motivo: agora.motivo });
+          registrarErro(`o chat ${de} caiu e não voltou: a página foi recarregada`);
+        } else atualizarBandeja();
+      },
+    });
+  }
+
+  /** A cada sinal de vida: a página que perdeu o chat, a que ficou em branco e a internet que voltou. */
+  function conferirPaginas() {
+    // sem falar com a nuvem (só observar, sem pareamento), não se sabe da internet: vale como boa
+    const semMedida = SO_OBSERVAR || !cfg.credencial();
+    const redeBoaHaMs = semMedida ? Infinity : redeBoaDesde === null ? 0 : Math.max(1, performance.now() - redeBoaDesde);
+    if (paginaIfood) paginaIfood.conferir({ logado: logadoNoIfood(), redeBoaHaMs });
+    if (pagina99) pagina99.conferir({ logado: logadoNa99(), redeBoaHaMs });
+  }
+
+  /** Desde quando há uma página do iFood onde entrar (0 = não há: não se pede o login); sem a janela, o chamado é que a abre. */
+  function podeLogarDesde() {
+    const s = situacaoDa(paginaIfood);
+    if (!s) return undefined;
+    return s.estado === 'aberta' ? Date.now() - s.haMs : 0;
   }
 
   /**
@@ -327,7 +411,18 @@ if (!app.requestSingleInstanceLock()) {
       if (diagnostico) diagnostico.anotar({ ev: 'login_ifood', logado: false });
     }
     const motivo = loginDoIfood.motivoParaChamar(
-      { agora, logado: false, semLoginDesde, chamouEm: chamouParaOLoginEm, jaEsteveLogado, pareada: !!cfg.credencial(), pausada: !!estado.pausadaEm, ligada: estado.ligada, soObservar: SO_OBSERVAR },
+      {
+        agora,
+        logado: false,
+        semLoginDesde,
+        podeLogarDesde: podeLogarDesde(),
+        chamouEm: chamouParaOLoginEm,
+        jaEsteveLogado,
+        pareada: !!cfg.credencial(),
+        pausada: !!estado.pausadaEm,
+        ligada: estado.ligada,
+        soObservar: SO_OBSERVAR,
+      },
       { confirmarMs: LOGIN_CONFIRMAR_MS, repetirMs: LOGIN_REPETIR_MS },
     );
     if (motivo) chamarParaOLogin(motivo);
@@ -337,10 +432,17 @@ if (!app.requestSingleInstanceLock()) {
     estado.logadoNoIfood = logadoNoIfood();
     estado.logadoNa99 = logadoNa99();
     const cred = cfg.credencial();
-    if (SO_OBSERVAR || !cred) return atualizarBandeja();
+    if (SO_OBSERVAR || !cred) {
+      conferirPaginas();
+      return atualizarBandeja();
+    }
     const r = await nuvem.estado(cred, {
-      // a 99: "lendo" (a nuvem não põe este PC para responder pela 99) até a pessoa ligar "Responder pela 99 neste PC" (4b)
-      plataformas: { ifood: { logado: estado.logadoNoIfood }, '99food': { logado: estado.logadoNa99 && cfg.responder99(), lendo: estado.logadoNa99 } },
+      // a 99: "lendo" (a nuvem não põe este PC para responder pela 99) até a pessoa ligar "Responder pela 99 neste PC" (4b).
+      // A página que não abriu vai junto (0.8.2): o aviso do Regem diz isso, e não "sem login"
+      plataformas: {
+        ifood: { logado: estado.logadoNoIfood, ...(naoAbriu(paginaIfood) ? { pagina: 'nao_abriu' } : {}) },
+        '99food': { logado: estado.logadoNa99 && cfg.responder99(), lendo: estado.logadoNa99, ...(naoAbriu(pagina99) ? { pagina: 'nao_abriu' } : {}) },
+      },
       versao: app.getVersion(),
       maquina: os.hostname(),
       // pausada aqui: a nuvem passa a vez para a reserva e as telas dizem "pausada neste PC" (mig 368)
@@ -355,13 +457,15 @@ if (!app.requestSingleInstanceLock()) {
       if (antes && !estado.ligada) fila.esvaziar(); // desligada: nada de conversa de cliente guardada aqui
     }
     tratarClassificacao(c);
-    conferirLoginDoIfood(); // depois da resposta da nuvem: só chama a pessoa com a ponte ligada nos ajustes
+    conferirPaginas(); // depois da resposta da nuvem: ela diz se há internet
+    conferirLoginDoIfood(); // e só chama a pessoa com a ponte ligada nos ajustes
   }
 
   function abrirGestor() {
     if (gestor && !gestor.isDestroyed()) {
       gestor.show();
       gestor.focus();
+      if (paginaIfood) paginaIfood.tentarAgora(); // a página que não abriu não espera a próxima tentativa
       return gestor;
     }
     gestor = new BrowserWindow({
@@ -425,18 +529,15 @@ if (!app.requestSingleInstanceLock()) {
         gestor.hide();
       }
     });
-    // Só abre o Gestor depois de a escuta da rede estar ligada (ERR-376: conexão do chat aberta antes dela passava sem
-    // ser lida). A escuta só termina de ligar com uma página carregada: primeiro uma página em branco, depois o Gestor.
-    const janela = gestor;
-    (async () => {
-      try {
-        await janela.loadURL('about:blank');
-        await Promise.race([leitor && leitor.pronto, new Promise((r) => setTimeout(r, 3000))]);
-        if (!janela.isDestroyed()) await janela.loadURL(GESTOR);
-      } catch (e) {
-        registrarErro(`não abriu o Gestor: ${e && e.message}`);
-      }
-    })();
+    paginaIfood = acompanharPagina(gestor, {
+      canal: 'ifood',
+      endereco: GESTOR,
+      nome: 'o iFood',
+      de: 'do iFood',
+      escuta: () => leitor,
+      emUso: async () => ocupadoNoGestor || pessoaMexeuDesde(Date.now() - USO_MS),
+    });
+    paginaIfood.abrir();
     atualizarBandeja();
     return gestor;
   }
@@ -451,6 +552,7 @@ if (!app.requestSingleInstanceLock()) {
     if (janela99 && !janela99.isDestroyed()) {
       janela99.show();
       janela99.focus();
+      if (pagina99) pagina99.tentarAgora();
       return { ok: true };
     }
     if (!cfg.usar99()) {
@@ -520,23 +622,26 @@ if (!app.requestSingleInstanceLock()) {
         janela.hide();
       }
     });
+    const pagina = acompanharPagina(janela, {
+      canal: '99food',
+      endereco: NOVENTA,
+      nome: 'a 99',
+      de: 'da 99',
+      escuta: () => leitor99,
+      emUso: async () => ocupadoNa99 || pessoaMexeuDesde99(Date.now() - USO_MS),
+    });
+    pagina99 = pagina;
     janela.on('closed', () => {
+      pagina.parar();
       if (janela99 === janela) {
         janela99 = null;
         leitor99 = null;
+        pagina99 = null;
         estado.logadoNa99 = false;
         atualizarBandeja();
       }
     });
-    (async () => {
-      try {
-        await janela.loadURL('about:blank');
-        await Promise.race([leitor99 && leitor99.pronto, new Promise((r) => setTimeout(r, 3000))]);
-        if (!janela.isDestroyed()) await janela.loadURL(NOVENTA);
-      } catch (e) {
-        registrarErro(`não abriu a 99: ${e && e.message}`);
-      }
-    })();
+    pagina.abrir();
     atualizarBandeja();
     return { ok: true };
   }
@@ -545,8 +650,10 @@ if (!app.requestSingleInstanceLock()) {
   function parar99() {
     cfg.marcarUsar99(false); // também desliga o "Responder pela 99"
     const j = janela99;
+    if (pagina99) pagina99.parar();
     janela99 = null;
     leitor99 = null;
+    pagina99 = null;
     estado.logadoNa99 = false;
     if (j && !j.isDestroyed()) j.destroy();
     registrarErro('a 99 não é mais lida neste PC');
@@ -959,6 +1066,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('before-quit', () => {
     saindo = true;
+    for (const p of [paginaIfood, pagina99]) if (p) p.parar(); // fechando o programa, nenhuma página é tentada de novo
   });
 
   app.whenReady().then(() => {
@@ -972,7 +1080,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!estado.ligada) return { ok: false, motivo: 'ponte desligada nos ajustes' };
         if (estado.pausadaEm) return { ok: false, motivo: 'ponte pausada neste PC' };
         if (estado.papel !== 'responde') return { ok: false, motivo: `este PC não responde pelo iFood (${estado.papel})` };
-        if (!logadoNoIfood()) return { ok: false, motivo: 'sem login no iFood' };
+        if (!logadoNoIfood()) return { ok: false, motivo: naoAbriu(paginaIfood) ? 'a página do iFood não abriu' : 'sem login no iFood' };
         return { ok: true };
       },
       telaLivre,
@@ -1001,7 +1109,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!estado.ligada) return { ok: false, motivo: 'ponte desligada nos ajustes' };
         if (estado.pausadaEm) return { ok: false, motivo: 'ponte pausada neste PC' };
         if (estado.papel99 !== 'responde') return { ok: false, motivo: `este PC não responde pela 99 (${estado.papel99})` };
-        if (!logadoNa99()) return { ok: false, motivo: 'sem login na 99' };
+        if (!logadoNa99()) return { ok: false, motivo: naoAbriu(pagina99) ? 'a página da 99 não abriu' : 'sem login na 99' };
         return { ok: true };
       },
       telaLivre: telaLivre99,

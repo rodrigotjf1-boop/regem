@@ -11,7 +11,8 @@ const pular = !acharChrome() && !process.env.CI ? 'sem Chrome neste PC (CHROME_P
 const opcoes = { skip: pular, timeout: 60000 };
 const ID = (numero) => `${String(numero).padStart(8, '0')}-1111-4222-8333-444444444444`;
 const TEXTO = 'Seu pedido saiu para entrega!';
-const RAPIDO = { prazoMs: 2500, assentarMs: 150, cliqueMs: 700 };
+// `ecoMs` folgado: a espera termina quando a mensagem volta, e com o PC cheio 1,5 s não bastava (30/12)
+const RAPIDO = { prazoMs: 2500, assentarMs: 150, cliqueMs: 700, ecoMs: 15000 };
 
 let nav = null;
 test.before(async () => {
@@ -48,7 +49,7 @@ async function gestor(t, endereco) {
     },
   };
   const ctx = { pagina, leitor, digitar: (x) => pagina.executeJavaScript(R.ESCREVER_NO_CAMPO(x)) };
-  const mandar = (numero, o = {}) => enviar(ctx, { numero: String(numero), pedidoExterno: ID(numero), texto: TEXTO }, { ecoMs: 1500, ...RAPIDO, ...o });
+  const mandar = (numero, o = {}) => enviar(ctx, { numero: String(numero), pedidoExterno: ID(numero), texto: TEXTO }, { ...RAPIDO, ...o });
   return { ctx, pagina, prova, mandar };
 }
 

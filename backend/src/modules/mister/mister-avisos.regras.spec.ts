@@ -22,6 +22,7 @@ import {
   PONTE_ICONE,
   PONTE_MENU_ABRIR_99,
   PONTE_MENU_ABRIR_IFOOD,
+  PONTE_MENU_SAIR,
   TIPO_DA_REGRA_DO_VIGIA,
   conferirRegras,
   destinosAceitos,
@@ -741,9 +742,22 @@ describe('Mister — os avisos, parte 2: o canal desconectado', () => {
       dados: { canal: 'ifood', chat: true, motivo: 'sem_login', pedidos: 1 },
     });
     expect(semLogin.detalhe).toBe(
-      'No computador da ponte (DESKTOP-SERVIDOR), clique no ícone "Regem · Ponte do chat", perto do relógio, depois em "Abrir o Gestor do iFood", ' +
-        'e entre com o login da loja nessa janela (o login feito em outro navegador não vale). Até lá, responda os clientes pelo Gestor de Pedidos do iFood. ' +
+      'No computador da ponte (DESKTOP-SERVIDOR), clique com o botão direito no ícone "Regem · Ponte do chat", perto do relógio, depois em "Abrir o Gestor do iFood", ' +
+        'e entre com o login da loja nessa janela (o login feito em outro navegador não vale). Se a janela estiver em branco, não é o login: no mesmo ícone, ' +
+        'clique em "Sair da ponte" e abra de novo o "Regem Ponte do chat" pelo atalho da Área de trabalho. Até lá, responda os clientes pelo Gestor de Pedidos do iFood. ' +
         'Há 1 pedido do iFood em andamento.',
+    );
+    // a página que não abriu (ERR-2103): nada de mandar entrar com o login
+    const semPagina = situacaoDoChatSemResposta({ ...base, motivo: 'pagina_nao_abriu' }, 'Loja Centro');
+    expect(semPagina).toMatchObject({
+      chave: 'chat:ifood:u1',
+      titulo: 'Loja Centro · chat do iFood sem resposta: a página do iFood não abriu na ponte do chat "Servidor com ponte"',
+      dados: { motivo: 'pagina_nao_abriu' },
+    });
+    expect(semPagina.detalhe).toBe(
+      'Não é o login: a ponte tenta abrir a página de novo sozinha, sem parar. Se demorar, no computador da ponte (DESKTOP-SERVIDOR), ' +
+        'clique com o botão direito no ícone "Regem · Ponte do chat", perto do relógio, depois em "Sair da ponte" e abra de novo o "Regem Ponte do chat" pelo atalho da Área de trabalho. ' +
+        'Até lá, responda os clientes pelo Gestor de Pedidos do iFood. Há 1 pedido do iFood em andamento.',
     );
     const semSinal = situacaoDoChatSemResposta({ ...base, unidadeId: null, maquina: null, ponte: '', motivo: 'sem_sinal', pedidos: 0 }, 'Burger do Zé');
     // a ponte sem loja atende a empresa inteira: a chave é a da empresa; sem nome nem máquina, o texto não deixa buraco
@@ -762,7 +776,11 @@ describe('Mister — os avisos, parte 2: o canal desconectado', () => {
     const ponte = readFileSync(join(raiz, 'ponte-chat', 'src', 'main.js'), 'utf8');
     expect(ponte).toContain(`{ label: '${PONTE_MENU_ABRIR_IFOOD}', click: () => abrirGestor() }`);
     expect(ponte).toContain(`{ label: '${PONTE_MENU_ABRIR_99}', click: () => abrir99()`);
+    expect(ponte).toContain(`{ label: '${PONTE_MENU_SAIR}', click: () => sair() }`);
     expect(ponte).toContain(`bandeja.setToolTip(\`${PONTE_ICONE}\\n`);
+    // o clique comum abre a janela do estado: o menu com estes itens é o do botão direito
+    expect(ponte).toContain("bandeja.on('click', () => abrirEstado());");
+    expect(ponte).toContain('bandeja.setContextMenu(');
     const instalador = readFileSync(join(raiz, 'backend', 'edge', 'regem-edge.iss'), 'utf8');
     expect(instalador).toContain(`Name: "{commondesktop}\\${PONTE_ATALHO}"`);
     // e a descrição do tipo, na tela Mister › Avisos, fala do chat
@@ -813,13 +831,13 @@ describe('Mister — os avisos, parte 2: o canal desconectado', () => {
     const comTitulo = situacaoDoChatMudo({ ...MUDO, canal: '99food', erro: 'há uma caixa da 99 aberta na frente do botão do chat: "Como foi a sua semana?" [Enviar | Fechar]' });
     expect(comTitulo.titulo).toBe('Loja Centro · chat da 99 parou de enviar as mensagens do Regem');
     expect(comTitulo.detalhe).toBe(
-      'Há uma janela da 99 aberta na frente do chat ("Como foi a sua semana?"): no computador da ponte (DESKTOP-SERVIDOR), clique no ícone "Regem · Ponte do chat", perto do relógio, ' +
+      'Há uma janela da 99 aberta na frente do chat ("Como foi a sua semana?"): no computador da ponte (DESKTOP-SERVIDOR), clique com o botão direito no ícone "Regem · Ponte do chat", perto do relógio, ' +
         'depois em "Abrir a 99 (conta principal)", e feche essa janela. Até lá, responda os clientes pelo portal da 99: o que o robô e os avisos automáticos escrevem não sai, ' +
         'e as conversas sem resposta entram em Atendimento. Volta sozinho quando uma mensagem sair. O suporte da DMS também recebeu este aviso.',
     );
     // a ponte antiga (0.8.0) só diz que há algo na frente; sem o nome do PC, o texto não deixa buraco
     const semTitulo = situacaoDoChatMudo({ ...MUDO, canal: '99food', maquina: null, erro: 'há algo na frente do botão do chat (div.modal)' });
-    expect(semTitulo.detalhe).toMatch(/^Há uma janela da 99 aberta na frente do chat: no computador da ponte, clique no ícone/);
+    expect(semTitulo.detalhe).toMatch(/^Há uma janela da 99 aberta na frente do chat: no computador da ponte, clique com o botão direito no ícone/);
     // outro motivo na 99: nada de mandar fechar janela
     expect(situacaoDoChatMudo({ ...MUDO, canal: '99food', erro: 'a ponte não confirmou o envio' }).detalhe).toMatch(/^Responda os clientes pelo portal da 99:/);
     // e no iFood a janela da 99 não existe

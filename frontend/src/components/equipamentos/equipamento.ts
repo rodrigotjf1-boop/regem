@@ -394,6 +394,9 @@ const EM: Record<CanalPonte, string> = { ifood: 'no iFood', '99food': 'na 99' };
 const juntar = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}` : xs[0] ?? '');
 const canaisCom = (p: any, papel: string) => CANAIS_PONTE.filter((c) => p?.canais?.[c] === papel);
 
+/** A página do canal não abriu na ponte deste PC (ERR-2103): está sem o chat, mas não por falta de login. */
+const naoAbriu = (p: any, c: CanalPonte): boolean => p?.naoAbriu?.includes(c) === true;
+
 /** "iFood logado ✓ · 99 sem login": o que a ponte informou no último sinal (das plataformas conectadas ou logadas). */
 export function loginsDaPonte(p: any): string {
   const ks = CANAIS_PONTE.filter((c) => (p?.canais && c in p.canais) || p?.logado?.[c]);
@@ -401,20 +404,21 @@ export function loginsDaPonte(p: any): string {
   return ks
     .map((c) =>
       c === 'ifood'
-        ? `iFood ${p.logado?.ifood ? 'logado ✓' : 'sem login'}`
-        : `99 ${p.logado?.['99food'] ? 'logada ✓' : p.canais?.['99food'] === 'lendo' ? 'logada ✓ (só lendo)' : 'sem login'}`,
+        ? `iFood ${p.logado?.ifood ? 'logado ✓' : naoAbriu(p, c) ? 'não abriu' : 'sem login'}`
+        : `99 ${p.logado?.['99food'] ? 'logada ✓' : p.canais?.['99food'] === 'lendo' ? 'logada ✓ (só lendo)' : naoAbriu(p, c) ? 'não abriu' : 'sem login'}`,
     )
     .join(' · ');
 }
 
-/** O selo da ponte com sinal: quem responde, a reserva pronta, sem login ou só no ar (canal nenhum conectado). */
+/** O selo da ponte com sinal: quem responde, a reserva pronta, sem o chat (por quê) ou só no ar (canal nenhum conectado). */
 function seloDaPonteViva(p: any): { tom: Tom; rotulo: string } {
   if (!p.ligada) return { tom: 'neutro', rotulo: 'no ar · ponte desligada' };
   // pausada pela pessoa no PC (mig 368): não lê nem responde — a reserva assume
   if (p.pausadaEm) return { tom: 'aviso', rotulo: `pausada neste PC · há ${tempoDesde(p.pausadaEm)}` };
   if (canaisCom(p, 'responde').length) return { tom: 'ok', rotulo: 'responde o chat' };
   if (canaisCom(p, 'reserva').length) return { tom: 'ok', rotulo: 'reserva pronta' };
-  if (canaisCom(p, 'fora').length) return { tom: 'aviso', rotulo: 'sem login' };
+  const fora = canaisCom(p, 'fora');
+  if (fora.length) return { tom: 'aviso', rotulo: fora.every((c) => naoAbriu(p, c)) ? 'a página não abriu' : 'sem login' };
   if (canaisCom(p, 'lendo').length) return { tom: 'ok', rotulo: 'lê o chat' };
   return { tom: 'ok', rotulo: 'no ar' };
 }
@@ -444,7 +448,10 @@ export function detalheDaPonte(p: any): string {
       `Lê ${juntar(lendo.map((c) => COM_ARTIGO[c]))}, ainda sem enviar: ` +
         (lendo.includes('99food') ? `${COMO_RESPONDER_PELA_99} (ou responda pelo portal ${juntar(lendo.map((c) => DE[c]))})` : `responda pelo portal ${juntar(lendo.map((c) => DE[c]))}`),
     );
-  if (fora.length) partes.push(`Sem login ${juntar(fora.map((c) => EM[c]))}: entre dentro da janela da ponte`);
+  const fechadas = fora.filter((c) => naoAbriu(p, c));
+  const semLogin = fora.filter((c) => !naoAbriu(p, c));
+  if (fechadas.length) partes.push(`A página ${juntar(fechadas.map((c) => DE[c]))} não abriu (não é o login): a ponte tenta de novo sozinha`);
+  if (semLogin.length) partes.push(`Sem login ${juntar(semLogin.map((c) => EM[c]))}: entre dentro da janela da ponte`);
   if (!responde.length && !reserva.length && !fora.length && !lendo.length) partes.push('No ar (nem o iFood nem a 99 estão conectados)');
   const h = p.hoje ?? {};
   if (h.ultimaEm) partes.push(`última mensagem do cliente ${minutosDesde(h.ultimaEm) < 1 ? 'agora' : `há ${tempoDesde(h.ultimaEm)}`}`);

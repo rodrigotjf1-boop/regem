@@ -1,7 +1,7 @@
 'use client';
 
 import { porOndeLe, porOndePassa, soLendo } from '@/components/atendimento/faixa-da-ponte';
-import { COMO_RETOMAR_A_PONTE } from '@/lib/ponte-do-chat';
+import { COMO_RETOMAR_A_PONTE, oQueFazerSemPc } from '@/lib/ponte-do-chat';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -11,7 +11,7 @@ import { COMO_RETOMAR_A_PONTE } from '@/lib/ponte-do-chat';
 // nuvem (no servidor da loja a lista vem sem `ponte`) e com ao menos uma ponte cadastrada.
 
 type Canal = 'ifood' | '99food';
-type DoCanal = { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo: string[] };
+type DoCanal = { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo: string[]; naoAbriu: boolean };
 const NO: Record<Canal, string> = { ifood: 'no iFood', '99food': 'na 99' };
 
 const pcDa = (e: any): string => e.ponte?.maquina || e.nome;
@@ -36,6 +36,8 @@ export function FaixaDaPonteNosPcs({ lista, nomeDaLoja }: { lista: any[]; nomeDa
       .filter((c) => daLoja.some((e) => c in (e.ponte.canais ?? {})))
       .map((c): [Canal, DoCanal] => {
         const responde = daLoja.find((e) => e.ponte.canais?.[c] === 'responde');
+        // as que dão sinal e estão sem o chat: a página não abriu em todas (ERR-2103), ou há onde entrar com o login?
+        const semChat = daLoja.filter((e) => e.ponte.viva && !e.ponte.pausadaEm && e.ponte.canais?.[c] === 'fora');
         return [
           c,
           {
@@ -43,13 +45,15 @@ export function FaixaDaPonteNosPcs({ lista, nomeDaLoja }: { lista: any[]; nomeDa
             reservas: daLoja.filter((e) => e.ponte.canais?.[c] === 'reserva').map(pcDa),
             // 4a (a 99): lê o chat, mas ainda não envia — não é "nenhum PC"
             lendo: daLoja.filter((e) => e.ponte.canais?.[c] === 'lendo').map(pcDa),
+            naoAbriu: semChat.length > 0 && semChat.every((e) => e.ponte.naoAbriu?.includes(c)),
           },
         ];
       });
-    const semPc = canais.filter(([, c]) => !c.responde && !soLendo(c)).map(([k]) => k);
+    const parados = canais.filter(([, c]) => !c.responde && !soLendo(c)).map(([canal, c]) => ({ canal, naoAbriu: c.naoAbriu }));
+    const semPc = parados.map((c) => c.canal);
     // pausada pela pessoa no PC (mig 368), com sinal: a faixa diz onde retomar em vez de "entre no iFood"
     const pausadas = daLoja.filter((e) => e.ponte.pausadaEm && e.ponte.viva).map(pcDa);
-    return { u, canais, semPc, pausadas, passa: [porOndePassa(canais), porOndeLe(canais)].filter(Boolean).join(' · ') };
+    return { u, canais, parados, semPc, pausadas, passa: [porOndePassa(canais), porOndeLe(canais)].filter(Boolean).join(' · ') };
   });
   const comAviso = linhas.some((l) => l.semPc.length);
   const semCanal = linhas.every((l) => !l.canais.length);
@@ -77,9 +81,7 @@ export function FaixaDaPonteNosPcs({ lista, nomeDaLoja }: { lista: any[]; nomeDa
                   A ponte está pausada {l.pausadas.length > 1 ? 'nos PCs' : 'no PC'} {l.pausadas.join(' e ')}. {COMO_RETOMAR_A_PONTE}
                 </>
               ) : (
-                <>
-                  No PC da ponte, abra o programa Regem · Ponte do chat e entre {l.semPc.map((k) => NO[k]).join(' e ')}.
-                </>
+                oQueFazerSemPc(l.parados)
               )}
               {l.passa ? ` · ${l.passa}` : ''}
             </>

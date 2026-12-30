@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import Link from 'next/link';
 import type { SituacaoDaPonte } from '@/lib/atendimento';
-import { COMO_FECHAR_A_JANELA_DA_99, COMO_RESPONDER_PELA_99, COMO_RETOMAR_A_PONTE } from '@/lib/ponte-do-chat';
+import { COMO_FECHAR_A_JANELA_DA_99, COMO_RESPONDER_PELA_99, COMO_RETOMAR_A_PONTE, oQueFazerSemPc } from '@/lib/ponte-do-chat';
 
 // A FAIXA DA PONTE DO CHAT no topo da tela Atendimento (ponte do chat do iFood e da 99, parte A2 — protótipo
 // `mockups/regem-central-atendimento.html` v3). Desligada (ou sem leitura, como no servidor da loja): nada.
@@ -13,7 +13,7 @@ import { COMO_FECHAR_A_JANELA_DA_99, COMO_RESPONDER_PELA_99, COMO_RETOMAR_A_PONT
 
 type Canal = 'ifood' | '99food';
 /** `lendo` (4a, a 99): as pontes que LEEM o chat do canal, mas ainda não enviam por ele (servidor antigo: não vem). */
-type DoCanal = { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo?: string[] };
+type DoCanal = { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo?: string[]; naoAbriu?: boolean };
 
 const NOME: Record<Canal, string> = { ifood: 'iFood', '99food': '99' };
 const NO: Record<Canal, string> = { ifood: 'no iFood', '99food': 'na 99' };
@@ -113,7 +113,10 @@ export function FaixaDaPonte({ ponte, agora }: { ponte: SituacaoDaPonte | null; 
       </p>
     );
 
-  const semPc = canais.filter(([, c]) => !c.responde && !soLendo(c)).map(([k]) => k);
+  const parados = canais.filter(([, c]) => !c.responde && !soLendo(c));
+  const semPc = parados.map(([k]) => k);
+  // a página que não abriu no PC da ponte não é "sem sinal" nem falta de login (ERR-2103)
+  const naoAbriu = parados.length > 0 && parados.every(([, c]) => c.naoAbriu === true);
   const passa = [porOndePassa(canais), porOndeLe(canais)].filter(Boolean).join(' · ');
   const ultima = haQuanto(ponte.ultimaMensagemEm, agora);
   // pausada pela pessoa no PC (mig 368): o que fazer é retomar lá, não "entrar no iFood"
@@ -131,7 +134,10 @@ export function FaixaDaPonte({ ponte, agora }: { ponte: SituacaoDaPonte | null; 
         data-ponte="sem-sinal"
       >
         <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-bold text-destructive">
-          ⚠️ Ponte do chat {pausadas.length ? 'pausada' : 'sem sinal'} {semPc.map((k) => NO[k]).join(' e ')}
+          ⚠️{' '}
+          {naoAbriu && !pausadas.length
+            ? `A página ${semPc.map((k) => DO[k]).join(' e ')} não abriu`
+            : `Ponte do chat ${pausadas.length ? 'pausada' : 'sem sinal'} ${semPc.map((k) => NO[k]).join(' e ')}`}
         </span>
         <span className="min-w-0 flex-1 basis-64 break-words">
           O que o Regem manda no chat (saiu para entrega, entregador chegando) espera a ponte voltar; o que passar de
@@ -141,9 +147,7 @@ export function FaixaDaPonte({ ponte, agora }: { ponte: SituacaoDaPonte | null; 
               Pausada pela loja: {pausadas.join(' e ')}. {COMO_RETOMAR_A_PONTE}
             </>
           ) : ponte.pontes ? (
-            <>
-              No PC da ponte, abra o programa Regem · Ponte do chat e entre {semPc.map((k) => NO[k]).join(' e ')}.
-            </>
+            oQueFazerSemPc(parados.map(([canal, c]) => ({ canal, naoAbriu: c.naoAbriu === true })))
           ) : (
             <>
               Nenhum PC está cadastrado como ponte: cadastre e pareie em{' '}

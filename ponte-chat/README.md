@@ -166,6 +166,27 @@ chega e a busca do programa funciona no portal de verdade.
   por ele não mostra o que o cliente e o usuário principal trocaram. As mensagens do cliente só chegam à ponte se ela usar
   a conta que conversa com o cliente (a principal) — ou se a 99 tiver uma permissão de chat para o usuário extra.
 
+## O que a versão 0.8.2 muda (30/12 — a página que não abriu é tentada de novo)
+
+Em 29/12/2026 a ponte abriu com a internet da loja fora. O programa carregava cada portal **uma vez só**, quando abria: as
+janelas do iFood e da 99 ficaram em branco o resto da noite, sem ninguém tentar de novo, e as telas diziam "sem login" — a
+loja procurava um login que não faltava (ERR-2103).
+
+- **A página é acompanhada enquanto o programa está aberto** (`src/pagina-do-portal.js`, uma para cada janela). A que não abriu
+  (sem internet, o site não respondeu, erro do servidor, a página travou) é tentada de novo em 5, 10, 20 e 30 segundos e, depois,
+  de minuto em minuto, **sem parar**. A que abriu em branco é recarregada; quem decide é o que se vê na página, nunca só o tempo.
+- **O chat que caiu com a página aberta** e não voltou em 1 minuto, com a internet boa e ninguém mexendo na janela: recarrega
+  **uma vez**. Com o chat aberto, a página nunca é mexida.
+- **Ela diz a verdade.** A janela mostra "O iFood não abriu neste computador", o motivo e que não é o login; a janela do estado, o
+  ícone e o Regem (Atendimento, Equipamentos e o aviso ao gerente) dizem "não abriu" no lugar de "sem login". O sinal de vida leva
+  `pagina: 'nao_abriu'`; a nuvem de antes ignora o campo.
+- **A página nova esquece as conexões da anterior.** A conexão do chat da página que travou nunca avisa que fechou: o programa
+  seguia dizendo "logado" com a página morta.
+- **O aviso "entre com o login" só aparece com a página aberta** e a tela de login à vista (`src/login-do-ifood.js`).
+- **Provado no programa de verdade** (o Electron, com portais e nuvem de mentira), contra a 0.8.1: endereço fechado, página em
+  branco, site mudo, erro 503, página travada, chat que cai e a pessoa abrindo a janela no meio da espera. A 0.8.2 volta sozinha
+  em todos; a 0.8.1, em nenhum.
+
 ## O que a versão 0.8.1 muda (24/12 — a tela nova do iFood e a caixa aberta da 99)
 
 De 09 a 24/12/2026 **nada saiu pelo chat do iFood**: em 09/12, às 19h30, o iFood trocou a tela do pedido no Gestor, o programa
@@ -196,7 +217,7 @@ portal na frente do botão do chat calava a ponte a noite inteira (dez noites se
 - **As reconexões para 117.51.x (análise de rede de 25–26/11).** No pico, a ponte foi o processo com mais conexões
   presas tentando abrir: 619 amostras para 117.51.x:443. Conferido no código: a ponte abre cada portal UMA vez (página em
   branco, a escuta, depois o portal), reaproveita a janela que existe (`abrirGestor`/`abrir99` não abrem outra) e não
-  recarrega página. As aberturas vêm da própria página da 99, que pergunta ao servidor dela de tempos em tempos
+  recarrega página (até a 0.8.1; a 0.8.2 recarrega só a que não abriu). As aberturas vêm da própria página da 99, que pergunta ao servidor dela de tempos em tempos
   (`lion.didiglobal.com/im/polling`) — com o roteador da loja perdendo conexões novas, cada uma ficava presa. Não há o
   que espaçar no programa; o defeito da rede sumiu com o reinício do roteador (26/11 01:12).
 
@@ -340,6 +361,7 @@ percebe e se reabre sem ela.
 | `REGEM_PONTE_ABRIR_99=1` | abre a 99 sem a pergunta (a prova não pilota o diálogo do Windows) |
 | `REGEM_PONTE_99_LOGADA_MS` | quanto tempo sem polling conta como "sem login na 99" (padrão: 5 min) |
 | `REGEM_PONTE_RESPONDER_99=1` | religa "Responder pela 99 neste PC" (depois de "Só ler") sem a pergunta (a prova) |
+| `REGEM_PONTE_PAGINA_ESCALA` | encurta os prazos da página que não abriu (ex.: `0.05` = 20 vezes mais rápido; só vale entre 0 e 1) |
 
 ## Onde guarda (neste PC)
 

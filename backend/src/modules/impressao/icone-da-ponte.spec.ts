@@ -129,6 +129,11 @@ describe('a ponte do chat no ícone "Regem neste PC" — as peças amarradas', (
       };
       expect(await linha({ papel: 'reserva', ifood: { logado: true } })).toBe('ponte=Ponte do chat: reserva - iFood logado');
       expect(await linha({ ifood: { logado: false }, papel: 'fora' })).toBe('ponte=Ponte do chat: no ar - iFood sem login');
+      // a página que não abriu (a ponte 0.8.2 — ERR-2103) não é falta de login; aberta (null), vale o login
+      const ifood = (estadoDaPagina: string | null) => ({ papel: 'fora', ifood: { logado: false, pagina: estadoDaPagina && { estado: estadoDaPagina, motivo: 'sem_internet' } } });
+      expect(await linha(ifood('nao_abriu'))).toBe('ponte=Ponte do chat: no ar - iFood nao abriu');
+      expect(await linha(ifood('abrindo'))).toBe('ponte=Ponte do chat: no ar - iFood abrindo');
+      expect(await linha(ifood(null))).toBe('ponte=Ponte do chat: no ar - iFood sem login');
       expect(await linha({ ligada: false })).toBe('ponte=Ponte do chat: desligada nos ajustes - iFood logado');
       expect(await linha({ nuvem: 'rede' })).toBe('ponte=Ponte do chat: sem a nuvem - iFood logado');
       expect(await linha({ pareada: false })).toBe('ponte=Ponte do chat: falta parear - iFood logado');

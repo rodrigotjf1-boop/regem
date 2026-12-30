@@ -17,6 +17,13 @@ const path = require('node:path');
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Espera a promessa, no máximo `ms`. O relógio é desligado no fim: sobrando, ele segurava o processo do teste aberto. */
+const noMaximo = (promessa, ms) => {
+  let relogio;
+  const prazo = new Promise((r) => (relogio = setTimeout(r, ms)));
+  return Promise.race([promessa, prazo]).finally(() => clearTimeout(relogio));
+};
+
 /** Quanto o Chrome tem para abrir. Nas máquinas do GitHub ele leva de 3 a 13 s, e com 15 a bateria caía à toa (ERR-1995). */
 const PRAZO_PARA_ABRIR = 60_000;
 
@@ -34,6 +41,21 @@ function acharChrome() {
     process.env['PROGRAMFILES(X86)'] && path.join(process.env['PROGRAMFILES(X86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
   ].filter(Boolean);
   return lugares.find((p) => fs.existsSync(p)) || null;
+}
+
+const PASTA_DE_TESTE = 'regem-ponte-teste-';
+
+/** As pastas de rodadas que já acabaram (mais de 1 h) e que o Windows não deixou apagar na hora, com o PC cheio. */
+function varrerPastasAntigas() {
+  for (const nome of fs.readdirSync(os.tmpdir())) {
+    if (!nome.startsWith(PASTA_DE_TESTE)) continue;
+    const pasta = path.join(os.tmpdir(), nome);
+    try {
+      if (Date.now() - fs.statSync(pasta).mtimeMs > 3_600_000) fs.rmSync(pasta, { recursive: true, force: true });
+    } catch {
+      // ainda presa: fica para a próxima rodada
+    }
+  }
 }
 
 /** Serve a pasta `test/paginas` em 127.0.0.1 (porta livre). */
@@ -104,7 +126,8 @@ async function abrirNavegador() {
   const programa = acharChrome();
   if (!programa) return null;
   const { servidor, base } = await servirPaginas();
-  const dados = fs.mkdtempSync(path.join(os.tmpdir(), 'regem-ponte-teste-'));
+  varrerPastasAntigas();
+  const dados = fs.mkdtempSync(path.join(os.tmpdir(), PASTA_DE_TESTE));
   const processo = spawn(
     programa,
     [
@@ -122,11 +145,24 @@ async function abrirNavegador() {
     ],
     { stdio: 'ignore' },
   );
-  const fecharTudo = async () => {
-    const fim = new Promise((r) => (processo.exitCode !== null || processo.signalCode !== null ? r() : processo.once('exit', r)));
-    processo.kill();
-    await Promise.race([fim, esperar(5000)]);
-    await new Promise((r) => servidor.close(r));
+  // PEDE para o Chrome sair e só derruba o que não sair em 5 s: derrubado, os processos filhos dele seguravam a pasta de
+  // dados, as tentativas de apagar falhavam todas e cada rodada deixava uma pasta para trás na Temp (ERR-2042).
+  const fecharTudo = async (pedirParaSair = null) => {
+    const saiu = () => processo.exitCode !== null || processo.signalCode !== null;
+    const fim = new Promise((r) => (saiu() ? r() : processo.once('exit', r)));
+    if (pedirParaSair && !saiu()) {
+      pedirParaSair();
+      await noMaximo(fim, 5000);
+    }
+    if (!saiu()) {
+      processo.kill();
+      await noMaximo(fim, 5000);
+    }
+    // sem esperar as conexões que os processos filhos do Chrome derrubado ainda seguram (com o PC cheio, passavam de 10 s)
+    await new Promise((r) => {
+      servidor.close(r);
+      servidor.closeAllConnections();
+    });
     // o Windows ainda segura a pasta por um instante depois de o processo sair
     for (let i = 0; i < 10; i++) {
       try {
@@ -184,8 +220,8 @@ async function abrirNavegador() {
         await fim;
       },
       fechar: async () => {
+        await fecharTudo(() => nav.mandar('Browser.close').catch(() => null));
         nav.fechar();
-        await fecharTudo();
       },
     };
   } catch (e) {

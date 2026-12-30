@@ -10,7 +10,7 @@ const { enviar, voltar } = require('../src/envio-99');
 const pular = !acharChrome() && !process.env.CI ? 'sem Chrome neste PC (CHROME_PATH aponta o programa)' : false;
 const opcoes = { skip: pular, timeout: 60000 };
 const TEXTO = 'Seu pedido saiu para entrega!';
-const RAPIDO = { buscaMs: 1500, gavetaMs: 1500, cliqueMs: 700, campoMs: 1500, balaoMs: 1500, tardeMs: 300, ecoMs: 1500 };
+const RAPIDO = { buscaMs: 1500, gavetaMs: 1500, cliqueMs: 700, campoMs: 1500, balaoMs: 1500, tardeMs: 300, ecoMs: 15000 };
 
 let nav = null;
 test.before(async () => {

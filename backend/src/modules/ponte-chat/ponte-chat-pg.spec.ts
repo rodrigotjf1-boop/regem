@@ -653,6 +653,34 @@ descrever('ponte do chat (Postgres)', () => {
       expect(await ler()).toEqual([]);
     });
 
+    // ERR-2103 (29/12/2026): a ponte abriu com a internet fora, as páginas não carregaram, e a loja foi mandada entrar com um
+    // login que não faltava. A ponte 0.8.2 diz que a página não abriu.
+    it('a página do iFood que não abriu naquele PC tem motivo próprio; com outra ponte na tela de login, é nela que se resolve', async () => {
+      const d = await entrar(delivery);
+      const s = await entrar(servidor);
+      const gravado = async () => (await q(`select plataformas from chat_ponte where equipamento_id = $1`, [delivery.id]))[0].plataformas;
+      const fechada = { logado: false, pagina: 'nao_abriu' };
+      await svc.estado(d, { ...semLogin, plataformas: { ifood: fechada, '99food': fechada } });
+      expect(await gravado()).toEqual({ ifood: fechada, '99food': fechada });
+      expect(await daLoja(lojaA)).toMatchObject({ motivo: 'pagina_nao_abriu', ponte: 'Ponte do delivery', maquina: 'DESKTOP-SERVIDOR' });
+      // a outra ponte, na tela de login: o motivo e o PC são os dela, mesmo com o sinal mais antigo
+      await svc.estado(s, { ...semLogin, maquina: 'SERVIDOR-2' });
+      await q(`update chat_ponte set visto_em = now() - interval '1 minute' where equipamento_id = $1`, [servidor.id]);
+      expect(await daLoja(lojaA)).toMatchObject({ motivo: 'sem_login', ponte: 'Ponte do servidor', maquina: 'SERVIDOR-2' });
+      // a outra responde: a loja some
+      await svc.estado(s, logada(true));
+      expect(await daLoja(lojaA)).toBeNull();
+      // ninguém dá sinal: o motivo é esse, com o PC do último sinal, mesmo que a última notícia dele fosse a página
+      await q(`update chat_ponte set visto_em = now() - interval '10 minutes' where equipamento_id = $1`, [delivery.id]);
+      await q(`update chat_ponte set visto_em = now() - interval '3 hours' where equipamento_id = $1`, [servidor.id]);
+      expect(await daLoja(lojaA)).toMatchObject({ motivo: 'sem_sinal', ponte: 'Ponte do delivery' });
+      // só o valor combinado entra, e a plataforma com o chat aberto (ou só lida) não leva o "não abriu"
+      await svc.estado(d, { ...semLogin, plataformas: { ifood: { logado: true, pagina: 'nao_abriu' }, '99food': { logado: false, pagina: 'outra coisa' } } });
+      expect(await gravado()).toEqual({ ifood: { logado: true, desde: expect.any(String) }, '99food': { logado: false } });
+      await svc.estado(d, { ...semLogin, plataformas: { '99food': { logado: false, lendo: true, pagina: 'nao_abriu' } } });
+      expect(await gravado()).toEqual({ '99food': { logado: false, lendo: true } });
+    });
+
     it('os pedidos contados: só os do iFood, em andamento, da loja da ponte e das últimas 6 horas', async () => {
       await svc.estado(await entrar(delivery), semLogin);
       await pedido(lojaA); // a caminho: conta

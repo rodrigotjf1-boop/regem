@@ -9,6 +9,8 @@
 //  • quando o login cai (depois de 1 min sem voltar — em queda curta de rede o chat reconecta sozinho);
 //  • quando o programa abre e o iFood segue sem login (a sessão venceu com o PC desligado);
 //  • de novo a cada 10 min, enquanto seguir sem login (a pessoa pode ter fechado a janela).
+// Com a página do iFood sem abrir (sem internet, em branco), não chama: não há onde entrar, e o login não é o problema — a
+// ponte tenta de novo sozinha (`pagina-do-portal.js`, 0.8.2; ERR-2103).
 // Regra pura (o `main.js` só executa), testável sem abrir o programa.
 
 const CONFIRMAR_MS = 60 * 1000;
@@ -19,15 +21,18 @@ const REPETIR_MS = 10 * 60 * 1000;
  * Nunca chama: em "só observar", sem pareamento, pausada neste PC, ou com a ponte desligada nos ajustes do Regem — aí o
  * login não faz falta a ninguém.
  * @param {{ agora: number, logado: boolean, semLoginDesde: number, chamouEm: number, jaEsteveLogado: boolean,
- *           pareada: boolean, pausada: boolean, ligada: boolean, soObservar: boolean }} e
+ *           pareada: boolean, pausada: boolean, ligada: boolean, soObservar: boolean, podeLogarDesde?: number }} e
  *   `semLoginDesde` = desde quando está sem login (a partida do programa ou a queda; 0 = logado);
- *   `chamouEm` = a última vez que chamou (0 = nunca).
+ *   `chamouEm` = a última vez que chamou (0 = nunca);
+ *   `podeLogarDesde` = desde quando a página do iFood está aberta (0 = não está) — o minuto de espera conta dela.
  * @returns {null | 'caiu' | 'abriu_sem_login' | 'continua_sem_login'}
  */
 function motivoParaChamar(e, { confirmarMs = CONFIRMAR_MS, repetirMs = REPETIR_MS } = {}) {
   if (!e || e.soObservar || !e.pareada || e.pausada || !e.ligada) return null;
   if (e.logado || !(e.semLoginDesde > 0)) return null;
-  if (e.agora - e.semLoginDesde < confirmarMs) return null;
+  const paginaDesde = e.podeLogarDesde === undefined ? e.semLoginDesde : e.podeLogarDesde;
+  if (!(paginaDesde > 0)) return null;
+  if (e.agora - Math.max(e.semLoginDesde, paginaDesde) < confirmarMs) return null;
   // ainda não chamou por ESTA queda (a chamada de uma queda anterior não conta)
   if (!(e.chamouEm > 0) || e.chamouEm < e.semLoginDesde) return e.jaEsteveLogado ? 'caiu' : 'abriu_sem_login';
   return e.agora - e.chamouEm >= repetirMs ? 'continua_sem_login' : null;

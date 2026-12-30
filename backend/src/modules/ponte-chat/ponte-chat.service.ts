@@ -5,7 +5,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { versaoInformada } from '../equipamento/presenca.service';
-import { CANAIS, CanalDaPonte, VIVA_POR_MS, ehCanalDaPonte } from './lideranca';
+import { CANAIS, CanalDaPonte, PAGINA_NAO_ABRIU, VIVA_POR_MS, ehCanalDaPonte } from './lideranca';
 import type { PonteCtx } from './ponte-chat.guard';
 import { MensagemDoCliente, RoboNoCaso, casosDoChat, chaveDaConversa, chaveDoMapa, chaveSql, conversasDoLote } from './casos-do-chat';
 import {
@@ -236,12 +236,15 @@ export class PonteChatService {
    * (o canal parou de enviar — `canal-mudo.ts`) da que esperou o PC ligar.
    */
   async estado(p: PonteCtx, dto: any): Promise<{ ligada: boolean; canais: Record<CanalDaPonte, PapelNoCanal> }> {
-    const plataformas: Record<string, { logado: boolean; lendo?: true }> = {};
+    const plataformas: Record<string, { logado: boolean; lendo?: true; pagina?: typeof PAGINA_NAO_ABRIU }> = {};
     for (const c of CANAIS) {
       const v = dto?.plataformas?.[c];
+      if (!v || typeof v !== 'object') continue;
       // `lendo` (4a, a 99): a ponte LÊ o chat do canal, mas ainda não envia por ele — não responde nem é reserva (só o
-      // `logado` conta para quem envia); a faixa diz "só lendo"
-      if (v && typeof v === 'object') plataformas[c] = v.lendo === true && v.logado !== true ? { logado: false, lendo: true } : { logado: v.logado === true };
+      // `logado` conta para quem envia); a faixa diz "só lendo". `pagina`: a página não abriu — não é falta de login
+      if (v.logado === true) plataformas[c] = { logado: true };
+      else if (v.lendo === true) plataformas[c] = { logado: false, lendo: true };
+      else plataformas[c] = v.pagina === PAGINA_NAO_ABRIU ? { logado: false, pagina: PAGINA_NAO_ABRIU } : { logado: false };
     }
     const versao = versaoInformada(dto?.versao);
     const maquina = texto(dto?.maquina, 80);

@@ -871,7 +871,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await page.click('[aria-label="Partes do Mister"] button:has-text("Pessoas")');
     await page.waitForSelector('text=Quem fala com o Mister', { timeout: 20000 });
     ok((await nomesDasPartes(page)).join('|') === 'Para você|Pessoas|Regras|Jeito e memória', 'gerente: só as quatro partes dele (não há "IA e uso" para ele, nem pelo link)');
-    ok(/Ligue o seu WhatsApp pelo seu celular/.test(await page.locator('main').innerText()), 'gerente: o texto é o dele (ligar o próprio WhatsApp)');
+    // O título aparece antes da lista, e o texto do gerente só depois dela: espera por ele.
+    ok(await page.waitForSelector('main >> text=Ligue o seu WhatsApp pelo seu celular', { timeout: 20000 }).then(() => true, () => false), 'gerente: o texto é o dele (ligar o próprio WhatsApp)');
     const linhasDele = await page.locator('main table tbody tr').allInnerTexts();
     ok(linhasDele.length === 1 && /Carlos Lima \(você\)/.test(linhasDele[0].replace(/\s+/g, ' ')) && /gerente · Loja Centro/.test(linhasDele[0]), `gerente: só a própria linha (${linhasDele.length})`);
     ok((await page.locator('main table button:has-text("Ligar o meu WhatsApp")').count()) === 1, 'gerente: pode ligar o próprio WhatsApp');

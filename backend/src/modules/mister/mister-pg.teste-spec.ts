@@ -8830,8 +8830,9 @@ export function testesDoMisterComPostgres(): void {
           titulo: 'Loja Centro · chat do iFood sem resposta: a ponte do chat "Servidor com ponte" está sem login no iFood',
         });
         expect(aviso.detalhe).toBe(
-          'No computador da ponte (DESKTOP-SERVIDOR), clique no ícone "Regem · Ponte do chat", perto do relógio, depois em "Abrir o Gestor do iFood", ' +
-            'e entre com o login da loja nessa janela (o login feito em outro navegador não vale). Até lá, responda os clientes pelo Gestor de Pedidos do iFood. ' +
+          'No computador da ponte (DESKTOP-SERVIDOR), clique com o botão direito no ícone "Regem · Ponte do chat", perto do relógio, depois em "Abrir o Gestor do iFood", ' +
+            'e entre com o login da loja nessa janela (o login feito em outro navegador não vale). Se a janela estiver em branco, não é o login: no mesmo ícone, ' +
+            'clique em "Sair da ponte" e abra de novo o "Regem Ponte do chat" pelo atalho da Área de trabalho. Até lá, responda os clientes pelo Gestor de Pedidos do iFood. ' +
             'Há 3 pedidos do iFood em andamento.',
         );
         expect(numero.enviadas).toEqual([{ para: tel, texto: expect.stringContaining('chat do iFood sem resposta'), botoes: [] }]);
