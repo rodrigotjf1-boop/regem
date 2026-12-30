@@ -27,6 +27,8 @@ import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alim
 import { ehAvisoDaCozinha } from './mister-avisos-cozinha';
 import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
+import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
+import { ehAvisoDoPacote } from './mister-avisos-pacote';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -151,7 +153,9 @@ export class MisterAvisosConfigService {
           // Segurança dos alimentos (S5): só com `SEGURANCA_DOS_ALIMENTOS` ligada.
           (!ehAvisoDaCozinha(t.tipo) || segurancaDosAlimentosDisponivel()) &&
           // Prazos das pessoas e gorjeta (D5): só com `PRAZOS_DAS_PESSOAS` ligada.
-          (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()),
+          (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()) &&
+          // Pacote do contador (P5): só com `PACOTE_DO_CONTADOR` ligada.
+          (!ehAvisoDoPacote(t.tipo) || pacoteDisponivel()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

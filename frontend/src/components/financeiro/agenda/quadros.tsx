@@ -6,6 +6,7 @@ import { apiAgenda } from '@/lib/api-agenda-obrigacoes';
 import { TOM_DA_FAIXA, valorEscrito, type Caixa, type DecimoTerceiro, type DiaDoCaixa, type Falta, type ListaDaAgenda, type PerguntaDaAgenda } from '@/lib/agenda-obrigacoes';
 import { handleApiError } from '@/lib/api';
 import { emReais } from '@/lib/contas-a-pagar';
+import { nomeQueCabe, type VoltaParaConferir } from '@/lib/pacote-contador';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -57,11 +58,48 @@ export function OQueFalta({ faltam, aoAbrir, aoAjustes }: { faltam: readonly Fal
   );
 }
 
-export function OQuePedeVoce({ pede, aoAbrir }: { pede: ListaDaAgenda['pede']; aoAbrir: (id: string) => void }) {
+/** As guias que chegaram pela página do pacote do contador e esperam a conferência. `naoLi`: a leitura delas falhou, e a da agenda não. */
+export interface DoEscritorio {
+  guias: readonly VoltaParaConferir[];
+  naoLi?: string;
+  tentar: () => void;
+  aoConferir: (id: string) => void;
+}
+
+const LINHA_QUE_ABRE =
+  'block min-h-11 w-full min-w-0 rounded-md border border-transparent px-2 py-1.5 text-left text-sm hover:border-input hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+function AsQueChegaram({ guias, aoConferir }: Pick<DoEscritorio, 'guias' | 'aoConferir'>) {
+  return (
+    <>
+      <p className="break-words text-sm font-semibold">
+        {guias.length === 1 ? 'O escritório mandou uma guia. Confira antes de lançar.' : `O escritório mandou ${guias.length} guias. Confira antes de lançar.`}
+      </p>
+      <ul className="space-y-1">
+        {guias.map((v) => (
+          <li key={v.id}>
+            <button type="button" onClick={() => aoConferir(v.id)} className={LINHA_QUE_ABRE}>
+              <b title={v.nome} className="block font-semibold [overflow-wrap:anywhere]">
+                Conferir {nomeQueCabe(v.nome)}
+              </b>
+              <span className={`block break-words text-xs ${texto2}`}>{v.frase}</span>
+              {v.sai?.perto && <span className="block break-words text-xs font-semibold">{v.sai.texto}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function OQuePedeVoce({ pede, aoAbrir, doEscritorio }: { pede: ListaDaAgenda['pede']; aoAbrir: (id: string) => void; doEscritorio?: DoEscritorio }) {
   const [todas, setTodas] = useState(false);
+  const chegaram = doEscritorio?.guias ?? [];
   return (
     <Quadro id="agenda-pede" titulo="O que pede você">
-      <p className={`break-words text-sm ${texto2}`}>{pede.frase}</p>
+      {doEscritorio?.naoLi && <Falhou msg={doEscritorio.naoLi} tentar={doEscritorio.tentar} />}
+      {doEscritorio && chegaram.length > 0 && <AsQueChegaram guias={chegaram} aoConferir={doEscritorio.aoConferir} />}
+      <p className={`break-words text-sm ${texto2}`}>{chegaram.length ? `Fora isso, ${pede.frase.charAt(0).toLowerCase()}${pede.frase.slice(1)}` : pede.frase}</p>
       {pede.itens.length > 0 && (
         <ol className="space-y-1">
           {pede.itens.slice(0, todas ? undefined : PRIMEIRAS).map((o) => (
@@ -69,7 +107,7 @@ export function OQuePedeVoce({ pede, aoAbrir }: { pede: ListaDaAgenda['pede']; a
               <button
                 type="button"
                 onClick={() => aoAbrir(o.id)}
-                className="block min-h-11 w-full min-w-0 rounded-md border border-transparent px-2 py-1.5 text-left text-sm hover:border-input hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={LINHA_QUE_ABRE}
               >
                 <span className="block break-words">
                   <b className="font-semibold">{o.nome}</b>

@@ -86,6 +86,9 @@ import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { MisterDadosService } from './mister-dados.service';
 import { MisterManutencaoAvisosService } from './mister-manutencao-avisos.service';
+import { MisterPacoteAvisosService } from './mister-pacote-avisos.service';
+import { MisterPacoteToquesService } from './mister-pacote-toques.service';
+import { MisterPacoteService } from './mister-pacote.service';
 import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 import { MisterPrazosToquesService } from './mister-prazos-toques.service';
 import { MisterPrazosService } from './mister-prazos.service';
@@ -286,6 +289,10 @@ import { MisterModule } from './mister.module';
     MisterOrcamentosService,
     // E o toque nos avisos dela: a pergunta da queda de luz e a visita da distribuidora.
     MisterManutencaoAvisosService,
+    // Pacote do contador, fase P5: a consulta e as ações, os botões dos avisos e os avisos. O módulo dele é só da nuvem e é achado na hora.
+    MisterPacoteService,
+    MisterPacoteToquesService,
+    MisterPacoteAvisosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

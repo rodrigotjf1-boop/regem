@@ -272,7 +272,7 @@ export function Pedir({ mes, pedir, aoFechar, aoLer }: { mes: OMes; pedir: Pedir
         </div>
       ))}
       {pedir.comVoce && <Dica>{pedir.comVoce}</Dica>}
-      <Dica>A lista fica na tela do pacote de cada gerente. Ela não vai ao celular: avise você também.</Dica>
+      <Dica>A lista fica na tela do pacote de cada gerente. Quem ligou o WhatsApp ao Mister recebe também lá, se o aviso estiver ligado.</Dica>
     </Quadro>
   );
 }

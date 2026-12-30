@@ -68,6 +68,10 @@ const DO_AVISO: Record<string, Area> = {
   prazo_da_equipe: 'Pessoas',
   prazo_dia_seguro: 'Pessoas',
   gorjeta_do_mes: 'Pessoas',
+  // Pacote do contador (P5). O que falta da loja é o ponto e a equipe: quem lê é a gerência.
+  pacote_do_mes: 'Contabilidade',
+  pacote_escritorio: 'Contabilidade',
+  pacote_da_loja: 'Pessoas',
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',
@@ -194,6 +198,13 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   rescisao_paga: 'Pessoas',
   prazo_recado: 'Pessoas',
   gorjeta_fechar: 'Pessoas',
+  // Pacote do contador (P5).
+  pacote_mandar: 'Contabilidade',
+  pacote_corrigir: 'Contabilidade',
+  pacote_responder: 'Contabilidade',
+  pacote_cobrar: 'Contabilidade',
+  pacote_avisar: 'Contabilidade',
+  afastamento_anotar: 'Pessoas',
   // Saúde e segurança do trabalho (SS4).
   acidente_abrir: 'Pessoas',
   acidente_anotar: 'Pessoas',

@@ -20,9 +20,10 @@ import { GavetaSemNota } from './gaveta-sem-nota';
 import { FiltrosDasPartes, ListaDasPartes, type AFiltragem } from './lista-das-partes';
 import { PrimeiraVez } from './pessoas';
 import { ASomaBate, AsFaixas, OQuePerguntou, PorCanal, QuemRecebeu } from './quadros';
+import { OQueOEscritorioMandou } from './que-chegou';
 
 // O PACOTE DO MÊS (protótipo `mockups/regem-pacote-do-contador.html`; PC-1 a PC-13). O presidente vê a empresa inteira: o que falta, se a soma bate, cada parte e, depois do
-// envio, em que pé está cada pessoa do escritório. O gerente vê só o que falta da loja dele, sem valor e sem o envio. Quem decide é o servidor. Uma gaveta ou um diálogo por
+// envio, em que pé está cada pessoa do escritório e o que ela mandou de volta. O gerente vê só o que falta da loja dele, sem valor e sem o envio. Quem decide é o servidor. Uma gaveta ou um diálogo por
 // vez: o que se abre de dentro de uma gaveta fecha a gaveta.
 
 const NAO_MONTOU = 'Não consegui montar o pacote agora. Nada foi mandado, e o mês continua como estava.';
@@ -176,12 +177,13 @@ function OAltoDoPresidente({ d, aoAjustes, aoDecidir, aoVerSemNota }: { d: MesDo
   );
 }
 
-export function OMes({ mes, aoSaber, aoAjustes }: {
+export function OMes({ mes, aoSaber, aoAjustes, aoConferir }: {
   /** Nulo: o último que fechou. */
   mes: string | null;
   /** O nome do mês, para a parte da tela que o mostra. */
   aoSaber: (nome: string) => void;
   aoAjustes: () => void;
+  aoConferir: (id: string) => void;
 }) {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [f, setF] = useState<FiltroDoMes>(SEM_FILTRO);
@@ -288,6 +290,7 @@ export function OMes({ mes, aoSaber, aoAjustes }: {
       ))}
       <AsFaixas faixas={conhecido.faixas} />
       {doPresidente && <OAltoDoPresidente d={doPresidente} aoAjustes={aoAjustes} aoDecidir={decidir} aoVerSemNota={verSemNota} />}
+      {doPresidente && !primeiraVez && <OQueOEscritorioMandou vez={vez} aoConferir={aoConferir} />}
       {doPresidente && primeiraVez && <PrimeiraVez sugestao={doPresidente.primeiraVez?.sugestao ?? null} aoFeito={recarregar} />}
       {!primeiraVez &&
         (estado.tipo === 'erro' ? (

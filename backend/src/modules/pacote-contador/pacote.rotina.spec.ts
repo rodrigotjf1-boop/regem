@@ -4,7 +4,7 @@ import { PacoteRotina } from './pacote.rotina';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const NADA: Volta = { apagados: 0, resumidos: 0, montados: 0, comparados: 0, cobrancas: 0, recados: 0, falhas: 0 };
+const NADA: Volta = { apagados: 0, voltasApagadas: 0, resumidos: 0, montados: 0, comparados: 0, cobrancas: 0, recados: 0, falhas: 0 };
 
 describe('a volta do pacote do contador', () => {
   const [ditos, falhas]: [string[], string[]] = [[], []];

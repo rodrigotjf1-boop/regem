@@ -6,13 +6,14 @@ import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { tamanhoDoArquivo } from '@/components/vencimentos/partes';
+import { MandarDeVolta, type AcoesDeVolta } from './mandar-de-volta';
 import { Mudancas } from './mudancas';
 
 // A PARTE DE CADA PESSOA DO ESCRITÓRIO (protótipo `mockups/regem-pacote-do-contador.html`, "A página do contador"): os arquivos, o que a loja avisou, o "Recebi" e o "Falta
-// uma coisa". A mesma peça na página que ela abre com o código e no "Ver como o contador vê" do presidente, que não baixa nem confirma: sem `acoes`, nenhum botão existe.
+// uma coisa", e as guias que voltam. A mesma peça na página que ela abre com o código e no "Ver como o contador vê" do presidente, que não baixa nem confirma: sem `acoes`, nenhum botão existe.
 
 export interface AcoesDaPagina {
-  /** O que está em andamento: o id de um arquivo, "tudo", "recebi" ou "ler". */
+  /** O que está em andamento: o id de um arquivo, "tudo", "recebi", "mandar" ou "ler". */
   ocupado: string | null;
   aoBaixar: (id: string) => void;
   aoBaixarTudo: () => void;
@@ -20,6 +21,7 @@ export interface AcoesDaPagina {
   aoPerguntar: () => void;
   /** A resposta da loja aparece aqui, sem recarregar: recarregar pediria outro código. */
   aoLer: () => void;
+  deVolta: AcoesDeVolta;
 }
 
 const TITULO = 'font-display text-lg font-bold';
@@ -131,6 +133,7 @@ export function PaginaAberta({ pagina, acoes }: { pagina: PaginaDoEscritorio; ac
           </ul>
         </section>
       )}
+      {pagina.deVolta && <MandarDeVolta d={pagina.deVolta} hoje={hoje} acoes={acoes?.deVolta} ocupado={ocupado} titulo={TITULO} />}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { contaUmAcidente } from '../saude-trabalho/conta-acidente';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { dizOQueAPessoaTem } from '../saude-trabalho/so-datas';
@@ -8,5 +9,5 @@ import { dizOQueAPessoaTem } from '../saude-trabalho/so-datas';
  * nem lembrança de conversa antiga. Com a peça desligada, nada muda.
  */
 export const contaAcidente = (texto: string | null | undefined): boolean => saudeESegurancaDisponivel() && contaUmAcidente(texto);
-/** Na memória, que vai a toda conversa da empresa, não fica nem isso nem o que alguém tem. */
-export const naoFicaNaMemoria = (texto: string): boolean => contaAcidente(texto) || (saudeESegurancaDisponivel() && dizOQueAPessoaTem(texto));
+/** Na memória, que vai a toda conversa da empresa, não fica nem isso nem o que alguém tem. Também com o pacote do contador: é nele que se conta por que alguém ficou fora. */
+export const naoFicaNaMemoria = (texto: string): boolean => contaAcidente(texto) || ((saudeESegurancaDisponivel() || pacoteDisponivel()) && dizOQueAPessoaTem(texto));

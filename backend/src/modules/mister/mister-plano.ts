@@ -8,6 +8,7 @@ import { ehAcaoDosPrazos } from './mister-acoes-prazos';
 import { ehAcaoDaSaude, TEXTOS_DA_SAUDE_NO_MISTER } from './mister-acoes-saude';
 import { ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { ehAcaoDaManutencao, TEXTOS_DA_MANUTENCAO_NO_MISTER } from './mister-acoes-manutencao';
+import { ehAcaoDoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { botoesDaProposta } from './mister-procedimentos';
 
 // VÁRIAS TAREFAS NUM PEDIDO (versão 7, V7c; decisões V7-1, V7-2 e V7-3; protótipo `mockups/regem-mister-v7.html`, "Várias
@@ -88,6 +89,8 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehAcaoDaCozinha(passo.acao)) return { erro: `Passo ${i + 1}: a segurança dos alimentos vai num pedido à parte, com os botões dele. Proponha os outros passos sem ele.` };
     // Manutenção preventiva (M4): a mensagem mostra o dia, o prazo ou o que houve, e a pessoa confere antes do toque.
     if (ehAcaoDaManutencao(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_MANUTENCAO_NO_MISTER.noPlano}` };
+    // Pacote do contador (P5): a mensagem mostra o que vai e a quem, e a pessoa confere antes do toque ou do PIN.
+    if (ehAcaoDoPacote(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DO_PACOTE_NO_MISTER.noPlano}` };
     // A loja é uma só para o plano inteiro: um passo não escolhe outra.
     if (passo.loja !== undefined && passo.loja !== null && passo.loja !== '') return { erro: `Passo ${i + 1}: a loja vai no plano, não em cada passo.` };
     passos.push(passo);

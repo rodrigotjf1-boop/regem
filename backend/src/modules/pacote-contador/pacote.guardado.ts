@@ -22,15 +22,19 @@ const naOrdem = <T extends { parte: ParteId }>(L: T[]): T[] => L.sort((a, b) => 
 export type MesGuardado = {
   id: string; mes: string; faltas: number; soma: ASoma | null; empresa: string | null; lidoEm: Date | null; lidoDia: string | null; mandadoEm: Date | null; mandadoPor: string | null;
   chave: string | null; versao: number;
+  /** A primeira leitura. */
+  montadoEm: Date | null;
+  /** O presidente pediu ao Mister para saber quando nada mais faltasse. */
+  avisarAoFechar: boolean;
 };
 
 async function lerOsMeses(ex: Executor, tenantId: string, mes: string | null, travar: boolean): Promise<MesGuardado[]> {
   const r = linhas(await ex.execute(sql`
     select id::text as id, mes, faltas, numeros, lido_em as "lidoEm", to_char(lido_dia, 'YYYY-MM-DD') as "lidoDia", mandado_em as "mandadoEm", mandado_por_nome as "mandadoPor",
-           chave::text as chave, versao
+           chave::text as chave, versao, montado_em as "montadoEm", avisar_ao_fechar as "avisarAoFechar"
       from pacote_mes where tenant_id = ${tenantId}::uuid ${mes ? sql`and mes = ${mes}` : sql``} order by mes desc ${travar ? sql`for update` : sql``}`));
   return r.map(({ numeros, ...m }) => ({
-    ...m, faltas: Number(m.faltas), versao: Number(m.versao), lidoEm: data(m.lidoEm), mandadoEm: data(m.mandadoEm), soma: numeros?.soma ?? null, empresa: numeros?.empresa ?? null,
+    ...m, faltas: Number(m.faltas), versao: Number(m.versao), lidoEm: data(m.lidoEm), mandadoEm: data(m.mandadoEm), montadoEm: data(m.montadoEm), avisarAoFechar: m.avisarAoFechar === true, soma: numeros?.soma ?? null, empresa: numeros?.empresa ?? null,
   }));
 }
 /** Do mais novo para o mais antigo. */

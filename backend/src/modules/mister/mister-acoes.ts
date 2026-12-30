@@ -33,6 +33,7 @@ import { ACOES_DA_SAUDE, conferirSaude, DEFINICOES_DA_SAUDE, ehAcaoDaSaude, siga
 import { ACOES_DA_COZINHA, conferirCozinha, DEFINICOES_DA_COZINHA, ehAcaoDaCozinha, sigaDaCozinha, type ParametrosDaCozinha } from './mister-acoes-cozinha';
 import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
 import { conferirManutencao, DEFINICOES_DA_MANUTENCAO, ehAcaoDaManutencao, sigaDaManutencao, type ParametrosDaManutencao } from './mister-acoes-manutencao';
+import { ACOES_DO_PACOTE, conferirPacote, DEFINICOES_DO_PACOTE, ehAcaoDoPacote, sigaDoPacote, type ParametrosDoPacote } from './mister-acoes-pacote';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -133,6 +134,8 @@ export const ACOES_DO_MISTER = [
   ...ACOES_DA_COZINHA,
   // Manutenção preventiva (M4): o que foi feito, o prazo que não está dando, o conserto, a queda de luz e o aparelho novo, pelos serviços das telas.
   ...ACOES_DA_MANUTENCAO,
+  // Pacote do contador (P5): mandar, corrigir, responder, cobrar e pedir o aviso; e, da gerência, os dias em que alguém ficou fora.
+  ...ACOES_DO_PACOTE,
 ] as const;
 export type AcaoDoMister = (typeof ACOES_DO_MISTER)[number];
 export const ehAcaoDoMister = (p: unknown): p is AcaoDoMister => (ACOES_DO_MISTER as readonly string[]).includes(String(p));
@@ -148,7 +151,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fora_de_venda' | 'manutencao';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fora_de_venda' | 'manutencao' | 'pacote_contador';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -253,6 +256,7 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   ...DEFINICOES_DA_SAUDE,
   ...DEFINICOES_DA_COZINHA,
   ...DEFINICOES_DA_MANUTENCAO,
+  ...DEFINICOES_DO_PACOTE,
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */
@@ -281,6 +285,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? sigaDaCozinha(acao)
     : ehAcaoDaManutencao(acao)
     ? sigaDaManutencao(acao)
+    : ehAcaoDoPacote(acao)
+    ? sigaDoPacote(acao)
     : ehDadoInformado(acao)
     ? 'Mostre o "oQueVouFazer" como veio e diga que os botões "Guardar" e "Corrigir" chegam logo abaixo. Nada fica guardado antes do toque. Não diga que guardou.'
     : acao === 'pagar_conta'
@@ -799,7 +805,8 @@ export type ParametrosDaAcao =
   | ParametrosDosPrazos
   | ParametrosDaSaude
   | ParametrosDaCozinha
-  | ParametrosDaManutencao;
+  | ParametrosDaManutencao
+  | ParametrosDoPacote;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
 
@@ -829,6 +836,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDaSaude(acao)) return conferirSaude(acao);
   if (ehAcaoDaCozinha(acao)) return conferirCozinha(acao, en);
   if (ehAcaoDaManutencao(acao)) return conferirManutencao(acao);
+  if (ehAcaoDoPacote(acao)) return conferirPacote(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);
   if (acao === 'pausar_canal' || acao === 'reabrir_canal') {

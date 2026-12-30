@@ -9,6 +9,7 @@ import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manute
 import { ACOES_DOS_DADOS } from './mister-acoes-dados';
 import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { ACOES_DA_SAUDE } from './mister-acoes-saude';
+import { ACOES_DO_PACOTE } from './mister-acoes-pacote';
 import { semValoresNoTexto } from './mister-agente.regras';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 
@@ -59,6 +60,8 @@ const NAO_VIRAM_EXEMPLO = [
   ...ACOES_DA_COZINHA,
   // Manutenção preventiva (M4): cada uma é de um aparelho e de um dia só.
   ...ACOES_DA_MANUTENCAO,
+  // Pacote do contador (P5): cada uma é de um mês, de uma pergunta do escritório ou de uma pessoa da equipe.
+  ...ACOES_DO_PACOTE,
 ];
 
 /** O texto que fica guardado: sem dado pessoal (e-mail, 9 dígitos), uma linha, cortado. */

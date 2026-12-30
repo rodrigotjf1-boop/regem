@@ -34,7 +34,7 @@ interface Lida<T> {
  * O que cada empresa tinha a avisar na última leitura. A volta é a cada minuto e as datas mudam uma vez por dia: cada empresa é relida de
  * tempo em tempo, a mais antiga primeiro, e sempre às 9h da loja, porque o que se leu antes disso não serve para mandar.
  */
-class Memoria<T extends { fuso: string | null }> {
+export class Memoria<T extends { fuso: string | null }> {
   private readonly lidas = new Map<string, Lida<T>>();
 
   constructor(private readonly o: { relerEmMs: number; porVolta: number }) {}

@@ -311,6 +311,8 @@ describe('Mister — o que o modelo recebe', () => {
       // Manutenção preventiva, fase M4 (como a tela, sem chave de ambiente).
       'manutencao_da_loja',
       'pedir_orcamento_da_manutencao',
+      // Pacote do contador, fase P5 (30/12): só vai à IA com `PACOTE_DO_CONTADOR=1`.
+      'pacote_do_contador',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',

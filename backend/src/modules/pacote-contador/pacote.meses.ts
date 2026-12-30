@@ -161,6 +161,8 @@ export function seApagaram(arquivos: ParaOMes['arquivos']): string | null {
 /** `d`: o que o acontecimento guardou. Quem o escreve é o próprio pacote (`anotar`). */
 type Dito = { quem: string; pessoa: string; d: Record<string, any> };
 const coisas = (n: number): string => quantos(n, 'coisa', 'coisas');
+const asVoltas = (d: Record<string, any>): string =>
+  [d.guia ? quantos(d.guia, 'arquivo de guia', 'arquivos de guia') : '', d.contracheques ? quantos(d.contracheques, 'arquivo de contracheques', 'arquivos de contracheques') : ''].filter(Boolean).join(' e ');
 const FRASES: Readonly<Record<AcaoDoMes, (x: Dito) => string>> = {
   montado: ({ d }) => (d.faltas ? `O Regem montou o pacote, com ${coisas(d.faltas)} por resolver.` : 'O Regem montou o pacote, completo.'),
   mandado: ({ quem, d }) => `${quem} mandou o pacote a ${nomes(d.pessoas, 5)}: ${quantos(d.partes, 'parte', 'partes')}${d.faltas ? `, com ${coisas(d.faltas)} faltando` : ''}.`,
@@ -177,5 +179,14 @@ const FRASES: Readonly<Record<AcaoDoMes, (x: Dito) => string>> = {
   pergunta: ({ pessoa }) => `${pessoa} avisou que falta uma coisa.`,
   link_parou: ({ pessoa }) => `O link de ${pessoa} parou: o código foi errado 5 vezes.`,
   pediu_outro_link: ({ pessoa }) => `${pessoa} pediu outro link.`,
+  volta_chegou: ({ pessoa, d }) => `${pessoa} mandou de volta ${asVoltas(d)}.`,
+  volta_conferida: ({ quem, pessoa }) => `${quem} conferiu a guia que ${pessoa} mandou, e ela foi para Impostos e obrigações.`,
+  volta_devolvida: ({ quem, pessoa, d }) =>
+    d.saude ? `Um arquivo de ${pessoa} parecia papel de saúde, e o Regem o apagou.` : `${quem} devolveu ${d.tipo === 'contracheques' ? 'os contracheques' : 'a guia'} que ${pessoa} mandou.`,
+  volta_reaberta: ({ quem, pessoa }) => `${quem} pôs de volta para conferir o que ${pessoa} mandou.`,
+  volta_da_folha: ({ quem, pessoa }) => `${quem} guardou com os contracheques um arquivo que ${pessoa} mandou como guia.`,
+  volta_apagada: ({ d }) =>
+    [d.contracheques ? `O link venceu, e ${d.contracheques === 1 ? 'o arquivo dos contracheques se apagou' : 'os arquivos dos contracheques se apagaram'}.` : '',
+      d.guia ? `${quantos(d.guia, 'guia que ninguém conferiu se apagou', 'guias que ninguém conferiu se apagaram')} depois de 30 dias.` : ''].filter(Boolean).join(' '),
 };
 export const emPalavras = (l: LinhaDaTrilha): string => comMaiuscula(FRASES[l.acao]({ quem: l.quem ?? 'O Regem', pessoa: l.pessoa ?? 'alguém do escritório', d: l.detalhe }));

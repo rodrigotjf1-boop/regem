@@ -48,6 +48,9 @@ describe('MidiaService: a foto ou o PDF de um documento', () => {
     for (const ruim of [undefined, Buffer.alloc(0), Buffer.from('<html>%PDF-</html>'), Buffer.from('%PD'), demais]) await expect(svc.uploadDocumento(TENANT, ruim)).rejects.toMatchObject({ status: 400 });
     expect(pedidos).toEqual([]);
     await expect(svc.uploadDocumento(TENANT, demais.subarray(0, LIMITE_DO_DOCUMENTO))).resolves.toMatchObject({ tamanho: LIMITE_DO_DOCUMENTO });
+    // A porta que já recebeu o arquivo com o limite dela diz qual é; e ele também tem fim.
+    await expect(svc.uploadDocumento(TENANT, demais, demais.length)).resolves.toMatchObject({ tamanho: demais.length });
+    await expect(svc.uploadDocumento(TENANT, demais, demais.length - 1)).rejects.toMatchObject({ status: 400 });
   });
 
   it('os outros caminhos continuam só com imagem', async () => {

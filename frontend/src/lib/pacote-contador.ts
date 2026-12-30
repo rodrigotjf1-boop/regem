@@ -4,6 +4,7 @@
 //
 // A situação de cada parte, o que falta, as contas e as frases saem do SERVIDOR: nada aqui decide de novo (V74). O que os dois lados precisam dizer igual é comparado por
 // `npm run check:pacote-contador`.
+import type { GuiaLida, GuiaMandada } from './agenda-obrigacoes';
 import type { Tom } from './contas-a-pagar';
 import { agoraNaLoja, hojeNaLoja } from './hoje-na-loja';
 import type { PinDaPagina } from './mister-link';
@@ -269,11 +270,65 @@ export type PaginaDoEscritorio = {
   avisos: string[];
   recibo: { rotulo: 'Recebi' | 'Recebi a correção' | null; confirmouEm: string | null };
   perguntas: { texto: string; em: string; resposta: string | null; respondidaEm: string | null }[];
+  /** "Mandar as guias de volta". Nulo: a loja não recebe por aqui. */
+  deVolta: DeVolta | null;
 };
 export type PaginaAberta = { tipo: 'mes'; estado: 'aberta'; pagina: PaginaDoEscritorio };
 /** `sessao` volta em cada pedido, no cabeçalho. Ela mora só na memória da aba. */
 export type Aberta = { sessao: string; ate: string; pagina: PaginaDoEscritorio };
 export type Anotado = { frase: string; pagina: PaginaDoEscritorio };
+
+// ─── O que o escritório manda de volta (PC-11; mig 643) ───
+
+export type TipoDaVolta = 'guia' | 'contracheques';
+export type DeVolta = {
+  /** "O DAS de dezembro. Vence em 20/01." */
+  espera: string;
+  /** Com um só, a página não pergunta o que é. */
+  tipos: { tipo: TipoDaVolta; nome: string }[];
+  /** Para quem manda os dois: onde vai o contracheque, e quem o vê. */
+  dica: string | null;
+  porVez: number;
+  megas: number;
+  /** O que esta pessoa já mandou, do mais novo para o mais antigo. Nunca "lançada" nem "paga": isso é da loja. */
+  jaChegou: { nome: string; em: string; situacao: 'chegou' | 'conferida' | 'devolvida'; frase: string }[];
+};
+/** O que houve com cada arquivo, na ordem em que foram escolhidos. */
+export type Entregue = { nome: string; chegou: boolean; frase: string };
+export type Entregou = { frase: string; arquivos: Entregue[]; pagina: PaginaDoEscritorio };
+
+/** O que chegou, na mesa do presidente. Nada disto o gerente recebe. */
+export type VoltaParaConferir = {
+  id: string;
+  versao: number;
+  tipo: TipoDaVolta;
+  nome: string;
+  tamanho: string;
+  quem: string;
+  mes: string;
+  /** Quem mandou, quando e pela página de que mês. */
+  frase: string;
+  situacao: 'a_conferir' | 'conferida' | 'recusada';
+  /** Até quando fica guardado. `perto`: faltam poucos dias. */
+  sai: { dia: string; texto: string; perto: boolean } | null;
+  motivo: string | null;
+};
+export type OQueChegou = {
+  /** `false`: a agenda de impostos não está ligada, e a guia só se baixa. */
+  confere: boolean;
+  guias: VoltaParaConferir[];
+  contracheques: VoltaParaConferir[];
+};
+export type GuiaAberta = {
+  volta: VoltaParaConferir;
+  lida: GuiaLida;
+  /** Era papel de saúde, e o arquivo já saiu do Regem. */
+  apagou: boolean;
+  /** Não é uma guia, e quem mandou também cuida da folha: o que acontece se ele for guardado com os contracheques. Nulo: não se oferece. */
+  daFolha: string | null;
+};
+export type Conferida = { frase: string; guia: GuiaMandada; chegou: OQueChegou };
+export type Mexida = { frase: string; chegou: OQueChegou };
 
 /** `desfeito`: a loja cancelou o papel, e não há outro para pedir. */
 export type EstadoDoPapel = LinkNaPagina['estado'] | 'desfeito';
@@ -304,6 +359,18 @@ export const abertaCom = (r: { pagina: PaginaDoEscritorio } | { papel: PapelNaPa
 
 /** A aba só existe com a chave ligada neste ambiente. O que não for a resposta dela não liga nada. */
 export const pacoteLigado = (r: unknown): boolean => (r as { disponivel?: unknown } | null | undefined)?.disponivel === true;
+
+/** O que a leitura trouxe é mesmo o que chegou do escritório? O bloco mora em telas de outros assuntos, e fora do formato ele não aparece (ERR-2062). */
+export const ehOQueChegou = (r: unknown): r is OQueChegou => {
+  const x = r as Partial<OQueChegou> | null | undefined;
+  return typeof x?.confere === 'boolean' && Array.isArray(x.guias) && Array.isArray(x.contracheques);
+};
+/** O que se abre e se baixa é sempre um PDF: a foto vira um antes de ser guardada. */
+export const nomeDoPdf = (nome: string): string => (/\.pdf$/i.test(nome) ? nome : `${nome.replace(/\.(jpe?g|png)$/i, '')}.pdf`);
+/** O nome do arquivo para mostrar: o comprido perde o meio, porque é o fim que costuma dizer o mês. O inteiro vai no `title` e no rótulo dos botões. */
+export const nomeQueCabe = (nome: string): string => (nome.length <= 36 ? nome : `${nome.slice(0, 19).trimEnd()}…${nome.slice(-15).trimStart()}`);
+/** As guias que ainda esperam por ele. As devolvidas continuam guardadas, e não pedem nada. */
+export const aConferir = (v: readonly VoltaParaConferir[]): VoltaParaConferir[] => v.filter((x) => x.situacao === 'a_conferir');
 
 // ─────────────────────────────── os tons e os filtros ───────────────────────────────
 
@@ -384,7 +451,7 @@ export function confereOEnviar(escrito: string, digite: string): boolean {
 }
 
 /** O que a tela mostrava já não é o de agora: ela lê de novo, e a pessoa confere antes de repetir. */
-const JA_E_OUTRO = ['MUDOU', 'JA_MANDADO', 'NADA_MUDOU', 'MUDOU_DEPOIS', 'AINDA_NAO_FOI', 'CHAVE_USADA', 'NADA_A_PEDIR', 'NADA_A_COBRAR', 'JA_COBROU_HOJE', 'LINK_PARADO', 'JA_CONFERIDO', 'PESSOA_NAO_ENCONTRADA', 'PERGUNTA_NAO_ENCONTRADA', 'SEM_CADASTRO'];
+const JA_E_OUTRO = ['MUDOU', 'JA_MANDADO', 'NADA_MUDOU', 'MUDOU_DEPOIS', 'AINDA_NAO_FOI', 'CHAVE_USADA', 'NADA_A_PEDIR', 'NADA_A_COBRAR', 'JA_COBROU_HOJE', 'LINK_PARADO', 'JA_CONFERIDO', 'PESSOA_NAO_ENCONTRADA', 'PERGUNTA_NAO_ENCONTRADA', 'SEM_CADASTRO', 'ARQUIVO_NAO_ENCONTRADO', 'ARQUIVO_APAGADO', 'JA_CONFERIDA'];
 export const pedeReler = (code: string | undefined): boolean => !!code && JA_E_OUTRO.includes(code);
 
 // ─────────────────────────────── quem recebe ───────────────────────────────
@@ -401,7 +468,7 @@ export const PESSOAS_NO_MAXIMO = 5;
 
 export type FormularioDaPessoa = { nome: string; cuida: Cuida; email: string; whatsapp: string };
 export type CampoDaPessoa = 'nome' | 'email' | 'whatsapp';
-export const LIMITES = { nome: 80, email: 160, whatsapp: 30, busca: 60, cobranca: 600, resposta: 1000, pergunta: 1000 } as const;
+export const LIMITES = { nome: 80, email: 160, whatsapp: 30, busca: 60, cobranca: 600, resposta: 1000, pergunta: 1000, motivo: 300 } as const;
 
 const EMAIL = /^[^\s@<>,;:"'?&#%]+@[^\s@<>,;:"'?&#%]+\.[^\s@<>,;:"'?&#%]+$/;
 /** As mesmas conferências da porta, para dizer o que falta antes de pedir o PIN. Nulo: está certo. */
@@ -442,6 +509,32 @@ export const corpoDaMudanca = (p: PessoaNaTela, f: FormularioDaPessoa, pin: stri
   const mudou = oQueMudou(p, f);
   return { versao: p.versao, ...mudou, ...(pedeOPin(mudou) ? { pin } : {}) };
 };
+
+// ─────────────────────────────── os arquivos que o escritório escolhe ───────────────────────────────
+
+export type ArquivoEscolhido = { name: string; size: number; type: string };
+/** O que o seletor do aparelho oferece. Quem decide pelo conteúdo é o servidor. */
+export const ACEITA_DE_VOLTA = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png';
+const SERVE = /\.(pdf|jpe?g|png)$/i;
+const TIPOS_QUE_SERVEM = ['application/pdf', 'image/jpeg', 'image/png'];
+const oMesmo = (a: ArquivoEscolhido, b: ArquivoEscolhido): boolean => a.name === b.name && a.size === b.size;
+
+/** Os que já estavam escolhidos mais os de agora, com o que ficou de fora e por quê. Um arquivo que não serve não derruba os outros. */
+export function juntarArquivos<T extends ArquivoEscolhido>(ja: readonly T[], novos: readonly T[], d: Pick<DeVolta, 'porVez' | 'megas'>): { arquivos: T[]; fora: string[] } {
+  const arquivos = [...ja];
+  const fora: string[] = [];
+  let semVaga = 0;
+  for (const a of novos) {
+    if (arquivos.some((x) => oMesmo(x, a))) continue;
+    if (!TIPOS_QUE_SERVEM.includes(a.type) && !SERVE.test(a.name)) fora.push(`${a.name}: mande em PDF, JPG ou PNG.`);
+    else if (!a.size) fora.push(`${a.name}: o arquivo está vazio.`);
+    else if (a.size > d.megas * 1024 * 1024) fora.push(`${a.name}: passa de ${d.megas} MB. Mande um menor.`);
+    else if (arquivos.length >= d.porVez) semVaga++;
+    else arquivos.push(a);
+  }
+  if (semVaga) fora.push(`São até ${d.porVez} arquivos por vez. Mande estes, e depois ${semVaga === 1 ? 'o que ficou de fora' : `os ${semVaga} que ficaram de fora`}.`);
+  return { arquivos, fora };
+}
 
 // ─────────────────────────────── os ajustes ───────────────────────────────
 

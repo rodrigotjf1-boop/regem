@@ -1,34 +1,26 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { ApiError, handleApiError } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { handleApiError } from '@/lib/api';
 import { apiAgenda } from '@/lib/api-agenda-obrigacoes';
 import {
   corpoDaGuia,
   faltaNaGuia,
   formularioDaLeitura,
   GUIA_EM_BRANCO,
-  limparLinha,
-  limparPix,
-  mesesDaGuia,
-  soPorPix,
   type ComGuia,
   type FormularioDaGuia,
   type GuiaLida,
   type GuiaMandada,
 } from '@/lib/agenda-obrigacoes';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { InputMoeda } from '@/components/ui/input-moeda';
-import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
-import { Select } from '@/components/ui/select';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Gaveta } from '@/components/ui/sobreposto';
-import { AREA_DE_TEXTO, BOTAO_DO_PE, Faixa } from '../contas/pecas';
-import { AGuia } from './a-guia';
+import { BOTAO_DO_PE, Faixa } from '../contas/pecas';
 import { CampoDeArquivo, useArquivo } from './arquivo';
-import { DialogoDaAgenda, type DialogoAberto } from './dialogos';
+import { CamposDaGuia } from './campos-da-guia';
+import { erroAoConferir, OErroDaGuia, useResultadoDaGuia, type ErroDaGuia } from './resultado-da-guia';
 
 // "ENVIAR A GUIA" (protótipo `mockups/regem-agenda-obrigacoes.html`, "A guia e o pagamento"): a foto ou o PDF, os campos que o Regem leu para
 // a pessoa conferir, e a guia contra a agenda, linha por linha. Só depois disso aparece "Lançar com o PIN". A de outro mês, de outra
@@ -49,14 +41,12 @@ export function GavetaDaGuia({ comGuia, inicial, hoje, aoFechar, aoMudar, aoAbri
   aoAbrir: (id: string) => void;
   aoAjustes: () => void;
 }) {
-  const id = useId();
   const [passo, setPasso] = useState<Passo>('foto');
   const [lida, setLida] = useState<GuiaLida | null>(null);
   const [f, setF] = useState<FormularioDaGuia>({ ...GUIA_EM_BRANCO, obrigacaoId: inicial?.id ?? '' });
   const [r, setR] = useState<GuiaMandada | null>(null);
-  const [erro, setErro] = useState<{ texto: string; outra?: string } | null>(null);
+  const [erro, setErro] = useState<ErroDaGuia | null>(null);
   const [enviando, setEnviando] = useState(false);
-  const [dialogo, setDialogo] = useState<DialogoAberto | null>(null);
   const { arquivo, setArquivo, guardar } = useArquivo();
   /** Só a leitura mais nova vale (V64). Fechar a gaveta descarta a que estava em curso. */
   const vez = useRef(0);
@@ -128,12 +118,12 @@ export function GavetaDaGuia({ comGuia, inicial, hoje, aoFechar, aoMudar, aoAbri
       setPasso('resultado');
       aoMudar();
     } catch (e) {
-      const outra = e instanceof ApiError && e.code === 'GUIA_DE_OUTRA' ? (e.details as { obrigacaoId?: unknown } | undefined)?.obrigacaoId : undefined;
-      setErro({ texto: handleApiError(e, 'Não consegui conferir a guia agora. Nada foi lançado. Tente de novo.'), ...(typeof outra === 'string' ? { outra } : {}) });
+      setErro(erroAoConferir(e));
     } finally {
       setEnviando(false);
     }
   };
+  const resultado = useResultadoDaGuia({ r, obrigacaoId: f.obrigacaoId, alto, enviando, aoFechar, aoMudar, aoAbrir, aoAjustes, aoConferirLa: (outra) => void conferir(outra) });
 
   const opcoes = [...(inicial && !comGuia.some((c) => c.id === inicial.id) ? [inicial] : []), ...comGuia];
   if (lida?.obrigacao && !opcoes.some((c) => c.id === lida.obrigacao?.id)) opcoes.push(lida.obrigacao);
@@ -222,67 +212,7 @@ export function GavetaDaGuia({ comGuia, inicial, hoje, aoFechar, aoMudar, aoAbri
             </button>
           </p>
         )}
-        <div className="space-y-1">
-          <Label htmlFor={`${id}-qual`}>De qual obrigação é</Label>
-          <Select id={`${id}-qual`} value={f.obrigacaoId} onChange={(e) => campo({ obrigacaoId: e.target.value })}>
-            <option value="">Escolha</option>
-            {opcoes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nome} ({c.escopo})
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={`${id}-mes`}>O mês que a guia diz</Label>
-            <Select id={`${id}-mes`} value={f.mes} onChange={(e) => campo({ mes: e.target.value })}>
-              <option value="">Não está na guia</option>
-              {mesesDaGuia(hoje, f.mes).map((m) => (
-                <option key={m.v} value={m.v}>
-                  {m.rotulo}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={`${id}-vence`}>Vence em</Label>
-            <Input id={`${id}-vence`} type="date" value={f.vencimento} onChange={(e) => campo({ vencimento: e.target.value })} />
-          </div>
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={`${id}-valor`}>Valor</Label>
-            <InputMoeda id={`${id}-valor`} value={f.valor} onChange={(valor) => campo({ valor })} />
-          </div>
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={`${id}-cnpj`}>CNPJ da empresa na guia</Label>
-            <Input id={`${id}-cnpj`} value={f.documento} maxLength={20} autoComplete="off" onChange={(e) => campo({ documento: e.target.value })} />
-          </div>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={`${id}-quem`}>Quem recebe</Label>
-          <Input id={`${id}-quem`} value={f.quemRecebe} maxLength={80} autoComplete="off" onChange={(e) => campo({ quemRecebe: e.target.value })} />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={`${id}-linha`}>Código de barras</Label>
-          <textarea
-            id={`${id}-linha`}
-            value={f.linha}
-            rows={2}
-            inputMode="numeric"
-            autoComplete="off"
-            onChange={(e) => campo({ linha: limparLinha(e.target.value) })}
-            className={`${AREA_DE_TEXTO} font-mono`}
-            aria-describedby={`${id}-linha-dica`}
-          />
-          <p id={`${id}-linha-dica`} className={`text-xs ${texto2}`}>
-            Os números de cima das barras. O FGTS não tem: ele só se paga por Pix.
-          </p>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={`${id}-pix`}>Pix copia e cola</Label>
-          <textarea id={`${id}-pix`} value={f.pix} rows={3} autoComplete="off" onChange={(e) => campo({ pix: limparPix(e.target.value) })} className={`${AREA_DE_TEXTO} break-all font-mono`} />
-        </div>
-        {falta && <p className={`text-xs ${texto2}`}>{falta}</p>}
+        <CamposDaGuia f={f} opcoes={opcoes} hoje={hoje} aoMudar={campo} />
       </>
     );
     pe = (
@@ -295,52 +225,8 @@ export function GavetaDaGuia({ comGuia, inicial, hoje, aoFechar, aoMudar, aoAbri
         </Button>
       </>
     );
-  } else if (passo === 'resultado' && r) {
-    const { guia: g, pertenceA, obrigacao: o } = r;
-    const lanca = g.acoes.some((a) => a === 'lancar' || a === 'lancar_com_o_contador');
-    corpo = (
-      <>
-        <h3 ref={alto} tabIndex={-1} className="break-words font-display text-base font-bold outline-none">
-          {o ? `${o.nome} (${o.escopo})` : 'A guia contra a agenda'}
-        </h3>
-        {r.jaEstava && <p className={texto2}>Esta guia já tinha sido mandada. É a mesma, uma vez só.</p>}
-        <AGuia g={g} soPix={soPorPix(o?.id ?? f.obrigacaoId)} />
-        {!r.guardada && <p className={texto2}>Ela não ficou guardada, porque não é desta obrigação.</p>}
-        {lanca && <p className={texto2}>Lançar põe a guia em Contas a pagar, com os avisos. Não paga.</p>}
-      </>
-    );
-    pe = (
-      <>
-        <Button type="button" variant="outline" className={BOTAO_DO_PE} disabled={enviando} onClick={aoFechar}>
-          {lanca ? 'Agora não' : 'Fechar'}
-        </Button>
-        {g.acoes.includes('descartar') && o && (
-          <Button type="button" variant="outline" className={BOTAO_DO_PE} disabled={enviando} onClick={() => setDialogo({ qual: 'descartar', guia: g })}>
-            Descartar
-          </Button>
-        )}
-        {o && g.confere !== 'confere' && o.acoes.includes('perguntar') && (
-          <Button type="button" variant="outline" className={BOTAO_DO_PE} disabled={enviando} onClick={() => setDialogo({ qual: 'perguntar' })}>
-            Perguntar ao contador
-          </Button>
-        )}
-        {pertenceA && (
-          <Button type="button" className={BOTAO_DO_PE} disabled={enviando} onClick={() => void conferir(pertenceA.id)}>
-            {enviando ? 'Conferindo…' : `É de ${pertenceA.nome}: conferir lá`}
-          </Button>
-        )}
-        {lanca && o && (
-          <Button type="button" className={BOTAO_DO_PE} disabled={enviando} onClick={() => setDialogo({ qual: 'lancar', guia: g })}>
-            {g.acoes.includes('lancar') ? 'Lançar com o PIN' : 'O contador confirmou: lançar'}
-          </Button>
-        )}
-        {!lanca && !pertenceA && o && g.contaId && (
-          <Button type="button" className={BOTAO_DO_PE} onClick={() => aoAbrir(o.id)}>
-            Abrir a obrigação
-          </Button>
-        )}
-      </>
-    );
+  } else if (passo === 'resultado') {
+    ({ corpo, pe } = resultado);
   }
 
   return (
@@ -348,30 +234,10 @@ export function GavetaDaGuia({ comGuia, inicial, hoje, aoFechar, aoMudar, aoAbri
       <Gaveta titulo="Enviar a guia" aoFechar={aoFechar} voltarPara="agenda-titulo" media rodape={pe}>
         <div className="space-y-4 text-sm" data-passo={passo}>
           {corpo}
-          {erro && (
-            <div role="alert" className="space-y-2 rounded-md bg-destructive/10 px-3 py-2">
-              <p className="break-words">{erro.texto}</p>
-              {erro.outra && (
-                <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal" onClick={() => aoAbrir(erro.outra as string)}>
-                  Abrir onde ela está
-                </Button>
-              )}
-            </div>
-          )}
+          {erro && <OErroDaGuia erro={erro} aoAbrir={aoAbrir} />}
         </div>
       </Gaveta>
-      {dialogo && r?.obrigacao && (
-        <DialogoDaAgenda
-          aberto={dialogo}
-          o={r.obrigacao}
-          aoFechar={() => setDialogo(null)}
-          aoMudar={() => {
-            aoMudar();
-            aoAbrir((r.obrigacao as { id: string }).id);
-          }}
-          aoAjustes={aoAjustes}
-        />
-      )}
+      {resultado.dialogo}
     </>
   );
 }

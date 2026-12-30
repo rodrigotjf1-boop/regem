@@ -14,11 +14,14 @@ export type VendidoPorForma = { loja: Loja; dia: string; canal: string; forma: s
 /** O repasse de uma semana, como o aplicativo informou. Sem `cai`, ele ainda não disse quando paga; sem loja, não disse de qual é. */
 export type RepasseInformado = { canal: 'ifood' | '99food'; lojaId: string | null; de: string; ate: string; cai: string | null };
 
-export type RegrasDoReceber = { ultimoDia: string; taxas: readonly TaxaCombinada[]; repasses: readonly RepasseInformado[] };
+/** O Pix que o cliente mandou direto para a conta do dono e que o presidente conferiu e não achou (Financeiro › Formas de pagamento › Pix transferido). */
+export type PixQueNaoCaiu = { loja: Loja; dia: string; centavos: number };
+
+export type RegrasDoReceber = { ultimoDia: string; taxas: readonly TaxaCombinada[]; repasses: readonly RepasseInformado[]; naoCairam?: readonly PixQueNaoCaiu[] };
 
 const GRUPOS = {
   ifood: 'iFood', '99food': '99', credito: 'Cartão de crédito', debito: 'Cartão de débito', cartao: 'Cartão, sem dizer se é crédito ou débito',
-  pix: 'Pix', vale: 'Vale', anota: 'Anota AI', online: 'Pago online', outro: 'A combinar', sem: 'Sem a forma gravada',
+  pix: 'Pix', pix_transferido: 'Pix transferido que não caiu', vale: 'Vale', anota: 'Anota AI', online: 'Pago online', outro: 'A combinar', sem: 'Sem a forma gravada',
 } as const;
 type Grupo = keyof typeof GRUPOS;
 
@@ -76,7 +79,7 @@ function quandoCai(v: VendidoPorForma, c: RegrasDoReceber): Resposta {
     case 'online':
       if (v.canal === 'anotaai') return combinado('anota', 'anota');
       return v.canal === 'cardapio' ? combinado('online', 'pix_cardapio', true) : { grupo: 'online', prazo: null, naoSei: 'forma' };
-    // O dinheiro, e o Pix que o cliente mandou direto para a conta do dono: entraram na hora.
+    // O dinheiro, e o Pix que o cliente mandou direto para a conta do dono: entraram na hora. O que o presidente marcou "Não caiu" vem à parte.
     case 'dinheiro':
     case PIX_TRANSFERIDO: return { grupo: 'outro', prazo: 0, cai: v.dia };
     default: return { grupo: v.forma === 'sem' ? 'sem' : 'outro', prazo: null, naoSei: 'forma' };
@@ -110,10 +113,19 @@ export function aReceber(vendido: readonly VendidoPorForma[], c: RegrasDoReceber
     f.centavos += v.centavos;
     fora.set(k, f);
   }
+  for (const x of c.naoCairam ?? []) {
+    if (x.dia > c.ultimoDia || !x.centavos) continue;
+    const k = `${x.loja.id}|pix_transferido`;
+    const g = itens.get(k) ?? { grupo: 'pix_transferido', loja: x.loja, centavos: 0, dias: new Set<string>(), prazo: null };
+    g.centavos += x.centavos;
+    g.dias.add(x.dia);
+    itens.set(k, g);
+  }
   const ordem = Object.keys(GRUPOS);
   const porque = (g: { grupo: Grupo; dias: ReadonlySet<string>; prazo: number | null }): string => {
     const dias = [...g.dias].sort();
     if (g.grupo === 'ifood' || g.grupo === '99food') return dias[0] >= segundaDe(c.ultimoDia) ? 'O repasse da última semana' : `As vendas desde ${diaCurto(dias[0])}`;
+    if (g.grupo === 'pix_transferido') return `Conferido, e não estava na conta: ${dias.length === 1 ? 'a venda' : 'as vendas'} de ${diasJuntos(dias)}`;
     if (g.grupo === 'vale') return `As operadoras pagam em ${mesEscrito(mesSeguinte(mes))}`;
     return dias.length <= DIAS_NA_FRASE || !g.prazo ? `As vendas de ${diasJuntos(dias)}` : `O dinheiro cai em ${g.prazo} dias`;
   };

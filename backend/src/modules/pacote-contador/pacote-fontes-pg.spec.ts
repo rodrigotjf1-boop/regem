@@ -162,6 +162,29 @@ comBanco('as leituras do pacote do mês (Postgres)', () => {
     expect(fora).toEqual([]);
   });
 
+  it('o Pix transferido que o presidente marcou "Não caiu" entra no que ficou a receber; o confirmado, o devolvido no caixa e o de outra empresa, não', async () => {
+    const outra = await p.novaEmpresa();
+    const recebido = async (t: string, loja: string | null, dia: string, reais: number, caiu: boolean | null, estornar = false): Promise<void> => {
+      const novo = `insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, data, categoria, forma, conferencia, estorno_de, comanda_id, created_at)
+        values ($1, $2, $3, $4, $5::date, 'venda', 'Pix transferido', $6, $7, (select id from comanda where tenant_id = $1 order by id limit 1), ($5::date + time '20:00') at time zone 'America/Sao_Paulo') returning id::text as id`;
+      const [{ id }] = await p.q(novo, [t, loja, 'entrada', reais, dia, JSON.stringify({ comprovante: true }), null]);
+      if (caiu !== null) await p.q('insert into pix_transferido_resposta (lancamento_id, tenant_id, caiu) values ($1, $2, $3)', [id, t, caiu]);
+      if (estornar) await p.q(novo, [t, loja, 'saida', reais, dia, null, id]);
+    };
+    await recebido(casa.t, casa.centro, '2026-12-12', 45, false);
+    await recebido(casa.t, casa.centro, '2026-12-14', 5, false);
+    await recebido(casa.t, casa.norte, '2026-12-14', 60, true);
+    await recebido(casa.t, casa.norte, '2026-12-14', 61, null);
+    await recebido(casa.t, casa.norte, '2026-12-15', 62, false, true);
+    await recebido(casa.t, casa.norte, '2027-01-02', 63, false);
+    await recebido(outra.t, outra.centro, '2026-12-14', 64, false);
+    const { itens } = de('areceber', await ler(null, ['areceber']));
+    for (const tabela of ['pix_transferido_resposta', "lancamento_caixa where forma = 'Pix transferido' and"]) await p.q(`delete from ${tabela}${tabela.endsWith('and') ? '' : ' where'} tenant_id = $1`, [casa.t]);
+    expect(itens.filter((i) => i.grupo === 'pix_transferido').map((i) => [i.loja, i.nome, i.centavos, i.porque])).toEqual([
+      ['Loja Centro', 'Pix transferido que não caiu', 5_000, 'Conferido, e não estava na conta: as vendas de 12 e 14/12'],
+    ]);
+  });
+
   it('o extrato, conta por conta, com os dias que faltam', () => {
     const { contas, conciliacao } = de('extrato');
     expect(contas.map((x) => [x.nome, x.ate, x.faltam, x.movimentos, x.foraDaLoja])).toEqual([

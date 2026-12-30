@@ -325,7 +325,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   const telas = [lib, join(front, 'lib', 'api-agenda-obrigacoes.ts'), ...readdirSync(pasta).map((x) => join(pasta, x))];
   const servidor = [
     ...readdirSync(porta).filter((x) => x.endsWith('.ts') && !x.includes('spec')).map((x) => ler(join(porta, x))),
-    ...['common/agenda-obrigacoes.ts', 'modules/contas-a-pagar/contas.comum.ts', 'modules/mister/mister-aprovacao.service.ts'].map((x) => ler(join(back, x))),
+    ...['common/agenda-obrigacoes.ts', 'modules/contas-a-pagar/contas.comum.ts', 'modules/mister/mister-aprovacao.service.ts', 'modules/pacote-contador/pacote-guias.service.ts'].map((x) => ler(join(back, x))),
   ].join('\n');
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
   const codigos = new Set([...a.PEDE_RELER, ...telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1]))]);

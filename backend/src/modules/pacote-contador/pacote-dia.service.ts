@@ -12,6 +12,7 @@ import { PacoteComparacaoService } from './pacote-comparacao.service';
 import { PacoteEnvioService } from './pacote-envio.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacoteRecadosService } from './pacote-recados.service';
+import { PacoteVoltaService } from './pacote-volta.service';
 import { quantasFaltam } from './pacote.composicao';
 import { anotar, naVezDaEmpresa, O_REGEM, pacoteDisponivel } from './pacote.comum';
 import { A_APAGAR, apagarOsVencidos, EM_DIA, gravarLeitura, gravarRetratos, lerMes, mesPara, resumirOPonto, soEstasPartes } from './pacote.guardado';
@@ -28,7 +29,7 @@ import { retratar } from './pacote.retrato';
 //  • A falha de uma empresa é só dela: as outras seguem, e ela volta mais tarde (V84).
 
 /** O que uma volta fez. */
-export type Volta = { apagados: number; resumidos: number; montados: number; comparados: number; cobrancas: number; recados: number; falhas: number };
+export type Volta = { apagados: number; voltasApagadas: number; resumidos: number; montados: number; comparados: number; cobrancas: number; recados: number; falhas: number };
 type Dela = (coluna: 'a.tenant_id' | 'm.tenant_id' | 'e.id' | 'v.tenant_id') => SQL;
 
 /** Um mês inteiro pesa: dois de cada vez, e quem está vendendo não espera. */
@@ -49,13 +50,15 @@ export class PacoteDiaService {
     private readonly comparacao: PacoteComparacaoService,
     private readonly envio: PacoteEnvioService,
     private readonly recados: PacoteRecadosService,
+    private readonly volta: PacoteVoltaService,
   ) {}
 
   /** `soDaEmpresa`: só nas specs (V32). */
   async umaVolta(soDaEmpresa?: string): Promise<Volta> {
-    const v: Volta = { apagados: 0, resumidos: 0, montados: 0, comparados: 0, cobrancas: 0, recados: 0, falhas: 0 };
+    const v: Volta = { apagados: 0, voltasApagadas: 0, resumidos: 0, montados: 0, comparados: 0, cobrancas: 0, recados: 0, falhas: 0 };
     const dela: Dela = (coluna) => (soDaEmpresa ? sql`and ${sql.raw(coluna)} = ${soDaEmpresa}::uuid` : sql``);
     await this.passo(v, 'apagar os arquivos vencidos', () => this.apagar(v, dela));
+    await this.passo(v, 'apagar o que o escritório mandou', () => this.apagarVoltas(v, dela));
     await this.passo(v, 'resumir o ponto', () => this.resumir(v, dela));
     if (!pacoteDisponivel()) return v;
     if (horaAgora() >= HORA_DE_MONTAR) {
@@ -96,6 +99,16 @@ export class PacoteDiaService {
         return partes.length > 0;
       });
       if (apagou) v.apagados++; // depois da espera: duas empresas andam juntas
+    });
+  }
+
+  /** A guia que ninguém conferiu em trinta dias e o contracheque sem link no prazo. */
+  private async apagarVoltas(v: Volta, dela: Dela): Promise<void> {
+    const L = linhas(await this.db.execute(sql`
+      select distinct v.tenant_id::text as "tenantId", v.mes_id::text as "mesId" from pacote_volta v where ${PacoteVoltaService.aApagar()} ${dela('v.tenant_id')}`));
+    await this.deCadaUma(L as { tenantId: string; mesId: string }[], v, 'apagar o que o escritório mandou', async ({ tenantId, mesId }) => {
+      const n = await this.volta.apagarVencidas(tenantId, mesId);
+      v.voltasApagadas += n; // depois da espera: duas empresas andam juntas
     });
   }
 

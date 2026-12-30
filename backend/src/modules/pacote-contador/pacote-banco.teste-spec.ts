@@ -21,6 +21,7 @@ import { PacotePaginaService, type Aberta, type Anotado } from './pacote-pagina.
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
+import { PacoteVoltaService } from './pacote-volta.service';
 import { PacoteWhatsappService } from './pacote-whatsapp.service';
 import type { Cuida } from './pacote.partes';
 
@@ -34,14 +35,15 @@ export const DEZEMBRO = '2026-12';
 /** O que alguém escreveu num lugar em que não devia ter saído. Nenhuma resposta e nenhum arquivo pode levar estas palavras. */
 export const SEGREDOS = { afastamento: 'hérnia de disco M51', desligamento: 'brigou com o chefe da cozinha', cancelamento: 'cliente reclamou do cabelo' };
 
-/** Só da nuvem, além das do cenário da conciliação. A 631 vai duas vezes: a segunda não muda nada nem falha. A 642 traz o papel avulso, e a 632 é a de que ela precisa. */
+/** Só da nuvem, além das do cenário da conciliação. A 631 e a 643 vão duas vezes: a segunda não muda nada nem falha. A 642 traz o papel avulso, e a 632 é a de que ela precisa. */
 const DAS_OUTRAS_AREAS = [
   '389_vagas_e_candidatos.sql', '397_candidato_distancia.sql', '427_candidato_confirmacao.sql', '430_vaga_abertura.sql', '576_colaborador_dados_pessoais.sql',
   '580_pre_entrevista.sql', '581_vaga_clt.sql', '583_admissao.sql', '584_contrato.sql', '585_esocial.sql', '588_ponto_secullum.sql',
   '415_ia_por_empresa.sql', '602_vencimentos.sql', '617_leitor_de_documentos.sql',
   '439_mister_documento.sql', '441_mister_nota.sql', '518_mister_documento_codigo_unico.sql', '612_notas_compra_sefaz.sql',
-  '195_campanhas.sql', '215_whatsapp_mensagem.sql', '227_whatsapp_template.sql',
+  '195_campanhas.sql', '215_whatsapp_mensagem.sql', '227_whatsapp_template.sql', '639_pix_transferido_resposta.sql',
   '631_pacote_do_contador.sql', '631_pacote_do_contador.sql', '632_saude_e_seguranca.sql', '642_saude_loja_e_acidente.sql',
+  '643_pacote_guias_de_volta.sql', '643_pacote_guias_de_volta.sql',
 ];
 /** Do servidor da loja também, e por isso no banco de todas as specs: a limpeza é daqui, da filha para a mãe. */
 const DO_CENARIO = [
@@ -52,10 +54,10 @@ const DO_CENARIO = [
 
 /** O que o banco carimba no pacote com o relógio dele, e a tela mostra como dia e hora. */
 const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
-  pacote_pessoa: ['confirmado_em'], pacote_mes: ['lido_em', 'mandado_em'], pacote_parte: ['lida_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
+  pacote_pessoa: ['confirmado_em'], pacote_mes: ['montado_em', 'lido_em', 'mandado_em'], pacote_parte: ['lida_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
   pacote_correcao: ['mandada_em'], pacote_mudanca: ['vista_em'], pacote_pergunta: ['criado_em', 'respondida_em'], pacote_pedido: ['criado_em', 'resolvido_em'], pacote_recado: ['criado_em', 'fechado_em'],
   pacote_avulso: ['criado_em', 'aberto_em', 'recebido_em', 'pediu_outro_em', 'parado_em'],
-  pacote_evento: ['criado_em'],
+  pacote_evento: ['criado_em'], pacote_volta: ['criado_em', 'conferida_em'],
 };
 /** Soma o primeiro argumento às outras colunas, quando elas acabaram de ser carimbadas (ou, no vencimento, sempre). */
 const ACERTAR_RELOGIO = `
@@ -92,8 +94,9 @@ type PaginaDoMes = Omit<PacotePaginaService, 'abrir' | 'recebi'> & {
   recebi: (endereco: string, sessao: string | undefined) => Promise<Anotado>;
 };
 
-export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
-  const c = montarConciliacao(nome, { hoje, mais: DAS_OUTRAS_AREAS });
+/** `mais`: outras migrations só da nuvem, por cima das do pacote. */
+export function montarPacote(nome: string, hoje = as(HOJE, '09:00'), mais: readonly string[] = []) {
+  const c = montarConciliacao(nome, { hoje, mais: [...DAS_OUTRAS_AREAS, ...mais] });
   const { q } = c;
   const LIGADO = { NOTAS_SEFAZ: '1', PACOTE_DO_CONTADOR: '1', RESEND_API_KEY: 'chave-de-teste', SEGREDOS_CHAVE: randomBytes(32).toString('base64') };
   const antes = Object.fromEntries(Object.keys(LIGADO).map((k) => [k, process.env[k]]));
@@ -125,10 +128,11 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   });
   const baixar = new PacoteBaixarService(c.db, fontes, arquivos);
   const avulso = new PacoteAvulsoService(c.db, recados, whatsapp, c.auditoria);
-  const portaDaPagina = new PacotePaginaService(c.db, mes, pessoas, whatsapp, baixar, c.auditoria, avulso);
+  const volta = new PacoteVoltaService(c.db);
+  const portaDaPagina = new PacotePaginaService(c.db, mes, pessoas, whatsapp, baixar, c.auditoria, avulso, volta);
   const pagina = portaDaPagina as PaginaDoMes;
   const meses = new PacoteMesesService(c.db, mes, envio, recados, arquivos, baixar);
-  const dia = new PacoteDiaService(c.db, mes, comparacao, envio, recados);
+  const dia = new PacoteDiaService(c.db, mes, comparacao, envio, recados, volta);
   let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
@@ -378,7 +382,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer, irPara,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina, portaDaPagina, avulso, meses, dia,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina, portaDaPagina, volta, avulso, meses, dia,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

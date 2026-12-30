@@ -970,7 +970,7 @@ function escreverValor(v: Valor | undefined, numeroNovo: (n: number) => number, 
 }
 
 /** Um PDF sendo escrito: os objetos na ordem em que chegam, e a tabela de posições no fim. */
-class PdfNovo {
+export class PdfNovo {
   private readonly pedacos: Buffer[];
   private readonly posicoes: number[] = [];
   private tamanho: number;

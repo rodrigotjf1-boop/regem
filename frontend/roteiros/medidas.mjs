@@ -205,7 +205,8 @@ export function conferencias(ok) {
      * ou de mudar de tamanho (a lista vira cartões quando mede o espaço novo): reprova o que CONTINUA errado, não o que estava a caminho.
      */
     async conferir(page, rotulo, peca, sel = PAINEIS) {
-      const aberta = await ate(() => peca.isVisible(), 3000);
+      // A foto do papel se prepara numa tarefa de fundo do navegador, que numa máquina ocupada passa de 3 s (30/12).
+      const aberta = await ate(() => peca.isVisible(), 12000);
       let achados = [];
       await ate(async () => {
         achados = [...(await medir(page)), ...(await esmagados(page, sel)), ...(await camposCortados(page, sel))];

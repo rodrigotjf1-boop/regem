@@ -30,6 +30,8 @@ export const GUARDAS_DE_COMPLEMENTO = [
   'EmpresaDaLojaGuard',
   'CfThrottlerGuard',
   'CloudOnlyGuard',
+  // Página do escritório: a sessão, o ajuste da loja e a vez do dia, antes de o arquivo ser lido. A rota continua aberta, e o serviço confere a sessão de novo.
+  'PodeMandarDeVolta',
 ] as const;
 
 export type GrupoDeRotasAbertas = { motivo: string; rotas: readonly string[] };
@@ -256,6 +258,7 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/publico/pacote/{endereco}/abrir',
       'POST /api/v1/publico/pacote/{endereco}/codigo',
       'POST /api/v1/publico/pacote/{endereco}/contato',
+      'POST /api/v1/publico/pacote/{endereco}/guias',
       'POST /api/v1/publico/pacote/{endereco}/outro-link',
       'POST /api/v1/publico/pacote/{endereco}/pergunta',
       'POST /api/v1/publico/pacote/{endereco}/recebi',

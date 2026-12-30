@@ -130,7 +130,11 @@ export class ArquivosDaAgendaService {
     exigirPresidente(user);
     const { obrigacaoId } = lerPelaPorta(LerGuiaDto, corpo ?? {});
     const { buffer } = exigirOArquivo(arquivo);
-    const l = await this.ler({ tenantId: quemFaz(user).tenantId, unidadeId: unidade }, buffer, { conferirTeto: true });
+    return this.mostrar(user, unidade, await this.ler({ tenantId: quemFaz(user).tenantId, unidadeId: unidade }, buffer, { conferirTeto: true }), obrigacaoId ?? null);
+  }
+
+  /** O que foi lido, já com a obrigação de agora. A guia que o escritório mandou pela página do pacote foi lida uma vez, e passa por aqui cada vez que alguém a abre. */
+  async mostrar(user: AuthUser, unidade: string | null, l: ResultadoDaLeitura, obrigacaoId: string | null): Promise<GuiaLidaNaTela> {
     const vazia = { ok: true as const, especie: l.especie, campos: null, avisos: [], obrigacao: null };
     if (l.especie === 'sem_leitura') return { ...vazia, titulo: 'Preencha os campos da guia', texto: l.motivo };
     if (l.especie !== 'guia') return { ...vazia, ...NAO_E_GUIA[l.especie] };

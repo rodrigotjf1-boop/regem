@@ -1,7 +1,8 @@
-import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 import { FILTROS_DOS_MESES, type FiltroDosMeses } from '../pacote.meses';
 import { CUIDA, PARTES, REGIMES, SITUACOES, type Cuida, type Lado, type ParteId, type Regime, type Situacao } from '../pacote.partes';
 import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.prazos';
+import { TIPOS_DA_VOLTA, type TipoDaVolta } from '../pacote.volta';
 
 // AS PORTAS DO PACOTE DO CONTADOR (fase P1) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, que recusa o campo de fora
 // (`lerPelaPorta`, `convocacao/dto/oferta.dto.ts`): 400 com o nome, nada lido nem gravado. Quem manda cada campo é a tela da fase P2 e a página da fase
@@ -43,6 +44,11 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // | POST   /mes/:mes/perguntas/:id/responder  | "Responder"                         | versao            | a da pergunta que a tela mostrou        |
 // |                                           |                                     | texto             | até 1.000                               |
 // | GET    /meses                             | os filtros dos meses                | situacao?         | um valor da lista                       |
+// | POST   /guias/:id/conferir                | "Conferir e guardar", em Impostos e obrigações | versao | a do arquivo que a tela mostrou         |
+// |                                           |                                     | guia              | os campos de "Enviar a guia" (`GuiaDto`), menos o arquivo |
+// | POST   /guias/:id/devolver                | "Não é isto"                        | versao, motivo    | a do arquivo; 3 a 300 letras            |
+// | POST   /guias/:id/da-folha                | "É da folha: guardar como contracheque" | versao        | a do arquivo                            |
+// | POST   /guias/:id/reabrir                 | "Voltar para conferir"              | versao            | a do arquivo                            |
 //
 // | Rota (sob /publico/pacote/:endereco)      | Quem manda                          | Campo             | Regra                                   |
 // |-------------------------------------------|-------------------------------------|-------------------|-----------------------------------------|
@@ -50,6 +56,8 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // | POST   /abrir                             | "Abrir", com o código               | codigo            | seis números                            |
 // | POST   /pergunta                          | "Falta uma coisa"                   | chave             | uuid da tentativa                       |
 // |                                           |                                     | texto             | até 1.000                               |
+// | POST   /guias (multipart)                 | "Mandar à loja"                     | tipo              | guia ou contracheques                   |
+// |                                           |                                     | arquivos          | até 5, de até 10 MB: PDF, JPG ou PNG, pelos bytes |
 //
 // Sem corpo: POST /codigo, /recebi e /outro-link. Com a página aberta, todo pedido leva a sessão no cabeçalho `x-pacote-sessao`: nunca no endereço.
 
@@ -244,6 +252,17 @@ export class ResponderDto extends VersaoDto {
   texto!: string;
 }
 
+export class ConferirGuiaDto extends VersaoDto {
+  @IsObject({ message: 'guia: os campos da guia.' })
+  guia!: Record<string, unknown>;
+}
+
+export class DevolverDto extends VersaoDto {
+  @IsString({ message: 'motivo: o que está errado.' })
+  @MaxLength(300, { message: 'motivo: até 300 letras.' })
+  motivo!: string;
+}
+
 export class AbrirDto {
   @IsString({ message: SEIS_NUMEROS })
   @MaxLength(20, { message: SEIS_NUMEROS })
@@ -254,6 +273,11 @@ export class PerguntarDto extends ChaveDto {
   @IsString({ message: 'texto: o que falta.' })
   @MaxLength(1000, { message: 'texto: até 1.000 letras.' })
   texto!: string;
+}
+
+export class MandarDeVoltaDto {
+  @IsIn(lista(TIPOS_DA_VOLTA), { message: 'tipo: guia ou contracheques.' })
+  tipo!: TipoDaVolta;
 }
 
 export class ConfirmarContatoDto {

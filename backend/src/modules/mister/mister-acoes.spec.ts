@@ -110,7 +110,16 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'anotar_no_caso_da_luz',
       'guardar_fotos_do_caso',
       'cadastrar_aparelho',
+      // Pacote do contador, fase P5 (30/12): o envio é do presidente; o afastamento, também do gerente com o ponto.
+      'pacote_mandar',
+      'pacote_corrigir',
+      'pacote_responder',
+      'pacote_cobrar',
+      'pacote_avisar',
+      'afastamento_anotar',
     ]);
+    for (const a of ['pacote_mandar', 'pacote_corrigir'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'pacote_contador', prazoMin: 15 });
+    for (const a of ['pacote_responder', 'pacote_cobrar', 'pacote_avisar', 'afastamento_anotar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'pacote_contador', prazoMin: 10 });
     for (const a of ['abrir_pedido_de_dados', 'abrir_caso_de_vazamento'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'dados_da_loja', prazoMin: 10 });
     for (const a of ['prazo_decidir', 'prazo_recado', 'gorjeta_fechar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'prazos', prazoMin: 15 });
     for (const a of ['prazo_anotar', 'prazo_ferias', 'prazo_licenca', 'rescisao_paga'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'prazos' });

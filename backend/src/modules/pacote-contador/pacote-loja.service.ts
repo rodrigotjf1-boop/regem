@@ -135,5 +135,5 @@ function pedida(mes: string, L: readonly LinhaDoPedido[]): Pedida {
     loja.gerentes.push(x.nome);
     para.set(x.lojaId, loja);
   }
-  return { mes, frase: `Pedido registrado. ${nomes(quem, 5)} ${quem.length === 1 ? 'vê' : 'veem'} o que falta na tela do pacote.`, para: [...para.values()] };
+  return { mes, frase: `Pedido registrado. ${nomes(quem, 5)} ${quem.length === 1 ? 'vê' : 'veem'} o que falta na tela do pacote. Quem ligou o WhatsApp ao Mister recebe também lá, se o aviso estiver ligado.`, para: [...para.values()] };
 }

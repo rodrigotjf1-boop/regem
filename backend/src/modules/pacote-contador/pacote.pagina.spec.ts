@@ -58,7 +58,7 @@ describe('a página aberta', () => {
   const pagina = (x: Partial<ParaAPagina> = {}) =>
     paginaDoEscritorio({
       empresa: 'Burger da Praça', mes: DEZEMBRO, nome: 'Paulo Siqueira', valeAte: '2027-01-12', hoje: HOJE, partes: FOLHA.map((id) => ({ id, faltas: [] })), semLigar: [], arquivos: [], avisos: [], quem: PAULO,
-      mudancas: [], perguntas: [], ...x,
+      mudancas: [], perguntas: [], deVolta: null, ...x,
     });
   const confirmado = { ...PAULO!, confirmouEm: em('2027-01-06', '09:02'), espera: null };
 
