@@ -523,6 +523,9 @@ export default async function roteiroCaixaQueBate({ nav, base, ok, foto, largura
     });
     const { page, S } = x;
     await page.locator('main button', { hasText: '12' }).first().click({ timeout: 20000 });
+    const esperaForma = botao(page, 'Escolha a forma de pagamento');
+    await esperaForma.waitFor({ timeout: 8000 }).catch(() => {});
+    ok(await esperaForma.isDisabled(), 'mesa: abre sem forma marcada, e o botão espera (ERR-2124)');
     await botao(page, 'Pix transferido').click({ timeout: 8000 });
     await botao(page, 'Fechar mesa').click();
     const janela = page.getByRole('dialog', { name: inteiro('Receber R$ 40,00 em Pix transferido') });

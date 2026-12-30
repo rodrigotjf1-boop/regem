@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SeletorProduto, type SelecaoProduto } from '@/components/pdv/seletor-produto';
+import { formaDeInicio } from '@/lib/balcao';
 import { ehPixTransferido } from '@/lib/pix-transferido';
 import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 
@@ -49,7 +50,7 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
     if (d) { setRua((r) => r || d.logradouro); setBairro((b) => b || d.bairro); }
   }
   const [formas, setFormas] = useState<any[]>([]);
-  const [forma, setForma] = useState('Dinheiro');
+  const [forma, setForma] = useState(''); // a que o cliente disser: nada vem marcado (ERR-2124)
   const [trocoPara, setTrocoPara] = useState('');
   const [itens, setItens] = useState<ItemNovo[]>([]);
   const [busy, setBusy] = useState(false);
@@ -61,8 +62,8 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
       // O Pix transferido é de quem recebe na loja (PX-5): não é forma de um pedido a entregar.
       const ativas = (f as any[]).filter((x) => x.ativo && !ehPixTransferido(x.nome));
       setFormas(ativas);
-      if (ativas[0]) setForma(ativas[0].nome);
-    }).catch(() => {});
+      setForma(ativas.length ? formaDeInicio<any>(ativas)?.nome ?? '' : 'Dinheiro');
+    }).catch(() => setForma('Dinheiro')); // sem o cadastro não há lista para escolher: vale o dinheiro, como sempre valeu
   }, []);
 
   // Ao digitar o telefone, busca o cliente na base (autopreenchimento). Debounce.
@@ -133,6 +134,7 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
   async function salvar() {
     if (itens.length === 0) return toast.error('Inclua ao menos um item.');
     if (tipo === 'entrega' && !rua.trim()) return toast.error('Informe o endereço da entrega.');
+    if (!forma) return toast.error('Escolha a forma de pagamento que o cliente disse.');
     setBusy(true);
     try {
       await api.criarPedidoDelivery({
@@ -216,6 +218,7 @@ export function NovoPedido({ onFechar, onCriado }: { onFechar: () => void; onCri
           <div className="space-y-1">
             <Label htmlFor="novo-pedido-forma" className="text-xs">Forma de pagamento</Label>
             <select id="novo-pedido-forma" value={forma} onChange={(e) => setForma(e.target.value)} aria-label="Forma de pagamento" className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm">
+              {formas.length > 1 && <option value="">Escolha a forma…</option>}
               {formas.map((f) => <option key={f.id} value={f.nome}>{f.nome}</option>)}
             </select>
           </div>

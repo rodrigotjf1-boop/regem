@@ -874,6 +874,22 @@ try {
     assert.match(dto, /@IsIn\(\['local', 'viagem'\]\)\s*consumo\?: string;/, 'a porta da venda do balcão não aceita mais "local" e "viagem"');
   });
 
+  caso('ERR-2124: a tela de cobrar não traz forma marcada; só a loja com uma forma única', () => {
+    const [din, vou, pix] = [{ id: 'd' }, { id: 'v' }, { id: 'p' }];
+    assert.equal(b.formaDeInicio([din, vou, pix]), undefined);
+    assert.equal(b.formaDeInicio([din, vou]), undefined);
+    assert.equal(b.formaDeInicio([pix]), pix);
+    assert.equal(b.formaDeInicio([]), undefined);
+    const ler = (...p) => lerSemCRLF(join(raiz, '..', ...p));
+    const pdv = ler('app', 'pdv', 'page.tsx');
+    // nenhuma tela que cobra (ou que lança o pedido) volta a marcar a primeira da lista
+    for (const p of [['app', 'pdv', 'page.tsx'], ['app', 'mesas', 'page.tsx'], ['app', 'comandas', 'page.tsx'], ['components', 'pdv', 'balcao', 'dividir-conta.tsx'], ['components', 'delivery', 'novo-pedido.tsx']])
+      assert.doesNotMatch(ler(...p), /\b(formas|ativas)\[\d\]/, `${p.join('/')}: marca uma forma pela posição na lista`);
+    // a forma do cliente anterior não passa para o próximo: a venda registrada, o pedido guardado ou descartado e o retomado
+    const trecho = (nome) => pdv.slice(pdv.indexOf(`function ${nome}(`), pdv.indexOf('\n  }\n', pdv.indexOf(`function ${nome}(`)));
+    for (const f of ['limparPedido', 'voltarAo']) assert.match(trecho(f), /setFormaId\(formaDeInicio\(formas\)\?\.id \?\? ''\);/, `${f}: a forma do pedido anterior ficou marcada`);
+  });
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

@@ -77,6 +77,12 @@
   (o `node_modules.tar` da API leva a versão nova).** É a peça que lê o certificado da loja para a NFC-e e faz o certificado do servidor dela.
   Nenhuma mudança no uso.
 
+- **A forma de pagamento não vem mais marcada no Balcão, na conta dividida, em Mesas e no pedido lançado à mão (30/12; sem migration; ERR-2124 e ERR-2125) — depois do
+  `.exe` 1.30.25; é tela: na nuvem vale com o deploy do merge, e no servidor da loja com o próximo `.zip` ou `.exe`.** Até lá, no Balcão da loja a forma da venda
+  anterior continua marcada na seguinte, e "Dividir conta › Por valor" continua abrindo com as duas primeiras formas do cadastro: é preciso olhar a forma antes de
+  tocar em "Receber". **Avisar o caixa quando chegar:** o botão passa a dizer "Escolha a forma de pagamento" até a pessoa tocar numa,
+  e os avisos do Balcão ("Venda registrada.", o que falta para receber) passam a sair no alto da tela, sem cobrir o "Receber".
+
 - **Pacote do contador, fases P4 e P5: as guias e os contracheques que o escritório manda de volta pela página dele, e o pacote pela conversa com o
   Mister (30/12; mig 643, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `PACOTE_DO_CONTADOR=1` no
   serviço `regem-api` (a mesma chave das fases P1 a P3), e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe,

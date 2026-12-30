@@ -8,7 +8,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, gruposPorCategoria, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, consumoDoPedido, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, rotuloDoPedidoGuardado, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, gruposPorCategoria, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, consumoDoPedido, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, formaDeInicio, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, rotuloDoPedidoGuardado, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -167,7 +167,7 @@ export default function PdvPage() {
       setCaixa((cx as any)?.id ? cx : null);
       const ativas = (fp as any[]).filter((f) => f.ativo);
       setFormas(ativas);
-      setFormaId((id) => id || ativas[0]?.id || '');
+      setFormaId((id) => id || formaDeInicio(ativas)?.id || '');
       // Sem resposta dos módulos (rede), a mesa fica escondida. Servidor que ainda não conhece o
       // módulo (loja antes da atualização) não manda a chave — e lá a mesa segue valendo.
       setMesasAtivo(!!mods && (mods as any).mesas !== false);
@@ -448,6 +448,7 @@ export default function PdvPage() {
 
   function limparPedido() {
     setCarrinho([]);
+    setFormaId(formaDeInicio(formas)?.id ?? ''); // a forma do cliente anterior não passa para o próximo (ERR-2124)
     setTaxa(false);
     setAvisoDaTaxa(null);
     setRecebido('');
@@ -822,6 +823,7 @@ export default function PdvPage() {
     setNaMesa(p.naMesa);
     setMesa(p.mesa);
     setViagem(!!p.viagem);
+    setFormaId(formaDeInicio(formas)?.id ?? ''); // é outro cliente: a forma se escolhe de novo (ERR-2124)
     setRecebido('');
     setEncomendaAtiva(false);
     setEncomendaData('');
@@ -1282,9 +1284,9 @@ export default function PdvPage() {
                     </span>
                   )}
                 </div>
-                <Button type="button" size="lg" className={`h-auto min-h-14 min-w-0 flex-1 whitespace-normal px-3 text-center text-lg font-bold leading-tight ${motivo ? 'opacity-60' : ''}`} onClick={() => finalizar()} disabled={enviando} aria-disabled={!!motivo} data-teste="receber">
+                <Button type="button" size="lg" className={`h-auto min-h-14 min-w-0 flex-1 whitespace-normal px-3 text-center font-bold leading-tight ${motivo ? 'text-base opacity-60' : 'text-lg'}`} onClick={() => finalizar()} disabled={enviando} aria-disabled={!!motivo} data-teste="receber">
                   {enviando ? 'Finalizando…' : motivo || 'Receber'}
-                  <kbd className="rounded border border-current px-1 font-mono text-xs opacity-70">F9</kbd>
+                  {!motivo && <kbd className="rounded border border-current px-1 font-mono text-xs opacity-70">F9</kbd>}
                 </Button>
               </div>
             </div>
