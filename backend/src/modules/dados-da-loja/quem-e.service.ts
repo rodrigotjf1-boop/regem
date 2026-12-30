@@ -90,7 +90,10 @@ export class QuemEService {
     return { saiu, ...(ehPresidente(u) ? { telefone: telefoneMascarado(celular) } : {}) };
   }
 
-  /** Pelo WhatsApp da loja, na conversa aberta; sem ela, pelo mesmo caminho do código do cardápio. Nunca lança (V3). */
+  /**
+   * Pelo WhatsApp da loja, na conversa aberta; sem ela, pelo n8n — que a loja da API oficial não usa (ERR-2115): nela, o código não sai
+   * enquanto a pessoa não escrever para a loja. Nunca lança (V3).
+   */
   private async enviar(p: PedidoLido, celular: string, codigo: string): Promise<boolean> {
     try {
       const canal = await canalDoTrabalhador(this.db, p.tenantId, celular);

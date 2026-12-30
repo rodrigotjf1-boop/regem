@@ -129,6 +129,35 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
     ]);
   });
 
+  // ERR-2115 (30/12/2026): os avisos de encomenda com sinal chegavam ao n8n, que manda pelo número de antes da troca.
+  it('o aviso com o texto pronto (encomenda) não vai ao n8n: sai pelo número oficial na janela, e fica no cardápio online', async () => {
+    process.env.OTP_WEBHOOK_URL = 'https://n8n.exemplo.com/webhook/regem';
+    try {
+      const t = await loja('cloud');
+      const [cli] = await q(`insert into cliente (tenant_id, nome, telefone) values ($1,'Rodrigo Teste','21987654321') returning id`, [t]);
+      const [p] = await q(
+        `insert into pedido_externo (tenant_id, canal, status, cliente_id, cliente_telefone) values ($1,'cardapio','em_producao',$2,'21987654321') returning id`,
+        [t, cli.id],
+      );
+      const aviso = { evento: 'encomenda_sinal_pago', pedidoId: p.id, telefone: '21987654321', texto: '✅ Encomenda confirmada! Recebemos seu sinal.' };
+      expect(await svc.notificarN8n(t, aviso)).toEqual({ saiu: false, motivo: 'o cliente não escreveu para a loja nas últimas 24 h: o aviso ficou no cardápio online' });
+      await conversa(t, 1);
+      expect(await svc.notificarN8n(t, aviso)).toEqual({ saiu: true });
+      expect(saidas).toEqual([{ como: 'texto', para: '5521987654321', texto: aviso.texto }]);
+      const noCardapio = await q(`select evento, titulo, texto from pedido_notificacao where tenant_id = $1`, [t]);
+      expect(noCardapio).toEqual([1, 2].map(() => ({ evento: 'encomenda_sinal_pago', titulo: 'Encomenda confirmada', texto: aviso.texto })));
+      // Sem o texto pronto, não há o que mandar — e continua sem ir ao n8n.
+      expect(await svc.notificarN8n(t, { evento: 'codigo_entrega', pedidoId: p.id, telefone: '21987654321', codigoEntrega: '4821' })).toMatchObject({ saiu: false });
+      expect(saidas).toHaveLength(1);
+      await q('delete from pedido_notificacao where tenant_id = $1', [t]);
+      await q('delete from pedido_envio where tenant_id = $1', [t]).catch(() => {});
+      await q('delete from pedido_externo where tenant_id = $1', [t]);
+      await q('delete from cliente where tenant_id = $1', [t]);
+    } finally {
+      delete process.env.OTP_WEBHOOK_URL;
+    }
+  });
+
   it('saiu para entrega, na janela: vai com o botão "Acompanhar entrega" (o rastreio do pedido)', async () => {
     const t = await loja('cloud');
     await conversa(t, 2);

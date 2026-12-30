@@ -39,7 +39,7 @@ export function DialogoDoCodigo({ alvo, telefone, valendo, aoFechar, aoMudar }: 
       (r) => {
         setCodigo('');
         setMandado(r.saiu ? { ate: null, restam: null } : null);
-        setRecado(r.saiu ? '' : 'O código não saiu pelo WhatsApp da loja. Tente de novo, ou veja o documento na loja.');
+        setRecado(r.saiu ? '' : 'O código não saiu pelo WhatsApp da loja. Peça para a pessoa mandar um oi para a loja e tente de novo, ou veja o documento dela.');
         aoMudar();
       },
       (e) => {

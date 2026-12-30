@@ -46,6 +46,17 @@ import { tierParaNumero } from './limite-meta';
 import { MisterEntradaService } from '../mister/mister-entrada.service';
 import { RespostasDoMarketingService } from './respostas-do-marketing.service';
 import { respostaDePrivacidade } from '../perfil-cliente/privacidade-pelo-whatsapp';
+import {
+  CODIGO_NA_CONVERSA,
+  CODIGOS_JANELA_MS,
+  CODIGOS_POR_TELEFONE,
+  MUITOS_CODIGOS,
+  apagarCodigoDeEntrada,
+  gravarCodigoDeEntrada,
+  pedeOCodigoDeEntrada,
+  textoDoCodigoDeEntrada,
+} from '../cliente/codigo-de-entrada';
+import { JanelaPorChave } from '../../common/janela-por-chave';
 import { decidirSincronizacao, papelDoModelo, STATUS_DA_META, type PapelDoNumero } from './modelos-por-conta';
 import { JANELA_DE_ATENDIMENTO_S, janelaDaConversa } from './janela-de-atendimento';
 import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, META_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
@@ -1358,6 +1369,10 @@ export class WhatsappCloudService {
             }
             continue;
           }
+          // O CÓDIGO DE ENTRADA em "Minha conta" (o botão da tela do cardápio abre esta conversa com o pedido escrito): como as
+          // palavras acima, vale com o robô desligado ou calado, não vai ao atendente e não mexe no caso que o cliente tenha aberto.
+          // Não deu para gerar ou mandar: a mensagem segue o caminho de sempre, e alguém responde.
+          if (cfg.ativo && m?.type === 'text' && pedeOCodigoDeEntrada(txt) && (await this.responderComOCodigo(cfg, de))) continue;
           // O FORNECEDOR que ainda deve resposta ao pedido da loja: a mensagem fica no pedido, só como dado, e o atendente se cala
           // (common/resposta-do-fornecedor.ts). Com a chave das compras desligada, não consulta nada. Nunca rejeita.
           if (await portaoDoFornecedor(this.db, { tenantId: cfg.tenantId, telefone: de, texto: this.textoDe(m), tipo: m?.type, id: m?.id, respondeA: m?.context?.id })) continue;
@@ -1627,6 +1642,55 @@ export class WhatsappCloudService {
           };
     const r = await this.postarMensagem(cfg.waCloudPhoneId!, corpo);
     return { ok: true, id: r.wamid };
+  }
+
+  /**
+   * O código de entrada em "Minha conta", na conversa aberta com o cliente. A caixa de conversas fica sabendo que ele foi, sem o
+   * número: a equipe e o atendente leem `whatsapp_mensagem`, e o código abre a conta do cliente. Lança na recusa da Meta.
+   */
+  async enviarCodigoDeEntrada(tenantId: string, numero: string, codigo: string, loja: string | null) {
+    const r = await this.enviarInterno(tenantId, numero, { texto: textoDoCodigoDeEntrada(codigo, loja) });
+    await this.gravar({
+      tenantId,
+      telefone: soDigitos(numero),
+      direcao: 'saida',
+      tipo: 'text',
+      texto: CODIGO_NA_CONVERSA,
+      wamid: r.id,
+      status: 'accepted',
+    });
+    return r;
+  }
+
+  /** O teto de códigos pedidos pela conversa, por loja e telefone. */
+  private readonly codigosPelaConversa = new JanelaPorChave(CODIGOS_POR_TELEFONE, CODIGOS_JANELA_MS);
+
+  /**
+   * O cliente pediu o código de entrada pela conversa: vai um novo para o número de onde ele escreveu, que é a prova de que o
+   * telefone é dele. `false` = não saiu (a mensagem segue o caminho de sempre). Nunca rejeita (V3).
+   */
+  private async responderComOCodigo(cfg: { tenantId: string; nomePublico: string | null }, de: string): Promise<boolean> {
+    let id: string | null = null;
+    try {
+      const g = await gravarCodigoDeEntrada(this.db, {
+        tenantId: cfg.tenantId,
+        telefone: de,
+        cabeMaisUm: (k) => this.codigosPelaConversa.contar(k),
+        peloDono: true,
+      });
+      if ('teto' in g) {
+        await this.enviarTexto(cfg.tenantId, de, MUITOS_CODIGOS);
+        return true;
+      }
+      if ('recente' in g) return true; // não acontece com `peloDono`
+      id = g.id;
+      await this.enviarCodigoDeEntrada(cfg.tenantId, de, g.codigo, cfg.nomePublico);
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`o código de entrada pedido por ${mascarar(de)} não saiu (a mensagem segue ao atendente): ${e?.message ?? e}`);
+      if (id) await apagarCodigoDeEntrada(this.db, id).catch(() => undefined);
+      return false;
+    }
   }
 
   // POST de uma mensagem na Graph; o erro da Meta vai no texto (é o que diagnostica: janela fechada, formato).

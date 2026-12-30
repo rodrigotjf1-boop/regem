@@ -22,6 +22,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O código de "Minha conta" pelo número oficial do WhatsApp, com o botão para pedir (pedido do dono, 30/12; sem migration; ERR-2115) — depois do
+  `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, e a loja não instala nada, nem `.zip` nem `.exe`.** O cardápio online e o WhatsApp
+  oficial moram na nuvem. Na loja que já usa a API oficial, nada mais sai pelo número antigo (o do n8n); a loja da conexão por QR Code segue igual.
+
 - **A ponte do chat 0.8.2: a página do iFood ou da 99 que não abriu é tentada de novo (30/12; sem migration; ERR-2103) — depois do `.exe` 1.30.24; a parte da
   nuvem vale com o deploy do merge; a ponte nova chega ao PC da loja com o próximo `.exe`.** Quando a ponte abre com a internet da loja fora, a 0.8.1 fica com as
   janelas do iFood e da 99 em branco até alguém fechar o programa, e as telas dizem "sem login". A **0.8.2** (`ponte-chat/`) tenta de novo sozinha, sem parar, e diz

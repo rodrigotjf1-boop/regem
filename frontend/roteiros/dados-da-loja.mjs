@@ -902,7 +902,7 @@ export default async function roteiroDadosDaLoja({ nav, base, ok, foto, larguras
     await guardarOCopiado(page);
     let d = await dialogo(page, peca, 'Mandar o código', 'Mandar o código');
     await botao(d, 'Mandar o código').click();
-    await mostra(d, ['O código não saiu pelo WhatsApp da loja. Tente de novo, ou veja o documento na loja.'], 'o código que não saiu');
+    await mostra(d, ['O código não saiu pelo WhatsApp da loja. Peça para a pessoa mandar um oi para a loja e tente de novo, ou veja o documento dela.'], 'o código que não saiu');
     ok((await d.locator('#dados-codigo').count()) === 0, 'e a tela não pede um código que não foi');
     await botao(d, 'Voltar').click();
     d = await dialogo(page, peca, 'Eu vi o documento', 'O documento de Lia Campos');
