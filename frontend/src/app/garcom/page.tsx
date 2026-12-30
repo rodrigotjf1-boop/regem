@@ -12,6 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SeletorProduto, type SelecaoProduto } from '@/components/pdv/seletor-produto';
+import { avisosParaMandar, type AvisoQueSeguiu } from '@/lib/aviso-da-conta';
+import { useAvisoDaConta } from '@/components/pdv/aviso-da-conta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -27,6 +29,7 @@ export default function GarcomPage() {
   const [enviando, setEnviando] = useState(false);
   const [novoNum, setNovoNum] = useState('');
   const [novoIdent, setNovoIdent] = useState('');
+  const aviso = useAvisoDaConta();
 
   const reload = useCallback(async () => {
     try {
@@ -73,11 +76,14 @@ export default function GarcomPage() {
     }
   }
 
-  async function addItem(s: SelecaoProduto) {
+  function addItem(s: SelecaoProduto) {
     if (!comandaAtiva) {
       toast.error('Escolha/abra uma comanda primeiro.');
       return;
     }
+    aviso.doProduto(s.produtoId, (dito) => void lancar(s, dito));
+  }
+  async function lancar(s: SelecaoProduto, dito?: AvisoQueSeguiu) {
     setEnviando(true);
     try {
       await api.addComandaItem(comandaAtiva, {
@@ -86,6 +92,7 @@ export default function GarcomPage() {
         complementos: s.complementos,
         observacao: s.observacao,
         quantidade: 1,
+        avisosDaConta: avisosParaMandar([dito]),
       });
       toast.success(`Enviado à produção: ${s.label}`);
       await abrirDetalhe(sel.id);
@@ -139,6 +146,7 @@ export default function GarcomPage() {
             ))}
           </Card>
         </div>
+        {aviso.dialogo}
       </Shell>
     );
   }

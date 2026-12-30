@@ -27,6 +27,7 @@ import {
   textoDoDesfecho,
 } from './mister-procedimentos';
 import { ACOES, ACOES_DO_MISTER, ehAcaoDoMister } from './mister-acoes';
+import { ehAcaoDaFiscalizacao } from './mister-acoes-fiscalizacao';
 import { ehAcaoDosPrazos } from './mister-acoes-prazos';
 import { ehAcaoDoAcidente } from './mister-acoes-saude';
 import { ehAcaoDoPacote } from './mister-acoes-pacote';
@@ -48,8 +49,9 @@ describe('o catálogo das propostas do Mister', () => {
       // Versão 10, C5: ligar o PIN falado também (o PIN digitado uma vez, pela página).
       // Prazos das pessoas (D5): o toque vale 10 minutos, o PIN 15, e o comprovante da rescisão espera 72 horas (`mister-acoes-prazos.spec.ts`).
       // Saúde e segurança (SS4): a ficha de quem se machucou espera 1 hora, porque quem socorre alguém não olha o celular na hora.
+      // Quando o fiscal chega (QF4): a visita vale os 10 minutos; o que mexe no papel, 1 hora (`mister-acoes-fiscalizacao.spec.ts`).
       // Pacote do contador (P5): mandar e corrigir são de PIN, 15 minutos; o resto, 10 (`mister-pacote.spec.ts`).
-      if (ehAcaoDosPrazos(p.id) || ehAcaoDoAcidente(p.id) || ehAcaoDoPacote(p.id)) expect(p).toMatchObject({ nivel: ACOES[p.id].nivel, prazoMin: ACOES[p.id].prazoMin });
+      if (ehAcaoDosPrazos(p.id) || ehAcaoDoAcidente(p.id) || ehAcaoDaFiscalizacao(p.id) || ehAcaoDoPacote(p.id)) expect(p).toMatchObject({ nivel: ACOES[p.id].nivel, prazoMin: ACOES[p.id].prazoMin });
       else if (p.id === 'cancelar_pedido' || p.id === 'abrir_sessao' || p.id === 'ligar_pin_falado' || p.id === 'mudar_preco' || p.id === 'mudar_horario' || p.id === 'pagar_conta' || p.id === 'criar_cupom' || p.id === 'lancar_conta' || p.id === 'classificar_banco' || p.id === 'fechar_caixa' || p.id === 'sangria' || p.id === 'pagar_entregador' || p.id === 'incluir_marcacao' || p.id === 'desconsiderar_marcacao' || p.id === 'promocao_do_produto' || p.id === 'repetir_campanha' || p.id === 'confirmar_notas' || p.id === 'nao_conheco_nota' || p.id === 'corrigir_fiscal' || p.id === 'corrigir_confirmados' || p.id === 'aceitar_diferenca' || p.id === 'fechar_conciliacao') expect(p).toMatchObject({ nivel: 'pin', prazoMin: 15, tipoDoAviso: null });
       // Vencimentos (V2): o papel lido pela foto vale 72 horas — a pessoa confere a data com o papel na mão. A certidão e o relatório do Banco Central (G3), também.
       // Fiscal do restaurante: a mensagem ao contador espera o dia inteiro — a pessoa lê com calma antes de mandar.

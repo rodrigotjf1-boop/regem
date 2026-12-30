@@ -30,22 +30,26 @@ type Estado = { tipo: 'carregando' } | { tipo: 'erro' | 'fora'; msg: string } | 
 type Aberta = AcaoDoCaso | 'recado';
 const avisarQuem = (m: MensagemPronta) => (m.para.quem === 'contador' ? 'Avisar a contabilidade' : 'Avisar o advogado');
 
-/** O que vai em destaque no pé: a ação que o papel espera agora. */
+/** O que vai no pé: a ação que o papel espera agora. Com a pasta no pé, é ela que vai em destaque. */
 const DO_PE: readonly { a: AcaoDoCaso; rotulo: string }[] = [
   { a: 'conferir', rotulo: 'Conferir o papel' },
   { a: 'protocolo', rotulo: 'Anotar o protocolo' },
   { a: 'decisao', rotulo: 'Chegou a decisão' },
 ];
 
-export function GavetaDoCaso({ id, opcoes, aoAbrir, aoFechar, aoMudar }: DaJanela & {
+export function GavetaDoCaso({ id, opcoes, comOProtocolo = false, aoVerAPasta, aoAbrir, aoFechar, aoMudar }: DaJanela & {
   id: string;
+  /** Quem veio da pasta para anotar o protocolo já encontra a janela aberta. */
+  comOProtocolo?: boolean;
+  /** `comOTexto`: a loja responde, e o que ela quer ver é o texto. */
+  aoVerAPasta: (id: string, comOTexto: boolean) => void;
   /** Com o leitor de documentos ligado, "Conferir o papel" abre na gaveta dele. */
   opcoes: OpcoesDeVencimentos | null;
   /** O papel conferido pode passar a ter outro id. */
   aoAbrir: (id: string) => void;
 }) {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
-  const [aberta, setAberta] = useState<Aberta | null>(null);
+  const [aberta, setAberta] = useState<Aberta | null>(comOProtocolo ? 'protocolo' : null);
   const [noLeitor, setNoLeitor] = useState<PapelMandado | null>(null);
   const [buscando, setBuscando] = useState(false);
   const guardou = useRef(false);
@@ -122,6 +126,8 @@ export function GavetaDoCaso({ id, opcoes, aoAbrir, aoFechar, aoMudar }: DaJanel
     );
 
   const da = (a: AcaoDoCaso) => !!g?.acoes.includes(a);
+  // Entregue ou encerrado, a pasta continua guardada, sem destaque: ela se abre em "O que o papel diz".
+  const daPasta = da('protocolo') ? g?.pasta : null;
   const janela = g && { g, voltarPara: NO_ALTO, aoFechar: () => setAberta(null), aoMudar: mudou };
   return (
     <>
@@ -131,8 +137,13 @@ export function GavetaDoCaso({ id, opcoes, aoAbrir, aoFechar, aoMudar }: DaJanel
         fecharNoFundo
         rodape={
           <>
+            {g && daPasta && (
+              <Button type="button" className={BOTAO_DO_PE} onClick={() => aoVerAPasta(g.id, daPasta === 'texto')}>
+                {daPasta === 'texto' ? 'Ver o texto' : 'Ver a pasta'}
+              </Button>
+            )}
             {DO_PE.filter((x) => da(x.a)).map((x) => (
-              <Button key={x.a} type="button" className={BOTAO_DO_PE} disabled={buscando} onClick={() => agir(x.a)}>
+              <Button key={x.a} type="button" variant={daPasta && x.a === 'protocolo' ? 'outline' : 'default'} className={BOTAO_DO_PE} disabled={buscando} onClick={() => agir(x.a)}>
                 {x.rotulo}
               </Button>
             ))}
@@ -179,7 +190,7 @@ export function GavetaDoCaso({ id, opcoes, aoAbrir, aoFechar, aoMudar }: DaJanel
               {g.sub}
             </p>
             <FaixaDe faixa={g.topo} />
-            <OQueDiz g={g} aoAgir={agir} />
+            <OQueDiz g={g} aoAgir={agir} aoVerAPasta={g.pasta && !daPasta ? () => aoVerAPasta(g.id, false) : undefined} />
             {(g.prazo.length > 0 || g.lei) && (
               <Secao titulo="O prazo">
                 <div className="space-y-3 text-sm">
@@ -234,7 +245,7 @@ export function GavetaDoCaso({ id, opcoes, aoAbrir, aoFechar, aoMudar }: DaJanel
         )}
       </Gaveta>
       {janela && (aberta === 'conferir' || aberta === 'editar') && <DadosDoPapel {...janela} aoGuardar={abrirOGuardado} />}
-      {janela && aberta === 'protocolo' && <JanelaDoProtocolo {...janela} />}
+      {janela && aberta === 'protocolo' && da('protocolo') && <JanelaDoProtocolo {...janela} />}
       {janela && aberta === 'decisao' && <JanelaDaDecisao {...janela} />}
       {janela && aberta === 'desfazer' && <JanelaDesfazer {...janela} />}
       {janela && aberta === 'descartar' && <JanelaDescartar {...janela} aoSair={aoFechar} />}
@@ -244,7 +255,7 @@ export function GavetaDoCaso({ id, opcoes, aoAbrir, aoFechar, aoMudar }: DaJanel
   );
 }
 
-function OQueDiz({ g, aoAgir }: { g: CasoAberto; aoAgir: (a: AcaoDoCaso) => void }) {
+function OQueDiz({ g, aoAgir, aoVerAPasta }: { g: CasoAberto; aoAgir: (a: AcaoDoCaso) => void; aoVerAPasta?: () => void }) {
   const da = (a: AcaoDoCaso) => g.acoes.includes(a);
   const visita = g.papel === 'sem_papel';
   if (!g.diz.linhas.length && !g.temArquivo && !da('editar') && !da('descartar')) return null;
@@ -256,6 +267,11 @@ function OQueDiz({ g, aoAgir }: { g: CasoAberto; aoAgir: (a: AcaoDoCaso) => void
           {g.temArquivo && (
             <Button type="button" variant="outline" className={BOTAO_DO_PE} onClick={() => void verOPapel(g.id)}>
               Ver o papel
+            </Button>
+          )}
+          {aoVerAPasta && (
+            <Button type="button" variant="outline" className={BOTAO_DO_PE} onClick={aoVerAPasta}>
+              Ver a pasta
             </Button>
           )}
           {da('editar') && (

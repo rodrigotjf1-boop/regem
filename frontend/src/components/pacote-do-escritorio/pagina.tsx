@@ -22,7 +22,7 @@ import { OPapel } from './papel';
 // A PÁGINA QUE O ESCRITÓRIO ABRE (`/k/<endereço>`; protótipo `mockups/regem-pacote-do-contador.html`, "A página do contador"; PC-3, PC-4, PC-9 e PC-10). Sem login, sem o menu
 // do Regem e sem outros meses: a pessoa vê só a parte dela. Antes do código aparecem a empresa, o mês, para quem é o link, até quando vale e o final do WhatsApp que recebe o
 // código; dos arquivos, do que falta e dos avisos, nada. O mesmo endereço serve ao contato novo, que confirma os dois códigos, e ao papel que a loja mandou fora do mês
-// (mig 642): o mesmo código, e no lugar dos arquivos o texto dela. O assunto do papel só aparece com ele aberto, e nunca no endereço nem no título da aba.
+// (mig 642): o mesmo código, e no lugar do pacote o texto dela, com o arquivo que veio junto. O assunto do papel só aparece com ele aberto, e nunca no endereço nem no título da aba.
 //
 // A SESSÃO que o código abre fica só aqui, na memória da aba: nem no endereço, nem no `localStorage`, nem no `sessionStorage`. Recarregar ou fechar pede outro código.
 
@@ -214,6 +214,7 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
     mostrar(r);
     toast.success(r.frase, 6000);
   };
+  const baixar = (id: string) => void fazer(id, (s) => apiPagina.baixar(endereco, s, id), (r) => baixarAnexo(r.blob, r.nome), 'Não consegui baixar agora. Tente de novo.');
   const confirmar = () => void fazer('recebi', (s) => apiPagina.recebi(endereco, s), anotou, 'Não consegui anotar agora. Toque de novo: não conta duas vezes.');
 
   const mandarDeVolta = (tipo: TipoDaVolta, arquivos: readonly File[]) => {
@@ -297,7 +298,7 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
           />
         )}
         {v && 'estado' in v && v.estado !== 'codigo' && v.estado !== 'aberta' && <OLinkFechado key={v.estado} endereco={endereco} link={v} recusar={recusar} />}
-        {papel && <OPapel papel={papel} ocupado={ocupado === 'recebi'} aoConfirmar={confirmar} />}
+        {papel && <OPapel papel={papel} ocupado={ocupado} aoBaixar={baixar} aoConfirmar={confirmar} />}
         {pagina && (
           <div className="space-y-5">
             <Titulo focar>O pacote de {soOMes(pagina.topo)}</Titulo>
@@ -305,7 +306,7 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
               pagina={pagina}
               acoes={{
                 ocupado,
-                aoBaixar: (id) => void fazer(id, (s) => apiPagina.baixar(endereco, s, id), (r) => baixarAnexo(r.blob, r.nome), 'Não consegui baixar agora. Tente de novo.'),
+                aoBaixar: baixar,
                 aoBaixarTudo: () => void fazer('tudo', (s) => apiPagina.baixarTudo(endereco, s), (r) => baixarAnexo(r.blob, r.nome), 'Não consegui montar o arquivo agora. Tente de novo.'),
                 aoConfirmar: confirmar,
                 aoPerguntar: () => setPerguntando(true),

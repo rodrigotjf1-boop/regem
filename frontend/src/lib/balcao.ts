@@ -2,6 +2,8 @@
 // Todo dinheiro é contado em CENTAVOS inteiros — R$ 100,00 por 3 pessoas tem de fechar em
 // 33,34 + 33,33 + 33,33, nunca em três 33,33. Conferido por `scripts/check-balcao.mjs`.
 
+import type { AvisoQueSeguiu } from './aviso-da-conta';
+
 export const centavos = (n: number | string | null | undefined): number => Math.round(Number(n || 0) * 100);
 
 // "50" · "50,5" · "1.250,00" · "1.250" → número. O que não dá para ler (ou é negativo) vira 0. A MESMA regra de
@@ -422,6 +424,8 @@ export type PedidoEmRecebimento<I = unknown> = {
   chave: string;
   carrinho: I[];
   taxa: boolean;
+  /** Por que os 10% foram cobrados no balcão, com o aviso à vista (`lib/aviso-da-conta.ts`). */
+  avisoDaTaxa?: AvisoQueSeguiu | null;
   naMesa: boolean;
   mesa: string;
   viagem: boolean;

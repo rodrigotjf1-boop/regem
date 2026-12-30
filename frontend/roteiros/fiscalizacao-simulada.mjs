@@ -1,5 +1,5 @@
-// O servidor simulado da Fiscalização (`fiscalizacao.mjs`): Vencimentos com os papéis de fiscal ligados. "O fiscal está aqui" entra por cima dele
-// (`fiscalizacao-visita-simulada.mjs`), por `daVisita`.
+// O servidor simulado da Fiscalização (`fiscalizacao.mjs`): Vencimentos com os papéis de fiscal ligados. Entram por cima dele "O fiscal está aqui"
+// (`fiscalizacao-visita-simulada.mjs`), por `daVisita`, e a pasta de um papel (`fiscalizacao-pasta-simulada.mjs`), por `daPasta`.
 //
 // AS RESPOSTAS SÃO AS DO SERVIDOR: `fiscalizacao-respostas.json` guarda o que a API devolveu num banco de teste, gravado pela `fiscalizacao-pg.spec.ts`
 // (GRAVAR_RESPOSTAS=1), que também reprova se um campo mudar (V47, ERR-1919). O resto de Vencimentos é o do roteiro das certidões, com os papéis do leitor
@@ -102,6 +102,8 @@ export function servidor({ governo = false, leitor = false, ...mudou } = {}) {
     ajustes: R.ajustes,
     /** rota → quem responde por ela, antes deste aqui: `undefined` deixa seguir. */
     daVisita: {},
+    /** Quem responde pela pasta de um papel (`fiscalizacao-pasta-simulada.mjs`): diz se respondeu. */
+    daPasta: async () => false,
     /** rota → a promessa que a PRÓXIMA chamada espera (`segurar`). */
     portoes: {},
     /** rota → quantas vezes ainda responde 500. */
@@ -289,6 +291,7 @@ export async function atender(route, S) {
   if (S.recusas[rota]?.length) return devolver(route, S.recusas[rota].shift());
 
   const id = p.match(UUID)?.[0];
+  if (await S.daPasta(route, S, { rota, id, p, corpo })) return undefined;
   if (deLa) return deLa === 'pdf' ? arquivoPdf(route) : devolver(route, deLa(S, id));
   if (corpo && (EH_ACAO.has(rota) || S.daVisita[rota])) {
     const r = agir(S, rota, id, corpo);

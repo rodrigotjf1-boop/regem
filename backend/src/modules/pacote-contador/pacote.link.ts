@@ -15,6 +15,9 @@ export const enderecoDe = (id: string): string => derivar(`pacote:link:${id}`).s
 /** A página pública do pacote: `${APP_URL}/k/<endereço>`. */
 export const urlDoPacote = (endereco: string): string => `${baseDoApp()}/k/${endereco}`;
 
+/** De que contato do advogado o link é: o e-mail e o WhatsApp do dia do envio, em resumo. Nulo: falta um dos dois. */
+export const contatoDoAdvogado = (a: { email: string | null; whatsapp: string | null } | null): string | null => (a?.email && a.whatsapp ? hashDoCodigo(`advogado:${a.email.toLowerCase()}:${a.whatsapp}`) : null);
+
 const SEIS = 1_000_000;
 const comSeis = (n: number): string => String(n % SEIS).padStart(6, '0');
 

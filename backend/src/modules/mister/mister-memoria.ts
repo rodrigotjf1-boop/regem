@@ -10,6 +10,7 @@
 
 import { pareceSegredo } from './mister-agente.regras';
 import { temCnpjComLetrasNoTexto } from '../../common/cnpj';
+import { naoSeAnotaDoFiscal } from '../fiscalizacao/ditado-do-fiscal';
 import { contaUmAcidente } from '../saude-trabalho/conta-acidente';
 import { dizOQueAPessoaTem } from '../saude-trabalho/so-datas';
 
@@ -55,6 +56,7 @@ export const RECUSAS_DA_MEMORIA = {
   saude: 'Gravidez, doença e o motivo de um afastamento não ficam anotados. Do Regem, só até quando a pessoa tem proteção, sem o motivo: o presidente anota em Pessoas › Prazos e sindicato.',
   saudeSemPrazos: 'Gravidez, doença e o motivo de um afastamento não ficam anotados.',
   acidente: 'O que houve com alguém não fica na memória. Se alguém da equipe se machucou trabalhando, o caso se abre em Pessoas › Saúde e segurança, na parte Acidentes.',
+  fiscal: 'O que se fala de um fiscal, de uma multa ou da defesa não fica na memória. A visita e o papel que ele deixa ficam em Vencimentos › Fiscalização.',
 } as const;
 
 // D5 (28/12/2026), só com os prazos das pessoas ligados: a saúde de alguém não tem lugar no Regem. "Alergia" fica de fora, porque é do
@@ -67,9 +69,9 @@ export const falaDeSaude = (texto: string): boolean => SAUDE_DE_ALGUEM.test(text
  * Confere a anotação antes de gravar: o texto limpo, ou o motivo da recusa. A mesma conferência vale para a tela e para
  * a conversa (a ferramenta `lembrar`). `semSaude`: os prazos das pessoas, ou a saúde e segurança, estão ligados; sem os prazos
  * (`comPrazos` falso), a recusa não manda a pessoa à tela deles. `semAcidente`: a saúde e segurança está ligada, e
- * também não fica o que alguém tem, o que tomou nem o que o médico disse. `semOQueTem`: isso não fica, com ela ou sem ela.
+ * também não fica o que alguém tem, o que tomou nem o que o médico disse. `semFiscal`: a Fiscalização está ligada. `semOQueTem`: isso não fica, com ela ou sem ela.
  */
-export function conferirMemoria(v: unknown, { semSaude = false, comPrazos = true, semAcidente = false, semOQueTem = semAcidente } = {}): { texto: string } | { erro: string } {
+export function conferirMemoria(v: unknown, { semSaude = false, comPrazos = true, semAcidente = false, semFiscal = false, semOQueTem = semAcidente } = {}): { texto: string } | { erro: string } {
   const texto = textoDaMemoria(v);
   if (!texto) return { erro: RECUSAS_DA_MEMORIA.vazio };
   if (texto.length > TEXTO_DA_MEMORIA_MAX) return { erro: RECUSAS_DA_MEMORIA.longo };
@@ -80,6 +82,7 @@ export function conferirMemoria(v: unknown, { semSaude = false, comPrazos = true
   if (EMAIL.test(texto) || DADO_DE_PESSOA.test(texto) || temCnpjComLetrasNoTexto(texto)) return { erro: RECUSAS_DA_MEMORIA.pessoa };
   if (semSaude && (falaDeSaude(texto) || (semOQueTem && dizOQueAPessoaTem(texto)))) return { erro: comPrazos ? RECUSAS_DA_MEMORIA.saude : RECUSAS_DA_MEMORIA.saudeSemPrazos };
   if (semAcidente && contaUmAcidente(texto)) return { erro: RECUSAS_DA_MEMORIA.acidente };
+  if (semFiscal && naoSeAnotaDoFiscal(texto)) return { erro: RECUSAS_DA_MEMORIA.fiscal };
   return { texto };
 }
 

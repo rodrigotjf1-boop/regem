@@ -163,6 +163,11 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     if (antesDaSaude === undefined) delete process.env.SAUDE_E_SEGURANCA;
     else process.env.SAUDE_E_SEGURANCA = antesDaSaude;
   });
+  const antesDoFiscal = process.env.FISCALIZACAO;
+  afterEach(() => {
+    if (antesDoFiscal === undefined) delete process.env.FISCALIZACAO;
+    else process.env.FISCALIZACAO = antesDoFiscal;
+  });
   const antesDosPrazos = process.env.PRAZOS_DAS_PESSOAS;
   afterEach(() => {
     if (antesDosPrazos === undefined) delete process.env.PRAZOS_DAS_PESSOAS;
@@ -230,6 +235,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.CERTIDOES_E_CAIXAS = '1';
     process.env.PRAZOS_DAS_PESSOAS = '1';
     process.env.SAUDE_E_SEGURANCA = '1';
+    process.env.FISCALIZACAO = '1';
     process.env.PACOTE_DO_CONTADOR = '1';
     process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';

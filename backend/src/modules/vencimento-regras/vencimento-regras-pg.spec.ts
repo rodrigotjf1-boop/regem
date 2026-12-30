@@ -350,6 +350,33 @@ descrever('regras por cidade · V3 (Postgres)', () => {
     q(`insert into cardapio_config (tenant_id, unidade_id, token, end_estado, end_cidade) values ($1, $2, $3, $4, $5)`, [t, unidadeId, randomUUID(), estado, cidade]);
   const itemDe = async (tipo: string, user = gerente(), unidade = lojaA) => (await loja.precisa(user, unidade, {})).itens.find((i: any) => i.tipo === tipo)!;
 
+  it('as regras do salão: o console só as oferece com a peça ligada; a regra é uma frase, sem prazo e sem folga, e nunca vira papel da loja', async () => {
+    const antes = process.env.REGRAS_DO_SALAO;
+    const nova = { tipo: 'cobranca_multa', abrangencia: 'estado', uf: 'AC', prazoTipo: 'texto', prazoTexto: 'Multa por perder a comanda é abusiva.', norma: 'Lei de teste 9' };
+    try {
+      delete process.env.REGRAS_DO_SALAO;
+      expect((await regras.painel()).opcoes.tipos.some((t: any) => /^(placa|cobranca|salao)_/.test(t.tipo))).toBe(false);
+      expect(await erroDe(regras.criar(nova, tecnico))).toBeInstanceOf(BadRequestException);
+
+      process.env.REGRAS_DO_SALAO = '1';
+      const doSalao = (await regras.painel()).opcoes.tipos.filter((t: any) => /^(placa|cobranca|salao)_/.test(t.tipo));
+      expect(doSalao).toHaveLength(20);
+      expect(await erroDe(regras.criar({ ...nova, prazoTipo: 'meses', prazoMeses: 12, prazoTexto: undefined }, tecnico))).toMatchObject({ response: { code: 'REGRA_PRAZO_INVALIDO' } });
+      expect(await erroDe(regras.criar({ ...nova, folgaDias: 10 }, tecnico))).toMatchObject({ response: { code: 'REGRA_PRAZO_INVALIDO' } });
+      const r = await regras.criar(nova, tecnico);
+      expect(r).toMatchObject({ papel: 'Cobrança: multa por comanda perdida', salao: true, onde: 'AC (estado)', situacao: 'a_confirmar', naConta: false });
+      expect((await regras.painel({ busca: 'comanda perdida' })).itens.map((i: any) => i.id)).toContain(r.id);
+      expect(await erroDe(regras.editar(r.id, { versao: r.versao, folgaDias: 5 }, tecnico))).toMatchObject({ response: { code: 'REGRA_PRAZO_INVALIDO' } });
+      const certa = await regras.conferir(r.id, { versao: r.versao }, tecnico);
+      expect(certa).toMatchObject({ situacao: 'conferida', naConta: true });
+      // Mudar a frase tira a conferência: a loja volta a ver "a DMS está conferindo".
+      expect(await regras.editar(r.id, { versao: certa.versao, prazoTipo: 'texto', prazoTexto: 'Outra frase da mesma regra.' }, tecnico)).toMatchObject({ situacao: 'a_confirmar', conferidaEm: null });
+    } finally {
+      if (antes === undefined) delete process.env.REGRAS_DO_SALAO;
+      else process.env.REGRAS_DO_SALAO = antes;
+    }
+  });
+
   it('a loja vê o prazo, a norma e a conferência da cidade dela; a mais específica vence', async () => {
     await fiscal(T, lojaA, 'AC', 1200401, 'Rio Branco');
     await conferida({ tipo: 'mesa_calcada', abrangencia: 'estado', uf: 'AC', prazoTipo: 'meses', prazoMeses: 24, folgaDias: 20 });

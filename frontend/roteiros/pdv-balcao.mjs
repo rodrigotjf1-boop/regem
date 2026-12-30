@@ -15,6 +15,7 @@
 //    Mesa e Viagem um ou outro; sem o módulo de mesas a venda vai com `consumo: 'local'` e sem número, e o comprovante diz
 //    "Comer na loja · Mesa"; com o módulo, o Mesa pede o número e a venda leva os dois.
 import { fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { avisou } from './medidas.mjs';
 
 const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Rodrigo' });
 
@@ -219,9 +220,9 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
       await page.click('[data-produto="p2"]');
       await page.waitForSelector('[data-linha]');
       ok((await page.locator('[data-forma][aria-pressed="true"]').count()) === 0, 'a venda seguinte abre sem a forma da anterior');
-      await page.click('[data-teste="receber"]');
-      await page.getByText('Escolha a forma de pagamento', { exact: true }).first().waitFor({ timeout: 5000 });
-      ok(vendas.length === 1, 'sem a forma, "Receber" não registra a venda');
+      // Para o Playwright, `aria-disabled` é um botão que não se clica; para a pessoa, ele responde com o porquê.
+      await page.locator('[data-teste="receber"]').click({ force: true });
+      ok((await avisou(page, 'Escolha a forma de pagamento')) && vendas.length === 1, 'sem a forma, o toque em "Receber" diz o que falta e não registra a venda');
       await page.click('[data-forma="dividir"]');
       const dividir = page.getByRole('dialog', { name: 'Dividir conta' });
       await dividir.getByRole('button', { name: 'Por valor' }).click();

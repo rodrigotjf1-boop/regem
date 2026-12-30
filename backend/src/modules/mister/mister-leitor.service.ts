@@ -19,6 +19,7 @@ import { TEXTOS_DAS_ACOES } from './mister-acoes';
 import { PRAZO_DO_PAPEL_LIDO_MIN } from './mister-acoes-vencimentos';
 import { MisterEntradaService, type QuemMandou, type QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService, type EscopoDoMister } from './mister-ferramentas.service';
+import { MisterFiscalizacaoService } from './mister-fiscalizacao.service';
 import {
   PREFIXO_DO_PAPEL,
   SEM_CONTA,
@@ -158,6 +159,8 @@ export class MisterLeitorService implements OnModuleInit {
     @Optional() private readonly vencimentos?: VencimentosService,
     @Optional() private readonly modulos?: ModuloService,
     @Optional() private readonly entrada?: MisterEntradaService,
+    // Quando o fiscal chega (fase QF4): o papel mandado ao presidente com uma visita aberta é o que o fiscal deixou. Sem ele, ou desligada, nada muda.
+    @Optional() private readonly fiscalizacao?: MisterFiscalizacaoService,
   ) {}
 
   onModuleInit(): void {
@@ -291,7 +294,7 @@ export class MisterLeitorService implements OnModuleInit {
       case 'ja_guardado':
         return this.jaGuardado(user, e, lida);
       case 'mandado':
-        return { resposta: { texto: [lida.aviso, lida.repetido ? T.jaMandado : (await this.oPresidenteRecebe(e, p.lojaId)) ? T.mandado : T.mandadoSemAviso].filter(Boolean).join('\n\n') } };
+        return { resposta: { texto: [lida.aviso, lida.repetido ? T.jaMandado : (await this.oPresidenteRecebe(e, p.lojaId)) ? T.mandado : T.mandadoSemAviso, await this.fiscalizacao?.oPapelDaVisita(e, p.lojaId, p.fonte.hash)].filter(Boolean).join('\n\n') } };
       case 'saude':
         return this.deSaude(e);
       case 'so_presidente':

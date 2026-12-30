@@ -15,6 +15,8 @@ export type RegraNoConsole = {
   papel: string;
   /** O telefone de um órgão da cidade: o "prazo" é o número, a "norma" é a página de onde ele saiu, e não há folga. */
   contato?: true;
+  /** Uma regra do salão: o "prazo" é a frase que a loja lê em Checklist & registros › Salão, e não há papel com data. */
+  salao?: true;
   onde: string;
   abrangencia: Abrangencia;
   uf: string | null;
@@ -101,6 +103,14 @@ export function oQueMudaParaAsLojas(r: RegraNoConsole): string {
     if (r.situacao === 'a_confirmar') return `Ainda não aparece para as lojas. ${semEle}`;
     if (r.situacao === 'conferir_de_novo') return r.naConta ? `Continua aparecendo até ${dataBr(r.valeAte)}. Sem conferência até lá, sai da tela das lojas.` : `Saiu da tela das lojas: valeu até ${dataBr(r.valeAte)}. ${semEle}`;
     return 'As lojas deste lugar veem o telefone no caso de quem passou mal. Quem liga é a loja.';
+  }
+  if (r.salao) {
+    const conferindo = 'as lojas deste lugar leem "a DMS está conferindo" no Salão, sem aviso e sem contar como falta.';
+    if (!r.ativa) return 'Está desligada. As lojas usam a regra mais geral que existir (estado ou Brasil) ou, sem ela, nada aparece sobre isto no Salão.';
+    if (r.situacao === 'a_confirmar') return `Ainda não vale: ${conferindo}`;
+    // Aqui não há os 30 dias a mais das regras de prazo: passou de 180 dias, a loja já não lê a regra como certa.
+    if (r.situacao === 'conferir_de_novo') return `Passou de 180 dias sem ninguém conferir: ${conferindo}`;
+    return 'As lojas deste lugar leem esta frase em Checklist & registros › Salão, com a norma e o dia da conferência.';
   }
   if (!r.ativa) return 'Está desligada e não entra em conta nenhuma. As lojas usam a regra mais geral que existir (estado ou Brasil) ou, sem ela, a data escrita no papel.';
   if (r.situacao === 'a_confirmar') return 'Esta regra ainda não entra em conta nenhuma. As lojas usam a data escrita no papel.';

@@ -2,13 +2,14 @@
 // todos) e repete o essencial do `req` dele, como o dos pedidos de dados: o cookie da nuvem ou o Bearer, a loja em uso no `X-Unidade-Id`, a sessão expirada (401) que
 // volta ao "Entrar" e o erro com o `code` do servidor. Só na nuvem: no servidor da loja a rota não existe.
 //
-// Os corpos levam só os campos que a porta lê (V100, V158 — `backend/src/modules/fiscalizacao/dto/fiscalizacao.dto.ts`). No formulário com arquivo todo campo vai como texto.
-import { nomeDoAnexo } from './anexo-do-servidor';
+// Os corpos levam só os campos que a porta lê (V100, V158 — `backend/src/modules/fiscalizacao/dto/`). No formulário com arquivo todo campo vai como texto.
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
+import { nomeNoCabecalho } from './api-prazos-pessoas';
 import { LETRAS } from './fiscalizacao';
 import type {
   AjustesDaFiscalizacao, CasoAberto, ComoDecidiu, ComoEntregou, ComoVemOPrazo, CorpoDoCaso, corpoDosAjustes, FiltroDaSituacao, Guardado, ListaDosPapeis, Mandado, Orgao, Responde,
 } from './fiscalizacao';
+import type { CampoDoCliente, CopiaDoEnvio, Gaveta, GavetaDaPasta, Liberou, MudancaNaPasta, PastaNaTela, PreparoDaPasta, Saiu } from './pasta-do-fiscal';
 import type { MostrarNaTela, VisitasNaTela } from './visita-do-fiscal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -68,11 +69,14 @@ const comFoto = (foto: File | null) => (foto ? [{ campo: 'arquivo', arquivo: fot
 
 export interface Anexo { blob: Blob; nome: string }
 /** O final do nome de cada tipo de arquivo, para o navegador que não mostra o cabeçalho do nome à página. */
-const FINAL: Readonly<Record<string, string>> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const FINAL: Readonly<Record<string, string>> = {
+  'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/zip': 'zip',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+};
 async function anexo(caminho: string, nome: string): Promise<Anexo> {
   const res = await chamar(caminho);
   const blob = await res.blob();
-  return { blob, nome: nomeDoAnexo(res.headers.get('content-disposition')) ?? `${nome}.${FINAL[blob.type.split(';')[0]] ?? 'pdf'}` };
+  return { blob, nome: nomeNoCabecalho(res.headers.get('content-disposition')) ?? `${nome}.${FINAL[blob.type.split(';')[0]] ?? 'pdf'}` };
 }
 
 export interface FiltroDosPapeis { situacao: FiltroDaSituacao; busca: string; lojaId: string }
@@ -113,6 +117,24 @@ export const apiFiscal = {
   desfazerFeito: (id: string) => enviar<{ ok: true }>('POST', no('pontos', id, 'desfazer')),
   tirarDaLista: (id: string) => enviar<{ ok: true }>('POST', no('pontos', id, 'tirar')),
   foto: (id: string) => anexo(`/fotos/${encodeURIComponent(id)}`, 'foto'),
+
+  // A pasta de um papel: só o presidente, e ela só sai por `mandarPasta`
+  pasta: (id: string) => ler<PastaNaTela>(no('casos', id, 'pasta')),
+  mudarPasta: (id: string, versao: number, mudanca: MudancaNaPasta) => enviar<Guardado>('PUT', no('casos', id, 'pasta'), { versao, ...mudanca }),
+  baixarPasta: (id: string) => anexo(no('casos', id, 'pasta/arquivo'), 'pasta'),
+  gavetaDaPasta: (id: string, qual: Gaveta) => ler<GavetaDaPasta>(no('casos', id, `pasta/papeis/${qual}`)),
+  papelDaPasta: (id: string, chave: string, peca?: string) =>
+    anexo(no('casos', id, `pasta/papeis/${encodeURIComponent(chave)}/arquivo${peca ? `?${new URLSearchParams({ peca })}` : ''}`), 'papel'),
+  oQueSaiu: (id: string, envio: string) => ler<CopiaDoEnvio>(no('casos', id, `pasta/envios/${encodeURIComponent(envio)}`)),
+  baixarACopia: (id: string, envio: string) => anexo(no('casos', id, `pasta/envios/${encodeURIComponent(envio)}/arquivo`), 'pasta'),
+  /** O número do "enviar" e a frase secreta de quem vai digitar o PIN. */
+  prepararPasta: (id: string, para: 'pasta' | 'cliente') => enviar<PreparoDaPasta>('POST', no('casos', id, 'pasta/preparo'), { para }),
+  mandarPasta: (id: string, c: { versao: number; visto: string; pessoas: string[]; escrito: string; pin: string; chave: string; tudo?: true }) =>
+    enviar<Saiu>('POST', no('casos', id, 'pasta/saida'), { versao: c.versao, visto: c.visto, pessoas: c.pessoas, escrito: c.escrito, pin: c.pin, chave: c.chave, ...(c.tudo ? { tudo: true } : {}) }),
+  liberarCliente: (id: string, c: { versao: number; campos: CampoDoCliente[]; de: string; ate: string; pedidos: string[]; motivo: string; pin: string; chave: string }) =>
+    enviar<Liberou>('POST', no('casos', id, 'pasta/cliente'), {
+      versao: c.versao, campos: c.campos, de: c.de, ate: c.ate, ...(c.pedidos.length ? { pedidos: c.pedidos } : {}), motivo: c.motivo, pin: c.pin, chave: c.chave,
+    }),
 
   // "O fiscal está aqui"
   visitas: () => ler<VisitasNaTela>('/visitas'),

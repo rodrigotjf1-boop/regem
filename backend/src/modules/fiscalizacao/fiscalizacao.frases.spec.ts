@@ -31,8 +31,7 @@ describe('como no protótipo', () => {
     })()`);
     expect(f.faixaDosUrgentes(casos, NOMES)).toEqual({ tom: 'crit', titulo, texto: noCadastro(texto) });
     expect(f.faixaDosUrgentes(casos.filter((c) => c.situacao !== 'urgente'), NOMES)).toEqual({ tom: 'ok', titulo: 'Nenhum prazo apertado', texto: '' });
-    // A pasta é da fase QF3: até lá, o que se manda é o papel.
-    const pede = noDesenho<string[]>(`faltamMandar().map(function (c) { return c.id === 'bomb' ? 'Já está arrumado. Falta responder' : 'Mandar o papel ' + QUEM[c.para][1] + ' até ' + emQue(seguro(c)); })`);
+    const pede = noDesenho<string[]>(`faltamMandar().map(function (c) { return c.id === 'bomb' ? 'Já está arrumado. Falta responder' : 'Mandar a pasta ' + QUEM[c.para][1] + ' até ' + emQue(seguro(c)); })`);
     expect(casos.filter((c) => c.situacao === 'urgente' || c.situacao === 'corre').map((c) => f.oQuePede(c, NOMES))).toEqual(pede.map(noCadastro));
   });
 

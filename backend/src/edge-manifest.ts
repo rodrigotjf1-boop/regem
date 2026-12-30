@@ -34,6 +34,7 @@ export const CLOUD_ONLY_MODULES = [
   'NotasCompraModule', // as notas de compra pela SEFAZ: a busca no Ambiente Nacional, as respostas e o uso do certificado (tabelas só-nuvem, mig 612)
   'ComprasProntasModule', // o pedido pronto por fornecedor, o preço de cada insumo e a leitura diária da Conab (tabelas só-nuvem, mig 623)
   'LucroDoPratoModule', // Delivery › Gestão do catálogo › Lucro de cada prato: a conta, o preço novo com o PIN e a volta (tabelas só-nuvem, mig 645)
+  'RegrasDoSalaoModule', // Checklist & registros › Salão: as placas da cidade, a noite de show e as cobranças que a regra não deixa (tabelas só-nuvem, mig 649)
   'LojasNosAplicativosModule', // Delivery › Gestão do catálogo › Arrumar nos aplicativos: o que está diferente do cadastro e como se arruma (tabelas só-nuvem, mig 646)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
@@ -71,6 +72,7 @@ export const EDGE_CORE_MODULES = [
   'EquipamentoModule', 'DashboardModule', 'MuralModule', 'PedidoManutencaoModule',
   'DesligamentoModule', 'EtiquetaModule', 'EtiquetaValidadeModule',
   'TelaSenhasModule', // a TV de senhas (mig 337): mostra a cozinha do servidor da loja, na hora
+  'AvisoDaContaModule', // o aviso na hora de lançar (regras do salão, mig 658): a comanda, a mesa e o PDV leem a linha que desceu, também sem internet
   'CozinhaModule', // as medidas da cozinha (mig 622): anotadas na loja, também sem internet; só a leitura da foto do visor vai à nuvem
   'ManutencaoModule', // a agenda da manutenção e os aparelhos (mig 627): anotados na loja, também sem internet; a foto da etiqueta se lê na nuvem
   'AvisosNaTelaModule', // os avisos do Mister na tela da loja (F1.4): no servidor da loja, pede à nuvem (a tabela é de lá)

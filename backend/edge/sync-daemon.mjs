@@ -4084,6 +4084,8 @@ const VOLTA_DA_NUVEM = new Set([
   'retirada_espera',
   // Os tipos de sangria e o tipo dito depois (mig 640): só a nuvem escreve, só descem.
   'tipo_sangria', 'sangria_correcao',
+  // O aviso na hora de lançar (mig 658, Regras do salão): só a nuvem escreve, só desce.
+  'salao_na_conta',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
@@ -4562,6 +4564,15 @@ const SO_NUVEM = new Set([
   'fiscalizacao_ponto',
   'fiscalizacao_foto',
   'fiscalizacao_evento',
+  // A pasta para quem responde ao fiscal (fase QF3, mig 644): o que a pessoa pôs e tirou, cada envio, a liberação do dado de cliente, a
+  // história e o teto do PIN. Com ela, o arquivo que vai pelo link do pacote e a fila do e-mail ao advogado. Só a nuvem grava e lê.
+  'fiscalizacao_pasta',
+  'fiscalizacao_pasta_envio',
+  'fiscalizacao_pasta_cliente',
+  'fiscalizacao_pasta_evento',
+  'fiscalizacao_pin',
+  'pacote_avulso_arquivo',
+  'pacote_recado_de_fora',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
   // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
   // existe na nuvem (mig 499), e só ela grava e lê.
@@ -4690,6 +4701,13 @@ const SO_NUVEM = new Set([
   'avaliacao_google',
   'avaliacao_google_pedido',
   'avaliacao_pin',
+  // As regras do salão (mig 649, @cloud-only): o que a loja faz, a foto de cada placa, a noite de show, o curso da equipe e o que se decidiu de
+  // cada cobrança. A loja só precisa do aviso na hora de lançar, que desce por `salao_na_conta`.
+  'salao_config',
+  'salao_placa_foto',
+  'salao_noite',
+  'salao_curso',
+  'salao_cobranca',
   // O caixa dos próximos dias e o custo do dinheiro (mig 648, @cloud-only): os ajustes, o saldo digitado, a previsão guardada de cada dia, a data
   // combinada, as propostas de crédito, o que é cada retirada de sócio e os juros do Banco Central. Só o presidente vê, e só na nuvem.
   'caixa_dias_ajuste',

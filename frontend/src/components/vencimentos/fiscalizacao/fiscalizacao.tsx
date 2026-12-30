@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { FiltroBusca, Filtros, FiltroSelect } from '@/components/ui/lista';
 import { BOTAO_DO_PE } from '@/components/financeiro/contas/pecas';
 import { Carregando, DeAntes, NaoAbriu, useBusca, useLista } from '../governo/leitura';
+import { APasta } from './a-pasta';
 import { AbertasNoAlto } from './abertas';
 import type { Inicio } from './comeco-da-visita';
 import { GavetaDoCaso } from './gaveta-do-caso';
@@ -28,7 +29,7 @@ import { OFiscalEstaAqui, TITULO_DA_VISITA } from './visita';
 /** O título da parte: para cá volta o foco quando o que o tinha saiu da tela. */
 export const TITULO_DA_PARTE = 'fiscal-titulo';
 
-export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, aoMudarPapel, aoAjustar }: {
+export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, pastaInicial, aoMudarPapel, aoAjustar, aoIrAoAdvogado }: {
   presidente: boolean;
   /** Com o leitor de documentos ligado, é ele que lê o prazo no papel. */
   opcoes: OpcoesDeVencimentos | null;
@@ -36,15 +37,21 @@ export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, aoMud
   inicial: string | null;
   /** A visita que o endereço pediu para abrir. */
   visitaInicial: string | null;
+  /** A pasta que o endereço pediu para abrir. */
+  pastaInicial: string | null;
   /** Algo mudou num papel: a lista de Vencimentos lê de novo. */
   aoMudarPapel: () => void;
   aoAjustar: () => void;
+  /** Onde o contato do advogado se muda, com as caixas do governo ligadas. */
+  aoIrAoAdvogado?: () => void;
 }) {
   const [situacao, setSituacao] = useState<FiltroDaSituacao>('todos');
   const [lojaId, setLojaId] = useState('');
   const { busca, setBusca, aplicada, limpar: limparBusca } = useBusca();
   const [vez, setVez] = useState(0);
   const [aberto, setAberto] = useState<string | null>(presidente ? inicial : null);
+  const [pasta, setPasta] = useState<{ id: string; comOTexto: boolean } | null>(presidente && pastaInicial ? { id: pastaInicial, comOTexto: false } : null);
+  const [paraOProtocolo, setParaOProtocolo] = useState(false);
   const [mandando, setMandando] = useState(false);
   const [perguntando, setPerguntando] = useState(false);
   const [visita, setVisita] = useState<Inicio | null>(visitaInicial ? { tipo: 'aberta', id: visitaInicial } : null);
@@ -64,6 +71,20 @@ export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, aoMud
     setVisita(inicio);
   };
   const verAVisita = (id: string) => irAVisita({ tipo: 'aberta', id });
+  const abrirOPapel = (id: string | null, comOProtocolo = false) => {
+    setParaOProtocolo(comOProtocolo);
+    setAberto(id);
+  };
+  const verAPasta = (id: string, comOTexto = false) => {
+    abrirOPapel(null);
+    setPasta({ id, comOTexto });
+  };
+  /** A pasta não muda o prazo nem a lista, e a volta lê de novo: outra pessoa pode ter mexido no papel. */
+  const sairDaPasta = () => {
+    setPasta(null);
+    vouAgir();
+    reler();
+  };
   const limpar = () => {
     setSituacao('todos');
     setLojaId('');
@@ -105,6 +126,21 @@ export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, aoMud
           setVisita(null);
           mudou();
         }}
+      />
+    );
+
+  if (pasta && presidente)
+    return (
+      <APasta
+        key={pasta.id}
+        id={pasta.id}
+        comOTexto={pasta.comOTexto}
+        aoSair={sairDaPasta}
+        aoAnotarOProtocolo={() => {
+          sairDaPasta();
+          abrirOPapel(pasta.id, true);
+        }}
+        aoIrAoAdvogado={aoIrAoAdvogado}
       />
     );
 
@@ -154,7 +190,7 @@ export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, aoMud
           <AbertasNoAlto abertas={abertas} aoVer={verAVisita} />
           {doPresidente &&
             (doPresidente.faixa ? (
-              <PapeisDoFiscal d={doPresidente} situacao={situacao} filtros={filtros} aoEscolher={setSituacao} aoLimpar={limpar} aoAbrir={setAberto} />
+              <PapeisDoFiscal d={doPresidente} situacao={situacao} filtros={filtros} aoEscolher={setSituacao} aoLimpar={limpar} aoAbrir={abrirOPapel} aoVerAPasta={verAPasta} />
             ) : (
               <EmptyState title="Nenhum fiscal por aqui ainda" description={'Quando ele chegar, toque em "O fiscal está aqui". Já tem um papel guardado na gaveta? Fotografe, e eu conto o prazo.'} />
             ))}
@@ -162,7 +198,9 @@ export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, aoMud
         </div>
       )}
 
-      {aberto && presidente && <GavetaDoCaso key={aberto} id={aberto} opcoes={opcoes} aoAbrir={setAberto} aoFechar={() => setAberto(null)} aoMudar={mudou} />}
+      {aberto && presidente && (
+        <GavetaDoCaso key={aberto} id={aberto} opcoes={opcoes} comOProtocolo={paraOProtocolo} aoVerAPasta={verAPasta} aoAbrir={abrirOPapel} aoFechar={() => abrirOPapel(null)} aoMudar={mudou} />
+      )}
       {perguntando && (
         <QuemVeio
           titulo="Quem veio?"

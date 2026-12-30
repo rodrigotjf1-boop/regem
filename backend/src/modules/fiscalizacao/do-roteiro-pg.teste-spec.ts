@@ -16,7 +16,7 @@ import { OsSeis, semearOsSeis } from './os-seis-papeis.teste-spec';
 // continuam os mesmos; para gravar de novo, ver `common/respostas-do-roteiro.teste-spec.ts`.
 
 /** O que a tela recebe quando o servidor recusa. */
-async function recusa(fazer: () => unknown): Promise<unknown> {
+export async function recusa(fazer: () => unknown): Promise<unknown> {
   const e: any = await Promise.resolve()
     .then(fazer)
     .then(() => new Error('era para recusar'), (x) => x);

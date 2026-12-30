@@ -343,6 +343,8 @@ export type PapelNaPagina = {
   titulo: string;
   /** De outra pessoa: só como texto, com as quebras de linha dela. */
   texto: string;
+  /** O arquivo que a loja mandou junto, quando há (a pasta da fiscalização): baixa pela mesma porta dos arquivos do mês. */
+  arquivo: { id: string; nome: string; bytes: number } | null;
   mandado: string;
   recibo: { rotulo: 'Recebi' | null; confirmouEm: string | null };
 };

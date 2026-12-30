@@ -9,6 +9,7 @@ import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manute
 import { ACOES_DOS_DADOS } from './mister-acoes-dados';
 import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { ACOES_DA_SAUDE } from './mister-acoes-saude';
+import { ACOES_DA_FISCALIZACAO } from './mister-acoes-fiscalizacao';
 import { ACOES_DO_PACOTE } from './mister-acoes-pacote';
 import { semValoresNoTexto } from './mister-agente.regras';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
@@ -56,6 +57,8 @@ const NAO_VIRAM_EXEMPLO = [
   ...ACOES_DOS_PRAZOS,
   // Saúde e segurança (SS4): o que houve com quem se machucou, e a tarefa de uma pessoa.
   ...ACOES_DA_SAUDE,
+  // Quando o fiscal chega (QF4): cada uma é de uma visita ou de um papel só, e o que se fala do fiscal não se guarda.
+  ...ACOES_DA_FISCALIZACAO,
   // Segurança dos alimentos (S5): a medida é de uma hora só, e o resumo leva o nome de quem recebe a tarefa ou o curso.
   ...ACOES_DA_COZINHA,
   // Manutenção preventiva (M4): cada uma é de um aparelho e de um dia só.

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { SO_O_PAPEL_COM_ARQUIVO } from '../pacote-contador/papel-com-arquivo.teste-spec';
 import { PontoOficialConsultaService } from '../ponto-oficial/ponto-oficial-consulta.service';
 import { PontoService } from '../ponto/ponto.service';
 import { as, BancoDaGorjeta, WhatsappDeMentira } from '../prazos-pessoas/gorjeta/banco-da-gorjeta.teste-spec';
@@ -39,6 +40,7 @@ export class BancoDosPrazosNoMister extends BancoDaGorjeta {
   override async montar(): Promise<void> {
     await super.montar();
     for (const nome of POR_CIMA) await this.aplicar(nome);
+    await this.aplicarTexto(SO_O_PAPEL_COM_ARQUIVO); // o papel avulso de hoje leva arquivo (644)
   }
   override async limpar(): Promise<void> {
     await this.esvaziar(DAQUI);

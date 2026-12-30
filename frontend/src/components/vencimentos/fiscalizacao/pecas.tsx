@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { baixarAnexo } from '@/lib/anexo-do-servidor';
 import { ApiError, handleApiError } from '@/lib/api';
-import { apiFiscal } from '@/lib/api-fiscalizacao';
+import { apiFiscal, type Anexo } from '@/lib/api-fiscalizacao';
 import { COMO_VEM_O_PRAZO, ehContado, maisDias, soNumeros, type ComoVemOPrazo, type OPrazoNaTela, PEDE_RELER } from '@/lib/fiscalizacao';
 import { ACEITA_DA_FOTO, FOTO_NAO_ABRIU, pareceFoto } from '@/lib/foto-para-mandar';
 import { toast } from '@/lib/toast';
@@ -11,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Campo, CampoDoDia, ligado } from '@/components/dados-da-loja/pecas';
 import { BOTAO_DO_PE } from '@/components/financeiro/contas/pecas';
+import type { PinAberto } from '@/components/financeiro/contas/pin';
 import { ehPdf, novaFoto } from '../leitor/fotos';
 import { abrirEmOutraAba } from '../pecas';
 
@@ -31,18 +33,20 @@ export const semResposta = (e: unknown): boolean => !(e instanceof ApiError) || 
 /**
  * Manda a ação e trata cada resposta: deu certo, o papel já não está como a pessoa viu, ou a resposta não chegou. Todo toque daqui pode ser repetido: o servidor reconhece
  * o mesmo pedido e devolve o que já foi feito (V149). Por isso, sem resposta, a tela diz para tocar de novo (V142). `ficaSeMudou`: outra pessoa mexeu no meio, e o que esta
- * escreveu continua na janela, para o toque seguinte valer sobre o de agora.
+ * escreveu continua na janela, para o toque seguinte valer sobre o de agora. `p`: a ação pede o PIN de aprovação, que se apaga depois de cada envio.
  */
-export function useEnvio({ aoFechar, aoMudar, ficaSeMudou = false }: DaJanela & { ficaSeMudou?: boolean }) {
+export function useEnvio({ aoFechar, aoMudar, ficaSeMudou = false }: DaJanela & { ficaSeMudou?: boolean }, p?: PinAberto) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
   const mandar = async <T,>(chamar: () => Promise<T>, feito: (r: T) => void) => {
     if (enviando) return;
     setEnviando(true);
     setErro('');
+    p?.setAviso('');
     try {
       feito(await chamar());
     } catch (e) {
+      if (p?.tratarErro(e)) return;
       if (ficaSeMudou && e instanceof ApiError && e.code === 'MUDOU') {
         setErro(handleApiError(e));
         return aoMudar();
@@ -54,8 +58,9 @@ export function useEnvio({ aoFechar, aoMudar, ficaSeMudou = false }: DaJanela & 
         return;
       }
       if (e instanceof NaoMandou) return setErro(e.message);
-      setErro(semResposta(e) ? 'Não tive resposta do Regem. Confira a internet e toque de novo: o que já foi feito não se repete.' : handleApiError(e));
+      setErro(semResposta(e) ? `Não tive resposta do Regem. Confira a internet e ${p ? 'digite o PIN' : 'toque'} de novo: o que já foi feito não se repete.` : handleApiError(e));
     } finally {
+      p?.setPin('');
       setEnviando(false);
     }
   };
@@ -185,6 +190,37 @@ export function AsFotos({ fotos }: { fotos: readonly { id: string; nome: string 
   );
 }
 export const verAFoto = (id: string, nome: string) => abrirEmOutraAba(async () => (await apiFiscal.foto(id)).blob, nome);
+
+// ── os arquivos da pasta ─────────────────────────────────────────────────────
+
+/** Traz o arquivo e o entrega com o nome que o servidor deu. Devolve se deu certo. */
+export async function baixarDaqui(buscar: () => Promise<Anexo>, falha: string): Promise<boolean> {
+  try {
+    const { blob, nome } = await buscar();
+    baixarAnexo(blob, nome);
+    return true;
+  } catch (e) {
+    toast.error(handleApiError(e, falha), 8000);
+    return false;
+  }
+}
+/** O navegador mostra o PDF e a foto; a planilha e os arquivos juntos baixam. A aba nasce no toque: aberta depois da leitura, seria janela que ninguém pediu. */
+export async function abrirOuBaixar(buscar: () => Promise<Anexo>): Promise<void> {
+  const aba = window.open('', '_blank');
+  try {
+    const { blob, nome } = await buscar();
+    if (!aba || !/^(application\/pdf|image\/)/.test(blob.type)) {
+      aba?.close();
+      return baixarAnexo(blob, nome);
+    }
+    const url = URL.createObjectURL(blob);
+    aba.location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (e) {
+    aba?.close();
+    toast.error(handleApiError(e, 'Não consegui abrir o arquivo agora. Tente de novo.'), 8000);
+  }
+}
 
 // ── o prazo ──────────────────────────────────────────────────────────────────
 

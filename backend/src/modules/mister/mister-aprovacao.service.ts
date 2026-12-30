@@ -104,6 +104,8 @@ export const ACAO_PIN_ERRADO_NOS_ALIMENTOS = 'alimentos_pin_errado';
 export const ACAO_PIN_ERRADO_NA_SAUDE = 'saude_trabalho_pin_errado';
 /** E ao publicar a resposta de uma avaliação (mig 647). */
 export const ACAO_PIN_ERRADO_NA_AVALIACAO = 'avaliacao_pin_errado';
+/** E ao mandar a pasta a quem responde ao fiscal, ou liberar o dado de cliente (mig 644). O começo do nome a esconde da gerência, que nada lê da pasta. */
+export const ACAO_PIN_ERRADO_NA_FISCALIZACAO = 'so_presidente_fiscalizacao_pin_errado';
 /** O PIN errado em "Arrumar nos aplicativos" (`lojas-nos-aplicativos/pin.service.ts`): o preço, a foto, o horário e a pausa da loja inteira. */
 export const ACAO_PIN_ERRADO_NOS_APLICATIVOS = 'aplicativos_pin_errado';
 
@@ -122,7 +124,7 @@ export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: 
                       ${ACAO_PIN_ERRADO_NO_FISCAL}, ${ACAO_PIN_ERRADO_NA_CONCILIACAO}, ${ACAO_PIN_ERRADO_NO_GOVERNO},
                       ${ACAO_PIN_ERRADO_NOS_DADOS}, ${ACAO_PIN_ERRADO_NA_COMPRA}, ${ACAO_PIN_ERRADO_NOS_PRAZOS},
                       ${ACAO_PIN_ERRADO_NO_PACOTE}, ${ACAO_PIN_ERRADO_NO_PRECO}, ${ACAO_PIN_ERRADO_NOS_ALIMENTOS}, ${ACAO_PIN_ERRADO_NA_SAUDE},
-                      ${ACAO_PIN_ERRADO_NA_AVALIACAO}, ${ACAO_PIN_ERRADO_NOS_APLICATIVOS})`),
+                      ${ACAO_PIN_ERRADO_NA_AVALIACAO}, ${ACAO_PIN_ERRADO_NA_FISCALIZACAO}, ${ACAO_PIN_ERRADO_NOS_APLICATIVOS})`),
   );
   return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
 }

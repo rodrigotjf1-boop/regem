@@ -209,6 +209,13 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   acidente_abrir: 'Pessoas',
   acidente_anotar: 'Pessoas',
   passar_tarefa_da_maquina: 'Pessoas',
+  // Quando o fiscal chega (QF4).
+  visita_do_fiscal_abrir: 'Licenças e vistorias',
+  visita_do_fiscal_anotar: 'Licenças e vistorias',
+  visita_do_fiscal_orientou: 'Licenças e vistorias',
+  papel_do_fiscal_tarefa: 'Licenças e vistorias',
+  papel_do_fiscal_feito: 'Licenças e vistorias',
+  papel_do_fiscal_pergunta: 'Licenças e vistorias',
   // A mensagem à clínica, que a pessoa confere antes de mandar.
   marcar_exame_na_clinica: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.

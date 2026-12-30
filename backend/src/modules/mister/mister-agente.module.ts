@@ -95,6 +95,7 @@ import { MisterPrazosService } from './mister-prazos.service';
 import { MisterSaudeService } from './mister-saude.service';
 import { MisterSaudeClinicaService } from './mister-saude-clinica.service';
 import { MisterSaudeToquesService } from './mister-saude-toques.service';
+import { MisterFiscalizacaoService } from './mister-fiscalizacao.service';
 import { MisterCozinhaService } from './mister-cozinha.service';
 import { MisterCozinhaAvisosService } from './mister-cozinha-avisos.service';
 import { MisterManutencaoFotosService } from './mister-manutencao-fotos.service';
@@ -277,6 +278,8 @@ import { MisterModule } from './mister.module';
     MisterSaudeClinicaService,
     MisterSaudeToquesService,
     MisterSaudeFotoService,
+    // Quando o fiscal chega, fase QF4: a consulta, a visita, o que a loja arruma e a pergunta a quem responde. O módulo da área é só da nuvem e é achado na hora.
+    MisterFiscalizacaoService,
     // Compras e fornecedores, fase F5: as duas ferramentas, o "enviar" com o número e os botões dos avisos.
     MisterComprasService,
     // Segurança dos alimentos, fase S5: a consulta, as seis ações e os botões da comida. O módulo é só da nuvem, e a porta dele é achada na hora.

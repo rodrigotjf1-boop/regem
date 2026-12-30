@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { MOTIVO_NA_TRILHA } from '../../common/aviso-da-conta';
 import * as schema from '../../db/schema';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { FiscalService } from '../fiscal/fiscal.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
+import { VendaBalcaoDto } from './dto/venda-balcao.dto';
 import { VendasService } from './vendas.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -259,6 +261,41 @@ descrever('o total da venda é um número só (Postgres)', () => {
     const id = await vendaDeCanalRecebida([{ valor: '105.00', forma: 'dinheiro', noTurno: true }]);
     await trocarUmCombo(id);
     expect(await entradasDe(id)).toEqual(['105.00']); // antes: '100.00' — a gaveta fechava com R$ 5 sobrando
+  });
+
+  // O AVISO NA HORA DE LANÇAR (regras do salão, ST2): o motivo vem junto da venda, fica na trilha e não muda um centavo; mal formado, não recusa.
+  describe('o motivo de quem viu o aviso de uma cobrança e seguiu', () => {
+    const motivosDe = (comandaId: string) => trilha.filter((e) => e.acao === MOTIVO_NA_TRILHA && e.entidadeId === comandaId);
+    /** Como a API recebe o corpo: o campo que o DTO não conhece sai calado (V100). */
+    const pelaPorta = (corpo: object): Promise<VendaBalcaoDto> =>
+      new ValidationPipe({ whitelist: true, transform: true }).transform(corpo, { type: 'body', metatype: VendaBalcaoDto });
+    const venda = async (avisosDaConta: unknown, idempotencyKey = randomUUID()): Promise<any> =>
+      vendas.vendaBalcao(T, ator, P, await pelaPorta({ itens: [{ produtoId: lanche, quantidade: 1 }], taxaServicoPct: 10, forma: 'dinheiro', unidadeId: loja, idempotencyKey, avisosDaConta }), caixa);
+
+    it('no Balcão: fica ligado à conta, e a mesma venda mandada de novo não o repete', async () => {
+      const chave = randomUUID();
+      const r = await venda([{ cobranca: 'balcao', motivo: 'O cliente quis pagar' }], chave);
+      expect((await comandaDe(r.comandaId)).total).toBe('12.05');
+      expect(motivosDe(r.comandaId)).toEqual([
+        { tenantId: T, atorId: ator, atorPerfil: P, tipo: 'venda', acao: MOTIVO_NA_TRILHA, entidadeTipo: 'comanda', entidadeId: r.comandaId, unidadeId: loja, detalhe: { cobranca: 'balcao', motivo: 'O cliente quis pagar' } },
+      ]);
+      expect((await venda([{ cobranca: 'balcao', motivo: 'O cliente quis pagar' }], chave)).comandaId).toBe(r.comandaId);
+      expect(motivosDe(r.comandaId)).toHaveLength(1);
+    });
+
+    it.each([undefined, null, 'texto solto', [{ cobranca: 'inventada', motivo: 'Nada' }], { cobranca: 'balcao' }, [null, 7]])('mal formado, a venda sai igual: %j', async (aviso) => {
+      const r = await venda(aviso);
+      expect((await comandaDe(r.comandaId)).total).toBe('12.05');
+      expect(motivosDe(r.comandaId)).toEqual([]);
+    });
+
+    it('na comanda e na mesa: junto do item, sem tirar nem pôr nada nela', async () => {
+      const c: any = await vendas.abrirComanda(T, ator, { unidadeId: loja });
+      await vendas.adicionarItem(T, ator, c.id, { produtoId: lanche, quantidade: 1, avisosDaConta: [{ cobranca: 'couvert', motivo: 'Tem show hoje' }] }, salao);
+      await vendas.adicionarItem(T, ator, c.id, { produtoId: lanche, quantidade: 1, avisosDaConta: 'mal formado' }, salao);
+      expect(motivosDe(c.id).map((e) => [e.unidadeId, e.detalhe])).toEqual([[loja, { cobranca: 'couvert', motivo: 'Tem show hoje' }]]);
+      expect(await q(`select count(*)::int as n, sum(preco_unitario)::text as soma from comanda_item where comanda_id = $1`, [c.id])).toEqual([{ n: 2, soma: '21.90' }]);
+    });
   });
 
   it('totem (controle): R$ 25,00 + R$ 25,00 numa venda de R$ 50,00 entra inteira', async () => {

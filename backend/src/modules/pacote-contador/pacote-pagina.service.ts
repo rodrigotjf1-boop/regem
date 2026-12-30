@@ -260,6 +260,9 @@ export class PacotePaginaService {
   }
 
   async arquivo(endereco: string, sessao: string | undefined, id: string): Promise<Entrega> {
+    exigirDisponivel();
+    const papel = await this.avulso.arquivo(endereco, sessao, id);
+    if (papel) return this.baixar.naVaga('um papel avulso', `papel:${papel.de}`, async () => ({ nome: papel.nome, mime: papel.mime, bytes: await papel.abrir() }));
     const v = await this.comSessao(endereco, sessao);
     return this.baixar.um(v.tenantId, { id: v.mesId, mes: v.mes, empresa: v.empresa }, v.partes, id, `link:${v.id}`);
   }

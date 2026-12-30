@@ -40,14 +40,14 @@ const VOLTAR: Record<Parte, string> = {
 };
 type Ajustes = 'leitor' | 'governo' | 'fiscal';
 
-interface Aberta { parte: Parte; abrir: string | null; visita: string | null }
+interface Aberta { parte: Parte; abrir: string | null; visita: string | null; pasta: string | null }
 /**
  * O "Ver" do Mister: `?parte=caixas&abrir=receita`, `?parte=diario&abrir=<id>` e `?parte=fiscalizacao&abrir=<id>` já abrem na gaveta, e
- * `?parte=fiscalizacao&visita=<id>`, na tela da visita que ainda não acabou.
+ * `?parte=fiscalizacao&visita=<id>`, na tela da visita que ainda não acabou. Com `&pasta=<id>`, na pasta do papel.
  */
 function doEndereco(): Aberta {
   const q = new URLSearchParams(window.location.search);
-  return { parte: PARTES.find((p) => p.key === q.get('parte'))?.key ?? 'papeis', abrir: q.get('abrir'), visita: q.get('visita') };
+  return { parte: PARTES.find((p) => p.key === q.get('parte'))?.key ?? 'papeis', abrir: q.get('abrir'), visita: q.get('visita'), pasta: q.get('pasta') };
 }
 
 /** As lojas, os tipos de papel e o leitor. A lista, as gavetas e os ajustes usam os mesmos. */
@@ -77,7 +77,7 @@ export function Vencimentos() {
   const { opcoes, erro, carregar } = useOpcoes();
   const { porta, tentar } = usePortaDoGoverno();
   const { porta: portaDoFiscal, tentar: tentarOFiscal } = usePortaDoFiscal();
-  const [{ parte, abrir, visita }, setAberta] = useState<Aberta>(doEndereco);
+  const [{ parte, abrir, visita, pasta }, setAberta] = useState<Aberta>(doEndereco);
   const [ajustando, setAjustando] = useState<Ajustes | null>(null);
   const [vez, setVez] = useState(0);
   const [vezDosPapeis, setVezDosPapeis] = useState(0);
@@ -89,7 +89,7 @@ export function Vencimentos() {
   const daParte = parte === 'fiscalizacao' ? portaDoFiscal : porta;
   const naTela: Parte | null = parte === 'papeis' || daParte.tipo === 'desligada' || daParte.tipo === 'erro' ? 'papeis' : daParte.tipo === 'lendo' ? null : parte;
   const partes = PARTES.filter((p) => p.key === 'papeis' || (p.key === 'fiscalizacao' ? !!fiscal : presidente));
-  const ir = (para: Parte, oQueAbrir: string | null = null) => setAberta({ parte: para, abrir: oQueAbrir, visita: null });
+  const ir = (para: Parte, oQueAbrir: string | null = null) => setAberta({ parte: para, abrir: oQueAbrir, visita: null, pasta: null });
   /** O auto de infração é o mesmo papel nas duas partes: o que muda em Fiscalização muda a lista dos papéis e a caixa do presidente. */
   const mudouUmPapel = () => {
     setVezDosPapeis((n) => n + 1);
@@ -144,8 +144,10 @@ export function Vencimentos() {
           opcoes={opcoes}
           inicial={ehId(abrir) ? abrir : null}
           visitaInicial={ehId(visita) ? visita : null}
+          pastaInicial={ehId(pasta) ? pasta : null}
           aoMudarPapel={mudouUmPapel}
           aoAjustar={() => ajustar('fiscal')}
+          aoIrAoAdvogado={presidente ? aosDoGoverno : undefined}
         />
       )}
       {!ajustando && naTela === 'caixas' && (
