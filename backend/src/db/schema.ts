@@ -5284,3 +5284,131 @@ export const conabLeitura = pgTable('conab_leitura', {
   modificadoEm: text('modificado_em'),
   ufs: text('ufs').array().notNull().default([]),
 });
+
+// ===== O lucro de cada prato (mig 645, @cloud-only; protótipo `mockups/regem-lucro-do-prato-e-taxas.html`) =====
+// O preço, o custo, as taxas e as vendas não se copiam: a conta sai deles na hora (`modules/lucro-do-prato`). `prato` é o id do produto, ou
+// `produto:variação`. O que cada tabela guarda está no cabeçalho da migration.
+export const lucroAjuste = pgTable('lucro_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  avisarPrejuizo: boolean('avisar_prejuizo').notNull().default(true),
+  limiteCusto: smallint('limite_custo').notNull().default(10), // 5 | 10 | 15 por cento
+  mostrarTipos: boolean('mostrar_tipos').notNull().default(true),
+  inflacao: text('inflacao').notNull().default('cidade'), // cidade | pais | o código IBGE da região
+  gerenteVe: boolean('gerente_ve').notNull().default(false),
+  versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// Cada vez que alguém mudou preços por aqui. `volta_de`: esta é a volta de outra.
+export const lucroMudanca = pgTable('lucro_mudanca', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  chave: uuid('chave').notNull(), // única na empresa: a repetição do toque devolve a mesma
+  voltaDe: uuid('volta_de'), // outra lucro_mudanca
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  feitaEm: timestamp('feita_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// O preço gravado antes e depois, em centavos; nulo é o que estava em branco.
+export const lucroMudancaItem = pgTable(
+  'lucro_mudanca_item',
+  {
+    mudancaId: uuid('mudanca_id')
+      .notNull()
+      .references(() => lucroMudanca.id, { onDelete: 'cascade' }),
+    produtoId: uuid('produto_id')
+      .notNull()
+      .references(() => produto.id, { onDelete: 'cascade' }),
+    lugar: text('lugar').notNull(), // balcao | cardapio | ifood | 99food
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    deCentavos: integer('de_centavos'),
+    paraCentavos: integer('para_centavos'),
+    voltaId: uuid('volta_id').references(() => lucroMudanca.id, { onDelete: 'set null' }),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.mudancaId, t.produtoId, t.lugar] }) }),
+);
+
+export const lucroAdiado = pgTable(
+  'lucro_adiado',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    prato: text('prato').notNull(),
+    ate: date('ate').notNull(),
+    quemId: uuid('quem_id'),
+    quemNome: text('quem_nome'),
+    em: timestamp('em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.prato] }) }),
+);
+
+export const lucroCustoBase = pgTable(
+  'lucro_custo_base',
+  {
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    prato: text('prato').notNull(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    insumos: jsonb('insumos').notNull(), // { insumo: { custo, notas, antes? } }
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.unidadeId, t.prato] }) }),
+);
+
+export const lucroCustoMudou = pgTable('lucro_custo_mudou', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  prato: text('prato').notNull(),
+  dia: date('dia').notNull(),
+  canal: text('canal').notNull(), // balcao | delivery
+  deCentavos: integer('de_centavos').notNull(),
+  paraCentavos: integer('para_centavos').notNull(),
+  causas: jsonb('causas').notNull().default([]),
+  perdeEm: text('perde_em').array().notNull().default([]),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  conferidoEm: timestamp('conferido_em', { withTimezone: true }),
+  conferidoPor: uuid('conferido_por'),
+  conferidoPorNome: text('conferido_por_nome'),
+});
+
+// A inflação de comer fora em 12 meses (IBGE), em centésimos de por cento. Dado de fora, sem empresa.
+export const lucroInflacao = pgTable('lucro_inflacao', {
+  lugar: text('lugar').primaryKey(), // o código do IBGE; 1 = Brasil
+  mes: text('mes').notNull(), // AAAA-MM
+  centesimos: integer('centesimos').notNull(),
+  lidoEm: timestamp('lido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const lucroPin = pgTable(
+  'lucro_pin',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    colaboradorId: uuid('colaborador_id')
+      .notNull()
+      .references(() => colaborador.id, { onDelete: 'cascade' }),
+    alvo: text('alvo').notNull(),
+    erros: integer('erros').notNull().default(0),
+    errosEm: timestamp('erros_em', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
+);

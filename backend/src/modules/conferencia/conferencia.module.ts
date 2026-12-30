@@ -20,7 +20,8 @@ import { TaxasService } from './taxas.service';
   imports: [EquipamentoModule, OrzuniModule, IntegracoesModule, MidiaModule],
   controllers: [ConferenciaController, ConferenciaLojaController, TaxasController, TaxasLojaController],
   providers: [ConferenciaService, TaxasService],
-  // O Mister lê o resumo da última leitura guardada (`resumoGuardado`, F3 parte 2).
-  exports: [ConferenciaService],
+  // O Mister lê o resumo da última leitura guardada (`resumoGuardado`, F3 parte 2). O lucro de cada prato usa as taxas da loja
+  // (`TaxasService.paraAConta`, mig 645).
+  exports: [ConferenciaService, TaxasService],
 })
 export class ConferenciaModule {}

@@ -4,10 +4,9 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
-import { comprasProntasLigada } from '../../common/compras-prontas';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
-import { ehAvisoDasCompras } from './mister-avisos-compras';
+import { avisoDasComprasLigado, ehAvisoDasCompras } from './mister-avisos-compras';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { leitorLigado } from '../vencimentos/leitor/leitor.regras';
@@ -134,8 +133,8 @@ export class MisterAvisosConfigService {
       avisos: tiposNaTela(contasConferidasLigada()).filter(
         (t) =>
           (!ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()) &&
-          // Compras e fornecedores (F5): só com `COMPRAS_PRONTAS` ligada.
-          (!ehAvisoDasCompras(t.tipo) || comprasProntasLigada()) &&
+          // Compras e fornecedores (F5) e o prato que ficou mais caro (LP-7): cada um com a chave dele, `COMPRAS_PRONTAS` e `LUCRO_DO_PRATO`.
+          (!ehAvisoDasCompras(t.tipo) || avisoDasComprasLigado(t.tipo)) &&
           (!ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()) &&
           (!ehAvisoDoLeitor(t.tipo) || leitorLigado()) &&
           (!ehAvisoDaFiscalizacao(t.tipo) || fiscalizacaoLigada()) &&

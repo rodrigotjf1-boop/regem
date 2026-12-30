@@ -115,8 +115,11 @@ export class ComprasParaAvisarService {
     private readonly fornecedores: FornecedoresDasComprasService,
   ) {}
 
-  /** `empresas` nulo: todas. Nulo: as compras prontas estão desligadas, e não há nada a dizer. */
-  async ler(empresas: readonly string[] | null, agora = new Date()): Promise<ComprasParaAvisar | null> {
+  /**
+   * `empresas` nulo: todas. Nulo: as compras prontas estão desligadas, e não há nada a dizer. `mudou`: por empresa, algo que quem chama viu mudar
+   * com uma nota (o custo de um prato); quando muda, os preços dela são lidos de novo já nesta volta.
+   */
+  async ler(empresas: readonly string[] | null, agora = new Date(), mudou: ReadonlyMap<string, string> = new Map()): Promise<ComprasParaAvisar | null> {
     if (!comprasProntasLigada()) return null;
     const lojas = await this.lojas(empresas);
     const o = { lojas, agora, todas: !empresas };
@@ -124,7 +127,7 @@ export class ComprasParaAvisarService {
     const diferencas = chegou && (await this.semParar('o que veio diferente', () => this.lerDiferencas(chegou, o)));
     return {
       pedidos: await this.semParar('os pedidos prontos', () => this.lerPedidos(o)),
-      precos: chegou && (await this.semParar('os preços', () => this.lerPrecos(chegou, o))),
+      precos: chegou && (await this.semParar('os preços', () => this.lerPrecos(chegou, o, mudou))),
       cobrancas: diferencas && { itens: diferencas.itens.flatMap((d) => d.cobrancas), naoLidas: diferencas.naoLidas },
       creditos: diferencas && { itens: diferencas.itens.flatMap((d) => d.creditos), naoLidas: diferencas.naoLidas },
       mandadas: await this.semParar('as mensagens mandadas', () => this.lerMandadas(o)),
@@ -268,7 +271,7 @@ export class ComprasParaAvisarService {
   }
 
   /** Só as lojas em que chegou mercadoria e em que ainda é hora de avisar: fora dela, a empresa fica sem leitura, e o aviso dela como está. */
-  private async lerPrecos(chegou: Chegou, { lojas, agora, todas }: Volta): Promise<Lidos<PrecoQueMudou>> {
+  private async lerPrecos(chegou: Chegou, { lojas, agora, todas }: Volta, mudou: ReadonlyMap<string, string>): Promise<Lidos<PrecoQueMudou>> {
     const daVez = new Map<string, Loja[]>();
     const foraDaHora: string[] = [];
     for (const [t, porLoja] of chegou) {
@@ -276,7 +279,7 @@ export class ComprasParaAvisarService {
       if (dela.some((l) => naHora(l, agora, HORA_DO_PRECO))) daVez.set(t, dela);
       else foraDaHora.push(t);
     }
-    const doQueChegou = new Map([...daVez].map(([t, dela]) => [t, marcaDe(dela.map((l) => `${l.id}.${chegou.get(t)?.get(l.id)}`))]));
+    const doQueChegou = new Map([...daVez].map(([t, dela]) => [t, `${marcaDe(dela.map((l) => `${l.id}.${chegou.get(t)?.get(l.id)}`))}|${mudou.get(t) ?? ''}`]));
     const { lidas, naoLidas } = await this.dosPrecos.ler(doQueChegou, {
       agora, todas, falhou: this.falhou('os preços de uma empresa'),
       ler: async (tenantId) => {

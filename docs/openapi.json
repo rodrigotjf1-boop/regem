@@ -41543,6 +41543,253 @@
         ]
       }
     },
+    "/api/v1/lucro-do-prato/disponivel": {
+      "get": {
+        "operationId": "LucroDoPratoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato": {
+      "get": {
+        "operationId": "LucroDoPratoController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/deixar": {
+      "post": {
+        "operationId": "LucroDoPratoController_deixar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/notas/conferir": {
+      "post": {
+        "operationId": "LucroDoPratoController_conferirNota",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/previa": {
+      "post": {
+        "operationId": "LucroDoPratoController_previa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas": {
+      "post": {
+        "operationId": "LucroDoPratoController_mudar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      },
+      "get": {
+        "operationId": "LucroDoPratoController_mudancas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas/{id}": {
+      "get": {
+        "operationId": "LucroDoPratoController_mudanca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas/{id}/volta/previa": {
+      "post": {
+        "operationId": "LucroDoPratoController_previaDaVolta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas/{id}/volta": {
+      "post": {
+        "operationId": "LucroDoPratoController_voltar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/reajuste": {
+      "get": {
+        "operationId": "LucroDoPratoController_lerReajuste",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/pin": {
+      "get": {
+        "operationId": "LucroDoPratoController_lerPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/ajustes": {
+      "get": {
+        "operationId": "LucroDoPratoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      },
+      "put": {
+        "operationId": "LucroDoPratoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",

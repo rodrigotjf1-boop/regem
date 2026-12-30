@@ -218,12 +218,14 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'compra_diferenca',
       'compra_resposta',
       'compra_atraso',
+      // Lucro de cada prato, LP-7 (29/12): só ao presidente, e não é obrigatório; a tela só o mostra com `LUCRO_DO_PRATO`.
+      'prato_custo',
     ]);
-    // CF-3 e CF-15: a cobrança e o crédito são do presidente; o resto, também do gerente que manda na loja dele.
+    // CF-3 e CF-15: a cobrança e o crédito são do presidente; o resto, também do gerente que manda na loja dele. LP-14: o custo do prato, só dele.
     for (const t of TIPOS_DAS_COMPRAS)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
         grupo: 'Documentos e dinheiro',
-        padrao: { ligado: true, destinos: t === 'compra_diferenca' ? ['presidente'] : ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null },
+        padrao: { ligado: true, destinos: ['compra_diferenca', 'prato_custo'].includes(t) ? ['presidente'] : ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null },
         jaFunciona: true,
       });
     // CD-13: a gerência faz a parte dela; apagar e entregar são do presidente. Nenhum é obrigatório: o prazo da lei é o `vencimento_da_lei`.
@@ -421,7 +423,7 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     expect(salva('manutencao_conta', { destinos: ['presidente', 'gerente'] }).erro).toBe('"Consertar ou trocar um aparelho" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".');
     // Os das compras: a cobrança e o crédito só ao presidente; os outros, a um dos dois ou aos dois.
     for (const t of TIPOS_DAS_COMPRAS) {
-      const so = t === 'compra_diferenca';
+      const so = ['compra_diferenca', 'prato_custo'].includes(t);
       expect(destinosAceitos(t)).toEqual(so ? ['presidente'] : ['presidente', 'gerente']);
       expect(salva(t)).toEqual([{ tipo: t, regra }]);
       expect('erro' in salva(t, { destinos: ['gerente'] })).toBe(so);

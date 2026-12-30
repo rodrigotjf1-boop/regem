@@ -33,6 +33,7 @@ export const CLOUD_ONLY_MODULES = [
   'ContaDoDiaModule', // a conta do dia, o pagamento lançado, o recibo e o vale do turno do intermitente (tabelas só-nuvem, mig 591)
   'NotasCompraModule', // as notas de compra pela SEFAZ: a busca no Ambiente Nacional, as respostas e o uso do certificado (tabelas só-nuvem, mig 612)
   'ComprasProntasModule', // o pedido pronto por fornecedor, o preço de cada insumo e a leitura diária da Conab (tabelas só-nuvem, mig 623)
+  'LucroDoPratoModule', // Delivery › Gestão do catálogo › Lucro de cada prato: a conta, o preço novo com o PIN e a volta (tabelas só-nuvem, mig 645)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
   'FiscalConferenciaModule', // Financeiro › Notas fiscais › Conferência: os códigos dos produtos, o contador e o PIN (tabelas só-nuvem, mig 614)

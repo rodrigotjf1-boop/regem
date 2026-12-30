@@ -382,7 +382,7 @@ export function testesDoMisterComPostgres(): void {
     const db = drizzle(pool, { schema }) as any;
     const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
     const auditados: any[] = [];
-    const auditoria = { registrar: async (e: any) => void auditados.push(e) } as any;
+    const auditoria = { registrar: async (e: any) => void auditados.push(e), registrarVarias: async (es: any[]) => void auditados.push(...es) } as any;
     const numero = new NumeroDeMentira(db);
     const modulos = new ModuloService(db, auditoria);
     const vinculo = new MisterVinculoService(db, numero, auditoria);

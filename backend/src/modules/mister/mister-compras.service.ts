@@ -21,7 +21,8 @@ import { ModuloService } from '../modulo/modulo.service';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { enderecoDoApp } from './link-de-conferencia';
 import {
-  aContaDoPedido, botoesDasCompras, comprasPodeIrA, ehAvisoDasCompras, leitorDoEscopo, lerBotaoDoAviso, TEXTOS_DO_AVISO_DAS_COMPRAS as A, type AcaoDoAviso, type TipoDasCompras,
+  aContaDoPedido, avisoDasComprasLigado, botoesDasCompras, comprasPodeIrA, ehAvisoDasCompras, ehAvisoDoPrato, leitorDoEscopo, lerBotaoDoAviso, TEXTOS_DO_AVISO_DAS_COMPRAS as A,
+  type AcaoDoAviso, type TipoDasCompras,
 } from './mister-avisos-compras';
 import {
   comONomeTodo, dito, ficaComOPresidente, mostrada, oQueDisse, osNumeros, peloNome, qualCobranca, qualCotacao, qualDeles, qualDiferenca, qualFornecedor, qualPedido, qualPreco, umaCotacao, umaDiferenca,
@@ -446,9 +447,9 @@ export class MisterComprasService implements OnModuleInit {
     const v = quem.vinculos.find((x) => x.tenantId === a?.tenantId);
     if (!v || !ehAvisoDasCompras(a.tipo)) return false;
     const { telefone } = quem;
-    if (!comprasProntasLigada()) return this.dizer(telefone, T.desligadas);
+    if (!avisoDasComprasLigado(a.tipo)) return this.dizer(telefone, ehAvisoDoPrato(a.tipo) ? A.semOLucro : T.desligadas);
     const e = await this.ferramentas.escopoDaTela(v.tenantId, v.colaboradorId);
-    if (!e || !comprasPodeIrA(a, leitorDoEscopo(e))) return this.dizer(telefone, A.naoESeu);
+    if (!e || !comprasPodeIrA(a, leitorDoEscopo(e))) return this.dizer(telefone, ehAvisoDoPrato(a.tipo) ? A.soOPresidente : A.naoESeu);
     if (!a.aberto) return this.dizer(telefone, A.fechou(a));
     if (!botoesDasCompras(a, leitorDoEscopo(e)).some((b) => b.id === botaoId)) return this.dizer(telefone, A.mudou(a));
     if (quem.wamid && !SEM_O_PIN.includes(acao) && (await this.propostas.sessaoPendente(v.tenantId, v.colaboradorId, telefone))) return true;

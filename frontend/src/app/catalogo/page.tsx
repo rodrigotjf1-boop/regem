@@ -33,6 +33,10 @@ import { fraseDosInativos, produtosQueVendem } from '@/lib/produto-varias-catego
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
 import { horaDaPublicacao, publicarNoTotemDaTela } from '@/lib/publicar-no-totem';
 import { CelulaTotem, CelulaTv, type EnvioAoTotem } from '@/components/catalogo/celulas-totem-tv';
+import { LucroDosPratos } from '@/components/lucro/lucro-dos-pratos';
+import { useLucroLigado } from '@/components/lucro/use-lucro-ligado';
+import { irParaALojaDoEndereco } from '@/lib/loja-do-endereco';
+import { lerOEndereco } from '@/lib/lucro-do-prato';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ID_TITULO = 'catalogo-titulo';
@@ -77,9 +81,15 @@ export default function CatalogoPage() {
   const [sit, setSit] = useState(-1);
   const [editando, setEditando] = useState<any | null>(null);
   const [vista, setVista] = useState<'produtos' | 'complementos'>('produtos');
-  // As abas do protótipo: "Produtos e preços" | "Conferir com os apps" (R3 F4a; a 2ª só com o direito ligado na empresa).
-  const [aba, setAba] = useState<'produtos' | 'conferir'>('produtos');
+  // As abas do protótipo: "Produtos e preços" | "Conferir com os apps" (R3 F4a; a 2ª só com o direito ligado na empresa) |
+  // "Lucro de cada prato" (LP-1; só com o recurso ligado e para quem cuida da loja). Sem nenhuma das duas, a tela não tem abas.
+  const [aba, setAba] = useState<'produtos' | 'conferir' | 'lucro'>('produtos');
   const conferirLigada = ligConferir === true;
+  const lucroLigado = useLucroLigado() === true;
+  const comAbas = conferirLigada || lucroLigado;
+  // O prato que veio no endereço (o aviso do Mister), e quantas vezes as taxas mudaram: a conta do lucro se refaz com elas.
+  const [pratoDoEndereco, setPratoDoEndereco] = useState<string | null>(null);
+  const [versaoDasTaxas, setVersaoDasTaxas] = useState(0);
   // O aviso dos produtos que estão no app pelo código, mas sem a marca "Está no <app>" (MP-10; pela última leitura) e o
   // app que o "Resolver em 'Conferir com os apps'" abre.
   const [semMarca, setSemMarca] = useState<Record<CanalConferido, { semMarca: number; lidoEm: string } | null> | null>(null);
@@ -153,6 +163,13 @@ export default function CatalogoPage() {
     if (!getToken()) {
       router.replace('/entrar');
       return;
+    }
+    // O aviso do Mister que é de uma loja abre a aba do lucro nela: a página recarrega já com a loja certa.
+    if (irParaALojaDoEndereco()) return;
+    const doLucro = lerOEndereco(window.location.search);
+    if (doLucro.aba) {
+      setAba('lucro');
+      setPratoDoEndereco(doLucro.prato);
     }
     // A permissão vem do token: lida depois da carga (o primeiro desenho é igual no servidor e no navegador).
     setPodeMudarPreco(getCategoria() === 'presidente' || podeVerFinanceiro());
@@ -516,6 +533,9 @@ export default function CatalogoPage() {
     <CelulaTv p={p} hora={envioTv[p.id]} ocupado={ocupado.has(`${p.id}|${CANAL_DA_TV}`)} aoPausar={(pz) => void pausar(p, CANAL_DA_TV, pz)} />
   );
 
+  // A aba que se desligou (ou que ainda não se sabe se está ligada) mostra "Produtos e preços".
+  const abaAberta = (aba === 'conferir' && conferirLigada) || (aba === 'lucro' && lucroLigado) ? aba : 'produtos';
+
   return (
     <Shell eyebrow="Delivery" title="Gestão do catálogo">
       {/* O iFood pelo Orzuni ainda não ligado nesta loja: o atalho para ligar pelo clique (some quando ligar). */}
@@ -545,20 +565,21 @@ export default function CatalogoPage() {
           </Button>
         </div>
       )}
-      {conferirLigada && (
+      {comAbas && (
         <div role="tablist" aria-label="Gestão do catálogo" className="mb-4 flex flex-wrap gap-x-1 gap-y-2 border-b border-border">
           {(
             [
-              ['produtos', 'Produtos e preços'],
-              ['conferir', 'Conferir com os apps'],
+              ['produtos', 'Produtos e preços', true],
+              ['conferir', 'Conferir com os apps', conferirLigada],
+              ['lucro', 'Lucro de cada prato', lucroLigado],
             ] as const
-          ).map(([k, rotulo]) => (
+          ).filter(([, , ligada]) => ligada).map(([k, rotulo]) => (
             <button
               key={k}
               type="button"
               role="tab"
               id={`aba-${k}`}
-              aria-selected={aba === k}
+              aria-selected={abaAberta === k}
               aria-controls={`painel-${k}`}
               onClick={() => {
                 setAba(k);
@@ -568,7 +589,7 @@ export default function CatalogoPage() {
                 if (k === 'produtos' && aba !== 'produtos') void carregar();
               }}
               className={`-mb-px min-h-10 border-b-2 px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                aba === k ? 'border-primary text-foreground' : `border-transparent ${texto2} hover:text-foreground`
+                abaAberta === k ? 'border-primary text-foreground' : `border-transparent ${texto2} hover:text-foreground`
               }`}
             >
               {rotulo}
@@ -576,7 +597,28 @@ export default function CatalogoPage() {
           ))}
         </div>
       )}
-      {conferirLigada && aba === 'conferir' ? (
+      {abaAberta === 'lucro' ? (
+        <div role="tabpanel" id="painel-lucro" aria-labelledby="aba-lucro">
+          <LucroDosPratos
+            prato={pratoDoEndereco}
+            versao={versaoDasTaxas}
+            comTotem={comTotem}
+            comTv={comTv}
+            aoVerEmProdutos={(nome) => {
+              setSit(-1);
+              setCat('');
+              setBusca(nome);
+              setVista('produtos');
+              setAba('produtos');
+              void carregar();
+            }}
+            aoAbrirTaxas={() => void abrirTaxas()}
+            aoMudarBalcao={(ids) => {
+              if (comTotem) void publicarNoTotem(ids);
+            }}
+          />
+        </div>
+      ) : abaAberta === 'conferir' ? (
         <div role="tabpanel" id="painel-conferir" aria-labelledby="aba-conferir">
           <ConferirApps
             podeMudarPreco={podeMudarPreco}
@@ -593,7 +635,7 @@ export default function CatalogoPage() {
           />
         </div>
       ) : (
-      <div role={conferirLigada ? 'tabpanel' : undefined} id="painel-produtos" aria-labelledby={conferirLigada ? 'aba-produtos' : undefined}>
+      <div role={comAbas ? 'tabpanel' : undefined} id="painel-produtos" aria-labelledby={comAbas ? 'aba-produtos' : undefined}>
       {/* "Sem a marca" (protótipo `regem-conferir-marcar-pelo-codigo.html`, MP-10): a contagem da última leitura de cada app
           e o caminho para resolver — a coluna do app diz "não está no …" e o dono lia que a tela só age no Regem. */}
       {conferirLigada &&
@@ -855,6 +897,7 @@ export default function CatalogoPage() {
           aoSalvar={(r) => {
             setTaxas(r);
             setAbrirTaxasGaveta(false);
+            setVersaoDasTaxas((v) => v + 1);
           }}
         />
       )}

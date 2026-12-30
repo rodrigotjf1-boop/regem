@@ -4,10 +4,11 @@ import type { CobrancaPronta, CreditoQueNaoVeio, EntregaQueAtrasa, MensagemManda
 import type { Loja } from '../compras-prontas/compras-prontas.comum';
 import type { PreviaDoEnvio } from '../compras-prontas/envio/envio.telas';
 import type { PedidoNaGaveta } from '../compras-prontas/pedidos-prontos.telas';
+import type { PratoQueApertou } from '../lucro-do-prato/lucro-para-avisar.service';
 import { areaDoAviso } from './mister-areas';
 import {
   aContaDoPedido, botoesDasCompras, comprasPelaConexao, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, lerBotaoDoAviso, ondeFica, oTextoDasCompras, prazoDasCompras, semRespostaNasCompras,
-  situacoesDasCompras, TEXTOS_DO_AVISO_DAS_COMPRAS, TIPOS_DAS_COMPRAS, type DaEmpresa, type Leitor,
+  situacoesDasCompras, TEXTOS_DO_AVISO_DAS_COMPRAS, TIPOS_DAS_COMPRAS, type DaEmpresa, type DoLucro, type Leitor,
 } from './mister-avisos-compras';
 import { deveEscrever, grupoEscritoDoTipo } from './mister-avisos-escritos';
 import type { AvisoVisto } from './mister-avisos-fiscal';
@@ -67,6 +68,12 @@ const respondida = (texto: string, x: Partial<MensagemMandada> = {}, resposta: P
 const atraso = (x: Partial<EntregaQueAtrasa> = {}): EntregaQueAtrasa => ({
   tenantId: EMPRESA, loja: UNICA, fornecedorId: id(301), fornecedor: 'Hortifrúti Vale Verde', entregaEm: '2027-01-13', combinadaAs: '08:00', pedeAs: '07:00', atrasos: 4, de: 6, mediaMin: 100, ...x,
 });
+/** O prato que a nota da muçarela, a mesma do `preco()`, apertou. */
+const apertou = (n: number, nome: string, x: Partial<PratoQueApertou> = {}): PratoQueApertou => ({
+  tenantId: EMPRESA, loja: UNICA, id: id(700 + n), prato: id(800 + n), nome, dia: '2027-01-12', de: 1640, para: 1790, perdeEm: [], velho: false,
+  causas: [{ itemId: PRECOS['insumo · mucarela'].itemId, nome: 'Muçarela', dia: '2027-01-12', pct: 12 }],
+  sugestao: { lugar: 'ifood', de: 3690, para: 4090, deixa: 1243, volta: 46620, tambem: [] }, ...x,
+});
 
 // ─── Quem lê ─────────────────────────────────────────────────────────────────
 
@@ -87,10 +94,10 @@ function volta() {
   const avisos: Gravado[] = [];
   let n = 0;
   /** O que sairia nesta volta. O que não se diz é uma leitura boa e vazia; `null`, uma que falhou. */
-  const passar = (quando: string, dela: Partial<DaEmpresa> = {}): Dita[] => {
+  const passar = (quando: string, dela: Partial<DaEmpresa> = {}, lucro: Partial<DoLucro> = {}): Dita[] => {
     const agora = em(quando);
     const c: DaEmpresa = { pedidos: [], precos: [], cobrancas: [], creditos: [], mandadas: [], atrasos: [], ...dela };
-    const situacoes = situacoesDasCompras(EMPRESA, c, structuredClone(avisos), agora);
+    const situacoes = situacoesDasCompras(EMPRESA, c, structuredClone(avisos), agora, { pratos: [], junta: true, naoEspera: () => true, ...lucro });
     // A mesma chave duas vezes derrubaria a gravação da volta inteira.
     expect(new Set(situacoes.map((s) => s.chave)).size).toBe(situacoes.length);
     const ditas: Dita[] = [];
@@ -120,8 +127,8 @@ function volta() {
   };
 }
 /** Uma volta só, com um assunto: o aviso que abre. */
-const um = (quando: string, dela: Partial<DaEmpresa>): Dita => {
-  const ditas = volta().passar(quando, dela);
+const um = (quando: string, dela: Partial<DaEmpresa>, lucro: Partial<DoLucro> = {}): Dita => {
+  const ditas = volta().passar(quando, dela, lucro);
   expect(ditas).toHaveLength(1);
   return ditas[0];
 };
@@ -332,6 +339,155 @@ describe('o preço que mudou', () => {
   });
 });
 
+// ─── O prato que a nota apertou ──────────────────────────────────────────────
+
+describe('o prato que a nota apertou (LP-7)', () => {
+  const [TITULO, DA_NOTA, CUSTO, PRECO, ONDE] = [
+    '🍽️ O custo de Executivo de carne subiu.', 'Muçarela subiu 12% na nota de 12/01.', 'Executivo de carne passou a custar R$ 17,90; era R$ 16,40.',
+    'Eu mudaria só no iFood, de R$ 36,90 para R$ 40,90: volta R$ 466,20 por mês, se vender igual.', 'Quem muda o preço é você, com o PIN, em Delivery › Gestão do catálogo, em Lucro de cada prato.',
+  ];
+  const O_QUE_SENTE = 'O prato que mais sente é Batata com queijo: a sobra vai de 65,3% para 63,7% do preço.';
+  const daCarne = (n: number, nome: string, x: Partial<PratoQueApertou> = {}): PratoQueApertou => apertou(n, nome, { causas: [{ itemId: id(650), nome: 'Carne', dia: '2027-01-12', pct: 14 }], ...x });
+  const tipos = (ditas: Dita[]): string[] => ditas.map((d) => d.aviso.tipo);
+
+  it('sozinho: o insumo, o custo de antes e o de agora, o preço que resolve e onde se muda; só ao presidente', () => {
+    const d = um('2027-01-12 15:00', {}, { pratos: [apertou(1, 'Executivo de carne')] });
+    expect(le(d).split('\n\n')).toEqual([TITULO, DA_NOTA, CUSTO, PRECO, ONDE]);
+    expect([botoes(d), botoes(d, PRESIDENTE, 'tela'), d.aviso.dados.rota]).toEqual([['Ver a conta', 'Agora não'], ['Ver a conta'], `/catalogo?aba=lucro&prato=${id(801)}`]);
+    expect(TODOS.map((l) => comprasPodeIrA(d.aviso, l))).toEqual([true, false, false]);
+    // O que fica gravado, que outros podem ler, não tem custo nem preço.
+    expect(d.aviso.detalhe).toBe(DA_NOTA);
+  });
+
+  it('a mesma nota: uma mensagem só, com o insumo e os pratos dentro; quem não é o presidente não lê custo nenhum', () => {
+    const v = volta();
+    const pratos = [apertou(1, 'Executivo de carne'), daCarne(2, 'Escondidinho')];
+    const ditas = v.passar('2027-01-12 15:00', { precos: [preco()] }, { pratos });
+    expect(ditas.map(titulo)).toEqual(['🏷️ Muçarela subiu 12% em uma nota.', '🍽️ O custo de Escondidinho subiu.']);
+    expect(le(ditas[0]).split('\n\n').slice(2)).toEqual(['No ritmo da loja, são R$ 541,80 a mais por mês.', CUSTO, PRECO, ONDE]);
+    expect(le(ditas[0], GERENTE_QUE_VE).split('\n\n').slice(2)).toEqual(['No ritmo da loja, são R$ 541,80 a mais por mês.', O_QUE_SENTE]);
+    expect(corpoDasCompras(ditas[0].aviso, { ...PRESIDENTE, verValores: false }, 'tela')).not.toContain(O_QUE_SENTE);
+    // Nas voltas seguintes, os dois continuam abertos com o mesmo texto, e nada sai de novo.
+    const antes = v.avisos.map((a) => le({ fase: 'abriu', aviso: a }));
+    expect([v.passar('2027-01-12 15:01', { precos: [preco()] }, { pratos }), v.avisos.map((a) => le({ fase: 'abriu', aviso: a }))]).toEqual([[], antes]);
+    // O prato resolvido sai da mensagem do preço, e a linha de quem vê valores volta para todos.
+    expect([v.passar('2027-01-12 15:02', { precos: [preco()] }), v.abertos().length, le({ fase: 'abriu', aviso: v.avisos[0] }).split('\n\n').slice(-1)]).toEqual([[], 1, [O_QUE_SENTE]]);
+  });
+
+  it('o preço que não leva os pratos não os esconde: calado, barato, acima do teto do dia ou já mandado', () => {
+    const pratos = [apertou(1, 'Executivo de carne')];
+    expect(tipos(volta().passar('2027-01-12 15:00', { precos: [preco()] }, { pratos, junta: false }))).toEqual(['compra_preco', 'prato_custo']);
+    expect(tipos(volta().passar('2027-01-12 15:00', { precos: [preco({ situacao: 'barato' })] }, { pratos }))).toEqual(['compra_preco', 'prato_custo']);
+    // Outra nota do mesmo insumo é outra conversa.
+    expect(tipos(volta().passar('2027-01-12 15:00', { precos: [preco({ dia: '2027-01-11' })] }, { pratos }))).toEqual(['compra_preco', 'prato_custo']);
+    const quatro = [...[1, 2, 3].map((n) => preco({ gaveta: { ...PRECOS['insumo · mucarela'], itemId: id(100 + n) } })), preco()];
+    expect(tipos(volta().passar('2027-01-12 15:00', { precos: quatro }, { pratos }))).toEqual(['compra_preco', 'compra_preco', 'compra_preco', 'prato_custo']);
+
+    const v = volta();
+    v.passar('2027-01-12 15:00', { precos: [preco()] });
+    expect(v.passar('2027-01-12 15:01', { precos: [preco()] }, { pratos }).map((d) => le(d).split('\n\n'))).toEqual([[TITULO, DA_NOTA, CUSTO, PRECO, ONDE]]);
+    expect(le({ fase: 'abriu', aviso: v.avisos[0] })).toContain(O_QUE_SENTE);
+  });
+
+  it('espera os preços serem olhados com ele à vista: quem chega junto sai junto, e ninguém espera para sempre', () => {
+    const v = volta();
+    const pratos = [apertou(1, 'Executivo de carne')];
+    const espera = { pratos, naoEspera: () => false };
+    expect(v.passar('2027-01-12 15:00', {}, espera)).toEqual([]);
+    expect(tipos(v.passar('2027-01-12 15:01', { precos: [preco()] }, espera))).toEqual(['compra_preco']);
+    expect(v.passar('2027-01-12 15:02', { precos: [preco()] }, { pratos })).toEqual([]);
+    const semPreco = volta();
+    expect([semPreco.passar('2027-01-12 15:00', {}, espera), tipos(semPreco.passar('2027-01-12 15:15', {}, { pratos }))]).toEqual([[], ['prato_custo']]);
+  });
+
+  it('o que já se disse não se diz de novo: nem respondido, nem fechado sozinho, nem em outro aviso', () => {
+    const [exec, escond] = [apertou(1, 'Executivo de carne'), apertou(2, 'Escondidinho')];
+    const v = volta();
+    const [d] = v.passar('2027-01-12 15:00', {}, { pratos: [exec] });
+    v.responde(d.aviso, '2027-01-12 15:05');
+    expect(v.passar('2027-01-12 15:06', { precos: [preco()] }, { pratos: [exec] }).map((x) => le(x))).toEqual([expect.not.stringContaining('Executivo')]);
+    expect([v.passar('2027-01-13 10:00', {}, { pratos: [exec] }), v.abertos()]).toEqual([[], []]);
+
+    // Voltou ao preço de antes e o prato saiu da lista: o aviso fecha, e não volta se ele apertar pela mesma nota.
+    const outra = volta();
+    outra.passar('2027-01-12 15:00', {}, { pratos: [exec, escond] });
+    expect([outra.passar('2027-01-12 16:00', {}, { pratos: [escond] }), le({ fase: 'abriu', aviso: outra.avisos[0] }).split('\n\n')[0]]).toEqual([[], '🍽️ O custo de Escondidinho subiu.']);
+    expect([outra.passar('2027-01-12 17:00'), outra.abertos()]).toEqual([[], []]);
+    expect([outra.passar('2027-01-12 18:00', {}, { pratos: [exec, escond] }), outra.abertos()]).toEqual([[], []]);
+    // O que o aviso do preço contou também não ganha outro depois que ele fecha.
+    const junto = volta();
+    const [doPreco] = junto.passar('2027-01-12 15:00', { precos: [preco()] }, { pratos: [exec] });
+    junto.responde(doPreco.aviso, '2027-01-12 15:05');
+    expect(junto.passar('2027-01-12 15:06', { precos: [preco()] }, { pratos: [exec] })).toEqual([]);
+  });
+
+  it('vários pratos numa mensagem: quem passou a dar prejuízo na frente, depois o que mais volta; o que não coube está contado', () => {
+    const pratos = [
+      daCarne(1, 'Executivo de carne'), daCarne(2, 'Escondidinho', { de: 2040, para: 2150, perdeEm: ['ifood'], sugestao: null }),
+      daCarne(3, 'Parmegiana', { sugestao: { lugar: 'balcao', de: 3000, para: 3200, deixa: 900, volta: 50000, tambem: ['cardapio'] } }),
+    ];
+    const d = um('2027-01-12 15:00', {}, { pratos });
+    expect(le(d).split('\n\n')).toEqual([
+      '🍽️ O custo de 3 pratos subiu.', 'Carne subiu 14% na nota de 12/01.',
+      '• Escondidinho: custa R$ 21,50; era R$ 20,40, e passou a dar prejuízo no iFood.\n• Parmegiana: custa R$ 17,90; era R$ 16,40.\n• Executivo de carne: custa R$ 17,90; era R$ 16,40.',
+      'Eu começaria por Parmegiana, no salão e no cardápio digital, de R$ 30,00 para R$ 32,00: volta R$ 500,00 por mês, se vender igual.', ONDE,
+    ]);
+    // Com mais de um, o endereço abre a lista.
+    expect(d.aviso.dados.rota).toBe('/catalogo?aba=lucro');
+    const muitos = um('2027-01-12 15:00', {}, { pratos: Array.from({ length: 30 }, (_, i) => daCarne(i, `Prato de nome comprido número ${i}`)) });
+    const linhas = le(muitos).split('\n\n')[2].split('\n');
+    expect([titulo(muitos), linhas[linhas.length - 1]]).toEqual(['🍽️ O custo de 30 pratos subiu.', `E mais ${30 - (linhas.length - 1)}.`]);
+  });
+
+  it('de onde veio a alta: até três insumos, o que se faz na casa, e as altas que só somadas pesam', () => {
+    const alta = (n: number, insumo: string, x: Partial<PratoQueApertou['causas'][number]> = {}) => ({ itemId: id(650 + n), nome: insumo, dia: '2027-01-12', pct: 14, ...x });
+    const porque = (...causas: PratoQueApertou['causas']): string => le(um('2027-01-12 15:00', {}, { pratos: [apertou(1, 'Executivo de carne', { causas })] })).split('\n\n')[1];
+    expect(porque(alta(1, 'Carne'), alta(2, 'Queijo', { dia: '2027-01-11', pct: 0 }))).toBe('Carne subiu 14% na nota de 12/01. Queijo subiu menos de 1% na nota de 11/01.');
+    expect(porque(...['Carne', 'Queijo', 'Arroz', 'Óleo', 'Sal'].map((n, i) => alta(i, n)))).toMatch(/Arroz subiu 14% na nota de 12\/01\. E mais 2 insumos\.$/);
+    expect(porque(alta(1, 'Molho da casa', { contra: 'custo', pct: 8 }))).toBe('O custo de Molho da casa subiu 8% com a nota de 12/01.');
+    expect(porque()).toBe('Vários insumos subiram um pouco nas últimas notas.');
+  });
+
+  it('sem um preço que resolva, diz onde está a conta; e o prato que passou a dar prejuízo diz onde', () => {
+    const d = um('2027-01-12 15:00', {}, { pratos: [apertou(1, 'Escondidinho', { perdeEm: ['ifood', '99food'], sugestao: null })] });
+    expect(le(d).split('\n\n').slice(2)).toEqual([
+      'Escondidinho passou a custar R$ 17,90; era R$ 16,40. E passou a dar prejuízo no iFood e na 99.', 'A conta de cada lugar fica em Delivery › Gestão do catálogo, em Lucro de cada prato.',
+    ]);
+  });
+
+  it('com mais de uma loja: um aviso de cada, que diz qual é, que o preço vale para todas e que abre nela', () => {
+    const ditas = volta().passar('2027-01-12 15:00', {}, { pratos: [apertou(1, 'Executivo de carne', { loja: LOJA_CENTRO }), apertou(2, 'Executivo de carne', { loja: LOJA_NORTE, prato: id(801) })] });
+    expect(ditas.map(titulo)).toEqual(['🍽️ O custo de Executivo de carne subiu (loja Centro).', '🍽️ O custo de Executivo de carne subiu (loja Norte).']);
+    expect(le(ditas[1]).split('\n\n').slice(3)).toEqual([PRECO.replace('por mês', 'por mês nesta loja'), `${ONDE} Ele vale para todas as lojas.`]);
+    expect(ditas[1].aviso.dados.rota).toBe(`/catalogo?aba=lucro&prato=${id(801)}&loja=${NORTE}`);
+  });
+
+  it('das 8h às 21h, três novos por dia em cada loja; o que sobra sai no dia seguinte, junto', () => {
+    const v = volta();
+    const [a, b, c, d, e] = ['A', 'B', 'C', 'D', 'E'].map((n, i) => apertou(i, `Prato ${n}`));
+    expect(v.passar('2027-01-12 07:59', {}, { pratos: [a] })).toEqual([]);
+    expect(v.passar('2027-01-12 08:00', {}, { pratos: [a] })).toHaveLength(1);
+    expect(v.passar('2027-01-12 12:00', {}, { pratos: [a, b] })).toHaveLength(1);
+    expect(v.passar('2027-01-12 16:00', {}, { pratos: [a, b, c] })).toHaveLength(1);
+    expect(v.passar('2027-01-12 18:00', {}, { pratos: [a, b, c, d] })).toEqual([]);
+    expect(v.passar('2027-01-13 08:00', {}, { pratos: [a, b, c, d, e] }).map(titulo)).toEqual(['🍽️ O custo de 2 pratos subiu.']);
+    expect(volta().passar('2027-01-12 21:00', {}, { pratos: [a] })).toEqual([]);
+  });
+
+  it('o que não se leu agora fica como está, também a mensagem do preço que fala dos pratos', () => {
+    const v = volta();
+    const pratos = [apertou(1, 'Executivo de carne'), daCarne(2, 'Escondidinho')];
+    v.passar('2027-01-12 15:00', { precos: [preco()] }, { pratos });
+    const antes = structuredClone(v.avisos.map((a) => [a.aberto, a.titulo, le({ fase: 'abriu', aviso: a })]));
+    for (const precos of [[preco()], null]) {
+      expect(v.passar('2027-01-12 15:01', { precos }, { pratos: null })).toEqual([]);
+      expect(v.avisos.map((a) => [a.aberto, a.titulo, le({ fase: 'abriu', aviso: a })])).toEqual(antes);
+    }
+    // Três dias depois, nenhum dos dois fica aberto à espera de uma leitura que não vem.
+    expect([v.passar('2027-01-16 09:00', { precos: null }, { pratos: null }), v.abertos()]).toEqual([[], []]);
+  });
+});
+
 // ─── O que chegou diferente, e o crédito ─────────────────────────────────────
 
 describe('a entrega diferente da nota, e o crédito que não veio', () => {
@@ -494,19 +650,20 @@ describe('quem recebe cada aviso', () => {
     ],
     atrasos: [atraso()],
   };
-  /** Tudo o que há para avisar às 17h, e o pedido que sai hoje, que nasceu às 10h. */
+  const APERTADOS = [apertou(1, 'Executivo de carne'), apertou(2, 'Escondidinho', { perdeEm: ['ifood'], causas: [{ itemId: id(650), nome: 'Carne', dia: '2027-01-12', pct: 14 }] })];
+  /** Tudo o que há para avisar às 17h, e o pedido que sai hoje, que nasceu às 10h. Um prato vai com o preço, e o outro sozinho. */
   const todos = (): Dita[] => {
     const doDia = um('2027-01-12 10:00', { pedidos: [pedido()] });
     const v = volta();
-    const doResto = v.passar('2027-01-12 17:00', { ...TUDO, pedidos: TUDO.pedidos!.map((p) => ({ ...p, limiteHora: '18:00' })) });
+    const doResto = v.passar('2027-01-12 17:00', { ...TUDO, pedidos: TUDO.pedidos!.map((p) => ({ ...p, limiteHora: '18:00' })) }, { pratos: APERTADOS });
     return [doDia, ...doResto];
   };
   const chegaA = (l: Leitor): string[] => todos().filter((d) => comprasPodeIrA(d.aviso, l)).map((d) => d.aviso.chave.split(':').slice(0, /^(sem_resposta|respondeu):/.test(d.aviso.chave) ? 2 : 1).join(':'));
 
   it('o presidente recebe tudo; a gerência, o que ela faz, e o que leva preço só com "Ver valores em R$"', () => {
     const semValores = ['pedir_hoje', 'sem_resposta:pedido', 'sem_resposta:licenca', 'sem_resposta:hora', 'respondeu:pedido', 'respondeu:licenca', 'respondeu:hora', 'atrasa'];
-    expect(todos()).toHaveLength(17);
-    expect(chegaA(PRESIDENTE)).toHaveLength(17);
+    expect(todos()).toHaveLength(18);
+    expect(chegaA(PRESIDENTE)).toHaveLength(18);
     expect(chegaA(GERENTE).sort()).toEqual([...semValores].sort());
     expect(chegaA(GERENTE_QUE_VE).sort()).toEqual([...semValores, 'preco', 'sem_resposta:cotacao', 'respondeu:cotacao'].sort());
     // Sem poder criar no estoque, a pessoa não manda pedido: sobra o preço, a quem o vê.
@@ -520,6 +677,8 @@ describe('quem recebe cada aviso', () => {
       if (!comprasPodeIrA(d.aviso, GERENTE)) continue;
       expect([d.aviso.chave, /R\$|\d,\d{2}\b/.test(le(d, GERENTE) + corpoDasCompras(d.aviso, GERENTE, 'tela'))]).toEqual([d.aviso.chave, false]);
     }
+    // O custo do prato, só o presidente lê, também dentro do aviso do preço.
+    for (const d of todos()) for (const l of [GERENTE, GERENTE_QUE_VE]) expect([d.aviso.chave, /passou a (?:custar|dar)|17,90|Executivo|Escondidinho/.test(comprasPodeIrA(d.aviso, l) ? le(d, l) : '')]).toEqual([d.aviso.chave, false]);
     // O que fica gravado no aviso é o que qualquer leitor da empresa pode ver.
     for (const d of todos()) expect([d.aviso.chave, /R\$|enviar \d/.test(`${d.aviso.titulo} ${d.aviso.detalhe}`)]).toEqual([d.aviso.chave, false]);
   });
@@ -580,13 +739,13 @@ describe('o que não se leu agora, e o que já foi respondido', () => {
 // ─── Os botões, a tela e as conexões ─────────────────────────────────────────
 
 describe('os botões, a tela e as conexões', () => {
-  const [doPedido, doPreco, daDiferenca, doCredito, semResposta, doAtraso] = [
+  const [doPedido, doPreco, daDiferenca, doCredito, semResposta, doAtraso, doPrato] = [
     um('2027-01-12 10:00', { pedidos: [pedido()] }), um('2027-01-12 15:00', { precos: [preco()] }), um('2027-01-12 08:00', { cobrancas: [cobranca()] }), um('2027-01-12 08:00', { creditos: [credito()] }),
-    um('2027-01-12 14:06', { mandadas: [mandada({ semResposta: true })] }), um('2027-01-12 17:00', { atrasos: [atraso()] }),
+    um('2027-01-12 14:06', { mandadas: [mandada({ semResposta: true })] }), um('2027-01-12 17:00', { atrasos: [atraso()] }), um('2027-01-12 15:00', {}, { pratos: [apertou(1, 'Executivo de carne')] }),
   ];
 
   it('até três, com até 20 letras, e só os que esta pessoa pode tocar', () => {
-    for (const d of [doPedido, doPreco, daDiferenca, doCredito, semResposta, doAtraso])
+    for (const d of [doPedido, doPreco, daDiferenca, doCredito, semResposta, doAtraso, doPrato])
       for (const l of TODOS) {
         const dela = botoesDasCompras(d.aviso, l);
         expect(dela.length).toBeLessThanOrEqual(3);
@@ -604,14 +763,14 @@ describe('os botões, a tela e as conexões', () => {
   });
 
   it('em Mister › Para você: sem o "Agora não", que a tela já tem, e com a frase digitada na conversa', () => {
-    expect([doPreco, daDiferenca, semResposta, doAtraso].map((d) => botoes(d, PRESIDENTE, 'tela'))).toEqual([
-      ['Escrever a cotação', 'Abrir no Regem'], ['Ver a mensagem', 'Eu falo com ele'], ['Ele já respondeu', 'Abrir no Regem'], ['Pedir às 07:00'],
+    expect([doPreco, daDiferenca, semResposta, doAtraso, doPrato].map((d) => botoes(d, PRESIDENTE, 'tela'))).toEqual([
+      ['Escrever a cotação', 'Abrir no Regem'], ['Ver a mensagem', 'Eu falo com ele'], ['Ele já respondeu', 'Abrir no Regem'], ['Pedir às 07:00'], ['Ver a conta'],
     ]);
     expect(corpoDasCompras(doPedido.aviso, PRESIDENTE, 'tela')).toMatch(/\n\nPara mandar, digite "enviar 4" na conversa do Mister\.$/);
-    expect([doPedido, doPreco, daDiferenca, doCredito, semResposta, doAtraso].map((d) => [prazoDasCompras(d.aviso), semRespostaNasCompras(d.aviso)])).toEqual([
+    expect([doPedido, doPreco, daDiferenca, doCredito, semResposta, doAtraso, doPrato].map((d) => [prazoDasCompras(d.aviso), semRespostaNasCompras(d.aviso)])).toEqual([
       ['2027-01-12', 'o pedido não sai, e a hora dele passa'], [null, 'nada muda, e o preço continua em Estoque › Preços'],
       [null, 'a cobrança não sai, e a diferença continua em Estoque › Recebimento'], [null, 'a diferença continua como "Prometido e não veio"'], [null, 'ninguém cobra a resposta dele'],
-      ['2027-01-13', 'a entrega segue na hora combinada'],
+      ['2027-01-13', 'a entrega segue na hora combinada'], [null, 'o preço fica como está, e o prato continua em Lucro de cada prato'],
     ]);
     expect([prazoDasCompras({ tipo: 'pedido_parado', dados: { data: '2027-01-12' } }), semRespostaNasCompras({ tipo: 'pedido_parado', dados: { assunto: 'preco' } })]).toEqual([null, null]);
   });
@@ -627,6 +786,10 @@ describe('os botões, a tela e as conexões', () => {
   it('o maior aviso cabe na mensagem com botões (1.024 letras), com os nomes mais compridos', () => {
     const N = (n: number): string => 'N'.repeat(n);
     const loja = { ...LOJA_NORTE, nome: N(60) };
+    const causas = Array.from({ length: 5 }, (_, i) => ({ itemId: id(660 + i), nome: N(120), dia: '2027-01-12', pct: 100 }));
+    const sugestao = { lugar: 'balcao', de: 1_234_567, para: 1_234_617, deixa: 50, volta: 123_456_789, tambem: ['cardapio', 'ifood', '99food'] } as const;
+    const numeros = { loja, de: 1_234_567, para: 1_345_678, perdeEm: ['balcao', 'cardapio', 'ifood', '99food'] as PratoQueApertou['perdeEm'], sugestao: { ...sugestao, tambem: [...sugestao.tambem] } };
+    const pratos = Array.from({ length: 12 }, (_, i) => apertou(i, N(120), { ...numeros, ...(i % 2 ? { causas } : {}) }));
     const grandes = volta().passar('2027-01-12 17:00', {
       pedidos: [pedido({ loja, fornecedor: N(120), limiteHora: '18:00', gerente: { acao: 'pedir', porque: N(150) }, eventos: [N(150), N(150)], pediu: { em: '2027-01-12T11:20:00.000Z', nome: N(80) } })],
       precos: [preco({ loja, gaveta: { ...PRECOS['insumo · mucarela'], nome: N(120), fornecedor: N(120) } })],
@@ -634,8 +797,8 @@ describe('os botões, a tela e as conexões', () => {
       creditos: [credito({ loja, fornecedor: N(120), produto: N(120), titulo: N(200) })],
       mandadas: [mandada({ loja, fornecedor: N(120), semResposta: true, canal: 'email', telefone: N(80) }), respondida(`pix ${N(900)} www.exemplo.test telefone novo`, { loja, id: id(42), fornecedor: N(120), tipo: 'contato' })],
       atrasos: [atraso({ loja, fornecedor: N(120) })],
-    });
-    expect(grandes).toHaveLength(7);
+    }, { pratos });
+    expect(grandes).toHaveLength(8);
     for (const d of grandes) for (const l of TODOS) expect([d.aviso.chave, le(d, l).length <= 1_024]).toEqual([d.aviso.chave, true]);
     // Fora das 24 horas vai o modelo aprovado, com o título.
     for (const d of grandes) for (const parte of parametrosDoAviso(d.aviso.titulo, 'Rede de teste')) expect(parte.length).toBeLessThanOrEqual(120);
@@ -671,14 +834,14 @@ describe('a conta do pedido, pelo botão "Ver a conta"', () => {
 // ─── No catálogo de avisos ───────────────────────────────────────────────────
 
 describe('em Mister › Avisos e relatórios', () => {
-  it('cinco avisos, ligados e comuns, na área Compras, com texto fixo; nenhum é obrigatório', () => {
-    expect([...TIPOS_DAS_COMPRAS]).toEqual(['compra_pedido', 'compra_preco', 'compra_diferenca', 'compra_resposta', 'compra_atraso']);
+  it('cinco avisos das compras e um do lucro de cada prato, ligados e comuns, com texto fixo; nenhum é obrigatório', () => {
+    expect([...TIPOS_DAS_COMPRAS]).toEqual(['compra_pedido', 'compra_preco', 'prato_custo', 'compra_diferenca', 'compra_resposta', 'compra_atraso']);
     for (const tipo of TIPOS_DAS_COMPRAS) {
-      const destinos = tipo === 'compra_diferenca' ? ['presidente'] : ['presidente', 'gerente'];
+      const destinos = ['compra_diferenca', 'prato_custo'].includes(tipo) ? ['presidente'] : ['presidente', 'gerente'];
       expect(TIPOS_DE_AVISO.find((t) => t.tipo === tipo)).toMatchObject({
         grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true,
       });
-      expect([areaDoAviso(tipo), destinosAceitos(tipo), grupoEscritoDoTipo(tipo)]).toEqual(['Compras', destinos, null]);
+      expect([areaDoAviso(tipo), destinosAceitos(tipo), grupoEscritoDoTipo(tipo)]).toEqual([tipo === 'prato_custo' ? 'Vendas e cardápio' : 'Compras', destinos, null]);
       for (const fase of ['abriu', 'escalou'] as const) expect(deveEscrever(tipo, fase, GRUPOS_DE_AVISO_ESCRITO)).toBe(false);
       // Aviso obrigatório novo só com o sim escrito do dono.
       expect((AVISOS_OBRIGATORIOS as readonly string[]).includes(tipo)).toBe(false);
@@ -702,7 +865,7 @@ describe('em Mister › Avisos e relatórios', () => {
 
   it('nenhuma frase daqui diz que compra, que manda sozinho ou que algo está seguro', () => {
     const { falo, depois, cotarComQuem, ...doAviso } = TEXTOS_DO_AVISO_DAS_COMPRAS;
-    const chaves = ['pedir_hoje:x', 'preco:x', 'credito:x', 'respondeu:cotacao:x', 'respondeu:licenca:x', 'atrasa:x'];
+    const chaves = ['pedir_hoje:x', 'preco:x', 'prato:x', 'credito:x', 'respondeu:cotacao:x', 'respondeu:licenca:x', 'atrasa:x'];
     const frases = JSON.stringify([
       Object.values(doAviso).map((t) => (typeof t === 'string' ? t : chaves.map((chave) => t({ chave })))), falo(true), falo(false), depois('amanhã, às 09:00'), depois(null),
       cotarComQuem('Muçarela'), TIPOS_DE_AVISO.filter((t) => ehAvisoDasCompras(t.tipo)).map((t) => t.descricao),
@@ -712,6 +875,7 @@ describe('em Mister › Avisos e relatórios', () => {
 
   it('o que se responde a quem toca diz onde fica cada assunto, também no aviso que já fechou', () => {
     const T = TEXTOS_DO_AVISO_DAS_COMPRAS;
+    expect(T.fechou({ chave: 'prato:x:y' })).toBe('Este aviso já fechou. Como está agora fica em Delivery › Gestão do catálogo, em Lucro de cada prato.');
     expect([T.fechou({ chave: 'pedir_hoje:x:y' }), T.mudou({ chave: 'atrasa:x' }), T.abra({ chave: 'credito:x' }), T.respondeu({ chave: 'sem_resposta:cotacao:x' }), T.respondeu({ chave: 'sem_resposta:pedido:x' })]).toEqual([
       'Este aviso já fechou. Como está agora fica em Estoque › Pedidos.', 'Isto mudou desde a mensagem. Como está agora fica em Cadastros › Fornecedores.', 'Está em Estoque › Recebimento, em Diferenças.',
       'Anotado: ele respondeu. Anote o preço em Estoque › Preços, na cotação, para comparar com os outros.', 'Anotado: ele respondeu.',

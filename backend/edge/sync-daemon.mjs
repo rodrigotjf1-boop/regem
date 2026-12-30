@@ -4634,6 +4634,16 @@ const SO_NUVEM = new Set([
   'compra_pin',
   'conab_preco',
   'conab_leitura',
+  // O lucro de cada prato (mig 645, @cloud-only): os ajustes, o preço mudado por lá (para poder voltar), o prato que a pessoa deixou como
+  // está, o custo de antes de cada um e o que a nota mudou. Só a nuvem faz a conta; o preço novo desce pelo `produto`, como sempre.
+  'lucro_ajuste',
+  'lucro_mudanca',
+  'lucro_mudanca_item',
+  'lucro_adiado',
+  'lucro_custo_base',
+  'lucro_custo_mudou',
+  'lucro_inflacao',
+  'lucro_pin',
   // Segurança dos alimentos, a equipe, os recolhidos e o caso do cliente que passou mal (fases S3 a S5, mig 637, @cloud-only): os ajustes,
   // quem mexe com a comida, o curso, o que foi mandado para Tarefas, as pias, os procedimentos assinados, a lista da Anvisa, a conferência
   // do lote e quem tirou um prato de venda. Só a nuvem grava e lê. O que a loja precisa desce pelas tabelas de sempre: a tarefa, o documento

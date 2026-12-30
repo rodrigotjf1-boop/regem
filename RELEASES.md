@@ -22,6 +22,27 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Lucro de cada prato, fases LP1 e LP2: quanto sobra de cada prato em cada lugar, o preço novo com a prévia e o PIN, a volta por 30 dias, o
+  reajuste do ano e o aviso do custo que subiu na nota (30/12; mig 645, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do
+  merge, desligada até `LUCRO_DO_PRATO=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada
+  disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as oito
+  tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 645 na nuvem. A conferência dela devolve 11 linhas, todas com `ok = true`.
+  Com ela ligada: em Delivery › Gestão do catálogo, a aba **Lucro de cada prato**, para o presidente. Quanto sobra de cada prato no salão, no
+  cardápio digital, no iFood e na 99 (preço menos ficha, taxas, imposto, embalagem e entrega), quem dá prejuízo, o que pede uma decisão e quanto
+  sobrou em 30 dias. O prato sem custo fica fora da conta, com o caminho para completar a ficha. O preço muda por ali, de um ou de vários, só com
+  a prévia vista e o PIN de aprovação, e volta ao de antes por 30 dias. O iFood e a 99 recebem pelas filas de sempre, e a tela diz o que cada um
+  fez. **O gerente** vê só as fichas a completar e as notas a conferir da loja dele, sem nenhum valor; ver o lucro é um ajuste do presidente, que
+  nasce desligado. Os ajustes ficam na própria aba e em Mister › Avisos e relatórios.
+  **O Mister** ganha um aviso, "Prato que ficou mais caro de fazer", só do presidente, ligado de fábrica com a frente: sai junto do aviso da nota
+  de compra que subiu quando os dois são do mesmo insumo, e se desliga em Mister › Avisos e relatórios.
+  **Para começar:** (1) conferir as taxas de cada loja em Taxas e margem e a combinada de cada forma em Financeiro › Formas de pagamento: sem
+  elas, a conta usa as de referência, e a tela avisa; (2) completar as fichas dos dez pratos que mais vendem, que a própria aba lista. O reajuste do
+  ano só começa a sugerir preço a partir de 11/11/2027, quando a trilha dos preços completa um ano. A inflação de comer fora vem do IBGE em até uma
+  hora depois de ligada a chave (das 5h às 22h).
+  Sem outra variável, sem APK, sem modelo novo na Meta, sem IA e sem custo fixo. Com a frente desligada, a Gestão do catálogo e o Mister são os
+  de sempre.
+
 - **Quem pede para acompanhar o pedido sempre recebe o link (30/12; sem migration; instruções do atendente .f104) — SÓ DA NUVEM: vale com o deploy do merge, nada a
   empacotar.** O toque em "Quero acompanhar meu pedido!" podia ouvir "Pode acompanhar por aqui:" sem link nenhum, e quem pedia de novo perdia o link por repetido
   (ERR-2104). O atendente também sabe que a página abre sem login, e a correção que ele faz para si mesmo não vai mais ao cliente (ERR-2105).

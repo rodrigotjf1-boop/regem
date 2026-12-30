@@ -69,7 +69,7 @@ const diaDe = (coluna: string): SQL => sql`${noFuso(coluna)}::date::text`;
 const nosDias = (coluna: string, de: string, ate: string): SQL => noPeriodoDeDias(sql.raw(coluna), de, ate);
 
 /** O pedido pago no Pix do cardápio (`pagoNoPixOnline`, em SQL). */
-const PAGO_NO_PIX: SQL = sql`pe.pago and pe.status_pagamento = 'aprovado' and pe.gateway_payment_id is not null
+export const PAGO_NO_PIX: SQL = sql`pe.pago and pe.status_pagamento = 'aprovado' and pe.gateway_payment_id is not null
   and pe.gateway_provider in (${textos(GATEWAYS_DO_PIX)}) and pe.sinal_status is null`;
 
 /** O número do pedido que a loja conhece. */

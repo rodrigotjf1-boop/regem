@@ -3,12 +3,16 @@
 //
 //  • Cinco tipos em Avisos e relatórios, para oito assuntos: o pedido que sai hoje (e o que a gerência pediu), o preço que mudou, o que chegou
 //    diferente (e o crédito que não veio), a resposta do fornecedor (e a falta dela) e a entrega de quem costuma atrasar.
+//  • Um sexto, o prato que a nota apertou, é do lucro de cada prato (`mister-avisos-lucro.ts`). Mora aqui porque nasce da mesma nota: quando o
+//    preço do insumo também avisa, sai uma mensagem só, com os pratos dentro.
 //  • Quantidade, valor, dia e hora saem das contas das telas, e o texto é fixo: a IA não o escreve.
 //  • O aviso guarda as partes do texto, com quem lê cada uma. O `detalhe` gravado é só o que todos podem ler: sem valor em reais, sem o "enviar"
 //    e sem o que o fornecedor escreveu. Quem entrega monta o texto de cada pessoa (`oTextoDasCompras`).
 //  • Botão nenhum manda mensagem, compra ou abate conta: ele mostra, escreve o rascunho ou anota o que a pessoa disse.
 //  • O nome, o produto e o texto do fornecedor vêm de fora: entram limpos. São dado, nunca ordem.
 import { perfilPadrao, type Permissoes } from '../../auth/permissoes';
+import { comprasProntasLigada } from '../../common/compras-prontas';
+import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import {
   DIAS_DA_ENTREGA, DIAS_DO_PRECO, FIM_DA_MADRUGADA, type CobrancaPronta, type ComprasParaAvisar, type CreditoQueNaoVeio, type EntregaQueAtrasa, type MensagemMandada,
   type PedidoParaMandar, type PrecoQueMudou, type TipoMandado,
@@ -21,8 +25,10 @@ import { semEnderecos } from '../compras-prontas/envio/envio.textos';
 import { passouDaHora } from '../compras-prontas/pedidos-prontos';
 import { quandoNaLoja, type PedidoNaGaveta } from '../compras-prontas/pedidos-prontos.telas';
 import { diaBr, diaPorExtenso, emReais, limitePorExtenso } from '../compras-prontas/quanto-pedir.textos';
+import type { PratoQueApertou } from '../lucro-do-prato/lucro-para-avisar.service';
 import { diasEntre, somarDias } from '../perfil-cliente/calendario-regra';
 import { comoEsta, type AvisoVisto } from './mister-avisos-fiscal';
+import { linhasDosPratos, MENU_DO_LUCRO, naOrdemDoAviso, ondeSeMuda, oPrecoQueEuPoria, oQueSubiu, tituloDosPratos } from './mister-avisos-lucro';
 import { RESPONDA_NA_TELA, textoDeFora } from './mister-avisos-notas-compra';
 import type { Situacao } from './mister-avisos.regras';
 import { botaoDePedir, linhasDoPedido, minuscula, paraMandar, PREFIXO_DAS_COMPRAS } from './mister-compras';
@@ -35,6 +41,7 @@ const TIPO_DO_ASSUNTO = {
   pedir_hoje: 'compra_pedido',
   pediram: 'compra_pedido',
   preco: 'compra_preco',
+  prato: 'prato_custo',
   diferenca: 'compra_diferenca',
   credito: 'compra_diferenca',
   sem_resposta: 'compra_resposta',
@@ -45,6 +52,9 @@ export type AssuntoDasCompras = keyof typeof TIPO_DO_ASSUNTO;
 export type TipoDasCompras = (typeof TIPO_DO_ASSUNTO)[AssuntoDasCompras];
 export const TIPOS_DAS_COMPRAS: readonly TipoDasCompras[] = [...new Set(Object.values(TIPO_DO_ASSUNTO))];
 export const ehAvisoDasCompras = (t: unknown): boolean => (TIPOS_DAS_COMPRAS as readonly unknown[]).includes(t);
+export const ehAvisoDoPrato = (t: unknown): boolean => t === TIPO_DO_ASSUNTO.prato;
+/** Cada um com a chave dele: sem ela, o aviso não existe, nem na tela dos ajustes. */
+export const avisoDasComprasLigado = (tipo: string): boolean => (ehAvisoDoPrato(tipo) ? lucroDoPratoLigado() : comprasProntasLigada());
 
 // ─── Quem lê o quê ───────────────────────────────────────────────────────────
 
@@ -90,13 +100,13 @@ export function comprasPodeIrA(a: { tipo: string; chave: string; unidadeId?: str
   }
 }
 
-/** Um pedaço do texto. Sem `para`, todos os que recebem o aviso leem. `enviar`: a frase que a pessoa digita. */
-type Parte = { t: string; para?: 'valores' | 'presidente' | 'gerente' } | { enviar: string; para?: 'presidente' };
+/** Um pedaço do texto. Sem `para`, todos os que recebem o aviso leem; `menos`: quem lê a mesma coisa em outra parte. `enviar`: a frase que a pessoa digita. */
+type Parte = { t: string; para?: 'valores' | 'presidente' | 'gerente'; menos?: 'presidente' } | { enviar: string; para?: 'presidente'; menos?: undefined };
 
 /** O texto do aviso para esta pessoa. */
 export function corpoDasCompras(a: { detalhe?: string | null; dados?: any }, l: Leitor, onde: 'conversa' | 'tela'): string {
   const partes: Parte[] = Array.isArray(a.dados?.partes) ? a.dados.partes : [];
-  const le = (p: Parte): boolean => !p.para || (p.para === 'valores' ? (l.verValores ?? veValores(usuario(l))) : p.para === l.nivel);
+  const le = (p: Parte): boolean => p.menos !== l.nivel && (!p.para || (p.para === 'valores' ? (l.verValores ?? veValores(usuario(l))) : p.para === l.nivel));
   const dela = partes.filter(le).map((p) => ('t' in p ? p.t : onde === 'tela' ? `Para mandar, digite "${p.enviar}" na conversa do Mister.` : paraMandar(p.enviar)));
   return dela.join('\n\n') || (a.detalhe ?? '');
 }
@@ -118,6 +128,8 @@ export function ondeFica(a: { chave: string }): string {
   switch (assunto as AssuntoDasCompras) {
     case 'preco':
       return MENU.precos;
+    case 'prato':
+      return MENU_DO_LUCRO;
     case 'diferenca':
     case 'credito':
       return MENU.diferencas;
@@ -134,8 +146,8 @@ const ANOTE_O_PRECO = `Anote o preço em ${MENU.precos}, na cotação, para comp
 
 // ─── As situações ────────────────────────────────────────────────────────────
 
-/** `novos`: quantos avisos já se abriram hoje de cada assunto, para o que tem teto. */
-type Mesa = { vistos: readonly AvisoVisto[]; agora: Date; novos: Map<string, number> };
+/** `novos`: quantos avisos já se abriram hoje de cada assunto, para o que tem teto. `ditos`: as mudanças de custo que algum aviso já contou. */
+type Mesa = { vistos: readonly AvisoVisto[]; agora: Date; novos: Map<string, number>; ditos: Set<string> };
 type DaLoja = { tenantId: string; loja: Loja };
 const naLoja = (m: Mesa, x: DaLoja) => agoraNaLoja(x.loja.fuso, m.agora);
 const quando = (m: Mesa, x: DaLoja, em: string): string => quandoNaLoja(em, x.loja, m.agora);
@@ -144,14 +156,15 @@ const quando = (m: Mesa, x: DaLoja, em: string): string => quandoNaLoja(em, x.lo
 const HORAS: Readonly<Record<Exclude<AssuntoDasCompras, 'pedir_hoje'>, readonly [string, string]>> = {
   pediram: ['07:00', '22:00'],
   preco: ['08:00', '21:00'],
+  prato: ['08:00', '21:00'],
   diferenca: ['08:00', '21:00'],
   credito: ['08:00', '21:00'],
   sem_resposta: ['08:00', '21:00'],
   respondeu: ['07:00', '22:00'],
   atrasa: ['17:00', '21:00'],
 };
-/** Avisos novos por dia: do preço e do que chegou diferente, em cada loja; da resposta dele, em cada mensagem. */
-const NOVOS_POR_DIA: Partial<Record<AssuntoDasCompras, number>> = { preco: 3, diferenca: 3, respondeu: 3 };
+/** Avisos novos por dia: do preço, do prato e do que chegou diferente, em cada loja; da resposta dele, em cada mensagem. */
+const NOVOS_POR_DIA: Partial<Record<AssuntoDasCompras, number>> = { preco: 3, prato: 3, diferenca: 3, respondeu: 3 };
 
 const nome = (t: string | null | undefined, max = 60): string => textoDeFora(t, max);
 const maiuscula = (t: string): string => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
@@ -263,21 +276,89 @@ function doPedido(m: Mesa, p: PedidoParaMandar): Situacao[] {
 
 // ─── O preço ─────────────────────────────────────────────────────────────────
 
-function doPreco(m: Mesa, p: PrecoQueMudou): Situacao | null {
+function doPreco(m: Mesa, p: PrecoQueMudou, lucro: DoLucro): Situacao | null {
   const g = p.gaveta;
   const chave = `${p.loja.id}:${g.itemId}:${p.dia}`;
+  const dele = m.vistos.filter((a) => a.chave === `preco:${chave}`);
+  const ditos = dele.flatMap(pratosDitos);
+  const aberto = dele.find((a) => a.aberto);
+  // Sem ler os pratos, o que já falou deles fica como está: refeito agora, sairia sem o que a pessoa leu.
+  if (aberto && ditos.length && !lucro.pratos) return comoEsta(p.tenantId, aberto);
   if (!sai(m, p, 'preco', chave, p.loja.id)) return null;
   const caro = p.situacao !== 'barato';
+  const daNota = (x: PratoQueApertou): boolean => x.loja.id === p.loja.id && x.causas[0]?.itemId === g.itemId && x.causas[0].dia === p.dia;
+  // O prato entra quando o aviso nasce. Depois da mensagem mandada, o que apertar tem o aviso dele.
+  const pratos = naOrdemDoAviso((lucro.pratos ?? []).filter((x) => (dele.length ? ditos.includes(x.id) : caro && lucro.junta && daNota(x) && !m.ditos.has(x.id))));
+  for (const x of pratos) m.ditos.add(x.id);
+  const contados = [...new Set([...ditos, ...pratos.map((x) => x.id)])];
   const aMais = caro && g.mes.aMais?.rotulo === 'A mais por mês' ? g.mes.aMais.valor : null;
   const prato = caro ? g.pratos?.linhas.find((l) => l.sobra.antes !== l.sobra.agora) : undefined;
   const [mudou] = p.aviso.split(/\.(?:\s|$)/);
   return situacao(p, 'preco', chave, `${nome(g.nome)} ${mudou}`, [
     { t: `A nota é de ${diaBr(p.dia)}${g.fornecedor ? `, de ${nome(g.fornecedor)}` : ''}. ${g.topo.texto}` },
     aMais ? { t: `No ritmo da loja, são ${aMais} a mais por mês.`, para: 'valores' } : null,
-    prato ? { t: `O prato que mais sente é ${nome(prato.nome)}: a sobra vai de ${prato.sobra.antes} para ${prato.sobra.agora} do preço.`, para: 'valores' } : null,
+    // Com os pratos na mensagem, o presidente lê a conta de cada um deles, e uma só.
+    prato
+      ? { t: `O prato que mais sente é ${nome(prato.nome)}: a sobra vai de ${prato.sobra.antes} para ${prato.sobra.agora} do preço.`, para: 'valores', ...(pratos.length ? { menos: 'presidente' as const } : {}) }
+      : null,
+    ...(pratos.length ? partesDosPratos(pratos, LETRAS_DOS_PRATOS.noPreco) : []),
   ], {
     grupo: p.loja.id, item: g.itemId, insumo: nome(g.nome), caro, vale: { limiteDia: somarDias(p.dia, DIAS_DO_PRECO + 1), limiteHora: null }, rota: rota(`/operacao?aba=precos&insumo=${g.itemId}`, p),
+    ...(contados.length ? { pratos: contados } : {}),
   });
+}
+
+// ─── O prato que a nota apertou ──────────────────────────────────────────────
+
+/** O lucro de cada prato nesta empresa. */
+export interface DoLucro {
+  /** Nulo: não deu para ler agora. */
+  pratos: readonly PratoQueApertou[] | null;
+  /** O preço do insumo também vai ao presidente, e nenhum calou um dos dois: os pratos entram no aviso dele. */
+  junta: boolean;
+  /** O aviso só do prato já pode nascer: os preços foram olhados com esta mudança à vista, ou ela já esperou o bastante. */
+  naoEspera: (p: PratoQueApertou) => boolean;
+}
+const SEM_LUCRO: DoLucro = { pratos: [], junta: false, naoEspera: () => true };
+/** As mudanças de custo que este aviso contou: o que já foi dito não se diz de novo, nem em outro aviso. */
+const pratosDitos = (a: AvisoVisto): string[] => (Array.isArray(a.dados.pratos) ? a.dados.pratos : []);
+
+const LETRAS_DOS_PRATOS = { noPreco: 220, sozinho: 350 };
+/** O antes e o depois de cada um, o preço que resolve e onde se muda. */
+function partesDosPratos(pratos: readonly PratoQueApertou[], letras: number): Parte[] {
+  const linhas = linhasDosPratos(pratos);
+  const cabem = Math.max(1, quantasCabem(linhas, letras));
+  const mais = linhas.length - cabem;
+  const preco = oPrecoQueEuPoria(pratos);
+  const partes = [[...linhas.slice(0, cabem), ...(mais ? [`E mais ${mais}.`] : [])].join('\n'), ...(preco ? [preco] : []), ondeSeMuda(!!preco, pratos[0].loja.sozinha)];
+  return partes.map((t): Parte => ({ t, para: 'presidente' }));
+}
+
+/** Um aviso por leva: os pratos desta loja que nenhum outro contou. O aberto segue com os dele, enquanto algum ainda estiver apertado. */
+function dosPratos(m: Mesa, pratos: readonly PratoQueApertou[], naoEspera: DoLucro['naoEspera']): Situacao[] {
+  const aviso = (dela: readonly PratoQueApertou[], chave: string, contados: readonly string[]): Situacao => {
+    const lista = naOrdemDoAviso(dela);
+    const [{ loja, prato }] = lista;
+    const dia = lista.reduce((d, p) => (p.dia > d ? p.dia : d), '');
+    return situacao(lista[0], 'prato', chave, tituloDosPratos(lista), [{ t: oQueSubiu(lista) }, ...partesDosPratos(lista, LETRAS_DOS_PRATOS.sozinho)], {
+      grupo: loja.id, pratos: contados, vale: { limiteDia: somarDias(dia, DIAS_DO_PRECO + 1), limiteHora: null },
+      rota: rota(`/catalogo?aba=lucro${lista.length === 1 ? `&prato=${encodeURIComponent(prato)}` : ''}`, lista[0]),
+    });
+  };
+  const continuam = m.vistos.flatMap((a) => {
+    if (!a.aberto || a.dados.assunto !== 'prato') return [];
+    const contados = pratosDitos(a);
+    const dela = pratos.filter((p) => contados.includes(p.id));
+    return dela.length ? [aviso(dela, a.chave.slice('prato:'.length), contados)] : [];
+  });
+  const novos = pratos.filter((p) => !m.ditos.has(p.id) && naoEspera(p));
+  const nascem = [...new Set(novos.map((p) => p.loja.id))].flatMap((loja) => {
+    const dela = novos.filter((p) => p.loja.id === loja);
+    const contados = dela.map((p) => p.id).sort();
+    const chave = `${loja}:${contados[0]}`;
+    return sai(m, dela[0], 'prato', chave, loja) ? [aviso(dela, chave, contados)] : [];
+  });
+  return [...continuam, ...nascem];
 }
 
 // ─── O que chegou diferente, e o crédito que não veio ────────────────────────
@@ -384,9 +465,9 @@ function doAtraso(m: Mesa, x: EntregaQueAtrasa): Situacao | null {
 /** Os itens desta empresa em cada assunto; nulo, não deu para ler agora. */
 export type DaEmpresa = { [K in keyof ComprasParaAvisar]: readonly NonNullable<ComprasParaAvisar[K]>['itens'][number][] | null };
 
-/** Tudo o que as compras têm a avisar agora. O aviso aberto que não sair daqui fecha. */
-export function situacoesDasCompras(tenantId: string, c: DaEmpresa, vistos: readonly AvisoVisto[], agora: Date): Situacao[] {
-  const m: Mesa = { vistos, agora, novos: new Map() };
+/** Tudo o que as compras e o lucro de cada prato têm a avisar agora. O aviso aberto que não sair daqui fecha. */
+export function situacoesDasCompras(tenantId: string, c: DaEmpresa, vistos: readonly AvisoVisto[], agora: Date, lucro: DoLucro = SEM_LUCRO): Situacao[] {
+  const m: Mesa = { vistos, agora, novos: new Map(), ditos: new Set(vistos.flatMap(pratosDitos)) };
   // O que não se leu agora fica como estava, enquanto ainda faz sentido.
   const comoEstavam = (assuntos: readonly AssuntoDasCompras[]): Situacao[] =>
     vistos
@@ -397,7 +478,9 @@ export function situacoesDasCompras(tenantId: string, c: DaEmpresa, vistos: read
   const maiorNaFrente = c.cobrancas && [...c.cobrancas].sort((a, b) => b.centavos - a.centavos || (a.id < b.id ? -1 : 1));
   return [
     ...ou(c.pedidos, ['pedir_hoje', 'pediram'], (p) => doPedido(m, p)),
-    ...ou(c.precos, ['preco'], (p) => [doPreco(m, p)]),
+    // O preço antes do prato: o que entrou na mensagem dele não ganha outra.
+    ...ou(c.precos, ['preco'], (p) => [doPreco(m, p, lucro)]),
+    ...(lucro.pratos ? dosPratos(m, lucro.pratos, lucro.naoEspera) : comoEstavam(['prato'])),
     ...ou(maiorNaFrente, ['diferenca'], (x) => [doQueVeioDiferente(m, x)]),
     ...ou(c.creditos, ['credito'], (x) => [doCredito(m, x)]),
     ...ou(c.mandadas, ['sem_resposta', 'respondeu'], (x) => [semResposta(m, x), respondeu(m, x)]),
@@ -434,6 +517,8 @@ function todosOsBotoes(a: { id: string; tipo: string; chave: string; unidadeId?:
     }
     case 'preco':
       return [...(d.caro && podeMandar(usuario(l)) ? [botao('cotar', 'Escrever a cotação')] : []), botao('abrir', 'Abrir no Regem'), agoraNao];
+    case 'prato':
+      return [botao('abrir', 'Ver a conta'), agoraNao];
     case 'diferenca':
       return [botao('mostrar', 'Ver a mensagem'), botao('falo', 'Eu falo com ele'), agoraNao];
     case 'credito':
@@ -477,6 +562,8 @@ export function aContaDoPedido(p: PedidoNaGaveta): string {
 
 export const TEXTOS_DO_AVISO_DAS_COMPRAS = {
   naoESeu: 'O seu acesso às compras mudou, e este aviso não é mais para você.',
+  semOLucro: 'O lucro de cada prato não está ligado no Regem agora. O preço do prato se muda em Delivery › Gestão do catálogo.',
+  soOPresidente: 'Este aviso fala do custo dos pratos, que só o presidente vê.',
   fechou: (a: { chave: string }): string => `Este aviso já fechou. Como está agora fica em ${ondeFica(a)}.`,
   mudou: (a: { chave: string }): string => `Isto mudou desde a mensagem. Como está agora fica em ${ondeFica(a)}.`,
   abra: (a: { chave: string }): string => `Está em ${ondeFica(a)}.`,
@@ -500,6 +587,7 @@ const SEM_RESPOSTA: Readonly<Record<AssuntoDasCompras, string>> = {
   pedir_hoje: 'o pedido não sai, e a hora dele passa',
   pediram: 'o pedido não sai',
   preco: 'nada muda, e o preço continua em Estoque › Preços',
+  prato: 'o preço fica como está, e o prato continua em Lucro de cada prato',
   diferenca: 'a cobrança não sai, e a diferença continua em Estoque › Recebimento',
   credito: 'a diferença continua como "Prometido e não veio"',
   sem_resposta: 'ninguém cobra a resposta dele',

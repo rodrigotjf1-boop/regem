@@ -539,7 +539,7 @@ export const setUnidadeAtual = (loja) => { aparelho.loja = loja; };`,
     const quemLe = {
       pronto: 'components/estoque/compras-secao.tsx', insumo: 'components/estoque/precos-secao.tsx', cotacao: 'components/estoque/precos-secao.tsx',
       diferenca: 'components/estoque/recebimento-em-partes.tsx', parte: 'components/estoque/recebimento-em-partes.tsx',
-      fornecedor: 'components/cadastros/fornecedores/fornecedores-das-compras.tsx', loja: 'lib/loja-do-endereco.ts',
+      fornecedor: 'components/cadastros/fornecedores/fornecedores-das-compras.tsx', loja: 'lib/loja-do-endereco.ts', prato: 'lib/lucro-do-prato.ts',
     };
     const levados = [...new Set([...doAviso.matchAll(/[?&](\w+)=(?:\$\{|diferencas)/g)].map((m) => m[1]))].sort();
     assert.deepEqual(levados, Object.keys(quemLe).sort());
