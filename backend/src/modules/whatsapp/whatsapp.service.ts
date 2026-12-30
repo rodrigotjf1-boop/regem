@@ -293,9 +293,20 @@ export class WhatsappService {
     return { instancia, qr, pairingCode, jaConectado };
   }
 
-  // Estado da conexão (open | connecting | close) + número, se pareado.
+  /**
+   * O WhatsApp da loja está conectado? É a resposta que abre ou fecha a caixa de conversas (Delivery › WhatsApp), na nuvem e
+   * no servidor da loja, e ela segue o PROVEDOR que a loja usa (ERR-2102):
+   *  • API oficial da Meta: conectado é ter o número vinculado — não há aparelho pareado. A conexão antiga do QR Code pode
+   *    seguir gravada e não diz mais nada: em 29/12/2026 ela caiu, a tela disse "WhatsApp não conectado" e a equipe não abria
+   *    as conversas, com o robô respondendo normalmente pela API oficial;
+   *  • QR Code: o que a Evolution responde agora (open | connecting | close).
+   */
   async status(tenantId: string) {
     const { cfg, instancia } = await this.instanciaDe(tenantId);
+    if (cfg.provedor === 'cloud') {
+      const vinculado = !!cfg.waCloudPhoneId;
+      return { conectado: vinculado, estado: vinculado ? 'open' : 'nao_criada', instancia: null };
+    }
     if (!cfg.evolutionInstancia) return { conectado: false, estado: 'nao_criada', instancia: null };
     const res = await this.req(`/instance/connectionState/${instancia}`, { method: 'GET' });
     if (!res.ok) return { conectado: false, estado: 'desconhecido', instancia };

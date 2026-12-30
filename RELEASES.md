@@ -22,6 +22,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Delivery › WhatsApp: as conversas abrem na loja que usa a API oficial da Meta, mesmo com a conexão antiga do QR Code caída (29/12; sem migration; ERR-2102) — SÓ DA NUVEM:
+  vale com o deploy do merge, nada a empacotar.** A tela dizia "WhatsApp não conectado" com o robô respondendo. A situação passa a seguir a forma que a loja usa; o servidor
+  da loja repassa a pergunta à nuvem e volta junto.
+
 - **Segurança dos alimentos, fases S3 a S5: o curso e os procedimentos da equipe, os produtos que a Anvisa manda recolher, o painel do "passei mal", "Tirar de venda" e as
   conversas com o Mister (29/12; mig 637, só nuvem) — depois do `.exe` 1.30.24; PEDE `.zip` e `.exe`; desligadas de fábrica (`SEGURANCA_DOS_ALIMENTOS=1` no serviço
   `regem-api`).** **A 637 entra na nuvem ANTES do merge.** Sem a chave, a aba, a leitura da Anvisa, o painel do caso, os avisos e as ferramentas do Mister não existem, e o
