@@ -16,10 +16,19 @@ import {
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { ClubeAlbumService } from '../clube/clube-album.service';
 import { ClubeMetaService } from '../clube/clube-meta.service';
-import { createHmac, createHash, randomBytes, randomInt } from 'crypto';
-
-// SHA-256 do código OTP (o banco só guarda o hash; comparação hash-com-hash).
-const hashOtp = (codigo: string) => createHash('sha256').update(codigo.trim()).digest('hex');
+import { createHmac, randomBytes } from 'crypto';
+import {
+  CODIGO_TENTATIVAS,
+  CODIGOS_JANELA_MS,
+  CODIGOS_POR_TELEFONE,
+  apagarCodigoDeEntrada,
+  codigosDoTelefone,
+  conversaAbertaCom,
+  gravarCodigoDeEntrada,
+  linkParaPedirOCodigo,
+  resumoDoCodigo,
+} from './codigo-de-entrada';
+import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { Cron } from '@nestjs/schedule';
@@ -37,7 +46,6 @@ import {
   integracao,
   pedidoExterno,
   pedidoNotificacao,
-  whatsappMensagem,
 } from '../../db/schema';
 import { inArray } from 'drizzle-orm';
 import { formasNoCadastro, telefoneCadastro } from '../../common/telefone-chave';
@@ -66,12 +74,6 @@ import { gravarPrivacidade, lerPrivacidade } from '../perfil-cliente/privacidade
 import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
-const OTP_MIN = 5; // validade do código em minutos
-const OTP_MAX_TENTATIVAS = 5; // palpites por código
-const OTP_INTERVALO_SEG = 60; // um código novo por telefone a cada minuto
-const OTP_POR_TELEFONE = 5; // códigos novos por telefone…
-const OTP_JANELA_MS = 15 * 60 * 1000; // …a cada 15 minutos
 
 // ===== Import de contatos (.vcf / vCard) =====
 // Normalização ÚNICA do import: só dígitos e, se vier com DDI 55 (len>11), remove — alinha
@@ -177,6 +179,14 @@ function parseVcf(texto: string): { nome: string; telefoneRaw: string }[] {
   return out;
 }
 
+/** O que a tela recebe ao pedir o código. `pelaConversa`: o link que abre o WhatsApp da loja com o pedido do código já escrito. */
+export interface EnvioDoCodigo {
+  ok: true;
+  enviado: boolean;
+  expiraEm?: Date;
+  pelaConversa?: { url: string } | null;
+}
+
 @Injectable()
 export class ClienteService {
   private readonly logger = new Logger('ClienteOtp');
@@ -189,10 +199,12 @@ export class ClienteService {
     // O álbum de selos do Clube (A2, mig 479): o módulo do Clube é global e só da nuvem — opcional aqui.
     @Optional() private readonly album?: ClubeAlbumService,
     @Optional() private readonly meta?: ClubeMetaService,
+    // A API oficial do WhatsApp: por onde sai o código de entrada da loja que a usa.
+    @Optional() private readonly oficial?: WhatsappCloudService,
   ) {}
 
   /** O teto de códigos novos por telefone (por loja): quem chama de vários IPs não passa dele. */
-  private readonly codigosPorTelefone = new JanelaPorChave(OTP_POR_TELEFONE, OTP_JANELA_MS);
+  private readonly codigosPorTelefone = new JanelaPorChave(CODIGOS_POR_TELEFONE, CODIGOS_JANELA_MS);
 
   private aniversarioLocal?: AniversarioService;
   private get aniversario(): AniversarioService {
@@ -257,46 +269,38 @@ export class ClienteService {
     }
   }
 
-  // Dispara um evento genérico no webhook do n8n da loja (ex.: 'chegando' do
-  // entregador). Reusa a resolução (integração da loja / OTP_WEBHOOK_URL), HMAC e
-  // anti-SSRF. Devolve true só se 2xx.
-  async enviarEventoWebhook(tenantId: string, payload: any): Promise<boolean> {
-    const wh = await this.resolverWebhook(tenantId);
-    if (!wh) return false;
-    const enriquecido = await this.enriquecerCanal(tenantId, payload);
-    return this.dispararWebhook(wh.url, enriquecido, wh.secret);
+  /**
+   * A loja usa a API oficial do WhatsApp? Então nada dela sai pelo n8n: ele manda pelo número de antes da troca, que o cliente não
+   * conhece e em que ninguém lê a resposta (ERR-2115). O que ela manda ao cliente sai pelo próprio Regem, pelo número oficial.
+   */
+  private async usaAApiOficial(tenantId: string): Promise<boolean> {
+    const [cfg] = await this.db
+      .select({ provedor: cardapioConfig.provedor, phoneId: cardapioConfig.waCloudPhoneId })
+      .from(cardapioConfig)
+      .where(eq(cardapioConfig.tenantId, tenantId));
+    return cfg?.provedor === 'cloud' && !!cfg.phoneId;
   }
 
-  // Anexa o canal ao payload do webhook: no EVOLUTION não muda nada (segue como hoje). Na API OFICIAL adiciona
-  // phoneNumberId + janelaAberta para o fluxo n8n decidir entre texto e nada. ⚠️ A janela aqui compara o telefone por
-  // igualdade (o pedido sem o 55, a conversa com) e quase nunca abre — por isso, na loja oficial, o "chegando" já não
-  // passa por aqui (DeliveryService.avisarChegada, ERR-341) e o rastreio vai no aviso "saiu para entrega" pela oficial
-  // (ERR-337). NÃO corrigir só esta conta: o n8n passaria a mandar em dobro, por fora da API (o eco do ERR-332).
-  // Não bloqueia o envio se algo falhar.
-  private async enriquecerCanal(tenantId: string, payload: any): Promise<any> {
-    try {
-      const tel = soDigitos(payload?.telefone);
-      if (!tel) return payload;
-      const [cfg] = await this.db
-        .select({ provedor: cardapioConfig.provedor, waCloudPhoneId: cardapioConfig.waCloudPhoneId })
-        .from(cardapioConfig)
-        .where(eq(cardapioConfig.tenantId, tenantId));
-      if (cfg?.provedor !== 'cloud' || !cfg.waCloudPhoneId) return payload; // Evolution: como hoje
-      const [ult] = await this.db
-        .select({ criadoEm: whatsappMensagem.criadoEm })
-        .from(whatsappMensagem)
-        .where(and(eq(whatsappMensagem.tenantId, tenantId), eq(whatsappMensagem.telefone, tel), eq(whatsappMensagem.direcao, 'entrada')))
-        .orderBy(desc(whatsappMensagem.criadoEm))
-        .limit(1);
-      const janelaAberta = ult?.criadoEm ? Date.now() - new Date(ult.criadoEm as any).getTime() < 24 * 60 * 60 * 1000 : false;
-      return { ...payload, provedor: 'cloud', phoneNumberId: cfg.waCloudPhoneId, conversaIniciada: !!ult, janelaAberta };
-    } catch {
-      return payload;
+  // Dispara um evento genérico no webhook do n8n da loja (ex.: 'chegando' do
+  // entregador). Reusa a resolução (integração da loja / OTP_WEBHOOK_URL), HMAC e
+  // anti-SSRF. Devolve true só se 2xx. Na loja da API oficial, nunca sai nada (false).
+  async enviarEventoWebhook(tenantId: string, payload: any): Promise<boolean> {
+    if (await this.usaAApiOficial(tenantId)) {
+      this.logger.log(`evento "${String(payload?.evento ?? '?')}" não vai ao n8n: a loja usa a API oficial do WhatsApp`);
+      return false;
     }
+    const wh = await this.resolverWebhook(tenantId);
+    if (!wh) return false;
+    return this.dispararWebhook(wh.url, payload, wh.secret);
   }
 
   // Teste do webhook (presidente) — mostra exatamente o que o n8n responde.
   async testarWebhook(tenantId: string, telefone?: string) {
+    if (await this.usaAApiOficial(tenantId))
+      return {
+        configurado: false,
+        msg: 'Esta loja usa a API oficial do WhatsApp: os avisos e o código de entrada saem pelo próprio Regem, sem o n8n.',
+      };
     const wh = await this.resolverWebhook(tenantId);
     if (!wh)
       return {
@@ -1071,49 +1075,31 @@ export class ClienteService {
     return { clienteToken: assinarCliente(link.clienteId, tenantId) };
   }
 
-  // ── OTP (confirmação do telefone por WhatsApp) ──────────────────────────────
-  // Gera um código de 6 dígitos, guarda (expira em OTP_MIN) e dispara o webhook
-  // do n8n (integração da loja ou OTP_WEBHOOK_URL) que envia pelo Evolution.
-  async enviarOtp(cardapioToken: string, telefone?: string) {
+  // ── O código de entrada em "Minha conta" (confirmação do telefone pelo WhatsApp) ──
+  // Gera um código de 6 dígitos e manda ao cliente: na loja da API oficial, na conversa que ele tem aberta com ela
+  // (`codigoPelaOficial`); nas outras, pelo webhook do n8n (integração da loja ou OTP_WEBHOOK_URL), que envia pelo Evolution.
+  // `enviado: false` com `pelaConversa`: a tela oferece o botão que pede o código pelo WhatsApp da loja.
+  async enviarOtp(cardapioToken: string, telefone?: string): Promise<EnvioDoCodigo> {
     const tenantId = await this.tenantDoCardapio(cardapioToken);
     // Como o cadastro guarda (sem o 55): o mesmo número no envio, na confirmação e na busca do
     // cadastro — com o 55 digitado, o login criava um SEGUNDO cliente (ERR-135).
     const tel = telefoneCadastro(telefone);
     if (tel.length < 10) throw new BadRequestException('Telefone inválido.');
 
-    // Código seguro (uniforme, imprevisível): randomInt em vez de Math.random.
-    const codigo = String(randomInt(100000, 1000000)); // 6 dígitos [100000..999999]
-    const expira = new Date(Date.now() + OTP_MIN * 60000);
-    // UM CÓDIGO NOVO POR TELEFONE A CADA MINUTO, e poucos por quarto de hora (segunda rodada da avaliação de segurança,
-    // B-02). Cada código novo zera as tentativas e manda uma mensagem: sem intervalo por telefone, dois pedidos seguidos
-    // devolviam as cinco tentativas a quem estava adivinhando. A decisão é tomada com o telefone travado (a tabela não tem
-    // índice único: dois pedidos em paralelo gravavam dois códigos). Dentro do minuto, o pedido repetido não troca nada:
-    // o código que já foi segue valendo, com as tentativas que ele tem.
-    const decisao = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cliente-otp'), hashtext(${`${tenantId}:${tel}`}))`);
-      const doTelefone = and(eq(clienteOtp.tenantId, tenantId), eq(clienteOtp.telefone, tel));
-      const [recente] = await tx
-        .select({ expiraEm: clienteOtp.expiraEm })
-        .from(clienteOtp)
-        .where(and(doTelefone, sql`${clienteOtp.criadoEm} > now() - interval '${sql.raw(String(OTP_INTERVALO_SEG))} seconds'`))
-        .orderBy(desc(clienteOtp.criadoEm))
-        .limit(1);
-      if (recente) return { recente: recente.expiraEm };
-      if (!this.codigosPorTelefone.contar(`${tenantId}:${tel}`)) return { teto: true as const };
-      await tx.delete(clienteOtp).where(doTelefone);
-      // Guarda só o HASH — o texto puro nunca vai ao banco.
-      await tx.insert(clienteOtp).values({ tenantId, telefone: tel, codigoHash: hashOtp(codigo), expiraEm: expira });
-      return { novo: true as const };
-    });
-    if ('teto' in decisao)
-      throw new HttpException('Muitos códigos pedidos para este número. Tente de novo em alguns minutos.', HttpStatus.TOO_MANY_REQUESTS);
-    if ('recente' in decisao) return { ok: true, expiraEm: decisao.recente, enviado: true };
-
-    // Loja (para o texto da mensagem) + disparo do webhook (best-effort).
     const [cfg] = await this.db
-      .select({ nome: cardapioConfig.nomePublico })
+      .select({
+        nome: cardapioConfig.nomePublico,
+        provedor: cardapioConfig.provedor,
+        phoneId: cardapioConfig.waCloudPhoneId,
+        numero: cardapioConfig.waCloudNumero,
+      })
       .from(cardapioConfig)
       .where(eq(cardapioConfig.token, cardapioToken));
+    if (cfg?.provedor === 'cloud' && cfg.phoneId) return this.codigoPelaOficial(tenantId, tel, cfg);
+
+    const g = await this.novoCodigo(tenantId, tel);
+    if ('recente' in g) return { ok: true, expiraEm: g.recente, enviado: true };
+    const { codigo, expiraEm: expira } = g;
     const wh = await this.resolverWebhook(tenantId);
     let enviado = false;
     if (wh) {
@@ -1140,6 +1126,36 @@ export class ClienteService {
     return { ok: true, expiraEm: expira, enviado };
   }
 
+  /** Um código novo para o telefone, ou o que já foi há menos de um minuto. Passou do teto: 429. */
+  private async novoCodigo(tenantId: string, tel: string) {
+    const g = await gravarCodigoDeEntrada(this.db, { tenantId, telefone: tel, cabeMaisUm: (k) => this.codigosPorTelefone.contar(k) });
+    if ('teto' in g)
+      throw new HttpException('Muitos códigos pedidos para este número. Tente de novo em alguns minutos.', HttpStatus.TOO_MANY_REQUESTS);
+    return g;
+  }
+
+  /**
+   * O código pela API oficial (pedido do dono, 30/12/2026): quem escreveu para a loja nas últimas 24 h recebe na conversa; para os
+   * outros, a Meta só deixa a loja começar a conversa com modelo aprovado e pago — a tela abre o WhatsApp do cliente com o pedido já
+   * escrito, e o código volta na resposta (`WhatsappCloudService.processar`). Não saiu: o código é apagado, e a tela oferece o botão.
+   */
+  private async codigoPelaOficial(tenantId: string, tel: string, loja: { nome: string | null; numero: string | null }): Promise<EnvioDoCodigo> {
+    const link = linkParaPedirOCodigo(loja.numero);
+    const pelaConversa = link ? { url: link } : null;
+    const para = this.oficial ? await conversaAbertaCom(this.db, tenantId, tel) : null;
+    if (!para) return { ok: true, enviado: false, pelaConversa };
+    const g = await this.novoCodigo(tenantId, tel);
+    if ('recente' in g) return { ok: true, expiraEm: g.recente, enviado: true, pelaConversa };
+    try {
+      await this.oficial!.enviarCodigoDeEntrada(tenantId, para, g.codigo, loja.nome);
+      return { ok: true, expiraEm: g.expiraEm, enviado: true, pelaConversa };
+    } catch (e: any) {
+      this.logger.warn(`o código de entrada não saiu pela API oficial (a tela oferece pedir pela conversa): ${e?.message ?? e}`);
+      await apagarCodigoDeEntrada(this.db, g.id).catch((x: any) => this.logger.warn(`o código que não saiu não foi apagado: ${x?.message ?? x}`));
+      return { ok: true, enviado: false, pelaConversa };
+    }
+  }
+
   // Confirma o código e devolve a identidade (nome é obrigatório no cadastro).
   async confirmarOtp(
     cardapioToken: string,
@@ -1147,14 +1163,14 @@ export class ClienteService {
   ) {
     const tenantId = await this.tenantDoCardapio(cardapioToken);
     const tel = telefoneCadastro(dto.telefone); // o mesmo do envio (ERR-135)
-    const doTelefone = and(eq(clienteOtp.tenantId, tenantId), eq(clienteOtp.telefone, tel));
+    const doTelefone = codigosDoTelefone(tenantId, tel);
     // A tentativa é RESERVADA antes de comparar, na mesma instrução que confere a validade e o teto (B-02). Ler,
     // comparar e só então gravar "tentativas + 1" deixava dez pedidos em paralelo lerem o mesmo zero: dez palpites num
     // código de cinco, e o contador terminava em 1.
     const reservadas = await this.db
       .update(clienteOtp)
       .set({ tentativas: sql`${clienteOtp.tentativas} + 1` })
-      .where(and(doTelefone, sql`${clienteOtp.expiraEm} > now()`, sql`${clienteOtp.tentativas} < ${OTP_MAX_TENTATIVAS}`))
+      .where(and(doTelefone, sql`${clienteOtp.expiraEm} > now()`, sql`${clienteOtp.tentativas} < ${CODIGO_TENTATIVAS}`))
       .returning({ id: clienteOtp.id, codigoHash: clienteOtp.codigoHash });
     if (!reservadas.length) {
       // só para a frase: o código venceu (ou não existe) × as tentativas acabaram
@@ -1164,12 +1180,12 @@ export class ClienteService {
         .where(doTelefone)
         .orderBy(desc(clienteOtp.criadoEm))
         .limit(1);
-      if (linha && linha.expiraEm >= new Date() && linha.tentativas >= OTP_MAX_TENTATIVAS)
+      if (linha && linha.expiraEm >= new Date() && linha.tentativas >= CODIGO_TENTATIVAS)
         throw new BadRequestException('Muitas tentativas. Peça um novo código.');
       throw new BadRequestException('Código expirado. Peça um novo.');
     }
     // Compara HASH com HASH (o banco não tem o código em claro).
-    const informado = hashOtp(String(dto.codigo ?? ''));
+    const informado = resumoDoCodigo(String(dto.codigo ?? ''));
     const otp = reservadas.find((o) => !!o.codigoHash && o.codigoHash === informado);
     if (!otp) throw new BadRequestException('Código incorreto.');
 

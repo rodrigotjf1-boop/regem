@@ -191,6 +191,7 @@ import { fetchNoIpConferido, urlPublicaSegura } from '../../common/ssrf-guard';
 import { marcarAvisoAutomatico } from '../../common/avisos-automaticos';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chave';
+import { conversaAbertaCom } from '../cliente/codigo-de-entrada';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { ChegadaService } from '../chegada/chegada.service';
@@ -6932,7 +6933,12 @@ export class DeliveryService {
 
   // Grava a notificação IN-APP do status no histórico do cliente (cardápio). Cloud-only:
   // no edge a tabela não existe e o cliente não acompanha por lá. Best-effort.
-  private async gravarNotificacaoPedido(tenantId: string, ped: any, eventoStatus: string | null): Promise<void> {
+  private async gravarNotificacaoPedido(
+    tenantId: string,
+    ped: any,
+    eventoStatus: string | null,
+    pronto?: { titulo: string; texto: string }, // o aviso que já chega escrito (`avisoLivrePelaOficial`)
+  ): Promise<void> {
     if (ehServidorLocal()) return; // era `EDGE_MODE === '1'` — nunca verdadeiro (o instalador grava 'true')
     if (!eventoStatus) return;
     try {
@@ -6945,7 +6951,7 @@ export class DeliveryService {
         this.registrarAviso(tenantId, ped.id, 'cliente_cardapio', eventoStatus, 'nao_enviado', 'pedido sem cliente identificado: não há onde mostrar o aviso');
         return;
       }
-      const t = DeliveryService.textoNotificacao(eventoStatus, ped);
+      const t = pronto ?? DeliveryService.textoNotificacao(eventoStatus, ped);
       // A posição do entregador (09/11/2026) também leva ao rastreio: lá o cliente vê o entregador ao vivo no mapa.
       // O "está indo até você" (a vez do cliente, 07/12/2026) também: agora a página mostra o entregador.
       const rastreioUrl =
@@ -7109,10 +7115,49 @@ export class DeliveryService {
     }
   }
 
+  /** O título, no cardápio online, dos avisos que chegam com o texto pronto (as encomendas com sinal). */
+  private static readonly TITULO_DO_AVISO_LIVRE: Record<string, string> = {
+    encomenda_sinal_pago: 'Encomenda confirmada',
+    encomenda_lembrete_cancelamento: 'Prazo para cancelar a encomenda',
+    encomenda_sinal_link: 'Pague o sinal da encomenda',
+  };
+
+  /**
+   * O aviso que ia pelo n8n, na loja da API oficial (30/12/2026, ERR-2115): o n8n manda pelo número de antes da troca, que o cliente
+   * não conhece. O texto pronto (encomenda com sinal) fica no cardápio online e vai pelo número oficial a quem escreveu para a loja nas
+   * últimas 24 h; fora delas, a Meta só aceita modelo aprovado, e estes avisos não têm. Sem texto pronto, não há o que mandar.
+   */
+  private async avisoLivrePelaOficial(
+    tenantId: string,
+    payload: Record<string, unknown>,
+    registrar: (resultado: 'enviado' | 'falhou' | 'nao_enviado', motivo?: string | null) => void,
+  ): Promise<{ saiu: boolean; motivo?: string }> {
+    const nao = (motivo: string, resultado: 'falhou' | 'nao_enviado' = 'nao_enviado') => {
+      registrar(resultado, motivo);
+      return { saiu: false, motivo };
+    };
+    if (ehServidorLocal() || !this.whatsappOficial) return nao('o WhatsApp oficial só sai pela nuvem, e ela não atendeu — o cliente ficou sem este aviso');
+    const evento = String(payload?.evento ?? '');
+    const texto = String(payload?.texto ?? '').trim();
+    if (!texto) return nao('a loja usa a API oficial, e este aviso só existe no robô antigo');
+    const titulo = DeliveryService.TITULO_DO_AVISO_LIVRE[evento] ?? 'Aviso da loja';
+    if (payload.pedidoId) await this.gravarNotificacaoPedido(tenantId, { id: String(payload.pedidoId) }, evento, { titulo, texto });
+    const para = await conversaAbertaCom(this.db, tenantId, String(payload.telefone ?? ''));
+    if (!para) return nao('o cliente não escreveu para a loja nas últimas 24 h: o aviso ficou no cardápio online');
+    try {
+      await this.whatsappOficial.enviarTexto(tenantId, para, texto);
+    } catch (e: any) {
+      return nao(`o WhatsApp oficial recusou: ${String(e?.message ?? e).slice(0, 160)}`, 'falhou');
+    }
+    registrar('enviado');
+    return { saiu: true };
+  }
+
   // Envia um payload arbitrário ao webhook n8n da loja (canal 'n8n', URL em
   // merchant_id, HMAC em client_secret). Público: outros módulos (encomenda/sinal)
   // reusam para avisos de WhatsApp. Sempre carimba `em`. No-op se não configurado.
   // Responde se o aviso SAIU para o robô (`saiu`), ou por que não saiu — a resposta do robô fica no registro.
+  // Na loja da API oficial nada vai ao n8n (ERR-2115): o aviso sai pelo número oficial (`avisoLivrePelaOficial`).
   async notificarN8n(tenantId: string, payload: Record<string, unknown>): Promise<{ saiu: boolean; motivo?: string }> {
     const evento = String(payload?.evento ?? 'status');
     // Registro na linha do tempo do pedido (mig 305): só quando o aviso é de um pedido e o status
@@ -7128,6 +7173,7 @@ export class DeliveryService {
       return { saiu: false, motivo: 'avaliacao' };
     }
     try {
+      if (await this.lojaNaOficial(tenantId)) return await this.avisoLivrePelaOficial(tenantId, payload, registrar);
       const [row] = await this.db
         .select()
         .from(integracao)

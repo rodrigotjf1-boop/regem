@@ -2191,7 +2191,8 @@ export class EntregadorService implements OnModuleInit {
   }
 
   // Envia o link público de rastreio ao cliente (webhook n8n). Best-effort. true = o n8n da loja aceitou o envio (sem o pedido, o
-  // telefone, o rastreio, um canal que o Regem avisa ou o robô da loja: false).
+  // telefone, o rastreio, um canal que o Regem avisa ou o robô da loja: false). Na loja da API oficial, sempre false: lá o "saiu
+  // para entrega" já leva o botão do acompanhamento, e nada vai ao n8n (`enviarEventoWebhook`, ERR-2115).
   private async enviarLinkRastreio(tenantId: string, pedidoId: string): Promise<boolean> {
     const [ped] = await this.db
       .select()
