@@ -4,6 +4,8 @@ import type { CasoDoBanco, PontoLido } from './casos.leitura';
 import type { EventoLido } from './fiscalizacao.comum';
 import { diaCurto, oQueSai, plural, quemResponde, reais } from './fiscalizacao.frases';
 import { NOME_DO_ORGAO, type Orgao, type Responde } from './fiscalizacao.regras';
+import { dizerPasso, NA_GAVETA } from './pasta.historia';
+import type { EventoDaPasta } from './pasta.linha';
 
 // "O QUE ACONTECEU", na gaveta do papel (QF1): a frase de cada passo, na ordem em que foi anotado. Função pura: o banco guarda o tipo e um detalhe de escolha
 // fechada, e a frase nasce aqui. O que foi feito fora daqui (o papel guardado e encerrado em Vencimentos, a tarefa concluída em Tarefas) entra pela
@@ -15,6 +17,8 @@ export interface LinhaDaHistoria { quando: string; texto: string }
 export interface DaHistoria {
   eventos: readonly EventoLido[];
   pontos: readonly PontoLido[];
+  /** O que saiu para quem responde (QF3). A história inteira da pasta está na tela dela. */
+  pasta?: readonly EventoDaPasta[];
   nomes: Nomes;
   /** Quem está lendo: o que foi ele aparece como "Você". */
   eu: string;
@@ -38,6 +42,7 @@ export function contarAHistoria(c: CasoDoBanco, h: DaHistoria): LinhaDaHistoria[
     passos.push({ em: c.entrouEm, dia: null, texto: c.veioDaCaixa ? `${quem} mandou o papel ao presidente` : `${quem} guardou o papel em Vencimentos` });
   }
   passos.push(...dosEventos(c, h));
+  for (const e of h.pasta ?? []) if (NA_GAVETA.has(e.tipo)) passos.push({ em: e.em, dia: null, texto: dizerPasso(e, quemFez(e.porId, e.porNome, h.eu), hoje) });
   // Encerrado em Vencimentos antes de a Fiscalização existir: não ficou evento nenhum.
   const entrega = h.eventos.filter((e) => e.tipo === 'entregou' || (e.tipo === 'desfez' && e.detalhe.passo === 'protocolo')).pop();
   if (c.encerrado && c.encerradoEm && entrega?.tipo !== 'entregou') {

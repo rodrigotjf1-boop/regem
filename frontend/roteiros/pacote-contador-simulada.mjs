@@ -379,8 +379,8 @@ function daPagina(S, metodo, caminho, corpo, sessao) {
     k.pagina = de[nome][dentro];
     return de[nome];
   };
-  /** Do papel não se pergunta nem se baixa: a tela nem oferece, e quem pedisse ficaria em `desconhecidos`. */
-  if (k.que === 'papel' && !['', 'codigo', 'abrir', 'outro-link', 'recebi'].includes(acao ?? '')) return undefined;
+  /** Do papel não se pergunta, e só se baixa o arquivo que veio junto: a tela nem oferece o resto, e quem pedisse ficaria em `desconhecidos`. */
+  if (k.que === 'papel' && !['', 'codigo', 'abrir', 'outro-link', 'recebi', ...(k.pagina?.arquivo ? ['arquivos'] : [])].includes(acao ?? '')) return undefined;
   switch (`${metodo} ${acao ?? ''}`) {
     case 'GET ':
       return aberta ? { tipo, estado: 'aberta', [dentro]: k.pagina } : de[k.link];
@@ -406,7 +406,7 @@ function daPagina(S, metodo, caminho, corpo, sessao) {
     case 'POST pergunta':
       return comSessao(() => umaVez(S, corpo, () => anotar('página · pergunta')));
     case 'GET arquivos':
-      return comSessao(() => k.pagina.arquivos.filter((a) => a.id === id).map((a) => new Arquivo(a.nome))[0]);
+      return comSessao(() => (k.que === 'papel' ? [k.pagina.arquivo] : k.pagina.arquivos).filter((a) => a.id === id).map((a) => new Arquivo(a.nome))[0]);
     case 'GET tudo':
       return comSessao(() => new Arquivo('pacote-de-dezembro.zip'));
     case 'POST guias':

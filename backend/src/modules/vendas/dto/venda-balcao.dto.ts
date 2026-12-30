@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  Allow,
   ArrayMaxSize,
   IsArray,
   IsBoolean,
@@ -124,6 +125,12 @@ export class VendaBalcaoDto {
   @IsString()
   @MaxLength(200)
   senhaGestor?: string;
+
+  // O aviso na hora de lançar (regras do salão, ST2): o que a pessoa viu e o motivo por que seguiu. Sem regra nenhuma, de propósito: um aviso
+  // mal formado nunca recusa a venda — quem confere e guarda só o que presta é o `avisosQueSeguiram`.
+  @IsOptional()
+  @Allow()
+  avisosDaConta?: unknown;
 
   // Encomenda de atacado (mig 185): data combinada de entrega/retirada (YYYY-MM-DD).
   // Presente = itens de atacado que passam do estoque disponível têm o excedente

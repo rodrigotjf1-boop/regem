@@ -496,6 +496,9 @@ export function provaDaCopia(url: () => string): void {
         await insere(l.pool, 'alimentos_mandado', { ...naCozinha, o_que: 'curso', prazo: '2027-04-30', para_o_dia: '2027-03-06', pedido: randomUUID(), mandado_por_nome: 'Quem Anotou', mandado_em: em('2027-03-04', '21:30') });
         const naLoja = () => ({ ...anotado(), unidade_id: l.CENTRO });
         const tirado = { desfeito_em: new Date(), desfeito_por_nome: 'Quem Anotou' };
+        // O curso que a lei pede para o salão também conta com os treinos.
+        await insere(l.pool, 'salao_curso', { ...dele, id: randomUUID(), dia: '2027-02-15', por_nome: 'Quem Anotou' });
+        await insere(l.pool, 'salao_curso', { ...dele, id: randomUUID(), dia: '2027-02-16', por_nome: 'Quem Anotou', ...tirado });
         await insere(l.pool, 'sst_nomeacao', { ...naLoja(), de: '2026-09-10', treino_em: '2026-09-20', confirmado_em: em('2026-09-11', '09:00'), confirmado_como: 'papel' });
         await insere(l.pool, 'sst_nomeacao', { ...naLoja(), de: '2026-10-27', ...tirado });
         await insere(l.pool, 'sst_acidente', {
@@ -505,7 +508,7 @@ export function provaDaCopia(url: () => string): void {
         });
         await insere(l.pool, 'sst_acidente', { ...naLoja(), dia: '2027-03-19', atendida: false, equipamento: 'nao_sei' });
         await insere(l.pool, 'sst_acidente', { ...naLoja(), dia: '2027-03-20', onde: 'Aberto por engano', ...tirado });
-        const conta = { exames: 2, treinos: 2, entregas: 1, nomeacoes: 1, acidentes: 2 };
+        const conta = { exames: 2, treinos: 3, entregas: 1, nomeacoes: 1, acidentes: 2 };
         const naTela = (await l.leitura.abrir(l.paulo, null, p.id, HOJE)) as any;
         expect(JSON.stringify(naTela)).toContain('O dia e o tipo. O papel de cada um está com Rita');
         expect(JSON.stringify(naTela)).toContain('O que a loja anotou. O papel do médico não está no Regem');
@@ -515,13 +518,13 @@ export function provaDaCopia(url: () => string): void {
         for (const x of [
           '04/08/2026', 'Exame.', '08/02/2027', 'Exame da volta. No papel: pode trabalhar na função.', 'O papel de cada um está com Rita: peça lá.', '01/04/2027', 'Horário pedido à Clínica da Praça, para 07/04/2027.',
           'Treinos e equipamento de proteção', 'Moedor de carne. Você confirmou em 05/03/2027.', 'Luva de aço, 2 unidades. CA 12345. Falta você confirmar.', 'A foto do papel que você assinou também está guardada.',
-          'Curso de manipulação de alimentos, 8 horas. Com o certificado, Escola de Teste.', '08/03/2027', 'Fora da comida neste dia. O Regem não guarda o motivo.', '04/03/2027', 'O curso, para terminar até 30/04/2027.',
+          'Curso de manipulação de alimentos, 8 horas. Com o certificado, Escola de Teste.', '15/02/2027', 'Curso para ajudar a mulher em risco. Vale por 12 meses.', '08/03/2027', 'Fora da comida neste dia. O Regem não guarda o motivo.', '04/03/2027', 'O curso, para terminar até 30/04/2027.',
           'Pessoa da prevenção de acidentes, Loja Centro, até 10/09/2027. Curso de 12 horas em 20/09/2026. Você assinou no papel, guardado em 11/09/2026.', 'Acidentes de trabalho',
           'Loja Centro, às 21:40. Onde: Cozinha. O que você fazia: Tirando o cesto da fritadeira. Parte do corpo: mão direita. Atendimento: UPA, às 22:10. Estava sem o equipamento de proteção.',
           'Número da comunicação: 2027.0202.0091, de 02/02/2027.', 'Loja Centro. Sem atendimento. A loja não sabe se estava com o equipamento de proteção. A loja ainda não tem o número da comunicação.',
           'O que o médico escreveu não está aqui: o Regem não guarda.',
         ]) expect(texto).toContain(semEspacos(x));
-        for (const x of ['27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia', '27/10/2026', 'Testemunha', 'A luva estava longe', 'engano', '20/03/2027']) {
+        for (const x of ['16/02/2027', '27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia', '27/10/2026', 'Testemunha', 'A luva estava longe', 'engano', '20/03/2027']) {
           expect(texto).not.toContain(semEspacos(x));
         }
         expect((await l.pedido(p.id)).resultado.equipe).toMatchObject(conta);

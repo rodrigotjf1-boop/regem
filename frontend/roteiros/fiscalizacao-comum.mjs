@@ -1,4 +1,4 @@
-// O que os dois roteiros da Fiscalização têm em comum (`fiscalizacao.mjs`, os papéis; `fiscalizacao-visita.mjs`, "O fiscal está aqui"): quem entra, o que cada resposta do
+// O que os roteiros da Fiscalização têm em comum (`fiscalizacao.mjs`, os papéis; `fiscalizacao-visita.mjs`, "O fiscal está aqui"; `fiscalizacao-pasta.mjs`, a pasta): quem entra, o que cada resposta do
 // servidor põe na tela, o que nunca é da gerência, e abrir, conferir e fechar uma tela com o servidor simulado de `fiscalizacao-simulada.mjs`.
 //
 // O relógio do aparelho fica em OUTRO dia de propósito: o dia e a hora da tela são os da loja, que o servidor diz.
@@ -118,6 +118,7 @@ export function ajudantes({ nav, base, ok, foto }) {
   /** O fim de cada parte: nenhum erro na página e nada pedido fora do que o servidor tem. */
   async function fim({ ctx, page, erros, S }, onde) {
     ok(!erros.length, `${onde}: sem erro na página${erros.length ? ` (${umaLinha(erros.join(' | '), 300)})` : ''}`);
+    ok(!(await page.getByText('Algo deu errado', { exact: true }).count()), `${onde}: a tela não caiu`);
     ok(!S.desconhecidos.length, `${onde}: nada pedido fora das rotas${S.desconhecidos.length ? ` (${umaLinha(S.desconhecidos.join(', '), 300)})` : ''}`);
     await page.close();
     await ctx.close();

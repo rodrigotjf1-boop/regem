@@ -13,6 +13,8 @@ import { AjustesLidos, lerAjustes } from './os-ajustes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+/** O que se faz na pasta de quem responde (QF3): fica na trilha que só o presidente lê. */
+export type AcaoDaPasta = 'pasta_mudou' | 'pasta_cliente' | 'pasta_mandou' | 'pasta_baixou';
 /** O que toda escrita devolve: a tela relê o resto. */
 export interface Guardado { id: string; versao: number }
 
@@ -123,7 +125,7 @@ export class VezDoCasoService {
    * dela, levam a marca de "só o presidente lê" (QF-11); o que a loja arruma, não. Nunca leva o que o papel escreve, a pergunta do fiscal nem o nome dele.
    */
   async trilha(
-    tx: any, quem: Autor, acao: TipoDoEvento | 'ajustes', de: { lojaId: string | null; id: string | null; oQue?: 'fiscalizacao_caso' | 'fiscalizacao_ponto' | 'fiscalizacao_visita' },
+    tx: any, quem: Autor, acao: TipoDoEvento | AcaoDaPasta | 'ajustes', de: { lojaId: string | null; id: string | null; oQue?: 'fiscalizacao_caso' | 'fiscalizacao_ponto' | 'fiscalizacao_visita' },
     detalhe: Record<string, unknown> = {}, quemLe: 'presidente' | 'gerencia' = 'presidente',
   ): Promise<void> {
     await this.auditoria.registrarNaTransacao(tx, {

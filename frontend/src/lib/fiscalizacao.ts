@@ -95,7 +95,7 @@ export interface ListaDoPresidente {
   hoje: string;
   abertas: VisitaNoAlto[];
   faixa: FaixaDoPedido | null;
-  pede: { id: string; titulo: string; texto: string }[];
+  pede: { id: string; titulo: string; texto: string; pasta: ComoEAPasta | null }[];
   proximos: NosProximosDias[];
   contagem: Record<FiltroDaSituacao, number>;
   itens: LinhaDaLista[];
@@ -137,6 +137,8 @@ export interface CamposDoCaso {
 export interface Fonte { lei: string; link: string }
 export interface Argumento { titulo: string; detalhe: string; rotulo: string; tom: TomDoServidor; fonte: Fonte | null }
 export type AcaoDoCaso = 'conferir' | 'editar' | 'ponto' | 'protocolo' | 'decisao' | 'desfazer' | 'descartar';
+/** A pasta vai a quem responde, ou a loja responde e o que sai é o texto para assinar. */
+export type ComoEAPasta = 'mandar' | 'texto';
 export interface CasoAberto {
   id: string;
   versao: number;
@@ -160,6 +162,8 @@ export interface CasoAberto {
   historia: { quando: string; texto: string }[];
   fotos: { id: string; nome: string }[];
   acoes: AcaoDoCaso[];
+  /** Nulo: ainda não há papel guardado, ou o fiscal não deixou nenhum. */
+  pasta: ComoEAPasta | null;
   temArquivo: boolean;
   campos: CamposDoCaso;
   recado: MensagemPronta | null;
@@ -353,4 +357,7 @@ export const A_FOLGA_FICA_LA = 'Os dias de folga deste papel ficam em Fiscaliza�
 export const PEDE_RELER: ReadonlySet<string> = new Set([
   'MUDOU', 'JA_CONFERIDO', 'FALTA_CONFERIR', 'JA_ENTREGUE', 'FALTA_ENTREGAR', 'JA_ENCERRADO', 'NADA_A_DESFAZER', 'NAO_CABE', 'SEM_PAPEL', 'PAPEL_NAO_ENCONTRADO', 'JA_FEITO', 'PONTO_NAO_ENCONTRADO',
   'VISITA_ACABOU', 'VISITA_NAO_ENCONTRADA',
+  // A pasta: entrou coisa nova, quem recebe é outro, ou a linha tocada já saiu.
+  'PASTA_MUDOU', 'QUEM_RECEBE_MUDOU', 'NADA_NOVO', 'CHAVE_USADA', 'NAO_ESTA_NA_PASTA', 'COMPRA_NAO_ENCONTRADA', 'ENVIO_NAO_ENCONTRADO', 'SEM_ADVOGADO', 'SEM_QUEM_RECEBA', 'PACOTE_INDISPONIVEL',
+  'A_LOJA_RESPONDE', 'FALTA_LIBERAR',
 ]);

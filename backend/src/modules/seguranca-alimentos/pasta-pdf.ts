@@ -175,7 +175,7 @@ function desenharAPrimeira(f: FolhaCorrida, p: PastaEmTexto, comeca: ReadonlyMap
 
 // ─── As partes ───────────────────────────────────────────────────────────────
 
-function desenharTexto(f: FolhaCorrida, t: TextoNaPasta): void {
+export function desenharTexto(f: FolhaCorrida, t: TextoNaPasta): void {
   f.escrever(t.titulo, 16, { forte: true, depois: 4 });
   f.escrever(t.sub, 9, { cor: TEXTO, depois: 12 });
   for (const s of t.secoes) {
@@ -189,7 +189,7 @@ function desenharTexto(f: FolhaCorrida, t: TextoNaPasta): void {
   f.escrever(t.leram, 9, { cor: TEXTO });
 }
 
-function desenharCurso(f: FolhaCorrida, c: PastaEmTexto['curso']): void {
+export function desenharCurso(f: FolhaCorrida, c: PastaEmTexto['curso']): void {
   f.escrever('Curso de manipulação de alimentos', 16, { forte: true, depois: 4 });
   if (c.pede) f.escrever(c.pede, 9, { cor: TEXTO, depois: 12 });
   const l = [f.largura * 0.27, f.largura * 0.28, f.largura * 0.25, f.largura * 0.2];

@@ -30,6 +30,8 @@ import { CartaoDoProduto, CartaoDoProdutoCarregando, gradeDeProdutos as classeDa
 import { LinhaDoPedido, type ItemDoPedido } from '@/components/pdv/balcao/linha-do-pedido';
 import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
 import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
+import { useAvisoDaConta } from '@/components/pdv/aviso-da-conta';
+import { avisosParaMandar, type AvisoQueSeguiu } from '@/lib/aviso-da-conta';
 import { chaveDoDono } from '@/lib/forma-recebida';
 import { foraDeVenda, recadoDaVendaPaga, recadoForaDeVenda } from '@/lib/fora-de-venda';
 import { ehPixTransferido } from '@/lib/pix-transferido';
@@ -43,7 +45,7 @@ const itensTxt = (n: number) => `${n} ${n === 1 ? 'item' : 'itens'}`;
 // tela — recarregar a página perde os pedidos guardados, como já perdia o pedido em andamento.
 // As cobranças da maquininha da venda vão JUNTO com o pedido guardado (FIN-R2-09): antes, voltar ao pedido cobrava de novo.
 // As partes recebidas POR FORA da maquininha também vão junto (FIN-R5-03, rodada 9): voltar ao pedido não as cobra.
-type PedidoGuardado = { id: string; carrinho: ItemDoPedido[]; taxa: boolean; naMesa: boolean; mesa: string; viagem: boolean; chave: string | null; tef: CobrancaDaMaquininha[]; fora?: RecebidoFora[] };
+type PedidoGuardado = { id: string; carrinho: ItemDoPedido[]; taxa: boolean; avisoDaTaxa?: AvisoQueSeguiu | null; naMesa: boolean; mesa: string; viagem: boolean; chave: string | null; tef: CobrancaDaMaquininha[]; fora?: RecebidoFora[] };
 // Janela de escolhas aberta: produto novo, ou a linha `editando` do pedido.
 type Seletor = { produto: any; variacoes: any[]; complementos: any[]; editando?: ItemDoPedido };
 
@@ -67,6 +69,9 @@ export default function PdvPage() {
   const [carrinho, setCarrinho] = useState<ItemDoPedido[]>([]);
   const [destaque, setDestaque] = useState<string | null>(null); // linha que acabou de entrar/mudar
   const [taxa, setTaxa] = useState(false);
+  // A regra que o lugar da loja não deixa cobrar (regras do salão, ST2): avisa ao lançar, e a venda leva o motivo de quem seguiu.
+  const aviso = useAvisoDaConta();
+  const [avisoDaTaxa, setAvisoDaTaxa] = useState<AvisoQueSeguiu | null>(null);
   const [formas, setFormas] = useState<any[]>([]); // formas de pagamento (cadastro)
   const [formaId, setFormaId] = useState(''); // forma selecionada (pgto único)
   const [dividindo, setDividindo] = useState(false); // janela "Dividir conta"
@@ -190,8 +195,13 @@ export default function PdvPage() {
     setTimeout(() => setDestaque((d) => (d === key ? null : d)), 900);
   }, []);
 
-  // Põe o item no pedido; linha igual (mesmo produto, tamanho, escolhas e observação) soma.
+  // Põe o item no pedido, depois do aviso quando a regra não deixa cobrar o que ele é (uma vez por pedido).
   function addItem(item: Omit<ItemDoPedido, 'key' | 'qtd'>, qtd = 1) {
+    const jaDisse = carrinho.find((i) => i.produtoId === item.produtoId && i.aviso)?.aviso;
+    aviso.doProduto(item.produtoId, (dito) => porItem(dito ? { ...item, aviso: dito } : item, qtd), jaDisse);
+  }
+  // A linha igual (mesmo produto, tamanho, escolhas e observação) soma.
+  function porItem(item: Omit<ItemDoPedido, 'key' | 'qtd'>, qtd: number) {
     const key = chaveDoItem(item);
     setCarrinho((c) => (c.some((i) => i.key === key) ? c.map((i) => (i.key === key ? { ...i, qtd: i.qtd + qtd } : i)) : [...c, { ...item, key, qtd }]));
     marcar(key);
@@ -229,6 +239,16 @@ export default function PdvPage() {
     setSeletor({ produto: resumo, variacoes: full.variacoes ?? [], complementos: full.complementos ?? [], editando: item });
   }
 
+  // Os 10% desmarcados de fábrica: no balcão, quem liga vê o aviso; na mesa, não.
+  function mudarTaxa(liga: boolean) {
+    setAvisoDaTaxa(null);
+    if (!liga || naMesa) return setTaxa(liga);
+    aviso.dosDez((dito) => {
+      setAvisoDaTaxa(dito ?? null);
+      setTaxa(true);
+    });
+  }
+
   function mudarQtd(key: string, d: number) {
     setCarrinho((c) => c.map((i) => (i.key === key ? { ...i, qtd: Math.max(1, i.qtd + d) } : i)));
   }
@@ -259,6 +279,7 @@ export default function PdvPage() {
       nome,
       escolhas: textosDasEscolhas(e.complementos, todasOpcoes), // "+ 2x Bacon"
       preco,
+      ...(editando?.aviso ? { aviso: editando.aviso } : {}),
     };
     setSeletor(null);
     if (!editando) return addItem(item, e.qtd);
@@ -428,6 +449,7 @@ export default function PdvPage() {
   function limparPedido() {
     setCarrinho([]);
     setTaxa(false);
+    setAvisoDaTaxa(null);
     setRecebido('');
     setNaMesa(false);
     setMesa('');
@@ -453,7 +475,7 @@ export default function PdvPage() {
         ...e,
         ...guardados
           .filter((g) => !e.some((x) => x.chave === g.chave))
-          .map((g) => ({ id: uuid(), carrinho: g.carrinho, taxa: g.taxa, naMesa: g.naMesa, mesa: g.mesa, viagem: g.viagem, chave: g.chave, tef: g.tef, fora: g.fora })),
+          .map((g) => ({ id: uuid(), carrinho: g.carrinho, taxa: g.taxa, avisoDaTaxa: g.avisoDaTaxa, naMesa: g.naMesa, mesa: g.mesa, viagem: g.viagem, chave: g.chave, tef: g.tef, fora: g.fora })),
       ]);
       toast.error(
         `${guardados.length > 1 ? `${guardados.length} pedidos com pagamento em andamento voltaram` : 'Um pedido com pagamento em andamento voltou'} para “Em espera”. Retome antes de receber de novo: o que já foi pago não é cobrado outra vez.`,
@@ -468,13 +490,13 @@ export default function PdvPage() {
     if (!restaurado) return;
     const atual =
       chaveRef.current && (tefRef.current.length || foraRef.current.length)
-        ? [{ chave: chaveRef.current, carrinho, taxa, naMesa, mesa, viagem, tef: tefRef.current, fora: foraRef.current }]
+        ? [{ chave: chaveRef.current, carrinho, taxa, avisoDaTaxa, naMesa, mesa, viagem, tef: tefRef.current, fora: foraRef.current }]
         : [];
     const emEspera = espera
       .filter((p) => p.chave && (p.tef.length || p.fora?.length))
-      .map((p) => ({ chave: p.chave as string, carrinho: p.carrinho, taxa: p.taxa, naMesa: p.naMesa, mesa: p.mesa, viagem: p.viagem, tef: p.tef, fora: p.fora ?? [] }));
+      .map((p) => ({ chave: p.chave as string, carrinho: p.carrinho, taxa: p.taxa, avisoDaTaxa: p.avisoDaTaxa, naMesa: p.naMesa, mesa: p.mesa, viagem: p.viagem, tef: p.tef, fora: p.fora ?? [] }));
     guardarRecebimentos(sessaoDaAba(), donoRec, [...atual, ...emEspera]);
-  }, [restaurado, versaoRec, espera, carrinho, taxa, naMesa, mesa, viagem, donoRec]);
+  }, [restaurado, versaoRec, espera, carrinho, taxa, avisoDaTaxa, naMesa, mesa, viagem, donoRec]);
 
   // O vínculo do pagamento da maquininha com a venda (FIN-R1-06): antes a falha era descartada e a tela dizia "Venda registrada"
   // com a cobrança solta. Três tentativas; se não ligar, a venda fica (já foi gravada) e a pessoa é avisada para conferir.
@@ -510,6 +532,7 @@ export default function PdvPage() {
       })),
       pagamentos,
       taxaServicoPct: taxa ? 10 : 0,
+      avisosDaConta: avisosParaMandar([...fixo.itens.map((i) => i.aviso), taxa && !naMesa ? avisoDaTaxa : null]),
       mesa: mesaInformada || undefined,
       consumo,
       idempotencyKey: fixo.chave,
@@ -776,7 +799,7 @@ export default function PdvPage() {
   }
 
   // ── pedidos em espera ──
-  const guardado = (): PedidoGuardado => ({ id: uuid(), carrinho, taxa, naMesa, mesa, viagem, chave: chaveRef.current, tef: tefRef.current, fora: foraRef.current });
+  const guardado = (): PedidoGuardado => ({ id: uuid(), carrinho, taxa, avisoDaTaxa, naMesa, mesa, viagem, chave: chaveRef.current, tef: tefRef.current, fora: foraRef.current });
   function emEspera() {
     if (recebimentoEmCurso()) return;
     if (carrinho.length === 0) {
@@ -795,6 +818,7 @@ export default function PdvPage() {
     setEspera((e) => [...e.filter((x) => x.id !== p.id), ...(atual ? [atual] : [])]);
     setCarrinho(p.carrinho);
     setTaxa(p.taxa);
+    setAvisoDaTaxa(p.avisoDaTaxa ?? null);
     setNaMesa(p.naMesa);
     setMesa(p.mesa);
     setViagem(!!p.viagem);
@@ -1165,7 +1189,7 @@ export default function PdvPage() {
             <div className="shrink-0 space-y-2">
               <div className="flex flex-wrap items-center gap-x-4">
                 <label className="flex min-h-11 items-center gap-2 text-base">
-                  <input type="checkbox" checked={taxa} onChange={(e) => setTaxa(e.target.checked)} className="h-5 w-5 accent-primary" />
+                  <input type="checkbox" checked={taxa} onChange={(e) => mudarTaxa(e.target.checked)} className="h-5 w-5 accent-primary" />
                   Taxa de serviço 10% <span className="text-muted-foreground">(opcional)</span>
                 </label>
                 {carrinho.length > 0 && (
@@ -1585,6 +1609,7 @@ export default function PdvPage() {
       )}
       </div>
       </TerminalGate>
+      {aviso.dialogo}
     </Shell>
   );
 }

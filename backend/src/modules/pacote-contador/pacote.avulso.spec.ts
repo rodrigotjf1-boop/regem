@@ -1,4 +1,4 @@
-import { conteudoLimpo, cuidaDoPapel, linhasDoPapel, PAPEIS, papelFechado, papelNaPagina, semQuemRecebaOPapel, type ParaOPapelAberto } from './pacote.avulso';
+import { conteudoLimpo, cuidaDoPapel, linhasDoPapel, oQueFaltaDoAdvogado, PAPEIS, papelFechado, papelNaPagina, semQuemRecebaOPapel, type ParaOPapelAberto } from './pacote.avulso';
 import { emailDoLembrete, emailDoPapel, emailDoPapelCancelado, whatsappDoCodigoDoPapel } from './pacote.recados';
 
 // O papel que vai ao escritório fora do mês, sem banco: quem recebe, o que vai escrito, o que a página mostra em cada estado e o que o e-mail nunca diz.
@@ -10,7 +10,19 @@ describe('quem recebe o papel', () => {
   it('quem cuida daquele lado ou de tudo; o papel que este código não conhece não vai a ninguém', () => {
     expect((['folha', 'tudo', 'fiscal'] as const).map((cuida) => cuidaDoPapel(cuida, 'acidente'))).toEqual([true, true, false]);
     for (const que of ['', 'contrato', 'toString', 'constructor']) expect([que, cuidaDoPapel('tudo', que)]).toEqual([que, false]);
-    expect(PAPEIS).toEqual({ acidente: { lado: 'folha' } });
+    expect(PAPEIS).toEqual({ acidente: { lado: 'folha' }, fiscalizacao_trabalho: { lado: 'folha' }, fiscalizacao: { lado: 'fiscal' } });
+    expect((['folha', 'tudo', 'fiscal'] as const).map((cuida) => [cuidaDoPapel(cuida, 'fiscalizacao_trabalho'), cuidaDoPapel(cuida, 'fiscalizacao')])).toEqual([[true, false], [true, true], [false, true]]);
+  });
+
+  it('o advogado precisa do e-mail, por onde o link vai, e do WhatsApp, por onde vai o código', () => {
+    const a = { email: 'reis@exemplo.test', whatsapp: '5511900000000' };
+    expect([a, { ...a, whatsapp: null }, { ...a, email: null }, { email: null, whatsapp: null }, null].map(oQueFaltaDoAdvogado)).toEqual([
+      null,
+      'Falta o WhatsApp do advogado. O link vai por e-mail, e o código que o abre, pelo WhatsApp.',
+      'Falta o e-mail do advogado. O link vai por e-mail, e o código que o abre, pelo WhatsApp.',
+      'Falta o e-mail e o WhatsApp do advogado. O link vai por e-mail, e o código que o abre, pelo WhatsApp.',
+      'Falta o contato do advogado.',
+    ]);
   });
 
   it('sem ninguém, a frase diz o que falta', () => {
@@ -24,7 +36,7 @@ describe('quem recebe o papel', () => {
 describe('o que vai escrito', () => {
   it('fica nas linhas de quem escreveu, sem o que não se vê, sem buraco no meio e dentro do tamanho', () => {
     expect(linhasDoPapel('  Quem:  Sofia \r\n\n\n\nOnde:\tna cozinha\u200b\n ')).toBe('Quem: Sofia\n\nOnde: na cozinha');
-    expect(linhasDoPapel('a'.repeat(9000))).toHaveLength(4000);
+    expect(linhasDoPapel('a'.repeat(9000))).toHaveLength(6000);
     expect([linhasDoPapel(null), linhasDoPapel(' \n \n')]).toEqual(['', '']);
     expect(conteudoLimpo({ titulo: ` Um\npapel ${'x'.repeat(200)}`, texto: 'Oi' })).toEqual({ titulo: `Um papel ${'x'.repeat(111)}`, texto: 'Oi' });
   });
@@ -59,10 +71,10 @@ describe('a página', () => {
 
   it('aberta, mostra o texto, quem mandou e o prazo; depois do toque, a confirmação', () => {
     const d: ParaOPapelAberto = {
-      empresa: 'Burger da Praça', nome: 'Paulo Siqueira', valeAte: '2027-03-02', ate: HOJE, hoje: HOJE, titulo: 'Um título', texto: 'Uma linha\nOutra', mandadoPor: 'Marina Alves', mandadoEm: em(HOJE, '09:12'), recebidoEm: null,
+      empresa: 'Burger da Praça', nome: 'Paulo Siqueira', valeAte: '2027-03-02', ate: HOJE, hoje: HOJE, titulo: 'Um título', texto: 'Uma linha\nOutra', mandadoPor: 'Marina Alves', mandadoEm: em(HOJE, '09:12'), recebidoEm: null, arquivo: null,
     };
     expect(papelNaPagina(d)).toEqual({
-      empresa: 'Burger da Praça', topo: 'Um papel para Paulo Siqueira · vale até terça, 02/03', valeAte: '2027-03-02', titulo: 'Um título', texto: 'Uma linha\nOutra',
+      empresa: 'Burger da Praça', topo: 'Um papel para Paulo Siqueira · vale até terça, 02/03', valeAte: '2027-03-02', titulo: 'Um título', texto: 'Uma linha\nOutra', arquivo: null,
       mandado: 'Mandado por Marina Alves em terça, 23/02, às 09:12.', faixas: [{ tom: 'aviso', titulo: 'Precisa ser resolvido hoje', texto: null }], recibo: { rotulo: 'Recebi', confirmouEm: null },
     });
     const depois = papelNaPagina({ ...d, mandadoPor: null, ate: '2027-02-22', recebidoEm: em(HOJE, '09:40') });
@@ -80,6 +92,8 @@ describe('o que sai por e-mail e pelo WhatsApp', () => {
   const miolo = (texto: string): string[] => texto.split('\n\n').slice(0, -2);
 
   it('o e-mail do papel diz de que loja veio, até quando resolver e como abre', () => {
+    // O escritório de advocacia não tem primeiro nome: vai como está no cadastro.
+    expect(['Dr. Reis', 'Reis Advogados S.A.'].map((nome) => emailDoPapel({ ...d, nome, tratamento: nome, outro: false }).texto.split('. Burger')[0])).toEqual(['Olá, Dr. Reis', 'Olá, Reis Advogados S.A']);
     const e = emailDoPapel({ ...d, outro: false });
     expect([e.assunto, miolo(e.texto)]).toEqual([
       'Burger da Praça mandou um papel com prazo',

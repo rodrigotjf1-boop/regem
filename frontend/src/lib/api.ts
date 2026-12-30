@@ -3023,6 +3023,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // O que a regra do lugar não deixa cobrar, para avisar na hora de lançar (regras do salão, ST2): nos dois lados, só lê. Ver `lib/aviso-da-conta.ts`.
+  avisoDaConta: () => req('/aviso-da-conta'),
   removerComandaItem: (itemId: string, justificativa: string) =>
     req(`/vendas/comandas/itens/${itemId}`, { method: 'DELETE', body: JSON.stringify({ justificativa }) }),
   excluirMesa: (id: string) => req(`/vendas/mesas/${id}`, { method: 'DELETE' }),

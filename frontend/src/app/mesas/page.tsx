@@ -13,6 +13,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SeletorProduto, type SelecaoProduto } from '@/components/pdv/seletor-produto';
+import { avisosParaMandar, type AvisoQueSeguiu } from '@/lib/aviso-da-conta';
+import { useAvisoDaConta } from '@/components/pdv/aviso-da-conta';
 import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
 import { chaveDoDono } from '@/lib/forma-recebida';
 import { ehPixTransferido, type ConferenciaEnviada } from '@/lib/pix-transferido';
@@ -40,6 +42,7 @@ export default function MesasPage() {
   const [justif, setJustif] = useState('');
   // abrir comanda por cliente
   const [novoIdent, setNovoIdent] = useState('');
+  const aviso = useAvisoDaConta();
 
   const socketRef = useRef<Socket | null>(null);
   const selRef = useRef<any>(null);
@@ -100,11 +103,14 @@ export default function MesasPage() {
     }
   }
 
-  async function addItem(s: SelecaoProduto) {
+  function addItem(s: SelecaoProduto) {
     if (!comandaAtiva) {
       toast.error('Abra/escolha uma comanda primeiro.');
       return;
     }
+    aviso.doProduto(s.produtoId, (dito) => void lancar(s, dito));
+  }
+  async function lancar(s: SelecaoProduto, dito?: AvisoQueSeguiu) {
     setEnviando(true);
     try {
       await api.addComandaItem(comandaAtiva, {
@@ -113,6 +119,7 @@ export default function MesasPage() {
         complementos: s.complementos,
         observacao: s.observacao,
         quantidade: 1,
+        avisosDaConta: avisosParaMandar([dito]),
       });
       toast.success(`Adicionado: ${s.label}`);
       await abrirDetalhe(sel.id);
@@ -332,6 +339,7 @@ export default function MesasPage() {
             </Card>
           </div>
         )}
+        {aviso.dialogo}
       </Shell>
     );
   }

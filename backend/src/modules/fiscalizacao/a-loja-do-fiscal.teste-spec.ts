@@ -7,6 +7,11 @@ import { PoolComEmpresa } from '../../db/pool-com-empresa';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CardapioPapelService } from '../cardapio-papel/cardapio-papel.service';
 import { ModuloService } from '../modulo/modulo.service';
+import { PacoteAvulsoService } from '../pacote-contador/pacote-avulso.service';
+import { correioDeMentira, type CorreioDeMentira } from '../pacote-contador/pacote-correio.teste-spec';
+import { PacoteRecadosService } from '../pacote-contador/pacote-recados.service';
+import { PacoteWhatsappService } from '../pacote-contador/pacote-whatsapp.service';
+import { PontoService } from '../ponto/ponto.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { CaixaDoPresidenteService } from '../vencimentos/leitor/caixa.service';
 import { LeitorAcoesService } from '../vencimentos/leitor/leitor-acoes.service';
@@ -17,10 +22,14 @@ import { VencimentosService } from '../vencimentos/vencimentos.service';
 import { AjustesDaFiscalizacaoService } from './ajustes.service';
 import { CasosLeituraService } from './casos-leitura.service';
 import type { CorrigirDto, MandarPapelDto } from './dto/fiscalizacao.dto';
+import { FiscalizacaoPinService } from './fiscalizacao-pin.service';
 import { FiscalizacaoVoltaService } from './fiscalizacao.rotina';
 import { FotosDaFiscalizacaoService } from './fotos.service';
 import { PapeisParaMostrarService } from './mostrar.service';
 import { PapeisDoFiscalService } from './papeis.service';
+import { PastaEnvioService } from './pasta-envio.service';
+import { PastaMaterialService } from './pasta.material.service';
+import { PastaService } from './pasta.service';
 import { PontosDaLojaService } from './pontos.service';
 import { RespostasDoFiscalService } from './respostas.service';
 import { Guardado, VezDoCasoService } from './vez-do-caso.service';
@@ -74,6 +83,12 @@ const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
   fiscalizacao_ponto: ['feito_em', 'tirado_em', 'criado_em'],
   fiscalizacao_foto: ['criado_em'],
   fiscalizacao_evento: ['criado_em'],
+  fiscalizacao_pasta_evento: ['criado_em'],
+  fiscalizacao_pasta_envio: ['criado_em'],
+  fiscalizacao_pasta_cliente: ['criado_em'],
+  pacote_avulso: ['criado_em', 'aberto_em', 'recebido_em', 'pediu_outro_em', 'parado_em'],
+  pacote_recado: ['criado_em', 'fechado_em'],
+  pacote_recado_de_fora: ['criado_em', 'fechado_em'],
   vencimento_mandado: ['criado_em', 'resolvido_em'],
   vencimento_papel: ['criado_em', 'atualizado_em', 'encerrado_em'],
   tarefa_instancia: ['concluido_em'],
@@ -100,8 +115,12 @@ function iaDeMentira(): Ia {
   return ia;
 }
 
-/** Os serviços de verdade, sobre a conexão que vier. */
-export function montarServicos(db: any, ia: any) {
+/** O lugar das fotos, de mentira: `abre` diz se ele está no ar. */
+const MIDIA = { abre: true };
+const midiaDeMentira = { abrirDaEmpresa: async () => (MIDIA.abre ? { buffer: FOTO, mime: 'image/png' } : null) };
+
+/** Os serviços de verdade, sobre a conexão que vier. O e-mail e o WhatsApp são os de mentira. */
+export function montarServicos(db: any, ia: any, correio: CorreioDeMentira) {
   const auditoria = new AuditoriaService(db);
   const leitura = new VencimentoLeituraService(db, ia);
   const vencimentos = new VencimentosService(db, auditoria, { criar: async () => ({ id: randomUUID() }) } as any, undefined, leitura);
@@ -109,8 +128,16 @@ export function montarServicos(db: any, ia: any) {
   const leitor = new LeitorService(db, vencimentos, caixa, auditoria, leitura);
   const vez = new VezDoCasoService(db, auditoria);
   const modulos = new ModuloService(db, auditoria);
+  const casos = new CasosLeituraService(db, vez, vencimentos, caixa, new VencimentoRegrasService(db));
+  const ponto = new PontoService(db, auditoria, {} as any, {} as any, {} as any, {} as any);
+  const material = new PastaMaterialService(db, casos, vencimentos, midiaDeMentira as any, { get: () => ponto } as any);
+  const zap = new PacoteWhatsappService(db, correio.porQr, correio.oficial);
+  const avulso = new PacoteAvulsoService(db, new PacoteRecadosService(db, zap), zap, auditoria);
+  const pasta = new PastaService(db, vez, material, avulso);
+  const pinDaPasta = new FiscalizacaoPinService(db, auditoria);
   return {
-    db, auditoria, modulos, vencimentos, caixa, leitor, vez, acoes: new LeitorAcoesService(db, vencimentos, leitor), casos: new CasosLeituraService(db, vez, vencimentos, caixa, new VencimentoRegrasService(db)),
+    ponto, midia: MIDIA, material, avulso, pasta, pinDaPasta, envio: new PastaEnvioService(db, vez, pasta, avulso, pinDaPasta),
+    db, auditoria, modulos, vencimentos, caixa, leitor, vez, acoes: new LeitorAcoesService(db, vencimentos, leitor), casos,
     papeis: new PapeisDoFiscalService(db, vez, vencimentos, caixa), respostas: new RespostasDoFiscalService(vez, vencimentos), pontos: new PontosDaLojaService(db, vez),
     fotos: new FotosDaFiscalizacaoService(db), ajustes: new AjustesDaFiscalizacaoService(db, vez, modulos), volta: new FiscalizacaoVoltaService(db),
     visitas: new VisitasService(db, vez, modulos), mostrar: new PapeisParaMostrarService(db, new CardapioPapelService(db, auditoria)),
@@ -215,7 +242,8 @@ export async function abrirALoja(url: string) {
   };
 
   const ia = iaDeMentira();
-  const s = montarServicos(drizzle(pool), ia.servico);
+  const correio = correioDeMentira();
+  const s = montarServicos(drizzle(pool), ia.servico, correio);
   const daEmpresa = new PoolComEmpresa({ connectionString: url, max: 6, application_name: NOME });
 
   const caso = async (id: string) => (await q(`select *, recebido_dia::text, caixa_dia::text, prazo_ate::text, decisao_dia::text from fiscalizacao_caso where id = $1`, [id]))[0];
@@ -281,11 +309,11 @@ export async function abrirALoja(url: string) {
   };
 
   return {
-    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, sergio, sonia, marina, paulo, vizinha, vizinho, suporte, ia, semTravas, noDia, juntas, presas, entra, caso, mandar, guardar, peloLeitor, comLeitor, ligarOMister, desligarOMister, comMister, noWhatsapp,
+    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, sergio, sonia, marina, paulo, vizinha, vizinho, suporte, ia, correio, semTravas, noDia, juntas, presas, entra, caso, mandar, guardar, peloLeitor, comLeitor, ligarOMister, desligarOMister, comMister, noWhatsapp,
     /** Os mesmos serviços, com a separação por empresa ligada no banco: chamar dentro de `comEmpresaNoBanco`. */
-    comBarreira: montarServicos(drizzle(daEmpresa), ia.servico),
+    comBarreira: montarServicos(drizzle(daEmpresa), ia.servico, correio),
     /** Como no ar com a separação ligada: o pedido com empresa vai pelo banco dela; a rotina, sem empresa, pela conexão de sempre. */
-    comoNoAr: montarServicos(comCaminhoPorEmpresa(drizzle(pool) as any, drizzle(daEmpresa) as any), ia.servico),
+    comoNoAr: montarServicos(comCaminhoPorEmpresa(drizzle(pool) as any, drizzle(daEmpresa) as any), ia.servico, correio),
     papel: async (id: string) =>
       (await q(
         `select p.*, p.vence_em::text, p.encerrado_dia::text, p.encerrado_em::text as encerrado_em,

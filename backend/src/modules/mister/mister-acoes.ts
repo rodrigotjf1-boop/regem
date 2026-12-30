@@ -30,6 +30,7 @@ import { ACOES_DO_GOVERNO, conferirGoverno, DEFINICOES_DO_GOVERNO, ehAcaoDoGover
 import { ACOES_DOS_DADOS, conferirDados, DEFINICOES_DOS_DADOS, ehAcaoDosDados, sigaDosDados, type ParametrosDosDados } from './mister-acoes-dados';
 import { ACOES_DOS_PRAZOS, conferirPrazos, DEFINICOES_DOS_PRAZOS, ehAcaoDosPrazos, sigaDosPrazos, type ParametrosDosPrazos } from './mister-acoes-prazos';
 import { ACOES_DA_SAUDE, conferirSaude, DEFINICOES_DA_SAUDE, ehAcaoDaSaude, sigaDaSaude, type ParametrosDaSaude } from './mister-acoes-saude';
+import { ACOES_DA_FISCALIZACAO, conferirFiscalizacao, DEFINICOES_DA_FISCALIZACAO, ehAcaoDaFiscalizacao, sigaDaFiscalizacao, type ParametrosDaFiscalizacao } from './mister-acoes-fiscalizacao';
 import { ACOES_DA_COZINHA, conferirCozinha, DEFINICOES_DA_COZINHA, ehAcaoDaCozinha, sigaDaCozinha, type ParametrosDaCozinha } from './mister-acoes-cozinha';
 import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
 import { conferirManutencao, DEFINICOES_DA_MANUTENCAO, ehAcaoDaManutencao, sigaDaManutencao, type ParametrosDaManutencao } from './mister-acoes-manutencao';
@@ -130,6 +131,8 @@ export const ACOES_DO_MISTER = [
   ...ACOES_DOS_PRAZOS,
   // Saúde e segurança do trabalho (SS4): a ficha de quem se machucou e a tarefa da máquina, pelos serviços das telas.
   ...ACOES_DA_SAUDE,
+  // Quando o fiscal chega (QF4): a visita, o que a loja arruma e a pergunta a quem responde, pelos serviços da tela. Mandar a pasta não é ação daqui.
+  ...ACOES_DA_FISCALIZACAO,
   // Segurança dos alimentos (S5): a medida e o que foi feito, o prazo da etiqueta, o lote, tirar de venda e o curso, pelos serviços da tela.
   ...ACOES_DA_COZINHA,
   // Manutenção preventiva (M4): o que foi feito, o prazo que não está dando, o conserto, a queda de luz e o aparelho novo, pelos serviços das telas.
@@ -151,7 +154,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fora_de_venda' | 'manutencao' | 'pacote_contador';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'fora_de_venda' | 'manutencao' | 'pacote_contador';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -254,6 +257,7 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   ...DEFINICOES_DOS_DADOS,
   ...DEFINICOES_DOS_PRAZOS,
   ...DEFINICOES_DA_SAUDE,
+  ...DEFINICOES_DA_FISCALIZACAO,
   ...DEFINICOES_DA_COZINHA,
   ...DEFINICOES_DA_MANUTENCAO,
   ...DEFINICOES_DO_PACOTE,
@@ -281,6 +285,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? sigaDosPrazos(acao)
     : ehAcaoDaSaude(acao)
     ? sigaDaSaude(acao)
+    : ehAcaoDaFiscalizacao(acao)
+    ? sigaDaFiscalizacao(acao)
     : ehAcaoDaCozinha(acao)
     ? sigaDaCozinha(acao)
     : ehAcaoDaManutencao(acao)
@@ -804,6 +810,7 @@ export type ParametrosDaAcao =
   | ParametrosDosDados
   | ParametrosDosPrazos
   | ParametrosDaSaude
+  | ParametrosDaFiscalizacao
   | ParametrosDaCozinha
   | ParametrosDaManutencao
   | ParametrosDoPacote;
@@ -834,6 +841,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDosDados(acao)) return conferirDados(acao);
   if (ehAcaoDosPrazos(acao)) return conferirPrazos(acao, en);
   if (ehAcaoDaSaude(acao)) return conferirSaude(acao);
+  if (ehAcaoDaFiscalizacao(acao)) return conferirFiscalizacao(acao);
   if (ehAcaoDaCozinha(acao)) return conferirCozinha(acao, en);
   if (ehAcaoDaManutencao(acao)) return conferirManutencao(acao);
   if (ehAcaoDoPacote(acao)) return conferirPacote(acao, en);

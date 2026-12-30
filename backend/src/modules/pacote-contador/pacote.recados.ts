@@ -115,9 +115,11 @@ export const emailDaCobranca = (d: { empresa: string; mes: string; texto: string
 
 // O e-mail passa por muitas mãos: ele diz de que loja o papel veio e até quando resolver, e nunca do que ele fala. Isso, só a página aberta diz.
 
-export type ParaOPapel = { nome: string; empresa: string; url: string; final: string; valeAte: string; ate: string | null; hoje: string };
+/** `tratamento`: como chamar quem não é do escritório do contador, inteiro ("Dr. Reis", "Reis Advogados"). */
+export type ParaOPapel = { nome: string; tratamento?: string; empresa: string; url: string; final: string; valeAte: string; ate: string | null; hoje: string };
 const SEM_RESPOSTA = 'Este e-mail é automático e não recebe resposta. Para falar com a loja, use o telefone que você já tem.';
 const aEmpresa = (nome: string): string => comMaiuscula(daEmpresa(nome));
+const olaDoPapel = (d: Pick<ParaOPapel, 'nome' | 'tratamento'>): string => (d.tratamento ? `Olá, ${deFora(d.tratamento, 80).replace(/\.+$/, '')}.` : ola(d.nome));
 /** " Ele precisa ser resolvido até quarta, 06/01." Vazio: o papel não tem prazo. */
 const prazoDoPapel = (d: Pick<ParaOPapel, 'ate' | 'hoje'>): string =>
   !d.ate ? '' : d.ate === d.hoje ? ' Ele precisa ser resolvido hoje.' : d.ate > d.hoje ? ` Ele precisa ser resolvido até ${diaEscrito(d.ate, d.hoje)}.` : ` O prazo dele era ${diaEscrito(d.ate, d.hoje)}.`;
@@ -127,7 +129,7 @@ export const emailDoPapel = (d: ParaOPapel & { outro: boolean }): Email =>
   emailPronto({
     assunto: `${aEmpresa(d.empresa)} mandou um papel${d.ate ? ' com prazo' : ''}`,
     partes: [
-      `${ola(d.nome)} ${aEmpresa(d.empresa)} mandou um papel para você.${prazoDoPapel(d)}`,
+      `${olaDoPapel(d)} ${aEmpresa(d.empresa)} mandou um papel para você.${prazoDoPapel(d)}`,
       ...(d.outro ? ['Este link vale no lugar do anterior, que não abre mais.'] : []),
       `${comoAbre(d)} Depois de ler, toque em "Recebi".`,
     ],
@@ -139,18 +141,18 @@ export const emailDoLembrete = (d: ParaOPapel & { mandadoEm: Date; vale: boolean
   emailPronto({
     assunto: `${aEmpresa(d.empresa)} espera a sua resposta${d.ate === d.hoje ? ', e o prazo é hoje' : ''}`,
     partes: [
-      `${ola(d.nome)} ${aEmpresa(d.empresa)} ainda espera a sua resposta sobre o papel que mandou em ${quandoFoi(d.mandadoEm, d.hoje)}.${prazoDoPapel(d)}`,
+      `${olaDoPapel(d)} ${aEmpresa(d.empresa)} ainda espera a sua resposta sobre o papel que mandou em ${quandoFoi(d.mandadoEm, d.hoje)}.${prazoDoPapel(d)}`,
       d.vale ? `A página vale até ${diaEscrito(d.valeAte, d.hoje)}.` : 'O link venceu. Abra a página e toque em "Pedir outro link".',
     ],
     botao: { rotulo: 'Abrir o papel', url: d.url },
     pe: SEM_RESPOSTA,
   });
 /** A loja mandou por engano e desfez. Quem já tinha feito alguma coisa precisa saber. */
-export const emailDoPapelCancelado = (d: Pick<ParaOPapel, 'nome' | 'empresa' | 'hoje'> & { mandadoEm: Date }): Email =>
+export const emailDoPapelCancelado = (d: Pick<ParaOPapel, 'nome' | 'tratamento' | 'empresa' | 'hoje'> & { mandadoEm: Date }): Email =>
   emailPronto({
     assunto: `${aEmpresa(d.empresa)} cancelou o papel que mandou`,
     partes: [
-      `${ola(d.nome)} ${aEmpresa(d.empresa)} cancelou o papel que mandou a você em ${quandoFoi(d.mandadoEm, d.hoje)}. O link dele não abre mais.`,
+      `${olaDoPapel(d)} ${aEmpresa(d.empresa)} cancelou o papel que mandou a você em ${quandoFoi(d.mandadoEm, d.hoje)}. O link dele não abre mais.`,
       'Se você já tinha feito alguma coisa com ele, fale com a loja pelo telefone que você já tem.',
     ],
     pe: SEM_RESPOSTA,

@@ -23,6 +23,7 @@ import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
 import { PacoteVoltaService } from './pacote-volta.service';
 import { PacoteWhatsappService } from './pacote-whatsapp.service';
+import { aplicarOPapelComArquivo } from './papel-com-arquivo.teste-spec';
 import type { Cuida } from './pacote.partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -56,7 +57,7 @@ const DO_CENARIO = [
 const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
   pacote_pessoa: ['confirmado_em'], pacote_mes: ['montado_em', 'lido_em', 'mandado_em'], pacote_parte: ['lida_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
   pacote_correcao: ['mandada_em'], pacote_mudanca: ['vista_em'], pacote_pergunta: ['criado_em', 'respondida_em'], pacote_pedido: ['criado_em', 'resolvido_em'], pacote_recado: ['criado_em', 'fechado_em'],
-  pacote_avulso: ['criado_em', 'aberto_em', 'recebido_em', 'pediu_outro_em', 'parado_em'],
+  pacote_avulso: ['criado_em', 'aberto_em', 'recebido_em', 'pediu_outro_em', 'parado_em'], pacote_recado_de_fora: ['criado_em', 'fechado_em'],
   pacote_evento: ['criado_em'], pacote_volta: ['criado_em', 'conferida_em'],
 };
 /** Soma o primeiro argumento às outras colunas, quando elas acabaram de ser carimbadas (ou, no vencimento, sempre). */
@@ -361,7 +362,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00'), mais: reado
     const passou = `${(chega.getTime() - Date.now()) / 1000} seconds`;
     jest.setSystemTime(chega);
     await acertarRelogios();
-    for (const [tabela, colunas] of [['pacote_envio', ['vence_em']], ['pacote_avulso', ['vence_em']], ['pacote_mes', ['proxima_em']], ['pacote_recado', ['proxima_em', 'pego_em']]] as const)
+    for (const [tabela, colunas] of [['pacote_envio', ['vence_em']], ['pacote_avulso', ['vence_em']], ['pacote_mes', ['proxima_em']], ['pacote_recado', ['proxima_em', 'pego_em']], ['pacote_recado_de_fora', ['proxima_em', 'pego_em']]] as const)
       await q(`update ${tabela} set ${colunas.map((x) => `${x} = ${x} - $1::interval`).join(', ')}`, [passou]);
   };
 
@@ -369,6 +370,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00'), mais: reado
     Object.assign(process.env, LIGADO);
     correio.ligar();
     await c.subir();
+    await aplicarOPapelComArquivo(c.pool);
     await acertarRelogios();
   };
   const descer = async (): Promise<void> => {

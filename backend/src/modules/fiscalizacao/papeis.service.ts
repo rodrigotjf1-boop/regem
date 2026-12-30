@@ -21,7 +21,7 @@ import { nomeDoOrgao } from './fiscalizacao.frases';
 import { NOME_DO_TIPO, Orgao, contarCaso, orgaoPeloNome } from './fiscalizacao.regras';
 import { tirarDaLista } from './na-lista-da-loja';
 import { Guardado, VezDoCasoService } from './vez-do-caso.service';
-import { acabarAVisita } from './visitas.banco';
+import { acabarAVisita, lerAbertas } from './visitas.banco';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -89,6 +89,36 @@ export class PapeisDoFiscalService {
     const r = await repetirNoImpasse(() => this.db.transaction((tx: any) => this.ligar(tx, u, loja, mandadoId, { ...d, orgao, orgaoNome })));
     const jaEstava = repetido && !r.nova;
     return ehPresidente(u) ? { ok: true, jaEstava, id: r.id } : { ok: true, jaEstava };
+  }
+
+  /**
+   * A foto do papel que já foi para a caixa pela conversa com o Mister (a porta do leitor). Com UMA visita aberta na loja, foi ela que o deixou: a visita acaba, e o
+   * papel fica com o órgão e o dia dela; com a hora de agora, quando ela é de hoje. Com duas, ou sem nenhuma, ninguém adivinha: o presidente diz na tela. Verdadeiro: é
+   * um papel de fiscal que espera por ele.
+   */
+  async daVisitaPelaFoto(u: AuthUser, lojaId: string, hash: string, agora = new Date()): Promise<boolean> {
+    exigirLigada();
+    exigirDaLoja(u);
+    const loja = (await lojasVisiveis(this.db, u, lojaId)).find((l) => l.id === lojaId);
+    if (!loja) return false;
+    return repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        const [m] = linhas(
+          await tx.execute(sql`
+            select id::text as id from vencimento_mandado
+             where tenant_id = ${u.tenantId}::uuid and unidade_id = ${loja.id}::uuid and arquivo_sha256 = ${hash} and tipo = 'auto_infracao' and situacao in ('esperando', 'juntado')
+             order by criado_em desc limit 1`),
+        );
+        if (!m) return false;
+        const [v, outra] = await lerAbertas(tx, u.tenantId, [loja]);
+        if (!v || outra) return true;
+        const [aqui, comecou] = [naLoja(agora, loja.fuso), naLoja(v.comecouEm, loja.fuso)];
+        await this.ligar(tx, u, loja, m.id, {
+          recebidoDia: comecou.dia, ...(comecou.dia === aqui.dia ? { recebidoHora: aqui.hora } : {}), visitaId: v.id, orgao: v.orgao === 'outro' ? null : v.orgao, orgaoNome: null,
+        });
+        return true;
+      }),
+    );
   }
 
   /** A loja e o órgão: os da visita, quando o papel veio dela; senão, os que a pessoa escolheu. */

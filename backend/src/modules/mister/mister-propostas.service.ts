@@ -89,6 +89,7 @@ import { apresentacaoDosPrazos, ehAcaoDosPrazos, NA_AUDITORIA_DOS_PRAZOS, ondeCo
 import { botoesDoPedidoDosPrazos } from './mister-prazos-conversa';
 import { apresentacaoDoPacote, BOTOES_DO_PACOTE, ehAcaoDoPacote, ehDoEnvio, naAuditoriaDoPacote, ondeConferirOPacote, recusadaNoPacote } from './mister-acoes-pacote';
 import { apresentacaoDaSaude, BOTOES_DA_SAUDE, ehAcaoDaSaude, naAuditoriaDaSaude, ondeConferirASaude, oQueFicaDaSaude, recusadaNaSaude } from './mister-acoes-saude';
+import { apresentacaoDaFiscalizacao, BOTOES_DA_FISCALIZACAO, ehAcaoDaFiscalizacao, NA_AUDITORIA_DA_FISCALIZACAO, ONDE_CONFERIR_A_FISCALIZACAO, oQueFicaDaFiscalizacao, recusadaNaFiscalizacao } from './mister-acoes-fiscalizacao';
 import { ehDoExame, esperaAFraseDoExame, TEXTOS_DO_EXAME } from './mister-saude-clinica';
 import { apresentacaoDaCozinha, ehAcaoDaCozinha, NA_AUDITORIA_DA_COZINHA, ondeConferirNaCozinha, recusadaNaCozinha } from './mister-acoes-cozinha';
 import { botoesDoPedidoDaCozinha } from './mister-cozinha-conversa';
@@ -602,6 +603,8 @@ export class MisterPropostasService implements OnModuleInit {
           ? recusadaNosPrazos(p.procedimento, p.parametros)
         : ehAcaoDaSaude(p.procedimento)
           ? recusadaNaSaude(p.procedimento)
+        : ehAcaoDaFiscalizacao(p.procedimento)
+          ? recusadaNaFiscalizacao(p.procedimento)
         : ehAcaoDaCozinha(p.procedimento)
           ? recusadaNaCozinha(p.procedimento)
         : ehAcaoDaManutencao(p.procedimento)
@@ -822,10 +825,10 @@ export class MisterPropostasService implements OnModuleInit {
         const r = await this.acao(p);
         return this.concluir(p, r.feita, r.texto, r.mais);
       } catch (e: any) {
-        // A do governo, a dos dados da loja, a dos prazos da equipe, a da saúde, a da cozinha, a da manutenção e a do pacote do contador, sem a mensagem do erro: a do banco traz a consulta e o que ia ser gravado.
-        if (ehAcaoDoGoverno(p.procedimento) || ehAcaoDosDados(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaCozinha(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehAcaoDoPacote(p.procedimento)) this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
+        // A do governo, a dos dados da loja, a dos prazos da equipe, a da saúde, a da fiscalização, a da cozinha, a da manutenção e a do pacote do contador, sem a mensagem do erro: a do banco traz a consulta e o que ia ser gravado.
+        if (ehAcaoDoGoverno(p.procedimento) || ehAcaoDosDados(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehAcaoDaCozinha(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehAcaoDoPacote(p.procedimento)) this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
         else this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.message ?? e}`, e?.stack);
-        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : ehAcaoDaConciliacao(p.procedimento) ? `em ${ONDE_FICA_A_CONCILIACAO}` : ehAcaoDoGoverno(p.procedimento) ? `em ${ondeConferir(p.procedimento)}` : ehAcaoDosDados(p.procedimento) ? `em ${ONDE_FICAM_OS_DADOS}` : ehAcaoDosPrazos(p.procedimento) ? `em ${ondeConferirOsPrazos(p.procedimento)}` : ehAcaoDaSaude(p.procedimento) ? `em ${ondeConferirASaude(p.procedimento)}` : ehAcaoDaCozinha(p.procedimento) ? `em ${ondeConferirNaCozinha(p.procedimento)}` : ehAcaoDaManutencao(p.procedimento) ? `em ${ONDE_FICA_A_MANUTENCAO}` : ehAcaoDoPacote(p.procedimento) ? `em ${ondeConferirOPacote(p.procedimento)}` : 'no painel do Delivery'}.`);
+        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : ehAcaoDaConciliacao(p.procedimento) ? `em ${ONDE_FICA_A_CONCILIACAO}` : ehAcaoDoGoverno(p.procedimento) ? `em ${ondeConferir(p.procedimento)}` : ehAcaoDosDados(p.procedimento) ? `em ${ONDE_FICAM_OS_DADOS}` : ehAcaoDosPrazos(p.procedimento) ? `em ${ondeConferirOsPrazos(p.procedimento)}` : ehAcaoDaSaude(p.procedimento) ? `em ${ondeConferirASaude(p.procedimento)}` : ehAcaoDaFiscalizacao(p.procedimento) ? `em ${ONDE_CONFERIR_A_FISCALIZACAO}` : ehAcaoDaCozinha(p.procedimento) ? `em ${ondeConferirNaCozinha(p.procedimento)}` : ehAcaoDaManutencao(p.procedimento) ? `em ${ONDE_FICA_A_MANUTENCAO}` : ehAcaoDoPacote(p.procedimento) ? `em ${ondeConferirOPacote(p.procedimento)}` : 'no painel do Delivery'}.`);
       }
     }
     if (p.procedimento === 'consultar_nota') {
@@ -1029,7 +1032,9 @@ export class MisterPropostasService implements OnModuleInit {
         ? oQueFicaDaManutencao(resultado)
         : ehAcaoDaSaude(p.procedimento)
           ? oQueFicaDaSaude(resultado)
-          : resultado;
+          : ehAcaoDaFiscalizacao(p.procedimento)
+            ? oQueFicaDaFiscalizacao(resultado)
+            : resultado;
     const [fechou] = linhas(
       await this.db.execute(sql`
         update mister_proposta set situacao = ${situacao}, resultado = ${oQueFica.slice(0, 400)}, concluida_em = now()
@@ -1037,7 +1042,7 @@ export class MisterPropostasService implements OnModuleInit {
         returning concluida_em as "concluidaEm"`),
     );
     if (!fechou) return null;
-    await this.auditar(p.tenantId, p.autorizadaPor, feita ? 'mister_proposta_feita' : 'mister_proposta_nao_deu', p.id, { resultado: ehAcaoDoGoverno(p.procedimento) ? NA_AUDITORIA : ehAcaoDosDados(p.procedimento) ? NA_AUDITORIA_DOS_DADOS : ehAcaoDosPrazos(p.procedimento) ? NA_AUDITORIA_DOS_PRAZOS : ehAcaoDaSaude(p.procedimento) ? naAuditoriaDaSaude(p.procedimento) : ehAcaoDoPacote(p.procedimento) ? naAuditoriaDoPacote(p.procedimento) : p.procedimento === 'comida_da_medida' ? NA_AUDITORIA_DA_COZINHA : oQueFica.slice(0, 200) }, 'whatsapp', perfilDe(p));
+    await this.auditar(p.tenantId, p.autorizadaPor, feita ? 'mister_proposta_feita' : 'mister_proposta_nao_deu', p.id, { resultado: ehAcaoDoGoverno(p.procedimento) ? NA_AUDITORIA : ehAcaoDosDados(p.procedimento) ? NA_AUDITORIA_DOS_DADOS : ehAcaoDosPrazos(p.procedimento) ? NA_AUDITORIA_DOS_PRAZOS : ehAcaoDaSaude(p.procedimento) ? naAuditoriaDaSaude(p.procedimento) : ehAcaoDaFiscalizacao(p.procedimento) ? NA_AUDITORIA_DA_FISCALIZACAO : ehAcaoDoPacote(p.procedimento) ? naAuditoriaDoPacote(p.procedimento) : p.procedimento === 'comida_da_medida' ? NA_AUDITORIA_DA_COZINHA : oQueFica.slice(0, 200) }, 'whatsapp', perfilDe(p));
     // Versão 10, C7: a tarefa que deu certo pode virar exemplo da empresa (com o ajuste ligado). Não segura a resposta e não lança.
     if (feita && this.aprender) void this.aprender(p).catch((e) => this.logger.warn(`o aprendizado da proposta ${p.id} não foi gravado — ${e?.message ?? e}`));
     // V7c: o passo de um plano não fala sozinho: o plano diz tudo numa mensagem só, no fim.
@@ -1058,9 +1063,10 @@ export class MisterPropostasService implements OnModuleInit {
       // que o fornecedor escreveu na nota, o do produto no cadastro, o endereço da contabilidade ou o de quem cobra, e esse texto não vai à
       // IA que reescreve. O papel que o leitor leu, igual. Os passos de quem perdeu um aparelho, o prazo da lei e os dias da distribuidora também vão como o
       // Regem os escreveu, e o que se anota de alguém da equipe, que leva o nome e as datas da lei. O acidente, igual: o prazo de comunicar é da lei, e o
-      // que houve não vai à IA. E a cozinha: a medida, a hora e o "não deu" são registro da segurança dos alimentos. O pacote do contador, também: quem recebeu e quem ficou fora.
+      // que houve não vai à IA. E a cozinha: a medida, a hora e o "não deu" são registro da segurança dos alimentos. A visita do fiscal, igual: o que fazer com
+      // ele ao lado são as frases da tela, e o nome dele não vai à IA. O pacote do contador, também: quem recebeu e quem ficou fora.
       const semIa =
-        ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehDoOrcamento(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehDoExame(p.procedimento) || ehDasCompras(p.procedimento) || !!p.parametros?.lido || ehAcaoDaCozinha(p.procedimento) || ehAcaoDoPacote(p.procedimento);
+        ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehDoOrcamento(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehDoExame(p.procedimento) || ehDasCompras(p.procedimento) || !!p.parametros?.lido || ehAcaoDaCozinha(p.procedimento) || ehAcaoDoPacote(p.procedimento);
       await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo), mais);
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
@@ -1513,7 +1519,7 @@ export class MisterPropostasService implements OnModuleInit {
       const a = await this.apresentacaoDe(p);
       return [a.titulo, ...a.itens, a.detalhe].filter(Boolean).join('\n');
     }
-    const pronta = apresentacaoDoFiscal(p) ?? apresentacaoDoGoverno(p) ?? apresentacaoDosDados(p) ?? apresentacaoDosPrazos(p) ?? apresentacaoDaSaude(p) ?? apresentacaoDaCozinha(p) ?? apresentacaoDaManutencao(p) ?? apresentacaoDoPacote(p) ?? apresentacaoDoOrcamento(p, 'frase');
+    const pronta = apresentacaoDoFiscal(p) ?? apresentacaoDoGoverno(p) ?? apresentacaoDosDados(p) ?? apresentacaoDosPrazos(p) ?? apresentacaoDaSaude(p) ?? apresentacaoDaFiscalizacao(p) ?? apresentacaoDaCozinha(p) ?? apresentacaoDaManutencao(p) ?? apresentacaoDoPacote(p) ?? apresentacaoDoOrcamento(p, 'frase');
     if (pronta) return [pronta.titulo, ...pronta.itens, pronta.detalhe].filter(Boolean).join('\n');
     const par = p.parametros ?? {};
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return textoDoPlano(Array.isArray(par.passos) ? par.passos : []);
@@ -1535,6 +1541,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (ehAcaoDosDados(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DOS_DADOS[p.procedimento]);
     if (ehAcaoDosPrazos(p.procedimento)) return botoesDoPedidoDosPrazos(p);
     if (ehAcaoDaSaude(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DA_SAUDE[p.procedimento]);
+    if (ehAcaoDaFiscalizacao(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DA_FISCALIZACAO[p.procedimento]);
     if (ehAcaoDaCozinha(p.procedimento)) return botoesDoPedidoDaCozinha(p);
     if (ehAcaoDaManutencao(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DA_MANUTENCAO[p.procedimento]);
     if (ehAcaoDoPacote(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DO_PACOTE[p.procedimento]);

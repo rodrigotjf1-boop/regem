@@ -6,6 +6,8 @@ import { api, getToken } from '@/lib/api';
 import { chaveDoDono, formaParaEnviar, formasParaReceber, type FormaDoCadastro } from '@/lib/forma-recebida';
 import { ehPixTransferido, type ConferenciaEnviada } from '@/lib/pix-transferido';
 import { totalDaVenda } from '@/lib/total-da-venda';
+import { avisosParaMandar, type AvisoQueSeguiu } from '@/lib/aviso-da-conta';
+import { useAvisoDaConta } from '@/components/pdv/aviso-da-conta';
 import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -38,6 +40,7 @@ export default function ComandasPage() {
   const [formas, setFormas] = useState<FormaDoCadastro[]>(() => formasParaReceber(null));
   const [forma, setForma] = useState('');
   const [conferindoPix, setConferindoPix] = useState(false);
+  const aviso = useAvisoDaConta();
 
   const reloadLista = useCallback(async () => {
     setErro('');
@@ -101,13 +104,14 @@ export default function ComandasPage() {
     }
   }
 
-  async function adicionar() {
+  async function adicionar(dito?: AvisoQueSeguiu) {
     if (!sel || !prodId) return;
     try {
       await api.addComandaItem(sel.id, {
         produtoId: prodId,
         variacaoId: varId || undefined,
         quantidade: Number(qtd) || 1,
+        avisosDaConta: avisosParaMandar([dito]),
       });
       setProdId('');
       setVarId('');
@@ -234,7 +238,7 @@ export default function ComandasPage() {
                   </select>
                 )}
                 <Input type="number" className="w-20" value={qtd} onChange={(e) => setQtd(e.target.value)} />
-                <Button type="button" onClick={adicionar} disabled={!prodId}>Adicionar</Button>
+                <Button type="button" onClick={() => aviso.doProduto(prodId, (dito) => void adicionar(dito))} disabled={!prodId}>Adicionar</Button>
               </div>
             </div>
 
@@ -285,6 +289,7 @@ export default function ComandasPage() {
           </Card>
         )}
       </div>
+      {aviso.dialogo}
     </Shell>
   );
 }

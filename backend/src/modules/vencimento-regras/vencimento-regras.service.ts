@@ -5,6 +5,7 @@ import { hojeISO } from '../../common/data';
 import { AutorDaDistribuicao, inserirAuditoriaDaDistribuicao } from '../distribuicao/distribuicao-auditoria';
 import { type Categoria, TIPOS_DE_PAPEL, tipoDePapel } from '../vencimentos/vencimentos.regras';
 import { contatoDoTipo, contatosPorCidade, oQueFaltaNoContato } from './contatos-por-cidade';
+import { oQueFaltaNaRegraDoSalao, regraDoSalao, regrasDoSalao } from './regras-do-salao';
 import {
   ABRANGENCIAS,
   type CidadeComRegra,
@@ -54,9 +55,9 @@ const CAMPOS_DE_EDITAR = ['versao', 'ativa', ...CAMPOS_DA_REGRA];
 const CATEGORIAS_COM_REGRA: readonly Categoria[] = ['licenca', 'seguranca', 'higiene', 'taxa'];
 export const TIPOS_COM_REGRA = TIPOS_DE_PAPEL.filter((t) => CATEGORIAS_COM_REGRA.includes(t.categoria));
 export const temRegra = (tipo: unknown): boolean => TIPOS_COM_REGRA.some((t) => t.tipo === tipo);
-/** O telefone por cidade é telefone: o prazo em palavras leva o número, e não há folga. */
-function conferirContato(tipo: unknown, p: Prazo, folga: number | null): void {
-  const falta = contatoDoTipo(tipo) ? oQueFaltaNoContato(p, folga) : null;
+/** O telefone por cidade é telefone, e a regra do salão é uma frase: nenhum dos dois tem folga. */
+function conferirOQueNaoVence(tipo: unknown, p: Prazo, folga: number | null): void {
+  const falta = contatoDoTipo(tipo) ? oQueFaltaNoContato(p, folga) : regraDoSalao(tipo) ? oQueFaltaNaRegraDoSalao(p, folga) : null;
   if (falta) throw erro(falta, 'REGRA_PRAZO_INVALIDO');
 }
 
@@ -69,10 +70,10 @@ export const PROIBIDOS_NO_LUGAR = [
   { tipo: 'canudo_plastico', nome: 'Canudo de plástico', folga: 0 },
 ] as const;
 const ehProibido = (tipo: unknown): boolean => PROIBIDOS_NO_LUGAR.some((t) => t.tipo === tipo);
-/** O que o console oferece. */
-const DO_CONSOLE: readonly { tipo: string; nome: string; folga: number }[] = [...TIPOS_COM_REGRA, ...PROIBIDOS_NO_LUGAR];
+/** O que o console oferece. O telefone por cidade e as regras do salão, só com a peça de cada um ligada. */
+const doConsole = (): readonly { tipo: string; nome: string; folga: number }[] => [...TIPOS_COM_REGRA, ...PROIBIDOS_NO_LUGAR, ...regrasDoSalao(), ...contatosPorCidade()];
 const nomeDoTipo = (tipo: unknown): string =>
-  tipoDePapel(tipo)?.nome ?? contatoDoTipo(tipo)?.nome ?? PROIBIDOS_NO_LUGAR.find((t) => t.tipo === tipo)?.nome ?? String(tipo);
+  tipoDePapel(tipo)?.nome ?? contatoDoTipo(tipo)?.nome ?? regraDoSalao(tipo)?.nome ?? PROIBIDOS_NO_LUGAR.find((t) => t.tipo === tipo)?.nome ?? String(tipo);
 
 export const ACOES_DA_REGRA = ['regra_vencimento_criou', 'regra_vencimento_editou', 'regra_vencimento_conferiu'] as const;
 
@@ -201,7 +202,7 @@ export class VencimentoRegrasService {
     const busca = normalizarBusca(q?.busca);
     const s = sqlSituacao(hoje);
     // O nome do papel e o do estado moram no código: a busca vira a lista dos que casam.
-    const tipos = busca ? [...DO_CONSOLE, ...contatosPorCidade()].filter((t) => normalizarBusca(t.nome).includes(busca)).map((t) => t.tipo) : [];
+    const tipos = busca ? doConsole().filter((t) => normalizarBusca(t.nome).includes(busca)).map((t) => t.tipo) : [];
     const ufs = busca ? Object.keys(NOME_DA_UF).filter((uf) => uf.toLowerCase() === busca || normalizarBusca(NOME_DA_UF[uf]).includes(busca)) : [];
     const ou = [
       sql`position(${busca} in ${semAcento(sql`coalesce(r.municipio, '')`)}) > 0`,
@@ -223,7 +224,7 @@ export class VencimentoRegrasService {
         await this.db.execute(sql`
           select ${COLUNAS} from vencimento_regra r
            where ${filtro} ${situacao ? sql`and r.ativa and ${s} = ${situacao}` : sql``}
-           order by array_position(array[${sql.join([...TIPOS_DE_PAPEL, ...PROIBIDOS_NO_LUGAR].map((t) => sql`${t.tipo}`), sql`, `)}]::text[], r.tipo),
+           order by array_position(array[${sql.join([...TIPOS_DE_PAPEL, ...PROIBIDOS_NO_LUGAR, ...regrasDoSalao()].map((t) => sql`${t.tipo}`), sql`, `)}]::text[], r.tipo),
                     case r.abrangencia when 'brasil' then 0 when 'estado' then 1 else 2 end, r.uf collate "C", r.municipio collate "C", r.id
            limit ${LIMITE_DA_LISTA}`),
       );
@@ -238,7 +239,7 @@ export class VencimentoRegrasService {
       total: situacao ? contagens[situacao as SituacaoDaRegra] : contagens.todas,
       contagens,
       opcoes: {
-        tipos: [...DO_CONSOLE.map((t) => ({ tipo: t.tipo, nome: t.nome, folga: t.folga })), ...contatosPorCidade()],
+        tipos: doConsole().map((t) => ({ tipo: t.tipo, nome: t.nome, folga: t.folga, ...(contatoDoTipo(t.tipo) ? { contato: true } : {}) })),
         ufs: Object.keys(NOME_DA_UF)
           .sort((a, b) => NOME_DA_UF[a].localeCompare(NOME_DA_UF[b], 'pt-BR'))
           .map((uf) => ({ uf, nome: NOME_DA_UF[uf], codigo: CODIGO_DA_UF[uf] })),
@@ -253,6 +254,7 @@ export class VencimentoRegrasService {
       tipo: String(l.tipo),
       papel: nomeDoTipo(l.tipo),
       ...(contatoDoTipo(l.tipo) ? { contato: true } : {}),
+      ...(regraDoSalao(l.tipo) ? { salao: true } : {}),
       onde: lugarNaTela(l),
       abrangencia: l.abrangencia,
       uf: l.uf ?? null,
@@ -308,7 +310,7 @@ export class VencimentoRegrasService {
   /** "Nova regra": nasce "A confirmar" (quem escreve não é quem confere; a conferência é um passo próprio). */
   async criar(dtoCru: unknown, autor: AutorDaDistribuicao | null) {
     const dto = soOsCampos(dtoCru, CAMPOS_DE_CRIAR);
-    if (![...DO_CONSOLE, ...contatosPorCidade()].some((t) => t.tipo === dto.tipo)) throw erro('Escolha que papel é.', 'REGRA_TIPO_INVALIDO');
+    if (!doConsole().some((t) => t.tipo === dto.tipo)) throw erro('Escolha que papel é.', 'REGRA_TIPO_INVALIDO');
     const tipo = String(dto.tipo);
     if (!(ABRANGENCIAS as readonly string[]).includes(dto.abrangencia)) throw erro('Escolha onde a regra vale.', 'REGRA_LUGAR_INVALIDO');
     const lugar = await this.lugarDoCorpo(dto);
@@ -318,7 +320,7 @@ export class VencimentoRegrasService {
     if (!norma) throw erro('Escreva qual é a norma.', 'REGRA_SEM_NORMA');
     const normaUrl = enderecoDaNorma(dto.normaUrl);
     const folga = inteiro(dto.folgaDias, 'Folga sugerida', 0, 365);
-    conferirContato(tipo, p, folga);
+    conferirOQueNaoVence(tipo, p, folga);
     const observacao = texto(dto.observacao, 'Observação', 1, 1000);
     const nome = autor?.nome ?? null;
     let id: string;
@@ -400,7 +402,7 @@ export class VencimentoRegrasService {
         observacao: observacao === undefined ? (a.observacao ?? null) : observacao,
         ativa: dto.ativa === undefined ? !!a.ativa : dto.ativa,
       };
-      conferirContato(a.tipo, novo, novo.folgaDias);
+      conferirOQueNaoVence(a.tipo, novo, novo.folgaDias);
       const de: Record<string, unknown> = {};
       const para: Record<string, unknown> = {};
       const anotar = (campo: string, antes: unknown, depois: unknown) => {

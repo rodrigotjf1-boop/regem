@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFusoDaLoja } from '../../common/data';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { SO_O_PAPEL_COM_ARQUIVO } from '../pacote-contador/papel-com-arquivo.teste-spec';
 import { BancoDosPrazos, type LinhaDaConferencia, type LojaDoTeste } from '../prazos-pessoas/banco-dos-prazos.teste-spec';
 import { mesmaPeca, type Exame, type PecaEntregue, type TreinoFeito } from './contas-da-saude';
 import { EQUIPE_DO_DESENHO } from './equipe-do-desenho.teste-spec';
@@ -119,6 +120,7 @@ export class BancoDaSaude extends BancoDosPrazos {
     this.conferenciaDaSaude = aConferencia(await this.aplicar(DESTA_FRENTE));
     for (const nome of ['631_pacote_do_contador', DA_LOJA]) await this.aplicar(nome);
     this.conferenciaDaLoja = aConferencia(await this.aplicar(DA_LOJA));
+    await this.aplicarTexto(SO_O_PAPEL_COM_ARQUIVO); // o papel avulso de hoje leva arquivo (644)
   }
 
   /** O que é de uma pessoa sai com ela; o que é da empresa e das funções, por aqui. */

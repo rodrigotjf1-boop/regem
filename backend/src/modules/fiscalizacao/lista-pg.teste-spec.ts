@@ -53,7 +53,7 @@ export function provaDaLista(url: () => string): void {
       expect(r.faixa).toEqual({ tom: 'crit', titulo, texto: noCadastro(texto) });
       // A pasta é da fase QF3: até lá, o que se manda é o papel.
       const pede = noDesenho<[string, string, string][]>(
-        `faltamMandar().map(function (c) { return [c.id, c.orgao + ', ' + LOJAS[c.l].nome, c.id === 'bomb' ? 'Já está arrumado. Falta responder' : 'Mandar o papel ' + QUEM[c.para][1] + ' até ' + emQue(seguro(c))]; })`,
+        `faltamMandar().map(function (c) { return [c.id, c.orgao + ', ' + LOJAS[c.l].nome, c.id === 'bomb' ? 'Já está arrumado. Falta responder' : 'Mandar a pasta ' + QUEM[c.para][1] + ' até ' + emQue(seguro(c))]; })`,
       );
       expect(r.pede.map((p) => [qual(p.id), p.titulo, p.texto])).toEqual(pede.map(([id, t, x]) => [id, t, noCadastro(x)]));
       const dias = noDesenho<string[][]>(`eventos().map(function (e) { return [e[1].id, emQue(e[0]), e[1].orgao + ', ' + LOJAS[e[1].l].nome, e[2] === 'seguro' ? 'Dia seguro' : 'Último dia']; })`);

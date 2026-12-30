@@ -52,6 +52,7 @@ import { JobsModule } from './modules/jobs/jobs.module';
 import { ProdutoModule } from './modules/produto/produto.module';
 import { TotemModule } from './modules/totem/totem.module';
 import { VendasModule } from './modules/vendas/vendas.module';
+import { AvisoDaContaModule } from './modules/aviso-da-conta/aviso-da-conta.module';
 import { ProducaoModule } from './modules/producao/producao.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { OrdemProducaoModule } from './modules/ordem-producao/ordem-producao.module';
@@ -87,6 +88,7 @@ import { NotasCompraModule } from './modules/notas-compra/notas-compra.module';
 import { ComprasProntasModule } from './modules/compras-prontas/compras-prontas.module';
 import { LucroDoPratoModule } from './modules/lucro-do-prato/lucro-do-prato.module';
 import { LojasNosAplicativosModule } from './modules/lojas-nos-aplicativos/lojas-nos-aplicativos.module';
+import { RegrasDoSalaoModule } from './modules/regras-do-salao/regras-do-salao.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -213,6 +215,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Delivery › Gestão do catálogo › Arrumar nos aplicativos (fases AP1 e AP2, mig 646): o que está diferente do cadastro no iFood, na 99, no
       // totem e na TV, e como arrumar — tabelas só da nuvem; nasce desligado (`LOJAS_NOS_APLICATIVOS=1`).
       LojasNosAplicativosModule,
+      // Checklist & registros › Salão (fases ST1 e ST2, migs 649 e 658): as placas da cidade, a noite de show e as cobranças que a regra não deixa —
+      // tabelas só da nuvem; nasce desligado (`REGRAS_DO_SALAO=1`). O aviso na comanda é o AvisoDaContaModule, que sobe nos dois lados.
+      RegrasDoSalaoModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,
@@ -316,6 +321,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     ProdutoModule,
     TotemModule,
     VendasModule,
+    AvisoDaContaModule, // o aviso na hora de lançar (regras do salão, mig 658): lê a linha que a nuvem deriva, nos dois lados
     ProducaoModule,
     KdsModule,
     OrdemProducaoModule,

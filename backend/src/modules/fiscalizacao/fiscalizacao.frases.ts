@@ -3,6 +3,7 @@ import { diaComSemana, diaCurto, plural, quandoCai, reais, type Faixa, type Tom 
 import { diasEntre } from '../perfil-cliente/calendario-regra';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import type { Caso, Nomes } from './caso';
+import { quemRecebe } from './pasta.regras';
 import { LEIS_LIDAS_EM, LEI_DA_PRIMEIRA_VISITA, conferirComALei, leiDoDesconto, quantoTempo, type LugarDaRegra } from './fiscalizacao.leis';
 import {
   DiasDeFolga, EventoDoCaso, HORAS_DE_FOLGA, Momento, NOME_DO_ORGAO, NOME_DO_TIPO, Orgao, Responde, Situacao, TipoDoCaso, contaDesde, diaDoPrazo, diasDeQuemResponde, ehFimDeSemana,
@@ -88,7 +89,8 @@ export function oQuePede(c: Caso, n: Nomes): string {
   if (passou(c.ultimo, c.agora)) return `O prazo acabou em ${emQue(c.ultimo, hoje)}`;
   if (faltaSoResponder(c)) return `Já está arrumado. Falta responder`;
   if (passou(c.seguro, c.agora)) return `O ${osDois(c).seguro.toLowerCase()} passou. O último é ${emQue(c.ultimo, hoje)}`;
-  return `${c.responde === 'loja' ? 'Responder' : `Mandar o papel ${aQuem(c.responde, n)}`} até ${emQue(c.seguro, hoje)}`;
+  const quem = quemRecebe(c);
+  return `${quem ? `Mandar a pasta ${aQuem(quem, n)}` : 'Responder'} até ${emQue(c.seguro, hoje)}`;
 }
 
 /** Embaixo da situação, na lista. */

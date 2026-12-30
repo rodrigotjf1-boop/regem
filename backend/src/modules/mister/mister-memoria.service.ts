@@ -1,7 +1,9 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { naoSeAnotaDoFiscal } from '../fiscalizacao/ditado-do-fiscal';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
@@ -46,10 +48,10 @@ export type Resultado = { ok: true; item: ItemDaMemoria; uso: string } | { ok: f
 const ITEM = sql`id::text as id, colaborador_id::text as "colaboradorId", texto, origem,
   to_char(criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "criadoEm"`;
 
-/** O que a memória não guarda com as frentes ligadas: a saúde de alguém e quem se machucou. */
+/** O que a memória não guarda com as frentes ligadas: a saúde de alguém, quem se machucou e o que se fala de um fiscal. */
 const oQueNaoEntra = () => {
   const [comPrazos, semAcidente, comPacote] = [prazosDasPessoasDisponivel(), saudeESegurancaDisponivel(), pacoteDisponivel()];
-  return { semSaude: comPrazos || semAcidente || comPacote, comPrazos, semAcidente, semOQueTem: semAcidente || comPacote };
+  return { semSaude: comPrazos || semAcidente || comPacote, comPrazos, semAcidente, semFiscal: fiscalizacaoLigada(), semOQueTem: semAcidente || comPacote };
 };
 
 @Injectable()
@@ -76,10 +78,10 @@ export class MisterMemoriaService {
   async paraAConversa(tenantId: string, colaboradorId: string): Promise<{ empresa: ItemDaMemoria[]; pessoa: ItemDaMemoria[] }> {
     try {
       const [empresa, pessoa] = await Promise.all([this.doDono(this.db, tenantId, null), this.doDono(this.db, tenantId, colaboradorId)]);
-      if (!oQueNaoEntra().semSaude) return { empresa, pessoa };
+      const { semSaude, semFiscal } = oQueNaoEntra();
       // O que alguém anotou antes de a frente ligar continua na tela, para apagar, e não volta à conversa.
-      const semSaude = (itens: ItemDaMemoria[]): ItemDaMemoria[] => itens.filter((i) => !falaDeSaude(i.texto) && !naoFicaNaMemoria(i.texto));
-      return { empresa: semSaude(empresa), pessoa: semSaude(pessoa) };
+      const volta = ({ texto }: ItemDaMemoria): boolean => !(semSaude && (falaDeSaude(texto) || naoFicaNaMemoria(texto))) && !(semFiscal && naoSeAnotaDoFiscal(texto));
+      return { empresa: empresa.filter(volta), pessoa: pessoa.filter(volta) };
     } catch (e: any) {
       if (semTabela(e)) return { empresa: [], pessoa: [] };
       throw e;

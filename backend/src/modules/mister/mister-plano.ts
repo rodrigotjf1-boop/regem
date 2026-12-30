@@ -6,6 +6,7 @@ import { ehAcaoDoGoverno } from './mister-acoes-governo';
 import { ehAcaoDosDados, TEXTOS_DOS_DADOS_NO_MISTER } from './mister-acoes-dados';
 import { ehAcaoDosPrazos } from './mister-acoes-prazos';
 import { ehAcaoDaSaude, TEXTOS_DA_SAUDE_NO_MISTER } from './mister-acoes-saude';
+import { ehAcaoDaFiscalizacao, TEXTOS_DA_FISCALIZACAO_NO_MISTER } from './mister-acoes-fiscalizacao';
 import { ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { ehAcaoDaManutencao, TEXTOS_DA_MANUTENCAO_NO_MISTER } from './mister-acoes-manutencao';
 import { ehAcaoDoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
@@ -85,6 +86,8 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehAcaoDosPrazos(passo.acao)) return { erro: `Passo ${i + 1}: os prazos da equipe e a gorjeta vão num pedido à parte, com a confirmação deles. Proponha os outros passos sem ele.` };
     // Saúde e segurança (SS4): a mensagem mostra quem se machucou e o que foi contado, e a pessoa confere antes do toque.
     if (ehAcaoDaSaude(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_SAUDE_NO_MISTER.noPlano}` };
+    // Quando o fiscal chega (QF4): a visita não espera o plano, e a mensagem mostra o que vai ficar anotado.
+    if (ehAcaoDaFiscalizacao(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_FISCALIZACAO_NO_MISTER.noPlano}` };
     // Segurança dos alimentos (S5): a mensagem mostra a medida, o prato ou a equipe, e a pessoa confere antes do toque.
     if (ehAcaoDaCozinha(passo.acao)) return { erro: `Passo ${i + 1}: a segurança dos alimentos vai num pedido à parte, com os botões dele. Proponha os outros passos sem ele.` };
     // Manutenção preventiva (M4): a mensagem mostra o dia, o prazo ou o que houve, e a pessoa confere antes do toque.

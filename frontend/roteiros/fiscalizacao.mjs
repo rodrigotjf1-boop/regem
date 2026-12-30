@@ -88,8 +88,7 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
     await tirar(page, 'lista', alta(3600, 1700));
 
     // o auto com o prazo correndo, e cada janela dele
-    await botao(page, `Ver o papel: ${G('vigi').titulo}, ${G('vigi').loja}`).click();
-    let g = await aberta(page, G('vigi'));
+    let g = await abrirPapel(page, G('vigi'));
     await mostra(g, doPapel(G('vigi')), `${w}: o auto, inteiro`);
     await conferir(page, `${w}: o auto`, g);
     await tirar(page, 'auto', alta(3400, 2200));

@@ -95,6 +95,13 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'acidente_abrir',
       'acidente_anotar',
       'passar_tarefa_da_maquina',
+      // Quando o fiscal chega, fase QF4 (30/12): mandar a pasta, liberar dado de cliente, o protocolo e a decisão são só na tela.
+      'visita_do_fiscal_abrir',
+      'visita_do_fiscal_anotar',
+      'visita_do_fiscal_orientou',
+      'papel_do_fiscal_tarefa',
+      'papel_do_fiscal_feito',
+      'papel_do_fiscal_pergunta',
       // Segurança dos alimentos, fase S5 (29/12): nenhuma pede o PIN; o que pede (voltar a vender, assinar) é só da tela.
       'anotar_medida',
       'comida_da_medida',

@@ -12,8 +12,10 @@ import { ChecklistCard } from '@/components/docs/checklist-card';
 import { DocumentoCard } from '@/components/docs/documento-card';
 import { Shell } from '@/components/app-shell/shell';
 import { SecaoDaCozinha } from '@/components/cozinha/secao-da-cozinha';
+import { SecaoDoSalao } from '@/components/salao/secao-do-salao';
 import { SecaoDaEquipe } from '@/components/seguranca-alimentos/secao-da-equipe';
 import { Partes } from '@/components/ui/partes';
+import { CHAVE_DO_SALAO } from '@/lib/regras-do-salao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const TIPOS_DOC = [
@@ -23,47 +25,54 @@ const TIPOS_DOC = [
   { value: 'outro', label: 'Outro' },
 ];
 
-type Parte = 'documentos' | 'cozinha' | 'equipe';
+type Parte = 'documentos' | 'cozinha' | 'equipe' | 'salao';
 const PARTES: { key: Parte; label: string }[] = [
   { key: 'documentos', label: 'Checklists e documentos' },
   { key: 'cozinha', label: 'Cozinha' },
 ];
-/** Só com a peça ligada (`seguranca_alimentos`, em `/modulos/meus`), para o presidente e o gerente. */
-const DA_EQUIPE: { key: Parte; label: string } = { key: 'equipe', label: 'Equipe e procedimentos' };
+/** Só com a peça ligada (a chave de `/modulos/meus`), para o presidente e o gerente. */
+const LIGADAS: { key: Parte; label: string; chave: string }[] = [
+  { key: 'equipe', label: 'Equipe e procedimentos', chave: 'seguranca_alimentos' },
+  { key: 'salao', label: 'Salão', chave: CHAVE_DO_SALAO },
+];
 const TITULOS: Record<Parte, { eyebrow: string; title: string }> = {
   documentos: { eyebrow: 'Qualidade', title: 'Documentos' },
   cozinha: { eyebrow: 'Checklist & registros', title: 'Cozinha' },
   equipe: { eyebrow: 'Checklist & registros', title: 'Equipe e procedimentos' },
+  salao: { eyebrow: 'Checklist & registros', title: 'Salão' },
 };
-const ENDERECO: Record<Parte, string> = { documentos: '/docs', cozinha: '/docs?aba=cozinha', equipe: '/docs?aba=equipe' };
+const ENDERECO: Record<Parte, string> = { documentos: '/docs', cozinha: '/docs?aba=cozinha', equipe: '/docs?aba=equipe', salao: '/docs?aba=salao' };
 
 // Checklist & registros, em partes: os checklists e documentos de sempre, as medidas da cozinha e, com a peça ligada, a equipe da cozinha com
-// os procedimentos (protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-1). Cada parte só lê o que é dela quando aparece.
+// os procedimentos (protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-1) e as regras do salão (`mockups/regem-salao-e-treino.html`,
+// ST-1). Cada parte só lê o que é dela quando aparece.
 export default function DocsPage() {
   const router = useRouter();
   /** Nula até ler o endereço: `/docs?aba=cozinha` abre direto na cozinha, sem antes buscar os documentos. */
   const [parte, setParte] = useState<Parte | null>(null);
-  const [comEquipe, setComEquipe] = useState(false);
-  const [lojaPedida, setLojaPedida] = useState('');
+  const [ligadas, setLigadas] = useState<Parte[]>([]);
+  const [pedido, setPedido] = useState({ loja: '', parte: '' });
   useEffect(() => {
     if (!getToken()) return router.replace('/entrar');
     const q = new URLSearchParams(window.location.search);
     const pedida = q.get('aba');
-    setLojaPedida(q.get('loja') ?? '');
-    if (pedida !== 'equipe') setParte(pedida === 'cozinha' ? 'cozinha' : 'documentos');
+    setPedido({ loja: q.get('loja') ?? '', parte: q.get('parte') ?? '' });
+    const daChave = LIGADAS.find((p) => p.key === pedida)?.key;
+    if (!daChave) setParte(pedida === 'cozinha' ? 'cozinha' : 'documentos');
     let aberta = true;
-    // Quem chega por `/docs?aba=equipe` espera saber se ela existe aqui. Sem a resposta, a própria parte tenta, e o servidor decide.
+    // Quem chega por `/docs?aba=equipe` ou `/docs?aba=salao` espera saber se ela existe aqui. Sem a resposta, a própria parte tenta, e o
+    // servidor decide.
     void (api.modulosMeus() as Promise<Record<string, boolean> | null>).then(
       (m) => {
         if (!aberta) return;
-        const ligada = m?.seguranca_alimentos === true;
-        setComEquipe(ligada);
-        if (pedida === 'equipe') setParte(ligada ? 'equipe' : 'documentos');
+        const daqui = LIGADAS.filter((p) => m?.[p.chave] === true).map((p) => p.key);
+        setLigadas(daqui);
+        if (daChave) setParte(daqui.includes(daChave) ? daChave : 'documentos');
       },
       () => {
-        if (!aberta || pedida !== 'equipe') return;
-        setComEquipe(true);
-        setParte('equipe');
+        if (!aberta || !daChave) return;
+        setLigadas([daChave]);
+        setParte(daChave);
       },
     );
     return () => {
@@ -79,10 +88,11 @@ export default function DocsPage() {
   return (
     <Shell eyebrow={eyebrow} title={title}>
       <div className="space-y-6">
-        <Partes partes={comEquipe ? [...PARTES, DA_EQUIPE] : PARTES} ativa={parte ?? 'documentos'} aoEscolher={escolher} rotulo="Partes de Checklist & registros" />
+        <Partes partes={[...PARTES, ...LIGADAS.filter((p) => ligadas.includes(p.key))]} ativa={parte ?? 'documentos'} aoEscolher={escolher} rotulo="Partes de Checklist & registros" />
         {parte === 'documentos' && <ChecklistsEDocumentos />}
         {parte === 'cozinha' && <SecaoDaCozinha />}
-        {parte === 'equipe' && <SecaoDaEquipe lojaInicial={lojaPedida} />}
+        {parte === 'equipe' && <SecaoDaEquipe lojaInicial={pedido.loja} />}
+        {parte === 'salao' && <SecaoDoSalao parteInicial={pedido.parte === 'cobrancas' ? 'cobrancas' : 'placas'} lojaInicial={pedido.loja} />}
       </div>
     </Shell>
   );

@@ -2,7 +2,7 @@
 // `regem-quando-o-fiscal-chega`, mig 633): as listas, os rótulos e os limites da tela contra os da porta (V74); o formulário, que manda só o que a pessoa mudou; cada
 // resposta gravada do serviço contra o tipo que a tela lê (ERR-1919); que nada do papel do fiscal vai à gerência (QF-11); cada chamada do cliente contra a rota e o DTO
 // dela (V100, V158); o que fazer e o que não fazer com o fiscal ao lado, contra o que o protótipo escreve; o nome de cada ação na Auditoria; os códigos de recusa que a
-// tela trata; os caminhos de menu dos textos e as telas que os botões abrem (V65).
+// tela trata; os caminhos de menu dos textos e as telas que os botões abrem (V65). E a pasta de cada papel (fase QF3, mig 644), pelo mesmo caminho.
 // Uso: npm run check:fiscalizacao
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,7 @@ const front = join(aqui, '..', 'src');
 const modulos = join(aqui, '..', '..', 'backend', 'src', 'modules');
 const porta = join(modulos, 'fiscalizacao');
 const dto = join(porta, 'dto', 'fiscalizacao.dto.ts');
+const dtoDaPasta = join(porta, 'dto', 'pasta.dto.ts');
 const regras = join(porta, 'fiscalizacao.regras.ts');
 const prototipo = join(aqui, '..', '..', 'mockups', 'regem-quando-o-fiscal-chega.html');
 const tmp = mkdtempSync(join(tmpdir(), 'check-fiscalizacao-'));
@@ -88,8 +89,8 @@ function tiposDe(arquivo) {
   return { comparar: (valor, nome, onde) => diferencas(valor, doNome(nome), onde), opcoes: (nome) => ordenada(doNome(nome).types.map((t) => t.value)) };
 }
 /** Os campos de cada DTO do arquivo, com os da classe de que ele herda: `{ classe: { campo: obrigatório? } }`, e o texto de cada classe. */
-function dtosDe(arquivo) {
-  const dtos = {};
+function dtosDe(arquivo, herdados = {}) {
+  const dtos = { ...herdados };
   const textos = {};
   fonteDe(arquivo).forEachChild((n) => {
     if (!ts.isClassDeclaration(n)) return;
@@ -138,6 +139,7 @@ function rotasDe(arquivo) {
 try {
   const lib = join(front, 'lib', 'fiscalizacao.ts');
   const libDaVisita = join(front, 'lib', 'visita-do-fiscal.ts');
+  const libDaPasta = join(front, 'lib', 'pasta-do-fiscal.ts');
   // O `api.ts` de verdade lê o navegador inteiro: aqui basta o que o cliente usa dele.
   writeFileSync(
     join(tmp, 'api.mjs'),
@@ -146,15 +148,23 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
 export const getUnidadeAtual = () => 'loja-do-topo';`,
   );
   writeFileSync(join(tmp, 'anexo-do-servidor.mjs'), `export const nomeDoAnexo = () => 'papel.pdf';`);
-  for (const nome of ['br', 'dados-da-loja', 'fiscalizacao', 'visita-do-fiscal', 'api-fiscalizacao', 'auditoria-fiscalizacao']) writeFileSync(join(tmp, `${nome}.mjs`), compilar(join(front, 'lib', `${nome}.ts`)));
+  for (const nome of ['br', 'dados-da-loja', 'fiscalizacao', 'visita-do-fiscal', 'pasta-do-fiscal', 'api-prazos-pessoas', 'api-fiscalizacao', 'auditoria-fiscalizacao'])
+    writeFileSync(join(tmp, `${nome}.mjs`), compilar(join(front, 'lib', `${nome}.ts`)));
   const c = await abrir('fiscalizacao');
   const v = await abrir('visita-do-fiscal');
+  const pf = await abrir('pasta-do-fiscal');
   const { apiFiscal } = await abrir('api-fiscalizacao');
   const { ACOES_DA_FISCALIZACAO } = await abrir('auditoria-fiscalizacao');
   const R = JSON.parse(ler(join(aqui, '..', 'roteiros', 'fiscalizacao-respostas.json')));
-  const { dtos: DTOS, textos: CLASSES } = dtosDe(dto);
+  const RP = JSON.parse(ler(join(aqui, '..', 'roteiros', 'fiscalizacao-pasta-respostas.json')));
+  const daFiscalizacao = dtosDe(dto);
+  const daPasta = dtosDe(dtoDaPasta, daFiscalizacao.dtos);
+  const [DTOS, CLASSES] = [daPasta.dtos, { ...daFiscalizacao.textos, ...daPasta.textos }];
   const { comparar, opcoes } = tiposDe(lib);
   const tiposDaVisita = tiposDe(libDaVisita);
+  const tiposDaPasta = tiposDe(libDaPasta);
+
+  const regrasDaPasta = join(porta, 'pasta.regras.ts');
 
   // ── V74: as listas, os rótulos e os limites da tela são os da porta ──
   const daPorta = (nome) => declaradasEm(regras, nome);
@@ -286,6 +296,56 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     'quem é o fiscal',
   );
 
+  // ── A pasta: os limites, as listas e o que a tela diz antes de mandar ──
+  const doEnvio = join(porta, 'pasta-envio.service.ts');
+  const itens = join(porta, 'pasta.itens.ts');
+  assert.deepEqual(
+    [pf.LETRAS_DO_TEXTO, pf.DIAS_DA_PASTA, pf.DIAS_DO_CLIENTE],
+    [declaradasEm(join(porta, 'pasta.texto.ts'), 'LETRAS_DO_TEXTO'), declaradasEm(regrasDaPasta, 'DIAS_DA_PASTA'), declaradasEm(doEnvio, 'DIAS_DO_CLIENTE')],
+    'as letras do texto e os dias',
+  );
+  const daLiberacao = CLASSES.LiberarClienteDto;
+  assert.deepEqual([pf.LETRAS_DO_MOTIVO.de, pf.LETRAS_DO_MOTIVO.ate], /Length\((\d+), (\d+)/.exec(daLiberacao).slice(1).map(Number), 'as letras do motivo');
+  assert.equal(pf.PEDIDOS_POR_VEZ, numero(daLiberacao, /ArrayMaxSize\((\d+)/), 'os pedidos de cada vez');
+  assert.deepEqual(pf.CAMPOS_DO_CLIENTE.map((x) => x.v), [...declaradasEm(join(porta, 'pasta.cliente.ts'), 'CAMPOS_DO_CLIENTE')], 'os dados do cliente');
+  for (const tipo of ['Gaveta', 'EstadoDoItem', 'Especie']) assert.deepEqual(tiposDaPasta.opcoes(tipo), ordenada(uniaoDe(itens, tipo)), `${tipo}: as opções do servidor`);
+  assert.deepEqual(opcoes('ComoEAPasta'), ordenada(uniaoDe(regrasDaPasta, 'ComoEAPasta')), 'o que o papel tem: a pasta ou a resposta da loja');
+  const [HOJE, faltam] = ['2027-04-08', (d, max = pf.DIAS_DA_PASTA) => Object.keys(pf.faltaNosDias(d, { hoje: '2027-04-08', max })).join()];
+  assert.deepEqual(
+    [
+      { de: '', ate: '' }, { de: '2027-01-01', ate: '' }, { de: '2027-01-02', ate: '2027-01-01' }, { de: '2027-04-01', ate: '2027-04-09' }, { de: '2026-04-08', ate: '2027-04-08' }, { de: '2026-04-07', ate: '2027-04-08' },
+      { de: '2027-04-08', ate: '2027-04-08' },
+    ].map((d) => faltam(d)),
+    ['de', 'ate', 'de', 'ate', '', 'ate', ''],
+    'os dias da pasta',
+  );
+  assert.deepEqual([{ de: '2027-01-01', ate: '2027-02-01' }, { de: '2027-01-01', ate: '2027-02-02' }].map((d) => faltam(d, pf.DIAS_DO_CLIENTE)), ['', 'ate'], 'os dias do dado de cliente');
+  assert.deepEqual(pf.osPedidos(' 123, #124;125  123 '), ['123', '124', '125']);
+  const certa = { campos: ['nome'], de: HOJE, ate: HOJE, pedidos: '', motivo: 'Informar quem comprou' };
+  assert.deepEqual(
+    [{}, { campos: [] }, { pedidos: 'dez mil, á' }, { pedidos: Array.from({ length: 21 }, (_, i) => i).join() }, { motivo: ' oi ' }].map((x) => Object.keys(pf.faltaNaLiberacao({ ...certa, ...x }, HOJE)).join()),
+    ['', 'campos', 'pedidos', 'pedidos', 'motivo'],
+    'o que falta na liberação',
+  );
+  // O que se tirou volta com um toque; o dado de cliente, só com outra liberação.
+  const daPastaDe = (nome) => RP[`pasta · ${nome}`];
+  const tirado = daPastaDe('procon, sem os fornecedores').so.find((i) => i.especie === 'tirado');
+  assert.equal(pf.oQueVolta(tirado), 'fornecedores');
+  assert.equal(pf.oQueVolta({ chave: 'tirado:clientes', especie: 'tirado' }), null);
+  assert.deepEqual(pf.nomesDe([{ nome: 'Notas de compra' }, { nome: 'AVCB' }, { nome: 'O texto' }]), 'notas de compra, AVCB e o texto');
+  const comCliente = daPastaDe('procon, com dado de cliente');
+  assert.deepEqual(
+    [pf.oQueVai(comCliente, false), pf.oQueVai(comCliente, true), pf.oQueVai({ ...comCliente, mudouDepois: comCliente.mudouDepois.filter((m) => m.chave === '#texto') }, true)],
+    [`${comCliente.envio.papeis} papéis, num arquivo só`, 'Só o que é novo: 1 papel, num arquivo só', 'Só o texto e a página separada, num arquivo só'],
+    'o que vai desta vez',
+  );
+  // O que falta nunca some: o que está fora da parte do fiscal está à vista, e tirar um papel não o esconde.
+  for (const [k, p] of Object.entries(RP).filter(([k]) => k.startsWith('pasta · '))) {
+    const foraDaPasta = [...p.tirados.map((i) => `tirado:${i.chave}`)];
+    for (const chave of foraDaPasta) assert.ok(p.so.some((i) => i.chave === chave), `${k}: ${chave} continua à vista`);
+    assert.ok(p.fora.length >= 1 && p.fora.some((x) => /cliente/.test(x)), `${k}: o que fica de fora`);
+  }
+
   // ── ERR-1919: cada resposta gravada do serviço cabe inteira no tipo que a tela lê, sem faltar nem sobrar campo ──
   /** [os nomes, o tipo, de que arquivo] */
   const DO_TIPO = [
@@ -297,6 +357,13 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [/^(protocolo|decisao|desfazer|conferir|corrigir|corrigir a visita|fiscal|saiu|orientou|engano)$/, 'Guardado'],
     [/^visitas · /, 'VisitasNaTela', tiposDaVisita],
     [/^mostrar · /, 'MostrarNaTela', tiposDaVisita],
+    [/^pasta · /, 'PastaNaTela', tiposDaPasta],
+    [/^gaveta · /, 'GavetaDaPasta', tiposDaPasta],
+    [/^envio · /, 'CopiaDoEnvio', tiposDaPasta],
+    [/^preparo · /, 'PreparoDaPasta', tiposDaPasta],
+    [/^saida( ·|$)/, 'Saiu', tiposDaPasta],
+    [/^cliente$/, 'Liberou', tiposDaPasta],
+    [/^mudar$/, 'Guardado'],
   ];
   /** O que se confere aqui mesmo, sem um tipo com nome. */
   const SOLTAS = {
@@ -310,7 +377,8 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   }
   const sobraram = [];
   let comparadas = 0;
-  for (const [nome, valor] of Object.entries(R)) {
+  const { ids: _ids, lojas: _lojas, ...daPastaGravada } = RP;
+  for (const [nome, valor] of [...Object.entries(R), ...Object.entries(daPastaGravada)]) {
     if (nome.startsWith('recusa · ')) {
       assert.ok(valor.status >= 400 && valor.status < 500 && valor.code && valor.message, `${nome}: diz por quê`);
       continue;
@@ -359,10 +427,12 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     return { ok: true, status: 200, headers: new Headers(), json: async () => ({}), blob: async () => new Blob([]) };
   };
   const rotas = rotasDe(join(porta, 'fiscalizacao.controller.ts'));
-  assert.ok(rotas.length === 28 && new Set(rotas).size === 28, `as rotas da porta (${rotas.length})`);
+  assert.ok(rotas.length === 38 && new Set(rotas).size === 38, `as rotas da porta (${rotas.length})`);
   const P = '/fiscalizacao';
   const foto = new File(['x'], 'foto.jpg', { type: 'image/jpeg' });
   const id = 'c1';
+  const PASTA = `${P}/casos/:id/pasta`;
+  const comPin = { versao: 1, pin: '123456', chave: 'k' };
   /** [a chamada, a rota, o DTO, quais campos opcionais vão, os arquivos que vão] */
   const CASOS = [
     [() => apiFiscal.disponivel(), `GET ${P}/disponivel`],
@@ -411,6 +481,20 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [() => apiFiscal.foiEngano(id, 1), `POST ${P}/visitas/:id/engano`, 'VersaoDto'],
     [() => apiFiscal.ajustes(), `GET ${P}/ajustes`],
     [() => apiFiscal.salvarAjustes(c.corpoDosAjustes(naTela, chaves, 1)), `PUT ${P}/ajustes`, 'SalvarAjustesDto', chaves],
+    [() => apiFiscal.pasta(id), `GET ${PASTA}`],
+    ...[{ tirar: 'curso' }, { por: 'curso' }, { perguntar: 'n1' }, { naoPerguntar: 'n1' }, { de: '2027-01-01', ate: '2027-01-31' }, { de: null, ate: null }, { texto: 'x', textoDe: 'r' }, { texto: null }].map((m) => [
+      () => apiFiscal.mudarPasta(id, 1, m), `PUT ${PASTA}`, 'MudarPastaDto', Object.keys(m),
+    ]),
+    [() => apiFiscal.baixarPasta(id), `GET ${PASTA}/arquivo`],
+    [() => apiFiscal.gavetaDaPasta(id, 'notas'), `GET ${PASTA}/papeis/:chave`],
+    [() => apiFiscal.papelDaPasta(id, 'arrumado:n1'), `GET ${PASTA}/papeis/:chave/arquivo`],
+    [() => apiFiscal.papelDaPasta(id, 'notas', 'n1'), `GET ${PASTA}/papeis/:chave/arquivo`, 'peca'],
+    [() => apiFiscal.oQueSaiu(id, 'e1'), `GET ${PASTA}/envios/:envio`],
+    [() => apiFiscal.baixarACopia(id, 'e1'), `GET ${PASTA}/envios/:envio/arquivo`],
+    [() => apiFiscal.prepararPasta(id, 'pasta'), `POST ${PASTA}/preparo`, 'PreparoDto'],
+    [() => apiFiscal.mandarPasta(id, { ...comPin, visto: 'v', pessoas: ['p'], escrito: 'enviar 1' }), `POST ${PASTA}/saida`, 'SaidaDto'],
+    [() => apiFiscal.mandarPasta(id, { ...comPin, visto: 'v', pessoas: ['p'], escrito: 'enviar 1', tudo: true }), `POST ${PASTA}/saida`, 'SaidaDto', ['tudo']],
+    [() => apiFiscal.liberarCliente(id, { ...comPin, campos: ['nome'], de: '2027-01-01', ate: '2027-01-01', pedidos: ['1'], motivo: 'x' }), `POST ${PASTA}/cliente`, 'LiberarClienteDto', ['pedidos']],
   ];
   for (const [chamar, rota, classe, opcionais = [], arquivos = []] of CASOS) {
     chamadas.length = 0;
@@ -426,6 +510,12 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
       continue;
     }
     const q = consulta ? Object.fromEntries(new URLSearchParams(consulta)) : m.corpo;
+    // Um arquivo só da linha: a consulta de um campo, lida na própria rota.
+    if (classe === 'peca') {
+      assert.deepEqual(q, { peca: 'n1' }, `${rota}: a peça`);
+      assert.match(ler(join(porta, 'fiscalizacao.controller.ts')), /@Query\('peca'\)/);
+      continue;
+    }
     assert.deepEqual(ordenada(Object.keys(q)), ordenada([...Object.keys(DTOS[classe]).filter((k) => DTOS[classe][k]), ...opcionais]), `${rota}: os campos que vão e os da porta`);
     for (const k of opcionais) assert.equal(DTOS[classe][k], false, `${rota}: ${k} é opcional`);
     if (q.busca) assert.equal(q.busca.length, c.LETRAS.busca, 'a busca comprida é cortada no que a porta aceita');
@@ -436,10 +526,13 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
 
   // ── A Auditoria: cada ação que o servidor grava tem nome na tela, e nenhuma sobra ──
   const doModulo = readdirSync(porta).filter((a) => a.endsWith('.ts') && !a.includes('spec')).map((a) => join(porta, a));
-  const servidor = [...doModulo, dto].map(ler).join('\n');
+  // O PIN e o caminho por onde a pasta sai são de outras peças: as recusas deles também chegam a esta tela.
+  const deFora = ['pacote-contador/pacote.avulso.ts', 'pacote-contador/pacote-avulso.service.ts', 'pacote-contador/pacote.comum.ts'].map((a) => join(modulos, a));
+  const servidor = [...doModulo, dto, dtoDaPasta, ...deFora].map(ler).join('\n');
   const daGestao = new Set([...servidor.matchAll(/\.trilha\(tx, u, '(\w+)',[^\n]*'gerencia'\)/g)].map((m) => m[1]));
   assert.ok(daGestao.size === 4, `o que a gerência lê (${[...daGestao].join(', ')})`);
-  const dosEventos = [...uniaoDe(join(porta, 'fiscalizacao.comum.ts'), 'TipoDoEvento'), 'ajustes'];
+  assert.match(ler(join(modulos, 'mister', 'mister-aprovacao.service.ts')), /ACAO_PIN_ERRADO_NA_FISCALIZACAO = 'so_presidente_fiscalizacao_pin_errado'/);
+  const dosEventos = [...uniaoDe(join(porta, 'fiscalizacao.comum.ts'), 'TipoDoEvento'), 'ajustes', ...uniaoDe(join(porta, 'vez-do-caso.service.ts'), 'AcaoDaPasta'), 'pin_errado'];
   // Só o que a loja arruma é da gerência; a foto da visita é do presidente, e a de como ficou, da loja.
   const soDoPresidente = dosEventos.filter((e) => !daGestao.has(e) || e === 'foto');
   const DOS_VENCIMENTOS = ['vencimentos.service.ts', 'leitor/leitor-acoes.service.ts', 'leitor/caixa.service.ts', 'leitor/leitor.service.ts'].flatMap((a) =>
@@ -454,7 +547,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
 
   // ── Os arquivos das telas ──
   const pasta = join(front, 'components', 'vencimentos', 'fiscalizacao');
-  const telas = [lib, libDaVisita, join(front, 'lib', 'api-fiscalizacao.ts'), join(front, 'components', 'vencimentos', 'vencimentos-em-partes.tsx'), ...readdirSync(pasta).map((a) => join(pasta, a))];
+  const telas = [lib, libDaVisita, libDaPasta, join(front, 'lib', 'api-fiscalizacao.ts'), join(front, 'components', 'vencimentos', 'vencimentos-em-partes.tsx'), ...readdirSync(pasta).map((a) => join(pasta, a))];
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
   const daTela = new Set(['INTERNAL_ERROR', 'NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS', 'NAO_MANDOU']);
   const codigos = new Set([...c.PEDE_RELER, ...telas.flatMap((t) => [...ler(t).matchAll(/code === '([A-Z_]+)'/g)].map((m) => m[1]))].filter((x) => !daTela.has(x)));
@@ -479,12 +572,17 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   // ── V65: cada caminho de menu escrito nos textos existe com esse nome ──
   const menu = ler(join(front, 'components', 'app-shell', 'shell.tsx'));
   const partes = ler(join(front, 'components', 'vencimentos', 'vencimentos-em-partes.tsx'));
+  const doFinanceiro = ler(join(front, 'app', 'financeiro', 'page.tsx'));
   const temAba = partes.includes("{ key: 'fiscalizacao', label: 'Fiscalização' }") && menu.includes("label: 'Vencimentos'");
   const temAjustes = /onClick=\{aoAjustar\}>\s*Ajustes\s*</.test(ler(join(pasta, 'fiscalizacao.tsx')));
   const ONDE = {
     'Vencimentos › Fiscalização': () => temAba,
     'Fiscalização › Ajustes': () => temAba && temAjustes,
     'Vencimentos › Fiscalização › Ajustes': () => temAba && temAjustes,
+    // Quem recebe a pasta se escreve nas telas que já existem: o advogado e a contabilidade.
+    'Vencimentos › Caixas do governo › Ajustes': () => menu.includes("label: 'Vencimentos'") && partes.includes("label: 'Caixas do governo'") && partes.includes('aosDoGoverno'),
+    'Financeiro › Pacote do contador › Ajustes': () => doFinanceiro.includes("'Pacote do contador'") && doFinanceiro.includes("has('pacote')"),
+    'Cadastros › Fornecedores': () => menu.includes("label: 'Cadastros'") && ler(join(front, 'components', 'cadastros', 'build-secoes.ts')).includes("titulo: 'Fornecedores'"),
     'Mister › Avisos e relatórios': () => menu.includes("label: 'Mister'") && ler(join(front, 'app', 'mister', 'page.tsx')).includes("'Avisos e relatórios'"),
     'Mister › Pessoas': () => menu.includes("label: 'Mister'") && ler(join(front, 'app', 'mister', 'page.tsx')).includes("pessoas: 'Pessoas'"),
     'Visão C&O › Módulos do produto': () => menu.includes("label: 'Visão C&O'") && ler(join(front, 'app', 'diretoria', 'page.tsx')).includes('>Módulos do produto<'),
