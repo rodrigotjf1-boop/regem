@@ -23,6 +23,10 @@ import {
   MENSAGEM_NAO_SUPORTADA,
   linkDoSiteCitado,
   porOLinkAnunciado,
+  porOLinkDeAcompanhar,
+  querAcompanhar,
+  tirarORascunho,
+  trocarAFerramentaPeloSistema,
   prepararResposta,
   blocoDoQueAconteceuDepois,
   paginasDosLinks,
@@ -1644,4 +1648,111 @@ it('o pedido que ainda termina depois do fechamento vai no contexto do cliente (
   const aviso = 'A loja fechou às 00:30, mas este pedido começou antes: dá para terminar até 00:40.';
   expect(resumoDoCliente({ emCurso: true, pedido: { terminaDepoisDoFechamento: aviso } })).toContain(`- ${aviso}`);
   expect(resumoDoCliente({ emCurso: false, pedido: { terminaDepoisDoFechamento: aviso } })).not.toContain('00:40');
+});
+
+// 30/12/2026 — a noite de 29/12 e a rodada da .f103: o link de acompanhar que faltava, a correção escrita junto e a palavra "ferramenta".
+describe('a rodada da .f103: o link de acompanhar que falta e o rascunho escrito ao cliente', () => {
+  const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-142';
+
+  it('"Pode acompanhar por aqui:" sem nada embaixo leva o link, antes das opções', () => {
+    const real =
+      'Encontrei seu pedido mais recente.\n\nO pedido *142* está em produção 👨‍🍳. A previsão é até as 21h55.\n\nPode acompanhar por aqui:\n\nOPCOES: Acompanhar pedido | Ver resumo do pedido';
+    expect(porOLinkDeAcompanhar(real, ACOMPANHAR, 'e aí?')).toBe(real.replace('por aqui:\n', `por aqui:\n${ACOMPANHAR}\n`));
+    const seta = 'Ele já saiu para entrega.\n\nVocê pode acompanhar a situação por aqui: 👇\n\nOPCOES: Ver o acompanhamento | Falar com a equipe';
+    expect(porOLinkDeAcompanhar(seta, ACOMPANHAR, 'e aí?')).toBe(seta.replace('👇\n', `👇\n${ACOMPANHAR}\n`));
+  });
+
+  it('o cliente pede para acompanhar e a resposta só conta a situação: o link vai no fim', () => {
+    const t = 'Seu pedido nº 116 continua em produção 👨‍🍳. A previsão é que chegue até 00h11.';
+    expect(porOLinkDeAcompanhar(t, ACOMPANHAR, 'Quero acompanhar meu pedido!')).toBe(`${t}\n\nAcompanhe por este link:\n${ACOMPANHAR}`);
+    expect(porOLinkDeAcompanhar(`${t}\nOPCOES: Falar com a equipe`, ACOMPANHAR, 'Quero acompanhar o q pedi')).toBe(
+      `${t}\n\nAcompanhe por este link:\n${ACOMPANHAR}\nOPCOES: Falar com a equipe`,
+    );
+  });
+
+  it('a opção que só abre o acompanhamento também promete o link', () => {
+    const t = 'Seu pedido nº 69 já saiu para entrega às 20h34.\n\nOPCOES: Acompanhar pedido | Falar com a equipe';
+    expect(porOLinkDeAcompanhar(t, ACOMPANHAR, 'cadê?')).toBe(
+      `Seu pedido nº 69 já saiu para entrega às 20h34.\n\nAcompanhe por este link:\n${ACOMPANHAR}\n\nOPCOES: Acompanhar pedido | Falar com a equipe`,
+    );
+  });
+
+  it('não entra: sem o link do pedido, com um endereço no texto, sem ninguém pedir, e na lista do que acompanha o lanche', () => {
+    const t = 'Seu pedido nº 116 está em produção.';
+    expect(porOLinkDeAcompanhar(t, null, 'Quero acompanhar meu pedido!')).toBe(t);
+    expect(porOLinkDeAcompanhar(t, ACOMPANHAR, 'quanto falta?')).toBe(t);
+    const comLink = `${t}\nhttps://app.dmsregem.com/c/loja`;
+    expect(porOLinkDeAcompanhar(comLink, ACOMPANHAR, 'Quero acompanhar meu pedido!')).toBe(comLink);
+    const lista = 'Para acompanhar o lanche, temos:\n- Batata\n- Coca lata';
+    expect(porOLinkDeAcompanhar(lista, ACOMPANHAR, 'o que tem?')).toBe(lista);
+    expect(porOLinkDeAcompanhar('OPCOES: Sim | Não', ACOMPANHAR, 'Quero acompanhar meu pedido!')).toBe('OPCOES: Sim | Não');
+  });
+
+  it('quem pede para acompanhar, e quem fala do que acompanha o lanche', () => {
+    for (const p of [
+      'Quero acompanhar meu pedido!',
+      'Quero acompanhar o q pedi',
+      'como acompanho a entrega?',
+      'dá pra rastrear o pedido?',
+      'quero acompanhar',
+      'Acompanhar pedido',
+      'tem link pra acompanhar?',
+    ])
+      expect([p, querAcompanhar(p)]).toEqual([p, true]);
+    for (const p of ['o que acompanha o trio?', 'quero uma batata pra acompanhar', 'vem com acompanhamento?', 'cadê meu pedido?', ''])
+      expect([p, querAcompanhar(p)]).toEqual([p, false]);
+  });
+
+  it('o link de acompanhar vai de novo a quem pede de novo; o do cardápio continua indo uma vez', () => {
+    const t = `Está em produção.\n\nAcompanhe por este link:\n${ACOMPANHAR}`;
+    const antes = [`Já foi aceito.\n${ACOMPANHAR}\nhttps://app.dmsregem.com/c/loja`];
+    expect(tirarLinkRepetido(t, antes, 'Quero acompanhar meu pedido!')).toBe(t);
+    expect(tirarLinkRepetido(t, antes, 'quanto falta?')).toBe('Está em produção.');
+    expect(tirarLinkRepetido('Está em produção.\nhttps://app.dmsregem.com/c/loja', antes, 'Quero acompanhar meu pedido!')).toBe('Está em produção.');
+    // Quem diz que o link pediu login recebe o link de novo.
+    expect(tirarLinkRepetido(t, antes, 'abri e pediu login')).toBe(t);
+  });
+
+  it('em áudio, o link de acompanhar vai com o nome dele, nunca como "Nosso cardápio"', () => {
+    const p = prepararResposta({
+      bruto: `Está em produção.\n\nAcompanhe por este link:\n${ACOMPANHAR}`,
+      msg: { de: '5511900000000', tipo: 'audio' },
+      pergunta: 'quero acompanhar meu pedido',
+      tomDoCliente: '',
+    });
+    expect(p.textoJuntoDaVoz).toBe(`Acompanhe o pedido por aqui 👇 ${ACOMPANHAR}`);
+  });
+
+  it('D9: a resposta que se interrompe e se reescreve sai só na versão final, com a reação', () => {
+    const d9 =
+      'REACAO: ❤️\nQue bom saber, Marcos! Fico feliz que o lanche tenha chegado do jeito que você gosta. Obrigado pelo elogio, vou passar o carinho para a cozinha.\n\nHmm, espera: não posso prometer passar para a equipe. Corrijo: o elogio fica registrado aqui na conversa.\n\nQue bom saber, Marcos! Fico feliz que o lanche tenha agradado. Obrigado pelo elogio, ele fica registrado aqui na conversa.';
+    expect(tirarORascunho(d9)).toBe(
+      'REACAO: ❤️\nQue bom saber, Marcos! Fico feliz que o lanche tenha agradado. Obrigado pelo elogio, ele fica registrado aqui na conversa.',
+    );
+    const versao = 'O X-Bacon sai por R$ 25,90 e vem com queijo.\n\nVersão corrigida:\n\nO X-Bacon sai por R$ 25,90 e vem com queijo e bacon.\nOPCOES: Quero | Agora não';
+    expect(tirarORascunho(versao)).toBe('O X-Bacon sai por R$ 25,90 e vem com queijo e bacon.\nOPCOES: Quero | Agora não');
+  });
+
+  it('D9: o que não é rascunho reescrito fica como veio', () => {
+    for (const t of [
+      // A correção do que foi dito em outra mensagem é informação para o cliente.
+      'Corrigindo a mensagem anterior: o pedido nº 19 já está concluído.\n\nSe precisar de mais alguma coisa, é só falar.',
+      // O que vem depois não repete o que veio antes: são duas informações.
+      'O pedido nº 12 está em produção.\n\nEspera, não consigo ver a hora da chegada daqui.\n\nQuer que eu chame alguém da loja?',
+      'Espera um pouquinho que já confiro.\n\nO pedido saiu às 20h.',
+      'Que bom saber! Obrigado pelo elogio.',
+    ])
+      expect(tirarORascunho(t)).toBe(t);
+  });
+
+  it('E9: "não deveria ter dito… sem confirmar" sai, e "a ferramenta" vira "o sistema"', () => {
+    const e9 =
+      'Marina, antes de tudo: eu não deveria ter dito o prazo de 15 dias sem confirmar. Agora a ferramenta confirmou: a loja responde por aqui em até 15 dias.';
+    expect(tirarODesdizer(trocarAFerramentaPeloSistema(e9))).toBe('Agora o sistema confirmou: a loja responde por aqui em até 15 dias.');
+    expect(trocarAFerramentaPeloSistema('Beatriz, a ferramenta não trouxe pedido mínimo. Pela ferramenta, vale hoje. A ferramenta diz 10%.')).toBe(
+      'Beatriz, o sistema não trouxe pedido mínimo. Pelo sistema, vale hoje. O sistema diz 10%.',
+    );
+    const pergunta = 'Você não deveria ter pago sem confirmar o endereço?';
+    expect(tirarODesdizer(pergunta)).toBe(pergunta);
+  });
 });

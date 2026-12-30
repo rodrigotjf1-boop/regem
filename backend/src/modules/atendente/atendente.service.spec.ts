@@ -481,7 +481,8 @@ describe('"Quero acompanhar meu pedido!" com o pedido ainda entrando', () => {
     expect(m.digitandoDeVolta).toHaveLength(1); // o "digitando" volta uma vez, aos 20 s
     expect(falaParaAIa(m.perguntas[0])).not.toContain('nenhum pedido recente apareceu');
     // ERR-2055: o pedido do Anota AI não recebe o aviso de pronto por aqui — a promessa sai da resposta.
-    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['Achei o seu pedido nº 1234!']);
+    // …e, como ele pediu para acompanhar, o link do pedido vai junto (ERR-2104).
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['Achei o seu pedido nº 1234!\n\nAcompanhe por este link:\nhttps://app.dmsregem.com/r/t1']);
   });
 
   it('não apareceu nem esperando: a IA fica sabendo, e a espera acaba no teto', async () => {
@@ -681,6 +682,29 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     const deNovo = montar([usar('pedidos_do_cliente'), texto(ia)], { dados, memoria });
     await deNovo.servico.responder({ ...msg, texto: 'quanto tempo mais ou menos?' });
     expect(deNovo.respondidos[0].texto).toBe(ia);
+  });
+
+  // A noite de 29/12/2026: o cliente tocou em "Quero acompanhar meu pedido!" e recebeu dois botões e nenhum link.
+  it('quem pede para acompanhar recebe o link do pedido, e a opção que só o abria sai', async () => {
+    const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-142';
+    const dados = (nome: string) => (nome === 'pedidos_do_cliente' ? [{ numero: 142, status: 'em_preparo', acompanhar: { linkAcompanhar: ACOMPANHAR } }] : comLink(nome));
+    const ia = 'O pedido *142* está em produção 👨‍🍳. A previsão é até as 21h55.\n\nPode acompanhar por aqui:\n\nOPCOES: Acompanhar pedido | Ver resumo do pedido';
+    const m = montar([usar('pedidos_do_cliente'), texto(ia)], { dados });
+    await m.servico.responder({ ...msg, texto: 'Quero acompanhar meu pedido!' });
+    expect(m.executadas).not.toContain('link_personalizado'); // o do cardápio nem é buscado
+    expect(m.respondidos[0].texto).toBe(`O pedido *142* está em produção 👨‍🍳. A previsão é até as 21h55.\n\nPode acompanhar por aqui:\n${ACOMPANHAR}`);
+    expect((m.respondidos[0].opcoes ?? []).map((o: any) => o.titulo)).toEqual(['Ver resumo do pedido']);
+    // Só a situação, sem falar de link: vai no fim. Pediu de novo na mesma conversa: vai de novo.
+    const memoria = [{ pergunta: 'Quero acompanhar meu pedido!', resposta: `Já foi aceito.\n${ACOMPANHAR}`, consultas: ['pedidos_do_cliente'], hora: '12:50', em: new Date(Date.now() - 60_000) }];
+    for (const extra of [{}, { memoria }]) {
+      const n = montar([usar('pedidos_do_cliente'), texto('Seu pedido nº 142 continua em produção.')], { dados, ...extra });
+      await n.servico.responder({ ...msg, texto: 'Quero acompanhar meu pedido!' });
+      expect(n.respondidos[0].texto).toBe(`Seu pedido nº 142 continua em produção.\n\nAcompanhe por este link:\n${ACOMPANHAR}`);
+    }
+    // Quem não pediu para acompanhar não recebe o link por conta própria.
+    const q = montar([usar('pedidos_do_cliente'), texto('Seu pedido nº 142 continua em produção.')], { dados });
+    await q.servico.responder({ ...msg, texto: 'quanto falta?' });
+    expect(q.respondidos[0].texto).toBe('Seu pedido nº 142 continua em produção.');
   });
 
   // O pedido pelo número que o cliente disse (22/12/2026): o link de acompanhar é só o do pedido achado NESTE telefone — nunca

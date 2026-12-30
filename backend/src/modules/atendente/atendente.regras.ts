@@ -629,6 +629,8 @@ const DESDIZ =
 /** "Não consultei/conferi/confirmei" — só desdiz quando fala do que foi dito antes, na mesma frase. */
 const NAO_CONSULTEI = /(?<!\p{L})n[aã]o\s+(?:consultei|conferi|confirmei)(?!\p{L})/iu;
 const DO_QUE_FOI_DITO = /(?<!\p{L})(?:disse|falei|passei|mencionei|informei|antes|anterior|aquele|aquela)(?!\p{L})/iu;
+/** "Eu não deveria ter dito o prazo sem confirmar" (E9 da rodada da .f103): a confissão não diz nada ao cliente. */
+const DISSE_SEM_CONFERIR = /(?<!\p{L})n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|falado|afirmado|passado|informado|prometido)(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})sem\s+(?:antes\s+)?(?:confirm|confer|consult|verific)\p{L}*/iu;
 /** A correção com o valor certo no lugar ("o certo é R$ 38,90", "na verdade fica R$ 12,00") — essa fica. */
 const COM_O_CERTO = /(?<!\p{L})(?:(?:o|a)\s+(?:valor\s+|pre[cç]o\s+|total\s+|taxa\s+)?(?:cert[oa]|corret[oa])|na\s+verdade)(?!\p{L})[^.!?\n]{0,40}R\$\s*\d/iu;
 
@@ -647,6 +649,7 @@ function desdizSemOCerto(frase: string): boolean {
   if (COM_O_CERTO.test(frase)) return false;
   return (
     DESDIZ.test(frase) ||
+    DISSE_SEM_CONFERIR.test(frase) ||
     (NAO_CONSULTEI.test(frase) && DO_QUE_FOI_DITO.test(frase)) ||
     (NAO_ESTA_CONFIRMADO.test(frase) && AJUSTE_DO_DITO.test(frase) && !DO_PAGAMENTO.test(frase))
   );
@@ -822,6 +825,51 @@ export function tirarFalaDeBastidor(texto: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/** O parágrafo em que a IA se interrompe para refazer o que acabou de escrever ("Hmm, espera: não posso…", "Versão corrigida:"). */
+const SE_INTERROMPE =
+  /^\s*(?:(?:h+u*m+|opa|ops|eita|ah|ih|oh|n[aã]o)\s*[,.…!—–-]*\s*)?(?:(?:espera|espere|pera|per[aá]\s?[ií]|calma)\s*[:,.…!—–-]|(?:corrijo|corrigindo|refazendo|reescrevendo|reescrevo|(?:vers[aã]o|mensagem|resposta)\s+(?:corrigida|final|revisada))\s*:)/iu;
+const palavrasDe = (s: string) =>
+  new Set(
+    s
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]{3,}/gu) ?? [],
+  );
+/**
+ * O RASCUNHO ESCRITO AO CLIENTE (D9 da rodada da .f103, 30/12/2026 — ERR-2105): ao elogio, a IA prometeu avisar a cozinha, percebeu que não
+ * podia, escreveu "Hmm, espera: não posso prometer… Corrijo:…" e a resposta inteira de novo — tudo na mesma mensagem. Quando a
+ * resposta se interrompe e o que vem depois REPETE o que veio antes (pelo menos metade das palavras), só a versão final sai, com a
+ * reação e as opções. Sem repetir, são duas informações e nada muda: "Corrigindo a mensagem anterior: o pedido já saiu" fica.
+ */
+export function tirarORascunho(texto: string): string {
+  const t = String(texto ?? '');
+  const linhas = t.split('\n');
+  const controle = (l: string) => OPC.test(l) || REA.test(l);
+  const blocos = linhas
+    .filter((l) => !controle(l))
+    .join('\n')
+    .split(/\n\s*\n/)
+    .filter((b) => b.trim());
+  const i = blocos.map((b, j) => (j > 0 && j < blocos.length - 1 && SE_INTERROMPE.test(b) ? j : -1)).reduce((a, b) => Math.max(a, b), -1);
+  if (i < 0) return t;
+  const antes = palavrasDe(blocos.slice(0, i).join(' '));
+  const depois = [...palavrasDe(blocos.slice(i + 1).join(' '))];
+  if (!depois.length || depois.filter((p) => antes.has(p)).length < depois.length / 2) return t;
+  return [...linhas.filter((l) => REA.test(l)), blocos.slice(i + 1).join('\n\n').trim(), ...linhas.filter((l) => OPC.test(l))].join('\n');
+}
+
+/**
+ * A FERRAMENTA (E9 da rodada da .f103): "Agora a ferramenta confirmou: a loja responde em até 15 dias". Para o cliente não existe ferramenta;
+ * a informação é boa e fica, com "o sistema" no lugar da palavra.
+ */
+export function trocarAFerramentaPeloSistema(texto: string): string {
+  return String(texto ?? '').replace(/(?<!\p{L})(a|pela|da|na)\s+ferramenta(?!\p{L})/giu, (_, p: string) => {
+    const novo = ({ a: 'o', pela: 'pelo', da: 'do', na: 'no' } as Record<string, string>)[p.toLowerCase()];
+    return `${/^\p{Lu}/u.test(p) ? novo[0].toUpperCase() + novo.slice(1) : novo} sistema`;
+  });
 }
 
 /**
@@ -1234,6 +1282,45 @@ export function porOLinkAnunciado(
 }
 
 /**
+ * O cliente pede para ACOMPANHAR o pedido ("Quero acompanhar meu pedido!" — a frase pronta do botão do Anota AI —, "como acompanho a
+ * entrega?", "tem link pra acompanhar?"). "O que acompanha o trio?" e "uma batata pra acompanhar" falam do lanche.
+ */
+const QUER_ACOMPANHAR =
+  /(?<!\p{L})(?:acompanh(?:ar|o)|rastre(?:ar|io|amento))(?!\p{L})[^\n?]{0,25}(?<!\p{L})(?:pedidos?|pedi|entrega|entregador|motoboy|andamento|status|situa[cç][aã]o)(?!\p{L})|(?:^|(?<!\p{L})(?:quero|queria|como|consigo|posso|gostaria\s+de|link\s+(?:pra|para|de)))\s*(?:acompanhar|rastrear)\s*[?!.]*\s*$/iu;
+export function querAcompanhar(pergunta: string): boolean {
+  return String(pergunta ?? '')
+    .split('\n')
+    .some((l) => QUER_ACOMPANHAR.test(l));
+}
+/** A linha que fala de acompanhar e termina apontando para o que vem embaixo ("Pode acompanhar por aqui:", "…a situação por aqui: 👇"). */
+const APONTA_O_ACOMPANHAR = /(?<!\p{L})acompanh(?!amentos)\p{L}*[^\n]*(?::|👇)\s*$/iu;
+/** A opção que só abre a página do pedido ("Acompanhar pedido", "Ver o acompanhamento", "Ver o pedido no link"). */
+const OPCAO_DE_ACOMPANHAR = /^(?:(?:ver|abrir|acessar|olhar)\s+(?:o\s+|no\s+)?(?:acompanhamento|rastreio|link\s+(?:de|do)\s+acompanhamento|pedido\s+no\s+link)|acompanhar\s+(?:o\s+|meu\s+)?pedido)/iu;
+
+/**
+ * O LINK DE ACOMPANHAR QUE FALTA (a noite de 29/12/2026, ERR-2104): "Quero acompanhar meu pedido!" ouviu "Pode acompanhar por aqui:" e
+ * dois botões — sem link nenhum, porque a frase não diz "link" nem "cardápio" (a quarta frase que a lista de anúncios não conhecia).
+ * Aqui não é mais a frase que decide: com o link do pedido na mão (o pedidos_do_cliente devolveu nesta resposta) e nenhum endereço no
+ * texto, ele vai quando o CLIENTE pediu para acompanhar, quando a resposta oferece a opção que só abre a página, ou quando uma linha
+ * sobre acompanhar aponta para baixo e não tem nada embaixo. Quem não pediu não recebe o link por conta própria.
+ */
+export function porOLinkDeAcompanhar(texto: string, acompanhar: string | null | undefined, pergunta: string): string {
+  const t = String(texto ?? '');
+  const link = String(acompanhar ?? '').trim();
+  if (!/^https:\/\/\S+$/i.test(link) || TEM_ENDERECO.test(t)) return t;
+  const linhas = t.split('\n');
+  const deTexto = (l: string) => !!l.trim() && !OPC.test(l) && !REA.test(l);
+  const ultima = linhas.map((l, i) => (deTexto(l) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  if (ultima < 0) return t;
+  // "Para acompanhar o lanche, temos:" com a lista logo embaixo não aponta para link nenhum.
+  const solta = linhas.findIndex((l, i) => deTexto(l) && APONTA_O_ACOMPANHAR.test(l) && !CITA_O_CARDAPIO.test(l) && !LINK_DE_ANTES.test(l) && !deTexto(linhas[i + 1] ?? ''));
+  if (solta >= 0) linhas.splice(solta + 1, 0, link);
+  else if (querAcompanhar(pergunta) || opcoesDaLinhaOpcoes(t).some((o) => OPCAO_DE_ACOMPANHAR.test(o))) linhas.splice(ultima + 1, 0, '', 'Acompanhe por este link:', link);
+  else return t;
+  return linhas.join('\n');
+}
+
+/**
  * A resposta anuncia o link do CARDÁPIO ("Você pode ver as fotos e montar o pedido por este link:") sem endereço nenhum — a mesma
  * linha que o `porOLinkAnunciado` completaria (a de acompanhar o pedido não conta). A10 da 16ª rodada (04/12/2026): o modelo anunciou
  * o link sem chamar link_personalizado e o cliente recebeu a frase pendurada; quem chama busca o link para ele ir junto. Com o link de
@@ -1274,6 +1361,9 @@ function paginaDoLink(endereco: string): string | null {
     return null;
   }
 }
+
+/** A página de acompanhar o pedido (`/r/…`), no formato do `paginaDoLink`. */
+const PAGINA_DE_ACOMPANHAR = /^[^/]+\/r\/[^/?]+$/i;
 
 /** As páginas dos links que aparecem num texto (ou num JSON): o que o Regem devolveu à IA nesta conversa. */
 export function paginasDosLinks(...textos: unknown[]): Set<string> {
@@ -1321,7 +1411,7 @@ export function trocarLinkInventado(texto: string, conhecidas: Set<string>, cert
 }
 
 /** O cliente fala do link agora ("cadê o link?", "manda o cardápio de novo", "não abriu"): o link pode ir de novo. */
-const PEDE_O_LINK = /\blink\b|\bcard[aá]pio\b|\bsite\b|\bde\s+novo\b|\bn[aã]o\s+(?:chegou|apareceu|abriu|abre|veio)\b/iu;
+const PEDE_O_LINK = /\blink\b|\bcard[aá]pio\b|\bsite\b|\blogin\b|\bde\s+novo\b|\bn[aã]o\s+(?:chegou|apareceu|abriu|abre|veio)\b/iu;
 /** …depois de recusar o link, só pedindo o LINK mesmo ("manda o link de novo"): "quero ver o cardápio completo" é a lista. */
 const PEDE_O_LINK_DE_NOVO = /\blink\b|\bsite\b|\bde\s+novo\b/iu;
 /**
@@ -1364,16 +1454,18 @@ export function soCitaOLink(pergunta: string): boolean {
  * vai UMA vez" não segurou. O link que o atendente já mandou numa resposta desta conversa (`anteriores`, a memória) sai junto com a
  * frase que o repete (ela só servia para entregá-lo) e com a linha de chamada que termina em ":" logo acima ("Pelo cardápio
  * online:"). Fica quando o cliente fala de link ou de cardápio agora, e quando é a página de outra coisa (um produto, o
- * acompanhar). Se não sobrar nada além do link, vai como veio.
+ * acompanhar). Se não sobrar nada além do link, vai como veio. Quem pede de novo para acompanhar recebe o de acompanhar de novo
+ * (24/12/2026: "o link abaixo mostra onde ele está", sem o link — ERR-2104).
  */
 export function tirarLinkRepetido(texto: string, anteriores: string[], pergunta: string, perguntasAnteriores: string[] = []): string {
   const t = String(texto ?? '');
   if (!TEM_ENDERECO.test(t) || clientePedeOLink(pergunta, perguntasAnteriores)) return t;
+  const pedeParaAcompanhar = querAcompanhar(pergunta);
   const jaForam = new Set<string>();
   for (const r of anteriores)
     for (const m of String(r ?? '').matchAll(ENDERECO_NA_RESPOSTA)) {
       const p = paginaDoLink(m[0]);
-      if (p) jaForam.add(p);
+      if (p && !(pedeParaAcompanhar && PAGINA_DE_ACOMPANHAR.test(p))) jaForam.add(p);
     }
   if (!jaForam.size) return t;
   const repete = (frase: string) =>
@@ -1657,7 +1749,7 @@ export function prepararResposta(e: {
   let textoJuntoDaVoz = '';
   if (falar) {
     if (pediuEscrito || encurtada) textoJuntoDaVoz = semControle;
-    else if (url) textoJuntoDaVoz = `Nosso cardápio 👇 ${url}`;
+    else if (url) textoJuntoDaVoz = `${PAGINA_DE_ACOMPANHAR.test(paginaDoLink(url) ?? '') ? 'Acompanhe o pedido por aqui' : 'Nosso cardápio'} 👇 ${url}`;
     else if (opcoes.length) textoJuntoDaVoz = 'Escolha uma opção 👇';
     // As linhas do envio vão junto da voz (o `semControle` acima já as tem): o envio tira cada uma e manda o que ela pede.
     if (linhasDoEnvio.length && !(pediuEscrito || encurtada)) textoJuntoDaVoz = [textoJuntoDaVoz, ...linhasDoEnvio].filter(Boolean).join('\n');

@@ -41,6 +41,13 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
+  // .f104 (30/12/2026) — a rodada da .f103 (C23): "o link abre sem login?" virou "não consigo confirmar" e a equipe chamada à toa.
+  it('.f104: o link de acompanhar abre sem login, nos dois fluxos', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-30.f104').toBe(true);
+    for (const fluxo of ['1', '2'])
+      expect(instrucoesDoRobo({ loja: 'Burger da Praça' }, fluxo).texto).toContain('Ele abre direto no navegador, sem login, senha nem cadastro');
+  });
+
   // .f103 (29/12/2026, o dono) — "não podemos confundir os pontos de lá e os pontos do Regem"; o link que a loja ensinou (ERR-2086).
   it('.f103: os pontos de outro aplicativo são outra conta, e o link da resposta ensinada pode ir só naquele assunto', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-29.f103').toBe(true);

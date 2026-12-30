@@ -120,6 +120,19 @@ describe('link do cardápio separado do texto (para o botão)', () => {
     expect(separarLinkDoCardapio(texto, LOJA)).toEqual({ corpo, url: LOJA });
   });
 
+  // ERR-2104 (30/12/2026): o link de acompanhar que o Regem põe no fim vira o botão "Acompanhar pedido", com a frase falando dele.
+  it('o link de acompanhar posto pelo Regem: a frase passa a falar do botão', () => {
+    const PAGINA = LOJA.replace(/\/c\/.*$/, '/r/tok-142');
+    expect(separarLinkDoCardapio(`Está em produção.\n\nAcompanhe por este link:\n${PAGINA}`, LOJA)).toEqual({
+      corpo: 'Está em produção.\n\nAcompanhe pelo botão abaixo.',
+      url: PAGINA,
+    });
+    expect(separarLinkDoCardapio(`Está em produção.\n\nPode acompanhar por aqui:\n${PAGINA}`, LOJA)).toEqual({
+      corpo: 'Está em produção.\n\nPode acompanhar pelo botão abaixo.',
+      url: PAGINA,
+    });
+  });
+
   // B9 da 16ª rodada da avaliação (04/12/2026): "Se preferir, pode pedir pelo cardápio," com o botão embaixo — a vírgula que
   // apresentava o link no fim da linha sobrava. Só na linha do link: os dois-pontos de uma lista em outra linha ficam.
   it('a vírgula ou os dois-pontos que apresentavam o link no fim da linha saem; os da lista em outra linha ficam', () => {

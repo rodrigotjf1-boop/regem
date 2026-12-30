@@ -22,6 +22,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Quem pede para acompanhar o pedido sempre recebe o link (30/12; sem migration; instruções do atendente .f104) — SÓ DA NUVEM: vale com o deploy do merge, nada a
+  empacotar.** O toque em "Quero acompanhar meu pedido!" podia ouvir "Pode acompanhar por aqui:" sem link nenhum, e quem pedia de novo perdia o link por repetido
+  (ERR-2104). O atendente também sabe que a página abre sem login, e a correção que ele faz para si mesmo não vai mais ao cliente (ERR-2105).
+
 - **Delivery › WhatsApp: as conversas abrem na loja que usa a API oficial da Meta, mesmo com a conexão antiga do QR Code caída (29/12; sem migration; ERR-2102) — SÓ DA NUVEM:
   vale com o deploy do merge, nada a empacotar.** A tela dizia "WhatsApp não conectado" com o robô respondendo. A situação passa a seguir a forma que a loja usa; o servidor
   da loja repassa a pergunta à nuvem e volta junto.
