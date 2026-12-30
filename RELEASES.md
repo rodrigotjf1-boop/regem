@@ -22,6 +22,15 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **A ponte do chat 0.8.2: a página do iFood ou da 99 que não abriu é tentada de novo (30/12; sem migration; ERR-2103) — depois do `.exe` 1.30.24; a parte da
+  nuvem vale com o deploy do merge; a ponte nova chega ao PC da loja com o próximo `.exe`.** Quando a ponte abre com a internet da loja fora, a 0.8.1 fica com as
+  janelas do iFood e da 99 em branco até alguém fechar o programa, e as telas dizem "sem login". A **0.8.2** (`ponte-chat/`) tenta de novo sozinha, sem parar, e diz
+  que a página não abriu. **O `.zip` não leva a ponte**: ela vai no `.exe`, ou trocando só a pasta `C:\regem-edge\ponte\resources\app` no PC da ponte (o mesmo
+  Electron 45.8.2), com o dono. O `.exe` também leva a linha nova do ícone "Regem neste PC" (`backend/edge/bandeja/RegemEstacao.cs`: "iFood nao abriu").
+  **Na nuvem, sem nada a empacotar:** Atendimento, Equipamentos e o aviso ao gerente dizem "a página não abriu" quando a ponte nova informa. Com a ponte de hoje, o
+  "sem login" passa a dizer também o que fazer com a janela em branco: no ícone da ponte, com o botão direito, "Sair da ponte", e abrir de novo pelo atalho. A ponte
+  antiga funciona com a nuvem nova, e a nova com a nuvem antiga.
+
 - **O aplicativo não finaliza mais a entrega que a loja ainda tem de receber (pergunta do dono, 30/12; sem migration; ERR-2110) — depois do `.exe` 1.30.24.**
   **Da nuvem, vale com o deploy do merge:** (1) quando o iFood, a Anota AI, a 99 ou o Cardápio Web dá a entrega por terminada e o cliente pagava na porta, o pedido fica
   "Entregue · conferir" até o atendente finalizar com a forma, e o caixa de entregas não fecha sem ele. O pago, o sem custo e o que o entregador do aplicativo levou seguem finalizando

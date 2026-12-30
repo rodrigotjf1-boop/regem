@@ -629,6 +629,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
     <button type="button" data-ponte="ok" aria-pressed="true">ligada</button>
     <button type="button" data-ponte="caiu" aria-pressed="false">sem sinal</button>
     <button type="button" data-ponte="mudo" aria-pressed="false">não envia</button>
+    <button type="button" data-ponte="nao-abriu" aria-pressed="false">a página não abriu</button>
     <span>Licença (versão 9):</span>
     <button type="button" data-licenca="teste" aria-pressed="true">teste grátis</button>
     <button type="button" data-licenca="urgente" aria-pressed="false">perto do fim</button>
@@ -713,6 +714,8 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
         <p class="det" id="ponte-det" hidden></p>
         <p class="det" id="chat-ajuda" hidden>O chat oficial do iFood abre sozinho nesta tela — o botão dele fica no canto. "Esconder" vale para este computador. Na primeira vez, cada computador autoriza com um usuário Dono ou Administrador do iFood. As mensagens dele não entram na fila: o iFood não as entrega a sistemas.</p>
         <div class="faixa caiu" id="faixa-ponte" role="alert" hidden><span class="selo crit">⚠️ Ponte do chat sem sinal</span><span class="txt" id="ponte-txt"></span></div>
+        <!-- Versão 20: a página do iFood que não abriu no PC da ponte — não é o login, e a ponte tenta de novo sozinha. -->
+        <div class="faixa caiu" id="faixa-nao-abriu" role="alert" hidden><span class="selo crit">⚠️ A página do iFood não abriu</span><span class="txt">O que o Regem manda no chat (saiu para entrega, entregador chegando) espera a ponte voltar; o que passar de 30 min não sai mais. A página do iFood não abriu no PC da ponte. Não é o login: a ponte tenta de novo sozinha. Se demorar, feche e abra o programa: ícone da ponte perto do relógio › Sair da ponte, e abra de novo o Regem Ponte do chat pelo atalho da Área de trabalho. · 99 pela ponte do CX-DELIVERY</span></div>
         <!-- Versão 19: a ponte ligada e logada que lê o cliente e não envia nada — uma faixa por canal. -->
         <div class="faixa caiu" data-mudo role="alert" hidden><span class="txt"><b>⚠️ O chat do iFood não está enviando há 1 h.</b> O que o Regem escreve não chega ao cliente: responda pelo Gestor de Pedidos do iFood. As conversas sem resposta entram nesta fila.</span></div>
         <div class="faixa caiu" data-mudo role="alert" hidden><span class="txt"><b>⚠️ O chat da 99 não está enviando há 12 min.</b> O que o Regem escreve não chega ao cliente: responda pelo portal da 99. As conversas sem resposta entram nesta fila. Há uma janela da 99 aberta na frente do chat ("Avisos importantes da 99"). Para voltar, no PC da ponte: ícone da ponte perto do relógio › Abrir a 99 (conta principal), e feche a janela que ficou aberta.</span></div>
@@ -1210,7 +1213,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
 
 <!-- ============ NOTAS ============ -->
 <section id="v-notas" hidden class="notas" aria-label="Notas do protótipo">
-  <div class="trilha">Notas do protótipo · 02/11/2026 · versão 19 em 25/12/2026</div>
+  <div class="trilha">Notas do protótipo · 02/11/2026 · versão 20 em 30/12/2026</div>
   <h1>Atendimento: o que cada parte faz</h1>
 
   <div class="cartao">
@@ -1267,6 +1270,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
       <li><b>Regras que protegem a conta:</b> nunca telefone, WhatsApp, Instagram ou link no chat (o Regem barra também na mensagem da equipe); a conversa não entra em campanha; "Pausar a ponte" para tudo na hora.</li>
       <li><b>Sem a ponte</b> (PC desligado, sessão caiu): a faixa do topo avisa, o gerente recebe o aviso e o chat oficial do iFood continua no botão.</li>
       <li><b>A ponte ligada que não envia</b> (versão 19, 25/12/2026): quando 3 mensagens de 2 conversas não saem em 2 horas, a tela mostra uma faixa por canal, o gerente e a DMS são avisados, o robô deixa de responder por ali e as conversas sem resposta entram na fila. Volta sozinho quando uma mensagem sai. De 09 a 24/12 o iFood ficou assim sem ninguém saber: ele tinha trocado a tela do pedido.</li>
+      <li><b>A página que não abriu</b> (versão 20, 30/12/2026): a ponte aberta sem internet ficava com a janela em branco, e a tela dizia "sem login". Agora a ponte tenta de novo sozinha, e a faixa diz que a página não abriu, que não é o login e o que fazer se demorar. "Entre no iFood" só aparece quando a página está aberta e o login é que falta.</li>
       <li><b>Teste da etapa 0 (04/11):</b> o Gestor do iFood e o portal da 99 abrem e continuam logados dentro do programa de teste, mesmo depois de fechar e abrir. O chat do iFood roda sobre o Sendbird; o portal da 99 tem um botão de chat no pedido selecionado, que abre uma janelinha (visto pelo dono). Falta o teste com um pedido de verdade: como a mensagem chega e como a resposta sai.</li>
     </ul>
   </div>
@@ -2651,10 +2655,11 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
   // Versão 9: ligada = um selo na linha do topo (os detalhes a um clique); sem sinal = o aviso à vista, embaixo da linha.
   // Versão 19: ligada e sem enviar = o selo continua (ela está ligada) e uma faixa por canal que não envia.
   function desenharFaixa() {
-    const ok = ponte !== 'caiu';
+    const ok = ponte !== 'caiu' && ponte !== 'nao-abriu';
     document.querySelectorAll('[data-mudo]').forEach((f) => { f.hidden = ponte !== 'mudo'; });
     $('#ponte-selo').hidden = !ok;
-    $('#faixa-ponte').hidden = ok;
+    $('#faixa-ponte').hidden = ponte !== 'caiu';
+    $('#faixa-nao-abriu').hidden = ponte !== 'nao-abriu';
     if (!ok) { $('#ponte-det').hidden = true; $('#ponte-selo').setAttribute('aria-expanded', 'false'); }
     $('#ponte-det').innerHTML = 'As conversas do iFood e da 99 entram aqui pela ponte do <b>CX-DELIVERY</b> · reserva do iFood: Servidor da loja · última mensagem há 1 min';
     $('#ponte-txt').innerHTML = 'Desde 20:14: o CX-DELIVERY parou e a reserva (Servidor da loja) está sem o iFood aberto. Mensagens novas do iFood e da 99 não chegam e as respostas ficam esperando. O gerente foi avisado.';

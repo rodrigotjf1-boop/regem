@@ -214,6 +214,8 @@ table.eq td .sub{display:block;color:var(--ink-2);font-size:12.5px}
 .plat-sim{border:2px dashed var(--line-2);border-radius:10px;padding:14px;min-height:150px;display:grid;place-items:center;text-align:center;color:var(--ink-2);font-size:14px;overflow-wrap:anywhere}
 .plat-sim .entrar{display:grid;gap:6px;width:min(280px,100%);text-align:left}
 .plat-sim .entrar span{border:1px solid var(--line-2);border-radius:8px;padding:7px 10px;background:var(--card)}
+.plat-sim .nao-abriu{display:grid;gap:8px;width:min(460px,100%);text-align:left;color:var(--ink)}
+.plat-sim .nao-abriu b{font-size:19px;line-height:1.25}
 .abas-plat{display:flex;flex-wrap:wrap;gap:6px}
 .abas-plat span{border:1px solid var(--line-2);border-radius:8px;padding:4px 12px;font-weight:700;font-size:13.5px}
 .abas-plat span.sel{background:var(--navy);color:var(--on-navy);border-color:var(--navy)}
@@ -317,6 +319,7 @@ table.eq td .sub{display:block;color:var(--ink-2);font-size:12.5px}
 <section class="peca" id="p7" aria-labelledby="t7">
   <div class="rotulo"><span class="parte">Ponte do chat · 04/11/2026</span><h2 id="t7">6. A ponte do chat do iFood e da 99: em qual PC está cada programa</h2></div>
   <p class="nota">A ponte é um programa do "Regem neste PC" com o Gestor do iFood e o portal da 99 abertos dentro; as conversas aparecem na tela Atendimento (protótipo da Central, versão 3). Ela roda no PC do delivery, no servidor ou nos dois: todas leem, só a principal envia, e a reserva assume sozinha. O Regem acha sozinho onde está cada uma; a loja também pode informar onde o iFood e a 99 ficam abertos. A 99 aceita um login só (o iFood aceita vários): a ponte da 99 é a sessão da própria loja, no PC do delivery, sem reserva.</p>
+  <p class="nota"><b>30/12/2026 · a página que não abriu:</b> a ponte aberta com a internet fora ficava com a janela em branco até alguém fechar o programa, e as telas diziam "sem login". Agora ela tenta de novo sozinha, sem parar, e cada tela diz que a página não abriu e que não é o login. Entrar de novo só aparece quando a página está aberta e o login é que falta.</p>
   <div class="estados" id="e7" role="group" aria-label="O que ver na ponte do chat">
     <button type="button" data-e="pcs" aria-pressed="true">Equipamentos por PC</button>
     <button type="button" data-e="avisos" aria-pressed="false">Com avisos</button>
@@ -324,6 +327,7 @@ table.eq td .sub{display:block;color:var(--ink-2);font-size:12.5px}
     <button type="button" data-e="icone" aria-pressed="false">O ícone do Regem</button>
     <button type="button" data-e="janela" aria-pressed="false">A janela da ponte</button>
     <button type="button" data-e="login" aria-pressed="false">O iFood pediu login</button>
+    <button type="button" data-e="nao-abriu" aria-pressed="false">A página não abriu</button>
   </div>
   <div id="p7-corpo" style="min-width:0;display:grid;gap:14px"></div>
 </section>
@@ -621,6 +625,13 @@ table.eq td .sub{display:block;color:var(--ink-2);font-size:12.5px}
         <div class="it"><div><div class="t">Informado à mão</div><div class="n">iFood no navegador</div><div class="d">anotado por Ana em 04/11 · aba do navegador o Regem não enxerga sozinho</div></div><div class="lado-d"><span class="pill neutro">informado</span></div></div>
       </div>
     </div>`;
+  // 30/12/2026: a página que não abriu, nas telas que mostram a ponte — nenhuma manda entrar com o login
+  const NAS_OUTRAS_TELAS = `<div class="cartao"><header><h3>O que as outras telas dizem</h3></header>
+      <p class="nota">Configurações › Equipamentos:</p>
+      <div class="itens">${itPonte('principal', 'não abriu', 'não abriu', '<span class="pill aviso">a página não abriu</span>', 'A página do iFood e da 99 não abriu (não é o login): a ponte tenta de novo sozinha')}</div>
+      <p class="nota">O ícone "Regem neste PC": <b>Ponte do chat: iFood não abriu</b>.</p>
+      <p class="nota">Atendimento: a faixa do topo diz que a página não abriu (protótipo da Central, versão 20).</p>
+      <p class="nota">O gerente recebe: <b>chat do iFood sem resposta: a página do iFood não abriu na ponte do chat</b>, com o que fazer se demorar — no ícone da ponte, com o botão direito, "Sair da ponte", e abrir de novo o "Regem Ponte do chat" pelo atalho da Área de trabalho.</p></div>`;
   const telaEq = (miolo) => `<div class="tela"><div class="cab"><b>Configurações › Equipamentos &amp; apps</b><span>Mister Burguer · loja</span></div><div class="corpo">${miolo}</div></div>`;
   function p7(e) {
     let html = '';
@@ -645,17 +656,21 @@ table.eq td .sub{display:block;color:var(--ink-2);font-size:12.5px}
           <li>Num PC sem a ponte, o item vira "Instalar a ponte do chat".</li></ul></div></div>`;
     } else {
       const login = e === 'login';
+      const fechada = e === 'nao-abriu'; // 30/12/2026: a página do portal não abriu neste PC — não é falta de login
       html = `<div class="janela"><div class="tit">Regem · Ponte do chat <span>CX-DELIVERY · principal</span></div><div class="corpo">
           ${login ? '<div class="faixa aviso"><p><b>O iFood pediu para entrar de novo.</b> Entre aqui embaixo. Enquanto isso, a reserva (SERVIDOR-MB) responde o chat do iFood e o gerente foi avisado.</p></div>' : ''}
-          <div class="bloco"><h3>Ponte do chat <span class="pill ${login ? 'aviso' : 'ok'}">${login ? 'iFood sem login' : 'principal'}</span></h3>
-            <dl class="pares"><dt>Regem</dt><dd>conectado · Mister Burguer</dd><dt>iFood</dt><dd>${login ? 'pediu para entrar de novo' : 'logado · 3 conversas hoje · última há 1 min'}</dd><dt>99Food</dt><dd>logado · 1 conversa hoje</dd><dt>Robô</dt><dd>respondendo sozinho · 7 respostas hoje · 2 casos na fila</dd></dl>
-            <div class="acoes"><button type="button" class="btn">Pausar a ponte</button><button type="button" class="btn">Abrir o Atendimento</button></div></div>
+          ${fechada ? '<div class="faixa aviso"><p><b>A página do iFood não abriu neste PC: o site não respondeu.</b> Não é o login: a ponte tenta de novo sozinha. Para tentar já, clique em "Abrir o iFood".</p></div>' : ''}
+          <div class="bloco"><h3>Ponte do chat <span class="pill ${login || fechada ? 'aviso' : 'ok'}">${login ? 'iFood sem login' : fechada ? 'iFood não abriu' : 'principal'}</span></h3>
+            <dl class="pares"><dt>Regem</dt><dd>conectado · Mister Burguer</dd><dt>iFood</dt><dd>${login ? 'pediu para entrar de novo' : fechada ? 'não abriu (o site não respondeu)' : 'logado · 3 conversas hoje · última há 1 min'}</dd><dt>99Food</dt><dd>${fechada ? 'não abriu (o site não respondeu)' : 'logado · 1 conversa hoje'}</dd><dt>Robô</dt><dd>${fechada ? 'espera o chat voltar' : 'respondendo sozinho · 7 respostas hoje · 2 casos na fila'}</dd></dl>
+            <div class="acoes">${fechada ? '<button type="button" class="btn pri">Abrir o iFood</button><button type="button" class="btn">Abrir a 99</button>' : ''}<button type="button" class="btn">Pausar a ponte</button><button type="button" class="btn">Abrir o Atendimento</button></div></div>
           <div class="bloco"><h3>As plataformas</h3><div class="abas-plat" aria-hidden="true"><span class="sel">iFood</span><span>99Food</span></div>
             <div class="plat-sim">${login
               ? '<div class="entrar"><b>Entrar no Gestor de Pedidos</b><span>E-mail</span><span>Senha</span><span style="text-align:center;font-weight:700">Continuar</span><small>É a página do próprio iFood. A senha fica só neste PC; o Regem não recebe.</small></div>'
+              : fechada
+                ? '<div class="nao-abriu"><b>O iFood não abriu neste computador</b><span>Motivo: o site não respondeu.</span><span>O programa tenta de novo sozinho, sem parar, até abrir.</span><span>Não é o login: não precisa entrar de novo nem fechar esta janela.</span></div>'
               : 'Gestor de Pedidos do iFood: a página do próprio iFood, aberta aqui dentro. A ponte só lê as mensagens e digita as respostas nela.'}</div>
             <p class="nota" style="font-size:13px">Fechar a janela deixa a ponte rodando perto do relógio; ela abre sozinha quando o Windows liga.</p></div>
-        </div></div>`;
+        </div></div>${fechada ? NAS_OUTRAS_TELAS : ''}`;
     }
     $('#p7-corpo').innerHTML = html;
   }

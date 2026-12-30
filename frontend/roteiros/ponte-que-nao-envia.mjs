@@ -4,6 +4,7 @@
 //    a conversa sem resposta; na 99, a janela que ficou aberta na frente do chat e como fechá-la no PC da ponte;
 //  • o caso aberto com o aviso de que o app do entregador não dá sinal, antes do "Avisar o entregador";
 //  • nenhuma barra para o lado, nada esmagado nem fora da janela, com as duas faixas e com o caso aberto.
+//  • a página do iFood que não abriu no PC da ponte (ERR-2103): a faixa diz que não é o login e o que fazer.
 // Numa largura só: o canal sem PC respondendo fica só com a faixa "sem sinal" (a causa é essa); o servidor antigo, sem a lista,
 // não mostra nada; a janela da 99 sem o nome dela; o app do entregador aberto não mostra o aviso; e o que a tela diz depois de
 // avisar, com o app aberto e com ele fechado.
@@ -87,6 +88,14 @@ const FRASE = {
     '⚠️ O chat do iFood não está enviando há 1 h. O que o Regem escreve não chega ao cliente: responda pelo Gestor de Pedidos do iFood. As conversas sem resposta entram nesta fila.',
   '99food': `⚠️ O chat da 99 não está enviando há 12 min. O que o Regem escreve não chega ao cliente: responda pelo portal da 99. As conversas sem resposta entram nesta fila. Há uma janela da 99 aberta na frente do chat ("Avisos importantes da 99"). Para voltar, ${NO_PC}.`,
 };
+const REABRIR = 'ícone da ponte perto do relógio › Sair da ponte, e abra de novo o Regem Ponte do chat pelo atalho da Área de trabalho';
+const ESPERA = 'O que o Regem manda no chat (saiu para entrega, entregador chegando) espera a ponte voltar; o que passar de 30 min não sai mais.';
+/** A faixa do canal que nenhum PC responde. Aqui, com a 99 respondendo por outro PC. */
+const semPc = (o = {}) => ({ canais: { ifood: { responde: null, reservas: [], lendo: [], ...o }, '99food': PONTE.canais['99food'] }, mudos: [] });
+const FRASE_SEM_PC = {
+  naoAbriu: `⚠️ A página do iFood não abriu ${ESPERA} A página do iFood não abriu no PC da ponte. Não é o login: a ponte tenta de novo sozinha. Se demorar, feche e abra o programa: ${REABRIR}. · 99 pela ponte do PC do servidor`,
+  semSinal: `⚠️ Ponte do chat sem sinal no iFood ${ESPERA} No PC da ponte, abra o programa Regem · Ponte do chat e entre no iFood. Janela em branco não é falta de login: ${REABRIR}. · 99 pela ponte do PC do servidor`,
+};
 const APP_FECHADO = '⚠️ O app dele não dá sinal há mais de 10 minutos: ele pode não ver o aviso. Se for urgente, ligue para ele.';
 
 const limpo = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -168,6 +177,21 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
     await ctx.close();
   }
 
+  // O iFood sem PC respondendo: a página que não abriu e, no lugar dela, a falta de sinal ou de login (os dois textos inteiros).
+  for (const w of larguras) {
+    for (const [qual, ponte] of [['naoAbriu', semPc({ naoAbriu: true })], ['semSinal', semPc()]]) {
+      const { ctx, page, erros } = await abrir(w, 900, { ponte });
+      const faixa = page.locator('[data-ponte="sem-sinal"]');
+      await faixa.waitFor({ timeout: 15000 });
+      const dito = limpo(await faixa.innerText());
+      ok(dito === FRASE_SEM_PC[qual], `${w}px · a faixa do iFood sem PC (${qual}), inteira (${umaLinha(dito, 500)})`);
+      const achados = await medir(page);
+      ok(achados.length === 0, `${w}px · ${qual}: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
+      if (w === 390 || w === 1440) await faixa.screenshot({ path: arquivoFoto(`ponte-sem-pc-${qual}-${w}.png`) });
+      ok(erros.length === 0, `${w}px · ${qual}: nenhum erro de script${erroDe(erros)}`);
+      await ctx.close();
+    }
+  }
   // O canal sem PC respondendo: a causa é essa, e a faixa dele já diz o que fazer — a de "não está enviando" fica só com o outro.
   {
     const { ctx, page, mudo } = await abrir(1280, 900, {

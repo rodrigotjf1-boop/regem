@@ -29,8 +29,13 @@ const montar = () => {
   const dbg = depuradorFalso();
   const d = new Diagnostico(null, 'sal', { gravar: false });
   const erros = [];
-  const leitor = ligarLeitor({ debugger: dbg }, { aoChegar() {}, diagnostico: d, registrarErro: (s) => erros.push(s) });
-  return { dbg, d, erros, leitor };
+  const viradas = [];
+  const chegaram = [];
+  const leitor = ligarLeitor(
+    { debugger: dbg },
+    { aoChegar: (m) => chegaram.push(m.texto), aoMudarChat: () => viradas.push(leitor.chatAberto()), diagnostico: d, registrarErro: (s) => erros.push(s) },
+  );
+  return { dbg, d, erros, leitor, viradas, chegaram };
 };
 const umInstante = () => new Promise((r) => setImmediate(r));
 const RENOVAR = 'https://order-manager-api.ifood.com.br/orderManager/v1.0/oauth/token/refresh';
@@ -82,6 +87,30 @@ test('a recusa do iFood aparece como resposta COM o status; a resposta boa segue
   assert.equal(boa.ev, 'resposta');
   assert.equal('status' in boa, false);
   assert.ok(!JSON.stringify(d.ultimos).includes('segredo-que-nao-pode-ir-ao-arquivo'), 'o token nunca vai para o arquivo');
+});
+
+test('a página nova apaga o chat da anterior: o navegador não avisa que ele fechou, e a ponte seguia "logada" (ERR-2103)', () => {
+  const { dbg, leitor, viradas, chegaram } = montar();
+  const CHAT = 'wss://ws-x.sendbird.com/?p=JS';
+  const fala = (n) => ({
+    response: {
+      payloadData: `MESG${JSON.stringify({ msg_id: n, channel_url: 'sendbird_gc_cm_11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222', message: `fala ${n}`, user: { name: 'Cliente', metadata: { type: 'CUSTOMER' } }, ts: 1 })}`,
+    },
+  });
+  dbg.emitir('Network.webSocketCreated', { requestId: 'w1', url: CHAT });
+  assert.equal(leitor.chatAberto(), true);
+  leitor.esquecerConexoes(); // a página trocou: nenhum "webSocketClosed" chega da de antes
+  assert.equal(leitor.chatAberto(), false);
+  leitor.esquecerConexoes(); // outra página, ainda sem chat: nada mudou, nada a avisar
+  assert.deepEqual(viradas, [true, false]);
+  // a página nova abre o chat dela e a leitura segue, sem repetir nem perder mensagem
+  dbg.emitir('Network.webSocketCreated', { requestId: 'w2', url: CHAT });
+  assert.equal(leitor.chatAberto(), true);
+  dbg.emitir('Network.webSocketFrameReceived', { requestId: 'w2', ...fala(7) });
+  dbg.emitir('Network.webSocketFrameReceived', { requestId: 'w2', ...fala(7) });
+  assert.deepEqual(chegaram, ['fala 7']);
+  dbg.emitir('Network.webSocketClosed', { requestId: 'w2' });
+  assert.deepEqual(viradas, [true, false, true, false]);
 });
 
 test('a página que troca de tela cancela a chamada: fica anotada como cancelada; o que não interessa ao diagnóstico não é anotado', () => {

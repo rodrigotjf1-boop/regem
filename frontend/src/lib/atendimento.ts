@@ -138,8 +138,11 @@ export type SituacaoDaPonte =
       ligada: true;
       /** As pontes cadastradas da loja (pareadas ou não): 0 = nenhum PC cadastrado como ponte. */
       pontes: number;
-      /** `lendo` (4a, a 99): as pontes que leem o chat do canal, mas ainda não enviam por ele (servidor antigo: não vem). */
-      canais: Partial<Record<'ifood' | '99food', { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo?: string[] }>>;
+      /**
+       * `lendo` (4a, a 99): as pontes que leem o chat do canal, mas ainda não enviam por ele (servidor antigo: não vem).
+       * `naoAbriu`: a página do canal não abriu em nenhum PC que dá sinal — não é falta de login (ERR-2103).
+       */
+      canais: Partial<Record<'ifood' | '99food', { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo?: string[]; naoAbriu?: boolean }>>;
       /** As pontes pausadas no PC (mig 368), com sinal: não respondem nem são reserva. Servidor antigo: não vem. */
       pausadas?: string[];
       /** Quantas conversas da 99 têm mensagem esperando o chat voltar (ERR-556). Servidor antigo: não vem. */

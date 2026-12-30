@@ -185,6 +185,28 @@ test('a escuta: lê o polling, uma vez por mensagem, com o cliente e o pedido da
   assert.deepEqual(chegaram[2].pedido, { externo: PEDIDO, numero: '900002', cliente99: CLIENTE });
 });
 
+test('a página nova só vale como logada depois de conversar com a 99; a resposta atrasada da anterior entrega a mensagem e só (ERR-2103)', async () => {
+  const dbg = depuradorFalso();
+  const chegaram = [];
+  const viradas = [];
+  let t = 1000;
+  const l = ligarLeitor99({ debugger: dbg }, { aoChegar: (m) => chegaram.push(m.texto), aoMudar: () => viradas.push(l.ultimoPolling()), env: {}, agora: () => t });
+  l.esquecerConexoes(); // a 1ª página: nada a esquecer nem a avisar
+  await responder(dbg, POLL, polling([]));
+  assert.deepEqual(viradas, [1000]);
+  // a página trocou com uma resposta da anterior ainda voltando
+  dbg.corpos.set('velha', polling([texto(4, CLIENTE, 'Cadê meu pedido?')]));
+  dbg.emitir('Network.responseReceived', { requestId: 'velha', type: 'XHR', response: { url: POLL, mimeType: 'text/plain' } });
+  dbg.emitir('Network.loadingFinished', { requestId: 'velha' });
+  t = 2000;
+  l.esquecerConexoes();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([l.ultimoPolling(), chegaram], [0, ['Cadê meu pedido?']]);
+  t = 3000;
+  await responder(dbg, POLL, polling([]));
+  assert.deepEqual([l.ultimoPolling(), viradas], [3000, [1000, 0, 3000]]);
+});
+
 test('a escuta: sem saber quem é a loja, não leva nada (a fala da loja viraria caso de cliente)', async () => {
   const dbg = depuradorFalso();
   const chegaram = [];

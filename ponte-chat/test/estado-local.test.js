@@ -79,6 +79,40 @@ test('cada situação dá a faixa com o que fazer agora', () => {
   assert.equal(par(um, 'Último aviso'), '14:00 ponte pausada neste PC');
 });
 
+test('a página que não abriu (0.8.2 — ERR-2103): a janela diz o motivo e que NÃO é o login; abrindo, espera sem acusar', () => {
+  const naoAbriu = { estado: 'nao_abriu', motivo: 'sem_internet', codigo: -106, haMs: 9000, tentativas: 4 };
+  const v = local.paraAJanela(base({ logadoNoIfood: false }, { paginaIfood: naoAbriu }));
+  assert.deepEqual(v.selo, { tom: 'aviso', texto: 'iFood não abriu' });
+  assert.deepEqual(v.faixa, {
+    tom: 'aviso',
+    texto: 'A página do iFood não abriu neste PC: sem internet. Não é o login: a ponte tenta de novo sozinha. Para tentar já, clique em "Abrir o iFood".',
+    acao: 'abrir-ifood',
+  });
+  assert.equal(par(v, 'iFood'), 'não abriu (sem internet)');
+  assert.ok(botoes(v).includes('Abrir o iFood')); // o botão que a faixa cita
+  // sem a nuvem (a internet caiu), a faixa também aparece: é a mesma causa
+  const semNuvem = local.paraAJanela(base({ logadoNoIfood: false, nuvem: 'rede' }, { paginaIfood: naoAbriu }));
+  assert.deepEqual([semNuvem.selo.texto, semNuvem.faixa.acao], ['sem a nuvem', 'abrir-ifood']);
+  // os primeiros segundos: nem "sem login", nem faixa
+  const abrindo = local.paraAJanela(base({ logadoNoIfood: false }, { paginaIfood: { estado: 'abrindo', motivo: null } }));
+  assert.deepEqual([abrindo.selo, abrindo.faixa, par(abrindo, 'iFood')], [{ tom: 'neutro', texto: 'abrindo o iFood' }, null, 'abrindo a página…']);
+  // aberta e sem o chat: aí é o login, como sempre
+  const login = local.paraAJanela(base({ logadoNoIfood: false }, { paginaIfood: { estado: 'aberta', motivo: null } }));
+  assert.deepEqual([login.selo.texto, par(login, 'iFood')], ['iFood sem login', 'sem login']);
+  // a 99, com o iFood certo
+  const da99 = local.paraAJanela(base({}, { usar99: true, pagina99: { estado: 'nao_abriu', motivo: 'em_branco' } }));
+  assert.equal(da99.faixa.acao, 'abrir-99');
+  assert.match(da99.faixa.texto, /^A página da 99 não abriu neste PC: ficou em branco\. Não é o login: .*clique em "Abrir a 99"\.$/);
+  assert.equal(par(da99, '99Food'), 'não abriu (ficou em branco)');
+  const abrindo99 = local.paraAJanela(base({}, { usar99: true, pagina99: { estado: 'abrindo', motivo: null } }));
+  assert.deepEqual([abrindo99.faixa, par(abrindo99, '99Food')], [null, 'abrindo a página…']);
+  // no arquivo que o ícone do Regem lê: dentro de cada plataforma, só o estado e o motivo; aberta = null
+  const r = base({ logadoNoIfood: false }, { paginaIfood: naoAbriu, pagina99: { estado: 'aberta', motivo: null } });
+  assert.deepEqual([r.ifood, r.n99.pagina], [{ logado: false, pagina: { estado: 'nao_abriu', motivo: 'sem_internet' } }, null]);
+  // logado manda: a página que estava sendo tentada e voltou não deixa o aviso para trás
+  assert.equal(local.paraAJanela(base({}, { paginaIfood: naoAbriu })).faixa, null);
+});
+
 test('a 99 (4a): não lida, sem login (faixa com a CONTA PRINCIPAL — 0.7.3) e lendo; o botão de parar só com ela escolhida', () => {
   const nao = local.paraAJanela(base());
   assert.match(par(nao, '99Food'), /^não é lida neste PC/);
@@ -115,6 +149,8 @@ test('a 99 respondendo (4b): a linha diz que lê e responde (com o papel), a fil
   assert.ok(main.includes("label: 'Responder pela 99 neste PC'"));
   const tela = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'lib', 'ponte-do-chat.ts'), 'utf8');
   assert.ok(tela.includes('ícone da ponte perto do relógio › Responder pela 99 neste PC'));
+  // … e, com a página que não abriu, o "Sair da ponte" do mesmo menu (ERR-2103)
+  assert.ok(main.includes("label: 'Sair da ponte'") && tela.includes('ícone da ponte perto do relógio › Sair da ponte'));
 });
 
 test('o arquivo do ícone do Regem: gravado de uma vez, no nome combinado; o endereço do Atendimento', () => {

@@ -5,7 +5,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { exigirBooleano } from '../../common/exigir';
 import { caixaNaFrente, chatsMudos } from './canal-mudo';
-import { CANAIS, CanalDaPonte, quemResponde, type PonteCandidata, VIVA_POR_MS } from './lideranca';
+import { CANAIS, CanalDaPonte, PAGINA_NAO_ABRIU, quemResponde, type PonteCandidata, VIVA_POR_MS } from './lideranca';
 import { MotivoDoAviso, TEXTO_MAX, TEXTO_PADRAO, temContatoProibido } from './texto-do-chat';
 import { MODOS_DO_ROBO_NO_CHAT, type ModoDoRoboNoChat, modoDaLinha } from './robo-do-chat';
 import { chaveSql } from './casos-do-chat';
@@ -117,6 +117,8 @@ export class AjustesDaPonteService {
              coalesce((cp.plataformas -> 'ifood' ->> 'logado')::boolean, false) as "ifood",
              coalesce((cp.plataformas -> '99food' ->> 'logado')::boolean, false) as "n99",
              coalesce((cp.plataformas -> '99food' ->> 'lendo')::boolean, false) as "n99Lendo",
+             coalesce(cp.plataformas -> 'ifood' ->> 'pagina' = ${PAGINA_NAO_ABRIU}, false) as "ifoodNaoAbriu",
+             coalesce(cp.plataformas -> '99food' ->> 'pagina' = ${PAGINA_NAO_ABRIU}, false) as "n99NaoAbriu",
              e.created_at as "criadaEm", cp.pausada_em as "pausadaEm",
              coalesce(cp.visto_em > now() - make_interval(secs => ${VIVA_POR_MS / 1000}), false) as viva
         from equipamento e
@@ -294,7 +296,9 @@ export class AjustesDaPonteService {
     const agora = Date.now();
     // `lendo` (4a): as pontes vivas que só LEEM o chat do canal (a 99, enquanto o envio por ela não chega) — o que o
     // cliente escreve entra aqui, mas a resposta é pelo portal da plataforma
-    const canais: Record<string, { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo: string[] }> = {};
+    // `naoAbriu` (ERR-2103): a página do canal não abriu em nenhum PC que dá sinal — a faixa não manda entrar com o login (com
+    // algum deles na tela de login, é ali que se resolve). Só vem quando é o caso
+    const canais: Record<string, { responde: { nome: string; maquina: string | null } | null; reservas: string[]; lendo: string[]; naoAbriu?: true }> = {};
     for (const c of CANAIS.filter((x) => conectados.includes(x))) {
       const candidatas: PonteCandidata[] = pontes.map((p) => ({
         id: p.id,
@@ -306,12 +310,14 @@ export class AjustesDaPonteService {
       const quem = quemResponde(candidatas, agora);
       const vivas = new Set(candidatas.filter((x) => x.logada && agora - x.vistoEm <= VIVA_POR_MS).map((x) => x.id));
       const p = pontes.find((x) => x.id === quem);
+      const semChat = pontes.filter((x) => x.viva === true && !x.pausadaEm && !vivas.has(x.id));
       canais[c] = {
         responde: p ? { nome: p.nome, maquina: p.maquina ?? null } : null,
         reservas: pontes.filter((x) => vivas.has(x.id) && x.id !== quem).map((x) => x.nome),
         lendo: pontes
           .filter((x) => c === '99food' && x.n99Lendo === true && !x.pausadaEm && x.viva === true && !vivas.has(x.id))
           .map((x) => x.nome as string),
+        ...(semChat.length && semChat.every((x) => (c === 'ifood' ? x.ifoodNaoAbriu : x.n99NaoAbriu) === true) ? { naoAbriu: true as const } : {}),
       };
     }
     const [ult] = linhas(await this.db.execute(sql`

@@ -157,6 +157,24 @@ try {
     });
   }
 
+  // ERR-2103 (29/12/2026) — a página do iFood que não abriu na ponte aparecia como "sem login", e a loja ia entrar de novo.
+  caso('ERR-2103: a página que não abriu não é falta de login, no cartão, no selo e no que fazer', () => {
+    const ponte = (o) => ({ id: 'pc1', nome: 'Ponte', tipo: 'ponte_chat', ativo: true, pareado: true, ponte: { vistoEm: agora, viva: true, ligada: true, logado: {}, hoje: {}, ...o } });
+    const fechada = ponte({ canais: { ifood: 'fora', '99food': 'fora' }, naoAbriu: ['ifood', '99food'] });
+    assert.equal(E.loginsDaPonte(fechada.ponte), 'iFood não abriu · 99 não abriu');
+    assert.deepEqual(E.seloDe(fechada, {}, [fechada]), { tom: 'aviso', rotulo: 'a página não abriu' });
+    assert.equal(E.detalheDaPonte(fechada.ponte), 'A página do iFood e da 99 não abriu (não é o login): a ponte tenta de novo sozinha');
+    // uma fechada e a outra na tela de login: cada uma com o seu, e o selo é o que a pessoa resolve
+    const mista = ponte({ canais: { ifood: 'fora', '99food': 'fora' }, naoAbriu: ['ifood'] });
+    assert.equal(E.loginsDaPonte(mista.ponte), 'iFood não abriu · 99 sem login');
+    assert.equal(E.seloDe(mista, {}, [mista]).rotulo, 'sem login');
+    assert.equal(E.detalheDaPonte(mista.ponte), 'A página do iFood não abriu (não é o login): a ponte tenta de novo sozinha · Sem login na 99: entre dentro da janela da ponte');
+    // o servidor antigo não manda `naoAbriu`: como era
+    const antiga = ponte({ canais: { ifood: 'fora' } });
+    assert.equal(E.loginsDaPonte(antiga.ponte), 'iFood sem login');
+    assert.equal(E.seloDe(antiga, {}, [antiga]).rotulo, 'sem login');
+  });
+
   // EDGE-R1-76 — a mesma regra do `edgeAtivo` com a loja do registro (common/edge-ativo.ts).
   caso('EDGE-R1-76: o servidor da loja A não trava o equipamento da loja B; sem loja, qualquer servidor da empresa trava', () => {
     const s = { ativo: true, unidades: ['A'], semUnidade: false };
