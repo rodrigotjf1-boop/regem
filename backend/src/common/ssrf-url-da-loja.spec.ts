@@ -92,6 +92,7 @@ describe('a trava anti-SSRF', () => {
 describe('os caminhos que chamam o endereço da loja', () => {
   it('testar webhook do n8n: endereço interno é recusado, sem chamar e sem devolver resposta', async () => {
     const svc = new ClienteService({} as any, {} as any, {} as any);
+    jest.spyOn(svc as any, 'usaAApiOficial').mockResolvedValue(false); // só a loja da conexão por QR Code usa o n8n
     jest.spyOn(svc as any, 'resolverWebhook').mockResolvedValue({ url: `${urlInterna}/webhook/otp` });
     jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
     const r: any = await svc.testarWebhook('t1');
