@@ -15,12 +15,12 @@
   mesmo PR do APK. A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
   `ponte-chat/package.json`.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.26)
+## Acumulado (NÃO empacotado) — próxima release (1.30.27)
 
-> O `.exe` 1.30.25 saiu em 30/12 da `origin/main` `ae546e966` (seção abaixo, depois do #1974) e **nenhum `.zip` foi
-> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.25 já está TUDO o que está listado aqui,
-> inclusive o marcado "depois do `.exe` 1.30.24" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
-> #1974 vai marcado "**depois do `.exe` 1.30.25**".
+> O `.exe` 1.30.26 saiu em 30/12 da `origin/main` `51a3189f0` (seção abaixo, depois do #1977) e **nenhum `.zip` foi
+> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.26 já está TUDO o que está listado aqui,
+> inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
+> #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
@@ -2480,7 +2480,23 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.25` — gerada em 30/12/2026 às 15h34 da `origin/main` `ae546e966` (depois do #1974), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.26` — gerada em 30/12/2026 às 17h19 da `origin/main` `51a3189f0` (depois do #1977), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 230.525.387 bytes, SHA-256 `4434CD6BF529F9FAEA064F73A253CDD0E0D2D8C5C5637257FB0055BE3CC8728F`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte 0.8.2 com o Electron 45.8.2) e
+Inno 7 (742 s), na mesma worktree da 1.30.25; entregue ao dono em `Documentos\Regem - release 1.30.26 (30-12)`
+(`RegemEdgeSetup-1.30.26.exe`) com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **Por que outra no mesmo dia:** a 1.30.25 ainda não
+tinha sido instalada quando a correção da forma de pagamento (#1977) ficou pronta. **O que leva:** tudo o que está na seção da 1.30.25, logo abaixo,
+mais o #1975 e o #1977. No servidor da loja, isso é: nenhuma tela de cobrança abre com a forma de pagamento marcada, e os avisos do Balcão saem no alto
+da tela, sem cobrir "Receber" (#1977); o aviso na hora de lançar a conta, das regras do salão, que só aparece com `REGRAS_DO_SALAO=1` na nuvem, e o
+`node-forge` 1.5.0 (#1975).
+**Migrations que rodam na loja:** 627, 628, 635, 638, 640, 652 e 658 (a 644 e a 649 são só da nuvem).
+
+**Instalação na loja-piloto:** a fazer, com a loja fechada; o resultado entra na próxima PR que mexer neste arquivo. **Depois de instalar:** a
+forma "Pix transferido" (Financeiro › Formas de pagamento, só o presidente) e os tipos de sangria (Financeiro › Sangrias e gastos › Tipos de
+sangria) passam a valer no caixa da loja.
+
+## Release anterior: `1.30.25` — gerada em 30/12/2026 às 15h34 da `origin/main` `ae546e966` (depois do #1974), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 230.380.408 bytes, SHA-256 `08CE7A65C1D295949D9A3106EBE9750CFD93FBFC47FFBF42396058CE164DA1A6`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte 0.8.2 com o Electron 45.8.2) e
@@ -2497,9 +2513,7 @@ avisos do prato e a frase do lacre (#1936); a agenda da manutenção (#1939); e 
 **Migrations que rodam na loja:** 627, 628, 635, 638, 640 e 652 (as outras, 623 a 625, 631 a 634, 636, 637, 639, 641 a 643 e 645 a 648, são só da
 nuvem).
 
-**Instalação na loja-piloto:** a fazer em 30/12, com a loja fechada; o resultado entra na próxima PR que mexer neste arquivo. **Depois de
-instalar:** a forma "Pix transferido" (Financeiro › Formas de pagamento, só o presidente) e os tipos de sangria (Financeiro › Sangrias e gastos ›
-Tipos de sangria) passam a valer no caixa da loja.
+**Instalação na loja-piloto:** não foi instalada em lugar nenhum; no mesmo dia, a 1.30.26 a substituiu (seção acima).
 
 ## Release anterior: `1.30.24` — gerada em 26/12/2026 às 23h30 da `origin/main` `4497d0833` (depois do #1931), **SÓ `.exe` COMPILADO**
 
