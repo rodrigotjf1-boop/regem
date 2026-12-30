@@ -11,6 +11,7 @@ import { MOTIVO_SAIU_HA_MUITO, pegarOAvisoDaVez } from './vez-do-cliente';
 import { entregadorUsaOAppNoTurno } from '../../common/app-do-entregador';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { MOTIVO_CANCELADO_TARDE, MOTIVO_ENTREGA_MARCADA_TARDE } from '../../common/entrega-marcada-tarde';
+import { MOTIVO_CANCELADO_COM_OUTRO } from './cancelado-com-outro-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -934,6 +935,45 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       expect(doWhatsapp(await registros(tarde, 2))).toEqual([
         { destino: 'cliente_whatsapp', acao: 'cancelado', resultado: 'nao_enviado', motivo: MOTIVO_CANCELADO_TARDE },
       ]);
+    });
+
+    // A noite de 29/12/2026 (ERR-2108): o cliente largou o Pix, fez outro pedido, e aos 10 minutos leu "Pedido cancelado" — achou que era
+    // o novo, que estava na cozinha.
+    it('o Pix que venceu de quem já fez outro pedido: o "Pedido cancelado" não sai pelo WhatsApp; sem outro pedido, sai', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const MOTIVO_DO_PRAZO = 'Pagamento via Pix não recebido no prazo (10 min)';
+      const pedidoDe = async (o: { numero: string; ha: number; status?: string; telefone?: string; motivo?: string; pagamento?: string; clienteId?: string }) =>
+        (
+          await q(
+            `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status, status_pagamento,
+               criado_em, cancelado_em, motivo_cancelamento, cliente_id)
+             values ($1,'cardapio',$2,'Rodrigo Teste',$3,'entrega','[]'::jsonb,30,$4::text,$5, now() - make_interval(mins => $6::int),
+               case when $4::text = 'cancelado' then now() end, $7, $8::uuid)
+             returning id::text as id`,
+            [t, o.numero, o.telefone ?? '21987654321', o.status ?? 'cancelado', o.pagamento ?? 'aguardando', o.ha, o.motivo ?? null, o.clienteId ?? null],
+          )
+        )[0].id as string;
+      const venceu = await pedidoDe({ numero: '61', ha: 10, motivo: MOTIVO_DO_PRAZO });
+      // Só o vencido: o aviso sai. O de outro cliente, o de antes dele e o cancelado depois não contam.
+      await pedidoDe({ numero: '60', ha: 40, status: 'confirmado' });
+      await pedidoDe({ numero: '62', ha: 5, status: 'confirmado', telefone: '21911112222' });
+      await pedidoDe({ numero: '63', ha: 4, motivo: 'cliente desistiu' });
+      await svc.enviarAvisoStatus(t, await linhaDe(venceu));
+      expect(saidas).toHaveLength(1);
+      expect(saidas[0].texto).toContain('*Pedido cancelado*');
+      // O mesmo cliente já tem outro, feito depois (o telefone gravado com o 55): o WhatsApp não sai; o cardápio online fica.
+      await pedidoDe({ numero: '64', ha: 3, status: 'confirmado', telefone: '5521987654321', pagamento: 'na_entrega' });
+      const clienteId = (await q(`insert into cliente (tenant_id, telefone, nome) values ($1,'21987654321','Rodrigo Teste') returning id`, [t]))[0].id;
+      const outro = await pedidoDe({ numero: '65', ha: 9, motivo: MOTIVO_DO_PRAZO, clienteId });
+      await svc.enviarAvisoStatus(t, await linhaDe(outro));
+      expect(saidas).toHaveLength(1);
+      const r = await registros(outro, 2);
+      expect(doWhatsapp(r)).toEqual([{ destino: 'cliente_whatsapp', acao: 'cancelado', resultado: 'nao_enviado', motivo: MOTIVO_CANCELADO_COM_OUTRO }]);
+      expect(doCardapio(r)).toEqual([{ destino: 'cliente_cardapio', acao: 'cancelado', resultado: 'enviado', motivo: null }]);
+      // O cancelado por outro motivo avisa sempre, com ou sem outro pedido.
+      await svc.enviarAvisoStatus(t, await linhaDe(await pedidoDe({ numero: '66', ha: 8, motivo: 'endereço não encontrado', pagamento: 'na_entrega' })));
+      expect(saidas).toHaveLength(2);
     });
 
     it('loja na Evolution: o n8n também não recebe o cancelamento do acerto', async () => {

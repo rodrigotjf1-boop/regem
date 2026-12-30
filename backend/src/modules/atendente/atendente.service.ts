@@ -41,6 +41,7 @@ import {
   perguntaDoTexto,
   paginasDosLinks,
   porOLinkAnunciado,
+  porOLinkDeAcompanhar,
   prepararResposta,
   pedidoDoChatParaAIa,
   resumoDoCliente,
@@ -55,6 +56,7 @@ import {
   tirarASaudacaoRepetida,
   tirarLinkRepetido,
   tirarMenuRepetido,
+  semACorrecaoDeBastidor,
   tirarODesdizer,
   tirarOEcoDoPasso,
   tirarOpcoesQuandoVaiVoltar,
@@ -62,6 +64,8 @@ import {
   tirarOTropecoDesfeito,
   tirarOJaRespondi,
   tirarFalaDeBastidor,
+  tirarORascunho,
+  trocarAFerramentaPeloSistema,
   tirarOSePassarRepetido,
   tirarOConviteRepetido,
   tirarSobraDoMenu,
@@ -673,7 +677,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A frase em inglês que escapa sai aqui também — menos para quem escreve em inglês (a noite de 27/12/2026).
     const emIngles = clienteEscreveEmIngles([pergunta, ...falasDeAntes]);
     const textoDe = (r: FimDoLaco) => {
-      const semBastidor = r.motivo === null ? tirarFalaDeBastidor(separarOAssunto(r.texto).texto) : '';
+      const semBastidor = r.motivo === null ? trocarAFerramentaPeloSistema(tirarORascunho(tirarFalaDeBastidor(separarOAssunto(r.texto).texto))) : '';
       const texto = emIngles ? semBastidor : tirarOIngles(semBastidor);
       return veu ? veu.descobrir(texto) : texto;
     };
@@ -747,7 +751,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const semDesdizer = tirarASaudacaoRepetida(
       tirarAPromessaDeAviso(
         tirarOConviteRepetido(
-          tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+          tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(semACorrecaoDeBastidor(tirarOTropecoDesfeito(textoDe(r))))), vezes.map((v) => v.resposta), perguntaDaVez),
           vezes.map((v) => v.resposta),
         ),
         semAvisoDaVez,
@@ -780,7 +784,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       this.logger.warn(`a resposta trazia um link do nosso site que o Regem não devolveu: ${linkDaVez ?? linkDaLoja ? 'foi trocado pelo do cardápio' : 'saiu'}`);
       semEco = trocarLinkInventado(semEco, linksDoRegem, linkDaVez ?? linkDaLoja);
     }
-    const comOLink = vaoAsImagens ? semEco : osDados.comOLink(porOLinkAnunciado(semEco, linkDaVez ?? linkDaLoja, linkDeAcompanharDaVez, !!linkDaVez, daLojaEnsinados));
+    const comOAnunciado = vaoAsImagens ? semEco : osDados.comOLink(porOLinkAnunciado(semEco, linkDaVez ?? linkDaLoja, linkDeAcompanharDaVez, !!linkDaVez, daLojaEnsinados));
+    const oQueEleQuis = escolhida ? `${perguntaDaVez}\n${escolhida}` : perguntaDaVez;
+    // A noite de 29/12/2026 (ERR-2104): quem pede para acompanhar recebe o link do pedido, com qualquer frase da IA.
+    const comOLink = !falha && !vaoAsImagens && noWhatsapp ? porOLinkDeAcompanhar(comOAnunciado, linkDeAcompanharDaVez, oQueEleQuis) : comOAnunciado;
     // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
     // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —
     // na memória também, para o número seguinte achar a opção que o cliente viu.
@@ -789,7 +796,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       : tirarLinkRepetido(
           comOLink,
           vezes.map((v) => v.resposta),
-          escolhida ? `${perguntaDaVez}\n${escolhida}` : perguntaDaVez,
+          oQueEleQuis,
           vezes.map((v) => v.pergunta),
         );
     // B4 da 17ª rodada: o cliente que vai ver e volta não recebe opções (os botões pediam a escolha que ele acabou de adiar).

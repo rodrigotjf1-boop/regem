@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Quem pede para acompanhar o pedido sempre recebe o link (30/12; sem migration; instruções do atendente .f104) — SÓ DA NUVEM: vale com o deploy do merge, nada a
+  empacotar.** O toque em "Quero acompanhar meu pedido!" podia ouvir "Pode acompanhar por aqui:" sem link nenhum, e quem pedia de novo perdia o link por repetido
+  (ERR-2104). O atendente também sabe que a página abre sem login, e a correção que ele faz para si mesmo não vai mais ao cliente (ERR-2105).
+  Da noite de 29/12: "troco pra 50" com o pedido já feito vira a mudança do troco (ERR-2106); a mudança pedida logo depois do pedido fica anotada e sai quando ele
+  entra no sistema, ou vai para a equipe (ERR-2107); e o Pix que venceu não avisa "Pedido cancelado" no WhatsApp a quem já fez outro pedido (ERR-2108).
+  E o atendente sabe se o pedido pede código na porta (ERR-2111) e conta a novidade do pedido que andou sem dizer que errou (ERR-2112).
+
 - **Acertos que foram com a saúde e segurança (30/12, ERR-2093, ERR-2098 a ERR-2101) — depois do `.exe` 1.30.24; valem na nuvem com o deploy
   do merge.** Quando o servidor falha por dentro, 16 telas dizem o que não deu, e não mais "Ocorreu um erro interno."; o `npm run
   check:falha-de-dentro` cobra isso das próximas. No cadastro, dois toques no botão do código não mandam mais refazer a conta já criada. No

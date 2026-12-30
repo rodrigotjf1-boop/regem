@@ -71,6 +71,7 @@ import {
   canceladoTardeDepoisDoPronto,
   entregaMarcadaTarde,
 } from '../../common/entrega-marcada-tarde';
+import { MOTIVO_CANCELADO_COM_OUTRO, venceuComOutroPedidoDepois } from './cancelado-com-outro-pedido';
 import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
@@ -6231,6 +6232,18 @@ export class DeliveryService {
         ped.despachadoEm ?? ped.despachado_em, // quem já saiu conta da saída (ERR-2037)
       );
       motivoDoTarde = MOTIVO_CANCELADO_TARDE;
+      // O PIX QUE VENCEU com o cliente já noutro pedido (ERR-2108): "Pedido cancelado" parecia o pedido novo dele. A leitura que
+      // falha não cala o aviso.
+      if (!marcadaTarde) {
+        const comOutro = await venceuComOutroPedidoDepois(this.db, tenantId, ped).catch((e: any) => {
+          this.logger.warn(`[aviso-status] pedido ${ped?.id ?? '?'}: não deu para ver se o cliente já fez outro pedido — vai o aviso de sempre (${e?.message ?? e})`);
+          return false;
+        });
+        if (comOutro) {
+          marcadaTarde = true;
+          motivoDoTarde = MOTIVO_CANCELADO_COM_OUTRO;
+        }
+      }
     }
     // O resumo do atendente já avisou (com a situação e o código): nem o n8n nem o WhatsApp oficial mandam de novo.
     if (opcoes.soNoCardapio) {

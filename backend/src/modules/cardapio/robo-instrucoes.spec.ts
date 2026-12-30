@@ -41,6 +41,13 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
+  // .f104 (30/12/2026) — a rodada da .f103 (C23): "o link abre sem login?" virou "não consigo confirmar" e a equipe chamada à toa.
+  it('.f104: o link de acompanhar abre sem login, nos dois fluxos', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-30.f104').toBe(true);
+    for (const fluxo of ['1', '2'])
+      expect(instrucoesDoRobo({ loja: 'Burger da Praça' }, fluxo).texto).toContain('Ele abre direto no navegador, sem login, senha nem cadastro');
+  });
+
   // .f103 (29/12/2026, o dono) — "não podemos confundir os pontos de lá e os pontos do Regem"; o link que a loja ensinou (ERR-2086).
   it('.f103: os pontos de outro aplicativo são outra conta, e o link da resposta ensinada pode ir só naquele assunto', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-29.f103').toBe(true);
@@ -63,6 +70,23 @@ describe('instruções do robô', () => {
     );
   });
 
+  // .f104 — a noite de 29/12: o troco dito com o pedido já feito (ERR-2106) e a mudança que o pedido demorou a receber (ERR-2107).
+  it('.f104: o troco sozinho muda o pedido feito, e a mudança anotada não se pede de novo', () => {
+    const f2 = instrucoesDoRobo({ loja: 'Burger da Praça' }, '2').texto;
+    expect(f2).toContain('Vale também sozinho, com o pedido já feito ("troco pra 50"): o sistema manda a conferência.');
+    expect(f2).toContain('Se ela voltar com anotada, diga que anotou e que a conferência chega aqui daqui a pouco, sem pedir para ele mandar de novo');
+  });
+
+  // .f104 — a 2ª rodada da .f103 e a loja: o código na porta (ERR-2111) e o pedido que só andou (ERR-2112).
+  it('.f104: o código da entrega pelo acompanhar, e o pedido que andou é novidade, não erro', () => {
+    for (const f of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Burger da Praça' }, f).texto;
+      expect(t).toContain('pelo acompanhar.codigoNaEntrega — naPagina:');
+      expect(t).toContain('sem o campo, não diga que tem nem que não tem');
+      expect(t).toContain('Isso é novidade, não erro seu: conte só o que mudou');
+    }
+  });
+
   // .f101 (29/12/2026) — a noite de 27/12 e a regra do dono dos 20 minutos para o cliente cancelar sozinho.
   it('.f101: a mudança que já entrou, a pedida logo depois do pedido, o cardápio a pedido, os 20 minutos e nada de inglês', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-29.f101').toBe(true);
@@ -71,7 +95,7 @@ describe('instruções do robô', () => {
     expect(f2).toContain('responda pelo mudancasDoCliente (em pedidoFeito e em pedidos_do_cliente)');
     expect(f2).toContain('Disse que entrou, não volte atrás');
     // Quem espera o pedido entrar é o sistema.
-    expect(f2).toContain('chame mexer_no_pedido mesmo assim, já com a mudança — o sistema espera o pedido entrar');
+    expect(f2).toContain('Chame a ferramenta na hora, já com a mudança — o sistema espera o pedido entrar e manda a conferência');
     // Pediu o cardápio no meio do pedido: recebe o cardápio.
     expect(f2).toContain('Mas se ele PEDIR o cardápio ou o link, mande (link_personalizado) na hora, sem perguntar antes');
     // O cancelamento: o prazo é do sistema; a IA só o diz se perguntarem.

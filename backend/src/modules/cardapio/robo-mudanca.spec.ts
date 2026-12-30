@@ -8,6 +8,7 @@ import {
   deltaDaMudanca,
   enderecoCurto,
   lerMudanca,
+  lerMudancaQueEspera,
   linhasDaMudanca,
   motivoDoEnderecoDepoisQueSaiu,
   motivoParaNaoMudar,
@@ -375,16 +376,46 @@ describe('a mudança de endereço com o pedido em produção (PR 3b, decisão 8)
     expect(visaoDoPedidoFeito(pedido(), 'em produção', null)).not.toHaveProperty('mudancasDoCliente');
     const mudancas = [{ mudanca: '➕ 1 Coca', pedidaAs: '21h54', situacao: 'já entrou no pedido' }];
     expect(visaoDoPedidoFeito(pedido({ mudancas }), 'em produção', null)).toMatchObject({ mudancasDoCliente: mudancas });
-    // Quem espera o pedido entrar é o Regem: a IA chama a ferramenta, e o cliente não precisa voltar depois.
-    for (const [aceitoNaLoja, motivo, texto] of [
-      [true, 'registrando', 'A loja já aceitou o pedido nº 57 e ele está entrando no sistema agora.'],
-      [false, 'chegando', 'O pedido nº 57 está chegando à loja agora.'],
+    // Quem espera o pedido entrar é o Regem: a IA chama a ferramenta, e o cliente não precisa voltar depois. ERR-2107 (a noite de
+    // 29/12/2026): com "podeMudarEndereco: false" ao lado, a IA disse que não dava e chamou a equipe sem tentar.
+    for (const [aceitoNaLoja, texto] of [
+      [true, 'A loja já aceitou o pedido nº 57 e ele está entrando no sistema agora.'],
+      [false, 'O pedido nº 57 está chegando à loja agora.'],
     ] as const) {
       const entra: any = visaoDoPedidoFeito(pedido({ status: 'novo', aceitoNaLoja }), 'recebido', null);
-      expect(entra).toMatchObject({ podeMudar: false, motivo, mensagem: texto, chamaEquipe: false });
-      expect(entra.comoMudar).toContain('chame mexer_no_pedido AGORA');
-      expect(entra.mensagem).not.toMatch(/daqui a pouquinho|em 1 minuto/);
+      expect(entra).toMatchObject({ podeMudar: true, podeMudarEndereco: true, podeTrocarOTipo: true, situacao: 'recebido' });
+      expect(entra).not.toHaveProperty('motivo');
+      expect(entra).not.toHaveProperty('motivoEndereco');
+      expect(entra.estaEntrando).toContain(texto);
+      expect(entra.estaEntrando).toContain('chame a ferramenta AGORA');
+      expect(entra.estaEntrando).not.toMatch(/daqui a pouquinho|em 1 minuto/);
+      expect(entra).not.toHaveProperty('mudancaAnotada');
     }
+    expect(visaoDoPedidoFeito(pedido(), 'em produção', null)).not.toHaveProperty('estaEntrando');
+    // O que não muda nem com o pedido na loja continua com o motivo dele.
+    expect(visaoDoPedidoFeito(pedido({ status: 'novo', desligado: true }), 'recebido', null)).toMatchObject({ podeMudar: false, motivo: 'desligado' });
+  });
+
+  it('ERR-2107: a mudança anotada é lida à parte — não vira a mudança em conferência, e a IA vê o que ficou anotado', () => {
+    const espera = {
+      id: 'e1',
+      pedidoId: pedido().id,
+      numero: '57',
+      token: 'tk',
+      ferramenta: 'mexer_no_pedido' as const,
+      dto: { acao: 'troco_da_mudanca', observacao: '50' },
+      quer: 'o troco: 50',
+      criadaEm: new Date().toISOString(),
+    };
+    expect(lerMudanca({ esperaEntrar: espera })).toBeNull();
+    expect(lerMudancaQueEspera({ esperaEntrar: espera })).toEqual(espera);
+    const aberta = { id: 'm1', pedidoId: 'p1', numero: '57', op: { tipo: 'obs', texto: 'x' }, criadaEm: 'x' };
+    expect(lerMudanca({ ...aberta, esperaEntrar: espera })).toEqual(aberta);
+    for (const v of [null, {}, { esperaEntrar: {} }, { esperaEntrar: { ...espera, ferramenta: 'outra' } }, { esperaEntrar: { ...espera, dto: null } }])
+      expect(lerMudancaQueEspera(v)).toBeNull();
+    const v: any = visaoDoPedidoFeito(pedido({ status: 'novo', aceitoNaLoja: true }), 'em produção', null, espera);
+    expect(v.mudancaAnotada).toMatchObject({ mudanca: 'o troco: 50' });
+    expect(visaoDoPedidoFeito(pedido({ id: 'outro' }), 'em produção', null, espera)).not.toHaveProperty('mudancaAnotada');
   });
 
   it('o robô vê o endereço do pedido e se dá para mudá-lo; na retirada, não', () => {

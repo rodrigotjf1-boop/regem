@@ -374,7 +374,12 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
         expect(json).not.toContain(proibido);
       // O entregador entregou a 1ª: é a vez do cliente — a previsão vem (só do pedido dele).
       await q(`update pedido_externo set status = 'entregue' where id = $1`, [outros['7302']]);
+      // O código de entrega (ERR-2111): a IA sabe que há um e onde o cliente o vê; o número não vai a ela.
+      const codigo = (await q(`update pedido_externo set codigo_entrega = '483921' where id = $1 returning codigo_entrega`, [meu]))[0].codigo_entrega;
       const naVez: any[] = await wa.pedidosPorTelefoneBot(INST3, SENHA, CLIENTE);
+      expect(naVez[0].acompanhar.codigoNaEntrega).toBe('naPagina');
+      expect(JSON.stringify(naVez)).not.toContain(codigo);
+      expect(JSON.stringify(naVez)).not.toContain('codigoEntrega');
       expect(naVez[0].acompanhar).toMatchObject({ esperaAVez: false, chegaPorVoltaDe: '20h35' });
       expect(pedidas).toEqual([meu]);
     } finally {
@@ -383,5 +388,8 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     // Sem a função do Delivery (servidor da loja, testes): sem previsão — o robô não inventa.
     const semPrevisao: any[] = await wa.pedidosPorTelefoneBot(INST3, SENHA, CLIENTE);
     expect(semPrevisao[0].acompanhar.chegaPorVoltaDe).toBeNull();
+    // A loja que desligou o código: o pedido sem código diz que não precisa.
+    await q(`update pedido_externo set codigo_entrega = null where id = $1`, [meu]);
+    expect(((await wa.pedidosPorTelefoneBot(INST3, SENHA, CLIENTE)) as any[])[0].acompanhar.codigoNaEntrega).toBe('semCodigo');
   });
 });

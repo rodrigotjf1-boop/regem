@@ -50,6 +50,8 @@ describe('o acompanhamento do pedido para o atendente', () => {
       avisoDeChegada: null,
       // O "saiu para entrega" já passou.
       avisaAqui: null,
+      // A coluna do código não foi lida: não se afirma nem se nega (ERR-2111).
+      codigoNaEntrega: null,
     });
   });
 
@@ -333,6 +335,25 @@ describe('o acompanhamento do pedido para o atendente', () => {
     expect(r).toMatchObject({ quemEntrega: 'retirada', prontoAs: '20h02', saiuAs: null, linkAcompanhar: 'https://app.dmsregem.com/r/t' });
     const ag = acompanharPedido({ status: 'novo', tipo: 'entrega', canal: 'cardapio', retiradaTipo: 'agendado', agendamento: new Date('2026-11-28T23:00:00Z') }, { basePublica: BASE })!;
     expect(ag.agendadoPara).toBe('28/11 às 20h00');
+  });
+
+  // ERR-2111 (a rodada da .f103, 30/12/2026): sem o campo, o atendente disse "não existe código de entrega" num pedido que tinha.
+  it('o código na entrega: diz SE tem e onde o cliente o vê, nunca o número', () => {
+    const codigo = (p: any) => acompanharPedido({ status: 'despachado', tipo: 'entrega', canal: 'cardapio', rastreioToken: 't', ...p }, { basePublica: BASE })!;
+    const com = codigo({ codigoEntrega: '4821' });
+    expect(com.codigoNaEntrega).toBe('naPagina');
+    expect(JSON.stringify(com)).not.toContain('4821');
+    // A loja que desligou o código (mig 348) grava o pedido sem ele; a coluna que não foi lida não é "não tem".
+    expect(codigo({ codigoEntrega: null }).codigoNaEntrega).toBe('semCodigo');
+    expect(codigo({ codigoEntrega: '  ' }).codigoNaEntrega).toBe('semCodigo');
+    expect(codigo({}).codigoNaEntrega).toBeNull();
+    // Sem a página para mandar, não há onde ele ver.
+    expect(codigo({ codigoEntrega: '4821', rastreioToken: null }).codigoNaEntrega).toBeNull();
+    // iFood e 99 com o entregador da loja: o código é do aplicativo, mesmo com um sorteado na linha; com o entregador deles, é com eles.
+    expect(codigo({ canal: 'ifood', codigoEntrega: '4821', raw: { delivery: { deliveredBy: 'MERCHANT' } } }).codigoNaEntrega).toBe('noAppDoPedido');
+    expect(codigo({ canal: '99food', codigoEntrega: '4821', raw: { delivery_type: 2 } }).codigoNaEntrega).toBe('noAppDoPedido');
+    expect(codigo({ canal: '99food', codigoEntrega: '4821', raw: { delivery_type: 1 } }).codigoNaEntrega).toBeNull();
+    expect(codigo({ tipo: 'retirada', status: 'pronto', codigoEntrega: '4821' }).codigoNaEntrega).toBeNull();
   });
 
   it('pedido encerrado ou cancelado: nada (o texto da situação basta); sem base https, sem link', () => {
