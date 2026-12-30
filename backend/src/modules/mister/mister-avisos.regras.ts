@@ -1083,6 +1083,16 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  // Lucro de cada prato (LP-7). Texto fixo, sem IA. A tela só o mostra com `LUCRO_DO_PRATO` ligada.
+  {
+    tipo: 'prato_custo',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Prato que ficou mais caro de fazer',
+    descricao:
+      'Quando a nota de compra chega e o custo de um prato sobe mais do que o limite, ou ele passa a dar prejuízo. Vai com o custo de antes, o de agora e o preço que resolve. Com o aviso do preço de compra também ligado, sai uma mensagem só. O Mister não muda preço. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
 ];
 
 /** Notas de compra (N3): para onde cada aviso pode ir — o que é só do presidente (`NOTAS_SO_DO_PRESIDENTE`) e o resto ao gerente também. */
@@ -1240,7 +1250,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo) || ehAvisoDoGoverno(tipo)) return ['presidente'];
   if (ehAvisoDaManutencao(tipo) || ehAvisoDaCozinha(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDaManutencaoNaNuvem(tipo)) return soDoPresidenteNaManutencao(tipo) ? ['presidente'] : ['presidente', 'gerente'];
-  if (ehAvisoDasCompras(tipo)) return tipo === 'compra_diferenca' ? ['presidente'] : ['presidente', 'gerente'];
+  if (ehAvisoDasCompras(tipo)) return tipo === 'compra_diferenca' || tipo === 'prato_custo' ? ['presidente'] : ['presidente', 'gerente'];
   return [...DESTINOS];
 }
 
@@ -2747,6 +2757,7 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   compra_diferenca: '📦',
   compra_resposta: '💬',
   compra_atraso: '🚚',
+  prato_custo: '🍽️',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

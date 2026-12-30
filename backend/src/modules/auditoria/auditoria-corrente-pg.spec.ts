@@ -1,7 +1,8 @@
 import { Pool, PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
-import { AuditoriaService, canonico, resumo, CADEIA_DA_NUVEM, PREFIXO_DA_LOJA } from './auditoria.service';
+import { randomUUID } from 'node:crypto';
+import { AuditoriaService, canonico, resumo, CADEIA_DA_NUVEM, PREFIXO_DA_LOJA, type AuditEntry } from './auditoria.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -162,5 +163,84 @@ descrever('auditoria — a corrente de quem escreve, com a cabeça da nuvem (mig
     expect(seqs).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
     expect(await svc.verificarCadeia(t)).toEqual({ ok: true, total: 12, quebras: [] });
     expect((await pool.query(`select seq from audit_cadeia_cabeca where tenant_id = $1`, [t])).rows).toEqual([{ seq: '12' }]);
+  });
+
+  // ─── Várias linhas de uma vez ──────────────────────────────────────────────
+
+  describe('várias de uma vez (registrarVarias)', () => {
+    const idas: string[] = [];
+    const svc = new AuditoriaService(drizzle(pool, { schema, logger: { logQuery: (texto: string) => void idas.push(texto) } }) as any);
+    const quantasIdas = async (fazer: () => Promise<unknown>): Promise<number> => {
+      idas.length = 0;
+      await fazer();
+      return idas.length;
+    };
+    const empresaGravada = async (): Promise<string> =>
+      (await pool.query(`insert into empresa (nome) values ('teste auditoria em massa') returning id`)).rows[0].id;
+    /** Uma com tudo, a do preço e a mínima, em rodízio. */
+    const ator = randomUUID();
+    const entidade = randomUUID();
+    const entradas = (tenantId: string, de: number, n: number): AuditEntry[] =>
+      Array.from({ length: n }, (_, k) => {
+        const i = de + k;
+        if (i % 3 === 0) return { tenantId, tipo: 'teste', acao: `minima ${i}` };
+        if (i % 3 === 1) return { tenantId, atorId: ator, atorPerfil: 'presidente', tipo: 'cadastro', acao: 'preço', entidadeTipo: 'produto', entidadeId: entidade, detalhe: { nome: `Prato ${i}`, de: null, para: '35.90' } };
+        return { tenantId, unidadeId: null, atorId: ator, atorPerfil: 'suporte', atorTipo: 'suporte', tipo: 'teste', acao: `cheia ${i}`, entidadeTipo: 'x', entidadeId: entidade, detalhe: { z: [1, { b: 2, a: 'é' }], a: i }, origem: 'console' };
+      });
+    // A linha inteira, menos o que é de cada gravação: uma coluna nova na trilha entra sozinha na comparação.
+    const guardadas = async (t: string) =>
+      (await pool.query(`select to_jsonb(a) - array['id', 'tenant_id', 'created_at', 'cadeia', 'prev_hash', 'hash'] as linha from audit_log a where tenant_id = $1 order by seq`, [t])).rows.map((r) => r.linha);
+
+    it.each([
+      ['na nuvem', undefined, 'nuvem'],
+      ['no servidor da loja', 'true', PREFIXO_DA_LOJA],
+    ])('%s: 3 ou 60 linhas custam as mesmas idas ao banco, e a trilha é a de quem grava uma a uma', async (_onde, modo, comeco) => {
+      if (modo) process.env.EDGE_MODE = modo;
+      else delete process.env.EDGE_MODE;
+      const [umaAUma, juntas] = [await empresaGravada(), await empresaGravada()];
+      const soltas = async (es: AuditEntry[]) => {
+        for (const e of es) await svc.registrar(e);
+      };
+      // A corrente das duas já começou.
+      await soltas([...entradas(umaAUma, 0, 1), ...entradas(juntas, 0, 1)]);
+
+      const antes = [await quantasIdas(() => soltas(entradas(umaAUma, 1, 3))), await quantasIdas(() => soltas(entradas(umaAUma, 4, 60)))];
+      const agora = [await quantasIdas(() => svc.registrarVarias(entradas(juntas, 1, 3))), await quantasIdas(() => svc.registrarVarias(entradas(juntas, 4, 60)))];
+      expect(antes[1]).toBe(20 * antes[0]);
+      expect(agora).toEqual([antes[0] / 3, antes[0] / 3]);
+
+      const daTrilha = await guardadas(juntas);
+      expect(daTrilha).toHaveLength(64);
+      expect(daTrilha).toEqual(await guardadas(umaAUma));
+      expect(await svc.verificarCadeia(juntas)).toEqual({ ok: true, total: 64, quebras: [] });
+      const correntes = (await pool.query(`select distinct cadeia from audit_log where tenant_id = $1`, [juntas])).rows;
+      expect(correntes).toHaveLength(1);
+      expect(correntes[0].cadeia.startsWith(comeco)).toBe(true);
+    });
+
+    it('ao mesmo tempo com gravações soltas: nenhum número se repete, e as de uma vez ficam seguidas', async () => {
+      delete process.env.EDGE_MODE;
+      const t = await empresaGravada();
+      const vez = (i: number) => Array.from({ length: 5 }, (_, k) => ({ tenantId: t, tipo: 'teste', acao: `vez ${i}`, detalhe: { k } }));
+      await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 3 ? svc.registrar({ tenantId: t, tipo: 'teste', acao: `solta ${i}` }) : svc.registrarVarias(vez(i)))));
+      const ls = (await pool.query(`select seq, acao, detalhe from audit_log where tenant_id = $1 order by seq`, [t])).rows;
+      expect(ls.map((l) => l.seq)).toEqual(Array.from({ length: 28 }, (_, i) => i + 1));
+      for (const i of [0, 3, 6, 9]) {
+        const desta = ls.filter((l) => l.acao === `vez ${i}`);
+        expect(desta.map((l) => [l.seq - desta[0].seq, l.detalhe.k])).toEqual([0, 1, 2, 3, 4].map((k) => [k, k]));
+      }
+      expect(await svc.verificarCadeia(t)).toEqual({ ok: true, total: 28, quebras: [] });
+    });
+
+    it('duas empresas misturadas: cada uma na sua corrente; a lista vazia não vai ao banco', async () => {
+      delete process.env.EDGE_MODE;
+      const [a, b] = [await empresaGravada(), await empresaGravada()];
+      const [daA, daB] = [entradas(a, 0, 3), entradas(b, 0, 2)];
+      await svc.registrarVarias([daA[0], daB[0], daA[1], daB[1], daA[2]]);
+      expect((await guardadas(a)).map((l) => l.acao)).toEqual(daA.map((e) => e.acao));
+      expect((await guardadas(b)).map((l) => l.acao)).toEqual(daB.map((e) => e.acao));
+      expect([await svc.verificarCadeia(a), await svc.verificarCadeia(b)].map((v) => [v.ok, v.total])).toEqual([[true, 3], [true, 2]]);
+      expect(await quantasIdas(() => svc.registrarVarias([]))).toBe(0);
+    });
   });
 });

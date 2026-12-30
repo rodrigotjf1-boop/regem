@@ -185,6 +185,7 @@ import { ehAvisoDaManutencaoNaNuvem, jaSabeDaManutencao, manutencaoPodeIrA, TEXT
 import { situacoesDaManutencaoNaNuvem, type MemoriaDaManutencao } from './mister-avisos-manutencao-nuvem.leitura';
 import { botoesDaManutencaoNaNuvem, manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { ComprasParaAvisarService } from '../compras-prontas/compras-para-avisar.service';
+import { LucroParaAvisarService } from '../lucro-do-prato/lucro-para-avisar.service';
 import { botoesDasCompras, comprasPelaConexao, comprasPodeIrA, ehAvisoDasCompras, oTextoDasCompras, TEXTOS_DO_AVISO_DAS_COMPRAS, TIPOS_DAS_COMPRAS, type Leitor } from './mister-avisos-compras';
 import { situacoesDasComprasNaVolta } from './mister-avisos-compras.leitura';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
@@ -442,6 +443,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly compras?: ComprasParaAvisarService,
     // Segurança dos alimentos (S5): as medidas, os recolhidos, o "passou mal", a regra nova e o cadastro. Sem ele, ou desligada, nada.
     @Optional() private readonly daCozinha?: MisterCozinhaAvisosService,
+    // Lucro de cada prato (LP-7): os pratos que uma nota apertou, só com `LUCRO_DO_PRATO` ligada. Sem ele, nada.
+    @Optional() private readonly lucro?: LucroParaAvisarService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -1170,8 +1173,9 @@ export class MisterAvisosService implements OnModuleInit {
     //     leitura que falha não fecha o que está aberto.
     if (this.doGoverno) fora.push(...(await this.doGoverno.situacoes(soEmpresas, agora)));
     // 24b) As compras (F5; protótipo `regem-compras-e-fornecedores.html`): o pedido que sai hoje, o preço que mudou, o que chegou diferente, a
-    //      resposta do fornecedor e a entrega de quem atrasa. Só com `COMPRAS_PRONTAS` ligada; o que não se leu não fecha.
-    fora.push(...(await situacoesDasComprasNaVolta(this.db, this.compras, soEmpresas, agora)));
+    //      resposta do fornecedor e a entrega de quem atrasa. Só com `COMPRAS_PRONTAS` ligada; o que não se leu não fecha. E o prato que a nota
+    //      apertou (LP-7; protótipo `regem-lucro-do-prato-e-taxas.html`), só com `LUCRO_DO_PRATO`: com o preço do insumo, sai uma mensagem só.
+    fora.push(...(await situacoesDasComprasNaVolta(this.db, this.compras, soEmpresas, agora, this.lucro, this.config)));
     // 25) A manutenção preventiva (M1; protótipo `regem-manutencao-preventiva.html`): a limpeza ou a revisão que chegou à hora, e o lembrete
     //     quando atrasa. Só das lojas que ligaram o lembrete em Configurações › Manutenção.
     fora.push(...(await situacoesDaManutencaoNaVolta(this.db, this.manutencao, soEmpresas, agora)));

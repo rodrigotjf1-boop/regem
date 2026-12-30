@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ehServidorLocal } from '../../common/modo';
-import { hojeISO } from '../../common/data';
+import { hojeISO, somarDias } from '../../common/data';
 import { noPeriodo } from '../../common/fuso-sql';
 import { comandaEhDeCanal, faturamentoComanda, faturamentoPedido, pedidoVale } from '../../common/faturamento';
 import { completarTaxas, conferirTaxas, type Taxas } from './taxas.regras';
@@ -14,6 +14,12 @@ import { QUEM_CONFERE, type Ator } from './conferencia.service';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** O período dos números da loja (itens por pedido, pagos na entrega). */
 export const DIAS_DAS_VENDAS = 90;
+
+const uuids = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
+/** O começo do dia de tantos dias atrás, no relógio da operação. */
+const desdeHa = (dias: number) => `${somarDias(hojeISO(), -dias)} 00:00:00`;
+/** Até o último microssegundo do dia (G-02). */
+const fimDeHoje = () => `${hojeISO()} 23:59:59.999999`;
 
 /** Os números das vendas que a calculadora usa quando a loja não digita os dela (decisão 8 do protótipo). */
 export type VendasDaLoja = {
@@ -140,61 +146,90 @@ export class TaxasService {
     return this.ler(tenantId, loja.id, ator);
   }
 
+  /**
+   * As taxas e os números das vendas de VÁRIAS lojas, para a conta do lucro de cada prato (mig 645): os mesmos da calculadora que o
+   * presidente vê, com o faturamento de 12 meses da empresa lido uma vez só. É conta interna do servidor: quem responde a uma pessoa passa
+   * pelo `ler`, que só mostra o faturamento ao presidente.
+   */
+  async paraAConta(tenantId: string, lojas: readonly string[]): Promise<Map<string, Pick<RespostaDasTaxas, 'taxas' | 'salvas' | 'vendas'>>> {
+    if (!lojas.length) return new Map();
+    const [linhas, numeros, rbt12] = await Promise.all([
+      this.rows(sql`select unidade_id::text as loja, taxas from catalogo_taxas where tenant_id = ${tenantId} and unidade_id in (${uuids(lojas)})`),
+      this.numerosDasLojas(tenantId, lojas),
+      this.faturamentoDe12Meses(tenantId),
+    ]);
+    return new Map(
+      lojas.map((id) => {
+        const linha = linhas.find((l) => l.loja === id);
+        return [id, { taxas: completarTaxas(linha?.taxas), salvas: !!linha, vendas: { ...numeros.get(id)!, rbt12, rbt12Motivo: null } }];
+      }),
+    );
+  }
+
   /** Os números das vendas (decisão 8): faturamento de 12 meses da empresa, itens por pedido e pagos na entrega (90 dias). */
   private async vendas(tenantId: string, lojaId: string, presidente: boolean): Promise<VendasDaLoja> {
-    const hoje = hojeISO();
-    const desde = (dias: number) => {
-      const d = new Date(`${hoje}T12:00:00Z`);
-      d.setUTCDate(d.getUTCDate() - dias);
-      return `${d.toISOString().slice(0, 10)} 00:00:00`;
+    const [numeros, rbt12] = await Promise.all([this.numerosDasLojas(tenantId, [lojaId]), presidente ? this.faturamentoDe12Meses(tenantId) : null]);
+    return {
+      rbt12,
+      rbt12Motivo: presidente ? null : 'O faturamento da empresa só aparece para o presidente: digite o número do contador.',
+      ...numeros.get(lojaId)!,
     };
-    const fim = `${hoje} 23:59:59.999999`; // até o último microssegundo do dia (G-02)
-    const ini90 = desde(DIAS_DAS_VENDAS);
+  }
+
+  /** Os itens por pedido e a parte paga na entrega de cada loja, nos 90 dias. A loja sem pedido vem com o vazio de sempre. */
+  private async numerosDasLojas(tenantId: string, lojas: readonly string[]): Promise<Map<string, Omit<VendasDaLoja, 'rbt12' | 'rbt12Motivo'>>> {
+    const ini90 = desdeHa(DIAS_DAS_VENDAS);
+    const fim = fimDeHoje();
     const [pedidos, apps] = await Promise.all([
       this.rows(sql`
-        select count(*)::int as pedidos, avg(i.itens)::float as media
+        select pe.unidade_id::text as loja, count(*)::int as pedidos, avg(i.itens)::float as media
           from pedido_externo pe
           join lateral (select coalesce(sum(ci.quantidade), 0) as itens from comanda_item ci
                          where ci.comanda_id = pe.comanda_id and ci.produto_id is not null) i on true
-         where pe.tenant_id = ${tenantId} and pe.unidade_id = ${lojaId} and ${pedidoVale('pe')}
-           and pe.comanda_id is not null and ${noPeriodo('pe.criado_em', ini90, fim)}`),
+         where pe.tenant_id = ${tenantId} and pe.unidade_id in (${uuids(lojas)}) and ${pedidoVale('pe')}
+           and pe.comanda_id is not null and ${noPeriodo('pe.criado_em', ini90, fim)}
+         group by pe.unidade_id`),
       this.rows(sql`
-        select pe.canal, count(*)::int as pedidos, count(*) filter (where not pe.pago_online)::int as na_entrega
+        select pe.unidade_id::text as loja, pe.canal, count(*)::int as pedidos, count(*) filter (where not pe.pago_online)::int as na_entrega
           from pedido_externo pe
-         where pe.tenant_id = ${tenantId} and pe.unidade_id = ${lojaId} and ${pedidoVale('pe')}
+         where pe.tenant_id = ${tenantId} and pe.unidade_id in (${uuids(lojas)}) and ${pedidoVale('pe')}
            and pe.canal in ('ifood', '99food') and ${noPeriodo('pe.criado_em', ini90, fim)}
-         group by pe.canal`),
+         group by pe.unidade_id, pe.canal`),
     ]);
-    const parte = (canal: 'ifood' | '99food') => {
-      const a = apps.find((x) => x.canal === canal);
-      const n = Number(a?.pedidos ?? 0);
-      return { pct: n ? Math.round((Number(a.na_entrega) / n) * 1000) / 10 : null, pedidos: n };
-    };
-    let rbt12: number | null = null;
-    let rbt12Motivo: string | null = null;
-    if (presidente) {
-      const ini365 = desde(365);
-      const [f] = await this.rows(sql`
+    return new Map(
+      lojas.map((id) => {
+        const parte = (canal: 'ifood' | '99food') => {
+          const a = apps.find((x) => x.loja === id && x.canal === canal);
+          const n = Number(a?.pedidos ?? 0);
+          return { pct: n ? Math.round((Number(a.na_entrega) / n) * 1000) / 10 : null, pedidos: n };
+        };
+        const p = pedidos.find((x) => x.loja === id) ?? {};
+        const n = Number(p.pedidos ?? 0);
+        return [
+          id,
+          {
+            itensPorPedido: n && p.media != null ? Math.round(Number(p.media) * 10) / 10 : null,
+            pedidos: n,
+            parteNaEntrega: { ifood: parte('ifood'), '99food': parte('99food') },
+            dias: DIAS_DAS_VENDAS,
+          },
+        ];
+      }),
+    );
+  }
+
+  /** O faturamento da EMPRESA nos últimos 12 meses (Simples). */
+  private async faturamentoDe12Meses(tenantId: string): Promise<number> {
+    const ini365 = desdeHa(365);
+    const fim = fimDeHoje();
+    const [f] = await this.rows(sql`
         select coalesce((select sum(${faturamentoComanda('c')}) from comanda c
                           where c.tenant_id = ${tenantId} and c.status = 'fechada' and not ${comandaEhDeCanal('c')}
                             and ${noPeriodo('c.fechada_em', ini365, fim)}), 0)
              + coalesce((select sum(${faturamentoPedido('pe')}) from pedido_externo pe
                           where pe.tenant_id = ${tenantId} and ${pedidoVale('pe')}
                             and ${noPeriodo('pe.criado_em', ini365, fim)}), 0) as total`);
-      rbt12 = Math.round(Number(f?.total ?? 0) * 100) / 100;
-    } else {
-      rbt12Motivo = 'O faturamento da empresa só aparece para o presidente: digite o número do contador.';
-    }
-    const p = pedidos[0] ?? {};
-    const n = Number(p.pedidos ?? 0);
-    return {
-      rbt12,
-      rbt12Motivo,
-      itensPorPedido: n && p.media != null ? Math.round(Number(p.media) * 10) / 10 : null,
-      pedidos: n,
-      parteNaEntrega: { ifood: parte('ifood'), '99food': parte('99food') },
-      dias: DIAS_DAS_VENDAS,
-    };
+    return Math.round(Number(f?.total ?? 0) * 100) / 100;
   }
 
   // ── servidor da loja → nuvem ─────────────────────────────────────────────────────────────────────────────

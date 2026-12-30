@@ -551,7 +551,8 @@ descrever('os avisos das compras no Mister (Postgres)', () => {
 
   it('com as compras desligadas, nada sai: o que estava aberto fecha calado, o botão diz por quê, e a tela não lista os avisos', async () => {
     const naTela = async () => (await config.daTela(T)).avisos.filter((a) => a.tipo.startsWith('compra_')).map((a) => [a.tipo, a.regra.ligado, a.obrigatorio]);
-    expect(await naTela()).toEqual(TIPOS_DAS_COMPRAS.map((t) => [t, true, false]));
+    // O do prato que a nota apertou tem a chave dele, e a prova dele (`mister-avisos-lucro-pg.spec.ts`).
+    expect(await naTela()).toEqual(TIPOS_DAS_COMPRAS.filter((t) => t !== 'prato_custo').map((t) => [t, true, false]));
     const saiu = await volta('2027-01-12T10:00');
     delete process.env.COMPRAS_PRONTAS;
     expect(await naTela()).toEqual([]);

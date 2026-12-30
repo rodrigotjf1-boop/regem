@@ -84,9 +84,9 @@ descrever('os avisos da cozinha pelo Mister (Postgres)', () => {
         return fonte.situacoes(soEmpresas, agora);
       }
     }
-    // A cozinha é a última peça do construtor dos avisos, sejam quantas forem.
+    // A cozinha é a peça 22 do construtor dos avisos, a contar do zero; o que vem depois dela fica de fora.
     const primeiras = [db, config, c.numero, c.modulos, undefined, undefined, c.entrada, c.propostas];
-    const pecas = [...primeiras, ...Array(MisterAvisosService.length - primeiras.length - 1).fill(undefined), fonte];
+    const pecas = [...primeiras, ...Array(22 - primeiras.length).fill(undefined), fonte];
     avisos = new (SoDaCozinha as any)(...pecas);
     inteiro = new (MisterAvisosService as any)(...pecas);
     paraVoce = new (MisterParaVoceService as any)(db, c.ferramentas, new MisterPreferenciaService(db), avisos, config, {}, c.propostas, c.entrada, c.numero, auditoria, {});

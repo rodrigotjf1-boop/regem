@@ -138,6 +138,15 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://portaldeinformacoes.conab.gov.br',
   },
   {
+    // O reajuste do ano em Gestão do catálogo › Lucro de cada prato (mig 645): a tabela pública 7060, sem chave. Nasce desligado
+    // (`LUCRO_DO_PRATO=1`). O formato é conferido a cada leitura: se mudar, o número guardado continua com o mês dele.
+    id: 'ibge',
+    nome: 'IBGE · inflação de comer fora por cidade',
+    tipo: 'plataforma',
+    usamos: 'a inflação da alimentação fora de casa em 12 meses, do país e das regiões em que ela é calculada, lida uma vez por dia para o Regem inteiro',
+    base: 'https://servicodados.ibge.gov.br',
+  },
+  {
     // O ponto oficial pela Secullum (fase P1, mig 588): o Regem SÓ LÊ, com o usuário que a loja criou na Secullum para isso.
     id: 'secullum',
     nome: 'Secullum · Ponto Web (integração externa)',

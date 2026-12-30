@@ -84,6 +84,7 @@ import { GovernoModule } from './modules/governo/governo.module';
 import { CardapioPapelModule } from './modules/cardapio-papel/cardapio-papel.module';
 import { NotasCompraModule } from './modules/notas-compra/notas-compra.module';
 import { ComprasProntasModule } from './modules/compras-prontas/compras-prontas.module';
+import { LucroDoPratoModule } from './modules/lucro-do-prato/lucro-do-prato.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -200,6 +201,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // O pedido pronto por fornecedor e o preço de cada insumo (fase F1, mig 623) — tabelas só da nuvem; nasce desligado
       // (`COMPRAS_PRONTAS=1`).
       ComprasProntasModule,
+      // Delivery › Gestão do catálogo › Lucro de cada prato (fases LP1 e LP2, mig 645): a conta, o preço novo com o PIN e a volta por 30 dias —
+      // tabelas só da nuvem; nasce desligado (`LUCRO_DO_PRATO=1`).
+      LucroDoPratoModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,

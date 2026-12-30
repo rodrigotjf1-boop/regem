@@ -92,6 +92,12 @@ import { juntarCopia, lerParesParaJuntar } from './juntar-copias';
 type Ator = { id: string | null; perfil: string | null };
 const duasCasas = (v: unknown): string | null => (v === null || v === undefined || v === '' ? null : Number(v).toFixed(2));
 
+/** Os preços a mudar num produto. `visto`: o preço que a pessoa tinha na tela, em centavos; quem não o manda não confere (o lápis). */
+export type PedidoDePrecos = { id: unknown; precos: readonly { canal: unknown; valor: unknown; visto?: number | null }[] };
+export type PrecosConferidos = { id: string; pares: { canal: CanalDePreco; para: string | null; visto?: number | null }[] };
+/** O que mudou de fato: o preço igual ao de hoje não está aqui. */
+export type PrecosMudados = { id: string; nome: string; mudaram: { canal: CanalDePreco; de: string | null; para: string | null }[] };
+
 /** A mudança de preço de uma variação que casou (mig 609), para a auditoria de → para. */
 type MudancaDePrecoDaVariacao = { variacaoId: string; nome: string; canal: 'regem' | 'cardapio'; de: string | null; para: string | null };
 
@@ -348,75 +354,128 @@ export class ProdutoService {
     pedidos: readonly { canal: unknown; valor: unknown }[],
     ator: Ator,
   ): Promise<{ mudaram: CanalDePreco[] }> {
-    const id = exigirIdDoProduto(idBruto);
-    if (!Array.isArray(pedidos) || !pedidos.length) throw new BadRequestException('Informe ao menos um preço.');
-    const pares: { canal: CanalDePreco; para: string | null }[] = [];
-    for (const p of pedidos) {
-      const canal = exigirCanalDePreco(p?.canal);
-      if (pares.some((x) => x.canal === canal)) throw new BadRequestException('O mesmo canal veio duas vezes: mande um preço por canal.');
-      pares.push({
-        canal,
-        para:
+    const conferidos = await this.conferirPrecos(tenantId, [{ id: idBruto, precos: pedidos }]);
+    const mudados = await this.db.transaction((tx: any) => this.gravarPrecos(tx, tenantId, conferidos));
+    await this.avisarPrecos(tenantId, mudados, ator);
+    return { mudaram: mudados.flatMap((p) => p.mudaram.map((m) => m.canal)) };
+  }
+
+  // A mesma gravação em três passos, para quem muda os preços de vários produtos na transação dele (o lucro de cada prato, mig 645):
+  // conferir antes dela, gravar nela e avisar depois do commit.
+
+  /** Cada produto, canal e valor pela regra da Gestão do catálogo, e o canal ligado na empresa. Não grava nada. */
+  async conferirPrecos(tenantId: string, pedidos: readonly PedidoDePrecos[]): Promise<PrecosConferidos[]> {
+    const conferidos = pedidos.map(({ id: idBruto, precos }): PrecosConferidos => {
+      const id = exigirIdDoProduto(idBruto);
+      if (!Array.isArray(precos) || !precos.length) throw new BadRequestException('Informe ao menos um preço.');
+      const pares: PrecosConferidos['pares'] = [];
+      for (const p of precos) {
+        const canal = exigirCanalDePreco(p?.canal);
+        if (pares.some((x) => x.canal === canal)) throw new BadRequestException('O mesmo canal veio duas vezes: mande um preço por canal.');
+        const para =
           canal === 'regem'
             ? precoDeVendaDoPedido(p.valor)
             : canal === 'cardapio'
               ? precoCardapioDoCanal(p.valor)
               : canal === 'ifood'
                 ? precoIfoodDoCanal(p.valor)
-                : preco99DoCanal(p.valor),
-      });
-    }
-    if (pares.some((x) => x.canal === 'ifood') && !(await ifoodPeloOrzuniLigado(this.db, tenantId))) {
+                : preco99DoCanal(p.valor);
+        pares.push({ canal, para, visto: p.visto });
+      }
+      return { id, pares };
+    });
+    if (new Set(conferidos.map((p) => p.id)).size !== conferidos.length) throw new BadRequestException('O mesmo produto veio duas vezes.');
+    const pede = (canal: CanalDePreco) => conferidos.some((p) => p.pares.some((x) => x.canal === canal));
+    if (pede('ifood') && !(await ifoodPeloOrzuniLigado(this.db, tenantId))) {
       throw new ConflictException('O iFood pelo Orzuni não está ligado nesta empresa: o preço do iFood não pode ser mudado pelo Regem.');
     }
-    if (pares.some((x) => x.canal === '99food') && !(await precosNa99Ligado(this.db, tenantId))) {
+    if (pede('99food') && !(await precosNa99Ligado(this.db, tenantId))) {
       throw new ConflictException('O preço na 99 não está ligado nesta empresa: ele não pode ser mudado pelo Regem.');
     }
-    // A coluna de cada canal (nome fixo, nunca vindo do pedido).
-    const COLUNA: Record<CanalDePreco, string> = { regem: 'preco_venda', cardapio: 'preco_cardapio', ifood: 'preco_ifood', '99food': 'preco_99' };
+    return conferidos;
+  }
+
+  /**
+   * Tudo ou nada, na transação de quem chama: as linhas travadas sempre na mesma ordem (V114), o preço que a pessoa viu (`visto`) contra o
+   * de agora (409 `PRECO_MUDOU`, com o de agora de cada um), a promoção no estado final e uma instrução só para todos.
+   */
+  async gravarPrecos(tx: any, tenantId: string, pedidos: readonly PrecosConferidos[]): Promise<PrecosMudados[]> {
     const centavos = (v: unknown) => (v === null || v === undefined || v === '' ? null : Math.round(Number(v) * 100));
-    const { nome, mudaram } = await this.db.transaction(async (tx: any) => {
-      const r: any = await tx.execute(sql`
-        select nome, preco_venda::text as regem, preco_cardapio::text as cardapio, preco_ifood::text as ifood, preco_99::text as "99food",
-               preco_promocional::text as promo
-          from produto where id = ${id} and tenant_id = ${tenantId} and deleted_at is null
+    const r: any = await tx.execute(sql`
+      select id::text as id, nome, preco_venda::text as regem, preco_cardapio::text as cardapio, preco_ifood::text as ifood, preco_99::text as "99food",
+             preco_promocional::text as promo
+        from produto
+       where id in (${sql.join(pedidos.map((p) => sql`${p.id}::uuid`), sql`, `)}) and tenant_id = ${tenantId} and deleted_at is null
+       order by id
          for update`);
-      const [antes] = (r?.rows ?? r ?? []) as Record<string, string | null>[];
-      if (!antes) throw new NotFoundException('Produto não encontrado');
+    const deHoje = new Map(((r?.rows ?? r ?? []) as Record<string, string | null>[]).map((p) => [p.id!, p]));
+    const linha = (id: string) => {
+      const p = deHoje.get(id.toLowerCase());
+      if (!p) throw new NotFoundException('Produto não encontrado');
+      return p;
+    };
+    // O zero de um cadastro antigo fora do balcão é o mesmo que em branco: é assim que a tela o mostra.
+    const agora = (id: string, canal: CanalDePreco) => (canal === 'regem' ? centavos(linha(id)[canal]) : centavos(linha(id)[canal]) || null);
+    const mudaramNoMeio = pedidos.flatMap((p) =>
+      p.pares
+        .filter((x) => x.visto !== undefined && agora(p.id, x.canal) !== x.visto)
+        .map((x) => ({ id: p.id, nome: String(linha(p.id).nome), canal: x.canal, agora: agora(p.id, x.canal) })),
+    );
+    if (mudaramNoMeio.length)
+      throw new ConflictException({ message: 'Um preço mudou depois que você abriu esta tela. Nada foi mudado: confira os de agora.', code: 'PRECO_MUDOU', details: mudaramNoMeio });
+
+    const mudados = pedidos.map((p): PrecosMudados => {
+      const antes = linha(p.id);
       const final = (c: CanalDePreco) => {
-        const par = pares.find((x) => x.canal === c);
+        const par = p.pares.find((x) => x.canal === c);
         return par ? par.para : antes[c];
       };
       // O par como vai FICAR (P-5: a promoção se mede contra o cardápio digital; em branco, contra o balcão).
-      if (pares.some((x) => x.canal === 'regem' || x.canal === 'cardapio')) {
+      if (p.pares.some((x) => x.canal === 'regem' || x.canal === 'cardapio')) {
         const recusa = recusaDaPromocaoNoCardapio(final('regem'), final('cardapio'), antes.promo);
-        if (recusa) throw new BadRequestException(recusa);
+        if (recusa) throw new BadRequestException(pedidos.length > 1 ? `${antes.nome}: ${recusa}` : recusa);
       }
-      const mudam = pares.filter((x) => centavos(antes[x.canal]) !== centavos(x.para)).map((x) => ({ ...x, de: duasCasas(antes[x.canal]) }));
-      if (mudam.length) {
-        await tx.execute(sql`
-          update produto
-             set ${sql.join(
-               mudam.map((x) => sql`${sql.raw(COLUNA[x.canal])} = ${x.para}::numeric`),
-               sql`, `,
-             )}, updated_at = now()
-           where id = ${id} and tenant_id = ${tenantId}`);
-      }
-      return { nome: String(antes.nome), mudaram: mudam };
+      const mudaram = p.pares.filter((x) => centavos(antes[x.canal]) !== centavos(x.para)).map(({ canal, para }) => ({ canal, de: duasCasas(antes[canal]), para }));
+      return { id: p.id, nome: String(antes.nome), mudaram };
     });
-    if (mudaram.length) void this.flash.flashProdutos([id]);
-    for (const m of mudaram)
-      await this.auditoria.registrar({
-        tenantId,
-        atorId: ator.id,
-        atorPerfil: ator.perfil,
-        tipo: 'cadastro',
-        acao: 'mudou_preco_do_canal',
-        entidadeTipo: 'produto',
-        entidadeId: id,
-        detalhe: { nome, canal: m.canal, de: m.de, para: m.para },
-      });
-    return { mudaram: mudaram.map((m) => m.canal) };
+    const novos = mudados
+      .filter((p) => p.mudaram.length)
+      .map((p) => ({ id: p.id, ...Object.fromEntries(p.mudaram.flatMap((m) => [[`muda_${m.canal}`, true], [m.canal, m.para]])) }));
+    if (novos.length)
+      await tx.execute(sql`
+        update produto p
+           set preco_venda = case when n.muda_regem then n.regem else p.preco_venda end,
+               preco_cardapio = case when n.muda_cardapio then n.cardapio else p.preco_cardapio end,
+               preco_ifood = case when n.muda_ifood then n.ifood else p.preco_ifood end,
+               preco_99 = case when n."muda_99food" then n."99food" else p.preco_99 end,
+               updated_at = now()
+          from jsonb_to_recordset(${JSON.stringify(novos)}::jsonb)
+               as n(id uuid, muda_regem boolean, regem numeric, muda_cardapio boolean, cardapio numeric, muda_ifood boolean, ifood numeric, "muda_99food" boolean, "99food" numeric)
+         where p.id = n.id and p.tenant_id = ${tenantId}`);
+    return mudados;
+  }
+
+  /**
+   * Depois do commit: a loja recebe os produtos na hora, e cada preço que mudou tem a sua linha na trilha, todas numa gravação só.
+   * `origem`: a tela que mudou, quando não é a Gestão.
+   */
+  async avisarPrecos(tenantId: string, mudados: readonly PrecosMudados[], ator: Ator, origem?: string): Promise<void> {
+    const ids = mudados.filter((p) => p.mudaram.length).map((p) => p.id);
+    if (ids.length) void this.flash.flashProdutos(ids);
+    await this.auditoria.registrarVarias(
+      mudados.flatMap((p) =>
+        p.mudaram.map((m) => ({
+          tenantId,
+          atorId: ator.id,
+          atorPerfil: ator.perfil,
+          tipo: 'cadastro',
+          acao: 'mudou_preco_do_canal',
+          entidadeTipo: 'produto',
+          entidadeId: p.id,
+          detalhe: { nome: p.nome, canal: m.canal, de: m.de, para: m.para, ...(origem ? { origem } : {}) },
+        })),
+      ),
+    );
   }
 
   /**

@@ -102,6 +102,7 @@ import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
 import { ComprasProntasModule } from '../compras-prontas/compras-prontas.module';
+import { LucroDoPratoModule } from '../lucro-do-prato/lucro-do-prato.module';
 import { MisterComprasService } from './mister-compras.service';
 import { MisterModule } from './mister.module';
 
@@ -167,6 +168,8 @@ import { MisterModule } from './mister.module';
     ManutencaoModule,
     // Compras e fornecedores, fase F5: a consulta, a mensagem ao fornecedor e os avisos, pelos MESMOS serviços das telas. Só da nuvem, como este.
     ComprasProntasModule,
+    // Lucro de cada prato (LP-7): os pratos que uma nota de compra apertou, pela mesma conta da tela. Só da nuvem, como este.
+    LucroDoPratoModule,
   ],
   // Os relatórios (mig 420) moram aqui: escrevem pelo mesmo agente das perguntas. As propostas (F4.1, mig 428) também:
   // os avisos as criam e elas executam pelos serviços das telas.

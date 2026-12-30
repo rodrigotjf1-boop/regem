@@ -132,6 +132,8 @@ const DO_AVISO: Record<string, Area> = {
   compra_diferenca: 'Compras',
   compra_resposta: 'Compras',
   compra_atraso: 'Compras',
+  // Lucro de cada prato (LP-7): o prato que a nota apertou pede preço novo.
+  prato_custo: 'Vendas e cardápio',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
   pin_de_aprovacao: 'Tecnologia e dados',

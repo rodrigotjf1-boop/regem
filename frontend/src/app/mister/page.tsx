@@ -8,6 +8,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Partes } from '@/components/ui/partes';
 import { SkeletonList } from '@/components/ui/skeleton';
+import { AjustesDoLucroNoMister } from '@/components/lucro/ajustes-do-lucro';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { AprendiDoMister } from '@/components/mister/aprendi';
 import { AvisosDoMister } from '@/components/mister/avisos';
@@ -166,7 +167,10 @@ export default function MisterPage() {
         ) : aberta === 'ia' ? (
           <IaEUso />
         ) : aberta === 'avisos' ? (
-          <AvisosDoMister />
+          <div className="space-y-8">
+            <AvisosDoMister />
+            <AjustesDoLucroNoMister />
+          </div>
         ) : aberta === 'documentos' ? (
           <DocumentosDoMister />
         ) : aberta === 'modelos' ? (

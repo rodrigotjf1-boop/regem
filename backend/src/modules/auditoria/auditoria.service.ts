@@ -51,6 +51,8 @@ export const resumo = (anterior: string, canon: string): string => createHash('s
 export const CADEIA_DA_NUVEM = 'nuvem';
 export const PREFIXO_DA_LOJA = 'loja-';
 type Elo = { cadeia: string; seq: number; hash: string };
+/** O Postgres aceita 65.535 valores por instrução, e cada linha leva 16. */
+const LINHAS_POR_INSTRUCAO = 2_000;
 
 /**
  * A trilha é da empresa inteira, e a gerência também a lê. O que só o presidente pode saber (salário abaixo do piso, quanto custa um
@@ -104,6 +106,28 @@ export class AuditoriaService {
    */
   async registrarNaTransacao(tx: any, e: AuditEntry) {
     await this.gravarNaCadeia(e, tx);
+  }
+
+  /**
+   * VÁRIAS linhas de uma vez, para a mudança em massa (os preços de um reajuste). A trilha fica como a de quem chamasse o
+   * `registrar` uma a uma, sem que as idas ao banco cresçam com a quantidade: a cabeça é presa uma vez, os elos são calculados
+   * aqui e as linhas entram juntas, com o mesmo instante. Cada empresa tem a sua corrente: se vier mais de uma, cada uma entra na
+   * transação dela. Como no `registrar`, a falha vai ao log e nunca derruba a operação.
+   */
+  async registrarVarias(entradas: readonly AuditEntry[]): Promise<void> {
+    const porEmpresa = new Map<string, AuditEntry[]>();
+    for (const e of entradas) {
+      if (!porEmpresa.has(e.tenantId)) porEmpresa.set(e.tenantId, []);
+      porEmpresa.get(e.tenantId)!.push(e);
+    }
+    for (const [tenantId, dela] of porEmpresa) {
+      try {
+        await repetirNoImpasse(() => this.db.transaction((tx) => this.gravarLinhas(tx, tenantId, dela)));
+      } catch (err) {
+        const acoes = [...new Set(dela.map((e) => `${e.tipo}/${e.acao}`))].join(', ');
+        this.logger.error(`auditoria NÃO gravada: tenant ${tenantId}, ${dela.length} linhas de ${acoes} — ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
 
   private async gravarNaCadeia(e: AuditEntry, naTransacao?: any) {
@@ -177,6 +201,44 @@ export class AuditoriaService {
       await tx.execute(sql`
         update audit_cadeia_cabeca set seq = ${seq}, hash = ${hash}, atualizada_em = now()
          where tenant_id = ${e.tenantId} and cadeia = ${CADEIA_DA_NUVEM}`);
+    }
+  }
+
+  /** O que cada linha guarda é o mesmo de `gravarLinha`: mudou lá, muda aqui (a `auditoria-corrente-pg.spec` compara as duas). */
+  private async gravarLinhas(tx: any, tenantId: string, entradas: readonly AuditEntry[]) {
+    const naNuvem = !ehServidorLocal();
+    const elo = naNuvem ? await this.eloDaNuvem(tx, tenantId) : await this.eloDaLoja(tx, tenantId);
+    const { cadeia } = elo;
+    let { seq, hash } = elo;
+    const criadoEm = new Date().toISOString();
+    const linhas = entradas.map((e) => {
+      const prevHash = hash;
+      seq += 1;
+      hash = resumo(prevHash, canonico({ ...e, seq, cadeia, criadoEm }));
+      return {
+        tenantId,
+        unidadeId: e.unidadeId ?? undefined,
+        actorId: e.atorId ?? undefined,
+        actorPerfil: e.atorPerfil ?? undefined,
+        actorTipo: e.atorTipo ?? undefined,
+        tipo: e.tipo,
+        acao: e.acao,
+        detalhe: e.detalhe ?? undefined,
+        entidadeTipo: e.entidadeTipo ?? undefined,
+        entidadeId: e.entidadeId ?? undefined,
+        origem: e.origem ?? 'web',
+        createdAt: new Date(criadoEm),
+        cadeia,
+        seq,
+        prevHash,
+        hash,
+      };
+    });
+    for (let i = 0; i < linhas.length; i += LINHAS_POR_INSTRUCAO) await tx.insert(auditLog).values(linhas.slice(i, i + LINHAS_POR_INSTRUCAO));
+    if (naNuvem) {
+      await tx.execute(sql`
+        update audit_cadeia_cabeca set seq = ${seq}, hash = ${hash}, atualizada_em = now()
+         where tenant_id = ${tenantId} and cadeia = ${CADEIA_DA_NUVEM}`);
     }
   }
 
