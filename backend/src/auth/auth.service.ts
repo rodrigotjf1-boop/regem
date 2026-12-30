@@ -70,6 +70,7 @@ import { AuthUser } from './auth-user';
 import { PERFIS_PADRAO, perfilPadrao, podeAcessar, type Permissoes } from './permissoes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+const CADASTRO_JA_CONCLUIDO = 'Este cadastro já foi concluído. Faça login.';
 // Lockout de PIN: após N falhas em JANELA minutos (na mesma unidade), bloqueia.
 const PIN_MAX_FALHAS = 10;
 // Janela curta (recupera rápido) para reduzir DoS interno: um funcionário
@@ -213,7 +214,16 @@ export class AuthService {
       .where(and(eq(cadastroPendente.id, pend.id), sql`${cadastroPendente.tentativas} < ${CODIGO_MAX_TENTATIVAS}`))
       .returning({ codigoHash: cadastroPendente.codigoHash, payload: cadastroPendente.payload });
     if (!reservada) {
-      await this.db.delete(cadastroPendente).where(eq(cadastroPendente.id, pend.id));
+      const [descartado] = await this.db
+        .delete(cadastroPendente)
+        .where(eq(cadastroPendente.id, pend.id))
+        .returning({ id: cadastroPendente.id });
+      // O pendente já não estava lá: ou outro palpite estourou o teto antes, ou a outra confirmação, a certa, criou a conta enquanto
+      // esta esperava por ela (dois toques). "Refaça o cadastro" mandaria começar de novo quem acabou de terminar (ERR-2098).
+      if (!descartado) {
+        const [conta] = await this.db.select({ id: colaborador.id }).from(colaborador).where(eq(colaborador.email, em)).limit(1);
+        if (conta) throw new ConflictException(CADASTRO_JA_CONCLUIDO);
+      }
       throw new BadRequestException('Muitas tentativas. Refaça o cadastro.');
     }
     // o código da linha reservada (um reenvio no meio do caminho troca o código: vale o que estava na reserva)
@@ -287,7 +297,7 @@ export class AuthService {
         .delete(cadastroPendente)
         .where(eq(cadastroPendente.id, pendenteId))
         .returning({ id: cadastroPendente.id });
-      if (!gasto.length) throw new ConflictException('Este cadastro já foi concluído. Faça login.');
+      if (!gasto.length) throw new ConflictException(CADASTRO_JA_CONCLUIDO);
       // G-1: todo cadastro novo ganha 3 meses (90 dias) do sistema COMPLETO.
       const [emp] = await tx
         .insert(empresa)

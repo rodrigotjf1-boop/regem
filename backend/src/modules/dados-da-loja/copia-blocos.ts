@@ -12,7 +12,7 @@ import { Contagem, ContagemDaEquipe, daPessoa, linhaDo } from './o-que-tem';
 
 /** A linha da lista "O que vai na cópia" que o bloco mostra. A prova confere: contou, está no papel. */
 export type ChaveDaCopia =
-  | keyof Contagem | 'contratos' | 'marcacoes' | 'recibos' | 'fotos' | 'escalas' | 'ferias' | 'comprovantes' | 'exames' | 'treinos' | 'entregas';
+  | keyof Contagem | 'contratos' | 'marcacoes' | 'recibos' | 'fotos' | 'escalas' | 'ferias' | 'comprovantes' | 'exames' | 'treinos' | 'entregas' | 'nomeacoes' | 'acidentes';
 export interface Linha { forte?: string; texto: string }
 export interface Bloco {
   chave?: ChaveDaCopia;

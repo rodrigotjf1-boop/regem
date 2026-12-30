@@ -9,10 +9,11 @@ import { acharAPessoa } from './a-pessoa';
 import { FOTO, HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, em, insere, novo } from './a-loja-de-teste.teste-spec';
 import { CHAVES_DO_QUE_CONTOU, ESCOLHAS_COM_NOME, lerACopia } from './copia';
 import type { Secao } from './copia-blocos';
+import { lerACopiaDaEquipe } from './copia-da-equipe';
 import { TEXTOS } from './dados.comum';
 import * as f from './dados.frases';
 import type { EntregarCopiaDto } from './dto/dados-da-loja.dto';
-import { CHAVES_DA_CONTAGEM, CONTAGEM_VAZIA, contarDaPessoa } from './o-que-tem';
+import { CHAVES_DA_CONTAGEM, CONTAGEM_VAZIA, contarDaEquipe, contarDaPessoa } from './o-que-tem';
 import { conferirPeloCodigo, quemTrabalhou } from './os-seis-pedidos.teste-spec';
 import { pedidaPelaGerencia, umPedido } from './pedido-lido';
 import type { PedidoNovo } from './pedidos.service';
@@ -343,7 +344,7 @@ export function provaDaCopia(url: () => string): void {
     describe('quem trabalhou na loja', () => {
       const PIX = 'caio@exemplo.com.br';
       /** Cada pessoa da empresa tem o seu CPF: o banco não aceita repetido. */
-      const CPFS = ['52998224725', '11144477735', '39053344705', '86288366757', '12345678909'];
+      const CPFS = ['52998224725', '11144477735', '39053344705', '86288366757', '12345678909', '98765432100'];
       /** Caio, com o cadastro da admissão, o contrato com os textos, os prazos, o ponto com quatro fotos e um colega no mesmo turno. `anotou`: quem abriu o pedido. */
       const oCaio = async (fotosGuardadas: number, anotou = l.paulo) => {
         const telefone = celular();
@@ -427,6 +428,44 @@ export function provaDaCopia(url: () => string): void {
         expect((await aGaveta(p.id)).tem.itens.map((x: any) => x.titulo)).toEqual(naTela.tem.itens.map((x: any) => x.titulo));
       });
 
+      it('o acidente segue a régua do salário: na cópia que a gerência pediu, o papel e a conta são os mesmos havendo um ou não', async () => {
+        const { caio } = await oCaio(0, l.marina);
+        const o = { fuso: 'America/Sao_Paulo', contador: 'Rita', hoje: '2027-05-19' };
+        const sai = async (comValores: boolean) => ({
+          papel: (await lerACopiaDaEquipe(l.db, l.T, caio, { ...o, comValores }))!, conta: await contarDaEquipe(l.db, l.T, caio, { fuso: o.fuso, comValores }),
+        });
+        const oQueFalta = (papel: Secao[]) => papel.flatMap((s) => s.blocos).flatMap((b) => b.linhas ?? []).find((x) => x.forte === 'O que não está aqui')?.texto;
+        const umCaso = () => insere(l.pool, 'sst_acidente', { tenant_id: l.T, unidade_id: l.CENTRO, colaborador_id: caio, dia: '2027-02-02', hora: '20:15', onde: 'Cozinha', pedido: randomUUID() });
+        const chave = process.env.SAUDE_E_SEGURANCA;
+        try {
+          delete process.env.SAUDE_E_SEGURANCA;
+          expect(JSON.stringify(await sai(false))).not.toMatch(/acidente/i);
+          process.env.SAUDE_E_SEGURANCA = '1';
+          const semNenhum = await sai(false);
+          expect(oQueFalta(semNenhum.papel)).toBe(
+            'O salário, a data de proteção no emprego, o texto do que você assinou e o registro de acidente de trabalho, se houver, não estão nesta cópia. Quem entrega é o presidente da empresa: peça a ele.',
+          );
+          expect(semNenhum.conta).toMatchObject({ semValores: true, semAcidentes: true });
+          await umCaso();
+          expect(await sai(false)).toEqual(semNenhum);
+
+          const doPresidente = await sai(true);
+          expect(doPresidente.conta).toMatchObject({ acidentes: 1, semValores: false });
+          expect(doPresidente.conta).not.toHaveProperty('semAcidentes');
+          expect(oQueFalta(doPresidente.papel)).toBeUndefined();
+          expect(doPresidente.papel[doPresidente.papel.length - 1]).toEqual({
+            titulo: 'Acidentes de trabalho',
+            blocos: [{
+              chave: 'acidentes', linhas: [{ forte: '02/02/2027', texto: 'Loja Centro, às 20:15. Onde: Cozinha. A loja ainda não tem o número da comunicação.' }],
+              nota: 'O que o médico escreveu não está aqui: o Regem não guarda.',
+            }],
+          });
+        } finally {
+          if (chave === undefined) delete process.env.SAUDE_E_SEGURANCA;
+          else process.env.SAUDE_E_SEGURANCA = chave;
+        }
+      });
+
       it('vale o nível de hoje de quem anotou; o que não está mais no cadastro não é o presidente', async () => {
         const { id } = await oCaio(4, l.marina);
         const p = await umPedido(l.db, l.paulo, null, id);
@@ -438,7 +477,7 @@ export function provaDaCopia(url: () => string): void {
         expect(await pedidaPelaGerencia(l.db, { ...p, criadoPor: randomUUID() })).toBe(true);
       });
 
-      it('vão também o dia de cada exame, os treinos e o equipamento, ditos a ele, e a tela conta o mesmo; o que foi desfeito, não', async () => {
+      it('vão também o dia de cada exame, os treinos, o equipamento, a nomeação e o acidente, ditos a ele, e a tela conta o mesmo; o que foi desfeito, não', async () => {
         const p = await oCaio(3);
         const dele = { tenant_id: l.T, colaborador_id: p.caio };
         const anotado = () => ({ ...dele, pedido: randomUUID(), anotado_por_nome: 'Quem Anotou' });
@@ -455,9 +494,21 @@ export function provaDaCopia(url: () => string): void {
         await insere(l.pool, 'sst_curso', { ...anotado(), dia: '2027-03-07', horas: 8, certificado: true, escola: 'Escola de Teste' });
         await insere(l.pool, 'alimentos_fora_da_comida', { ...naCozinha, dia: '2027-03-08', pedido: randomUUID(), tirado_por_nome: 'Quem Anotou' });
         await insere(l.pool, 'alimentos_mandado', { ...naCozinha, o_que: 'curso', prazo: '2027-04-30', para_o_dia: '2027-03-06', pedido: randomUUID(), mandado_por_nome: 'Quem Anotou', mandado_em: em('2027-03-04', '21:30') });
-        const conta = { exames: 2, treinos: 2, entregas: 1 };
+        const naLoja = () => ({ ...anotado(), unidade_id: l.CENTRO });
+        const tirado = { desfeito_em: new Date(), desfeito_por_nome: 'Quem Anotou' };
+        await insere(l.pool, 'sst_nomeacao', { ...naLoja(), de: '2026-09-10', treino_em: '2026-09-20', confirmado_em: em('2026-09-11', '09:00'), confirmado_como: 'papel' });
+        await insere(l.pool, 'sst_nomeacao', { ...naLoja(), de: '2026-10-27', ...tirado });
+        await insere(l.pool, 'sst_acidente', {
+          ...naLoja(), dia: '2027-02-01', hora: '21:40', onde: 'Cozinha.', fazia: 'Tirando o cesto da fritadeira', viu: 'Téo Testemunha', parte: 'mao_direita', atendida: true, atendida_onde: 'UPA', atendida_hora: '22:10',
+          equipamento: 'sem', numero: '2027.0202.0091', comunicado_em: '2027-02-02', numero_em: em('2027-02-02', '10:00'), numero_por_nome: 'Quem Anotou',
+          o_que_falhou: 'A luva estava longe', entendido_em: em('2027-02-03', '10:00'), entendido_por_nome: 'Quem Anotou',
+        });
+        await insere(l.pool, 'sst_acidente', { ...naLoja(), dia: '2027-03-19', atendida: false, equipamento: 'nao_sei' });
+        await insere(l.pool, 'sst_acidente', { ...naLoja(), dia: '2027-03-20', onde: 'Aberto por engano', ...tirado });
+        const conta = { exames: 2, treinos: 2, entregas: 1, nomeacoes: 1, acidentes: 2 };
         const naTela = (await l.leitura.abrir(l.paulo, null, p.id, HOJE)) as any;
         expect(JSON.stringify(naTela)).toContain('O dia e o tipo. O papel de cada um está com Rita');
+        expect(JSON.stringify(naTela)).toContain('O que a loja anotou. O papel do médico não está no Regem');
 
         await entregar(p.id, await corpo(p.id, 'impressa'));
         const texto = textoDoPdf((await l.papeis.impressa(l.paulo, null, p.id)).bytes);
@@ -465,8 +516,14 @@ export function provaDaCopia(url: () => string): void {
           '04/08/2026', 'Exame.', '08/02/2027', 'Exame da volta. No papel: pode trabalhar na função.', 'O papel de cada um está com Rita: peça lá.', '01/04/2027', 'Horário pedido à Clínica da Praça, para 07/04/2027.',
           'Treinos e equipamento de proteção', 'Moedor de carne. Você confirmou em 05/03/2027.', 'Luva de aço, 2 unidades. CA 12345. Falta você confirmar.', 'A foto do papel que você assinou também está guardada.',
           'Curso de manipulação de alimentos, 8 horas. Com o certificado, Escola de Teste.', '08/03/2027', 'Fora da comida neste dia. O Regem não guarda o motivo.', '04/03/2027', 'O curso, para terminar até 30/04/2027.',
+          'Pessoa da prevenção de acidentes, Loja Centro, até 10/09/2027. Curso de 12 horas em 20/09/2026. Você assinou no papel, guardado em 11/09/2026.', 'Acidentes de trabalho',
+          'Loja Centro, às 21:40. Onde: Cozinha. O que você fazia: Tirando o cesto da fritadeira. Parte do corpo: mão direita. Atendimento: UPA, às 22:10. Estava sem o equipamento de proteção.',
+          'Número da comunicação: 2027.0202.0091, de 02/02/2027.', 'Loja Centro. Sem atendimento. A loja não sabe se estava com o equipamento de proteção. A loja ainda não tem o número da comunicação.',
+          'O que o médico escreveu não está aqui: o Regem não guarda.',
         ]) expect(texto).toContain(semEspacos(x));
-        for (const x of ['27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia']) expect(texto).not.toContain(semEspacos(x));
+        for (const x of ['27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia', '27/10/2026', 'Testemunha', 'A luva estava longe', 'engano', '20/03/2027']) {
+          expect(texto).not.toContain(semEspacos(x));
+        }
         expect((await l.pedido(p.id)).resultado.equipe).toMatchObject(conta);
       });
 

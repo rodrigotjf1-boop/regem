@@ -69,16 +69,18 @@ import { falaDeSaude } from '../so-datas';
 // |                                     |                                 | maquinas?       | anual, dois_anos ou quando_mudar              |
 // |                                     |                                 | confirma?       | celular ou papel                              |
 // |                                     |                                 | guardarAnos?    | 2, 5 ou 20                                    |
+// |                                     |                                 | maquinaSoTreinado?, lembrarPausa?, gerenteVeAcidentes?, segurarPressa? | sim ou não |
+// |                                     |                                 | canalDenuncia?  | de 4 a 200 letras, ou nulo                    |
 // | POST /minha-saude/:que/:id/confirmar e a da página da pessoa | "Recebi", "Li e entendi" | (nada) |                               |
 
-const lista = (l: readonly unknown[]) => l as unknown as string[];
+export const lista = (l: readonly unknown[]) => l as unknown as string[];
 const VERSAO = /^[0-9a-f]{24}$/;
 
-const regra = (name: string, message: (campo: string) => string, validate: (v: unknown) => boolean): PropertyDecorator => (alvo, campo) =>
+export const regra = (name: string, message: (campo: string) => string, validate: (v: unknown) => boolean): PropertyDecorator => (alvo, campo) =>
   registerDecorator({ name, target: alvo.constructor, propertyName: String(campo), options: { message: message(String(campo)) }, validator: { validate } });
 
 /** Um dia que existe no calendário (o `Date.parse` aceita 30/02). */
-const Dia = (): PropertyDecorator => regra('dia', (c) => `${c}: um dia que existe, no formato AAAA-MM-DD.`, (v) => typeof v === 'string' && ehDia(v));
+export const Dia = (): PropertyDecorator => regra('dia', (c) => `${c}: um dia que existe, no formato AAAA-MM-DD.`, (v) => typeof v === 'string' && ehDia(v));
 
 /** Letra, espaço e o que um nome de gente ou de peça leva. Nunca uma quebra de linha ou um endereço. */
 const DE_NOME = /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u;
@@ -87,8 +89,8 @@ const DE_PECA = /^[\p{L}\p{M}\d][\p{L}\p{M}\d .,'’/()°-]*$/u;
 const daNome = (v: unknown, de: RegExp, menor: number, maior: number): boolean =>
   typeof v === 'string' && v === v.trim() && v.length >= menor && v.length <= maior && de.test(v) && falaDeSaude(v) === null;
 
-const Versao = (): PropertyDecorator => Matches(VERSAO, { message: 'versao: a que a tela mostrou.' });
-const Pedido = (): PropertyDecorator => IsUUID('loose', { message: 'pedido: um código novo a cada toque.' });
+export const Versao = (): PropertyDecorator => Matches(VERSAO, { message: 'versao: a que a tela mostrou.' });
+export const Pedido = (): PropertyDecorator => IsUUID('loose', { message: 'pedido: um código novo a cada toque.' });
 
 /**
  * As linhas de uma lista do corpo, cada uma conferida pela classe dela: o campo de fora volta com o nome, também dentro da lista
@@ -120,7 +122,7 @@ export class FiltroDaEquipeDto {
 
 // ─── O que se anota de uma pessoa ────────────────────────────────────────────
 
-class DoToque {
+export class DoToque {
   @Versao()
   versao!: string;
 
@@ -326,12 +328,15 @@ const SeVeioUmDe = (valores: readonly unknown[]): PropertyDecorator => (alvo, ca
   ValidateIf((_o, v) => v !== undefined)(alvo, campo);
   IsIn(lista(valores), { message: `${String(campo)}: um destes: ${valores.join(', ')}.` })(alvo, campo);
 };
+const SimOuNao = (): PropertyDecorator => (alvo, campo) => {
+  ValidateIf((_o, v) => v !== undefined)(alvo, campo);
+  IsBoolean({ message: `${String(campo)}: sim ou não.` })(alvo, campo);
+};
 export class AjustesDto implements Partial<AjustesDaSaude> {
   @Versao()
   versao!: string;
 
-  @ValidateIf((_o, v) => v !== undefined)
-  @IsBoolean({ message: 'lembrar: sim ou não.' })
+  @SimOuNao()
   lembrar?: boolean;
 
   @SeVeioUmDe(Object.keys(AVISOS))
@@ -348,4 +353,21 @@ export class AjustesDto implements Partial<AjustesDaSaude> {
 
   @SeVeioUmDe(ANOS_GUARDADOS)
   guardarAnos?: AjustesDaSaude['guardarAnos'];
+
+  @SimOuNao()
+  maquinaSoTreinado?: boolean;
+
+  @SimOuNao()
+  lembrarPausa?: boolean;
+
+  @SimOuNao()
+  gerenteVeAcidentes?: boolean;
+
+  @SimOuNao()
+  segurarPressa?: boolean;
+
+  @ValidateIf((_o, v) => v !== undefined && v !== null)
+  @regra('canal', () => 'canalDenuncia: o site, o telefone ou o e-mail do canal, de 4 a 200 letras, ou nulo.', (v) =>
+    typeof v === 'string' && v === v.trim() && v.length >= 4 && v.length <= 200 && !/[\u0000-\u001f\u007f<>]/.test(v))
+  canalDenuncia?: string | null;
 }

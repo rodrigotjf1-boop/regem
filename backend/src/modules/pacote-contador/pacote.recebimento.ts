@@ -5,6 +5,10 @@ import { cuidaDe, PARTES, partesDe, type Cuida, type EstadoDaParte, type ParteId
 /** Por que um link parou: cinco códigos errados, outro no lugar dele, o contato ou o que a pessoa cuida mudou, ou ela saiu da lista. */
 export type PorQueParou = 'erros' | 'outro' | 'contato' | 'cuida' | 'removida';
 export const ABERTURAS_NO_MAXIMO = 10;
+/** Quantos códigos um link manda. Duas vezes as aberturas, com folga: pela API oficial, muitas vezes o primeiro pedido só traz o "oi" que falta. */
+export const CODIGOS_NO_MAXIMO = 30;
+/** Quanto tempo a página fica aberta sem pedir outro código. */
+export const HORAS_DA_SESSAO = 2;
 
 /** Um link que foi a uma pessoa. */
 export type Envio = {

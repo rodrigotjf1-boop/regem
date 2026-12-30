@@ -44,7 +44,24 @@ describe('mister — a memória: o que pode ser anotado', () => {
       'Treinar a equipe sobre doença transmitida por alimento', 'Helena prefere o turno da noite', 'A Ana é a gerente da noite',
     ];
     for (const t of saude) expect([t, conferirMemoria(t, { semSaude: true }), conferirMemoria(t)]).toEqual([t, { erro: RECUSAS_DA_MEMORIA.saude }, { texto: t }]);
-    for (const t of daLoja) expect([t, conferirMemoria(t, { semSaude: true })]).toEqual([t, { texto: t }]);
+    for (const t of daLoja) for (const semAcidente of [false, true]) expect([t, conferirMemoria(t, { semSaude: true, semAcidente })]).toEqual([t, { texto: t }]);
+    // Só com a saúde e segurança ligada, a recusa não manda a pessoa a uma tela que não existe.
+    expect(conferirMemoria('A Helena está grávida', { semSaude: true, comPrazos: false })).toEqual({ erro: RECUSAS_DA_MEMORIA.saudeSemPrazos });
+    expect(RECUSAS_DA_MEMORIA.saudeSemPrazos).not.toContain('Prazos');
+  });
+
+  it('com a saúde e segurança ligada, o resultado de um exame, o que alguém tem e o que tomou também não ficam', () => {
+    for (const t of ['O exame da Carla deu alterado', 'A Carla está com pressão alta', 'O Bruno é diabético', 'O Téo toma remédio para dormir', 'A Dora tem hérnia de disco', 'Rafael voltou com o CID M54.5'])
+      expect([t, conferirMemoria(t, { semSaude: true, semAcidente: true }), conferirMemoria(t, { semSaude: true })]).toEqual([t, { erro: RECUSAS_DA_MEMORIA.saude }, { texto: t }]);
+    for (const t of ['O exame do Bruno é na clínica do Centro', 'O exame é feito no horário normal', 'Temos doce sem açúcar para diabéticos', 'O remédio de barata fica no depósito', 'A panela de pressão é da Ana'])
+      expect([t, conferirMemoria(t, { semSaude: true, semAcidente: true })]).toEqual([t, { texto: t }]);
+  });
+
+  it('com a saúde e segurança ligada, quem se machucou não fica; sem ela, como antes', () => {
+    for (const t of ['A Bia queimou a mão na fritadeira', 'O Téo caiu da escada ontem', 'Bia foi levada para a UPA'])
+      expect([t, conferirMemoria(t, { semAcidente: true }), conferirMemoria(t)]).toEqual([t, { erro: RECUSAS_DA_MEMORIA.acidente }, { texto: t }]);
+    for (const t of ['O cupom caiu na segunda', 'Só o Rafael e a Ana mexem no moedor', 'O contador manda o número da comunicação no mesmo dia'])
+      expect([t, conferirMemoria(t, { semSaude: true, semAcidente: true })]).toEqual([t, { texto: t }]);
   });
 });
 

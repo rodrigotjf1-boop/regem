@@ -129,7 +129,7 @@ export function useEnvio({ aoFechar, aoMudar }: DoDialogo, p?: PinAberto) {
         aoFechar();
         return;
       }
-      const semResposta = !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && !e.code);
+      const semResposta = !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && (!e.code || e.code === 'INTERNAL_ERROR'));
       setErro(semResposta ? `Não tive resposta do Regem. Confira a internet e ${p ? 'digite o PIN' : 'toque'} de novo: o que já foi feito não se repete.` : handleApiError(e));
     } finally {
       p?.setPin('');

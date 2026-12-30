@@ -340,12 +340,13 @@ export function daEquipe(c: ContagemDaEquipe, quer: 'copia' | 'outro', contador:
     ...(c.marcacoes ? [item('Ponto', copia ? periodo : guardar, tom, destino)] : []),
     ...(c.recibos ? [item('Recibos de pagamento', copia ? plural(c.recibos, 'mês', 'meses') : guardar, tom, destino)] : []),
     ...(c.fotos ? [item('Fotos do ponto', copia ? 'Só as dos últimos 90 dias. As outras já saíram' : 'Cada uma sai sozinha, 90 dias depois', tom, destino)] : []),
-    ...(c.treinos || c.entregas ? [item('Treinos e equipamento de proteção', copia ? '' : prova, tom, destino)] : []),
+    ...(c.treinos || c.entregas || c.nomeacoes ? [item('Treinos e equipamento de proteção', copia ? '' : prova, tom, destino)] : []),
+    ...(c.acidentes ? [item('Acidentes de trabalho', copia ? 'O que a loja anotou. O papel do médico não está no Regem' : prova, tom, destino)] : []),
     c.exames
       ? item('Exames', copia ? `O dia e o tipo. O papel de cada um está com ${comQuem}` : prova, tom, destino)
       : item('Exames', `O Regem não guarda. Estão com ${comQuem}`, 'info', 'Com a contabilidade'),
     // O que a gerência não vê não vai na cópia que ela pediu: o presidente entrega (DP-4).
-    ...(copia && c.semValores ? [item('Salário e proteção', 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', 'info', 'Fica de fora')] : []),
+    ...(copia && c.semValores ? [item(c.semAcidentes ? 'Salário, proteção e acidente de trabalho' : 'Salário e proteção', 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', 'info', 'Fica de fora')] : []),
     ...(copia && c.comprovantes ? [item('Comprovante da rescisão', 'A cópia diz que ele existe. A pessoa vê na loja', 'info', 'Na loja')] : []),
     ...(copia && c.escalas ? [item('Nome de colega', 'Aparece na escala. Sai coberto', 'neu', 'Fica de fora')] : []),
   ];

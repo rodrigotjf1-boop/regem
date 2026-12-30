@@ -153,6 +153,11 @@ describe('o link para abrir no Regem — nasce desligado', () => {
   const antesDaConferencia = process.env.FISCAL_CONFERENCIA;
   const antesDasNotas = process.env.NOTAS_SEFAZ;
   const antesDasContas = process.env.CONTAS_CONFERIDAS;
+  const antesDaSaude = process.env.SAUDE_E_SEGURANCA;
+  afterEach(() => {
+    if (antesDaSaude === undefined) delete process.env.SAUDE_E_SEGURANCA;
+    else process.env.SAUDE_E_SEGURANCA = antesDaSaude;
+  });
   const antesDosPrazos = process.env.PRAZOS_DAS_PESSOAS;
   afterEach(() => {
     if (antesDosPrazos === undefined) delete process.env.PRAZOS_DAS_PESSOAS;
@@ -219,6 +224,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.FISCAL_CONFERENCIA = '1';
     process.env.CERTIDOES_E_CAIXAS = '1';
     process.env.PRAZOS_DAS_PESSOAS = '1';
+    process.env.SAUDE_E_SEGURANCA = '1';
     process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';
     process.env.AGENDA_OBRIGACOES = '1';

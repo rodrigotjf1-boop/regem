@@ -7,6 +7,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { canalSeguePausado } from '../../common/pausa-do-canal';
 import { podeAcessar } from '../../auth/permissoes';
 import { ModuloService } from '../modulo/modulo.service';
+import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
@@ -172,7 +173,7 @@ export class MisterVigiaService implements OnModuleInit {
 
   /** Um lembrete na hora marcada (o "quando" na hora da loja, até 30 dias). */
   async lembrar(q: QuemPedeVigia, texto: unknown, quandoPedido: unknown, agora = new Date()): Promise<Resultado<{ texto: string; quando: string }>> {
-    const t = conferirTextoDoLembrete(texto);
+    const t = conferirTextoDoLembrete(texto, { semAcidente: saudeESegurancaDisponivel() });
     if ('erro' in t) return { ok: false, erro: t.erro };
     const w = lerQuando(quandoPedido, agora);
     if ('erro' in w) return { ok: false, erro: w.erro };

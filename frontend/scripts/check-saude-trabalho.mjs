@@ -2,8 +2,8 @@
 // protótipo `regem-saude-e-seguranca`, mig 632): as listas, os rótulos e os limites da tela contra os da porta (V74), a conta do "O próximo
 // fica para" contra a do servidor, cada resposta gravada do serviço contra o tipo que a tela lê (ERR-1919), cada chamada do cliente contra a
 // rota e o DTO dela (V100, V158), o nome de cada ação na Auditoria, os códigos de recusa que a tela trata, os caminhos de menu dos textos
-// (V65) e os itens do menu pela chave do servidor. Que nenhum texto fale da saúde de alguém, quem confere é a `so-datas.spec.ts`, dos dois
-// lados.
+// (V65) e os itens do menu pela chave do servidor. As respostas e as chamadas da parte "Loja" e dos acidentes ficam com o
+// `check-saude-loja.mjs`. Que nenhum texto fale da saúde de alguém, quem confere é a `so-datas.spec.ts`, dos dois lados.
 // Uso: npm run check:saude-trabalho
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -116,8 +116,8 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
 export const getUnidadeAtual = () => 'loja-do-topo';`,
   );
   writeFileSync(join(tmp, 'anexo-do-servidor.mjs'), `export const nomeDoAnexo = () => '';`);
-  const DIAS_DO_RETORNO = declaradasEm(join(modulos, 'ponto', 'afastamento.ts'), 'DIAS_DO_RETORNO');
-  writeFileSync(join(tmp, 'afastamento.mjs'), `export const DIAS_DO_RETORNO = ${DIAS_DO_RETORNO};`);
+  const doPonto = ['DIAS_DA_EMPRESA', 'DIAS_DO_RETORNO'].map((nome) => `export const ${nome} = ${declaradasEm(join(modulos, 'ponto', 'afastamento.ts'), nome)};`);
+  writeFileSync(join(tmp, 'afastamento.mjs'), doPonto.join('\n'));
   writeFileSync(join(tmp, 'regras-da-saude.mjs'), compilar(join(porta, 'regras-da-saude.ts')));
   for (const nome of ['saude-trabalho', 'api-saude-trabalho', 'api-trabalhador', 'auditoria-saude']) writeFileSync(join(tmp, `${nome}.mjs`), compilar(join(front, 'lib', `${nome}.ts`)));
   const c = await abrir('saude-trabalho');
@@ -152,6 +152,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
       pecasDoGrupo: numero(CLASSES.GrupoDto, /v\.length <= (\d+) && v\.every/), pessoasNaMensagem: numero(doDto, /PESSOAS_NA_MENSAGEM = (\d+)/), datasPorVez: numero(doDto, /PESSOAS_POR_VEZ = (\d+)/),
       funcoesPorVez: numero(CLASSES.FuncoesDto, /ArrayMaxSize\((\d+)/), unidades: numero(CLASSES.EntregaDto, /@Max\((\d+)/), prazoMenor: regras.MESES_DO_EXAME.menor, prazoMaior: regras.MESES_DO_EXAME.maior,
       busca: maisDe('FiltroDaEquipeDto'), nomeDaClinica: numero(CLASSES.ClinicaDto, /v\.length <= (\d+)/), telefoneDaClinica: contato('o WhatsApp'), emailDaClinica: contato('o e-mail'),
+      canalMenor: numero(CLASSES.AjustesDto, /v\.length >= (\d+) && v\.length <= 200/), canalMaior: numero(CLASSES.AjustesDto, /v\.length >= 4 && v\.length <= (\d+)/),
     },
     'os limites da porta',
   );
@@ -173,8 +174,14 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   }
   // "45, 15 e 3 dias": o rótulo diz os dias que a regra tem.
   for (const [v, dias] of Object.entries(regras.AVISOS)) assert.ok(daTelaDosAjustes.includes(`v: '${v}', rotulo: '${dias.length > 1 ? `${dias.slice(0, -1).join(', ')} e ${dias.at(-1)}` : dias[0]} dias'`), `${v}: o rótulo do aviso`);
-  assert.deepEqual(ordenada(Object.keys(R.ajustes.valores)), ordenada([...Object.keys(DE_CADA_AJUSTE), 'lembrar']), 'cada ajuste do servidor tem o controle dele');
-  assert.equal(R.ajustes.valores.lembrar, false, 'o aviso nasce desligado');
+  // Os de ligar e desligar, com a chave de cada um, e o canal, que é um texto.
+  const chaves = Object.entries(regras.AJUSTES_DE_FABRICA).filter(([, v]) => typeof v === 'boolean');
+  for (const [campo] of chaves) assert.match(daTelaDosAjustes, new RegExp(`id: '${campo}'[^}]*tipo: 'chave'`), `${campo}: a chave na tela`);
+  assert.match(daTelaDosAjustes, /id: 'canalDenuncia'[^}]*tipo: 'texto', maximo: LIMITES\.canalMaior/, 'o campo do canal');
+  assert.deepEqual(ordenada(Object.keys(R.ajustes.valores)), ordenada([...Object.keys(DE_CADA_AJUSTE), ...chaves.map(([k]) => k), 'canalDenuncia']), 'cada ajuste do servidor tem o controle dele');
+  assert.equal(R.ajustes.valores.lembrar, false, 'o lembrete nasce desligado');
+  // O aviso do prazo de comunicar um acidente é o do Mister: a tela só diz como ele está e onde muda.
+  assert.deepEqual(R.ajustes.prazoDoAcidente, { texto: 'Ligado', onde: { texto: 'Mister › Avisos e relatórios', rota: '/mister?parte=avisos' } });
 
   // ── O "O próximo fica para" é a conta do servidor ──
   const doServidor = declaradasEm(join(modulos, 'vencimento-regras', 'vencimento-regras.ts'), 'fimDoMes', 'iso', 'somarMeses');
@@ -323,25 +330,34 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   assert.deepEqual(ordenada(motivos), ['EntregaDto.trocaMotivo', 'TrocarDto.motivo'], 'os motivos que a porta lê');
 
   // ── A Auditoria: cada ação que o servidor grava tem nome na tela, e nenhuma sobra ──
-  const doModulo = readdirSync(porta).filter((a) => a.endsWith('.ts') && !a.includes('spec')).map((a) => join(porta, a));
-  const servidor = [...doModulo, dto].map(ler).join('\n');
+  const doModulo = readdirSync(porta, { recursive: true }).filter((a) => a.endsWith('.ts') && !a.includes('spec')).map((a) => join(porta, a));
+  const servidor = doModulo.map(ler).join('\n');
+  // As do acidente só o presidente lê, e o começo do nome é que diz isso. O PIN errado é gravado pelo nome que o Mister também conta.
+  const doPin = /ACAO_PIN_ERRADO_NA_SAUDE = '(\w+)'/.exec(ler(join(modulos, 'mister', 'mister-aprovacao.service.ts')))[1];
   const gravadas = new Set([
-    ...[...servidor.matchAll(/anotar\(\s*this\.auditoria, tx, u, '([a-z_]+)'/g)].map((m) => `saude_trabalho_${m[1]}`), ...[...servidor.matchAll(/'(saude_trabalho_[a-z_]+)'/g)].map((m) => m[1]),
+    ...[...servidor.matchAll(/anotar\(\s*this\.auditoria, tx, u, '([a-z_]+)'([^;]*);/g)].map((m) => `${m[2].includes('soPresidente: true') ? 'so_presidente_' : ''}saude_trabalho_${m[1]}`),
+    ...[...servidor.matchAll(/'(saude_trabalho_[a-z_]+)'/g)].map((m) => m[1]),
+    ...(servidor.includes('acao: ACAO_PIN_ERRADO_NA_SAUDE') ? [doPin] : []),
   ]);
+  assert.deepEqual(ordenada([...gravadas].filter((x) => x.includes('acidente') !== x.startsWith('so_presidente_'))), [], 'a trilha dos acidentes, e só ela, é do presidente');
   assert.deepEqual(ordenada(Object.keys(ACOES_DA_SAUDE)), ordenada(gravadas), 'as ações e os nomes');
   assert.match(ler(join(front, 'app', 'auditoria', 'page.tsx')), /\.\.\.ACOES_DA_SAUDE/);
 
   // ── Os arquivos das telas ──
   const pasta = join(front, 'components', 'saude-trabalho');
   const telas = [
-    lib, join(front, 'lib', 'api-saude-trabalho.ts'), join(front, 'app', 'saude-trabalho', 'page.tsx'), join(front, 'app', 'config', 'saude', 'page.tsx'), join(front, 'components', 'tarefa', 'saude-para-confirmar.tsx'),
-    ...readdirSync(pasta).map((a) => join(pasta, a)),
+    lib, ...['api-saude-trabalho', 'saude-loja', 'api-saude-loja', 'saude-acidentes', 'api-saude-acidentes'].map((nome) => join(front, 'lib', `${nome}.ts`)),
+    join(front, 'app', 'saude-trabalho', 'page.tsx'), join(front, 'app', 'config', 'saude', 'page.tsx'), join(front, 'components', 'tarefa', 'saude-para-confirmar.tsx'),
+    ...readdirSync(pasta, { recursive: true }).filter((a) => /\.tsx?$/.test(a)).map((a) => join(pasta, a)),
   ];
+  assert.ok(telas.length >= 40, `achei as telas, com as das pastas de dentro (${telas.length})`);
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
-  const daTela = new Set(['AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS', 'CORPO_INVALIDO']);
+  const daTela = new Set(['INTERNAL_ERROR', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS', 'CORPO_INVALIDO']);
   const codigos = new Set(telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1])).filter((x) => !daTela.has(x)));
   assert.ok(codigos.size >= 6, `achei os códigos que a tela trata (${[...codigos].join(', ')})`);
-  for (const code of codigos) assert.ok(new RegExp(`['"]${code}['"]`).test(servidor), `o servidor manda ${code}`);
+  // O papel que vai ao contador sai pelo serviço do pacote, com as recusas dele.
+  const comOPacote = servidor + ler(join(modulos, 'pacote-contador', 'pacote-avulso.service.ts'));
+  for (const code of codigos) assert.ok(new RegExp(`['"]${code}['"]`).test(comOPacote), `o servidor manda ${code}`);
   const semComentario = (texto) => texto.replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|\s)\/\/.*$/, '')).join('\n');
   for (const t of telas) {
     const texto = semComentario(ler(t));
@@ -369,16 +385,21 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     'Pessoas › Saúde e segurança': () => temNoMenu('Saúde e segurança'),
     'Configurações › Saúde e segurança': () => temNoMenu('Saúde e segurança'),
     'Pessoas › Prazos e sindicato': () => temNoMenu('Prazos e sindicato'),
+    'Pessoas › Gerenciamento de ponto': () => temNoMenu('Gerenciamento de ponto'),
     'Pessoas › Contratação': () => temNoMenu('Contratação'),
     'Pessoas › Contratação › Ajustes': () => temNoMenu('Contratação') && ler(join(front, 'app', 'contratacao', 'page.tsx')).includes("label: 'Ajustes'"),
+    // Onde se escreve o texto que a loja segurou, e onde está o dia da compra de cada aparelho.
+    'Delivery › Marketing': () => menu.includes("href: '/marketing', label: 'Marketing'"),
+    'Delivery › Configurações': () => menu.includes("href: '/delivery/configuracoes', label: 'Configurações'"),
+    'Manutenção › Aparelhos': () => menu.includes("href: '/manutencao', label: 'Manutenção'") && ler(join(front, 'app', 'manutencao', 'page.tsx')).includes("key: 'aparelhos', label: 'Aparelhos'"),
     // Onde cada um liga o próprio WhatsApp, que é por onde o aviso sai.
     'Mister › Pessoas': () =>
       temNoMenu('Mister') && ler(join(front, 'app', 'mister', 'page.tsx')).includes("pessoas: 'Pessoas'") && ler(join(front, 'components', 'mister', 'pessoas.tsx')).includes('Ligar o meu WhatsApp'),
   };
   const citados = new Set();
   for (const texto of [...telas, ...doModulo].map((t) => semComentario(ler(t))))
-    for (const [achado] of texto.matchAll(/(Financeiro|Cadastros|Mister|Pessoas|Delivery|Configurações|Escalas) › [A-ZÀ-Ú][^."'`<>,;:()&{}\n]*/g)) citados.add(achado.trim());
-  assert.ok(citados.size >= 5, 'achei os caminhos citados');
+    for (const [achado] of texto.matchAll(/(Financeiro|Cadastros|Mister|Pessoas|Delivery|Configurações|Escalas|Manutenção) › [A-ZÀ-Ú][^."'`<>,;:()&{}\n]*/g)) citados.add(achado.trim());
+  assert.ok(citados.size >= 10, 'achei os caminhos citados');
   for (const x of citados) {
     const conhecido = Object.keys(ONDE).filter((k) => x === k || x.startsWith(`${k} `)).sort((a, b) => b.length - a.length)[0];
     assert.ok(conhecido, `"${x}" não está nos caminhos que esta conferência conhece`);

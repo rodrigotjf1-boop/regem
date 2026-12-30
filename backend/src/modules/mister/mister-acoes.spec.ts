@@ -91,6 +91,10 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'rescisao_paga',
       'prazo_recado',
       'gorjeta_fechar',
+      // Saúde e segurança do trabalho, fase SS4 (29/12): mandar ao contador, anotar o número e nomear são só na tela, com o PIN.
+      'acidente_abrir',
+      'acidente_anotar',
+      'passar_tarefa_da_maquina',
       // Segurança dos alimentos, fase S5 (29/12): nenhuma pede o PIN; o que pede (voltar a vender, assinar) é só da tela.
       'anotar_medida',
       'comida_da_medida',

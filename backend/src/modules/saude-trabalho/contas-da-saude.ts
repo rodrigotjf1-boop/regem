@@ -60,7 +60,7 @@ export interface PessoaDaSaude {
   mudanca: Mudanca | null;
   treinos: readonly TreinoFeito[];
   pecas: readonly PecaEntregue[];
-  /** Quem usou uma máquina e quando. Ninguém diz isso ainda: quem vai dizer é a tarefa da máquina (SS2). */
+  /** A última vez em que usou uma máquina sem ter o treino dela. Quem diz é a tarefa que a pessoa deu como feita. */
   usou?: { treino: Treino; dia: string } | null;
 }
 

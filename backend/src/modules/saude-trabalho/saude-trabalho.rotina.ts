@@ -7,14 +7,15 @@ import { ehServidorLocal } from '../../common/modo';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { semTabela } from '../contas-a-pagar/contas.comum';
+import { PacoteAvulsoService } from '../pacote-contador/pacote-avulso.service';
 import { somarMeses } from '../vencimento-regras/vencimento-regras';
 import { AJUSTES_DE_FABRICA, ANOS_GUARDADOS } from './regras-da-saude';
 import { linhas, naVezDaEmpresa, oErro, saudeESegurancaDisponivel } from './saude-trabalho.comum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** O que é de uma pessoa. A foto do papel assinado sai junto, com o treino ou a entrega dela. */
-const DA_PESSOA = ['sst_exame', 'sst_mudanca', 'sst_treino', 'sst_entrega', 'sst_marcacao'] as const;
+/** O que é de uma pessoa. A foto do papel assinado sai junto, com o treino ou a entrega dela, e a do lugar, com o acidente. */
+const DA_PESSOA = ['sst_exame', 'sst_mudanca', 'sst_treino', 'sst_entrega', 'sst_marcacao', 'sst_nomeacao', 'sst_acidente'] as const;
 
 // O QUE FICOU ANOTADO DE QUEM SAIU vale como prova pelo prazo que o presidente escolheu (2, 5 ou 20 anos depois da saída, 5 de fábrica) e
 // depois sai sozinho. Só de quem não trabalha mais: quem voltou guarda tudo, e quem está com o acesso bloqueado e sem a data da saída
@@ -24,7 +25,11 @@ export class SaudeTrabalhoRotina {
   private readonly log = new Logger('SaudeTrabalho');
   private rodando = false;
 
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB, private readonly auditoria: AuditoriaService) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    private readonly auditoria: AuditoriaService,
+    private readonly avulso: PacoteAvulsoService,
+  ) {}
 
   // ONDE RODA: só na nuvem, com a peça ligada (as tabelas são só nuvem, mig 632). De madrugada, pelo relógio: a condição olha o estado de
   // cada pessoa, e o que não saiu hoje sai amanhã.
@@ -68,6 +73,13 @@ export class SaudeTrabalhoRotina {
     const saem = DA_PESSOA.map((t) => sql`${sql.raw(`de_${t}`)} as (delete from ${sql.raw(t)} x using quem where x.tenant_id = ${tenantId}::uuid and x.colaborador_id = quem.id returning x.colaborador_id)`);
     const todas = DA_PESSOA.map((t) => sql`select colaborador_id from ${sql.raw(`de_${t}`)}`);
     return naVezDaEmpresa(this.db, tenantId, async (tx) => {
+      // O que foi ao contador sai com o caso: a coluna que aponta para ele não é chave estrangeira.
+      const casos = linhas(
+        await tx.execute(sql`
+          select x.id::text as id from sst_acidente x join colaborador c on c.id = x.colaborador_id and c.tenant_id = x.tenant_id left join sst_ajuste a on a.tenant_id = c.tenant_id
+           where x.tenant_id = ${tenantId}::uuid and ${passou}`),
+      );
+      await this.avulso.apagar(tx, tenantId, 'acidente', casos.map((x) => x.id));
       const [{ pessoas, anos }] = linhas(
         await tx.execute(sql`
           with quem as materialized (

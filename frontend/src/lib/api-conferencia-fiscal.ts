@@ -59,7 +59,7 @@ async function chamar(caminho: string, opcoes: RequestInit): Promise<Response> {
     const corpo: any = await res.json().catch(() => ({}));
     const msg = Array.isArray(corpo?.message) ? corpo.message.join('; ') : corpo?.message;
     // A falha do servidor sem o código do serviço ("Internal server error") não vai à tela: cada uma diz o que não deu.
-    const daTela = res.status >= 500 && !corpo?.code ? '' : msg || `Erro ${res.status}`;
+    const daTela = res.status >= 500 && (!corpo?.code || corpo.code === 'INTERNAL_ERROR') ? '' : msg || `Erro ${res.status}`;
     throw new ApiError({ status: res.status, message: daTela, code: corpo?.code, details: corpo?.details });
   }
   return res;

@@ -26,6 +26,7 @@ import {
 import { exigirBooleano } from '../../common/exigir';
 import { identidadeDaLoja, type LinhaFiscal } from './identidade-da-loja';
 import { comoPedirOsDados } from '../dados-da-loja/os-ajustes';
+import { segurarPressa } from '../saude-trabalho/segurar-pressa';
 import {
   ANTECEDENCIAS_MIN,
   DIAS_A_FRENTE,
@@ -1652,6 +1653,14 @@ export class CardapioService {
         vals.endLng = String(g.lng);
       }
     }
+    // A frase NOVA que promete pressa na entrega espera o presidente (saúde e segurança, SST-13). Só a que mudou é lida: ligar o cardápio ou
+    // salvar outro ajuste nunca para por causa da frase que já estava gravada.
+    const publicada =
+      (vals.subtitulo ?? '') !== (row?.subtitulo ?? '')
+        ? await segurarPressa(this.db, { tenantId, unidadeId, onde: 'cardapio', quemId: atorId, noAr: async () => [row?.subtitulo] }, [
+            { deId: row?.id ?? null, nome: 'Frase do cardápio', textos: [vals.subtitulo] },
+          ])
+        : null;
     if (row) {
       await this.db
         .update(cardapioConfig)
@@ -1661,6 +1670,7 @@ export class CardapioService {
       vals.token = randomBytes(6).toString('hex'); // 12 chars
       await this.db.insert(cardapioConfig).values({ tenantId, unidadeId, ...vals });
     }
+    await publicada?.();
     // Ligar ou desligar o código de entrega muda a conferência da entrega: quem mudou fica na auditoria.
     const codigoAntes = row?.usarCodigoEntrega ?? true;
     if (vals.usarCodigoEntrega !== codigoAntes)
@@ -1803,6 +1813,7 @@ export class CardapioService {
       imagemAnimadaRef?: string | null;
     }[],
     lidosRecebidos?: unknown,
+    atorId: string | null = null,
   ) {
     // PROMO-R1-20 e 21: a lista que a tela leu (os ids). O salvar troca a lista INTEIRA, então só grava se ninguém salvou
     // depois da leitura dela — senão 409 e a tela pede para recarregar (a alteração do outro gestor fica).
@@ -1827,6 +1838,14 @@ export class CardapioService {
         imagemAnimadaRef: lerImagemAnimadaDoBanner(b.imagemAnimadaRef, i + 1),
       };
     });
+    // O texto que promete pressa na entrega espera o presidente (saúde e segurança, SST-13): a última recusa antes de gravar. O que já está no
+    // ar continua: salvar a lista de novo não o segura.
+    const doBanner = (b: { titulo?: string | null; textoTitulo?: string | null; textoChamada?: string | null; descricao?: string | null }) => [b.titulo, b.textoTitulo, b.textoChamada, b.descricao];
+    const publicados = await segurarPressa(
+      this.db,
+      { tenantId, unidadeId, onde: 'banner', quemId: atorId, noAr: async () => (await this.listarBanners(tenantId)).filter((b) => b.ativo !== false).flatMap(doBanner) },
+      linhas.flatMap((b, i) => (b.ativo ? [{ deId: null, nome: b.titulo || `Banner ${i + 1}`, textos: doBanner(b) }] : [])),
+    );
     await this.db.transaction(async (tx: any) => {
       // Um salvar de banners por empresa de cada vez (a trava da transação): o segundo espera, relê e vê a lista nova.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`banners:${tenantId}`}), 0)`);
@@ -1841,6 +1860,7 @@ export class CardapioService {
       await tx.delete(banner).where(eq(banner.tenantId, tenantId));
       if (linhas.length) await tx.insert(banner).values(linhas);
     });
+    await publicados();
     return this.listarBanners(tenantId);
   }
 
@@ -1894,7 +1914,7 @@ export class CardapioService {
     return lista.map((c) => ({ ...c, soAniversariantes: so.has(c.id) }));
   }
 
-  async criarCupom(tenantId: string, unidadeId: string | null, dto: any) {
+  async criarCupom(tenantId: string, unidadeId: string | null, dto: any, atorId: string | null = null) {
     if (!dto?.codigo?.trim()) throw new BadRequestException('Informe o código.');
     const codigo = dto.codigo.trim().toUpperCase();
     // "Só aniversariantes (semana do aniversário)" (mig 357): a mesma proteção do presente automático.
@@ -1918,12 +1938,18 @@ export class CardapioService {
       minDiasSemCompra: c.minDiasSemCompra,
     };
     const [ja] = await this.db
-      .select({ id: cupom.id })
+      .select({ id: cupom.id, nome: cupom.nome, ativo: cupom.ativo })
       .from(cupom)
       .where(and(eq(cupom.tenantId, tenantId), sql`upper(codigo) = ${codigo}`));
     const temRegras = await this.aniversario.existe('cupom_regra');
     if (ja && temRegras && (await this.aniversario.regraDoCupom(ja.id))?.clienteId)
       throw new BadRequestException('Este código é de um presente pessoal das automáticas: escolha outro.');
+    // O nome que promete pressa na entrega espera o presidente (saúde e segurança, SST-13). O cupom desligado ninguém lê.
+    const publicado = vals.ativo
+      ? await segurarPressa(this.db, { tenantId, unidadeId, onde: 'cupom', quemId: atorId, noAr: async () => (ja?.ativo ? [ja.nome, codigo] : []) }, [
+          { deId: ja?.id ?? null, nome: `Cupom ${codigo}`, textos: [vals.nome, codigo] },
+        ])
+      : null;
     let row: any;
     if (ja) {
       [row] = await this.db.update(cupom).set(vals).where(eq(cupom.id, ja.id)).returning();
@@ -1937,6 +1963,7 @@ export class CardapioService {
           on conflict (cupom_id) do update set so_aniversariantes = true`);
       else await this.db.execute(sql`update cupom_regra set so_aniversariantes = false where cupom_id = ${row.id}::uuid and so_aniversariantes`);
     }
+    await publicado?.();
     return { ...row, soAniversariantes: temRegras && soAniversariantes };
   }
 

@@ -1,10 +1,12 @@
 import type { EnvioAoTrabalhador } from '../convocacao/envio-ao-trabalhador';
 import { deFora } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { ONDE, primeiroNome } from '../prazos-pessoas/textos';
-import { minuscula, noDia, nomes, ONDE_FICA } from './frases-da-saude';
+import { diaBr, minuscula, noDia, nomes, ONDE_FICA } from './frases-da-saude';
+import { proximaNomeacao } from './contas-da-loja';
+import { O_QUE_ELA_FAZ } from './loja-na-tela';
 import { esperaPorEla } from './pessoa-na-tela';
 import { LICAO_DE_HOJE, LICOES, PALAVRAS_DO_TREINO, type ComoConfirma } from './regras-da-saude';
-import type { EntregaLida, PessoaLida, TreinoLido } from './saude-trabalho.leitura';
+import type { EntregaLida, NomeadaLida, PessoaLida, TreinoLido } from './saude-trabalho.leitura';
 
 // O QUE SÓ A PRÓPRIA PESSOA CONFIRMA: o que aparece no celular dela, a mensagem que a chama e o que a loja fica sabendo do envio. Sem banco.
 //
@@ -14,7 +16,7 @@ import type { EntregaLida, PessoaLida, TreinoLido } from './saude-trabalho.leitu
 // ─── O que aparece para ela ──────────────────────────────────────────────────
 
 export interface ItemParaConfirmar {
-  que: 'treino' | 'entrega';
+  que: 'treino' | 'entrega' | 'nomeacao' | 'aviso';
   id: string;
   titulo: string;
   texto: string;
@@ -34,9 +36,21 @@ function daEntrega(e: EntregaLida, hoje: string): ItemParaConfirmar {
   return { que: 'entrega', id: e.id, titulo: e.peca, texto: `${texto}.`, licao: null, botao: 'Recebi' };
 }
 
-export function itensParaConfirmar(x: Pick<PessoaLida, 'treinos' | 'entregas' | 'loja'>, confirma: ComoConfirma): ItemParaConfirmar[] {
-  const { treinos, entregas } = esperaPorEla(x, confirma);
-  return [...treinos.map((t) => doTreino(t, x.loja.hoje)), ...entregas.map((e) => daEntrega(e, x.loja.hoje))];
+function daNomeacao({ id, de }: NomeadaLida, loja: string): ItemParaConfirmar {
+  return {
+    que: 'nomeacao', id, titulo: 'Você é a pessoa da prevenção', texto: `${loja} nomeou você, de ${diaBr(de)} a ${diaBr(proximaNomeacao(null, de).ate)}.`, licao: O_QUE_ELA_FAZ,
+    botao: 'Li e entendi',
+  };
+}
+
+/** O aviso do mural que a loja lembrou. Só se confirma a leitura: o Regem não pergunta mais nada sobre ele. */
+export const doAviso = ({ id, titulo, corpo }: { id: string; titulo: string; corpo: string }): ItemParaConfirmar => ({
+  que: 'aviso', id, titulo, texto: 'Está no mural da loja.', licao: [corpo], botao: 'Li o aviso',
+});
+
+export function itensParaConfirmar(x: Pick<PessoaLida, 'treinos' | 'entregas' | 'nomeada' | 'loja'>, confirma: ComoConfirma): ItemParaConfirmar[] {
+  const { treinos, entregas, nomeada } = esperaPorEla(x, confirma);
+  return [...treinos.map((t) => doTreino(t, x.loja.hoje)), ...entregas.map((e) => daEntrega(e, x.loja.hoje)), ...(nomeada ? [daNomeacao(nomeada, x.loja.nome)] : [])];
 }
 
 // ─── A mensagem que a chama ──────────────────────────────────────────────────
@@ -46,8 +60,9 @@ const PELO_NOME = 6;
 export const TEXTO_DO_EXTINTOR = 'texto do extintor';
 
 /** Como cada coisa se chama na mensagem. */
-export const coisasDaMensagem = ({ treinos, entregas }: ReturnType<typeof esperaPorEla>): string[] => [
+export const coisasDaMensagem = ({ treinos, entregas, nomeada }: ReturnType<typeof esperaPorEla>): string[] => [
   ...treinos.map((t) => (t.como === 'leitura' ? TEXTO_DO_EXTINTOR : `treino ${PALAVRAS_DO_TREINO[t.treino].de}`)), ...entregas.map((e) => minuscula(e.peca)),
+  ...(nomeada ? ['nomeação da prevenção de acidentes'] : []),
 ];
 
 /** Uma linha só: a Meta recusa quebra de linha dentro do modelo. */

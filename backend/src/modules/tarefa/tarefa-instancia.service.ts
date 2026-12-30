@@ -22,6 +22,8 @@ import {
   entitlement,
 } from '../../db/schema';
 import { resolverColaboradorTarefa } from '../../common/regras-negocio';
+import { maquinaNoTexto } from '../saude-trabalho/no-titulo';
+import { comOTreino, treinoDaTarefa } from '../saude-trabalho/tarefa-da-maquina';
 import { InstanciarTarefaDto } from './dto/instanciar-tarefa.dto';
 import { ConcluirTarefaDto } from './dto/concluir-tarefa.dto';
 
@@ -65,9 +67,12 @@ export class TarefaInstanciaService {
     }
     // Prioridade do responsável: escolha explícita de quem cria (um escalado da
     // função/setor) > override do def > escalado da etiqueta. Ausente = em aberto.
-    const colaboradorResolvidoId =
+    const escolhidoId =
       dto.colaboradorResolvidoId ??
       resolverColaboradorTarefa(def.colaboradorOverrideId, alocacaoColaboradorId);
+    // A tarefa da máquina não cai para quem não tem o treino dela: nasce sem dono, e a resposta diz por quê e quem pode (SST-8).
+    const treino = await treinoDaTarefa(this.db, tenantId, { lojaId: def.unidadeId, titulo: def.titulo, dia: dto.data, horario: def.horario, donoId: escolhidoId });
+    const colaboradorResolvidoId = treino ? null : escolhidoId;
 
     const [row] = await this.db
       .insert(tarefaInstancia)
@@ -86,7 +91,7 @@ export class TarefaInstanciaService {
         colaboradorResolvidoId,
       })
       .returning();
-    return row;
+    return treino ? { ...row, treino } : row;
   }
 
   // Escalados de uma função (+setor opcional) numa data — para quem cria a tarefa
@@ -124,6 +129,7 @@ export class TarefaInstanciaService {
     return this.db
       .select({
         id: tarefaInstancia.id,
+        unidadeId: tarefaInstancia.unidadeId,
         data: tarefaInstancia.data,
         estado: tarefaInstancia.estado,
         motivo: tarefaInstancia.motivo,
@@ -160,6 +166,11 @@ export class TarefaInstanciaService {
         eq(tarefaInstancia.colaboradorResolvidoId, colaborador.id),
       )
       .where(and(...conds));
+  }
+
+  /** A mesma lista, para quem distribui as tarefas: a da máquina sem quem possa usá-la diz por quê e quem tem o treino. */
+  async listaDeQuemDistribui(tenantId: string, data?: string) {
+    return comOTreino(this.db, tenantId, await this.findAll(tenantId, data));
   }
 
   // Política de foto (presidente/C&O): exigir foto na conclusão e/ou na parcial.
@@ -275,6 +286,28 @@ export class TarefaInstanciaService {
     return { ok: true };
   }
 
+  /**
+   * A tarefa da máquina não passa para quem não tem o treino dela (SST-8): recusa antes de gravar, com quem pode. Só confere quando a edição muda
+   * a pessoa ou faz o título falar de outra máquina; mudar a hora de uma tarefa que já estava com alguém não para aqui.
+   */
+  private async assertTemOTreino(
+    tenantId: string,
+    inst: { unidadeId: string; data: string; tarefaDefId: string | null; colaboradorResolvidoId: string | null },
+    dto: { titulo?: string; horario?: string | null; colaboradorResolvidoId?: string | null },
+  ) {
+    const donoId = dto.colaboradorResolvidoId === undefined ? inst.colaboradorResolvidoId : dto.colaboradorResolvidoId || null;
+    if (!donoId || (donoId === inst.colaboradorResolvidoId && dto.titulo === undefined)) return;
+    const [def] = inst.tarefaDefId
+      ? await this.db.select({ titulo: tarefaDef.titulo, horario: tarefaDef.horario }).from(tarefaDef).where(and(eq(tarefaDef.id, inst.tarefaDefId), eq(tarefaDef.tenantId, tenantId)))
+      : [];
+    const titulo = dto.titulo ?? def?.titulo;
+    if (donoId === inst.colaboradorResolvidoId && maquinaNoTexto(titulo) === maquinaNoTexto(def?.titulo)) return;
+    const treino = await treinoDaTarefa(this.db, tenantId, {
+      lojaId: inst.unidadeId, titulo, dia: inst.data, horario: dto.horario === undefined ? def?.horario : dto.horario, donoId,
+    });
+    if (treino) throw new ConflictException({ message: `${treino.porque} Nada mudou na tarefa.`, code: 'SEM_TREINO', details: { treino } });
+  }
+
   // Edita a tarefa: responsável (instância) + título/horário/setor/função (no def,
   // que numa tarefa avulsa é 1:1 com a instância).
   async editar(
@@ -303,6 +336,7 @@ export class TarefaInstanciaService {
       );
     if (!inst) throw new NotFoundException('Tarefa não encontrada');
     await this.assertPodeMexer(inst.tarefaDefId, atorCategoria);
+    await this.assertTemOTreino(tenantId, inst, dto);
 
     await this.db
       .update(tarefaInstancia)

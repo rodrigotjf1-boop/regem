@@ -1,6 +1,7 @@
 // VENCIMENTOS — as partes que a lista, as gavetas e o diálogo dividem (fase V1; protótipo `mockups/regem-vencimentos.html`).
 // As datas são as do PAPEL (dia civil, "aaaa-mm-dd"): a conta de dias é aritmética sobre o calendário, sem relógio — o
 // "hoje" vem do servidor, no fuso da loja do papel (V46), e nunca do `new Date()` desta máquina.
+import { handleApiError } from '@/lib/api';
 import type { SituacaoDoPapel } from '@/lib/api-vencimentos';
 import type { Tom } from '@/components/ui/lista';
 
@@ -91,9 +92,7 @@ export function tamanhoDoArquivo(bytes: number): string {
 export const reais = (v: number): string => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 /** A mensagem do erro da API, ou a frase de reserva. */
-export function mensagemDoErro(e: unknown, reserva: string): string {
-  return e instanceof Error && e.message ? e.message : reserva;
-}
+export const mensagemDoErro = (e: unknown, reserva: string): string => handleApiError(e, reserva);
 
 export const ehId = (v: string | null): v is string => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 /** O id que o endereço pede para abrir (`/vencimentos?papel=<id>`, o "Ver" do Mister). O que não tem forma de id é ignorado. */

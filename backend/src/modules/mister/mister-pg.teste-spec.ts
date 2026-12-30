@@ -4977,6 +4977,14 @@ export function testesDoMisterComPostgres(): void {
         c300: { acao: 'prazo_licenca', pessoaDoPrazo: 'Otávio', diaDoPrazo: '2027-01-20' },
         c301: { assuntoDoPrazo: 'gorjeta', mesDaGorjeta: '2026-10' },
         c302: { acao: 'gorjeta_fechar', mesDaGorjeta: '2026-10' },
+        // SS4: a saúde e a segurança do trabalho. A ficha só recebe o que a pessoa disse.
+        c349: { acao: 'acidente_abrir', acidente: { quem: 'Davi', hora: '19:50', fazia: 'virando o hambúrguer', viu: 'Otávio', onde: 'na chapa' } },
+        c350: { assuntoDaSaude: 'acidentes', quemDaEquipe: 'Helena' },
+        c352: { acao: 'acidente_anotar', acidente: { quem: 'Helena', equipamento: 'estava' } },
+        c356: { examesDeQuem: ['Bruno'] },
+        c357: { acao: 'passar_tarefa_da_maquina', tarefaDaMaquina: { tarefa: 'Limpar o moedor' } },
+        c358: { assuntoDaSaude: 'loja', itemDaLoja: 'programa' },
+        c361: { assuntoDaSaude: 'canal' },
         // S5: a cozinha e a segurança dos alimentos.
         ...ENTRADAS_DA_COZINHA,
         // M4: a manutenção, os aparelhos, os orçamentos e a queda de luz.
@@ -17569,7 +17577,7 @@ export function testesDoMisterComPostgres(): void {
           const cp = codigo(await propostasDasAcoes.enviarLink(rp.proposta!.id, pessoa.carlos, telCarlos, rp.proposta!.pergunta));
           await q(`update perfil_acesso set permissoes = $2::jsonb where id = $1`, [perfilDoPreco, JSON.stringify({ loja: true, ver_financeiro: false })]);
           await propostasDasAcoes.autorizarPeloLink(cp, '1357');
-          expect(await esperarFim(rp.proposta!.id)).toMatchObject({ situacao: 'nao_deu', resultado: 'o seu perfil não dá mais acesso à mudança de preço. Nada foi feito.' });
+          expect(await esperarFim(rp.proposta!.id)).toMatchObject({ situacao: 'nao_deu', resultado: 'o seu perfil no Regem não permite mais mudar o preço de um produto. Nada foi feito.' });
           expect(await precoHoje()).toBe(45);
           // Um canal recusa (o iFood desligado na empresa): tudo ou nada (3ª revisão, achado 3, V118) — o balcão também não é
           // gravado, e a resposta diz o motivo. Antes, o balcão ficava com R$ 48,00 e o iFood não mudava.
@@ -20205,7 +20213,7 @@ export function testesDoMisterComPostgres(): void {
           auditados.length = 0;
           try {
             await propostasDasAcoes.responder(`prop:${idDaProposta(pc)}:sim`, quem(telCarlos, 'carlos', 'gerente'));
-            expect(await esperarFim(idDaProposta(pc))).toMatchObject({ situacao: 'nao_deu', resultado: 'o seu perfil não dá mais acesso ao Delivery. Nada foi feito.' });
+            expect(await esperarFim(idDaProposta(pc))).toMatchObject({ situacao: 'nao_deu', resultado: 'o seu perfil no Regem não permite mais reabrir canais de venda. Nada foi feito.' });
           } finally {
             await q(`update colaborador set perfil_acesso_id = null where id = $1`, [pessoa.carlos]);
             await q(`delete from perfil_acesso where id = $1`, [semDelivery]);

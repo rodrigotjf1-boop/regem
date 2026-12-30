@@ -15,64 +15,33 @@
 //   cartões, 1 px por vez, nenhuma barra (ERR-2031).
 // `ROTEIRO_SO=oExame,aClinica`: só esses blocos (para acertar uma tela).
 import { isDeepStrictEqual } from 'node:util';
-import { comALojaEscolhida, umaLinha } from './comum.mjs';
-import { alerta, ate, avisou, chega, conferencias, focoEm, semAvisos, sumiu } from './medidas.mjs';
+import { alerta, ate, avisou, chega, semAvisos, sumiu } from './medidas.mjs';
 import {
-  AGORA, CENTRO, CODIGO, DUPLA, EXECUCAO, GERENTE, HOJE, NORTE, OUTRO_DIA, PESSOA, PRESIDENTE, R, SUPERVISAO, filtrar, ligarServidor, servidor,
-} from './saude-trabalho-simulada.mjs';
+  abertura, AJUSTES, aparece, aViradaDaLista, botao, botoesDaLinha, campo, CHAVE, DA_REDE, dia, dialogo, elo, emCadaLargura, envios, escapado, escolha, ficha, FOTO, inteiro,
+  levou, limpo, medidor, osNomes, painel, quadro, rodarBlocos, semEspera, situacoesNaTela, TELA, texto, trocarDeLargura, ultimo,
+} from './saude-comum.mjs';
+import { CENTRO, CODIGO, DUPLA, EXECUCAO, GERENTE, HOJE, NORTE, OUTRO_DIA, PESSOA, PRESIDENTE, R, SUPERVISAO, filtrar, servidor } from './saude-trabalho-simulada.mjs';
 
-const TELA = '/saude-trabalho';
-const AJUSTES = '/config/saude';
 const TITULO = '#saude-titulo';
-const FOTOS = [375, 1280];
-
-const limpo = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
-const escapado = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s');
-const inteiro = (t) => new RegExp(`^${escapado(t)}$`);
-const comeca = (t) => new RegExp(`^${escapado(t)}`);
-const painel = (page, nome) => page.getByRole('dialog', { name: inteiro(nome) });
-const quadro = (page, nome) => page.getByRole('region', { name: inteiro(nome) });
-const botao = (onde, nome) => onde.getByRole('button', { name: inteiro(nome) });
-const elo = (onde, nome) => onde.getByRole('link', { name: comeca(nome) });
-const campo = (onde, nome) => onde.getByLabel(nome, { exact: true });
-const escolha = (onde, nome) => onde.getByRole('radio', { name: inteiro(nome) });
-const ficha = (page, nome) => page.locator('main [role="group"][aria-label="Situação"]').getByRole('button', { name: new RegExp(`^${nome} \\d+$`) });
-const aparece = (loc, prazo = 8000) => loc.first().waitFor({ state: 'visible', timeout: prazo }).then(() => true, () => false);
-const texto = (x) => umaLinha(JSON.stringify(x), 300);
-const semEspera = (loc) => loc.isDisabled({ timeout: 2000 }).catch(() => false);
-/** "2027-02-23" escrito como a tela escreve. */
-const dia = (iso) => iso.split('-').reverse().join('/');
 const minuscula = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 
 /** As leituras da lista (sem a gaveta, as datas e o resto). */
 const leituras = (S) => S.pedidos.filter((p) => /^GET \/saude-trabalho(\?|$)/.test(p));
-const envios = (S, rota) => S.envios.filter((e) => e.rota === rota);
-const ultimo = (S, rota) => envios(S, rota).at(-1)?.corpo;
-const semPedido = (corpo) => {
-  if (!corpo) return corpo;
-  const { pedido, ...resto } = corpo;
-  return resto;
-};
-/** O último envio da rota levou este corpo (sem a chave do toque). Espera por ele. */
-const levou = (S, rota, corpo) => ate(() => isDeepStrictEqual(semPedido(ultimo(S, rota)), corpo));
-const CHAVE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const daPessoa = (apelido, acao = '') => `${TELA}/pessoas/${PESSOA[apelido]}${acao && `/${acao}`}`;
 /** O id da anotação que uma gravação devolveu ("exame/<id>"). */
 const anotacaoDe = (nome) => R[nome].anotacao.split('/')[1];
-const DA_REDE = 'A resposta não chegou. Toque de novo: se já tinha gravado, não grava duas vezes.';
 
 const SITUACAO = { antes: 'Exame antes', vence: 'Vence logo', falta: 'Falta algo', ok: 'Em dia' };
 const linhaDa = (page, l) => page.locator('main').locator('tr, li').filter({ has: page.getByRole('button', { name: inteiro(`Abrir: ${l.nome}`) }) }).last();
 const resumo = (page) => page.locator(`${TITULO} + p`);
 /** "3 de 18 pessoas", como o servidor filtraria. */
 const contados = (consulta) => `${filtrar(R.lista.linhas, consulta).linhas.length} de ${R.lista.linhas.length} pessoas`;
-/** As situações na tela, com a contagem: a que não tem ninguém some. */
-const naTela = async (page) => (await page.locator('main [role="group"][aria-label="Situação"] button').allTextContents()).map(limpo).join('|');
+/** O que o servidor contou, como a tela mostra: a situação que não tem ninguém some. */
 const contagemDe = (nome) => {
   const c = R[nome].contagem;
   return [`Todos ${c.todos}`, ...Object.entries(SITUACAO).flatMap(([s, n]) => (c[s] ? [`${n} ${c[s]}`] : []))].join('|');
 };
-const contou = (page, nome) => ate(async () => (await naTela(page)) === contagemDe(nome));
+const contou = (page, nome) => ate(async () => (await situacoesNaTela(page)) === contagemDe(nome));
 
 const aGaveta = async (page, nome) => {
   const g = painel(page, nome);
@@ -84,14 +53,6 @@ async function abrirPessoa(page, apelido, nome = R.gavetas[apelido].nome) {
   await botao(page.locator('main'), `Abrir: ${nome}`).first().click();
   return aGaveta(page, nome);
 }
-/** O diálogo aberto por um botão. O título é o do botão, quando não se diz outro. */
-async function dialogo(page, onde, toque, titulo = toque) {
-  await botao(onde, toque).first().click();
-  const d = painel(page, titulo);
-  await aparece(d);
-  return d;
-}
-const FOTO = { name: 'lista-assinada.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]) };
 
 // ── a simulação filtra como o serviço ────────────────────────────────────────────────────
 async function aSimulacao({ ok }) {
@@ -103,7 +64,6 @@ async function aSimulacao({ ok }) {
 
 // ── a lista ──────────────────────────────────────────────────────────────────────────────
 const ROTULO = { ver: 'Ver', saida: 'Ver', marcar: 'Marcar', grupos: 'Dizer o grupo' };
-const osNomes = (loc) => loc.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? e.textContent.trim()));
 async function aLista({ abrir, fim, ok }) {
   const { faixa, pede, cadaFuncao, linhas } = R.lista;
   for (const w of [1280, 375]) {
@@ -132,7 +92,7 @@ async function aLista({ abrir, fim, ok }) {
       if (!v.ok) faltou.push(`${l.nome}: ${v.faltam.join(', ')}`);
     }
     ok(!faltou.length, `${r}: cada linha diz quem, até quando vale o exame, os treinos, o equipamento e a situação, como vieram — ${faltou.join(' | ')}`);
-    ok(await contou(page, 'lista'), `${r}: as situações contadas, na ordem do protótipo — ${await naTela(page)}`);
+    ok(await contou(page, 'lista'), `${r}: as situações contadas, na ordem do protótipo — ${await situacoesNaTela(page)}`);
 
     // a situação, a busca e a loja vão ao servidor
     await ficha(page, 'Vence logo').click();
@@ -204,6 +164,8 @@ async function osEstados({ abrir, fim, ok }) {
   S.falhas.push({ rota: `GET ${TELA}`, status: 503 });
   await botao(d, 'Mandar').click();
   await avisou(page, R['mandado · extintor'].feito);
+  // o Esc é da peça de cima: o diálogo que ainda fecha ficaria com ele, e a gaveta continuaria na frente da lista
+  await sumiu(d);
   await page.keyboard.press('Escape');
   await sumiu(g);
   ok((await noMain(page, ['A lista é a da leitura de antes.'])).ok && (await main.getByRole('button', { name: /^Abrir: / }).count()) === 18, 'estados: a releitura que falhou guarda a lista de antes, com o aviso');
@@ -249,12 +211,11 @@ const textosDa = (g) =>
   ].filter(Boolean);
 /** Os botões na ordem da tela: em cada linha, o que ela pede antes dos outros. */
 function botoesDa(g) {
-  const daLinha = (l) => [...l.botoes.filter((b) => b.destaque), ...l.botoes.filter((b) => !b.destaque)].map((b) => `${b.rotulo}: ${l.titulo}`);
   const outro = g.dialogos?.treino.treinos.some((t) => !g.treinos.some((l) => l.chave === `treino:${t.treino}`));
   return [
     'Fechar', ...(g.esperando?.botao ? [g.esperando.botao.rotulo] : []),
-    ...(g.exame.mudanca ? daLinha(g.exame.mudanca) : []), ...g.exame.anotados.flatMap(daLinha), ...g.treinos.flatMap(daLinha),
-    ...(outro ? ['Registrar outro treino'] : []), ...g.equipamento.flatMap(daLinha), 'Fechar', ...g.pe.map((b) => b.rotulo),
+    ...(g.exame.mudanca ? botoesDaLinha(g.exame.mudanca) : []), ...g.exame.anotados.flatMap(botoesDaLinha), ...g.treinos.flatMap(botoesDaLinha),
+    ...(outro ? ['Registrar outro treino'] : []), ...g.equipamento.flatMap(botoesDaLinha), 'Fechar', ...g.pe.map((b) => b.rotulo),
   ];
 }
 async function asGavetas({ abrir, fim, ok }) {
@@ -296,7 +257,7 @@ async function oExame({ abrir, fim, ok }) {
   ok(CHAVE.test(ultimo(S, rota)?.pedido), 'exame: com a chave do toque');
   ok((await avisou(page, R['feito · exame'].feito)) && (await sumiu(d)), 'exame: diz que guardou, e o diálogo fecha');
   ok((await chega(g, ['Em dia', 'O próximo exame é na quarta, 23/02/2028.'])).ok, 'exame: a gaveta mostra a data nova');
-  ok(await contou(page, 'lista · depois do exame'), `exame: e a lista é lida de novo — ${await naTela(page)}`);
+  ok(await contou(page, 'lista · depois do exame'), `exame: e a lista é lida de novo — ${await situacoesNaTela(page)}`);
   await semAvisos(page);
 
   // desfazer: a anotação certa, e tudo volta
@@ -337,7 +298,7 @@ async function oExame({ abrir, fim, ok }) {
   await botao(d, 'Guardar').click();
   ok(await levou(c.S, `POST ${daPessoa('nilo', 'exame')}`, { dia: HOJE, tipo: 'rotina', pode: false, versao: R.gavetas.nilo.versao }), 'exame: "não pode" vai como a pessoa marcou');
   const { topo } = R['feito · exame que não pode'].gaveta;
-  ok((await chega(g3, [topo.titulo, topo.texto])).ok && (await contou(c.page, 'lista · depois do que não pode')), `exame: a gaveta repete o que o papel diz, e a pessoa sobe para o alto da lista — ${await naTela(c.page)}`);
+  ok((await chega(g3, [topo.titulo, topo.texto])).ok && (await contou(c.page, 'lista · depois do que não pode')), `exame: a gaveta repete o que o papel diz, e a pessoa sobe para o alto da lista — ${await situacoesNaTela(c.page)}`);
   await fim('exame que não pode', c);
 }
 
@@ -483,6 +444,7 @@ async function oEquipamento({ abrir, fim, ok }) {
   d = await dialogo(page, g, 'Desfazer: Luva de aço', 'Desfazer esta anotação?');
   await botao(d, 'Desfazer').click();
   ok((await levou(S, `POST ${daPessoa('bia', 'desfazer')}`, { que: 'entrega', anotacao: entrega })) && (await sumiu(g.getByText('Luva de aço'))), 'entrega: desfeita, a peça sai da gaveta');
+  await sumiu(d);
   await page.keyboard.press('Escape');
   await sumiu(g);
 
@@ -1000,22 +962,7 @@ const COMPRIDOS = {
   'Loja Centro': 'Loja Centro, Rua Marechal Deodoro', 'Clínica da Praça': 'Clínica de Medicina do Trabalho Nossa Senhora da Conceição da Praça',
 };
 async function oLayout({ abrir, fim, ok, foto, larguras }) {
-  const { conferir, esc } = conferencias(ok);
-  const guardar = async (page, w, nome) => nome && FOTOS.includes(w) && page.screenshot({ path: foto(`${nome}-${w}.png`) }).catch(() => {});
-  /** Mede a tela, com a peça que prova que ela é a que se quer. */
-  const aTela = async (page, w, nome, peca, daFoto) => {
-    await conferir(page, `${w}px ${nome}`, peca, 'main');
-    await guardar(page, w, daFoto);
-  };
-  /** Abre o diálogo por um botão, mede e fecha com Esc: a peça de baixo continua. */
-  const medirDialogo = async (page, w, onde, deBaixo, toque, titulo, { arrumar, nome, espera } = {}) => {
-    const d = await dialogo(page, onde, toque, titulo);
-    if (espera) await aparece(d.locator(espera));
-    await arrumar?.(d);
-    await conferir(page, `${w}px "${titulo ?? toque}"`, d);
-    await guardar(page, w, nome);
-    await esc(page, d, deBaixo, `${w}px "${titulo ?? toque}"`);
-  };
+  const { conferir, guardar, aTela, medirDialogo } = medidor({ ok, foto });
   const comFoto = (rotulo) => (d) => campo(d, rotulo).setInputFiles({ ...FOTO, name: 'foto-da-lista-assinada-do-treino-do-moedor-de-carne.jpg' });
 
   /** O que muda de arranjo, em todas as larguras: a lista, a gaveta cheia e os campos em duas colunas. */
@@ -1119,10 +1066,8 @@ async function oLayout({ abrir, fim, ok, foto, larguras }) {
       await fim(`${w}px ${nome}`, v);
     }
   };
-  for (const w of larguras) {
-    await emTodas(w).catch((e) => ok(false, `${w}px: a largura parou — ${umaLinha(e?.message ?? e, 420)}`));
-    if ([320, 375, 768, 1280].includes(w)) await cadaPeca(w).catch((e) => ok(false, `${w}px, cada peça: a largura parou — ${umaLinha(e?.message ?? e, 420)}`));
-  }
+  await emCadaLargura(ok, larguras, emTodas);
+  await emCadaLargura(ok, larguras.filter((w) => [320, 375, 768, 1280].includes(w)), cadaPeca, ', cada peça');
 
   // trocar de largura com o diálogo aberto não o fecha (ERR-347)
   const a = await abrir(1440);
@@ -1130,87 +1075,14 @@ async function oLayout({ abrir, fim, ok, foto, larguras }) {
   const g = await abrirPessoa(page, 'teo');
   const d = await dialogo(page, g, 'Registrar outro treino', 'Registrar o treino');
   await campo(d, 'Quem ensinou').fill('Rafael');
-  for (const w of [375, 1440, 320]) {
-    await page.setViewportSize({ width: w, height: 900 });
-    await ate(() => page.evaluate((x) => window.innerWidth === x, w));
-    await page.waitForTimeout(400);
-    ok((await d.isVisible()) && (await campo(d, 'Quem ensinou').inputValue()) === 'Rafael', `de 1440 para ${w}px: o diálogo continua aberto, com o que foi digitado`);
-  }
+  await trocarDeLargura(ok, page, d, campo(d, 'Quem ensinou'), 'Rafael');
   await fim('trocar de largura', a);
 }
 
-// ── a virada da tabela para os cartões, 1 px por vez (ERR-2031) ──────────────────────────
-/** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? */
-const formaDaLista = (page) =>
-  page.evaluate(
-    () =>
-      new Promise((pronto) => {
-        const ver = () =>
-          pronto({
-            tabela: !!document.querySelector('main table'),
-            rolam: [...document.querySelectorAll('main *')]
-              .filter((el) => el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
-              .map((el) => `${el.tagName.toLowerCase()} ${el.scrollWidth}>${el.clientWidth}`),
-          });
-        requestAnimationFrame(() => requestAnimationFrame(ver));
-      }),
-  );
-async function aVirada({ abrir, fim, ok }) {
-  const a = await abrir(1720);
-  const { page } = a;
-  await aparece(page.locator('main table'));
-  const rolaram = [];
-  const em = async (w) => {
-    await page.setViewportSize({ width: w, height: 900 });
-    let f = await formaDaLista(page);
-    // A barra do instante antes da medida não conta: ela tem de sumir.
-    for (let i = 0; i < 20 && f.rolam.length; i++) {
-      await page.waitForTimeout(25);
-      f = await formaDaLista(page);
-    }
-    if (f.rolam.length) rolaram.push(`${w}: ${f.rolam[0]}`);
-    return f.tabela;
-  };
-  const viradas = [];
-  let antes = await em(1720);
-  for (let w = 1712; w >= 320; w -= 8) {
-    const agora = await em(w);
-    if (agora !== antes) viradas.push(w);
-    antes = agora;
-  }
-  for (const v of viradas) for (let w = v + 10; w >= v - 2; w--) await em(w);
-  ok(viradas.length > 0, `virada: a tabela vira cartões (em ${viradas.join(', ') || 'nenhuma largura'})`);
-  ok(!rolaram.length, `virada: em volta da mudança, 1 px por vez, nenhuma barra ${rolaram.slice(0, 5).join(' | ')}`);
-  await fim('virada', a);
-}
+/** A lista da equipe, da tabela para os cartões. */
+const aVirada = (pecas) => aViradaDaLista(pecas);
 
 export default async function roteiroDaSaude({ nav, base, ok, foto, larguras }) {
-  /** Abre a página com a API simulada e o relógio parado no dia do exemplo. `S` guarda o que a tela pediu. `token` nulo: sem entrar. */
-  async function abrir(w, { S = servidor(), token = PRESIDENTE, caminho = TELA, espera = TITULO } = {}) {
-    const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
-    await comALojaEscolhida(ctx, CENTRO);
-    if (token) await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(15_000);
-    await page.clock.setFixedTime(AGORA);
-    const erros = [];
-    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
-    await ligarServidor(page, S);
-    await page.goto(base + caminho);
-    await page.waitForSelector(espera);
-    return { ctx, page, S, erros };
-  }
-  /** Fecha a página: nenhum erro nela, e nenhuma chamada que o servidor de exemplo não tenha gravado. */
-  async function fim(r, { ctx, S, erros }) {
-    ok(!erros.length, `${r}: sem erro na página${erros.length ? ` — ${umaLinha(erros[0])}` : ''}`);
-    ok(!S.desconhecidos.length, `${r}: nenhuma chamada sem resposta gravada${S.desconhecidos.length ? ` — ${umaLinha(S.desconhecidos.join(' | '), 400)}` : ''}`);
-    await ctx.close();
-  }
-  const pecas = { abrir, fim, ok, foto, larguras };
-  const so = (process.env.ROTEIRO_SO ?? '').split(',').filter(Boolean);
-  // O bloco que para vira falha dele e não esconde os outros.
-  for (const bloco of [aSimulacao, aLista, osEstados, asGavetas, oExame, aMudanca, osTreinos, oEquipamento, aClinica, asDatas, osGrupos, osAjustes, quemSaiu, emTarefas, aPaginaDoLink, oGerente, oMenu, aVirada, oLayout]) {
-    if (so.length && !so.includes(bloco.name)) continue;
-    await bloco(pecas).catch((e) => ok(false, `${bloco.name}: o bloco parou — ${umaLinha(e?.message ?? e, 420)}`));
-  }
+  const pecas = { ...abertura({ nav, base, ok }, { servidor, caminho: TELA, espera: TITULO }), ok, foto, larguras };
+  await rodarBlocos([aSimulacao, aLista, osEstados, asGavetas, oExame, aMudanca, osTreinos, oEquipamento, aClinica, asDatas, osGrupos, osAjustes, quemSaiu, emTarefas, aPaginaDoLink, oGerente, oMenu, aVirada, oLayout], pecas);
 }

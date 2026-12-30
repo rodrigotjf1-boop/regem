@@ -26,7 +26,7 @@ export interface DaJanela {
 export class NaoMandou extends Error {}
 
 /** A resposta não chegou, ou o servidor caiu no meio: ninguém sabe se valeu. */
-export const semResposta = (e: unknown): boolean => !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && !e.code);
+export const semResposta = (e: unknown): boolean => !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && (!e.code || e.code === 'INTERNAL_ERROR'));
 
 /**
  * Manda a ação e trata cada resposta: deu certo, o papel já não está como a pessoa viu, ou a resposta não chegou. Todo toque daqui pode ser repetido: o servidor reconhece

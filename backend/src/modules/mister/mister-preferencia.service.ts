@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
@@ -17,6 +18,9 @@ import { Calado, EscopoDoCalado, lerQuieto, Quieto } from './mister-silencio';
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any): boolean => e?.code === '42P01' || e?.code === '42703' || e?.cause?.code === '42P01' || e?.cause?.code === '42703';
+
+/** Por toque: quem tratou o botão já anotou o que a pessoa fez? */
+const TOQUE = new AsyncLocalStorage<{ anotou: boolean }>();
 
 export const SINAIS_GUARDA_DIAS = 180;
 export type Sinal = 'ciente' | 'aceitou' | 'recusou' | 'adiou' | 'calou' | 'voltou_a_querer' | 'fez_falta' | 'tudo_bem' | 'tocou';
@@ -107,8 +111,17 @@ export class MisterPreferenciaService {
     return l ?? null;
   }
 
+  /** Trata um toque e diz se quem tratou já anotou o sinal dele: "Me lembre na quinta" é adiar, e não também aceitar. */
+  async noToque<T>(tratar: () => Promise<T>): Promise<{ valor: T; anotou: boolean }> {
+    const toque = { anotou: false };
+    const valor = await TOQUE.run(toque, tratar);
+    return { valor, anotou: toque.anotou };
+  }
+
   /** Um sinal: o que a pessoa fez. Nunca lança e nunca leva texto. */
   async anotar(p: Pessoa, s: { sinal: Sinal; onde: 'tela' | 'whatsapp'; assunto: string; ref?: string | null }): Promise<void> {
+    const toque = TOQUE.getStore();
+    if (toque) toque.anotou = true;
     try {
       await this.db.execute(sql`
         insert into mister_sinal (tenant_id, colaborador_id, sinal, onde, assunto, ref)

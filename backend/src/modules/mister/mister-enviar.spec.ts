@@ -1,5 +1,6 @@
-// O "ENVIAR 4" DIGITADO TEM DOIS DONOS: o pedido de orçamento da manutenção (M4) e as compras (F5) numeram na mesma fila. Aqui, a quem a entrada pergunta
-// primeiro e o que acontece com a frase que não é de nenhum; o que cada um responde está nas provas deles.
+// O "ENVIAR 4" DIGITADO TEM TRÊS DONOS: o pedido de exame à clínica (SS4), o pedido de orçamento da manutenção (M4) e as compras (F5); os dois últimos
+// numeram na mesma fila. Aqui, a quem a entrada pergunta primeiro e o que acontece com a frase que não é de nenhum; o que cada um responde está nas
+// provas deles (a da clínica, em `mister-enviar-saude.spec.ts`).
 import { Logger } from '@nestjs/common';
 import { MisterEntradaService } from './mister-entrada.service';
 import { MisterOrcamentosService } from './mister-orcamentos.service';
@@ -29,6 +30,21 @@ describe('o "enviar" digitado, entre a manutenção e as compras', () => {
       const e = nova();
       const perguntou = com(e, manutencao, compras);
       expect([await e.enviou('enviar 9', QUEM), perguntou]).toEqual([tratou, quais]);
+    }
+  });
+
+  it('com as três áreas, a saúde é a primeira: a frase que não é da clínica passa à manutenção e às compras', async () => {
+    const casos: Array<[quem: string | null, perguntou: string[]]> = [
+      ['saúde', ['saúde']],
+      ['manutenção', ['saúde', 'manutenção']],
+      ['compras', ['saúde', 'manutenção', 'compras']],
+      [null, ['saúde', 'manutenção', 'compras']],
+    ];
+    for (const [dono, quais] of casos) {
+      const e = nova();
+      const perguntou = com(e, dono === 'manutenção', dono === 'compras');
+      e.registrarEnviar('saude', async () => (perguntou.push('saúde'), dono === 'saúde'));
+      expect([dono, await e.enviou('enviar 9', QUEM), perguntou]).toEqual([dono, dono !== null, quais]);
     }
   });
 

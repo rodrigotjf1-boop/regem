@@ -3,6 +3,7 @@ import { hojeISO } from '../../common/data';
 import { fusoValido } from '../../common/dia-util';
 import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { lerDaCozinha } from '../seguranca-alimentos/o-que-e-dela';
+import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { Pessoa, linhas } from './a-pessoa';
 import { condicaoDaLinha } from './apagar-pelo-mapa';
 import type { Executor } from './dados.comum';
@@ -41,6 +42,12 @@ export interface ContagemDaEquipe {
   exames?: number;
   treinos?: number;
   entregas?: number;
+  /** As nomeações para a prevenção de acidentes. */
+  nomeacoes?: number;
+  /** Os acidentes de trabalho. Na cópia pedida pela gerência não se conta: ver `semAcidentes`. */
+  acidentes?: number;
+  /** A cópia sai sem o registro de acidente, e diz isso havendo ou não: quem não vê os acidentes não fica sabendo por ela. */
+  semAcidentes?: boolean;
 }
 
 export const linhaDo = (tabela: string): LinhaDoMapa => {
@@ -115,7 +122,10 @@ export const FERIAS_NA_ESCALA = sql`tipo = 'ferias' and deleted_at is null`;
 export const FERIAS_ANOTADAS = sql`(ultimas_ferias is not null or nunca_tirou)`;
 export const LICENCA_DO_PAI = sql`coalesce(licenca_certa, licenca_prevista)`;
 
-/** O que a loja tem de quem trabalha ou trabalhou nela. `comValores`: a cópia leva o salário e a proteção. */
+/** O acidente segue a régua do salário (DP-4): na cópia que a gerência pediu ele não vai, e o papel diz isso sempre, com a saúde e segurança em uso. */
+export const calaOAcidente = (comValores: boolean): boolean => !comValores && saudeESegurancaDisponivel();
+
+/** O que a loja tem de quem trabalha ou trabalhou nela. `comValores`: a cópia leva o salário, a proteção e o registro de acidente. */
 export async function contarDaEquipe(ex: Executor, tenantId: string, colaboradorId: string, o: { fuso: string | null; comValores: boolean }): Promise<ContagemDaEquipe> {
   const z = fusoValido(o.fuso);
   const dela = sql`tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid`;
@@ -133,13 +143,13 @@ export async function contarDaEquipe(ex: Executor, tenantId: string, colaborador
                 from ponto_marcacao where ${dela}) m`),
   );
   // A mesma leitura que escreve a cópia: o que a tela conta é o que vai no papel.
-  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso);
+  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso, o.comValores);
   const { cursos } = await lerDaCozinha(ex, tenantId, colaboradorId, o.fuso);
-  const quantos = { exames: saude.exames.length, treinos: saude.treinos.length + cursos.length, entregas: saude.entregas.length };
+  const quantos = { exames: saude.exames.length, treinos: saude.treinos.length + cursos.length, entregas: saude.entregas.length, nomeacoes: saude.nomeacoes.length, acidentes: saude.acidentes.length };
   const soSeHa = (chave: keyof typeof quantos) => (quantos[chave] ? { [chave]: quantos[chave] } : {});
   return {
     contratos: Number(l.contratos), marcacoes: Number(l.marcacoes), pontoDe: l.ponto_de, pontoAte: l.ponto_ate, recibos: Number(l.recibos), fotos: Number(l.fotos), escalas: Number(l.escalas),
     ferias: Number(l.ferias), comprovantes: Number(l.comprovantes), semValores: !o.comValores,
-    ...soSeHa('exames'), ...soSeHa('treinos'), ...soSeHa('entregas'),
+    ...soSeHa('exames'), ...soSeHa('treinos'), ...soSeHa('entregas'), ...soSeHa('nomeacoes'), ...soSeHa('acidentes'), ...(calaOAcidente(o.comValores) ? { semAcidentes: true } : {}),
   };
 }

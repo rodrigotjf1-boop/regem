@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, handleApiError } from '@/lib/api';
+import { treinoDe, type TreinoDaTarefa } from '@/lib/tarefa-da-maquina';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Card } from '@/components/ui/card';
+import { OutroBotao, TreinoDaMaquina } from './treino-da-maquina';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Opt = { id: string; nome: string };
@@ -15,10 +17,13 @@ export function NovaTarefaForm({
   data,
   onCreated,
   onCancel,
+  onSemDono,
 }: {
   data: string;
   onCreated: () => void;
   onCancel: () => void;
+  /** A tarefa da máquina foi criada sem dono, e a pergunta continua aberta: a lista de trás já a mostra. */
+  onSemDono?: () => void;
 }) {
   const [unidades, setUnidades] = useState<Opt[]>([]);
   const [setores, setSetores] = useState<Opt[]>([]);
@@ -34,6 +39,7 @@ export function NovaTarefaForm({
   const [prioridade, setPrioridade] = useState('');
   const [erro, setErro] = useState('');
   const [saving, setSaving] = useState(false);
+  const [semDono, setSemDono] = useState<{ id: string; treino: TreinoDaTarefa } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -85,18 +91,40 @@ export function NovaTarefaForm({
         prioridade: prioridade || undefined,
         origem: 'avulsa',
       });
-      await api.instanciarTarefa({
+      const criada: any = await api.instanciarTarefa({
         tarefaDefId: def.id,
         data,
         colaboradorResolvidoId: colaboradorId || undefined,
       });
+      // A tarefa da máquina que não pôde ficar com ninguém: já está criada, e o que falta é escolher quem tem o treino.
+      const treino = treinoDe(criada);
+      if (treino && criada.id) {
+        setSemDono({ id: criada.id, treino });
+        onSemDono?.();
+        return;
+      }
       onCreated();
     } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao salvar');
+      setErro(handleApiError(err, 'Não consegui salvar a tarefa agora. Tente de novo.'));
     } finally {
       setSaving(false);
     }
   }
+
+  if (semDono)
+    return (
+      <Card className="p-4">
+        <TreinoDaMaquina
+          titulo="Tarefa criada, sem dono"
+          treino={semDono.treino}
+          focar
+          passar={(p) => api.editarTarefa(semDono.id, { colaboradorResolvidoId: p.id })}
+          aoPassar={onCreated}
+        >
+          <OutroBotao onClick={onCreated}>Deixar sem dono</OutroBotao>
+        </TreinoDaMaquina>
+      </Card>
+    );
 
   return (
     <Card className="p-4">

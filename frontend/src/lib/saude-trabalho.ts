@@ -1,13 +1,18 @@
-// SAÚDE E SEGURANÇA DO TRABALHO (protótipo `mockups/regem-saude-e-seguranca.html`; mig 632): as formas do que o servidor devolve e os textos
-// fixos das telas. A situação, a frase, o selo, os botões que valem agora e os dias que cada campo aceita chegam prontos. A única conta
-// daqui é a do "O próximo fica para", a mesma do servidor (`npm run check:saude-trabalho` compara as duas).
+// SAÚDE E SEGURANÇA DO TRABALHO (protótipo `mockups/regem-saude-e-seguranca.html`; migs 632 e 642): as formas do que o servidor devolve e os
+// textos fixos das telas. A situação, a frase, o selo, os botões que valem agora e os dias que cada campo aceita chegam prontos. A única conta
+// daqui é a do "O próximo fica para", a mesma do servidor (`npm run check:saude-trabalho` compara as duas). O que é da loja está em
+// `saude-loja.ts`, e os acidentes em `saude-acidentes.ts`.
 //
 // Só datas: não há tipo, campo nem texto daqui para o resultado de um exame ou para o motivo de um afastamento.
-import type { ForaDaLista } from './prazos-pessoas';
+import type { ForaDaLista, OndeFica } from './prazos-pessoas';
 
 export type Tom = 'crit' | 'warn' | 'ok';
 export interface Faixa { tom: Tom; titulo: string; texto: string }
-export interface Selo { tom: Tom | 'neu'; texto: string }
+export interface Selo { tom: Tom | 'info' | 'neu'; texto: string }
+/** Um botão que vale agora. `alvo`: aquilo de que ele fala, conforme o que ele faz. */
+export interface BotaoNaTela<F extends string> { fazer: F; rotulo: string; alvo: string | null; destaque: boolean }
+/** Uma linha com os botões dela: na gaveta da pessoa, na da loja e no caso do acidente. */
+export interface LinhaNaTela<F extends string> { chave: string; titulo: string; texto: string; selo: Selo | null; botoes: BotaoNaTela<F>[] }
 export type Situacao = 'antes' | 'vence' | 'falta' | 'ok';
 export type Grupo = 'cozinha' | 'limpeza' | 'moto' | 'salao';
 export type Maquina = 'moedor' | 'serra_fita' | 'amaciador';
@@ -19,8 +24,19 @@ export type ComoConfirma = 'celular' | 'papel';
 
 // ─── A lista ────────────────────────────────────────────────────────────────
 
-/** `ver`: a gaveta da pessoa. `marcar`: a mensagem à clínica. `saida`: a gaveta de quem saiu. `grupos`: dizer o que cada função pede. */
-export interface PedeVoce { chave: string; titulo: string; texto: string; fazer: 'ver' | 'marcar' | 'saida' | 'grupos'; pessoas: string[]; loja: string | null }
+/**
+ * `ver`: a gaveta da pessoa. `marcar`: a mensagem à clínica. `saida`: a gaveta de quem saiu. `grupos`: dizer o que cada função pede.
+ * `acidente`: o caso (`caso`), na parte "Acidentes".
+ */
+export interface PedeVoce {
+  chave: string;
+  titulo: string;
+  texto: string;
+  fazer: 'ver' | 'marcar' | 'saida' | 'grupos' | 'acidente';
+  pessoas: string[];
+  loja: string | null;
+  caso?: string;
+}
 export interface GrupoNaTela { grupo: Grupo; nome: string; selo: string; deOnde: string; equipamento: string[]; maquinas: string[]; funcoes: string[] }
 export interface LinhaDaPessoa {
   id: string;
@@ -56,8 +72,8 @@ export interface ListaDaEquipe {
 export type Fazer =
   | 'marcar' | 'exame' | 'mudanca' | 'treino' | 'extintor' | 'pedir' | 'entrega' | 'trocar' | 'nao_trocar' | 'desfazer' | 'ver_papel' | 'mandar_papel';
 /** `alvo`: a anotação ("treino/<id>"), o treino, a peça, a entrega ou o papel, conforme o que o botão faz. */
-export interface Botao { fazer: Fazer; rotulo: string; alvo: string | null; destaque: boolean }
-export interface LinhaDaGaveta { chave: string; titulo: string; texto: string; selo: Selo | null; botoes: Botao[] }
+export type Botao = BotaoNaTela<Fazer>;
+export type LinhaDaGaveta = LinhaNaTela<Fazer>;
 export interface DadoDaGaveta { rotulo: string; valor: string; sub: string | null }
 /** `ultima`: o dia da última entrega da peça à pessoa. Nula: ela ainda não tem. */
 export interface PecaParaEntregar { nome: string; protecao: boolean; trocar: MotivoDaTroca | null; ultima: string | null }
@@ -143,6 +159,12 @@ export interface ValoresDosAjustes {
   maquinas: 'anual' | 'dois_anos' | 'quando_mudar';
   confirma: ComoConfirma;
   guardarAnos: 2 | 5 | 20;
+  maquinaSoTreinado: boolean;
+  lembrarPausa: boolean;
+  gerenteVeAcidentes: boolean;
+  segurarPressa: boolean;
+  /** Onde a equipe reclama de assédio ou de medo, por fora do Regem. Nulo: a loja ainda não cadastrou. */
+  canalDenuncia: string | null;
 }
 export interface ClinicaDaLoja {
   loja: string;
@@ -151,11 +173,13 @@ export interface ClinicaDaLoja {
   clinica: { nome: string; telefone: string | null; email: string | null } | null;
   versao: string;
 }
-export interface AjustesNaTela { versao: string; valores: ValoresDosAjustes; clinicas: ClinicaDaLoja[] }
+/** `prazoDoAcidente`: como está o aviso do prazo de comunicar, e onde se liga e desliga. Sem o `onde`, ele não se desliga. */
+export interface AjustesNaTela { versao: string; valores: ValoresDosAjustes; clinicas: ClinicaDaLoja[]; prazoDoAcidente: { texto: string; onde: OndeFica | null } }
 
 // ─── O que só a própria pessoa confirma ─────────────────────────────────────
 
-export interface ItemParaConfirmar { que: 'treino' | 'entrega'; id: string; titulo: string; texto: string; licao: string[] | null; botao: string }
+/** `nomeacao`: ser a pessoa da prevenção. `aviso`: a ciência do aviso do mural. */
+export interface ItemParaConfirmar { que: 'treino' | 'entrega' | 'nomeacao' | 'aviso'; id: string; titulo: string; texto: string; licao: string[] | null; botao: string }
 export interface ParaEla { itens: ItemParaConfirmar[] }
 export interface Confirmou { itens: ItemParaConfirmar[]; feito: string; repetida: boolean }
 
@@ -186,7 +210,7 @@ export const QUEM_ENSINOU = /^[\p{L}\p{M}][\p{L}\p{M} .'’-]{1,59}$/u;
 export const NOME_DA_PECA = /^[\p{L}\p{M}\d][\p{L}\p{M}\d .,'’/()°-]{1,39}$/u;
 export const LIMITES = {
   pecasDoGrupo: 20, pessoasNaMensagem: 30, datasPorVez: 500, funcoesPorVez: 200, unidades: 50, prazoMenor: 1, prazoMaior: 24, busca: 80,
-  nomeDaClinica: 80, telefoneDaClinica: 30, emailDaClinica: 120,
+  nomeDaClinica: 80, telefoneDaClinica: 30, emailDaClinica: 120, canalMenor: 4, canalMaior: 200,
 } as const;
 
 /** Onde cada coisa fica, como o menu escreve. */

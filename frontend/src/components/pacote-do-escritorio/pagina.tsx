@@ -5,7 +5,7 @@ import { baixarAnexo } from '@/lib/anexo-do-servidor';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiPagina } from '@/lib/api-pacote-publico';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { LIMITES, soOMes, type Anotado, type LinkNaPagina, type NaPagina, type PaginaDoEscritorio } from '@/lib/pacote-contador';
+import { abertaCom, LIMITES, soOMes, type Anotado, type AnotadoNoPapel, type NaPagina } from '@/lib/pacote-contador';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { RegemMark } from '@/components/brand/regem-mark';
@@ -16,10 +16,12 @@ import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Cartao, OCodigo, OContato, OLinkFechado, Titulo, type Recusar } from './entrada';
 import { PaginaAberta } from './pagina-aberta';
+import { OPapel } from './papel';
 
 // A PÁGINA QUE O ESCRITÓRIO ABRE (`/k/<endereço>`; protótipo `mockups/regem-pacote-do-contador.html`, "A página do contador"; PC-3, PC-4, PC-9 e PC-10). Sem login, sem o menu
 // do Regem e sem outros meses: a pessoa vê só a parte dela. Antes do código aparecem a empresa, o mês, para quem é o link, até quando vale e o final do WhatsApp que recebe o
-// código; dos arquivos, do que falta e dos avisos, nada. O mesmo endereço serve ao contato novo, que confirma os dois códigos.
+// código; dos arquivos, do que falta e dos avisos, nada. O mesmo endereço serve ao contato novo, que confirma os dois códigos, e ao papel que a loja mandou fora do mês
+// (mig 642): o mesmo código, e no lugar dos arquivos o texto dela. O assunto do papel só aparece com ele aberto, e nunca no endereço nem no título da aba.
 //
 // A SESSÃO que o código abre fica só aqui, na memória da aba: nem no endereço, nem no `localStorage`, nem no `sessionStorage`. Recarregar ou fechar pede outro código.
 
@@ -33,7 +35,7 @@ type Tela =
 
 const NAO_ABRIU = 'Não consegui abrir a página agora. Confira a internet e tente de novo.';
 const FECHOU = 'Esta página fechou. Abra de novo com um código.';
-const abertaEm = (t: Tela): PaginaDoEscritorio | null => (t.tipo === 'ok' && t.v.tipo === 'mes' && t.v.estado === 'aberta' ? t.v.pagina : null);
+const estaAberta = (v: NaPagina | null): boolean => !!v && 'estado' in v && v.estado === 'aberta';
 
 function OQueFalta({ rascunho, aoEscrever, mandar, aoFechar, aoFeito }: {
   /** O que a pessoa já tinha escrito quando a página fechou no meio. */
@@ -118,7 +120,7 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
       ler(
         () => apiPagina.ver(endereco, sessao.current),
         (v) => {
-          if (sessao.current && !(v.tipo === 'mes' && v.estado === 'aberta')) largar(FECHOU);
+          if (sessao.current && !estaAberta(v)) largar(FECHOU);
           setTela({ tipo: 'ok', v });
         },
         (e) => {
@@ -140,8 +142,10 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
     return () => ler.invalidar();
   }, [carregar, ler]);
 
-  const pagina = abertaEm(tela);
-  const aberta = !!pagina;
+  const v = tela.tipo === 'ok' ? tela.v : null;
+  const pagina = v?.tipo === 'mes' && v.estado === 'aberta' ? v.pagina : null;
+  const papel = v?.tipo === 'avulso' && v.estado === 'aberta' ? v.papel : null;
+  const aberta = estaAberta(v);
   // De volta à aba: a resposta da loja e a correção aparecem sem recarregar, que pediria outro código. Antes de abrir não se relê: a pessoa foi buscar o código no WhatsApp.
   useEffect(() => {
     if (!aberta) return;
@@ -154,10 +158,10 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
 
   const recusar: Recusar = (e, padrao) => {
     const r = e instanceof ApiError ? e : null;
-    const link = (r?.details as { link?: LinkNaPagina } | undefined)?.link;
-    if (r?.code === 'LINK_NAO_ABRE' && link) {
+    // O link parou depois de a página abrir: a leitura diz em que pé ele está, e o que fazer.
+    if (r?.code === 'LINK_NAO_ABRE') {
       largar('');
-      setTela({ tipo: 'ok', v: link });
+      void carregar();
       return null;
     }
     if (r?.code === 'LINK_VENCIDO') {
@@ -172,9 +176,9 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
     }
     return handleApiError(e, padrao);
   };
-  const mostrar = (p: PaginaDoEscritorio) => {
+  const mostrar = (r: Parameters<typeof abertaCom>[0]) => {
     ler.invalidar();
-    setTela({ tipo: 'ok', v: { tipo: 'mes', estado: 'aberta', pagina: p } });
+    setTela({ tipo: 'ok', v: abertaCom(r) });
   };
   const fazer = async <T,>(qual: string, chamar: (s: string) => Promise<T>, aoFeito: (r: T) => void, padrao: string) => {
     if (ocupado || !sessao.current) return;
@@ -188,14 +192,15 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
       setOcupado(null);
     }
   };
-  const anotou = (r: Anotado) => {
-    mostrar(r.pagina);
+  const anotou = (r: Anotado | AnotadoNoPapel) => {
+    mostrar(r);
     toast.success(r.frase, 6000);
   };
+  const confirmar = () => void fazer('recebi', (s) => apiPagina.recebi(endereco, s), anotou, 'Não consegui anotar agora. Toque de novo: não conta duas vezes.');
 
-  const v = tela.tipo === 'ok' ? tela.v : null;
-  const empresa = pagina?.empresa ?? (tela.tipo === 'conferido' ? tela.empresa : v && 'empresa' in v ? v.empresa : '');
-  const topo = pagina?.topo ?? (v && 'topo' in v ? v.topo : '');
+  const deQuem = pagina ?? papel ?? v;
+  const empresa = tela.tipo === 'conferido' ? tela.empresa : deQuem && 'empresa' in deQuem ? deQuem.empresa : '';
+  const topo = deQuem && 'topo' in deQuem ? deQuem.topo : '';
   return (
     <div className="app-light min-h-screen bg-background font-sans text-foreground">
       <header className="bg-foreground text-card">
@@ -207,7 +212,7 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-4 py-5" data-pagina-do-escritorio data-estado={v?.tipo === 'mes' ? v.estado : (v?.tipo ?? tela.tipo)}>
+      <main className="mx-auto max-w-3xl px-4 py-5" data-pagina-do-escritorio data-estado={v && 'estado' in v ? v.estado : (v?.tipo ?? tela.tipo)}>
         {tela.tipo === 'lendo' && (
           <p className="rounded-lg border border-border bg-card p-4 text-sm" role="status">
             Abrindo o link…
@@ -245,7 +250,7 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
         {v?.tipo === 'contato' && (
           <OContato endereco={endereco} c={v} recusar={recusar} aoConfirmar={(frase) => setTela({ tipo: 'conferido', empresa: v.empresa, frase })} aoParar={(texto) => setTela({ tipo: 'naoVale', texto })} />
         )}
-        {v?.tipo === 'mes' && v.estado === 'codigo' && (
+        {v && 'estado' in v && v.estado === 'codigo' && (
           <OCodigo
             endereco={endereco}
             link={v}
@@ -255,11 +260,12 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
             aoAbrir={(a) => {
               sessao.current = a.sessao;
               setFechou('');
-              mostrar(a.pagina);
+              mostrar(a);
             }}
           />
         )}
-        {v?.tipo === 'mes' && v.estado !== 'codigo' && v.estado !== 'aberta' && <OLinkFechado key={v.estado} endereco={endereco} link={v} recusar={recusar} />}
+        {v && 'estado' in v && v.estado !== 'codigo' && v.estado !== 'aberta' && <OLinkFechado key={v.estado} endereco={endereco} link={v} recusar={recusar} />}
+        {papel && <OPapel papel={papel} ocupado={ocupado === 'recebi'} aoConfirmar={confirmar} />}
         {pagina && (
           <div className="space-y-5">
             <Titulo focar>O pacote de {soOMes(pagina.topo)}</Titulo>
@@ -269,7 +275,7 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
                 ocupado,
                 aoBaixar: (id) => void fazer(id, (s) => apiPagina.baixar(endereco, s, id), (r) => baixarAnexo(r.blob, r.nome), 'Não consegui baixar agora. Tente de novo.'),
                 aoBaixarTudo: () => void fazer('tudo', (s) => apiPagina.baixarTudo(endereco, s), (r) => baixarAnexo(r.blob, r.nome), 'Não consegui montar o arquivo agora. Tente de novo.'),
-                aoConfirmar: () => void fazer('recebi', (s) => apiPagina.recebi(endereco, s), anotou, 'Não consegui anotar agora. Toque de novo: não conta duas vezes.'),
+                aoConfirmar: confirmar,
                 aoPerguntar: () => setPerguntando(true),
                 aoLer: () => {
                   setOcupado('ler');

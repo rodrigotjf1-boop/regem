@@ -9,6 +9,7 @@
 // - o gerente, com e sem a permissão "financeiro": nem na tela nem nas gavetas dele há valor, contato, quem recebe ou envio;
 // - a página do escritório (`/k/<endereço>`), sem login: nada dos arquivos antes do código, o código, os arquivos, "Recebi", "Falta uma coisa", a página que fecha com a
 //   pergunta pela metade, os links que não abrem e o contato novo; e nada dela em `localStorage`, `sessionStorage`, cookie ou endereço;
+// - o papel avulso (mig 642), pela mesma página: nada dele antes do código, o texto só como texto, com as quebras de linha, "Recebi", e cada fim do link;
 // - o layout: nas 16 larguras, com CADA gaveta e CADA diálogo aberto, nomes compridos e "R$ 11.234.567,89" (V45, ERR-2003); trocar de largura não fecha o diálogo (ERR-347);
 //   em volta da largura em que a tabela vira cartões, 1 px por vez, nenhuma barra (ERR-2031).
 // `ROTEIRO_SO=mandar,aPagina`: só esses blocos (para acertar uma tela).
@@ -16,7 +17,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { comALojaEscolhida, umaLinha } from './comum.mjs';
 import { alerta, ate, avisou, chega, conferencias, dormir, espacos, focoEm, medir, relogioEm, semAvisos, sumiu } from './medidas.mjs';
 import {
-  AGORA, CENAS, CENTRO, CODIGO, DO_CONTATO, ENDERECO, FRASE, GERENTE, GERENTE_DO_FINANCEIRO, MES, MILHOES, NOVEMBRO, OUTUBRO, PIN, PIN_ERRADO, PRESIDENTE, R, SUPERVISAO,
+  AGORA, CENAS, CENTRO, CODIGO, DO_CONTATO, DO_PAPEL, ENDERECO, FRASE, GERENTE, GERENTE_DO_FINANCEIRO, MES, MILHOES, NOVEMBRO, OUTUBRO, P, PIN, PIN_ERRADO, PRESIDENTE, R, SUPERVISAO,
   comNomesEMilhoes, filtrar, ligarServidor, mesGravado, servidor, somarAjustes,
 } from './pacote-contador-simulada.mjs';
 
@@ -135,6 +136,7 @@ async function aSimulacao({ ok }) {
     }
   }
   ok(isDeepStrictEqual(R['página · de volta'], { tipo: 'mes', estado: 'aberta', pagina: R['página · aberta'].pagina }), 'simulação: reler a página aberta devolve a mesma página');
+  ok(isDeepStrictEqual(P['papel · de volta'], { tipo: 'avulso', estado: 'aberta', papel: P['papel · aberta'].papel }), 'simulação: reler o papel aberto devolve o mesmo papel');
   ok(isDeepStrictEqual(somarAjustes(R.ajustes.ajustes, { versao: 0, validade: 3, cobranca: '5' }), R['feito · ajustes']), 'simulação: os ajustes somados são os que o serviço devolveu');
 }
 
@@ -1044,6 +1046,132 @@ async function oLinkFechado({ abrirPagina, fim, ok, diz }) {
   await fim(a, 'página com erro');
 }
 
+/** O texto do papel como a pessoa o vê, linha a linha. */
+const textoDoPapel = (page) => page.locator('[data-texto-do-papel]').evaluate((e) => e.innerText);
+const tituloDaAba = 'Pacote do contador';
+async function oPapelAvulso({ abrirPagina, fim, ok, diz }) {
+  const doPapel = (k = {}) => ({ S: servidor({ k: { ...DO_PAPEL, ...k } }) });
+  const { papel, sessao } = P['papel · aberta'];
+  const antes = P['papel · código'];
+  const a = await abrirPagina(1280, { ...doPapel(), login: PRESIDENTE });
+  const { page, S } = a;
+  ok(await noEstado(page, 'codigo'), 'papel: o endereço pede o código');
+  await diz(page.locator('body'), [`Regem · ${antes.empresa}`, antes.topo, antes.titulo, antes.texto], 'papel, antes do código: de que loja veio, para quem e para onde o código vai');
+  const cedo = espacos(await page.locator('body').textContent());
+  const vazou = [papel.titulo, papel.mandado, ...papel.faixas.map((f) => f.titulo), ...papel.texto.split('\n').filter(Boolean)].filter((t) => cedo.includes(espacos(t)));
+  ok(!vazou.length && !/acidente/i.test(cedo) && !S.envios.length, `papel, antes do código: nem o assunto, nem o prazo, nem o texto, e o código não sai sozinho — ${vazou.join(' | ') || 'nada'}`);
+
+  await botao(page, 'Receber o código').click();
+  await diz(doEscritorio(page), ['Código a caminho.'], 'papel: o código saiu');
+  S.k.cedo = true;
+  await botao(page, 'Mandar outro').click();
+  await diz(page.locator('#pacote-pedir-erro'), [P['recusa · outro código cedo'].corpo.message], 'papel: cedo demais para outro código');
+  await page.locator('#pacote-codigo').fill('111111');
+  await botao(page, 'Abrir').click();
+  await diz(page.locator('#pacote-codigo-erro'), [P['recusa · código errado'].corpo.message], 'papel, código errado: quantas tentativas restam');
+  await entrarComOCodigo(page);
+  ok(await ate(async () => (await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent}`)) === `H1 ${papel.titulo}`), 'papel aberto: o foco vai ao título dele');
+  await diz(page.locator('body'), [`Regem · ${papel.empresa}`, papel.topo, papel.titulo, ...asFaixas(papel.faixas), ...papel.texto.split('\n'), papel.mandado, 'Este link abre até segunda, 11/01'], 'papel aberto: o prazo, o texto, quem mandou e até quando o link abre');
+  ok(await ate(async () => (await textoDoPapel(page)) === papel.texto), `papel aberto: linha a linha, como a loja escreveu — ${mostrar(await textoDoPapel(page))}`);
+  ok((await page.getByRole('button', { name: /Baixar|Falta uma coisa|Ver se a loja/ }).count()) === 0, 'papel aberto: não há o que baixar nem pergunta para mandar');
+
+  // "Recebi": a falha de dentro não vira a frase do servidor; a resposta que se perde não conta duas vezes
+  const daPorta = `POST ${DA_PAGINA}/recebi`;
+  S.falhas.push({ rota: daPorta, status: 500 });
+  await botao(page, 'Recebi').click();
+  ok(await avisou(page, 'Não consegui anotar agora. Toque de novo: não conta duas vezes.'), 'papel, "Recebi": a falha de dentro diz o que fazer');
+  await semAvisos(page);
+  S.falhas.push({ rota: daPorta, semRede: true, aplica: true });
+  await botao(page, 'Recebi').click();
+  ok(await avisou(page, SEM_REGEM), 'papel, "Recebi": sem resposta, a página diz');
+  await semAvisos(page);
+  await botao(page, 'Recebi').click();
+  ok((await avisou(page, P['papel · recebi'].frase)) && (await sumiu(botao(page, 'Recebi'))), 'papel, "Recebi": anotado, e o botão some');
+  await diz(doEscritorio(page), asFaixas(P['papel · recebi'].papel.faixas), 'papel, "Recebi": a página diz quando');
+
+  // nada dele fica no aparelho, no endereço nem no título da aba
+  const ficou = (await oQueFicou(page)).replaceAll(PRESIDENTE, '');
+  const guardado = [sessao, CODIGO, papel.empresa, papel.titulo, 'Sofia', 'cozinha', 'cidente'].filter((t) => ficou.includes(t));
+  ok(!guardado.length && !/papel|pacote/i.test(Object.keys(JSON.parse(ficou).local).concat(Object.keys(JSON.parse(ficou).sessao)).join()), `papel: nada fica no aparelho — ${guardado.join(' | ') || 'nada'}`);
+  const onde = new URL(page.url());
+  ok(onde.pathname === `/k/${ENDERECO}` && !onde.search && !onde.hash && (await page.title()) === tituloDaAba, `papel: nem no endereço, nem no título da aba — ${await page.title()}`);
+  ok(!S.comLogin.length && !S.outros.length, `papel: o login do Regem que estava no aparelho não vai junto — ${S.comLogin.concat(S.outros).join(' | ') || 'nada'}`);
+  ok(!a.escritos.some((t) => /cidente|Sofia|cozinha/.test(t) || t.includes(sessao) || t.includes(CODIGO)), `papel: nada dele no registro do navegador — ${umaLinha(a.escritos.join(' | '), 200) || 'nada'}`);
+
+  // a loja cancela com o papel aberto: de volta à aba, ele sai da tela
+  Object.assign(S.k, { caiu: true, link: 'papel · desfeito' });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  ok((await noEstado(page, 'desfeito')) && (await sumiu(page.locator('[data-texto-do-papel]'))), 'papel cancelado com a página aberta: de volta à aba, ele sai da tela');
+  await diz(doEscritorio(page), [P['papel · desfeito'].titulo, P['papel · desfeito'].texto], 'papel cancelado: a página diz que ele não vale mais');
+  ok((await botao(page, 'Pedir outro link').count()) === 0, 'papel cancelado: não há outro para pedir');
+  Object.assign(S.k, { link: 'papel · código', caiu: false });
+  await page.reload();
+  ok(await noEstado(page, 'codigo'), 'papel: recarregar pede outro código');
+  await fim(a, 'o papel avulso');
+
+  // o que parece página dentro do texto aparece escrito, e não faz nada
+  const comMarcas = P['papel · aberta · com marcas'].papel;
+  const b = await abrirPagina(1280, doPapel({ aberta: 'papel · aberta · com marcas' }));
+  await entrarComOCodigo(b.page);
+  ok(await ate(async () => (await textoDoPapel(b.page)) === comMarcas.texto), `papel com marcas: vão à tela como texto — ${mostrar(await textoDoPapel(b.page))}`);
+  ok((await b.page.getByRole('heading', { level: 1 }).textContent()) === comMarcas.titulo && (await doEscritorio(b.page).locator('img, a, script, iframe, h1 *, [data-texto-do-papel] *').count()) === 0, 'papel com marcas: nenhuma imagem, nenhum link e nenhum programa nascem do texto da loja');
+  ok((await b.page.title()) === tituloDaAba, `papel com marcas: o título da aba não muda — ${await b.page.title()}`);
+  ok(!comMarcas.faixas.length && (await botao(b.page, 'Recebi').count()) === 1, 'papel sem prazo: sem a faixa dele, e com o "Recebi"');
+  // o endereço comprido, numa palavra só, quebra dentro do papel (fora do `oLayout`: as linhas curtas são do texto da loja, e não da tela)
+  for (const w of [320, 768]) {
+    await b.page.setViewportSize({ width: w, height: 820 });
+    const cabe = () => b.page.evaluate(() => {
+      const texto = document.querySelector('[data-texto-do-papel]');
+      return !!texto && texto.scrollWidth <= texto.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth;
+    });
+    ok(await ate(cabe), `papel com marcas, ${w}px: o texto comprido quebra e nada rola para o lado`);
+  }
+  // a sessão que venceu no meio: volta ao código, com o porquê, e o papel sai da tela
+  b.S.k.caiu = true;
+  await botao(b.page, 'Recebi').click();
+  ok((await noEstado(b.page, 'codigo')) && (await sumiu(b.page.locator('[data-texto-do-papel]'))), 'papel, a página que fechou: volta ao código, e o papel sai da tela');
+  await diz(doEscritorio(b.page), [P['recusa · sessão vencida'].corpo.message], 'papel, a página que fechou: e diz por quê');
+  await fim(b, 'o papel com marcas');
+
+  // o link que parou enquanto a página esperava o código: a recusa não apaga a tela, e a página diz o que houve
+  const noMeio = await abrirPagina(1280, doPapel());
+  ok(await noEstado(noMeio.page, 'codigo'), 'papel, o link que parou no meio: a página pedia o código');
+  noMeio.S.k.link = 'papel · parou';
+  await botao(noMeio.page, 'Receber o código').click();
+  ok(await noEstado(noMeio.page, 'parou'), 'papel, o link que parou no meio: a página diz que ele parou');
+  await diz(doEscritorio(noMeio.page), [P['papel · parou'].titulo, P['papel · parou'].texto], 'papel, o link que parou no meio: e diz por quê');
+  await fim(noMeio, 'o link que parou no meio');
+
+  for (const nome of ['papel · venceu', 'papel · esgotou', 'papel · parou', 'papel · trocado', 'papel · desfeito', 'papel · venceu, já pediu']) {
+    const v = P[nome];
+    const c = await abrirPagina(1280, doPapel({ link: nome }));
+    ok(await noEstado(c.page, v.estado), `${nome}: a página sabe que o link não abre`);
+    await diz(doEscritorio(c.page), [v.titulo, v.texto], `${nome}: diz por quê`);
+    const pedir = botao(c.page, 'Pedir outro link');
+    ok((await pedir.count()) === (v.outro.pode && !v.outro.feito ? 1 : 0) && (await c.page.locator('#pacote-codigo').count()) === 0, `${nome}: ${v.outro.pode && !v.outro.feito ? 'dá para pedir outro' : 'não há o que pedir'}`);
+    if (nome === 'papel · venceu') {
+      await pedir.click();
+      await diz(doEscritorio(c.page), [P['papel · pediu outro link'].frase], 'papel, pedir outro link: a loja vê no Regem');
+      ok(await sumiu(pedir), 'papel, pedir outro link: uma vez só');
+    }
+    await fim(c, nome);
+  }
+
+  // o link que para com a página já na tela: ao pedir o código, ela passa a dizer isso
+  const d = await abrirPagina(1280, doPapel());
+  d.S.k.link = 'papel · parou';
+  await botao(d.page, 'Receber o código').click();
+  ok(await noEstado(d.page, 'parou'), 'papel, o link que parou com a página na tela: ela sabe');
+  await diz(doEscritorio(d.page), [P['papel · parou'].titulo, P['papel · parou'].texto], 'papel, o link que parou com a página na tela: diz por quê e o que fazer');
+  await fim(d, 'o link que parou com a página na tela');
+
+  const e = await abrirPagina(1280, doPapel({ erros: 4 }));
+  await e.page.locator('#pacote-codigo').fill('111111');
+  await botao(e.page, 'Abrir').click();
+  ok(await noEstado(e.page, 'parou'), 'papel, cinco códigos errados: o link para');
+  await fim(e, 'papel, cinco códigos errados');
+}
+
 async function oContatoNovo({ abrirPagina, fim, ok, diz }) {
   const c = R['página · contato'];
   let a = await abrirPagina(1280, { S: servidor({ k: { link: 'página · contato' } }) });
@@ -1221,6 +1349,13 @@ const AS_PAGINAS = [
     return doEscritorio(p);
   }]]],
   ...['página · venceu', 'página · esgotou', 'página · parou', 'página · trocado', 'página · contato', 'página · contato sem o código', null].map((link) => [{ link }, [[link ?? 'link que não existe', null]]]),
+  [DO_PAPEL, [['papel, o código', null], ['papel aberto', codigoDigitado], ['papel recebido', async (p) => {
+    await botao(p, 'Recebi').click();
+    await sumiu(botao(p, 'Recebi'));
+    await semAvisos(p);
+    return doEscritorio(p);
+  }]]],
+  ...['papel · venceu', 'papel · desfeito'].map((link) => [{ ...DO_PAPEL, link }, [[link, null]]]),
 ];
 
 async function oLayout({ abrir, abrirPagina, fim, ok, conferir, foto, larguras }) {
@@ -1302,7 +1437,7 @@ async function oLayout({ abrir, abrirPagina, fim, ok, conferir, foto, larguras }
 // ── a ordem ─────────────────────────────────────────────────────────────────────────────────────────
 const BLOCOS = {
   aSimulacao, aPorta, oMes, asGavetas, mandar, soComOPin, pedirAGerencia, depoisDoEnvio, aCorrecao, aPrimeiraVez, oGerente, osMeses, osAjustes, quemRecebe, oCodigo, aPagina, aPerguntaPelaMetade,
-  oLinkFechado, oContatoNovo, asFalhas, oLayout,
+  oLinkFechado, oPapelAvulso, oContatoNovo, asFalhas, oLayout,
 };
 
 export default async function roteiroPacoteContador({ nav, base, direto, ok, foto, larguras }) {
@@ -1316,8 +1451,11 @@ export default async function roteiroPacoteContador({ nav, base, direto, ok, fot
     page.setDefaultTimeout(15000);
     const erros = [];
     page.on('pageerror', (e) => erros.push(e.message));
+    /** O que a página escreveu no registro do navegador. */
+    const escritos = [];
+    page.on('console', (m) => escritos.push(m.text()));
     await ligarServidor(page, S);
-    return { ctx, page, erros, S };
+    return { ctx, page, erros, escritos, S };
   }
   /** O Financeiro de quem está logado, já na aba do pacote. */
   async function abrir(w, { token = PRESIDENTE, caminho = '/financeiro?pacote=mes', espera = '#pacote-partes', S = servidor() } = {}) {

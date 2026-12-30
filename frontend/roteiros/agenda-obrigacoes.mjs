@@ -216,7 +216,7 @@ async function atender(route, S) {
   }
   if (S.falhas[rota] > 0) {
     S.falhas[rota]--;
-    return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+    return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
   }
   if (S.recusas[rota]?.length) return devolver(route, S.recusas[rota].shift());
 

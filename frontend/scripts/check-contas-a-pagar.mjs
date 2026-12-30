@@ -305,7 +305,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   ].join('\n');
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
   const codigos = new Set([...c.PEDE_RELER, ...c.JA_EXISTE, ...telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1]))]);
-  codigos.delete('NETWORK');
+  for (const daTela of ['INTERNAL_ERROR', 'NETWORK']) codigos.delete(daTela);
   assert.ok(codigos.size >= 12, 'achei os códigos que a tela trata');
   for (const code of codigos) assert.ok(new RegExp(`['"]${code}['"]|\\b${code}\\b\\s*[:=]`).test(servidor), `o servidor manda ${code}`);
   for (const t of telas) {

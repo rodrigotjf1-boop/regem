@@ -100,7 +100,7 @@ export class CampanhaController {
   // Pausar/retomar o disparo (presidente/gerência — mesma regra da tela).
   @Post(':id/pausar')
   pausar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.pausar(user.tenantId, id, dto?.pausar !== false);
+    return this.service.pausar(user.tenantId, id, dto?.pausar !== false, user.colaboradorId ?? null);
   }
 
   // Excluir campanha PERMANENTEMENTE — presidente por padrão; gerência só se o presidente

@@ -12,7 +12,7 @@ import {
   deQuantoEmQuanto, diasDeAviso, ehMaquina, EXAME, GRUPOS, LICAO_DE_HOJE, LICOES, MOTIVOS_DA_TROCA, NOME_DO_EXAME, PALAVRAS_DO_TREINO, PECAS_DE_ALGUNS, TREINOS,
   type AjustesDaSaude, type ComoConfirma, type MotivoDaTroca, type TipoDeExame, type Treino,
 } from './regras-da-saude';
-import type { EntregaLida, ExameLido, FuncaoLida, MarcacaoLida, PessoaLida, QuemSaiu, TreinoLido } from './saude-trabalho.leitura';
+import type { EntregaLida, ExameLido, FuncaoLida, MarcacaoLida, NomeadaLida, PessoaLida, QuemSaiu, TreinoLido } from './saude-trabalho.leitura';
 
 // UMA PESSOA NA TELA: a linha da lista, a gaveta e o que cada diálogo oferece, a partir da leitura. Sem banco. A tela só desenha o que vem
 // daqui: a frase, o selo, os botões que valem agora e o que cada um abre já escolhido.
@@ -34,7 +34,7 @@ export interface LinhaDaPessoa {
   equipamento: string;
 }
 export interface Selo {
-  tom: Tom | 'neu';
+  tom: Tom | 'info' | 'neu';
   texto: string;
 }
 
@@ -364,18 +364,20 @@ function dialogosDa(x: PessoaLida, u: OQueAGavetaUsa): DialogosDaPessoa {
 
 // ─── O que espera a pessoa ───────────────────────────────────────────────────
 
-/** O que só ela pode confirmar, no celular: tudo o que está sem confirmar ou, no ajuste "no papel", só a leitura do extintor. */
-export function esperaPorEla(x: Pick<PessoaLida, 'treinos' | 'entregas'>, confirma: ComoConfirma): { treinos: TreinoLido[]; entregas: EntregaLida[] } {
+/** O que só ela pode confirmar, no celular: tudo o que está sem confirmar ou, no ajuste "no papel", só o que é de ler: o texto do extintor e a nomeação. */
+export function esperaPorEla(
+  x: Pick<PessoaLida, 'treinos' | 'entregas' | 'nomeada'>, confirma: ComoConfirma,
+): { treinos: TreinoLido[]; entregas: EntregaLida[]; nomeada: NomeadaLida | null } {
   const treinos = TREINOS.flatMap((t) => {
     const { feito, aLer } = osDeAgora(x.treinos, t);
     return [...(aLer ? [aLer] : []), ...(feito && !feito.confirmadoEm && confirma === 'celular' ? [feito] : [])];
   });
-  return { treinos, entregas: confirma === 'celular' ? x.entregas.filter((e) => !e.confirmadoEm) : [] };
+  return { treinos, entregas: confirma === 'celular' ? x.entregas.filter((e) => !e.confirmadoEm) : [], nomeada: x.nomeada && !x.nomeada.confirmadoEm ? x.nomeada : null };
 }
 
 function oQueEspera(x: PessoaLida, u: OQueAGavetaUsa): GavetaDaPessoa['esperando'] {
-  const { treinos, entregas } = esperaPorEla(x, u.ajustes.confirma);
-  const quantos = treinos.length + entregas.length;
+  const { treinos, entregas, nomeada } = esperaPorEla(x, u.ajustes.confirma);
+  const quantos = treinos.length + entregas.length + (nomeada ? 1 : 0);
   if (!quantos) return null;
   return {
     quantos, texto: `${plural(quantos, 'coisa espera', 'coisas esperam')} ${x.p.nome} confirmar no celular.`, botao: u.soLe ? null : botao('pedir', 'Mandar para o celular', null, true),

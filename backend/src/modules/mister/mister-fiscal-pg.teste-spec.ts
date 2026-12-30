@@ -28,7 +28,7 @@ import { MisterAcoesService } from './mister-acoes.service';
 import { TEXTOS_DA_APROVACAO } from './mister-aprovacao';
 import { TIPOS_DO_FISCAL } from './mister-avisos-fiscal';
 import type { MisterAvisosService } from './mister-avisos.service';
-import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
+import { avisosVistos, MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { MisterFiscalService, TEXTOS_DO_TOQUE_DO_FISCAL as TOQUE } from './mister-fiscal.service';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
@@ -744,6 +744,17 @@ export function testesDoFiscalNoMister(h: ArreioDoFiscal): void {
       const marco = await em('2027-03-01');
       expect(marco.janela).toMatchObject({ chave: 'janela:2027-03-01', titulo: 'Abriu a janela para pagar o IBS e a CBS por fora do Simples', dados: { pronta: true, prazo: '2027-03-31' } });
       expect(marco.janela.detalhe).toContain('Vai até quarta, 31/03');
+    });
+
+    it('o aviso aberto há mais de 120 dias continua à vista; o resolvido dessa idade, não', async () => {
+      for (const [chave, situacao] of [
+        ['trava:antiga-aberta', 'aberto'], ['trava:antiga-resolvida', 'resolvido'],
+      ])
+        await q(
+          `insert into mister_aviso (tenant_id, tipo, chave, titulo, situacao, aberto_em, resolvido_em) values ($1, 'fiscal_trava', $2, 'A nota não sai', $3, now() - interval '130 days', case when $3 = 'resolvido' then now() - interval '80 days' end)`,
+          [C, chave, situacao],
+        );
+      expect((await avisosVistos(db, ['fiscal_trava'], [C])).map((v) => [v.chave, v.aberto])).toEqual([['trava:antiga-aberta', true]]);
     });
 
     it('a tela "Para você": o cartão diz o que acontece sem resposta, "Corrigir" vira o pedido com o PIN ali mesmo; o gerente não vê', async () => {

@@ -120,6 +120,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   const { apiPagina } = await abrir('api-pacote-publico');
   const { ACOES_DO_PACOTE } = await abrir('auditoria-pacote');
   const R = JSON.parse(ler(join(aqui, '..', 'roteiros', 'pacote-contador-respostas.json')));
+  const DO_AVULSO = JSON.parse(ler(join(aqui, '..', 'roteiros', 'papel-avulso-respostas.json')));
   const dto = join(porta, 'dto', 'pacote.dto.ts');
   const { dtos: DTOS, textos: CLASSES } = dtosDe(dto);
   const { comparar, opcoes } = tiposDe(lib);
@@ -250,6 +251,27 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     else for (const [dentro, x] of (achado[2] ?? ((y) => [['', y]]))(valor)) conferir(`${nome} ${dentro}`.trim(), x, achado[1]);
   }
   assert.deepEqual(sobraram, { porta: ['disponivel'], 'feito · contato conferido': ['confirmado', 'frase'], 'feito · pessoa tirada': ['removida'], 'feito · pediu outro link': ['frase'] }, 'as respostas que ninguém comparou com um tipo');
+  // O papel avulso (mig 642), pela mesma página: cada estado do link, o papel aberto e o "Recebi".
+  const DO_PAPEL = [
+    [/^papel · (código|trocado|desfeito|parou|esgotou|venceu(, já pediu)?)$/, 'LinkDoPapel'],
+    [/^papel · código a caminho$/, 'CodigoNaPagina'],
+    [/^papel · aberta( · com marcas)?$/, 'AbertaComPapel'],
+    [/^papel · de volta$/, 'PapelAberto'],
+    [/^papel · recebi$/, 'AnotadoNoPapel'],
+  ];
+  const semTipo = [];
+  for (const [nome, valor] of Object.entries(DO_AVULSO)) {
+    const achado = DO_PAPEL.find(([qual]) => qual.test(nome));
+    if (achado) conferir(nome, valor, achado[1]);
+    else semTipo.push(nome);
+  }
+  assert.deepEqual(semTipo.filter((n) => !n.startsWith('recusa · ')), ['papel · pediu outro link'], 'as respostas do papel que ninguém comparou com um tipo');
+  for (const n of semTipo.filter((x) => x.startsWith('recusa · '))) assert.ok(DO_AVULSO[n].status >= 400 && DO_AVULSO[n].corpo.message && DO_AVULSO[n].corpo.code, `${n}: diz por quê`);
+  assert.deepEqual(new Set(Object.values(DO_AVULSO).map((v) => v.estado).filter(Boolean)), new Set(['aberta', ...opcoes('EstadoDoPapel')]), 'cada estado do link do papel tem a resposta gravada');
+  assert.deepEqual(c.abertaCom(DO_AVULSO['papel · aberta']), DO_AVULSO['papel · de volta'], 'o papel que o código abre é o mesmo da leitura seguinte');
+  assert.deepEqual(c.abertaCom(R['página · aberta']), R['página · de volta'], 'a página que o código abre é a mesma da leitura seguinte');
+  // Antes do código, nada do assunto: nem o título, nem o prazo, nem o texto.
+  for (const [n, v] of Object.entries(DO_AVULSO)) if (v.tipo === 'avulso' && v.estado !== 'aberta') assert.doesNotMatch(JSON.stringify(v), /cidente|Sofia|cozinha|resolvido/, `${n}: o link fechado não diz do que o papel fala`);
   assert.equal(c.pacoteLigado(R.porta), true);
   for (const x of [null, undefined, [], {}, { disponivel: 'true' }, { disponivel: false }]) assert.equal(c.pacoteLigado(x), false, 'fora do formato, a aba não aparece (ERR-2062)');
 
@@ -382,7 +404,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   const doModulo = [...readdirSync(porta), ...readdirSync(join(porta, 'fontes')).map((a) => join('fontes', a))].filter((a) => a.endsWith('.ts') && !a.includes('spec')).map((a) => join(porta, a));
   const servidor = [...doModulo, dto].map(ler).join('\n');
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
-  const doCliente = new Set(['AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']);
+  const doCliente = new Set(['INTERNAL_ERROR', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']);
   const codigos = new Set(telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1])).filter((x) => !doCliente.has(x)));
   assert.ok(codigos.size >= 15, `achei os códigos que a tela trata (${[...codigos].join(', ')})`);
   for (const code of codigos) assert.ok(new RegExp(`['"]${code}['"]`).test(servidor), `o servidor manda ${code}`);
@@ -402,6 +424,8 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     const nome = t.slice(front.length + 1);
     assert.doesNotMatch(texto, /localStorage|sessionStorage|indexedDB|document\.cookie|\bcaches\b/, `${nome}: nada guardado no aparelho`);
     assert.doesNotMatch(texto, /app-shell|api-pacote-contador|getToken|getJwt/, `${nome}: sem o menu nem a sessão do Regem`);
+    // O que a loja escreve é texto de outra pessoa: nunca vira página, nem vai ao título da aba nem ao registro do navegador.
+    assert.doesNotMatch(texto, /dangerouslySetInnerHTML|innerHTML|document\.title|console\./, `${nome}: o texto da loja só como texto`);
   }
   const oLayout = ler(join(front, 'app', 'k', '[endereco]', 'layout.tsx'));
   assert.match(oLayout, /robots: \{ index: false, follow: false \}/, 'a página fica fora das buscas');

@@ -1,72 +1,37 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
-import { sql, type SQL } from 'drizzle-orm';
+import type { SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { somarDias } from '../../common/data';
 import { MisterAvisosConfigService } from '../mister/mister-avisos-config.service';
 import { situacoesDaSaude, type MemoriaDaSaude } from '../mister/mister-avisos-saude.leitura';
 import { MisterAvisosService } from '../mister/mister-avisos.service';
-import { MisterParaVoceService } from '../mister/mister-para-voce.service';
-import { ModuloService } from '../modulo/modulo.service';
+import { servicoDaEquipe } from './acidente-pg.teste-spec';
 import { toque } from './anotar-pg.teste-spec';
 import type { BancoDaSaude, CenarioDaSaude, LojaDoTeste } from './banco-da-saude.teste-spec';
 import { SaudeTrabalhoAnotarService } from './saude-trabalho-anotar.service';
 import { SaudeTrabalhoClinicaService } from './saude-trabalho-clinica.service';
-import { SaudeTrabalhoService } from './saude-trabalho.service';
 import { DIZ_QUEM_ESTA_APTO, falaDeSaude } from './so-datas';
+import { naHoraDaLoja as as, voltaDeTeste } from './volta-de-teste.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O AVISO PELO MISTER, com a volta de verdade dele, esta fonte só e o WhatsApp de mentira: a quem vai, quantas vezes e o que fica aberto. O que
-// ele diz de cada pessoa está em `avisos-da-saude.spec.ts`; a hora e a marca, em `mister/mister-avisos-saude.spec.ts`.
+// ele diz de cada pessoa está em `avisos-da-saude.spec.ts`, e de cada loja em `avisos-da-loja.spec.ts`; a hora e a marca, em
+// `mister/mister-avisos-saude.spec.ts`.
 
-/** A hora certa na loja (Brasília). */
-const as = (dia: string, hora: string): Date => new Date(`${dia}T${hora}:00-03:00`);
 const HOJE = '2027-02-23';
 
 export function provaDosAvisos(banco: BancoDaSaude): void {
   const { q, T, T2 } = banco;
-  const so = (...t: string[]) => (col: string): SQL => sql`and ${sql.raw(col)} in (${sql.join(t.map((x) => sql`${x}::uuid`), sql`, `)})`;
 
   describe('o aviso pelo Mister', () => {
-    let mister: MisterAvisosService;
     let memoria: MemoriaDaSaude;
-    const ditas: Array<{ para: string; texto: string }> = [];
-    const pelosModelos: unknown[] = [];
     let lidas: string[] = [];
-    let carimbados: string[] = [];
-    const quemE = new Map<string, string>();
-    const antes = process.env.MISTER_AVISOS_LIGADOS;
-
-    beforeAll(() => {
-      process.env.MISTER_AVISOS_LIGADOS = '1';
-    });
-    afterAll(() => {
-      if (antes === undefined) delete process.env.MISTER_AVISOS_LIGADOS;
-      else process.env.MISTER_AVISOS_LIGADOS = antes;
-    });
-    const novoMister = (Classe: typeof MisterAvisosService = MisterAvisosService, db = banco.db): MisterAvisosService => {
-      const numero: any = {
-        semJanela: async () => false,
-        ler: async () => ({ ligado: true, provedor: 'oficial' }),
-        enviar: async (para: string, m: any) => void ditas.push({ para, texto: m.texto }),
-        enviarModelo: async (para: string, modelo: any, partes: unknown) => void pelosModelos.push([quemE.get(para), modelo.nome, partes]),
-      };
-      return new Classe(db, new MisterAvisosConfigService(banco.db, banco.auditoria), numero, new ModuloService(banco.db, banco.auditoria));
-    };
+    const v = voltaDeTeste(banco, (so, agora) => situacoesDaSaude(banco.db, memoria, so, agora));
+    const { so, pelosModelos, novoMister, osTres, abertos, quantos, paraVoce } = v;
     beforeEach(async () => {
-      [memoria, lidas, carimbados] = [new Map(), [], []];
-      quemE.clear();
-      class SoDaSaude extends MisterAvisosService {
-        override situacoes(_so?: string[], agora: Date = new Date()): ReturnType<MisterAvisosService['situacoes']> {
-          return situacoesDaSaude(banco.db, memoria, so(T), agora);
-        }
-        protected override regrasQueSubstituem(): SQL {
-          return sql`'[]'::jsonb`;
-        }
-      }
-      mister = novoMister(SoDaSaude);
-      await banco.novo('modulo_ativacao', { tenant_id: T, modulo: 'mister', ativo: true });
+      [memoria, lidas] = [new Map(), []];
       await ajuste();
     });
     /** Tudo o que se disse e se guardou em cada teste passa pela lista das palavras. */
@@ -79,18 +44,6 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
       q(`insert into sst_ajuste (tenant_id, lembrar, avisar) values ($1, $2, $3) on conflict (tenant_id) do update set lembrar = excluded.lembrar, avisar = excluded.avisar`, [
         T, x.lembrar ?? true, x.avisar ?? '45_15_3',
       ]);
-    const ligar = async (u: AuthUser, apelido: string): Promise<AuthUser> => {
-      const telefone = `5521900001${String(quemE.size).padStart(3, '0')}`;
-      quemE.set(telefone, apelido);
-      await banco.novo('mister_vinculo', { tenant_id: T, colaborador_id: u.colaboradorId, telefone, ligado_em: '2026-01-01T12:00:00Z' });
-      return u;
-    };
-    /** O presidente e os gerentes das duas lojas, no WhatsApp do Mister. */
-    const osTres = async (c: Pick<CenarioDaSaude, 'presidente' | 'gerente' | 'gerenteDoNorte'>): Promise<void> => {
-      await ligar(c.presidente, 'presidente');
-      await ligar(c.gerente, 'centro');
-      await ligar(c.gerenteDoNorte, 'norte');
-    };
     const equipeInteira = async (): Promise<CenarioDaSaude> => {
       const c = await banco.equipeDoDesenho();
       await osTres(c);
@@ -113,29 +66,19 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
       return { ...c, nilo: await entregador('Nilo') };
     };
 
-    /** Uma volta inteira naquela hora da loja, com todos dentro das 24 horas da Meta. Devolve de quem cada um recebeu, na ordem em que chegou. */
-    const volta = async (dia = HOJE, hora = '12:00'): Promise<Record<string, string[]>> => {
-      const agora = as(dia, hora);
-      jest.setSystemTime(agora);
-      ditas.length = 0;
-      await q(`update mister_vinculo set ultima_entrada_em = $2 where tenant_id = $1`, [T, new Date(agora.getTime() - 60_000)]);
-      await mister.volta([T], agora);
-      // O banco carimba a abertura com o relógio dele: o aviso que abriu agora passa a ter a hora desta volta.
-      const novos = await q(`update mister_aviso set aberto_em = $2 where tenant_id = $1 and not id = any($3::uuid[]) returning id::text as id`, [T, agora, carimbados]);
-      carimbados.push(...novos.map((l) => l.id as string));
+    /** "Loja Centro · Dora e Nilo: o exame vence…" vira "Dora e Nilo"; o que é da loja, que não tem nome de ninguém na frente, fica inteiro. */
+    const oAssunto = (titulo: string): string => titulo.replace(/^.* · /, '').split(': ')[0].replace(/\.$/, '');
+    /** A volta naquela hora da loja. Devolve de quem, ou do que, cada um recebeu, na ordem em que chegou. */
+    const volta = async (dia = HOJE, hora = '12:00', semJanela = false): Promise<Record<string, string[]>> => {
+      const ditas = await v.volta(dia, hora, semJanela);
       lidas.push(...ditas.map((d) => d.texto));
       const deQuem: Record<string, string[]> = {};
-      for (const { para, texto } of ditas) (deQuem[quemE.get(para)!] ??= []).push(`${texto.startsWith('🔔 Lembrete: ') ? 'de novo, ' : ''}${/(?:· |: |📅 )(\p{L}+): /u.exec(texto)![1]}`);
+      for (const { para, texto } of ditas) (deQuem[para] ??= []).push(`${texto.startsWith('🔔 Lembrete: ') ? 'de novo, ' : ''}${oAssunto(texto.split('\n')[0].replace(/^(?:🔔 Lembrete: |📅 )/u, ''))}`);
       return deQuem;
     };
     const aos = (quem: string[], ...nomes: string[]): Record<string, string[]> => Object.fromEntries(quem.map((x) => [x, nomes]));
-    const abertos = (): Promise<any[]> => q(`select titulo, detalhe, dados, unidade_id::text as loja, chave from mister_aviso where tenant_id = $1 and situacao = 'aberto' order by titulo, chave`, [T]);
-    const quantos = async (): Promise<[abertos: number, todos: number]> => {
-      const [l] = await q(`select count(*) filter (where situacao = 'aberto')::int as abertos, count(*)::int as todos from mister_aviso where tenant_id = $1`, [T]);
-      return [l.abertos, l.todos];
-    };
 
-    const equipe = () => new SaudeTrabalhoService(banco.db);
+    const equipe = () => servicoDaEquipe(banco);
     const anotacoes = () => new SaudeTrabalhoAnotarService(banco.db, banco.auditoria);
     const anotar = async (u: AuthUser, pessoa: string, dia: string): Promise<string> => (await anotacoes().exame(u, null, pessoa, { dia, tipo: 'rotina', pode: true, ...toque(await equipe().gaveta(u, null, pessoa)) })).anotacao!;
     const pedirAClinica = async (u: AuthUser, pessoa: string, dia: string): Promise<void> => {
@@ -153,7 +96,7 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
       expect([await quantos(), memoria.size]).toEqual([[0, 0], 0]); // a empresa que não ligou nem é lida
     });
 
-    it('um por pessoa e por data, ao presidente e ao gerente da loja dela, 45, 15 e 3 dias antes, do mais urgente ao menos', async () => {
+    it('um por loja e data, com o nome de cada um, ao presidente e ao gerente dela, 45, 15 e 3 dias antes, do mais urgente ao menos', async () => {
       await equipeInteira();
       const saiu: Record<string, unknown> = {};
       for (let n = 0; n <= 26; n++) {
@@ -162,14 +105,94 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
         if (Object.keys(r).length) saiu[dia] = r;
       }
       const doCentro = (...nomes: string[]) => aos(['presidente', 'centro'], ...nomes);
+      // As duas lojas têm 8 pessoas: faltam 3 para a regra dos banheiros mudar.
+      const cresce = 'a equipe está com 8 pessoas, e com 11 a regra muda';
       expect(saiu).toEqual({
-        '2027-02-23': { presidente: ['Caíque', 'Igor', 'Dora', 'Nilo', 'Rafael', 'Ana'], centro: ['Dora', 'Nilo', 'Rafael', 'Ana'], norte: ['Caíque', 'Igor'] },
+        '2027-02-23': { presidente: ['Caíque', 'Igor', 'Dora e Nilo', 'Rafael', cresce, cresce, 'Ana'], centro: ['Dora e Nilo', 'Rafael', cresce, 'Ana'], norte: ['Caíque', 'Igor', cresce] },
         '2027-02-26': aos(['presidente', 'norte'], 'de novo, Igor'), '2027-03-03': doCentro('de novo, Rafael'),
-        '2027-03-07': doCentro('de novo, Dora', 'de novo, Nilo'), '2027-03-15': doCentro('de novo, Rafael'),
+        '2027-03-07': doCentro('de novo, Dora e Nilo'), '2027-03-15': doCentro('de novo, Rafael'),
       });
-      // Ninguém anotou nada: os seis continuam abertos, com o texto de hoje.
-      expect(await quantos()).toEqual([6, 6]);
-      expect((await abertos()).map((a) => a.titulo)).toContain('Loja Centro · Nilo: o exame venceu na quarta, 10/03');
+      // Ninguém anotou nada: os sete continuam abertos, com o texto de hoje.
+      expect(await quantos()).toEqual([7, 7]);
+      expect((await abertos()).map((a) => a.titulo)).toContain('Loja Centro · Dora e Nilo: o exame venceu na quarta, 10/03');
+    });
+
+    it('cada loja com o que é dela: o programa, a nomeação, as ações e a máquina, ao presidente e ao gerente daquela loja, e só o que muda sai de novo', async () => {
+      const c = await banco.lojasDoDesenho();
+      await osTres(c);
+      const daCentro = [
+        'Téo usou o moedor no domingo, 21/02, sem o treino', 'a ação "Piso antiderrapante na lavagem" está atrasada', 'a nomeação de Téo para a prevenção vale até terça, 02/03', 'Dora e Nilo', 'Rafael',
+        'o programa de riscos precisa ser revisto', 'a equipe está com 8 pessoas, e com 11 a regra muda', 'Ana',
+      ];
+      const primeira = await volta();
+      expect([primeira.centro, primeira.norte]).toEqual([daCentro, ['Caíque', 'Igor', 'a equipe está com 8 pessoas, e com 11 a regra muda']]);
+      expect([...primeira.presidente].sort()).toEqual([...primeira.centro, ...primeira.norte].sort());
+      expect((await abertos()).find((a) => a.dados.de === 'programa').detalhe).toBe(
+        'Aparelho novo: Fritadeira nova, falta a parte da saúde mental e vale até 14/04/2027.\n\nO texto a quem fez o programa está pronto em Pessoas › Saúde e segurança, na parte Loja. Com o papel novo, anote a data ali.',
+      );
+      expect(await volta(HOJE, '12:10')).toEqual({});
+
+      // Outro aparelho no mesmo dia só muda o texto; no dia seguinte, a mensagem sai de novo.
+      await banco.aparelho(banco.centro, 'Chapa nova', 'fritadeira', HOJE);
+      expect(await volta(HOJE, '12:20')).toEqual({});
+      expect((await abertos()).find((a) => a.dados.de === 'programa').detalhe).toContain('Aparelho novo: Fritadeira nova, aparelho novo: Chapa nova, falta a parte');
+      await banco.aparelho(banco.centro, 'Forno novo', 'fritadeira', '2027-02-24');
+      expect(await volta('2027-02-24')).toEqual(aos(['presidente', 'centro'], 'de novo, o programa de riscos precisa ser revisto'));
+
+      // O programa novo, a ação feita e o treino do Téo: cada aviso fecha calado, e os outros ficam.
+      const daqui = { tenant_id: T, unidade_id: banco.centro.id, pedido: randomUUID(), anotado_por_nome: 'Paula Presidente' };
+      await banco.novo('sst_programa', { ...daqui, feito_em: '2027-02-24', saude_mental: true });
+      await q(`update sst_acao set feita_em = '2027-02-24', feita_por = $2, feita_por_nome = 'Paula Presidente' where tenant_id = $1 and o_que like 'Piso%'`, [T, c.presidente.colaboradorId]);
+      await banco.treino(c.gente.teo, { treino: 'moedor', dia: '2027-02-24' });
+      expect(await volta('2027-02-24', '13:00')).toEqual({});
+      expect((await abertos()).map((a) => a.dados.de).sort()).toEqual(['cresce', 'cresce', 'data', 'data', 'data', 'data', 'nomeacao', 'trocar']);
+    });
+
+    it('o acidente conta como motivo de rever o programa, sem o nome de ninguém, e só se a gerência também vê os casos', async () => {
+      const c = await banco.lojasDoDesenho();
+      await osTres(c);
+      await banco.novo('sst_acidente', { tenant_id: T, unidade_id: banco.centro.id, colaborador_id: c.gente.bia, dia: '2027-02-22', pedido: randomUUID(), anotado_por_nome: 'Paula Presidente' });
+      const porque = async (): Promise<string> => (await abertos()).find((a) => a.dados.de === 'programa' && a.loja === banco.centro.id).detalhe.split('\n\n')[0];
+      await volta();
+      expect(await porque()).toBe('Aparelho novo: Fritadeira nova, houve um acidente, falta a parte da saúde mental e vale até 14/04/2027.');
+      await q(`update sst_ajuste set gerente_ve_acidentes = false where tenant_id = $1`, [T]);
+      await volta(HOJE, '12:10');
+      expect(await porque()).toBe('Aparelho novo: Fritadeira nova, falta a parte da saúde mental e vale até 14/04/2027.');
+      expect(lidas.filter((f) => f.includes('Bia'))).toEqual([]);
+    });
+
+    it('a máquina usada outra vez sem o treino: na mesma semana ele não repete, na outra repete', async () => {
+      const { gerente } = await soONilo();
+      const [teo, moer] = [await banco.pessoa(T, 'Téo', banco.centro), (dia: string) => banco.tarefaFeita(banco.centro, 'Moer a carne', teo, `${dia}T17:00:00-03:00`)];
+      await moer(HOJE);
+      expect(await volta(HOJE, '18:00')).toEqual(aos(['presidente', 'centro'], 'Téo usou o moedor hoje, sem o treino', 'Nilo'));
+      await moer('2027-03-01');
+      expect(await volta('2027-03-01', '18:00')).toEqual({});
+      expect((await abertos()).find((a) => a.dados.de === 'usou').titulo).toBe('Loja Centro · Téo usou o moedor hoje, sem o treino');
+      await moer('2027-03-02');
+      expect((await volta('2027-03-02', '18:00')).centro).toEqual(['de novo, Téo usou o moedor hoje, sem o treino']);
+      expect((await paraVoce(gerente, { presa: banco.centro.id })).find((x) => x.titulo.includes('Téo'))).toMatchObject({
+        area: 'Pessoas', semResposta: 'nenhuma tarefa troca de pessoa sozinha, e o aviso continua aberto até o treino ser anotado',
+      });
+    });
+
+    it('entrou mais alguém na mesma data: sai outra, também se o aviso tinha acabado de fechar', async () => {
+      const { presidente, nilo } = await soONilo();
+      await volta();
+      const sol = await entregador('Sol');
+      expect(await volta(HOJE, '12:10')).toEqual(aos(['presidente', 'centro'], 'de novo, Nilo e Sol'));
+      for (const id of [nilo, sol]) await anotar(presidente, id, HOJE);
+      expect([await volta(HOJE, '12:20'), await quantos()]).toEqual([{}, [0, 1]]);
+      await entregador('Rui');
+      expect([await volta(HOJE, '12:30'), await quantos()]).toEqual([aos(['presidente', 'centro'], 'de novo, Rui'), [1, 1]]);
+      expect(Object.keys((await abertos())[0].dados.ditos)).toHaveLength(3);
+    });
+
+    it('numa empresa de várias lojas, quem é da gerência e não tem loja não recebe, como na tela', async () => {
+      const { gerente } = await soONilo();
+      await q(`update colaborador set unidade_id = null where id = $1`, [gerente.colaboradorId]);
+      expect(await volta()).toEqual({ presidente: ['Nilo'] });
+      expect(await paraVoce(gerente)).toEqual([]);
     });
 
     it('o exame marcado de novo não repete: um pedido à clínica, outro, e o aviso só volta a falar na marca seguinte', async () => {
@@ -216,11 +239,11 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
     });
 
     it('das 9h às 20h da loja: antes e depois, nada abre e a marca não anda', async () => {
-      await soONilo();
+      const { nilo } = await soONilo();
       for (const hora of ['00:10', '08:59', '20:00', '23:50']) expect([hora, await volta(HOJE, hora), await quantos()]).toEqual([hora, {}, [0, 0]]);
       expect(await volta('2027-02-24', '09:00')).toEqual(aos(['presidente', 'centro'], 'Nilo'));
       expect(await volta('2027-03-07', '08:59')).toEqual({});
-      expect((await abertos())[0].dados).toMatchObject({ marco: '15', faltavam: 14 });
+      expect((await abertos())[0].dados).toMatchObject({ marco: 1, dia: '2027-03-10', ditos: { [nilo]: '2027-02-24' } });
       expect(await volta('2027-03-07', '09:00')).toEqual(aos(['presidente', 'centro'], 'de novo, Nilo'));
     });
 
@@ -238,8 +261,7 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
     it('desligar fecha calado, em qualquer dos quatro lugares; ligar de novo reabre sem outra mensagem', async () => {
       await soONilo();
       await volta();
-      const regra = (ligado: boolean, destinos: string[]) =>
-        q(`insert into mister_aviso_regra (tenant_id, tipo, ligado, destinos) values ($1, 'saude_lembrete', $2, $3) on conflict (tenant_id, tipo) do update set ligado = excluded.ligado, destinos = excluded.destinos`, [T, ligado, destinos]);
+      const regra = (ligado: boolean, destinos: string[]) => v.regra('saude_lembrete', ligado, destinos);
       const lugares: Array<[string, () => unknown, () => unknown]> = [
         ['o ajuste da saúde e segurança', () => ajuste({ lembrar: false }), () => ajuste()],
         ['a chave da peça', () => delete process.env.SAUDE_E_SEGURANCA, () => (process.env.SAUDE_E_SEGURANCA = '1')],
@@ -279,19 +301,13 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
         expect(await volta()).toEqual({ presidente: ['Marina', 'Nilo'], centro: ['Nilo'] });
 
         // Em "Para você", a mesma régua, com até quando faz diferença e o que acontece sem resposta.
-        const caixa = new (MisterParaVoceService as any)(banco.db, null, null, mister, new MisterAvisosConfigService(banco.db, banco.auditoria));
-        const abertosAgora = (await q(`select id::text as id, tipo, chave, unidade_id::text as "unidadeId", titulo, detalhe, true as aberto, dados, entregas from mister_aviso where tenant_id = $1 order by titulo`, [T])) as any[];
-        const ve = async (u: AuthUser, permissoes = u.permissoes) => {
-          const e = { tenantId: T, colaboradorId: u.colaboradorId, nivel: u.categoria, permissoes, lojas: [{ id: banco.centro.id, nome: 'Loja Centro' }] };
-          return (await caixa.soOsDela(e, abertosAgora)).avisos.map((a: any) => caixa.cartaoDoAviso(e, a, { calados: [] }, undefined, undefined, new Date()));
-        };
-        const [marina, nilo] = await ve(presidente);
+        const [marina, nilo] = await paraVoce(presidente);
         expect([marina, nilo].map((c) => [c.titulo.split(':')[0], c.area, c.ate, c.obrigatorio, c.podeAgoraNao])).toEqual([
           ['Loja Centro · Marina', 'Pessoas', '2027-03-10', false, true], ['Loja Centro · Nilo', 'Pessoas', '2027-03-10', false, true],
         ]);
         expect(nilo.semResposta).toBe('nada é marcado sozinho, e o aviso continua aberto até a data nova ser anotada');
-        expect((await ve(gerente)).map((c: any) => c.titulo.split(':')[0])).toEqual(['Loja Centro · Nilo']);
-        expect(await ve(gerente, { ...gerente.permissoes, ponto_gerencial: false })).toEqual([]);
+        expect((await paraVoce(gerente, { presa: banco.centro.id })).map((c) => c.titulo.split(':')[0])).toEqual(['Loja Centro · Nilo']);
+        expect(await paraVoce(gerente, { presa: banco.centro.id, permissoes: { ...gerente.permissoes, ponto_gerencial: false } })).toEqual([]);
       } finally {
         await q(`update colaborador set perfil_acesso_id = null where id = $1`, [gerenteDoNorte.colaboradorId]);
         await q(`delete from perfil_acesso where id = $1`, [perfil]);
@@ -315,10 +331,7 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
       const { gerente } = await soONilo();
       await q(`update mister_vinculo set ligado_em = null where colaborador_id = $1`, [gerente.colaboradorId]);
       expect(await volta()).toEqual({ presidente: ['Nilo'] });
-      pelosModelos.length = 0;
-      const depois = as('2027-03-07', '12:00');
-      jest.setSystemTime(depois);
-      await mister.volta([T], depois);
+      expect(await volta('2027-03-07', '12:00', true)).toEqual({});
       expect(pelosModelos).toEqual([['presidente', 'mister_aviso', ['Loja Centro', 'Nilo: o exame vence na quarta, 10/03']]]);
     });
 
@@ -329,7 +342,7 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
       await banco.grupoDa(T2, funcao, 'moto');
       await banco.exame(vizinho, { dia: '2026-03-10' }, funcao);
       await q(`insert into sst_ajuste (tenant_id, lembrar) values ($1, true)`, [T2]);
-      const ler = async (...t: string[]) => (await situacoesDaSaude(banco.db, new Map(), so(...t), as(HOJE, '12:00'))).map((s) => [s.tenantId, (s.dados as any).pessoaId, s.unidadeId]);
+      const ler = async (...t: string[]) => (await situacoesDaSaude(banco.db, new Map(), so(...t), as(HOJE, '12:00'))).map((s) => [s.tenantId, Object.keys((s.dados as any).ditos)[0], s.unidadeId]);
       expect([await ler(T), await ler(T2)]).toEqual([[[T, nilo, banco.centro.id]], [[T2, vizinho, null]]]);
       await q(`update empresa set deleted_at = now() where id = $1`, [T2]);
       try {
@@ -345,7 +358,7 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
       await volta();
       await volta(HOJE, '12:05');
       const [aberto] = await abertos();
-      expect(aberto.dados.marcoAnterior).toBe('15');
+      expect(aberto.dados.marcoAnterior).toBe(1);
       const log = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       /** O banco em que só algumas consultas falham, contadas a partir de zero. */
       const caiu = (code: string, falha: (n: number) => boolean): any => {
@@ -410,7 +423,7 @@ export function provaDosAvisos(banco: BancoDaSaude): void {
       // As tabelas das outras fontes não estão neste banco: a consulta que não acha uma responde vazio.
       const semAsOutras = { execute: (x: SQL) => banco.db.execute(x).catch(() => ({ rows: [] })) };
       const todas = await novoMister(MisterAvisosService, semAsOutras).situacoes([T], as(HOJE, '12:00'));
-      expect(todas.filter((s) => s.tipo === 'saude_lembrete').map((s) => (s.dados as any).pessoaId)).toEqual([nilo]);
+      expect(todas.filter((s) => s.tipo === 'saude_lembrete').map((s) => Object.keys((s.dados as any).ditos))).toEqual([[nilo]]);
       const naTela = async () => (await new MisterAvisosConfigService(banco.db, banco.auditoria).daTela(T)).avisos.filter((a) => a.tipo === 'saude_lembrete').map((a) => [a.grupo, a.destinosAceitos, a.regra.destinos]);
       expect(await naTela()).toEqual([['Pessoas e ponto', ['presidente', 'gerente'], ['presidente', 'gerente']]]);
       delete process.env.SAUDE_E_SEGURANCA;

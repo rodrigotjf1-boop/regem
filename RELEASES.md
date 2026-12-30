@@ -22,6 +22,36 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Acertos que foram com a saúde e segurança (30/12, ERR-2093, ERR-2098 a ERR-2101) — depois do `.exe` 1.30.24; valem na nuvem com o deploy
+  do merge.** Quando o servidor falha por dentro, 16 telas dizem o que não deu, e não mais "Ocorreu um erro interno."; o `npm run
+  check:falha-de-dentro` cobra isso das próximas. No cadastro, dois toques no botão do código não mandam mais refazer a conta já criada. No
+  Mister, o "Me lembre" tocado duas vezes conta uma vez, o aviso antigo ainda aberto continua à vista, e a recusa fala da ação certa. As telas da
+  loja que mudaram por isso vão no próximo `.zip`, sem pressa.
+
+- **Saúde e segurança do trabalho, fases SS2 a SS4: o que a loja precisa ter, a ficha do acidente de trabalho até o número da comunicação e as
+  conversas com o Mister (30/12; mig 642, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até
+  `SAUDE_E_SEGURANCA=1` no serviço `regem-api` (a mesma chave da SS1), e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja
+  nada disto existe: nem as tabelas, nem as rotas, nem a régua da tarefa da máquina, nem a do texto que promete pressa. O único arquivo de lá
+  que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as dez tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 642 na nuvem, depois da 631 e da 632. A conferência dela devolve 15 linhas, todas com `ok = true`.
+  Com ela ligada: em Pessoas › Saúde e segurança, ao lado da Equipe, as partes **Loja** (o programa de riscos com as ações, quem usa a máquina
+  perigosa, a pessoa da prevenção, a moto, a saída livre com foto, o aviso da vacina no mural, o banheiro e o vestiário, e a câmara fria) e
+  **Acidentes** (a ficha, o prazo, o papel ao contador e o número da comunicação), para o presidente e para o gerente da loja com
+  "Gerenciamento de ponto". Em Configurações › Saúde e segurança, cinco ajustes novos, só do presidente: não dar a tarefa da máquina a quem não
+  tem o treino, lembrar a pausa da câmara fria na tela da cozinha, segurar o texto de promoção que promete pressa e deixar o gerente ver os
+  acidentes da loja dele, os quatro ligados de fábrica; e o canal para reclamar sem dar o nome, que nasce em branco.
+  Em **Tarefas e no Painel**, a tarefa de moedor, serra ou amaciador dada a quem não tem o treino nasce sem dono, com o motivo e quem pode, e um
+  botão para passar. Em **Marketing, cupom, banner e cardápio**, "atrasou, é grátis" fica esperando a decisão do presidente.
+  **Mandar o papel ao contador pede também `PACOTE_DO_CONTADOR=1`** e alguém com o contato confirmado em Financeiro › Pacote do contador ›
+  Ajustes: o papel vai por um link com código, na mesma página do escritório (`/k/…`). Sem isso, a ficha funciona, e o texto fica para copiar.
+  Nessa página, o link que para com ela já aberta passa a dizer o que houve (ERR-2109).
+  **Para começar:** (1) abrir a parte Loja e responder o que falta, a começar pelo programa de riscos; (2) cadastrar quem recebe o papel no
+  escritório; (3) escrever o canal de denúncia; (4) por último, "Lembrar dos exames, treinos e equipamentos", que nasce desligado e passa a
+  valer também para o que é da loja. O aviso do prazo do acidente nasce ligado e pode ser desligado em Mister › Avisos e relatórios.
+  **Vale já no deploy, com a frente desligada:** na tarefa aberta, "Editar" mostra pelo nome o responsável que é de outra função (antes o campo
+  aparecia em branco), e a falha ao salvar uma tarefa diz "Não consegui salvar a tarefa agora. Tente de novo.". Sem outra variável, sem APK, sem
+  modelo novo na Meta e sem custo fixo. O Mister passa a ler um pouco mais em cada conversa só com a chave ligada (cerca de 8 mil letras).
+
 - **Delivery › WhatsApp: as conversas abrem na loja que usa a API oficial da Meta, mesmo com a conexão antiga do QR Code caída (29/12; sem migration; ERR-2102) — SÓ DA NUVEM:
   vale com o deploy do merge, nada a empacotar.** A tela dizia "WhatsApp não conectado" com o robô respondendo. A situação passa a seguir a forma que a loja usa; o servidor
   da loja repassa a pergunta à nuvem e volta junto.

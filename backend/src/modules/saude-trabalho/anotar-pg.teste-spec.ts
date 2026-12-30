@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { servicoDaEquipe } from './acidente-pg.teste-spec';
 import { codigos, recusou, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { suporteDe } from './lista-pg.teste-spec';
 import type { GavetaDaPessoa } from './pessoa-na-tela';
 import { SaudeTrabalhoAnotarService } from './saude-trabalho-anotar.service';
 import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
-import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,7 +21,7 @@ export function provaDasAnotacoes(banco: BancoDaSaude): void {
   const { q, T, T2 } = banco;
   const anotacoes = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoAnotarService(db, trilha);
   const entregas = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoEntregasService(db, trilha);
-  const equipe = () => new SaudeTrabalhoService(banco.db);
+  const equipe = () => servicoDaEquipe(banco);
   const abrir = (u: AuthUser, id: string, unidade: string | null = null) => equipe().gaveta(u, unidade, id);
   const gravadas = (tabela: string, id: string): Promise<any[]> => q(`select *, to_char(dia, 'YYYY-MM-DD') as dia from ${tabela} where colaborador_id = $1 order by ordem`, [id]);
   const quantas = async (): Promise<number> =>

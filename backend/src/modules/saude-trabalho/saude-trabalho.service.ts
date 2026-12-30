@@ -12,6 +12,7 @@ import {
 } from './frases-da-saude';
 import { gavetaDaPessoa, gavetaDeQuemSaiu, linhaDaPessoa, pedidoQueVale, type GavetaDaPessoa, type LinhaDaPessoa } from './pessoa-na-tela';
 import { DE_ONDE_VEIO, ehMaquina, EXAME, GRUPOS, PALAVRAS_DO_TREINO, type Grupo } from './regras-da-saude';
+import { SaudeCasoService } from './saude-caso.service';
 import {
   ehPresidente, exigirDisponivel, idDaPessoa, linhas, naoAchei, oQueVe, oQueVeDaPessoa, podeGravar, porQueSoLe, saudeESegurancaDisponivel, type Executor,
 } from './saude-trabalho.comum';
@@ -89,7 +90,7 @@ export interface ListaDaEquipe {
   foraDaLista: ReturnType<typeof foraDaLista>;
 }
 
-function gruposNaTela(e: EquipeDaSaude): GrupoNaTela[] {
+export function gruposNaTela(e: Pick<EquipeDaSaude, 'ajustes' | 'pede' | 'funcoes'>): GrupoNaTela[] {
   const v = { ajuste: e.ajustes, pede: e.pede };
   return GRUPOS.map((grupo) => {
     const g = e.pede[grupo];
@@ -112,7 +113,7 @@ const simples = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036
 
 @Injectable()
 export class SaudeTrabalhoService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB, private readonly casos: SaudeCasoService) {}
 
   /** Se a tela existe (o menu usa a mesma régua, em `/modulos/meus`). */
   disponibilidade(): { disponivel: boolean } {
@@ -138,7 +139,7 @@ export class SaudeTrabalhoService {
       hoje: e.lojas.de(visao.unidade).hoje, presidente: visao.presidente, podeGravar: podeGravar(u),
       lojas: visao.unidade || e.lojas.todas.length < 2 ? [] : e.lojas.todas.map((l) => ({ id: l.id!, nome: l.nome })),
       faixa: faixaDaEquipe(todas, e.ajustes),
-      pede: oQuePedeVoce(todas, await this.saidas(u, e), ehPresidente(u) ? funcoesSemGrupo(e).map((x) => x.nome) : []),
+      pede: [...(await this.casos.pedem(u, unidade, agora)), ...oQuePedeVoce(todas, await this.saidas(u, e), ehPresidente(u) ? funcoesSemGrupo(e).map((x) => x.nome) : [])],
       cadaFuncao: gruposNaTela(e), contagem: contarSituacoes(doFiltro),
       linhas: doFiltro.filter(({ conta }) => !f.situacao || conta.situacao === f.situacao).map(({ x }) => linhaDaPessoa(x, oQueVale(e, x.loja))),
       datas: { pessoas: todas.length, semNenhuma: todas.filter(({ conta }) => !conta.exame).length }, foraDaLista: foraDaLista(e),

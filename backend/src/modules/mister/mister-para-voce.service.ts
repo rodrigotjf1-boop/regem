@@ -39,7 +39,7 @@ import {
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { contaPodeIrA, contaSoNaConversa, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, prazoDoAvisoDaConta, seNinguemResponderAConta } from './mister-avisos-contas';
 import { dadosPodeIrA, ehDosDados, prazoDoAvisoDosDados, semRespostaNosDados } from './mister-avisos-dados-da-loja';
-import { ehAvisoDaSaude, prazoDoAvisoDaSaude, saudePodeIrA, semRespostaNaSaude } from './mister-avisos-saude';
+import { ehAvisoDaSaude, prazoDoAvisoDaSaude, saudePodeIrA, semRespostaNaSaude, soDaConversaNaSaude } from './mister-avisos-saude';
 import { prazoDosPrazos, prazosPodeIrA, semRespostaNosPrazos, soDaConversaNosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoLeitor, leitorPodeIrA, prazoDoAvisoDoLeitor, semRespostaDoLeitor } from './mister-avisos-leitor';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
@@ -337,8 +337,8 @@ export class MisterParaVoceService {
     if (!leitorPodeIrA(a, e)) return false;
     // Dados pessoais da loja (CD1): o que já é do presidente, também.
     if (!dadosPodeIrA(a, e.nivel)) return false;
-    // Saúde e segurança (SS1): o de quem é gerente, também.
-    if (!saudePodeIrA(a, e.nivel)) return false;
+    // Saúde e segurança (SS1 e SS3): o de quem é gerente, também, e o acidente que o presidente deixou só com ele.
+    if (!saudePodeIrA(a, { nivel: e.nivel, unidadeId: e.presa })) return false;
     // Prazos das pessoas (D5): o contrato e a gorjeta, também. A gerência sem loja, numa empresa de várias, não vê os de nenhuma.
     if (!prazosPodeIrA(a, { nivel: e.nivel, unidadeId: e.presa })) return false;
     // Conciliação (CN5): os repasses e o banco, também.
@@ -375,7 +375,7 @@ export class MisterParaVoceService {
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
     // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
-    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id);
+    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id) || soDaConversaNaSaude(id);
     const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel, e.colaboradorId).filter((b) => !soNaConversa(b.id));
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
@@ -431,7 +431,7 @@ export class MisterParaVoceService {
     // Dados pessoais da loja (CD1): o prazo da lei, ou o dia em que o gravador apaga.
     const dosDados = semRespostaNosDados(a, hojeISO());
     if (dosDados) return dosDados;
-    // Saúde e segurança (SS1): o Regem não marca o exame nem anota a data sozinho.
+    // Saúde e segurança (SS1 e SS3): o Regem não marca o exame, não anota a data e não manda nada ao contador sozinho.
     const daSaude = semRespostaNaSaude(a);
     if (daSaude) return daSaude;
     // Segurança dos alimentos (S5): a medida, o lote e o caso esperam por uma pessoa.
@@ -735,8 +735,10 @@ export class MisterParaVoceService {
     const c = (await this.itens(e)).itens.find((i) => i.id === id);
     const quem = await this.quem(e);
     if (await this.entrada.misterParado({ tenantId: e.tenantId, unidadeId: c?.unidadeId ?? quem.vinculos[0].unidadeId }, botao)) throw new ConflictException(FRASE_DO_MISTER_PARADO);
-    const { valor, respostas } = await this.numero.comEco(quem.telefone, () => this.entrada.tocarPelaTela(botao, quem));
+    const { valor: tratado, anotou } = await this.preferencia.noToque(() => this.numero.comEco(quem.telefone, () => this.entrada.tocarPelaTela(botao, quem)));
+    const { valor, respostas } = tratado;
     if (!valor) throw new NotFoundException('Isto não está mais esperando por você. Atualize a tela.');
+    if (anotou) return { respostas };
     if (c?.botoes.some((b) => b.id === botao)) {
       const nao = /:(nao|outra|naoeste)(:|$)/.test(botao);
       await this.preferencia.anotar(e, { sinal: nao ? 'recusou' : 'aceitou', onde: 'tela', assunto: c.tipo, ref: uuid });

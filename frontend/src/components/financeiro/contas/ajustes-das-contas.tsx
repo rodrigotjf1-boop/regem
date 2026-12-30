@@ -32,7 +32,7 @@ function conferirAFoto(r: unknown): AjusteDaFoto {
 }
 /** A falha do servidor sem o código do serviço ("Internal server error") não vai à tela: a frase é a daqui, como nas outras leituras. */
 const semOTextoCru = (e: unknown): never => {
-  throw e instanceof ApiError && e.status >= 500 && !e.code ? new Error('') : e;
+  throw e instanceof ApiError && e.status >= 500 && (!e.code || e.code === 'INTERNAL_ERROR') ? new Error('') : e;
 };
 const lerAFoto = async () => conferirAFoto(await api.get('/mister/conversa').catch(semOTextoCru));
 

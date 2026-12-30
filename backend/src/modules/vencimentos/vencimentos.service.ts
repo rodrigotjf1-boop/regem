@@ -11,6 +11,7 @@ import { fusoValido } from '../../common/dia-util';
 import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { ehServidorLocal } from '../../common/modo';
 import { aDataMudou, aFichaMudou, acaoDoPapelDeFiscal, oPapelSaiu } from '../fiscalizacao/alinhar';
+import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { diaQueExiste } from '../vaga-clt/conferencia-da-vaga';
 import { AJUDA_DA_CIDADE, FRASE_SEM_REGRA, type RegraParaALoja, regraDoLugar, regraParaALoja } from '../vencimento-regras/vencimento-regras';
 import { VencimentoRegrasService, temRegra } from '../vencimento-regras/vencimento-regras.service';
@@ -28,7 +29,9 @@ import {
   LIMITE_DO_PAPEL,
   NOME_DA_CATEGORIA,
   RETENCAO_ANOS,
+  TIPOS_DA_SAUDE,
   TIPOS_DE_PAPEL,
+  TIPO_DO_PROGRAMA,
   TIPOS_QUE_A_LOJA_PRECISA,
   type AcaoDaTrilha,
   type Categoria,
@@ -36,6 +39,7 @@ import {
   dataNaTela,
   diaSeguro,
   ehReservada,
+  ehTipoDaSaude,
   ehTipoDoLeitor,
   fraseDaTrilha,
   gerenteVe,
@@ -116,6 +120,8 @@ export interface JuntoComOPapel {
   dentro: (tx: any, papelId: string, loja: Loja) => Promise<void>;
   /** O papel que este completa ("É um aditivo do contrato"): o mesmo arquivo pode ser o contrato e o aditivo. */
   aditivoDe?: string | null;
+  /** Quem dá a baixa é a parte da loja de Pessoas › Saúde e segurança, com a data do programa de riscos. */
+  programa?: boolean;
 }
 
 export function erro(message: string, code: string): BadRequestException {
@@ -474,7 +480,7 @@ export class VencimentosService {
   async opcoes(user: AuthUser, unidade: string | null) {
     const lojas = await this.lojasDe(user, unidade);
     const presidente = user.categoria === 'presidente';
-    const tipos = TIPOS_DE_PAPEL.filter((t) => presidente || !ehReservada(t.categoria)).map((t) => ({
+    const tipos = [...TIPOS_DE_PAPEL, ...(saudeESegurancaDisponivel() ? TIPOS_DA_SAUDE : [])].filter((t) => presidente || !ehReservada(t.categoria)).map((t) => ({
       tipo: t.tipo,
       nome: t.nome,
       categoria: t.categoria,
@@ -645,7 +651,8 @@ export class VencimentosService {
     const tipoId = base.tipo ?? (typeof dto.tipo === 'string' ? dto.tipo : '');
     const t = tipoDePapel(tipoId);
     // A conta de luz e a convenção só entram com o leitor de documentos ligado; as que já estão aqui continuam se editando.
-    if (!t || (!base.edicao && ehTipoDoLeitor(t.tipo) && !leitorLigado())) throw erro('Escolha que papel é.', 'VENCIMENTO_TIPO_INVALIDO');
+    const desligado = (x: string): boolean => (ehTipoDoLeitor(x) && !leitorLigado()) || (ehTipoDaSaude(x) && !saudeESegurancaDisponivel());
+    if (!t || (!base.edicao && desligado(t.tipo))) throw erro('Escolha que papel é.', 'VENCIMENTO_TIPO_INVALIDO');
     if (!presidente && ehReservada(t.categoria))
       throw new ForbiddenException({ message: 'Contrato, seguro, auto de infração e papel de sócio são só do presidente e do C&O.', code: 'VENCIMENTO_SO_PRESIDENTE' });
     const saude = t.categoria === 'saude';
@@ -812,12 +819,22 @@ export class VencimentosService {
     return { contrato: l?.contrato ?? null, manda: l?.venceEm ? { nome: String(l.aditivo), venceEm: l.venceEm, folgaDias: Number(l.folgaDias) || 0 } : null, encerrado: !!l?.encerrado };
   }
 
+  /**
+   * O papel que o programa de riscos de uma loja aponta (mig 642): a data dele é a de Pessoas › Saúde e segurança, e a baixa se dá lá, onde se
+   * diz também se a parte da saúde mental entrou. Dar baixa só aqui deixaria as duas telas dizendo coisas diferentes (V74).
+   */
+  private async conferirPrograma(user: AuthUser, papel: { id: string; tipo: string }) {
+    if (papel.tipo !== TIPO_DO_PROGRAMA || !saudeESegurancaDisponivel()) return;
+    const [l] = linhas(await this.db.execute(sql`select 1 from sst_programa where tenant_id = ${user.tenantId}::uuid and papel_id = ${papel.id}::uuid and desfeito_em is null limit 1`));
+    if (l) throw new ConflictException({ message: 'A data deste papel vem do programa de riscos. Anote a revisão em Pessoas › Saúde e segurança, na parte da loja.', code: 'VENCIMENTO_DO_PROGRAMA' });
+  }
+
   private ehAditivo() {
     return new ConflictException({ message: 'Este é um aditivo: dê baixa no contrato que ele completa.', code: 'LEITOR_RENOVA_ADITIVO' });
   }
 
   /** Editar o papel (a gaveta): só o que mudou; o arquivo novo, quando vier, troca o anterior. */
-  async editar(user: AuthUser, unidade: string | null, id: string, dtoCru: any, arquivo?: ArquivoEnviado) {
+  async editar(user: AuthUser, unidade: string | null, id: string, dtoCru: any, arquivo?: ArquivoEnviado, junto?: Pick<JuntoComOPapel, 'dentro'>) {
     const dto = soOsCampos(dtoCru, CAMPOS_DO_PAPEL);
     if (dto.tipo !== undefined || dto.unidadeId !== undefined) throw erro('O tipo e a loja do papel não mudam: guarde um papel novo.', 'VENCIMENTO_INVALIDO');
     const atual = await this.papelVisivel(user, unidade, id);
@@ -850,6 +867,7 @@ export class VencimentosService {
     }
     if (c.saude && !novo.venceEm) throw erro('Escolha a data em que o papel de saúde vence.', 'VENCIMENTO_SAUDE_DATA');
     if (!novo.venceEm && !c.doArquivo && !atual.arquivoBytes) throw erro('Anote a data do papel ou mande a foto.', 'VENCIMENTO_SEM_DATA');
+    if (novo.venceEm !== atual.venceEm) await this.conferirPrograma(user, atual);
     const campos: string[] = (
       [
         ['nome', 'o nome'],
@@ -866,7 +884,7 @@ export class VencimentosService {
       .filter(([k]) => (novo as any)[k] !== (atual as any)[k])
       .map(([, rotulo]) => rotulo);
     if (c.doArquivo) campos.push('o arquivo');
-    if (!campos.length) return { id: atual.id, mudou: [] };
+    if (!campos.length && !junto) return { id: atual.id, mudou: [] };
     const arq = c.doArquivo;
     await this.db.transaction(async (tx: any) => {
       const feito = linhas(
@@ -881,10 +899,11 @@ export class VencimentosService {
            returning id`),
       );
       if (!feito.length) throw new ConflictException({ message: 'O papel mudou enquanto você editava. Abra de novo.', code: 'VENCIMENTO_MUDOU' });
-      await this.anotar(tx, user, atual.id, 'editou', { campos });
+      if (campos.length) await this.anotar(tx, user, atual.id, 'editou', { campos });
+      if (junto) await junto.dentro(tx, atual.id, atual.loja);
       if (atual.tipo === 'auto_infracao') await aDataMudou(tx, user, atual.id, atual.venceEm, novo.venceEm);
     });
-    await this.auditar(user, atual.unidadeId, 'vencimento.editar', atual.id, { campos }, atual.tipo);
+    if (campos.length) await this.auditar(user, atual.unidadeId, 'vencimento.editar', atual.id, { campos }, atual.tipo);
     return { id: atual.id, mudou: campos };
   }
 
@@ -937,6 +956,7 @@ export class VencimentosService {
     const lojas = await this.lojasDe(user, unidade);
     const p = await this.papelVisivel(user, unidade, id, undefined, false, lojas);
     if (!p.substituidoEm && (await this.aditivoDoPapel(user, p.id)).contrato) throw this.ehAditivo();
+    if (!junto?.programa) await this.conferirPrograma(user, p);
     const saude = p.categoria === 'saude';
     const venceEm = dataOpcional(dto.venceEm, 'Vence em');
     if (!venceEm) throw erro('Escolha a data em que o papel novo vence.', 'VENCIMENTO_SEM_DATA');
