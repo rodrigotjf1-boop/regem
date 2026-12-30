@@ -132,8 +132,9 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [join(porta, 'pacote.prazos.ts'), 'DIAS_DE_MONTAR', 'VALIDADES', 'COBRANCAS'],
     [join(porta, 'pacote.meses.ts'), 'FILTROS_DOS_MESES'],
     [join(porta, 'pacote.pessoas.ts'), 'PESSOAS_NO_MAXIMO'],
+    [join(porta, 'pacote.volta.ts'), 'TIPOS_DA_VOLTA', 'nomeParaBaixar', 'ARQUIVOS_POR_VEZ', 'MEGAS_POR_ARQUIVO'],
   );
-  for (const [tipo, daPorta] of [['ParteId', s.PARTES], ['Cuida', s.CUIDA], ['Situacao', s.SITUACOES], ['Lado', new Set(Object.values(s.PARTE).map((p) => p.lado))], ['FiltroDosMeses', s.FILTROS_DOS_MESES]])
+  for (const [tipo, daPorta] of [['ParteId', s.PARTES], ['Cuida', s.CUIDA], ['Situacao', s.SITUACOES], ['Lado', new Set(Object.values(s.PARTE).map((p) => p.lado))], ['FiltroDosMeses', s.FILTROS_DOS_MESES], ['TipoDaVolta', s.TIPOS_DA_VOLTA]])
     assert.deepEqual(opcoes(tipo), ordenada(daPorta), `${tipo}: as opções da porta`);
   assert.deepEqual(c.SITUACOES.map((x) => [x.situacao, x.rotulo]), s.SITUACOES.map((x) => [x, s.ROTULO[x].filtro]), 'as situações, na ordem e com o rótulo da porta');
   assert.deepEqual(c.MESES.map((x) => x.filtro), [...s.FILTROS_DOS_MESES], 'os filtros dos meses, na ordem da porta');
@@ -144,6 +145,8 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   assert.deepEqual(c.REGIMES.map((x) => x.v), [...s.REGIMES], 'os regimes');
   assert.deepEqual(c.VALIDADES.map((x) => [Number(x.v), x.rotulo]), s.VALIDADES.map((x) => [x, `${x} dias`]), 'as validades');
   assert.equal(c.PESSOAS_NO_MAXIMO, s.PESSOAS_NO_MAXIMO, 'quantas pessoas cabem');
+  // Tudo o que o escritório manda fica em PDF, e é com este nome que se baixa.
+  for (const n of ['das.pdf', 'DAS.PDF', 'foto.jpg', 'foto.JPEG', 'foto.png', 'sem nome', 'das.pdf.png', 'nota.xml']) assert.equal(c.nomeDoPdf(n), s.nomeParaBaixar(n), `"${n}": o nome de quem baixa`);
 
   const numero = (texto, qual) => Number((qual.exec(texto) ?? assert.fail(`não achei ${qual}`))[1]);
   const maisDe = (classe, campo) => numero(CLASSES[classe], new RegExp(`MaxLength\\((\\d+)[^\\n]*\\n\\s*${campo}[?!]:`));
@@ -152,7 +155,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     c.LIMITES,
     {
       nome: numero(dasPessoas, /daPessoa\(v, (\d+)\)/), email: numero(dasPessoas, /email\.length > (\d+)/), whatsapp: maisDe('DaPessoaDto', 'whatsapp'), busca: maisDe('ConsultaDoMesDto', 'busca'),
-      cobranca: maisDe('CobrarDto', 'texto'), resposta: maisDe('ResponderDto', 'texto'), pergunta: maisDe('PerguntarDto', 'texto'),
+      cobranca: maisDe('CobrarDto', 'texto'), resposta: maisDe('ResponderDto', 'texto'), pergunta: maisDe('PerguntarDto', 'texto'), motivo: maisDe('DevolverDto', 'motivo'),
     },
     'os limites da porta',
   );
@@ -229,7 +232,18 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [/^página · (aberta( · folha)?|com a correção)$/, 'Aberta'],
     [/^página · (de volta|respondida)$/, 'PaginaAberta'],
     [/^página · (pergunta|recebi( a correção)?)$/, 'Anotado'],
+    // As guias que voltam (mig 643): a página, a mesa do presidente e o que ele faz com cada arquivo.
+    [/^guias · página d[oa] (fiscal|folha)$/, 'Aberta'],
+    [/^guias · página /, 'PaginaAberta'],
+    [/^guias · (uma chegou|umas chegaram|contracheques chegaram)$/, 'Entregou'],
+    [/^guias · /, 'OQueChegou'],
+    [/^guia · /, 'GuiaAberta'],
+    [/^feito · guia (conferida|segurada)$/, 'Conferida', (x) => [['', x.resposta]]],
+    [/^feito · (guia (devolvida|de volta)|guardada na folha)$/, 'Mexida', (x) => [['', x.resposta]]],
   ];
+  /** O que a agenda de impostos responde na mesma história. */
+  const DA_AGENDA = [[/^agenda · lista/, 'ListaDaAgenda'], [/^agenda · o DAS /, 'ObrigacaoAberta']];
+  const agenda = tiposDe(join(front, 'lib', 'agenda-obrigacoes.ts'));
   /** O 409 traz o estado de agora, no mesmo formato da leitura. */
   const DE_AGORA = { 'o cadastro mudou': 'Sugestao', 'o mês mudou': 'MesDoPresidente', 'a pergunta mudou': 'Pergunta', 'os ajustes mudaram': 'AjustesGravados', 'a pessoa mudou': 'PessoaNaTela' };
   let comparadas = 0;
@@ -239,6 +253,12 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   };
   const sobraram = {};
   for (const [nome, valor] of Object.entries(R)) {
+    const daAgenda = DA_AGENDA.find(([qual]) => qual.test(nome));
+    if (daAgenda) {
+      assert.deepEqual(agenda.comparar(valor, daAgenda[1], nome).slice(0, 5), [], `${nome}: a resposta do servidor e o tipo ${daAgenda[1]} da tela`);
+      comparadas++;
+      continue;
+    }
     if (nome.startsWith('recusa · ')) {
       const tipo = DE_AGORA[nome.slice('recusa · '.length)];
       assert.ok(valor.status >= 400 && valor.corpo.message && valor.corpo.code, `${nome}: diz por quê`);
@@ -250,7 +270,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     if (!achado) sobraram[nome] = Object.keys(valor);
     else for (const [dentro, x] of (achado[2] ?? ((y) => [['', y]]))(valor)) conferir(`${nome} ${dentro}`.trim(), x, achado[1]);
   }
-  assert.deepEqual(sobraram, { porta: ['disponivel'], 'feito · contato conferido': ['confirmado', 'frase'], 'feito · pessoa tirada': ['removida'], 'feito · pediu outro link': ['frase'] }, 'as respostas que ninguém comparou com um tipo');
+  assert.deepEqual(sobraram, { porta: ['disponivel'], 'feito · contato conferido': ['confirmado', 'frase'], 'feito · pessoa tirada': ['removida'], 'feito · pediu outro link': ['frase'], 'feito · guia lançada': ['corpo', 'resposta'] }, 'as respostas que ninguém comparou com um tipo');
   // O papel avulso (mig 642), pela mesma página: cada estado do link, o papel aberto e o "Recebi".
   const DO_PAPEL = [
     [/^papel · (código|trocado|desfeito|parou|esgotou|venceu(, já pediu)?)$/, 'LinkDoPapel'],
@@ -275,6 +295,20 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   assert.equal(c.pacoteLigado(R.porta), true);
   for (const x of [null, undefined, [], {}, { disponivel: 'true' }, { disponivel: false }]) assert.equal(c.pacoteLigado(x), false, 'fora do formato, a aba não aparece (ERR-2062)');
 
+  // Com uma resposta fora do formato, o que o escritório mandou não aparece, e a tela continua de pé.
+  for (const x of [R['guias · nada'], R['guias · chegaram']]) assert.equal(c.ehOQueChegou(x), true);
+  for (const x of [null, undefined, [], {}, { guias: [] }, { guias: {}, contracheques: [] }, { ok: true }]) assert.equal(c.ehOQueChegou(x), false, 'fora do formato, nada se desenha (ERR-2062)');
+  // O que a pessoa do fiscal vê na página não diz nada da folha, e a frase do que chegou nunca é "lançada" nem "paga".
+  for (const n of ['guias · página do fiscal', 'guias · uma chegou', 'guias · umas chegaram', 'guias · página depois de conferir']) assert.doesNotMatch(JSON.stringify(R[n].pagina.deVolta), /contracheque|folha|FGTS/i, `${n}: nada da folha`);
+  for (const [n, v] of Object.entries(R)) if (v.pagina?.deVolta) assert.doesNotMatch(JSON.stringify(v.pagina.deVolta), /lançada|paga\b|novembro/, `${n}: chegou, conferida ou devolvida, e só`);
+  // Os arquivos juntados na página: o que não cabe fica de fora, com o motivo, e o mesmo não entra duas vezes.
+  const umArquivo = (name, size = 10) => ({ name, size, type: '', lastModified: 1 });
+  const cabe = { porVez: s.ARQUIVOS_POR_VEZ, megas: s.MEGAS_POR_ARQUIVO };
+  const juntos = c.juntarArquivos([umArquivo('a.pdf')], [umArquivo('a.pdf'), umArquivo('b.JPG'), umArquivo('planilha.xlsx'), umArquivo('grande.pdf', s.MEGAS_POR_ARQUIVO * 1024 * 1024 + 1)], cabe);
+  assert.deepEqual([juntos.arquivos.map((x) => x.name), juntos.fora.length], [['a.pdf', 'b.JPG'], 2], 'o que entra na lista e o que fica de fora');
+  const demais = c.juntarArquivos([], Array.from({ length: s.ARQUIVOS_POR_VEZ + 2 }, (_, i) => umArquivo(`${i}.pdf`)), cabe);
+  assert.deepEqual([demais.arquivos.length, demais.fora.length > 0], [s.ARQUIVOS_POR_VEZ, true], 'até cinco por vez');
+
   // ── V130: o gerente só recebe o que falta da loja dele: sem valor, sem o escritório e sem a outra loja ──
   const doGerente = Object.entries(R).filter(([k]) => /gerente/.test(k) && !/^(feito|mês · pedido)/.test(k));
   assert.equal(doGerente.length, 9, 'achei as respostas do gerente');
@@ -287,7 +321,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   // ── V100 e V158: cada chamada existe na porta e leva só o que o DTO lê, com tudo o que ele exige ──
   const chamadas = [];
   globalThis.fetch = async (url, o = {}) => {
-    chamadas.push({ url: String(url), metodo: o.method ?? 'GET', corpo: o.body ? JSON.parse(o.body) : undefined, cabecalhos: o.headers ?? {}, credenciais: o.credentials, cache: o.cache, referencia: o.referrerPolicy });
+    chamadas.push({ url: String(url), metodo: o.method ?? 'GET', corpo: o.body instanceof FormData ? Object.fromEntries([...new Set(o.body.keys())].map((k) => [k, o.body.getAll(k)])) : o.body ? JSON.parse(o.body) : undefined, cabecalhos: o.headers ?? {}, credenciais: o.credentials, cache: o.cache, referencia: o.referrerPolicy });
     return { ok: true, status: 200, headers: new Headers(), json: async () => ({}), blob: async () => new Blob([]) };
   };
   const rotas = [...rotasDe(join(porta, 'pacote.controller.ts')), ...rotasDe(join(porta, 'pacote-publico.controller.ts'))];
@@ -300,7 +334,9 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   const rita = R.ajustes.pessoas[0];
   const doFormulario = { nome: 'Ana Souza', cuida: 'tudo', email: 'ana@contabilhorizonte.exemplo', whatsapp: '21 5555-0188' };
   const igual = { nome: rita.nome, cuida: rita.cuida, email: rita.email, whatsapp: '' };
-  const { guias: _, ...daTelaDeAjustes } = c.valoresDosAjustes(R.ajustes.ajustes);
+  const daTelaDeAjustes = c.valoresDosAjustes(R.ajustes.ajustes);
+  /** A guia, como a agenda a pede: os campos dela são conferidos em `check:agenda-obrigacoes`. */
+  const umaGuia = { obrigacaoId: 'das.2026-12.empresa', valorCentavos: 100 };
   /** [a chamada, a rota, o DTO, quais campos opcionais vão]. Na página, `sessao` diz se ela vai no cabeçalho. */
   const CASOS = [
     [() => apiPacote.disponivel(), `GET ${P}/disponivel`],
@@ -333,6 +369,13 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [() => apiPacote.mudarPessoa('p1', c.corpoDaMudanca(rita, doFormulario, '1')), `PATCH ${P}/pessoas/:id`, 'MudarPessoaDto', ['nome', 'cuida', 'email', 'whatsapp', 'pin']],
     [() => apiPacote.mandarCodigos('p1', 2), `POST ${P}/pessoas/:id/codigos`, 'VersaoDto'],
     [() => apiPacote.tirarPessoa('p1', 2), `POST ${P}/pessoas/:id/remover`, 'VersaoDto'],
+    [() => apiPacote.oQueChegou(), `GET ${P}/guias`],
+    [() => apiPacote.baixarOQueChegou('v1'), `GET ${P}/guias/:id/arquivo`],
+    [() => apiPacote.abrirGuia('v1'), `POST ${P}/guias/:id/abrir`],
+    [() => apiPacote.conferirGuia('v1', { versao: 1, guia: umaGuia }), `POST ${P}/guias/:id/conferir`, 'ConferirGuiaDto'],
+    [() => apiPacote.devolver('v1', { versao: 1, motivo: 'é de novembro' }), `POST ${P}/guias/:id/devolver`, 'DevolverDto'],
+    [() => apiPacote.guardarNaFolha('v1', 1), `POST ${P}/guias/:id/da-folha`, 'VersaoDto'],
+    [() => apiPacote.reabrir('v1', 1), `POST ${P}/guias/:id/reabrir`, 'VersaoDto'],
     [() => apiPagina.ver('E', null), `GET ${K}`],
     [() => apiPagina.ver('E', SESSAO), `GET ${K}`, null, [], true],
     [() => apiPagina.pedirCodigo('E'), `POST ${K}/codigo`],
@@ -342,10 +385,11 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [() => apiPagina.perguntar('E', SESSAO, { chave: 'u', texto: 'Oi' }), `POST ${K}/pergunta`, 'PerguntarDto', [], true],
     [() => apiPagina.baixar('E', SESSAO, 'a1'), `GET ${K}/arquivos/:id`, null, [], true],
     [() => apiPagina.baixarTudo('E', SESSAO), `GET ${K}/tudo`, null, [], true],
+    [() => apiPagina.mandarDeVolta('E', SESSAO, 'guia', [new File(['a'], 'das.pdf'), new File(['b'], 'darf.jpg')]), `POST ${K}/guias`, null, [], true, ['tipo', 'arquivos']],
     [() => apiPagina.confirmarContato('E', { codigoEmail: '1', codigoWhatsapp: '2' }), `POST ${K}/contato`, 'ConfirmarContatoDto'],
   ];
   const mandadosEm = {};
-  for (const [chamar, rota, classe, opcionais = [], comSessao = false] of CASOS) {
+  for (const [chamar, rota, classe, opcionais = [], comSessao = false, doEnvio = null] of CASOS) {
     chamadas.length = 0;
     await chamar();
     assert.equal(chamadas.length, 1, `${rota}: uma chamada`);
@@ -360,6 +404,11 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
       assert.equal(cabecalhos['x-pacote-sessao'], comSessao ? SESSAO : undefined, `${rota}: a sessão da página`);
       assert.ok(!url.includes(SESSAO) && !JSON.stringify(corpo ?? {}).includes(SESSAO), `${rota}: a sessão nunca no endereço`);
     } else assert.deepEqual([cabecalhos['X-Unidade-Id'], credenciais], ['loja-do-topo', 'include'], `${rota}: a loja e a sessão`);
+    if (doEnvio) {
+      // O tipo vai antes dos arquivos, e quem escreve o cabeçalho do envio é o navegador.
+      assert.deepEqual([Object.keys(corpo), corpo.arquivos.map((x) => x.name), cabecalhos['Content-Type']], [doEnvio, ['das.pdf', 'darf.jpg'], undefined], `${rota}: o que vai no envio`);
+      continue;
+    }
     if (!classe) {
       assert.ok(!consulta && corpo === undefined, `${rota}: não leva nada`);
       continue;
@@ -376,8 +425,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   const conferidas = CASOS.map(([chamar]) => String(chamar)).join('\n');
   for (const [nome, cliente] of Object.entries({ apiPacote, apiPagina }))
     assert.deepEqual(Object.keys(cliente).filter((f) => !conferidas.includes(`${nome}.${f}(`)), [], `${nome}: as chamadas que ninguém conferiu`);
-  // "Receber as guias pela página" só aparece quando a volta das guias existir (PC-11, a fase P4): até lá, a tela não oferece o que a página não faz.
-  assert.deepEqual(Object.entries(mandadosEm).flatMap(([classe, foram]) => Object.keys(DTOS[classe]).filter((k) => !foram.has(k)).map((k) => `${classe}.${k}`)), ['AjustesDto.guias'], 'o que a porta lê e a tela não manda');
+  assert.deepEqual(Object.entries(mandadosEm).flatMap(([classe, foram]) => Object.keys(DTOS[classe]).filter((k) => !foram.has(k)).map((k) => `${classe}.${k}`)), [], 'o que a porta lê e a tela não manda');
   const osAjustes = ler(join(front, 'components', 'financeiro', 'pacote', 'ajustes-do-pacote.tsx'));
   assert.deepEqual(ordenada([...osAjustes.matchAll(/id: '(\w+)', rotulo|id: '(\w+)',\s+rotulo/g)].map((m) => m[1] ?? m[2]).filter((k) => k !== 'codigo')), ordenada(Object.keys(daTelaDeAjustes)), 'cada ajuste do servidor tem o controle dele');
 
@@ -446,7 +494,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     if (!nome) return noMenu(grupo, rota);
     if (grupo === 'Estoque') return abasDoEstoque.includes(`key: '${rota ? /^\/operacao\?aba=(\w+)$/.exec(rota)?.[1] : /key: '(\w+)'/.exec(abasDoEstoque.split('\n').find((l) => l.includes(`label: '${nome}'`)) ?? '')?.[1]}', label: '${nome}'`);
     if (grupo === 'Cadastros') return (!rota || rota === '/cadastros') && noMenu('Cadastros', '/cadastros') && cadastros.includes(`titulo: '${nome}'`);
-    if (texto === 'Financeiro › Pacote do contador') return noMenu('Contas a pagar', '/financeiro') && ler(join(front, 'app', 'financeiro', 'page.tsx')).includes("label: 'Pacote do contador'");
+    if (texto === 'Financeiro › Pacote do contador' || texto === 'Financeiro › Impostos e obrigações') return noMenu('Contas a pagar', '/financeiro') && ler(join(front, 'app', 'financeiro', 'page.tsx')).includes(`label: '${nome}'`);
     return menu.includes(`label: '${grupo}'`) && noMenu(nome, rota?.replace(/\?.*$/, ''));
   };
   const destinos = new Map();

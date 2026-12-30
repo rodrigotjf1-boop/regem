@@ -12,6 +12,7 @@ import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDosDados, soDoPresidenteNosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { destinosDosPrazos, ehAvisoDosPrazos, type TipoDosPrazos } from './mister-avisos-prazos';
+import { destinosDoPacote, ehAvisoDoPacote, type TipoDoPacote } from './mister-avisos-pacote';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoCaixa, type TipoDoCaixa } from './mister-avisos-caixa';
@@ -196,6 +197,9 @@ export type TipoDeAviso =
   // Prazos das pessoas e gorjeta, fase D5 (protótipo `regem-prazos-das-pessoas.html`; `mister-avisos-prazos.ts`): só com
   // `PRAZOS_DAS_PESSOAS` ligada.
   | TipoDosPrazos
+  // Pacote do contador, fase P5 (protótipo `regem-pacote-do-contador.html`, "No celular"; `mister-avisos-pacote.ts`): só com
+  // `PACOTE_DO_CONTADOR` ligada.
+  | TipoDoPacote
   | TipoDoCaixa;
 
 export interface RegraDoAviso {
@@ -577,6 +581,35 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'A partir do dia 1º, com a conta do mês que acabou: o que entrou, o que falta acertar e, quando estiver tudo certo, o botão de fechar com o PIN. Nunca diz a parte de alguém. Vai só ao presidente. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
     padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Pacote do contador (P5). Os três nascem ligados e comuns: a empresa desliga, e a pessoa cala. O da loja só faz sentido a quem é gerente dela: o presidente já lê o
+  // mesmo no do pacote.
+  {
+    tipo: 'pacote_do_mes',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Pacote do contador',
+    descricao:
+      'No começo do mês, quando o pacote do mês que fechou está montado, com o que falta e o botão de mandar com o PIN. Depois do envio: o que mudou, com a correção pronta, o recibo que não veio nem com as cobranças e o link que parou de abrir. Das 9:00 às 20:00. Vai só ao presidente. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'pacote_escritorio',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O que o escritório de contabilidade escreveu ou mandou',
+    descricao:
+      'Quando alguém do escritório escreve uma pergunta na página do pacote, com o botão de responder, e quando manda uma guia ou os contracheques de volta. A guia não é lançada nem paga sem você conferir. Das 9:00 às 20:00. Vai só ao presidente. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'pacote_da_loja',
+    grupo: 'Pessoas e ponto',
+    titulo: 'O que falta da loja para fechar o mês',
+    descricao:
+      'No começo do mês, o que a gerência tem de acertar antes de o pacote ir à contabilidade: a batida que faltou, o dia da volta de alguém, a contagem do estoque. Avisa uma vez, e de novo a cada "Pedir à gerência" do presidente. Nunca traz valor. Das 9:00 às 20:00. Vai só ao gerente da loja. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['gerente']),
     jaFunciona: true,
   },
   // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
@@ -1253,6 +1286,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDosDados(tipo)) return soDoPresidenteNosDados(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
+  if (ehAvisoDoPacote(tipo)) return destinosDoPacote(tipo);
   if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
@@ -1429,6 +1463,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // presidente.
     if (ehAvisoDosPrazos(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'gorjeta_do_mes' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
+    // Pacote do contador (P5): o envio é só do presidente, e o que falta de uma loja, só de quem é gerente dela.
+    if (ehAvisoDoPacote(tipo) && (destinos.some((d) => !(destinosDoPacote(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do ${destinosDoPacote(tipo)[0]}${tipo === 'pacote_da_loja' ? ' da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
     // banco, no caixa dos próximos dias, também.
     if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
@@ -2738,6 +2775,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   // Prazos das pessoas (D5): o último dia seguro é alerta (⚠️).
   prazo_da_equipe: '📅',
   gorjeta_do_mes: '💰',
+  pacote_do_mes: '📁',
+  pacote_escritorio: '📬',
+  pacote_da_loja: '📋',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',

@@ -49,6 +49,17 @@ export class PacoteCorrecaoService {
     exigirDisponivel();
     exigirPresidente(u);
     const d = lerPelaPorta(CorrecaoDto, corpo);
+    return this.mandarACorrecao(u, mesPedido, d, () => this.pin.conferir(u, 'correcao', d.pin));
+  }
+
+  /** A mesma correção, pela conversa com o Mister: o PIN já foi conferido na página dele (V125). */
+  async mandarAutorizada(u: AuthUser, mesPedido: string, d: { chave: string; versao: string }): Promise<Mandado> {
+    exigirDisponivel();
+    exigirPresidente(u);
+    return this.mandarACorrecao(u, mesPedido, d, async () => undefined);
+  }
+
+  private async mandarACorrecao(u: AuthUser, mesPedido: string, d: { chave: string; versao: string }, autorizar: () => Promise<void>): Promise<Mandado> {
     const { tenantId } = u;
     const m = await this.envio.oMandado(tenantId, mesPedido);
     /** Lido do banco, também na repetição do mesmo toque (V149). O que mudou e não foi, por falta de leitura ou de quem receba, é dito. */
@@ -73,7 +84,7 @@ export class PacoteCorrecaoService {
     const recebem = quemRecebeACorrecao(h, ligadas, pessoas, mudaram);
     if (!recebem.length) throw mudaram.length ? semQuemReceba(mudaram) : semLeitura(c, asPartes(agora));
     await this.pessoas.exigirCanais(tenantId);
-    await this.pin.conferir(u, 'correcao', d.pin);
+    await autorizar();
 
     const nosLinks = PARTES.filter((p) => recebem.some((r) => r.partes.includes(p)));
     const vao = c.partes.filter((p) => p.mudancas.length && nosLinks.includes(p.id));

@@ -62,6 +62,23 @@ export class PacoteEnvioService {
     exigirDisponivel();
     exigirPresidente(u);
     const d = lerPelaPorta(MandarDto, corpo);
+    return this.mandarOMes(u, mesPedido, d, async (primeiro, quantas) => {
+      if (primeiro) conferirOEnviar(d.confirmacao, quantas);
+      await this.pin.conferir(u, 'envio', d.pin);
+    });
+  }
+
+  /** O mesmo envio, pela conversa com o Mister: o PIN já foi conferido na página dele (V125). O primeiro da empresa não sai por aqui, porque a confirmação dele é na tela. */
+  async mandarAutorizado(u: AuthUser, mesPedido: string, d: { chave: string; versao: string }): Promise<Mandado> {
+    exigirDisponivel();
+    exigirPresidente(u);
+    return this.mandarOMes(u, mesPedido, d, async (primeiro) => {
+      if (primeiro) throw conflito('O primeiro envio da empresa é na tela, onde você confere quem recebe e digita a confirmação.', 'PRIMEIRO_ENVIO');
+    });
+  }
+
+  /** `autorizar`: chamado depois de tudo o que pode impedir, e antes de gravar. */
+  private async mandarOMes(u: AuthUser, mesPedido: string, d: { chave: string; versao: string }, autorizar: (primeiro: boolean, quantas: number) => Promise<void>): Promise<Mandado> {
     const { tenantId } = u;
     const { mes, guardado } = await this.mes.oMes(tenantId, mesPedido);
     if (guardado?.mandadoEm) return this.jaFoi(tenantId, guardado, d.chave);
@@ -73,8 +90,7 @@ export class PacoteEnvioService {
     const { lido, compostas, soma } = await this.mes.aoVivo({ tenantId, mes, partes: partesDoMes(mes, ajustes), comArquivos: true });
     if (versaoDoMes({ mes, validade: ajustes.validade, compostas, pessoas }) !== d.versao) throw mudou(await this.mes.ver(u, null, { mes }));
     const saem = asQueVao(compostas, vao);
-    if (!meses.some((m) => m.mandadoEm)) conferirOEnviar(d.confirmacao, saem.length);
-    await this.pin.conferir(u, 'envio', d.pin);
+    await autorizar(!meses.some((m) => m.mandadoEm), saem.length);
     const arquivos = await this.mes.escrever(lido, compostas.filter((c) => saem.includes(c.id)));
 
     const quem = quemFaz(u);

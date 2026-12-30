@@ -4,6 +4,7 @@ import { FERRAMENTA_DA_AGENDA, REGRA_DA_AGENDA } from './mister-agenda-ferrament
 import { ACOES_DO_GOVERNO_NA_CONVERSA } from './mister-acoes-governo';
 import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { ACOES_DA_SAUDE } from './mister-acoes-saude';
+import { ACOES_DO_PACOTE } from './mister-acoes-pacote';
 import { ACOES_DA_COZINHA } from './mister-acoes-cozinha';
 import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa, instrucoesDaConversa } from './mister-agente.regras';
 import { FERRAMENTAS_DAS_COMPRAS, REGRA_DAS_COMPRAS, REGRA_DO_DESTILADO } from './mister-compras-ferramentas';
@@ -14,6 +15,7 @@ import { REGRA_DO_LEITOR } from './mister-leitor-ferramentas';
 import { CAMPOS_DOS_PRAZOS, FERRAMENTA_DOS_PRAZOS, REGRA_DOS_PRAZOS } from './mister-prazos-ferramentas';
 import { CAMPOS_DA_CONCILIACAO, FERRAMENTA_DO_BANCO, REGRA_DA_CONCILIACAO } from './mister-recebiveis-ferramentas';
 import { CAMPOS_DA_SAUDE, FERRAMENTAS_DA_SAUDE, REGRA_DA_SAUDE } from './mister-saude-ferramentas';
+import { CAMPOS_DO_PACOTE, FERRAMENTA_DO_PACOTE, REGRA_DO_PACOTE } from './mister-pacote-ferramentas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -103,13 +105,13 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`, com as compras e os fornecedores, que só vão com `COMPRAS_PRONTAS=1`, e com a regra da bebida destilada, que vai sempre; e em 29/12/2026, com a manutenção da loja, que também vai sempre, com a segurança dos alimentos, que só vai com `SEGURANCA_DOS_ALIMENTOS=1`, e com a saúde e segurança do trabalho, que só vai com `SAUDE_E_SEGURANCA=1`). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`, com as compras e os fornecedores, que só vão com `COMPRAS_PRONTAS=1`, e com a regra da bebida destilada, que vai sempre; e em 29/12/2026, com a manutenção da loja, que também vai sempre, com a segurança dos alimentos, que só vai com `SEGURANCA_DOS_ALIMENTOS=1`, e com a saúde e segurança do trabalho, que só vai com `SAUDE_E_SEGURANCA=1`; e em 30/12/2026, com o pacote do contador, que só vai com `PACOTE_DO_CONTADOR=1`). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 70_774,
-  letrasDasFerramentas: 160_560,
-  ferramentas: 85,
+  letrasDasInstrucoes: 73_354,
+  letrasDasFerramentas: 163_156,
+  ferramentas: 86,
   ferramentasDaConversa: 59,
 };
 
@@ -263,6 +265,44 @@ describe('o retrato do pedido do Mister', () => {
     } finally {
       if (antes === undefined) delete process.env.SAUDE_E_SEGURANCA;
       else process.env.SAUDE_E_SEGURANCA = antes;
+    }
+  });
+
+  it('com o pacote do contador desligado, o pedido é letra por letra o de antes; ligado, entram a regra, a consulta e as seis ações', () => {
+    const antes = process.env.PACOTE_DO_CONTADOR;
+    const DO_PACOTE = [
+      FERRAMENTA_DO_PACOTE, ...ACOES_DO_PACOTE, ...Object.keys(CAMPOS_DO_PACOTE), 'mesDoPacote', 'parteDoPacote', 'Pacote do contador', JSON.stringify(REGRA_DO_PACOTE).slice(1, -1),
+    ];
+    const oQueVai = () => JSON.stringify(instrucoesDaConversa()) + JSON.stringify(ferramentasDaConversa());
+    try {
+      delete process.env.PACOTE_DO_CONTADOR;
+      expect(DO_PACOTE.filter((n) => oQueVai().includes(n))).toEqual([]);
+      const sem = { regras: instrucoesDaConversa(), ferramentas: ferramentasDaConversa() };
+      process.env.PACOTE_DO_CONTADOR = '1';
+      expect(DO_PACOTE.filter((n) => !oQueVai().includes(n))).toEqual([]);
+      expect(instrucoesDaConversa().replace(REGRA_DO_PACOTE, '')).toBe(sem.regras);
+      const semOPacote = ferramentasDaConversa()
+        .filter((f) => f.name !== FERRAMENTA_DO_PACOTE)
+        .map((f) => {
+          if (f.name !== 'propor_acao') return f;
+          const { acao, ...outros } = f.input_schema.properties as Record<string, any>;
+          for (const k of Object.keys(CAMPOS_DO_PACOTE)) delete outros[k];
+          const enumDeAntes = acao.enum.filter((a: any) => !(ACOES_DO_PACOTE as readonly string[]).includes(a));
+          return { ...f, input_schema: { ...f.input_schema, properties: { acao: { ...acao, enum: enumDeAntes }, ...outros } } };
+        });
+      expect(semOPacote).toEqual(sem.ferramentas);
+      // No servidor da loja a peça não existe, com a chave ou sem ela.
+      const modo = process.env.EDGE_MODE;
+      process.env.EDGE_MODE = 'true';
+      try {
+        expect(DO_PACOTE.filter((n) => oQueVai().includes(n))).toEqual([]);
+      } finally {
+        if (modo === undefined) delete process.env.EDGE_MODE;
+        else process.env.EDGE_MODE = modo;
+      }
+    } finally {
+      if (antes === undefined) delete process.env.PACOTE_DO_CONTADOR;
+      else process.env.PACOTE_DO_CONTADOR = antes;
     }
   });
 

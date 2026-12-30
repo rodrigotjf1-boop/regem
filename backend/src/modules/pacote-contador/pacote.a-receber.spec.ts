@@ -56,6 +56,18 @@ describe('vendido e não recebido até 31/12', () => {
     expect(itens(conta([venda(daLoja.forma, '2026-12-31', 500)], [], comPrazo))).toEqual([['centro', 'Pix', 500, 'As vendas de 31/12']]);
   });
 
+  it('o Pix transferido que o presidente conferiu e não achou fica a receber, com o valor e o dia; o de janeiro, não', () => {
+    const f = aReceber([venda('pix_transferido', '2026-12-12', 9000)], {
+      ultimoDia: ULTIMO, taxas: TAXAS, repasses: [],
+      naoCairam: [{ loja: CENTRO, dia: '2026-12-12', centavos: 4500 }, { loja: CENTRO, dia: '2026-12-14', centavos: 500 }, { loja: NORTE, dia: '2026-11-02', centavos: 700 }, { loja: CENTRO, dia: '2027-01-01', centavos: 99 }],
+    });
+    expect(itens(f)).toEqual([
+      ['centro', 'Pix transferido que não caiu', 5000, 'Conferido, e não estava na conta: as vendas de 12 e 14/12'],
+      ['norte', 'Pix transferido que não caiu', 700, 'Conferido, e não estava na conta: a venda de 02/11'],
+    ]);
+    expect(f.fora).toEqual([]);
+  });
+
   it('o vale paga a quinzena junta, com o prazo da operadora', () => {
     // A primeira quinzena fecha em 15/12 e cai em 30/12; a segunda, só em janeiro.
     const f = conta([venda('vr', '2026-12-15', 100), venda('vr', '2026-12-16', 200), venda('va', '2026-12-31', 400)]);

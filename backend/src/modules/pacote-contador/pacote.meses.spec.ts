@@ -86,7 +86,7 @@ describe('a lista dos meses', () => {
 
 describe('a gaveta de um mês', () => {
   const RESUMOS = PARTES.map((parte) => ({ parte, ligada: parte !== 'gorjeta', vai: ['O que vai', 'e mais'] as [string, string], faltas: 0 }));
-  const M = { id: 'mes', faltas: 0, soma: null, empresa: 'Burger da Praça', lidoEm: null, lidoDia: null, mandadoPor: 'Lia Prado', chave: null, versao: 1 };
+  const M = { id: 'mes', faltas: 0, soma: null, empresa: 'Burger da Praça', lidoEm: null, lidoDia: null, mandadoPor: 'Lia Prado', chave: null, versao: 1, montadoEm: null, avisarAoFechar: false };
   const abrir = (h: Historico, x: Partial<ParaOMes> & { mes?: string; mandadoEm?: Date } = {}) =>
     mesPorDentro({ m: { ...M, mes: x.mes ?? '2026-11', mandadoEm: x.mandadoEm ?? em('2026-12-02', '10:04') }, h, resumos: RESUMOS, arquivos: [], recados: [], trilha: [], hoje: HOJE, ...x });
 

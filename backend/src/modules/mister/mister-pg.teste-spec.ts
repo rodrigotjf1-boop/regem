@@ -4985,6 +4985,13 @@ export function testesDoMisterComPostgres(): void {
         c357: { acao: 'passar_tarefa_da_maquina', tarefaDaMaquina: { tarefa: 'Limpar o moedor' } },
         c358: { assuntoDaSaude: 'loja', itemDaLoja: 'programa' },
         c361: { assuntoDaSaude: 'canal' },
+        // P5: o pacote do contador e os dias em que alguém ficou fora. O motivo não tem campo.
+        c366: { acao: 'pacote_mandar', pacoteDoContador: { mes: '2026-10' } },
+        c368: { acao: 'pacote_cobrar', pacoteDoContador: { quem: 'Márcia' } },
+        c370: { acao: 'pacote_responder', pacoteDoContador: { quem: 'Vítor', resposta: 'Está certo: o Davi cobriu a folga do Bruno no dia 21/10.' } },
+        c372: { acao: 'pacote_corrigir', pacoteDoContador: { mes: '2026-10' } },
+        c376: { parteDoPacote: 'emitidas' },
+        c378: { acao: 'afastamento_anotar', foraDaLoja: { quem: 'Carla', primeiroDia: '2026-11-11', volta: '2026-11-18' } },
         // S5: a cozinha e a segurança dos alimentos.
         ...ENTRADAS_DA_COZINHA,
         // M4: a manutenção, os aparelhos, os orçamentos e a queda de luz.

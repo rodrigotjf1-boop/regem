@@ -136,11 +136,11 @@ export default function FinanceiroPage() {
   const temPacote = pacote.porta.tipo === 'ligada' || pacote.porta.tipo === 'erro' || (noPacote && pacote.porta.tipo === 'lendo');
   /** Nas abas da agenda e do pacote, nada das contas aparece. */
   const foraDasContas = naAgenda || noPacote;
-  // O link de um aviso da agenda (`?obrigacao=`) e o dos ajustes dela (`?impostos=`) abrem na aba dela, e o do pacote do contador
-  // (`?pacote=`), na dele; com a aba desligada, ou se o servidor a desligou, volta para "A pagar".
+  // O link de um aviso da agenda (`?obrigacao=`), o de uma guia que o escritório mandou (`?chegou=`) e o dos ajustes dela (`?impostos=`) abrem
+  // na aba dela, e o do pacote do contador (`?pacote=`), na dele; com a aba desligada, ou se o servidor a desligou, volta para "A pagar".
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    if (q.has('obrigacao') || q.has('impostos')) setFiltro(IMPOSTOS.valor);
+    if (q.has('obrigacao') || q.has('chegou') || q.has('impostos')) setFiltro(IMPOSTOS.valor);
     else if (q.has('pacote')) setFiltro(PACOTE.valor);
   }, []);
   useEffect(() => {
@@ -151,6 +151,11 @@ export default function FinanceiroPage() {
   const verNasContas = (contaId: string | null) => {
     window.history.replaceState(null, '', contaId && ligada ? `${window.location.pathname}?conta=${contaId}` : window.location.pathname);
     setFiltro('pagar');
+  };
+  /** "Conferir" no pacote do contador: a gaveta da guia abre em Impostos e obrigações, pelo endereço. */
+  const conferirAGuia = (id: string) => {
+    window.history.replaceState(null, '', `${window.location.pathname}?chegou=${encodeURIComponent(id)}`);
+    setFiltro(IMPOSTOS.valor);
   };
   const [temMais, setTemMais] = useState(false);
   const [carregandoMais, setCarregandoMais] = useState(false);
@@ -672,7 +677,7 @@ export default function FinanceiroPage() {
       <h2 id="pacote-do-contador" className="font-display text-xl font-bold">
         {PACOTE.label}
       </h2>
-      <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} />
+      <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} aoConferir={conferirAGuia} />
     </section>
   );
 
@@ -704,8 +709,8 @@ export default function FinanceiroPage() {
         {isPresidente && porta.tipo !== 'lendo' && (
         <>
         {abas}
-        {naAgenda && <AbaDaAgenda porta={agenda.porta} primeira={agenda.primeira} tentar={agenda.tentar} aoVerNasContas={verNasContas} />}
-        {noPacote && <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} />}
+        {naAgenda && <AbaDaAgenda porta={agenda.porta} primeira={agenda.primeira} tentar={agenda.tentar} comPacote={presidente && pacote.porta.tipo === 'ligada'} aoVerNasContas={verNasContas} />}
+        {noPacote && <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} aoConferir={conferirAGuia} />}
         {porta.tipo === 'desligada' && !foraDasContas && (
           <>
             {totais}

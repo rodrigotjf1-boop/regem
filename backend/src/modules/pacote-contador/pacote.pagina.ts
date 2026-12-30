@@ -10,6 +10,7 @@ import { PARTE, type ParteId } from './pacote.partes';
 import { MINUTOS_DO_CODIGO } from './pacote.recados';
 import type { Mudou, QuemRecebeu, SituacaoDoLink } from './pacote.recebimento';
 import { diaEscrito, mesComAno, mesEscrito, quandoFoi } from './pacote.textos';
+import type { DeVolta } from './pacote.volta';
 
 // ─── Antes do código, e quando o link não abre ─────────────────────────────────────────────────────
 
@@ -90,6 +91,8 @@ export type PaginaDoEscritorio = {
   /** `rotulo`: o do botão. Nulo: não há o que confirmar. */
   recibo: { rotulo: 'Recebi' | 'Recebi a correção' | null; confirmouEm: string | null };
   perguntas: PerguntaNaPagina[];
+  /** "Mandar as guias de volta". Nulo: a loja não recebe por aqui. */
+  deVolta: DeVolta | null;
 };
 export type ParaAPagina = {
   empresa: string; mes: string; nome: string; valeAte: string; hoje: string;
@@ -102,6 +105,7 @@ export type ParaAPagina = {
   quem: Pick<QuemRecebeu, 'partes' | 'confirmouEm' | 'correcoes' | 'espera'> | null;
   mudancas: readonly Mudou[];
   perguntas: readonly PerguntaNaPagina[];
+  deVolta: DeVolta | null;
 };
 
 export function paginaDoEscritorio(d: ParaAPagina): PaginaDoEscritorio {
@@ -127,7 +131,7 @@ export function paginaDoEscritorio(d: ParaAPagina): PaginaDoEscritorio {
     naoVao: semLigarNaFrase(d.semLigar.map((id) => ({ id, ligada: false }))) || null,
     arquivos: d.arquivos, avisos: d.avisos,
     recibo: { rotulo: d.quem?.espera === 'correcao' ? 'Recebi a correção' : d.quem?.espera === 'mes' ? 'Recebi' : null, confirmouEm: confirmouEm?.toISOString() ?? null },
-    perguntas: d.perguntas.map(({ texto, em, resposta, respondidaEm }) => ({ texto, em, resposta, respondidaEm })),
+    perguntas: d.perguntas.map(({ texto, em, resposta, respondidaEm }) => ({ texto, em, resposta, respondidaEm })), deVolta: d.deVolta,
   };
 }
 

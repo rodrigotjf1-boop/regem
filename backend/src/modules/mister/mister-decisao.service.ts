@@ -44,6 +44,7 @@ import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
 import { ehAvisoDaCozinha } from './mister-avisos-cozinha';
 import { ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
+import { ehAvisoDoPacote } from './mister-avisos-pacote';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
 import { ehAvisoDaSaude, prazoDoAvisoDaSaude } from './mister-avisos-saude';
 import { MisterPreferenciaService } from './mister-preferencia.service';
@@ -285,10 +286,12 @@ export class MisterDecisaoService {
         // (G3), também, com o dia até quando responder faz diferença: é ele que faz a IA falar mais cedo (CG-13). Dos prazos das pessoas
         // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar. Da saúde e segurança (SS4), também. Da cozinha
         // e dos alimentos (S5), só o título: o resto pode trazer o que um cliente contou da saúde dele. Do caixa dos próximos dias (CX2), também
-        // só o título e o dia: o saldo do banco não vai a ela sem alguém perguntar.
+        // só o título e o dia: o saldo do banco não vai a ela sem alguém perguntar. Do pacote do contador (P5), igual: o resto traz a venda do mês e o que o
+        // escritório escreveu.
         const daSaude = ehAvisoDaSaude(a.tipo);
-        const soOTitulo = ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || ehAvisoDoCaixa(a.tipo) || daSaude;
-        const prazo = daSaude ? prazoDoAvisoDaSaude({ tipo: a.tipo, dados: { dia: a.oDia } }) : soOTitulo ? a.oPrazo : a.prazo;
+        const doPacote = ehAvisoDoPacote(a.tipo);
+        const soOTitulo = doPacote || ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || ehAvisoDoCaixa(a.tipo) || daSaude;
+        const prazo = daSaude ? prazoDoAvisoDaSaude({ tipo: a.tipo, dados: { dia: a.oDia } }) : doPacote ? a.oDia : soOTitulo ? a.oPrazo : a.prazo;
         saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) || ehAvisoDaCozinha(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
       }
     }

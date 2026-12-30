@@ -243,7 +243,7 @@ comBanco('em volta do envio (Postgres)', () => {
     it('fica registrado: a gerente vê o pedido na tela dela, e o banco não guarda nome de ninguém', async () => {
       const chave = randomUUID();
       const r = await pedir(chave);
-      expect(r).toEqual({ mes: DEZEMBRO, frase: 'Pedido registrado. Marina vê o que falta na tela do pacote.', para: [{ lojaId: casa.centro, loja: 'Loja Centro', gerentes: ['Marina'], quantas: expect.any(Number) }] });
+      expect(r).toEqual({ mes: DEZEMBRO, frase: 'Pedido registrado. Marina vê o que falta na tela do pacote. Quem ligou o WhatsApp ao Mister recebe também lá, se o aviso estiver ligado.', para: [{ lojaId: casa.centro, loja: 'Loja Centro', gerentes: ['Marina'], quantas: expect.any(Number) }] });
       expect((await naTela(casa)).pedir!.para[0].pedidoEm).toMatch(/^2027-01-04T12:/);
       const [centro, norte] = [await doGerente(casa.centro), await doGerente(casa.norte)];
       expect([centro.faixas[0].texto, norte.faixas[0].texto]).toEqual(['O presidente pediu em segunda, 04/01.', null]);
@@ -265,7 +265,7 @@ comBanco('em volta do envio (Postgres)', () => {
     it('com duas pessoas na gerência da loja, o pedido vai às duas', async () => {
       const carlos = await casa.pessoa('Carlos', 'gerente', false);
       const r = await pedir();
-      expect([r.frase, r.para[0].gerentes]).toEqual(['Pedido registrado. Carlos e Marina veem o que falta na tela do pacote.', ['Carlos', 'Marina']]);
+      expect([r.frase, r.para[0].gerentes]).toEqual(['Pedido registrado. Carlos e Marina veem o que falta na tela do pacote. Quem ligou o WhatsApp ao Mister recebe também lá, se o aviso estiver ligado.', ['Carlos', 'Marina']]);
       await q(`update colaborador set status = 'desligado' where id = $1`, [carlos.colaboradorId]);
       expect((await naTela(casa)).pedir!.para[0].gerentes.map((g) => g.nome)).toEqual(['Marina']);
     });

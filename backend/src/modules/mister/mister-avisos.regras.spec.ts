@@ -147,6 +147,10 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'prazo_da_equipe',
       'prazo_dia_seguro',
       'gorjeta_do_mes',
+      // Pacote do contador, P5 (30/12): ligados e comuns; a tela só os mostra com `PACOTE_DO_CONTADOR`.
+      'pacote_do_mes',
+      'pacote_escritorio',
+      'pacote_da_loja',
       // AG5 (20/12): a rotina da loja que saiu do normal, ao presidente, DESLIGADOS.
       'venda_abaixo',
       'caixa_repete',
@@ -486,6 +490,20 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
       expect(salva(tipo, { destinos: ['presidente', 'gerente'] }).erro).toBe(daGerencia ? undefined : recusa);
     }
     expect([destinosAceitos('prazo_dia_seguro'), destinosAceitos('gorjeta_do_mes')]).toEqual([['presidente', 'gerente'], ['presidente']]);
+  });
+  it('os do pacote do contador têm um destino só: o do mês e o do escritório, o presidente; o da loja, o gerente dela. Os três se desligam', () => {
+    for (const [tipo, quem, outro, frase] of [
+      ['pacote_do_mes', 'presidente', 'gerente', 'do presidente'], ['pacote_escritorio', 'presidente', 'gerente', 'do presidente'], ['pacote_da_loja', 'gerente', 'presidente', 'do gerente da loja'],
+    ] as const) {
+      const regra = { ligado: true, destinos: [quem], escalaMin: null, escalaPara: [], parametro: null };
+      const salva = (x: Record<string, unknown> = {}) => conferirRegras({ regras: [{ tipo, ...regra, ...x }] }) as any;
+      const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo)!;
+      const recusa = `"${t.titulo}" vai só pelo WhatsApp ${frase}, sem "se ninguém resolver".`;
+      expect([t.padrao.ligado, t.padrao.destinos, destinosAceitos(tipo), ehAvisoObrigatorio(tipo)]).toEqual([true, [quem], [quem], false]);
+      expect(salva()).toEqual([{ tipo, regra }]);
+      expect(salva({ ligado: false, destinos: [] })).not.toHaveProperty('erro');
+      for (const x of [{ destinos: [outro] }, { destinos: [quem, 'tela'] }, { escalaMin: 15, escalaPara: ['presidente'] }]) expect(salva(x).erro).toBe(recusa);
+    }
   });
 });
 

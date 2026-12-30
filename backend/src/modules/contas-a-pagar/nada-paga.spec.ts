@@ -171,6 +171,7 @@ describe('nada aqui paga (portão da AG8)', () => {
         'documento_em_andamento',
         'golpe_na_cobranca', // diz como pedir a devolução; quem pede é a pessoa, no banco
         'mensagem_ao_fornecedor', // escreve a mensagem e a mostra; quem manda é a pessoa, digitando "enviar" e o número
+        'pacote_do_contador', // só lê: o que está pronto, o que falta e quem recebeu; mandar os papéis ao escritório pede o PIN
       ]);
       expect(nomes.filter((n) => /paga(?!r_e_receber)|transfer|pix|remessa/.test(n))).toEqual([]);
     });

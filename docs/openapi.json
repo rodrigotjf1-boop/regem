@@ -49879,6 +49879,200 @@
         ]
       }
     },
+    "/api/v1/pacote-contador/guias": {
+      "get": {
+        "operationId": "PacoteController_oQueChegou",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/guias/{id}/arquivo": {
+      "get": {
+        "operationId": "PacoteController_arquivoQueChegou",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/guias/{id}/abrir": {
+      "post": {
+        "operationId": "PacoteController_abrirGuia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/guias/{id}/conferir": {
+      "post": {
+        "operationId": "PacoteController_conferirGuia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/guias/{id}/devolver": {
+      "post": {
+        "operationId": "PacoteController_devolverGuia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/guias/{id}/da-folha": {
+      "post": {
+        "operationId": "PacoteController_guardarNaFolha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
+    "/api/v1/pacote-contador/guias/{id}/reabrir": {
+      "post": {
+        "operationId": "PacoteController_reabrirGuia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Pacote"
+        ]
+      }
+    },
     "/api/v1/pacote-contador/ajustes": {
       "get": {
         "operationId": "PacoteController_verAjustes",
@@ -50185,6 +50379,44 @@
     "/api/v1/publico/pacote/{endereco}/pergunta": {
       "post": {
         "operationId": "PacotePublicoController_perguntar",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-pacote-sessao",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PacotePublico"
+        ]
+      }
+    },
+    "/api/v1/publico/pacote/{endereco}/guias": {
+      "post": {
+        "operationId": "PacotePublicoController_mandarDeVolta",
         "parameters": [
           {
             "name": "endereco",

@@ -22,6 +22,31 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Pacote do contador, fases P4 e P5: as guias e os contracheques que o escritório manda de volta pela página dele, e o pacote pela conversa com o
+  Mister (30/12; mig 643, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `PACOTE_DO_CONTADOR=1` no
+  serviço `regem-api` (a mesma chave das fases P1 a P3), e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe,
+  e nenhum arquivo de lá mudou: a 643 só acrescenta colunas a duas tabelas que já são só da nuvem.
+  **Antes do merge:** a mig 643 na nuvem, depois da 631. A conferência dela devolve 4 linhas, todas com `ok = true`.
+  Com ela ligada, **na página do escritório** aparece "Mandar as guias de volta", com o que se espera daquela pessoa: até 5 arquivos por vez, de até
+  10 MB, em PDF, JPG ou PNG. O mesmo arquivo não entra duas vezes, e a página diz "Chegou. A loja confere antes de lançar", nunca "lançada". Quem
+  cuida só do fiscal não manda nem vê nada da folha.
+  **Na loja, só o presidente:** a guia que chegou aparece em Financeiro › Contas a pagar › Impostos e obrigações, em "O que pede você", com quem
+  mandou e quando. Abrir lê a guia uma vez, com a IA da empresa e dentro do teto do dia; "Conferir e guardar" segue o caminho de "Enviar a guia", e
+  lançar continua pedindo o PIN. "Não é isto" devolve com o motivo, e o escritório lê só que a loja devolveu. O contracheque fica em Financeiro ›
+  Pacote do contador enquanto o link vale, só se baixa e nunca passa pela IA. A guia que ninguém conferir sai em 30 dias, com aviso antes. A chave
+  é "Receber as guias pela página", em Pacote do contador › Ajustes, ligada de fábrica.
+  **No Mister, ao presidente:** o mês pronto ou o que falta, a pergunta do escritório, o recibo que não veio, a correção pronta e a guia que chegou.
+  Mandar e corrigir pedem o PIN pela página dele; responder e cobrar, o toque, com o texto à vista antes. O primeiro envio da empresa continua só na
+  tela, e o contato do escritório não muda pela conversa, nem com o PIN. **Ao gerente:** só o que falta da loja dele, sem valor, e ele conserta pela
+  conversa a saída esquecida e o dia da volta de alguém. O motivo de um afastamento não fica guardado em lugar nenhum. São três avisos novos em
+  Mister › Avisos e relatórios (Pacote do contador; O que o escritório de contabilidade escreveu ou mandou; O que falta da loja para fechar o mês),
+  ligados de fábrica, e os três podem ser desligados.
+  O aviso "Arquivo do ponto do mês" se cala na empresa em que o ponto já vai no pacote, e volta se deixar de ir.
+  **Para começar:** (1) as fases P1 a P3 já ligadas e um mês mandado; (2) para conferir a guia no Regem, também `AGENDA_OBRIGACOES=1` (que pede
+  `CONTAS_CONFERIDAS=1`): sem ela, a guia que chega só se baixa; (3) a chave de IA da empresa: sem ela, os campos abrem em branco para preencher.
+  **Vale já no deploy, com a frente desligada:** nada muda. Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo. O Mister passa a
+  ler um pouco mais em cada conversa só com a chave ligada (cerca de 5 mil letras), e a avaliação dele ganha 15 casos (c365 a c379).
+
 - **A loja certa em todos os aplicativos, fases AP1 e AP2: o que está diferente do cadastro no iFood, na 99, no totem e na TV, com desde quando,
   e o jeito de arrumar com um toque ou com o PIN (30/12; mig 646, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge,
   desligada até `LOJAS_NOS_APLICATIVOS=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada
@@ -381,9 +406,6 @@
   porque o código da página sai por ele. Daí, Financeiro › Contas a pagar › Pacote do contador: escolher quem recebe no escritório, e a própria
   pessoa confirma o contato com os dois códigos. O envio só abre depois disso. O gerente sem a permissão "Financeiro (DRE)", que é o de fábrica,
   ganha com a peça ligada o item Financeiro › Pacote do contador, com o que falta da loja dele.
-  **O que ainda não faz:** receber as guias pela página (P4) e conversar sobre o pacote com o Mister (P5). Até a P5, quem ligar a peça continua
-  recebendo no Mister o aviso "Arquivo do ponto do mês", além de o ponto ir no pacote: para não mandar duas vezes, desligar esse aviso em Mister ›
-  Avisos e relatórios, ou o ajuste "O ponto vai dentro do pacote".
   No servidor da loja a peça não existe, e nada muda lá, nem na versão anterior. Sem APK. A instrução e as ferramentas do Mister e do atendente
   não mudaram: entram no mapa do Mister as 29 rotas novas.
 

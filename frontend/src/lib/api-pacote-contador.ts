@@ -6,19 +6,24 @@
 // `lib/pacote-contador.ts`. A página do escritório, sem login, tem o cliente dela em `api-pacote-publico.ts`.
 import { nomeDoAnexo } from './anexo-do-servidor';
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
+import type { corpoDaGuia } from './agenda-obrigacoes';
 import type {
   AjustesGravados,
   AjustesNaTela,
   Cobrada,
+  Conferida,
   corpoDaMudanca,
   corpoDaPessoaNova,
   corpoDosAjustes,
   FiltroDoMes,
   FiltroDosMeses,
+  GuiaAberta,
   Mandado,
   MesesNaTela,
   MesNaTela,
   MesPorDentro,
+  Mexida,
+  OQueChegou,
   PaginaDoEscritorio,
   ParteId,
   ParteNaTela,
@@ -73,6 +78,7 @@ const enviar = async <T>(metodo: 'POST' | 'PATCH', caminho: string, corpo: unkno
 const BASE = '/pacote-contador';
 const doMes = (mes: string, acao: string): string => `${BASE}/mes/${encodeURIComponent(mes)}/${acao}`;
 const daPessoa = (id: string, acao = ''): string => `${BASE}/pessoas/${encodeURIComponent(id)}${acao ? `/${acao}` : ''}`;
+const doQueChegou = (id: string, acao: string): string => `${BASE}/guias/${encodeURIComponent(id)}/${acao}`;
 const comConsulta = (caminho: string, campos: Record<string, string | null | undefined>): string => {
   const q = new URLSearchParams();
   for (const [campo, valor] of Object.entries(campos)) if (valor) q.set(campo, valor);
@@ -103,6 +109,22 @@ export const apiPacote = {
 
   meses: (situacao: FiltroDosMeses) => ler<MesesNaTela>(comConsulta(`${BASE}/meses`, { situacao: situacao === 'todos' ? null : situacao })),
   porDentro: (mes: string) => ler<MesPorDentro>(`${BASE}/meses/${encodeURIComponent(mes)}`),
+
+  /** As guias e os contracheques que o escritório mandou pela página dele. */
+  oQueChegou: () => ler<OQueChegou>(`${BASE}/guias`),
+  /** Sempre um PDF: a foto vira um antes de ser guardada. */
+  baixarOQueChegou: async (id: string): Promise<{ blob: Blob; nome: string }> => {
+    const res = await chamar(doQueChegou(id, 'arquivo'));
+    return { blob: await res.blob(), nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? 'arquivo-do-escritorio.pdf' };
+  },
+  /** A primeira vez lê a guia; as outras mostram o que já foi lido. */
+  abrirGuia: async (id: string): Promise<GuiaAberta> => (await chamar(doQueChegou(id, 'abrir'), { method: 'POST' })).json(),
+  /** O mesmo registro de "Enviar a guia", com o arquivo que chegou. */
+  conferirGuia: (id: string, corpo: { versao: number; guia: ReturnType<typeof corpoDaGuia> }) => enviar<Conferida>('POST', doQueChegou(id, 'conferir'), corpo),
+  devolver: (id: string, corpo: { versao: number; motivo: string }) => enviar<Mexida>('POST', doQueChegou(id, 'devolver'), corpo),
+  guardarNaFolha: (id: string, versao: number) => enviar<Mexida>('POST', doQueChegou(id, 'da-folha'), { versao }),
+  /** "Voltar para conferir", o que foi devolvido por engano. */
+  reabrir: (id: string, versao: number) => enviar<Mexida>('POST', doQueChegou(id, 'reabrir'), { versao }),
 
   ajustes: () => ler<AjustesNaTela>(`${BASE}/ajustes`),
   mudarAjustes: (corpo: ReturnType<typeof corpoDosAjustes>) => enviar<AjustesGravados>('PATCH', `${BASE}/ajustes`, corpo),

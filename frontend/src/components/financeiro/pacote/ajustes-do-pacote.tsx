@@ -27,7 +27,7 @@ import { useEnvio } from './envio';
 import { DO_CONTATO, GavetaDaPessoa, GavetaDoContatoNovo } from './pessoas';
 
 // OS AJUSTES DO PACOTE, só do presidente, no modelo de Configurações: quem recebe (o contato muda com o PIN, numa gaveta), quando o mês se monta e se cobra, o que vai dentro
-// dele e como o link abre. O que nunca vai aparece com cadeado. "Receber as guias pela página" entra aqui junto com a volta das guias (PC-11).
+// dele, como o link abre e se as guias voltam por ele (PC-11). O que nunca vai aparece com cadeado.
 
 const ID = 'pacote-ajustes';
 const Cadeado = ({ children }: { children: React.ReactNode }) => <Selo quebrar>🔒 {children}</Selo>;
@@ -191,6 +191,7 @@ export function AjustesDoPacote({ aoPendentes }: { /** Quantas alterações aind
       titulo: 'O link',
       itens: [
         { id: 'validade', rotulo: 'Vale por', ajuda: 'Depois disso, a pessoa pede outro.', tipo: 'selecao', opcoes: VALIDADES },
+        { id: 'guias', rotulo: 'Receber as guias pela página', ajuda: 'O imposto, o FGTS e os contracheques voltam por ela e entram para você conferir.', tipo: 'chave' },
         {
           id: 'codigo',
           rotulo: 'Código para abrir',

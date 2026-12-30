@@ -5,22 +5,29 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { AuthUser } from '../../auth/auth-user';
 import { RolesGuard } from '../../auth/roles.guard';
+import { jpegDe } from '../../common/abrir-pdf.teste-spec';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { PIN, PIN_ERRADO, URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
+import { pixDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
 import { ModuloService } from '../modulo/modulo.service';
+import { pdfDeTeste } from '../vencimentos/leitor/papeis.teste-spec';
 import { PacoteAjustesService } from './pacote-ajustes.service';
-import { as, DEZEMBRO, HOJE, montarPacote, SEGREDOS, type CasaDoPacote } from './pacote-banco.teste-spec';
+import { as, DEZEMBRO, HOJE, SEGREDOS, type CasaDoPacote } from './pacote-banco.teste-spec';
 import { cenasDoPacote, type Pessoa } from './pacote-cena.teste-spec';
 import { PacoteCorrecaoService } from './pacote-correcao.service';
 import { PacoteEnvioService } from './pacote-envio.service';
+import { montarComAgenda, UM_DAS } from './pacote-guias-banco.teste-spec';
+import { PacoteGuiasService } from './pacote-guias.service';
 import { PacoteLojaService } from './pacote-loja.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacoteMesesService } from './pacote-meses.service';
 import { PacotePaginaService } from './pacote-pagina.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { PacotePublicoController } from './pacote-publico.controller';
+import { PacoteVoltaService } from './pacote-volta.service';
 import type { Cuida, ParteId } from './pacote.partes';
 import { PacoteController } from './pacote.controller';
+import { VEZES_POR_LINK_NO_DIA, type TipoDaVolta } from './pacote.volta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -42,7 +49,7 @@ const SESSAO_DE_MENTIRA = 'sessao-que-nao-abre-nada';
 const outroCodigo = (certo: string): string => (certo === '000000' ? '111111' : '000000');
 
 comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
-  const p = montarPacote('pacote_telas');
+  const p = montarComAgenda('pacote_telas');
   const { q, correio } = p;
   const { sairAs, comparar } = cenasDoPacote(p);
   const doRoteiro = respostasDoRoteiro('pacote-contador-respostas.json');
@@ -69,6 +76,7 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
       providers: [
         usar(PacoteMesService, p.mes), usar(PacoteEnvioService, p.envio), usar(PacoteCorrecaoService, p.correcao), usar(PacoteLojaService, p.loja),
         usar(PacoteMesesService, p.meses), usar(PacotePaginaService, p.pagina), usar(PacoteAjustesService, p.ajustes), usar(PacotePessoasService, p.pessoas),
+        usar(PacoteVoltaService, p.volta), usar(PacoteGuiasService, p.guias),
       ],
     })
     class SoAsPortas {}
@@ -88,10 +96,12 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
   const pedir = async (u: AuthUser | null, rota: string, { corpo, sessao }: Como = {}): Promise<{ status: number; corpo: any }> => {
     if (u) logados.set(u.colaboradorId, u);
     const [method, caminho] = rota.split(' ');
+    // O envio dos arquivos vai como a página o manda: quem escreve o cabeçalho é a rede.
+    const comArquivos = corpo instanceof FormData;
     const r = await daRede(`${endereco}/${u ? 'pacote-contador' : 'publico/pacote'}/${caminho}`, {
       method,
-      headers: { ...(u ? { 'x-teste': u.colaboradorId } : {}), ...(sessao ? { 'x-pacote-sessao': sessao } : {}), ...(corpo === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      headers: { ...(u ? { 'x-teste': u.colaboradorId } : {}), ...(sessao ? { 'x-pacote-sessao': sessao } : {}), ...(corpo === undefined || comArquivos ? {} : { 'content-type': 'application/json' }) },
+      ...(corpo === undefined ? {} : { body: comArquivos ? corpo : JSON.stringify(corpo) }),
     });
     return { status: r.status, corpo: JSON.parse(await r.text()) };
   };
@@ -108,6 +118,12 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
     expect([nome, status >= 400, corpo?.code]).toEqual([nome, true, code]);
     doRoteiro(nome, { status, corpo });
     return corpo;
+  };
+  /** Um envio que a tela tem de fazer com ESTE corpo: vão os dois para o arquivo. */
+  const enviado = async (nome: string, u: AuthUser, rota: string, corpo: object): Promise<any> => {
+    const resposta = await certo(null, u, rota, { corpo });
+    doRoteiro(nome, { corpo, resposta });
+    return resposta;
   };
   /** Várias leituras do mesmo tipo, cada uma com a chave dela. */
   const varias = async (nome: string, u: AuthUser, quais: readonly (readonly [chave: string, rota: string])[]): Promise<Record<string, any>> => {
@@ -369,6 +385,96 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
     await certo('mês · novembro, já mandado', sofia, 'GET mes?mes=2026-11');
     await certo('feito · mandado sem o número', sofia, `POST mes/${DEZEMBRO}/mandar`, { corpo: { chave: randomUUID(), versao: pronto.envio.versao, pin: PIN } });
     await certo('mês · mandado sem o número', sofia, 'GET mes');
+  });
+
+  it('as guias que voltam: o que o escritório manda pela página, o que o presidente confere em Impostos e obrigações e o que a loja devolve', async () => {
+    const { casa, sofia } = await empresa();
+    await p.naAgenda(casa);
+    await q(`update obrigacao_ajuste set comecou_em = '2027-01-01' where tenant_id = $1`, [casa.t]); // sem o que venceu antes, que não é desta história
+    await casa.noBalcao(casa.centro, '2026-12-10', '12:00', 40, 'dinheiro');
+    const [rita, paulo] = [await escolher(sofia, 'Rita Moraes', 'fiscal', '42'), await escolher(sofia, 'Paulo Siqueira', 'folha', '87')];
+    await mandar(sofia, DEZEMBRO);
+    for (const x of [rita, paulo]) x.endereco = correio.enderecoPara(x.email);
+    const dela = await abrir(casa, rita, 'guias · página do fiscal');
+    const dele = await abrir(casa, paulo, 'guias · página da folha');
+    await certo('guias · nada', sofia, 'GET guias');
+
+    // ─── A página: chegou, já tinha chegado e não ficou ───
+    let folha = 0;
+    const pdf = (...linhas: string[]): Buffer => pdfDeTeste([[...linhas, `folha ${++folha}`]]);
+    const de = (tipo: TipoDaVolta, ...arquivos: [nome: string, bytes: Buffer][]) => {
+      const f = new FormData();
+      f.append('tipo', tipo);
+      for (const [nome, bytes] of arquivos) f.append('arquivos', new Blob([new Uint8Array(bytes)]), nome);
+      return f;
+    };
+    const daRita = (...arquivos: [string, Buffer][]) => ({ sessao: dela.sessao, corpo: de('guia', ...arquivos) });
+    const doPaulo = (tipo: TipoDaVolta, ...arquivos: [string, Buffer][]) => ({ sessao: dele.sessao, corpo: de(tipo, ...arquivos) });
+    const das = pdf('Documento de Arrecadação do Simples Nacional', 'Valor 14.862,35');
+    await certo('guias · uma chegou', null, `POST ${rita.endereco}/guias`, daRita(['das-12-2026.pdf', das]));
+    await certo('guias · umas chegaram', null, `POST ${rita.endereco}/guias`, daRita(['das-12-2026 (1).pdf', das], ['exame.pdf', pdf('RESULTADO DE EXAMES', 'Hemograma completo')], ['darf-12-2026.jpg', jpegDe(900, 1600)]));
+    await certo('guias · contracheques chegaram', null, `POST ${paulo.endereco}/guias`, doPaulo('contracheques', ['holerites-12-2026.pdf', pdf('Recibo de pagamento de salário', 'Helena Castro')]));
+    await certo(null, null, `POST ${paulo.endereco}/guias`, doPaulo('guia', ['fgts-12-2026.pdf', pdf('Guia do FGTS Digital', 'Valor 700,00')], ['foto da folha.jpg', jpegDe(901, 1600)], ['foto.png', jpegDe(902, 1600)]));
+    await recusa('recusa · arquivo grande', 'ARQUIVO_GRANDE', null, `POST ${rita.endereco}/guias`, daRita(['tudo.pdf', Buffer.concat([das, Buffer.alloc(10 * 1024 * 1024)])]));
+    await q('update pacote_envio set mandou_dia = $2, mandou_vezes = $3 where tenant_id = $1 and pessoa_id = $4', [casa.t, HOJE, VEZES_POR_LINK_NO_DIA, rita.id]);
+    await recusa('recusa · muitos envios', 'MUITOS_ENVIOS', null, `POST ${rita.endereco}/guias`, daRita(['das.pdf', das]));
+    await q('update pacote_envio set mandou_vezes = 0 where tenant_id = $1', [casa.t]);
+    await q('insert into pacote_ajuste (tenant_id, guias) values ($1, false) on conflict (tenant_id) do update set guias = false', [casa.t]);
+    await recusa('recusa · guias desligadas', 'GUIAS_DESLIGADAS', null, `POST ${rita.endereco}/guias`, daRita(['das.pdf', das]));
+    await certo('guias · página sem o lugar delas', null, `GET ${rita.endereco}`, { sessao: dela.sessao });
+    await q('update pacote_ajuste set guias = true where tenant_id = $1', [casa.t]);
+
+    // ─── A mesa do presidente ───
+    const chegaram = await certo('guias · chegaram', sofia, 'GET guias');
+    const a = (nome: string) => chegaram.guias.find((v: any) => v.nome === nome);
+    doRoteiro('agenda · lista', await p.agenda.leitura.listar(sofia, null, {}));
+    const lerGuia = (nome: string, x: any, resposta: object | null) => {
+      Object.assign(p.ia, { resposta: resposta ?? UM_DAS, falha: resposta ? null : new Error('a IA não respondeu') });
+      return certo(nome, sofia, `POST guias/${x.id}/abrir`);
+    };
+    /** O corpo da tela: o que foi lido e a pessoa não mudou. */
+    const conferida = (g: any, obrigacaoId: string = g.lida.obrigacao.id) => ({
+      versao: g.volta.versao, guia: { obrigacaoId, ...Object.fromEntries(Object.entries(g.lida.campos ?? {}).filter(([, v]) => v !== null && v !== '')) },
+    });
+    const O_DAS = 'das.2026-12.empresa';
+    const oDas = await lerGuia('guia · lida', a('das-12-2026.pdf'), UM_DAS);
+    // O DARF em foto: não leu na primeira vez; na segunda, é da folha, veio de quem cuida do fiscal, e o Pix é de outra pessoa.
+    await lerGuia('guia · não leu', a('darf-12-2026.jpg'), null);
+    const golpe = await lerGuia('guia · de outro', a('darf-12-2026.jpg'), { ...UM_DAS, tipo: 'inss_ir', valor: '1.250,00', quemRecebe: 'Fulano de Tal', linhaDigitavel: '', pixCopiaECola: pixDeTeste('fulano@golpe.exemplo', 'FULANO DE TAL', 125_000) });
+    // O FGTS de novembro, escolhido pelo que ele diz, não é da obrigação de dezembro.
+    const foto = await lerGuia('guia · é da folha', a('foto da folha.jpg'), { ...UM_DAS, especie: 'outro' });
+    await lerGuia('guia · papel de saúde', a('foto.png'), { ...UM_DAS, especie: 'saude' });
+
+    const { guia: noLugar } = await enviado('feito · guia conferida', sofia, `POST guias/${oDas.volta.id}/conferir`, conferida(oDas));
+    await recusa('recusa · guia já conferida', 'JA_CONFERIDA', sofia, `POST guias/${oDas.volta.id}/conferir`, { corpo: conferida(oDas) });
+    doRoteiro('agenda · o DAS com a guia', await p.agenda.leitura.abrir(sofia, null, O_DAS));
+    doRoteiro('agenda · lista depois', await p.agenda.leitura.listar(sofia, null, {}));
+    const lancar = { versao: noLugar.guia.versao, pin: PIN };
+    doRoteiro('feito · guia lançada', { corpo: lancar, resposta: await p.agenda.guias.lancar(sofia, null, noLugar.guia.id, lancar) });
+    const { guia: segurada } = await enviado('feito · guia segurada', sofia, `POST guias/${golpe.volta.id}/conferir`, conferida(golpe));
+    expect([noLugar.guia.confere, segurada.guardada, segurada.guia.acoes.includes('lancar')]).toEqual(['confere', true, false]);
+    await enviado('feito · guardada na folha', sofia, `POST guias/${foto.volta.id}/da-folha`, { versao: foto.volta.versao });
+
+    // O que ele devolve, com o motivo que só a loja vê, e o engano que se desfaz.
+    const oFgts = a('fgts-12-2026.pdf');
+    const devolvida = await enviado('feito · guia devolvida', sofia, `POST guias/${oFgts.id}/devolver`, { versao: oFgts.versao, motivo: 'É a guia de novembro' });
+    await recusa('recusa · o arquivo mudou', 'MUDOU', sofia, `POST guias/${oFgts.id}/devolver`, { corpo: { versao: oFgts.versao, motivo: 'É a guia de novembro' } });
+    await certo('guias · página com a devolvida', null, `GET ${paulo.endereco}`, { sessao: dele.sessao });
+    await certo('guias · página depois de conferir', null, `GET ${rita.endereco}`, { sessao: dela.sessao });
+    await enviado('feito · guia de volta', sofia, `POST guias/${oFgts.id}/reabrir`, { versao: devolvida.chegou.guias.find((v: any) => v.id === oFgts.id).versao });
+
+    // Perto de sair, e com a agenda de impostos desligada: a guia se baixa, e se confere por fora.
+    await q(`update pacote_volta set criado_em = criado_em - interval '26 days' where tenant_id = $1 and tipo = 'guia'`, [casa.t]);
+    const perto = await certo('guias · perto de sair', sofia, 'GET guias');
+    expect(perto.guias.map((v: any) => [v.nome, v.sai.perto])).toEqual([['fgts-12-2026.pdf', true]]);
+    process.env.AGENDA_OBRIGACOES = '0';
+    try {
+      await certo('guias · sem a agenda', sofia, 'GET guias');
+    } finally {
+      process.env.AGENDA_OBRIGACOES = '1';
+    }
+    await q('delete from pacote_volta where tenant_id = $1 and id = $2', [casa.t, oFgts.id]);
+    await recusa('recusa · o arquivo saiu', 'ARQUIVO_NAO_ENCONTRADO', sofia, `POST guias/${oFgts.id}/abrir`);
   });
 
   it('o item do menu é só do gerente que não chega ao pacote por Contas a pagar, e só com a peça ligada', async () => {

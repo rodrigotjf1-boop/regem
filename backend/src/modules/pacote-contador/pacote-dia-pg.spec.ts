@@ -14,7 +14,7 @@ import { lerRetratos, resumosDasPartes } from './pacote.guardado';
 const comBanco = URL_PG ? describe : describe.skip;
 jest.setTimeout(240_000);
 
-const NADA: Volta = { apagados: 0, resumidos: 0, montados: 0, comparados: 0, cobrancas: 0, recados: 0, falhas: 0 };
+const NADA: Volta = { apagados: 0, voltasApagadas: 0, resumidos: 0, montados: 0, comparados: 0, cobrancas: 0, recados: 0, falhas: 0 };
 
 comBanco('o que o Regem faz sozinho com o pacote (Postgres)', () => {
   const p = montarPacote('pacote_dia');

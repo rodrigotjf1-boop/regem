@@ -420,7 +420,7 @@ async function pedirAGerencia({ abrir, fim, ok, diz }) {
   const { page, S } = a;
   const itens = pedir.para.flatMap((l) => [`${l.gerentes.map((g) => g.nome).join(', ')}, ${l.loja}`, ...l.itens.map((x) => `${x}.`)]);
   let d = await dialogo(page, 'Pedir à gerência', 'Pedir à gerência o que falta?');
-  await diz(d, [...itens, pedir.comVoce, 'A lista fica na tela do pacote de cada gerente. Ela não vai ao celular: avise você também.'], 'pedir: a quem, o quê, o que fica com o presidente e que a lista não vai ao celular');
+  await diz(d, [...itens, pedir.comVoce, 'A lista fica na tela do pacote de cada gerente. Quem ligou o WhatsApp ao Mister recebe também lá, se o aviso estiver ligado.'], 'pedir: a quem, o quê, o que fica com o presidente e que a lista não vai ao celular');
   await botao(d, 'Pedir').click();
   ok((await levou(S, rota, {})) && (await avisou(page, R['feito · pedido à gerência'].frase)) && (await sumiu(d)), `pedir: registrado — ${mostrar(envios(S, rota).at(-1))}`);
   d = await dialogo(page, 'Pedir à gerência', 'Pedir à gerência o que falta?');
@@ -708,7 +708,7 @@ async function osAjustes({ abrir, fim, ok, diz }) {
     ...R.ajustes.pessoas.flatMap((p) => [p.nome, `${p.recebe}. WhatsApp de final ${p.finalDoWhatsapp}, e-mail ${p.email}.`, `Conferido em ${soODia(p.conferidoEm)}`]),
     'Sempre com o PIN', 'Motivo de afastamento, exame e atestado', 'Senha, certificado e código do banco', 'Nunca vai', 'Sempre pede',
   ], 'ajustes: quem recebe, e o que nunca vai, com cadeado');
-  ok(!/guias/i.test(await tela(page).textContent()), 'ajustes: receber as guias pela página ainda não aparece');
+  await diz(tela(page), ['Receber as guias pela página', 'O imposto, o FGTS e os contracheques voltam por ela e entram para você conferir.'], 'ajustes: receber as guias pela página, no grupo "O link"');
   await page.locator(id('cobranca')).selectOption('5');
   await page.locator(id('validade')).selectOption('3');
   await diz(tela(page), ['2 alterações ainda não salvas'], 'ajustes: a tela conta o que ainda não foi salvo');

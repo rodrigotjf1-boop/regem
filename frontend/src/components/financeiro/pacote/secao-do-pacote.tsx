@@ -19,7 +19,13 @@ type Parte = 'mes' | 'meses' | 'ajustes';
 const semEfeito = () => {};
 
 /** A aba, com a porta: enquanto ela não respondeu ou não abriu, a página não espera por ela. */
-export function AbaDoPacote({ porta, tentar, presidente }: { porta: PortaDoPacote; tentar: () => void; presidente: boolean }) {
+export function AbaDoPacote({ porta, tentar, presidente, aoConferir }: {
+  porta: PortaDoPacote;
+  tentar: () => void;
+  presidente: boolean;
+  /** A guia que o escritório mandou se confere em Impostos e obrigações. */
+  aoConferir: (id: string) => void;
+}) {
   if (porta.tipo === 'erro')
     return (
       <Card className="p-4">
@@ -35,10 +41,10 @@ export function AbaDoPacote({ porta, tentar, presidente }: { porta: PortaDoPacot
         <SkeletonList rows={4} />
       </div>
     );
-  return presidente ? <DoPresidente /> : <OMes mes={null} aoSaber={semEfeito} aoAjustes={semEfeito} />;
+  return presidente ? <DoPresidente aoConferir={aoConferir} /> : <OMes mes={null} aoSaber={semEfeito} aoAjustes={semEfeito} aoConferir={semEfeito} />;
 }
 
-function DoPresidente() {
+function DoPresidente({ aoConferir }: { aoConferir: (id: string) => void }) {
   const [parte, setParte] = useState<Parte>('mes');
   /** O mês aberto na primeira parte. Nulo: o último que fechou. */
   const [mes, setMes] = useState<string | null>(null);
@@ -74,7 +80,7 @@ function DoPresidente() {
         ativa={parte}
         aoEscolher={ir}
       />
-      {parte === 'mes' && <OMes key={mes ?? 'ultimo'} mes={mes} aoSaber={setNome} aoAjustes={() => abrir('ajustes')} />}
+      {parte === 'mes' && <OMes key={mes ?? 'ultimo'} mes={mes} aoSaber={setNome} aoAjustes={() => abrir('ajustes')} aoConferir={aoConferir} />}
       {parte === 'meses' && (
         <OsMeses
           aoVer={(m) => {

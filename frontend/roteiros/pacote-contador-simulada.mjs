@@ -3,6 +3,7 @@
 // GRAVAR_RESPOSTAS=1; ERR-1919). Aqui só se escolhe qual delas vale, se guarda o que mudou para a leitura seguinte e se confere o que a tela mandou, na ordem do serviço. O que
 // ninguém gravou não é inventado: fica em `desconhecidos`, e o roteiro reprova. Nada é de verdade: nem as pessoas, nem as lojas, nem o escritório.
 // O papel que a loja manda fora do mês (mig 642) usa a mesma página: as respostas dele são as de `papel-avulso-respostas.json`, gravadas por `pacote-avulso-pg.spec.ts`.
+// As guias que voltam pela página (mig 643) são da história "as guias que voltam" da mesma spec: quem as usa é o roteiro `pacote-guias.mjs`.
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { responder, tokenFalso } from './comum.mjs';
@@ -98,6 +99,57 @@ const LINKS = {
   mes: { de: R, tipo: 'mes', dentro: 'pagina', parou: 'página · parou', pediu: 'feito · pediu outro link', jaPediu: 'página · venceu, já pediu', recebi: 'página · recebi' },
   papel: { de: P, tipo: 'avulso', dentro: 'papel', parou: 'papel · parou', pediu: 'papel · pediu outro link', jaPediu: 'papel · venceu, já pediu', recebi: 'papel · recebi' },
 };
+
+// ── as guias que voltam ─────────────────────────────────────────────────────────────────────────────
+/** O que cada envio da página devolve, pelos arquivos que foram nele. */
+const ENTREGAS = ['guias · uma chegou', 'guias · umas chegaram', 'guias · contracheques chegaram'];
+/** O que o servidor lê em cada arquivo, na primeira vez que o presidente abre e na seguinte. */
+const LEITURAS = {
+  'das-12-2026.pdf': ['guia · lida'], 'darf-12-2026.jpg': ['guia · não leu', 'guia · de outro'], 'foto da folha.jpg': ['guia · é da folha'], 'foto.png': ['guia · papel de saúde'],
+};
+/** As duas guias que a história conferiu: a que bate com a agenda e a segurada. */
+const CONFERIDAS = ['feito · guia conferida', 'feito · guia segurada'];
+const comoFicou = (c) => ({ confere: c.confere, guias: [...c.guias], contracheques: [...c.contracheques] });
+function dasGuias(S, metodo, id, acao, corpo) {
+  const c = S.chegou;
+  if (!id) return metodo === 'GET' ? c : undefined;
+  const lado = ['guias', 'contracheques'].find((l) => c[l].some((x) => x.id === id));
+  if (!lado) throw recusa('o arquivo saiu');
+  const v = c[lado].find((x) => x.id === id);
+  const tirar = () => (c[lado] = c[lado].filter((x) => x !== v));
+  if (metodo === 'GET') return acao === 'arquivo' ? new Arquivo(`${v.nome.replace(/\.(pdf|jpe?g|png)$/i, '')}.pdf`) : undefined;
+  if (acao === 'abrir') {
+    const vez = (S.abriu[id] = (S.abriu[id] ?? 0) + 1);
+    const lida = R[LEITURAS[v.nome]?.[Math.min(vez, LEITURAS[v.nome].length) - 1]];
+    if (lida?.apagou) tirar();
+    return lida && { ...lida, volta: v };
+  }
+  if (corpo.versao !== v.versao) throw recusa('o arquivo mudou');
+  const mudar = (campos) => Object.assign(v, campos, { versao: v.versao + 1 });
+  switch (acao) {
+    case 'conferir': {
+      const feito = CONFERIDAS.map((n) => R[n]).find((r) => isDeepStrictEqual(r.corpo.guia, corpo.guia));
+      if (!feito) return undefined;
+      tirar();
+      S.conferiu.push(corpo.guia.obrigacaoId);
+      return { ...feito.resposta, chegou: comoFicou(c) };
+    }
+    case 'devolver':
+      mudar({ situacao: 'recusada', motivo: corpo.motivo });
+      return { frase: R['feito · guia devolvida'].resposta.frase.replace(R['feito · guia devolvida'].resposta.chegou.guias[0].quem, v.quem), chegou: comoFicou(c) };
+    case 'da-folha':
+      tirar();
+      mudar({ tipo: 'contracheques', sai: R['guias · chegaram'].contracheques[0].sai });
+      c.contracheques.unshift(v);
+      return { frase: R['feito · guardada na folha'].resposta.frase, chegou: comoFicou(c) };
+    case 'reabrir':
+      mudar({ situacao: 'a_conferir', motivo: null });
+      return { frase: R['feito · guia de volta'].resposta.frase, chegou: comoFicou(c) };
+    default:
+      return undefined;
+  }
+}
+
 /** O endereço de um papel avulso, no lugar do de um mês. */
 export const DO_PAPEL = { que: 'papel', link: 'papel · código', codigo: 'papel · código a caminho', aberta: 'papel · aberta' };
 
@@ -111,6 +163,8 @@ export function servidor(campos = {}) {
     mudouNoMeio: false, jaMandaram: false,
     /** Em quantas páginas as vendas sem nota vêm. */
     paginas: 1,
+    /** O que o escritório mandou de volta e ainda está guardado, quantas vezes cada arquivo foi aberto e a obrigação de cada guia conferida. */
+    chegou: structuredClone(R[campos.guias ?? 'guias · nada']), abriu: {}, conferiu: [],
     /** A última coisa antes de responder: nomes compridos, milhões. */
     trocar: (corpo) => corpo,
     /** O que a página do escritório tem: de que é o endereço, o link, o código e a página aberta, pelo nome da resposta. */
@@ -118,7 +172,7 @@ export function servidor(campos = {}) {
     falhas: [], atrasos: {}, pedidos: [], envios: [], outros: [], desconhecidos: [], doPresidente: [], feitos: new Map(), repetidos: 0,
     /** O que a página do escritório pediu levando o login do Regem que estava no aparelho: nunca pode ter nada. */
     comLogin: [],
-    ...Object.fromEntries(Object.entries(campos).filter(([k]) => k !== 'k')),
+    ...Object.fromEntries(Object.entries(campos).filter(([k]) => k !== 'k' && k !== 'guias')),
   };
 }
 const daCena = (S) => CENAS[S.cena] ?? {};
@@ -271,6 +325,7 @@ function daEmpresa(S, metodo, caminho, q, corpo) {
     S.doPresidente.push(`${metodo} ${caminho}`);
     throw new Recusa({ status: 403, corpo: { message: 'Só o presidente vê isto.', code: 'SO_PRESIDENTE' } });
   }
+  if (area === 'guias') return dasGuias(S, metodo, mes, acao, corpo);
   const outroMes = (area === 'mes' && metodo === 'GET' && !mes ? q.mes : mes) ?? MES;
   switch (rota) {
     case 'GET mes': {
@@ -354,6 +409,11 @@ function daPagina(S, metodo, caminho, corpo, sessao) {
       return comSessao(() => k.pagina.arquivos.filter((a) => a.id === id).map((a) => new Arquivo(a.nome))[0]);
     case 'GET tudo':
       return comSessao(() => new Arquivo('pacote-de-dezembro.zip'));
+    case 'POST guias':
+      return comSessao(() => {
+        const nome = ENTREGAS.find((n) => isDeepStrictEqual(de[n].arquivos.map((a) => a.nome), corpo.arquivos));
+        return nome && anotar(nome);
+      });
     case 'POST contato':
       if (!isDeepStrictEqual(corpo, DO_CONTATO)) throw recusa('códigos do contato');
       k.link = null;
@@ -371,6 +431,8 @@ const COMPRIDOS = [
   ['https://exemplo.invalid', `https://exemplo.invalid/${'umenderecosemondequebrar'.repeat(6)}`], ['@contabilhorizonte.exemplo', '.departamento.fiscal@escritoriodecontabilidadehorizonte.exemplo'],
   // No nome do arquivo, a loja vai sem o "Loja" (`nomesDeArquivo`, no servidor).
   ['notas-emitidas-centro.zip', 'notas-emitidas-centro-comercial-praia-grande.zip'], ['ponto-centro.pdf', 'ponto-centro-comercial-praia-grande.pdf'],
+  // Os que o escritório manda de volta.
+  ['das-12-2026', 'documento-de-arrecadacao-do-simples-nacional-da-empresa-12-2026'], ['holerites-12-2026', 'holerites_e_recibos_de_pagamento_da_equipe_inteira_12_2026'], ['foto da folha', 'IMG_20270104_090000_foto_da_folha_de_pagamento'],
 ];
 export const MILHOES = 'R$ 11.234.567,89';
 const EM_CENTAVOS = ['centavos', 'recebido', 'diferenca', 'diferencaDaNota', 'diferencaDoRecebido', 'taxaDeServico'];
@@ -383,6 +445,20 @@ export const comNomesEMilhoes = (corpo) =>
   });
 
 // ── a rede ──────────────────────────────────────────────────────────────────────────────────────────
+/** O corpo de um envio com arquivo: os campos na ordem em que foram, e de cada arquivo só o nome. */
+export function doMultipart(req) {
+  const fronteira = /boundary=(.+)$/.exec(req.headers()['content-type'] ?? '')?.[1];
+  const corpo = { ordem: [], arquivos: [] };
+  for (const parte of (req.postDataBuffer() ?? Buffer.alloc(0)).toString('latin1').split(`--${fronteira}`)) {
+    const m = /name="([^"]+)"(?:; filename="([^"]*)")?[\s\S]*?\r\n\r\n([\s\S]*)\r\n$/.exec(parte);
+    if (!m) continue;
+    const valor = Buffer.from(m[2] ?? m[3], 'latin1').toString('utf8');
+    corpo.ordem.push(m[1]);
+    if (m[2] === undefined) corpo[m[1]] = valor;
+    else corpo.arquivos.push(valor);
+  }
+  return corpo;
+}
 const DO_PACOTE = /^\/(publico\/pacote|pacote-contador)(?=\/|$)/;
 async function atender(route, S) {
   const req = route.request();
@@ -400,7 +476,7 @@ async function atender(route, S) {
   const cabecalhos = req.headers();
   let corpo = {};
   try {
-    corpo = req.postDataJSON() ?? {};
+    corpo = /^multipart\//.test(cabecalhos['content-type'] ?? '') ? doMultipart(req) : (req.postDataJSON() ?? {});
   } catch {
     S.desconhecidos.push(`${metodo} ${caminho}: o corpo não é JSON`);
   }

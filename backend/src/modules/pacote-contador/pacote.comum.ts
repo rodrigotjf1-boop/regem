@@ -47,7 +47,8 @@ export const O_REGEM: QuemFaz = { id: null, nome: null, perfil: 'regem' };
 /** O que acontece com um mês. Cada um tem a sua frase em `pacote.meses.ts`: acontecimento novo sem frase não compila. */
 export type AcaoDoMes =
   | 'montado' | 'mandado' | 'outro_link' | 'cobrada' | 'pedido' | 'respondida' | 'mudou' | 'correcao' | 'arquivos_apagados' | 'ponto_resumido'
-  | 'abriu' | 'recebido' | 'pergunta' | 'link_parou' | 'pediu_outro_link';
+  | 'abriu' | 'recebido' | 'pergunta' | 'link_parou' | 'pediu_outro_link'
+  | 'volta_chegou' | 'volta_conferida' | 'volta_devolvida' | 'volta_reaberta' | 'volta_da_folha' | 'volta_apagada';
 /** O que acontece com a lista de quem recebe e com os ajustes, fora de um mês. */
 type AcaoDaLista = 'ajustes' | 'pessoa_nova' | 'pessoa_mudou' | 'pessoa_saiu' | 'codigos_de_novo' | 'contato_conferido' | 'contato_mudou' | 'contato_parou';
 export type Acontecimento = ({ acao: AcaoDoMes; mesId: string } | { acao: AcaoDaLista; mesId?: undefined }) & { pessoaId?: string | null; detalhe?: Record<string, unknown> };
@@ -75,7 +76,7 @@ export async function trilhaDoMes(ex: Executor, tenantId: string, mesId: string)
  * foi mexido e o id. Quem recebeu, o contato e os valores ficam em `pacote_evento`, que só o presidente lê.
  */
 export async function auditar(
-  auditoria: Pick<AuditoriaService, 'registrar'>, tenantId: string, por: QuemFaz, oQue: 'pessoa' | 'contato' | 'ajustes' | 'envio' | 'correcao' | 'link' | 'cobranca' | 'recibo' | 'pergunta' | 'pedido' | 'papel',
+  auditoria: Pick<AuditoriaService, 'registrar'>, tenantId: string, por: QuemFaz, oQue: 'pessoa' | 'contato' | 'ajustes' | 'envio' | 'correcao' | 'link' | 'cobranca' | 'recibo' | 'pergunta' | 'pedido' | 'papel' | 'volta',
   id: string | null = null, detalhe: Record<string, unknown> = {}, origem = 'web',
 ): Promise<void> {
   await auditoria.registrar({

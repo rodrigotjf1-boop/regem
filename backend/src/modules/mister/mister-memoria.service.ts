@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Opt
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { naoFicaNaMemoria } from './mister-acidente-nao-fica';
@@ -47,8 +48,8 @@ const ITEM = sql`id::text as id, colaborador_id::text as "colaboradorId", texto,
 
 /** O que a memória não guarda com as frentes ligadas: a saúde de alguém e quem se machucou. */
 const oQueNaoEntra = () => {
-  const [comPrazos, semAcidente] = [prazosDasPessoasDisponivel(), saudeESegurancaDisponivel()];
-  return { semSaude: comPrazos || semAcidente, comPrazos, semAcidente };
+  const [comPrazos, semAcidente, comPacote] = [prazosDasPessoasDisponivel(), saudeESegurancaDisponivel(), pacoteDisponivel()];
+  return { semSaude: comPrazos || semAcidente || comPacote, comPrazos, semAcidente, semOQueTem: semAcidente || comPacote };
 };
 
 @Injectable()

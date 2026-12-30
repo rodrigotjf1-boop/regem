@@ -6,12 +6,13 @@ import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { conflito, exigirPresidente, linhas, naoAchei, recusa, type Executor } from '../governo/governo.comum';
-import { AbrirDto, PerguntarDto } from './dto/pacote.dto';
+import { AbrirDto, MandarDeVoltaDto, PerguntarDto } from './dto/pacote.dto';
 import { lerAjustes } from './pacote-ajustes.service';
 import { PacoteAvulsoService, type PapelAberto, type PapelAnotado, type PapelNoLink } from './pacote-avulso.service';
 import { PacoteBaixarService, type Entrega } from './pacote-baixar.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacotePessoasService, type ConferenciaNaPagina } from './pacote-pessoas.service';
+import { PacoteVoltaService, type ArquivoMandado } from './pacote-volta.service';
 import { PacoteWhatsappService, type CodigoNaPagina } from './pacote-whatsapp.service';
 import { avisosDaPagina } from './pacote.composicao';
 import { anotar, auditar, doEscritorio, exigirDisponivel, fechou, linkVencido, naVezDaEmpresa, semCodigo } from './pacote.comum';
@@ -27,6 +28,7 @@ import {
 } from './pacote.recebimento';
 import { avisosJuntos } from './pacote.retrato';
 import { daPessoa } from './pacote.textos';
+import { ARQUIVOS_POR_VEZ, deVolta, podeMandar, resumoDaEntrega, type Entregue } from './pacote.volta';
 
 // A PÁGINA QUE O ESCRITÓRIO ABRE (PC-3, PC-4 e PC-10). Sem login: a prova é o endereço, que foi por e-mail, com o código, que vai pelo WhatsApp.
 //
@@ -46,6 +48,8 @@ export type NaPagina =
 /** `sessao` volta em cada pedido, no cabeçalho `x-pacote-sessao`. */
 export type Aberta = { sessao: string; ate: string; pagina: PaginaDoEscritorio };
 export type Anotado = { frase: string; pagina: PaginaDoEscritorio };
+/** `arquivos`: o que houve com cada um, na ordem em que foram escolhidos. */
+export type Mandado = Anotado & { arquivos: Entregue[] };
 
 type DoEndereco = {
   id: string; tenantId: string; mesId: string; pessoaId: string; empresa: string; mes: string; nome: string; cuida: Cuida; whatsapp: string; partes: ParteId[]; valeAte: string;
@@ -64,6 +68,7 @@ export class PacotePaginaService {
     private readonly baixar: PacoteBaixarService,
     private readonly auditoria: AuditoriaService,
     private readonly avulso: PacoteAvulsoService,
+    private readonly volta: PacoteVoltaService,
   ) {}
 
   // ─── Abrir ────────────────────────────────────────────────────────────────────────────
@@ -234,6 +239,26 @@ export class PacotePaginaService {
     return { frase: 'Mandado. A resposta aparece aqui.', pagina: await this.doLink(v) };
   }
 
+  /** Antes de o arquivo ser lido (`pacote.volta-envio.ts`): a página está aberta, a loja recebe por aqui e o link tem vez hoje. O papel avulso não recebe arquivo. */
+  async vezDeMandar(endereco: string, sessao: string | undefined): Promise<void> {
+    const v = await this.comSessao(endereco, sessao);
+    await this.volta.tomarAVezDeMandar(v.tenantId, v.id);
+  }
+
+  /** "Mandar à loja": as guias e os contracheques. Cada arquivo tem a sua resposta, e a loja confere antes de lançar. */
+  async mandarDeVolta(endereco: string, sessao: string | undefined, corpo: unknown, arquivos: readonly ArquivoMandado[] | undefined): Promise<Mandado> {
+    const v = await this.comSessao(endereco, sessao);
+    const { tipo } = lerPelaPorta(MandarDeVoltaDto, corpo ?? {});
+    if (!podeMandar(v.cuida, tipo)) throw recusa('Quem manda os contracheques é a pessoa que cuida da folha.', 'NAO_E_DESTA_PESSOA');
+    const L = (arquivos ?? []).filter((a) => a?.buffer);
+    if (!L.length) throw recusa('Escolha o arquivo.', 'SEM_ARQUIVO');
+    if (L.length > ARQUIVOS_POR_VEZ) throw recusa(`São até ${ARQUIVOS_POR_VEZ} arquivos por vez.`, 'ENVIO_INVALIDO');
+    const de = { tenantId: v.tenantId, mesId: v.mesId, envioId: v.id, pessoaId: v.pessoaId, nome: v.nome, cuida: v.cuida };
+    const { arquivos: foram, novos } = await this.volta.receber(de, tipo, L, (tx) => this.exigirAberto(tx, v));
+    if (novos) await this.registrar(v, 'volta', { o_que: 'chegou' });
+    return { frase: resumoDaEntrega(foram), arquivos: foram, pagina: await this.doLink(v) };
+  }
+
   async arquivo(endereco: string, sessao: string | undefined, id: string): Promise<Entrega> {
     const v = await this.comSessao(endereco, sessao);
     return this.baixar.um(v.tenantId, { id: v.mesId, mes: v.mes, empresa: v.empresa }, v.partes, id, `link:${v.id}`);
@@ -259,7 +284,7 @@ export class PacotePaginaService {
     const pessoa = q ?? lista.find((p) => p.id === pessoaId);
     if (!pessoa) throw naoAchei('Esta pessoa não está na lista de quem recebe.', 'PESSOA_NAO_ENCONTRADA');
     const base = { empresa: String(empresa?.nome ?? '').trim(), mes, pessoa: { id: pessoa.id, nome: pessoa.nome, cuida: pessoa.cuida }, valeAte: q?.envio.valeAte ?? valeAte(hojeISO(), ajustes.validade) };
-    if (!h) return this.deAgora(tenantId, base, partesDoMes(mes, ajustes).filter((p) => cuidaDe(pessoa.cuida, p)));
+    if (!h) return this.deAgora(tenantId, base, partesDoMes(mes, ajustes).filter((p) => cuidaDe(pessoa.cuida, p)), ajustes.guias);
     const partes = q?.envio.partes ?? partesDoLink(h, (await lerConteudos(this.db, tenantId, guardado!.id)).filter((c) => c.ligada).map((c) => c.id), pessoa).partes;
     return semOsIds(await this.doGuardado(tenantId, guardado!.id, base, partes, h));
   }
@@ -309,7 +334,7 @@ export class PacotePaginaService {
     return (await historicoDe(tx, v.tenantId, [v.mesId])).get(v.mesId)!;
   }
 
-  private registrar(v: DoEndereco, oQue: 'link' | 'recibo' | 'pergunta', detalhe: Record<string, unknown> = {}): Promise<void> {
+  private registrar(v: DoEndereco, oQue: 'link' | 'recibo' | 'pergunta' | 'volta', detalhe: Record<string, unknown> = {}): Promise<void> {
     return auditar(this.auditoria, v.tenantId, doEscritorio(v.nome), oQue, v.mesId, { mes: v.mes, ...detalhe }, 'pagina');
   }
 
@@ -320,8 +345,9 @@ export class PacotePaginaService {
   }
 
   private async doGuardado(tenantId: string, mesId: string, d: Base, partes: readonly ParteId[], h: Historico): Promise<PaginaDoEscritorio> {
-    const [conteudos, arquivos, perguntas] = await Promise.all([
+    const [conteudos, arquivos, perguntas, ajustes, voltas] = await Promise.all([
       lerConteudos(this.db, tenantId, mesId, PARTES.filter((p) => cuidaDe(d.pessoa.cuida, p))), lerArquivos(this.db, tenantId, mesId, partes), this.mes.perguntas(tenantId, mesId, d.pessoa.id),
+      lerAjustes(this.db, tenantId), this.volta.daPessoa(this.db, tenantId, mesId, d.pessoa.id),
     ]);
     const suas = conteudos.filter((c) => partes.includes(c.id));
     /** Quando esta parte foi ao escritório pela primeira vez: o arquivo feito depois disso é outro. */
@@ -330,18 +356,19 @@ export class PacotePaginaService {
       empresa: d.empresa, mes: d.mes, nome: d.pessoa.nome, valeAte: d.valeAte, hoje: hojeISO(),
       partes: suas.map((c) => ({ id: c.id, faltas: c.conteudo.faltas, seApagou: arquivos.some((a) => a.parte === c.id && a.apagado) })),
       semLigar: conteudos.filter((c) => !c.ligada).map((c) => c.id), avisos: avisosJuntos(suas), quem: quemRecebeu(h).find((q) => q.id === d.pessoa.id) ?? null, mudancas: h.mudancas, perguntas,
+      deVolta: ajustes.guias ? deVolta(d.mes, d.pessoa.cuida, voltas) : null,
       arquivos: arquivos.filter((a) => !a.apagado).map((a) => ({
         id: a.id, parte: PARTE[a.parte].nome, nome: a.nome, detalhe: a.detalhe, bytes: a.bytes, refeitoEm: a.feitoEm.getTime() > foiEm(a.parte) ? a.feitoEm.toISOString() : null,
       })),
     });
   }
 
-  private async deAgora(tenantId: string, d: Base, partes: readonly ParteId[]): Promise<PaginaDoEscritorio> {
+  private async deAgora(tenantId: string, d: Base, partes: readonly ParteId[], recebeGuias: boolean): Promise<PaginaDoEscritorio> {
     const { lido, compostas } = await this.mes.aoVivo({ tenantId, mes: d.mes, partes });
     const vao = compostas.filter((c) => c.ligada);
     return paginaDoEscritorio({
       empresa: d.empresa, mes: d.mes, nome: d.pessoa.nome, valeAte: d.valeAte, hoje: hojeISO(), partes: vao, semLigar: compostas.filter((c) => !c.ligada).map((c) => c.id),
-      avisos: avisosDaPagina(lido.fatos, d.pessoa.cuida, lido.recorte), quem: null, mudancas: [], perguntas: [],
+      avisos: avisosDaPagina(lido.fatos, d.pessoa.cuida, lido.recorte), quem: null, mudancas: [], perguntas: [], deVolta: recebeGuias ? deVolta(d.mes, d.pessoa.cuida, []) : null,
       arquivos: vao.flatMap((c) => c.arquivos.map((a) => ({ id: null, parte: PARTE[c.id].nome, nome: a.nome, detalhe: a.detalhe, bytes: null, refeitoEm: null }))),
     });
   }

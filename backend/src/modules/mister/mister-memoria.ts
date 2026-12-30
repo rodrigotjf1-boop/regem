@@ -67,9 +67,9 @@ export const falaDeSaude = (texto: string): boolean => SAUDE_DE_ALGUEM.test(text
  * Confere a anotação antes de gravar: o texto limpo, ou o motivo da recusa. A mesma conferência vale para a tela e para
  * a conversa (a ferramenta `lembrar`). `semSaude`: os prazos das pessoas, ou a saúde e segurança, estão ligados; sem os prazos
  * (`comPrazos` falso), a recusa não manda a pessoa à tela deles. `semAcidente`: a saúde e segurança está ligada, e
- * também não fica o que alguém tem, o que tomou nem o que o médico disse.
+ * também não fica o que alguém tem, o que tomou nem o que o médico disse. `semOQueTem`: isso não fica, com ela ou sem ela.
  */
-export function conferirMemoria(v: unknown, { semSaude = false, comPrazos = true, semAcidente = false } = {}): { texto: string } | { erro: string } {
+export function conferirMemoria(v: unknown, { semSaude = false, comPrazos = true, semAcidente = false, semOQueTem = semAcidente } = {}): { texto: string } | { erro: string } {
   const texto = textoDaMemoria(v);
   if (!texto) return { erro: RECUSAS_DA_MEMORIA.vazio };
   if (texto.length > TEXTO_DA_MEMORIA_MAX) return { erro: RECUSAS_DA_MEMORIA.longo };
@@ -78,7 +78,7 @@ export function conferirMemoria(v: unknown, { semSaude = false, comPrazos = true
   if (VALOR.test(texto)) return { erro: RECUSAS_DA_MEMORIA.valor };
   if (LINK.test(texto)) return { erro: RECUSAS_DA_MEMORIA.link };
   if (EMAIL.test(texto) || DADO_DE_PESSOA.test(texto) || temCnpjComLetrasNoTexto(texto)) return { erro: RECUSAS_DA_MEMORIA.pessoa };
-  if (semSaude && (falaDeSaude(texto) || (semAcidente && dizOQueAPessoaTem(texto)))) return { erro: comPrazos ? RECUSAS_DA_MEMORIA.saude : RECUSAS_DA_MEMORIA.saudeSemPrazos };
+  if (semSaude && (falaDeSaude(texto) || (semOQueTem && dizOQueAPessoaTem(texto)))) return { erro: comPrazos ? RECUSAS_DA_MEMORIA.saude : RECUSAS_DA_MEMORIA.saudeSemPrazos };
   if (semAcidente && contaUmAcidente(texto)) return { erro: RECUSAS_DA_MEMORIA.acidente };
   return { texto };
 }

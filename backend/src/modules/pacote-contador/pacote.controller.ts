@@ -11,6 +11,7 @@ import { CloudOnly } from '../../common/cloud-only.decorator';
 import { PacoteAjustesService } from './pacote-ajustes.service';
 import { PacoteCorrecaoService } from './pacote-correcao.service';
 import { PacoteEnvioService } from './pacote-envio.service';
+import { PacoteGuiasService } from './pacote-guias.service';
 import { PacoteLojaService } from './pacote-loja.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacoteMesesService } from './pacote-meses.service';
@@ -46,6 +47,7 @@ export class PacoteController {
     private readonly pagina: PacotePaginaService,
     private readonly pessoas: PacotePessoasService,
     private readonly ajustesDaEmpresa: PacoteAjustesService,
+    private readonly guias: PacoteGuiasService,
   ) {}
 
   // A leitura leve da aba (sem banco): ela só aparece com a chave ligada neste ambiente.
@@ -153,6 +155,60 @@ export class PacoteController {
   @Header('Cache-Control', 'no-store')
   porDentro(@CurrentUser() user: AuthUser, @Param('mes') mes: string) {
     return this.meses.porDentro(user, mes);
+  }
+
+  // ─── O que o escritório mandou de volta (P4) ───────────────────────────────────────
+
+  // As guias que esperam a conferência e os contracheques do mês. Sem o conteúdo de nenhum.
+  @Get('guias')
+  @Header('Cache-Control', 'no-store')
+  oQueChegou(@CurrentUser() user: AuthUser) {
+    return this.guias.lista(user);
+  }
+
+  @Get('guias/:id/arquivo')
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  async arquivoQueChegou(@CurrentUser() user: AuthUser, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return entregar(await this.guias.baixar(user, id), res);
+  }
+
+  // Abrir para conferir: a primeira vez lê a guia com a IA da empresa, uma vez por arquivo.
+  @Post('guias/:id/abrir')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  abrirGuia(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.guias.abrir(user, unidade, id);
+  }
+
+  // "Conferir e guardar": entra em Impostos e obrigações. Lançar continua lá, com o PIN.
+  @Post('guias/:id/conferir')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  conferirGuia(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.guias.conferir(user, unidade, id, dto);
+  }
+
+  @Post('guias/:id/devolver')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  devolverGuia(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.guias.devolver(user, id, dto);
+  }
+
+  // Veio como guia e é da folha: passa para os contracheques, sem outra leitura.
+  @Post('guias/:id/da-folha')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  guardarNaFolha(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.guias.guardarNaFolha(user, id, dto);
+  }
+
+  @Post('guias/:id/reabrir')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  reabrirGuia(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.guias.reabrir(user, id, dto);
   }
 
   // ─── Os ajustes e quem recebe ─────────────────────────────────────────────────────────────────────

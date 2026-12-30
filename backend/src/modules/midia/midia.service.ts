@@ -116,10 +116,11 @@ export class MidiaService {
   /**
    * A foto OU o PDF de um documento (a guia de imposto, o comprovante, o recibo), guardado como as fotos: na pasta da empresa, com o nome
    * opaco, e o tipo pelos bytes. É o único caminho por onde um PDF entra aqui; `upload` e o envio da loja continuam só com imagem.
+   * `limite`: só de quem já recebeu o arquivo por outra porta, com o limite dela (o que o escritório do contador manda).
    */
-  async uploadDocumento(tenantId: string, buffer?: Buffer) {
+  async uploadDocumento(tenantId: string, buffer?: Buffer, limite = LIMITE_DO_DOCUMENTO) {
     if (!buffer?.length) throw new BadRequestException('Arquivo ausente.');
-    if (buffer.length > LIMITE_DO_DOCUMENTO) throw new BadRequestException('Arquivo maior que o limite de 8 MB.');
+    if (buffer.length > limite) throw new BadRequestException(`Arquivo maior que o limite de ${Math.floor(limite / (1024 * 1024))} MB.`);
     const pdf = buffer.toString('latin1', 0, 5) === '%PDF-';
     const tipoReal = pdf ? 'application/pdf' : detectarImagem(buffer);
     if (!tipoReal) throw new BadRequestException('Arquivo não é uma foto nem um PDF. Use JPG, PNG, WEBP ou PDF.');

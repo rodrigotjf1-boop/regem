@@ -5,7 +5,7 @@ import { baixarAnexo } from '@/lib/anexo-do-servidor';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiPagina } from '@/lib/api-pacote-publico';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { abertaCom, LIMITES, soOMes, type Anotado, type AnotadoNoPapel, type NaPagina } from '@/lib/pacote-contador';
+import { abertaCom, LIMITES, soOMes, type Anotado, type AnotadoNoPapel, type Entregou, type NaPagina, type TipoDaVolta } from '@/lib/pacote-contador';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { RegemMark } from '@/components/brand/regem-mark';
@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Cartao, OCodigo, OContato, OLinkFechado, Titulo, type Recusar } from './entrada';
+import { NADA_PARA_MANDAR, type ParaMandar } from './mandar-de-volta';
 import { PaginaAberta } from './pagina-aberta';
 import { OPapel } from './papel';
 
@@ -107,6 +108,9 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
   const [perguntando, setPerguntando] = useState(false);
   const sessao = useRef<string | null>(null);
   const rascunho = useRef('');
+  /** Os arquivos escolhidos e ainda não mandados. Como o que ela escreveu, sobrevivem a uma página que fechou no meio e se abre com outro código. */
+  const [paraMandar, setParaMandar] = useState<ParaMandar>(NADA_PARA_MANDAR);
+  const [entregou, setEntregou] = useState<Entregou | null>(null);
   const ler = useRef(soAMaisNova()).current;
 
   /** A página deixou de estar aberta: a sessão sai da memória, e o que era da pessoa sai da tela. */
@@ -156,6 +160,18 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
     return () => document.removeEventListener('visibilitychange', voltou);
   }, [aberta, carregar]);
 
+  // Com um arquivo escolhido e não mandado, o navegador pergunta antes de fechar ou recarregar. Se a loja parou de receber por aqui, não há o que perder.
+  const porMandar = paraMandar.arquivos.length > 0 && !(pagina && !pagina.deVolta);
+  useEffect(() => {
+    if (!porMandar) return;
+    const saindo = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', saindo);
+    return () => window.removeEventListener('beforeunload', saindo);
+  }, [porMandar]);
+
   const recusar: Recusar = (e, padrao) => {
     const r = e instanceof ApiError ? e : null;
     // O link parou depois de a página abrir: a leitura diz em que pé ele está, e o que fazer.
@@ -174,6 +190,8 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
       void carregar();
       return null;
     }
+    // A loja desligou a volta com a página aberta: o bloco sai, e a frase diz por onde mandar.
+    if (r?.code === 'GUIAS_DESLIGADAS') void carregar();
     return handleApiError(e, padrao);
   };
   const mostrar = (r: Parameters<typeof abertaCom>[0]) => {
@@ -197,6 +215,20 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
     toast.success(r.frase, 6000);
   };
   const confirmar = () => void fazer('recebi', (s) => apiPagina.recebi(endereco, s), anotou, 'Não consegui anotar agora. Toque de novo: não conta duas vezes.');
+
+  const mandarDeVolta = (tipo: TipoDaVolta, arquivos: readonly File[]) => {
+    setEntregou(null);
+    void fazer(
+      'mandar',
+      (s) => apiPagina.mandarDeVolta(endereco, s, tipo, arquivos),
+      (r) => {
+        mostrar(r);
+        setParaMandar(NADA_PARA_MANDAR);
+        setEntregou(r);
+      },
+      'Não consegui mandar agora. Toque de novo: o que já chegou não entra duas vezes.',
+    );
+  };
 
   const deQuem = pagina ?? papel ?? v;
   const empresa = tela.tipo === 'conferido' ? tela.empresa : deQuem && 'empresa' in deQuem ? deQuem.empresa : '';
@@ -280,6 +312,15 @@ export function PaginaDoEscritorioPublica({ endereco }: { endereco: string }) {
                 aoLer: () => {
                   setOcupado('ler');
                   void carregar();
+                },
+                deVolta: {
+                  escolha: paraMandar,
+                  aoEscolher: (escolha) => {
+                    setEntregou(null);
+                    setParaMandar(escolha);
+                  },
+                  entregou,
+                  aoMandar: mandarDeVolta,
                 },
               }}
             />

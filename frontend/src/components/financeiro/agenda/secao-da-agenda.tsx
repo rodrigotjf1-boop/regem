@@ -30,8 +30,10 @@ import { Filtros, FiltroBusca, FiltroSelect, ListaDados, NomeComApoio, Selo, Sit
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Falhou, useLeitura } from '../contas/leitura';
 import { TelaDeAjustes } from './ajustes-da-agenda';
+import { PedeVoceComOEscritorio } from './do-pacote';
 import { GavetaDaGuia } from './gaveta-da-guia';
 import { GavetaDaObrigacao } from './gaveta-da-obrigacao';
+import { GavetaDoEscritorio } from './gaveta-do-escritorio';
 import { GavetaDoMes } from './gaveta-do-mes';
 import type { PortaDaAgenda } from './porta';
 import { CaixaDiaADia, LembreteDoDecimo, OQueFalta, OQuePedeVoce, PerguntasDeUmaVez, QuantoGuardar } from './quadros';
@@ -50,7 +52,7 @@ type Estado =
   | { tipo: 'erro'; msg: string }
   /** `filtro`: aquele com que a lista foi LIDA (V64). `velha`: a releitura falhou, e a lista é a de antes. */
   | { tipo: 'pronto'; dados: ListaDaAgenda; filtro: FiltroDaAgenda; velha?: string };
-type Gaveta = { qual: 'obrigacao'; id: string } | { qual: 'guia'; inicial?: ComGuia } | { qual: 'mes'; mes: string; nome: string };
+type Gaveta = { qual: 'obrigacao'; id: string } | { qual: 'guia'; inicial?: ComGuia } | { qual: 'escritorio'; id: string } | { qual: 'mes'; mes: string; nome: string };
 
 function NaoAbriu({ msg, tentar }: { msg: string; tentar: () => void }) {
   return (
@@ -87,19 +89,26 @@ function ODinheiro({ vez, aoAbrir, aoAjustes, aoSaber }: { vez: number; aoAbrir:
 }
 
 /** A aba, com a porta: enquanto ela não respondeu ou não abriu, a página não espera por ela. */
-export function AbaDaAgenda({ porta, primeira, tentar, aoVerNasContas }: {
+export function AbaDaAgenda({ porta, primeira, tentar, comPacote, aoVerNasContas }: {
   porta: PortaDaAgenda;
   /** A lista que a porta já leu, uma vez só. */
   primeira: () => ListaDaAgenda | null;
   tentar: () => void;
+  /** O pacote do contador está ligado e quem olha é o presidente: as guias que o escritório manda pela página dele se conferem aqui. */
+  comPacote: boolean;
   aoVerNasContas: (contaId: string | null) => void;
 }) {
   if (porta.tipo === 'erro') return <NaoAbriu msg={porta.msg} tentar={tentar} />;
   if (porta.tipo !== 'ligada') return <Carregando />;
-  return <SecaoDaAgenda primeira={primeira} aoDesligar={tentar} aoVerNasContas={aoVerNasContas} />;
+  return <SecaoDaAgenda primeira={primeira} aoDesligar={tentar} comPacote={comPacote} aoVerNasContas={aoVerNasContas} />;
 }
 
-function SecaoDaAgenda({ primeira, aoDesligar, aoVerNasContas }: { primeira: () => ListaDaAgenda | null; aoDesligar: () => void; aoVerNasContas: (contaId: string | null) => void }) {
+function SecaoDaAgenda({ primeira, aoDesligar, comPacote, aoVerNasContas }: {
+  primeira: () => ListaDaAgenda | null;
+  aoDesligar: () => void;
+  comPacote: boolean;
+  aoVerNasContas: (contaId: string | null) => void;
+}) {
   const [estado, setEstado] = useState<Estado>(() => {
     const dados = primeira();
     return dados ? { tipo: 'pronto', dados, filtro: SEM_FILTRO } : { tipo: 'carregando' };
@@ -120,16 +129,17 @@ function SecaoDaAgenda({ primeira, aoDesligar, aoVerNasContas }: { primeira: () 
   const mudar = (campos: Partial<FiltroDaAgenda>) => setF((a) => ({ ...a, pagina: 1, ...campos }));
 
   // O link de um aviso ou de "Para você" abre `/financeiro?obrigacao=<id>` com a gaveta (a que a pessoa não vê volta como "não está aqui"),
-  // e o de outra tela, `?impostos=ajustes`.
+  // o de uma guia que o escritório mandou, `?chegou=<id>`, e o de outra tela, `?impostos=ajustes`.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    const id = q.get('obrigacao');
+    const [id, chegou] = [q.get('obrigacao'), q.get('chegou')];
     if (id && UM_ID.test(id)) setGaveta({ qual: 'obrigacao', id });
+    else if (chegou && UM_ID.test(chegou)) setGaveta({ qual: 'escritorio', id: chegou });
     else if (q.get('impostos') === 'ajustes') setAjustes(true);
   }, []);
   const limparEndereco = () => {
     const q = new URLSearchParams(window.location.search);
-    if (q.has('obrigacao') || q.has('impostos')) window.history.replaceState(null, '', window.location.pathname);
+    if (q.has('obrigacao') || q.has('chegou') || q.has('impostos')) window.history.replaceState(null, '', window.location.pathname);
   };
   const abrir = (id: string) => setGaveta({ qual: 'obrigacao', id });
   const fechar = () => {
@@ -195,6 +205,9 @@ function SecaoDaAgenda({ primeira, aoDesligar, aoVerNasContas }: { primeira: () 
       )}
       {gaveta.qual === 'guia' && conhecida && (
         <GavetaDaGuia comGuia={conhecida.comGuia} inicial={gaveta.inicial} hoje={conhecida.hoje} aoFechar={fechar} aoMudar={recarregar} aoAbrir={abrir} aoAjustes={irAosAjustes} />
+      )}
+      {gaveta.qual === 'escritorio' && conhecida && comPacote && (
+        <GavetaDoEscritorio key={gaveta.id} id={gaveta.id} comGuia={conhecida.comGuia} hoje={conhecida.hoje} aoFechar={fechar} aoMudar={recarregar} aoAbrir={abrir} aoAjustes={irAosAjustes} />
       )}
       {gaveta.qual === 'mes' && <GavetaDoMes key={gaveta.mes} mes={gaveta.mes} nome={gaveta.nome} aoFechar={fechar} aoMudar={recarregar} aoAjustes={irAosAjustes} />}
     </>
@@ -341,7 +354,9 @@ function SecaoDaAgenda({ primeira, aoDesligar, aoVerNasContas }: { primeira: () 
     <div className="space-y-4">
       {conhecida && <p className={`break-words text-sm ${texto2}`}>{conhecida.cabecalho.join(' · ')}</p>}
       {conhecida && <OQueFalta faltam={conhecida.faltam} aoAbrir={abrir} aoAjustes={irAosAjustes} />}
-      {conhecida && !vazia && <OQuePedeVoce pede={conhecida.pede} aoAbrir={abrir} />}
+      {conhecida &&
+        !vazia &&
+        (comPacote ? <PedeVoceComOEscritorio vez={vez} pede={conhecida.pede} aoAbrir={abrir} aoConferir={(id) => setGaveta({ qual: 'escritorio', id })} /> : <OQuePedeVoce pede={conhecida.pede} aoAbrir={abrir} />)}
       {conhecida && <PerguntasDeUmaVez perguntas={conhecida.perguntas} aoResponder={recarregar} />}
       {presidente && !vazia && <ODinheiro vez={vez} aoAbrir={abrir} aoAjustes={irAosAjustes} aoSaber={setNaoCobre} />}
       <TituloLista id="agenda-titulo" titulo="Impostos e obrigações" total={todas} mostrando={dados?.total ?? 0} um="obrigação" varios="obrigações" semLeitura={!dados}>

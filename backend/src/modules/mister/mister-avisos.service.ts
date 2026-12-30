@@ -155,6 +155,9 @@ import { abriuOCaso, AVISOS_DA_SAUDE, botoesDaSaude, ehAvisoDaSaude, saiuDaSaude
 import { situacoesDaSaude, situacoesDosAcidentes, type MemoriaDaSaude } from './mister-avisos-saude.leitura';
 import { botoesDosPrazos, ehAvisoDosPrazos, prazosPelaConexao, prazosPodeIrA, SAIU_DOS_PRAZOS, TIPOS_DOS_PRAZOS } from './mister-avisos-prazos';
 import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
+import { pontoVaiNoPacote } from '../pacote-contador/pacote-para-avisar.service';
+import { botoesDoPacote, ehAvisoDoPacote, pacotePelaConexao, pacotePodeIrA, SAIU_DO_PACOTE, TIPOS_DO_PACOTE } from './mister-avisos-pacote';
+import { MisterPacoteAvisosService } from './mister-pacote-avisos.service';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
@@ -310,6 +313,8 @@ const SEM_RESOLVIDO: string[] = [
   ...AVISOS_DA_SAUDE,
   // Prazos das pessoas (D5): quem anotou já viu na tela, e a data que mudou não foi "resolvida".
   ...TIPOS_DOS_PRAZOS,
+  // Pacote do contador (P5): o mês mandado, a pergunta respondida e a guia conferida saem calados. Quem fez já viu.
+  ...TIPOS_DO_PACOTE,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
   ...TIPOS_DA_AGENDA,
   // Caixa dos próximos dias (CX2): o aperto que some da previsão pode voltar com a venda de amanhã. Ninguém ouve que "se resolveu".
@@ -452,6 +457,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly lucro?: LucroParaAvisarService,
     // Caixa dos próximos dias (CX2): o aperto que vem, o juro do limite e o Registrato, pela conta da tela. Sem ele, ou desligado, nada.
     @Optional() private readonly doCaixa?: CaixaParaAvisarService,
+    // Pacote do contador (P5): o mês montado, o que mudou, o recibo, o que o escritório escreveu ou mandou, e o que falta da loja. Sem ele, ou desligado, nada.
+    @Optional() private readonly doPacote?: MisterPacoteAvisosService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -662,6 +669,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!saudePodeIrA(a, v!) || (ehAvisoDaSaude(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'ponto_gerencial')))) return false;
     // Prazos das pessoas (D5): o contrato e a gorjeta também, e o resto só a quem ainda abre a tela deles.
     if (!prazosPodeIrA(a, v!) || (ehAvisoDosPrazos(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'ponto_gerencial')))) return false;
+    // Pacote do contador (P5): o envio só ao presidente, e o que falta de uma loja só a quem é gerente dela.
+    if (!pacotePodeIrA(a, v!)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Certidões e caixas do governo (G3), também.
@@ -694,6 +703,8 @@ export class MisterAvisosService implements OnModuleInit {
               ? TEXTOS_DA_MANUTENCAO_NOS_AVISOS.saiu
             : ehAvisoDosPrazos(a.tipo)
               ? SAIU_DOS_PRAZOS
+            : ehAvisoDoPacote(a.tipo)
+              ? SAIU_DO_PACOTE
             : ehAvisoDaSaude(a.tipo)
               ? saiuDaSaude(a)
               : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
@@ -806,6 +817,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDaManutencaoNaNuvem(a.tipo)) return botoesDaManutencaoNaNuvem(a);
         // Prazos das pessoas (D5): o que a gaveta do prazo oferece e, na gorjeta, fechar o mês com o PIN.
         if (ehAvisoDosPrazos(a.tipo)) return botoesDosPrazos(a, nivel);
+        // Pacote do contador (P5): mandar com o PIN, responder, cobrar, pedir o aviso e a tela. O toque confere tudo de novo.
+        if (ehAvisoDoPacote(a.tipo)) return botoesDoPacote(a);
         // Saúde e segurança (SS4): pedir o horário à clínica, o texto a quem fez o programa, passar a tarefa da máquina e a tela.
         if (ehAvisoDaSaude(a.tipo)) return botoesDaSaude(a);
         // Conciliação (CN5): o texto para quem paga, "Reconheço", fechar o mês com o PIN e a tela.
@@ -1206,6 +1219,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 29) A segurança dos alimentos (S5; protótipo `regem-seguranca-dos-alimentos.html`): a medida, o produto recolhido, o cliente que passou
     //     mal, a regra nova do estado e o cadastro. Só com `SEGURANCA_DOS_ALIMENTOS` ligada; a leitura que falha não fecha o que está aberto.
     if (this.daCozinha) fora.push(...(await this.daCozinha.situacoes(soEmpresas, agora)));
+    // 30) O pacote do contador (P5; protótipo `regem-pacote-do-contador.html`): o mês montado e, ao gerente, o que falta da loja dele; depois do envio, o que mudou,
+    //     o recibo e o que o escritório escreveu ou mandou. Só com `PACOTE_DO_CONTADOR` ligada; a leitura que falha não fecha o que está aberto.
+    if (this.doPacote) fora.push(...(await this.doPacote.situacoes(soEmpresas, agora)));
     return fora;
   }
 
@@ -1811,7 +1827,10 @@ export class MisterAvisosService implements OnModuleInit {
     const comSecullum = await this.empresasComSecullumNoMes(so, competencia);
     const doRegem = new Map(fechamentos.map((f) => [String(f.tenantId), f]));
     const fora: Situacao[] = [];
-    for (const tenantId of new Set([...doRegem.keys(), ...comSecullum.keys()])) {
+    const todas = [...new Set([...doRegem.keys(), ...comSecullum.keys()])];
+    // Pacote do contador (P5): onde o ponto do mês vai no pacote, o arquivo não vai à parte.
+    const noPacote = await pontoVaiNoPacote(this.db, todas);
+    for (const tenantId of todas.filter((t) => !noPacote.has(t))) {
       const f = doRegem.get(tenantId);
       const s = comSecullum.get(tenantId);
       const fechamento: FechamentoDoMes | null = f
@@ -2603,6 +2622,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DAS_COMPRAS,
         ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR, ...AVISOS_DOS_DADOS,
         ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA, ...TIPOS_DOS_PRAZOS,
+        // Pacote do contador (P5): também — o envio é só do presidente, e o nome de quem escreveu vem de fora.
+        ...TIPOS_DO_PACOTE,
         // Caixa dos próximos dias (CX2): também — o saldo do banco é só dele.
         ...TIPOS_DO_CAIXA,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
@@ -2741,6 +2762,7 @@ export class MisterAvisosService implements OnModuleInit {
       saudePodeIrA(a, l) &&
       !abriuOCaso(a, fase, l.colaboradorId) &&
       prazosPodeIrA(a, l) &&
+      pacotePodeIrA(a, l) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       caixaPodeIrA(a, l.nivel) &&
@@ -2754,7 +2776,8 @@ export class MisterAvisosService implements OnModuleInit {
       let jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && jaSabe(l));
       if (papel === 'gerente' && !quem.length && !jaViu) {
         const barrado = ehAvisoDoMarketing(a.tipo) && !gerenteVeOMarketing && ligados.some((l) => l.nivel === 'gerente' && daLoja(l));
-        quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l) && !jaSabe(l));
+        // O que falta da loja (P5) não sobe: o presidente já lê o mesmo no aviso do pacote.
+        quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l) && pacotePodeIrA(a, l) && !jaSabe(l));
         jaViu = !quem.length && ligados.some((l) => l.nivel === 'presidente' && jaSabe(l));
         motivo = barrado ? 'gerente_sem_o_marketing_foi_ao_presidente' : 'sem_gerente_ligado_foi_ao_presidente';
       }
@@ -2846,7 +2869,7 @@ export class MisterAvisosService implements OnModuleInit {
           ? saudePelaConexao(a, { texto: paraEsta, botoes: doAviso }, semJanela)
           : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : cozinhaPelaConexao(a, manutencaoSemPergunta(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela);
+          : cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

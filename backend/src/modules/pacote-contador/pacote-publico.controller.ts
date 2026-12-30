@@ -1,15 +1,14 @@
-import { applyDecorators, Body, Controller, Get, Header, Headers, HttpCode, Param, Post, Res } from '@nestjs/common';
+import { applyDecorators, Body, Controller, Get, Header, Headers, HttpCode, Param, Post, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { PacotePaginaService } from './pacote-pagina.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { entregar } from './pacote.entrega';
+import { ENVIO_DAS_GUIAS, PodeMandarDeVolta, SESSAO } from './pacote.volta-envio';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** A sessão que o código abriu. Vai no cabeçalho: no endereço ela iria parar em histórico, em log e em quem recebesse o link adiante. */
-const SESSAO = 'x-pacote-sessao';
 /** Por minuto e por IP. O teto de cada link (tentativas, códigos, aberturas, vagas de baixar) é o do serviço, contado no banco. */
 const porMinuto = (limit: number) => Throttle({ default: { ttl: 60000, limit } });
 /** O que esta página responde não fica guardado no caminho, não leva o endereço a outro site e não entra em busca. */
@@ -73,6 +72,17 @@ export class PacotePublicoController {
   @porMinuto(5)
   perguntar(@Param('endereco') endereco: string, @Body() corpo: any, @Headers(SESSAO) sessao?: string) {
     return this.pagina.perguntar(endereco, sessao, corpo);
+  }
+
+  // As guias e os contracheques que voltam. A guarda confere a sessão, a loja e a vez do dia ANTES de o arquivo ser lido.
+  @Post(':endereco/guias')
+  @HttpCode(200)
+  @SoDaPagina()
+  @porMinuto(6)
+  @UseGuards(PodeMandarDeVolta)
+  @UseInterceptors(...ENVIO_DAS_GUIAS)
+  mandarDeVolta(@Param('endereco') endereco: string, @Body() corpo: any, @UploadedFiles() arquivos: any[], @Headers(SESSAO) sessao?: string) {
+    return this.pagina.mandarDeVolta(endereco, sessao, corpo, arquivos);
   }
 
   @Get(':endereco/arquivos/:id')
