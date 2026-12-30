@@ -5285,6 +5285,130 @@ export const conabLeitura = pgTable('conab_leitura', {
   ufs: text('ufs').array().notNull().default([]),
 });
 
+// O caixa dos próximos dias (mig 648, só nuvem): o que a pessoa disse. A conta sai sempre da mesma função, e não fica guardada.
+export const caixaDiasAjuste = pgTable('caixa_dias_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  dias: smallint('dias').notNull().default(90), // 30 | 60 | 90
+  avisarAntes: smallint('avisar_antes').notNull().default(10), // 7 | 10 | 15
+  minimoCentavos: bigint('minimo_centavos', { mode: 'number' }).notNull().default(300000),
+  soSeFaltarCentavos: bigint('so_se_faltar_centavos', { mode: 'number' }).notNull().default(300000), // 300000 | 500000 | 1000000
+  costume: boolean('costume').notNull().default(true),
+  perguntarRetirada: boolean('perguntar_retirada').notNull().default(true),
+  avisarJuro: boolean('avisar_juro').notNull().default(true),
+  lembrarRegistrato: boolean('lembrar_registrato').notNull().default(true),
+  registratoEm: date('registrato_em'),
+  registratoPor: uuid('registrato_por'),
+  registratoPorNome: text('registrato_por_nome'),
+  protegeEm: date('protege_em'),
+  protegePor: uuid('protege_por'),
+  protegePorNome: text('protege_por_nome'),
+  versao: integer('versao').notNull().default(1),
+  mudadoPor: uuid('mudado_por'),
+  mudadoPorNome: text('mudado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const caixaDiasSaldo = pgTable('caixa_dias_saldo', {
+  id: uuid('id').primaryKey(), // nasce na tela
+  ordem: bigint('ordem', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  centavos: bigint('centavos', { mode: 'number' }).notNull(),
+  dia: date('dia').notNull(),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const caixaDiasPrevisao = pgTable(
+  'caixa_dias_previsao',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    feitaEm: date('feita_em').notNull(),
+    saldoEm: date('saldo_em').notNull(),
+    saldoDe: text('saldo_de').notNull(), // extrato | digitado
+    saldos: bigint('saldos', { mode: 'number' }).array().notNull(), // o fim de cada dia, a partir de `feita_em`
+    criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.feitaEm] }) }),
+);
+
+export const caixaDiasData = pgTable('caixa_dias_data', {
+  id: uuid('id').primaryKey(), // nasce na tela
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }),
+  chave: text('chave').notNull(),
+  deOnde: text('de_onde').notNull(), // lancada | recorrente | todo_mes | costume | pedido
+  nome: text('nome').notNull(),
+  fornecedorId: uuid('fornecedor_id'),
+  de: date('de').notNull(),
+  para: date('para').notNull(),
+  centavos: bigint('centavos', { mode: 'number' }).notNull(),
+  totalCentavos: bigint('total_centavos', { mode: 'number' }).notNull(),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  desfeitaEm: timestamp('desfeita_em', { withTimezone: true }),
+  desfeitaPor: uuid('desfeita_por'),
+  desfeitaPorNome: text('desfeita_por_nome'),
+});
+
+export const caixaDiasProposta = pgTable('caixa_dias_proposta', {
+  id: uuid('id').primaryKey(), // nasce na tela
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  deQuem: text('de_quem').notNull(),
+  valorCentavos: bigint('valor_centavos', { mode: 'number' }).notNull(),
+  vezes: smallint('vezes').notNull(),
+  juroMesMilesimos: integer('juro_mes_milesimos').notNull(), // 2300 = 2,30% ao mês
+  seguroCentavos: bigint('seguro_centavos', { mode: 'number' }), // nulo = não veio na proposta
+  tarifaCentavos: bigint('tarifa_centavos', { mode: 'number' }),
+  impostoCentavos: bigint('imposto_centavos', { mode: 'number' }),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  tiradaEm: timestamp('tirada_em', { withTimezone: true }),
+  tiradaPor: uuid('tirada_por'),
+  tiradaPorNome: text('tirada_por_nome'),
+});
+
+export const caixaDiasRetirada = pgTable('caixa_dias_retirada', {
+  lancamentoId: uuid('lancamento_id').primaryKey(), // banco_lancamento
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  oQueE: text('o_que_e').notNull(), // pro_labore | lucro | adiantamento | conta_da_empresa
+  quemId: uuid('quem_id').references(() => colaborador.id, { onDelete: 'set null' }),
+  quem: text('quem'),
+  versao: integer('versao').notNull().default(1),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Os juros para empresas que o Banco Central publica: dado público, igual para todas (sem `tenant_id`).
+export const bcJuro = pgTable('bc_juro', {
+  tipo: text('tipo').primaryKey(), // antecipar | giro | garantida | especial
+  codigo: text('codigo').notNull(),
+  de: date('de'),
+  ate: date('ate'),
+  anoCentesimos: integer('ano_centesimos'), // 1646 = 16,46% ao ano
+  bancos: integer('bancos'),
+  lidaEm: timestamp('lida_em', { withTimezone: true }),
+  tentouEm: timestamp('tentou_em', { withTimezone: true }),
+  erro: text('erro'),
+});
+
 // ===== O lucro de cada prato (mig 645, @cloud-only; protótipo `mockups/regem-lucro-do-prato-e-taxas.html`) =====
 // O preço, o custo, as taxas e as vendas não se copiam: a conta sai deles na hora (`modules/lucro-do-prato`). `prato` é o id do produto, ou
 // `produto:variação`. O que cada tabela guarda está no cabeçalho da migration.

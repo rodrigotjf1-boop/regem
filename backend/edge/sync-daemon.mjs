@@ -4678,6 +4678,15 @@ const SO_NUVEM = new Set([
   'caso_de_luz',
   'caso_de_luz_passo',
   'manutencao_foto_da_conversa',
+  // O caixa dos próximos dias e o custo do dinheiro (mig 648, @cloud-only): os ajustes, o saldo digitado, a previsão guardada de cada dia, a data
+  // combinada, as propostas de crédito, o que é cada retirada de sócio e os juros do Banco Central. Só o presidente vê, e só na nuvem.
+  'caixa_dias_ajuste',
+  'caixa_dias_saldo',
+  'caixa_dias_previsao',
+  'caixa_dias_data',
+  'caixa_dias_proposta',
+  'caixa_dias_retirada',
+  'bc_juro',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

@@ -138,6 +138,15 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://portaldeinformacoes.conab.gov.br',
   },
   {
+    // O juro de cada tipo de crédito em Financeiro › Quanto custa o dinheiro (fase CX2, mig 648): dado aberto, sem chave. Nasce desligado
+    // (`CAIXA_90_DIAS=1`). O formato é conferido a cada leitura: se mudar, o juro guardado continua com a semana dele, e some da tela com 60 dias.
+    id: 'bc-taxa-de-juros',
+    nome: 'Banco Central · taxas de juros por instituição',
+    tipo: 'plataforma',
+    usamos: 'a lista pública das taxas para empresa (ConsultaUnificada do serviço taxaJuros), quatro tipos de crédito, lidos uma vez por dia para o Regem inteiro — só leitura',
+    base: 'https://olinda.bcb.gov.br',
+  },
+  {
     // O reajuste do ano em Gestão do catálogo › Lucro de cada prato (mig 645): a tabela pública 7060, sem chave. Nasce desligado
     // (`LUCRO_DO_PRATO=1`). O formato é conferido a cada leitura: se mudar, o número guardado continua com o mês dele.
     id: 'ibge',

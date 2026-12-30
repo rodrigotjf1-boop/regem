@@ -209,6 +209,8 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'obrigacao_caixa',
       'obrigacao_decimo',
       'obrigacao_pedido',
+      // Caixa dos próximos dias, CX2 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAIXA_90_DIAS`.
+      'caixa_dias',
       // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.
       'governo_certidao',
       'governo_caixa',

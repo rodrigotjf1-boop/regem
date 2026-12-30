@@ -27740,7 +27740,14 @@
         ],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -48628,6 +48635,283 @@
         },
         "tags": [
           "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias": {
+      "get": {
+        "operationId": "Caixa90DiasController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/apoio": {
+      "get": {
+        "operationId": "Caixa90DiasController_apoio",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/credito": {
+      "get": {
+        "operationId": "Caixa90DiasController_credito",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/previsao": {
+      "get": {
+        "operationId": "Caixa90DiasController_previsao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/ajustes": {
+      "get": {
+        "operationId": "Caixa90DiasController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      },
+      "put": {
+        "operationId": "Caixa90DiasController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/saldo": {
+      "post": {
+        "operationId": "Caixa90DiasController_dizerSaldo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/mudancas": {
+      "post": {
+        "operationId": "Caixa90DiasController_mudarData",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/mudancas/{id}/desfazer": {
+      "post": {
+        "operationId": "Caixa90DiasController_desfazerData",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/propostas": {
+      "post": {
+        "operationId": "Caixa90DiasController_porProposta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/propostas/{id}/tirar": {
+      "post": {
+        "operationId": "Caixa90DiasController_tirarProposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/retiradas/{id}": {
+      "post": {
+        "operationId": "Caixa90DiasController_dizerRetirada",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
+        ]
+      }
+    },
+    "/api/v1/caixa-90-dias/lembretes": {
+      "post": {
+        "operationId": "Caixa90DiasController_lembrete",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa90Dias"
         ]
       }
     },

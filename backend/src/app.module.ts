@@ -135,6 +135,7 @@ import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module'
 import { FiscalizacaoModule } from './modules/fiscalizacao/fiscalizacao.module';
 import { ManutencaoNuvemModule } from './modules/manutencao-nuvem/manutencao-nuvem.module';
 import { AgendaObrigacoesModule } from './modules/agenda-obrigacoes/agenda-obrigacoes.module';
+import { Caixa90DiasModule } from './modules/caixa-90-dias/caixa-90-dias.module';
 import { PacoteContadorModule } from './modules/pacote-contador/pacote-contador.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
@@ -237,6 +238,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Financeiro › Impostos e obrigações (fase O1, mig 620): o que a empresa deve e quando, a guia e o mês que o contador confere —
       // tabelas só da nuvem; nasce desligada (`AGENDA_OBRIGACOES`).
       AgendaObrigacoesModule,
+      // Financeiro › Contas a pagar › Caixa dos próximos dias (fases CX1 e CX2, mig 648): o caixa de 90 dias, o "E se…", as propostas de crédito e as
+      // retiradas dos sócios — tabelas só da nuvem; nasce desligado (`CAIXA_90_DIAS`).
+      Caixa90DiasModule,
       // Financeiro › Pacote do contador (fase P1, mig 631): o mês em 11 partes, o envio com o PIN e a página do escritório (`/k/`) —
       // tabelas só da nuvem; nasce desligado (`PACOTE_DO_CONTADOR`).
       PacoteContadorModule,

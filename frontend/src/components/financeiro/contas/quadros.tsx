@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card';
 import { texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
+import { Frase } from '../caixa/pecas';
 import { Falhou, useLeitura } from './leitura';
 import { BOTAO_DO_PE } from './pecas';
 
@@ -42,7 +43,7 @@ export function OQuePagaPrimeiro({ vez, aoAbrir }: { vez: number; aoAbrir: (id: 
       {l.tipo === 'ok' && (
         <>
           {l.velha && <Falhou msg={`${l.velha} O quadro é o da leitura de antes.`} tentar={carregar} />}
-          <p className={`break-words text-sm ${texto2}`}>{l.v.frase}</p>
+          <p className={`break-words text-sm ${texto2}`}><Frase>{l.v.frase}</Frase></p>
           {l.v.contas.length > 0 && (
             <ol className="space-y-1">
               {l.v.contas.slice(0, todas ? undefined : PRIMEIRAS).map((c) => (

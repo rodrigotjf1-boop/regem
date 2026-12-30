@@ -1,6 +1,7 @@
 import { somarDias } from '../../common/data';
 import type { LeituraDoCaixa } from '../mister/mister-caixa-banco';
 import { EMPRESA, idDaObrigacao, regimeDaEmpresa } from './agenda.regras';
+import { janelaDaAgenda } from './base-da-agenda.service';
 import type { Cadastro, EmpresaDaAgenda, LojaDaAgenda } from './cadastro-da-agenda';
 import { comoSeFazOCaixa, oQueOExtratoDiz, pareceSer, saidasDoCaixa, type ContaNoCaixa, type Titulo } from './caixa-da-agenda';
 import type { Obrigacao } from './obrigacao-da-agenda';
@@ -190,6 +191,25 @@ describe('cada coisa uma vez só', () => {
       'Os impostos da empresa não estão nesta agenda, e ficam fora da conta.',
       'Ninguém da empresa está de carteira assinada no cadastro: a conta não tem salário.',
     ]);
+  });
+
+  it('diz de que conta a pagar veio cada saída, e outra tela chama a agenda pelo nome dela', () => {
+    const [folha, aluguel] = [titulo('Salários', '2027-01-07', 29_000_00), titulo('Aluguel', '2027-01-10', 5_000_00)];
+    const o = { hoje: HOJE, ate: ATE, cadastro: UMA, obrigacoes: [salario(31_000_00, { estimado: true }), da('das', 9_000_00)], contas: [conta()], abertos: [folha, aluguel], pagos: [titulo('Gás', HOJE, 1_00)] };
+    const r = saidasDoCaixa(o);
+    expect(r.saidas.map((s) => [s.nome, r.daConta.get(s)?.nome ?? null])).toEqual([['Salários', 'Salários'], ['DAS de dezembro', null], ['Aluguel', 'Aluguel'], ['Gás', 'Gás']]);
+    const normal = empresa([LOJAS[0]], { regime: regimeDaEmpresa([3]), empregados: 0 });
+    const deFora = saidasDoCaixa({
+      ...o, obrigacoes: [salario(30_000_00)], cadastro: { lojas: [LOJAS[0]], empresas: [normal] },
+      fala: { de: 'da agenda de impostos', em: 'na agenda de impostos', nasContas: 'em Contas a pagar', naAgenda: 'na agenda', semRegime: () => 'Sem os impostos.', semGente: null },
+    });
+    expect(deFora.avisos).toEqual(['A conta "Salários" parece ser Salário de dezembro: contei uma vez só, pelo valor da agenda de impostos.', 'Sem os impostos.']);
+  });
+
+  it('as de todo mês vão até o fim do mês que vem; o caixa de 90 dias as pede até mais longe', () => {
+    expect(janelaDaAgenda('2026-12-10', HOJE)).toEqual({ de: '2026-12-10', ateDoMes: '2027-01-31', ateDoAno: '2027-12-31' });
+    expect(janelaDaAgenda('2026-12-10', HOJE, 30)).toEqual(janelaDaAgenda('2026-12-10', HOJE));
+    expect(janelaDaAgenda('2026-12-10', HOJE, 90)).toEqual({ de: '2026-12-10', ateDoMes: '2027-03-23', ateDoAno: '2027-12-31' });
   });
 
   it('a tela diz de onde sai cada número', () => {

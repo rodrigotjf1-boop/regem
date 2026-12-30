@@ -8,6 +8,8 @@ import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { usePortaDaAgenda } from '@/components/financeiro/agenda/porta';
 import { AbaDaAgenda } from '@/components/financeiro/agenda/secao-da-agenda';
+import { BlocoDoCaixa } from '@/components/financeiro/caixa/bloco-do-caixa';
+import { usePortaDoCaixa } from '@/components/financeiro/caixa/porta';
 import { FormasPagamentoCard } from '@/components/financeiro/formas-pagamento-card';
 import { GavetaDaConta } from '@/components/financeiro/contas/gaveta-da-conta';
 import { usePortaDasContas } from '@/components/financeiro/contas/porta';
@@ -21,7 +23,7 @@ import { Partes } from '@/components/ui/partes';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
 import { lerValorDigitado } from '@/lib/valor-digitado';
-import type { ListaDeContas } from '@/lib/contas-a-pagar';
+import { diaBr, type ListaDeContas } from '@/lib/contas-a-pagar';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { janelaLida, opcoesDaJanela, podeSalvarJanela, situacaoDaJanela, JANELA_PADRAO } from '@/lib/janela-do-espelho';
 import { chavesAteDarCerto } from '@/lib/intencao-do-caixa';
@@ -80,6 +82,8 @@ export default function FinanceiroPage() {
   // A agenda de impostos pergunta junto, e a página não espera por ela: desligada, tudo continua como é hoje.
   const agenda = usePortaDaAgenda(isPresidente === true);
   const pacote = usePortaDoPacote(doPacote === true);
+  // O caixa dos próximos dias toma o lugar do fluxo de 30 dias. Desligado, o fluxo continua onde está.
+  const caixa = usePortaDoCaixa(isPresidente === true);
   // Com ela, quem não tem "Ver valores em R$" fica só com a lista das contas a pagar, que já vem do servidor sem os valores; e o
   // gerente vê só os recebidos: as contas pagas de aluguel e de seguro são do presidente.
   const comValores = porta.tipo === 'desligada' || presidente || verValores;
@@ -396,8 +400,10 @@ export default function FinanceiroPage() {
 
       {erro && (!ligada || filtro === 'pagar') && <p className="text-destructive">{erro}</p>}
 
+      <BlocoDoCaixa porta={caixa.porta} tentar={caixa.tentar} />
+
       {/* Fluxo de caixa projetado (H2) */}
-      {fluxo && fluxo.projecao?.length > 0 && (
+      {caixa.porta.tipo === 'desligada' && fluxo && fluxo.projecao?.length > 0 && (
         <ResponsiveTable<any>
           caption="Projeção de caixa por vencimento"
           title="Fluxo de caixa projetado"
@@ -522,7 +528,7 @@ export default function FinanceiroPage() {
             if (r?.proximaMantida?.aviso) toast.info(r.proximaMantida.aviso);
             else if (r?.proximaCancelada) toast.success('A conta não repete mais — a próxima da série, que ainda não tinha baixa, saiu junto.');
             // Religou a recorrência (FIN-R4-05): a próxima que o "Não repete" tinha tirado voltou.
-            else if (r?.proximaReaberta) toast.success(`A conta voltou a repetir — a próxima (vence ${r.proximaReaberta.vencimento}) voltou para a lista.`);
+            else if (r?.proximaReaberta) toast.success(`A conta voltou a repetir — a próxima (vence ${diaBr(String(r.proximaReaberta.vencimento))}) voltou para a lista.`);
           } else {
             try {
               await api.criarTitulo({ ...body, chave: chaveDoCadastro.current });
@@ -571,10 +577,10 @@ export default function FinanceiroPage() {
         </Card>
       )}
       {listaDaAba?.map((t) => (
-        <Card key={t.id} className="flex items-center gap-3 p-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <p className="font-medium">{t.descricao}</p>
+        <Card key={t.id} className="flex flex-wrap items-center justify-end gap-3 p-4">
+          <div className="min-w-0 flex-1 basis-56">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-0 break-words font-medium">{t.descricao}</p>
               {t.categoria && (
                 <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-muted-foreground">
                   {t.categoria}
@@ -588,12 +594,12 @@ export default function FinanceiroPage() {
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {t.fornecedorNome ? `${t.fornecedorNome} · ` : ''}
-              {t.vencimento ? `vence ${t.vencimento}` : 'sem vencimento'}
+              {t.vencimento ? `vence ${diaBr(t.vencimento)}` : 'sem vencimento'}
               {t.origem === 'recebimento' ? ' · do recebimento' : t.origem === 'compra' ? ' · da compra' : ''}
             </p>
           </div>
           <p
-            className="font-mono text-sm font-bold"
+            className="whitespace-nowrap font-mono text-sm font-bold"
             style={{ color: t.tipo === 'pagar' ? 'hsl(var(--warn))' : 'hsl(var(--ok))' }}
           >
             {brl(t.status === 'aberto' && t.saldo != null ? Number(t.saldo) : Number(t.valor))}

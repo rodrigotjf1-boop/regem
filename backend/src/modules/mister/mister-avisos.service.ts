@@ -158,6 +158,9 @@ import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
+import { CaixaParaAvisarService } from '../caixa-90-dias/caixa-para-avisar.service';
+import { caixaPodeIrA, TIPOS_DO_CAIXA } from './mister-avisos-caixa';
+import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
 import { TEXTOS_DO_PAPEL } from './mister-leitor';
 import { MisterLeitorCaixaService } from './mister-leitor-caixa.service';
 import {
@@ -309,6 +312,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DOS_PRAZOS,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
   ...TIPOS_DA_AGENDA,
+  // Caixa dos próximos dias (CX2): o aperto que some da previsão pode voltar com a venda de amanhã. Ninguém ouve que "se resolveu".
+  ...TIPOS_DO_CAIXA,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
   ...TIPOS_DE_NOTA_DE_COMPRA,
   // Conciliação (CN5): o que caiu, o que a pessoa respondeu e o mês fechado também — quem respondeu já viu na hora.
@@ -445,6 +450,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly daCozinha?: MisterCozinhaAvisosService,
     // Lucro de cada prato (LP-7): os pratos que uma nota apertou, só com `LUCRO_DO_PRATO` ligada. Sem ele, nada.
     @Optional() private readonly lucro?: LucroParaAvisarService,
+    // Caixa dos próximos dias (CX2): o aperto que vem, o juro do limite e o Registrato, pela conta da tela. Sem ele, ou desligado, nada.
+    @Optional() private readonly doCaixa?: CaixaParaAvisarService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -645,6 +652,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (leitor && !comprasPodeIrA(a, leitor)) return false;
     // Leitor de documentos (LD3): o papel mandado, também. A agenda de obrigações (O3), inteira.
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
+    // Caixa dos próximos dias (CX2): o saldo do banco é só do presidente, com o nível de agora.
+    if (!caixaPodeIrA(a, v!.nivel)) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
     if (!fiscalizacaoPodeIrA(a, v!.nivel)) return false;
     // Dados pessoais da loja (CD1): o pedido pronto, também.
@@ -1168,7 +1177,11 @@ export class MisterAvisosService implements OnModuleInit {
     if (this.daConciliacao) fora.push(...(await this.daConciliacao.situacoes(soEmpresas, agora)));
     // 23) A agenda de impostos e obrigações (O3; protótipo `regem-agenda-obrigacoes.html`): o último dia seguro, a guia que não chegou, o que
     //     vence, a declaração sem recibo, a janela, o caixa e o 13º. Só com `AGENDA_OBRIGACOES` ligada.
-    fora.push(...(await situacoesDaAgenda(this.db, this.agenda, soEmpresas, agora)));
+    // 23b) O caixa dos próximos dias (CX2; protótipo `regem-caixa-e-contratos.html`), lido antes dela: onde ele tem a conta inteira, a mesma
+    //      falta de dinheiro não sai também pela agenda. Só com `CAIXA_90_DIAS` ligada; a leitura que falha não fecha o que está aberto.
+    const doCaixa = await situacoesDoCaixaNaVolta(this.db, this.doCaixa, (t) => this.comOAvisoLigado(t, 'caixa_dias'), soEmpresas, agora);
+    fora.push(...doCaixa.situacoes);
+    fora.push(...(await situacoesDaAgenda(this.db, this.agenda, soEmpresas, agora, doCaixa.quemFala)));
     // 24) As certidões, as caixas do governo e o Diário da Justiça (G3; protótipo `regem-certidoes-e-caixas.html`): só ao presidente. A
     //     leitura que falha não fecha o que está aberto.
     if (this.doGoverno) fora.push(...(await this.doGoverno.situacoes(soEmpresas, agora)));
@@ -1194,6 +1207,13 @@ export class MisterAvisosService implements OnModuleInit {
     //     mal, a regra nova do estado e o cadastro. Só com `SEGURANCA_DOS_ALIMENTOS` ligada; a leitura que falha não fecha o que está aberto.
     if (this.daCozinha) fora.push(...(await this.daCozinha.situacoes(soEmpresas, agora)));
     return fora;
+  }
+
+  /** Destas empresas, as que deixam este aviso ligado. */
+  private async comOAvisoLigado(empresas: string[], tipo: TipoDeAviso): Promise<ReadonlySet<string>> {
+    if (!empresas.length) return new Set();
+    const regras = await this.config.regrasDe(empresas);
+    return new Set(empresas.filter((t) => regras.get(t)?.get(tipo)?.ligado));
   }
 
   /**
@@ -2583,6 +2603,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DAS_COMPRAS,
         ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR, ...AVISOS_DOS_DADOS,
         ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA, ...TIPOS_DOS_PRAZOS,
+        // Caixa dos próximos dias (CX2): também — o saldo do banco é só dele.
+        ...TIPOS_DO_CAIXA,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
         // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
@@ -2721,6 +2743,7 @@ export class MisterAvisosService implements OnModuleInit {
       prazosPodeIrA(a, l) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
+      caixaPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();

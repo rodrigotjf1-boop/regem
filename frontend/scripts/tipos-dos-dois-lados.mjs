@@ -1,6 +1,6 @@
 // O QUE OS CONFERIDORES DAS COMPRAS USAM PARA COMPARAR A TELA COM A PORTA: os campos de cada `type`, abertos até as folhas e com os que podem vir
 // nulos (V74, ERR-1919), as listas e as constantes do servidor, e os campos de cada DTO (V100, V158). Só lê os arquivos, pela árvore do TypeScript.
-// Usado por `check-compras-prontas.mjs` e `check-compras-entrega.mjs`.
+// Usado por `check-compras-prontas.mjs`, `check-compras-entrega.mjs` e `check-caixa-90-dias.mjs`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -47,6 +47,46 @@ export const camposDe = (tipos, nome) => {
   assert.ok(tipos.has(nome), `o tipo ${nome} não foi achado`);
   return campos(tipos.get(nome), tipos).sort();
 };
+
+/**
+ * Compara um valor de verdade (a resposta gravada do servidor) com um tipo exportado do arquivo, por dentro: o que a tela lê e o servidor não
+ * manda, o que ele manda e o tipo não tem, e o que veio de outro jeito (ERR-1919). Devolve as diferenças, com o lugar de cada uma.
+ */
+export function comparador(arquivo) {
+  const programa = ts.createProgram([arquivo], { strict: true, noEmit: true, types: [], target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, skipLibCheck: true });
+  const tc = programa.getTypeChecker();
+  const doArquivo = tc.getExportsOfModule(tc.getSymbolAtLocation(programa.getSourceFile(arquivo)));
+  const F = ts.TypeFlags;
+  const comparar = (valor, tipo, onde) => {
+    const errado = (o) => [`${onde}: ${o}, e veio ${JSON.stringify(valor)?.slice(0, 60)}`];
+    if (tipo.isUnion()) {
+      // O nulo não disputa com o objeto: senão, a diferença que apareceria é "nulo, e veio um objeto".
+      const cabem = tipo.types.filter((t) => valor === null || !(t.flags & F.Null));
+      return cabem.map((t) => comparar(valor, t, onde)).sort((a, b) => a.length - b.length)[0];
+    }
+    if (tipo.flags & F.Null) return valor === null ? [] : errado('nulo');
+    if (tipo.flags & (F.StringLiteral | F.NumberLiteral)) return valor === tipo.value ? [] : errado(JSON.stringify(tipo.value));
+    if (tipo.flags & F.BooleanLiteral) return valor === (tipo.intrinsicName === 'true') ? [] : errado(tipo.intrinsicName);
+    if (tipo.flags & F.String) return typeof valor === 'string' ? [] : errado('um texto');
+    if (tipo.flags & F.Number) return typeof valor === 'number' ? [] : errado('um número');
+    if (tc.isArrayType(tipo)) return Array.isArray(valor) ? valor.flatMap((v, i) => comparar(v, tc.getTypeArguments(tipo)[0], `${onde}[${i}]`)) : errado('uma lista');
+    if (!(tipo.flags & (F.Object | F.Intersection))) return valor === undefined ? [] : errado(tc.typeToString(tipo));
+    if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) return errado('um objeto');
+    const daTela = tc.getPropertiesOfType(tipo);
+    return [
+      ...daTela.flatMap((p) => {
+        if (p.name in valor) return comparar(valor[p.name], tc.getTypeOfSymbol(p), `${onde}.${p.name}`);
+        return p.flags & ts.SymbolFlags.Optional ? [] : [`${onde}.${p.name}: a tela lê, e o servidor não manda`];
+      }),
+      ...Object.keys(valor).filter((k) => !daTela.some((p) => p.name === k)).map((k) => `${onde}.${k}: o servidor manda, e o tipo da tela não tem`),
+    ];
+  };
+  return (valor, nome, onde) => {
+    const simbolo = doArquivo.find((s) => s.name === nome);
+    assert.ok(simbolo, `${nome} não está em ${arquivo}`);
+    return comparar(valor, tc.getDeclaredTypeOfSymbol(simbolo), onde);
+  };
+}
 
 /** O valor de um `const NOME = …`, exportado ou não. */
 export function valorDe(arquivo, nome) {

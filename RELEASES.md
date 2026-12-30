@@ -22,6 +22,39 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Caixa dos próximos dias e quanto custa o dinheiro, fases CX1 e CX2 (30/12; mig 648, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale
+  com o deploy do merge, desligada até `CAIXA_90_DIAS=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor
+  da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs`, com as sete tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 648 na nuvem. A conferência dela devolve 24 linhas: as 7 tabelas com `rls=true`, as colunas e os índices de cada uma,
+  os 2 gatilhos e `bc_juro` com 4 taxas à espera da primeira leitura.
+  Com ela ligada, só para o presidente: em Financeiro › Contas a pagar, no lugar do quadro "Fluxo de caixa projetado", o bloco **Caixa dos próximos
+  dias**, com 90 dias em semanas, o dia em que falta dinheiro, por que falta, o "E se…" e o que resolve, da saída mais barata à mais cara; a outra
+  parte dele, **Quanto custa o dinheiro**, com cada crédito em reais pela taxa do Banco Central, as propostas comparadas pelo total pago, o que sai
+  sem ninguém ver (antecipação e juro do limite), o Pronampe, o Registrato e o BC Protege+; as **retiradas dos sócios** e a **reserva de dezembro**;
+  e os **Ajustes do caixa**. O gerente vê "O caixa é só do presidente", sem nenhum valor. O Regem não paga, não antecipa, não contrata e não manda
+  proposta: mudar uma data muda só a previsão deste caixa, e o recado ao fornecedor é texto para a pessoa copiar ou abrir no WhatsApp dela.
+  O **Mister** ganha o aviso "Caixa dos próximos dias" (`caixa_dias`), só ao presidente e ligado de fábrica: o dia em que vai faltar, o juro do
+  limite uma vez por mês e o Registrato a cada três meses. Onde ele tem a conta inteira, a agenda de impostos não fala da mesma falta.
+  **De onde vem a conta:** o extrato que a loja já importa em Banco e repasses, a venda das últimas 8 semanas, as contas a pagar, a agenda de
+  impostos, os pedidos e as compras de costume. Sem extrato que sirva, a tela diz até quando ele vai e pede o saldo de hoje; ela nunca mostra folga
+  sem saldo. As taxas saem da lista pública do Banco Central, uma vez por dia, sem chave.
+  **Para começar:** (1) importar o extrato, ou dizer o saldo de hoje; (2) conferir as contas que a tela diz que ficaram de fora; (3) dizer o que é
+  cada retirada; (4) nos ajustes, pôr o mínimo que quer manter na conta. Com `CONTAS_CONFERIDAS`, `AGENDA_OBRIGACOES`, `COMPRAS_PRONTAS` e
+  `CONCILIACAO` ligadas a conta fica mais completa; sem elas, funciona e diz o que ficou de fora.
+  Vale já, sem chave: na lista de Contas a pagar, a data sai escrita como a gente lê e a linha cabe no celular.
+  **Com a chave desligada nada muda** em Financeiro, para o presidente e para o gerente. Sem outra variável, sem APK, sem modelo novo na Meta, sem IA
+  e sem custo fixo.
+
+- **A ponte do chat 0.8.2: a página do iFood ou da 99 que não abriu é tentada de novo (30/12; sem migration; ERR-2103) — depois do `.exe` 1.30.24; a parte da
+  nuvem vale com o deploy do merge; a ponte nova chega ao PC da loja com o próximo `.exe`.** Quando a ponte abre com a internet da loja fora, a 0.8.1 fica com as
+  janelas do iFood e da 99 em branco até alguém fechar o programa, e as telas dizem "sem login". A **0.8.2** (`ponte-chat/`) tenta de novo sozinha, sem parar, e diz
+  que a página não abriu. **O `.zip` não leva a ponte**: ela vai no `.exe`, ou trocando só a pasta `C:\regem-edge\ponte\resources\app` no PC da ponte (o mesmo
+  Electron 45.8.2), com o dono. O `.exe` também leva a linha nova do ícone "Regem neste PC" (`backend/edge/bandeja/RegemEstacao.cs`: "iFood nao abriu").
+  **Na nuvem, sem nada a empacotar:** Atendimento, Equipamentos e o aviso ao gerente dizem "a página não abriu" quando a ponte nova informa. Com a ponte de hoje, o
+  "sem login" passa a dizer também o que fazer com a janela em branco: no ícone da ponte, com o botão direito, "Sair da ponte", e abrir de novo pelo atalho. A ponte
+  antiga funciona com a nuvem nova, e a nova com a nuvem antiga.
+
 - **O código de "Minha conta" pelo número oficial do WhatsApp, com o botão para pedir (pedido do dono, 30/12; sem migration; ERR-2115) — depois do
   `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, e a loja não instala nada, nem `.zip` nem `.exe`.** O cardápio online e o WhatsApp
   oficial moram na nuvem. Na loja que já usa a API oficial, nada mais sai pelo número antigo (o do n8n); a loja da conexão por QR Code segue igual.

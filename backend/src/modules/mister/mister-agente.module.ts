@@ -100,6 +100,7 @@ import { MisterOrcamentosService } from './mister-orcamentos.service';
 import { MisterSaudeFotoService } from './mister-saude-foto.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
+import { Caixa90DiasModule } from '../caixa-90-dias/caixa-90-dias.module';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
 import { ComprasProntasModule } from '../compras-prontas/compras-prontas.module';
 import { LucroDoPratoModule } from '../lucro-do-prato/lucro-do-prato.module';
@@ -164,6 +165,8 @@ import { MisterModule } from './mister.module';
     VencimentosModule,
     // Agenda de impostos e obrigações, fase O3: os avisos, a guia pela foto e as perguntas, pelos MESMOS serviços da tela.
     AgendaObrigacoesModule,
+    // Caixa dos próximos dias, fase CX2: o aperto que vem, o juro do limite e o Registrato, pela mesma conta da tela. Só lê.
+    Caixa90DiasModule,
     // Manutenção preventiva, fase M1: o que chegou à hora, pela mesma conta da tela. A área é dos dois lados; quem avisa é só daqui (V42).
     ManutencaoModule,
     // Compras e fornecedores, fase F5: a consulta, a mensagem ao fornecedor e os avisos, pelos MESMOS serviços das telas. Só da nuvem, como este.
