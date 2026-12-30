@@ -130,6 +130,7 @@ import { MODULO_PERFIL, PerfilClienteService } from '../perfil-cliente/perfil-cl
 import { canalDito, referenciaDaImpressora, referenciaDoCaixa, referenciaDoCanal } from './mister-vigia';
 import { TEXTOS_DO_RECADO, VALIDADE_DO_RECADO_MIN, botaoDoRecado, ondeVai, textoDoRecado } from './mister-recado';
 import { contaAcidente } from './mister-acidente-nao-fica';
+import { contaDoFiscal } from './mister-fiscal-nao-fica';
 import { ONDE_VER_O_GASTO, TIPOS_DO_MARKETING, dentroDaJanelaDoWhatsapp, nomeDoMesDoGasto } from './mister-avisos.regras';
 import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { FRANQUIA_DO_ATENDIMENTO, FRASE_DO_ESTIMADO, LinhaSomada, mesesAntes, primeiroDoMes, projecaoDoMes, resumoDasLinhas, ultimoDoMes } from '../whatsapp/whatsapp-gasto';
@@ -373,7 +374,7 @@ const diaDaLinha = (v: unknown): string => {
 };
 // Versão 10, C6: a consulta que o perfil não abre volta com o motivo e os caminhos (`mister-motivo.ts`).
 const recusa = (erro: string): ResultadoDaFerramenta => (erro === SEM_PERMISSAO ? comMotivo(erro, motivoDoPerfil('o presidente, ou quem tem essa tela no perfil')) : { ok: false, dados: { erro } });
-/** As conversas antigas se leem a mais: a que conta um acidente sai, e as outras ainda enchem a resposta. */
+/** As conversas antigas se leem a mais: a que conta um acidente ou fala do fiscal sai, e as outras ainda enchem a resposta. */
 const FOLGA_DA_BUSCA = 4;
 
 // ─── versão 5, M5d.2: o gráfico na conversa ───
@@ -755,6 +756,8 @@ export class MisterFerramentasService {
         return this.prazosDasPessoas ? this.prazosDasPessoas(e, en, loja) : Promise.resolve(recusa('Os prazos da equipe ainda não estão disponíveis neste servidor.'));
       case 'saude_e_seguranca':
         return this.saudeESeguranca ? this.saudeESeguranca(e, en, loja) : Promise.resolve(recusa('A saúde e segurança ainda não está disponível neste servidor.'));
+      case 'fiscalizacao_da_loja':
+        return this.fiscalizacao ? this.fiscalizacao(e, en, loja) : Promise.resolve(recusa('A Fiscalização ainda não está disponível neste servidor.'));
       case 'pedir_exame_a_clinica':
         return this.exameNaClinica ? this.exameNaClinica(e, en, loja) : Promise.resolve(recusa('Pedir o exame à clínica pela conversa ainda não está disponível neste servidor.'));
       case FERRAMENTA_DA_COZINHA:
@@ -1037,6 +1040,11 @@ export class MisterFerramentasService {
   private saudeESeguranca: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarSaudeESeguranca(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.saudeESeguranca = f;
+  }
+  // Quando o fiscal chega, fase QF4: a consulta `fiscalizacao_da_loja`, pelo `MisterFiscalizacaoService`.
+  private fiscalizacao: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarFiscalizacao(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.fiscalizacao = f;
   }
   private exameNaClinica: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarExameNaClinica(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
@@ -1477,7 +1485,8 @@ export class MisterFerramentasService {
            limit ${CONVERSAS_ACHADAS_MAX * FOLGA_DA_BUSCA}`),
       )
         // SS4: a conversa em que alguém contou um acidente não volta como lembrança. O caso se lê na ficha dele.
-        .filter((l) => !contaAcidente(`${l.pergunta ?? ''}\n${l.resposta}`))
+        // QF4: a que falou do fiscal ou do papel dele, igual. Quem era presidente e virou gerente ouviria de volta o valor da multa.
+        .filter((l) => ![contaAcidente, contaDoFiscal].some((conta) => conta(`${l.pergunta ?? ''}\n${l.resposta}`)))
         .slice(0, CONVERSAS_ACHADAS_MAX);
       const conversas = achadas.map((l) => {
         const quando = new Date(l.criadoEm);

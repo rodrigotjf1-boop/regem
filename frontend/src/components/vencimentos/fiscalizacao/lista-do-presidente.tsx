@@ -44,13 +44,14 @@ const COLUNAS: Coluna<LinhaDaLista>[] = [
   },
 ];
 
-export function PapeisDoFiscal({ d, situacao, filtros, aoEscolher, aoLimpar, aoAbrir }: {
+export function PapeisDoFiscal({ d, situacao, filtros, aoEscolher, aoLimpar, aoAbrir, aoVerAPasta }: {
   d: ListaDoPresidente;
   situacao: FiltroDaSituacao;
   filtros: React.ReactNode;
   aoEscolher: (s: FiltroDaSituacao) => void;
   aoLimpar: () => void;
   aoAbrir: (id: string) => void;
+  aoVerAPasta: (id: string) => void;
 }) {
   // A situação sem nenhum papel some do filtro, menos a que está escolhida.
   const situacoes = SITUACOES.filter((s) => d.contagem[s.v] > 0 || s.v === situacao);
@@ -65,8 +66,14 @@ export function PapeisDoFiscal({ d, situacao, filtros, aoEscolher, aoLimpar, aoA
               titulo: p.titulo,
               texto: p.texto,
               lado: (
-                <Button type="button" size="sm" variant={i ? 'outline' : 'default'} aria-label={`Ver o papel: ${p.titulo}`} onClick={() => aoAbrir(p.id)}>
-                  Ver
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={i ? 'outline' : 'default'}
+                  aria-label={`${p.pasta === 'mandar' ? 'Ver a pasta' : 'Ver o papel'}: ${p.titulo}`}
+                  onClick={() => (p.pasta === 'mandar' ? aoVerAPasta(p.id) : aoAbrir(p.id))}
+                >
+                  {p.pasta === 'mandar' ? 'Ver a pasta' : 'Ver'}
                 </Button>
               ),
             }))}

@@ -4,6 +4,7 @@ import { TIRA_DE_VENDA } from '../seguranca-alimentos/alimentos.comum';
 import { ACOES, TEXTOS_DAS_ACOES, type AcaoDoMister, type DefinicaoDaAcao } from './mister-acoes';
 import { TEXTOS_DA_COZINHA_NO_MISTER } from './mister-acoes-cozinha';
 import { ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
+import { ehAcaoDaFiscalizacao, podeNaFiscalizacao, temAFiscalizacao, TEXTOS_DA_FISCALIZACAO_NO_MISTER } from './mister-acoes-fiscalizacao';
 import { ehAcaoDoGoverno, TEXTOS_DO_GOVERNO_NO_MISTER } from './mister-acoes-governo';
 import { ehAcaoDoPacote, ehDoEnvio, podeNoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { ehAcaoDosPrazos, soDoPresidenteNosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER } from './mister-acoes-prazos';
@@ -55,7 +56,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'pacote_contador'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   // Tirar de venda (S5) é de quem tem uma das áreas da rota da tela.
@@ -77,6 +78,9 @@ export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, 
       ? e.nivel === 'gerente' && !soDoPresidenteNosPrazos(def.id) && podeAcessar(e.permissoes, 'ponto_gerencial')
       : def.permissao === 'saude_trabalho'
       ? veASaude(e)
+      : // Quando o fiscal chega (QF4): a rota é do presidente e do gerente; o que mexe no papel ou na pasta é só do presidente (QF-11).
+        def.permissao === 'fiscalizacao'
+      ? podeNaFiscalizacao(e, def.id)
       : def.permissao === 'pacote_contador'
       ? podeNoPacote(e, def.id)
       : temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro)));
@@ -99,6 +103,11 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
   }
   // Saúde e segurança (SS4): alguém se machucou, e a pressa vem antes do perfil. O motivo já traz o que fazer agora.
   if (ehAcaoDoAcidente(acao) && !podeFazer(e, def)) return { erro: TEXTOS_DA_SAUDE_NO_MISTER.acidenteSemAcesso, motivo: motivoDoPerfil(QUEM_CUIDA_DA_SAUDE) };
+  // Quando o fiscal chega (QF4): ao gerente, só de quem é o papel. Nada diz se existe multa.
+  if (ehAcaoDaFiscalizacao(acao) && !podeFazer(e, def)) {
+    const { soPresidente, semAcesso } = TEXTOS_DA_FISCALIZACAO_NO_MISTER;
+    return { erro: temAFiscalizacao(e) ? soPresidente : semAcesso, motivo: motivoDoPerfil('o presidente') };
+  }
   // Pacote do contador (P5): o envio é do presidente, e o pacote leva dado da equipe: espera o PIN da sessão.
   if (ehAcaoDoPacote(acao)) {
     if (!podeFazer(e, def)) return ehDoEnvio(acao) ? { erro: TEXTOS_DO_PACOTE_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') } : { erro: TEXTOS_DO_PACOTE_NO_MISTER.semPonto, motivo: motivoDoPerfil(QUEM_PODE_PELA_PERMISSAO) };

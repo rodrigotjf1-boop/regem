@@ -63,6 +63,14 @@ describe('mister — a memória: o que pode ser anotado', () => {
     for (const t of ['O cupom caiu na segunda', 'Só o Rafael e a Ana mexem no moedor', 'O contador manda o número da comunicação no mesmo dia'])
       expect([t, conferirMemoria(t, { semSaude: true, semAcidente: true })]).toEqual([t, { texto: t }]);
   });
+
+  it('com a fiscalização ligada, nada do fiscal nem da multa fica: nem o que o gerente acha dele; a nota e o cupom fiscal, sim', () => {
+    for (const t of ['O fiscal da Vigilância é amigo do dono', 'Ele é amigo do dono', 'A multa do Procon vence na sexta', 'A defesa do auto está com o advogado'])
+      expect([t, conferirMemoria(t, { semFiscal: true }), conferirMemoria(t)]).toEqual([t, { erro: RECUSAS_DA_MEMORIA.fiscal }, { texto: t }]);
+    for (const t of ['O cupom fiscal sai no balcão', 'A nota fiscal da carne vem na terça', 'Os amigos da casa ganham desconto'])
+      expect([t, conferirMemoria(t, { semSaude: true, semAcidente: true, semFiscal: true })]).toEqual([t, { texto: t }]);
+    expect(RECUSAS_DA_MEMORIA.fiscal).toContain('Vencimentos › Fiscalização');
+  });
 });
 
 describe('mister — a memória: os limites do Hermes', () => {

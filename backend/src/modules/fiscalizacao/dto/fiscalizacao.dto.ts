@@ -53,7 +53,7 @@ export const CHAVE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MULTA_MAX = 10_000_000_000;
 
 @ValidatorConstraint({ name: 'diaDoCalendario' })
-class DiaDoCalendario implements ValidatorConstraintInterface {
+export class DiaDoCalendario implements ValidatorConstraintInterface {
   validate(v: unknown) {
     return typeof v === 'string' && ehDia(v);
   }

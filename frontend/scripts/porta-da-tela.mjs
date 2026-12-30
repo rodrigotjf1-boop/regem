@@ -121,7 +121,7 @@ export function osModulos(...nomes) {
     join(tmp, 'api.mjs'),
     `export class ApiError extends Error { constructor(e) { super(e.message); Object.assign(this, e); } }
 export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; export const clearToken = () => {}; export const getJwt = () => null;
-export const getUnidadeAtual = () => 'loja-do-topo';`,
+export const getUnidadeAtual = () => 'loja-do-topo'; export const getToken = () => null; export const getUnidadeFixa = () => null;`,
   );
   writeFileSync(join(tmp, 'anexo-do-servidor.mjs'), `export const nomeDoAnexo = () => '';`);
   const { ESNext } = ts.ModuleKind;
@@ -217,6 +217,7 @@ export const temNoMenu = (...nomes) => nomes.every((n) => menu().includes(`label
 const desligamento = () => doFront('components', 'pessoas', 'desligamento-card.tsx');
 /** Cada caminho de menu que os textos dos prazos e da gorjeta citam, e a prova de que ele existe com esse nome (V65). */
 const ONDE = {
+  'Cadastros › Cardápio': () => temNoMenu('Cadastros') && />Cardápio<\/h3>/.test(doFront('components', 'cadastros', 'cadastros-hub.tsx')),
   'Cadastros › Colaboradores': () => menu().includes("'Cadastros'") && doFront('components', 'cadastros', 'build-secoes.ts').includes("titulo: 'Colaboradores'"),
   'Pessoas › Prazos e sindicato': () => temNoMenu('Prazos e sindicato'),
   'Pessoas › Prazos e sindicato › Gorjeta': () => temNoMenu('Prazos e sindicato') && /\{ key: 'gorjeta', label: 'Gorjeta' \}/.test(doFront('app', 'prazos-pessoas', 'page.tsx')),

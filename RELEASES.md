@@ -22,6 +22,61 @@
 > inclusive o marcado "depois do `.exe` 1.30.24" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1974 vai marcado "**depois do `.exe` 1.30.25**".
 
+- **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
+  `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
+  loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as sete
+  tabelas novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  **Antes do merge:** a mig 644 na nuvem, depois da 633 e da 642 (com a 643, em qualquer ordem). A conferência dela devolve 11 linhas, todas com
+  `ok = true`.
+  Com ela ligada, em Vencimentos › Fiscalização, **só o presidente** abre a pasta de cada papel, em três blocos: "O que vai", só o que aquele papel
+  pede, com cada registro igual ao da tela dele (a planilha vai com os espaços em branco); "Só para você e quem responde", com o que falta e a conta do
+  estoque; e "O que fica de fora". O texto vem pronto, montado sem IA, só com fatos e perguntas, e a pessoa muda antes de mandar. Pedir para tirar
+  uma compra sem nota da conta não a tira: vira pergunta para quem responde. O nome, o telefone e o endereço de cliente só entram com a liberação do
+  presidente para aquele papel, com motivo e PIN.
+  Ela sai para o advogado ou para a contadora, num arquivo só com as duas partes separadas, por um link com código, e só com "enviar", o número e o
+  PIN de aprovação; ao bombeiro, a resposta sai pronta para a pessoa assinar e entregar. Fica a cópia do que saiu, quem abriu e, depois, só o que
+  mudou desde então. **Mandar a pasta não para o prazo:** só o número do protocolo. Também dá para baixar.
+  **No Mister:** "o fiscal está aqui" devolve o que fazer e o que não fazer e, com o toque, abre a visita e avisa o presidente; dá para anotar o nome
+  dele, o que ele perguntou e a saída, mandar a foto do papel, dizer que ele só orientou e dar como feito o que a loja arrumou, com a foto. O
+  presidente pergunta das duas datas, do que pesa antes de pagar e do que falta na pasta, passa tarefas à loja e escreve a pergunta a quem responde. O
+  gerente nunca recebe o papel, o valor nem a defesa: ouve "Esse papel fica com o presidente." e a parte dele. O Mister não manda a pasta, não recomenda
+  pagar, não diz se a multa é justa e não guarda o que alguém acha do fiscal. Nenhum aviso novo.
+  **Para começar:** (1) para mandar pelo Regem, `PACOTE_DO_CONTADOR=1` e, com ela, a contadora com o contato confirmado em Financeiro › Pacote do
+  contador › Ajustes; o advogado precisa de e-mail E WhatsApp em Vencimentos › Caixas do governo › Ajustes. Sem isso, a pasta só se baixa; (2) o PIN
+  de aprovação do presidente; (3) o que é de outra área entra se ela estiver ligada: as temperaturas, o curso e os procedimentos com
+  `SEGURANCA_DOS_ALIMENTOS=1`, os treinos e o equipamento com `SAUDE_E_SEGURANCA=1`. Desligada, o item aparece como o que falta, nunca some; (4) para
+  a foto do papel do fiscal ir pela conversa, `LEITOR_DE_PAPEIS=1`; (5) os toques pedem o WhatsApp pela API oficial: pela conexão por QR Code, o Mister
+  diz o que fazer e aponta a tela.
+  **Com a peça desligada, nada muda.** Sem outra variável, sem APK, sem modelo novo na Meta, sem IA na pasta e sem custo fixo. O Mister passa a ler um
+  pouco mais em cada conversa só com a chave ligada (cerca de 6 mil letras), e a avaliação dele ganha 20 casos (c380 a c399).
+
+- **Regras do salão, fases ST1 e ST2: as placas que a lei pede na cidade da loja, a noite de show e as cobranças que a regra não deixa, com o aviso
+  na hora de lançar (30/12; migs 649, só nuvem, e 658, na nuvem e no servidor da loja) — depois do `.exe` 1.30.25; as telas valem com o deploy do
+  merge, desligadas até `REGRAS_DO_SALAO=1` no serviço `regem-api`; o aviso na loja com servidor pede o `.zip` E o `.exe`.** A 658 e as rotas do
+  aviso estão no `.zip`; quem traz a tabela da nuvem é o `backend/edge/sync-daemon.mjs`, que só o `.exe` troca. Até lá, a loja com servidor vende
+  como sempre, sem aviso, e a tela de Ajustes diz isso. A versão que avisa está em `VERSAO_DA_LOJA_QUE_AVISA` (`regras-do-salao/ajustes.service.ts`),
+  hoje `1.30.26`, a seguinte à 1.30.25: se ela sair sem isto, o número sobe junto.
+  **Antes do merge:** a mig 649 e depois a 658 na nuvem. A conferência da 649 devolve 7 linhas, e a da 658, 4, todas com `ok = true`.
+  Com ela ligada: em Checklist & registros, a aba **Salão**. Em **Placas e noites**, o que a lei pede na cidade de cada loja, com a norma e o dia
+  em que foi lida, a arte pronta em PDF, a foto da placa no lugar dela (de 3 em 3 meses, ou de 6 em 6) e a que ficou velha, também quando o papel
+  da porta está com um preço antigo; e a noite de show, com o que falta (a placa do couvert, quem conta na porta, o horário sem ninguém com o curso
+  da lei) e a troca de turno sugerida, que só leva à Escala. Em **Cobranças da conta**, o que a regra não deixa cobrar nas contas dos últimos 30
+  dias: couvert sem show, consumação mínima, multa por comanda perdida, 10% no balcão, dois preços do mesmo item e o que chega à mesa sem ninguém
+  pedir, com as contas de cada caso. O Regem não mexe em conta nenhuma: devolver ao cliente continua na tela da conta, com a senha de hoje.
+  **Na hora de lançar**, o Balcão, as Comandas, as Mesas e o terminal do garçom avisam antes do couvert sem show, da consumação mínima, da multa e
+  dos 10% no balcão. O aviso não trava: a pessoa desiste ou segue com o motivo, que fica no registro da venda.
+  **Para começar:** (1) cada loja diz "O que a loja faz" (vende bebida, tem música, a lotação da licença…): sem isso, nada vale e nada avisa; (2) em
+  "O que é cada item do cardápio", a loja confirma qual item é o couvert, a consumação mínima e a multa; (3) a cidade da loja vem do cadastro dela.
+  **Na DMS:** 22 regras entram na aba "Regras por cidade" do console, 19 lidas na fonte oficial em 30/12 e 3 a confirmar (proibido fumar em São
+  Paulo, o peso do prato vazio e a meia-entrada), que a loja lê como "a DMS está conferindo". Conferir de novo a cada 180 dias: as 19 vencem em
+  28/06/2027, e sem isso o aviso para sozinho.
+  O Mister ainda não avisa (ST5), e os treinos vêm na ST3 e na ST4. Sem outra variável, sem APK, sem modelo novo na Meta, sem IA e sem custo fixo.
+  Com a frente desligada, Checklist & registros e as telas de vender são as de sempre, também no servidor da loja.
+
+- **`node-forge` 1.5.0 no backend (30/12; sem migration) — depois do `.exe` 1.30.25; vale na nuvem com o deploy do merge e, na loja, vai no `.zip`
+  (o `node_modules.tar` da API leva a versão nova).** É a peça que lê o certificado da loja para a NFC-e e faz o certificado do servidor dela.
+  Nenhuma mudança no uso.
+
 - **Pacote do contador, fases P4 e P5: as guias e os contracheques que o escritório manda de volta pela página dele, e o pacote pela conversa com o
   Mister (30/12; mig 643, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `PACOTE_DO_CONTADOR=1` no
   serviço `regem-api` (a mesma chave das fases P1 a P3), e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe,

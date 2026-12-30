@@ -2,6 +2,7 @@
 
 import { Minus, Pencil, Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import type { AvisoQueSeguiu } from '@/lib/aviso-da-conta';
 
 const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -15,6 +16,7 @@ export type ItemDoPedido = {
   escolhas?: string[]; // "+ 2x Bacon", "sem Cebola"
   preco: number; // unitário, já com os adicionais
   qtd: number;
+  aviso?: AvisoQueSeguiu; // quem lançou viu o aviso da regra e seguiu com este motivo: vai junto da venda
 };
 
 // Uma linha do pedido no balcão, em UMA faixa: quantidade (− n +), o item (tocar abre escolhas e

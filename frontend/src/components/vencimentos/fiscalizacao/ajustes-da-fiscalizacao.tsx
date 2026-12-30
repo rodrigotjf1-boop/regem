@@ -32,6 +32,14 @@ function oAviso(id: string, rotulo: string, como: ComoEstaOAviso): Ajuste {
   const { valor, ajuda } = COMO_ESTA[como];
   return { id, rotulo, ajuda, tipo: 'livre', desenhar: () => <span className="text-sm font-semibold">{valor}</span> };
 }
+/** Quem recebe a pasta se muda onde o contato já fica, com o PIN de lá. O pedido de troca que chega por mensagem nunca vale. */
+const quemRecebe: Ajuste = {
+  id: 'quemRecebe',
+  rotulo: 'Quem recebe',
+  ajuda: 'O advogado muda em Vencimentos › Caixas do governo › Ajustes. A contabilidade, em Financeiro › Pacote do contador › Ajustes. Pedido de troca que chega por mensagem nunca vale.',
+  tipo: 'livre',
+  desenhar: () => <span className="text-sm font-semibold">Só o advogado ou a contabilidade</span>,
+};
 const emDias = (dias: readonly number[]) => dias.map((n) => ({ v: String(n), rotulo: `${n} dias` }));
 
 const osGrupos = (avisos: OsAjustes['avisos']): GrupoDeAjustes[] => [
@@ -51,6 +59,14 @@ const osGrupos = (avisos: OsAjustes['avisos']): GrupoDeAjustes[] => [
       { id: 'advogado', rotulo: 'Dias que o advogado precisa', ajuda: 'O dia seguro é o último menos estes dias.', tipo: 'selecao', opcoes: emDias(FOLGAS_DO_ADVOGADO) },
       { id: 'contadora', rotulo: 'Dias que a contabilidade precisa', ajuda: 'Vale também para o papel que a própria loja responde.', tipo: 'selecao', opcoes: emDias(FOLGAS_DA_CONTADORA) },
       oAviso('avisoDoDiaSeguro', 'Aviso no dia seguro', avisos.diaSeguro),
+    ],
+  },
+  {
+    titulo: 'A pasta',
+    itens: [
+      quemRecebe,
+      fixo('dadoDeCliente', 'Nome, telefone e endereço de cliente', 'Só se você liberar'),
+      fixo('oQueFalta', 'A lista do que falta', 'Só você e quem responde'),
     ],
   },
   {

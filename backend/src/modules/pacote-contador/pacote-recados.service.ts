@@ -3,12 +3,12 @@ import { sql } from 'drizzle-orm';
 import { dataNoFuso, hojeISO } from '../../common/data';
 import { mandarEmail } from '../../common/mailer';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
-import { codigoDoErro, linhas, listaPg, type Executor } from '../governo/governo.comum';
+import { codigoDoErro, lerAdvogado, linhas, listaPg, type Executor } from '../governo/governo.comum';
 import { PacoteWhatsappService } from './pacote-whatsapp.service';
 import { partesNaFrase } from './pacote.composicao';
 import { cuidaDoPapel } from './pacote.avulso';
 import { EM_DIA } from './pacote.guardado';
-import { codigoDoContato, enderecoDe, urlDoPacote } from './pacote.link';
+import { codigoDoContato, contatoDoAdvogado, enderecoDe, urlDoPacote } from './pacote.link';
 import { PARTES, partesDe, type Cuida, type ParteId } from './pacote.partes';
 import {
   avisoDaTroca, emailDaCobranca, emailDaCorrecao, emailDeOutroLink, emailDoContato, emailDoLembrete, emailDoMes, emailDoPapel, emailDoPapelCancelado, whatsappDoContato, type Email,
@@ -21,6 +21,7 @@ import {
 //    mudou, o link trocado, o recibo que chegou) fecha sem mandar.
 //  • "Não sei se foi": o e-mail repete com a mesma chave, e o Resend não entrega duas vezes em 24 horas; o WhatsApp não tem essa chave, então
 //    fecha dito como "não se sabe" e só sai de novo se a pessoa mandar.
+//  • Quem não é do escritório do contador (o advogado, com o papel avulso) tem a fila dele (mig 644): só e-mail, com a mesma vez, as mesmas esperas e o mesmo desfecho.
 
 export type Canal = 'email' | 'whatsapp';
 export type NovoRecado = {
@@ -34,11 +35,13 @@ export type NovoRecado = {
   chave: string;
 };
 export type SituacaoDoRecado = 'na_fila' | 'mandando' | 'mandado' | 'nao_se_sabe' | 'desistiu';
-export type Levado = { id: string; canal: Canal; pessoaId: string; situacao: SituacaoDoRecado; porque: string | null };
+/** `pessoaId` nulo: foi a quem não é do escritório. */
+export type Levado = { id: string; canal: Canal; pessoaId: string | null; situacao: SituacaoDoRecado; porque: string | null };
 /** `de`: o contato ou o envio de que ele fala. */
 export type RecadoGuardado = Levado & { de: string; tipo: NovoRecado['tipo']; em: Date };
 
-type DaFila = Omit<NovoRecado, 'chave'> & { id: string; tenantId: string; tentativas: number; pegoEm: string; criadoEm: Date };
+type Fila = 'pacote_recado' | 'pacote_recado_de_fora';
+type DaFila = Omit<NovoRecado, 'chave' | 'pessoaId'> & { fila: Fila; id: string; tenantId: string; pessoaId: string | null; tentativas: number; pegoEm: string; criadoEm: Date };
 type Desfecho = { situacao: 'mandado' } | { situacao: 'recusado' | 'nao_sei'; porque: string };
 type Pronto = { para: string; email?: Email; whatsapp?: string };
 
@@ -74,6 +77,16 @@ export class PacoteRecadosService {
     return ja.id;
   }
 
+  /** O mesmo, para quem não é do escritório. */
+  async porNaFilaDeFora(tx: Executor, tenantId: string, r: { tipo: 'link' | 'cobranca'; avulsoId: string; chave: string }): Promise<string> {
+    const [novo] = linhas(await tx.execute(sql`
+      insert into pacote_recado_de_fora (tenant_id, avulso_id, tipo, chave) values (${tenantId}::uuid, ${r.avulsoId}::uuid, ${r.tipo}, ${r.chave})
+      on conflict (tenant_id, chave) do nothing returning id::text as id`));
+    if (novo) return novo.id;
+    const [ja] = linhas(await tx.execute(sql`select id::text as id from pacote_recado_de_fora where tenant_id = ${tenantId}::uuid and chave = ${r.chave}`));
+    return ja.id;
+  }
+
   /** O mesmo recado de novo, a pedido de quem o espera: ele volta para a vez, e `levarJa` o leva. */
   async outraVez(tenantId: string, chave: string): Promise<{ id: string } | 'acabou_de_sair' | 'vezes_demais'> {
     const [r] = linhas(await this.db.execute(sql`
@@ -86,9 +99,10 @@ export class PacoteRecadosService {
     return Number(foi?.tentativas ?? 0) >= VEZES_NO_MAXIMO ? 'vezes_demais' : 'acabou_de_sair';
   }
 
-  /** Logo depois do commit: estes recados, ao mesmo tempo, com quem pediu esperando a resposta. */
+  /** Logo depois do commit: estes recados, de qualquer das filas, ao mesmo tempo, com quem pediu esperando a resposta. */
   async levarJa(ids: readonly string[]): Promise<Levado[]> {
-    return (await Promise.all(ids.map((id) => this.levarUm(sql`r.id = ${id}::uuid`)))).filter((x): x is Levado => !!x);
+    const um = async (id: string) => (await this.levarUm('pacote_recado', sql`r.id = ${id}::uuid`)) ?? this.levarUm('pacote_recado_de_fora', sql`r.id = ${id}::uuid`);
+    return (await Promise.all(ids.map(um))).filter((x): x is Levado => !!x);
   }
 
   /** O que ficou para depois, de todas as empresas, um de cada vez. A falha de um não para os outros (V84). */
@@ -96,24 +110,34 @@ export class PacoteRecadosService {
     const dela = soDaEmpresa ? sql`and r.tenant_id = ${soDaEmpresa}::uuid` : sql``;
     await this.fecharOsQueCairam(dela);
     let levados = 0;
-    while (levados < ate && (await this.levarUm(sql`true ${dela}`))) levados++;
+    // Cada fila com o seu teto: uma cheia não segura a outra (V84).
+    for (const fila of ['pacote_recado', 'pacote_recado_de_fora'] as const) {
+      let desta = 0;
+      while (desta < ate && (await this.levarUm(fila, sql`true ${dela}`))) desta++;
+      levados += desta;
+    }
     return levados;
   }
 
   /** Reserva o próximo que está na vez e o leva até o fim. Nulo: nenhum. */
-  private async levarUm(quais: ReturnType<typeof sql>): Promise<Levado | null> {
+  private async levarUm(fila: Fila, quais: ReturnType<typeof sql>): Promise<Levado | null> {
+    const tabela = sql.raw(fila);
+    const soDoPacote =
+      fila === 'pacote_recado'
+        ? sql`x.pessoa_id::text as "pessoaId", x.contato_id::text as "contatoId", x.envio_id::text as "envioId", x.para, x.texto`
+        : sql`null as "pessoaId", null as "contatoId", null as "envioId", null as para, null as texto`;
     const [r] = linhas(await this.db.execute(sql`
-      update pacote_recado x set situacao = 'mandando', pego_em = clock_timestamp(), tentativas = x.tentativas + 1
+      update ${tabela} x set situacao = 'mandando', pego_em = clock_timestamp(), tentativas = x.tentativas + 1
        where x.id = (
-         select r.id from pacote_recado r
+         select r.id from ${tabela} r
           where ${quais}
             and ((r.situacao = 'na_fila' and r.proxima_em <= clock_timestamp())
               or (r.situacao = 'mandando' and r.canal = 'email' and r.pego_em < clock_timestamp() - make_interval(mins => ${CAIU_DEPOIS_DE_MIN}::int)))
           order by r.proxima_em, r.id limit 1 for update skip locked)
-      returning x.id::text as id, x.tenant_id::text as "tenantId", x.canal, x.tipo, x.pessoa_id::text as "pessoaId", x.contato_id::text as "contatoId", x.envio_id::text as "envioId",
-                x.avulso_id::text as "avulsoId", x.para, x.texto, x.tentativas, x.pego_em::text as "pegoEm", x.criado_em as "criadoEm"`));
+      returning x.id::text as id, x.tenant_id::text as "tenantId", x.canal, x.tipo, ${soDoPacote},
+                x.avulso_id::text as "avulsoId", x.tentativas, x.pego_em::text as "pegoEm", x.criado_em as "criadoEm"`));
     if (!r) return null;
-    const recado = { ...r, criadoEm: new Date(r.criadoEm) } as DaFila;
+    const recado = { ...r, fila, criadoEm: new Date(r.criadoEm) } as DaFila;
     let desfecho: Desfecho | null;
     try {
       const pronto = await this.montar(recado);
@@ -142,9 +166,9 @@ export class PacoteRecadosService {
     const espera = ESPERAS_MIN[r.tentativas - 1] ?? 0;
     try {
       await this.db.execute(sql`
-        update pacote_recado
+        update ${sql.raw(r.fila)}
            set situacao = ${situacao}, erro = ${porque},
-               ${situacao === 'na_fila' ? sql`proxima_em = clock_timestamp() + make_interval(mins => ${espera}::int)` : sql`fechado_em = clock_timestamp(), para = null`}
+               ${situacao === 'na_fila' ? sql`proxima_em = clock_timestamp() + make_interval(mins => ${espera}::int)` : sql`fechado_em = clock_timestamp()${r.fila === 'pacote_recado' ? sql`, para = null` : sql``}`}
          where id = ${r.id}::uuid and situacao = 'mandando' and pego_em = ${r.pegoEm}::timestamptz`);
     } catch (e) {
       // Ficou "mandando": o e-mail volta pela mesma chave, e o WhatsApp fecha como "não se sabe".
@@ -224,21 +248,29 @@ export class PacoteRecadosService {
   /** O papel avulso: o link, o lembrete e o aviso de que a loja o cancelou. Só vai a quem ainda recebe, com o contato que valia no dia em que ele foi. */
   private async doPapel(r: DaFila): Promise<Pronto | null> {
     const [v] = linhas(await this.db.execute(sql`
-      select v.que, to_char(v.ate, 'YYYY-MM-DD') as ate, to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.vence_em > now() as vale, v.parado_porque as parado, v.criado_em as "mandadoEm",
+      select v.que, v.para, v.contato_hash as contato, v.nome as "noDia", v.tenant_id::text as "tenantId", to_char(v.ate, 'YYYY-MM-DD') as ate, to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.vence_em > now() as vale, v.parado_porque as parado, v.criado_em as "mandadoEm",
              p.nome, p.cuida, p.email, right(p.whatsapp, 2) as final, e.nome as empresa,
              exists (select 1 from pacote_avulso a
-                      where a.tenant_id = v.tenant_id and a.que = v.que and a.de_id = v.de_id and a.pessoa_id = v.pessoa_id and a.id <> v.id and a.criado_em <= v.criado_em) as outro
+                      where a.tenant_id = v.tenant_id and a.que = v.que and a.de_id = v.de_id and a.para = v.para and a.pessoa_id is not distinct from v.pessoa_id and a.id <> v.id
+                        and a.criado_em <= v.criado_em) as outro
         from pacote_avulso v
-        join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id and p.removida_em is null and p.confirmado_em <= v.criado_em
+        left join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id and p.removida_em is null and p.confirmado_em <= v.criado_em
         join empresa e on e.id = v.tenant_id and e.deleted_at is null
        where v.id = ${r.avulsoId}::uuid and v.tenant_id = ${r.tenantId}::uuid`));
-    if (!v || !cuidaDoPapel(v.cuida, v.que)) return null;
+    if (!v) return null;
+    let tratamento: string | undefined;
+    if (v.para === 'advogado') {
+      const a = await lerAdvogado(this.db, r.tenantId);
+      if (!a?.email || !a.whatsapp || contatoDoAdvogado(a) !== v.contato) return null;
+      Object.assign(v, { nome: a.escritorio ?? v.noDia, email: a.email, final: a.whatsapp.slice(-2) });
+      tratamento = v.nome; // pode ser o nome de um escritório: vai inteiro
+    } else if (!v.nome || !cuidaDoPapel(v.cuida, v.que)) return null;
     const [url, hoje, mandadoEm] = [urlDoPacote(enderecoDe(r.avulsoId!)), hojeISO(), new Date(v.mandadoEm)];
     if (r.tipo === 'cobranca') {
-      if (v.parado === 'desfeito') return { para: v.email, email: emailDoPapelCancelado({ nome: v.nome, empresa: v.empresa, hoje, mandadoEm }) };
-      return v.parado ? null : { para: v.email, email: emailDoLembrete({ ...v, url, hoje, mandadoEm }) };
+      if (v.parado === 'desfeito') return { para: v.email, email: emailDoPapelCancelado({ nome: v.nome, tratamento, empresa: v.empresa, hoje, mandadoEm }) };
+      return v.parado ? null : { para: v.email, email: emailDoLembrete({ ...v, tratamento, url, hoje, mandadoEm }) };
     }
-    return v.parado || !v.vale ? null : { para: v.email, email: emailDoPapel({ ...v, url, hoje }) };
+    return v.parado || !v.vale ? null : { para: v.email, email: emailDoPapel({ ...v, tratamento, url, hoje }) };
   }
 
   /** Em que pé está cada recado de um contato ou de um envio, para a tela. */

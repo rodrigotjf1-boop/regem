@@ -18556,6 +18556,27 @@
         ]
       }
     },
+    "/api/v1/aviso-da-conta": {
+      "get": {
+        "operationId": "AvisoDaContaController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AvisoDaConta"
+        ]
+      }
+    },
     "/api/v1/manutencao/agenda": {
       "get": {
         "operationId": "ManutencaoController_agenda",
@@ -42358,6 +42379,446 @@
         ]
       }
     },
+    "/api/v1/regras-do-salao": {
+      "get": {
+        "operationId": "SalaoController_aba",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/respostas": {
+      "post": {
+        "operationId": "SalaoController_responder",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/placas/{placa}": {
+      "get": {
+        "operationId": "SalaoController_placa",
+        "parameters": [
+          {
+            "name": "placa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/placas/{placa}/arte.pdf": {
+      "get": {
+        "operationId": "SalaoController_arte",
+        "parameters": [
+          {
+            "name": "placa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/placas/{placa}/foto": {
+      "post": {
+        "operationId": "SalaoController_porFoto",
+        "parameters": [
+          {
+            "name": "placa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/fotos/{id}/velha": {
+      "post": {
+        "operationId": "SalaoController_ficouVelha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/fotos/{id}/tirar": {
+      "post": {
+        "operationId": "SalaoController_tirarFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/noites": {
+      "post": {
+        "operationId": "SalaoController_marcar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/noites/{id}": {
+      "get": {
+        "operationId": "SalaoController_noite",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      },
+      "post": {
+        "operationId": "SalaoController_mudarNoite",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/noites/{id}/desmarcar": {
+      "post": {
+        "operationId": "SalaoController_desmarcar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/noites/{id}/na-porta": {
+      "post": {
+        "operationId": "SalaoController_naPorta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/pessoas/{id}": {
+      "get": {
+        "operationId": "SalaoController_pessoa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/pessoas/{id}/curso": {
+      "post": {
+        "operationId": "SalaoController_anotarCurso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/cursos/{id}/desfazer": {
+      "post": {
+        "operationId": "SalaoController_desfazerCurso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/cobrancas": {
+      "get": {
+        "operationId": "SalaoController_asCobrancas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      },
+      "post": {
+        "operationId": "SalaoController_decidir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/cobrancas/{id}/desfazer": {
+      "post": {
+        "operationId": "SalaoController_desfazerDecisao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/itens": {
+      "post": {
+        "operationId": "SalaoController_marcarItens",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/ajustes": {
+      "get": {
+        "operationId": "SalaoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      },
+      "post": {
+        "operationId": "SalaoController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",
@@ -47468,6 +47929,316 @@
     "/api/v1/fiscalizacao/casos/{id}/desfazer": {
       "post": {
         "operationId": "FiscalizacaoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta": {
+      "get": {
+        "operationId": "FiscalizacaoController_verPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      },
+      "put": {
+        "operationId": "FiscalizacaoController_mudarPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/arquivo": {
+      "get": {
+        "operationId": "FiscalizacaoController_baixarPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/papeis/{chave}": {
+      "get": {
+        "operationId": "FiscalizacaoController_gavetaDaPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "chave",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/papeis/{chave}/arquivo": {
+      "get": {
+        "operationId": "FiscalizacaoController_papelDaPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "chave",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "peca",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/envios/{envio}": {
+      "get": {
+        "operationId": "FiscalizacaoController_envioDaPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "envio",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/envios/{envio}/arquivo": {
+      "get": {
+        "operationId": "FiscalizacaoController_copiaDaPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "envio",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/preparo": {
+      "post": {
+        "operationId": "FiscalizacaoController_prepararPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/saida": {
+      "post": {
+        "operationId": "FiscalizacaoController_saidaDaPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fiscalizacao"
+        ]
+      }
+    },
+    "/api/v1/fiscalizacao/casos/{id}/pasta/cliente": {
+      "post": {
+        "operationId": "FiscalizacaoController_liberarCliente",
         "parameters": [
           {
             "name": "id",
@@ -55125,6 +55896,9 @@
           "senhaGestor": {
             "type": "string",
             "maxLength": 200
+          },
+          "avisosDaConta": {
+            "type": "object"
           },
           "encomendaDataEntrega": {
             "type": "string",

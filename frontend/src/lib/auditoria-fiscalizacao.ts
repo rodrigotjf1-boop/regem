@@ -17,6 +17,11 @@ const DO_PAPEL: Record<string, string> = {
   orientou: 'Anotou que o fiscal não deixou papel',
   engano: 'Marcou a visita como engano',
   ajustes: 'Mudou os ajustes da fiscalização',
+  pasta_mudou: 'Mudou a pasta de um papel do fiscal',
+  pasta_cliente: 'Liberou dado de cliente para um papel do fiscal',
+  pasta_mandou: 'Mandou a pasta a quem responde ao fiscal',
+  pasta_baixou: 'Baixou a pasta de um papel do fiscal',
+  pin_errado: 'Errou o PIN na pasta do fiscal',
 };
 const DA_LOJA: Record<string, string> = {
   ponto_feito: 'Arrumou o que o fiscal apontou',

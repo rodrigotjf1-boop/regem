@@ -7,16 +7,18 @@ import { instanteDe } from '../../common/fuso-sql';
 import { emailLigado } from '../../common/mailer';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { conflito, instante, linhas, listaPg, recusa, type Executor, type QuemFaz } from '../governo/governo.comum';
+import { conflito, instante, lerAdvogado, linhas, listaPg, naoAchei, recusa, type Advogado, type Executor, type QuemFaz } from '../governo/governo.comum';
 import { lerAjustes } from './pacote-ajustes.service';
 import { fraseDoRecado, semCanal } from './pacote-pessoas.service';
 import { PacoteRecadosService } from './pacote-recados.service';
 import { PacoteWhatsappService, type CodigoNaPagina } from './pacote-whatsapp.service';
+import { abrirArquivoDoPapel, gravarArquivoDoPapel, type ArquivoDoPapel } from './pacote.arquivo-do-papel';
 import {
-  conteudoLimpo, cuidaDoPapel, papelFechado, papelNaPagina, SEM_O_PACOTE, semQuemRecebaOPapel, type Conteudo, type PapelFechado, type PapelNaPagina, type PorQueParouOPapel, type QuePapel,
+  conteudoLimpo, cuidaDoPapel, ONDE_FICA_O_ADVOGADO, oQueFaltaDoAdvogado, papelFechado, papelNaPagina, SEM_O_PACOTE, semQuemRecebaOPapel, type ArquivoNaPagina, type Conteudo, type Destino, type PapelFechado,
+  type PapelNaPagina, type PorQueParouOPapel, type QuePapel,
 } from './pacote.avulso';
 import { auditar, doEscritorio, exigirChave, exigirDisponivel, fechou, linkVencido, pacoteDisponivel, semCodigo, tomarAVez } from './pacote.comum';
-import { ehEndereco, enderecoDe, mesmoResumo, novaSessao, novoCodigoDaPagina, resumoDe, resumoDoCodigo } from './pacote.link';
+import { contatoDoAdvogado, ehEndereco, enderecoDe, mesmoResumo, novaSessao, novoCodigoDaPagina, resumoDe, resumoDoCodigo } from './pacote.link';
 import type { Cuida } from './pacote.partes';
 import { ERROS_NO_MAXIMO, SEGUNDOS_ENTRE_CODIGOS } from './pacote.pessoas';
 import { somarDias, valeAte } from './pacote.prazos';
@@ -30,6 +32,7 @@ import { ABERTURAS_NO_MAXIMO, CODIGOS_NO_MAXIMO, HORAS_DA_SESSAO } from './pacot
 //  • "Mandado" só com a entrega registrada (V142): até lá, `doCaso` diz que está saindo ou que não saiu, e por quê.
 //  • Um link vivo por pessoa em cada caso. Mandar de novo para o anterior, e o caso desfeito para todos.
 //  • Só abre com quem ainda está na lista, cuida daquele lado e tem o contato que valia no dia do envio.
+//  • O advogado da empresa (mig 644) não está na lista: é o de Vencimentos › Caixas do governo › Ajustes, e o link é do contato que ele tinha no dia. Trocou, não abre mais.
 
 export type PapelNovo = Conteudo & {
   que: QuePapel;
@@ -41,7 +44,12 @@ export type PapelNovo = Conteudo & {
   pessoas: readonly string[];
   /** Uma por toque (V149). */
   chave: string;
+  /** Sem dizer: o escritório do contador. */
+  para?: Destino;
+  /** O que vai junto, já cifrado (`fecharArquivo`). */
+  arquivo?: ArquivoDoPapel | null;
 };
+/** O `id` do advogado é o resumo do contato dele: mudou enquanto a tela estava aberta, a conferência é a mesma das pessoas do escritório. */
 export type ParaQuem = { pessoas: { id: string; nome: string }[]; impede: { code: string; frase: string } | null };
 export type PapelMandado = {
   id: string;
@@ -69,7 +77,7 @@ export type PapelAberto = { sessao: string; ate: string; papel: PapelNaPagina };
 export type PapelAnotado = { frase: string; papel: PapelNaPagina };
 
 type DoEndereco = {
-  id: string; tenantId: string; que: string; empresa: string; nome: string; cuida: Cuida; whatsapp: string; conteudo: string; ate: string | null; valeAte: string; venceu: boolean;
+  id: string; tenantId: string; que: string; empresa: string; nome: string; whatsapp: string; conteudo: string; arquivo: ArquivoNaPagina | null; ate: string | null; valeAte: string; venceu: boolean;
   parado: PorQueParouOPapel | null; aberturas: number; erros: number; codigos: number; sessao: string | null; mandadoPor: string | null; mandadoEm: Date; recebidoEm: Date | null;
   /** O link mais novo desta pessoa neste caso: este mesmo, ou o que veio depois. */
   ultimoId: string; ultimoEm: Date; ultimoVale: boolean; pediuOutro: boolean;
@@ -80,21 +88,23 @@ export async function lerPapeisDoCaso(ex: Executor, tenantId: string, que: QuePa
   const saida = new Map<string, PapelMandado[]>(deIds.map((id) => [id, []]));
   if (!deIds.length) return saida;
   const r = linhas(await ex.execute(sql`
-    select v.id::text as id, v.de_id::text as "deId", v.pessoa_id::text as "pessoaId", coalesce(p.nome, v.nome) as nome, v.criado_em as em, v.mandado_por_nome as "porNome",
+    select v.id::text as id, v.de_id::text as "deId", v.pessoa_id::text as "pessoaId", v.para, v.contato_hash as contato, coalesce(p.nome, v.nome) as nome, v.criado_em as em, v.mandado_por_nome as "porNome",
            to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.parado_porque as parado, v.aberto_em as "abriuEm", v.recebido_em as "recebeuEm", v.pediu_outro_em as "pediuOutroEm", p.cuida,
-           v.parado_em is null and v.vence_em > now() and v.aberturas < ${ABERTURAS_NO_MAXIMO} and v.codigos < ${CODIGOS_NO_MAXIMO}
-             and p.removida_em is null and coalesce(p.confirmado_em <= v.criado_em, false) as vale,
+           v.parado_em is null and v.vence_em > now() and v.aberturas < ${ABERTURAS_NO_MAXIMO} and v.codigos < ${CODIGOS_NO_MAXIMO} as abre,
+           p.removida_em is null and coalesce(p.confirmado_em <= v.criado_em, false) as conferida,
            r.canal, r.situacao, r.erro as porque, r.fechado_em as "fechadoEm"
       from pacote_avulso v
       left join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id
       left join lateral (
-        select x.canal, x.situacao, x.erro, x.fechado_em from pacote_recado x where x.avulso_id = v.id and x.tenant_id = v.tenant_id and x.tipo = 'link' order by x.criado_em desc, x.id desc limit 1) r on true
+        select x.canal, x.situacao, x.erro, x.fechado_em from (${osRecadosDele()}) x where x.tipo = 'link' order by x.criado_em desc, x.id desc limit 1) r on true
      where v.tenant_id = ${tenantId}::uuid and v.que = ${que} and v.de_id = any(${listaPg(deIds)}::uuid[]) order by v.criado_em desc, v.id`));
+  const advogado = r.some((v) => v.para === 'advogado') ? await lerAdvogado(ex, tenantId) : null;
   for (const v of r) {
     const situacao = v.situacao === 'mandado' ? 'mandado' : v.situacao === 'na_fila' || v.situacao === 'mandando' ? 'saindo' : 'nao_saiu';
     saida.get(v.deId)!.push({
       id: v.id, pessoaId: v.pessoaId, nome: v.nome, situacao, frase: situacao === 'mandado' ? null : v.situacao ? fraseDoRecado({ canal: v.canal, situacao: v.situacao, porque: v.porque }) : null,
-      mandadoEm: situacao === 'mandado' ? instante(v.fechadoEm) : null, em: instante(v.em)!, porNome: v.porNome, valeAte: v.valeAte, vale: v.vale && cuidaDoPapel(v.cuida, que), parado: v.parado,
+      mandadoEm: situacao === 'mandado' ? instante(v.fechadoEm) : null, em: instante(v.em)!, porNome: v.porNome, valeAte: v.valeAte, parado: v.parado,
+      vale: v.abre && (v.para === 'advogado' ? contatoDoAdvogado(advogado) === v.contato : v.conferida && cuidaDoPapel(v.cuida, que)),
       abriuEm: instante(v.abriuEm), recebeuEm: instante(v.recebeuEm), pediuOutroEm: instante(v.pediuOutroEm),
     });
   }
@@ -112,13 +122,14 @@ export class PacoteAvulsoService {
 
   // ─── Do lado da loja ──────────────────────────────────────────────────────────────────
 
-  /** Quem do escritório recebe hoje e, quando não dá para mandar, por quê: a tela diz antes de alguém digitar o PIN. */
-  async paraQuem(tenantId: string, que: QuePapel): Promise<ParaQuem> {
+  /** Quem recebe hoje e, quando não dá para mandar, por quê: a tela diz antes de alguém digitar o PIN. */
+  async paraQuem(tenantId: string, que: QuePapel, para: Destino = 'escritorio'): Promise<ParaQuem> {
     if (!pacoteDisponivel()) return { pessoas: [], impede: { code: 'PACOTE_INDISPONIVEL', frase: SEM_O_PACOTE } };
-    const r = await this.osQueCuidam(this.db, tenantId, que);
+    const r = await this.osQueCuidam(this.db, tenantId, que, para);
     return r.impede ? r : { ...r, impede: semCanal({ email: emailLigado(), whatsapp: await this.whatsapp.canal(tenantId) }) };
   }
-  private async osQueCuidam(ex: Executor, tenantId: string, que: QuePapel): Promise<ParaQuem> {
+  private async osQueCuidam(ex: Executor, tenantId: string, que: QuePapel, para: Destino): Promise<ParaQuem> {
+    if (para === 'advogado') return oAdvogado(await lerAdvogado(ex, tenantId));
     const lista = linhas(await ex.execute(sql`
       select id::text as id, nome, cuida, confirmado_em is not null as conferida from pacote_pessoa where tenant_id = ${tenantId}::uuid and removida_em is null order by criado_em, id`));
     const cuidam = lista.filter((p) => cuidaDoPapel(p.cuida, que));
@@ -129,13 +140,14 @@ export class PacoteAvulsoService {
   /** O que este toque já mandou, para quem chama responder o mesmo sem gastar o PIN. Nulo: nada ainda. */
   async jaFoi(ex: Executor, tenantId: string, p: PapelNovo): Promise<string[] | null> {
     const r = linhas(await ex.execute(sql`
-      select id::text as id, que, de_id::text as "deId", pessoa_id::text as "pessoaId", conteudo, to_char(ate, 'YYYY-MM-DD') as ate
-        from pacote_avulso where tenant_id = ${tenantId}::uuid and chave = ${p.chave}::uuid order by criado_em, id`));
+      select v.id::text as id, v.que, v.de_id::text as "deId", v.para, coalesce(v.pessoa_id::text, v.contato_hash) as "pessoaId", v.conteudo, to_char(v.ate, 'YYYY-MM-DD') as ate, a.sha256 as arquivo
+        from pacote_avulso v left join pacote_avulso_arquivo a on a.id = v.arquivo_id and a.tenant_id = v.tenant_id
+       where v.tenant_id = ${tenantId}::uuid and v.chave = ${p.chave}::uuid order by v.criado_em, v.id`));
     if (!r.length) return null;
     const { titulo, texto } = conteudoLimpo(p);
     const igual = r.every((x) => {
       const c = JSON.parse(decifrar(x.conteudo)) as Conteudo;
-      return x.que === p.que && x.deId === p.deId && x.ate === p.ate && c.titulo === titulo && c.texto === texto;
+      return x.que === p.que && x.deId === p.deId && x.para === (p.para ?? 'escritorio') && x.ate === p.ate && c.titulo === titulo && c.texto === texto && x.arquivo === (p.arquivo?.sha256 ?? null);
     });
     if (!igual || r.map((x) => x.pessoaId).sort().join() !== [...p.pessoas].sort().join()) throw conflito('Este toque já foi usado para outro papel. Confira e mande de novo.', 'CHAVE_USADA');
     return r.map((x) => x.id);
@@ -150,26 +162,34 @@ export class PacoteAvulsoService {
     if (ja) return { ids: ja, recados: [] };
     const conteudo = conteudoLimpo(p);
     if (conteudo.titulo.length < 2 || conteudo.texto.length < 2) throw recusa('Escreva o que vai no papel.', 'SEM_TEXTO');
-    const { pessoas, impede } = await this.osQueCuidam(tx, tenantId, p.que);
+    const para = p.para ?? 'escritorio';
+    const { pessoas, impede } = await this.osQueCuidam(tx, tenantId, p.que, para);
     if (impede) throw conflito(impede.frase, impede.code);
     if (pessoas.map((x) => x.id).sort().join() !== [...p.pessoas].sort().join())
-      throw conflito('Quem recebe no escritório mudou enquanto a tela estava aberta. Confira e mande de novo.', 'QUEM_RECEBE_MUDOU', { pessoas });
+      throw conflito(`${para === 'advogado' ? 'O contato do advogado' : 'Quem recebe no escritório'} mudou enquanto a tela estava aberta. Confira e mande de novo.`, 'QUEM_RECEBE_MUDOU', { pessoas });
 
     await tx.execute(sql`
       update pacote_avulso set parado_em = clock_timestamp(), parado_porque = 'outro', codigo_hash = null, codigo_vence_em = null
        where ${doCasoSql(tenantId, p.que, [p.deId])} and parado_em is null`);
     const vale = [valeAte(hojeISO(), (await lerAjustes(tx, tenantId)).validade), p.ate ?? ''].sort()[1];
     const saida = { ids: [] as string[], recados: [] as string[] };
+    const arquivoId = p.arquivo ? await gravarArquivoDoPapel(tx, tenantId, p.arquivo) : null;
     for (const pessoa of pessoas) {
       const id = randomUUID();
+      const [pessoaId, contato] = para === 'advogado' ? [null, pessoa.id] : [pessoa.id, null];
       await tx.execute(sql`
-        insert into pacote_avulso (id, tenant_id, pessoa_id, que, de_id, nome, conteudo, ate, link_hash, vale_ate, vence_em, chave, mandado_por, mandado_por_nome)
-        values (${id}::uuid, ${tenantId}::uuid, ${pessoa.id}::uuid, ${p.que}, ${p.deId}::uuid, ${pessoa.nome}, ${cifrar(JSON.stringify(conteudo))}, ${p.ate}::date,
+        insert into pacote_avulso (id, tenant_id, pessoa_id, para, contato_hash, arquivo_id, que, de_id, nome, conteudo, ate, link_hash, vale_ate, vence_em, chave, mandado_por, mandado_por_nome)
+        values (${id}::uuid, ${tenantId}::uuid, ${pessoaId}::uuid, ${para}, ${contato}, ${arquivoId}::uuid, ${p.que}, ${p.deId}::uuid, ${pessoa.nome}, ${cifrar(JSON.stringify(conteudo))}, ${p.ate}::date,
                 ${resumoDe(enderecoDe(id))}, ${vale}::date, ${instanteDe(`${somarDias(vale, 1)} 00:00:00`)}, ${p.chave}::uuid, ${quem.id}::uuid, ${quem.nome})`);
       saida.ids.push(id);
-      saida.recados.push(await this.recados.porNaFila(tx, tenantId, { canal: 'email', tipo: 'link', pessoaId: pessoa.id, avulsoId: id, chave: `papel:${id}` }));
+      saida.recados.push(await this.porNaFila(tx, tenantId, 'link', { id, pessoaId }, `papel:${id}`));
     }
     return saida;
+  }
+
+  /** Na fila do pacote, ou na de quem não é do escritório. */
+  private porNaFila(tx: Executor, tenantId: string, tipo: 'link' | 'cobranca', v: { id: string; pessoaId: string | null }, chave: string): Promise<string> {
+    return v.pessoaId ? this.recados.porNaFila(tx, tenantId, { canal: 'email', tipo, pessoaId: v.pessoaId, avulsoId: v.id, chave }) : this.recados.porNaFilaDeFora(tx, tenantId, { tipo, avulsoId: v.id, chave });
   }
 
   /** Depois do commit, com quem pediu esperando. O que não saiu agora a rotina leva. */
@@ -181,9 +201,9 @@ export class PacoteAvulsoService {
   async lembrar(tx: Executor, tenantId: string, que: QuePapel, deId: string, marca: string): Promise<string[]> {
     await tomarAVez(tx, tenantId);
     const vivos = linhas(await tx.execute(sql`
-      select id::text as id, pessoa_id::text as "pessoaId" from pacote_avulso where ${doCasoSql(tenantId, que, [deId])} and parado_em is null and pessoa_id is not null order by criado_em, id`));
+      select id::text as id, pessoa_id::text as "pessoaId" from pacote_avulso where ${doCasoSql(tenantId, que, [deId])} and parado_em is null and (pessoa_id is not null or para = 'advogado') order by criado_em, id`));
     const recados: string[] = [];
-    for (const v of vivos) recados.push(await this.recados.porNaFila(tx, tenantId, { canal: 'email', tipo: 'cobranca', pessoaId: v.pessoaId, avulsoId: v.id, chave: `papel-lembrete:${v.id}:${marca}` }));
+    for (const v of vivos) recados.push(await this.porNaFila(tx, tenantId, 'cobranca', { id: v.id, pessoaId: v.pessoaId }, `papel-lembrete:${v.id}:${marca}`));
     return recados;
   }
 
@@ -193,8 +213,8 @@ export class PacoteAvulsoService {
     const r = linhas(await this.db.execute(sql`
       select distinct v.de_id::text as id from pacote_avulso v
        where v.que = ${que} and v.de_id = any(${listaPg(deIds)}::uuid[]) and v.parado_em is null and v.vence_em > now()
-         and exists (select 1 from pacote_recado r where r.avulso_id = v.id and r.tipo = 'link' and r.situacao = 'mandado')
-         and not exists (select 1 from pacote_recado r where r.avulso_id = v.id and r.tipo = 'cobranca')`));
+         and exists (select 1 from (${osRecadosDele()}) r where r.tipo = 'link' and r.situacao = 'mandado')
+         and not exists (select 1 from (${osRecadosDele()}) r where r.tipo = 'cobranca')`));
     return new Set(r.map((v) => v.id));
   }
 
@@ -205,16 +225,18 @@ export class PacoteAvulsoService {
       update pacote_avulso set parado_em = coalesce(parado_em, clock_timestamp()), parado_porque = 'desfeito', codigo_hash = null, codigo_vence_em = null, sessao_hash = null, sessao_vence_em = null
        where ${doCasoSql(tenantId, que, [deId])} and parado_porque is distinct from 'desfeito' returning id::text as id`)).map((v) => v.id as string);
     if (!parados.length) return [];
-    await tx.execute(sql`
-      update pacote_recado set situacao = 'desistiu', erro = 'nao_precisa', fechado_em = clock_timestamp()
-       where tenant_id = ${tenantId}::uuid and avulso_id = any(${listaPg(parados)}::uuid[]) and situacao = 'na_fila'`);
+    for (const fila of [sql`pacote_recado`, sql`pacote_recado_de_fora`])
+      await tx.execute(sql`
+        update ${fila} set situacao = 'desistiu', erro = 'nao_precisa', fechado_em = clock_timestamp()
+         where tenant_id = ${tenantId}::uuid and avulso_id = any(${listaPg(parados)}::uuid[]) and situacao = 'na_fila'`);
     // Um aviso por pessoa, pelo último link que saiu.
     const avisar = linhas(await tx.execute(sql`
       select distinct on (v.pessoa_id) v.id::text as id, v.pessoa_id::text as "pessoaId" from pacote_avulso v
-        join pacote_recado r on r.avulso_id = v.id and r.tenant_id = v.tenant_id and r.tipo = 'link' and r.situacao in ('mandando', 'mandado', 'nao_se_sabe')
-       where v.tenant_id = ${tenantId}::uuid and v.id = any(${listaPg(parados)}::uuid[]) order by v.pessoa_id, v.criado_em desc, v.id`));
+       where v.tenant_id = ${tenantId}::uuid and v.id = any(${listaPg(parados)}::uuid[])
+         and exists (select 1 from (${osRecadosDele()}) r where r.tipo = 'link' and r.situacao in ('mandando', 'mandado', 'nao_se_sabe'))
+       order by v.pessoa_id, v.criado_em desc, v.id`));
     const recados: string[] = [];
-    for (const v of avisar) recados.push(await this.recados.porNaFila(tx, tenantId, { canal: 'email', tipo: 'cobranca', pessoaId: v.pessoaId, avulsoId: v.id, chave: `papel-cancelado:${v.id}` }));
+    for (const v of avisar) recados.push(await this.porNaFila(tx, tenantId, 'cobranca', { id: v.id, pessoaId: v.pessoaId }, `papel-cancelado:${v.id}`));
     return recados;
   }
 
@@ -334,25 +356,52 @@ export class PacoteAvulsoService {
     return { frase: 'Anotado. A loja já sabe que o papel chegou.', papel: aberto(agora) };
   }
 
+  /** O arquivo do papel, para quem está com a página aberta. Nulo: o endereço não é de um papel. */
+  async arquivo(endereco: string, sessao: string | undefined, id: string): Promise<{ de: string; nome: string; mime: string; bytes: number; abrir: () => Promise<Buffer> } | null> {
+    const v = await this.doEndereco(endereco);
+    if (!v) return null;
+    if (!sessaoVale(v, sessao)) throw fechou();
+    const a = v.arquivo;
+    if (!a || a.id !== id) throw naoAchei('Este arquivo não está neste papel.', 'ARQUIVO_NAO_ENCONTRADO');
+    return {
+      de: v.id, nome: a.nome, mime: a.nome.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/zip', bytes: a.bytes,
+      abrir: async () => {
+        const b = await abrirArquivoDoPapel(this.db, v.tenantId, id);
+        if (!b) throw conflito('Este arquivo se apagou quando o link venceu. Peça outro à loja.', 'ARQUIVO_APAGADO');
+        return b;
+      },
+    };
+  }
+
   /** O papel de um endereço. Nulo: ele não existe, é de um contato que mudou, de quem saiu da lista ou deixou de cuidar daquilo, ou de uma empresa que fechou. */
   private async doEndereco(endereco: string): Promise<DoEndereco | null> {
     if (!ehEndereco(endereco)) return null;
     const [v] = linhas(await this.db.execute(sql`
-      select v.id::text as id, v.tenant_id::text as "tenantId", v.que, e.nome as empresa, p.nome, p.cuida, p.whatsapp, v.conteudo, to_char(v.ate, 'YYYY-MM-DD') as ate,
+      select v.id::text as id, v.tenant_id::text as "tenantId", v.que, v.para, v.contato_hash as contato, e.nome as empresa, coalesce(p.nome, v.nome) as nome, p.cuida, p.whatsapp, v.conteudo, to_char(v.ate, 'YYYY-MM-DD') as ate,
+             f.id::text as "arquivoId", f.nome as "arquivoNome", f.bytes as "arquivoBytes",
              to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.vence_em <= now() as venceu, v.parado_porque as parado, v.aberturas, v.erros, v.codigos,
              case when v.sessao_vence_em > now() then v.sessao_hash end as sessao, v.mandado_por_nome as "mandadoPor", v.criado_em as "mandadoEm", v.recebido_em as "recebidoEm",
              u.id::text as "ultimoId", u.criado_em as "ultimoEm", u.parado_em is null and u.vence_em > now() and u.aberturas < ${ABERTURAS_NO_MAXIMO} and u.codigos < ${CODIGOS_NO_MAXIMO} as "ultimoVale",
              u.pediu_outro_em is not null as "pediuOutro"
         from pacote_avulso v
-        join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id and p.removida_em is null and p.confirmado_em <= v.criado_em
+        left join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id and p.removida_em is null and p.confirmado_em <= v.criado_em
+        left join pacote_avulso_arquivo f on f.id = v.arquivo_id and f.tenant_id = v.tenant_id
         join empresa e on e.id = v.tenant_id and e.deleted_at is null
         join lateral (
           select x.id, x.criado_em, x.parado_em, x.vence_em, x.aberturas, x.codigos, x.pediu_outro_em from pacote_avulso x
-           where x.que = v.que and x.de_id = v.de_id and x.pessoa_id = v.pessoa_id and x.tenant_id = v.tenant_id order by x.criado_em desc, x.id desc limit 1) u on true
-       where v.link_hash = ${resumoDe(endereco)}`));
-    if (!v || !cuidaDoPapel(v.cuida, v.que)) return null;
+           where x.que = v.que and x.de_id = v.de_id and x.para = v.para and x.pessoa_id is not distinct from v.pessoa_id and x.tenant_id = v.tenant_id order by x.criado_em desc, x.id desc limit 1) u on true
+       where v.link_hash = ${resumoDe(endereco)} and (v.para = 'advogado' or p.id is not null)`));
+    if (!v) return null;
+    let { nome, whatsapp } = v as { nome: string; whatsapp: string };
+    if (v.para === 'advogado') {
+      const a = await lerAdvogado(this.db, v.tenantId);
+      if (!a?.whatsapp || contatoDoAdvogado(a) !== v.contato) return null;
+      [nome, whatsapp] = [a.escritorio ?? nome, a.whatsapp];
+    } else if (!cuidaDoPapel(v.cuida, v.que)) return null;
     return {
-      ...v, empresa: String(v.empresa).trim(), aberturas: Number(v.aberturas), erros: Number(v.erros), codigos: Number(v.codigos), ultimoEm: new Date(v.ultimoEm), mandadoEm: new Date(v.mandadoEm),
+      id: v.id, tenantId: v.tenantId, que: v.que, nome, whatsapp, conteudo: v.conteudo, ate: v.ate, valeAte: v.valeAte, venceu: v.venceu, parado: v.parado, sessao: v.sessao, mandadoPor: v.mandadoPor,
+      ultimoId: v.ultimoId, ultimoVale: v.ultimoVale, pediuOutro: v.pediuOutro, arquivo: v.arquivoId ? { id: v.arquivoId, nome: v.arquivoNome, bytes: Number(v.arquivoBytes) } : null,
+      empresa: String(v.empresa).trim(), aberturas: Number(v.aberturas), erros: Number(v.erros), codigos: Number(v.codigos), ultimoEm: new Date(v.ultimoEm), mandadoEm: new Date(v.mandadoEm),
       recebidoEm: v.recebidoEm && new Date(v.recebidoEm),
     };
   }
@@ -368,6 +417,16 @@ export class PacoteAvulsoService {
   }
 }
 
+/** Os recados de `pacote_avulso v`, das duas filas: a do pacote e a de quem não é do escritório. */
+const osRecadosDele = () => sql`
+  select r1.id, r1.tipo, r1.canal, r1.situacao, r1.erro, r1.criado_em, r1.fechado_em from pacote_recado r1 where r1.avulso_id = v.id and r1.tenant_id = v.tenant_id
+  union all
+  select r2.id, r2.tipo, r2.canal, r2.situacao, r2.erro, r2.criado_em, r2.fechado_em from pacote_recado_de_fora r2 where r2.avulso_id = v.id and r2.tenant_id = v.tenant_id`;
+function oAdvogado(a: Advogado | null): ParaQuem {
+  const falta = oQueFaltaDoAdvogado(a);
+  if (falta) return { pessoas: [], impede: { code: 'SEM_ADVOGADO', frase: `${falta} Ele se escreve em ${ONDE_FICA_O_ADVOGADO.texto}.` } };
+  return { pessoas: [{ id: contatoDoAdvogado(a)!, nome: a!.escritorio ?? 'Advogado' }], impede: null };
+}
 const doCasoSql = (tenantId: string, que: QuePapel, deIds: readonly string[]) => sql`tenant_id = ${tenantId}::uuid and que = ${que} and de_id = any(${listaPg(deIds)}::uuid[])`;
 const este = (v: DoEndereco) => sql`id = ${v.id}::uuid and tenant_id = ${v.tenantId}::uuid`;
 const queAbre = (v: DoEndereco) => sql`${este(v)} and parado_em is null and vence_em > now() and aberturas < ${ABERTURAS_NO_MAXIMO}`;

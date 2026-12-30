@@ -5621,3 +5621,143 @@ export const aplicativoPin = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
+
+// ===== Regras do salão =====
+// Migs 649 (@cloud-only) e 658 (desce à loja); protótipo `mockups/regem-salao-e-treino.html`.
+export const salaoConfig = pgTable('salao_config', {
+  unidadeId: uuid('unidade_id')
+    .primaryKey()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  // "O que a loja faz": as cinco respostas juntas, ou nenhuma.
+  bebida: boolean('bebida'),
+  musica: boolean('musica'),
+  varanda: boolean('varanda'),
+  quilo: boolean('quilo'),
+  ingresso: boolean('ingresso'),
+  lotacao: integer('lotacao'),
+  fotoMeses: smallint('foto_meses').notNull().default(3), // 3 | 6
+  avisarPreco: boolean('avisar_preco').notNull().default(true),
+  avisarNaComanda: boolean('avisar_na_comanda').notNull().default(true),
+  listaDaNoite: text('lista_da_noite').notNull().default('vespera'), // vespera | dois_dias
+  baixarSom: text('baixar_som').notNull().default('22:00'),
+  recolherVaranda: text('recolher_varanda').notNull().default('00:45'),
+  reformaEm: date('reforma_em'),
+  itens: jsonb('itens').notNull().default([]), // [{ id, tipo: couvert | minima | multa | nada }]
+  versao: integer('versao').notNull().default(1),
+  mudadoPor: uuid('mudado_por'),
+  mudadoPorNome: text('mudado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const salaoPlacaFoto = pgTable('salao_placa_foto', {
+  id: uuid('id').primaryKey(), // nasce na tela: a mesma tentativa é uma linha só
+  ordem: bigint('ordem', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  placa: text('placa').notNull(),
+  fotoRef: text('foto_ref'), // nulo: saiu pelo prazo, ou alguém a tirou
+  dia: date('dia').notNull(),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  velhaEm: timestamp('velha_em', { withTimezone: true }),
+  velhaMotivo: text('velha_motivo'),
+  velhaPor: uuid('velha_por'),
+  velhaPorNome: text('velha_por_nome'),
+  tiradaEm: timestamp('tirada_em', { withTimezone: true }),
+  tiradaPor: uuid('tirada_por'),
+  tiradaPorNome: text('tirada_por_nome'),
+});
+
+export const salaoNoite = pgTable('salao_noite', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  dia: date('dia').notNull(),
+  tocaDe: text('toca_de').notNull(), // HH:MM da loja; o fim antes do começo é da madrugada seguinte
+  tocaAte: text('toca_ate').notNull(),
+  abre: text('abre').notNull(),
+  fecha: text('fecha').notNull(),
+  couvertCentavos: integer('couvert_centavos'), // nulo: sem couvert
+  naPortaId: uuid('na_porta_id').references(() => colaborador.id, { onDelete: 'set null' }),
+  versao: integer('versao').notNull().default(1),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  desmarcadaEm: timestamp('desmarcada_em', { withTimezone: true }),
+  desmarcadaPor: uuid('desmarcada_por'),
+  desmarcadaPorNome: text('desmarcada_por_nome'),
+  naoTeve: boolean('nao_teve').notNull().default(false),
+});
+
+export const salaoCurso = pgTable('salao_curso', {
+  id: uuid('id').primaryKey(),
+  ordem: bigint('ordem', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  colaboradorId: uuid('colaborador_id')
+    .notNull()
+    .references(() => colaborador.id, { onDelete: 'cascade' }),
+  dia: date('dia').notNull(), // vale 12 meses
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  desfeitoEm: timestamp('desfeito_em', { withTimezone: true }),
+  desfeitoPor: uuid('desfeito_por'),
+  desfeitoPorNome: text('desfeito_por_nome'),
+});
+
+export const salaoCobranca = pgTable('salao_cobranca', {
+  id: uuid('id').primaryKey(),
+  ordem: bigint('ordem', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(), // minima | couvert | balcao | multa | precos | sem_pedir
+  chave: text('chave').notNull(),
+  nome: text('nome').notNull(),
+  situacao: text('situacao').notNull(), // resolvida | naoera
+  motivo: text('motivo'),
+  ate: timestamp('ate', { withTimezone: true }).notNull(), // vale para as contas fechadas até aqui
+  contas: integer('contas').notNull().default(0),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  desfeitaEm: timestamp('desfeita_em', { withTimezone: true }),
+  desfeitaPor: uuid('desfeita_por'),
+  desfeitaPorNome: text('desfeita_por_nome'),
+});
+
+// O que a tela de lançar precisa para avisar (mig 658): a nuvem deriva, só desce à loja. Uma linha por loja (`idConfigDaLoja`).
+export const salaoNaConta = pgTable('salao_na_conta', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  ligado: boolean('ligado').notNull().default(false),
+  regras: jsonb('regras').notNull().default({}),
+  produtos: jsonb('produtos').notNull().default({}),
+  noites: jsonb('noites').notNull().default([]),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

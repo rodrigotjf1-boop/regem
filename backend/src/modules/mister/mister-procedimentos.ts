@@ -14,6 +14,7 @@ import { comecouOGoverno, ehAcaoDoGoverno } from './mister-acoes-governo';
 import { comecouOsDados, ehAcaoDosDados } from './mister-acoes-dados';
 import { comecouNosPrazos, ehAcaoDosPrazos } from './mister-acoes-prazos';
 import { comecouASaude, ehAcaoDaSaude } from './mister-acoes-saude';
+import { comecouAFiscalizacao, ehAcaoDaFiscalizacao } from './mister-acoes-fiscalizacao';
 import { comecouACozinha, ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { comecouAManutencao, ehAcaoDaManutencao } from './mister-acoes-manutencao';
 import { comecouOPacote, ehAcaoDoPacote } from './mister-acoes-pacote';
@@ -161,6 +162,8 @@ export const TEXTOS_DA_PROPOSTA = {
       ? comecouNosPrazos(p)
       : ehAcaoDaSaude(p)
       ? comecouASaude(p)
+      : ehAcaoDaFiscalizacao(p)
+      ? comecouAFiscalizacao(p)
       : ehAcaoDaCozinha(p)
       ? comecouACozinha(p)
       : ehAcaoDaManutencao(p)

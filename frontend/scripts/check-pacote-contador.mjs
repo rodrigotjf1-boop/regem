@@ -275,7 +275,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   const DO_PAPEL = [
     [/^papel · (código|trocado|desfeito|parou|esgotou|venceu(, já pediu)?)$/, 'LinkDoPapel'],
     [/^papel · código a caminho$/, 'CodigoNaPagina'],
-    [/^papel · aberta( · com marcas)?$/, 'AbertaComPapel'],
+    [/^papel · aberta( · com (marcas|arquivo))?$/, 'AbertaComPapel'],
     [/^papel · de volta$/, 'PapelAberto'],
     [/^papel · recebi$/, 'AnotadoNoPapel'],
   ];

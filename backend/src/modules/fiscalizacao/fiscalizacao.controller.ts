@@ -17,9 +17,12 @@ import {
   ComecarVisitaDto, CorrigirDto, CorrigirVisitaDto, DecisaoDto, FeitoDto, FiscalDto, ListarPapeisDto, MandarPapelDto, MostrarDto, NovosPontosDto, OrientouDto, PerguntaDto, ProtocoloDto, SaiuDto,
   SalvarAjustesDto, VersaoDto,
 } from './dto/fiscalizacao.dto';
+import { LiberarClienteDto, MudarPastaDto, PreparoDto, SaidaDto } from './dto/pasta.dto';
 import { Enviada, FotosDaFiscalizacaoService } from './fotos.service';
 import { PapeisParaMostrarService } from './mostrar.service';
 import { PaginaEnviada, PapeisDoFiscalService } from './papeis.service';
+import { PastaEnvioService } from './pasta-envio.service';
+import { PastaService } from './pasta.service';
 import { PontosDaLojaService } from './pontos.service';
 import { RespostasDoFiscalService } from './respostas.service';
 import { VisitasService } from './visitas.service';
@@ -39,6 +42,8 @@ const baixar = (a: { bytes: Buffer; nome: string; mime: string }) => new Streama
 //  • "O fiscal está aqui" é da gerência e do presidente: quem está na loja abre a visita, com o fiscal ao lado. Contrato e seguro nunca estão nos papéis para mostrar.
 //  • Os corpos e as consultas são conferidos campo a campo (`dto/fiscalizacao.dto.ts`, com a tabela de quem manda o quê).
 //  • Nada aqui assina, entrega defesa ou paga: a pessoa anota o que já fez.
+//  • A pasta (QF3) sai por uma porta só, `POST casos/:id/pasta/saida`, e só para o advogado ou a contadora: com "enviar", o número e o PIN de aprovação. Ao fiscal, só uma
+//    pessoa entrega; e mandar a pasta não para o prazo.
 //  • Quem grava devolve só o número e a versão do caso; a tela relê a lista e a gaveta.
 @Controller('fiscalizacao')
 @CloudOnly()
@@ -54,6 +59,8 @@ export class FiscalizacaoController {
     private readonly ajustes: AjustesDaFiscalizacaoService,
     private readonly visitas: VisitasService,
     private readonly mostrar: PapeisParaMostrarService,
+    private readonly pasta: PastaService,
+    private readonly envio: PastaEnvioService,
   ) {}
 
   // A tela pergunta antes de mostrar a parte "Fiscalização" em Vencimentos.
@@ -137,6 +144,84 @@ export class FiscalizacaoController {
   @Roles('presidente')
   desfazer(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
     return this.respostas.desfazer(user, unidade, id, lerPelaPorta(VersaoDto, corpo).versao);
+  }
+
+  // ── a pasta para quem responde ────────────────────────────────────────────
+
+  @Get('casos/:id/pasta')
+  @Roles('presidente')
+  @Header('Cache-Control', 'no-store')
+  verPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.pasta.ver(user, unidade, id);
+  }
+
+  @Put('casos/:id/pasta')
+  @Roles('presidente')
+  mudarPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.pasta.mudar(user, unidade, id, lerPelaPorta(MudarPastaDto, corpo));
+  }
+
+  @Get('casos/:id/pasta/arquivo')
+  @Roles('presidente')
+  @Throttle(COM_ARQUIVO)
+  @Header('Cache-Control', 'no-store')
+  async baixarPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return baixar(await this.pasta.baixar(user, unidade, id));
+  }
+
+  @Get('casos/:id/pasta/papeis/:chave')
+  @Roles('presidente')
+  @Header('Cache-Control', 'no-store')
+  gavetaDaPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('chave') chave: string) {
+    return this.pasta.gaveta(user, unidade, id, chave);
+  }
+
+  // `peca`: só a foto de uma das notas.
+  @Get('casos/:id/pasta/papeis/:chave/arquivo')
+  @Roles('presidente')
+  @Throttle(COM_ARQUIVO)
+  @Header('Cache-Control', 'no-store')
+  async papelDaPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('chave') chave: string, @Query('peca') peca?: string) {
+    return baixar(await this.pasta.papel(user, unidade, id, chave, typeof peca === 'string' && peca ? peca : undefined));
+  }
+
+  @Get('casos/:id/pasta/envios/:envio')
+  @Roles('presidente')
+  @Header('Cache-Control', 'no-store')
+  envioDaPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('envio') envio: string) {
+    return this.pasta.envio(user, unidade, id, envio);
+  }
+
+  @Get('casos/:id/pasta/envios/:envio/arquivo')
+  @Roles('presidente')
+  @Throttle(COM_ARQUIVO)
+  @Header('Cache-Control', 'no-store')
+  async copiaDaPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('envio') envio: string) {
+    return baixar(await this.pasta.copia(user, unidade, id, envio));
+  }
+
+  // O número do "enviar" e a frase secreta, ao abrir um dos dois diálogos com PIN.
+  @Post('casos/:id/pasta/preparo')
+  @HttpCode(200)
+  @Roles('presidente')
+  prepararPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.envio.preparo(user, unidade, id, lerPelaPorta(PreparoDto, corpo).para);
+  }
+
+  // A única porta por onde a pasta sai.
+  @Post('casos/:id/pasta/saida')
+  @HttpCode(200)
+  @Roles('presidente')
+  @Throttle(COM_ARQUIVO)
+  saidaDaPasta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.envio.mandar(user, unidade, id, lerPelaPorta(SaidaDto, corpo));
+  }
+
+  @Post('casos/:id/pasta/cliente')
+  @HttpCode(200)
+  @Roles('presidente')
+  liberarCliente(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: any) {
+    return this.envio.liberarCliente(user, unidade, id, lerPelaPorta(LiberarClienteDto, corpo));
   }
 
   // ── o que a loja arruma ───────────────────────────────────────────────────

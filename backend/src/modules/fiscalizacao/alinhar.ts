@@ -5,12 +5,14 @@ import { somarDias } from '../../common/data';
 import { feriadosDaLoja } from '../../common/dia-util';
 import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { SO_O_PRESIDENTE_LE } from '../auditoria/auditoria.service';
+import { pararOsLinks } from '../pacote-contador/pacote.arquivo-do-papel';
 import { diasEntre } from '../perfil-cliente/calendario-regra';
 import { CasoDoBanco, lerCasos, lerPontos } from './casos.leitura';
 import { Autor, anotar, linhas, lojasVisiveis, nomeDoAutor, type Executor } from './fiscalizacao.comum';
 import { momentoSeguro, orgaoPeloNome, soArruma, type Momento } from './fiscalizacao.regras';
 import { tirarDaLista } from './na-lista-da-loja';
 import { lerAjustes } from './os-ajustes';
+import { QUE_DA_PASTA } from './pasta.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -172,12 +174,17 @@ export async function aDataMudou(tx: Executor, user: AuthUser, papelId: string, 
   await alinharAsDatas(tx, quem.tenantId, agora, papelId);
 }
 
-/** O papel foi apagado em Vencimentos. O caso some com ele, e o que ainda faltava arrumar sai da lista da loja, com as tarefas. O que já foi feito fica. */
+/**
+ * O papel foi apagado em Vencimentos. O caso some com ele, e o que ainda faltava arrumar sai da lista da loja, com as tarefas. O que já foi feito fica. A pasta some junto,
+ * e o link dela deixa de abrir.
+ */
 export async function oPapelSaiu(tx: Executor, user: AuthUser, papelId: string): Promise<void> {
   if (!fiscalizacaoLigada()) return;
   const quem = autorDe(user);
   const pontos = await lerPontos(tx, quem.tenantId, sql`x.caso_id = (select f.id from fiscalizacao_caso f where f.papel_id = ${papelId}::uuid and f.tenant_id = ${quem.tenantId}::uuid)`);
   await tirarDaLista(tx, quem, pontos.filter((p) => !p.feitoDia));
+  await pararOsLinks(tx, quem.tenantId, QUE_DA_PASTA, sql`
+    select e.id from fiscalizacao_pasta_envio e join fiscalizacao_caso f on f.id = e.caso_id and f.tenant_id = e.tenant_id where e.tenant_id = ${quem.tenantId}::uuid and f.papel_id = ${papelId}::uuid`);
 }
 
 /**

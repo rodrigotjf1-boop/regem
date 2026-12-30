@@ -7,7 +7,7 @@ import { PacoteDiaService, type Volta } from './pacote-dia.service';
 
 const DITO: readonly [keyof Volta, string][] = [
   ['montados', 'mês(es) montado(s)'], ['comparados', 'comparado(s)'], ['cobrancas', 'recibo(s) cobrado(s)'], ['recados', 'recado(s) que tinham ficado'],
-  ['apagados', 'mês(es) com o arquivo da equipe apagado'], ['voltasApagadas', 'arquivo(s) do escritório que passaram do prazo'], ['resumidos', 'ponto(s) resumido(s)'], ['falhas', 'falha(s)'],
+  ['apagados', 'mês(es) com o arquivo da equipe apagado'], ['papeis', 'arquivo(s) de papel avulso apagado(s)'], ['voltasApagadas', 'arquivo(s) do escritório que passaram do prazo'], ['resumidos', 'ponto(s) resumido(s)'], ['falhas', 'falha(s)'],
 ];
 
 // A volta do pacote do contador (mig 631). Quem faz cada passo, e quem diz se já é a hora dele, é `pacote-dia.service.ts`.

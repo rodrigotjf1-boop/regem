@@ -68,11 +68,18 @@ export const titulos = (d: Pick<Dita, 'botoes'> | undefined): string[] => (d?.bo
 
 const DE_VERDADE = [
   MisterEntradaService, MisterFilaService, MisterPropostasService, MisterFerramentasService, MisterAcoesService, MisterAgenteService, MisterMidiaService, MisterMemoriaService, MisterVigiaService,
-  MisterRecadosService, MisterTelaService, MisterPreferenciaService, MisterConversaConfigService, MisterAvisosConfigService, MisterSaudeService, MisterSaudeClinicaService, MisterSaudeToquesService,
-  MisterSaudeFotoService, MisterAprendizadoService, TarefaInstanciaService, TarefaDefService,
+  MisterRecadosService, MisterTelaService, MisterPreferenciaService, MisterConversaConfigService, MisterAvisosConfigService, MisterAprendizadoService, TarefaInstanciaService, TarefaDefService,
 ];
+const DA_SAUDE = [MisterSaudeService, MisterSaudeClinicaService, MisterSaudeToquesService, MisterSaudeFotoService];
 /** O que o Mister pede e esta conversa não usa. */
 const FORA_DA_CONVERSA = [DashboardService, RelatoriosService, EstoqueService, DeliveryService, ProducaoPedidoService, LicencaService, VendasService, EscalaService, PontoService];
+
+/** O que muda de uma área do Regem para outra: os serviços dela, por valor; os do Mister que só ela usa; e o que pode virar aviso na volta. */
+export interface AreaDaProva {
+  prontos: Array<[any, unknown]>;
+  doMister: any[];
+  situacoes: (agora: Date) => ReturnType<MisterAvisosService['situacoes']>;
+}
 
 export class MisterDaSaude {
   readonly ditas: Dita[] = [];
@@ -123,25 +130,34 @@ export class MisterDaSaude {
     },
   };
 
-  async montar(): Promise<void> {
+  protected daArea(): AreaDaProva {
     const { banco } = this;
     const { db, auditoria, T } = banco;
+    const so = (col: string) => sql`and ${sql.raw(col)} = ${T}::uuid`;
+    return {
+      prontos: [[SaudePeloMisterService, new SaudePeloMisterService(db, servicoDaEquipe(banco), new SaudeLojaService(db), servicosDoAcidente(banco).acidentes(), new SaudeTrabalhoClinicaService(db, auditoria))]],
+      doMister: DA_SAUDE,
+      situacoes: async (agora) => [...(await situacoesDaSaude(db, new Map(), so, agora)), ...(await situacoesDosAcidentes(db, so, agora))],
+    };
+  }
+  async montar(): Promise<void> {
+    const { banco } = this;
+    const { db, auditoria } = banco;
+    const area = this.daArea();
     /** Os avisos desta área, e só eles, na volta de verdade. */
-    class SoOsDaSaude extends MisterAvisosService {
-      override async situacoes(_so?: string[], agora: Date = new Date()): ReturnType<MisterAvisosService['situacoes']> {
-        const so = (col: string) => sql`and ${sql.raw(col)} = ${T}::uuid`;
-        return [...(await situacoesDaSaude(db, new Map(), so, agora)), ...(await situacoesDosAcidentes(db, so, agora))];
+    class SoOsDaArea extends MisterAvisosService {
+      override situacoes(_so?: string[], agora: Date = new Date()): ReturnType<MisterAvisosService['situacoes']> {
+        return area.situacoes(agora);
       }
     }
-    const daArea = new SaudePeloMisterService(db, servicoDaEquipe(banco), new SaudeLojaService(db), servicosDoAcidente(banco).acidentes(), new SaudeTrabalhoClinicaService(db, auditoria));
     const prontos: Array<[any, unknown]> = [
-      [DRIZZLE, db], [AuditoriaService, auditoria], [IaEmpresaService, this.ia], [SaudePeloMisterService, daArea], [MisterNumeroService, Object.assign(new MisterNumeroService(db), this.doNumero)],
+      [DRIZZLE, db], [AuditoriaService, auditoria], [IaEmpresaService, this.ia], ...area.prontos, [MisterNumeroService, Object.assign(new MisterNumeroService(db), this.doNumero)],
       [ModuloService, { ativo: async () => true, ativoNasLojas: async (_t: string, lojas: string[]) => new Set(lojas) }],
       [GraphFotoService, { ligacaoParaFoto: async () => ({}), analisar: async (...a: unknown[]) => (this.olhadas.push(a), null) }],
       ...FORA_DA_CONVERSA.map((peca): [any, unknown] => [peca, {}]),
     ];
     this.app = await NestFactory.createApplicationContext(
-      { module: class DaProva {}, providers: [...prontos.map(([provide, useValue]) => ({ provide, useValue })), { provide: MisterAvisosService, useClass: SoOsDaSaude }, ...DE_VERDADE] },
+      { module: class DaProva {}, providers: [...prontos.map(([provide, useValue]) => ({ provide, useValue })), { provide: MisterAvisosService, useClass: SoOsDaArea }, ...DE_VERDADE, ...area.doMister] },
       { logger: ['error'], abortOnError: false },
     );
     // Quem acorda o agente é a prova, para a resposta não correr solta.

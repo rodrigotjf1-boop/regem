@@ -112,6 +112,7 @@ import {
 } from './conferencia-do-totem';
 import { foraDeVendaNoTotem } from '../totem/fora-de-venda-no-totem';
 import { servidorDaLojaParadoHa } from '../../common/edge-ativo';
+import { avisosQueSeguiram, MOTIVO_NA_TRILHA } from '../../common/aviso-da-conta';
 import { exigirEmVenda, foraDeVendaAqui, recusaForaDeVenda } from '../../common/fora-de-venda';
 import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
@@ -1755,6 +1756,7 @@ export class VendasService {
         ...(liberacaoFora.por ? { recebidoForaDaMaquininhaLiberadoPor: { id: liberacaoFora.por.id, nome: liberacaoFora.por.nome } } : {}),
       },
     });
+    await this.anotarAvisos(tenantId, atorId, atorPerfil, res.comandaId, res.unidadeId, dto.avisosDaConta);
 
     // Encomendas de atacado (mig 185): cria as ordens de produção do excedente
     // APÓS o commit da venda, amarradas à comanda, com a data combinada. Falha
@@ -4343,6 +4345,7 @@ export class VendasService {
       quantidade: number;
       complementos?: string[];
       observacao?: string;
+      avisosDaConta?: unknown;
     },
     terminalId?: string | null,
   ) {
@@ -4459,6 +4462,7 @@ export class VendasService {
     });
     // A cozinha é avisada só depois de gravar.
     if (payloads.length) this.producao.emitirNovos(payloads);
+    await this.anotarAvisos(tenantId, atorId, null, comandaId, c.unidadeId, dto.avisosDaConta);
 
     // Se a comanda pertence a uma mesa, avisa em tempo real o PDV dono (garçom → PDV).
     if (c.mesaId) {
@@ -4477,6 +4481,15 @@ export class VendasService {
       });
     }
     return item;
+  }
+
+  /**
+   * O motivo de quem viu o aviso de uma cobrança e seguiu (regras do salão, ST2): fica na trilha, ligado à conta, e nunca muda a venda. Só depois de
+   * ela gravada; a falha vai ao log do `registrar`.
+   */
+  private async anotarAvisos(tenantId: string, atorId: string, atorPerfil: string | null, comandaId: string, unidadeId: string | null, avisos: unknown): Promise<void> {
+    for (const { cobranca, motivo } of avisosQueSeguiram(avisos))
+      await this.auditoria.registrar({ tenantId, atorId, atorPerfil, tipo: 'venda', acao: MOTIVO_NA_TRILHA, entidadeTipo: 'comanda', entidadeId: comandaId, unidadeId, detalhe: { cobranca, motivo } });
   }
 
   // Remove um item de uma comanda ABERTA (correção de pedido). Como a baixa só

@@ -3,7 +3,8 @@ import { Logger } from '@nestjs/common';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { codigo, URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
 import type { PapelNovo } from './pacote-avulso.service';
-import { montarPacote, type CasaDoPacote } from './pacote-banco.teste-spec';
+import { bytesDe, montarPacote, type CasaDoPacote } from './pacote-banco.teste-spec';
+import { abrirArquivoDoPapel, fecharArquivo, resumoDosBytes } from './pacote.arquivo-do-papel';
 import { enderecoDe, resumoDe } from './pacote.link';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -178,7 +179,7 @@ comBanco('o papel avulso (Postgres)', () => {
       const aberta: any = await pagina.abrir(onde, { codigo: `${c.slice(0, 3)} ${c.slice(3)}` });
       passaram.add(aberta.sessao);
       expect(aberta.papel).toEqual({
-        empresa: 'Rede de Teste', topo: 'Um papel para Paulo Siqueira · vale até segunda, 11/01', valeAte: '2027-01-11', ...SEGREDO, mandado: 'Mandado por Marina Alves em segunda, 04/01, às 09:00.',
+        empresa: 'Rede de Teste', topo: 'Um papel para Paulo Siqueira · vale até segunda, 11/01', valeAte: '2027-01-11', ...SEGREDO, arquivo: null, mandado: 'Mandado por Marina Alves em segunda, 04/01, às 09:00.',
         faixas: [{ tom: 'aviso', titulo: 'Precisa ser resolvido até terça, 05/01', texto: null }], recibo: { rotulo: 'Recebi', confirmouEm: null },
       });
       expect(await pagina.ver(onde, aberta.sessao)).toEqual({ tipo: 'avulso', estado: 'aberta', papel: aberta.papel });
@@ -198,11 +199,12 @@ comBanco('o papel avulso (Postgres)', () => {
       const [primeira, segunda] = [await abrir(paulo, onde), await abrir(paulo, onde)];
       expect([(await pagina.ver(onde, primeira.sessao) as any).estado, (await pagina.ver(onde, segunda.sessao) as any).estado]).toEqual(['codigo', 'aberta']);
       for (const pedido of [
-        () => pagina.recebi(onde, primeira.sessao), () => pagina.recebi(onde, undefined),
+        () => pagina.recebi(onde, primeira.sessao), () => pagina.recebi(onde, undefined), () => pagina.arquivo(onde, primeira.sessao, randomUUID()),
       ]) await expect(pedido()).rejects.toMatchObject(codigo('SESSAO_VENCIDA'));
       for (const pedido of [
-        () => pagina.perguntar(onde, segunda.sessao, { chave: randomUUID(), texto: 'Falta algo' }), () => pagina.arquivo(onde, segunda.sessao, randomUUID()), () => pagina.tudo(onde, segunda.sessao),
+        () => pagina.perguntar(onde, segunda.sessao, { chave: randomUUID(), texto: 'Falta algo' }), () => pagina.tudo(onde, segunda.sessao),
       ]) await expect(pedido()).rejects.toMatchObject(codigo('LINK_VENCIDO'));
+      await expect(pagina.arquivo(onde, segunda.sessao, randomUUID())).rejects.toMatchObject(codigo('ARQUIVO_NAO_ENCONTRADO'));
     });
 
     it('cinco códigos errados param o link; a pessoa pede outro uma vez, e a loja vê os dois', async () => {
@@ -264,6 +266,133 @@ comBanco('o papel avulso (Postgres)', () => {
       expect((await recusaDe(pagina.ver(onde, sessao))).code).toBe('LINK_VENCIDO');
       await q('update empresa set deleted_at = null where id = $1', [casa.t]);
       expect((await pagina.ver(onde, sessao) as any).estado).toBe('aberta');
+    });
+  });
+
+  describe('com um arquivo junto', () => {
+    const PECAS = [{ nome: 'Para o fiscal/Temperaturas.xlsx', bytes: 3, sha256: 'a'.repeat(64) }];
+    const MIOLO = Buffer.from('o miolo do arquivo que ninguém pode ler no banco');
+    const arquivo = (miolo = MIOLO) => fecharArquivo({ nome: 'Pasta.zip', mime: 'application/zip', pecas: PECAS }, miolo)!;
+    const guardado = (casa: CasaDoPacote) => um('select id, nome, mime, bytes, sha256, itens, conteudo, apagado_em from pacote_avulso_arquivo where tenant_id = $1', casa.t);
+
+    it('a página mostra o nome e o tamanho, só baixa com a sessão, e o banco guarda cifrado; o e-mail não diz que há arquivo', async () => {
+      const { casa, paulo, d, onde } = await comPapel({ arquivo: arquivo() });
+      expect(correio.emails.map((e) => e.texto).join()).not.toMatch(/arquivo|Pasta|zip/i);
+      const { sessao, papel: aberto } = await abrir(paulo, onde);
+      const g = await guardado(casa);
+      expect(aberto.arquivo).toEqual({ id: g.id, nome: 'Pasta.zip', bytes: MIOLO.length });
+      const { baixa, soltar } = await pagina.arquivo(onde, sessao, g.id);
+      soltar();
+      expect([baixa.nome, baixa.mime, (await bytesDe(baixa)).equals(MIOLO)]).toEqual(['Pasta.zip', 'application/zip', true]);
+      await expect(pagina.arquivo(onde, undefined, g.id)).rejects.toMatchObject(codigo('SESSAO_VENCIDA'));
+      expect([g.bytes, g.sha256, g.itens, g.conteudo.toString('utf8').startsWith('v'), g.conteudo.includes('ninguém')]).toEqual([MIOLO.length, resumoDosBytes(MIOLO), PECAS, true, false]);
+      // O mesmo toque com outro arquivo é outro papel.
+      await expect(mandar(casa, { ...d, arquivo: arquivo(Buffer.from('outro')) })).rejects.toMatchObject(codigo('CHAVE_USADA'));
+      expect(await mandar(casa, { ...d, arquivo: arquivo() })).toHaveLength(1);
+      expect((await q('select 1 from pacote_avulso_arquivo where tenant_id = $1', [casa.t])).length).toBe(1);
+    });
+
+    it('o arquivo de um papel não sai pelo endereço de outro, nem de outra empresa', async () => {
+      const [a, b] = [await comPapel({ arquivo: arquivo() }), await comPapel({ arquivo: arquivo() })];
+      const { sessao } = await abrir(b.paulo, b.onde);
+      await expect(pagina.arquivo(b.onde, sessao, (await guardado(a.casa)).id)).rejects.toMatchObject(codigo('ARQUIVO_NAO_ENCONTRADO'));
+      expect(await abrirArquivoDoPapel(p.db, b.casa.t, (await guardado(a.casa)).id)).toBeNull();
+    });
+
+    it('o conteúdo sai do banco quando nenhum link vale mais; o nome, o tamanho e os resumos ficam', async () => {
+      const { casa, d } = await comPapel({ arquivo: arquivo() });
+      expect([(await p.dia.umaVolta(casa.t)).papeis, !!(await guardado(casa)).conteudo]).toEqual([0, true]);
+      await q(`update pacote_avulso set vence_em = clock_timestamp() - interval '1 second' where de_id = $1`, [d.deId]);
+      process.env.PACOTE_DO_CONTADOR = '0'; // o prazo do que já foi guardado não depende da chave
+      try {
+        expect([(await p.dia.umaVolta(casa.t)).papeis, (await p.dia.umaVolta(casa.t)).papeis]).toEqual([1, 0]);
+      } finally {
+        process.env.PACOTE_DO_CONTADOR = '1';
+      }
+      expect(await guardado(casa)).toMatchObject({ nome: 'Pasta.zip', bytes: MIOLO.length, sha256: resumoDosBytes(MIOLO), itens: PECAS, conteudo: null, apagado_em: expect.any(String) });
+    });
+
+    it('o que não cabe não vai', () => {
+      expect(fecharArquivo({ nome: 'x.zip', mime: 'application/zip', pecas: [] }, Buffer.alloc(41 * 1024 * 1024))).toBeNull();
+      expect(fecharArquivo({ nome: 'x.zip', mime: 'application/zip', pecas: [] }, Buffer.alloc(32 * 1024 * 1024))).toBeNull();
+    });
+  });
+
+  describe('para o advogado', () => {
+    const REIS = { escritorio: 'Dr. Reis', email: 'Reis@Exemplo.test', whatsapp: '5511955550142' };
+    const advogado = (casa: CasaDoPacote, x: Partial<Record<keyof typeof REIS, string | null>> = {}) => {
+      const a = { ...REIS, ...x };
+      return q(`insert into advogado (tenant_id, escritorio, whatsapp, email) values ($1, $2, $3, $4) on conflict (tenant_id) do update set escritorio = $2, whatsapp = $3, email = $4`, [casa.t, a.escritorio, a.whatsapp, a.email]);
+    };
+    const paraEle = async (casa: CasaDoPacote): Promise<any> => (await avulso.paraQuem(casa.t, 'fiscalizacao', 'advogado')).pessoas[0];
+    const comAdvogado = async () => {
+      const casa = await p.novaEmpresa();
+      await casa.recebe('Rita Moraes', 'fiscal');
+      await advogado(casa);
+      const d = papel([await paraEle(casa)], { que: 'fiscalizacao', para: 'advogado', arquivo: fecharArquivo({ nome: 'Pasta.zip', mime: 'application/zip', pecas: [] }, Buffer.from('zip')) });
+      const [id] = await mandar(casa, d);
+      return { casa, d, id };
+    };
+    const ELE = { id: '', email: REIS.email, whatsapp: REIS.whatsapp };
+
+    it('vai pelo e-mail e pelo WhatsApp do cadastro, e só a ele; sem um dos dois, a tela diz qual falta', async () => {
+      const casa = await p.novaEmpresa();
+      const impede = async () => (await avulso.paraQuem(casa.t, 'fiscalizacao', 'advogado')).impede;
+      expect(await impede()).toEqual({ code: 'SEM_ADVOGADO', frase: 'Falta o contato do advogado. Ele se escreve em Vencimentos › Caixas do governo › Ajustes.' });
+      await advogado(casa, { email: null });
+      expect((await impede())!.frase).toBe('Falta o e-mail do advogado. O link vai por e-mail, e o código que o abre, pelo WhatsApp. Ele se escreve em Vencimentos › Caixas do governo › Ajustes.');
+
+      const de = await comAdvogado();
+      expect(correio.emails.map((e) => [e.para.toLowerCase(), e.assunto, e.texto.split('.')[0]])).toEqual([[REIS.email.toLowerCase(), 'Rede de Teste mandou um papel com prazo', 'Olá, Dr']]);
+      expect(correio.emails[0].texto).toContain('Olá, Dr. Reis. Rede de Teste mandou um papel para você.');
+      expect((await avulso.doCaso(p.db, de.casa.t, 'fiscalizacao', [de.d.deId])).get(de.d.deId)).toEqual([
+        expect.objectContaining({ id: de.id, pessoaId: null, nome: 'Dr. Reis', situacao: 'mandado', vale: true, abriuEm: null }),
+      ]);
+      expect(await q('select 1 from pacote_recado where tenant_id = $1', [de.casa.t])).toEqual([]);
+    });
+
+    it('abre com o código, baixa, confirma; e o contato trocado fecha o link de antes', async () => {
+      const { casa, d } = await comAdvogado();
+      const onde = correio.enderecoPara(correio.emails[0].para);
+      passaram.add(onde);
+      const { sessao, papel: aberto } = await abrir(ELE, onde);
+      expect([aberto.topo, aberto.arquivo.nome]).toEqual(['Um papel para Dr. Reis · vale até segunda, 11/01', 'Pasta.zip']);
+      expect((await bytesDe((await pagina.arquivo(onde, sessao, aberto.arquivo.id)).baixa)).toString()).toBe('zip');
+      await pagina.recebi(onde, sessao);
+      const lido = async () => (await avulso.doCaso(p.db, casa.t, 'fiscalizacao', [d.deId])).get(d.deId)![0];
+      expect(await lido()).toMatchObject({ vale: true, abriuEm: expect.any(String), recebeuEm: expect.any(String) });
+      for (const x of [{ email: 'outro@exemplo.test' }, { whatsapp: '5511955550143' }]) {
+        await advogado(casa, x);
+        expect([(await recusaDe(pagina.ver(onde, sessao))).code, (await lido()).vale]).toEqual(['LINK_VENCIDO', false]);
+      }
+      // Só o nome mudou: o contato é o mesmo.
+      await advogado(casa, { escritorio: 'Reis Advogados' });
+      expect([(await pagina.ver(onde, sessao) as any).papel.topo, (await lido()).vale]).toEqual(['Um papel para Reis Advogados · vale até segunda, 11/01', true]);
+    });
+
+    it('dois toques mandam um; o contato que mudou com a tela aberta se confere de novo; e o e-mail que não saiu espera a rotina', async () => {
+      const casa = await p.novaEmpresa();
+      await advogado(casa);
+      const d = papel([await paraEle(casa)], { que: 'fiscalizacao', para: 'advogado' });
+      correio.proximos.email.push(500);
+      const L = await p.cruzar((c: any) => c.query('select pg_advisory_xact_lock(hashtext($1), 0)', [`pacote:${casa.t}`]), [() => mandar(casa, d), () => mandar(casa, d)]);
+      expect([L[0], correio.emails.length]).toEqual([L[1], 0]);
+      const lido = async () => (await avulso.doCaso(p.db, casa.t, 'fiscalizacao', [d.deId])).get(d.deId)![0];
+      expect(await lido()).toMatchObject({ situacao: 'saindo', frase: 'O e-mail ainda não saiu. O Regem tenta de novo sozinho.' });
+      await q('update pacote_recado_de_fora set proxima_em = clock_timestamp() where tenant_id = $1', [casa.t]);
+      expect([await p.recados.levarOsQueFicaram(10, casa.t), correio.emails.length, (await lido()).situacao]).toEqual([1, 1, 'mandado']);
+      await advogado(casa, { whatsapp: '5511955550143' });
+      expect(await recusaDe(mandar(casa, { ...d, chave: randomUUID() }))).toMatchObject({ code: 'QUEM_RECEBE_MUDOU', message: 'O contato do advogado mudou enquanto a tela estava aberta. Confira e mande de novo.' });
+    });
+
+    it('o papel desfeito fecha o link dele e avisa por e-mail; o mesmo papel da contadora não é dele', async () => {
+      const { casa, d } = await comAdvogado();
+      const onde = correio.enderecoPara(correio.emails[0].para);
+      expect([(await avulso.doCaso(p.db, casa.t, 'fiscalizacao_trabalho', [d.deId])).get(d.deId), (await avulso.paraQuem(casa.t, 'fiscalizacao')).pessoas.map((x) => x.nome)]).toEqual([[], ['Rita Moraes']]);
+      correio.limpar();
+      await avulso.levar(await p.db.transaction((tx) => avulso.cancelar(tx, casa.t, 'fiscalizacao', d.deId)));
+      expect(correio.emails.map((e) => e.assunto)).toEqual(['Rede de Teste cancelou o papel que mandou']);
+      expect(await pagina.ver(onde)).toMatchObject({ estado: 'desfeito' });
     });
   });
 
@@ -351,6 +480,11 @@ comBanco('o papel avulso (Postgres)', () => {
     // Sem prazo, e com o que parece página dentro do texto: vai como a loja escreveu, e quem mostra só como texto é a tela.
     const comMarcas = await comPapel({ titulo: 'Leia <b>antes</b> de responder', texto: 'Olá <img src=x onerror="document.title=\'entrou\'">\n<a href="https://exemplo.invalid">toque aqui</a>\n\nFim.', ate: null });
     guardarAberta('papel · aberta · com marcas', await abrir(comMarcas.paulo, comMarcas.onde));
+
+    const comArquivo = await comPapel({
+      ...daFicha, titulo: 'Pasta para responder ao Procon', arquivo: fecharArquivo({ nome: 'Pasta do Procon, Loja Centro.zip', mime: 'application/zip', pecas: [] }, Buffer.alloc(1_310_720)),
+    });
+    guardarAberta('papel · aberta · com arquivo', await abrir(comArquivo.paulo, comArquivo.onde));
 
     const parou = await comPapel(daFicha);
     const c = await pedirCodigo(parou.paulo, parou.onde);

@@ -1,5 +1,5 @@
 // O PAPEL AVULSO (mig 642): um papel que vai ao escritório fora do pacote do mês, pela mesma página `/k/` e com o mesmo código. Funções puras: o que pode ir, quem recebe,
-// o texto limpo e o que a página mostra. Quem manda, abre e para é `pacote-avulso.service.ts`.
+// o texto limpo e o que a página mostra. Quem manda, abre e para é `pacote-avulso.service.ts`. Desde a mig 644 ele pode levar um arquivo e ir ao advogado da empresa.
 //
 //  • Quem manda diz o que é, de que caso, o título, o texto já pronto, para quem e até quando. Daqui para dentro ninguém sabe do que o papel fala.
 //  • Antes do código, nem o e-mail nem a página dizem o assunto: só de que loja veio e até quando resolver.
@@ -11,7 +11,11 @@ import { situacaoDoLink } from './pacote.recebimento';
 import { diaEscrito, nomes, quandoFoi, soONome } from './pacote.textos';
 
 /** O que pode ir, e quem no escritório cuida daquilo. Papel novo entra aqui: a tabela confere só a forma do nome. */
-export const PAPEIS = { acidente: { lado: 'folha' } } as const satisfies Record<string, { lado: Lado }>;
+export const PAPEIS = {
+  acidente: { lado: 'folha' },
+  /** A pasta para responder a um fiscal: a do trabalho é de quem cuida da folha; as outras, da parte fiscal. */
+  fiscalizacao_trabalho: { lado: 'folha' }, fiscalizacao: { lado: 'fiscal' },
+} as const satisfies Record<string, { lado: Lado }>;
 export type QuePapel = keyof typeof PAPEIS;
 /** O papel que este código não conhece não vai a ninguém. */
 export const cuidaDoPapel = (cuida: Cuida, que: string): boolean => Object.prototype.hasOwnProperty.call(PAPEIS, que) && (cuida === 'tudo' || cuida === PAPEIS[que as QuePapel].lado);
@@ -20,7 +24,7 @@ export const cuidaDoPapel = (cuida: Cuida, que: string): boolean => Object.proto
 
 /** Fica cifrado em `pacote_avulso.conteudo`. */
 export type Conteudo = { titulo: string; texto: string };
-const LETRAS = { titulo: 120, texto: 4000 } as const;
+export const LETRAS = { titulo: 120, texto: 6000 } as const;
 
 /** Como a pessoa escreveu, linha a linha, sem o que não se vê e sem buraco no meio. Quem confere se ficou alguma coisa é quem manda. */
 export const linhasDoPapel = (texto: unknown): string =>
@@ -39,6 +43,17 @@ export const semQuemRecebaOPapel = (que: QuePapel, naLista: number, cuidam: read
   return naLista ? `Ninguém da lista cuida ${NO_LADO[PAPEIS[que].lado]} no escritório do contador.` : 'Falta escolher quem recebe no escritório do contador.';
 };
 
+/** O escritório do contador, com as pessoas da lista do pacote, ou o advogado da empresa, que é um só e não está nela. */
+export type Destino = 'escritorio' | 'advogado';
+/** Onde o contato do advogado se escreve. */
+export const ONDE_FICA_O_ADVOGADO = { texto: 'Vencimentos › Caixas do governo › Ajustes', rota: '/vencimentos?parte=caixas' } as const;
+/** O link vai por e-mail, e o código que o abre, pelo WhatsApp: sem um dos dois, ele não abriria. */
+export const oQueFaltaDoAdvogado = (a: { email: string | null; whatsapp: string | null } | null): string | null => {
+  if (!a) return 'Falta o contato do advogado.';
+  if (a.email && a.whatsapp) return null;
+  return `Falta ${a.email ? 'o WhatsApp' : a.whatsapp ? 'o e-mail' : 'o e-mail e o WhatsApp'} do advogado. O link vai por e-mail, e o código que o abre, pelo WhatsApp.`;
+};
+
 // ─── A página ───────────────────────────────────────────────────────────────────────────────────
 
 /** Por que o link parou: cinco códigos errados, outro no lugar dele, ou a loja cancelou o papel. */
@@ -46,6 +61,7 @@ export type PorQueParouOPapel = 'erros' | 'outro' | 'desfeito';
 /** `desfeito`: a loja cancelou. Não há outro para pedir. */
 export type EstadoDoPapel = EstadoDoLink | 'desfeito';
 export type PapelFechado = Omit<LinkFechado, 'estado'> & { estado: EstadoDoPapel };
+export type ArquivoNaPagina = { id: string; nome: string; bytes: number };
 export type PapelNaPagina = {
   empresa: string;
   topo: string;
@@ -55,6 +71,8 @@ export type PapelNaPagina = {
   titulo: string;
   /** Com as quebras de linha de quem escreveu. */
   texto: string;
+  /** O que foi junto, para baixar. Nulo: só o texto. */
+  arquivo: ArquivoNaPagina | null;
   /** "Mandado por Marina Alves em quarta, 24/02, às 09:12." */
   mandado: string;
   /** `rotulo`: o do botão. Nulo: já confirmou. */
@@ -71,10 +89,12 @@ export function papelFechado({ parado, venceu, aberturas, ...d }: Omit<DoLinkFec
   };
 }
 
-export type ParaOPapelAberto = Conteudo & { empresa: string; nome: string; valeAte: string; ate: string | null; hoje: string; mandadoPor: string | null; mandadoEm: Date; recebidoEm: Date | null };
+export type ParaOPapelAberto = Conteudo & {
+  empresa: string; nome: string; valeAte: string; ate: string | null; hoje: string; mandadoPor: string | null; mandadoEm: Date; recebidoEm: Date | null; arquivo: ArquivoNaPagina | null;
+};
 export function papelNaPagina(d: ParaOPapelAberto): PapelNaPagina {
   return {
-    empresa: d.empresa, topo: topoDoPapel(d.nome, d.valeAte, d.hoje), valeAte: d.valeAte, titulo: d.titulo, texto: d.texto,
+    empresa: d.empresa, topo: topoDoPapel(d.nome, d.valeAte, d.hoje), valeAte: d.valeAte, titulo: d.titulo, texto: d.texto, arquivo: d.arquivo,
     mandado: `Mandado${d.mandadoPor ? ` por ${d.mandadoPor}` : ''} em ${quandoFoi(d.mandadoEm, d.hoje)}.`,
     faixas: [
       ...(d.ate ? [prazoNaPagina(d.ate, d.hoje)] : []),

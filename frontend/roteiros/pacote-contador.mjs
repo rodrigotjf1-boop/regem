@@ -1126,12 +1126,32 @@ async function oPapelAvulso({ abrirPagina, fim, ok, diz }) {
     });
     ok(await ate(cabe), `papel com marcas, ${w}px: o texto comprido quebra e nada rola para o lado`);
   }
+  ok((await b.page.getByRole('button', { name: /^Baixar/ }).count()) === 0, 'papel sem arquivo: não há botão de baixar');
   // a sessão que venceu no meio: volta ao código, com o porquê, e o papel sai da tela
   b.S.k.caiu = true;
   await botao(b.page, 'Recebi').click();
   ok((await noEstado(b.page, 'codigo')) && (await sumiu(b.page.locator('[data-texto-do-papel]'))), 'papel, a página que fechou: volta ao código, e o papel sai da tela');
   await diz(doEscritorio(b.page), [P['recusa · sessão vencida'].corpo.message], 'papel, a página que fechou: e diz por quê');
   await fim(b, 'o papel com marcas');
+
+  // o papel com um arquivo (a pasta da fiscalização): o nome e o tamanho, baixar com o nome dele, a falha dita, e o "Recebi" de sempre
+  const { arquivo } = P['papel · aberta · com arquivo'].papel;
+  const f = await abrirPagina(1280, doPapel({ aberta: 'papel · aberta · com arquivo' }));
+  ok((await noEstado(f.page, 'codigo')) && !espacos(await f.page.locator('body').textContent()).includes(arquivo.nome), 'papel com arquivo, antes do código: nem o nome dele');
+  await entrarComOCodigo(f.page);
+  await diz(f.page.getByRole('region', { name: 'O arquivo que veio junto' }), [arquivo.nome, '1,3 MB'], 'papel com arquivo: o nome e o tamanho');
+  const [veio] = await Promise.all([f.page.waitForEvent('download'), botao(f.page, `Baixar ${arquivo.nome}`).click()]);
+  ok(veio.suggestedFilename() === arquivo.nome && f.S.pedidos.at(-1) === `GET ${DA_PAGINA}/arquivos/${arquivo.id}`, `papel com arquivo: baixa com o nome dele — ${veio.suggestedFilename()}`);
+  f.S.falhas.push({ rota: `GET ${DA_PAGINA}/arquivos/${arquivo.id}`, status: 500 });
+  await botao(f.page, `Baixar ${arquivo.nome}`).click();
+  ok(await avisou(f.page, 'Não consegui baixar agora. Tente de novo.'), 'papel com arquivo: a falha de baixar é dita, e o papel continua na tela');
+  await semAvisos(f.page);
+  ok((await botao(f.page, 'Recebi').count()) === 1 && (await botao(f.page, 'Falta uma coisa').count()) === 0, 'papel com arquivo: "Recebi" continua, e não há pergunta para mandar');
+  for (const w of [320, 768]) {
+    await f.page.setViewportSize({ width: w, height: 820 });
+    ok(await ate(() => f.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)), `papel com arquivo, ${w}px: nada rola para o lado`);
+  }
+  await fim(f, 'o papel com arquivo');
 
   // o link que parou enquanto a página esperava o código: a recusa não apaga a tela, e a página diz o que houve
   const noMeio = await abrirPagina(1280, doPapel());

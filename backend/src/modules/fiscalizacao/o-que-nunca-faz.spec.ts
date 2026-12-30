@@ -13,7 +13,10 @@ import { MAPA_DO_REGEM } from '../mister/mapa/mapa-do-regem';
 import { TAREFAS_ABERTAS } from '../mister/mapa/tarefas-abertas';
 import { ACOES_DO_MISTER } from '../mister/mister-acoes';
 import { FERRAMENTAS } from '../mister/mister-agente.regras';
+import { ACOES_DA_FISCALIZACAO, DEFINICOES_DA_FISCALIZACAO, soDoPresidenteNaFiscalizacao } from '../mister/mister-acoes-fiscalizacao';
+import { CAMPOS_DA_FISCALIZACAO } from '../mister/mister-fiscalizacao-ferramentas';
 import { DecisaoDto, ProtocoloDto } from './dto/fiscalizacao.dto';
+import { SaidaDto } from './dto/pasta.dto';
 import { FiscalizacaoController } from './fiscalizacao.controller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -27,7 +30,7 @@ import { FiscalizacaoController } from './fiscalizacao.controller';
 /** Não existem as opções "assina", "entrega", "paga" e "recorre": se um dia precisar, a decisão é do dono, e não deste arquivo. */
 type Efeito =
   | 'lê' | 'ajusta' | 'guarda o papel' | 'escreve o que está no papel' | 'tira o que não é papel de fiscal' | 'anota a entrega que alguém já fez' | 'anota a decisão que chegou' | 'desfaz uma anotação'
-  | 'pede à loja' | 'anota o que a loja arrumou' | 'anota a visita';
+  | 'pede à loja' | 'anota o que a loja arrumou' | 'anota a visita' | 'escolhe o que vai na pasta' | 'manda a pasta a quem responde' | 'libera dado de cliente';
 const DO_PRESIDENTE = 'presidente';
 const DOS_DOIS = 'presidente e gerente';
 const ROTAS: [string, Efeito, string][] = [
@@ -42,6 +45,17 @@ const ROTAS: [string, Efeito, string][] = [
   ['POST /fiscalizacao/casos/:id/protocolo', 'anota a entrega que alguém já fez', DO_PRESIDENTE],
   ['POST /fiscalizacao/casos/:id/decisao', 'anota a decisão que chegou', DO_PRESIDENTE],
   ['POST /fiscalizacao/casos/:id/desfazer', 'desfaz uma anotação', DO_PRESIDENTE],
+  ['GET /fiscalizacao/casos/:id/pasta', 'lê', DO_PRESIDENTE],
+  ['PUT /fiscalizacao/casos/:id/pasta', 'escolhe o que vai na pasta', DO_PRESIDENTE],
+  ['GET /fiscalizacao/casos/:id/pasta/arquivo', 'lê', DO_PRESIDENTE],
+  ['GET /fiscalizacao/casos/:id/pasta/papeis/:chave', 'lê', DO_PRESIDENTE],
+  ['GET /fiscalizacao/casos/:id/pasta/papeis/:chave/arquivo', 'lê', DO_PRESIDENTE],
+  ['GET /fiscalizacao/casos/:id/pasta/envios/:envio', 'lê', DO_PRESIDENTE],
+  ['GET /fiscalizacao/casos/:id/pasta/envios/:envio/arquivo', 'lê', DO_PRESIDENTE],
+  // Só o número do "enviar" e a frase secreta: nada sai por aqui.
+  ['POST /fiscalizacao/casos/:id/pasta/preparo', 'escolhe o que vai na pasta', DO_PRESIDENTE],
+  ['POST /fiscalizacao/casos/:id/pasta/saida', 'manda a pasta a quem responde', DO_PRESIDENTE],
+  ['POST /fiscalizacao/casos/:id/pasta/cliente', 'libera dado de cliente', DO_PRESIDENTE],
   ['POST /fiscalizacao/casos/:id/pontos', 'pede à loja', DO_PRESIDENTE],
   ['POST /fiscalizacao/pontos/:id/feito', 'anota o que a loja arrumou', DOS_DOIS],
   ['POST /fiscalizacao/pontos/:id/desfazer', 'desfaz uma anotação', DOS_DOIS],
@@ -62,9 +76,10 @@ const ROTAS: [string, Efeito, string][] = [
 ];
 const PROMETE_DEMAIS = /paga(r|mento)?(\/|$)|pix|assina|entregar|enviar|mandar|recorrer|recurso|defesa|contestar|transmit|procuracao|ecac/i;
 
+const campos = (Classe: new () => object) => [...new Set(getMetadataStorage().getTargetValidationMetadatas(Classe, '', true, false).map((m) => m.propertyName))].sort();
+
 describe('as rotas da Fiscalização', () => {
   const metodos = Object.getOwnPropertyNames(FiscalizacaoController.prototype).filter((n) => n !== 'constructor');
-  const campos = (Classe: new () => object) => [...new Set(getMetadataStorage().getTargetValidationMetadatas(Classe, '', true, false).map((m) => m.propertyName))].sort();
 
   it('são estas, cada uma com o que faz e quem pode', () => {
     const deVerdade = [...rotasDe([FiscalizacaoController])].map(([rota, quem]) => `${rota} · ${quem.join(' e ')}`);
@@ -90,15 +105,25 @@ describe('as rotas da Fiscalização', () => {
     expect(campos(DecisaoDto)).toEqual(['como', 'dia', 'prazoAte', 'prazoComo', 'prazoQuantos', 'valor', 'versao']);
   });
 
-  it('no mapa do Mister, a área é da tela: ele aponta o lugar e não faz nada por estas rotas', () => {
+  it('no mapa do Mister, a área é da tela: ele aponta o lugar e não chama nenhuma destas rotas', () => {
     const daArea = MAPA_DO_REGEM.filter((f) => /\/api\/v1\/fiscalizacao(\/|$)/.test(f.rota));
     expect(daArea.map((f) => f.rota.replace('/api/v1', '').replace(/\{(\w+)\}/g, ':$1')).sort()).toEqual(ROTAS.map(([rota]) => rota).sort());
     expect(daArea.filter((f) => f.marca !== 'tela').map((f) => [f.rota, f.marca])).toEqual([['GET /api/v1/fiscalizacao/disponivel', 'interna']]);
     expect(TAREFAS_ABERTAS.filter((t) => t.rota.includes('/fiscalizacao'))).toEqual([]);
-    const DA_AREA = /fiscaliza|visita|auto_de_infracao|defesa|protocolo|recurso_da_multa/;
-    expect(['fiscalizacao_abrir', 'mandar_defesa', 'consultar_financeiro'].filter((n) => DA_AREA.test(n))).toEqual(['fiscalizacao_abrir', 'mandar_defesa']);
+  });
+
+  it('ele tem uma consulta e estas seis ações, todas com botão. Mandar a pasta, liberar dado de cliente, o protocolo, a decisão e o pagamento não existem na conversa', () => {
+    const DA_AREA = /fiscaliza|visita|do_fiscal|auto_de_infracao|defesa|protocolo|pasta|recurso_da_multa/;
+    expect(['fiscalizacao_abrir', 'mandar_defesa', 'mandar_pasta', 'consultar_financeiro'].filter((n) => DA_AREA.test(n))).toEqual(['fiscalizacao_abrir', 'mandar_defesa', 'mandar_pasta']);
     expect(FERRAMENTAS.length).toBeGreaterThan(40);
-    expect([...FERRAMENTAS.map((f) => String(f.name)), ...ACOES_DO_MISTER].filter((n) => DA_AREA.test(n))).toEqual([]);
+    expect(FERRAMENTAS.map((f) => String(f.name)).filter((n) => DA_AREA.test(n))).toEqual(['fiscalizacao_da_loja']);
+    expect(ACOES_DO_MISTER.filter((n) => DA_AREA.test(n))).toEqual([...ACOES_DA_FISCALIZACAO]);
+    expect(ACOES_DA_FISCALIZACAO.map((a) => [a, DEFINICOES_DA_FISCALIZACAO[a].nivel, soDoPresidenteNaFiscalizacao(a)])).toEqual([
+      ['visita_do_fiscal_abrir', 'botao', false], ['visita_do_fiscal_anotar', 'botao', false], ['visita_do_fiscal_orientou', 'botao', false],
+      ['papel_do_fiscal_tarefa', 'botao', true], ['papel_do_fiscal_feito', 'botao', false], ['papel_do_fiscal_pergunta', 'botao', true],
+    ]);
+    // Nenhum campo leva o número do "enviar", o PIN, quem recebe, o valor, o protocolo nem o texto da pasta.
+    expect(Object.keys(CAMPOS_DA_FISCALIZACAO.doFiscal.properties)).toEqual(['orgao', 'nomeDoFiscal', 'matricula', 'perguntou', 'foiEmbora', 'pediu', 'ate', 'papel', 'oQueFicouPronto', 'foto', 'compra']);
   });
 });
 
@@ -118,25 +143,46 @@ const NOSSOS = arquivosDe(__dirname);
 describe('os arquivos da Fiscalização', () => {
   const alcancados = alcanca(join(__dirname, 'fiscalizacao.module.ts'));
 
-  it('ninguém que mova dinheiro, assine, fale com o governo ou mande mensagem é carregado por ela', () => {
+  it('ninguém que mova dinheiro, assine ou fale com o governo é carregado por ela; o WhatsApp, só pelo código do link do pacote', () => {
     expect([...QUEM_MOVE_DINHEIRO, ...QUEM_FALA_POR_NOS].filter((a) => !existsSync(join(SRC, a)))).toEqual([]);
     // A varredura passou por todos os daqui; `caso.ts` só tem tipos, que não sobem com o programa.
     expect(NOSSOS.filter((a) => !alcancados.has(a)).map(curto)).toEqual(['modules/fiscalizacao/caso.ts']);
-    expect([...QUEM_MOVE_DINHEIRO, ...QUEM_FALA_POR_NOS].flatMap((a) => alcancados.get(join(SRC, a)) ?? [])).toEqual([]);
+    // O papel avulso do pacote do contador manda o código que abre o link pelo WhatsApp da loja: é o único caminho até ele.
+    expect([...QUEM_MOVE_DINHEIRO, ...QUEM_FALA_POR_NOS].flatMap((a) => alcancados.get(join(SRC, a)) ?? [])).toEqual([
+      'modules/fiscalizacao/fiscalizacao.module.ts', 'modules/pacote-contador/pacote-whatsapp.service.ts', 'modules/whatsapp/whatsapp.service.ts',
+    ]);
+  });
+
+  it('a pasta sai por um lugar só: a porta da saída, pelo papel avulso, depois do "enviar", da versão e do PIN', () => {
+    const chama = (regra: RegExp): string[] => NOSSOS.flatMap((a) => [...ler(a).texto.matchAll(regra)].map(() => curto(a)));
+    const SAIDA = 'modules/fiscalizacao/pasta-envio.service.ts';
+    // Quem tem o papel avulso na mão: um lê quem recebe, o outro manda. Ninguém daqui chama a fila, o WhatsApp nem o e-mail.
+    expect([chama(/\bavulso\.mandar\(/g), chama(/\bavulso\.levar\(/g), chama(/\bavulso\.(?:lembrar|cancelar|apagar)\(/g)]).toEqual([[SAIDA], [SAIDA], []]);
+    const carregam = (quem: RegExp): string[] => NOSSOS.filter((a) => ler(a).imports.some((b) => quem.test(curto(b)))).map(curto);
+    expect(carregam(/^(?:modules\/whatsapp\/whatsapp\.|modules\/pacote-contador\/pacote-(?:recados|whatsapp)\.service|common\/mailer)/)).toEqual(['modules/fiscalizacao/fiscalizacao.module.ts']);
+    const { texto } = ler(join(SRC, SAIDA));
+    const ordem = ["confirmouEscrevendo('enviar'", "l.linha.versao !== d.versao", 'l.visto !== d.visto', "this.pin.conferir(u, 'pasta'", '(linha.versao !== d.versao)', 'this.avulso.mandar('].map((x) => texto.indexOf(x));
+    expect([ordem.includes(-1), ordem]).toEqual([false, [...ordem].sort((a, b) => a - b)]);
+    // E só para quem responde: nenhum campo diz para onde mandar.
+    expect(campos(SaidaDto)).toEqual(['chave', 'escrito', 'pessoas', 'pin', 'tudo', 'versao', 'visto']);
   });
 
   it('nenhum arquivo daqui fala com a rede, nem chama quem fala: nem o e-mail', () => {
     expect(FALA_COM_A_REDE.test(ler(join(SRC, 'common/mailer.ts')).texto)).toBe(true); // a régua enxerga
     expect(NOSSOS.filter((a) => FALA_COM_A_REDE.test(ler(a).texto)).map(curto)).toEqual([]);
-    expect(NOSSOS.flatMap((a) => ler(a).imports.filter((b) => FALA_COM_A_REDE.test(ler(b).texto)).map((b) => `${curto(a)} → ${curto(b)}`))).toEqual([]);
+    // A pasta abre a foto que a própria loja guardou, e só abre: nenhuma outra porta da mídia é chamada daqui.
+    expect(NOSSOS.flatMap((a) => ler(a).imports.filter((b) => FALA_COM_A_REDE.test(ler(b).texto)).map((b) => `${curto(a)} → ${curto(b)}`))).toEqual([
+      'modules/fiscalizacao/pasta.material.service.ts → modules/midia/midia.service.ts',
+    ]);
+    expect([...ler(join(__dirname, 'pasta.material.service.ts')).texto.matchAll(/\bmidia\.(\w+)\(/g)].map((m) => m[1])).toEqual(['abrirDaEmpresa']);
   });
 
   it('grava só no que é dela, nas datas do papel que já está em Vencimentos e na tarefa da loja; e não apaga nada', () => {
     const textos = NOSSOS.map((a) => ler(a).texto).join('\n');
-    const gravadas = [...textos.matchAll(/\b(?:insert\s+into|update)\s+([a-z]\w+)/g)].map((m) => m[1]).filter((t) => t !== 'of');
+    const gravadas = [...textos.matchAll(/\b(?:insert\s+into|update)\s+([a-z]\w+)/g)].map((m) => m[1]).filter((t) => t !== 'of' && t !== 'set');
     expect([...new Set(gravadas)].sort()).toEqual([
-      'fiscalizacao_ajuste', 'fiscalizacao_caso', 'fiscalizacao_evento', 'fiscalizacao_foto', 'fiscalizacao_ponto', 'fiscalizacao_visita', 'tarefa_def', 'tarefa_instancia', 'vencimento_data',
-      'vencimento_papel',
+      'fiscalizacao_ajuste', 'fiscalizacao_caso', 'fiscalizacao_evento', 'fiscalizacao_foto', 'fiscalizacao_pasta', 'fiscalizacao_pasta_cliente', 'fiscalizacao_pasta_envio',
+      'fiscalizacao_pasta_evento', 'fiscalizacao_pin', 'fiscalizacao_ponto', 'fiscalizacao_visita', 'tarefa_def', 'tarefa_instancia', 'vencimento_data', 'vencimento_papel',
     ]);
     expect(/\b(?:delete\s+from|truncate)\b/i.exec(textos)?.[0] ?? null).toBeNull();
   });
@@ -149,8 +195,11 @@ const RAIZ = join(__dirname, '..', '..', '..', '..');
 const PASTAS: [string, number][] = [['backend/src/modules/fiscalizacao', 700], ['frontend/src/components/vencimentos/fiscalizacao', 700]];
 const SOLTOS: [string, number][] = [
   ['backend/src/modules/mister/mister-avisos-fiscalizacao.ts', 20],
+  ['backend/src/modules/mister/mister-acoes-fiscalizacao.ts', 80],
+  ['backend/src/modules/mister/mister-fiscalizacao-ferramentas.ts', 60],
   ['frontend/src/lib/fiscalizacao.ts', 100],
   ['frontend/src/lib/visita-do-fiscal.ts', 60],
+  ['frontend/src/lib/pasta-do-fiscal.ts', 20],
   ['frontend/src/lib/auditoria-fiscalizacao.ts', 20],
 ];
 

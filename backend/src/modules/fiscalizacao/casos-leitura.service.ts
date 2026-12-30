@@ -10,7 +10,7 @@ import { CaixaDoPresidenteService } from '../vencimentos/leitor/caixa.service';
 import { leitorLigado } from '../vencimentos/leitor/leitor.regras';
 import { VencimentosService } from '../vencimentos/vencimentos.service';
 import { semAcento } from '../whatsapp/conversa-na-tela';
-import type { Nomes } from './caso';
+import type { Caso, Nomes } from './caso';
 import { CasoDoBanco, PontoLido, lerCasos, lerPontosDaLoja, lerVisitasDaLoja } from './casos.leitura';
 import type { ListarPapeisDto } from './dto/fiscalizacao.dto';
 import { ehPresidente, exigirDaLoja, exigirLigada, exigirPresidente, lerEventos, linhas, lojasVisiveis, naoAchei, TEXTOS, type Executor, type Loja } from './fiscalizacao.comum';
@@ -22,6 +22,8 @@ import {
 } from './fiscalizacao.regras';
 import { lerAjustes } from './os-ajustes';
 import { outrasVezes } from './outras-vezes';
+import { lerPassos } from './pasta.linha';
+import { aPastaDoCaso, type ComoEAPasta } from './pasta.regras';
 import { lerQuemResponde, recadoPronto } from './quem-responde';
 import { VezDoCasoService } from './vez-do-caso.service';
 import { VisitaNoAlto, visitasNoAlto } from './visitas.banco';
@@ -71,7 +73,7 @@ export interface ListaDoPresidente {
   abertas: VisitaNoAlto[];
   /** Nula: não há papel nenhum. */
   faixa: f.Faixa | null;
-  pede: { id: string; titulo: string; texto: string }[];
+  pede: { id: string; titulo: string; texto: string; pasta: ComoEAPasta | null }[];
   proximos: f.NosProximosDias[];
   contagem: Record<Filtro, number>;
   itens: LinhaDaLista[];
@@ -134,6 +136,8 @@ export interface CasoAberto {
   /** O comprovante, o papel da decisão e o que ele olhou na visita. */
   fotos: { id: string; nome: string }[];
   acoes: AcaoDoCaso[];
+  /** A pasta para mandar a quem responde, ou o texto para a pessoa assinar. Nula: não há papel. */
+  pasta: ComoEAPasta | null;
   temArquivo: boolean;
   campos: CamposDoCaso;
   recado: MensagemPronta | null;
@@ -148,10 +152,15 @@ export interface CasoAberto {
   leitor: boolean;
 }
 
-export const pontoNaTela = (p: PontoLido, hoje: string): PontoNaTela => {
+export const pontoNaTela = (p: Pick<PontoLido, 'id' | 'texto' | 'ate' | 'feitoDia' | 'comFoto' | 'com' | 'fotos'>, hoje: string): PontoNaTela => {
   const r = f.rotuloDoPonto(p, hoje);
   return { id: p.id, texto: p.texto, detalhe: f.detalheDoPonto(p, hoje), rotulo: r.texto, tom: r.tom, feito: !!p.feitoDia, semFoto: !!p.feitoDia && !p.comFoto, fotos: p.fotos };
 };
+/** Um papel na lista do presidente. */
+export const linhaDaLista = (c: Caso): LinhaDaLista => ({
+  id: c.id, orgao: f.nomeDoOrgao(c), que: f.queEhIsto(c), lojaId: c.lojaId, loja: c.loja, assunto: c.assunto, chegou: c.recebidoDia ? f.diaCurto(c.recebidoDia, c.agora.dia) : null,
+  ultimo: f.ultimoNaLista(c), seguro: f.seguroNaLista(c), situacao: c.situacao, nome: NOME_DA_SITUACAO[c.situacao], tom: f.NOME_DO_CHIP[c.situacao], nota: f.notaDaSituacao(c), papel: c.papel,
+});
 export const lojaNaTela = (l: Loja, agora: Date): LojaNaTela => {
   const a = naLoja(agora, l.fuso);
   return { id: l.id, nome: l.nome, hoje: a.dia, agora: a.hora };
@@ -211,19 +220,13 @@ export class CasosLeituraService {
     const aqui = lojas[0] ? naLoja(agora, lojas[0].fuso) : naLoja(agora, null);
     return {
       papel: 'presidente', hoje: aqui.dia, abertas: await visitasNoAlto(this.db, u, lojas, agora), faixa: casos.length ? f.faixaDosUrgentes(casos, nomes) : null,
-      pede: faltam.map((c) => ({ id: c.id, titulo: f.orgaoELoja(c), texto: f.oQuePede(c, nomes) })),
+      pede: faltam.map((c) => ({ id: c.id, titulo: f.orgaoELoja(c), texto: f.oQuePede(c, nomes), pasta: aPastaDoCaso(c) })),
       proximos: proximosDias(casos, aqui).map((e) => f.nosProximosDias(e, porId.get(e.id)!)), contagem: contarSituacoes(achados),
-      itens: daSituacao.slice(0, MAX_NA_LISTA).map((c) => this.naLinha(c)), total: daSituacao.length, lojas: lojas.map((l) => lojaNaTela(l, agora)), leitor: leitorLigado(),
+      itens: daSituacao.slice(0, MAX_NA_LISTA).map(linhaDaLista), total: daSituacao.length, lojas: lojas.map((l) => lojaNaTela(l, agora)), leitor: leitorLigado(),
     };
   }
   private oQueSeBusca(c: CasoDoBanco): string {
     return semAcento([f.nomeDoOrgao(c), f.queEhIsto(c), c.numero, c.assunto, c.loja].filter(Boolean).join(' '));
-  }
-  private naLinha(c: CasoDoBanco): LinhaDaLista {
-    return {
-      id: c.id, orgao: f.nomeDoOrgao(c), que: f.queEhIsto(c), lojaId: c.lojaId, loja: c.loja, assunto: c.assunto, chegou: c.recebidoDia ? f.diaCurto(c.recebidoDia, c.agora.dia) : null,
-      ultimo: f.ultimoNaLista(c), seguro: f.seguroNaLista(c), situacao: c.situacao, nome: NOME_DA_SITUACAO[c.situacao], tom: f.NOME_DO_CHIP[c.situacao], nota: f.notaDaSituacao(c), papel: c.papel,
-    };
   }
 
   private async doGerente(u: AuthUser, lojas: Loja[], agora: Date): Promise<ListaDoGerente> {
@@ -253,8 +256,8 @@ export class CasosLeituraService {
       id: c.id, versao: c.versao, papel: c.papel, papelId: c.papelId, mandadoId: c.papel === 'na_caixa' ? c.mandadoId : null, titulo: f.nomeDoOrgao(c), sub: `${f.queEhIsto(c)} · ${c.loja}`,
       lojaId: c.lojaId, loja: c.loja, situacao: c.situacao, nome: NOME_DA_SITUACAO[c.situacao], tom: f.NOME_DO_CHIP[c.situacao], topo: f.topoDoCaso(c), diz: f.oQueDiz(c),
       prazo: f.oPrazo(c, nomes, ajustes), lei: f.aLeiDiz(c, lugar), antesDePagar: vaiPagar ? f.antesDePagar(c, await outrasVezes(this.db, u.tenantId, c, ajustes, agora), lugar) : null,
-      caixa: f.aCaixaDoMinisterio(c), pontos: pontos.map((p) => pontoNaTela(p, c.agora.dia)), historia: contarAHistoria(c, { eventos, pontos, nomes, eu: u.colaboradorId, fuso: loja.fuso }),
-      fotos: await this.asFotos(u.tenantId, c, loja), acoes: acoesDoCaso(c), temArquivo: c.temArquivo, campos: camposDe(c), recado: recadoPronto(c, nomes), agora: c.agora,
+      caixa: f.aCaixaDoMinisterio(c), pontos: pontos.map((p) => pontoNaTela(p, c.agora.dia)), historia: contarAHistoria(c, { eventos, pontos, pasta: await lerPassos(this.db, u.tenantId, c.id), nomes, eu: u.colaboradorId, fuso: loja.fuso }),
+      fotos: await this.asFotos(u.tenantId, c, loja), acoes: acoesDoCaso(c), pasta: aPastaDoCaso(c), temArquivo: c.temArquivo, campos: camposDe(c), recado: recadoPronto(c, nomes), agora: c.agora,
       dias: { chegou: c.recebidoDia, entregue: c.entregueDia }, sai: f.oQueSai(c.tipo), quem: quemPodeTerEntregue(nomes), pedeFoto: await pedeFoto(this.db, u.tenantId), leitor: leitorLigado(),
     };
   }

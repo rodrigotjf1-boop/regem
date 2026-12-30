@@ -17,6 +17,7 @@ import { PRAZO_DA_TAREFA_MIN, PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS, chamad
 import { MisterTelasService } from './mister-telas.service';
 import { PEDIDO_MAX, textoAprendido } from './mister-aprendizado';
 import { contaAcidente } from './mister-acidente-nao-fica';
+import { contaDoFiscal } from './mister-fiscal-nao-fica';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -78,7 +79,7 @@ export class MisterTarefasService implements OnModuleInit {
         PROCEDIMENTO_DA_TAREFA,
         comPin ? 'pin' : 'botao',
         // C7: o pedido nas palavras da pessoa vai junto (vira exemplo, se a tarefa der certo).
-        { colaboradorId: e.colaboradorId, nivel: e.nivel, rota: p.f.rota, metodo: p.metodo, caminho: p.caminho, corpo: p.corpo, loja: unidadeId, frase: p.f.frase, resumo: p.resumo, ...(fala && !contaAcidente(fala) ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}) },
+        { colaboradorId: e.colaboradorId, nivel: e.nivel, rota: p.f.rota, metodo: p.metodo, caminho: p.caminho, corpo: p.corpo, loja: unidadeId, frase: p.f.frase, resumo: p.resumo, ...(fala && !contaAcidente(fala) && !contaDoFiscal(fala) ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}) },
         PRAZO_DA_TAREFA_MIN,
       );
       if (!prop) return recusa('Essa mesma tarefa já foi autorizada e está em andamento; o resultado chega na conversa.');

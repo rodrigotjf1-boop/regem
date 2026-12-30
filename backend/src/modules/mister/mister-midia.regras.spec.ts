@@ -225,6 +225,12 @@ describe('a foto no Mister (M5a): as regras', () => {
     expect(comNota).toContain('x'.repeat(5000));
     expect(comNota.length).toBeLessThanOrEqual(TETOS.perguntaComFoto);
     expect(falaDaPessoa(comNota)).toBe('y'.repeat(300));
+    // A mesma foto pode servir à manutenção e ao que o fiscal pediu (QF4): cada nota na linha dela, e quem cede o lugar é a descrição, nunca a legenda.
+    const comDuas = perguntaComFoto({ ...v, descricao: 'x'.repeat(5000) }, 'y'.repeat(300), 'graph', null, false, [`primeira ${'a'.repeat(900)}`, `segunda\n${'b'.repeat(900)}`]);
+    expect(comDuas.split('\n').map((l) => l.slice(0, 9))).toEqual(['⟦foto⟧ Tr', 'primeira ', 'segunda /', 'O que a f', 'A pessoa ']);
+    expect(comDuas).toContain('x'.repeat(4300));
+    expect(comDuas.length).toBeLessThanOrEqual(TETOS.perguntaComFoto);
+    expect([falaDaPessoa(comDuas), perguntaComFoto(v, 'oi', 'graph', null, false, []) === perguntaComFoto(v, 'oi', 'graph')]).toEqual(['y'.repeat(300), true]);
     expect(perguntaComFoto(v, null, 'ia')).toContain('lido pela IA da empresa');
     expect(perguntaComFoto(v, '', 'ia')).toContain('A pessoa mandou a foto sem escrever nada.');
     expect(veioDeFoto(p)).toBe(true);
