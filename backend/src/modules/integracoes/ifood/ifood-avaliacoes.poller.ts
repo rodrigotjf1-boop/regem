@@ -3,7 +3,9 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Inject } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
+import { avaliacoesComResposta } from '../../../common/avaliacoes-com-resposta';
 import { ehServidorLocal } from '../../../common/modo';
+import { doIfood, guardarDeFora, type DeFora } from '../../avaliacoes-resposta/avaliacoes-de-fora';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { atualizarAvaliacao, avaliacoesLigadas, lerAvaliacao, registrarAvaliacao } from './ifood-avaliacao';
 import { mesclarNoConfigDaIntegracao, reservarNoConfigDaIntegracao } from '../config-da-integracao';
@@ -115,8 +117,13 @@ export class IfoodAvaliacoesPoller {
     const cursor = cursorDasAvaliacoes(ig.config, ig.merchantId);
     if (!cursor && ig.config?.avaliacoesCursor != null)
       this.logger.warn(`loja ${ig.tenantId}: o cursor das avaliações não vale mais (outra loja do iFood, ilegível ou além de ${MAX_PAGINAS_DA_JANELA} páginas) — a leitura recomeça da janela de agora`);
-    const r = await this.ifood.avaliacoes(ig, { desde: new Date(Date.now() - DIAS_DE_AVALIACOES * 86_400_000), ...(cursor ? { cursor } : {}) });
+    const leuEm = Date.now();
+    const r = await this.ifood.avaliacoes(ig, { desde: new Date(leuEm - DIAS_DE_AVALIACOES * 86_400_000), ...(cursor ? { cursor } : {}) }).catch(async (e: any) => {
+      await this.anotarLeitura(ig, 0);
+      throw e;
+    });
     if (!r.ok) {
+      await this.anotarLeitura(ig, r.status);
       // Recusou/falhou na 1ª página: nada lido, o cursor fica como está — a próxima volta tenta de novo dele.
       const ultima = this.recusas.get(ig.id) ?? 0;
       if (Date.now() - ultima > AVISO_DE_RECUSA_MS) {
@@ -139,15 +146,41 @@ export class IfoodAvaliacoesPoller {
     const emitir = (e: string, p: any) => this.events?.emit(e, p);
     let abertos = 0;
     let resolvidos = 0;
+    const lidas: DeFora[] = [];
     for (const bruto of r.itens) {
       const a = lerAvaliacao(bruto);
       if (!a) continue;
+      if (avaliacoesComResposta()) lidas.push(doIfood(a, bruto));
       if ((await registrarAvaliacao(this.db, emitir, ig, a)).aberto) abertos++;
       else if (await atualizarAvaliacao(this.db, emitir, ig.tenantId, a)) resolvidos++;
     }
+    await this.guardarNaLista(ig, lidas, leuEm);
     // O cursor só DEPOIS de tratar o que veio (V147): caindo no meio, a volta seguinte relê do cursor de antes.
     await this.guardarCursor(ig, r.cursor ?? null);
     return { lidas: r.itens.length, abertos, resolvidos, recusado: null, ...(r.incompleto ? { incompleto: true } : {}) };
+  }
+
+  /**
+   * As avaliações com resposta (mig 647): a mesma leitura guarda também o que a lista de Delivery › Avaliações mostra. Com a peça desligada,
+   * nada disto acontece. A falha daqui não derruba a Central: a janela é de 7 dias, e a volta seguinte lê tudo de novo.
+   */
+  private async guardarNaLista(ig: IntegIfood, lidas: readonly DeFora[], leuEm: number): Promise<void> {
+    if (!avaliacoesComResposta()) return;
+    try {
+      await guardarDeFora(this.db, { tenantId: ig.tenantId, lugar: 'ifood', lojaId: ig.unidadeId ?? null }, lidas, leuEm);
+      await this.anotarLeitura(ig, null, leuEm);
+    } catch (e: any) {
+      this.logger.warn(`loja ${ig.tenantId}: as avaliações lidas não entraram na lista (${e?.code ?? String(e?.message ?? e).split('\n')[0].slice(0, 160)}) — a próxima volta tenta de novo`);
+    }
+  }
+
+  /** Quando a leitura deu certo pela última vez e, se a de agora falhou, com que resposta: é o que a tela diz ao lado da lista. */
+  private async anotarLeitura(ig: IntegIfood, falha: number | null, em?: number): Promise<void> {
+    if (!avaliacoesComResposta()) return;
+    const ok = em === undefined ? (ig.config?.avaliacoesLeitura?.ok ?? null) : new Date(em).toISOString();
+    await mesclarNoConfigDaIntegracao(this.db, ig.id, { avaliacoesLeitura: { ok, falha } }).catch((e: any) =>
+      this.logger.warn(`loja ${ig.tenantId}: a situação da leitura das avaliações não gravou (${String(e?.message ?? e).split('\n')[0].slice(0, 160)})`),
+    );
   }
 
   /**

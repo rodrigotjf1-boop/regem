@@ -22,6 +22,27 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Avaliações com resposta, fases RC1 e RC2: o cardápio, o iFood e o Google na mesma lista, com o pedido ao lado, o prazo de cada lugar e a
+  resposta escrita para a pessoa publicar com o PIN (30/12; mig 647, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do
+  merge, desligada até `AVALIACOES_COM_RESPOSTA=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja
+  nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as
+  quatro tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 647 na nuvem. A conferência dela devolve 6 linhas, todas com `ok = true`.
+  Com ela ligada: Delivery › Avaliações abre em **Todos os lugares**, com o que falta responder, o que está com a equipe e o que já foi respondido
+  em 90 dias, a nota do cardápio e a do iFood separadas, e o motivo que se repetiu na semana. Aberta a avaliação, a pessoa vê as horas do pedido
+  ao lado do que o cliente escreveu e a resposta já escrita no jeito da loja, que ela lê e muda. Publicar pede o PIN de aprovação, do presidente
+  ou do gerente da loja. O texto com nome, telefone, link, valor ou oferta é recusado, e a tela diz o que tirar. "Respondida" só com o iFood ou o
+  Google confirmando; a que não saiu diz por quê e guarda o texto. A de quem fala de saúde, de menor de idade ou dos próprios dados não ganha
+  resposta pronta, e leva ao caso. A tela de sempre continua ao lado, em "Só do cardápio". Em Atendimento, a resposta dada a uma avaliação do
+  iFood passa pela mesma conferência do texto; quem pode responder ali é quem já podia.
+  **Para começar:** (1) o iFood entra na lista a partir da ligação: a primeira leitura traz os últimos 7 dias, em até meia hora, nas lojas com
+  "Avaliações do iFood na fila" ligado em Delivery › Configurações › Atendimento; (2) cada pessoa que publica cria o PIN de aprovação em Mister ›
+  Pessoas; (3) o texto pronto usa a IA que a empresa já tem no Mister, até 40 por dia em cada empresa; sem ela, a pessoa escreve.
+  **O Google fica para quando ele liberar:** até lá, a tela diz "Esperando o Google liberar". Precisa do pedido de acesso da DMS à API do Perfil da
+  Empresa aprovado e, no serviço `regem-api`, de `GOOGLE_AVALIACOES=1`, `GOOGLE_AVALIACOES_CLIENT_ID` e `GOOGLE_AVALIACOES_CLIENT_SECRET`, com o
+  endereço de volta `https://app.dmsregem.com/integracoes/google/volta` cadastrado lá. Depois, só o presidente liga cada loja, na página do Google.
+  Sem APK, sem modelo novo na Meta e sem custo fixo. Com a frente desligada, a tela de Avaliações e o Atendimento são os de sempre.
+
 - **Caixa dos próximos dias e quanto custa o dinheiro, fases CX1 e CX2 (30/12; mig 648, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale
   com o deploy do merge, desligada até `CAIXA_90_DIAS=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor
   da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do

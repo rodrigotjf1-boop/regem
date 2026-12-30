@@ -122,6 +122,11 @@ const CLIENTE: LinhaDoMapa[] = [
   semNome('pedidos', 'encomenda_recorrencia', { cadastro: 'cliente_id' }, { cliente_id: 'null', endereco: 'null', itens: ITENS_SEM_RECADO, status: `'cancelada'`, updated_at: 'now()' },
     'A encomenda que se repete para de nascer.'),
   semNome('avaliacoes', 'pedido_avaliacao', { pedido: 'pedido_id' }, { comentario: 'null' }, 'A nota fica na média, sem o comentário.'),
+  semNome('avaliacoes', 'avaliacao_externa', { pedido: 'pedido_id' }, { texto: 'null', texto_tirado: 'true', proposta: 'null' },
+    'A nota do iFood fica, sem o que a pessoa escreveu.', {
+      resposta: 'o que a loja publicou no lugar, sem o nome de ninguém',
+      envio_texto: 'a resposta que a loja mandou, sem o nome de ninguém',
+    }),
   semNome('avaliacoes', 'avaliacao_pedida', { pedido: 'pedido_id', chave: 'chave_telefone' }, {
     chave_telefone: SEM_TELEFONE, motivo: `case when resultado <> 'falhou' then motivo end`,
   }, 'Quantas vezes a loja pediu uma nota.'),
@@ -258,7 +263,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'manutencao_config', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
@@ -350,7 +355,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'recado do caixa ou do estoque sobre a mercadoria': ['caixa_sessao', 'acerto_subpdv', 'recebimento', 'recebimento_item', 'compra_item', 'alerta_estoque', 'alerta_kds', 'kds_alerta_config', 'tempo_episodio'],
   'nome de programa, conta da loja ou resposta de outro sistema sobre o cardápio': [
     'api_client', 'integracao_autorizacao', 'integracao_carga_janela', 'integracao_cupom', 'integracao_idempotencia', 'integracao_pedido', 'integracao_token_loja', 'integracao_webhook',
-    'aviso_integracao', 'food99_envio', 'orzuni_envio', 'orzuni_ligacao', 'graph_ligacao', 'instagram_conta', 'messenger_conta', 'marketing_resumo', 'secullum_loja', 'secullum_cartao_lido',
+    'aviso_integracao', 'food99_envio', 'orzuni_envio', 'orzuni_ligacao', 'graph_ligacao', 'avaliacao_google', 'instagram_conta', 'messenger_conta', 'marketing_resumo', 'secullum_loja', 'secullum_cartao_lido',
     'pagamento_tef', 'fiscal_credencial', 'fiscal_certificado_uso', 'impressora_status', 'whatsapp_gasto_modelo', 'mister_link_publico', 'mister_numero',
   ],
   'erro do programa e conferência da DMS': ['telemetria_evento', 'vigia_incidente', 'atendente_avaliacao', 'vigia_codigo_achado', 'vigia_codigo_sinal', 'vigia_codigo_volta'],
@@ -382,6 +387,7 @@ export const SO_CODIGO: Readonly<Record<string, readonly string[]>> = {
   pedido_origem: ['lk', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'campaign_id', 'adset_id', 'adgroup_id', 'ad_id'],
   encomenda_recorrencia: ['tipo', 'forma_pagamento', 'dias', 'hora'],
   pedido_avaliacao: ['pesou', 'origem'],
+  avaliacao_externa: ['lugar', 'externo_id', 'pedido_numero', 'no_lugar', 'envio_situacao', 'envio_motivo', 'dispensada_motivo'],
   avaliacao_pedida: ['resultado', 'link'],
   atendimento_chamado: ['tipo', 'pedido_numero', 'prioridade', 'canal', 'externo_id'],
   campanha_envio: ['variante', 'minutos_alvo'],

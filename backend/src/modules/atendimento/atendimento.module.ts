@@ -82,6 +82,7 @@ import { TreinoDoAtendenteService } from './treino.service';
     // AvisarOEntregadorService (mig 391): "Avisar o entregador" pelo caso — o aviso chega no app do entregador.
     AvisarOEntregadorService,
   ],
-  exports: [AtendimentoService],
+  // AvaliacaoIfoodService: a resposta à avaliação por Delivery › Avaliações sai pelo mesmo caminho (mig 647; módulo só da nuvem).
+  exports: [AtendimentoService, AvaliacaoIfoodService],
 })
 export class AtendimentoModule {}
