@@ -5761,3 +5761,121 @@ export const salaoNaConta = pgTable('salao_na_conta', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ===== campanhas com teto ===== (mig 650, @cloud-only; protótipo `mockups/regem-campanhas-e-vagas.html`)
+// O dinheiro do teto é em décimos de milésimo de real (`_dm`): uma mensagem custa R$ 0,3217. As contas em `modules/campanhas-com-teto/`.
+export const campanhaTeto = pgTable('campanha_teto', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tetoCentavos: integer('teto_centavos'), // nulo: ninguém escolheu, e nada muda nas campanhas de sempre
+  propostasPorSemana: smallint('propostas_por_semana').notNull().default(1),
+  pctSemReceber: smallint('pct_sem_receber').notNull().default(10),
+  olhouEm: timestamp('olhou_em', { withTimezone: true }), // a vez da rotina: uma procura por dia
+  olharFalhou: boolean('olhar_falhou').notNull().default(false),
+  versao: integer('versao').notNull().default(1),
+  mudouEm: timestamp('mudou_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  mudouPor: uuid('mudou_por'),
+  mudouPorNome: text('mudou_por_nome'),
+});
+
+export const campanhaTetoMes = pgTable(
+  'campanha_teto_mes',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    mes: date('mes').notNull(), // o dia 1º
+    tetoDm: bigint('teto_dm', { mode: 'number' }).notNull(),
+    usadoDm: bigint('usado_dm', { mode: 'number' }).notNull().default(0),
+    marcadoDm: bigint('marcado_dm', { mode: 'number' }).notNull().default(0),
+    ajusteDm: bigint('ajuste_dm', { mode: 'number' }).notNull().default(0), // o que a Meta informou além da nossa conta
+    metaAte: timestamp('meta_ate', { withTimezone: true }),
+    metaDm: bigint('meta_dm', { mode: 'number' }),
+    chegouEm: timestamp('chegou_em', { withTimezone: true }),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.mes] }) }),
+);
+
+export const campanhaTetoReserva = pgTable('campanha_teto_reserva', {
+  campanhaId: uuid('campanha_id')
+    .primaryKey()
+    .references(() => campanha.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  mes: date('mes').notNull(),
+  precoDm: integer('preco_dm').notNull(),
+  faltam: integer('faltam').notNull(),
+});
+
+export const campanhaGasto = pgTable('campanha_gasto', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  mes: date('mes').notNull(),
+  origem: text('origem').notNull(), // campanha | automatica
+  envioId: uuid('envio_id').notNull(), // uma linha por mensagem: é o que impede cobrar duas vezes
+  campanhaId: uuid('campanha_id').references(() => campanha.id, { onDelete: 'set null' }),
+  tipo: text('tipo').notNull(),
+  chaveTelefone: text('chave_telefone'),
+  oferta: boolean('oferta').notNull(),
+  cobranca: text('cobranca').notNull(), // marketing | utilidade | nada (a que sai pelo QR Code)
+  precoDm: integer('preco_dm').notNull(),
+  gastoEm: timestamp('gasto_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  devolvidoEm: timestamp('devolvido_em', { withTimezone: true }),
+});
+
+export const campanhaProposta = pgTable('campanha_proposta', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }), // nula: todas as lojas
+  numero: integer('numero').notNull(),
+  motivo: text('motivo').notNull(), // dia_fraco | sobra | data | escrita | pedida
+  chave: text('chave'),
+  situacao: text('situacao').notNull().default('esperando'), // esperando | segurada | marcada | nao_saiu | desistida | dispensada | passou
+  nome: text('nome').notNull(),
+  mensagem: text('mensagem').notNull(),
+  saiEm: timestamp('sai_em', { withTimezone: true }).notNull(),
+  produtoId: uuid('produto_id').references(() => produto.id, { onDelete: 'set null' }),
+  variacaoId: uuid('variacao_id'), // o tamanho cujo preço a mensagem diz
+  publico: jsonb('publico').notNull(),
+  porque: jsonb('porque').notNull().default({}),
+  conta: jsonb('conta'),
+  soMaiores: boolean('so_maiores').notNull().default(false),
+  lei: jsonb('lei'),
+  criadaEm: timestamp('criada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  criadaPor: uuid('criada_por'),
+  criadaPorNome: text('criada_por_nome'),
+  pedidaEm: timestamp('pedida_em', { withTimezone: true }),
+  pedidaPor: uuid('pedida_por'),
+  pedidaPorNome: text('pedida_por_nome'),
+  decididaEm: timestamp('decidida_em', { withTimezone: true }),
+  decididaPor: uuid('decidida_por'),
+  decididaPorNome: text('decidida_por_nome'),
+  porqueNao: text('porque_nao'), // nao_gostei | hora | por_fora
+  naoAntesDe: date('nao_antes_de'),
+  envioPedido: uuid('envio_pedido'),
+  campanhaId: uuid('campanha_id').references(() => campanha.id, { onDelete: 'set null' }),
+  parou: jsonb('parou'), // por que não saiu: o preço mudou ou o prato saiu do cardápio
+  versao: integer('versao').notNull().default(1),
+});
+
+export const campanhaPin = pgTable(
+  'campanha_pin',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    colaboradorId: uuid('colaborador_id')
+      .notNull()
+      .references(() => colaborador.id, { onDelete: 'cascade' }),
+    alvo: text('alvo').notNull(),
+    erros: integer('erros').notNull().default(0),
+    errosEm: timestamp('erros_em', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
+);

@@ -29,7 +29,7 @@ export const PORQUE_NAO_PODE: Record<MotivoDaPressa, string> = {
 export const IDEIA_SEM_PRESSA = 'Saiu da cozinha, a gente avisa. Acompanhe o seu pedido pelo link.';
 
 /** Letra por letra, sem mudar o tamanho: a posição do que foi achado é a mesma no texto de verdade. */
-function semAcento(texto: string): string {
+export function semAcento(texto: string): string {
   let r = '';
   for (const c of texto) {
     const base = c.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -83,7 +83,7 @@ const FALA_COM_QUEM_ENTREGA = new RegExp(String.raw`\b${QUEM_ENTREGA}\b`);
 
 const FIM_DE_FRASE = /[.!?\n]/;
 /** A frase inteira em volta do que foi achado, como a pessoa a escreveu. */
-function frase(texto: string, de: number, ate: number): string {
+export function fraseEmVolta(texto: string, de: number, ate: number): string {
   let a = de;
   while (a > 0 && !FIM_DE_FRASE.test(texto[a - 1])) a--;
   let b = ate;
@@ -104,7 +104,7 @@ export function prometePressa(...textos: ReadonlyArray<string | null | undefined
     });
     if (!achados.length) continue;
     const primeiro = achados.sort((a, b) => a.de - b.de || b.ate - a.ate)[0];
-    return { motivo: primeiro.motivo, trecho: frase(texto, primeiro.de, primeiro.ate) };
+    return { motivo: primeiro.motivo, trecho: fraseEmVolta(texto, primeiro.de, primeiro.ate) };
   }
   return null;
 }

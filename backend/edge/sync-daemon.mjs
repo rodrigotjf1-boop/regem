@@ -4717,6 +4717,14 @@ const SO_NUVEM = new Set([
   'caixa_dias_proposta',
   'caixa_dias_retirada',
   'bc_juro',
+  // As campanhas com teto (mig 650, @cloud-only): o teto do mês e a conta dele, o livro de cada mensagem, a proposta da semana e o teto do
+  // PIN. As mensagens de marketing saem pela nuvem, e a conta delas mora lá.
+  'campanha_teto',
+  'campanha_teto_mes',
+  'campanha_teto_reserva',
+  'campanha_gasto',
+  'campanha_proposta',
+  'campanha_pin',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

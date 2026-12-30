@@ -16,6 +16,7 @@ import { descricaoDoCupom, validadeDoPresente } from '../aniversario/aniversario
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { WhatsappNumeroService } from '../whatsapp/whatsapp-numero.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
+import { podeTerSaido, POR_QUE_NAO_SAIU, TetoService, type Licenca } from '../campanhas-com-teto/teto.service';
 import {
   ANIV_ATRASO_MAX,
   ANIV_DESCONTO,
@@ -118,6 +119,8 @@ export class RelacionamentoService {
     private readonly cloud: WhatsappCloudService,
     private readonly whatsapp: WhatsappService,
     @Optional() private readonly auditoria?: AuditoriaService,
+    // O teto do mês das campanhas (mig 650): as automáticas gastam do mesmo. Sem ele escolhido, toda pergunta responde "pode".
+    @Optional() private readonly teto?: TetoService,
   ) {}
 
   private rows(r: any): any[] {
@@ -1007,6 +1010,11 @@ export class RelacionamentoService {
           await fora(`recebeu outra oferta nos últimos ${a.intervaloOfertasDias} dias`);
           continue;
         }
+        const licenca = await this.licencaDoTeto(tenantId, e, tipo, pronto);
+        if (!licenca.pode) {
+          await fora(POR_QUE_NAO_SAIU[licenca.motivo]);
+          continue;
+        }
         const ok =
           tipo === 'cashback'
             ? await this.mandarCashback(tenantId, e, a, pronto, fora)
@@ -1016,13 +1024,24 @@ export class RelacionamentoService {
                 ? await this.mandarInicioMes(tenantId, e, pronto, fora)
                 : await this.mandarAniversario(tenantId, dia, e, a, pronto, fora);
         if (ok) enviados += 1;
+        else await this.teto?.devolver(tenantId, 'automatica', String(e.id));
       } catch (err: any) {
+        if (!podeTerSaido(err)) await this.teto?.devolver(tenantId, 'automatica', String(e.id));
         const motivo = String(err?.message ?? err).slice(0, 300);
         await this.db.execute(sql`update relacionamento_envio set status = 'falha', motivo = ${motivo} where id = ${e.id}::uuid`);
         this.logger.warn(`automática ${tipo} (empresa ${tenantId}, envio ${e.id}) não saiu: ${motivo}`);
       }
     }
     return enviados;
+  }
+
+  /** Pede ao teto do mês a licença desta automática (o aviso do cashback é cobrado como utilidade, se a Meta não o classificou como marketing). */
+  private async licencaDoTeto(tenantId: string, e: any, tipo: Tipo, pronto: Prontidao): Promise<Licenca> {
+    if (!this.teto) return { pode: true };
+    return this.teto.gastar({
+      tenantId, origem: 'automatica', envioId: String(e.id), tipo, telefone: String(e.telefone), oferta: e.oferta === true,
+      cobranca: pronto.provedor !== 'cloud' ? 'nada' : e.oferta ? 'marketing' : 'utilidade',
+    });
   }
 
   private numeroParaMandar(telefone: string): string {
