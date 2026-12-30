@@ -351,12 +351,12 @@ export const situacaoDoPedidoDaAgenda = (p: PedidoDoGerente): Situacao => ({
 // ─── Tudo de uma empresa ────────────────────────────────────────────────────────────────
 
 /** Os avisos desta empresa neste instante: por obrigação, no máximo um. No dia em que vence, o obrigatório e o lembrete do dia. */
-export function situacoesDaEmpresa(e: EmpresaParaAvisar, agora: Date, mais: QuemMaisAvisa): Situacao[] {
+export function situacoesDaEmpresa(e: EmpresaParaAvisar, agora: Date, mais: QuemMaisAvisa & { /** O caixa dos próximos dias já fala da falta de dinheiro desta empresa. */ caixa?: boolean }): Situacao[] {
   const daObrigacao = (o: ObrigacaoParaAvisar): (Situacao | null)[] => {
     const semGuia = situacaoDaGuiaQueNaoChegou(e, o, agora, mais);
     return [situacaoDoDiaSeguro(e, o, agora, mais), semGuia ?? situacaoDaQueVence(e, o, agora, mais), situacaoDaDeclaracao(e, o, agora), situacaoDaJanela(e, o, agora, mais)];
   };
-  return [...e.obrigacoes.flatMap(daObrigacao), situacaoDoCaixa(e, agora), situacaoDoDecimo(e, agora)].filter((s): s is Situacao => s !== null);
+  return [...e.obrigacoes.flatMap(daObrigacao), mais.caixa ? null : situacaoDoCaixa(e, agora), situacaoDoDecimo(e, agora)].filter((s): s is Situacao => s !== null);
 }
 
 // ─── No WhatsApp e no "Para você" ─────────────────────────────────────────────────────────────

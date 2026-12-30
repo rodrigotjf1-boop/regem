@@ -60,11 +60,10 @@ export async function lerEventosDaLoja(db: DrizzleDB, tenantId: string, loja: Pi
 
 /**
  * Os dias especiais em que a loja não abre, nem para entrega nem para retirada (Delivery › Configurações › Horários). Valem também com os
- * jogos e feriados desligados nos ajustes: não é previsão, é a loja que disse que não abre.
+ * jogos e feriados desligados nos ajustes: não é previsão, é a loja que disse que não abre. `ate`: o caixa de 90 dias olha mais longe que o pedido.
  */
-export async function lerDiasFechados(db: DrizzleDB, tenantId: string, loja: Pick<Loja, 'id'>, hoje: string): Promise<ReadonlySet<string>> {
+export async function lerDiasFechados(db: DrizzleDB, tenantId: string, loja: Pick<Loja, 'id'>, hoje: string, ate = somarDias(hoje, HORIZONTE)): Promise<ReadonlySet<string>> {
   const de = somarDias(hoje, -7 * (SEMANAS_DE_PARECIDOS + REFERENCIA.semanas));
-  const ate = somarDias(hoje, HORIZONTE);
   const especiais = await lerDiasEspeciais(db, tenantId, loja.id, de, ate);
   const conjuntos = [especiaisDoTipo(especiais, 'entrega'), especiaisDoTipo(especiais, 'retirada')];
   const fechados = new Set<string>();

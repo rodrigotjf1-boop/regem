@@ -68,7 +68,7 @@ const EH_EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 const diaDe = (coluna: string): SQL => sql`${noFuso(coluna)}::date::text`;
 const nosDias = (coluna: string, de: string, ate: string): SQL => noPeriodoDeDias(sql.raw(coluna), de, ate);
 
-/** O pedido pago no Pix do cardápio (`pagoNoPixOnline`, em SQL). */
+/** O pedido pago no Pix do cardápio (`pagoNoPixOnline`, em SQL), sobre o apelido `pe`. */
 export const PAGO_NO_PIX: SQL = sql`pe.pago and pe.status_pagamento = 'aprovado' and pe.gateway_payment_id is not null
   and pe.gateway_provider in (${textos(GATEWAYS_DO_PIX)}) and pe.sinal_status is null`;
 
@@ -280,7 +280,7 @@ async function lerVendasPorForma(ex: Executor, tenantId: string, de: string, ate
 
 const CANAIS_DE_FORA = ['ifood', '99food', 'anotaai'] as const;
 
-async function lerVendasPorCanal(ex: Executor, tenantId: string, de: string, ate: string): Promise<VendaPorCanal[]> {
+export async function lerVendasPorCanal(ex: Executor, tenantId: string, de: string, ate: string): Promise<VendaPorCanal[]> {
   const online = sql`lower(coalesce(c.forma, '')) = 'online'`;
   const r = await ex.execute(sql`
     select v.plataforma, pe.unidade_id::text as loja, ${diaDe('v.quando')} as dia, count(*)::int as pedidos, sum(v.fat) as total,

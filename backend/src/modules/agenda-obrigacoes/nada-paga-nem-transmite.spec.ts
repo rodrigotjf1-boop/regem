@@ -180,7 +180,7 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
 
     it('a guia entra em Contas a pagar por uma porta só, e só a agenda a chama; do Financeiro, ela só lê as contas que se repetem', () => {
       expect(arquivosDe(join(SRC, 'modules')).filter((a) => /\.porAGuia\s*\(/.test(ler(a).texto)).map(curto)).toEqual(['modules/agenda-obrigacoes/guias.service.ts']);
-      const chamadas = NOSSOS.flatMap((a) => [...ler(a).texto.matchAll(/this\.financeiro\s*\.\s*(\w+)/g)].map((m) => m[1]));
+      const chamadas = NOSSOS.flatMap((a) => [...ler(a).texto.matchAll(/\bfinanceiro\s*\.\s*(\w+)\s*\(/g)].map((m) => m[1]));
       expect([...new Set(chamadas)]).toEqual(['ocorrenciasRecorrentes']);
     });
 

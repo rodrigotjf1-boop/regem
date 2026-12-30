@@ -18,8 +18,9 @@ export function lerConsultas(arquivo: string, texto: string): { consultas: numbe
   let consultas = 0;
   const conferir = (consulta: string, linha: number): void => {
     // O nome dado no `with` é da própria consulta: a tabela de verdade está dentro dele.
-    const daConsulta = new Set([...consulta.matchAll(/(?:\bwith\s+(?:recursive\s+)?|,\s*)([a-z_]+)\s*(?:\([^)]*\)\s*)?as\s+(?:materialized\s+)?\(/gi)].map((m) => m[1]));
-    for (const [, como, tabela, segundo] of consulta.matchAll(/\b(from|join|update|into)\s+(?:public\.)?([a-z_]+)(?:\s+(?:as\s+)?([a-z]\w*))?/gi)) {
+    const daConsulta = new Set([...consulta.matchAll(/(?:\bwith\s+(?:recursive\s+)?|,\s*)([a-z_]\w*)\s*(?:\([^)]*\)\s*)?as\s+(?:materialized\s+)?\(/gi)].map((m) => m[1]));
+    // O nome da tabela pode ter número (`repasse_99_semana`).
+    for (const [, como, tabela, segundo] of consulta.matchAll(/\b(from|join|update|into)\s+(?:public\.)?([a-z_]\w*)(?:\s+(?:as\s+)?([a-z]\w*))?/gi)) {
       // `empresa` é a própria: o id dela é a empresa.
       if (tabela === 'empresa' || daConsulta.has(tabela) || NAO_E_TABELA.test(tabela)) continue;
       const apelido = segundo && !NAO_E_APELIDO.test(segundo) && como.toLowerCase() !== 'into' ? segundo : null;

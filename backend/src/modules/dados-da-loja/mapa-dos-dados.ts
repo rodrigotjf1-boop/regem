@@ -304,6 +304,8 @@ const OUTROS: LinhaDoMapa[] = [
     'fiscalizacao_visita', 'fiscalizacao_caso', 'fiscalizacao_ponto', 'fiscalizacao_foto', 'fiscalizacao_evento'),
   ...fica('outros', 'O que saiu no Diário da Justiça com o nome da empresa ou com um parecido: é público, traz gente de fora da loja e pode ser um processo dela.', 'diario_publicacao'),
   ...fica('outros', 'A clínica que faz os exames da equipe.', 'sst_clinica'),
+  ...fica('outros', 'O caixa da empresa, só do dono: o saldo que ele digitou, a compra que mudou de dia, a proposta do banco e o que é cada retirada dos sócios.',
+    'caixa_dias_ajuste', 'caixa_dias_saldo', 'caixa_dias_data', 'caixa_dias_proposta', 'caixa_dias_retirada'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];

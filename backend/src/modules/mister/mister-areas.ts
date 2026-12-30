@@ -115,6 +115,7 @@ const DO_AVISO: Record<string, Area> = {
   obrigacao_janela: 'Contabilidade',
   obrigacao_pedido: 'Contabilidade',
   obrigacao_caixa: 'Financeiro',
+  caixa_dias: 'Financeiro',
   obrigacao_decimo: 'Financeiro',
   // Certidões e caixas do governo (G3): a caixa da Justiça e o Diário são do jurídico; o resto, da contabilidade.
   governo_certidao: 'Contabilidade',

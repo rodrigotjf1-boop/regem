@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { AuthUser } from '../../auth/auth-user';
-import { dataNoFuso } from '../../common/data';
+import { dataNoFuso, somarDias } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { centavos, ehPresidente, lojasVisiveis, naoAchei, quemFaz, veValores, type QuemFaz } from '../contas-a-pagar/contas.comum';
 import { lerSaldoEFolha } from '../mister/mister-indicadores.leitura';
@@ -34,11 +34,15 @@ export type Base = {
 /** O que esta pessoa vê, com a loja que ela tem no seletor. `empresas`: vazia para o gerente, que não vê o que é da empresa. */
 export type Vista = Base & { presidente: boolean; veValores: boolean; lojas: LojaDaAgenda[]; empresas: EmpresaDaAgenda[] };
 
-/** Um ano para trás, nunca antes do dia em que a agenda começou; para a frente, até o fim do mês que vem, e um ano nas de uma vez por ano. */
-export function janelaDaAgenda(comecouEm: string, hoje: string): Janela {
+/**
+ * Um ano para trás, nunca antes do dia em que a agenda começou; para a frente, até o fim do mês que vem, e um ano nas de uma vez por ano.
+ * `dias`: o caixa de 90 dias precisa das de todo mês até mais longe.
+ */
+export function janelaDaAgenda(comecouEm: string, hoje: string, dias = 0): Janela {
   const umAnoAntes = `${mesSeguinte(mesDoDia(hoje), -12)}-01`;
   const fim = (n: number): string => fimDoMes(`${mesSeguinte(mesDoDia(hoje), n)}-01`);
-  return { de: comecouEm > umAnoAntes ? comecouEm : umAnoAntes, ateDoMes: fim(1), ateDoAno: fim(12) };
+  const longe = somarDias(hoje, dias);
+  return { de: comecouEm > umAnoAntes ? comecouEm : umAnoAntes, ateDoMes: longe > fim(1) ? longe : fim(1), ateDoAno: fim(12) };
 }
 
 @Injectable()
@@ -88,18 +92,18 @@ export class BaseDaAgenda {
 
   /**
    * A empresa inteira, sem ninguém pedindo: é dela que saem os avisos. Nula se ninguém abriu a agenda ali, e nada se grava. Sem as vendas, o
-   * DAS que não chegou fica sem o valor estimado: só o caixa precisa dele.
+   * DAS que não chegou fica sem o valor estimado: só o caixa precisa dele. `dias`: até onde vão as de todo mês, para o caixa de 90 dias.
    */
-  async lerDaEmpresa(tenantId: string, agora: Date, comVendas: boolean): Promise<Base | null> {
+  async lerDaEmpresa(tenantId: string, agora: Date, comVendas: boolean, dias = 0): Promise<Base | null> {
     const ajuste = await lerAjuste(this.db, tenantId);
-    return ajuste && this.montar(tenantId, agora, async () => ajuste, comVendas);
+    return ajuste && this.montar(tenantId, agora, async () => ajuste, comVendas, dias);
   }
 
-  private async montar(tenantId: string, agora: Date, lerOAjuste: (hoje: string) => Promise<Ajuste>, comVendas: boolean): Promise<Base> {
+  private async montar(tenantId: string, agora: Date, lerOAjuste: (hoje: string) => Promise<Ajuste>, comVendas: boolean, dias = 0): Promise<Base> {
     const lidas = await lerLojas(this.db, tenantId, agora);
     const hoje = lidas.find((l) => !l.saiu)?.hoje ?? dataNoFuso(agora);
     const ajuste = await lerOAjuste(hoje);
-    const janela = janelaDaAgenda(ajuste.comecouEm, hoje);
+    const janela = janelaDaAgenda(ajuste.comecouEm, hoje, dias);
     // Os feriados vêm dos meses inteiros: o do dia 30 muda a parcela que vence dia 27.
     const cadastro = await lerCadastro(this.db, this.regras, tenantId, lidas, `${mesDoDia(janela.de)}-01`, janela.ateDoAno);
     const respostas = await lerRespostas(this.db, tenantId);

@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { cn } from '@/lib/utils';
 import { ACOES_DOS_ALIMENTOS } from '@/lib/auditoria-alimentos';
+import { ACOES_DO_CAIXA } from '@/lib/auditoria-caixa';
 import { ACOES_EQUIPAMENTO } from '@/lib/auditoria-equipamentos';
 import { ACOES_KDS } from '@/lib/auditoria-kds';
 import { ACOES_DO_PACOTE } from '@/lib/auditoria-pacote';
@@ -95,6 +96,8 @@ const ACAO_LABEL: Record<string, string> = {
   ...ACOES_DA_FISCALIZACAO,
   // a equipe da cozinha, os procedimentos, os recolhidos, o prato tirado de venda e o caso do cliente
   ...ACOES_DOS_ALIMENTOS,
+  // o caixa dos próximos dias e quanto custa o dinheiro
+  ...ACOES_DO_CAIXA,
 };
 const acaoLabel = (a: string) => ACAO_LABEL[a] ?? a.replace(/_/g, ' ');
 

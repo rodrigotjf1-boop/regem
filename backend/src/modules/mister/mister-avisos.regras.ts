@@ -14,6 +14,7 @@ import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { destinosDosPrazos, ehAvisoDosPrazos, type TipoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
+import { ehAvisoDoCaixa, type TipoDoCaixa } from './mister-avisos-caixa';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
@@ -194,7 +195,8 @@ export type TipoDeAviso =
   | TipoDaManutencaoNaNuvem
   // Prazos das pessoas e gorjeta, fase D5 (protótipo `regem-prazos-das-pessoas.html`; `mister-avisos-prazos.ts`): só com
   // `PRAZOS_DAS_PESSOAS` ligada.
-  | TipoDosPrazos;
+  | TipoDosPrazos
+  | TipoDoCaixa;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -1009,6 +1011,17 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Caixa dos próximos dias (CX-5; protótipo `regem-caixa-e-contratos.html`, Ajustes). Texto fixo, sem IA, só ao presidente, ligado de fábrica e
+  // comum: não é dos que não se desligam. A tela só o mostra com `CAIXA_90_DIAS` ligada.
+  {
+    tipo: 'caixa_dias',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Caixa dos próximos dias',
+    descricao:
+      'Alguns dias antes de o dinheiro faltar no caixa, e de novo se piorar, com o dia, o motivo e o que resolve. Também o juro do limite da conta, uma vez por mês, e a hora de olhar o Registrato. Quantos dias antes e a partir de quanto mudam em Financeiro › Contas a pagar › Caixa dos próximos dias. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`, "No celular"; CG-12 e CG-13). Texto fixo, sem IA, só
   // ao presidente, e nenhum obrigatório. A tela só os mostra com `CERTIDOES_E_CAIXAS` ligada.
   {
@@ -1240,7 +1253,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDosDados(tipo)) return soDoPresidenteNosDados(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
-  if (ehAvisoDaAgenda(tipo)) return ['presidente'];
+  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1416,8 +1429,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // presidente.
     if (ehAvisoDosPrazos(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'gorjeta_do_mes' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
-    // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir.
-    if (ehAvisoDaAgenda(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+    // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
+    // banco, no caixa dos próximos dias, também.
+    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".

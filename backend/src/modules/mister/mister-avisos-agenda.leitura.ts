@@ -9,6 +9,7 @@ import { linhas, listaPg } from '../contas-a-pagar/contas.comum';
 import { semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { situacaoDoPedidoDaAgenda, situacoesDaEmpresa, TIPOS_DA_AGENDA, type PedidoDoGerente } from './mister-avisos-agenda';
+import type { QuemFalaDoCaixa } from './mister-avisos-caixa';
 import type { Situacao } from './mister-avisos.regras';
 
 // AS SITUAÇÕES DA AGENDA para a volta dos avisos (fase O3). Os fatos vêm do `AgendaParaAvisarService`; o pedido do gerente e o que já está
@@ -16,9 +17,10 @@ import type { Situacao } from './mister-avisos.regras';
 //
 //  • O que não deu para ler continua como está: o aviso aberto volta igual, e a rotina não o fecha (V37).
 //  • Com a agenda desligada, nada: o que estava aberto se fecha calado.
+//  • Uma falta de dinheiro, um aviso: onde o caixa dos próximos dias tem a conta inteira, quem fala dela é ele.
 
 export async function situacoesDaAgenda(
-  db: Pick<DrizzleDB, 'execute'>, agenda: AgendaParaAvisarService | undefined, empresas: readonly string[] | undefined, agora: Date,
+  db: Pick<DrizzleDB, 'execute'>, agenda: AgendaParaAvisarService | undefined, empresas: readonly string[] | undefined, agora: Date, quemFala?: QuemFalaDoCaixa,
 ): Promise<Situacao[]> {
   if (!agenda || !agendaObrigacoesLigada()) return [];
   const so = empresas?.length ? empresas : null;
@@ -43,12 +45,18 @@ export async function situacoesDaAgenda(
     fiscal: conferenciaFiscalDisponivel(),
     obrigatorios: new Set(abertos.filter((a) => a.tipo === 'obrigacao_dia_seguro').map((a) => `${a.tenantId}|${a.chave}`)),
   };
+  const doCaixa = new Set(abertos.filter((a) => a.tipo === 'obrigacao_caixa').map((a) => a.tenantId));
+  /** Sem saber se o caixa fala, o aviso da agenda que está aberto segue, e nenhum novo se abre. */
+  const oCaixaFala = (t: string): boolean => {
+    const quem = quemFala?.(t) ?? 'agenda';
+    return quem === 'caixa' || (quem === 'nao_sei' && !doCaixa.has(t));
+  };
   const naoLidas = new Set(lida.naoLidas);
   // O que o gerente pediu sai de cena quando a obrigação acaba.
   const abertas = new Set(lida.empresas.flatMap((e) => e.obrigacoes.map((o) => `${e.tenantId}|${o.id}`)));
   const pedidos = (await osPedidos(db, so)).filter((p) => naoLidas.has(p.tenantId) || abertas.has(`${p.tenantId}|${p.obrigacaoId}`));
   return [
-    ...lida.empresas.flatMap((e) => situacoesDaEmpresa(e, agora, mais)),
+    ...lida.empresas.flatMap((e) => situacoesDaEmpresa(e, agora, { ...mais, caixa: oCaixaFala(e.tenantId) })),
     ...abertos.filter((a) => naoLidas.has(a.tenantId) && a.tipo !== 'obrigacao_pedido'),
     ...pedidos.map(situacaoDoPedidoDaAgenda),
   ];

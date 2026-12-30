@@ -116,10 +116,10 @@ export type SaidaDoCaixa = {
   /** Já foi pago, depois do dia do extrato: o saldo do banco ainda não sabe. */
   paga: boolean;
 };
-export type DiaDoCaixa = { dia: string; entraCentavos: number; saiCentavos: number; saldoCentavos: number; saem: SaidaDoCaixa[] };
-export type CaixaDiaADia = {
-  /** Hoje, cada dia em que sai dinheiro, e o último dia da conta. */
-  dias: DiaDoCaixa[];
+export type DiaDoCaixa<S extends SaidaDoCaixa = SaidaDoCaixa> = { dia: string; entraCentavos: number; saiCentavos: number; saldoCentavos: number; saem: S[] };
+export type CaixaDiaADia<S extends SaidaDoCaixa = SaidaDoCaixa> = {
+  /** Hoje, cada dia em que sai dinheiro, e o último dia da conta; ou todos, quando se pede. */
+  dias: DiaDoCaixa<S>[];
   menor: { dia: string; centavos: number };
   /** O primeiro dia em que o saldo não dá. */
   falta: { dia: string; centavos: number; folha: boolean } | null;
@@ -127,27 +127,39 @@ export type CaixaDiaADia = {
   naoCobre: string[];
 };
 
+/** Quanto entra numa conta: a média de cada dia da semana (domingo primeiro) ou, quando se sabe mais, o que se espera naquele dia. */
+export type EntradasDaConta = readonly number[] | ((dia: string) => number);
+export type SaldoComEntradas = { saldoCentavos: number; saldoEm: string; entradas: EntradasDaConta };
+
 /**
  * O saldo do extrato, mais o que costuma entrar, menos o que sai, dia a dia. O dinheiro de um dia só conta no dia seguinte: o salário sai de
  * manhã. O que venceu e não foi pago sai hoje, e o que foi pago depois do extrato também (o saldo do banco ainda não sabia).
+ *
+ * É a mesma conta do caixa de 90 dias (`modules/caixa-90-dias`), que olha mais longe e conhece o dia em que cada venda cai na conta: por isso
+ * ele pede todos os dias, e conta no próprio dia o que entra nele.
  */
-export function caixaDiaADia(o: {
-  hoje: string; ate: string; contas: readonly { saldoCentavos: number; saldoEm: string; entradas: readonly number[] }[]; saidas: readonly SaidaDoCaixa[];
-}): CaixaDiaADia {
-  const entrada = (dia: string): number => Math.round(o.contas.reduce((s, c) => s + (dia > c.saldoEm ? c.entradas[diaDaSemanaDe(dia)] : 0), 0));
+export function caixaDiaADia<S extends SaidaDoCaixa>(o: {
+  hoje: string; ate: string; contas: readonly SaldoComEntradas[]; saidas: readonly S[];
+  /** O que entra num dia já paga o que sai nele. */
+  entraNoDia?: boolean;
+  todosOsDias?: boolean;
+}): CaixaDiaADia<S> {
+  const deUma = (e: EntradasDaConta, dia: string): number => (typeof e === 'function' ? e(dia) : e[diaDaSemanaDe(dia)]);
+  const entrada = (dia: string): number => Math.round(o.contas.reduce((s, c) => s + (dia > c.saldoEm ? deUma(c.entradas, dia) : 0), 0));
   let saldo = o.contas.reduce((s, c) => s + c.saldoCentavos, 0);
   let entra = 0;
   for (let d = o.contas.map((c) => c.saldoEm).sort()[0]; d < o.hoje; d = somarDias(d, 1)) entra += entrada(d);
-  const dias: DiaDoCaixa[] = [];
+  const dias: DiaDoCaixa<S>[] = [];
   for (let d = o.hoje; d <= o.ate; d = somarDias(d, 1)) {
+    if (o.entraNoDia) entra += entrada(d);
     const saem = o.saidas.filter((s) => s.dia === d || (d === o.hoje && s.dia < d));
-    if (saem.length || d === o.hoje || d === o.ate) {
+    if (o.todosOsDias || saem.length || d === o.hoje || d === o.ate) {
       const sai = saem.reduce((s, x) => s + x.centavos, 0);
       saldo += entra - sai;
       dias.push({ dia: d, entraCentavos: entra, saiCentavos: sai, saldoCentavos: saldo, saem });
       entra = 0;
     }
-    entra += entrada(d);
+    if (!o.entraNoDia) entra += entrada(d);
   }
   const menor = dias.reduce((m, d) => (d.saldoCentavos < m.saldoCentavos ? d : m));
   const negativos = dias.filter((d) => d.saldoCentavos < 0);

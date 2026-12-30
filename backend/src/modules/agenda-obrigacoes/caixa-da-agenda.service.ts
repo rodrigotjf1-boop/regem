@@ -1,13 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { somarDias } from '../../common/data';
 import { diaCurto } from '../../common/horario-da-data';
-import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AvisoAoPresidenteService } from '../contas-a-pagar/aviso-ao-presidente.service';
-import { exigirPresidente, linhas, listaPg } from '../contas-a-pagar/contas.comum';
-import { FinanceiroService, FORA_DE_PAR_DE_ESTORNO } from '../financeiro/financeiro.service';
+import { exigirPresidente } from '../contas-a-pagar/contas.comum';
+import { FinanceiroService } from '../financeiro/financeiro.service';
 import { comMaiuscula, deFora, nomes } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { lerCaixaDoBanco } from '../mister/mister-caixa-banco.leitura';
 import { EM_COLABORADORES, type Falta } from './agenda-na-tela';
@@ -16,15 +14,12 @@ import { acabou } from './agenda.regras';
 import { faixaDoCaixa, fraseDoDecimo } from './agenda.textos';
 import { avisosEmVigor } from './ajustes-da-agenda';
 import { BaseDaAgenda, type Base, type Vista } from './base-da-agenda.service';
-import { comoSeFazOCaixa, DIAS_DE_EXTRATO, oQueOExtratoDiz, saidasDoCaixa, type Titulo } from './caixa-da-agenda';
+import { comoSeFazOCaixa, DIAS_DE_EXTRATO, oQueOExtratoDiz, saidasDoCaixa } from './caixa-da-agenda';
 import type { LojaDaAgenda } from './cadastro-da-agenda';
+import { lerContasDoCaixa } from './contas-do-caixa.leitura';
 import { dataDaObrigacao, diaEscrito } from './datas-das-obrigacoes';
 import { anoDoDecimo, caixaDiaADia, fimDoCaixa } from './dinheiro-da-agenda';
 import { decimoDaAgenda } from './valores-da-agenda';
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
-type AsContas = { abertos: Titulo[]; pagos: Titulo[]; semVencimento: string[] };
 
 /** O total da folha se informa no salário do mês que ainda está em aberto. */
 function faltaAFolha(v: Pick<Vista, 'obrigacoes'>, l: LojaDaAgenda): Falta {
@@ -132,51 +127,8 @@ export class CaixaDaAgendaService {
     const ate = fimDoCaixa(hoje);
     const extrato = oQueOExtratoDiz(await lerCaixaDoBanco(this.db, tenantId, somarDias(hoje, -DIAS_DE_EXTRATO), hoje), cadastro.empresas, hoje);
     const [desde] = extrato.contas.map((c) => c.saldoEm).sort();
-    const contas = await this.asContas(tenantId, hoje, ate, desde ?? hoje);
+    const contas = await lerContasDoCaixa(this.db, this.financeiro, tenantId, { hoje, ate, desde: desde ?? hoje });
     const s = saidasDoCaixa({ hoje, ate, cadastro, obrigacoes, contas: extrato.contas, abertos: contas.abertos, pagos: contas.pagos });
     return caixaNaTela({ hoje, ate, extrato, saidas: s, semVencimento: contas.semVencimento });
-  }
-
-  /**
-   * As contas a pagar em aberto, as próximas das que se repetem e o que foi pago depois do dia do extrato, tudo do mesmo instante: a conta
-   * paga no meio da leitura contaria duas vezes. O que saiu em dinheiro vivo não saiu do banco.
-   */
-  private asContas(tenantId: string, hoje: string, ate: string, desde: string): Promise<AsContas> {
-    const titulo = (l: any, mais: Pick<Titulo, 'dia' | 'centavos' | 'prevista'>): Titulo => ({ id: l.id, lojaId: l.loja ?? null, nome: String(l.nome ?? ''), categoria: l.categoria ?? null, ...mais });
-    return this.db.transaction(
-      async (tx) => {
-        const abertas = linhas(
-          await tx.execute(sql`
-            select t.id::text as id, t.unidade_id::text as loja, t.descricao as nome, t.categoria, t.vencimento::text as dia, round(${SALDO_DEVIDO} * 100)::bigint as centavos
-              from titulo_financeiro t
-             where t.tenant_id = ${tenantId}::uuid and t.tipo = 'pagar' and t.status = 'aberto' and (t.vencimento is null or t.vencimento <= ${ate}::date) and ${SALDO_DO_TITULO} > 0
-             order by t.vencimento, t.id`),
-        );
-        const proximas = (await this.financeiro.ocorrenciasRecorrentes(tx, tenantId, hoje, ate, null)).filter((o) => o.tipo === 'pagar');
-        const series = proximas.length
-          ? linhas(
-              await tx.execute(sql`
-                select t.id::text as id, t.unidade_id::text as loja, t.descricao as nome, t.categoria
-                  from titulo_financeiro t where t.tenant_id = ${tenantId}::uuid and t.id = any(${listaPg(proximas.map((o) => o.id))}::uuid[])`),
-            )
-          : [];
-        const pagas = linhas(
-          await tx.execute(sql`
-            select t.id::text as id, t.unidade_id::text as loja, t.descricao as nome, t.categoria, l.data::text as dia, round(l.valor * 100)::bigint as centavos
-              from lancamento_caixa l join titulo_financeiro t on t.id = l.titulo_id and t.tenant_id = l.tenant_id
-             where l.tenant_id = ${tenantId}::uuid and l.tipo = 'saida' and l.data > ${desde}::date and l.data <= ${ate}::date and l.forma is distinct from 'dinheiro' and ${FORA_DE_PAR_DE_ESTORNO}
-             order by l.data, l.id`),
-        );
-        return {
-          abertos: [
-            ...abertas.filter((l) => l.dia).map((l) => titulo(l, { dia: l.dia, centavos: Number(l.centavos), prevista: false })),
-            ...proximas.map((o) => titulo(series.find((l) => l.id === o.id) ?? { id: o.id }, { dia: o.data, centavos: o.centavos, prevista: true })),
-          ],
-          pagos: pagas.map((l) => titulo(l, { dia: l.dia, centavos: Number(l.centavos), prevista: false })),
-          semVencimento: abertas.filter((l) => !l.dia).map((l) => `"${deFora(l.nome, 40)}"`),
-        };
-      },
-      { isolationLevel: 'repeatable read', accessMode: 'read only' },
-    );
   }
 }

@@ -88,6 +88,7 @@ export type Titulo = {
   centavos: number;
   /** Ainda não é conta: é a próxima da que se repete. */
   prevista: boolean;
+  fornecedorId?: string | null;
 };
 
 /**
@@ -133,18 +134,44 @@ const eAMesma = (t: Titulo, i: Pick<SaiDaAgenda, 'o' | 'dia' | 'lojas'>): boolea
 const asContas = (L: readonly Titulo[]): string =>
   `${L.length > 1 ? 'As contas' : 'A conta'} ${nomes([...new Set(L.map((t) => `"${deFora(t.nome, 40)}"`))])} ${L.length > 1 ? 'parecem' : 'parece'}`;
 
+/** Como os avisos chamam a agenda. Na tela dela é "desta agenda"; o caixa de 90 dias, que é outra tela, diz o nome. Nulo: não se diz. */
+export type FalaDaAgenda = {
+  de: string;
+  em: string;
+  /** Onde se dá a baixa que falta. */
+  nasContas: string;
+  naAgenda: string;
+  semRegime: ((dela: string) => string) | null;
+  semGente: ((dela: string, varias: boolean) => string) | null;
+};
+const FALA_DA_AGENDA: FalaDaAgenda = {
+  de: 'desta agenda', em: 'nesta agenda', nasContas: 'lá', naAgenda: 'aqui',
+  semRegime: (dela) => `Os impostos ${dela} não estão nesta agenda, e ficam fora da conta.`,
+  semGente: (dela, varias) => `Ninguém ${dela} está de carteira assinada no cadastro: a conta não tem salário${varias ? ' dela' : ''}.`,
+};
+
+/** De que conta a pagar veio cada saída. A que não está aqui é só da agenda. */
+export type DeQueConta = ReadonlyMap<SaidaDoCaixa, Titulo>;
+
 /**
  * As obrigações e as contas a pagar numa lista só, sem contar duas vezes a que alguém digitou lá e que é uma desta agenda. Com o valor certo
  * aqui, vale o daqui; se a agenda só estima, vale o que foi digitado, a não ser que seja só um pedaço.
  */
-export function semContarDuasVezes(itens: readonly SaiDaAgenda[], titulos: readonly Titulo[], paga: boolean): { saidas: SaidaDoCaixa[]; semValor: SaiDaAgenda[]; avisos: string[] } {
+export function semContarDuasVezes(
+  itens: readonly SaiDaAgenda[], titulos: readonly Titulo[], paga: boolean, fala: Pick<FalaDaAgenda, 'de'> = FALA_DA_AGENDA,
+): { saidas: SaidaDoCaixa[]; semValor: SaiDaAgenda[]; avisos: string[]; daConta: DeQueConta } {
   const livres = new Set(titulos);
   const saidas: SaidaDoCaixa[] = [];
   const semValor: SaiDaAgenda[] = [];
   const avisos: string[] = [];
-  const daConta = (t: Titulo, de: readonly SaiDaAgenda[]): SaidaDoCaixa => ({
-    dia: t.dia, nome: deFora(t.nome, 60), centavos: t.centavos, estimado: t.prevista, paga, ids: paga ? [] : de.map((i) => i.o.id), folha: !paga && pareceSer(t).some(daFolha),
-  });
+  const deQual = new Map<SaidaDoCaixa, Titulo>();
+  const daConta = (t: Titulo, de: readonly SaiDaAgenda[]): SaidaDoCaixa => {
+    const sai: SaidaDoCaixa = {
+      dia: t.dia, nome: deFora(t.nome, 60), centavos: t.centavos, estimado: t.prevista, paga, ids: paga ? [] : de.map((i) => i.o.id), folha: !paga && pareceSer(t).some(daFolha),
+    };
+    deQual.set(sai, t);
+    return sai;
+  };
   for (const vez of new Set(itens.map((i) => `${i.o.tipo}.${i.o.competencia}`))) {
     const grupo = itens.filter((i) => `${i.o.tipo}.${i.o.competencia}` === vez);
     const dele = [...livres].filter((t) => grupo.some((i) => eAMesma(t, i)));
@@ -153,7 +180,7 @@ export function semContarDuasVezes(itens: readonly SaiDaAgenda[], titulos: reado
     for (const { is, ts } of partes) {
       const valemAsContas = ts.length > 0 && is.some((i) => !i.certo) && soma(ts) >= soma(is) * PARTE_QUE_BASTA;
       for (const t of ts) livres.delete(t);
-      if (ts.length) avisos.push(`${asContas(ts)} ser ${nomes(is.map((i) => i.nome))}: contei uma vez só, pelo valor ${valemAsContas ? 'de Contas a pagar' : 'desta agenda'}.`);
+      if (ts.length) avisos.push(`${asContas(ts)} ser ${nomes(is.map((i) => i.nome))}: contei uma vez só, pelo valor ${valemAsContas ? 'de Contas a pagar' : fala.de}.`);
       if (valemAsContas) {
         saidas.push(...ts.map((t) => daConta(t, is)));
         continue;
@@ -163,14 +190,16 @@ export function semContarDuasVezes(itens: readonly SaiDaAgenda[], titulos: reado
         else saidas.push({ dia: i.dia, nome: i.nome, centavos: i.centavos, estimado: !i.certo, paga, ids: paga ? [] : [i.o.id], folha: !paga && daFolha(i.o.tipo) });
     }
   }
-  return { saidas: [...saidas, ...[...livres].map((t) => daConta(t, []))], semValor, avisos };
+  return { saidas: [...saidas, ...[...livres].map((t) => daConta(t, []))], semValor, avisos, daConta: deQual };
 }
 
 /** Tudo o que sai de hoje até `ate`, com o que já foi pago depois do dia do extrato: o saldo do banco ainda não sabia. */
 export function saidasDoCaixa(o: {
-  hoje: string; ate: string; cadastro: Cadastro; obrigacoes: readonly Obrigacao[]; contas: readonly ContaNoCaixa[]; abertos: readonly Titulo[]; pagos: readonly Titulo[];
-}): { saidas: SaidaDoCaixa[]; faltam: Falta[]; semValor: SaiDaAgenda[]; avisos: string[] } {
+  hoje: string; ate: string; cadastro: Cadastro; obrigacoes: readonly Obrigacao[]; contas: readonly Pick<ContaNoCaixa, 'lojaId' | 'saldoEm'>[];
+  abertos: readonly Titulo[]; pagos: readonly Titulo[]; fala?: FalaDaAgenda;
+}): { saidas: SaidaDoCaixa[]; faltam: Falta[]; semValor: SaiDaAgenda[]; avisos: string[]; daConta: DeQueConta } {
   const { lojas, empresas } = o.cadastro;
+  const fala = o.fala ?? FALA_DA_AGENDA;
   const lojasDaEmpresa = (lugar: string | undefined): string[] => empresas.find((e) => e.lugar === lugar)?.lojas.map((l) => l.id) ?? [];
   const sai = (x: Obrigacao, dia: string, centavos: number | null, certo = true): SaiDaAgenda => ({
     o: x, dia, centavos, certo: certo && centavos !== null, lojas: x.lojaId ? [x.lojaId] : lojasDaEmpresa(x.empresa),
@@ -199,8 +228,8 @@ export function saidasDoCaixa(o: {
     return ts.length > 0 && (i.centavos === null ? !SEM_ELA_NAO_HA_CONTA.has(i.o.tipo) : soma(ts) >= i.centavos * PARTE_QUE_BASTA);
   });
 
-  const abertas = semContarDuasVezes(emAberto.filter((i) => !soAbertasAqui.includes(i)), o.abertos.filter((t) => !daGuia.has(t) && !soAbertasLa.includes(t)), false);
-  const jaPagas = semContarDuasVezes(pagasAqui.filter((i) => i.dia > diaDoSaldo(i.lojas)), pagos, true);
+  const abertas = semContarDuasVezes(emAberto.filter((i) => !soAbertasAqui.includes(i)), o.abertos.filter((t) => !daGuia.has(t) && !soAbertasLa.includes(t)), false, fala);
+  const jaPagas = semContarDuasVezes(pagasAqui.filter((i) => i.dia > diaDoSaldo(i.lojas)), pagos, true, fala);
 
   const trava = (i: SaiDaAgenda): boolean => i.centavos === null && SEM_ELA_NAO_HA_CONTA.has(i.o.tipo);
   const faltam = emAberto.filter(trava).map((i): Falta => ({
@@ -212,15 +241,15 @@ export function saidasDoCaixa(o: {
   const avisos = [
     ...abertas.avisos,
     ...jaPagas.avisos,
-    ...(soAbertasLa.length ? [`${asContas(soAbertasLa)} ser o que já teve baixa nesta agenda, e não saiu de novo. Se for, dê baixa lá também.`] : []),
-    ...(soAbertasAqui.length ? [`Parece já pago em Contas a pagar, e não saiu de novo: ${nomes(soAbertasAqui.map((i) => i.nome))}. Se foi, dê baixa aqui também.`] : []),
+    ...(soAbertasLa.length ? [`${asContas(soAbertasLa)} ser o que já teve baixa ${fala.em}, e não saiu de novo. Se for, dê baixa ${fala.nasContas} também.`] : []),
+    ...(soAbertasAqui.length ? [`Parece já pago em Contas a pagar, e não saiu de novo: ${nomes(soAbertasAqui.map((i) => i.nome))}. Se foi, dê baixa ${fala.naAgenda} também.`] : []),
     ...(vencidas.length ? [`Já venceu, e a conta tira hoje: ${nomes(vencidas)}. Se já foi pago, dê baixa, e sai daqui.`] : []),
     ...(jaPagas.semValor.length ? [`Teve baixa sem o valor, depois do dia do extrato, e ficou fora da conta: ${nomes(jaPagas.semValor.map((i) => i.nome))}.`] : []),
     ...(semValor.length ? [`Ainda sem valor, e fora da conta: ${nomes(semValor.map((i) => `${i.nome}, para ${diaEscrito(i.o.vence)}`))}.`] : []),
-    ...empresas.filter((e) => !e.regime.cobre).map((e) => `Os impostos ${deCada(e)} não estão nesta agenda, e ficam fora da conta.`),
-    ...empresas.filter((e) => !e.empregados).map((e) => `Ninguém ${deCada(e)} está de carteira assinada no cadastro: a conta não tem salário${empresas.length > 1 ? ' dela' : ''}.`),
+    ...empresas.filter((e) => !e.regime.cobre).flatMap((e) => fala.semRegime?.(deCada(e)) ?? []),
+    ...empresas.filter((e) => !e.empregados).flatMap((e) => fala.semGente?.(deCada(e), empresas.length > 1) ?? []),
   ];
-  return { saidas: [...abertas.saidas, ...jaPagas.saidas], faltam, semValor, avisos };
+  return { saidas: [...abertas.saidas, ...jaPagas.saidas], faltam, semValor, avisos, daConta: new Map([...abertas.daConta, ...jaPagas.daConta]) };
 }
 
 // ─── Como a conta se faz ────────────────────────────────────────────────────────────────

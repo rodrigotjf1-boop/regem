@@ -97,6 +97,38 @@ describe('o caixa dia a dia', () => {
     expect(faixaDoCaixa(c, HOJE, { temFolha: true, semValor: true })).toMatchObject({ tom: 'info', titulo: 'Pelo que já tem valor, o caixa cobre a folha até 20/01' });
   });
 
+  it('é a mesma conta do caixa de 90 dias: até o DAS do mês que vem, o saldo de cada dia é igual, com o fim ali ou três meses à frente', () => {
+    const fim = fimDoCaixa(HOJE);
+    const o = {
+      hoje: HOJE, contas: [{ saldoCentavos: 4_000_000, saldoEm: '2026-12-21', entradas: [450_000, 0, 310_000, 320_000, 380_000, 610_000, 700_000] }],
+      // As de depois do dia 20 não mudam nada antes dele.
+      saidas: [
+        sai('2026-12-15', 90_000), sai('2026-12-30', 3_000_000), sai('2027-01-07', 5_320_000, { ids: ['salario.2026-12.x'], folha: true }),
+        sai('2027-01-20', 1_000_000), sai('2027-02-05', 5_400_000, { folha: true }), sai('2027-03-22', 310_000),
+      ],
+    };
+    const agenda = caixaDiaADia({ ...o, ate: fim });
+    const longa = caixaDiaADia({ ...o, ate: somarDias(HOJE, 90), todosOsDias: true });
+    expect(longa.dias).toHaveLength(91);
+    const saldoEm = new Map(longa.dias.map((d) => [d.dia, d.saldoCentavos]));
+    expect(agenda.dias.map((d) => [d.dia, saldoEm.get(d.dia)])).toEqual(agenda.dias.map((d) => [d.dia, d.saldoCentavos]));
+    expect(agenda.dias.map((d) => d.dia)).toEqual([HOJE, '2026-12-30', '2027-01-07', fim]);
+    // O que falta primeiro também é o mesmo, e a entrada dita dia a dia dá o mesmo que a média do dia da semana.
+    expect(longa.falta).toEqual(agenda.falta);
+    const porData = (dia: string): number => o.contas[0].entradas[new Date(`${dia}T00:00:00Z`).getUTCDay()];
+    expect(caixaDiaADia({ ...o, ate: fim, contas: [{ ...o.contas[0], entradas: porData }] })).toEqual(agenda);
+  });
+
+  it('com o dia em que cada venda cai, o que entra num dia já paga o que sai nele', () => {
+    const o = { hoje: HOJE, ate: '2026-12-25', contas: [conta(100_000, '2026-12-22', 10_000)], saidas: [sai(HOJE, 105_000)] };
+    expect(caixaDiaADia(o).dias.map((d) => [d.dia, d.entraCentavos, d.saldoCentavos])).toEqual([[HOJE, 0, -5_000], ['2026-12-25', 20_000, 15_000]]);
+    expect(caixaDiaADia({ ...o, entraNoDia: true, todosOsDias: true }).dias.map((d) => [d.dia, d.entraCentavos, d.saldoCentavos])).toEqual([
+      [HOJE, 10_000, 5_000], ['2026-12-24', 10_000, 15_000], ['2026-12-25', 10_000, 25_000],
+    ]);
+    // O saldo de hoje já tem o que entrou hoje: a venda do dia não conta de novo.
+    expect(caixaDiaADia({ ...o, contas: [conta(100_000, HOJE, 10_000)], entraNoDia: true }).dias[0]).toMatchObject({ entraCentavos: 0, saldoCentavos: -5_000 });
+  });
+
   it('o que costuma entrar: a média de cada dia da semana nas 8 semanas que o extrato cobre, e nunca com menos de 4', () => {
     const ate = '2026-12-22';
     const dias = Array.from({ length: 56 }, (_, i) => somarDias(ate, -i)).map((dia, i) => ({ dia, entrouCentavos: i % 7 === 0 ? 80_000 : 0 }));
