@@ -56,6 +56,11 @@ const CASOS_PEDIDO: [string, string, 'mais nova' | 'mais velha', string][] = [
   ['cancelado', 'concluido', 'mais velha', 'concluido'], // concluido vence cancelado, mesmo mais velho
   ['concluido', 'cancelado', 'mais nova', 'concluido'], // ... e o cancelado não tira o concluido
   ['concluido', 'despachado', 'mais nova', 'despachado'], // concluido reaberto (`voltarPedido`): segue pela data
+  ['concluido', 'entregue', 'mais nova', 'concluido'], // ERR-2110: o "entregue" do aviso do canal não desfaz a finalização
+  ['entregue', 'concluido', 'mais velha', 'concluido'], // ... e a finalização entra mesmo com a data mais velha
+  ['entregue', 'concluido', 'mais nova', 'concluido'],
+  ['concluido', 'entregue', 'mais velha', 'concluido'],
+  ['entregue', 'cancelado', 'mais velha', 'cancelado'], // o "entregue" que espera a conferência ainda pode ser cancelado
   ['confirmado', 'pronto', 'mais nova', 'pronto'], // não final × não final: o LWW de sempre
   ['pronto', 'confirmado', 'mais velha', 'pronto'],
   ['confirmado', 'novo', 'mais nova', 'confirmado'], // não volta a "novo" (ERR-280)

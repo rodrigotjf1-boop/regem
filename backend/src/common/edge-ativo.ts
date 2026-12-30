@@ -89,6 +89,29 @@ export async function servidorDaLojaParadoHa(db: any, tenantId: string, unidadeI
   return !linha || linha.minutos == null || linha.recebendo ? null : Number(linha.minutos);
 }
 
+/**
+ * A loja tem servidor em uso e NENHUM está dizendo o que fez: não bate, ou bate e o sincronismo falha. O que a equipe gravou lá pode
+ * não ter subido — quem vai gravar por cima de um passo que é dela espera (ERR-2110). `false` = ela está em dia, ou trabalha sem
+ * servidor (sobra de instalação calada há mais de `EDGE_SEM_USO_DIAS` e o revogado em Equipamentos não contam).
+ *
+ * Mais severo que o `servidorDaLojaParadoHa`, de propósito: lá a pergunta é "ela RECEBE?", com folga, para não assustar ninguém
+ * com uma volta que falhou; aqui é "o que ela fez JÁ CHEGOU?", e a primeira falha já responde que talvez não.
+ */
+export async function servidorDaLojaCalado(db: any, tenantId: string, unidadeId: string | null): Promise<boolean> {
+  if (ehServidorLocal() || !tenantId) return false;
+  const r: any = await db.execute(sql`
+    select count(*)::int as servidores,
+           coalesce(bool_or(es.recebido_em >= now() - make_interval(mins => ${EDGE_JANELA_MIN})
+                            and coalesce(es.saude->>'syncFalhandoDesde', '') = ''), false) as falando
+      from edge_status es
+      join equipamento e on e.id = es.equipamento_id and e.tenant_id = es.tenant_id and e.ativo
+     where es.tenant_id = ${tenantId}
+       ${unidadeId ? sql`and (es.unidade_id = ${unidadeId} or es.unidade_id is null)` : sql``}
+       and es.recebido_em > now() - make_interval(days => ${EDGE_SEM_USO_DIAS})`);
+  const linha = (r.rows ?? r)[0];
+  return Number(linha?.servidores ?? 0) > 0 && linha?.falando !== true;
+}
+
 /** As lojas com servidor da loja vivo agora — o que a tela de Equipamentos recebe para decidir por equipamento. */
 export type LojasComEdgeAtivo = { ativo: boolean; unidades: string[]; semUnidade: boolean };
 

@@ -146,6 +146,14 @@ describe('app do entregador — finalizar', () => {
     expect(delivery.avancar).toHaveBeenCalledTimes(1);
     expect(delivery.avancar).toHaveBeenCalledWith('t1', 'p1', expect.objectContaining({ entregadorId: 'c1', de: 'pronto' }));
   });
+
+  // O "entregue" ouvia "O pedido ainda não está pronto para sair" (ERR-2110): o aplicativo dá a entrega por terminada com o entregador
+  // ainda na rua, e ele lê o QR de novo.
+  it.each(['despachado', 'entregue', 'concluido'])('escanear o pedido que já saiu (%s): volta como está, sem despachar de novo', async (status) => {
+    const { svc, delivery } = servico({ id: 'p1', canal: 'cardapio', tipo: 'entrega', raw: null, status, codigoEntrega: '4821' });
+    await expect(svc.scan(ENTREGADOR, 'https://app.dmsregem.com/e/abc123')).resolves.toMatchObject({ ok: true, jaFeito: true });
+    expect(delivery.avancar).not.toHaveBeenCalled();
+  });
 });
 
 describe('confirmar com o código do canal — o estado do Regem vem ANTES do canal', () => {

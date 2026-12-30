@@ -1153,6 +1153,7 @@ Impresso por Paulo · 22:10</pre>
     <ul>
       <li>A conferência de um pedido (o "Finalizar" com a forma e o valor recebido) continua igual. É por ela que se resolve a diferença.</li>
       <li>O pedido pago online não entra no caixa, como hoje, nem no acerto: finaliza sozinho 30 minutos depois de entregue (AE-14).</li>
+      <li>O pedido com valor a receber só finaliza com a conferência, também quando o aplicativo já o deu por terminado (AE-17).</li>
       <li>O pedido <b>sem custo</b> (o prêmio do plano de fidelidade, o cupom ou o cashback cobriu tudo) segue a regra do pago, com "Sem custo" no lugar de "Pago online": não tem forma de pagamento, não pede conferência nem caixa aberto e finaliza sozinho (pedido do dono, 25/12/2026). Com um item à parte, volta a ser um pedido a receber, só pelo valor do item.</li>
       <li>O pago que ficou "em rota" (o app não marcou "entregue") continua com o atendente, pelo "Finalizar" de hoje, que pede o código ou a senha.</li>
       <li>O pagamento do entregador continua contando só as entregas recebidas.</li>
@@ -1214,6 +1215,11 @@ Impresso por Paulo · 22:10</pre>
     <div class="dec"><h3>AE-16 · Trocar o entregador depois de o pedido sair (pedido do dono, 29/12)</h3><ol>
       <li>Um botão no Painel do Delivery, ao lado do nome de quem leva: "Trocar entregador", ou "Informar quem levou" no pedido que saiu sem ninguém. Abre a mesma lista do acerto, sem nada marcado. Vale para o pedido em rota ou entregue, <b>também o já pago</b>, até ele ser finalizado; o pedido que o entregador da plataforma leva não troca. Se outra pessoa trocou antes, a tela diz com quem o pedido está. <span class="rec">recomendada</span></li>
       <li>Só no acerto. O pedido pago não passa por lá, e o erro ficaria no pagamento do entregador.</li></ol></div>
+
+    <div class="dec"><h3>AE-17 · O aplicativo dá a entrega por terminada antes da loja (pergunta do dono, 30/12)</h3><ol>
+      <li>O iFood, a Anota AI, a 99 e o Cardápio Web avisam que a entrega terminou, às vezes horas antes de o entregador trazer as comandas. O aplicativo sabe que o cliente recebeu; que a loja recebeu, só a loja sabe. Com valor a receber e entregador da loja, o pedido fica <b>"Entregue · conferir"</b> no Painel e no acerto, até o atendente finalizar com a forma. O pago, o sem custo e o que o entregador do aplicativo levou continuam finalizando sozinhos. O caixa de entregas segue fechando só sem entrega pendente (o gerente pode fechar com a justificativa). <span class="rec">recomendada</span></li>
+      <li>Finalizar junto com o aplicativo, como era. O dinheiro entrava na gaveta sem o caixa esperar (sobra), e o que o entregador não trouxesse não aparecia como falta.</li></ol>
+      <p>Na loja que não usa o caixa de entregas, nada muda: não há quem confira.</p></div>
 
     <h2>O plano</h2>
     <div class="pr"><h3>A1 · O servidor</h3><ul>

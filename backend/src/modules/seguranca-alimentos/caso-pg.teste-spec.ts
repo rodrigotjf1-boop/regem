@@ -111,6 +111,9 @@ export function provaDoCaso(banco: BancoDosAlimentos): void {
       expect(juntou(peloTelefone, 'pedido')).toMatchObject({ linhas: daVespera, nota: 'É o último pedido deste telefone. Confira com o cliente.' });
       // O pedido suposto não entra no texto da resposta.
       expect(peloTelefone.resposta).toContain('Quero olhar o seu pedido e como ele foi feito: você me diz o dia, a hora e o que comeu?');
+      // O pedido que chegou e ainda espera a loja conferir o pagamento também é dele (ERR-2110).
+      await q(`update pedido_externo set status = 'entregue' where id = $1`, [meu.id]);
+      expect(await pelo({})).toMatchObject({ linhas: daVespera });
       await q(`update pedido_externo set cliente_telefone = '0800 000 0000', canal = 'ifood' where id = $1`, [meu.id]);
       const semNada = await abrir(quem.gerente, await caso({ telefone: '0800 000 0000' }));
       expect(juntou(semNada, 'pedido')).toMatchObject({ linhas: ['Não sei qual é'], sabe: false });

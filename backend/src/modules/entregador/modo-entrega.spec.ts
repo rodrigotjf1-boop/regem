@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
-import { entrega99, modoEntrega, SEM_LOGISTICA_DO_CANAL } from './modo-entrega';
+import { entrega99, modoEntrega, SEM_LOGISTICA_DO_CANAL, sqlSemLogisticaDoCanal } from './modo-entrega';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -104,5 +104,12 @@ descrever('fila do entregador: tira o pedido da logística do canal (Postgres)',
     expect(naFila).toEqual(casos.filter((c) => c.entra).map((c) => c.nome).sort());
     // e cada um que ficou é, pela regra pura, entrega da loja
     for (const x of r.rows ?? r) expect(modoEntrega(x)).not.toBe('logistica_canal');
+  });
+
+  it('a mesma regra com o apelido da tabela, numa junção em que outra tabela também tem canal e tipo', async () => {
+    const r: any = await db.execute(sql`
+      select p.cliente_nome from pedido_externo p join (select 'ifood'::text as canal, 'x'::text as tipo) o on true
+       where p.tenant_id = ${tenant} and ${sqlSemLogisticaDoCanal('p')}`);
+    expect((r.rows ?? r).map((x: any) => x.cliente_nome).sort()).toEqual(casos.filter((c) => c.entra).map((c) => c.nome).sort());
   });
 });

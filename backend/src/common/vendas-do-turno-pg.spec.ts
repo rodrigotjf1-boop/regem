@@ -61,7 +61,7 @@ descrever('as vendas de cada turno (Postgres)', () => {
   };
   const dosTurnos = async (...ids: string[]) => resumoDasVendasDosTurnos(db, T, ids);
   const nada = { vendas: 0, valor: 0 };
-  const partes = (r: any) => ({ total: r.total, noCaixa: r.noCaixa, online: r.online, noTotem: r.noTotem, pixTransferido: r.pixTransferido, aReceber: r.aReceber });
+  const partes = (r: any) => ({ total: r.total, noCaixa: r.noCaixa, online: r.online, noTotem: r.noTotem, pixTransferido: r.pixTransferido, aReceber: r.aReceber, semRegistro: r.semRegistro });
 
   beforeAll(async () => {
     await q(`insert into empresa (id, nome) values ($1, 'teste vendas do turno'), ($2, 'teste outra empresa')`, [T, OUTRA]);
@@ -120,16 +120,16 @@ descrever('as vendas de cada turno (Postgres)', () => {
     const [um, dois, delivery, praia] = await dosTurnos(pdv1, pdv2, entregas, daFilial);
     expect(partes(um)).toEqual({
       total: { vendas: 3, valor: 93 }, noCaixa: { vendas: 1, valor: 40 }, online: { vendas: 1, valor: 25 }, noTotem: { vendas: 1, valor: 28 },
-      pixTransferido: nada, aReceber: nada,
+      pixTransferido: nada, aReceber: nada, semRegistro: nada,
     });
     // R$ 55 na gaveta, R$ 50 de venda: os 10% são da equipe.
     expect(partes(dois)).toEqual({
-      total: { vendas: 1, valor: 50 }, noCaixa: { vendas: 1, valor: 50 }, online: nada, noTotem: nada, pixTransferido: nada, aReceber: nada,
+      total: { vendas: 1, valor: 50 }, noCaixa: { vendas: 1, valor: 50 }, online: nada, noTotem: nada, pixTransferido: nada, aReceber: nada, semRegistro: nada,
     });
     expect(dois.gorjeta).toBe(5);
     expect(partes(delivery)).toEqual({
       total: { vendas: 5, valor: 243 }, noCaixa: { vendas: 1, valor: 60 }, online: { vendas: 3, valor: 150 }, noTotem: nada,
-      pixTransferido: nada, aReceber: { vendas: 1, valor: 33 },
+      pixTransferido: nada, aReceber: { vendas: 1, valor: 33 }, semRegistro: nada,
     });
     expect(praia.total).toEqual({ vendas: 1, valor: 17 });
     // A tela aberta desde antes desta versão ainda lê o nome antigo: a soma do que não passou pelo caixa.
@@ -162,12 +162,42 @@ descrever('as vendas de cada turno (Postgres)', () => {
     const [r] = await dosTurnos(outro);
     expect(partes(r)).toEqual({
       total: { vendas: 4, valor: 215 }, noCaixa: { vendas: 3, valor: 118.99 }, online: { vendas: 0, valor: 66.01 }, noTotem: nada,
-      pixTransferido: { vendas: 1, valor: 30 }, aReceber: nada,
+      pixTransferido: { vendas: 1, valor: 30 }, aReceber: nada, semRegistro: nada,
     });
     expect(r.onlineDasDoCaixa).toBe(66.01);
     const { vendas } = await financeiro.vendasDoTurno(T, outro, null);
     expect(vendas.map((v) => [v.numero, v.paga, v.valor, v.online])).toEqual([
       ['#204', 'pix_transferido', 30, 0], ['#203', 'caixa', 100, 60], ['#202', 'caixa', 46, 0], ['#201', 'caixa', 39, 6.01],
+    ]);
+  });
+
+  // Até 30/12/2026, o aplicativo fechava o pedido em dinheiro antes da loja, e ele aparecia aqui como "pagamento online" (ERR-2110).
+  it('o concluído sem ninguém registrar o pagamento fica à parte — e só ele', async () => {
+    const outro = await turno('delivery', '16:10', '17:50', loja);
+    const semPagar = (hora: string, numero: number, total: number, mais: Record<string, unknown>) =>
+      pedido(hora, numero, total, 'entrega', { canal: 'ifood', pago: false, forma_pagamento: 'dinheiro', taxa_entrega_dono: 'loja', ...mais });
+    // O cliente pagou 32,99 em dinheiro ao entregador da loja; os outros 6,01 da venda são a parte que o iFood banca.
+    await semPagar('16:20', 301, 32.99, {
+      valor_bruto: 42, taxa_entrega: 7, desconto_loja: 10,
+      descontos: JSON.stringify([{ alvo: 'ITEM', valor: 10, quemBanca: 'loja' }, { alvo: 'DELIVERY_FEE', valor: 7, quemBanca: 'marketplace' }]),
+      taxas_extras_detalhe: JSON.stringify([{ tipo: 'SERVICO', valor: 0.99, dono: 'plataforma' }]),
+    });
+    // Quem levou foi o entregador do iFood, que recebe por ele: segue online.
+    await semPagar('16:30', 302, 50, { raw: JSON.stringify({ delivery: { deliveredBy: 'IFOOD' } }) });
+    // O canal diz que foi tudo pago antes, sem marcar o pedido como pago: nada ficou sem registro.
+    await semPagar('16:40', 303, 45, { canal: 'anotaai', pagamentos: JSON.stringify([{ rotulo: 'Pix', valor: 45, prepago: true }]) });
+    // Ainda na rua: é "a receber", não "sem registro".
+    await semPagar('16:50', 304, 20, { status: 'entregue' });
+    const [r] = await dosTurnos(outro);
+    expect(partes(r)).toEqual({
+      total: { vendas: 4, valor: 154 }, noCaixa: nada, online: { vendas: 2, valor: 101.01 }, noTotem: nada, pixTransferido: nada,
+      aReceber: { vendas: 1, valor: 20 }, semRegistro: { vendas: 1, valor: 32.99 },
+    });
+    // O cupom do aplicativo aqui não é de uma venda "recebida neste caixa"; e a tela antiga soma tudo o que não passou por ele.
+    expect([r.onlineDasDoCaixa, r.foraDoCaixa]).toEqual([0, { vendas: 3, valor: 134 }]);
+    const { vendas } = await financeiro.vendasDoTurno(T, outro, null);
+    expect(vendas.map((v) => [v.numero, v.paga, v.valor, v.online])).toEqual([
+      ['#304', 'a_receber', 20, 0], ['#303', 'online', 45, 45], ['#302', 'online', 50, 50], ['#301', 'sem_registro', 39, 6.01],
     ]);
   });
 

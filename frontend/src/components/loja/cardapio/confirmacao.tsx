@@ -35,7 +35,8 @@ export function Confirmacao({ c }: { c: Cardapio }) {
   const cancelado = ped.status === 'cancelado';
   const pixNaTela = !!ped.pix?.qrCode && aguardandoPag && !expirado;
   const mesa = ped.modo === 'mesa';
-  const idx = mesa ? 0 : Math.max(0, PASSOS.indexOf(ped.status ?? 'novo'));
+  // "Entregue" (a loja ainda confere o pagamento com o entregador) é o último passo para o cliente.
+  const idx = mesa ? 0 : Math.max(0, PASSOS.indexOf(ped.status === 'entregue' ? 'concluido' : (ped.status ?? 'novo')));
   const agendado = !!ped.agendamento;
   const rot: Record<string, string> = {
     novo: agendado ? 'Pedido agendado' : 'Pedido recebido',

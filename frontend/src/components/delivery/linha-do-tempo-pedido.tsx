@@ -6,7 +6,7 @@ import { ehCliente, fraseEnvio, type EnvioDoPedido } from '@/lib/envios-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// LINHA DO TEMPO DO PEDIDO — os marcos dele (recebido, pronto, saiu, concluído/cancelado) e, em
+// LINHA DO TEMPO DO PEDIDO — os marcos dele (recebido, pronto, saiu, entregue, concluído/cancelado) e, em
 // cada um, o que o Regem enviou ao canal e ao cliente, com o resultado. Só mostra: nada aqui
 // reenvia. Fechada por padrão; só consulta o servidor quando é aberta.
 
@@ -36,6 +36,8 @@ function montar(dados: any): Linha[] {
   marco(p.criadoEm, 'Pedido recebido');
   marco(p.prontoEm, 'Pedido pronto');
   marco(p.despachadoEm, 'Saiu para entrega');
+  // O cliente recebeu; a loja ainda confere o pagamento com o entregador e finaliza. No mesmo instante do "concluído", diz a mesma coisa.
+  if (p.entregueEm !== p.concluidoEm) marco(p.entregueEm, 'Entregue ao cliente');
   marco(p.concluidoEm, 'Pedido concluído');
   marco(p.canceladoEm, 'Pedido cancelado', p.motivoCancelamento);
   for (const e of (dados?.envios ?? []) as EnvioDoPedido[]) {

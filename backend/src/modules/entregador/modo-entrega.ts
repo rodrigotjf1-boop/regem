@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { contatoDa99 } from '../../common/telefone-da-99';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -98,7 +98,13 @@ export function codigoOffline99(p: { canal?: unknown; clienteTelefone?: unknown;
  * Filtro SQL da fila do entregador: tira o pedido que a PLATAFORMA entrega (iFood com
  * deliveredBy=IFOOD, 99 com delivery_type=1). Constante do código, sem entrada do usuário.
  * Mesma regra de `modoEntrega` (coberto por `modo-entrega.spec.ts` contra o Postgres).
+ * `apelido`: o de `pedido_externo` na consulta que junta outra tabela com `canal` — só texto fixo do código, nunca dado de fora.
  */
-export const SEM_LOGISTICA_DO_CANAL = sql`not (
-  (canal = 'ifood' and upper(coalesce(raw->'delivery'->>'deliveredBy', '')) = 'IFOOD')
-  or (canal = '99food' and coalesce(raw->>'delivery_type', '') = '1'))`;
+export function sqlSemLogisticaDoCanal(apelido = ''): SQL {
+  if (apelido && !/^[a-z_][a-z0-9_]*$/.test(apelido)) throw new Error(`apelido de tabela inválido: ${apelido}`);
+  const t = sql.raw(apelido ? `${apelido}.` : '');
+  return sql`not (
+  (${t}canal = 'ifood' and upper(coalesce(${t}raw->'delivery'->>'deliveredBy', '')) = 'IFOOD')
+  or (${t}canal = '99food' and coalesce(${t}raw->>'delivery_type', '') = '1'))`;
+}
+export const SEM_LOGISTICA_DO_CANAL = sqlSemLogisticaDoCanal();

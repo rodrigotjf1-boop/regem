@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O aplicativo não finaliza mais a entrega que a loja ainda tem de receber (pergunta do dono, 30/12; sem migration; ERR-2110) — depois do `.exe` 1.30.24.**
+  **Da nuvem, vale com o deploy do merge:** (1) quando o iFood, a Anota AI, a 99 ou o Cardápio Web dá a entrega por terminada e o cliente pagava na porta, o pedido fica
+  "Entregue · conferir" até o atendente finalizar com a forma, e o caixa de entregas não fecha sem ele. O pago, o sem custo e o que o entregador do aplicativo levou seguem finalizando
+  sozinhos. (2) Relatórios › Turnos mostra "Sem pagamento registrado" para o que já foi fechado assim, também nos turnos antigos.
+  **No servidor da loja, com o `.zip` e o `.exe`** (mudou o `backend/edge/sync-daemon.mjs`): se o atendente finaliza no mesmo instante em que o aviso do aplicativo chega,
+  a finalização dele vence. Com a versão de hoje, nesse instante o pedido volta para "Entregue" e basta finalizar de novo: o recebimento não entra duas vezes.
+
 - **Lucro de cada prato, fases LP1 e LP2: quanto sobra de cada prato em cada lugar, o preço novo com a prévia e o PIN, a volta por 30 dias, o
   reajuste do ano e o aviso do custo que subiu na nota (30/12; mig 645, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do
   merge, desligada até `LUCRO_DO_PRATO=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada
