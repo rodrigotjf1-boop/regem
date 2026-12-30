@@ -223,6 +223,13 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
       // Para o Playwright, `aria-disabled` é um botão que não se clica; para a pessoa, ele responde com o porquê.
       await page.locator('[data-teste="receber"]').click({ force: true });
       ok((await avisou(page, 'Escolha a forma de pagamento')) && vendas.length === 1, 'sem a forma, o toque em "Receber" diz o que falta e não registra a venda');
+      // O aviso saía no canto de baixo, em cima do "Receber": o toque seguinte caía nele (ERR-2125).
+      const livres = await page.evaluate(() => {
+        const r = document.querySelector('[data-teste="receber"]').getBoundingClientRect();
+        return [0.1, 0.5, 0.9].filter((f) => document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2)?.closest('[data-teste="receber"]')).length;
+      });
+      const naTela = await page.getByRole('button', { name: 'Fechar aviso', exact: true }).count();
+      ok(naTela > 0 && livres === 3, `com ${naTela} aviso(s) na tela, o "Receber" continua livre para o toque (${livres} de 3 pontos)`);
       await page.click('[data-forma="dividir"]');
       const dividir = page.getByRole('dialog', { name: 'Dividir conta' });
       await dividir.getByRole('button', { name: 'Por valor' }).click();
