@@ -10,6 +10,7 @@ import { conciliacaoPelaConexao } from './mister-avisos-recebiveis';
 import { governoPelaConexao } from './mister-avisos-governo';
 import { cozinhaPelaConexao } from './mister-avisos-cozinha';
 import { prazosPelaConexao } from './mister-avisos-prazos';
+import { ehAvisoDaSaude, saudePelaConexao } from './mister-avisos-saude';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
 import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { avisoPelaConexao } from './mister-avisos-notas-compra';
@@ -341,7 +342,9 @@ export class MisterGuardadosService implements OnModuleInit {
         const inteiro = `Você pediu para eu voltar a falar disto:\n\n${oTextoDela(e, a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
         const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso({ ...a, tenantId: p.tenantId }, e.nivel, e.colaboradorId, leitorDoEscopo(e));
         const semJanela = await this.numero.semJanela();
-        const { texto, botoes } = ehAvisoDasCompras(a.tipo) ? comprasPelaConexao(inteiro, doAviso, semJanela) : ehDeUmaConta(a)
+        const { texto, botoes } = ehAvisoDasCompras(a.tipo) ? comprasPelaConexao(inteiro, doAviso, semJanela) : ehAvisoDaSaude(a.tipo)
+          ? saudePelaConexao(a, { texto: inteiro, botoes: doAviso }, semJanela)
+          : ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)
           : cozinhaPelaConexao(a, manutencaoSemPergunta(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela);
         // Leitor de documentos (LD3): o papel que espera na caixa vai com o cartão inteiro, montado agora; o que já saiu dela não volta.

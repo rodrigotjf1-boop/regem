@@ -18,6 +18,7 @@ import { MisterLeitorService, type FotoDoPapel, type RespostaDoLeitor } from './
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterPrazosToquesService } from './mister-prazos-toques.service';
 import { MisterManutencaoService } from './mister-manutencao.service';
+import { MisterSaudeFotoService } from './mister-saude-foto.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { FRASES_DO_PAPEL_DE_SAUDE } from '../vencimentos/leitura-do-papel';
 import { ListaLida, NOTA_DA_LISTA_INCOMPLETA, instrucoesDaListaLida, lerListaLida, notaDaListaLida, pareceListaDeCompras } from './mister-lista';
@@ -89,6 +90,8 @@ async function dentroDoPrazo<T>(promessa: Promise<T>, ms: number): Promise<T | n
  *  • com `CERTIDOES_E_CAIXAS`, a certidão da empresa e o relatório do Banco Central são com o `MisterGovernoPapelService`;
  *  • com `PRAZOS_DAS_PESSOAS`, o comprovante de uma rescisão que a conversa espera é com o `MisterPrazosToquesService`, também na empresa
  *    sem o DMS Graph e quando ninguém conseguiu ler: quem diz se é ele é a pessoa, no botão;
+ *  • com `SAUDE_E_SEGURANCA`, a foto que chega logo depois de abrir ou completar a ficha de um acidente é com o `MisterSaudeFotoService`, antes
+ *    de tudo e sem nenhuma leitura: quem diz se ela é do caso é a pessoa, no botão;
  *  • com o leitor de documentos ligado, o papel da loja é com o `MisterLeitorService`: ele lê e responde com o cartão. O PDF comprido vai
  *    a ele antes da leitura geral, que sairia cara; e a conta de luz, água ou gás, depois dos documentos;
  *  • o resto: vira a pergunta (o que a foto mostra + a legenda), que a entrada põe na fila do agente.
@@ -126,6 +129,8 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly rescisoes?: MisterPrazosToquesService,
     // A manutenção (fase M4): a foto do aparelho que queimou com a luz, ou a etiqueta de um novo. Sem ela, a foto segue como a de sempre.
     @Optional() private readonly manutencao?: MisterManutencaoService,
+    // A foto do lugar de um acidente (fase SS4 da saúde e segurança). Sem ele, ou desligado, a foto segue como as outras.
+    @Optional() private readonly doAcidente?: MisterSaudeFotoService,
   ) {}
 
   /** A foto chega pela entrada do WhatsApp, que mora no módulo de baixo. */
@@ -221,6 +226,9 @@ export class MisterMidiaService implements OnModuleInit {
   }
 
   async olhar(quem: QuemMandou, midia: MidiaDoMister, wamid: string | null): Promise<ResultadoDaMidia> {
+    // Enquanto a conversa é sobre a ficha de um acidente, a foto é dela, e nenhuma IA a vê.
+    const daFicha = await this.doAcidente?.chegou(quem, midia);
+    if (daFicha) return this.oQueOLeitorFez(daFicha, midia);
     if (!this.ligado() || !this.graph) return null;
     // M5b: o áudio vai à `ouvir_audio` do Graph.
     if (midia.tipo === 'audio') return this.ouvir(quem, midia, wamid);

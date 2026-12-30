@@ -44,7 +44,8 @@ type Estado =
   | { tipo: 'pronto'; d: ListaDaEquipe; filtro: Filtro; velha?: string };
 type Aberta = { v: 'pessoa'; id: string } | { v: 'marcar'; pessoas: string[] } | { v: 'datas' } | { v: 'funcoes' } | { v: 'grupo'; grupo: Grupo; nome: string } | null;
 
-export function EquipeDaSaude() {
+/** `visivel`: a página guarda esta parte montada enquanto a pessoa olha a loja ou um acidente. */
+export function EquipeDaSaude({ visivel, aoVerCaso }: { visivel: boolean; aoVerCaso: (caso: string) => void }) {
   const [estado, setEstado] = useState<Estado>({ tipo: 'lendo' });
   const [f, setF] = useState<Filtro>(SEM_FILTRO);
   const [texto, setTexto] = useState('');
@@ -54,6 +55,7 @@ export function EquipeDaSaude() {
   const ler = useRef(soAMaisNova()).current;
   // As lojas da última leitura boa: os filtros continuam na tela quando uma leitura falha.
   const base = useRef<ListaDaEquipe | null>(null);
+  const eraVisivel = useRef(visivel);
   const mudar = (campos: Partial<Filtro>) => setF((a) => ({ ...a, ...campos }));
 
   // O link de um aviso abre `/saude-trabalho?pessoa=<id>` com a gaveta; quem a pessoa não vê volta como "não está na equipe de hoje".
@@ -92,12 +94,18 @@ export function EquipeDaSaude() {
     ler.invalidar();
     setVez((n) => n + 1);
   }, [ler]);
+  // De volta da loja ou de um acidente: o que se anotou lá muda o que esta parte diz.
+  useEffect(() => {
+    if (visivel && !eraVisivel.current) recarregar();
+    eraVisivel.current = visivel;
+  }, [visivel, recarregar]);
   const limpar = () => {
     setTexto('');
     setF(SEM_FILTRO);
   };
 
   const tocar = (p: PedeVoce) => {
+    if (p.fazer === 'acidente') return void (p.caso && aoVerCaso(p.caso));
     if (p.fazer === 'marcar') setAberta({ v: 'marcar', pessoas: p.pessoas.slice(0, LIMITES.pessoasNaMensagem) });
     else if (p.fazer === 'grupos') setAberta({ v: 'funcoes' });
     else if (p.pessoas[0]) setAberta({ v: 'pessoa', id: p.pessoas[0] });
@@ -223,7 +231,7 @@ export function EquipeDaSaude() {
           </Faixa>
         )
       )}
-      {d && d.datas.pessoas > 0 && (
+      {d && (d.datas.pessoas > 0 || d.pede.length > 0) && (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <OQuePedeVoce d={d} aoTocar={tocar} />
           <OQueCadaFuncaoPede

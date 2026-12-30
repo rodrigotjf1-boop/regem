@@ -6,10 +6,13 @@ import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { codigoDoErro, linhas, listaPg, type Executor } from '../governo/governo.comum';
 import { PacoteWhatsappService } from './pacote-whatsapp.service';
 import { partesNaFrase } from './pacote.composicao';
+import { cuidaDoPapel } from './pacote.avulso';
 import { EM_DIA } from './pacote.guardado';
 import { codigoDoContato, enderecoDe, urlDoPacote } from './pacote.link';
 import { PARTES, partesDe, type Cuida, type ParteId } from './pacote.partes';
-import { avisoDaTroca, emailDaCobranca, emailDaCorrecao, emailDeOutroLink, emailDoContato, emailDoMes, whatsappDoContato, type Email } from './pacote.recados';
+import {
+  avisoDaTroca, emailDaCobranca, emailDaCorrecao, emailDeOutroLink, emailDoContato, emailDoLembrete, emailDoMes, emailDoPapel, emailDoPapelCancelado, whatsappDoContato, type Email,
+} from './pacote.recados';
 
 // A FILA DO QUE O REGEM ESCREVE AO ESCRITÓRIO. O recado entra na transação da mudança que o pede: sem ela ele não existe, e com ela ele não se perde.
 // Quem manda reserva a vez no banco antes da rede, fora de transação (V167), e grava o desfecho depois.
@@ -22,6 +25,8 @@ import { avisoDaTroca, emailDaCobranca, emailDaCorrecao, emailDeOutroLink, email
 export type Canal = 'email' | 'whatsapp';
 export type NovoRecado = {
   canal: Canal; tipo: 'contato' | 'contato_mudou' | 'link' | 'cobranca'; pessoaId: string; contatoId?: string; envioId?: string;
+  /** O papel avulso de que ele fala: o `link` leva o endereço, e a `cobranca` lembra ou avisa que a loja o cancelou. */
+  avulsoId?: string;
   /** Só no aviso da troca: o endereço que deixou de valer. Sai do banco quando o recado fecha. */
   para?: string;
   /** A cobrança, como a pessoa a escreveu; no aviso da troca, o nome de antes. */
@@ -60,8 +65,9 @@ export class PacoteRecadosService {
   /** A mesma chave é um recado só: devolve o id dele, novo ou de antes. */
   async porNaFila(tx: Executor, tenantId: string, r: NovoRecado): Promise<string> {
     const [novo] = linhas(await tx.execute(sql`
-      insert into pacote_recado (tenant_id, canal, tipo, pessoa_id, contato_id, envio_id, para, texto, chave)
-      values (${tenantId}::uuid, ${r.canal}, ${r.tipo}, ${r.pessoaId}::uuid, ${r.contatoId ?? null}::uuid, ${r.envioId ?? null}::uuid, ${r.para ?? null}, ${r.texto ?? null}, ${r.chave})
+      insert into pacote_recado (tenant_id, canal, tipo, pessoa_id, contato_id, envio_id, avulso_id, para, texto, chave)
+      values (${tenantId}::uuid, ${r.canal}, ${r.tipo}, ${r.pessoaId}::uuid, ${r.contatoId ?? null}::uuid, ${r.envioId ?? null}::uuid, ${r.avulsoId ?? null}::uuid, ${r.para ?? null},
+              ${r.texto ?? null}, ${r.chave})
       on conflict (tenant_id, chave) do nothing returning id::text as id`));
     if (novo) return novo.id;
     const [ja] = linhas(await tx.execute(sql`select id::text as id from pacote_recado where tenant_id = ${tenantId}::uuid and chave = ${r.chave}`));
@@ -105,7 +111,7 @@ export class PacoteRecadosService {
               or (r.situacao = 'mandando' and r.canal = 'email' and r.pego_em < clock_timestamp() - make_interval(mins => ${CAIU_DEPOIS_DE_MIN}::int)))
           order by r.proxima_em, r.id limit 1 for update skip locked)
       returning x.id::text as id, x.tenant_id::text as "tenantId", x.canal, x.tipo, x.pessoa_id::text as "pessoaId", x.contato_id::text as "contatoId", x.envio_id::text as "envioId",
-                x.para, x.texto, x.tentativas, x.pego_em::text as "pegoEm", x.criado_em as "criadoEm"`));
+                x.avulso_id::text as "avulsoId", x.para, x.texto, x.tentativas, x.pego_em::text as "pegoEm", x.criado_em as "criadoEm"`));
     if (!r) return null;
     const recado = { ...r, criadoEm: new Date(r.criadoEm) } as DaFila;
     let desfecho: Desfecho | null;
@@ -158,6 +164,7 @@ export class PacoteRecadosService {
 
   /** Nulo: isto deixou de valer, e nada sai. */
   private async montar(r: DaFila): Promise<Pronto | null> {
+    if (r.avulsoId) return this.doPapel(r);
     if (r.tipo === 'contato') return this.doContato(r);
     if (r.tipo === 'contato_mudou') return this.daTroca(r);
     return this.doEnvio(r);
@@ -212,6 +219,26 @@ export class PacoteRecadosService {
     const naOrdem = (L: readonly ParteId[]) => PARTES.filter((p) => L.includes(p));
     const semLigar = partesDe(v.cuida as Cuida, naOrdem(v.semLigar ?? []));
     return { para: v.email, email: emailDoMes({ ...d, partes: partesNaFrase(naOrdem(v.partes)), semLigar: semLigar.length ? partesNaFrase(semLigar) : null }) };
+  }
+
+  /** O papel avulso: o link, o lembrete e o aviso de que a loja o cancelou. Só vai a quem ainda recebe, com o contato que valia no dia em que ele foi. */
+  private async doPapel(r: DaFila): Promise<Pronto | null> {
+    const [v] = linhas(await this.db.execute(sql`
+      select v.que, to_char(v.ate, 'YYYY-MM-DD') as ate, to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.vence_em > now() as vale, v.parado_porque as parado, v.criado_em as "mandadoEm",
+             p.nome, p.cuida, p.email, right(p.whatsapp, 2) as final, e.nome as empresa,
+             exists (select 1 from pacote_avulso a
+                      where a.tenant_id = v.tenant_id and a.que = v.que and a.de_id = v.de_id and a.pessoa_id = v.pessoa_id and a.id <> v.id and a.criado_em <= v.criado_em) as outro
+        from pacote_avulso v
+        join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id and p.removida_em is null and p.confirmado_em <= v.criado_em
+        join empresa e on e.id = v.tenant_id and e.deleted_at is null
+       where v.id = ${r.avulsoId}::uuid and v.tenant_id = ${r.tenantId}::uuid`));
+    if (!v || !cuidaDoPapel(v.cuida, v.que)) return null;
+    const [url, hoje, mandadoEm] = [urlDoPacote(enderecoDe(r.avulsoId!)), hojeISO(), new Date(v.mandadoEm)];
+    if (r.tipo === 'cobranca') {
+      if (v.parado === 'desfeito') return { para: v.email, email: emailDoPapelCancelado({ nome: v.nome, empresa: v.empresa, hoje, mandadoEm }) };
+      return v.parado ? null : { para: v.email, email: emailDoLembrete({ ...v, url, hoje, mandadoEm }) };
+    }
+    return v.parado || !v.vale ? null : { para: v.email, email: emailDoPapel({ ...v, url, hoje }) };
   }
 
   /** Em que pé está cada recado de um contato ou de um envio, para a tela. */

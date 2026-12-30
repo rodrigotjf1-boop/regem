@@ -8,7 +8,8 @@ import type { LojaDosPrazos } from '../prazos-pessoas/linhas-dos-prazos';
 import { lerLojas, type Lojas } from '../prazos-pessoas/prazos-pessoas.leitura';
 import { contaDaPessoa, desteContrato, type ContaDaPessoa, type Exame, type OQueVale, type PessoaDaSaude } from './contas-da-saude';
 import { minuscula } from './frases-da-saude';
-import { comoEstaNaEquipe } from './quem-esta-na-equipe';
+import { maquinaNoTexto, PODE_SER_MAQUINA, type Maquina } from './no-titulo';
+import { comoEstaNaEquipe, type NaEquipe } from './quem-esta-na-equipe';
 import {
   AJUSTES_DE_FABRICA, DE_FABRICA, GRUPOS, TREINOS, type AjustesDaSaude, type Grupo, type MotivoDaTroca, type OQueOGrupoPede, type TipoDeExame, type Treino,
 } from './regras-da-saude';
@@ -25,14 +26,22 @@ import { linhas, listaPg, versaoDe, type Executor, type Visao } from './saude-tr
 
 /** Até quantos dias depois da saída o exame de saída ainda é cobrado: o prazo é de 10, e depois de 60 ele é história. */
 export const SAIDA_RECENTE = 60;
+/** Até quantos dias atrás a loja quer saber quem usou uma máquina sem o treino dela. */
+export const USO_RECENTE = 90;
 
 // ─── O que vale para a empresa ───────────────────────────────────────────────
 
 /** Os ajustes da empresa. Sem a linha dela, os de fábrica. */
 export async function lerAjustes(ex: Executor, tenantId: string): Promise<AjustesDaSaude> {
-  const [l] = linhas(await ex.execute(sql`select lembrar, avisar, exames, maquinas, confirma, guardar_anos from sst_ajuste where tenant_id = ${tenantId}::uuid`));
+  const [l] = linhas(await ex.execute(sql`
+    select lembrar, avisar, exames, maquinas, confirma, guardar_anos, maquina_so_treinado, lembrar_pausa, gerente_ve_acidentes, segurar_pressa, canal_denuncia
+      from sst_ajuste where tenant_id = ${tenantId}::uuid`));
   if (!l) return { ...AJUSTES_DE_FABRICA };
-  return { lembrar: l.lembrar, avisar: l.avisar, exames: l.exames, maquinas: l.maquinas, confirma: l.confirma, guardarAnos: Number(l.guardar_anos) as AjustesDaSaude['guardarAnos'] };
+  return {
+    lembrar: l.lembrar, avisar: l.avisar, exames: l.exames, maquinas: l.maquinas, confirma: l.confirma, guardarAnos: Number(l.guardar_anos) as AjustesDaSaude['guardarAnos'],
+    maquinaSoTreinado: l.maquina_so_treinado, lembrarPausa: l.lembrar_pausa, gerenteVeAcidentes: l.gerente_ve_acidentes, segurarPressa: l.segurar_pressa,
+    canalDenuncia: l.canal_denuncia ?? null,
+  };
 }
 
 /** O que cada grupo de funções pede: o que o presidente mudou ou, sem isso, o de fábrica. */
@@ -115,6 +124,13 @@ export interface MudancaLida extends Anotado {
   dia: string;
   funcaoId: string;
 }
+/** Ela é a pessoa da prevenção de uma loja: a nomeação de agora. */
+export interface NomeadaLida {
+  id: string;
+  de: string;
+  documentoId: string | null;
+  confirmadoEm: Date | null;
+}
 /** O último pedido de horário à clínica. */
 export interface MarcacaoLida {
   numero: number;
@@ -144,6 +160,9 @@ export interface PessoaLida {
   entregas: EntregaLida[];
   mudanca: MudancaLida | null;
   marcacao: MarcacaoLida | null;
+  /** As máquinas que ela usou sem o treino, e continua sem: a última vez de cada uma, da mais nova à mais antiga. */
+  usos: Array<{ treino: Maquina; dia: string }>;
+  nomeada: NomeadaLida | null;
   /** O que a pessoa viu: mudou uma destas, ela confere de novo antes de gravar (V141). */
   versao: string;
 }
@@ -194,7 +213,21 @@ export const sqlDosExames = (t: SQL, pessoas: SQL): SQL => sql`
      and not exists (select 1 from prazo_pessoa_evento d where d.desfaz = e.id)
    order by 1, dia, ordem`;
 
-interface Linha { [coluna: string]: any }
+/**
+ * A nomeação de agora de cada loja: a última que ninguém desfez. Quem deu ciência do papel em Documentos também confirmou que leu.
+ * `lojas`: a coluna da loja recebe o filtro de quem lê.
+ */
+export const sqlDasNomeacoes = (t: SQL, lojas: SQL): SQL => sql`
+  select distinct on (x.unidade_id) x.unidade_id::text as loja, x.id::text as id, x.colaborador_id::text as pessoa, c.nome, to_char(x.de, 'YYYY-MM-DD') as de,
+         to_char(x.treino_em, 'YYYY-MM-DD') as treino_em, d.id::text as documento, coalesce(x.confirmado_em, s.data) as confirmado_em,
+         coalesce(x.confirmado_como, case when s.data is not null then 'celular' end) as confirmado_como, x.anotado_por_nome as por, x.anotado_em as em
+    from sst_nomeacao x join colaborador c on c.id = x.colaborador_id and c.tenant_id = x.tenant_id
+    left join documento_controlado d on d.id = x.documento_id and d.tenant_id = x.tenant_id and d.deleted_at is null
+    left join ciencia s on s.documento_id = d.id and s.colaborador_id = x.colaborador_id and s.versao = d.versao and s.tenant_id = x.tenant_id
+   where x.tenant_id = ${t} and x.unidade_id ${lojas} and x.desfeito_em is null
+   order by x.unidade_id, x.de desc, x.ordem desc`;
+
+export interface Linha { [coluna: string]: any }
 const instante = (v: unknown): Date | null => (v == null ? null : new Date(v as string));
 const anotado = (l: Linha): Anotado => ({ por: l.por ?? null, em: instante(l.em)! });
 const confirmado = (l: Linha): Confirmado => ({ confirmadoEm: instante(l.confirmado_em), confirmadoComo: l.confirmado_como ?? null, papel: l.papel ?? null });
@@ -209,18 +242,23 @@ function porPessoa<T>(lidas: Linha[], fazer: (l: Linha) => T): (id: string) => T
 export const semRepetir = <T extends Pick<Exame, 'dia' | 'tipo'>>(exames: readonly T[]): T[] =>
   exames.filter((e) => e.tipo !== null || !exames.some((o) => o.tipo !== null && o.dia === e.dia));
 
+const dia = (coluna: SQL): SQL => sql`to_char(${coluna}, 'YYYY-MM-DD')`;
+
+/** Uma pessoa do cadastro, e como ela está na equipe no dia de hoje da loja dela. */
+export interface NoCadastro {
+  l: Linha;
+  loja: LojaDosPrazos;
+  estado: NaEquipe;
+}
+/** Até quando para trás uma saída ainda conta, no dia de hoje. */
+export const saiuDesde = (agora: Date): string => somarDias(dataNoFuso(agora), -SAIDA_RECENTE);
+
 /**
- * A equipe que quem pede vê, com tudo o que as contas usam. `pessoas`: só destas. O sócio (nível presidente) não tem exame a cobrar aqui, mas
- * quem está no cadastro como empregado não some calado: vai em `presidentes`.
+ * Quem está no cadastro como empregado, em ordem de nome, e como cada um está hoje. É a única régua de quem é da equipe: a lista daqui e a de
+ * quem pode ter se machucado saem dela. `quais`: o recorte de quem pede, sobre `c` (o cadastro).
  */
-export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pessoas?: readonly string[]): Promise<EquipeDaSaude> {
+export async function lerCadastro(ex: Executor, v: Pick<Visao, 'tenantId' | 'presidente'>, lojas: Lojas, desde: string, quais: SQL): Promise<NoCadastro[]> {
   const t = sql`${v.tenantId}::uuid`;
-  const dia = (coluna: SQL): SQL => sql`to_char(${coluna}, 'YYYY-MM-DD')`;
-  const recente = somarDias(dataNoFuso(agora), -SAIDA_RECENTE);
-  const lojas = await lerLojas(ex, v.tenantId, agora);
-  const ajustes = await lerAjustes(ex, v.tenantId);
-  const pede = await lerOQuePede(ex, v.tenantId);
-  const funcoes = await lerFuncoes(ex, v.tenantId);
   const cadastro = linhas(
     await ex.execute(sql`
       select c.id::text as id, c.nome, c.unidade_id::text as loja_id, un.timezone as fuso, c.status, (c.deleted_at is not null) as excluida,
@@ -235,28 +273,46 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
         left join lateral (
           select x.id, x.data_inicio, x.situacao from admissao x where x.tenant_id = c.tenant_id and x.colaborador_id = c.id and x.situacao <> 'encerrada'
            order by x.data_inicio desc nulls last, x.id limit 1) a on true
-       where c.tenant_id = ${t} ${sqlUnidadeOuRede('c.unidade_id', v.unidade)}
-         ${pessoas ? sql`and c.id = any(${listaPg(pessoas)}::uuid[])` : sql``}
+       where c.tenant_id = ${t} ${quais}
          and c.vinculo::text = any(${listaPg(VINCULOS_DE_EMPREGADO)}::text[])
          ${v.presidente ? sql`` : sql`and coalesce(pa.nivel, f.categoria::text, 'execucao') <> 'presidente'`}
-         and (c.deleted_at is null or c.desligamento_data >= ${recente}::date)
+         and (c.deleted_at is null or c.desligamento_data >= ${desde}::date)
        order by c.nome, c.id`),
   );
-
-  const bloqueados: string[] = [];
-  const presidentes: string[] = [];
-  const trabalham: Array<{ l: Linha; loja: LojaDosPrazos; voltouDe: string | null; sai: string | null }> = [];
-  const foram: Array<{ l: Linha; loja: LojaDosPrazos; saiuEm: string }> = [];
-  for (const l of cadastro) {
+  return cadastro.map((l) => {
     const loja = lojas.de(l.loja_id);
-    const nome = String(l.nome ?? '').trim();
-    const x = comoEstaNaEquipe(
+    const estado = comoEstaNaEquipe(
       {
         status: l.status, excluida: l.excluida, saiuEm: l.saiu_em ?? null, encerrouOAcesso: l.encerrou_o_acesso,
         admissao: l.tem_admissao ? { inicio: l.a_inicio ?? null, pronta: l.a_pronta } : null, admissaoInformada: l.d_admissao,
       },
       loja.hoje,
     );
+    return { l, loja, estado };
+  });
+}
+
+/**
+ * A equipe que quem pede vê, com tudo o que as contas usam. `pessoas`: só destas. O sócio (nível presidente) não tem exame a cobrar aqui, mas
+ * quem está no cadastro como empregado não some calado: vai em `presidentes`.
+ */
+export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pessoas?: readonly string[]): Promise<EquipeDaSaude> {
+  const t = sql`${v.tenantId}::uuid`;
+  const recente = saiuDesde(agora);
+  const lojas = await lerLojas(ex, v.tenantId, agora);
+  const ajustes = await lerAjustes(ex, v.tenantId);
+  const pede = await lerOQuePede(ex, v.tenantId);
+  const funcoes = await lerFuncoes(ex, v.tenantId);
+  const cadastro = await lerCadastro(
+    ex, v, lojas, recente, sql`${sqlUnidadeOuRede('c.unidade_id', v.unidade)} ${pessoas ? sql`and c.id = any(${listaPg(pessoas)}::uuid[])` : sql``}`,
+  );
+
+  const bloqueados: string[] = [];
+  const presidentes: string[] = [];
+  const trabalham: Array<{ l: Linha; loja: LojaDosPrazos; voltouDe: string | null; sai: string | null }> = [];
+  const foram: Array<{ l: Linha; loja: LojaDosPrazos; saiuEm: string }> = [];
+  for (const { l, loja, estado: x } of cadastro) {
+    const nome = String(l.nome ?? '').trim();
     if (x.estado === 'bloqueada') bloqueados.push(nome);
     else if (l.nivel === 'presidente') {
       if (x.estado === 'trabalha') presidentes.push(nome);
@@ -324,6 +380,18 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
       trocaMotivo: l.troca_motivo ?? null, trocar: l.trocar_desde ? { desde: l.trocar_desde, motivo: l.trocar_motivo } : null,
     }),
   );
+  // Quem usou uma máquina, pela tarefa que a própria pessoa deu como feita. A conclusão de várias de uma vez não diz quem fez cada uma.
+  const usos = porPessoa(
+    linhas(
+      await ex.execute(sql`
+        select i.concluido_por_id::text as pessoa, d.titulo, ${dia(sql`max(i.data)`)} as dia
+          from tarefa_instancia i join tarefa_def d on d.id = i.tarefa_def_id and d.tenant_id = i.tenant_id
+         where i.tenant_id = ${t} and i.concluido_por_id = ${ids} and i.data >= ${somarDias(dataNoFuso(agora), -USO_RECENTE)}::date and i.estado in ('feita', 'parcial')
+           and i.deleted_at is null and not i.conclusao_em_massa and d.titulo ~* ${PODE_SER_MAQUINA}
+         group by i.concluido_por_id, d.titulo order by max(i.data) desc, d.titulo collate "C"`),
+    ),
+    (l) => ({ treino: maquinaNoTexto(l.titulo), dia: l.dia as string }),
+  );
   const marcacoes = porPessoa(
     linhas(
       await ex.execute(sql`
@@ -332,6 +400,8 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
     ),
     (l): MarcacaoLida => ({ numero: Number(l.numero), exame: l.exame, paraODia: l.para_o_dia, clinica: l.clinica, em: instante(l.em)! }),
   );
+
+  const nomeadas = new Map(linhas(await ex.execute(sqlDasNomeacoes(t, sql`is not null`))).map((l) => [`${l.loja} ${l.pessoa}`, l]));
 
   const lida = ({ l, loja, voltouDe, sai }: (typeof trabalham)[number]): PessoaLida => {
     const fuso = fusoValido(l.fuso);
@@ -345,6 +415,11 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
     // Já está na função nova: a mudança aconteceu, e quem conta agora é o exame.
     const [mudanca = null] = mudancas(l.id).filter((x) => doContrato(x.dia) && x.funcaoId !== l.funcao_id);
     const [marcacao = null] = marcacoes(l.id).filter(anotadoNoContrato);
+    // Com o treino feito, mesmo que depois, o que falta já foi feito.
+    const semTreino = usos(l.id)
+      .flatMap(({ treino, dia }) => (treino && doContrato(dia) && !osTreinos.some((x) => x.treino === treino && x.dia) ? [{ treino, dia }] : []))
+      .filter((x, i, todos) => todos.findIndex((o) => o.treino === x.treino) === i);
+    const n = nomeadas.get(`${l.loja_id} ${l.id}`);
     const nova = mudanca ? (funcoes.get(mudanca.funcaoId) ?? null) : null;
     const p: PessoaDaSaude = {
       id: l.id, nome: String(l.nome ?? '').trim(), funcao: funcao?.nome ?? '', grupo: funcao?.grupo ?? null,
@@ -352,10 +427,12 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
       mudanca: mudanca ? { dia: mudanca.dia, para: minuscula(nova?.nome || 'outra função'), grupo: nova?.grupo ?? null } : null,
       treinos: osTreinos.flatMap((x) => (x.dia ? [{ treino: x.treino, dia: x.dia, confirmado: x.confirmadoEm !== null, ordem: x.ordem }] : [])),
       pecas: asEntregas.map((x) => ({ peca: x.peca, dia: x.dia, confirmada: x.confirmadoEm !== null, trocar: x.trocar })),
+      usou: semTreino[0] ?? null,
     };
     return {
       p, conta: contaDaPessoa(p, oQueVale(equipe, loja)), loja, lojaDoCadastro: l.loja_id ?? null, fuso, nivel: String(l.nivel), funcaoId: l.funcao_id ?? null, temTelefone: l.tem_telefone, voltouDe, sai,
-      exames: osExames, treinos: osTreinos, entregas: asEntregas, mudanca, marcacao,
+      exames: osExames, treinos: osTreinos, entregas: asEntregas, mudanca, marcacao, usos: semTreino,
+      nomeada: n && doContrato(n.de) ? { id: n.id, de: n.de, documentoId: n.documento ?? null, confirmadoEm: instante(n.confirmado_em) } : null,
       versao: versaoDe([
         l.id, l.funcao_id, osExames.map((x) => [x.id, x.dia, x.tipo, x.pode]), osTreinos.map((x) => [x.id, x.dia, x.confirmadoEm, x.papel]),
         asEntregas.map((x) => [x.id, x.confirmadoEm, x.trocar, x.papel]), mudanca?.id ?? null,

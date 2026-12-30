@@ -11,6 +11,7 @@ const ACOES: Record<string, string> = {
   recibo: 'O escritório confirmou o pacote do contador',
   pergunta: 'Pergunta do escritório sobre o pacote do contador',
   pedido: 'Pediu à gerência o que falta no pacote do contador',
+  papel: 'Papel mandado ao escritório, fora do pacote do mês',
   pin_errado: 'Errou o PIN no pacote do contador',
 };
 

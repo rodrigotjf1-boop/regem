@@ -3,6 +3,7 @@ import { decifrar } from '../../common/cifra-segredo';
 import { fusoValido } from '../../common/dia-util';
 import type { DocumentoMontado } from '../contrato/textos/comum';
 import { cpfComMascara, telefoneComMascara } from '../contrato/textos/comum';
+import { nomes as emLista } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { contratoDeHoje } from '../prazos-pessoas/prazos-pessoas.leitura';
 import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { lerDaCozinha } from '../seguranca-alimentos/o-que-e-dela';
@@ -10,18 +11,19 @@ import { linhas } from './a-pessoa';
 import { Bloco, Linha, Secao, campos, cepComTraco, comVirgula, dinheiro, emFrases, limpo, maiuscula, naHora, noDia, secao, soODia } from './copia-blocos';
 import type { Executor } from './dados.comum';
 import * as nomes from './nomes-da-ficha';
-import { CONTRATO_ASSINADO, FERIAS_NA_ESCALA, LICENCA_DO_PAI } from './o-que-tem';
+import { CONTRATO_ASSINADO, FERIAS_NA_ESCALA, LICENCA_DO_PAI, calaOAcidente } from './o-que-tem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O QUE VAI NA CÓPIA DE QUEM TRABALHA OU TRABALHOU NA LOJA (CD1): o cadastro, o contrato, as férias e a licença, o ponto, os recibos, a escala (só a
-// parte dela), as fotos do ponto, o que a saúde e segurança anotou (o dia do exame, os treinos e o equipamento) e o que a cozinha tem (o curso, o que
-// foi mandado e os dias fora da comida). O papel do exame não está aqui porque o Regem não guarda. O nome de colega não aparece: a escala sai pela
+// parte dela), as fotos do ponto, o que a saúde e segurança anotou (o dia do exame, os treinos, o equipamento, a nomeação para a prevenção e o
+// acidente de trabalho) e o que a cozinha tem (o curso, o que
+// foi mandado e os dias fora da comida). O papel do exame e o do médico não estão aqui porque o Regem não guarda. O nome de colega não aparece: a escala sai pela
 // alocação dela, e o motivo que a loja escreveu num ajuste do ponto (que pode citar outra pessoa) fica de fora, com o aviso de que ele existe.
 //
-// Sem `comValores` (o pedido foi anotado pela gerência), o salário e a proteção nem são lidos, e o texto do contrato, que traz o salário escrito, fica
-// de fora: o papel diz o que falta e quem entrega. O resto segue igual, porque a gerência já vê: os recibos nas Contas do dia, e o dia do exame e os
-// treinos em Pessoas › Saúde e segurança.
+// Sem `comValores` (o pedido foi anotado pela gerência), o salário, a proteção e o acidente nem são lidos, e o texto do contrato, que traz o salário
+// escrito, fica de fora: o papel diz o que falta e quem entrega. Do acidente ele diz "se houver", e diz sempre: por aqui ninguém descobre que houve
+// um. O resto segue igual, porque a gerência já vê: os recibos nas Contas do dia, e o dia do exame e os treinos em Pessoas › Saúde e segurança.
 
 const VINCULO: Readonly<Record<string, string>> = { clt: 'CLT', horista: 'Horista', diarista: 'Diarista', pj: 'Pessoa jurídica', autonomo: 'Autônomo', intermitente: 'Intermitente', mei: 'MEI' };
 const MARCACAO: Readonly<Record<string, string>> = { entrada: 'entrada', saida: 'saída', intervalo_inicio: 'saída para o intervalo', intervalo_fim: 'volta do intervalo' };
@@ -33,10 +35,10 @@ const CONTRATO: Readonly<Record<string, string>> = {
 };
 const emReais = (centavos: unknown): string => (centavos == null ? '' : dinheiro(Number(centavos) / 100));
 /** O que a cópia pedida pela gerência não leva, e quem entrega. */
-const oQueFalta = (temContrato: boolean): Linha => ({
-  forte: 'O que não está aqui',
-  texto: `${temContrato ? 'O salário, a data de proteção no emprego e o texto do que você assinou' : 'O salário e a data de proteção no emprego'} não estão nesta cópia. Quem entrega é o presidente da empresa: peça a ele.`,
-});
+const oQueFalta = (temContrato: boolean, semAcidente: boolean): Linha => {
+  const falta = ['o salário', 'a data de proteção no emprego', ...(temContrato ? ['o texto do que você assinou'] : []), ...(semAcidente ? ['o registro de acidente de trabalho, se houver,'] : [])];
+  return { forte: 'O que não está aqui', texto: `${maiuscula(emLista(falta))} não estão nesta cópia. Quem entrega é o presidente da empresa: peça a ele.` };
+};
 
 /** A chave Pix é da pessoa e sai inteira; a que este servidor não abre sai só pelo tipo. */
 function aChavePix(tipo: unknown, cifrada: unknown): string {
@@ -116,7 +118,7 @@ export async function lerACopiaDaEquipe(
     select ${soODia('e.data')} as dia, t.nome as turno, to_char(coalesce(e.hora_inicio_override, t.hora_inicio), 'HH24:MI') as de, to_char(coalesce(e.hora_fim_override, t.hora_fim), 'HH24:MI') as ate
       from escala_alocacao e left join turno t on t.id = e.turno_id and t.tenant_id = e.tenant_id
      where e.tenant_id = ${tenantId}::uuid and e.colaborador_id = ${colaboradorId}::uuid and e.deleted_at is null order by e.data, de, e.id`);
-  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso);
+  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso, o.comValores);
   const cozinha = await lerDaCozinha(ex, tenantId, colaboradorId, o.fuso);
   const fotos = await ler(sql`select foto_ref as endereco, ${naHora('marcado_em', z)} as quando from ponto_marcacao where ${dela} and foto_ref is not null order by marcado_em desc, nsr desc`);
 
@@ -142,7 +144,7 @@ export async function lerACopiaDaEquipe(
         campos: campos(['Entrou em', c.entrou], ['Contrato', nomes.nomeDe(CONTRATO, contrato)], ['Salário por mês', salario], ['Valor da hora', daHora], ['Tem proteção no emprego até', c.protegida_ate]),
       },
       { chave: 'contratos', titulo: 'O que você assinou', linhas: contratos.map((x): Linha => ({ forte: x.tipo === 'termo_imagem' ? 'Termo de imagem e voz' : 'Contrato e documentos', texto: `Em ${x.dia}.` })) },
-      !o.comValores && { linhas: [oQueFalta(contratos.some((x) => x.tipo !== 'termo_imagem'))] },
+      !o.comValores && { linhas: [oQueFalta(contratos.some((x) => x.tipo !== 'termo_imagem'), calaOAcidente(o.comValores))] },
       ...contratos.filter((x) => o.comValores || x.tipo === 'termo_imagem').flatMap((x) => osDocumentos(x.conteudo)),
     ),
     ...secao('Férias e licença', {
@@ -188,7 +190,9 @@ export async function lerACopiaDaEquipe(
       { chave: 'treinos', titulo: 'Treinos', linhas: [...saude.treinos, ...cozinha.cursos] },
       { chave: 'entregas', titulo: 'Equipamento que você recebeu', linhas: saude.entregas },
       { linhas: saude.fotos ? [{ texto: 'A foto do papel que você assinou também está guardada. Para conferir, peça na loja.' }] : [] },
+      { chave: 'nomeacoes', titulo: 'Prevenção de acidentes', linhas: saude.nomeacoes },
     ),
     ...secao('Cozinha', { titulo: 'O que foi mandado para você', linhas: cozinha.mandados }, { titulo: 'Dias fora da comida', linhas: cozinha.fora }),
+    ...secao('Acidentes de trabalho', { chave: 'acidentes', linhas: saude.acidentes, nota: 'O que o médico escreveu não está aqui: o Regem não guarda.' }),
   ];
 }

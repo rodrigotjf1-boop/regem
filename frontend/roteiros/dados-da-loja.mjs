@@ -175,7 +175,7 @@ export async function antes(route, S, rota) {
   }
   if (S.falhas[rota] > 0) {
     S.falhas[rota]--;
-    await responder(route, { statusCode: 500, message: 'Ocorreu um erro interno.' }, 500);
+    await responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
     return true;
   }
   if (!S.recusas[rota]?.length) return false;

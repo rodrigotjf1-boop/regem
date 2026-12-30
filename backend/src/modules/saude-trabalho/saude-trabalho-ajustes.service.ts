@@ -5,6 +5,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { emailParaEnvio, telefoneParaWhatsapp } from '../compras/pedido-texto';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
+import { diaSeguroNosAjustes, type AvisoNosAjustes } from '../prazos-pessoas/avisos-dos-prazos';
+import { O_PRAZO_NAO_SE_DESLIGA } from './aviso-do-acidente';
 import { AjustesDto, ClinicaDto } from './dto/saude-trabalho.dto';
 import type { AjustesDaSaude } from './regras-da-saude';
 import { anotar, conflito, exigirDisponivel, exigirPresidente, linhas, naoAchei, naVezDaEmpresa, quemFaz, recusa, UUID, versaoDe, type Executor } from './saude-trabalho.comum';
@@ -30,10 +32,21 @@ export interface AjustesNaTela {
   versao: string;
   valores: AjustesDaSaude;
   clinicas: ClinicaNaTela[];
+  /** O aviso do prazo de comunicar um acidente. Liga e desliga no Mister: aqui só se lê. */
+  prazoDoAcidente: AvisoNosAjustes;
+}
+
+/** Sem escolha da empresa, ele nasce ligado. */
+async function lerPrazoDoAcidente(ex: Executor, tenantId: string): Promise<AvisoNosAjustes> {
+  const [regra] = linhas(await ex.execute(sql`select ligado from mister_aviso_regra where tenant_id = ${tenantId}::uuid and tipo = 'saude_acidente'`));
+  return diaSeguroNosAjustes(regra?.ligado !== false, O_PRAZO_NAO_SE_DESLIGA);
 }
 
 /** Sempre na mesma ordem: a versão é a do que a tela mostrou. */
-const versaoDosAjustes = (a: AjustesDaSaude): string => versaoDe([a.lembrar, a.avisar, a.exames, a.maquinas, a.confirma, a.guardarAnos]);
+const versaoDosAjustes = (a: AjustesDaSaude): string =>
+  versaoDe([
+    a.lembrar, a.avisar, a.exames, a.maquinas, a.confirma, a.guardarAnos, a.maquinaSoTreinado, a.lembrarPausa, a.gerenteVeAcidentes, a.segurarPressa, a.canalDenuncia,
+  ]);
 const versaoDaClinica = (c: Clinica | null): string => versaoDe(c && [c.nome, c.telefone, c.email]);
 
 /** A clínica de cada loja que está aberta, em ordem de nome da loja. `loja`: só dela. */
@@ -61,7 +74,7 @@ export class SaudeTrabalhoAjustesService {
     exigirDisponivel();
     exigirPresidente(u);
     const valores = await lerAjustes(this.db, u.tenantId);
-    return { versao: versaoDosAjustes(valores), valores, clinicas: await lerClinicas(this.db, u.tenantId) };
+    return { versao: versaoDosAjustes(valores), valores, clinicas: await lerClinicas(this.db, u.tenantId), prazoDoAcidente: await lerPrazoDoAcidente(this.db, u.tenantId) };
   }
 
   /** Só o que veio muda. Já está como a pessoa pediu: nada é gravado, e a rede que repete recebe a mesma resposta. */
@@ -69,7 +82,7 @@ export class SaudeTrabalhoAjustesService {
     exigirDisponivel();
     exigirPresidente(u);
     const { versao, ...veio } = lerPelaPorta(AjustesDto, corpo);
-    const pedidos = Object.entries(veio).filter(([, v]) => v !== undefined) as Array<[keyof AjustesDaSaude, string | number | boolean]>;
+    const pedidos = Object.entries(veio).filter(([, v]) => v !== undefined) as Array<[keyof AjustesDaSaude, string | number | boolean | null]>;
     if (!pedidos.length) throw recusa('Diga ao menos um ajuste.', 'CORPO_INVALIDO');
     const gravou = await naVezDaEmpresa(this.db, u.tenantId, async (tx) => {
       const antes = await lerAjustes(tx, u.tenantId);
@@ -79,11 +92,14 @@ export class SaudeTrabalhoAjustesService {
       const a = { ...antes, ...Object.fromEntries(mudou) } as AjustesDaSaude;
       const quem = quemFaz(u);
       await tx.execute(sql`
-        insert into sst_ajuste (tenant_id, lembrar, avisar, exames, maquinas, confirma, guardar_anos, atualizado_por, atualizado_por_nome)
-        values (${u.tenantId}::uuid, ${a.lembrar}, ${a.avisar}, ${a.exames}, ${a.maquinas}, ${a.confirma}, ${a.guardarAnos}::smallint, ${quem.id}::uuid, ${quem.nome})
+        insert into sst_ajuste (tenant_id, lembrar, avisar, exames, maquinas, confirma, guardar_anos, maquina_so_treinado, lembrar_pausa, gerente_ve_acidentes, segurar_pressa,
+                                canal_denuncia, atualizado_por, atualizado_por_nome)
+        values (${u.tenantId}::uuid, ${a.lembrar}, ${a.avisar}, ${a.exames}, ${a.maquinas}, ${a.confirma}, ${a.guardarAnos}::smallint, ${a.maquinaSoTreinado}, ${a.lembrarPausa},
+                ${a.gerenteVeAcidentes}, ${a.segurarPressa}, ${a.canalDenuncia}, ${quem.id}::uuid, ${quem.nome})
         on conflict (tenant_id) do update
            set lembrar = excluded.lembrar, avisar = excluded.avisar, exames = excluded.exames, maquinas = excluded.maquinas, confirma = excluded.confirma,
-               guardar_anos = excluded.guardar_anos, atualizado_por = excluded.atualizado_por, atualizado_por_nome = excluded.atualizado_por_nome,
+               guardar_anos = excluded.guardar_anos, maquina_so_treinado = excluded.maquina_so_treinado, lembrar_pausa = excluded.lembrar_pausa,
+               gerente_ve_acidentes = excluded.gerente_ve_acidentes, segurar_pressa = excluded.segurar_pressa, canal_denuncia = excluded.canal_denuncia, atualizado_por = excluded.atualizado_por, atualizado_por_nome = excluded.atualizado_por_nome,
                atualizado_em = clock_timestamp()`);
       await anotar(this.auditoria, tx, u, 'ajustes', { de: Object.fromEntries(mudou.map(([k]) => [k, antes[k]])), para: Object.fromEntries(mudou) });
       return 'gravou' as const;

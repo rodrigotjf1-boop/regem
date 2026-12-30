@@ -456,7 +456,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   const pasta = join(front, 'components', 'vencimentos', 'fiscalizacao');
   const telas = [lib, libDaVisita, join(front, 'lib', 'api-fiscalizacao.ts'), join(front, 'components', 'vencimentos', 'vencimentos-em-partes.tsx'), ...readdirSync(pasta).map((a) => join(pasta, a))];
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
-  const daTela = new Set(['NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS', 'NAO_MANDOU']);
+  const daTela = new Set(['INTERNAL_ERROR', 'NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS', 'NAO_MANDOU']);
   const codigos = new Set([...c.PEDE_RELER, ...telas.flatMap((t) => [...ler(t).matchAll(/code === '([A-Z_]+)'/g)].map((m) => m[1]))].filter((x) => !daTela.has(x)));
   assert.ok(codigos.size >= 12, 'achei os códigos que a tela trata');
   for (const code of codigos) assert.ok(servidor.includes(`'${code}'`), `o servidor manda ${code}`);

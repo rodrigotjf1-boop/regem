@@ -6,6 +6,7 @@ import { RelatoriosModule } from '../relatorios/relatorios.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { PacoteAjustesService } from './pacote-ajustes.service';
 import { PacoteArquivosService } from './pacote-arquivos.service';
+import { PacoteAvulsoService } from './pacote-avulso.service';
 import { PacoteBaixarService } from './pacote-baixar.service';
 import { PacoteComparacaoService } from './pacote-comparacao.service';
 import { PacoteCorrecaoService } from './pacote-correcao.service';
@@ -29,13 +30,14 @@ import { PacoteRotina } from './pacote.rotina';
 //
 // O número de cada parte é o da tela de onde ele sai: a venda vem do `RelatoriosService`, o ponto do `PontoService`, e o da Secullum do `PontoOficialConsultaService`, que
 // só lê as tabelas da nuvem e por isso entra aqui como provider (o módulo dele, que é global, não o exporta). A foto do cupom vem do `MidiaService`, e o código do
-// escritório sai pelo WhatsApp da loja. O PIN de aprovação é o do Mister (as funções de `mister-aprovacao.service.ts`, sem o módulo); a auditoria vem do módulo global.
+// escritório sai pelo WhatsApp da loja. O papel avulso (mig 642) é mandado por outra área: ela lista `PacoteAvulsoService`, `PacoteRecadosService` e `PacoteWhatsappService`
+// nos próprios providers, e quem abre a página continua sendo este módulo. O PIN de aprovação é o do Mister (as funções de `mister-aprovacao.service.ts`, sem o módulo); a auditoria vem do módulo global.
 @Module({
   imports: [MidiaModule, PontoModule, RelatoriosModule, WhatsappModule],
   controllers: [PacoteController, PacotePublicoController],
   providers: [
     PacoteFontesService, PacoteMesService, PacoteComparacaoService, PacoteEnvioService, PacoteCorrecaoService, PacoteLojaService, PacoteMesesService, PacoteArquivosService,
-    PacoteBaixarService, PacotePaginaService, PacotePessoasService, PacoteRecadosService, PacoteWhatsappService, PacotePinService, PacoteAjustesService, PacoteDiaService,
+    PacoteAvulsoService, PacoteBaixarService, PacotePaginaService, PacotePessoasService, PacoteRecadosService, PacoteWhatsappService, PacotePinService, PacoteAjustesService, PacoteDiaService,
     PacoteRotina, PontoOficialConsultaService,
   ],
 })

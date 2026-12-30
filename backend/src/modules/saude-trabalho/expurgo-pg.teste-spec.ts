@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
+import { cifrar } from '../../common/cifra-segredo';
+import { servicosDoAcidente } from './acidente-pg.teste-spec';
 import type { BancoDaSaude } from './banco-da-saude.teste-spec';
 import { SaudeTrabalhoRotina } from './saude-trabalho.rotina';
 
@@ -11,7 +13,7 @@ const TABELAS = ['sst_exame', 'sst_mudanca', 'sst_treino', 'sst_entrega', 'sst_m
 
 export function provaDoExpurgo(banco: BancoDaSaude): void {
   const { q, T, T2 } = banco;
-  const rotina = (trilha: any = banco.auditoria) => new SaudeTrabalhoRotina(banco.db, trilha);
+  const rotina = (trilha: any = banco.auditoria) => new SaudeTrabalhoRotina(banco.db, trilha, servicosDoAcidente(banco).avulso());
   /** Quem ainda tem alguma coisa anotada, e em quantas das cinco tabelas. */
   const deQuem = async (): Promise<Record<string, number>> => {
     const r: Array<{ nome: string; n: number }> = await q(
@@ -66,6 +68,30 @@ export function provaDoExpurgo(banco: BancoDaSaude): void {
       expect(await banco.naTrilha('expurgo')).toBe(antes);
       expect(await rotina().tirarOsAntigos(new Date('2027-02-24T07:10:00Z'))).toEqual({ pessoas: 2, falharam: 0 });
       expect(Object.keys(await deQuem())).toEqual(['Bloqueada sem a data', 'Trabalha', 'Voltou']);
+    });
+
+    it('a nomeação e o acidente saem juntos, com a foto do lugar e o que foi ao contador; os de quem trabalha ficam', async () => {
+      process.env.SEGREDOS_CHAVE ||= Buffer.alloc(32, 7).toString('base64');
+      const celia = await banco.noEscritorio('Célia Contadora');
+      const comCaso = async (nome: string, dia: string): Promise<string> => {
+        const id = await banco.pessoa(T, nome, banco.centro);
+        const dela = { tenant_id: T, unidade_id: banco.centro.id, colaborador_id: id, anotado_por_nome: 'Paula Presidente' };
+        await banco.novo('sst_nomeacao', { ...dela, de: dia, pedido: randomUUID() });
+        const caso = await banco.novo('sst_acidente', { ...dela, dia, pedido: randomUUID() });
+        await banco.novo('sst_foto', { tenant_id: T, acidente_id: caso, arquivo: Buffer.from('o lugar'), arquivo_mime: 'image/png', arquivo_bytes: 7, arquivo_sha256: randomUUID() });
+        await banco.novo('pacote_avulso', {
+          tenant_id: T, pessoa_id: celia, que: 'acidente', de_id: caso, nome: 'Célia Contadora', conteudo: cifrar(JSON.stringify({ titulo: 'x', texto: 'y' })),
+          link_hash: randomUUID().replace(/-/g, '').repeat(2), vale_ate: dia, vence_em: `${dia}T12:00:00Z`, chave: randomUUID(),
+        });
+        return id;
+      };
+      await banco.saiu(await comCaso('Saiu há mais', '2021-03-04'), '2022-02-22');
+      await comCaso('Trabalha', '2021-03-04');
+      const quantos = async () => Promise.all(['sst_nomeacao', 'sst_acidente', 'sst_foto', 'pacote_avulso'].map(async (t) => (await q(`select count(*)::int as n from ${t} where tenant_id = $1`, [T]))[0].n));
+      expect(await quantos()).toEqual([2, 2, 2, 2]);
+      expect(await rotina().tirarOsAntigos()).toEqual({ pessoas: 1, falharam: 0 });
+      expect(await quantos()).toEqual([1, 1, 1, 1]);
+      expect(await q(`select c.nome from sst_acidente x join colaborador c on c.id = x.colaborador_id join pacote_avulso v on v.de_id = x.id where x.tenant_id = $1`, [T])).toEqual([{ nome: 'Trabalha' }]);
     });
 
     it('o prazo é o que o presidente de cada empresa escolheu: 2, 5 ou 20 anos', async () => {

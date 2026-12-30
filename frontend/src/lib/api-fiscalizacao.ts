@@ -49,7 +49,7 @@ async function chamar(caminho: string, metodo: 'GET' | 'POST' | 'PUT' = 'GET', c
     const c: any = await res.json().catch(() => ({}));
     const msg = Array.isArray(c?.message) ? c.message.join('; ') : c?.message;
     // A falha do servidor sem o código do serviço ("Internal server error") não vai à tela: cada uma diz o que não deu.
-    throw new ApiError({ status: res.status, message: res.status >= 500 && !c?.code ? '' : msg || `Erro ${res.status}`, code: c?.code, details: c?.details });
+    throw new ApiError({ status: res.status, message: res.status >= 500 && (!c?.code || c.code === 'INTERNAL_ERROR') ? '' : msg || `Erro ${res.status}`, code: c?.code, details: c?.details });
   }
   return res;
 }

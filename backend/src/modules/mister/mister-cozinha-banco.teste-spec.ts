@@ -111,9 +111,18 @@ export function montarAConversa(banco: BancoDaConversa) {
     ler: async () => ({ ligado: true, provedor: 'oficial' }),
     enviar: async (para: string, m: Omit<Dita, 'para'>, guardar?: { texto: string }) => void ditas.push({ para, ...m, ...guarda(guardar) }),
     enviarModelo: async (para: string, _modelo: unknown, partes: string[]) => void ditas.push({ para, texto: partes.join(' · ') }),
+    /** Em Mister › Para você, o que responderia no WhatsApp fica na tela. */
+    comEco: async (_para: string, faz: () => Promise<unknown>) => {
+      const antes = ditas.length;
+      const valor = await faz();
+      return { valor, respostas: ditas.slice(antes) };
+    },
   };
   const donos = new Map<string, (id: string, quem: QuemTocou) => Promise<boolean>>();
+  const donoDe = (botao: string) => [...donos.entries()].find(([prefixo]) => botao.startsWith(prefixo))?.[1];
   const entrada: any = {
+    ehBotaoDaTela: (botao: string) => !!donoDe(botao),
+    tocarPelaTela: async (botao: string, quem: QuemTocou) => (await donoDe(botao)?.(botao, quem)) ?? false,
     registrarBotao: (prefixo: string, f: (id: string, quem: QuemTocou) => Promise<boolean>) => void donos.set(prefixo, f),
     registrarDocumento: () => undefined, registrarMidia: () => undefined, registrarToque: () => undefined, dizerFotosParadas: async () => undefined, misterParado: async () => false,
   };
@@ -160,7 +169,7 @@ export function montarAConversa(banco: BancoDaConversa) {
   };
   const toca = (u: AuthUser, id: string): Promise<Dita[]> =>
     dizendo(async () => {
-      const dono = [...donos.entries()].find(([prefixo]) => id.startsWith(prefixo))?.[1];
+      const dono = donoDe(id);
       const quem: QuemTocou = {
         telefone: telefoneDe(u), vinculos: [{ tenantId: u.tenantId, colaboradorId: u.colaboradorId, unidadeId: u.unidadeId ?? null, nivel: u.categoria as any, empresa: 'Exemplo' }],
         wamid: `wamid.${randomUUID()}`,

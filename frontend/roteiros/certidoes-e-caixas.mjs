@@ -29,8 +29,6 @@ const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Rui Geren
 /** A frase não é gravada (sem a chave, o banco de teste não a abre), e sem frase o campo do PIN não aparece. */
 const COM_FRASE = { tipo: 'aprovacao', frase: 'o bolo da vó' };
 const PIN = '246810';
-/** O que o servidor diz numa falha dele: a peça repete, com o nome dela em cima. */
-const ERRO_INTERNO = 'Ocorreu um erro interno.';
 
 const pdf = (nome) => ({ name: nome, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.4 ${nome}`) });
 /** A janela de envio: o título muda com a certidão que a leitura achou. */
@@ -619,13 +617,13 @@ export default async function roteiroCertidoesECaixas({ nav, base, ok, foto, lar
 
     S = servidor({ falhas: { [CAIXAS_DA_TELA]: 1, 'GET /governo/tarefas': 1 } });
     t = await abrir(1280, { S, caminho: '/vencimentos?parte=caixas', espera: '#caixas-titulo' });
-    await mostra(t.main, ['Não consegui abrir as caixas agora. Os lembretes de olhar continuam saindo pelo Mister.', 'Para fazer', ERRO_INTERNO], 'as caixas e as tarefas que falham são ditas');
+    await mostra(t.main, ['Não consegui abrir as caixas agora. Os lembretes de olhar continuam saindo pelo Mister.', 'Para fazer', 'Não consegui ler as tarefas agora.'], 'as caixas e as tarefas que falham são ditas');
     ok(!(await t.main.textContent()).includes('Nenhuma caixa'), 'e não viram "nenhuma"');
     S.falhas['GET /governo/caixas/receita'] = 1;
     await botao(t.main, 'Tentar de novo').last().click();
     await botao(t.main, `Abrir: ${R['caixa · receita'].nome}`).click();
     const caixa = painel(t.page, 'Caixa do governo');
-    await mostra(caixa, [ERRO_INTERNO], 'a gaveta que falha também');
+    await mostra(caixa, ['Não consegui abrir a caixa agora.'], 'a gaveta que falha também');
     await botao(caixa, 'Tentar de novo').click();
     await mostra(painel(t.page, R['caixa · receita'].nome), ['O que aconteceu'], 'e abre no "Tentar de novo"');
     await fim(t, 'as caixas que falham');

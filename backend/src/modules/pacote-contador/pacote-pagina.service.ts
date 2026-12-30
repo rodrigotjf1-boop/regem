@@ -5,15 +5,16 @@ import { hojeISO } from '../../common/data';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { conflito, exigirPresidente, linhas, naoAchei, proibido, recusa, type Executor } from '../governo/governo.comum';
+import { conflito, exigirPresidente, linhas, naoAchei, recusa, type Executor } from '../governo/governo.comum';
 import { AbrirDto, PerguntarDto } from './dto/pacote.dto';
 import { lerAjustes } from './pacote-ajustes.service';
+import { PacoteAvulsoService, type PapelAberto, type PapelAnotado, type PapelNoLink } from './pacote-avulso.service';
 import { PacoteBaixarService, type Entrega } from './pacote-baixar.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacotePessoasService, type ConferenciaNaPagina } from './pacote-pessoas.service';
 import { PacoteWhatsappService, type CodigoNaPagina } from './pacote-whatsapp.service';
 import { avisosDaPagina } from './pacote.composicao';
-import { anotar, auditar, doEscritorio, exigirDisponivel, linkVencido, naVezDaEmpresa } from './pacote.comum';
+import { anotar, auditar, doEscritorio, exigirDisponivel, fechou, linkVencido, naVezDaEmpresa, semCodigo } from './pacote.comum';
 import { historicoDe, lerArquivos, lerConteudos } from './pacote.guardado';
 import { codigoDigitado, ehEndereco, mesmoResumo, novaSessao, novoCodigoDaPagina, resumoDe, resumoDoCodigo } from './pacote.link';
 import { linkNaPagina, paginaDoEscritorio, type LinkNaPagina, type PaginaDoEscritorio } from './pacote.pagina';
@@ -21,7 +22,9 @@ import { cuidaDe, PARTE, PARTES, partesDoMes, type Cuida, type ParteId } from '.
 import { ERROS_NO_MAXIMO, SEGUNDOS_ENTRE_CODIGOS } from './pacote.pessoas';
 import { valeAte } from './pacote.prazos';
 import { MINUTOS_DO_CODIGO, whatsappDoCodigo } from './pacote.recados';
-import { ABERTURAS_NO_MAXIMO, partesDoLink, quemRecebeu, situacaoDoLink, type Historico, type PorQueParou } from './pacote.recebimento';
+import {
+  ABERTURAS_NO_MAXIMO, CODIGOS_NO_MAXIMO, HORAS_DA_SESSAO, partesDoLink, quemRecebeu, situacaoDoLink, type Historico, type PorQueParou,
+} from './pacote.recebimento';
 import { avisosJuntos } from './pacote.retrato';
 import { daPessoa } from './pacote.textos';
 
@@ -31,17 +34,15 @@ import { daPessoa } from './pacote.textos';
 //  • A tentativa se conta na mesma instrução que confere o teto (V98). Na quinta errada o link para, e a loja vê.
 //  • O código certo abre uma sessão curta. O que ela mostra, baixa e confirma é o do link dela: outra parte, outro mês e outra empresa não existem (V130).
 //  • Nem o endereço, nem o código, nem a sessão ficam escritos: o banco guarda o resumo de cada um, e o log, nada (V127).
+//  • O endereço que não é de um mês pode ser o de um papel avulso (`pacote-avulso.service.ts`): o mesmo código, e no lugar das partes o texto que a loja mandou.
 
-/** Quanto tempo a página fica aberta sem pedir outro código. */
-export const HORAS_DA_SESSAO = 2;
-/** Duas vezes as aberturas, com folga: pela API oficial, muitas vezes o primeiro pedido só traz o "oi" que falta. */
-const CODIGOS_NO_MAXIMO = 30;
 const PERGUNTAS_NO_MES = 20;
 
 export type NaPagina =
   | ({ tipo: 'contato' } & ConferenciaNaPagina)
   | ({ tipo: 'mes' } & LinkNaPagina)
-  | { tipo: 'mes'; estado: 'aberta'; pagina: PaginaDoEscritorio };
+  | { tipo: 'mes'; estado: 'aberta'; pagina: PaginaDoEscritorio }
+  | PapelNoLink;
 /** `sessao` volta em cada pedido, no cabeçalho `x-pacote-sessao`. */
 export type Aberta = { sessao: string; ate: string; pagina: PaginaDoEscritorio };
 export type Anotado = { frase: string; pagina: PaginaDoEscritorio };
@@ -62,6 +63,7 @@ export class PacotePaginaService {
     private readonly whatsapp: PacoteWhatsappService,
     private readonly baixar: PacoteBaixarService,
     private readonly auditoria: AuditoriaService,
+    private readonly avulso: PacoteAvulsoService,
   ) {}
 
   // ─── Abrir ────────────────────────────────────────────────────────────────────────────
@@ -71,6 +73,8 @@ export class PacotePaginaService {
     exigirDisponivel();
     const v = await this.doEndereco(endereco);
     if (!v) {
+      const papel = await this.avulso.ver(endereco, sessao);
+      if (papel) return papel;
       const contato = await this.pessoas.conferencia(endereco);
       if (!contato) throw linkVencido();
       return { tipo: 'contato', ...contato };
@@ -82,7 +86,7 @@ export class PacotePaginaService {
   async codigo(endereco: string): Promise<CodigoNaPagina> {
     exigirDisponivel();
     const v = await this.doEndereco(endereco);
-    if (!v) return this.pessoas.codigoDeNovo(endereco);
+    if (!v) return (await this.avulso.codigo(endereco)) ?? this.pessoas.codigoDeNovo(endereco);
     exigirQueAbra(v);
     const codigo = novoCodigoDaPagina();
     const resumo = resumoDoCodigo(endereco, codigo);
@@ -106,11 +110,12 @@ export class PacotePaginaService {
   }
 
   /** O código certo conta uma abertura, zera os errados e devolve a sessão. Ele vale uma vez. */
-  async abrir(endereco: string, corpo: unknown): Promise<Aberta> {
+  async abrir(endereco: string, corpo: unknown): Promise<Aberta | PapelAberto> {
     exigirDisponivel();
     const codigo = codigoDigitado(lerPelaPorta(AbrirDto, corpo).codigo);
     if (!codigo) throw recusa('Digite os seis números do código.', 'CODIGO_FORMATO');
-    const v = await this.exigirLink(endereco);
+    const v = await this.doEndereco(endereco);
+    if (!v) return this.avulso.abrir(endereco, codigo);
     exigirQueAbra(v);
     const daqui = sql`id = ${v.id}::uuid and tenant_id = ${v.tenantId}::uuid`;
     const [t] = linhas(await this.db.execute(sql`
@@ -165,7 +170,8 @@ export class PacotePaginaService {
   /** "Pedir outro link", de quem tem um que não abre mais. A loja vê na tela do pacote; nada é mandado por aqui. */
   async pedirOutro(endereco: string): Promise<{ frase: string }> {
     exigirDisponivel();
-    const v = await this.exigirLink(endereco);
+    const v = await this.doEndereco(endereco);
+    if (!v) return this.avulso.pedirOutro(endereco);
     const { estado, outro, texto } = fechado(v);
     if (!outro.pode) throw conflito(estado === 'codigo' ? 'Este link ainda abre. É só pedir o código.' : texto, 'AINDA_ABRE');
     const novo = await naVezDaEmpresa(this.db, v.tenantId, async (tx) => {
@@ -181,7 +187,10 @@ export class PacotePaginaService {
   // ─── Com a página aberta ─────────────────────────────────────────────────────────────────────────
 
   /** Um toque confirma tudo o que a página mostrou: o mês e as correções das partes dela. */
-  async recebi(endereco: string, sessao: string | undefined): Promise<Anotado> {
+  async recebi(endereco: string, sessao: string | undefined): Promise<Anotado | PapelAnotado> {
+    exigirDisponivel();
+    const papel = await this.avulso.recebi(endereco, sessao);
+    if (papel) return papel;
     const v = await this.comSessao(endereco, sessao);
     const novos = await naVezDaEmpresa(this.db, v.tenantId, async (tx) => {
       const h = await this.exigirAberto(tx, v);
@@ -351,5 +360,3 @@ function exigirQueAbra(v: DoEndereco): void {
   const link = fechado(v);
   if (link.estado !== 'codigo') throw conflito(link.titulo, 'LINK_NAO_ABRE', { link });
 }
-const semCodigo = () => conflito('Este código venceu ou já foi usado. Peça outro.', 'SEM_CODIGO');
-const fechou = () => proibido('Esta página fechou. Abra de novo com um código.', 'SESSAO_VENCIDA');

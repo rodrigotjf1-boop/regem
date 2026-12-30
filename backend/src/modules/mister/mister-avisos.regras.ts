@@ -167,8 +167,8 @@ export type TipoDeAviso =
   // Dados pessoais da loja, fase CD1 (protótipo `regem-dados-da-loja.html`; `mister-avisos-dados-da-loja.ts`): a parte da gerência num
   // pedido de dados, e o pedido que só espera o presidente. O último dia seguro dele é o `vencimento_da_lei`.
   | TipoDosDados
-  // Saúde e segurança, fase SS1 (protótipo `regem-saude-e-seguranca.html`; `mister-avisos-saude.ts`): o exame, o treino ou a peça de
-  // alguém que chegou à data. Só com `SAUDE_E_SEGURANCA` ligada, e com o ajuste da loja.
+  // Saúde e segurança, fases SS1 e SS3 (protótipo `regem-saude-e-seguranca.html`; `mister-avisos-saude.ts`): o exame, o treino ou a peça de
+  // alguém que chegou à data, com o ajuste da empresa, e o prazo de comunicar um acidente. Só com `SAUDE_E_SEGURANCA` ligada.
   | TipoDaSaude
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`; `mister-avisos-recebiveis.ts`): só com `CONCILIACAO` ligada.
   | TipoDaConciliacao
@@ -533,7 +533,17 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Pessoas e ponto',
     titulo: 'Exame, treino ou equipamento da equipe',
     descricao:
-      'Quando o exame ou o treino de alguém chega perto da data, e quando um equipamento espera a troca. Um aviso por pessoa e por data, das 9:00 às 20:00 da loja, sem o porquê do exame. Só sai com "Lembrar dos exames, treinos e equipamentos" ligado em Configurações › Saúde e segurança, onde também se escolhe quantos dias antes. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+      'Quando o exame ou o treino de alguém chega perto da data, quando um equipamento espera a troca e quando alguém usa uma máquina sem o treino. E, da loja: o programa de riscos a rever, a nomeação da pessoa da prevenção, as ações na data e a equipe que chega perto de um tamanho que muda a regra. O que vence no mesmo dia sai junto, das 9:00 às 20:00 da loja, sem o porquê do exame. Só sai com "Lembrar dos exames, treinos e equipamentos" ligado em Configurações › Saúde e segurança, onde também se escolhe quantos dias antes. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  // Saúde e segurança (SS3): nasce ligado e comum. O desenho o quer obrigatório, e isso espera o sim do dono (`O_PRAZO_NAO_SE_DESLIGA`).
+  {
+    tipo: 'saude_acidente',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Prazo para comunicar um acidente',
+    descricao:
+      'Quando alguém da equipe se machuca trabalhando e o caso é aberto em Pessoas › Saúde e segurança, na parte Acidentes. Avisa na hora; na manhã do último dia, se o contador ainda não recebeu o texto; às 17:00 desse dia, se o número da comunicação não voltou; e uma vez por semana depois do prazo, até alguém anotar o número. Nunca diz quem se machucou. O gerente só recebe com "O gerente vê os acidentes da loja dele" ligado em Configurações › Saúde e segurança. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },

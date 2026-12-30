@@ -340,6 +340,7 @@ export default function DashboardPage() {
                 carregar();
               }}
               onCancel={() => setNovaTarefa(false)}
+              onSemDono={carregar}
             />
           </div>
         </div>

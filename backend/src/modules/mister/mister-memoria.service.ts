@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.comum';
+import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
+import { naoFicaNaMemoria } from './mister-acidente-nao-fica';
 import {
   ItemDaMemoria,
   LIMITE_DA_EMPRESA,
@@ -43,6 +45,12 @@ export type Resultado = { ok: true; item: ItemDaMemoria; uso: string } | { ok: f
 const ITEM = sql`id::text as id, colaborador_id::text as "colaboradorId", texto, origem,
   to_char(criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "criadoEm"`;
 
+/** O que a memória não guarda com as frentes ligadas: a saúde de alguém e quem se machucou. */
+const oQueNaoEntra = () => {
+  const [comPrazos, semAcidente] = [prazosDasPessoasDisponivel(), saudeESegurancaDisponivel()];
+  return { semSaude: comPrazos || semAcidente, comPrazos, semAcidente };
+};
+
 @Injectable()
 export class MisterMemoriaService {
   private readonly logger = new Logger(MisterMemoriaService.name);
@@ -67,9 +75,9 @@ export class MisterMemoriaService {
   async paraAConversa(tenantId: string, colaboradorId: string): Promise<{ empresa: ItemDaMemoria[]; pessoa: ItemDaMemoria[] }> {
     try {
       const [empresa, pessoa] = await Promise.all([this.doDono(this.db, tenantId, null), this.doDono(this.db, tenantId, colaboradorId)]);
-      if (!prazosDasPessoasDisponivel()) return { empresa, pessoa };
+      if (!oQueNaoEntra().semSaude) return { empresa, pessoa };
       // O que alguém anotou antes de a frente ligar continua na tela, para apagar, e não volta à conversa.
-      const semSaude = (itens: ItemDaMemoria[]): ItemDaMemoria[] => itens.filter((i) => !falaDeSaude(i.texto));
+      const semSaude = (itens: ItemDaMemoria[]): ItemDaMemoria[] => itens.filter((i) => !falaDeSaude(i.texto) && !naoFicaNaMemoria(i.texto));
       return { empresa: semSaude(empresa), pessoa: semSaude(pessoa) };
     } catch (e: any) {
       if (semTabela(e)) return { empresa: [], pessoa: [] };
@@ -131,7 +139,7 @@ export class MisterMemoriaService {
    * a trava da empresa. O texto igual a um que já existe para o mesmo dono não duplica: devolve o que existe.
    */
   async anotar(quem: QuemMexe, sobre: Sobre, texto: unknown): Promise<Resultado> {
-    const c = conferirMemoria(texto, { semSaude: prazosDasPessoasDisponivel() });
+    const c = conferirMemoria(texto, oQueNaoEntra());
     if ('erro' in c) return { ok: false, erro: c.erro };
     if (sobre && sobre !== quem.colaboradorId && !quem.presidente) return { ok: false, erro: 'Só o presidente anota sobre outra pessoa.' };
     // Rodada 7, MIS-E-05 (ERR-656): a memória da EMPRESA entra na conversa de todos (decisão 5 do protótipo: o presidente vê e
@@ -166,7 +174,7 @@ export class MisterMemoriaService {
 
   /** Troca o texto de uma anotação (pelo id — a tela — ou pelo trecho — a conversa). Mesmas conferências do anotar. */
   async trocar(quem: QuemMexe, alvo: { id: string } | { sobre: Sobre; trecho: unknown }, texto: unknown): Promise<Resultado> {
-    const c = conferirMemoria(texto, { semSaude: prazosDasPessoasDisponivel() });
+    const c = conferirMemoria(texto, oQueNaoEntra());
     if ('erro' in c) return { ok: false, erro: c.erro };
     try {
       const r = await this.db.transaction(async (tx: any) => {

@@ -6,10 +6,9 @@
 // se desfaz e as outras equipes.
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
-import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import type { BancoDaSaude, CenarioDaSaude } from './banco-da-saude.teste-spec';
 import { HOJE_DO_DESENHO as HOJE } from './equipe-do-desenho.teste-spec';
-import type { Como, Pedir } from './porta-pg.teste-spec';
+import { gravadorDaPorta, type Como, type Pedir } from './porta-comum.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -52,33 +51,7 @@ async function gravar(banco: BancoDaSaude, porta: PortaDaApi, c: CenarioDaSaude)
   const { pedir, envio, foto, sessaoDe, codigoDaMensagem } = porta;
   const { presidente: P, gerente: G, gerenteDoNorte: GN } = c;
   const { ana, bia, caique, carla, dora, fabio, luana, marina, nilo, rafael, teo } = c.gente;
-  const doRoteiro = respostasDoRoteiro('saude-trabalho-respostas.json');
-
-  /** A porta respondeu que sim, e a resposta fica guardada com este nome. */
-  const certo = async (nome: string, u: AuthUser | null, rota: string, como: Como = {}): Promise<any> => {
-    const { status, corpo } = await pedir(u, rota, como);
-    expect([nome, status, corpo?.code ?? null]).toEqual([nome, 200, null]);
-    doRoteiro(nome, corpo);
-    return corpo;
-  };
-  /** A porta recusou: a tela decide pelo código do HTTP e pelo `code`, então os dois ficam guardados. */
-  const recusa = async (nome: string, code: string | undefined, u: AuthUser | null, rota: string, como: Como = {}): Promise<any> => {
-    const { status, corpo } = await pedir(u, rota, como);
-    expect([nome, status < 400, corpo?.code]).toEqual([nome, false, code]);
-    doRoteiro(nome, { status, corpo });
-    return corpo;
-  };
-  /** Várias leituras da mesma rota, cada uma com o nome dela. */
-  const varias = async (nome: string, u: AuthUser, rota: string, quais: ReadonlyArray<readonly [string, Como]>): Promise<Record<string, any>> => {
-    const lidas: Record<string, any> = {};
-    for (const [chave, como] of quais) {
-      const { status, corpo } = await pedir(u, rota, como);
-      expect([nome, chave, status]).toEqual([nome, chave, 200]);
-      lidas[chave] = corpo;
-    }
-    doRoteiro(nome, lidas);
-    return lidas;
-  };
+  const { certo, recusa, varias } = gravadorDaPorta('saude-trabalho-respostas.json', pedir);
   const toque = (versao: string, extra: object = {}) => ({ ...extra, versao, pedido: randomUUID() });
   const naPessoa = (nome: string, oque: string, id: string, corpo: object, u = P) => certo(nome, u, `POST ${S}/pessoas/:id/${oque}`, { vai: [id], corpo });
   const abrir = async (id: string): Promise<any> => (await pedir(P, `GET ${S}/pessoas/:id`, { vai: [id] })).corpo;

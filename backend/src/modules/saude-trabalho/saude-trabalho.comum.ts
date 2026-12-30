@@ -6,7 +6,7 @@ import { idDoAutor } from '../../common/autor-da-acao';
 import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
-import type { AuditoriaService } from '../auditoria/auditoria.service';
+import { SO_O_PRESIDENTE_LE, type AuditoriaService } from '../auditoria/auditoria.service';
 import { ehGerente } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { conflito, ehPresidente, podeGravar, podeMexer, proibido, UUID, type Executor } from '../prazos-pessoas/prazos-pessoas.comum';
 
@@ -17,6 +17,9 @@ export {
   conflito, ehPresidente, exigirPresidente, exigirQueGrave, idDaPessoa, linhas, listaPg, naoAchei, podeGravar, podeMexer, proibido, quemFaz, recusa, UUID, versaoDe,
   type Executor, type Quem,
 } from '../prazos-pessoas/prazos-pessoas.comum';
+
+/** O id que veio no endereço, ou nulo: torto, ele não acha linha nenhuma, e a recusa é a de quem procurou. */
+export const uuidOuNada = (id: string): string | null => (UUID.test(id) ? id.toLowerCase() : null);
 
 // ─── A chave ─────────────────────────────────────────────────────────────────
 
@@ -94,14 +97,16 @@ export function oErro(e: unknown): string {
 
 /**
  * A linha da auditoria entra na mesma transação: ou as duas, ou nenhuma. Sempre a ÚLTIMA instrução (ela segura a corrente da empresa).
- * A trilha guarda QUE mudou, com o dia e o tipo. O que o papel do exame diz não vai para ela.
+ * A trilha guarda QUE mudou, com o dia e o tipo. O que o papel do exame diz não vai para ela. `soPresidente`: a gerência não a vê na tela da
+ * Auditoria, e quem chama não põe o nome nem o id da pessoa (o acidente).
  */
 export async function anotar(
   auditoria: Pick<AuditoriaService, 'registrarNaTransacao'>, tx: Executor, u: AuthUser, acao: string, detalhe: Record<string, unknown>,
-  de?: { colaboradorId?: string | null; unidadeId?: string | null },
+  de?: { colaboradorId?: string | null; unidadeId?: string | null; soPresidente?: boolean },
 ): Promise<void> {
   await auditoria.registrarNaTransacao(tx, {
-    tenantId: u.tenantId, atorId: idDoAutor(u), atorPerfil: u.categoria, tipo: 'colaborador', acao: `saude_trabalho_${acao}`, detalhe, origem: u.origem ?? 'web',
+    tenantId: u.tenantId, atorId: idDoAutor(u), atorPerfil: u.categoria, tipo: 'colaborador', acao: `${de?.soPresidente ? SO_O_PRESIDENTE_LE : ''}saude_trabalho_${acao}`, detalhe,
+    origem: u.origem ?? 'web',
     unidadeId: de?.unidadeId ?? null, entidadeTipo: de?.colaboradorId ? 'colaborador' : null, entidadeId: de?.colaboradorId ?? null,
   });
 }

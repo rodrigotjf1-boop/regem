@@ -32,6 +32,7 @@ export const TEXTOS_DO_RECADO = {
   vazio: 'Diga o que o recado deve dizer.',
   longo: `O recado passa de ${MAX_LETRAS_DO_RECADO} letras. Encurte e peça de novo.`,
   comLink: 'O Mister não põe link no recado. Peça sem o link; se precisar dele, publique no Regem, em Mural & clima.',
+  acidente: 'O mural é lido pela equipe inteira, e o que houve com alguém não vai nele. Escreva só o cuidado que todos têm de ter, sem dizer quem foi nem o que aconteceu.',
   naoDa: 'Não consegui guardar o recado agora.',
   mudar: 'Certo. Escreva como quer o recado, que eu refaço.',
   publicado: (lojaNome: string, hora: string) => `Publicado no Mural & clima ${ondeVai(lojaNome)}, às ${hora}.`,

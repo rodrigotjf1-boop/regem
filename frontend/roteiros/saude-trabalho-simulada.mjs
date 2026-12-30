@@ -30,7 +30,7 @@ export const OUTRO_DIA = '2027-03-03';
 /** O link que a pessoa recebeu no celular. */
 export const CODIGO = 'CodigoDeExemploDoTrabalhador0001';
 
-class Recusa extends Error {
+export class Recusa extends Error {
   constructor({ status, corpo }, details) {
     super(corpo.message);
     this.status = status;
@@ -49,6 +49,8 @@ export function servidor(campos = {}) {
     minha: { itens: [] }, pagina: { itens: [] },
     /** Outra mensagem sai entre a pessoa abrir a dela e mandar. */
     outraSaiu: false,
+    /** O que "Salvar" dos ajustes devolve, e a confirmação da própria pessoa, quando não é a de sempre. */
+    ajustesSalvos: R['ajustes · salvos'], confirmou: null,
     falhas: [], atrasos: {}, trocas: {}, pedidos: [], envios: [], desconhecidos: [], doPresidente: [], feitos: {}, ...campos,
   });
   for (const parte of ['lista', 'datas', 'funcoes', 'ajustes', 'minha', 'pagina']) if (typeof S[parte] === 'string') S[parte] = structuredClone(R[S[parte]]);
@@ -170,8 +172,8 @@ function mudarGrupo(S, qual, { versao, ...pede }) {
 }
 function gravarAjustes(S, { versao }) {
   if (versao !== S.ajustes.versao) throw recusa('ajustes mudaram', { ajustes: S.ajustes });
-  S.ajustes = structuredClone(R['ajustes · salvos'].ajustes);
-  return R['ajustes · salvos'];
+  S.ajustes = structuredClone(S.ajustesSalvos.ajustes);
+  return S.ajustesSalvos;
 }
 function guardarClinica(S, loja, { versao }) {
   const agora = S.ajustes.clinicas.find((c) => c.loja === loja);
@@ -188,7 +190,7 @@ function confirmar(S, onde, que, id) {
   const resto = S[onde].itens.filter((i) => i.que !== que || i.id !== id);
   if (resto.length === S[onde].itens.length) throw recusa('não espera');
   S[onde] = { itens: resto };
-  return { ...R[onde === 'minha' ? 'minha · confirmada' : 'página · confirmada'], itens: resto };
+  return { ...(S.confirmou ?? R[onde === 'minha' ? 'minha · confirmada' : 'página · confirmada']), itens: resto };
 }
 
 // ── as portas ────────────────────────────────────────────────────────────────────────────
@@ -200,6 +202,9 @@ function daPeca(S, metodo, caminho, q, corpo) {
     S.doPresidente.push(`${metodo} ${caminho}`);
     throw new Recusa({ status: 403, corpo: { message: 'Você não tem acesso a este recurso.', code: 'SO_PRESIDENTE' } });
   }
+  // As partes Loja e Acidentes, quando o roteiro é delas (`saude-loja-simulada.mjs`).
+  const daParte = S.daParte?.(S, metodo, caminho, q, corpo);
+  if (daParte !== undefined) return daParte;
   const [, parte, id, acao] = caminho.split('/');
   switch (`${metodo} ${parte}`) {
     case 'GET ': return { ...S.lista, ...filtrar(S.lista.linhas, q) };
@@ -245,7 +250,7 @@ function deFora(S, metodo, caminho) {
 }
 
 function rotear(S, metodo, caminho, q, corpo) {
-  if (!/^\/saude-trabalho(\/|$)/.test(caminho)) return deFora(S, metodo, caminho);
+  if (!/^\/saude-trabalho(\/|$)/.test(caminho)) return S.deOutraTela?.(S, metodo, caminho, corpo) ?? deFora(S, metodo, caminho);
   // A mesma tentativa de novo: o que já foi feito, sem fazer outra vez.
   if (corpo.pedido && S.feitos[corpo.pedido]) return { ...S.feitos[corpo.pedido], repetido: true };
   const r = daPeca(S, metodo, caminho.slice('/saude-trabalho'.length) || '/', q, corpo);
@@ -266,7 +271,8 @@ const comNomesCompridos = (S, corpo) => {
 };
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
-const DE_VER_O_PAPEL = /^\/saude-trabalho\/pessoas\/[^/]+\/papel\/[^/]+$/;
+/** O papel de uma pessoa, a foto de uma ação ou do lugar de um acidente, e a de Tarefas. */
+const DE_VER_O_PAPEL = /^\/(saude-trabalho\/(pessoas\/[^/]+\/papel|(loja|acidentes)\/[^/]+\/fotos)\/[^/]+|publico\/midia\/.+)$/;
 
 export async function ligarServidor(page, S) {
   await page.route('**/socket.io/**', (r) => r.abort());
@@ -301,7 +307,7 @@ export async function ligarServidor(page, S) {
       // `aplica`: gravou, e a resposta se perdeu no caminho.
       if (falha?.aplica) rotear(S, req.method(), p, q, corpo);
       if (falha?.semRede) return await route.abort('failed');
-      if (falha) return await responder(route, falha.corpo ?? { statusCode: falha.status, message: 'Internal server error' }, falha.status);
+      if (falha) return await responder(route, falha.corpo ?? { statusCode: falha.status, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, falha.status);
       if (req.method() === 'GET' && DE_VER_O_PAPEL.test(p))
         return await route.fulfill({
           status: 200,

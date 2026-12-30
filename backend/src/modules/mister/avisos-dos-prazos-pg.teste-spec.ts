@@ -268,7 +268,7 @@ export function provaDosAvisosNaVolta(mister: MisterDosPrazos): void {
     describe('o exame de saída, num aviso só', () => {
       const falamDoExame = async (gente: Record<string, string>): Promise<string[]> =>
         (await mister.gravados())
-          .filter((a) => /exame/i.test(`${a.titulo} ${a.detalhe} ${(a.dados.acoes ?? []).join(' ')}`) && [a.dados.pessoa, a.dados.pessoaId].includes(gente.igor))
+          .filter((a) => /exame/i.test(`${a.titulo} ${a.detalhe} ${(a.dados.acoes ?? []).join(' ')}`) && [a.dados.pessoa, ...Object.keys(a.dados.ditos ?? {})].includes(gente.igor))
           .map((a) => a.tipo);
       /** A equipe, com a cozinha dita na saúde e segurança, que avisa na mesma volta. */
       const comASaude = async (): Promise<Cenario> => {

@@ -67,7 +67,7 @@ async function pedir<T>(caminho: string, opcoes: RequestInit = {}): Promise<T> {
     // O arquivo grande demais pode ser recusado antes do serviço, sem frase nenhuma.
     const doTamanho = res.status === 413 && !corpo?.code ? 'O arquivo passa do limite de 8 MB. Mande uma foto menor ou o PDF só da guia.' : null;
     // A falha do servidor sem o código do serviço ("Internal server error") não vai à tela: cada uma diz o que não deu.
-    throw new ApiError({ status: res.status, message: doTamanho ?? (res.status >= 500 && !corpo?.code ? '' : msg || `Erro ${res.status}`), code: corpo?.code, details: corpo?.details });
+    throw new ApiError({ status: res.status, message: doTamanho ?? (res.status >= 500 && (!corpo?.code || corpo.code === 'INTERNAL_ERROR') ? '' : msg || `Erro ${res.status}`), code: corpo?.code, details: corpo?.details });
   }
   return (res.status === 204 ? null : await res.json()) as T;
 }

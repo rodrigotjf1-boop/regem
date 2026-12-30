@@ -13,6 +13,7 @@ import { TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
 import { comecouOGoverno, ehAcaoDoGoverno } from './mister-acoes-governo';
 import { comecouOsDados, ehAcaoDosDados } from './mister-acoes-dados';
 import { comecouNosPrazos, ehAcaoDosPrazos } from './mister-acoes-prazos';
+import { comecouASaude, ehAcaoDaSaude } from './mister-acoes-saude';
 import { comecouACozinha, ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { comecouAManutencao, ehAcaoDaManutencao } from './mister-acoes-manutencao';
 
@@ -157,6 +158,8 @@ export const TEXTOS_DA_PROPOSTA = {
       ? comecouOsDados(p)
       : ehAcaoDosPrazos(p)
       ? comecouNosPrazos(p)
+      : ehAcaoDaSaude(p)
+      ? comecouASaude(p)
       : ehAcaoDaCozinha(p)
       ? comecouACozinha(p)
       : ehAcaoDaManutencao(p)

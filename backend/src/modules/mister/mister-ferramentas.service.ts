@@ -127,6 +127,7 @@ import { MisterVigiaService } from './mister-vigia.service';
 import { MODULO_PERFIL, PerfilClienteService } from '../perfil-cliente/perfil-cliente.service';
 import { canalDito, referenciaDaImpressora, referenciaDoCaixa, referenciaDoCanal } from './mister-vigia';
 import { TEXTOS_DO_RECADO, VALIDADE_DO_RECADO_MIN, botaoDoRecado, ondeVai, textoDoRecado } from './mister-recado';
+import { contaAcidente } from './mister-acidente-nao-fica';
 import { ONDE_VER_O_GASTO, TIPOS_DO_MARKETING, dentroDaJanelaDoWhatsapp, nomeDoMesDoGasto } from './mister-avisos.regras';
 import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { FRANQUIA_DO_ATENDIMENTO, FRASE_DO_ESTIMADO, LinhaSomada, mesesAntes, primeiroDoMes, projecaoDoMes, resumoDasLinhas, ultimoDoMes } from '../whatsapp/whatsapp-gasto';
@@ -370,6 +371,8 @@ const diaDaLinha = (v: unknown): string => {
 };
 // Versão 10, C6: a consulta que o perfil não abre volta com o motivo e os caminhos (`mister-motivo.ts`).
 const recusa = (erro: string): ResultadoDaFerramenta => (erro === SEM_PERMISSAO ? comMotivo(erro, motivoDoPerfil('o presidente, ou quem tem essa tela no perfil')) : { ok: false, dados: { erro } });
+/** As conversas antigas se leem a mais: a que conta um acidente sai, e as outras ainda enchem a resposta. */
+const FOLGA_DA_BUSCA = 4;
 
 // ─── versão 5, M5d.2: o gráfico na conversa ───
 const TIPOS_DE_GRAFICO = ['vendas_por_dia', 'vendas_por_hora', 'canais', 'mais_vendidos'];
@@ -748,6 +751,10 @@ export class MisterFerramentasService {
         return this.dadosECameras ? this.dadosECameras(e, en, loja) : Promise.resolve(recusa('Os dados e as câmeras da loja ainda não estão disponíveis neste servidor.'));
       case 'prazos_das_pessoas':
         return this.prazosDasPessoas ? this.prazosDasPessoas(e, en, loja) : Promise.resolve(recusa('Os prazos da equipe ainda não estão disponíveis neste servidor.'));
+      case 'saude_e_seguranca':
+        return this.saudeESeguranca ? this.saudeESeguranca(e, en, loja) : Promise.resolve(recusa('A saúde e segurança ainda não está disponível neste servidor.'));
+      case 'pedir_exame_a_clinica':
+        return this.exameNaClinica ? this.exameNaClinica(e, en, loja) : Promise.resolve(recusa('Pedir o exame à clínica pela conversa ainda não está disponível neste servidor.'));
       case FERRAMENTA_DA_COZINHA:
         return this.cozinha ? this.cozinha(e, en, loja) : Promise.resolve(recusa('A segurança dos alimentos ainda não está disponível neste servidor.'));
       case 'manutencao_da_loja':
@@ -1021,6 +1028,15 @@ export class MisterFerramentasService {
   private prazosDasPessoas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarPrazosDasPessoas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.prazosDasPessoas = f;
+  }
+  // Saúde e segurança do trabalho, fase SS4: a consulta `saude_e_seguranca`, pelo `MisterSaudeService`, e a mensagem à clínica, pelo `MisterSaudeClinicaService`.
+  private saudeESeguranca: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarSaudeESeguranca(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.saudeESeguranca = f;
+  }
+  private exameNaClinica: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarExameNaClinica(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.exameNaClinica = f;
   }
   // Segurança dos alimentos, fase S5: a consulta `cozinha_e_alimentos`, pelo `MisterCozinhaService`.
   private cozinha: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
@@ -1372,6 +1388,7 @@ export class MisterFerramentasService {
     if (this.numero && (await this.numero.ler()).provedor === 'evolution') return recusa(TEXTOS_DO_RECADO.semBotao);
     const t = textoDoRecado(en.texto);
     if ('erro' in t) return recusa(t.erro);
+    if (contaAcidente(t.texto)) return recusa(TEXTOS_DO_RECADO.acidente);
     const unidadeId = e.lojaUnica ? (e.lojas[0]?.id ?? null) : loja.atual;
     const lojaNome = unidadeId ? loja.nome : 'todas as lojas';
     const r = await this.recados.criar(e, { unidadeId, lojaNome, texto: t.texto });
@@ -1448,8 +1465,11 @@ export class MisterFerramentasService {
                      and criado_em > now() - make_interval(days => ${dias})) c
            where acertos > 0
            order by acertos desc, criado_em desc
-           limit ${CONVERSAS_ACHADAS_MAX}`),
-      );
+           limit ${CONVERSAS_ACHADAS_MAX * FOLGA_DA_BUSCA}`),
+      )
+        // SS4: a conversa em que alguém contou um acidente não volta como lembrança. O caso se lê na ficha dele.
+        .filter((l) => !contaAcidente(`${l.pergunta ?? ''}\n${l.resposta}`))
+        .slice(0, CONVERSAS_ACHADAS_MAX);
       const conversas = achadas.map((l) => {
         const quando = new Date(l.criadoEm);
         const consultas = [...new Set((Array.isArray(l.ferramentas) ? l.ferramentas : []).filter((f: any) => f?.ok && ehConsulta(f?.nome)).map((f: any) => nomeDaConsulta(f.nome)))];

@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
+import { servicoDaEquipe } from './acidente-pg.teste-spec';
 import { NAO_ESTA, toque } from './anotar-pg.teste-spec';
 import { codigos, recusou, WhatsappDeMentira, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { suporteDe } from './lista-pg.teste-spec';
 import { MinhaSaudeService, type Confirmou } from './minha-saude.service';
 import { SaudeTrabalhoCelularService } from './saude-trabalho-celular.service';
 import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
-import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,7 +21,7 @@ export function provaDoCelular(banco: BancoDaSaude): void {
   let zap: WhatsappDeMentira;
   const minha = (db: any = banco.db, trilha = banco.auditoria) => new MinhaSaudeService(db, trilha);
   const celular = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoCelularService(db, trilha, zap as any);
-  const abrir = (u: AuthUser, id: string, unidade: string | null = null) => new SaudeTrabalhoService(banco.db).gaveta(u, unidade, id);
+  const abrir = (u: AuthUser, id: string, unidade: string | null = null) => servicoDaEquipe(banco).gaveta(u, unidade, id);
   /** A sessão da própria pessoa. */
   const de = (id: string, t = T) => ({ tenantId: t, colaboradorId: id, categoria: 'execucao', nome: 'Quem entrou', permissoes: {} }) as unknown as AuthUser;
   const linha = async (tabela: string, id: string) => (await q(`select *, to_char(dia, 'YYYY-MM-DD') as dia from ${tabela} where id = $1`, [id]))[0];
@@ -69,7 +69,7 @@ export function provaDoCelular(banco: BancoDaSaude): void {
       const trilhas = await banco.naTrilha('confirmou');
       const denovo = await minha().confirmarEmTarefas(de(gente.teo), 'treino', treino, undefined);
       expect(denovo).toMatchObject({ repetida: true, itens: [] });
-      expect(denovo.feito).toMatch(/^Já estava confirmado, em \d\d\/\d\d, \d{1,2}h\d\d\.$/);
+      expect(denovo.feito).toMatch(/^Já estava confirmado, em \d\d\/\d\d, \d{1,2}h(\d\d)?\.$/);
       expect(await banco.naTrilha('confirmou')).toBe(trilhas);
     });
 

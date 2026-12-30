@@ -456,10 +456,12 @@ export type MudancaDosDadosPessoais = { cpf?: string | null; sexo?: 'M' | 'F' | 
 // que só vê a Escala recebe as marcas sem ele (ausente = falso).
 export type RegraDaPessoaNaEscala = { colaboradorId: string; domingoQuinzenal?: boolean; menor18?: boolean; admissaoPendente?: boolean };
 
+/** Com que frase o servidor cobre toda falha inesperada. Ela não diz nada a quem lê: vale a de quem chamou (ERR-2093, `check:falha-de-dentro`). */
+export const FALHA_DE_DENTRO = 'Ocorreu um erro interno.';
 // Mensagem amigável para o usuário a partir de qualquer erro capturado — centraliza o padrão
 // `e instanceof Error ? e.message : '...'` repetido pelas telas. Código novo: `toast.error(handleApiError(e))`.
 export function handleApiError(e: unknown, fallback = 'Não foi possível concluir. Tente de novo.'): string {
-  if (e instanceof Error) return e.message || fallback;
+  if (e instanceof Error && e.message !== FALHA_DE_DENTRO) return e.message || fallback;
   return fallback;
 }
 

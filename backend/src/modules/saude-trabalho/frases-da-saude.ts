@@ -1,5 +1,6 @@
 import { diaCurto } from '../../common/horario-da-data';
 import { diasEntre } from '../../common/regras-escala';
+import { somarDias } from '../../common/data';
 import { comMaiuscula, diaBr, diaComSemana, noDia, nomes, plural } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { ONDE } from '../prazos-pessoas/textos';
 import {
@@ -14,6 +15,11 @@ import { deQuantoEmQuanto, diasDeAviso, PALAVRAS_DO_TREINO, TREINOS, type Ajuste
 
 export { comMaiuscula, diaBr, diaComSemana, diaCurto, noDia, nomes, plural };
 export const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
+
+/** "hoje", "ontem" ou "na segunda, 22/02". */
+export const quandoFoi = (dia: string, hoje: string): string => (dia === hoje ? 'hoje' : dia === somarDias(hoje, -1) ? 'ontem' : noDia(dia, hoje));
+/** "08:52", no relógio da loja. */
+export const horaNaTela = (d: Date, fuso: string): string => new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: fuso }).format(d);
 
 /** O caminho do menu, como a pessoa lê, e a rota dele. Quem confere contra o menu de verdade é o check da tela (V65). */
 export const ONDE_FICA = {
@@ -194,10 +200,15 @@ export interface PedeVoce {
   chave: string;
   titulo: string;
   texto: string;
-  /** `ver`: a gaveta da pessoa. `marcar`: a mensagem à clínica. `saida`: anotar o exame de saída. `grupos`: dizer o que a função pede. */
-  fazer: 'ver' | 'marcar' | 'saida' | 'grupos';
+  /**
+   * `ver`: a gaveta da pessoa. `marcar`: a mensagem à clínica. `saida`: anotar o exame de saída. `grupos`: dizer o que a função pede. `acidente`: o
+   * caso, na parte dos acidentes.
+   */
+  fazer: 'ver' | 'marcar' | 'saida' | 'grupos' | 'acidente';
   pessoas: string[];
   loja: string | null;
+  /** O do acidente. */
+  caso?: string;
 }
 
 function doAntes(x: PessoaNaTela): PedeVoce {
@@ -230,7 +241,7 @@ export interface ExameDeSaidaNaTela {
 }
 
 /**
- * "O que pede você", na ordem: o exame antes, os de rotina de cada loja, quem usou a máquina sem o treino, o de saída e a função que
+ * "O que pede você" da equipe, na ordem (o acidente vem antes de tudo, em `acidente-na-tela.ts`): o exame antes, os de rotina de cada loja, quem usou a máquina sem o treino, o de saída e a função que
  * ninguém ligou a um grupo. `lista` já vem na ordem dela. `funcoes`: só para quem pode dizer o grupo.
  */
 export function oQuePedeVoce(lista: readonly PessoaNaTela[], saidas: readonly ExameDeSaidaNaTela[], funcoes: readonly string[]): PedeVoce[] {

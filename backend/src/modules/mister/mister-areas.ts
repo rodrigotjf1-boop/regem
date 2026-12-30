@@ -61,8 +61,9 @@ const DO_AVISO: Record<string, Area> = {
   det_semanal: 'Pessoas',
   consignado_do_mes: 'Pessoas',
   ponto_oficial_parou: 'Pessoas',
-  // Saúde e segurança (SS1).
+  // Saúde e segurança (SS1 e SS3).
   saude_lembrete: 'Pessoas',
+  saude_acidente: 'Pessoas',
   // Prazos das pessoas e gorjeta do mês (D5).
   prazo_da_equipe: 'Pessoas',
   prazo_dia_seguro: 'Pessoas',
@@ -190,6 +191,12 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   rescisao_paga: 'Pessoas',
   prazo_recado: 'Pessoas',
   gorjeta_fechar: 'Pessoas',
+  // Saúde e segurança do trabalho (SS4).
+  acidente_abrir: 'Pessoas',
+  acidente_anotar: 'Pessoas',
+  passar_tarefa_da_maquina: 'Pessoas',
+  // A mensagem à clínica, que a pessoa confere antes de mandar.
+  marcar_exame_na_clinica: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.
   mandar_ao_fornecedor: 'Compras',
   // Segurança dos alimentos (S5).

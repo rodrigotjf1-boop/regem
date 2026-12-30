@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { servicoDaEquipe } from './acidente-pg.teste-spec';
 import { NAO_ESTA } from './anotar-pg.teste-spec';
 import { codigos, recusou, type BancoDaSaude, type LojaDoTeste } from './banco-da-saude.teste-spec';
 import { suporteDe } from './lista-pg.teste-spec';
 import { SaudeTrabalhoClinicaService, type PedidoNaTela } from './saude-trabalho-clinica.service';
-import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -16,7 +16,7 @@ const CALMA = 'Terça é a manhã mais calma da loja, pelas vendas das últimas 
 export function provaDaClinica(banco: BancoDaSaude): void {
   const { q, T, T2 } = banco;
   const clinica = (db: any = banco.db, trilha = banco.auditoria) => new SaudeTrabalhoClinicaService(db, trilha);
-  const equipe = () => new SaudeTrabalhoService(banco.db);
+  const equipe = () => servicoDaEquipe(banco);
   const ver = (u: AuthUser, pessoas: string[], dia?: string, unidade: string | null = null): Promise<PedidoNaTela> =>
     clinica().ver(u, unidade, { pessoas: pessoas.join(','), ...(dia ? { dia } : {}) });
   /** O que a tela manda depois de mostrar a mensagem. */

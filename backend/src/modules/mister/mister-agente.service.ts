@@ -22,6 +22,7 @@ import { imagemDoPlano } from './grafico/imagem-do-plano';
 import type { PlanoDoGrafico } from './grafico/plano-do-grafico';
 import { linhaDoLinkNaConversa, textoDoLinkNaTela } from './mister-link-publico';
 import { LINKS_PARA_ABRIR_MAX, LinkParaAbrir, linhasParaAbrir } from './mister-abrir';
+import { acidenteSemAIa, comO192 } from './mister-acidente-agora';
 import { falaDaPessoa, linhaDaMidia, soTextoDeFora, veioDeAudio } from './mister-midia.regras';
 import { origemDaResposta } from './mister-imagem-numeros';
 import { MisterMidiaService } from './mister-midia.service';
@@ -194,7 +195,7 @@ export class MisterAgenteService implements OnModuleInit {
     if (ehServidorLocal()) return;
     try {
       // A da tela não vai ao celular: a própria tela diz que a pergunta fechou sem resposta.
-      for (const p of await this.fila.devolverVencidas()) if (p.origem !== 'tela') await this.dizer(p.telefone, TEXTOS_DO_AGENTE.demorou);
+      for (const p of await this.fila.devolverVencidas()) if (p.origem !== 'tela') await this.dizer(p.telefone, acidenteSemAIa(falaDaPessoa(p.pergunta), TEXTOS_DO_AGENTE.demorou));
     } catch (e: any) {
       // Banco sem a 418 (a migration ainda não entrou): não há fila — nada a fazer, e sem barulho no log.
       if (e?.code === '42P01') return;
@@ -236,6 +237,8 @@ export class MisterAgenteService implements OnModuleInit {
     // Na tela, o acesso é o de quem está logado (ela já entrou com a senha): a sessão com PIN é só da conversa do WhatsApp.
     const lerEscopo = () => (naTela ? this.ferramentas.escopoDaTela(ultima.tenantId, ultima.colaboradorId) : this.ferramentas.escopo(ultima.tenantId, ultima.colaboradorId, ultima.telefone));
     const pergunta = juntarPerguntas(lote.map((p) => p.pergunta));
+    // Quem conta que alguém se machucou lê o 192 e onde abrir a ficha, mesmo quando a IA não responde.
+    const semAIa = (frase: string): string => acidenteSemAIa(falaDaPessoa(pergunta), frase);
     // Rodada 7, MIS-H-04 (ERR-660): o carimbo da pega — só esta execução fecha estas linhas (e só ela envia, conferido antes).
     const pegaEm = lote[0].pegaEm ?? null;
     const fechar = (motivo: MotivoSemResposta, trilha?: Trilha) => this.fila.concluir(ids, { motivo, trilha, perguntaJunta: pergunta, pegaEm });
@@ -254,17 +257,17 @@ export class MisterAgenteService implements OnModuleInit {
       // A trava de emergência da distribuição (`MISTER_PERGUNTAS_DESLIGADAS=1`): as perguntas param sem novo código e
       // sem desligar o resto do Mister. A pessoa é avisada — nunca silêncio — e nenhuma IA é chamada.
       if (process.env.MISTER_PERGUNTAS_DESLIGADAS === '1') {
-        await this.dizer(ultima.telefone, TEXTOS_DO_AGENTE.emManutencao);
+        await this.dizer(ultima.telefone, semAIa(TEXTOS_DO_AGENTE.emManutencao));
         return await fechar('manutencao');
       }
 
       if (lote[0].esperaS > TETOS.esperaMaxMin * 60) {
-        await this.dizer(ultima.telefone, TEXTOS_DO_AGENTE.demorou);
+        await this.dizer(ultima.telefone, semAIa(TEXTOS_DO_AGENTE.demorou));
         return await fechar('demorou');
       }
       const uso = await this.fila.usoEm24h(ultima.tenantId, ultima.colaboradorId);
       if (uso.pessoa >= TETOS.porPessoaEm24h || uso.empresa >= TETOS.porEmpresaEm24h) {
-        await this.dizer(ultima.telefone, uso.pessoa >= TETOS.porPessoaEm24h ? TEXTOS_DO_AGENTE.limite(TETOS.porPessoaEm24h) : TEXTOS_DO_AGENTE.limiteDaEmpresa);
+        await this.dizer(ultima.telefone, semAIa(uso.pessoa >= TETOS.porPessoaEm24h ? TEXTOS_DO_AGENTE.limite(TETOS.porPessoaEm24h) : TEXTOS_DO_AGENTE.limiteDaEmpresa));
         return await fechar('limite');
       }
 
@@ -300,7 +303,7 @@ export class MisterAgenteService implements OnModuleInit {
       }
       if (fim.motivo) {
         const frase = fraseDoMotivo(fim.motivo, escopo.nivel);
-        if (frase) await this.dizer(ultima.telefone, frase);
+        if (frase) await this.dizer(ultima.telefone, semAIa(frase));
         return await fechar(fim.motivo, fim.trilha);
       }
 
@@ -313,6 +316,7 @@ export class MisterAgenteService implements OnModuleInit {
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores (ou está com a sessão com PIN pendente) não recebe R$ na resposta —
       // nem o número que a IA repetiu de uma troca antiga. Antes, o valor sem origem só virava nota e saía.
       if (!agora.verValores || agora.pinPendente) saida.texto = semValoresNoTexto(saida.texto);
+      saida.texto = comO192(falas[0], memoria.map((m) => m.resposta), saida.texto);
       const trilha: Trilha = { ...fim.trilha, conferencia: saida.notas };
       if (saida.notas.length) this.logger.warn(`mister: a resposta a ${mascarar(ultima.telefone)} saiu com nota do filtro (${saida.notas.join(', ')})`);
       // Versão 4: a REAÇÃO (a linha REACAO da resposta, como no atendente) vai à mensagem da pessoa. Quando ela é a resposta
@@ -406,7 +410,7 @@ export class MisterAgenteService implements OnModuleInit {
     } catch (e: any) {
       this.logger.error(`mister: a pergunta ${ultima.id} de ${mascarar(ultima.telefone)} não foi respondida — ${e?.message ?? e}`, e?.stack);
       await pararDigitando();
-      await this.dizer(ultima.telefone, TEXTOS_DO_AGENTE.passageira);
+      await this.dizer(ultima.telefone, semAIa(TEXTOS_DO_AGENTE.passageira));
       await fechar('erro').catch((erro) => this.logger.error(`mister: a pergunta ${ultima.id} não foi fechada — ${erro?.message ?? erro}`));
     } finally {
       await pararDigitando();

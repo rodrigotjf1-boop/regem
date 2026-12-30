@@ -147,7 +147,7 @@ async function atender(route, S) {
     await portao;
   }
   if (resposta === 'queda') return route.abort('connectionreset');
-  if (resposta === 'falha') return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+  if (resposta === 'falha') return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
   if (recusou) {
     const { status, ...recusa } = resposta;
     return responder(route, { statusCode: status, ...recusa }, status);

@@ -342,7 +342,7 @@ export async function ligarServidor(page, S) {
       // `aplica`: gravou, e a resposta se perdeu no caminho.
       if (falha?.aplica) rotear(S, req.method(), p, u.searchParams, corpo);
       if (falha?.semRede) return await route.abort('failed');
-      if (falha) return await responder(route, falha.corpo ?? { statusCode: falha.status, message: 'Internal server error' }, falha.status);
+      if (falha) return await responder(route, falha.corpo ?? { statusCode: falha.status, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, falha.status);
       if (/^\/conciliacao\/taxas\/[^/]+\/contrato$/.test(p))
         return await route.fulfill({ status: 200, contentType: 'application/pdf', headers: { 'Content-Disposition': DO_CONTRATO, 'Access-Control-Expose-Headers': 'Content-Disposition' }, body: PDF });
       const r = rotear(S, req.method(), p, u.searchParams, corpo);

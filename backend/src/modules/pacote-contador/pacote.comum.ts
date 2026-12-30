@@ -6,7 +6,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import type { AuditoriaService } from '../auditoria/auditoria.service';
-import { conflito, linhas, naoAchei, type Executor, type QuemFaz } from '../governo/governo.comum';
+import { conflito, linhas, naoAchei, proibido, type Executor, type QuemFaz } from '../governo/governo.comum';
 
 // AS PEÇAS QUE OS SERVIÇOS DO PACOTE DIVIDEM: a chave de ligar, a trilha, a vez de quem grava e o que se confere antes de tudo. As recusas com o
 // motivo em `code` e quem está pedindo são as das certidões (`governo.comum.ts`): a mesma regra, num lugar só.
@@ -32,6 +32,8 @@ export function exigirChave(): void {
 
 /** A mesma resposta para o link que não existe, o que venceu, o que parou e o já usado: quem tenta endereços não aprende nada (V79). */
 export const linkVencido = () => naoAchei('Este link não vale mais. Peça outro à loja.', 'LINK_VENCIDO');
+export const semCodigo = () => conflito('Este código venceu ou já foi usado. Peça outro.', 'SEM_CODIGO');
+export const fechou = () => proibido('Esta página fechou. Abra de novo com um código.', 'SESSAO_VENCIDA');
 
 // ─── Quem faz ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -73,7 +75,7 @@ export async function trilhaDoMes(ex: Executor, tenantId: string, mesId: string)
  * foi mexido e o id. Quem recebeu, o contato e os valores ficam em `pacote_evento`, que só o presidente lê.
  */
 export async function auditar(
-  auditoria: Pick<AuditoriaService, 'registrar'>, tenantId: string, por: QuemFaz, oQue: 'pessoa' | 'contato' | 'ajustes' | 'envio' | 'correcao' | 'link' | 'cobranca' | 'recibo' | 'pergunta' | 'pedido',
+  auditoria: Pick<AuditoriaService, 'registrar'>, tenantId: string, por: QuemFaz, oQue: 'pessoa' | 'contato' | 'ajustes' | 'envio' | 'correcao' | 'link' | 'cobranca' | 'recibo' | 'pergunta' | 'pedido' | 'papel',
   id: string | null = null, detalhe: Record<string, unknown> = {}, origem = 'web',
 ): Promise<void> {
   await auditoria.registrar({
@@ -92,7 +94,11 @@ export const origemDe = (u: Pick<AuthUser, 'origem'>): string => u.origem ?? 'we
 export const naVezDaEmpresa = <T>(db: DrizzleDB, tenantId: string, fn: (tx: Executor) => Promise<T>): Promise<T> =>
   repetirNoImpasse(() =>
     db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pacote:${tenantId}`}), 0)`);
+      await tomarAVez(tx, tenantId);
       return fn(tx);
     }),
   );
+/** A mesma vez, para o papel avulso, que se grava na transação de quem o manda. */
+export const tomarAVez = async (tx: Executor, tenantId: string): Promise<void> => {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pacote:${tenantId}`}), 0)`);
+};

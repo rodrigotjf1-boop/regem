@@ -6,10 +6,12 @@ import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { Dica } from './pecas';
 
-// OS DOIS QUADROS DO ALTO DA EQUIPE: o que pede você, na ordem do servidor (o exame antes vem primeiro), e o que cada função pede, com de onde
-// vem o prazo. Nenhum dos dois muda com o filtro da lista.
+// OS DOIS QUADROS DO ALTO DA EQUIPE: o que pede você, na ordem do servidor (o acidente e depois o exame antes vêm primeiro), e o que cada
+// função pede, com de onde vem o prazo. Nenhum dos dois muda com o filtro da lista.
 
-const ROTULO: Record<PedeVoce['fazer'], string> = { ver: 'Ver', saida: 'Ver', marcar: 'Marcar', grupos: 'Dizer o grupo' };
+const ROTULO: Record<PedeVoce['fazer'], string> = { ver: 'Ver', saida: 'Ver', acidente: 'Ver', marcar: 'Marcar', grupos: 'Dizer o grupo' };
+/** Quem só lê abre a gaveta ou o caso, e não manda nem muda nada. */
+const SO_ABRE = new Set<PedeVoce['fazer']>(['ver', 'saida', 'acidente']);
 const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 
 export function OQuePedeVoce({ d, aoTocar }: { d: Pick<ListaDaEquipe, 'pede' | 'podeGravar'>; aoTocar: (p: PedeVoce) => void }) {
@@ -28,8 +30,7 @@ export function OQuePedeVoce({ d, aoTocar }: { d: Pick<ListaDaEquipe, 'pede' | '
                   {p.fazer === 'marcar' && p.pessoas.length > LIMITES.pessoasNaMensagem && `. Vão ${LIMITES.pessoasNaMensagem} por mensagem, os primeiros a vencer`}
                 </span>
               </div>
-              {/* Quem só lê abre a gaveta, e não manda nem muda nada. */}
-              {(d.podeGravar || p.fazer === 'ver' || p.fazer === 'saida') && (
+              {(d.podeGravar || SO_ABRE.has(p.fazer)) && (
                 <Button type="button" size="sm" variant="outline" className="h-auto min-h-10 whitespace-normal" aria-label={`${ROTULO[p.fazer]}: ${p.titulo}`} onClick={() => aoTocar(p)}>
                   {ROTULO[p.fazer]}
                 </Button>

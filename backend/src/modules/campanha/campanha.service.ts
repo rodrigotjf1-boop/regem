@@ -48,6 +48,7 @@ import { WhatsappNumeroService } from '../whatsapp/whatsapp-numero.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { ClubeService } from '../clube/clube.service';
 import { ClubeSurpresaService } from '../clube/clube-surpresa.service';
+import { segurarPressa, textosDoModelo } from '../saude-trabalho/segurar-pressa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Base pública p/ o link rastreado do clique (redireciona pro link real da campanha).
@@ -373,14 +374,26 @@ export class CampanhaService {
 
   // Pausa/retoma o disparo de uma campanha. Pausada = o worker não a pega (só 'enviando').
   // Não mexe em campanha concluída. Presidente/gerência (RBAC no controller).
-  async pausar(tenantId: string, id: string, pausar: boolean) {
+  async pausar(tenantId: string, id: string, pausar: boolean, atorId: string | null = null) {
     const r: any = await this.db.execute(sql`
-      select status from campanha where id = ${id} and tenant_id = ${tenantId} limit 1`);
+      select status, mensagem, mensagem_b, template_nome, template_idioma, criado_em from campanha where id = ${id} and tenant_id = ${tenantId} limit 1`);
     const atual = (r.rows ?? r)[0];
     if (!atual) throw new BadRequestException('Campanha não encontrada.');
     if (atual.status === 'concluida') throw new BadRequestException('Campanha já concluída.');
+    // Retomar é pôr no ar de novo: o texto que promete pressa na entrega espera o presidente (saúde e segurança, SST-13).
+    const publicada =
+      !pausar && atual.status === 'pausada'
+        ? await segurarPressa(this.db, { tenantId, unidadeId: null, onde: 'campanha', quemId: atorId }, [
+            {
+              deId: id,
+              nome: `Campanha de ${dataNoFuso(new Date(atual.criado_em)).split('-').reverse().join('/')}`,
+              textos: [atual.mensagem, atual.mensagem_b, ...(await textosDoModelo(this.db, tenantId, atual.template_nome, atual.template_idioma))],
+            },
+          ])
+        : null;
     const novo = pausar ? 'pausada' : 'enviando';
     await this.db.execute(sql`update campanha set status = ${novo}, atualizado_em = now() where id = ${id} and tenant_id = ${tenantId}`);
+    await publicada?.();
     return { ok: true, status: novo };
   }
 
@@ -723,6 +736,11 @@ export class CampanhaService {
     const publico = sql`from cliente c ${juntas}
       where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, recuperacaoDias)}`;
 
+    // O texto que promete pressa na entrega espera o presidente (saúde e segurança, SST-13): a última recusa antes de gravar (V86).
+    const publicada = await segurarPressa(this.db, { tenantId, unidadeId, onde: 'campanha', quemId: criadoPor }, [
+      { deId: null, nome: 'Campanha', textos: [mensagem, dto.mensagemB, ...(await textosDoModelo(this.db, tenantId, dto.templateNome, dto.templateIdioma))] },
+    ]);
+
     // PROMO-R1-36: a campanha, a marca da hora habitual, o cupom, os destinatários, o controle e o total numa TRANSAÇÃO só (V118),
     // tudo pelo `tx` (V136). Antes eram gravações soltas: a falha na última (o total) deixava uma campanha "enviando" com total 0
     // e os destinatários pendentes — e o worker mandava; repetir a criação montava a SEGUNDA fila para as mesmas pessoas.
@@ -781,7 +799,10 @@ export class CampanhaService {
         .where(and(eq(campanha.id, camp.id), eq(campanha.tenantId, tenantId)));
       return { criada: { id: camp.id as string, total, cupomCodigo: cupomPedido?.codigo ?? null } };
     });
-    if (feito.criada) return feito.criada;
+    if (feito.criada) {
+      await publicada();
+      return feito.criada;
+    }
     return this.repeticaoDaCriacao(feito.jaCriada ?? null, assinatura);
   }
 

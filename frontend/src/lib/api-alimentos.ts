@@ -8,7 +8,7 @@ import { conferirPacote, conferirTeste, type PacoteDaEntrega, type TesteDoPacote
 import { conferirPrazos, type FonteDoPrazo, type MudancaDoPrazo, type PrazosDaEtiqueta } from './prazo-da-etiqueta';
 
 const semOTextoCru = (e: unknown): never => {
-  throw e instanceof ApiError && e.status >= 500 && !e.code ? new Error('') : e;
+  throw e instanceof ApiError && e.status >= 500 && (!e.code || e.code === 'INTERNAL_ERROR') ? new Error('') : e;
 };
 
 export const apiAlimentos = {

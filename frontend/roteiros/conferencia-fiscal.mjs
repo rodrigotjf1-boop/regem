@@ -132,7 +132,7 @@ async function atender(route, S) {
   if (S.demora[nome]) await dormir(S.demora[nome]);
   if (S.falhas[nome] > 0) {
     S.falhas[nome]--;
-    return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
+    return responder(route, { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500);
   }
   if (S.proibidos[nome]) return responder(route, { statusCode: 403, ...S.proibidos[nome] }, 403);
 
@@ -1114,7 +1114,7 @@ export default async function roteiroConferenciaFiscal({ nav, base, ok, foto, la
     const { page, S } = t;
     const main = page.locator('main');
     let r = await chega(main, ['Não consegui abrir a conferência agora. A emissão das notas não depende dela e continua funcionando.']);
-    ok(r.ok && !espacos(await main.textContent()).includes('Internal server error'), `a falha é dita, sem a frase do servidor (falta: ${r.faltam.join(' | ')})`);
+    ok(r.ok && !espacos(await main.textContent()).includes('Ocorreu um erro interno.'), `a falha é dita, sem a frase do servidor (falta: ${r.faltam.join(' | ')})`);
     ok((await page.locator('#conferencia-titulo').count()) === 0, 'e não vira lista vazia');
     await botao(page, 'Tentar de novo').click();
     r = await chega(main, ['Produtos a conferir', 'Não foi possível carregar a bebida em janeiro.', 'O resto da tela não depende disto.']);

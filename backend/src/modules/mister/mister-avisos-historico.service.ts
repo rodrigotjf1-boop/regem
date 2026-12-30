@@ -46,6 +46,7 @@ const MOTIVO: Record<string, string> = {
   // Segurança dos alimentos (S5): quem mediu, e quem o Atendimento já tinha chamado.
   ja_sabia: 'quem receberia já sabia',
   quem_anotou_ja_sabe: 'quem anotou a novidade já sabia',
+  abriu_o_caso: 'quem abriu o caso já sabia',
 };
 
 export interface PassoDaTrilha {

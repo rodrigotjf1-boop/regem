@@ -191,7 +191,7 @@ export async function conferirAsChamadas({ casos, rotas, dtos, cliente, nomeDoCl
 
 /** Cada código de recusa que os arquivos da tela citam é um que o servidor manda. Devolve quantos achou. */
 export function conferirAsRecusas(telas, servidor) {
-  const daTela = new Set(['AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']);
+  const daTela = new Set(['INTERNAL_ERROR', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS']);
   const codigos = new Set(telas.flatMap((t) => [...ler(t).matchAll(/'([A-Z]{2,}(?:_[A-Z]+)+)'/g)].map((m) => m[1])).filter((x) => !daTela.has(x)));
   for (const code of codigos) assert.ok(new RegExp(`['"]${code}['"]`).test(servidor), `o servidor manda ${code}`);
   return codigos.size;

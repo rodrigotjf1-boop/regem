@@ -14,7 +14,10 @@ export const semTabela = (e: any): boolean => ['42P01', '42703'].includes(e?.cod
 
 export type VistoDaEmpresa = AvisoVisto & { tenantId: string };
 
-/** Os avisos e as marcas destes tipos dos últimos 120 dias. Sem as empresas, de todas. */
+/** O aviso que a volta ainda precisa ver: o aberto, tenha a idade que tiver, e o resolvido dos últimos 120 dias. */
+export const sqlAindaVisto = sql`(situacao = 'aberto' or aberto_em > now() - interval '120 days')`;
+
+/** Os avisos e as marcas destes tipos que ainda contam. Sem as empresas, de todas. */
 export async function avisosVistos(db: DrizzleDB, tipos: readonly string[], empresas: string[] | undefined): Promise<VistoDaEmpresa[]> {
   if (empresas && !empresas.length) return [];
   return linhas(
@@ -22,7 +25,7 @@ export async function avisosVistos(db: DrizzleDB, tipos: readonly string[], empr
       select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, situacao = 'aberto' as aberto, titulo, detalhe,
              coalesce(dados, '{}'::jsonb) as dados, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "abertoEm"
         from mister_aviso
-       where tipo in (${sql.join(tipos.map((t) => sql`${t}`), sql`, `)}) and aberto_em > now() - interval '120 days'
+       where tipo in (${sql.join(tipos.map((t) => sql`${t}`), sql`, `)}) and ${sqlAindaVisto}
          ${empresas ? sql`and tenant_id = any(${`{${empresas.join(',')}}`}::uuid[])` : sql``}`),
   ).map((v) => ({ ...v, unidadeId: v.unidadeId ?? null, detalhe: v.detalhe ?? null, dados: v.dados ?? {} }) as VistoDaEmpresa);
 }

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, handleApiError } from '@/lib/api';
+import { recusaDoTreino, treinoDe } from '@/lib/tarefa-da-maquina';
 import { toast } from '@/lib/toast';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { ImageUpload } from '@/components/ui/image-upload';
+import { TreinoDaMaquina } from './treino-da-maquina';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -63,6 +65,9 @@ export function TarefaModal({
   const [setores, setSetores] = useState<any[]>([]);
   const [funcoes, setFuncoes] = useState<any[]>([]);
   const [responsaveis, setResponsaveis] = useState<any[]>([]);
+  // A máquina da tarefa pede um treino: o motivo de ela estar sem dono e a edição recusada. Fora disso, nulos.
+  const treino = treinoDe(tarefa);
+  const [recusada, setRecusada] = useState<ReturnType<typeof recusaDoTreino>>(null);
 
   useEffect(() => {
     if (modo !== 'editar') return;
@@ -110,23 +115,29 @@ export function TarefaModal({
     }
   }
 
+  const gravarEdicao = (quem: string | null) =>
+    api.editarTarefa(tarefa.id, {
+      titulo: titulo.trim(),
+      horario: horario || null,
+      horarioFim: horarioFim || null,
+      prioridade: prioridade || null,
+      setorId: setorId || null,
+      funcaoId,
+      colaboradorResolvidoId: quem,
+    });
+
   async function salvarEdicao() {
     if (!funcaoId) return toast.error('Selecione a função.');
     setBusy(true);
+    setRecusada(null);
     try {
-      await api.editarTarefa(tarefa.id, {
-        titulo: titulo.trim(),
-        horario: horario || null,
-        horarioFim: horarioFim || null,
-        prioridade: prioridade || null,
-        setorId: setorId || null,
-        funcaoId,
-        colaboradorResolvidoId: colaboradorId || null,
-      });
+      await gravarEdicao(colaboradorId || null);
       toast.success('Tarefa atualizada.');
       onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
+      const semTreino = recusaDoTreino(e);
+      if (semTreino) setRecusada(semTreino);
+      else toast.error(handleApiError(e, 'Não consegui salvar a tarefa agora. Tente de novo.'));
     } finally {
       setBusy(false);
     }
@@ -212,6 +223,17 @@ export function TarefaModal({
           </p>
         )}
 
+        {/* A tarefa da máquina que espera quem tem o treino */}
+        {modo === 'view' && treino && (
+          <TreinoDaMaquina
+            titulo={tarefa.colaboradorId ? 'Quem está com ela não tem o treino em dia' : 'Esta tarefa está sem dono'}
+            treino={treino}
+            podePassar={podeEditar}
+            passar={(p) => api.editarTarefa(tarefa.id, { colaboradorResolvidoId: p.id })}
+            aoPassar={onChanged}
+          />
+        )}
+
         {/* VIEW: ações */}
         {modo === 'view' && (
           <div className="space-y-3">
@@ -222,7 +244,18 @@ export function TarefaModal({
             </div>
             {podeEditar && (
               <div className="flex gap-2 border-t border-border pt-3">
-                <Button type="button" size="sm" variant="ghost" className="flex-1" onClick={() => setModo('editar')}>Editar</Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="flex-1"
+                  onClick={() => {
+                    setRecusada(null);
+                    setModo('editar');
+                  }}
+                >
+                  Editar
+                </Button>
                 <Button type="button" size="sm" variant="ghost" className="flex-1 text-destructive" onClick={() => setModo('excluir')}>Excluir</Button>
               </div>
             )}
@@ -283,8 +316,20 @@ export function TarefaModal({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="er" className="text-xs">Responsável</Label>
-              <Select id="er" value={colaboradorId} onChange={(e) => setColaboradorId(e.target.value)} disabled={!funcaoId}>
+              <Select
+                id="er"
+                value={colaboradorId}
+                onChange={(e) => {
+                  setColaboradorId(e.target.value);
+                  setRecusada(null);
+                }}
+                disabled={!funcaoId}
+              >
                 <option value="">Em aberto</option>
+                {/* Quem está com ela pode ser de outra função (a máquina pede o treino, não a função). */}
+                {tarefa.colaboradorId && tarefa.colaboradorNome && !responsaveis.some((c) => c.id === tarefa.colaboradorId) && (
+                  <option value={tarefa.colaboradorId}>{tarefa.colaboradorNome}</option>
+                )}
                 {responsaveis.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
               </Select>
             </div>
@@ -307,6 +352,17 @@ export function TarefaModal({
                 <option value="baixa">Baixa</option>
               </Select>
             </div>
+            {recusada && (
+              <TreinoDaMaquina
+                key={recusada.texto}
+                titulo="A tarefa não mudou"
+                texto={recusada.texto}
+                treino={recusada}
+                alerta
+                passar={(p) => gravarEdicao(p.id)}
+                aoPassar={onChanged}
+              />
+            )}
             <div className="flex gap-2">
               <Button type="button" className="flex-1" disabled={busy} onClick={salvarEdicao}>
                 {busy ? 'Salvando…' : 'Salvar'}
