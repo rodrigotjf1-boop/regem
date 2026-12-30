@@ -200,7 +200,10 @@ import {
   textoDaConferenciaPelaDevolucao,
   vaiPelaDevolucao,
   semPedidoFeitoPorAqui,
+  MINUTOS_DA_MUDANCA_QUE_ESPERA,
   MOTIVOS_DE_QUEM_ENTRA,
+  type MudancaQueEspera,
+  lerMudancaQueEspera,
   REFAZER_O_QUE_VENCEU,
   type PedidoDeOutroCanal,
 } from './robo-mudanca';
@@ -397,18 +400,33 @@ const AVISO_DO_HORARIO_NO_ITEM =
 const AVISO_DO_HORARIO_NO_PEDIDO =
   'O dia e a hora do pedido não entram na observação do pedido: marque com mexer_no_pedido, acao = agendar e observacao = o dia e a hora, se ainda não marcou.';
 const juntarAvisos = (...avisos: Array<string | null | undefined>): string | null => avisos.filter(Boolean).join(' ') || null;
-/** As mudanças do pedido já feito que esperam ele entrar (`esperarOPedidoEntrar`) — o "sim" e o "deixar como estava" não. */
-const ACOES_QUE_ESPERAM_ENTRAR: readonly string[] = [
-  ...ACOES_DA_MUDANCA.por,
-  ...ACOES_DA_MUDANCA.tirar,
-  ...ACOES_DA_MUDANCA.trocar,
-  ...ACOES_DA_MUDANCA.troco,
-  ...ACOES_DA_MUDANCA.endereco,
-  ...ACOES_DA_MUDANCA.entrega,
-  ...ACOES_DA_MUDANCA.retirada,
-  ...ACOES_DA_MUDANCA.obs,
-  ...ACOES_DA_MUDANCA.forma,
-];
+/**
+ * As mudanças do pedido já feito que esperam ele entrar (`esperarOPedidoEntrar`), com o que cada uma muda — o "sim" e o "deixar como
+ * estava" não esperam. A do endereço e a de virar entrega abrem na hora e esperam depois, com o endereço dito (`enderecoDaMudanca`).
+ */
+const ESPERAM_ENTRAR = {
+  por: 'itens',
+  tirar: 'itens',
+  trocar: 'itens',
+  troco: 'forma',
+  retirada: 'tipo',
+  obs: 'obs',
+  forma: 'forma',
+} as const;
+type QueEspera = keyof typeof ESPERAM_ENTRAR;
+const mudancaQueEsperaEntrar = (acao: string): QueEspera | null =>
+  (Object.keys(ESPERAM_ENTRAR) as QueEspera[]).find((k) => ACOES_DA_MUDANCA[k].includes(acao)) ?? null;
+/** O que o cliente pediu, em palavras: para a IA e para a equipe. */
+function oQueEleQuerMudar(que: QueEspera, dto: any): string {
+  const dito = [dto?.observacao, dto?.quantidade].map((v) => String(v ?? '').trim()).find(Boolean) ?? '';
+  const item = [Number(dto?.quantidade) > 1 ? `${dto.quantidade}x` : '', String(dto?.produto ?? '').trim()].filter(Boolean).join(' ');
+  const comItem = (verbo: string) => `${verbo} ${item || (Number(dto?.linha) > 0 ? `o item ${dto.linha}` : 'um item')}${dto?.observacao ? ` (${String(dto.observacao).trim()})` : ''}`;
+  if (que === 'troco') return dito ? `o troco: ${dito}` : 'mudar o troco';
+  if (que === 'forma') return `a forma de pagar: ${dito}`;
+  if (que === 'obs') return `o recado ao entregador: ${dito}`;
+  if (que === 'retirada') return 'retirar na loja em vez de receber em casa';
+  return comItem(que === 'por' ? 'pôr' : que === 'tirar' ? 'tirar' : 'trocar');
+}
 
 const ACOES = {
   adicionar: ['adicionar', 'incluir', 'add'],
@@ -812,7 +830,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? {
             pedidoFeito: {
               // O "novo" de que o cliente já recebeu "pedido aceito" é "em produção" aqui também (a mesma regra do "cadê meu pedido?").
-              ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.aceiteAvisado ? 'confirmado' : feito.p.status), lerMudanca(c?.mudanca)),
+              ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.aceiteAvisado ? 'confirmado' : feito.p.status), lerMudanca(c?.mudanca), lerMudancaQueEspera(c?.mudanca)),
               pagamento: pagamentoDoPedidoFeito(feito.ped, feito.p),
               // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
               ...(await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped).then((a) => (a ? { acompanhar: a } : {}))),
@@ -1420,13 +1438,18 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const produtos = new Map<string, any>((menu?.produtos ?? []).map((p: any) => [p.id, p]));
     const temLinha = Number(dto?.linha) > 0;
 
-    // Pedida segundos depois de pedir, com o pedido ainda entrando: quem espera é o Regem.
-    if (ACOES_QUE_ESPERAM_ENTRAR.includes(acao)) await this.esperarOPedidoEntrar(ctx);
+    // Pedida segundos depois de pedir, com o pedido ainda entrando: quem espera é o Regem — e, se ele demora, a mudança fica anotada.
+    const queEspera = mudancaQueEsperaEntrar(acao);
+    const entrando = queEspera ? await this.esperarOPedidoEntrar(ctx) : null;
+    if (queEspera && entrando)
+      return this.anotarAMudanca(ctx, entrando, { ferramenta: 'mexer_no_pedido', dto: { ...dto }, sobre: ESPERAM_ENTRAR[queEspera], quer: oQueEleQuerMudar(queEspera, dto) });
+    // O pedido entrou e o cliente repetiu a que estava anotada, antes de a rotina passar: vale a de agora.
+    if (queEspera) await this.tirarAAnotada(ctx, 'mexer_no_pedido', acao);
     // A mudança do pedido JÁ FEITO (PR 3) — ações próprias, para nunca se confundirem com o pedido em montagem.
     if (ACOES_DA_MUDANCA.por.includes(acao)) return this.mudarPedidoFeito(ctx, menu, 'por', dto, produtos);
     if (ACOES_DA_MUDANCA.tirar.includes(acao)) return this.mudarPedidoFeito(ctx, menu, 'tirar', dto, produtos);
     if (ACOES_DA_MUDANCA.trocar.includes(acao)) return this.mudarPedidoFeito(ctx, menu, 'trocar', dto, produtos);
-    if (ACOES_DA_MUDANCA.troco.includes(acao)) return this.trocoDaMudanca(ctx, [dto?.observacao, dto?.quantidade].map((v) => String(v ?? '').trim()).find(Boolean) ?? '');
+    if (ACOES_DA_MUDANCA.troco.includes(acao)) return this.trocoDaMudanca(ctx, menu, [dto?.observacao, dto?.quantidade].map((v) => String(v ?? '').trim()).find(Boolean) ?? '');
     if (ACOES_DA_MUDANCA.endereco.includes(acao)) return this.abrirMudancaDeEndereco(ctx);
     // C9: retirada ↔ entrega depois do pedido feito.
     if (ACOES_DA_MUDANCA.entrega.includes(acao)) return this.abrirMudancaDeEndereco(ctx, { virarEntrega: true });
@@ -1678,30 +1701,193 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   /**
    * A MUDANÇA PEDIDA SEGUNDOS DEPOIS DO PEDIDO (as noites de 26 a 28/12/2026): entre o cliente fechar o pedido e ele poder mudar aqui
    * passam uns 70 segundos (a loja aceita e a situação sobe no ciclo do sync). Em vez de mandar o cliente voltar depois, o Regem espera
-   * o pedido entrar — só o pedido feito há poucos minutos, e nunca além do prazo da resposta (75 s — `TETOS.prazoMs`). Nunca rejeita:
-   * passou da espera, quem responde é a recusa de sempre.
+   * o pedido entrar — só o pedido feito há poucos minutos, e nunca além do prazo da resposta (75 s — `TETOS.prazoMs`). Nunca rejeita.
+   * Devolve o pedido que CONTINUA entrando (passou da espera, ou é o de minutos atrás que a loja ainda não aceitou): a mudança fica
+   * anotada (`anotarAMudanca`). `null`: ele já entrou, ou o motivo é outro — quem responde é a mudança de sempre.
    */
   static ESPERA_DE_ENTRAR = { totalMs: 40_000, cadaMs: 3_000, ateMin: 3 };
-  private async esperarOPedidoEntrar(ctx: Contexto): Promise<void> {
+  private async esperarOPedidoEntrar(ctx: Contexto): Promise<PedidoFeito | null> {
     const { totalMs, cadaMs, ateMin } = RoboPedidoService.ESPERA_DE_ENTRAR;
     const fim = Date.now() + totalMs;
     try {
       const cli = await this.clienteDaConversa(ctx);
-      while (Date.now() + cadaMs <= fim) {
+      for (;;) {
         const [ultimo] = await this.db
           .select({ status: pedidoExterno.status, agora: sql<boolean>`${pedidoExterno.criadoEm} > now() - make_interval(mins => ${ateMin})` })
           .from(pedidoExterno)
           .where(this.pedidosEmAndamentoDaConversa(ctx, cli))
           .orderBy(desc(pedidoExterno.criadoEm))
           .limit(1);
-        if (ultimo?.status !== 'novo' || !ultimo.agora) return;
+        if (ultimo?.status !== 'novo') return null;
         const f = await this.pedidoFeitoDaConversa(ctx, cli);
-        if (!f || !MOTIVOS_DE_QUEM_ENTRA.includes(motivoParaNaoMudar(f.p)?.motivo ?? '')) return;
+        if (!f || !MOTIVOS_DE_QUEM_ENTRA.includes(motivoParaNaoMudar(f.p)?.motivo ?? '')) return null;
+        if (!ultimo.agora || Date.now() + cadaMs > fim) return f.p;
         await new Promise((ok) => setTimeout(ok, cadaMs));
       }
     } catch (e: any) {
       this.logger.warn(`[robo-pedido] a espera do pedido que está entrando parou (${e?.message ?? e})`);
+      return null;
     }
+  }
+
+  /**
+   * O pedido demorou mais que a espera (ERR-2107): a mudança fica guardada na conversa e a rotina a faz quando ele entrar
+   * (`fazerAsMudancasQueEsperavam`). O que não daria nem com o pedido na loja (já pago, a loja desligou) volta com o motivo agora. Uma de
+   * cada vez: a mesma mudança dita de novo substitui a guardada; outra, espera a vez.
+   */
+  private async anotarAMudanca(
+    ctx: Contexto,
+    p: PedidoFeito,
+    o: { ferramenta: MudancaQueEspera['ferramenta']; dto: Record<string, unknown>; sobre: 'itens' | 'endereco' | 'tipo' | 'obs' | 'forma'; quer: string; aberta?: MudancaDoRobo },
+  ) {
+    const nao = motivoParaNaoMudar({ ...p, status: 'confirmado', aceitoNaLoja: false }, null, o.sobre);
+    if (nao) return this.naoMuda(nao);
+    const guardada = lerMudancaQueEspera((await this.carrinhoAberto(ctx))?.mudanca);
+    const mesma = !guardada || guardada.pedidoId !== p.id || (guardada.ferramenta === o.ferramenta && acaoDe(guardada.dto.acao as any) === acaoDe(o.dto.acao as any));
+    if (guardada && !mesma)
+      return this.naoMuda({
+        motivo: 'uma_por_vez',
+        mensagem: `Já está anotado no ${noPedido(p.numero)}: ${guardada.quer}. Assim que o pedido entrar no sistema, a conferência dessa chega aqui; com ela resolvida, o cliente diz a outra mudança e ela é feita na hora.`,
+        chamaEquipe: false,
+      });
+    const espera: MudancaQueEspera = {
+      id: randomUUID(),
+      pedidoId: p.id,
+      numero: p.numero,
+      token: ctx.token,
+      ferramenta: o.ferramenta,
+      dto: o.dto,
+      quer: o.quer,
+      criadaEm: new Date().toISOString(),
+    };
+    const gravou = await this.gravarMudanca(ctx, { ...(o.aberta ?? {}), esperaEntrar: espera }, (a) => !(a?.situacao === 'pedida' && !a.avisada));
+    if (!gravou)
+      return this.naoMuda({
+        motivo: 'uma_por_vez',
+        mensagem: `A mudança anterior do ${noPedido(p.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`,
+        chamaEquipe: false,
+      });
+    return {
+      ok: true,
+      anotada: true,
+      feito: `anotado (${o.quer}): o ${noPedido(p.numero)} ainda está entrando no sistema da loja; quando entrar, o Regem manda a conferência ao cliente sozinho`,
+      orientacao:
+        'Diga ao cliente, numa frase, que você anotou o que ele pediu e que daqui a pouco chega aqui a conferência para ele tocar em "Pode alterar". Não diga que a mudança já foi feita, não peça para ele mandar de novo e não ofereça a equipe.',
+    };
+  }
+
+  /** Tira da conversa a mudança anotada (a mesma, quando dita): gravação condicional pelo id — a rotina que já pegou fica com ela. */
+  private async tirarAAnotada(ctx: Contexto, ferramenta?: MudancaQueEspera['ferramenta'], acao?: string): Promise<MudancaQueEspera | null> {
+    const e = lerMudancaQueEspera((await this.carrinhoAberto(ctx))?.mudanca);
+    if (!e || (ferramenta && (e.ferramenta !== ferramenta || acaoDe(e.dto.acao as any) !== (acao ?? '')))) return null;
+    return (await this.pegarAAnotada(sql`tenant_id = ${ctx.cfg.tenantId}::uuid and telefone_chave = ${ctx.conversa.chave}`, e.id)) ? e : null;
+  }
+
+  /** Quem tira a mudança anotada é quem a faz: uma vez só, também com duas réplicas da API. */
+  private async pegarAAnotada(onde: any, id: string): Promise<boolean> {
+    const r = await this.db.execute(sql`
+      update robo_carrinho set mudanca = nullif(mudanca - 'esperaEntrar', '{}'::jsonb)
+       where ${onde} and mudanca->'esperaEntrar'->>'id' = ${id}
+      returning id`);
+    return linhasDe(r).length > 0;
+  }
+
+  /**
+   * AS MUDANÇAS QUE ESPERAVAM O PEDIDO ENTRAR (ERR-2107; rotina da nuvem — `AvisoDaMudancaProcessor`): o pedido entrou, e o que o
+   * cliente pediu vai pela MESMA ferramenta da conversa — a conferência sai com os botões. O que não deu (o item pronto, a escolha que
+   * falta) e o pedido que não entrou em 20 minutos vão para a equipe, com o que ele quer escrito, e o cliente fica sabendo. Uma vez
+   * só: sai da conversa por gravação condicional ANTES (duas réplicas nunca fazem duas vezes). Até 50 por volta, todas as lojas numa
+   * consulta; quem ainda espera fica fora do `where` (V84): o pedido por entrar, a mudança que está com a loja, e a conferência de
+   * outra mudança aberta há menos de MINUTOS_DA_OUTRA_CONFERENCIA (a nova passaria por cima dela).
+   */
+  static readonly MINUTOS_DA_OUTRA_CONFERENCIA = 3;
+  async fazerAsMudancasQueEsperavam(): Promise<number> {
+    const r: any = await this.db.execute(sql`
+      select c.id as carrinho_id, c.tenant_id, c.telefone, c.telefone_chave, c.cliente_nome, c.mudanca, p.status, p.unidade_id
+        from robo_carrinho c
+        join pedido_externo p
+          on p.tenant_id = c.tenant_id
+         and p.id = (case when c.mudanca->'esperaEntrar'->>'pedidoId' ~ '^[0-9a-fA-F-]{36}$' then (c.mudanca->'esperaEntrar'->>'pedidoId')::uuid end)
+       where c.status = 'aberto'
+         and c.mudanca->'esperaEntrar' is not null
+         and ((c.mudanca->'esperaEntrar'->>'criadaEm')::timestamptz < now() - make_interval(mins => ${MINUTOS_DA_MUDANCA_QUE_ESPERA})
+              or (p.status <> 'novo'
+                  and not (coalesce(c.mudanca->>'situacao', '') = 'pedida' and coalesce(c.mudanca->>'avisada', 'false') <> 'true')
+                  and (c.mudanca->>'id' is null
+                       or coalesce(c.mudanca->>'situacao', '') <> ''
+                       or c.mudanca->'esperaEntrar'->>'ferramenta' = 'definir_entrega'
+                       or (c.mudanca->'esperaEntrar'->>'criadaEm')::timestamptz < now() - make_interval(mins => ${RoboPedidoService.MINUTOS_DA_OUTRA_CONFERENCIA}))))
+       order by c.mudanca->'esperaEntrar'->>'criadaEm'
+       limit 50`);
+    let n = 0;
+    for (const x of linhasDe(r)) {
+      const e = lerMudancaQueEspera(x.mudanca);
+      if (!e) continue;
+      try {
+        const pegou = await this.pegarAAnotada(sql`id = ${x.carrinho_id}::uuid`, e.id);
+        // Outra volta (ou réplica) já fez; ou o pedido acabou no meio: não há mais o que mudar.
+        if (!pegou || ['cancelado', 'concluido', 'entregue'].includes(String(x.status))) continue;
+        // O endereço anotado só vale com a mudança de endereço dele ainda aberta: resolvida na conversa, não há o que fazer.
+        const aberta = lerMudanca(x.mudanca);
+        if (e.ferramenta === 'definir_entrega' && !(aberta?.pedidoId === e.pedidoId && !aberta.situacao && aberta.aguardaEndereco)) continue;
+        n++;
+        const ctx: Contexto = {
+          token: e.token,
+          cfg: await this.cardapio.resolver(e.token),
+          conversa: { tenantId: String(x.tenant_id), telefone: String(x.telefone), chave: String(x.telefone_chave) },
+        };
+        await this.fazerAMudancaQueEsperava(ctx, x, e);
+      } catch (erro: any) {
+        this.logger.error(`a mudança que esperava o pedido entrar (carrinho ${x?.carrinho_id}) falhou: ${erro?.message ?? erro}`);
+      }
+    }
+    return n;
+  }
+
+  private async fazerAMudancaQueEsperava(ctx: Contexto, x: any, e: MudancaQueEspera): Promise<void> {
+    const n = noPedido(e.numero);
+    let feito: any = null;
+    // Com alguém da equipe na conversa, o Regem não fala por cima: a pessoa recebe no caso o que falta fazer.
+    const comAEquipe = await estadoDaPausa(this.db, ctx.cfg.tenantId, ctx.conversa.telefone)
+      .then((s) => s.pausado)
+      .catch(() => false);
+    if (x.status !== 'novo' && !comAEquipe)
+      try {
+        feito = e.ferramenta === 'definir_entrega' ? await this.definirEntrega(ctx, e.dto as any) : await this.mexerNosItens(ctx, e.dto as any);
+      } catch (erro: any) {
+        this.logger.warn(`a mudança anotada do pedido ${e.pedidoId} não saiu: ${erro?.message ?? erro}`);
+      }
+    // A conferência pronta que não saiu: mais uma vez — sem ela, o cliente não sabe que falta o "Pode alterar".
+    if (feito?.ok && !feito.jaMandou && feito.mensagemParaOCliente && !(await this.enviarAoCliente(ctx, String(feito.mensagemParaOCliente), feito.proximo?.opcoes ?? null)))
+      feito = { ok: false, mensagem: 'a conferência da mudança não saiu pelo WhatsApp' };
+    if (feito?.ok) {
+      // A conferência (ou a pergunta do troco) já saiu. O recado de quem já está na rua vai direto ao app do entregador: diz que foi.
+      if (x.status === 'despachado' && ACOES_DA_MUDANCA.obs.includes(acaoDe(e.dto.acao as any)))
+        await this.enviarAoCliente(ctx, `Mandei o seu recado ao entregador do ${n} pelo app.`, null);
+      return;
+    }
+    if (feito?.motivo === 'igual' || feito?.motivo === 'ja_e_retirada') return void (await this.enviarAoCliente(ctx, String(feito.mensagem), null));
+    const motivo =
+      x.status === 'novo'
+        ? `o ${n} não entrou no sistema em ${MINUTOS_DA_MUDANCA_QUE_ESPERA} minutos`
+        : comAEquipe
+          ? `o cliente pediu a mudança antes de o ${n} entrar no sistema, e a conversa já está com a equipe`
+          : String(feito?.mensagem ?? 'a mudança não saiu pelo sistema');
+    if (this.atendimento) {
+      const jaFez = comAEquipe ? 'anotei o que ele quer; a mudança não foi feita' : 'anotei o que ele quer e avisei que a equipe responde por aqui';
+      await this.atendimento.abrirPeloRobo(String(x.tenant_id), x.unidade_id ?? null, {
+        tipo: 'mudanca',
+        cliente: x.cliente_nome ?? undefined,
+        telefone: String(x.telefone),
+        pedidoNumero: e.numero ?? undefined,
+        pedidoId: e.pedidoId,
+        mensagem: `Motivo: ${motivo}\nQuer: ${e.quer}\nJá fiz: ${jaFez}`,
+        resumo: { motivo, quer: e.quer, jaFez, humor: null },
+      });
+    }
+    // O caso aberto acima cala o robô: vale a pausa lida ANTES dele (V83), senão o próprio aviso não sairia.
+    if (!comAEquipe)
+      await this.enviarResumo(ctx, `Não consegui fazer daqui a mudança do ${n} (${e.quer}). Já chamei alguém da equipe da loja, que te responde por aqui 🙋`);
   }
 
   private async pedidoFeitoDaConversa(ctx: Contexto, cli: ClienteDaConversa): Promise<{ p: PedidoFeito; ped: any } | null> {
@@ -1923,9 +2109,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Grava a mudança da conversa no carrinho aberto (cria o carrinho vazio se não houver), com a linha presa — sem subir a
-   * versão do pedido em montagem (o resumo dele continua valendo). `quando`: só grava se a mudança atual deixar.
+   * versão do pedido em montagem (o resumo dele continua valendo). `quando`: só grava se a mudança atual deixar. A que espera o
+   * pedido entrar (ERR-2107) continua guardada ao lado: quem a tira é a rotina, a desistência ou a própria mudança feita na hora.
    */
-  private async gravarMudanca(ctx: Contexto, m: MudancaDoRobo | null, quando?: (atual: MudancaDoRobo | null) => boolean): Promise<boolean> {
+  private async gravarMudanca(ctx: Contexto, m: MudancaDoRobo | { esperaEntrar: MudancaQueEspera } | null, quando?: (atual: MudancaDoRobo | null) => boolean): Promise<boolean> {
     return this.db.transaction(async (tx: any) => {
       await this.vencer(tx, ctx);
       await tx.execute(sql`
@@ -1939,7 +2126,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
            for update`),
       );
       if (!c || (quando && !quando(lerMudanca(c.mudanca)))) return false;
-      await tx.execute(sql`update robo_carrinho set mudanca = ${m ? JSON.stringify(m) : null}::jsonb where id = ${c.id}::uuid`);
+      const espera = lerMudancaQueEspera(c.mudanca);
+      const nova = espera ? { esperaEntrar: espera, ...(m ?? {}) } : m;
+      await tx.execute(sql`update robo_carrinho set mudanca = ${nova ? JSON.stringify(nova) : null}::jsonb where id = ${c.id}::uuid`);
       return true;
     });
   }
@@ -2402,10 +2591,35 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         };
   }
 
+  /**
+   * "TROCO PRA 50" COM O PEDIDO JÁ FEITO (a noite de 29/12/2026, ERR-2106): a IA manda `troco_da_mudanca` — é a ação do troco —, não
+   * havia mudança aberta e a resposta era "pergunte o que o cliente quer mudar"; a cliente ouviu que não dava, e o entregador saiu sem
+   * o troco. O troco dito sozinho É a mudança: o dinheiro com a nota dela, pela mesma conferência da forma de pagar.
+   */
+  private async trocoDoPedidoFeito(ctx: Contexto, menu: any, dito: string) {
+    const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
+    if (!f) return recusa('sem_mudanca', 'Não há mudança de pedido esperando o troco: pergunte o que o cliente quer mudar.');
+    const naPorta = (Array.isArray(f.ped.pagamentos) ? f.ped.pagamentos : []).filter((x: any) => x && !x.prepago);
+    if (naPorta.length > 1)
+      return recusa(
+        'forma',
+        `O ${noPedido(f.p.numero)} é pago em duas formas na entrega: mexer_no_pedido com acao = pedido_pagamento e observacao = as duas partes, com o troco na do dinheiro (ex.: "cartão 30 + dinheiro troco 50").`,
+      );
+    const t = String(dito ?? '').trim();
+    // Sem um valor, só o pedido que já é em dinheiro muda o troco: o "não preciso" de quem paga no cartão não troca a forma dele.
+    if ((!t || semTrocoNoTexto(t)) && !trocoPossivelNaPorta(f.ped))
+      return recusa('sem_mudanca', `O ${noPedido(f.p.numero)} não é pago em dinheiro: não há troco para mudar.`);
+    if (!t) return this.formaDoPedidoFeito(ctx, menu, 'dinheiro');
+    if (semTrocoNoTexto(t)) return this.formaDoPedidoFeito(ctx, menu, 'dinheiro sem troco');
+    const v = valorDoTroco(t);
+    if (v == null) return recusa('troco', 'Não entendi o valor do troco: peça só o número (ex.: 100), ou "não preciso".');
+    return this.formaDoPedidoFeito(ctx, menu, `dinheiro troco ${String(v).replace('.', ',')}`);
+  }
+
   /** O troco da mudança: o valor dito ("100", "não preciso") — ou, sem valor, a pergunta do troco ("Mudar o troco"). */
-  private async trocoDaMudanca(ctx: Contexto, dito: string) {
+  private async trocoDaMudanca(ctx: Contexto, menu: any, dito: string) {
     const m = lerMudanca((await this.carrinhoAberto(ctx))?.mudanca);
-    if (!m || m.situacao) return recusa('sem_mudanca', 'Não há mudança de pedido esperando o troco: pergunte o que o cliente quer mudar.');
+    if (!m || m.situacao) return this.trocoDoPedidoFeito(ctx, menu, dito);
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
     if (!f || f.p.id !== m.pedidoId) return recusa('sem_pedido_feito', 'O pedido dessa mudança não está mais em andamento.', { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA });
     if (m.op.tipo === 'endereco' && !m.op.para) return this.faltaOEndereco(m);
@@ -2806,7 +3020,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const motivo = depoisQueSaiu
       ? motivoDoEnderecoDepoisQueSaiu(f.p)
       : motivoParaNaoMudar(f.p, null, virarEntrega ? 'tipo' : 'endereco');
-    if (motivo) return this.naoMuda(motivo);
+    // O pedido que está entrando (ERR-2107) abre a mudança já: a espera vem depois, com o endereço dito (`enderecoDaMudanca`).
+    if (motivo && !MOTIVOS_DE_QUEM_ENTRA.includes(motivo.motivo)) return this.naoMuda(motivo);
     if (depoisQueSaiu && !this.atendimento)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: `O ${noPedido(f.p.numero)} já saiu para a entrega: a mudança precisa de alguém da equipe.`, chamaEquipe: true });
     const m: MudancaDoRobo = {
@@ -3312,7 +3527,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * antes da conferência (como no pedido). A taxa é a da área nova pela conta do cardápio (`taxaDeEntrega`, com o frete
    * grátis acima de X) — a que o cliente confere e a que se grava (V74). Fora da área ou virar retirada: a equipe.
    */
-  private async enderecoDaMudanca(ctx: Contexto, menu: any, dto: any, m: MudancaDoRobo) {
+  private async enderecoDaMudanca(ctx: Contexto, menu: any, dto: any, m: MudancaDoRobo, jaEsperou = false) {
     const cli = await this.clienteDaConversa(ctx);
     const f = await this.pedidoFeitoDaConversa(ctx, cli);
     if (!f || f.p.id !== m.pedidoId) {
@@ -3331,7 +3546,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // O pedido já saiu (quando o cliente pediu, ou enquanto ele dizia o endereço): o caso urgente para a equipe.
     if (!virarEntrega && (m.depoisQueSaiu || f.p.status === 'despachado')) return this.enderecoDepoisQueSaiu(ctx, menu, dto, m, f, cli);
     const motivo = motivoParaNaoMudar(f.p, null, virarEntrega ? 'tipo' : 'endereco');
-    if (motivo) {
+    // O pedido ainda entrando: o endereço é conferido agora, e a espera vem com ele pronto (abaixo).
+    const entrando = !jaEsperou && MOTIVOS_DE_QUEM_ENTRA.includes(motivo?.motivo ?? '');
+    if (motivo && !entrando) {
       await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
       await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
       return this.naoMuda(motivo);
@@ -3385,6 +3602,18 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         },
       };
     }
+    if (entrando) {
+      const ainda = await this.esperarOPedidoEntrar(ctx);
+      if (!ainda) return this.enderecoDaMudanca(ctx, menu, dto, m, true); // entrou: a conferência de sempre
+      return this.anotarAMudanca(ctx, ainda, {
+        ferramenta: 'definir_entrega',
+        dto: { referencia: e.referencia },
+        sobre: virarEntrega ? 'tipo' : 'endereco',
+        quer: `${virarEntrega ? 'receber em casa, em' : 'entregar em'} ${enderecoCurto(novo)}`,
+        aberta: { ...m, enderecoParcial: novo },
+      });
+    }
+    await this.tirarAAnotada(ctx, 'definir_entrega');
     // A taxa da área nova pela conta do cardápio, sobre os itens do pedido (o frete grátis acima de X vale igual); o frete
     // grátis que o pedido ganhou (cupom ou valor mínimo — a linha "frete" dos descontos) continua valendo no endereço novo.
     const subtotal = r2(Number(f.ped.valorBruto ?? Number(f.ped.total ?? 0) - Number(f.ped.taxaEntrega ?? 0)));
@@ -3557,6 +3786,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   /** "Deixar como estava": a mudança em conferência sai; o pedido fica como estava. */
   private async desistirDaMudanca(ctx: Contexto) {
     const m = lerMudanca((await this.carrinhoAberto(ctx))?.mudanca);
+    // A que estava anotada, esperando o pedido entrar (ERR-2107): sai também — a conferência não chega depois da desistência.
+    const anotada = await this.tirarAAnotada(ctx);
+    if (anotada && (!m || m.situacao)) return { ok: true, feito: `mudança desfeita (${anotada.quer}): o ${noPedido(anotada.numero)} continua como estava` };
     if (!m || m.situacao) return { ok: true, feito: 'não havia mudança esperando: o pedido continua como estava' };
     await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
     // "Deixar como estava": a cozinha segue (mig 517).
@@ -3770,7 +4002,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
              and coalesce(mudanca->>'situacao', '') in (${sql.join(situacoes.map((s) => sql`${s}`), sql`, `)})
            for update
         )
-        update robo_carrinho c set mudanca = null
+        update robo_carrinho c set mudanca = nullif(jsonb_strip_nulls(jsonb_build_object('esperaEntrar', c.mudanca->'esperaEntrar')), '{}'::jsonb)
           from alvo where c.id = alvo.id
         returning alvo.telefone, alvo.mudanca`),
     );
@@ -4527,7 +4759,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const trocoNaMudanca = String(dto?.troco ?? '').trim();
     const semTrocoNaMudanca = dto?.semTroco === true || String(dto?.semTroco ?? '').toLowerCase() === 'true';
     if (mudancaAberta && !mudancaAberta.situacao && mudancaAberta.aguardaTroco && (trocoNaMudanca || semTrocoNaMudanca))
-      return this.trocoDaMudanca(ctx, trocoNaMudanca || 'não preciso');
+      return this.trocoDaMudanca(ctx, menu, trocoNaMudanca || 'não preciso');
     const { oferecidos } = this.tipos(menu);
     const tipo = ((atual?.entrega as any)?.tipo as 'entrega' | 'retirada' | undefined) ?? (oferecidos.length === 1 ? oferecidos[0] : null);
     const antes = (atual?.pagamento as PagamentoDoCarrinho | null) ?? null;

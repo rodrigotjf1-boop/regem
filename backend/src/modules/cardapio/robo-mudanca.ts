@@ -224,6 +224,32 @@ export type MudancaDoRobo = {
   criadaEm: string;
 };
 
+/**
+ * A MUDANÇA QUE ESPERA O PEDIDO ENTRAR (a noite de 29/12/2026, ERR-2107): a cliente pediu o troco 20 segundos depois do pedido, o Regem
+ * esperou os 40 segundos dele, o pedido ainda subia da loja e a mudança se perdeu. Passou da espera, o que ela pediu fica guardado na
+ * conversa (`robo_carrinho.mudanca.esperaEntrar`) e a rotina da nuvem o faz assim que o pedido entra — a conferência chega sozinha.
+ */
+export type MudancaQueEspera = {
+  id: string;
+  pedidoId: string;
+  numero: string | null;
+  /** O cardápio da conversa (o código do link): a rotina monta a conversa por ele. */
+  token: string;
+  ferramenta: 'mexer_no_pedido' | 'definir_entrega';
+  dto: Record<string, unknown>;
+  /** O que o cliente quer, em palavras: para a IA não perder o assunto e para a equipe, se a mudança não der certo. */
+  quer: string;
+  criadaEm: string;
+};
+/** Passou disto e o pedido não entrou: quem vê é a equipe. */
+export const MINUTOS_DA_MUDANCA_QUE_ESPERA = 20;
+export function lerMudancaQueEspera(v: unknown): MudancaQueEspera | null {
+  const e = (v as any)?.esperaEntrar as MudancaQueEspera | undefined;
+  if (!e || typeof e !== 'object' || typeof e.id !== 'string' || typeof e.pedidoId !== 'string' || typeof e.token !== 'string') return null;
+  if (e.ferramenta !== 'mexer_no_pedido' && e.ferramenta !== 'definir_entrega') return null;
+  return e.dto && typeof e.dto === 'object' ? e : null;
+}
+
 export const r2 = (v: number) => Math.round((Number(v) || 0) * 100) / 100;
 const valor = (v: number) => reais(r2(v)) ?? `R$ ${r2(v).toFixed(2).replace('.', ',')}`;
 const qtd = (n: number) => String(Number(n) || 1).replace('.', ',');
@@ -421,8 +447,9 @@ const textoDeQuemEntra = (p: PedidoFeito) =>
   p.aceitoNaLoja
     ? `A loja já aceitou o ${noPedido(p.numero)} e ele está entrando no sistema agora.`
     : `O ${noPedido(p.numero)} está chegando à loja agora.`;
+/** ERR-2107: "podeMudar: false" junto de "chame a ferramenta agora" — a IA ficou com o "não" e disse que não dava para trocar o endereço. */
 const COMO_MUDAR_QUEM_ENTRA =
-  'Se o cliente já disse o que quer mudar (item, troco, forma de pagar, endereço, observação), chame mexer_no_pedido AGORA com a mudança: o sistema espera o pedido entrar e manda a conferência sozinho. Só peça para ele mandar de novo se a ferramenta voltar com este mesmo motivo.';
+  'Dá para mudar: se o cliente já disse o que quer (item, troco, forma de pagar, endereço, observação), chame a ferramenta AGORA com a mudança. O sistema espera o pedido entrar e manda a conferência sozinho; se ele demorar, a mudança fica anotada e a conferência vai depois. Não peça para o cliente mandar de novo.';
 
 /** ERR-1921: o pedido está na loja e a loja está sem sinal (`lojaSemSinal`) — sem hora para voltar: a equipe confere. */
 const naLojaSemSinal = (n: string) =>
@@ -1016,8 +1043,10 @@ export const comAbertura = (abertura: string | null | undefined, texto: string):
 
 /** A mudança da conversa (a coluna jsonb) — o que não tem a forma certa conta como nenhuma. */
 export function lerMudanca(v: unknown): MudancaDoRobo | null {
-  const m = v as MudancaDoRobo | null;
-  if (!m || typeof m !== 'object' || typeof m.id !== 'string' || typeof m.pedidoId !== 'string' || !m.op || typeof (m.op as any).tipo !== 'string') return null;
+  if (!v || typeof v !== 'object') return null;
+  // A que espera o pedido entrar é lida à parte (`lerMudancaQueEspera`): nunca vai junto quando esta é regravada.
+  const { esperaEntrar: _espera, ...m } = v as MudancaDoRobo & { esperaEntrar?: unknown };
+  if (typeof m.id !== 'string' || typeof m.pedidoId !== 'string' || !m.op || typeof (m.op as any).tipo !== 'string') return null;
   return m;
 }
 
@@ -1043,7 +1072,19 @@ function comoMudarSoPondo(p: PedidoFeito) {
 }
 
 /** Como o robô vê o pedido feito (`ver_pedido`): os itens numerados, o que dá para mudar e como pedir a mudança. */
-export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string, m: MudancaDoRobo | null) {
+export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string, m: MudancaDoRobo | null, espera: MudancaQueEspera | null = null) {
+  // O pedido que está entrando agora já aceita a mudança (quem espera é o Regem): o que dá para mudar é o que daria com ele na loja.
+  const entrando = MOTIVOS_DE_QUEM_ENTRA.includes(motivoParaNaoMudar(p)?.motivo ?? '');
+  return {
+    ...visaoDoPedidoNaLoja(entrando ? { ...p, status: 'confirmado', aceitoNaLoja: false } : p, situacaoParaOCliente, m),
+    ...(entrando ? { estaEntrando: `${textoDeQuemEntra(p)} ${COMO_MUDAR_QUEM_ENTRA}` } : {}),
+    ...(espera?.pedidoId === p.id
+      ? { mudancaAnotada: { mudanca: espera.quer, situacao: 'anotada: assim que o pedido entrar no sistema da loja, o Regem manda a conferência sozinho' } }
+      : {}),
+  };
+}
+
+function visaoDoPedidoNaLoja(p: PedidoFeito, situacaoParaOCliente: string, m: MudancaDoRobo | null) {
   const motivo = motivoParaNaoMudar(p);
   const motivoEnd = motivoParaNaoMudar(p, null, 'endereco');
   // C9: a troca entre retirada e entrega tem a regra dela (uma por pedido; pago, agendado e o servidor antigo: a equipe).
@@ -1066,8 +1107,7 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
     total: valor(p.total),
     ...(p.mudancas?.length ? { mudancasDoCliente: p.mudancas } : {}),
     podeMudar: !motivo,
-    ...(motivo ? { motivo: motivo.motivo, mensagem: MOTIVOS_DE_QUEM_ENTRA.includes(motivo.motivo) ? textoDeQuemEntra(p) : motivo.mensagem, chamaEquipe: motivo.chamaEquipe } : {}),
-    ...(motivo && MOTIVOS_DE_QUEM_ENTRA.includes(motivo.motivo) ? { comoMudar: COMO_MUDAR_QUEM_ENTRA } : {}),
+    ...(motivo ? { motivo: motivo.motivo, mensagem: motivo.mensagem, chamaEquipe: motivo.chamaEquipe } : {}),
     ...(motivo
       ? {}
       : p.pagoAntes && p.pagoNoPix && !!p.devolucao?.ligado && !motivoDaBase(p.devolucao, p.numero)

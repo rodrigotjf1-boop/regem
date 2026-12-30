@@ -24,6 +24,12 @@ export class AvisoDaMudancaProcessor {
     if (ehServidorLocal() || this.rodando) return 0;
     this.rodando = true;
     let n = 0;
+    // O que o cliente pediu com o pedido ainda entrando (ERR-2107): entrou → a conferência sai.
+    try {
+      n += await this.robo.fazerAsMudancasQueEsperavam();
+    } catch (e: any) {
+      this.logger.warn(`mudanças que esperavam o pedido entrar: a volta falhou — ${e?.message ?? e}`);
+    }
     try {
       n += await this.robo.avisarDecisoesDasMudancas();
     } catch (e: any) {

@@ -718,23 +718,27 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
     const c = await l.ctx();
     const visao = async () => ((await robo.ver(c)) as any).pedidoFeito;
-    // Sem o aviso do aceite: "está chegando", como antes.
-    expect(await visao()).toMatchObject({ podeMudar: false, motivo: 'chegando', chamaEquipe: false, situacao: 'recebido' });
+    // Sem o aviso do aceite: "está chegando", como antes — e já dá para pedir a mudança (ERR-2107).
+    let v = await visao();
+    expect(v).toMatchObject({ podeMudar: true, situacao: 'recebido' });
+    expect(v.estaEntrando).toContain('está chegando à loja agora');
     // O aviso passou por aqui, mas a loja não tem o servidor ligado: quem aceita é a nuvem, e o pedido ainda não muda.
     await q(`insert into pedido_envio (tenant_id, pedido_id, destino, acao, resultado) values ($1, $2, 'cliente_whatsapp', 'confirmado', 'nao_enviado')`, [
       l.t,
       p.id,
     ]);
     // O que ele ouve de "cadê" é o que já leu no aviso: em produção.
-    expect(await visao()).toMatchObject({ motivo: 'chegando', situacao: 'em produção' });
+    v = await visao();
+    expect(v).toMatchObject({ podeMudar: true, situacao: 'em produção' });
+    expect(v.estaEntrando).toContain('está chegando à loja agora');
     // Com o servidor da loja ligado: aceito lá (qualquer resultado do aviso vale), subindo pelo sync.
     await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.13')`, [l.t, l.u]);
-    const v = await visao();
-    expect(v).toMatchObject({ podeMudar: false, motivo: 'registrando', chamaEquipe: false, situacao: 'em produção' });
-    expect(v.mensagem).toContain('A loja já aceitou o pedido nº 57 e ele está entrando no sistema agora');
-    expect(v.mensagem).not.toMatch(/chegando|não aceita/);
+    v = await visao();
+    expect(v).toMatchObject({ podeMudar: true, situacao: 'em produção' });
+    expect(v.estaEntrando).toContain('A loja já aceitou o pedido nº 57 e ele está entrando no sistema agora');
+    expect(v.estaEntrando).not.toMatch(/chegando|não aceita/);
     const r: any = await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' });
-    expect(r).toMatchObject({ ok: false, motivo: 'registrando', chamaEquipe: false });
+    expect(r).toMatchObject({ ok: true, anotada: true });
     expect(r.opcoes).toBeUndefined();
     expect(await alteracoes(p.id)).toHaveLength(0);
     expect(chamados.filter((x) => x.tenantId === l.t)).toEqual([]);
@@ -760,21 +764,194 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await mudou).toMatchObject({ ok: true });
       expect(ultimo().texto).toContain('Mudança no pedido nº 57');
 
-      // Não entrou no tempo da espera: a recusa de sempre.
+      // Não entrou no tempo da espera: a mudança fica anotada (ERR-2107).
       await robo.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
       await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
       RoboPedidoService.ESPERA_DE_ENTRAR = { totalMs: 500, cadaMs: 150, ateMin: 3 };
-      expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: false, motivo: 'chegando' });
+      expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: true, anotada: true });
 
       // Feito há mais de 3 minutos e ainda "novo" (a loja que aceita à mão): responde na hora, sem segurar o cliente.
       await q(`update pedido_externo set criado_em = now() - interval '4 minutes' where id = $1`, [p.id]);
       RoboPedidoService.ESPERA_DE_ENTRAR = { totalMs: 60_000, cadaMs: 20_000, ateMin: 3 };
       const antes = Date.now();
-      expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: false, motivo: 'chegando' });
+      expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: true, anotada: true });
       expect(Date.now() - antes).toBeLessThan(10_000);
     } finally {
       RoboPedidoService.ESPERA_DE_ENTRAR = { ...esperaDeFabrica, totalMs: 0 };
     }
+  });
+
+  // ── a noite de 29/12/2026 (ERR-2106 e ERR-2107): duas clientes pediram o troco logo depois de pedir. Uma ouviu que não dava porque
+  //    não havia "mudança aberta"; a outra esperou os 40 segundos, o pedido ainda subia da loja, e a mudança se perdeu.
+  const mudancaDe = async (l: Loja) =>
+    (await q(`select mudanca from robo_carrinho where tenant_id = $1 and status = 'aberto'`, [l.t]))[0]?.mudanca ?? null;
+  const casosDe = (l: Loja) => chamados.filter((x) => x.tenantId === l.t);
+
+  it('ERR-2106: "troco pra 50" sozinho, com o pedido já feito, é a mudança do troco; quem paga no cartão não troca a forma sem dizer o valor', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { troco: null }); // R$ 45,00 em dinheiro, sem troco
+    const c = await l.ctx();
+    expect(await robo.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: 'Troco pra 50' })).toMatchObject({ ok: true });
+    expect(l.doCliente()).toHaveLength(1);
+    expect(ultimo().texto).toContain('50,00');
+    expect(ultimo().opcoes).toEqual(['Pode alterar', 'Deixar como estava']);
+    expect(await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' })).toMatchObject({ ok: true });
+    expect((await q(`select troco_para::float8 as troco from pedido_externo where id = $1`, [p.id]))[0].troco).toBe(50);
+    // O que já está assim, o valor que não se lê e a nota que não cobre: cada um com a resposta dele, sem mudar nada.
+    expect(await robo.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '50' })).toMatchObject({ ok: false, motivo: 'igual' });
+    expect(await robo.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: 'uma nota grande' })).toMatchObject({ ok: false, motivo: 'troco' });
+
+    const l2 = await loja();
+    await pedidoAceito(l2, { forma: 'Cartão', pagamentos: [{ rotulo: 'Cartão', valor: 45, prepago: false }] });
+    const c2 = await l2.ctx();
+    expect(await robo.mexerNosItens(c2, { acao: 'troco_da_mudanca', observacao: 'não preciso' })).toMatchObject({ ok: false, motivo: 'sem_mudanca' });
+    expect(l2.doCliente()).toEqual([]);
+    // Sem pedido nenhum: a recusa de sempre.
+    const l3 = await loja();
+    expect(await robo.mexerNosItens(await l3.ctx(), { acao: 'troco_da_mudanca', observacao: '50' })).toMatchObject({ ok: false, motivo: 'sem_mudanca' });
+  });
+
+  it('ERR-2107: o pedido demorou a entrar — a mudança fica anotada e a rotina manda a conferência quando ele entra, uma vez só', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { troco: null, semAviso: true });
+    await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
+    const c = await l.ctx();
+    const r: any = await robo.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '100' });
+    expect(r).toMatchObject({ ok: true, anotada: true });
+    expect(r.orientacao).toContain('anotou');
+    expect(((await robo.ver(c)) as any).pedidoFeito.mudancaAnotada).toMatchObject({ mudanca: 'o troco: 100' });
+    // Ainda entrando: a rotina não mexe. Dita de novo, com outro valor: vale a última.
+    await robo.fazerAsMudancasQueEsperavam();
+    expect(l.doCliente()).toEqual([]);
+    expect(await robo.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '50' })).toMatchObject({ ok: true, anotada: true });
+    // Outra mudança enquanto espera: uma de cada vez, sem perder a primeira.
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: false, motivo: 'uma_por_vez', chamaEquipe: false });
+    expect((await mudancaDe(l)).esperaEntrar.dto.observacao).toBe('50');
+
+    await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
+    await Promise.all([robo.fazerAsMudancasQueEsperavam(), robo.fazerAsMudancasQueEsperavam()]);
+    expect(l.doCliente()).toHaveLength(1);
+    expect(ultimo().texto).toContain('50,00');
+    expect(ultimo().opcoes).toEqual(['Pode alterar', 'Deixar como estava']);
+    expect(await mudancaDe(l)).not.toHaveProperty('esperaEntrar');
+    expect(await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' })).toMatchObject({ ok: true });
+    expect((await q(`select troco_para::float8 as troco from pedido_externo where id = $1`, [p.id]))[0].troco).toBe(50);
+    expect(casosDe(l)).toEqual([]);
+  });
+
+  it('ERR-2107: o endereço dito com o pedido entrando é conferido na hora e fica anotado; entrou, a conferência sai com a taxa da área', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { troco: 100, semAviso: true });
+    await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
+    const c = await l.ctx();
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_endereco' })).toMatchObject({ ok: true, proximo: { campo: 'endereco_da_mudanca' } });
+    // O bairro que a loja não atende é dito já, sem esperar o pedido.
+    expect(await robo.definirEntrega(c, { rua: 'Rua Ipê', numero: '45', bairro: 'Bairro que não existe' })).toMatchObject({ ok: false });
+    // Sem o complemento, pergunta — como no pedido.
+    expect(await robo.definirEntrega(c, { rua: 'Rua Ipê', numero: '45', bairro: 'Jardim América' })).toMatchObject({ proximo: { campo: 'referencia_da_mudanca' } });
+    expect(await robo.definirEntrega(c, { referencia: 'casa azul' })).toMatchObject({ ok: true, anotada: true });
+    expect(l.doCliente()).toEqual([]);
+    await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
+    await robo.fazerAsMudancasQueEsperavam();
+    expect(l.doCliente()).toHaveLength(1);
+    expect(ultimo().texto).toContain('Rua Ipê, 45');
+    expect(ultimo().texto).toContain('Jardim América');
+    expect(await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' })).toMatchObject({ ok: true });
+    expect((await q(`select endereco_rua, endereco_numero, endereco_referencia, taxa_entrega::float8 as taxa from pedido_externo where id = $1`, [p.id]))[0]).toEqual({
+      endereco_rua: 'Rua Ipê',
+      endereco_numero: '45',
+      endereco_referencia: 'casa azul',
+      taxa: 8,
+    });
+  });
+
+  it('ERR-2107: o que a rotina não consegue fazer vai para a equipe, com o que o cliente quer; o cancelado e a desistência saem sem aviso', async () => {
+    const anotar = async (o: { status?: string; velha?: boolean } = {}) => {
+      const l = await loja();
+      const p = await pedidoAceito(l, { troco: 100, semAviso: true });
+      await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
+      const c = await l.ctx();
+      expect(await robo.mexerNosItens(c, { acao: 'pedido_tirar', linha: 2 })).toMatchObject({ ok: true, anotada: true });
+      if (o.status) await q(`update pedido_externo set status = $2 where id = $1`, [p.id, o.status]);
+      if (o.velha) await q(`update robo_carrinho set mudanca = jsonb_set(mudanca, '{esperaEntrar,criadaEm}', to_jsonb(now() - interval '21 minutes')) where tenant_id = $1`, [l.t]);
+      return { l, p, c };
+    };
+    // Não entrou em 20 minutos.
+    const velha = await anotar({ velha: true });
+    // Saiu para a entrega antes de a rotina passar: item não muda mais.
+    const saiu = await anotar({ status: 'despachado' });
+    const cancelada = await anotar({ status: 'cancelado' });
+    const desistiu = await anotar();
+    expect(await robo.mexerNosItens(desistiu.c, { acao: 'desistir_da_mudanca' })).toMatchObject({ ok: true, feito: expect.stringContaining('mudança desfeita') });
+    await q(`update pedido_externo set status = 'confirmado' where id = $1`, [desistiu.p.id]);
+    // Alguém da equipe já está na conversa: o caso recebe o que falta, e o Regem não fala por cima.
+    const comAEquipe = await anotar({ status: 'confirmado' });
+    await q(
+      `insert into robo_pausa (tenant_id, telefone, telefone_chave, ate, motivo) values ($1, $2, $3, now() + interval '1 hour', 'atendente')`,
+      [comAEquipe.l.t, comAEquipe.l.celular, comAEquipe.l.celular.slice(2)],
+    );
+    await robo.fazerAsMudancasQueEsperavam();
+    await robo.fazerAsMudancasQueEsperavam();
+
+    for (const [x, motivo] of [
+      [velha, 'não entrou no sistema em 20 minutos'],
+      [saiu, 'já saiu para a entrega'],
+    ] as const) {
+      expect(casosDe(x.l)).toHaveLength(1);
+      expect(casosDe(x.l)[0]).toMatchObject({ tipo: 'mudanca', pedidoId: x.p.id, pedidoNumero: '57', resumo: { quer: 'tirar o item 2' } });
+      expect(casosDe(x.l)[0].resumo.motivo).toContain(motivo);
+      expect(x.l.doCliente()).toHaveLength(1);
+      expect(x.l.doCliente()[0].texto).toContain('Já chamei alguém da equipe');
+    }
+    for (const x of [cancelada, desistiu]) {
+      expect(casosDe(x.l)).toEqual([]);
+      expect(x.l.doCliente()).toEqual([]);
+      expect(await mudancaDe(x.l)).toBeNull();
+    }
+    expect(comAEquipe.l.doCliente()).toEqual([]);
+    expect(casosDe(comAEquipe.l)).toHaveLength(1);
+    expect(casosDe(comAEquipe.l)[0].resumo.motivo).toContain('a conversa já está com a equipe');
+
+    // Com o atendimento de verdade, o caso cala o robô — e o cliente fica sabendo assim mesmo (V83).
+    const deVerdade = await anotar({ status: 'despachado' });
+    await roboComEquipe.fazerAsMudancasQueEsperavam();
+    expect(await q(`select tipo, status, pedido_id from atendimento_chamado where tenant_id = $1`, [deVerdade.l.t])).toEqual([
+      { tipo: 'mudanca', status: 'aberto', pedido_id: deVerdade.p.id },
+    ]);
+    expect(deVerdade.l.doCliente()).toHaveLength(1);
+    expect(deVerdade.l.doCliente()[0].texto).toContain('Já chamei alguém da equipe');
+  });
+
+  it('ERR-2107: a mudança nova não apaga a anotada; o pedido entrou e o cliente repetiu — vale a de agora, uma conferência só', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { troco: 100, semAviso: true });
+    await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
+    const c = await l.ctx();
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: true, anotada: true });
+    // Abre a do endereço enquanto espera: a da água continua guardada.
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_endereco' })).toMatchObject({ ok: true });
+    expect((await mudancaDe(l)).esperaEntrar.dto.produto).toBe('agua');
+    // O pedido entra; a conferência aberta há pouco segura a rotina (a nova passaria por cima dela).
+    await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
+    await robo.fazerAsMudancasQueEsperavam();
+    expect(l.doCliente()).toEqual([]);
+    // O cliente repete a da água: vale a de agora, e a guardada sai.
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: true });
+    expect(l.doCliente()).toHaveLength(1);
+    expect(await mudancaDe(l)).not.toHaveProperty('esperaEntrar');
+    await robo.fazerAsMudancasQueEsperavam();
+    expect(l.doCliente()).toHaveLength(1);
+  });
+
+  it('ERR-2107: o que não daria nem com o pedido na loja volta com o motivo na hora, sem prometer', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { pagamentos: [{ rotulo: 'Pix', valor: 45, prepago: true }], pagoOnline: true, semAviso: true });
+    await q(`update pedido_externo set status = 'novo', pago = true where id = $1`, [p.id]);
+    const c = await l.ctx();
+    const r: any = await robo.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '50' });
+    expect(r.ok).toBe(false);
+    expect(r).not.toHaveProperty('anotada');
+    expect(await mudancaDe(l)).toBeNull();
   });
 
   // A noite de 27/12/2026: a Coca entrou, o total subiu, e o atendente voltou atrás porque a lista de itens ainda não a mostrava.
@@ -811,7 +988,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     const visao = async () => ((await robo.ver(c)) as any).pedidoFeito;
     // A marca de uma loja que não tem (mais) servidor não vale nada: quem aceita é a nuvem.
     await envio('servidor_da_loja', 'na_loja');
-    expect(await visao()).toMatchObject({ motivo: 'chegando', chamaEquipe: false });
+    expect((await visao()).estaEntrando).toContain('está chegando à loja agora');
     await q(
       `insert into equipamento (tenant_id, unidade_id, nome, tipo, token, ativo, last_push_ts) values ($1,$2,'Servidor da loja','servidor_local',$3,true, now() - interval '1 hour')`,
       [l.t, l.u, randomUUID()],
@@ -826,7 +1003,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     expect(await visao()).toMatchObject({ motivo: 'loja_sem_sinal', situacao: 'em produção' });
     // O sinal volta: é o aceite da loja subindo (ERR-1909); e, com ele aqui, muda.
     await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.22')`, [l.t, l.u]);
-    expect(await visao()).toMatchObject({ motivo: 'registrando', chamaEquipe: false, situacao: 'em produção' });
+    const entrando = await visao();
+    expect(entrando).toMatchObject({ podeMudar: true, situacao: 'em produção' });
+    expect(entrando.estaEntrando).toContain('está entrando no sistema agora');
     await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
     expect(await visao()).toMatchObject({ podeMudar: true, situacao: 'em produção' });
   });

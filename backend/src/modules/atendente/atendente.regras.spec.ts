@@ -1391,6 +1391,23 @@ describe('a 21ª rodada (.f78): o link de acompanhar (C2, C16), "amanhã" não �
     );
   });
 
+  it('ERR-2104 (a noite de 29/12/2026): "se quiser acompanhar, me avise que eu te mando o link" é de acompanhar — nunca leva o do cardápio', () => {
+    const cardapio = 'https://app.dmsregem.com/c/loja-de-teste';
+    const pedido = 'https://app.dmsregem.com/r/xyz';
+    for (const t of [
+      'Se quiser acompanhar, me avise que eu te mando o link.',
+      'Quer acompanhar? É só abrir o link 👇',
+      'Quando quiser acompanhar: é só pedir o link 👇',
+      'Dá para acompanhar por aqui, no link 👇',
+    ]) {
+      expect(porOLinkAnunciado(t, cardapio, null)).not.toContain(cardapio);
+      expect(porOLinkAnunciado(t, cardapio, pedido)).not.toContain(cardapio);
+    }
+    // O que se come junto continua sendo de pedir.
+    const batata = 'Quer uma batata para acompanhar o lanche? Escolha pelo link 👇';
+    expect(porOLinkAnunciado(batata, cardapio, null)).toContain(cardapio);
+  });
+
   it('C18 da rodada de 25/12 (ERR-1984): "pelo link você vê a situação do pedido" é de acompanhar — o do cardápio não é buscado nem entra', () => {
     const c18 = 'Enquanto isso, pelo link você vê a situação do pedido. Como a chuva deixou a pista molhada, a entrega está levando um pouco mais.';
     expect(anunciaLinkDoCardapioSemEndereco(c18)).toBe(false);
