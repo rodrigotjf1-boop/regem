@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { inflateRawSync, inflateSync } from 'node:zlib';
 import { HttpException } from '@nestjs/common';
 import { Pool } from 'pg';
@@ -6,6 +8,9 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { ClienteService } from './cliente.service';
 import { juntarNaGravacao } from '../../common/juntar-na-gravacao';
+import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
+import { CODIGO_NA_CONVERSA, MUITOS_CODIGOS, TEXTO_DO_PEDIDO, pedeOCodigoDeEntrada, textoDoCodigoDeEntrada } from './codigo-de-entrada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -277,5 +282,215 @@ descrever('código do cliente: o teto vale com pedidos em paralelo (B-02, Postgr
     expect(await otps(tel)).toEqual([antes]);
     // outro telefone não é afetado
     await expect(svc.enviarOtp(TOKEN, telefoneNovo())).resolves.toMatchObject({ ok: true });
+  });
+});
+
+describe('o pedido do código pela conversa: só o de "Minha conta" (ERR-2115)', () => {
+  it('a mensagem do botão e a mesma coisa dita com as palavras do cliente', () => {
+    for (const t of [
+      TEXTO_DO_PEDIDO,
+      'quero o codigo pra entrar na minha conta',
+      'Não chegou o código da minha conta',
+      'oi, não recebi o código para entrar no cardápio',
+      'me manda o CÓDIGO pra entrar na conta de vocês',
+    ])
+      expect([t, pedeOCodigoDeEntrada(t)]).toEqual([t, true]);
+  });
+
+  it('o código da entrega, o da portaria, o cupom, o Pix e quem não pediu código nenhum seguem ao atendente', () => {
+    for (const t of [
+      '',
+      null,
+      'qual o código de entrega?',
+      'o código para entrar no prédio é 1234',
+      'o entregador pediu o código, está na minha conta?',
+      'tem código de desconto na minha conta?',
+      'manda o código do pix da minha conta',
+      'recebi um código para entrar na minha conta e não pedi código nenhum',
+      'não fui eu que pedi o código da minha conta',
+      'quero ver os pedidos da minha conta',
+      'código 4821',
+      `${'oi '.repeat(60)}código da minha conta`,
+    ])
+      expect([t, pedeOCodigoDeEntrada(t)]).toEqual([t, false]);
+  });
+
+  it('a mensagem do código diz para que serve, e o nome da loja não muda o formato dela', () => {
+    expect(textoDoCodigoDeEntrada('123456', 'Loja *Centro*\nSul')).toBe(
+      'Seu código para entrar em *Minha conta*, no cardápio Loja Centro Sul:\n\n*123456*\n\nEle vale por 5 minutos. Volte à página do cardápio e digite o código lá. Não passe este número para ninguém, nem para a loja.',
+    );
+    expect(textoDoCodigoDeEntrada('123456', null)).toContain('no cardápio da loja:');
+  });
+});
+
+descrever('o código de entrada na loja da API oficial (ERR-2115, Postgres real)', () => {
+  let pool: Pool;
+  let svc: ClienteService;
+  let zap: WhatsappCloudService;
+  const T = randomUUID();
+  const QR = randomUUID();
+  const TOKEN = `teste-oficial-${randomUUID()}`;
+  const TOKEN_QR = `teste-qr-${randomUUID()}`;
+  const FONE = `ph-${randomUUID().slice(0, 12)}`;
+  const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
+  const antes = { cliente: process.env.CLIENTE_TOKEN_SECRET, zap: process.env.WA_CLOUD_TOKEN, n8n: process.env.OTP_WEBHOOK_URL, fetch: globalThis.fetch };
+  /** O que saiu à Meta, e o que ia ao n8n (o número antigo). */
+  const naMeta: { para: string; texto: string }[] = [];
+  const noN8n: any[] = [];
+  let aMetaRecusa = false;
+  let seq = 0;
+  /** O número como a tela manda (com o nono dígito) e como o WhatsApp o entrega (com o 55 e, em muitos celulares, sem o nove). */
+  const pessoa = () => {
+    const fim = String(1000 + seq++);
+    return { tel: `2197001${fim}`, wa: `55217001${fim}` };
+  };
+  const escreveu = (wa: string, horas: number, t = T) =>
+    q(`insert into whatsapp_mensagem (tenant_id, telefone, direcao, texto, criado_em) values ($1,$2,'entrada','oi', now() - make_interval(mins => $3))`, [t, wa, Math.round(horas * 60)]);
+  const conversa = (wa: string) => q(`select direcao, texto from whatsapp_mensagem where tenant_id = $1 and telefone = $2 order by criado_em, id`, [T, wa]);
+  const codigos = (tel: string) => q(`select id from cliente_otp where tenant_id = $1 and telefone = $2`, [T, tel]);
+  const doTexto = (texto: string) => /\*(\d{6})\*/.exec(texto)?.[1] ?? '';
+  const chega = (wa: string, texto: string, id = `wamid.${randomUUID()}`) =>
+    zap.processar({
+      entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: FONE }, contacts: [{ wa_id: wa, profile: { name: 'Ana' } }], messages: [{ from: wa, id, type: 'text', text: { body: texto } }] } }] }],
+    });
+
+  beforeAll(async () => {
+    process.env.CLIENTE_TOKEN_SECRET ??= `teste-${randomUUID()}`;
+    process.env.WA_CLOUD_TOKEN = 'token-de-teste';
+    process.env.OTP_WEBHOOK_URL = 'https://n8n.exemplo.com/webhook/regem';
+    globalThis.fetch = (async (_url: any, init: any) => {
+      const corpo = JSON.parse(String(init?.body ?? '{}'));
+      if (corpo.type !== 'text') return new Response('{}', { status: 200 }); // o "digitando"
+      if (aMetaRecusa) return new Response('{"error":{"code":131047}}', { status: 400 });
+      naMeta.push({ para: corpo.to, texto: corpo.text.body });
+      return new Response(JSON.stringify({ messages: [{ id: `wamid.saida.${randomUUID()}` }] }), { status: 200 });
+    }) as any;
+    pool = new Pool({ connectionString: URL_PG, max: 10 });
+    const db = drizzle(pool, { schema }) as any;
+    // As conversas são só da nuvem: o banco do CI é o de uma loja.
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(join(__dirname, '../../../../database/migrations/215_whatsapp_mensagem.sql'), 'utf8'))));
+    zap = new WhatsappCloudService(db);
+    svc = new ClienteService(db, {} as any, { registrar: async () => {} } as any, undefined, undefined, undefined, zap);
+    (svc as any).dispararWebhook = async (_url: string, corpo: any) => (noN8n.push(corpo), true);
+    await q(`insert into empresa (id, nome) values ($1,'teste código oficial'), ($2,'teste código por QR')`, [T, QR]);
+    // O robô desligado: o código não depende dele.
+    await q(
+      `insert into cardapio_config (tenant_id, token, ativo, provedor, wa_cloud_phone_id, wa_cloud_numero, nome_publico, robo_ativo)
+       values ($1,$2,true,'cloud',$3,'+55 21 5555-0100','Loja Exemplo',false), ($4,$5,true,'evolution',null,null,'Loja por QR',false)`,
+      [T, TOKEN, FONE, QR, TOKEN_QR],
+    );
+  });
+  beforeEach(() => {
+    naMeta.length = 0;
+    noN8n.length = 0;
+    aMetaRecusa = false;
+  });
+  afterAll(async () => {
+    globalThis.fetch = antes.fetch;
+    for (const [k, v] of [['CLIENTE_TOKEN_SECRET', antes.cliente], ['WA_CLOUD_TOKEN', antes.zap], ['OTP_WEBHOOK_URL', antes.n8n]] as const)
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    if (!pool) return;
+    for (const tabela of ['whatsapp_mensagem', 'atendimento_chamado', 'cliente_otp', 'cliente', 'cardapio_config'])
+      await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [[T, QR]]).catch(() => {});
+    await q(`delete from empresa where id = any($1::uuid[])`, [[T, QR]]).catch(() => {});
+    await pool.end();
+  });
+
+  it('quem escreveu para a loja nas últimas 24 h recebe na conversa, pelo número oficial, e o código abre a conta', async () => {
+    const { tel, wa } = pessoa();
+    await escreveu(wa, 23);
+    const r = await svc.enviarOtp(TOKEN, tel);
+    expect(r).toMatchObject({ ok: true, enviado: true });
+    expect(naMeta).toEqual([{ para: wa, texto: textoDoCodigoDeEntrada(doTexto(naMeta[0].texto), 'Loja Exemplo') }]);
+    expect(noN8n).toEqual([]);
+    // a equipe e o atendente leem a conversa: ela diz que o código foi, sem o número
+    expect(await conversa(wa)).toEqual([{ direcao: 'entrada', texto: 'oi' }, { direcao: 'saida', texto: CODIGO_NA_CONVERSA }]);
+    const entrou: any = await svc.confirmarOtp(TOKEN, { telefone: tel, codigo: doTexto(naMeta[0].texto), nome: 'Ana' });
+    expect(entrou.cliente).toMatchObject({ nome: 'Ana', telefone: tel });
+  });
+
+  it('quem não escreveu nas últimas 24 h não recebe nada, e a tela ganha o link com o pedido escrito — nunca "enviado"', async () => {
+    const { tel, wa } = pessoa();
+    await escreveu(wa, 24.1);
+    for (const numero of [tel, pessoa().tel]) {
+      const r = await svc.enviarOtp(TOKEN, numero);
+      expect(r).toEqual({ ok: true, enviado: false, pelaConversa: { url: `https://wa.me/552155550100?text=${encodeURIComponent(TEXTO_DO_PEDIDO)}` } });
+      expect(await codigos(numero)).toHaveLength(0);
+    }
+    expect(naMeta).toEqual([]);
+    expect(noN8n).toEqual([]);
+  });
+
+  it('a Meta recusou: a tela não diz que foi, e o código que não saiu não segura o próximo pedido', async () => {
+    const { tel, wa } = pessoa();
+    await escreveu(wa, 1);
+    aMetaRecusa = true;
+    expect(await svc.enviarOtp(TOKEN, tel)).toMatchObject({ enviado: false, pelaConversa: { url: expect.stringContaining('wa.me/') } });
+    expect(await codigos(tel)).toHaveLength(0);
+    aMetaRecusa = false;
+    expect(await svc.enviarOtp(TOKEN, tel)).toMatchObject({ enviado: true });
+    expect(naMeta).toHaveLength(1);
+  });
+
+  it('o pedido pela conversa: o código volta na resposta com o robô desligado, não vira caso, e abre a conta do número com o nono dígito', async () => {
+    const { tel, wa } = pessoa();
+    await chega(wa, TEXTO_DO_PEDIDO);
+    expect(naMeta.map((m) => m.para)).toEqual([wa]);
+    const primeiro = doTexto(naMeta[0].texto);
+    // Pediu de novo no mesmo minuto (o de antes pode não ter chegado): vai outro, e só o último vale.
+    await chega(wa, 'não chegou o código da minha conta');
+    const segundo = doTexto(naMeta[1].texto);
+    expect(await codigos(tel)).toHaveLength(1);
+    if (primeiro !== segundo) await expect(svc.confirmarOtp(TOKEN, { telefone: tel, codigo: primeiro, nome: 'Bia' })).rejects.toThrow('Código incorreto.');
+    // A tela, com o código recém-mandado: não troca o que já foi.
+    expect(await svc.enviarOtp(TOKEN, tel)).toMatchObject({ enviado: true });
+    expect(naMeta).toHaveLength(2);
+    const entrou: any = await svc.confirmarOtp(TOKEN, { telefone: tel, codigo: segundo, nome: 'Bia' });
+    expect(entrou.cliente).toMatchObject({ nome: 'Bia', telefone: tel });
+    expect((await conversa(wa)).filter((m) => m.direcao === 'saida').map((m) => m.texto)).toEqual([CODIGO_NA_CONVERSA, CODIGO_NA_CONVERSA]);
+    expect(await q(`select 1 from atendimento_chamado where tenant_id = $1`, [T])).toHaveLength(0);
+  });
+
+  it('a mesma mensagem entregue duas vezes pela Meta manda um código só', async () => {
+    const { wa } = pessoa();
+    const id = `wamid.${randomUUID()}`;
+    await chega(wa, TEXTO_DO_PEDIDO, id);
+    await chega(wa, TEXTO_DO_PEDIDO, id);
+    expect(naMeta).toHaveLength(1);
+  });
+
+  it('a mensagem que só parece com o pedido não gera código', async () => {
+    const { tel, wa } = pessoa();
+    await chega(wa, 'qual o código de entrega do meu pedido?');
+    expect(naMeta.filter((m) => doTexto(m.texto))).toHaveLength(0);
+    expect(await codigos(tel)).toHaveLength(0);
+  });
+
+  it('o código mandado a um número não abre a conta de outro', async () => {
+    const [a, b] = [pessoa(), pessoa()];
+    await chega(a.wa, TEXTO_DO_PEDIDO);
+    await expect(svc.confirmarOtp(TOKEN, { telefone: b.tel, codigo: doTexto(naMeta[0].texto), nome: 'Caio' })).rejects.toThrow('Código expirado. Peça um novo.');
+  });
+
+  it('o sexto pedido pela conversa em 15 minutos não gera código', async () => {
+    const { tel, wa } = pessoa();
+    for (let i = 0; i < 6; i++) await chega(wa, TEXTO_DO_PEDIDO);
+    expect(naMeta.filter((m) => doTexto(m.texto))).toHaveLength(5);
+    expect(naMeta[5]).toEqual({ para: wa, texto: MUITOS_CODIGOS });
+    expect(await codigos(tel)).toHaveLength(1);
+  });
+
+  it('nada da loja da API oficial vai ao n8n; a loja por QR Code segue como sempre', async () => {
+    expect(await svc.enviarEventoWebhook(T, { evento: 'rastreio', telefone: '21970019999' })).toBe(false);
+    expect(await svc.testarWebhook(T)).toMatchObject({ configurado: false, msg: expect.stringContaining('API oficial') });
+    expect(noN8n).toEqual([]);
+    const { tel } = pessoa();
+    const r: any = await svc.enviarOtp(TOKEN_QR, tel);
+    expect(r).toMatchObject({ ok: true, enviado: true });
+    expect(r.pelaConversa).toBeUndefined();
+    expect(noN8n).toEqual([{ evento: 'otp', telefone: tel, telefoneWhatsapp: `55${tel}`, codigo: expect.stringMatching(/^\d{6}$/), loja: 'Loja por QR', tenantId: QR }]);
+    expect(await svc.enviarEventoWebhook(QR, { evento: 'rastreio', telefone: tel })).toBe(true);
+    expect(naMeta).toEqual([]);
   });
 });

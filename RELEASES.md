@@ -22,6 +22,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O código de "Minha conta" pelo número oficial do WhatsApp, com o botão para pedir (pedido do dono, 30/12; sem migration; ERR-2115) — depois do
+  `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, e a loja não instala nada, nem `.zip` nem `.exe`.** O cardápio online e o WhatsApp
+  oficial moram na nuvem. Na loja que já usa a API oficial, nada mais sai pelo número antigo (o do n8n); a loja da conexão por QR Code segue igual.
+
 - **O aplicativo não finaliza mais a entrega que a loja ainda tem de receber (pergunta do dono, 30/12; sem migration; ERR-2110) — depois do `.exe` 1.30.24.**
   **Da nuvem, vale com o deploy do merge:** (1) quando o iFood, a Anota AI, a 99 ou o Cardápio Web dá a entrega por terminada e o cliente pagava na porta, o pedido fica
   "Entregue · conferir" até o atendente finalizar com a forma, e o caixa de entregas não fecha sem ele. O pago, o sem custo e o que o entregador do aplicativo levou seguem finalizando

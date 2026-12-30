@@ -677,7 +677,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 <!-- ============ 6. NO CARDÁPIO ============ -->
 <section class="vista" id="v-cardapio" aria-labelledby="t-card">
-  <div class="cartao"><h1 id="t-card">No cardápio Regem, para o cliente identificado</h1><p class="sub">Da esquerda para a direita: a entrada com o telefone e as três escolhas (proposta do dono, 19/11); o começo do cardápio com o "Seu de sempre" e o "Você viu"; as perguntas depois do pedido; e o Perfil com o que a loja sabe e as escolhas de privacidade.</p></div>
+  <div class="cartao"><h1 id="t-card">No cardápio Regem, para o cliente identificado</h1><p class="sub">Da esquerda para a direita: a entrada com o telefone e as três escolhas (proposta do dono, 19/11); o código pelo WhatsApp da loja; o começo do cardápio com o "Seu de sempre" e o "Você viu"; as perguntas depois do pedido; e o Perfil com o que a loja sabe e as escolhas de privacidade.</p></div>
   <div class="celulares">
     <div class="cel" aria-label="Entrar com o telefone">
       <div class="cel-topo"><b>Entrar para pedir</b><br><span class="mini">Brasa Burger · leva 10 segundos</span></div>
@@ -694,6 +694,19 @@ button,input,select,textarea{font:inherit;color:inherit}
         <button class="btn igual" type="button" data-fecha data-toast="Escolhas salvas com o texto mostrado, a data e a origem">Continuar sem marcar</button>
         <p class="mini sub">Os dois botões têm o mesmo destaque, e as caixas nunca vêm marcadas (ANPD, Guia de Cookies). "Aceitar as três" marca as caixas na sua frente antes de seguir.</p>
       </form>
+    </div>
+    <div class="cel" aria-label="O código pelo WhatsApp da loja">
+      <div class="cel-topo"><b>Entre com o seu WhatsApp</b><br><span class="mini">Sua conta</span></div>
+      <div class="cel-corpo">
+        <p class="peq">Falta um passo: peça o código pelo WhatsApp da loja, do número <b>(21) 98765-4412</b>. A mensagem já vai escrita, é só enviar. O código chega na resposta.</p>
+        <button class="btn pri" style="width:100%;white-space:normal" type="button" data-fecha data-toast="Abre o WhatsApp da loja com a mensagem escrita: Quero o código para entrar na minha conta do cardápio.">Pedir o código no WhatsApp</button>
+        <label for="cel-cod-nome" class="sec-cel">Seu nome</label>
+        <input id="cel-cod-nome" class="cel-input" type="text" value="Ana" autocomplete="name">
+        <label for="cel-cod" class="sec-cel">Código de 6 dígitos</label>
+        <input id="cel-cod" class="cel-input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="000000">
+        <button class="btn igual" type="button">Confirmar</button>
+        <p class="mini sub">Desde 30/12/2026, na loja que usa o WhatsApp oficial: quem falou com a loja nas últimas 24 horas recebe o código direto na conversa e vê "Enviamos um código para (21) 98765-4412", com "Não chegou? Peça pelo WhatsApp da loja". Os outros pedem por este botão, que não custa nada à loja. "Confirmar" ganha o destaque quando o código é digitado.</p>
+      </div>
     </div>
     <div class="cel" aria-label="Cardápio">
       <div class="cel-topo"><b>Brasa Burger</b><br><span class="mini">Aberto até 02h · entrega em 35–45 min</span></div>

@@ -174,6 +174,10 @@ function Entrar({ token, onEntrou }: { token: string; onEntrou: () => void | Pro
   const [nome, setNome] = useState('');
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
+  // O código já foi (na conversa aberta com a loja) ou é o cliente quem pede, pelo link que abre o WhatsApp dela com a mensagem
+  // escrita: a loja da API oficial não começa conversa sem modelo pago da Meta.
+  const [envio, setEnvio] = useState<{ saiu: boolean; url: string | null }>({ saiu: true, url: null });
+  const pedir = !envio.saiu && !!envio.url;
   // As escolhas da entrada (perfil do cliente, F1c): o token novo, os textos que o servidor grava e as promoções do Perfil.
   const [escolhas, setEscolhas] = useState<{
     clienteToken: string;
@@ -211,8 +215,10 @@ function Entrar({ token, onEntrou }: { token: string; onEntrou: () => void | Pro
     setErro('');
     try {
       const r: any = await api.clienteOtpEnviar(token, telefone);
+      const url: string | null = r?.pelaConversa?.url ?? null;
+      setEnvio({ saiu: !!r?.enviado, url });
       setEtapa('codigo');
-      if (!r?.enviado) setErro('Código gerado (envio por WhatsApp ainda não configurado).');
+      if (!r?.enviado && !url) setErro('Não deu para mandar o código agora. Tente de novo em alguns minutos.');
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao enviar o código');
     } finally {
@@ -262,7 +268,7 @@ function Entrar({ token, onEntrou }: { token: string; onEntrou: () => void | Pro
       <h3 className="c-h">Entre com o seu WhatsApp</h3>
       {etapa === 'telefone' ? (
         <>
-          <p className="c-sub">Enviamos um código pelo WhatsApp. Com ele você vê seus pedidos, endereços e benefícios.</p>
+          <p className="c-sub">Você entra com um código que chega pelo WhatsApp. Com ele você vê seus pedidos, endereços e benefícios.</p>
           <div className="c-f">
             <label htmlFor="lp-otp-tel">WhatsApp com DDD</label>
             <input id="lp-otp-tel" className="c-in" inputMode="tel" autoComplete="tel" placeholder="(21) 9 0000-0000" value={telefone} onChange={(e) => setTelefone(e.target.value)} />
@@ -275,9 +281,22 @@ function Entrar({ token, onEntrou }: { token: string; onEntrou: () => void | Pro
         </>
       ) : (
         <>
-          <p className="c-sub">
-            Enviamos um código para <b>{telefone}</b>.
-          </p>
+          {pedir ? (
+            <>
+              <p className="c-sub">
+                Falta um passo: peça o código pelo WhatsApp da loja, do número <b>{telefone}</b>. A mensagem já vai escrita, é só enviar. O código chega na resposta.
+              </p>
+              <a className="p-btn c" href={envio.url!} target="_blank" rel="noreferrer">
+                Pedir o código no WhatsApp
+              </a>
+            </>
+          ) : (
+            envio.saiu && (
+              <p className="c-sub">
+                Enviamos um código para <b>{telefone}</b>.
+              </p>
+            )
+          )}
           <div className="c-f">
             <label htmlFor="lp-otp-nome">Seu nome</label>
             <input id="lp-otp-nome" className="c-in" autoComplete="name" value={nome} onChange={(e) => setNome(e.target.value)} />
@@ -287,9 +306,14 @@ function Entrar({ token, onEntrou }: { token: string; onEntrou: () => void | Pro
             <input id="lp-otp-cod" className="c-in c-in-cod" inputMode="numeric" autoComplete="one-time-code" value={codigo} onChange={(e) => setCodigo(e.target.value)} />
           </div>
           {erro && <p className="c-msg err" role="alert">{erro}</p>}
-          <button type="button" className="p-btn c" onClick={confirmarCodigo} disabled={busy}>
+          <button type="button" className={pedir && codigo.trim().length < 4 ? 'p-btn2' : 'p-btn c'} onClick={confirmarCodigo} disabled={busy}>
             {busy ? 'Confirmando…' : 'Confirmar'}
           </button>
+          {envio.saiu && envio.url && (
+            <a className="c-link" href={envio.url} target="_blank" rel="noreferrer">
+              Não chegou? Peça pelo WhatsApp da loja
+            </a>
+          )}
           <button type="button" className="c-link" onClick={() => { setEtapa('telefone'); setErro(''); }}>
             Trocar o telefone
           </button>
