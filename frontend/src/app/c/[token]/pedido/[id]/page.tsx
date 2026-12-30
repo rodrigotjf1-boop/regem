@@ -16,6 +16,9 @@ const brl = (n: any) =>
 // a página mostrava "Retire no balcão" e "Entregue", que nunca aconteciam (Onda 3, 03/11/2026).
 const PASSOS_ENTREGA = ['novo', 'confirmado', 'pronto', 'despachado', 'concluido'];
 const PASSOS_RETIRADA = ['novo', 'confirmado', 'pronto', 'concluido'];
+// "Entregue" é o último passo para o cliente, como o concluído: falta só a loja conferir o pagamento com o entregador (ERR-2110).
+// Fora da lista, ele voltava a página ao primeiro passo ("Pedido recebido") com a comida já na mesa.
+const passoDe = (status: string | null | undefined) => (status === 'entregue' ? 'concluido' : (status ?? 'novo'));
 function rotulo(s: string, tipo: string) {
   const entrega = tipo === 'entrega';
   const m: Record<string, string> = {
@@ -60,7 +63,7 @@ export default function StatusPedidoPage() {
     carregar();
     const t = setInterval(() => {
       const p = pedRef.current;
-      if (p && (p.status === 'concluido' || p.status === 'cancelado')) return;
+      if (p && ['concluido', 'cancelado'].includes(passoDe(p.status))) return;
       carregar();
     }, 8000);
     return () => clearInterval(t);
@@ -99,13 +102,13 @@ export default function StatusPedidoPage() {
 
   const cancelado = ped.status === 'cancelado';
   const passos = ped.tipo === 'entrega' ? PASSOS_ENTREGA : PASSOS_RETIRADA;
-  const idx = cancelado ? -1 : Math.max(0, passos.indexOf(ped.status ?? 'novo'));
+  const idx = cancelado ? -1 : Math.max(0, passos.indexOf(passoDe(ped.status)));
   const accent = '#E2A340';
 
   return (
     <main className="min-h-dvh bg-neutral-50 p-6 text-neutral-900">
       <div className="mx-auto max-w-md">
-        <p className="text-4xl">{cancelado ? '❌' : ped.status === 'concluido' ? '🎉' : '🧾'}</p>
+        <p className="text-4xl">{cancelado ? '❌' : passoDe(ped.status) === 'concluido' ? '🎉' : '🧾'}</p>
         <h1 className="mt-1 text-xl font-bold">
           Pedido {ped.displayId ?? ''}
         </h1>

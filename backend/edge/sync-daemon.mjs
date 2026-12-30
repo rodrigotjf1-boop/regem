@@ -659,9 +659,11 @@ function condicaoSobrescrever(tabela, cols) {
     // nuvem entra mesmo mais velho (menos sobre o 'concluido', que vence o cancelamento — o `refletirStatusExterno` da
     // nuvem já ignora o cancelamento de pedido concluído), e o 'concluido' da nuvem entra mesmo mais velho sobre o
     // 'cancelado' daqui. Quem desfaz a venda e o cartão daqui é o `EdgePedidosProcessor` (desfazerCanceladosQueDesceram).
+    // O 'concluido' vence também o 'entregue' (ERR-2110): a nuvem grava "entregue" quando o canal dá a entrega por terminada, e a
+    // finalização feita aqui no mesmo instante não se perde pela data. Mesma regra no envio (sync.service, `finalDoPedidoVence`).
     if (tabela === 'pedido_externo' && cols.has('status')) {
       vence.push(`(excluded.status = 'cancelado' and ${q(tabela)}.status not in ('cancelado','concluido'))`);
-      vence.push(`(excluded.status = 'concluido' and ${q(tabela)}.status = 'cancelado')`);
+      vence.push(`(excluded.status = 'concluido' and ${q(tabela)}.status in ('cancelado','entregue'))`);
     }
     // CARTÃO CANCELADO VENCE, MESMO MAIS VELHO (auditoria do KDS, 11/11/2026, O14; ERR-262): o canal cancelou e a venda
     // foi desfeita lá enquanto a cozinha daqui mexia no cartão (ou batia "entregue") — a data daqui fica mais nova e, só
@@ -752,10 +754,11 @@ function condicaoSobrescrever(tabela, cols) {
   if (tabela === 'pedido_externo' && cols.has('status')) {
     cond.push(`not (${q(tabela)}.status <> 'novo' and excluded.status = 'novo')`);
     // E o estado final daqui não sai por uma cópia de precedência menor (auditoria do KDS, 11/11/2026, O3): o
-    // 'cancelado' só por 'concluido'; o 'concluido' não por 'cancelado'. O 'concluido' segue saindo para "em rota" ou
+    // 'cancelado' só por 'concluido'; o 'concluido' não por 'cancelado' nem por 'entregue' (ERR-2110: o "entregue" que a nuvem
+    // grava pelo aviso do canal não desfaz a finalização daqui). O 'concluido' segue saindo para "em rota" ou
     // "pronto" pela data — é o `voltarPedido` (reabrir um concluído por engano), caminho legítimo.
     cond.push(`not (${q(tabela)}.status = 'cancelado' and excluded.status not in ('cancelado','concluido'))`);
-    cond.push(`not (${q(tabela)}.status = 'concluido' and excluded.status = 'cancelado')`);
+    cond.push(`not (${q(tabela)}.status = 'concluido' and excluded.status in ('cancelado','entregue'))`);
   }
   // ALTERAÇÃO DO PEDIDO DECIDIDA AQUI NÃO VOLTA A "PEDIDA" (mig 362): quem decide (aplicada | recusada) é este servidor; a
   // cópia "pedida" da nuvem — mais nova pela data com o relógio daqui atrasado — faria o EdgeAlteracoesProcessor aplicar

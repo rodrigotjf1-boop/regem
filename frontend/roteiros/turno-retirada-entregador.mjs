@@ -21,7 +21,7 @@ const FECHADO = {
   valorAbertura: 100, valorEsperado: 600, valorInformado: 600, diferenca: 0, obs: null,
   esperadoPorForma: { dinheiro: 600 }, valoresInformados: { dinheiro: 600 }, diferencaPorForma: { dinheiro: 0 }, leitura: null, foraDoCaixa: [],
 };
-const RESUMO = { sessaoId: 'cx-1', total: parte(5, 11234.99), noCaixa: parte(1, 53.99), online: parte(2, 11120), onlineDasDoCaixa: 6.01, noTotem: parte(1, 28), pixTransferido: parte(0, 0), aReceber: parte(1, 33), gorjeta: 5 };
+const RESUMO = { sessaoId: 'cx-1', total: parte(6, 11275.84), noCaixa: parte(1, 53.99), online: parte(2, 11120), onlineDasDoCaixa: 6.01, noTotem: parte(1, 28), pixTransferido: parte(0, 0), aReceber: parte(1, 33), semRegistro: parte(1, 40.85), gorjeta: 5 };
 const venda = (numero, onde, plataforma, valor, formas, extra = {}) => ({ chave: numero, numero, onde, plataforma, quando: '2026-12-29T01:20:00.000Z', valor, formas, paga: 'online', online: valor, ...extra });
 const VENDAS = [
   venda('#106', 'entrega', 'cardapio', 33, ['Dinheiro'], { paga: 'a_receber', online: 0 }),
@@ -29,6 +29,8 @@ const VENDAS = [
   venda('#101', 'entrega', 'ifood', 60, ['Cartão', 'Dinheiro'], { paga: 'caixa', online: 6.01 }),
   venda('T-4', 'totem', null, 28, ['Cartão'], { paga: 'totem', online: 0 }),
   venda('#105', 'retirada', 'cardapio', 113.99, ['Pix']),
+  // O aplicativo deu a entrega por terminada antes de a loja receber do entregador (ERR-2110).
+  venda('#98', 'entrega', 'ifood', 40.85, ['Dinheiro'], { paga: 'sem_registro', online: 0 }),
 ];
 
 // ── a retirada: R$ 66,90 em itens, com R$ 6,69 de desconto ──
@@ -139,7 +141,7 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     const { page, S } = x;
     await page.getByRole('button', { name: /Ver fechamento/ }).first().waitFor({ timeout: 20000 });
     const lista = await texto(page.locator('main'));
-    ok(/ faturamento /i.test(lista) && /R\$ 11\.234,99 5 vendas/.test(lista) && /· faturamento R\$ 11\.234,99/.test(lista), `turnos: a lista do presidente traz o faturamento de cada turno e a soma (${lista.slice(0, 400)})`);
+    ok(/ faturamento /i.test(lista) && /R\$ 11\.275,84 6 vendas/.test(lista) && /· faturamento R\$ 11\.275,84/.test(lista), `turnos: a lista do presidente traz o faturamento de cada turno e a soma (${lista.slice(0, 400)})`);
     await emCadaLargura(page, 'turnos-lista', page.locator('main'), 'main');
     ok(!S.lidas.includes('/financeiro/caixa/cx-1/vendas'), 'turnos: as vendas uma a uma só são lidas quando se pede');
     await page.getByRole('button', { name: /Ver fechamento/ }).first().click();
@@ -148,22 +150,25 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     const bloco = gaveta.locator('[data-vendas-do-turno]');
     const t = await texto(bloco);
     ok(
-      /Faturamento do turno R\$ 11\.234,99 5 vendas/.test(t) && /Recebido neste caixa R\$ 53,99 1 venda /.test(t) && /Pagamento online R\$ 11\.120,00 2 vendas/.test(t) && /Pago no totem R\$ 28,00 1 venda /.test(t) && !/Pix transferido/.test(t) && /Ainda a receber R\$ 33,00 1 venda /.test(t),
+      /Faturamento do turno R\$ 11\.275,84 6 vendas/.test(t) && /Recebido neste caixa R\$ 53,99 1 venda /.test(t) && /Pagamento online R\$ 11\.120,00 2 vendas/.test(t) && /Pago no totem R\$ 28,00 1 venda /.test(t) && !/Pix transferido/.test(t) && /Ainda a receber R\$ 33,00 1 venda /.test(t) && /Sem pagamento registrado R\$ 40,85 1 venda /.test(t),
       `turnos: o total e as partes (${t})`,
     );
     ok(/Dele, R\$ 6,01 são de vendas recebidas aqui/.test(t), `turnos: a parte online da venda recebida no caixa é dita (${t})`);
+    ok(/foi concluído sem ninguém registrar como o cliente pagou/.test(t) && /O que o entregador trouxe desta venda aparece como sobra na contagem do caixa/.test(t), `turnos: a venda sem pagamento registrado explica a sobra (${t})`);
     ok(/sem os R\$ 5,00 de taxa de serviço/.test(t) && /não sai na impressão do fechamento/.test(t), 'turnos: a tela diz o que entra na conta e que não sai no papel');
     ok(/Esperado R\$ 600,00/.test(await texto(gaveta)) && /Contado R\$ 600,00/.test(await texto(gaveta)), 'turnos: o que o fechamento já mostrava continua');
-    await botao(bloco, 'Ver as 5 vendas').click();
+    await botao(bloco, 'Ver as 6 vendas').click();
     await bloco.getByText('O servidor não respondeu.').waitFor({ timeout: 8000 });
     ok(true, 'turnos: a lista que não veio diz que não veio');
     await botao(bloco, 'Tentar de novo').click();
     await bloco.getByText('#106').waitFor({ timeout: 8000 });
     const linhas = (await bloco.locator('li').allInnerTexts()).map(espacos);
-    ok(linhas.length === 5 && /^Entrega #106 · Cardápio 28\/12.* · Dinheiro a receber R\$ 33,00$/.test(linhas[0]) && /^Entrega #103 · iFood .* pagamento online R\$ 11\.000,00$/.test(linhas[1]) && /^Entrega #101 · iFood .* · Cartão e Dinheiro R\$ 6,01 online R\$ 60,00$/.test(linhas[2]) && /^Totem T-4 .*Cartão pago no totem R\$ 28,00$/.test(linhas[3]), `turnos: cada venda com o número, por onde veio, a forma e o valor (${linhas.join(' | ')})`);
+    ok(linhas.length === 6 && /^Entrega #106 · Cardápio 28\/12.* · Dinheiro a receber R\$ 33,00$/.test(linhas[0]) && /^Entrega #103 · iFood .* pagamento online R\$ 11\.000,00$/.test(linhas[1]) && /^Entrega #101 · iFood .* · Cartão e Dinheiro R\$ 6,01 online R\$ 60,00$/.test(linhas[2]) && /^Totem T-4 .*Cartão pago no totem R\$ 28,00$/.test(linhas[3]) && /^Entrega #98 · iFood .* · Dinheiro sem pagamento registrado R\$ 40,85$/.test(linhas[5]), `turnos: cada venda com o número, por onde veio, a forma e o valor (${linhas.join(' | ')})`);
     await emCadaLargura(page, 'turnos-vendas', bloco);
     await bloco.getByRole('button', { name: /^Pagamento online/ }).click();
     ok((await bloco.locator('li').count()) === 3, 'turnos: a situação filtra a lista');
+    await bloco.getByRole('button', { name: /^Sem pagamento registrado/ }).click();
+    ok((await bloco.locator('li').count()) === 1, 'turnos: a que ficou sem pagamento registrado se acha com um toque');
     ok((await bloco.getByRole('button', { name: /^Mesa/ }).count()) === 0, 'turnos: só aparecem as situações que o turno tem');
     await semErro(x, 'turnos');
     await x.ctx.close();

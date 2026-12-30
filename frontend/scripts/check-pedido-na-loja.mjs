@@ -3,7 +3,8 @@
 //   1) a regra pura `src/lib/pedido-na-loja.ts`: a recusa reconhecida pelo código e o que a tela faz com as recusas do "Avançar" de
 //      vários — uma só com a loja abre o diálogo; mais de uma vira aviso; o outro motivo segue no aviso de sempre;
 //   2) as frases da linha do tempo (`src/lib/envios-pedido.ts`) para as duas marcas do servidor da loja, e as de antes intactas;
-//   3) os nomes gravados são os do servidor (`backend/src/modules/delivery/pedido-na-loja.ts`);
+//      e para a entrega que o aplicativo deu por terminada antes de a loja conferir o pagamento (ERR-2110);
+//   3) os nomes gravados são os do servidor (`backend/src/modules/delivery/pedido-na-loja.ts` e `entrega-fechada-pelo-canal.ts`);
 //   4) as duas telas que aceitam pedido (Painel do Delivery e Retirada) abrem o diálogo, e só ele manda o `mesmoNaLoja`.
 // Uso: npm run check:pedido-na-loja
 import assert from 'node:assert/strict';
@@ -85,6 +86,14 @@ caso('a linha do tempo diz com quem o pedido está e o aviso em nome da loja —
   assert.equal(fraseEnvio({ destino: 'ifood', acao: 'confirm', resultado: 'enviado' }), 'Enviado ao iFood: pedido aceito');
   assert.equal(fraseEnvio({ destino: 'cliente_whatsapp', acao: 'confirmado', resultado: 'enviado' }), 'Enviado ao cliente, pelo WhatsApp: pedido em produção');
   assert.equal(fraseEnvio({ destino: '99food', acao: 'ready', resultado: 'falhou' }), 'Falhou ao enviar ao 99Food: pedido pronto');
+});
+
+caso('a entrega que o aplicativo deu por terminada diz quem terminou — nunca "Não enviado ao iFood: fim pelo canal"', () => {
+  const doServidor = readFileSync(join(src, '..', '..', 'backend', 'src', 'modules', 'delivery', 'entrega-fechada-pelo-canal.ts'), 'utf8');
+  const acao = /export const ACAO_FIM_PELO_CANAL\s*=\s*'([^']+)'/.exec(doServidor)?.[1];
+  assert.ok(acao, 'a marca do servidor');
+  assert.equal(fraseEnvio({ destino: 'ifood', acao, resultado: 'nao_enviado' }), 'iFood deu a entrega por terminada');
+  assert.equal(fraseEnvio({ destino: 'anotaai', acao, resultado: 'nao_enviado' }), 'Anota AI deu a entrega por terminada');
 });
 
 caso('o código, o destino e as marcas são os mesmos do servidor', () => {

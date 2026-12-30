@@ -299,6 +299,7 @@ import {
   SEM_CREDENCIAL,
   type ResumoEnvio,
 } from './pedido-envio';
+import { canalJaTerminou, fimPeloCanal, marcarFimPeloCanal } from './entrega-fechada-pelo-canal';
 // O pedido que já está no servidor da loja é aceito por ele, com o sinal de pé ou caído (ERR-1921).
 import { ACAO_AVISADO_PELA_LOJA, DESTINO_DA_LOJA, pedidoNaLojaDesde, recusouPorEstarNaLoja } from './pedido-na-loja';
 
@@ -439,6 +440,12 @@ export class DeliveryService {
   // ao cliente. Loja que tiver a credencial local continua enviando direto, como sempre.
   private async enviarAoCanal(tenantId: string, row: any, acao: string, enviar: () => Promise<unknown>): Promise<ResumoEnvio | null> {
     try {
+      // O canal já deu a entrega por terminada e a loja só conferiu o pagamento agora: dizer de novo rendia a recusa dele.
+      if (row?.id && (await canalJaTerminou(this.db, tenantId, row, acao))) {
+        const jaTerminou: ResumoEnvio = { resultado: 'enviado', motivo: 'o aplicativo já tinha dado a entrega por terminada', httpStatus: null, duracaoMs: null };
+        await gravarEnvio(this.db, { tenantId, pedidoId: row.id, destino: String(row.canal), acao, ...jaTerminou });
+        return jaTerminou;
+      }
       const obs = await observarChamadasExternas(enviar);
       const r = resumirEnvio(obs);
       if (!r || !row?.id) return r;
@@ -693,6 +700,8 @@ export class DeliveryService {
   // era o mesmo 'ignorado' de "já estava feito", e o cancelamento que o canal mandou ANTES da criação era confirmado sem
   // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood guarda o cancelamento
   // para o pedido que vai chegar; a 99 pede o reenvio).
+  // O "concluído" da entrega que o entregador da LOJA ainda vai acertar grava "entregue": quem conclui é a loja, com a forma e no
+  // caixa dela (ERR-2110, `entrega-fechada-pelo-canal.ts`) — e o 'adiado' também vem daí, com a loja sem sinal.
   async refletirStatusExterno(
     tenantId: string,
     canal: string,
@@ -777,22 +786,36 @@ export class DeliveryService {
     // Idempotente: já está no estado alvo ou já é terminal (não regride).
     if (row.status === novoStatus) return 'ignorado';
     if (row.status === 'cancelado' || row.status === 'concluido') return 'ignorado';
+    // O QUE FICA GRAVADO: o que o canal disse, menos o "concluído" da entrega que a loja ainda tem de receber do entregador — essa
+    // fica "entregue", esperando a conferência (ERR-2110). A leitura que falha lança: o aviso não é confirmado, e o canal repete.
+    let alvo: typeof novoStatus | 'entregue' = novoStatus;
+    if (novoStatus === 'concluido') {
+      const fim = await fimPeloCanal(this.db, tenantId, row);
+      if (fim === 'adiado' || fim === 'ignorado') {
+        if (fim === 'adiado')
+          this.logger.log(`reflexo ${canal} ${externalId.slice(0, 8)} → concluído adiado: a loja está sem sinal e pode já ter finalizado o pedido`);
+        return fim;
+      }
+      alvo = fim;
+    }
     // Não regride: só reflete se o alvo estiver ADIANTE do atual no fluxo
-    // (cancelado é exceção — sempre encerra). RANK: novo<confirmado<pronto<despachado<concluido.
+    // (cancelado é exceção — sempre encerra). RANK: novo<confirmado<pronto<despachado<entregue<concluido.
     const RANK: Record<string, number> = { novo: 0, confirmado: 1, pronto: 2, despachado: 3, entregue: 4, concluido: 5 };
-    if (novoStatus !== 'cancelado') {
-      if ((RANK[novoStatus] ?? 0) <= (RANK[row.status] ?? 0)) return 'ignorado';
+    if (alvo !== 'cancelado') {
+      if ((RANK[alvo] ?? 0) <= (RANK[row.status] ?? 0)) return 'ignorado';
     }
     // Os estados de onde o reflexo pode andar (os de antes do alvo): a gravação confere de novo no banco.
-    const deOnde = Object.keys(RANK).filter((s) => RANK[s] < (RANK[novoStatus] ?? 0));
-    const patch: any = { status: novoStatus };
-    if (novoStatus === 'cancelado') {
+    const deOnde = Object.keys(RANK).filter((s) => RANK[s] < (RANK[alvo] ?? 0));
+    const patch: any = { status: alvo };
+    if (alvo === 'cancelado') {
       patch.canceladoEm = new Date();
       patch.motivoCancelamento = row.motivoCancelamento ?? `Cancelado pelo ${canal}`;
-    } else if (novoStatus === 'pronto') {
+    } else if (alvo === 'pronto') {
       patch.prontoEm = new Date();
-    } else if (novoStatus === 'despachado') {
+    } else if (alvo === 'despachado') {
       patch.despachadoEm = new Date();
+    } else if (alvo === 'entregue') {
+      patch.entregueEm = new Date(); // a entrega conta para o entregador hoje, e não no dia em que a loja conferir o pagamento
     } else {
       patch.concluidoEm = new Date();
     }
@@ -801,7 +824,7 @@ export class DeliveryService {
         .update(pedidoExterno)
         .set(patch)
         .where(
-          novoStatus === 'cancelado'
+          alvo === 'cancelado'
             ? // Um só cancela: se o painel concluiu ou cancelou no meio do caminho, ou o mesmo
               // evento chegou duas vezes, esta gravação não acha o pedido e nada se desfaz em dobro.
               and(eq(pedidoExterno.id, row.id), notInArray(pedidoExterno.status, ['cancelado', 'concluido']))
@@ -815,7 +838,7 @@ export class DeliveryService {
     // estoque nunca mais acontecia. Agora a baixa que falha desfaz o "concluído" e o aviso NÃO é confirmado (V20 ampliada):
     // o canal repete e a conclusão roda de novo, inteira. A baixa é idempotente pelo índice da saída (uma saída só).
     let upd: any;
-    if (novoStatus === 'concluido') {
+    if (alvo === 'concluido') {
       try {
         [upd] = await this.db.transaction(async (tx: any) => {
           const r = await gravar(tx);
@@ -834,7 +857,7 @@ export class DeliveryService {
     if (!upd) return 'ignorado';
     // O canal cancelou: a venda é desfeita e o pedido sai da cozinha — como no cancelamento do
     // painel — e o cashback e os pontos do pedido voltam (o cupom se perde).
-    if (novoStatus === 'cancelado') {
+    if (alvo === 'cancelado') {
       const desfeito = await this.desfazerVendaDoCancelado(tenantId, upd, patch.motivoCancelamento);
       await this.estornarBeneficiosDoCancelado(tenantId, upd);
       this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: upd.id }); // sai do roteiro do entregador (ERR-338)
@@ -844,12 +867,12 @@ export class DeliveryService {
       if (desfeito === 'falhou')
         throw new ServiceUnavailableException(`O pedido ${upd.displayId ?? upd.id} foi cancelado, mas a venda ainda não foi desfeita. Tente de novo.`);
     }
-    // Conclusão: a baixa do estoque já entrou junto com o status (acima); aqui concilia o dinheiro (igual ao avanço manual).
-    if (novoStatus === 'concluido' && upd.comandaId) {
-      await this.reconciliarDinheiro(tenantId, upd).catch(() => {});
-    }
-    if (novoStatus === 'concluido' || novoStatus === 'despachado') await this.viaQueEsperavaOKds(tenantId, upd);
-    this.logger.log(`reflexo ${canal} ${externalId.slice(0, 8)} → ${novoStatus}`);
+    // Na conclusão, a baixa do estoque já entrou junto com o status (acima). O DINHEIRO não se concilia aqui (ERR-2110): o canal não
+    // sabe se a loja recebeu, e o lançamento posto pela nuvem no caixa aberto não chegava ao fechamento do servidor da loja. O que
+    // tem valor a receber não conclui por aqui: espera o "Finalizar", que grava a forma, o valor e o caixa juntos.
+    if (alvo === 'entregue') await marcarFimPeloCanal(this.db, tenantId, upd);
+    if (alvo === 'concluido' || alvo === 'entregue' || alvo === 'despachado') await this.viaQueEsperavaOKds(tenantId, upd);
+    this.logger.log(`reflexo ${canal} ${externalId.slice(0, 8)} → ${alvo}${alvo === 'entregue' ? ' (falta a loja conferir o pagamento)' : ''}`);
     void this.dispararWebhook(tenantId, upd);
     return 'aplicado';
   }
@@ -2130,6 +2153,7 @@ export class DeliveryService {
         criadoEm: p.criadoEm,
         prontoEm: p.prontoEm ?? null,
         despachadoEm: p.despachadoEm ?? null,
+        entregueEm: p.entregueEm ?? null,
         concluidoEm: p.concluidoEm ?? null,
         canceladoEm: p.canceladoEm ?? null,
         motivoCancelamento: p.motivoCancelamento ?? null,
@@ -8061,7 +8085,7 @@ export class DeliveryService {
       observacao: ped.observacao ?? null,
       itens: ped.itens ?? [],
       status: ped.status,
-      jaDespachado: ['despachado', 'concluido'].includes(String(ped.status)),
+      jaDespachado: ['despachado', 'entregue', 'concluido'].includes(String(ped.status)),
       cancelado: ped.status === 'cancelado',
       entregadorNome: ped.entregadorNome,
       entregadores,
@@ -8073,7 +8097,7 @@ export class DeliveryService {
   async despachoConfirmar(token: string, dados: { entregadorId?: string; entregadorNome?: string }) {
     const [ped] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.despachoToken, token));
     if (!ped) throw new NotFoundException('Pedido não encontrado.');
-    if (['despachado', 'concluido'].includes(String(ped.status)))
+    if (['despachado', 'entregue', 'concluido'].includes(String(ped.status)))
       return { ok: true, status: ped.status, jaFeito: true };
     if (ped.status === 'cancelado') throw new BadRequestException('Pedido cancelado.');
     if (ped.status !== 'pronto')

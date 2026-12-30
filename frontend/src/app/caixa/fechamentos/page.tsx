@@ -179,7 +179,7 @@ export default function TurnosPage() {
             'vendas do turno': r.vendasDoTurno?.total?.vendas ?? '', 'faturamento do turno': r.vendasDoTurno?.total?.valor ?? '',
             'recebido neste caixa': r.vendasDoTurno?.noCaixa?.valor ?? '', 'pagamento online': r.vendasDoTurno?.online?.valor ?? '',
             'pago no totem': r.vendasDoTurno?.noTotem?.valor ?? '', 'pix transferido': r.vendasDoTurno?.pixTransferido?.valor ?? '',
-            'a receber': r.vendasDoTurno?.aReceber?.valor ?? '',
+            'a receber': r.vendasDoTurno?.aReceber?.valor ?? '', 'sem pagamento registrado': r.vendasDoTurno?.semRegistro?.valor ?? '',
           }
         : {}),
       observacao: r.obs ?? '',

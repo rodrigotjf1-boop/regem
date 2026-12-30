@@ -18,8 +18,10 @@ import { useLeitura } from '@/components/relatorios/leitura';
 export type Parte = { vendas: number; valor: number };
 export type ResumoDoTurno = {
   total: Parte; noCaixa: Parte; online: Parte; onlineDasDoCaixa: number; noTotem: Parte; pixTransferido: Parte; aReceber: Parte; gorjeta: number;
+  /** Tinha valor a receber e foi concluído sem ninguém registrar o pagamento. A API de antes de 30/12/2026 não manda. */
+  semRegistro?: Parte;
 };
-type Paga = 'caixa' | 'online' | 'totem' | 'pix_transferido' | 'a_receber';
+type Paga = 'caixa' | 'online' | 'totem' | 'pix_transferido' | 'a_receber' | 'sem_registro';
 type Onde = 'balcao' | 'mesa' | 'totem' | 'retirada' | 'entrega';
 type Venda = {
   chave: string; onde: Onde; plataforma: string | null; numero: string | null; quando: string; valor: number;
@@ -32,9 +34,12 @@ const SITUACOES: (Situacao<Venda> & { chave: string })[] = [
   { chave: 'online', rotulo: 'Pagamento online', filtro: (v) => v.online > 0 },
   { chave: 'direto', rotulo: 'Pix transferido', filtro: (v) => v.paga === 'pix_transferido' },
   { chave: 'receber', rotulo: 'A receber', filtro: (v) => v.paga === 'a_receber', tom: 'aviso' },
+  { chave: 'sem-registro', rotulo: 'Sem pagamento registrado', filtro: (v) => v.paga === 'sem_registro', tom: 'aviso' },
 ];
 // A venda recebida no caixa não leva selo: é o comum.
 const SELO: Partial<Record<Paga, string>> = { online: 'pagamento online', totem: 'pago no totem', pix_transferido: 'Pix transferido' };
+// Estas pedem alguém: falta receber, ou falta saber quem recebeu.
+const PEDE_ALGUEM: Partial<Record<Paga, string>> = { a_receber: 'a receber', sem_registro: 'sem pagamento registrado' };
 
 function ListaDasVendas({ turnoId }: { turnoId: string }) {
   const [sit, setSit] = useState(-1);
@@ -60,7 +65,7 @@ function ListaDasVendas({ turnoId }: { turnoId: string }) {
               </span>
             </span>
             <span className="flex flex-wrap items-center gap-2">
-              {v.paga === 'a_receber' ? <Selo tom="aviso">a receber</Selo> : SELO[v.paga] && <Selo>{SELO[v.paga]}</Selo>}
+              {PEDE_ALGUEM[v.paga] ? <Selo tom="aviso">{PEDE_ALGUEM[v.paga]}</Selo> : SELO[v.paga] && <Selo>{SELO[v.paga]}</Selo>}
               {v.paga !== 'online' && v.online > 0 && <Selo>{brl(v.online)} online</Selo>}
               <span className="whitespace-nowrap font-mono">{brl(v.valor)}</span>
             </span>
@@ -75,6 +80,7 @@ export function VendasDoTurno({ turnoId, resumo }: { turnoId: string; resumo: Re
   const [aberta, setAberta] = useState(false);
   if (!resumo.online) return null; // a API de antes de 29/12/2026, nos minutos em que a tela nova já subiu e ela não
   const parte = (rotulo: string, p: Parte) => ({ rotulo, valor: brl(p.valor), apoio: vendasEm(p.vendas) });
+  const semRegistro = resumo.semRegistro?.vendas ? resumo.semRegistro : null;
   return (
     <section className="space-y-2" aria-labelledby="vendas-do-turno" data-vendas-do-turno>
       <h3 id="vendas-do-turno" className={`text-xs font-bold ${texto2}`}>Vendas do turno</h3>
@@ -86,8 +92,16 @@ export function VendasDoTurno({ turnoId, resumo }: { turnoId: string; resumo: Re
           resumo.noTotem.vendas > 0 && parte('Pago no totem', resumo.noTotem),
           resumo.pixTransferido.valor > 0 && parte('Pix transferido', resumo.pixTransferido),
           resumo.aReceber.vendas > 0 && parte('Ainda a receber', resumo.aReceber),
+          semRegistro && parte('Sem pagamento registrado', semRegistro),
         ]}
       />
+      {semRegistro && (
+        <p className="text-sm" data-sem-registro>
+          “Sem pagamento registrado”: tinha valor a receber na entrega e foi concluído sem ninguém registrar como o cliente pagou. Costuma ser o aplicativo
+          que deu a entrega por terminada antes de a loja finalizar. O que o entregador trouxe {semRegistro.vendas === 1 ? 'desta venda' : 'destas vendas'}{' '}
+          aparece como sobra na contagem do caixa. Confira com ele.
+        </p>
+      )}
       <p className={`text-xs ${texto2}`}>
         A mesma conta dos Relatórios de vendas{resumo.gorjeta > 0 ? `, sem os ${brl(resumo.gorjeta)} de taxa de serviço` : ''}. “Pagamento online” é o que
         foi pago no iFood, na 99, no Anota AI ou no Pix do cardápio, sem passar por este caixa.

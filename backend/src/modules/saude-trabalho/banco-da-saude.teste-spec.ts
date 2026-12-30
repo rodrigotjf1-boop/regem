@@ -30,7 +30,7 @@ const DAS_OUTRAS_TELAS = [
   'ponto_ajuste', 'tarefa_instancia', 'tarefa_def', 'comunicado_leitura', 'comunicado', 'checklist_item', 'checklist', 'aparelho', 'equipamento', 'cupom', 'banner', 'campanha', 'ciencia', 'documento_controlado', 'alerta_kds',
 ];
 
-/** Só uma tabela de uma migration, como ela a escreve. */
+/** Só uma tabela de uma migration, como ela a escreve. Quem a cria é o `aplicarTexto`, que trava a `empresa` primeiro (ERR-377). */
 export const soATabela = (migration: string, tabela: string): string =>
   readFileSync(join(__dirname, '../../../../database/migrations', `${migration}.sql`), 'utf8').replace(/\r\n/g, '\n').match(new RegExp(`create table if not exists ${tabela} \\([\\s\\S]*?\\n\\);`))![0];
 
@@ -114,7 +114,7 @@ export class BancoDaSaude extends BancoDosPrazos {
       '477_campanha_premio_surpresa'];
     for (const nome of [...deFora, DESTA_FRENTE]) await this.aplicar(nome);
     for (const [migration, tabela] of [['594_entregador_motofrete', 'entregador_cadastro'], ['620_agenda_obrigacoes', 'obrigacao_ajuste'], ['264_sync_marcador_status_fila', 'edge_status']])
-      await this.q(soATabela(migration, tabela));
+      await this.aplicarTexto(soATabela(migration, tabela));
     const aConferencia = (r: any): LinhaDaConferencia[] => (Array.isArray(r) ? r[r.length - 1] : r).rows;
     this.conferenciaDaSaude = aConferencia(await this.aplicar(DESTA_FRENTE));
     for (const nome of ['631_pacote_do_contador', DA_LOJA]) await this.aplicar(nome);
