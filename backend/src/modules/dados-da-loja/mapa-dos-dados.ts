@@ -263,7 +263,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'manutencao_config', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
@@ -356,7 +356,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'nome de programa, conta da loja ou resposta de outro sistema sobre o cardápio': [
     'api_client', 'integracao_autorizacao', 'integracao_carga_janela', 'integracao_cupom', 'integracao_idempotencia', 'integracao_pedido', 'integracao_token_loja', 'integracao_webhook',
     'aviso_integracao', 'food99_envio', 'orzuni_envio', 'orzuni_ligacao', 'graph_ligacao', 'avaliacao_google', 'instagram_conta', 'messenger_conta', 'marketing_resumo', 'secullum_loja', 'secullum_cartao_lido',
-    'pagamento_tef', 'fiscal_credencial', 'fiscal_certificado_uso', 'impressora_status', 'whatsapp_gasto_modelo', 'mister_link_publico', 'mister_numero',
+    'pagamento_tef', 'aplicativo_leitura', 'fiscal_credencial', 'fiscal_certificado_uso', 'impressora_status', 'whatsapp_gasto_modelo', 'mister_link_publico', 'mister_numero',
   ],
   'erro do programa e conferência da DMS': ['telemetria_evento', 'vigia_incidente', 'atendente_avaliacao', 'vigia_codigo_achado', 'vigia_codigo_sinal', 'vigia_codigo_volta'],
 };

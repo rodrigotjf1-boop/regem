@@ -22,6 +22,25 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **A loja certa em todos os aplicativos, fases AP1 e AP2: o que está diferente do cadastro no iFood, na 99, no totem e na TV, com desde quando,
+  e o jeito de arrumar com um toque ou com o PIN (30/12; mig 646, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge,
+  desligada até `LOJAS_NOS_APLICATIVOS=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada
+  disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as
+  quatro tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 646 na nuvem. A conferência dela devolve 6 linhas, todas com `ok = true`.
+  Com ela ligada: em Delivery › Gestão do catálogo, a aba **Arrumar nos aplicativos**, com a hora da última leitura de cada aplicativo. Ela mostra
+  a loja fechada no aplicativo na hora de estar aberta, o produto sem estoque e à venda, o que voltou ao estoque e segue pausado, o preço, o
+  horário e o feriado diferentes, o que vende bem e está sem foto, e o prato tirado de venda que continua no ar, do mais grave ao menos grave.
+  **Com um toque:** abrir a loja, pausar, religar e tirar da TV, em todos os lugares de uma vez. **Com a prévia e o PIN de aprovação, só o
+  presidente:** o preço, a foto e pausar a loja inteira. "Feito" só aparece quando o aplicativo responde. O que é de propósito a pessoa marca uma
+  vez, e o que só se muda no Portal vem com o passo a passo. **O gerente** vê a loja dele, resolve o que é de um toque e não vê valores.
+  Os ajustes ficam em Mister › Avisos e relatórios › Aplicativos. O "⏸ Pausar" do Painel do Delivery é o de sempre.
+  **Para começar:** (1) o presidente cria o PIN de aprovação em Mister › Pessoas; (2) o preço, a pausa e a foto dependem de
+  "Conferir com os apps", que a DMS liga por empresa no console: sem ela, a aba diz o que ficou sem conferir; (3) com mais de uma loja, a
+  ligação da 99 precisa dizer de qual loja é, senão a aba não a compara. A lista se refaz de 5 em 5 minutos.
+  O Mister ainda não avisa: isso vem na AP5. Sem outra variável, sem APK, sem modelo novo na Meta, sem IA e sem custo fixo. Com a frente
+  desligada, a Gestão do catálogo e o Mister são os de sempre.
+
 - **Avaliações com resposta, fases RC1 e RC2: o cardápio, o iFood e o Google na mesma lista, com o pedido ao lado, o prazo de cada lugar e a
   resposta escrita para a pessoa publicar com o PIN (30/12; mig 647, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do
   merge, desligada até `AVALIACOES_COM_RESPOSTA=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja

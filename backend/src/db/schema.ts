@@ -5536,3 +5536,88 @@ export const lucroPin = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
+
+// ===== A loja certa em todos os aplicativos (mig 646, @cloud-only; protótipo `mockups/regem-lojas-nos-aplicativos.html`) =====
+// O cadastro e o cardápio de cada aplicativo não se copiam (`modules/lojas-nos-aplicativos`). O que cada tabela guarda está no cabeçalho da
+// migration.
+export const aplicativoAjuste = pgTable('aplicativo_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  lojaFechada: boolean('loja_fechada').notNull().default(true),
+  semEstoque: boolean('sem_estoque').notNull().default(true),
+  voltou: boolean('voltou').notNull().default(true),
+  limitePreco: integer('limite_preco').notNull().default(0), // 0 | 100 | 200 centavos
+  horario: boolean('horario').notNull().default(true),
+  fotoVende: smallint('foto_vende').default(30), // 30 | 60 em 30 dias; nulo = não conferir
+  versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const aplicativoAchado = pgTable('aplicativo_achado', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  aplicativo: text('aplicativo').notNull(), // ifood | 99food | gogem | regemboard
+  assunto: text('assunto').notNull(),
+  alvo: text('alvo').notNull(), // o id do produto | a data do dia especial | loja | semana — um só vivo por loja, aplicativo e assunto
+  produtoId: uuid('produto_id').references(() => produto.id, { onDelete: 'cascade' }),
+  situacao: text('situacao').notNull().default('aberto'), // aberto | espera | proposito | mudei | resolvido
+  visto: jsonb('visto').notNull().default({}),
+  leituraEm: timestamp('leitura_em', { withTimezone: true }).notNull(),
+  abertoEm: timestamp('aberto_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  quietoAte: date('quieto_ate'),
+  quietoEm: timestamp('quieto_em', { withTimezone: true }),
+  quietoPor: uuid('quieto_por'),
+  quietoPorNome: text('quieto_por_nome'),
+  mudeiEm: timestamp('mudei_em', { withTimezone: true }),
+  mudeiPor: uuid('mudei_por'),
+  mudeiPorNome: text('mudei_por_nome'),
+  acao: text('acao'), // o que foi pedido ao aplicativo e espera a resposta dele
+  acaoEm: timestamp('acao_em', { withTimezone: true }),
+  acaoPor: uuid('acao_por'),
+  acaoPorNome: text('acao_por_nome'),
+  resolvidoEm: timestamp('resolvido_em', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const aplicativoLeitura = pgTable(
+  'aplicativo_leitura',
+  {
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    aplicativo: text('aplicativo').notNull(), // regem | ifood | 99food
+    fonte: text('fonte').notNull(), // loja | horario | vendas
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    lidoEm: timestamp('lido_em', { withTimezone: true }),
+    dados: jsonb('dados'),
+    tentadoEm: timestamp('tentado_em', { withTimezone: true }),
+    erroEm: timestamp('erro_em', { withTimezone: true }),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.unidadeId, t.aplicativo, t.fonte] }) }),
+);
+
+export const aplicativoPin = pgTable(
+  'aplicativo_pin',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    colaboradorId: uuid('colaborador_id')
+      .notNull()
+      .references(() => colaborador.id, { onDelete: 'cascade' }),
+    alvo: text('alvo').notNull(),
+    erros: integer('erros').notNull().default(0),
+    errosEm: timestamp('erros_em', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
+);

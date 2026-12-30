@@ -14,6 +14,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ehServidorLocal } from '../../common/modo';
+import { hojeISO } from '../../common/data';
+import { ehDia } from '../../common/regras-escala';
 import { conferirAppsLigado } from '../../common/conferir-apps';
 import { precosNa99Ligado } from '../../common/precos-na-99';
 import { OrzuniLeituraService } from '../orzuni/orzuni-leitura.service';
@@ -97,6 +99,8 @@ export type ResumoDaConferenciaGuardada =
   | { ligada: false }
   | { ligada: true; loja: { id: string; nome: string } | null; canais: Record<CanalConferido, ResumoDoApp> | null };
 type Disponivel = { ok: true; ig?: IntegFood99 } | { ok: false; motivo: string };
+/** Os itens de um app pela última leitura guardada ("Arrumar nos aplicativos", mig 646). `falhouEm`: a leitura mais nova não deu certo. */
+export type ItensGuardados = { ligado: boolean; motivo: string | null; lidoEm: string | null; falhouEm: string | null; itens: Linha[] };
 /** As fotos de um app pela última leitura: por produto (F6) e por complemento (G3); `null` = sem foto lá. */
 export type FotosDoCanal = { lidoEm: string; porProduto: Record<string, string | null>; porOpcao: Record<string, string | null> };
 type LinhaDaLeitura = {
@@ -247,7 +251,8 @@ export class ConferenciaService {
   private async ignorados(tenantId: string, lojaId: string, canal: CanalConferido) {
     const r = await this.rows(sql`
       select tipo, chave from conferencia_app_ignorado
-       where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}`);
+       where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}
+         and (ate is null or ate >= ${hojeISO()}::date)`);
     const porTipo: Record<TipoConferido, Set<string>> = { item: new Set(), opcao: new Set() };
     for (const x of r) if (ehTipoConferido(x.tipo)) porTipo[x.tipo].add(String(x.chave));
     return porTipo;
@@ -437,6 +442,23 @@ export class ConferenciaService {
     return { ligada: true, loja: { id: String(l.id), nome: String(l.nome) }, canais };
   }
 
+  /**
+   * Os itens dos dois apps pela ÚLTIMA leitura guardada, SEM chamar app nenhum ("Arrumar nos aplicativos", mig 646): as mesmas linhas da
+   * tela, com os "Ignorar" que ainda valem. Sem o direito, nenhum dos dois está ligado. `comItens` falso: só quando foi lido. Só nuvem.
+   */
+  async itensGuardados(tenantId: string, lojaId: string, comItens = true): Promise<Record<CanalConferido, ItensGuardados>> {
+    const ligada = await conferirAppsLigado(this.db, tenantId);
+    const lado = ligada && comItens ? await this.regem(tenantId, lojaId) : null;
+    const r = {} as Record<CanalConferido, ItensGuardados>;
+    for (const canal of CANAIS_CONFERIDOS) {
+      const disp = ligada ? await this.disponivel(tenantId, lojaId, canal) : ({ ok: false, motivo: null } as const);
+      const g = disp.ok ? await this.leituraGuardada(tenantId, lojaId, canal) : null;
+      const { itens } = g?.lido_em && lado ? await this.linhas(tenantId, lojaId, canal, g, lado) : { itens: [] as Linha[] };
+      r[canal] = { ligado: disp.ok, motivo: disp.ok ? null : disp.motivo, lidoEm: iso(g?.lido_em), falhouEm: g?.erro ? iso(g.erro_em) : null, itens };
+    }
+    return r;
+  }
+
   /** O mesmo, na NUVEM, para uma loja já conferida (a tela daqui e o servidor da loja). */
   private async conferirNaLoja(tenantId: string, loja: Loja, canal: CanalConferido, ler: boolean): Promise<RespostaDaConferencia> {
     const disps = Object.fromEntries(
@@ -537,6 +559,9 @@ export class ConferenciaService {
     if (!ehTipoConferido(dto?.tipo)) throw new BadRequestException('Diga se é item ou opção.');
     const chave = this.chaveDoPedido(dto?.chave);
     const nome = typeof dto?.nome === 'string' ? dto.nome.trim().slice(0, 200) : null;
+    // "É de propósito" com prazo (mig 646): até que dia vale. Sem ele, vale sempre, como o "Ignorar" desta tela.
+    const ate = dto?.ate ?? null;
+    if (ate !== null && !(ehDia(ate) && ate >= hojeISO())) throw new BadRequestException('Diga até que dia vale, de hoje em diante.');
     // INT-R1-42: a chave tem de ser de UMA linha da leitura guardada — a linha ambígua (a origem não deixa distinguir dos gêmeos
     // dela) não se ignora: gravar faria o "Ignorar" valer para um deles, qualquer um, a cada leitura.
     const { loja, linhas } = await this.contextoDaAcao(tenantId, unidade, dto);
@@ -549,12 +574,15 @@ export class ConferenciaService {
         message: `Há mais de um "${alvo.nome}" ${dto.canal === 'ifood' ? 'no iFood' : 'na 99'} que não dá para diferenciar (mesmo nome${alvo.pdv ? ', mesmo código' : ', sem código'} e mesma categoria). Dê um código PDV diferente a cada um lá e leia de novo para ignorar só um.`,
       });
     const feito = await this.rows(sql`
-      insert into conferencia_app_ignorado (tenant_id, unidade_id, canal, tipo, chave, nome, criado_por)
-      values (${tenantId}, ${loja.id}, ${dto.canal}, ${dto.tipo}, ${chave}, ${nome}, ${ator.id})
-      on conflict (unidade_id, canal, tipo, chave) do nothing
+      insert into conferencia_app_ignorado as i (tenant_id, unidade_id, canal, tipo, chave, nome, criado_por, ate)
+      values (${tenantId}, ${loja.id}, ${dto.canal}, ${dto.tipo}, ${chave}, ${nome}, ${ator.id}, ${ate}::date)
+      -- A linha de um prazo que já venceu não segura a escolha nova.
+      on conflict (unidade_id, canal, tipo, chave) do update
+         set ate = excluded.ate, nome = excluded.nome, criado_por = excluded.criado_por, criado_em = clock_timestamp()
+       where i.ate is distinct from excluded.ate
       returning id`);
     if (feito.length)
-      await this.auditar(tenantId, loja, ator, 'conferencia_ignorou', { canal: dto.canal, tipo: dto.tipo, chave, nome });
+      await this.auditar(tenantId, loja, ator, 'conferencia_ignorou', { canal: dto.canal, tipo: dto.tipo, chave, nome, ...(ate ? { ate } : {}) });
     return { ok: true, ignorada: true };
   }
 

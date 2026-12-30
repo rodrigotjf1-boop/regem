@@ -42045,6 +42045,319 @@
         ]
       }
     },
+    "/api/v1/lojas-nos-aplicativos/disponivel": {
+      "get": {
+        "operationId": "LojasNosAplicativosController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos": {
+      "get": {
+        "operationId": "LojasNosAplicativosController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/reler": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_reler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/arrumar": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_arrumar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/acompanhar": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_acompanhar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/acertar": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_acertar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/foto": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_foto",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/de-proposito": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_deProposito",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/voltar-a-avisar": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_voltarAAvisar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/hoje-nao-abre": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_hojeNaoAbre",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/ja-mudei": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_jaMudei",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/pausar-loja": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_pausarLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/reabrir-loja": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_reabrirLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/pin": {
+      "get": {
+        "operationId": "LojasNosAplicativosController_oPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/ajustes": {
+      "get": {
+        "operationId": "LojasNosAplicativosController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      },
+      "put": {
+        "operationId": "LojasNosAplicativosController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",
