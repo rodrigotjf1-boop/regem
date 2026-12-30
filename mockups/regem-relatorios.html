@@ -566,7 +566,7 @@ const TURNOS = [
   tn(40, 'Delivery', OPER[1], 0, 11, null, 0, 642, 0, 0, null, {}, '', true),
   tn(39, 'PDV', OPER[1], 1, 17, 23, 150, 2310.4, 300, 0, 0, {}),
   tn(38, 'PDV', OPER[0], 1, 10, 17, 150, 1876, 200, 50, -12.5, { dinheiro: -12.5 }, 'Faltou troco no fechamento; conferido duas vezes.'),
-  tn(37, 'Delivery', OPER[1], 1, 11, 23, 0, 1420.9, 0, 0, 0, {}),
+  tn(37, 'Delivery', OPER[1], 1, 11, 23, 0, 1420.9, 0, 0, 45.9, { dinheiro: 45.9 }),
   tn(36, 'PDV', OPER[0], 2, 10, 23, 150, 3120, 500, 0, 4, { dinheiro: 4 }),
   tn(35, 'PDV', OPER[2], 3, 10, 23, 150, 2890.75, 400, 0, 0, {}),
   tn(34, 'Delivery', OPER[1], 3, 11, 23, 0, 980, 0, 0, -30, { dinheiro: -20, pix: -10 }, 'Pedido pago em dinheiro e lançado como PIX.'),
@@ -627,18 +627,20 @@ const PARTE = { ordEstoque: 'mais', agrup: 'dia', calor: 30 };
 // ══ 1. TURNOS ═══════════════════════════════════════════════════════════════════════════════
 const fechados = () => (novo() ? [] : TURNOS.filter((t) => !t.aberto && noPeriodo(t)));
 // O que o turno vendeu (pedido do dono, 29/12/2026): só o presidente recebe. O que passou pelo caixa, o pagamento online, o do totem e o que falta receber.
+// E o que foi concluído sem ninguém registrar o pagamento (30/12/2026): é a sobra do turno 37.
 const vendido = (t) => {
-  const entrega = t.origem === 'Delivery', online = Math.round(t.vendas * (entrega ? 0.9 : 0.05)), totem = entrega ? 0 : Math.round(t.vendas * 0.04), receber = entrega ? 33 : 0;
+  const entrega = t.origem === 'Delivery', online = Math.round(t.vendas * (entrega ? 0.9 : 0.05)), totem = entrega ? 0 : Math.round(t.vendas * 0.04), receber = entrega ? 33 : 0, registro = entrega && t.dif > 0 ? t.dif : 0;
   const q = (v) => (v ? Math.max(1, Math.round(v / 45)) : 0);
-  return { total: t.vendas + online + totem + receber, n: q(t.vendas) + q(online) + q(totem) + q(receber), caixa: [t.vendas, q(t.vendas)], online: [online, q(online)], totem: [totem, q(totem)], receber: [receber, q(receber)] };
+  return { total: t.vendas + online + totem + receber + registro, n: q(t.vendas) + q(online) + q(totem) + q(receber) + q(registro), caixa: [t.vendas, q(t.vendas)], online: [online, q(online)], totem: [totem, q(totem)], receber: [receber, q(receber)], registro: [registro, q(registro)] };
 };
 const blocoVendido = (t) => {
   const v = vendido(t), um = (n) => plural(n, 'venda', 'vendas');
   const linhas = t.origem === 'Delivery'
-    ? [['Entrega #106 · Cardápio Regem', 'Dinheiro', selo('warn', 'a receber'), 33], ['Entrega #103 · iFood', 'Pago online', selo('neutro', 'pagamento online'), 58.9], ['Entrega #102 · iFood', 'Dinheiro', selo('neutro', 'R$ 6,01 online'), 39], ['Entrega #101 · Anota AI', 'Cartão e Dinheiro', '', 60]]
+    ? [['Entrega #106 · Cardápio Regem', 'Dinheiro', selo('warn', 'a receber'), 33], ['Entrega #103 · iFood', 'Pago online', selo('neutro', 'pagamento online'), 58.9], ['Entrega #102 · iFood', 'Dinheiro', selo('neutro', 'R$ 6,01 online'), 39], ['Entrega #101 · Anota AI', 'Cartão e Dinheiro', '', 60], ...(v.registro[1] ? [['Entrega #98 · iFood', 'Dinheiro', selo('warn', 'sem pagamento registrado'), v.registro[0]]] : [])]
     : [['Balcão B-12', 'Cartão', '', 41.5], ['Totem T-4', 'Cartão', selo('neutro', 'pago no totem'), 28], ['Retirada #105 · Cardápio Regem', 'Pix', selo('neutro', 'pagamento online'), 33.9]];
   return `<div><span class="rot">Vendas do turno</span>
-    ${kpis([['Faturamento do turno', brl(v.total), um(v.n)], ['Recebido neste caixa', brl(v.caixa[0]), um(v.caixa[1])], ['Pagamento online', brl(v.online[0]), um(v.online[1])], v.totem[1] ? ['Pago no totem', brl(v.totem[0]), um(v.totem[1])] : null, v.receber[1] ? ['Ainda a receber', brl(v.receber[0]), um(v.receber[1])] : null])}
+    ${kpis([['Faturamento do turno', brl(v.total), um(v.n)], ['Recebido neste caixa', brl(v.caixa[0]), um(v.caixa[1])], ['Pagamento online', brl(v.online[0]), um(v.online[1])], v.totem[1] ? ['Pago no totem', brl(v.totem[0]), um(v.totem[1])] : null, v.receber[1] ? ['Ainda a receber', brl(v.receber[0]), um(v.receber[1])] : null, v.registro[1] ? ['Sem pagamento registrado', brl(v.registro[0]), um(v.registro[1])] : null])}
+    ${v.registro[1] ? `<p style="margin:6px 0">“Sem pagamento registrado”: tinha valor a receber na entrega e foi concluído sem ninguém registrar como o cliente pagou. Costuma ser o aplicativo que deu a entrega por terminada antes de a loja finalizar. O que o entregador trouxe ${v.registro[1] === 1 ? 'desta venda' : 'destas vendas'} aparece como sobra na contagem do caixa. Confira com ele.</p>` : ''}
     <p class="ajuda" style="margin:6px 0">Conta o que foi vendido enquanto este caixa estava aberto. “Pagamento online” é o que foi pago no iFood, na 99, no Anota AI ou no Pix do cardápio, sem passar por este caixa${t.origem === 'Delivery' ? '. Dele, R$ 6,01 são de vendas recebidas aqui: o cupom que o aplicativo paga ou a parte paga antes' : ''}. Só a presidência vê, e não sai na impressão do fechamento.</p>
     <details class="ver-tab"><summary>Ver as ${um(v.n)}</summary><ul style="list-style:none;margin:8px 0 0;padding:0">${linhas.map(([o, f, s, val]) => `<li style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1 1 190px;min-width:0"><b>${o}</b><span class="ajuda" style="display:block">${f}</span></span><span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">${s}<span class="num" style="white-space:nowrap">${brl(val)}</span></span></li>`).join('')}</ul></details></div>`;
 };
@@ -681,6 +683,7 @@ TELAS.turnos = {
     'Quando o período tem mais de 300 fechamentos, a tela avisa que mostrou os 300 mais recentes. Hoje corta sem dizer.',
     'Entra “Exportar CSV”. Hoje não tem.',
     '<b>Só para a presidência (29/12/2026):</b> cada turno mostra o faturamento e as vendas registradas nele, uma a uma, com o que passou pelo caixa e o que foi pago fora dele. O gerente não recebe esse dado, e ele não sai na impressão do fechamento.',
+    '<b>Sem pagamento registrado (30/12/2026):</b> a entrega com valor a receber que foi concluída sem ninguém dizer como o cliente pagou sai do “Pagamento online” e aparece à parte, na gaveta do turno 37. Era o aplicativo que dava a entrega por terminada antes da loja; de agora em diante, esse pedido fica “Entregue · conferir” até o atendente finalizar.',
   ],
   secoes: [{
     nome: 'Fechados', tipo: 'lista', titulo: 'Turnos fechados no período', um: 'turno', varios: 'turnos', oque: 'os turnos fechados',

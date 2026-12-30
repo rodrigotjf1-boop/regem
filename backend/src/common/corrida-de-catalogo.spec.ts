@@ -144,6 +144,19 @@ describe('a trava da empresa na frente da migration (ERR-377)', () => {
     expect(comTrava).toBeGreaterThanOrEqual(30); // as specs que aplicam migration foram achadas
     expect(semTrava).toEqual([]);
   });
+
+  // A de schema próprio também cruza com as outras quando a tabela que ela cria aponta para fora (`colaborador`, `empresa`):
+  // só UMA tabela da 594, sem a trava, derrubou a `mister-cozinha-avisos-pg` (CI de 30/12). Aqui não há exceção de schema.
+  it('a tabela tirada de uma migration (`soATabela`) também vai com a trava, em qualquer schema', () => {
+    const solta = (linha: string) => /\b(query|q)\(\s*soATabela\(/.test(linha);
+    expect([['await this.q(', 'soATabela(m, t));'].join(''), 'await this.aplicarTexto(soATabela(m, t));'].map(solta)).toEqual([true, false]);
+    const raiz = join(__dirname, '..');
+    const linhas = (readdirSync(raiz, { recursive: true }) as string[])
+      .filter((f) => f.endsWith('spec.ts') && basename(f) !== basename(__filename))
+      .flatMap((f) => readFileSync(join(raiz, f), 'utf8').split(/\r?\n/).map((l, i) => ({ onde: `${f.replace(/\\/g, '/')}:${i + 1}`, l })));
+    expect(linhas.filter(({ l }) => /aplicarTexto\(soATabela\(/.test(l)).length).toBeGreaterThanOrEqual(2); // a varredura as achou
+    expect(linhas.filter(({ l }) => solta(l)).map(({ onde }) => onde)).toEqual([]);
+  });
 });
 
 describe('o drop do schema próprio de uma spec trava as tabelas de fora primeiro (ERR-1798)', () => {

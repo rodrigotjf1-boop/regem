@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { sqlSemLogisticaDoCanal } from '../modules/entregador/modo-entrega';
 import { rotuloDaFormaDoCaixa } from './apuracao-do-caixa';
 import { formaDoCaixa } from './forma-do-caixa';
 import { rotuloSenha } from './senha-origem';
@@ -21,6 +22,10 @@ import { vendasQueContam } from './vendas-que-contam';
  *
  * O VALOR de cada parte é o do dinheiro, não o da venda inteira: a venda recebida no caixa pode ter uma parte que o aplicativo paga
  * (o cupom que o iFood banca, o sinal pago antes) — essa parte é online — ou que foi no Pix transferido, direto para o dono.
+ *
+ * SEM PAGAMENTO REGISTRADO (ERR-2110): o pedido que tinha valor a receber e foi concluído sem ninguém dizer como foi pago — até
+ * 30/12/2026, o aplicativo dava a entrega por terminada e o Regem concluía junto, com o dinheiro ainda na mão do entregador. Aparecia
+ * aqui como "pagamento online", que não foi. A entrega feita pelo entregador do iFood ou da 99 não entra: quem recebeu foi ele.
  */
 const LIMITE_DO_TURNO_VIZINHO = '12 hours';
 
@@ -32,7 +37,7 @@ const entradaDeVenda = (l: string): SQL => {
 
 /**
  * Uma linha por venda dos turnos pedidos: `sessao`, `no_caixa` (recebida no caixa do turno), `a_receber` (o pedido que ainda não
- * foi pago), `onde`, `plataforma`, `numero`, `senha`, `quando`, `fat`, `gorj`, `forma_do_pedido`, `comanda_id` e quanto do `fat`
+ * foi pago), `sem_registro` (concluído sem ninguém registrar o pagamento), `onde`, `plataforma`, `numero`, `senha`, `quando`, `fat`, `gorj`, `forma_do_pedido`, `comanda_id` e quanto do `fat`
  * foi `online` e quanto foi `direto` (o Pix transferido). O resto da venda recebida no caixa passou por ele.
  */
 function vendasDosTurnos(tenantId: string, ids: string[]): SQL {
@@ -99,10 +104,11 @@ function vendasDosTurnos(tenantId: string, ids: string[]): SQL {
     )
     select x.*,
            case when x.a_receber then 0
-                when x.no_caixa then greatest(0, least(x.fat - x.direto, x.fat + x.gorj - x.na_porta))
+                when x.no_caixa or x.sem_registro then greatest(0, least(x.fat - x.direto, x.fat + x.gorj - x.na_porta))
                 -- a venda da loja sem caixa é a do totem: o PDV não vende com o caixa fechado
                 when x.do_canal and x.onde <> 'totem' then x.fat
                 else 0 end as online
+      from (select y.*, (y.concluido_sem_pagar and y.na_porta > 0) as sem_registro
       from (
     select t.sessao, t.no_caixa, t.comanda_id, t.quando, t.fat, t.gorj, t.plataforma, (t.origem = 'canal') as do_canal,
            -- o que o cliente deve na loja ou na porta: o total menos o que o canal diz que já foi pago; a venda da loja, tudo
@@ -120,12 +126,15 @@ function vendasDosTurnos(tenantId: string, ids: string[]): SQL {
                 when t.canal = 'mesa' then 'mesa'
                 else 'balcao' end as onde,
            p.numero, k.senha_prefixo as prefixo, k.senha, k.mesa, p.forma_pagamento as forma_do_pedido,
-           (not t.no_caixa and t.origem = 'canal' and p.pago is not true and p.status <> 'concluido') as a_receber
+           (not t.no_caixa and t.origem = 'canal' and p.pago is not true and p.status <> 'concluido') as a_receber,
+           -- quem entrega sai do raw do canal: só se lê dele o que chega ao fim deste case
+           case when t.no_caixa or t.origem <> 'canal' or t.plataforma in ('totem', 'gogem') or p.pago is true or p.status <> 'concluido' then false
+                else ${sqlSemLogisticaDoCanal('p')} end as concluido_sem_pagar
       from (select sessao, true as no_caixa, origem, comanda_id, pedido_id, canal, plataforma, quando, fat, gorj from no_caixa
             union all
             select sessao, false, origem, comanda_id, pedido_id, canal, plataforma, quando, fat, gorj from fora) t
       left join pedido_externo p on p.id = t.pedido_id
-      left join comanda k on k.id = t.comanda_id) x`;
+      left join comanda k on k.id = t.comanda_id) y) x`;
 }
 
 export type OndeFoiAVenda = 'balcao' | 'mesa' | 'totem' | 'retirada' | 'entrega';
@@ -145,12 +154,14 @@ export type ResumoDoTurno = {
   /** O Pix transferido: foi direto para a conta do dono. */
   pixTransferido: Parte;
   aReceber: Parte;
+  /** Tinha valor a receber e foi concluído sem ninguém registrar o pagamento (a parte que o aplicativo paga fica no `online`). */
+  semRegistro: Parte;
   gorjeta: number;
   /** Tudo o que não passou pelo caixa. Só para a tela que ficou aberta desde antes de 29/12/2026, que ainda lê este nome. */
   foraDoCaixa: Parte;
 };
 /** Por onde a venda foi paga. A que teve mais de um lugar fica no caixa, com a parte online ao lado. */
-export type OndeFoiPaga = 'caixa' | 'online' | 'totem' | 'pix_transferido' | 'a_receber';
+export type OndeFoiPaga = 'caixa' | 'online' | 'totem' | 'pix_transferido' | 'a_receber' | 'sem_registro';
 export type VendaDoTurno = {
   chave: string;
   onde: OndeFoiAVenda;
@@ -172,6 +183,7 @@ const reais = (v: unknown): number => Math.round((Number(v) || 0) * 100) / 100;
 
 /** Por onde foi paga, da linha `v` de `vendasDosTurnos`. */
 const PAGA = sql`case when v.a_receber then 'a_receber'
+                      when v.sem_registro and v.fat - v.online > 0 then 'sem_registro'
                       when not v.no_caixa then (case when v.do_canal and v.onde <> 'totem' then 'online' else 'totem' end)
                       when v.fat - v.online - v.direto > 0 or v.online + v.direto = 0 then 'caixa'
                       when v.direto > 0 then 'pix_transferido'
@@ -184,7 +196,8 @@ export async function resumoDasVendasDosTurnos(db: any, tenantId: string, ids: s
     select v.sessao::text as sessao, count(*)::int as n, sum(v.fat) as fat, sum(v.gorj) as gorj,
            count(*) filter (where v.paga = 'caixa')::int as n_caixa, sum(v.fat - v.online - v.direto) filter (where v.no_caixa) as fat_caixa,
            count(*) filter (where v.paga = 'online')::int as n_online, sum(v.online) as fat_online,
-           sum(v.online) filter (where v.paga <> 'online') as online_do_caixa,
+           sum(v.online) filter (where v.no_caixa and v.paga <> 'online') as online_do_caixa,
+           count(*) filter (where v.paga = 'sem_registro')::int as n_registro, sum(v.fat - v.online) filter (where v.paga = 'sem_registro') as fat_registro,
            count(*) filter (where v.paga = 'totem')::int as n_totem, sum(v.fat) filter (where v.paga = 'totem') as fat_totem,
            count(*) filter (where v.paga = 'pix_transferido')::int as n_direto, sum(v.direto) as fat_direto,
            count(*) filter (where v.a_receber)::int as n_receber, sum(v.fat) filter (where v.a_receber) as fat_receber
@@ -194,7 +207,7 @@ export async function resumoDasVendasDosTurnos(db: any, tenantId: string, ids: s
   return ids.map((id) => {
     const x = por.get(id);
     const parte = (nome: string): Parte => ({ vendas: x?.[`n_${nome}`] ?? 0, valor: reais(x?.[`fat_${nome}`]) });
-    const [online, noTotem, pixTransferido] = [parte('online'), parte('totem'), parte('direto')];
+    const [online, noTotem, pixTransferido, semRegistro] = [parte('online'), parte('totem'), parte('direto'), parte('registro')];
     return {
       sessaoId: id,
       total: { vendas: x?.n ?? 0, valor: reais(x?.fat) },
@@ -204,10 +217,11 @@ export async function resumoDasVendasDosTurnos(db: any, tenantId: string, ids: s
       noTotem,
       pixTransferido,
       aReceber: parte('receber'),
+      semRegistro,
       gorjeta: reais(x?.gorj),
       foraDoCaixa: {
-        vendas: online.vendas + noTotem.vendas + pixTransferido.vendas,
-        valor: reais(online.valor + noTotem.valor + pixTransferido.valor),
+        vendas: online.vendas + noTotem.vendas + pixTransferido.vendas + semRegistro.vendas,
+        valor: reais(online.valor + noTotem.valor + pixTransferido.valor + semRegistro.valor),
       },
     };
   });

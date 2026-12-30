@@ -119,7 +119,7 @@ export async function lerPedidosDosCasos(ex: Executor, tenantId: string, casos: 
         union all
         select c.id, 3, pe.id, true
           from casos c join pedido_externo pe on pe.tenant_id = ${T} and pe.deleted_at is null and pe.criado_em >= c.do_telefone and pe.criado_em <= c.em
-           and pe.status in ('pronto', 'despachado', 'concluido') and ${mesmo} and ${daLoja}
+           and pe.status in ('pronto', 'despachado', 'entregue', 'concluido') and ${mesmo} and ${daLoja}
       )
       select distinct on (a.caso) a.caso::text as caso, a.como, a.mesmo, count(*) over (partition by a.caso, a.como) as quantos,
              pe.id::text as id, pe.unidade_id::text as loja, pe.numero, pe.display_id, pe.canal, pe.comanda_id::text as comanda, pe.itens, pe.raw, pe.cliente_telefone as telefone,

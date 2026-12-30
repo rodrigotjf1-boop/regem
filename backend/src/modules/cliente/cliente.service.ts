@@ -1623,7 +1623,7 @@ export class ClienteService {
   // para entrega). Não cancela na hora: abre um chamado no sino, e a equipe decide.
   async solicitarCancelamento(cardapioToken: string, clienteToken: string | undefined, pedidoId: string) {
     const { cliente: c, pedido: p } = await this.pedidoDoCliente(cardapioToken, clienteToken, pedidoId);
-    if (['despachado', 'concluido', 'cancelado'].includes(p.status)) {
+    if (['despachado', 'entregue', 'concluido', 'cancelado'].includes(p.status)) {
       throw new BadRequestException('Este pedido não pode mais ser cancelado.');
     }
     // Transparência: avisa o cliente o que ele PERDE ao cancelar (antes de confirmar).
@@ -1705,7 +1705,7 @@ export class ClienteService {
     dto: { alvo?: string; detalhe?: string },
   ) {
     const { cliente: c, pedido: p } = await this.pedidoDoCliente(cardapioToken, clienteToken, pedidoId);
-    if (['concluido', 'cancelado'].includes(p.status)) {
+    if (['entregue', 'concluido', 'cancelado'].includes(p.status)) {
       throw new BadRequestException('Este pedido já foi finalizado.');
     }
     const alvoLabel: Record<string, string> = {

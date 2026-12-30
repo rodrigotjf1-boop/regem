@@ -1546,13 +1546,16 @@ export class SyncService {
         // 'cancelado' da loja sobre um estado não final daqui, o 'concluido' da loja sobre o 'cancelado' daqui —, senão os
         // dois lados ficavam diferentes para sempre. O 'concluido' daqui segue saindo pela data para "em rota"/"pronto"
         // (`voltarPedido`, reabrir por engano). Mesma regra no pull do servidor da loja (sync-daemon, `condicaoSobrescrever`).
+        // CONCLUÍDO VENCE ENTREGUE, também sem olhar a data (ERR-2110): a loja finaliza (o dinheiro entra no caixa dela) no mesmo
+        // instante em que o canal dá a entrega por terminada e a nuvem grava "entregue" — pela data, a finalização se perdia e a
+        // equipe conferia o mesmo pagamento duas vezes. Nenhum caminho leva de "concluído" a "entregue".
         const finalDoPedidoNaoSai = ehPedidoDeCanal
           ? sql` and not (pedido_externo.status = 'cancelado' and excluded.status not in ('cancelado', 'concluido'))
-                 and not (pedido_externo.status = 'concluido' and excluded.status = 'cancelado')`
+                 and not (pedido_externo.status = 'concluido' and excluded.status in ('cancelado', 'entregue'))`
           : sql``;
         const finalDoPedidoVence = ehPedidoDeCanal
           ? sql` or (excluded.status = 'cancelado' and pedido_externo.status not in ('cancelado', 'concluido'))
-                 or (excluded.status = 'concluido' and pedido_externo.status = 'cancelado')`
+                 or (excluded.status = 'concluido' and pedido_externo.status in ('cancelado', 'entregue'))`
           : sql``;
         // O ACEITE DA LOJA NÃO PERDE PELA DATA (ERR-582): com o relógio da loja alguns segundos atrás, o aceite saía "mais
         // velho" que a linha daqui, a nuvem o descartava e o pedido seguia "novo" até o resgate criar uma SEGUNDA venda.

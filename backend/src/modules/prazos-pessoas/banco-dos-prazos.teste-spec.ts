@@ -128,7 +128,12 @@ export class BancoDosPrazos {
   }
 
   protected aplicar(nome: string): Promise<any> {
-    const texto = comTravaDaEmpresa(readFileSync(join(PASTA, `${nome}.sql`), 'utf8'));
+    return this.aplicarTexto(readFileSync(join(PASTA, `${nome}.sql`), 'utf8'));
+  }
+
+  /** O texto de uma migration, inteiro ou só uma tabela dela: a `empresa` travada primeiro, e de novo no impasse (ERR-377). */
+  protected aplicarTexto(sql: string): Promise<any> {
+    const texto = comTravaDaEmpresa(sql);
     return repetirNaCorridaDeCatalogo(async () => {
       const c = await this.pool.connect();
       try {

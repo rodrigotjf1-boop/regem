@@ -26,7 +26,7 @@ export class BancoDaSaudeNoMister extends BancoDaSaude {
   override async montar(): Promise<void> {
     await super.montar();
     for (const nome of DO_MISTER) await this.aplicar(nome);
-    for (const [migration, tabela] of SO_AS_TABELAS) await this.q(soATabela(migration, tabela));
+    for (const [migration, tabela] of SO_AS_TABELAS) await this.aplicarTexto(soATabela(migration, tabela));
     this.doMister = (await this.q(`select tablename from pg_tables where schemaname = $1 and tablename like 'mister\\_%' order by tablename`, [SCHEMA])).map((l) => l.tablename as string);
   }
   /** As do Mister moram só no schema da spec: esvaziam de uma vez, sem a ordem de quem aponta para quem. */

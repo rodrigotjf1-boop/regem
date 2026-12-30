@@ -60,6 +60,10 @@ const DA_LOJA: Record<string, string> = {
   avisado_pela_loja: 'Aviso em nome da loja',
 };
 
+// A marca da entrega que o aplicativo deu por terminada antes de a loja conferir o pagamento (ERR-2110): também não é um envio — é o
+// que o canal disse, e o pedido fica "entregue" até o "Finalizar". O motivo gravado explica, embaixo.
+const FIM_PELO_CANAL = 'fim_pelo_canal';
+
 export const ehCliente = (destino: string) => destino in CLIENTE;
 export const nomeDestino = (destino: string) => CANAL[destino] ?? CLIENTE[destino] ?? destino;
 export const nomeAcao = (destino: string, acao: string) =>
@@ -68,6 +72,7 @@ export const nomeAcao = (destino: string, acao: string) =>
 /** "Enviado ao iFood: pedido aceito" · "Falhou ao enviar ao iFood: pedido pronto" · "Não enviado ao…". */
 export function fraseEnvio(e: Pick<EnvioDoPedido, 'destino' | 'acao' | 'resultado'>): string {
   if (e.destino === SERVIDOR_DA_LOJA) return DA_LOJA[e.acao] ?? 'Servidor da loja';
+  if (e.acao === FIM_PELO_CANAL) return `${nomeDestino(e.destino)} deu a entrega por terminada`;
   const para = `${ehCliente(e.destino) ? 'à' : 'ao'} ${nomeDestino(e.destino)}`.replace('à cliente', 'ao cliente');
   const oQue = nomeAcao(e.destino, e.acao);
   if (e.resultado === 'enviado') return `Enviado ${para}: ${oQue}`;

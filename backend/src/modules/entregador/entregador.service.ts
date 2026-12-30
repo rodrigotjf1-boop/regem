@@ -313,7 +313,7 @@ export class EntregadorService implements OnModuleInit {
         `Este pedido é entregue pelo entregador do ${nomeDoCanal(ped.canal)} — ele não sai com você.`,
       );
     const ctx = { cliente99: ped.canal === '99food' && (await this.cliente99(user.tenantId)) };
-    if (['despachado', 'concluido'].includes(String(ped.status))) {
+    if (['despachado', 'entregue', 'concluido'].includes(String(ped.status))) {
       return { ok: true, jaFeito: true, pedido: this.resumo(ped, ctx) };
     }
     if (ped.status === 'cancelado') throw new BadRequestException('Pedido cancelado.');

@@ -46,10 +46,12 @@ const STATUS: Record<string, string> = {
   preparo: 'Em preparo',
   pronto: 'Pronto',
   despachado: 'Em rota',
+  entregue: 'Entregue',
   concluido: 'Concluído',
   cancelado: 'Cancelado',
 };
-const finalizado = (s: string) => s === 'concluido' || s === 'cancelado';
+// O entregue acabou para o cliente: falta só a loja conferir o pagamento com o entregador (ERR-2110).
+const finalizado = (s: string) => ['entregue', 'concluido', 'cancelado'].includes(s);
 /** O pedido é de hoje (no relógio do celular do cliente)? O "Cheguei" vale no dia da retirada (o servidor confere). */
 const ehHoje = (iso?: string | null) => {
   if (!iso) return false;
@@ -58,7 +60,7 @@ const ehHoje = (iso?: string | null) => {
   return d.getFullYear() === h.getFullYear() && d.getMonth() === h.getMonth() && d.getDate() === h.getDate();
 };
 // Cancelável enquanto ainda não saiu para entrega (alinhado ao backend).
-const cancelavel = (s: string) => !['despachado', 'concluido', 'cancelado'].includes(s);
+const cancelavel = (s: string) => !['despachado', 'entregue', 'concluido', 'cancelado'].includes(s);
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const DIAS_LONGOS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 /** "06/11 (sexta)" — o vencimento do cashback, no relógio do celular do cliente. */
