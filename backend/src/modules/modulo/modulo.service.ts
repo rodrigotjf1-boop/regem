@@ -8,6 +8,7 @@ import { podeAcessar } from '../../auth/permissoes';
 import { RAMO_DA_EMPRESA_COM_BOLETIM } from '../pulso/pulso.regras';
 import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 import { comprasProntasLigada } from '../../common/compras-prontas';
+import { avaliacoesComResposta } from '../../common/avaliacoes-com-resposta';
 import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alimentos';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
@@ -223,6 +224,8 @@ export class ModuloService {
     if (['presidente', 'gerente'].includes(user.categoria) && saudeESegurancaDisponivel()) out.saude_seguranca = true;
     // A equipe da cozinha, os recolhidos e o "passei mal" (mig 637), do mesmo jeito: com ela, a aba "Equipe e procedimentos" existe.
     if (['presidente', 'gerente'].includes(user.categoria) && segurancaDosAlimentosDisponivel()) out.seguranca_alimentos = true;
+    // As avaliações com resposta (mig 647): com ela, Delivery › Avaliações abre a lista de todos os lugares; sem ela, a do cardápio.
+    if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'delivery')) && avaliacoesComResposta()) out.avaliacoes_com_resposta = true;
     // O pacote do contador (mig 631) é uma aba de Contas a pagar, e o gerente de fábrica não tem a permissão "financeiro", que mostra esse
     // item: o que falta da loja dele ganha um item próprio. Quem chega por Contas a pagar não precisa de dois.
     if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && pacoteDisponivel()) out.pacote_contador = true;

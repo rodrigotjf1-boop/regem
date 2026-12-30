@@ -117,7 +117,7 @@ export class BancoDosPrazos {
    * apontam para ela, e a migration que outra spec aplica no mesmo banco segura a tabela nova e espera a `empresa`.
    */
   async esvaziar(tabelas: readonly string[], empresas: readonly string[] = [this.T, this.T2]): Promise<void> {
-    for (const t of tabelas) await repetirNoImpasse(() => this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]));
+    for (const t of tabelas) await repetirNoImpasse(() => this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]), { tentativas: 8 });
   }
 
   /** A migration da frente roda duas vezes, como quando o dono repete o Run, e devolve a conferência da segunda. */

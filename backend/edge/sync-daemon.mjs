@@ -4678,6 +4678,12 @@ const SO_NUVEM = new Set([
   'caso_de_luz',
   'caso_de_luz_passo',
   'manutencao_foto_da_conversa',
+  // As avaliações com resposta (mig 647, @cloud-only): as do iFood e do Google, a ligação de cada loja com o Google, o clique em curso e o
+  // teto de PIN errado. O acesso aos dois lugares mora na nuvem, e a resposta sai de lá.
+  'avaliacao_externa',
+  'avaliacao_google',
+  'avaliacao_google_pedido',
+  'avaliacao_pin',
   // O caixa dos próximos dias e o custo do dinheiro (mig 648, @cloud-only): os ajustes, o saldo digitado, a previsão guardada de cada dia, a data
   // combinada, as propostas de crédito, o que é cada retirada de sócio e os juros do Banco Central. Só o presidente vê, e só na nuvem.
   'caixa_dias_ajuste',

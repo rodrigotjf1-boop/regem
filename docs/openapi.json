@@ -39214,6 +39214,254 @@
         ]
       }
     },
+    "/api/v1/avaliacoes": {
+      "get": {
+        "operationId": "AvaliacoesController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/aprovacao": {
+      "get": {
+        "operationId": "AvaliacoesController_aprovacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/google/perfis": {
+      "get": {
+        "operationId": "AvaliacoesController_perfis",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/{id}": {
+      "get": {
+        "operationId": "AvaliacoesController_uma",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/ler": {
+      "post": {
+        "operationId": "AvaliacoesController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/google/ligar": {
+      "post": {
+        "operationId": "AvaliacoesController_ligar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/google/concluir": {
+      "post": {
+        "operationId": "AvaliacoesController_concluir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/google/escolher": {
+      "post": {
+        "operationId": "AvaliacoesController_escolher",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/google/desligar": {
+      "post": {
+        "operationId": "AvaliacoesController_desligar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/{id}/conferir": {
+      "post": {
+        "operationId": "AvaliacoesController_conferir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/{id}/escrever": {
+      "post": {
+        "operationId": "AvaliacoesController_escrever",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/{id}/publicar": {
+      "post": {
+        "operationId": "AvaliacoesController_publicar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes/{id}/nao-responder": {
+      "post": {
+        "operationId": "AvaliacoesController_naoResponder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
     "/api/v1/governo/disponivel": {
       "get": {
         "operationId": "GovernoController_disponivel",

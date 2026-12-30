@@ -70,6 +70,7 @@ import { FiscalConferenciaModule } from './modules/fiscal-conferencia/fiscal-con
 import { PrazosPessoasModule } from './modules/prazos-pessoas/prazos-pessoas.module';
 import { SaudeTrabalhoModule } from './modules/saude-trabalho/saude-trabalho.module';
 import { SegurancaAlimentosModule } from './modules/seguranca-alimentos/seguranca-alimentos.module';
+import { AvaliacoesRespostaModule } from './modules/avaliacoes-resposta/avaliacoes-resposta.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -189,6 +190,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Segurança dos alimentos, fases S3 a S5 (mig 637): a equipe e os procedimentos, os recolhidos da Anvisa, o caso do "passei mal" e o prato
       // tirado de venda — tabelas só da nuvem; nasce desligada (`SEGURANCA_DOS_ALIMENTOS=1`).
       SegurancaAlimentosModule,
+      // As avaliações do cardápio, do iFood e do Google na mesma lista, com a resposta publicada com o PIN (fases RC1 e RC2, mig 647) —
+      // tabelas só da nuvem; nasce desligada (`AVALIACOES_COM_RESPOSTA=1`), e o Google tem a chave dele (`GOOGLE_AVALIACOES=1`).
+      AvaliacoesRespostaModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621) — tabelas só da nuvem; nasce desligado

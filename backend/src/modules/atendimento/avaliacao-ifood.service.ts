@@ -14,7 +14,9 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { IfoodService } from '../integracoes/ifood/ifood.service';
+import { avaliacoesComResposta } from '../../common/avaliacoes-com-resposta';
 import { ehServidorLocal } from '../../common/modo';
+import { conferirAntesDePublicar } from '../avaliacoes-resposta/quem-nao-aparece';
 import { RESPOSTA_MAX } from '../integracoes/ifood/ifood-avaliacao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -47,11 +49,11 @@ export class AvaliacaoIfoodService {
   private async carregar(tenantId: string, id: string) {
     if (!/^[0-9a-f-]{36}$/i.test(String(id ?? ''))) throw new NotFoundException('Avaliação não encontrada.');
     const r: any = await this.db.execute(sql`
-      select id, unidade_id as "unidadeId", status, tipo, canal, detalhe
+      select id, unidade_id as "unidadeId", status, tipo, canal, detalhe, pedido_id as "pedidoId"
         from atendimento_chamado where tenant_id = ${tenantId} and id = ${id}`);
     const c = (r.rows ?? r)[0];
     if (!c || c.tipo !== 'avaliacao' || c.canal !== 'ifood' || !c.detalhe?.avaliacao?.id) throw new NotFoundException('Avaliação não encontrada.');
-    return c as { id: string; unidadeId: string | null; status: string; detalhe: any };
+    return c as { id: string; unidadeId: string | null; status: string; detalhe: any; pedidoId: string | null };
   }
 
   private conferirAberta(c: { status: string; detalhe: any }) {
@@ -85,16 +87,43 @@ export class AvaliacaoIfoodService {
     return this.enviar(tenantId, c, texto, { id: atorId, nome, perfil: null }, 'servidor_local');
   }
 
+  /**
+   * A mesma resposta, publicada por Delivery › Avaliações (mig 647): o mesmo caso, a mesma chamada e o mesmo registro, com o texto já
+   * conferido lá. Devolve o que o iFood disse em vez da frase da recusa: é a lista que guarda o texto que não saiu, com o porquê.
+   */
+  async responderPelaLista(user: AuthUser, id: string, texto: string): Promise<{ ok: boolean; status: number }> {
+    const c = await this.carregar(user.tenantId, id);
+    if (c.detalhe?.resposta || c.status === 'resolvido') return { ok: false, status: 409 };
+    const nome = await this.nomeDe(user.tenantId, user.colaboradorId ?? null);
+    const ig = await this.ifood.integracaoDoTenant(user.tenantId);
+    if (!ig) return { ok: false, status: 403 };
+    let r: { ok: boolean; status: number };
+    try {
+      r = await this.ifood.responderAvaliacao(ig, String(c.detalhe.avaliacao.id), texto);
+    } catch (e: any) {
+      // Sem a credencial do momento, nada chegou a sair: é "o iFood não respondeu agora", e não uma resposta que pode ter entrado.
+      if (String(e?.message ?? '') === 'sem token iFood') return { ok: false, status: 503 };
+      throw e;
+    }
+    if (r.ok) await this.gravar(user.tenantId, c, texto, { id: user.colaboradorId ?? null, nome, perfil: user.categoria ?? null }, user.origem ?? 'web');
+    return { ok: r.ok, status: r.status };
+  }
+
   private async enviar(
     tenantId: string,
-    c: { id: string; unidadeId: string | null; detalhe: any },
+    c: { id: string; unidadeId: string | null; detalhe: any; pedidoId: string | null },
     texto: string,
     quem: { id: string | null; nome: string; perfil: string | null },
     origem = 'web',
   ) {
+    const reviewId = String(c.detalhe.avaliacao.id);
+    // Com as avaliações com resposta ligadas, o texto da Central passa pela mesma conferência da lista: a resposta é a mesma, e pública.
+    if (avaliacoesComResposta()) {
+      const conferida = await conferirAntesDePublicar(this.db, tenantId, { lugar: 'ifood', externoId: reviewId, pedidoId: c.pedidoId, texto: c.detalhe.avaliacao.comentario ?? null }, texto);
+      if (!conferida.ok) throw new BadRequestException({ message: conferida.diz, code: 'TEXTO_RECUSADO' });
+    }
     const ig = await this.ifood.integracaoDoTenant(tenantId);
     if (!ig) throw new BadRequestException('O iFood não está conectado nesta empresa.');
-    const reviewId = String(c.detalhe.avaliacao.id);
     const r = await this.ifood.responderAvaliacao(ig, reviewId, texto);
     if (!r.ok) {
       if (r.status === 409 || r.status === 422)
@@ -104,6 +133,18 @@ export class AvaliacaoIfoodService {
       if (r.status === 401 || r.status === 403) throw new BadGatewayException('O iFood não liberou a resposta de avaliações para esta loja ainda.');
       throw new BadGatewayException('O iFood não respondeu agora. Tente de novo.');
     }
+    return this.gravar(tenantId, c, texto, quem, origem);
+  }
+
+  /** O iFood aceitou: a resposta fica no caso, que se resolve, com a trilha e o aviso à tela. */
+  private async gravar(
+    tenantId: string,
+    c: { id: string; unidadeId: string | null; detalhe: any },
+    texto: string,
+    quem: { id: string | null; nome: string; perfil: string | null },
+    origem: string,
+  ) {
+    const reviewId = String(c.detalhe.avaliacao.id);
     const resposta = { texto, por: quem.nome, porId: quem.id, em: new Date().toISOString() };
     await this.db.execute(sql`
       update atendimento_chamado

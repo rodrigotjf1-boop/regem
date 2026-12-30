@@ -138,6 +138,16 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://portaldeinformacoes.conab.gov.br',
   },
   {
+    // As avaliações com resposta (fases RC1 e RC2, mig 647). Nasce desligado (`GOOGLE_AVALIACOES=1` no serviço da nuvem, com a credencial da
+    // DMS e o acesso aprovado pelo Google) e só o presidente liga cada loja, na página do próprio Google. Nada sai sem o PIN de quem publica.
+    id: 'google-perfil-da-empresa',
+    nome: 'Google · Perfil da Empresa',
+    tipo: 'plataforma',
+    usamos: 'as avaliações da loja no Google, guardadas por até 30 dias, e a resposta que a loja publica',
+    versao: 'v4',
+    base: 'https://mybusiness.googleapis.com',
+  },
+  {
     // O juro de cada tipo de crédito em Financeiro › Quanto custa o dinheiro (fase CX2, mig 648): dado aberto, sem chave. Nasce desligado
     // (`CAIXA_90_DIAS=1`). O formato é conferido a cada leitura: se mudar, o juro guardado continua com a semana dele, e some da tela com 60 dias.
     id: 'bc-taxa-de-juros',
