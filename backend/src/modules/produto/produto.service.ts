@@ -732,6 +732,38 @@ export class ProdutoService {
     return { imagemRef: foto, mudou: true };
   }
 
+  /** A FOTO do produto (mig 646, "Arrumar nos aplicativos"): só `produto.imagem_ref`, na própria instrução, como na `fotoDaOpcao`. */
+  async fotoDoProduto(tenantId: string, idBruto: string, fotoBruta: unknown, ator: Ator) {
+    const id = exigirIdDoProduto(idBruto);
+    const foto = typeof fotoBruta === 'string' ? fotoBruta.trim() : '';
+    if (!foto || foto.length > 1000 || !/^(https?:\/\/|\/)\S+$/i.test(foto)) throw new BadRequestException('Foto inválida: use a que o Regem guardou.');
+    const r: any = await this.db.execute(sql`
+      update produto p set imagem_ref = ${foto}, updated_at = now()
+       where p.id = ${id} and p.tenant_id = ${tenantId} and p.deleted_at is null and p.imagem_ref is distinct from ${foto}
+      returning p.nome`);
+    const [mudado] = r?.rows ?? r ?? [];
+    if (!mudado) {
+      const [atual] = await this.db
+        .select({ id: produto.id })
+        .from(produto)
+        .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId), isNull(produto.deletedAt)));
+      if (!atual) throw new NotFoundException('Produto não encontrado');
+      return { imagemRef: foto, mudou: false };
+    }
+    void this.flash.flashProdutos([id]);
+    await this.auditoria.registrar({
+      tenantId,
+      atorId: ator.id,
+      atorPerfil: ator.perfil,
+      tipo: 'cadastro',
+      acao: 'trocou_foto_do_produto',
+      entidadeTipo: 'produto',
+      entidadeId: id,
+      detalhe: { nome: mudado.nome },
+    });
+    return { imagemRef: foto, mudou: true };
+  }
+
   /**
    * O preço do complemento num APP (um por código, em todos os grupos), com auditoria (de → para): 'ifood' =
    * `opcao.preco_ifood` (só com o iFood pelo Orzuni; vai pela fila do Orzuni — o gatilho da 370 vê a coluna), '99food' =

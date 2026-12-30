@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { MODULO_CONFERIR_APPS } from '../../common/conferir-apps';
+import { hojeISO, somarDias } from '../../common/data';
 import { MODULO_PRECOS_NA_99 } from '../../common/precos-na-99';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { ConferirAppsService } from '../distribuicao/conferir-apps.service';
@@ -77,6 +78,9 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     const r = (await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('405_conferencia_com_os_apps.sql'), 'utf8'))))) as unknown as any[];
     const conferencia = (Array.isArray(r) ? r[r.length - 1] : r).rows;
     if (conferencia.length !== 4 || conferencia.some((l: any) => l.ok !== true)) throw new Error(`conferência da 405: ${JSON.stringify(conferencia)}`);
+    // Da 646, só a coluna do prazo do "Ignorar" (o resto dela é de "Arrumar nos aplicativos", que tem a spec dele).
+    const prazo = /^alter table conferencia_app_ignorado add column.*$/m.exec(readFileSync(MIG('646_lojas_nos_aplicativos.sql'), 'utf8'))![0];
+    await repetirNaCorridaDeCatalogo(() => pool.query(prazo));
     // 406 (R3 F4b): a guarda dos gatilhos do produto ao ligar — a conferência tem de vir toda `ok`.
     const r406 = (await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('406_ligar_produto_ao_app.sql'), 'utf8'))))) as unknown as any[];
     const conferencia406 = (Array.isArray(r406) ? r406[r406.length - 1] : r406).rows;
@@ -512,6 +516,26 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     expect(situacoes((await svc.conferir(e.t, null, 'ifood', false)).itens)['Combo do app']).toBe('soApp');
     expect(auditados.map((a) => a.acao)).toEqual(['conferencia_tirou_do_app', 'conferencia_ignorou', 'conferencia_desfez_ignorar']);
     await expect(svc.ignorar(e.t, null, { canal: 'ifood', tipo: 'item', chave: 'qualquer' }, gestor)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('o "Ignorar" com prazo (mig 646) vale até o dia dito, volta a aparecer depois, e uma escolha nova vale mesmo com a antiga vencida', async () => {
+    const e = await empresa();
+    await svc.conferir(e.t, null, 'ifood', false);
+    const loja = e.lojas[0];
+    const linha = { canal: 'ifood', tipo: 'item', chave: 'pdv:3000', nome: 'Combo do app' };
+    const lidas = leiturasIfood;
+    const situacao = async () => situacoes((await svc.itensGuardados(e.t, loja)).ifood.itens)['Combo do app'];
+    const daqui = somarDias(hojeISO(), 30);
+    for (const ate of ['2020-01-01', '2027-02-30', 'amanhã', 30]) await expect(svc.ignorar(e.t, null, { ...linha, ate }, gestor)).rejects.toMatchObject({ status: 400 });
+    await svc.ignorar(e.t, null, { ...linha, ate: daqui }, gestor);
+    expect(await situacao()).toBe('ignorada');
+    expect(auditados.at(-1)).toMatchObject({ acao: 'conferencia_ignorou', detalhe: { ate: daqui } });
+    await q("update conferencia_app_ignorado set ate = ($2::date - 1) where tenant_id = $1", [e.t, hojeISO()]);
+    expect(await situacao()).toBe('soApp');
+    await svc.ignorar(e.t, null, linha, gestor);
+    expect(await situacao()).toBe('ignorada');
+    expect(await q('select ate from conferencia_app_ignorado where tenant_id = $1', [e.t])).toEqual([{ ate: null }]);
+    expect(leiturasIfood).toBe(lidas); // `itensGuardados` nunca chama o app
   });
 
   it('INT-R1-42: dois "Combo" sem código em categorias diferentes — ignorar um esconde só ele; o "Ignorar" de chave antiga vale só na mesma loja, app e tipo', async () => {

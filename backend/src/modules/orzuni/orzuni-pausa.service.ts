@@ -127,6 +127,23 @@ export class OrzuniPausaService {
   }
 
   /**
+   * O HORÁRIO DA SEMANA da loja no iFood ("Arrumar nos aplicativos", mig 646): `loja_horarios_ler`, só com `loja.ler`. O Orzuni não tem
+   * ferramenta para mudá-lo: quem muda é a loja, no Portal. Nunca rejeita: sem ligação ou sem resposta → null.
+   */
+  async horarioDaSemana(tenantId: string, unidadeId: string): Promise<unknown | null> {
+    const cfg = lerConfigOrzuni();
+    if (ehServidorLocal() || !cfg.envioLigado) return null;
+    try {
+      const lig = await this.ligacao(tenantId, unidadeId);
+      if ('motivo' in lig) return null;
+      return (await this.cliente(cfg, lig.segredo, { permissoes: ['loja.ler'], tentativas: 1, tempoLimiteMs: 8000 }).chamar('loja_horarios_ler', {}, { leitura: true })) ?? null;
+    } catch (e: any) {
+      this.log.warn(`horário da loja no iFood (loja ${unidadeId}): ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /**
    * Pausa a loja no iFood de `inicio` a `fim`. A chave de idempotência sai da pausa do Regem E do início: o Orzuni recusa a
    * mesma chave com outro pedido (`chave_reutilizada`), e cada tentativa nova começa "agora". A repetição da MESMA chamada
    * (o cliente MCP repete a queda) leva a mesma chave; a criação repetida de verdade cai em `interrupcao_sobreposta` com a

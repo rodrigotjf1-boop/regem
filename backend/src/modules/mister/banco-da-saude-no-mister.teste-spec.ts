@@ -1,3 +1,4 @@
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { BancoDaSaude, SCHEMA, soATabela } from '../saude-trabalho/banco-da-saude.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -29,9 +30,12 @@ export class BancoDaSaudeNoMister extends BancoDaSaude {
     for (const [migration, tabela] of SO_AS_TABELAS) await this.aplicarTexto(soATabela(migration, tabela));
     this.doMister = (await this.q(`select tablename from pg_tables where schemaname = $1 and tablename like 'mister\\_%' order by tablename`, [SCHEMA])).map((l) => l.tablename as string);
   }
-  /** As do Mister moram só no schema da spec: esvaziam de uma vez, sem a ordem de quem aponta para quem. */
+  /**
+   * As do Mister moram só no schema da spec: esvaziam de uma vez, sem a ordem de quem aponta para quem. E de novo no impasse: a spec que apaga a
+   * pessoa dela no mesmo banco passa por estas tabelas, que apontam para a pessoa (ERR-481).
+   */
   override async limpar(): Promise<void> {
-    await this.q(`truncate ${this.doMister.join(', ')} cascade`);
+    await repetirNoImpasse(() => this.q(`truncate ${this.doMister.join(', ')} cascade`), { tentativas: 8 });
     await super.limpar();
   }
 

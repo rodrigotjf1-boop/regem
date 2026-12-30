@@ -33,6 +33,8 @@ import { fraseDosInativos, produtosQueVendem } from '@/lib/produto-varias-catego
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
 import { horaDaPublicacao, publicarNoTotemDaTela } from '@/lib/publicar-no-totem';
 import { CelulaTotem, CelulaTv, type EnvioAoTotem } from '@/components/catalogo/celulas-totem-tv';
+import { ArrumarNosAplicativos } from '@/components/aplicativos/arrumar-nos-aplicativos';
+import { useAplicativosLigado } from '@/components/aplicativos/use-aplicativos-ligado';
 import { LucroDosPratos } from '@/components/lucro/lucro-dos-pratos';
 import { useLucroLigado } from '@/components/lucro/use-lucro-ligado';
 import { irParaALojaDoEndereco } from '@/lib/loja-do-endereco';
@@ -82,11 +84,13 @@ export default function CatalogoPage() {
   const [editando, setEditando] = useState<any | null>(null);
   const [vista, setVista] = useState<'produtos' | 'complementos'>('produtos');
   // As abas do protótipo: "Produtos e preços" | "Conferir com os apps" (R3 F4a; a 2ª só com o direito ligado na empresa) |
-  // "Lucro de cada prato" (LP-1; só com o recurso ligado e para quem cuida da loja). Sem nenhuma das duas, a tela não tem abas.
-  const [aba, setAba] = useState<'produtos' | 'conferir' | 'lucro'>('produtos');
+  // "Lucro de cada prato" (LP-1) | "Arrumar nos aplicativos" (AP-1): estas duas, só com o recurso ligado e para quem cuida da loja. Sem
+  // nenhuma das três, a tela não tem abas.
+  const [aba, setAba] = useState<'produtos' | 'conferir' | 'lucro' | 'aplicativos'>('produtos');
   const conferirLigada = ligConferir === true;
   const lucroLigado = useLucroLigado() === true;
-  const comAbas = conferirLigada || lucroLigado;
+  const aplicativosLigado = useAplicativosLigado() === true;
+  const comAbas = conferirLigada || lucroLigado || aplicativosLigado;
   // O prato que veio no endereço (o aviso do Mister), e quantas vezes as taxas mudaram: a conta do lucro se refaz com elas.
   const [pratoDoEndereco, setPratoDoEndereco] = useState<string | null>(null);
   const [versaoDasTaxas, setVersaoDasTaxas] = useState(0);
@@ -170,7 +174,7 @@ export default function CatalogoPage() {
     if (doLucro.aba) {
       setAba('lucro');
       setPratoDoEndereco(doLucro.prato);
-    }
+    } else if (new URLSearchParams(window.location.search).get('aba') === 'aplicativos') setAba('aplicativos');
     // A permissão vem do token: lida depois da carga (o primeiro desenho é igual no servidor e no navegador).
     setPodeMudarPreco(getCategoria() === 'presidente' || podeVerFinanceiro());
     // R3 F7: "Preço e pausa" do Cadastros › Cardápio abre aqui com o produto na busca (`?busca=`), lida depois da carga.
@@ -534,7 +538,7 @@ export default function CatalogoPage() {
   );
 
   // A aba que se desligou (ou que ainda não se sabe se está ligada) mostra "Produtos e preços".
-  const abaAberta = (aba === 'conferir' && conferirLigada) || (aba === 'lucro' && lucroLigado) ? aba : 'produtos';
+  const abaAberta = (aba === 'conferir' && conferirLigada) || (aba === 'lucro' && lucroLigado) || (aba === 'aplicativos' && aplicativosLigado) ? aba : 'produtos';
 
   return (
     <Shell eyebrow="Delivery" title="Gestão do catálogo">
@@ -571,6 +575,7 @@ export default function CatalogoPage() {
             [
               ['produtos', 'Produtos e preços', true],
               ['conferir', 'Conferir com os apps', conferirLigada],
+              ['aplicativos', 'Arrumar nos aplicativos', aplicativosLigado],
               ['lucro', 'Lucro de cada prato', lucroLigado],
             ] as const
           ).filter(([, , ligada]) => ligada).map(([k, rotulo]) => (
@@ -617,6 +622,10 @@ export default function CatalogoPage() {
               if (comTotem) void publicarNoTotem(ids);
             }}
           />
+        </div>
+      ) : abaAberta === 'aplicativos' ? (
+        <div role="tabpanel" id="painel-aplicativos" aria-labelledby="aba-aplicativos">
+          <ArrumarNosAplicativos fotoDoRegem={(id) => String(produtos?.find((p) => p.id === id)?.imagemRef ?? '').trim() || null} relerProdutos={() => void carregar()} />
         </div>
       ) : abaAberta === 'conferir' ? (
         <div role="tabpanel" id="painel-conferir" aria-labelledby="aba-conferir">
