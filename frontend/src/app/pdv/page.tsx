@@ -8,7 +8,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, gruposPorCategoria, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, consumoDoPedido, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, rotuloDoPedidoGuardado, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, gruposPorCategoria, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, consumoDoPedido, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, formaDeInicio, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, rotuloDoPedidoGuardado, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -162,7 +162,7 @@ export default function PdvPage() {
       setCaixa((cx as any)?.id ? cx : null);
       const ativas = (fp as any[]).filter((f) => f.ativo);
       setFormas(ativas);
-      setFormaId((id) => id || ativas[0]?.id || '');
+      setFormaId((id) => id || formaDeInicio(ativas)?.id || '');
       // Sem resposta dos módulos (rede), a mesa fica escondida. Servidor que ainda não conhece o
       // módulo (loja antes da atualização) não manda a chave — e lá a mesa segue valendo.
       setMesasAtivo(!!mods && (mods as any).mesas !== false);
@@ -427,6 +427,7 @@ export default function PdvPage() {
 
   function limparPedido() {
     setCarrinho([]);
+    setFormaId(formaDeInicio(formas)?.id ?? ''); // a forma do cliente anterior não passa para o próximo (ERR-2124)
     setTaxa(false);
     setRecebido('');
     setNaMesa(false);
@@ -798,6 +799,7 @@ export default function PdvPage() {
     setNaMesa(p.naMesa);
     setMesa(p.mesa);
     setViagem(!!p.viagem);
+    setFormaId(formaDeInicio(formas)?.id ?? ''); // é outro cliente: a forma se escolhe de novo (ERR-2124)
     setRecebido('');
     setEncomendaAtiva(false);
     setEncomendaData('');

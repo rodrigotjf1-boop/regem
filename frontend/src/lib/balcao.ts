@@ -23,6 +23,16 @@ export function valorDigitado(txt: string | number | null | undefined): number {
   return n > 0 ? n : 0;
 }
 
+/**
+ * A forma de pagamento que a tela de cobrar já traz marcada (ERR-2124, 30/12/2026): NENHUMA — quem cobra diz a de cada cliente. Antes o
+ * Balcão guardava a forma da venda anterior, e o "Dividir conta" por valor abria com as duas primeiras do cadastro (Dinheiro e Voucher na
+ * loja piloto): quem só confirmava gravava a forma errada, e o fechamento não batia forma por forma. Com uma forma só no cadastro não há
+ * o que escolher, e ela vem marcada.
+ */
+export function formaDeInicio<T>(formas: readonly T[]): T | undefined {
+  return formas.length === 1 ? formas[0] : undefined;
+}
+
 // Partes iguais: o centavo que sobra fica com as primeiras pessoas.
 export function partesIguais(total: number, pessoas: number): number[] {
   const n = Math.max(1, Math.floor(pessoas));

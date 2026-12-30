@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SeletorProduto, type SelecaoProduto } from '@/components/pdv/seletor-produto';
 import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
+import { formaDeInicio } from '@/lib/balcao';
 import { chaveDoDono } from '@/lib/forma-recebida';
 import { ehPixTransferido, type ConferenciaEnviada } from '@/lib/pix-transferido';
 
@@ -74,7 +75,7 @@ export default function MesasPage() {
     api.formasPagamento().then((fp: any) => {
       const ativas = (fp as any[]).filter((f) => f.ativo);
       setFormas(ativas);
-      setForma((f) => f || ativas[0]?.nome || '');
+      setForma((f) => f || formaDeInicio<any>(ativas)?.nome || '');
     }).catch(() => {});
     const socket = connectAsGestor();
     socketRef.current = socket;
@@ -167,12 +168,18 @@ export default function MesasPage() {
     }
   }
 
+  // Cada mesa e cada comanda dizem a sua forma (ERR-2124): nada vem marcado, e a de quem acabou de pagar não passa para a próxima.
+  const faltaForma = formas.length > 0 && !forma;
+  const formaDeNovo = () => setForma(formaDeInicio(formas)?.nome ?? '');
+
   async function fecharComanda(id: string, valor: number, conferencia?: ConferenciaEnviada) {
+    if (faltaForma) return void toast.error('Escolha a forma de pagamento antes de fechar.');
     if (!conferencia && ehPixTransferido(forma)) return setConferindo({ comanda: id, valor });
     if (!conferencia && !confirm('Fechar esta comanda para pagamento?')) return;
     try {
       await api.fecharComanda(id, { forma, conferencia });
       setConferindo(null);
+      formaDeNovo();
       toast.success('Comanda fechada.');
       await abrirDetalhe(sel.id);
       await reload();
@@ -182,11 +189,13 @@ export default function MesasPage() {
   }
 
   async function fecharMesa(valor: number, conferencia?: ConferenciaEnviada) {
+    if (faltaForma) return void toast.error('Escolha a forma de pagamento antes de fechar.');
     if (!conferencia && ehPixTransferido(forma)) return setConferindo({ comanda: null, valor });
     if (!conferencia && !confirm('Fechar a mesa inteira? Fecha todas as comandas para pagamento.')) return;
     try {
       const r: any = await api.fecharMesa(sel.id, { forma, conferencia });
       setConferindo(null);
+      formaDeNovo();
       toast.success(`Mesa fechada · ${brl(r.total)}`);
       setSel(null);
       await reload();
@@ -201,7 +210,7 @@ export default function MesasPage() {
     return (
       <Shell eyebrow="PDV · mesas" title={`Mesa ${sel.numero}`}>
         <div className="mb-3 flex items-center gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={() => setSel(null)}>← mesas</Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => { formaDeNovo(); setSel(null); }}>← mesas</Button>
           <span className="text-sm text-muted-foreground">
             {sel.modo === 'comandas' ? 'Comandas por cliente' : 'Comanda única'}
           </span>
@@ -280,6 +289,7 @@ export default function MesasPage() {
                   <button
                     key={f.id}
                     type="button"
+                    aria-pressed={forma === f.nome}
                     onClick={() => setForma(f.nome)}
                     className={`rounded-md border px-2.5 py-1 text-xs font-medium ${forma === f.nome ? 'border-primary bg-primary/15 text-primary' : 'border-border'}`}
                   >
@@ -294,8 +304,8 @@ export default function MesasPage() {
               <span className="font-semibold">Total da mesa</span>
               <span className="font-mono text-xl font-bold">{brl(totalMesa)}</span>
             </div>
-            <Button type="button" size="lg" onClick={() => void fecharMesa(totalMesa)} disabled={totalMesa <= 0}>
-              Fechar mesa
+            <Button type="button" size="lg" onClick={() => void fecharMesa(totalMesa)} disabled={totalMesa <= 0 || faltaForma}>
+              {totalMesa > 0 && faltaForma ? 'Escolha a forma de pagamento' : 'Fechar mesa'}
             </Button>
           </Card>
         </div>

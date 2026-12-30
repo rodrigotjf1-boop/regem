@@ -7,7 +7,7 @@ import { InputMoeda } from '@/components/ui/input-moeda';
 import { ConferenciaPixTransferido } from '@/components/pdv/conferencia-pix-transferido';
 import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
 import { Dialogo } from '@/components/ui/sobreposto';
-import { centavos, notasSugeridas, partesIguais, partesPorItem, valorDigitado } from '@/lib/balcao';
+import { centavos, formaDeInicio, notasSugeridas, partesIguais, partesPorItem, valorDigitado } from '@/lib/balcao';
 import { chaveDoDono } from '@/lib/forma-recebida';
 import { comAConferencia, CONFERENCIA_VAZIA, ehPixTransferido, faltaNaConferencia, type ConferenciaEnviada } from '@/lib/pix-transferido';
 
@@ -58,9 +58,11 @@ export function DividirConta({
   const [modo, setModo] = useState<Modo>('pessoas');
   const [n, setN] = useState(2); // pessoas (partes iguais)
   const [formaParte, setFormaParte] = useState<string[]>([]);
+  // Por valor, cada pagamento abre SEM forma (ERR-2124): a 1ª e a 2ª do cadastro já marcadas viravam "Dinheiro + Voucher" sem ninguém escolher.
+  const formaInicial: string = formaDeInicio(formas)?.id ?? '';
   const [linhas, setLinhas] = useState<{ formaId: string; valor: string }[]>(() => [
-    { formaId: formas[0]?.id ?? '', valor: '' },
-    { formaId: formas[1]?.id ?? formas[0]?.id ?? '', valor: '' },
+    { formaId: formaInicial, valor: '' },
+    { formaId: formaInicial, valor: '' },
   ]);
   const [np, setNp] = useState(2); // pessoas (por item)
   const [donos, setDonos] = useState<Record<string, number | null>>({});
@@ -247,7 +249,7 @@ export function DividirConta({
 
         {modo === 'valor' && (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => setLinhas((s) => [...s, { formaId: formas[0]?.id ?? '', valor: totalC > soma ? ((totalC - soma) / 100).toFixed(2) : '' }])}>
+            <Button type="button" variant="outline" onClick={() => setLinhas((s) => [...s, { formaId: formaInicial, valor: totalC > soma ? ((totalC - soma) / 100).toFixed(2) : '' }])}>
               <Plus className="h-5 w-5" aria-hidden="true" />
               Pagamento
             </Button>

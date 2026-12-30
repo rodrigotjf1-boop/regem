@@ -179,6 +179,12 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
     const { ctx, page, erros, vendas } = await abrir(w, w < 700 ? 800 : 1080, {}, { mesas: false });
     await page.click('[data-produto="p2"]');
     await page.waitForSelector('[data-linha]');
+    // ERR-2124: nenhuma forma vem marcada, e o próprio botão pede a escolha — com o texto inteiro dentro dele.
+    const pede = await page.locator('[data-teste="receber"]').evaluate((el) => ({ texto: el.innerText, vaza: el.scrollWidth > el.clientWidth + 1 }));
+    ok(
+      (await page.locator('[data-forma][aria-pressed="true"]').count()) === 0 && /Escolha a forma de pagamento/.test(pede.texto) && !pede.vaza,
+      `${w}px: o pedido abre sem forma marcada, e o botão pede a escolha (${umaLinha(pede.texto)}${pede.vaza ? ' VAZA' : ''})`,
+    );
     await page.click('[data-forma="f1"]'); // Dinheiro: aparecem o recebido e as notas
     await page.waitForSelector('[data-nota]');
     const m = await medidasDoPedido(page);
@@ -208,6 +214,32 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
       await page.getByText('Comer na loja · Mesa', { exact: true }).waitFor({ timeout: 10000 });
       ok(vendas.length === 1 && vendas[0].consumo === 'local' && vendas[0].mesa === undefined, `a venda vai com consumo "local" e sem mesa (${umaLinha(JSON.stringify({ consumo: vendas[0]?.consumo, mesa: vendas[0]?.mesa }))})`);
       await page.screenshot({ path: arquivoFoto('pdv-balcao-comprovante-mesa-1920.png') });
+      // ERR-2124: a forma do cliente anterior não passa para o próximo, e o "Dividir conta" por valor não traz duas formas escolhidas.
+      await page.getByRole('button', { name: 'Nova venda' }).click();
+      await page.click('[data-produto="p2"]');
+      await page.waitForSelector('[data-linha]');
+      ok((await page.locator('[data-forma][aria-pressed="true"]').count()) === 0, 'a venda seguinte abre sem a forma da anterior');
+      await page.click('[data-teste="receber"]');
+      await page.getByText('Escolha a forma de pagamento', { exact: true }).first().waitFor({ timeout: 5000 });
+      ok(vendas.length === 1, 'sem a forma, "Receber" não registra a venda');
+      await page.click('[data-forma="dividir"]');
+      const dividir = page.getByRole('dialog', { name: 'Dividir conta' });
+      await dividir.getByRole('button', { name: 'Por valor' }).click();
+      const formaDo = (i) => dividir.getByLabel(`Forma do pagamento ${i}`);
+      ok((await formaDo(1).inputValue()) === '' && (await formaDo(2).inputValue()) === '', 'dividir por valor: os dois pagamentos abrem sem forma');
+      await dividir.getByLabel('Valor do pagamento 1').fill('500');
+      await dividir.getByRole('button', { name: 'Pôr o que falta no último' }).click();
+      const receber = dividir.getByRole('button', { name: /^Receber/ });
+      ok((await receber.isDisabled()) && /Escolha a forma de cada pagamento/.test(await dividir.innerText()), 'dividir por valor: com os valores certos, o botão ainda espera a forma de cada um');
+      await formaDo(1).selectOption('f2');
+      ok(await receber.isDisabled(), 'dividir por valor: com uma só escolhida, o botão continua esperando');
+      await formaDo(2).selectOption('f1');
+      await receber.click();
+      await page.getByRole('button', { name: 'Nova venda' }).waitFor({ timeout: 10000 });
+      ok(
+        umaLinha((vendas[1]?.pagamentos ?? []).map((p) => p.forma).join(' + ')) === 'Pix + Dinheiro' && vendas[1].pagamentos[0].valor === 5,
+        `dividir por valor: vão as formas escolhidas (${umaLinha(JSON.stringify(vendas[1]?.pagamentos))})`,
+      );
     }
     ok(erros.length === 0, `${w}px (pedido): sem erro na página (${umaLinha(erros.join(' | '))})`);
     await ctx.close();
@@ -352,6 +384,7 @@ export default async function roteiroPdvBalcao({ nav, base, ok, foto: arquivoFot
       const produto = page.locator('[data-produto="p2"]');
       await produto.click();
       await page.waitForSelector('[data-teste="total"]:not(:text-is("R$ 0,00"))');
+      await page.click('[data-forma="f1"]'); // a forma escolhida: o botão diz "Receber"
       conferir('venda-balcao', await fotoDoComoFaco(page, 'venda-balcao', [menuDe(page), produto, page.locator('[data-teste="receber"]')]));
       ok(erros.length === 0, `como faço (caixa): sem erro (${umaLinha(erros.join(' | '))})`);
       await ctx.close();

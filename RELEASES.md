@@ -22,6 +22,11 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **A forma de pagamento não vem mais marcada no Balcão, na conta dividida, em Mesas e no pedido lançado à mão (30/12; sem migration; ERR-2124) — depois do
+  `.exe` 1.30.24; é tela: na nuvem vale com o deploy do merge, e no servidor da loja com o próximo `.zip` ou `.exe`.** Até lá, no Balcão da loja a forma da venda
+  anterior continua marcada na seguinte, e "Dividir conta › Por valor" continua abrindo com as duas primeiras formas do cadastro: é preciso olhar a forma antes de
+  tocar em "Receber". **Avisar o caixa quando chegar:** o botão passa a dizer "Escolha a forma de pagamento" até a pessoa tocar numa.
+
 - **Pacote do contador, fases P4 e P5: as guias e os contracheques que o escritório manda de volta pela página dele, e o pacote pela conversa com o
   Mister (30/12; mig 643, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `PACOTE_DO_CONTADOR=1` no
   serviço `regem-api` (a mesma chave das fases P1 a P3), e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe,
