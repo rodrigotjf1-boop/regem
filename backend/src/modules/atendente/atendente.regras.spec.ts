@@ -25,6 +25,7 @@ import {
   porOLinkAnunciado,
   porOLinkDeAcompanhar,
   querAcompanhar,
+  semACorrecaoDeBastidor,
   tirarORascunho,
   trocarAFerramentaPeloSistema,
   prepararResposta,
@@ -1771,5 +1772,76 @@ describe('a rodada da .f103: o link de acompanhar que falta e o rascunho escrito
     );
     const pergunta = 'Você não deveria ter pago sem confirmar o endereço?';
     expect(tirarODesdizer(pergunta)).toBe(pergunta);
+  });
+
+  // A 2ª rodada da .f103 e as conversas de 22 a 30/12/2026 (ERR-2112). A ordem é a do serviço.
+  const doServico = (t: string) => tirarODesdizer(semACorrecaoDeBastidor(t));
+
+  it('ERR-2112: o pedido que andou é novidade, não erro — a abertura "preciso corrigir o que eu disse" sai e a novidade fica', () => {
+    for (const [veio, vai] of [
+      [
+        'O pedido nº 64 deu *R$ 56,00*, pago na entrega.\n\nTambém preciso corrigir o que eu disse antes: ele já saiu para entrega às 23h18, e não está em preparo. A previsão é até as 23h52.',
+        'O pedido nº 64 deu *R$ 56,00*, pago na entrega.\n\nEle já saiu para entrega às 23h18, e não está em preparo. A previsão é até as 23h52.',
+      ],
+      ['Também preciso corrigir o que eu disse antes: ele não está em preparo, já saiu.', 'Ele não está em preparo, já saiu.'],
+      ['Obrigado pelo aviso, Bia! Só preciso corrigir o que eu disse antes: o pedido nº 24 já saiu para entrega às 00h13.', 'Obrigado pelo aviso, Bia! O pedido nº 24 já saiu para entrega às 00h13.'],
+      ['Caio, preciso corrigir o que eu falei antes: o pedido Nº 93 não está mais pronto para retirada.', 'Caio, o pedido Nº 93 não está mais pronto para retirada.'],
+      ['Preciso corrigir o que falei antes: o pedido Nº 69 não está em produção. Ele aparece como *cancelado*.', 'O pedido Nº 69 não está em produção. Ele aparece como *cancelado*.'],
+      ['Antes, preciso corrigir o que eu disse: seu pedido está *pronto*.', 'Seu pedido está *pronto*.'],
+    ])
+      expect(doServico(veio)).toBe(vai);
+  });
+
+  it('ERR-2112: a correção de verdade continua dizendo que é correção', () => {
+    for (const t of [
+      // O horário, a entrega fechada, o preço, o que não entrou: o cliente ouviu errado e precisa saber.
+      'Boa noite, Bia! Preciso corrigir o que eu disse antes: a loja está aberta agora. Pedidos para entrega vão até 00:30.',
+      'Bia, preciso corrigir o que eu disse antes: a entrega está fechada agora e volta às 19:00 de hoje.',
+      'Caio, preciso corrigir o que eu disse antes: a batata ainda não está no pedido 68.',
+      // Disse que tinha saído, e não tinha.
+      'Preciso corrigir o que eu disse antes: o pedido nº 12 ainda não saiu, está em produção.',
+      'Preciso corrigir o que eu disse antes: ele não saiu para entrega, está pronto na loja.',
+      // De onde veio o pedido não é a situação dele.
+      'Também preciso corrigir o que eu disse antes: o pedido nº 79 é deste cardápio, não do Anota Aí.',
+      'Desculpa, preciso corrigir o que eu disse antes: o pedido saiu às 20h10.',
+      'OPCOES: Corrigir o pedido | Deixar como estava',
+    ])
+      expect(doServico(t)).toBe(t);
+  });
+
+  it('ERR-2112: "falei sem ter conferido" não vai ao cliente; com a informação certa junto, vira "eu me enganei"', () => {
+    // C2 da 2ª rodada: a confissão e o rabo dela saem, a resposta fica.
+    expect(
+      doServico(
+        'Dá para pagar no cartão sim, na entrega. 💳\n\nTambém preciso corrigir o que eu disse antes: afirmei que o seu pedido é pago na entrega sem ter conferido a forma de pagamento dele. Se quiser, eu confiro isso agora.',
+      ),
+    ).toBe('Dá para pagar no cartão sim, na entrega. 💳');
+    // E9 da 2ª rodada.
+    expect(doServico('Marina, o seu pedido está anotado.\n\nAntes eu disse que tinha conferido, mas a conferência só foi feita agora. A loja responde por aqui em até 15 dias.')).toBe(
+      'Marina, o seu pedido está anotado.\n\nA loja responde por aqui em até 15 dias.',
+    );
+    // A loja, 28/12: o valor continua valendo, e a confissão não ajuda ninguém.
+    expect(doServico('Antes, uma correção: eu falei em taxas de R$ 6,00 a R$ 11,00 sem ter consultado.\n\nConsultei o bairro e não encontrei na nossa área de entrega.')).toBe(
+      'Consultei o bairro e não encontrei na nossa área de entrega.',
+    );
+    // A loja, 26/12: a informação certa vem junto — fica, sem contar como a resposta foi feita.
+    expect(doServico('Desculpa, Bia, eu falei antes sem conferir: a loja está fechada agora e a retirada só volta às 19h. O pedido está pronto.')).toBe(
+      'Desculpa, Bia, eu me enganei: a loja está fechada agora e a retirada só volta às 19h. O pedido está pronto.',
+    );
+    expect(doServico('Falei sem consultar: a entrega fecha às 00:30.')).toBe('Eu me enganei: a entrega fecha às 00:30.');
+    for (const t of [
+      // Quem disse foi outra pessoa, ou o valor certo está na frase.
+      'O entregador disse que tinha confirmado o endereço com você.',
+      'Eu disse que tinha conferido, mas na verdade a previsão é até as 20h10.',
+      'Não consigo confirmar o pagamento sem conferir o comprovante.',
+      'Se quiser, eu confiro isso agora.',
+    ])
+      expect(doServico(t)).toBe(t);
+  });
+
+  it('"assim que tiver novidade, eu te aviso" sai no pedido que não avisa por aqui (o de outro aplicativo)', () => {
+    const t = 'O seu pedido está em produção. Assim que tiver novidade, eu te aviso por aqui.';
+    expect(tirarAPromessaDeAviso(t, false, true)).toBe('O seu pedido está em produção.');
+    expect(tirarAPromessaDeAviso(t, false, false)).toBe(t);
   });
 });

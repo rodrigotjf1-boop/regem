@@ -27,6 +27,7 @@
   (ERR-2104). O atendente também sabe que a página abre sem login, e a correção que ele faz para si mesmo não vai mais ao cliente (ERR-2105).
   Da noite de 29/12: "troco pra 50" com o pedido já feito vira a mudança do troco (ERR-2106); a mudança pedida logo depois do pedido fica anotada e sai quando ele
   entra no sistema, ou vai para a equipe (ERR-2107); e o Pix que venceu não avisa "Pedido cancelado" no WhatsApp a quem já fez outro pedido (ERR-2108).
+  E o atendente sabe se o pedido pede código na porta (ERR-2111) e conta a novidade do pedido que andou sem dizer que errou (ERR-2112).
 
 - **Delivery › WhatsApp: as conversas abrem na loja que usa a API oficial da Meta, mesmo com a conexão antiga do QR Code caída (29/12; sem migration; ERR-2102) — SÓ DA NUVEM:
   vale com o deploy do merge, nada a empacotar.** A tela dizia "WhatsApp não conectado" com o robô respondendo. A situação passa a seguir a forma que a loja usa; o servidor

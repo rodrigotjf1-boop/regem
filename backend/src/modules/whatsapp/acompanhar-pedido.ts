@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { horaNoFuso } from '../../common/data';
 import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
-import { modoEntrega } from '../entregador/modo-entrega';
+import { modoEntrega, type ModoEntrega } from '../entregador/modo-entrega';
 import type { AvisoDeChegada } from '../../common/aviso-de-chegada';
 import { canalAvisaPeloWhatsapp } from '../../common/grupo-do-canal';
 
@@ -30,6 +30,8 @@ export type LinhaParaAcompanhar = {
   agendamento?: unknown;
   retiradaTipo?: unknown;
   rastreioToken?: unknown;
+  /** O código que o entregador da loja pede na porta: só diz SE o pedido tem um; o valor nunca sai daqui. */
+  codigoEntrega?: unknown;
 };
 
 export type Acompanhar = {
@@ -117,6 +119,13 @@ export type Acompanhar = {
    * e disse "não consigo te mandar um aviso" a quem ia receber. null = esse aviso já passou, ou a entrega é da plataforma.
    */
   avisaAqui: boolean | null;
+  /**
+   * O entregador pede um código na porta? (ERR-2111 — a rodada da .f103, 30/12/2026: sem o campo, o atendente disse "não existe código
+   * de entrega" num pedido que tinha um.) `naPagina`, o do Regem: o cliente o vê na página do pedido (`linkAcompanhar`);
+   * `noAppDoPedido`, a entrega da loja num pedido do iFood ou da 99: ele aparece no app deles; `semCodigo`, este pedido não tem.
+   * null = não se sabe (não afirmar nem negar). Nunca o número: quem o mostra é a página e o aviso do pedido.
+   */
+  codigoNaEntrega: 'naPagina' | 'noAppDoPedido' | 'semCodigo' | null;
 };
 
 const ENCERRADOS = new Set(['entregue', 'concluido', 'cancelado']);
@@ -179,6 +188,7 @@ export function acompanharPedido(
   const esperaAVez = saiu && quemEntrega === 'loja' && extra.esperaAVez === true;
   const chegaPorVoltaDe = saiu && quemEntrega === 'loja' && !esperaAVez ? (extra.chegaPorVoltaDe ?? null) : null;
   const prazo = prazoDoAcompanhar(p, status, quemEntrega, extra.prazo ?? null, extra.agora ?? new Date());
+  const linkAcompanhar = quemEntrega !== 'plataforma' && token && /^https:\/\//i.test(base) ? `${base}/r/${encodeURIComponent(token)}` : null;
   return {
     quemEntrega,
     recebidoAs: horaDoPedido(p.criadoEm),
@@ -189,7 +199,7 @@ export function acompanharPedido(
     esperaAVez,
     avisaNaVez: esperaAVez && extra.appLigado === true,
     agendadoPara: String(p.retiradaTipo ?? '') === 'agendado' ? diaEHora(p.agendamento) : null,
-    linkAcompanhar: quemEntrega !== 'plataforma' && token && /^https:\/\//i.test(base) ? `${base}/r/${encodeURIComponent(token)}` : null,
+    linkAcompanhar,
     acompanhaPeloApp: quemEntrega === 'plataforma' ? (canal === 'ifood' ? 'pelo app do iFood' : canal === '99food' ? 'pelo app da 99' : 'pelo app da plataforma') : null,
     contatoDoEntregador:
       saiu && quemEntrega === 'loja' && !esperaAVez && extra.contatoDoEntregador?.telefone ? extra.contatoDoEntregador : null,
@@ -209,7 +219,16 @@ export function acompanharPedido(
       !canal || quemEntrega === 'plataforma' || status === 'despachado' || (status === 'pronto' && quemEntrega === 'retirada')
         ? null
         : canalAvisaPeloWhatsapp(canal) || (quemEntrega === 'retirada' && extra.prontoAvisado === true),
+    codigoNaEntrega: codigoDoAcompanhar(p, modo, !!linkAcompanhar),
   };
+}
+
+/** A mesma régua do `pedeCodigoNaEntrega` (`delivery/codigo-na-conclusao.ts`), com "não li a coluna" separado de "não tem" (V37). */
+function codigoDoAcompanhar(p: LinhaParaAcompanhar, modo: ModoEntrega, temPagina: boolean): Acompanhar['codigoNaEntrega'] {
+  if (modo === 'propria_canal') return 'noAppDoPedido';
+  if (modo !== 'propria_loja' || p.codigoEntrega === undefined) return null;
+  if (!String(p.codigoEntrega ?? '').trim()) return 'semCodigo';
+  return temPagina ? 'naPagina' : null;
 }
 
 function avisoDoAcompanhar(a: AvisoDeChegada | null, quemEntrega: Acompanhar['quemEntrega'], saiu: boolean): AvisoDeChegada | null {

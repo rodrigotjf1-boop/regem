@@ -631,8 +631,17 @@ const NAO_CONSULTEI = /(?<!\p{L})n[aã]o\s+(?:consultei|conferi|confirmei)(?!\p{
 const DO_QUE_FOI_DITO = /(?<!\p{L})(?:disse|falei|passei|mencionei|informei|antes|anterior|aquele|aquela)(?!\p{L})/iu;
 /** "Eu não deveria ter dito o prazo sem confirmar" (E9 da rodada da .f103): a confissão não diz nada ao cliente. */
 const DISSE_SEM_CONFERIR = /(?<!\p{L})n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|falado|afirmado|passado|informado|prometido)(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})sem\s+(?:antes\s+)?(?:confirm|confer|consult|verific)\p{L}*/iu;
-/** A correção com o valor certo no lugar ("o certo é R$ 38,90", "na verdade fica R$ 12,00") — essa fica. */
-const COM_O_CERTO = /(?<!\p{L})(?:(?:o|a)\s+(?:valor\s+|pre[cç]o\s+|total\s+|taxa\s+)?(?:cert[oa]|corret[oa])|na\s+verdade)(?!\p{L})[^.!?\n]{0,40}R\$\s*\d/iu;
+/**
+ * "Afirmei que é pago na entrega sem ter conferido", "eu falei em taxas de R$ 6,00 a R$ 11,00 sem ter consultado" (C2 da 2ª rodada da
+ * .f103 e a loja em 28/12/2026 — ERR-2112): só em primeira pessoa — "o entregador disse que confirmou" é informação e fica.
+ */
+const FALEI_SEM_CONFERIR =
+  /(?<!\p{L})(?:eu\s+(?:te\s+|lhe\s+|j[aá]\s+)?(?:disse|passei)|(?:eu\s+)?(?:falei|afirmei|informei|respondi))(?!\p{L})[^.!?:\n]{0,140}?(?<!\p{L})sem\s+(?:ter\s+|antes\s+)?(?:confer|consult|verific|confirm)\p{L}*/iu;
+/** "Antes eu disse que tinha conferido, mas a conferência só foi feita agora" (E9 da mesma rodada). */
+const DISSE_QUE_CONFERIU = /(?<!\p{L})(?:eu\s+disse|falei|afirmei|informei)\s+que\s+(?:j[aá]\s+)?(?:tinha|havia)\s+(?:confer|consult|verific|confirm)\p{L}*/iu;
+/** A correção com o valor (ou a hora) certo no lugar ("o certo é R$ 38,90", "na verdade é até as 20h10") — essa fica. */
+const COM_O_CERTO =
+  /(?<!\p{L})(?:(?:o|a)\s+(?:valor\s+|pre[cç]o\s+|total\s+|taxa\s+|hora\s+|hor[aá]rio\s+|previs[aã]o\s+)?(?:cert[oa]|corret[oa])|na\s+verdade)(?!\p{L})[^.!?\n]{0,40}(?:R\$\s*\d|\d{1,2}(?:h|:\d))/iu;
 
 /**
  * "…não está/não tenho … confirmada" sobre o que JÁ foi dito (B17 da 16ª rodada, 04/12/2026: "Antes, uma correção: eu disse que a
@@ -650,6 +659,8 @@ function desdizSemOCerto(frase: string): boolean {
   return (
     DESDIZ.test(frase) ||
     DISSE_SEM_CONFERIR.test(frase) ||
+    FALEI_SEM_CONFERIR.test(frase) ||
+    DISSE_QUE_CONFERIU.test(frase) ||
     (NAO_CONSULTEI.test(frase) && DO_QUE_FOI_DITO.test(frase)) ||
     (NAO_ESTA_CONFIRMADO.test(frase) && AJUSTE_DO_DITO.test(frase) && !DO_PAGAMENTO.test(frase))
   );
@@ -670,7 +681,43 @@ function desdizSemOCerto(frase: string): boolean {
  * quando vem LOGO depois de uma frase que saiu, na mesma linha ou na seguinte; sozinha, fica.
  */
 const RABO_DO_DESDIZER =
-  /^\s*(?:(?:e|mas)\s+)?(?:eu\s+)?(?:n[aã]o\s+(?:tinha|tenho|havia)\s+(?:essa\s+|esta\s+|a\s+|como\s+)?(?:informa[cç][aã]o|afirmar|saber|confirmar|garantir)|n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|afirmado|falado|escrito)|(?:falei|disse|afirmei)\s+sem\s+(?:ter\s+)?(?:conferi|consulta|confirma|olha|ver)|foi\s+(?:um\s+)?(?:erro|engano|equ[ií]voco)\s+meu|me\s+enganei|(?:me\s+)?desculp\p{L}*\s+(?:pela|pelo)\s+(?:confus[aã]o|erro|engano|equ[ií]voco))/iu;
+  /^\s*(?:(?:e|mas)\s+)?(?:eu\s+)?(?:n[aã]o\s+(?:tinha|tenho|havia)\s+(?:essa\s+|esta\s+|a\s+|como\s+)?(?:informa[cç][aã]o|afirmar|saber|confirmar|garantir)|n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|afirmado|falado|escrito)|(?:falei|disse|afirmei)\s+sem\s+(?:ter\s+)?(?:conferi|consulta|confirma|olha|ver)|foi\s+(?:um\s+)?(?:erro|engano|equ[ií]voco)\s+meu|me\s+enganei|se\s+(?:voc[eê]\s+)?quiser,?\s+(?:eu\s+)?(?:j[aá]\s+)?(?:confiro|posso\s+conferir)(?:\s+isso)?(?:\s+(?:agora|para\s+voc[eê]))*\s*[.!?]|(?:me\s+)?desculp\p{L}*\s+(?:pela|pelo)\s+(?:confus[aã]o|erro|engano|equ[ií]voco))/iu;
+
+/**
+ * O PEDIDO QUE ANDOU NÃO É ERRO (ERR-2112 — a loja, de 22 a 30/12/2026, quase uma vez por dia): "Também preciso corrigir o que eu disse
+ * antes: ele não está em preparo, já saiu". A resposta anterior estava certa na hora; o pedido é que mudou. A abertura sai e fica a
+ * novidade ("Ele não está em preparo, já saiu"), com o nome do cliente se vier antes. Só na situação do pedido que avançou: a correção
+ * do horário, do preço ou de quem disse "saiu" e não tinha saído continua com o aviso de que é correção.
+ * E a confissão seguida da informação certa ("eu falei antes sem conferir: a loja está fechada agora") vira "eu me enganei: …" — o
+ * cliente precisa saber que mudou, não como a resposta foi feita.
+ */
+const CORRIGE_O_DITO =
+  /^(\s*(?:(?!desculp|antes|tamb[eé]m|s[oó](?!\p{L})|mas(?!\p{L})|agora)[\p{L}'’-]+(?:\s+[\p{L}'’-]+)?,\s+)?)(?:(?:tamb[eé]m|s[oó]|antes|mas|e|agora)\s*,?\s+)*(?:eu\s+)?(?:preciso|quero|devo|vou)\s+corrigir\s+(?:uma\s+coisa\s+que|o\s+que)\s+(?:eu\s+)?(?:te\s+)?(?:disse|falei|passei|informei)(?:\s+(?:antes|acima))?\s*:\s*/iu;
+const A_SITUACAO_DO_PEDIDO =
+  /^(?:ele|(?:o\s+)?(?:seu\s+)?pedido)(?!\p{L})[^.!?\n]{0,70}?(?<!\p{L})(?:saiu|em\s+(?:produ[cç][aã]o|prepar[oa]\p{L}*|rota)|a\s+caminho|pront[oa]|aceito|entregue|conclu[ií]do|finalizado|cancelado)(?!\p{L})/iu;
+/** O pedido "voltou": antes se disse que tinha saído (ou ficado pronto) e não tinha — aí é correção de verdade. */
+const NAO_TINHA_ANDADO = /(?<!\p{L})(?:ainda\s+n[aã]o|ainda\s+est[aá]|n[aã]o\s+(?:saiu|foi|chegou|est[aá]\s+(?:pront|a\s+caminho|em\s+rota)))/iu;
+const CONFESSA_E_DIZ = new RegExp(`${FALEI_SEM_CONFERIR.source}\\s*:\\s*(?=\\S)`, 'iu');
+const comMaiuscula = (s: string) => s.replace(/^(\s*[*_~]*)(\p{Ll})/u, (_, a: string, b: string) => a + b.toUpperCase());
+export function semACorrecaoDeBastidor(texto: string): string {
+  return String(texto ?? '')
+    .split('\n')
+    .map((linha) => {
+      if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+      const frases = frasesDaLinha(linha);
+      const novas = frases.map((f) => {
+        const m = CORRIGE_O_DITO.exec(f);
+        const resto = m ? f.slice(m[0].length) : '';
+        if (m && A_SITUACAO_DO_PEDIDO.test(resto) && !NAO_TINHA_ANDADO.test(resto)) return m[1].trim() ? `${m[1]}${resto}` : comMaiuscula(resto);
+        const c = CONFESSA_E_DIZ.exec(f);
+        if (!c) return f;
+        const antes = f.slice(0, c.index);
+        return `${antes}${/\p{L}/u.test(antes) ? 'eu' : 'Eu'} me enganei: ${f.slice(c.index + c[0].length)}`;
+      });
+      return novas.every((f, i) => f === frases[i]) ? linha : novas.join(' ');
+    })
+    .join('\n');
+}
 
 export function tirarODesdizer(texto: string): string {
   const t = String(texto ?? '');
@@ -954,7 +1001,7 @@ export function tirarOConviteRepetido(texto: string, anteriores: string[]): stri
 const PROMETE_AVISO =
   /(?<!\p{L})(?:(?:eu|te|lhe)\s+aviso|(?:te|lhe)\s+avisamos|aviso\s+(?:por\s+aqui|aqui|voc[eê]|a\s+senhora|o\s+senhor|assim\s+que|quando)|avisarei|vou\s+(?:te\s+|lhe\s+)?avisar|(?:te\s+)?mando\s+(?:um\s+)?aviso|manda(?:mos)?\s+(?:as\s+)?atualiza[cç][oõ]es|receb(?:e|er[aá]?)\s+(?:um\s+|o\s+)?aviso)(?!\p{L})/iu;
 const DA_CHEGADA = /(?<!\p{L})(?:cheg\p{L}*|perto|sa(?:ir|indo|iu)|a\s+caminho|em\s+rota|na\s+(?:porta|portaria))(?!\p{L})/iu;
-const DO_PRONTO = /(?<!\p{L})(?:pront[oa]s?|atualiza[cç][oõ]es|sa(?:ir|indo|iu))(?!\p{L})/iu;
+const DO_PRONTO = /(?<!\p{L})(?:pront[oa]s?|atualiza[cç][oõ]es|novidades?|sa(?:ir|indo|iu))(?!\p{L})/iu;
 const NEGA = /(?<!\p{L})(?:n[aã]o|nem|sem)(?!\p{L})/iu;
 export function tirarAPromessaDeAviso(texto: string, semAviso: boolean, semAvisoDoPronto = false): string {
   const t = String(texto ?? '');

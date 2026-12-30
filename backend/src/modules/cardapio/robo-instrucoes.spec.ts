@@ -77,6 +77,16 @@ describe('instruções do robô', () => {
     expect(f2).toContain('Se ela voltar com anotada, diga que anotou e que a conferência chega aqui daqui a pouco, sem pedir para ele mandar de novo');
   });
 
+  // .f104 — a 2ª rodada da .f103 e a loja: o código na porta (ERR-2111) e o pedido que só andou (ERR-2112).
+  it('.f104: o código da entrega pelo acompanhar, e o pedido que andou é novidade, não erro', () => {
+    for (const f of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Burger da Praça' }, f).texto;
+      expect(t).toContain('pelo acompanhar.codigoNaEntrega — naPagina:');
+      expect(t).toContain('sem o campo, não diga que tem nem que não tem');
+      expect(t).toContain('Isso é novidade, não erro seu: conte só o que mudou');
+    }
+  });
+
   // .f101 (29/12/2026) — a noite de 27/12 e a regra do dono dos 20 minutos para o cliente cancelar sozinho.
   it('.f101: a mudança que já entrou, a pedida logo depois do pedido, o cardápio a pedido, os 20 minutos e nada de inglês', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-29.f101').toBe(true);

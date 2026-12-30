@@ -1366,6 +1366,8 @@ export class WhatsappService {
       agendamento: pedidoExterno.agendamento,
       retiradaTipo: pedidoExterno.retiradaTipo,
       rastreioToken: pedidoExterno.rastreioToken,
+      // Se o pedido tem código de entrega (ERR-2111): só isso vai ao robô, em `acompanhar`; o número não.
+      codigoEntrega: pedidoExterno.codigoEntrega,
       // O aviso "chegando" (F6, 03/12): a loja do pedido e o endereço (prédio → o aviso da portaria). Não vão ao robô.
       unidadeId: pedidoExterno.unidadeId,
       endereco: pedidoExterno.endereco,
@@ -1390,8 +1392,8 @@ export class WhatsappService {
     // O nome do entregador da loja só com a permissão dele (a regra do rastreio — `common/entregador-para-o-cliente.ts`).
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);
     return comNome.map((r: any) => {
-      // O que só servia à conta não segue para o robô (o token, o pedido cru, o id, o nome do pedido).
-      const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, clienteNome: _n, motivoCancelamento: _m, ...resto } = r;
+      // O que só servia à conta não segue para o robô (o token, o pedido cru, o id, o nome do pedido, o código de entrega).
+      const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, clienteNome: _n, motivoCancelamento: _m, codigoEntrega: _ce, ...resto } = r;
       const a = acompanhar.get(String(id));
       // O número que o cliente recebeu e de onde ele pediu (ERR-1893): a senha do dia (`numero`) é da loja.
       // O endereço que está NO PEDIDO (25/12/2026): o resumo o mostrou e, minutos depois, o atendente disse que não conseguia vê-lo.

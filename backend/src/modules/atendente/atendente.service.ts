@@ -56,6 +56,7 @@ import {
   tirarASaudacaoRepetida,
   tirarLinkRepetido,
   tirarMenuRepetido,
+  semACorrecaoDeBastidor,
   tirarODesdizer,
   tirarOEcoDoPasso,
   tirarOpcoesQuandoVaiVoltar,
@@ -750,7 +751,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const semDesdizer = tirarASaudacaoRepetida(
       tirarAPromessaDeAviso(
         tirarOConviteRepetido(
-          tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+          tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(semACorrecaoDeBastidor(tirarOTropecoDesfeito(textoDe(r))))), vezes.map((v) => v.resposta), perguntaDaVez),
           vezes.map((v) => v.resposta),
         ),
         semAvisoDaVez,
