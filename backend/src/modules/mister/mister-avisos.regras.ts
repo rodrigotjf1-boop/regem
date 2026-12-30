@@ -38,6 +38,7 @@ import { pendenciasDoCandidato, type RespostasParaPendencias } from '../vagas/pe
 import { ANTECEDENCIA_MINIMA_DIAS, APessoa, diaCurto, funcaoNaFrase, horaNoFusoDaLoja, horarioCurto } from '../convocacao/textos';
 import { listaComE } from '../contrato/textos/comum';
 import { type ChatMudo, caixaNaFrente, chaveDoMudo } from '../ponte-chat/canal-mudo';
+import type { MotivoDoChatSemResposta } from '../ponte-chat/chat-sem-resposta';
 import { TELA_DA_PLATAFORMA, doChat } from '../ponte-chat/robo-do-chat';
 
 /** O Mister manda avisos por conta própria neste servidor? (a chave da distribuição) Quem promete um aviso confere aqui antes. */
@@ -2034,18 +2035,22 @@ export function situacaoDa99SemLogin(
 export const PONTE_ICONE = 'Regem · Ponte do chat';
 export const PONTE_MENU_ABRIR_IFOOD = 'Abrir o Gestor do iFood';
 export const PONTE_MENU_ABRIR_99 = 'Abrir a 99 (conta principal)';
+export const PONTE_MENU_SAIR = 'Sair da ponte';
 export const PONTE_ATALHO = 'Regem Ponte do chat';
+/** O menu do ícone só abre com o botão direito: o clique comum abre a janela "Estado da ponte". */
+const NO_ICONE_DA_PONTE = `clique com o botão direito no ícone "${PONTE_ICONE}", perto do relógio`;
 
 /**
  * O CHAT do iFood sem ninguém respondendo (16/11/2026): a ponte do chat está ligada nos ajustes, mas nenhum PC responde
- * pelo iFood — o Gestor dentro da ponte caiu para a tela de login (`sem_login`) ou a ponte parou de dar sinal
+ * pelo iFood — o Gestor dentro da ponte caiu para a tela de login (`sem_login`), a página dele não abriu naquele PC
+ * (`pagina_nao_abriu`, a ponte 0.8.2 — ERR-2103: entrar de novo não resolve, e ela tenta sozinha) ou a ponte parou de dar sinal
  * (`sem_sinal`). Na loja, em 16/11, isso durou mais de duas horas sem ninguém saber: os avisos "saiu" pararam na fila e o
  * cliente ficou sem resposta. É o mesmo tipo do canal desconectado (vai ao gerente e à tela da loja): para quem opera, é o
  * iFood que parou. Um aviso por loja (não por PC); o título não leva hora nem contagem, para não mudar enquanto dura.
  * Quem chama só ABRE com pedido do iFood em andamento (`pedidos`) — a ponte desligada de madrugada não incomoda ninguém.
  */
 export function situacaoDoChatSemResposta(
-  c: { tenantId: string; unidadeId: string | null; motivo: 'sem_login' | 'sem_sinal'; ponte: string; maquina: string | null; pedidos: number },
+  c: { tenantId: string; unidadeId: string | null; motivo: MotivoDoChatSemResposta; ponte: string; maquina: string | null; pedidos: number },
   loja: string,
 ): Situacao {
   const nome = String(c.ponte ?? '').trim();
@@ -2053,18 +2058,34 @@ export function situacaoDoChatSemResposta(
   const onde = c.maquina ? ` (${c.maquina})` : '';
   const enquanto = 'Até lá, responda os clientes pelo Gestor de Pedidos do iFood.';
   const pedidos = c.pedidos > 0 ? ` Há ${c.pedidos} ${c.pedidos === 1 ? 'pedido' : 'pedidos'} do iFood em andamento.` : '';
-  const semLogin = c.motivo === 'sem_login';
+  // a janela em branco (a ponte até a 0.8.1 não tentava de novo) parece falta de login: fechar e abrir o programa resolve
+  const reabrir = `"${PONTE_MENU_SAIR}" e abra de novo o "${PONTE_ATALHO}" pelo atalho da Área de trabalho`;
+  const textos: Record<MotivoDoChatSemResposta, { titulo: string; detalhe: string }> = {
+    sem_login: {
+      titulo: `a ponte do chat${pc} está sem login no iFood`,
+      detalhe:
+        `No computador da ponte${onde}, ${NO_ICONE_DA_PONTE}, depois em "${PONTE_MENU_ABRIR_IFOOD}", e entre com o login da loja nessa janela ` +
+        `(o login feito em outro navegador não vale). Se a janela estiver em branco, não é o login: no mesmo ícone, clique em ${reabrir}.`,
+    },
+    pagina_nao_abriu: {
+      titulo: `a página do iFood não abriu na ponte do chat${pc}`,
+      detalhe:
+        `Não é o login: a ponte tenta abrir a página de novo sozinha, sem parar. Se demorar, no computador da ponte${onde}, ` +
+        `${NO_ICONE_DA_PONTE}, depois em ${reabrir}.`,
+    },
+    sem_sinal: {
+      titulo: `a ponte do chat${pc} parou de dar sinal`,
+      detalhe: `O computador da ponte${onde} está desligado, sem internet ou com o programa fechado. Ligue o computador e abra o "${PONTE_ATALHO}" pelo atalho da Área de trabalho.`,
+    },
+  };
+  const { titulo, detalhe } = textos[c.motivo];
   return {
     tenantId: c.tenantId,
     unidadeId: c.unidadeId,
     tipo: 'canal_desconectado',
     chave: `chat:ifood:${c.unidadeId ?? 'empresa'}`,
-    titulo: semLogin
-      ? `${loja} · chat do iFood sem resposta: a ponte do chat${pc} está sem login no iFood`
-      : `${loja} · chat do iFood sem resposta: a ponte do chat${pc} parou de dar sinal`,
-    detalhe: semLogin
-      ? `No computador da ponte${onde}, clique no ícone "${PONTE_ICONE}", perto do relógio, depois em "${PONTE_MENU_ABRIR_IFOOD}", e entre com o login da loja nessa janela (o login feito em outro navegador não vale). ${enquanto}${pedidos}`
-      : `O computador da ponte${onde} está desligado, sem internet ou com o programa fechado. Ligue o computador e abra o "${PONTE_ATALHO}" pelo atalho da Área de trabalho. ${enquanto}${pedidos}`,
+    titulo: `${loja} · chat do iFood sem resposta: ${titulo}`,
+    detalhe: `${detalhe} ${enquanto}${pedidos}`,
     dados: { canal: 'ifood', chat: true, motivo: c.motivo, pedidos: c.pedidos },
   };
 }
@@ -2081,8 +2102,8 @@ export function situacaoDoChatMudo(c: ChatMudo): Situacao {
   const fechar =
     caixa === null
       ? ''
-      : `Há uma janela da 99 aberta na frente do chat${caixa ? ` ("${caixa}")` : ''}: no computador da ponte${onde}, clique no ícone "${PONTE_ICONE}", ` +
-        `perto do relógio, depois em "${PONTE_MENU_ABRIR_99}", e feche essa janela. `;
+      : `Há uma janela da 99 aberta na frente do chat${caixa ? ` ("${caixa}")` : ''}: no computador da ponte${onde}, ` +
+        `${NO_ICONE_DA_PONTE}, depois em "${PONTE_MENU_ABRIR_99}", e feche essa janela. `;
   return {
     tenantId: c.tenantId,
     unidadeId: c.unidadeId,

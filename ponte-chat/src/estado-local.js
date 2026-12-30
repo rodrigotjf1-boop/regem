@@ -11,6 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { fraseDoMotivo } = require('./pagina-do-portal');
 
 const ARQUIVO = 'estado-da-ponte.json';
 
@@ -44,6 +45,9 @@ const NUVEM = {
   recusado: 'a nuvem recusou o pedido',
 };
 
+/** A página do portal que ainda não está aberta: { estado: 'abrindo' | 'nao_abriu', motivo }. Aberta (ou sem janela): null. */
+const paginaFechada = (p) => (p && p.estado && p.estado !== 'aberta' ? { estado: p.estado, motivo: p.motivo || null } : null);
+
 /**
  * O resumo do estado (o que a janela e o arquivo levam). `e` é o estado do programa; o resto vem de fora para o teste
  * montar sem Electron.
@@ -59,9 +63,9 @@ function resumo(e, o = {}) {
     ligada: !!e.ligada,
     papel: e.papel || 'fora',
     nuvem: e.nuvem || 'aguardando',
-    ifood: { logado: !!e.logadoNoIfood },
+    ifood: { logado: !!e.logadoNoIfood, pagina: paginaFechada(o.paginaIfood) },
     // a 99: lida neste PC? logada? responde por ela (4b — "Responder pela 99 neste PC") e o papel de agora
-    n99: { usar: !!o.usar99, logado: !!e.logadoNa99, responder: !!o.responder99, papel: e.papel99 || 'fora' },
+    n99: { usar: !!o.usar99, logado: !!e.logadoNa99, responder: !!o.responder99, papel: e.papel99 || 'fora', pagina: paginaFechada(o.pagina99) },
     lidas: Number(e.enviadas) || 0,
     saida: o.saida ? { situacao: String(o.saida.situacao || ''), enviadas: Number(o.saida.enviadas) || 0 } : null,
     saida99: o.saida99 ? { situacao: String(o.saida99.situacao || ''), enviadas: Number(o.saida99.enviadas) || 0 } : null,
@@ -77,6 +81,26 @@ function resumo(e, o = {}) {
 /** A 99 do resumo (um resumo antigo, gravado antes da 4a, não tem). */
 const n99 = (r) => (r && r.n99 && typeof r.n99 === 'object' ? r.n99 : { usar: false, logado: false, responder: false, papel: 'fora' });
 
+/**
+ * O que dizer de uma plataforma SEM o chat (0.8.2 — ERR-2103): a página não abriu (com o motivo) e ainda está abrindo não são
+ * falta de login. `faltaOLogin` = o texto quando a página está aberta e o login é que falta.
+ */
+function semChat(pagina, faltaOLogin) {
+  if (pagina && pagina.estado === 'nao_abriu') return `não abriu (${fraseDoMotivo(pagina.motivo)})`;
+  if (pagina && pagina.estado === 'abrindo') return 'abrindo a página…';
+  return faltaOLogin;
+}
+
+const naoAbriu = (x) => !x.logado && !!x.pagina && x.pagina.estado === 'nao_abriu';
+const abrindo = (x) => !x.logado && !!x.pagina && x.pagina.estado === 'abrindo';
+
+/** A faixa da página que não abriu: o motivo, que não é o login, e como tentar já. */
+const faixaDaPagina = (de, x, botao, acao) => ({
+  tom: 'aviso',
+  texto: `A página ${de} não abriu neste PC: ${fraseDoMotivo(x.pagina.motivo)}. Não é o login: a ponte tenta de novo sozinha. Para tentar já, clique em "${botao}".`,
+  acao,
+});
+
 /** O selo do topo da janela: a palavra e o tom (ok | aviso | neutro). */
 function selo(r) {
   if (r.soObservar) return { tom: 'neutro', texto: 'só observando' };
@@ -85,6 +109,8 @@ function selo(r) {
   if (r.nuvem === 'revogado') return { tom: 'aviso', texto: 'revogada' };
   if (r.nuvem !== 'ok') return { tom: 'aviso', texto: 'sem a nuvem' };
   if (!r.ligada) return { tom: 'neutro', texto: 'desligada nos ajustes' };
+  if (naoAbriu(r.ifood)) return { tom: 'aviso', texto: 'iFood não abriu' };
+  if (abrindo(r.ifood)) return { tom: 'neutro', texto: 'abrindo o iFood' };
   if (!r.ifood.logado) return { tom: 'aviso', texto: 'iFood sem login' };
   if (r.papel === 'responde') return { tom: 'ok', texto: 'responde o chat' };
   if (r.papel === 'reserva') return { tom: 'ok', texto: 'reserva' };
@@ -112,9 +138,11 @@ function paraAJanela(r) {
       texto: 'A ponte está desligada nos ajustes do Regem (Delivery › Configurações › Atendimento): nada do chat vai ao Regem.',
       acao: null,
     };
-  else if (r.nuvem === 'ok' && !r.ifood.logado)
+  else if (naoAbriu(r.ifood)) faixa = faixaDaPagina('do iFood', r.ifood, 'Abrir o iFood', 'abrir-ifood');
+  else if (r.nuvem === 'ok' && !r.ifood.logado && !abrindo(r.ifood))
     faixa = { tom: 'aviso', texto: 'O iFood está sem login neste PC. Abra o iFood e entre com o login da loja.', acao: 'abrir-ifood' };
-  else if (r.nuvem === 'ok' && n99(r).usar && !n99(r).logado)
+  else if (n99(r).usar && naoAbriu(n99(r))) faixa = faixaDaPagina('da 99', n99(r), 'Abrir a 99', 'abrir-99');
+  else if (r.nuvem === 'ok' && n99(r).usar && !n99(r).logado && !abrindo(n99(r)))
     faixa = {
       tom: 'aviso',
       // 0.7.3 (decisão do dono, 08/11/2026): a CONTA PRINCIPAL — o usuário extra da 99 tem conversas próprias e não recebe o
@@ -125,12 +153,12 @@ function paraAJanela(r) {
 
   const ifood = r.ifood.logado
     ? `logado${r.ligada && !r.pausadaEm ? (r.papel === 'responde' ? ' · este PC responde o chat' : r.papel === 'reserva' ? ' · reserva (assume se a outra parar)' : '') : ''}`
-    : 'sem login';
+    : semChat(r.ifood.pagina, 'sem login');
   const papel99 = n99(r).papel === 'responde' ? ' · este PC responde o chat' : n99(r).papel === 'reserva' ? ' · reserva' : '';
   const da99 = !n99(r).usar
     ? 'não é lida neste PC (para ler o chat dela: Abrir a 99, com a conta principal da loja)'
     : !n99(r).logado
-      ? 'sem login — entre com a conta principal da loja'
+      ? semChat(n99(r).pagina, 'sem login — entre com a conta principal da loja')
       : n99(r).responder
         ? `logada · lê e RESPONDE o chat${r.ligada && !r.pausadaEm ? papel99 : ''}`
         : 'logada · só LÊ o chat (as mensagens entram no Atendimento; para a resposta sair por aqui, ligue "Responder pela 99 neste PC" — ou responda pelo portal da 99)';
@@ -173,4 +201,4 @@ function gravar(pasta, r) {
   return arq;
 }
 
-module.exports = { ARQUIVO, comandoDe, resumo, paraAJanela, selo, hora, enderecoDoAtendimento, gravar };
+module.exports = { ARQUIVO, comandoDe, resumo, paraAJanela, selo, semChat, hora, enderecoDoAtendimento, gravar };

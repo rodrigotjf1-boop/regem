@@ -19,7 +19,7 @@ import { JANELA_PRESENCA_MS, PresencaService, TIPOS_PRESENTES } from './presenca
 import { redeDaSaude } from '../edge/rede-local';
 import { tamanhosDaTela } from '../tela-senhas/tela-senhas.regras';
 import { mesmoLugarDeParear, ondeDigitar } from '../../common/onde-digitar';
-import { CANAIS, VIVA_POR_MS, ehCanalDaPonte, quemResponde, type PonteCandidata } from '../ponte-chat/lideranca';
+import { CANAIS, PAGINA_NAO_ABRIU, VIVA_POR_MS, ehCanalDaPonte, quemResponde, type PonteCandidata } from '../ponte-chat/lideranca';
 import { instanteDe } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
 import {
@@ -866,7 +866,9 @@ export class EquipamentoService {
                  cp.maquina, cp.versao, cp.visto_em as "vistoEm", cp.pausada_em as "pausadaEm",
                  coalesce((cp.plataformas -> 'ifood' ->> 'logado')::boolean, false) as ifood,
                  coalesce((cp.plataformas -> '99food' ->> 'logado')::boolean, false) as n99,
-                 coalesce((cp.plataformas -> '99food' ->> 'lendo')::boolean, false) as "n99Lendo"
+                 coalesce((cp.plataformas -> '99food' ->> 'lendo')::boolean, false) as "n99Lendo",
+                 coalesce(cp.plataformas -> 'ifood' ->> 'pagina' = ${PAGINA_NAO_ABRIU}, false) as "ifoodNaoAbriu",
+                 coalesce(cp.plataformas -> '99food' ->> 'pagina' = ${PAGINA_NAO_ABRIU}, false) as "n99NaoAbriu"
             from equipamento e
             left join chat_ponte cp on cp.equipamento_id = e.id
            where e.tenant_id = ${tenantId}::uuid and e.tipo = 'ponte_chat' and e.ativo and e.revogado_em is null`),
@@ -916,6 +918,8 @@ export class EquipamentoService {
           viva: !!p.vistoEm && agora - ms(p.vistoEm) <= VIVA_POR_MS,
           pausadaEm: iso(p.pausadaEm),
           logado: { ifood: p.ifood === true, '99food': p.n99 === true },
+          // a página do canal não abriu naquele PC (ERR-2103): sem o chat, mas não por falta de login
+          naoAbriu: CANAIS.filter((c) => (c === 'ifood' ? p.ifoodNaoAbriu : p.n99NaoAbriu) === true),
           papel: p.papel,
           ligada,
           canais: papelAgora,

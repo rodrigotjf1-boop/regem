@@ -179,6 +179,15 @@ function ligarLeitor(wc, { aoChegar, aoMudarChat, diagnostico, registrarErro }) 
   return {
     pronto,
     chatAberto: () => sockets.size > 0,
+    /**
+     * A página mudou (0.8.2, ERR-2103): o chat que a de antes tinha aberto acabou com ela, e o navegador NÃO avisa que ele
+     * fechou (medido no Electron 45.8.2) — sem isto a ponte seguia "logada" com a janela em branco.
+     */
+    esquecerConexoes: () => {
+      if (!sockets.size) return;
+      sockets.clear();
+      avisar();
+    },
     ultimoLogi: () => ultimoLogi,
     ultimoCanal: () => ultimoCanal,
     /** A mensagem da loja com este texto já está na conversa deste pedido (de `desde` em diante)? — v0.4. */

@@ -32,6 +32,12 @@ export function quemResponde(pontes: readonly PonteCandidata[], agora: number): 
   return primeira.id;
 }
 
+/**
+ * O que a ponte (0.8.2) manda no sinal de vida quando a PÁGINA do iFood ou da 99 não abriu naquele PC: ela está sem o chat, mas
+ * não por falta de login (ERR-2103).
+ */
+export const PAGINA_NAO_ABRIU = 'nao_abriu';
+
 export const CANAIS = ['ifood', '99food'] as const;
 export type CanalDaPonte = (typeof CANAIS)[number];
 export const ehCanalDaPonte = (c: unknown): c is CanalDaPonte => CANAIS.includes(c as CanalDaPonte);

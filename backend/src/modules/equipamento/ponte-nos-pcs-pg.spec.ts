@@ -193,6 +193,20 @@ descrever('Equipamentos: a ponte do chat no PC certo, com o papel de agora (Post
     }
   });
 
+  it('a página que não abriu naquele PC (ERR-2103) vem à parte do login', async () => {
+    const semPagina = { ifood: { logado: false, pagina: 'nao_abriu' }, '99food': { logado: false } };
+    const [antes] = await q(`select plataformas from chat_ponte where equipamento_id = $1`, [ids['Ponte do delivery']]);
+    await q(`update chat_ponte set plataformas = $2::jsonb where equipamento_id = $1`, [ids['Ponte do delivery'], JSON.stringify(semPagina)]);
+    try {
+      const p = await lista();
+      expect(p['Ponte do delivery'].ponte).toMatchObject({ logado: { ifood: false }, naoAbriu: ['ifood'], canais: { ifood: 'fora' } });
+      expect(p['Ponte do servidor'].ponte).toMatchObject({ naoAbriu: [], canais: { ifood: 'responde' } });
+      expect(p['Ponte do caixa'].ponte.naoAbriu).toEqual([]); // nunca deu sinal
+    } finally {
+      await q(`update chat_ponte set plataformas = $2::jsonb where equipamento_id = $1`, [ids['Ponte do delivery'], JSON.stringify(antes.plataformas)]);
+    }
+  });
+
   it('no servidor da loja a lista vem sem a ponte (as tabelas dela são da nuvem)', async () => {
     process.env.EDGE_MODE = 'true';
     const p = await lista();

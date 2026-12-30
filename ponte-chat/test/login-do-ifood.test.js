@@ -50,6 +50,17 @@ test('não incomoda quando o login não faz falta: só observar, sem pareamento,
   assert.equal(em(30), 'caiu');
 });
 
+test('a noite de 29/12: com a página do iFood sem abrir, não pede o login que não falta; aberta, espera 1 min dela (ERR-2103)', () => {
+  const noite = { jaEsteveLogado: false };
+  assert.equal(em(120, { ...noite, podeLogarDesde: 0 }), null); // duas horas sem abrir: nenhum chamado
+  const abriuEm = T0 + 120 * MIN;
+  assert.equal(em(120.5, { ...noite, podeLogarDesde: abriuEm }), null); // a página acabou de abrir: o chat pode entrar sozinho
+  assert.equal(em(121, { ...noite, podeLogarDesde: abriuEm }), 'abriu_sem_login'); // abriu na tela de login: aí sim
+  // o chat caiu com a página aberta há horas: conta da queda, como sempre
+  assert.equal(em(0.5, { podeLogarDesde: T0 - 300 * MIN }), null);
+  assert.equal(em(1, { podeLogarDesde: T0 - 300 * MIN }), 'caiu');
+});
+
 test('os prazos são trocáveis (a prova de tela encurta)', () => {
   assert.equal(motivoParaChamar({ ...base, agora: T0 + 2000 }, { confirmarMs: 1000 }), 'caiu');
   assert.equal(motivoParaChamar({ ...base, agora: T0 + 9000, chamouEm: T0 + 2000 }, { confirmarMs: 1000, repetirMs: 5000 }), 'continua_sem_login');

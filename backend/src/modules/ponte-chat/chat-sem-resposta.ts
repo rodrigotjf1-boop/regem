@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { VIVA_POR_MS } from './lideranca';
+import { PAGINA_NAO_ABRIU, VIVA_POR_MS } from './lideranca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -17,14 +17,17 @@ import { VIVA_POR_MS } from './lideranca';
 /** Pedido do iFood mais velho que isto não conta como "em andamento": é pendência antiga do turno. */
 export const PEDIDO_DO_CHAT_JANELA_H = 6;
 
-export type MotivoDoChatSemResposta = 'sem_login' | 'sem_sinal';
+export type MotivoDoChatSemResposta = 'sem_login' | 'pagina_nao_abriu' | 'sem_sinal';
 
 export interface ChatSemResposta {
   tenantId: string;
   /** A loja da ponte (null = a ponte sem loja, que atende a empresa inteira). */
   unidadeId: string | null;
   loja: string;
-  /** sem_login = a ponte dá sinal, mas o iFood dela está sem login; sem_sinal = nenhuma ponte da loja dá sinal. */
+  /**
+   * sem_login = a ponte dá sinal, mas o iFood dela está sem login; pagina_nao_abriu = dá sinal, mas a página do iFood não abriu
+   * em nenhuma (ERR-2103 — entrar de novo não resolve); sem_sinal = nenhuma ponte da loja dá sinal.
+   */
   motivo: MotivoDoChatSemResposta;
   /** O nome do PC da ponte, como está em Configurações › Equipamentos, e o nome dele no Windows. */
   ponte: string;
@@ -40,7 +43,8 @@ const linhas = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
  *  • só conta a ponte pareada e não revogada; a ponte PAUSADA no PC fica de fora (a pausa é uma decisão de quem está lá) —
  *    a loja só com pontes pausadas não aparece;
  *  • com alguma ponte respondendo (sinal recente e iFood logado), a loja não aparece;
- *  • o PC citado é o que dá sinal sem login (é nele que se resolve); sem nenhum dando sinal, o que deu sinal por último.
+ *  • o PC citado é o que dá sinal sem login (é nele que se resolve); sem ele, o que dá sinal e não abriu a página; sem nenhum
+ *    dando sinal, o que deu sinal por último.
  * Quem chama decide o que fazer com `pedidos` (o aviso só ABRE com pedido em andamento). Tabelas só da nuvem (mig 366):
  * no banco sem elas, a consulta falha com 42P01 — quem chama trata.
  */
@@ -51,19 +55,21 @@ export async function chatsDoIfoodSemResposta(db: any, soEmpresas?: string[]): P
       with pontes as (
         select cp.tenant_id, cp.unidade_id, e.nome, cp.maquina, cp.visto_em,
                coalesce(cp.visto_em > now() - make_interval(secs => ${VIVA_POR_MS / 1000}), false) as viva,
-               coalesce((cp.plataformas -> 'ifood' ->> 'logado')::boolean, false) as logada
+               coalesce((cp.plataformas -> 'ifood' ->> 'logado')::boolean, false) as logada,
+               coalesce(cp.plataformas -> 'ifood' ->> 'pagina' = ${PAGINA_NAO_ABRIU}, false) as nao_abriu
           from chat_ponte cp
           join equipamento e on e.id = cp.equipamento_id and e.tipo = 'ponte_chat' and e.ativo and e.revogado_em is null
           join robo_config rc on rc.tenant_id = cp.tenant_id and rc.chat_ponte_ligada
           join empresa emp on emp.id = cp.tenant_id and emp.deleted_at is null
          where cp.pausada_em is null ${so}
       ), lojas as (
-        select tenant_id, unidade_id, bool_or(viva and logada) as responde, bool_or(viva and not logada) as sem_login
+        select tenant_id, unidade_id, bool_or(viva and logada) as responde,
+               bool_or(viva and not logada and not nao_abriu) as sem_login, bool_or(viva and not logada and nao_abriu) as nao_abriu
           from pontes
          group by tenant_id, unidade_id
       )
       select l.tenant_id::text as "tenantId", l.unidade_id::text as "unidadeId", coalesce(u.nome, emp.nome) as loja,
-             case when l.sem_login then 'sem_login' else 'sem_sinal' end as motivo,
+             case when l.sem_login then 'sem_login' when l.nao_abriu then 'pagina_nao_abriu' else 'sem_sinal' end as motivo,
              p.nome as ponte, p.maquina,
              (select count(*)::int from pedido_externo pe
                where pe.tenant_id = l.tenant_id and pe.canal = 'ifood'
@@ -76,7 +82,7 @@ export async function chatsDoIfoodSemResposta(db: any, soEmpresas?: string[]): P
         join lateral (
           select p2.nome, p2.maquina from pontes p2
            where p2.tenant_id = l.tenant_id and p2.unidade_id is not distinct from l.unidade_id
-           order by (p2.viva and not p2.logada) desc, p2.visto_em desc nulls last
+           order by (p2.viva and not p2.logada and not p2.nao_abriu) desc, (p2.viva and not p2.logada) desc, p2.visto_em desc nulls last
            limit 1) p on true
        where not l.responde
        order by l.tenant_id, l.unidade_id`),
@@ -85,7 +91,7 @@ export async function chatsDoIfoodSemResposta(db: any, soEmpresas?: string[]): P
     tenantId: String(x.tenantId),
     unidadeId: x.unidadeId ? String(x.unidadeId) : null,
     loja: String(x.loja ?? ''),
-    motivo: x.motivo === 'sem_login' ? 'sem_login' : 'sem_sinal',
+    motivo: x.motivo === 'sem_login' || x.motivo === 'pagina_nao_abriu' ? x.motivo : 'sem_sinal',
     ponte: String(x.ponte ?? ''),
     maquina: x.maquina ? String(x.maquina) : null,
     pedidos: Number(x.pedidos) || 0,

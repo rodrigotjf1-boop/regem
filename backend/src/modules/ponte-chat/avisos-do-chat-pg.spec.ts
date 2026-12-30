@@ -367,6 +367,16 @@ descrever('ponte do chat — avisos, ajustes e faixa (Postgres)', () => {
     // pausada também não lê
     await q(`update chat_ponte set pausada_em = now() where tenant_id = $1 and maquina = 'PONTE DO DELIVERY'`, [T]);
     expect(((await ajustes.situacao(T, lojaA)) as any).canais['99food'].lendo).toEqual([]);
+    // a página que não abriu no PC da ponte (ERR-2103): a faixa não manda entrar com o login; com outro PC na tela de login, manda
+    const pagina = (canal: string, maquina: string, v: object) =>
+      q(`update chat_ponte set pausada_em = null, plataformas = jsonb_set(plataformas, $3::text[], $4::jsonb) where tenant_id = $1 and maquina = $2`, [T, maquina, `{${canal}}`, JSON.stringify(v)]);
+    for (const c of ['ifood', '99food']) for (const m of ['PONTE DO DELIVERY', 'PONTE DO SERVIDOR']) await pagina(c, m, { logado: false, pagina: 'nao_abriu' });
+    const fechada = { responde: null, reservas: [], lendo: [], naoAbriu: true };
+    expect(((await ajustes.situacao(T, lojaA)) as any).canais).toEqual({ ifood: fechada, '99food': fechada }); // a parada (sem sinal) não conta
+    await pagina('ifood', 'PONTE DO SERVIDOR', { logado: false });
+    expect(((await ajustes.situacao(T, lojaA)) as any).canais.ifood).toEqual({ responde: null, reservas: [], lendo: [] });
+    await pagina('ifood', 'PONTE DO SERVIDOR', { logado: true });
+    expect(((await ajustes.situacao(T, lojaA)) as any).canais.ifood).toMatchObject({ responde: { nome: 'Ponte do servidor' } });
     // o chat da 99 que não abre (ERR-556): conta as CONVERSAS da loja que têm mensagem esperando o chat voltar
     expect(l).toMatchObject({ chat99SemAbrir: 0 });
     const esperando = (unidade: string, numero: string, o: { canal?: string; erro?: string; minAtras?: number } = {}) =>

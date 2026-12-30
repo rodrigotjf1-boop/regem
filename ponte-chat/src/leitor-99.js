@@ -242,6 +242,7 @@ function ligarLeitor99(wc, { aoChegar, aoMudar, registrarErro, anotar, env = pro
   const ouvintes = new Set(); // quem espera a confirmação do envio (4b)
   let loja = null;
   let ultimoPolling = 0;
+  let pagina = 0; // muda a cada página nova (0.8.2): a resposta que volta atrasada da anterior não diz que esta está logada
   let avisouSemLoja = false;
   // 12/11 (os 2 "envio incerto" de 10/11, sem prova de que saíram): o que a rede mostrou do ÚLTIMO envio da página — o
   // pedido de envio visto e a resposta do broker (com o errno) —, para o diagnóstico dizer onde parou
@@ -298,16 +299,18 @@ function ligarLeitor99(wc, { aoChegar, aoMudar, registrarErro, anotar, env = pro
     return !!p && !!pedidoExterno && p.externo === String(pedidoExterno);
   };
 
-  function doPolling(txt) {
+  function doPolling(txt, daPaginaDeAgora = true) {
     const r = mensagensDoPolling(txt);
     if (!r.ok) {
       anotarFalhaDoIm('polling', { errno: errnoDe(txt) ?? 'corpo' });
       return;
     }
-    const antes = ultimoPolling;
-    ultimoPolling = agora();
     if (r.loja) loja = r.loja;
-    if (!antes) avisar(); // o 1º polling certo: a 99 está logada
+    if (daPaginaDeAgora) {
+      const antes = ultimoPolling;
+      ultimoPolling = agora();
+      if (!antes) avisar(); // o 1º polling certo: a 99 está logada
+    }
     if (!r.msgs.length) return;
     if (!loja) {
       if (!avisouSemLoja && registrarErro) registrarErro('a 99 respondeu sem dizer quem é a loja — as mensagens ficam só no portal da 99');
@@ -399,12 +402,13 @@ function ligarLeitor99(wc, { aoChegar, aoMudar, registrarErro, anotar, env = pro
         corpos.delete(chave(p.requestId));
         const envio = envios.get(chave(p.requestId)) || null;
         envios.delete(chave(p.requestId));
+        const daPagina = pagina;
         dbg
           .sendCommand('Network.getResponseBody', { requestId: p.requestId }, s || undefined)
           .then((b) => {
             const txt = b.base64Encoded ? Buffer.from(b.body, 'base64').toString('utf8') : b.body;
             if (!txt || txt.length > 2000000) return;
-            if (tipo === 'polling') doPolling(txt);
+            if (tipo === 'polling') doPolling(txt, daPagina === pagina);
             else doBroker(txt, envio);
           })
           .catch((e) => {
@@ -419,6 +423,13 @@ function ligarLeitor99(wc, { aoChegar, aoMudar, registrarErro, anotar, env = pro
     pronto,
     /** Quando chegou a última resposta CERTA do polling (a 99 logada pergunta de tempos em tempos) — ou 0. */
     ultimoPolling: () => ultimoPolling,
+    /** A página mudou (0.8.2, ERR-2103): "logada" só depois de a página nova conversar com a 99. */
+    esquecerConexoes: () => {
+      pagina += 1;
+      if (!ultimoPolling) return;
+      ultimoPolling = 0;
+      avisar();
+    },
     /** O usuário da loja no IM da 99 (o `backfill_uid`) — ou null. */
     loja: () => loja,
     /** A sessão ↔ pedido que a página já abriu (o envio da 4b confere por aqui). */

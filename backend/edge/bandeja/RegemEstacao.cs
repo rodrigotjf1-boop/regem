@@ -325,6 +325,14 @@ namespace Regem.Estacao
             return s >= -60 && s <= AbertaPorSegundos;
         }
 
+        // A pagina do iFood que nao abriu (ou ainda esta abrindo) nao e falta de login (ERR-2103).
+        static string Ifood(Dictionary<string, object> f)
+        {
+            if (E.Sim(f, "logado")) return "logado";
+            string pagina = E.Txt(E.Obj(f, "pagina"), "estado");
+            return pagina == "nao_abriu" ? "nao abriu" : pagina == "abrindo" ? "abrindo" : "sem login";
+        }
+
         // "Ponte do chat: responde o chat - iFood logado". Sem o arquivo (PC sem a ponte): null.
         public static string Linha(Dictionary<string, object> d, DateTime agoraUtc)
         {
@@ -340,7 +348,7 @@ namespace Regem.Estacao
             else if (E.Txt(d, "papel") == "responde") s = "responde o chat";
             else if (E.Txt(d, "papel") == "reserva") s = "reserva";
             else s = "no ar";
-            return "Ponte do chat: " + s + " - iFood " + (E.Sim(E.Obj(d, "ifood"), "logado") ? "logado" : "sem login");
+            return "Ponte do chat: " + s + " - iFood " + Ifood(E.Obj(d, "ifood"));
         }
 
         // Os itens do menu ({texto, comando}): abrir (a janela do estado; fechada, o programa abre) e, com a ponte aberta e
