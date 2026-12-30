@@ -15,12 +15,12 @@
   mesmo PR do APK. A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
   `ponte-chat/package.json`.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.25)
+## Acumulado (NÃO empacotado) — próxima release (1.30.26)
 
-> O `.exe` 1.30.24 saiu em 26/12 da `origin/main` `4497d0833` (seção abaixo, depois do #1931) e **nenhum `.zip` foi
-> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.24 já está TUDO o que está listado aqui,
-> inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
-> #1931 vai marcado "**depois do `.exe` 1.30.24**".
+> O `.exe` 1.30.25 saiu em 30/12 da `origin/main` `ae546e966` (seção abaixo, depois do #1974) e **nenhum `.zip` foi
+> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.25 já está TUDO o que está listado aqui,
+> inclusive o marcado "depois do `.exe` 1.30.24" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
+> #1974 vai marcado "**depois do `.exe` 1.30.25**".
 
 - **Pacote do contador, fases P4 e P5: as guias e os contracheques que o escritório manda de volta pela página dele, e o pacote pela conversa com o
   Mister (30/12; mig 643, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `PACOTE_DO_CONTADOR=1` no
@@ -123,15 +123,6 @@
 - **O código de "Minha conta" pelo número oficial do WhatsApp, com o botão para pedir (pedido do dono, 30/12; sem migration; ERR-2115) — depois do
   `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, e a loja não instala nada, nem `.zip` nem `.exe`.** O cardápio online e o WhatsApp
   oficial moram na nuvem. Na loja que já usa a API oficial, nada mais sai pelo número antigo (o do n8n); a loja da conexão por QR Code segue igual.
-
-- **A ponte do chat 0.8.2: a página do iFood ou da 99 que não abriu é tentada de novo (30/12; sem migration; ERR-2103) — depois do `.exe` 1.30.24; a parte da
-  nuvem vale com o deploy do merge; a ponte nova chega ao PC da loja com o próximo `.exe`.** Quando a ponte abre com a internet da loja fora, a 0.8.1 fica com as
-  janelas do iFood e da 99 em branco até alguém fechar o programa, e as telas dizem "sem login". A **0.8.2** (`ponte-chat/`) tenta de novo sozinha, sem parar, e diz
-  que a página não abriu. **O `.zip` não leva a ponte**: ela vai no `.exe`, ou trocando só a pasta `C:\regem-edge\ponte\resources\app` no PC da ponte (o mesmo
-  Electron 45.8.2), com o dono. O `.exe` também leva a linha nova do ícone "Regem neste PC" (`backend/edge/bandeja/RegemEstacao.cs`: "iFood nao abriu").
-  **Na nuvem, sem nada a empacotar:** Atendimento, Equipamentos e o aviso ao gerente dizem "a página não abriu" quando a ponte nova informa. Com a ponte de hoje, o
-  "sem login" passa a dizer também o que fazer com a janela em branco: no ícone da ponte, com o botão direito, "Sair da ponte", e abrir de novo pelo atalho. A ponte
-  antiga funciona com a nuvem nova, e a nova com a nuvem antiga.
 
 - **O aplicativo não finaliza mais a entrega que a loja ainda tem de receber (pergunta do dono, 30/12; sem migration; ERR-2110) — depois do `.exe` 1.30.24.**
   **Da nuvem, vale com o deploy do merge:** (1) quando o iFood, a Anota AI, a 99 ou o Cardápio Web dá a entrega por terminada e o cliente pagava na porta, o pedido fica
@@ -2428,7 +2419,28 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.24` — gerada em 26/12/2026 às 23h30 da `origin/main` `4497d0833` (depois do #1931), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.25` — gerada em 30/12/2026 às 15h34 da `origin/main` `ae546e966` (depois do #1974), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 230.380.408 bytes, SHA-256 `08CE7A65C1D295949D9A3106EBE9750CFD93FBFC47FFBF42396058CE164DA1A6`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte 0.8.2 com o Electron 45.8.2) e
+Inno 7 (809 s), numa worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção; entregue ao dono em
+`Documentos\Regem - release 1.30.25 (30-12)` (`RegemEdgeSetup-1.30.25.exe`) com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado
+no console. Pedido do dono de 30/12 ("crie o novo .exe e vamos instalar no servidor"). **O que leva:** tudo o que entrou na `main` desde a
+1.30.24 até o #1974 (39 PRs) — as entradas "depois do `.exe` 1.30.24" do Acumulado acima (elas ficam lá porque o `.zip` não saiu). O que
+muda no servidor da loja: o total que decide o fechamento, "Um total só" da maquininha e a forma do pedido em "Finalizar e pagar" (#1940 e
+#1943); a sangria com tipo e o Pix transferido, que passam a valer no caixa dela (nascem vazia e desligado); a retirada recebida como no
+balcão, as escolhas do cardápio em vermelho no KDS e "Trocar entregador" (#1959); a finalização do atendente que vence o aviso do aplicativo
+(#1967); "Conferir o endereço" no pedido do Anota AI (#1950); a função, o setor e o "Peça também" que deixam de sumir (#1930); a carga que não
+reimprime os cupons da noite (#1938); o prato tirado de venda recusado no balcão (#1963); a bebida destilada que só entra com a nota (#1956); os
+avisos do prato e a frase do lacre (#1936); a agenda da manutenção (#1939); e a ponte do chat 0.8.2 (#1969). O resto é da nuvem.
+**Migrations que rodam na loja:** 627, 628, 635, 638, 640 e 652 (as outras, 623 a 625, 631 a 634, 636, 637, 639, 641 a 643 e 645 a 648, são só da
+nuvem).
+
+**Instalação na loja-piloto:** a fazer em 30/12, com a loja fechada; o resultado entra na próxima PR que mexer neste arquivo. **Depois de
+instalar:** a forma "Pix transferido" (Financeiro › Formas de pagamento, só o presidente) e os tipos de sangria (Financeiro › Sangrias e gastos ›
+Tipos de sangria) passam a valer no caixa da loja.
+
+## Release anterior: `1.30.24` — gerada em 26/12/2026 às 23h30 da `origin/main` `4497d0833` (depois do #1931), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 227.788.625 bytes, SHA-256 `08BA3A2F7D79AB551018C2496C95C5E07E86D5BB32736CAC6810E71DB5CC181A`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte 0.8.1 com o Electron 45.8.2) e
