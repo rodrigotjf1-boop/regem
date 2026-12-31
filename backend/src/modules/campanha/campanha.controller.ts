@@ -87,7 +87,7 @@ export class CampanhaController {
   async criar(@CurrentUser() user: AuthUser, @Body() dto: any) {
     await this.service.conferirSegmentoDoPerfil(user, dto?.segmento);
     const envioHabitual = await this.service.conferirEnvioHabitual(user, dto?.envioHabitual);
-    return this.service.criar(user.tenantId, user.colaboradorId ?? null, user.unidadeId ?? null, { ...dto, envioHabitual });
+    return this.service.criar(user.tenantId, user.colaboradorId ?? null, user.unidadeId ?? null, { ...dto, envioHabitual }, { verOTeto: user.categoria === 'presidente' });
   }
 
   // Envia a campanha (a mesma mensagem/modelo) para UM número, só para o gestor conferir

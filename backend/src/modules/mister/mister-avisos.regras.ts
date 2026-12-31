@@ -16,6 +16,7 @@ import { destinosDoPacote, ehAvisoDoPacote, type TipoDoPacote } from './mister-a
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoCaixa, type TipoDoCaixa } from './mister-avisos-caixa';
+import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
@@ -200,7 +201,8 @@ export type TipoDeAviso =
   // Pacote do contador, fase P5 (protótipo `regem-pacote-do-contador.html`, "No celular"; `mister-avisos-pacote.ts`): só com
   // `PACOTE_DO_CONTADOR` ligada.
   | TipoDoPacote
-  | TipoDoCaixa;
+  | TipoDoCaixa
+  | TipoDasCampanhas;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -1055,6 +1057,17 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // O teto das campanhas (CV-3; protótipo `regem-campanhas-e-vagas.html`). Texto fixo, sem IA, só ao presidente, ligado de fábrica e comum. A tela
+  // só o mostra com `CAMPANHAS_COM_TETO` ligada.
+  {
+    tipo: 'campanhas_teto',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O teto das campanhas chegou',
+    descricao:
+      'Quando as mensagens do mês chegam ao teto que você escolheu, e nenhuma campanha nem automática sai mais até o dia 1º. Uma vez por teto. O teto muda em Delivery › Marketing › Propostas. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`, "No celular"; CG-12 e CG-13). Texto fixo, sem IA, só
   // ao presidente, e nenhum obrigatório. A tela só os mostra com `CERTIDOES_E_CAIXAS` ligada.
   {
@@ -1287,7 +1300,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
   if (ehAvisoDoPacote(tipo)) return destinosDoPacote(tipo);
-  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) return ['presidente'];
+  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1467,8 +1480,8 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (ehAvisoDoPacote(tipo) && (destinos.some((d) => !(destinosDoPacote(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do ${destinosDoPacote(tipo)[0]}${tipo === 'pacote_da_loja' ? ' da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
-    // banco, no caixa dos próximos dias, também.
-    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+    // banco, no caixa dos próximos dias, e o teto das campanhas, também.
+    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
