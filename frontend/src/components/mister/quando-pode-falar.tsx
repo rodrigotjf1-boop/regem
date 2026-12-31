@@ -17,7 +17,8 @@ import { toast } from '@/lib/toast';
 // pessoa pediu para não mandar. É de quem está logado e só dele (nem o presidente vê o do gerente). É ordem, não palpite: fora do
 // horário o Mister guarda e entrega depois, numa mensagem só.
 
-export function QuandoElePodeFalar() {
+/** `aoMudar`: o horário foi gravado. O perfil, em volta, relê (é a resposta da primeira pergunta do começo). */
+export function QuandoElePodeFalar({ aoMudar }: { aoMudar?: () => void } = {}) {
   const [d, setD] = useState<QuandoPodeFalar | null>(null);
   const [erro, setErro] = useState(false);
   const [horas, setHoras] = useState({ das: '', as: '' });
@@ -39,20 +40,24 @@ export function QuandoElePodeFalar() {
   }, []);
 
   const gravar = async (oque: string, fazer: () => Promise<unknown>, dito: string, aplicar: (v: QuandoPodeFalar) => void) => {
-    if (gravando) return;
+    if (gravando) return false;
     setGravando(oque);
     leitura.invalidar();
     try {
       aplicar((await fazer()) as QuandoPodeFalar);
       toast.success(dito);
+      return true;
     } catch (e) {
       toast.error(handleApiError(e));
+      return false;
     } finally {
       setGravando(null);
     }
   };
-  const salvar = (ligado: boolean) =>
-    gravar('quieto', () => api.patch('/mister/para-voce/quieto', ligado ? { ligado, ...horas } : { ligado }), ligado ? `Certo. Fico quieto das ${horas.das} às ${horas.as}.` : 'Certo. Posso falar a qualquer hora.', receber);
+  const salvar = async (ligado: boolean) => {
+    const dito = ligado ? `Certo. Fico quieto das ${horas.das} às ${horas.as}.` : 'Certo. Posso falar a qualquer hora.';
+    if (await gravar('quieto', () => api.patch('/mister/para-voce/quieto', ligado ? { ligado, ...horas } : { ligado }), dito, receber)) aoMudar?.();
+  };
 
   const ligado = !!d?.quieto;
   const completas = /^\d{2}:\d{2}$/.test(horas.das) && /^\d{2}:\d{2}$/.test(horas.as);
@@ -62,7 +67,7 @@ export function QuandoElePodeFalar() {
   return (
     <Card className="space-y-4 p-4 sm:p-5" role="region" aria-labelledby="t-hora">
       <div>
-        <h2 id="t-hora" className="font-display text-xl font-bold">
+        <h2 id="t-hora" tabIndex={-1} className="font-display text-xl font-bold outline-none">
           Quando ele pode falar
         </h2>
         <p className={`max-w-3xl text-sm ${texto2}`}>

@@ -32,23 +32,30 @@ export const MINUTOS_ATE_O_SEGUINTE = 5;
  * conta só diz a hora de cada um. Com a peça desligada não acrescenta nada à consulta.
  *
  * Os apelidos são os da consulta do `GestorWhatsappService`: `ch` é o caso, `categoria` é a de quem receberia.
+ *
+ * `mister` (PV2c): a empresa que recebe estes avisos também pelo Mister. Quem só tem o Mister conta como alguém da primeira categoria, e o número
+ * da loja só conta com o ajuste dela ligado.
  */
-export function sqlEAVezDesteGestor(categoria: SQL): SQL {
+export function sqlEAVezDesteGestor(categoria: SQL, mister?: { aLojaAvisa: SQL; oMisterAvisa: (nivel: SQL) => SQL }): SQL {
   if (!segurancaDosAlimentosDisponivel()) return sql``;
   const aLoja = sql`coalesce(ch.unidade_id, (select case when count(*) = 1 then (array_agg(u1.id))[1] end from unidade u1 where u1.tenant_id = ch.tenant_id and u1.deleted_at is null))`;
   const primeiro = sql`coalesce((select cfg.quem_chama from alimentos_config cfg where cfg.tenant_id = ch.tenant_id and cfg.unidade_id = ${aLoja}), 'gerente')`;
-  return sql`
-    and (not ${sqlTemOSinal(sql`ch.sinais`)}
-         or ${primeiro} in ('os_dois', ${categoria})
-         or (ch.detalhe -> 'escalado' ->> 'em')::timestamptz <= now() - make_interval(mins => ${MINUTOS_ATE_O_SEGUINTE})
-         or not exists (
-              select 1 from gestor_whatsapp g1
+  const alguemLigado = (tabela: 'gestor_whatsapp' | 'mister_vinculo', mais: SQL): SQL => sql`exists (
+              select 1 from ${sql.raw(tabela)} g1
                 join colaborador c1 on c1.id = g1.colaborador_id and c1.deleted_at is null and c1.status = 'ativo'
                 left join funcao f1 on f1.id = c1.funcao_id
                 left join perfil_acesso p1 on p1.id = c1.perfil_acesso_id
                where g1.tenant_id = ch.tenant_id and g1.ligado_em is not null and g1.telefone is not null and g1.pausado_em is null
                  and coalesce(p1.nivel, f1.categoria::text) = ${primeiro}
-                 and (${primeiro} = 'presidente' or c1.unidade_id is null or ch.unidade_id is null or c1.unidade_id = ch.unidade_id)))`;
+                 and (${primeiro} = 'presidente' or c1.unidade_id is null or ch.unidade_id is null or c1.unidade_id = ch.unidade_id)${mais})`;
+  const alguemDaPrimeira = mister
+    ? sql`(${alguemLigado('gestor_whatsapp', sql` and ${mister.aLojaAvisa}`)} or ${alguemLigado('mister_vinculo', sql` and ${mister.oMisterAvisa(primeiro)}`)})`
+    : alguemLigado('gestor_whatsapp', sql``);
+  return sql`
+    and (not ${sqlTemOSinal(sql`ch.sinais`)}
+         or ${primeiro} in ('os_dois', ${categoria})
+         or (ch.detalhe -> 'escalado' ->> 'em')::timestamptz <= now() - make_interval(mins => ${MINUTOS_ATE_O_SEGUINTE})
+         or not ${alguemDaPrimeira})`;
 }
 
 // ─── O que fica enquanto o caso está aberto ──────────────────────────────────

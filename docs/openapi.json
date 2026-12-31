@@ -52229,6 +52229,44 @@
         ]
       }
     },
+    "/api/v1/mister/para-voce/areas": {
+      "get": {
+        "operationId": "MisterParaVoceController_areas",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "area",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterParaVoce"
+        ]
+      }
+    },
     "/api/v1/mister/para-voce/contagem": {
       "get": {
         "operationId": "MisterParaVoceController_contagem",
@@ -52684,6 +52722,238 @@
         },
         "tags": [
           "MisterConversaTela"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil": {
+      "get": {
+        "operationId": "MisterPerfilController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      },
+      "delete": {
+        "operationId": "MisterPerfilController_apagarTudo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas": {
+      "post": {
+        "operationId": "MisterPerfilController_dizer",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}/mudar": {
+      "post": {
+        "operationId": "MisterPerfilController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}": {
+      "delete": {
+        "operationId": "MisterPerfilController_apagar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}/responder": {
+      "post": {
+        "operationId": "MisterPerfilController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}/continua": {
+      "post": {
+        "operationId": "MisterPerfilController_continua",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/mudancas/{id}/desfazer": {
+      "post": {
+        "operationId": "MisterPerfilController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/comeco": {
+      "post": {
+        "operationId": "MisterPerfilController_comeco",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
         ]
       }
     },

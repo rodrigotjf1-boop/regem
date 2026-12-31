@@ -56,6 +56,7 @@ import { GRAFICO_GUARDADO_MIN, refazerPlano } from './grafico/refazer-do-grafico
 import { lerGraficoLivre, planoLivre, valoresSemOrigem } from './grafico/plano-livre';
 import { numerosSemOrigem, origemDe } from './mister-imagem-numeros';
 import { FERRAMENTA_DA_COZINHA } from './mister-cozinha-ferramentas';
+import { FERRAMENTA_DO_QUADRO } from './quadro/quadro-ferramenta';
 import { FERRAMENTA_DO_PACOTE } from './mister-pacote-ferramentas';
 import { TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { TIPOS_DE_GRAFICO_DA_ANALISE, TipoDeGraficoDaAnalise, planoDaMercadoria, planoDasFases, planoDoPico, planoDosCancelamentos } from './grafico/plano-da-analise';
@@ -124,6 +125,7 @@ import { MisterDocumentosService } from './mister-documentos.service';
 import { MisterLinkPublicoService } from './mister-link-publico.service';
 import { TEXTOS_DO_LINK_PUBLICO, VALIDADE_DO_LINK_DIAS, diaMesDe } from './mister-link-publico';
 import { MisterRecadosService } from './mister-recados.service';
+import { NAO_ESTA_ANOTADO } from './mister-memoria';
 import { MisterMemoriaService } from './mister-memoria.service';
 import { MisterVigiaService } from './mister-vigia.service';
 import { MODULO_PERFIL, PerfilClienteService } from '../perfil-cliente/perfil-cliente.service';
@@ -289,6 +291,12 @@ export const FERRAMENTAS_DE_PESSOAS: readonly string[] = ['equipe_do_dia', 'falt
 export const SESSAO_PEDE_PIN = 'Os dados das pessoas esperam o PIN: o link para confirmar vai logo depois desta resposta. Diga isso em uma frase.';
 /** ERR-641: a correção do boleto lançado com a sessão com PIN vencida. */
 export const DOCUMENTO_PEDE_PIN = 'O documento espera o PIN: o link para confirmar vai logo depois desta resposta. Diga isso em uma frase.';
+
+/** PV2b: a parte de `lembrar` que é do perfil da pessoa. Nulo: segue para a memória da conversa. */
+export interface PerfilNaConversa {
+  lembrar(e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta | null>;
+  peloTrecho(e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta | null>;
+}
 
 export interface ResultadoDaFerramenta {
   ok: boolean;
@@ -760,6 +768,8 @@ export class MisterFerramentasService {
         return this.fiscalizacao ? this.fiscalizacao(e, en, loja) : Promise.resolve(recusa('A Fiscalização ainda não está disponível neste servidor.'));
       case 'pedir_exame_a_clinica':
         return this.exameNaClinica ? this.exameNaClinica(e, en, loja) : Promise.resolve(recusa('Pedir o exame à clínica pela conversa ainda não está disponível neste servidor.'));
+      case FERRAMENTA_DO_QUADRO:
+        return this.quadro ? this.quadro(e, en, loja) : Promise.resolve(recusa('O quadro das áreas ainda não está disponível neste servidor.'));
       case FERRAMENTA_DA_COZINHA:
         return this.cozinha ? this.cozinha(e, en, loja) : Promise.resolve(recusa('A segurança dos alimentos ainda não está disponível neste servidor.'));
       case FERRAMENTA_DO_PACOTE:
@@ -1050,6 +1060,16 @@ export class MisterFerramentasService {
   registrarExameNaClinica(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.exameNaClinica = f;
   }
+  // PV2a: a consulta `quadro_das_areas`, pelo `MisterQuadroService`.
+  private quadro: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarQuadro(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.quadro = f;
+  }
+  // PV2b: o que a pessoa diz com assunto ("marketing, só no domingo"), o "é isso" e o "desfaz", pelo `MisterPerfilConversaService`. Nulo: não é dele.
+  private perfil: PerfilNaConversa | null = null;
+  registrarPerfil(f: PerfilNaConversa): void {
+    this.perfil = f;
+  }
   // Segurança dos alimentos, fase S5: a consulta `cozinha_e_alimentos`, pelo `MisterCozinhaService`.
   private cozinha: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarCozinha(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
@@ -1202,8 +1222,10 @@ export class MisterFerramentasService {
    * A conferência do texto, o limite e a permissão são do serviço (a mesma régua da tela). Nunca lança.
    */
   private async lembrar(e: EscopoDoMister, entrada: unknown): Promise<ResultadoDaFerramenta> {
-    if (!this.memoria) return recusa('A memória do Mister ainda não está disponível.');
     const en = (entrada && typeof entrada === 'object' && !Array.isArray(entrada) ? entrada : {}) as Record<string, unknown>;
+    const doPerfil = await this.perfil?.lembrar(e, en);
+    if (doPerfil) return doPerfil;
+    if (!this.memoria) return recusa('A memória do Mister ainda não está disponível.');
     const acao = en.acao;
     if (acao !== 'anotar' && acao !== 'trocar' && acao !== 'esquecer') return recusa('Diga se é para anotar, trocar ou esquecer.');
     if (en.sobre !== 'mim' && en.sobre !== 'empresa') return recusa('Diga se a anotação é sobre a pessoa ("mim") ou sobre a empresa.');
@@ -1216,6 +1238,11 @@ export class MisterFerramentasService {
           : acao === 'trocar'
             ? await this.memoria.trocar(quem, { sobre, trecho: en.trecho }, en.texto)
             : await this.memoria.esquecer(quem, { sobre, trecho: en.trecho });
+      // "Esquece aquilo do estoque" pode ser do que ela disse por assunto, que mora em outro lugar.
+      if (!r.ok && r.erro === NAO_ESTA_ANOTADO && sobre && acao !== 'anotar') {
+        const pelo = await this.perfil?.peloTrecho(e, en);
+        if (pelo) return pelo;
+      }
       if (!r.ok) return recusa(r.anotadas?.length ? `${r.erro} O que está anotado: ${r.anotadas.map((t) => `"${t}"`).join('; ')}.` : r.erro);
       const feito = acao === 'anotar' ? 'anotado' : acao === 'trocar' ? 'trocado' : 'esquecido';
       return {

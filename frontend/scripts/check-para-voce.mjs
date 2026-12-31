@@ -2,6 +2,7 @@
 // loja (de noite, com o computador em UTC, o dia é o da loja — V46), "no último dia com folga" pela MESMA régua do servidor (V74), o
 // negrito do WhatsApp que não aparece na tela, quando a resposta cabe num aviso, o custo do mês e o endereço do cartão na API. E as da
 // conversa com o Mister (`src/lib/conversa-do-mister.ts`): a página nova e a antiga, o texto com link e negrito, o dia de cada mensagem.
+// E o que a tela escreve com o quadro das áreas (`src/lib/quadro-das-areas.ts`) e com o que ele aprendeu da pessoa (`src/lib/perfil-do-mister.ts`).
 // Uso: npm run check:para-voce
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -116,7 +117,46 @@ try {
   assert.equal(c.horaDaMensagem('2026-12-19T01:00:03.000000Z'), '22:00');
   const teto = /pergunta: (\d+)/.exec(readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'mister', 'mister-agente.regras.ts'), 'utf8'));
   assert.equal(c.LETRAS_POR_MENSAGEM, Number(teto?.[1]), 'o limite de letras da tela é o do servidor');
-  console.log('check:para-voce OK — o prazo no dia da loja, o último dia com folga, a resposta que cabe no aviso e as situações do servidor.');
+
+  // O quadro das áreas: o que não tem dado e o que não deu para ler nunca se leem como "em dia".
+  gravar(join(front, 'lib', 'quadro-das-areas.ts'), 'quadro.mjs', [["'./para-voce'", "'./para-voce.mjs'"]]);
+  const q = await import(pathToFileURL(join(tmp, 'quadro.mjs')).href);
+  const [pede, emDia, semDado] = q.FILTROS_DAS_AREAS;
+  assert.deepEqual(['pede', 'ok', 'sem', 'nao_li'].map((s) => [pede.tem(s), emDia.tem(s), semDado.tem(s)].map(Number).join('')), ['100', '010', '001', '001']);
+  const area = (situacao, proxima = null) => ({ situacao, proxima });
+  assert.equal(q.linhaDeBaixo(area('nao_li', { dia: null, texto: 'amanhã' })), 'Não quer dizer que está em dia');
+  assert.equal(q.linhaDeBaixo(area('sem')), 'Toque para ver o que falta');
+  assert.equal(q.linhaDeBaixo(area('ok')), 'Sem data marcada');
+  assert.throws(() => q.lerQuadro({ areas: [] }), 'sem a hora da leitura não é um quadro');
+  assert.throws(() => q.lerQuadro(null));
+
+  // O que ele aprendeu de mim. A resposta em outro formato é erro de leitura, nunca "nada".
+  gravar(join(front, 'lib', 'perfil-do-mister.ts'), 'perfil.mjs', [["'./hoje-na-loja'", "'./hoje-na-loja.mjs'"]]);
+  const f = await import(pathToFileURL(join(tmp, 'perfil.mjs')).href);
+  assert.throws(() => f.lerPerfil({}));
+  assert.throws(() => f.lerPerfil(null));
+  assert.equal(f.diaMes('2026-12-19T01:30:00Z', noite), '18/12', 'o dia é o da loja');
+  assert.equal(f.diaMes('2025-12-09', noite), '09/12/2025');
+  assert.equal(f.quantasVezes({ vezes: 9, de: 11, provaDesde: '2026-11-20' }, noite), '9 de 11 vezes, desde 20/11');
+  assert.equal(f.saiLogo('2027-01-02', noite), null);
+  assert.equal(f.saiLogo('2027-01-01', noite), 'sai em 01/01/2027 se você não responder');
+  const perceber = (o = {}) => ({ ligado: true, podeLigar: true, ultimaEm: null, falhouEm: null, ...o });
+  const poucas = (o = {}) => f.emPoucasPalavras({ retrato: null, perceber: perceber(), disse: [], percebi: [], ...o }, noite);
+  assert.equal(poucas().texto, 'Ainda é cedo para dizer.');
+  assert.equal(poucas({ disse: [1] }).texto, 'Ainda é cedo para um resumo.');
+  assert.match(poucas({ perceber: perceber({ ligado: false }) }).notas.join(' '), /Perceber o meu jeito/);
+  assert.equal(poucas({ perceber: perceber({ ligado: false, podeLigar: false }) }).notas.join(' '), 'Quem liga é o presidente da empresa.');
+  const retrato = { texto: 'Você prefere de manhã.', em: '2026-12-17T06:40:00Z' };
+  assert.match(poucas({ retrato }).notas.join(' '), /^Escrito pelo Mister na madrugada de 17\/12/);
+  // A madrugada que não terminou é dita, com a data da que vale; desligado, a falha antiga não interessa mais.
+  assert.match(poucas({ retrato, perceber: perceber({ ultimaEm: '2026-12-17T06:40:00Z', falhouEm: '2026-12-18T06:40:00Z' }) }).notas.join(' '), /madrugada de 18\/12 não terminou\. O que está aqui é da madrugada de 17\/12/);
+  assert.doesNotMatch(poucas({ retrato, perceber: perceber({ ligado: false, falhouEm: '2026-12-18T06:40:00Z' }) }).notas.join(' '), /não terminou/);
+  assert.deepEqual([f.emLista([]), f.emLista(['Estoque']), f.emLista(['Estoque', 'Compras', 'Pessoas'])], ['', 'Estoque', 'Estoque, Compras e Pessoas']);
+  const vazio = { disse: [], percebi: [], mudou: [], retrato: null, porAssunto: [{ area: 'Estoque', respostas: 0 }], comeco: { pendente: 'hora', feitas: 0 } };
+  assert.equal(f.temOQueApagar(vazio), false);
+  assert.equal(f.temOQueApagar({ ...vazio, porAssunto: [{ area: 'Estoque', respostas: 1 }] }), true, 'a conta das respostas também recomeça');
+  assert.equal(f.temOQueApagar({ ...vazio, porAssunto: null }), true, 'sem saber, o botão fica');
+  console.log('check:para-voce OK — o prazo no dia da loja, o último dia com folga, a resposta que cabe no aviso, as situações do servidor, o quadro das áreas e o que ele aprendeu da pessoa.');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

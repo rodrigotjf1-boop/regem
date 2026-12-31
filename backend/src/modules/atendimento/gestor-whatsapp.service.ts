@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -23,8 +24,6 @@ import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { AtendimentoService } from './atendimento.service';
 import { DisputaIfoodService } from './disputa-ifood.service';
 import { Pedido99Service } from './pedido-99.service';
-import { inicioDoCasoSql, recadoAtivoSql } from './horario-da-equipe';
-import { paraOResponsavelSql } from '../cardapio/assuntos-do-atendente';
 import {
   AJUSTE_GESTOR_WA_PADRAO,
   AjusteGestorWa,
@@ -33,7 +32,6 @@ import {
   JANELA_HORAS,
   MODELO_DO_GESTOR,
   NIVEIS_DO_GESTOR_WA,
-  TIPOS_DE_DECISAO,
   finalDoNumero,
   linkDoCaso,
   linkParaLigar,
@@ -46,7 +44,9 @@ import {
   CasoDaDecisao,
   Rascunho,
   aplicarEscolha,
+  brl,
   escolhaPeloTitulo,
+  escolhaPossivel,
   idDoBotao,
   lerIdDoBotao,
   lerLimite,
@@ -59,6 +59,8 @@ import {
   valorDoAceite,
 } from './gestor-whatsapp-decisao';
 import { EVENTO_RESPOSTA_DO_GESTOR, RespostaDoGestor } from './gestor-whatsapp-entrada';
+import { SQL_DO_CASO_QUE_ESPERA, SQL_DO_TIPO_DO_AVISO, sqlOCasoPedeUmGestor, sqlOGestorRecebeOCaso } from './gestor-whatsapp-regua';
+import { aVozFala, sqlAVozFala, type OndeAVozFala, type SaidaPelaVoz, type TipoDoAvisoDaCentral, type VozDoGestor } from './gestor-whatsapp-voz';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -75,23 +77,45 @@ import { EVENTO_RESPOSTA_DO_GESTOR, RespostaDoGestor } from './gestor-whatsapp-e
 //    sem loja), presidente de todas.
 //  • A VIA: na API oficial, texto dentro da janela de 24 h (a última mensagem dele) e o modelo "Atendimento" fora dela;
 //    na Evolution, texto. Falha passageira tenta de novo, até 3 vezes, enquanto o caso vale.
+//  • PELO MISTER (PV2c): a empresa que ligou estes avisos em Mister › Avisos e relatórios recebe pelo número dele, e quem não pode ouvir o Mister
+//    segue recebendo por aqui. A marca é uma só (`gestor-whatsapp-voz.ts`), e a régua também (`gestor-whatsapp-regua.ts`).
 
 /** Até quantos avisos novos por volta (todas as lojas juntas); o resto fica para a próxima. */
 const AVISOS_POR_VOLTA = 40;
-/** Decisão aberta há mais que isto não vai (ligar o ajuste não manda o atrasado do dia). */
-const DECISAO_ATE_HORAS = 2;
-/** O "ninguém pegou" que escalou há mais que isto não vai. */
-const NINGUEM_PEGOU_ATE_MIN = 30;
 const TENTATIVAS = 3;
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const niveis = sql.join(NIVEIS_DO_GESTOR_WA.map((n) => sql`${n}`), sql`, `);
-const tiposDeDecisao = sql.join(TIPOS_DE_DECISAO.map((t) => sql`${t}`), sql`, `);
 const semColuna = (e: any) => e?.code === '42703' || e?.code === '42P01'; // banco sem a 375
 /** O total do pedido do caso, em centavos (o valor do aceite de um cancelamento). */
 const DO_PEDIDO = sql`(select round(pe.total * 100)::int from pedido_externo pe where pe.id = ch.pedido_id and pe.tenant_id = ch.tenant_id)`;
+/** O nível de agora de quem recebe o aviso `a`. */
+const NIVEL_DA_PESSOA = sql`(select coalesce(p9.nivel, f9.categoria::text) from colaborador c9 left join funcao f9 on f9.id = c9.funcao_id
+                  left join perfil_acesso p9 on p9.id = c9.perfil_acesso_id where c9.id = a.colaborador_id and c9.tenant_id = a.tenant_id)`;
 /** A via do WhatsApp principal da empresa (uma linha de cardápio só — a da empresa antes da de uma loja). */
 const PROVEDOR = sql`(select cc.provedor from cardapio_config cc where cc.tenant_id = a.tenant_id order by cc.unidade_id nulls first limit 1)`;
+
+/** O ajuste da loja deixa este aviso sair pelo número dela? (`rc`, com o tipo do aviso em `tipo`) */
+const aLojaAvisa = (tipo: SQL) =>
+  sql`coalesce(rc.gestor_wa_ligado and case ${tipo} when 'decisao' then rc.gestor_wa_decisoes else rc.gestor_wa_ninguem_pegou end, false)`;
+/** Um caso para o Mister mostrar: `encerrado` é a frase para quem ainda ia responder (quem respondeu, ou o prazo que acabou). */
+export type CasoParaAVoz = {
+  tenantId: string;
+  unidadeId: string | null;
+  /** O nome da loja (ou da empresa, no caso sem loja). */
+  loja: string;
+  caso: CasoDaDecisao;
+  tipo: TipoDoAvisoDaCentral;
+  limite: number | null;
+  encerrado: string | null;
+};
+/** Como terminou uma decisão confirmada. */
+export type DesfechoDaDecisao =
+  | { como: 'feito'; texto: string }
+  | { como: 'acima_do_limite' }
+  | { como: 'outra_vez' }
+  | { como: 'conflito'; motivo: string }
+  | { como: 'falhou'; motivo: string };
 
 export type PessoaDoWhatsapp = {
   id: string;
@@ -121,6 +145,15 @@ export class GestorWhatsappService {
     @Optional() private readonly pedido99?: Pedido99Service,
     @Optional() private readonly atendimento?: AtendimentoService,
   ) {}
+
+  private voz: VozDoGestor | null = null;
+  /** O Mister se apresenta aqui quando o servidor sobe. */
+  registrarVoz(voz: VozDoGestor): void {
+    this.voz = voz;
+  }
+  private async ondeAVozFala(soEmpresas?: string[]): Promise<OndeAVozFala[]> {
+    return (await this.voz?.ondeFala(soEmpresas).catch(() => [])) ?? [];
+  }
 
   // ---------------------------------------------------------------- ajustes
 
@@ -373,6 +406,23 @@ export class GestorWhatsappService {
    */
   async enviarPendentes(soEmpresas?: string[], limite: number = AVISOS_POR_VOLTA): Promise<number> {
     const empresas = soEmpresas?.length ? sql`and ch.tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
+    // PV2c: onde o Mister leva estes avisos. Em nenhum lugar, a consulta é a de sempre, só com quem ligou o número da loja.
+    const onde = await this.ondeAVozFala(soEmpresas);
+    const categoria = sql`coalesce(p.nivel, f.categoria::text)`;
+    const doMister = (nivel: SQL) => sqlAVozFala(onde, sql`ch.tenant_id`, sql`t.tipo`, nivel);
+    const ajuste = onde.length ? sql`left join robo_config rc on rc.tenant_id = ch.tenant_id` : sql`join robo_config rc on rc.tenant_id = ch.tenant_id and rc.gestor_wa_ligado`;
+    const quem = onde.length
+      ? sql`join lateral (
+              -- Cada pessoa uma vez, com o número da loja (se vale ali) e o do Mister. Quem pausou o Mister também entra: o aviso dela fica guardado.
+              select x.colaborador_id, max(x.da_loja) as da_loja, max(x.do_mister) as do_mister, coalesce(max(x.da_loja), max(x.do_mister)) as telefone
+                from (select g0.colaborador_id, g0.telefone as da_loja, null::text as do_mister from gestor_whatsapp g0
+                       where g0.tenant_id = ch.tenant_id and g0.ligado_em is not null and g0.telefone is not null and g0.pausado_em is null and ${aLojaAvisa(sql`t.tipo`)}
+                      union all
+                      select v0.colaborador_id, null::text, v0.telefone from mister_vinculo v0
+                       where v0.tenant_id = ch.tenant_id and v0.ligado_em is not null and v0.telefone is not null) x
+               group by x.colaborador_id) g on true`
+      : sql`join gestor_whatsapp g on g.tenant_id = ch.tenant_id and g.ligado_em is not null and g.telefone is not null
+                                  and g.pausado_em is null`;
     // Os pares (caso, gestor) que valem AGORA e ainda não têm aviso — as condições dentro da seleção (V84: o limite só
     // pega quem vale). Gravar antes de mandar: a réplica que gravou é a que manda.
     const novos = linhas(
@@ -380,41 +430,22 @@ export class GestorWhatsappService {
         with alvo as (
           select ch.id as chamado_id, ch.tenant_id, ch.unidade_id, g.colaborador_id, g.telefone, t.tipo, t.nivel
             from atendimento_chamado ch
-            join robo_config rc on rc.tenant_id = ch.tenant_id and rc.gestor_wa_ligado
+            ${ajuste}
             join empresa emp on emp.id = ch.tenant_id and emp.deleted_at is null
-            -- A TRIAGEM (mig 538): o "ninguém pegou" leva o nível da marca — um aviso por nível (o caso que sobe avisa de novo).
-            cross join lateral (
-              select case when ch.tipo in (${tiposDeDecisao}) then 'decisao' else 'ninguem_pegou' end as tipo,
-                     case when ch.tipo in (${tiposDeDecisao}) then null::smallint
-                          when (ch.detalhe -> 'escalado' ->> 'nivel') ~ '^[1-5]$' then (ch.detalhe -> 'escalado' ->> 'nivel')::smallint
-                     end as nivel) t
-            join gestor_whatsapp g on g.tenant_id = ch.tenant_id and g.ligado_em is not null and g.telefone is not null
-                                  and g.pausado_em is null
+            ${SQL_DO_TIPO_DO_AVISO}
+            ${quem}
             join colaborador c on c.id = g.colaborador_id and c.deleted_at is null and c.status = 'ativo'
             left join funcao f on f.id = c.funcao_id
             left join perfil_acesso p on p.id = c.perfil_acesso_id
-           where ch.status = 'aberto' and ch.decisao is null
-             and coalesce(p.nivel, f.categoria::text) in (${niveis})
-             and (coalesce(p.nivel, f.categoria::text) = 'presidente' or c.unidade_id is null or ch.unidade_id is null
-                  or c.unidade_id = ch.unidade_id)
-             and (ch.unidade_id is null
-                  or exists (select 1 from unidade u where u.id = ch.unidade_id and u.tenant_id = ch.tenant_id and u.deleted_at is null))
-             -- HORÁRIO DA EQUIPE (mig 379): fora do horário ninguém é avisado — o recado que espera a abertura não gera aviso
-             -- (o "ninguém pegou" já não teria a marca; a decisão sem prazo, como um cancelamento, também não sai). A
-             -- disputa e a 99 têm prazo e nunca nascem como recado. Depois da abertura, a decisão conta da volta da equipe.
-             and not ${recadoAtivoSql('ch')}
-             -- ASSUNTOS QUE NÃO SÃO PEDIDO (mig 381): o recado para o responsável nunca avisa (não é decisão nem fila).
-             and not ${paraOResponsavelSql('ch')}
-             and (
-                  (t.tipo = 'decisao' and rc.gestor_wa_decisoes
-                     and ${inicioDoCasoSql('ch')} > now() - make_interval(hours => ${DECISAO_ATE_HORAS})
-                     and (ch.prazo_em is null or ch.prazo_em > now()))
-               or (t.tipo = 'ninguem_pegou' and rc.gestor_wa_ninguem_pegou
-                     and ch.responsavel_id is null and ch.aguardando_desde is null
-                     and ch.detalhe -> 'escalado' ->> 'em' is not null
-                     and (ch.detalhe -> 'escalado' ->> 'em')::timestamptz > now() - make_interval(mins => ${NINGUEM_PEGOU_ATE_MIN})
-                     ${sqlEAVezDesteGestor(sql`coalesce(p.nivel, f.categoria::text)`)})
-             )
+           where ${sqlOCasoPedeUmGestor({
+             // Com o Mister no caminho, o ajuste da loja já foi conferido em `g.da_loja`.
+             decisoes: onde.length ? sql`true` : sql`rc.gestor_wa_decisoes`,
+             semDono: onde.length ? sql`true` : sql`rc.gestor_wa_ninguem_pegou`,
+             vez: sqlEAVezDesteGestor(categoria, onde.length ? { aLojaAvisa: aLojaAvisa(sql`t.tipo`), oMisterAvisa: doMister } : undefined),
+           })}
+             and ${sqlOGestorRecebeOCaso(categoria)}
+             ${onde.length ? sql`and (coalesce(rc.gestor_wa_ligado, false) or ch.tenant_id in (${sql.join([...new Set(onde.map((o) => o.tenantId))].map((t) => sql`${t}::uuid`), sql`, `)}))
+             and (g.da_loja is not null or ${doMister(categoria)})` : sql``}
              and not exists (select 1 from aviso_gestor_whatsapp a
                               where a.chamado_id = ch.id and a.colaborador_id = g.colaborador_id and a.tipo = t.tipo
                                 and a.nivel is not distinct from t.nivel)
@@ -447,7 +478,7 @@ export class GestorWhatsappService {
     const ids = [...novos, ...deNovo].map((r) => r.id);
     if (!ids.length) return 0;
     let saiu = 0;
-    for (const aviso of await this.paraMandar(ids)) if (await this.mandar(aviso)) saiu++;
+    for (const aviso of await this.paraMandar(ids, onde.length > 0)) if (await this.mandar(aviso, onde)) saiu++;
     return saiu;
   }
 
@@ -478,11 +509,13 @@ export class GestorWhatsappService {
           returning a.id`),
       );
       if (!marcados.length) return 0;
+      const onde = await this.ondeAVozFala(soEmpresas);
       const ids = marcados.map((m) => sql`${m.id}::uuid`);
       const prontos = linhas(
         await this.db.execute(sql`
-          select a.id, a.tenant_id as "tenantId", a.telefone, a.chamado_id as "chamadoId", a.colaborador_id as "colaboradorId",
-                 ch.cliente, ch.pego_em as "pegoEm",
+          select a.id, a.tenant_id as "tenantId", a.unidade_id as "unidadeId", a.telefone, a.tipo, a.chamado_id as "chamadoId", a.colaborador_id as "colaboradorId",
+                 ch.cliente, ch.pego_em as "pegoEm", (a.colaborador_id is distinct from ch.responsavel_id) as "foiOutro",
+                 ${NIVEL_DA_PESSOA} as "nivelDaPessoa",
                  (select r.nome from colaborador r where r.id = ch.responsavel_id and r.tenant_id = ch.tenant_id) as quem,
                  (g.telefone = a.telefone and g.pausado_em is null and g.ligado_em is not null
                    and a.colaborador_id <> ch.responsavel_id and coalesce(rc.gestor_wa_ligado, false)) as vale,
@@ -504,9 +537,16 @@ export class GestorWhatsappService {
         const par = `${p.chamadoId}:${p.colaboradorId}`;
         if (vistos.has(par)) continue;
         vistos.add(par);
+        const texto = textoDeQuemPegou(p.quem ?? null, p.cliente ?? null, p.pegoEm);
+        // PV2c: quem soube pelo Mister fica sabendo por ele.
+        if (p.foiOutro === true && aVozFala(onde, { tenantId: p.tenantId, tipo: p.tipo, nivel: p.nivelDaPessoa })) {
+          const pelo = await this.pelaVoz((v) => v.pegou({ tenantId: p.tenantId, unidadeId: p.unidadeId ?? null, colaboradorId: p.colaboradorId, chamadoId: p.chamadoId, texto }));
+          if (pelo === 'saiu') saiu++;
+          if (pelo !== 'nao_pode') continue;
+        }
         if (p.vale !== true || (p.provedor === 'cloud' && p.naJanela !== true)) continue;
         try {
-          await this.enviarTexto(p.tenantId, p.provedor, p.telefone, textoDeQuemPegou(p.quem ?? null, p.cliente ?? null, p.pegoEm));
+          await this.enviarTexto(p.tenantId, p.provedor, p.telefone, texto);
           saiu++;
         } catch (e: any) {
           this.logger.warn(`"pegou o caso" ao gestor (aviso ${p.id}) não saiu: ${String(e?.message ?? e).slice(0, 200)}`);
@@ -519,17 +559,32 @@ export class GestorWhatsappService {
     }
   }
 
-  /** O aviso com o caso, o gestor e a via — e se ainda vale (o caso pode ter mudado entre gravar e mandar). */
-  private async paraMandar(ids: string[]): Promise<any[]> {
+  /** O que o Mister fez deste aviso. Sem resposta, ou com erro, é "não pode": sai pelo número da loja. */
+  private async pelaVoz(fazer: (v: VozDoGestor) => Promise<SaidaPelaVoz>): Promise<SaidaPelaVoz> {
+    if (!this.voz) return 'nao_pode';
+    try {
+      return await fazer(this.voz);
+    } catch (e: any) {
+      this.logger.warn(`o aviso ao gestor pelo Mister não foi tratado: ${e?.code ?? e?.name ?? 'erro'}`);
+      return 'nao_pode';
+    }
+  }
+
+  /**
+   * O aviso com o caso, o gestor e a via — e se ainda vale (o caso pode ter mudado entre gravar e mandar): `casoVale` é do caso; `lojaVale`, do
+   * número da loja para esta pessoa. `comVoz`: a pessoa pode ter entrado só pelo Mister, e aí o ajuste da loja também se confere.
+   */
+  private async paraMandar(ids: string[], comVoz = false): Promise<any[]> {
     return linhas(
       await this.db.execute(sql`
-        select a.id, a.tenant_id as "tenantId", a.telefone, a.tipo as "tipoDoAviso", a.nivel,
+        select a.id, a.tenant_id as "tenantId", a.unidade_id as "unidadeId", a.colaborador_id as "colaboradorId", a.telefone, a.tipo as "tipoDoAviso", a.nivel,
+               ${NIVEL_DA_PESSOA} as "nivelDaPessoa",
                ch.id as "chamadoId", ch.tipo, ch.canal, ch.cliente, ch.pedido_numero as "pedidoNumero", ch.mensagem,
                ch.prazo_em as "prazoEm", ch.criado_em as "criadoEm", ch.detalhe,
                ch.sinais, ch.nivel_ia_motivo as "nivelIaMotivo",
                (ch.status = 'aberto' and ch.decisao is null and (ch.prazo_em is null or ch.prazo_em > now())
-                 and (a.tipo <> 'ninguem_pegou' or ch.responsavel_id is null)
-                 and g.telefone = a.telefone and g.pausado_em is null) as vale,
+                 and (a.tipo <> 'ninguem_pegou' or ch.responsavel_id is null)) as "casoVale",
+               (g.telefone = a.telefone and g.pausado_em is null ${comVoz ? sql`and g.ligado_em is not null and ${aLojaAvisa(sql`a.tipo`)}` : sql``}) as "lojaVale",
                (g.ultima_entrada_em > now() - make_interval(mins => ${Math.round(JANELA_HORAS * 60)})
                  or exists (select 1 from whatsapp_mensagem wm
                              where wm.tenant_id = a.tenant_id and wm.telefone = a.telefone and wm.direcao = 'entrada'
@@ -545,11 +600,31 @@ export class GestorWhatsappService {
     );
   }
 
-  /** Manda UM aviso pela via da loja e grava como ficou. `true` = saiu. Nunca lança. */
-  private async mandar(a: any): Promise<boolean> {
+  /** Manda UM aviso, pelo Mister ou pela via da loja, e grava como ficou. `true` = saiu. Nunca lança. */
+  private async mandar(a: any, onde: readonly OndeAVozFala[] = []): Promise<boolean> {
     const caso: CasoDoAviso = { ...a, id: a.chamadoId };
     try {
-      if (a.vale !== true) {
+      const peloMister = a.casoVale === true && aVozFala(onde, { tenantId: a.tenantId, tipo: a.tipoDoAviso, nivel: a.nivelDaPessoa });
+      if (peloMister) {
+        const pelo = await this.pelaVoz((v) =>
+          v.avisar({
+            marca: a.id,
+            tenantId: a.tenantId,
+            unidadeId: a.unidadeId ?? null,
+            colaboradorId: a.colaboradorId,
+            tipo: a.tipoDoAviso,
+            caso: { ...this.casoDe(a), nivel: a.nivel ?? null },
+            limite: lerLimite(a.limite, a.temAjuste === true),
+          }),
+        );
+        if (pelo !== 'nao_pode') {
+          // Guardado: a pessoa pediu ao Mister para não ser chamada agora, e o caso está em Mister › Para você.
+          await this.marcar(a.id, pelo === 'saiu' ? 'enviado' : 'expirado', pelo === 'saiu' ? null : 'guardado pelo Mister');
+          return pelo === 'saiu';
+        }
+        if (a.lojaVale !== true) throw new Error('o Mister não conseguiu falar com esta pessoa, e ela não tem o número da loja ligado');
+      }
+      if (a.casoVale !== true || a.lojaVale !== true) {
         await this.marcar(a.id, 'expirado', null);
         return false;
       }
@@ -662,6 +737,13 @@ export class GestorWhatsappService {
    * loja dele, empresa e loja vivas) e o ajuste (ligado, decisões ligadas, o limite).
    */
   private async carregarAvisos(onde: SQL, depois: SQL = sql``): Promise<any[]> {
+    // A pessoa, a empresa e a loja, com o perfil de agora: vale para as duas vozes. O que é do número da loja se soma em `acessoVale`.
+    const pessoaVale = sql`(c.deleted_at is null and c.status = 'ativo' and coalesce(p.nivel, f.categoria::text) in (${niveis})
+                 and (coalesce(p.nivel, f.categoria::text) = 'presidente' or c.unidade_id is null or ch.unidade_id is null
+                      or c.unidade_id = ch.unidade_id)
+                 and emp.deleted_at is null
+                 and (ch.unidade_id is null or exists (select 1 from unidade u where u.id = ch.unidade_id
+                                                         and u.tenant_id = ch.tenant_id and u.deleted_at is null)))`;
     return linhas(
       await this.db.execute(sql`
         select a.id, a.tenant_id as "tenantId", a.telefone, a.tipo as "tipoDoAviso", a.situacao, a.codigo, a.escolha,
@@ -673,14 +755,8 @@ export class GestorWhatsappService {
                (select r.nome from colaborador r where r.id = ch.resolvido_por_id) as "resolvidoPor",
                ${DO_PEDIDO} as "totalCentavos",
                c.nome, coalesce(p.nivel, f.categoria::text) as nivel,
-               (c.deleted_at is null and c.status = 'ativo' and coalesce(p.nivel, f.categoria::text) in (${niveis})
-                 and g.ligado_em is not null and g.telefone = a.telefone
-                 and (coalesce(p.nivel, f.categoria::text) = 'presidente' or c.unidade_id is null or ch.unidade_id is null
-                      or c.unidade_id = ch.unidade_id)
-                 and emp.deleted_at is null
-                 and (ch.unidade_id is null or exists (select 1 from unidade u where u.id = ch.unidade_id
-                                                         and u.tenant_id = ch.tenant_id and u.deleted_at is null))
-                 and coalesce(rc.gestor_wa_ligado, false)) as "acessoVale",
+               ${pessoaVale} as "pessoaVale",
+               (${pessoaVale} and g.ligado_em is not null and g.telefone = a.telefone and coalesce(rc.gestor_wa_ligado, false)) as "acessoVale",
                coalesce(rc.gestor_wa_decisoes, true) as "decisoesLigadas",
                rc.gestor_wa_limite_centavos as limite, (rc.tenant_id is not null) as "temAjuste",
                ${PROVEDOR} as provedor
@@ -779,25 +855,35 @@ export class GestorWhatsappService {
     return this.mandarDecisao(a, false);
   }
 
-  /**
-   * Confirmado: executa pelo MESMO serviço da tela (V43), com quem decidiu já conferido — no lugar da senha. Uma vez só:
-   * a vez é gravada antes (dois toques ou duas réplicas não mandam em dobro); falhou, a vez volta e o gestor pode tocar
-   * de novo. O limite é conferido de novo aqui, com o valor de agora (V74).
-   */
+  /** O "Confirmar" tocado no número da loja: executa e diz como ficou. */
   private async executar(a: any, caso: CasoDaDecisao, r: Rascunho, limite: number | null, dizer: (t: string) => Promise<void>) {
     const link = linkDoCaso(a.chamadoId);
-    const valor = valorDoAceite(caso);
-    if (r.acao === 'aceitar' && !podeAceitar(valor, limite)) {
+    const d = await this.decidir(a, caso, r, limite, null);
+    if (d.como === 'outra_vez') return;
+    if (d.como === 'acima_do_limite') {
       await this.gravarEscolha(a.id, a.escolha ?? null, {});
       return dizer(`Acima do seu limite pelo WhatsApp: para aceitar, abra no Regem e confirme com a sua senha: ${link}`);
     }
+    if (d.como === 'conflito') return dizer(`${d.motivo} Nada foi enviado de novo.`);
+    if (d.como === 'falhou') return dizer(`Não deu: ${d.motivo} Toque em Confirmar de novo ou responda pelo Regem: ${link}`);
+    return dizer(`✅ Feito: ${d.texto}`);
+  }
+
+  /**
+   * Confirmado: executa pelo MESMO serviço da tela (V43), com quem decidiu já conferido — no lugar da senha. Uma vez só:
+   * a vez é gravada antes (dois toques ou duas réplicas não mandam em dobro); falhou, a vez volta e o gestor pode tocar
+   * de novo. O limite é conferido de novo aqui, com o valor de agora (V74). `pelo`: 'mister' quando a decisão veio dele, com o PIN.
+   */
+  private async decidir(a: any, caso: CasoDaDecisao, r: Rascunho, limite: number | null, pelo: 'mister' | null): Promise<DesfechoDaDecisao> {
+    const valor = valorDoAceite(caso);
+    if (r.acao === 'aceitar' && !podeAceitar(valor, limite)) return { como: 'acima_do_limite' };
     const [vez] = linhas(
       await this.db.execute(sql`
         update aviso_gestor_whatsapp set decisao = 'enviando', atualizado_em = now()
          where id = ${a.id}::uuid and decisao is null and situacao = 'enviado' and escolha is not distinct from ${a.escolha ?? null}::text
         returning id`),
     );
-    if (!vez) return;
+    if (!vez) return { como: 'outra_vez' };
     const quem = { id: a.colaboradorId as string, nome: a.nome as string, nivel: a.nivel as string };
     try {
       if (caso.tipo === 'disputa') {
@@ -825,9 +911,10 @@ export class GestorWhatsappService {
       this.logger.warn(`decisão pelo WhatsApp (aviso ${a.id}, loja ${a.tenantId}) não saiu: ${motivo}`);
       if (e instanceof ConflictException) {
         await this.expirar(a.id);
-        return dizer(`${e.message} Nada foi enviado de novo.`);
+        return { como: 'conflito', motivo: e.message };
       }
-      return dizer(`Não deu: ${motivo} Toque em Confirmar de novo ou responda pelo Regem: ${link}`);
+      // Ao Mister, só a recusa escrita para gente: o erro do banco ou da rede fica no log.
+      return { como: 'falhou', motivo: pelo && !(e instanceof HttpException) ? 'não tive a confirmação de que a resposta saiu.' : motivo };
     }
     await this.db.execute(sql`
       update aviso_gestor_whatsapp
@@ -856,9 +943,104 @@ export class GestorWhatsappService {
         valorCentavos: valor,
         limiteCentavos: limite,
         final: finalDoNumero(a.telefone),
+        ...(pelo ? { pelo } : {}),
       },
     });
-    await dizer(`✅ Feito: ${textoDoFeito(caso, r, valor)}. No histórico do caso: ${a.nome}, pelo WhatsApp, ${horaNoFuso(new Date())}.`);
+    return { como: 'feito', texto: `${textoDoFeito(caso, r, valor)}. No histórico do caso: ${a.nome}, pelo WhatsApp, ${horaNoFuso(new Date())}.` };
+  }
+
+  // ---------------------------------------------------------------- a decisão pelo Mister (PV2c)
+
+  /** O caso como está agora, para quem o Mister vai mostrar ou perguntar: a decisão, o limite da loja e, se já acabou, a frase do porquê. */
+  async casoParaAVoz(p: { tenantId: string; chamadoId: string }): Promise<CasoParaAVoz | null> {
+    const [caso] = await this.lerCasos(sql`ch.id = ${p.chamadoId}::uuid and ch.tenant_id = ${p.tenantId}::uuid`);
+    return caso ?? null;
+  }
+
+  /**
+   * Os casos que pedem um gestor AGORA nas empresas em que o Mister leva este aviso, pela mesma régua da rotina daqui. `comAviso`: os casos de que
+   * o Mister já falou e que ainda esperam. Eles continuam na lista depois que passa a hora de avisar alguém novo.
+   */
+  async casosQuePedemGestor(p: { onde: { tenantId: string; tipo: TipoDoAvisoDaCentral }[]; comAviso: { tenantId: string; chamadoId: string }[] }): Promise<CasoParaAVoz[]> {
+    if (!p.onde.length) return [];
+    const pares = sql.join(p.onde.map((o) => sql`(${o.tenantId}::uuid, ${o.tipo}::text)`), sql`, `);
+    const jaAvisados = p.comAviso.length
+      ? sql`or ((ch.tenant_id, ch.id) in (${sql.join(p.comAviso.map((c) => sql`(${c.tenantId}::uuid, ${c.chamadoId}::uuid)`), sql`, `)}) and ${SQL_DO_CASO_QUE_ESPERA})`
+      : sql``;
+    return this.lerCasos(sql`ch.status = 'aberto' and (ch.tenant_id, t.tipo) in (${pares})
+      and ((${sqlOCasoPedeUmGestor({ decisoes: sql`true`, semDono: sql`true` })}) ${jaAvisados})`);
+  }
+
+  private async lerCasos(quais: SQL): Promise<CasoParaAVoz[]> {
+    const lidos = linhas(
+      await this.db.execute(sql`
+        select ch.id as "chamadoId", ch.tenant_id::text as "tenantId", coalesce(un.nome, emp.nome) as loja, ch.unidade_id::text as "unidadeId", ch.tipo, ch.canal, ch.cliente, ch.pedido_numero as "pedidoNumero", ch.mensagem,
+               ch.prazo_em as "prazoEm", ch.criado_em as "criadoEm", ch.detalhe, ch.status as "statusDoCaso", ch.decisao as "decisaoDoCaso",
+               ch.resolvido_em as "resolvidoEm", ch.responsavel_id as "responsavelId", t.tipo as "tipoDoAviso", t.nivel as "nivelDoAviso", ch.sinais, ch.nivel_ia_motivo as "nivelIaMotivo",
+               ch.pego_em as "pegoEm", (select r.nome from colaborador r where r.id = ch.responsavel_id and r.tenant_id = ch.tenant_id) as "pegouNome",
+               (select r.nome from colaborador r where r.id = ch.resolvido_por_id) as "resolvidoPor",
+               ${DO_PEDIDO} as "totalCentavos", rc.gestor_wa_limite_centavos as limite, (rc.tenant_id is not null) as "temAjuste"
+          from atendimento_chamado ch
+          join empresa emp on emp.id = ch.tenant_id and emp.deleted_at is null
+          left join unidade un on un.id = ch.unidade_id and un.tenant_id = ch.tenant_id
+          ${SQL_DO_TIPO_DO_AVISO}
+          left join robo_config rc on rc.tenant_id = ch.tenant_id
+         where ${quais}
+         order by ch.prazo_em nulls last, ch.criado_em, ch.id`),
+    );
+    return lidos.map((a) => {
+      const pegou = a.tipoDoAviso === 'ninguem_pegou' && a.responsavelId ? textoDeQuemPegou(a.pegouNome ?? null, a.cliente ?? null, a.pegoEm ?? new Date()) : null;
+      return {
+        tenantId: a.tenantId,
+        unidadeId: a.unidadeId ?? null,
+        loja: String(a.loja ?? ''),
+        caso: this.casoDe(a),
+        tipo: a.tipoDoAviso,
+        limite: lerLimite(a.limite, a.temAjuste === true),
+        encerrado: this.jaEncerrado(a) ?? pegou,
+      };
+    });
+  }
+
+  /**
+   * A decisão confirmada com o PIN no Mister, pelo mesmo núcleo do número da loja. Quem chama já conferiu a pessoa e o ajuste do Mister; aqui se
+   * confere de novo o caso, a pessoa, a escolha e o valor que a mensagem mostrou.
+   */
+  async decidirPelaVoz(p: { tenantId: string; chamadoId: string; colaboradorId: string; telefone: string; rascunho: Rascunho; valorVisto: number | null }): Promise<DesfechoDaDecisao> {
+    const chave = `${p.chamadoId}:${p.colaboradorId}:decisao`;
+    // A marca desta pessoa neste caso (a mesma do aviso), pronta para receber a escolha. A que já foi respondida, ou está sendo enviada, não volta.
+    await this.db.execute(sql`
+      insert into aviso_gestor_whatsapp (id, tenant_id, unidade_id, chamado_id, colaborador_id, telefone, tipo, situacao, enviado_em)
+      select md5(${chave})::uuid, ch.tenant_id, ch.unidade_id, ch.id, ${p.colaboradorId}::uuid, ${p.telefone}, 'decisao', 'enviado', now()
+        from atendimento_chamado ch where ch.id = ${p.chamadoId}::uuid and ch.tenant_id = ${p.tenantId}::uuid
+      on conflict (id) do nothing`);
+    const [a] = await this.carregarAvisos(sql`a.id = md5(${chave})::uuid and a.tenant_id = ${p.tenantId}::uuid`);
+    if (!a) return { como: 'falhou', motivo: 'não achei este caso.' };
+    if (a.pessoaVale !== true) return { como: 'conflito', motivo: 'O seu acesso a este caso mudou.' };
+    const encerrado = this.jaEncerrado(a);
+    if (encerrado) {
+      await this.expirar(a.id);
+      return { como: 'conflito', motivo: encerrado };
+    }
+    const caso = this.casoDe(a);
+    const limite = lerLimite(a.limite, a.temAjuste === true);
+    // A escolha inteira ainda é possível neste caso (o motivo na lista, os insumos), e o valor é o que a pessoa leu.
+    if (!escolhaPossivel(caso, p.rascunho, limite)) {
+      if (p.rascunho.acao === 'aceitar' && !podeAceitar(valorDoAceite(caso), limite)) return { como: 'acima_do_limite' };
+      return { como: 'conflito', motivo: 'As respostas possíveis deste caso mudaram depois da mensagem.' };
+    }
+    const valor = valorDoAceite(caso);
+    if (p.rascunho.acao === 'aceitar' && valor !== p.valorVisto)
+      return { como: 'conflito', motivo: `O valor mudou depois da mensagem: era ${p.valorVisto === null ? 'desconhecido' : brl(p.valorVisto)} e agora é ${valor === null ? 'desconhecido' : brl(valor)}.` };
+    const escolha = JSON.stringify(p.rascunho);
+    const [vez] = linhas(
+      await this.db.execute(sql`
+        update aviso_gestor_whatsapp set situacao = 'enviado', escolha = ${escolha}::text, escolha_em = now(), atualizado_em = now()
+         where id = ${a.id}::uuid and decisao is null and situacao <> 'respondido' returning id`),
+    );
+    if (!vez) return { como: 'outra_vez' };
+    // A marca pode ter o número da loja: na trilha vai o de onde a pessoa respondeu.
+    return this.decidir({ ...a, escolha, telefone: p.telefone }, caso, p.rascunho, limite, 'mister');
   }
 
   /** "Ver por aqui" (o botão do modelo): manda o texto — e os botões da decisão — do que ainda vale; o resto expira. */

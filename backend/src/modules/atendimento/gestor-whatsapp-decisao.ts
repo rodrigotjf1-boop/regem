@@ -134,7 +134,7 @@ export function textoDoFeito(c: CasoDaDecisao, r: Rascunho, valor: number | null
 }
 
 /** O que acontece depois de confirmar (as frases sustentadas pelo serviço de cada caminho — V39). */
-function depoisDeConfirmar(c: CasoDaDecisao, r: Rascunho): string {
+export function depoisDeConfirmar(c: CasoDaDecisao, r: Rascunho): string {
   if (c.tipo === 'disputa') return 'A resposta vai ao iFood, que aceita uma só.';
   if (c.tipo !== 'cancelamento') return 'A resposta vai à 99 e não volta atrás.';
   return r.acao === 'aceitar'
@@ -208,6 +208,32 @@ export function aplicarEscolha(
   if (passo === 'insumos') return { tipo: 'rascunho', rascunho: { ...r, reaproveitado: valor !== 'perda' } };
   return valor === 'confirmar' ? { tipo: 'confirmar' } : { tipo: 'voltar' };
 }
+
+/**
+ * O passo em que se chega com esta escolha, dada de uma vez (o botão e o pedido com o PIN do Mister), conferindo cada resposta no caso de agora.
+ * `null`: o motivo que saiu da lista, o "aceitar" acima do limite ou uma resposta que não é pergunta deste caso.
+ */
+export function passoDepoisDe(c: CasoDaDecisao, r: Rascunho, limite: number | null): PassoDaDecisao | null {
+  const respostas: Partial<Record<Passo, string>> = {
+    acao: r.acao,
+    motivo: r.motivo,
+    insumos: r.reaproveitado === undefined ? undefined : r.reaproveitado ? 'reutilizados' : 'perda',
+  };
+  let ate: Rascunho = {};
+  for (let i = 0; i < 4; i++) {
+    const passo = passoAtual(c, ate, limite);
+    if (!passo) return null;
+    const resposta = respostas[passo.passo];
+    if (resposta === undefined) return ate.acao === r.acao && ate.motivo === r.motivo && ate.reaproveitado === r.reaproveitado ? passo : null;
+    const res = aplicarEscolha(c, ate, limite, passo.passo, resposta);
+    if (res?.tipo !== 'rascunho') return null;
+    ate = res.rascunho;
+  }
+  return null;
+}
+
+/** A escolha está inteira e ainda vale neste caso? */
+export const escolhaPossivel = (c: CasoDaDecisao, r: Rascunho, limite: number | null): boolean => passoDepoisDe(c, r, limite)?.passo === 'confirmar';
 
 /** O passo da opção pelo TÍTULO (a enquete da conexão por QR devolve o nome da opção). */
 export function escolhaPeloTitulo(c: CasoDaDecisao, r: Rascunho, limite: number | null, titulo: string): { passo: Passo; valor: string } | null {

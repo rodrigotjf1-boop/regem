@@ -107,14 +107,14 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`, com as compras e os fornecedores, que só vão com `COMPRAS_PRONTAS=1`, e com a regra da bebida destilada, que vai sempre; e em 29/12/2026, com a manutenção da loja, que também vai sempre, com a segurança dos alimentos, que só vai com `SEGURANCA_DOS_ALIMENTOS=1`, e com a saúde e segurança do trabalho, que só vai com `SAUDE_E_SEGURANCA=1`; e em 30/12/2026, com a fiscalização, que só vai com `FISCALIZACAO=1`; e em 30/12/2026, com o pacote do contador, que só vai com `PACOTE_DO_CONTADOR=1`). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`, com as compras e os fornecedores, que só vão com `COMPRAS_PRONTAS=1`, e com a regra da bebida destilada, que vai sempre; e em 29/12/2026, com a manutenção da loja, que também vai sempre, com a segurança dos alimentos, que só vai com `SEGURANCA_DOS_ALIMENTOS=1`, e com a saúde e segurança do trabalho, que só vai com `SAUDE_E_SEGURANCA=1`; e em 30/12/2026, com a fiscalização, que só vai com `FISCALIZACAO=1`; e em 30/12/2026, com o pacote do contador, que só vai com `PACOTE_DO_CONTADOR=1`, e com o quadro das áreas da loja, que vai sempre). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 75_982,
-  letrasDasFerramentas: 166_942,
-  ferramentas: 87,
-  ferramentasDaConversa: 59,
+  letrasDasInstrucoes: 77_281,
+  letrasDasFerramentas: 169_118,
+  ferramentas: 88,
+  ferramentasDaConversa: 60,
 };
 
 describe('o retrato do pedido do Mister', () => {
@@ -162,7 +162,7 @@ describe('o retrato do pedido do Mister', () => {
       expect(['ficha_do_papel', 'mexer_no_papel', 'leitor de papéis'].filter((n) => !oQueVai().includes(n))).toEqual([]);
       // O que entra é só a regra dele e as duas ferramentas: o resto do pedido não muda uma letra.
       expect(instrucoesDaConversa().replace(REGRA_DO_LEITOR, '')).toBe(semEle.slice(0, instrucoesDaConversa().length - REGRA_DO_LEITOR.length));
-      expect(ferramentasDaConversa().length).toBe(59 + 2);
+      expect(ferramentasDaConversa().length).toBe(60 + 2);
     } finally {
       if (antes === undefined) delete process.env.LEITOR_DE_PAPEIS;
       else process.env.LEITOR_DE_PAPEIS = antes;

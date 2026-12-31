@@ -3805,6 +3805,61 @@ serve para isso.
 - **Onde está:** `mister-aprovacao.ts` (as regras), `mister-aprovacao.service.ts` (conferir, criar e trocar), `mister-propostas.service.ts`
   (o link, a tela e a voz); na tela, `pin-de-aprovacao.tsx` e `campo-do-pin.tsx`. Testes: `mister-aprovacao.spec.ts`, a cena "D-AG-63" de
   `mister-pg.teste-spec.ts` e os roteiros `mister`, `mister-link` e `mister-para-voce`.
+
+### AG2 — o quadro das 17 áreas, "O que ele aprendeu de mim" e uma voz só (30/12/2026; mig 657, só nuvem)
+
+O que faltava do protótipo `mockups/regem-mister-para-voce.html`: o quadro da loja em "Para você", o que o Mister aprende de cada pessoa em
+"Jeito e memória", e os casos do Atendimento saindo pelo Mister, para o gestor não receber de dois números.
+
+**O quadro das áreas** (sem migration e sem IA)
+
+- **As 17 áreas da loja numa tela** ("Para você", abaixo do que espera): cada uma com a situação, o número, a próxima data e o que falta
+  preencher. O gerente vê as 11 da loja dele, sem valor em reais quando o perfil não deixa.
+- **O número é o da tela da área:** cada leitor chama o serviço da peça dona do dado, nunca uma conta nova. Uma área por arquivo, em
+  `mister/quadro/`.
+- **Quatro situações, e a quarta não se confunde com as outras:** pede você, em dia, sem dado e "não consegui ler agora". A que falha não
+  derruba as outras 16, nunca aparece como em dia, conta no filtro "Sem dado" e se tenta de novo sozinha.
+- **A pessoa pergunta também na conversa** ("como está a loja?"): a ferramenta `quadro_das_areas` lê o mesmo quadro.
+
+**O que ele aprendeu de mim** (mig 657: `mister_perfil`, `mister_perfil_linha`, `mister_perfil_mudanca`)
+
+- **Só a própria pessoa lê e muda**, na tela e na conversa. Nem o presidente vê o de outra pessoa; a auditoria diz que mudou, sem o assunto.
+- **Você me disse** × **eu percebi.** O que a pessoa diz vale na hora. O que ele percebe é uma proposta com a conta ao lado ("9 de 11") e
+  não vale para nada antes do "É isso". O "Não é" não volta por 90 dias; o que ninguém confirma em 90 dias sai; o que foi dito se confere de
+  seis em seis meses ("Continua assim?").
+- **O perfil é jeito, não permissão.** Autorização, loja, PIN, horário de ficar quieto, saúde e dado de cliente são recusados, com a frase
+  dizendo onde se faz (`perfil.recusas.ts`, com as frases reais dos dois lados na prova).
+- **"Perceber o meu jeito"** é a parte com IA, da empresa inteira, e **nasce desligada**: de madrugada, a IA lê só a contagem do que cada
+  pessoa respondeu ao Mister, nunca o texto da conversa, e propõe até 5 linhas. O código refaz a conta e derruba a que não se sustenta (3
+  vezes ou mais, em pelo menos duas de cada três). Teto de US$ 0,10 por dia na empresa (`MISTER_PERFIL_TETO_USD`), conferido antes de cada
+  chamada. Estimativa: menos de R$ 1 por pessoa por mês.
+- **"Apagar tudo"** apaga as linhas, o retrato e o que mudou, e recomeça a conta: as respostas de antes não trazem de volta o que foi
+  apagado. Não mexe no horário de ficar quieto nem nas anotações da conversa.
+- **O primeiro dia:** três perguntas, uma por vez, na tela ou na conversa; qualquer uma se pula.
+- **Quem sai da empresa** não deixa perfil: a limpeza do dia apaga o de quem foi desligado ou excluído.
+- **O que ainda não muda:** a escolha da IA em teste (passo 3) já lê o que a pessoa disse, por assunto. Nada sai diferente por causa
+  disso: é o passo 4.
+
+**Uma voz só** (sem migration)
+
+- **Dois avisos novos, desligados de fábrica,** em Avisos e relatórios › "Na loja": "Caso que pede a sua decisão" (disputa do iFood,
+  cancelamento e reembolso da 99, cancelamento do cardápio) e "Caso que ninguém pegou". Vão ao WhatsApp do presidente e do gerente da loja,
+  sem "se ninguém resolver": a fila do Atendimento já tem a escada dela.
+- **A régua é uma só** (`gestor-whatsapp-regua.ts`), a do "Gerente no WhatsApp" da Central, e a marca do que já saiu também: por caso, pessoa
+  e nível. Quem recebeu pelo Mister não recebe pelo número da loja; se o Mister não pode falar com a pessoa, sai pelo número da loja.
+- **Valem as ordens da pessoa:** o horário de ficar quieto, o "não me mande isso", o limite contra enxurrada e o PARAR AVISOS. O que fica
+  guardado aparece em "Para você".
+- **Responder pelo Mister pede o PIN** e passa pelo serviço da Central, com o mesmo limite de valor. O caso respondido em outro lugar diz
+  quem respondeu, e o botão deixa de valer.
+
+- **O que difere do protótipo:** "Sobre o quê" pode ficar em "O Regem vê pela frase"; as áreas sem resposta saem numa frase só; "Continua
+  assim" aparece na linha de seis meses; as três perguntas são um cartão da tela; e o quadro não mostra gráfico.
+- **Onde está:** `mister/quadro/` (um leitor por área, `quadro.service.ts`, `quadro-ferramenta.ts`), `mister/perfil/`
+  (`perfil.regras.ts`, `perfil.recusas.ts`, `perfil.service.ts`, `perfil.noite.*`, `perfil.conversa.*`), `mister-central.service.ts`,
+  `mister-casos.ts` e `mister-avisos-da-central.ts`; na Central, `gestor-whatsapp-regua.ts` e `gestor-whatsapp-voz.ts`; na tela,
+  `quadro-das-areas.tsx`, `perfil*.tsx` e `aprendi.tsx`. Testes: `quadro-e-perfil-pg.spec.ts` (o aplicativo inteiro, com banco),
+  `quadro.spec.ts`, `perfil.*.spec.ts`, `mister-casos.spec.ts` e o roteiro `mister-quadro-e-perfil`.
+
 ### AG5 — a rotina da loja que saiu do normal (20/12/2026; sem migration, sem tela nova e sem IA; só na nuvem)
 
 As duas primeiras "fontes do dia" do plano do ecossistema de agentes: o que a loja já grava e ninguém olhava. São dois avisos da

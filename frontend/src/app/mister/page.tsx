@@ -20,8 +20,8 @@ import { JeitoDoMister } from '@/components/mister/jeito';
 import { MemoriaDoMister } from '@/components/mister/memoria';
 import { ModelosDeCompra } from '@/components/mister/modelos';
 import { ParaVoce } from '@/components/mister/para-voce';
+import { OQueEleAprendeu } from '@/components/mister/perfil';
 import { PessoasDoMister } from '@/components/mister/pessoas';
-import { QuandoElePodeFalar } from '@/components/mister/quando-pode-falar';
 import { RegrasDoMister } from '@/components/mister/regras';
 import { ResumoDoMister } from '@/components/mister/resumo';
 
@@ -45,7 +45,7 @@ import { ResumoDoMister } from '@/components/mister/resumo';
 // exemplo para a próxima parecida, com "Esquecer". Só o presidente.
 // "Para você" (AG2, `mockups/regem-mister-para-voce.html`, aprovado em 20/12/2026, mig 595): o que espera uma resposta de quem está
 // logado. É a primeira parte e é nela que o Mister abre, para o presidente e para o gerente (CP-1 e CP-9). Com ela, "Jeito e memória"
-// ganhou o bloco "Quando ele pode falar", de cada pessoa — o gerente vê ali só esse bloco.
+// ganhou os blocos "O que ele aprendeu de mim" (CP-8, mig 657) e "Quando ele pode falar", de cada pessoa — o gerente vê ali só esses.
 type Parte = 'para-voce' | 'resumo' | 'pessoas' | 'regras' | 'ia' | 'avisos' | 'documentos' | 'modelos' | 'aprendi' | 'historico' | 'jeito';
 const TITULO: Record<Parte, string> = {
   'para-voce': 'Para você',
@@ -185,7 +185,7 @@ export default function MisterPage() {
           <div className="space-y-8">
             {presidente && <JeitoDoMister />}
             {presidente && <MemoriaDoMister />}
-            <QuandoElePodeFalar />
+            <OQueEleAprendeu />
           </div>
         ) : (
           <PessoasDoMister />

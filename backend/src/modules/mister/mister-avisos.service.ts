@@ -163,6 +163,8 @@ import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgend
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
 import { CaixaParaAvisarService } from '../caixa-90-dias/caixa-para-avisar.service';
 import { caixaPodeIrA, TIPOS_DO_CAIXA } from './mister-avisos-caixa';
+import { botoesDoCaso, ehAvisoDaCentral, TIPOS_DA_CENTRAL } from './mister-avisos-da-central';
+import { MisterCentralService } from './mister-central.service';
 import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
@@ -336,6 +338,8 @@ const SEM_RESOLVIDO: string[] = [
   ...AVISOS_DA_COZINHA,
   // A parte da nuvem dela (M4): o prazo passou, alguém anotou ou a pergunta venceu. Nada disso é um problema "resolvido".
   ...TIPOS_DA_MANUTENCAO_NA_NUVEM,
+  // Uma voz só (PV2c): quem conta que alguém pegou ou respondeu o caso é a Central.
+  ...TIPOS_DA_CENTRAL,
 ];
 /** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
 const TENTATIVAS_DO_EMAIL = 3;
@@ -463,6 +467,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly doCaixa?: CaixaParaAvisarService,
     // Pacote do contador (P5): o mês montado, o que mudou, o recibo, o que o escritório escreveu ou mandou, e o que falta da loja. Sem ele, ou desligado, nada.
     @Optional() private readonly doPacote?: MisterPacoteAvisosService,
+    // Uma voz só (PV2c): os casos da Central de Atendimento. Sem ele, ou sem a empresa ligar, nada.
+    @Optional() private readonly daCentral?: MisterCentralService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -647,6 +653,8 @@ export class MisterAvisosService implements OnModuleInit {
     const v = quem.vinculos.find((x) => x.tenantId === a.tenantId);
     const recebe = !!v && (v.nivel === 'presidente' || !a.unidadeId || !v.unidadeId || v.unidadeId === a.unidadeId);
     if (!foi || !recebe) return false;
+    // Uma voz só (PV2c): o caso da Central, como está agora, com a régua e as frases dela.
+    if (ehAvisoDaCentral(a.tipo)) return this.daCentral ? this.daCentral.mostrar(a, quem) : false;
     // O fiscal é só do presidente, também de quem mudou de perfil depois da mensagem.
     if (!fiscalPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // PC11c (V130): o aviso do marketing ao gerente só com o ajuste ligado agora.
@@ -814,6 +822,8 @@ export class MisterAvisosService implements OnModuleInit {
       case 'governo_justica':
         return botoesDoGoverno(a, nivel);
       default:
+        // Uma voz só (PV2c): quem trata o toque é o `mister-central.service.ts`, que confere tudo de novo.
+        if (ehAvisoDaCentral(a.tipo)) return botoesDoCaso(a);
         if (ehAvisoDasCompras(a.tipo)) return leitor && a.chave ? botoesDasCompras({ ...a, chave: a.chave }, leitor) : [];
         if (ehAvisoDasContas(a.tipo)) return botoesDoAvisoDasContas(a, nivel);
         if (ehAvisoDaAgenda(a.tipo)) return botoesDoAvisoDaAgenda(a, nivel);
@@ -860,6 +870,8 @@ export class MisterAvisosService implements OnModuleInit {
     const so = (col: string) =>
       soEmpresas?.length ? sql`and ${sql.raw(col)} in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
     const fora: Situacao[] = [];
+    // Uma voz só (PV2c): os casos da Central, só nas empresas que ligaram.
+    fora.push(...((await this.daCentral?.situacoes(soEmpresas, agora)) ?? []));
 
     // 1) O vigia. O servidor sem sinal só vira aviso com pedido esperando — e, depois de aberto, segue até o servidor voltar
     //    (senão o aviso "resolveria" quando os pedidos acabam, com o servidor ainda fora).
@@ -2463,8 +2475,9 @@ export class MisterAvisosService implements OnModuleInit {
             from jsonb_to_recordset(${JSON.stringify(valendo.map((v) => v.s))}::jsonb)
                  as x("tenantId" uuid, "unidadeId" uuid, tipo text, chave text, titulo text, detalhe text, dados jsonb)
            -- Notas de compra (N3): a pergunta respondida DURANTE esta volta (a leitura foi antes do toque) não abre de novo. Na agenda (O3), a
-           -- que a pessoa disse que cuida também não volta. Na manutenção (M4), a queda e a visita que alguém já respondeu. Nas compras (F5), idem.
-           where not (x.tipo in (${sql.join([...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DA_AGENDA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS].map((t) => sql`${t}`), sql`, `)})
+           -- que a pessoa disse que cuida também não volta. Na manutenção (M4), a queda e a visita que alguém já respondeu. Nas compras (F5) e nos
+           -- casos da Central (PV2c), idem.
+           where not (x.tipo in (${sql.join([...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DA_AGENDA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS, ...TIPOS_DA_CENTRAL].map((t) => sql`${t}`), sql`, `)})
                       and exists (select 1 from mister_aviso r
                                    where r.tenant_id = x."tenantId" and r.tipo = x.tipo and r.chave = x.chave
                                      and r.situacao = 'resolvido' and r.dados ->> 'respondidoEm' is not null))
@@ -2525,6 +2538,8 @@ export class MisterAvisosService implements OnModuleInit {
       if (valendoPorChave.has(chaveDe(a))) continue;
       const calado = vistas.has(chaveDe(a));
       try {
+        // Uma voz só (PV2c): a Central pode ter aberto este aviso depois da leitura do começo da volta.
+        if (!calado && ehAvisoDaCentral(a.tipo) && (await this.daCentral?.aindaEspera(a))) continue;
         const fechou = linhas(
           await this.db.execute(sql`
             update mister_aviso set situacao = 'resolvido', resolvido_em = clock_timestamp(),
@@ -2571,6 +2586,8 @@ export class MisterAvisosService implements OnModuleInit {
 
   /** Entrega o aviso aos destinos de uma fase e grava a trilha. Devolve quantas entregas saíram. */
   private async entregar(a: AvisoAberto, destinos: Destino[], fase: Fase, agora: Date): Promise<number> {
+    // Uma voz só (PV2c): quem manda é a Central, na hora dela e uma vez (`mister-central.service.ts`).
+    if (ehAvisoDaCentral(a.tipo)) return 0;
     const feitas: Entrega[] = [];
     const em = agora.toISOString();
     const texto =
@@ -2643,6 +2660,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...AVISOS_DA_FISCALIZACAO,
         // Segurança dos alimentos (S5): também — o cliente que passou mal não entra no texto de outro aviso, e a régua de quem vê é por assunto.
         ...AVISOS_DA_COZINHA,
+        // Os casos da Central (PV2c): também.
+        ...TIPOS_DA_CENTRAL,
       ];
       const abertos = linhas(
         await this.db.execute(sql`

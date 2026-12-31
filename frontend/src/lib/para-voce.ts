@@ -5,7 +5,8 @@ import { diasAtrasNaLoja, hojeNaLoja } from './hoje-na-loja';
 // faz é o servidor; aqui só se escreve.
 
 export type SituacaoDoCartao = 'espera' | 'andamento' | 'feita' | 'guardado' | 'vencida';
-export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
+/** 'ao_pin': o toque monta o pedido, e quem faz é o PIN, no cartão seguinte (os casos do Atendimento). */
+export type NivelDoBotao = 'toque' | 'pin' | 'ao_pin' | 'conversa';
 
 export type CartaoParaVoce = {
   id: string;
@@ -72,7 +73,7 @@ export const SITUACOES: { v: SituacaoDoCartao; rotulo: string }[] = [
   { v: 'vencida', rotulo: 'Sem resposta' },
 ];
 
-export const NIVEL_DO_BOTAO: Record<NivelDoBotao, string> = { toque: 'um toque', pin: 'pede o PIN', conversa: 'continua na conversa' };
+export const NIVEL_DO_BOTAO: Record<NivelDoBotao, string> = { toque: 'um toque', pin: 'pede o PIN', ao_pin: 'pede o PIN', conversa: 'continua na conversa' };
 
 const soODia = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 const FUSO = 'America/Sao_Paulo';

@@ -101,6 +101,7 @@ export function faltaParaCaber(itens: ReadonlyArray<{ texto: string }>, novo: st
  * A anotação de um trecho (o padrão do Hermes: o "trocar" e o "esquecer" pela parte do texto): a única que contém o
  * trecho, sem diferença de acento e de caixa; com o texto inteiro igual, essa vence. Nenhuma ou mais de uma: o motivo.
  */
+export const NAO_ESTA_ANOTADO = 'Não achei isso no que está anotado.';
 export function acharPeloTrecho<T extends { texto: string }>(itens: ReadonlyArray<T>, trecho: unknown): T | { erro: string } {
   const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const t = norm(String(trecho ?? ''));
@@ -109,7 +110,7 @@ export function acharPeloTrecho<T extends { texto: string }>(itens: ReadonlyArra
   if (igual) return igual;
   const achadas = itens.filter((i) => norm(i.texto).includes(t));
   if (achadas.length === 1) return achadas[0];
-  if (!achadas.length) return { erro: 'Não achei isso no que está anotado.' };
+  if (!achadas.length) return { erro: NAO_ESTA_ANOTADO };
   return { erro: 'Isso aparece em mais de uma anotação: diga um pedaço maior.' };
 }
 
