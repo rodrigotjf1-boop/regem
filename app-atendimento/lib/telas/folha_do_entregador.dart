@@ -25,7 +25,10 @@ class FolhaDoEntregador extends StatefulWidget {
 
   /// A última mensagem do cliente, para o botão "Encaminhar mensagem do cliente".
   final String? ultimaDoCliente;
-  const FolhaDoEntregador({super.key, required this.caso, this.lido, this.encaminhar, this.ultimaDoCliente});
+
+  /// Cada leitura da folha, para a tela do caso saber o que a pessoa já viu.
+  final void Function(EntregadorDoCaso)? aoLer;
+  const FolhaDoEntregador({super.key, required this.caso, this.lido, this.encaminhar, this.ultimaDoCliente, this.aoLer});
 
   @override
   State<FolhaDoEntregador> createState() => _FolhaDoEntregadorState();
@@ -69,6 +72,7 @@ class _FolhaDoEntregadorState extends State<FolhaDoEntregador> {
     try {
       final e = EntregadorDoCaso.ler(await Api.entregadorDoCaso(widget.caso.id));
       if (!mounted || n != _leitura) return;
+      widget.aoLer?.call(e);
       setState(() {
         _e = e;
         _erro = null;

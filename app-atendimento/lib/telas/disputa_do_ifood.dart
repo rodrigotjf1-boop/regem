@@ -152,7 +152,7 @@ class _DisputaDoIfoodState extends State<DisputaDoIfood> {
           for (final i in itens.whereType<Map>())
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text('${i['quantidade'] ?? 1}× ${i['nome'] ?? i['codigo'] ?? 'item'}${i['centavos'] != null ? ' · ${brl((i['centavos'] as num).toInt())}' : ''}'),
+              child: Text('${i['quantidade'] ?? 1}× ${i['nome'] ?? i['codigo'] ?? 'item'}${i['centavos'] != null ? ' · ${valorInteiro(brl((i['centavos'] as num).toInt()))}' : ''}'),
             ),
           if (fotos > 0) ...[
             const SizedBox(height: 8),

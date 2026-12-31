@@ -47,7 +47,7 @@ class _FolhaDoFiltroState extends State<FolhaDoFiltro> {
     final porQuem = contarPor(casos, (c) => comQuemEsta(c, widget.eu));
     final passaram = casos.where((c) => passouDoAlvo(c, widget.agora)).length;
     // Só o que existe agora — e o que já está marcado, para poder desmarcar.
-    final canais = {...porCanal.keys, ..._f.canais}.toList()..sort((a, b) => _nomeDoCanal(a).compareTo(_nomeDoCanal(b)));
+    final canais = {...porCanal.keys, ..._f.canais}.toList()..sort((a, b) => _nomeDoCanal(a).toLowerCase().compareTo(_nomeDoCanal(b).toLowerCase()));
     final tipos = {...porTipo.keys, ..._f.tipos}.toList()..sort((a, b) => _nomeDoTipo(a).compareTo(_nomeDoTipo(b)));
     final n = casos.where((c) => _f.aceita(c, widget.eu, widget.agora)).length;
     return Folha(

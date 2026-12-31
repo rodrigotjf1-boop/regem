@@ -87,7 +87,7 @@ class _EnderecoDepoisQueSaiuState extends State<EnderecoDepoisQueSaiu> {
               ? const Text('fora da área de entrega', style: TextStyle(fontWeight: FontWeight.w700, color: kPerigo))
               : Text('${brlR(e.taxaNova!)} (o pedido pagou ${brlR(e.taxaAntes)})'),
         ),
-        _linha('Pagamento', Text(e.textoDoPagamento)),
+        _linha('Pagamento', Text(valorInteiro(e.textoDoPagamento))),
         _linha('Entregador', Text(nome.isEmpty ? 'não informado no despacho' : '$nome${e.saiuEm != null ? ' · saiu às ${hora(e.saiuEm)}' : ''}')),
         if (mudado != null) _estado(e, estado, primeiro),
         if (podeMudar) ...[

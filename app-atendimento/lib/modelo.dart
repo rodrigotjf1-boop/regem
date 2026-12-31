@@ -402,6 +402,9 @@ class EstadoDaMudanca {
   }
 }
 
+/// O "R$" e o número na mesma linha (o espaço que não quebra). Só para mostrar: a mensagem que sai do app leva o espaço comum.
+String valorInteiro(String texto) => texto.replaceAll('R\$ ', 'R\$\u00A0');
+
 /// Reais como a tela mostra ("R$ 8,00").
 String brlR(num reais) => brl((reais * 100).round());
 

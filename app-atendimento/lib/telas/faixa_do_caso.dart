@@ -10,10 +10,13 @@ class FaixaDoCaso extends StatelessWidget {
 
   /// Quem está com o pedido na rua (null = não há, ou o pedido ainda não saiu).
   final String? entregador;
+
+  /// Ele fez algo com um recado desde a última vez que a pessoa abriu a conversa com ele.
+  final bool respondeu;
   final VoidCallback aoVerProblema;
   final VoidCallback aoVerPedido;
   final VoidCallback aoVerEntregador;
-  const FaixaDoCaso({super.key, required this.caso, required this.entregador, required this.aoVerProblema, required this.aoVerPedido, required this.aoVerEntregador});
+  const FaixaDoCaso({super.key, required this.caso, required this.entregador, this.respondeu = false, required this.aoVerProblema, required this.aoVerPedido, required this.aoVerEntregador});
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +58,16 @@ class FaixaDoCaso extends StatelessWidget {
               ),
               if (entregador != null) ...[
                 VerticalDivider(width: 1, color: kDivisa, indent: 6, endIndent: 8),
-                Expanded(child: _parte(chave: 'faixa-entregador', rotulo: 'Entregador', valor: entregador!, icone: Icons.chat_bubble_outline, aoTocar: aoVerEntregador)),
+                Expanded(
+                  child: _parte(
+                    chave: 'faixa-entregador',
+                    rotulo: respondeu ? 'Entregador respondeu' : 'Entregador',
+                    valor: entregador!,
+                    icone: Icons.chat_bubble_outline,
+                    novo: respondeu,
+                    aoTocar: aoVerEntregador,
+                  ),
+                ),
               ],
             ]),
           ),
@@ -64,7 +76,7 @@ class FaixaDoCaso extends StatelessWidget {
     );
   }
 
-  Widget _parte({required String chave, required String rotulo, required String valor, IconData? icone, required VoidCallback? aoTocar}) => InkWell(
+  Widget _parte({required String chave, required String rotulo, required String valor, IconData? icone, bool novo = false, required VoidCallback? aoTocar}) => InkWell(
         key: ValueKey(chave),
         onTap: aoTocar,
         child: Semantics(
@@ -85,7 +97,7 @@ class FaixaDoCaso extends StatelessWidget {
                       style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: aoTocar == null ? kTinta2 : kNavy),
                     ),
                   ),
-                  if (icone != null) ...[const SizedBox(width: 5), Icon(icone, size: 16, color: kVerde)],
+                  if (icone != null) ...[const SizedBox(width: 5), Badge(isLabelVisible: novo, smallSize: 9, backgroundColor: kPerigo, child: Icon(icone, size: 16, color: kVerde))],
                 ]),
               ]),
             ),

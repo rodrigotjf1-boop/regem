@@ -60,6 +60,14 @@ class _TelaCasoState extends State<TelaCaso> {
 
   EntregadorDoCaso? _entregador;
   int _leituraDoEntregador = 0;
+
+  /// Até quando a pessoa já viu o que o entregador fez, por caso. Só na memória do app: é um sinal, não um registro.
+  static final Map<String, DateTime> _vistoAte = {};
+  bool get _entregadorRespondeu {
+    final ultima = _entregador?.ultimaResposta;
+    final visto = _vistoAte[_c.id];
+    return ultima != null && (visto == null || ultima.isAfter(visto));
+  }
   String? _ultimaDoCliente;
 
   bool get _whatsapp => _c.canal == 'whatsapp' && (_c.telefone ?? '').isNotEmpty;
@@ -83,7 +91,7 @@ class _TelaCasoState extends State<TelaCaso> {
     _tRelogio = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _c.prazoEm != null) setState(() => _agora = DateTime.now());
     });
-    _tEntregador = Timer.periodic(const Duration(seconds: 60), (_) {
+    _tEntregador = Timer.periodic(const Duration(seconds: 20), (_) {
       if (_naRua) _lerEntregador();
     });
     _lerEntregador();
@@ -307,8 +315,13 @@ class _TelaCasoState extends State<TelaCaso> {
   void _verPedido() => abrirFolha<void>(context, (_) => FolhaDoPedido(caso: _c));
 
   Future<void> _verEntregador([String? encaminhar]) async {
-    await abrirFolha<void>(context, (_) => FolhaDoEntregador(caso: _c, lido: _entregador, encaminhar: encaminhar, ultimaDoCliente: _ultimaDoCliente));
-    if (mounted) _lerEntregador();
+    await abrirFolha<void>(context, (_) => FolhaDoEntregador(caso: _c, lido: _entregador, encaminhar: encaminhar, ultimaDoCliente: _ultimaDoCliente, aoLer: (e) => _entregador = e));
+    if (!mounted) return;
+    final ultima = _entregador?.ultimaResposta;
+    setState(() {
+      if (ultima != null) _vistoAte[_c.id] = ultima;
+    });
+    _lerEntregador();
   }
 
   /// O que o ⋮ oferece agora.
@@ -467,6 +480,7 @@ class _TelaCasoState extends State<TelaCaso> {
   Widget _faixa() => FaixaDoCaso(
         caso: _c,
         entregador: _naRua && (_entregador?.temEntregador ?? false) ? (_entregador!.nome ?? 'Entregador') : null,
+        respondeu: _entregadorRespondeu,
         aoVerProblema: _verProblema,
         aoVerPedido: _verPedido,
         aoVerEntregador: _verEntregador,

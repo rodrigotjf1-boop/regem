@@ -11,6 +11,7 @@ import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/avisos.dart';
 import 'package:regem_atendimento/foto_para_mandar.dart';
 import 'package:regem_atendimento/main.dart';
+import 'package:regem_atendimento/modelo.dart';
 import 'package:regem_atendimento/rascunhos.dart';
 import 'package:regem_atendimento/telas/botao_copiloto.dart';
 import 'package:regem_atendimento/telas/folha_do_entregador.dart';
@@ -687,7 +688,7 @@ void main() {
     expect(find.text('Rua das Flores, 120 · Centro'), findsOneWidget);
     expect(find.text('2,4 km pelo caminho (≈ 7 min de moto)'), findsOneWidget);
     expect(find.text(r'R$ 8,00 (o pedido pagou R$ 6,00)'), findsOneWidget);
-    expect(find.text(r'Dinheiro · troco para R$ 50,00'), findsOneWidget);
+    expect(find.text(valorInteiro(r'Dinheiro · troco para R$ 50,00')), findsOneWidget);
     expect(find.textContaining('João Silva · saiu às'), findsOneWidget);
     // A taxa: "Cobrar a nova" mostra o total novo.
     await rolarAte(t, find.text(r'Cobrar a nova (R$ 8,00) na entrega'));
@@ -1334,6 +1335,43 @@ void main() {
     await fechar(t);
   });
 
+  testWidgets('o entregador respondeu: a faixa mostra sem abrir a folha, e o sinal some depois de a pessoa ver', (t) async {
+    celular(t);
+    conversaDoCaso();
+    servidor.casos.first.addAll({'pedidoId': 'p1', 'pedidoNumero': 162, 'pedidoStatus': 'despachado'});
+    Map<String, dynamic> recado(String id, {DateTime? respondido}) => {
+          'id': id, 'origem': 'equipe', 'motivo': 'outro', 'rotulo': 'Recado do atendimento', 'texto': 'Liga para ele', 'enviadoPor': 'Ana',
+          'em': DateTime.now().toUtc().toIso8601String(), 'vistoEm': respondido?.toUtc().toIso8601String(), 'respondidoEm': respondido?.toUtc().toIso8601String(),
+          'resposta': respondido == null ? null : 'ligou', 'respostaSaiu': respondido == null ? null : true,
+        };
+    Map<String, dynamic> com(List<Map<String, dynamic>> avisos) => {
+          'entregador': {'id': 'e1', 'nome': 'João Silva'}, 'pedidoNumero': 162, 'appLigado': true, 'podeAvisar': true, 'porQueNao': null,
+          'motivos': [{'valor': 'outro', 'rotulo': 'Recado do atendimento'}], 'avisos': avisos,
+        };
+    servidor.entregadores['c1'] = com([recado('a1')]);
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    expect(find.text('Entregador'), findsOneWidget); // o recado foi, e ele ainda não respondeu
+
+    final agora = DateTime.now();
+    servidor.entregadores['c1'] = com([recado('a1', respondido: agora)]);
+    await t.pump(const Duration(seconds: 21)); // a leitura de tempo em tempo
+    await esperar(t);
+    expect(find.text('Entregador respondeu'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('faixa-entregador')));
+    await esperar(t);
+    expect(find.textContaining('o entregador ligou para o cliente'), findsOneWidget);
+    await t.tap(find.byTooltip('Fechar'));
+    await esperar(t);
+    expect(find.text('Entregador respondeu'), findsNothing);
+
+    servidor.entregadores['c1'] = com([recado('a2', respondido: agora.add(const Duration(minutes: 1))), recado('a1', respondido: agora)]);
+    await t.pump(const Duration(seconds: 21));
+    await esperar(t);
+    expect(find.text('Entregador respondeu'), findsOneWidget); // respondeu de novo
+    await fechar(t);
+  });
+
   testWidgets('sem o pedido na rua não há "Encaminhar" nem entregador na faixa', (t) async {
     celular(t);
     conversaDoCaso();
@@ -1389,7 +1427,7 @@ void main() {
     await t.tap(find.text('Tentar de novo'));
     await esperar(t);
     final folha = find.byType(FolhaDoPedido);
-    for (final texto in ['Pedido #162', 'Lanche de teste', '+ Queijo', 'Sem cebola', 'Tocar a campainha', r'Recebe R$ 35,00 na entrega · Dinheiro · troco para R$ 50,00']) {
+    for (final texto in ['Pedido #162', 'Lanche de teste', '+ Queijo', 'Sem cebola', 'Tocar a campainha', valorInteiro(r'Recebe R$ 35,00 na entrega · Dinheiro · troco para R$ 50,00')]) {
       expect(find.descendant(of: folha, matching: find.text(texto)), findsOneWidget, reason: texto);
     }
     await t.tap(find.byTooltip('Fechar'));

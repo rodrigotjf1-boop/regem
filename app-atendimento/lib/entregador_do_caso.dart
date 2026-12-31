@@ -99,6 +99,16 @@ class EntregadorDoCaso {
   });
 
   bool get temEntregador => id != null;
+
+  /// A última vez que ele fez algo com um recado deste pedido (null = nada ainda).
+  DateTime? get ultimaResposta {
+    DateTime? maior;
+    for (final a in avisos) {
+      final r = a.respondidoEm;
+      if (r != null && (maior == null || r.isAfter(maior))) maior = r;
+    }
+    return maior;
+  }
   String get primeiroNome => (nome ?? '').trim().isEmpty ? 'o entregador' : nome!.trim().split(RegExp(r'\s+')).first;
 
   static EntregadorDoCaso ler(Map<String, dynamic> j) {

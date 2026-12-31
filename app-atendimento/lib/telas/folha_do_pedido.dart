@@ -135,7 +135,7 @@ class _FolhaDoPedidoState extends State<FolhaDoPedido> {
           for (final d in p.descontos) LinhaDaFolha(d.rotulo, '- ${brlR(d.valor)}'),
           LinhaDaFolha('Total', brlR(p.total), forte: true),
           const SizedBox(height: 2),
-          Text(p.textoDoPagamento, style: TextStyle(fontWeight: FontWeight.w700, color: p.comoPaga == 'na_entrega' || p.comoPaga == 'aguardando' ? kAviso : kVerde)),
+          Text(valorInteiro(p.textoDoPagamento), style: TextStyle(fontWeight: FontWeight.w700, color: p.comoPaga == 'na_entrega' || p.comoPaga == 'aguardando' ? kAviso : kVerde)),
         ]),
       ),
     ]);
