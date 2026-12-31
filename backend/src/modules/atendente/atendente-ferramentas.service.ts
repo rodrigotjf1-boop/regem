@@ -14,6 +14,7 @@ import { RoboRespostaService } from '../whatsapp/robo-resposta.service';
 import { WhatsappController } from '../whatsapp/whatsapp.controller';
 import { PreEntrevistaService } from '../vagas/pre-entrevista/pre-entrevista.service';
 import { ehChaveDoChat } from '../../common/conversa-do-robo';
+import { avisoDoPedidoQueNaoSaiu } from './erro-no-pedido';
 import { ConversaDaFerramenta, FeitoDaFerramenta, NOMES_DAS_FERRAMENTAS, NOMES_DO_CHAT, NOMES_SO_DO_CHAT, pedidoDaFerramenta } from './atendente-ferramentas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -234,6 +235,12 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
           break;
         case 'atendimento':
           dados = await this.cardapioPublico.atendimento(c.cardapioToken, p.corpo, s, ficha);
+          if (p.corpo.tipo === 'erro') {
+            // ERR-2133: "item faltando" de um pedido que ainda está na loja. A equipe já foi chamada; o aviso conserta o que ele ouve.
+            const lista = await Promise.resolve(this.whatsapp.pedidosBot(c.instancia, '', c.de, c.phoneNumberId, s, ficha)).catch(() => null);
+            const aviso = avisoDoPedidoQueNaoSaiu(lista, p.corpo.pedidoNumero);
+            if (aviso) dados = { ...(dados as any), atencao: aviso };
+          }
           break;
         case 'ver_pedido':
           dados = await this.pedido.ver(p.query, s, ficha);

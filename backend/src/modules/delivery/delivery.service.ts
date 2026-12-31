@@ -2721,8 +2721,10 @@ export class DeliveryService {
       );
     // A TRAVA DO PEDIDO ENQUANTO O CLIENTE ALTERA (mig 517, TR-2): o pedido em "confirmado" ou "pronto" não fica pronto,
     // não sai e não conclui enquanto o cliente confere a mudança pelo WhatsApp — 409 `PEDIDO_EM_ALTERACAO` com a hora e o
-    // que ele quer (a tela oferece "Esperar | Liberar o pedido"). Despachado e entregue seguem (já saiu).
-    if (ped.status === 'confirmado' || ped.status === 'pronto') await this.travas?.exigirSemTrava(tenantId, id);
+    // que ele quer (a tela oferece "Esperar | Liberar o pedido"). Despachado e entregue seguem (já saiu). Quem está pagando no Pix
+    // (TR-9) segura só a saída: o "pronto" segue.
+    if (ped.status === 'confirmado' || ped.status === 'pronto')
+      await this.travas?.exigirSemTrava(tenantId, id, undefined, novo === 'pronto' ? 'pronto' : 'sair');
     if (novo === 'despachado') {
       await this.conferirEntregador(tenantId, dados?.entregadorId, { oPrestadorEscolheu: dados?.oPrestadorEscolheu === true });
       // AE-8: o pedido a receber só sai com quem leva (a mesma regra do "Despachar" e do despacho de vários).
@@ -2967,7 +2969,7 @@ export class DeliveryService {
       if (ped.status !== 'confirmado') return { ped, row: null };
       // A trava do cliente (mig 517): o pedido não fica pronto enquanto ele confere a mudança — o reflexo volta quando ela
       // acaba. Lida com o pedido preso: a trava não nasce entre esta leitura e a gravação.
-      if (this.travas && (await this.travas.travaAtiva(tenantId, ped.id, tx))) return null;
+      if (this.travas && (await this.travas.travaAtiva(tenantId, ped.id, tx, 'pronto'))) return null;
       const [row] = await tx
         .update(pedidoExterno)
         .set({ status: 'pronto', prontoEm: new Date(), updatedAt: new Date() })
@@ -3023,7 +3025,7 @@ export class DeliveryService {
          ${o.soEmpresas?.length ? sql`and p.tenant_id in (${sql.join(o.soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}
          and exists (select 1 from pedido_trava t
                       where t.tenant_id = p.tenant_id and t.pedido_id = p.id and t.created_at > now() - interval '12 hours')
-         and ${pedidoSemTravaSql('p')}
+         and ${pedidoSemTravaSql('p', 'pronto')}
          ${
            // Na NUVEM, a loja com o servidor ligado fica com ele (V53) — o pulo vai no `where` (V84), a MESMA régua do
            // `edgeAtivo` (tabelas só da nuvem; no servidor da loja não se pergunta).

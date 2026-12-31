@@ -3,6 +3,7 @@
 // que sai daqui. Conferido por `scripts/check-kds.mjs` (npm run check:kds).
 
 import { dataHoraNaLoja, hojeNaLoja } from './hoje-na-loja';
+import { ehPausaDoPagamento } from './pausa-do-pagamento';
 import { rotuloSenha, senhaCasa } from './senha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -505,15 +506,16 @@ export function travadoAgora(p: { travadoAte?: string | null; status?: string } 
 
 /**
  * O toque do cartão segurado: só o "Pronto" FINAL espera ("Aguarde o cliente") — a mesma regra do servidor
- * (`ProducaoPedidoService.avancar`): o "Iniciar" e a passagem para a próxima estação ("Pronto → Montagem") seguem.
+ * (`ProducaoPedidoService.avancar`): o "Iniciar" e a passagem para a próxima estação ("Pronto → Montagem") seguem. Com o
+ * cliente PAGANDO no Pix (TR-9), nenhum "Pronto" espera: a comida é a mesma, e quem segura é a saída.
  */
 export function prontoEsperaOCliente(
-  p: { travadoAte?: string | null; status?: string },
+  p: { travadoAte?: string | null; travaQuer?: string | null; status?: string },
   agoraMs: number,
   proximoNome?: string | null,
   etapas: EtapasDaLoja = {},
 ): boolean {
-  if (!travadoAgora(p, agoraMs) || proximoNome) return false;
+  if (!travadoAgora(p, agoraMs) || proximoNome || ehPausaDoPagamento(p.travaQuer)) return false;
   return p.status === 'preparo' || (p.status === 'recebido' && etapas.usaPreparo === false);
 }
 
@@ -578,6 +580,15 @@ export function acoesDoDespacho(p: any): { principal: AcaoDoDespacho | null; for
     default:
       return { principal: null, forcar: false };
   }
+}
+
+/**
+ * O botão do despacho espera o cliente? A MESMA regra do servidor (`ProducaoPedidoService.acaoDespacho`): a mudança do pedido
+ * segura tudo; quem está pagando no Pix (TR-9) segura só a SAÍDA — "Despachar" e "Entregue" —, e a retirada ainda chama a senha.
+ */
+export function despachoEsperaOCliente(p: any, acao: 'pronto' | 'entregue' | undefined, agoraMs: number): boolean {
+  if (!acao || !travadoAgora(p, agoraMs)) return false;
+  return !(ehPausaDoPagamento(p?.travaQuer) && acao === 'pronto' && !ehDelivery(p));
 }
 
 // Uma estação no andamento do pedido: "Chapa ✓", "Montagem · 2 min" (fazendo) ou "Chapa · na fila".

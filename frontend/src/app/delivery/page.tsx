@@ -21,6 +21,7 @@ import { SeloEntregadorDoCanal, textoEntregadorDoCanal } from '@/components/deli
 import { ondeSaiu } from '@/lib/reimpressao';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
+import { ehPausaDoPagamento } from '@/lib/pausa-do-pagamento';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante } from '@/lib/comprovante';
 import { Dialogo } from '@/components/ui/sobreposto';
@@ -169,6 +170,8 @@ export default function DeliveryPage() {
   const [detalheModo, setDetalheModo] = useState<'view' | 'alterar' | 'liberar'>('view'); // abre em edição pelo botão "Editar pedido"
   // "Pronto"/"Despachar" recusado porque o cliente está alterando o pedido pelo WhatsApp (mig 517): "Esperar" ou "Liberar".
   const [recusaTrava, setRecusaTrava] = useState<{ pedido: any; mensagem: string } | null>(null);
+  // O "quer" da trava pode ter nascido depois da lista que a pessoa tocou: vale o da lista relida pela recusa.
+  const querDaRecusa = recusaTrava ? ((pedidos ?? []).find((x: any) => x.id === recusaTrava.pedido.id)?.travaQuer ?? recusaTrava.pedido.travaQuer) : null;
   // O aceite recusado porque o servidor da loja já está com o pedido (ERR-1921): "Esperar a loja" ou "Aceitar assim mesmo".
   const [naLoja, setNaLoja] = useState<PedidoNaLoja<any> | null>(null);
   const [filaConferencia, setFilaConferencia] = useState<any[]>([]); // fila de conferência (abre o 1º)
@@ -494,6 +497,17 @@ export default function DeliveryPage() {
     if (!lista.length) return;
     if (lista.length > 50) {
       toast.error('Despache até 50 pedidos de uma vez.');
+      return;
+    }
+    // O cliente está pagando este pedido no Pix (TR-9, pedido do dono de 31/12/2026): o aviso vem antes do "Quem leva?". O servidor
+    // recusa do mesmo jeito; a lista é relida para a trava que acabou de cair.
+    const unico = lista.length === 1 ? lista[0] : null;
+    if (unico?.travadoAte && new Date(unico.travadoAte).getTime() > Date.now() && ehPausaDoPagamento(unico.travaQuer)) {
+      setRecusaTrava({
+        pedido: unico,
+        mensagem: `O cliente está pagando este pedido no Pix agora (até ${horaDe(unico.travadoAte)}). Espere o pagamento cair ou libere o pedido: o Pix é cancelado e ele paga como estava.`,
+      });
+      void reload();
       return;
     }
     const daPlataforma = lista.filter((p) => entregaDaPlataforma(p));
@@ -1216,20 +1230,24 @@ export default function DeliveryPage() {
             data-recusa-trava
           >
             <h3 id="recusa-trava-titulo" className="font-display text-lg font-bold">
-              {ehPausaDeCancelar(recusaTrava.pedido.travaQuer)
+              {ehPausaDeCancelar(querDaRecusa)
                 ? 'O cliente quer cancelar o pedido'
-                : ehPausaDoEndereco(recusaTrava.pedido.travaQuer)
+                : ehPausaDoEndereco(querDaRecusa)
                   ? 'Confira o endereço do pedido'
-                  : 'O cliente está alterando o pedido'}{' '}
+                  : ehPausaDoPagamento(querDaRecusa)
+                    ? 'O cliente está pagando no Pix o pedido'
+                    : 'O cliente está alterando o pedido'}{' '}
               {recusaTrava.pedido.numero != null ? `#${recusaTrava.pedido.numero}` : ''}
             </h3>
             <p className="mt-2 text-sm">{recusaTrava.mensagem}</p>
             <p className="mt-2 text-xs text-muted-foreground">
-              {ehPausaDeCancelar(recusaTrava.pedido.travaQuer)
+              {ehPausaDeCancelar(querDaRecusa)
                 ? 'Na gaveta do pedido: cancele, ou siga com o pedido e escreva ao cliente por que ele não foi cancelado.'
-                : ehPausaDoEndereco(recusaTrava.pedido.travaQuer)
+                : ehPausaDoEndereco(querDaRecusa)
                   ? 'Se a loja entrega nesse endereço, libere o pedido. Se não entrega, fale com o cliente antes de cancelar.'
-                  : 'Se precisar seguir agora, libere o pedido: ele sai como estava, sem a mudança.'}
+                  : ehPausaDoPagamento(querDaRecusa)
+                    ? 'Quando o pagamento cair, o pedido sai com "não cobrar" e a trava acaba sozinha. Sem o pagamento, ela acaba na hora marcada.'
+                    : 'Se precisar seguir agora, libere o pedido: ele sai como estava, sem a mudança.'}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" className="flex-1" onClick={() => setRecusaTrava(null)} autoFocus>
@@ -1247,7 +1265,7 @@ export default function DeliveryPage() {
                   setDetalhe(p);
                 }}
               >
-                {ehPausaDeCancelar(recusaTrava.pedido.travaQuer) ? 'Abrir o pedido' : 'Liberar o pedido'}
+                {ehPausaDeCancelar(querDaRecusa) ? 'Abrir o pedido' : 'Liberar o pedido'}
               </Button>
             </div>
           </div>
@@ -1449,18 +1467,23 @@ function ListaPedidos({
               ? 'Cliente quer cancelar — a cozinha segura o pedido até a equipe decidir'
               : ehPausaDoEndereco(p.travaQuer)
                 ? `Conferir o endereço: parece fora da área — a cozinha espera até ${horaDe(p.travadoAte)}`
-                : `Cliente alterando até ${horaDe(p.travadoAte)}${p.travaQuer ? `: ${p.travaQuer}` : ''} — a cozinha segura o pedido`
+                : ehPausaDoPagamento(p.travaQuer)
+                  ? `Cliente pagando no Pix até ${horaDe(p.travadoAte)} — não despache até o pagamento cair`
+                  : `Cliente alterando até ${horaDe(p.travadoAte)}${p.travaQuer ? `: ${p.travaQuer}` : ''} — a cozinha segura o pedido`
           }
           aria-label={
             ehPausaDeCancelar(p.travaQuer)
               ? 'Cliente quer cancelar'
               : ehPausaDoEndereco(p.travaQuer)
                 ? `Conferir o endereço até ${horaDe(p.travadoAte)}`
-                : `Cliente alterando até ${horaDe(p.travadoAte)}`
+                : ehPausaDoPagamento(p.travaQuer)
+                  ? `Cliente pagando no Pix até ${horaDe(p.travadoAte)}`
+                  : `Cliente alterando até ${horaDe(p.travadoAte)}`
           }
           data-pedido-travado-lista
         >
-          ⏸
+          {/* Quem despacha precisa ver, sem passar o mouse, que falta o pagamento cair (pedido do dono, 31/12/2026). */}
+          {ehPausaDoPagamento(p.travaQuer) ? '⏸ Pix' : '⏸'}
         </span>
       )}
       {/* Pedido igual (mig 360) ainda sem o "São dois pedidos": ícone compacto como o 📝 (a célula não

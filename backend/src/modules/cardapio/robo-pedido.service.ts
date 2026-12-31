@@ -221,6 +221,7 @@ import { devolveItemNoPix, lerBaseDaDevolucao } from '../pedido-alterado/devoluc
 import { TETO_NAO_LIDO, type OQueTemTeto, devolucoesDoAtendente, motivoDoTeto, trocasDeNotaDoAtendente } from './teto-do-atendente';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
+import { pixDosPedidos } from './pix-do-pedido';
 import { type CpfNaNota, documentoDoTexto, documentoEscondido } from '../delivery/cpf-na-nota';
 import {
   ACOES_DO_CPF,
@@ -232,7 +233,8 @@ import {
   textoDoLinkDaNota,
 } from './robo-cpf';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
-import { linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
+import { linhaDaTravaDoPagamento, linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
+import { FOLGA_DEPOIS_DO_PIX_MIN, querPagarNoPix } from '../../common/pagamento-pelo-cliente';
 import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
@@ -304,6 +306,9 @@ function trocoPossivelNaPorta(ped: any): boolean {
   if (naPorta.length && naPorta.every((x: any) => x.meio === 'dinheiro' || x.meio === 'cartao')) return naPorta.some((x: any) => x.meio === 'dinheiro');
   return pedeTroco(ped?.formaPagamento);
 }
+
+/** A mudança é "pagar no Pix agora" (de tudo ou de uma parte)? A trava, os avisos e os textos dela são os do pagamento (TR-9). */
+const ehPagarNoPix = (m: MudancaDoRobo | null | undefined): boolean => m?.op?.tipo === 'forma' && Number(m.op.pix ?? 0) > 0;
 
 /** O que acompanha a conta dos pontos de um plano que o cliente já completou (ERR-2081): sem isso, "0 de 10" parecia "ainda não ganhou". */
 const PONTOS_DO_PROXIMO_PREMIO = 'ele já completou este plano e o prêmio está em premiosParaUsar, pronto para usar; estes pontos já são do PRÓXIMO prêmio';
@@ -1900,7 +1905,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       .limit(2);
     const ped: any = pedidos[0];
     if (!ped) return null;
-    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma, aceiteAvisado, naLojaDesde] = await Promise.all([
+    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDaMudanca, quemTrocaOTipo, mudaForma, aceiteAvisado, naLojaDesde] = await Promise.all([
       ped.comandaId ? this.itensDoPedidoFeito(tenantId, ped.comandaId, ped.itens) : Promise.resolve([] as ItemDoPedidoFeito[]),
       this.db
         .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca, pedidoDoCliente: pedidoAlteracao.pedidoDoCliente })
@@ -1912,7 +1917,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.delivery ? this.delivery.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null) : Promise.resolve('nuvem' as const),
       // O Pix do item novo no pedido já pago (mig 373): o ajuste e o Pix que já está aberto.
       this.adicionalPix ? this.cobraAdicionalNoPix(tenantId) : Promise.resolve(false),
-      this.adicionalPix ? this.temPixDoAdicionalAberto(tenantId, ped.id) : Promise.resolve(false),
+      this.adicionalPix ? pixDosPedidos(this.db, tenantId, [ped.id]).then((x) => x.get(String(ped.id)) ?? null) : Promise.resolve(null),
       // C9: quem aplicaria a TROCA DE TIPO agora (o servidor da loja precisa da versão que a conhece).
       this.delivery ? this.delivery.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null, { trocaOTipo: true }) : Promise.resolve('nuvem' as const),
       // C14: "O cliente muda a forma de pagamento pelo atendente" (mig 539; nasce ligado).
@@ -1944,7 +1949,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       pagoAntes: pagoAntes(ped),
       pagoNoPix: pagoNoPixOnline(ped),
       cobraNoPix,
-      pixDoAdicionalAberto,
+      pixDoAdicionalAberto: !!pixDaMudanca?.aberto,
+      pixParaOAtendente: pixDaMudanca?.texto ?? null,
       comNota,
       // C15 (01/12/2026): sem limite de mudanças por pedido — as marcas "já mudou" (3A, 8, RE-5) saíram.
       agendado: ped.retiradaTipo === 'agendado' || ped.retiradaTipo === 'encomenda' || ped.agendamento != null,
@@ -2086,22 +2092,6 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Um Pix de item novo deste pedido está aberto (esperando o pagamento, ou pago e entrando)? */
-  private async temPixDoAdicionalAberto(tenantId: string, pedidoId: string): Promise<boolean> {
-    try {
-      const r = linhasDe(
-        await this.db.execute(sql`
-          select 1 from pedido_adicional_pix
-           where tenant_id = ${tenantId}::uuid and pedido_id = ${pedidoId}::uuid and situacao in ('aguardando', 'pago', 'pedido_a_loja')
-           limit 1`),
-      );
-      return r.length > 0;
-    } catch (e: any) {
-      if (e?.code === '42P01') return false;
-      throw e;
-    }
-  }
-
   /** A recusa da mudança para o robô: o que dizer e, quando a equipe resolve, os botões da oferta da equipe. */
   private naoMuda(x: MotivoParaNaoMudar) {
     return { ok: false, motivo: x.motivo, mensagem: x.mensagem, chamaEquipe: x.chamaEquipe, ...(x.chamaEquipe ? { opcoes: OPCOES_DE_AJUDA } : {}) };
@@ -2147,8 +2137,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * linha "⏸ Pedi para a cozinha segurar…" para o fim do texto (TR-8), ou '' sem a trava. Nunca lança: sem a trava, a
    * mudança segue como antes.
    */
-  private async travarPedido(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo): Promise<string> {
+  private async travarPedido(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo, pix: { expiraEm: string } | null = null): Promise<string> {
     if (!this.travas) return '';
+    // TR-9: quem vai pagar no Pix agora segura a SAÍDA do pedido — da conferência até o código vencer (com a folga da última volta).
+    const pagaNoPix = m.op.tipo === 'forma' ? Number(m.op.pix ?? 0) : 0;
     try {
       // A loja com servidor numa versão sem a trava não segura o pedido: nada de travar pela metade nem de prometer.
       if (this.delivery && !(await this.delivery.travaValeNaLoja(ctx.cfg.tenantId, f.ped.unidadeId ?? null))) return '';
@@ -2157,9 +2149,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         tenantId: ctx.cfg.tenantId,
         unidadeId: f.ped.unidadeId ?? null,
         pedidoId: f.p.id,
-        quer: linhasDaMudanca(m.op).join(' · '),
+        quer: pagaNoPix > 0 ? querPagarNoPix(pagaNoPix) : linhasDaMudanca(m.op).join(' · '),
+        ...(pix ? { ate: new Date(new Date(pix.expiraEm).getTime() + FOLGA_DEPOIS_DO_PIX_MIN * 60_000) } : {}),
       });
-      return t ? `\n\n${linhaDaTravaNaConferencia(t.ate)}` : '';
+      if (!t) return '';
+      return `\n\n${pagaNoPix > 0 ? linhaDaTravaDoPagamento(pix ? pix.expiraEm : t.ate, !!pix) : linhaDaTravaNaConferencia(t.ate)}`;
     } catch (e: any) {
       this.logger.warn(`trava do pedido ${f.p.id} (mudança ${m.id}): não travou — ${e?.message ?? e}`);
       return '';
@@ -2548,17 +2542,21 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (code === 'ADICIONAL_ABERTO')
         return this.naoMuda({
           motivo: 'pix_aberto',
-          mensagem: `O Pix do item novo do ${noPedido(m.numero)} está esperando o pagamento: assim que cair, o item entra no pedido.`,
+          mensagem: `Um Pix do ${noPedido(m.numero)} já está esperando o pagamento: assim que cair, a confirmação chega aqui.`,
           chamaEquipe: false,
         });
-      return this.naoMuda({ motivo: 'pix_falhou', mensagem: `Não consegui gerar o Pix do item novo do ${noPedido(m.numero)} agora.`, chamaEquipe: true });
+      return this.naoMuda({ motivo: 'pix_falhou', mensagem: `Não consegui gerar o Pix ${doPagamento ? '' : 'do item novo '}do ${noPedido(m.numero)} agora.`, chamaEquipe: true });
     }
     await this.gravarMudanca(ctx, { ...m, via, situacao: 'pix', avisada: true }, (a) => a?.id === m.id);
-    // TR-3 (mig 517): a trava acompanha o Pix — até ele ser pago (a rotina do Pix encerra) ou vencer.
-    await this.travas
-      ?.estender(ctx.cfg.tenantId, m.id, new Date(pix.expiraEm))
-      .catch((e: any) => this.logger.warn(`trava da mudança ${m.id}: o prazo do Pix não entrou — ${e?.message ?? e}`));
-    const texto = textoDoPix(m.numero, pix.descricao, pix.valor);
+    // TR-3 (mig 517): a trava acompanha o Pix — até ele ser pago (a rotina do Pix encerra) ou vencer. A do pagamento (TR-9) é
+    // renovada pela mesma porta que a criou: a da conferência pode não ter nascido (o pedido ainda entrando na loja).
+    let linhaDaTrava = '';
+    if (doPagamento) linhaDaTrava = (await this.travarPedido(ctx, f, m, pix)).trim();
+    else
+      await this.travas
+        ?.estender(ctx.cfg.tenantId, m.id, new Date(pix.expiraEm))
+        .catch((e: any) => this.logger.warn(`trava da mudança ${m.id}: o prazo do Pix não entrou — ${e?.message ?? e}`));
+    const texto = textoDoPix(m.numero, pix.descricao, pix.valor, linhaDaTrava);
     const pausado = await estadoDaPausa(this.db, ctx.cfg.tenantId, ctx.conversa.telefone)
       .then((x) => x.pausado)
       .catch(() => false);
@@ -2661,9 +2659,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (m.situacao === 'pix')
       return {
         ok: true,
-        feito: 'o Pix do item novo já foi mandado: o item entra quando o pagamento cair',
+        feito: m.op.tipo === 'forma' ? 'o Pix do pagamento já foi mandado: o pedido fica pago quando ele cair' : 'o Pix do item novo já foi mandado: o item entra quando o pagamento cair',
         jaFeita: true,
-        orientacao: 'Diga só que, assim que o Pix for pago, o item entra no pedido e o Regem avisa aqui.',
+        orientacao:
+          m.op.tipo === 'forma'
+            ? 'Diga só que, assim que o Pix cair, a confirmação chega aqui. Se ele quer o código de novo: acao = pedido_pagamento e observacao = "pix".'
+            : 'Diga só que, assim que o Pix for pago, o item entra no pedido e o Regem avisa aqui.',
       };
     if (m.situacao === 'recusada')
       return {
@@ -2846,6 +2847,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const semPix = motivoDoPixAgora(f.p);
       if (semPix) {
         await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+        await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
         return this.naoMuda(semPix);
       }
       return this.mandarPixDoAdicional(ctx, f, m);
@@ -3311,6 +3313,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     // O código de novo (ERR-2050): não muda nada no pedido — vale também com o ajuste desligado e no banco que não deixa cancelar.
     if (f.p.pixAguardando && soOPix(dito)) return this.pixDeNovo(ctx, f);
+    if (f.p.pixDoAdicionalAberto && soOPix(dito)) {
+      const deNovo = await this.pixDaMudancaDeNovo(ctx, f);
+      if (deNovo) return deNovo;
+    }
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
     // Quem só retira pagando antes (mig 629) não troca o Pix que ainda espera pelo pagamento no balcão.
@@ -3400,6 +3406,34 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * O PIX DA MUDANÇA DE NOVO (31/12/2026): a cliente que não conseguia pagar no banco pediu o código três vezes, e cada pedido esperava
+   * o anterior vencer. Com um Pix deste pedido aberto, vai o MESMO código — nunca uma segunda cobrança. Null = o aberto não é desta conversa.
+   */
+  private async pixDaMudancaDeNovo(ctx: Contexto, f: { p: PedidoFeito; ped: any }) {
+    const m = lerMudanca((await this.carrinhoAberto(ctx))?.mudanca);
+    if (!this.adicionalPix || !m || m.situacao !== 'pix' || m.pedidoId !== f.p.id) return null;
+    const pix = await this.adicionalPix.abertoDaMudanca(ctx.cfg.tenantId, m.id);
+    if (!pix) return null;
+    const texto = `Aqui está o mesmo código do Pix de ${reais(pix.valor)} do ${noPedido(m.numero)} 👇\nVale até ${horaNoFuso(new Date(pix.expiraEm))}. Assim que o pagamento cair, eu te aviso aqui.`;
+    const pausado = await estadoDaPausa(this.db, ctx.cfg.tenantId, ctx.conversa.telefone)
+      .then((x) => x.pausado)
+      .catch(() => false);
+    if (!pausado)
+      try {
+        await this.adicionalPix.enviarCodigo(ctx.cfg.tenantId, ctx.conversa.telefone, m.via ?? 'cloud', texto, pix.copiaECola);
+        return { ok: true, feito: 'o MESMO código do Pix foi mandado de novo', numero: f.p.numero, jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU };
+      } catch (e: any) {
+        this.logger.warn(`Pix de novo do pedido ${f.p.id}: a mensagem não saiu (o robô manda) — ${e?.message ?? e}`);
+      }
+    return {
+      ok: true,
+      feito: 'o MESMO código do Pix (a mensagem não saiu por aqui)',
+      mensagemParaOCliente: `${texto}\n\n${pix.copiaECola}`,
+      orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio — o código Pix inteiro, sem mudar nada.',
+    };
+  }
+
+  /**
    * A base da conta da porta: o pedido como está (o que falta pagar pelo saldo reconciliado) ou, no Pix ainda NÃO PAGO (P1b-2), o
    * pedido sem nada pago, contra o total inteiro — a MESMA base de `CardapioService.trocarPixPelaEntrega` (V74): lá a conferência
    * e a gravação saem da mesma conta.
@@ -3478,6 +3512,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? { motivo: 'uma_por_vez', mensagem: `A mudança anterior do ${noPedido(m.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`, chamaEquipe: false }
           : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
       );
+    // TR-9 (31/12/2026): com o Pix agora no meio, o pedido espera na loja desde já — a trava leva até um minuto e meio para chegar ao
+    // KDS, e a cliente que pagou 24 segundos depois do "Despachar" recebeu o dinheiro de volta e pagou na porta. O cartão e o dinheiro
+    // continuam sem segurar nada (o entregador recebe do mesmo jeito).
+    if (Number(op.pix) > 0 && !op.doPix && !m.depoisQueSaiu) texto += await this.travarPedido(ctx, f, novo);
     texto = comAbertura(ctx.abertura, texto);
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = novo.aguardaTroco ? 'pergunta do troco da forma de pagamento enviada' : 'conferência da forma de pagamento enviada';
@@ -3789,6 +3827,21 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // A que estava anotada, esperando o pedido entrar (ERR-2107): sai também — a conferência não chega depois da desistência.
     const anotada = await this.tirarAAnotada(ctx);
     if (anotada && (!m || m.situacao)) return { ok: true, feito: `mudança desfeita (${anotada.quer}): o ${noPedido(anotada.numero)} continua como estava` };
+    // Desistiu com o código na mão (31/12/2026): o Pix fecha agora e o pedido segue, em vez de esperar o código vencer.
+    if (m?.situacao === 'pix' && this.adicionalPix) {
+      const fim = await this.adicionalPix.fechar(ctx.cfg.tenantId, m.id, 'o cliente desistiu do Pix');
+      if (fim === 'pago')
+        return {
+          ok: true,
+          feito: `o Pix do ${noPedido(m.numero)} já tinha caído: a mudança vale`,
+          orientacao: 'Diga que o Pix já caiu, por isso a mudança vale, e que a confirmação chega aqui. Se ele quer o dinheiro de volta, chame a equipe.',
+        };
+      if (fim === 'fechado') {
+        await this.gravarMudanca(ctx, null, (a) => a?.id === m.id);
+        await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'desistiu');
+        return { ok: true, feito: `o Pix foi cancelado (não dá mais para pagar por ele): o ${noPedido(m.numero)} continua como estava` };
+      }
+    }
     if (!m || m.situacao) return { ok: true, feito: 'não havia mudança esperando: o pedido continua como estava' };
     await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
     // "Deixar como estava": a cozinha segue (mig 517).
@@ -3902,7 +3955,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         if (!fim) continue; // outra volta (ou réplica) já encerrou
         const c = await this.tirarMudancaDaConversa(String(v.tenant_id), String(v.id), ['']);
         if (!c) continue; // a conversa já não espera esta mudança (desistiu, outra mudança): nada a dizer
-        await this.enviarDaRotina(String(v.tenant_id), c.telefone, textoDaTravaVencida(c.m.numero ?? null), null, c.m.via ?? null);
+        await this.enviarDaRotina(String(v.tenant_id), c.telefone, textoDaTravaVencida(c.m.numero ?? null, ehPagarNoPix(c.m)), null, c.m.via ?? null);
         n++;
       } catch (e: any) {
         this.logger.warn(`fim da trava vencida ${v?.id}: ${e?.message ?? e}`);
@@ -3921,20 +3974,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     for (const l of liberadas) {
       try {
         const tenantId = String(l.tenant_id);
-        // O Pix aberto do item: fecha AQUI (aguardando → expirado) antes de tirar a mudança — pago no meio do caminho, a
-        // rotina do Pix aplica ou devolve, e este aviso não sai.
-        const [pix] = linhasDe(
-          await this.db.execute(sql`
-            update pedido_adicional_pix set situacao = 'expirado', erro = 'a loja liberou o pedido', atualizado_em = clock_timestamp()
-             where id = ${String(l.id)}::uuid and tenant_id = ${tenantId}::uuid and situacao = 'aguardando'
-            returning gateway_provider, gateway_payment_id`),
-        );
-        const situacoes = pix ? ['pix'] : [''];
-        const c = await this.tirarMudancaDaConversa(tenantId, String(l.id), situacoes);
+        // O Pix aberto: fecha AQUI (aguardando → expirado) antes de tirar a mudança — pago no meio do caminho, a mudança entra (ou o
+        // valor volta) pela rotina do Pix, e este aviso não sai.
+        const fim = this.adicionalPix ? await this.adicionalPix.fechar(tenantId, String(l.id), 'a loja liberou o pedido') : 'nada';
+        const c = await this.tirarMudancaDaConversa(tenantId, String(l.id), fim === 'fechado' ? ['pix'] : ['']);
         if (!c) continue;
-        if (pix?.gateway_payment_id)
-          await this.cardapio.cancelarPixAvulso(tenantId, String(pix.gateway_provider), String(pix.gateway_payment_id));
-        await this.enviarDaRotina(tenantId, c.telefone, textoDoPedidoLiberado(c.m.numero ?? null, !!pix), null, c.m.via ?? null);
+        await this.enviarDaRotina(tenantId, c.telefone, textoDoPedidoLiberado(c.m.numero ?? null, fim === 'fechado', ehPagarNoPix(c.m)), null, c.m.via ?? null);
         n++;
       } catch (e: any) {
         this.logger.warn(`aviso do pedido liberado (trava ${l?.id}): ${e?.message ?? e}`);
