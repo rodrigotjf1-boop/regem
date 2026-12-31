@@ -64,6 +64,8 @@ export type PedidoFeito = {
   devolucao?: BaseDaDevolucao | null;
   /** Um Pix de item novo deste pedido espera o pagamento (ou o pago está entrando): uma mudança por vez. */
   pixDoAdicionalAberto: boolean;
+  /** O Pix que o atendente mandou para este pedido (o aberto, ou o que fechou há pouco), com o que dizer (`pix-do-pedido.ts`). */
+  pixParaOAtendente?: string | null;
   /** Tem nota fiscal emitida, enviada ou em contingência: mudar o valor vai para a equipe (decisão 7). */
   comNota: boolean;
   // C15 (decisão do dono, 01/12/2026: "o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo"): o
@@ -881,7 +883,7 @@ export const parteEmDinheiro = (op: OperacaoDoRobo) => (op.tipo === 'forma' ? (o
 
 /**
  * A conferência da forma nova: de → para (o troco da parte em dinheiro já no texto), o total que NÃO muda e, com o pedido já
- * na rua, que o entregador recebe o recado pelo app. Sem trava: a cozinha não muda nada.
+ * na rua, que o entregador recebe o recado pelo app. A cozinha não muda nada; só o Pix agora segura a saída do pedido (TR-9).
  */
 export function textoDaConferenciaDaForma(numero: string | null, op: OperacaoDoRobo, total: number, o: { naRua: boolean }): string {
   const linhas = cabecalho(numero, op, total, total);
@@ -1129,7 +1131,7 @@ function visaoDoPedidoNaLoja(p: PedidoFeito, situacaoParaOCliente: string, m: Mu
             comoMudar:
               'mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação), pedido_tirar (linha) ou pedido_trocar (linha e o que muda: produto, quantidade, versão, adicionais ou observação).',
           }),
-    ...(p.pixDoAdicionalAberto ? { pixDoItemNovo: 'esperando o pagamento do Pix do item novo (quando cair, o item entra no pedido)' } : {}),
+    ...(p.pixParaOAtendente ? { pixDoPedido: p.pixParaOAtendente } : {}),
     // O endereço tem a regra dele (só na entrega): pode dar para mudar o endereço e não os itens.
     podeMudarEndereco: !motivoEnd,
     ...(enderecoPelaEquipe

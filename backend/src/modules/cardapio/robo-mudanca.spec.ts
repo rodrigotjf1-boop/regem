@@ -244,7 +244,7 @@ describe('pôr item no pedido já pago no Pix', () => {
     const v: any = visaoDoPedidoFeito(pagoNoPix(), 'em produção', null);
     expect(v).toMatchObject({ podeMudar: true, soPor: true });
     expect(v.comoMudar).toMatch(/dá só para PÔR item/);
-    expect(visaoDoPedidoFeito(pagoNoPix({ pixDoAdicionalAberto: true }), 'em produção', null)).toMatchObject({ podeMudar: false, motivo: 'pix_aberto', pixDoItemNovo: expect.any(String) });
+    expect(visaoDoPedidoFeito(pagoNoPix({ pixDoAdicionalAberto: true, pixParaOAtendente: 'O Pix já foi mandado' }), 'em produção', null)).toMatchObject({ podeMudar: false, motivo: 'pix_aberto', pixDoPedido: 'O Pix já foi mandado' });
   });
 });
 

@@ -6,6 +6,7 @@ import { definirMotorDoAtendente, entregarAoRobo } from '../whatsapp/entregar-ao
 import { andamentoDe, entregarSegurando, esquecerAndamentos, fimDaResposta } from '../whatsapp/resposta-em-andamento';
 import { AVISO_DO_QUE_CHEGOU } from './atendente-laco';
 import { AVISO_DA_RETOMADA, AtendenteService } from './atendente.service';
+import { TITULO_DO_CONHECIMENTO } from '../cardapio/conhecimento-do-atendente';
 import { pisoDaResposta, trocarDormirDoPiso } from './piso-da-resposta';
 import { chaveDoTeste } from '../../common/conversa-do-robo';
 import { INSTRUCAO_DO_ASSUNTO, LINHA_DO_TESTE_CALADO, SISTEMA_DA_CONFERENCIA } from './fora-do-assunto';
@@ -761,6 +762,22 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     const noChat = montar([usar('buscar_no_cardapio'), texto(ia)], { dados: comLink });
     await noChat.servico.responder({ ...msg, provedor: 'interno', instancia: 'chat:ifood:abc', texto: 'qual o que mais sai?' }).catch(() => null);
     expect(noChat.executadas).not.toContain('link_personalizado');
+  });
+
+  // A noite de 30/12/2026 (ERR-2133): a loja ensinou o link do cardápio antigo para os pontos de lá, e ele foi no "Fazer outro pedido".
+  it('o link ensinado de outro lugar, mandado como o cardápio, é trocado pelo do cliente; no assunto dele, fica', async () => {
+    const ANTIGO = 'https://pedido.anota.ai/loja/burger-da-praca';
+    const instrucoes = `INSTRUCOES DO REGEM\n\n${TITULO_DO_CONHECIMENTO}\n- Pergunta: "e os meus pontos do Anota AI?"\n  Responda: Valem até 15/01, só por lá: ${ANTIGO}\n\nFIM`;
+    const ia = `Claro! Pelo cardápio online você vê as fotos e monta o pedido. Aqui está o link:\n\n${ANTIGO}`;
+    const m = montar([texto(ia)], { dados: comLink, instrucoes });
+    await m.servico.responder({ ...msg, texto: 'Fazer outro pedido' });
+    expect(m.executadas).toEqual(['link_personalizado']);
+    expect(m.respondidos[0].texto).toBe(ia.replace(ANTIGO, LINK));
+    expect(m.guardados[0][2].resposta).toBe(ia.replace(ANTIGO, LINK));
+    const doAssunto = montar([texto(`Os pontos do Anota AI valem lá até 15/01, pelo cardápio de lá:\n${ANTIGO}`)], { dados: comLink, instrucoes });
+    await doAssunto.servico.responder({ ...msg, texto: 'e os meus pontos?' });
+    expect(doAssunto.respondidos[0].texto).toContain(ANTIGO);
+    expect(doAssunto.executadas).toEqual([]);
   });
 
   it('ERR-1254: o link que já saiu nesta conversa não sai de novo sem o cliente pedir; pedindo, sai', async () => {

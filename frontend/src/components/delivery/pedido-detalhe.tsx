@@ -22,6 +22,7 @@ import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
+import { ehPausaDoPagamento } from '@/lib/pausa-do-pagamento';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 import { numerosDoCartao } from '@/lib/numero-do-pedido';
@@ -81,6 +82,8 @@ export function PedidoDetalhe({
   const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
   // O pedido do Anota AI que parece fora da área (mig 652): a equipe confere e libera, ou cancela. O cliente não recebe nada sozinho.
   const pausaDoEndereco = travado && ehPausaDoEndereco(p.travaQuer);
+  // TR-9: o cliente está pagando no Pix — só a saída espera; liberar cancela o Pix e ele paga como estava.
+  const pausaDoPagamento = travado && ehPausaDoPagamento(p.travaQuer);
   const [modo, setModo] = useState<'view' | 'cancelar' | 'alterar' | 'perda' | 'liberar' | 'devolver'>(
     modoInicial === 'alterar' && editavel ? 'alterar' : modoInicial === 'liberar' && travado ? 'liberar' : 'view',
   );
@@ -442,7 +445,21 @@ export function PedidoDetalhe({
                 </div>
               </div>
             )}
-            {travado && !pausaDeCancelar && !pausaDoEndereco && (
+            {pausaDoPagamento && (
+              <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-pedido-travado data-pausa-do-pagamento>
+                <p className="font-bold text-warn">⏸ O cliente está pagando este pedido no Pix</p>
+                <p className="text-foreground">
+                  Não despache até o pagamento cair (até {hora(p.travadoAte)}). A cozinha pode terminar o preparo. Quando cair, o pedido sai com
+                  &quot;não cobrar&quot;; sem o pagamento, segue como estava.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setModo('liberar')} disabled={busy}>
+                    Liberar o pedido
+                  </Button>
+                </div>
+              </div>
+            )}
+            {travado && !pausaDeCancelar && !pausaDoEndereco && !pausaDoPagamento && (
               <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-pedido-travado>
                 <p className="font-bold text-warn">⏸ O cliente está alterando este pedido pelo WhatsApp</p>
                 <p className="text-foreground">
@@ -598,6 +615,11 @@ export function PedidoDetalhe({
             ) : pausaDoEndereco ? (
               <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">
                 O endereço foi conferido e a cozinha segue com o pedido. O cliente não recebe nenhuma mensagem.
+              </p>
+            ) : pausaDoPagamento ? (
+              <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">
+                O Pix é cancelado e o pedido sai <strong>como estava</strong>: o entregador cobra na entrega. O cliente recebe o aviso. Se ele já
+                tiver pago, o valor volta sozinho para a conta dele.
               </p>
             ) : (
               <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">

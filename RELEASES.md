@@ -22,6 +22,18 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **O pedido não sai da loja enquanto o cliente paga no Pix (31/12; sem migration; TR-9; ERR-2132 e ERR-2133) — depois do `.exe` 1.30.26; o que é da
+  nuvem vale com o deploy do merge; no KDS e no despacho da loja com servidor, o texto novo e o "Pronto" livre pedem o `.zip`.** O cliente que pede ao
+  atendente para trocar o pagamento da entrega pelo Pix agora segura o pedido da conferência até o pagamento cair ou o código vencer.
+  **Na loja que ainda não atualizou, já segura:** a trava é a mesma de "o cliente está alterando" (mig 517) e desce pelo sincronismo. O KDS mostra
+  "Cliente alterando" com "Pagar no Pix agora (R$ …): espere o pagamento cair antes de despachar", e o Painel recusa o despacho. Duas diferenças até o
+  `.zip`: o "Pronto" também espera, e o KDS de despacho deixa dar "Entregue" no pedido travado.
+  **Com a versão nova na loja:** a faixa "Cliente pagando no Pix" no KDS, "Aguarde o pagamento" no KDS de despacho, a marca "⏸ Pix" na lista do Painel, o
+  aviso antes do "Quem leva?" e o "Pronto" livre. Vale para todas as travas: nenhum "Entregue" nem "Despachar" passa com uma viva.
+  **Pela nuvem, sem a loja instalar nada:** "manda de novo" devolve o mesmo código do Pix; desistir cancela o código na hora; o atendente sabe do Pix que
+  mandou; "faltou item" de um pedido que ainda está na loja é tratado como demora; e o link ensinado para um assunto não sai em outro. Instruções
+  `.f105`: rodar a avaliação do atendente no Console depois do deploy. Sem variável, sem APK, sem modelo novo na Meta e sem custo.
+
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
   loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as sete

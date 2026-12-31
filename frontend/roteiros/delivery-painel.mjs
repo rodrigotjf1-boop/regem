@@ -510,6 +510,73 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     await ctx.close();
   }
 
+  // ── O CLIENTE PAGANDO NO PIX (TR-9, pedido do dono de 31/12/2026): "⏸ Pix" na lista, o "AVANÇAR" que avisa ANTES do "Quem leva?"
+  // e não despacha, e a gaveta com o que acontece ao liberar. O pagamento cai → a marca sai e o "Quem leva?" abre. ──
+  for (const w of [320, 375, 1280, 1920]) {
+    const pagando = { id: 'px', numero: 290, displayId: '290', canal: 'cardapio', tipo: 'delivery', status: 'pronto', criadoEm: ha(20), clienteNome: 'Júlia Prates', clientePedidosCount: 2, endereco: 'Rua D, 40', total: 30.5, itens: [], travadoAte: new Date(Date.now() + 9 * 60_000).toISOString(), travaQuer: 'Pagar no Pix agora (R$ 30,50): espere o pagamento cair antes de despachar' };
+    const estado = { lista: [pagando, ...PEDIDOS] };
+    const despachos = [];
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, {
+      rotas: async (route, p) => {
+        if (p === '/delivery/pedidos') return (await responder(route, estado.lista), true);
+        if (p === '/delivery/entregadores') return (await responder(route, [{ id: 'e1', nome: 'Carlos Souza', ativo: true }]), true);
+        if (p === '/delivery/despachar-varios' || p.endsWith('/despachar')) {
+          despachos.push(p);
+          await responder(route, { despachados: 0, resultados: [] });
+          return true;
+        }
+        return false;
+      },
+    });
+    const linha = w <= 414 ? page.locator('[data-pedido-cartao]', { hasText: 'Júlia Prates' }).first() : page.locator('main table tbody tr', { hasText: 'Júlia Prates' }).first();
+    const marca = linha.locator('[data-pedido-travado-lista]');
+    ok(umaLinha(await marca.innerText()) === '⏸ Pix' && /Cliente pagando no Pix até \d{2}:\d{2}/.test((await marca.getAttribute('aria-label')) ?? ''), `${w}: a lista marca "⏸ Pix" no pedido`);
+    const semBarra = await procurarBarras(page);
+    ok(semBarra.length === 0, `${w}: com a marca, nenhuma barra lateral ${semBarra.slice(0, 3).join(' | ')}`);
+    if (w <= 414) await linha.click({ position: { x: 200, y: 12 } });
+    else await linha.click();
+    await page.locator('main button:has-text("AVANÇAR")').first().click();
+    const aviso = page.locator('[data-recusa-trava]');
+    await aviso.waitFor({ timeout: 5000 });
+    const dito = umaLinha(await aviso.innerText(), 600);
+    ok(/O cliente está pagando no Pix o pedido #290/.test(dito) && /Espere o pagamento cair ou libere o pedido/.test(dito) && /Esperar/.test(dito) && /Liberar o pedido/.test(dito), `${w}: o "AVANÇAR" avisa que o cliente está pagando ("${dito.slice(0, 150)}")`);
+    ok(despachos.length === 0 && (await page.getByRole('dialog', { name: /quem leva/i }).count()) === 0, `${w}: nada foi despachado e o "Quem leva?" não abriu`);
+    const noAviso = await procurarBarras(page);
+    ok(noAviso.length === 0, `${w}: o aviso sem barra lateral ${noAviso.slice(0, 3).join(' | ')}`);
+    if (w === 375 || w === 1280) await page.screenshot({ path: foto(`${w}-pagando-no-pix.png`) });
+    // "Liberar o pedido": o que acontece com o Pix, com o motivo e a senha.
+    await aviso.getByRole('button', { name: 'Liberar o pedido' }).click();
+    const gaveta = page.locator('[data-liberar-pedido]');
+    await gaveta.waitFor({ timeout: 5000 });
+    ok(/O Pix é cancelado e o pedido sai como estava/.test(umaLinha(await gaveta.innerText(), 600)), `${w}: o "Liberar" diz que o Pix é cancelado`);
+    await gaveta.getByRole('button', { name: 'Voltar' }).click();
+    const pausa = page.locator('[data-pausa-do-pagamento]');
+    ok(/Não despache até o pagamento cair/.test(umaLinha(await pausa.innerText(), 600)), `${w}: a gaveta avisa para não despachar`);
+    const naGaveta = await procurarBarras(page);
+    ok(naGaveta.length === 0, `${w}: a gaveta sem barra lateral ${naGaveta.slice(0, 3).join(' | ')}`);
+    if (w === 375 || w === 1280) await page.screenshot({ path: foto(`${w}-pagando-no-pix-gaveta.png`) });
+    ok(erros.length === 0, `${w}: pagando no Pix sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+    // O pagamento caiu: a marca sai, e o "AVANÇAR" abre o "Quem leva?".
+    estado.lista = [{ ...pagando, travadoAte: null, travaQuer: null, pago: true }, ...PEDIDOS];
+    const depois = await abrir(w, w < 700 ? 820 : 900, {
+      rotas: async (route, p) => {
+        if (p === '/delivery/pedidos') return (await responder(route, estado.lista), true);
+        if (p === '/delivery/entregadores') return (await responder(route, [{ id: 'e1', nome: 'Carlos Souza', ativo: true }]), true);
+        return false;
+      },
+    });
+    const pago = w <= 414 ? depois.page.locator('[data-pedido-cartao]', { hasText: 'Júlia Prates' }).first() : depois.page.locator('main table tbody tr', { hasText: 'Júlia Prates' }).first();
+    ok((await pago.locator('[data-pedido-travado-lista]').count()) === 0, `${w}: com o pagamento, a marca sai`);
+    if (w <= 414) await pago.click({ position: { x: 200, y: 12 } });
+    else await pago.click();
+    await depois.page.locator('main button:has-text("AVANÇAR")').first().click();
+    const quemLeva = depois.page.getByRole('dialog', { name: /quem leva/i });
+    await quemLeva.waitFor({ timeout: 5000 }).catch(() => {});
+    ok(await quemLeva.isVisible(), `${w}: com o pagamento, o "AVANÇAR" abre o "Quem leva?"`);
+    await depois.ctx.close();
+  }
+
   // ── A FAIXA "Não deu para atualizar o painel" (pedido do dono, 22/12/2026: "sumir com avisos vermelhos de erros no delivery
   // que ficam no topo da página"): a leitura dos pedidos que falha acende a faixa com o motivo, o que fazer e o "Tentar
   // agora"; a leitura que volta bem a apaga — antes o texto vermelho ficava no topo até recarregar a página. Dois casos: a

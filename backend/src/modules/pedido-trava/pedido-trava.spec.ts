@@ -3,6 +3,7 @@ import {
   VALIDADE_DA_TRAVA_MIN,
   ateDaTrava,
   horaDaTrava,
+  linhaDaTravaDoPagamento,
   linhaDaTravaNaConferencia,
   motivoDoLiberar,
   recusaDaTrava,
@@ -11,6 +12,7 @@ import {
   travaVale,
 } from './pedido-trava';
 import { VALIDADE_DO_PIX_DO_ADICIONAL_MIN } from '../cardapio/adicional-pix';
+import { ehTravaDePagamento, querPagarNoPix } from '../../common/pagamento-pelo-cliente';
 
 // A TRAVA DO PEDIDO ENQUANTO O CLIENTE ALTERA (mig 517) — as regras puras. Protótipo aprovado em 28/11/2026:
 // `mockups/regem-pedido-em-alteracao.html` (TR-1 a TR-8).
@@ -51,6 +53,34 @@ describe('trava do pedido em alteração — regras', () => {
     expect(r.code).toBe(CODIGO_PEDIDO_EM_ALTERACAO);
     expect(r.message).toBe('O cliente pediu para cancelar este pedido pelo WhatsApp. Cancele o pedido ou siga com ele (na gaveta do pedido).');
     expect(r.trava.quer).toBe('Cancelar o pedido');
+  });
+
+  // TR-9 (pedido do dono, 31/12/2026): "uma trava avisando que o cliente está efetuando pagamento no pix, impedindo despachar".
+  it('TR-9: o cliente pagando no Pix — a marca se reconhece pelo começo, e a recusa diz a hora e o que acontece ao liberar', () => {
+    const quer = querPagarNoPix(30.5);
+    expect(quer).toBe('Pagar no Pix agora (R$ 30,50): espere o pagamento cair antes de despachar');
+    expect(ehTravaDePagamento(quer)).toBe(true);
+    for (const outro of ['Cancelar o pedido', '➕ 1 Batata frita média', 'Pagar no cartão', '', null, undefined]) expect(ehTravaDePagamento(outro)).toBe(false);
+    const r = recusaDaTrava({ id: 't3', ate: new Date(agora + 10 * 60_000).toISOString(), quer });
+    expect(r.code).toBe(CODIGO_PEDIDO_EM_ALTERACAO);
+    expect(r.message).toBe(
+      'O cliente está pagando este pedido no Pix agora (até 20:00). Espere o pagamento cair ou libere o pedido: o Pix é cancelado e ele paga como estava.',
+    );
+  });
+
+  it('TR-9: as linhas ao cliente falam da LOJA segurar (a cozinha segue) — decidindo, pagando, sem resposta e liberado', () => {
+    const ate = new Date(agora + 10 * 60_000);
+    expect(linhaDaTravaDoPagamento(ate)).toBe('⏸ Pedi para a loja segurar o seu pedido enquanto você decide (até 20:00).');
+    expect(linhaDaTravaDoPagamento(ate, true)).toBe('⏸ Pedi para a loja segurar o seu pedido enquanto você paga (até 20:00).');
+    expect(textoDaTravaVencida('123', true)).toBe(
+      'Como não tive a sua resposta, o pedido nº 123 *segue como estava* ✅, sem o Pix.\n\nSe ainda quiser pagar no Pix, é só me dizer antes de ele sair.',
+    );
+    const semPix = textoDoPedidoLiberado('123', false, true);
+    expect(semPix).toBe('A loja precisou seguir com o pedido nº 123 *como estava*: o pagamento fica como você tinha escolhido no pedido.');
+    // Quem pagou no mesmo segundo não pode ler "nada foi cobrado".
+    const comPix = textoDoPedidoLiberado('123', true, true);
+    expect(comPix).toContain('O Pix foi cancelado, não precisa pagar. Se você já pagou, o valor volta sozinho para a sua conta.');
+    expect(comPix).not.toContain('nada foi cobrado');
   });
 
   it('TR-8: a conferência diz que o Regem PEDIU para a cozinha segurar — nunca que a cozinha parou', () => {
