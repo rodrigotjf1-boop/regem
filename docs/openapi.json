@@ -21124,6 +21124,59 @@
         ]
       }
     },
+    "/api/v1/atendimento/{id}/pedido": {
+      "get": {
+        "operationId": "AtendimentoController_pedidoLigado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Atendimento"
+        ]
+      }
+    },
+    "/api/v1/atendimento/{id}/historico": {
+      "get": {
+        "operationId": "AtendimentoController_historico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Atendimento"
+        ]
+      }
+    },
     "/api/v1/atendimento/{id}/entregador": {
       "get": {
         "operationId": "AtendimentoController_entregadorDoCaso",
@@ -21957,6 +22010,60 @@
         },
         "tags": [
           "Atendimento"
+        ]
+      }
+    },
+    "/api/v1/atendimento/historico-da-loja": {
+      "get": {
+        "operationId": "AtendimentoLojaController_historicoDaLoja",
+        "parameters": [
+          {
+            "name": "chamado",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unidade",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "gestao",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "colaborador",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AtendimentoLoja"
         ]
       }
     },
@@ -44087,6 +44194,43 @@
         ]
       }
     },
+    "/api/v1/regras-do-salao/para-mim": {
+      "get": {
+        "operationId": "RecadoParaMimController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RecadoParaMim"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/para-mim/{id}/vi": {
+      "post": {
+        "operationId": "RecadoParaMimController_vi",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RecadoParaMim"
+        ]
+      }
+    },
     "/api/v1/regras-do-salao": {
       "get": {
         "operationId": "SalaoController_aba",
@@ -44334,6 +44478,78 @@
         ]
       }
     },
+    "/api/v1/regras-do-salao/curso": {
+      "get": {
+        "operationId": "SalaoController_oCurso",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/curso/ler": {
+      "post": {
+        "operationId": "SalaoController_lerCertificado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/pessoas/{id}/avisar": {
+      "post": {
+        "operationId": "SalaoController_avisarDoCurso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
     "/api/v1/regras-do-salao/pessoas/{id}": {
       "get": {
         "operationId": "SalaoController_pessoa",
@@ -44450,6 +44666,27 @@
         ]
       }
     },
+    "/api/v1/regras-do-salao/cobrancas/perguntar": {
+      "post": {
+        "operationId": "SalaoController_perguntar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
     "/api/v1/regras-do-salao/cobrancas/{id}/desfazer": {
       "post": {
         "operationId": "SalaoController_desfazerDecisao",
@@ -44480,6 +44717,147 @@
         "responses": {
           "200": {
             "description": ""
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/recados": {
+      "post": {
+        "operationId": "SalaoController_prepararRecado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/recados/{id}/enviar": {
+      "post": {
+        "operationId": "SalaoController_enviarRecado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/sons": {
+      "post": {
+        "operationId": "SalaoController_reclamouDoSom",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/sons/{id}/baixou": {
+      "post": {
+        "operationId": "SalaoController_baixouOSom",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Salao"
+        ]
+      }
+    },
+    "/api/v1/regras-do-salao/sons/{id}/desfazer": {
+      "post": {
+        "operationId": "SalaoController_desfazerOSom",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -44524,6 +44902,317 @@
         },
         "tags": [
           "Salao"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe": {
+      "get": {
+        "operationId": "TreinoController_aba",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/procedimentos": {
+      "get": {
+        "operationId": "TreinoController_procedimentos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/aulas/{id}": {
+      "get": {
+        "operationId": "TreinoController_uma",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/aulas": {
+      "post": {
+        "operationId": "TreinoController_nova",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/aulas/{id}/texto": {
+      "post": {
+        "operationId": "TreinoController_texto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/aulas/{id}/escrever": {
+      "post": {
+        "operationId": "TreinoController_escrever",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/aulas/{id}/mandar": {
+      "post": {
+        "operationId": "TreinoController_mandar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/aulas/{id}/lembrar": {
+      "post": {
+        "operationId": "TreinoController_lembrar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/aulas/{id}/tirar": {
+      "post": {
+        "operationId": "TreinoController_tirar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/ajustes": {
+      "get": {
+        "operationId": "TreinoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      },
+      "post": {
+        "operationId": "TreinoController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Treino"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/para-mim": {
+      "get": {
+        "operationId": "AulaParaMimController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AulaParaMim"
+        ]
+      }
+    },
+    "/api/v1/treino-equipe/para-mim/responder": {
+      "post": {
+        "operationId": "AulaParaMimController_responder",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AulaParaMim"
         ]
       }
     },

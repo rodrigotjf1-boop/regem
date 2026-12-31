@@ -540,8 +540,11 @@ export function testesDoMisterComPostgres(): void {
     const WABA = `8${randomInt(1e13, 1e14)}`;
     const NUMERO_DO_MISTER = '5521900000000';
     const telefones: string[] = [];
+    // O final de 4 números não se repete entre os ligados: o Mister conta os avisos de cada pessoa por ele, e com dois iguais na empresa se cala.
     const telefone = () => {
-      const t = `55219${randomInt(1e7, 1e8)}`;
+      let t = '';
+      do t = `55219${randomInt(1e7, 1e8)}`;
+      while (telefones.some((x) => x.slice(-4) === t.slice(-4)));
       telefones.push(t);
       return t;
     };

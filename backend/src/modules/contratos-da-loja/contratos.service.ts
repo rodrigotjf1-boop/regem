@@ -14,7 +14,7 @@ import { LeitorService } from '../vencimentos/leitor/leitor.service';
 import { mesSugeridoDoIndice, seguroContraALoja, type SeguroContraALoja } from './contas-do-contrato';
 import { type EnvioNaTela, envioNaTela } from '../compras-prontas/envio/envio.telas';
 import { lerUltimos } from '../compras-prontas/envio/envio.banco';
-import { lerContratos, lerQuedas, lerReajustes, lojasDaPessoa, type LojaDoContrato, type QuedaLida, type Reajuste } from './contratos.banco';
+import { lerContratos, lerQuedas, lerQuedasVistas, lerReajustes, lojasDaPessoa, type LojaDoContrato, type QuedaLida, type Reajuste } from './contratos.banco';
 import { type AjusteDosContratos, conflito, ehPresidente, exigirDaLoja, exigirLigada, exigirPresidente, lerAjuste, lerHistoria, linhas, listaPg, naoAchei, TEXTOS, UUID, type Executor } from './contratos.comum';
 import { coberturaDoIncendio, gavetaDoContrato, type Gaveta } from './contratos.gavetas';
 import { historiaEscrita, type NaHistoria } from './contratos.historia';
@@ -113,6 +113,8 @@ export interface DetalheDoContrato {
   pastas: PastaQueFoi[];
   /** As quedas que a gaveta mostra, com o id de cada uma: quem anotou errado tira. */
   quedas: QuedaLida[];
+  /** As que o Regem viu, deste mês e do passado, e ninguém anotou ainda: a janela já as traz com a hora. */
+  vistas: QuedaLida[];
   preencher: ParaPreencher | null;
 }
 
@@ -200,6 +202,9 @@ export class ContratosDaLojaService {
     const { ajuste } = await lerAjuste(this.db, user.tenantId);
     const x = (await this.juntar(user, [c], lojas, ajuste)).get(c.id)!;
     const quedas = c.ramo === 'internet' ? await this.quedasDoMes(this.db, user.tenantId, c) : null;
+    // O contrato que não diz a loja só tem quedas vistas quando a empresa tem uma loja só.
+    const daQueda = lojas.find((l) => l.id === c.lojaId) ?? (!c.lojaId && lojas.length === 1 ? lojas[0] : null);
+    const vistas = quedas && daQueda && !c.encerradoEm ? await lerQuedasVistas(this.db, user.tenantId, c.id, daQueda, somarMeses(`${c.hoje.slice(0, 7)}-01`, -1)) : [];
     const situacao = situacaoDoContrato(c, c.hoje);
     const fuso = (lojas.find((l) => l.id === c.lojaId) ?? lojas[0])?.fuso ?? null;
     return {
@@ -213,11 +218,12 @@ export class ContratosDaLojaService {
       situacao,
       situacaoNome: c.encerradoEm ? 'Acabou para a loja' : NOME_DA_SITUACAO[situacao],
       encerrado: !!c.encerradoEm,
-      gaveta: gavetaDoContrato(c, { presidente, reajuste: x.reajuste, seguro: x.seguro, quedas, ultimaVisita: c.ramo === 'pragas' ? await this.ultimaVisita(user, c) : null }),
+      gaveta: gavetaDoContrato(c, { presidente, reajuste: x.reajuste, seguro: x.seguro, quedas, vistas: vistas.length, ultimaVisita: c.ramo === 'pragas' ? await this.ultimaVisita(user, c) : null }),
       historia: historiaEscrita(await lerHistoria(this.db, user.tenantId, c.id), fuso, c.hoje),
       recados: c.versao ? await this.recados(user, c, lojas, agora) : [],
       pastas: presidente && TIPOS_COM_PASTA.has(c.tipo) ? await comoForam(this.db, user.tenantId, await lerPastas(this.db, user.tenantId, c.id), fuso, c.hoje) : [],
       quedas: quedas?.lista ?? [],
+      vistas,
       preencher: presidente ? this.preencher(c, x.reajuste) : null,
     };
   }

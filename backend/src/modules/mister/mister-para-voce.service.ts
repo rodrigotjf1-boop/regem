@@ -652,17 +652,17 @@ export class MisterParaVoceService {
       return linhas(
         await this.db.execute(sql`
           select * from (
-            select v.id::text as id, 'regra' as tipo, r.titulo as rotulo, null::text as alvo, null::text as estado, ${iso('v.criado_em')} as em
+            select v.id::text as id, 'regra' as tipo, r.titulo as rotulo, null::text as alvo, null::text as estado, ${iso('v.criado_em')} as em, v.criado_em as ordem
               from mister_regra_envio v
               join mister_regra r on r.id = v.regra_id and r.tenant_id = v.tenant_id
              where v.tenant_id = ${e.tenantId}::uuid and v.colaborador_id = ${e.colaboradorId}::uuid and v.resultado = ${GUARDADO_COM_O_MISTER_PARADO}
                and v.criado_em > clock_timestamp() - make_interval(days => ${DIAS}::int)
             union all
-            select g.id::text, g.tipo, g.rotulo, g.alvo, g.estado, ${iso('coalesce(g.avisado_em, g.quando)')}
+            select g.id::text, g.tipo, g.rotulo, g.alvo, g.estado, ${iso('coalesce(g.avisado_em, g.quando)')}, coalesce(g.avisado_em, g.quando)
               from mister_vigia g
              where g.tenant_id = ${e.tenantId}::uuid and g.colaborador_id = ${e.colaboradorId}::uuid and g.resultado = ${GUARDADO_COM_O_MISTER_PARADO}
                and g.quando > clock_timestamp() - make_interval(days => ${DIAS}::int)
-          ) x order by em desc, id limit ${POR_FONTE}`),
+          ) x order by x.ordem desc, x.id limit ${POR_FONTE}`),
       );
     } catch (err: any) {
       if (semTabela(err)) return [];

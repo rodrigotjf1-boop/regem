@@ -119,8 +119,8 @@ const MENSAGEM_VELHA_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * ERR-648 (rodada 7, MIS-A-09): a autorização que só QUEM PEDIU decide (a mesma regra do `responder` das propostas): a ação, o
- * plano, o pedido ao presidente, a tarefa pelo mapa, as contas a pagar, a guia da agenda, a mensagem ao fornecedor, a mensagem à clínica, o recado de um
- * contrato e o caso da Central. As outras (os avisos), só o presidente.
+ * plano, o pedido ao presidente, a tarefa pelo mapa, a escala, as contas a pagar, a guia da agenda, a mensagem ao fornecedor e à clínica, o pedido de
+ * orçamento, o recado de um contrato, a pergunta à operadora e o caso da Central. As outras (os avisos), só o presidente.
  */
 export function decididaPorQuemPediu(procedimento: unknown): boolean {
   return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || ehDaAgenda(procedimento) || ehDasCompras(procedimento) || ehDoExame(procedimento) || ehDoOrcamento(procedimento) || ehDoRecado(procedimento) || ehDaPergunta(procedimento) || ehDoCaso(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
@@ -491,7 +491,7 @@ export class MisterEntradaService {
             left join perfil_acesso pa on pa.id = co.perfil_acesso_id
             left join mister_conversa cv on cv.telefone = ${tel}
            where p.situacao = 'proposta' and p.nivel = 'botao' and p.vence_em > now()
-             -- A mensagem ao fornecedor, a mensagem à clínica, o pedido de orçamento e o recado de um contrato e a pergunta à operadora não têm botão nem "1": a pessoa digita a frase.
+             -- A mensagem ao fornecedor e à clínica, o pedido de orçamento, o recado de um contrato e a pergunta à operadora não têm botão nem "1": a pessoa digita a frase.
              and p.procedimento not in (${PROCEDIMENTO_DE_MANDAR}, ${PROCEDIMENTO_DO_EXAME}, ${PROCEDIMENTO_DO_ORCAMENTO}, ${PROCEDIMENTO_DO_RECADO}, ${PROCEDIMENTO_DA_PERGUNTA})
              and not exists (select 1 from mister_conversa c
                               where c.telefone = ${tel} and c.perguntada_em > now() - make_interval(mins => ${PENDENTE_VALE_MIN}))

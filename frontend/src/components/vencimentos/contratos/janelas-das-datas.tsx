@@ -185,21 +185,26 @@ export function JanelaCertificado({ d, aoFechar, aoMudar }: DoContrato) {
   );
 }
 
+const OUTRA_HORA = 'outra';
 export function JanelaDaQueda({ d, aoFechar, aoMudar }: DoContrato) {
   const base = useId();
   const envio = useEnvio({ aoFechar, aoMudar });
   const feito = useFeito({ aoFechar, aoMudar });
   // O mesmo toque repetido, depois de uma resposta que se perdeu, é a mesma queda.
   const id = useRef(uuid()).current;
+  // As que o Regem viu, como estavam quando a janela abriu. Escolher uma é anotar aquela: o id dela, o dia e as horas.
+  const vistas = useRef(d.vistas ?? []).current;
+  const [qual, setQual] = useState(vistas.length ? vistas[vistas.length - 1].id : OUTRA_HORA);
+  const vista = vistas.find((q) => q.id === qual) ?? null;
   const [f, setF] = useState({ dia: d.hoje, das: '', ate: '' });
-  const falta = faltaNaQueda(f, d.hoje);
+  const falta = vista ? {} : faltaNaQueda(f, d.hoje);
   const { caixa, tentou, tentar } = useTentativa<HTMLDivElement>();
-  const erros = tentou ? falta : {};
+  const erros: ReturnType<typeof faltaNaQueda> = tentou ? falta : {};
   const viraODia = !!f.das && !!f.ate && f.ate < f.das;
   const guardar = () => {
     tentar();
     if (Object.keys(falta).length) return;
-    void envio.mandar(() => apiContratos.queda(d.id, { id, ...f }), feito('Anotada. Ela entra no pedido de desconto.'));
+    void envio.mandar(() => apiContratos.queda(d.id, vista ?? { id, ...f }), feito('Anotada. Ela entra no pedido de desconto.'));
   };
   const hora = (campo: 'das' | 'ate', rotulo: string, dica?: string) => (
     <Campo id={`${base}-${campo}`} rotulo={rotulo} dica={dica} erro={erros[campo]}>
@@ -209,9 +214,25 @@ export function JanelaDaQueda({ d, aoFechar, aoMudar }: DoContrato) {
   return (
     <Quadro titulo="Anotar uma queda" botao="Anotar" pronto envio={{ ...envio, erro: recadoDoPe(erros, envio.erro) }} voltarPara={NO_ALTO} aoFechar={aoFechar} aoEnviar={guardar}>
       <div ref={caixa} className="space-y-4">
-        <CampoDoDia id={`${base}-dia`} rotulo="Em que dia caiu" valor={f.dia} aoMudar={(dia) => setF({ ...f, dia })} de={maisDias(d.hoje, -365)} ate={d.hoje} erro={erros.dia} />
-        {hora('das', 'Caiu às')}
-        {hora('ate', 'Voltou às', viraODia ? 'Voltou no dia seguinte.' : undefined)}
+        {vistas.length > 0 && (
+          <Campo id={`${base}-qual`} rotulo="Quando a internet caiu" dica="É quando o servidor da loja ficou sem internet. Se foi em outra hora, escolha a última opção.">
+            <Select id={`${base}-qual`} data-foco-inicial value={qual} onChange={(e) => setQual(e.target.value)} {...ligado(`${base}-qual`, { dica: 'sim' })}>
+              {[...vistas].reverse().map((q) => (
+                <option key={q.id} value={q.id}>
+                  {`${diaBr(q.dia)}, das ${q.das} às ${q.ate}`}
+                </option>
+              ))}
+              <option value={OUTRA_HORA}>Foi em outra hora</option>
+            </Select>
+          </Campo>
+        )}
+        {!vista && (
+          <>
+            <CampoDoDia id={`${base}-dia`} rotulo="Em que dia caiu" valor={f.dia} aoMudar={(dia) => setF({ ...f, dia })} de={maisDias(d.hoje, -365)} ate={d.hoje} erro={erros.dia} />
+            {hora('das', 'Caiu às')}
+            {hora('ate', 'Voltou às', viraODia ? 'Voltou no dia seguinte.' : undefined)}
+          </>
+        )}
       </div>
     </Quadro>
   );

@@ -59,7 +59,10 @@ const PASSOS = {
   [`${NO}data`]: { corpos: ['data · corrigir', 'data · o mês do reajuste'], de: { 'duvida conferida': 'duvida conferida' } },
   [`${NO}lembrete`]: { corpos: ['lembrete'], de: { marca: 'marca com lembrete' } },
   [`${NO}certificado`]: { corpos: ['certificado'], de: { porta: 'porta' } },
-  [`${NO}quedas`]: { corpos: ['queda'], de: { internet: 'internet com mais uma queda', 'internet, do gerente': 'internet, do gerente' } },
+  [`${NO}quedas`]: {
+    corpos: ['queda', 'queda · a vista'],
+    de: { internet: 'internet com mais uma queda', 'internet com queda vista': 'internet com a vista anotada', 'internet, do gerente': 'internet, do gerente' },
+  },
   [`${NO}quedas/:id/tirar`]: { corpos: [], de: { 'internet com mais uma queda': 'internet' }, soEsta: () => R.queda.corpo.id },
   [`${NO}reajuste`]: { corpos: ['boleto · conferir'], de: { aluguel: 'aluguel com o boleto' } },
   [`${NO}reajuste/:id/desfazer`]: { corpos: [], de: { 'aluguel com o boleto': 'aluguel' }, soEsta: () => G('aluguel com o boleto').preencher.reajusteId },

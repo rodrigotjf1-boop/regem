@@ -23,6 +23,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **Contratos: a queda da internet que o Regem viu já vem com a hora, e três consertos pequenos (31/12; sem migration) — depois do `.exe` 1.30.27; SÓ
+  DA NUVEM: vale com o deploy do merge.** Em Vencimentos › Contratos (`CONTRATOS_DA_LOJA=1`), "Anotar uma queda" traz as vezes em que o servidor da loja
+  ficou sem internet neste mês e no passado, com o dia e a hora; a pessoa confirma, ou escolhe "Foi em outra hora" e digita. A que já foi anotada não
+  volta, nem depois de tirada. As quedas são medidas pela peça do lucro (`LUCRO_DO_PRATO=1`): sem ela, a janela fica como é hoje.
+  **Consertos:** o prêmio de desculpas e o prêmio da campanha não falham mais quando o cliente faz um pedido no mesmo instante e o cadastro dele nasce
+  por lá; e, em Mister › Para você, dois recados do mesmo segundo ficam na ordem em que chegaram.
+
 - **O treino da equipe, o curso que a lei pede com o certificado e o salão pela conversa com o Mister: as fases ST3, ST4 e ST5 das Regras do salão
   (31/12; mig 663, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `TREINO_DA_EQUIPE=1` (as aulas) e
   `REGRAS_DO_SALAO=1` (o curso, os recados, o som e os avisos) no serviço `regem-api`.** No servidor da loja nada disto existe: nem as tabelas, nem

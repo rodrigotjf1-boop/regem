@@ -229,6 +229,8 @@ export default async function roteiroContratosDaLoja({ nav, base, ok, foto, larg
       await medida(page, alerta(page, 'Parar o link desta pasta?'), `${w}: parar o link`, g);
     });
 
+    await parte(`${w}: a queda vista`, () => abrir(w, { S: comEstes(['internet com queda vista']) }), (t) => cadaUm(t, { 'internet com queda vista': [['Anotar uma queda', undefined, null, ['É quando o servidor da loja ficou sem internet.']]] }, ['internet com queda vista']));
+
     await parte(`${w}: guardar e ajustar`, () => abrir(w), async ({ page, main }) => {
       let g = await pelo(main, 'Guardar um contrato');
       await escolha(g, 'Serviço').check();
@@ -377,6 +379,25 @@ export default async function roteiroContratosDaLoja({ nav, base, ok, foto, larg
     await botao(s, 'Tirar').click();
     ok(await avisou(page, 'Tirada. Ela não entra mais no pedido de desconto.'), 'tirar a queda: o aviso');
     await mostra(g, ['2 h 25 min sem internet.'], 'tirar a queda: a conta volta');
+  });
+
+  // A queda que o servidor da loja mediu: a janela já vem com ela, e anotar é um toque.
+  await parte('a queda que o Regem viu', () => abrir(W, { S: comEstes(['internet com queda vista']) }), async ({ S, page, main }) => {
+    const g = await gaveta(main, 'internet');
+    await mostra(g, ['O Regem viu a loja sem internet mais 1 vez.'], 'a gaveta diz que o Regem viu mais uma');
+    const d = await pelo(g, 'Anotar uma queda');
+    const lista = campo(d, 'Quando a internet caiu');
+    ok((await lista.locator('option').allInnerTexts()).join(' | ') === '18/01/2027, das 19:10 às 20:02 | Foi em outra hora', 'a janela traz a que ele viu, com a hora');
+    await lista.selectOption({ label: 'Foi em outra hora' });
+    await fica(async () => (await campo(d, 'Caiu às').count()) === 1, 'em outra hora: os campos aparecem');
+    await lista.selectOption({ index: 0 });
+    await fica(async () => !(await campo(d, 'Caiu às').count()), 'a que ele viu: não há o que digitar');
+    await botao(d, 'Anotar').click();
+    ok(await avisou(page, 'Anotada. Ela entra no pedido de desconto.'), 'a queda vista: o aviso');
+    const [mandada] = envios(S, `${NO}quedas`);
+    ok(mandada?.id === G('internet com queda vista').vistas[0].id, 'a queda vista vai com o id dela: anotada duas vezes, é uma');
+    await mostra(g, ['Segunda, 18/01', '3 h 17 min sem internet.'], 'a queda vista entra na conta do mês');
+    ok(await sumiu(g.getByText('O Regem viu a loja sem internet', { exact: false })), 'e a gaveta não a oferece mais');
   });
 
   // O boleto contra o índice do contrato, e o recado que se abre com a diferença: sai com "enviar 1" e o PIN, uma vez.

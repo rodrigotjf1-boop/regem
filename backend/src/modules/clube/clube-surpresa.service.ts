@@ -5,7 +5,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { dataNoFuso, hojeISO } from '../../common/data';
-import { chaveTelefone, sqlChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
+import { cadastroDaPessoa } from '../../common/cadastro-da-pessoa';
+import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { sqlPedidoDoRegem } from '../avaliacao-pedido/nota-do-pedido';
 import { validadeDoPresente } from '../aniversario/aniversario.service';
 import { codigoDoCupom } from '../relacionamento/relacionamento';
@@ -354,21 +355,7 @@ export class ClubeSurpresaService {
     if (!p || p.tipo === 'produto') throw new Error('o prêmio da campanha não existe mais (ou é produto grátis)');
     const config = await this.clube.config(e.tenantId);
     const novo = await this.db.transaction(async (tx: any) => {
-      let cliente = e.clienteId;
-      if (!cliente) {
-        const [c] = this.rows(
-          await tx.execute(sql`
-            select id from cliente where tenant_id = ${e.tenantId}::uuid and ${sqlChaveTelefone(sql`telefone`)} = ${chave}
-             order by ultimo_pedido_em desc nulls last, criado_em limit 1`),
-        );
-        cliente = c?.id ? String(c.id) : null;
-      }
-      if (!cliente) {
-        const [c] = this.rows(
-          await tx.execute(sql`insert into cliente (tenant_id, telefone) values (${e.tenantId}::uuid, ${telefoneCadastro(e.telefone)}) returning id`),
-        );
-        cliente = String(c.id);
-      }
+      const cliente = e.clienteId ?? (await cadastroDaPessoa(tx, e.tenantId, { chave, nome: null, telefone: e.telefone }));
       return this.criarDireito(tx, {
         tenantId: e.tenantId,
         clienteId: cliente,
