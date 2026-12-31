@@ -10,7 +10,7 @@ import { custosDaLoja, lerCadastro, lerCombos } from './custos-dos-pratos';
 import { CUSTOS_DO_DESENHO, DO_DESENHO, HOJE_DO_DESENHO, linhaDoDesenho, PRATOS_DO_DESENHO, vendasDoDesenho } from './desenho-do-lucro.teste-spec';
 import { linhas, lojasDaEmpresa } from './lucro.comum';
 import { lerTrocasDePreco, sqlLugarDoPedido } from './lucro.leitura';
-import { A_645, abrirABancada, PRIMEIRO_DIA, semearODesenho, URL_PG, type Bancada, type Casa, type Desenho } from './lucro.semente.teste-spec';
+import { A_645, A_659, abrirABancada, PRIMEIRO_DIA, semearODesenho, URL_PG, type Bancada, type Casa, type Desenho } from './lucro.semente.teste-spec';
 import { QuadroDoLucroService, type QuadroLido } from './quadro-do-lucro.service';
 import { montarQuadro, type Quadro } from './quadro-do-lucro';
 
@@ -47,6 +47,17 @@ comBanco('o quadro do lucro lido do banco', () => {
     const conferencia = await b.q(A_645.slice(A_645.indexOf('-- ===== Conferência')));
     expect(conferencia).toHaveLength(11);
     expect(conferencia.filter((l) => l.ok !== true)).toEqual([]);
+  });
+
+  it('a 659 entra duas vezes sem trocar a norma que a DMS já leu, e as dez linhas da conferência dela vêm com ok', async () => {
+    await b.q(`update vencimento_regra set conferida_em = '2027-01-05', prazo_texto = 'Taxa de até 3% e repasse em até 10 dias corridos' where tipo = 'vale_limite'`);
+    await b.aplicar(A_659);
+    const conferencia = await b.q(A_659.slice(A_659.indexOf('-- ===== Conferência')));
+    expect(conferencia).toHaveLength(10);
+    expect(conferencia.filter((l) => l.ok !== true)).toEqual([]);
+    expect(await b.q(`select prazo_texto, conferida_em is not null as lida from vencimento_regra where tipo = 'vale_limite'`)).toEqual([
+      { prazo_texto: 'Taxa de até 3% e repasse em até 10 dias corridos', lida: true },
+    ]);
   });
 
   it('a loja do desenho dá os números do desenho: cada prato, os totais e o que ficou de fora', async () => {

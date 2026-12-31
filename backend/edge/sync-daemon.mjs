@@ -4662,6 +4662,13 @@ const SO_NUVEM = new Set([
   'lucro_custo_mudou',
   'lucro_inflacao',
   'lucro_pin',
+  // O vale, a maquininha e as contas de consumo (mig 659, @cloud-only): a mensagem à operadora do vale, a iluminação da rua de cada conta, o
+  // contrato e as quedas da internet, e as duas leituras do relógio da água. Só a nuvem confere, manda e escuta a batida do servidor da loja.
+  'lucro_reclamacao',
+  'lucro_iluminacao',
+  'lucro_internet',
+  'lucro_internet_queda',
+  'lucro_relogio',
   // A loja certa em todos os aplicativos (mig 646, @cloud-only): o que está diferente do cadastro em cada aplicativo, a última leitura de cada
   // coisa, os ajustes e o teto do PIN. Só a nuvem lê o iFood e a 99; a pausa e o preço que se arrumam descem pelo `produto`, como sempre.
   'aplicativo_achado',

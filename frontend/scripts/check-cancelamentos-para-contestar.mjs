@@ -27,7 +27,7 @@ const dosDoisLados = (nome, conferir) => (temServidor ? caso(nome, conferir) : c
 const linha = (o = {}) => ({ id: 'a', numero: '4755', canal: 'ifood', app: 'iFood', loja: 'Centro', motivo: 'O entregador não apareceu', situacao: 'da', ...o });
 
 try {
-  const vizinhos = /from '\.\/(cancelamentos-para-contestar|lojas-nos-aplicativos|api-lucro|lucro-do-prato|conciliacao)'/g;
+  const vizinhos = /from '\.\/(cancelamentos-para-contestar|lojas-nos-aplicativos|api-lucro|lucro-do-prato|conciliacao|gorjeta)'/g;
   const gravar = (nome, texto) => writeFileSync(join(tmp, `${nome}.mjs`), emJs(texto).replace(vizinhos, "from './$1.mjs'").replace(/from '\.\/api'/g, "from './api-de-mentira.mjs'"));
   const abrir = (nome) => import(pathToFileURL(join(tmp, `${nome}.mjs`)).href);
   writeFileSync(
@@ -38,7 +38,7 @@ export const responder = { com: () => ({}) };
 const chamar = (metodo) => (caminho, corpo) => { chamadas.push({ metodo, caminho, corpo }); return Promise.resolve().then(() => responder.com(caminho)); };
 export const api = { get: chamar('GET'), post: chamar('POST') };`,
   );
-  for (const nome of ['conciliacao', 'lucro-do-prato', 'api-lucro', 'lojas-nos-aplicativos', 'cancelamentos-para-contestar', 'api-cancelamentos']) gravar(nome, ler(join(lib, `${nome}.ts`)));
+  for (const nome of ['conciliacao', 'gorjeta', 'lucro-do-prato', 'api-lucro', 'lojas-nos-aplicativos', 'cancelamentos-para-contestar', 'api-cancelamentos']) gravar(nome, ler(join(lib, `${nome}.ts`)));
   const l = await abrir('cancelamentos-para-contestar');
   const { apiCancelamentos, lerCancelamentosDisponivel } = await abrir('api-cancelamentos');
   const { ApiError, chamadas, responder } = await abrir('api-de-mentira');

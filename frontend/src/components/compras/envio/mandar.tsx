@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { handleApiError } from '@/lib/api';
 import { apiCompras } from '@/lib/api-compras-prontas';
 import { emLista, reaisDe, type PedidoNaGaveta } from '@/lib/compras-prontas';
-import { recadoDeMandado, textoIgual, type EnvioNaTela, type OQueSeManda, type PreviaDoEnvio, type QuemVai } from '@/lib/envio-ao-fornecedor';
+import { recadoDeMandado, textoIgual, type EnvioNaTela, type OQueSeManda, type PortaDoEnvio, type PreviaDoEnvio, type QuemVai } from '@/lib/envio-ao-fornecedor';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,13 +23,15 @@ import { useMandar, type Mandando, type Recado } from './usar-mandar';
 // "MANDAR O PEDIDO?" (protótipo `mockups/regem-compras-e-fornecedores.html`, CF-7 a CF-10): um diálogo só, para o pedido, a cotação, a
 // cobrança da diferença e os dois recados ao fornecedor (a licença e outra hora). Mostra para quem vai, quanto é, se cabe no teto do dia e a
 // mensagem, que dá para mudar. Só sai depois de a pessoa digitar "enviar" e o número; acima do teto, para quem nunca entregou e em toda
-// cobrança, com o PIN de aprovação também. O gerente acima do teto pede ao presidente, e a cobrança ele só lê.
+// cobrança, com o PIN de aprovação também. O gerente acima do teto pede ao presidente, e a cobrança ele só lê. A pergunta à operadora do vale
+// usa o mesmo diálogo, com a porta dela (`porta`).
 
 const TITULO: Readonly<Record<OQueSeManda, string>> = {
-  pedido: 'Mandar o pedido', cotacao: 'Mandar a cotação', cobranca: 'Mandar a cobrança', licenca: 'Pedir a licença', hora: 'Pedir outra hora',
+  pedido: 'Mandar o pedido', cotacao: 'Mandar a cotação', cobranca: 'Mandar a cobrança', licenca: 'Pedir a licença', hora: 'Pedir outra hora', vale: 'Mandar a pergunta',
 };
 const DEPOIS: Readonly<Record<OQueSeManda, string>> = {
   pedido: 'em Estoque › Pedidos', cotacao: 'na cotação, em Estoque › Preços', cobranca: 'na diferença, em Estoque › Recebimento', licenca: 'no cadastro dele', hora: 'no cadastro dele',
+  vale: 'no vale, em Taxas do mês',
 };
 /** Sem e-mail e sem WhatsApp que valha: o que a pessoa faz com o texto. */
 const POR_FORA: Readonly<Record<OQueSeManda, string>> = {
@@ -38,9 +40,10 @@ const POR_FORA: Readonly<Record<OQueSeManda, string>> = {
   cobranca: 'Copie o texto abaixo e mande por fora. Depois, toque em "Eu falo com ele" na diferença.',
   licenca: 'Copie o texto abaixo e mande por fora. Quando a licença chegar, guarde a foto dela no cadastro dele.',
   hora: 'Copie o texto abaixo e mande por fora. Se ele aceitar, mude a hora em "Quando entrega".',
+  vale: 'Copie o texto abaixo e mande por fora. Depois, toque em "Já mandei por fora" no vale.',
 };
 
-export function Mandar({ tipo, itens, limite, voltarPara, aoFechar, aoMandar, aoPedir }: {
+export function Mandar({ tipo, itens, limite, voltarPara, aoFechar, aoMandar, aoPedir, porta = apiCompras }: {
   tipo: OQueSeManda;
   itens: readonly QuemVai[];
   /** "Mande até hoje, 15:00": o prazo do pedido, para quem pede ao presidente. */
@@ -51,13 +54,15 @@ export function Mandar({ tipo, itens, limite, voltarPara, aoFechar, aoMandar, ao
   /** Tudo foi: o recado já apareceu. */
   aoMandar: (envios: EnvioNaTela[]) => void;
   aoPedir?: (p: PedidoNaGaveta) => void;
+  /** Sem ela, a das compras. */
+  porta?: PortaDoEnvio;
 }) {
   const base = useId();
   const id = (parte: string) => `${base}-${parte}`;
   const m = useMandar(itens, (r) => {
     toast.success(recadoDeMandado(tipo, r.envios), 9_000);
     aoMandar(r.envios);
-  });
+  }, porta);
   const { momento, previa: p, pin } = m;
   const [pedindo, setPedindo] = useState(false);
   const [recadoDoPedir, setRecadoDoPedir] = useState<Recado | null>(null);
@@ -137,13 +142,13 @@ export function Mandar({ tipo, itens, limite, voltarPara, aoFechar, aoMandar, ao
             <Faixa id={id('andamento')} tom="info" titulo="Mandando…" texto={`Se você fechar agora, a mensagem continua saindo, e a situação aparece ${DEPOIS[tipo]}.`} />
           )}
           {momento === 'duvida' && (
-            <Faixa id={id('andamento')} tom="aviso" alerta titulo="Ainda não sei se foi." texto="A resposta do envio não chegou. Nada sai de novo sozinho: confira de novo em instantes, ou fale com o fornecedor." />
+            <Faixa id={id('andamento')} tom="aviso" alerta titulo="Ainda não sei se foi." texto={`A resposta do envio não chegou. Nada sai de novo sozinho: confira de novo em instantes, ou fale com ${tipo === 'vale' ? 'a operadora' : 'o fornecedor'}.`} />
           )}
           {momento === 'feito' && m.feito && (
             <div id={id('andamento')} tabIndex={-1} className="space-y-4 outline-none">
               {m.feito.jaFoi && <Faixa tom="info" titulo="Já tinha sido mandado. Nada saiu de novo." />}
               {m.feito.avisos.map((a) => <Faixa key={a} tom="aviso" titulo={a} />)}
-              {m.feito.envios.map((e) => <OEnvio key={e.id} e={e} manda marca aoMudar={m.trocar} />)}
+              {m.feito.envios.map((e) => <OEnvio key={e.id} e={e} manda marca={tipo !== 'vale'} ela={tipo === 'vale'} resolver={porta.resolver} aoMudar={m.trocar} />)}
             </div>
           )}
         </div>

@@ -30,7 +30,7 @@ import type { RespostaNaTela } from './mister.regras';
 // O instante da história (a terça do protótipo, às 7h) vai em cada chamada das compras; o do Mister é o de agora, o mesmo do banco: assim a
 // spec passa em qualquer dia (ERR-2070). As tabelas do Mister são só da nuvem: sobem num esquema desta spec. Tudo aqui é inventado.
 
-const DO_MISTER = [
+export const DO_MISTER = [
   '415_ia_por_empresa.sql', '417_mister_numero_e_entrada.sql', '418_mister_perguntas.sql', '419_mister_avisos.sql', '424_mister_avaliacao.sql', '428_mister_proposta.sql',
   '433_mister_proposta_link.sql', '440_mister_conversa_config.sql', '446_mister_aviso_valores.sql', '447_mister_jeito.sql', '452_mister_vigia.sql', '468_mister_desligamento.sql', '472_mister_regra.sql', '476_mister_sessao_pin.sql',
   '478_mister_padrao.sql', '484_mister_aparelho.sql', '507_mister_pin_falado.sql', '574_mister_cache_e_citacao.sql', '592_mister_diario.sql', '595_mister_para_voce.sql',

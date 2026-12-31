@@ -7,14 +7,15 @@
 // roteiro lê essas datas daqui, e nunca as escreve.
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
-import { TelemetriaExceptionFilter } from '../../common/telemetria-exception.filter';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { inserir } from '../compras-prontas/compras-prontas.semente.teste-spec';
 import { TaxasService } from '../conferencia/taxas.service';
 import { HOJE_DO_DESENHO, INFLACAO_DO_DESENHO, TAXAS_DO_DESENHO } from './desenho-do-lucro.teste-spec';
 import type { Lugar } from './conta-do-prato';
 import type { Gravacao } from './mudanca-de-preco';
-import { abrirABancada, PIN, PIN_ERRADO, semearODesenho, servicosDo, URL_PG, type Bancada, type ItemVendido, type NovoPrato } from './lucro.semente.teste-spec';
+import {
+  abrirABancada, pelaPorta, PIN, PIN_ERRADO, recusaPelaPorta as recusa, semearODesenho, servicosDo, URL_PG, type Bancada, type ItemVendido, type NovoPrato,
+} from './lucro.semente.teste-spec';
 import type { TelaDoGerente, TelaDoLucro } from './tela-do-lucro';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,19 +26,6 @@ jest.setTimeout(180_000);
 
 const hoje = HOJE_DO_DESENHO;
 
-/** O corpo inteiro com que uma falha sai pela porta, com a situação dela. */
-function pelaPorta(e: unknown): { status: number; corpo: any } {
-  const saiu = { status: 0, corpo: null as any };
-  const res = { headersSent: false, status: (s: number) => ((saiu.status = s), res), json: (c: any) => ((saiu.corpo = c), res), setHeader: () => undefined };
-  const host: any = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => ({ requestId: 'pedido-do-teste', url: '/x', method: 'POST' }), getResponse: () => res }) };
-  new TelemetriaExceptionFilter().catch(e, host);
-  return saiu;
-}
-const recusa = async (p: Promise<unknown>) => {
-  const e = await p.then(() => null, (x) => x);
-  if (typeof e?.getResponse !== 'function') throw e ?? new Error('não recusou');
-  return pelaPorta(e);
-};
 
 descrever('as respostas que o roteiro do lucro de cada prato usa (Postgres)', () => {
   let b: Bancada;

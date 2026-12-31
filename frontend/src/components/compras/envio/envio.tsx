@@ -3,7 +3,8 @@
 import { useId, useState } from 'react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiCompras } from '@/lib/api-compras-prontas';
-import { enviosDaRecusa, TOM_DO_ENVIO, type EnvioNaTela } from '@/lib/envio-ao-fornecedor';
+import { enviosDaRecusa, TOM_DO_ENVIO, type EnvioNaTela, type PortaDoEnvio } from '@/lib/envio-ao-fornecedor';
+import { semPartirValor } from '@/lib/gorjeta';
 import { toast } from '@/lib/toast';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,7 @@ import { AREA_DE_TEXTO, BOTAO_DO_PE, Par, Pares } from '@/components/financeiro/
 
 const RESPOSTA_MAXIMA = 4_000;
 
-export function OEnvio({ e, manda, marca, semRespostas = false, aoMudar }: {
+export function OEnvio({ e, manda, marca, semRespostas = false, ela = false, aoMudar, resolver: guardar = apiCompras.resolver }: {
   e: EnvioNaTela;
   /** Quem manda pedido também diz se a mensagem chegou. */
   manda: boolean;
@@ -27,6 +28,10 @@ export function OEnvio({ e, manda, marca, semRespostas = false, aoMudar }: {
   /** Na cotação, o que cada um escreveu fica lado a lado, fora daqui. */
   semRespostas?: boolean;
   aoMudar: (e: EnvioNaTela) => void;
+  /** Quem recebeu é a operadora, e não o fornecedor. */
+  ela?: boolean;
+  /** Quem guarda se a mensagem chegou. Sem ela, a porta das compras. */
+  resolver?: PortaDoEnvio['resolver'];
 }) {
   const base = useId();
   const [fazendo, setFazendo] = useState<'' | 'sim' | 'nao' | 'resposta'>('');
@@ -56,7 +61,7 @@ export function OEnvio({ e, manda, marca, semRespostas = false, aoMudar }: {
   }
   const resolver = (recebeu: boolean) =>
     void fazer(recebeu ? 'sim' : 'nao', async () => {
-      const r = await apiCompras.resolver(e.id, recebeu);
+      const r = await guardar(e.id, recebeu);
       for (const a of r.avisos) toast.info(a, 9_000);
       return r.envios[0] ?? e;
     });
@@ -68,7 +73,7 @@ export function OEnvio({ e, manda, marca, semRespostas = false, aoMudar }: {
           <span className="mt-2 flex flex-wrap gap-2">
             {podeResolver && (
               <>
-                <Button type="button" variant="outline" size="sm" className="bg-card" disabled={!!fazendo} onClick={() => resolver(true)}>{fazendo === 'sim' ? 'Guardando…' : 'Ele recebeu'}</Button>
+                <Button type="button" variant="outline" size="sm" className="bg-card" disabled={!!fazendo} onClick={() => resolver(true)}>{fazendo === 'sim' ? 'Guardando…' : ela ? 'Ela recebeu' : 'Ele recebeu'}</Button>
                 <Button type="button" variant="outline" size="sm" className="bg-card" disabled={!!fazendo} onClick={() => resolver(false)}>{fazendo === 'nao' ? 'Guardando…' : 'Não chegou'}</Button>
               </>
             )}
@@ -115,7 +120,7 @@ export function OEnvio({ e, manda, marca, semRespostas = false, aoMudar }: {
       {!semRespostas && <OQueEscreveu escritas={e.respostas} />}
       <details className="rounded-md border border-border bg-card p-3 text-sm">
         <summary className="min-h-6 cursor-pointer font-semibold">Ver a mensagem</summary>
-        <p className="mt-2 whitespace-pre-wrap break-words">{e.texto}</p>
+        <p className="mt-2 whitespace-pre-wrap break-words">{semPartirValor(e.texto)}</p>
       </details>
     </div>
   );

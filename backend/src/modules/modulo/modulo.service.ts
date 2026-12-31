@@ -12,6 +12,7 @@ import { avaliacoesComResposta } from '../../common/avaliacoes-com-resposta';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alimentos';
 import { regrasDoSalaoDisponivel } from '../../common/regras-do-salao';
+import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
@@ -235,6 +236,8 @@ export class ModuloService {
     // O pacote do contador (mig 631) é uma aba de Contas a pagar, e o gerente de fábrica não tem a permissão "financeiro", que mostra esse
     // item: o que falta da loja dele ganha um item próprio. Quem chega por Contas a pagar não precisa de dois.
     if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && pacoteDisponivel()) out.pacote_contador = true;
+    // As contas de consumo (mig 659), do mesmo jeito: é o gerente que manda as duas fotos do relógio da água.
+    if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && lucroDoPratoLigado()) out.contas_consumo = true;
     return out;
   }
 

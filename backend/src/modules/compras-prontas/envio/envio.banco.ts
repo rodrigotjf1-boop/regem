@@ -126,7 +126,8 @@ export type RascunhoAchado = { id: string; numero: number; lojaId: string };
 
 /**
  * Os rascunhos destes números, nestas lojas. O número é um só na empresa inteira, e serve a pedido, cotação, cobrança e recado. O pedido de orçamento da
- * manutenção também o usa (`MARCA_DO_ORCAMENTO`), e não é das compras: aqui, é como o que não existe.
+ * manutenção (`MARCA_DO_ORCAMENTO`) e a pergunta à operadora do vale (`MARCA_DA_PERGUNTA`) também o usam, e não são das compras: aqui, são como o
+ * que não existe.
  */
 export async function lerPelosNumeros(ex: Executor, tenantId: string, lojas: readonly string[], numeros: readonly number[]): Promise<RascunhoAchado[]> {
   if (!lojas.length || !numeros.length) return [];
@@ -134,7 +135,7 @@ export async function lerPelosNumeros(ex: Executor, tenantId: string, lojas: rea
     await ex.execute(sql`
       select id::text as id, numero, unidade_id::text as loja from compra_rascunho
        where tenant_id = ${tenantId}::uuid and unidade_id = any(${listaPg(lojas)}::uuid[]) and numero = any(${listaPg(numeros.map(String))}::int[])
-         and dados ->> 'orcamentoDaManutencao' is null
+         and dados ->> 'orcamentoDaManutencao' is null and dados ->> 'perguntaDoVale' is null
        order by numero`),
   ).map((r): RascunhoAchado => ({ id: r.id, numero: Number(r.numero), lojaId: r.loja }));
 }

@@ -8,6 +8,7 @@
 //  • "Conferi a norma hoje" leva a versão que a gaveta mostrou; outra pessoa mudou no meio (409): a gaveta relê;
 //  • editar manda só o que mudou; mudar o prazo avisa que a conferência antiga deixa de valer; o 409 oferece ver como está;
 //  • criar: o que falta aparece antes de mandar; a repetida é recusada com o motivo; a criada abre com "Falta conferir";
+//  • o limite do vale (mig 659): a leitura vale só no dia, a lista e a gaveta dizem quantas empresas esperam, e lida, elas já podem mandar;
 //  • os estados: sem a migration, carregando, o erro com "Tentar de novo";
 //  • Dependências: a linha "Vencimentos · regras por cidade" com as normas a conferir, sem decidir por lá.
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
@@ -51,6 +52,13 @@ const LISTA = () => [
   REGRA({ id: 'r3', tipo: 'pmoc', papel: 'Plano de manutenção do ar-condicionado', onde: 'Brasil', abrangencia: 'brasil', uf: null, codigoMunicipio: null, municipio: null, prazo: 'Conforme o plano assinado pelo responsável técnico, com registro de cada limpeza feita', prazoTipo: 'texto', prazoMes: null, prazoTexto: 'Conforme o plano assinado pelo responsável técnico, com registro de cada limpeza feita', folgaDias: null, folgaDoTipo: 15, norma: 'RE Anvisa 9/2003', normaUrl: null, observacao: null, conferidaEm: null, conferidaPorNome: null, situacao: 'a_confirmar', naConta: false, valeAte: null, versao: 1 }),
   REGRA({ id: 'r4', tipo: 'taxa_prefeitura', papel: 'Taxa anual da prefeitura', onde: 'São Paulo, SP', uf: 'SP', codigoMunicipio: 3550308, municipio: 'São Paulo', prazo: '10 de julho', prazoTipo: 'dia_fixo', prazoDia: 10, prazoMes: 7, folgaDias: 15, folgaDoTipo: 15, norma: 'Agenda Tributária 2026', conferidaEm: null, conferidaPorNome: null, situacao: 'a_confirmar', ativa: false, naConta: false, valeAte: null, versao: 2 }),
 ];
+/** O limite do vale, como o servidor o devolve: a leitura de ontem não vale hoje, e duas empresas esperam. */
+const DO_VALE = REGRA({
+  id: 'r8', tipo: 'vale_limite', papel: 'Vale: limite da taxa e prazo do repasse', onde: 'Brasil', abrangencia: 'brasil', uf: null, codigoMunicipio: null, municipio: null,
+  prazo: 'Taxa de até 3,6% e repasse em até 15 dias corridos', prazoTipo: 'texto', prazoMes: null, prazoTexto: 'Taxa de até 3,6% e repasse em até 15 dias corridos', folgaDias: 0, folgaDoTipo: 0,
+  norma: 'Decreto 12.712, de 11/11/2025', normaUrl: 'https://www.planalto.gov.br/', observacao: null, conferidaEm: '2026-12-20', situacao: 'conferir_de_novo', naConta: false, valeAte: '2026-12-20', versao: 5,
+  doDia: true, esperam: 2,
+});
 const OPCOES = {
   tipos: [
     { tipo: 'alvara', nome: 'Alvará de funcionamento', folga: 60 },
@@ -178,7 +186,7 @@ export default async function roteiroRegrasPorCidade({ nav, base, ok, foto, larg
         const r = S.regras[i];
         if (metodo === 'GET') return responder(route, { ...r, historico: r.id === 'r2' ? [] : HISTORICO });
         if (corpo.versao !== r.versao) return responder(route, { statusCode: 409, code: 'REGRA_MUDOU', message: 'Outra pessoa mudou esta regra enquanto você olhava. Confira de novo antes de gravar.' }, 409);
-        if (casa[2]) S.regras[i] = { ...r, conferidaEm: '2026-12-21', conferidaPorNome: 'Rodrigo', situacao: 'conferida', naConta: true, valeAte: '2027-07-19', versao: r.versao + 1 };
+        if (casa[2]) S.regras[i] = { ...r, conferidaEm: '2026-12-21', conferidaPorNome: 'Rodrigo', situacao: 'conferida', naConta: true, valeAte: r.doDia ? '2026-12-21' : '2027-07-19', ...(r.doDia ? { esperam: 0 } : {}), versao: r.versao + 1 };
         else {
           const { versao, ...muda } = corpo;
           const pede = 'prazoTipo' in muda || 'norma' in muda;
@@ -304,6 +312,31 @@ export default async function roteiroRegrasPorCidade({ nav, base, ok, foto, larg
     await page.waitForSelector('[role="dialog"] >> text=Outra pessoa mudou esta regra enquanto você olhava', { timeout: 10000 });
     await page.waitForSelector('[role="dialog"] >> text=45 dias antes', { timeout: 10000 });
     ok(S.regras[0].versao === 4 && !(await conteudo(page)).includes('Conferida hoje'), 'mudou no meio: nada é gravado, e a gaveta mostra como está agora');
+    await ctx.close();
+  }
+
+  // ── o limite do vale: a leitura vale só no dia ──
+  for (const w of [320, 375, 768, 1280]) {
+    const { ctx, page, S, erros } = await abrir(w, 900, { regras: [DO_VALE, ...LISTA()] });
+    await naAba(page);
+    await ver(page, 'main >> text=Vale: limite da taxa e prazo do repasse');
+    const t = await texto(page);
+    ok(t.includes('O limite do vale é diferente: a leitura vale só no dia') && t.includes('2 empresas esperam a leitura de hoje'), `${w}px: a lista diz que esta vale só no dia, e quantas empresas esperam`);
+    semBarra(ok, w, 'a lista com o limite do vale', await medir(page));
+    await abrirRegra(page, 'Vale: limite da taxa e prazo do repasse');
+    let g = await conteudo(page);
+    ok(g.includes('2 empresas esperam a leitura de hoje.') && g.includes('A mensagem à operadora só sai depois de alguém ler de novo hoje.') && !g.includes('Folga sugerida'), `${w}px: a gaveta diz o que espera, sem folga nenhuma`);
+    semBarra(ok, w, 'a gaveta do limite do vale', await medir(page));
+    await page.click('[role="dialog"] button:has-text("Conferi a norma hoje")');
+    await page.waitForSelector('[role="alertdialog"]', { timeout: 10000 });
+    ok((await conteudo(page, '[role="alertdialog"]')).includes('nenhuma decisão da Justiça os suspendeu'), `${w}px: antes de confirmar, o que tem de ser lido`);
+    semBarra(ok, w, 'o diálogo do limite do vale', await medir(page));
+    await page.click('[role="alertdialog"] button:has-text("Li e confere")');
+    await page.waitForSelector('[role="dialog"] >> text=Lida hoje, e vale só hoje.', { timeout: 10000 });
+    g = await conteudo(page);
+    ok(g.includes('As lojas que esperavam já podem mandar a mensagem à operadora.') && !g.includes('esperam a leitura de hoje') && !g.includes('180 dias'), `${w}px: lida, ninguém mais espera, e nada fala em 180 dias`);
+    ok(JSON.stringify(S.corpos.map((c) => c.corpo)) === '[{"versao":5}]', `${w}px: vai só a versão que a gaveta mostrou`);
+    ok(!erros.length, `${w}px: sem erro na página (${umaLinha(erros.join(' | '))})`);
     await ctx.close();
   }
 

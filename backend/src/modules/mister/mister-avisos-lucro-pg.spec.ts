@@ -6,12 +6,17 @@ import { CIDADE, semearALojaDoPrototipo, type LojaDoPrototipo } from '../compras
 import { em, naDoca, type Doca } from '../compras-prontas/entregas/entregas.bancada.teste-spec';
 import { PrecosService } from '../compras-prontas/precos.service';
 import { emReais } from '../compras-prontas/quanto-pedir.textos';
+import { LucroPeloMisterService } from '../lucro-do-prato/lucro-pelo-mister.service';
+import { LucroPrecoService } from '../lucro-do-prato/lucro-preco.service';
 import { aCasa, aplicarNoEsquema, servicosDo, tabelasDoLucro } from '../lucro-do-prato/lucro.semente.teste-spec';
+import { MisterAcoesService } from './mister-acoes.service';
 import { TEXTOS_DO_AVISO_DAS_COMPRAS as TEXTOS } from './mister-avisos-compras';
 import { situacoesDasComprasNaVolta } from './mister-avisos-compras.leitura';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
 import { abrirOMisterDasCompras, botao, type Dita, type MisterDasCompras } from './mister-compras-pg.teste-spec';
+import { MisterLucroService } from './mister-lucro.service';
+import { MisterLucroToquesService, TEXTOS_DO_TOQUE_DO_LUCRO } from './mister-lucro-toques.service';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { MisterTravasService } from './mister-travas.service';
@@ -26,6 +31,7 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('mister-avisos-lucro-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(180_000);
 
+const PIN = '482913';
 const MUCARELA = { antes: 39.9, agora: 44.7 };
 /** `quase`: abaixo dos 10% que as compras avisam. */
 const BLEND = { antes: 33.7, quase: 36.4, agora: 40 };
@@ -45,6 +51,8 @@ descrever('o prato que a nota apertou, no Mister (Postgres)', () => {
   let SoDaNota: typeof MisterAvisosService;
   let avisos: MisterAvisosService;
   let paraVoce: MisterParaVoceService;
+  /** O instante do toque nos botões do lucro. */
+  let agora = em('2027-01-14T10:10');
   const LIGAVA = process.env.LUCRO_DO_PRATO;
 
   const q = (texto: string, valores: unknown[] = []) => m.q(texto, valores);
@@ -64,6 +72,7 @@ descrever('o prato que a nota apertou, no Mister (Postgres)', () => {
     bruna = await m.pessoa(T, 'Bruna', 'gerente', p.centro);
     await m.comPerfil(bruna, { estoque: { ver: true, criar: true }, ver_financeiro: true });
     await m.ligar(renata, davi, bruna);
+    await m.comPin(renata, PIN, 'girassol na varanda');
     doca = naDoca(m.daSemente, T, p, () => bruna);
     // As duas notas do protótipo que também avisariam ficam com o preço de antes: aqui, o preço que muda é o do teste.
     for (const [item, preco] of [['gin', 62], ['alface', 2.25]] as const)
@@ -92,6 +101,22 @@ descrever('o prato que a nota apertou, no Mister (Postgres)', () => {
     paraVoce = new (MisterParaVoceService as any)(m.db, m.ferramentas, new MisterPreferenciaService(m.db), avisos, config, {}, m.propostas, m.entrada, m.numero, m.s.auditoria, {});
   });
   const pecasVazias = () => [m.db, config, m.numero, modulos, undefined, undefined, m.entrada, m.propostas];
+  /** Os botões do lucro e a mudança de preço, como o módulo os monta: das ações, só as peças que o preço usa. */
+  const comOsBotoesDoLucro = (): void => {
+    const area = new LucroPeloMisterService(lucro.tela, {} as any, {} as any, {} as any);
+    const daqui = new Map<unknown, unknown>([[LucroPeloMisterService, area], [LucroPrecoService, lucro.preco]]);
+    const moduleRef: any = {
+      get: (peca: unknown) => {
+        if (!daqui.has(peca)) throw new Error('não está neste servidor');
+        return daqui.get(peca);
+      },
+    };
+    const conversa = new MisterLucroService(m.db, m.ferramentas, m.propostas, m.numero, m.s.auditoria, moduleRef, m.entrada);
+    const acoes: MisterAcoesService = new (MisterAcoesService as any)(m.db, m.ferramentas, m.propostas, m.numero, undefined, undefined, m.s.auditoria, undefined, lucro.produto, ...Array(6).fill(undefined), moduleRef);
+    acoes.onModuleInit();
+    const toques = new MisterLucroToquesService(m.db, m.ferramentas, m.propostas, m.numero, conversa, acoes, m.entrada, new MisterPreferenciaService(m.db), moduleRef);
+    m.entrada.registrarBotao('luc:', (id, quem) => toques.tocou(id, quem, agora));
+  };
   afterAll(async () => {
     if (LIGAVA === undefined) delete process.env.LUCRO_DO_PRATO;
     else process.env.LUCRO_DO_PRATO = LIGAVA;
@@ -110,12 +135,14 @@ descrever('o prato que a nota apertou, no Mister (Postgres)', () => {
     await q(`delete from movimento_estoque where tenant_id = $1 and ref_id in (select id from compra_item where tenant_id = $1)`, [T]);
     for (const t of [
       'mister_aviso', 'mister_calado', 'mister_sinal', 'mister_enviada', 'mister_tela', 'compra_rascunho', 'compra_rascunho_loja', 'compra_item', 'compra_lista', 'lucro_custo_mudou', 'lucro_custo_base',
-      'lucro_adiado', 'lucro_ajuste',
+      'lucro_adiado', 'lucro_ajuste', 'lucro_mudanca', 'mister_proposta',
     ])
       await q(`delete from ${t} where tenant_id = $1`, [T]);
     await custo('mucarela', MUCARELA.antes);
     await custo('blend', BLEND.antes);
     lucro = servicosDo({ db: m.db, auditoria: m.s.auditoria });
+    agora = em('2027-01-14T10:10');
+    comOsBotoesDoLucro();
     paraAvisar = new ComprasParaAvisarService(m.db, new PrecosService(m.db, m.s.auditoria), m.s.diferencas, m.s.fornecedores);
     // A primeira olhada só guarda o custo de cada prato.
     expect(await lucro.custos.conferir([T], em('2027-01-13T12:00'))).toEqual([]);
@@ -203,10 +230,73 @@ descrever('o prato que a nota apertou, no Mister (Postgres)', () => {
     const [abriu] = (await m.toca(renata, conta)).ditas;
     expect([abriu.texto, abriu.link?.url.endsWith(`/catalogo?aba=lucro&prato=${prato.smash}&loja=${p.centro}`)]).toEqual(['Está em Delivery › Gestão do catálogo, em Lucro de cada prato.', true]);
     expect((await m.toca(bruna, conta)).ditas.map((d) => d.texto)).toEqual([TEXTOS.soOPresidente]);
-    expect((await m.toca(davi, botao(para(ditas, davi, PRATO), 'Agora não'))).ditas.map((d) => d.texto)).toEqual(['Combinado. Volto a falar disto amanhã, às 09:00, se ainda valer.']);
+    // Com um preço a propor, os três botões são os do desenho: "Agora não" dá o lugar dele a "Deixar assim".
+    expect(dela.botoes?.map((x) => x.titulo)).toEqual([expect.stringMatching(/^Subir n[oa] /), 'Ver a conta', 'Deixar assim']);
     // Resolvido na tela, o aviso fecha calado.
     await lucro.tela.deixar(renata, { prato: prato.smash }, '2027-01-14');
     expect([await volta('2027-01-14T10:09'), await abertos()]).toEqual([[], []]);
+  });
+
+  it('"Subir": o preço de agora vai para a página do PIN, e só o PIN o muda, com a volta de 30 dias; a gerente não muda nada', async () => {
+    const [{ antes }] = await q('select preco_ifood::float8 as antes from produto where id = $1', [prato.empanada]);
+    await chega('2027-01-14T10:00', 'mucarela', MUCARELA.agora);
+    const ditas = await volta('2027-01-14T10:05');
+    const dela = para(ditas, renata, PRECO);
+    const subir = dela.botoes![0];
+    const oDaTela = async (id: string) => (await naTela(id, '2027-01-14')).sugestao;
+    const [empanada, porcao] = [await oDaTela(prato.empanada), await oDaTela(prato.porcao)];
+    const [qual, sugestao] = empanada.volta >= porcao.volta ? [prato.empanada, empanada] : [prato.porcao, porcao];
+    expect(subir.titulo).toBe({ balcao: 'Subir no balcão', cardapio: 'Subir no cardápio', ifood: 'Subir no iFood', '99food': 'Subir na 99' }[sugestao.lugar as string]);
+    // O aviso do insumo é também da gerente, sem o botão; se ela descobrisse o id dele, nada seria proposto.
+    expect(para(ditas, bruna, PRECO).botoes?.some((x) => x.id.startsWith('luc:')) ?? false).toBe(false);
+    expect((await m.toca(bruna, subir.id)).ditas.map((d) => d.texto)).toEqual([TEXTOS_DO_TOQUE_DO_LUCRO.naoESeu]);
+    expect(await m.propostasDe(T)).toEqual([]);
+
+    const [link, ...mais] = (await m.toca(renata, subir.id)).ditas;
+    expect([mais, link.link?.url]).toEqual([[], expect.stringMatching(/\/m\/[\w-]{32}$/)]);
+    expect(link.texto).toContain(emReais(sugestao.para));
+    const COLUNA = { balcao: 'preco_venda', cardapio: 'preco_cardapio', ifood: 'preco_ifood', '99food': 'preco_99' }[sugestao.lugar as string]!;
+    const preco = async () => (await q(`select round(${COLUNA} * 100)::int as p from produto where id = $1`, [qual]))[0].p;
+    expect(await preco()).toBe(sugestao.de);
+    expect(await m.digitaOPin(renata, link, '111222')).toMatch(/PIN/);
+    expect(await preco()).toBe(sugestao.de);
+    expect(await m.digitaOPin(renata, link, PIN)).toMatch(/^✅ Feito às .*Dá para voltar ao de antes até \d\d\/\d\d/);
+    expect(await preco()).toBe(sugestao.para);
+    expect(await q('select count(*)::int as n from lucro_mudanca where tenant_id = $1', [T])).toEqual([{ n: 1 }]);
+    // O preço já mudou: o mesmo botão não propõe outro para este lugar.
+    await m.toca(renata, subir.id);
+    expect(await preco()).toBe(sugestao.para);
+    await q(`update produto set ${COLUNA} = $2 where id = $1`, [qual, sugestao.de / 100]);
+    // A troca sai também da trilha, que leva a hora de verdade e não se muda (mig 023): depois de 14/01/2027 ela pareceria feita depois da nota, e o
+    // prato sairia dos avisos dos outros testes (ERR-2070).
+    await q(`do $$ begin perform set_config('session_replication_role', 'replica', true); delete from audit_log where tenant_id = '${T}' and acao = 'mudou_preco_do_canal'; end $$`);
+    expect(antes).toBe(36.9);
+  });
+
+  it('"Subir" com dois produtos do mesmo nome, ou com o preço que já não é o mesmo, não propõe nada: aponta a tela', async () => {
+    await chega('2027-01-14T10:00', 'mucarela', MUCARELA.agora);
+    const subir = para(await volta('2027-01-14T10:05'), renata, PRECO).botoes![0].id;
+    const [{ sobe }] = (await doBanco()).map((a) => a.dados);
+    await q('insert into produto (tenant_id, nome, preco_venda) select tenant_id, nome, 10 from produto where id = $1', [sobe.prato]);
+    const [doisIguais] = (await m.toca(renata, subir)).ditas;
+    expect([doisIguais.link?.url.endsWith(`/catalogo?aba=lucro&prato=${sobe.prato}`), await m.propostasDe(T)]).toEqual([true, []]);
+    await q('delete from produto where tenant_id = $1 and preco_venda = 10', [T]);
+    // A nota foi corrigida: o prato voltou ao custo de antes, e não há preço a sugerir.
+    jest.spyOn(LucroPeloMisterService.prototype, 'precosSugeridos').mockResolvedValue([{ prato: sobe.prato, produtoId: sobe.prato, nome: 'Muçarela empanada', preco: null }]);
+    expect((await m.toca(renata, subir)).ditas.map((d) => d.texto)).toEqual([TEXTOS_DO_TOQUE_DO_LUCRO.semPreco('"Muçarela empanada"')]);
+    expect(await m.propostasDe(T)).toEqual([]);
+  });
+
+  it('"Deixar assim" fecha o aviso para os dois presidentes, e a volta seguinte não manda outro', async () => {
+    delete process.env.COMPRAS_PRONTAS;
+    await chega('2027-01-14T10:00', 'mucarela', MUCARELA.agora);
+    const ditas = await volta('2027-01-14T10:05');
+    expect(saiu(ditas)).toEqual([`Davi ${PRATO}`, `Renata ${PRATO}`]);
+    const deixar = botao(para(ditas, davi, PRATO), 'Deixar assim');
+    expect((await m.toca(davi, deixar)).ditas.map((d) => d.texto)).toEqual(['Combinado: os preços ficam como estão. Na tela, eles voltam a pedir a sua decisão em 21/01.']);
+    expect(await abertos()).toEqual([]);
+    expect([await volta('2027-01-14T10:06'), await volta('2027-01-14T10:07'), await abertos()]).toEqual([[], [], []]);
+    expect((await m.toca(renata, botao(para(ditas, renata, PRATO), 'Deixar assim'))).ditas.map((d) => d.texto)).toEqual([expect.stringMatching(/^Isto saiu dos avisos: /)]);
   });
 
   it('com o prato calado por um presidente, os dois avisos saem separados: cada um recebe o que não calou', async () => {
