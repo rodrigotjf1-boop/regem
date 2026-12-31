@@ -2799,9 +2799,9 @@ na via do entregador (#1985). O resto do período é só da nuvem.
 
 **INSTALADA no servidor da loja-piloto em 31/12 às 18:19:55**, com a loja fechada, de casa, por cima da 1.30.24: 8 migrations (627, 628, 635, 638,
 640, 652, 658 e 666), os 5 serviços de pé, o `/ping` na 1.30.27 com o banco, Node 24.24.0, Postgres 17.12, as 3 tarefas do Windows, a carga da nuvem
-completa às 18:21 (99.940 linhas, sem erro), o `edge_status` em `sync_ok` e a ponte do chat na 0.8.2, com o iFood e a 99 conectados. **Nenhum cupom foi
-reimpresso** pela carga (a correção do ERR-2060 está nesta versão; a loja estava fechada havia mais de 12 horas, então o caso com vendas recentes ainda
-não foi provado). Os PCs com impressora não precisam reinstalar: a parte que imprime é a mesma da 1.30.22. **A partir desta versão, na loja:** a forma
+completa às 18:21 (99.940 linhas, sem erro), o `edge_status` em `sync_ok` e a ponte do chat na 0.8.2, com o iFood e a 99 conectados. **Nenhum papel saiu
+pelas impressoras do servidor** depois da carga, pelo registro do serviço de impressão e pelas filas do Windows (a correção do ERR-2060 está nesta versão;
+a loja estava fechada desde a madrugada, então o caso com vendas recentes ainda não foi provado, e a estação do PC do delivery não foi lida). Os PCs com impressora não precisam reinstalar: a parte que imprime é a mesma da 1.30.22. **A partir desta versão, na loja:** a forma
 "Pix transferido" (Financeiro › Formas de pagamento, só o presidente) e os tipos de sangria (Financeiro › Sangrias e gastos › Tipos de sangria)
 passam a valer no caixa.
 
