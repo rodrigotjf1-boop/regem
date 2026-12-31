@@ -773,6 +773,18 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     Agora (1) o pedido atrasado traz `aHoraJaPassou`, que diz que a hora venceu, como dizê-la e se há uma nova (a do entregador ao
     vivo); (2) na saída, a previsão vencida há até 4 horas vira "a previsão, que era até as 16h27, já passou", e o "se passar das
     16h27, é só me chamar" vira "se demorar mais, é só me chamar" (ERR-2145). Sem migration, instruções iguais.
+- **Rodada de 31/12/2026, 19h37 (com a correção da previsão no ar): 86 de 86 resolvidas, equipe certa 83, nota 9,22, US$ 0,89.** A C17
+  diz a previsão vencida como passada, a B13 tem nota 10 e a C26 não fala mais em procura pelo nome. Nas três "abriu caso sem
+  precisar" (C17, C18 e E9), o cliente pediu ou aceitou uma pessoa; a régua ficou como estava. O que a rodada mostrou, corrigido sem
+  migration e com as instruções iguais:
+  - **B1, a única mudança errada:** o cliente escolheu o troco para R$ 100, respondeu "1" ao resumo e o troco virou R$ 50. A memória
+    não guardava os botões da mensagem que o Regem manda, e o "1" foi lido na lista anterior. Agora guarda; quem só confirmou o resumo
+    não muda o pedido até o registro; e o "1" que responde a outro menu deixa de valer como o sim do resumo (ERR-2158).
+  - **B22:** o "1" do botão na linha de baixo do "pode registrar" fazia o atendente pedir a confirmação outra vez (ERR-2149).
+  - **C11:** o pedido agendado que a loja só aceitou aparecia "em produção" no `ver_pedido`, e o atendente recusou mudar o horário
+    (ERR-2159).
+  - **G3 e E9:** a resposta reescrita depois de "Correção:" saía duas vezes, com o que a IA pensou no meio (ERR-2105), e "eu tinha
+    falado em prazo sem ter a informação certa" ia ao cliente (ERR-2112).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

@@ -69,6 +69,7 @@ function montar(
   const executadas: string[] = [];
   const entradas: any[] = [];
   const encerradas: any[] = [];
+  const desfeitas: any[] = [];
   const digitandoDeVolta: any[] = [];
   const anotados: any[] = [];
   let i = 0;
@@ -109,6 +110,11 @@ function montar(
       entradas.push([nome, entrada]);
       if (extra.recusa?.includes(nome)) return { ok: false, dados: { erro: 'recusado' } };
       return { ok: true, dados: extra.dados?.(nome) ?? { de: nome } };
+    },
+    // ERR-2158: o "1" era de outro menu — a confirmação anotada sai.
+    naoEraConfirmacao: async (...a: any[]) => {
+      desfeitas.push(a);
+      return true;
     },
     // Q3: a vez que termina sem mensagem (o Regem já mandou a do passo).
     encerrarSemTexto: async (corpo: any) => void encerradas.push(corpo),
@@ -158,6 +164,7 @@ function montar(
     executadas,
     entradas,
     encerradas,
+    desfeitas,
     calados,
     digitandoDeVolta,
     anotados,
@@ -1559,5 +1566,68 @@ describe('os dados pessoais, no WhatsApp: a ferramenta atende e o Regem confere'
     const trilha = await m.servico.responder(msg);
     expect(m.executadas).toEqual(['buscar_no_cardapio']);
     expect(trilha).toMatchObject({ trava: null, falha: null });
+  });
+});
+
+// B1 da rodada das 19h37 de 31/12/2026 (ERR-2158): o cliente escolheu o troco para R$ 100, viu o resumo e mandou "1" — e o troco virou R$ 50.
+describe('ERR-2158: o "1" depois do resumo', () => {
+  const BOTOES = ['Pode registrar', 'Pôr observação', 'Quero mudar algo'];
+  const RESUMO = '🧾 *Confere o seu pedido:*\n\n*1x X-Bacon* — R$ 25,90\n\n1) Pode registrar\n2) Pôr observação\n3) Quero mudar algo';
+  const comResumo = (nome: string) =>
+    nome === 'definir_pagamento'
+      ? { ok: true, pedido: { jaMandou: RESUMO, resumoEnviado: true, proximo: { campo: 'confirmar', opcoes: BOTOES } } }
+      : nome === 'registrar_pedido'
+        ? { ok: true, numero: '21', resumoEnviado: true, jaMandou: '✅ *Pedido nº 21 registrado!*' }
+        : { de: nome };
+  const vez = (pergunta: string, resposta: string) => ({ pergunta, resposta, consultas: [], hora: '20:01', em: new Date() });
+  const DO_TROCO = vez('dinheiro', 'Troco para quanto?\nOPCOES: R$ 50 | R$ 100 | Não preciso de troco');
+  const confirmado = { cliente: { conhecido: true, nome: 'Ana' }, emCurso: true, pedido: { proximo: { campo: 'confirmar', opcoes: BOTOES, confirmado: true } } };
+  const daIa = (m: any) => m.perguntas[0].messages[m.perguntas[0].messages.length - 1].content[0].text;
+
+  it('a vez que mandou o resumo guarda os botões dele, e o "1" seguinte vai à IA como "Pode registrar"', async () => {
+    const m = montar([usar('definir_pagamento', { troco: 'R$ 100' }), texto('Confere aí 👆')], { dados: comResumo, memoria: [DO_TROCO] });
+    await m.servico.responder({ ...msg, texto: '2' });
+    const guardada = m.guardados[0][2];
+    expect(guardada).toEqual({ pergunta: '2', resposta: '👆\nOPCOES: Pode registrar | Pôr observação | Quero mudar algo', consultas: ['definir_pagamento'] });
+
+    const d = montar([usar('registrar_pedido'), texto('')], { dados: comResumo, contexto: confirmado, memoria: [DO_TROCO, vez('2', guardada.resposta)] });
+    await d.servico.responder({ ...msg, texto: '1' });
+    expect(daIa(d)).toMatch(/^Pode registrar\n/);
+    expect(daIa(d)).not.toContain('R$ 50');
+    expect(d.executadas).toEqual(['registrar_pedido']);
+    expect(d.desfeitas).toEqual([]);
+  });
+
+  it('quem só confirmou o resumo não muda o pedido: a ferramenta não roda até o registro', async () => {
+    const m = montar([usar('definir_pagamento', { troco: 'R$ 50' }), usar('registrar_pedido'), texto('')], {
+      dados: comResumo,
+      contexto: confirmado,
+      memoria: [vez('2', '👆\nOPCOES: Pode registrar | Pôr observação | Quero mudar algo')],
+    });
+    await m.servico.responder({ ...msg, texto: '1' });
+    expect(m.executadas).toEqual(['registrar_pedido']);
+    const recebeu = JSON.stringify(m.perguntas[1].messages);
+    expect(recebeu).toContain('cliente_so_confirmou');
+  });
+
+  it('com mudança na mesma mensagem, ou depois do registro recusado, a ferramenta roda', async () => {
+    const memoria = [vez('2', '👆\nOPCOES: Pode registrar | Pôr observação | Quero mudar algo')];
+    const m = montar([usar('mexer_no_pedido', { acao: 'remover' }), texto('Tirei a cebola!')], { contexto: confirmado, memoria });
+    await m.servico.responder({ ...msg, texto: 'Pode registrar, mas tira a cebola' });
+    expect(m.executadas).toEqual(['mexer_no_pedido']);
+    const d = montar([usar('registrar_pedido'), usar('definir_pagamento', { forma: 'cartão' }), texto('Troquei para cartão.')], { contexto: confirmado, memoria });
+    await d.servico.responder({ ...msg, texto: 'sim' });
+    expect(d.executadas).toEqual(['registrar_pedido', 'definir_pagamento']);
+  });
+
+  it('o "1" de OUTRO menu não é o sim: a confirmação anotada sai, e o pedido se lê de novo', async () => {
+    const m = montar([usar('ver_pedido'), texto('Qual item você quer trocar?')], {
+      contexto: confirmado,
+      memoria: [vez('3', 'O que você quer mudar?\nOPCOES: Os itens | O endereço | O pagamento')],
+    });
+    await m.servico.responder({ ...msg, texto: '1' });
+    expect(m.desfeitas).toEqual([[EMPRESA, msg.de]]);
+    expect(daIa(m)).toMatch(/^Os itens\n/);
+    expect(m.executadas).toEqual(['ver_pedido']); // o contexto do começo dizia "já confirmou": não serve mais
   });
 });

@@ -5,7 +5,7 @@ import { RoboConsultasController } from '../cardapio/robo-consultas.controller';
 import { RoboPedidoController } from '../cardapio/robo-pedido.controller';
 import { RoboVozController } from '../cardapio/robo-voz.controller';
 import { ClientePublicoController } from '../cliente/cliente.controller';
-import { ORIENTACAO_JA_MANDOU } from '../cardapio/robo-pedido.service';
+import { ORIENTACAO_JA_MANDOU, RoboPedidoService } from '../cardapio/robo-pedido.service';
 import { semAnotar } from '../dados-da-loja/pela-conversa';
 import { PedidoPelaConversaService } from '../dados-da-loja/pedido-pela-conversa.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
@@ -157,6 +157,16 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
   /** O papo fora do assunto: o "digitando" de volta na conversa calada quando o atendente vai responder. Nunca lança. */
   voltarODigitando(tenantId: string, corpo: { instancia?: unknown; phoneNumberId?: unknown; para?: unknown; mensagemId?: unknown }): void {
     this.resposta?.voltarODigitando(tenantId, corpo);
+  }
+
+  /** ERR-2158: o "1" do cliente respondia a outro menu — a confirmação que o Regem anotou por ele sai. Nunca lança. */
+  async naoEraConfirmacao(tenantId: string, de: string): Promise<boolean> {
+    try {
+      return await this.modulos.get(RoboPedidoService, { strict: false }).naoEraConfirmacao(tenantId, de);
+    } catch (e: any) {
+      this.logger.warn(`a confirmação do resumo não foi desfeita (o número era de outro menu): ${e?.message ?? e}`);
+      return false;
+    }
   }
 
   /** O papo fora do assunto: a linha 'sistema' na conversa de teste quando o atendente fica calado. Nunca lança. */

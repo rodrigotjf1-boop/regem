@@ -334,7 +334,14 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // o toque em "Pode registrar" do resumo DESTA versão: anota (uma vez só)
     expect(await l.responder('Pode registrar')).toBe(true);
     // B13 da 2ª rodada da .f108 (ERR-2150): confirmado, o próprio pedido manda registrar — o atendente não pergunta de novo.
-    expect(((await robo.ver(c)) as any).pedido.proximo).toMatchObject({ campo: 'confirmar', pergunta: expect.stringContaining('O CLIENTE JÁ CONFIRMOU este resumo. Chame registrar_pedido AGORA') });
+    expect(((await robo.ver(c)) as any).pedido.proximo).toMatchObject({ campo: 'confirmar', confirmado: true, pergunta: expect.stringContaining('O CLIENTE JÁ CONFIRMOU este resumo. Chame registrar_pedido AGORA') });
+    // ERR-2158: o "1" era a escolha de outro menu — a anotação sai (só a deste cliente), o registro volta a esperar, e o sim novo vale.
+    expect(await robo.naoEraConfirmacao(l.t, '5521900000000')).toBe(false);
+    expect(await robo.naoEraConfirmacao(l.t, CELULAR)).toBe(true);
+    expect(((await robo.ver(c)) as any).pedido.proximo.confirmado).toBeUndefined();
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: false, motivo: 'confirmar' });
+    expect(await robo.naoEraConfirmacao(l.t, CELULAR)).toBe(false);
+    expect(await l.responder('Pode registrar')).toBe(true);
     expect(await l.responder('Pode registrar')).toBe(false);
     const [conf] = await q(`select versao, confirmado_versao from robo_carrinho where tenant_id = $1 and status = 'aberto'`, [l.t]);
     expect(conf.confirmado_versao).toBe(conf.versao);
@@ -1836,6 +1843,13 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(depois).toHaveLength(3); // o resumo final, o texto do Pix e o código
     expect(depois[1]).toContain('Aqui está o Pix de R$ 24,00');
     expect(depois[2]).toBe('00020126PIX-DE-TESTE');
+
+    // C11 da rodada das 19h37 de 31/12/2026: pago e aceito pela loja, mas a cozinha só começa amanhã — o `ver_pedido` não diz "em produção".
+    await q(`update pedido_externo set status = 'confirmado', status_pagamento = 'pago' where id = $1`, [ped.id]);
+    const situacao = ((await robo.ver(c)) as any).pedidoFeito.situacao;
+    expect(situacao).toContain('AGENDADO');
+    expect(situacao).toContain('Ainda não está em produção');
+    await q(`update pedido_externo set status = $2, status_pagamento = $3 where id = $1`, [ped.id, ped.status, ped.status_pagamento]);
 
     // G6 pela conversa: o horário do pedido registrado muda pelo serviço da página (o aviso "horário mudou" sai de lá).
     const outro = opcoes.find((o) => o !== opcoes[0]) ?? opcoes[0];

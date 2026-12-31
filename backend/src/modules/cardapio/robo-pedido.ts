@@ -865,6 +865,8 @@ export type Falta = {
   /** A ferramenta e os campos para a resposta do cliente. */
   comoResponder?: string;
   linha?: number;
+  /** Só no passo de confirmar: o cliente já confirmou ESTA versão do resumo (ERR-2150). */
+  confirmado?: true;
 };
 
 /** Um prêmio da fidelidade que o cliente pode usar, como o atendente o explica (ERR-1977). */

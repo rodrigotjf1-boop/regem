@@ -264,7 +264,7 @@ import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { ruaPeloMapa } from '../../common/rua-pelo-mapa';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { estaNaVez } from '../delivery/vez-do-cliente';
-import { emSaoPaulo, horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela } from '../../common/pedido-agendado';
+import { emSaoPaulo, horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela, situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
 import {
   type EnderecoDoCaso,
   enderecoEmUmaLinha,
@@ -584,6 +584,22 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     return r.length > 0;
   }
 
+  /**
+   * O "1" ERA DE OUTRO MENU (ERR-2158): o anotador vê a mensagem sozinha e conta o "1" como o sim do resumo; quem sabe que o último menu da
+   * conversa era outro é o atendente, que lê a memória. Ele desfaz a anotação antes de a IA responder. Devolve se havia o que desfazer.
+   */
+  async naoEraConfirmacao(tenantId: string, de: string): Promise<boolean> {
+    const chave = chaveTelefone(de);
+    if (/^[a-z]+:/i.test(de) || !/^[0-9a-f-]{36}$/i.test(tenantId) || !chave) return false;
+    const r = linhasDe(
+      await this.db.execute(sql`
+        update robo_carrinho set confirmado_versao = null
+         where tenant_id = ${tenantId}::uuid and telefone_chave = ${chave} and status = 'aberto' and confirmado_versao is not null
+        returning id`),
+    );
+    return r.length > 0;
+  }
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly cardapio: CardapioService,
@@ -841,7 +857,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? {
             pedidoFeito: {
               // O "novo" de que o cliente já recebeu "pedido aceito" é "em produção" aqui também (a mesma regra do "cadê meu pedido?").
-              ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.aceiteAvisado ? 'confirmado' : feito.p.status), lerMudanca(c?.mudanca), lerMudancaQueEspera(c?.mudanca)),
+              ...visaoDoPedidoFeito(feito.p, this.situacaoDoFeito(ctx, feito), lerMudanca(c?.mudanca), lerMudancaQueEspera(c?.mudanca)),
               pagamento: pagamentoDoPedidoFeito(feito.ped, feito.p),
               // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
               ...(await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped).then((a) => (a ? { acompanhar: a } : {}))),
@@ -1912,6 +1928,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // O caso aberto acima cala o robô: vale a pausa lida ANTES dele (V83), senão o próprio aviso não sairia.
     if (!comAEquipe)
       await this.enviarResumo(ctx, `Não consegui fazer daqui a mudança do ${n} (${e.quer}). Já chamei alguém da equipe da loja, que te responde por aqui 🙋`);
+  }
+
+  /**
+   * A situação do pedido feito, como o atendente a diz. O agendado que a loja já aceitou só está "em produção" quando o preparo começa: até
+   * lá, a MESMA frase da consulta de pedidos (C11 da rodada das 19h37 de 31/12/2026 — o `ver_pedido` dizia "em produção", e o atendente
+   * recusou mudar um horário que ainda mudava).
+   */
+  private situacaoDoFeito(ctx: Contexto, feito: { p: PedidoFeito; ped: any }): string {
+    const status = feito.p.aceiteAvisado ? 'confirmado' : feito.p.status;
+    return situacaoDoAgendadoParaOAtendente({ ...feito.ped, status }, ctx.cfg) ?? situacaoParaOCliente(status);
   }
 
   private async pedidoFeitoDaConversa(ctx: Contexto, cli: ClienteDaConversa): Promise<{ p: PedidoFeito; ped: any } | null> {
@@ -5130,6 +5156,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           'O CLIENTE JÁ CONFIRMOU este resumo. Chame registrar_pedido AGORA, sem perguntar de novo e sem escrever nada antes. Só não registre se a última mensagem dele pede para mudar alguma coisa ou desistir: aí faça o que ele pediu.',
         opcoes: repetido ? OPCOES_DO_REPETIDO : OPCOES_DA_CONFERENCIA,
         comoResponder: 'registrar_pedido agora.',
+        confirmado: true,
       };
     if (repetido)
       return {
