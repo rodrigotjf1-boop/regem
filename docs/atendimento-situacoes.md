@@ -88,6 +88,8 @@ cliente aqui).
 | C22 | Chega do cardápio: "acabei de fazer meu pedido" | desde 24/12 (pedido do dono, ERR-1908): o Regem manda ele mesmo o resumo do pedido feito (os itens, a entrega ou a retirada, o pagamento e a situação) antes da IA, uma vez em 10 min; a IA responde só ao que faltar. Sem o número na frase, só o pedido da última hora; o que espera o Pix diz isso, não "a loja vai aceitar"; o feito no iFood ou na 99 não se acha pelo telefone (pede o número) | resolve, com o resumo | — |
 | C23 | "Quais itens estão no meu pedido?" / "qual endereço ficou?" | desde 24/12 (ERR-1908): `resumo_do_pedido` — o Regem manda o resumo do pedido deste telefone; nunca "não consigo ver os itens" | resolve | — |
 | C24 | Cancelar com mais de 20 min em produção | desde 29/12 (regra do dono): passou dos 20 minutos, o cliente não cancela mais sozinho — com o "Sim, cancelar", a cozinha segura o pedido e o caso vai para a equipe, que cancela ou segue; o atendente não promete o cancelamento | equipe 🟡 | — |
+| C25 | "Cadê meu pedido?" e não aparece neste telefone: não sabe o número, conta o que pediu e o valor | desde 31/12 (pedido do dono): quem pôs outro telefone de contato, ou errou um dígito, é achado por um produto e o valor total, ou pelo telefone que pôs e um desses dois, nas últimas 12 h — só a situação, nunca link, itens, endereço nem nome; dois pedidos iguais, pergunta em nome de quem | resolve | — |
+| C26 | Não acha o pedido e o cliente não sabe dizer nada dele | desde 31/12 (pedido do dono): sem o número, o produto e o valor — ou com eles e sem achar —, a equipe procura, com o que ele contou no resumo; o atendente não diz se existe ou não um pedido com aqueles dados | equipe 🟡 | — |
 
 ## D. Problemas
 

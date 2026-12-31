@@ -81,10 +81,13 @@ function Avatar({ nome, telefone, foto, tam = 40 }: { nome?: string; telefone?: 
 
 export default function WhatsappPage() {
   const router = useRouter();
-  // O botão "Uso e gasto" é do presidente (lido depois da carga: o token só existe no navegador).
+  // O botão "Uso e gasto" é do presidente; o tempo de guarda do histórico, do presidente e do gerente (o servidor recusa os
+  // outros). Lido depois da carga: o token só existe no navegador.
   const [presidente, setPresidente] = useState(false);
+  const [mudaOHistorico, setMudaOHistorico] = useState(false);
   useEffect(() => {
     setPresidente(getCategoria() === 'presidente');
+    setMudaOHistorico(['presidente', 'gerente', 'suporte'].includes(getCategoria() ?? ''));
   }, []);
   const [status, setStatus] = useState<any>(null);
   const [conversas, setConversas] = useState<any[]>([]);
@@ -117,8 +120,9 @@ export default function WhatsappPage() {
   const [cfgHist, setCfgHist] = useState(false);
   const [retencao, setRetencao] = useState<number>(0);
   useEffect(() => {
+    if (!mudaOHistorico) return;
     api.whatsappHistoricoConfig().then((r: any) => setRetencao(Number(r?.retencaoDias) || 0)).catch(() => {});
-  }, []);
+  }, [mudaOHistorico]);
   async function salvarRetencao() {
     try {
       await api.whatsappHistoricoConfigSalvar(Number(retencao) || 0);
@@ -595,16 +599,18 @@ export default function WhatsappPage() {
                       <Bot className="h-4 w-4" /> Pausar robô
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0"
-                    onClick={() => setCfgHist(true)}
-                    title="Configurar o histórico de conversas"
-                  >
-                    <Settings className="h-4 w-4" /> Config
-                  </Button>
+                  {mudaOHistorico && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      onClick={() => setCfgHist(true)}
+                      title="Configurar o histórico de conversas"
+                    >
+                      <Settings className="h-4 w-4" /> Config
+                    </Button>
+                  )}
                 </div>
 
                 {sel.chamado && (

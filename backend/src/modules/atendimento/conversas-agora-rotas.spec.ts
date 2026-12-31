@@ -16,13 +16,13 @@ describe('as rotas das Conversas agora', () => {
   const daLoja = (nome: string) => (AtendimentoLojaController.prototype as any)[nome];
 
   it('ver: os quatro perfis da fila; assumir: só a gestão, a mesma de quem responde no chat', () => {
-    expect(Reflect.getMetadata(ROLES_KEY, rota('conversasAgora'))).toEqual(['presidente', 'gerente', 'supervisao', 'execucao']);
+    for (const nome of ['conversasAgora', 'conversaDoPedido']) expect(Reflect.getMetadata(ROLES_KEY, rota(nome))).toEqual(['presidente', 'gerente', 'supervisao', 'execucao']);
     expect(Reflect.getMetadata(ROLES_KEY, rota('assumirConversa'))).toEqual(['presidente', 'gerente', 'supervisao']);
     expect(Reflect.getMetadata(ROLES_KEY, rota('assumirConversa'))).toEqual(Reflect.getMetadata(ROLES_KEY, rota('responderNoChat')));
   });
 
   it('valem nas duas pontas (no servidor da loja o serviço pede à nuvem)', () => {
-    for (const nome of ['conversasAgora', 'assumirConversa']) expect(Reflect.getMetadata(CLOUD_ONLY, rota(nome))).toBeUndefined();
+    for (const nome of ['conversasAgora', 'conversaDoPedido', 'assumirConversa']) expect(Reflect.getMetadata(CLOUD_ONLY, rota(nome))).toBeUndefined();
   });
 
   it('a fila do servidor da loja leva a faixa da ponte e o alerta do Pix guardados (sem esperar a nuvem); a da nuvem lê os dois', async () => {
@@ -65,7 +65,7 @@ describe('as rotas das Conversas agora', () => {
   });
 
   it('as rotas da loja: só na nuvem e só com o token do servidor', () => {
-    for (const nome of ['ponteDaLoja', 'adicionaisPixDaLoja', 'conversasDaLoja', 'assumirDaLoja']) {
+    for (const nome of ['ponteDaLoja', 'adicionaisPixDaLoja', 'conversasDaLoja', 'conversaDoPedidoDaLoja', 'assumirDaLoja']) {
       expect(Reflect.getMetadata(CLOUD_ONLY, daLoja(nome))).toBe(true);
       expect(Reflect.getMetadata(GUARDS_METADATA, daLoja(nome))).toContain(SyncTokenGuard);
     }

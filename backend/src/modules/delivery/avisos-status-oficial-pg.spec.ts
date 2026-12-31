@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema';
 import { DeliveryService } from './delivery.service';
+import { avisosDoPronto } from './aviso-do-pronto';
 import { EntregadorService } from '../entregador/entregador.service';
 import { MOTIVO_SAIU_HA_MUITO, pegarOAvisoDaVez } from './vez-do-cliente';
 import { entregadorUsaOAppNoTurno } from '../../common/app-do-entregador';
@@ -281,6 +282,35 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
     expect(saidas).toEqual([]);
     await conversa(t);
     await svc.enviarAvisoStatus(t, pedido('novo'));
+    expect(saidas).toEqual([]);
+  });
+
+  // O "PODE VIR BUSCAR" chega também a quem nunca escreveu (31/12/2026): 4 de 107 retiradas em 7 dias ficaram só com a notificação do
+  // cardápio. Vai pelo modelo aprovado, ao celular do pedido; os outros avisos seguem sem abrir conversa (o teste de cima).
+  it('pronto da retirada para quem nunca escreveu: o modelo aprovado vai ao celular do pedido; sem modelo ou com telefone fixo, diz por quê', async () => {
+    const t = await loja('cloud');
+    const semModelo = 'o cliente nunca escreveu para a loja e não há modelo aprovado pela Meta para este aviso';
+    expect(await svc.enviarAvisoStatus(t, pedido('pronto', { tipo: 'retirada', clienteId: randomUUID() }))).toEqual({
+      saiu: false,
+      motivo: `${semModelo}: o aviso ficou no cardápio online`,
+    });
+    // O pedido sem cliente identificado não tem conta onde o aviso fique: a frase não promete.
+    expect(await svc.enviarAvisoStatus(t, pedido('pronto', { tipo: 'retirada' }))).toEqual({ saiu: false, motivo: semModelo });
+    expect(saidas).toEqual([]);
+    await modelo(t, 'pedido_pronto_retirada', 'pronto_retirada');
+    expect(await svc.enviarAvisoStatus(t, pedido('pronto', { tipo: 'retirada' }))).toEqual({ saiu: true });
+    expect(saidas).toEqual([{ como: 'modelo', para: '5521987654321', nome: 'pedido_pronto_retirada', idioma: 'pt_BR', params: ['Rodrigo'], rastreio: null }]);
+    // O telefone fixo não recebe WhatsApp: nada sai, com o motivo.
+    saidas.length = 0;
+    expect(await svc.enviarAvisoStatus(t, pedido('pronto', { tipo: 'retirada', clienteTelefone: '2122223333' }))).toEqual({
+      saiu: false,
+      motivo: 'o telefone do cliente não é um celular do Brasil',
+    });
+    // O "confirmado" com modelo aprovado continua sem abrir conversa com quem nunca escreveu.
+    await modelo(t, 'pedido_confirmado', 'confirmado');
+    expect(await svc.enviarAvisoStatus(t, pedido('confirmado', { tipo: 'retirada' }))).toMatchObject({ saiu: false });
+    // Na entrega o "pronto" não avisa ninguém: nem resultado há.
+    expect(await svc.enviarAvisoStatus(t, pedido('pronto'))).toBeNull();
     expect(saidas).toEqual([]);
   });
 
@@ -1020,6 +1050,56 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       } finally {
         n8n.mockRestore();
       }
+    });
+
+    // O RESULTADO DE VERDADE VOLTA À LOJA E À TELA (31/12/2026): a nuvem respondia "ok" também quando o WhatsApp não saía, e o
+    // cartão da Retirada não sabia do aviso que o "Pronto" da cozinha manda sozinho — a equipe avisava de novo.
+    it('a loja ouve quando o aviso não saiu, também na repetição; e a Retirada lê o que saiu', async () => {
+      const t = await loja('cloud');
+      const nova = async (telefone: string | null) =>
+        (
+          await q(
+            `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status, pronto_em)
+             values ($1,'cardapio','66','Rodrigo Teste',$2,'retirada','[]'::jsonb,30,'pronto',now()) returning id::text as id`,
+            [t, telefone],
+          )
+        )[0].id as string;
+      const semModelo = await nova('21987654321');
+      const pedir = (id: string) => svc.avisoVindoDaLoja(t, { pedidoId: id, evento: 'status', status: 'pronto' });
+      const motivo = expect.stringContaining('não há modelo aprovado');
+      expect(await pedir(semModelo)).toEqual({ ok: true, resultado: 'nao_enviado', motivo });
+      // A resposta se perdeu e a loja pediu de novo: o mesmo resultado, sem outra tentativa.
+      expect(await pedir(semModelo)).toEqual({ ok: true, repetido: true, resultado: 'nao_enviado', motivo });
+      expect(doWhatsapp(await registros(semModelo, 2))).toEqual([{ destino: 'cliente_whatsapp', acao: 'pronto_retirada', resultado: 'nao_enviado', motivo }]);
+
+      await conversa(t, 1);
+      const comConversa = await nova('21987654321');
+      expect(await pedir(comConversa)).toEqual({ ok: true });
+      expect(await pedir(comConversa)).toEqual({ ok: true, repetido: true });
+      expect(saidas).toHaveLength(1);
+      await registros(comConversa, 2);
+      const semNada = await nova(null);
+
+      const lidos = await avisosDoPronto(db, t, [semModelo, comConversa, semNada]);
+      expect(lidos.get(comConversa)).toEqual({ em: expect.any(String), saiu: true, motivo: null });
+      expect(lidos.get(semModelo)).toEqual({ em: expect.any(String), saiu: false, motivo });
+      expect(lidos.has(semNada)).toBe(false);
+      // Uma tentativa que falhou depois não apaga a que saiu; no servidor da loja, o registro é o do pedido à nuvem.
+      await q(
+        `insert into pedido_envio (tenant_id, pedido_id, destino, acao, resultado, motivo, criado_em)
+         values ($1,$2,'cliente_whatsapp','pronto_retirada','falhou','caiu', now() + interval '1 minute'),
+                ($1,$3,'nuvem','pronto_retirada','enviado',null, now()),
+                ($1,$4,'cliente_whatsapp','confirmado','enviado',null, now())`,
+        [t, comConversa, semModelo, semNada],
+      );
+      const depois = await avisosDoPronto(db, t, [semModelo, comConversa, semNada]);
+      expect([depois.get(comConversa)?.saiu, depois.get(semModelo)?.saiu, depois.has(semNada)]).toEqual([true, true, false]);
+      // Outra empresa não lê; sem pedidos, nem pergunta ao banco; a leitura que falha não derruba a tela.
+      expect((await avisosDoPronto(db, await loja('cloud'), [comConversa])).size).toBe(0);
+      const quebrado = { execute: jest.fn().mockRejectedValue(new Error('caiu')) } as any;
+      expect((await avisosDoPronto(quebrado, t, [])).size).toBe(0);
+      expect(quebrado.execute).not.toHaveBeenCalled();
+      expect((await avisosDoPronto(quebrado, t, [comConversa])).size).toBe(0);
     });
 
     // O "Avisar pronto" (PDV › Retirada) com o pedido ainda em produção: o avanço para "pronto" já pedia o "pronto para retirar",

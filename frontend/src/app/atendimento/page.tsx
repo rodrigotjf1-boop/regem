@@ -32,6 +32,7 @@ import { EnderecoDepoisQueSaiu } from '@/components/atendimento/endereco-depois-
 import { AvisarOEntregador } from '@/components/atendimento/avisar-o-entregador';
 import { ListaDeConversas } from '@/components/atendimento/lista-de-conversas';
 import { ConversaDoRobo } from '@/components/atendimento/conversa-do-robo';
+import { ConversaDoPedido } from '@/components/atendimento/conversa-do-pedido';
 import { OQueAconteceu, type MarcaDoCaso } from '@/components/atendimento/o-que-aconteceu';
 import { TestarAtendente } from '@/components/atendimento/testar-atendente';
 import { ComentariosDoInstagram, ehSemComentarios } from '@/components/atendimento/comentarios-do-instagram';
@@ -343,6 +344,12 @@ export default function AtendimentoPage() {
     if (!duplo) setFolha(true);
   };
 
+  const abrirVindoDoPedido = (id: string) => {
+    limpar();
+    setSelecionado(id);
+    setFolha(true);
+  };
+
   const total = contagens?.abertos ?? casos.length;
   const veNumeros = categoria === 'presidente' || categoria === 'gerente';
 
@@ -632,6 +639,9 @@ export default function AtendimentoPage() {
           )}
         </div>
       </div>
+
+      {/* `?pedido=`: a conversa do pedido do iFood e da 99, aberta pelo Painel do Delivery. */}
+      <ConversaDoPedido aoAbrirCaso={abrirVindoDoPedido} />
 
       {!duplo && folha && naConversa && conversa && (
         <Gaveta titulo={tituloDaConversa(conversa)} media aoFechar={() => setFolha(false)} fecharNoFundo>

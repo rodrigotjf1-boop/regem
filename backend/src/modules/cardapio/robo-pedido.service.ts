@@ -4923,7 +4923,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         'sem_pedido',
         corpo.numero
           ? `Não há pedido nº ${corpo.numero} deste telefone nos últimos 3 dias: nada foi mandado. Se o cliente pediu de outro telefone, use pedidos_do_cliente com o numero (e o nome, se ele disse) e siga o comoResponder — de outro telefone só se diz a situação.`
-          : `Este telefone não tem pedido ${corpo.chegada ? 'feito na última hora' : 'nas últimas 24 horas'}: nada foi mandado. Pergunte o número do pedido (o do resumo ou da página do pedido) e use pedidos_do_cliente com o numero.`,
+          : `Este telefone não tem pedido ${corpo.chegada ? 'feito na última hora' : 'nas últimas 24 horas'}: nada foi mandado. Pergunte o número do pedido (o do resumo ou da página do pedido) ou, se ele não souber, um produto que pediu e o valor total, e use pedidos_do_cliente com o que ele disser.`,
       );
     const tenantId = ctx.cfg.tenantId;
     // O tempo de preparo só pesa no agendado ("a cozinha começa às…"): o cardápio só é lido para ele (na resposta do atendente,

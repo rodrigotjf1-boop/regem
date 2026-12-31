@@ -16,6 +16,9 @@ export type EsperaDaRetirada = {
   respondeuEm: string | null;
 };
 
+/** O aviso de "pronto para retirar" que saiu ao cliente — o do "Pronto" da cozinha, sozinho, ou o do botão (31/12/2026). */
+export type AvisoDoPronto = { em: string; saiu: boolean; motivo: string | null };
+
 export type ClasseDoCliente = 'atencao' | 'alerta' | 'bloqueado';
 export type ClienteDaRetirada = { pedidos: number; classe: ClasseDoCliente | null; comMaisUm: ClasseDoCliente | null };
 
@@ -73,11 +76,20 @@ export function situacaoDaEspera(e: EsperaDaRetirada | null | undefined, agora: 
   return { nivel, minutos, texto, apoio };
 }
 
-/** "🔔 Avisado às 19:35 e lembrado às 19:45 · respondeu …" — ou nada, quando ninguém falou com o cliente. */
-export function linhaDosAvisos(avisadoProntoEm: string | null | undefined, e: EsperaDaRetirada | null | undefined): string | null {
-  const pronto = horaDaEspera(avisadoProntoEm);
+/**
+ * "🔔 Avisado às 19:35 e lembrado às 19:45 · respondeu …" — ou nada, quando ninguém falou com o cliente. O registro do envio
+ * (`aviso`) vale mais do que o toque no botão (`avisadoProntoEm`): diz a hora em que saiu, ou por que não saiu. Sem ele (o pedido
+ * de outra plataforma, o registro que não foi lido), a linha é a do botão, como sempre foi.
+ */
+export function linhaDosAvisos(
+  avisadoProntoEm: string | null | undefined,
+  e: EsperaDaRetirada | null | undefined,
+  aviso?: AvisoDoPronto | null,
+): string | null {
+  const pronto = horaDaEspera(aviso ? (aviso.saiu ? aviso.em : null) : avisadoProntoEm);
   const lembrado = horaDaEspera(e?.avisadoEm);
   const partes: string[] = [];
+  if (aviso && !aviso.saiu) partes.push(`o aviso não saiu${aviso.motivo ? `: ${aviso.motivo}` : ''}`);
   if (pronto && lembrado && e?.avisoSaiu !== false) partes.push(`Avisado às ${pronto} e lembrado às ${lembrado}`);
   else if (pronto) partes.push(`Cliente avisado às ${pronto}`);
   else if (lembrado && e?.avisoSaiu !== false) partes.push(`Lembrado às ${lembrado}`);
@@ -88,8 +100,12 @@ export function linhaDosAvisos(avisadoProntoEm: string | null | undefined, e: Es
   }
   if (!partes.length) return null;
   const linha = partes.join(' · ');
-  return `🔔 ${linha.charAt(0).toUpperCase()}${linha.slice(1)}`;
+  return `${aviso && !aviso.saiu ? '⚠' : '🔔'} ${linha.charAt(0).toUpperCase()}${linha.slice(1)}`;
 }
+
+/** O cliente já foi avisado que está pronto? Aí o botão é "Avisar de novo". */
+export const jaAvisado = (p: { avisadoProntoEm?: string | null; avisoDoPronto?: AvisoDoPronto | null } | null | undefined): boolean =>
+  p?.avisoDoPronto ? p.avisoDoPronto.saiu : !!p?.avisadoProntoEm;
 
 /** "⚠ Já deixou 2 pedidos sem buscar", ou o bloqueio. */
 export function marcaDoCliente(c: ClienteDaRetirada | null | undefined): string | null {

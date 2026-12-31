@@ -18,7 +18,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PonteChatService } from '../ponte-chat/ponte-chat.service';
 import { TEXTO_MAX, temContatoProibido } from '../ponte-chat/texto-do-chat';
 import { ehCanalDaPonte } from '../ponte-chat/lideranca';
-import { chaveSql, estaComAConversaSql } from '../ponte-chat/casos-do-chat';
+import { chaveDaConversa, chaveSql, estaComAConversaSql } from '../ponte-chat/casos-do-chat';
 import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import { pausarPeloAtendente } from '../whatsapp/robo-pausa';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
@@ -44,8 +44,9 @@ import { MessengerService } from '../messenger/messenger.service';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Quem vê (e assume) as conversas do WHATSAPP em "Conversas agora": quem atende a caixa de conversas do WhatsApp —
- * presidente, ou gerente/supervisão com a permissão `bot` (as mesmas travas de `WhatsappCaixaController`).
+ * Quem vê (e assume) as conversas do WHATSAPP em "Conversas agora": presidente, ou gerente/supervisão com a permissão `bot`.
+ * Assumir abre um caso e é da gestão, como responder no chat do iFood; a caixa de conversas (`WhatsappCaixaController`,
+ * Delivery › WhatsApp) é mais aberta: a Execução com a permissão `delivery` também lê e responde nela (31/12/2026).
  */
 export function veOWhatsapp(u: { categoria?: string | null; permissoes?: any } | null | undefined): boolean {
   if (!u) return false;
@@ -59,6 +60,7 @@ export function veODirect(u: { categoria?: string | null } | null | undefined): 
   return !!u?.categoria && (QUEM_RESPONDE as readonly string[]).includes(u.categoria);
 }
 const LIMITE_DA_CONVERSA = 100;
+const UM_DIA_MS = 24 * 3600_000;
 const linhas = (r: any): any[] => (r?.rows ?? r) as any[];
 
 export type MensagemDoChat = {
@@ -83,6 +85,18 @@ export type ConversaDoChat = {
   /** A ponte está ligada nos ajustes da empresa e algum PC responde pelo canal agora (o envio sai na hora). */
   ponte: { ligada: boolean; responde: boolean };
   mensagens: MensagemDoChat[];
+};
+
+/** A conversa de um PEDIDO do iFood ou da 99 (o botão do Painel do Delivery): o caso aberto dele, ou a conversa sem caso. */
+export type ConversaDoPedido = {
+  /** `false` = o pedido não é do iFood nem da 99. */
+  disponivel: boolean;
+  /** O caso aberto do pedido: a tela vai direto a ele (e `conversa` vem vazia). */
+  casoId: string | null;
+  ponte: { ligada: boolean; responde: boolean };
+  /** Dá para começar a conversa agora: o pedido (ou a última mensagem dele) é das últimas 24 horas. */
+  aberta: boolean;
+  conversa: Record<string, unknown> | null;
 };
 
 type Caso = {
@@ -144,10 +158,22 @@ export class ChatDoCasoService {
   async conversaDaEmpresa(tenantId: string, id: string): Promise<ConversaDoChat> {
     const c = await this.caso(tenantId, id);
     if (!this.temChat(c)) return { disponivel: false, canal: c.canal, ponte: { ligada: false, responde: false }, mensagens: [] };
-    const [ligada, responde, msgs] = await Promise.all([
-      this.ponte.ligada(tenantId),
-      this.ponte.quemRespondePeloCanal(tenantId, c.unidadeId, c.canal as 'ifood' | '99food').then((x) => !!x),
-      this.db.execute(sql`
+    const canal = c.canal as 'ifood' | '99food';
+    const [ponte, mensagens] = await Promise.all([this.situacaoDaPonte(tenantId, c.unidadeId, canal), this.mensagensDoPedido(tenantId, { ...c, canal })]);
+    return { disponivel: true, canal, ponte, mensagens };
+  }
+
+  private async situacaoDaPonte(tenantId: string, unidadeId: string | null, canal: 'ifood' | '99food') {
+    const [ligada, quem] = await Promise.all([this.ponte.ligada(tenantId), this.ponte.quemRespondePeloCanal(tenantId, unidadeId, canal)]);
+    return { ligada, responde: !!quem };
+  }
+
+  /** As últimas 100 mensagens do pedido no chat da plataforma, em ordem. */
+  private async mensagensDoPedido(
+    tenantId: string,
+    c: { canal: 'ifood' | '99food'; pedidoId: string | null; pedidoExterno: string | null; pedidoNumero: string | null },
+  ): Promise<MensagemDoChat[]> {
+    const msgs = await this.db.execute(sql`
         select m.id, m.direcao, m.autor, m.texto, m.estado, m.erro, m.motivo, col.nome as quem,
                m.criado_em as em, m.enviado_em as "enviadoEm",
                -- a fala do atendente virtual (mig 383) pelo to_jsonb: num banco sem a 383 a conversa não cai (nenhuma é)
@@ -159,9 +185,72 @@ export class ChatDoCasoService {
              or (${c.pedidoExterno}::text is not null and m.pedido_externo = ${c.pedidoExterno}::text)
              or (${c.pedidoId}::uuid is null and ${c.pedidoExterno}::text is null and m.pedido_numero = ${c.pedidoNumero}::text))
          order by m.criado_em desc, m.id desc
-         limit ${LIMITE_DA_CONVERSA}`),
+         limit ${LIMITE_DA_CONVERSA}`);
+    return linhas(msgs).reverse();
+  }
+
+  /**
+   * A CONVERSA DO PEDIDO (31/12/2026): o botão do pedido do iFood e da 99 no Painel do Delivery abre o Atendimento aqui. Com caso
+   * aberto do pedido, devolve o caso (o que está com a conversa primeiro) — a conversa mora nele; sem caso, a conversa como em
+   * "Conversas agora", inclusive a que ainda não tem mensagem (quem começa é a loja: `assumir`). Só leitura: quem fala abre o caso.
+   */
+  async conversaDoPedido(user: AuthUser, pedidoId: unknown, unidade: string | null): Promise<ConversaDoPedido> {
+    const id = String(pedidoId ?? '');
+    if (!UUID_RE.test(id)) throw new NotFoundException('Pedido não encontrado.');
+    if (!ehServidorLocal()) return this.conversaDoPedidoDaEmpresa(user.tenantId, id, unidade);
+    const q = new URLSearchParams({ pedido: id });
+    if (unidade && UUID_RE.test(unidade)) q.set('unidade', unidade);
+    return this.pelaNuvem('GET', `conversa-do-pedido-da-loja?${q.toString()}`);
+  }
+
+  /** Na nuvem: o pedido da empresa (e da loja em uso, se houver uma escolhida). */
+  async conversaDoPedidoDaEmpresa(tenantId: string, pedidoId: unknown, unidadeBruta: unknown): Promise<ConversaDoPedido> {
+    const id = String(pedidoId ?? '');
+    const unidade = typeof unidadeBruta === 'string' && UUID_RE.test(unidadeBruta) ? unidadeBruta : null;
+    if (!UUID_RE.test(id)) throw new NotFoundException('Pedido não encontrado.');
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select p.id, p.canal, p.unidade_id as "unidadeId", p.external_id as "pedidoExterno", p.display_id as "pedidoNumero",
+               p.cliente_nome as cliente, p.status, p.criado_em > now() - interval '24 hours' as recente
+          from pedido_externo p
+         where p.tenant_id = ${tenantId}::uuid and p.id = ${id}::uuid
+           and (${unidade}::uuid is null or p.unidade_id is null or p.unidade_id = ${unidade}::uuid)`),
+    );
+    if (!p) throw new NotFoundException('Pedido não encontrado.');
+    const canal = p.canal;
+    if (!ehCanalDaPonte(canal)) return { disponivel: false, casoId: null, ponte: { ligada: false, responde: false }, aberta: false, conversa: null };
+    const chave = chaveDaConversa({ pedidoExterno: p.pedidoExterno, pedidoId: p.id });
+    const [caso] = linhas(
+      await this.db.execute(sql`
+        select c.id from atendimento_chamado c
+         where c.tenant_id = ${tenantId}::uuid and c.status = 'aberto' and coalesce(c.canal, ${canal}) = ${canal}
+           and (c.pedido_id = ${id}::uuid or c.detalhe #>> '{chat,chave}' = ${chave})
+         order by ${estaComAConversaSql('c')} desc, c.criado_em desc, c.id limit 1`),
+    );
+    const ponte = await this.situacaoDaPonte(tenantId, p.unidadeId, canal);
+    if (caso) return { disponivel: true, casoId: caso.id, ponte, aberta: true, conversa: null };
+    const [mensagens, robo] = await Promise.all([
+      this.mensagensDoPedido(tenantId, { canal, pedidoId: p.id, pedidoExterno: p.pedidoExterno, pedidoNumero: p.pedidoNumero }),
+      this.db.execute(sql`select chat_robo_responde from robo_config where tenant_id = ${tenantId}::uuid`),
     ]);
-    return { disponivel: true, canal: c.canal, ponte: { ligada, responde }, mensagens: linhas(msgs).reverse() };
+    const ultima = mensagens.length ? mensagens[mensagens.length - 1].em : null;
+    return {
+      disponivel: true,
+      casoId: null,
+      ponte,
+      aberta: p.recente === true || (!!ultima && Date.now() - new Date(ultima).getTime() < UM_DIA_MS),
+      conversa: {
+        canal,
+        chave,
+        ultima,
+        cliente: p.cliente,
+        pedidoId: p.id,
+        pedidoNumero: p.pedidoNumero,
+        pedidoStatus: p.status,
+        mensagens,
+        comRobo: linhas(robo)[0]?.chat_robo_responde === true,
+      },
+    };
   }
 
   // ───────────────────────── a resposta da equipe ─────────────────────────
@@ -453,6 +542,7 @@ export class ChatDoCasoService {
    * "ASSUMIR A CONVERSA": o caso "Mensagem no chat" nasce JÁ com quem assumiu (o robô fica quieto com o caso aberto). Com a
    * trava da empresa (a mesma dos casos do chat): se a conversa já tem caso aberto — sem ninguém, ele fica com quem
    * assumiu; com outra pessoa, 409 com o nome. O pedido de mudança feito pelo app do iFood conta: quem assume fica com ele.
+   * Sem mensagem nenhuma, vale o pedido das últimas 24 horas: é a loja que começa a conversa (o botão do Painel do Delivery).
    */
   async assumir(
     user: AuthUser,
@@ -497,7 +587,7 @@ export class ChatDoCasoService {
           await tx.execute(sql`update atendimento_chamado set responsavel_id = ${eu}::uuid, pego_em = now() where id = ${aberto.id}::uuid`);
         return { id: aberto.id as string, novo: null };
       }
-      const [c] = linhas(
+      let [c] = linhas(
         await tx.execute(sql`
           select (array_agg(m.cliente_nome order by m.criado_em desc) filter (where m.cliente_nome is not null))[1] as cliente,
                  (array_agg(m.pedido_id order by m.criado_em desc) filter (where m.pedido_id is not null))[1] as pedido_id,
@@ -510,7 +600,24 @@ export class ChatDoCasoService {
            where m.tenant_id = ${user.tenantId}::uuid and m.canal = ${canal} and ${chaveSql('m')} = ${chave}
              and m.criado_em > now() - interval '1 day'`),
       );
-      if (!c?.n) throw new NotFoundException('Esta conversa não está mais no chat.');
+      const daLoja = !c?.n;
+      if (daLoja) {
+        const [p] = linhas(
+          await tx.execute(sql`
+            select p.id as pedido_id, p.external_id as pedido_externo, p.display_id as pedido_numero, p.cliente_nome as cliente, p.unidade_id,
+                   now() as ultima, p.criado_em > now() - interval '24 hours' as recente
+              from pedido_externo p
+             where p.tenant_id = ${user.tenantId}::uuid and p.canal = ${canal}
+               and p.external_id = ${chave.startsWith('ext:') ? chave.slice(4) : null}::text
+             order by p.criado_em desc limit 1`),
+        );
+        if (!p) throw new NotFoundException('Esta conversa não está mais no chat.');
+        if (!p.recente)
+          throw new ConflictException(
+            `Este pedido tem mais de um dia. Fale com o cliente pelo ${canal === 'ifood' ? 'Gestor de Pedidos do iFood' : 'portal da 99'}.`,
+          );
+        c = { ...p, fala: 'Conversa começada pela loja' };
+      }
       const [novo] = linhas(
         await tx.execute(sql`
           insert into atendimento_chamado (tenant_id, unidade_id, tipo, cliente, pedido_numero, pedido_id, mensagem, prioridade, canal,

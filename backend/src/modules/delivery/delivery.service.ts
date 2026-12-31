@@ -300,6 +300,7 @@ import {
   SEM_CREDENCIAL,
   type ResumoEnvio,
 } from './pedido-envio';
+import { avisosDoPronto } from './aviso-do-pronto';
 import { canalJaTerminou, fimPeloCanal, marcarFimPeloCanal } from './entrega-fechada-pelo-canal';
 // O pedido que já está no servidor da loja é aceito por ele, com o sinal de pé ou caído (ERR-1921).
 import { ACAO_AVISADO_PELA_LOJA, DESTINO_DA_LOJA, pedidoNaLojaDesde, recusouPorEstarNaLoja } from './pedido-na-loja';
@@ -3336,9 +3337,12 @@ export class DeliveryService {
     const senhas = await this.senhasDasVendas(tenantId, daRetirada.map((r) => r.comandaId));
     // A RETIRADA QUE NINGUÉM BUSCA (mig 629): há quanto tempo o pronto espera, e se este cliente já deixou pedido sem buscar.
     const abertos = daRetirada.filter((r) => r.tipo === 'retirada' && !['concluido', 'entregue', 'cancelado'].includes(String(r.status)));
-    const [esperas, clientes] = await Promise.all([
-      this.retiradaNaoBuscada.esperas(tenantId, abertos.filter((r) => r.status === 'pronto').map((r) => String(r.id))),
+    const prontos = abertos.filter((r) => r.status === 'pronto');
+    const [esperas, clientes, avisos] = await Promise.all([
+      this.retiradaNaoBuscada.esperas(tenantId, prontos.map((r) => String(r.id))),
       this.retiradaNaoBuscada.clientesDosPedidos(tenantId, abertos as any[]),
+      // O AVISO QUE SAIU SOZINHO no "Pronto" da cozinha (31/12/2026): só o pedido do Regem — nos outros, o aplicativo avisa.
+      avisosDoPronto(this.db, tenantId, prontos.filter((r) => DeliveryService.grupoCanal(r.canal) === 'regem').map((r) => String(r.id))),
     ]);
     const pedidos = daRetirada
       .map((r) => ({
@@ -3347,6 +3351,7 @@ export class DeliveryService {
         ...(senhas.get(String(r.comandaId)) ?? senhaImpressaNoTotem(r) ?? { senha: null, senhaPrefixo: null }),
         chegada: chegadas.get(String(r.id)) ?? null,
         espera: esperas.get(String(r.id)) ?? null,
+        avisoDoPronto: avisos.get(String(r.id)) ?? null,
         naoBusca: clientes.get(String(r.id)) ?? null,
         grupoCanal: DeliveryService.grupoCanal(r.canal),
         // O pedido AGENDADO (mig 455) continua "agendado": a tela mostra "Agendado · começa HH:MM" (o `agendadoComeca` do
@@ -6047,6 +6052,12 @@ export class DeliveryService {
               this.registrarAviso(tenantId, ped.id, 'nuvem', DeliveryService.acaoDoAviso(ped, evento), 'nao_enviado', j?.motivo ? String(j.motivo).slice(0, 200) : null, res.status);
               return;
             }
+            // Repetido já na 1ª tentativa: este aviso tinha saído antes e a nuvem não mandou outro. (Repetido depois de uma tentativa
+            // sem resposta é ESTE aviso, que chegou lá e a resposta se perdeu: saiu.)
+            if (j?.repetido && !ms) {
+              this.registrarAviso(tenantId, ped.id, 'nuvem', DeliveryService.acaoDoAviso(ped, evento), 'nao_enviado', 'este mesmo aviso já tinha saído há menos de 10 minutos', res.status);
+              return;
+            }
             this.registrarAviso(tenantId, ped.id, 'nuvem', DeliveryService.acaoDoAviso(ped, evento), 'enviado', null, res.status);
             return;
           }
@@ -6167,6 +6178,8 @@ export class DeliveryService {
   // sincronizado → 409 (a loja tenta de novo). Repetição do mesmo aviso em 10 min é ignorada:
   // a loja pode reenviar se a resposta se perder, e o cliente não pode receber duas vezes.
   private readonly avisosRecentes = new Map<string, number>();
+  /** Dos recentes, os que NÃO saíram, com o motivo: a repetição da loja (a resposta se perdeu) ouve o mesmo resultado. */
+  private readonly avisosQueNaoSairam = new Map<string, string>();
   async avisoVindoDaLoja(tenantId: string, dto: any) {
     const id = String(dto?.pedidoId ?? '');
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new BadRequestException('pedidoId inválido');
@@ -6182,8 +6195,15 @@ export class DeliveryService {
     // os dois avisos no mesmo segundo (ERR-1890). Sem `await` entre a conferência e a marca: o pedido que chega junto vê a marca.
     const chave = evento === EVENTO_CODIGO ? `${id}:${evento}` : `${id}:${DeliveryService.acaoDoAviso({ status, tipo: row.tipo }, evento)}:${evento}`;
     const agora = Date.now();
-    for (const [k, em] of this.avisosRecentes) if (agora - em > 10 * 60_000) this.avisosRecentes.delete(k);
-    if (this.avisosRecentes.has(chave)) return { ok: true, repetido: true };
+    for (const [k, em] of this.avisosRecentes)
+      if (agora - em > 10 * 60_000) {
+        this.avisosRecentes.delete(k);
+        this.avisosQueNaoSairam.delete(k);
+      }
+    if (this.avisosRecentes.has(chave)) {
+      const motivo = this.avisosQueNaoSairam.get(chave);
+      return motivo === undefined ? { ok: true, repetido: true } : { ok: true, repetido: true, resultado: 'nao_enviado', motivo };
+    }
     this.avisosRecentes.set(chave, agora);
     const ped: any = {
       ...row,
@@ -6210,18 +6230,25 @@ export class DeliveryService {
     // A vez do cliente (07/12/2026): o que a loja viu vale (ela tem os pedidos dela na hora). Só o booleano; a loja de versão
     // antiga não manda — a nuvem decide pelo que tem.
     const aguardaAVez = typeof dto?.aguardaAVez === 'boolean' ? dto.aguardaAVez : undefined;
-    await this.enviarAvisoStatus(tenantId, ped, evento, { aguardaAVez });
+    const r = await this.enviarAvisoStatus(tenantId, ped, evento, { aguardaAVez });
+    // Não saiu (o cliente sem celular, a Meta recusou): a loja registra o MOTIVO, como no código e no "sem contato" — antes ouvia
+    // "ok", e a tela dela dizia "Cliente avisado" de um aviso que ninguém recebeu.
+    if (r && !r.saiu) {
+      this.avisosQueNaoSairam.set(chave, r.motivo ?? 'o aviso não saiu');
+      return { ok: true, resultado: 'nao_enviado', motivo: r.motivo ?? null };
+    }
     return { ok: true };
   }
 
   // Monta e envia o aviso (n8n / WhatsApp oficial / notificação no cardápio). `soNoCardapio`: só a notificação do cardápio
   // online — o cliente já foi avisado por outra mensagem (o resumo do atendente: um aviso só no aceite, 05/12/2026).
+  // Devolve o que aconteceu no WhatsApp; `null` = não havia aviso a mandar (status sem aviso, ou o cliente já o recebeu).
   private async enviarAvisoStatus(
     tenantId: string,
     ped: any,
     evento = 'status',
     opcoes: { soNoCardapio?: boolean; aguardaAVez?: boolean } = {},
-  ) {
+  ): Promise<{ saiu: boolean; motivo?: string } | null> {
     // Cancelamento vira evento dedicado 'cancelado' e leva o MOTIVO — o cliente
     // precisa saber por que o pedido foi cancelado (o fluxo n8n trata esse ramo).
     const cancelado = ped.status === 'cancelado';
@@ -6248,7 +6275,7 @@ export class DeliveryService {
     let motivoDoTarde = MOTIVO_ENTREGA_MARCADA_TARDE;
     if (eventoStatus === 'entregue') {
       jaAvisado = await destinosJaAvisados(this.db, tenantId, String(ped.id), 'entregue');
-      if (jaAvisado.has('cliente_whatsapp') && jaAvisado.has('cliente_cardapio')) return;
+      if (jaAvisado.has('cliente_whatsapp') && jaAvisado.has('cliente_cardapio')) return null;
       marcadaTarde = entregaMarcadaTarde(ped.despachadoEm ?? ped.despachado_em, new Date());
     } else if (eventoStatus === 'cancelado') {
       // O CANCELAMENTO DO ACERTO (ERR-1899): a retirada que ninguém buscou, cancelada no fechamento horas depois do pronto — o
@@ -6275,7 +6302,7 @@ export class DeliveryService {
     // O resumo do atendente já avisou (com a situação e o código): nem o n8n nem o WhatsApp oficial mandam de novo.
     if (opcoes.soNoCardapio) {
       if (eventoStatus) await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
-      return;
+      return null;
     }
     // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `vez-do-cliente.ts`): o pedido que saiu com o entregador da loja junto com
     // outros e ainda não é o próximo recebe o "saiu" sem a previsão e sem prometer o entregador no mapa — e fica esperando o
@@ -6328,36 +6355,41 @@ export class DeliveryService {
 
     if (provedor !== 'cloud') {
       // O "entregue" que já saiu, ou a marca tardia (ERR-1890/1891/1899): o robô da loja não manda de novo nem de madrugada.
-      if (jaAvisado.has('cliente_whatsapp')) return;
+      if (jaAvisado.has('cliente_whatsapp')) return null;
       if (marcadaTarde) {
         this.registrarAviso(tenantId, ped.id, 'cliente_whatsapp', eventoStatus ?? eventoFinal, 'nao_enviado', motivoDoTarde);
-        return;
+        return { saiu: false, motivo: motivoDoTarde };
       }
-      await this.notificarN8n(tenantId, payload);
+      const r = await this.notificarN8n(tenantId, payload);
       await this.registrarEsperaDaVez(tenantId, ped, eventoStatus, aguardaAVez);
-      return;
+      return eventoStatus ? r : null;
     }
     // WhatsApp OFICIAL depende do histórico de conversas e dos modelos — só existem na nuvem.
     // Aqui só se chega no servidor local quando a nuvem não atendeu (encaminharAvisoParaNuvem).
     if (ehServidorLocal()) {
       this.logger.warn(`[aviso-status] pedido ${ped.id}: WhatsApp oficial precisa da nuvem — cliente ficou sem este aviso`);
-      this.registrarAviso(tenantId, ped.id, 'cliente_whatsapp', eventoStatus ?? eventoFinal, 'nao_enviado', 'o WhatsApp oficial só sai pela nuvem, e ela não atendeu — o cliente ficou sem este aviso');
-      return;
+      const motivo = 'o WhatsApp oficial só sai pela nuvem, e ela não atendeu — o cliente ficou sem este aviso';
+      this.registrarAviso(tenantId, ped.id, 'cliente_whatsapp', eventoStatus ?? eventoFinal, 'nao_enviado', motivo);
+      return { saiu: false, motivo };
     }
 
     // API OFICIAL (31/10/2026, ERR-337): o PRÓPRIO Regem manda, pelo número oficial — como o código de entrega
     // (ERR-332). Antes a conferência "o cliente já conversou?" comparava o telefone do pedido (sem o 55) com o da conversa
     // (com o 55) por igualdade: nunca casava, e NENHUM aviso de status da loja oficial saía por WhatsApp (só no cardápio).
     // O aviso no cardápio online fica sempre (é o histórico do cliente); o WhatsApp vai junto quando dá.
-    if (!eventoStatus) return; // status sem aviso ao cliente ('novo'; 'pronto' de entrega — o aviso é o "saiu")
+    if (!eventoStatus) return null; // status sem aviso ao cliente ('novo'; 'pronto' de entrega — o aviso é o "saiu")
     if (!jaAvisado.has('cliente_cardapio')) await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
-    if (jaAvisado.has('cliente_whatsapp')) return;
+    if (jaAvisado.has('cliente_whatsapp')) return null;
     if (marcadaTarde) {
       this.registrarAviso(tenantId, ped.id, 'cliente_whatsapp', eventoStatus, 'nao_enviado', motivoDoTarde);
-      return;
+      return { saiu: false, motivo: motivoDoTarde };
     }
-    await this.avisoPelaOficial(tenantId, ped, eventoStatus, { cheguei });
+    // O "PODE VIR BUSCAR" chega também a quem NUNCA escreveu para a loja (31/12/2026): é o aviso que faz o cliente sair de casa, e
+    // sem ele o pedido espera no balcão — 4 de 107 retiradas em 7 dias ficaram só com a notificação do cardápio, que ninguém vê com
+    // o celular no bolso. Vai pelo modelo de utilidade que a Meta já aprovou, ao celular do pedido. Os outros avisos seguem como são.
+    const r = await this.avisoPelaOficial(tenantId, ped, eventoStatus, { cheguei, paraOTelefone: eventoStatus === 'pronto_retirada' });
     await this.registrarEsperaDaVez(tenantId, ped, eventoStatus, aguardaAVez);
+    return r;
   }
 
   /**
@@ -6441,7 +6473,7 @@ export class DeliveryService {
    * o motivo (V37). Nunca rejeita (V3).
    *
    * Opções do entregador (09/11/2026): `paraOTelefone` — o cliente da 99 (mig 388) nunca conversou com a loja: fora da
-   * conversa, o modelo aprovado vai ao celular que a 99 mandou; `link` — o botão do texto na janela (a posição do
+   * conversa, o modelo aprovado vai ao celular que a 99 mandou (desde 31/12/2026, também o "pronto" da retirada do cardápio); `link` — o botão do texto na janela (a posição do
    * entregador no mapa); `eventoDoModelo` — o modelo aprovado de outro aviso quando este não tem o seu.
    */
   private async avisoPelaOficial(
@@ -6455,7 +6487,9 @@ export class DeliveryService {
       return { saiu: false, motivo };
     };
     // O cliente da 99 e o do Anota AI não acompanham pelo cardápio online: o motivo não promete que o aviso "ficou" lá.
-    const fica = opcoes.paraOTelefone ? '' : ': o aviso ficou no cardápio online';
+    // No pedido do Regem que vai ao celular (o "pronto" da retirada), só promete quando há cliente identificado (é na conta dele).
+    const doRegem = DeliveryService.grupoCanal(ped.canal) === 'regem';
+    const fica = opcoes.paraOTelefone && !(doRegem && ped.clienteId) ? '' : ': o aviso ficou no cardápio online';
     try {
       if (!this.whatsappOficial) return nao('o WhatsApp oficial não está disponível neste servidor');
       const formas = formasDaChaveTelefone(chaveTelefone(ped.clienteTelefone));
@@ -6471,7 +6505,8 @@ export class DeliveryService {
         // Sem conversa: só o cliente da 99 e o do Anota AI recebem, pelo celular do pedido (o modelo — fora da janela por definição).
         const e164 = opcoes.paraOTelefone ? telefoneE164(ped.clienteTelefone) : null;
         if (!opcoes.paraOTelefone) return nao(`o cliente nunca escreveu para a loja no WhatsApp${fica}`);
-        if (!e164) return nao('o telefone do cliente não é um celular do Brasil');
+        // O fixo do cardápio passa na conferência do telefone, mas a Meta aceita o envio e não entrega: a tela diria "avisado".
+        if (!e164 || (doRegem && e164.length !== '+5521987654321'.length)) return nao(`o telefone do cliente não é um celular do Brasil${fica}`);
         para = e164.slice(1);
       }
       let rastreio: string | null = ped.rastreioToken ?? null;
@@ -6513,7 +6548,7 @@ export class DeliveryService {
           return nao(
             ultima?.telefone
               ? `fora da janela de 24 h e sem modelo aprovado para este aviso${fica ? ': ficou no cardápio online' : ''}`
-              : 'o cliente nunca escreveu para a loja e não há modelo aprovado pela Meta para este aviso',
+              : `o cliente nunca escreveu para a loja e não há modelo aprovado pela Meta para este aviso${fica}`,
           );
         await this.whatsappOficial.enviarTemplate(tenantId, para, modelo, 'pt_BR', [DeliveryService.primeiroNome(ped.clienteNome)], {
           rastreio,

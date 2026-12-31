@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { api, getCategoria } from '@/lib/api';
+import { api, getCategoria, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { avisarEstornoGogem } from '@/lib/estorno-gogem';
 import { Shell } from '@/components/app-shell/shell';
@@ -19,12 +19,14 @@ import { itensParaDividir } from '@/lib/itens-para-dividir';
 import { ehPixTransferido, type CorpoDoRecebimento } from '@/lib/pix-transferido';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante, avisarViaDaRetirada } from '@/lib/comprovante';
+import { BotaoDeConversa } from '@/components/delivery/botao-de-conversa';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
 import { MotivoDoCancelamento, useMotivoDoCancelamento } from '@/components/delivery/motivo-do-cancelamento';
 import { SituacoesContadas } from '@/components/ui/lista';
 import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv/clientes-esperando';
 import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
 import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-aguarda';
+import { acessoAsConversas, conversaDoPedido, type AcessoAsConversas } from '@/lib/conversa-do-pedido';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { fusoDoPedidoNoTurno, pedidoDeOutroDia } from '@/lib/pedido-de-outro-dia';
@@ -32,15 +34,13 @@ import { numerosDoCartao, pedidoCasaNaBusca, pedidoNoTitulo } from '@/lib/numero
 import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
 import { recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
 import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
-import { horaDaEspera, linhaDosAvisos, marcaDoCliente, situacaoDaEspera, type NivelDaEspera } from '@/lib/retirada-espera';
+import { horaDaEspera, jaAvisado, linhaDosAvisos, marcaDoCliente, situacaoDaEspera, type NivelDaEspera } from '@/lib/retirada-espera';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
 
 /* A espera do pedido pronto que ninguém buscou (mig 629). Quem tocou em "Cheguei" sai do contador: está na loja. */
 const esperaDe = (p: any, agora: number) => (esperandoCliente(p) ? null : situacaoDaEspera(p.espera, agora));
-/* Os canais em que a conversa com o cliente é a do WhatsApp da loja; no iFood, na 99 e no Anota Aí quem fala é o aplicativo. */
-const CONVERSA_DA_LOJA = ['cardapio', 'manual', 'n8n', 'whatsapp'];
 const NIVEIS: { v: NivelDaEspera; rotulo: string; tom: 'aviso' | 'critico' }[] = [
   { v: 'atencao', rotulo: 'Atenção', tom: 'aviso' },
   { v: 'nao_buscou', rotulo: 'Não buscou', tom: 'critico' },
@@ -130,6 +130,8 @@ export default function RetiradaPage() {
   const [agora, setAgora] = useState(0);
   const [cat, setCat] = useState<string | null>(null);
   const ehGestor = ['presidente', 'gerente', 'supervisao'].includes(cat ?? '');
+  // Quem conversa com o cliente da retirada é quem tem a tela do WhatsApp — também o perfil Execução (pedido do dono, 31/12/2026).
+  const [acesso, setAcesso] = useState<AcessoAsConversas>({ whatsapp: false, atendimento: false });
   // "Buscar pedido" (pedido do dono, 24/12/2026): o cliente chega com o nº do app; a busca acha pelo nº do app, pelo nº do
   // Regem, pela senha (a do papel e do KDS), pelo código da 99 ou pelo nome (`lib/numero-do-pedido.ts`).
   const [busca, setBusca] = useState('');
@@ -180,6 +182,7 @@ export default function RetiradaPage() {
 
   useEffect(() => {
     setCat(getCategoria());
+    setAcesso(acessoAsConversas(getCategoria(), getPermissoes()));
     reload();
     // A releitura de 15 s (três consultas) para com a aba oculta e, na volta, lê uma vez na hora (DES-R1-16). O aviso de
     // "Cheguei" (Shell) e o pagamento em andamento têm ciclo próprio e não passam por aqui.
@@ -244,7 +247,12 @@ export default function RetiradaPage() {
     try {
       const r: any = await api.avisarProntoDelivery(p.id);
       // O aviso acabou de sair (o "Pronto" da cozinha ou o toque anterior): o servidor não manda outro igual.
-      if (r?.avisadoHaPouco) toast.info('O cliente já foi avisado agora há pouco. Para lembrar de novo, espere 2 minutos.');
+      if (r?.avisadoHaPouco)
+        toast.info(
+          p.avisoDoPronto?.saiu === false
+            ? 'O aviso acabou de ser tentado e não saiu. Para tentar de novo, espere 2 minutos.'
+            : 'O cliente já foi avisado agora há pouco. Para lembrar de novo, espere 2 minutos.',
+        );
       else toast.success('Cliente avisado que está pronto.');
       await reload();
     } catch (e: any) {
@@ -478,7 +486,7 @@ export default function RetiradaPage() {
                     totemAposPagamento={totemAposPagamento}
                     totemAlertaMin={totemAlertaMin}
                     agora={agora}
-                    ehGestor={ehGestor}
+                    acesso={acesso}
                     onEsperar={() => esperarMais(p)}
                     onAbrir={() => setDetalhe(p)}
                     onAceitar={() => aceitar(p)}
@@ -561,9 +569,9 @@ function ChipCanal({ canal }: { canal: string }) {
 }
 
 function PedidoCard({
-  p, busy, totemAposPagamento, totemAlertaMin, agora, ehGestor, onEsperar, onAbrir, onAceitar, onReceber, onAvisar, onEntregar, onCancelar,
+  p, busy, totemAposPagamento, totemAlertaMin, agora, acesso, onEsperar, onAbrir, onAceitar, onReceber, onAvisar, onEntregar, onCancelar,
 }: {
-  p: any; busy: boolean; totemAposPagamento: boolean; totemAlertaMin: number; agora: number; ehGestor: boolean;
+  p: any; busy: boolean; totemAposPagamento: boolean; totemAlertaMin: number; agora: number; acesso: AcessoAsConversas;
   onEsperar: () => void;
   onAbrir: () => void;
   onAceitar: () => void; onReceber: () => void; onAvisar: () => void; onEntregar: () => void; onCancelar: () => void;
@@ -608,12 +616,13 @@ function PedidoCard({
   // O contador do pronto que ninguém buscou, a marca de quem já deixou pedido para trás e o que foi dito ao cliente (mig 629).
   const espera = esperaDe(p, agora);
   const marca = p.status !== 'concluido' && p.status !== 'cancelado' ? marcaDoCliente(p.naoBusca) : null;
-  const avisos = linhaDosAvisos(p.avisadoProntoEm, p.espera);
+  const avisos = linhaDosAvisos(p.avisadoProntoEm, p.espera, p.avisoDoPronto);
+  const avisoNaoSaiu = p.avisoDoPronto?.saiu === false;
   const passou = espera !== null && espera.nivel !== 'no_prazo';
   const contorno = chegou ? 'ring-2 ring-primary' : espera?.nivel === 'nao_buscou' ? 'ring-2 ring-destructive' : espera?.nivel === 'atencao' ? 'ring-2 ring-yellow-500' : '';
-  // Quem responde pelo WhatsApp é a gestão, nos pedidos em que a conversa é a da loja.
-  const zap = String(p.clienteTelefone ?? '').replace(/\D/g, '');
-  const conversa = passou && ehGestor && zap.length >= 10 && CONVERSA_DA_LOJA.includes(String(p.canal ?? '')) ? `/whatsapp?numero=${zap.length <= 11 ? `55${zap}` : zap}` : null;
+  // A conversa com o cliente: o botão ao lado do telefone, sempre; passado o prazo, também o "Falar com o cliente" no lugar do aviso.
+  const conversa = conversaDoPedido(p, acesso);
+  const falar = passou && conversa?.onde === 'whatsapp' ? conversa.href : null;
   // O número em destaque é o que o CLIENTE traz (o do app; no totem, a senha impressa); a senha da venda (a do papel no saco e
   // do KDS) e o nº do Regem vão embaixo, pequenos (pedido do dono, 24/12/2026).
   const nums = numerosDoCartao(p);
@@ -659,8 +668,11 @@ function PedidoCard({
             </span>
           )}
           <p className="mt-1 truncate text-sm font-medium">{p.clienteNome || 'Cliente'}</p>
-          {p.clienteTelefone && (
-            <p className="break-words text-xs text-muted-foreground">{textoDoTelefone(p)}</p>
+          {(p.clienteTelefone || conversa) && (
+            <div className="mt-0.5 flex items-center gap-1.5">
+              {conversa && <BotaoDeConversa conversa={conversa} />}
+              {p.clienteTelefone && <p className="min-w-0 break-words text-xs text-muted-foreground">{textoDoTelefone(p)}</p>}
+            </div>
           )}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
@@ -726,7 +738,11 @@ function PedidoCard({
         )}
       </div>
 
-      {avisos && <p className="mt-1 break-words text-[11px] text-primary">{avisos}</p>}
+      {avisos && (
+        <p className={`mt-1 break-words text-[11px] ${avisoNaoSaiu ? 'font-semibold text-destructive' : 'text-primary'}`} data-aviso-do-pronto={avisoNaoSaiu ? 'nao-saiu' : 'saiu'}>
+          {avisos}
+        </p>
+      )}
 
       {p.status !== 'concluido' && p.status !== 'cancelado' && (
         <div className="mt-3 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -745,14 +761,15 @@ function PedidoCard({
               {/* Totem: cliente está no balcão (e sem telefone) — "Avisar pronto" (WhatsApp)
                   não faz sentido, então some no card do totem. O agendado que ainda não começou também não: o aviso
                   chamaria o cliente antes da hora marcada. */}
-              {conversa ? (
-                <Link href={conversa} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+              {falar ? (
+                <Link href={falar} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
                   Falar com o cliente
                 </Link>
               ) : (
                 p.grupoCanal !== 'totem' && !aguarda && (
                   <Button size="sm" variant="outline" onClick={onAvisar} disabled={busy}>
-                    Avisar pronto
+                    {/* O "Pronto" da cozinha já avisou (a linha acima diz a hora): o botão é o lembrete de propósito. */}
+                    {p.status === 'pronto' && jaAvisado(p) ? 'Avisar de novo' : 'Avisar pronto'}
                   </Button>
                 )
               )}
