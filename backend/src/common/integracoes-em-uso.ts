@@ -198,7 +198,7 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     nome: 'Flutter · o app de atendimento e o app do entregador',
     tipo: 'plataforma',
     usamos: 'os APKs e os pacotes da Play dos dois apps, gerados no PC da DMS',
-    versaoEmUso: '3.44.8',
+    versaoEmUso: '3.50.3',
   },
 ];
 

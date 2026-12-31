@@ -12,7 +12,8 @@
 - **APK e `.aab` (apps Flutter):** antes de gerar, `C:\flutter\bin\flutter --version` tem de dar a mesma versão do
   `versaoEmUso` do Flutter em `backend/src/common/integracoes-em-uso.ts` — é o número que o Console › Dependências compara
   com a estável do Flutter (só a estável atual recebe correção de segurança). Atualizou o Flutter do PC → o número muda no
-  mesmo PR do APK. A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
+  mesmo PR do APK, junto do `FLUTTER_VERSAO` do `ios-entregador.yml` e do Gradle, do AGP e do Kotlin dos dois apps (o
+  `integracoes-em-uso.spec.ts` confere os três; ERR-2148). A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
   `ponte-chat/package.json`.
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.27)
@@ -22,8 +23,20 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **APK "Regem Atendimento" 1.3.0+6 — GERADO em 31/12/2026 13:28 a pedido do dono** ("pode gerar novo app de atendimento"), do código da
+  `origin/main` `a3b18ee01` com o montador do Android deste PR. Leva a tela limpa do Atendimento (#1983). Conferido no PC: `flutter analyze` sem
+  aviso, `flutter test` 111 de 111 (+1 pulado de propósito), as 9 capturas da Play. `apksigner verify`: 1 assinante, a chave de debug do PC
+  (`CN=Android Debug`, SHA-256 `5a88c94f…e83ee88e4`, a mesma do 1.2.1+4 e do 1.2.2+5: instala por cima, sem parear de novo). `aapt2`:
+  `com.dmsregem.regem_atendimento`, versionCode 6, versionName 1.3.0, alvo SDK 36, só INTERNET, POST_NOTIFICATIONS e VIBRATE. 54.191.849 bytes, SHA-256
+  `04bb5033241f3a0b282dd774739bdbab3c5179922e3a2f85642cf931601ca863`. Caminhos: `C:\Regen\app-atendimento\build\app\outputs\flutter-apk\app-release.apk` (no
+  lugar do 1.2.1+4) e `OneDrive\Documentos\Regem - apps na Play (11-12)\Regem Atendimento 1.3.0+6 - TESTE.apk`. É o primeiro com o Flutter 3.50.3, e
+  **falta abrir num celular de verdade**. Na pasta da Play, as 8 imagens e os textos também são os da 1.3.0; o `.aab` espera a chave de envio do dono.
+- **O montador do Android dos dois apps em dia com o Flutter 3.50.3 (31/12; sem migration): nada vai no `.zip` nem no `.exe`.** O Flutter do PC subiu em
+  19/12, e o `flutter build apk` passou a recusar o Gradle 9.1.0 do projeto. Agora: Gradle 9.5.0, AGP 9.3.2 (a 9.3.0 e a 9.3.1 param no lint com o Java
+  17) e Kotlin 2.4.20, no atendimento e no entregador. O entregador (0.1.0+24) montou no PC só como prova e não foi distribuído. O Console › Dependências passa a comparar o
+  Flutter pela versão certa (o `versaoEmUso` estava em 3.44.8). ERR-2148.
 - **A tela limpa do Atendimento, no computador e no app (30/12; sem migration) — depois do `.exe` 1.30.26. Vale na nuvem com o deploy do merge; o
-  servidor da loja só a mostra com o próximo `.zip` ou `.exe`; e o celular só com o APK novo do app de atendimento (1.3.0+6), que ainda NÃO foi gerado.**
+  servidor da loja só a mostra com o próximo `.zip` ou `.exe`; e o celular só com o APK novo do app de atendimento (1.3.0+6), GERADO em 31/12 (abaixo).**
   A fila fica com três abas, uma busca e um filtro; o caso, com três ações e a conversa ocupando a tela; Problema, Pedido e Entregador abrem em
   gaveta. O que tem prazo continua à vista, acima da conversa. Responder a um caso sem responsável passa a assumir o caso. No computador, "Só o
   atendimento" esconde a fila.
