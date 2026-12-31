@@ -67,4 +67,30 @@ describe('o inventário das integrações em uso', () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const i of INTEGRACOES_EM_USO) expect(i.nome && i.tipo && i.usamos).toBeTruthy();
   });
+
+  // ERR-2148: o Flutter do PC subiu, e o APK parou porque o Gradle dos apps ficou abaixo do mínimo dele. O Flutter novo entra aqui com os
+  // mínimos que estão em C:\flutter\packages\flutter_tools\gradle\src\main\kotlin\DependencyVersionChecker.kt (`error…Version`).
+  const MINIMOS_DO_FLUTTER: Record<string, { gradle: string; agp: string; kotlin: string }> = {
+    '3.50.3': { gradle: '9.3.1', agp: '9.1.1', kotlin: '2.4.10' },
+  };
+  const RAIZ = join(SRC, '..', '..');
+  const doApp = (app: string, arquivo: string, acha: RegExp) => acha.exec(readFileSync(join(RAIZ, app, 'android', arquivo), 'utf8'))?.[1] ?? 'não achei';
+  const pelaVersao = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
+  const flutter = INTEGRACOES_EM_USO.find((i) => i.id === 'flutter')!.versaoEmUso!;
+
+  it.each(['app-atendimento', 'app-entregador'])('%s: o Gradle, o AGP e o Kotlin servem ao Flutter em uso', (app) => {
+    const minimo = MINIMOS_DO_FLUTTER[flutter];
+    expect({ flutter, comMinimos: !!minimo }).toEqual({ flutter, comMinimos: true });
+    const gradle = doApp(app, 'gradle/wrapper/gradle-wrapper.properties', /gradle-([\d.]+)-(?:all|bin)\.zip/);
+    const agp = doApp(app, 'settings.gradle.kts', /"com\.android\.application"\) version "([\d.]+)"/);
+    const kotlin = doApp(app, 'settings.gradle.kts', /"org\.jetbrains\.kotlin\.android"\) version "([\d.]+)"/);
+    expect({ gradle, serve: pelaVersao(gradle, minimo.gradle) >= 0 }).toEqual({ gradle, serve: true });
+    expect({ agp, serve: pelaVersao(agp, minimo.agp) >= 0 }).toEqual({ agp, serve: true });
+    expect({ kotlin, serve: pelaVersao(kotlin, minimo.kotlin) >= 0 }).toEqual({ kotlin, serve: true });
+  });
+
+  it('o Flutter anotado é o mesmo do app do iPhone, gerado no GitHub', () => {
+    const ios = readFileSync(join(RAIZ, '.github', 'workflows', 'ios-entregador.yml'), 'utf8');
+    expect(/FLUTTER_VERSAO: '([\d.]+)'/.exec(ios)?.[1]).toBe(flutter);
+  });
 });
