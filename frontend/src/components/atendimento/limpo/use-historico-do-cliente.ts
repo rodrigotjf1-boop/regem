@@ -5,12 +5,14 @@ import { ApiError, api } from '@/lib/api';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import type { HistoricoDoCliente } from './tipos';
 
+const NAO_LI = 'Não foi possível ler o histórico agora.';
+
 /** O servidor da loja que ainda não foi atualizado não conhece a rota. */
 function fraseDaFalha(e: unknown): string {
   if (e instanceof ApiError && e.status === 404 && !/caso/i.test(e.message)) {
     return 'O servidor ainda não mostra o histórico nesta tela: ele precisa ser atualizado. Enquanto isso, veja em Delivery › Clientes.';
   }
-  return e instanceof Error && e.message ? e.message : 'Não foi possível ler o histórico agora.';
+  return e instanceof Error && e.message ? e.message : NAO_LI;
 }
 
 export type LeituraDoHistorico = { dados: HistoricoDoCliente | null; lendo: boolean; erro: string | null; reler: () => void };
@@ -27,6 +29,8 @@ export function useHistoricoDoCliente(casoId: string): LeituraDoHistorico {
     void naVez(
       () => api.atendimentoHistoricoDoCliente(casoId) as Promise<HistoricoDoCliente>,
       (dados) => {
+        // O histórico é apoio: a resposta fora do formato vale como leitura que falhou, e não derruba o atendimento.
+        if (!dados?.pedidos || !dados.reclamacoes) return setFalha({ casoId, texto: NAO_LI });
         setLido({ casoId, dados });
         setFalha(null);
       },

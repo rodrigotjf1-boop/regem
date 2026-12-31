@@ -5,7 +5,7 @@ import { distApi } from '@/lib/api';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { Bloco, LinkDeFora, NEUTRO, PRIMARIO, mensagemDe, quando } from '../vigia-codigo/comum';
-import { type RegraAberta, SeloDaRegra, dataBr, folgaNaGaveta, oQueMudaParaAsLojas } from './comum';
+import { type RegraAberta, SeloDaRegra, dataBr, folgaNaGaveta, oQueMudaParaAsLojas, quemEspera } from './comum';
 
 // A gaveta de uma regra (protótipo: "A regra" e "O que muda para as lojas"), com o que já mudou nela. "Conferi a norma hoje" e
 // "Desligar" pedem confirmação em diálogo — valem para todas as lojas do lugar. As duas levam a `versao` que a gaveta mostrou:
@@ -66,7 +66,9 @@ export function GavetaDaRegra({
       setR(nova);
       setFeito(
         qual === 'conferir'
-          ? 'Conferida hoje. A próxima conferência é em 180 dias.'
+          ? r.doDia
+            ? 'Lida hoje, e vale só hoje. As lojas que esperavam já podem mandar a mensagem à operadora.'
+            : 'Conferida hoje. A próxima conferência é em 180 dias.'
           : qual === 'ligar'
             ? 'Regra ligada.'
             : 'Regra desligada. As lojas deste lugar deixaram de usá-la.',
@@ -129,10 +131,11 @@ export function GavetaDaRegra({
               <SeloDaRegra r={r} />
               <span className="text-slate-300">{r.onde}</span>
             </p>
+            {quemEspera(r) && <p className="break-words font-semibold text-amber-100">{quemEspera(r)}.</p>}
             <Bloco titulo="A regra">
               <dl className="space-y-2">
                 <Linha rotulo={r.contato ? 'Telefone' : 'Prazo'}>{r.prazo}</Linha>
-                {!r.contato && <Linha rotulo="Folga sugerida">{folgaNaGaveta(r)}</Linha>}
+                {!r.contato && !r.doDia && <Linha rotulo="Folga sugerida">{folgaNaGaveta(r)}</Linha>}
                 <Linha rotulo={r.contato ? 'De onde saiu' : 'Norma'}>
                   {r.norma}
                   {r.normaUrl ? (
@@ -201,7 +204,9 @@ export function GavetaDaRegra({
                 <p>
                   {r.contato
                     ? 'Só confirme depois de abrir a página oficial e ler que o número é este. O seu nome e a data de hoje ficam guardados, e as lojas deste lugar passam a ver o telefone.'
-                    : 'Só confirme depois de abrir a norma e ler que o prazo é este. O seu nome e a data de hoje ficam na regra, e as lojas deste lugar passam a ver o prazo como conferido.'}
+                    : r.doDia
+                      ? 'Só confirme depois de abrir a norma, ler que a taxa e o prazo são estes e ver que nenhuma decisão da Justiça os suspendeu. Se suspendeu, volte e toque em "Desligar". O seu nome e a data de hoje ficam na regra, e a leitura vale só hoje.'
+                      : 'Só confirme depois de abrir a norma e ler que o prazo é este. O seu nome e a data de hoje ficam na regra, e as lojas deste lugar passam a ver o prazo como conferido.'}
                 </p>
                 {r.normaUrl && (
                   <p className="text-xs">
@@ -214,7 +219,9 @@ export function GavetaDaRegra({
               <p>
                 {r.contato
                   ? 'As lojas deste lugar deixam de ver este telefone. Dá para ligar de novo por aqui.'
-                  : 'As lojas deste lugar deixam de ver este prazo e esta norma. O que elas já guardaram não muda. Dá para ligar de novo por aqui.'}
+                  : r.doDia
+                    ? 'As lojas param de comparar o vale com este limite, e nenhuma mensagem à operadora sai. O que já foi mandado não muda. Dá para ligar de novo por aqui.'
+                    : 'As lojas deste lugar deixam de ver este prazo e esta norma. O que elas já guardaram não muda. Dá para ligar de novo por aqui.'}
               </p>
             )}
             {pergunta === 'ligar' && <p>Ela volta a valer para as lojas deste lugar, com a última conferência que teve.</p>}

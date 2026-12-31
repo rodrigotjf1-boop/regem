@@ -353,7 +353,9 @@ describe('o prato que a nota apertou (LP-7)', () => {
   it('sozinho: o insumo, o custo de antes e o de agora, o preço que resolve e onde se muda; só ao presidente', () => {
     const d = um('2027-01-12 15:00', {}, { pratos: [apertou(1, 'Executivo de carne')] });
     expect(le(d).split('\n\n')).toEqual([TITULO, DA_NOTA, CUSTO, PRECO, ONDE]);
-    expect([botoes(d), botoes(d, PRESIDENTE, 'tela'), d.aviso.dados.rota]).toEqual([['Ver a conta', 'Agora não'], ['Ver a conta'], `/catalogo?aba=lucro&prato=${id(801)}`]);
+    // O WhatsApp dá três botões: com um prato que tem preço sugerido, o "Agora não" dá lugar ao "Subir". Na tela, ele já existe à parte.
+    const TRES = ['Subir no iFood', 'Ver a conta', 'Deixar assim'];
+    expect([botoes(d), botoes(d, PRESIDENTE, 'tela'), d.aviso.dados.rota]).toEqual([TRES, TRES, `/catalogo?aba=lucro&prato=${id(801)}`]);
     expect(TODOS.map((l) => comprasPodeIrA(d.aviso, l))).toEqual([true, false, false]);
     // O que fica gravado, que outros podem ler, não tem custo nem preço.
     expect(d.aviso.detalhe).toBe(DA_NOTA);
@@ -764,7 +766,7 @@ describe('os botões, a tela e as conexões', () => {
 
   it('em Mister › Para você: sem o "Agora não", que a tela já tem, e com a frase digitada na conversa', () => {
     expect([doPreco, daDiferenca, semResposta, doAtraso, doPrato].map((d) => botoes(d, PRESIDENTE, 'tela'))).toEqual([
-      ['Escrever a cotação', 'Abrir no Regem'], ['Ver a mensagem', 'Eu falo com ele'], ['Ele já respondeu', 'Abrir no Regem'], ['Pedir às 07:00'], ['Ver a conta'],
+      ['Escrever a cotação', 'Abrir no Regem'], ['Ver a mensagem', 'Eu falo com ele'], ['Ele já respondeu', 'Abrir no Regem'], ['Pedir às 07:00'], ['Subir no iFood', 'Ver a conta', 'Deixar assim'],
     ]);
     expect(corpoDasCompras(doPedido.aviso, PRESIDENTE, 'tela')).toMatch(/\n\nPara mandar, digite "enviar 4" na conversa do Mister\.$/);
     expect([doPedido, doPreco, daDiferenca, doCredito, semResposta, doAtraso, doPrato].map((d) => [prazoDasCompras(d.aviso), semRespostaNasCompras(d.aviso)])).toEqual([

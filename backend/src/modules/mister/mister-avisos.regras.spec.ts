@@ -238,7 +238,16 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // Uma voz só (30/12): os casos do Atendimento pelo Mister, desligados de fábrica; nenhum é obrigatório.
       'caso_decisao',
       'caso_sem_dono',
+      // LP5 (31/12): as taxas, as contas de consumo e o relógio da água. Nenhum é obrigatório.
+      'taxa_a_mais',
+      'consumo_subiu',
+      'relogio_agua',
     ]);
+    // A taxa e a conta têm valor: são do presidente. As fotos do relógio são de quem está na loja.
+    for (const [t, grupo, destinos] of [
+      ['taxa_a_mais', 'Documentos e dinheiro', ['presidente']], ['consumo_subiu', 'Documentos e dinheiro', ['presidente']], ['relogio_agua', 'Na loja', ['gerente']],
+    ] as const)
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo, padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
     for (const t of ['caso_decisao', 'caso_sem_dono'] as const) {
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Na loja', padrao: { ligado: false, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
       expect(ehAvisoObrigatorio(t)).toBe(false);

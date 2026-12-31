@@ -10,6 +10,7 @@ import { Pool, type PoolClient } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import { cifrar } from '../../common/cifra-segredo';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { TelemetriaExceptionFilter } from '../../common/telemetria-exception.filter';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { inserir, inserirVarias, receberNota, type Consulta } from '../compras-prontas/compras-prontas.semente.teste-spec';
@@ -35,16 +36,23 @@ export const PIN_ERRADO = '111111';
 export const aoMeioDia = (dia: string): string => `${dia}T12:00:00-03:00`;
 
 const SO_O_RELOGIO: any[] = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'hrtime', 'performance'];
-const CHAVES_DO_AMBIENTE = ['EDGE_MODE', 'LUCRO_DO_PRATO', 'COMPRAS_PRONTAS', 'SEGREDOS_CHAVE'];
-const migration = (arquivo: string): string => readFileSync(join(__dirname, '../../../../database/migrations', arquivo), 'utf8').replace(/\r\n/g, '\n');
-/** A migration da frente. Aqui a espera pela trava é curta: as specs dividem o banco, e quem não conseguiu repete. */
-export const A_645 = migration('645_lucro_do_prato.sql').replace(/^set local lock_timeout = '\d+s';/m, "set local lock_timeout = '300ms';");
+const CHAVES_DO_AMBIENTE = ['EDGE_MODE', 'LUCRO_DO_PRATO', 'COMPRAS_PRONTAS', 'CONCILIACAO', 'CONTAS_CONFERIDAS', 'LEITOR_DE_PAPEIS', 'SEGREDOS_CHAVE', 'RESEND_API_KEY', 'MAIL_FROM', 'APP_URL'];
+/** Algumas também mexem na campanha, que nada daqui usa e que o banco do teste pode não ter. */
+const migration = (arquivo: string): string =>
+  readFileSync(join(__dirname, '../../../../database/migrations', arquivo), 'utf8').replace(/\r\n/g, '\n').replace(/^alter table campanha\b[^;]*;/gm, '');
+/** Aqui a espera pela trava é curta: as specs dividem o banco, e quem não conseguiu repete. */
+const comEsperaCurta = (texto: string): string => texto.replace(/^set local lock_timeout = '\d+s';/m, "set local lock_timeout = '300ms';");
+/** As duas migrations da frente: a conta do prato, e o vale com as contas de consumo. */
+export const A_645 = comEsperaCurta(migration('645_lucro_do_prato.sql'));
+export const A_659 = comEsperaCurta(migration('659_vale_e_contas_de_consumo.sql'));
 /** De outras migrations só da nuvem, uma tabela cada, com os índices dela. */
 const SO_A_TABELA: readonly [arquivo: string, tabela: string][] = [
   ['407_taxas_e_margem_por_loja.sql', 'catalogo_taxas'], ['598_mister_pin_de_aprovacao.sql', 'mister_aprovacao'], ['619_conciliacao.sql', 'taxa_combinada'],
-  ['370_orzuni_envio.sql', 'orzuni_envio'], ['402_food99_envio.sql', 'food99_envio'],
+  ['370_orzuni_envio.sql', 'orzuni_envio'], ['402_food99_envio.sql', 'food99_envio'], ['605_vencimento_regra_cidade.sql', 'vencimento_regra'],
+  ['623_pedido_pronto_e_precos.sql', 'compra_cotacao'], ['623_pedido_pronto_e_precos.sql', 'compra_rascunho'],
 ];
-function soATabela(arquivo: string, tabela: string): string {
+/** Uma tabela só, de uma migration que tem mais, com os índices dela. */
+export function soATabela(arquivo: string, tabela: string): string {
   const texto = migration(arquivo);
   const inicio = texto.indexOf(`create table if not exists ${tabela} (`);
   const fim = `alter table ${tabela} enable row level security;`;
@@ -62,7 +70,7 @@ const O_QUE_VEIO_DEPOIS: Readonly<Record<string, string>> = {
 };
 /** O que o lucro de cada prato lê e grava, para a spec de outra área que também o usa. `menos`: as tabelas que ela já tem. */
 export const tabelasDoLucro = (menos: readonly string[] = []): string[] => [
-  SO_A_TABELA.filter(([, tabela]) => !menos.includes(tabela)).map(([arquivo, tabela]) => `${soATabela(arquivo, tabela)}\n${O_QUE_VEIO_DEPOIS[tabela] ?? ''}`).join('\n'), A_645,
+  SO_A_TABELA.filter(([, tabela]) => !menos.includes(tabela)).map(([arquivo, tabela]) => `${soATabela(arquivo, tabela)}\n${O_QUE_VEIO_DEPOIS[tabela] ?? ''}`).join('\n'), A_645, A_659,
 ];
 /** Numa transação, com a `empresa` travada primeiro: as specs dividem o banco. */
 export const aplicarNoEsquema = (pool: Pool, texto: string): Promise<void> =>
@@ -137,7 +145,7 @@ export type Bancada = {
 const DA_LOJA = [
   'recebimento_item', 'movimento_estoque', 'recebimento', 'pedido_externo', 'comanda_pagamento', 'comanda_item', 'comanda', 'entitlement', 'fiscal_config', 'integracao',
   'produto_combo_item', 'produto_variacao', 'produto', 'categoria_produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_estoque_unidade', 'item_estoque', 'fornecedor',
-  'colaborador', 'perfil_acesso', 'funcao', 'unidade',
+  'edge_status', 'equipamento', 'aparelho', 'colaborador', 'perfil_acesso', 'funcao', 'unidade',
 ];
 
 /** O que se põe numa empresa que já existe, por esta conexão. */
@@ -195,8 +203,14 @@ export function aCasa(q: Consulta, t: string, lojas: string[]): Casa {
   };
 }
 
-/** O Postgres da frente, na nuvem, com a chave ligada e o relógio do JavaScript no "hoje" do desenho (o do banco é sempre o de verdade). */
-export async function abrirABancada(nome: string, { agora = aoMeioDia(HOJE_DO_DESENHO) }: { agora?: string | null } = {}): Promise<Bancada> {
+/**
+ * O Postgres da frente, na nuvem, com a chave ligada e o relógio do JavaScript no "hoje" do desenho (o do banco é sempre o de verdade).
+ * `migrations`: outras só da nuvem, inteiras, que entram antes das daqui. `textos`: o que mais entrar depois delas.
+ */
+export async function abrirABancada(
+  nome: string,
+  { agora = aoMeioDia(HOJE_DO_DESENHO), migrations = [], textos = [] }: { agora?: string | null; migrations?: readonly string[]; textos?: readonly string[] } = {},
+): Promise<Bancada> {
   const antes = CHAVES_DO_AMBIENTE.map((k) => [k, process.env[k]] as const);
   for (const k of CHAVES_DO_AMBIENTE) delete process.env[k];
   process.env.LUCRO_DO_PRATO = '1';
@@ -234,6 +248,7 @@ export async function abrirABancada(nome: string, { agora = aoMeioDia(HOJE_DO_DE
     await admin.query(`create schema ${esquema}`);
     // A trilha e a cabeça dela num esquema só do teste: a de verdade não se apaga.
     await aplicar(['audit_log', 'audit_cadeia_cabeca'].map((x) => `create table if not exists ${esquema}.${x} (like public.${x} including defaults including indexes);`).join('\n'));
+    for (const texto of [...migrations.map(migration), ...textos]) await aplicar(comEsperaCurta(texto));
     for (const texto of tabelasDoLucro()) await aplicar(texto);
   } catch (e) {
     await fechar();
@@ -293,6 +308,20 @@ export async function recusado(p: Promise<unknown>): Promise<{ code: string; sta
   const e: any = await p.then((v) => Object.assign(new Error('não recusou'), { v }), (x) => x);
   if (typeof e?.getResponse !== 'function') throw e;
   return { status: e.getStatus(), ...e.getResponse() };
+}
+/** Para as respostas dos roteiros de tela: o corpo inteiro com que uma falha sai pela porta, com a situação dela. */
+export function pelaPorta(e: unknown): { status: number; corpo: any } {
+  const saiu = { status: 0, corpo: null as any };
+  const res = { headersSent: false, status: (s: number) => ((saiu.status = s), res), json: (c: any) => ((saiu.corpo = c), res), setHeader: () => undefined };
+  const host: any = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => ({ requestId: 'pedido-do-teste', url: '/x', method: 'POST' }), getResponse: () => res }) };
+  new TelemetriaExceptionFilter().catch(e, host);
+  return saiu;
+}
+/** O mesmo para uma recusa; quem não recusou, ou quebrou por dentro, reprova. */
+export async function recusaPelaPorta(p: Promise<unknown>): Promise<{ status: number; corpo: any }> {
+  const e: any = await p.then(() => null, (x) => x);
+  if (typeof e?.getResponse !== 'function') throw e ?? new Error('não recusou');
+  return pelaPorta(e);
 }
 
 // ─── O desenho dentro do banco ───────────────────────────────────────────────

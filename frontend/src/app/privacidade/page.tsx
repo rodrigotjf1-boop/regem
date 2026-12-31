@@ -417,6 +417,11 @@ const SECOES: Secao[] = [
             você melhor e escolher quem recebe cada promoção da própria loja e em que momento.
           </li>
           <li>
+            <strong>Como você fica sabendo:</strong> o aviso aparece antes de você enviar o pedido pelo
+            cardápio, no resumo do pedido feito pelo WhatsApp e quando você entra na sua conta.
+            Guardamos o texto mostrado, a data e a hora.
+          </li>
+          <li>
             <strong>O que o robô recebe:</strong> quando a loja usa o robô de atendimento, ele recebe
             um resumo com o que você costuma pedir e quando, como prefere ser atendido e cuidados
             como uma alergia que você pediu para guardar ou uma reclamação repetida.

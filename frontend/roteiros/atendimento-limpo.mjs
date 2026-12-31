@@ -666,6 +666,13 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     ok(lida.ok && (await ate(async () => (await naFaixa.count()) === 1)), `${w}px · "Tentar de novo" traz, diz que são só os dias guardados na loja, e a faixa passa a mostrar (${umaLinha(lida.t)})`);
     await conferir(page, `${w}px · o histórico só da loja`, gaveta);
     await voltar();
+    // A resposta fora do formato, no caso que ainda não foi aberto: o atendimento continua de pé.
+    S.historicos['c-chat'] = () => ({});
+    await abrirCaso(page, 'c-chat');
+    await menuDoCaso(page, 'c-chat', 'Histórico do cliente');
+    lida = await chega(gaveta, ['Não foi possível ler o histórico agora.', 'Tentar de novo']);
+    ok(lida.ok && !(await page.getByText('Algo deu errado').count()), `${w}px · uma resposta vazia no histórico não derruba a tela (${umaLinha(lida.t)})`);
+    await voltar();
     ok(!S.mandou.length, `${w}px · ver o histórico não muda nada no caso`);
     semErros(erros, `${w}px · histórico`);
     await ctx.close();

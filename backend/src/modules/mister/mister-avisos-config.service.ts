@@ -31,6 +31,8 @@ import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.com
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { ehAvisoDoPacote } from './mister-avisos-pacote';
+import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
+import { ehAvisoDasTaxas } from './mister-avisos-taxas';
 import { lojasNosAplicativosLigado } from '../../common/lojas-nos-aplicativos';
 import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoObrigatorio } from './mister-travas';
@@ -162,6 +164,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()) &&
           // Pacote do contador (P5): só com `PACOTE_DO_CONTADOR` ligada.
           (!ehAvisoDoPacote(t.tipo) || pacoteDisponivel()) &&
+          // As taxas, o vale e as contas de consumo (LP5): só com `LUCRO_DO_PRATO` ligada.
+          (!ehAvisoDasTaxas(t.tipo) || lucroDoPratoLigado()) &&
           // Lojas nos aplicativos (AP5): só com `LOJAS_NOS_APLICATIVOS` ligada.
           (!ehAvisoDosAplicativos(t.tipo) || lojasNosAplicativosLigado()),
       ).map((t) => ({

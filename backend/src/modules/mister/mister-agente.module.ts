@@ -110,6 +110,8 @@ import { MisterCozinhaAvisosService } from './mister-cozinha-avisos.service';
 import { MisterManutencaoFotosService } from './mister-manutencao-fotos.service';
 import { MisterManutencaoService } from './mister-manutencao.service';
 import { MisterOrcamentosService } from './mister-orcamentos.service';
+import { MisterLucroToquesService } from './mister-lucro-toques.service';
+import { MisterLucroService } from './mister-lucro.service';
 import { MisterSaudeFotoService } from './mister-saude-foto.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
@@ -313,6 +315,9 @@ import { MisterModule } from './mister.module';
     MisterPacoteService,
     MisterPacoteToquesService,
     MisterPacoteAvisosService,
+    // Lucro de cada prato, fase LP5: a consulta, a pergunta à operadora do vale e o "enviar" digitado; e os botões dos avisos.
+    MisterLucroService,
+    MisterLucroToquesService,
     // A loja certa em todos os aplicativos, fase AP5: a consulta e as ações. O módulo delas é só da nuvem e é achado na hora.
     MisterAplicativosService,
     // E os botões dos avisos, e os avisos.

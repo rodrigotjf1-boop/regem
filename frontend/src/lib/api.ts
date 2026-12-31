@@ -926,6 +926,8 @@ export const api = {
   upload: (file: File) => uploadFile('/midia/upload', file),
   // A foto do rótulo de um insumo (Avisos ao cliente): só é lida, e não fica guardada.
   fotoDoRotulo: (file: File) => uploadFile('/rotulos/foto', file) as unknown as Promise<unknown>,
+  /** Uma foto para uma porta que responde o que leu dela. */
+  mandarFoto: (path: string, file: File) => uploadFile(path, file) as unknown as Promise<unknown>,
   post: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path: string, body: Record<string, unknown>) =>

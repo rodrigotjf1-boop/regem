@@ -5,6 +5,7 @@ import { hojeISO } from '../../common/data';
 import { AutorDaDistribuicao, inserirAuditoriaDaDistribuicao } from '../distribuicao/distribuicao-auditoria';
 import { type Categoria, TIPOS_DE_PAPEL, tipoDePapel } from '../vencimentos/vencimentos.regras';
 import { contatoDoTipo, contatosPorCidade, oQueFaltaNoContato } from './contatos-por-cidade';
+import { oQueFaltaNaRegraDoVale, regraDoVale, regrasLidasNoDia, TIPO_DO_VALE } from './regra-do-vale';
 import { oQueFaltaNaRegraDoSalao, regraDoSalao, regrasDoSalao } from './regras-do-salao';
 import {
   ABRANGENCIAS,
@@ -55,9 +56,9 @@ const CAMPOS_DE_EDITAR = ['versao', 'ativa', ...CAMPOS_DA_REGRA];
 const CATEGORIAS_COM_REGRA: readonly Categoria[] = ['licenca', 'seguranca', 'higiene', 'taxa'];
 export const TIPOS_COM_REGRA = TIPOS_DE_PAPEL.filter((t) => CATEGORIAS_COM_REGRA.includes(t.categoria));
 export const temRegra = (tipo: unknown): boolean => TIPOS_COM_REGRA.some((t) => t.tipo === tipo);
-/** O telefone por cidade é telefone, e a regra do salão é uma frase: nenhum dos dois tem folga. */
+/** O telefone por cidade é telefone, a regra do salão é uma frase, e a do vale são dois números: nenhum deles tem folga. */
 function conferirOQueNaoVence(tipo: unknown, p: Prazo, folga: number | null): void {
-  const falta = contatoDoTipo(tipo) ? oQueFaltaNoContato(p, folga) : regraDoSalao(tipo) ? oQueFaltaNaRegraDoSalao(p, folga) : null;
+  const falta = contatoDoTipo(tipo) ? oQueFaltaNoContato(p, folga) : regraDoSalao(tipo) ? oQueFaltaNaRegraDoSalao(p, folga) : regraDoVale(tipo) ? oQueFaltaNaRegraDoVale(p, folga) : null;
   if (falta) throw erro(falta, 'REGRA_PRAZO_INVALIDO');
 }
 
@@ -70,10 +71,17 @@ export const PROIBIDOS_NO_LUGAR = [
   { tipo: 'canudo_plastico', nome: 'Canudo de plástico', folga: 0 },
 ] as const;
 const ehProibido = (tipo: unknown): boolean => PROIBIDOS_NO_LUGAR.some((t) => t.tipo === tipo);
-/** O que o console oferece. O telefone por cidade e as regras do salão, só com a peça de cada um ligada. */
-const doConsole = (): readonly { tipo: string; nome: string; folga: number }[] => [...TIPOS_COM_REGRA, ...PROIBIDOS_NO_LUGAR, ...regrasDoSalao(), ...contatosPorCidade()];
+/** O que o console oferece. O limite do vale, o telefone por cidade e as regras do salão, só com a peça de cada um ligada. */
+const doConsole = (): readonly { tipo: string; nome: string; folga: number }[] => [
+  ...TIPOS_COM_REGRA, ...PROIBIDOS_NO_LUGAR, ...regrasLidasNoDia(), ...regrasDoSalao(), ...contatosPorCidade(),
+];
 const nomeDoTipo = (tipo: unknown): string =>
-  tipoDePapel(tipo)?.nome ?? contatoDoTipo(tipo)?.nome ?? regraDoSalao(tipo)?.nome ?? PROIBIDOS_NO_LUGAR.find((t) => t.tipo === tipo)?.nome ?? String(tipo);
+  tipoDePapel(tipo)?.nome ?? contatoDoTipo(tipo)?.nome ?? regraDoSalao(tipo)?.nome ?? regraDoVale(tipo)?.nome ?? PROIBIDOS_NO_LUGAR.find((t) => t.tipo === tipo)?.nome ?? String(tipo);
+/** A do vale vale só no dia em que alguém a leu; as outras, por 180 dias. */
+const situacaoDe = (tipo: unknown, conferidaEm: string | null, hoje: string): SituacaoDaRegra =>
+  regraDoVale(tipo) && conferidaEm ? (conferidaEm === hoje ? 'conferida' : 'conferir_de_novo') : situacaoDaRegra(conferidaEm, hoje);
+/** Por quantos dias o pedido de leitura de uma loja aparece para quem lê. */
+const ESPERA_A_LEITURA_DIAS = 7;
 
 export const ACOES_DA_REGRA = ['regra_vencimento_criou', 'regra_vencimento_editou', 'regra_vencimento_conferiu'] as const;
 
@@ -152,9 +160,10 @@ function prazoDoCorpo(dto: Record<string, any>): Prazo {
   return p;
 }
 
-/** A situação em SQL — a MESMA regra de `situacaoDaRegra` (V74; o teste com Postgres compara as duas). */
+/** A situação em SQL — a MESMA regra de `situacaoDe` (V74; o teste com Postgres compara as duas). */
 const sqlSituacao = (hoje: string) => sql`case
   when r.conferida_em is null then 'a_confirmar'
+  when r.tipo = ${TIPO_DO_VALE} then case when r.conferida_em = ${hoje}::date then 'conferida' else 'conferir_de_novo' end
   when r.conferida_em >= ${hoje}::date - ${CONFERIDA_DIAS}::int then 'conferida'
   else 'conferir_de_novo' end`;
 
@@ -224,7 +233,7 @@ export class VencimentoRegrasService {
         await this.db.execute(sql`
           select ${COLUNAS} from vencimento_regra r
            where ${filtro} ${situacao ? sql`and r.ativa and ${s} = ${situacao}` : sql``}
-           order by array_position(array[${sql.join([...TIPOS_DE_PAPEL, ...PROIBIDOS_NO_LUGAR, ...regrasDoSalao()].map((t) => sql`${t.tipo}`), sql`, `)}]::text[], r.tipo),
+           order by array_position(array[${sql.join([...regrasLidasNoDia(), ...TIPOS_DE_PAPEL, ...PROIBIDOS_NO_LUGAR, ...regrasDoSalao()].map((t) => sql`${t.tipo}`), sql`, `)}]::text[], r.tipo),
                     case r.abrangencia when 'brasil' then 0 when 'estado' then 1 else 2 end, r.uf collate "C", r.municipio collate "C", r.id
            limit ${LIMITE_DA_LISTA}`),
       );
@@ -232,10 +241,11 @@ export class VencimentoRegrasService {
       if (codigoDoErro(e) !== '42P01') throw e;
       semMigration = true;
     }
+    const esperam = await this.quantasEsperam(lidas);
     return {
       semMigration,
       hoje,
-      itens: lidas.map((l) => this.naTela(l, hoje)),
+      itens: lidas.map((l) => this.naTela(l, hoje, esperam)),
       total: situacao ? contagens[situacao as SituacaoDaRegra] : contagens.todas,
       contagens,
       opcoes: {
@@ -247,14 +257,33 @@ export class VencimentoRegrasService {
     };
   }
 
-  private naTela(l: any, hoje: string) {
+  /** Quantas empresas abriram a mensagem à operadora do vale e esperam a leitura da norma. Zero depois de lida: elas já podem mandar. */
+  private async quantasEsperam(lidas: readonly any[]): Promise<number> {
+    if (!lidas.some((l) => regraDoVale(l.tipo) && l.ativa && l.conferidaEm !== this.hoje())) return 0;
+    const desde = new Date(Date.now() - ESPERA_A_LEITURA_DIAS * 86_400_000).toISOString();
+    try {
+      const [{ n }] = linhas(
+        await this.db.execute(sql`
+          select count(distinct tenant_id)::int as n from lucro_reclamacao where espera_leitura_em >= ${desde}::timestamptz and enviada_em is null`),
+      );
+      return Number(n);
+    } catch (e) {
+      if (codigoDoErro(e) === '42P01') return 0;
+      throw e;
+    }
+  }
+
+  private naTela(l: any, hoje: string, esperam = 0) {
     const conferidaEm: string | null = l.conferidaEm ?? null;
+    const situacao = situacaoDe(l.tipo, conferidaEm, hoje);
+    const doDia = !!regraDoVale(l.tipo);
     return {
       id: String(l.id),
       tipo: String(l.tipo),
       papel: nomeDoTipo(l.tipo),
       ...(contatoDoTipo(l.tipo) ? { contato: true } : {}),
       ...(regraDoSalao(l.tipo) ? { salao: true } : {}),
+      ...(doDia ? { doDia: true, esperam: situacao === 'conferida' || !l.ativa ? 0 : esperam } : {}),
       onde: lugarNaTela(l),
       abrangencia: l.abrangencia,
       uf: l.uf ?? null,
@@ -274,10 +303,10 @@ export class VencimentoRegrasService {
       observacao: l.observacao ?? null,
       conferidaEm,
       conferidaPorNome: l.conferidaPorNome ?? null,
-      situacao: situacaoDaRegra(conferidaEm, hoje),
+      situacao,
       ativa: !!l.ativa,
-      naConta: !!l.ativa && entraNaConta(conferidaEm, hoje),
-      valeAte: conferidaEm ? valeAte(conferidaEm) : null,
+      naConta: !!l.ativa && (doDia ? situacao === 'conferida' : entraNaConta(conferidaEm, hoje)),
+      valeAte: conferidaEm ? (doDia ? conferidaEm : valeAte(conferidaEm)) : null,
       versao: Number(l.versao),
       atualizadoEm: l.atualizadoEm ?? null,
       atualizadoPorNome: l.atualizadoPorNome ?? null,
@@ -302,7 +331,7 @@ export class VencimentoRegrasService {
          order by criado_em desc, id desc limit ${HISTORICO_MAX}`),
     );
     return {
-      ...this.naTela(l, this.hoje()),
+      ...this.naTela(l, this.hoje(), await this.quantasEsperam([l])),
       historico: historico.map((h) => ({ frase: fraseDoHistorico(h.acao, h.detalhe), quem: h.quem ?? null, em: h.em })),
     };
   }
@@ -526,13 +555,15 @@ export class VencimentoRegrasService {
 
   /**
    * As regras para a vigilância das dependências (Console › Dependências): as que esperam uma conferência nova primeiro. A
-   * nunca conferida não entra: ela não está em uso. Sem rede e sem rotina: é a conta dos 180 dias na hora de abrir a tela.
+   * nunca conferida não entra: ela não está em uso. A do vale também não: ela se lê no dia em que uma loja pede, e a lista das regras já mostra
+   * quem espera. Sem rede e sem rotina: é a conta dos 180 dias na hora de abrir a tela.
    */
   async paraAsDependencias(): Promise<Array<{ papel: string; onde: string; norma: string; situacao: SituacaoDaRegra; conferidaEm: string; valeAte: string }> | null> {
     const hoje = this.hoje();
     try {
       const lidas = linhas(
-        await this.db.execute(sql`select ${COLUNAS} from vencimento_regra r where r.ativa and r.conferida_em is not null order by r.conferida_em, r.id limit ${LIMITE_DA_LISTA}`),
+        await this.db.execute(sql`
+          select ${COLUNAS} from vencimento_regra r where r.ativa and r.conferida_em is not null and r.tipo <> ${TIPO_DO_VALE} order by r.conferida_em, r.id limit ${LIMITE_DA_LISTA}`),
       );
       return lidas.map((l) => ({
         papel: nomeDoTipo(l.tipo),

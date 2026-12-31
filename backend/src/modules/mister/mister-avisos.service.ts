@@ -158,6 +158,8 @@ import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
 import { pontoVaiNoPacote } from '../pacote-contador/pacote-para-avisar.service';
 import { botoesDoPacote, ehAvisoDoPacote, pacotePelaConexao, pacotePodeIrA, SAIU_DO_PACOTE, TIPOS_DO_PACOTE } from './mister-avisos-pacote';
 import { MisterPacoteAvisosService } from './mister-pacote-avisos.service';
+import { botoesDasTaxas, ehAvisoDasTaxas, saiuDosAvisos, taxasPelaConexao, taxasPodeIrA, TIPOS_DAS_TAXAS } from './mister-avisos-taxas';
+import { situacoesDasTaxasNaVolta } from './mister-avisos-taxas.leitura';
 import { aplicativoPodeIrA, aplicativosPelaConexao, botoesDosAplicativos, ehAvisoDosAplicativos, saiuDosAplicativos, TIPOS_DOS_APLICATIVOS } from './mister-avisos-aplicativos';
 import { MisterAplicativosAvisosService } from './mister-aplicativos-avisos.service';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
@@ -321,6 +323,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DOS_PRAZOS,
   // Pacote do contador (P5): o mês mandado, a pergunta respondida e a guia conferida saem calados. Quem fez já viu.
   ...TIPOS_DO_PACOTE,
+  // As taxas, o vale e o consumo (LP5): a pergunta mandada, a conta nova e a foto guardada também. Nenhuma prova que o caso se resolveu.
+  ...TIPOS_DAS_TAXAS,
   // Lojas nos aplicativos (AP5): o que foi arrumado, o que é de propósito e o que saiu do prazo, também.
   ...TIPOS_DOS_APLICATIVOS,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
@@ -691,6 +695,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!prazosPodeIrA(a, v!) || (ehAvisoDosPrazos(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'ponto_gerencial')))) return false;
     // Pacote do contador (P5): o envio só ao presidente, e o que falta de uma loja só a quem é gerente dela.
     if (!pacotePodeIrA(a, v!)) return false;
+    // As taxas, o vale e o consumo (LP5): o que tem valor, só ao presidente; as fotos do relógio, também a quem é gerente daquela loja.
+    if (!taxasPodeIrA(a, v!)) return false;
     // Lojas nos aplicativos (AP5): a loja, o nível e a permissão da tela de cada assunto, com o perfil de agora. O que já foi arrumado é como o que fechou.
     const doAplicativo = ehAvisoDosAplicativos(a.tipo);
     if (doAplicativo && !aplicativoPodeIrA(a, { ...v!, ...(await this.perfilDeAgora(a.tenantId, v!.colaboradorId)) })) return false;
@@ -729,6 +735,8 @@ export class MisterAvisosService implements OnModuleInit {
               ? SAIU_DOS_PRAZOS
             : ehAvisoDoPacote(a.tipo)
               ? SAIU_DO_PACOTE
+            : ehAvisoDasTaxas(a.tipo)
+              ? saiuDosAvisos(a)
             : doAplicativo
               ? saiuDosAplicativos(a.dados)
             : ehAvisoDaSaude(a.tipo)
@@ -847,6 +855,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDosPrazos(a.tipo)) return botoesDosPrazos(a, nivel);
         // Pacote do contador (P5): mandar com o PIN, responder, cobrar, pedir o aviso e a tela. O toque confere tudo de novo.
         if (ehAvisoDoPacote(a.tipo)) return botoesDoPacote(a);
+        // As taxas, o vale e o consumo (LP5): a mensagem à operadora para conferir, a tela e "Me lembra amanhã". Nenhum manda nada a ninguém.
+        if (ehAvisoDasTaxas(a.tipo)) return botoesDasTaxas(a);
         // Lojas nos aplicativos (AP5): abrir, pausar, religar, o link do PIN, o passo a passo e a contestação. O toque confere tudo de novo.
         if (ehAvisoDosAplicativos(a.tipo)) return botoesDosAplicativos(a);
         // Saúde e segurança (SS4): pedir o horário à clínica, o texto a quem fez o programa, passar a tarefa da máquina e a tela.
@@ -1254,6 +1264,10 @@ export class MisterAvisosService implements OnModuleInit {
     // 30) O pacote do contador (P5; protótipo `regem-pacote-do-contador.html`): o mês montado e, ao gerente, o que falta da loja dele; depois do envio, o que mudou,
     //     o recibo e o que o escritório escreveu ou mandou. Só com `PACOTE_DO_CONTADOR` ligada; a leitura que falha não fecha o que está aberto.
     if (this.doPacote) fora.push(...(await this.doPacote.situacoes(soEmpresas, agora)));
+    // 31) As taxas, o vale e as contas de consumo (LP5; protótipo `regem-lucro-do-prato-e-taxas.html`): o vale acima do limite, a resposta da operadora, a
+    //     antecipação, a conta que subiu, a água com a loja fechada e a internet; ao gerente, as fotos do relógio. Só com `LUCRO_DO_PRATO` ligada; o que não se leu
+    //     não fecha.
+    fora.push(...(await situacoesDasTaxasNaVolta(this.db, this.lucro, soEmpresas, agora)));
     // 31) As lojas nos aplicativos (AP5; protótipo `regem-lojas-nos-aplicativos.html`): a loja fechada na hora de abrir, o produto, o preço e o horário diferentes, o
     //     cancelamento que dá para contestar e a data da bebida. Só com `LOJAS_NOS_APLICATIVOS` ligada; a leitura que falha não fecha o que está aberto.
     if (this.dosAplicativos) fora.push(...(await this.dosAplicativos.situacoes(soEmpresas, agora)));
@@ -2683,6 +2697,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA, ...TIPOS_DOS_PRAZOS,
         // Pacote do contador (P5): também — o envio é só do presidente, e o nome de quem escreveu vem de fora.
         ...TIPOS_DO_PACOTE,
+        // As taxas, o vale e o consumo (LP5): também — o que a loja paga é só do presidente, e o nome da operadora vem de fora.
+        ...TIPOS_DAS_TAXAS,
         // Lojas nos aplicativos (AP5): também — preço, foto e cancelamento têm a régua de cada tela.
         ...TIPOS_DOS_APLICATIVOS,
         // Caixa dos próximos dias (CX2): também — o saldo do banco é só dele.
@@ -2828,6 +2844,7 @@ export class MisterAvisosService implements OnModuleInit {
       !abriuOCaso(a, fase, l.colaboradorId) &&
       prazosPodeIrA(a, l) &&
       pacotePodeIrA(a, l) &&
+      taxasPodeIrA(a, l) &&
       aplicativoPodeIrA(a, l) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
@@ -2936,7 +2953,7 @@ export class MisterAvisosService implements OnModuleInit {
           ? saudePelaConexao(a, { texto: paraEsta, botoes: doAviso }, semJanela)
           : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela);
+          : aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

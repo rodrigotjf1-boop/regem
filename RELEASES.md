@@ -33,6 +33,13 @@
   `GET /atendimento/historico-da-loja`). O app 1.3.0 com a API de antes abre e atende igual; só o painel do pedido e o do histórico dizem que o servidor
   precisa ser atualizado.
 
+- **A ciência no pedido: o cliente fica sabendo que a loja guarda os pedidos dele (31/12) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy
+  do merge, para quem já tem `PERFIL_SO_COM_AVISO=1` e o módulo "Perfil do cliente" ligado; a loja não instala nada, nem `.zip` nem `.exe`.** O
+  fechamento do cardápio mostra, logo acima do botão que envia, "Ao enviar, você fica ciente de que a loja guarda os seus pedidos…", com "Saiba mais".
+  No pedido pelo atendente, a frase vai no resumo, só para quem ainda não a recebeu. Enviar ou registrar grava a prova, e a ficha do cliente em
+  Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
+  O atendente explica o aviso a quem perguntar (instruções `.f107`: rodar a avaliação depois do deploy).
+  A mig 665 (só nuvem) já está aplicada e ficou sem uso.
 - **A retirada avisada, o botão da conversa no pedido, o perfil Execução em Delivery › WhatsApp e as sangrias no turno (31/12; sem migration) — depois
   do `.exe` 1.30.26; o atendente e as telas na nuvem valem com o deploy do merge; na loja com servidor, o cartão da Retirada, os botões e o turno
   pedem o `.zip`.** Só código de `backend/src` e telas: nada em `backend/edge/`, então o `.exe` não precisa mudar por isto.
@@ -55,6 +62,35 @@
   **Pela nuvem, sem a loja instalar nada:** "manda de novo" devolve o mesmo código do Pix; desistir cancela o código na hora; o atendente sabe do Pix que
   mandou; "faltou item" de um pedido que ainda está na loja é tratado como demora; e o link ensinado para um assunto não sai em outro. Instruções
   `.f105`: rodar a avaliação do atendente no Console depois do deploy. Sem variável, sem APK, sem modelo novo na Meta e sem custo.
+
+- **Lucro de cada prato, fases LP3, LP4 e LP5: o vale e a maquininha com a pergunta à operadora, as contas de luz, água, gás e internet, e as
+  conversas com o Mister (31/12; mig 659, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até
+  `LUCRO_DO_PRATO=1` no serviço `regem-api` (a mesma chave da LP1 e da LP2), e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da
+  loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`,
+  com as cinco tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 659 na nuvem, depois da 605 e da 645. A conferência dela devolve 10 linhas, todas com `ok = true`.
+  **Vale e maquininha**, em Financeiro › Formas de pagamento › Taxas do mês, só do presidente: o que cada operadora do vale cobrou no mês e em
+  quantos dias pagou, ao lado do limite que a DMS leu; a planilha das vendas; a antecipação ligada na maquininha, com o que ela custou e o texto
+  para desligar; e a taxa da maquininha ao lado da média do mercado, com o texto para pedir duas propostas. A mensagem à operadora traz os números
+  e pergunta, nunca acusa: sai uma vez por operadora e mês, só com "enviar 1" digitado pelo presidente, com o PIN de aprovação quando o contato é
+  novo ou mudou. Sem o contato em Cadastros › Fornecedores, o texto fica pronto para copiar.
+  **Contas de consumo**, aba nova do Financeiro: por que a conta de luz, de água ou de gás mudou, em partes que somam a diferença no centavo ("não
+  deu para separar" quando a conta não diz); a iluminação da rua é a pessoa quem copia da conta; a tarifa branca é uma simulação; as duas fotos do
+  relógio da água com a loja fechada, que mostram se correu água de noite; e as quedas da internet do mês, com o desconto a receber e a fidelidade
+  do contrato. O gerente vê a loja dele sem nenhum valor em reais e manda as fotos do relógio; quem não tem o acesso ao Financeiro chega por um item
+  próprio do menu. O aparelho queimado pela luz continua em Manutenção › Queimou com a luz, e a tela aponta para lá.
+  **O Mister** responde sobre o lucro dos pratos, as taxas, as contas e se vale dar desconto no Pix, com os números das telas; mostra a mensagem à
+  operadora e só a manda com o "enviar" e o número; e ganha três avisos comuns, ligados de fábrica com a frente (a taxa do vale acima do limite, a
+  conta que subiu e as fotos do relógio), que se desligam em Mister › Avisos e relatórios. O preço mudado pela conversa passa a voltar por 30 dias.
+  **Para começar:** (1) o vale e a maquininha pedem também `CONCILIACAO=1` e o relatório da operadora importado: sem isso, a parte diz o que falta
+  ligar, sem número nenhum; (2) as contas pedem `LEITOR_DE_PAPEIS=1` e a conta guardada em Vencimentos; (3) mandar pelo Regem pede
+  `COMPRAS_PRONTAS=1` e o contato da operadora em Cadastros › Fornecedores; (4) a foto do relógio usa a franquia do DMS Graph, e sem ele a pessoa
+  escreve o número; (5) as quedas da internet só se contam na loja com servidor, pela batida que ele já manda hoje.
+  **Na DMS:** o limite do vale entra em Console › Regras por cidade como "A confirmar". A leitura da norma vale só no próprio dia: sem uma pessoa da
+  DMS ler naquele dia, nenhuma mensagem à operadora sai, e o Console mostra quantas empresas esperam. Se a Justiça suspender a norma, desligar a
+  regra por ali para a comparação em todas as lojas.
+  Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo. Com a frente desligada, Formas de pagamento, o Financeiro e o Mister são os
+  de sempre.
 
 - **A loja certa em todos os aplicativos, fases AP3 a AP5: os cancelamentos que dá para contestar, a bebida alcoólica no cardápio digital e as
   conversas com o Mister (31/12; migs 661, só nuvem, e 666, na nuvem e no servidor da loja) — depois do `.exe` 1.30.26; as telas e o Mister valem

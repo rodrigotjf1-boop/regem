@@ -5428,6 +5428,13 @@ export const lucroAjuste = pgTable('lucro_ajuste', {
   quemId: uuid('quem_id'),
   quemNome: text('quem_nome'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  // O vale, a maquininha e as contas de consumo (mig 659).
+  conferirVales: boolean('conferir_vales').notNull().default(true),
+  reclamarDesde: integer('reclamar_desde').notNull().default(2000), // 0 | 2000 | 5000 centavos
+  avisarAntecipacao: boolean('avisar_antecipacao').notNull().default(true),
+  consumoAcima: smallint('consumo_acima').notNull().default(20), // 10 | 20 | 30 por cento, por dia
+  aguaSemanal: boolean('agua_semanal').notNull().default(false),
+  somarQuedas: boolean('somar_quedas').notNull().default(true),
 });
 
 // Cada vez que alguém mudou preços por aqui. `volta_de`: esta é a volta de outra.
@@ -5539,6 +5546,113 @@ export const lucroPin = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
+
+// ===== O vale, a maquininha e as contas de consumo (mig 659, @cloud-only; protótipo `mockups/regem-lucro-do-prato-e-taxas.html`) =====
+// A taxa e o repasse são da conciliação (mig 619); o consumo de cada mês, do leitor de documentos (mig 617); a mensagem que sai, das compras
+// (mig 623). O que cada tabela guarda está no cabeçalho da migration.
+export const lucroReclamacao = pgTable('lucro_reclamacao', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  mes: date('mes').notNull(), // o dia 1º
+  operadora: text('operadora').notNull(),
+  operadoraChave: text('operadora_chave').notNull(),
+  rascunhoId: uuid('rascunho_id').references(() => compraRascunho.id, { onDelete: 'set null' }),
+  versao: integer('versao').notNull().default(1),
+  esperaLeituraEm: timestamp('espera_leitura_em', { withTimezone: true }),
+  numeros: jsonb('numeros').notNull().default({}),
+  enviadaEm: timestamp('enviada_em', { withTimezone: true }),
+  enviadaPor: uuid('enviada_por'),
+  enviadaPorNome: text('enviada_por_nome'),
+  responderAte: date('responder_ate'),
+  desfecho: text('desfecho'), // resolveu | nao_resolveu
+  desfechoEm: timestamp('desfecho_em', { withTimezone: true }),
+  desfechoPor: uuid('desfecho_por'),
+  desfechoPorNome: text('desfecho_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const lucroIluminacao = pgTable(
+  'lucro_iluminacao',
+  {
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    mes: date('mes').notNull(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    centavos: integer('centavos').notNull(),
+    quemId: uuid('quem_id'),
+    quemNome: text('quem_nome'),
+    em: timestamp('em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.unidadeId, t.mes] }) }),
+);
+
+export const lucroInternet = pgTable('lucro_internet', {
+  unidadeId: uuid('unidade_id')
+    .primaryKey()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  mensalCentavos: integer('mensal_centavos'),
+  fidelidadeAte: date('fidelidade_ate'),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const lucroInternetQueda = pgTable('lucro_internet_queda', {
+  id: uuid('id').primaryKey(), // do servidor e do último sinal: a mesma queda é uma linha só
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  servidorId: uuid('servidor_id').references(() => equipamento.id, { onDelete: 'set null' }),
+  caiuEm: timestamp('caiu_em', { withTimezone: true }).notNull(),
+  voltouEm: timestamp('voltou_em', { withTimezone: true }),
+  conclusao: text('conclusao'), // internet | computador | sem_saber; nulo enquanto não voltou
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// As duas leituras do relógio da água, em centésimos de m³. A foto não fica guardada.
+export const lucroRelogio = pgTable('lucro_relogio', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  motivo: text('motivo').notNull(), // conta | semana | pessoa
+  mes: date('mes'), // só na 'conta'
+  dia: date('dia').notNull(),
+  situacao: text('situacao').notNull().default('aberto'), // aberto | feito | cancelado
+  versao: integer('versao').notNull().default(1),
+  pedidoPor: uuid('pedido_por'),
+  pedidoPorNome: text('pedido_por_nome'),
+  pedidoEm: timestamp('pedido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  fechouCentesimos: integer('fechou_centesimos'),
+  fechouEm: timestamp('fechou_em', { withTimezone: true }),
+  fechouPor: uuid('fechou_por'),
+  fechouPorNome: text('fechou_por_nome'),
+  abriuCentesimos: integer('abriu_centesimos'),
+  abriuEm: timestamp('abriu_em', { withTimezone: true }),
+  abriuPor: uuid('abriu_por'),
+  abriuPorNome: text('abriu_por_nome'),
+  resolvidoEm: timestamp('resolvido_em', { withTimezone: true }),
+  resolvidoPor: uuid('resolvido_por'),
+  resolvidoPorNome: text('resolvido_por_nome'),
+});
 
 // ===== A loja certa em todos os aplicativos (mig 646, @cloud-only; protótipo `mockups/regem-lojas-nos-aplicativos.html`) =====
 // O cadastro e o cardápio de cada aplicativo não se copiam (`modules/lojas-nos-aplicativos`). O que cada tabela guarda está no cabeçalho da

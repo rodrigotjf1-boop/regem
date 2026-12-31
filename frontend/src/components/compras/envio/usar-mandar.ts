@@ -2,11 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, handleApiError } from '@/lib/api';
-import { apiCompras } from '@/lib/api-compras-prontas';
 import { semResposta } from '@/lib/api-conferencia-fiscal';
 import {
   comOEnvio, corpoDoEnvio, depoisDaRecusa, digitouEnviar, enviosDaRecusa, escritosQueValem, TEXTO_MAXIMO,
-  type CorpoDoEnvio, type EnvioNaTela, type Mandado, type MensagemNaTela, type PreviaDoEnvio, type QuemVai,
+  type CorpoDoEnvio, type EnvioNaTela, type Mandado, type MensagemNaTela, type PortaDoEnvio, type PreviaDoEnvio, type QuemVai,
 } from '@/lib/envio-ao-fornecedor';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { uuid } from '@/lib/uuid';
@@ -24,9 +23,10 @@ const pausa = () => new Promise<void>((ok) => setTimeout(ok, PAUSA_MS));
 export type Recado = { tom: 'aviso' | 'critico'; titulo: string; texto?: string };
 export type Momento = 'lendo' | 'erro' | 'conferir' | 'mandando' | 'duvida' | 'feito';
 
-export function useMandar(pedidos: readonly QuemVai[], aoTerminar: (m: Mandado) => void) {
-  // O diálogo nasce para estes itens e morre com eles: a lista de quem abriu pode ser remontada a cada desenho.
+export function useMandar(pedidos: readonly QuemVai[], aoTerminar: (m: Mandado) => void, daqui: PortaDoEnvio) {
+  // O diálogo nasce para estes itens, com esta porta, e morre com eles: a lista de quem abriu pode ser remontada a cada desenho.
   const itens = useRef(pedidos).current;
+  const porta = useRef(daqui).current;
   const [momento, setMomento] = useState<Momento>('lendo');
   const [previa, setPrevia] = useState<PreviaDoEnvio | null>(null);
   /** Na cotação, quem não tem por onde receber fica de fora, e os outros vão. */
@@ -42,7 +42,7 @@ export function useMandar(pedidos: readonly QuemVai[], aoTerminar: (m: Mandado) 
   const guardado = useRef<CorpoDoEnvio | null>(null);
   const daPrevia = useRef<PreviaDoEnvio | null>(null);
   const ler = useRef(soAMaisNova()).current;
-  const pin = usePin(apiCompras.pin);
+  const pin = usePin(porta.pin);
 
   const lerPrevia = useCallback((r: Recado | null = null) => {
     setMomento('lendo');
@@ -50,10 +50,10 @@ export function useMandar(pedidos: readonly QuemVai[], aoTerminar: (m: Mandado) 
     setDigitou('');
     void ler(
       async () => {
-        const p = await apiCompras.previa(itens);
+        const p = await porta.previa(itens);
         const semCanal = p.mensagens.filter((m) => !m.canal);
         if (!semCanal.length || semCanal.length === p.mensagens.length) return { p, semCanal: [] as MensagemNaTela[] };
-        return { p: await apiCompras.previa(itens.filter((i) => !semCanal.some((m) => m.rascunhoId === i.id))), semCanal };
+        return { p: await porta.previa(itens.filter((i) => !semCanal.some((m) => m.rascunhoId === i.id))), semCanal };
       },
       ({ p, semCanal }) => {
         setEscritos((e) => escritosQueValem(e, daPrevia.current, p));
@@ -67,7 +67,7 @@ export function useMandar(pedidos: readonly QuemVai[], aoTerminar: (m: Mandado) 
         setMomento('erro');
       },
     );
-  }, [itens, ler]);
+  }, [itens, ler, porta]);
   useEffect(() => {
     vivo.current = true;
     lerPrevia();
@@ -101,7 +101,7 @@ export function useMandar(pedidos: readonly QuemVai[], aoTerminar: (m: Mandado) 
     let duvida = naDuvida;
     for (let vez = 1; ; vez++) {
       try {
-        const r = await apiCompras.mandar(corpo);
+        const r = await porta.mandar(corpo);
         if (!vivo.current) return;
         if (!r.envios.some((e) => e.situacao === 'mandando')) {
           guardado.current = null;

@@ -4,7 +4,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { handleApiError } from '@/lib/api';
 import { apiLucro } from '@/lib/api-lucro';
-import { LIMITES_DO_CUSTO, ajustesNaTela, corpoDosAjustes, type AjustesLidos } from '@/lib/lucro-do-prato';
+import { emReais } from '@/lib/conciliacao';
+import { CONSUMO_ACIMA, LIMITES_DO_CUSTO, RECLAMAR_DESDE, ajustesNaTela, corpoDosAjustes, type AjustesLidos } from '@/lib/lucro-do-prato';
 import { toast } from '@/lib/toast';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
@@ -15,8 +16,9 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { useLucroLigado } from './use-lucro-ligado';
 
-// OS AJUSTES DO LUCRO DE CADA PRATO (protótipo `mockups/regem-lucro-do-prato-e-taxas.html`, "Ajustes"), só do presidente: em Mister › Avisos
-// e relatórios, e pelo botão "Ajustes" da aba. Só o que mudou vai à porta (V16). O PIN para mudar preço e a volta por 30 dias não se desligam.
+// OS AJUSTES DO LUCRO, DAS TAXAS E DAS CONTAS DE CONSUMO (protótipo `mockups/regem-lucro-do-prato-e-taxas.html`, "Ajustes"), só do presidente: em
+// Mister › Avisos e relatórios, e pelo botão "Ajustes" de cada parte. Só o que mudou vai à porta (V16). O PIN para mudar preço, a volta por 30
+// dias e a leitura da norma antes de cada reclamação não se desligam.
 
 const ID = 'lucro-ajustes';
 const cadeado = (texto: string) => () => <span className="block text-sm font-semibold">🔒 {texto}</span>;
@@ -40,10 +42,33 @@ const gruposDe = (regioes: AjustesLidos['regioes']): GrupoDeAjustes[] => [
     ],
   },
   {
+    titulo: 'Vale e maquininha',
+    itens: [
+      { id: 'conferirVales', rotulo: 'Conferir os vales todo mês', ajuda: 'Quando o relatório da operadora entra na conciliação.', tipo: 'chave' },
+      {
+        id: 'reclamarDesde', rotulo: 'Só reclamar a partir de', ajuda: 'Abaixo disso, ele mostra o valor e não põe a reclamação na lista. O atraso aparece sempre.', tipo: 'selecao',
+        opcoes: RECLAMAR_DESDE.map((c) => ({ v: String(c), rotulo: c ? emReais(c) : 'Qualquer valor' })),
+      },
+      { id: 'avisarAntecipacao', rotulo: 'Avisar se a antecipação estiver ligada', ajuda: 'Com quanto ela custou no mês.', tipo: 'chave' },
+      { id: 'relerNorma', rotulo: 'Ler a norma antes de cada reclamação do vale', tipo: 'livre', palavras: 'decisão da Justiça decreto', desenhar: cadeado('Sempre: a DMS lê no dia') },
+    ],
+  },
+  {
+    titulo: 'Luz, água, gás e internet',
+    itens: [
+      {
+        id: 'consumoAcima', rotulo: 'Avisar quando o consumo por dia subir', ajuda: 'Compara com o mesmo mês do ano passado ou, sem ele, com o mês de antes.', tipo: 'selecao',
+        opcoes: CONSUMO_ACIMA.map((n) => ({ v: String(n), rotulo: `${n}% ou mais` })),
+      },
+      { id: 'aguaSemanal', rotulo: 'Pedir a foto do relógio da água toda semana', ajuda: 'Ao gerente, com a loja fechada. Desligado, ele pede só quando a conta sobe.', tipo: 'chave' },
+      { id: 'somarQuedas', rotulo: 'Somar as quedas da internet', ajuda: 'Pela hora em que o servidor da loja perdeu a conexão.', tipo: 'chave' },
+    ],
+  },
+  {
     titulo: 'Gerente',
     itens: [
       { id: 'gerenteVe', rotulo: 'O gerente vê quanto sobra dos pratos da loja dele', ajuda: 'Desligado, ele vê só o que falta fazer: a ficha sem custo e a nota a conferir.', tipo: 'chave' },
-      { id: 'gerenteMuda', rotulo: 'O gerente muda o preço por aqui', tipo: 'livre', desenhar: cadeado('Só o presidente') },
+      { id: 'gerenteMuda', rotulo: 'Mudar preço, reclamar e pedir proposta', tipo: 'livre', palavras: 'gerente muda o preço por aqui', desenhar: cadeado('Só o presidente') },
     ],
   },
 ];

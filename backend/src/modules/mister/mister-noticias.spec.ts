@@ -32,10 +32,13 @@ describe('as notícias do ramo no Mister', () => {
   const antesDasNotas = process.env.NOTAS_SEFAZ;
   const antesDasContas = process.env.CONTAS_CONFERIDAS;
   const antesDoPacote = process.env.PACOTE_DO_CONTADOR;
+  const antesDoLucro = process.env.LUCRO_DO_PRATO;
   const antesDaFiscalizacao = process.env.FISCALIZACAO;
   afterEach(() => {
     if (antesDoPacote === undefined) delete process.env.PACOTE_DO_CONTADOR;
     else process.env.PACOTE_DO_CONTADOR = antesDoPacote;
+    if (antesDoLucro === undefined) delete process.env.LUCRO_DO_PRATO;
+    else process.env.LUCRO_DO_PRATO = antesDoLucro;
     if (antesDaFiscalizacao === undefined) delete process.env.FISCALIZACAO;
     else process.env.FISCALIZACAO = antesDaFiscalizacao;
   });
@@ -118,6 +121,7 @@ describe('as notícias do ramo no Mister', () => {
     process.env.PRAZOS_DAS_PESSOAS = '1';
     process.env.SAUDE_E_SEGURANCA = '1';
     process.env.PACOTE_DO_CONTADOR = '1';
+    process.env.LUCRO_DO_PRATO = '1';
     process.env.LOJAS_NOS_APLICATIVOS = '1';
     process.env.FISCALIZACAO = '1';
     process.env.LEITOR_DE_PAPEIS = '1';

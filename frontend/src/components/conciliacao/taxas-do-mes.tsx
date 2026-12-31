@@ -30,6 +30,8 @@ import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { cn } from '@/lib/utils';
 import { Faixa } from '@/components/financeiro/contas/pecas';
+import { ValeEMaquininha } from '@/components/lucro/taxas/vale-e-maquininha';
+import { useLucroLigado } from '@/components/lucro/use-lucro-ligado';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Filtros, FiltroBusca, FiltroSelect, ListaDados, NomeComApoio, Selo, SituacoesContadas, TituloLista, texto2, type Coluna } from '@/components/ui/lista';
@@ -75,6 +77,7 @@ export function TaxasDoMesSecao({ inicial }: { /** "Ver a taxa", na conciliaçã
   const [lendo, setLendo] = useState(true);
   const [aberta, setAberta] = useState<string | null>(null);
   const [mudar, setMudar] = useState<{ item: ItemDaTaxa | null } | null>(null);
+  const comVale = useLucroLigado() === true;
   const ler = useRef(soAMaisNova()).current;
   // As lojas da última leitura boa: os seletores continuam na tela quando uma leitura falha.
   const conhecida = useRef<TaxasDoMes | null>(null);
@@ -257,9 +260,14 @@ export function TaxasDoMesSecao({ inicial }: { /** "Ver a taxa", na conciliaçã
       recarregar();
     },
   };
+  // O vale lê por si, no mesmo mês e na mesma loja: espera só o mês de quando a tela abre, que quem diz é a primeira leitura daqui.
+  const mesDoVale = f.mes ?? base?.mes ?? null;
   return (
     <div className="space-y-4">
       {corpo}
+      {comVale && (mesDoVale || estado.tipo !== 'carregando') && (
+        <ValeEMaquininha key={`${mesDoVale}:${f.loja}`} mes={mesDoVale} loja={f.loja} aoEscolherMes={(m) => setF((a) => ({ ...a, mes: m }))} />
+      )}
       {t && item && (
         <GavetaDaTaxa
           key={`${t.mes}:${item.chave}`}

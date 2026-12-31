@@ -126,14 +126,30 @@ export type DoReajuste = PlanoDoPrato & { preco: PrecoNoTempo };
 export type Reajuste = { inflacao: Inflacao | null; pratos: DoReajuste[]; voltaAte: string };
 
 export const LIMITES_DO_CUSTO = [5, 10, 15] as const;
+/** Em centavos: abaixo disso, o Regem mostra o que a operadora cobrou e não põe a reclamação na lista. */
+export const RECLAMAR_DESDE = [0, 2_000, 5_000] as const;
+export const CONSUMO_ACIMA = [10, 20, 30] as const;
 /** `inflacao`: 'cidade', 'pais' ou o código de uma região. */
-export type AjustesDoLucro = { avisarPrejuizo: boolean; limiteCusto: (typeof LIMITES_DO_CUSTO)[number]; mostrarTipos: boolean; inflacao: string; gerenteVe: boolean };
+export type AjustesDoLucro = {
+  avisarPrejuizo: boolean;
+  limiteCusto: (typeof LIMITES_DO_CUSTO)[number];
+  mostrarTipos: boolean;
+  inflacao: string;
+  gerenteVe: boolean;
+  conferirVales: boolean;
+  reclamarDesde: (typeof RECLAMAR_DESDE)[number];
+  avisarAntecipacao: boolean;
+  consumoAcima: (typeof CONSUMO_ACIMA)[number];
+  aguaSemanal: boolean;
+  somarQuedas: boolean;
+};
 export type AjustesLidos = { valores: AjustesDoLucro; deFabrica: AjustesDoLucro; regioes: { codigo: string; nome: string }[] };
 /** O que a peça de ajustes guarda: a escolha de uma lista é texto na tela. */
-export const ajustesNaTela = (a: AjustesDoLucro): Record<string, string | boolean> => ({ ...a, limiteCusto: String(a.limiteCusto) });
+export const ajustesNaTela = (a: AjustesDoLucro): Record<string, string | boolean> => ({ ...a, limiteCusto: String(a.limiteCusto), reclamarDesde: String(a.reclamarDesde), consumoAcima: String(a.consumoAcima) });
+const SAO_NUMEROS: readonly string[] = ['limiteCusto', 'reclamarDesde', 'consumoAcima'] satisfies (keyof AjustesDoLucro)[];
 /** Só o que mudou vai à porta (V16): dois presidentes na tela não desfazem um o do outro. */
 export const corpoDosAjustes = (valores: Record<string, unknown>, mudaram: readonly string[]): Partial<AjustesDoLucro> =>
-  Object.fromEntries(mudaram.map((chave) => [chave, chave === 'limiteCusto' ? Number(valores[chave]) : valores[chave]]));
+  Object.fromEntries(mudaram.map((chave) => [chave, SAO_NUMEROS.includes(chave) ? Number(valores[chave]) : valores[chave]]));
 
 // ─── Os números ──────────────────────────────────────────────────────────────
 

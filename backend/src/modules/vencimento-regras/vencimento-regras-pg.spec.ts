@@ -68,8 +68,8 @@ descrever('regras por cidade · V3 (Postgres)', () => {
     });
   /** As regras desta spec: as do Acre e as dos papéis que a carga não usa. */
   const limparRegras = async () => {
-    await q(`delete from distribuicao_auditoria where alvo in (select id::text from vencimento_regra where uf = 'AC' or tipo in ('gas', 'curso_cozinha', 'mesa_calcada', 'ecad'))`);
-    await q(`delete from vencimento_regra where uf = 'AC' or tipo in ('gas', 'curso_cozinha', 'mesa_calcada', 'ecad')`);
+    await q(`delete from distribuicao_auditoria where alvo in (select id::text from vencimento_regra where uf = 'AC' or tipo in ('gas', 'curso_cozinha', 'mesa_calcada', 'ecad', 'vale_limite'))`);
+    await q(`delete from vencimento_regra where uf = 'AC' or tipo in ('gas', 'curso_cozinha', 'mesa_calcada', 'ecad', 'vale_limite')`);
   };
   const trilha = (id: string) => q(`select acao, usuario_id::text as quem, detalhe from distribuicao_auditoria where alvo = $1 order by criado_em, id`, [id]);
   const erroDe = (p: Promise<any>): Promise<any> => p.then(() => null, (e) => e);
@@ -374,6 +374,33 @@ descrever('regras por cidade · V3 (Postgres)', () => {
     } finally {
       if (antes === undefined) delete process.env.REGRAS_DO_SALAO;
       else process.env.REGRAS_DO_SALAO = antes;
+    }
+  });
+
+  it('o limite do vale: só com a peça ligada, em palavras de forma fixa, e a leitura vale só no dia em que foi feita', async () => {
+    const antes = process.env.LUCRO_DO_PRATO;
+    const nova = { tipo: 'vale_limite', abrangencia: 'brasil', prazoTipo: 'texto', prazoTexto: 'Taxa de até 3,6% e repasse em até 15 dias corridos', norma: 'Decreto de teste 1' };
+    try {
+      delete process.env.LUCRO_DO_PRATO;
+      expect((await regras.painel()).opcoes.tipos.some((t: any) => t.tipo === 'vale_limite')).toBe(false);
+      expect(await erroDe(regras.criar(nova, tecnico))).toBeInstanceOf(BadRequestException);
+
+      process.env.LUCRO_DO_PRATO = '1';
+      for (const errada of [{ prazoTexto: '3,6% e 15 dias' }, { folgaDias: 3 }, { prazoTipo: 'meses', prazoMeses: 12, prazoTexto: undefined }])
+        expect(await erroDe(regras.criar({ ...nova, ...errada }, tecnico))).toMatchObject({ response: { code: 'REGRA_PRAZO_INVALIDO' } });
+      const r = await regras.criar(nova, tecnico);
+      expect(r).toMatchObject({ papel: 'Vale: limite da taxa e prazo do repasse', doDia: true, esperam: 0, onde: 'Brasil', situacao: 'a_confirmar', naConta: false, valeAte: null });
+      expect(await regras.conferir(r.id, { versao: r.versao }, tecnico)).toMatchObject({ situacao: 'conferida', naConta: true, conferidaEm: regras.dia, valeAte: regras.dia });
+      expect((await regras.painel({ situacao: 'conferida' })).itens.map((i: any) => i.id)).toContain(r.id);
+
+      // Ontem não é hoje: a lista e a gaveta dizem o mesmo, e a vigilância das dependências não a cobra todo dia.
+      await q(`update vencimento_regra set conferida_em = $2::date - 1 where id = $1`, [r.id, regras.dia]);
+      expect((await regras.painel({ situacao: 'conferir_de_novo' })).itens.find((i: any) => i.id === r.id)).toMatchObject({ situacao: 'conferir_de_novo', naConta: false });
+      expect((await regras.painel({ situacao: 'conferida' })).itens.map((i: any) => i.id)).not.toContain(r.id);
+      expect((await regras.paraAsDependencias())!.some((x) => x.papel === r.papel)).toBe(false);
+    } finally {
+      if (antes === undefined) delete process.env.LUCRO_DO_PRATO;
+      else process.env.LUCRO_DO_PRATO = antes;
     }
   });
 

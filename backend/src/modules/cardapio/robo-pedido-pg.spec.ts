@@ -23,6 +23,7 @@ import { DiasEspeciaisService } from './dias-especiais.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { agoraEmSaoPaulo } from '../../common/horario-da-data';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { CIENCIA_NA_CONVERSA, CIENCIA_NO_CARDAPIO, PROVA_DO_CARDAPIO } from '../perfil-cliente/ciencia-no-pedido';
 import { emSaoPaulo } from '../../common/pedido-agendado';
 import { pedidoDaFerramenta } from '../atendente/atendente-ferramentas';
 import { RelatoriosService } from '../relatorios/relatorios.service';
@@ -55,6 +56,7 @@ const MIGRATIONS = [
   '363_robo_mudanca_do_pedido.sql', // a mudança do pedido feito (`mudanca`) e o "O robô faz mudanças simples"
   '379_horario_da_equipe.sql', // o horário da equipe (o chamado do robô fora do horário vira recado)
   '431_robo_carrinho_confirmacao.sql', // a confirmação do cliente (`confirmado_versao`), que o `select()` do carrinho lê
+  '489_cliente_aviso_perfil.sql', // a prova do aviso do perfil: a ciência no pedido (31/12/2026)
 ].map((m) => join(__dirname, '../../../../database/migrations', m));
 const SENHA = 'senha-do-robo-de-teste';
 const CELULAR = '5521987654321';
@@ -583,6 +585,74 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // com o ajuste desligado, nada pergunta
     await q(`update cardapio_config set pedido_repetido_ativo = false where tenant_id = $1`, [l.t]);
     expect((await pedir()).pedidoId).toBeTruthy();
+  });
+
+  it('a ciência no pedido: enviar pelo cardápio grava a frase que a tela mostrou; pelo WhatsApp, a frase vai no resumo só de quem não a recebeu', async () => {
+    const regra = process.env.PERFIL_SO_COM_AVISO;
+    process.env.PERFIL_SO_COM_AVISO = '1';
+    try {
+      const l = await loja();
+      const avisos = (tel: string) =>
+        q(
+          `select a.versao, a.texto, a.resposta, a.origem from cliente_aviso_perfil a join cliente c on c.id = a.cliente_id
+            where a.tenant_id = $1 and c.telefone = $2 order by a.em`,
+          [l.t, tel],
+        );
+      const [{ id: coca }] = await q(`select id from produto where tenant_id = $1 and nome = 'Coca lata'`, [l.t]);
+      let n = 3;
+      const pedir = (telefone: string, ciencia?: unknown) =>
+        cardapio.receberPedido(l.token, {
+          clientRef: `ref-${randomUUID()}`, cliente: 'Marina', telefone, tipo: 'retirada', formaPagamento: 'entrega', ciencia,
+          itens: [{ produtoId: coca, quantidade: ++n }],
+        }) as Promise<any>;
+      // O módulo "Perfil do cliente" desligado: o cardápio não diz nada, e nada se grava.
+      expect(((await cardapio.menu(l.token)) as any).loja.ciencia).toBeNull();
+      expect((await pedir('21976543210', CIENCIA_NO_CARDAPIO.versao)).pedidoId).toBeTruthy();
+      expect(await avisos('21976543210')).toEqual([]);
+
+      await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, null, 'perfil_cliente', true)`, [l.t]);
+      expect(((await cardapio.menu(l.token)) as any).loja.ciencia).toEqual(CIENCIA_NO_CARDAPIO);
+      // A página antiga (sem a frase) e uma versão inventada: o pedido entra, e nada se grava.
+      await pedir('21976543210');
+      await pedir('21976543210', '2099-01-01-pedido');
+      expect(await avisos('21976543210')).toEqual([]);
+      // A frase que o servidor mostra hoje: grava com o texto DELE; o segundo pedido não repete a linha.
+      await pedir('21976543210', CIENCIA_NO_CARDAPIO.versao);
+      await pedir('21976543210', CIENCIA_NO_CARDAPIO.versao);
+      expect(await avisos('21976543210')).toEqual([
+        { versao: CIENCIA_NO_CARDAPIO.versao, texto: PROVA_DO_CARDAPIO, resposta: 'continuou', origem: 'cardapio_pedido' },
+      ]);
+
+      // Pelo atendente: o número novo recebe a frase no resumo, e o registro grava.
+      const pelaConversa = async (tel: string, quantidade: number) => {
+        enviados.length = 0;
+        const c = await l.ctx(tel);
+        await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade });
+        await robo.mexerNosItens(c, { acao: 'fechar' });
+        await robo.definirEntrega(c, { tipo: 'retirada' });
+        await robo.definirNome(c, { nome: 'Caio' });
+        await robo.definirPagamento(c, { forma: 'Cartão na retirada' });
+        const resumo = enviados.map((e) => e.texto).join('\n');
+        expect(resumo).toContain('Confere o seu pedido');
+        expect(await l.responder('1', 'text', tel)).toBe(true);
+        expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+        return resumo;
+      };
+      expect(await pelaConversa(CELULAR, 4)).toContain(CIENCIA_NA_CONVERSA.texto);
+      const [{ telefone }] = await q(`select telefone from cliente where tenant_id = $1 and telefone <> '21976543210'`, [l.t]);
+      expect(await avisos(telefone)).toEqual([{ ...CIENCIA_NA_CONVERSA, resposta: 'continuou', origem: 'whatsapp' }]);
+      // Já recebeu (aqui ou pelo cardápio): o resumo seguinte vem sem a frase.
+      expect(await pelaConversa(CELULAR, 7)).not.toContain('fica ciente');
+      expect(await pelaConversa('21976543210', 9)).not.toContain('fica ciente');
+      expect((await avisos('21976543210')).length).toBe(1);
+      // Quem só leu o aviso de novembro (sem falar das ofertas) recebe a frase nova.
+      await q(`update cliente_aviso_perfil set versao = '2026-11-22' where tenant_id = $1 and origem = 'whatsapp'`, [l.t]);
+      expect(await pelaConversa(CELULAR, 11)).toContain(CIENCIA_NA_CONVERSA.texto);
+      expect((await avisos(telefone)).map((a: any) => a.versao)).toEqual(['2026-11-22', CIENCIA_NA_CONVERSA.versao]);
+    } finally {
+      if (regra === undefined) delete process.env.PERFIL_SO_COM_AVISO;
+      else process.env.PERFIL_SO_COM_AVISO = regra;
+    }
   });
 
   it('pedido IGUAL (robô): o resumo pergunta se são dois; o "Sim" registra; o igual que chega DEPOIS do resumo é perguntado no registrar', async () => {
