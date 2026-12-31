@@ -18,7 +18,7 @@ import {
   textoDaPerguntaDoPerfil,
 } from '../perfil-cliente/pergunta-do-perfil';
 import { clienteFoiAvisado } from '../perfil-cliente/aviso-do-perfil';
-import { apagarEsquemaDeTeste } from '../../common/corrida-de-catalogo';
+import { apagarEsquemaDeTeste, comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,6 +55,21 @@ descrever('a pergunta do perfil (Postgres)', () => {
   const ajustes = new WhatsappProvedorService(db, { registrar: async (a: any) => void auditados.push(a) } as any, {} as any, {} as any);
   const empresas: string[] = [];
   const antes = process.env.PERFIL_SO_COM_AVISO;
+  // Cada arquivo na sua transação, com a trava da empresa, e a 344 só quando falta a tabela (ERR-539).
+  const aplicar = (arq: string) =>
+    repetirNaCorridaDeCatalogo(async () => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        if (!(await migrationJaCriada(c, arq))) await c.query(comTravaDaEmpresa(semFkCompartilhada(readFileSync(join(MIGS, arq), 'utf8'))));
+        await c.query('commit');
+      } catch (e) {
+        await c.query('rollback').catch(() => {});
+        throw e;
+      } finally {
+        c.release();
+      }
+    });
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE; // como NUVEM
@@ -74,7 +89,7 @@ descrever('a pergunta do perfil (Postgres)', () => {
       '665_pergunta_do_perfil.sql',
       '665_pergunta_do_perfil.sql', // idempotente: roda de novo sem erro
     ])
-      await pool.query(semFkCompartilhada(readFileSync(join(MIGS, m), 'utf8')));
+      await aplicar(m);
     await pool.query('alter table robo_config add column if not exists conferir_entrega boolean not null default false');
   }, 60_000);
   beforeEach(() => {
