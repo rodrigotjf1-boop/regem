@@ -15,6 +15,7 @@ import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.servic
 import { ProdutoService } from '../produto/produto.service';
 import { VendasService } from '../vendas/vendas.service';
 import { CardapioService } from './cardapio.service';
+import { BEBIDA_SO_NA_LOJA_AO_ATENDENTE, BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE } from './robo-bebida';
 import { RoboPedidoService } from './robo-pedido.service';
 import { maisPedidosDoMenu } from './robo-mais-pedidos';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
@@ -1991,6 +1992,75 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       if (antesOsrm === undefined) delete process.env.OSRM_URL;
       else process.env.OSRM_URL = antesOsrm;
     }
+  });
+
+  // A BEBIDA ALCOÓLICA PELA INTERNET (AP4): o cardápio digital já sem ela, como o `menu` a entrega na loja que escolheu (provado em
+  // `bebida-do-cardapio-pg.spec.ts`). O atendente tem de saber o motivo em toda ferramenta: nunca "acabou", nunca "não achei".
+  describe('a bebida alcoólica que saiu da internet', () => {
+    const comAEscolha = async (l: Awaited<ReturnType<typeof loja>>) => {
+      const cat = (await q(`select id from categoria_produto where tenant_id = $1 and nome = 'Bebidas'`, [l.t]))[0].id;
+      const cerveja = (await q(
+        `insert into produto (tenant_id, nome, categoria_id, preco_venda, vai_para_producao, controla_estoque, disponivel_cardapio) values ($1,'Cerveja long neck',$2,12,false,false,true) returning id`,
+        [l.t, cat],
+      ))[0].id as string;
+      const deVerdade = cardapio.menu.bind(cardapio);
+      let como: 'vende' | 'fora' | 'so_retirada' = 'vende';
+      const espia = jest.spyOn(cardapio, 'menu').mockImplementation(async (...a: any[]) => {
+        const m: any = await (deVerdade as any)(...a);
+        const bebida = { aviso: 'Só para maiores de 18 anos.', soRetirada: como === 'so_retirada' };
+        const doCardapio = m.produtos.filter((p: any) => como !== 'fora' || p.id !== cerveja).map((p: any) => (p.id === cerveja ? { ...p, bebidaAlcoolica: bebida } : p));
+        return { ...m, produtos: doCardapio, robo: { ...m.robo, bebida: { como, fora: como === 'fora' ? [{ id: cerveja, nome: 'Cerveja long neck' }] : [] } } };
+      });
+      return { virou: (c: typeof como) => void (como = c), fim: () => espia.mockRestore() };
+    };
+
+    it('na loja que tirou: o motivo ao pedir, ao pedir pelo nome genérico e no pedido montado antes; o resto segue', async () => {
+      const l = await loja();
+      const b = await comAEscolha(l);
+      try {
+        const c = await l.ctx();
+        expect(((await robo.ver(c)) as any).bebidaAlcoolica).toBeUndefined();
+        await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+        let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'cerveja long neck' });
+        expect(r.pedido.itens).toHaveLength(2);
+
+        b.virou('fora');
+        const visto: any = await robo.ver(c);
+        expect(visto.bebidaAlcoolica).toContain('é vendida só na loja');
+        expect(visto.pedido.avisos).toContain(`O item 2 (Cerveja long neck) sai do pedido. ${BEBIDA_SO_NA_LOJA_AO_ATENDENTE}`);
+        expect(visto.pedido.podeRegistrar).toBe(false);
+        for (const produto of ['cerveja long neck', 'uma cerveja', 'chope'])
+          expect(await robo.mexerNosItens(c, { acao: 'adicionar', produto })).toMatchObject({ ok: false, motivo: 'bebida', mensagem: BEBIDA_SO_NA_LOJA_AO_ATENDENTE });
+        // O que não é bebida continua com a resposta de sempre.
+        expect(await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'pizza' })).toMatchObject({ ok: false, motivo: 'produto_nao_encontrado' });
+        r = await robo.mexerNosItens(c, { acao: 'remover', linha: 2 });
+        expect(r.pedido.itens).toHaveLength(1);
+        expect(r.pedido.avisos.join(' ')).not.toContain('Bebida alcoólica');
+        r = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata' });
+        expect(r.ok).not.toBe(false);
+      } finally {
+        b.fim();
+      }
+    });
+
+    it('na loja que só retira: com a entrega escolhida ela não entra; para retirar, entra', async () => {
+      const l = await loja();
+      const b = await comAEscolha(l);
+      try {
+        const c = await l.ctx();
+        b.virou('so_retirada');
+        expect(((await robo.ver(c)) as any).bebidaAlcoolica).toContain('RETIRAR');
+        await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+        await robo.mexerNosItens(c, { acao: 'fechar' });
+        await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'centro' });
+        expect(await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'cerveja long neck' })).toMatchObject({ ok: false, motivo: 'bebida', mensagem: BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE });
+        await robo.definirEntrega(c, { tipo: 'retirada' });
+        const r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'cerveja long neck' });
+        expect(r.pedido.itens.map((i: any) => i.item)).toContain('Cerveja long neck');
+      } finally {
+        b.fim();
+      }
+    });
   });
 
   // A revisão de 22/12 (ERR-1873): a rua fora do mapa com o bairro na área — a recusa da referência não grava o endereço; ela

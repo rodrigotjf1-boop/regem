@@ -12,6 +12,8 @@ export type NoLugar = { lugar: Lugar; situacao: 'aberto' | 'fechado' | 'pausado'
 export type LojaNoQuadro = {
   id: string;
   nome: string;
+  /** O relógio dela. */
+  fuso?: string | null;
   /** Pelo horário da loja: dentro dele agora? Nulo: sem horário cadastrado. */
   naHora: boolean | null;
   /** Desligado nos ajustes: ninguém olha se ela abriu. */
@@ -175,11 +177,14 @@ function avisosDe(e: Entrada, hoje: string): string[] {
   ];
 }
 
+/** O que as frases precisam saber além do achado: as lojas à vista, com o que está aberto em cada uma. */
+export const contextoDe = (e: Pick<Entrada, 'lojas' | 'contexto'>): Contexto => ({
+  ...e.contexto,
+  lojas: new Map(e.lojas.map((l) => [l.id, { nome: l.nome, abertos: vendem(l.lugares) }])),
+});
+
 export function montarQuadro(e: Entrada): Quadro {
-  const c: Contexto = {
-    ...e.contexto,
-    lojas: new Map(e.lojas.map((l) => [l.id, { nome: l.nome, abertos: vendem(l.lugares) }])),
-  };
+  const c = contextoDe(e);
   const hoje = dataNoFuso(c.agora);
   const comLoja = e.achados.filter((a) => c.lojas.has(a.lojaId));
   const grupos = new Map(agrupar(comLoja).map((g) => [g[0].id, g]));

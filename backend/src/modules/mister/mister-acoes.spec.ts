@@ -124,7 +124,13 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'pacote_cobrar',
       'pacote_avisar',
       'afastamento_anotar',
+      // A loja certa em todos os aplicativos, fase AP5 (30/12): preço e foto são do presidente, com o PIN.
+      'aplicativo_arrumar',
+      'aplicativo_acertar',
+      'cancelamento_anotar',
     ]);
+    expect(ACOES.aplicativo_acertar).toMatchObject({ id: 'aplicativo_acertar', nivel: 'pin', permissao: 'aplicativos', prazoMin: 15 });
+    for (const a of ['aplicativo_arrumar', 'cancelamento_anotar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'aplicativos', prazoMin: 10 });
     for (const a of ['pacote_mandar', 'pacote_corrigir'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'pacote_contador', prazoMin: 15 });
     for (const a of ['pacote_responder', 'pacote_cobrar', 'pacote_avisar', 'afastamento_anotar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'pacote_contador', prazoMin: 10 });
     for (const a of ['abrir_pedido_de_dados', 'abrir_caso_de_vazamento'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'dados_da_loja', prazoMin: 10 });

@@ -12,10 +12,10 @@ import { conflito, exigirLigado, linhas, naAuditoria, proibido, recusa } from '.
 export const TENTATIVAS_DO_PIN = 5;
 
 /** Em que a pessoa está usando o PIN: cada um tem o seu teto (o do dia, por pessoa, soma todos os lugares do Regem). */
-export type AlvoDoPin = 'preco' | 'foto' | 'horario' | 'pausa';
+export type AlvoDoPin = 'preco' | 'foto' | 'horario' | 'pausa' | 'bebida';
 const PEDE: Readonly<Record<AlvoDoPin, string>> = {
   preco: 'Mudar o preço no aplicativo pede o seu PIN de aprovação.', foto: 'Pôr a foto pede o seu PIN de aprovação.', horario: 'Mudar o horário da loja pede o seu PIN de aprovação.',
-  pausa: 'Pausar a loja inteira pede o seu PIN de aprovação.',
+  pausa: 'Pausar a loja inteira pede o seu PIN de aprovação.', bebida: 'Escolher o que acontece com a bebida pede o seu PIN de aprovação.',
 };
 
 const BLOQUEADO = 'O PIN foi errado 5 vezes aqui. Tente de novo amanhã.';

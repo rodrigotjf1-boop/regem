@@ -91,6 +91,9 @@ import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { MisterDadosService } from './mister-dados.service';
 import { MisterManutencaoAvisosService } from './mister-manutencao-avisos.service';
+import { MisterAplicativosService } from './mister-aplicativos.service';
+import { MisterAplicativosAvisosService } from './mister-aplicativos-avisos.service';
+import { MisterAplicativosToquesService } from './mister-aplicativos-toques.service';
 import { MisterPacoteAvisosService } from './mister-pacote-avisos.service';
 import { MisterCentralService } from './mister-central.service';
 import { MisterPacoteToquesService } from './mister-pacote-toques.service';
@@ -310,6 +313,11 @@ import { MisterModule } from './mister.module';
     MisterPacoteService,
     MisterPacoteToquesService,
     MisterPacoteAvisosService,
+    // A loja certa em todos os aplicativos, fase AP5: a consulta e as ações. O módulo delas é só da nuvem e é achado na hora.
+    MisterAplicativosService,
+    // E os botões dos avisos, e os avisos.
+    MisterAplicativosToquesService,
+    MisterAplicativosAvisosService,
     // Uma voz só (PV2c): os casos da Central de Atendimento pelo Mister, quando a empresa liga.
     MisterCentralService,
   ],

@@ -10,9 +10,8 @@ import type { AuthUser } from '../../auth/auth-user';
 import { MOTIVO_FORA_DE_VENDA } from '../../common/fora-de-venda';
 import { somarDias } from '../../common/horario-da-data';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
-import { TelemetriaExceptionFilter } from '../../common/telemetria-exception.filter';
 import { inserir } from '../compras-prontas/compras-prontas.semente.teste-spec';
-import { abrirABancada, as, DIA, DIA_DA_SEMANA, doZero, PIN, PIN_ERRADO, portasDa, SEMANA, turnosDoIfood, URL_PG, type Bancada, type Casa, type Portas } from './aplicativos.semente.teste-spec';
+import { abrirABancada, as, DIA, DIA_DA_SEMANA, doZero, pelaPorta, PIN, PIN_ERRADO, portasDa, recusaPelaPorta as recusa, SEMANA, turnosDoIfood, URL_PG, type Bancada, type Casa, type Portas } from './aplicativos.semente.teste-spec';
 import type { Quadro } from './quadro';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -21,19 +20,6 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('aplicativos-roteiro-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(180_000);
 
-/** O corpo inteiro com que uma falha sai pela porta, com a situação dela. */
-function pelaPorta(e: unknown): { status: number; corpo: any } {
-  const saiu = { status: 0, corpo: null as any };
-  const res = { headersSent: false, status: (s: number) => ((saiu.status = s), res), json: (c: any) => ((saiu.corpo = c), res), setHeader: () => undefined };
-  const host: any = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => ({ requestId: 'pedido-do-teste', url: '/x', method: 'POST' }), getResponse: () => res }) };
-  new TelemetriaExceptionFilter().catch(e, host);
-  return saiu;
-}
-const recusa = async (p: Promise<unknown>) => {
-  const e = await p.then(() => null, (x) => x);
-  if (typeof e?.getResponse !== 'function') throw e ?? new Error('não recusou');
-  return pelaPorta(e);
-};
 /** O domingo do iFood abre duas horas antes. */
 const COM_O_DOMINGO_ERRADO = turnosDoIfood(SEMANA.map((h) => (h.dia === 0 ? { ...h, abre: '09:00' } : h)));
 const PAUSADA_LA = () => [{ id: 'p1', descricao: 'Pausa', inicio: as('08:00').toISOString(), fim: as('23:00').toISOString() }];
@@ -271,6 +257,33 @@ descrever('as respostas que o roteiro de "Arrumar nos aplicativos" usa (Postgres
     const r = await p.escolhas.hojeNaoAbre(helena, loja, { id: da(q, 'loja_fechada').id, quando: 'nunca', pin: PIN }, as('11:09'));
     expect((await b.q('select horarios from cardapio_config where unidade_id = $1', [loja]))[0].horarios.find((h: any) => h.dia === DIA_DA_SEMANA)?.ativo ?? false).toBe(false);
     guardar('hoje não abre · nunca neste dia', r);
+  });
+
+  it('o gerente pede ao presidente o que só ele acerta, e o presidente vê quem pediu', async () => {
+    Object.assign(b.falsos, doZero(), { presidenteRecebe: true });
+    p = portasDa(b);
+    casa = await b.novaEmpresa({ lojas: ['Loja Norte'] });
+    loja = casa.lojas[0];
+    helena = await casa.pessoa('Helena Prado', 'presidente', { pin: true });
+    marina = await casa.pessoa('Marina Lopes', 'gerente', { unidade: loja });
+    const FOTO = 'https://static.exemplo.dev/prato.jpg';
+    await casa.produto({ nome: 'Filé à parmegiana', codigo: '30', preco: 46.9, ifood: 46.9, na99: 46.9 });
+    await casa.filasAndaram();
+    b.falsos.cardapio = { ifood: { 30: { preco: 46.9, foto: FOTO } }, '99food': { 30: { preco: 44.9, foto: FOTO } } };
+    b.falsos.turnos = COM_O_DOMINGO_ERRADO;
+    await olhar('11:06');
+    const antesDePedir = await p.quadro.ler(marina, loja, as('11:06'));
+    const pode = (q: Quadro, assunto: string) => da(q, assunto).gaveta.botoes.map((x) => x.rotulo).includes('Pedir ao presidente');
+    expect([assuntos(antesDePedir).sort(), pode(antesDePedir, 'preco'), pode(antesDePedir, 'horario')]).toEqual([['horario', 'preco'], true, true]);
+    guardar('pedir · o quadro do gerente', antesDePedir);
+    const { ids } = da(antesDePedir, 'preco');
+    const pediu = await p.escolhas.pedir(marina, loja, { ids }, as('11:07'));
+    expect(pode(pediu.quadro!, 'preco')).toBe(false);
+    guardar('pedir · feito', pediu);
+    guardar('pedir · o quadro do presidente', await p.quadro.ler(helena, loja, as('11:08')));
+    b.falsos.presidenteRecebe = false;
+    guardar('recusa · o presidente não recebe', await recusa(p.escolhas.pedir(marina, loja, { ids: da(antesDePedir, 'horario').ids }, as('11:09'))));
+    guardar('pedir · o quadro sem quem receba', await p.quadro.ler(marina, loja, as('11:09')));
   });
 
   it('nomes compridos, milhões e duas lojas', async () => {

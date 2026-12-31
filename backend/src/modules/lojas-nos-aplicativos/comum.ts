@@ -35,6 +35,8 @@ const naVez = <T>(db: DrizzleDB, chave: string, fn: (tx: any) => Promise<T>): Pr
   );
 /** O que está errado numa loja: a rotina e quem tocou no botão esperam um pelo outro. `fn` só mexe no banco, e só pelo `tx` (V136). */
 export const naVezDaLoja = <T>(db: DrizzleDB, lojaId: string, fn: (tx: any) => Promise<T>): Promise<T> => naVez(db, `lojas-nos-aplicativos:${lojaId}`, fn);
+/** O que a pessoa diz de um cancelamento: dois toques no mesmo pedido esperam um pelo outro. */
+export const naVezDoPedido = <T>(db: DrizzleDB, pedidoId: string, fn: (tx: any) => Promise<T>): Promise<T> => naVez(db, `cancelamento-para-contestar:${pedidoId}`, fn);
 /** Os ajustes da empresa. */
 export const naVezDaEmpresa = <T>(db: DrizzleDB, tenantId: string, fn: (tx: any) => Promise<T>): Promise<T> => naVez(db, `lojas-nos-aplicativos:${tenantId}`, fn);
 

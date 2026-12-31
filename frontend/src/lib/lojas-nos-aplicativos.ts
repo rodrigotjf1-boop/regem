@@ -6,7 +6,7 @@ export type Aplicativo = 'ifood' | '99food' | 'gogem' | 'regemboard';
 export type AppDeEntrega = 'ifood' | '99food';
 export type Nivel = 'toque' | 'pin' | 'portal' | 'quieto';
 export type AcaoDaLinha =
-  | 'abrir' | 'pausar' | 'religar' | 'tirar_da_tv' | 'acertar_preco' | 'por_foto' | 'de_proposito' | 'hoje_nao_abre' | 'deixar_pausado' | 'ja_mudei' | 'copiar_passos' | 'voltar_a_avisar' | 'ver_estoque';
+  | 'abrir' | 'pausar' | 'religar' | 'tirar_da_tv' | 'acertar_preco' | 'por_foto' | 'de_proposito' | 'hoje_nao_abre' | 'deixar_pausado' | 'ja_mudei' | 'copiar_passos' | 'voltar_a_avisar' | 'ver_estoque' | 'pedir';
 export type Botao = { acao: AcaoDaLinha; rotulo: string; principal?: true };
 export type Vitrine = { titulo: string; valor: string; sub: string | null };
 export type Parte = { titulo: string; pares?: [rotulo: string, valor: string][]; pontos?: string[]; passos?: string[]; texto?: string; previa?: { hoje: Vitrine[]; depois: Vitrine[] } };
@@ -80,6 +80,12 @@ export type AjustesDosAplicativos = {
   horario: boolean;
   /** Quantos vendidos no mês; 0 é "Não avisar". */
   fotoVende: number;
+  /** Centavos: de que valor em diante o cancelamento avisa. */
+  contestarDe: number;
+  /** Quantos dias antes do prazo. */
+  contestarLembrar: number;
+  /** O aviso antes de aceitar um acordo, em Atendimento. */
+  contestarAcordo: boolean;
 };
 export type AjustesLidos = { valores: AjustesDosAplicativos; deFabrica: AjustesDosAplicativos };
 
@@ -95,7 +101,7 @@ export const VEEM_OS_APLICATIVOS: readonly string[] = ['presidente', 'gerente', 
 
 /** O que a pessoa viu já não é o que está lá: o aviso diz, e a tela lê de novo. */
 export const PEDE_RELER: ReadonlySet<string> = new Set([
-  'ACHADO_NAO_ENCONTRADO', 'JA_ARRUMADO', 'MUDOU', 'UMA_DE_CADA_VEZ', 'NAO_SE_ARRUMA_AQUI', 'NAO_E_DE_UM_TOQUE', 'PRODUTO_NAO_ENCONTRADO', 'APLICATIVOS_DESLIGADO',
+  'ACHADO_NAO_ENCONTRADO', 'JA_ARRUMADO', 'MUDOU', 'UMA_DE_CADA_VEZ', 'NAO_SE_ARRUMA_AQUI', 'NAO_E_DE_UM_TOQUE', 'PRODUTO_NAO_ENCONTRADO', 'PRESIDENTE_NAO_RECEBE', 'APLICATIVOS_DESLIGADO',
 ]);
 
 // ───────────────────────────────────────────── a lista ─────────────────────────────
@@ -111,7 +117,7 @@ export const nivelDe = (n: Nivel) => NIVEIS.find((x) => x.nivel === n)!;
 export type FiltroDaLista = { nivel: Nivel | null; aplicativo: string; busca: string };
 export const SEM_FILTRO: FiltroDaLista = { nivel: null, aplicativo: '', busca: '' };
 
-const semAcento = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export const semAcento = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 /** As linhas da busca e do aplicativo: é sobre elas que cada situação conta. */
 export function filtrar(linhas: readonly LinhaDaTela[], f: Pick<FiltroDaLista, 'aplicativo' | 'busca'>): LinhaDaTela[] {
   const procura = semAcento(f.busca.trim());
@@ -162,18 +168,30 @@ export const horaDaPausa = (iso: string): string => new Date(iso).toLocaleTimeSt
 
 export const LIMITES_DO_PRECO: readonly { v: string; rotulo: string }[] = [
   { v: '0', rotulo: 'Qualquer diferença' },
-  { v: '100', rotulo: 'A partir de R$ 1,00' },
-  { v: '200', rotulo: 'A partir de R$ 2,00' },
+  { v: '100', rotulo: 'A partir de R$\u00a01,00' },
+  { v: '200', rotulo: 'A partir de R$\u00a02,00' },
 ];
 export const VENDAS_DA_FOTO: readonly { v: string; rotulo: string }[] = [
   { v: '30', rotulo: 'Vendeu 30 ou mais no mês' },
   { v: '60', rotulo: 'Vendeu 60 ou mais no mês' },
-  { v: '0', rotulo: 'Não conferir' },
+  { v: '0', rotulo: 'Não avisar' },
 ];
-const NUMEROS: readonly string[] = ['limitePreco', 'fotoVende'];
+/** Os cancelamentos para contestar, em Atendimento. */
+export const CONTESTAR_DE: readonly { v: string; rotulo: string }[] = [
+  { v: '0', rotulo: 'Qualquer valor' },
+  { v: '3000', rotulo: 'R$\u00a030,00' },
+  { v: '5000', rotulo: 'R$\u00a050,00' },
+];
+export const CONTESTAR_LEMBRAR: readonly { v: string; rotulo: string }[] = [
+  { v: '1', rotulo: 'Na véspera' },
+  { v: '2', rotulo: '2 dias antes' },
+  { v: '3', rotulo: '3 dias antes' },
+];
+const NUMEROS: readonly string[] = ['limitePreco', 'fotoVende', 'contestarDe', 'contestarLembrar'];
 /** Na tela, a escolha é texto. */
 export const ajustesNaTela = (v: AjustesDosAplicativos): Record<string, string | boolean> => ({
   lojaFechada: v.lojaFechada, semEstoque: v.semEstoque, voltou: v.voltou, limitePreco: String(v.limitePreco), horario: v.horario, fotoVende: String(v.fotoVende),
+  contestarDe: String(v.contestarDe), contestarLembrar: String(v.contestarLembrar), contestarAcordo: v.contestarAcordo,
 });
 /** Só o que mudou, no formato da porta (V16). */
 export const corpoDosAjustes = (valores: Record<string, string | number | boolean>, mudaram: readonly string[]): Partial<AjustesDosAplicativos> =>

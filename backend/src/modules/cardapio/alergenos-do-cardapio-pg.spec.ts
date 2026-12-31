@@ -145,6 +145,17 @@ descrever('alérgenos do cardápio (Postgres)', () => {
     expect(a.get(m.combo)!.contem).toEqual(['Trigo', 'Ovos']);
   });
 
+  it('o que saiu do combo para de contar: a retirada só marca a linha, e a batata sem conferência deixa de segurar o combo', async () => {
+    const m = await montar();
+    await q(`update produto_combo_item set deleted_at = now() where combo_produto_id = $1 and componente_produto_id = $2`, [m.comboComBatata, m.porcao]);
+    const a = await lerAlergenosDoCardapio(db, m.t);
+    expect(a.get(m.comboComBatata)).toMatchObject({ situacao: 'informado', faltaConferir: [] });
+    expect((await lerAlergenosDoCardapio(db, m.t, { produtoIds: [m.comboComBatata] })).get(m.comboComBatata)).toMatchObject({ situacao: 'informado', faltaConferir: [] });
+    // Sem o lanche, nem o trigo nem o amendoim dele continuam no combo.
+    await q(`update produto_combo_item set deleted_at = now() where combo_produto_id = $1 and componente_produto_id = $2`, [m.combo, m.lanche]);
+    expect((await lerAlergenosDoCardapio(db, m.t)).get(m.combo)).toMatchObject({ situacao: 'informado', contem: [], podeConter: [] });
+  });
+
   it('o cardápio online (A4, A6, A9) e a busca do robô: só o informado mostra; a frase da loja; o selo contraditório some', async () => {
     const m = await montar();
     const cardapio = new CardapioService(db, {} as any, {} as any, {} as any, new FidelidadeService(db), new CashbackService(db), { emit: () => true } as any, {} as any, { registrar: async () => undefined } as any);

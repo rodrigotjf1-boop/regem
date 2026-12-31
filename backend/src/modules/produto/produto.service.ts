@@ -50,6 +50,8 @@ import { origensForaDeVenda } from '../cardapio/opcao-fora-de-venda';
 import { ifoodPeloOrzuniLigado, precoIfoodDoPedido } from '../../common/ifood-pelo-orzuni';
 import { VERSAO_MINIMA_PRECOS_NA_99, preco99DoPedido, precosNa99Ligado } from '../../common/precos-na-99';
 import { ehServidorLocal } from '../../common/modo';
+import { lerAlcool, type Alcool } from '../../common/avisos-do-prato';
+import { respostaGravada, type RespostaDaBebida } from '../../common/bebida-pela-internet';
 import { codigosDoCadastro, mesmosCodigos, type Codigos, type CorrecaoFiscal } from '../../common/codigos-fiscais';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { AlvoIfood, RespostaEnvios, ehIdDoAlvo, enviosDoAlvo, enviosDoAlvoPelaNuvem } from '../orzuni/envios-do-alvo';
@@ -762,6 +764,62 @@ export class ProdutoService {
       detalhe: { nome: mudado.nome },
     });
     return { imagemRef: foto, mudou: true };
+  }
+
+  /**
+   * É BEBIDA ALCOÓLICA? (mig 666; Cadastros › Cardápio › "Bebida alcoólica".) A resposta vai para `bebida_alcoolica`, que a regra da internet e a
+   * via do entregador leem. A marca "contém álcool" (mig 628) anda junto só quando muda o que o prato já diz, e quem responde pelos insumos
+   * continua respondendo por eles: o "não" que um insumo desmente é recusado, como no editar. `visto` = a resposta que a tela mostrou.
+   */
+  async marcarBebida(tenantId: string, idBruto: string, resposta: RespostaDaBebida, visto: RespostaDaBebida | null, ator: Ator) {
+    const id = exigirIdDoProduto(idBruto);
+    const [avisos, porOutros, [antes]] = await Promise.all([
+      lerAlergenosDoCardapio(this.db, tenantId, { produtoIds: [id], sempre: true }),
+      this.respondePelosInsumos(tenantId, id, {}),
+      this.db
+        .select({ nome: produto.nome, alcool: produto.alcool, bebida: produto.bebidaAlcoolica })
+        .from(produto)
+        .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId), isNull(produto.deletedAt))),
+    ]);
+    if (!antes) throw new NotFoundException('Produto não encontrado');
+    const lido = avisos.get(id);
+    const de = respostaGravada(antes.bebida ?? null, lido?.alcool ?? null);
+    const mudouNoMeio = () => new ConflictException({ message: 'Alguém mudou este produto agora há pouco. Olhe de novo.', code: 'MUDOU' });
+    if (de !== visto) throw mudouNoMeio();
+    if (resposta === 'nao' && lido?.respostasDoAlcool.some((r) => r.alcool === 'sim'))
+      throw new ConflictException({
+        message: 'Um insumo deste produto está marcado com álcool. Mude em Estoque › Produtos, ou responda que é comida com álcool.',
+        code: 'ALCOOL_PELOS_INSUMOS',
+      });
+    const era = lerAlcool(antes.alcool);
+    const alcool: Alcool = resposta !== 'nao' ? (lido?.alcool === 'sim' ? era : 'sim') : !porOutros ? 'nao' : era === 'sim' ? null : era;
+    const bebida = resposta === 'tem';
+    if (antes.bebida === bebida && era === alcool) return { nome: antes.nome, resposta, mudou: false };
+    const mudado = await this.db
+      .update(produto)
+      .set({ bebidaAlcoolica: bebida, alcool, updatedAt: new Date() })
+      .where(
+        and(
+          eq(produto.id, id),
+          eq(produto.tenantId, tenantId),
+          isNull(produto.deletedAt),
+          sql`${produto.alcool} is not distinct from ${antes.alcool} and ${produto.bebidaAlcoolica} is not distinct from ${antes.bebida}`,
+        ),
+      )
+      .returning({ id: produto.id });
+    if (!mudado.length) throw mudouNoMeio();
+    void this.flash.flashProdutos([id]);
+    await this.auditoria.registrar({
+      tenantId,
+      atorId: ator.id,
+      atorPerfil: ator.perfil,
+      tipo: 'cadastro',
+      acao: 'marcou_bebida_do_produto',
+      entidadeTipo: 'produto',
+      entidadeId: id,
+      detalhe: { nome: antes.nome, de, para: resposta, ...(era !== alcool ? { alcool: { de: era, para: alcool } } : {}) },
+    });
+    return { nome: antes.nome, resposta, mudou: true };
   }
 
   /**

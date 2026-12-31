@@ -77,6 +77,12 @@ const DO_AVISO: Record<string, Area> = {
   pacote_do_mes: 'Contabilidade',
   pacote_escritorio: 'Contabilidade',
   pacote_da_loja: 'Pessoas',
+  // A loja certa em todos os aplicativos (AP5).
+  aplicativo_loja_fechada: 'Delivery e aplicativos',
+  aplicativo_produto: 'Delivery e aplicativos',
+  aplicativo_diferenca: 'Delivery e aplicativos',
+  aplicativo_contestar: 'Delivery e aplicativos',
+  bebida_pela_internet: 'Vendas e cardápio',
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',
@@ -215,6 +221,10 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   pacote_cobrar: 'Contabilidade',
   pacote_avisar: 'Contabilidade',
   afastamento_anotar: 'Pessoas',
+  // A loja certa em todos os aplicativos (AP5).
+  aplicativo_arrumar: 'Delivery e aplicativos',
+  aplicativo_acertar: 'Delivery e aplicativos',
+  cancelamento_anotar: 'Delivery e aplicativos',
   // Saúde e segurança do trabalho (SS4).
   acidente_abrir: 'Pessoas',
   acidente_anotar: 'Pessoas',

@@ -567,6 +567,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // não sabia a situação e passava à equipe o "já saiu?".
     const daConversa = [
       situacaoDeAgora,
+      // AP4: na loja que tirou a bebida da internet, a regra dela vai fora do trecho em cache (só existe depois de 17/03/2027).
+      typeof contexto?.bebidaAlcoolica === 'string' ? contexto.bebidaAlcoolica : '',
       sistemaDaConversa({
         nome: veu ? veu.nome : msg?.nome,
         veioDeAudio,

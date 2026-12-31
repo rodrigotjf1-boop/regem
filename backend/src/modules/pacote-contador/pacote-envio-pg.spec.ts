@@ -145,8 +145,8 @@ comBanco('o envio do mês (Postgres)', () => {
       expect(partes.length).toBe(11);
       expect(partes.filter((x) => x.compara).map((x) => x.parte).sort()).toEqual([...DO_FISCAL, ...DA_FOLHA].sort());
       expect(partes.filter((x) => !x.ligada).map((x) => x.parte)).toEqual(['gorjeta']);
-      for (const x of partes) expect([x.conteudo, x.linhas ?? 'v1:'].every((v) => v.startsWith('v1:'))).toBe(true);
-      expect(JSON.stringify(partes)).not.toMatch(/Helena|Igor|R\$/);
+      // Cifrado do começo ao fim: um nome em aberto traria aspas e espaço. Procurar "Igor" ali dentro reprova por sorte.
+      for (const x of partes) expect([x.conteudo, x.linhas ?? 'v1:AA=='].every((v) => /^v1:[A-Za-z0-9+/=:]+$/.test(v))).toBe(true);
     });
 
     it('os 15 arquivos: 3 se refazem na hora, os outros ficam cifrados e voltam iguais, e os da equipe vão marcados', async () => {

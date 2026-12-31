@@ -3,6 +3,7 @@ import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { TIRA_DE_VENDA } from '../seguranca-alimentos/alimentos.comum';
 import { ACOES, TEXTOS_DAS_ACOES, type AcaoDoMister, type DefinicaoDaAcao } from './mister-acoes';
 import { TEXTOS_DA_COZINHA_NO_MISTER } from './mister-acoes-cozinha';
+import { ehAcaoDosAplicativos, podeNosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
 import { ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
 import { ehAcaoDaFiscalizacao, podeNaFiscalizacao, temAFiscalizacao, TEXTOS_DA_FISCALIZACAO_NO_MISTER } from './mister-acoes-fiscalizacao';
 import { ehAcaoDoGoverno, TEXTOS_DO_GOVERNO_NO_MISTER } from './mister-acoes-governo';
@@ -56,7 +57,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador' | 'aplicativos'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   // Tirar de venda (S5) é de quem tem uma das áreas da rota da tela.
@@ -83,6 +84,8 @@ export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, 
       ? podeNaFiscalizacao(e, def.id)
       : def.permissao === 'pacote_contador'
       ? podeNoPacote(e, def.id)
+      : def.permissao === 'aplicativos'
+      ? podeNosAplicativos(e, def.id)
       : temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro)));
 
 /** Quem pode, dito na recusa: o presidente, ou o gerente com a permissão da tela. */
@@ -112,6 +115,12 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
   if (ehAcaoDoPacote(acao)) {
     if (!podeFazer(e, def)) return ehDoEnvio(acao) ? { erro: TEXTOS_DO_PACOTE_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') } : { erro: TEXTOS_DO_PACOTE_NO_MISTER.semPonto, motivo: motivoDoPerfil(QUEM_PODE_PELA_PERMISSAO) };
     if (e.nivel === 'presidente' && !e.verValores) return { erro: TEXTOS_DO_PACOTE_NO_MISTER.pinDaSessao, motivo: MOTIVO_DO_PIN };
+  }
+  // As lojas nos aplicativos (AP5): preço e foto são do presidente, e o que ele vê ali tem valor: espera o PIN da sessão.
+  if (ehAcaoDosAplicativos(acao)) {
+    const { soPresidente, semPermissao, pinDaSessao } = TEXTOS_DOS_APLICATIVOS_NO_MISTER;
+    if (!podeFazer(e, def)) return acao === 'aplicativo_acertar' ? { erro: soPresidente, motivo: motivoDoPerfil('o presidente') } : { erro: semPermissao, motivo: motivoDoPerfil(QUEM_PODE_PELA_PERMISSAO) };
+    if (e.nivel === 'presidente' && !e.verValores) return { erro: pinDaSessao, motivo: MOTIVO_DO_PIN };
   }
   if (ehAcaoDaConciliacao(acao)) {
     if (e.nivel !== 'presidente') return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };

@@ -6,6 +6,7 @@ import { CardapioService } from './cardapio.service';
 import { buscarNoCardapio, pontoDaLocalizacao, resumoDaLoja, taxaDoBairro, taxaDoEndereco } from './robo-consultas';
 import { categoriasPorPapel, procurarNoCardapio } from './robo-busca';
 import { comMaisPedidos, maisPedidosDoMenu } from './robo-mais-pedidos';
+import { bebidaNaBusca } from './robo-bebida';
 import { bandeirasDoTipo, pagamentosDoMenu } from './robo-bandeiras';
 import { formasDePagarPorTipo } from './robo-pedido';
 import { aplicarNoResumo } from './situacao-da-loja';
@@ -136,10 +137,13 @@ export class RoboConsultasController {
     const maisPedidos = this.service.maisVendidosDoRobo(token).then((v) => maisPedidosDoMenu(menu, v));
     if (!texto.trim()) return comMaisPedidos(buscarNoCardapio(menu, ''), await maisPedidos);
     const dados = await this.service.dadosDaBuscaDoRobo(token);
-    return comMaisPedidos(
+    // A bebida que saiu do cardápio digital não aparece aqui: sem o motivo, o atendente diria que a loja não tem (AP4).
+    const bebida = bebidaNaBusca(menu, texto);
+    const achados = comMaisPedidos(
       procurarNoCardapio(menu, texto, { ...dados, linkDoProduto: (id) => this.service.linkDoProduto(token, id) }),
       await maisPedidos,
     );
+    return bebida ? { ...achados, bebidaAlcoolica: bebida } : achados;
   }
 
   @Get('taxa')

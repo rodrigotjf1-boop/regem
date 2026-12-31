@@ -7,6 +7,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { hora, tempoAte, type CasoDaFila } from '@/lib/atendimento';
+import { AntesDeAceitar } from './cancelamentos/antes-de-aceitar';
 
 // A DISPUTA DO iFOOD no caso da central (Onda 1, PR 2 — protótipo aprovado em 02/11/2026). Mostra o que o iFood mandou
 // (a fala do cliente, as fotos, os itens, o prazo e o que ele faz sozinho sem resposta) e responde UMA vez: aceitar,
@@ -102,6 +103,7 @@ export function DisputaIfood({ caso: c, agora, aoMudar }: { caso: CasoDaFila; ag
       {aberta ? (
         <section className="space-y-2">
           <h4 className="font-display text-sm font-bold">Responder ao iFood</h4>
+          <AntesDeAceitar parte={d.acao !== 'CANCELLATION'} />
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
             <Button type="button" className="h-auto min-h-11 whitespace-normal bg-destructive py-2 text-white hover:bg-destructive/90" onClick={() => setAcao({ tipo: 'aceitar' })}>
               Aceitar o pedido do cliente

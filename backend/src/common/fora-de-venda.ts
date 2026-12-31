@@ -74,8 +74,8 @@ export type ProdutoForaDeVenda = { id: string; nome: string };
  * perde a ligação no produto e a guarda na origem — ou, sem ligação nenhuma, com o código PDV dele, como na venda.
  */
 const LIGACAO = sql.raw('coalesce(o.produto_ref_id, origem.produto_ref_id)');
-const COM_A_ORIGEM = sql.raw('left join opcao origem on origem.id = o.origem_opcao_id and origem.tenant_id = o.tenant_id');
-const opcaoEhOProduto = sql`(p.id = ${LIGACAO} or (${LIGACAO} is null and btrim(coalesce(o.codigo_pdv, '')) <> '' and p.codigo = btrim(o.codigo_pdv)))`;
+export const COM_A_ORIGEM = sql.raw('left join opcao origem on origem.id = o.origem_opcao_id and origem.tenant_id = o.tenant_id');
+export const opcaoEhOProduto = sql`(p.id = ${LIGACAO} or (${LIGACAO} is null and btrim(coalesce(o.codigo_pdv, '')) <> '' and p.codigo = btrim(o.codigo_pdv)))`;
 
 /**
  * Do que se quer vender, os produtos tirados de venda nesta loja (nula = em alguma): o próprio, a parte FIXA do combo (o combo dentro do

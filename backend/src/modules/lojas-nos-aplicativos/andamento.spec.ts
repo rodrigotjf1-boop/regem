@@ -11,7 +11,7 @@ const MIN = 60_000;
 let n = 0;
 const achado = (assunto: Assunto, aplicativo: Aplicativo, a: Partial<AchadoLido> = {}): AchadoLido => ({
   id: `a${++n}`, lojaId: 'l1', aplicativo, assunto, alvo: 'p1', produtoId: assunto === 'loja_fechada' ? null : 'p1', situacao: 'aberto', visto: {}, leituraEm: iso('11:08'), abertoEm: iso('11:05'),
-  quietoAte: null, quietoEm: null, mudeiEm: null, acao: null, acaoEm: null, acaoHaMs: null, resolvidoEm: null, quemDisse: { id: null, nome: null }, ...a,
+  quietoAte: null, quietoEm: null, mudeiEm: null, acao: null, acaoEm: null, acaoHaMs: null, resolvidoEm: null, quemDisse: { id: null, nome: null }, pedidoEm: null, quemPediu: { id: null, nome: null }, ...a,
 });
 const envio = (app: AppDeEntrega, oQue: 'pausa' | 'preco' | 'foto', e: Partial<EnvioLido>): [string, EnvioLido] => [chaveDoEnvio(app, 'p1', oQue), { indo: false, foi: false, em: iso('11:10'), haMs: 5_000, frase: null, ...e }];
 const envios = (...e: [string, EnvioLido][]) => new Map(e);

@@ -165,6 +165,7 @@ describe('confirmar com o código do canal — o estado do Regem vem ANTES do ca
       verificarCodigoEntrega: jest.fn(async () => ({ valid: true })),
     };
     svc.marcarEntregue = jest.fn(async () => ({}));
+    svc.auditoria = { registrar: jest.fn(async () => undefined) };
     return svc;
   }
 
@@ -187,5 +188,18 @@ describe('confirmar com o código do canal — o estado do Regem vem ANTES do ca
     await expect(svc.confirmarEntregaComCodigo('t1', 'c1', 'p1', ' 12 34 ')).resolves.toEqual({ ok: true, valid: true });
     expect(svc.ifood.verificarCodigoEntrega).toHaveBeenCalledWith({ id: 'ig' }, 'ext-1', '1234');
     expect(svc.marcarEntregue).toHaveBeenCalledWith('t1', 'c1', 'p1');
+    // A prova de quem contesta "não recebi": fica na trilha, sem o código.
+    expect(svc.auditoria.registrar).toHaveBeenCalledTimes(1);
+    const linha = svc.auditoria.registrar.mock.calls[0][0];
+    expect(linha).toMatchObject({ tenantId: 't1', atorId: 'c1', acao: 'entregue_com_codigo', entidadeTipo: 'pedido_externo', entidadeId: 'p1', detalhe: { canal: 'ifood' } });
+    expect(JSON.stringify(linha)).not.toMatch(/12 ?34/);
+  });
+
+  it('o código que o canal recusou não marca nem deixa na trilha', async () => {
+    const svc = delivery('despachado');
+    svc.ifood.verificarCodigoEntrega = jest.fn(async () => ({ valid: false }));
+    await expect(svc.confirmarEntregaComCodigo('t1', 'c1', 'p1', '1234')).resolves.toMatchObject({ ok: false, valid: false });
+    expect(svc.marcarEntregue).not.toHaveBeenCalled();
+    expect(svc.auditoria.registrar).not.toHaveBeenCalled();
   });
 });

@@ -4668,6 +4668,11 @@ const SO_NUVEM = new Set([
   'aplicativo_leitura',
   'aplicativo_ajuste',
   'aplicativo_pin',
+  // Os cancelamentos para contestar (mig 661, @cloud-only): só o que a pessoa disse de cada pedido. A lista, a prova e o prazo saem do pedido.
+  'aplicativo_contestacao',
+  // A escolha do presidente para a bebida alcoólica no cardápio digital (mig 661, @cloud-only). O cardápio digital e o atendente vivem na nuvem;
+  // a resposta "este produto é bebida alcoólica" desce pelo `produto` (mig 666), porque a via do entregador da loja precisa dela.
+  'bebida_internet',
   // Segurança dos alimentos, a equipe, os recolhidos e o caso do cliente que passou mal (fases S3 a S5, mig 637, @cloud-only): os ajustes,
   // quem mexe com a comida, o curso, o que foi mandado para Tarefas, as pias, os procedimentos assinados, a lista da Anvisa, a conferência
   // do lote e quem tirou um prato de venda. Só a nuvem grava e lê. O que a loja precisa desce pelas tabelas de sempre: a tarefa, o documento

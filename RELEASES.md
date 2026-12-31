@@ -45,6 +45,33 @@
   mandou; "faltou item" de um pedido que ainda está na loja é tratado como demora; e o link ensinado para um assunto não sai em outro. Instruções
   `.f105`: rodar a avaliação do atendente no Console depois do deploy. Sem variável, sem APK, sem modelo novo na Meta e sem custo.
 
+- **A loja certa em todos os aplicativos, fases AP3 a AP5: os cancelamentos que dá para contestar, a bebida alcoólica no cardápio digital e as
+  conversas com o Mister (31/12; migs 661, só nuvem, e 666, na nuvem e no servidor da loja) — depois do `.exe` 1.30.26; as telas e o Mister valem
+  com o deploy do merge; o "pedir documento" na via do entregador, na loja com servidor, pede o `.zip`.** Os cancelamentos e o Mister ficam desligados
+  até `LOJAS_NOS_APLICATIVOS=1` no serviço `regem-api`, a mesma chave das fases AP1 e AP2. **A bebida não tem chave: a tela e as marcas aparecem com
+  o deploy.** O único arquivo do `.exe` que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as duas tabelas novas (V21): vai junto
+  no próximo, sem pressa.
+  **Antes do merge:** a mig 661 e depois a 666 na nuvem. A conferência da 661 devolve 5 linhas, e a da 666, 1, todas com `ok = true`. Sem a 661, a
+  aba "Arrumar nos aplicativos" para de abrir: ela passa a ler três colunas novas dos achados.
+  **Cancelamentos para contestar** (Atendimento › botão "Cancelamentos para contestar"): os pedidos do iFood e da 99 cancelados sem que a loja tenha errado, na ordem do
+  prazo (7 dias no iFood, 72 horas na 99), com a prova do que o Regem gravou, hora por hora, e o texto pronto para copiar, sem nome, telefone nem
+  endereço do cliente. Quem contesta é a pessoa, no Portal: o Regem não entra lá e não manda nada. Ela anota "Já contestei", o que responderam e se o
+  dinheiro voltou. No caso de disputa, aceitar um acordo avisa que aquele cancelamento deixa de poder ser contestado. O gerente vê a loja dele, sem
+  valor em reais.
+  **Bebida alcoólica pela internet** (Cadastros › Cardápio › Bebida alcoólica): a partir de 18/03/2027, vender bebida com álcool pela internet pede
+  conferência de idade. A tela lista as bebidas, o que falta marcar e como fica em cada lugar, e o presidente escolhe, com o PIN: tirar do cardápio
+  digital, só para retirar na loja ou continuar vendendo. **Sem escolha, nada sai sozinho.** O salão, o balcão, a mesa, o totem, o iFood e a 99 não
+  mudam. Já com o deploy: a página da bebida no cardápio diz "Só para maiores de 18 anos. Pedimos documento com foto na entrega.",
+  e a via do entregador do pedido com bebida ganha "PEDIR DOCUMENTO COM FOTO. Se for menor, não entregue a bebida." (dá para desligar
+  na mesma tela). A via sem bebida sai igual à de hoje.
+  **Com o Mister:** cinco avisos, todos ligados e todos comuns (dá para desligar): a loja fechada no aplicativo na hora de estar aberta, o produto sem
+  estoque ou que voltou, o preço, a foto ou o horário diferente, o cancelamento que dá para contestar e a data da bebida. E as conversas: o que está
+  diferente, abrir, pausar e religar com um toque, preço e foto com a prévia e o PIN, e os cancelamentos. O gerente pede ao presidente o que é dele.
+  **Para começar:** (1) marcar as bebidas em "Falta marcar"; (2) o presidente escolher o que fazer com elas até 17/03/2027; (3) com a chave ligada,
+  conferir cinco cancelamentos com o Portal antes de confiar na lista.
+  Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo; a conversa com o Mister usa a chave de IA da empresa, como hoje. Com a chave
+  desligada, o Atendimento, a Gestão do catálogo e o Mister são os de sempre.
+
 - **Mister: o quadro das 17 áreas da loja, "O que ele aprendeu de mim" e os casos do Atendimento pelo Mister (30/12; mig 657, só nuvem) — depois do
   `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe:
   nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as três tabelas novas

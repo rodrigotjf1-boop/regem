@@ -1538,6 +1538,9 @@ export const produto = pgTable('produto', {
   // Contém álcool, no próprio produto (mig 628): sem ficha, é a resposta dele; com ficha, só o 'sim' soma. null = NINGUÉM DISSE, e
   // nunca "sem álcool". Quem precisa da resposta do prato lê `lerAlergenosDoCardapio` (a ficha entra na conta), não esta coluna.
   alcool: text('alcool'),
+  // É bebida alcoólica (mig 666), a resposta da pessoa: true = é; false = não é, inclusive a comida com álcool; null = NINGUÉM DISSE.
+  // Quem decide lê `lerBebidas` (`cardapio/bebida-do-cardapio.ts`), que soma a marca do prato inteiro; nunca esta coluna sozinha.
+  bebidaAlcoolica: boolean('bebida_alcoolica'),
   // Cru ou mal passado (mig 628): leva o asterisco e a frase no pé do cardápio. null = ninguém disse.
   cru: boolean('cru'),
   // O tipo da comida e o prazo do fabricante, para conferir o prazo da etiqueta (mig 628; `etiqueta-validade/prazo-da-etiqueta.ts`).
@@ -5550,6 +5553,10 @@ export const aplicativoAjuste = pgTable('aplicativo_ajuste', {
   limitePreco: integer('limite_preco').notNull().default(0), // 0 | 100 | 200 centavos
   horario: boolean('horario').notNull().default(true),
   fotoVende: smallint('foto_vende').default(30), // 30 | 60 em 30 dias; nulo = não conferir
+  // Os cancelamentos para contestar (mig 661).
+  contestarDe: integer('contestar_de').notNull().default(0), // 0 | 3000 | 5000 centavos
+  contestarLembrar: smallint('contestar_lembrar').notNull().default(1), // 1 | 2 | 3 dias antes do prazo
+  contestarAcordo: boolean('contestar_acordo').notNull().default(true),
   versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
   quemId: uuid('quem_id'),
   quemNome: text('quem_nome'),
@@ -5621,6 +5628,49 @@ export const aplicativoPin = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
+
+// ===== Cancelamentos para contestar (mig 661, @cloud-only) =====
+// Só o que a pessoa disse de cada pedido. O motivo, o prazo, a prova e o texto se calculam do que já está gravado
+// (`modules/lojas-nos-aplicativos/cancelamentos`). O que cada coluna guarda está no cabeçalho da migration.
+export const aplicativoContestacao = pgTable('aplicativo_contestacao', {
+  pedidoId: uuid('pedido_id')
+    .primaryKey()
+    .references(() => pedidoExterno.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  motivoDito: text('motivo_dito'), // logistica | naorecebeu | cliente | automatico | cinza
+  largadoEm: timestamp('largado_em', { withTimezone: true }),
+  contestadoEm: date('contestado_em'),
+  protocolo: text('protocolo'),
+  valorCentavos: integer('valor_centavos'), // o total do pedido no dia em que foi contestado
+  resposta: text('resposta'), // aceitou | nao_aceitou
+  respostaMotivo: text('resposta_motivo'),
+  respondidoEm: timestamp('respondido_em', { withTimezone: true }),
+  voltouEm: date('voltou_em'),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// ===== A bebida alcoólica pela internet (mig 661, @cloud-only) =====
+// O que a empresa escolheu para o cardápio digital a partir de 18/03/2027 (`common/bebida-pela-internet.ts`). Sem linha = ninguém escolheu.
+export const bebidaInternet = pgTable('bebida_internet', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  escolha: text('escolha').notNull(), // tirar | retirada | seguir
+  escolhidaEm: timestamp('escolhida_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
 
 // ===== Regras do salão =====
 // Migs 649 (@cloud-only) e 658 (desce à loja); protótipo `mockups/regem-salao-e-treino.html`.
