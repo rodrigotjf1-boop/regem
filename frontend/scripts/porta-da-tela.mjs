@@ -123,7 +123,7 @@ export function osModulos(...nomes) {
 export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; export const clearToken = () => {}; export const getJwt = () => null;
 export const getUnidadeAtual = () => 'loja-do-topo'; export const getToken = () => null; export const getUnidadeFixa = () => null;
 const pedir = (method) => (url, corpo) => fetch(url, { method, headers: { 'X-Unidade-Id': getUnidadeAtual() }, body: corpo && JSON.stringify(corpo) }).then((r) => r.json());
-export const api = { get: pedir('GET'), post: pedir('POST'), patch: pedir('PATCH') };`,
+export const api = { get: pedir('GET'), post: pedir('POST'), put: pedir('PUT'), del: pedir('DELETE'), patch: pedir('PATCH') };`,
   );
   writeFileSync(join(tmp, 'anexo-do-servidor.mjs'), `export const nomeDoAnexo = () => '';`);
   const { ESNext } = ts.ModuleKind;

@@ -33,7 +33,7 @@ export type EventosDaLoja = {
 };
 export const SEM_EVENTOS: EventosDaLoja = { proximos: [], passados: new Set() };
 
-type Achado = { dia: string; nome: string; tipo: Evento['tipo']; grupo: 'jogo_da_cidade' | 'jogo_do_pais' | 'feriado' };
+export type Achado = { dia: string; nome: string; tipo: Evento['tipo']; grupo: 'jogo_da_cidade' | 'jogo_do_pais' | 'feriado' };
 
 /** Os parecidos de cada um são os do mesmo grupo. Função pura. */
 export function montarEventos(achados: readonly Achado[], hoje: string): EventosDaLoja {
@@ -82,7 +82,7 @@ async function lerCalendario(db: DrizzleDB, tenantId: string, lojaId: string, de
 }
 
 /** Os jogos da base do Pulso que alcançam a loja. Pelo índice `(tipo, inicio)`; sem a base, ou sem a cidade da loja, nenhum. */
-async function lerJogos(db: DrizzleDB, tenantId: string, lojaId: string, de: string, ate: string): Promise<Achado[]> {
+export async function lerJogos(db: DrizzleDB, tenantId: string, lojaId: string, de: string, ate: string): Promise<Achado[]> {
   try {
     const { municipio, uf } = await lerCidadeDaLoja(db, tenantId, lojaId);
     // O início vem em UTC: o jogo das 21h30 cai no dia seguinte de lá. Lê um dia a mais e confere pelo dia do evento.

@@ -45,15 +45,26 @@ export function diasParaLer(o: OQueLer): string[] {
 type Onde = Pick<Loja, 'id' | 'sozinha'> | null;
 
 /**
+ * O dia de TRABALHO no lugar do dia do calendário, para quem compara uma noite com a outra (o quanto preparar): a venda feita antes da hora
+ * da virada é da véspera. Só vale para o movimento gravado no próprio dia: a baixa refeita dias depois já traz o dia certo em `data`.
+ * A resposta traz também as pontas vizinhas dos dias pedidos, em que falta um pedaço: quem lê fica só com os dias que pediu.
+ */
+export type DiaDeTrabalho = { itens: readonly string[]; fuso: string; virada: number };
+
+/**
  * As saídas nos dias pedidos, somadas por insumo e dia. Pelo índice `ix_movimento_saida_da_loja` (mig 623): só as linhas desses dias
  * são tocadas. Na empresa de uma loja só, o movimento sem loja é dela. Da empresa inteira só se lê um insumo por vez.
  */
-export function sqlDasSaidas(tenantId: string, loja: Onde, dias: readonly string[], item?: string): SQL {
+export function sqlDasSaidas(tenantId: string, loja: Onde, dias: readonly string[], item?: string, trabalho?: DiaDeTrabalho): SQL {
+  const itens = trabalho ? sql`and m.item_id = any(${listaPg(trabalho.itens)}::uuid[])` : item ? sql`and m.item_id = ${item}::uuid` : sql``;
+  const lidos = trabalho ? [...new Set(dias.flatMap((d) => [d, somarDias(d, 1)]))].sort() : dias;
+  const relogio = trabalho && sql`(m.created_at at time zone ${trabalho.fuso}::text)`;
+  const dia = trabalho ? sql`(case when ${relogio}::date = m.data and extract(hour from ${relogio}) < ${trabalho.virada}::int then m.data - 1 else m.data end) as data` : sql`m.data`;
   const naLoja = (onde: SQL) => sql`
-      select m.item_id, m.data, m.ref_tipo, m.ref_id, m.quantidade
+      select m.item_id, ${dia}, m.ref_tipo, m.ref_id, m.quantidade
         from movimento_estoque m
-       where m.tenant_id = ${tenantId}::uuid and ${onde} and m.tipo = 'saida' ${item ? sql`and m.item_id = ${item}::uuid` : sql``}
-         and m.data = any(${listaPg(dias)}::date[]) and m.ref_tipo in ('venda', 'producao', 'desperdicio')`;
+       where m.tenant_id = ${tenantId}::uuid and ${onde} and m.tipo = 'saida' ${itens}
+         and m.data = any(${listaPg(lidos)}::date[]) and m.ref_tipo in ('venda', 'producao', 'desperdicio')`;
   return sql`
     with canceladas as materialized (
       select c.id from comanda c

@@ -23,6 +23,28 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **Quanto preparar hoje, com a conta aberta e a prova de que ela erra menos: as fases QP1 e QP2 (31/12; mig 653, só nuvem) — depois do `.exe`
+  1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `QUANTO_PREPARAR=1` no serviço `regem-api`.** No servidor da loja nada disto
+  existe: nem as tabelas, nem as rotas, nem as partes novas da tela. O único arquivo de lá que mudou é a lista `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs`, com as cinco tabelas novas (V21): vai no próximo `.exe`, sem pressa. A ordem aberta pela lista é uma ordem de
+  produção como as outras, e desce à loja como elas.
+  **Antes do merge:** a mig 653 na nuvem. A conferência dela devolve 8 linhas, todas com `ok = true`.
+  Com a chave ligada, Tarefas › Pedidos de produção ganha três partes em volta das de sempre. A página continua abrindo em "Ordens".
+  **Preparo de hoje:** quanto fazer de cada item que a loja prepara, a que horas começar e o que tirar do freezer para amanhã. A conta sai da venda
+  dos mesmos dias da semana nas últimas 8 semanas, pela ficha técnica, sem feriado, festa, chuva prevista nem loja fechada; soma a folga do item e
+  tira o que já tem pronto. Cada linha abre a conta inteira, com os dias que entraram e os que ficaram de fora, e por quê. O dia em que o item acabou
+  cedo é completado pela parte do dia que costuma sair até aquela hora. Com menos de 3 dias parecidos, a tela diz "ainda não dá" e quantos faltam.
+  **As ordens com um toque:** a pessoa confere, muda a quantidade se quiser e abre todas de uma vez. Dois toques, ou duas pessoas ao mesmo tempo, dão
+  uma ordem só. Se a lista mudou desde que ela foi aberta, a de agora aparece antes de abrir. **Quem abre é sempre uma pessoa.**
+  **Previsto e real:** ontem, o erro da conta nos últimos 60 dias ao lado do erro de repetir a semana passada, os dias em que ela mais errou e o
+  acerto de cada item. O item só oferece a ordem quando a conta ganha nos 60 dias refeitos e em mais 14 dias de uso; o que perde só mostra os
+  números. Nenhuma tela diz quem errou.
+  **Ajustes** (só o presidente): a hora em que a lista fica pronta, contar com a chuva e as datas, a folga e o tamanho do pacote congelado.
+  **O que a loja precisa ter:** o item preparado ligado à ficha dele em Estoque › Produtos (campo "Feito na loja") e pelo menos 3 semanas de
+  venda. A hora de começar pede a hora de ficar pronto (dita na gaveta do item) e 3 ordens iniciadas e concluídas na tela.
+  **Com a chave desligada, nada muda.** Sem outra variável, sem APK, sem IA, sem custo fixo. Fica para depois: a sobra e o lixo (QP3, que espera o sim
+  do dono no motivo "Sobra do dia") e o aviso e a conversa pelo Mister (QP4).
+
 - **O que o Mister pode fazer sem perguntar: a pré-autorização assinada com o PIN, com limite, data para acabar e um botão de parar (fases SQ1 e SQ2
   da AG12; 31/12; mig 651, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `MISTER_AUTORIZACOES=1` no
   serviço `regem-api`.** No servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do
