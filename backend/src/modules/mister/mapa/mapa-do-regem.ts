@@ -152,6 +152,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/atendimento/{id}/instagram-comentario', marca: 'le', frase: 'instagram: comentario do caso', pessoal: true },
   { rota: 'GET /api/v1/atendimento/{id}/messenger', marca: 'le', frase: 'messenger: conversa', pessoal: true },
   { rota: 'GET /api/v1/atendimento/{id}/o-que-aconteceu', marca: 'le', frase: 'atendimento: o que aconteceu', pessoal: true },
+  { rota: 'GET /api/v1/atendimento/{id}/pedido', marca: 'le', frase: 'atendimento: o pedido ligado ao caso — as horas, o endereço, os itens, o total e a forma de pagamento', pessoal: true, valores: true },
   { rota: 'GET /api/v1/atendimento/{id}/premio-desculpas', marca: 'le', frase: 'atendimento: premio desculpas', pessoal: true },
   { rota: 'GET /api/v1/atendimento/adicionais-pix-da-loja', marca: 'interna', frase: 'atendimento loja: adicionais pix da loja' },
   { rota: 'GET /api/v1/atendimento/ajustes', marca: 'le', frase: 'atendimento: ajustes', pessoal: true },

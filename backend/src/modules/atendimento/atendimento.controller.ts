@@ -52,6 +52,7 @@ import { AjustesDaPonteService } from '../ponte-chat/ajustes-da-ponte.service';
 import { ehServidorLocal } from '../../common/modo';
 import { ChatDoCasoService } from './chat-do-caso.service';
 import { AvisarOEntregadorService } from './avisar-o-entregador.service';
+import { PedidoDoCasoService } from './pedido-do-caso.service';
 import { AvaliacaoIfoodService } from './avaliacao-ifood.service';
 import { GestorWhatsappService } from './gestor-whatsapp.service';
 import { CopilotoService } from './copiloto.service';
@@ -120,6 +121,8 @@ export class AtendimentoController {
     @Optional() private readonly retirada?: RetiradaNaoBuscadaService,
     // Os pedidos do Anota AI (mig 652): o grupo com o aviso de "ficou pronto" e a conferência do endereço.
     @Optional() private readonly anotaai?: CuidadosAnotaAiService,
+    // O painel "Pedido" do caso (a tela limpa, 30/12/2026): as horas, o endereço, os itens, o total e como o cliente paga.
+    @Optional() private readonly pedidoDoCaso?: PedidoDoCasoService,
   ) {}
 
   private devolucoesPix(): DevolucaoPixService {
@@ -206,6 +209,15 @@ export class AtendimentoController {
       });
     if (!this.desculpas) throw new ServiceUnavailableException('O Clube não está disponível agora.');
     return this.desculpas.mandar({ tenantId: user.tenantId, perfil, colaboradorId: user.colaboradorId }, id, corpo);
+  }
+
+  // O PEDIDO DO CASO (protótipo `mockups/regem-atendimento-limpo.html`): o que o painel "Pedido" da tela e do app mostram. Quem atende a fila
+  // (os quatro níveis); só leitura, na nuvem e no servidor da loja (o pedido e o caso moram nos dois).
+  @Get(':id/pedido')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
+  pedidoLigado(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    if (!this.pedidoDoCaso) throw new ServiceUnavailableException('O pedido do caso não está disponível agora.');
+    return this.pedidoDoCaso.ler(user, id);
   }
 
   // AVISAR O ENTREGADOR (mig 391): quem está com o pedido do caso, os avisos que ele recebeu (do robô e da equipe) e o que
