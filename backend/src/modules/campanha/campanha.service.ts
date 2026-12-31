@@ -48,7 +48,11 @@ import { WhatsappNumeroService } from '../whatsapp/whatsapp-numero.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { ClubeService } from '../clube/clube.service';
 import { ClubeSurpresaService } from '../clube/clube-surpresa.service';
-import { segurarPressa, textosDoModelo } from '../saude-trabalho/segurar-pressa';
+import { lerTextosDoModelo, segurarPressa, textosDoModelo } from '../saude-trabalho/segurar-pressa';
+import { SEGMENTO_DA_PROPOSTA } from '../campanhas-com-teto/campanhas.comum';
+import { segurarPelaLei } from '../campanhas-com-teto/segurar-campanha';
+import { pararSeAOfertaMudou } from '../campanhas-com-teto/parar-campanha';
+import { mesDe, podeTerSaido, POR_QUE_NAO_SAIU, TetoService, type Licenca } from '../campanhas-com-teto/teto.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Base pública p/ o link rastreado do clique (redireciona pro link real da campanha).
@@ -56,6 +60,14 @@ const PUB = (process.env.PUBLIC_API_BASE || 'https://api.dmsregem.com/api/v1').r
 
 /** Uma linha do histórico de campanhas, como a tela e o Mister leem. */
 type LinhaDoHistorico = Record<string, any> & { id: string; status: string; posicao: string };
+
+/** O que só quem cria pelo servidor informa (nunca o corpo do pedido). */
+export interface OpcoesDaCriacao {
+  /** A recusa por não caber no teto do mês diz os valores: só ao presidente. */
+  verOTeto?: boolean;
+  /** A campanha nasce de uma proposta: quem recebe e o grupo de controle já vêm escolhidos, e a proposta é marcada na mesma transação. */
+  proposta?: { publico: SQL; situacao: SQL; naTransacao(tx: any, feita: { campanhaId: string; total: number }): Promise<void> };
+}
 
 /**
  * A SITUAÇÃO de cada cliente do público (`cliente c`) numa expressão só — PROMO-R1-53 (V74), auditoria de Promoções R1b: a
@@ -98,6 +110,8 @@ export class CampanhaService {
     // O Clube (A1d, mig 477): o prêmio surpresa na campanha. O módulo do Clube é global e só da nuvem — opcional aqui.
     @Optional() private readonly clube?: ClubeService,
     @Optional() private readonly surpresa?: ClubeSurpresaService,
+    // O teto do mês (campanhas com teto, mig 650): sem ele escolhido, toda pergunta responde "pode".
+    @Optional() private readonly teto?: TetoService,
   ) {}
 
   /** O segmento "pelo perfil" (F7 parte 1): recusa fora das regras (nuvem, papel, módulo) antes de qualquer consulta. */
@@ -403,6 +417,8 @@ export class CampanhaService {
     const r: any = await this.db.execute(sql`
       select id from campanha where id = ${id} and tenant_id = ${tenantId} limit 1`);
     if (!(r.rows ?? r)[0]) throw new BadRequestException('Campanha não encontrada.');
+    // O que ela ainda guardava no teto do mês volta a caber; o que já saiu continua contado.
+    await this.teto?.soltar(tenantId, id);
     await this.db.execute(sql`delete from campanha_envio where campanha_id = ${id} and tenant_id = ${tenantId}`);
     await this.db.execute(sql`delete from campanha where id = ${id} and tenant_id = ${tenantId}`);
     return { ok: true };
@@ -604,6 +620,7 @@ export class CampanhaService {
       /** Na hora habitual de cada cliente (F7 parte 4b, mig 480) — quem chama já conferiu (`conferirEnvioHabitual`). */
       envioHabitual?: boolean;
     },
+    opcoes: OpcoesDaCriacao = {},
   ) {
     const habitual = dto.envioHabitual === true;
     const mensagem = String(dto.mensagem ?? '').trim();
@@ -723,9 +740,10 @@ export class CampanhaService {
     // Quem recebeu oferta automática no intervalo fica fora (3B) e o grupo de controle (F7 parte 3) fica fora do envio, guardado
     // com status 'controle' (nunca enviado, sem variante) para o resultado comparar quem recebeu × quem ficou de fora — do MESMO
     // público, na mesma hora. A situação de cada um sai da MESMA expressão da prévia (PROMO-R1-53). Lidos antes da transação.
-    const oferta = await this.ofertaAutomaticaRecente(tenantId);
-    const controle = await this.controleLigado(tenantId);
-    const situacao = sqlSituacaoNoPublico({ oferta, controle, aceite: habitual });
+    const daProposta = opcoes.proposta;
+    const oferta = daProposta ? null : await this.ofertaAutomaticaRecente(tenantId);
+    const controle = daProposta ? true : await this.controleLigado(tenantId);
+    const situacao = daProposta ? daProposta.situacao : sqlSituacaoNoPublico({ oferta, controle, aceite: habitual });
     // Na hora habitual (F7 parte 4b): os 7 momentos de envio de cada destinatário saem na MESMA consulta (o pico da loja
     // no começo `with`, o perfil de cada um nas junções), dentro da janela de horário da campanha — ou 8h–23h; e, por usar
     // o perfil, só o aceite de marketing CLICADO (D4/D15 — a situação 'aceite').
@@ -733,8 +751,18 @@ export class CampanhaService {
     const juntas = habitual
       ? sqlJuntasDoAlvo(limitesDoEnvio(dto.agendada ? horario.horaInicio : null, dto.agendada ? horario.horaFim : null))
       : sql``;
-    const publico = sql`from cliente c ${juntas}
+    const publico = daProposta
+      ? daProposta.publico
+      : sql`from cliente c ${juntas}
       where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, recuperacaoDias)}`;
+
+    // Com o teto do mês escolhido, o que a lei não deixa mandar para aqui: vira uma campanha segurada, com o motivo e outro texto.
+    const comTeto = (await this.teto?.emUso(tenantId)) ?? false;
+    if (comTeto && !daProposta)
+      await segurarPelaLei(
+        this.db, { tenantId, unidadeId, quemId: criadoPor, saiEm: dto.iniciaEm ? new Date(dto.iniciaEm) : this.relogio() },
+        [mensagem, dto.mensagemB, ...(await lerTextosDoModelo(this.db, tenantId, dto.templateNome, dto.templateIdioma))],
+      );
 
     // O texto que promete pressa na entrega espera o presidente (saúde e segurança, SST-13): a última recusa antes de gravar (V86).
     const publicada = await segurarPressa(this.db, { tenantId, unidadeId, onde: 'campanha', quemId: criadoPor }, [
@@ -797,6 +825,13 @@ export class CampanhaService {
         .update(campanha)
         .set({ total, status: total > 0 ? 'enviando' : 'concluida', atualizadoEm: new Date() })
         .where(and(eq(campanha.id, camp.id), eq(campanha.tenantId, tenantId)));
+      await daProposta?.naTransacao(tx, { campanhaId: camp.id, total });
+      // Por último, para segurar a linha do mês o menor tempo: a campanha só existe se o que ela vai gastar cabe no teto.
+      if (comTeto && total > 0)
+        await this.teto!.reservar(tx, {
+          tenantId, campanhaId: camp.id, mes: mesDe(dto.agendada && dto.iniciaEm && new Date(dto.iniciaEm) > this.relogio() ? new Date(dto.iniciaEm) : this.relogio()),
+          mensagens: total, cobranca: num.provedor === 'cloud' ? 'marketing' : 'nada', verOTeto: opcoes.verOTeto === true,
+        });
       return { criada: { id: camp.id as string, total, cupomCodigo: cupomPedido?.codigo ?? null } };
     });
     if (feito.criada) {
@@ -1112,6 +1147,21 @@ export class CampanhaService {
     return { ok: true, provedor: num.provedor, numero };
   }
 
+  /** Pede ao teto do mês a licença desta mensagem. Sem o teto escolhido, pode, e nada mais é lido. */
+  private async licencaDoTeto(camp: any, envioId: string, telefone: string): Promise<Licenca> {
+    const tenantId = String(camp.tenant_id);
+    if (!this.teto || !(await this.teto.emUso(tenantId))) return { pode: true };
+    // Sem saber por onde ela sai, conta como a que é cobrada: se não sair, o valor volta.
+    const num = await this.numeros.resolver(tenantId, camp.instancia_tipo === 'marketing' ? 'marketing' : 'principal').catch(() => null);
+    return this.teto.gastar(
+      {
+        tenantId, origem: 'campanha', envioId, campanhaId: String(camp.id), tipo: 'campanha', telefone, oferta: true, cobranca: num?.provedor === 'evolution' ? 'nada' : 'marketing',
+        diasEntreOfertas: camp.segmento === SEGMENTO_DA_PROPOSTA ? await this.intervaloOfertas(tenantId) : null,
+      },
+      this.relogio(),
+    );
+  }
+
   // Worker: a cada tick, envia 1 mensagem por campanha PRONTA (pacing por intervalo_seg),
   // respeitando janela de agendamento + tetos dia/semana/mês. Só na nuvem; nunca sobrepõe.
   //
@@ -1127,7 +1177,7 @@ export class CampanhaService {
     this.rodando = true;
     try {
       const prontas: any = await this.db.execute(sql`
-        select id, tenant_id, mensagem, mensagem_b, link, imagem_ref, intervalo_seg, teto_dia,
+        select id, tenant_id, segmento, mensagem, mensagem_b, link, imagem_ref, intervalo_seg, teto_dia,
                teto_semana, teto_mes, instancia_tipo, agendada, dias_semana, hora_inicio, hora_fim,
                inicia_em, termina_em, template_nome, template_idioma, template_vars, cupom_codigo, clube_premio_id,
                (to_jsonb(campanha) ->> 'envio_habitual') = 'true' as envio_habitual
@@ -1166,8 +1216,11 @@ export class CampanhaService {
             .update(campanha)
             .set({ status: 'concluida', atualizadoEm: new Date() })
             .where(eq(campanha.id, camp.id));
+          await this.teto?.soltar(String(camp.tenant_id), String(camp.id));
           continue;
         }
+        // A da proposta anuncia um prato e um preço: se a loja já não vende assim, ela para aqui, antes da mensagem.
+        if (camp.segmento === SEGMENTO_DA_PROPOSTA && (await pararSeAOfertaMudou(this.db, this.teto, String(camp.tenant_id), String(camp.id)))) continue;
         const tel = String(envio.telefone).replace(/\D/g, '');
         // Reverifica o opt-out no MOMENTO do envio: o cliente pode ter saído DEPOIS da
         // criação da campanha. Sem isso, o envio pendente ainda seria disparado.
@@ -1184,6 +1237,16 @@ export class CampanhaService {
             .update(campanhaEnvio)
             .set({ status: 'excluido', erro: 'recebeu uma oferta automática no intervalo das Automáticas' })
             .where(eq(campanhaEnvio.id, envio.id));
+          continue;
+        }
+        // O teto do mês e as 2 ofertas por pessoa: quem já recebeu sai da fila; sem lugar no teto, ela espera sem perder a vez.
+        const licenca = await this.licencaDoTeto(camp, String(envio.id), tel);
+        if (!licenca.pode) {
+          if (licenca.motivo !== 'teto')
+            await this.db
+              .update(campanhaEnvio)
+              .set({ status: 'excluido', erro: POR_QUE_NAO_SAIU[licenca.motivo] })
+              .where(eq(campanhaEnvio.id, envio.id));
           continue;
         }
         const numero = tel.length === 10 || tel.length === 11 ? '55' + tel : tel;
@@ -1227,6 +1290,7 @@ export class CampanhaService {
             .update(campanhaEnvio)
             .set({ status: 'falha', erro: String(e?.message ?? e).slice(0, 300), enviadoEm: new Date() })
             .where(eq(campanhaEnvio.id, envio.id));
+          if (!podeTerSaido(e)) await this.teto?.devolver(String(camp.tenant_id), 'campanha', String(envio.id));
           await this.db.execute(sql`update campanha set falhas = falhas + 1, atualizado_em = now() where id = ${camp.id}`);
         }
       }

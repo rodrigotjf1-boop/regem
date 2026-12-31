@@ -33,6 +33,35 @@
   **Pela nuvem, sem a loja instalar nada:** "manda de novo" devolve o mesmo código do Pix; desistir cancela o código na hora; o atendente sabe do Pix que
   mandou; "faltou item" de um pedido que ainda está na loja é tratado como demora; e o link ensinado para um assunto não sai em outro. Instruções
   `.f105`: rodar a avaliação do atendente no Console depois do deploy. Sem variável, sem APK, sem modelo novo na Meta e sem custo.
+- **Campanhas com teto, fases CV1 a CV3: o teto do mês com tudo dentro, a proposta da semana, o que a lei não deixa mandar e o resultado somado
+  (30/12; mig 650, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `CAMPANHAS_COM_TETO=1` no serviço
+  `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único
+  arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo `.exe`, sem
+  pressa.
+  **Antes do merge:** a mig 650 na nuvem. A conferência dela devolve 9 linhas, todas com `ok = true`.
+  Com ela ligada, Delivery › Marketing ganha duas abas. Em **Propostas**: o que pede você, o teto do mês (o que já saiu, o marcado e o que ainda
+  cabe, com as campanhas, o aniversário, "sentimos sua falta" e o cashback na mesma conta), por que agora, e a lista das campanhas. O Regem olha a
+  venda, o estoque e as datas todo dia e propõe no máximo uma por semana (duas, se o presidente quiser): a gaveta mostra o motivo em números, o texto,
+  quem recebe e quem fica de fora e por quê, quanto custa, quanto sobra de um pedido e com quantos pedidos a mais ela se paga. **Nada sai sem o
+  presidente escrever "enviar" com o número e pôr o PIN de aprovação**, e a lista de quem recebe é refeita na hora: quem pediu para sair no meio
+  tempo não recebe, e cada pessoa recebe no máximo 2 ofertas por mês. Em **Resultados**: quem recebeu contra quem ficou sem receber, o que sobrou já
+  sem o custo das mensagens, as campanhas somadas ("é só uma pista" enquanto o número é pequeno) e o anúncio pago, só lido do resumo do Liame.
+  **O preço da mensagem é o que a loja cobra:** se o prato mudar de preço, pausar ou sair do cardápio digital, a tela diz o que mudou, com o toque
+  "Usar R$ X no texto"; o "enviar" é recusado antes do PIN; e a que já estava marcada não sai: fica na lista como "Não saiu", com o porquê, e o lugar
+  dela no teto volta.
+  **O teto nunca é passado:** a mensagem só sai se couber, e a mesma instrução confere e reserva. Chegou, a campanha espera até o dia 1º e a
+  automática não sai; a tela mostra uma faixa, e o Mister avisa o presidente (aviso novo "O teto das campanhas chegou", comum, ligado de fábrica e sem
+  valor).
+  **O que a lei não deixa** (sorteio sem autorização, "atrasou, é grátis", prêmio por avaliação, bebida sem dizer que é para maiores e "só hoje" quando
+  a oferta continua) fica segurado por regra fixa, com a norma, o motivo e um texto que dá para mandar, também na aba Campanhas. Bebida só vai a quem
+  disse ter 18 anos ou mais.
+  O gerente vê as propostas e os resultados da loja dele sem nenhum valor em reais, e pede ao presidente.
+  **Para começar:** (1) o presidente escolhe o teto em Delivery › Marketing › Propostas, com o PIN; (2) pela API oficial, tocar em "Pedir a aprovação"
+  uma vez: é um modelo NOVO na Meta, `oferta_da_loja`, de marketing (pela conexão por QR Code não precisa); (3) com `LUCRO_DO_PRATO=1`, a proposta
+  mostra quanto sobra de um pedido; sem ele, ela diz que ainda não sabe; (4) o anúncio pago aparece com o Liame ligado e a permissão do resumo de
+  marketing dada.
+  **Sem teto escolhido, nada muda** nas campanhas nem nas automáticas; com a chave desligada, a página é a de sempre. Sem outra variável, sem APK, sem
+  IA, sem chamada nova à Meta ou ao Google para anúncio, e sem custo fixo.
 
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a

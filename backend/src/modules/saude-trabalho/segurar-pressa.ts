@@ -94,12 +94,17 @@ async function recusar(db: DrizzleDB, { tenantId, unidadeId, onde, quemId }: Lug
   );
 }
 
+/** Os textos do modelo da campanha para esta peça. Sem ela ligada, nada é lido. */
+export async function textosDoModelo(db: DrizzleDB, tenantId: string, nome: string | null | undefined, idioma: string | null | undefined): Promise<Array<string | null>> {
+  return saudeESegurancaDisponivel() ? lerTextosDoModelo(db, tenantId, nome, idioma) : [];
+}
+
 /**
  * O que o cliente lê no modelo do WhatsApp da campanha, que mora em outra tabela: o cabeçalho, o corpo, o rodapé, a frase da oferta, os botões e
- * os cartões. Sem a peça ligada, nada é lido.
+ * os cartões.
  */
-export async function textosDoModelo(db: DrizzleDB, tenantId: string, nome: string | null | undefined, idioma: string | null | undefined): Promise<Array<string | null>> {
-  if (!nome || !saudeESegurancaDisponivel()) return [];
+export async function lerTextosDoModelo(db: DrizzleDB, tenantId: string, nome: string | null | undefined, idioma: string | null | undefined): Promise<Array<string | null>> {
+  if (!nome) return [];
   const [l] = linhas(
     await db.execute(sql`
       select to_jsonb(m) as m from whatsapp_template m where m.tenant_id = ${tenantId}::uuid and m.nome = ${nome} order by (m.idioma = ${idioma || 'pt_BR'}) desc, m.idioma limit 1`),

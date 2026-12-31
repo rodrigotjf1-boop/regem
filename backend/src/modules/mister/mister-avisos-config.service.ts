@@ -16,6 +16,8 @@ import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { ehAvisoDaAgenda } from './mister-avisos-agenda';
 import { caixa90DiasLigado } from '../../common/caixa-90-dias';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
+import { campanhasComTeto } from '../../common/campanhas-com-teto';
+import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
@@ -146,6 +148,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDaAgenda(t.tipo) || agendaObrigacoesLigada()) &&
           // Caixa dos próximos dias (CX2): só com `CAIXA_90_DIAS` ligada.
           (!ehAvisoDoCaixa(t.tipo) || caixa90DiasLigado()) &&
+          // Campanhas com teto (CV1): só com `CAMPANHAS_COM_TETO` ligada.
+          (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
           (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()) &&
           // Saúde e segurança (SS1): só com `SAUDE_E_SEGURANCA` ligada.
