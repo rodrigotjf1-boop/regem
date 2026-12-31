@@ -36,7 +36,10 @@ import {
   horarioComOPeriodoDoCliente,
   horarioDaOpcaoEscolhida,
   modeloDoAtendente,
+  MUDAM_O_PEDIDO_EM_MONTAGEM,
+  numeroDeOutroMenu,
   opcaoEscolhidaDoMenu,
+  opcoesDoPasso,
   perguntaDoAudio,
   perguntaDoNumeroDoMenu,
   perguntaDoTexto,
@@ -45,7 +48,10 @@ import {
   porOLinkDeAcompanhar,
   prepararResposta,
   pedidoDoChatParaAIa,
+  RECUSA_DE_QUEM_SO_CONFIRMOU,
+  respostaNaMemoria,
   resumoDoCliente,
+  soConfirmouOResumo,
   linkDeOutroLugar,
   temLinkInventado,
   trocarLinkInventado,
@@ -545,7 +551,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // link (A11) e o menu de uma opção que sobrou do anterior sai (A8).
     const escolhida = veioDeAudio ? null : opcaoEscolhidaDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // O "Pode registrar" (ou "sim", "1") com a conferência da MUDANÇA aberta é o "Pode alterar" (C7 da avaliação, 02/12/2026).
-    const dicaDaMudanca = veioDeAudio ? '' : dicaDaConfirmacaoDaMudanca(lida.pergunta, contexto);
+    // O número que escolhe a opção de OUTRO menu não é o sim da mudança (ERR-2158).
+    const dicaDaMudanca = veioDeAudio ? '' : dicaDaConfirmacaoDaMudanca(escolhida ?? lida.pergunta, contexto);
     // O "Pode registrar" num menu de Sim ou Não do atendente é o sim (C11 da 14ª rodada, 04/12/2026). A conferência da mudança tem a dela.
     const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // O papo fora do assunto: as anteriores seguidas chegaram a limite − 1 — se esta também for, a despedida (verdadeira).
@@ -557,6 +564,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const perguntaDaIa = opcaoDoNumero ? [...(opcoes.antes ?? []), opcaoDoNumero].join('\n') : pergunta;
     const comDica = cobrir(dicas ? `${perguntaDaIa}\n${dicas}` : perguntaDaIa);
     const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
+    // ERR-2158: o "1" anotado como o "Pode registrar" era a escolha de outro menu — a anotação sai antes de a IA ler o pedido.
+    const eraDeOutroMenu = !veioDeAudio && contexto?.pedido?.proximo?.confirmado === true && numeroDeOutroMenu(lida.pergunta, escolhida);
+    if (eraDeOutroMenu) await this.ferramentas.naoEraConfirmacao(tenantId, String(msg.de ?? ''));
+    // …e a mensagem que só confirma o resumo não muda o pedido: até o `registrar_pedido`, a ferramenta que o mudaria não roda.
+    let soConfirmou = !eraDeOutroMenu && !veioDeAudio && !opcoes.antes?.length && soConfirmouOResumo(opcaoDoNumero ?? lida.pergunta, contexto, vezes[vezes.length - 1]);
 
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
     const emCurso = !!contexto?.emCurso;
@@ -587,12 +599,14 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A2 (medido em 29/11: 5 de 7 respostas começavam por ele, 2,5 a 5,3 s cada): o ver_pedido devolve exatamente o contexto lido
     // no começo desta resposta (a mesma consulta) enquanto nada mudou o pedido. Depois de uma ação (mexer, definir, registrar,
     // cancelar) ou de o cliente escrever no meio, ele consulta de novo.
-    let contextoVale = contexto != null && !chamado;
+    let contextoVale = contexto != null && !chamado && !eraDeOutroMenu;
     // Q3 (o jeito, 02/12/2026): o que o Regem JÁ MANDOU ao cliente nesta resposta (o resumo, o registro, a conferência ou o
     // feito da mudança, o Pix) — a resposta da IA perde o que só repete isso, e pode não sair nada.
     const mandados: string[] = [];
     const mandadoNaChegada = textoQueOSistemaMandou(resumoDaChegada?.dados);
     if (mandadoNaChegada) mandados.push(mandadoNaChegada);
+    // Os botões que foram na última mensagem do passo (ERR-2158): vão à memória, para o número seguinte achar a opção que o cliente viu.
+    let botoesDoPasso = opcoesDoPasso(resumoDaChegada?.dados);
     // A9 da 9ª rodada (ERR-1252): o link do cardápio que uma ferramenta devolveu NESTA resposta — o do cliente (link_personalizado)
     // vale mais que o da loja (consultar_loja). Se a resposta anunciar o link sem o endereço, ele vai junto (`porOLinkAnunciado`).
     let linkDaVez: string | null = null;
@@ -615,6 +629,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       // A equipe já foi chamada nesta resposta: a IA recebe o mesmo retorno. Uma segunda chamada acharia a conversa "já com a
       // equipe" e o chat do iFood, o da 99 e o Direct calariam a resposta que ainda vai sair (V83).
       if (nome === 'chamar_atendente' && chamado?.ok) return chamado;
+      if (soConfirmou && MUDAM_O_PEDIDO_EM_MONTAGEM.has(nome)) {
+        this.logger.warn(`${nome} não rodou: a mensagem do cliente só confirmou o resumo`);
+        return { ok: true, dados: { ...RECUSA_DE_QUEM_SO_CONFIRMOU } };
+      }
+      if (nome === 'registrar_pedido') soConfirmou = false;
       if (!SO_LEEM.has(nome)) contextoVale = false;
       // O horário: como o Regem ofereceu, quando escolhido pelo número (B11 da 10ª rodada), e com o período que o cliente disse (B11 da 14ª).
       // A localização que o cliente acabou de mandar vai à taxa e ao endereço mesmo quando a IA não a repassa (ERR-1894).
@@ -624,7 +643,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
           : comALocalizacaoDoCliente(nome, entrada, pergunta);
       const feito = await this.ferramentas.executar(nome, daVez, c);
       const mandado = textoQueOSistemaMandou(feito?.dados);
-      if (mandado) mandados.push(mandado);
+      if (mandado) {
+        mandados.push(mandado);
+        botoesDoPasso = opcoesDoPasso(feito?.dados);
+      }
       for (const p of paginasDosLinks(feito?.dados)) linksDoRegem.add(p);
       osDados.aoUsar(nome, feito);
       const dados: any = feito?.ok ? feito.dados : null;
@@ -675,6 +697,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
             chegou: () => {
               const c2 = tirarOQueChegou(msg.tenantId, msg.de);
               if (c2) contextoVale = false; // um "sim" no meio pode ter anotado a confirmação: o pedido se lê de novo
+              if (c2) soConfirmou = false; // …e o que chegou pode pedir mudança
               return c2;
             },
           }
@@ -902,8 +925,14 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       assunto,
     };
     // A memória guarda o que o cliente VIU da IA (a frase que repetia o passo nunca saiu). Sem texto, "👆" — a mensagem do passo,
-    // logo acima, foi a resposta (a vez sem resposta sumiria da memória, e com ela a fala do cliente).
-    if (!falha) await this.memoria.guardar(tenantId, conversa, { pergunta: perguntaDaVez, resposta: soOPasso ? '👆' : respostaDaIa, consultas: osDados.naMemoria(consultas) }, trilha);
+    // logo acima, foi a resposta (a vez sem resposta sumiria da memória, e com ela a fala do cliente) —, com os botões que foram nela.
+    if (!falha)
+      await this.memoria.guardar(
+        tenantId,
+        conversa,
+        { pergunta: perguntaDaVez, resposta: respostaNaMemoria(respostaDaIa, soOPasso, botoesDoPasso), consultas: osDados.naMemoria(consultas) },
+        trilha,
+      );
     this.logger.log(
       `resposta em ${(trilha.ms / 1000).toFixed(1)} s (empresa ${tenantId.slice(0, 8)}; instruções ${msInstrucoes} ms, contexto ${msContexto} ms` +
         `${trilha.msAudio != null ? `, áudio ${trilha.msAudio} ms` : ''}; IA ${trilha.chamadas}× [${trilha.msDaIa.join(', ')}] ms, cache lido ${trilha.tokensCacheLeitura}/${trilha.tokensEntrada + trilha.tokensCacheEscrita + trilha.tokensCacheLeitura} tokens` +

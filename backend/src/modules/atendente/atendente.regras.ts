@@ -2,7 +2,7 @@ import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, eh
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
 import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
 import { semMarcas } from '../../common/texto-de-fora';
-import { ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
+import { confirmaDepoisDeEntender, ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
 import { partirAReacao, separarCardapio, separarLocal, separarPrint } from '../whatsapp/formato-da-resposta';
 import type { MarcaDoAssunto } from './fora-do-assunto';
 
@@ -467,6 +467,32 @@ function escolhaNoFim(texto: string): { n: string; trecho: string } | null {
   return { n: m[1], trecho: (frases[frases.length - 1] ?? texto.trim()).slice(0, 60) };
 }
 
+/**
+ * A RESPOSTA NA MEMÓRIA, COM OS BOTÕES DO PASSO (B1 da rodada das 19h37 de 31/12/2026 — ERR-2158): o cliente escolheu o troco para
+ * R$ 100, o Regem mandou o resumo com "1) Pode registrar 2) Pôr observação 3) Quero mudar algo", e o "1" dele virou troco para R$ 50. A
+ * memória guardava só "👆" no lugar do resumo, sem os botões: a última lista que a IA conhecia era a do troco ("R$ 50 | R$ 100 | …").
+ * Os botões que o cliente VIU por último vão junto, na linha OPCOES — o número seguinte acha a opção certa (`dicaDoNumeroDoMenu`). Com
+ * opções da própria IA depois do passo (a conversa por áudio), valem as dela.
+ */
+const MENU_DO_PASSO = /(?:^|\n)👆\n[ \t]*OP[CÇ][OÕ]ES[ \t]*:/i;
+export function respostaNaMemoria(resposta: string, soOPasso: boolean, opcoesDoPasso: readonly string[]): string {
+  const texto = soOPasso ? '' : String(resposta ?? '').trim();
+  if (!opcoesDoPasso.length || opcoesDaLinhaOpcoes(texto).length) return soOPasso ? '👆' : resposta;
+  return [texto, `👆\nOPCOES: ${opcoesDoPasso.join(' | ')}`].filter(Boolean).join('\n\n');
+}
+
+/**
+ * O NÚMERO QUE RESPONDE A OUTRO MENU (ERR-2158, o vizinho): o Regem anota o "1" que chega depois do resumo como o "Pode registrar" dele. Se
+ * entre os dois o atendente perguntou outra coisa ("O que quer mudar? 1) Os itens 2) O endereço"), o "1" é a escolha DESSE menu. True =
+ * a confirmação anotada por esta mensagem não vale. Quem escreve que é para registrar confirma, com qualquer número junto.
+ */
+export function numeroDeOutroMenu(texto: unknown, escolhida: string | null): boolean {
+  if (!escolhida || ehConfirmacaoDoResumo(escolhida)) return false;
+  const t = String(texto ?? '');
+  if (/registr|confirm/i.test(t)) return false;
+  return t.split('\n').some((l) => ehConfirmacaoDoResumo(l));
+}
+
 /** Os títulos da linha `OPCOES: a | b | c` da resposta do atendente (a última linha OPCOES vale), como saíram no menu. */
 function opcoesDaLinhaOpcoes(resposta: unknown): string[] {
   const linhas = String(resposta ?? '').split('\n').filter((l) => /^[ \t]*OP[CÇ][OÕ]ES[ \t]*:/i.test(l));
@@ -488,6 +514,8 @@ function opcoesDaLinhaOpcoes(resposta: unknown): string[] {
  */
 export function tirarMenuRepetido(texto: string, ultima: VezDaConversa | undefined, agora: Date = new Date()): string {
   if (!ultima?.em || agora.getTime() - ultima.em.getTime() > MENU_VALE_MIN * 60_000) return texto;
+  // O menu do passo foi na mensagem do Regem (`respostaNaMemoria`): quem perguntou outra coisa recebe os botões de novo junto da resposta.
+  if (MENU_DO_PASSO.test(String(ultima.resposta ?? ''))) return texto;
   const chave = (ops: string[]) =>
     [...new Set(ops.map((o) => o.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()))].sort().join('|');
   const antes = opcoesDaLinhaOpcoes(ultima.resposta);
@@ -634,9 +662,10 @@ const DISSE_SEM_CONFERIR = /(?<!\p{L})n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dit
 /**
  * "Afirmei que é pago na entrega sem ter conferido", "eu falei em taxas de R$ 6,00 a R$ 11,00 sem ter consultado" (C2 da 2ª rodada da
  * .f103 e a loja em 28/12/2026 — ERR-2112): só em primeira pessoa — "o entregador disse que confirmou" é informação e fica.
+ * + "eu tinha falado em prazo sem ter a informação certa" (E9 da rodada das 19h37 de 31/12/2026).
  */
 const FALEI_SEM_CONFERIR =
-  /(?<!\p{L})(?:eu\s+(?:te\s+|lhe\s+|j[aá]\s+)?(?:disse|passei)|(?:eu\s+)?(?:falei|afirmei|informei|respondi))(?!\p{L})[^.!?:\n]{0,140}?(?<!\p{L})sem\s+(?:ter\s+|antes\s+)?(?:confer|consult|verific|confirm)\p{L}*/iu;
+  /(?<!\p{L})(?:eu\s+(?:te\s+|lhe\s+|j[aá]\s+)?(?:disse|passei)|(?:eu\s+)?(?:falei|afirmei|informei|respondi)|eu\s+(?:tinha|havia)\s+(?:te\s+)?(?:dito|falado|passado|informado|afirmado|respondido))(?!\p{L})[^.!?:\n]{0,140}?(?<!\p{L})sem\s+(?:(?:ter\s+|antes\s+)?(?:confer|consult|verific|confirm)\p{L}*|ter\s+(?:a\s+|essa\s+|esta\s+)?(?:informa[cç][aã]o|certeza|confirma[cç][aã]o)(?:\s+certa)?)/iu;
 /** "Antes eu disse que tinha conferido, mas a conferência só foi feita agora" (E9 da mesma rodada). */
 const DISSE_QUE_CONFERIU = /(?<!\p{L})(?:eu\s+disse|falei|afirmei|informei)\s+que\s+(?:j[aá]\s+)?(?:tinha|havia)\s+(?:confer|consult|verific|confirm)\p{L}*/iu;
 /** A correção com o valor (ou a hora) certo no lugar ("o certo é R$ 38,90", "na verdade é até as 20h10") — essa fica. */
@@ -852,6 +881,9 @@ const FALAS_DE_BASTIDOR: readonly RegExp[] = [
   // C16 da 22ª rodada (05/12/2026 — ERR-1444): a IA repetiu ao cliente a ordem que recebeu — "…então não prometa que vai receber um
   // aviso por aqui". "Não prometa" é sempre a instrução falando com a IA; ao cliente, nunca.
   /(?<!\p{L})n[aã]o\s+prometa(?!\p{L})/iu,
+  // G3 da rodada das 19h37 de 31/12/2026: "não sei o primeiro nome com certeza, então vou usar a marca do sistema" — a marca é do véu
+  // (o nome escondido da IA no chat do iFood e da 99); ao cliente, nunca.
+  /(?<!\p{L})marca\s+do\s+sistema(?!\p{L})/iu,
 ];
 export function ehFalaDeBastidor(frase: string): boolean {
   return FALAS_DE_BASTIDOR.some((r) => r.test(frase));
@@ -886,6 +918,24 @@ const palavrasDe = (s: string) =>
       .match(/[\p{L}\p{N}]{3,}/gu) ?? [],
   );
 /**
+ * A VERSÃO CORRIGIDA NA LINHA DO MARCADOR (G3 da rodada das 19h37 de 31/12/2026 — ERR-2105 de novo): "Que bom que ajudou! … Bom jantar,
+ * Ana!\nCorreção: que bom que ajudou! … Bom jantar!" — a resposta inteira duas vezes na mesma mensagem, sem linha em branco no meio. Só
+ * quando uma é a outra reescrita (metade das palavras de cada uma está na outra): "A taxa é R$ 5,00 e chega em 40 minutos. Correção: a
+ * taxa é R$ 6,00" fica como veio, senão o tempo se perderia.
+ */
+const VERSAO_CORRIGIDA =
+  /^\s*(?:corre[cç][aã]o|corrijo|corrigindo|refazendo|reescrevendo|reescrevo|(?:vers[aã]o|mensagem|resposta)\s+(?:corrigida|final|revisada))\s*:\s*(?=\S)/iu;
+function aVersaoCorrigida(linhas: string[]): string | null {
+  const i = linhas.map((l, j) => (j > 0 && VERSAO_CORRIGIDA.test(l) ? j : -1)).reduce((a, b) => Math.max(a, b), -1);
+  if (i < 0) return null;
+  const depois = [linhas[i].replace(VERSAO_CORRIGIDA, ''), ...linhas.slice(i + 1)].join('\n').trim();
+  const [antes, nova] = [palavrasDe(linhas.slice(0, i).join(' ')), palavrasDe(depois)];
+  const emComum = [...nova].filter((p) => antes.has(p)).length;
+  if (!emComum || emComum < nova.size / 2 || emComum < antes.size / 2) return null;
+  return comMaiuscula(depois);
+}
+
+/**
  * O RASCUNHO ESCRITO AO CLIENTE (D9 da rodada da .f103, 30/12/2026 — ERR-2105): ao elogio, a IA prometeu avisar a cozinha, percebeu que não
  * podia, escreveu "Hmm, espera: não posso prometer… Corrijo:…" e a resposta inteira de novo — tudo na mesma mensagem. Quando a
  * resposta se interrompe e o que vem depois REPETE o que veio antes (pelo menos metade das palavras), só a versão final sai, com a
@@ -895,6 +945,8 @@ export function tirarORascunho(texto: string): string {
   const t = String(texto ?? '');
   const linhas = t.split('\n');
   const controle = (l: string) => OPC.test(l) || REA.test(l);
+  const corrigida = aVersaoCorrigida(linhas.filter((l) => !controle(l)));
+  if (corrigida) return [...linhas.filter((l) => REA.test(l)), corrigida, ...linhas.filter((l) => OPC.test(l))].join('\n');
   const blocos = linhas
     .filter((l) => !controle(l))
     .join('\n')
@@ -1197,6 +1249,35 @@ const BOTAO_DE_DEVOLVER =
 export function textoQueOSistemaMandou(dados: any): string | null {
   const t = typeof dados?.jaMandou === 'string' ? dados.jaMandou : typeof dados?.pedido?.jaMandou === 'string' ? dados.pedido.jaMandou : '';
   return t.trim() ? t : null;
+}
+
+/** Os botões que foram NA mensagem do passo (o `proximo` que acompanha o `jaMandou`); nenhum = a mensagem não tinha menu. */
+export function opcoesDoPasso(dados: any): string[] {
+  const de = typeof dados?.jaMandou === 'string' ? dados : typeof dados?.pedido?.jaMandou === 'string' ? dados.pedido : null;
+  const ops = de?.proximo?.opcoes;
+  if (!Array.isArray(ops)) return [];
+  return ops
+    .map((o: unknown) => String(o ?? '').replace(/[|\n]+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(0, 10);
+}
+
+/**
+ * O CLIENTE SÓ CONFIRMOU (ERR-2158): a última mensagem que ele viu foi o resumo, ele confirmou esta versão e não disse mais nada. Nesta
+ * resposta, nenhuma ferramenta muda o pedido antes do `registrar_pedido` — quem confirma um resumo não está pedindo mudança, e o que a IA
+ * mudar aqui o cliente não pediu. Quem decide é o fluxo, não a instrução (V131). Com outra pergunta depois do resumo ("não passou aqui;
+ * troco para cartão?"), o "sim" é dela, e nada trava.
+ */
+export const MUDAM_O_PEDIDO_EM_MONTAGEM = new Set(['mexer_no_pedido', 'definir_entrega', 'definir_nome', 'definir_pagamento', 'cancelar_pedido']);
+export const RECUSA_DE_QUEM_SO_CONFIRMOU = {
+  ok: false,
+  motivo: 'cliente_so_confirmou',
+  mensagem:
+    'Nada mudou: a mensagem do cliente só confirmou o resumo que ele acabou de ver, e não pede mudança nenhuma. Chame registrar_pedido agora.',
+};
+export function soConfirmouOResumo(dito: unknown, contexto: any, ultima: VezDaConversa | undefined): boolean {
+  if (contexto?.pedido?.proximo?.confirmado !== true || !MENU_DO_PASSO.test(String(ultima?.resposta ?? ''))) return false;
+  return ehConfirmacaoDoResumo(dito) || confirmaDepoisDeEntender(dito);
 }
 
 /** As palavras que contam para dizer se uma frase repete a mensagem (sem acento, minúsculas, de 3 letras ou mais). */

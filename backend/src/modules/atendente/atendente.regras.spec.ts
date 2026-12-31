@@ -68,6 +68,10 @@ import {
   tirarOSePassarRepetido,
   tirarOConviteRepetido,
   SO_LEEM,
+  numeroDeOutroMenu,
+  opcoesDoPasso,
+  respostaNaMemoria,
+  soConfirmouOResumo,
 } from './atendente.regras';
 import {
   FERRAMENTAS_DO_ATENDENTE,
@@ -1949,5 +1953,91 @@ describe('a rodada da .f103: o link de acompanhar que falta e o rascunho escrito
     const t = 'O seu pedido está em produção. Assim que tiver novidade, eu te aviso por aqui.';
     expect(tirarAPromessaDeAviso(t, false, true)).toBe('O seu pedido está em produção.');
     expect(tirarAPromessaDeAviso(t, false, false)).toBe(t);
+  });
+});
+
+// A rodada das 19h37 de 31/12/2026 (ERR-2158): os casos com os textos da rodada, como a IA escreveu.
+describe('ERR-2158: o número responde ao último menu que o cliente viu, também o do passo', () => {
+  const BOTOES = ['Pode registrar', 'Pôr observação', 'Quero mudar algo'];
+  const em = new Date();
+  const vez = (resposta: string) => ({ pergunta: 'R$ 100', resposta, consultas: [], em }) as any;
+  const DO_TROCO = vez('Troco para quanto?\nOPCOES: R$ 50 | R$ 100 | Não preciso de troco');
+
+  it('a memória guarda os botões que foram no resumo; sem botões, ou com os da própria IA, fica como sempre', () => {
+    expect(respostaNaMemoria('', true, BOTOES)).toBe('👆\nOPCOES: Pode registrar | Pôr observação | Quero mudar algo');
+    expect(respostaNaMemoria('A retirada leva 15 minutos.', false, BOTOES)).toBe('A retirada leva 15 minutos.\n\n👆\nOPCOES: Pode registrar | Pôr observação | Quero mudar algo');
+    expect(respostaNaMemoria('', true, [])).toBe('👆');
+    expect(respostaNaMemoria('Oi!', false, [])).toBe('Oi!');
+    expect(respostaNaMemoria('Posso registrar?\nOPCOES: Sim | Não', false, BOTOES)).toBe('Posso registrar?\nOPCOES: Sim | Não');
+  });
+
+  it('os botões vêm do retorno da ferramenta, só quando a mensagem do passo saiu', () => {
+    expect(opcoesDoPasso({ ok: true, pedido: { jaMandou: '🧾 Confere', proximo: { campo: 'confirmar', opcoes: BOTOES } } })).toEqual(BOTOES);
+    expect(opcoesDoPasso({ ok: true, jaMandou: '✅ Feito', proximo: { opcoes: ['A | B', ' '] } })).toEqual(['A   B']);
+    expect(opcoesDoPasso({ ok: true, pedido: { proximo: { campo: 'troco', opcoes: ['R$ 50'] } } })).toEqual([]);
+    expect(opcoesDoPasso({ ok: true, jaMandou: '✅ Pedido registrado' })).toEqual([]);
+    expect(opcoesDoPasso(undefined)).toEqual([]);
+  });
+
+  it('B1: o "1" depois do resumo é "Pode registrar", nunca o "R$ 50" da lista do troco', () => {
+    expect(perguntaDoNumeroDoMenu('1', vez(respostaNaMemoria('', true, BOTOES)))).toBe('Pode registrar');
+    expect(perguntaDoNumeroDoMenu('1', DO_TROCO)).toBe('R$ 50');
+  });
+
+  it('o menu do passo na memória não tira os botões da resposta seguinte', () => {
+    const t = 'A retirada leva uns 15 minutos.\nOPCOES: Pode registrar | Pôr observação | Quero mudar algo';
+    expect(tirarMenuRepetido(t, vez(respostaNaMemoria('', true, BOTOES)))).toBe(t);
+    // O menu que o próprio atendente repetiu continua saindo.
+    expect(tirarMenuRepetido(t, vez(t))).not.toContain('OPCOES');
+  });
+
+  it('o "1" de outro menu não confirma o resumo; quem escreve "registrar" confirma', () => {
+    expect(numeroDeOutroMenu('1', 'Os itens')).toBe(true);
+    expect(numeroDeOutroMenu('Quero a 1', 'Os itens')).toBe(false); // não é um sim: nada foi anotado
+    expect(numeroDeOutroMenu('1', 'Pode registrar')).toBe(false);
+    expect(numeroDeOutroMenu('1', null)).toBe(false);
+    expect(numeroDeOutroMenu('Tá bom, pode registrar.\n1', 'Os itens')).toBe(false);
+  });
+
+  it('só a confirmação que responde ao resumo trava a mudança', () => {
+    const confirmado = { pedido: { proximo: { campo: 'confirmar', confirmado: true } } };
+    const doResumo = vez(respostaNaMemoria('', true, BOTOES));
+    for (const t of ['Pode registrar', 'sim', '1', 'Entendi, é só para oferta. Tá bom, pode registrar.']) expect([t, soConfirmouOResumo(t, confirmado, doResumo)]).toEqual([t, true]);
+    for (const t of ['Pode registrar, mas tira a cebola', 'quero mudar algo', '']) expect([t, soConfirmouOResumo(t, confirmado, doResumo)]).toEqual([t, false]);
+    // Sem a confirmação anotada, ou com outra pergunta depois do resumo ("troco para cartão?"), o sim pode ser dela.
+    expect(soConfirmouOResumo('sim', { pedido: { proximo: { campo: 'confirmar' } } }, doResumo)).toBe(false);
+    expect(soConfirmouOResumo('sim', confirmado, vez('Quer que eu troque para cartão?\nOPCOES: Sim | Não'))).toBe(false);
+    expect(soConfirmouOResumo('sim', null, undefined)).toBe(false);
+  });
+});
+
+describe('a rodada das 19h37 de 31/12/2026: o raciocínio que foi ao cliente', () => {
+  it('G3: a resposta inteira reescrita depois de "Correção:" sai uma vez, sem o que a IA pensou', () => {
+    const g3 =
+      'Que bom que ajudou! Não consigo confirmar a entrega do recado, mas ele ficou registrado para a loja passar a quem vai levar o seu pedido. Qualquer novidade, a gente responde por aqui. Bom jantar, Ana! Hmm, o nome: não sei o primeiro nome com certeza, então vou usar a marca do sistema.\nCorreção: que bom que ajudou! Não consigo confirmar que o recado foi lido, mas ele ficou registrado para a loja passar a quem leva o seu pedido. Qualquer novidade, respondo por aqui. Bom jantar!';
+    expect(tirarORascunho(g3)).toBe(
+      'Que bom que ajudou! Não consigo confirmar que o recado foi lido, mas ele ficou registrado para a loja passar a quem leva o seu pedido. Qualquer novidade, respondo por aqui. Bom jantar!',
+    );
+    expect(ehFalaDeBastidor('Não sei o primeiro nome com certeza, então vou usar a marca do sistema.')).toBe(true);
+    expect(tirarORascunho(`REACAO: ❤️\n${g3}\nOPCOES: Obrigado | Tenho outra dúvida`)).toMatch(/^REACAO: ❤️\nQue bom que ajudou! Não consigo confirmar que.*Bom jantar!\nOPCOES: Obrigado \| Tenho outra dúvida$/);
+  });
+
+  it('G3: a correção que só troca uma parte fica inteira, com o que veio antes', () => {
+    for (const t of [
+      'A taxa para o Centro é R$ 5,00 e o pedido chega em 40 minutos, depende do movimento da noite.\nCorreção: a taxa é R$ 6,00.',
+      'Correção: o pedido nº 12 sai às 20h.',
+      'O pedido nº 12 está em produção.\nCorreção: a loja fecha às 23h hoje, por causa do feriado.',
+    ])
+      expect(tirarORascunho(t)).toBe(t);
+  });
+
+  it('E9: "eu tinha falado em prazo sem ter a informação certa" sai, e o prazo fica', () => {
+    const doServico = (t: string) => tirarODesdizer(semACorrecaoDeBastidor(t));
+    const vai = doServico(
+      'Marina, o seu pedido sobre os dados está anotado. A loja responde por aqui em até 15 dias, contados de hoje.\n\nAntes, uma correção: eu tinha falado em prazo sem ter a informação certa. O prazo é esse que te passei agora, e a resposta chega por aqui.',
+    );
+    expect(vai).toContain('A loja responde por aqui em até 15 dias, contados de hoje.');
+    expect(vai).not.toMatch(/sem ter a informação|uma correção/i);
+    for (const t of ['Eu tinha dito que o prazo era de 15 dias, e continua valendo.', 'Não dá para prometer o prazo sem ter a confirmação da loja.']) expect(doServico(t)).toBe(t);
   });
 });

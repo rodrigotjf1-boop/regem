@@ -114,6 +114,9 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       'Ah, entendi. Então é só guardar o histórico e mandar oferta. Tudo bem, pode registrar.',
       'Entendi! Então vocês não vendem os dados. Pode registrar',
       'Entendido, é para ofertas. Pode confirmar meu pedido!',
+      // A rodada das 19h37 do mesmo dia: o "1" do botão veio na linha de baixo, e só ele era lido como o fim da fala (ERR-2158).
+      'Entendi. Então não vendem meus dados, só guardam os pedidos da loja. Tá bom, pode registrar.\n\n1',
+      'Entendi… é só para oferta. Pode registrar. Obrigado!',
     ])
       expect([t, ehConfirmacaoDoResumo(t), confirmaDepoisDeEntender(t)]).toEqual([t, false, true]);
     for (const t of [
@@ -125,6 +128,9 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       'Entendi. Não pode registrar.',
       'Entendi. Pode registrar sem a coca.',
       'Entendi. Pode registrar?',
+      'Entendi. Tira a cebola. Pode registrar.\n\n1',
+      'Entendi. Então não vendem meus dados.\n\n1',
+      'Entendi. Então não vendem meus dados. Pode registrar.\n\n2',
       'Entendi. Obrigado.',
       'Vocês guardam tudo. Pode registrar.',
       'Entendi. Pode mandar o cardápio.',

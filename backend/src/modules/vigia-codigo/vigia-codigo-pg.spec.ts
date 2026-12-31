@@ -566,7 +566,13 @@ descrever('o vigia de código no console (Postgres)', () => {
       await svc.entregar(chave, volta([N('Fila: uma vez só')]));
       const outra = new NoHubDeTeste(db);
       outra.falso = no.falso;
-      expect((await Promise.all([no.sincronizar(), outra.sincronizar()])).sort()).toEqual(['ocupado', 'ok']);
+      // A segunda tenta com a primeira no meio (no CI de 31/12/2026, soltas juntas, a primeira acabou antes e as duas deram 'ok' — V72).
+      let segunda: string | null = null;
+      no.falso.durante = async () => {
+        segunda = await outra.sincronizar();
+      };
+      expect(await no.sincronizar()).toBe('ok');
+      expect(segunda).toBe('ocupado');
       expect(no.falso.voltas).toHaveLength(1);
     });
 

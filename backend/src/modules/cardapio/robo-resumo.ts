@@ -214,8 +214,9 @@ function semOPodeSer(palavras: readonly string[]): string[] {
 /**
  * A EXPLICAÇÃO E O SIM NA MESMA FALA (B22 da 2ª rodada da .f108, 31/12/2026 — ERR-2149): "Ah, entendi. Então é só guardar o histórico
  * e mandar oferta. Tudo bem, pode registrar." Quem perguntou do aviso repete o que entendeu antes do sim, com palavras que lista
- * nenhuma cobre. Vale quando a ÚLTIMA frase pede o registro com todas as letras, uma de antes diz que entendeu, e nada na fala lembra
- * mudança no pedido (item, quantidade, endereço, pagamento), negação ou pergunta. Só para anotar a confirmação do resumo: quem
+ * nenhuma cobre. Vale quando o FIM da fala é só confirmação e pede o registro com todas as letras ("Tá bom, pode registrar." e, na linha
+ * de baixo, o "1" do botão — a rodada das 19h37 do mesmo dia), uma frase de antes diz que entendeu, e nada antes lembra mudança no
+ * pedido (item, quantidade, endereço, pagamento), negação ou pergunta. Só para anotar a confirmação do resumo: quem
  * registra continua sendo o atendente, e a mudança que ele fizer troca a versão e manda outro resumo.
  */
 const PALAVRAS_DE_QUEM_ENTENDEU = 30;
@@ -224,10 +225,12 @@ const LEMBRA_MUDANCA =
 export function confirmaDepoisDeEntender(texto: unknown): boolean {
   const cru = String(texto ?? '');
   if (cru.includes('?')) return false;
-  const frases = cru.split(/[.!;\n]+/).map(normalizarResposta).filter(Boolean);
-  const ultima = frases.pop();
-  if (!ultima || !frases.length || !ehConfirmacaoDoResumo(ultima)) return false;
-  if (![...PEDE_O_REGISTRO].some((p) => ` ${ultima} `.includes(` ${p} `))) return false;
+  const frases = cru.split(/[.!;…\n]+/).map(normalizarResposta).filter(Boolean);
+  const fim: string[] = [];
+  // A cortesia sozinha no fim ("Pode registrar. Obrigado!") não tira o sim de antes dela.
+  const doFim = (f: string) => ehConfirmacaoDoResumo(f) || f.split(' ').every((p) => CORTESIA.has(p));
+  while (frases.length && doFim(frases[frases.length - 1])) fim.push(frases.pop() as string);
+  if (!frases.length || !fim.some((f) => [...PEDE_O_REGISTRO].some((p) => ` ${f} `.includes(` ${p} `)))) return false;
   // "então vocês não vendem": é o que ele entendeu do aviso, não é um "não" ao pedido.
   const antes = frases.join(' ').replace(/(^| )nao (?:vao |vai )?(?:vend|compartilh|repass|pass)[a-z]*/g, '$1');
   if (antes.split(' ').length > PALAVRAS_DE_QUEM_ENTENDEU) return false;
