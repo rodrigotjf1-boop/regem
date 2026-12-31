@@ -139,13 +139,16 @@ export default async function roteiroAvisoDoPerfil({ nav, base, ok, foto, largur
       await page.waitForTimeout(300);
       await page.getByText('Costela BBQ', { exact: true }).first().click();
       await page.locator('button.p-btn', { hasText: 'Adicionar' }).first().click();
-      await page.getByRole('button', { name: /sacola/i }).first().click();
+      await page.getByRole('button', { name: /Ver sacola/ }).first().click();
       const passos = [];
       for (let i = 0; i < 6 && !pedidos.length; i++) {
         await rodape.waitFor({ timeout: 15000 });
         await page.waitForTimeout(150);
-        const forma = page.locator('.p-pbody [data-campo="forma"]').first();
-        if ((await forma.count()) && /Escolha|forma/i.test(await rodape.innerText())) await page.locator('.p-pbody').getByText('Pix', { exact: true }).first().click();
+        // O que falta vem no próprio botão ou na dica acima dele, conforme o modelo.
+        if (/como vai pagar|forma de pagamento/i.test(await page.locator('.p-foot').innerText())) {
+          await page.locator('.p-pbody').getByText('Pix', { exact: true }).first().click();
+          await page.waitForTimeout(100);
+        }
         const naTela = await frase.count();
         passos.push(naTela);
         if (naTela) {
