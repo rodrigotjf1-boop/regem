@@ -520,6 +520,9 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
       rotas: async (route, p) => {
         if (p === '/delivery/pedidos') return (await responder(route, estado.lista), true);
         if (p === '/delivery/entregadores') return (await responder(route, [{ id: 'e1', nome: 'Carlos Souza', ativo: true }]), true);
+        // A gaveta lê o que mudou no pedido: o que nunca foi alterado, como `alteracoesDoPedido` o devolve.
+        if (p === '/delivery/pedidos/px/alteracoes')
+          return (await responder(route, { alteracoes: [], impressoras: {}, cozinha: { pendente: false, vistoEm: null, vistoPor: null }, devolucoes: {} }), true);
         if (p === '/delivery/despachar-varios' || p.endsWith('/despachar')) {
           despachos.push(p);
           await responder(route, { despachados: 0, resultados: [] });
@@ -550,6 +553,7 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     await gaveta.waitFor({ timeout: 5000 });
     ok(/O Pix é cancelado e o pedido sai como estava/.test(umaLinha(await gaveta.innerText(), 600)), `${w}: o "Liberar" diz que o Pix é cancelado`);
     await gaveta.getByRole('button', { name: 'Voltar' }).click();
+    await page.waitForTimeout(400); // a gaveta termina de ler o que mudou no pedido
     const pausa = page.locator('[data-pausa-do-pagamento]');
     ok(/Não despache até o pagamento cair/.test(umaLinha(await pausa.innerText(), 600)), `${w}: a gaveta avisa para não despachar`);
     const naGaveta = await procurarBarras(page);
@@ -563,6 +567,9 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
       rotas: async (route, p) => {
         if (p === '/delivery/pedidos') return (await responder(route, estado.lista), true);
         if (p === '/delivery/entregadores') return (await responder(route, [{ id: 'e1', nome: 'Carlos Souza', ativo: true }]), true);
+        if (p === '/delivery/entregadores-para-despacho') return (await responder(route, [{ id: 'e1', nome: 'Carlos Souza', emRota: 0, saiuEm: null }]), true);
+        if (p === '/delivery/despacho/a-receber')
+          return (await responder(route, { pedidos: [{ pedidoId: 'px', numero: 290, displayId: null, status: 'pronto', pago: true, pedeQuemLeva: false, aReceber: 0, troco: 0, partes: [] }] }), true);
         return false;
       },
     });
@@ -574,6 +581,7 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     const quemLeva = depois.page.getByRole('dialog', { name: /quem leva/i });
     await quemLeva.waitFor({ timeout: 5000 }).catch(() => {});
     ok(await quemLeva.isVisible(), `${w}: com o pagamento, o "AVANÇAR" abre o "Quem leva?"`);
+    ok(depois.erros.length === 0, `${w}: com o pagamento, sem erro (${depois.erros.join(' | ')})`);
     await depois.ctx.close();
   }
 
