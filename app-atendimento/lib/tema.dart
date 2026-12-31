@@ -18,12 +18,27 @@ Color corDoNivel(int nivel) => switch (nivel) {
       _ => const Color(0xFF1C4B7C),
     };
 
-/// A cor de cada canal no "chip" do caso (o nome vai escrito — a cor só ajuda a achar).
+// O desenho limpo do atendimento (1.3): a conversa é o fundo da tela, com o balão da loja em navy.
+const kFundoDaConversa = Color(0xFFF2F5F8);
+const kBalaoDaLoja = Color(0xFF19374A);
+const kTintaNoNavy = Color(0xFFC5D3DE); // a hora e "quem falou" no balão da loja
+const kCreme = Color(0xFFFFFAEF); // o que pede atenção sem ser erro
+const kFundoDoVerde = Color(0xFFE6F6EF);
+final kDivisa = kNavy.withValues(alpha: 0.10);
+
+/// O ponto do nível na fila (o nome vai ao lado, em `corDoNivel`) — as cores da tela do computador.
+Color corDoPonto(int nivel) => switch (nivel) {
+      1 => const Color(0xFFC42B2B),
+      2 => const Color(0xFFC95A12),
+      3 => const Color(0xFFA07800),
+      4 => const Color(0xFF2B8551),
+      _ => const Color(0xFF3874BD),
+    };
+
+/// A cor do canal que não tem a marca aqui (`widgets/logo_da_origem.dart`): as do computador, com o ícone branco legível (4,5:1 ou
+/// mais). O nome vai sempre escrito ao lado.
 Color corDoCanal(String? canal) => switch (canal) {
-      'whatsapp' => kVerde,
-      'ifood' => const Color(0xFFC8102E),
-      '99food' => const Color(0xFF8A5A00),
-      // Os do computador, com o branco legível (Instagram 5,97:1; Messenger 4,82:1).
+      'whatsapp' => const Color(0xFF0B6E3A),
       'instagram' => const Color(0xFFB02E7A),
       'messenger' => const Color(0xFF0866FF),
       _ => kNavy,
@@ -82,6 +97,16 @@ ThemeData temaRegem() {
         minimumSize: const Size(0, 48),
       ),
     ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: kNavy,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+        minimumSize: const Size(0, 44),
+      ),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: Colors.white, surfaceTintColor: Colors.transparent),
+    popupMenuTheme: const PopupMenuThemeData(color: Colors.white, surfaceTintColor: Colors.transparent),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: Colors.white,
       indicatorColor: kOuro.withValues(alpha: 0.35),
@@ -133,9 +158,13 @@ class RotuloQueCabe extends StatelessWidget {
       FittedBox(fit: BoxFit.scaleDown, child: Text(texto, maxLines: 1, softWrap: false, style: estilo));
 }
 
-/// Aviso de uma linha na tela (erro, informação).
-void avisar(BuildContext context, String texto, {bool erro = false}) {
+/// Aviso de uma linha na tela (erro, informação). `folga`: o espaço de baixo que o aviso não pode cobrir (a barra de escrever).
+void avisar(BuildContext context, String texto, {bool erro = false, double folga = 0}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(texto), backgroundColor: erro ? kPerigo : kNavy));
+    ..showSnackBar(SnackBar(
+      content: Text(texto),
+      backgroundColor: erro ? kPerigo : kNavy,
+      margin: folga > 0 ? EdgeInsets.fromLTRB(12, 0, 12, folga) : null,
+    ));
 }

@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { AtendimentoService } from './atendimento.service';
+import { PedidoDoCasoService } from './pedido-do-caso.service';
 import { abrirChamadoPeloRobo, clienteRespondeu, posicaoDeUmCaso, posicaoNaFila } from './abrir-chamado';
 import { conferirMensagensSeguidas, sinaisConferidosPeloRegem, somarAFalaDelicada } from './sinais-do-caso';
 import { impacienteNaEntrada } from './impaciente';
@@ -644,6 +645,56 @@ descrever('fila da central de atendimento (Postgres)', () => {
     const lerSemCaso = () => ((leuSemCaso = true), tres);
     expect(await conferirMensagensSeguidas(db, emitir, T, '21900000000', lerSemCaso, agora)).toBe(false);
     expect(leuSemCaso).toBe(false);
+  });
+
+  it('o painel "Pedido" do caso: horas, itens num formato só, total e o que falta receber — sem o código de entrega nem o CPF', async () => {
+    const leitor = new PedidoDoCasoService(db);
+    const itens = [
+      { descricao: 'Combo da casa', quantidade: 2, precoUnitario: 20.5, complementos: 'Batata média · Guaraná' },
+      { nome: 'X-Burger (2x Bacon, Sem cebola)', quantidade: 1, total: 30, opcaoIds: ['a'], observacao: ' bem passado ' },
+      { descricao: 'Água' },
+    ];
+    const [{ id: ped }] = await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, display_id, forma_pagamento, troco_para, taxa_entrega, desconto,
+                                   endereco_rua, endereco_numero, endereco_bairro, endereco_referencia, cliente_nome, entregador_nome, documento_cliente, despachado_em)
+       values ($1, $2, 'cardapio', 'entrega', $3, 72, 'despachado', '#0162', 'dinheiro', 100, 6, 5, 'Rua Um', '10', 'Centro', 'portão azul', 'Cliente Um', 'Entregador Um', '00000000000', now())
+       returning id`,
+      [T, lojaA, JSON.stringify(itens)],
+    );
+    const caso = await chamado({ tipo: 'humano' });
+    expect(await leitor.ler(atendente(), caso)).toEqual({ pedido: null }); // sem pedido ligado
+    await q(`update atendimento_chamado set pedido_id = $2 where id = $1`, [caso, ped]);
+    const { pedido: p }: any = await leitor.ler(atendente(), caso);
+    expect(p).toMatchObject({
+      numero: '0162',
+      situacao: 'despachado',
+      endereco: 'Rua Um, 10 · Centro',
+      referencia: 'portão azul',
+      entregador: 'Entregador Um',
+      taxaEntrega: 6,
+      descontos: [{ rotulo: 'Desconto', valor: 5 }],
+      total: 72,
+      pagamento: { forma: 'Dinheiro', situacao: 'na_entrega', aReceber: 72, trocoPara: 100 },
+    });
+    expect(p.saiuEm).toEqual(expect.any(String));
+    expect(p.itens).toEqual([
+      { descricao: 'Combo da casa', quantidade: 2, complementos: 'Batata média · Guaraná', observacao: null, valor: 41, temOpcoes: false },
+      { descricao: 'X-Burger (2x Bacon, Sem cebola)', quantidade: 1, complementos: null, observacao: 'bem passado', valor: 30, temOpcoes: true },
+      { descricao: 'Água', quantidade: 1, complementos: null, observacao: null, valor: null, temOpcoes: false }, // o que não veio não vira zero
+    ]);
+    expect(JSON.stringify(p)).not.toMatch(/codigo|documento|00000000000|"raw"/i);
+
+    // já pago: nada a receber, sem troco; a forma que o canal não detalhou não sai "A combinar"
+    await q(`update pedido_externo set pago = true, forma_pagamento = 'OTHER' where id = $1`, [ped]);
+    expect(((await leitor.ler(gerente(), caso)) as any).pedido.pagamento).toEqual({ forma: 'Pago online', situacao: 'pago', aReceber: 0, trocoPara: null });
+    // o prêmio cobriu tudo: sem custo, sem forma
+    await q(`update pedido_externo set pago = false, forma_pagamento = 'pix', total = 0, desconto = 72 where id = $1`, [ped]);
+    expect(((await leitor.ler(gerente(), caso)) as any).pedido.pagamento).toEqual({ forma: null, situacao: 'sem_custo', aReceber: 0, trocoPara: null });
+
+    // outra empresa, id que não existe e texto no lugar do id: a mesma recusa, sem dizer que o caso existe
+    await expect(leitor.ler({ ...gerente(), tenantId: randomUUID() }, caso)).rejects.toThrow('Caso não encontrado.');
+    await expect(leitor.ler(gerente(), randomUUID())).rejects.toThrow('Caso não encontrado.');
+    await expect(leitor.ler(gerente(), 'abc')).rejects.toThrow('Caso não encontrado.');
   });
 
   it('triagem T1b — a posição simulada do teste do atendente conta pelo nível (o mesmo da fila)', async () => {

@@ -6,6 +6,7 @@
 // dele e o quadro que a leitura seguinte devolve. Os números, as lojas e os valores são inventados.
 import { readFileSync } from 'node:fs';
 import { doServidor, palco as oPalco, quemAtende } from './aplicativos-palco.mjs';
+import { historicoDoCaso, pedidoDoCaso } from './comum.mjs';
 
 export { deQuais, envios, segurar, tocar, vezes, voltouAAba } from './aplicativos-palco.mjs';
 
@@ -81,6 +82,8 @@ const atender = quemAtende({
     'GET /modulos/meus': () => ({ mister: true }),
     'GET /atendimento/fila': aFila,
     'GET /atendimento/conversas-agora': () => ({ conversas: [], roboResponde: false }),
+    'GET /atendimento/c-disputa/pedido': () => ({ pedido: pedidoDoCaso() }),
+    'GET /atendimento/c-disputa/historico': () => historicoDoCaso(),
     'GET /atendimento/c-disputa/entregador': () => ({ entregador: null, appLigado: false, podeAvisar: false, porQueNao: null, motivos: [], avisos: [] }),
     'GET /atendimento/c-disputa/chat': () => ({ disponivel: false, canal: 'ifood', ponte: { ligada: false, responde: false }, mensagens: [] }),
     'GET /mister/para-voce/contagem': () => ({ espera: 0 }),

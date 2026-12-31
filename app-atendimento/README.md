@@ -10,10 +10,18 @@ Separado do app do entregador. Fala com o Regem na **nuvem** (decisão do dono, 
    O celular guarda o id e o segredo no cofre do Android. Revogado em Equipamentos, o app esquece o pareamento e volta a
    pedir o código (só a revogação faz isso).
 2. **Entrar com o PIN:** cada pessoa entra com o PIN dela (o mesmo do ponto). A sessão só vale com este celular.
-3. **A fila:** a mesma ordem do computador — "Com prazo" (disputa do iFood, pedidos da 99) e "Na fila". "Disponível" ou
-   "Ocupado: embalando" (ocupado, o app só toca para o que tem prazo). Abas Fila · Comigo · Feitos · Eu.
-4. **O caso:** o resumo do robô, a conversa do WhatsApp com respostas prontas (gestão), Pegar · Passar · Aguardar ·
-   Resolver. Disputa do iFood e pedido da 99: só gerente e presidente respondem, confirmando com o PIN.
+3. **A fila:** a mesma ordem do computador, com o que tem prazo (disputa do iFood, pedidos da 99) sempre em primeiro.
+   "Disponível" ou "Ocupado: embalando" (ocupado, o app só toca para o que tem prazo). Em cima, as abas Abertos · Comigo ·
+   Aguardando; embaixo, Fila · Feitos · Eu.
+4. **O caso:** a conversa ocupa a tela, com a barra de escrever embaixo; Assumir e Resolver no cabeçalho e o resto (passar,
+   aguardar, mudar o nível, ligar) no ⋮. Disputa do iFood e pedido da 99: só gerente e presidente respondem, confirmando
+   com o PIN.
+   **Na 1.3 (30/12/2026, `mockups/regem-atendimento-limpo.html`):** a fila e o caso foram redesenhados — uma linha por caso, busca e
+   filtro numa folha, e o Problema, o Pedido e o Entregador cada um na sua folha. Responder a um caso sem ninguém assume antes, a
+   mensagem do cliente se encaminha ao entregador e o texto começado fica guardado por caso enquanto o app está aberto.
+   A linha da fila traz o logotipo de onde veio o pedido, o número que o cliente conhece e o telefone ao lado do nome (no iFood e na 99
+   ele não aparece: é o da central). O caso lê os outros pedidos e as reclamações do cliente (`GET /atendimento/:id/historico`): a faixa
+   mostra quantos há, e a folha "Histórico do cliente" abre também pelo ⋮. Os logotipos ficam em `assets/canais/`.
    **Desde a 1.1 (10/11):** as conversas do caso como no computador — o chat do iFood e da 99 (a resposta entra na fila
    da ponte do PC da loja), o Direct do Instagram e o Messenger (saem na hora, dentro da janela de 24 h) — e o
    "✨ Sugerir resposta" do copiloto em todas (a sugestão vai para o campo; nada sai sozinho). Ler é de todos; responder,
@@ -55,7 +63,7 @@ banco:
 flutter test capturas_play/capturas_play_test.dart
 ```
 
-Saída: `../play-imagens/atendimento/NN-nome.png`, 1080×1920 em PNG de 24 bits sem alfa (o formato que a Play aceita); a
+Saída: `../play-imagens/atendimento/NN-nome.png` (ou a pasta de `PASTA_DAS_CAPTURAS`), 1080×1920 em PNG de 24 bits sem alfa (o formato que a Play aceita); a
 pasta `play-imagens/` não vai ao git. O teste fica fora de `test/` para o `flutter test` padrão não desenhar as capturas.
 As fontes vêm do Flutter (`FONTES_FLUTTER`, padrão `C:/flutter/bin/cache/artifacts/material_fonts`) e os emojis, do
 Windows (`FONTES_WINDOWS`, padrão `C:/Windows/Fonts`). Abra cada imagem antes de subir: o teste confere o formato, não o

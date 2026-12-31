@@ -11,6 +11,7 @@ import {
   motivoDoItemIfood,
   MOTIVOS,
   oQueAconteceuNoCaso,
+  reclamacaoDeFato,
   situacaoNoPlacar,
   type LinhaDoCaso,
 } from './numeros';
@@ -132,6 +133,12 @@ describe('o que vale no caso', () => {
     expect(contaComoReclamacao(caso({ tipo: 'humano' }))).toBe(true);
     expect(contaComoReclamacao(caso({ tipo: 'humano', classificacao: { motivo: 'nao' } }))).toBe(false);
     expect(contaComoReclamacao(caso({ tipo: 'tipo-novo' }))).toBe(false);
+  });
+  it('no histórico do cliente, a conversa que ninguém marcou não vira reclamação', () => {
+    for (const tipo of ['humano', 'chat', 'outro', 'instagram', 'mudanca', 'retirada', 'tipo-novo']) expect(reclamacaoDeFato(caso({ tipo }))).toBe(false);
+    for (const tipo of ['disputa', 'cancelamento_99', 'reembolso_99', 'cancelamento', 'avaliacao', 'erro']) expect(reclamacaoDeFato(caso({ tipo }))).toBe(true);
+    expect(reclamacaoDeFato(caso({ tipo: 'humano', classificacao: { motivo: 'atraso' } }))).toBe(true);
+    expect(reclamacaoDeFato(caso({ tipo: 'erro', classificacao: { motivo: 'nao' } }))).toBe(false);
   });
 });
 

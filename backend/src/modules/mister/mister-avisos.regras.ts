@@ -712,7 +712,7 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Documentos e dinheiro',
     titulo: 'Limite dos brindes acabando',
     descricao:
-      'Uma vez por mês, quando sobra menos do que um problema pode custar. Sem limite, sai só o pedido de desculpa, sem brinde. O limite se muda com o PIN, em Atendimento › Quem teve problema.',
+      'Uma vez por mês, quando sobra menos do que um problema pode custar. Sem limite, sai só o pedido de desculpa, sem brinde. O limite se muda com o PIN, em Atendimento › Mais › Quem teve problema.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },

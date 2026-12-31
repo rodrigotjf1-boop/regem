@@ -70,6 +70,8 @@
   /* Barras de gráfico e de proporção. O âmbar da marca (#E8A845) sobre o claro dá 2,1:1 — abaixo
      dos 3:1 pedidos para desenho que carrega informação; este âmbar escuro (#B9791A) dá 3,6:1. */
   --dado: 36 75% 41%;
+  /* Atendimento (desenho do dono, 30/12/2026): a linha escolhida da fila. */
+  --linha-escolhida: #FFFAEF;
 }
 
 /* Painel do delivery (pedido do dono, 28/10/2026: "muitos textos num tom cinza claro quase da cor do fundo"). O texto
@@ -283,6 +285,19 @@ input[data-senha-sem-salvar] {
     overflow-y: auto;
     display: block;
     padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+  }
+}
+/* `alturaCheia` (Atendimento): a barra do topo fica e o conteúdo ocupa o resto da janela, também no celular. A página só rola
+   quando a altura mínima das regiões não cabe (janela baixa com avisos no alto): melhor rolar do que esmagar a conversa. */
+.shell-content > main.main-cheia {
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  padding: 0;
+}
+@media (max-width: 859px) {
+  .shell-content > main.main-cheia {
+    padding-bottom: calc(57px + env(safe-area-inset-bottom)); /* a altura da BottomNav, que é fixa por cima */
   }
 }
 @media (max-width: 859px) {

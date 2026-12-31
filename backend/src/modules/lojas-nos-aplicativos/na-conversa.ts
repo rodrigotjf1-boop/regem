@@ -16,7 +16,7 @@ import type { Quadro } from './quadro';
 //  • Nada daqui contesta um cancelamento nem entra no Portal: "contestei" anota o que a pessoa já fez.
 
 export const ONDE_SE_ARRUMA = 'Delivery › Gestão do catálogo › Arrumar nos aplicativos';
-export const ONDE_FICAM_OS_CANCELAMENTOS = 'Atendimento › Cancelamentos para contestar';
+export const ONDE_FICAM_OS_CANCELAMENTOS = 'Atendimento › Mais › Cancelamentos para contestar';
 export const ONDE_FICA_A_BEBIDA = 'Cadastros › Cardápio › Bebida alcoólica';
 
 export const ASSUNTOS_NA_CONVERSA = ['arrumar', 'cancelamentos', 'bebida'] as const;

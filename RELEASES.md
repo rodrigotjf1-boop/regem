@@ -22,12 +22,23 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **A tela limpa do Atendimento, no computador e no app (30/12; sem migration) — depois do `.exe` 1.30.26. Vale na nuvem com o deploy do merge; o
+  servidor da loja só a mostra com o próximo `.zip` ou `.exe`; e o celular só com o APK novo do app de atendimento (1.3.0+6), que ainda NÃO foi gerado.**
+  A fila fica com três abas, uma busca e um filtro; o caso, com três ações e a conversa ocupando a tela; Problema, Pedido e Entregador abrem em
+  gaveta. O que tem prazo continua à vista, acima da conversa. Responder a um caso sem responsável passa a assumir o caso. No computador, "Só o
+  atendimento" esconde a fila.
+  Desde 31/12, cada linha da fila mostra de onde veio o pedido (logotipo, nome e número), o telefone ao lado do nome, e o caso abre o histórico do
+  cliente: os outros pedidos e as reclamações.
+  A API ganhou três leituras (`GET /atendimento/:id/pedido`, `GET /atendimento/:id/historico` e a que o servidor da loja faz à nuvem,
+  `GET /atendimento/historico-da-loja`). O app 1.3.0 com a API de antes abre e atende igual; só o painel do pedido e o do histórico dizem que o servidor
+  precisa ser atualizado.
+
 - **Quem teve problema, o registro do mês e as avaliações pela conversa com o Mister: as fases RC3, RC4 e RC5 das Avaliações com resposta (31/12;
   mig 662, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `AVALIACOES_COM_RESPOSTA=1` no serviço
   `regem-api` (a mesma chave das fases RC1 e RC2), e a loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo do `.exe` que mudou é a
   lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo, sem pressa.
   **Antes do merge:** a mig 662 na nuvem. A conferência dela devolve 8 linhas, todas com `ok = true`.
-  **Quem teve problema** (Atendimento › botão "Quem teve problema"): quem pediu pelo cardápio e teve o atraso que o Regem viu, ou o erro que a equipe
+  **Quem teve problema** (Atendimento › Mais › "Quem teve problema"): quem pediu pelo cardápio e teve o atraso que o Regem viu, ou o erro que a equipe
   confirmou, nos últimos 90 dias. A mensagem vem escrita, e a pessoa lê antes de mandar. Com um brinde junto, pede o PIN de aprovação de quem manda
   (o presidente ou o gerente da loja); só a desculpa sai com um toque. O brinde é o cupom de um produto, com a validade, e só entra dentro do limite que o
   presidente definiu (por problema, por cliente, por dia em cada loja e por mês): sem limite definido, sai só a desculpa, e a que não saiu não gasta
@@ -138,7 +149,7 @@
   no próximo, sem pressa.
   **Antes do merge:** a mig 661 e depois a 666 na nuvem. A conferência da 661 devolve 5 linhas, e a da 666, 1, todas com `ok = true`. Sem a 661, a
   aba "Arrumar nos aplicativos" para de abrir: ela passa a ler três colunas novas dos achados.
-  **Cancelamentos para contestar** (Atendimento › botão "Cancelamentos para contestar"): os pedidos do iFood e da 99 cancelados sem que a loja tenha errado, na ordem do
+  **Cancelamentos para contestar** (Atendimento › Mais › "Cancelamentos para contestar"): os pedidos do iFood e da 99 cancelados sem que a loja tenha errado, na ordem do
   prazo (7 dias no iFood, 72 horas na 99), com a prova do que o Regem gravou, hora por hora, e o texto pronto para copiar, sem nome, telefone nem
   endereço do cliente. Quem contesta é a pessoa, no Portal: o Regem não entra lá e não manda nada. Ela anota "Já contestei", o que responderam e se o
   dinheiro voltou. No caso de disputa, aceitar um acordo avisa que aquele cancelamento deixa de poder ser contestado. O gerente vê a loja dele, sem

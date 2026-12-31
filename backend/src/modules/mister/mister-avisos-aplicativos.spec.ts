@@ -327,7 +327,7 @@ describe('os botões e o que cada um diz', () => {
 
   it('só endereço daqui, com o nome do lugar; e o que acontece sem resposta', () => {
     expect(['/produtos?aba=bebida', '/atendimento/cancelamentos', 'https://fora', undefined].map((rota) => [rotaDosAplicativos({ rota }), ondeDosAplicativos({ rota })])).toEqual([
-      ['/produtos?aba=bebida', 'Cadastros › Cardápio › Bebida alcoólica'], ['/atendimento/cancelamentos', 'Atendimento › Cancelamentos para contestar'],
+      ['/produtos?aba=bebida', 'Cadastros › Cardápio › Bebida alcoólica'], ['/atendimento/cancelamentos', 'Atendimento › Mais › Cancelamentos para contestar'],
       ['/catalogo?aba=aplicativos', 'Delivery › Gestão do catálogo › Arrumar nos aplicativos'], ['/catalogo?aba=aplicativos', 'Delivery › Gestão do catálogo › Arrumar nos aplicativos'],
     ]);
     expect(saiuDosAplicativos({ rota: '/produtos?aba=bebida' })).toBe('Isto saiu dos avisos: já foi arrumado, ou algo mudou. Veja como está em Cadastros › Cardápio › Bebida alcoólica.');

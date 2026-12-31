@@ -24,6 +24,8 @@ import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { AvisoDoEnderecoProcessor } from './aviso-do-endereco.processor';
 import { ChatDoCasoService } from './chat-do-caso.service';
 import { AvisarOEntregadorService } from './avisar-o-entregador.service';
+import { PedidoDoCasoService } from './pedido-do-caso.service';
+import { HistoricoDoClienteService } from './historico-do-cliente.service';
 import { GestorWhatsappService } from './gestor-whatsapp.service';
 import { CopilotoService } from './copiloto.service';
 import { NumerosDoAtendimentoService } from './numeros.service';
@@ -81,6 +83,10 @@ import { TreinoDoAtendenteService } from './treino.service';
     TreinoDoAtendenteService,
     // AvisarOEntregadorService (mig 391): "Avisar o entregador" pelo caso — o aviso chega no app do entregador.
     AvisarOEntregadorService,
+    // PedidoDoCasoService (30/12/2026): o painel "Pedido" do caso, na tela e no app — só leitura.
+    PedidoDoCasoService,
+    // HistoricoDoClienteService (31/12/2026): os outros pedidos e as reclamações de quem está no caso — só leitura.
+    HistoricoDoClienteService,
   ],
   // AvaliacaoIfoodService: a resposta à avaliação por Delivery › Avaliações sai pelo mesmo caminho (mig 647; módulo só da nuvem).
   // GestorWhatsappService (PV2c): o Mister se apresenta a ele e decide pelo mesmo núcleo.

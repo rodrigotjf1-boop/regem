@@ -10,6 +10,7 @@ import { Pedido99Service, RespostaAo99 } from './pedido-99.service';
 import { ChatIfoodService } from './chat-ifood.service';
 import { ChatDoCasoService } from './chat-do-caso.service';
 import { AvisarOEntregadorService } from './avisar-o-entregador.service';
+import { HistoricoDoClienteService } from './historico-do-cliente.service';
 import { AjustesDaPonteService } from '../ponte-chat/ajustes-da-ponte.service';
 import { AvaliacaoIfoodService } from './avaliacao-ifood.service';
 import { NumerosDoAtendimentoService } from './numeros.service';
@@ -42,7 +43,27 @@ export class AtendimentoLojaController {
     @Optional() private readonly avisarEntregador?: AvisarOEntregadorService,
     // A devolução no Pix que não saiu (09/12/2026): o serviço mora no módulo do cardápio — pego na hora pelo ModuleRef.
     @Optional() private readonly modulos?: ModuleRef,
+    // O histórico do cliente no caso (31/12/2026): o servidor da loja só guarda os últimos dias.
+    @Optional() private readonly historicoDoCliente?: HistoricoDoClienteService,
   ) {}
+
+  // Os outros pedidos e as reclamações de quem está no caso, para a tela do servidor da loja. O nível de quem pergunta foi conferido lá.
+  @Get('historico-da-loja')
+  @CloudOnly()
+  @UseGuards(SyncTokenGuard)
+  historicoDaLoja(
+    @SyncCtx() ctx: SyncCtxData,
+    @Query('chamado') chamado: string,
+    @Query('unidade') unidade?: string,
+    @Query('gestao') gestao?: string,
+    @Query('colaborador') colaborador?: string,
+  ) {
+    if (!this.historicoDoCliente) throw new NotFoundException('O histórico do cliente não está disponível agora.');
+    return this.historicoDoCliente.naEmpresa(ctx.tenantId, unidadeDaConsulta(unidade), String(chamado ?? ''), {
+      gestao: gestao === '1',
+      colaboradorId: unidadeDaConsulta(colaborador),
+    });
+  }
 
   // O entregador do pedido do caso e os avisos dele, para a tela do servidor da loja (a tabela mora só na nuvem — V37).
   @Get('entregador-da-loja')

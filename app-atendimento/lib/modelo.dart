@@ -20,6 +20,7 @@ const rotuloDoTipo = <String, String>{
   'fornecedor': 'Fornecedor',
   'vaga': 'Vaga de emprego',
   'parceria': 'Parceria',
+  'fora_da_area': 'Endereço fora da área',
 };
 
 /// Casos que se resolvem pela resposta à plataforma (ou pelo prazo dela): "aguardar" e "resolver" à mão os esconderiam.
@@ -29,12 +30,28 @@ const rotuloDoCanal = <String, String>{
   'whatsapp': 'WhatsApp',
   'ifood': 'iFood',
   '99food': '99Food',
-  'cardapio': 'Cardápio',
+  'cardapio': 'Cardápio Regem',
   'balcao': 'Balcão',
   'anotaai': 'Anota AI',
   'instagram': 'Instagram',
   'messenger': 'Messenger',
+  'cardapio_web': 'Cardápio Web',
+  'totem': 'Totem',
+  'keeta': 'Keeta',
+  'rappi': 'Rappi',
+  'manual': 'Lançado na loja',
 };
+
+String nomeDaOrigem(String? origem) => rotuloDoCanal[origem ?? ''] ?? 'Atendimento';
+
+/// As origens em que o pedido leva o nome delas junto do número ("iFood #4521"); no cardápio da loja, o número basta.
+const _outraPlataforma = {'ifood', '99food', 'anotaai', 'cardapio_web'};
+
+/// O número sem o "#" que já venha escrito (a tela põe um só); null quando não há.
+String? numeroSemCerquilha(Object? v) {
+  final n = '${v ?? ''}'.trim().replaceFirst(RegExp(r'^#+\s*'), '');
+  return n.isEmpty ? null : n;
+}
 
 // A TRIAGEM DA CENTRAL (Q2; protótipo `mockups/regem-triagem-atendimento.html`, aprovado em 01/12/2026): os 5 níveis. O
 // nível vem decidido do servidor (`caso.triagem`); o nome vai SEMPRE escrito junto da cor (TR-1).
@@ -98,14 +115,78 @@ class Caso {
   String get rotulo => rotuloDoTipo[tipo] ?? 'Atendimento';
   String get rotuloCanal => rotuloDoCanal[canal ?? ''] ?? (canal ?? 'Atendimento');
 
-  /// "Ana P. · pedido iFood 4521": cliente + plataforma + número (o da plataforma quando há; senão o da loja).
+  /// O telefone do cliente para ler; vazio quando a CONVERSA é do iFood ou da 99, em que o número é o da central ou um provisório.
+  String get telefoneDoCliente => canal == 'ifood' || canal == '99food' ? '' : telefoneLegivel(telefone);
+
+  /// O número com o localizador que o iFood e a 99 mandam no lugar do telefone do cliente; vazio nos outros.
+  String get telefoneDaCentral => canal == 'ifood' || canal == '99food' ? (telefone ?? '').trim() : '';
+
+  static final _letra = RegExp(r'\p{L}', unicode: true);
+
+  /// O WhatsApp sem nome manda o próprio número no lugar dele.
+  bool _ehOTelefone(String n) => !_letra.hasMatch(n) && n.replaceAll(RegExp(r'\D'), '').length >= 8 && mesmoNumero(n, telefone);
+
+  String? get _nomeEscrito {
+    for (final n in [cliente, bruto['pedidoCliente'] as String?]) {
+      if (n != null && n.trim().isNotEmpty && !_ehOTelefone(n)) return n.trim();
+    }
+    return null;
+  }
+
+  /// Quem fala: o nome no caso; sem ele, o do pedido; sem nenhum, o telefone.
+  String get nome => _nomeEscrito ?? (telefoneDoCliente.isEmpty ? 'Cliente' : telefoneDoCliente);
+
+  /// Para falar da pessoa ("Responder a Ana"). O telefone vai inteiro: a primeira parte dele é só o DDD.
+  String get primeiroNome => _nomeEscrito?.split(RegExp(r'\s+')).first ?? nome;
+
+  /// O telefone para pôr ao lado do nome: vazio quando já é ele que está no lugar do nome.
+  String get telefoneAoLadoDoNome => _nomeEscrito == null ? '' : telefoneDoCliente;
+
+  /// DE ONDE VEIO O PEDIDO; sem pedido, por onde a pessoa fala. Quem escreve pelo WhatsApp quase sempre pediu no cardápio, no
+  /// Anota AI ou na 99.
+  String? get origem {
+    final p = '${bruto['pedidoCanal'] ?? ''}'.trim();
+    return p.isEmpty ? canal : p;
+  }
+
+  /// "1041": o número que o cliente conhece (o de onde ele pediu); sem ele, o da loja.
+  String? get numeroDaOrigem => numeroSemCerquilha(pedidoNaPlataforma) ?? numeroSemCerquilha(pedidoNumero);
+
+  String get _plataforma => _outraPlataforma.contains(origem) ? '${nomeDaOrigem(origem)} ' : '';
+
+  /// "Ana P. · pedido iFood 4521": cliente + plataforma + número (o texto dos avisos do celular).
   String get titulo {
-    final quem = (cliente?.isNotEmpty ?? false) ? cliente! : ((bruto['pedidoCliente'] as String?) ?? 'Cliente');
-    final plataforma = canal == 'ifood' ? 'iFood' : canal == '99food' ? '99Food' : '';
-    final daPlat = bruto['pedidoNaPlataforma'] as String?;
-    final numero = (daPlat != null && plataforma.isNotEmpty) ? daPlat : bruto['pedidoNumero']?.toString();
-    if (numero == null || numero.isEmpty) return quem;
-    return '$quem · pedido ${plataforma.isNotEmpty ? '$plataforma ' : '#'}$numero';
+    final n = numeroDaOrigem;
+    return n == null ? nome : '$nome · pedido ${_plataforma.isEmpty ? '#' : _plataforma}$n';
+  }
+
+  /// "#162" · "iFood #4521" · null sem pedido (a faixa do caso e o título da folha do pedido).
+  String? get referenciaDoPedido {
+    final n = numeroDaOrigem;
+    return n == null ? null : '$_plataforma#$n';
+  }
+
+  String? get pedidoNaPlataforma => bruto['pedidoNaPlataforma']?.toString();
+  bool get temPedido => bruto['pedidoId'] != null || numeroDaOrigem != null;
+  DateTime? get aguardandoDesde => _data(bruto['aguardandoDesde']);
+
+  /// O que aconteceu com o nível do caso (chegou, subiu pela espera, alguém mudou…), do mais antigo ao mais novo.
+  List<({DateTime? em, String texto})> get historico {
+    final h = triagem?['historico'];
+    if (h is! List) return const [];
+    return [for (final e in h.whereType<Map>()) (em: _data(e['em']), texto: _linhaDoHistorico(e))];
+  }
+
+  static String _linhaDoHistorico(Map e) {
+    String? nivel(Object? n) => n is num ? nomeDoNivel[n.toInt()] : null;
+    final texto = '${e['texto'] ?? ''}'.trim();
+    final de = nivel(e['de']);
+    final para = nivel(e['para']);
+    if (e['tipo'] == 'sinal') return 'Sinal: $texto${para != null ? ' — pede no mínimo $para' : ''}';
+    if (para == null) return texto;
+    final cauda = texto.isEmpty ? '' : ' — $texto';
+    if (de != null) return '${e['tipo'] == 'manual' ? 'Mudou' : 'Subiu'} de $de para $para$cauda';
+    return '${e['tipo'] == 'aviso' ? 'Em' : 'Entrou em'} $para$cauda';
   }
 
   /// O que o robô anotou (resumo em linhas: motivo, o que quer, o que já fez).
@@ -357,6 +438,9 @@ class EstadoDaMudanca {
   }
 }
 
+/// O "R$" e o número na mesma linha (o espaço que não quebra). Só para mostrar: a mensagem que sai do app leva o espaço comum.
+String valorInteiro(String texto) => texto.replaceAll('R\$ ', 'R\$\u00A0');
+
 /// Reais como a tela mostra ("R$ 8,00").
 String brlR(num reais) => brl((reais * 100).round());
 
@@ -382,6 +466,22 @@ String tempoAte(DateTime? t, DateTime agora) {
 }
 
 String hora(DateTime? t) => t == null ? '' : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+/// "(21) 99999-0001" (sem o 55); o que não tem a forma de um telefone daqui fica como veio.
+String telefoneLegivel(String? t) {
+  var d = (t ?? '').replaceAll(RegExp(r'\D'), '');
+  if ((d.length == 12 || d.length == 13) && d.startsWith('55')) d = d.substring(2);
+  if (d.length != 10 && d.length != 11) return (t ?? '').trim();
+  final meio = d.length - 4;
+  return '(${d.substring(0, 2)}) ${d.substring(2, meio)}-${d.substring(meio)}';
+}
+
+/// O telefone que dá para discar (null = nenhum). Nos pedidos do iFood e da 99 o número é o da plataforma, não o do cliente.
+Uri? ligarPara(Caso c) {
+  if (c.canal == 'ifood' || c.canal == '99food') return null;
+  final n = numeroDoWhatsapp(c.telefone);
+  return n.startsWith('55') && (n.length == 12 || n.length == 13) ? Uri.parse('tel:+$n') : null;
+}
 
 /// O número no formato do WhatsApp (55 + DDD + número).
 String numeroDoWhatsapp(String? t) {

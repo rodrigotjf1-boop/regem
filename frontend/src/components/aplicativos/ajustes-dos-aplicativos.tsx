@@ -14,7 +14,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { useAplicativosLigado } from './use-aplicativos-ligado';
 
 // OS AJUSTES DE "ARRUMAR NOS APLICATIVOS" (protótipo `mockups/regem-lojas-nos-aplicativos.html`, "Ajustes"), só do presidente: em Mister ›
-// Avisos e relatórios. Dizem o que o Regem confere e mostra na aba e em Atendimento › Cancelamentos para contestar. O PIN de cada mudança e o prato
+// Avisos e relatórios. Dizem o que o Regem confere e mostra na aba e em Atendimento › Mais › Cancelamentos para contestar. O PIN de cada mudança e o prato
 // tirado de venda não se desligam.
 
 const ID = 'aplicativos-ajustes';

@@ -1,14 +1,14 @@
 // Roteiro de tela da PONTE DO CHAT QUE PAROU DE ENVIAR (ERR-1942) e do ENTREGADOR SEM O APP ABERTO (ERR-1943), na Central de
 // Atendimento. A API simulada. Confere, em cada largura:
-//  • a faixa do canal que lê o cliente e não envia nada — uma por canal, com desde quando, por onde responder e o que acontece com
-//    a conversa sem resposta; na 99, a janela que ficou aberta na frente do chat e como fechá-la no PC da ponte;
-//  • o caso aberto com o aviso de que o app do entregador não dá sinal, antes do "Avisar o entregador";
-//  • nenhuma barra para o lado, nada esmagado nem fora da janela, com as duas faixas e com o caso aberto.
+//  • a faixa do canal que lê o cliente e não envia nada — uma por canal, numa linha: desde quando e por onde responder. "O que fazer" abre
+//    o resto: o que acontece com a conversa sem resposta e, na 99, a janela que ficou aberta na frente do chat e como fechá-la no PC da ponte;
+//  • a gaveta do entregador com o aviso de que o app dele não dá sinal, antes do "Enviar ao entregador";
+//  • nenhuma barra para o lado, nada esmagado nem fora da janela, com as duas faixas fechadas e abertas e com a gaveta aberta.
 //  • a página do iFood que não abriu no PC da ponte (ERR-2103): a faixa diz que não é o login e o que fazer.
 // Numa largura só: o canal sem PC respondendo fica só com a faixa "sem sinal" (a causa é essa); o servidor antigo, sem a lista,
 // não mostra nada; a janela da 99 sem o nome dela; o app do entregador aberto não mostra o aviso; e o que a tela diz depois de
 // avisar, com o app aberto e com ele fechado.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const agora = Date.now();
@@ -83,22 +83,45 @@ const CONVERSA = {
 };
 
 const NO_PC = 'no PC da ponte: ícone da ponte perto do relógio › Abrir a 99 (conta principal), e feche a janela que ficou aberta';
+/** `linha` fica à vista; `detalhe`, a um toque em "O que fazer". */
 const FRASE = {
-  ifood:
-    '⚠️ O chat do iFood não está enviando há 1 h. O que o Regem escreve não chega ao cliente: responda pelo Gestor de Pedidos do iFood. As conversas sem resposta entram nesta fila.',
-  '99food': `⚠️ O chat da 99 não está enviando há 12 min. O que o Regem escreve não chega ao cliente: responda pelo portal da 99. As conversas sem resposta entram nesta fila. Há uma janela da 99 aberta na frente do chat ("Avisos importantes da 99"). Para voltar, ${NO_PC}.`,
+  ifood: {
+    linha: '⚠️ O chat do iFood não está enviando há 1 h. Responda pelo Gestor de Pedidos do iFood.',
+    detalhe: 'O que o Regem escreve não chega ao cliente. As conversas sem resposta entram nesta fila.',
+  },
+  '99food': {
+    linha: '⚠️ O chat da 99 não está enviando há 12 min. Responda pelo portal da 99.',
+    detalhe: `O que o Regem escreve não chega ao cliente. As conversas sem resposta entram nesta fila. Há uma janela da 99 aberta na frente do chat ("Avisos importantes da 99"). Para voltar, ${NO_PC}.`,
+  },
 };
 const REABRIR = 'ícone da ponte perto do relógio › Sair da ponte, e abra de novo o Regem Ponte do chat pelo atalho da Área de trabalho';
 const ESPERA = 'O que o Regem manda no chat (saiu para entrega, entregador chegando) espera a ponte voltar; o que passar de 30 min não sai mais.';
 /** A faixa do canal que nenhum PC responde. Aqui, com a 99 respondendo por outro PC. */
 const semPc = (o = {}) => ({ canais: { ifood: { responde: null, reservas: [], lendo: [], ...o }, '99food': PONTE.canais['99food'] }, mudos: [] });
 const FRASE_SEM_PC = {
-  naoAbriu: `⚠️ A página do iFood não abriu ${ESPERA} A página do iFood não abriu no PC da ponte. Não é o login: a ponte tenta de novo sozinha. Se demorar, feche e abra o programa: ${REABRIR}. · 99 pela ponte do PC do servidor`,
-  semSinal: `⚠️ Ponte do chat sem sinal no iFood ${ESPERA} No PC da ponte, abra o programa Regem · Ponte do chat e entre no iFood. Janela em branco não é falta de login: ${REABRIR}. · 99 pela ponte do PC do servidor`,
+  naoAbriu: {
+    linha: '⚠️ A página do iFood não abriu. O que o Regem manda no chat espera a ponte voltar.',
+    detalhe: `${ESPERA} A página do iFood não abriu no PC da ponte. Não é o login: a ponte tenta de novo sozinha. Se demorar, feche e abra o programa: ${REABRIR}. · 99 pela ponte do PC do servidor`,
+  },
+  semSinal: {
+    linha: '⚠️ Ponte do chat sem sinal no iFood. O que o Regem manda no chat espera a ponte voltar.',
+    detalhe: `${ESPERA} No PC da ponte, abra o programa Regem · Ponte do chat e entre no iFood. Janela em branco não é falta de login: ${REABRIR}. · 99 pela ponte do PC do servidor`,
+  },
 };
 const APP_FECHADO = '⚠️ O app dele não dá sinal há mais de 10 minutos: ele pode não ver o aviso. Se for urgente, ligue para ele.';
 
 const limpo = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const oQueFazer = (faixa) => faixa.getByRole('button', { name: 'O que fazer', exact: true });
+/** A linha à vista e, depois do toque em "O que fazer", o detalhe — que nasce escondido. */
+async function lerFaixa(faixa) {
+  const detalhe = faixa.locator('p').nth(1);
+  const linha = limpo(await faixa.locator('p').first().innerText());
+  const nasceFechado = !(await detalhe.isVisible());
+  await oQueFazer(faixa).click();
+  await detalhe.waitFor({ timeout: 5000 });
+  return { linha, nasceFechado, detalhe: limpo(await detalhe.innerText()) };
+}
+const mesmaFaixa = (dito, frase) => dito.nasceFechado && dito.linha === frase.linha && dito.detalhe === frase.detalhe;
 const medir = (page) =>
   page.evaluate(() => {
     const achados = [];
@@ -136,6 +159,7 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
     await page.route('**/api/v1/**', async (route) => {
       const req = route.request();
       const p = new URL(req.url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, { ...FILA, ponte });
       if (p === '/atendimento/c-chat/entregador') {
         if (req.method() !== 'POST') return responder(route, entregador);
@@ -143,6 +167,7 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
         return responder(route, { ok: true, appLigado: entregador.appLigado });
       }
       if (p === '/atendimento/c-chat/chat') return responder(route, CONVERSA);
+      if (p === '/atendimento/c-chat/pedido') return responder(route, pedidoDoCaso({ id: 'p-1204', numero: '5501', canal: 'ifood' }));
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
       return responder(route, {});
     });
@@ -150,29 +175,41 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
     await page.waitForSelector('[data-nivel="2"]', { timeout: 30000 });
     return { ctx, page, erros, avisos, mudo: (canal) => page.locator(`[data-ponte="mudo-${canal}"]`), appFechado: page.locator('[data-entregador="app-fechado"]') };
   }
-  const abrirOCaso = (page) => page.getByRole('button', { name: /Joana R\./ }).first().click();
+  /** O caso e, nele, a conversa com o entregador do pedido (a faixa só a mostra com o pedido na rua). */
+  const abrirOEntregador = async (page) => {
+    await abrirCaso(page, 'c-chat');
+    await page.locator('[data-contexto="entregador"]').click();
+    const gaveta = page.getByRole('dialog', { name: 'Conversa com o entregador', exact: true });
+    await gaveta.waitFor({ timeout: 15000 });
+    return gaveta;
+  };
   const erroDe = (achados) => (achados.length ? ` (${umaLinha(achados.join(' | '), 400)})` : '');
 
   for (const w of larguras) {
     const { ctx, page, erros, mudo, appFechado } = await abrir(w, 900);
     await mudo('ifood').waitFor({ timeout: 15000 });
-    for (const canal of ['ifood', '99food']) {
-      const dito = limpo(await mudo(canal).innerText());
-      ok(dito === FRASE[canal], `${w}px · a faixa do ${canal} que não envia, inteira (${umaLinha(dito, 400)})`);
-      ok((await mudo(canal).getAttribute('role')) === 'alert', `${w}px · a do ${canal} é um alerta para o leitor de tela`);
-    }
     let achados = await medir(page);
     ok(achados.length === 0, `${w}px · com as duas faixas: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
     if (w === 390 || w === 1440) await page.screenshot({ path: arquivoFoto(`ponte-nao-envia-${w}.png`) });
-
-    // O caso: ao lado na tela larga; por cima, na estreita. O aviso do app vem antes do botão de avisar.
-    await abrirOCaso(page);
-    await appFechado.waitFor({ timeout: 15000 });
-    ok(limpo(await appFechado.innerText()) === APP_FECHADO, `${w}px · o app do entregador sem sinal, no caso (${umaLinha(await appFechado.innerText())})`);
-    ok((await page.getByRole('button', { name: 'Avisar o entregador' }).count()) === 1, `${w}px · e o "Avisar o entregador" segue ali: o recado fica gravado no app`);
+    for (const canal of ['ifood', '99food']) {
+      const dito = await lerFaixa(mudo(canal));
+      ok(mesmaFaixa(dito, FRASE[canal]), `${w}px · a faixa do ${canal} que não envia: a linha à vista e, em "O que fazer", o resto (${umaLinha(`${dito.linha} | ${dito.nasceFechado ? '' : 'JÁ ABERTO '}${dito.detalhe}`, 460)})`);
+      ok((await mudo(canal).getAttribute('role')) === 'alert', `${w}px · a do ${canal} é um alerta para o leitor de tela`);
+    }
     achados = await medir(page);
-    ok(achados.length === 0, `${w}px · com o caso aberto: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
-    if (w === 390 || w === 1440) await appFechado.screenshot({ path: arquivoFoto(`entregador-sem-app-${w}.png`) });
+    ok(achados.length === 0, `${w}px · com as duas abertas: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
+    if (w === 390 || w === 1440) await page.screenshot({ path: arquivoFoto(`ponte-nao-envia-aberta-${w}.png`) });
+    for (const canal of ['ifood', '99food']) await oQueFazer(mudo(canal)).click();
+    ok(!(await mudo('ifood').locator('p').nth(1).isVisible()) && !(await mudo('99food').locator('p').nth(1).isVisible()), `${w}px · e o mesmo botão fecha o detalhe`);
+
+    // A conversa com o entregador, na gaveta dela: o aviso do app vem antes do botão de enviar.
+    const gaveta = await abrirOEntregador(page);
+    await appFechado.waitFor({ timeout: 15000 });
+    ok(limpo(await appFechado.innerText()) === APP_FECHADO, `${w}px · o app do entregador sem sinal, na conversa com ele (${umaLinha(await appFechado.innerText())})`);
+    ok((await gaveta.getByRole('button', { name: 'Enviar ao entregador' }).count()) === 1, `${w}px · e o "Enviar ao entregador" segue ali: o recado fica gravado no app`);
+    achados = await medir(page);
+    ok(achados.length === 0, `${w}px · com a gaveta aberta: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
+    if (w === 390 || w === 1440) await gaveta.screenshot({ path: arquivoFoto(`entregador-sem-app-${w}.png`) });
     ok(erros.length === 0, `${w}px · nenhum erro de script${erroDe(erros)}`);
     await ctx.close();
   }
@@ -183,10 +220,12 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
       const { ctx, page, erros } = await abrir(w, 900, { ponte });
       const faixa = page.locator('[data-ponte="sem-sinal"]');
       await faixa.waitFor({ timeout: 15000 });
-      const dito = limpo(await faixa.innerText());
-      ok(dito === FRASE_SEM_PC[qual], `${w}px · a faixa do iFood sem PC (${qual}), inteira (${umaLinha(dito, 500)})`);
-      const achados = await medir(page);
+      let achados = await medir(page);
       ok(achados.length === 0, `${w}px · ${qual}: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
+      const dito = await lerFaixa(faixa);
+      ok(mesmaFaixa(dito, FRASE_SEM_PC[qual]), `${w}px · a faixa do iFood sem PC (${qual}): a linha à vista e, em "O que fazer", o resto (${umaLinha(`${dito.linha} | ${dito.nasceFechado ? '' : 'JÁ ABERTO '}${dito.detalhe}`, 560)})`);
+      achados = await medir(page);
+      ok(achados.length === 0, `${w}px · ${qual}, com o que fazer aberto: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
       if (w === 390 || w === 1440) await faixa.screenshot({ path: arquivoFoto(`ponte-sem-pc-${qual}-${w}.png`) });
       ok(erros.length === 0, `${w}px · ${qual}: nenhum erro de script${erroDe(erros)}`);
       await ctx.close();
@@ -201,31 +240,31 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
     ok((await mudo('ifood').count()) === 0 && (await mudo('99food').count()) === 1, 'sem PC respondendo no iFood: só a faixa "sem sinal" dele, e a da 99 que não envia');
     await ctx.close();
   }
-  // O servidor antigo não manda a lista: a ponte ligada, sem nenhuma faixa vermelha.
+  // O servidor antigo não manda a lista: a ponte ligada, sem nenhuma faixa vermelha. Por onde o chat passa fica no "Mais" da tela.
   {
     const { ctx, page } = await abrir(1280, 900, { ponte: {} });
-    await page.locator('[data-ponte="ligada"]').waitFor({ state: 'attached', timeout: 15000 });
-    ok((await page.locator('[data-ponte^="mudo-"]').count()) === 0, 'sem a lista (servidor antigo): só o selo da ponte ligada');
+    await page.click('#bt-mais-atendimento');
+    await page.locator('[data-ponte="ligada"]').waitFor({ timeout: 15000 });
+    ok((await page.locator('[data-ponte="ligada"]').innerText()).includes('Por onde o chat passa') && (await page.locator('[data-ponte^="mudo-"]').count()) === 0, 'sem a lista (servidor antigo): nenhuma faixa, só o "Por onde o chat passa" no Mais');
     await ctx.close();
   }
   // A janela da 99 sem o nome dela: a frase sem os parênteses.
   {
     const { ctx, mudo } = await abrir(1280, 900, { ponte: { mudos: [mudo99('')] } });
     await mudo('99food').waitFor({ timeout: 15000 });
-    const dito = limpo(await mudo('99food').innerText());
-    ok(dito.endsWith(`Há uma janela da 99 aberta na frente do chat. Para voltar, ${NO_PC}.`), `a janela sem nome: a frase sem os parênteses (${umaLinha(dito, 400)})`);
+    const { detalhe } = await lerFaixa(mudo('99food'));
+    ok(detalhe.endsWith(`Há uma janela da 99 aberta na frente do chat. Para voltar, ${NO_PC}.`), `a janela sem nome: a frase sem os parênteses (${umaLinha(detalhe, 400)})`);
     await ctx.close();
   }
   // Avisar o entregador: com o app aberto, "enviado"; fechado, a tela pede para ligar. O corpo é o mesmo nos dois.
   for (const appLigado of [true, false]) {
     const { ctx, page, avisos, appFechado } = await abrir(1280, 900, { entregador: { appLigado } });
-    await abrirOCaso(page);
-    const botao = page.getByRole('button', { name: 'Avisar o entregador' });
-    await botao.waitFor({ timeout: 15000 });
-    ok((await appFechado.count()) === (appLigado ? 0 : 1), `app do entregador ${appLigado ? 'aberto: nenhum aviso' : 'fechado: o aviso'} no caso`);
-    await botao.click();
+    const gaveta = await abrirOEntregador(page);
+    const enviar = gaveta.getByRole('button', { name: 'Enviar ao entregador' });
+    await enviar.waitFor({ timeout: 15000 });
+    ok((await appFechado.count()) === (appLigado ? 0 : 1), `app do entregador ${appLigado ? 'aberto: nenhum aviso' : 'fechado: o aviso'} na conversa com ele`);
     await page.selectOption('#aviso-motivo-c-chat', 'cade');
-    await page.getByRole('button', { name: 'Enviar ao entregador' }).click();
+    await enviar.click();
     const frase = appLigado ? 'Aviso enviado ao app do entregador.' : 'O aviso ficou no app do entregador, mas o app dele não está aberto. Ligue para ele.';
     const disse = await page
       .getByText(frase, { exact: true })

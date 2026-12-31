@@ -10,7 +10,7 @@
 //  • depois de marcar: "Feita", a frase de avisar o cliente e nenhum botão de agir.
 // Em duas larguras: "Tentar de novo" confirmado, o caso sem a nova tentativa, a devolução que mudou por outro caminho (409 que
 // fecha e relê), a leitura que falha com "Tentar de novo", o presidente sem senha e o caso comum que nem lê a devolução.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, abrirDetalhes, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Rui' });
@@ -125,6 +125,7 @@ export default async function roteiroDevolucaoPixCaso({ nav, base, ok, foto: arq
       const req = route.request();
       const u = new URL(req.url());
       const p = u.pathname.replace(/^.*\/api\/v1/, '');
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, FILA);
       const m = /^\/atendimento\/([^/]+)\/devolucao-pix$/.exec(p);
       if (m && req.method() === 'GET') {
@@ -171,13 +172,16 @@ export default async function roteiroDevolucaoPixCaso({ nav, base, ok, foto: arq
         return responder(route, { ok: true, feito: 'Marcada como devolvida por outro meio. Avise o cliente pela conversa e resolva o caso.', banco: BANCO_NAO_MOSTRA, devolucao: estado });
       }
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
+      if (p === '/atendimento/c-dev/pedido')
+        return responder(route, pedidoDoCaso({ id: 'p-123', numero: '123', situacao: 'entregue', cliente: 'Carla M.', pagamento: { forma: 'Pix', situacao: 'pago', aReceber: 0, trocoPara: null } }));
       return responder(route, {});
     });
     await page.goto(base + '/atendimento');
     await page.waitForSelector('[data-nivel="2"]', { timeout: 30000 });
-    // `semAbrir`: a Central sem caso aberto — no estreito o caso abre em folha por cima da lista e cobriria o próximo clique.
-    if (!o.semAbrir) await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
-    const bloco = page.locator('section', { has: page.locator('h4', { hasText: TITULO }) });
+    // `semAbrir`: a Central como ela abre (no largo, o primeiro da fila já vem aberto).
+    if (!o.semAbrir) await abrirCaso(page, 'c-dev');
+    // A de dentro: a região do caso e o que pede decisão também são seções, com o bloco dentro delas.
+    const bloco = page.locator('section', { has: page.locator('h4', { hasText: TITULO }) }).last();
     return { ctx, page, erros, envios, leituras, bloco };
   }
 
@@ -207,7 +211,7 @@ export default async function roteiroDevolucaoPixCaso({ nav, base, ok, foto: arq
     await page.waitForSelector('text=nunca devolve duas vezes', { timeout: 10000 });
     achados = await medir(page);
     ok(achados.length === 0, `${w}px · "Tentar de novo" aberto: sem barra para o lado nem texto esmagado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
-    // O "Tentar de novo" é um alerta (role="alertdialog"), não um diálogo comum: a foto pega ELE, não a folha do caso.
+    // O "Tentar de novo" é um alerta (role="alertdialog"), não um diálogo comum: a foto pega ELE, não o caso.
     const dlgTentar = page.getByRole('alertdialog', { name: 'Tentar de novo pelo Regem' });
     ok((await dlgTentar.count()) === 1, `${w}px · "Tentar de novo" abre como alerta, com o título`);
     if (w === 390 || w === 1440) await dlgTentar.screenshot({ path: arquivoFoto(`devolucao-pix-tentar-${w}.png`) });
@@ -326,7 +330,7 @@ export default async function roteiroDevolucaoPixCaso({ nav, base, ok, foto: arq
     // A leitura que falha: o erro com "Tentar de novo", que lê outra vez.
     {
       const { ctx, leituras, bloco: _b, page } = await abrir(w, 900, { lerFalha: true });
-      const carregando = page.locator('section', { has: page.locator('h4', { hasText: /^Devolução no Pix$/ }) });
+      const carregando = page.locator('section', { has: page.locator('h4', { hasText: /^Devolução no Pix$/ }) }).last();
       await carregando.getByRole('button', { name: 'Tentar de novo' }).waitFor({ timeout: 15000 });
       ok((await carregando.getByRole('alert').count()) === 1, `${w}px · a leitura que falha mostra o erro, nunca um bloco vazio`);
       await carregando.getByRole('button', { name: 'Tentar de novo' }).click();
@@ -357,8 +361,8 @@ export default async function roteiroDevolucaoPixCaso({ nav, base, ok, foto: arq
     // O caso comum (não é de devolução): nem lê a devolução, nem mostra o bloco.
     {
       const { ctx, page, leituras } = await abrir(w, 900, { semAbrir: true });
-      await page.getByRole('button', { name: /Rui T\./ }).first().click();
-      await page.waitForSelector('text=Quer saber se a loja aceita vale-refeição.', { timeout: 10000 });
+      await abrirCaso(page, 'c-comum');
+      await (await abrirDetalhes(page)).getByText('Quer saber se a loja aceita vale-refeição.').first().waitFor({ timeout: 10000 });
       await page.waitForTimeout(300);
       ok(!leituras.includes('c-comum') && (await page.locator('h4', { hasText: /^Devolver R\$/ }).count()) === 0, `${w}px · o caso comum não lê a devolução nem mostra o bloco`);
       await ctx.close();

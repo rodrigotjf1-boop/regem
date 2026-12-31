@@ -193,7 +193,7 @@ describe('os cancelamentos', () => {
 
   it('um pedido: a prova com a hora e o texto pronto, sem nada do cliente', () => {
     const { dados } = cancelamentoNaConversa(gaveta(RECUSOU));
-    expect(dados).toMatchObject({ pedido: '4755', onde: 'Atendimento › Cancelamentos para contestar' });
+    expect(dados).toMatchObject({ pedido: '4755', onde: 'Atendimento › Mais › Cancelamentos para contestar' });
     expect(String(dados.textoProntoParaCopiar)).toContain('4755');
     expect((dados.prova as unknown[]).length).toBeGreaterThan(2);
     expect(real(dados)).not.toMatch(/telefone|endereço do cliente|undefined|null/i);

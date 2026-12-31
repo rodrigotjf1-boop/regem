@@ -68,6 +68,51 @@ export const comALojaEscolhida = (ctx, id = 'u1') =>
 export const responder = (route, corpo, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(corpo) });
 
+/**
+ * Abre um caso da Central pela linha da fila. No estreito a fila sai da vista com o caso aberto: volta-se a ela antes. No largo o primeiro
+ * caso já vem aberto sozinho, e o toque na linha dele não muda nada.
+ */
+export async function abrirCaso(page, id) {
+  const linha = page.locator(`[data-caso-da-fila="${id}"]`);
+  await linha.waitFor({ state: 'attached', timeout: 30000 });
+  if (!(await linha.isVisible())) await page.locator('main').getByRole('button', { name: 'Voltar à fila', exact: true }).click();
+  await linha.click();
+  await page.locator(`[data-caso-aberto="${id}"]`).waitFor({ timeout: 15000 });
+}
+/** Com o caso aberto, a gaveta "Detalhes do atendimento": o pedido do cliente, o porquê do nível, o cartão dele e o histórico. */
+export async function abrirDetalhes(page) {
+  await page.locator('[data-contexto="problema"]').click();
+  const gaveta = page.getByRole('dialog', { name: 'Detalhes do atendimento', exact: true });
+  await gaveta.waitFor({ timeout: 15000 });
+  return gaveta;
+}
+
+/**
+ * O pedido ligado ao caso, no formato de `GET /atendimento/:id/pedido` (`backend/src/modules/atendimento/pedido-do-caso.service.ts`):
+ * uma entrega na rua, a pagar em dinheiro. `pedidoDoCaso(null)` é a resposta do caso sem pedido.
+ */
+export function pedidoDoCaso(o = {}) {
+  if (o === null) return { pedido: null };
+  const ha = (min) => new Date(Date.now() - min * 60_000).toISOString();
+  return {
+    pedido: {
+      id: 'p1', numero: '1204', canal: 'cardapio', tipo: 'entrega', situacao: 'despachado', agendadoPara: null,
+      recebidoEm: ha(52), previstoPara: ha(-8), prontoEm: ha(24), saiuEm: ha(18), entregueEm: null, canceladoEm: null, motivoCancelamento: null,
+      cliente: 'Joana R.', endereco: 'Rua das Flores, 120 · Centro', referencia: 'Portão azul', observacao: null, entregador: 'Caio Prado',
+      itens: [
+        { descricao: 'X-salada', quantidade: 2, complementos: null, observacao: 'Sem cebola', valor: 48, temOpcoes: false },
+        { descricao: 'Refrigerante 2 L', quantidade: 1, complementos: null, observacao: null, valor: 14, temOpcoes: false },
+      ],
+      taxaEntrega: 6, descontos: [], total: 68,
+      pagamento: { forma: 'Dinheiro', situacao: 'na_entrega', aReceber: 68, trocoPara: 100 },
+      ...o,
+    },
+  };
+}
+
+/** O histórico do cliente do caso, no formato de `GET /atendimento/:id/historico` (`backend/src/modules/atendimento/historico-do-cliente.service.ts`): sem nada, o cliente novo. */
+export const historicoDoCaso = (o = {}) => ({ pedidos: { total: 0, lista: [] }, reclamacoes: { total: 0, lista: [] }, outrosAtendimentos: 0, soDosUltimosDias: null, ...o });
+
 /** Texto numa linha só, curto (para a mensagem da conferência). */
 export const umaLinha = (t, n = 160) => String(t ?? '').replace(/\s*\n\s*/g, ' / ').slice(0, n);
 

@@ -20,7 +20,7 @@ import { rotaDaAvaliacao, rotaDoProblema, ROTA_DAS_AVALIACOES, ROTA_DOS_PROBLEMA
 //  • Do cliente, só o primeiro nome. O registro do mês não tem nome nenhum.
 
 export const ONDE_FICAM_AS_AVALIACOES = 'Delivery › Avaliações';
-export const ONDE_FICA_QUEM_TEVE_PROBLEMA = 'Atendimento › Quem teve problema';
+export const ONDE_FICA_QUEM_TEVE_PROBLEMA = 'Atendimento › Mais › Quem teve problema';
 export const ONDE_FICA_O_REGISTRO = `${ONDE_FICAM_AS_AVALIACOES} › Registro do mês`;
 
 export const ASSUNTOS_DA_REPUTACAO = ['avaliacoes', 'motivos', 'problemas', 'registro'] as const;

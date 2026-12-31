@@ -307,7 +307,7 @@ export const CATALOGO_UTILIDADE: Array<{
     exemplo: ['Burger da Praça · Centro', 'ter., 19/01', '515,60', 'às 10h30'],
     botoes: [{ tipo: 'trabalhador', texto: BOTAO_DO_MODELO_RECIBO }],
   },
-  // A DESCULPA POR UM PEDIDO QUE DEU ERRADO (Atendimento › Quem teve problema, mig 662), quando a conversa já fechou: {{1}} o primeiro
+  // A DESCULPA POR UM PEDIDO QUE DEU ERRADO (Atendimento › Mais › Quem teve problema, mig 662), quando a conversa já fechou: {{1}} o primeiro
   // nome, {{2}} o pedido, {{3}} o que a loja reconhece, em frase fixa do Regem. Sem brinde nem oferta: é sobre o pedido da pessoa, e
   // não propaganda. Nome NOVO: a loja o recebe quando o presidente pede a liberação.
   {

@@ -5,7 +5,7 @@
 //  • Em cada largura, com CADA peça ABERTA: a lista do desenho, a gaveta de cada situação, mandar com o PIN, trocar o brinde, não mandar, o que a
 //    cozinha disse, a mensagem paga, o limite, os casos à parte, a que não saiu e a que o WhatsApp não confirmou, sem WhatsApp, sem limite, só o
 //    presidente manda, a lista comprida, o gerente, o registro de cada mês com a gaveta de cada linha e o formulário, os ajustes com a barra e o
-//    botão do Atendimento — sem barra para o lado, nada fora da janela, nenhum texto vazando nem esmagado.
+//    item do "Mais" em Atendimento — sem barra para o lado, nada fora da janela, nenhum texto vazando nem esmagado.
 //  • Numa largura: desligada, sem resposta e fora do formato; só a última leitura vale (V64); o corpo de cada envio, campo a campo (V100, V158); o
 //    PIN errado e o por criar; a resposta que se perdeu, repetida com a mesma chave (V149); "mandada" só com o WhatsApp confirmando; o que mudou no
 //    meio; a falha de dentro sem a frase dela (V37); o gerente sem valor nenhum em reais; e o que o cliente escreve é sempre citação.
@@ -122,7 +122,20 @@ export default async function roteiroDeQuemTeveProblema({ nav, base, ok, foto, l
     return t;
   };
   const nosAjustes = (w, S) => abrir(w, { S, caminho: '/mister?parte=avisos', espera: '#avaliacoes-ajustes-titulo' });
-  const noAtendimento = (w, S) => abrir(w, { S, caminho: '/atendimento', espera: 'a[href="/atendimento/problemas"]' });
+  // Em Atendimento, a parte é um item do "⋮ Mais". O ponto do botão diz que algo ali dentro pede a pessoa, sem abrir o menu.
+  const noAtendimento = (w, S) => abrir(w, { S, caminho: '/atendimento', espera: '#bt-mais-atendimento' });
+  const oMais = (page) => page.locator('#bt-mais-atendimento');
+  const oMenu = (page) => page.getByRole('menu', { name: 'Mais ações do atendimento', exact: true });
+  const oItem = (page, situacao) => oMenu(page).getByRole('menuitem', situacao ? { name: `Quem teve problema: ${situacao}`, exact: true } : { name: /^Quem teve problema/ });
+  const pedeAPessoa = (page) => oMais(page).locator('[data-pede-a-pessoa]');
+  const abrirOMais = async (page) => {
+    await oMais(page).click();
+    await oMenu(page).waitFor({ timeout: 8000 });
+  };
+  const fecharOMais = async (page) => {
+    await page.keyboard.press('Escape');
+    await oMenu(page).waitFor({ state: 'detached', timeout: 8000 });
+  };
 
   // ───────────────────────────────────────────── em cada largura, cada peça aberta ─────────────
   for (const w of larguras) {
@@ -359,10 +372,12 @@ export default async function roteiroDeQuemTeveProblema({ nav, base, ok, foto, l
       await fim(t, `${w}: os ajustes de fábrica`);
 
       usar(await noAtendimento(w, servidor()));
-      const link = page.getByRole('link', { name: 'Quem teve problema: 3 pessoas esperam a loja', exact: true });
-      ok(await ate(() => link.isVisible()), `${w}: o botão do Atendimento diz quantas pessoas esperam`);
-      await conferir(page, `${w}: o Atendimento com o botão`, link, 'main');
+      ok(await ate(() => pedeAPessoa(page).isVisible()), `${w}: o "Mais" do Atendimento mostra que algo pede a pessoa`);
+      await abrirOMais(page);
+      ok(await ate(() => oItem(page, '3 pessoas esperam a loja').isVisible()), `${w}: e o item diz quantas pessoas esperam`);
+      await conferir(page, `${w}: o "Mais" com quem teve problema`, oItem(page), '[role="menu"]');
       await tirar(page, w, 'atendimento');
+      await fecharOMais(page);
       await fim(t, `${w}: o Atendimento`);
     });
   }
@@ -1126,21 +1141,25 @@ export default async function roteiroDeQuemTeveProblema({ nav, base, ok, foto, l
   // ───────────────────────────────────────────── em Atendimento ─────────────
   await parte(async () => {
     let t = await noAtendimento(1280, servidor({ proximas: { [TELA]: [FALHA] } }));
-    const semLer = t.page.getByRole('link', { name: 'Quem teve problema: não consegui ler agora', exact: true });
-    ok((await ate(() => semLer.isVisible())) && (await semLer.locator('[data-conta-problemas]').textContent()) === '!', 'sem conseguir ler, o botão diz, e não mostra zero');
+    ok(await ate(() => vezes(t.S, TELA) >= 1), 'a tela perguntou por quem teve problema');
+    await abrirOMais(t.page);
+    const semLer = oItem(t.page, 'não consegui ler agora');
+    ok((await ate(() => semLer.isVisible())) && (await semLer.getAttribute('data-conta-problemas')) === '!', 'sem conseguir ler, o item diz, e não mostra zero');
+    ok(!(await pedeAPessoa(t.page).count()), 'e o ponto do "Mais" não aparece por uma falha de leitura');
     await voltouAAba(t.page);
-    const link = t.page.getByRole('link', { name: 'Quem teve problema: 3 pessoas esperam a loja', exact: true });
-    ok(await ate(() => link.isVisible()), 'e na volta à aba ele lê de novo');
-    await link.click();
-    ok(await ate(() => new URL(t.page.url()).pathname === '/atendimento/problemas'), 'o botão leva à página');
+    const item = oItem(t.page, '3 pessoas esperam a loja');
+    ok(await ate(() => item.isVisible()), 'e na volta à aba ele lê de novo');
+    await item.click();
+    ok(await ate(() => new URL(t.page.url()).pathname === '/atendimento/problemas'), 'o item leva à página');
     await pessoas(t.main, R.telas[''], 'com a lista');
     await t.page.getByRole('link', { name: 'Voltar ao Atendimento', exact: true }).click();
     ok(await ate(() => new URL(t.page.url()).pathname === '/atendimento'), 'e de lá se volta ao Atendimento');
-    await fim(t, 'o botão do Atendimento');
+    await fim(t, 'o item do Atendimento');
 
-    t = await abrir(1280, { S: servidor({ modulos: { avaliacoes_com_resposta: false } }), caminho: '/atendimento', espera: 'main' });
+    t = await abrir(1280, { S: servidor({ modulos: { avaliacoes_com_resposta: false } }), caminho: '/atendimento', espera: '#bt-mais-atendimento' });
     await dormir(800);
-    ok(!vezes(t.S, TELA) && !(await t.page.locator('a[href="/atendimento/problemas"]').count()), 'desligada, o Atendimento é o de sempre');
+    await abrirOMais(t.page);
+    ok(!vezes(t.S, TELA) && !(await oItem(t.page).count()), 'desligada, o Atendimento é o de sempre');
     await fim(t, 'o Atendimento com a parte desligada');
   });
 }

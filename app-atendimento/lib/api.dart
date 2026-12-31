@@ -266,6 +266,26 @@ class Api {
   static Future<void> mudarNivel(String id, int nivel, String motivo, int visto) =>
       _chamar('POST', '/atendimento/$id/nivel', corpo: {'nivel': nivel, 'motivo': motivo, 'visto': visto});
 
+  /// O pedido ligado ao caso (1.3): as horas, o endereço, os itens e como o cliente paga. A API de antes responde 404 — a folha
+  /// diz que não abriu, o caso segue.
+  static Future<Object?> pedidoDoCaso(String id) async {
+    final r = await _chamar('GET', '/atendimento/$id/pedido');
+    return r is Map ? r['pedido'] : null;
+  }
+
+  /// Os outros pedidos e as reclamações de quem está no caso (1.4). A API de antes também responde 404.
+  static Future<Object?> historicoDoCliente(String id) async => await _chamar('GET', '/atendimento/$id/historico');
+
+  /// O entregador do pedido do caso (1.3): quem é, se dá para avisar e os recados já trocados.
+  static Future<Map<String, dynamic>> entregadorDoCaso(String id) async =>
+      Map<String, dynamic>.from((await _chamar('GET', '/atendimento/$id/entregador') as Map?) ?? const {});
+
+  /// O recado ao app do entregador: o assunto da lista e o texto (até 300 letras). `true` = o app dele está ligado.
+  static Future<bool> avisarEntregador(String id, String motivo, String nota) async {
+    final r = await _chamar('POST', '/atendimento/$id/entregador', corpo: {'motivo': motivo, 'nota': nota});
+    return !(r is Map && r['appLigado'] == false);
+  }
+
   /// Disputa do iFood: `corpo` com `acao` (aceitar | recusar | propor), o motivo, a proposta e o `pin` de quem decide.
   static Future<Map<String, dynamic>> responderDisputa(String id, Map<String, dynamic> corpo) async =>
       await _chamar('POST', '/atendimento/$id/disputa', corpo: corpo) as Map<String, dynamic>;

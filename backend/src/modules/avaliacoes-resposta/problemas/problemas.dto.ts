@@ -3,7 +3,7 @@ import type { Conferencia, Dispensa } from './problemas.leitura';
 import { MOTIVOS_DO_PROBLEMA, OPCOES_DO_LIMITE, SITUACOES_DO_PROBLEMA, type MotivoDoProblema, type SituacaoDoProblema } from './problemas.regras';
 
 // AS PORTAS DE QUEM TEVE PROBLEMA (RC3) — V100 e V158, como as das avaliações: o corpo chega cru, e o campo de fora é recusado com o nome dele,
-// antes de ler, gravar ou gastar PIN. Quem manda é Atendimento › Quem teve problema.
+// antes de ler, gravar ou gastar PIN. Quem manda é Atendimento › Mais › Quem teve problema.
 //
 // | Rota (/quem-teve-problema…)     | Campo      | Regra                                                                    |
 // |---------------------------------|------------|--------------------------------------------------------------------------|

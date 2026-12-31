@@ -1,5 +1,5 @@
 // Roteiro de tela — CANCELAMENTOS PARA CONTESTAR (mig 661 — `mockups/regem-lojas-nos-aplicativos.html`, AP-8 a AP-11 e AP-15): Atendimento ›
-// "Cancelamentos para contestar", o botão dele no alto do Atendimento e o aviso antes de aceitar um acordo do iFood. As respostas são as do
+// "Cancelamentos para contestar", o item dele no "Mais" do Atendimento e o aviso antes de aceitar um acordo do iFood. As respostas são as do
 // servidor (`cancelamentos-para-contestar-simulada.mjs`), e as datas saem delas.
 //
 //  • Em cada largura, com CADA peça ABERTA: a página do desenho, a gaveta dos onze pedidos, os cinco diálogos, a do gerente, os nomes compridos
@@ -38,6 +38,19 @@ const escritoNoQuadro = (q) => [
 export default async function roteiroDosCancelamentos({ nav, base, ok, foto, larguras }) {
   const { abrir, fim, parte, abrirPainel, tirar, conferir, esc, mostra, semOTrecho, foi } = palco({ nav, base, ok, foto });
   const lista = (main) => main.locator('section[aria-labelledby="cancelamentos-lista"]');
+  // Em Atendimento, a parte é um item do "⋮ Mais". O ponto do botão diz que algo ali dentro pede a pessoa, sem abrir o menu.
+  const oMais = (page) => page.locator('#bt-mais-atendimento');
+  const oMenu = (page) => page.getByRole('menu', { name: 'Mais ações do atendimento', exact: true });
+  const oItem = (page) => oMenu(page).getByRole('menuitem', { name: /^Cancelamentos para contestar/ });
+  const pedeAPessoa = (page) => oMais(page).locator('[data-pede-a-pessoa]');
+  const abrirOMais = async (page) => {
+    await oMais(page).click();
+    await oMenu(page).waitFor({ timeout: 8000 });
+  };
+  const fecharOMais = async (page) => {
+    await page.keyboard.press('Escape');
+    await oMenu(page).waitFor({ state: 'detached', timeout: 8000 });
+  };
   const linhas = (main) => lista(main).getByRole('button', { name: /^Abrir: pedido / });
   const abrirLinha = (main, numero) => botao(lista(main), `Abrir: pedido ${numero}`);
   const quantas = (main, n) => ate(async () => (await linhas(main).count()) === n);
@@ -189,11 +202,14 @@ export default async function roteiroDosCancelamentos({ nav, base, ok, foto, lar
     });
 
     await parte(async () => {
-      // Atendimento: o botão com a conta e, na disputa, o aviso antes de aceitar
+      // Atendimento: o item do "Mais" com a conta e, na disputa, o aviso antes de aceitar
       const t = await abrir(w, { S: servidor({ disputa: 'PROPOSED_AMOUNT_REFUND' }), caminho: '/atendimento', espera: '[data-nivel="1"]' });
       const { page } = t;
-      const link = page.getByRole('link', { name: 'Cancelamentos para contestar: 5 pedem você', exact: true });
-      ok(await ate(() => link.isVisible()), `${w}: o botão do Atendimento diz quantos pedem alguém`);
+      ok(await ate(() => pedeAPessoa(page).isVisible()), `${w}: o "Mais" do Atendimento mostra que algo pede a pessoa`);
+      await abrirOMais(page);
+      ok(await oMenu(page).getByRole('menuitem', { name: 'Cancelamentos para contestar: 5 pedem você', exact: true }).isVisible(), `${w}: e o item diz quantos pedem alguém`);
+      await conferir(page, `${w}: o "Mais" com os cancelamentos`, oItem(page), '[role="menu"]');
+      await fecharOMais(page);
       await page.getByRole('button', { name: /Joana R\./ }).first().click();
       const aviso = page.getByRole('note', { name: 'Antes de aceitar um acordo', exact: true });
       await mostra(aviso, ['Aceitar o acordo', 'Você paga a parte combinada, e acabou. Não dá para contestar depois.', 'Recusar', 'Se ele cancelar sem pagar, você tem 7 dias para contestar.'], `${w}: o aviso antes de aceitar`);
@@ -461,7 +477,6 @@ export default async function roteiroDosCancelamentos({ nav, base, ok, foto, lar
   // ───────────────────────────────────────────── em Atendimento ─────────────
   await parte(async () => {
     const noAtendimento = (S) => abrir(1280, { S, caminho: '/atendimento', espera: '[data-nivel="1"]' });
-    const oBotao = (page) => page.getByRole('link', { name: /^Cancelamentos para contestar/ });
     const oAviso = (page) => page.getByRole('note', { name: 'Antes de aceitar um acordo', exact: true });
     const abrirADisputa = async (page) => {
       await page.getByRole('button', { name: /Joana R\./ }).first().click();
@@ -472,8 +487,9 @@ export default async function roteiroDosCancelamentos({ nav, base, ok, foto, lar
     const inteiro = await noAtendimento(servidor({ disputa: 'CANCELLATION' }));
     await abrirADisputa(inteiro.page);
     await mostra(oAviso(inteiro.page), ['O cliente recebe o valor de volta, e acabou. Não dá para contestar depois.'], 'no cancelamento do pedido inteiro, o aviso fala do valor todo');
-    await oBotao(inteiro.page).click();
-    ok(await ate(() => new URL(inteiro.page.url()).pathname === '/atendimento/cancelamentos'), 'o botão leva à página');
+    await abrirOMais(inteiro.page);
+    await oItem(inteiro.page).click();
+    ok(await ate(() => new URL(inteiro.page.url()).pathname === '/atendimento/cancelamentos'), 'o item leva à página');
     ok(await quantas(inteiro.main, 11), 'com a lista');
     await inteiro.page.getByRole('link', { name: 'Voltar ao Atendimento', exact: true }).click();
     ok(await ate(() => new URL(inteiro.page.url()).pathname === '/atendimento'), 'e de lá se volta ao Atendimento');
@@ -482,23 +498,32 @@ export default async function roteiroDosCancelamentos({ nav, base, ok, foto, lar
     // não conseguiu ler: diz, e nunca mostra zero
     const S = servidor({ disputa: 'CANCELLATION', proximas: { [LIGADO]: [FALHA] } });
     const semLer = await noAtendimento(S);
-    ok(await ate(() => semLer.page.getByRole('link', { name: 'Cancelamentos para contestar: não consegui ler agora', exact: true }).isVisible()), 'sem conseguir ler, o botão diz que não conseguiu');
+    const item = (nome) => oMenu(semLer.page).getByRole('menuitem', { name: `Cancelamentos para contestar: ${nome}`, exact: true });
+    ok(await ate(() => vezes(S, LIGADO) >= 1), 'a tela perguntou pelos cancelamentos');
+    await abrirOMais(semLer.page);
+    ok(await ate(() => item('não consegui ler agora').isVisible()), 'sem conseguir ler, o item diz que não conseguiu');
+    ok(!(await pedeAPessoa(semLer.page).count()), 'e o ponto do "Mais" não aparece por uma falha de leitura');
     await voltouAAba(semLer.page);
-    ok(await ate(() => semLer.page.getByRole('link', { name: 'Cancelamentos para contestar: 5 pedem você', exact: true }).isVisible()), 'e na volta à aba ele lê de novo');
-    await fim(semLer, 'o botão que não conseguiu ler');
+    ok(await ate(() => item('5 pedem você').isVisible()), 'e na volta à aba ele lê de novo');
+    await fecharOMais(semLer.page);
+    await fim(semLer, 'o item que não conseguiu ler');
 
-    // quem só atende vê o aviso, e não tem o botão
+    // quem só atende vê o aviso, e não tem o item
     const atende = await noAtendimento(servidor({ quem: 'equipe', ligado: R['disponível · quem atende'], disputa: 'CANCELLATION' }));
     await abrirADisputa(atende.page);
     ok(await ate(() => oAviso(atende.page).isVisible()), 'quem só atende vê o aviso antes de aceitar');
-    ok(!(await oBotao(atende.page).count()), 'e não tem o botão dos cancelamentos');
+    await abrirOMais(atende.page);
+    ok(!(await oItem(atende.page).count()), 'e não tem o item dos cancelamentos');
+    await fecharOMais(atende.page);
     await fim(atende, 'quem só atende, na disputa');
 
     // desligada, o Atendimento é o de sempre
     const desligada = await noAtendimento(servidor({ ligado: R['disponível · desligada'], disputa: 'CANCELLATION' }));
     await abrirADisputa(desligada.page);
     ok(await ate(() => vezes(desligada.S, LIGADO) >= 1), 'a tela perguntou se a parte existe');
-    ok(!(await oBotao(desligada.page).count()) && !(await oAviso(desligada.page).count()), 'desligada, não aparecem o botão nem o aviso');
+    await abrirOMais(desligada.page);
+    ok(!(await oItem(desligada.page).count()) && !(await oAviso(desligada.page).count()), 'desligada, não aparecem o item nem o aviso');
+    await fecharOMais(desligada.page);
     await fim(desligada, 'desligada, no Atendimento');
   });
 }

@@ -11,7 +11,12 @@ import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/avisos.dart';
 import 'package:regem_atendimento/foto_para_mandar.dart';
 import 'package:regem_atendimento/main.dart';
+import 'package:regem_atendimento/modelo.dart';
+import 'package:regem_atendimento/rascunhos.dart';
 import 'package:regem_atendimento/telas/botao_copiloto.dart';
+import 'package:regem_atendimento/telas/folha_do_entregador.dart';
+import 'package:regem_atendimento/telas/folha_do_pedido.dart';
+import 'package:regem_atendimento/telas/folha_do_problema.dart';
 import 'package:regem_atendimento/telas/foto_da_conversa.dart';
 import 'package:regem_atendimento/telas/link_da_politica.dart';
 import 'package:regem_atendimento/telas/mandar_foto.dart';
@@ -41,6 +46,11 @@ class ServidorFalso {
   final conversasDoWhatsapp = <Map<String, dynamic>>[];
   final fotosMandadas = <Map<String, dynamic>>[];
   final respostasDaFoto = <(int, String)>[];
+  // O pedido e o entregador do caso (1.3), pelo id do caso. Sem o caso aqui, 404: a API de antes não tem estas rotas.
+  final pedidosDoCaso = <String, Map<String, dynamic>?>{};
+  final entregadores = <String, Map<String, dynamic>>{};
+  // Quem pega o caso antes desta pessoa: o servidor recusa com 409 e a fila relida já mostra o nome.
+  String? pegouAntes;
 
   http.Response _json(Object corpo, [int status = 200]) =>
       http.Response(jsonEncode(corpo), status, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -102,6 +112,10 @@ class ServidorFalso {
         return _json({'ok': true, 'id': 'wamid.FOTODALOJA'}, 201);
       case 'GET /whatsapp/mensagens':
         return _json(mensagensDoWhatsapp);
+      case 'POST /whatsapp/enviar':
+        if (categoria == 'execucao') return _json({'message': 'Forbidden resource'}, 403);
+        mensagensDoWhatsapp.add({'id': 'wamid.LOJA${mensagensDoWhatsapp.length}', 'fromMe': true, 'texto': corpo['texto'], 'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000});
+        return _json({'ok': true}, 201);
       case 'GET /whatsapp/midia':
         if (categoria == 'execucao') return _json({'message': 'Forbidden resource'}, 403);
         final id = r.url.queryParameters['id'] ?? '';
@@ -141,11 +155,41 @@ class ServidorFalso {
       if (!msgs.any((m) => m is Map && m['de'] == 'cliente')) return _json({'message': 'Ainda não há mensagem do cliente para responder.'}, 400);
       return _json({'texto': 'Boa noite! Já estamos vendo o seu pedido.'}, 201);
     }
-    if (r.method == 'POST' && partes.length == 4 && partes[1] == 'atendimento') {
+    if (partes.length == 4 && partes[1] == 'atendimento' && partes[3] == 'pedido' && pedidosDoCaso.containsKey(partes[2])) {
+      return _json({'pedido': pedidosDoCaso[partes[2]]});
+    }
+    // O recado ao entregador, como a rota de verdade: o motivo da lista e a nota até 300.
+    final doEntregador = partes.length == 4 && partes[3] == 'entregador' ? entregadores[partes[2]] : null;
+    if (doEntregador != null) {
+      if (r.method == 'GET') return _json(doEntregador);
+      final nota = '${corpo['nota'] ?? ''}'.trim();
+      if (nota.length > 300 || (corpo['motivo'] == 'outro' && nota.isEmpty)) return _json({'message': 'Escreva o recado.'}, 400);
+      (doEntregador['avisos'] as List).insert(0, {
+        'id': 'a${(doEntregador['avisos'] as List).length + 1}',
+        'origem': 'equipe',
+        'motivo': corpo['motivo'],
+        'rotulo': 'Recado do atendimento',
+        'texto': nota,
+        'enviadoPor': 'Ana Gerente',
+        'em': DateTime.now().toUtc().toIso8601String(),
+        'vistoEm': null,
+        'respondidoEm': null,
+        'resposta': null,
+        'respostaSaiu': null,
+      });
+      return _json({'ok': true, 'appLigado': doEntregador['appLigado']}, 201);
+    }
+    if (r.method == 'POST' && partes.length == 4 && partes[1] == 'atendimento' && const {'pegar', 'resolver', 'nivel', 'disputa', 'endereco-depois-que-saiu'}.contains(partes[3])) {
       final id = partes[2];
       final c = casos.firstWhere((x) => x['id'] == id);
       switch (partes[3]) {
         case 'pegar':
+          if (pegouAntes != null) {
+            c['responsavelId'] = 'b';
+            c['responsavelNome'] = pegouAntes;
+            c['situacao'] = 'com_alguem';
+            return _json({'message': '$pegouAntes já pegou este caso.'}, 409);
+          }
           c['responsavelId'] = 'eu';
           c['situacao'] = 'com_alguem';
           c['pegoEm'] = DateTime.now().toUtc().toIso8601String();
@@ -336,6 +380,7 @@ void main() {
     servidor = ServidorFalso();
     Api.cliente = MockClient(servidor.responder);
     BotaoCopiloto.esquecer();
+    Rascunhos.esquecer();
     await Api.carregar();
   });
 
@@ -353,6 +398,22 @@ void main() {
     await t.pump();
   }
 
+  /// Abre o caso pela linha da fila (o caso se assume dentro dele, ou ao responder).
+  Future<void> abrir(WidgetTester t, String cliente) async {
+    await t.tap(find.text(cliente));
+    await esperar(t, 10);
+  }
+
+  /// Uma ação do ⋮ do cabeçalho.
+  Future<void> peloMenu(WidgetTester t, String acao) async {
+    await t.tap(find.byTooltip('Mais ações'));
+    await esperar(t);
+    await t.tap(find.text(acao));
+    await esperar(t);
+  }
+
+  List<http.Request> postsDa(String rota) => servidor.pedidos.where((r) => r.method == 'POST' && r.url.path.endsWith(rota)).toList();
+
   /// Rola até o alvo ficar no MEIO da tela (o `rolarAte` pode deixá-lo embaixo da barra de cima, onde o toque não chega).
   Future<void> noMeio(WidgetTester t, Finder alvo) async {
     await Scrollable.ensureVisible(t.element(alvo), alignment: 0.5);
@@ -365,8 +426,12 @@ void main() {
     await parearEEntrar(t);
     expect(find.text('Loja Centro'), findsOneWidget);
     expect(find.text('Carlos'), findsOneWidget);
-    expect(find.text('🟠 Muito urgente'), findsOneWidget); // a triagem: o urgente de antes (servidor sem a triagem) é Muito urgente
-    expect(find.text('atraso · saber quando chega'), findsOneWidget);
+    expect(find.text('Muito urgente · Problema no pedido'), findsOneWidget); // a triagem: o urgente de antes (servidor sem a triagem) é Muito urgente
+    expect(find.text('WhatsApp · sem pedido'), findsOneWidget);
+    expect(find.text('Sem responsável'), findsNothing); // é o comum na fila: só a leitura de tela diz
+    expect(find.bySemanticsLabel(RegExp('sem responsável')), findsOneWidget);
+    // O resumo do robô não ocupa a fila: está dentro do caso.
+    expect(find.textContaining('saber quando chega'), findsNothing);
     final pareou = servidor.pedidos.firstWhere((r) => r.url.path.endsWith('/publico/terminal/parear'));
     expect(jsonDecode(pareou.body)['tipo'], 'atendimento');
     final entrou = servidor.pedidos.firstWhere((r) => r.url.path.endsWith('/atendimento/app/entrar'));
@@ -416,14 +481,24 @@ void main() {
     await fechar(t);
   });
 
-  testWidgets('pegar abre o caso; resolver confirma e tira da fila', (t) async {
+  testWidgets('abrir não assume; "Assumir" sim; o Problema mostra o que o robô resumiu; resolver confirma e tira da fila', (t) async {
     celular(t);
     servidor.casos.add(casoDoWhatsapp());
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
+    await abrir(t, 'Carlos');
+    expect(postsDa('/atendimento/c1/pegar'), isEmpty);
+    await t.tap(find.text('Assumir'));
     await esperar(t, 10);
-    expect(servidor.pedidos.any((r) => r.url.path.endsWith('/atendimento/c1/pegar')), isTrue);
-    expect(find.text('O ROBÔ RESUMIU'), findsOneWidget);
+    expect(postsDa('/atendimento/c1/pegar'), hasLength(1));
+    expect(find.text('WhatsApp · Comigo'), findsOneWidget);
+    expect(find.text('Assumir'), findsNothing);
+    await t.tap(find.byKey(const ValueKey('faixa-problema')));
+    await esperar(t);
+    expect(find.text('Detalhes do atendimento'), findsOneWidget);
+    expect(find.descendant(of: find.byType(FolhaDoProblema), matching: find.text('Quer: saber quando chega')), findsOneWidget);
+    expect(find.text('Você'), findsOneWidget);
+    await t.tap(find.byTooltip('Fechar'));
+    await esperar(t);
     await t.tap(find.text('Resolver'));
     await esperar(t);
     await t.tap(find.widgetWithText(FilledButton, 'Resolver').last);
@@ -446,8 +521,9 @@ void main() {
       },
     });
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
+    await abrir(t, 'Carlos');
+    await t.tap(find.byKey(const ValueKey('faixa-problema')));
+    await esperar(t);
     expect(find.text('Por que Muito urgente: Item faltando depois da entrega'), findsOneWidget);
     await t.tap(find.widgetWithText(TextButton, 'Mudar o nível'));
     await esperar(t);
@@ -478,10 +554,8 @@ void main() {
     celular(t);
     servidor.casos.add({...casoDoWhatsapp(), 'triagem': {'nivel': 3, 'porque': 'Atraso', 'sinais': []}});
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    await t.tap(find.widgetWithText(TextButton, 'Mudar o nível'));
-    await esperar(t);
+    await abrir(t, 'Carlos');
+    await peloMenu(t, 'Mudar o nível');
     // Enquanto a folha está aberta, o caso subiu pela espera (outra pessoa, um sinal, o relógio).
     (servidor.casos.first['triagem'] as Map)['nivel'] = 2;
     await t.tap(find.text('🔴 Imediato'));
@@ -497,8 +571,7 @@ void main() {
     celular(t);
     servidor.casos.add(casoDaDisputa());
     await parearEEntrar(t);
-    await t.tap(find.text('Ver e responder'));
-    await esperar(t, 10);
+    await abrir(t, 'Ana P.');
     expect(find.textContaining('o iFood aceita sozinho'), findsOneWidget);
     await rolarAte(t, find.text('Recusar'));
     await t.tap(find.text('Recusar'));
@@ -518,9 +591,7 @@ void main() {
     servidor.categoria = 'execucao';
     servidor.casos.add(casoDaDisputa());
     await parearEEntrar(t);
-    expect(find.text('Ver · só o gerente responde'), findsOneWidget);
-    await t.tap(find.text('Ver · só o gerente responde'));
-    await esperar(t, 10);
+    await abrir(t, 'Ana P.');
     expect(find.text('Só gerente e presidente respondem à disputa. Chame o gerente.'), findsOneWidget);
     expect(find.text('Recusar'), findsNothing);
     await fechar(t);
@@ -611,15 +682,14 @@ void main() {
     addTearDown(() => Abrir.link = original);
     servidor.casos.add(casoDoEndereco());
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
+    await abrir(t, 'Bia');
     // O bloco com o que o robô anotou (os mesmos textos da tela do computador).
     expect(find.text('Endereço novo · pedido nº 951'), findsOneWidget);
     expect(find.text('🛵 Já saiu para entrega'), findsOneWidget);
     expect(find.text('Rua das Flores, 120 · Centro'), findsOneWidget);
     expect(find.text('2,4 km pelo caminho (≈ 7 min de moto)'), findsOneWidget);
     expect(find.text(r'R$ 8,00 (o pedido pagou R$ 6,00)'), findsOneWidget);
-    expect(find.text(r'Dinheiro · troco para R$ 50,00'), findsOneWidget);
+    expect(find.text(valorInteiro(r'Dinheiro · troco para R$ 50,00')), findsOneWidget);
     expect(find.textContaining('João Silva · saiu às'), findsOneWidget);
     // A taxa: "Cobrar a nova" mostra o total novo.
     await rolarAte(t, find.text(r'Cobrar a nova (R$ 8,00) na entrega'));
@@ -634,7 +704,6 @@ void main() {
     expect(campo.controller!.text, startsWith('Não conseguimos mudar o endereço do pedido nº 951: o entregador já está a caminho da Rua das Flores, 120.'));
     expect(servidor.pedidos.where((r) => r.url.path.endsWith('/whatsapp/enviar')), isEmpty);
     // "Mudar o endereço e avisar o entregador": o servidor recebe a taxa escolhida e a mensagem pronta abre no WhatsApp dele.
-    // O botão fica ACIMA do campo onde o "Não dá" deixou a tela (a conversa ganhou o copiloto na 1.1): sobe até ele.
     await rolarAte(t, find.text('Mudar o endereço e avisar o entregador'), passo: -200);
     await t.tap(find.text('Mudar o endereço e avisar o entregador'));
     await esperar(t, 10);
@@ -750,9 +819,7 @@ void main() {
     int pedidosDeFoto() => servidor.pedidos.where((r) => r.url.path.endsWith('/whatsapp/midia')).length;
 
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    await rolarAte(t, find.text('veio sem o bacon'));
+    await abrir(t, 'Carlos');
     // Nada baixa sozinho (dados do celular); o áudio é só o rótulo; o "veja no computador" acabou.
     expect(find.text('Toque para ver a foto'), findsNWidgets(2));
     expect(find.text('🎤 Áudio'), findsOneWidget);
@@ -829,12 +896,8 @@ void main() {
 
   Future<Finder> abrirOCaso(WidgetTester t) async {
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    final camera = find.byTooltip('Mandar foto');
-    await rolarAte(t, camera);
-    await noMeio(t, camera);
-    return camera;
+    await abrir(t, 'Carlos');
+    return find.byTooltip('Mandar foto');
   }
 
   testWidgets('mandar foto pelo caso: o 📷 abre câmera e galeria; vai com o número e a legenda; a recusa, a resposta que não veio e a que foi', (t) async {
@@ -872,6 +935,8 @@ void main() {
     await t.tap(find.widgetWithText(FilledButton, 'Mandar foto'));
     await esperar(t);
 
+    // A foto também é resposta: o caso sem ninguém foi assumido antes de ela sair.
+    expect(postsDa('/atendimento/c1/pegar'), hasLength(1));
     // A Meta recusou: o motivo do servidor e "Tentar de novo"; o corpo é o que a rota confere.
     expect(find.text(metaRecusou), findsOneWidget);
     final corpo = servidor.fotosMandadas.single;
@@ -955,28 +1020,26 @@ void main() {
 
   // ===================== As conversas do caso (1.1 — o print do dono de 10/11: "só os botões abaixo") =====================
 
-  List<http.Request> postsDa(String rota) => servidor.pedidos.where((r) => r.method == 'POST' && r.url.path.endsWith(rota)).toList();
-
   testWidgets('gerente: o chat do iFood no caso — lê, usa a pronta e envia pela ponte; a mensagem fica "na fila da ponte"', (t) async {
     celular(t);
     servidor.casos.add(casoDoChat());
     servidor.conversas['ch1'] = conversaDoChat();
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    expect(find.text('Mensagem no chat'), findsWidgets); // antes: "Atendimento"
-    expect(find.text('Chat do iFood com Isabel Cristina'), findsOneWidget);
+    await abrir(t, 'Isabel Cristina');
+    expect(find.text('Mensagem no chat'), findsOneWidget); // a faixa: o problema
+    expect(find.text('iFood #5073'), findsOneWidget); // a faixa: o pedido
     expect(find.text('Pede para o entregador ligar ao chegar'), findsOneWidget);
-    await rolarAte(t, find.text('Vou confirmar e já te respondo por aqui.'));
+    await t.tap(find.byTooltip('Respostas prontas'));
+    await esperar(t);
     await t.tap(find.text('Vou confirmar e já te respondo por aqui.'));
-    await t.pump();
-    await rolarAte(t, find.text('Enviar pelo iFood'));
-    await t.tap(find.text('Enviar pelo iFood'));
+    await esperar(t);
+    expect(postsDa('/atendimento/ch1/chat'), isEmpty); // a pronta vai para o campo, não para o cliente
+    await t.tap(find.byTooltip('Enviar pelo iFood'));
     await esperar(t, 10);
+    expect(postsDa('/atendimento/ch1/pegar'), hasLength(1)); // ninguém tinha pegado: assume antes
     final envio = postsDa('/atendimento/ch1/chat');
     expect(envio, hasLength(1));
     expect(jsonDecode(envio.single.body), {'texto': 'Vou confirmar e já te respondo por aqui.'});
-    await rolarAte(t, find.text('⏳ na fila da ponte'));
     expect(find.text('⏳ na fila da ponte'), findsOneWidget);
     await fechar(t);
   });
@@ -986,15 +1049,14 @@ void main() {
     servidor.casos.add(casoDoChat());
     servidor.conversas['ch1'] = conversaDoChat();
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    await rolarAte(t, find.text('Enviar pelo iFood'));
+    await abrir(t, 'Isabel Cristina');
     await t.enterText(find.byType(TextField).last, 'me liga no 21 99999-0000');
     await t.pump();
-    await t.tap(find.text('Enviar pelo iFood'));
+    await t.tap(find.byTooltip('Enviar pelo iFood'));
     await esperar(t);
     expect(find.textContaining('a plataforma proíbe'), findsWidgets);
     expect(postsDa('/atendimento/ch1/chat'), isEmpty);
+    expect(postsDa('/atendimento/ch1/pegar'), isEmpty); // o que não pode sair não assume o caso
     await fechar(t);
   });
 
@@ -1003,9 +1065,9 @@ void main() {
     servidor.casos.add(casoDoChat());
     servidor.conversas['ch1'] = conversaDoChat();
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    await rolarAte(t, find.text('✨ Sugerir resposta'));
+    await abrir(t, 'Isabel Cristina');
+    await t.tap(find.byTooltip('Respostas prontas'));
+    await esperar(t);
     await t.tap(find.text('✨ Sugerir resposta'));
     await esperar(t, 10);
     final pedido = postsDa('/atendimento/ch1/sugestao');
@@ -1017,7 +1079,7 @@ void main() {
     expect((corpo['prontas'] as List), hasLength(4));
     final campo = t.widget<TextField>(find.byType(TextField).last);
     expect(campo.controller!.text, 'Boa noite! Já estamos vendo o seu pedido.');
-    expect(find.text('✨ Outra sugestão'), findsOneWidget);
+    expect(find.text('Sugestão do copiloto: confira e mude o que quiser antes de enviar.'), findsOneWidget);
     expect(postsDa('/atendimento/ch1/chat'), isEmpty);
     await fechar(t);
   });
@@ -1028,9 +1090,10 @@ void main() {
     servidor.casos.add(casoDoChat());
     servidor.conversas['ch1'] = conversaDoChat();
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    await rolarAte(t, find.text('Enviar pelo iFood'));
+    await abrir(t, 'Isabel Cristina');
+    await t.tap(find.byTooltip('Respostas prontas'));
+    await esperar(t);
+    expect(find.text('Sentimos muito pelo transtorno.'), findsOneWidget);
     expect(find.text('✨ Sugerir resposta'), findsNothing);
     await fechar(t);
   });
@@ -1041,12 +1104,11 @@ void main() {
     servidor.casos.add(casoDoChat());
     servidor.conversas['ch1'] = conversaDoChat();
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
+    await abrir(t, 'Isabel Cristina');
     expect(find.text('Pede para o entregador ligar ao chegar'), findsOneWidget);
-    await rolarAte(t, find.textContaining('Quem responde é a gerência ou a supervisão'));
-    expect(find.text('Enviar pelo iFood'), findsNothing);
-    expect(find.text('✨ Sugerir resposta'), findsNothing);
+    expect(find.textContaining('Quem responde é a gerência ou a supervisão'), findsOneWidget);
+    expect(find.byTooltip('Enviar pelo iFood'), findsNothing);
+    expect(find.byTooltip('Respostas prontas'), findsNothing);
     await fechar(t);
   });
 
@@ -1064,13 +1126,314 @@ void main() {
       ],
     };
     await parearEEntrar(t);
-    await t.tap(find.text('Pegar'));
-    await esperar(t, 10);
-    expect(find.text('Direct do Instagram com Rafa'), findsOneWidget);
-    await rolarAte(t, find.text('[foto]'));
-    await rolarAte(t, find.textContaining('Passaram 24 h da última mensagem do cliente'));
+    await abrir(t, 'Rafa');
+    expect(find.text('Instagram'), findsOneWidget);
+    expect(find.text('[foto]'), findsOneWidget);
+    expect(find.textContaining('Passaram 24 h da última mensagem do cliente'), findsOneWidget);
     expect(find.text('A janela de 24 h fechou.'), findsOneWidget);
-    expect(find.text('Enviar no Direct'), findsNothing);
+    expect(find.byTooltip('Enviar no Direct'), findsNothing);
+    await fechar(t);
+  });
+
+  // ===================== A tela limpa (1.3, 30/12/2026) =====================
+
+  Map<String, dynamic> umCaso(String id, String cliente, {String situacao = 'fila', String? com, String canal = 'whatsapp', String tipo = 'erro', int nivel = 4, int haMin = 1}) => {
+        'id': id,
+        'tipo': tipo,
+        'canal': canal,
+        'cliente': cliente,
+        'telefone': null,
+        'prioridade': 'normal',
+        'situacao': situacao,
+        'responsavelId': com,
+        'responsavelNome': com == null ? null : (com == 'eu' ? 'Ana Gerente' : 'Bruno'),
+        'criadoEm': DateTime.now().subtract(Duration(minutes: haMin)).toUtc().toIso8601String(),
+        'aguardandoDesde': situacao == 'aguardando' ? DateTime.now().toUtc().toIso8601String() : null,
+        'triagem': {'nivel': nivel, 'porque': 'Teste', 'sinais': []},
+        'detalhe': <String, dynamic>{},
+      };
+
+  testWidgets('as abas Abertos, Comigo e Aguardando com a contagem; a busca e o filtro — e tirar o filtro pela etiqueta', (t) async {
+    celular(t);
+    servidor.casos.addAll([
+      umCaso('f1', 'Dora', nivel: 2),
+      umCaso('f2', 'Édson', canal: 'cardapio'),
+      umCaso('f3', 'Fábio', situacao: 'com_alguem', com: 'eu'),
+      umCaso('f4', 'Gil', situacao: 'aguardando', com: 'b'),
+    ]);
+    await parearEEntrar(t);
+    Finder naAba(String aba, String n) => find.descendant(of: find.byKey(ValueKey('aba-$aba')), matching: find.text(n));
+    expect(naAba('abertos', '4'), findsOneWidget); // todos os que não acabaram, como no computador
+    expect(naAba('comigo', '1'), findsOneWidget);
+    expect(naAba('aguardando', '1'), findsOneWidget);
+    expect(find.text('Dora'), findsOneWidget);
+    expect(find.text('Gil'), findsOneWidget);
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('4')), findsOneWidget); // a barra de baixo, em qualquer aba
+
+    await t.tap(find.byKey(const ValueKey('aba-comigo')));
+    await esperar(t, 2);
+    expect(find.text('Fábio'), findsOneWidget);
+    expect(find.text('Dora'), findsNothing);
+    await t.tap(find.byKey(const ValueKey('aba-aguardando')));
+    await esperar(t, 2);
+    expect(find.text('Gil'), findsOneWidget);
+    expect(find.text('Bruno'), findsOneWidget); // na aba, a linha diz com quem está
+    await t.tap(find.byKey(const ValueKey('aba-abertos')));
+    await esperar(t, 2);
+
+    // A busca acha sem o acento e não muda a contagem da aba.
+    await t.enterText(find.byType(TextField), 'edson');
+    await esperar(t, 2);
+    expect(find.text('Édson'), findsOneWidget);
+    expect(find.text('Dora'), findsNothing);
+    expect(naAba('abertos', '4'), findsOneWidget);
+    await t.tap(find.byTooltip('Limpar a busca'));
+    await esperar(t, 2);
+
+    // O filtro numa folha: a opção com a quantidade; aplicar fecha e mostra a etiqueta.
+    await t.tap(find.byTooltip('Filtrar a fila'));
+    await esperar(t);
+    await t.tap(find.text('Muito urgente · 1'));
+    await esperar(t, 2);
+    await t.tap(find.text('Ver 1 caso'));
+    await esperar(t);
+    expect(find.text('Dora'), findsOneWidget);
+    expect(find.text('Édson'), findsNothing);
+    await t.tap(find.byTooltip('Tirar o filtro Muito urgente'));
+    await esperar(t, 2);
+    expect(find.text('Édson'), findsOneWidget);
+    await fechar(t);
+  });
+
+  testWidgets('responder ao caso de ninguém assume antes; se outra pessoa pegou no meio (409), nada sai, o texto fica e a tela diz quem foi', (t) async {
+    celular(t);
+    conversaDoCaso();
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    await t.enterText(find.byType(TextField).last, 'Já estou vendo o seu pedido.');
+    await t.pump();
+    servidor.pegouAntes = 'Bruno';
+    await t.tap(find.byTooltip('Enviar'));
+    await esperar(t, 10);
+    expect(find.text('Bruno já pegou este caso.'), findsOneWidget);
+    expect(postsDa('/whatsapp/enviar'), isEmpty);
+    expect(t.widget<TextField>(find.byType(TextField).last).controller!.text, 'Já estou vendo o seu pedido.');
+    expect(find.text('WhatsApp · Bruno'), findsOneWidget);
+    await fechar(t);
+  });
+
+  testWidgets('a mudança pedida pelo app do iFood (5 min): o que o cliente quer e o relógio à vista; escrevendo, fica o relógio; aguardando, não some da fila', (t) async {
+    celular(t);
+    final caso = casoDoChat()
+      ..addAll({
+        'id': 'mu1',
+        'tipo': 'mudanca',
+        'mensagem': 'O cliente pediu no app do iFood para mudar os itens do pedido:\n"trocar a coca por guaraná"\nAceite ou recuse no Gestor de Pedidos do iFood até 20:05.',
+        'prazoEm': DateTime.now().add(const Duration(minutes: 4)).toUtc().toIso8601String(),
+        'detalhe': {
+          ...casoDoChat()['detalhe'] as Map<String, dynamic>,
+          'mudancaPeloApp': {'tipo': 'itens', 'pedido': 'trocar a coca por guaraná', 'cozinha': null},
+        },
+      });
+    servidor.casos.add(caso);
+    servidor.conversas['mu1'] = conversaDoChat();
+    await parearEEntrar(t);
+    await abrir(t, 'Isabel Cristina');
+    final bloco = find.byKey(const ValueKey('decisao'));
+    Finder relogio() => find.descendant(of: bloco, matching: find.textContaining(RegExp(r'^0?3:\d\d$')));
+    expect(find.text('Responder no Gestor do iFood'), findsOneWidget);
+    expect(find.textContaining('trocar a coca por guaraná'), findsOneWidget);
+    expect(relogio(), findsOneWidget);
+
+    // O teclado abre: a faixa dá o lugar dela, o prazo não.
+    await t.showKeyboard(find.byType(TextField).last);
+    t.view.viewInsets = const FakeViewPadding(bottom: 900);
+    await esperar(t);
+    expect(find.byKey(const ValueKey('faixa-problema')), findsNothing);
+    expect(relogio(), findsOneWidget);
+    expect(find.textContaining('trocar a coca por guaraná'), findsNothing);
+    t.view.viewInsets = FakeViewPadding.zero;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await esperar(t);
+    expect(find.textContaining('trocar a coca por guaraná'), findsOneWidget);
+
+    // "Aguardar o cliente" não para o relógio do iFood: o caso continua na primeira aba.
+    caso.addAll({'situacao': 'aguardando', 'responsavelId': 'b', 'responsavelNome': 'Bruno'});
+    await esperar(t, 90);
+    expect(find.text('iFood · Bruno · aguardando'), findsOneWidget); // com quem está, mesmo aguardando
+    await t.tap(find.byTooltip('Voltar'));
+    await esperar(t, 10);
+    expect(find.text('Isabel Cristina'), findsOneWidget);
+    await fechar(t);
+  });
+
+  testWidgets('responder ao caso de ninguém: pega, depois manda, e a mensagem aparece na conversa', (t) async {
+    celular(t);
+    conversaDoCaso();
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    await t.enterText(find.byType(TextField).last, 'Já estou vendo o seu pedido.');
+    await t.pump();
+    await t.tap(find.byTooltip('Enviar'));
+    await esperar(t, 12);
+    final ordem = servidor.pedidos.where((r) => r.method == 'POST').map((r) => r.url.path.split('/').last).toList();
+    expect(ordem.sublist(ordem.length - 2), ['pegar', 'enviar']);
+    expect(jsonDecode(postsDa('/whatsapp/enviar').single.body), {'jid': '5521999990002', 'texto': 'Já estou vendo o seu pedido.'});
+    expect(find.text('Já estou vendo o seu pedido.'), findsOneWidget); // só a bolha: o campo ficou vazio
+    expect(find.text('WhatsApp · Comigo'), findsOneWidget);
+    await fechar(t);
+  });
+
+  testWidgets('o texto começado fica guardado por caso: sair, ver "Rascunho" na fila e voltar', (t) async {
+    celular(t);
+    conversaDoCaso();
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    await t.enterText(find.byType(TextField).last, 'Oi, Carlos. Sobre o bacon');
+    await t.pump();
+    await t.tap(find.byTooltip('Voltar'));
+    await esperar(t, 10);
+    expect(find.text('Rascunho'), findsOneWidget);
+    await abrir(t, 'Carlos');
+    expect(t.widget<TextField>(find.byType(TextField).last).controller!.text, 'Oi, Carlos. Sobre o bacon');
+    expect(postsDa('/whatsapp/enviar'), isEmpty);
+    await fechar(t);
+  });
+
+  testWidgets('encaminhar a mensagem do cliente ao entregador: a folha abre com o texto e o recado vai com o motivo "outro"', (t) async {
+    celular(t);
+    conversaDoCaso();
+    servidor.casos.first.addAll({'pedidoId': 'p1', 'pedidoNumero': 162, 'pedidoStatus': 'despachado'});
+    servidor.entregadores['c1'] = {
+      'entregador': {'id': 'e1', 'nome': 'João Silva'},
+      'pedidoNumero': 162,
+      'appLigado': true,
+      'podeAvisar': true,
+      'porQueNao': null,
+      'motivos': [
+        {'valor': 'outro', 'rotulo': 'Recado do atendimento'},
+        {'valor': 'cliente_esperando', 'rotulo': 'Cliente está esperando no portão'},
+      ],
+      'avisos': <Map<String, dynamic>>[],
+    };
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    expect(find.text('João Silva'), findsOneWidget); // a faixa: o pedido está na rua
+    await t.tap(find.byTooltip('Encaminhar ao entregador'));
+    await esperar(t);
+    final folha = find.byType(FolhaDoEntregador);
+    expect(folha, findsOneWidget);
+    expect(find.descendant(of: folha, matching: find.text('Fale com João')), findsOneWidget);
+    expect(find.descendant(of: folha, matching: find.text('veio sem o bacon')), findsOneWidget); // no campo
+    expect(postsDa('/atendimento/c1/entregador'), isEmpty); // nada sai sozinho
+    await t.ensureVisible(find.text('Enviar ao entregador'));
+    await t.tap(find.text('Enviar ao entregador'));
+    await esperar(t, 10);
+    expect(jsonDecode(postsDa('/atendimento/c1/entregador').single.body), {'motivo': 'outro', 'nota': 'veio sem o bacon'});
+    expect(find.text('Aviso enviado ao app do entregador.'), findsOneWidget);
+    expect(find.text('Esperando o entregador abrir o aviso.'), findsOneWidget);
+    expect(postsDa('/whatsapp/enviar'), isEmpty); // o cliente não recebe nada daqui
+    await fechar(t);
+  });
+
+  testWidgets('o entregador respondeu: a faixa mostra sem abrir a folha, e o sinal some depois de a pessoa ver', (t) async {
+    celular(t);
+    conversaDoCaso();
+    servidor.casos.first.addAll({'pedidoId': 'p1', 'pedidoNumero': 162, 'pedidoStatus': 'despachado'});
+    Map<String, dynamic> recado(String id, {DateTime? respondido}) => {
+          'id': id, 'origem': 'equipe', 'motivo': 'outro', 'rotulo': 'Recado do atendimento', 'texto': 'Liga para ele', 'enviadoPor': 'Ana',
+          'em': DateTime.now().toUtc().toIso8601String(), 'vistoEm': respondido?.toUtc().toIso8601String(), 'respondidoEm': respondido?.toUtc().toIso8601String(),
+          'resposta': respondido == null ? null : 'ligou', 'respostaSaiu': respondido == null ? null : true,
+        };
+    Map<String, dynamic> com(List<Map<String, dynamic>> avisos) => {
+          'entregador': {'id': 'e1', 'nome': 'João Silva'}, 'pedidoNumero': 162, 'appLigado': true, 'podeAvisar': true, 'porQueNao': null,
+          'motivos': [{'valor': 'outro', 'rotulo': 'Recado do atendimento'}], 'avisos': avisos,
+        };
+    servidor.entregadores['c1'] = com([recado('a1')]);
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    expect(find.text('Entregador'), findsOneWidget); // o recado foi, e ele ainda não respondeu
+
+    final agora = DateTime.now();
+    servidor.entregadores['c1'] = com([recado('a1', respondido: agora)]);
+    await t.pump(const Duration(seconds: 21)); // a leitura de tempo em tempo
+    await esperar(t);
+    expect(find.text('Entregador respondeu'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('faixa-entregador')));
+    await esperar(t);
+    expect(find.textContaining('o entregador ligou para o cliente'), findsOneWidget);
+    await t.tap(find.byTooltip('Fechar'));
+    await esperar(t);
+    expect(find.text('Entregador respondeu'), findsNothing);
+
+    servidor.entregadores['c1'] = com([recado('a2', respondido: agora.add(const Duration(minutes: 1))), recado('a1', respondido: agora)]);
+    await t.pump(const Duration(seconds: 21));
+    await esperar(t);
+    expect(find.text('Entregador respondeu'), findsOneWidget); // respondeu de novo
+    await fechar(t);
+  });
+
+  testWidgets('sem o pedido na rua não há "Encaminhar" nem entregador na faixa', (t) async {
+    celular(t);
+    conversaDoCaso();
+    servidor.casos.first.addAll({'pedidoId': 'p1', 'pedidoNumero': 162, 'pedidoStatus': 'confirmado'});
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    expect(find.text('#162 · Em produção'), findsOneWidget);
+    expect(find.byTooltip('Encaminhar ao entregador'), findsNothing);
+    expect(find.byKey(const ValueKey('faixa-entregador')), findsNothing);
+    expect(servidor.pedidos.where((r) => r.url.path.endsWith('/entregador')), isEmpty);
+    await fechar(t);
+  });
+
+  testWidgets('o pedido na folha; na API de antes (404) a folha diz que não abriu, sem quebrar o caso', (t) async {
+    celular(t);
+    conversaDoCaso();
+    servidor.casos.first.addAll({'pedidoId': 'p1', 'pedidoNumero': 162, 'pedidoStatus': 'confirmado'});
+    await parearEEntrar(t);
+    await abrir(t, 'Carlos');
+    await t.tap(find.byKey(const ValueKey('faixa-pedido')));
+    await esperar(t);
+    expect(find.text('Não consegui abrir o pedido agora. Veja no computador, na tela Atendimento.'), findsOneWidget);
+    expect(find.textContaining('rota que o teste'), findsNothing); // o texto cru do 404 não chega à pessoa
+
+    // O servidor ganhou a rota: "Tentar de novo" mostra o pedido.
+    servidor.pedidosDoCaso['c1'] = {
+      'id': 'p1',
+      'numero': '162',
+      'canal': 'cardapio',
+      'situacao': 'confirmado',
+      'tipo': 'entrega',
+      'agendadoPara': null,
+      'recebidoEm': DateTime.now().toUtc().toIso8601String(),
+      'previstoPara': null,
+      'cliente': 'Carlos',
+      'telefone': null,
+      'endereco': 'Rua de Teste, 10 · Centro',
+      'referencia': null,
+      'observacao': 'Tocar a campainha',
+      'entregador': null,
+      'saiuEm': null,
+      'entregueEm': null,
+      'canceladoEm': null,
+      'motivoCancelamento': null,
+      'itens': [
+        {'descricao': 'Lanche de teste', 'quantidade': 2, 'complementos': 'Queijo · Sem cebola', 'temOpcoes': true, 'observacao': null, 'valor': 30},
+      ],
+      'taxaEntrega': 5,
+      'descontos': [],
+      'total': 35,
+      'pagamento': {'forma': 'Dinheiro', 'situacao': 'na_entrega', 'aReceber': 35, 'trocoPara': 50},
+    };
+    await t.tap(find.text('Tentar de novo'));
+    await esperar(t);
+    final folha = find.byType(FolhaDoPedido);
+    for (final texto in ['Pedido #162', 'Lanche de teste', '+ Queijo', 'Sem cebola', 'Tocar a campainha', valorInteiro(r'Recebe R$ 35,00 na entrega · Dinheiro · troco para R$ 50,00')]) {
+      expect(find.descendant(of: folha, matching: find.text(texto)), findsOneWidget, reason: texto);
+    }
+    await t.tap(find.byTooltip('Fechar'));
+    await esperar(t);
+    expect(find.text('veio sem o bacon'), findsOneWidget); // o caso segue
     await fechar(t);
   });
 }

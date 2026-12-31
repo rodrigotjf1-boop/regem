@@ -124,8 +124,12 @@ export const MandarFoto = forwardRef<
     desligado?: boolean;
     /** A medida do 📎, a mesma do campo ao lado (40 px em Delivery › WhatsApp, 44 px na conversa do caso). */
     medida?: 'h-10 w-10' | 'h-11 w-11';
+    /** Dentro da barra única do caso (Atendimento): o 📎 sem borda, como os botões vizinhos, e o menu mais estreito (ele nasce depois do ⚡). */
+    naBarra?: boolean;
+    /** Antes de mandar (o caso que ninguém pegou é assumido). `false` = nada sai e a prévia fica como estava. */
+    antesDeMandar?: () => Promise<boolean>;
   }
->(function MandarFoto({ numero, nome, foraDaJanela, aoMandar, desligado, medida = 'h-10 w-10' }, ref) {
+>(function MandarFoto({ numero, nome, foraDaJanela, aoMandar, desligado, medida = 'h-10 w-10', naBarra = false, antesDeMandar }, ref) {
   const [menu, setMenu] = useState(false);
   const [etapa, setEtapa] = useState<Etapa | null>(null);
   const [legenda, setLegenda] = useState('');
@@ -193,6 +197,13 @@ export const MandarFoto = forwardRef<
     if (!etapa || !('foto' in etapa) || etapa.tipo === 'mandando' || foraDaJanela) return;
     const { foto, nome: nomeDoArquivo } = etapa;
     setEtapa({ tipo: 'mandando', nome: nomeDoArquivo, foto });
+    if (antesDeMandar) {
+      const pode = await antesDeMandar().catch((e: unknown) => {
+        toast.error(e instanceof Error && e.message ? e.message : 'A foto não foi mandada. Tente de novo.');
+        return false;
+      });
+      if (!pode) return setEtapa({ tipo: 'previa', nome: nomeDoArquivo, foto });
+    }
     try {
       await api.whatsappEnviarFoto(numero, foto.dataUrl, legenda.trim() || undefined);
       setEtapa(null);
@@ -218,9 +229,9 @@ export const MandarFoto = forwardRef<
         ref={botao}
         id={idBotao}
         type="button"
-        variant="outline"
+        variant={naBarra ? 'ghost' : 'outline'}
         size="icon"
-        className={medida}
+        className={naBarra ? `${medida} text-secondary-foreground hover:text-foreground` : medida}
         aria-label="Mandar foto"
         title="Mandar foto"
         aria-haspopup="menu"
@@ -228,7 +239,7 @@ export const MandarFoto = forwardRef<
         aria-controls={menu ? idMenu : undefined}
         onClick={() => setMenu((m) => !m)}
       >
-        <Paperclip className="h-4 w-4" aria-hidden="true" />
+        <Paperclip className={naBarra ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" />
       </Button>
       {menu && (
         // O menu nasce no 📎 e cresce para a direita: na gaveta do caso a 320 px o 📎 fica a ~50 px da borda — a largura
@@ -237,7 +248,9 @@ export const MandarFoto = forwardRef<
           id={idMenu}
           role="menu"
           aria-labelledby={idBotao}
-          className="absolute bottom-full left-0 z-30 mb-2 w-[min(18rem,calc(100vw-4rem))] rounded-lg border border-border bg-card p-1.5 shadow-lg"
+          className={`absolute bottom-full left-0 z-30 mb-2 rounded-lg border border-border bg-card p-1.5 shadow-lg ${
+            naBarra ? 'w-[min(18rem,calc(100vw-6rem))]' : 'w-[min(18rem,calc(100vw-4rem))]'
+          }`}
         >
           <button
             type="button"

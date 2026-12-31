@@ -64,6 +64,27 @@ export const LIMITE_DE_CASOS = 5000;
 /** A mensagem do cliente sem resposta há menos que isto ainda está esperando: não conta como "sem resposta". */
 const ESPERA_DO_CHAT = sql.raw(`interval '15 minutes'`);
 
+/** As colunas de uma `LinhaDoCaso` (o caso é `ch`): os números e o histórico do cliente leem o mesmo, para "foi reclamação?" dar igual nos dois. */
+export const COLUNAS_DA_LINHA_DO_CASO: SQL = sql`
+             ch.id, ch.tipo, ch.canal, ch.status, ch.decisao, ch.criado_em as "criadoEm", ch.pego_em as "pegoEm",
+             ${inicioDoCasoSql('ch')} as "inicioEm", ${paraOResponsavelSql('ch')} as "paraOResponsavel",
+             ch.resolvido_em as "resolvidoEm", ch.resolvido_por_id as "resolvidoPorId", ch.prazo_em as "prazoEm",
+             ch.cliente, ch.pedido_numero as "pedidoNumero",
+             (select round(pe.total * 100)::int from pedido_externo pe where pe.id = ch.pedido_id and pe.tenant_id = ch.tenant_id) as "totalCentavos",
+             case when ch.detalhe ? 'disputa' then jsonb_build_object(
+               'acao', ch.detalhe -> 'disputa' -> 'acao', 'tipo', ch.detalhe -> 'disputa' -> 'tipo',
+               'acaoAutomatica', ch.detalhe -> 'disputa' -> 'acaoAutomatica', 'itens', ch.detalhe -> 'disputa' -> 'itens') end as disputa,
+             case when ch.detalhe ? 'encerramento' then jsonb_build_object(
+               'status', ch.detalhe -> 'encerramento' -> 'status', 'proposta', ch.detalhe -> 'encerramento' -> 'proposta',
+               -- o reembolso que o detalhe do pedido da 99 mostrou quando ela já tinha decidido (ERR-1218)
+               'reembolsoCentavos', ch.detalhe -> 'encerramento' -> 'reembolsoCentavos') end as encerramento,
+             case when ch.detalhe ? 'resposta' then jsonb_build_object(
+               'em', ch.detalhe -> 'resposta' -> 'em', 'automatico', ch.detalhe -> 'resposta' -> 'automatico',
+               'via', ch.detalhe -> 'resposta' -> 'via') end as resposta,
+             case when jsonb_typeof(ch.detalhe -> 'pedido99' -> 'valorCentavos') = 'number'
+                  then (ch.detalhe -> 'pedido99' ->> 'valorCentavos')::numeric end as "valor99",
+             ch.detalhe -> 'classificacao' as classificacao`;
+
 @Injectable()
 export class NumerosDoAtendimentoService {
   private readonly logger = new Logger('NumerosDoAtendimento');
@@ -90,24 +111,7 @@ export class NumerosDoAtendimentoService {
   /** As linhas dos casos do período (só o que a conta usa do `detalhe` — nada da conversa), os mais novos primeiro. */
   private async linhas(tenantId: string, unidade: string | null, de: string, ate: string, limite = LIMITE_DE_CASOS + 1): Promise<LinhaDoCaso[]> {
     const r: any = await this.db.execute(sql`
-      select ch.id, ch.tipo, ch.canal, ch.status, ch.decisao, ch.criado_em as "criadoEm", ch.pego_em as "pegoEm",
-             ${inicioDoCasoSql('ch')} as "inicioEm", ${paraOResponsavelSql('ch')} as "paraOResponsavel",
-             ch.resolvido_em as "resolvidoEm", ch.resolvido_por_id as "resolvidoPorId", ch.prazo_em as "prazoEm",
-             ch.cliente, ch.pedido_numero as "pedidoNumero",
-             (select round(pe.total * 100)::int from pedido_externo pe where pe.id = ch.pedido_id and pe.tenant_id = ch.tenant_id) as "totalCentavos",
-             case when ch.detalhe ? 'disputa' then jsonb_build_object(
-               'acao', ch.detalhe -> 'disputa' -> 'acao', 'tipo', ch.detalhe -> 'disputa' -> 'tipo',
-               'acaoAutomatica', ch.detalhe -> 'disputa' -> 'acaoAutomatica', 'itens', ch.detalhe -> 'disputa' -> 'itens') end as disputa,
-             case when ch.detalhe ? 'encerramento' then jsonb_build_object(
-               'status', ch.detalhe -> 'encerramento' -> 'status', 'proposta', ch.detalhe -> 'encerramento' -> 'proposta',
-               -- o reembolso que o detalhe do pedido da 99 mostrou quando ela já tinha decidido (ERR-1218)
-               'reembolsoCentavos', ch.detalhe -> 'encerramento' -> 'reembolsoCentavos') end as encerramento,
-             case when ch.detalhe ? 'resposta' then jsonb_build_object(
-               'em', ch.detalhe -> 'resposta' -> 'em', 'automatico', ch.detalhe -> 'resposta' -> 'automatico',
-               'via', ch.detalhe -> 'resposta' -> 'via') end as resposta,
-             case when jsonb_typeof(ch.detalhe -> 'pedido99' -> 'valorCentavos') = 'number'
-                  then (ch.detalhe -> 'pedido99' ->> 'valorCentavos')::numeric end as "valor99",
-             ch.detalhe -> 'classificacao' as classificacao
+      select ${COLUNAS_DA_LINHA_DO_CASO}
         from atendimento_chamado ch
        where ch.tenant_id = ${tenantId} and ch.criado_em >= ${de}::timestamptz and ch.criado_em < ${ate}::timestamptz
              ${sqlUnidadeOuRede('ch.unidade_id', unidade)}

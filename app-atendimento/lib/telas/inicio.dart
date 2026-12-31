@@ -1,20 +1,29 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../avisos.dart';
+import '../fila.dart';
 import '../modelo.dart';
+import '../rascunhos.dart';
 import '../tema.dart';
+import 'aba_eu.dart';
+import 'abas_da_fila.dart';
+import 'cabeca_da_fila.dart';
 import 'caso.dart';
-import 'link_da_politica.dart';
+import 'folha.dart';
+import 'folha_do_filtro.dart';
+import 'linha_do_caso.dart';
+import 'topo_da_fila.dart';
 
 /// Os motivos do "Ocupado" (protótipo: "Ocupado: embalando"; no "Passar o caso": "ocupada: caixa").
 const motivosDeOcupado = ['embalando', 'no caixa', 'na cozinha', 'entregando', 'em outro atendimento'];
 
-/// A FILA (protótipo, tela 3): a mesma ordem do computador. "Ocupado" tira a pessoa da vez sem sair do app — o app só
-/// toca para o que tem prazo. Relê a fila a cada 10 s e avisa a cada minuto que a pessoa está no app (sem aviso por
-/// 3 min, ela sai da vez).
+/// A FILA (desenho limpo, 1.3 — `mockups/regem-atendimento-limpo.html`): a mesma ordem do computador, com uma busca, um filtro e
+/// três abas. "Ocupado" tira a pessoa da vez sem sair do app — o app só toca para o que tem prazo. Relê a fila a cada 10 s e avisa a
+/// cada minuto que a pessoa está no app (sem aviso por 3 min, ela sai da vez).
 class TelaInicio extends StatefulWidget {
   final VoidCallback aoSair;
   const TelaInicio({super.key, required this.aoSair});
@@ -33,7 +42,13 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
   DateTime _agora = DateTime.now();
   String _estado = 'disponivel';
   String? _motivo;
-  int _aba = 0;
+  // As vistas da barra de baixo: 0 a fila · 1 os resolvidos de hoje · 2 eu.
+  int _vista = 0;
+  String? _erroDosFeitos;
+  AbaDaFila _aba = AbaDaFila.abertos;
+  OrdemDaFila _ordem = OrdemDaFila.prioridade;
+  FiltroDaFila _filtro = const FiltroDaFila();
+  final _busca = TextEditingController();
   Timer? _tFila;
   Timer? _tPresenca;
   Timer? _tRelogio;
@@ -53,6 +68,10 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Rascunhos.daPessoa(_eu.colaboradorId);
+    _busca.addListener(() {
+      if (mounted) setState(() {});
+    });
     _comecarPresenca();
     _ler();
     _tFila = Timer.periodic(const Duration(seconds: 10), (_) => _ler());
@@ -68,6 +87,7 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
     _tFila?.cancel();
     _tPresenca?.cancel();
     _tRelogio?.cancel();
+    _busca.dispose();
     super.dispose();
   }
 
@@ -157,7 +177,7 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
         _lidaEm = DateTime.now();
         _agora = DateTime.now();
       });
-      if (_aba == 2) _lerFeitos();
+      if (_vista == 1) _lerFeitos();
     } on ApiErro catch (e) {
       if (mounted) setState(() => _erro = e.mensagem);
     } finally {
@@ -168,9 +188,13 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
   Future<void> _lerFeitos() async {
     try {
       final r = await Api.resolvidos();
-      if (mounted) setState(() => _feitos = r.whereType<Map>().map((m) => Caso(Map<String, dynamic>.from(m))).toList());
+      if (!mounted) return;
+      setState(() {
+        _feitos = r.whereType<Map>().map((m) => Caso(Map<String, dynamic>.from(m))).toList();
+        _erroDosFeitos = null;
+      });
     } on ApiErro catch (e) {
-      if (mounted) setState(() => _erro = e.mensagem);
+      if (mounted) setState(() => _erroDosFeitos = e.mensagem);
     }
   }
 
@@ -223,22 +247,10 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
   }
 
   Future<void> _abrir(Caso c) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TelaCaso(caso: c)));
+    if (mounted) setState(() {}); // o "Rascunho" aparece na hora, sem esperar a leitura
     _ler();
-  }
-
-  Future<void> _pegar(Caso c) async {
-    try {
-      await Api.pegar(c.id);
-      if (!mounted) return;
-      avisar(context, 'O caso é seu.');
-      await _ler();
-      final atualizado = _casos.where((x) => x.id == c.id).toList();
-      if (atualizado.isNotEmpty && mounted) _abrir(atualizado.first);
-    } on ApiErro catch (e) {
-      if (mounted) avisar(context, e.mensagem, erro: true);
-      _ler();
-    }
   }
 
   Future<void> _sair() async {
@@ -255,276 +267,227 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
     );
     if (ok != true) return;
     await Api.sair();
+    Rascunhos.esquecer(); // o celular passa para outra pessoa
     widget.aoSair();
   }
 
   // ===================== Tela =====================
 
-  List<Caso> get _comPrazo => _casos.where((c) => c.aberto && c.prazoEm != null).toList();
-  List<Caso> get _naFila => _casos.where((c) => c.situacao == 'fila' && c.prazoEm == null).toList();
-  List<Caso> get _comigo => _casos.where((c) => c.responsavelId == _eu.colaboradorId).toList();
+  void _trocarVista(int i) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _vista = i);
+    if (i == 1) _lerFeitos();
+  }
+
+  Future<void> _reler() async {
+    await _ler();
+    if (_vista == 1) await _lerFeitos();
+  }
+
+  /// Os casos da aba que a busca acha (o que o filtro conta antes de filtrar).
+  List<Caso> get _daAbaEDaBusca => _casos.where((c) => naAba(c, _aba, _eu.colaboradorId) && achaNaBusca(c, _busca.text)).toList();
+
+  Future<void> _abrirFiltro() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final f = await abrirFolha<FiltroDaFila>(
+      context,
+      (_) => FolhaDoFiltro(filtro: _filtro, casos: _daAbaEDaBusca, eu: _eu.colaboradorId, agora: _agora),
+    );
+    if (f != null && mounted) setState(() => _filtro = f);
+  }
 
   @override
   Widget build(BuildContext context) {
     final ocupado = _estado == 'ocupado';
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            _topo(ocupado),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: () async {
-                  await _ler();
-                  if (_aba == 2) await _lerFeitos();
-                },
-                child: switch (_aba) {
-                  0 => _abaFila(ocupado),
-                  1 => _lista(_comigo, vazio: 'Nenhum caso com você agora.'),
-                  2 => _abaFeitos(),
-                  _ => _abaEu(),
-                },
-              ),
+    // Com o teclado da busca aberto, a barra navy dá o lugar dela à lista.
+    final teclado = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final abertos = _casos.where((c) => c.aberto).length;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Column(children: [
+          Container(color: kNavy, height: MediaQuery.viewPaddingOf(context).top),
+          if (!teclado)
+            TopoDaFila(
+              eu: _eu,
+              lidaEm: _lidaEm,
+              erro: _erro,
+              ocupado: ocupado,
+              motivo: _motivo,
+              aoFicarDisponivel: _ficarDisponivel,
+              aoFicarOcupado: _ficarOcupado,
             ),
+          Expanded(
+            child: switch (_vista) {
+              0 => _fila(ocupado),
+              1 => _resolvidos(),
+              _ => AbaEu(eu: _eu, ocupado: ocupado, motivo: _motivo, aoSair: _sair),
+            },
+          ),
+        ]),
+        bottomNavigationBar: NavigationBar(
+          height: 66,
+          selectedIndex: _vista,
+          onDestinationSelected: _trocarVista,
+          destinations: [
+            // Quem está em "Feitos" ou "Eu" continua vendo quantos esperam.
+            NavigationDestination(
+              icon: Badge.count(count: abertos, isLabelVisible: abertos > 0, backgroundColor: kPerigo, child: const Icon(Icons.inbox_outlined)),
+              label: 'Fila',
+              tooltip: abertos == 1 ? 'Fila, 1 caso aberto' : 'Fila, $abertos casos abertos',
+            ),
+            const NavigationDestination(icon: Icon(Icons.task_alt), label: 'Feitos'),
+            const NavigationDestination(icon: Icon(Icons.account_circle_outlined), label: 'Eu'),
           ],
         ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _aba,
-        onDestinationSelected: (i) {
-          setState(() => _aba = i);
-          if (i == 2) _lerFeitos();
-        },
-        destinations: [
-          NavigationDestination(icon: const Icon(Icons.inbox_outlined), label: 'Fila ${_comPrazo.length + _naFila.length}'),
-          NavigationDestination(icon: const Icon(Icons.person_pin_outlined), label: 'Comigo ${_comigo.length}'),
-          const NavigationDestination(icon: Icon(Icons.task_alt), label: 'Feitos'),
-          const NavigationDestination(icon: Icon(Icons.account_circle_outlined), label: 'Eu'),
+    );
+  }
+
+  Widget _titulo({required bool resolvidos}) => TituloDaFila(resolvidos: resolvidos, aoTrocar: (r) => _trocarVista(r ? 1 : 0));
+
+  Widget _fila(bool ocupado) {
+    final daAba = _daAbaEDaBusca;
+    final casos = emOrdem(daAba.where((c) => _filtro.aceita(c, _eu.colaboradorId, _agora)).toList(), _ordem);
+    final procurando = _busca.text.trim().isNotEmpty || !_filtro.vazio;
+    return RefreshIndicator(
+      onRefresh: _reler,
+      child: CustomScrollView(
+        key: const PageStorageKey('fila'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: CabecaDaFila(
+              titulo: _titulo(resolvidos: false),
+              ordem: _ordem,
+              aoOrdenar: (o) => setState(() => _ordem = o),
+              busca: _busca,
+              filtro: _filtro,
+              aoFiltrar: (f) => setState(() => _filtro = f),
+              aoAbrirFiltro: _abrirFiltro,
+            ),
+          ),
+          // As abas ficam à vista enquanto a lista rola.
+          PinnedHeaderSliver(
+            child: AbasDaFila(
+              aba: _aba,
+              aoTrocar: (a) => setState(() => _aba = a),
+              quantos: {for (final a in AbaDaFila.values) a: _casos.where((c) => naAba(c, a, _eu.colaboradorId)).length},
+            ),
+          ),
+          if (ocupado)
+            const SliverToBoxAdapter(
+              child: ColoredBox(
+                color: kCreme,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(14, 10, 14, 10),
+                  child: Text('Você está ocupado: o app só toca para o que tem prazo. Os outros casos vão para quem está disponível.', style: TextStyle(fontSize: 13.5)),
+                ),
+              ),
+            ),
+          if (!_lida)
+            SliverToBoxAdapter(child: _erro == null ? const _Carregando() : _NaoLeu('Não consegui ler a fila agora. $_erro', _ler))
+          else if (casos.isEmpty)
+            SliverToBoxAdapter(child: procurando ? _semResultado() : _Vazio(_vazioDaAba))
+          else
+            SliverList.builder(
+              itemCount: casos.length,
+              itemBuilder: (_, i) => LinhaDoCaso(
+                key: ValueKey('caso-${casos[i].id}'),
+                caso: casos[i],
+                eu: _eu.colaboradorId,
+                agora: _agora,
+                naAbaAguardando: _aba == AbaDaFila.aguardando,
+                aoTocar: () => _abrir(casos[i]),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _topo(bool ocupado) => Container(
-        color: kNavy,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Atendimento', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
-                  Text(_eu.loja ?? 'Todas as lojas', style: const TextStyle(color: Color(0xFF9FB2C4), fontSize: 13)),
-                ]),
-              ),
-              CircleAvatar(
-                backgroundColor: kOuro,
-                child: Text(_iniciais(_eu.nome), style: const TextStyle(color: kNavy, fontWeight: FontWeight.w800)),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            Row(children: [
-              Icon(Icons.circle, size: 9, color: _erro == null ? const Color(0xFF3DDC97) : const Color(0xFFFFB020)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  _erro == null ? 'Pela internet · lido às ${hora(_lidaEm)}' : _erro!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Color(0xFF9FB2C4), fontSize: 12.5),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: _botaoEstado('Disponível', !ocupado, kVerde, _ficarDisponivel),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _botaoEstado(ocupado ? 'Ocupado: ${_motivo ?? ''}'.trim() : 'Ocupado', ocupado, kOuro, _ficarOcupado),
-              ),
-            ]),
-          ],
-        ),
+  String get _vazioDaAba => switch (_aba) {
+        AbaDaFila.abertos => 'Ninguém esperando agora. Quando chegar um caso, ele aparece aqui.',
+        AbaDaFila.comigo => 'Nenhum caso com você agora.',
+        AbaDaFila.aguardando => 'Nenhum caso esperando o cliente agora.',
+      };
+
+  Widget _semResultado() => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+        child: Column(children: [
+          Text(
+            _filtro.vazio ? 'Nenhum caso em "${nomeDaAba[_aba]}" com essa busca.' : 'Nenhum caso em "${nomeDaAba[_aba]}" com esse filtro.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: kTinta2),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton(
+            onPressed: () {
+              _busca.clear();
+              setState(() => _filtro = const FiltroDaFila());
+            },
+            child: const Text('Ver a fila completa'),
+          ),
+        ]),
       );
 
-  Widget _botaoEstado(String texto, bool ativo, Color cor, VoidCallback aoTocar) => Semantics(
-        button: true,
-        selected: ativo,
-        child: OutlinedButton(
-          onPressed: aoTocar,
-          style: OutlinedButton.styleFrom(
-            backgroundColor: ativo ? cor : Colors.transparent,
-            foregroundColor: ativo ? (cor == kOuro ? kNavy : Colors.white) : Colors.white,
-            side: BorderSide(color: ativo ? cor : Colors.white24),
-            minimumSize: const Size(0, 44),
-          ),
-          child: Text(texto, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ),
-      );
-
-  Widget _abaFila(bool ocupado) {
-    if (!_lida) return _carregando();
-    final comPrazo = _comPrazo;
-    final naFila = _naFila;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
-      children: [
-        if (ocupado)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: kOuro.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(12)),
-            child: const Text(
-              'Você está ocupado: o app só toca para o que tem prazo. Os outros casos vão para quem está disponível.',
-              style: TextStyle(fontSize: 13.5),
-            ),
-          ),
-        if (comPrazo.isEmpty && naFila.isEmpty) _vazio('Ninguém esperando agora. Quando chegar um caso, ele aparece aqui.'),
-        if (comPrazo.isNotEmpty) _secao('Com prazo · ${comPrazo.length}'),
-        for (final c in comPrazo) _cartao(c),
-        if (naFila.isNotEmpty) _secao('Na fila · ${naFila.length}'),
-        for (final c in naFila) _cartao(c),
-      ],
-    );
-  }
-
-  Widget _abaFeitos() {
+  Widget _resolvidos() {
     final f = _feitos;
-    if (f == null) return _carregando();
-    return _lista(f, vazio: 'Nenhum caso resolvido hoje ainda.');
-  }
-
-  Widget _lista(List<Caso> casos, {required String vazio}) => ListView(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+    return RefreshIndicator(
+      onRefresh: _reler,
+      child: ListView(
+        key: const PageStorageKey('feitos'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.zero,
         children: [
-          if (!_lida) _carregando() else if (casos.isEmpty) _vazio(vazio),
-          for (final c in casos) _cartao(c),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kDivisa))),
+            child: Align(alignment: Alignment.centerLeft, child: _titulo(resolvidos: true)),
+          ),
+          if (f == null && _erroDosFeitos == null) const _Carregando(),
+          if (_erroDosFeitos != null) _NaoLeu('Não consegui ler os resolvidos agora. $_erroDosFeitos', _lerFeitos),
+          if (f != null && f.isEmpty) const _Vazio('Nenhum caso resolvido hoje ainda.'),
+          for (final c in f ?? const <Caso>[])
+            LinhaDoCaso(key: ValueKey('feito-${c.id}'), caso: c, eu: _eu.colaboradorId, agora: _agora, aoTocar: () => _abrir(c)),
         ],
-      );
-
-  Widget _abaEu() => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_eu.nome, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 4),
-                Text('${_eu.funcao} · ${_eu.loja ?? 'Todas as lojas'}', style: const TextStyle(color: kTinta2)),
-                const SizedBox(height: 4),
-                Text('Celular: ${_eu.aparelho}', style: const TextStyle(color: kTinta2)),
-                const SizedBox(height: 4),
-                Text(_estado == 'ocupado' ? 'Ocupado: ${_motivo ?? ''}' : 'Disponível', style: const TextStyle(fontWeight: FontWeight.w600)),
-              ]),
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Os avisos chegam com o app aberto ou recém-fechado. Deixe o app aberto no turno; com o celular parado há muito '
-                'tempo, a fila aparece quando você volta ao app.',
-                style: TextStyle(color: kTinta2, height: 1.4),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(onPressed: _sair, icon: const Icon(Icons.logout), label: const Text('Sair (fim do turno)')),
-          const SizedBox(height: 8),
-          const LinkDaPolitica(),
-        ],
-      );
-
-  Widget _cartao(Caso c) {
-    final prazo = c.prazoEm != null ? tempoAte(c.prazoEm, _agora) : '';
-    final apertado = c.prazoEm != null && c.prazoEm!.difference(_agora).inSeconds < 120;
-    final meu = c.responsavelId == _eu.colaboradorId;
-    final daFila = c.situacao == 'fila';
-    return Card(
-      color: c.imediato ? const Color(0xFFFFF5F5) : Colors.white,
-      child: InkWell(
-        onTap: () => _abrir(c),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(
-                  child: Wrap(spacing: 6, runSpacing: 4, children: [
-                    // A triagem: o nível (o nome sempre escrito) — no lugar do "🚨 Urgente" de antes.
-                    if (c.aberto) Selo(c.seloDoNivel, cor: corDoNivel(c.nivel)),
-                    Selo(c.rotuloCanal, cor: corDoCanal(c.canal), cheio: true),
-                    Selo(c.rotulo),
-                    if (c.situacao == 'aguardando') const Selo('Aguardando o cliente', cor: kTinta2),
-                    if (c.escalado != null) const Selo('⏰ Gerente avisado', cor: kAviso),
-                  ]),
-                ),
-                if (prazo.isNotEmpty)
-                  Text(prazo, style: TextStyle(fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()], color: apertado ? kPerigo : kNavy))
-                else if (c.posicao != null)
-                  Text('${c.posicao}º · ${tempoDesde(c.criadoEm, _agora)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-              ]),
-              const SizedBox(height: 6),
-              Text(c.titulo, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              if (c.linhaCurta != null) ...[
-                const SizedBox(height: 2),
-                Text(c.linhaCurta!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTinta2)),
-              ],
-              if (c.aberto && c.porque != null) ...[
-                const SizedBox(height: 2),
-                Text('Por quê: ${c.porque}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTinta2, fontSize: 13)),
-              ],
-              const SizedBox(height: 4),
-              Text(
-                c.situacao == 'resolvido'
-                    ? 'resolvido às ${hora(c.resolvidoEm)}${c.resolvidoPorNome != null ? ' por ${c.resolvidoPorNome}' : ''}'
-                    : meu
-                        ? 'com você${c.pegoEm != null ? ' · ${tempoDesde(c.pegoEm, _agora)}' : ''}'
-                        : c.responsavelId != null
-                            ? 'com ${c.responsavelNome ?? 'alguém'}'
-                            : 'ninguém pegou · esperando há ${tempoDesde(c.criadoEm, _agora)}',
-                style: const TextStyle(fontSize: 12.5, color: kTinta2),
-              ),
-              if (c.aberto) ...[
-                const SizedBox(height: 8),
-                if (c.daPlataforma)
-                  OutlinedButton(onPressed: () => _abrir(c), child: Text(_eu.decide ? 'Ver e responder' : 'Ver · só o gerente responde'))
-                else if (daFila && c.responsavelId == null)
-                  FilledButton(onPressed: () => _pegar(c), child: const Text('Pegar'))
-                else
-                  OutlinedButton(onPressed: () => _abrir(c), child: const Text('Abrir')),
-              ],
-            ],
-          ),
-        ),
       ),
     );
   }
+}
 
-  Widget _secao(String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
-        child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kTinta2, letterSpacing: 0.6)),
+class _Vazio extends StatelessWidget {
+  final String texto;
+  const _Vazio(this.texto);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+        child: Text(texto, textAlign: TextAlign.center, style: const TextStyle(color: kTinta2)),
       );
+}
 
-  Widget _vazio(String t) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 16),
-        child: Text(t, textAlign: TextAlign.center, style: const TextStyle(color: kTinta2)),
+class _Carregando extends StatelessWidget {
+  const _Carregando();
+
+  @override
+  Widget build(BuildContext context) => const Padding(padding: EdgeInsets.symmetric(vertical: 48), child: Center(child: CircularProgressIndicator()));
+}
+
+/// "Não li" não é "vazio": diz o motivo e deixa tentar de novo.
+class _NaoLeu extends StatelessWidget {
+  final String texto;
+  final Future<void> Function() aoTentar;
+  const _NaoLeu(this.texto, this.aoTentar);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+        child: Column(children: [
+          Text(texto, textAlign: TextAlign.center, style: const TextStyle(color: kPerigo, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          OutlinedButton(onPressed: aoTentar, child: const Text('Tentar de novo')),
+        ]),
       );
-
-  Widget _carregando() => const Padding(
-        padding: EdgeInsets.symmetric(vertical: 48),
-        child: Center(child: CircularProgressIndicator()),
-      );
-
-  static String _iniciais(String nome) {
-    final p = nome.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
-    if (p.isEmpty) return '?';
-    return (p.first.substring(0, 1) + (p.length > 1 ? p.last.substring(0, 1) : '')).toUpperCase();
-  }
 }

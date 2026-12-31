@@ -185,9 +185,9 @@ describe('os botões', () => {
 describe('em Mister › Para você e na conversa', () => {
   it('só abre um endereço daqui', () => {
     const boa = `${ROTA_DOS_PROBLEMAS}?pedido=${uuid(3)}`;
-    expect([rotaDaReputacao({ rota: boa }), ondeDaReputacao({ rota: boa })]).toEqual([boa, 'Atendimento › Quem teve problema']);
+    expect([rotaDaReputacao({ rota: boa }), ondeDaReputacao({ rota: boa })]).toEqual([boa, 'Atendimento › Mais › Quem teve problema']);
     for (const rota of ['https://exemplo.com', '/delivery/avaliacoes/x', `${ROTA_DAS_AVALIACOES}?avaliacao=1;x`, undefined]) expect(rotaDaReputacao({ rota })).toBe(ROTA_DAS_AVALIACOES);
-    expect(saiuDaReputacao({ rota: boa })).toContain('Atendimento › Quem teve problema');
+    expect(saiuDaReputacao({ rota: boa })).toContain('Atendimento › Mais › Quem teve problema');
   });
 
   it('diz até quando, e o que acontece se ninguém responder', () => {

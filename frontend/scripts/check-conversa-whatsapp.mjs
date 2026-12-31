@@ -313,8 +313,9 @@ try {
     for (const [nome, texto] of [['page.tsx', pagina], ['conversa-do-caso.tsx', doCaso], ['midia-msg.tsx', ler('components', 'whatsapp', 'midia-msg.tsx')]]) {
       assert.doesNotMatch(texto.replace(/\/\/.*$/gm, ''), /mesmoNumero\(/, `${nome} voltou a escolher a conversa pelos 8 últimos`);
     }
-    const central = ler('app', 'atendimento', 'page.tsx');
-    assert.equal((central.match(/casaPeloNumero\(c\.telefone, qd\)/g) ?? []).length, 2);
+    // a busca da Central (os casos e as conversas de agora) mora nos filtros da tela limpa
+    const central = ler('components', 'atendimento', 'limpo', 'filtros.ts');
+    assert.equal((central.match(/casaPeloNumero\(c\.telefone, algarismosDaBusca\(busca\)\)/g) ?? []).length, 2);
     const api = ler('lib', 'api.ts');
     assert.match(api, /whatsappConversas: \(busca\?: string, init\?: RequestInit\) =>/);
   });

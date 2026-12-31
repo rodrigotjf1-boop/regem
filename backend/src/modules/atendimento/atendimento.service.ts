@@ -340,7 +340,7 @@ export class AtendimentoService {
       select c.id, c.tipo, c.canal, c.cliente, c.telefone, c.mensagem, c.prioridade, c.status, c.decisao,
              c.pedido_id as "pedidoId", c.pedido_numero as "pedidoNumero", c.criado_em as "criadoEm",
              c.resolvido_em as "resolvidoEm", q.nome as "resolvidoPorNome", c.detalhe, c.externo_id as "externoId",
-             p.canal as "pedidoCanal", p.status as "pedidoStatus", p.display_id as "pedidoNaPlataforma",
+             p.canal as "pedidoCanal", p.status as "pedidoStatus", p.display_id as "pedidoNaPlataforma", p.cliente_nome as "pedidoCliente",
              ${COLUNAS_DA_MUDANCA_DO_ENDERECO}
         from atendimento_chamado c
         left join colaborador q on q.id = c.resolvido_por_id and q.tenant_id = c.tenant_id

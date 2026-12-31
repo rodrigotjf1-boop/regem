@@ -3,7 +3,7 @@
 // texto fora. Numa largura só: "Assumir a conversa" manda o canal e a chave e abre o caso; com caso aberto, a tela vai direto a ele, sem
 // gaveta; o pedido em que ninguém escreveu ("Escrever ao cliente"); a ponte desligada, o pedido antigo e nenhum PC com a ponte, cada um com
 // o seu aviso; a leitura que falha e o "Tentar de novo"; a Execução, que lê e não assume; e fechar tira o pedido do endereço.
-import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { comALojaEscolhida, historicoDoCaso, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana', perm: { pedidos: true, delivery: true } });
 const EXECUCAO = tokenFalso({ cat: 'execucao', perfil: 'execucao', nome: 'Léo', perm: { pedidos: true, delivery: true } });
@@ -116,6 +116,8 @@ export default async function roteiroConversaDoPedido({ nav, base, ok, foto, lar
       }
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: true, whatsapp: null, instagram: null, messenger: null });
       if (/^\/atendimento\/c-\w+\/chat$/.test(p)) return responder(route, { disponivel: true, canal: 'ifood', ponte: { ligada: true, responde: true }, mensagens: mensagens() });
+      if (/^\/atendimento\/c-\w+\/pedido$/.test(p)) return responder(route, { pedido: pedidoDoCaso() });
+      if (/^\/atendimento\/c-\w+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (/^\/atendimento\/c-\w+\/entregador$/.test(p)) return responder(route, { entregador: null, appLigado: false, podeAvisar: false, porQueNao: null, motivos: [], avisos: [] });
       return responder(route, {});
     });

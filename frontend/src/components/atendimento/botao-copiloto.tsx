@@ -1,17 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { Button } from '@/components/ui/button';
-import { texto2 } from '@/components/ui/lista';
 
-// O COPILOTO DO ATENDIMENTO (mig 376; protótipo `mockups/regem-central-atendimento.html`, versão 5): o botão "✨ Sugerir
-// resposta" do caso. Pede ao servidor uma sugestão feita com a conversa que a tela mostra, o pedido e as respostas
-// prontas, e a põe na caixa de escrever — NUNCA envia: quem envia é a pessoa, pelo botão de sempre. Só aparece com o
-// copiloto ligado na empresa E disponível na distribuição (a chave do modelo fica com a Regem).
+// O COPILOTO DO ATENDIMENTO (mig 376; protótipo `mockups/regem-central-atendimento.html`, versão 5): "✨ Sugerir resposta", no ⚡ da
+// barra de escrever do caso (`limpo/respostas-rapidas.tsx`). Pede ao servidor uma sugestão feita com a conversa que a tela
+// mostra, o pedido e as respostas prontas, e a põe na caixa de escrever — NUNCA envia: quem envia é a pessoa, pelo botão de
+// sempre. Só aparece com o copiloto ligado na empresa E disponível na distribuição (a chave do modelo fica com a Regem).
 
 export type MensagemParaSugestao = { de: 'cliente' | 'loja' | 'robo' | 'sistema'; texto: string };
 type Estado = { ligado: boolean; disponivel: boolean };
+
+export type Copiloto = {
+  ativo: boolean;
+  pedindo: boolean;
+  jaSugeriu: boolean;
+  /** Sem mensagem do cliente não há o que sugerir. */
+  temDoCliente: boolean;
+  erro: string;
+  pedir: () => void;
+};
 
 // O estado é lido uma vez por tela aberta (todos os casos usam o mesmo); de novo a cada 5 min.
 let lido: { em: number; estado: Promise<Estado> } | null = null;
@@ -22,7 +30,7 @@ function estadoDoCopiloto(): Promise<Estado> {
   return lido.estado;
 }
 
-export function BotaoCopiloto({
+export function useCopiloto({
   casoId,
   mensagens,
   prontas,
@@ -33,17 +41,19 @@ export function BotaoCopiloto({
   prontas: string[];
   /** Põe a sugestão na caixa de escrever (a pessoa confere, muda e envia). */
   aoSugerir: (texto: string) => void;
-}) {
+}): Copiloto {
   const [ativo, setAtivo] = useState(false);
   const [pedindo, setPedindo] = useState(false);
   const [jaSugeriu, setJaSugeriu] = useState(false);
   const [erro, setErro] = useState('');
+  // Saiu do caso com a sugestão no caminho: ela não entra no texto guardado dele.
+  const montado = useRef(true);
 
   useEffect(() => {
-    let vivo = true;
-    void estadoDoCopiloto().then((e) => vivo && setAtivo(e.ligado && e.disponivel));
+    montado.current = true;
+    void estadoDoCopiloto().then((e) => montado.current && setAtivo(e.ligado && e.disponivel));
     return () => {
-      vivo = false;
+      montado.current = false;
     };
   }, []);
 
@@ -53,15 +63,13 @@ export function BotaoCopiloto({
     setErro('');
   }, [casoId]);
 
-  if (!ativo) return null;
-  const temDoCliente = mensagens.some((m) => m.de === 'cliente' && m.texto.trim());
-
   async function pedir() {
     if (pedindo) return;
     setPedindo(true);
     setErro('');
     try {
       const r: { texto: string } = await api.atendimentoSugerir(casoId, { mensagens: mensagens.slice(-30), prontas });
+      if (!montado.current) return;
       aoSugerir(r.texto);
       setJaSugeriu(true);
     } catch (e) {
@@ -71,18 +79,5 @@ export function BotaoCopiloto({
     }
   }
 
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-      <Button type="button" size="sm" variant="outline" disabled={pedindo || !temDoCliente} onClick={() => void pedir()}>
-        {pedindo ? 'Escrevendo a sugestão…' : jaSugeriu ? '✨ Outra sugestão' : '✨ Sugerir resposta'}
-      </Button>
-      {jaSugeriu && !erro && <span className={`text-xs ${texto2}`}>Sugestão do copiloto: confira e mude o que quiser antes de enviar.</span>}
-      {!temDoCliente && <span className={`text-xs ${texto2}`}>O copiloto sugere quando houver mensagem do cliente.</span>}
-      {erro && (
-        <span role="alert" className="text-xs font-semibold text-destructive">
-          {erro}
-        </span>
-      )}
-    </div>
-  );
+  return { ativo, pedindo, jaSugeriu, temDoCliente: mensagens.some((m) => m.de === 'cliente' && !!m.texto.trim()), erro, pedir: () => void pedir() };
 }

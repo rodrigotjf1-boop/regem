@@ -1,15 +1,18 @@
 // Roteiro de tela da TRIAGEM DA CENTRAL (Q2, T2 — protótipo `mockups/regem-triagem-atendimento.html`, aprovado pelo dono em
 // 01/12/2026). A API simulada. Confere, em cada largura:
-//  • a fila com o nível de cada caso (o nome sempre escrito junto da cor), o tempo até o alvo ("passou 1 min do alvo",
-//    "faltam 3 min"), o "Por quê" curto, os grupos por nível e as situações por nível com a contagem;
-//  • o caso com o bloco "Por que <nível>" (a IA, os sinais, a espera, "vale o maior") e o histórico da cor;
-//  • o diálogo "Mudar o nível" ABERTO e a gaveta "Como a cor é decidida" ABERTA (V45: medidos com eles na frente; Esc fecha só
-//    o de cima — ERR-275), nenhuma barra de rolagem para o lado e nenhum texto esmagado;
+//  • a fila com o nível de cada caso (o nome sempre escrito junto da cor) e o tempo de quem passou do alvo;
+//  • o botão de filtro com os cinco níveis, o alvo e a contagem de cada um, e o "Passou do alvo": o nível escolhido filtra a fila, vira
+//    etiqueta, e a etiqueta tira o filtro;
+//  • a gaveta "Detalhes do atendimento" com o bloco "Por que <nível>" (a IA, os sinais, a espera, "vale o maior"), o tempo até o alvo
+//    ("passou 1 min do alvo", "faltam 3 min") e o histórico da cor;
+//  • por cima dela, o diálogo "Mudar o nível" ABERTO e a gaveta "Como a cor é decidida" ABERTA (V45: medidos com eles na frente; Esc fecha
+//    só o de cima — ERR-275), nenhuma barra de rolagem para o lado e nenhum texto esmagado;
 //  • o motivo obrigatório e o corpo que vai ao servidor (o nível, o motivo e o nível que o diálogo mostrou — `visto`);
 //  • os quatro grupos da triagem nos ajustes do Atendimento, e o "ninguém pegar em N min" fora da tela;
 //  • as FAIXAS DOS AGENTES PARADOS (fase 3 dos agentes do hub): a do atendente, para todos que abrem a tela, e a do Mister, só para
 //    a gestão com o módulo ligado; a leitura que falha não tira a faixa — só a que diz "não está parado".
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, abrirDetalhes, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { ate, espacos } from './medidas.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Bia' });
@@ -26,8 +29,8 @@ const voltarAAba = (page) =>
       document.dispatchEvent(new Event('visibilitychange'));
     }
   });
-const agora = Date.now();
-const em = (min) => new Date(agora + min * 60_000).toISOString();
+/** O relógio dos casos sai da hora em que a página abre: a rodada inteira passa de um minuto, e "passou 1 min" viraria "passou 4 min". */
+const em = (min) => new Date(Date.now() + min * 60_000).toISOString();
 const TRIAGEM_DA_LOJA = { alvos: { 2: 5, 3: 15, 4: 30, 5: 'dia' }, subir: true, teto: 2 };
 
 const caso = (o) => ({
@@ -48,7 +51,7 @@ const caso = (o) => ({
   detalhe: null,
   ...o,
 });
-const CASOS = [
+const casosDaFila = () => [
   caso({
     id: 'c-imediato',
     cliente: 'Joana R.',
@@ -126,7 +129,7 @@ const CASOS = [
     triagem: { nivel: 5, nome: 'Não urgente', base: 5, ia: null, sinais: [], subiuPelaEspera: 0, alvoEm: null, manual: null, porque: '', historico: [] },
   }),
 ];
-const FILA = { casos: CASOS, contagens: { abertos: 4, comPrazo: 0, naFila: 3, comigo: 1, aguardando: 0, resolvidosHoje: 0 }, eu: 'u1', triagem: TRIAGEM_DA_LOJA, equipe: null };
+const filaDeAgora = () => ({ casos: casosDaFila(), contagens: { abertos: 4, comPrazo: 0, naFila: 3, comigo: 1, aguardando: 0, resolvidosHoje: 0 }, eu: 'u1', triagem: TRIAGEM_DA_LOJA, equipe: null });
 
 const AJUSTES = {
   conectado99: false,
@@ -169,6 +172,7 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
     const mudancas = [];
     const salvos = [];
     const S = { parados: o.parados ?? {}, leituras: 0 };
+    const fila = filaDeAgora();
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), o.token ?? GERENTE);
     const page = await ctx.newPage();
@@ -179,7 +183,9 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
       const req = route.request();
       const u = new URL(req.url());
       const p = u.pathname.replace(/^.*\/api\/v1/, '');
-      if (p === '/atendimento/fila') return responder(route, FILA);
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
+      if (p === '/atendimento/fila') return responder(route, fila);
+      if (/^\/atendimento\/[^/]+\/pedido$/.test(p)) return responder(route, pedidoDoCaso(null));
       if (p === '/modulos/meus' && o.modulos) return responder(route, o.modulos);
       if (p === '/agentes/parados') {
         S.leituras++;
@@ -206,36 +212,67 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
     const { ctx, page, erros, mudancas } = await abrir(w, 900, '/atendimento');
     await page.waitForSelector('[data-nivel="1"]', { timeout: 30000 });
     const t = await texto(page);
-    ok(t.includes('Abertos') && t.includes('Fila'), `${w}px · a tela da Central abre ("Abertos" e "Fila")`);
+    ok(t.includes('Abertos') && t.includes('Fila de atendimento'), `${w}px · a tela da Central abre ("Abertos" e "Fila de atendimento")`);
+    const daLinha = async (id) => espacos(await page.locator(`[data-caso-da-fila="${id}"]`).textContent());
+    const linhas = { imediato: await daLinha('c-imediato'), subiu: await daLinha('c-subiu'), comigo: await daLinha('c-comigo'), dia: await daLinha('c-dia') };
     ok(
-      t.includes('Imediato') && t.includes('passou 1 min do alvo') && t.includes('faltam 3 min') && t.includes('Por quê:') && t.includes('alvo: 5 min'),
-      `${w}px · a fila com o nível, o tempo até o alvo, o "Por quê" e o grupo com o alvo`,
+      linhas.imediato.includes('Imediato') && linhas.subiu.includes('Muito urgente') && linhas.comigo.includes('Pouco urgente') && linhas.comigo.includes('Comigo') && linhas.dia.includes('Não urgente'),
+      `${w}px · a fila com o nome do nível em cada caso`,
     );
-    ok(t.includes('2 pedem atenção agora (Imediato e Muito urgente)') && t.includes('1 passou do alvo'), `${w}px · o resumo do topo pela triagem`);
+    ok(linhas.imediato.includes('passou do alvo') && !linhas.subiu.includes('passou do alvo'), `${w}px · só quem passou do alvo é marcado (${umaLinha(linhas.imediato)})`);
     let achados = await medir(page);
     ok(achados.length === 0, `${w}px · fila: sem barra para o lado nem texto esmagado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
 
-    // A situação "Imediato" filtra a lista (a contagem do nível).
-    // (o emoji é escondido do leitor de tela: o nome do botão é "Imediato 1")
-    await page.getByRole('group', { name: 'Situação' }).getByRole('button', { name: /^Imediato\s*1$/ }).click();
-    const soImediato = await texto(page, 'section[aria-labelledby="titulo-fila"]');
-    ok(soImediato.includes('Joana R.') && !soImediato.includes('Juliana'), `${w}px · a situação "Imediato" filtra a fila`);
-    await page.getByRole('button', { name: /^Abertos/ }).click();
+    // O filtro: os cinco níveis com o alvo e a contagem (o que era o resumo do topo), e "Imediato" filtra a lista.
+    await page.click('#bt-filtro-atendimento');
+    const filtro = page.getByRole('dialog', { name: 'Filtrar a fila', exact: true });
+    await filtro.waitFor({ timeout: 10000 });
+    const escolhas = (await filtro.getByRole('group', { name: 'Prioridade' }).locator('button[aria-pressed]').allTextContents()).map(espacos);
+    ok(
+      JSON.stringify(escolhas) ===
+        JSON.stringify(['Imediato · atender já1', 'Muito urgente · atender em até 5 min1', 'Urgente · atender em até 15 min0', 'Pouco urgente · atender em até 30 min1', 'Não urgente · atender no dia1', 'Passou do alvo1']),
+      `${w}px · o filtro com o alvo e a contagem de cada nível, e quantos passaram do alvo (${umaLinha(escolhas.join(' | '), 320)})`,
+    );
+    const imediato = filtro.locator('button[aria-pressed]').filter({ hasText: 'Imediato' });
+    await imediato.click();
+    ok(await ate(async () => (await imediato.getAttribute('aria-pressed')) === 'true'), `${w}px · o nível escolhido fica marcado`);
+    achados = await medir(page);
+    ok(achados.length === 0, `${w}px · o filtro aberto: sem barra para o lado nem texto esmagado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
+    await filtro.getByRole('button', { name: 'Ver 1 caso', exact: true }).click();
+    const etiqueta = page.locator('[data-filtro="nivel"]');
+    await etiqueta.waitFor({ timeout: 10000 });
+    const soImediato = await texto(page, 'section[data-fila]');
+    ok(soImediato.includes('Joana R.') && !soImediato.includes('Juliana') && espacos(await etiqueta.innerText()).includes('Imediato'), `${w}px · "Imediato" filtra a fila e vira etiqueta`);
+    await etiqueta.click();
+    ok(await ate(async () => (await page.locator('[data-caso-da-fila]').count()) === 4 && (await etiqueta.count()) === 0), `${w}px · a etiqueta tira o filtro`);
 
-    // O caso: na tela larga, ao lado; na estreita, por cima (a folha).
-    await page.getByRole('button', { name: /Joana R\./ }).first().click();
-    await page.waitForSelector('[data-por-que]', { timeout: 10000 });
-    const c = await texto(page, '[data-por-que]');
-    ok(c.includes('Por que') && c.includes('A IA propôs') && c.includes('O Regem conferiu') && c.includes('Vale o maior') && c.includes('Alergia citada'), `${w}px · o bloco "Por que" com a IA, os sinais e "vale o maior"`);
-    ok((await page.locator('text=Histórico da cor').count()) > 0, `${w}px · o histórico da cor`);
-    ok((await page.locator('text=Sinal: 3 mensagens seguidas sem resposta').count()) > 0, `${w}px · o histórico mostra o sinal que chegou com o caso aberto`);
+    // O caso que subiu com a espera: o tempo que falta e o motivo, na gaveta dos detalhes.
+    await abrirCaso(page, 'c-subiu');
+    let detalhes = await abrirDetalhes(page);
+    const s = await texto(page, '[data-por-que]');
+    ok(s.includes('Muito urgente') && s.includes('faltam 3 min') && s.includes('subiu um nível'), `${w}px · o caso que subiu: o tempo até o alvo e a espera (${umaLinha(s, 120)})`);
+    await page.keyboard.press('Escape');
+    await detalhes.waitFor({ state: 'detached', timeout: 10000 });
+
+    // O caso: na tela larga, ao lado da fila; na estreita, no lugar dela.
+    await abrirCaso(page, 'c-imediato');
     achados = await medir(page);
     ok(achados.length === 0, `${w}px · caso aberto: sem barra para o lado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
+    if (w === 390 || w === 1440) await page.screenshot({ path: arquivoFoto(`triagem-caso-${w}.png`) });
+    detalhes = await abrirDetalhes(page);
+    const c = await texto(page, '[data-por-que]');
+    ok(c.includes('Por que') && c.includes('A IA propôs') && c.includes('O Regem conferiu') && c.includes('Vale o maior') && c.includes('Alergia citada'), `${w}px · o bloco "Por que" com a IA, os sinais e "vale o maior"`);
+    ok(c.includes('passou 1 min do alvo'), `${w}px · e o tempo que passou do alvo`);
+    ok((await detalhes.locator('text=Histórico da cor').count()) > 0, `${w}px · o histórico da cor`);
+    ok((await detalhes.locator('text=Sinal: 3 mensagens seguidas sem resposta').count()) > 0, `${w}px · o histórico mostra o sinal que chegou com o caso aberto`);
+    achados = await medir(page);
+    ok(achados.length === 0, `${w}px · a gaveta dos detalhes: sem barra para o lado nem texto esmagado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
     const antes = await dialogos(page);
 
     // "Mudar o nível" ABERTO (V45) — o motivo é obrigatório; o corpo leva o nível que o diálogo mostrou.
     await page.locator('[data-por-que]').getByRole('button', { name: 'Mudar o nível' }).click();
     await page.waitForSelector('text=O nível novo', { timeout: 10000 });
+    ok(espacos(await page.locator('[role="dialog"]').last().innerText()).includes('alvo: 5 min'), `${w}px · "Mudar o nível" diz o alvo de cada um`);
     achados = await medir(page);
     ok(achados.length === 0, `${w}px · "Mudar o nível" aberto: sem barra para o lado nem texto esmagado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
     if (w === 390 || w === 1440) await page.locator('[role="dialog"]').last().screenshot({ path: arquivoFoto(`triagem-mudar-${w}.png`) });
@@ -249,7 +286,7 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
       mudancas.length === 1 && mudancas[0].nivel === 4 && mudancas[0].visto === 1 && mudancas[0].motivo === 'Falei com a cliente: era dúvida do cardápio',
       `${w}px · o corpo que vai ao servidor (${umaLinha(JSON.stringify(mudancas[0] ?? {}))})`,
     );
-    ok((await dialogos(page)) === antes, `${w}px · depois de mudar, o diálogo fecha e o caso fica`);
+    ok((await dialogos(page)) === antes, `${w}px · depois de mudar, o diálogo fecha e a gaveta fica`);
 
     // "Como a cor é decidida" ABERTA (gaveta) — Esc fecha só ela (ERR-275).
     await page.locator('[data-por-que]').getByRole('button', { name: 'Como a cor é decidida' }).click();
@@ -336,8 +373,8 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
   for (const w of [390, 1366]) {
     const { ctx, page, mudancas } = await abrir(w, 900, '/atendimento', { mudouNoMeio: true });
     await page.waitForSelector('[data-nivel="1"]', { timeout: 30000 });
-    await page.getByRole('button', { name: /Joana R\./ }).first().click();
-    await page.waitForSelector('[data-por-que]', { timeout: 10000 });
+    await abrirCaso(page, 'c-imediato');
+    await abrirDetalhes(page);
     await page.locator('[data-por-que]').getByRole('button', { name: 'Mudar o nível' }).click();
     await page.waitForSelector('text=O nível novo', { timeout: 10000 });
     await page.locator('[role="dialog"]').last().locator('label', { hasText: 'Muito urgente' }).click();

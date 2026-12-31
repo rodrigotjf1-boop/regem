@@ -17,8 +17,8 @@ function ladoOposto(): 'left' | 'right' {
 }
 
 // No Balcão, o canto de baixo é o do "Receber": o aviso ali cobria o botão inteiro por 4 a 6 segundos, e o toque caía no
-// aviso (ERR-2125). Lá ele sai em cima; nas outras telas, embaixo como sempre.
-const SAI_EM_CIMA = ['/pdv'];
+// aviso (ERR-2125). No Atendimento é o do "Enviar", sempre à vista. Nos dois ele sai em cima; nas outras telas, embaixo.
+const SAI_EM_CIMA = ['/pdv', '/atendimento'];
 
 const ICON = { success: CheckCircle2, error: AlertCircle, info: Info };
 const COR: Record<ToastType, string> = {
