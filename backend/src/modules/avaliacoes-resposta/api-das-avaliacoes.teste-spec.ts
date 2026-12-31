@@ -8,20 +8,27 @@ import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { DRIZZLE } from '../../db/drizzle.module';
 import { AvaliacaoIfoodService } from '../atendimento/avaliacao-ifood.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { ClubeService } from '../clube/clube.service';
+import { ClubeSurpresaService } from '../clube/clube-surpresa.service';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
+import { ModuloService } from '../modulo/modulo.service';
+import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
+import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
+import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import { AvaliacoesRespostaModule } from './avaliacoes-resposta.module';
 import type { BancoDasAvaliacoes } from './banco-das-avaliacoes.teste-spec';
 import { GoogleLigacaoService } from './google/google-ligacao.service';
 import { Pecas } from './pecas-da-resposta.teste-spec';
+import { WhatsappDeMentira } from './problemas/cenario-dos-problemas.teste-spec';
 import { PropostaDaRespostaRotina } from './proposta.rotina';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // A API DE VERDADE, com os guardas, a leitura do corpo e os serviços do módulo, contra o banco da spec. De mentira, só o que sai do Regem: o
-// iFood, o Google e a IA. A prova da porta e as respostas do roteiro de tela usam esta.
+// iFood, o Google, a IA e o WhatsApp. A prova da porta e as respostas do roteiro de tela usam esta.
 
 export type Como = { vai?: string[]; consulta?: Record<string, string>; corpo?: object; loja?: string };
-export type Dita = { rota: string; status: number; corpo: any; cache: string | null };
+export type Dita = { rota: string; status: number; corpo: any; cache: string | null; anexo?: string };
 
 /** Cada rota como o controller a declara: a rota nova entra sozinha nas provas. */
 const CONTROLLERS: Array<new (...a: any[]) => object> = Reflect.getMetadata('controllers', AvaliacoesRespostaModule);
@@ -37,6 +44,7 @@ export const ROTAS: readonly string[] = CONTROLLERS.flatMap((C) =>
 
 export class ApiDasAvaliacoes {
   pecas!: Pecas;
+  zap!: WhatsappDeMentira;
   private app!: INestApplication;
   private jwt!: JwtService;
 
@@ -50,9 +58,10 @@ export class ApiDasAvaliacoes {
   async fechar(): Promise<void> {
     await this.app?.close();
   }
-  /** O iFood, o Google e a IA como no começo de cada prova. */
+  /** O iFood, o Google, a IA e o WhatsApp como no começo de cada prova. */
   limpar(): void {
     this.pecas = new Pecas(this.banco);
+    this.zap = new WhatsappDeMentira();
   }
 
   /** Outra de pé, com o ambiente de agora: o servidor da loja, por exemplo. */
@@ -75,6 +84,9 @@ export class ApiDasAvaliacoes {
         { provide: APP_GUARD, useClass: CloudOnlyGuard },
         { provide: AvaliacaoIfoodService, useValue: daVez('central', 'responderPelaLista') },
         { provide: IaEmpresaService, useValue: daVez('ia', 'temAcesso', 'pedir') },
+        { provide: WhatsappProvedorService, useValue: { enviar: (...a: any[]) => (this.zap.enviar as any)(...a) } },
+        { provide: WhatsappCloudService, useValue: { enviarTemplate: (...a: any[]) => (this.zap.enviarTemplate as any)(...a), garantirModeloUtilidade: (...a: any[]) => (this.zap.garantirModeloUtilidade as any)(...a) } },
+        ClubeService, ClubeSurpresaService, WhatsappGastoService, ModuloService,
       ],
     })
     class AppTeste {}
@@ -101,6 +113,6 @@ export class ApiDasAvaliacoes {
       ...(corpo ? { body: JSON.stringify(corpo) } : {}),
     });
     const texto = await r.text();
-    return { rota, status: r.status, corpo: /^[[{]/.test(texto) ? JSON.parse(texto) : texto, cache: r.headers.get('cache-control') };
+    return { rota, status: r.status, corpo: /^[[{]/.test(texto) ? JSON.parse(texto) : texto, cache: r.headers.get('cache-control'), anexo: r.headers.get('content-disposition') ?? undefined };
   };
 }

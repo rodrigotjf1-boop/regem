@@ -96,6 +96,9 @@ import { MisterPrevisaoDoCaixaService } from './mister-previsao-do-caixa.service
 import { MisterAplicativosService } from './mister-aplicativos.service';
 import { MisterAplicativosAvisosService } from './mister-aplicativos-avisos.service';
 import { MisterAplicativosToquesService } from './mister-aplicativos-toques.service';
+import { MisterReputacaoAvisosService } from './mister-reputacao-avisos.service';
+import { MisterReputacaoToquesService } from './mister-reputacao-toques.service';
+import { MisterReputacaoService } from './mister-reputacao.service';
 import { MisterPacoteAvisosService } from './mister-pacote-avisos.service';
 import { MisterCentralService } from './mister-central.service';
 import { MisterPacoteToquesService } from './mister-pacote-toques.service';
@@ -332,6 +335,11 @@ import { MisterModule } from './mister.module';
     // E os botões dos avisos, e os avisos.
     MisterAplicativosToquesService,
     MisterAplicativosAvisosService,
+    // Avaliações com resposta e quem teve problema, fase RC5: os avisos. O módulo delas é só da nuvem e é achado na hora.
+    MisterReputacaoAvisosService,
+    // E a consulta, as ações e os botões dos avisos delas.
+    MisterReputacaoService,
+    MisterReputacaoToquesService,
     // Uma voz só (PV2c): os casos da Central de Atendimento pelo Mister, quando a empresa liga.
     MisterCentralService,
   ],

@@ -127,6 +127,10 @@ const CLIENTE: LinhaDoMapa[] = [
       resposta: 'o que a loja publicou no lugar, sem o nome de ninguém',
       envio_texto: 'a resposta que a loja mandou, sem o nome de ninguém',
     }),
+  // O número da mensagem do WhatsApp leva o telefone dentro dele, e o erro do envio pode levar também.
+  semNome('avaliacoes', 'avaliacao_desculpa', { pedido: 'pedido_id', cadastro: 'cliente_id', chave: 'chave_telefone' }, {
+    cliente_id: 'null', chave_telefone: 'null', texto: 'null', wamid: 'null', falha: 'null',
+  }, 'Que a loja pediu desculpa e o que deu junto, sem a mensagem e sem dizer a quem.', { brinde_nome: 'o nome do prêmio ou do produto do cardápio' }),
   semNome('avaliacoes', 'avaliacao_pedida', { pedido: 'pedido_id', chave: 'chave_telefone' }, {
     chave_telefone: SEM_TELEFONE, motivo: `case when resultado <> 'falhou' then motivo end`,
   }, 'Quantas vezes a loja pediu uma nota.'),
@@ -337,7 +341,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
     'pedido_envio', 'pedido_aviso_vez', 'pedido_aviso_99', 'pedido_aviso_atraso', 'pedido_prazo', 'pedido_repetido_ok', 'pedido_externo_pagamento', 'comanda_pagamento',
     'impressao_edge_feito', 'lancamento_caixa', 'dados_pedido_evento', 'dados_codigo',
   ],
-  'o que a equipe fez no caso do cliente e com o prato, só com o código do passo e a hora': ['alimentos_caso_passo', 'alimentos_fora_de_venda'],
+  'o que a equipe fez no caso do cliente e com o prato, só com o código do passo e a hora': ['alimentos_caso_passo', 'alimentos_fora_de_venda', 'avaliacao_problema'],
   'a data e a conta tiradas de um papel da loja': ['vencimento_data', 'vencimento_consumo'],
   'o passo da agenda de impostos (data, valor e código) e o sim ou não da empresa sobre eles': ['obrigacao_evento', 'obrigacao_pergunta'],
   'a certidão da empresa e para que ela foi pedida: data, situação e código': ['certidao', 'certidao_dependencia'],
@@ -358,6 +362,8 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
     'dados_camera', 'alimentos_pia', 'salao_placa_foto',
   ],
   'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
+  // A porta recusa o nome, o telefone e o e-mail; do Google fica só o dia e o assunto, por uma lista fixa.
+  'a reclamação do mês: o dia, o lugar, o assunto e o que a loja fez, sem dizer de quem': ['avaliacao_reclamacao', 'avaliacao_registro', 'avaliacao_motivo_decisao'],
   'texto que a loja escreve para todos': [
     'vaga_pagina', 'campanha', 'campanha_proposta', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
     'atendente_conhecimento', 'atendente_teste_msg', 'pulso_boletim', 'pausa_canal', 'vencimento_regra', 'vencimento_evento', 'acordo_coletivo', 'prazo_pessoa_convencao',
@@ -399,6 +405,7 @@ export const SO_CODIGO: Readonly<Record<string, readonly string[]>> = {
   encomenda_recorrencia: ['tipo', 'forma_pagamento', 'dias', 'hora'],
   pedido_avaliacao: ['pesou', 'origem'],
   avaliacao_externa: ['lugar', 'externo_id', 'pedido_numero', 'no_lugar', 'envio_situacao', 'envio_motivo', 'dispensada_motivo'],
+  avaliacao_desculpa: ['situacao', 'compensacao', 'via'],
   avaliacao_pedida: ['resultado', 'link'],
   aplicativo_contestacao: ['motivo_dito'],
   atendimento_chamado: ['tipo', 'pedido_numero', 'prioridade', 'canal', 'externo_id'],

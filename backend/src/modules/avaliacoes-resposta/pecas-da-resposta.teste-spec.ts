@@ -72,7 +72,7 @@ export class Pecas {
     const auditoria = banco.auditoria();
     const events = new EventEmitter2();
     events.on('atendimento.mudou', (p) => this.avisos.push(p));
-    this.avaliacoes = new AvaliacoesService(db, auditoria, events, this.ia as any);
+    this.avaliacoes = new AvaliacoesService(db, auditoria, events, this.ia as any, banco.motivos());
     this.central = new AvaliacaoIfoodService(db, this.ifood.servico(db), events, auditoria);
     this.pin = new AvaliacaoPinService(db, auditoria);
     this.ligacao = new GoogleLigacaoService(db, auditoria);

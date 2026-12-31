@@ -5,8 +5,10 @@ import { consulta, enviar, pedir } from './api-cozinha';
 import type {
   AvaliacaoAberta,
   Conferida,
+  DecisaoDoMotivo,
   FiltrosDaLista,
   MotivoDeNaoResponder,
+  MotivoQueSeRepete,
   PerfisDaConta,
   TelaDasAvaliacoes,
   VoltaDoGoogle,
@@ -29,6 +31,9 @@ export const apiAvaliacoes = {
   escrever: (avaliacao: string) => mandar<AvaliacaoAberta>(`/${id(avaliacao)}/escrever`, {}, PRAZO_LONGO),
   publicar: (avaliacao: string, corpo: { pedido: string; versao: number; texto: string; pin: string }) => mandar<AvaliacaoAberta>(`/${id(avaliacao)}/publicar`, corpo, PRAZO_LONGO),
   naoResponder: (avaliacao: string, corpo: { versao: number; motivo: MotivoDeNaoResponder }) => mandar<AvaliacaoAberta>(`/${id(avaliacao)}/nao-responder`, corpo),
+
+  /** O motivo que se repete: o recado à equipe, ou "Agora não". `diz`: o que foi feito, como o servidor conta. */
+  decidirMotivo: (corpo: { lojaId: string | null; motivo: string; decisao: DecisaoDoMotivo }) => mandar<{ motivos: MotivoQueSeRepete[]; diz: string }>('/motivos/decidir', corpo),
 
   /** "Tentar de novo": o lugar volta a ser lido na próxima volta da rotina. */
   lerDeNovo: (lugar: 'ifood' | 'google') => mandar<{ vaiLer: boolean }>('/ler', { lugar }),

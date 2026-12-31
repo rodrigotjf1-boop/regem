@@ -5926,6 +5926,145 @@ export const salaoNaConta = pgTable('salao_na_conta', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ===== quem teve problema e o registro do mês ===== (mig 662, @cloud-only; protótipo `mockups/regem-avaliacoes-e-clientes.html`)
+// Quem teve problema sai do pedido, da nota e do caso a cada leitura; aqui fica só o que alguém fez. As contas em `modules/avaliacoes-resposta/problemas/`.
+export const avaliacaoProblema = pgTable('avaliacao_problema', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }),
+  pedidoId: uuid('pedido_id').notNull(),
+  conferencia: text('conferencia'), // saiu_sem | saiu_certo | ninguem_lembra
+  conferidaEm: timestamp('conferida_em', { withTimezone: true }),
+  conferidaPor: uuid('conferida_por'),
+  conferidaPorNome: text('conferida_por_nome'),
+  dispensa: text('dispensa'), // falei | nao_foi_erro | outro
+  dispensadaEm: timestamp('dispensada_em', { withTimezone: true }),
+  dispensadaPor: uuid('dispensada_por'),
+  dispensadaPorNome: text('dispensada_por_nome'),
+  fotoPedidaEm: timestamp('foto_pedida_em', { withTimezone: true }),
+  esperaEm: timestamp('espera_em', { withTimezone: true }),
+  presidenteEm: timestamp('presidente_em', { withTimezone: true }),
+  presidentePor: uuid('presidente_por'),
+  presidentePorNome: text('presidente_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  versao: integer('versao').notNull().default(1),
+});
+
+export const avaliacaoDesculpa = pgTable('avaliacao_desculpa', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }),
+  pedidoId: uuid('pedido_id'),
+  casoId: uuid('caso_id'), // o prêmio mandado pelo botão do Atendimento entra na mesma conta
+  clienteId: uuid('cliente_id'),
+  chaveTelefone: text('chave_telefone'),
+  tentativa: uuid('tentativa').notNull(),
+  situacao: text('situacao').notNull().default('mandando'), // mandando | mandada | incerta | falhou (só esta não conta no limite)
+  texto: text('texto'),
+  compensacao: text('compensacao').notNull().default('nada'), // nada | premio | cupom
+  premioId: uuid('premio_id'),
+  produtoId: uuid('produto_id'),
+  direitoId: uuid('direito_id'),
+  cupomId: uuid('cupom_id'),
+  brindeNome: text('brinde_nome'),
+  valorCentavos: integer('valor_centavos').notNull().default(0),
+  valeAte: date('vale_ate'),
+  via: text('via'), // conversa | modelo
+  custoMilesimos: integer('custo_milesimos').notNull().default(0),
+  wamid: text('wamid'),
+  falha: text('falha'),
+  dia: date('dia').notNull(),
+  dadaEm: timestamp('dada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  dadaPor: uuid('dada_por'),
+  dadaPorNome: text('dada_por_nome'),
+});
+
+// Os quatro limites são nulos até o presidente dizer quanto a loja pode dar.
+export const avaliacaoAjuste = pgTable('avaliacao_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  limiteCasoCentavos: integer('limite_caso_centavos'),
+  limiteClienteDias: integer('limite_cliente_dias'),
+  limiteDiaCentavos: integer('limite_dia_centavos'),
+  limiteMesCentavos: integer('limite_mes_centavos'),
+  limiteEm: timestamp('limite_em', { withTimezone: true }),
+  limitePor: uuid('limite_por'),
+  limitePorNome: text('limite_por_nome'),
+  lerGoogle: boolean('ler_google').notNull().default(true),
+  avisarAte: smallint('avisar_ate').notNull().default(2),
+  tom: text('tom').notNull().default('proximo'),
+  quemManda: text('quem_manda').notNull().default('gerente'),
+  soConversaAberta: boolean('so_conversa_aberta').notNull().default(true),
+  resumoSemanal: boolean('resumo_semanal').notNull().default(true),
+  atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  atualizadoPor: uuid('atualizado_por'),
+  versao: integer('versao').notNull().default(1),
+});
+
+export const avaliacaoReclamacao = pgTable('avaliacao_reclamacao', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tentativa: uuid('tentativa').notNull(),
+  lugar: text('lugar').notNull(), // reclame_aqui | consumidor | balcao | telefone | outro
+  chegouEm: timestamp('chegou_em', { withTimezone: true }).notNull(),
+  oQue: text('o_que').notNull(),
+  feito: text('feito'),
+  resolvidaDia: date('resolvida_dia'),
+  criadaEm: timestamp('criada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  criadaPor: uuid('criada_por'),
+  criadaPorNome: text('criada_por_nome'),
+  mudadaEm: timestamp('mudada_em', { withTimezone: true }),
+  mudadaPor: uuid('mudada_por'),
+  mudadaPorNome: text('mudada_por_nome'),
+  tiradaEm: timestamp('tirada_em', { withTimezone: true }),
+  versao: integer('versao').notNull().default(1),
+});
+
+// Do Google, só o que é da loja: o dia, o assunto e o que ela fez. O texto e a nota dele somem em 30 dias.
+export const avaliacaoRegistro = pgTable('avaliacao_registro', {
+  avaliacaoId: uuid('avaliacao_id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  chegouEm: timestamp('chegou_em', { withTimezone: true }).notNull(),
+  motivo: text('motivo').notNull(),
+  resolvidaDia: date('resolvida_dia'),
+  /** 'respondida', 'falei' ou 'nao_respondeu'. */
+  como: text('como'),
+  guardadaEm: timestamp('guardada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const avaliacaoMotivoDecisao = pgTable('avaliacao_motivo_decisao', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }),
+  motivo: text('motivo').notNull(),
+  decisao: text('decisao').notNull(), // avisada | agora_nao
+  notas: integer('notas').notNull(),
+  dia: date('dia').notNull(),
+  olharAte: date('olhar_ate').notNull(),
+  em: timestamp('em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  /** O recado vai a quem cuida da loja, pelo Mister. */
+  recado: boolean('recado').notNull().default(false),
+});
+
 // ===== campanhas com teto ===== (mig 650, @cloud-only; protótipo `mockups/regem-campanhas-e-vagas.html`)
 // O dinheiro do teto é em décimos de milésimo de real (`_dm`): uma mensagem custa R$ 0,3217. As contas em `modules/campanhas-com-teto/`.
 export const campanhaTeto = pgTable('campanha_teto', {

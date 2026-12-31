@@ -130,7 +130,14 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'aplicativo_arrumar',
       'aplicativo_acertar',
       'cancelamento_anotar',
+      // Avaliações com resposta e quem teve problema, fase RC5 (31/12): publicar e mandar com brinde, com o PIN.
+      'resposta_publicar',
+      'desculpa_com_brinde',
+      'desculpa_sem_brinde',
+      'motivo_decidir',
     ]);
+    for (const a of ['resposta_publicar', 'desculpa_com_brinde'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'reputacao', prazoMin: 15 });
+    for (const a of ['desculpa_sem_brinde', 'motivo_decidir'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'reputacao', prazoMin: 10 });
     expect(ACOES.anotar_retirada).toMatchObject({ id: 'anotar_retirada', nivel: 'botao', permissao: 'financeiro', prazoMin: 60, soPresidente: true, pedeVerValores: true });
     expect(ACOES.aplicativo_acertar).toMatchObject({ id: 'aplicativo_acertar', nivel: 'pin', permissao: 'aplicativos', prazoMin: 15 });
     for (const a of ['aplicativo_arrumar', 'cancelamento_anotar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'aplicativos', prazoMin: 10 });

@@ -8,6 +8,7 @@ import {
   avisoDoIfood,
   nomeDaLinha,
   notaEscrita,
+  oQueSeFezDoMotivo,
   resumoDoGoogle,
   SEM_LEITURA_DO_IFOOD,
   type EstadoDoGoogle,
@@ -74,9 +75,11 @@ const comeco = (texto: string): string => {
 
 export function OQuePede({ t, aoAbrir, aoVerMotivo }: { t: TelaDasAvaliacoes; aoAbrir: (id: string) => void; aoVerMotivo: (m: MotivoQueSeRepete) => void }) {
   const responder = t.contagem.responder;
+  // O que a pessoa deixou para depois não pede nada: volta sozinho se aparecer mais uma.
+  const motivos = t.motivos.filter((m) => m.estado !== 'quieto');
   return (
     <Quadro titulo="O que pede você">
-      {t.pedem.length + t.motivos.length === 0 ? (
+      {t.pedem.length + motivos.length === 0 ? (
         <p className="text-sm">Nada agora. Quando uma nota pedir resposta, ela aparece aqui.</p>
       ) : (
         <ul className="divide-y divide-border">
@@ -87,8 +90,8 @@ export function OQuePede({ t, aoAbrir, aoVerMotivo }: { t: TelaDasAvaliacoes; ao
               </Button>
             </LinhaDoQuadro>
           ))}
-          {t.motivos.map((m) => (
-            <LinhaDoQuadro key={`${m.motivo}-${m.loja ?? ''}`} titulo={m.titulo} texto={m.texto}>
+          {motivos.map((m) => (
+            <LinhaDoQuadro key={`${m.motivo}-${m.lojaId ?? ''}`} titulo={m.titulo} texto={m.estado === 'olhando' ? oQueSeFezDoMotivo(m) : m.texto}>
               <Button type="button" size="sm" variant="outline" className={DE_LINHA} aria-label={`Ver a ideia: ${m.titulo}`} onClick={() => aoVerMotivo(m)}>
                 Ver a ideia
               </Button>
@@ -103,7 +106,7 @@ export function OQuePede({ t, aoAbrir, aoVerMotivo }: { t: TelaDasAvaliacoes; ao
 
 const quantas = (n: number): string => (n ? `${n} ${n === 1 ? 'avaliação' : 'avaliações'} em 90 dias` : 'Nenhuma avaliação em 90 dias');
 const Media = ({ media }: { media: string }) => (media ? <span className="font-mono text-2xl font-bold">{media}</span> : null);
-const BOTAO_DO_GOOGLE: Readonly<Record<Exclude<EstadoDoGoogle, 'esperando'>, string>> = { nenhuma: 'Ligar o Google', pede: 'Resolver', ligado: 'Ver o Google' };
+const BOTAO_DO_GOOGLE: Readonly<Record<Exclude<EstadoDoGoogle, 'esperando' | 'parada'>, string>> = { nenhuma: 'Ligar o Google', pede: 'Resolver', ligado: 'Ver o Google' };
 
 export function NotaDeCadaLugar({ t, aoVerGoogle }: { t: TelaDasAvaliacoes; aoVerGoogle: () => void }) {
   const { regem, ifood } = t.medias;
@@ -136,7 +139,7 @@ export function NotaDeCadaLugar({ t, aoVerGoogle }: { t: TelaDasAvaliacoes; aoVe
         <LinhaDoQuadro titulo="Google" texto={google.texto}>
           {abre && (
             <Button type="button" size="sm" variant="outline" className={DE_LINHA} onClick={aoVerGoogle}>
-              {google.estado === 'esperando' || !t.podeLigarGoogle ? 'Ver o Google' : BOTAO_DO_GOOGLE[google.estado]}
+              {google.estado === 'esperando' || google.estado === 'parada' || !t.podeLigarGoogle ? 'Ver o Google' : BOTAO_DO_GOOGLE[google.estado]}
             </Button>
           )}
         </LinhaDoQuadro>

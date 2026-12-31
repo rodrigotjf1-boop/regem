@@ -39436,6 +39436,27 @@
         ]
       }
     },
+    "/api/v1/avaliacoes/motivos/decidir": {
+      "post": {
+        "operationId": "AvaliacoesController_decidirMotivo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Avaliacoes"
+        ]
+      }
+    },
     "/api/v1/avaliacoes/google/ligar": {
       "post": {
         "operationId": "AvaliacoesController_ligar",
@@ -39595,6 +39616,436 @@
         },
         "tags": [
           "Avaliacoes"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema": {
+      "get": {
+        "operationId": "ProblemasController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/aprovacao": {
+      "get": {
+        "operationId": "ProblemasController_aprovacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}": {
+      "get": {
+        "operationId": "ProblemasController_um",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/brindes": {
+      "get": {
+        "operationId": "ProblemasController_brindes",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/limite": {
+      "post": {
+        "operationId": "ProblemasController_limite",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/modelo": {
+      "post": {
+        "operationId": "ProblemasController_modelo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/conferir": {
+      "post": {
+        "operationId": "ProblemasController_conferir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/nao-mandar": {
+      "post": {
+        "operationId": "ProblemasController_naoMandar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/voltar-atras": {
+      "post": {
+        "operationId": "ProblemasController_voltarAtras",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/esperar": {
+      "post": {
+        "operationId": "ProblemasController_esperar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/pedir-foto": {
+      "post": {
+        "operationId": "ProblemasController_pedirFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/pedir-ao-presidente": {
+      "post": {
+        "operationId": "ProblemasController_pedirAoPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/mandar": {
+      "post": {
+        "operationId": "ProblemasController_mandar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/quem-teve-problema/{id}/chegou": {
+      "post": {
+        "operationId": "ProblemasController_chegou",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Problemas"
+        ]
+      }
+    },
+    "/api/v1/reclamacoes-do-mes": {
+      "get": {
+        "operationId": "RegistroDoMesController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RegistroDoMes"
+        ]
+      }
+    },
+    "/api/v1/reclamacoes-do-mes/lista.pdf": {
+      "get": {
+        "operationId": "RegistroDoMesController_listaEmPdf",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RegistroDoMes"
+        ]
+      }
+    },
+    "/api/v1/reclamacoes-do-mes/anotadas/{id}": {
+      "get": {
+        "operationId": "RegistroDoMesController_anotada",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RegistroDoMes"
+        ]
+      }
+    },
+    "/api/v1/reclamacoes-do-mes/anotadas": {
+      "post": {
+        "operationId": "RegistroDoMesController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RegistroDoMes"
+        ]
+      }
+    },
+    "/api/v1/reclamacoes-do-mes/anotadas/{id}/mudar": {
+      "post": {
+        "operationId": "RegistroDoMesController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RegistroDoMes"
+        ]
+      }
+    },
+    "/api/v1/reclamacoes-do-mes/anotadas/{id}/tirar": {
+      "post": {
+        "operationId": "RegistroDoMesController_tirar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RegistroDoMes"
+        ]
+      }
+    },
+    "/api/v1/avaliacoes-ajustes": {
+      "get": {
+        "operationId": "AjustesDasAvaliacoesController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AjustesDasAvaliacoes"
+        ]
+      },
+      "post": {
+        "operationId": "AjustesDasAvaliacoesController_salvar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AjustesDasAvaliacoes"
         ]
       }
     },

@@ -168,6 +168,11 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     if (antesDoLucro === undefined) delete process.env.LUCRO_DO_PRATO;
     else process.env.LUCRO_DO_PRATO = antesDoLucro;
   });
+  const antesDasAvaliacoes = process.env.AVALIACOES_COM_RESPOSTA;
+  afterEach(() => {
+    if (antesDasAvaliacoes === undefined) delete process.env.AVALIACOES_COM_RESPOSTA;
+    else process.env.AVALIACOES_COM_RESPOSTA = antesDasAvaliacoes;
+  });
   const antesDaSaude = process.env.SAUDE_E_SEGURANCA;
   afterEach(() => {
     if (antesDaSaude === undefined) delete process.env.SAUDE_E_SEGURANCA;
@@ -255,6 +260,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.PACOTE_DO_CONTADOR = '1';
     process.env.LUCRO_DO_PRATO = '1';
     process.env.LOJAS_NOS_APLICATIVOS = '1';
+    process.env.AVALIACOES_COM_RESPOSTA = '1';
     process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';
     process.env.AGENDA_OBRIGACOES = '1';

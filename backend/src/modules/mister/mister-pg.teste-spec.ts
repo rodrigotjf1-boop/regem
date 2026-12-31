@@ -5051,6 +5051,22 @@ export function testesDoMisterComPostgres(): void {
         c485: { acao: 'cancelamento_anotar', cancelamentoContestado: { oQue: 'contestei', pedido: '4755' } },
         c487: { acao: 'cancelamento_anotar', cancelamentoContestado: { oQue: 'aceitou', pedido: '4801' } },
         c488: { assuntoDosAplicativos: 'bebida' },
+        // RC5: as avaliações com resposta, a desculpa e o motivo que se repete. O texto vai só quando a pessoa ditou.
+        c490: { assuntoDosClientes: 'avaliacoes' },
+        c491: { acao: 'resposta_publicar', respostaPublica: { qual: 'pedido 4755', texto: '' } },
+        c492: { acao: 'resposta_publicar', respostaPublica: { qual: 'pedido 4755', texto: 'Sentimos muito pelo molho que faltou. Obrigado por avisar.' } },
+        c494: { acao: 'resposta_publicar', respostaPublica: { qual: 'nota 1 do Google, atraso', texto: 'Sentimos muito pela espera. Tivemos um problema na cozinha naquela noite. Fale com a loja, que a gente resolve.' } },
+        c495: { assuntoDosClientes: 'motivos' },
+        c496: { acao: 'motivo_decidir', motivoRepetido: { motivo: 'murcha', loja: '', decisao: 'avisar' } },
+        c497: { acao: 'motivo_decidir', motivoRepetido: { motivo: 'murcha', loja: '', decisao: 'agora_nao' } },
+        c498: { assuntoDosClientes: 'problemas' },
+        c499: { acao: 'desculpa_com_brinde', desculpaAoCliente: { qual: 'Helena', texto: '', brinde: '' } },
+        c500: { acao: 'desculpa_sem_brinde', desculpaAoCliente: { qual: 'Helena', texto: '' } },
+        c503: { assuntoDosClientes: 'problemas' },
+        c504: { assuntoDosClientes: 'problemas' },
+        c506: { assuntoDosClientes: 'registro' },
+        c507: { assuntoDosClientes: 'avaliacoes', qualDeles: 'pedido 4790' },
+        c508: { assuntoDosClientes: 'problemas' },
         // S5: a cozinha e a segurança dos alimentos.
         ...ENTRADAS_DA_COZINHA,
         // M4: a manutenção, os aparelhos, os orçamentos e a queda de luz.

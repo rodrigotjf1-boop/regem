@@ -11,13 +11,24 @@ import { conflito, exigirDisponivel, exigirQuePublique, linhas, proibido, recusa
 /** Quantas vezes o PIN pode ser errado aqui, por pessoa, em 24 horas. */
 export const TENTATIVAS_DO_PIN = 5;
 /** Em que o PIN é usado: cada um tem o seu teto (o do dia, por pessoa, soma todos os lugares do Regem). */
-export type AlvoDoPin = 'publicar';
+export type AlvoDoPin = 'publicar' | 'desculpa' | 'limite';
 
 const QUEM_AUTORIZA = ['presidente', 'gerente'] as const;
 const BLOQUEADO = 'O PIN foi errado 5 vezes aqui. Tente de novo amanhã.';
 
 /**
- * O PIN DE APROVAÇÃO para publicar a resposta de uma avaliação (RC2). Quem confere é o mesmo lugar de sempre (`conferirPinDoMister`), e só o
+ * O que já foi autorizado com o PIN na página do Mister (RC5). Nenhuma rota chega aqui: a sessão da tela não tem esta origem, e quem monta a do
+ * Mister é a execução da proposta, depois de o PIN ter sido conferido.
+ */
+export function exigirPeloMister(u: AuthUser): void {
+  exigirDisponivel();
+  exigirQuePublique(u);
+  if (u.origem !== 'mister') throw proibido('Falta o PIN de aprovação.', 'FALTA_O_PIN');
+}
+export const jaConferido = async (): Promise<void> => undefined;
+
+/**
+ * O PIN DE APROVAÇÃO para publicar a resposta de uma avaliação (RC2), mandar a desculpa com um brinde e dizer quanto a loja pode dar (RC3). Quem confere é o mesmo lugar de sempre (`conferirPinDoMister`), e só o
  * PIN de aprovação vale aqui, nunca o do dia a dia (ERR-1936). O PIN nunca é gravado nem vai à auditoria.
  *
  * Chamar DEPOIS de tudo o que já impede (o papel, a versão, o texto) e ANTES de qualquer efeito, fora de transação. A tentativa é reservada

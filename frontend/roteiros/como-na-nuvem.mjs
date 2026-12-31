@@ -47,7 +47,13 @@ export async function servirComoNaNuvem(direto) {
           r.pipe(res);
         },
       );
+      // Quem fecha a página no meio do carregamento não lê o resto dela. Sem largar o pedido, a conexão ficava ocupada para sempre, e
+      // com as 64 ocupadas o repasse parava de responder a todos os roteiros seguintes.
+      res.once('close', () => {
+        if (!res.writableFinished) pedido.destroy();
+      });
       pedido.on('error', (e) => {
+        if (res.destroyed) return; // foi embora: não há a quem responder
         // O Next fecha a conexão que ficou uns segundos parada, e o pedido que sai por ela nesse instante volta sem ter sido lido: vai de
         // novo, por uma conexão nova. Sem isso, de vez em quando a página vinha 502 e o roteiro só dizia "tempo estourado" (ERR-1997).
         if (pedido.reusedSocket && !res.headersSent && ['GET', 'HEAD'].includes(req.method)) return void mandar(false).end();
