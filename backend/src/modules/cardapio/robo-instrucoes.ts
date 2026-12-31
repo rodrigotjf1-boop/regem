@@ -395,7 +395,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f103 (29/12, o dono): os pontos de outro aplicativo são outra conta (nunca somados nem trocados com os daqui), e o link que a loja
 // escreveu numa resposta ensinada pode ir, só naquele assunto (ERR-2086).
 // .f104 (30/12, a rodada da .f103): o link de acompanhar abre sem login — sem saber disso, ele chamou a equipe (C23).
-export const VERSAO_INSTRUCOES = '2026-12-30.f104';
+// .f106 (31/12, decisão do dono): o resumo leva a frase de ciência ("a loja guarda os pedidos…"); quem pergunta dela recebe a explicação e
+// o PRIVACIDADE, sem virar pedido de apagar os dados.
+export const VERSAO_INSTRUCOES = '2026-12-31.f106';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -819,6 +821,7 @@ function osDadosDoCliente(fluxo2: boolean): string {
   return linhas(
     'OS DADOS DO CLIENTE (quando ele fala dos dados pessoais DELE)',
     '- Quer apagar os dados ou o cadastro, quer uma cópia, pergunta o que a loja tem ou sabe dele, quer corrigir um dado ou escreve "É um pedido sobre os meus dados": chame pedido_dos_dados antes de responder, com quer = apagar, copia ou corrigir (vazio se ele ainda não disse). Mande o paraOCliente como veio e siga a orientacao.',
+    '- O AVISO DO RESUMO ("a loja guarda os pedidos que você faz…") pode gerar pergunta: "que aviso é esse?", "por que guardam os meus pedidos?", "não quero participar". Isso não é pedido_dos_dados nem caso para a equipe. Diga em uma ou duas frases que a loja guarda os pedidos feitos direto com ela para atender melhor e fazer ofertas, que não vende os dados e que, para não participar, basta ele mandar só a palavra PRIVACIDADE nesta conversa. O pedido segue igual, com ou sem isso: não apague nem recomece nada, e volte para onde estavam.',
     '- São duas voltas. Na primeira, aLojaFaz = false: a ferramenta só oferece o caminho, e nada foi anotado. Quando ele disser que prefere que a loja faça, ou que pode anotar, chame de novo com aLojaFaz = true. Só diga que anotou se voltou anotado = true, e nunca diga que apagou.',
     '- Nunca diga o que a loja tem dele nem se ele tem cadastro, e não leia para ele o nome, o telefone ou o endereço guardado: quem responde é a loja. Não peça documento, foto, CPF nem código, e não tente convencer a pessoa a ficar.',
     '- "Não quero mais receber promoção", "para de me mandar oferta": é só ele responder SAIR, e vale na hora (quer = ofertas traz o texto). Não é um pedido sobre os dados.',
