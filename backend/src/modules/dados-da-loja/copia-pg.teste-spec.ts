@@ -499,6 +499,15 @@ export function provaDaCopia(url: () => string): void {
         // O curso que a lei pede para o salão também conta com os treinos.
         await insere(l.pool, 'salao_curso', { ...dele, id: randomUUID(), dia: '2027-02-15', por_nome: 'Quem Anotou' });
         await insere(l.pool, 'salao_curso', { ...dele, id: randomUUID(), dia: '2027-02-16', por_nome: 'Quem Anotou', ...tirado });
+        // As aulas de 2 minutos: a que ele fez vai; a que ele ainda não fez, não.
+        const [versao, mandada] = [em('2027-02-10', '09:00'), em('2027-02-11', '09:00')];
+        for (const [procedimento, feito_em] of [['Conferência da sacola', em('2027-02-17', '18:10')], ['Fechamento da conta', null]] as const) {
+          const aula = await insere(l.pool, 'treino_aula', {
+            id: randomUUID(), tenant_id: l.T, unidade_id: l.CENTRO, origem: 'guia', procedimento_id: randomUUID(), procedimento, procedimento_marca: 'x', versao_em: versao, motivo: 'pedido', nome: `${procedimento}, em 2 minutos`,
+            passos: ['Leia a via em voz baixa'], passo_certo: 0, pergunta: 'Como se lê a via?', certa: 'Em voz baixa', erradas: ['Em voz alta', 'De longe'], escrita_por: 'pessoa', mandada_em: mandada, mandada_por_nome: 'Quem Anotou',
+          });
+          await insere(l.pool, 'treino_quem', { ...dele, aula_id: aula.id, feito_em });
+        }
         await insere(l.pool, 'sst_nomeacao', { ...naLoja(), de: '2026-09-10', treino_em: '2026-09-20', confirmado_em: em('2026-09-11', '09:00'), confirmado_como: 'papel' });
         await insere(l.pool, 'sst_nomeacao', { ...naLoja(), de: '2026-10-27', ...tirado });
         await insere(l.pool, 'sst_acidente', {
@@ -508,7 +517,7 @@ export function provaDaCopia(url: () => string): void {
         });
         await insere(l.pool, 'sst_acidente', { ...naLoja(), dia: '2027-03-19', atendida: false, equipamento: 'nao_sei' });
         await insere(l.pool, 'sst_acidente', { ...naLoja(), dia: '2027-03-20', onde: 'Aberto por engano', ...tirado });
-        const conta = { exames: 2, treinos: 3, entregas: 1, nomeacoes: 1, acidentes: 2 };
+        const conta = { exames: 2, treinos: 4, entregas: 1, nomeacoes: 1, acidentes: 2 };
         const naTela = (await l.leitura.abrir(l.paulo, null, p.id, HOJE)) as any;
         expect(JSON.stringify(naTela)).toContain('O dia e o tipo. O papel de cada um está com Rita');
         expect(JSON.stringify(naTela)).toContain('O que a loja anotou. O papel do médico não está no Regem');
@@ -518,7 +527,7 @@ export function provaDaCopia(url: () => string): void {
         for (const x of [
           '04/08/2026', 'Exame.', '08/02/2027', 'Exame da volta. No papel: pode trabalhar na função.', 'O papel de cada um está com Rita: peça lá.', '01/04/2027', 'Horário pedido à Clínica da Praça, para 07/04/2027.',
           'Treinos e equipamento de proteção', 'Moedor de carne. Você confirmou em 05/03/2027.', 'Luva de aço, 2 unidades. CA 12345. Falta você confirmar.', 'A foto do papel que você assinou também está guardada.',
-          'Curso de manipulação de alimentos, 8 horas. Com o certificado, Escola de Teste.', '15/02/2027', 'Curso para ajudar a mulher em risco. Vale por 12 meses.', '08/03/2027', 'Fora da comida neste dia. O Regem não guarda o motivo.', '04/03/2027', 'O curso, para terminar até 30/04/2027.',
+          'Curso de manipulação de alimentos, 8 horas. Com o certificado, Escola de Teste.', '15/02/2027', 'Curso para ajudar a mulher em risco. Vale por 12 meses.', '17/02/2027', 'Aula de 2 minutos: Conferência da sacola, em 2 minutos.', '08/03/2027', 'Fora da comida neste dia. O Regem não guarda o motivo.', '04/03/2027', 'O curso, para terminar até 30/04/2027.',
           'Pessoa da prevenção de acidentes, Loja Centro, até 10/09/2027. Curso de 12 horas em 20/09/2026. Você assinou no papel, guardado em 11/09/2026.', 'Acidentes de trabalho',
           'Loja Centro, às 21:40. Onde: Cozinha. O que você fazia: Tirando o cesto da fritadeira. Parte do corpo: mão direita. Atendimento: UPA, às 22:10. Estava sem o equipamento de proteção.',
           'Número da comunicação: 2027.0202.0091, de 02/02/2027.', 'Loja Centro. Sem atendimento. A loja não sabe se estava com o equipamento de proteção. A loja ainda não tem o número da comunicação.',
@@ -526,7 +535,7 @@ export function provaDaCopia(url: () => string): void {
         ]) expect(texto).toContain(semEspacos(x));
         // "No cadastro desde" é o dia em que o teste roda, e ele pode ser um destes.
         const semODiaDeHoje = texto.replace(/Nocadastrodesde\d{2}\/\d{2}\/\d{4}/, '');
-        for (const x of ['16/02/2027', '27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia', '27/10/2026', 'Testemunha', 'A luva estava longe', 'engano', '20/03/2027']) {
+        for (const x of ['16/02/2027', '27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia', '27/10/2026', 'Testemunha', 'A luva estava longe', 'engano', '20/03/2027', 'Fechamento da conta', 'Em voz']) {
           expect(semODiaDeHoje).not.toContain(semEspacos(x));
         }
         expect((await l.pedido(p.id)).resultado.equipe).toMatchObject(conta);

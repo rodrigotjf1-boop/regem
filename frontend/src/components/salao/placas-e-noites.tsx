@@ -16,6 +16,7 @@ import { GavetaDaNoite } from './gaveta-da-noite';
 import { GavetaDaPlaca } from './gaveta-da-placa';
 import { ListaDasPlacas } from './lista-das-placas';
 import { MarcarOShow } from './marcar-o-show';
+import { OSom } from './o-som';
 import { AFaixa, ID_DO_TITULO } from './pecas';
 
 // SALÃO › PLACAS E NOITES: o que a tela diz primeiro, o que pede a pessoa, o próximo show, a lista das placas e o que não vale para a loja.
@@ -65,6 +66,11 @@ export function PlacasENoites({ aba, lojaInicial, aoReler, aoContar }: { aba: Ab
             <OQuePedeVoce aba={aba} aoAbrir={setPlaca} aoContar={aoContar} />
             <OProximoShow aba={aba} comMusica={comMusica.length > 0} aoAbrir={setNoite} aoMarcar={aba.podeGravar && comMusica.length > 0 ? () => setMarcando(true) : null} />
           </div>
+          {(comMusica.length > 0 || aba.sons.length > 0) && (
+            <Bloco titulo="Se o vizinho reclamar do som">
+              <OSom sons={aba.sons} lojas={comMusica} hojeDe={(id) => hojeDaLoja(aba, id)} podeGravar={aba.podeGravar} voltarPara={ID_DO_TITULO} aoMudar={aoReler} />
+            </Bloco>
+          )}
           <ListaDasPlacas aba={aba} lojaInicial={lojaInicial} aoAbrir={setPlaca} />
           {aba.naoVale.length > 0 && (
             <Bloco titulo="O que não vale para vocês">
@@ -100,6 +106,7 @@ export function PlacasENoites({ aba, lojaInicial, aoReler, aoContar }: { aba: Ab
           {...noite}
           hoje={hojeDaLoja(aba, noite.lojaId)}
           vez={vez}
+          sons={aba.sons.filter((s) => s.lojaId === noite.lojaId && s.dia === noite.dia)}
           voltarPara={ID_DO_TITULO}
           aoFechar={() => setNoite(null)}
           aoMudar={aoReler}

@@ -33,6 +33,8 @@ describe('mister — os avisos escritos: os grupos e quando', () => {
       'O próprio Mister': ['mister'],
       'Documentos e dinheiro': ['null'],
       'Pessoas e ponto': ['null'],
+      // ST5: o salão e os treinos ficam no texto fixo: a lei, a data e a conta são as da tela.
+      'Salão e treinos': ['null'],
       // PC11c: o marketing do Liame fica no texto fixo (os números são os do Liame, com a data dele — V132).
       'Marketing (Liame)': ['null'],
     });

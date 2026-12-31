@@ -98,6 +98,8 @@ export function fraseDaFoto(p: PlacaNaLoja, hoje: string): [string, string] {
 
 /** O curso que a lei paulista pede vale um ano. */
 export const MESES_DO_CURSO = 12;
+/** O curso de muitos anos atrás é engano de digitação. */
+export const PRIMEIRO_DIA_DO_CURSO = '2023-01-01';
 export const venceOCurso = (feitoEm: string): string => somarMeses(feitoEm, MESES_DO_CURSO);
 export const cursoValeNoDia = (feitoEm: string | null | undefined, dia: string): boolean => !!feitoEm && feitoEm <= dia && venceOCurso(feitoEm) >= dia;
 
@@ -164,18 +166,35 @@ const seSobrepoe = (turnos: readonly NoTurno[], pessoaId: string): boolean => {
   return dela.some((t, i) => i > 0 && t.de < dela[i - 1].ate);
 };
 
-/** A primeira troca entre duas pessoas da mesma função, na mesma noite, que não deixa hora nenhuma sem alguém com o curso. */
-export function trocaQueResolve(turnos: readonly NoTurno[], temOCurso: (pessoaId: string) => boolean, aberto: Faixa): [NoTurno, NoTurno] | null {
+/** As horas em que há alguém no turno, já emendadas: das 17:00 às 22:00 e das 21:00 à 01:00 são um pedaço só. */
+export function horasComGente(turnos: readonly Faixa[]): Faixa[] {
+  const saida: Faixa[] = [];
+  for (const t of [...turnos].sort((a, b) => a.de - b.de)) {
+    const ultima = saida[saida.length - 1];
+    if (ultima && t.de <= ultima.ate) ultima.ate = Math.max(ultima.ate, t.ate);
+    else saida.push({ de: t.de, ate: t.ate });
+  }
+  return saida;
+}
+
+/**
+ * A primeira troca entre duas pessoas da mesma função, na mesma noite, que não deixa hora nenhuma sem alguém com o curso. `podeTrocar`: só
+ * entre estes turnos (o da véspera, que ainda corre, conta como cobertura e não se troca).
+ */
+export function trocaQueResolve(
+  turnos: readonly NoTurno[], temOCurso: (pessoaId: string) => boolean, aberto: Faixa | readonly Faixa[], podeTrocar: (t: NoTurno) => boolean = () => true,
+): [NoTurno, NoTurno] | null {
+  const abertos = 'de' in aberto ? [aberto] : aberto;
   const ordem = [...turnos].sort((x, y) => x.de - y.de || x.ate - y.ate || (x.nome < y.nome ? -1 : x.nome > y.nome ? 1 : 0));
   for (let i = 0; i < ordem.length; i++) {
     for (let j = i + 1; j < ordem.length; j++) {
       const [a, b] = [ordem[i], ordem[j]];
-      if (!a.funcao || a.funcao !== b.funcao || a.pessoaId === b.pessoaId) continue;
+      if (!a.funcao || a.funcao !== b.funcao || a.pessoaId === b.pessoaId || !podeTrocar(a) || !podeTrocar(b)) continue;
       // Só resolve quem troca um com o curso por outro sem ele.
       if (temOCurso(a.pessoaId) === temOCurso(b.pessoaId)) continue;
       const depois = trocados(ordem, a, b);
       if (seSobrepoe(depois, a.pessoaId) || seSobrepoe(depois, b.pessoaId)) continue;
-      if (!semNinguemComOCurso(depois, temOCurso, aberto).length) return [a, b];
+      if (!abertos.some((x) => semNinguemComOCurso(depois, temOCurso, x).length)) return [a, b];
     }
   }
   return null;

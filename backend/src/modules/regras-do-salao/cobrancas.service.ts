@@ -3,11 +3,15 @@ import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { semanaDe } from '../treino-equipe/contas-do-treino';
 import { BaseDoSalaoService, type LojaNoSalao } from './base-do-salao.service';
 import { lerCobrancas, type CobrancasLidas } from './cobrancas.leitura';
 import { contasParaConferir, oQueONomeParece, ORDEM_DAS_COBRANCAS, quantas, regraDaCobranca, totalAMais, type Cobranca, type MarcaDoItem, type SituacaoDaCobranca, type TipoDeCobranca } from './contas-do-salao';
 import { cadaItem, type DecisaoDto, type ItensDto } from './dto/salao.dto';
+import { lerEquipe } from './equipe-e-turnos';
 import { NaContaService } from './na-conta.service';
+import { ultimosRecados, type RecadoDado } from './recados.leitura';
+import { perguntaDaCobranca, sobreACobranca, sobreASemana } from './recados.textos';
 import { ehCerta } from './regra-daqui';
 import {
   aLojaDaGravacao, anotar, asLojasDe, ehPresidente, exigirDisponivel, exigirQueGrave, instanteDoApp, linhas, listaPg, mudouNoMeio, naoAchei, naVezDoSalao, pedidoUsado, podeGravar, quemFaz, recusar,
@@ -42,6 +46,10 @@ export interface CobrancaNaTela {
   ate: string | null;
   decisao: Cobranca['decisao'];
   regra: { lei: string; norma: string; normaUrl: string | null } | null;
+  /** O texto pronto da pergunta, depois do nome de quem recebe. */
+  pergunta: string;
+  /** A última pergunta sobre este caso. */
+  perguntada: RecadoDado | null;
 }
 export interface LojaNasCobrancas {
   id: string;
@@ -54,6 +62,10 @@ export interface LojaNasCobrancas {
   parecem: { id: string; nome: string; parece: Exclude<MarcaDoItem, 'nada'> }[];
   /** O que está para conferir: quantos casos, em quantas contas, e quanto. */
   resumo: { casos: number; contas: number; aMais: number | null };
+  /** Quem pode receber uma pergunta ou as cobranças para conferir. */
+  equipe: { id: string; nome: string; funcao: string }[];
+  /** As cobranças para conferir que já saíram nesta semana. */
+  mandadas: RecadoDado | null;
 }
 
 /** AS COBRANÇAS QUE A REGRA NÃO DEIXA (fase ST2): as contas dos últimos 30 dias, o que a loja decidiu e o que cada item do cardápio é. Nada aqui mexe na conta de ninguém. */
@@ -71,6 +83,10 @@ export class CobrancasService {
     const lojas = await this.base.lojas(this.db, u.tenantId, await asLojasDe(this.db, u, unidade));
     const lidas = await lerCobrancas(this.db, u.tenantId, lojas);
     const nomes = await this.itensDasLojas(this.db, u.tenantId, lojas);
+    const ids = lojas.map((l) => l.id);
+    const equipe = await lerEquipe(this.db, u.tenantId, lojas);
+    const perguntas = await ultimosRecados(this.db, u.tenantId, ids, 'pergunta');
+    const mandadas = await ultimosRecados(this.db, u.tenantId, ids, 'cobrancas');
     const valores = ehPresidente(u);
     const ordem = new Map(lojas.map((l, i) => [l.id, i]));
     return {
@@ -81,11 +97,13 @@ export class CobrancasService {
         return {
           id: l.id, nome: l.nome, contou: !!l.config.respostas, onde: l.onde, versao: l.config.versao, ...nomes.get(l.id)!,
           resumo: { casos: conferir.length, contas: contasParaConferir(dela), aMais: valores ? totalAMais(dela) : null },
+          equipe: equipe.get(l.id)!.map(({ id, nome, funcao }) => ({ id, nome, funcao })),
+          mandadas: mandadas.get(l.id, sobreASemana(semanaDe(l.hoje))),
         };
       }),
       // De cada loja a lista já vem na ordem certa: o que pede conferência primeiro, e a loja desempata.
       cobrancas: lidas
-        .flatMap((x) => x.cobrancas.map((c) => naTela(x, c, valores)))
+        .flatMap((x) => x.cobrancas.map((c) => cobrancaNaTela(x, c, valores, perguntas.get(x.loja.id, sobreACobranca(c.tipo, c.chave)))))
         .map((c, i) => ({ c, i }))
         .sort((a, b) => ORDEM_DAS_COBRANCAS[a.c.situacao] - ORDEM_DAS_COBRANCAS[b.c.situacao] || (a.c.dia < b.c.dia ? 1 : a.c.dia > b.c.dia ? -1 : 0) || ordem.get(a.c.lojaId)! - ordem.get(b.c.lojaId)! || a.i - b.i)
         .map(({ c }) => c),
@@ -207,7 +225,7 @@ export class CobrancasService {
 }
 
 /** O valor e os dois preços só saem para o presidente. */
-function naTela({ loja, contas }: CobrancasLidas, c: Cobranca, valores: boolean): CobrancaNaTela {
+export function cobrancaNaTela({ loja, contas }: Pick<CobrancasLidas, 'contas'> & { loja: Pick<LojaNoSalao, 'id' | 'nome' | 'regra'> }, c: Cobranca, valores: boolean, perguntada: RecadoDado | null): CobrancaNaTela {
   const regra = loja.regra(regraDaCobranca(c.tipo));
   const novas = c.contas.map((id) => contas.get(id)!).sort((a, b) => (a.fechadaEm < b.fechadaEm ? 1 : -1));
   return {
@@ -215,5 +233,6 @@ function naTela({ loja, contas }: CobrancasLidas, c: Cobranca, valores: boolean)
     contas: novas.slice(0, CONTAS_NA_GAVETA).map((x) => ({ id: x.id, dia: x.dia, hora: x.hora, mesa: x.mesa })),
     aMais: valores ? c.aMais : null, precos: valores ? c.precos : null, oque: c.oque, faz: c.faz, item: c.item, ate: c.ate, decisao: c.decisao,
     regra: ehCerta(regra) ? { lei: regra.lei, norma: regra.norma, normaUrl: regra.normaUrl } : null,
+    pergunta: perguntaDaCobranca(c), perguntada,
   };
 }

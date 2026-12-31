@@ -15,6 +15,7 @@ import { NaContaService } from './na-conta.service';
 import { contarAsNoites, noitesEntre, type FaltaNaNoite, type NoiteGuardada } from './noite.leitura';
 import { fotosDaPlaca, lerPlacas, oQueNaoVale, placaNaTela, placasDasLojas, type FotoGuardada, type PlacaNaTela } from './placas.leitura';
 import { arteDaRegra, ehCerta, type ArteDaPlaca } from './regra-daqui';
+import { lerSons } from './som.service';
 import {
   aLojaDaGravacao, anotar, asLojasDe, ehPresidente, exigirDisponivel, exigirQueGrave, fotoDaEmpresa, linhas, mudouNoMeio, naoAchei, naVezDoSalao, pedidoUsado, podeGravar, quemFaz, recusar,
   type Executor, type Quem,
@@ -88,6 +89,8 @@ export class PlacasService {
       naoVale: oQueNaoVale(lojas),
       noites: contadas.map((c): NoiteNaAba => this.noiteNaAba(c.noite, daLoja.get(c.noite.lojaId)!, c.faltam)),
       outrasNoites: Math.max(0, proximas.length - NOITES_NO_MAXIMO),
+      /** As reclamações de som dos últimos 30 dias, da mais nova à mais velha. */
+      sons: await lerSons(this.db, u.tenantId, lojas),
       passadas: noites.filter((n) => n.dia < daLoja.get(n.lojaId)!.noite).reverse().map((n) => ({ id: n.id, lojaId: n.lojaId, loja: daLoja.get(n.lojaId)!.nome, dia: n.dia, naoTeve: n.naoTeve })),
     };
   }

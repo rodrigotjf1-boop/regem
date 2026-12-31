@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Falhou } from '@/components/financeiro/contas/leitura';
 import { Carregando, DE_NOVO_MS, useTela } from '@/components/manutencao/pecas';
 import { Button } from '@/components/ui/button';
@@ -32,7 +32,8 @@ const endereco = (p: ParteDoSalao): string => (p === 'cobrancas' ? '/docs?aba=sa
 
 type Aberto = { o: 'respostas'; lojaId?: string } | { o: 'ajustes' } | null;
 
-export function SecaoDoSalao({ parteInicial, lojaInicial }: { parteInicial: ParteDoSalao; lojaInicial: string }) {
+/** `treino`: as aulas de 2 minutos também estão ligadas. Os ajustes são os mesmos, e a cobrança que se repete leva até elas. */
+export function SecaoDoSalao({ parteInicial, lojaInicial, treino }: { parteInicial: ParteDoSalao; lojaInicial: string; treino: boolean }) {
   const [parte, setParte] = useState<ParteDoSalao>(parteInicial);
   const { l, carregar, aceitar } = useTela(apiSalao.aba, 0, 'Não consegui abrir as placas agora. As fotos estão guardadas.', DE_NOVO_MS);
   const escolher = (p: ParteDoSalao) => {
@@ -55,14 +56,29 @@ export function SecaoDoSalao({ parteInicial, lojaInicial }: { parteInicial: Part
               <Falhou msg={`${l.velha} A tela é a da leitura de antes.`} tentar={carregar} />
             </Card>
           )}
-          <OSalao aba={l.v} parte={parte} lojaInicial={lojaInicial} aoReler={carregar} aoGravar={aceitar} />
+          <OSalao aba={l.v} parte={parte} lojaInicial={lojaInicial} treino={treino} aoReler={carregar} aoGravar={aceitar} />
         </>
       )}
     </div>
   );
 }
 
-function OSalao({ aba, parte, lojaInicial, aoReler, aoGravar }: { aba: AbaDoSalao; parte: ParteDoSalao; lojaInicial: string; aoReler: () => void; aoGravar: (aba: AbaDoSalao) => void }) {
+function OSalao({
+  aba,
+  parte,
+  lojaInicial,
+  treino,
+  aoReler,
+  aoGravar,
+}: {
+  aba: AbaDoSalao;
+  parte: ParteDoSalao;
+  lojaInicial: string;
+  treino: boolean;
+  aoReler: () => void;
+  aoGravar: (aba: AbaDoSalao) => void;
+}) {
+  const ligado = useMemo(() => ({ salao: true, treino }), [treino]);
   const [aberto, setAberto] = useState<Aberto>(null);
   /** O que a loja faz decide também quais cobranças valem: a outra parte lê de novo. */
   const [vez, setVez] = useState(0);
@@ -99,11 +115,12 @@ function OSalao({ aba, parte, lojaInicial, aoReler, aoGravar }: { aba: AbaDoSala
       {parte === 'placas' ? (
         <PlacasENoites aba={aba} lojaInicial={lojaInicial} aoReler={mudou} aoContar={contar} />
       ) : (
-        <CobrancasDaConta lojaInicial={lojaInicial} vez={vez} hojeDe={(id) => hojeDaLoja(aba, id)} />
+        <CobrancasDaConta lojaInicial={lojaInicial} vez={vez} treino={treino} hojeDe={(id) => hojeDaLoja(aba, id)} />
       )}
       {aberto?.o === 'ajustes' && (
         <GavetaDosAjustes
           lojaInicial={(aba.lojas.find((x) => x.id === lojaInicial) ?? aba.lojas[0]).id}
+          ligado={ligado}
           voltarPara={titulo}
           aoSalvo={mudou}
           aoContar={aba.podeGravar ? contar : null}

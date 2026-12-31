@@ -264,6 +264,8 @@ const EQUIPE: LinhaDoMapa[] = [
   ...fica('equipe', 'O curso e o procedimento mandados à pessoa, e o dia em que ela não mexeu com a comida (só o dia, sem o motivo): a Vigilância pede para ver. Sai sozinho, anos depois da saída.',
     'alimentos_mandado', 'alimentos_fora_da_comida'),
   ...fica('equipe', 'O dia da capacitação de cada pessoa para ajudar a mulher em risco: é como a loja prova que cumpriu a lei do estado. Sai sozinho, anos depois da saída.', 'salao_curso'),
+  ...fica('equipe', 'Quem recebeu cada aula de 2 minutos e quando fez. Quem errou a pergunta não é guardado. Sai sozinho, anos depois da saída.', 'treino_quem'),
+  ...fica('equipe', 'O recado que a loja mandou a um colega: a lista da noite, a pergunta sobre uma cobrança ou o curso que vai vencer. Sai sozinho, depois de um ano.', 'salao_recado'),
   ...fica('equipe', 'Quem contou as pessoas na porta em cada noite de show.', 'salao_noite'),
   ...fica('equipe', 'O acidente de trabalho, com o dia, o lugar e a parte do corpo, nunca o que o médico escreveu: é com isto que a lei manda comunicar. Sai sozinho, anos depois da saída.',
     'sst_acidente'),
@@ -359,7 +361,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'nome de setor, função, turno, lugar, aparelho, lista ou regra da loja': [
     'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'aparelho', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
     'horario_especial', 'feriado', 'evento_loja', 'pulso_evento', 'tipo_ocorrencia', 'tipo_sangria', 'sangria_correcao', 'forma_pagamento', 'cardapio_area_entrega', 'cardapio_bairro', 'vaga', 'vaga_qr',
-    'dados_camera', 'alimentos_pia', 'salao_placa_foto',
+    'dados_camera', 'alimentos_pia', 'salao_placa_foto', 'salao_som',
   ],
   'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
   // A porta recusa o nome, o telefone e o e-mail; do Google fica só o dia e o assunto, por uma lista fixa.
@@ -367,7 +369,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'texto que a loja escreve para todos': [
     'vaga_pagina', 'campanha', 'campanha_proposta', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
     'atendente_conhecimento', 'atendente_teste_msg', 'pulso_boletim', 'pausa_canal', 'vencimento_regra', 'vencimento_evento', 'acordo_coletivo', 'prazo_pessoa_convencao',
-    'alimentos_procedimento', 'alimentos_assinatura',
+    'alimentos_procedimento', 'alimentos_assinatura', 'treino_aula',
   ],
   'recado do caixa ou do estoque sobre a mercadoria': ['caixa_sessao', 'acerto_subpdv', 'recebimento', 'recebimento_item', 'compra_item', 'alerta_estoque', 'alerta_kds', 'kds_alerta_config', 'tempo_episodio'],
   'nome de programa, conta da loja ou resposta de outro sistema sobre o cardápio': [

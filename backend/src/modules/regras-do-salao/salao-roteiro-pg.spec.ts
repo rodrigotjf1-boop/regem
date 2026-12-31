@@ -1,4 +1,5 @@
-// O QUE O SERVIDOR RESPONDE NA PARTE "SALÃO", para o roteiro de tela (`frontend/roteiros/regras-do-salao.mjs`): a loja do desenho
+// O QUE O SERVIDOR RESPONDE NAS PARTES "SALÃO" E "TREINOS", para os roteiros de tela (`frontend/roteiros/regras-do-salao.mjs` e
+// `treino-da-equipe.mjs`; as aulas são gravadas por `treino-equipe/treino-roteiro-pg.spec.ts`): a loja do desenho
 // (`mockups/regem-salao-e-treino.html`), a que ainda não contou nada, a que não diz a cidade e uma com nomes compridos e valores grandes. Cada
 // chamada fica em `regras-do-salao-respostas.json`; em toda rodada esta spec confere que os campos guardados continuam os de agora (V47,
 // ERR-1919). Para gravar de novo: GRAVAR_RESPOSTAS=1 com TEST_PG_URL. A recusa e a falha de dentro passam pelo filtro de verdade.
@@ -8,9 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import type { AuthUser } from '../../auth/auth-user';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
-import { TelemetriaExceptionFilter } from '../../common/telemetria-exception.filter';
 import { AvisoDaContaService } from '../aviso-da-conta/aviso-da-conta.service';
-import { AGORA, BancoDoSalao, HOJE, onde, SABADO, SABADO_PASSADO, SO_O_RELOGIO, URL_PG, type Conta, type LojaDoTeste, type QuemMexe } from './banco-do-salao.teste-spec';
+import { AGORA, BancoDoSalao, HOJE, onde, pelaPorta, recusaPelaPorta as recusa, SABADO, SABADO_PASSADO, SO_O_RELOGIO, URL_PG, type Conta, type LojaDoTeste, type QuemMexe } from './banco-do-salao.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -19,20 +19,6 @@ if (!URL_PG) console.warn('salao-roteiro-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(120_000);
 
 const AMANHA = '2027-01-20';
-
-/** O corpo inteiro com que uma falha sai pela porta, com a situação dela. */
-function pelaPorta(e: unknown): { status: number; corpo: any } {
-  const saiu = { status: 0, corpo: null as any };
-  const res = { headersSent: false, status: (s: number) => ((saiu.status = s), res), json: (c: any) => ((saiu.corpo = c), res), setHeader: () => undefined };
-  const host: any = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => ({ requestId: 'pedido-do-teste', url: '/x', method: 'POST' }), getResponse: () => res }) };
-  new TelemetriaExceptionFilter().catch(e, host);
-  return saiu;
-}
-const recusa = async (fazer: () => unknown) => {
-  const e = await (async () => fazer())().then(() => null, (x) => x);
-  if (typeof e?.getResponse !== 'function') throw e ?? new Error('não recusou');
-  return pelaPorta(e);
-};
 
 descrever('as respostas que o roteiro do salão usa (Postgres)', () => {
   const banco = new BancoDoSalao();
@@ -61,9 +47,10 @@ descrever('as respostas que o roteiro do salão usa (Postgres)', () => {
   };
 
   beforeAll(async () => {
-    for (const k of ['EDGE_MODE', 'REGRAS_DO_SALAO']) antes[k] = process.env[k];
+    for (const k of ['EDGE_MODE', 'REGRAS_DO_SALAO', 'LEITOR_DE_PAPEIS']) antes[k] = process.env[k];
     delete process.env.EDGE_MODE;
     process.env.REGRAS_DO_SALAO = '1';
+    process.env.LEITOR_DE_PAPEIS = '1';
     await banco.montar();
     jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: AGORA });
   });
@@ -249,6 +236,105 @@ descrever('as respostas que o roteiro do salão usa (Postgres)', () => {
     guardar('aviso · com show hoje', await aviso.ler(T, centro.id));
     guardar('aviso · desligado', await aviso.ler(T, null));
     guardar('aviso · os itens', { couvert, minima, multa, costela });
+  });
+
+  it('o curso que a lei pede: a hora sem ninguém treinado, a foto lida, o certificado guardado e o aviso a uma pessoa', async () => {
+    const { centro, norte } = banco;
+    await banco.contar(quem.presidente, centro);
+    await banco.contar(quem.presidente, norte, { varanda: false });
+    const oCurso = (u: AuthUser = quem.presidente): Promise<any> => banco.porta.oCurso(u, onde(u), {}) as any;
+    guardar('curso · ninguém fez', await oCurso());
+
+    const gente: Record<string, string> = {};
+    for (const [nome, funcao] of [['Ana', 'Atendente'], ['Bia', 'Atendente'], ['Caio', 'Atendente'], ['Davi', 'Balcão'], ['Eva', 'Recepção']]) gente[nome] = await banco.pessoa(T, nome, centro, { funcao });
+    const curso = (nome: string, dia: string, o: object = {}): Promise<any> => banco.porta.anotarCurso(quem.gerente, centro.id, gente[nome], { lojaId: centro.id, id: randomUUID(), dia, ...o }) as any;
+    await curso('Ana', '2026-08-10');
+    await curso('Bia', '2026-02-05');
+    await curso('Davi', '2025-11-20');
+    for (const nome of ['Ana', 'Bia']) await banco.naEscala(gente[nome], centro, AMANHA, '11:00', '17:00');
+    await banco.naEscala(gente.Caio, centro, AMANHA, '17:00', '23:00');
+    await banco.naEscala(gente.Eva, centro, SABADO, '18:00', '23:00');
+    const cheio = await oCurso();
+    guardar('curso · presidente', cheio);
+    guardar('curso · gerente', await oCurso(quem.gerente));
+    expect(cheio.lojas.map((l: any) => [l.nome, l.descobertas.map((d: any) => [d.dia, !!d.troca])])).toEqual([['Loja Centro', [[AMANHA, true], [SABADO, false]]], ['Loja Norte', []]]);
+
+    const foto: any = { buffer: Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), mimetype: 'image/png', originalname: 'certificado.png', size: 16 };
+    const ler = async (lida: object): Promise<any> => {
+      banco.leitura.resposta = { texto: JSON.stringify({ curso: '', dia: null, ...lida }) };
+      return banco.porta.lerCertificado(quem.gerente, centro.id, { lojaId: centro.id }, foto);
+    };
+    guardar('leitura · o certificado', await ler({ especie: 'certificado', dia: '2027-01-15' }));
+    guardar('leitura · sem o dia', await ler({ especie: 'certificado' }));
+    guardar('leitura · papel de saúde', await ler({ especie: 'saude' }));
+    guardar('leitura · outro curso', await ler({ especie: 'certificado', dia: '2027-01-15', curso: 'Manipulação de alimentos' }));
+    guardar('leitura · outra coisa', await ler({ especie: 'outro' }));
+    banco.leitura.resposta = { motivo: 'A leitura demorou demais. Preencha os campos.' };
+    guardar('leitura · não li', await banco.porta.lerCertificado(quem.gerente, centro.id, { lojaId: centro.id }, foto));
+
+    const avisar = (nome: string, o: object = {}): Promise<any> => banco.porta.avisarDoCurso(quem.gerente, centro.id, gente[nome], { lojaId: centro.id, id: randomUUID(), cursoId: null, texto: cheio.pessoas.find((p: any) => p.nome === nome).aviso, ...o }) as any;
+    guardar('recado · o curso da Eva', await avisar('Eva'));
+    guardar('curso · a Eva avisada', await oCurso());
+    guardar('recusa · o curso mudou no meio', await recusa(() => avisar('Davi')));
+    guardar('pessoa · Caio, com o certificado', await curso('Caio', '2027-01-15', { fotoRef: banco.fotoRef() }));
+    guardar('curso · com o certificado do Caio', await oCurso());
+    await banco.q(`update vencimento_regra set conferida_em = '2026-06-01' where tipo = 'salao_curso'`);
+    guardar('curso · a DMS está conferindo', await oCurso());
+  });
+
+  it('a noite chegou: a lista e as cobranças com "enviar" e o número, a pergunta, o som e o que aparece em Tarefas', async () => {
+    const { centro, norte } = banco;
+    await banco.contar(quem.presidente, centro);
+    await banco.contar(quem.presidente, norte);
+    const ana = await banco.pessoa(T, 'Ana', centro, { funcao: 'Garçom' });
+    await banco.naEscala(ana, centro, HOJE, '10:00', '16:00');
+    const { id: deHoje } = await banco.show(quem.presidente, centro, HOJE);
+    const daAna = banco.quemE(ana, centro);
+    const preparar = (o: object): Promise<any> => banco.porta.prepararRecado(quem.presidente, null, { lojaId: centro.id, id: randomUUID(), noiteId: null, paraId: ana, ...o }) as any;
+    const enviar = (r: any, escrito = r.frase): Promise<any> => banco.porta.enviarRecado(quem.presidente, null, r.id, { lojaId: centro.id, escrito }) as any;
+    guardar('para mim · nada', await banco.recados.paraMim(daAna));
+    guardar('aba · show hoje', await aba());
+    guardar('noite · hoje', await noite(deHoje));
+
+    const daLista = await preparar({ tipo: 'lista', noiteId: deHoje });
+    guardar('recado · a lista', daLista);
+    guardar('recusa · a frase errada', await recusa(() => enviar(daLista, 'enviar')));
+    await banco.foto(quem.gerente, centro, 'couvert');
+    guardar('recusa · a lista mudou', await recusa(() => enviar(daLista)));
+    guardar('recado · a lista, mandada', await enviar(daLista));
+    guardar('noite · a lista mandada', await noite(deHoje));
+
+    const som = (o: object = {}): Promise<any> => banco.porta.reclamouDoSom(quem.presidente, null, { lojaId: centro.id, id: randomUUID(), ...o }) as any;
+    jest.setSystemTime(new Date('2027-01-10T01:20:00Z')); // 22:20 do dia 9
+    await som();
+    jest.setSystemTime(AGORA);
+    const sons = await som();
+    guardar('som · reclamou', sons);
+    expect(sons.map((s: any) => [s.dia, s.hora, s.vez])).toEqual([[HOJE, '10:40', 2], ['2027-01-09', '22:20', 1]]);
+    guardar('aba · o vizinho reclamou', await aba());
+    guardar('som · baixou', await banco.porta.baixouOSom(quem.presidente, null, sons[0].id, { lojaId: centro.id }));
+    guardar('aba · o som baixou', await aba());
+    guardar('som · desfeito', await banco.porta.desfazerOSom(quem.presidente, null, sons[0].id, { lojaId: centro.id }));
+    guardar('recusa · a hora ainda não chegou', await recusa(() => som({ hora: '11:30' })));
+
+    const multa = await produto('Multa por comanda perdida', 100);
+    guardar('recusa · nada a mandar', await recusa(() => preparar({ tipo: 'cobrancas' })));
+    await marcarItens(centro, { [multa]: 'multa' });
+    await banco.conta({ em: '2027-01-16T01:15:00Z', mesa: '2', minutos: 90, linhas: [[multa, 1, 100]] });
+    const antes = await cobrancas();
+    guardar('cobranças · uma multa', antes);
+    const daCobranca = antes.cobrancas.find((c: any) => c.tipo === 'multa');
+    guardar('recado · a pergunta', await banco.porta.perguntar(quem.presidente, null, { lojaId: centro.id, id: randomUUID(), tipo: 'multa', chave: daCobranca.chave, paraId: ana, texto: `Ana, ${daCobranca.pergunta}` }));
+    guardar('cobranças · perguntada', await cobrancas());
+    const doResumo = await preparar({ tipo: 'cobrancas' });
+    guardar('recado · as cobranças', doResumo);
+    guardar('recado · as cobranças, mandadas', await enviar(doResumo));
+    guardar('cobranças · o resumo mandado', await cobrancas());
+
+    const paraEla = await banco.recados.paraMim(daAna);
+    guardar('para mim · três recados', paraEla);
+    expect(paraEla.recados.map((r: any) => r.tipo).sort()).toEqual(['cobrancas', 'lista', 'pergunta']);
+    guardar('para mim · depois do Vi', await banco.recados.vi(daAna, paraEla.recados[0].id));
   });
 
   it('os ajustes: cada loja, o servidor da loja antigo, o que o gerente vê, o que se grava e o outro presidente', async () => {

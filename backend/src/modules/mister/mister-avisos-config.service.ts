@@ -18,6 +18,7 @@ import { caixa90DiasLigado } from '../../common/caixa-90-dias';
 import { contratosDaLojaLigado } from '../../common/contratos-da-loja';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
 import { ehAvisoDoContrato } from './mister-avisos-contratos';
+import { avisoDoSalaoLigado, ehAvisoDoSalao } from './mister-avisos-salao';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
@@ -158,6 +159,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDoCaixa(t.tipo) || caixa90DiasLigado()) &&
           // Contratos da loja (CX5): só com `CONTRATOS_DA_LOJA` ligada.
           (!ehAvisoDoContrato(t.tipo) || contratosDaLojaLigado()) &&
+          // Regras do salão e treino da equipe (ST5): cada um com a chave da área dele.
+          (!ehAvisoDoSalao(t.tipo) || avisoDoSalaoLigado(t.tipo)) &&
           // Campanhas com teto (CV1): só com `CAMPANHAS_COM_TETO` ligada.
           (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.

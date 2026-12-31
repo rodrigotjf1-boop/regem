@@ -10,7 +10,9 @@ import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Shell } from '@/components/app-shell/shell';
 import { temPermissao } from '@/components/cozinha/pecas';
+import { AulaParaFazer } from '@/components/tarefa/aula-para-fazer';
 import { CozinhaParaLer } from '@/components/tarefa/cozinha-para-ler';
+import { RecadosDoSalao } from '@/components/tarefa/recados-do-salao';
 import { ManutencaoDoTurno } from '@/components/tarefa/manutencao-do-turno';
 import { MedidasDoTurno } from '@/components/tarefa/medidas-do-turno';
 import { NovaTarefaForm } from '@/components/tarefa/nova-tarefa-form';
@@ -130,6 +132,9 @@ export default function MeuDiaPage() {
       <SaudeParaConfirmar />
       {/* O curso que a loja mandou e o procedimento da cozinha para ler. Sem nada esperando por ela, nada aparece aqui. */}
       <CozinhaParaLer />
+      {/* A aula de 2 minutos do turno e o recado que um colega mandou do Salão. Sem nada esperando por ela, nada aparece aqui. */}
+      <AulaParaFazer />
+      <RecadosDoSalao />
       {erro && (
         <p role="alert" className="mb-4 text-destructive">
           {erro}

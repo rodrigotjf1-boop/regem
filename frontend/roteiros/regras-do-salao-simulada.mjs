@@ -1,15 +1,18 @@
 // O SERVIDOR SIMULADO e o palco dos roteiros das regras do salão (`regras-do-salao.mjs`, as telas; `aviso-da-conta.mjs`, o aviso na hora de
-// lançar; migs 649 e 658 — `mockups/regem-salao-e-treino.html`, ST-1 a ST-8).
+// lançar; `treino-da-equipe.mjs`, as aulas, o curso, os recados e o som; migs 649, 658 e 663 — `mockups/regem-salao-e-treino.html`).
 //
-// AS RESPOSTAS SÃO AS DO SERVIDOR: `regras-do-salao-respostas.json` guarda o que a API devolveu num banco de teste, gravado pela
-// `salao-roteiro-pg.spec.ts` (GRAVAR_RESPOSTAS=1), que também reprova se um campo mudar (V47, ERR-1919). A leitura tem a resposta de sempre; cada
-// GRAVAÇÃO só responde o que a parte do roteiro preparou: uma que ninguém espera reprova. Nomes e números são inventados.
+// AS RESPOSTAS SÃO AS DO SERVIDOR: `regras-do-salao-respostas.json` e `treino-equipe-respostas.json` guardam o que a API devolveu num banco de
+// teste, gravado pelas `salao-roteiro-pg.spec.ts` e `treino-roteiro-pg.spec.ts` (GRAVAR_RESPOSTAS=1), que também reprovam se um campo mudar (V47,
+// ERR-1919). A leitura tem a resposta de sempre; cada GRAVAÇÃO só responde o que a parte do roteiro preparou: uma que ninguém espera reprova.
+// Nomes e números são inventados.
 import { readFileSync } from 'node:fs';
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 import { corpoDo, provas } from './cozinha.mjs';
 import { ate, conferencias, dormir, painel, PAINEIS, relogioEm, valoresPartidos } from './medidas.mjs';
 
 export const R = JSON.parse(readFileSync(new URL('./regras-do-salao-respostas.json', import.meta.url), 'utf8'));
+/** As respostas das aulas de 2 minutos. */
+export const T = JSON.parse(readFileSync(new URL('./treino-equipe-respostas.json', import.meta.url), 'utf8'));
 /** As respostas gravadas cujo nome começa assim, na ordem em que foram gravadas. */
 const gravadas = (comeco) => Object.entries(R).filter(([nome]) => nome.startsWith(comeco)).map(([, r]) => r);
 /** O instante em que a spec gravou: 19/01/2027, 10:40 em São Paulo. */
@@ -45,6 +48,33 @@ export const CARDAPIO = 'GET /produtos';
 export const AVISO = 'GET /aviso-da-conta';
 export const LANCAR = 'POST /vendas/comandas/:id/itens';
 export const VENDER = 'POST /vendas/balcao';
+// o curso que a lei pede, os recados a um colega e o som
+export const O_CURSO = `GET ${BASE}/curso`;
+export const LER_CERTIFICADO = `POST ${BASE}/curso/ler`;
+export const AVISAR = `POST ${BASE}/pessoas/:id/avisar`;
+export const PREPARAR = `POST ${BASE}/recados`;
+export const ENVIAR = `POST ${BASE}/recados/:id/enviar`;
+export const PERGUNTAR = `POST ${BASE}/cobrancas/perguntar`;
+export const RECADOS_PARA_MIM = `GET ${BASE}/para-mim`;
+export const VI = `POST ${BASE}/para-mim/:id/vi`;
+export const RECLAMOU = `POST ${BASE}/sons`;
+export const BAIXEI = `POST ${BASE}/sons/:id/baixou`;
+export const DESFAZER_SOM = `POST ${BASE}/sons/:id/desfazer`;
+// as aulas de 2 minutos
+const TREINO = '/treino-equipe';
+export const AULAS = `GET ${TREINO}`;
+export const PROCEDIMENTOS = `GET ${TREINO}/procedimentos`;
+export const AULA = `GET ${TREINO}/aulas/:id`;
+export const NOVA_AULA = `POST ${TREINO}/aulas`;
+export const MUDAR_TEXTO = `POST ${TREINO}/aulas/:id/texto`;
+export const ESCREVER = `POST ${TREINO}/aulas/:id/escrever`;
+export const MANDAR_AULA = `POST ${TREINO}/aulas/:id/mandar`;
+export const LEMBRAR = `POST ${TREINO}/aulas/:id/lembrar`;
+export const TIRAR_AULA = `POST ${TREINO}/aulas/:id/tirar`;
+export const AJUSTES_DO_TREINO = `GET ${TREINO}/ajustes`;
+export const SALVAR_TREINO = `POST ${TREINO}/ajustes`;
+export const AULAS_PARA_MIM = `GET ${TREINO}/para-mim`;
+export const RESPONDER = `POST ${TREINO}/para-mim/responder`;
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 /** Um arquivo de verdade para baixar: o que importa aqui é o pedido e o nome. */
@@ -52,6 +82,13 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2
 
 /** A gaveta gravada desta placa nesta loja; a da loja com nomes compridos tem a mesma placa, e quem a quer a põe em `S.placas`. */
 const placaDe = (S, placa, lojaId) => S.placas[placa] ?? gravadas('placa · ').find((p) => p.placa === placa && p.lojaId === lojaId);
+/** O curso de uma pessoa da lista dos treinos: os campos que a gaveta dela tem são os da lista. */
+const pessoaDoCurso = (S, id) => {
+  const p = S.curso.pessoas.find((x) => x.id === id);
+  return p && { id, nome: p.nome, funcao: p.funcao, curso: p.curso, situacao: p.situacao, podeGravar: S.curso.podeGravar };
+};
+/** As aulas da lista, cada uma como a gaveta a recebe. */
+const AS_AULAS = Object.fromEntries(['pedir', 'refazer', 'noar', 'feita', 'nova', 'nomes compridos'].map((nome) => [T[`aula · ${nome}`].id, T[`aula · ${nome}`]]));
 
 // ── As telas de vender: o cardápio, uma comanda, uma mesa e o caixa aberto ──
 export const DO_AVISO = R['aviso · os itens'];
@@ -67,7 +104,7 @@ const DE_SEMPRE = {
   [PLACA]: (S, { placa, consulta }) => placaDe(S, placa, consulta.get('lojaId')),
   [ARTE]: () => PDF,
   [NOITE]: (S, { id }) => S.noites[id] ?? gravadas('noite · ').find((n) => n.id === id),
-  [PESSOA]: (S, { id }) => S.pessoas[id] ?? gravadas('pessoa · ').find((p) => p.id === id),
+  [PESSOA]: (S, { id }) => S.pessoas[id] ?? pessoaDoCurso(S, id) ?? gravadas('pessoa · ').find((p) => p.id === id),
   [COBRANCAS]: (S) => S.cobrancas,
   [AJUSTES]: (S, { consulta }) => S.ajustes[consulta.get('lojaId')],
   [ENVIAR_ARQUIVO]: () => ({ url: FOTO_NOVA, path: 'regem/placa-nova.jpg', mime: 'image/jpeg', tamanho: 1 }),
@@ -75,10 +112,17 @@ const DE_SEMPRE = {
   [AVISO]: (S) => S.aviso,
   [LANCAR]: () => ({ id: 'i2' }),
   [VENDER]: () => ({ comandaId: 'cmd-1', senha: 31, senhaPrefixo: 'B', total: 89, taxaServicoPct: 0 }),
+  [O_CURSO]: (S) => S.curso,
+  [RECADOS_PARA_MIM]: (S) => S.recados,
+  [AULAS]: (S) => S.treinos,
+  [PROCEDIMENTOS]: (S, { consulta }) => S.procedimentos[consulta.get('lojaId')],
+  [AULA]: (S, { id }) => S.aulas[id] ?? AS_AULAS[id],
+  [AJUSTES_DO_TREINO]: (S, { consulta }) => S.ajustesDoTreino[consulta.get('lojaId')],
+  [AULAS_PARA_MIM]: (S) => S.aulasParaMim,
 };
 /** O resto do app, que tem os roteiros dele: só o que cada tela precisa para abrir. */
 const DO_APP = {
-  'GET /modulos/meus': (S) => ({ ...(S.ligado ? { regras_do_salao: true } : {}), mesas: S.comMesas }),
+  'GET /modulos/meus': (S) => ({ ...(S.ligado ? { regras_do_salao: true } : {}), ...(S.treino ? { treino_equipe: true } : {}), mesas: S.comMesas }),
   'GET /checklists/sugestoes': () => ({ sugestoes: [] }),
   'GET /documentos/sugestoes': () => ({ sugestoes: [] }),
   'GET /produtos/categorias': () => [{ id: 'c1', nome: 'Cardápio', parentId: null, ordem: 1 }],
@@ -101,6 +145,8 @@ const PERM = { checklist: VE_E_MUDA, pdv: VE_E_MUDA, mesas: VE_E_MUDA, financeir
 const PESSOAS = {
   presidente: { cat: 'presidente', perfil: 'presidente', nome: 'Helena Prado', perm: PERM },
   gerente: { cat: 'gerente', perfil: 'gerente', nome: 'Marina Lopes', uni: CENTRO.id, perm: PERM },
+  /** Quem faz a aula e lê o recado: vê Tarefas e o Mural. */
+  equipe: { cat: 'execucao', perfil: 'execucao', nome: 'Téo Ramos', uni: CENTRO.id, perm: { meu_dia: VE_E_MUDA, mural: VE_E_MUDA } },
 };
 
 /** Uma resposta gravada, dada com sucesso. */
@@ -108,8 +154,9 @@ export const deu = (nome) => ({ status: 200, corpo: R[nome] });
 
 export const servidor = (mudou = {}) => ({
   quem: 'presidente',
-  /** A peça está ligada para a empresa? */
+  /** As regras do salão estão ligadas para a empresa? E as aulas de 2 minutos? */
   ligado: true,
+  treino: false,
   aba: R['aba · sem show'],
   /** As gavetas que não são as de sempre: pelo nome da placa, pelo id da noite e pelo da pessoa. */
   placas: {},
@@ -117,6 +164,14 @@ export const servidor = (mudou = {}) => ({
   pessoas: {},
   cobrancas: R['cobranças · presidente'],
   ajustes: { [CENTRO.id]: R['ajustes · centro'], [NORTE.id]: R['ajustes · norte'] },
+  curso: R['curso · presidente'],
+  recados: R['para mim · nada'],
+  treinos: T['aba · presidente'],
+  /** As gavetas das aulas que não são as de sempre, pelo id. */
+  aulas: {},
+  procedimentos: { [CENTRO.id]: T['procedimentos · um com aula'], [NORTE.id]: T['procedimentos · nenhum'] },
+  ajustesDoTreino: { [CENTRO.id]: T['ajustes · centro'], [NORTE.id]: T['ajustes · norte'] },
+  aulasParaMim: T['para mim · nada'],
   cardapio: NO_CARDAPIO,
   aviso: R['aviso · ligado'],
   comMesas: false,
@@ -160,7 +215,7 @@ async function atender(route, S) {
   const preparada = (S.proximas[rota] ?? []).length > 0;
   if (!deSempre && !preparada) {
     // Uma gravação que a parte não espera também não pode passar calada.
-    if (p.startsWith(BASE) || metodo !== 'GET') S.desconhecidos.push(rota);
+    if (p.startsWith(BASE) || p.startsWith(TREINO) || metodo !== 'GET') S.desconhecidos.push(rota);
     return responder(route, metodo === 'GET' ? [] : {});
   }
 

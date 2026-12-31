@@ -7,7 +7,7 @@ import { BancoDaSaude, SCHEMA, soATabela } from '../saude-trabalho/banco-da-saud
 // conversa usa, porque uma das provas procura em cada uma o que contaram de um acidente.
 
 /** Na ordem em que a nuvem as recebeu. A 417, a 419, a 446 e a 598 o banco da saúde já tem. */
-const DO_MISTER = [
+export const DO_MISTER = [
   '415_ia_por_empresa', '418_mister_perguntas', '420_mister_relatorios', '424_mister_avaliacao', '428_mister_proposta', '432_mister_melhoria_decisao', '433_mister_proposta_link',
   '435_mister_instrucao_troca', '436_mister_numero_provedor', '437_mister_numero_qr', '439_mister_documento', '440_mister_conversa_config', '441_mister_nota',
   '443_mister_link_publico', '444_mister_recado', '447_mister_jeito', '449_mister_memoria', '452_mister_vigia', '462_mister_resumo_em_arquivo', '468_mister_desligamento',
@@ -18,7 +18,7 @@ const DO_MISTER = [
 ];
 
 /** A 434 confere as restrições dela pelo nome no banco inteiro, e o banco de teste já pode tê-las em outro schema: daqui, só as tabelas. */
-const SO_AS_TABELAS = [['434_mister_analise', 'mister_analise'], ['434_mister_analise', 'mister_analise_proposta']] as const;
+export const SO_AS_TABELAS = [['434_mister_analise', 'mister_analise'], ['434_mister_analise', 'mister_analise_proposta']] as const;
 
 export class BancoDaSaudeNoMister extends BancoDaSaude {
   /** As tabelas do Mister, lidas do banco: a que uma migration nova criar entra sozinha na lista de cima e na procura. */

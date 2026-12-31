@@ -12,6 +12,7 @@ import { avaliacoesComResposta } from '../../common/avaliacoes-com-resposta';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alimentos';
 import { regrasDoSalaoDisponivel } from '../../common/regras-do-salao';
+import { treinoDaEquipeDisponivel } from '../../common/treino-da-equipe';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
@@ -229,6 +230,8 @@ export class ModuloService {
     if (['presidente', 'gerente'].includes(user.categoria) && segurancaDosAlimentosDisponivel()) out.seguranca_alimentos = true;
     // As regras do salão (mig 649), do mesmo jeito: com ela, a parte "Salão" de Checklist & registros existe.
     if (['presidente', 'gerente'].includes(user.categoria) && regrasDoSalaoDisponivel()) out.regras_do_salao = true;
+    // As aulas de 2 minutos (mig 663), do mesmo jeito: com elas, a parte "Treinos" mostra as aulas.
+    if (['presidente', 'gerente'].includes(user.categoria) && treinoDaEquipeDisponivel()) out.treino_equipe = true;
     // As avaliações com resposta (mig 647): com ela, Delivery › Avaliações abre a lista de todos os lugares; sem ela, a do cardápio.
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'delivery')) && avaliacoesComResposta()) out.avaliacoes_com_resposta = true;
     // As campanhas com teto (mig 650): com ela, Delivery › Marketing ganha as abas "Propostas" e "Resultados".

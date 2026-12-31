@@ -61,6 +61,7 @@ import { FERRAMENTA_DO_PACOTE } from './mister-pacote-ferramentas';
 import { TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { FERRAMENTA_DA_PERGUNTA, FERRAMENTA_DO_LUCRO } from './mister-lucro-ferramentas';
 import { TEXTOS_DO_LUCRO } from './mister-lucro';
+import { TEXTOS_DO_SALAO_NO_MISTER } from './mister-acoes-salao';
 import { FERRAMENTA_DOS_APLICATIVOS } from './mister-aplicativos-ferramentas';
 import { TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
 import { FERRAMENTA_DA_REPUTACAO } from './mister-reputacao-ferramentas';
@@ -281,6 +282,9 @@ interface PortaDosContratos {
   consultar(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
   recado(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
 }
+/** O que o `MisterSalaoService` oferece aqui (ST5): as duas ferramentas do salão e as duas dos treinos. */
+type DaLoja = (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>;
+interface PortaDoSalao { salao: DaLoja; recado: DaLoja; treinos: DaLoja; aula: DaLoja }
 /** O que o `MisterLeitorConsultaService` oferece aqui (LD3): as duas ferramentas e o papel que espera, para o "TRABALHO EM ANDAMENTO". */
 interface PortaDoLeitor {
   atender(nome: FerramentaDoLeitor, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
@@ -801,6 +805,14 @@ export class MisterFerramentasService {
         return this.contratos ? this.contratos.consultar(e, en, loja) : Promise.resolve(recusa('Os contratos da loja ainda não estão disponíveis neste servidor.'));
       case 'recado_do_contrato':
         return this.contratos ? this.contratos.recado(e, en, loja) : Promise.resolve(recusa('Os contratos da loja ainda não estão disponíveis neste servidor.'));
+      case 'salao_da_loja':
+        return this.salao ? this.salao.salao(e, en, loja) : Promise.resolve(recusa(TEXTOS_DO_SALAO_NO_MISTER.salaoIndisponivel));
+      case 'recado_do_salao':
+        return this.salao ? this.salao.recado(e, en, loja) : Promise.resolve(recusa(TEXTOS_DO_SALAO_NO_MISTER.salaoIndisponivel));
+      case 'treinos_da_equipe':
+        return this.salao ? this.salao.treinos(e, en, loja) : Promise.resolve(recusa(TEXTOS_DO_SALAO_NO_MISTER.treinosIndisponivel));
+      case 'preparar_aula':
+        return this.salao ? this.salao.aula(e, en, loja) : Promise.resolve(recusa(TEXTOS_DO_SALAO_NO_MISTER.treinosIndisponivel));
       case 'previsao_do_caixa':
         return this.previsao ? this.previsao(e, en) : Promise.resolve(recusa('O caixa dos próximos dias ainda não está disponível neste servidor.'));
       case 'conciliacao_do_periodo':
@@ -1134,6 +1146,11 @@ export class MisterFerramentasService {
   private contratos: PortaDosContratos | null = null;
   registrarContratos(f: PortaDosContratos): void {
     this.contratos = f;
+  }
+  // Regras do salão e treino da equipe, ST5: as consultas, o recado que a pessoa confere e a aula escrita, pelo `MisterSalaoService`.
+  private salao: PortaDoSalao | null = null;
+  registrarSalao(f: PortaDoSalao): void {
+    this.salao = f;
   }
   // O caixa dos próximos 90 dias, CX5: `previsao_do_caixa`, pelo `MisterPrevisaoDoCaixaService`. É da empresa inteira, e só do presidente.
   private previsao: ((e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>) | null = null;

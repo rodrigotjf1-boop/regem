@@ -6,27 +6,28 @@ import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerCandidatos } from '../seguranca-alimentos/equipe.leitura';
 import { BaseDoSalaoService, type LojaNoSalao } from './base-do-salao.service';
-import { faixaDasHoras, fraseDaFaixa, horaDosMinutos, situacaoDaPlaca, situacaoDoCurso, venceOCurso, type NoTurno, type SituacaoDoCurso } from './contas-do-salao';
+import { faixaDasHoras, fraseDaFaixa, PRIMEIRO_DIA_DO_CURSO, situacaoDaPlaca, situacaoDoCurso, venceOCurso, type SituacaoDoCurso } from './contas-do-salao';
+import { trocaNaTela } from './curso.leitura';
 import type { CursoDto, DesmarcarDto, NaPortaDto, NoiteMudadaDto, NoiteNovaDto } from './dto/salao.dto';
 import { NaContaService } from './na-conta.service';
 import { contarANoite, cursosDe, escalaDasNoites, turnosNaTela, umaNoite, type NoiteGuardada } from './noite.leitura';
 import { lerPlacas } from './placas.leitura';
 import { NOITES_ATRAS } from './placas.service';
+import { ultimosRecados } from './recados.leitura';
+import { sobreANoite } from './recados.textos';
 import { ehCerta } from './regra-daqui';
 import {
-  aLojaDaGravacao, anotar, conflito, exigirDisponivel, exigirQueGrave, linhas, mudouNoMeio, naoAchei, naVezDoSalao, pedidoUsado, podeGravar, quemFaz, recusar, type Executor, type LojaVista, type Quem,
+  aLojaDaGravacao, anotar, conflito, exigirDisponivel, exigirQueGrave, fotoDaEmpresa, linhas, mudouNoMeio, naoAchei, naVezDoSalao, pedidoUsado, podeGravar, quemFaz, recusar, type Executor, type LojaVista, type Quem,
 } from './salao.comum';
 
 const noiteNaoAchada = () => naoAchei('Esta noite não está mais marcada.', 'NOITE_NAO_ENCONTRADA');
 const jaHaUma = () => conflito('Já há um show marcado neste dia, nesta loja.', 'NOITE_REPETIDA');
-/** O curso de muitos anos atrás é engano de digitação. */
-const PRIMEIRO_DIA = '2023-01-01';
 
 export interface PessoaDoSalao {
   id: string;
   nome: string;
   funcao: string;
-  curso: { id: string; dia: string; vence: string; porNome: string | null } | null;
+  curso: { id: string; dia: string; vence: string; foto: string | null; porNome: string | null } | null;
   situacao: SituacaoDoCurso;
   podeGravar: boolean;
 }
@@ -131,31 +132,41 @@ export class NoiteService {
     const p = await this.aPessoa(this.db, u.tenantId, loja, id);
     const c = (await cursosDe(this.db, u.tenantId, [p.id])).get(p.id);
     return {
-      ...p, curso: c ? { id: c.id, dia: c.dia, vence: venceOCurso(c.dia), porNome: c.porNome } : null, situacao: situacaoDoCurso(c?.dia, loja.hoje), podeGravar: podeGravar(u),
+      ...p, curso: c ? { id: c.id, dia: c.dia, vence: venceOCurso(c.dia), foto: c.foto, porNome: c.porNome } : null, situacao: situacaoDoCurso(c?.dia, loja.hoje), podeGravar: podeGravar(u),
     };
   }
 
-  /** O curso da ajuda à mulher em risco. O de boas práticas da cozinha e os treinos de máquina são outros, e um nunca vale pelo outro. */
+  /**
+   * O curso da ajuda à mulher em risco, com a foto do certificado quando a pessoa manda. O de boas práticas da cozinha e os treinos de máquina são
+   * outros, e um nunca vale pelo outro. A foto nova do mesmo dia é uma anotação nova: a de antes sai, e o arquivo dela, com a rotina.
+   */
   async anotarCurso(u: AuthUser, unidade: string | null, pessoaId: string, d: CursoDto): Promise<PessoaDoSalao> {
     const vista = await this.lojaDeQuemGrava(u, unidade, d.lojaId);
+    const foto = d.fotoRef === undefined ? null : fotoDaEmpresa(d.fotoRef, u.tenantId);
+    if (d.fotoRef !== undefined && !foto) recusar('Tire a foto do certificado de novo.', 'SEM_FOTO');
     await naVezDoSalao(this.db, u.tenantId, async (tx) => {
       const loja = await this.base.uma(tx, u.tenantId, vista);
       const p = await this.aPessoa(tx, u.tenantId, loja, pessoaId);
-      const [ja] = linhas(await tx.execute(sql`select tenant_id::text as t, colaborador_id::text as pessoa, to_char(dia, 'YYYY-MM-DD') as dia from salao_curso where id = ${d.id}::uuid`));
+      const [ja] = linhas(
+        await tx.execute(sql`select tenant_id::text as t, colaborador_id::text as pessoa, to_char(dia, 'YYYY-MM-DD') as dia, foto_ref as foto from salao_curso where id = ${d.id}::uuid`),
+      );
       if (ja) {
-        if (ja.t !== u.tenantId || ja.pessoa !== p.id || ja.dia !== d.dia) throw pedidoUsado();
+        if (ja.t !== u.tenantId || ja.pessoa !== p.id || ja.dia !== d.dia || (foto && ja.foto && ja.foto !== foto)) throw pedidoUsado();
         return;
       }
-      if (d.dia > loja.hoje || d.dia < PRIMEIRO_DIA) recusar('Escolha um dia até hoje.', 'DIA_FORA');
-      if ((await cursosDe(tx, u.tenantId, [p.id])).get(p.id)?.dia === d.dia) return;
+      if (d.dia > loja.hoje || d.dia < PRIMEIRO_DIA_DO_CURSO) recusar('Escolha um dia até hoje.', 'DIA_FORA');
+      const deAntes = (await cursosDe(tx, u.tenantId, [p.id])).get(p.id);
+      if (deAntes?.dia === d.dia && (!foto || deAntes.foto === foto)) return;
       const quem = quemFaz(u);
+      if (deAntes?.dia === d.dia)
+        await tx.execute(sql`update salao_curso set desfeito_em = clock_timestamp(), desfeito_por = ${quem.id}::uuid, desfeito_por_nome = ${quem.nome} where id = ${deAntes.id}::uuid and tenant_id = ${u.tenantId}::uuid`);
       const [novo] = linhas(
         await tx.execute(sql`
-          insert into salao_curso (id, tenant_id, colaborador_id, dia, por, por_nome) values (${d.id}::uuid, ${u.tenantId}::uuid, ${p.id}::uuid, ${d.dia}::date, ${quem.id}::uuid, ${quem.nome})
+          insert into salao_curso (id, tenant_id, colaborador_id, dia, foto_ref, por, por_nome) values (${d.id}::uuid, ${u.tenantId}::uuid, ${p.id}::uuid, ${d.dia}::date, ${foto}, ${quem.id}::uuid, ${quem.nome})
           on conflict do nothing returning id::text as id`),
       );
       if (!novo) throw pedidoUsado();
-      await anotar(this.auditoria, tx, u, 'curso', { pessoa: p.nome, dia: d.dia }, { unidadeId: loja.id, tipo: 'colaborador', id: p.id });
+      await anotar(this.auditoria, tx, u, 'curso', { pessoa: p.nome, dia: d.dia, ...(foto ? { foto: true } : {}) }, { unidadeId: loja.id, tipo: 'colaborador', id: p.id });
     });
     return this.pessoa(u, unidade, d.lojaId, pessoaId);
   }
@@ -238,7 +249,6 @@ export class NoiteService {
       ...[...new Map(turnos.map((t) => [t.pessoaId, { id: t.pessoaId, nome: t.nome, naNoite: true }])).values()],
       ...daCasa.filter((p) => !naNoite.has(p.id)).map((p) => ({ id: p.id, nome: p.nome, naNoite: false })),
     ];
-    const horas = (t: NoTurno) => `${horaDosMinutos((t.de + 1440) % 1440)} às ${horaDosMinutos((t.ate + 1440) % 1440)}`;
     const naPorta = noite.naPortaId ? podem.find((p) => p.id === noite.naPortaId) : undefined;
     return {
       id: noite.id, lojaId: loja.id, loja: loja.nome, dia: noite.dia, hoje: loja.hoje, passou: noite.dia < loja.noite, podeGravar: podeGravar(u), versao: noite.versao,
@@ -247,7 +257,9 @@ export class NoiteService {
       naPorta: noite.naPortaId ? { id: noite.naPortaId, nome: naPorta?.nome ?? 'Quem já saiu da loja' } : null,
       podem,
       turnos: turnosNaTela(c, cursos),
-      troca: c.troca ? { a: { nome: c.troca[0].nome, de: horas(c.troca[0]), para: horas(c.troca[1]) }, b: { nome: c.troca[1].nome, de: horas(c.troca[1]), para: horas(c.troca[0]) } } : null,
+      troca: c.troca ? trocaNaTela(c.troca) : null,
+      /** A última lista mandada a alguém, para a pessoa não mandar duas vezes. */
+      lista: (await ultimosRecados(this.db, u.tenantId, [loja.id], 'lista')).get(loja.id, sobreANoite(noite.id)),
       // Nula: o lugar da loja não pede o curso. Em conferência: a tela diz que a DMS está conferindo, e nada disto conta como falta.
       curso: ehCerta(curso) ? { lei: curso.lei, norma: curso.norma, normaUrl: curso.normaUrl } : curso ? 'conferindo' : null,
       baixarSom: loja.config.baixarSom,

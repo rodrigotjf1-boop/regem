@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -9,20 +10,28 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { disposicaoDoArquivo } from '../contratacao/contratacao.controller';
+import type { UploadedFileLike } from '../midia/midia.service';
 import { AjustesDoSalaoService } from './ajustes.service';
+import { CertificadoDoCursoService } from './certificado-do-curso.service';
 import { CobrancasService } from './cobrancas.service';
+import { CursoService } from './curso.service';
 import {
-  AjustesDoSalaoDto, CursoDto, DaLojaDto, DecisaoDto, DesmarcarDto, FotoDaPlacaDto, FotoVelhaDto, idDaRota, ItensDto, LerDaLojaDto, lerPelaPorta, NaPortaDto, NoiteMudadaDto, NoiteNovaDto, RespostasDaLojaDto, semCampos,
+  AjustesDoSalaoDto, AvisarDoCursoDto, CursoDto, DaLojaDto, DecisaoDto, DesmarcarDto, EnviarRecadoDto, FotoDaPlacaDto, FotoVelhaDto, idDaRota, ItensDto, LerDaLojaDto, lerPelaPorta, NaPortaDto, NoiteMudadaDto,
+  NoiteNovaDto, PerguntarDto, RecadoNovoDto, RespostasDaLojaDto, semCampos, SomDto,
 } from './dto/salao.dto';
 import { NoiteService } from './noite.service';
 import { PlacasService } from './placas.service';
+import { RecadosService } from './recados.service';
+import { SomService } from './som.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+/** Uma foto por vez, até 8 MB; o nome chega em UTF-8. */
+const FOTO_DO_CERTIFICADO = FileInterceptor('file', { defParamCharset: 'utf8', limits: { files: 1, fileSize: 8 * 1024 * 1024 } });
 const daLoja = (q: any): string => lerPelaPorta(DaLojaDto, q).lojaId.toLowerCase();
 
 // CHECKLIST & REGISTROS › "SALÃO": as placas e a noite de show (fase ST1; protótipo `mockups/regem-salao-e-treino.html`; mig 649), as cobranças
-// que a regra não deixa (fase ST2) e os ajustes. Só NUVEM: as regras por cidade moram nela. O aviso na comanda, que a loja vê sem internet, é
+// que a regra não deixa (fase ST2), o curso que a lei pede (fase ST4), os recados a um colega e os ajustes. Só NUVEM: as regras por cidade moram nela. O aviso na comanda, que a loja vê sem internet, é
 // outra porta (`aviso-da-conta`).
 //
 // O presidente (todas as lojas) e o gerente (a dele), com a permissão "Checklist & registros"; os ajustes, só o presidente muda. Sem
@@ -38,6 +47,10 @@ export class SalaoController {
     private readonly noites: NoiteService,
     private readonly ajustes: AjustesDoSalaoService,
     private readonly cobrancas: CobrancasService,
+    private readonly curso: CursoService,
+    private readonly certificado: CertificadoDoCursoService,
+    private readonly recados: RecadosService,
+    private readonly som: SomService,
   ) {}
 
   @Get()
@@ -120,6 +133,28 @@ export class SalaoController {
 
   // ─── O curso da ajuda à mulher em risco ──────────────────────────────────────
 
+  /** Quem da equipe tem, quem falta, quando vence, e a hora da escala sem ninguém com ele. */
+  @Get('curso')
+  @Header('Cache-Control', 'no-store')
+  oCurso(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: any) {
+    semCampos(q);
+    return this.curso.aba(user, unidade);
+  }
+
+  /** Só lê e propõe o dia: quem guarda é `pessoas/:id/curso`, com o que a pessoa conferiu. */
+  @Post('curso/ler')
+  @HttpCode(200)
+  @UseInterceptors(FOTO_DO_CERTIFICADO)
+  lerCertificado(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any, @UploadedFile() foto?: UploadedFileLike) {
+    return this.certificado.ler(user, unidade, daLoja(dto), foto);
+  }
+
+  @Post('pessoas/:id/avisar')
+  @HttpCode(200)
+  avisarDoCurso(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.recados.avisarDoCurso(user, unidade, idDaRota(id), lerPelaPorta(AvisarDoCursoDto, dto));
+  }
+
   @Get('pessoas/:id')
   @Header('Cache-Control', 'no-store')
   pessoa(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Query() q: any) {
@@ -154,6 +189,13 @@ export class SalaoController {
     return this.cobrancas.decidir(user, unidade, lerPelaPorta(DecisaoDto, dto));
   }
 
+  /** Quem recebe lê em Tarefas. */
+  @Post('cobrancas/perguntar')
+  @HttpCode(200)
+  perguntar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.recados.perguntar(user, unidade, lerPelaPorta(PerguntarDto, dto));
+  }
+
   @Post('cobrancas/:id/desfazer')
   @HttpCode(200)
   desfazerDecisao(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
@@ -165,6 +207,42 @@ export class SalaoController {
   @HttpCode(200)
   marcarItens(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
     return this.cobrancas.marcar(user, unidade, lerPelaPorta(ItensDto, dto));
+  }
+
+  // ─── A lista da noite e as cobranças, a um colega ─────────────────────────────
+
+  /** O texto de agora, com o número. Nada sai. */
+  @Post('recados')
+  @HttpCode(200)
+  prepararRecado(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.recados.preparar(user, unidade, lerPelaPorta(RecadoNovoDto, dto));
+  }
+
+  /** Só com "enviar" e o número. Se mudou alguma coisa, 409 com o texto novo, e nada sai. */
+  @Post('recados/:id/enviar')
+  @HttpCode(200)
+  enviarRecado(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.recados.enviar(user, unidade, idDaRota(id), lerPelaPorta(EnviarRecadoDto, dto));
+  }
+
+  // ─── O som ───────────────────────────────────────────────────────────────────
+
+  @Post('sons')
+  @HttpCode(200)
+  reclamouDoSom(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.som.reclamou(user, unidade, lerPelaPorta(SomDto, dto));
+  }
+
+  @Post('sons/:id/baixou')
+  @HttpCode(200)
+  baixouOSom(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.som.baixou(user, unidade, daLoja(dto), idDaRota(id));
+  }
+
+  @Post('sons/:id/desfazer')
+  @HttpCode(200)
+  desfazerOSom(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.som.desfazer(user, unidade, daLoja(dto), idDaRota(id));
   }
 
   // ─── Os ajustes ──────────────────────────────────────────────────────────────

@@ -90,6 +90,7 @@ import { ComprasProntasModule } from './modules/compras-prontas/compras-prontas.
 import { LucroDoPratoModule } from './modules/lucro-do-prato/lucro-do-prato.module';
 import { LojasNosAplicativosModule } from './modules/lojas-nos-aplicativos/lojas-nos-aplicativos.module';
 import { RegrasDoSalaoModule } from './modules/regras-do-salao/regras-do-salao.module';
+import { TreinoEquipeModule } from './modules/treino-equipe/treino-equipe.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -223,6 +224,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Checklist & registros › Salão (fases ST1 e ST2, migs 649 e 658): as placas da cidade, a noite de show e as cobranças que a regra não deixa —
       // tabelas só da nuvem; nasce desligado (`REGRAS_DO_SALAO=1`). O aviso na comanda é o AvisoDaContaModule, que sobe nos dois lados.
       RegrasDoSalaoModule,
+      // Checklist & registros › Treinos (fase ST3, mig 663): as aulas de 2 minutos tiradas dos procedimentos da casa — tabelas só da nuvem;
+      // nasce desligado (`TREINO_DA_EQUIPE=1`).
+      TreinoEquipeModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,

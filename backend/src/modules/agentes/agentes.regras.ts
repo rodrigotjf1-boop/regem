@@ -83,6 +83,7 @@ export const RECURSOS_SEM_AGENTE: Readonly<Record<string, string>> = {
   escala: 'a conversa das regras da escala que a pessoa pede na tela (Escalas › Montar escala)',
   cotacao_resposta: 'a leitura da resposta do fornecedor que a pessoa pede na tela (Estoque › Preços › Cotação)',
   avaliacao_resposta: 'o texto da resposta que a pessoa lê, muda e publica com o PIN (Delivery › Avaliações)',
+  treino_aula: 'a aula de 2 minutos que o gestor lê, muda e manda à equipe (Checklist & registros › Treinos)',
   // A pré-entrevista do candidato tem o próprio portão, e não está entre os agentes aprovados.
   pre_entrevista_ia: 'pré-entrevista do candidato (portão próprio)',
   pre_entrevista_resumo: 'resumo da pré-entrevista (portão próprio)',

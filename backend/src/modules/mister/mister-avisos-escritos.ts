@@ -32,7 +32,7 @@ export const SAIDA_DO_AVISO_ESCRITO = 1500;
 /** Quantos outros avisos abertos da empresa vão no contexto ("é o único?"). */
 export const OUTROS_ABERTOS_MAX = 5;
 
-/** O grupo da tela de cada tipo → o grupo do ajuste. "Documentos e dinheiro" e "Pessoas e ponto" ficam no texto fixo. */
+/** O grupo da tela de cada tipo → o grupo do ajuste. "Documentos e dinheiro", "Pessoas e ponto" e "Salão e treinos" ficam no texto fixo. */
 const GRUPO_ESCRITO: Record<string, GrupoDeAvisoEscrito> = {
   'Na loja': 'loja',
   'Servidor da loja': 'servidor',

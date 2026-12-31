@@ -12,6 +12,7 @@ import { ehAcaoDoPacote, ehDoEnvio, podeNoPacote, TEXTOS_DO_PACOTE_NO_MISTER } f
 import { ehAcaoDosPrazos, soDoPresidenteNosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER } from './mister-acoes-prazos';
 import { ehAcaoDaConciliacao, TEXTOS_DA_CONCILIACAO_NO_MISTER } from './mister-acoes-recebiveis';
 import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
+import { ehAcaoDoSalao, QUEM_CUIDA_DO_SALAO, TEXTOS_DO_SALAO_NO_MISTER, veOSalao } from './mister-acoes-salao';
 import { ehAcaoDoAcidente, QUEM_CUIDA_DA_SAUDE, TEXTOS_DA_SAUDE_NO_MISTER, veASaude } from './mister-acoes-saude';
 import { MOTIVO_DO_PIN, motivoDoPerfil, type MotivoDaFerramenta } from './mister-motivo';
 
@@ -59,7 +60,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador' | 'aplicativos' | 'reputacao'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador' | 'aplicativos' | 'salao' | 'reputacao'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   // Tirar de venda (S5) é de quem tem uma das áreas da rota da tela.
@@ -88,6 +89,8 @@ export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, 
       ? podeNoPacote(e, def.id)
       : def.permissao === 'aplicativos'
       ? podeNosAplicativos(e, def.id)
+      : def.permissao === 'salao'
+      ? veOSalao(e)
       : def.permissao === 'reputacao'
       ? podeNaReputacao(e, def.id)
       : temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro)));
@@ -141,6 +144,8 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
     if (e.nivel !== 'presidente' || e.presa) return { erro: TEXTOS_DA_RETIRADA.soPresidente, motivo: motivoDoPerfil('o presidente') };
     if (!e.verValores) return { erro: TEXTOS_DA_RETIRADA.pedeOPin, motivo: MOTIVO_DO_PIN };
   }
+  // O salão e os treinos (ST5): de quem abre a tela. A supervisão vê e não grava, como lá.
+  if (ehAcaoDoSalao(acao) && !podeFazer(e, def)) return { erro: TEXTOS_DO_SALAO_NO_MISTER.semAcesso, motivo: motivoDoPerfil(QUEM_CUIDA_DO_SALAO) };
   if (def.soPresidente && e.nivel !== 'presidente') return { erro: TEXTOS_DAS_ACOES.dadoSoPresidente, motivo: motivoDoPerfil('o presidente') };
   if (def.soPresidente && e.presa) return { erro: TEXTOS_DAS_ACOES.dadoEmpresaInteira, motivo: motivoDoPerfil('o presidente da empresa inteira') };
   if (def.soPresidente && !e.verValores) return { erro: TEXTOS_DAS_ACOES.dadoPedePin, motivo: MOTIVO_DO_PIN };

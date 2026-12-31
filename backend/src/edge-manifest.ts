@@ -35,6 +35,7 @@ export const CLOUD_ONLY_MODULES = [
   'ComprasProntasModule', // o pedido pronto por fornecedor, o preço de cada insumo e a leitura diária da Conab (tabelas só-nuvem, mig 623)
   'LucroDoPratoModule', // Delivery › Gestão do catálogo › Lucro de cada prato: a conta, o preço novo com o PIN e a volta (tabelas só-nuvem, mig 645)
   'RegrasDoSalaoModule', // Checklist & registros › Salão: as placas da cidade, a noite de show e as cobranças que a regra não deixa (tabelas só-nuvem, mig 649)
+  'TreinoEquipeModule', // Checklist & registros › Treinos: a aula de 2 minutos, do procedimento da casa ao turno de cada pessoa (tabelas só-nuvem, mig 663)
   'LojasNosAplicativosModule', // Delivery › Gestão do catálogo › Arrumar nos aplicativos: o que está diferente do cadastro e como se arruma (tabelas só-nuvem, mig 646)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)

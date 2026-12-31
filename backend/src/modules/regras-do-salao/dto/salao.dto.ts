@@ -29,7 +29,19 @@ import { exigirDisponivel } from '../salao.comum';
 // | POST /noites/:id                    | "Guardar", em Mudar a noite      | as horas e o couvert, versao                                            |
 // | POST /noites/:id/desmarcar          | "Desmarcar", "Não teve show"     | naoTeve, versao      | sim ou não; a que a gaveta mostrou               |
 // | POST /noites/:id/na-porta           | "Escolher", em Quem conta        | pessoaId, versao     | uuid, ou nulo                                    |
-// | POST /pessoas/:id/curso             | "Guardar", em Anotar o curso     | id, dia              | uuid da tela; AAAA-MM-DD, até hoje               |
+// | POST /pessoas/:id/curso             | "Guardar", em Guardar um certificado | id, dia          | uuid da tela; AAAA-MM-DD, até hoje               |
+// |                                     |                                  | fotoRef?             | o endereço que o envio da foto devolveu          |
+// | GET  /curso                         | a aba Treinos                    | (nenhum)             |                                                  |
+// | POST /curso/ler                     | "Fotografar o certificado"       | file, lojaId         | uma foto ou um PDF, até 8 MB: só propõe o dia    |
+// | POST /pessoas/:id/avisar            | "Mandar", em Avisar              | id, texto            | uuid da tela; 5 a 600 letras                     |
+// |                                     |                                  | cursoId              | o que a tela mostrava, ou nulo                   |
+// | POST /recados                       | "Mandar a lista", "Mandar as cobranças" | id, tipo, paraId | uuid da tela; lista ou cobrancas; quem recebe |
+// |                                     |                                  | noiteId              | a noite, na lista; nulo nas cobranças            |
+// | POST /recados/:id/enviar            | "Mandar"                         | escrito              | "enviar" e o número                              |
+// | POST /sons                          | "O vizinho reclamou"             | id, hora?            | uuid da tela; HH:MM deste turno (sem ela, agora) |
+// | POST /sons/:id/baixou, /desfazer    | "Baixei o som", "Desfazer"       |                      |                                                  |
+// | POST /cobrancas/perguntar           | "Mandar", em Perguntar           | id, tipo, chave      | uuid da tela; o caso que a lista mostrou         |
+// |                                     |                                  | paraId, texto        | quem recebe; 5 a 600 letras                      |
 // | POST /cursos/:id/desfazer           | "Desfazer"                       |                      |                                                  |
 // | GET  /cobrancas                     | a aba das cobranças              | (nenhum)             |                                                  |
 // | POST /cobrancas                     | "Já resolvi", "Não era erro"     | id, tipo, chave      | uuid da tela; o caso que a lista mostrou         |
@@ -47,6 +59,9 @@ import { exigirDisponivel } from '../salao.comum';
 // |                                     |                                  | listaDaNoite?        | vespera ou dois_dias                             |
 // |                                     |                                  | baixarSom?           | 21:00, 22:00 ou 23:00                            |
 // |                                     |                                  | recolherVaranda?     | 00:30 ou 00:45                                   |
+// |                                     |                                  | avisarCobrancas?     | dia, semana ou tela                              |
+// |                                     |                                  | cursoDias?           | 60, 30 ou 15                                     |
+// |                                     |                                  | conferirEscala?      | sim ou não                                       |
 
 export function lerPelaPorta<T extends object>(Classe: new () => T, corpo: unknown): T {
   exigirDisponivel();
@@ -61,21 +76,22 @@ export function idDaRota(id: string): string {
   return cozinha.idDaRota(id);
 }
 
-const SeVier = (): PropertyDecorator => ValidateIf((_o, v) => v !== undefined);
-const SeNaoForNulo = (): PropertyDecorator => ValidateIf((_o, v) => v !== null);
-const Dia = (): PropertyDecorator => (alvo, campo) =>
+// Os da casa: a porta dos treinos (fase ST3) confere com os mesmos.
+export const SeVier = (): PropertyDecorator => ValidateIf((_o, v) => v !== undefined);
+export const SeNaoForNulo = (): PropertyDecorator => ValidateIf((_o, v) => v !== null);
+export const Dia = (): PropertyDecorator => (alvo, campo) =>
   registerDecorator({
     name: 'dia', target: alvo.constructor, propertyName: String(campo), options: { message: `${String(campo)}: um dia que existe, no formato AAAA-MM-DD.` },
     validator: { validate: (v: unknown) => typeof v === 'string' && ehDia(v) },
   });
-const Hora = (): PropertyDecorator => Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: '$property: use HH:MM.' });
-const DaTela = (): PropertyDecorator => IsUUID('loose', { message: 'id: um código novo a cada tentativa.' });
-const SimOuNao = (): PropertyDecorator => IsBoolean({ message: '$property: sim ou não.' });
-const Versao = (): PropertyDecorator => (alvo, campo) => {
+export const Hora = (): PropertyDecorator => Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: '$property: use HH:MM.' });
+export const DaTela = (): PropertyDecorator => IsUUID('loose', { message: 'id: um código novo a cada tentativa.' });
+export const SimOuNao = (): PropertyDecorator => IsBoolean({ message: '$property: sim ou não.' });
+export const Versao = (): PropertyDecorator => (alvo, campo) => {
   IsInt({ message: 'versao: a que a tela mostrou.' })(alvo, campo);
   Min(0, { message: 'versao: a que a tela mostrou.' })(alvo, campo);
 };
-const Texto = (menor: number, maior: number): PropertyDecorator => (alvo, campo) =>
+export const Texto = (menor: number, maior: number): PropertyDecorator => (alvo, campo) =>
   registerDecorator({
     name: 'texto', target: alvo.constructor, propertyName: String(campo), options: { message: `${String(campo)}: de ${menor} a ${maior} letras.` },
     validator: { validate: (v: unknown) => typeof v === 'string' && v.trim().length >= menor && v.length <= maior },
@@ -132,6 +148,27 @@ export class NaPortaDto extends DaLojaDto {
 export class CursoDto extends DaLojaDto {
   @DaTela() id!: string;
   @Dia() dia!: string;
+  @SeVier() @IsString({ message: 'fotoRef: a foto vem pelo endereço dela.' }) @MaxLength(500, { message: 'fotoRef: endereço comprido demais.' }) fotoRef?: string;
+}
+
+const O_RECADO: [number, number] = [5, 600];
+export class AvisarDoCursoDto extends DaLojaDto {
+  @DaTela() id!: string;
+  @SeNaoForNulo() @IsUUID('loose', { message: 'cursoId: o que a tela mostrava, ou nulo.' }) cursoId!: string | null;
+  @Texto(...O_RECADO) texto!: string;
+}
+export class RecadoNovoDto extends DaLojaDto {
+  @DaTela() id!: string;
+  @IsIn(['lista', 'cobrancas'], { message: 'tipo: lista ou cobrancas.' }) tipo!: 'lista' | 'cobrancas';
+  @SeNaoForNulo() @IsUUID('loose', { message: 'noiteId: a noite vem pelo id dela.' }) noiteId!: string | null;
+  @IsUUID('loose', { message: 'paraId: a pessoa vem pelo id dela.' }) paraId!: string;
+}
+export class EnviarRecadoDto extends DaLojaDto {
+  @Texto(1, 60) escrito!: string;
+}
+export class SomDto extends DaLojaDto {
+  @DaTela() id!: string;
+  @SeVier() @Hora() hora?: string;
 }
 
 export class DecisaoDto extends DaLojaDto {
@@ -141,6 +178,14 @@ export class DecisaoDto extends DaLojaDto {
   @SeNaoForNulo() @IsISO8601({ strict: true }, { message: 'ate: o instante que a lista mostrou.' }) ate!: string | null;
   @IsIn(['resolvida', 'naoera'], { message: 'situacao: "resolvida" ou "naoera".' }) situacao!: 'resolvida' | 'naoera';
   @SeVier() @Texto(3, 300) motivo?: string;
+}
+
+export class PerguntarDto extends DaLojaDto {
+  @DaTela() id!: string;
+  @IsIn([...TIPOS_DE_COBRANCA], { message: 'tipo: o que a lista mostrou.' }) tipo!: TipoDeCobranca;
+  @IsString({ message: 'chave: a que a lista mostrou.' }) @Matches(/^[\w:.-]{1,200}$/, { message: 'chave: a que a lista mostrou.' }) chave!: string;
+  @IsUUID('loose', { message: 'paraId: a pessoa vem pelo id dela.' }) paraId!: string;
+  @Texto(...O_RECADO) texto!: string;
 }
 
 /** Uma linha de "Dizer o que é", conferida à parte: o campo de fora volta com o nome. */
@@ -162,4 +207,7 @@ export class AjustesDoSalaoDto extends DaLojaDto {
   @SeVier() @IsIn(['vespera', 'dois_dias'], { message: 'listaDaNoite: vespera ou dois_dias.' }) listaDaNoite?: 'vespera' | 'dois_dias';
   @SeVier() @IsIn(['21:00', '22:00', '23:00'], { message: 'baixarSom: 21:00, 22:00 ou 23:00.' }) baixarSom?: string;
   @SeVier() @IsIn(['00:30', '00:45'], { message: 'recolherVaranda: 00:30 ou 00:45.' }) recolherVaranda?: string;
+  @SeVier() @IsIn(['dia', 'semana', 'tela'], { message: 'avisarCobrancas: dia, semana ou tela.' }) avisarCobrancas?: 'dia' | 'semana' | 'tela';
+  @SeVier() @IsIn([60, 30, 15], { message: 'cursoDias: 60, 30 ou 15.' }) cursoDias?: 60 | 30 | 15;
+  @SeVier() @SimOuNao() conferirEscala?: boolean;
 }

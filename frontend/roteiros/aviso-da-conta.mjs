@@ -4,12 +4,14 @@
 //  • Em cada largura, no Balcão, os quatro diálogos ABERTOS: o couvert sem show, a consumação mínima, a multa e os 10%.
 //  • Numa largura: a pessoa segue com o motivo ou desiste, e o corpo que vai é exatamente este; "Tem show hoje" e o motivo do pedido não se
 //    perguntam de novo; na mesa, os 10% não avisam; com show marcado, o couvert não avisa.
+//  • Em cada largura, na mesa: o preço de três e o de quatro algarismos inteiros no cartão do produto. Na comanda, a resposta que chega atrasada
+//    não desfaz o produto já escolhido em seguida.
 //  • O que não pode falhar: desligado, com a leitura recusada, num servidor da loja antigo ou com uma resposta fora do formato, as quatro telas
 //    lançam na hora, com o corpo de sempre.
 import { ate, botao, dormir, painel, PAINEIS, sumiu } from './medidas.mjs';
 import { umaLinha } from './comum.mjs';
 import { comOFoco } from './cozinha.mjs';
-import { AVISO, COMANDA, DO_AVISO, envios, deQuem, LANCAR, palco, R, servidor, tocar, VENDER, vezes } from './regras-do-salao-simulada.mjs';
+import { AVISO, COMANDA, DO_AVISO, envios, deQuem, LANCAR, NO_CARDAPIO, palco, R, segurar, servidor, tocar, VENDER, vezes } from './regras-do-salao-simulada.mjs';
 
 const SHOW = 'Hoje não tem show marcado';
 const MINIMA = 'Consumação mínima não pode ser cobrada';
@@ -184,6 +186,65 @@ export default async function roteiroDoAvisoDaConta({ nav, base, ok, foto, largu
       });
     }
   }
+
+  // ── Na mesa, o preço inteiro no cartão do produto ──
+  const CAROS = [['Barca para a mesa', 189.9], ['Festival da casa', 1234.56]].map(([nome, precoVenda], i) => ({ ...NO_CARDAPIO[0], id: `d0000000-0000-4000-8000-00000000000${i + 1}`, nome, precoVenda }));
+  /** Cada preço dos cartões: quantos há, e os que passam do cartão ou quebram a linha. */
+  const precosDosCartoes = (page) =>
+    page.evaluate(() => {
+      const fora = [];
+      let vistos = 0;
+      for (const el of document.querySelectorAll('button span')) {
+        const texto = (el.textContent ?? '').trim();
+        if (!/^R\$\s[\d.]+,\d\d$/.test(texto) || !el.getClientRects().length) continue;
+        const escrito = document.createRange();
+        escrito.selectNodeContents(el);
+        const linhas = new Set([...escrito.getClientRects()].map((r) => Math.round(r.top))).size;
+        const passa = Math.round(escrito.getBoundingClientRect().right - el.closest('button').getBoundingClientRect().right);
+        vistos++;
+        if (passa > 0 || linhas > 1) fora.push(`${texto}: ${linhas} linha(s), ${passa} px`);
+      }
+      return { vistos, fora };
+    });
+  for (const w of larguras) {
+    await parte(async () => {
+      const t = await abrirConta(w, 'mesas', servidor({ cardapio: [...NO_CARDAPIO, ...CAROS] }));
+      const { page } = t;
+      for (const { nome } of CAROS) await cartao(page, nome).waitFor();
+      const { vistos, fora } = await precosDosCartoes(page);
+      ok(vistos >= NO_CARDAPIO.length + CAROS.length, `${w}px: os ${vistos} preços na tela`);
+      ok(!fora.length, `${w}px: cada preço inteiro no cartão, numa linha${fora.length ? ` (${umaLinha(fora.join('; '), 300)})` : ''}`);
+      await cartao(page, CAROS[1].nome).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await tirar(page, w, 'precos');
+      await fim(t, `${w}px, os preços na mesa`);
+    });
+  }
+
+  // ── Na comanda, a resposta que chega atrasada não desfaz a escolha seguinte ──
+  await parte(async () => {
+    const t = await abrirConta(1280, 'comandas');
+    const { page, S } = t;
+    const { lancar, corpo } = TELAS.comandas;
+    const LER = 'GET /vendas/comandas/:id';
+    const grupo = page.getByRole('group', { name: 'Adicionar item', exact: true });
+    const [escolhido, quantos] = [grupo.locator('select').first(), grupo.locator('input[type="number"]')];
+    const soltar = segurar(S, LANCAR);
+    await lancar(page, ITEM.costela, S);
+    await ate(() => envios(S, LANCAR).length === 1);
+    await escolhido.selectOption(ITEM.minima.id);
+    await quantos.fill('3');
+    const antes = vezes(S, LER);
+    soltar();
+    ok(await ate(() => vezes(S, LER) > antes), 'a resposta do primeiro item chegou');
+    await dormir(300);
+    ok((await escolhido.inputValue()) === ITEM.minima.id && (await quantos.inputValue()) === '3', 'e o produto e a quantidade escolhidos em seguida continuam lá');
+    // sem escolha nova, a tela fica pronta para o próximo, como sempre
+    await escolhido.selectOption(ITEM.costela.id);
+    await botao(grupo, 'Adicionar').click();
+    ok(await ate(async () => (await escolhido.inputValue()) === '' && (await quantos.inputValue()) === '1'), 'o item lançado limpa a escolha dele');
+    await foi(() => envios(S, LANCAR), [corpo(ITEM.costela.id), { ...corpo(ITEM.costela.id), quantidade: 3 }], 'cada item com a sua quantidade');
+    await fim(t, 'a comanda com a resposta atrasada');
+  });
 
   // ── O Balcão: o motivo viaja com a venda ──
   await parte(async () => {
