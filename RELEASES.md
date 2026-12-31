@@ -16,12 +16,12 @@
   `integracoes-em-uso.spec.ts` confere os três; ERR-2148). A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
   `ponte-chat/package.json`.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.27)
+## Acumulado (NÃO empacotado) — próxima release (1.30.28)
 
-> O `.exe` 1.30.26 saiu em 30/12 da `origin/main` `51a3189f0` (seção abaixo, depois do #1977) e **nenhum `.zip` foi
-> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.26 já está TUDO o que está listado aqui,
-> inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
-> #1977 vai marcado "**depois do `.exe` 1.30.26**".
+> O `.exe` 1.30.27 saiu em 31/12 da `origin/main` `2607148ac` (seção abaixo, depois do #1990) e **nenhum `.zip` foi
+> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.27 já está TUDO o que está listado aqui,
+> inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
+> #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
 - **O que o Mister pode fazer sem perguntar: a pré-autorização assinada com o PIN, com limite, data para acabar e um botão de parar (fases SQ1 e SQ2
   da AG12; 31/12; mig 651, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `MISTER_AUTORIZACOES=1` no
@@ -162,8 +162,11 @@
   Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
   O atendente explica o aviso a quem perguntar (instruções `.f107`). A rodada da `.f108` (31/12, 13h) mostrou a frase no
   resumo e a explicação certa. Quem entende e responde "Entendi. Então tá, pode registrar." passa a ter o pedido registrado na hora (antes, o
-  atendente pedia a confirmação outra vez).
+  atendente pedia a confirmação outra vez) — isto entrou no #1991, **depois do `.exe` 1.30.27, só nuvem**.
   A mig 665 (só nuvem) já está aplicada e ficou sem uso.
+
+- **O atendente não diz mais uma previsão que já passou (31/12; sem migration; #1994) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do
+  merge; a loja não instala nada, nem `.zip` nem `.exe`.** Quando a hora prometida do pedido já venceu, ela não sai mais como hora que ainda vale.
 
 - **Contratos da loja, recados e pasta do advogado, e o caixa pela conversa: as fases CX3, CX4 e CX5 do Caixa dos próximos dias (31/12; mig 660, só nuvem) — depois do `.exe`
   1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `CONTRATOS_DA_LOJA=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No
@@ -2782,7 +2785,27 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.26` — gerada em 30/12/2026 às 17h19 da `origin/main` `51a3189f0` (depois do #1977), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.27` — gerada em 31/12/2026 às 14h36 da `origin/main` `2607148ac` (depois do #1990), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 231.016.053 bytes, SHA-256 `C4CD77AF0497F48EB95D167C6A913BF4007C3E5521B08D8D098A41AE79B32318`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte 0.8.2 com o Electron 45.8.2) e
+Inno 7 (720 s); entregue ao dono em `Documentos\Regem - release 1.30.27 (31-12)` (`RegemEdgeSetup-1.30.27.exe`) com o `LEIA-ME.txt`; **sem `.zip`** e
+nada publicado no console. **Por que outra:** a 1.30.26 ainda não tinha sido instalada quando a tela limpa do Atendimento e as entregas de 31/12 ficaram
+prontas. **O que leva:** tudo o que está nas seções da 1.30.26 e da 1.30.25, logo abaixo, mais o que entrou do #1979 ao #1990. No servidor da loja, isso é:
+a tela limpa do Atendimento, com a origem do pedido e o histórico do cliente (#1983); o aviso do "Pronto" no cartão da Retirada, o botão que abre a conversa
+do pedido e as sangrias no turno, com o motivo e quem autorizou (#1982); o "Aguarde o pagamento" enquanto o cliente paga no Pix (#1981); e o "pedir documento"
+na via do entregador (#1985). O resto do período é só da nuvem.
+**Migrations que rodam na loja:** 627, 628, 635, 638, 640, 652, 658 e 666 (as outras novas são só da nuvem).
+
+**INSTALADA no servidor da loja-piloto em 31/12 às 18:19:55**, com a loja fechada, de casa, por cima da 1.30.24: 8 migrations (627, 628, 635, 638,
+640, 652, 658 e 666), os 5 serviços de pé, o `/ping` na 1.30.27 com o banco, Node 24.24.0, Postgres 17.12, as 3 tarefas do Windows, a carga da nuvem
+completa às 18:21 (99.940 linhas, sem erro), o `edge_status` em `sync_ok` e a ponte do chat na 0.8.2, com o iFood e a 99 conectados. **Nenhum papel saiu
+pelas impressoras do servidor** depois da carga, pelo registro do serviço de impressão e pelas filas do Windows (a correção do ERR-2060 está nesta versão;
+a loja estava fechada desde a madrugada, então o caso com vendas recentes ainda não foi provado, e a estação do PC do delivery não foi lida). Os PCs com impressora não precisam reinstalar: a parte que imprime é a mesma da 1.30.22. **A partir desta versão, na loja:** a forma
+"Pix transferido" (Financeiro › Formas de pagamento, só o presidente) e os tipos de sangria (Financeiro › Sangrias e gastos › Tipos de sangria)
+passam a valer no caixa.
+
+## Release anterior: `1.30.26` — gerada em 30/12/2026 às 17h19 da `origin/main` `51a3189f0` (depois do #1977), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 230.525.387 bytes, SHA-256 `4434CD6BF529F9FAEA064F73A253CDD0E0D2D8C5C5637257FB0055BE3CC8728F`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte 0.8.2 com o Electron 45.8.2) e
@@ -2794,9 +2817,7 @@ da tela, sem cobrir "Receber" (#1977); o aviso na hora de lançar a conta, das r
 `node-forge` 1.5.0 (#1975).
 **Migrations que rodam na loja:** 627, 628, 635, 638, 640, 652 e 658 (a 644 e a 649 são só da nuvem).
 
-**Instalação na loja-piloto:** a fazer, com a loja fechada; o resultado entra na próxima PR que mexer neste arquivo. **Depois de instalar:** a
-forma "Pix transferido" (Financeiro › Formas de pagamento, só o presidente) e os tipos de sangria (Financeiro › Sangrias e gastos › Tipos de
-sangria) passam a valer no caixa da loja.
+**Instalação na loja-piloto:** não foi instalada em lugar nenhum; no dia seguinte, a 1.30.27 a substituiu (seção acima).
 
 ## Release anterior: `1.30.25` — gerada em 30/12/2026 às 15h34 da `origin/main` `ae546e966` (depois do #1974), **SÓ `.exe` COMPILADO**
 
