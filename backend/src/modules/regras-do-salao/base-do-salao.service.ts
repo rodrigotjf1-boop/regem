@@ -11,6 +11,8 @@ import { linhas, listaPg, type Executor, type LojaVista } from './salao.comum';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export type ListaDaNoite = 'vespera' | 'dois_dias';
+/** "Mandar o resumo" das cobranças: todo dia, toda segunda, ou só na tela. */
+export type QuandoAvisar = 'dia' | 'semana' | 'tela';
 export interface ConfigDoSalao {
   /** Nulo: ninguém contou ainda o que a loja faz. */
   respostas: Respostas | null;
@@ -22,12 +24,17 @@ export interface ConfigDoSalao {
   baixarSom: string;
   recolherVaranda: string;
   reformaEm: string | null;
+  avisarCobrancas: QuandoAvisar;
+  /** Com quantos dias o Mister avisa do curso que vai vencer. */
+  cursoDias: 60 | 30 | 15;
+  /** Dizer quando um horário da escala fica sem ninguém com o curso. */
+  conferirEscala: boolean;
   itens: { id: string; tipo: MarcaDoItem }[];
   /** 0: a loja ainda não tem linha. */
   versao: number;
 }
 export const CONFIG_DE_FABRICA: ConfigDoSalao = {
-  respostas: null, lotacao: null, fotoMeses: 3, avisarPreco: true, avisarNaComanda: true, listaDaNoite: 'vespera', baixarSom: '22:00', recolherVaranda: '00:45', reformaEm: null, itens: [], versao: 0,
+  respostas: null, lotacao: null, fotoMeses: 3, avisarPreco: true, avisarNaComanda: true, listaDaNoite: 'vespera', baixarSom: '22:00', recolherVaranda: '00:45', reformaEm: null, avisarCobrancas: 'semana', cursoDias: 60, conferirEscala: true, itens: [], versao: 0,
 };
 
 /** Uma loja com tudo o que as contas perguntam: o dia dela, o lugar, a regra de lá e o que ela contou. */
@@ -56,6 +63,9 @@ const daLinha = (l: any): ConfigDoSalao => ({
   baixarSom: l.baixarSom,
   recolherVaranda: l.recolherVaranda,
   reformaEm: l.reformaEm ?? null,
+  avisarCobrancas: l.avisarCobrancas,
+  cursoDias: Number(l.cursoDias) as ConfigDoSalao['cursoDias'],
+  conferirEscala: l.conferirEscala === true,
   itens: (Array.isArray(l.itens) ? l.itens : []).filter((x: any) => typeof x?.id === 'string' && MARCAS_DO_ITEM.includes(x?.tipo)).map((x: any) => ({ id: x.id, tipo: x.tipo })),
   versao: Number(l.versao),
 });
@@ -85,7 +95,8 @@ export class BaseDoSalaoService {
       linhas(
         await ex.execute(sql`
           select unidade_id::text as id, bebida, musica, varanda, quilo, ingresso, lotacao, foto_meses as "fotoMeses", avisar_preco as "avisarPreco", avisar_na_comanda as "avisarNaComanda",
-                 lista_da_noite as "listaDaNoite", baixar_som as "baixarSom", recolher_varanda as "recolherVaranda", to_char(reforma_em, 'YYYY-MM-DD') as "reformaEm", itens, versao
+                 lista_da_noite as "listaDaNoite", baixar_som as "baixarSom", recolher_varanda as "recolherVaranda", to_char(reforma_em, 'YYYY-MM-DD') as "reformaEm", avisar_cobrancas as "avisarCobrancas",
+                 curso_dias as "cursoDias", conferir_escala as "conferirEscala", itens, versao
             from salao_config where tenant_id = ${tenantId}::uuid and unidade_id = any(${listaPg(ids)}::uuid[])`),
       ).map((l) => [String(l.id), daLinha(l)]),
     );

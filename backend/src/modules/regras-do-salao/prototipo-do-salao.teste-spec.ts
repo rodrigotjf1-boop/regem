@@ -20,8 +20,10 @@ export interface PrototipoDoSalao {
   balcao: number[];
   semShow: number[];
   lata: { porta: number; conta: number; n: number };
+  /** As aulas de 2 minutos: `quem` é [pessoa, dia do turno, hora em que começa, quando fez]; em `perg`, a pergunta e depois a resposta certa. */
+  aulas: { id: string; nome: string; de: string; versao: string; loja: 'c' | 'n'; por: string; passos: string[]; perg: string[]; quem: [string, string, number, string][]; mandada: string }[];
   /** As contas que a página deixa conferir de fora. */
-  contas: { placas: [string, string][]; buraco: number[]; troca: [string, string]; depois: number[]; curso: [string, string, string][]; cob: [string, number, number][]; aMais: number; contas: number };
+  contas: { placas: [string, string][]; buraco: number[]; troca: [string, string]; depois: number[]; curso: [string, string, string][]; cob: [string, number, number][]; aMais: number; contas: number; aulas: [string, string, number, number][]; chega: string[][] };
 }
 
 export function doPrototipoDoSalao(): PrototipoDoSalao {
@@ -32,7 +34,7 @@ export function doPrototipoDoSalao(): PrototipoDoSalao {
   const script = cru.replace(
     marco,
     () =>
-      `${marco} window.__st = { HOJE: HOJE, PLACAS: PLACAS, PLACA: PLACA, fotoP: fotoP, GENTE: GENTE, NOITE: NOITE, faixaH: faixaH(buraco(NOITE.turnos)), COB: COB, BALCAO: BALCAO, SEMSHOW: SEMSHOW, LATA: LATA };`,
+      `${marco} window.__st = { HOJE: HOJE, PLACAS: PLACAS, PLACA: PLACA, fotoP: fotoP, GENTE: GENTE, NOITE: NOITE, faixaH: faixaH(buraco(NOITE.turnos)), COB: COB, BALCAO: BALCAO, SEMSHOW: SEMSHOW, LATA: LATA, AULAS: AULAS };`,
   );
   const elemento = (): any => {
     const e: any = {
@@ -85,6 +87,7 @@ export function doPrototipoDoSalao(): PrototipoDoSalao {
     balcao: copia(s.BALCAO),
     semShow: copia(s.SEMSHOW),
     lata: copia(s.LATA),
+    aulas: copia(s.AULAS),
     contas: copia(window.__prototipo),
   };
 }

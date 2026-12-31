@@ -6,23 +6,26 @@ import { Bloco } from '@/components/conciliacao/quadro';
 import { Falhou } from '@/components/financeiro/contas/leitura';
 import { LinhaDoQuadro, Valor } from '@/components/lucro/pecas';
 import { Carregando, DE_NOVO_MS, useTela } from '@/components/manutencao/pecas';
-import { BotaoDaLinha, Dica } from '@/components/seguranca-alimentos/pecas';
+import { BotaoDaLinha, Dica, Linha, LINHAS } from '@/components/seguranca-alimentos/pecas';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, semAcento, Situacoes, TituloLista, type Situacao } from '@/components/ui/lista';
 import { apiSalao } from '@/lib/api-regras-do-salao';
+import { fraseDoMandado } from '@/lib/curso-e-recados';
 import {
   aMaisNaTela, comSemana, DA_COBRANCA, emLista, emReais, faixaDasCobrancas, NO_QUADRO_DAS_COBRANCAS, plural, SITUACOES_DA_COBRANCA, type AbaDasCobrancas, type CobrancaNaTela,
+  type LojaNasCobrancas,
 } from '@/lib/regras-do-salao';
 import { DizerOQueE } from './dizer-o-que-e';
 import { GavetaDaCobranca } from './gaveta-da-cobranca';
 import { SemLinha } from './lista-das-placas';
-import { AFaixa, ID_DAS_COBRANCAS, SeloDaCobranca } from './pecas';
+import { MandarOQueORegemEscreve } from './mandar-o-recado';
+import { AFaixa, ID_DAS_COBRANCAS, mudouNoMeio, SeloDaCobranca } from './pecas';
 
 // SALÃO › COBRANÇAS DA CONTA: o que saiu na conta do cliente sem a regra deixar, nos últimos 30 dias. A tela mostra e explica. Quem decide é a
 // loja, e nada aqui mexe na conta de ninguém. O gerente vê os casos da loja dele, sem os valores.
 
-export function CobrancasDaConta({ lojaInicial, vez, hojeDe }: { lojaInicial: string; vez: number; hojeDe: (lojaId: string) => string }) {
+export function CobrancasDaConta({ lojaInicial, vez, treino, hojeDe }: { lojaInicial: string; vez: number; treino: boolean; hojeDe: (lojaId: string) => string }) {
   const { l, carregar, aceitar } = useTela(apiSalao.cobrancas, vez, 'Não consegui ler as contas agora. Nada mudou nelas.', DE_NOVO_MS * 5);
   if (l.tipo === 'lendo') return <Carregando texto="Lendo as contas" />;
   if (l.tipo === 'erro')
@@ -38,12 +41,26 @@ export function CobrancasDaConta({ lojaInicial, vez, hojeDe }: { lojaInicial: st
           <Falhou msg={`${l.velha} A lista é a da leitura de antes.`} tentar={carregar} />
         </Card>
       )}
-      <AsCobrancas aba={l.v} lojaInicial={lojaInicial} hojeDe={hojeDe} aoReler={carregar} aoGravar={aceitar} />
+      <AsCobrancas aba={l.v} lojaInicial={lojaInicial} treino={treino} hojeDe={hojeDe} aoReler={carregar} aoGravar={aceitar} />
     </>
   );
 }
 
-function AsCobrancas({ aba, lojaInicial, hojeDe, aoReler, aoGravar }: { aba: AbaDasCobrancas; lojaInicial: string; hojeDe: (lojaId: string) => string; aoReler: () => void; aoGravar: (aba: AbaDasCobrancas) => void }) {
+function AsCobrancas({
+  aba,
+  lojaInicial,
+  treino,
+  hojeDe,
+  aoReler,
+  aoGravar,
+}: {
+  aba: AbaDasCobrancas;
+  lojaInicial: string;
+  treino: boolean;
+  hojeDe: (lojaId: string) => string;
+  aoReler: () => void;
+  aoGravar: (aba: AbaDasCobrancas) => void;
+}) {
   const [abertaId, setAbertaId] = useState<string | null>(null);
   const [dizendo, setDizendo] = useState(false);
   const aberta = aba.cobrancas.find((c) => c.lojaId + c.id === abertaId);
@@ -81,7 +98,10 @@ function AsCobrancas({ aba, lojaInicial, hojeDe, aoReler, aoGravar }: { aba: Aba
             </ol>
           )}
         </Bloco>
-        <NaComanda aoDizer={aba.podeGravar && contaram.length > 0 ? () => setDizendo(true) : null} />
+        <div className="min-w-0 space-y-4">
+          <MandarAQuemResolve aba={aba} hojeDe={hojeDe} aoReler={aoReler} />
+          <NaComanda aoDizer={aba.podeGravar && contaram.length > 0 ? () => setDizendo(true) : null} />
+        </div>
       </div>
       <ListaDasCobrancas aba={aba} lojaInicial={lojaInicial} hojeDe={hojeDe} aoAbrir={abrir} />
       {aberta && (
@@ -91,6 +111,8 @@ function AsCobrancas({ aba, lojaInicial, hojeDe, aoReler, aoGravar }: { aba: Aba
           hoje={hojeDe(aberta.lojaId)}
           presidente={aba.presidente}
           podeGravar={aba.podeGravar}
+          equipe={aba.lojas.find((l) => l.id === aberta.lojaId)?.equipe ?? []}
+          treino={treino}
           voltarPara={ID_DAS_COBRANCAS}
           aoFechar={() => setAbertaId(null)}
           aoGravar={aoGravar}
@@ -110,6 +132,41 @@ function AsCobrancas({ aba, lojaInicial, hojeDe, aoReler, aoGravar }: { aba: Aba
         />
       )}
     </>
+  );
+}
+
+/** As cobranças para conferir, a um colega da loja. O texto vai sem os valores, e só sai depois de a pessoa ler e digitar. */
+function MandarAQuemResolve({ aba, hojeDe, aoReler }: { aba: AbaDasCobrancas; hojeDe: (lojaId: string) => string; aoReler: () => void }) {
+  const [loja, setLoja] = useState<LojaNasCobrancas | null>(null);
+  const comCasos = aba.lojas.filter((l) => l.resumo.casos > 0 && l.equipe.length > 0);
+  const variasLojas = aba.lojas.length > 1;
+  if (!aba.podeGravar || !comCasos.length) return null;
+  return (
+    <Bloco titulo="Mandar a quem resolve">
+      <ul className={LINHAS}>
+        {comCasos.map((l) => (
+          <Linha key={l.id} titulo={variasLojas ? l.nome : 'A lista do que conferir'} detalhe={l.mandadas ? fraseDoMandado(l.mandadas, hojeDe(l.id)) : `${plural(l.resumo.casos, 'caso', 'casos')}, sem os valores.`}>
+            <BotaoDaLinha rotulo={l.mandadas ? 'Mandar de novo' : 'Mandar'} de={`a lista das cobranças, ${l.nome}`} aoClicar={() => setLoja(l)} />
+          </Linha>
+        ))}
+      </ul>
+      {loja && (
+        <MandarOQueORegemEscreve
+          titulo={variasLojas ? `Mandar a lista, ${loja.nome}` : 'Mandar a lista'}
+          tipo="cobrancas"
+          lojaId={loja.id}
+          noiteId={null}
+          equipe={loja.equipe.map((p) => ({ id: p.id, nome: p.nome, apoio: p.funcao }))}
+          voltarPara={ID_DAS_COBRANCAS}
+          aoFechar={() => setLoja(null)}
+          aoMandar={() => {
+            setLoja(null);
+            aoReler();
+          }}
+          aoErro={(e) => mudouNoMeio(e, { aoFechar: () => setLoja(null), reler: aoReler })}
+        />
+      )}
+    </Bloco>
   );
 }
 

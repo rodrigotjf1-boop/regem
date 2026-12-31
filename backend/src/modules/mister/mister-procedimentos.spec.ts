@@ -33,6 +33,7 @@ import { ehAcaoDoAcidente } from './mister-acoes-saude';
 import { ehAcaoDoPacote } from './mister-acoes-pacote';
 import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { ehAcaoDosAplicativos } from './mister-acoes-aplicativos';
+import { ehAcaoDoSalao } from './mister-acoes-salao';
 import { ehAcaoDaReputacao } from './mister-acoes-reputacao';
 
 // O catálogo das propostas do Mister (F4.1): puro. O banco, o toque e a execução pelos serviços das telas estão em
@@ -57,7 +58,8 @@ describe('o catálogo das propostas do Mister', () => {
       // Caixa dos próximos dias (CX5): a anotação de uma retirada vale 1 hora, para a pessoa olhar o extrato (`mister-acoes-retirada.spec.ts`).
       // As lojas nos aplicativos (AP5): preço e foto, de PIN, 15 minutos; o resto, 10 (`mister-aplicativos.spec.ts`).
       // As avaliações e a desculpa (RC5): publicar e mandar com brinde, de PIN, 15 minutos; o resto, 10 (`mister-reputacao.spec.ts`).
-      if (ehAcaoDosPrazos(p.id) || ehAcaoDoAcidente(p.id) || ehAcaoDaFiscalizacao(p.id) || ehAcaoDoPacote(p.id) || ehAcaoDaRetirada(p.id) || ehAcaoDosAplicativos(p.id) || ehAcaoDaReputacao(p.id)) expect(p).toMatchObject({ nivel: ACOES[p.id].nivel, prazoMin: ACOES[p.id].prazoMin });
+      // Regras do salão e treino (ST5): o som, que a hora decide, vale 10 minutos; o resto, 1 hora, para a pessoa ler (`mister-salao.spec.ts`).
+      if ([ehAcaoDosPrazos, ehAcaoDoAcidente, ehAcaoDaFiscalizacao, ehAcaoDoPacote, ehAcaoDaRetirada, ehAcaoDosAplicativos, ehAcaoDaReputacao, ehAcaoDoSalao].some((ehDela) => ehDela(p.id))) expect(p).toMatchObject({ nivel: ACOES[p.id].nivel, prazoMin: ACOES[p.id].prazoMin });
       else if (p.id === 'cancelar_pedido' || p.id === 'abrir_sessao' || p.id === 'ligar_pin_falado' || p.id === 'mudar_preco' || p.id === 'mudar_horario' || p.id === 'pagar_conta' || p.id === 'criar_cupom' || p.id === 'lancar_conta' || p.id === 'classificar_banco' || p.id === 'fechar_caixa' || p.id === 'sangria' || p.id === 'pagar_entregador' || p.id === 'incluir_marcacao' || p.id === 'desconsiderar_marcacao' || p.id === 'promocao_do_produto' || p.id === 'repetir_campanha' || p.id === 'confirmar_notas' || p.id === 'nao_conheco_nota' || p.id === 'corrigir_fiscal' || p.id === 'corrigir_confirmados' || p.id === 'aceitar_diferenca' || p.id === 'fechar_conciliacao') expect(p).toMatchObject({ nivel: 'pin', prazoMin: 15, tipoDoAviso: null });
       // Vencimentos (V2): o papel lido pela foto vale 72 horas — a pessoa confere a data com o papel na mão. A certidão e o relatório do Banco Central (G3), também.
       // Fiscal do restaurante: a mensagem ao contador espera o dia inteiro — a pessoa lê com calma antes de mandar.
@@ -75,6 +77,9 @@ describe('o catálogo das propostas do Mister', () => {
     expect(TEXTOS_DA_PROPOSTA.autorizada('consultar_nota')).toBe('Autorizado. Consultando a SEFAZ…');
     expect(TEXTOS_DA_PROPOSTA.autorizada('mandar_ao_contador')).toBe('Mandando…');
     expect(TEXTOS_DA_PROPOSTA.autorizada('anotar_retirada')).toBe(TEXTOS_DA_RETIRADA.comecou);
+    expect((['salao_na_porta', 'salao_som', 'salao_som_baixou', 'salao_perguntar', 'aula_mandar'] as const).map((a) => TEXTOS_DA_PROPOSTA.autorizada(a))).toEqual([
+      'Anotando agora…', 'Anotando agora…', 'Anotando agora…', 'Mandando a pergunta agora…', 'Mandando a aula agora…',
+    ]);
     expect(Object.keys(DA_COZINHA).map((a) => TEXTOS_DA_PROPOSTA.autorizada(a as any))).toEqual([
       'Anotando agora…', 'Anotando agora…', 'Pedindo agora…', 'Mandando agora…', 'Mudando agora…', 'Tirando de venda agora…',
     ]);

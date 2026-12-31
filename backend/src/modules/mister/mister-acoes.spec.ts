@@ -126,6 +126,12 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'afastamento_anotar',
       // Caixa dos próximos dias, fase CX5 (31/12): só o presidente, e só anota o que já saiu do banco. Recado de contrato não é ação: sai com "enviar" e o número.
       'anotar_retirada',
+      // As regras do salão e o treino da equipe, fase ST5 (31/12): nenhuma pede o PIN. A lista da noite e o resumo das cobranças não são ações: saem com "enviar" e o número.
+      'salao_na_porta',
+      'salao_som',
+      'salao_som_baixou',
+      'salao_perguntar',
+      'aula_mandar',
       // A loja certa em todos os aplicativos, fase AP5 (30/12): preço e foto são do presidente, com o PIN.
       'aplicativo_arrumar',
       'aplicativo_acertar',
@@ -139,6 +145,9 @@ describe('Mister · ações — o catálogo e os canais', () => {
     for (const a of ['resposta_publicar', 'desculpa_com_brinde'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'reputacao', prazoMin: 15 });
     for (const a of ['desculpa_sem_brinde', 'motivo_decidir'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'reputacao', prazoMin: 10 });
     expect(ACOES.anotar_retirada).toMatchObject({ id: 'anotar_retirada', nivel: 'botao', permissao: 'financeiro', prazoMin: 60, soPresidente: true, pedeVerValores: true });
+    for (const a of ['salao_na_porta', 'salao_perguntar', 'aula_mandar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'salao', prazoMin: 60 });
+    // A hora é o que se anota: quem toca muito depois anotaria a hora errada.
+    for (const a of ['salao_som', 'salao_som_baixou'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'salao', prazoMin: 10 });
     expect(ACOES.aplicativo_acertar).toMatchObject({ id: 'aplicativo_acertar', nivel: 'pin', permissao: 'aplicativos', prazoMin: 15 });
     for (const a of ['aplicativo_arrumar', 'cancelamento_anotar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'aplicativos', prazoMin: 10 });
     for (const a of ['pacote_mandar', 'pacote_corrigir'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'pacote_contador', prazoMin: 15 });

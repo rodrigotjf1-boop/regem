@@ -175,6 +175,9 @@ import { MisterCentralService } from './mister-central.service';
 import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
 import { contratoPodeIrA, semOsDoContrato, TIPOS_DOS_CONTRATOS } from './mister-avisos-contratos';
 import { situacoesDosContratosNaVolta } from './mister-avisos-contratos.leitura';
+import { SalaoParaAvisarService } from '../treino-equipe/salao-para-avisar.service';
+import { ehAvisoDoSalao, salaoPodeIrA, TIPOS_DO_SALAO } from './mister-avisos-salao';
+import { situacoesDoSalaoNaVolta } from './mister-avisos-salao.leitura';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
 import { TEXTOS_DO_PAPEL } from './mister-leitor';
@@ -490,6 +493,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly dosContratos?: ContratosParaAvisarService,
     // Avaliações e quem teve problema (RC5): a resposta que falta, o motivo que se repete, a desculpa, o limite e a semana. Sem ele, ou desligado, nada.
     @Optional() private readonly daReputacao?: MisterReputacaoAvisosService,
+    // Regras do salão e treino da equipe (ST5): a noite, as cobranças, o som, o curso e a aula esperando. Sem ele, ou desligado, nada.
+    @Optional() private readonly doSalao?: SalaoParaAvisarService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -696,6 +701,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!caixaPodeIrA(a, v!.nivel)) return false;
     // Contratos da loja (CX5): o aluguel, o seguro e o que tem valor, também; o resto, o gerente da loja lê.
     if (!contratoPodeIrA(a, v!.nivel)) return false;
+    // Regras do salão e treino da equipe (ST5): ao gerente, só com Checklist & registros no perfil de agora.
+    if (ehAvisoDoSalao(a.tipo) && !salaoPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
     // Campanhas com teto (CV1): o teto, também.
     if (!campanhasPodeIrA(a, v!.nivel)) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
@@ -1232,6 +1239,9 @@ export class MisterAvisosService implements OnModuleInit {
     //      aviso do papel se cala. Só com `CONTRATOS_DA_LOJA` ligada; a leitura que falha não fecha o que está aberto.
     const dosContratos = await situacoesDosContratosNaVolta(this.db, this.dosContratos, (t, tipo) => this.comOAvisoLigado(t, tipo), soEmpresas, agora);
     fora.push(...dosContratos.situacoes, ...semOsDoContrato(await this.vencimentosNasSituacoes(so, agora), dosContratos.falam));
+    // 18z) Regras do salão e treino da equipe (ST5; protótipo `regem-salao-e-treino.html`): a noite de show, as contas para conferir, o som, o curso e a aula que
+    //      ninguém leu. Só com `REGRAS_DO_SALAO` ligada, e a aula, com `TREINO_DA_EQUIPE`; a leitura que falha não fecha nada.
+    fora.push(...(await situacoesDoSalaoNaVolta(this.db, this.doSalao, (t, tipo) => this.comOAvisoLigado(t, tipo), soEmpresas, agora)));
     // 18a) Quando o fiscal chega (QF1 e QF2; protótipo `regem-quando-o-fiscal-chega.html`): a visita aberta na loja, a decisão que não chegou e, sem o leitor, o papel que
     //      espera o presidente. Só com `FISCALIZACAO` ligada; o último dia seguro do papel é o aviso acima.
     fora.push(...(await situacoesDaFiscalizacao(this.db, so, agora)));
@@ -2737,6 +2747,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DO_CAIXA,
         // Contratos da loja (CX5): também — o aluguel e o seguro são só dele.
         ...TIPOS_DOS_CONTRATOS,
+        // Regras do salão e treino da equipe (ST5): também — têm a régua da tela, e trazem o nome de colegas.
+        ...TIPOS_DO_SALAO,
         // Campanhas com teto (CV1): também — o teto é só dele.
         ...TIPOS_DAS_CAMPANHAS,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
@@ -2885,6 +2897,7 @@ export class MisterAvisosService implements OnModuleInit {
       agendaPodeIrA(a, l.nivel) &&
       caixaPodeIrA(a, l.nivel) &&
       contratoPodeIrA(a, l.nivel) &&
+      salaoPodeIrA(a, l) &&
       campanhasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);

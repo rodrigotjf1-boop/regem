@@ -148,6 +148,8 @@ import { MisterFiscalizacaoService } from './mister-fiscalizacao.service';
 import { BOTOES_DO_PACOTE, ehAcaoDoPacote, perguntaDoPacote, TEXTOS_DO_PACOTE_NO_MISTER, type ParametrosDoPacote } from './mister-acoes-pacote';
 import { MisterPacoteService, recusaDoPacote } from './mister-pacote.service';
 import { BOTOES_DA_RETIRADA, ehAcaoDaRetirada, perguntaDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
+import { BOTOES_DO_SALAO, ehAcaoDoSalao, ehDosTreinos, perguntaDoSalao, TEXTOS_DO_SALAO_NO_MISTER } from './mister-acoes-salao';
+import { MisterSalaoService } from './mister-salao.service';
 import { MisterPrevisaoDoCaixaService } from './mister-previsao-do-caixa.service';
 import { chaveDaMudanca, fraseDaVoltaDoPreco, gravacoesDoPreco, servicoDoPreco } from './mister-lucro-preco';
 import { BOTOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, perguntaDosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER, type ParametrosDosAplicativos } from './mister-acoes-aplicativos';
@@ -289,6 +291,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly previsaoDoCaixa?: MisterPrevisaoDoCaixaService,
     // As avaliações com resposta e quem teve problema, fase RC5: publicar, mandar e decidir, pelos MESMOS serviços das telas.
     @Optional() private readonly reputacao?: MisterReputacaoService,
+    // Regras do salão e treino da equipe (ST5): o que vai na mensagem e o que se grava depois do toque, pelos serviços das telas.
+    @Optional() private readonly salao?: MisterSalaoService,
   ) {}
 
   onModuleInit(): void {
@@ -336,6 +340,8 @@ export class MisterAcoesService implements OnModuleInit {
         if (ehAcaoDoPacote(en.acao)) return recusaDoPacote(pronta);
         // A retirada de um sócio (CX5): o motivo basta. O pedido da ação (C6b) levaria ao gerente o valor e o nome que o extrato mostra só ao presidente.
         if (ehAcaoDaRetirada(en.acao)) return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
+        // O salão e os treinos (ST5): são da loja e do turno de quem está lá. O pedido ao presidente (C6b) não vai.
+        if (ehAcaoDoSalao(en.acao)) return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
         // As lojas nos aplicativos (AP5): igual. O pedido da ação (C6b) levaria ao gerente o preço que ele não vê: ele pede pela tela.
         if (ehAcaoDosAplicativos(en.acao)) return recusaDosAplicativos(pronta);
         // As avaliações e a desculpa (RC5): igual. A desculpa que é do presidente, o gerente pede pela tela, onde o presidente vê o caso inteiro.
@@ -362,8 +368,9 @@ export class MisterAcoesService implements OnModuleInit {
       // As dos dados da loja, igual: ela traz o nome de quem pediu. As dos prazos da equipe também não: a fala pode contar da saúde de alguém, e o resumo
       // do recado é o recado inteiro. As da manutenção são de um aparelho e de um dia só. As do fiscal podem trazer o nome dele, ou o que alguém acha dele.
       // As do pacote, igual: a fala traz o que se responde ao escritório, ou por que alguém ficou fora. E a da retirada, que traz quanto cada sócio tirou.
+      // As do salão e a da aula: a fala traz o nome de um colega, ou do vizinho que reclamou.
       // As dos aplicativos são de uma loja fechada, de um preço ou de um pedido só, e a fala pode trazer o nome do cliente que cancelou.
-      const dePessoa = ehAcaoDosPrazos(acao) || ehAcaoDaSaude(acao) || ehAcaoDoPacote(acao) || ehAcaoDaFiscalizacao(acao) || ehAcaoDaRetirada(acao);
+      const dePessoa = ehAcaoDosPrazos(acao) || ehAcaoDaSaude(acao) || ehAcaoDoPacote(acao) || ehAcaoDaFiscalizacao(acao) || ehAcaoDaRetirada(acao) || ehAcaoDoSalao(acao);
       // Nem a fala que conta que alguém se machucou, ou que fala do fiscal, seja qual for a ação que ela pediu.
       const dita = origemDe(en.__origem).falas[0];
       const fala = ehAcaoDoGoverno(acao) || ehAcaoDaCozinha(acao) || ehAcaoDosDados(acao) || dePessoa || ehAcaoDaManutencao(acao) || ehAcaoDosAplicativos(acao) || ehAcaoDaReputacao(acao) || contaAcidente(dita) || contaDoFiscal(dita) ? undefined : dita;
@@ -387,7 +394,7 @@ export class MisterAcoesService implements OnModuleInit {
     } catch (err: any) {
       if (semTabela(err)) return recusa('As ações do Mister ainda não estão disponíveis neste servidor.');
       // O erro do banco pode trazer o que ia ser gravado: nas dos dados da loja, o nome e o telefone de alguém; nas da saúde, quem se machucou; nas do fiscal, o nome dele; na da retirada, o do sócio.
-      if (ehAcaoDosDados(en.acao) || ehAcaoDaSaude(en.acao) || ehAcaoDaFiscalizacao(en.acao) || ehAcaoDaManutencao(en.acao) || ehAcaoDoPacote(en.acao) || ehAcaoDaRetirada(en.acao) || ehAcaoDosAplicativos(en.acao) || ehAcaoDaReputacao(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
+      if (ehAcaoDosDados(en.acao) || ehAcaoDaSaude(en.acao) || ehAcaoDaFiscalizacao(en.acao) || ehAcaoDaManutencao(en.acao) || ehAcaoDoPacote(en.acao) || ehAcaoDaRetirada(en.acao) || ehAcaoDoSalao(en.acao) || ehAcaoDosAplicativos(en.acao) || ehAcaoDaReputacao(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
       else this.logger.error(`a ação não foi proposta: ${String(err?.message ?? err).slice(0, 300)}`, err?.stack);
       return recusa('Não consegui preparar a ação agora.');
     }
@@ -415,7 +422,7 @@ export class MisterAcoesService implements OnModuleInit {
       // A de PIN vai pelo link, que também sai pela conexão por QR Code (escrito na mensagem).
       if (def.nivel === 'botao' && this.numero && (await this.numero.ler()).provedor === 'evolution')
         return {
-          erro: ehAcaoDaCozinha(def.id) ? TEXTOS_DA_COZINHA_NO_MISTER.semBotao(def.id) : ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoDaManutencao(def.id) ? TEXTOS_DA_MANUTENCAO_NO_MISTER.semBotao : ehAcaoDaSaude(def.id) ? TEXTOS_DA_SAUDE_NO_MISTER.semBotao : ehAcaoDaFiscalizacao(def.id) ? TEXTOS_DA_FISCALIZACAO_NO_MISTER.semBotao : ehAcaoDoPacote(def.id) ? TEXTOS_DO_PACOTE_NO_MISTER.semBotao(def.id) : ehAcaoDaRetirada(def.id) ? TEXTOS_DA_RETIRADA.semBotao : ehAcaoDosAplicativos(def.id) ? TEXTOS_DOS_APLICATIVOS_NO_MISTER.semBotao(def.id) : ehAcaoDaReputacao(def.id) ? TEXTOS_DA_REPUTACAO_NO_MISTER.semBotao(def.id) : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
+          erro: ehAcaoDaCozinha(def.id) ? TEXTOS_DA_COZINHA_NO_MISTER.semBotao(def.id) : ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoDaManutencao(def.id) ? TEXTOS_DA_MANUTENCAO_NO_MISTER.semBotao : ehAcaoDaSaude(def.id) ? TEXTOS_DA_SAUDE_NO_MISTER.semBotao : ehAcaoDaFiscalizacao(def.id) ? TEXTOS_DA_FISCALIZACAO_NO_MISTER.semBotao : ehAcaoDoPacote(def.id) ? TEXTOS_DO_PACOTE_NO_MISTER.semBotao(def.id) : ehAcaoDaRetirada(def.id) ? TEXTOS_DA_RETIRADA.semBotao : ehAcaoDoSalao(def.id) ? TEXTOS_DO_SALAO_NO_MISTER.semBotao : ehAcaoDosAplicativos(def.id) ? TEXTOS_DOS_APLICATIVOS_NO_MISTER.semBotao(def.id) : ehAcaoDaReputacao(def.id) ? TEXTOS_DA_REPUTACAO_NO_MISTER.semBotao(def.id) : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
           motivo: MOTIVO_DO_QR,
         };
       if (ehAcaoDosPrazos(c.parametros.acao)) {
@@ -435,6 +442,13 @@ export class MisterAcoesService implements OnModuleInit {
         const r = await this.previsaoDoCaixa.preparar(e, en, origemDe(en.__origem).falas);
         if ('erro' in r) return r;
         return { acao: c.parametros.acao, def, unidadeId: null, parametros: { ...r.parametros, colaboradorId: e.colaboradorId, nivel: e.nivel }, resumo: r.resumo, alvo: r.alvo };
+      }
+      if (ehAcaoDoSalao(c.parametros.acao)) {
+        // Regras do salão e treino da equipe (ST5): a noite, o som, a cobrança ou a aula como a tela os mostra AGORA. A loja é a da conversa, conferida lá.
+        if (!this.salao) return recusa(ehDosTreinos(c.parametros.acao) ? TEXTOS_DO_SALAO_NO_MISTER.treinosIndisponivel : TEXTOS_DO_SALAO_NO_MISTER.salaoIndisponivel);
+        const r = await this.salao.preparar(e, c.parametros.acao, en, loja);
+        if ('erro' in r) return r;
+        return { acao: c.parametros.acao, def, unidadeId: r.unidadeId, parametros: { ...r.parametros, colaboradorId: e.colaboradorId, nivel: e.nivel }, resumo: r.resumo, alvo: `${r.alvo}:${r.unidadeId}` };
       }
       if (ehAcaoDaSaude(c.parametros.acao)) {
         // Saúde e segurança (SS4): a pessoa, a ficha ou a tarefa como a tela as mostra AGORA. O que ela contou fica na proposta só até o toque, e à IA volta o
@@ -2238,6 +2252,8 @@ export class MisterAcoesService implements OnModuleInit {
           ? { texto: perguntaDoPacote(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DO_PACOTE[acao]) }
         : ehAcaoDaRetirada(acao)
           ? { texto: perguntaDaRetirada(resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DA_RETIRADA) }
+        : ehAcaoDoSalao(acao)
+          ? { texto: perguntaDoSalao(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DO_SALAO[acao]) }
         : ehAcaoDosAplicativos(acao)
           ? { texto: perguntaDosAplicativos(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DOS_APLICATIVOS[acao]) }
         : ehAcaoDaReputacao(acao)
@@ -3014,6 +3030,7 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDaFiscalizacao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DA_FISCALIZACAO_NO_MISTER.perdeuOAcesso };
     if (ehAcaoDaManutencao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DA_MANUTENCAO_NO_MISTER.semAcesso };
     if (ehAcaoDoPacote(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DO_PACOTE_NO_MISTER.perdeuOAcesso };
+    if (ehAcaoDoSalao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DO_SALAO_NO_MISTER.perdeuOAcesso };
     if (ehAcaoDosAplicativos(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DOS_APLICATIVOS_NO_MISTER.perdeuOAcesso };
     if (ehAcaoDaReputacao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DA_REPUTACAO_NO_MISTER.perdeuOAcesso };
     if (!e || !podeFazer(e, def)) return { feita: false, texto: `o seu perfil no Regem não permite mais ${def.nome}. Nada foi feito.` };
@@ -3107,6 +3124,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDaRetirada(parametros.acao)) {
       if (!this.previsaoDoCaixa) return { feita: false, texto: TEXTOS_DA_RETIRADA.desligado };
       return this.previsaoDoCaixa.executar(p, e);
+    }
+    // Regras do salão e treino da equipe (ST5): o que a mensagem mostrou, pelo serviço da tela.
+    if (ehAcaoDoSalao(parametros.acao)) {
+      if (!this.salao) return { feita: false, texto: TEXTOS_DO_SALAO_NO_MISTER.desligado };
+      return this.salao.executar(p, e);
     }
     // As lojas nos aplicativos (AP5): o que a mensagem mostrou, pelo serviço da tela. Com `esperar`, o aplicativo ainda não mostrou a mudança.
     if (ehAcaoDosAplicativos(parametros.acao)) {

@@ -122,6 +122,8 @@ import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { Caixa90DiasModule } from '../caixa-90-dias/caixa-90-dias.module';
 import { ContratosDaLojaModule } from '../contratos-da-loja/contratos-da-loja.module';
+import { TreinoEquipeModule } from '../treino-equipe/treino-equipe.module';
+import { MisterSalaoService } from './mister-salao.service';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
 import { ComprasProntasModule } from '../compras-prontas/compras-prontas.module';
 import { LucroDoPratoModule } from '../lucro-do-prato/lucro-do-prato.module';
@@ -190,6 +192,8 @@ import { MisterModule } from './mister.module';
     Caixa90DiasModule,
     // Contratos da loja, fase CX5: os avisos das datas, a consulta e o recado com "enviar" e o número, pelos MESMOS serviços da tela. Só da nuvem, como este.
     ContratosDaLojaModule,
+    // Regras do salão e treino da equipe, fase ST5: os fatos dos avisos, pelas mesmas contas das telas. Só da nuvem, como este.
+    TreinoEquipeModule,
     // Manutenção preventiva, fase M1: o que chegou à hora, pela mesma conta da tela. A área é dos dois lados; quem avisa é só daqui (V42).
     ManutencaoModule,
     // Compras e fornecedores, fase F5: a consulta, a mensagem ao fornecedor e os avisos, pelos MESMOS serviços das telas. Só da nuvem, como este.
@@ -321,6 +325,8 @@ import { MisterModule } from './mister.module';
     MisterContratosService,
     // Caixa dos próximos dias, fase CX5: a consulta e a anotação do que foi uma retirada de sócio. O módulo da área, igual.
     MisterPrevisaoDoCaixaService,
+    // Regras do salão e treino da equipe, fase ST5: as consultas, a lista da noite com o "enviar" digitado, a aula e o que se anota. As áreas são achadas na hora.
+    MisterSalaoService,
     // E o toque nos avisos dela: a pergunta da queda de luz e a visita da distribuidora.
     MisterManutencaoAvisosService,
     // Pacote do contador, fase P5: a consulta e as ações, os botões dos avisos e os avisos. O módulo dele é só da nuvem e é achado na hora.

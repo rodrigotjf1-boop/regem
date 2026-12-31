@@ -422,8 +422,8 @@ export const getToken = () => null; export const getUnidadeAtual = () => 'loja-d
   const menu = ler(join(front, 'components', 'app-shell', 'shell.tsx'));
   assert.match(ler(join(modulos, 'modulo', 'modulo.service.ts')), /out\.seguranca_alimentos = true/, 'o servidor manda a chave');
   const paginaDasPartes = ler(join(front, 'app', 'docs', 'page.tsx'));
-  assert.match(paginaDasPartes, /key: 'equipe'[^}]*chave: 'seguranca_alimentos'/, 'a aba espera a chave do servidor');
-  assert.match(paginaDasPartes, /LIGADAS\.filter\(\(p\) => m\?\.\[p\.chave\] === true\)/, 'e só aparece com a chave ligada');
+  assert.match(paginaDasPartes, /key: 'equipe'[^}]*chaves: \['seguranca_alimentos'\]/, 'a aba espera a chave do servidor');
+  assert.match(paginaDasPartes, /LIGADAS\.filter\(\(p\) => p\.chaves\.some\(ligada\)\)/, 'e só aparece com a chave ligada');
   // V65: cada caminho de menu escrito nos textos, da tela e do servidor, existe com esse nome.
   const noMenu = (nome) => menu.includes(`label: '${nome}'`);
   const emCadastros = (titulo) => menu.includes("'Cadastros'") && ler(join(front, 'components', 'cadastros', 'build-secoes.ts')).includes(`titulo: '${titulo}'`);

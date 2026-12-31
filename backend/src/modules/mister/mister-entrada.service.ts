@@ -127,7 +127,7 @@ export function decididaPorQuemPediu(procedimento: unknown): boolean {
 }
 
 /** As partes do Regem que mostram uma mensagem e esperam a pessoa digitar "enviar" e o número. */
-type QuemTrataOEnviar = 'saude' | 'contratos' | 'lucro' | 'manutencao' | 'compras';
+type QuemTrataOEnviar = 'saude' | 'contratos' | 'salao' | 'lucro' | 'manutencao' | 'compras';
 
 /** M3a (versão 3 do protótipo): a foto ou o documento que chegou na conversa. O arquivo se baixa pelo `id` da Meta. */
 export interface MidiaDoMister {
@@ -341,19 +341,19 @@ export class MisterEntradaService {
 
   /**
    * Quem trata o "enviar 4" que a pessoa DIGITOU depois de ver uma mensagem: a saúde e segurança (o pedido à clínica, fase SS4), os contratos (o recado,
-   * CX5), as taxas (a pergunta à operadora do vale, fase LP5), a manutenção (o pedido de orçamento, fase M4) e as compras (fase F5). Cada uma devolve se a
-   * frase era resposta a ela; de nenhuma, ela segue como pergunta. A saúde e os contratos vêm antes: cada um só responde quando a última mensagem que pediu
-   * esta frase foi a dele. As taxas, a manutenção e as compras numeram na mesma fila: as duas primeiras respondem antes, cada uma só pelo que é dela, e são
+   * CX5), o salão (a lista da noite, ST5), as taxas (a pergunta à operadora do vale, fase LP5), a manutenção (o pedido de orçamento, fase M4) e as compras (fase F5). Cada uma devolve se a
+   * frase era resposta a ela; de nenhuma, ela segue como pergunta. A saúde, os contratos e o salão vêm antes: cada um só responde quando a última mensagem que
+   * pediu esta frase foi a dele. As taxas, a manutenção e as compras numeram na mesma fila: as duas primeiras respondem antes, cada uma só pelo que é dela, e são
    * quem diz quando os números são de mais de uma.
    */
-  private readonly enviar: Record<QuemTrataOEnviar, ((texto: string, quem: QuemTocou) => Promise<boolean>) | null> = { saude: null, contratos: null, lucro: null, manutencao: null, compras: null };
+  private readonly enviar: Record<QuemTrataOEnviar, ((texto: string, quem: QuemTocou) => Promise<boolean>) | null> = { saude: null, contratos: null, salao: null, lucro: null, manutencao: null, compras: null };
   registrarEnviar(deQuem: QuemTrataOEnviar, tratar: (texto: string, quem: QuemTocou) => Promise<boolean>): void {
     this.enviar[deQuem] = tratar;
   }
   /** Só a frase sozinha chega a quem trata: "pode mandar o 4", o áudio e o texto encaminhado são conversa. */
   private async enviou(texto: string, quem: QuemTocou): Promise<boolean> {
     if (!lerEnviar(texto)) return false;
-    for (const tratar of [this.enviar.saude, this.enviar.contratos, this.enviar.lucro, this.enviar.manutencao, this.enviar.compras]) {
+    for (const tratar of [this.enviar.saude, this.enviar.contratos, this.enviar.salao, this.enviar.lucro, this.enviar.manutencao, this.enviar.compras]) {
       try {
         if (tratar && (await tratar(texto, quem))) return true;
       } catch (err: any) {

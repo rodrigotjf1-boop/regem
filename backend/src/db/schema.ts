@@ -5810,6 +5810,9 @@ export const salaoConfig = pgTable('salao_config', {
   recolherVaranda: text('recolher_varanda').notNull().default('00:45'),
   reformaEm: date('reforma_em'),
   itens: jsonb('itens').notNull().default([]), // [{ id, tipo: couvert | minima | multa | nada }]
+  avisarCobrancas: text('avisar_cobrancas').notNull().default('semana'), // dia | semana | tela (mig 663)
+  cursoDias: smallint('curso_dias').notNull().default(60), // 60 | 30 | 15
+  conferirEscala: boolean('conferir_escala').notNull().default(true),
   versao: integer('versao').notNull().default(1),
   mudadoPor: uuid('mudado_por'),
   mudadoPorNome: text('mudado_por_nome'),
@@ -5877,6 +5880,7 @@ export const salaoCurso = pgTable('salao_curso', {
     .notNull()
     .references(() => colaborador.id, { onDelete: 'cascade' }),
   dia: date('dia').notNull(), // vale 12 meses
+  fotoRef: text('foto_ref'), // o certificado (mig 663)
   por: uuid('por'),
   porNome: text('por_nome'),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
@@ -6338,3 +6342,128 @@ export const contratoLojaPin = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
+
+// ===== O treino da equipe (mig 663, só nuvem) =====
+// Protótipo `mockups/regem-salao-e-treino.html`, fases ST3 a ST5.
+export const treinoConfig = pgTable('treino_config', {
+  unidadeId: uuid('unidade_id')
+    .primaryKey()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  porSemana: smallint('por_semana').notNull().default(2), // 1 a 3 aulas por pessoa
+  porErro: smallint('por_erro').notNull().default(5), // 3 | 5 | 8 erros iguais no mês
+  versao: integer('versao').notNull().default(1),
+  mudadoPor: uuid('mudado_por'),
+  mudadoPorNome: text('mudado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const treinoAula = pgTable('treino_aula', {
+  id: uuid('id').primaryKey(), // nasce na tela, ou sai do motivo quando é a rotina que propõe
+  ordem: bigint('ordem', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  origem: text('origem').notNull(), // cozinha | documento | guia
+  procedimentoId: text('procedimento_id').notNull(),
+  procedimento: text('procedimento').notNull(),
+  procedimentoMarca: text('procedimento_marca').notNull(),
+  versaoEm: timestamp('versao_em', { withTimezone: true }).notNull(),
+  motivo: text('motivo').notNull(), // gente | erro | pedido
+  erro: text('erro'), // taxa_no_balcao | sem_pedir | comanda_perdida | faltou_item
+  erroQuantos: integer('erro_quantos'),
+  funcoes: uuid('funcoes').array().notNull().default(sql`'{}'`), // vazio: a equipe toda
+  novos: boolean('novos').notNull().default(true),
+  // O texto entra inteiro ou não entra: sem ele, a aula é só a proposta.
+  nome: text('nome'),
+  passos: text('passos').array(),
+  passoCerto: smallint('passo_certo'),
+  pergunta: text('pergunta'),
+  certa: text('certa'),
+  erradas: text('erradas').array(),
+  escritaPor: text('escrita_por'), // ia | pessoa
+  iaEscrevendo: boolean('ia_escrevendo').notNull().default(false),
+  iaEm: timestamp('ia_em', { withTimezone: true }),
+  iaTentativas: smallint('ia_tentativas').notNull().default(0),
+  versao: integer('versao').notNull().default(1),
+  criadaPor: uuid('criada_por'),
+  criadaPorNome: text('criada_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  mandadaEm: timestamp('mandada_em', { withTimezone: true }),
+  mandadaPor: uuid('mandada_por'),
+  mandadaPorNome: text('mandada_por_nome'),
+  apagadaEm: timestamp('apagada_em', { withTimezone: true }),
+  apagadaPor: uuid('apagada_por'),
+  apagadaPorNome: text('apagada_por_nome'),
+});
+
+// Quem recebe e quando fez. Quem errou a pergunta não é guardado em lugar nenhum.
+export const treinoQuem = pgTable(
+  'treino_quem',
+  {
+    aulaId: uuid('aula_id')
+      .notNull()
+      .references(() => treinoAula.id, { onDelete: 'cascade' }),
+    colaboradorId: uuid('colaborador_id')
+      .notNull()
+      .references(() => colaborador.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    novaDesde: date('nova_desde'),
+    feitoEm: timestamp('feito_em', { withTimezone: true }),
+    lembradoEm: timestamp('lembrado_em', { withTimezone: true }),
+    criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.aulaId, t.colaboradorId] }) }),
+);
+
+export const salaoSom = pgTable('salao_som', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  reclamouEm: timestamp('reclamou_em', { withTimezone: true }).notNull(),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  baixouEm: timestamp('baixou_em', { withTimezone: true }),
+  baixouPor: uuid('baixou_por'),
+  baixouPorNome: text('baixou_por_nome'),
+  desfeitoEm: timestamp('desfeito_em', { withTimezone: true }),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const salaoRecado = pgTable('salao_recado', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  numero: integer('numero').notNull(), // da empresa, pelo contador das compras
+  tipo: text('tipo').notNull(), // lista | cobrancas | pergunta | curso
+  sobre: text('sobre').notNull(),
+  paraId: uuid('para_id')
+    .notNull()
+    .references(() => colaborador.id, { onDelete: 'cascade' }),
+  texto: text('texto').notNull(),
+  marca: text('marca').notNull(),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  mandadoEm: timestamp('mandado_em', { withTimezone: true }),
+  mandadoPor: uuid('mandado_por'),
+  mandadoPorNome: text('mandado_por_nome'),
+  vistoEm: timestamp('visto_em', { withTimezone: true }),
+});

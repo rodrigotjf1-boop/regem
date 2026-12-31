@@ -318,6 +318,11 @@ describe('Mister — o que o modelo recebe', () => {
       'recado_do_contrato',
       // Caixa dos próximos dias, fase CX5 (31/12): só vai à IA com `CAIXA_90_DIAS=1`.
       'previsao_do_caixa',
+      // As regras do salão e o treino da equipe, fase ST5 (31/12): só vão à IA com `REGRAS_DO_SALAO=1` e com `TREINO_DA_EQUIPE=1`.
+      'salao_da_loja',
+      'recado_do_salao',
+      'treinos_da_equipe',
+      'preparar_aula',
       // Pacote do contador, fase P5 (30/12): só vai à IA com `PACOTE_DO_CONTADOR=1`.
       'pacote_do_contador',
       // Lucro de cada prato, taxas e contas de consumo, fase LP5 (31/12): só vão à IA com `LUCRO_DO_PRATO=1`.
@@ -394,6 +399,9 @@ describe('Mister — o que o modelo recebe', () => {
     // CX5: os contratos e o caixa só se leem; o recado nasce ao ser mostrado, e vai um de cada vez.
     for (const n of ['contratos_da_loja', 'previsao_do_caixa']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
     expect([ehConsulta('recado_do_contrato'), podeRodarJunto('recado_do_contrato')]).toEqual([false, false]);
+    // ST5: o salão e os treinos se leem; o recado nasce ao ser mostrado, e a aula nasce ao ser escrita.
+    for (const n of ['salao_da_loja', 'treinos_da_equipe']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
+    for (const n of ['recado_do_salao', 'preparar_aula']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);
     // F5: o pedido pronto, o preço e o que chegou são consulta; mostrar a mensagem ao fornecedor guarda o que a pessoa viu, e vai uma de cada vez.
     expect([ehConsulta('compras_e_fornecedores'), podeRodarJunto('compras_e_fornecedores')]).toEqual([true, true]);
     expect([ehConsulta('mensagem_ao_fornecedor'), podeRodarJunto('mensagem_ao_fornecedor')]).toEqual([false, false]);

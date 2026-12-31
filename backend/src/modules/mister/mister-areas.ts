@@ -140,6 +140,11 @@ const DO_AVISO: Record<string, Area> = {
   // Contratos da loja (CX5): o do gerente fica com os papéis da loja, que ele vê.
   aluguel_prazo: 'Jurídico',
   contrato_data: 'Licenças e vistorias',
+  salao_show: 'Salão e direitos do cliente',
+  salao_cobrancas: 'Salão e direitos do cliente',
+  salao_som: 'Salão e direitos do cliente',
+  salao_curso: 'Pessoas',
+  aula_esperando: 'Pessoas',
   campanhas_teto: 'Marketing',
   obrigacao_decimo: 'Financeiro',
   // Certidões e caixas do governo (G3): a caixa da Justiça e o Diário são do jurídico; o resto, da contabilidade.
@@ -212,6 +217,11 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   aceitar_diferenca: 'Financeiro',
   fechar_conciliacao: 'Financeiro',
   anotar_retirada: 'Financeiro',
+  salao_na_porta: 'Salão e direitos do cliente',
+  salao_som: 'Salão e direitos do cliente',
+  salao_som_baixou: 'Salão e direitos do cliente',
+  salao_perguntar: 'Salão e direitos do cliente',
+  aula_mandar: 'Pessoas',
   caixa_olhada: 'Contabilidade',
   guardar_lista_do_bc: 'Contabilidade',
   guardar_certidao: 'Contabilidade',

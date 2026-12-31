@@ -23,6 +23,33 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **O treino da equipe, o curso que a lei pede com o certificado e o salão pela conversa com o Mister: as fases ST3, ST4 e ST5 das Regras do salão
+  (31/12; mig 663, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `TREINO_DA_EQUIPE=1` (as aulas) e
+  `REGRAS_DO_SALAO=1` (o curso, os recados, o som e os avisos) no serviço `regem-api`.** No servidor da loja nada disto existe: nem as tabelas, nem
+  as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as cinco tabelas novas (V21): vai no próximo
+  `.exe`, sem pressa.
+  **Antes do merge:** a mig 663 na nuvem. A conferência dela devolve 8 linhas, todas com `ok = true`.
+  Com elas ligadas, Checklist & registros ganha a parte **Treinos**. **As aulas de 2 minutos:** o gestor escolhe um procedimento que a casa já
+  escreveu, a IA da empresa escreve até cinco passos e uma pergunta, ele lê, muda o que quiser e manda. A aula aparece em Tarefas e no Mural de quem
+  está no turno, e só no turno. Ele vê quem já fez e quem falta; quem errou a pergunta não é gravado em lugar nenhum. Com o procedimento mudado, a
+  aula para de chegar e pede para refazer. Quando o mesmo erro se repete no mês (3 vezes, de fábrica), o Regem propõe a aula do procedimento.
+  **O curso que a lei pede** (ajuda à mulher em risco): quem tem, quando vence, a foto do certificado, com a pessoa conferindo o dia, a hora dos
+  próximos 7 dias em que ninguém no turno tem o curso, com a troca que resolve, e o recado a uma pessoa. A troca só leva à Escala.
+  **No Salão:** a lista da noite e o resumo das cobranças vão a um colega depois de ler e digitar "enviar" e o número; a pergunta sobre uma cobrança a
+  quem estava no turno; e a reclamação do som, só com a hora, a vez no mês e quando baixou. Tudo chega em Tarefas, dentro do Regem, sem valor em reais.
+  **No Mister:** cinco avisos novos, comuns, que se desligam em Mister › Avisos e relatórios: o que falta para o show (na véspera e 2 horas antes de
+  abrir), as cobranças para conferir, o som (só ao presidente), o curso que vence e a aula esperando. Pela conversa, o presidente e o gerente com acesso
+  a Checklist & registros perguntam de tudo isso, mandam a aula, dizem quem conta na porta e anotam a reclamação com um toque, e mandam a lista ou o
+  resumo com "enviar" e o número. Ele não mexe em conta, não devolve dinheiro e não muda a Escala.
+  **Para começar:** (1) escrever os procedimentos da casa em Documentos: sem procedimento, não há aula; (2) a chave de IA da empresa em Mister › IA e uso,
+  para o texto da aula (sem ela, o gestor escreve à mão); (3) `LEITOR_DE_PAPEIS=1` para o dia do certificado sair da foto (sem ela, a pessoa digita);
+  (4) no Console, depois do deploy, rodar a avaliação do Mister (20 perguntas novas, c530 a c549).
+  **Com as chaves desligadas, nada muda.** Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo. Escrever uma aula é uma chamada curta
+  da IA da empresa, no modelo mais barato.
+- **Dois consertos nas telas de vender (31/12; sem migration) — depois do `.exe` 1.30.27; na loja com servidor, só com o próximo `.zip` ou `.exe`.** Em
+  Mesas e no terminal do garçom, o preço de R$ 100 ou mais passava da borda do cartão do produto: a grade agora decide quantos cabem pelo espaço dela.
+  Em Comandas, com a internet lenta, a resposta do "Adicionar" limpava o produto que a pessoa já tinha escolhido em seguida.
+
 - **APK "Regem Atendimento" 1.3.0+6 — GERADO em 31/12/2026 13:28 a pedido do dono** ("pode gerar novo app de atendimento"), do código da
   `origin/main` `a3b18ee01` com o montador do Android deste PR. Leva a tela limpa do Atendimento (#1983). Conferido no PC: `flutter analyze` sem
   aviso, `flutter test` 111 de 111 (+1 pulado de propósito), as 9 capturas da Play. `apksigner verify`: 1 assinante, a chave de debug do PC

@@ -61,6 +61,7 @@ import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO } from './mister-avi
 import { cozinhaPodeIrA, ehAvisoDaCozinha, prazoNaCozinha, seNinguemResponderNaCozinha } from './mister-avisos-cozinha';
 import { caixaPodeIrA, ehAvisoDoCaixa, prazoDoAvisoDoCaixa, semRespostaDoCaixa } from './mister-avisos-caixa';
 import { contratoPodeIrA, ehAvisoDoContrato, prazoDoAvisoDoContrato, semRespostaDoContrato } from './mister-avisos-contratos';
+import { ehAvisoDoSalao, prazoDoAvisoDoSalao, salaoPodeIrA, semRespostaDoSalao } from './mister-avisos-salao';
 import { campanhasPodeIrA, semRespostaDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDaManutencaoNaNuvem, manutencaoPodeIrA, semRespostaNaManutencao } from './mister-avisos-manutencao-nuvem';
 import { manutencaoSemPergunta } from './mister-toques-da-manutencao';
@@ -370,6 +371,8 @@ export class MisterParaVoceService {
     if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel)) return false;
     // Contratos da loja (CX5): ao gerente, só o que ele abre na tela.
     if (!contratoPodeIrA(a, e.nivel)) return false;
+    // Regras do salão e treino da equipe (ST5): ao gerente, só com a tela no perfil.
+    if (!salaoPodeIrA(a, e)) return false;
     // Certidões e caixas do governo (G3), também.
     if (!governoPodeIrA(a, e.nivel)) return false;
     // Segurança dos alimentos (S5): ao gerente, só com a tela daquele assunto no perfil.
@@ -490,7 +493,7 @@ export class MisterParaVoceService {
     // Contas a pagar (C3), agenda de obrigações (O3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
       semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || seNinguemResponderDaAgenda(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) ||
-      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDasCampanhas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
+      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDoSalao(a) || semRespostaDasCampanhas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
     );
   }
 
@@ -1025,6 +1028,7 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
   if (ehAvisoDoCaixa(a.tipo)) return prazoDoAvisoDoCaixa(a);
   if (ehAvisoDoContrato(a.tipo)) return prazoDoAvisoDoContrato(a);
+  if (ehAvisoDoSalao(a.tipo)) return prazoDoAvisoDoSalao(a);
   if (ehAvisoDaCozinha(a.tipo)) return prazoNaCozinha(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a) ?? prazoDoPacote(a) ?? prazoDasTaxas(a) ?? prazoDosAplicativos(a) ?? prazoDaReputacao(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;

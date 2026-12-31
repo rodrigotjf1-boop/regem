@@ -163,7 +163,9 @@ export function SeletorProduto({
           <h3 className="font-display text-xs font-bold uppercase tracking-[.12em] text-muted-foreground">
             {g.nome} <span className="font-mono font-normal">· {g.itens.length}</span>
           </h3>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5 md:grid-cols-6 xl:grid-cols-8">
+          {/* Quantos cabem, a grade decide pelo espaço dela (em Mesas, ela é só parte da tela): o cartão nunca fica mais estreito que o preço
+              "R$ 1.234,56", e são no máximo 8 por linha. */}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(max(6rem,(100%_-_2.625rem)/8.05),1fr))] gap-1.5">
             {g.itens.map((p) => (
               <button
                 key={p.id}
@@ -183,7 +185,7 @@ export function SeletorProduto({
                 <div className="flex flex-1 flex-col gap-0.5 p-1.5">
                   <span className="line-clamp-2 text-[11px] font-bold leading-tight">{p.nome}</span>
                   {foraDeVenda(p) && <span className="text-[11px] font-bold leading-tight text-destructive">fora de venda</span>}
-                  <span className="mt-auto font-mono text-xs font-bold text-primary">{brl(precoNoCanal(p, canalDoPreco))}</span>
+                  <span className="mt-auto whitespace-nowrap font-mono text-xs font-bold text-primary">{brl(precoNoCanal(p, canalDoPreco))}</span>
                   {p.tipo === 'variavel' && <span className="text-[10px] text-muted-foreground">escolher tamanho</span>}
                 </div>
               </button>

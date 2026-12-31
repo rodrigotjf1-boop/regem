@@ -16,7 +16,7 @@ import { anotar, asLojasDe, conflito, ehPresidente, exigirDisponivel, exigirPres
  */
 export const VERSAO_DA_LOJA_QUE_AVISA = '1.30.26';
 
-const CAMPOS = ['fotoMeses', 'avisarPreco', 'avisarNaComanda', 'listaDaNoite', 'baixarSom', 'recolherVaranda'] as const;
+const CAMPOS = ['fotoMeses', 'avisarPreco', 'avisarNaComanda', 'listaDaNoite', 'baixarSom', 'recolherVaranda', 'avisarCobrancas', 'cursoDias', 'conferirEscala'] as const;
 type Ajustes = Pick<ConfigDoSalao, (typeof CAMPOS)[number]>;
 export interface AjustesDoSalaoNaTela extends Ajustes {
   loja: { id: string; nome: string };
@@ -60,10 +60,11 @@ export class AjustesDoSalaoService {
       if (antes.versao !== d.versao) throw conflito('Os ajustes mudaram depois que você abriu. Nada foi gravado: confira de novo.', 'MUDOU', { ajustes: await this.estado(tx, u, loja, lojas) });
       const quem = quemFaz(u);
       await tx.execute(sql`
-        insert into salao_config (unidade_id, tenant_id, foto_meses, avisar_preco, avisar_na_comanda, lista_da_noite, baixar_som, recolher_varanda, mudado_por, mudado_por_nome)
-        values (${loja.id}::uuid, ${u.tenantId}::uuid, ${novo.fotoMeses}::smallint, ${novo.avisarPreco}, ${novo.avisarNaComanda}, ${novo.listaDaNoite}, ${novo.baixarSom}, ${novo.recolherVaranda}, ${quem.id}::uuid, ${quem.nome})
+        insert into salao_config (unidade_id, tenant_id, foto_meses, avisar_preco, avisar_na_comanda, lista_da_noite, baixar_som, recolher_varanda, avisar_cobrancas, curso_dias, conferir_escala, mudado_por, mudado_por_nome)
+        values (${loja.id}::uuid, ${u.tenantId}::uuid, ${novo.fotoMeses}::smallint, ${novo.avisarPreco}, ${novo.avisarNaComanda}, ${novo.listaDaNoite}, ${novo.baixarSom}, ${novo.recolherVaranda}, ${novo.avisarCobrancas},
+                ${novo.cursoDias}::smallint, ${novo.conferirEscala}, ${quem.id}::uuid, ${quem.nome})
         on conflict (unidade_id) do update set foto_meses = excluded.foto_meses, avisar_preco = excluded.avisar_preco, avisar_na_comanda = excluded.avisar_na_comanda, lista_da_noite = excluded.lista_da_noite,
-          baixar_som = excluded.baixar_som, recolher_varanda = excluded.recolher_varanda, versao = salao_config.versao + 1, mudado_por = excluded.mudado_por, mudado_por_nome = excluded.mudado_por_nome,
+          baixar_som = excluded.baixar_som, recolher_varanda = excluded.recolher_varanda, avisar_cobrancas = excluded.avisar_cobrancas, curso_dias = excluded.curso_dias, conferir_escala = excluded.conferir_escala, versao = salao_config.versao + 1, mudado_por = excluded.mudado_por, mudado_por_nome = excluded.mudado_por_nome,
           updated_at = clock_timestamp()`);
       await this.naConta.derivar(tx, u.tenantId, [loja]);
       const dito = (x: Ajustes) => Object.fromEntries(mudam.map((k) => [k, x[k]]));

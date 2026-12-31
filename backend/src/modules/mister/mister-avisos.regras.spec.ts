@@ -230,6 +230,12 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // Contratos da loja, CX5 (31/12): nenhum é obrigatório; a tela só os mostra com `CONTRATOS_DA_LOJA`.
       'aluguel_prazo',
       'contrato_data',
+      // Regras do salão e treino da equipe, ST5 (31/12): nenhum é obrigatório; a tela só os mostra com `REGRAS_DO_SALAO`, e o da aula, com `TREINO_DA_EQUIPE`.
+      'salao_show',
+      'salao_cobrancas',
+      'salao_som',
+      'salao_curso',
+      'aula_esperando',
       // Campanhas com teto, CV1 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAMPANHAS_COM_TETO`.
       'campanhas_teto',
       // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.

@@ -1,6 +1,6 @@
-// Roteiro de tela — AS REGRAS DO SALÃO (migs 649 e 658 — `mockups/regem-salao-e-treino.html`, ST-1 a ST-8): Checklist & registros › Salão, com
-// "Placas e noites" e "Cobranças da conta". As respostas são as do servidor (`regras-do-salao-simulada.mjs`), gravadas em 19/01/2027. O aviso na
-// hora de lançar tem o roteiro dele (`aviso-da-conta.mjs`).
+// Roteiro de tela — AS REGRAS DO SALÃO (migs 649, 658 e 663 — `mockups/regem-salao-e-treino.html`, ST-1 a ST-8): Checklist & registros › Salão,
+// com "Placas e noites" e "Cobranças da conta". As respostas são as do servidor (`regras-do-salao-simulada.mjs`), gravadas em 19/01/2027. O aviso
+// na hora de lançar tem o roteiro dele (`aviso-da-conta.mjs`), e os treinos, a lista da noite e a reclamação do som, o deles (`treino-da-equipe.mjs`).
 //
 //  • Em cada largura, com CADA peça ABERTA: a aba com e sem show, a placa, a arte, a foto, o papel velho, a foto apagada, a noite, a troca, a
 //    porta, o curso, marcar, mudar e desmarcar o show, as respostas da loja, os ajustes com a barra e o "Sair sem salvar?", as cobranças, a
@@ -122,7 +122,8 @@ export default async function roteiroDoSalao({ nav, base, ok, foto, larguras }) 
       g = await abrirPainel(page, botao(main, 'Ver a noite'), 'O show de amanhã', `${w}: a noite`, [
         'Loja Centro, amanhã, 20/01', 'Faltam três coisas', 'Dá tempo de resolver hoje.', 'O que falta', 'Sem o valor avisado antes, o cliente pode não pagar', 'Trocar Ana com Caio resolve', 'A licença diz 120 pessoas',
         'Quem está treinado', '18:00 às 22:00', 'Curso até 10/08/2027', 'Com o curso', '22:00 às 01:00', 'Sem o curso anotado', 'Sem o curso', 'Lei paulista 17.635/2023, art. 1º', 'R$ 12,00 por pessoa, só das 20:00 às 23:00',
-        '22:00, o combinado da loja', 'Recolher a varanda', '00:45', 'Ninguém escolhido', 'A licença permite 120 pessoas', 'Anote a hora e quem reclamou. Não discuta com o vizinho.',
+        '22:00, o combinado da loja', 'Recolher a varanda', '00:45', 'Ninguém escolhido', 'A licença permite 120 pessoas', 'A lista da noite', 'Ninguém recebeu ainda',
+        'Anote a hora e baixe o som. Não discuta com o vizinho, e não anote quem reclamou.',
       ]);
       await tirar(page, w, 'noite', w < 700 ? 2300 : 1900);
       d = await abrirPainel(page, botao(g, `Ver a troca: ${FALTA_O_CURSO}`), 'Trocar dois turnos', `${w}: a troca de turno`, [
@@ -130,9 +131,9 @@ export default async function roteiroDoSalao({ nav, base, ok, foto, larguras }) 
       ]);
       ok((await d.getByRole('link', { name: 'Abrir Escalas', exact: true }).getAttribute('href')) === '/escala', `${w}: a troca leva a Escalas`);
       await esc(page, d, g, `${w}: a troca`);
-      d = await abrirPainel(page, botao(g, 'Escolher: Quem conta as pessoas na porta'), 'Quem conta na porta', `${w}: quem conta na porta`, ['Ana, na escala desta noite', 'e avisa você perto de 120', 'o Regem não manda este recado']);
+      d = await abrirPainel(page, botao(g, 'Escolher: Quem conta as pessoas na porta'), 'Quem conta na porta', `${w}: quem conta na porta`, ['Ana, na escala desta noite', 'e avisa você perto de 120', 'Combine com ela, ou mande a lista da noite: o nome vai nela.']);
       await esc(page, d, g, `${w}: a porta`);
-      d = await abrirPainel(page, botao(g, 'O curso: Bia'), 'O curso', `${w}: o curso de uma pessoa`, ['Bia', 'Vence logo', 'Fez em', '05/02/2026', 'Vale até', '05/02/2027', 'Gil Gerente', 'Desfazer esta anotação', 'vale por um ano']);
+      d = await abrirPainel(page, botao(g, 'O curso: Bia'), 'O curso', `${w}: o curso de uma pessoa`, ['Bia', 'Vence logo', 'Fez em', '05/02/2026', 'Vale até', '05/02/2027', 'Sem a foto', 'Gil Gerente', 'Desfazer esta anotação', 'Fotografar o certificado', 'vale por um ano']);
       await tirar(page, w, 'curso');
       await esc(page, d, g, `${w}: o curso`);
       d = await abrirPainel(page, botao(g, 'Mudar'), 'Mudar o show', `${w}: mudar o show`, ['O dia não muda por aqui.', 'A loja abre às', 'A música termina às', 'A loja cobra couvert nesta noite', 'O mesmo valor que vai na placa da entrada.']);
@@ -214,8 +215,8 @@ export default async function roteiroDoSalao({ nav, base, ok, foto, larguras }) 
       await tirar(page, w, 'respostas');
       await esc(page, d, null, `${w}: o que a loja faz`);
       g = await abrirPainel(page, botao(main, 'Ajustes'), 'Ajustes', `${w}: os ajustes`, [
-        'As placas', 'Pedir foto nova', 'Avisar quando o preço mudar', 'A conta do cliente', 'Quem lança vê o aviso. A venda não trava.', 'Mexer na conta do cliente', 'Nunca', 'A noite de show', 'Mostrar o que falta para o show',
-        'O combinado da loja. A regra do barulho muda de rua para rua.', 'Recolher a varanda',
+        'As placas', 'Pedir foto nova', 'Avisar quando o preço mudar', 'A conta do cliente', 'Quem lança vê o aviso. A venda não trava.', 'Mandar o resumo', 'Mexer na conta do cliente', 'Nunca', 'A noite de show', 'Mostrar o que falta para o show',
+        'O combinado da loja. A regra do barulho muda de rua para rua.', 'Recolher a varanda', 'O curso que a lei pede', 'Avisar antes de vencer', 'Conferir a escala',
       ]);
       await g.locator('#salao-ajustes-baixarSom').selectOption('21:00');
       await mostra(g, ['1 alteração ainda não salva', 'Salvar alterações'], `${w}: a barra dos ajustes`);
@@ -242,7 +243,7 @@ export default async function roteiroDoSalao({ nav, base, ok, foto, larguras }) 
         [
           'O que saiu na conta do cliente sem a regra deixar.', '2 lojas · últimos 30 dias', 'R$ 170,40 cobrados sem a regra deixar', 'Em 7 contas. Loja Centro: R$ 158,40. Loja Norte: R$ 12,00. Se o cliente reclamar, pode voltar em dobro.',
           'Diga o que é cada item', '2 itens do cardápio parecem couvert, consumação ou multa, na Loja Norte.', 'Na hora, na comanda', 'Hoje não tem show marcado', 'As cobranças', 'Couvert em noite sem show', 'R$ 36,00', 'R$ 100,00',
-          'Os 10% em venda de balcão', 'Depende da resposta', 'Perguntar à equipe', '19 de 20 mesas',
+          'Os 10% em venda de balcão', 'Depende da resposta', 'Perguntar à equipe', '19 de 20 mesas', 'Mandar a quem resolve', '5 casos, sem os valores.',
         ],
         `${w}: a aba das cobranças`,
       );
@@ -251,7 +252,7 @@ export default async function roteiroDoSalao({ nav, base, ok, foto, larguras }) 
       g = await abrirPainel(page, botao(main, 'Abrir: Couvert em noite sem show, Loja Centro'), 'Couvert em noite sem show', `${w}: a cobrança`, [
         'Loja Centro, 16/01', 'A regra não deixa', 'O couvert artístico só vale com música ao vivo e com o valor avisado antes.', 'Não havia show marcado, e 2 contas saíram com o couvert, de 3 pessoas.', 'Cobrado a mais', 'R$ 36,00',
         // a conta das 00:10 é da noite de sábado e do dia seguinte no calendário
-        '16/01, às 23:40, mesa 4', '17/01, às 00:10, mesa 7', 'A devolução é na tela da conta, com a senha.', 'A conta se acha em PDV · Balcão › Cupons, pelo dia e pela hora.', 'Não tiro nem ponho nada na conta do cliente.',
+        '16/01, às 23:40, mesa 4', '17/01, às 00:10, mesa 7', 'A devolução é na tela da conta, com a senha.', 'A conta se acha em PDV · Balcão › Cupons, pelo dia e pela hora.', 'Não tiro nem ponho nada na conta do cliente.', 'Quem sabe o que aconteceu',
       ]);
       ok((await g.getByRole('link', { name: 'Abrir as contas', exact: true }).getAttribute('href')) === '/cupons', `${w}: as contas ficam em Cupons`);
       await tirar(page, w, 'cobranca', w < 700 ? 1500 : 1100);
@@ -376,7 +377,7 @@ export default async function roteiroDoSalao({ nav, base, ok, foto, larguras }) 
     // desligada, a tela é a de sempre
     await abrirEm(servidor({ ligado: false }), { espera: 'nav[aria-label="Partes de Checklist & registros"], [aria-label="Partes de Checklist & registros"]' });
     await mostra(main, ['Checklists e documentos', 'Cozinha'], 'desligada: as partes de sempre');
-    ok(!(await botao(main, 'Salão').count()) && !vezes(S, ABA) && !(await page.locator('#salao-titulo').count()), 'desligada: nem a aba, nem o pedido');
+    ok(!(await botao(main, 'Salão').count()) && !(await botao(main, 'Treinos').count()) && !vezes(S, ABA) && !(await page.locator('#salao-titulo').count()), 'desligada: nem a aba, nem o pedido');
     await fim(t, 'desligada');
 
     // a falha de dentro nunca mostra a frase dela, e "Tentar de novo" abre

@@ -1,6 +1,7 @@
-// O SALÃO NA TELA (fases ST1 e ST2; protótipo `mockups/regem-salao-e-treino.html`; mig 649, só nuvem, desligado de fábrica). Os tipos do que o
+// O SALÃO NA TELA (fases ST1, ST2 e ST5; protótipo `mockups/regem-salao-e-treino.html`; mig 649, só nuvem, desligado de fábrica). Os tipos do que o
 // servidor manda e as frases que a tela junta. A regra, a conta e a situação de cada placa e de cada cobrança são sempre do servidor.
 import { diaBr, diaCurto, diaInteiro, emReais } from './conciliacao';
+import type { RecadoDado, SomNaTela, TrocaNaTela } from './curso-e-recados';
 
 /** A chave de `/modulos/meus`: só a nuvem a liga, para o presidente e o gerente. */
 export const CHAVE_DO_SALAO = 'regras_do_salao';
@@ -72,6 +73,8 @@ export interface AbaDoSalao {
   noites: NoiteNaAba[];
   outrasNoites: number;
   passadas: { id: string; lojaId: string; loja: string; dia: string; naoTeve: boolean }[];
+  /** As reclamações do som dos últimos 30 dias, da mais nova à mais velha. */
+  sons: SomNaTela[];
 }
 
 export interface FotoNaGaveta {
@@ -115,11 +118,13 @@ export interface GavetaDaNoite {
   naPorta: { id: string; nome: string } | null;
   podem: { id: string; nome: string; naNoite: boolean }[];
   turnos: { horas: string; quem: { id: string; nome: string; comOCurso: boolean; vence: string | null }[] }[];
-  troca: { a: { nome: string; de: string; para: string }; b: { nome: string; de: string; para: string } } | null;
+  troca: TrocaNaTela | null;
   /** Nulo: o lugar da loja não pede o curso. */
   curso: { lei: string; norma: string; normaUrl: string | null } | 'conferindo' | null;
   baixarSom: string;
   varanda: { recolher: string; lei: string | null } | null;
+  /** A última lista desta noite que alguém mandou. */
+  lista: RecadoDado | null;
 }
 
 export type SituacaoDoCurso = 'nunca' | 'vencido' | 'perto' | 'ok';
@@ -127,7 +132,8 @@ export interface PessoaDoSalao {
   id: string;
   nome: string;
   funcao: string;
-  curso: { id: string; dia: string; vence: string; porNome: string | null } | null;
+  /** `foto`: o endereço da foto do certificado, quando ela foi guardada. */
+  curso: { id: string; dia: string; vence: string; foto: string | null; porNome: string | null } | null;
   situacao: SituacaoDoCurso;
   podeGravar: boolean;
 }
@@ -157,6 +163,9 @@ export interface CobrancaNaTela {
   ate: string | null;
   decisao: { motivo: string | null; em: string; porNome: string | null } | null;
   regra: { lei: string; norma: string; normaUrl: string | null } | null;
+  /** A pergunta pronta, sem o nome de quem recebe. */
+  pergunta: string;
+  perguntada: RecadoDado | null;
 }
 export interface LojaNasCobrancas {
   id: string;
@@ -167,6 +176,10 @@ export interface LojaNasCobrancas {
   itens: { id: string; nome: string; tipo: MarcaDoItem }[];
   parecem: { id: string; nome: string; parece: 'couvert' | 'minima' | 'multa' }[];
   resumo: { casos: number; contas: number; aMais: number | null };
+  /** Quem pode receber a pergunta e a lista das cobranças. */
+  equipe: { id: string; nome: string; funcao: string }[];
+  /** A última lista das cobranças que alguém mandou nesta semana. */
+  mandadas: RecadoDado | null;
 }
 export interface AbaDasCobrancas {
   presidente: boolean;
@@ -188,6 +201,11 @@ export interface AjustesDoSalao {
   listaDaNoite: 'vespera' | 'dois_dias';
   baixarSom: string;
   recolherVaranda: string;
+  /** Quando o Mister conta as cobranças para conferir. */
+  avisarCobrancas: 'dia' | 'semana' | 'tela';
+  /** Quantos dias antes de vencer o Mister avisa do curso. */
+  cursoDias: 60 | 30 | 15;
+  conferirEscala: boolean;
   versao: number;
 }
 
@@ -431,13 +449,15 @@ export const itensMudados = (antes: readonly { id: string; tipo: MarcaDoItem | '
 
 // ─── Os ajustes ──────────────────────────────────────────────────────────────
 
-const DOS_AJUSTES = ['fotoMeses', 'avisarPreco', 'avisarNaComanda', 'listaDaNoite', 'baixarSom', 'recolherVaranda'] as const;
+const DOS_AJUSTES = ['fotoMeses', 'avisarPreco', 'avisarNaComanda', 'listaDaNoite', 'baixarSom', 'recolherVaranda', 'avisarCobrancas', 'cursoDias', 'conferirEscala'] as const;
+const EM_NUMERO: readonly string[] = ['fotoMeses', 'cursoDias'];
 export type ValoresDosAjustes = Pick<AjustesDoSalao, (typeof DOS_AJUSTES)[number]>;
 export const ajustesNaTela = (a: AjustesDoSalao): Record<string, string | boolean> => ({
   fotoMeses: String(a.fotoMeses), avisarPreco: a.avisarPreco, avisarNaComanda: a.avisarNaComanda, listaDaNoite: a.listaDaNoite, baixarSom: a.baixarSom, recolherVaranda: a.recolherVaranda,
+  avisarCobrancas: a.avisarCobrancas, cursoDias: String(a.cursoDias), conferirEscala: a.conferirEscala,
 });
-/** Só o que mudou vai à porta (V16): dois presidentes na tela não desfazem um o do outro. */
+/** Só o que mudou vai à porta (V16): dois presidentes na tela não desfazem um o do outro. As chaves da outra porta ficam de fora. */
 export const corpoDosAjustes = (valores: Record<string, unknown>, mudaram: readonly string[]): Partial<ValoresDosAjustes> =>
-  Object.fromEntries(mudaram.map((chave) => [chave, chave === 'fotoMeses' ? Number(valores[chave]) : valores[chave]]));
+  Object.fromEntries(DOS_AJUSTES.filter((k) => mudaram.includes(k)).map((chave) => [chave, EM_NUMERO.includes(chave) ? Number(valores[chave]) : valores[chave]]));
 
 export { diaBr, diaCurto, diaInteiro, emReais };

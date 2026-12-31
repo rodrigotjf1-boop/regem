@@ -1,12 +1,15 @@
 import { ROLES_KEY } from '../../auth/roles.decorator';
+import { provaDosTreinos } from '../treino-equipe/aulas-pg.teste-spec';
 import { AGORA, BancoDoSalao, SO_O_RELOGIO, URL_PG } from './banco-do-salao.teste-spec';
 import { provaDoAvisoNaConta } from './aviso-na-conta-pg.teste-spec';
 import { provaDasCobrancas } from './cobrancas-pg.teste-spec';
+import { provaDoCursoEDosRecados } from './curso-e-recados-pg.teste-spec';
 import { provaDaNoite } from './noite-pg.teste-spec';
 import { provaDasPlacas } from './placas-pg.teste-spec';
+import { provaDoPortao } from './portao-pg.teste-spec';
 import { SalaoController } from './salao.controller';
 
-// AS REGRAS DO SALÃO (fases ST1 e ST2, migs 649 e 658) contra o Postgres de verdade: o que se grava, o que não se grava, quem vê e o que acontece
+// AS REGRAS DO SALÃO E OS TREINOS (fases ST1 a ST5, migs 649, 658 e 663) contra o Postgres de verdade: o que se grava, o que não se grava, quem vê e o que acontece
 // com dois ao mesmo tempo. As contas têm a prova delas, sem banco, em `contas-do-salao.spec.ts`. Um banco só para a área inteira: montar as
 // migrations é o que leva tempo (ERR-451).
 //
@@ -42,9 +45,9 @@ descrever('regras do salão (Postgres real)', () => {
     await banco.limpar();
   });
 
-  it('as migrations 649 e 658, na segunda vez: a conferência delas dá certo em todas as linhas', () => {
-    expect([...banco.conferenciaDaNuvem, ...banco.conferenciaDaConta].filter((l) => !l.ok)).toEqual([]);
-    expect([banco.conferenciaDaNuvem.length, banco.conferenciaDaConta.length]).toEqual([7, 4]);
+  it('as migrations 649, 658 e 663, na segunda vez: a conferência delas dá certo em todas as linhas', () => {
+    expect([...banco.conferenciaDaNuvem, ...banco.conferenciaDaConta, ...banco.conferenciaDoTreino].filter((l) => !l.ok)).toEqual([]);
+    expect([banco.conferenciaDaNuvem.length, banco.conferenciaDaConta.length, banco.conferenciaDoTreino.length]).toEqual([7, 4, 8]);
   });
 
   it('a porta é do presidente e do gerente, com a permissão do Checklist', () => {
@@ -55,4 +58,7 @@ descrever('regras do salão (Postgres real)', () => {
   provaDaNoite(banco);
   provaDasCobrancas(banco);
   provaDoAvisoNaConta(banco);
+  provaDoCursoEDosRecados(banco);
+  provaDosTreinos(banco);
+  provaDoPortao(banco);
 });

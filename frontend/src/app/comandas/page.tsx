@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken } from '@/lib/api';
 import { chaveDoDono, formaParaEnviar, formasParaReceber, type FormaDoCadastro } from '@/lib/forma-recebida';
@@ -34,6 +34,8 @@ export default function ComandasPage() {
   const [variacoes, setVariacoes] = useState<any[]>([]);
   const [varId, setVarId] = useState('');
   const [qtd, setQtd] = useState('1');
+  /** Muda a cada produto escolhido: a resposta que chega atrasada sabe se ainda é a escolha dela. */
+  const escolha = useRef(0);
 
   const [taxa, setTaxa] = useState(false);
   // As formas ligadas no cadastro (eram três fixas, e nem o vale nem o Pix transferido apareciam); sem elas, as de sempre.
@@ -90,6 +92,7 @@ export default function ComandasPage() {
   }
 
   async function onProd(id: string) {
+    const minha = ++escolha.current;
     setProdId(id);
     setVarId('');
     setVariacoes([]);
@@ -97,7 +100,7 @@ export default function ComandasPage() {
     if (p?.tipo === 'variavel') {
       try {
         const full: any = await api.produto(id);
-        setVariacoes(full.variacoes ?? []);
+        if (escolha.current === minha) setVariacoes(full.variacoes ?? []);
       } catch {
         /* ignore */
       }
@@ -106,6 +109,7 @@ export default function ComandasPage() {
 
   async function adicionar(dito?: AvisoQueSeguiu) {
     if (!sel || !prodId) return;
+    const lancada = escolha.current;
     try {
       await api.addComandaItem(sel.id, {
         produtoId: prodId,
@@ -113,10 +117,13 @@ export default function ComandasPage() {
         quantidade: Number(qtd) || 1,
         avisosDaConta: avisosParaMandar([dito]),
       });
-      setProdId('');
-      setVarId('');
-      setVariacoes([]);
-      setQtd('1');
+      // A resposta pode chegar com o próximo produto já escolhido: só a escolha que foi lançada se limpa.
+      if (escolha.current === lancada) {
+        setProdId('');
+        setVarId('');
+        setVariacoes([]);
+        setQtd('1');
+      }
       await abrirSel(sel.id);
       await reloadLista();
     } catch (e) {

@@ -14,8 +14,10 @@ import { Shell } from '@/components/app-shell/shell';
 import { SecaoDaCozinha } from '@/components/cozinha/secao-da-cozinha';
 import { SecaoDoSalao } from '@/components/salao/secao-do-salao';
 import { SecaoDaEquipe } from '@/components/seguranca-alimentos/secao-da-equipe';
+import { SecaoDosTreinos } from '@/components/treinos/secao-dos-treinos';
 import { Partes } from '@/components/ui/partes';
 import { CHAVE_DO_SALAO } from '@/lib/regras-do-salao';
+import { CHAVE_DO_TREINO } from '@/lib/treino-equipe';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const TIPOS_DOC = [
@@ -25,52 +27,60 @@ const TIPOS_DOC = [
   { value: 'outro', label: 'Outro' },
 ];
 
-type Parte = 'documentos' | 'cozinha' | 'equipe' | 'salao';
+type Parte = 'documentos' | 'cozinha' | 'equipe' | 'salao' | 'treinos';
 const PARTES: { key: Parte; label: string }[] = [
   { key: 'documentos', label: 'Checklists e documentos' },
   { key: 'cozinha', label: 'Cozinha' },
 ];
-/** Só com a peça ligada (a chave de `/modulos/meus`), para o presidente e o gerente. */
-const LIGADAS: { key: Parte; label: string; chave: string }[] = [
-  { key: 'equipe', label: 'Equipe e procedimentos', chave: 'seguranca_alimentos' },
-  { key: 'salao', label: 'Salão', chave: CHAVE_DO_SALAO },
+/** Só com a peça ligada (uma das chaves de `/modulos/meus`), para o presidente e o gerente. */
+const LIGADAS: { key: Parte; label: string; chaves: string[] }[] = [
+  { key: 'equipe', label: 'Equipe e procedimentos', chaves: ['seguranca_alimentos'] },
+  { key: 'salao', label: 'Salão', chaves: [CHAVE_DO_SALAO] },
+  // As aulas têm a chave delas, e o curso que a lei pede vem com as regras do salão.
+  { key: 'treinos', label: 'Treinos', chaves: [CHAVE_DO_TREINO, CHAVE_DO_SALAO] },
 ];
 const TITULOS: Record<Parte, { eyebrow: string; title: string }> = {
   documentos: { eyebrow: 'Qualidade', title: 'Documentos' },
   cozinha: { eyebrow: 'Checklist & registros', title: 'Cozinha' },
   equipe: { eyebrow: 'Checklist & registros', title: 'Equipe e procedimentos' },
   salao: { eyebrow: 'Checklist & registros', title: 'Salão' },
+  treinos: { eyebrow: 'Checklist & registros', title: 'Treinos' },
 };
-const ENDERECO: Record<Parte, string> = { documentos: '/docs', cozinha: '/docs?aba=cozinha', equipe: '/docs?aba=equipe', salao: '/docs?aba=salao' };
+const ENDERECO: Record<Parte, string> = { documentos: '/docs', cozinha: '/docs?aba=cozinha', equipe: '/docs?aba=equipe', salao: '/docs?aba=salao', treinos: '/docs?aba=treinos' };
 
 // Checklist & registros, em partes: os checklists e documentos de sempre, as medidas da cozinha e, com a peça ligada, a equipe da cozinha com
-// os procedimentos (protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-1) e as regras do salão (`mockups/regem-salao-e-treino.html`,
-// ST-1). Cada parte só lê o que é dela quando aparece.
+// os procedimentos (protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-1), as regras do salão e os treinos
+// (`mockups/regem-salao-e-treino.html`, ST-1 e ST-9). Cada parte só lê o que é dela quando aparece.
 export default function DocsPage() {
   const router = useRouter();
   /** Nula até ler o endereço: `/docs?aba=cozinha` abre direto na cozinha, sem antes buscar os documentos. */
   const [parte, setParte] = useState<Parte | null>(null);
   const [ligadas, setLigadas] = useState<Parte[]>([]);
+  const [chaves, setChaves] = useState<string[]>([]);
   const [pedido, setPedido] = useState({ loja: '', parte: '' });
   useEffect(() => {
     if (!getToken()) return router.replace('/entrar');
     const q = new URLSearchParams(window.location.search);
     const pedida = q.get('aba');
     setPedido({ loja: q.get('loja') ?? '', parte: q.get('parte') ?? '' });
-    const daChave = LIGADAS.find((p) => p.key === pedida)?.key;
+    const pedidaLigada = LIGADAS.find((p) => p.key === pedida);
+    const daChave = pedidaLigada?.key;
     if (!daChave) setParte(pedida === 'cozinha' ? 'cozinha' : 'documentos');
     let aberta = true;
-    // Quem chega por `/docs?aba=equipe` ou `/docs?aba=salao` espera saber se ela existe aqui. Sem a resposta, a própria parte tenta, e o
+    // Quem chega por `/docs?aba=equipe`, `salao` ou `treinos` espera saber se ela existe aqui. Sem a resposta, a própria parte tenta, e o
     // servidor decide.
     void (api.modulosMeus() as Promise<Record<string, boolean> | null>).then(
       (m) => {
         if (!aberta) return;
-        const daqui = LIGADAS.filter((p) => m?.[p.chave] === true).map((p) => p.key);
+        const ligada = (chave: string): boolean => m?.[chave] === true;
+        const daqui = LIGADAS.filter((p) => p.chaves.some(ligada)).map((p) => p.key);
+        setChaves(LIGADAS.flatMap((p) => p.chaves).filter(ligada));
         setLigadas(daqui);
         if (daChave) setParte(daqui.includes(daChave) ? daChave : 'documentos');
       },
       () => {
         if (!aberta || !daChave) return;
+        setChaves(pedidaLigada.chaves);
         setLigadas([daChave]);
         setParte(daChave);
       },
@@ -92,7 +102,8 @@ export default function DocsPage() {
         {parte === 'documentos' && <ChecklistsEDocumentos />}
         {parte === 'cozinha' && <SecaoDaCozinha />}
         {parte === 'equipe' && <SecaoDaEquipe lojaInicial={pedido.loja} />}
-        {parte === 'salao' && <SecaoDoSalao parteInicial={pedido.parte === 'cobrancas' ? 'cobrancas' : 'placas'} lojaInicial={pedido.loja} />}
+        {parte === 'salao' && <SecaoDoSalao parteInicial={pedido.parte === 'cobrancas' ? 'cobrancas' : 'placas'} lojaInicial={pedido.loja} treino={chaves.includes(CHAVE_DO_TREINO)} />}
+        {parte === 'treinos' && <SecaoDosTreinos treino={chaves.includes(CHAVE_DO_TREINO)} salao={chaves.includes(CHAVE_DO_SALAO)} lojaInicial={pedido.loja} />}
       </div>
     </Shell>
   );

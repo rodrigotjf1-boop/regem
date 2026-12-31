@@ -20,6 +20,7 @@ import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoCaixa, type TipoDoCaixa } from './mister-avisos-caixa';
 import { destinosDoContrato, ehAvisoDoContrato, type TipoDosContratos } from './mister-avisos-contratos';
+import { destinosDoSalao, ehAvisoDoSalao, type TipoDoSalao } from './mister-avisos-salao';
 import { DESTINOS_DA_CENTRAL, ehAvisoDaCentral, type TipoDaCentral } from './mister-avisos-da-central';
 import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
@@ -218,6 +219,8 @@ export type TipoDeAviso =
   | TipoDoCaixa
   // Contratos da loja, fase CX5 (protótipo `regem-caixa-e-contratos.html`, "No celular"; `mister-avisos-contratos.ts`): só com `CONTRATOS_DA_LOJA` ligada.
   | TipoDosContratos
+  // Regras do salão e treino da equipe, fase ST5 (`mister-avisos-salao.ts`): só com `REGRAS_DO_SALAO` ligada, e o da aula, com `TREINO_DA_EQUIPE`.
+  | TipoDoSalao
   // Uma voz só (PV2c; `mister-avisos-da-central.ts`): os casos da Central de Atendimento. Nascem desligados.
   | TipoDaCentral
   | TipoDasCampanhas;
@@ -235,7 +238,7 @@ export interface RegraDoAviso {
 
 export interface TipoDoAviso {
   tipo: TipoDeAviso;
-  grupo: 'Na loja' | 'Servidor da loja' | 'Fiscal' | 'O próprio Mister' | 'Documentos e dinheiro' | 'Pessoas e ponto' | 'Marketing (Liame)';
+  grupo: 'Na loja' | 'Servidor da loja' | 'Fiscal' | 'O próprio Mister' | 'Documentos e dinheiro' | 'Pessoas e ponto' | 'Salão e treinos' | 'Marketing (Liame)';
   titulo: string;
   descricao: string;
   /** O padrão aprovado em 14/11/2026. */
@@ -1188,6 +1191,52 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  // Regras do salão e treino da equipe (ST5; protótipo `regem-salao-e-treino.html`, "No celular" e "Ajustes"). Texto fixo, sem IA, ligados de fábrica e comuns:
+  // nenhum é obrigatório (`mister-avisos-salao.ts`). A tela só os mostra com `REGRAS_DO_SALAO` ligada, e o da aula, com `TREINO_DA_EQUIPE`.
+  {
+    tipo: 'salao_show',
+    grupo: 'Salão e treinos',
+    titulo: 'Noite de show: o que falta',
+    descricao:
+      'Na véspera, e de novo 2 horas antes de abrir, o que falta: a placa, quem conta as pessoas na porta e a hora sem ninguém com o curso que a lei pede. Na véspera ou 2 dias antes, como estiver em Checklist & registros › Salão › Ajustes.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'salao_cobrancas',
+    grupo: 'Salão e treinos',
+    titulo: 'Cobranças para conferir',
+    descricao:
+      'As contas em que apareceu algo que a regra não deixa cobrar: taxa no balcão, multa de comanda, couvert sem show e consumação mínima. Toda segunda ou todo dia, como estiver em Checklist & registros › Salão › Ajustes. Sem dizer quem lançou. O Mister nunca mexe na conta.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'salao_som',
+    grupo: 'Salão e treinos',
+    titulo: 'O vizinho reclamou do som',
+    descricao: 'No dia seguinte: a hora da reclamação, a que horas o som baixou e quantas foram em 30 dias. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'salao_curso',
+    grupo: 'Salão e treinos',
+    titulo: 'Curso de ajuda à mulher em risco',
+    descricao:
+      'Quando o curso de alguém está perto de vencer, quando vence, e quando a escala da semana tem uma hora sem ninguém com ele. Só nas cidades em que a lei pede. Quantos dias antes muda em Checklist & registros › Salão › Ajustes.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'aula_esperando',
+    grupo: 'Salão e treinos',
+    titulo: 'Aula de 2 minutos esperando você',
+    descricao:
+      'Quando há uma aula pronta para ler, e quando o procedimento da casa mudou e a aula ficou velha. Nenhuma aula chega à equipe antes de alguém ler e mandar.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
   // O teto das campanhas (CV-3; protótipo `regem-campanhas-e-vagas.html`). Texto fixo, sem IA, só ao presidente, ligado de fábrica e comum. A tela
   // só o mostra com `CAMPANHAS_COM_TETO` ligada.
   {
@@ -1484,6 +1533,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDaReputacao(tipo)) return destinosDaReputacao(tipo);
   if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
   if (ehAvisoDoContrato(tipo)) return destinosDoContrato(tipo);
+  if (ehAvisoDoSalao(tipo)) return destinosDoSalao(tipo);
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1678,6 +1728,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Contratos da loja (CX5): o aluguel é só do presidente, e o que o gerente vê vai só pelo WhatsApp dele. Ninguém mais tem a quem subir.
     if (ehAvisoDoContrato(tipo) && (destinos.some((d) => !(destinosDoContrato(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'aluguel_prazo' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
+    // Regras do salão e treino da equipe (ST5): o que falta e o que se confere é de quem abre a tela, e nada disso aparece na frente do cliente.
+    if (ehAvisoDoSalao(tipo) && (destinos.some((d) => !(destinosDoSalao(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'salao_som' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
     if (ehAvisoDeNotaDeCompra(tipo) && [...destinos, ...(escalaMin === null ? [] : escalaPara)].some((d) => !(destinosDaNotaDeCompra(tipo) as string[]).includes(d)))

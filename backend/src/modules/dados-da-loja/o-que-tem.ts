@@ -4,6 +4,7 @@ import { fusoValido } from '../../common/dia-util';
 import { lerCursosDoSalao } from '../regras-do-salao/o-que-e-dela';
 import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { lerDaCozinha } from '../seguranca-alimentos/o-que-e-dela';
+import { lerAulasDela } from '../treino-equipe/o-que-e-dela';
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { Pessoa, linhas } from './a-pessoa';
 import { condicaoDaLinha } from './apagar-pelo-mapa';
@@ -145,7 +146,7 @@ export async function contarDaEquipe(ex: Executor, tenantId: string, colaborador
   );
   // A mesma leitura que escreve a cópia: o que a tela conta é o que vai no papel.
   const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso, o.comValores);
-  const cursos = [...(await lerDaCozinha(ex, tenantId, colaboradorId, o.fuso)).cursos, ...(await lerCursosDoSalao(ex, tenantId, colaboradorId))];
+  const cursos = [...(await lerDaCozinha(ex, tenantId, colaboradorId, o.fuso)).cursos, ...(await lerCursosDoSalao(ex, tenantId, colaboradorId)), ...(await lerAulasDela(ex, tenantId, colaboradorId))];
   const quantos = { exames: saude.exames.length, treinos: saude.treinos.length + cursos.length, entregas: saude.entregas.length, nomeacoes: saude.nomeacoes.length, acidentes: saude.acidentes.length };
   const soSeHa = (chave: keyof typeof quantos) => (quantos[chave] ? { [chave]: quantos[chave] } : {});
   return {

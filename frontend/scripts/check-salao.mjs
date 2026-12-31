@@ -1,5 +1,5 @@
-// Confere a parte "Salão" (`src/lib/regras-do-salao.ts`, `api-regras-do-salao.ts`, as telas de `src/components/salao/`) e o aviso na hora de lançar
-// (`src/lib/aviso-da-conta.ts`; protótipo `regem-salao-e-treino`, migs 649 e 658): as listas da tela contra as da porta (V74), cada resposta gravada
+// Confere a parte "Salão" (`src/lib/regras-do-salao.ts`, `curso-e-recados.ts`, `api-regras-do-salao.ts`, as telas de `src/components/salao/`), o curso que
+// a lei pede, os recados a um colega e o aviso na hora de lançar (`src/lib/aviso-da-conta.ts`; protótipo `regem-salao-e-treino`, migs 649, 658 e 663): as listas da tela contra as da porta (V74), cada resposta gravada
 // do serviço contra o tipo que a tela lê (ERR-1919), cada chamada contra a rota e o DTO dela (V100, V158), o que se digita, só o que mudou indo à
 // porta (V16), as faixas do alto, os caminhos de menu dos textos (V65), e o que não pode existir: valor em reais na resposta do gerente, promessa
 // de mexer na conta ou na Escala, e o aviso que muda a tela de lançar com a peça desligada.
@@ -15,11 +15,13 @@ import {
 const porta = join(modulos, 'regras-do-salao');
 const doAviso = join(modulos, 'aviso-da-conta');
 const comum = join(modulos, '..', 'common', 'aviso-da-conta.ts');
-const { abrir, fim } = osModulos('regras-do-salao', 'api-regras-do-salao', 'aviso-da-conta', 'conciliacao', 'api-cozinha', 'contagem-leitura', 'fila-do-aparelho', 'cozinha', 'leitura-com-aba-visivel');
+const { abrir, fim } = osModulos('regras-do-salao', 'curso-e-recados', 'hoje-na-loja', 'api-regras-do-salao', 'aviso-da-conta', 'conciliacao', 'api-cozinha', 'contagem-leitura', 'fila-do-aparelho', 'cozinha', 'leitura-com-aba-visivel');
 
 try {
   const lib = join(front, 'lib', 'regras-do-salao.ts');
+  const libDoCurso = join(front, 'lib', 'curso-e-recados.ts');
   const s = await abrir('regras-do-salao');
+  const c = await abrir('curso-e-recados');
   const { apiSalao } = await abrir('api-regras-do-salao');
   const a = await abrir('aviso-da-conta');
   const R = respostasGravadas('regras-do-salao-respostas.json');
@@ -39,6 +41,8 @@ try {
   assert.deepEqual(ordenada(s.SITUACOES_DA_COBRANCA), ordenada(uniaoDe(contas, 'SituacaoDaCobranca')), 'e por todas as da cobrança');
   assert.deepEqual(ordenada(uniaoDe(lib, 'TipoDeCobranca')), ordenada(listaDe(contas, 'TIPOS_DE_COBRANCA')), 'os tipos de cobrança');
   assert.deepEqual(s.O_QUE_O_ITEM_E.map((x) => x.v), listaDe(contas, 'MARCAS_DO_ITEM'), 'o que um item pode ser');
+  assert.deepEqual(ordenada(c.SITUACOES_NO_CURSO), ordenada([...uniaoDe(contas, 'SituacaoDoCurso'), 'conferindo']), 'a tela filtra por todas as situações do curso');
+  assert.deepEqual(ordenada(uniaoDe(libDoCurso, 'TipoDeRecado')), ordenada(listaDe(join(porta, 'recados.textos.ts'), 'TIPOS_DE_RECADO')), 'os tipos de recado');
   assert.deepEqual([...a.COBRANCAS_COM_AVISO], listaDe(comum, 'COBRANCAS_COM_AVISO'), 'as cobranças de que a tela de lançar avisa');
   /** As opções de cada ajuste, na tela e no DTO. */
   const dosAjustes = ler(join(front, 'components', 'salao', 'ajustes-do-salao.tsx'));
@@ -46,7 +50,7 @@ try {
     const [, dentro] = new RegExp(`id: '${campo}'[\\s\\S]*?opcoes: \\[([^\\]]*)\\]`).exec(dosAjustes) ?? [];
     return [...(dentro ?? '').matchAll(/v: '([^']+)'/g)].map((m) => m[1]).concat(/v: '/.test(dentro ?? '') ? [] : [...(dentro ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]));
   };
-  for (const campo of ['fotoMeses', 'listaDaNoite', 'baixarSom', 'recolherVaranda']) {
+  for (const campo of ['fotoMeses', 'listaDaNoite', 'baixarSom', 'recolherVaranda', 'avisarCobrancas', 'cursoDias']) {
     const [, naPorta] = new RegExp(`@IsIn\\(\\[([^\\]]+)\\][^\\n]*\\) ${campo}\\?`).exec(ler(dto)) ?? [];
     assert.deepEqual(opcoesDaTela(campo), (naPorta ?? '').split(',').map((x) => x.trim().replace(/'/g, '')), `as opções de ${campo}`);
   }
@@ -62,19 +66,27 @@ try {
       [/^pessoa · /, 'PessoaDoSalao'],
       [/^cobranças · /, 'AbaDasCobrancas'],
       [/^ajustes · /, 'AjustesDoSalao'],
-      // Estas têm a conferência delas mais abaixo.
-      [/^(falha|aviso) · /, null, () => []],
+      // Estas têm a conferência delas mais abaixo: as do curso e dos recados, contra os tipos do arquivo delas.
+      [/^(falha|aviso|curso|leitura|recado|som|para mim) · /, null, () => []],
     ],
     comparador(lib),
   );
   assert.deepEqual(sobraram, [], 'as respostas que ninguém comparou com um tipo');
+  const doCurso = compararComOsTipos(
+    Object.fromEntries(Object.entries(R).filter(([nome]) => /^(curso|leitura|recado|som|para mim) · /.test(nome))),
+    [[/^curso · /, 'CursoNaTela'], [/^leitura · /, 'CertificadoLido'], [/^recado · /, 'RecadoNaTela'], [/^som · /, 'SomNaTela', (l) => l.map((x, i) => [i, x])], [/^para mim · /, 'RecadosParaMim']],
+    comparador(libDoCurso),
+  );
+  assert.ok(doCurso.quantas() >= 25 && !doCurso.sobraram.length, `o curso e os recados, comparados (${doCurso.quantas()})`);
   for (const nome of ['noite · desmarcada', 'noite · não teve show']) assert.deepEqual(R[nome], { feito: true }, nome);
   // O 409 dos ajustes traz os de agora, no mesmo formato da leitura.
   assert.deepEqual([R['recusa · os ajustes mudaram'].status, R['recusa · os ajustes mudaram'].corpo.code, Object.keys(R['recusa · os ajustes mudaram'].corpo.details)], [409, 'MUDOU', ['ajustes']], 'o que vem com a recusa');
   conferir('recusa · os ajustes mudaram', R['recusa · os ajustes mudaram'].corpo.details.ajustes, 'AjustesDoSalao');
+  doCurso.conferir('recusa · a lista mudou', R['recusa · a lista mudou'].corpo.details.recado, 'RecadoNaTela');
   for (const [nome, status, code] of [
     ['as respostas mudaram', 409, 'MUDOU_NO_MEIO'], ['a foto mudou', 409, 'MUDOU_NO_MEIO'], ['a noite mudou', 409, 'MUDOU_NO_MEIO'], ['a cobrança mudou', 409, 'MUDOU_NO_MEIO'], ['os itens mudaram', 409, 'MUDOU_NO_MEIO'],
     ['já tem show nesse dia', 409, 'NOITE_REPETIDA'], ['o show fora do horário', 400, 'HORAS_NAO_BATEM'], ['a noite não está mais marcada', 404, 'NOITE_NAO_ENCONTRADA'],
+    ['o curso mudou no meio', 409, 'MUDOU_NO_MEIO'], ['a frase errada', 400, 'FRASE_ERRADA'], ['a lista mudou', 409, 'MUDOU'], ['a hora ainda não chegou', 400, 'HORA_FORA'], ['nada a mandar', 409, 'NADA_A_MANDAR'],
   ])
     assert.deepEqual([R[`recusa · ${nome}`].status, R[`recusa · ${nome}`].corpo.code], [status, code], `recusa: ${nome}`);
 
@@ -103,6 +115,26 @@ try {
   for (const l of R['cobranças · presidente'].lojas) assert.ok(presidente.texto.includes(`${l.nome}: ${s.emReais(l.resumo.aMais)}`), `com a parte da ${l.nome}`);
   assert.equal(s.faixaDasCobrancas(R['cobranças · nada ainda']), null, 'sem cobrança, sem faixa');
   assert.equal(s.itensParaDizer(R['cobranças · nada ainda'].lojas[0]).filter((x) => x.parece).length, 3, 'os três nomes que lembram uma cobrança');
+
+  // ── O curso, a hora descoberta, os recados e o som, em palavras ──
+  const curso = R['curso · presidente'];
+  assert.deepEqual(c.resumoDoCurso(curso), [{ loja: 'Loja Centro', hoje: '2027-01-19', sem: curso.pessoas.filter(c.semOCurso).map((p) => p.nome), perto: { nomes: ['Bia'], vence: '2027-02-05' } }], 'só a loja que pede o curso');
+  assert.deepEqual(c.resumoDoCurso(R['curso · a DMS está conferindo']), [], 'em conferência, a tela não diz que falta ninguém');
+  assert.deepEqual(c.horasDescobertas(curso).map((h) => c.quandoDescoberta(h, h.hoje)), ['Amanhã, das 17:00 às 23:00', 'Sábado, 23/01, das 18:00 às 23:00'], 'quando ninguém tem o curso');
+  assert.deepEqual(c.horasDescobertas({ lojas: curso.lojas.map((l) => ({ ...l, confereAEscala: false })) }), [], 'sem conferir a escala, nenhuma hora');
+  const HOJE = '2027-01-19';
+  for (const [vence, frase] of [['2027-01-18', 'Venceu há 1 dia'], ['2027-01-19', 'Hoje'], ['2027-01-20', 'Amanhã'], ['2027-02-05', 'Em 17 dias']]) assert.equal(c.quantoFaltaParaVencer(vence, HOJE), frase, vence);
+  for (const [desde, frase] of [[null, 'Ainda não esteve na escala'], ['2026-10-05', 'Entrou em 05/10/2026'], ['2027-01-19', 'Começa hoje'], ['2027-01-20', 'Começa amanhã'], ['2027-01-23', 'Começa em 23/01']]) assert.equal(c.desdeQuando(desde, HOJE), frase, String(desde));
+  assert.equal(c.algunsNomes(['Ana', 'Bia', 'Caio', 'Davi', 'Eva']), 'Ana, Bia, Caio e mais 2 pessoas', 'nomes demais viram a conta');
+  const mandado = { para: 'Ana', em: '2027-01-19T13:40:00.000000Z', visto: false };
+  assert.equal(c.fraseDoMandado(mandado, HOJE), 'Mandada a Ana hoje, às 10:40. Ainda não viu.', 'a quem, quando e se já viu');
+  assert.equal(c.fraseDoMandado({ ...mandado, visto: true }, '2027-01-20', 'Avisada'), 'Avisada ontem, às 10:40. Já viu.', 'na linha da própria pessoa');
+  const [agora] = R['som · reclamou'];
+  assert.deepEqual([c.vezDoSom(agora), c.comoFicouOSom(agora), c.comoFicouOSom(R['som · baixou'][0])], ['10:40, a segunda vez em 30 dias', 'Ainda não anotaram que baixou', 'Vocês baixaram às 10:40'], 'o som');
+  assert.deepEqual([1, 2].map((vez) => !!c.oCombinadoDoSom(vez, '22:00')), [false, true], 'o combinado só na segunda vez');
+  for (const nome of ['recado · as cobranças', 'recado · a pergunta', 'recado · a lista']) assert.doesNotMatch(R[nome].texto, /R\$/, `${nome}: nenhum valor ao colega`);
+  // Nada diz de ninguém por que não está na escala.
+  assert.doesNotMatch(JSON.stringify(Object.entries(R).filter(([n]) => /^(curso|para mim) · /.test(n))), /f[ée]rias|folga|afasta|atestado/i, 'sem o motivo de ninguém');
 
   // ── O que se digita e o que vai à porta ──
   for (const [escrito, lido] of [['', null], ['  ', null], ['120', 120], [' 80 ', 80], ['50000', 50_000], ['50001', undefined], ['0', undefined], ['-3', undefined], ['12,5', undefined], ['1.200', undefined], ['cem', undefined], ['1e3', undefined]])
@@ -143,7 +175,7 @@ try {
   assert.match(ler(join(front, 'lib', 'api.ts')), /avisoDaConta: \(\) => req\('\/aviso-da-conta'\)/, 'a chamada dela');
 
   // ── V100 e V158: cada chamada do cliente existe na porta e leva só o que o DTO lê, com tudo o que ele exige ──
-  const rotas = rotasDe(join(porta, 'salao.controller.ts'));
+  const rotas = [...rotasDe(join(porta, 'salao.controller.ts')), ...rotasDe(join(porta, 'para-mim.controller.ts'))];
   const P = '/regras-do-salao';
   const [loja, id, versao] = ['l1', 'u-1', 1];
   const respostas = s.corpoDasRespostas(s.formularioDasRespostas(daLoja));
@@ -163,7 +195,20 @@ try {
     [() => apiSalao.desmarcar('n1', { lojaId: loja, versao, naoTeve: false }), `POST ${P}/noites/:id/desmarcar`, 'DesmarcarDto', []],
     [() => apiSalao.pessoa('p1', loja), `GET ${P}/pessoas/:id`, 'DaLojaDto', []],
     [() => apiSalao.anotarCurso('p1', { lojaId: loja, id, dia: '2027-01-18' }), `POST ${P}/pessoas/:id/curso`, 'CursoDto', []],
+    [() => apiSalao.anotarCurso('p1', { lojaId: loja, id, dia: '2027-01-18', fotoRef: 'https://x/y.jpg' }), `POST ${P}/pessoas/:id/curso`, 'CursoDto', ['fotoRef']],
     [() => apiSalao.desfazerCurso('c1', { lojaId: loja }), `POST ${P}/cursos/:id/desfazer`, 'DaLojaDto', []],
+    [() => apiSalao.curso(), `GET ${P}/curso`, null, []],
+    [() => apiSalao.lerCertificado(loja, new File(['x'], 'certificado.jpg')), `POST ${P}/curso/ler`, { lojaId: true, file: true }, []],
+    [() => apiSalao.avisarDoCurso('p1', { lojaId: loja, id, cursoId: null, texto: 'Vamos marcar?' }), `POST ${P}/pessoas/:id/avisar`, 'AvisarDoCursoDto', []],
+    [() => apiSalao.prepararRecado({ lojaId: loja, id, tipo: 'lista', noiteId: 'n1', paraId: 'p1' }), `POST ${P}/recados`, 'RecadoNovoDto', []],
+    [() => apiSalao.enviarRecado('r1', { lojaId: loja, escrito: 'enviar 12' }), `POST ${P}/recados/:id/enviar`, 'EnviarRecadoDto', []],
+    [() => apiSalao.reclamouDoSom({ lojaId: loja, id }), `POST ${P}/sons`, 'SomDto', []],
+    [() => apiSalao.reclamouDoSom({ lojaId: loja, id, hora: '22:20' }), `POST ${P}/sons`, 'SomDto', ['hora']],
+    [() => apiSalao.baixouOSom('s1', { lojaId: loja }), `POST ${P}/sons/:id/baixou`, 'DaLojaDto', []],
+    [() => apiSalao.desfazerOSom('s1', { lojaId: loja }), `POST ${P}/sons/:id/desfazer`, 'DaLojaDto', []],
+    [() => apiSalao.perguntar({ lojaId: loja, id, tipo: 'multa', chave: 'x', paraId: 'p1', texto: 'Você sabe?' }), `POST ${P}/cobrancas/perguntar`, 'PerguntarDto', []],
+    [() => apiSalao.paraMim(), `GET ${P}/para-mim`, null, []],
+    [() => apiSalao.vi('r1'), `POST ${P}/para-mim/:id/vi`, null, []],
     [() => apiSalao.cobrancas(), `GET ${P}/cobrancas`, null, []],
     [() => apiSalao.decidir({ lojaId: loja, id, tipo: 'multa', chave: 'x', ate: null, situacao: 'resolvida' }), `POST ${P}/cobrancas`, 'DecisaoDto', []],
     [() => apiSalao.decidir({ lojaId: loja, id, tipo: 'multa', chave: 'x', ate: null, situacao: 'naoera', motivo: 'Era outra coisa' }), `POST ${P}/cobrancas`, 'DecisaoDto', ['motivo']],
@@ -178,18 +223,20 @@ try {
   // ── Os arquivos das telas ──
   const pasta = join(front, 'components', 'salao');
   const doAvisoNaTela = [join(front, 'lib', 'aviso-da-conta.ts'), join(front, 'components', 'pdv', 'aviso-da-conta.tsx')];
-  const telas = [lib, join(front, 'lib', 'api-regras-do-salao.ts'), ...doAvisoNaTela, ...readdirSync(pasta).map((x) => join(pasta, x))];
+  const telas = [lib, libDoCurso, join(front, 'lib', 'api-regras-do-salao.ts'), join(front, 'components', 'tarefa', 'recados-do-salao.tsx'), ...doAvisoNaTela, ...readdirSync(pasta).map((x) => join(pasta, x))];
   const doModulo = [...arquivosDe(porta), dto];
-  const recusas = conferirAsRecusas(telas, doModulo.map(ler).join('\n'));
+  // A gaveta dos ajustes é uma só para as duas portas: a dos treinos também recusa.
+  const recusas = conferirAsRecusas(telas, [...doModulo, ...arquivosDe(join(modulos, 'treino-equipe'))].map(ler).join('\n'));
   assert.ok(recusas >= 1, 'achei os códigos que a tela trata');
   conferirOsTextos(telas, (texto, nome) => {
     // Devolver dinheiro é na tela da conta, e a Escala é de quem monta: nenhuma destas telas promete fazer por elas.
     assert.doesNotMatch(texto, /(eu|vou|já) (devolv|tir(o|ei) da conta|troqu)/i, `${nome}: nada é mexido na conta nem na Escala`);
-    // O que só vem nas próximas fases não é prometido aqui.
-    assert.doesNotMatch(texto, /Perguntar à (?!equipe)|Mandar a lista|Mandar o resumo|aula de 2 minutos/i, `${nome}: nada do que ainda não existe`);
   });
   for (const t of doAvisoNaTela) assert.doesNotMatch(ler(t), /toast|handleApiError/, `${t.slice(front.length + 1)}: a leitura que falha não aparece para quem vende`);
   for (const tela of ['comandas', 'mesas', 'garcom', 'pdv']) assert.match(ler(join(front, 'app', tela, 'page.tsx')), /useAvisoDaConta\(\)/, `${tela}: avisa na hora de lançar`);
+  // O botão que manda só acende com a frase digitada; quem confere é o servidor.
+  assert.match(ler(join(pasta, 'mandar-o-recado.tsx')), /digitouEnviar\(/, 'a lista e as cobranças só saem com a frase digitada');
+  assert.match(ler(join(front, 'app', 'meu-dia', 'page.tsx')), /<RecadosDoSalao \/>/, 'os recados chegam em Tarefas');
   const registros = ler(join(front, 'app', 'docs', 'page.tsx'));
   assert.match(registros, /SecaoDoSalao/, 'a parte "Salão" está em Checklist & registros');
   assert.match(registros, /CHAVE_DO_SALAO/, 'e só aparece com a chave do recurso');

@@ -4,6 +4,7 @@ import type { LojaNoSalao } from './base-do-salao.service';
 import {
   cursoValeNoDia, faixaDasHoras, fraseDaFaixa, horaDosMinutos, semNinguemComOCurso, trocaQueResolve, venceOCurso, type NoTurno, type SituacaoDaPlaca,
 } from './contas-do-salao';
+import { TURNO_QUE_VALE } from './equipe-e-turnos';
 import { ehCerta } from './regra-daqui';
 import { linhas, listaPg, type Executor } from './salao.comum';
 
@@ -60,7 +61,7 @@ export async function escalaDasNoites(ex: Executor, tenantId: string, noites: re
              to_char(coalesce(e.hora_inicio_override, t.hora_inicio), 'HH24:MI') as de, to_char(coalesce(e.hora_fim_override, t.hora_fim), 'HH24:MI') as ate
         from jsonb_to_recordset(${JSON.stringify(pedidas)}::jsonb) as p(noite text, loja uuid, dia date, soma int)
         join escala_alocacao e on e.tenant_id = ${tenantId}::uuid and e.unidade_id = p.loja and e.data = p.dia
-         and e.status = 'ativa' and e.deleted_at is null and e.presenca not like 'falta%'
+         and ${TURNO_QUE_VALE}
         join turno t on t.id = e.turno_id and t.tenant_id = e.tenant_id
         join colaborador c on c.id = e.colaborador_id and c.tenant_id = e.tenant_id and c.deleted_at is null
        order by p.dia, 6, lower(c.nome) collate "C", c.id`),
@@ -80,6 +81,8 @@ export interface CursoGuardado {
   id: string;
   pessoaId: string;
   dia: string;
+  /** A foto do certificado. Nula: ninguém guardou. */
+  foto: string | null;
   porNome: string | null;
 }
 /** O curso mais novo de cada pessoa, sem os desfeitos. */
@@ -87,11 +90,11 @@ export async function cursosDe(ex: Executor, tenantId: string, pessoas: readonly
   if (!pessoas.length) return new Map();
   const lidos = linhas(
     await ex.execute(sql`
-      select distinct on (colaborador_id) id::text as id, colaborador_id::text as "pessoaId", to_char(dia, 'YYYY-MM-DD') as dia, por_nome as "porNome" from salao_curso
+      select distinct on (colaborador_id) id::text as id, colaborador_id::text as "pessoaId", to_char(dia, 'YYYY-MM-DD') as dia, foto_ref as foto, por_nome as "porNome" from salao_curso
        where tenant_id = ${tenantId}::uuid and colaborador_id = any(${listaPg([...new Set(pessoas)])}::uuid[]) and desfeito_em is null
        order by colaborador_id, dia desc, ordem desc`),
   );
-  return new Map(lidos.map((l) => [String(l.pessoaId), { id: String(l.id), pessoaId: String(l.pessoaId), dia: String(l.dia), porNome: (l.porNome as string | null) ?? null }]));
+  return new Map(lidos.map((l) => [String(l.pessoaId), { id: String(l.id), pessoaId: String(l.pessoaId), dia: String(l.dia), foto: (l.foto as string | null) ?? null, porNome: (l.porNome as string | null) ?? null }]));
 }
 
 /** O que falta para a noite, com as palavras prontas para a gaveta e para o Mister. */

@@ -6,17 +6,19 @@ import { AREA_DE_TEXTO, BOTAO_DO_PE, Par, Pares, Secao } from '@/components/fina
 import { Valor } from '@/components/lucro/pecas';
 import { QuadroDoEnvio } from '@/components/prazos-pessoas/quadro-do-envio';
 import { useEnvio } from '@/components/prazos-pessoas/use-envio';
-import { Dica } from '@/components/seguranca-alimentos/pecas';
+import { BotaoDaLinha, Dica, Linha, LINHAS } from '@/components/seguranca-alimentos/pecas';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import type { ApiError } from '@/lib/api';
 import { apiSalao } from '@/lib/api-regras-do-salao';
+import { fraseDoMandado } from '@/lib/curso-e-recados';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
-import { diaBr, diaCurto, emReais, plural, topoDaCobranca, type AbaDasCobrancas, type CobrancaNaTela } from '@/lib/regras-do-salao';
+import { diaBr, diaCurto, emReais, plural, topoDaCobranca, type AbaDasCobrancas, type CobrancaNaTela, type LojaNasCobrancas, type TipoDeCobranca } from '@/lib/regras-do-salao';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { EscreverRecado } from './mandar-o-recado';
 import { AFaixa, ALei, mudouNoMeio } from './pecas';
 
 // A GAVETA DE UMA COBRANÇA: o que aconteceu, em quais contas, quanto e o que fazer. Decidir aqui só anota: devolver é na tela da conta, com a
@@ -24,12 +26,16 @@ import { AFaixa, ALei, mudouNoMeio } from './pecas';
 
 const CORPO = 'salao-cobranca';
 const LINK_DO_PE = cn(buttonVariants({ variant: 'outline' }), BOTAO_DO_PE);
+/** O que vem do jeito de trabalhar, e uma aula de 2 minutos ajuda a não repetir. */
+const DO_JEITO_DE_TRABALHAR: readonly TipoDeCobranca[] = ['balcao', 'multa', 'couvert', 'sem_pedir'];
 
 export function GavetaDaCobranca({
   c,
   hoje,
   presidente,
   podeGravar,
+  equipe,
+  treino,
   voltarPara,
   aoFechar,
   aoGravar,
@@ -40,12 +46,17 @@ export function GavetaDaCobranca({
   hoje: string;
   presidente: boolean;
   podeGravar: boolean;
+  /** Quem pode receber a pergunta. */
+  equipe: LojaNasCobrancas['equipe'];
+  /** As aulas de 2 minutos estão ligadas. */
+  treino: boolean;
   voltarPara: string;
   aoFechar: () => void;
   aoGravar: (aba: AbaDasCobrancas) => void;
   aoReler: () => void;
 }) {
   const [decidindo, setDecidindo] = useState<'resolvida' | 'naoera' | null>(null);
+  const [perguntando, setPerguntando] = useState(false);
   const desfazer = useEnvio();
   const mudou = (e: ApiError) => mudouNoMeio(e, { aoFechar, reler: aoReler });
   const gravou = (frase: string) => (aba: AbaDasCobrancas) => {
@@ -162,6 +173,25 @@ export function GavetaDaCobranca({
             <p className="break-words text-sm">{c.faz}</p>
             {!d && c.totalDeContas > 0 && c.tipo !== 'precos' && c.tipo !== 'sem_pedir' && <Dica>A conta se acha em PDV · Balcão › Cupons, pelo dia e pela hora.</Dica>}
           </Secao>
+          {!d && (c.perguntada || (podeGravar && equipe.length > 0)) && (
+            <Secao titulo="Quem sabe o que aconteceu">
+              <ul className={LINHAS}>
+                <Linha titulo={c.perguntada ? fraseDoMandado(c.perguntada, hoje) : 'Ninguém foi perguntado'} detalhe="A pergunta chega em Tarefas, e a resposta é com você.">
+                  {podeGravar && equipe.length > 0 && <BotaoDaLinha rotulo="Perguntar" de={c.nome} aoClicar={() => setPerguntando(true)} />}
+                </Linha>
+              </ul>
+            </Secao>
+          )}
+          {treino && !d && DO_JEITO_DE_TRABALHAR.includes(c.tipo) && (
+            <Secao titulo="Para não repetir">
+              <p className="break-words text-sm">
+                Uma aula de 2 minutos sobre isso, tirada do procedimento da casa, ajuda quem está no caixa.{' '}
+                <Link href={`/docs?aba=treinos&loja=${encodeURIComponent(c.lojaId)}`} className="font-semibold underline underline-offset-2">
+                  Ver as aulas
+                </Link>
+              </p>
+            </Secao>
+          )}
           {c.regra && (
             <Secao titulo="De onde vem a regra">
               <ALei regra={c.regra} />
@@ -172,6 +202,23 @@ export function GavetaDaCobranca({
           </Secao>
         </div>
       </Gaveta>
+      {perguntando && (
+        <EscreverRecado
+          titulo="Perguntar a quem sabe"
+          equipe={equipe.map((p) => ({ id: p.id, nome: p.nome, apoio: p.funcao }))}
+          textoPronto={c.pergunta}
+          dica="A pessoa lê em Tarefas, no Regem, e toca em Vi. A resposta é com você: ela não fica guardada aqui."
+          feito={(nome) => `Mandada a ${nome}.`}
+          mandar={(corpo) => apiSalao.perguntar({ lojaId: c.lojaId, tipo: c.tipo, chave: c.chave, ...corpo })}
+          voltarPara={CORPO}
+          aoFechar={() => setPerguntando(false)}
+          aoErro={mudou}
+          aoMandar={() => {
+            setPerguntando(false);
+            aoReler();
+          }}
+        />
+      )}
       {decidindo && <Decidir c={c} situacao={decidindo} aoFechar={() => setDecidindo(null)} aoGravar={gravou('Guardado.')} aoErro={mudou} />}
     </>
   );

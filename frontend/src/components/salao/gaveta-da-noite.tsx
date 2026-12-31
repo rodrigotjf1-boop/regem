@@ -10,22 +10,28 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Selo } from '@/components/ui/lista';
-import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
+import { Gaveta } from '@/components/ui/sobreposto';
 import type { ApiError } from '@/lib/api';
 import { apiSalao } from '@/lib/api-regras-do-salao';
+import { fraseDoMandado, type SomNaTela } from '@/lib/curso-e-recados';
 import { dasAs, diaInteiro, fraseDoCouvert, plural, quandoComData, tituloDaNoite, topoDaNoite, type GavetaDaNoite as Noite } from '@/lib/regras-do-salao';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { CursoDaPessoa } from './curso-da-pessoa';
+import { MandarOQueORegemEscreve } from './mandar-o-recado';
 import { MudarOShow } from './marcar-o-show';
+import { OSom } from './o-som';
 import { AFaixa, ALei, mudouNoMeio } from './pecas';
+import { TrocarTurnos } from './trocar-turnos';
 
-// A NOITE DE SHOW: o que falta, quem tem o curso em cada turno, as horas do couvert, do som e da varanda. A troca de turno é uma sugestão, com o
-// caminho para Escalas: daqui, ninguém muda de horário.
+// A NOITE DE SHOW: o que falta, quem tem o curso em cada turno, as horas do couvert, do som e da varanda, a lista para quem toma conta dela e a
+// reclamação do som. A troca de turno é uma sugestão, com o caminho para Escalas: daqui, ninguém muda de horário.
 
 const CORPO = 'salao-noite';
 const LINK_DA_ESCALA = cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-auto min-h-10 whitespace-normal');
-type Aberto = { o: 'mudar' | 'porta' | 'troca' | 'desmarcar' } | { o: 'curso'; pessoa: { id: string; nome: string } } | null;
+/** A lista volta a aparecer para quem recebeu duas horas antes de a casa abrir. */
+const duasHorasAntes = (abre: string): string => `${String((Number(abre.slice(0, 2)) + 22) % 24).padStart(2, '0')}${abre.slice(2)}`;
+type Aberto = { o: 'mudar' | 'porta' | 'troca' | 'desmarcar' | 'lista' } | { o: 'curso'; pessoa: { id: string; nome: string } } | null;
 
 export function GavetaDaNoite({
   id,
@@ -33,6 +39,7 @@ export function GavetaDaNoite({
   dia,
   hoje,
   vez,
+  sons,
   voltarPara,
   aoFechar,
   aoMudar,
@@ -45,6 +52,8 @@ export function GavetaDaNoite({
   hoje: string;
   /** Muda quando a placa aberta por cima ganhou uma foto: a noite confere de novo o que falta. */
   vez: number;
+  /** As reclamações do som desta noite. */
+  sons: readonly SomNaTela[];
   voltarPara: string;
   aoFechar: () => void;
   aoMudar: () => void;
@@ -148,8 +157,25 @@ export function GavetaDaNoite({
                   </Linha>
                 </ul>
               </Secao>
+              {(n.lista || (n.podeGravar && !n.passou)) && (
+                <Secao titulo="A lista da noite">
+                  <ul className={LINHAS}>
+                    <Linha titulo={n.lista ? fraseDoMandado(n.lista, n.hoje) : 'Ninguém recebeu ainda'} detalhe="O que falta e o que cuidar durante o show, para quem vai tomar conta da noite.">
+                      {n.podeGravar && !n.passou && n.podem.length > 0 && <BotaoDaLinha rotulo={n.lista ? 'Mandar de novo' : 'Mandar a lista'} de="da noite" aoClicar={() => setAberto({ o: 'lista' })} />}
+                    </Linha>
+                  </ul>
+                </Secao>
+              )}
               <Secao titulo="Se alguém reclamar do barulho">
-                <p className="break-words text-sm">Anote a hora e quem reclamou. Não discuta com o vizinho.</p>
+                <OSom
+                  sons={sons}
+                  lojas={jaChegou && !n.passou ? [{ id: n.lojaId, nome: n.loja }] : []}
+                  hojeDe={() => n.hoje}
+                  baixarSom={n.baixarSom}
+                  podeGravar={n.podeGravar}
+                  voltarPara={CORPO}
+                  aoMudar={aoMudar}
+                />
               </Secao>
             </div>
           )}
@@ -157,7 +183,24 @@ export function GavetaDaNoite({
       </Gaveta>
       {g && aberto?.o === 'mudar' && <MudarOShow g={g} voltarPara={CORPO} aoFechar={fechar} aoGravar={gravou('Guardado.')} aoErro={mudou} />}
       {g && aberto?.o === 'porta' && <QuemContaNaPorta g={g} aoFechar={fechar} aoGravar={gravou('Guardado.')} aoErro={mudou} />}
-      {g?.troca && aberto?.o === 'troca' && <TrocarTurnos troca={g.troca} aoFechar={fechar} />}
+      {g?.troca && aberto?.o === 'troca' && <TrocarTurnos troca={g.troca} voltarPara={CORPO} aoFechar={fechar} />}
+      {g && aberto?.o === 'lista' && (
+        <MandarOQueORegemEscreve
+          titulo="Mandar a lista"
+          tipo="lista"
+          lojaId={g.lojaId}
+          noiteId={g.id}
+          equipe={g.podem.map((p) => ({ id: p.id, nome: p.nome, apoio: p.naNoite ? 'na escala desta noite' : '' }))}
+          depois={g.dia > g.hoje ? `Aparece de novo às ${duasHorasAntes(g.abre)} do dia do show.` : undefined}
+          voltarPara={CORPO}
+          aoFechar={fechar}
+          aoErro={mudou}
+          aoMandar={() => {
+            fechar();
+            reler();
+          }}
+        />
+      )}
       {g && aberto?.o === 'desmarcar' && (
         <Desmarcar
           g={g}
@@ -236,42 +279,9 @@ function QuemContaNaPorta({ g, aoFechar, aoGravar, aoErro }: DoDialogo & { aoGra
         </Select>
       </div>
       <Dica>
-        O Regem não conta quem entra. A pessoa anota de hora em hora{g.lotacao ? ` e avisa você perto de ${g.lotacao.toLocaleString('pt-BR')}` : ''}. Combine com ela: o Regem não manda este recado.
+        O Regem não conta quem entra. A pessoa anota de hora em hora{g.lotacao ? ` e avisa você perto de ${g.lotacao.toLocaleString('pt-BR')}` : ''}. Combine com ela, ou mande a lista da noite: o nome vai nela.
       </Dica>
     </QuadroDoEnvio>
-  );
-}
-
-function TrocarTurnos({ troca, aoFechar }: { troca: NonNullable<Noite['troca']>; aoFechar: () => void }) {
-  return (
-    <Dialogo
-      titulo="Trocar dois turnos"
-      aoFechar={aoFechar}
-      voltarPara={CORPO}
-      rodape={
-        <>
-          <Button type="button" variant="outline" onClick={aoFechar}>
-            Voltar
-          </Button>
-          <Link href="/escala" className={cn(buttonVariants(), BOTAO_DO_PE)}>
-            Abrir Escalas
-          </Link>
-        </>
-      }
-    >
-      <div className="space-y-4 text-sm">
-        <Pares>
-          <Par rotulo={troca.a.nome}>
-            Está das {troca.a.de}. Passa para {troca.a.para}
-          </Par>
-          <Par rotulo={troca.b.nome}>
-            Está das {troca.b.de}. Passa para {troca.b.para}
-          </Par>
-        </Pares>
-        <p className="break-words">Assim, há alguém treinado o tempo todo.</p>
-        <Dica>É só uma sugestão: nada mudou na escala. Fale com os dois primeiro, e troque em Escalas, que confere as horas e o descanso.</Dica>
-      </div>
-    </Dialogo>
   );
 }
 

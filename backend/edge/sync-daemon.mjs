@@ -4732,6 +4732,13 @@ const SO_NUVEM = new Set([
   'salao_noite',
   'salao_curso',
   'salao_cobranca',
+  // mig 663 — a aula de 2 minutos com quem recebe e quem fez, a reclamação de som e o recado a um colega: a aula chega pelo celular da pessoa, que já
+  // fala com a nuvem, e o resto é do presidente e do gerente.
+  'treino_config',
+  'treino_aula',
+  'treino_quem',
+  'salao_som',
+  'salao_recado',
   // O caixa dos próximos dias e o custo do dinheiro (mig 648, @cloud-only): os ajustes, o saldo digitado, a previsão guardada de cada dia, a data
   // combinada, as propostas de crédito, o que é cada retirada de sócio e os juros do Banco Central. Só o presidente vê, e só na nuvem.
   'caixa_dias_ajuste',

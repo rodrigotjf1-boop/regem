@@ -8,6 +8,7 @@ import { contratoDeHoje } from '../prazos-pessoas/prazos-pessoas.leitura';
 import { lerCursosDoSalao } from '../regras-do-salao/o-que-e-dela';
 import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { lerDaCozinha } from '../seguranca-alimentos/o-que-e-dela';
+import { lerAulasDela } from '../treino-equipe/o-que-e-dela';
 import { linhas } from './a-pessoa';
 import { Bloco, Linha, Secao, campos, cepComTraco, comVirgula, dinheiro, emFrases, limpo, maiuscula, naHora, noDia, secao, soODia } from './copia-blocos';
 import type { Executor } from './dados.comum';
@@ -121,7 +122,7 @@ export async function lerACopiaDaEquipe(
      where e.tenant_id = ${tenantId}::uuid and e.colaborador_id = ${colaboradorId}::uuid and e.deleted_at is null order by e.data, de, e.id`);
   const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso, o.comValores);
   const cozinha = await lerDaCozinha(ex, tenantId, colaboradorId, o.fuso);
-  const doSalao = await lerCursosDoSalao(ex, tenantId, colaboradorId);
+  const doSalao = [...(await lerCursosDoSalao(ex, tenantId, colaboradorId)), ...(await lerAulasDela(ex, tenantId, colaboradorId))];
   const fotos = await ler(sql`select foto_ref as endereco, ${naHora('marcado_em', z)} as quando from ponto_marcacao where ${dela} and foto_ref is not null order by marcado_em desc, nsr desc`);
 
   const porDia = new Map<string, string[]>();

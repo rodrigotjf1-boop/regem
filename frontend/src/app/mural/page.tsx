@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Pin, PinOff, Trash2 } from 'lucide-react';
 import { api, getToken, getCategoria } from '@/lib/api';
 import { Shell } from '@/components/app-shell/shell';
+import { AulaParaFazer } from '@/components/tarefa/aula-para-fazer';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -158,6 +159,8 @@ export default function MuralPage() {
 
   return (
     <Shell eyebrow="Comunicação" title="Mural & Clima">
+      {/* A aula de 2 minutos do turno. Sem aula esperando por quem entrou, nada aparece aqui. */}
+      <AulaParaFazer />
       <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
         {/* Feed do mural */}
         <div className="space-y-4">
