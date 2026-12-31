@@ -766,6 +766,13 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   confirmou: registre agora" — antes dizia só que faltava confirmar, e ele perguntava de novo (B13, ERR-2150); (3) quem dá só o nome, sem pedido neste telefone, faz a consulta responder que nada foi procurado e o
   que falta, igual haja ou não um pedido com esse nome; e a frase "procurei pelo nome e não apareceu", sem procura nenhuma na vez,
   sai trocada por "Só com o nome eu não consigo localizar o pedido." (C26, ERR-2144).
+- **Rodada de 31/12/2026, 16h26 (as mesmas instruções, com as três correções acima no ar): 86 de 86 resolvidas, equipe certa 84, nota
+  9,38, US$ 0,84.** B22 e B13 com nota 10; a C26 sem a frase da procura e com a equipe certa (nota 7: pediu mais um dado a quem já não
+  sabia). As duas "abriu caso sem precisar" (C17 e E9) foram lidas: o cliente pediu ou aceitou uma pessoa, e passar estava certo.
+  - **C17, de novo:** às 16h32, "o pedido segue em produção, com previsão até as 16h27". A instrução da .f108 sozinha não segurou.
+    Agora (1) o pedido atrasado traz `aHoraJaPassou`, que diz que a hora venceu, como dizê-la e se há uma nova (a do entregador ao
+    vivo); (2) na saída, a previsão vencida há até 4 horas vira "a previsão, que era até as 16h27, já passou", e o "se passar das
+    16h27, é só me chamar" vira "se demorar mais, é só me chamar" (ERR-2145). Sem migration, instruções iguais.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

@@ -15,6 +15,7 @@ import { AGENTE_ATENDENTE } from '../agentes/agentes.regras';
 import { AgentesService } from '../agentes/agentes.service';
 import { anotado, oferecerOCardapio, semAnotar } from '../dados-da-loja/pela-conversa';
 import { ANOTOU, SO_OFERECEU } from './os-dados-na-vez';
+import * as dataDaOperacao from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -696,13 +697,34 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(deNovo.respondidos[0].texto).toBe(ia);
   });
 
+  it('C17 (ERR-2145): a previsão que já passou não sai como hora que ainda vale; a que ainda vale sai como veio', async () => {
+    const relogio = jest.spyOn(dataDaOperacao, 'horaAgora');
+    try {
+      const ia = 'Já chamei alguém da equipe.\n\nEnquanto isso, o pedido segue em produção, com previsão até as 16h27.';
+      for (const [agora, sai] of [
+        ['16:32', 'Já chamei alguém da equipe.\n\nEnquanto isso, o pedido segue em produção, e a previsão, que era até as 16h27, já passou.'],
+        ['16:20', ia],
+      ]) {
+        relogio.mockReturnValue(agora);
+        const m = montar([usar('pedidos_do_cliente'), texto(ia)]);
+        await m.servico.responder({ ...msg, texto: 'não tem um horário mais certo?' });
+        expect([agora, m.respondidos[0].texto]).toEqual([agora, sai]);
+      }
+    } finally {
+      relogio.mockRestore();
+    }
+  });
+
   // A noite de 29/12/2026: o cliente tocou em "Quero acompanhar meu pedido!" e recebeu dois botões e nenhum link.
   it('quem pede para acompanhar recebe o link do pedido, e a opção que só o abria sai', async () => {
+    // A hora da previsão desta conversa ainda vale, a qualquer hora em que o teste rode (ERR-2145).
+    const relogio = jest.spyOn(dataDaOperacao, 'horaAgora').mockReturnValue('21:40');
     const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-142';
     const dados = (nome: string) => (nome === 'pedidos_do_cliente' ? [{ numero: 142, status: 'em_preparo', acompanhar: { linkAcompanhar: ACOMPANHAR } }] : comLink(nome));
     const ia = 'O pedido *142* está em produção 👨‍🍳. A previsão é até as 21h55.\n\nPode acompanhar por aqui:\n\nOPCOES: Acompanhar pedido | Ver resumo do pedido';
     const m = montar([usar('pedidos_do_cliente'), texto(ia)], { dados });
     await m.servico.responder({ ...msg, texto: 'Quero acompanhar meu pedido!' });
+    relogio.mockRestore();
     expect(m.executadas).not.toContain('link_personalizado'); // o do cardápio nem é buscado
     expect(m.respondidos[0].texto).toBe(`O pedido *142* está em produção 👨‍🍳. A previsão é até as 21h55.\n\nPode acompanhar por aqui:\n${ACOMPANHAR}`);
     expect((m.respondidos[0].opcoes ?? []).map((o: any) => o.titulo)).toEqual(['Ver resumo do pedido']);

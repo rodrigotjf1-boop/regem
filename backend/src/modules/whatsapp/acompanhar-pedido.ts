@@ -83,6 +83,11 @@ export type Acompanhar = {
   /** Quantos minutos já passou do `previstoAte` (null = não passou, ou não há prazo). */
   atrasadoMin: number | null;
   /**
+   * Só no pedido atrasado: o que dizer da hora do `previstoAte`, que já venceu (ERR-2145). O campo sozinho lê como hora que ainda vale, e
+   * só a instrução não segurou: na C17 de 31/12, 5 minutos depois das 16h27, o atendente disse "com previsão até as 16h27".
+   */
+  aHoraJaPassou: string | null;
+  /**
    * O motivo provável do atraso, decidido pelo SERVIDOR (nunca pela IA) e só no pedido atrasado (`atrasadoMin`):
    * `cozinhaCheia` = a cozinha está com muitos pedidos agora ou estava quando o pedido entrou (a rotina do tempo estimado,
    * mig 560, contra o ponto de virada aprendido da loja); `chuva` = está chovendo AGORA, confirmado com a fonte e a hora (o
@@ -206,6 +211,12 @@ export function acompanharPedido(
     entregadorAvisado: saiu && quemEntrega === 'loja' && extra.entregadorAvisado === true,
     previstoAte: prazo.previstoAte,
     atrasadoMin: prazo.atrasadoMin,
+    aHoraJaPassou:
+      prazo.atrasadoMin == null || !prazo.previstoAte
+        ? null
+        : `${prazo.previstoAte} JÁ PASSOU: diga "a previsão era até ${prazo.previstoAte}", nunca "a previsão é até" nem "com previsão até". ${
+            chegaPorVoltaDe ? `A hora que vale agora é a do chegaPorVoltaDe (${chegaPorVoltaDe}).` : 'Não há uma hora nova.'
+          }`,
     motivoDoAtraso: prazo.motivoDoAtraso,
     // Com a previsão ao vivo do entregador, a notícia é a chegada — a equipe não tem o que fazer além dele (o cliente que
     // pedir uma pessoa ou estiver chateado segue as regras de sempre).

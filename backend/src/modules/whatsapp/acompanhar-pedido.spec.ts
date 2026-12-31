@@ -42,6 +42,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
       // Sem o prazo da loja (não veio `prazo`): sem previsão nem atraso — não inventar.
       previstoAte: null,
       atrasadoMin: null,
+      aHoraJaPassou: null,
       motivoDoAtraso: null,
       chamarAEquipe: false,
       lojaAvisouOAtraso: false,
@@ -110,12 +111,14 @@ describe('o acompanhamento do pedido para o atendente', () => {
 
     it('dentro do prazo: a previsão, sem atraso e sem chamar ninguém', () => {
       const a = acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:05') })!;
-      expect(a).toMatchObject({ previstoAte: '20h20', atrasadoMin: null, chamarAEquipe: false, lojaAvisouOAtraso: false });
+      expect(a).toMatchObject({ previstoAte: '20h20', atrasadoMin: null, aHoraJaPassou: null, chamarAEquipe: false, lojaAvisouOAtraso: false });
     });
 
     it('passou do prometido mas não da tolerância: os minutos de atraso, ainda sem chamar a equipe', () => {
       const a = acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:27') })!;
       expect(a).toMatchObject({ previstoAte: '20h20', atrasadoMin: 7, chamarAEquipe: false });
+      // C17 (ERR-2145): a hora vencida chega ao atendente dizendo que venceu.
+      expect(a.aHoraJaPassou).toBe('20h20 JÁ PASSOU: diga "a previsão era até 20h20", nunca "a previsão é até" nem "com previsão até". Não há uma hora nova.');
       // Exatamente no limite (entrada + prometido + tolerância) ainda não passou — a régua do aviso é "<" agora.
       expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:30') })!.chamarAEquipe).toBe(false);
     });
@@ -138,6 +141,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
       const saiu = { ...naCozinha, status: 'despachado', despachadoEm: as('20:25') };
       const com = acompanharPedido(saiu, { basePublica: BASE, prazo, chegaPorVoltaDe: '20h40', agora: as('20:35') })!;
       expect(com).toMatchObject({ chegaPorVoltaDe: '20h40', atrasadoMin: 15, chamarAEquipe: false });
+      expect(com.aHoraJaPassou).toContain('A hora que vale agora é a do chegaPorVoltaDe (20h40).');
       // Sem o GPS (o entregador sem o app aberto), a equipe é quem descobre onde ele está.
       const sem = acompanharPedido(saiu, { basePublica: BASE, prazo, agora: as('20:35') })!;
       expect(sem).toMatchObject({ chegaPorVoltaDe: null, atrasadoMin: 15, chamarAEquipe: true });

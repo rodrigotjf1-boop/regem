@@ -1068,6 +1068,52 @@ export function trocarAProcuraPeloNome(texto: string, procurou: boolean): string
 }
 
 /**
+ * A PREVISÃO QUE JÁ PASSOU (C17 das rodadas da .f107 e da .f108, 31/12/2026 — ERR-2145): às 16h32, "o pedido segue em produção, com
+ * previsão até as 16h27". A instrução já dizia que a hora vencida não sai como hora que ainda vale, e saiu. Com a hora vencida há até
+ * `PREVISAO_VENCIDA_ATE_MIN` minutos (`agora` = "HH:MM" da operação), a frase passa a dizer que ela passou: "e a previsão, que era até as
+ * 16h27, já passou". A que já conta no passado ("a previsão era até…") ou diz que passou fica, e também a de outro dia (o agendado).
+ * O par dela, "se passar das 16h27, é só me chamar", vira "se demorar mais, é só me chamar".
+ */
+const PREVISAO_VENCIDA_ATE_MIN = 240;
+const PREVISAO_COM_HORA =
+  /(,?[ \t]*(?<!\p{L})com\s+(?:a\s+|uma\s+)?)?(?<!\p{L})(previs[aã]o)((?:\s+d[aeo]\s+(?!at[eé](?!\p{L}))\p{L}+(?:\s+pronto)?)?)\s*:?(?:\s+(?:ainda\s+)?(?:é|está|fica|segue|continua(?:\s+sendo)?))?(?:\s+(?:de|que(?:\s+\p{L}+){1,5}?))?\s+((?:até\s+|para\s+|pra\s+|por\s+volta\s+d[ae]s?\s+)?(?:as\s+|às\s+|a\s+)?(\d{1,2})[h:](\d{2}))(?!\d)/giu;
+const SE_PASSAR_DA_HORA = /(?<!\p{L})(s)e\s+(?:(?:o\s+pedido|ele|ela)\s+)?passar\s+(?:muito\s+)?d[ae]s?\s+(\d{1,2})[h:](\d{2})(?!\d)/giu;
+const JA_DIZ_QUE_PASSOU = /(?<!\p{L})(?:era|j[aá]\s+(?:\p{L}+\s+)?pass\p{L}+|passou|passaram|venceu)(?!\p{L})/iu;
+const DE_OUTRO_DIA = /(?<!\p{L})(?:amanh[aã]|ontem|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?!\p{L})|\d{1,2}\/\d{1,2}/iu;
+export function dizerQueAPrevisaoPassou(texto: string, agora: string): string {
+  const t = String(texto ?? '');
+  const relogio = /^(\d{1,2}):(\d{2})/.exec(String(agora ?? ''));
+  const falaDaHora = /previs[aã]o|(?<!\p{L})se\s+(?:\p{L}+\s+){0,2}passar(?!\p{L})/iu;
+  if (!relogio || !falaDaHora.test(t)) return t;
+  const agoraMin = Number(relogio[1]) * 60 + Number(relogio[2]);
+  const venceu = (h: string, m: string) => {
+    if (Number(h) > 23 || Number(m) > 59) return false;
+    const passou = (agoraMin - (Number(h) * 60 + Number(m)) + 1440) % 1440;
+    return passou >= 1 && passou <= PREVISAO_VENCIDA_ATE_MIN;
+  };
+  const daFrase = (f: string) => {
+    if (DE_OUTRO_DIA.test(f)) return f;
+    const semOSe = f.replace(SE_PASSAR_DA_HORA, (tudo, s: string, h: string, m: string) => (venceu(h, m) ? `${s}e demorar mais` : tudo));
+    if (JA_DIZ_QUE_PASSOU.test(f)) return semOSe;
+    return semOSe.replace(PREVISAO_COM_HORA, (tudo, com: string | undefined, prev: string, dequem: string, hora: string, h: string, m: string, onde: number) => {
+      if (!venceu(h, m)) return tudo;
+      if (com === undefined) return `${prev}${dequem} era ${hora} e já passou`;
+      const antes = semOSe.slice(0, onde).trim();
+      return antes ? `, e a previsão${dequem}, que era ${hora}, já passou` : `A previsão${dequem}, que era ${hora}, já passou`;
+    });
+  };
+  return t
+    .split('\n')
+    .map((linha) => {
+      if (OPC.test(linha) || REA.test(linha) || !falaDaHora.test(linha)) return linha;
+      const frases = frasesDaLinha(linha);
+      const novas = frases.map(daFrase);
+      return novas.every((f, i) => f === frases[i]) ? linha : novas.join(' ');
+    })
+    .join('\n');
+}
+
+/**
  * A SAUDAÇÃO REPETIDA (C16 da 24ª rodada, 05/12/2026 — ERR-1453): "Oi, Beatriz!" na primeira resposta e de novo na seguinte, no
  * meio da conversa — a instrução "cumprimente só na primeira mensagem" não segurou e a juíza leu como recomeçar o atendimento. Com
  * uma resposta do atendente nesta conversa há menos de `SAUDACAO_VALE_DEPOIS_MIN` minutos (`ultima`), o "Oi"/"Olá"/"Opa" do
