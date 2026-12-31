@@ -128,6 +128,7 @@ import {
   OPCOES_DO_REPETIDO,
   type PedidoIgualNaConversa,
   conferirCorpoDoResumo,
+  confirmaDepoisDeEntender,
   ehConfirmacaoDoResumo,
   pagamentoDoPedidoFeito,
   resumoDoPedido,
@@ -565,7 +566,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    */
   async anotarConfirmacao(msg: any): Promise<boolean> {
     if (!TIPOS_QUE_CONFIRMAM.has(String(msg?.tipo ?? ''))) return false;
-    if (!ehConfirmacaoDoResumo(msg?.texto)) return false;
+    if (!ehConfirmacaoDoResumo(msg?.texto) && !confirmaDepoisDeEntender(msg?.texto)) return false;
     const de = String(msg?.de ?? '');
     // As conversas que não são de telefone (o teste do atendente, o chat do iFood/99, o Direct, o comentário) não têm carrinho.
     if (/^[a-z]+:/i.test(de)) return false;
@@ -5104,9 +5105,18 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * O passo final: o resumo para conferir (com os botões) e o que fazer com cada resposta. `repetido`: o resumo desta
-   * versão perguntou do PEDIDO IGUAL (mig 360) — os botões são outros.
+   * versão perguntou do PEDIDO IGUAL (mig 360) — os botões são outros. `confirmado`: o cliente já confirmou ESTA versão
+   * (B13 da 2ª rodada da .f108, ERR-2150: o "1" estava anotado, o pedido dizia só "falta confirmar", e o atendente perguntou de novo).
    */
-  private passoDeConfirmar(enviado: boolean, repetido = false): Falta {
+  private passoDeConfirmar(enviado: boolean, repetido = false, confirmado = false): Falta {
+    if (enviado && confirmado)
+      return {
+        campo: 'confirmar',
+        pergunta:
+          'O CLIENTE JÁ CONFIRMOU este resumo. Chame registrar_pedido AGORA, sem perguntar de novo e sem escrever nada antes. Só não registre se a última mensagem dele pede para mudar alguma coisa ou desistir: aí faça o que ele pediu.',
+        opcoes: repetido ? OPCOES_DO_REPETIDO : OPCOES_DA_CONFERENCIA,
+        comoResponder: 'registrar_pedido agora.',
+      };
     if (repetido)
       return {
         campo: 'confirmar',
@@ -5433,7 +5443,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const podeRegistrar = !falta.length && !bloqueado && linhas.length > 0;
     const formaNome = nadaAPagar ? NADA_A_PAGAR : pg && formaServe ? this.nomeDaForma(menu, tipo, pg) : null;
     const proximo = podeRegistrar
-      ? this.passoDeConfirmar(!!c && c.resumoVersao === c.versao, !!c && c.resumoVersao === c.versao && c.repetidoVersao === c.versao)
+      ? this.passoDeConfirmar(
+          !!c && c.resumoVersao === c.versao,
+          !!c && c.resumoVersao === c.versao && c.repetidoVersao === c.versao,
+          !!c && c.confirmadoVersao === c.versao,
+        )
       : (falta[0] ?? null);
     const outros =
       proximo?.campo === 'endereco' && (cli?.enderecos.length ?? 0) > 1
@@ -5755,6 +5769,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       };
     }
     if (!resultado && falha.semConfirmacao) return { ...recusa('confirmar', MENSAGEM_SEM_CONFIRMACAO), pedido: est };
+    // Recusado (a loja fechou, o item esgotou): a confirmação valia para aquela tentativa. Sem apagar, o pedido voltaria dizendo
+    // "o cliente já confirmou, registre agora" ao lado do motivo da recusa, e o atendente insistiria (ERR-2150).
+    if (!resultado && falha.msg)
+      await this.db.execute(
+        sql`update robo_carrinho set confirmado_versao = null where id = ${c.id}::uuid and versao = ${c.versao} and status = 'aberto'`,
+      );
     if (!resultado)
       return {
         ...(falha.msg ? recusa('nao_registrado', falha.msg) : recusa('versao', 'O pedido mudou agora: o Regem manda o resumo de novo.')),

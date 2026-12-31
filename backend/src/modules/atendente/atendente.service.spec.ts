@@ -666,6 +666,17 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(m.respondidos[0].opcoes ?? []).toEqual([]);
   });
 
+  it('C26 (ERR-2144): a consulta só com o nome não é procura — a frase que a conta não sai; com o produto e o valor, ela fica', async () => {
+    const ia = 'Procurei pelo nome Roberto e não apareceu nenhum pedido.\n\nMe diga um produto e o valor total.';
+    const dados = (nome: string) => (nome === 'pedidos_do_cliente' ? { achado: null, achadoPor: null, pedidosDesteTelefone: [] } : { de: nome });
+    const soNome = montar([usar('pedidos_do_cliente', { numero: '', nome: 'Roberto', telefoneDoPedido: '', produto: '', valorTotal: '' }), texto(ia)], { dados });
+    await soNome.servico.responder({ ...msg, texto: 'procura pelo nome, é Roberto' });
+    expect(soNome.respondidos[0].texto).toBe('Só com o nome eu não consigo localizar o pedido.\n\nMe diga um produto e o valor total.');
+    const comDetalhe = montar([usar('pedidos_do_cliente', { nome: 'Roberto', produto: 'x-bacon', valorTotal: '29,90' }), texto(ia)], { dados });
+    await comDetalhe.servico.responder({ ...msg, texto: 'foi um x-bacon de 29,90, no nome Roberto' });
+    expect(comDetalhe.respondidos[0].texto).toBe(ia);
+  });
+
   it('C18 da rodada de 25/12 (ERR-1984): com o pedido consultado, "pelo link você vê a situação" leva o de acompanhar — nunca o do cardápio', async () => {
     const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-56';
     const dados = (nome: string) => (nome === 'pedidos_do_cliente' ? [{ numero: 56, status: 'despachado', acompanhar: { linkAcompanhar: ACOMPANHAR } }] : comLink(nome));

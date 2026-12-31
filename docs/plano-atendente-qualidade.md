@@ -759,6 +759,13 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   apaga a prova da frase, para ela voltar a aparecer em toda rodada; (4) situação nova B22 ("Que aviso é esse?" no resumo): a
   resposta explica, o pedido segue, a prova fica gravada, e a pergunta não vira pedido sobre os dados. O catálogo vai a 100
   situações, 86 que conversam.
+- **Depois da rodada da .f108 (31/12, 13h: 86 de 86 resolvidas, nota 9,37; sem migration, instruções iguais):** (1) o sim com
+  "entendi", "tá" ou "tudo bem" em volta de quem pede para registrar ("Entendi. Então tá, pode registrar.") confirma o resumo, também
+  depois de uma frase que repete o que ele entendeu do aviso; essas palavras sozinhas continuam não confirmando, e a fala que lembra
+  mudança no pedido também não (B22, ERR-2149); (2) com a confirmação anotada, o pedido que o atendente lê diz "o cliente já
+  confirmou: registre agora" — antes dizia só que faltava confirmar, e ele perguntava de novo (B13, ERR-2150); (3) quem dá só o nome, sem pedido neste telefone, faz a consulta responder que nada foi procurado e o
+  que falta, igual haja ou não um pedido com esse nome; e a frase "procurei pelo nome e não apareceu", sem procura nenhuma na vez,
+  sai trocada por "Só com o nome eu não consigo localizar o pedido." (C26, ERR-2144).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

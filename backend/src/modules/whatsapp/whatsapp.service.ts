@@ -1354,7 +1354,11 @@ export class WhatsappService {
     const lista = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, rows));
     // O NÚMERO que o cliente disse (o atendente do Regem, 22/12/2026 — `pedido-pelo-numero-do-cliente.ts`): o pedido dele,
     // achado na ordem do dono, com a frase de como responder; sem número, a lista de sempre.
-    if (procura && [procura.numero, procura.telefoneDoPedido, procura.produto, procura.valorTotal].some((v) => String(v ?? '').trim()))
+    // Só o NOME, sem pedido nenhum neste telefone (C26 da rodada da .f108, ERR-2144): a lista vazia não dizia que nada tinha sido
+    // procurado, e o atendente contava "procurei pelo nome e não apareceu". Vai a frase do que falta perguntar; a resposta é a mesma
+    // haja ou não um pedido com esse nome.
+    const soONome = !lista.length && !!String(procura?.nome ?? '').trim();
+    if (procura && (soONome || [procura.numero, procura.telefoneDoPedido, procura.produto, procura.valorTotal].some((v) => String(v ?? '').trim())))
       return this.pedidoQueOClienteDisse(cfg, doTelefone, chave, procura, lista, rows.map((r) => r.id));
     return lista;
   }
