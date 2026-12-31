@@ -1347,7 +1347,7 @@ type ColDef = { k: string; t: string; w?: string };
 // estreitamento — por isso "Cód. ext." e não "Cod. externo".
 const W_COD_EXTERNO = 'w-[76px]';
 const W_ENDERECO = 'w-[280px]';
-const W_ENDERECO_COMPACTO = 'w-[110px]'; // a tabela compacta (ERR-430): o bairro; o endereço inteiro fica no title e na prévia
+const W_ENDERECO_COMPACTO = 'w-[96px]'; // a tabela compacta (ERR-430): o bairro; o endereço inteiro fica no title e na prévia
 function ListaPedidos({
   titulo, cor, variante, lista, selId, agora, cfg, corPorCanal, onSelecionar, className,
   marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado, ofertas, acesso,
@@ -1639,7 +1639,7 @@ function ListaPedidos({
                   </th>
                 ))}
                 {comConversa && (
-                  <th scope="col" className="w-10 px-1">
+                  <th scope="col" className="w-8 pr-1">
                     <span className="sr-only">Conversar com o cliente</span>
                   </th>
                 )}
@@ -1672,7 +1672,7 @@ function ListaPedidos({
                     </td>
                     {/* Conteúdo de forma fixa (nº, badge, hora, status): nunca deve quebrar
                         — era isso que dobrava a altura da linha quando o espaço apertava. */}
-                    <td className="whitespace-nowrap px-3">{numero(p)}</td>
+                    <td className="whitespace-nowrap px-2">{numero(p)}</td>
                     {!compacta && (
                       <td className="px-2 py-2 font-mono text-xs text-muted-foreground">
                         <div className={`${W_COD_EXTERNO} truncate`} title={codigoExterno(p)}>{codigoExterno(p) || '—'}</div>
@@ -1689,9 +1689,9 @@ function ListaPedidos({
                         <div className={`${compacta ? W_ENDERECO_COMPACTO : W_ENDERECO} truncate`} title={l.enderecoTexto}>{compacta ? l.bairro : l.enderecoTexto}</div>
                       </td>
                     )}
-                    <td className="whitespace-nowrap px-3 py-2">{variante === 'andamento' ? entregador(p) : statusDoPendente(p, l)}</td>
-                    {variante === 'andamento' && <td className="whitespace-nowrap px-3 py-2">{status(l)}</td>}
-                    {comConversa && <td className="w-10 px-1 text-center">{conversa(p)}</td>}
+                    <td className="whitespace-nowrap px-2 py-2">{variante === 'andamento' ? entregador(p) : statusDoPendente(p, l)}</td>
+                    {variante === 'andamento' && <td className="whitespace-nowrap px-2 py-2">{status(l)}</td>}
+                    {comConversa && <td className="w-8 pr-1">{conversa(p)}</td>}
                   </tr>
                   {comOferta && (
                     <tr className={`${recs.length ? '' : 'border-b border-border/60'} ${fundoDaLinha(l)}`} data-oferta-do-pedido={p.id}>
