@@ -164,6 +164,8 @@ import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
 import { CaixaParaAvisarService } from '../caixa-90-dias/caixa-para-avisar.service';
 import { caixaPodeIrA, TIPOS_DO_CAIXA } from './mister-avisos-caixa';
 import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
+import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
+import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
 import { TEXTOS_DO_PAPEL } from './mister-leitor';
 import { MisterLeitorCaixaService } from './mister-leitor-caixa.service';
 import {
@@ -319,6 +321,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DA_AGENDA,
   // Caixa dos próximos dias (CX2): o aperto que some da previsão pode voltar com a venda de amanhã. Ninguém ouve que "se resolveu".
   ...TIPOS_DO_CAIXA,
+  // Campanhas com teto (CV1): o mês virou, ou o presidente mudou o teto. Quem mudou já sabe.
+  ...TIPOS_DAS_CAMPANHAS,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
   ...TIPOS_DE_NOTA_DE_COMPRA,
   // Conciliação (CN5): o que caiu, o que a pessoa respondeu e o mês fechado também — quem respondeu já viu na hora.
@@ -661,6 +665,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
     // Caixa dos próximos dias (CX2): o saldo do banco é só do presidente, com o nível de agora.
     if (!caixaPodeIrA(a, v!.nivel)) return false;
+    // Campanhas com teto (CV1): o teto, também.
+    if (!campanhasPodeIrA(a, v!.nivel)) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
     if (!fiscalizacaoPodeIrA(a, v!.nivel)) return false;
     // Dados pessoais da loja (CD1): o pedido pronto, também.
@@ -1222,6 +1228,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 30) O pacote do contador (P5; protótipo `regem-pacote-do-contador.html`): o mês montado e, ao gerente, o que falta da loja dele; depois do envio, o que mudou,
     //     o recibo e o que o escritório escreveu ou mandou. Só com `PACOTE_DO_CONTADOR` ligada; a leitura que falha não fecha o que está aberto.
     if (this.doPacote) fora.push(...(await this.doPacote.situacoes(soEmpresas, agora)));
+    // 31) O teto das campanhas (CV1; protótipo `regem-campanhas-e-vagas.html`): as mensagens do mês chegaram a ele, e nada mais sai até o dia 1º.
+    //     Só com `CAMPANHAS_COM_TETO` ligada e o teto escolhido; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDasCampanhasNaVolta(this.db, soEmpresas, agora)));
     return fora;
   }
 
@@ -2626,6 +2635,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DO_PACOTE,
         // Caixa dos próximos dias (CX2): também — o saldo do banco é só dele.
         ...TIPOS_DO_CAIXA,
+        // Campanhas com teto (CV1): também — o teto é só dele.
+        ...TIPOS_DAS_CAMPANHAS,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
         // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
@@ -2766,6 +2777,7 @@ export class MisterAvisosService implements OnModuleInit {
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       caixaPodeIrA(a, l.nivel) &&
+      campanhasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
