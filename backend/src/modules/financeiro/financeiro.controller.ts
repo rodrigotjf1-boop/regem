@@ -291,6 +291,14 @@ export class FinanceiroController {
     return this.service.vendasDoTurno(user.tenantId, id, atual);
   }
 
+  // As sangrias e os suprimentos do turno, com o motivo e quem deu a permissão, para a mesma gaveta (pedido do dono, 31/12/2026).
+  @Get('caixa/:id/movimentos')
+  @Roles('presidente', 'gerente')
+  @RequirePerm('turnos')
+  movimentosDoTurno(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string) {
+    return this.service.movimentosDoTurno(user.tenantId, id, atual);
+  }
+
   // Verificador de reconciliação (P3): recomputa o esperado do ledger imutável e
   // compara com o gravado no fechamento; divergência gera alerta em auditoria.
   // Só leitura — não corrige nada. Dado financeiro sensível → só presidente/C&O.

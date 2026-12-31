@@ -28,6 +28,7 @@ import {
 import { BarraPeriodo, usePeriodo } from '@/components/relatorios/periodo';
 import { useEscopoDeLoja } from '@/components/relatorios/escopo';
 import { AvisoDeLimite, ErroDeLeitura, Indicadores } from '@/components/relatorios/pecas';
+import { MovimentosDoTurno } from '@/components/relatorios/movimentos-do-turno';
 import { VendasDoTurno } from '@/components/relatorios/vendas-do-turno';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -370,6 +371,7 @@ export default function TurnosPage() {
                 </dl>
               </div>
             )}
+            <MovimentosDoTurno key={vendo.id} turnoId={vendo.id} />
             {vendo.obs && (
               <div className="space-y-1">
                 <p className={`text-xs font-bold ${texto2}`}>Observação de quem fechou</p>

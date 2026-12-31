@@ -41,6 +41,18 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
+  // .f106 (31/12/2026, pedido do dono) — o pedido que não aparece neste telefone: o número, o outro telefone, ou um produto e o valor.
+  it('.f106: diz que pediu e não aparece: pede o número ou um produto e o valor; sem isso, a equipe', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-31.f106').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const texto = instrucoesDoRobo({ loja: 'Burger da Praça' }, fluxo).texto;
+      expect(texto).toContain('DIZ QUE PEDIU E NÃO APARECE');
+      expect(texto).toContain('se ele não souber, serve um produto que pediu e o valor total');
+      expect(texto).toContain('chame a equipe (chamar_atendente, tipo humano) com o que ele contou no resumo');
+      expect(texto).toContain('faça como em DIZ QUE PEDIU E NÃO APARECE');
+    }
+  });
+
   // .f104 (30/12/2026) — a rodada da .f103 (C23): "o link abre sem login?" virou "não consigo confirmar" e a equipe chamada à toa.
   it('.f104: o link de acompanhar abre sem login, nos dois fluxos', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-30.f104').toBe(true);

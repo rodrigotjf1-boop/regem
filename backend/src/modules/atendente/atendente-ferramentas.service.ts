@@ -224,6 +224,9 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
             p.query.numero,
             p.query.nome,
             p.query.nomeDoPerfil,
+            p.query.telefoneDoPedido,
+            p.query.produto,
+            p.query.valorTotal,
           );
           break;
         case 'link':

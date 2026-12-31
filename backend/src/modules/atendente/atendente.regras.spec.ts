@@ -1343,12 +1343,18 @@ describe('as ferramentas', () => {
     // outro telefone só aparece com o nome conferido).
     expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({
       rota: 'pedidos',
-      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: '', nome: '', nomeDoPerfil: 'Ana' },
+      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: '', nome: '', nomeDoPerfil: 'Ana', telefoneDoPedido: '', produto: '', valorTotal: '' },
     });
     expect(pedidoDaFerramenta('pedidos_do_cliente', { numero: ' Nº 98 ', nome: ' Bella ' }, c)).toEqual({
       rota: 'pedidos',
-      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: 'Nº 98', nome: 'Bella', nomeDoPerfil: 'Ana' },
+      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: 'Nº 98', nome: 'Bella', nomeDoPerfil: 'Ana', telefoneDoPedido: '', produto: '', valorTotal: '' },
     });
+    // O que o cliente contou do pedido que não acha (31/12/2026): o valor também quando a IA o manda como número.
+    expect(pedidoDaFerramenta('pedidos_do_cliente', { numero: '', nome: '', telefoneDoPedido: ' 21 90000-0000 ', produto: ' x-tudo e coca ', valorTotal: 54.9 }, c)).toMatchObject({
+      query: { telefone: c.de, telefoneDoPedido: '21 90000-0000', produto: 'x-tudo e coca', valorTotal: '54.9' },
+    });
+    const daFerramenta: any = FERRAMENTAS_DO_ATENDENTE.find((f) => f.name === 'pedidos_do_cliente');
+    expect(daFerramenta.input_schema.required).toEqual(['numero', 'nome', 'telefoneDoPedido', 'produto', 'valorTotal']);
     expect((pedidoDaFerramenta('pedidos_do_cliente', { numero: '9'.repeat(50), nome: 'x'.repeat(100) }, c) as any).query).toMatchObject({
       numero: '9'.repeat(30),
       nome: 'x'.repeat(80),

@@ -14,14 +14,41 @@ const PEDIDOS = [
   { id: 'p1', numero: 281, displayId: '4821', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(3), clienteNome: 'Mariana Albuquerque de Souza Prado', clientePedidosCount: 1, endereco: 'Rua Coronel Albuquerque Maranhão, 1234, apto 1102, bloco B — Jardim Botânico', enderecoBairro: 'Jardim Botânico', observacao: 'sem cebola' },
   { id: 'p2', numero: 282, displayId: '77102', canal: '99food', tipo: 'delivery', status: 'confirmado', criadoEm: ha(18), clienteNome: 'Bruno', clientePedidosCount: 7, endereco: 'Av. Brasil, 500 — Penha', enderecoBairro: 'Penha' },
   // O pedido do cardápio tem um número só (25/12/2026): o que o cliente recebe (`displayId`) é o próprio nº do pedido.
-  { id: 'p3', numero: 283, displayId: '283', canal: 'cardapio', tipo: 'retirada', status: 'pronto', criadoEm: ha(31), clienteNome: 'Ana Lúcia', clientePedidosCount: 3 },
-  { id: 'p4', numero: 284, displayId: 'AN-5530', canal: 'anotaai', tipo: 'delivery', status: 'confirmado', criadoEm: ha(70), clienteNome: 'Carlos Eduardo', clientePedidosCount: 2, endereco: 'Rua das Laranjeiras, 77 — Laranjeiras', enderecoBairro: 'Laranjeiras', alterado: true },
+  { id: 'p3', numero: 283, displayId: '283', canal: 'cardapio', tipo: 'retirada', status: 'pronto', criadoEm: ha(31), clienteNome: 'Ana Lúcia', clienteTelefone: '(21) 98765-4321', clientePedidosCount: 3 },
+  { id: 'p4', numero: 284, displayId: 'AN-5530', canal: 'anotaai', tipo: 'delivery', status: 'confirmado', criadoEm: ha(70), clienteNome: 'Carlos Eduardo', clienteTelefone: '21912345678', clientePedidosCount: 2, endereco: 'Rua das Laranjeiras, 77 — Laranjeiras', enderecoBairro: 'Laranjeiras', alterado: true },
   { id: 'p5', numero: 285, displayId: '4830', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(1), clienteNome: 'Zé', clientePedidosCount: 0, endereco: 'Travessa Um, 2 — Centro' },
   { id: 'p6', numero: 279, displayId: '4810', canal: 'ifood', tipo: 'delivery', status: 'despachado', criadoEm: ha(40), clienteNome: 'Patrícia Mendes', clientePedidosCount: 4, endereco: 'Rua A, 10', entregadorNome: 'Rogério Santos' },
   { id: 'p7', numero: 280, displayId: '77090', canal: '99food', tipo: 'delivery', status: 'entregue', criadoEm: ha(55), clienteNome: 'Fernanda Lima Barbosa', clientePedidosCount: 1, endereco: 'Rua B, 20', entregadorNome: 'Juca' },
   // A entrega da loja em rota que pede o código do cliente (07/12/2026): o servidor diz `pedeCodigoNaEntrega` e não manda o código.
-  { id: 'p8', numero: 286, displayId: '286', canal: 'cardapio', tipo: 'delivery', status: 'despachado', criadoEm: ha(25), clienteNome: 'Rita Cordeiro', clientePedidosCount: 2, endereco: 'Rua C, 30', entregadorNome: null, pago: true, pedeCodigoNaEntrega: true },
+  { id: 'p8', numero: 286, displayId: '286', canal: 'cardapio', tipo: 'delivery', status: 'despachado', criadoEm: ha(25), clienteNome: 'Rita Cordeiro', clienteTelefone: '5521977776666', clientePedidosCount: 2, endereco: 'Rua C, 30', entregadorNome: null, pago: true, pedeCodigoNaEntrega: true },
 ];
+// A CONVERSA DO PEDIDO (31/12/2026): o do cardápio com celular abre a do WhatsApp; o do iFood e o da 99, a do Atendimento; o do Anota AI,
+// nenhuma (o telefone dele não é botão). Na ordem da tela, os dos pendentes e os das entregas em andamento.
+const CONVERSAS = {
+  p1: '/atendimento?pedido=p1',
+  p2: '/atendimento?pedido=p2',
+  p3: '/whatsapp?numero=5521987654321',
+  p5: '/atendimento?pedido=p5',
+  p6: '/atendimento?pedido=p6',
+  p7: '/atendimento?pedido=p7',
+  p8: '/whatsapp?numero=5521977776666',
+};
+const conversasNaTela = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-conversa-do-pedido]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      const linha = el.closest('tr');
+      const cabecalhos = [...(el.closest('table')?.querySelectorAll('thead th') ?? [])].map((x) => (x.textContent ?? '').replace(/[▲▼↕\s]+$/u, '').trim());
+      const coluna = linha ? [...linha.children].indexOf(el.closest('td')) : -1;
+      return {
+        href: el.getAttribute('href'),
+        nome: el.getAttribute('aria-label'),
+        lado: Math.round(Math.min(r.width, r.height)),
+        // na tabela: a coluna dele, a de antes (Status) e nenhuma depois
+        depoisDoStatus: linha ? /^Status/.test(cabecalhos[coluna - 1] ?? '') && coluna === cabecalhos.length - 1 : null,
+      };
+    }),
+  );
 const TOKEN_PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { delivery: { ver: true, editar: true }, pedidos: { ver: true } } });
 
 // O RECADO DO CLIENTE À ENTREGA (F2b da Q9 — `mockups/regem-chat-ponte-como-whatsapp.html`, vista "Na loja"): o atendente do
@@ -122,11 +149,37 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     ok(rec.length === 3 && rec.every((r) => r.visto), `${w}: os 3 recados aparecem com o "Visto" (${JSON.stringify(rec)})`);
     ok(rec.every((r) => r.largura >= 150), `${w}: o texto do recado não fica esmagado (${rec.map((r) => `${r.id}=${r.largura}`).join(', ')})`);
     ok((await page.locator('[data-recados-nao-lidos]').count()) === 0, `${w}: com a leitura feita, nenhum aviso de "sem conexão"`);
+    const conversas = await conversasNaTela(page);
+    ok(
+      JSON.stringify(conversas.map((c) => c.href).sort()) === JSON.stringify(Object.values(CONVERSAS).sort()),
+      `${w}: cada pedido com o botão da conversa dele (${conversas.map((c) => c.href).join(', ')})`,
+    );
+    ok(conversas.every((c) => c.lado >= 28 && c.nome), `${w}: o botão da conversa cabe no toque e tem nome (${conversas.map((c) => c.lado).join(', ')})`);
+    ok(conversas.every((c) => c.depoisDoStatus !== false), `${w}: na tabela, a coluna da conversa é a última, depois do Status`);
     if (w === 375 || w === 1280 || w === 1920) await page.screenshot({ path: foto(`${w}-painel.png`), fullPage: true });
     ok(erros.length === 0, `${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
   ok(vistos.has('cartoes') && (vistos.has('tabela') || vistos.has('compacta')), `os degraus aparecem conforme o espaço (${[...vistos].join(', ')})`);
+
+  // ── A CONVERSA DO PEDIDO: o toque leva à conversa sem abrir o pedido, e cada botão só para quem pode abrir aquela conversa. ──
+  for (const w of [375, 1440]) {
+    const { ctx, page } = await abrir(w, 900);
+    await page.locator(`[data-conversa-do-pedido][href="${CONVERSAS.p3}"]`).click();
+    const foi = await page.waitForURL((u) => u.pathname === '/whatsapp', { timeout: 15000 }).then(() => new URL(page.url()).search, () => null);
+    ok(foi === '?numero=5521987654321', `${w}: o botão do WhatsApp abre Delivery › WhatsApp no número do pedido (${foi})`);
+    await ctx.close();
+  }
+  for (const [quem, perm, esperado] of [
+    ['a Execução com Delivery e Pedidos', { delivery: true, pedidos: true }, ['99food', 'ifood', 'whatsapp']],
+    ['quem não tem Pedidos', { delivery: true }, ['whatsapp']],
+    ['quem não tem Delivery nem Bot', { pedidos: true }, ['99food', 'ifood']],
+  ]) {
+    const { ctx, page } = await abrir(1440, 900, { token: tokenFalso({ cat: 'execucao', perfil: 'execucao', perm }) });
+    const onde = await page.locator('[data-conversa-do-pedido]').evaluateAll((l) => [...new Set(l.map((x) => x.getAttribute('data-conversa-do-pedido')))].sort());
+    ok(JSON.stringify(onde) === JSON.stringify(esperado), `${quem}: só as conversas que pode abrir (${onde.join(', ')})`);
+    await ctx.close();
+  }
 
   // ── A PAUSA QUE NÃO SEGURA MAIS O CANAL (ERR-1939): o cardápio pausado, o iFood que a equipe reabriu no Gestor de Pedidos e a 99
   // que não confirmou. As três acabam em 3 minutos: o aviso de "faltam 3 min" sai só do canal que segue pausado. ──

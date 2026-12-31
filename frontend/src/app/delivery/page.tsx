@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { api, ApiError, getToken, getCategoria } from '@/lib/api';
+import { api, ApiError, getToken, getCategoria, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CaixaPanel } from '@/components/pdv/caixa-panel';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
+import { BotaoDeConversa } from '@/components/delivery/botao-de-conversa';
 import { FalhasEnvioAviso } from '@/components/delivery/falhas-envio-aviso';
 import { NovoPedido } from '@/components/delivery/novo-pedido';
 import { UnidadeSeletor } from '@/components/app-shell/unidade-seletor';
@@ -41,6 +42,7 @@ import { BotaoDaChuva } from '@/components/delivery/tempo/botao-da-chuva';
 import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
 import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
+import { acessoAsConversas, conversaDoPedido, type AcessoAsConversas } from '@/lib/conversa-do-pedido';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
 import { TrocarEntregador } from '@/components/delivery/trocar-entregador';
@@ -296,8 +298,12 @@ export default function DeliveryPage() {
     );
   }, [lerAtendimentos]);
 
+  // Quem pode abrir a conversa do cliente a partir da lista (a coluna depois do Status, 31/12/2026).
+  const [acesso, setAcesso] = useState<AcessoAsConversas>({ whatsapp: false, atendimento: false });
+
   useEffect(() => {
     setCat(getCategoria());
+    setAcesso(acessoAsConversas(getCategoria(), getPermissoes()));
     if (!getToken()) {
       router.replace('/entrar');
       return;
@@ -1064,6 +1070,7 @@ export default function DeliveryPage() {
                 titulo="Pedidos pendentes"
                 cor="var(--warn)"
                 variante="pendentes"
+                acesso={acesso}
                 lista={pendentes}
                 ofertas={ofertasDoPedido}
                 selId={sel?.id}
@@ -1083,6 +1090,7 @@ export default function DeliveryPage() {
                 titulo="Entregas em andamento"
                 cor="var(--primary)"
                 variante="andamento"
+                acesso={acesso}
                 lista={andamento}
                 selId={sel?.id}
                 agora={agora}
@@ -1342,8 +1350,10 @@ const W_ENDERECO = 'w-[280px]';
 const W_ENDERECO_COMPACTO = 'w-[110px]'; // a tabela compacta (ERR-430): o bairro; o endereço inteiro fica no title e na prévia
 function ListaPedidos({
   titulo, cor, variante, lista, selId, agora, cfg, corPorCanal, onSelecionar, className,
-  marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado, ofertas,
+  marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado, ofertas, acesso,
 }: {
+  /** Quais conversas quem está na tela pode abrir: sem nenhuma, a coluna não aparece. */
+  acesso: AcessoAsConversas;
   /** O pedido oferecido ao MEI prestador, só nos pendentes: "Oferecido a Elias", ou a recusa, que pede outra pessoa. */
   ofertas?: Map<string, Oferta>;
   /** Os recados do cliente à entrega de cada pedido (F2b da Q9): o bloco debaixo da linha, com o "Visto". */
@@ -1394,11 +1404,12 @@ function ListaPedidos({
   // A lista NUNCA rola para o lado (ERR-430, V45): mede-se a tabela no espaço que ela tem. 0 = a tabela inteira;
   // 1 = compacta (sem o código externo e a data, endereço mais curto); 2 = cartões. A tabela pedia 877 px numa coluna de
   // ~690 px e rolava em toda largura, até 1366 px.
-  const { caixa, modo } = useModoDaLista(`${variante}:${cols.map((c) => c.k).join(',')}`);
+  const comConversa = acesso.whatsapp || acesso.atendimento;
+  const { caixa, modo } = useModoDaLista(`${variante}:${cols.map((c) => c.k).join(',')}${comConversa ? ',conversa' : ''}`);
   const compacta = modo === 1;
   const emCartoes = modo === 2;
   const colsVisiveis = compacta ? cols.filter((c) => c.k !== 'displayId') : cols;
-  const nCols = colsVisiveis.length + 1; // +1 = coluna do checkbox
+  const nCols = colsVisiveis.length + 1 + (comConversa ? 1 : 0); // +1 = coluna do checkbox; +1 = a da conversa
   const idOrdem = useId();
 
   // O que cada pedido mostra — o mesmo na tabela e no cartão.
@@ -1507,6 +1518,12 @@ function ListaPedidos({
     textoEntregadorDoCanal(p.logistica)
       ? <SeloEntregadorDoCanal l={p.logistica} />
       : p.entregadorNome ? <span className="text-xs font-medium">🛵 {p.entregadorNome}</span> : <span className="text-xs text-muted-foreground">—</span>;
+  // A CONVERSA DO PEDIDO (pedido do dono, 31/12/2026): o da loja com celular abre a do WhatsApp; o do iFood e o da 99, a do
+  // Atendimento, pela ponte. Nos outros o aplicativo fala com o cliente: a célula fica vazia.
+  const conversa = (p: any) => {
+    const c = comConversa ? conversaDoPedido(p, acesso) : null;
+    return c && <BotaoDeConversa conversa={c} />;
+  };
   const statusDoPendente = (p: any, l: ReturnType<typeof linha>) => (
     <span className="inline-flex items-center gap-1.5">
       {status(l)}
@@ -1585,7 +1602,10 @@ function ListaPedidos({
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                         <span className="min-w-0 break-words">{cliente(p)}</span>
-                        {variante === 'andamento' ? status(l) : statusDoPendente(p, l)}
+                        <span className="inline-flex items-center gap-1.5">
+                          {variante === 'andamento' ? status(l) : statusDoPendente(p, l)}
+                          {conversa(p)}
+                        </span>
                       </div>
                       {variante === 'pendentes' ? (
                         <div className="truncate text-xs text-muted-foreground" title={l.enderecoTexto}>{l.enderecoTexto}</div>
@@ -1618,6 +1638,11 @@ function ListaPedidos({
                     </button>
                   </th>
                 ))}
+                {comConversa && (
+                  <th scope="col" className="w-10 px-1">
+                    <span className="sr-only">Conversar com o cliente</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -1666,6 +1691,7 @@ function ListaPedidos({
                     )}
                     <td className="whitespace-nowrap px-3 py-2">{variante === 'andamento' ? entregador(p) : statusDoPendente(p, l)}</td>
                     {variante === 'andamento' && <td className="whitespace-nowrap px-3 py-2">{status(l)}</td>}
+                    {comConversa && <td className="w-10 px-1 text-center">{conversa(p)}</td>}
                   </tr>
                   {comOferta && (
                     <tr className={`${recs.length ? '' : 'border-b border-border/60'} ${fundoDaLinha(l)}`} data-oferta-do-pedido={p.id}>

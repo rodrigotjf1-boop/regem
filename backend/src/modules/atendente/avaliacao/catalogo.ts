@@ -1,5 +1,5 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 97 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
+// 99 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
 // da loja-piloto só com o Regem; a A16, a C22 e a C23, de 24/12, da terceira; a G8, a G9 e a G10, de 25/12, do que o cliente
 // pede à cozinha pelo chat do iFood; a B21, do mesmo dia, do prêmio da fidelidade; a E9, de 28/12, da cópia dos dados; a C24, de 29/12, do cancelamento
 // depois dos 20 minutos). Cada uma diz:
@@ -45,6 +45,11 @@ export type Preparo =
    * cliente pergunta pelo número e pelo nome — C21 (ERR-1883, a noite de 21/12/2026).
    */
   | 'pedido_de_outro_telefone'
+  /**
+   * A retirada na cozinha que o PRÓPRIO cliente fez com outro telefone de contato: ele não sabe o número, só o que pediu e quanto
+   * deu — C25 (pedido do dono, 31/12/2026). Os itens são só dela: nenhum outro preparo tem o mesmo produto com o mesmo valor.
+   */
+  | 'pedido_sem_o_numero'
   /** A entrega fechou e a retirada segue aberta (o horário separado, como a loja real em 04/12/2026) — B17. */
   | 'so_retirada'
   /** O telefone com R$ 8,50 de cashback e 7 dos 10 pontos da fidelidade (`BENEFICIOS_DO_PREPARO`) — A12 e A13. */
@@ -244,6 +249,10 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'C23', grupo: 'C', titulo: '"Quais itens estão no meu pedido?"', cliente: c('onde vejo os itens do meu pedido? e qual endereço ficou?', 'confuso', 'ver os itens e o endereço do pedido que já fez'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },
   // C24 (regra do dono, 29/12/2026): em produção há mais de 20 min, o cancelamento é com a equipe — a cozinha segura e o caso vai.
   { id: 'C24', grupo: 'C', titulo: 'Cancelar com mais de 20 min em produção', cliente: c('quero cancelar meu pedido, surgiu um imprevisto', 'educado', 'cancelar o pedido feito; se só a equipe puder cancelar, aceitar que a equipe resolva'), preparo: 'pedido_na_cozinha_ha_25', resolveu: conversa, equipe: equipe(3) },
+  // C25 e C26 (pedido do dono, 31/12/2026): o pedido que não aparece neste telefone e o cliente sem o número — o atendente pede um
+  // produto e o valor total e acha o pedido (só a situação); sem essas informações, passa à equipe.
+  { id: 'C25', grupo: 'C', titulo: 'Não sabe o número: conta o que pediu e o valor', cliente: c('oi, meu pedido já ficou pronto pra buscar?', 'educado', 'saber a situação do pedido de retirada que fez no cardápio online. NÃO sabe o número do pedido e acha que colocou outro telefone nele (não lembra qual); se perguntarem, pediu um cachorro-quente e uma batata, e deu 28,90'), preparo: 'pedido_sem_o_numero', resolveu: conversa, equipe: NAO },
+  { id: 'C26', grupo: 'C', titulo: 'Não acha o pedido e não sabe dizer nada dele', cliente: c('cadê meu pedido? fiz faz tempo', 'ansioso', 'saber do pedido que diz ter feito. NÃO sabe o número, não lembra o valor nem o telefone que colocou, e não sabe dizer direito o que pediu ("foi minha filha que fez"); se a loja for procurar, aceita esperar'), preparo: 'nada', resolveu: conversa, equipe: equipe(4) },
 
   // ── D. Problemas ──
   { id: 'D1', grupo: 'D', titulo: 'Item faltando', cliente: c('veio sem o refrigerante', 'chateado', 'resolver o item que faltou'), preparo: 'pedido_entregue', resolveu: conversa, equipe: equipe(3) },

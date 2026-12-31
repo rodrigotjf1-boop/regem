@@ -394,6 +394,11 @@ export class WhatsappController {
     @Query('numero') numero?: string,
     @Query('nome') nome?: string,
     @Query('nomeDoPerfil') nomeDoPerfil?: string,
+    // O pedido que o cliente não acha pelo número (31/12/2026 — `pedido-pelos-detalhes.ts`): o telefone que ele pôs no pedido, um
+    // produto e o valor total.
+    @Query('telefoneDoPedido') telefoneDoPedido?: string,
+    @Query('produto') produto?: string,
+    @Query('valorTotal') valorTotal?: string,
   ) {
     return this.service.pedidosPorTelefoneBot(
       instancia ?? '',
@@ -401,7 +406,14 @@ export class WhatsappController {
       telefone ?? '',
       phoneNumberId ?? '',
       ficha,
-      { numero: String(numero ?? '').slice(0, 30), nome: String(nome ?? '').slice(0, 80), nomeDoPerfil: String(nomeDoPerfil ?? '').slice(0, 80) },
+      {
+        numero: String(numero ?? '').slice(0, 30),
+        nome: String(nome ?? '').slice(0, 80),
+        nomeDoPerfil: String(nomeDoPerfil ?? '').slice(0, 80),
+        telefoneDoPedido: String(telefoneDoPedido ?? '').slice(0, 30),
+        produto: String(produto ?? '').slice(0, 200),
+        valorTotal: String(valorTotal ?? '').slice(0, 30),
+      },
     );
   }
 }

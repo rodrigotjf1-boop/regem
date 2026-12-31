@@ -504,6 +504,143 @@ descrever('o chat do iFood e da 99 na fila do Atendimento (Postgres)', () => {
     expect(auditados).toEqual([]);
   });
 
+  describe('a conversa do pedido (o botão do Painel do Delivery)', () => {
+    const pedido = async (ext: string, o: { canal?: string; horas?: number; unidade?: string | null } = {}) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, tipo, status, cliente_nome, total, criado_em)
+           values ($1, $2, $3, $4, '5127', (floor(random()*90000)+10000)::int, 'entrega', 'despachado', 'Rita P.', 50, now() - make_interval(hours => $5)) returning id`,
+          [T, o.unidade === undefined ? loja : o.unidade, o.canal ?? 'ifood', ext, o.horas ?? 0],
+        )
+      )[0].id as string;
+    const doPedido = (id: string, unidade: string | null = null) => chat.conversaDoPedido(user(), id, unidade);
+
+    it('sem caso: as mensagens do pedido em ordem, também as de mais de uma hora; a que ninguém escreveu vem vazia e aberta', async () => {
+      const p = await pedido('ifood-cp1');
+      expect(await doPedido(p)).toEqual({
+        disponivel: true,
+        casoId: null,
+        ponte: { ligada: true, responde: expect.any(Boolean) },
+        aberta: true,
+        conversa: {
+          canal: 'ifood',
+          chave: 'ext:ifood-cp1',
+          ultima: null,
+          cliente: 'Rita P.',
+          pedidoId: p,
+          pedidoNumero: '5127',
+          pedidoStatus: 'despachado',
+          mensagens: [],
+          comRobo: false,
+        },
+      });
+      await msg('ifood-cp1', { min: 90, texto: 'Está chegando?', pedidoId: p });
+      await msg('ifood-cp1', { min: 88, direcao: 'saida', autor: 'robo', texto: 'Já saiu!', pedidoId: p });
+      const r: any = await doPedido(p, loja);
+      expect(r.conversa.mensagens.map((m: any) => [m.autor, m.texto])).toEqual([['cliente', 'Está chegando?'], ['robo', 'Já saiu!']]);
+      expect(new Date(r.conversa.ultima).getTime()).toBeLessThan(Date.now() - 80 * 60_000);
+      // só leitura: olhar a conversa não abre caso
+      expect(await casosDo('ifood-cp1')).toEqual([]);
+    });
+
+    it('com caso aberto do pedido, devolve o caso — o que está com a conversa antes dos outros; resolvido, volta à conversa', async () => {
+      const p = await pedido('ifood-cp2');
+      const abrir = async (tipo: string, detalhe: any, min: number) =>
+        (
+          await q(
+            `insert into atendimento_chamado (tenant_id, unidade_id, tipo, cliente, pedido_id, canal, mensagem, detalhe, criado_em)
+             values ($1, $2, $3, 'Rita P.', $4, 'ifood', 'x', $5, now() - make_interval(mins => $6)) returning id`,
+            [T, loja, tipo, p, JSON.stringify(detalhe), min],
+          )
+        )[0].id as string;
+      const doChat = await abrir('chat', { chat: { chave: 'ext:ifood-cp2' } }, 30);
+      const outro = await abrir('reclamacao', {}, 1);
+      expect(await doPedido(p)).toMatchObject({ disponivel: true, casoId: doChat, aberta: true, conversa: null });
+      await q(`update atendimento_chamado set status = 'resolvido' where id = $1`, [doChat]);
+      expect(await doPedido(p)).toMatchObject({ casoId: outro });
+      await q(`update atendimento_chamado set status = 'resolvido' where id = $1`, [outro]);
+      expect(await doPedido(p)).toMatchObject({ casoId: null, conversa: { chave: 'ext:ifood-cp2' } });
+    });
+
+    it('as recusas: pedido de outra empresa, de outra loja e id torto, 404; do cardápio, sem chat; a ponte desligada vem dita', async () => {
+      const p = await pedido('ifood-cp3');
+      const [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [T]);
+      const status = async (x: Promise<unknown>) => (await erro(x))?.status;
+      expect(await status(chat.conversaDoPedido({ tenantId: T2, colaboradorId: deOutra, categoria: 'gerente' } as any, p, null))).toBe(404);
+      expect(await status(doPedido(p, lojaB))).toBe(404);
+      expect(await status(doPedido('nao-e-id'))).toBe(404);
+      expect(await status(chat.conversaDoPedidoDaEmpresa(T, undefined, undefined))).toBe(404);
+      expect(await doPedido(await pedido('card-cp3', { canal: 'cardapio' }))).toEqual({
+        disponivel: false,
+        casoId: null,
+        ponte: { ligada: false, responde: false },
+        aberta: false,
+        conversa: null,
+      });
+      await ligar(false);
+      expect((await doPedido(p)).ponte.ligada).toBe(false);
+    });
+
+    it('quem começa a conversa é a loja: assumir sem mensagem nenhuma abre o caso com a pessoa, e a resposta vai à fila da ponte', async () => {
+      const p = await pedido('ifood-cp4');
+      const r = await chat.assumir(user(), { canal: 'ifood', chave: 'ext:ifood-cp4' });
+      const [caso] = await casosDo('ifood-cp4');
+      expect(caso).toMatchObject({
+        id: r.id,
+        responsavel_id: ana,
+        cliente: 'Rita P.',
+        pedido_id: p,
+        pedido_numero: '5127',
+        unidade_id: loja,
+        mensagem: 'Conversa começada pela loja',
+        detalhe: { chat: { chave: 'ext:ifood-cp4', pedidoExterno: 'ifood-cp4', pedidoNumero: '5127' }, assumida: true },
+      });
+      expect(await doPedido(p)).toMatchObject({ casoId: r.id });
+      await chat.responder(user(), r.id, { texto: 'Oi, Rita! Seu pedido já está a caminho.' });
+      expect(await q(`select pedido_externo, autor, estado from chat_plataforma_msg where pedido_id = $1`, [p])).toEqual([
+        { pedido_externo: 'ifood-cp4', autor: 'equipe', estado: 'pendente' },
+      ]);
+    });
+
+    it('pedido de mais de um dia e sem mensagem: a tela sabe que fechou, e assumir recusa com o lugar certo, sem gravar', async () => {
+      const p = await pedido('ifood-cp5', { horas: 30 });
+      expect(await doPedido(p)).toMatchObject({ casoId: null, aberta: false });
+      const e = await erro(chat.assumir(user(), { canal: 'ifood', chave: 'ext:ifood-cp5' }));
+      expect([e?.status, e?.message]).toEqual([409, 'Este pedido tem mais de um dia. Fale com o cliente pelo Gestor de Pedidos do iFood.']);
+      expect(await casosDo('ifood-cp5')).toEqual([]);
+      // o cliente escreveu agora no pedido antigo: volta a dar
+      await msg('ifood-cp5', { min: 2, texto: 'Oi', pedidoId: p });
+      expect(await doPedido(p)).toMatchObject({ aberta: true });
+      expect(await chat.assumir(user(), { canal: 'ifood', chave: 'ext:ifood-cp5' })).toMatchObject({ ok: true });
+    });
+
+    it('no servidor da loja a leitura vai à nuvem pelo token do servidor, com a loja em uso; id torto nem sai da loja', async () => {
+      const fetchAntes = global.fetch;
+      const pedidos: Array<{ url: string; init: any }> = [];
+      global.fetch = (async (url: any, init: any) => {
+        pedidos.push({ url: String(url), init });
+        return new Response(JSON.stringify({ message: 'Pedido não encontrado.' }), { status: 404, headers: { 'content-type': 'application/json' } });
+      }) as any;
+      const antes = { EDGE_MODE: process.env.EDGE_MODE, CLOUD_API: process.env.CLOUD_API, SYNC_TOKEN: process.env.SYNC_TOKEN };
+      Object.assign(process.env, { EDGE_MODE: 'true', CLOUD_API: 'https://nuvem.teste/api/v1', SYNC_TOKEN: 'token-do-servidor' });
+      try {
+        const id = randomUUID();
+        const e = await erro(doPedido(id, loja));
+        expect([e?.status, e?.message]).toEqual([404, 'Pedido não encontrado.']);
+        expect((await erro(doPedido('x')))?.status).toBe(404);
+        expect(pedidos.map((x) => [x.url, x.init.headers['x-sync-token']])).toEqual([
+          [`https://nuvem.teste/api/v1/atendimento/conversa-do-pedido-da-loja?pedido=${id}&unidade=${loja}`, 'token-do-servidor'],
+        ]);
+      } finally {
+        global.fetch = fetchAntes;
+        for (const [k, v] of Object.entries(antes)) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
+    });
+  });
+
   it('o cruzamento forçado: "assumir" e a fala do cliente ao mesmo tempo esperam a MESMA trava — um caso só, com quem assumiu', async () => {
     // L segura a trava da empresa (a linha do robo_config); "assumir" e a fala (B) têm de ficar presas ATRÁS de L (V72: pelas
     // sessões que L — ou B, na fila da mesma linha — bloqueia; a linha é desta empresa, ninguém mais a trava). Sem a trava

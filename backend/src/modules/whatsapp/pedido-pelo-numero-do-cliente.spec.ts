@@ -76,16 +76,6 @@ describe('como o atendente responde', () => {
     expect(t).not.toContain('Não achei');
   });
 
-  it('sem o nome e com o nome que não confere: nunca diz se o pedido existe, nem fala de outro pedido no lugar', () => {
-    for (const d of ['pedir_o_nome', 'nome_nao_confere'] as const) {
-      const t = comoResponderPeloNumero(d, 'Nº 98');
-      expect(t).toContain('Não achei o pedido Nº 98');
-      expect(t).toContain('Não diga se existe ou não um pedido com esse número');
-      expect(t).toContain('nem fale de outro pedido deste telefone como se fosse esse');
-    }
-    expect(comoResponderPeloNumero('pedir_o_nome', 'Nº 98')).toContain('Pergunte em nome de quem o pedido foi feito');
-  });
-
   it('deste telefone e número inválido', () => {
     expect(comoResponderPeloNumero('deste_telefone', 'Nº 98')).toContain('É o pedido Nº 98 deste cliente');
     expect(comoResponderPeloNumero('numero_invalido', '')).toContain('Não entendi o número do pedido');

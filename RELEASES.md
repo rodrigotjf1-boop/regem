@@ -22,6 +22,18 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **A retirada avisada, o botão da conversa no pedido, o perfil Execução em Delivery › WhatsApp e as sangrias no turno (31/12; sem migration) — depois
+  do `.exe` 1.30.26; o atendente e as telas na nuvem valem com o deploy do merge; na loja com servidor, o cartão da Retirada, os botões e o turno
+  pedem o `.zip`.** Só código de `backend/src` e telas: nada em `backend/edge/`, então o `.exe` não precisa mudar por isto.
+  Na loja, o cartão da Retirada passa a mostrar a hora em que o "Pronto" da cozinha avisou o cliente, ou por que o aviso não saiu, com o botão
+  "Avisar de novo"; o Painel do Delivery ganha, depois da Situação, o botão que abre a conversa do pedido (o WhatsApp, ou o chat do iFood e da 99 em
+  Atendimento, que a loja pede à nuvem); e Relatórios › Turnos lista as sangrias e os suprimentos com o motivo, quem fez e quem autorizou.
+  **Quem precisa atualizar primeiro:** a nuvem. A loja nova pede à nuvem a conversa do pedido por uma rota que só existe depois deste merge; a loja de
+  versão antiga continua como está. O perfil Execução entra em Delivery › WhatsApp com a permissão "Delivery" ligada em Configurações › Acessos & perfis; no
+  servidor da loja, só com o `.zip`.
+  **O que muda na conta da Meta:** quem pediu no cardápio e nunca escreveu para a loja recebe o "pronto para retirar" pelo modelo de utilidade já
+  aprovado, cerca de 4 por semana na loja-piloto.
+
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
   loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as sete
