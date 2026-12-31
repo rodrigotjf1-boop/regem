@@ -176,10 +176,13 @@ import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
 import { contratoPodeIrA, semOsDoContrato, TIPOS_DOS_CONTRATOS } from './mister-avisos-contratos';
 import { situacoesDosContratosNaVolta } from './mister-avisos-contratos.leitura';
 import { SalaoParaAvisarService } from '../treino-equipe/salao-para-avisar.service';
+import { AutorizacoesUsoService } from './autorizacoes/uso.service';
 import { ehAvisoDoSalao, salaoPodeIrA, TIPOS_DO_SALAO } from './mister-avisos-salao';
 import { situacoesDoSalaoNaVolta } from './mister-avisos-salao.leitura';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
+import { autorizacoesPodeIrA, TIPOS_DAS_AUTORIZACOES } from './autorizacoes/aviso';
+import { situacoesDasAutorizacoes } from './autorizacoes/aviso.leitura';
 import { ehAvisoDasVagas, esteEDaGerencia, TIPOS_DAS_VAGAS, vagasPodeIrA } from './mister-avisos-vagas';
 import { situacoesDasVagasNaVolta } from './mister-avisos-vagas.leitura';
 import { botoesDeCampanhaEVaga, campanhasEVagasPelaConexao, ehDeCampanhaOuDeVaga, saiuDosAvisosDeCampanhaEVaga } from './mister-toques-campanhas-vagas';
@@ -349,6 +352,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DO_CAIXA,
   // Campanhas com teto (CV1): o mês virou, ou o presidente mudou o teto. Quem mudou já sabe. A proposta decidida e a verba, idem.
   ...TIPOS_DAS_CAMPANHAS,
+  // A autorização que parou sozinha (AG12): quem a deu de novo assinou com o PIN.
+  ...TIPOS_DAS_AUTORIZACOES,
   // Vagas em ordem (CV5): as fichas respondidas e a entrevista marcada, também.
   ...TIPOS_DAS_VAGAS,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -503,6 +508,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly daReputacao?: MisterReputacaoAvisosService,
     // Regras do salão e treino da equipe (ST5): a noite, as cobranças, o som, o curso e a aula esperando. Sem ele, ou desligado, nada.
     @Optional() private readonly doSalao?: SalaoParaAvisarService,
+    // O que o Mister pode fazer sem perguntar (AG12, fase SQ1): sem ele, ou sem autorização, os avisos seguem como sempre.
+    @Optional() private readonly autorizacoes?: AutorizacoesUsoService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -721,7 +728,7 @@ export class MisterAvisosService implements OnModuleInit {
     // Regras do salão e treino da equipe (ST5): ao gerente, só com Checklist & registros no perfil de agora.
     if (ehAvisoDoSalao(a.tipo) && !salaoPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
     // Campanhas com teto (CV1): o teto, também.
-    if (!campanhasPodeIrA(a, v!.nivel)) return false;
+    if (!campanhasPodeIrA(a, v!.nivel) || !autorizacoesPodeIrA(a, v!.nivel)) return false;
     // Vagas em ordem (CV5): o nome de quem mandou a ficha, só a quem ainda vê Candidatos.
     if (!vagasPodeIrA(a, v!.nivel) || (ehAvisoDasVagas(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'candidatos')))) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
@@ -1336,6 +1343,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 32) As avaliações e quem teve problema (RC5; protótipo `regem-avaliacoes-e-clientes.html`): a avaliação que espera resposta, o motivo que se repete, a desculpa,
     //     o limite dos brindes e a semana. Só com `AVALIACOES_COM_RESPOSTA` ligada; a leitura que falha não fecha o que está aberto.
     if (this.daReputacao) fora.push(...(await this.daReputacao.situacoes(soEmpresas, agora)));
+    // 33) O que o Mister pode fazer sem perguntar (AG12; protótipo `regem-mister-autorizacoes.html`): a autorização que parou sozinha. Só com
+    //     `MISTER_AUTORIZACOES` ligada; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDasAutorizacoes(this.db, soEmpresas, agora)));
     return fora;
   }
 
@@ -2539,7 +2549,10 @@ export class MisterAvisosService implements OnModuleInit {
   /** Uma volta: abre, escala e fecha. Devolve o que fez (os testes conferem). */
   async volta(soEmpresas?: string[], agora: Date = new Date()): Promise<ResultadoDaVoltaDosAvisos> {
     const res: ResultadoDaVoltaDosAvisos = { situacoes: 0, abertos: 0, escalados: 0, lembrados: 0, resolvidos: 0, calados: 0, entregas: 0 };
-    const todas = await this.situacoes(soEmpresas, agora);
+    // O que uma autorização assinada resolve (AG12) não vira pergunta: ela tem a vez antes. Falhou, o aviso sai na volta seguinte.
+    await this.autorizacoes?.antesDosAvisos(soEmpresas);
+    const lidas = await this.situacoes(soEmpresas, agora);
+    const todas = this.autorizacoes ? await this.autorizacoes.semAsQueCuida(lidas) : lidas;
     res.situacoes = todas.length;
 
     // O módulo Mister ligado (na loja do aviso) e o tipo ligado na regra da empresa.
@@ -2777,6 +2790,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DO_SALAO,
         // Campanhas com teto (CV1): também — o teto é só dele.
         ...TIPOS_DAS_CAMPANHAS,
+        // As autorizações (AG12): também — quem assina é só ele.
+        ...TIPOS_DAS_AUTORIZACOES,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
         // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
@@ -2925,6 +2940,7 @@ export class MisterAvisosService implements OnModuleInit {
       contratoPodeIrA(a, l.nivel) &&
       salaoPodeIrA(a, l) &&
       campanhasPodeIrA(a, l.nivel) &&
+      autorizacoesPodeIrA(a, l.nivel) &&
       vagasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);

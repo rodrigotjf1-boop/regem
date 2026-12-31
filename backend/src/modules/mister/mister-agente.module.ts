@@ -67,6 +67,12 @@ import { MisterMarketingController } from './mister-marketing.controller';
 import { MisterParaVoceController } from './mister-para-voce.controller';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterPerfilController } from './perfil/perfil.controller';
+import { AutorizacoesController } from './autorizacoes/autorizacoes.controller';
+import { AutorizacoesPinService } from './autorizacoes/pin.service';
+import { AutorizacoesService } from './autorizacoes/autorizacoes.service';
+import { AutorizacoesSozinhoService } from './autorizacoes/sozinho.service';
+import { AutorizacoesTelaService } from './autorizacoes/tela.service';
+import { AutorizacoesUsoService } from './autorizacoes/uso.service';
 import { MisterPerfilConversaService } from './perfil/perfil.conversa.service';
 import { MisterPerfilNoiteService } from './perfil/perfil.noite.service';
 import { MisterPerfilTelaService } from './perfil/perfil.tela.service';
@@ -356,6 +362,12 @@ import { MisterModule } from './mister.module';
     MisterReputacaoToquesService,
     // Uma voz só (PV2c): os casos da Central de Atendimento pelo Mister, quando a empresa liga.
     MisterCentralService,
+    // O que o Mister pode fazer sem perguntar (AG12, mig 651): dar e parar, o PIN, o que a tela lê e o uso de cada uma.
+    AutorizacoesService,
+    AutorizacoesPinService,
+    AutorizacoesSozinhoService,
+    AutorizacoesTelaService,
+    AutorizacoesUsoService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").
@@ -363,7 +375,7 @@ import { MisterModule } from './mister.module';
   // M3c (mig 443): as rotas públicas da página do link para encaminhar (`/m/r/<código>`).
   // Versão 6, M6f: a parte "Regras" do Mister na loja (a lista, pausar, retomar e apagar).
   // Versão 9, O2: a parte "Modelos de compra" do Mister na loja.
-  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController, MisterParaVoceController, MisterConversaTelaController, MisterPerfilController],
+  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController, MisterParaVoceController, MisterConversaTelaController, MisterPerfilController, AutorizacoesController],
   exports: [MisterAgenteService, MisterAvisosService],
 })
 export class MisterAgenteModule {}

@@ -13,6 +13,8 @@ import { AjustesDasAvaliacoesNoMister } from '@/components/delivery/avaliacoes/a
 import { AjustesDoLucroNoMister } from '@/components/lucro/ajustes-do-lucro';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { AprendiDoMister } from '@/components/mister/aprendi';
+import { AjustesDasAutorizacoes } from '@/components/mister/autorizacoes/ajustes-das-autorizacoes';
+import { AutorizacoesDoMister } from '@/components/mister/autorizacoes/secao';
 import { AvisosDoMister } from '@/components/mister/avisos';
 import { DocumentosDoMister } from '@/components/mister/documentos';
 import { HistoricoDosAvisos } from '@/components/mister/historico';
@@ -47,9 +49,12 @@ import { ResumoDoMister } from '@/components/mister/resumo';
 // "Para você" (AG2, `mockups/regem-mister-para-voce.html`, aprovado em 20/12/2026, mig 595): o que espera uma resposta de quem está
 // logado. É a primeira parte e é nela que o Mister abre, para o presidente e para o gerente (CP-1 e CP-9). Com ela, "Jeito e memória"
 // ganhou os blocos "O que ele aprendeu de mim" (CP-8, mig 657) e "Quando ele pode falar", de cada pessoa — o gerente vê ali só esses.
-type Parte = 'para-voce' | 'resumo' | 'pessoas' | 'regras' | 'ia' | 'avisos' | 'documentos' | 'modelos' | 'aprendi' | 'historico' | 'jeito';
+// "Autorizações" (AG12, `mockups/regem-mister-autorizacoes.html`, mig 651): o que o presidente deixou o Mister fazer sem perguntar, com
+// limite, data para acabar e um botão de parar. Vizinha de "Para você", dos dois perfis, e só com a chave ligada (`/modulos/meus`).
+type Parte = 'para-voce' | 'autorizacoes' | 'resumo' | 'pessoas' | 'regras' | 'ia' | 'avisos' | 'documentos' | 'modelos' | 'aprendi' | 'historico' | 'jeito';
 const TITULO: Record<Parte, string> = {
   'para-voce': 'Para você',
+  autorizacoes: 'Autorizações',
   resumo: 'Resumo',
   pessoas: 'Pessoas',
   regras: 'Regras',
@@ -63,8 +68,8 @@ const TITULO: Record<Parte, string> = {
 };
 
 /** As partes de cada perfil, na ordem da faixa. A primeira é onde o Mister abre. */
-const DO_PRESIDENTE: Parte[] = ['para-voce', 'resumo', 'pessoas', 'regras', 'jeito', 'ia', 'avisos', 'documentos', 'modelos', 'aprendi', 'historico'];
-const DO_GERENTE: Parte[] = ['para-voce', 'pessoas', 'regras', 'jeito'];
+const DO_PRESIDENTE: Parte[] = ['para-voce', 'autorizacoes', 'resumo', 'pessoas', 'regras', 'jeito', 'ia', 'avisos', 'documentos', 'modelos', 'aprendi', 'historico'];
+const DO_GERENTE: Parte[] = ['para-voce', 'autorizacoes', 'pessoas', 'regras', 'jeito'];
 const partesDe = (cat: string | null): Parte[] => (cat === 'presidente' ? DO_PRESIDENTE : cat === 'gerente' ? DO_GERENTE : []);
 
 function Aviso({ titulo, children }: { titulo: string; children: React.ReactNode }) {
@@ -80,6 +85,8 @@ export default function MisterPage() {
   const [cat, setCat] = useState<string | null>(null);
   // null = ainda não sei; 'erro' = não deu para ler
   const [ligado, setLigado] = useState<boolean | 'erro' | null>(null);
+  // A parte "Autorizações" existe nesta empresa? Sem a marca, a faixa é a de sempre.
+  const [comAutorizacoes, setComAutorizacoes] = useState(false);
   // O Mister abre em "Para você" (CP-1).
   const [parte, setParte] = useState<Parte>('para-voce');
   // Quantos esperam por ela, ao lado do nome da parte: o servidor diz a cada leitura; null = ainda não sei.
@@ -89,6 +96,7 @@ export default function MisterPage() {
     setLigado(null);
     try {
       const m = (await api.get('/modulos/meus')) as Record<string, boolean>;
+      setComAutorizacoes(m?.mister_autorizacoes === true);
       setLigado(m?.mister === true);
     } catch {
       setLigado('erro');
@@ -106,7 +114,7 @@ export default function MisterPage() {
   }, [lerModulo]);
 
   const presidente = cat === 'presidente';
-  const minhas = partesDe(cat);
+  const minhas = partesDe(cat).filter((p) => p !== 'autorizacoes' || comAutorizacoes);
   const aberta: Parte = minhas.includes(parte) ? parte : 'para-voce';
 
   // O número da faixa quando o Mister abre em outra parte: "Para você" o atualiza a cada leitura dela.
@@ -151,8 +159,8 @@ export default function MisterPage() {
   } else {
     corpo = (
       <div className="space-y-5">
-        {/* "Para você" tem o seu próprio texto de abertura, com o botão da conversa ao lado. */}
-        {aberta !== 'para-voce' && (
+        {/* "Para você" e "Autorizações" têm o seu próprio texto de abertura. */}
+        {aberta !== 'para-voce' && aberta !== 'autorizacoes' && (
           <p className="max-w-3xl text-sm text-muted-foreground">
             {presidente
               ? 'O administrador virtual da sua loja. Aqui cada gestor liga o próprio WhatsApp ao Mister, e você cuida da chave de IA da empresa. Com o WhatsApp ligado, é só perguntar a ele sobre a loja: as vendas, os pedidos, o estoque. Em "Avisos e relatórios" você escolhe para onde vai cada aviso.'
@@ -162,6 +170,8 @@ export default function MisterPage() {
         <Partes rotulo="Partes do Mister" partes={minhas.map((p) => ({ key: p, label: TITULO[p], conta: p === 'para-voce' ? esperando : null }))} ativa={aberta} aoEscolher={setParte} />
         {aberta === 'para-voce' ? (
           <ParaVoce presidente={presidente} aoContar={setEsperando} aoIrParaPessoas={() => setParte('pessoas')} />
+        ) : aberta === 'autorizacoes' ? (
+          <AutorizacoesDoMister />
         ) : aberta === 'resumo' ? (
           <ResumoDoMister aoAbrir={setParte} />
         ) : aberta === 'regras' ? (
@@ -174,6 +184,7 @@ export default function MisterPage() {
             <AjustesDoLucroNoMister />
             <AjustesDosAplicativosNoMister />
             <AjustesDasAvaliacoesNoMister />
+            {comAutorizacoes && <AjustesDasAutorizacoes />}
           </div>
         ) : aberta === 'documentos' ? (
           <DocumentosDoMister />

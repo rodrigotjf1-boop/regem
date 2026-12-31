@@ -6545,3 +6545,135 @@ export const salaoRecado = pgTable('salao_recado', {
   mandadoPorNome: text('mandado_por_nome'),
   vistoEm: timestamp('visto_em', { withTimezone: true }),
 });
+
+// ===== O que o Mister pode fazer sem perguntar (mig 651, só nuvem) =====
+// Protótipo `mockups/regem-mister-autorizacoes.html`, fases SQ1 e SQ2.
+// A frase assinada com o PIN: o que foi assinado não muda (há um gatilho), e mudar ou renovar é outra linha da mesma raiz.
+export const misterAutorizacao = pgTable('mister_autorizacao', {
+  id: uuid('id').primaryKey(), // nasce na tela: a mesma tentativa é uma linha só
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  raizId: uuid('raiz_id').notNull(),
+  tipo: text('tipo').notNull(), // o catálogo fechado: `mister/autorizacoes/catalogo.ts`
+  lojas: uuid('lojas').array().notNull(), // as que existiam na assinatura
+  limite: smallint('limite').notNull(),
+  por: text('por').notNull(), // dia | mes
+  valorCentavos: bigint('valor_centavos', { mode: 'number' }), // só nas que mexem com dinheiro: nenhuma hoje
+  dias: smallint('dias').notNull(), // 30 | 60 | 90
+  de: date('de').notNull(),
+  ate: date('ate').notNull(),
+  frase: text('frase').notNull(),
+  fica: text('fica').notNull(),
+  marca: text('marca').notNull(), // a impressão da frase que a tela mostrou
+  porta: smallint('porta').notNull(), // a versão da ação no código
+  assinadaPor: uuid('assinada_por').notNull(),
+  assinadaEm: timestamp('assinada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  fim: text('fim'), // parou | mudou | renovou | falhas | nao_era | acesso | ligacao | porta
+  fimEm: timestamp('fim_em', { withTimezone: true }),
+  fimPor: uuid('fim_por'),
+  fimMotivo: text('fim_motivo'),
+  versao: integer('versao').notNull().default(1),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// A loja em que alguém parou uma autorização que vale em mais de uma.
+export const misterAutorizacaoFora = pgTable(
+  'mister_autorizacao_fora',
+  {
+    autorizacaoId: uuid('autorizacao_id')
+      .notNull()
+      .references(() => misterAutorizacao.id, { onDelete: 'cascade' }),
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    saiuPor: uuid('saiu_por').notNull(),
+    motivo: text('motivo'),
+    saiuEm: timestamp('saiu_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.autorizacaoId, t.unidadeId] }) }),
+);
+
+// Cada uso, com o fato do registro do Regem. O mesmo fato é usado uma vez só (índice único por empresa, tipo e fato).
+export const misterAutorizacaoUso = pgTable('mister_autorizacao_uso', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ordem: bigint('ordem', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  autorizacaoId: uuid('autorizacao_id')
+    .notNull()
+    .references(() => misterAutorizacao.id, { onDelete: 'cascade' }),
+  raizId: uuid('raiz_id').notNull(),
+  tipo: text('tipo').notNull(),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  fato: text('fato').notNull(),
+  fatoEm: timestamp('fato_em', { withTimezone: true }).notNull(),
+  dia: date('dia').notNull(), // o dia da loja: é por ele que o limite conta
+  oQue: text('o_que').notNull(),
+  dados: jsonb('dados').notNull().default({}),
+  situacao: text('situacao').notNull().default('reservado'), // reservado | saindo | feito | falhou | sem_resposta | nao_saiu | nao_desta_vez
+  resultado: text('resultado'),
+  propostaId: uuid('proposta_id'),
+  pedidoPlanoId: uuid('pedido_plano_id'),
+  saiuEm: timestamp('saiu_em', { withTimezone: true }),
+  fechadoEm: timestamp('fechado_em', { withTimezone: true }),
+  naoEra: text('nao_era'), // estoque_errado | nao_queria | outro
+  naoEraEm: timestamp('nao_era_em', { withTimezone: true }),
+  naoEraPor: uuid('nao_era_por'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const misterAutorizacaoOferta = pgTable('mister_autorizacao_oferta', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }),
+  de: text('de').notNull(), // mister | gerente
+  pedidaPor: uuid('pedida_por'),
+  porque: text('porque'),
+  situacao: text('situacao').notNull().default('aberta'), // aberta | agora_nao | nunca | assinada
+  voltaEm: date('volta_em'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  respondidaEm: timestamp('respondida_em', { withTimezone: true }),
+  respondidaPor: uuid('respondida_por'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const misterAutorizacaoAjuste = pgTable('mister_autorizacao_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  oferecer: boolean('oferecer').notNull().default(true),
+  oferecerVezes: smallint('oferecer_vezes').notNull().default(6), // 5 | 6 | 10
+  agoraNao: smallint('agora_nao').notNull().default(30), // 30 | 90 dias; 0 = não oferecer mais
+  avisarAntes: smallint('avisar_antes').notNull().default(1), // 1 | 2 dias
+  contar: text('contar').notNull().default('resumo'), // resumo | hora | os_dois
+  gerentePara: boolean('gerente_para').notNull().default(true),
+  diasNova: smallint('dias_nova').notNull().default(90), // 30 | 60 | 90
+  versao: integer('versao').notNull().default(1),
+  mudadoPor: uuid('mudado_por'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// O limite de cancelamentos do atendente (`robo_config.cancela_por_dia`): os pedidos que já ocupam lugar no dia, por loja.
+export const atendenteCancelaDia = pgTable('atendente_cancela_dia', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }),
+  dia: date('dia').notNull(),
+  pedidos: uuid('pedidos').array().notNull().default(sql`'{}'`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});

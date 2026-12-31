@@ -67,6 +67,21 @@ const POR_PESSOA = 50;
 const horaNaLoja = (d: Date, fuso: string | null): string =>
   d.toLocaleTimeString('en-GB', { timeZone: fusoValido(fuso) ? fuso : 'America/Sao_Paulo', hour12: false }).slice(0, 5);
 
+/** Destas lojas, as que têm o acesso do Liame vivo com a permissão de atender pedidos de plano. `ex`: o banco, ou a transação aberta. */
+export async function lojasLiberadasParaOPlano(ex: Pick<DrizzleDB, 'execute'>, tenantId: string, lojas: readonly string[]): Promise<Set<string>> {
+  const r = linhas(
+    await ex.execute(sql`
+      select distinct t.unidade_id::text as id from integracao_token_loja t
+        join integracao_ligacao l on l.id = t.id and l.tenant_id = t.tenant_id and l.revogado_em is null
+        join unidade u on u.id = t.unidade_id and u.tenant_id = t.tenant_id and u.deleted_at is null
+        join empresa e on e.id = t.tenant_id and e.deleted_at is null
+       where t.tenant_id = ${tenantId}::uuid and t.unidade_id = any(${sql.param([...lojas])}::uuid[]) and t.cliente = ${CLIENTE_DO_PEDIDO_DE_PLANO}
+         and t.revogado_em is null and (t.expira_em is null or t.expira_em > now())
+         and ${ESCOPO_DO_PEDIDO_DE_PLANO} = any(t.escopos)`),
+  );
+  return new Set(r.map((l) => String(l.id)));
+}
+
 export interface PedirPlano {
   tenantId: string;
   unidadeId: string;
@@ -148,18 +163,7 @@ export class MisterPedidoPlanoService implements OnModuleInit {
   /** O acesso DA LOJA do Liame vivo com a permissão (a régua da porta, V75/V130). Sem as tabelas: não liberado. */
   async liberado(tenantId: string, unidadeId: string): Promise<boolean> {
     try {
-      const [l] = linhas(
-        await this.db.execute(sql`
-          select exists (
-            select 1 from integracao_token_loja t
-              join integracao_ligacao l on l.id = t.id and l.tenant_id = t.tenant_id and l.revogado_em is null
-              join unidade u on u.id = t.unidade_id and u.tenant_id = t.tenant_id and u.deleted_at is null
-              join empresa e on e.id = t.tenant_id and e.deleted_at is null
-             where t.tenant_id = ${tenantId}::uuid and t.unidade_id = ${unidadeId}::uuid and t.cliente = ${CLIENTE_DO_PEDIDO_DE_PLANO}
-               and t.revogado_em is null and (t.expira_em is null or t.expira_em > now())
-               and ${ESCOPO_DO_PEDIDO_DE_PLANO} = any(t.escopos)) as ok`),
-      );
-      return l?.ok === true;
+      return (await lojasLiberadasParaOPlano(this.db, tenantId, [unidadeId])).has(unidadeId);
     } catch (e: any) {
       if (semTabela(e)) return false;
       throw e;

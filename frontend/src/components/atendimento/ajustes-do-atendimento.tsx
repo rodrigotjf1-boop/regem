@@ -301,6 +301,9 @@ type Resposta = {
     roboMuda?: boolean;
     roboCobraPix?: boolean;
     clienteCancela?: boolean;
+    // O limite de cancelamentos por dia (mig 651, SQ-12): só vem com a parte das autorizações ligada. null = sem limite.
+    cancelaPorDia?: number | null;
+    cancelaPorDiaOpcoes?: number[];
     roboMudaForma?: boolean;
     roboTrocaNotaCpf?: boolean;
     roboDevolvePix?: boolean;
@@ -395,6 +398,7 @@ const paraValores = (r: Resposta): Valores => ({
   ...(typeof r.alterado?.roboMuda === 'boolean' ? { alteradoRobo: r.alterado.roboMuda } : {}),
   ...(typeof r.alterado?.roboCobraPix === 'boolean' ? { alteradoRoboPix: r.alterado.roboCobraPix } : {}),
   ...(typeof r.alterado?.clienteCancela === 'boolean' ? { alteradoClienteCancela: r.alterado.clienteCancela } : {}),
+  ...(r.alterado?.cancelaPorDia !== undefined ? { alteradoCancelaPorDia: String(r.alterado.cancelaPorDia ?? '') } : {}),
   ...(typeof r.alterado?.roboMudaForma === 'boolean' ? { alteradoMudaForma: r.alterado.roboMudaForma } : {}),
   ...(typeof r.alterado?.roboTrocaNotaCpf === 'boolean' ? { alteradoTrocaNotaCpf: r.alterado.roboTrocaNotaCpf } : {}),
   ...(typeof r.alterado?.roboDevolvePix === 'boolean' ? { alteradoDevolvePix: r.alterado.roboDevolvePix } : {}),
@@ -1074,6 +1078,19 @@ export function AjustesDoAtendimento() {
             },
           ]
         : []),
+      // SQ-12 (mig 651; `mockups/regem-mister-autorizacoes.html`, "O que já sai sozinho"): nasce "Sem limite, como hoje".
+      ...(resp?.alterado?.cancelaPorDia !== undefined
+        ? [
+            {
+              id: 'alteradoCancelaPorDia',
+              rotulo: 'Cancelamentos pelo atendente por dia',
+              tipo: 'selecao' as const,
+              ajuda: 'Conta em cada loja. Chegou ao limite: o próximo cliente que pedir vai para a equipe (Atendimento), e no dia seguinte volta ao normal. O pedido agendado não entra na conta.',
+              opcoes: [{ v: '', rotulo: 'Sem limite, como hoje' }, ...(resp.alterado.cancelaPorDiaOpcoes ?? [3, 5, 10]).map((n) => ({ v: String(n), rotulo: `Até ${n} por dia` }))],
+              palavras: 'cancelar cancelamento limite por dia atendente sozinho',
+            },
+          ]
+        : []),
       // C14 (mig 539; `mockups/regem-forma-pagamento-cpf.html`, aba "Ajustes", aprovado em 01/12/2026): nasce LIGADO.
       ...(typeof resp?.alterado?.roboMudaForma === 'boolean'
         ? [
@@ -1558,6 +1575,7 @@ export function AjustesDoAtendimento() {
       roboMuda?: boolean;
       roboCobraPix?: boolean;
       clienteCancela?: boolean;
+      cancelaPorDia?: number | null;
       roboMudaForma?: boolean;
       roboTrocaNotaCpf?: boolean;
       roboDevolvePix?: boolean;
@@ -1719,6 +1737,10 @@ export function AjustesDoAtendimento() {
       }
       if (k === 'alteradoClienteCancela') {
         alterado = { ...(alterado ?? {}), clienteCancela: valores[k] === true };
+        continue;
+      }
+      if (k === 'alteradoCancelaPorDia') {
+        alterado = { ...(alterado ?? {}), cancelaPorDia: valores[k] === '' ? null : Number(valores[k]) };
         continue;
       }
       if (DA_FILA.includes(k))

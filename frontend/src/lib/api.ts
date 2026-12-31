@@ -2116,6 +2116,7 @@ export const api = {
       roboMuda?: boolean;
       roboCobraPix?: boolean;
       clienteCancela?: boolean;
+      cancelaPorDia?: number | null; // o limite por dia (mig 651); null = sem limite
       roboMudaForma?: boolean;
       roboTrocaNotaCpf?: boolean;
       roboDevolvePix?: boolean;

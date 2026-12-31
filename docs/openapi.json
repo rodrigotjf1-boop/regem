@@ -56401,6 +56401,276 @@
         ]
       }
     },
+    "/api/v1/mister/autorizacoes": {
+      "get": {
+        "operationId": "AutorizacoesController_daTela",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      },
+      "post": {
+        "operationId": "AutorizacoesController_assinar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/dar": {
+      "get": {
+        "operationId": "AutorizacoesController_paraDar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/frase": {
+      "get": {
+        "operationId": "AutorizacoesController_frase",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/sozinho": {
+      "get": {
+        "operationId": "AutorizacoesController_jaSaiSozinho",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/ajustes": {
+      "get": {
+        "operationId": "AutorizacoesController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      },
+      "patch": {
+        "operationId": "AutorizacoesController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/parar-todas": {
+      "post": {
+        "operationId": "AutorizacoesController_pararTodas",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/pedir": {
+      "post": {
+        "operationId": "AutorizacoesController_pedir",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/agora-nao": {
+      "post": {
+        "operationId": "AutorizacoesController_agoraNao",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/usos/{id}/nao-era": {
+      "post": {
+        "operationId": "AutorizacoesController_naoEra",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/{id}": {
+      "get": {
+        "operationId": "AutorizacoesController_daGaveta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/{id}/parar": {
+      "post": {
+        "operationId": "AutorizacoesController_parar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
+    "/api/v1/mister/autorizacoes/{id}/nao-desta-vez": {
+      "post": {
+        "operationId": "AutorizacoesController_naoDestaVez",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Autorizacoes"
+        ]
+      }
+    },
     "/api/v1/tempo-estimado/ajustes": {
       "get": {
         "operationId": "TempoEstimadoController_ler",

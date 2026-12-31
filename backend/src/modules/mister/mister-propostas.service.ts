@@ -283,6 +283,13 @@ export class MisterPropostasService implements OnModuleInit {
     this.pergunta = f;
   }
 
+  // O que o Mister pode fazer sem perguntar (AG12, fase SQ1): a proposta que uma frase assinada aprovou anda pela mesma porta daqui; quem
+  // confere a frase logo antes do efeito, e quem fecha o uso dela, é o `AutorizacoesUsoService`. Sem ele, nada sai.
+  private frase: PelaFrase | null = null;
+  registrarPelaFrase(f: PelaFrase): void {
+    this.frase = f;
+  }
+
   // As contas a pagar conferidas (fase C3): lançar, liberar e dar baixa, sempre com o PIN, moram no `MisterContasService`.
   private contas: ((p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
   registrarContas(f: (p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
@@ -376,6 +383,8 @@ export class MisterPropostasService implements OnModuleInit {
   async propor(a: { id: string; tenantId: string; unidadeId: string | null; tipo: string; chave: string }): Promise<PropostaPendente | null> {
     const p = propostaDoAviso(a, { reinicioServe: await this.reinicioServe(a) });
     if (!p) return null;
+    // Uma autorização assinada já está fazendo isto agora: não se pergunta de novo.
+    if (await this.frase?.cuidando(a)) return null;
     const proc = PROCEDIMENTOS[p.procedimento];
     try {
       await this.db.execute(sql`
@@ -781,9 +790,11 @@ export class MisterPropostasService implements OnModuleInit {
                   autorizada_por::text as "autorizadaPor", respondida_em as "respondidaEm", nivel`),
     );
     if (!p) return null;
-    await this.auditar(p.tenantId, p.autorizadaPor, 'mister_proposta_executada', p.id, { procedimento: p.procedimento }, 'whatsapp', perfilDe(p));
-    // ERR-644 (rodada 7, MIS-A-03): a régua comum de "acesso vale" logo ANTES de qualquer efeito.
-    const semAcesso = await this.acessoNaExecucao(p);
+    const daFrase = pelaFrase(p);
+    await this.auditar(p.tenantId, p.autorizadaPor, 'mister_proposta_executada', p.id, { procedimento: p.procedimento, ...daFrase }, daFrase ? 'mister' : 'whatsapp', perfilDe(p));
+    // ERR-644 (rodada 7, MIS-A-03): a régua comum de "acesso vale" logo ANTES de qualquer efeito. A da frase é outra: a autorização assinada
+    // ainda vale agora, com a linha dela travada (quem assinou pode nem ter o WhatsApp ligado).
+    const semAcesso = daFrase ? (this.frase ? await this.frase.antes(p) : 'As autorizações não estão disponíveis agora. Nada foi feito.') : await this.acessoNaExecucao(p);
     if (semAcesso) return this.concluir(p, false, semAcesso);
     // Em nome do Mister: a recusa da porta de outro produto vai para a conta dele (fase 3 dos agentes).
     return this.agentes ? this.agentes.emNome(AGENTE_MISTER, p, () => this.executarAPega(p)) : this.executarAPega(p);
@@ -1041,7 +1052,7 @@ export class MisterPropostasService implements OnModuleInit {
   async conferir(): Promise<number> {
     const abertas = linhas(
       await this.db.execute(sql`
-        select p.id::text as id, p.tenant_id::text as "tenantId", p.procedimento, p.autorizada_por::text as "autorizadaPor",
+        select p.id::text as id, p.tenant_id::text as "tenantId", p.procedimento, p.autorizada_por::text as "autorizadaPor", p.parametros,
                p.conferir_ate as "conferirAte", a.situacao as aviso,
                exists (select 1 from edge_comando c
                         where c.tenant_id = p.tenant_id and c.comando = ${COMANDO_DA_IMPRESSORA.imprimir_teste} and c.status = 'executado'
@@ -1066,6 +1077,8 @@ export class MisterPropostasService implements OnModuleInit {
     );
     let n = 0;
     for (const p of abertas) {
+      // A da frase não nasceu de um aviso: a impressora voltou quando o episódio dela fechou.
+      if (pelaFrase(p)) p.aviso = (await this.frase?.voltou(p)) ? 'resolvido' : null;
       if (p.procedimento === 'reiniciar_impressao') {
         if (await this.conferirReinicio(p)) n++;
         continue;
@@ -1163,6 +1176,12 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!fechou) return null;
     await this.auditar(p.tenantId, p.autorizadaPor, feita ? 'mister_proposta_feita' : 'mister_proposta_nao_deu', p.id, { resultado: ehAcaoDoGoverno(p.procedimento) ? NA_AUDITORIA : ehAcaoDosDados(p.procedimento) ? NA_AUDITORIA_DOS_DADOS : ehAcaoDosPrazos(p.procedimento) ? NA_AUDITORIA_DOS_PRAZOS : ehAcaoDaSaude(p.procedimento) ? naAuditoriaDaSaude(p.procedimento) : ehAcaoDaFiscalizacao(p.procedimento) ? NA_AUDITORIA_DA_FISCALIZACAO : ehAcaoDoPacote(p.procedimento) ? naAuditoriaDoPacote(p.procedimento) : ehAcaoDaRetirada(p.procedimento) ? NA_AUDITORIA_DA_RETIRADA : ehAcaoDoSalao(p.procedimento) ? naAuditoriaDoSalao(p.procedimento) : ehDoRecado(p.procedimento) ? NA_AUDITORIA_DO_RECADO : ehDaCampanha(p.procedimento) ? NA_AUDITORIA_DA_CAMPANHA : ehDeCampanhaOuVaga(p.procedimento) ? naAuditoriaDeCampanhaOuVaga(p.procedimento) : p.procedimento === 'comida_da_medida' ? NA_AUDITORIA_DA_COZINHA : oQueFica.slice(0, 200) }, 'whatsapp', perfilDe(p));
+    // Ninguém tocou em nada: quem conta o que a frase fez é a tela e o resumo do dia. Na hora, só com o ajuste da empresa.
+    if (pelaFrase(p)) {
+      // Não fechou agora: a rotina das autorizações lê esta proposta e fecha.
+      await this.frase?.depois(p, feita, resultado).catch((e) => this.logger.warn(`o uso da autorização da proposta ${p.id} não fechou agora — ${e?.code ?? e?.name ?? 'erro'}`));
+      return situacao;
+    }
     // Versão 10, C7: a tarefa que deu certo pode virar exemplo da empresa (com o ajuste ligado). Não segura a resposta e não lança.
     if (feita && this.aprender) void this.aprender(p).catch((e) => this.logger.warn(`o aprendizado da proposta ${p.id} não foi gravado — ${e?.message ?? e}`));
     // V7c: o passo de um plano não fala sozinho: o plano diz tudo numa mensagem só, no fim.
@@ -1630,6 +1649,8 @@ export class MisterPropostasService implements OnModuleInit {
                       when procedimento in (${sql.join(deAviso.map((x) => sql`${x}`), sql`, `)}) then ${q.nivel === 'presidente'}
                       else parametros ->> 'colaboradorId' = ${q.colaboradorId} end
              and (parametros ->> 'planoId' is null or (nivel = 'pin' and situacao = 'proposta'))
+             -- A que uma autorização assinada aprovou aparece em Mister › Autorizações.
+             and not parametros ? 'autorizacaoId'
              and situacao <> 'recusada' and resultado is distinct from 'substituída por um pedido novo'
              -- O papel da caixa do presidente tem o cartão do aviso dele, com os mesmos botões, até ser guardado.
              and (situacao not in ('proposta', 'vencida') or parametros #>> '{lido,fonte,de}' is distinct from 'caixa')
@@ -1880,7 +1901,7 @@ export class MisterPropostasService implements OnModuleInit {
     propostaId: string,
     detalhe: Record<string, unknown>,
     // F4.2a: 'link' = pela página `/m/<código>` com o PIN.
-    origem: 'whatsapp' | 'link' | 'tela' = 'whatsapp',
+    origem: 'whatsapp' | 'link' | 'tela' | 'mister' = 'whatsapp',
     // M6j: o perfil de quem autorizou (o gerente nas ações dele); as outras propostas são do presidente.
     atorPerfil: string = 'presidente',
   ): Promise<void> {
@@ -1929,6 +1950,21 @@ const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma =
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */
 const EXECUCAO_PRESA_MIN = 15;
+
+/** Quem confere, fecha e conhece o uso de uma autorização assinada (AG12): `mister/autorizacoes/uso.service.ts`. */
+export interface PelaFrase {
+  /** Logo antes do efeito: o que dizer quando a frase não vale mais; null = vale, e o uso está saindo. */
+  antes(p: { id: string; tenantId: string; parametros?: any }): Promise<string | null>;
+  /** O desfecho: fecha o uso, e conta na hora a quem assinou, se a empresa escolheu assim. */
+  depois(p: { id: string; tenantId: string; parametros?: any }, feita: boolean, resultado: string): Promise<void>;
+  /** A impressora do episódio voltou a responder? */
+  voltou(p: { id: string; tenantId: string; parametros?: any }): Promise<boolean>;
+  /** Uma frase está resolvendo este aviso agora? */
+  cuidando(a: { tenantId: string; unidadeId: string | null; tipo: string; chave: string }): Promise<boolean>;
+}
+/** A proposta que uma frase assinada aprovou, com a autorização e o uso dela. */
+const pelaFrase = (p: { parametros?: any }): { autorizacaoId: string; usoId: string } | null =>
+  p.parametros?.autorizacaoId ? { autorizacaoId: String(p.parametros.autorizacaoId), usoId: String(p.parametros.usoId ?? '') } : null;
 
 /** M6j: o perfil gravado com a ação (quem pediu); as outras propostas são do presidente. */
 const perfilDe = (p: { parametros?: any }): string => (p.parametros?.nivel === 'gerente' ? 'gerente' : 'presidente');

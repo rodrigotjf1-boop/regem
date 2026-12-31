@@ -47,6 +47,7 @@ import {
   textoDoBoletim,
 } from './mister-relatorios.regras';
 import { esperaDoRelatorio, estaQuieto, lerQuieto, Quieto } from './mister-silencio';
+import { doDiaNoResumo } from './autorizacoes/aviso.leitura';
 import { lerDiaDaAgenda } from './mister-clima-eventos.leitura';
 import type { EscopoDoMister } from './mister-ferramentas.service';
 import {
@@ -371,7 +372,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto }));
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores não recebe R$ no relatório.
       if (!escopo.verValores || escopo.pinPendente) saida.texto = semValoresNoTexto(saida.texto);
-      const resolvidos = await this.comResolvidos(escopo, tipo, saida.texto);
+      const resolvidos = await this.comResolvidos(escopo, tipo, await this.comAsAutorizacoes(escopo, tipo, devido.referencia, saida.texto));
       const textoFinal = tipo === 'resumo_dia' && regra.linhaAmanha ? await this.comLinhaDeAmanha(escopo, devido.referencia, resolvidos.texto) : resolvidos.texto;
       const trilha: Record<string, unknown> = { ...fim.trilha, conferencia: saida.notas, ...(resolvidos.ids.length ? { resolvidos: resolvidos.ids.length } : {}) };
       try {
@@ -549,7 +550,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       // A linha "Amanhã" só vale se o resumo sai antes do dia seguinte ter passado.
       const regraAgora = regraDoRelatorioQueVale(tipo, (await this.config.salvas(vez.tenantId)).get(tipo));
       const aindaVale = tipo === 'resumo_dia' && regraAgora.linhaAmanha && hojeISO() <= somarDias(devido.referencia, 1);
-      const resolvidos = await this.comResolvidos(escopo, tipo, saida.texto);
+      const resolvidos = await this.comResolvidos(escopo, tipo, await this.comAsAutorizacoes(escopo, tipo, devido.referencia, saida.texto));
       const textoFinal = aindaVale ? await this.comLinhaDeAmanha(escopo, devido.referencia, resolvidos.texto) : resolvidos.texto;
       const trilha: Record<string, unknown> = { ...(vez.trilha ?? {}), ...fim.trilha, conferencia: saida.notas, ...(resolvidos.ids.length ? { resolvidos: resolvidos.ids.length } : {}) };
       // Versão 5, M5e: o texto e o que vai junto, como na rotina.
@@ -687,6 +688,18 @@ export class MisterRelatoriosService implements OnModuleInit {
     }
     await this.numero.enviar(telefone, { texto });
     await this.numero.enviar(telefone, { texto: 'Quer que eu confira o estoque para amanhã?', botoes });
+  }
+
+  /** AG12: o resumo do dia conta o que saiu sem perguntar, pela autorização assinada. A leitura que falha não segura o resumo: a tela conta. */
+  private async comAsAutorizacoes(escopo: EscopoDoMister, tipo: TipoDeRelatorio, referencia: string, texto: string): Promise<string> {
+    if (tipo !== 'resumo_dia') return texto;
+    try {
+      const linha = await doDiaNoResumo(this.db, escopo, referencia);
+      return linha ? `${texto}\n\n${linha}` : texto;
+    } catch (e: any) {
+      this.logger.warn(`o que as autorizações fizeram não entrou no resumo — ${e?.message ?? e}`);
+      return texto;
+    }
   }
 
   /** O resumo com a linha "Amanhã". A leitura que falha não segura o resumo: ele sai sem a linha. */

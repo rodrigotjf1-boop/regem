@@ -298,7 +298,7 @@ const EQUIPE: LinhaDoMapa[] = [
   ...fica('equipe', 'O lote do produto que a Anvisa mandou recolher, com quem conferiu e a foto da embalagem: é o que prova que alguém olhou.', 'alimentos_lote'),
   ...fica('equipe', 'A trilha de quem fez o quê: não se apaga.', 'audit_log'),
   ...fica('equipe', MISTER,
-    'mister_aprendizado', 'mister_aprovacao', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
+    'mister_aprendizado', 'mister_aprovacao', 'mister_autorizacao', 'mister_autorizacao_fora', 'mister_autorizacao_oferta', 'mister_autorizacao_uso', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
     'mister_lista_compra', 'mister_memoria', 'mister_mensagem', 'mister_padrao', 'mister_perfil', 'mister_perfil_linha', 'mister_perfil_mudanca', 'mister_pergunta', 'mister_preferencia', 'mister_proposta', 'mister_recado', 'mister_regra',
     'mister_regra_envio', 'mister_relatorio', 'mister_sinal', 'mister_tela', 'mister_vigia', 'mister_vinculo'),
 ];
