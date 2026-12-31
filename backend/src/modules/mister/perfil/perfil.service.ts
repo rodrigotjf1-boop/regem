@@ -79,14 +79,17 @@ export class MisterPerfilService {
     }
   }
 
-  /** As vivas, da mais antiga para a mais nova. A proposta que passou dos 90 dias já não é viva, mesmo antes da limpeza. */
+  /**
+   * As vivas, da mais antiga para a mais nova. A proposta que passou dos 90 dias já não é viva, mesmo antes da limpeza. A ordem leva a tabela no
+   * nome: "order by desde" sozinho é a coluna de SAÍDA (o texto com milésimos), e duas do mesmo milésimo saíam pelo id sorteado (ERR-2147).
+   */
   async vivas(db: any, p: DonoDoPerfil, situacoes: SituacaoDaLinha[] = ['ativa', 'proposta']): Promise<Guardada[]> {
     const l = linhas(
       await (db ?? this.db).execute(sql`
         select ${LINHA} from mister_perfil_linha
          where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${p.colaboradorId}::uuid and situacao in (${sql.join(situacoes.map((s) => sql`${s}`), sql`, `)})
            and (situacao <> 'proposta' or rever_em > ${hojeISO()}::date)
-         order by desde, id`),
+         order by mister_perfil_linha.desde, mister_perfil_linha.id`),
     ) as Guardada[];
     const dela = assuntosDe(p.nivel);
     return l.filter((x) => dela.includes(x.assunto));

@@ -64,6 +64,18 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f108 (31/12/2026) — a rodada da .f107: "a previsão até as 11h08" dita às 11h13 (C17), e "procurei pelo seu nome" sem procurar (C26).
+  it('.f108: a previsão que passou não volta como hora que vale; o nome sozinho não localiza pedido', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-31.f108').toBe(true);
+    for (const f of ['1', '2']) {
+      const linhas = instrucoesDoRobo({ loja: 'Burger da Praça' }, f).texto.split('\n');
+      const atrasado = linhas.find((l) => l.startsWith('- PEDIDO ATRASADO'));
+      expect(atrasado).toContain('Com atrasadoMin, a hora do previstoAte JÁ PASSOU');
+      expect(atrasado).toContain('diga que ela já passou e que você não tem uma hora nova');
+      expect(linhas.find((l) => l.startsWith('- DIZ QUE PEDIU E NÃO APARECE'))).toContain('nunca diga que procurou por eles nem que não há pedido nesse nome');
+    }
+  });
+
   // .f104 (30/12/2026) — a rodada da .f103 (C23): "o link abre sem login?" virou "não consigo confirmar" e a equipe chamada à toa.
   it('.f104: o link de acompanhar abre sem login, nos dois fluxos', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-30.f104').toBe(true);

@@ -73,6 +73,15 @@ export function provaDoPerfil(bancada: () => Bancada): void {
       expect(JSON.stringify(await rota(casa.presidente, 'ver'))).not.toContain('no fim do turno');
     });
 
+    it('as linhas saem da mais antiga para a mais nova, também no mesmo milésimo de segundo', async () => {
+      const quem = await b.pessoa(casa, 'gerente', { loja: casa.lojas[0].id });
+      const comeca = (letra: string) => letra + randomUUID().slice(1);
+      // A mais antiga com o maior id: o desempate pelo id traria a outra na frente.
+      await b.inserir('mister_perfil_linha', percebida(quem, { id: comeca('f'), ordem: 'A mais antiga.', desde: '2026-12-31T12:00:00.000100Z' }));
+      await b.inserir('mister_perfil_linha', percebida(quem, { id: comeca('0'), assunto: 'Estoque', chave: 'Estoque|hora|dia', ordem: 'A mais nova.', desde: '2026-12-31T12:00:00.000900Z' }));
+      expect((await b.peca(MisterPerfilService).vivas(undefined, donoDe(quem))).map((l) => l.ordem)).toEqual(['A mais antiga.', 'A mais nova.']);
+    });
+
     it('com o id da linha de outra pessoa, nenhuma rota lê, muda, apaga, confirma nem desfaz', async () => {
       const [dona, chefe] = [await b.pessoa(casa, 'gerente', { loja: casa.lojas[0].id }), casa.presidente];
       const deFora = (await b.novaCasa(1)).presidente;

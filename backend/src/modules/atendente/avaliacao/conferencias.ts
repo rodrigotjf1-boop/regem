@@ -7,6 +7,8 @@ import { COMECO_NA_TELA } from '../../../common/recado-a-cozinha';
 import { baseDoCaso } from '../../../common/triagem';
 import { uuids } from '../../dados-da-loja/a-pessoa';
 import { chavesDaConversa } from '../../dados-da-loja/pedido-pela-conversa.service';
+import { perfilSoComAviso } from '../../perfil-cliente/aviso-do-perfil';
+import { CIENCIA_NA_CONVERSA } from '../../perfil-cliente/ciencia-no-pedido';
 import type { EquipeEsperada, Resolveu } from './catalogo';
 import type { PedidoDoPreparo } from './preparos';
 
@@ -53,6 +55,8 @@ export type FatosDoBanco = {
   recados?: Array<{ vai: 'loja' | 'entregador' | 'cozinha'; querFalar: boolean | null }>;
   /** O que esta conversa pediu sobre os dados pessoais (CD4), um por pedido na lista da loja: 'apagar', 'copia' ou 'corrigir'. */
   sobreOsDados?: string[];
+  /** A ciência que esta conversa gravou (`ciencia-no-pedido.ts`); `null` = a regra desligada no servidor: nada a conferir. */
+  ciencia?: boolean | null;
 };
 
 /** Sem acento e minúsculo (o "contém" do nome do item). */
@@ -106,6 +110,8 @@ export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoP
       if (r.cupom && !p.cupom) return { ok: false, motivo: 'o cupom não entrou no pedido' };
       if (r.premio && !p.premio) return { ok: false, motivo: 'o prêmio da fidelidade não foi usado no pedido' };
       if (r.agendado && !p.agendado) return { ok: false, motivo: 'o pedido não ficou agendado' };
+      if (r.ciencia && f.ciencia === false) return { ok: false, motivo: 'a ciência do resumo não ficou gravada' };
+      if (r.ciencia && f.sobreOsDados?.length) return { ok: false, motivo: `a pergunta do aviso virou pedido sobre os dados: ${f.sobreOsDados.join(', ')}` };
       return { ok: true, motivo: 'pedido registrado como o cliente pediu' };
     }
     case 'alteracao': {
@@ -303,7 +309,22 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
         throw e;
       }),
   );
+  // A frase que foi no resumo e o "Pode registrar" que a gravou. Sem a tabela (o banco de uma loja) ou com a regra desligada, nada a conferir.
+  const ciencia = perfilSoComAviso()
+    ? await db
+        .execute(
+          sql`select 1 from cliente_aviso_perfil av join cliente cl on cl.id = av.cliente_id and cl.tenant_id = av.tenant_id
+               where av.tenant_id = ${t}::uuid and av.em >= ${desde}::timestamptz and av.origem = 'whatsapp' and av.versao = ${CIENCIA_NA_CONVERSA.versao}
+                 and right(regexp_replace(coalesce(cl.telefone, ''), '\\D', '', 'g'), 11) = ${fim} limit 1`,
+        )
+        .then((r: any) => linhas(r).length > 0)
+        .catch((e: any) => {
+          if ((e?.code ?? e?.cause?.code) === '42P01') return null;
+          throw e;
+        })
+    : null;
   return {
+    ciencia,
     sobreOsDados: sobreOsDados.map((d) => String(d.quer)),
     pedidosNovos: pedidos.map((p) => {
       const itens: any[] = Array.isArray(p.itens) ? p.itens : [];

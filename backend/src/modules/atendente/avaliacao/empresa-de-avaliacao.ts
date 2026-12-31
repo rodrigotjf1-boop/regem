@@ -140,6 +140,11 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
   await repetirNoImpasse(() => db.transaction(async (tx) => {
     await tx.execute(sql`insert into empresa (id, nome) values (${t}::uuid, ${L.nome}) on conflict (id) do nothing`);
     await tx.execute(sql`insert into unidade (id, tenant_id, nome) values (${L.unidadeId}::uuid, ${t}::uuid, 'Loja de avaliação') on conflict (id) do nothing`);
+    // O Perfil do cliente ligado, como na loja real (ERR-1399): é ele que põe a frase de ciência no resumo (`ciencia-no-pedido.ts`).
+    // Sem ele, a rodada da .f107 (31/12/2026) terminou sem a frase aparecer em nenhuma conversa.
+    await tx.execute(sql`
+      insert into modulo_ativacao (id, tenant_id, modulo, ativo) values (${id('modulo', 'perfil_cliente')}::uuid, ${t}::uuid, 'perfil_cliente', true)
+      on conflict do nothing`);
     await tx.execute(sql`insert into colaborador (id, tenant_id, nome) values (${ID_DO_ENTREGADOR_DA_AVALIACAO}::uuid, ${t}::uuid, 'Carlos') on conflict (id) do nothing`);
     for (const c of CATEGORIAS_DA_LOJA)
       await tx.execute(sql`insert into categoria_produto (id, tenant_id, nome) values (${id('categoria', c)}::uuid, ${t}::uuid, ${c}) on conflict (id) do nothing`);
@@ -527,6 +532,8 @@ export const TABELAS_DA_RODADA = [
   'comanda_item',
   'comanda',
   'cliente_endereco',
+  // A frase de ciência só vai a quem ainda não a recebeu: sem apagar a linha, ela só apareceria na primeira rodada.
+  'cliente_aviso_perfil',
   'cliente',
 ] as const;
 

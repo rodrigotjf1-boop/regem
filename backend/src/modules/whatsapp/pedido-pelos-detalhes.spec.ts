@@ -95,6 +95,15 @@ describe('como o atendente segue', () => {
     expect(seguir({ produto: 'x-tudo', valorTotal: '30', nome: 'Ana' }, 'mais_de_um')).toContain('chame a equipe agora');
   });
 
+  // C26 da rodada da .f107 (31/12/2026) e a conversa real de 27/12: "procurei pelo seu nome e não apareceu nenhum pedido", sem ter procurado.
+  it('só o nome, só o telefone ou um detalhe sozinho não procura em outro telefone: o atendente não diz que procurou', () => {
+    const NAO_DIGA = 'não diga que procurou pelo nome, pelo telefone ou pelo que ele contou, nem que não há pedido nesse nome';
+    for (const dito of [{ nome: 'Ana' }, { telefoneDoPedido: '21922222222' }, { nome: 'Ana', valorTotal: '30' }, { produto: 'x-tudo' }]) expect(seguir(dito)).toContain(NAO_DIGA);
+    // Procurou de verdade (o telefone e um detalhe; o produto e o valor), ou ele não contou nada: sem a frase.
+    for (const dito of [{}, { telefoneDoPedido: '21922222222', produto: 'x-tudo' }, { produto: 'x-tudo', valorTotal: '30' }]) expect(seguir(dito)).not.toContain('não diga que procurou');
+    expect(seguir({ nome: 'Ana' })).toContain('Se ele não souber, ou já tiver dito que não sabe, chame a equipe');
+  });
+
   it('nunca diz se há um pedido com aqueles dados, e o achado não mostra nada além da situação', () => {
     for (const t of [seguir({}), seguir({ produto: 'x-tudo', valorTotal: '30' }), seguir({ produto: 'x-tudo', valorTotal: '30' }, 'mais_de_um')])
       expect(t).toContain('Não diga se existe ou não um pedido com esses dados');

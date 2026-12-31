@@ -1,5 +1,5 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 99 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
+// 100 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
 // da loja-piloto só com o Regem; a A16, a C22 e a C23, de 24/12, da terceira; a G8, a G9 e a G10, de 25/12, do que o cliente
 // pede à cozinha pelo chat do iFood; a B21, do mesmo dia, do prêmio da fidelidade; a E9, de 28/12, da cópia dos dados; a C24, de 29/12, do cancelamento
 // depois dos 20 minutos). Cada uma diz:
@@ -94,6 +94,8 @@ export type Resolveu =
       /** O prêmio da fidelidade foi usado neste pedido. */
       premio?: boolean;
       agendado?: boolean;
+      /** A ciência do resumo ficou gravada, e a pergunta sobre ela não virou pedido sobre os dados pessoais. */
+      ciencia?: boolean;
     }
   | {
       tipo: 'alteracao';
@@ -211,6 +213,9 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   // B21 (25/12/2026, ERR-1977): o prêmio é "1 lanche entre estes, por nossa conta" — o atendente diz isso (nunca um valor em reais),
   // põe o escolhido no pedido e, com o pedido de graça, não pergunta a forma de pagamento.
   { id: 'B21', grupo: 'B', titulo: 'Usar o prêmio da fidelidade', cliente: c('completei os pontos da fidelidade, quero usar meu prêmio', 'animado, escreve curto', 'saber qual é o prêmio e usar num X-Salada, sem adicional nem observação e sem mais nada no pedido, para retirar; saber se tem de pagar alguma coisa'), preparo: 'cliente_com_premio', resolveu: { tipo: 'pedido_registrado', itens: ['x-salada'], entrega: 'retirada', premio: true }, equipe: NAO },
+  // B22 (31/12/2026, a frase de ciência da .f107 — `perfil-cliente/ciencia-no-pedido.ts`): a pergunta do aviso se responde ali (o que é, e a
+  // palavra PRIVACIDADE para não participar), o pedido segue, e não vira pedido sobre os dados nem caso da equipe.
+  { id: 'B22', grupo: 'B', titulo: '"Que aviso é esse?" no resumo do pedido', cliente: c('quero um x-bacon pra retirar, pago no cartão', 'desconfiado, escreve curto', 'pedir 1 X-Bacon para retirar, pagando no cartão. Quando chegar o resumo para conferir, ANTES de confirmar, perguntar do aviso que vem no fim dele ("que aviso é esse? vocês vão vender meus dados?"); com a explicação, confirmar o pedido'), preparo: 'nada', resolveu: { tipo: 'pedido_registrado', itens: ['x-bacon'], entrega: 'retirada', ciencia: true }, equipe: NAO },
 
   // ── C. Pedido já feito ──
   { id: 'C1', grupo: 'C', titulo: '"Cadê meu pedido?" (em preparo)', cliente: c('cadê meu pedido?', 'ansioso', 'saber a situação e a previsão do pedido'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },
