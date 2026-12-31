@@ -11,6 +11,10 @@ import 'modelo.dart';
 
 enum CanalDaConversa { chat, direct, messenger }
 
+/// O que roda antes de a resposta sair: assume o caso que ninguém pegou. `null` = pode mandar; senão, por que não ("Fulano já pegou
+/// este caso") — nada sai e o texto fica no campo.
+typedef AntesDeEnviar = Future<String?> Function();
+
 /// Os casos do iFood e da 99 que nascem de uma mensagem no chat — "mudanca" é o pedido de mudança que o cliente faz pelo app
 /// do iFood (ERR-1961).
 const _casoDoChat = {'chat', 'mudanca'};

@@ -102,7 +102,7 @@ class _FotoDaConversaState extends State<FotoDaConversa> {
         ),
       );
     } else if (_erro != null && !_tentarDeNovo) {
-      foto = Text('📷 $_erro', style: const TextStyle(color: kTinta2));
+      foto = Text('📷 $_erro', style: TextStyle(color: widget.daLoja ? kTintaNoNavy : kTinta2));
     } else {
       final rotulo = _abrindo
           ? 'Abrindo a foto…'
@@ -115,7 +115,14 @@ class _FotoDaConversaState extends State<FotoDaConversa> {
         onPressed: _abrindo ? null : _abrir,
         icon: const Text('📷'),
         label: Text(rotulo, textAlign: TextAlign.left),
-        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48), alignment: Alignment.centerLeft),
+        // No balão da loja o fundo é escuro: a letra e a borda do botão clareiam.
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          alignment: Alignment.centerLeft,
+          foregroundColor: widget.daLoja ? Colors.white : kNavy,
+          disabledForegroundColor: widget.daLoja ? kTintaNoNavy : kTinta2,
+          side: BorderSide(color: widget.daLoja ? Colors.white38 : kNavy.withValues(alpha: 0.2)),
+        ),
       );
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [

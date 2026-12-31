@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { api } from './api';
-import { TRIAGEM_DA_LOJA_PADRAO, ehNivel, type Nivel, type TriagemDaLoja, type TriagemDoCaso } from './triagem';
+import { TRIAGEM_DA_LOJA_PADRAO, ehNivel, passouDoAlvo, type Nivel, type TriagemDaLoja, type TriagemDoCaso } from './triagem';
 
 // CENTRAL DE ATENDIMENTO (Onda 1 — protótipo `mockups/regem-central-atendimento.html`, aprovado em 02/11/2026).
 // A fila é lida num lugar só: o ALERTA (montado no Shell, em todas as telas) relê a cada 15 s e no tempo real; a tela
@@ -453,4 +453,114 @@ export function fraseDoRoboNoCaso(c: CasoDaFila): string {
     return `Recado para a abertura: o robô segue respondendo esta conversa até a equipe começar${ate ? ` (às ${hora(ate)})` : ''}. Depois, fica quieto até o caso ser resolvido.`;
   }
   return 'O robô fica quieto nesta conversa enquanto o caso está aberto, e volta quando ele for resolvido.';
+}
+
+// A TELA LIMPA (protótipo `mockups/regem-atendimento-limpo.html`): o que a linha da fila e o cabeçalho do caso escrevem. O título
+// inteiro (`tituloDoCaso`) continua valendo nas outras telas e na busca.
+
+/** Só quem é: "Ana P.", "@ana.p", o telefone ou "Cliente" — o canal e o pedido têm o seu lugar na tela. */
+export function nomeDoCliente(c: CasoDaFila): string {
+  const nome = (c.cliente || c.pedidoCliente || '').trim();
+  const arroba = (u: unknown) => (typeof u === 'string' && u.trim() ? `@${u.trim().replace(/^@/, '')}` : '');
+  if (c.tipo === 'instagram') return nome || arroba(c.detalhe?.instagram?.usuario) || 'Cliente';
+  if (c.tipo === 'instagram_comentario') return arroba(c.detalhe?.comentario?.autorUsuario) || nome || 'Cliente';
+  if (c.tipo === 'messenger') return String(c.detalhe?.messenger?.nome ?? '').trim() || nome || 'Cliente';
+  return nome || telefoneDoCaso(c) || 'Cliente';
+}
+
+/** O telefone do cliente para ler. No iFood e na 99 é o da central (com o localizador): vai como a plataforma mandou. */
+export function telefoneDoCaso(c: CasoDaFila): string {
+  if (!c.telefone) return '';
+  return c.canal === 'ifood' || c.canal === '99food' ? c.telefone : telefoneLegivel(c.telefone) || c.telefone;
+}
+
+/** "WhatsApp · (21) 90000-0000": por onde ele fala. O número da central da plataforma fica nos detalhes. */
+export function contatoDoCaso(c: CasoDaFila): { canal: string; telefone: string } {
+  const daPlataforma = c.canal === 'ifood' || c.canal === '99food';
+  const telefone = daPlataforma ? '' : telefoneDoCaso(c);
+  return { canal: ROTULO_DO_CANAL[c.canal ?? ''] ?? 'Atendimento', telefone: telefone === nomeDoCliente(c) ? '' : telefone };
+}
+
+export const nomeDoProblema = (c: Pick<CasoDaFila, 'tipo'>): string => ROTULO_DO_TIPO[c.tipo] ?? 'Atendimento';
+
+/** "iFood #4521", "#162" ou null: o número que o cliente conhece (o da plataforma, quando há). */
+export function numeroDoPedidoDoCaso(c: CasoDaFila): string | null {
+  const semCerquilha = (n: string) => n.trim().replace(/^#/, '');
+  const plataforma = c.canal === 'ifood' ? 'iFood' : c.canal === '99food' ? '99Food' : '';
+  if (plataforma && c.pedidoNaPlataforma) return `${plataforma} #${semCerquilha(c.pedidoNaPlataforma)}`;
+  return c.pedidoNumero ? `#${semCerquilha(c.pedidoNumero)}` : null;
+}
+
+/** "AP" de "Ana Paula"; vazio quando não há letra (o telefone no lugar do nome). */
+export function iniciaisDe(nome: string): string {
+  const letras = nome
+    .split(/\s+/)
+    .map((p) => p.match(/\p{L}/u)?.[0] ?? '')
+    .filter(Boolean);
+  if (!letras.length) return '';
+  return (letras.length === 1 ? letras[0] : letras[0] + letras[letras.length - 1]).toLocaleUpperCase('pt-BR');
+}
+
+const CORES_DAS_INICIAIS = [
+  'bg-[#E4E3FB] text-[#45439A]',
+  'bg-[#D9F0EA] text-[#0F5F4D]',
+  'bg-[#FDE8D9] text-[#8A4313]',
+  'bg-[#F6DDEB] text-[#8A2B63]',
+  'bg-[#DFEAF8] text-[#2A5788]',
+  'bg-[#E4EFD8] text-[#456320]',
+  'bg-[#E6E8F3] text-[#474F7D]',
+];
+/** A cor sai do nome: a mesma pessoa tem a mesma cor em toda a tela. */
+export function corDasIniciais(nome: string): string {
+  let soma = 0;
+  for (const ch of nome) soma = (soma * 31 + ch.codePointAt(0)!) >>> 0;
+  return CORES_DAS_INICIAIS[soma % CORES_DAS_INICIAIS.length];
+}
+
+/** "agora", "12 min", "1 h 20", "3 dias" — cabe na linha da fila. */
+function esperaCurta(iso: string, agora: number): string {
+  const min = Math.max(0, Math.floor((agora - new Date(iso).getTime()) / 60_000));
+  if (min < 1) return 'agora';
+  if (min < 60) return `${min} min`;
+  if (min < 24 * 60) return min % 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}` : `${min / 60} h`;
+  const dias = Math.floor(min / (24 * 60));
+  return dias === 1 ? '1 dia' : `${dias} dias`;
+}
+
+export type TempoDaFila = { texto: string; urgente: boolean; /** Para o leitor de tela, com o que o número quer dizer. */ leitura: string };
+/**
+ * O tempo da linha: a contagem do prazo da plataforma no lugar da espera; vermelho quando passou do alvo ou o prazo está por um fio
+ * (menos de 2 min). Resolvido: a hora em que acabou; recado para a abertura: a hora em que entra na fila.
+ */
+export function tempoDaFila(c: CasoDaFila, agora: number | null): TempoDaFila | null {
+  if (c.situacao === 'resolvido') {
+    const h = hora(c.resolvidoEm);
+    return h ? { texto: h, urgente: false, leitura: `resolvido às ${h}` } : null;
+  }
+  if (c.situacao === 'abertura') {
+    const h = hora(recadoDe(c)?.ate);
+    return h ? { texto: h, urgente: false, leitura: `entra na fila às ${h}` } : { texto: 'na abertura', urgente: false, leitura: 'entra na fila na abertura' };
+  }
+  if (agora === null) return null;
+  if (c.situacao === 'responsavel') {
+    const desde = responsavelDe(c)?.em ?? c.criadoEm;
+    return { texto: esperaCurta(desde, agora), urgente: false, leitura: `recebido há ${tempoDesde(desde, agora)}` };
+  }
+  if (c.prazoEm) {
+    const falta = tempoAte(c.prazoEm, agora);
+    if (falta === 'venceu') return { texto: falta, urgente: true, leitura: 'o prazo venceu' };
+    const texto = falta.replace(/^0(\d:)/, '$1');
+    return { texto, urgente: new Date(c.prazoEm).getTime() - agora < 120_000, leitura: `faltam ${texto} para o prazo` };
+  }
+  const passou = passouDoAlvo(c, agora);
+  return { texto: esperaCurta(c.criadoEm, agora), urgente: passou, leitura: `esperando há ${tempoDesde(c.criadoEm, agora)}${passou ? ', passou do alvo' : ''}` };
+}
+
+export type OrdemDaFila = 'prioridade' | 'espera' | 'recentes';
+/** `prioridade` é a ordem do servidor (o nível e, dentro dele, a espera): vai como veio. */
+export function ordenarFila(casos: CasoDaFila[], ordem: OrdemDaFila): CasoDaFila[] {
+  if (ordem === 'prioridade') return casos;
+  const chegada = (c: CasoDaFila) => new Date(c.criadoEm).getTime();
+  const sinal = ordem === 'espera' ? 1 : -1;
+  return [...casos].sort((a, b) => sinal * (chegada(a) - chegada(b)) || (a.id < b.id ? -1 : 1));
 }

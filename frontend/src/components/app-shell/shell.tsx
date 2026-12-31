@@ -297,6 +297,7 @@ export function Shell({
   children,
   fill = false,
   compacto = false,
+  alturaCheia = false,
 }: {
   title?: string;
   eyebrow?: string;
@@ -310,6 +311,9 @@ export function Shell({
   // compacto: tela de OPERAÇÃO, em que o corpo precisa da altura (o Atendimento — protótipo da Central v9): o teste
   // grátis vira um selo na barra do topo (o bloqueio continua na faixa) e o conteúdo começa mais perto da barra.
   compacto?: boolean;
+  // alturaCheia: mantém a barra do topo e o conteúdo ocupa o resto da janela, em qualquer largura, sem rolar a página: cada
+  // região da tela rola por dentro (o Atendimento). Diferente do fill, vale também no celular, acima da barra de baixo.
+  alturaCheia?: boolean;
 }) {
   const licenca = useLicencaStatus();
   const path = usePathname();
@@ -623,7 +627,7 @@ export function Shell({
             <span className="flex-1">MODO SUPORTE — acesso técnico da distribuição · todas as ações são auditadas e visíveis para a loja</span>
           </div>
         )}
-        <main className={fill ? 'main-fill' : compacto ? 'px-5 pb-16 pt-3' : 'px-5 py-5 pb-16'}>{children}</main>
+        <main className={fill ? 'main-fill' : alturaCheia ? 'main-cheia' : compacto ? 'px-5 pb-16 pt-3' : 'px-5 py-5 pb-16'}>{children}</main>
       </div>
 
       {/* Navegação-topo no rodapé (Material 3) — só no mobile (<860px);

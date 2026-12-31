@@ -1,14 +1,14 @@
 // Roteiro de tela do PEDIDO DE MUDANÇA QUE O CLIENTE FAZ PELO APP DO iFOOD (ERR-1961), na Central de Atendimento. A API simulada.
 // Confere, em cada largura, o caso aberto:
 //  • o relógio com a frase dele (aceitar ou recusar no Gestor; sem resposta, o pedido segue como estava);
-//  • o que o cliente pediu e se a cozinha já sabe, linha a linha;
+//  • o que o cliente pediu e se a cozinha já sabe, linha a linha, na gaveta "Detalhes do atendimento";
 //  • a conversa do pedido dentro do caso, com quem fica com ela;
-//  • nenhuma barra para o lado, nada esmagado nem fora da janela.
-// Numa largura só: responder manda o texto pelo caso; depois de pego, a frase de quem fica com a conversa sai e a conversa fica; o caso
+//  • nenhuma barra para o lado, nada esmagado nem fora da janela, com a gaveta fechada e aberta.
+// Numa largura só: responder assume o caso e manda o texto; assumido, a frase de quem fica com a conversa sai e a conversa fica; o caso
 // que a integração abre só traz essa frase com a chave da conversa (ERR-1974); a conversa aparece também sem a situação da ponte (a
 // fila do servidor da loja); a mudança pedida pelo WhatsApp não ganha o chat da plataforma; e o relógio dos outros casos segue com a
 // frase de antes.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, abrirDetalhes, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const emMin = (min) => new Date(Date.now() + min * 60_000).toISOString();
@@ -140,6 +140,8 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
         Object.assign(c, { responsavelId: 'u1', responsavelNome: 'Ana', pegoEm: new Date().toISOString(), situacao: 'com_alguem' });
         return responder(route, { ok: true, id: 'c-mud', responsavelId: 'u1' }, 201);
       }
+      if (p === '/atendimento/c-mud/pedido')
+        return responder(route, pedidoDoCaso({ id: 'p-1204', numero: '5501', canal: 'ifood', situacao: 'confirmado', prontoEm: null, saiuEm: null, entregador: null }));
       if (p === '/atendimento/c-mud/entregador') return responder(route, { entregador: null, appLigado: false, podeAvisar: false, porQueNao: null, motivos: [], avisos: [] });
       if (p === '/atendimento/c-mud/chat') {
         if (req.method() !== 'POST') return responder(route, { disponivel: true, canal: 'ifood', ponte: { ligada: true, responde: true }, mensagens });
@@ -154,16 +156,16 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
     });
     await page.goto(base + '/atendimento');
     await page.waitForSelector('[data-nivel="1"]', { timeout: 30000 });
-    await page.getByRole('button', { name: /Joana R\./ }).first().click();
-    const bloco = (titulo) => page.locator('section', { has: page.getByRole('heading', { name: titulo }) });
+    await abrirCaso(page, 'c-mud');
     return {
       ctx,
       page,
       erros,
       mandados,
       caso: c,
-      chat: bloco(/^Chat do iFood com Joana R\./),
-      oQueEle: bloco('O que o cliente precisa'),
+      chat: page.getByRole('region', { name: /^Chat do iFood com Joana R\./ }),
+      // a seção de dentro: sem conversa, ela fica no próprio caso, que também é uma seção
+      oQueEle: page.locator('section', { has: page.getByRole('heading', { name: 'O que o cliente precisa' }) }).last(),
       quemPega: page.locator('[data-chat="quem-pega"]'),
     };
   }
@@ -174,39 +176,40 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
     const { ctx, page, erros, caso, chat, oQueEle, quemPega } = await abrir(w, 900);
     await chat.getByText(PEDIU, { exact: true }).waitFor({ timeout: 15000 });
     ok((await page.getByText(relogio(caso), { exact: true }).count()) === 1, `${w}px · o relógio com a frase da mudança pelo app`);
-    const linhas = (await oQueEle.locator('p').innerText()).split('\n').map(limpo);
-    ok(JSON.stringify(linhas) === JSON.stringify(caso.mensagem.split('\n')), `${w}px · o que o cliente pediu e se a cozinha sabe, uma linha para cada (${umaLinha(linhas.join('\n'), 400)})`);
     ok((await chat.getByText(ROBO, { exact: true }).count()) === 1, `${w}px · a conversa do pedido dentro do caso, com o que o robô já disse`);
     ok(limpo(await quemPega.innerText()) === QUEM_PEGA, `${w}px · quem fica com a conversa (${umaLinha(await quemPega.innerText())})`);
-    const achados = await medir(page);
+    let achados = await medir(page);
     ok(achados.length === 0, `${w}px · sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
-    if (w === 390 || w === 1440) {
-      await oQueEle.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: arquivoFoto(`caso-mudanca-${w}.png`) });
-      await chat.screenshot({ path: arquivoFoto(`caso-mudanca-chat-${w}.png`) });
-    }
+    if (w === 390 || w === 1440) await chat.screenshot({ path: arquivoFoto(`caso-mudanca-chat-${w}.png`) });
+    await abrirDetalhes(page);
+    const linhas = (await oQueEle.locator('p').innerText()).split('\n').map(limpo);
+    ok(JSON.stringify(linhas) === JSON.stringify(caso.mensagem.split('\n')), `${w}px · o que o cliente pediu e se a cozinha sabe, uma linha para cada (${umaLinha(linhas.join('\n'), 400)})`);
+    achados = await medir(page);
+    ok(achados.length === 0, `${w}px · com a gaveta aberta: sem barra para o lado, nada esmagado nem fora da janela${erroDe(achados)}`);
+    if (w === 390 || w === 1440) await page.screenshot({ path: arquivoFoto(`caso-mudanca-${w}.png`) });
     ok(erros.length === 0, `${w}px · nenhum erro de script${erroDe(erros)}`);
     await ctx.close();
   }
 
-  // Responder pelo caso: o texto vai inteiro, e a conversa mostra que está na fila da ponte.
+  // Responder pelo caso: ele fica com quem respondeu, o texto vai inteiro, e a conversa mostra que está na fila da ponte.
   {
-    const { ctx, page, mandados, chat } = await abrir(1280, 900);
+    const { ctx, page, mandados, chat, caso } = await abrir(1280, 900);
     await chat.getByRole('textbox', { name: 'Escrever para Joana R. no chat do iFood' }).fill('Oi! Já pedi para tirar o picles.');
     await chat.getByRole('button', { name: 'Enviar pelo iFood' }).click();
     await page.getByText('Mensagem na fila da ponte: sai pelo iFood.', { exact: true }).first().waitFor({ timeout: 10000 });
     ok(JSON.stringify(mandados) === JSON.stringify([{ texto: 'Oi! Já pedi para tirar o picles.' }]), `responder pelo caso manda só o texto (${umaLinha(JSON.stringify(mandados))})`);
+    ok(caso.responsavelId === 'u1', 'e quem respondeu fica com o caso');
     await chat.getByText('Oi! Já pedi para tirar o picles.', { exact: true }).waitFor({ timeout: 10000 });
     ok((await chat.getByText('⏳ na fila da ponte', { exact: true }).count()) === 1, 'e a conversa mostra a mensagem na fila da ponte');
     await ctx.close();
   }
-  // Pego: a conversa já é de alguém — a frase sai, a conversa fica.
+  // Assumido: a conversa já é de alguém — a frase sai, a conversa fica.
   {
     const { ctx, page, chat, quemPega } = await abrir(1280, 900);
     await quemPega.waitFor({ timeout: 15000 });
-    await page.getByRole('button', { name: 'Pegar para mim' }).click();
+    await page.getByRole('button', { name: 'Assumir', exact: true }).click();
     const saiu = await quemPega.waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false);
-    ok(saiu && (await chat.count()) === 1, 'depois de pego: a frase de quem fica com a conversa sai, e a conversa continua no caso');
+    ok(saiu && (await chat.count()) === 1, 'depois de assumido: a frase de quem fica com a conversa sai, e a conversa continua no caso');
     await ctx.close();
   }
   // O caso que a INTEGRAÇÃO abre (aqui, o iFood tirou um item): a conversa aparece nele, e a frase de quem fica com ela só com a chave
@@ -215,7 +218,7 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
     ['com a chave da conversa', { chave: 'ext:ped-ifood-1', pedidoExterno: 'ped-ifood-1' }, true],
     ['sem a chave, aberto antes da correção', null, false],
   ]) {
-    const { ctx, chat: bloco, oQueEle, quemPega } = await abrir(1280, 900, {
+    const { ctx, page, chat: bloco, oQueEle, quemPega } = await abrir(1280, 900, {
       caso: {
         mensagem: 'O iFood alterou o pedido.\nSaiu: 1× Batata média.\nSubtotal no iFood agora: R$ 32,00.\nAvise a cozinha e quem embala para não mandar o que saiu. A venda no Regem não muda sozinha.',
         prazoEm: null,
@@ -226,8 +229,9 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
         },
       },
     });
-    await oQueEle.getByText('O iFood alterou o pedido.').waitFor({ timeout: 15000 });
     await bloco.getByText(PEDIU, { exact: true }).waitFor({ timeout: 15000 });
+    await abrirDetalhes(page);
+    await oQueEle.getByText('O iFood alterou o pedido.').waitFor({ timeout: 15000 });
     ok((await quemPega.count()) === (diz ? 1 : 0), `o caso aberto pela integração, ${como}: ${diz ? 'diz' : 'não diz'} que quem o pega fica com a conversa`);
     await ctx.close();
   }
@@ -238,13 +242,14 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
     ok(veio, 'sem a situação da ponte (a fila do servidor da loja): a conversa aparece no caso');
     await ctx.close();
   }
-  // A mudança pedida pelo WhatsApp é outro caso: sem o chat da plataforma, e o relógio com a frase de sempre.
+  // A mudança pedida pelo WhatsApp é outro caso: sem o chat da plataforma, e o relógio com a frase de sempre. Aqui ele não tem o telefone do
+  // cliente: sem conversa para abrir, o que ele precisa aparece no próprio caso, sem gaveta.
   {
     const { ctx, page, chat, oQueEle, caso } = await abrir(1280, 900, {
       caso: { canal: 'whatsapp', pedidoNaPlataforma: null, mensagem: 'O cliente quer mudar o endereço do pedido nº 1204.', detalhe: {} },
     });
     await oQueEle.waitFor({ timeout: 15000 });
-    ok((await chat.count()) === 0 && (await page.getByRole('heading', { name: /^Chat (do iFood|da 99)/ }).count()) === 0, 'a mudança pedida pelo WhatsApp não mostra o chat da plataforma');
+    ok((await chat.count()) === 0 && (await page.getByRole('region', { name: /^Chat (do iFood|da 99)/ }).count()) === 0, 'a mudança pedida pelo WhatsApp não mostra o chat da plataforma');
     ok(
       (await page.getByText(`Até ${horaDaLoja(caso.prazoEm)} para responder. Passado o prazo, a plataforma decide sozinha.`, { exact: true }).count()) === 1,
       'e o relógio dos outros casos segue com a frase de antes',

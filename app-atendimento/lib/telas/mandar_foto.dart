@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../api.dart';
+import '../conversa.dart';
 import '../foto_para_mandar.dart';
 import '../tema.dart';
 
@@ -51,6 +52,7 @@ Future<bool?> mandarFotoNaConversa(
   required String numero,
   required String nome,
   required bool foraDaJanela,
+  AntesDeEnviar? antesDeEnviar,
 }) async {
   final origem = await showModalBottomSheet<OrigemDaFoto>(
     context: context,
@@ -91,6 +93,7 @@ Future<bool?> mandarFotoNaConversa(
             ? 'O Android não deixou abrir a câmera. Libere a câmera para o Regem Atendimento nas configurações do celular.'
             : 'Não deu para abrir a galeria agora. Tente de novo.',
         erro: true,
+        folga: 84, // acima da barra de escrever: o 📷 continua à mão
       );
     }
     return null;
@@ -99,7 +102,7 @@ Future<bool?> mandarFotoNaConversa(
   if (escolhida == null || !context.mounted) return null; // desistiu na câmera ou na galeria
   return Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
     fullscreenDialog: true,
-    builder: (_) => TelaMandarFoto(foto: escolhida, numero: numero, nome: nome, foraDaJanela: foraDaJanela),
+    builder: (_) => TelaMandarFoto(foto: escolhida, numero: numero, nome: nome, foraDaJanela: foraDaJanela, antesDeEnviar: antesDeEnviar),
   ));
 }
 
@@ -109,7 +112,8 @@ class TelaMandarFoto extends StatefulWidget {
   final String numero;
   final String nome;
   final bool foraDaJanela;
-  const TelaMandarFoto({super.key, required this.foto, required this.numero, required this.nome, required this.foraDaJanela});
+  final AntesDeEnviar? antesDeEnviar;
+  const TelaMandarFoto({super.key, required this.foto, required this.numero, required this.nome, required this.foraDaJanela, this.antesDeEnviar});
 
   @override
   State<TelaMandarFoto> createState() => _TelaMandarFotoState();
@@ -145,6 +149,16 @@ class _TelaMandarFotoState extends State<TelaMandarFoto> {
   Future<void> _mandar() async {
     if (!_podeMandar) return;
     setState(() => _etapa = _Etapa.mandando);
+    // A foto também é uma resposta: assume o caso de ninguém antes. O motivo aparece aqui — o aviso de rodapé cobriria o botão.
+    final porQueNao = await widget.antesDeEnviar?.call();
+    if (!mounted) return;
+    if (porQueNao != null) {
+      setState(() {
+        _etapa = _Etapa.recusou;
+        _motivo = porQueNao;
+      });
+      return;
+    }
     try {
       await Api.enviarFoto(widget.numero, dataUrlDaFoto(widget.foto.bytes), _legenda.text);
       if (mounted) Navigator.of(context).pop(true);

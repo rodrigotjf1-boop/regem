@@ -15,9 +15,9 @@
 //    não é o da conversa não casa (antes, todo nome casava todas), vai ao servidor e a tela diz "Nenhuma conversa com …";
 //  • tocar na foto AMPLIA: o diálogo "Foto enviada pelo cliente" na frente, a foto inteira dentro da janela (a foto larga
 //    não passa para o lado), a legenda e "Baixar a foto" com o nome do arquivo; medido ABERTO (V45: sem barra para o lado,
-//    nada fora da janela); Esc fecha SÓ o diálogo — no caso, a folha do caso continua (ERR-275) — e o foco volta à foto.
+//    nada fora da janela); Esc fecha SÓ o diálogo — no caso, a conversa dele continua (ERR-275) — e o foco volta à foto.
 import { deflateSync, crc32 } from 'node:zlib';
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const agoraS = Math.floor(Date.now() / 1000);
@@ -139,8 +139,8 @@ const medir = (page) =>
     for (const el of document.querySelectorAll('main img, [role="dialog"] img, [role="dialog"] figcaption, [role="dialog"] a, [role="dialog"] button, main button')) {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && (r.right > window.innerWidth + 1 || r.left < -1)) achados.push(`fora da janela ${el.tagName.toLowerCase()}: ${(el.getAttribute('alt') || el.textContent || '').trim().slice(0, 24)}`);
-      // "Abaixo da janela" só no diálogo da FOTO (tem a <figure>): a gaveta do caso, no estreito, rola de pé — é dela.
-      // O diálogo não sai por portal: o da foto fica DENTRO da gaveta do caso — o da foto é o que tem a figura e nenhum outro dentro.
+      // "Abaixo da janela" só no diálogo da FOTO (tem a <figure>): a conversa e as gavetas rolam de pé.
+      // O diálogo não sai por portal: o da foto é o que tem a figura e nenhum outro dentro.
       const dlg = el.closest('[role="dialog"]');
       const daFoto = !!dlg && !!dlg.querySelector('figure') && !dlg.querySelector('[role="dialog"]');
       if (r.width > 0 && r.bottom > window.innerHeight + 1 && daFoto) achados.push(`abaixo da janela ${el.tagName.toLowerCase()}`);
@@ -219,10 +219,9 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
       await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
     } else {
       await page.goto(base + '/atendimento');
-      await page.waitForSelector('[data-nivel="2"]', { timeout: 30000 });
-      await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
+      await abrirCaso(page, 'c-foto');
     }
-    // A legenda INTEIRA (o resumo do caso diz "veio sem o bacon e com cebola" e aparece antes da conversa carregar).
+    // A legenda INTEIRA (o que o robô anotou do caso também diz "sem o bacon e com cebola").
     await page.getByText('veio sem o bacon e com cebola, eu pedi sem cebola', { exact: true }).first().waitFor({ timeout: 15000 });
     return { ctx, page, erros, pedidos };
   }
@@ -231,7 +230,7 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
     const nome = tela === 'whatsapp' ? 'Delivery › WhatsApp' : 'caso da Central';
     for (const w of larguras) {
       const { ctx, page, erros, pedidos } = await abrir(w, 900, tela);
-      const conversa = tela === 'whatsapp' ? page.locator('main') : page.locator('section', { has: page.locator('h4', { hasText: /^Conversa no WhatsApp/ }) }).first();
+      const conversa = tela === 'whatsapp' ? page.locator('main') : page.getByRole('region', { name: 'Conversa no WhatsApp', exact: true });
       const botoes = conversa.getByRole('button', { name: 'Toque para ver a foto' });
       ok((await botoes.count()) === 2 && pedidos.length === 0, `${w}px · ${nome}: as duas fotos esperam o toque (nada baixou sozinho; ${pedidos.length} pedido(s))`);
       const textoDaConversa = limpo(await conversa.innerText());

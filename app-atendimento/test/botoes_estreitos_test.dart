@@ -1,4 +1,5 @@
-// OS BOTÕES CABEM NO CELULAR ESTREITO: a barra de ações do caso e o teclado do PIN.
+// OS BOTÕES CABEM NO CELULAR ESTREITO: o cabeçalho do caso, as abas e a presença da fila, o filtro, o recado ao entregador e o
+// teclado do PIN.
 //
 // O botão do Material 3 põe 24 dp de margem de cada lado do rótulo. Com a letra 15 do tema, num botão de 78 a 107 dp (a
 // barra do caso numa tela de 360 dp) ou de 95 dp (a tecla do PIN), o rótulo quebrava em duas linhas ("Resolve / r",
@@ -26,11 +27,18 @@ import 'package:http/testing.dart';
 import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/modelo.dart';
 import 'package:regem_atendimento/tema.dart';
+import 'package:regem_atendimento/entregador_do_caso.dart';
+import 'package:regem_atendimento/fila.dart';
+import 'package:regem_atendimento/rascunhos.dart';
+import 'package:regem_atendimento/telas/abas_da_fila.dart';
 import 'package:regem_atendimento/telas/caso.dart';
+import 'package:regem_atendimento/telas/folha_do_entregador.dart';
+import 'package:regem_atendimento/telas/folha_do_filtro.dart';
 import 'package:regem_atendimento/telas/link_da_politica.dart';
 import 'package:regem_atendimento/telas/mudar_o_nivel.dart';
 import 'package:regem_atendimento/telas/parear.dart';
 import 'package:regem_atendimento/telas/pin.dart';
+import 'package:regem_atendimento/telas/topo_da_fila.dart';
 
 /// A pasta das fontes que vêm com o Flutter (`bin/cache/artifacts/material_fonts`), achada pela raiz do Flutter ou pelo
 /// próprio executável do teste (`.../artifacts/engine/<plataforma>/flutter_tester`).
@@ -65,6 +73,7 @@ ThemeData _temaComRoboto() {
     appBarTheme: t.appBarTheme.copyWith(titleTextStyle: comFamilia(t.appBarTheme.titleTextStyle)),
     filledButtonTheme: FilledButtonThemeData(style: botao(t.filledButtonTheme.style)),
     outlinedButtonTheme: OutlinedButtonThemeData(style: botao(t.outlinedButtonTheme.style)),
+    textButtonTheme: TextButtonThemeData(style: botao(t.textButtonTheme.style)),
   );
 }
 
@@ -78,13 +87,14 @@ const _sessao = Sessao(
   aparelho: 'Celular de teste',
 );
 
-/// Um caso do cardápio (sem conversa do WhatsApp e fora da plataforma: a barra de ações aparece).
-Caso _caso({required String situacao, String? responsavelId}) => Caso({
+/// Um caso do cardápio (sem conversa do WhatsApp e fora da plataforma: as ações aparecem).
+Caso _caso({required String situacao, String? responsavelId, String? pedidoStatus}) => Caso({
       'id': 'caso-estreito',
       'tipo': 'erro',
       'canal': 'cardapio',
       'cliente': 'Cliente de teste',
       'pedidoNumero': 101,
+      'pedidoStatus': pedidoStatus,
       'mensagem': 'Faltou um item do pedido.',
       'prioridade': 'normal',
       'situacao': situacao,
@@ -119,7 +129,8 @@ void _conferirRotulo(WidgetTester t, String rotulo, String onde, {Type? noBotao}
   final p = t.renderObject<RenderParagraph>(achado);
   final umaLinha = (TextPainter(text: p.text, textDirection: TextDirection.ltr, textScaler: p.textScaler, maxLines: 1)..layout()).height;
   final texto = t.getRect(achado); // na tela, já com a escala de quem encolhe o texto
-  final botao = t.getRect(find.ancestor(of: achado, matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)).first);
+  // O botão do Material ou a parte tocável feita à mão (a aba da fila).
+  final botao = t.getRect(find.ancestor(of: achado, matching: find.byWidgetPredicate((w) => w is ButtonStyleButton || (w is InkWell && w.key != null))).first);
   final escala = texto.width / p.size.width;
   // O tamanho na tela comparado ao NORMAL do tema: com a letra em 130%, encolher até 0,77 ainda deixa a letra no normal.
   final naTela = escala * p.textScaler.scale(1);
@@ -159,36 +170,98 @@ void main() {
     Api.segredo = null;
   });
 
-  testWidgets('a barra do caso: Pegar, Passar, Aguardar e Resolver cabem (caso de ninguém)', (t) async {
+  /// Roda [conferir] em cada largura e tamanho de letra.
+  Future<void> emCadaCelular(WidgetTester t, String oQue, Widget Function() tela, void Function(String onde) conferir) async {
     for (final largura in _larguras) {
       for (final letra in _letras) {
-        await _desenhar(t, TelaCaso(caso: _caso(situacao: 'fila')), largura: largura, letra: letra);
-        for (final r in ['Pegar', 'Passar', 'Aguardar', 'Resolver']) {
-          _conferirRotulo(t, r, 'caso de ninguém em ${largura.toInt()} dp, letra ${(letra * 100).round()}%');
-        }
+        await _desenhar(t, tela(), largura: largura, letra: letra);
+        conferir('$oQue em ${largura.toInt()} dp, letra ${(letra * 100).round()}%');
+        expect(t.takeException(), isNull);
         await _desmontar(t);
       }
     }
+  }
+
+  testWidgets('o cabeçalho do caso: Assumir, Retomar e Resolver cabem', (t) async {
+    await emCadaCelular(t, 'caso de ninguém', () => TelaCaso(caso: _caso(situacao: 'fila')), (onde) {
+      _conferirRotulo(t, 'Assumir', onde);
+      _conferirRotulo(t, 'Resolver', onde);
+      expect(t.getSize(find.text('Cliente de teste')).width, greaterThan(75), reason: '$onde: o nome do cliente ficou espremido');
+    });
+    await emCadaCelular(t, 'caso aguardando', () => TelaCaso(caso: _caso(situacao: 'aguardando', responsavelId: _sessao.colaboradorId)), (onde) {
+      _conferirRotulo(t, 'Retomar', onde);
+      _conferirRotulo(t, 'Resolver', onde);
+    });
   });
 
-  testWidgets('a barra do caso: Passar, Aguardar e Resolver cabem (caso meu)', (t) async {
-    for (final largura in _larguras) {
-      for (final letra in _letras) {
-        await _desenhar(t, TelaCaso(caso: _caso(situacao: 'com_alguem', responsavelId: _sessao.colaboradorId)), largura: largura, letra: letra);
-        for (final r in ['Passar', 'Aguardar', 'Resolver']) {
-          _conferirRotulo(t, r, 'caso meu em ${largura.toInt()} dp, letra ${(letra * 100).round()}%');
+  testWidgets('as três abas da fila cabem, também com número de dois algarismos', (t) async {
+    await emCadaCelular(
+      t,
+      'abas',
+      () => Scaffold(
+        body: AbasDaFila(aba: AbaDaFila.abertos, aoTrocar: (_) {}, quantos: const {AbaDaFila.abertos: 28, AbaDaFila.comigo: 12, AbaDaFila.aguardando: 10}),
+      ),
+      (onde) {
+        for (final r in ['Abertos', 'Comigo', 'Aguardando']) {
+          _conferirRotulo(t, r, onde);
         }
-        await _desmontar(t);
-      }
+      },
+    );
+  });
+
+  testWidgets('a presença no alto da fila: Disponível e Ocupado (com o motivo) cabem', (t) async {
+    for (final ocupado in [false, true]) {
+      await emCadaCelular(
+        t,
+        'presença',
+        () => Scaffold(
+          body: TopoDaFila(eu: _sessao, lidaEm: DateTime(2026, 12, 30, 20, 12), erro: null, ocupado: ocupado, motivo: ocupado ? 'atendendo o balcão' : null, aoFicarDisponivel: () {}, aoFicarOcupado: () {}),
+        ),
+        (onde) {
+          _conferirRotulo(t, 'Disponível', onde);
+          _conferirRotulo(t, ocupado ? 'Ocupado: atendendo o balcão' : 'Ocupado', onde);
+        },
+      );
     }
   });
 
-  testWidgets('a barra do caso: o "Voltar" do caso aguardando cabe', (t) async {
-    for (final largura in _larguras) {
-      await _desenhar(t, TelaCaso(caso: _caso(situacao: 'aguardando', responsavelId: _sessao.colaboradorId)), largura: largura);
-      _conferirRotulo(t, 'Voltar', 'caso aguardando em ${largura.toInt()} dp');
-      await _desmontar(t);
-    }
+  testWidgets('o filtro: Limpar e "Ver N casos" cabem', (t) async {
+    await emCadaCelular(
+      t,
+      'filtro',
+      () => Scaffold(
+        body: FolhaDoFiltro(filtro: const FiltroDaFila(niveis: {3}), casos: [for (var i = 0; i < 12; i++) _caso(situacao: 'fila')], eu: 'eu', agora: DateTime.now()),
+      ),
+      (onde) {
+        _conferirRotulo(t, 'Limpar', onde);
+        _conferirRotulo(t, 'Ver 12 casos', onde);
+      },
+    );
+  });
+
+  testWidgets('a conversa com o entregador: Enviar e Encaminhar cabem', (t) async {
+    addTearDown(Rascunhos.esquecer);
+    final lido = EntregadorDoCaso.ler({
+      'entregador': {'id': 'e1', 'nome': 'Entregador de teste'},
+      'appLigado': false,
+      'podeAvisar': true,
+      'motivos': [
+        {'valor': 'outro', 'rotulo': 'Recado do atendimento'},
+      ],
+      'avisos': <Object>[],
+    });
+    Api.cliente = MockClient((_) async => http.Response('{"message":"sem rede"}', 503, headers: {'content-type': 'application/json'}));
+    await emCadaCelular(
+      t,
+      'entregador',
+      () => Scaffold(
+        body: FolhaDoEntregador(caso: _caso(situacao: 'fila', pedidoStatus: 'despachado'), lido: lido, encaminhar: 'Estou no portão', ultimaDoCliente: 'Estou no portão'),
+      ),
+      (onde) {
+        _conferirRotulo(t, 'Enviar ao entregador', onde);
+        _conferirRotulo(t, 'Encaminhar mensagem do cliente', onde);
+      },
+    );
   });
 
   testWidgets('a folha "Mudar o nível": Voltar e Mudar o nível cabem', (t) async {

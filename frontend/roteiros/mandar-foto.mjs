@@ -2,7 +2,7 @@
 // 11/12/2026 com as recomendadas, FC-1 a FC-7). A API simulada confere o que a tela manda e responde como o servidor. Em cada
 // largura, nas DUAS telas que mostram a conversa (Delivery › WhatsApp e o caso da Central):
 //  • o 📎 abre o menu ("Escolher foto no computador" e a dica de colar e arrastar), dentro da janela; Esc fecha SÓ o menu (no
-//    caso, a folha do caso continua) e o foco volta ao 📎;
+//    caso, a conversa dele continua) e o foco volta ao 📎;
 //  • escolher a foto do computador (PNG 3000 × 1200) abre "Mandar foto para Carla Menezes" com a prévia, a legenda e "Vai como
 //    JPG de 1600 px"; medida ABERTA (V45: sem barra para o lado, nada fora da janela, texto sem vazar) e NA FRENTE;
 //  • "Mandar foto" manda a foto REDUZIDA (JPG de verdade, 1600 × 640, nunca a original) com o número e a legenda; a Meta
@@ -12,7 +12,7 @@
 //    800 px → a prévia sem aumentar e Esc fecha SÓ a prévia (o foco volta ao campo); arrastar a foto para a conversa → a prévia;
 //  • fora da janela de 24 h: a prévia avisa (⏱) e "Mandar foto" fica desligado — nada é pedido ao servidor (FC-3).
 import { png, CASO, FILA, CONFIG_DO_ROBO } from './foto-na-conversa.mjs';
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const agoraS = Math.floor(Date.now() / 1000);
@@ -102,8 +102,7 @@ export default async function roteiroMandarFoto({ nav, base, ok, foto: arquivoFo
       await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
     } else {
       await page.goto(base + '/atendimento');
-      await page.waitForSelector('[data-nivel="2"]', { timeout: 30000 });
-      await page.getByRole('button', { name: /Carla Menezes/ }).first().click();
+      await abrirCaso(page, 'c-foto');
     }
     await page.getByText('Boa noite, meu pedido veio errado', { exact: true }).first().waitFor({ timeout: 15000 });
   }
@@ -157,7 +156,7 @@ export default async function roteiroMandarFoto({ nav, base, ok, foto: arquivoFo
       };
       const { ctx, page, erros } = await abrir(w, 900, tela, estado);
       const conversa =
-        tela === 'whatsapp' ? page.locator('main') : page.locator('section', { has: page.locator('h4', { hasText: /^Conversa no WhatsApp/ }) }).first();
+        tela === 'whatsapp' ? page.locator('main') : page.getByRole('region', { name: 'Conversa no WhatsApp', exact: true });
       const clipe = conversa.locator('button[aria-haspopup="menu"][aria-label="Mandar foto"]');
       const campo = tela === 'whatsapp' ? conversa.getByRole('textbox', { name: 'Mensagem' }) : conversa.getByRole('textbox', { name: `Escrever para ${NOME}` });
       const antes = await dialogos(page);

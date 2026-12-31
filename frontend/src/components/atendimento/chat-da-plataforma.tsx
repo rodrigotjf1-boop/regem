@@ -1,23 +1,32 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, getCategoria } from '@/lib/api';
+import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
-import { Button } from '@/components/ui/button';
 import { hora, type CasoDaFila } from '@/lib/atendimento';
 import { TEXTO_MAX_DO_CHAT, temContatoProibido } from '@/lib/texto-do-chat';
 import { CHAT_DA_99_FORA_30_MIN, CHAT_DA_99_NAO_ABRIU, LOJA_JA_FALOU_PELO_APP } from '@/lib/ponte-do-chat';
 import { perguntaAntes } from '@/lib/treino-do-atendente';
-import { BotaoCopiloto } from '@/components/atendimento/botao-copiloto';
-import { CorrigirResposta } from '@/components/atendimento/corrigir-resposta';
+import { useCopiloto } from '@/components/atendimento/botao-copiloto';
+import { AreaDasMensagens, type AreaDasMensagensRef } from './limpo/area-das-mensagens';
+import { Bolha } from './limpo/bolha';
+import { Escrever } from './limpo/escrever';
+import { LinhaDaConversa } from './limpo/linha-da-conversa';
+import { MolduraDaConversa } from './limpo/moldura-da-conversa';
+import { SemEscrever } from './limpo/sem-escrever';
+import { SeparadorDoDia, diaQueComeca } from './limpo/separador-do-dia';
+import type { ConversaNaTela } from './limpo/tipos';
+import { useCorrigir } from './limpo/use-corrigir';
+import { useTextoDaConversa } from './limpo/use-texto-da-conversa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O CHAT DO iFOOD E DA 99 DENTRO DO CASO (ponte do chat, Etapa 2 — protótipo `mockups/regem-central-atendimento.html` v3,
-// bloco "Chat do iFood com …"). A conversa do pedido (o cliente, a loja pelo Gestor, os avisos automáticos e a equipe) e a
-// resposta: ela entra na fila da PONTE, o programa do PC da loja que digita no chat da plataforma. Cada mensagem da loja
-// mostra se saiu (✓ enviada), se está saindo ou esperando a ponte, ou por que não saiu. Relê a cada 5 s (como a conversa do
-// WhatsApp do caso). No servidor da loja o servidor busca na nuvem; "não li" aparece diferente de "vazio" (V37).
+// bloco "Chat do iFood com …"; na tela limpa, `mockups/regem-atendimento-limpo.html`). A conversa do pedido (o cliente, a
+// loja pelo Gestor, os avisos automáticos e a equipe) e a resposta: ela entra na fila da PONTE, o programa do PC da loja que
+// digita no chat da plataforma. Cada mensagem da loja mostra se saiu (✓ enviada), se está saindo ou esperando a ponte, ou por
+// que não saiu. Relê a cada 5 s (como a conversa do WhatsApp do caso). No servidor da loja o servidor busca na nuvem; "não
+// li" aparece diferente de "vazio" (V37).
 
 type Mensagem = {
   id: string;
@@ -44,6 +53,7 @@ const PRONTAS = [
 ];
 
 const MOTIVO_DO_AVISO: Record<string, string> = { saiu: '"saiu para entrega"', chegando: '"chegando"', obrigado: '"obrigado"' };
+const doCliente = (m: Mensagem) => m.direcao === 'entrada' && m.autor === 'cliente';
 
 function rotuloDaLoja(m: Mensagem): string {
   if (m.direcao === 'entrada') return 'loja · pelo app da plataforma';
@@ -52,17 +62,17 @@ function rotuloDaLoja(m: Mensagem): string {
   return m.quem ?? 'equipe';
 }
 
-function SituacaoDoEnvio({ m, ponteResponde }: { m: Mensagem; ponteResponde: boolean }) {
+/** Saiu, está saindo ou por que não saiu. A cor é a do balão; o ✓, o ⏳ e a palavra dizem o estado. */
+function situacaoDoEnvio(m: Mensagem, ponteResponde: boolean): { texto: string; falhou: boolean } | null {
   if (m.direcao !== 'saida') return null;
-  // A cor da tinta (não o verde de "ok", fraco em 11 px sobre fundo claro): o ✓ e a palavra dizem o estado.
-  if (m.estado === 'enviada') return <span className="font-semibold text-foreground">✓ enviada</span>;
-  if (m.estado === 'enviando') return <span className="font-semibold">⏳ saindo pela ponte…</span>;
+  if (m.estado === 'enviada') return { texto: '✓ enviada', falhou: false };
+  if (m.estado === 'enviando') return { texto: '⏳ saindo pela ponte…', falhou: false };
   // a 99 fora do ar (ERR-556): a mensagem não morreu, está esperando o chat voltar
-  if (m.estado === 'pendente' && m.erro === CHAT_DA_99_NAO_ABRIU) return <span className="font-semibold">⏳ {m.erro}</span>;
-  if (m.estado === 'pendente') return <span className="font-semibold">{ponteResponde ? '⏳ na fila da ponte' : '⏳ esperando a ponte'}</span>;
+  if (m.estado === 'pendente' && m.erro === CHAT_DA_99_NAO_ABRIU) return { texto: `⏳ ${m.erro}`, falhou: false };
+  if (m.estado === 'pendente') return { texto: ponteResponde ? '⏳ na fila da ponte' : '⏳ esperando a ponte', falhou: false };
   const motivoProprio = m.erro === CHAT_DA_99_FORA_30_MIN || m.erro === LOJA_JA_FALOU_PELO_APP;
   const porque = m.estado === 'cancelada' && !motivoProprio ? 'passou da hora (30 min)' : m.erro;
-  return <span className="font-semibold text-destructive">✕ não saiu{porque ? `: ${porque}` : ''}</span>;
+  return { texto: `✕ não saiu${porque ? `: ${porque}` : ''}`, falhou: true };
 }
 
 export function ChatDaPlataforma({
@@ -70,43 +80,37 @@ export function ChatDaPlataforma({
   aberto,
   podeResponder,
   rascunho,
+  cheia,
+  textoGuardado,
+  aoMudarTexto,
+  antesDeEnviar,
+  aoEncaminhar,
 }: {
   caso: CasoDaFila;
   aberto: boolean;
   podeResponder: boolean;
   /** Um texto que outro bloco do caso leva ao campo; `n` novo = aplicar de novo. A pessoa confere e envia. */
   rascunho?: { texto: string; n: number } | null;
-}) {
+} & ConversaNaTela) {
   const doCanal = c.canal === 'ifood' ? 'do iFood' : 'da 99';
   const pelo = c.canal === 'ifood' ? 'pelo iFood' : 'pela 99';
   const ondeResponder = c.canal === 'ifood' ? 'Gestor de Pedidos do iFood' : 'portal da 99';
   const numero = c.pedidoNaPlataforma ?? c.detalhe?.chat?.pedidoNumero ?? c.pedidoNumero ?? null;
+  const cliente = c.cliente || 'o cliente';
   const [conversa, setConversa] = useState<Conversa | null>(null);
   const [erro, setErro] = useState('');
-  const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState('');
   const [enviando, setEnviando] = useState(false);
-  // "Corrigir" nas falas do ATENDENTE VIRTUAL (F5, protótipo v14): gerente e presidente ensinam (o servidor confere).
-  const [podeEnsinar, setPodeEnsinar] = useState(false);
-  useEffect(() => setPodeEnsinar(['presidente', 'gerente'].includes(getCategoria() ?? '')), []);
-  const [corrigindo, setCorrigindo] = useState<{ id: string; pergunta: string; resposta: string } | null>(null);
-  const [corrigidas, setCorrigidas] = useState<Set<string>>(() => new Set());
+  const corrigir = useCorrigir();
+  const escrita = useTextoDaConversa({ textoGuardado, aoMudarTexto, rascunho, max: TEXTO_MAX_DO_CHAT });
+  const area = useRef<AreaDasMensagensRef>(null);
   const atual = useRef(c.id);
   // A conversa é lida pelo relógio (5 s) e logo depois de enviar: só a resposta da leitura MAIS NOVA vale (V64) — uma
   // leitura antiga que chega atrasada não volta a mostrar a conversa de antes.
   const ultimaLeitura = useRef(0);
-  const fim = useRef<HTMLDivElement>(null);
-  const campo = useRef<HTMLTextAreaElement>(null);
-  // Só o que chegou DEPOIS de abrir esta conversa, como na do WhatsApp.
-  const rascunhoAplicado = useRef(rascunho?.n ?? 0);
-  useEffect(() => {
-    if (!rascunho || rascunho.n === rascunhoAplicado.current) return;
-    rascunhoAplicado.current = rascunho.n;
-    setTexto(rascunho.texto);
-    setAviso('');
-    campo.current?.focus();
-    campo.current?.scrollIntoView({ block: 'nearest' });
-  }, [rascunho]);
+
+  // O rascunho troca o texto: o aviso era do texto de antes.
+  useEffect(() => setAviso(''), [rascunho]);
 
   const ler = useCallback(async (id: string) => {
     const n = ++ultimaLeitura.current;
@@ -133,28 +137,23 @@ export function ChatDaPlataforma({
     return () => clearInterval(t);
   }, [c.id, ler]);
 
-  // Desce até a última mensagem quando chega uma nova — só dentro da caixa da conversa (a página não pula).
-  const quantas = conversa?.mensagens.length ?? 0;
-  useEffect(() => {
-    const el = fim.current?.parentElement;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [quantas]);
-
   async function enviar() {
-    const t = texto.trim();
+    const t = escrita.texto.trim();
     if (!t || enviando) return;
     if (t.length > TEXTO_MAX_DO_CHAT) return setAviso(`No chat da plataforma cabem até ${TEXTO_MAX_DO_CHAT} letras.`);
     if (temContatoProibido(t)) {
       setAviso(`${c.canal === 'ifood' ? 'O iFood' : 'A 99'} proíbe telefone, WhatsApp, Instagram e link no chat. Tire isso da mensagem para enviar.`);
-      campo.current?.focus();
+      escrita.campo.current?.focus();
       return;
     }
     setAviso('');
     setEnviando(true);
     try {
+      if (antesDeEnviar && !(await antesDeEnviar())) return;
       await api.atendimentoResponderChat(c.id, t);
-      setTexto('');
+      escrita.saiu(t);
       toast.success(`Mensagem na fila da ponte: sai ${pelo}.`);
+      area.current?.irAoFim();
       await ler(c.id);
     } catch (e: any) {
       setAviso(e?.message || 'Não foi possível enviar agora.');
@@ -163,192 +162,128 @@ export function ChatDaPlataforma({
     }
   }
 
+  const mensagens = conversa?.mensagens ?? [];
+  const copiloto = useCopiloto({
+    casoId: c.id,
+    mensagens: mensagens.map((m) => ({
+      de: m.autor === 'cliente' ? ('cliente' as const) : m.autor === 'robo' ? ('robo' as const) : m.autor === 'aviso' ? ('sistema' as const) : ('loja' as const),
+      texto: m.texto,
+    })),
+    prontas: PRONTAS,
+    // A sugestão vai para o campo; o envio segue barrando telefone e link.
+    aoSugerir: (t) => {
+      setAviso('');
+      escrita.trocar(t);
+    },
+  });
+
   const ligada = conversa?.ponte.ligada ?? true;
   const responde = conversa?.ponte.responde ?? true;
   const podeEscrever = aberto && podeResponder && !!conversa?.disponivel && ligada;
+  // A mudança do pedido que ninguém pegou: a conversa segue com o robô (`estaComAConversaSql`, no servidor). A frase só vale no caso
+  // que traz a conversa (`detalhe.chat.chave`): sem ela, o robô não se cala para quem o pega (ERR-1974).
+  const quemPega = c.tipo === 'mudanca' && aberto && !c.responsavelId && !!c.detalhe?.chat?.chave;
+
+  const naoLi = erro && conversa && (
+    <LinhaDaConversa tom="erro" role="alert">
+      Não consegui ler o chat agora ({erro}). Mostrando a última leitura; tentando de novo em instantes.
+    </LinhaDaConversa>
+  );
+  const semPonte = aberto && conversa && !conversa.ponte.ligada && (
+    <LinhaDaConversa tom="atencao">A ponte do chat está desligada: as mensagens novas não chegam aqui. Para responder, use o {ondeResponder}.</LinhaDaConversa>
+  );
+  const ponteSemPc = aberto && conversa?.ponte.ligada && !conversa.ponte.responde && (
+    <LinhaDaConversa tom="atencao">
+      Nenhum PC da loja está com a ponte {doCanal} agora: o que você escrever sai quando ela voltar (se passar de 30 min, não sai mais). Para responder já,
+      use o {ondeResponder}.
+    </LinhaDaConversa>
+  );
+  const fraseDeQuemPega = quemPega && (
+    <LinhaDaConversa marca="quem-pega">Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.</LinhaDaConversa>
+  );
+  const quemResponde = aberto && conversa?.disponivel && ligada && !podeResponder && (
+    <LinhaDaConversa>Quem responde no chat é a gerência ou a supervisão.</LinhaDaConversa>
+  );
+  const linhas = (
+    <>
+      {naoLi}
+      {semPonte}
+      {ponteSemPc}
+      {fraseDeQuemPega}
+      {quemResponde}
+    </>
+  );
 
   return (
-    <section className="rounded-lg border border-border p-3 text-sm" aria-labelledby={`chat-${c.id}`}>
-      <h4 id={`chat-${c.id}`} className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 font-display text-sm font-bold">
-        <span className="min-w-0 break-words">
-          Chat {doCanal} com {c.cliente || c.pedidoCliente || 'o cliente'}
-        </span>
-        <span className="font-body text-xs font-semibold text-secondary-foreground">
-          {numero ? `pedido ${numero} · ` : ''}pela ponte
-        </span>
-      </h4>
-
-      {erro && (
-        <p role="alert" className="mb-2 rounded-md bg-destructive/10 px-3 py-2 text-sm">
-          Não consegui ler o chat agora ({erro}). {conversa ? 'Mostrando a última leitura; ' : ''}tentando de novo em instantes.
-        </p>
-      )}
-      {conversa && !conversa.ponte.ligada && (
-        <p className="mb-2 rounded-md bg-secondary px-3 py-2 text-sm">
-          A ponte do chat está desligada: as mensagens novas não chegam aqui. Para responder, use o {ondeResponder}.
-        </p>
-      )}
-      {conversa?.ponte.ligada && !conversa.ponte.responde && (
-        <p className="mb-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
-          Nenhum PC da loja está com a ponte {doCanal} agora: o que você escrever sai quando ela voltar (se passar de 30 min, não
-          sai mais). Para responder já, use o {ondeResponder}.
-        </p>
-      )}
-
-      {/* A mudança do pedido que ninguém pegou: a conversa segue com o robô (`estaComAConversaSql`, no servidor). A frase só vale no caso
-          que traz a conversa (`detalhe.chat.chave`): sem ela, o robô não se cala para quem o pega (ERR-1974). */}
-      {c.tipo === 'mudanca' && aberto && !c.responsavelId && c.detalhe?.chat?.chave && (
-        <p data-chat="quem-pega" className="mb-2 text-sm text-secondary-foreground">
-          Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.
-        </p>
-      )}
-
-      <div className="max-h-80 min-h-24 space-y-1.5 overflow-y-auto overflow-x-hidden rounded-md bg-secondary/40 p-2" aria-live="polite" aria-label="Mensagens do chat">
+    <MolduraDaConversa cheia={cheia} id={`chat-${c.id}`} nome={`Chat ${doCanal} com ${c.cliente || c.pedidoCliente || 'o cliente'}`} aoLado={`${numero ? `pedido ${numero} · ` : ''}pela ponte`}>
+      <AreaDasMensagens
+        ref={area}
+        cheia={cheia}
+        rotulo="Mensagens do chat"
+        ultima={mensagens.at(-1)?.id}
+        nota={
+          <p id={`chat-regra-${c.id}`}>
+            Sai pela ponte do PC da loja, como se alguém digitasse no chat {doCanal}. Telefone, WhatsApp, Instagram e link o Regem barra: a plataforma proíbe.
+          </p>
+        }
+      >
         {conversa === null ? (
-          erro ? null : <p className="py-6 text-center text-xs text-secondary-foreground">Carregando o chat…</p>
-        ) : conversa.mensagens.length === 0 ? (
-          <p className="py-6 text-center text-xs text-secondary-foreground">Ainda não há mensagens deste pedido no chat.</p>
+          <p role={erro ? 'alert' : undefined} className="break-words py-6 text-center text-sm text-secondary-foreground">
+            {erro ? `Não consegui ler o chat agora (${erro}). Tentando de novo em instantes.` : 'Carregando o chat…'}
+          </p>
+        ) : mensagens.length === 0 ? (
+          <p className="py-6 text-center text-sm text-secondary-foreground">Ainda não há mensagens deste pedido no chat.</p>
         ) : (
-          conversa.mensagens.map((m, i) => {
-            const daLoja = !(m.direcao === 'entrada' && m.autor === 'cliente');
-            const corrigivel = podeEnsinar && m.autor === 'robo' && m.roboIa === true && !!m.texto;
+          mensagens.map((m, i) => {
+            const daLoja = !doCliente(m);
+            const dia = diaQueComeca(m.em, mensagens[i - 1]?.em);
+            const envio = situacaoDoEnvio(m, responde);
             return (
-              <div key={m.id} className={`flex ${daLoja ? 'justify-end' : 'justify-start'}`}>
-                <div
-                  className={`min-w-0 max-w-[85%] rounded-lg px-2.5 py-1.5 ${
-                    daLoja ? 'border border-primary/30 bg-primary/10 text-foreground' : 'border border-border bg-card text-foreground'
-                  }`}
+              <div key={m.id} className="space-y-3">
+                {dia && <SeparadorDoDia rotulo={dia} />}
+                <Bolha
+                  daLoja={daLoja}
+                  quem={daLoja ? rotuloDaLoja(m) : null}
+                  hora={hora(m.em)}
+                  situacao={envio?.texto}
+                  falhou={envio?.falhou}
+                  doRobo={m.roboIa === true}
+                  acao={
+                    m.autor === 'robo' &&
+                    m.roboIa === true &&
+                    corrigir.naBolha(m.id, m.texto, () => perguntaAntes(mensagens.map((x) => ({ autor: doCliente(x) ? 'cliente' : x.autor, texto: x.texto ?? '' })), i))
+                  }
+                  aoEncaminhar={!daLoja && aoEncaminhar && m.texto?.trim() ? () => aoEncaminhar(m.texto.trim()) : undefined}
                 >
                   <span className="whitespace-pre-wrap break-words">{m.texto}</span>
-                  <span className="mt-0.5 flex flex-wrap justify-end gap-x-1.5 text-[11px] text-secondary-foreground">
-                    {daLoja && <span>{rotuloDaLoja(m)}</span>}
-                    <span className="font-mono">{hora(m.em)}</span>
-                    <SituacaoDoEnvio m={m} ponteResponde={responde} />
-                  </span>
-                  {corrigivel &&
-                    (corrigidas.has(m.id) ? (
-                      <span className="block pt-0.5 text-right text-xs font-semibold text-ok">✏️ Corrigida — o atendente já usa a resposta nova</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="mt-0.5 block min-h-6 text-xs font-semibold text-info underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() =>
-                          setCorrigindo({
-                            id: m.id,
-                            resposta: m.texto,
-                            pergunta: perguntaAntes(
-                              conversa.mensagens.map((x) => ({ autor: x.direcao === 'entrada' && x.autor === 'cliente' ? 'cliente' : x.autor, texto: x.texto ?? '' })),
-                              i,
-                            ),
-                          })
-                        }
-                      >
-                        Corrigir
-                      </button>
-                    ))}
-                </div>
+                </Bolha>
               </div>
             );
           })
         )}
-        <div ref={fim} />
-      </div>
+      </AreaDasMensagens>
 
       {podeEscrever ? (
-        <>
-          <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Respostas prontas">
-            {PRONTAS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => {
-                  setTexto(p);
-                  setAviso('');
-                  campo.current?.focus();
-                }}
-                className="min-h-9 min-w-0 max-w-full rounded-full border border-input bg-card px-3 py-1 text-left text-xs hover:border-secondary-foreground"
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-          {/* O copiloto (mig 376): a sugestão vai para o campo; o envio segue barrando telefone e link. */}
-          <BotaoCopiloto
-            casoId={c.id}
-            mensagens={(conversa?.mensagens ?? []).map((m) => ({
-              de: m.autor === 'cliente' ? ('cliente' as const) : m.autor === 'robo' ? ('robo' as const) : m.autor === 'aviso' ? ('sistema' as const) : ('loja' as const),
-              texto: m.texto,
-            }))}
-            prontas={PRONTAS}
-            aoSugerir={(t) => {
-              setTexto(t);
-              setAviso('');
-              campo.current?.focus();
-            }}
-          />
-          <form
-            className="mt-2 flex flex-wrap items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void enviar();
-            }}
-          >
-            <div className="min-w-0 flex-1 basis-56">
-              <textarea
-                ref={campo}
-                value={texto}
-                onChange={(e) => {
-                  setTexto(e.target.value);
-                  if (aviso) setAviso('');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void enviar();
-                  }
-                }}
-                rows={2}
-                maxLength={TEXTO_MAX_DO_CHAT}
-                aria-label={`Escrever para ${c.cliente || 'o cliente'} no chat ${doCanal}`}
-                aria-describedby={`chat-regra-${c.id}`}
-                placeholder={`Escreva para ${c.cliente || 'o cliente'} (sai no chat ${doCanal})`}
-                className="min-h-11 w-full min-w-0 resize-y rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-              <span className="block text-right font-mono text-[11px] text-secondary-foreground">
-                {texto.length}/{TEXTO_MAX_DO_CHAT}
-              </span>
-            </div>
-            <Button type="submit" disabled={enviando || !texto.trim()} className="min-h-11 shrink-0">
-              {enviando ? 'Enviando…' : `Enviar ${pelo}`}
-            </Button>
-          </form>
-          {aviso && (
-            <p role="alert" className="mt-1 text-sm font-semibold text-destructive">
-              {aviso}
-            </p>
-          )}
-        </>
-      ) : aberto && conversa?.disponivel && ligada && !podeResponder ? (
-        <p className="mt-2 text-secondary-foreground">Quem responde no chat é a gerência ou a supervisão.</p>
-      ) : null}
-
-      <p id={`chat-regra-${c.id}`} className="mt-2 text-xs text-secondary-foreground">
-        Sai pela ponte do PC da loja, como se alguém digitasse no chat {doCanal}. Telefone, WhatsApp, Instagram e link o Regem barra: a
-        plataforma proíbe.
-      </p>
-
-      {corrigindo && (
-        <CorrigirResposta
-          origem="caso"
-          pergunta={corrigindo.pergunta}
-          resposta={corrigindo.resposta}
-          aoFechar={() => setCorrigindo(null)}
-          aoSalvar={() => {
-            setCorrigidas((s) => new Set(s).add(corrigindo.id));
-            setCorrigindo(null);
-          }}
+        <Escrever
+          escrita={escrita}
+          aoEnviar={() => void enviar()}
+          enviando={enviando}
+          rotulo={`Escrever para ${cliente} no chat ${doCanal}`}
+          exemplo={`Escreva no chat ${doCanal}`}
+          enviarPor={`Enviar ${pelo}`}
+          prontas={PRONTAS}
+          copiloto={copiloto}
+          maxLength={TEXTO_MAX_DO_CHAT}
+          limite={{ usado: escrita.texto.length, max: TEXTO_MAX_DO_CHAT }}
+          descritoPor={`chat-regra-${c.id}`}
+          linhas={linhas}
+          aviso={aviso}
+          aoTirarAviso={() => setAviso('')}
         />
+      ) : (
+        <SemEscrever caso={c} linhas={naoLi || semPonte || ponteSemPc || fraseDeQuemPega || quemResponde ? linhas : undefined} />
       )}
-    </section>
+      {corrigir.dialogo}
+    </MolduraDaConversa>
   );
 }

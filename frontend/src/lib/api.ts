@@ -2060,6 +2060,8 @@ export const api = {
   atendimentoConhecimentoApagar: (id: string) => req(`/atendimento/conhecimento/${id}`, { method: 'DELETE' }),
   atendimentoSugerir: (id: string, body: { mensagens: { de: string; texto: string }[]; prontas: string[] }) =>
     req(`/atendimento/${id}/sugestao`, { method: 'POST', body: JSON.stringify(body) }),
+  // O pedido ligado ao caso (30/12/2026, a tela limpa): as horas, o endereço, os itens e como o cliente paga; `pedido: null` = sem pedido.
+  atendimentoPedidoDoCaso: (id: string) => req(`/atendimento/${id}/pedido`),
   // Avisar o entregador pelo caso (mig 391): o entregador do pedido, os avisos e o que ele respondeu no app; e o aviso.
   atendimentoEntregador: (id: string) => req(`/atendimento/${id}/entregador`),
   atendimentoAvisarEntregador: (id: string, body: { motivo: string; nota?: string }) =>

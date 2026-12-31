@@ -13,7 +13,7 @@
 //   fecha o diálogo (ERR-347); em volta da largura em que a tabela vira cartões, 1 px por vez, nenhuma barra (ERR-2031).
 // `ROTEIRO_SO=oLote,oCaso`: só esses blocos (para acertar uma tela).
 import { isDeepStrictEqual } from 'node:util';
-import { umaLinha } from './comum.mjs';
+import { abrirCaso as abrirPelaFila, abrirDetalhes, umaLinha } from './comum.mjs';
 import { CONFIG_DO_ROBO } from './foto-na-conversa.mjs';
 import { ate, avisou, chega, focoEm, semAvisos, sumiu } from './medidas.mjs';
 import {
@@ -463,7 +463,7 @@ const oPainel = (page) => page.locator('[data-passou-mal]');
 const oPremio = (page) => page.getByRole('button', { name: /prêmio de desculpas/i });
 async function abrirCaso({ abrir }, w, S = noAtendimento(), semPainel = false) {
   const a = await abrir(w, { S, caminho: '/atendimento', espera: '[data-nivel="1"]' });
-  await a.page.getByRole('button', { name: new RegExp(CLIENTE) }).first().click();
+  await abrirPelaFila(a.page, S.emVolta['GET /atendimento/fila'].casos[0].id);
   if (!semPainel) await oPainel(a.page).waitFor();
   return { ...a, p: oPainel(a.page) };
 }
@@ -485,7 +485,12 @@ async function oCaso(pecas) {
     `Já separei: ${FAZ.separar}`, `Já avisei: ${FAZ.vigilancia}`, MAIS, 'Baixar tudo',
   ];
   ok(isDeepStrictEqual(tem, daGestao), `caso: cada passo com os botões dele — ${tem.join(' | ')}`);
+  // O prêmio mora na gaveta dos detalhes: com ela aberta, e o tempo de a leitura dele chegar.
+  const detalhes = await abrirDetalhes(page);
+  await page.waitForTimeout(400);
   ok(!(await oPremio(page).count()), 'caso: com o painel na tela, não oferece prêmio');
+  await page.keyboard.press('Escape');
+  ok((await sumiu(detalhes)) && (await p.isVisible()), 'caso: o Esc fecha os detalhes, e o painel continua');
   await p.locator('summary').click();
   ok((await chega(p, R.caso.naoEscreva)).ok, 'caso: o que ninguém deve escrever');
 
@@ -495,7 +500,7 @@ async function oCaso(pecas) {
   ok((await oTexto.inputValue()) === R.caso.resposta && (await chega(d, ['Não diz que foi nem que não foi a nossa comida. Quem manda é você.'])).ok, 'texto: o pronto, para a pessoa conferir');
   await oTexto.fill(`${R.caso.resposta} Obrigado por avisar.`);
   await botao(d, 'Levar para a conversa').click();
-  const daConversa = page.getByPlaceholder('Escreva a resposta (Enter envia)');
+  const daConversa = page.getByPlaceholder('Escreva uma mensagem');
   ok((await sumiu(d)) && (await ate(async () => (await daConversa.inputValue()) === `${R.caso.resposta} Obrigado por avisar.`)), 'texto: vai para o campo da conversa, como a pessoa deixou');
   ok(await ate(() => daConversa.evaluate((el) => el === document.activeElement)), 'texto: com o cursor nele');
   await page.waitForTimeout(400);
@@ -603,15 +608,21 @@ async function osEstadosDoCaso(pecas) {
   // o painel que não vale para este caso, ou com a peça desligada: o caso é o de sempre
   for (const [nome, campos] of [['desligada', { ligada: false }], ['fora do alcance', { caso: null }]]) {
     a = await abrirCaso(pecas, 1280, noAtendimento(campos), true);
+    await abrirDetalhes(a.page);
     ok((await aparece(oPremio(a.page))) && !(await a.p.count()) && !(await a.page.getByText('Não consegui juntar').count()), `${nome}: o caso é o de sempre, sem o painel e sem falar em falha`);
     await fim(nome, a);
   }
   a = await abrirCaso(pecas, 1280, noAtendimento({ falhas: [{ rota: `GET ${DO_CASO}`, status: 500, sempre: true }] }), true);
   const falhou = a.page.getByText('Não consegui juntar o que a loja sabe deste caso agora.');
+  const leu = await aparece(falhou);
+  const osDetalhes = await abrirDetalhes(a.page);
+  await a.page.waitForTimeout(400);
   ok(
-    (await aparece(falhou)) && !(await oPremio(a.page).count()),
+    leu && !(await oPremio(a.page).count()),
     `leitura que falhou: diz isso, sem oferecer prêmio — ${a.S.pedidos.filter((p) => p.startsWith(`GET ${DO_CASO}`)).length} leitura(s)`,
   );
+  await a.page.keyboard.press('Escape');
+  await sumiu(osDetalhes);
   a.S.falhas.length = 0;
   await botao(a.page, 'Tentar de novo').first().click();
   ok(await aparece(a.p), 'leitura que falhou: e a nova tentativa traz o painel');

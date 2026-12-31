@@ -1,17 +1,25 @@
 // Confere o Atendimento contra o ERR-514 (17/11/2026): as linhas "ThrottlerException: Too Many Requests" empilhadas no caso.
-//  1. As peças IRMÃS do detalhe do caso (`function Caso` em app/atendimento/page.tsx) têm chaves DIFERENTES. Com a mesma
-//     chave (`key={c.id}` em seis delas), o React perdia a cópia antiga sem desmontá-la quando uma peça aparecia ou sumia:
+//  1. As peças IRMÃS do caso (a decisão, a conversa e os detalhes, em components/atendimento/limpo) têm chaves DIFERENTES. Com a
+//     mesma chave (`key={c.id}` em seis delas), o React perdia a cópia antiga sem desmontá-la quando uma peça aparecia ou sumia:
 //     ela ficava na tela congelada e o relógio dela seguia lendo o servidor — até o 429 da rede inteira.
 //  2. As peças do caso que leem sozinhas param com a aba escondida (o limite do servidor é por rede).
 //  3. O cliente da API troca o 429 por uma frase em português (o texto cru do servidor ia para a tela).
 // Uso: npm run check:atendimento
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const ler = (p) => readFileSync(join(src, p), 'utf8').replace(/\r\n/g, '\n');
+
+// Onde moram as peças do caso na tela limpa, e quantas com chave cada arquivo tem no mínimo.
+const LIMPO = 'components/atendimento/limpo';
+const PECAS_DO_CASO = [
+  ['decisao-do-caso.tsx', 8],
+  ['conversa-escolhida.tsx', 5],
+  ['gaveta-dos-detalhes.tsx', 2],
+];
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -21,18 +29,22 @@ const caso = (nome, fn) => {
 };
 
 caso('as peças irmãs do caso têm chaves diferentes (sem `key={c.id}` repetido)', () => {
-  const pagina = ler('app/atendimento/page.tsx');
-  const ini = pagina.indexOf('\nfunction Caso(');
-  assert.ok(ini > 0, 'não achei `function Caso(` em app/atendimento/page.tsx');
-  const resto = pagina.slice(ini + 1);
-  const fim = resto.search(/\n(export )?function /);
-  const corpo = fim > 0 ? resto.slice(0, fim) : resto;
   // a chave é um texto com crase (`chat-${c.id}`) OU uma expressão sem chaves (c.id)
-  const chaves = [...corpo.matchAll(/\bkey=\{(`[^`]*`|[^{}]+)\}/g)].map((m) => m[1].trim());
-  assert.ok(chaves.length >= 6, `esperava as chaves das peças do caso (achei ${chaves.length})`);
+  const chavesDe = (texto) => [...texto.matchAll(/\bkey=\{(`[^`]*`|[^{}]+)\}/g)].map((m) => m[1].trim());
+  const chaves = [];
+  for (const [arq, minimo] of PECAS_DO_CASO) {
+    const daqui = chavesDe(ler(`${LIMPO}/${arq}`));
+    assert.ok(daqui.length >= minimo, `${arq}: esperava as chaves das peças do caso (achei ${daqui.length})`);
+    chaves.push(...daqui);
+  }
+  // Uma chave só em TODO o caso, e não só dentro de cada arquivo: a peça que muda de um para o outro continua protegida.
   const repetidas = chaves.filter((k, i) => chaves.indexOf(k) !== i);
   assert.deepEqual(repetidas, [], `chave repetida entre as peças do caso: ${[...new Set(repetidas)].join(', ')}`);
-  assert.ok(!chaves.includes('c.id'), 'peça do caso com `key={c.id}` puro: use um prefixo da peça (`chat-${c.id}`)');
+  // E em nenhuma peça da tela o id do caso sozinho, nem na página.
+  const daTela = ['app/atendimento/page.tsx', ...readdirSync(join(src, LIMPO)).filter((a) => a.endsWith('.tsx')).map((a) => `${LIMPO}/${a}`)];
+  for (const arq of daTela)
+    for (const k of chavesDe(ler(arq)))
+      assert.doesNotMatch(k, /^(c|caso)\??\.id$/, `${arq}: peça do caso com \`key={${k}}\` puro: use um prefixo da peça (\`chat-\${c.id}\`)`);
 });
 
 caso('as leituras automáticas do caso param com a aba escondida', () => {

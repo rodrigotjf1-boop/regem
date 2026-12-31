@@ -1,0 +1,67 @@
+import { AtSign, ChartColumn, FlaskConical, Info, MessageCircle, MessagesSquare, Route } from 'lucide-react';
+import type { ChatOficialDoIfood } from '@/components/atendimento/chat-do-ifood';
+import type { ItemDoMenu } from './menu';
+
+/** Os itens do "⋮ Mais", na ordem. Um item novo entra na lista com a contagem (`contagem`, e `alerta` se espera a pessoa). */
+export function itensDoMais({
+  gestao,
+  comentarios,
+  chatIfood,
+  ponte,
+  aoAbrirComentarios,
+  aoTestar,
+  aoExplicarOChat,
+  aoExplicarAPonte,
+}: {
+  /** Gerente e presidente (o servidor confere): comentários, teste e números. */
+  gestao: boolean;
+  /** `null` = sem o Instagram conectado, ou ainda não li: o item não aparece. */
+  comentarios: { semResposta: number } | 'reconectar' | null;
+  chatIfood: ChatOficialDoIfood;
+  ponte: { marca: string; texto: string } | null;
+  aoAbrirComentarios: () => void;
+  aoTestar: () => void;
+  aoExplicarOChat: () => void;
+  aoExplicarAPonte: () => void;
+}): ItemDoMenu[] {
+  const itens: ItemDoMenu[] = [];
+  if (gestao && comentarios) {
+    const n = comentarios === 'reconectar' ? 0 : comentarios.semResposta;
+    itens.push({
+      chave: 'comentarios',
+      id: 'bt-comentarios',
+      rotulo: 'Comentários do Instagram',
+      leitura: comentarios === 'reconectar' ? 'Comentários do Instagram: precisa reconectar' : `Comentários do Instagram: ${n} sem resposta`,
+      icone: <AtSign />,
+      contagem: comentarios === 'reconectar' ? 'reconectar' : n || null,
+      alerta: comentarios === 'reconectar' || n > 0,
+      marcas: n > 0 ? { 'data-conta-comentarios': String(n) } : undefined,
+      aoTocar: aoAbrirComentarios,
+    });
+  }
+  if (gestao) {
+    itens.push(
+      { chave: 'testar', id: 'bt-testar-atendente', rotulo: 'Testar o atendente', icone: <FlaskConical />, aoTocar: aoTestar },
+      { chave: 'numeros', rotulo: 'Números do atendimento', icone: <ChartColumn />, href: '/atendimento/numeros' },
+    );
+  }
+  itens.push({ chave: 'whatsapp', rotulo: 'Todas as conversas do WhatsApp', icone: <MessagesSquare />, href: '/whatsapp' });
+  if (chatIfood.disponivel) {
+    itens.push(
+      {
+        chave: 'chat-ifood',
+        rotulo: chatIfood.abrindo ? 'Abrindo o chat oficial do iFood…' : chatIfood.aberto ? 'Esconder o chat oficial do iFood' : 'Chat oficial do iFood',
+        icone: <MessageCircle />,
+        desligado: chatIfood.abrindo,
+        separador: true,
+        marcas: { 'data-chat-ifood': chatIfood.aberto ? 'aberto' : 'fechado' },
+        aoTocar: chatIfood.alternar,
+      },
+      { chave: 'como-funciona', rotulo: 'Como funciona o chat do iFood', icone: <Info />, aoTocar: aoExplicarOChat },
+    );
+  }
+  if (ponte) {
+    itens.push({ chave: 'ponte', rotulo: 'Por onde o chat passa', icone: <Route />, separador: !chatIfood.disponivel, marcas: { 'data-ponte': ponte.marca }, aoTocar: aoExplicarAPonte });
+  }
+  return itens;
+}

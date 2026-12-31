@@ -44,8 +44,8 @@ final _pastaFontes = Platform.environment['FONTES_FLUTTER'] ?? 'C:/flutter/bin/c
 /// Os emojis e símbolos (🟠, ✨, 📷): o celular usa a fonte de emoji do sistema; aqui, a do Windows.
 final _pastaFontesWindows = Platform.environment['FONTES_WINDOWS'] ?? 'C:/Windows/Fonts';
 
-/// A pasta das imagens: `play-imagens/atendimento`, ao lado do pacote.
-String get _saida => '${Directory.current.parent.path}/play-imagens/atendimento';
+/// A pasta das imagens: `play-imagens/atendimento`, ao lado do pacote (ou a de `PASTA_DAS_CAPTURAS`, para conferir sem mexer nelas).
+String get _saida => Platform.environment['PASTA_DAS_CAPTURAS'] ?? '${Directory.current.parent.path}/play-imagens/atendimento';
 
 // ============================== dados de demonstração ==============================
 
@@ -117,7 +117,9 @@ Map<String, dynamic> _casoDoWhatsapp({bool comigo = false}) => {
       'canal': 'whatsapp',
       'cliente': 'Juliana Martins',
       'telefone': '5511912345678',
+      'pedidoId': 'demo-pedido',
       'pedidoNumero': 1041,
+      'pedidoStatus': 'despachado',
       'mensagem': null,
       'prioridade': 'urgente',
       'situacao': comigo ? 'com_alguem' : 'fila',
@@ -226,6 +228,65 @@ Map<String, dynamic> _conversaDoChat() => {
       ],
     };
 
+/// O pedido do caso do WhatsApp, como `GET /atendimento/:id/pedido` devolve.
+Map<String, dynamic> _pedidoDoWhatsapp() => {
+      'id': 'demo-pedido',
+      'numero': '1041',
+      'canal': 'cardapio',
+      'situacao': 'despachado',
+      'tipo': 'entrega',
+      'agendadoPara': null,
+      'recebidoEm': _haMin(52),
+      'previstoPara': _haMin(-4),
+      'cliente': 'Juliana Martins',
+      'telefone': null,
+      'endereco': 'Rua da Demonstração, 45 · Centro',
+      'referencia': 'casa de portão branco',
+      'observacao': 'Tocar o interfone',
+      'entregador': 'Paulo Lima',
+      'saiuEm': _haMin(18),
+      'entregueEm': null,
+      'canceladoEm': null,
+      'motivoCancelamento': null,
+      'itens': [
+        {'descricao': 'Combo da casa', 'quantidade': 1, 'complementos': 'Refrigerante lata · Sem cebola', 'temOpcoes': true, 'observacao': null, 'valor': 39.9},
+        {'descricao': 'Batata frita média', 'quantidade': 1, 'complementos': null, 'temOpcoes': false, 'observacao': null, 'valor': 12.9},
+      ],
+      'taxaEntrega': 6,
+      'descontos': [
+        {'rotulo': 'Cupom BEMVINDO', 'valor': 5},
+      ],
+      'total': 53.8,
+      'pagamento': {'forma': 'Dinheiro', 'situacao': 'na_entrega', 'aReceber': 53.8, 'trocoPara': 100},
+    };
+
+/// O entregador do mesmo pedido, com um recado já respondido.
+Map<String, dynamic> _entregadorDoWhatsapp() => {
+      'entregador': {'id': 'demo-entregador', 'nome': 'Paulo Lima'},
+      'pedidoNumero': 1041,
+      'appLigado': true,
+      'podeAvisar': true,
+      'porQueNao': null,
+      'motivos': [
+        {'valor': 'outro', 'rotulo': 'Recado do atendimento'},
+      ],
+      'avisos': [
+        {
+          'id': 'demo-aviso',
+          'origem': 'equipe',
+          'motivo': 'outro',
+          'rotulo': 'Recado do atendimento',
+          'texto': 'Faltou a batata da Juliana. Consegue voltar para buscar?',
+          'enviadoPor': 'Mariana',
+          'em': _haMin(5),
+          'vistoEm': _haMin(4),
+          'respondidoEm': _haMin(4),
+          'resposta': 'a_caminho',
+          'respostaSaiu': true,
+        },
+      ],
+    };
+
 // ============================== o servidor de demonstração ==============================
 
 http.Response _json(Object corpo, [int status = 200]) => http.Response.bytes(
@@ -279,6 +340,10 @@ Future<http.Response> _servidorDemo(http.Request r) async {
       return _json(_mensagensDoWhatsapp());
     case 'GET /atendimento/demo-chat/chat':
       return _json(_conversaDoChat());
+    case 'GET /atendimento/demo-whatsapp/pedido':
+      return _json({'pedido': _pedidoDoWhatsapp()});
+    case 'GET /atendimento/demo-whatsapp/entregador':
+      return _json(_entregadorDoWhatsapp());
   }
   return _json({'message': 'Rota fora da demonstração: ${r.method} $caminho'}, 404);
 }
@@ -301,6 +366,7 @@ ThemeData _tema() {
     appBarTheme: t.appBarTheme.copyWith(titleTextStyle: comFamilia(t.appBarTheme.titleTextStyle)),
     filledButtonTheme: FilledButtonThemeData(style: botao(t.filledButtonTheme.style)),
     outlinedButtonTheme: OutlinedButtonThemeData(style: botao(t.outlinedButtonTheme.style)),
+    textButtonTheme: TextButtonThemeData(style: botao(t.textButtonTheme.style)),
   );
 }
 
@@ -525,15 +591,6 @@ Future<void> _captura(WidgetTester t, Future<void> Function() corpo, {bool parea
   }
 }
 
-/// Rola a lista da tela até o [alvo] ficar no alto (logo abaixo da barra), como a pessoa faria com o dedo.
-Future<void> _rolarAte(WidgetTester t, Finder alvo, {double folga = 10}) async {
-  final lista = find.byType(Scrollable).first;
-  final rolagem = t.state<ScrollableState>(lista);
-  final destino = rolagem.position.pixels + t.getTopLeft(alvo).dy - t.getTopLeft(lista).dy - folga;
-  rolagem.position.jumpTo(destino.clamp(0.0, rolagem.position.maxScrollExtent));
-  await _assentar(t, 3);
-}
-
 Future<void> _abrirPorCima(WidgetTester t, Widget tela) async {
   await t.pumpWidget(_app(const _Fundo()));
   await t.pump();
@@ -552,32 +609,31 @@ void main() {
       _casos = [_casoDaDisputa(), _casoDoWhatsapp(), _casoDoChat(), _casoDoDirect()];
       await t.pumpWidget(_app(TelaInicio(aoSair: () {})));
       await _assentar(t);
-      expect(find.text('COM PRAZO · 1'), findsOneWidget);
-      expect(find.text('Patrícia L. · pedido iFood 8342'), findsOneWidget);
+      expect(find.text('iFood #8342 · Disputa'), findsOneWidget);
+      expect(find.text('Muito urgente'), findsWidgets);
       await _fotografar(t, '01-fila');
     });
   });
 
-  testWidgets('02 — o caso do WhatsApp com o resumo do robô e a conversa', (t) async {
+  testWidgets('02 — o caso do WhatsApp com a conversa', (t) async {
     await _captura(t, () async {
       final caso = _casoDoWhatsapp(comigo: true);
       _casos = [_casoDaDisputa(), caso, _casoDoChat(), _casoDoDirect()];
       await _abrirPorCima(t, TelaCaso(caso: Caso(caso)));
-      expect(find.text('O ROBÔ RESUMIU'), findsOneWidget);
+      expect(find.text('WhatsApp · Comigo'), findsOneWidget);
       expect(find.text('Toque para ver a foto'), findsOneWidget);
       await _fotografar(t, '02-caso-whatsapp');
     });
   });
 
-  // A conversa, o aviso automático, o atendente virtual e as respostas prontas. O campo e o "Enviar pelo iFood" ficam
-  // abaixo das respostas prontas, fora da tela de 640 dp — por isso a captura não digita nada.
-  testWidgets('03 — o chat do iFood pela ponte, com as respostas prontas', (t) async {
+  // A conversa, o aviso automático e o atendente virtual, com a barra de escrever embaixo.
+  testWidgets('03 — o chat do iFood pela ponte', (t) async {
     await _captura(t, () async {
       final caso = _casoDoChat(comigo: true);
       _casos = [_casoDaDisputa(), _casoDoWhatsapp(), caso, _casoDoDirect()];
       await _abrirPorCima(t, TelaCaso(caso: Caso(caso)));
-      expect(find.descendant(of: find.byType(ConversaDoCanal), matching: find.text('Chat do iFood com Larissa N.')), findsOneWidget);
-      await _rolarAte(t, find.text('Chat do iFood com Larissa N.'));
+      expect(find.byType(ConversaDoCanal), findsOneWidget);
+      expect(find.byTooltip('Enviar pelo iFood'), findsOneWidget);
       await _fotografar(t, '03-chat-ifood');
     });
   });
@@ -592,6 +648,30 @@ void main() {
       // ignore: avoid_print
       print('DISPUTA: o "Recusar" termina em ${t.getBottomLeft(find.text('Recusar')).dy} (a tela tem 640)');
       await _fotografar(t, '04-disputa-ifood');
+    });
+  });
+
+  testWidgets('07 — o pedido do caso', (t) async {
+    await _captura(t, () async {
+      final caso = _casoDoWhatsapp(comigo: true);
+      _casos = [caso];
+      await _abrirPorCima(t, TelaCaso(caso: Caso(caso)));
+      await t.tap(find.byKey(const ValueKey('faixa-pedido')));
+      await _assentar(t);
+      expect(find.text('Batata frita média'), findsOneWidget);
+      await _fotografar(t, '07-pedido');
+    });
+  });
+
+  testWidgets('08 — a conversa com o entregador', (t) async {
+    await _captura(t, () async {
+      final caso = _casoDoWhatsapp(comigo: true);
+      _casos = [caso];
+      await _abrirPorCima(t, TelaCaso(caso: Caso(caso)));
+      await t.tap(find.byKey(const ValueKey('faixa-entregador')));
+      await _assentar(t);
+      expect(find.text('Enviar ao entregador'), findsOneWidget);
+      await _fotografar(t, '08-entregador');
     });
   });
 
