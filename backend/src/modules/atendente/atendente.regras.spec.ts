@@ -62,6 +62,7 @@ import {
   tirarAPromessaDeAviso,
   tirarASaudacaoRepetida,
   trocarAProcuraPeloNome,
+  dizerQueAPrevisaoPassou,
   SO_COM_O_NOME,
   tirarFalaDeBastidor,
   tirarOSePassarRepetido,
@@ -1536,6 +1537,46 @@ describe('a procura pelo nome que não aconteceu (C26)', () => {
       SO_COM_O_NOME,
     ])
       expect(trocarAProcuraPeloNome(f, false)).toBe(f);
+  });
+});
+
+// C17 das rodadas da .f107 e da .f108 (31/12/2026, ERR-2145): só a instrução não segurou — às 16h32, "com previsão até as 16h27".
+describe('a previsão que já passou não sai como hora que ainda vale (C17)', () => {
+  it('a frase passa a dizer que a hora passou, nas formas que o atendente usa', () => {
+    const c17 = 'Entendo, Fernanda. Já chamei alguém da equipe.\n\nEnquanto isso, o pedido segue em produção, com previsão até as 16h27.\nOPCOES: Acompanhar pedido';
+    expect(dizerQueAPrevisaoPassou(c17, '16:32')).toBe(
+      'Entendo, Fernanda. Já chamei alguém da equipe.\n\nEnquanto isso, o pedido segue em produção, e a previsão, que era até as 16h27, já passou.\nOPCOES: Acompanhar pedido',
+    );
+    for (const [f, certo] of [
+      ['A previsão é até as 16h27.', 'A previsão era até as 16h27 e já passou.'],
+      ['Sinto muito pelo atraso, a previsão é até as 16h27.', 'Sinto muito pelo atraso, a previsão era até as 16h27 e já passou.'],
+      ['O pedido já saiu para entrega, com previsão de chegar até 16h27.', 'O pedido já saiu para entrega, e a previsão de chegar, que era até 16h27, já passou.'],
+      ['Está na cozinha com a previsão de entrega até as 16:27.', 'Está na cozinha, e a previsão de entrega, que era até as 16:27, já passou.'],
+      ['A previsão da loja é que chegue até as 16h27.', 'A previsão da loja era até as 16h27 e já passou.'],
+      ['A previsão é que o pedido fique pronto até as 16h27.', 'A previsão era até as 16h27 e já passou.'],
+      ['A previsão é 16h27.', 'A previsão era 16h27 e já passou.'],
+      ['Com previsão até as 16h27.', 'A previsão, que era até as 16h27, já passou.'],
+      ['Se passar das 16h27, é só me chamar aqui.', 'Se demorar mais, é só me chamar aqui.'],
+    ])
+      expect([f, dizerQueAPrevisaoPassou(f, '16:32')]).toEqual([f, certo]);
+    // A virada da meia-noite.
+    expect(dizerQueAPrevisaoPassou('A previsão é até as 23h52.', '00:10')).toBe('A previsão era até as 23h52 e já passou.');
+  });
+
+  it('fica como veio: a hora que ainda vale, a que já é contada no passado, a de outro dia e a que não é previsão', () => {
+    for (const [f, agora] of [
+      ['A previsão é até as 16h27.', '16:27'],
+      ['A previsão é até as 16h27. Se passar das 16h27, é só me chamar.', '16:10'],
+      ['A previsão é até as 00h10.', '23:50'],
+      ['A previsão era até as 16h27, então já passou uns 5 minutos.', '16:32'],
+      ['A previsão até as 16h27 já passou.', '16:32'],
+      ['A previsão é até as 13h00 de amanhã.', '16:32'],
+      ['A previsão é 02/01 até as 13h00.', '16:32'],
+      ['Seu pedido entrou às 15h47 e saiu às 16h20.', '16:32'],
+      ['A cozinha funciona até as 16h00 para retirada.', '16:32'],
+      ['A previsão é até as 16h27.', ''],
+    ])
+      expect([f, agora, dizerQueAPrevisaoPassou(f, agora)]).toEqual([f, agora, f]);
   });
 });
 
