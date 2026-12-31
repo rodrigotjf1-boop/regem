@@ -41,9 +41,9 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
-  // .f106 (31/12/2026) — a frase de ciência no resumo do pedido (`perfil-cliente/ciencia-no-pedido.ts`).
-  it('.f106: quem pergunta do aviso do resumo ouve o que é e a palavra PRIVACIDADE, sem virar pedido de apagar dados', () => {
-    expect(VERSAO_INSTRUCOES >= '2026-12-31.f106').toBe(true);
+  // .f107 (31/12/2026) — a frase de ciência no resumo do pedido (`perfil-cliente/ciencia-no-pedido.ts`).
+  it('.f107: quem pergunta do aviso do resumo ouve o que é e a palavra PRIVACIDADE, sem virar pedido de apagar dados', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-31.f107').toBe(true);
     for (const f of ['1', '2']) {
       const linha = instrucoesDoRobo({ loja: 'Burger da Praça' }, f).texto.split('\n').find((l) => l.startsWith('- O AVISO DO RESUMO'));
       expect(linha).toContain('não é pedido_dos_dados nem caso para a equipe');

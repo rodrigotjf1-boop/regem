@@ -395,9 +395,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f103 (29/12, o dono): os pontos de outro aplicativo são outra conta (nunca somados nem trocados com os daqui), e o link que a loja
 // escreveu numa resposta ensinada pode ir, só naquele assunto (ERR-2086).
 // .f104 (30/12, a rodada da .f103): o link de acompanhar abre sem login — sem saber disso, ele chamou a equipe (C23).
-// .f106 (31/12, decisão do dono): o resumo leva a frase de ciência ("a loja guarda os pedidos…"); quem pergunta dela recebe a explicação e
+// .f107 (31/12, decisão do dono): o resumo leva a frase de ciência ("a loja guarda os pedidos…"); quem pergunta dela recebe a explicação e
 // o PRIVACIDADE, sem virar pedido de apagar os dados.
-export const VERSAO_INSTRUCOES = '2026-12-31.f106';
+export const VERSAO_INSTRUCOES = '2026-12-31.f107';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {

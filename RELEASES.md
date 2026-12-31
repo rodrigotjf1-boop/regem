@@ -27,7 +27,7 @@
   fechamento do cardápio mostra, logo acima do botão que envia, "Ao enviar, você fica ciente de que a loja guarda os seus pedidos…", com "Saiba mais".
   No pedido pelo atendente, a frase vai no resumo, só para quem ainda não a recebeu. Enviar ou registrar grava a prova, e a ficha do cliente em
   Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
-  O atendente explica o aviso a quem perguntar (instruções `.f106`: rodar a avaliação depois do deploy).
+  O atendente explica o aviso a quem perguntar (instruções `.f107`: rodar a avaliação depois do deploy).
   A mig 665 (só nuvem) já está aplicada e ficou sem uso.
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
