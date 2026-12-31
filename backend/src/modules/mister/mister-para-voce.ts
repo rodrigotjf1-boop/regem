@@ -16,8 +16,8 @@ export const ehSituacao = (v: unknown): v is SituacaoDoCartao => (SITUACOES as r
  * 'conta' = a cobrança segurada ou a conferir, sem outro cartão (Contas a pagar, C3) — só com `CONTAS_CONFERIDAS` ligada.
  */
 export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado' | 'plano' | 'conta';
-/** 'toque' faz na hora; 'pin' pede o PIN; 'conversa' continua no WhatsApp. */
-export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
+/** 'toque' faz na hora; 'pin' pede o PIN; 'ao_pin' monta o pedido, e é o PIN que faz; 'conversa' continua no WhatsApp. */
+export type NivelDoBotao = 'toque' | 'pin' | 'ao_pin' | 'conversa';
 
 export interface CartaoParaVoce {
   /** `<fonte>:<uuid>`: é por ele que a tela pede qualquer coisa do cartão. */

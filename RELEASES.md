@@ -44,6 +44,31 @@
   **Pela nuvem, sem a loja instalar nada:** "manda de novo" devolve o mesmo código do Pix; desistir cancela o código na hora; o atendente sabe do Pix que
   mandou; "faltou item" de um pedido que ainda está na loja é tratado como demora; e o link ensinado para um assunto não sai em outro. Instruções
   `.f105`: rodar a avaliação do atendente no Console depois do deploy. Sem variável, sem APK, sem modelo novo na Meta e sem custo.
+
+- **Mister: o quadro das 17 áreas da loja, "O que ele aprendeu de mim" e os casos do Atendimento pelo Mister (30/12; mig 657, só nuvem) — depois do
+  `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe:
+  nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as três tabelas novas
+  (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 657 na nuvem. A conferência dela devolve 14 linhas: as três tabelas com `rls=true`, o gatilho com `O` e
+  `perceber_jeito` com `false`.
+  **O que aparece com o deploy, sem ligar nada:**
+  - **Mister › Para você** ganha o quadro da loja: as 17 áreas com o que cada uma pede, o número da tela dela, a próxima data e o que falta
+    preencher. O gerente vê as 11 da loja dele, sem valor em reais quando o perfil não deixa. A área que não deu para ler diz "não consegui ler
+    agora", com "Tentar de novo", e nunca aparece como em dia. A mesma pergunta vale na conversa ("como está a loja?").
+  - **Mister › Jeito e memória** ganha "O que ele aprendeu de mim": o que a pessoa disse sobre como quer ser atendida, por assunto, o que mudou nos
+    últimos 30 dias, com "Desfazer", e "Apagar tudo". Só a própria pessoa vê, nem o presidente vê o de outro. Também dá para dizer, mudar, apagar e
+    desfazer pela conversa. O que se faz em outro lugar é recusado, com a indicação: permissão, PIN, loja, horário de ficar quieto, saúde e dado de
+    cliente nunca entram ali.
+  - No cartão de Para você, o botão que termina no PIN passa a dizer "pede o PIN".
+  **O que nasce desligado, e quem liga é o presidente, na tela:**
+  - **"Perceber o meu jeito"** (Mister › Jeito e memória): de madrugada, a IA lê a contagem do que cada pessoa respondeu ao Mister, nunca o texto da
+    conversa, e propõe como falar com ela. Nada vale antes do "É isso". Menos de R$ 1 por pessoa por mês na chave de IA da empresa, com teto de
+    US$ 0,10 por dia na empresa inteira (`MISTER_PERFIL_TETO_USD`, opcional, muda o teto).
+  - **"Caso que pede a sua decisão"** e **"Caso que ninguém pegou"** (Mister › Avisos e relatórios › Na loja): os casos do Atendimento passam a chegar
+    pelo Mister. Quem recebe por ele não recebe o mesmo caso pelo número da loja; se o Mister não puder falar com a pessoa, sai pelo número da loja,
+    como hoje. Responder pelo Mister pede o PIN.
+  **Quem não ligar nada continua como está:** o "Gerente no WhatsApp" da Central não muda. Sem variável obrigatória, sem APK e sem custo fixo.
+
 - **Campanhas com teto, fases CV1 a CV3: o teto do mês com tudo dentro, a proposta da semana, o que a lei não deixa mandar e o resultado somado
   (30/12; mig 650, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `CAMPANHAS_COM_TETO=1` no serviço
   `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único

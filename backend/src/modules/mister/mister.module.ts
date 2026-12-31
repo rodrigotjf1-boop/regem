@@ -15,6 +15,7 @@ import { MisterQualidadeService } from './mister-qualidade.service';
 import { MisterRelatoriosConfigService } from './mister-relatorios-config.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { MisterMemoriaService } from './mister-memoria.service';
+import { MisterPerfilService } from './perfil/perfil.service';
 import { MisterNumeroService } from './mister-numero.service';
 import { MisterQrService } from './mister-qr.service';
 import { MisterAprovacaoService } from './mister-aprovacao.service';
@@ -62,6 +63,8 @@ import { MisterTelaService } from './mister-tela.service';
     MisterConversaConfigService,
     // A memória do Mister (versão 4, M4b, mig 449): o que ele sabe da empresa e de cada pessoa.
     MisterMemoriaService,
+    // O que o Mister aprendeu de cada pessoa (PV2b, mig 657): só ela lê e muda.
+    MisterPerfilService,
     // A segurança do vínculo (versão 6, M6a, mig 468): o vencimento de 60 dias, o "Não reconheço" e o console da DMS.
     MisterVinculoSegurancaService,
     // O teto contra enxurrada e o diário (mig 592): toda mensagem que o Mister manda por conta própria pede a vez a ele.
@@ -93,6 +96,7 @@ import { MisterTelaService } from './mister-tela.service';
     MisterQrService,
     MisterConversaConfigService,
     MisterMemoriaService,
+    MisterPerfilService,
   ],
 })
 export class MisterModule {}

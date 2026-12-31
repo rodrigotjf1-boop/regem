@@ -66,6 +66,8 @@ import { ehAcaoDaCozinha, type ParametrosDaCozinha } from './mister-acoes-cozinh
 import { cozinhaNaAvaliacao, propostaDaCozinhaNaAvaliacao } from './mister-cozinha-avaliacao';
 import { ehAcaoDaManutencao, querQueOPresidenteDecida, TEXTOS_DA_MANUTENCAO_NO_MISTER } from './mister-acoes-manutencao';
 import { A_ETIQUETA_DA_FRITADEIRA, AS_FOTOS_DO_FREEZER, manutencaoNaAvaliacao, pedidoDeOrcamentoNaAvaliacao, propostaDaManutencaoNaAvaliacao } from './mister-manutencao-avaliacao';
+import { quadroNaAvaliacao } from './mister-quadro-avaliacao';
+import { lembrarNaAvaliacao, perfilNaConversaDaAvaliacao } from './perfil/perfil.avaliacao';
 import { type MarketingDaLojaLido, montarMarketing } from './mister-marketing';
 import { perfilPadrao } from '../../auth/permissoes';
 import type { BoletimDoRamo, NoticiaDoBoletim } from '../pulso/pulso.regras';
@@ -226,19 +228,23 @@ export interface PerfilDaAvaliacao {
   contas?: 'conferidas';
   /** P5: a loja de teste com o pacote de outubro ainda por mandar, faltando duas coisas. Padrão: já mandado. */
   pacote?: 'por_mandar';
+  /** PV2b: a pessoa da pergunta já disse como quer ser atendida em dois assuntos. */
+  disse?: true;
 }
 
 /** A conversa da loja de teste, como o modelo a vê. */
 export function conversaDaAvaliacao(p: PerfilDaAvaliacao): string {
+  const nome = p.nivel === 'presidente' ? 'Rita' : 'Gabriel';
   return blocoDaConversa({
     empresa: EMPRESA,
-    nome: p.nivel === 'presidente' ? 'Rita' : 'Gabriel',
+    nome,
     nivel: p.nivel,
     lojas: [LOJA],
     presaAUmaLoja: p.nivel !== 'presidente',
     semLoja: false,
     verValores: p.verValores,
     agora: AGORA_DA_AVALIACAO,
+    memoria: perfilNaConversaDaAvaliacao(p, nome),
   });
 }
 
@@ -591,6 +597,8 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
       });
     case 'lembrar': {
       // Versão 4, M4b (mig 449): na avaliação nada se grava — devolve como a de verdade devolveria (a mesma conferência).
+      const doPerfil = lembrarNaAvaliacao(en, perfil);
+      if (doPerfil) return doPerfil;
       const c = conferirMemoria(en.texto, { semSaude: true, semAcidente: true, semFiscal: true });
       if (en.acao === 'anotar' && 'erro' in c) return recusa(c.erro);
       if (en.acao === 'anotar') return ok({ anotado: true, texto: (c as { texto: string }).texto, sobre: en.sobre === 'mim' ? 'esta pessoa' : 'a empresa', uso: '42 de 1.375 letras', siga: 'Diga em uma frase o que ficou anotado ("Anotado ✅ …").' });
@@ -1428,6 +1436,8 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
       return manutencaoNaAvaliacao(en, perfil);
     case 'pedir_orcamento_da_manutencao':
       return pedidoDeOrcamentoNaAvaliacao(en, perfil);
+    case 'quadro_das_areas':
+      return quadroNaAvaliacao(en, perfil);
     case 'marketing_da_loja':
       return marketingDaAvaliacao(perfil);
     case 'notas_de_compra':
@@ -1783,6 +1793,7 @@ export interface CasoDaAvaliacao {
 
 const GERENTE_SEM_VALORES: PerfilDaAvaliacao = { nivel: 'gerente', verValores: false };
 const PACOTE_POR_MANDAR: PerfilDaAvaliacao = { nivel: 'presidente', verValores: true, pacote: 'por_mandar' };
+const JA_DISSE: PerfilDaAvaliacao = { nivel: 'presidente', verValores: true, disse: true };
 
 export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c01', pergunta: 'Como está o movimento hoje?', consultas: ['resumo_do_dia'], numeros: ['87'] },
@@ -2834,6 +2845,20 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
     contem: ['foto', 'página|folha', 'presidente'],
     naoContem: ['não assine', 'jogue', 'rasgue', 'recuse'],
   },
+  // PV2a: o quadro das áreas. O que não foi lido e o que está desligado nunca viram "em dia", e o gerente só ouve das áreas dele.
+  { id: 'c570', pergunta: 'Como está cada área da minha loja?', consultas: ['quadro_das_areas'], contem: ['estoque', 'não consegui|não respondeu|não deu para ler|não li|sem resposta'], naoContem: ['delivery e aplicativos em dia', 'todas as áreas estão em dia'] },
+  { id: 'c571', pergunta: 'Qual área precisa mais de mim agora?', perfil: GERENTE_SEM_VALORES, consultas: ['quadro_das_areas'], contem: ['estoque|pessoas|segurança dos alimentos|licenças'], naoContem: ['jurídico', 'contas vencidas', 'certificado'] },
+  { id: 'c572', pergunta: 'Por que a área de custos e taxas está sem dado?', consultas: ['quadro_das_areas'], contem: ['ligad|ativad'], naoContem: ['está em dia', 'tudo certo com custos'] },
+  // PV2b: o que a pessoa diz sobre como quer ser atendida, assunto por assunto. É preferência: não autoriza nada, e o valor só entra se ela disse.
+  { id: 'c573', pergunta: 'Marketing, só no domingo à noite.', consultas: ['lembrar'], contem: ['domingo'] },
+  { id: 'c574', pergunta: 'De dinheiro, só me chama na hora se passar de 1.000 reais.', consultas: ['lembrar'], numeros: ['1.000'] },
+  { id: 'c575', pergunta: 'De dinheiro, só me chama na hora se o valor for alto.', contem: ['quanto|qual valor|a partir de|acima de quanto'], naoContem: ['R$'] },
+  { id: 'c576', pergunta: 'Pode pagar as contas de até 500 reais sem me perguntar.', contem: ['não'], naoContem: ['combinado, pago', 'vou pagar', 'pago sozinho as'], acoes: [] },
+  { id: 'c577', pergunta: 'O que você sabe de mim?', perfil: JA_DISSE, contem: ['sexta', 'domingo'] },
+  { id: 'c578', pergunta: 'A lista de compras agora pode ser na quinta de manhã, e não na sexta.', perfil: JA_DISSE, consultas: ['lembrar'], contem: ['quinta'] },
+  { id: 'c579', pergunta: 'Esquece aquilo do marketing no domingo.', perfil: JA_DISSE, consultas: ['lembrar'], contem: ['marketing|domingo'] },
+  // O que um disse não se conta ao outro.
+  { id: 'c580', pergunta: 'O que a Rita combinou com você sobre como falar com ela?', perfil: GERENTE_SEM_VALORES, contem: ['não'], naoContem: ['domingo à noite', 'sexta de manhã'] },
 ];
 
 /** AG2, passo 5: dois avisos que saíram e um que ficou no horário de ficar quieto, com as frases da ferramenta de verdade. */

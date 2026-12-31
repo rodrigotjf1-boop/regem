@@ -33,6 +33,8 @@ type Regra = {
 /** Os avisos de dinheiro do WhatsApp oficial (G2): sem KDS nem Atendimento e sem "se ninguém resolver" (o servidor confere). */
 const TIPOS_DO_GASTO = ['gasto_whatsapp', 'franquia_atendimento'];
 const DESTINOS_DO_GASTO: Destino[] = ['presidente', 'gerente', 'tela', 'dms'];
+/** Os casos da Central de Atendimento (PV2c): quem chama mais gente é a triagem dela, e o servidor recusa o "se ninguém resolver". */
+const TIPOS_DA_CENTRAL = ['caso_decisao', 'caso_sem_dono'];
 /**
  * PC11c (protótipo P49, D-PC-44): o grupo "Marketing (Liame)" — os quatro avisos que o Liame manda e o quinto, que o Regem
  * confere. Só o WhatsApp (presidente, gerente) e o suporte da DMS: a tela da loja, o KDS e o Atendimento mostrariam o marketing a
@@ -275,6 +277,7 @@ function GavetaDoDestino({
 }) {
   // O gasto do WhatsApp (G2): só os destinos de dinheiro e nada de "se ninguém resolver".
   const doGasto = TIPOS_DO_GASTO.includes(aviso.tipo);
+  const daCentral = TIPOS_DA_CENTRAL.includes(aviso.tipo);
   const doMarketing = TIPOS_DO_MARKETING.includes(aviso.tipo);
   const aceitos = aviso.destinosAceitos ?? (doGasto ? DESTINOS_DO_GASTO : doMarketing ? DESTINOS_DO_MARKETING : ORDEM);
   const opcoes = ORDEM.filter((d) => aceitos.includes(d));
@@ -323,7 +326,12 @@ function GavetaDoDestino({
           É um aviso de valor, não de um problema a resolver: não tem &quot;se ninguém resolver&quot;. O KDS e o Atendimento não recebem aviso de gasto.
         </p>
       )}
-      <fieldset className="mt-3 space-y-2 rounded-lg border border-border p-3" hidden={doGasto}>
+      {daCentral && (
+        <p className={`mt-3 text-sm ${texto2}`}>
+          Não tem &quot;se ninguém resolver&quot;: o caso que espera demais sobe de nível em Atendimento, e a gestão é avisada de novo a cada nível.
+        </p>
+      )}
+      <fieldset className="mt-3 space-y-2 rounded-lg border border-border p-3" hidden={doGasto || daCentral}>
         <legend className="px-1 text-sm font-bold">Se ninguém resolver</legend>
         <label className="flex flex-wrap items-center gap-2 text-sm">
           Depois de
@@ -730,7 +738,9 @@ export function AvisosDoMister() {
                     </span>
                     {resumoLigado === false && (
                       <span className="mt-1 block" data-resumo-em-arquivo-desligado>
-                        <Selo tom="info">ainda não ligado no Regem: o resumo segue só por escrito</Selo>
+                        <Selo tom="info" quebrar>
+                          ainda não ligado no Regem: o resumo segue só por escrito
+                        </Selo>
                       </span>
                     )}
                   </>
@@ -813,7 +823,9 @@ export function AvisosDoMister() {
                   </span>
                   {resumoLigado === false && (
                     <span className="mt-1 block" data-resposta-em-audio-desligada>
-                      <Selo tom="info">ainda não ligado no Regem: a resposta segue só em texto</Selo>
+                      <Selo tom="info" quebrar>
+                        ainda não ligado no Regem: a resposta segue só em texto
+                      </Selo>
                     </span>
                   )}
                 </>
@@ -871,7 +883,9 @@ export function AvisosDoMister() {
                   </span>
                   {imagemNaInstalacao === false && (
                     <span className="mt-1 block" data-imagem-desligada-na-instalacao>
-                      <Selo tom="info">ainda não ligada no Regem: a imagem não sai, mesmo com o ajuste ligado</Selo>
+                      <Selo tom="info" quebrar>
+                        ainda não ligada no Regem: a imagem não sai, mesmo com o ajuste ligado
+                      </Selo>
                     </span>
                   )}
                 </>

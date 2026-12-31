@@ -27,7 +27,8 @@ export function CartaoDoParaVoce({ cartao: c, ocupado, semWhatsapp, aoAgir }: { 
   return (
     <li
       data-cartao={c.id}
-      className={cn('min-w-0 rounded-lg border border-border bg-card p-4', c.obrigatorio && 'border-l-4 border-l-destructive')}
+      tabIndex={-1}
+      className={cn('min-w-0 rounded-lg border border-border bg-card p-4 outline-none focus:ring-2 focus:ring-ring', c.obrigatorio && 'border-l-4 border-l-destructive')}
       aria-labelledby={idDoTitulo}
       aria-busy={ocupado}
     >
@@ -85,7 +86,7 @@ export function CartaoDoParaVoce({ cartao: c, ocupado, semWhatsapp, aoAgir }: { 
             >
               <span>{b.titulo}</span>
               <span className="text-xs font-normal">
-                {b.nivel === 'pin' && '🔒 '}
+                {(b.nivel === 'pin' || b.nivel === 'ao_pin') && '🔒 '}
                 {NIVEL_DO_BOTAO[b.nivel]}
               </span>
             </Button>

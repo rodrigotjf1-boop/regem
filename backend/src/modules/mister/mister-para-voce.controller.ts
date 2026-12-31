@@ -11,6 +11,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterParaVoceService } from './mister-para-voce.service';
+import { MisterQuadroService } from './quadro/quadro.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -24,6 +25,7 @@ export class MisterParaVoceController {
   constructor(
     private readonly paraVoce: MisterParaVoceService,
     private readonly decisao: MisterDecisaoService,
+    private readonly quadro: MisterQuadroService,
   ) {}
 
   @Get()
@@ -32,6 +34,15 @@ export class MisterParaVoceController {
   @RequireModulo('mister')
   listar(@CurrentUser() user: AuthUser, @Query('situacao') situacao?: string, @Query('area') area?: string, @Query('loja') loja?: string, @Query('busca') busca?: string) {
     return this.paraVoce.daTela(user, { situacao, area, loja, busca });
+  }
+
+  /** As áreas da loja. Com `area`, só ela: é o "Tentar de novo" da que não respondeu. */
+  @Get('areas')
+  @CloudOnly()
+  @Roles('presidente', 'gerente')
+  @RequireModulo('mister')
+  areas(@CurrentUser() user: AuthUser, @Query('loja') loja?: string, @Query('area') area?: string) {
+    return this.quadro.daTela(user, { loja, area });
   }
 
   /** Só o número, para o Painel e o menu. */

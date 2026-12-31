@@ -31,6 +31,7 @@ import { MisterRelatoriosConfigService } from './mister-relatorios-config.servic
 import { linhasDasIdeias } from './mister-relatorios.regras';
 import { AgentesService } from '../agentes/agentes.service';
 import { AGENTE_MISTER } from '../agentes/agentes.regras';
+import { MisterPerfilConversaService } from './perfil/perfil.conversa.service';
 
 /** M3c.2: o balão da resposta leva o botão "PDF" só quando cabe no corpo de uma mensagem com botões (1024 na Meta). */
 const CABE_COM_BOTAO = 1000;
@@ -102,6 +103,8 @@ export class MisterAgenteService implements OnModuleInit {
     @Optional() private readonly tela?: MisterTelaService,
     // As contas dos agentes (fase 3). Sem o serviço (os testes de antes), nada conta e nada para.
     @Optional() private readonly agentes?: AgentesService,
+    // PV2b (mig 657): como a pessoa quer ser atendida, e a pergunta no fim da resposta. Sem o serviço, a conversa segue sem isso.
+    @Optional() private readonly perfil?: MisterPerfilConversaService,
   ) {}
 
   /** O Mister está parado para esta pessoa (a loja dela; na empresa inteira, a empresa)? */
@@ -129,13 +132,15 @@ export class MisterAgenteService implements OnModuleInit {
 
   /** As linhas da memória (o que se sabe da empresa e desta pessoa). A leitura que falha não segura a resposta: vai sem ela. */
   private async memoriaDaConversa(escopo: EscopoDoMister): Promise<{ memoria: string[] }> {
-    if (!this.memoria) return { memoria: [] };
+    // O que ela disse por assunto não depende da memória, e nenhum dos dois segura a resposta.
+    const doPerfil = (await this.perfil?.noBloco(escopo).catch(() => [])) ?? [];
+    if (!this.memoria) return { memoria: doPerfil };
     try {
       const m = await this.memoria.paraAConversa(escopo.tenantId, escopo.colaboradorId);
-      return { memoria: linhasDaMemoria(m.empresa, m.pessoa, escopo.nome) };
+      return { memoria: [...linhasDaMemoria(m.empresa, m.pessoa, escopo.nome), ...doPerfil] };
     } catch (e: any) {
       this.logger.warn(`mister: a memória não foi lida, a resposta vai sem ela — ${e?.message ?? e}`);
-      return { memoria: [] };
+      return { memoria: doPerfil };
     }
   }
 
@@ -406,7 +411,11 @@ export class MisterAgenteService implements OnModuleInit {
       // Versão 6, M6d: a sessão com PIN pendente — o link para confirmar, depois da resposta (uma vez por link que vale).
       if (escopo.pinPendente)
         await this.ferramentas.linkDaSessao(escopo, ultima.telefone).catch((e: any) => this.logger.warn(`mister: o link da sessão com PIN não saiu — ${e?.message ?? e}`));
-      await this.fila.concluir(ids, { resposta, trilha, perguntaJunta: pergunta, pegaEm });
+      // PV2b: o assunto dela acabou, e nada ficou em aberto. Só aí o Mister pode perguntar uma coisa sobre o jeito dela.
+      const acabou = !extras && !fim.emAberto && !!saida.texto && !/\?\s*$/.test(saida.texto) && (trilha.ferramentas ?? []).every((f) => f.ok) && !soTextoDeFora(pergunta);
+      const perguntou = acabou ? await this.perfil?.perguntar(agora, ultima.telefone, naTela, guardar) : null;
+      // A pergunta fica junto da resposta: é o que diz à IA a que a pessoa está respondendo depois.
+      await this.fila.concluir(ids, { resposta: perguntou ? `${resposta}\n\n${perguntou}` : resposta, trilha, perguntaJunta: pergunta, pegaEm });
     } catch (e: any) {
       this.logger.error(`mister: a pergunta ${ultima.id} de ${mascarar(ultima.telefone)} não foi respondida — ${e?.message ?? e}`, e?.stack);
       await pararDigitando();
@@ -480,6 +489,8 @@ export class MisterAgenteService implements OnModuleInit {
       abrir: LinkParaAbrir[];
       graficos: PlanoDoGrafico[];
       mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; memoria?: string; documento?: { pdf: Buffer; nome: string } }[];
+      /** Há um cupom, uma nota ou uma lista esperando a pessoa. */
+      emAberto: boolean;
     }
   > {
     // O laço é o de `mister-laco.ts` (o mesmo da avaliação de regressão): aqui as portas são a IA da empresa, com o
@@ -598,6 +609,6 @@ export class MisterAgenteService implements OnModuleInit {
       memoria,
       pergunta,
     );
-    return { ...fim, propostas, anexos, botoes, imagens, links, abrir, graficos, mensagens };
+    return { ...fim, propostas, anexos, botoes, imagens, links, abrir, graficos, mensagens, emAberto: tarefaAberta };
   }
 }

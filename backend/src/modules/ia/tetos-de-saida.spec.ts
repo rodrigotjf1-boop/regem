@@ -43,7 +43,8 @@ describe('o teto de saída das chamadas de IA (ERR-593)', () => {
     const { MAX_TOKENS_DA_LEITURA } = require('../vencimentos/leitura-do-papel');
     const { MAX_TOKENS_DA_FICHA, MAX_TOKENS_DA_SEGUNDA } = require('../vencimentos/leitor/leitura-em-passos');
     const { SAIDA_DA_RESPOSTA } = require('../avaliacoes-resposta/proposta');
-    for (const t of [MAX_TOKENS_DA_FICHA, MAX_TOKENS_DA_SEGUNDA,SAIDA_DO_AVISO_ESCRITO, SAIDA_DO_MENTOR, SAIDA_MAX_TOKENS, MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA, MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA, TETOS.maxTokens, TETOS.maxTokensDaAnalise, CONFERENCIA.maxTokens, SAIDA_DO_RELATORIO.maxTokens, SAIDA_DA_LEITURA_DA_PRE.maxTokens, SAIDA_DO_RESUMO_DA_PRE.maxTokens, MAX_TOKENS_DA_LEITURA, SAIDA_DA_RESPOSTA.maxTokens]) {
+    const { SAIDA_DA_NOITE } = require('../mister/perfil/perfil.noite');
+    for (const t of [SAIDA_DA_NOITE, MAX_TOKENS_DA_FICHA, MAX_TOKENS_DA_SEGUNDA,SAIDA_DO_AVISO_ESCRITO, SAIDA_DO_MENTOR, SAIDA_MAX_TOKENS, MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA, MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA, TETOS.maxTokens, TETOS.maxTokensDaAnalise, CONFERENCIA.maxTokens, SAIDA_DO_RELATORIO.maxTokens, SAIDA_DA_LEITURA_DA_PRE.maxTokens, SAIDA_DO_RESUMO_DA_PRE.maxTokens, MAX_TOKENS_DA_LEITURA, SAIDA_DA_RESPOSTA.maxTokens]) {
       expect(t).toBeGreaterThanOrEqual(MINIMO);
     }
     expect(TETOS.maxTokensDaAnalise).toBeGreaterThan(TETOS.maxTokens);
