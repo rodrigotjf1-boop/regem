@@ -191,6 +191,18 @@ export function contaComoReclamacao(l: LinhaDoCaso, r = oQueAconteceuNoCaso(l)):
   return r.motivo !== null || PODE_SER_RECLAMACAO.has(l.tipo);
 }
 
+/** Os tipos que já dizem que houve um problema, mesmo sem motivo marcado. */
+const TIPO_DE_RECLAMACAO = new Set(['disputa', 'cancelamento_99', 'reembolso_99', 'cancelamento', 'avaliacao', 'erro']);
+
+/**
+ * Para o HISTÓRICO do cliente (31/12/2026): a reclamação com motivo, ou a de um tipo que já é problema. A conversa que ninguém marcou
+ * ("falar com alguém", o chat, o Direct) não entra: dizer que o cliente reclamou sem saber seria pior que contar como outro atendimento.
+ */
+export function reclamacaoDeFato(l: LinhaDoCaso, r = oQueAconteceuNoCaso(l)): boolean {
+  if (r.motivo === 'nao') return false;
+  return r.motivo !== null || TIPO_DE_RECLAMACAO.has(l.tipo);
+}
+
 /**
  * QUANTO CUSTOU (centavos): o que a loja devolveu ou deixou de receber. `estimado` = a plataforma não mandou o valor e
  * conta o pedido inteiro (reembolso da 99 sem o valor). `conhecido` falso = devia custar e não se sabe quanto (item sem
