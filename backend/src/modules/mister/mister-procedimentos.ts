@@ -18,6 +18,7 @@ import { comecouAFiscalizacao, ehAcaoDaFiscalizacao } from './mister-acoes-fisca
 import { comecouACozinha, ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { comecouAManutencao, ehAcaoDaManutencao } from './mister-acoes-manutencao';
 import { comecouOPacote, ehAcaoDoPacote } from './mister-acoes-pacote';
+import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { comecouNosAplicativos, ehAcaoDosAplicativos } from './mister-acoes-aplicativos';
 
 // Versão 6, M6j: as AÇÕES da porta `propor_acao` (`mister-acoes.ts`) também são propostas — de botão, de quem pediu.
@@ -171,6 +172,8 @@ export const TEXTOS_DA_PROPOSTA = {
       ? comecouAManutencao(p)
       : ehAcaoDoPacote(p)
       ? comecouOPacote(p)
+      : ehAcaoDaRetirada(p)
+      ? TEXTOS_DA_RETIRADA.comecou
       : ehAcaoDosAplicativos(p)
       ? comecouNosAplicativos(p)
       : p === 'criar_imagem'

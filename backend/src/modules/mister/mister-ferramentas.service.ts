@@ -274,6 +274,11 @@ interface PortaDasContas {
   atender(nome: FerramentaDasContas, e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta>;
   resumo(e: EscopoDoMister, lojaId: string | null, busca: string): Promise<Record<string, unknown> | null>;
 }
+/** O que o `MisterContratosService` oferece aqui (CX5). */
+interface PortaDosContratos {
+  consultar(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
+  recado(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
+}
 /** O que o `MisterLeitorConsultaService` oferece aqui (LD3): as duas ferramentas e o papel que espera, para o "TRABALHO EM ANDAMENTO". */
 interface PortaDoLeitor {
   atender(nome: FerramentaDoLeitor, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
@@ -788,6 +793,12 @@ export class MisterFerramentasService {
         return this.manutencao ? this.manutencao(e, en, loja) : Promise.resolve(recusa('A manutenção da loja ainda não está disponível neste servidor.'));
       case 'pedir_orcamento_da_manutencao':
         return this.orcamentos ? this.orcamentos(e, en, loja) : Promise.resolve(recusa('A manutenção da loja ainda não está disponível neste servidor.'));
+      case 'contratos_da_loja':
+        return this.contratos ? this.contratos.consultar(e, en, loja) : Promise.resolve(recusa('Os contratos da loja ainda não estão disponíveis neste servidor.'));
+      case 'recado_do_contrato':
+        return this.contratos ? this.contratos.recado(e, en, loja) : Promise.resolve(recusa('Os contratos da loja ainda não estão disponíveis neste servidor.'));
+      case 'previsao_do_caixa':
+        return this.previsao ? this.previsao(e, en) : Promise.resolve(recusa('O caixa dos próximos dias ainda não está disponível neste servidor.'));
       case 'conciliacao_do_periodo':
         return this.conciliacao(e, en, loja);
       case 'contas_a_pagar_e_receber':
@@ -1109,6 +1120,16 @@ export class MisterFerramentasService {
   private orcamentos: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarOrcamentos(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.orcamentos = f;
+  }
+  // Contratos da loja, CX5: a consulta e o recado que a pessoa confere antes de mandar, pelo `MisterContratosService`.
+  private contratos: PortaDosContratos | null = null;
+  registrarContratos(f: PortaDosContratos): void {
+    this.contratos = f;
+  }
+  // O caixa dos próximos 90 dias, CX5: `previsao_do_caixa`, pelo `MisterPrevisaoDoCaixaService`. É da empresa inteira, e só do presidente.
+  private previsao: ((e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarPrevisaoDoCaixa(f: (e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>): void {
+    this.previsao = f;
   }
   // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
   private papeis:

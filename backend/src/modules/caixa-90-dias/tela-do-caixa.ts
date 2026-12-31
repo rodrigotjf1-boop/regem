@@ -6,6 +6,7 @@ import { type DeOnde, type DiaPrevisto, type SaidaPrevista, type SemanaDoCaixa, 
 import { custoEscrito, deOndeVem, faixaDoCaixa, feriadoDaSemana, feriadoDoDia, naSemana, nomeDaSemana, no, porQueAcontece, textosDaOpcao, topoDaSemana, type TextosDaOpcao } from './caixa.textos';
 import type { TaxasDoDinheiro } from './credito';
 import { oQueResolve, prever, type BaseDoCaixa, type ChaveDoEse, type OpcaoDoEse } from './e-se';
+import { DIAS_DA_PROVA, type Prova } from './previsto-e-real';
 import type { SaldoDeHoje } from './saldo-do-caixa';
 import type { DataCombinada } from './saidas-do-caixa';
 
@@ -16,7 +17,7 @@ import type { DataCombinada } from './saidas-do-caixa';
 
 /** De onde veio aquela saída, dito dela. Só a lançada é conta certa: as outras são previsão, e a tela escreve as duas coisas. */
 const DE_ONDE_VEIO: Record<DeOnde, string> = {
-  lancada: 'Em Contas a pagar', recorrente: 'Conta que se repete', agenda: 'Da agenda de impostos', todo_mes: 'Conta de todo mês, pelo último valor', costume: 'Compra de costume',
+  lancada: 'Em Contas a pagar', recorrente: 'Conta que se repete', agenda: 'Da agenda de impostos', todo_mes: 'Conta de todo mês, pelo último valor', contrato: 'Do contrato', costume: 'Compra de costume',
   pedido: 'Pedido que ainda não chegou', orcamento: 'Conserto escolhido', caixa: 'Gasto do caixa, pelo costume',
 };
 export type SaidaNaTela = { chave: string; quando: string; nome: string; centavos: number; previsao: boolean; deOnde: string; mudouDe: string | null };
@@ -45,7 +46,7 @@ function semanaNaTela(s: SemanaDoCaixa, dias: readonly DiaPrevisto[], minimoCent
 
 // ─── O que resolve ─────────────────────────────────────────────────────────────────────
 
-/** Contas e compras que são da loja mudar. O imposto e a folha têm a data da lei; o conserto e o gasto do caixa não têm conta para combinar. */
+/** Contas e compras que são da loja mudar. O imposto e a folha têm a data da lei; o conserto, o contrato e o gasto do caixa não têm conta para combinar. */
 export const MUDA_DE_DIA: readonly DeOnde[] = ['lancada', 'recorrente', 'todo_mes', 'costume', 'pedido'];
 /** Uma data só, de uma saída que se pode combinar. "As duas coisas" se faz uma de cada vez. */
 export const seMuda = (o: OpcaoDoEse): boolean => o.mudancas.length === 1 && MUDA_DE_DIA.includes(o.mudancas[0].alvo.deOnde);
@@ -118,6 +119,34 @@ export function saldoNaMensagem({ de, em, saldos }: Pick<SaldoDeHoje, 'de' | 'em
   if (!em) return 'pelo saldo de hoje';
   if (de === 'digitado') return `pelo saldo dito ${no(em)}`;
   return saldos.length > 1 ? `pelos extratos do banco, o mais antigo de ${diaEscrito(em)}` : `pelo extrato de ${diaEscrito(em)}`;
+}
+
+// ─── A prova: o que a conta disse e o que o extrato mostrou ───────────────────────────────────
+
+type SaldoDito = { quando: string; centavos: number };
+export type ProvaNaTela = {
+  completas: number; acertaramODia: number;
+  /** Nulos: nenhum dia guardado apareceu no extrato ainda. */
+  faixa: Faixa | null; disse: SaldoDito | null; mostrou: SaldoDito | null; erroMedioCentavos: number | null;
+  placar: string | null; dica: string;
+};
+/** A previsão de cada dia é guardada e não muda mais. Aqui ela é comparada como foi feita: o erro aparece como erro. */
+export function provaNaTela({ ultima: u, completas, acertaramODia }: Prova): ProvaNaTela {
+  const contas = { completas, acertaramODia };
+  if (!u)
+    return { ...contas, faixa: null, disse: null, mostrou: null, erroMedioCentavos: null, placar: null, dica: 'Eu guardo o que a conta diz em cada dia. Quando o extrato mostrar esses mesmos dias, digo aqui se ela acertou.' };
+  const dias = plural(u.errouEmDias, 'dia', 'dias');
+  const feita = `A conta de ${diaEscrito(u.feitaEm)}`;
+  const faixa: Faixa = !u.completa
+    ? { tom: 'atencao', titulo: `O extrato já mostrou ${u.dias.length} dos ${DIAS_DA_PROVA} dias.`, texto: `${feita} vai até ${diaEscrito(u.ate)}. Até aqui, ${u.errouEmDias ? `o dia do menor saldo foi outro, com ${dias} de diferença` : 'o dia do menor saldo é o que ela disse'}.` }
+    : u.errouEmDias
+      ? { tom: 'atencao', titulo: `O menor saldo caiu em outro dia, com ${dias} de diferença.`, texto: `${feita} já fechou os ${DIAS_DA_PROVA} dias.` }
+      : { tom: 'ok', titulo: 'O menor saldo caiu no dia que eu disse.', texto: `${feita} já fechou os ${DIAS_DA_PROVA} dias.` };
+  return {
+    ...contas, faixa, disse: { quando: no(u.previsto.dia), centavos: u.previsto.centavos }, mostrou: { quando: no(u.real.dia), centavos: u.real.centavos }, erroMedioCentavos: u.erroMedioCentavos,
+    placar: completas > 1 ? `Das ${completas} previsões que já fecharam ${DIAS_DA_PROVA} dias, ${acertaramODia || 'nenhuma'} ${acertaramODia > 1 ? 'acertaram' : 'acertou'} o dia do menor saldo.` : null,
+    dica: 'O menor saldo, dos dias que o extrato já mostrou. O dia que falta no extrato não conta como acerto nem como erro.',
+  };
 }
 
 export type CombinadaNaTela = { id: string; nome: string; texto: string };

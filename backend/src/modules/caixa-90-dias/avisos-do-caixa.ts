@@ -42,6 +42,10 @@ export function avisosDoQueEntra(e: Omit<LidoDoQueEntra, 'formas' | 'repasses' |
   ];
 }
 
+/** O contrato que cobra todo mês, sem conta lançada, e de que falta o valor ou o dia. */
+export const avisosDosContratos = (L: readonly string[]): string[] =>
+  L.length ? [`Sem o valor ou o dia de pagar, e fora da conta: ${nomes(L)}. Complete em Vencimentos › Contratos.`] : [];
+
 export function avisosDoQueSai(f: FicouFora & { semVencimento: readonly string[] }): string[] {
   const { quantas, centavos } = f.aConferir;
   return [

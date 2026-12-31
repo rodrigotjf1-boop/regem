@@ -110,6 +110,8 @@ export const ACAO_PIN_ERRADO_NA_FISCALIZACAO = 'so_presidente_fiscalizacao_pin_e
 export const ACAO_PIN_ERRADO_NOS_APLICATIVOS = 'aplicativos_pin_errado';
 /** E ao mandar uma campanha ou mudar o teto do mês delas (mig 650). */
 export const ACAO_PIN_ERRADO_NA_CAMPANHA = 'campanha_pin_errado';
+/** E ao mandar ao advogado a pasta de um contrato (mig 660). Só o presidente lê, como o resto da pasta. */
+export const ACAO_PIN_ERRADO_NOS_CONTRATOS = 'so_presidente_contrato_pin_errado';
 
 /**
  * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA nas últimas 24 horas, somando todo lugar em que ela digita o PIN de
@@ -127,7 +129,7 @@ export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: 
                       ${ACAO_PIN_ERRADO_NOS_DADOS}, ${ACAO_PIN_ERRADO_NA_COMPRA}, ${ACAO_PIN_ERRADO_NOS_PRAZOS},
                       ${ACAO_PIN_ERRADO_NO_PACOTE}, ${ACAO_PIN_ERRADO_NO_PRECO}, ${ACAO_PIN_ERRADO_NOS_ALIMENTOS}, ${ACAO_PIN_ERRADO_NA_SAUDE},
                       ${ACAO_PIN_ERRADO_NA_AVALIACAO}, ${ACAO_PIN_ERRADO_NA_FISCALIZACAO}, ${ACAO_PIN_ERRADO_NOS_APLICATIVOS},
-                      ${ACAO_PIN_ERRADO_NA_CAMPANHA})`),
+                      ${ACAO_PIN_ERRADO_NA_CAMPANHA}, ${ACAO_PIN_ERRADO_NOS_CONTRATOS})`),
   );
   return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
 }

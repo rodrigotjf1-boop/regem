@@ -270,7 +270,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'bebida_internet', 'campanha_pin',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'bebida_internet', 'campanha_pin', 'contrato_loja_pin',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'manutencao_config', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
@@ -320,6 +320,8 @@ const OUTROS: LinhaDoMapa[] = [
   ...fica('outros', 'A clínica que faz os exames da equipe.', 'sst_clinica'),
   ...fica('outros', 'O caixa da empresa, só do dono: o saldo que ele digitou, a compra que mudou de dia, a proposta do banco e o que é cada retirada dos sócios.',
     'caixa_dias_ajuste', 'caixa_dias_saldo', 'caixa_dias_data', 'caixa_dias_proposta', 'caixa_dias_retirada'),
+  ...fica('outros', 'O contrato da loja, com o dono do imóvel, a seguradora ou a operadora, o que se escreveu a ele e a pasta que foi ao advogado: é com isto que a loja prova o que combinou.',
+    'contrato_loja', 'contrato_loja_reajuste', 'contrato_loja_queda', 'contrato_loja_recado', 'contrato_loja_pasta', 'contrato_loja_evento', 'contrato_loja_ajuste'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];

@@ -745,32 +745,39 @@ export class LeitorService {
           select coalesce(c.id, p.id) as id from vencimento_papel p left join vencimento_ficha f on f.papel_id = p.id
             left join vencimento_papel c on c.id = f.aditivo_de and c.tenant_id = p.tenant_id and c.apagado_em is null
            where p.id = ${papelId}::uuid and p.tenant_id = ${user.tenantId}::uuid)
-        select p.id::text as id, p.nome, p.vence_em::text as "venceEm", p.folga_dias as "folgaDias", p.arquivo_sha256 as sha256,
-               f.papel_id is not null as "temFicha", f.paginas, coalesce(f.pede_por, '{}') as "pedePor", coalesce(f.conferidas, '[]'::jsonb) as conferidas,
-               ${sqlEncerramento} as encerrado, p.substituido_em is not null as renovado, ${VERSAO_LIDA} as "versaoLida", ${COLUNAS_DA_FICHA}
+        select ${COLUNAS_DO_CONJUNTO}
           from (select id from raiz union all select fa.papel_id from vencimento_ficha fa join raiz on fa.aditivo_de = raiz.id) c
           join vencimento_papel p on p.id = c.id left join vencimento_ficha f on f.papel_id = p.id
          where p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null ${sqlQuemVe(user)}
          order by (p.id = (select id from raiz)) desc, p.criado_em desc, p.id desc
          limit ${MAX_DO_CONJUNTO}`),
-    ).map(
-      (l): PapelLidoDoConjunto => ({
-        ...fichaGuardada(l, datasGuardadas(l.datas)),
-        id: l.id,
-        nome: String(l.nome),
-        venceEm: l.venceEm ?? null,
-        folgaDias: Number(l.folgaDias) || 0,
-        pedePor: l.pedePor ?? [],
-        temFicha: !!l.temFicha,
-        conferidas: Array.isArray(l.conferidas) ? l.conferidas : [],
-        encerrado: encerramentoNaTela(l.encerrado, hoje),
-        renovado: !!l.renovado,
-        paginas: l.paginas ?? null,
-        sha256: l.sha256 ?? null,
-        versaoLida: String(l.versaoLida),
-      }),
-    );
+    ).map((l) => doConjunto(l, hoje));
     return contrato ? [contrato, ...aditivos.reverse()] : [];
+  }
+
+  /**
+   * O conjunto de vários contratos de uma vez, pelo id de cada contrato (nunca o do aditivo): a lista dos contratos da loja lê todos juntos. O que a
+   * pessoa não vê não vem, como em `conjunto`.
+   */
+  async conjuntos(user: AuthUser, contratos: readonly string[], hoje: string, tx?: any): Promise<Map<string, PapelLidoDoConjunto[]>> {
+    const de = new Map<string, PapelLidoDoConjunto[]>();
+    if (!contratos.length) return de;
+    const lidos = linhas(
+      await (tx ?? this.db).execute(sql`
+        with raiz as (select p.id from vencimento_papel p where p.id = any(${`{${contratos.join(',')}}`}::uuid[]) and p.tenant_id = ${user.tenantId}::uuid)
+        select c.raiz::text as raiz, ${COLUNAS_DO_CONJUNTO}
+          from (select id as raiz, id from raiz union all select raiz.id, fa.papel_id from vencimento_ficha fa join raiz on fa.aditivo_de = raiz.id) c
+          join vencimento_papel p on p.id = c.id left join vencimento_ficha f on f.papel_id = p.id
+         where p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null ${sqlQuemVe(user)}
+         order by c.raiz, (p.id = c.raiz) desc, p.criado_em desc, p.id desc`),
+    );
+    for (const l of lidos) de.set(l.raiz, [...(de.get(l.raiz) ?? []), doConjunto(l, hoje)]);
+    for (const [raiz, [contrato, ...aditivos]] of de) {
+      // O contrato que a pessoa não vê não aparece pelos aditivos dele.
+      if (contrato.id !== raiz) de.delete(raiz);
+      else de.set(raiz, [contrato, ...aditivos.slice(0, MAX_DO_CONJUNTO - 1).reverse()]);
+    }
+    return de;
   }
 
   /** O contrato travado e conferido de novo: renovado ou apagado no meio, o aditivo não entra. A data nova encerra o "Estou resolvendo" dele. */
@@ -1299,6 +1306,26 @@ const fichaGuardada = (l: any, datas: DataDoPapel[]): FichaGuardada => ({
   paginasLidas: l.paginasLidas ?? null,
   suspeito: !!l.suspeito,
   datas,
+});
+
+/** As colunas de um papel do conjunto: o papel (`p`) e a ficha dele (`f`). */
+const COLUNAS_DO_CONJUNTO = sql`p.id::text as id, p.nome, p.vence_em::text as "venceEm", p.folga_dias as "folgaDias", p.arquivo_sha256 as sha256,
+               f.papel_id is not null as "temFicha", f.paginas, coalesce(f.pede_por, '{}') as "pedePor", coalesce(f.conferidas, '[]'::jsonb) as conferidas,
+               ${sqlEncerramento} as encerrado, p.substituido_em is not null as renovado, ${VERSAO_LIDA} as "versaoLida", ${COLUNAS_DA_FICHA}`;
+const doConjunto = (l: any, hoje: string): PapelLidoDoConjunto => ({
+  ...fichaGuardada(l, datasGuardadas(l.datas)),
+  id: l.id,
+  nome: String(l.nome),
+  venceEm: l.venceEm ?? null,
+  folgaDias: Number(l.folgaDias) || 0,
+  pedePor: l.pedePor ?? [],
+  temFicha: !!l.temFicha,
+  conferidas: Array.isArray(l.conferidas) ? l.conferidas : [],
+  encerrado: encerramentoNaTela(l.encerrado, hoje),
+  renovado: !!l.renovado,
+  paginas: l.paginas ?? null,
+  sha256: l.sha256 ?? null,
+  versaoLida: String(l.versaoLida),
 });
 
 /** As datas como estão gravadas, com o último dia seguro de cada uma. */

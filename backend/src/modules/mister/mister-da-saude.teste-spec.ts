@@ -199,7 +199,7 @@ export class MisterDaSaude {
   }
 
   /** O que o Mister disse enquanto `fazer` corria, até acabar o que começou. */
-  private async dizendo(roteiro: Passo[], fazer: () => Promise<unknown>): Promise<Dita[]> {
+  protected async dizendo(roteiro: Passo[], fazer: () => Promise<unknown>): Promise<Dita[]> {
     const de0 = this.ditas.length;
     this.roteiro = [...roteiro];
     await fazer();

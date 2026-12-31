@@ -16,8 +16,9 @@
 import { comALojaEscolhida, umaLinha } from './comum.mjs';
 import { ligarServidor, servidor as contasDaLoja } from './contas-simuladas.mjs';
 import {
-  AGORA, AJUSTES, APOIO, CENTRO, DINHEIRO, emMilhoes, GERENTE, LEMBRETE, LER, ligarOCaixa, MUDAR, PRESIDENTE, PROPOR, R, RETIRADA, SALDO, SALVAR, servidor, TIRAR,
+  AGORA, AJUSTES, APOIO, CENTRO, DINHEIRO, emMilhoes, GERENTE, LEMBRETE, LER, ligarOCaixa, MUDAR, PRESIDENTE, PREVISAO, PROPOR, R, RETIRADA, SALDO, SALVAR, servidor, TIRAR,
 } from './caixa-dos-dias-simulada.mjs';
+import { envios as enviosDosContratos, MANDAR as MANDAR_RECADO, PIN, RECADO, servidor as comOsContratos } from './contratos-da-loja-simulada.mjs';
 import { alerta, ate, avisou, botao, chega, conferencias, focoEm, igual, painel, relogioEm, semAcento, semAvisos, sumiu, valoresPartidos } from './medidas.mjs';
 
 const TITULO = 'caixa-dos-proximos-dias';
@@ -120,7 +121,8 @@ export default async function roteiroCaixaDosDias({ nav, base, ok, foto, largura
   const DO_BANCO = { 'De quem é': 'Banco Exemplo', 'Quanto emprestam': '3000000', 'Juro por mês, em %': '2,3', 'Em quantas vezes': '12', Seguro: '000', Tarifa: '000' };
 
   // ── em cada largura, cada peça aberta ────────────────────────────────────────────────────────────────────────
-  for (const w of larguras) {
+  // 1024 também no modo rápido: é a primeira largura com o menu do lado, e a que deixa menos espaço para a lista.
+  for (const w of new Set([...larguras, 1024])) {
     const tirar = async (page, nome, altura) => {
       if (!LARGURAS_DA_FOTO.includes(w)) return;
       if (altura) await page.setViewportSize({ width: w, height: altura });
@@ -134,7 +136,7 @@ export default async function roteiroCaixaDosDias({ nav, base, ok, foto, largura
       const { page, bloco } = t;
       await mostra(
         bloco,
-        [C.conta.faixa.titulo, C.conta.faixa.texto, C.saldo.texto, 'R$ 28.140,00', ...C.avisos, 'O que resolve', CARNE.nome, CARNE.frase, 'Por que acontece', ...C.conta.porque, 'Semana a semana', 'Retiradas dos sócios', DO_RENATO.texto, 'A reserva de dezembro', R.apoio.reserva.linhas[0].falta],
+        [C.conta.faixa.titulo, C.conta.faixa.texto, C.saldo.texto, 'R$ 28.140,00', ...C.avisos, 'O que resolve', CARNE.nome, CARNE.frase, 'Por que acontece', ...C.conta.porque, 'Semana a semana', 'Retiradas dos sócios', DO_RENATO.texto, 'A reserva de dezembro', R.apoio.reserva.linhas[0].falta, 'Esta conta tem acertado?', R['previsao · o mês inteiro'].faixa.titulo],
         `${w}: o caixa inteiro, com as frases do servidor`,
       );
       await conferir(page, `${w}: o caixa`, bloco, 'main');
@@ -316,7 +318,25 @@ export default async function roteiroCaixaDosDias({ nav, base, ok, foto, largura
     await fim(t, 'mudar a data');
   }
 
-  // O recado: a pessoa copia, ou abre a conversa dela com o texto escrito. Nada sai daqui.
+  // A prova: o que a conta disse contra o que o extrato mostrou. Sem nada para comparar, diz isso; e a falha dela não tira o caixa.
+  {
+    const S = servidor({ previsao: 'previsao' });
+    const t = await abrir(W, { S });
+    const { page, bloco } = t;
+    const prova = bloco.getByRole('region', { name: 'Esta conta tem acertado?', exact: true });
+    await mostra(prova, [R.previsao.dica], 'a prova: ainda sem nada para comparar');
+    ok(!(await prova.getByText('Eu disse', { exact: true }).count()), 'a prova: sem comparação, nenhum número');
+    S.previsao = 'previsao · pela metade';
+    await page.reload();
+    const meio = R['previsao · pela metade'];
+    await mostra(prova, [meio.faixa.titulo, meio.faixa.texto, 'Eu disse', meio.disse.quando, 'O extrato mostrou', meio.mostrou.quando, 'em média, para mais ou para menos'], 'a prova: o mês pela metade');
+    S.falhas[PREVISAO] = 1;
+    await page.reload();
+    await mostra(bloco, [C.conta.faixa.titulo, 'Não consegui conferir as previsões guardadas agora.'], 'a prova que falhou: o caixa continua na tela');
+    await fim(t, 'a prova');
+  }
+
+  // O recado: a pessoa copia, ou abre a conversa dela com o texto escrito. Nada sai daqui: os contratos, que mandam pelo Regem, estão desligados.
   {
     const S = servidor();
     const t = await abrir(W, { S });
@@ -341,6 +361,26 @@ export default async function roteiroCaixaDosDias({ nav, base, ok, foto, largura
     await aba.close();
     ok(!S.envios.length, 'o recado: nada vai ao servidor');
     await fim(t, 'o recado');
+  }
+
+  // O mesmo recado com os contratos ligados: o Regem manda, com "enviar", o número e o PIN. A data do caixa é a pessoa que muda, quando o fornecedor disser que sim.
+  {
+    const contratos = comOsContratos();
+    const t = await abrir(W, { S: servidor({ contratos, desconhecidos: contratos.desconhecidos }) });
+    const { page, bloco, S } = t;
+    const g = await pelo(bloco, `Ver: ${CARNE.nome}`, CARNE.nome);
+    const { previa, texto } = RECADO('compra');
+    const d = await pelo(g, 'Escrever ao fornecedor', 'Pedir outra data de entrega');
+    await mostra(d, [previa.mensagens[0].fornecedor.nome, previa.mensagens[0].onde, `Para mandar, digite ${previa.frase}`], 'o recado pelo Regem: para quem vai, e a frase');
+    ok((await d.getByLabel('Pode mudar antes de mandar', { exact: true }).inputValue()) === texto, 'o recado pelo Regem: o texto do servidor');
+    await medida(page, d, 'o recado pelo Regem', g, false);
+    await d.getByLabel(/^Para mandar, digite/).fill(previa.frase);
+    await d.getByLabel('Digite o seu PIN de aprovação', { exact: true }).fill(PIN);
+    await botao(d, 'Mandar').click();
+    ok(await avisou(page, 'Mandado. Quando o fornecedor disser que sim, mude a data no caixa.'), 'o recado pelo Regem: mandado, e diz o que fazer depois');
+    ok((await sumiu(d)) && (await g.isVisible()), 'o recado pelo Regem: volta para a saída');
+    ok(enviosDosContratos(contratos, MANDAR_RECADO).length === 1 && !S.envios.length, 'o recado pelo Regem: um envio só, e o caixa não muda nada sozinho');
+    await fim(t, 'o recado pelo Regem');
   }
 
   // As retiradas: a do sócio de fora, a de quem está usando, e a que outra pessoa já disse.

@@ -29,6 +29,33 @@
   Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
   O atendente explica o aviso a quem perguntar (instruções `.f107`: rodar a avaliação depois do deploy).
   A mig 665 (só nuvem) já está aplicada e ficou sem uso.
+
+- **Contratos da loja, recados e pasta do advogado, e o caixa pela conversa: as fases CX3, CX4 e CX5 do Caixa dos próximos dias (31/12; mig 660, só nuvem) — depois do `.exe`
+  1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `CONTRATOS_DA_LOJA=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No
+  servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as oito
+  tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 660 na nuvem. A conferência dela devolve 11 linhas, todas com `ok = true`.
+  Com ela ligada, Vencimentos ganha a parte **Contratos**: o aluguel, o seguro, a internet, a segurança, o que é emprestado, a marca e a proposta de exclusividade, cada um com a
+  data que ainda dá para decidir. O aluguel avisa com 18, 13 e 12 meses, porque depois disso o direito de renovar PODE ter passado: a tela diz para perguntar ao advogado, e nunca
+  dá parecer. O contrato que já estava guardado em Vencimentos aparece ali sozinho. A data que o Regem leu do papel só vale depois de a pessoa conferir, com o trecho ao lado; sem
+  data, o contrato aparece como "Falta um papel", nunca como "em dia". O gerente vê só a internet, os serviços e o que é emprestado da loja dele, sem valor nenhum.
+  **O boleto do aluguel** se confere contra o índice do contrato, que a pessoa digita com o mês e de onde tirou: o Regem não busca índice na internet nem usa outro no lugar.
+  **Os recados** (o boleto errado, o desconto das quedas da internet, a carta de saída, o certificado da segurança, a devolução do que é emprestado) saem pelo mesmo caminho das
+  Compras prontas, uma vez só, com "enviar" e o número, para o contato de Cadastros › Fornecedores; a carta de saída, a primeira mensagem a um contato e o contato que mudou pedem
+  também o PIN de aprovação. Sem contato, o texto se copia. No **caixa**, o recado
+  "Escrever ao fornecedor" também sai por ali, e o aluguel, o seguro e os serviços guardados entram na conta dos 90 dias, uma vez só, mesmo com a conta já lançada.
+  **A pasta do advogado** vai por um link com código, só com "enviar", a quantidade e o PIN, e o que falta aparece com o motivo. Exame, atestado e papel de sócio não entram.
+  **O caixa** ganha também o quadro "Esta conta tem acertado?" (este, com `CAIXA_90_DIAS=1`): o que a conta disse há 30 dias contra o que o extrato mostrou.
+  **No Mister:** dois avisos novos, ligados de fábrica e que dá para desligar em Mister › Avisos e relatórios: "Aluguel: o prazo da renovação" (só ao presidente) e "Contratos: a
+  data que chega" (ao presidente e, do que é dele, ao gerente da loja). Pela conversa, o presidente pergunta dos contratos, do caixa, do limite, de um empréstimo e das retiradas,
+  diz o que foi uma retirada com um toque e manda o recado de um contrato com "enviar" e o número. Ele não assina, não renova, não pega empréstimo e não paga.
+  **Para começar:** (1) guardar o aluguel e o seguro, e conferir as datas em "O que pede você"; (2) para o Regem mandar os recados, `COMPRAS_PRONTAS=1` e o e-mail ou o WhatsApp de
+  cada empresa em Cadastros › Fornecedores; (3) para a pasta ir pelo Regem, `PACOTE_DO_CONTADOR=1` e o advogado com e-mail E WhatsApp em Vencimentos › Caixas do governo › Ajustes;
+  sem isso, ela só se baixa; (4) o PIN de aprovação do presidente; (5) para o papel ser lido da foto, `LEITOR_DE_PAPEIS=1`; (6) no Console, depois do deploy, rodar a avaliação do
+  Mister (20 perguntas novas, c510 a c529). Cada área funciona sem a outra: sem `CAIXA_90_DIAS`, os contratos avisam do mesmo jeito; sem `CONTRATOS_DA_LOJA`, o caixa é o de antes.
+  **Com a chave desligada, nada muda.** Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo. O Mister passa a ler um pouco mais em cada conversa só com as chaves
+  ligadas (cerca de 8 mil letras com as duas).
+
 - **A retirada avisada, o botão da conversa no pedido, o perfil Execução em Delivery › WhatsApp e as sangrias no turno (31/12; sem migration) — depois
   do `.exe` 1.30.26; o atendente e as telas na nuvem valem com o deploy do merge; na loja com servidor, o cartão da Retirada, os botões e o turno
   pedem o `.zip`.** Só código de `backend/src` e telas: nada em `backend/edge/`, então o `.exe` não precisa mudar por isto.

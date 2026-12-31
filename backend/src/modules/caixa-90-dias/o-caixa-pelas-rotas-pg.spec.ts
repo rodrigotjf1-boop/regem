@@ -144,10 +144,16 @@ const codigo = (f: () => unknown): Promise<string | null> => Promise.resolve().t
       const carne = antes.conta.opcoes.find((o: any) => o.chave === 'compra-1');
       expect([carne.telefone, carne.recado]).toEqual(['551130000001', expect.stringContaining('dá para entregar na quinta, 11/02')]);
       expect(antes.conta.opcoes.find((o: any) => o.chave === 'cartao')).toMatchObject({ telefone: null, recado: null });
+      // A mesma compra, com o mesmo texto, é a que os contratos escrevem pelo envio numerado; a que já não vale não vem, e ela é só do presidente.
+      const { compraDeOutroDia } = { compraDeOutroDia: (quem: any, chave: any) => (porta as any).caixa.compraDeOutroDia(quem, chave) };
+      const [forn] = await q(`select id::text as id from fornecedor where tenant_id = $1 and nome = 'Carne'`, [e.t]);
+      expect(await compraDeOutroDia(e.paulo, 'compra-1')).toEqual({ nome: 'Carne', fornecedorId: forn.id, lojaId: e.centro, chave: carne.mudanca.chave, para: carne.mudanca.para, texto: carne.recado });
+      expect(await codigo(() => compraDeOutroDia({ ...e.paulo, categoria: 'gerente' }, 'compra-1'))).toBe('SO_PRESIDENTE');
       await porta.mudarData(e.paulo, mudancaDe(antes, 'compra-1'));
       // Resolvido, não sobra saída para oferecer: a retirada se muda antes dela, ou não precisa mais.
       const depois = await lido(e.paulo);
       expect(depois.conta).toMatchObject({ faixa: { tom: 'ok' }, opcoes: [] });
+      expect(await compraDeOutroDia(e.paulo, 'compra-1')).toBeNull();
       const [so] = depois.combinadas;
       await porta.desfazerData(e.paulo, so.id);
       await porta.mudarData(e.paulo, mudancaDe(await lido(e.paulo), 'retirada'));

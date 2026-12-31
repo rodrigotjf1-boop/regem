@@ -221,6 +221,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'obrigacao_pedido',
       // Caixa dos próximos dias, CX2 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAIXA_90_DIAS`.
       'caixa_dias',
+      // Contratos da loja, CX5 (31/12): nenhum é obrigatório; a tela só os mostra com `CONTRATOS_DA_LOJA`.
+      'aluguel_prazo',
+      'contrato_data',
       // Campanhas com teto, CV1 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAMPANHAS_COM_TETO`.
       'campanhas_teto',
       // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.

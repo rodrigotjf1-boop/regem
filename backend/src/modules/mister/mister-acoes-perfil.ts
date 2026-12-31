@@ -10,6 +10,7 @@ import { ehAcaoDoGoverno, TEXTOS_DO_GOVERNO_NO_MISTER } from './mister-acoes-gov
 import { ehAcaoDoPacote, ehDoEnvio, podeNoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { ehAcaoDosPrazos, soDoPresidenteNosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER } from './mister-acoes-prazos';
 import { ehAcaoDaConciliacao, TEXTOS_DA_CONCILIACAO_NO_MISTER } from './mister-acoes-recebiveis';
+import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { ehAcaoDoAcidente, QUEM_CUIDA_DA_SAUDE, TEXTOS_DA_SAUDE_NO_MISTER, veASaude } from './mister-acoes-saude';
 import { MOTIVO_DO_PIN, motivoDoPerfil, type MotivoDaFerramenta } from './mister-motivo';
 
@@ -126,6 +127,11 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
     if (e.nivel !== 'presidente') return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };
     // O pedido mostra o valor: espera o PIN da sessão.
     if (!e.verValores) return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.pinDaSessao, motivo: MOTIVO_DO_PIN };
+  }
+  // A retirada de um sócio (CX5): só do presidente da empresa inteira, com o PIN da sessão, que a mensagem mostra o valor.
+  if (ehAcaoDaRetirada(acao)) {
+    if (e.nivel !== 'presidente' || e.presa) return { erro: TEXTOS_DA_RETIRADA.soPresidente, motivo: motivoDoPerfil('o presidente') };
+    if (!e.verValores) return { erro: TEXTOS_DA_RETIRADA.pedeOPin, motivo: MOTIVO_DO_PIN };
   }
   if (def.soPresidente && e.nivel !== 'presidente') return { erro: TEXTOS_DAS_ACOES.dadoSoPresidente, motivo: motivoDoPerfil('o presidente') };
   if (def.soPresidente && e.presa) return { erro: TEXTOS_DAS_ACOES.dadoEmpresaInteira, motivo: motivoDoPerfil('o presidente da empresa inteira') };

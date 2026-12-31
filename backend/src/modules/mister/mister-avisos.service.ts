@@ -166,10 +166,13 @@ import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
 import { CaixaParaAvisarService } from '../caixa-90-dias/caixa-para-avisar.service';
+import { ContratosParaAvisarService } from '../contratos-da-loja/contratos-para-avisar.service';
 import { caixaPodeIrA, TIPOS_DO_CAIXA } from './mister-avisos-caixa';
 import { botoesDoCaso, ehAvisoDaCentral, TIPOS_DA_CENTRAL } from './mister-avisos-da-central';
 import { MisterCentralService } from './mister-central.service';
 import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
+import { contratoPodeIrA, semOsDoContrato, TIPOS_DOS_CONTRATOS } from './mister-avisos-contratos';
+import { situacoesDosContratosNaVolta } from './mister-avisos-contratos.leitura';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
 import { TEXTOS_DO_PAPEL } from './mister-leitor';
@@ -479,6 +482,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly dosAplicativos?: MisterAplicativosAvisosService,
     // Uma voz só (PV2c): os casos da Central de Atendimento. Sem ele, ou sem a empresa ligar, nada.
     @Optional() private readonly daCentral?: MisterCentralService,
+    // Contratos da loja (CX5): as datas, o certificado, o boleto do reajuste e o recado sem resposta. Sem ele, ou desligado, nada.
+    @Optional() private readonly dosContratos?: ContratosParaAvisarService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -683,6 +688,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
     // Caixa dos próximos dias (CX2): o saldo do banco é só do presidente, com o nível de agora.
     if (!caixaPodeIrA(a, v!.nivel)) return false;
+    // Contratos da loja (CX5): o aluguel, o seguro e o que tem valor, também; o resto, o gerente da loja lê.
+    if (!contratoPodeIrA(a, v!.nivel)) return false;
     // Campanhas com teto (CV1): o teto, também.
     if (!campanhasPodeIrA(a, v!.nivel)) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
@@ -1208,7 +1215,10 @@ export class MisterAvisosService implements OnModuleInit {
     );
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
-    fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    //      O aluguel e o seguro que já são um contrato com a data conferida falam por lá (CX5; protótipo `regem-caixa-e-contratos.html`, CX-11), e o
+    //      aviso do papel se cala. Só com `CONTRATOS_DA_LOJA` ligada; a leitura que falha não fecha o que está aberto.
+    const dosContratos = await situacoesDosContratosNaVolta(this.db, this.dosContratos, (t, tipo) => this.comOAvisoLigado(t, tipo), soEmpresas, agora);
+    fora.push(...dosContratos.situacoes, ...semOsDoContrato(await this.vencimentosNasSituacoes(so, agora), dosContratos.falam));
     // 18a) Quando o fiscal chega (QF1 e QF2; protótipo `regem-quando-o-fiscal-chega.html`): a visita aberta na loja, a decisão que não chegou e, sem o leitor, o papel que
     //      espera o presidente. Só com `FISCALIZACAO` ligada; o último dia seguro do papel é o aviso acima.
     fora.push(...(await situacoesDaFiscalizacao(this.db, so, agora)));
@@ -2703,6 +2713,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DOS_APLICATIVOS,
         // Caixa dos próximos dias (CX2): também — o saldo do banco é só dele.
         ...TIPOS_DO_CAIXA,
+        // Contratos da loja (CX5): também — o aluguel e o seguro são só dele.
+        ...TIPOS_DOS_CONTRATOS,
         // Campanhas com teto (CV1): também — o teto é só dele.
         ...TIPOS_DAS_CAMPANHAS,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
@@ -2849,6 +2861,7 @@ export class MisterAvisosService implements OnModuleInit {
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       caixaPodeIrA(a, l.nivel) &&
+      contratoPodeIrA(a, l.nivel) &&
       campanhasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);

@@ -91,6 +91,8 @@ import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { MisterDadosService } from './mister-dados.service';
 import { MisterManutencaoAvisosService } from './mister-manutencao-avisos.service';
+import { MisterContratosService } from './mister-contratos.service';
+import { MisterPrevisaoDoCaixaService } from './mister-previsao-do-caixa.service';
 import { MisterAplicativosService } from './mister-aplicativos.service';
 import { MisterAplicativosAvisosService } from './mister-aplicativos-avisos.service';
 import { MisterAplicativosToquesService } from './mister-aplicativos-toques.service';
@@ -116,6 +118,7 @@ import { MisterSaudeFotoService } from './mister-saude-foto.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { Caixa90DiasModule } from '../caixa-90-dias/caixa-90-dias.module';
+import { ContratosDaLojaModule } from '../contratos-da-loja/contratos-da-loja.module';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
 import { ComprasProntasModule } from '../compras-prontas/compras-prontas.module';
 import { LucroDoPratoModule } from '../lucro-do-prato/lucro-do-prato.module';
@@ -182,6 +185,8 @@ import { MisterModule } from './mister.module';
     AgendaObrigacoesModule,
     // Caixa dos próximos dias, fase CX2: o aperto que vem, o juro do limite e o Registrato, pela mesma conta da tela. Só lê.
     Caixa90DiasModule,
+    // Contratos da loja, fase CX5: os avisos das datas, a consulta e o recado com "enviar" e o número, pelos MESMOS serviços da tela. Só da nuvem, como este.
+    ContratosDaLojaModule,
     // Manutenção preventiva, fase M1: o que chegou à hora, pela mesma conta da tela. A área é dos dois lados; quem avisa é só daqui (V42).
     ManutencaoModule,
     // Compras e fornecedores, fase F5: a consulta, a mensagem ao fornecedor e os avisos, pelos MESMOS serviços das telas. Só da nuvem, como este.
@@ -309,6 +314,10 @@ import { MisterModule } from './mister.module';
     MisterManutencaoService,
     // E o pedido de orçamento: a mensagem mostrada, o "enviar" digitado e o que deu.
     MisterOrcamentosService,
+    // Contratos da loja, fase CX5: a consulta, o recado mostrado, o "enviar" digitado e o que deu. O módulo da área é só da nuvem e é achado na hora.
+    MisterContratosService,
+    // Caixa dos próximos dias, fase CX5: a consulta e a anotação do que foi uma retirada de sócio. O módulo da área, igual.
+    MisterPrevisaoDoCaixaService,
     // E o toque nos avisos dela: a pergunta da queda de luz e a visita da distribuidora.
     MisterManutencaoAvisosService,
     // Pacote do contador, fase P5: a consulta e as ações, os botões dos avisos e os avisos. O módulo dele é só da nuvem e é achado na hora.

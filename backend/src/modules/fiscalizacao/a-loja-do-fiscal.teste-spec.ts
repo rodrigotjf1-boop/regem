@@ -96,7 +96,7 @@ const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** A IA de mentira: responde o que o papel da vez diz. */
-interface Ia {
+export interface Ia {
   papel: PapelDeTeste;
   servico: any;
 }

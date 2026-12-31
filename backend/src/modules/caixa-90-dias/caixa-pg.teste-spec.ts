@@ -5,15 +5,18 @@ import { diaDaSemanaDe } from '../../common/horario-da-data';
 import { montarAgenda, type EmpresaDaAgendaDeTeste } from '../agenda-obrigacoes/agenda-pg.teste-spec';
 import { aParteDaNuvem } from '../compras-prontas/compras-prontas.semente.teste-spec';
 import { lerMigration } from '../contas-a-pagar/contas-pg.teste-spec';
+import { ContratosNoCaixaService } from '../contratos-da-loja/contratos-no-caixa.service';
 import { CalendarioDaLojaService } from '../perfil-cliente/calendario-da-loja.service';
 import { semBanco } from '../perfil-cliente/calendario-regra';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
+import { LeitorService } from '../vencimentos/leitor/leitor.service';
 import { BaseDoCaixaService, type DitoAoCaixa } from './base-do-caixa.service';
 import { Caixa90DiasController } from './caixa-90-dias.controller';
 import { Caixa90DiasRotina } from './caixa-90-dias.rotina';
 import { Caixa90DiasService } from './caixa-90-dias.service';
 import { CaixaGravacaoService } from './caixa-gravacao.service';
+import { CaixaPeloMisterService } from './caixa-pelo-mister.service';
 import { AJUSTE_DE_FABRICA, SEMANAS_DA_MEDIA } from './caixa.regras';
 import { DEPOIS, FRACO, HOJE, NA_HORA, SALDO, SALDO_EM, TAXAS } from './desenho.teste-spec';
 import { PrevisaoGuardadaService } from './previsao-guardada.service';
@@ -54,13 +57,16 @@ export function montarCaixa(nome: string, o: { conexoes?: number } = {}) {
   const daAgenda = montarAgenda(nome, o);
   const { db, q, pool } = daAgenda;
   const calendario = new CalendarioDeTeste(db);
-  const base = new BaseDoCaixaService(db, daAgenda.agenda.base, new VencimentoRegrasService(db), daAgenda.financeiro, daAgenda.leitura, calendario);
+  const contratos = new ContratosNoCaixaService(db, new LeitorService(db, null as any, null as any, null as any));
+  const base = new BaseDoCaixaService(db, daAgenda.agenda.base, new VencimentoRegrasService(db), daAgenda.financeiro, daAgenda.leitura, calendario, contratos);
   const guardada = new PrevisaoGuardadaService(db, base);
   const rotina = new Caixa90DiasRotina(guardada);
   /** A porta de verdade: tudo o que a tela pede passa por ela. */
-  const porta = new Caixa90DiasController(
-    new Caixa90DiasService(db, base, guardada, daAgenda.agenda.base, new RelatoriosService(db, {} as any)), new CaixaGravacaoService(db, base, daAgenda.auditoria),
-  );
+  const servico = new Caixa90DiasService(db, base, guardada, daAgenda.agenda.base, new RelatoriosService(db, {} as any));
+  const gravacao = new CaixaGravacaoService(db, base, daAgenda.auditoria);
+  const porta = new Caixa90DiasController(servico, gravacao);
+  /** A porta da conversa com o Mister: os mesmos serviços. */
+  const naConversa = new CaixaPeloMisterService(servico, gravacao);
   const antes = CHAVES.map((k) => [k, process.env[k]] as const);
   const empresas: string[] = [];
   const umId = async (texto: string, params: unknown[]): Promise<string> => (await q(texto, params))[0].id;
@@ -88,7 +94,7 @@ export function montarCaixa(nome: string, o: { conexoes?: number } = {}) {
 
   const caixa = {
     ...daAgenda,
-    calendario, base, guardada, rotina, porta,
+    calendario, base, guardada, rotina, porta, naConversa,
     /** A migration de novo, no mesmo schema: volta a conferência que ela faz no fim. */
     outraVez: (arquivo: string): Promise<any[]> => aplicar([lerMigration(arquivo)]),
 

@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 import { igual } from './medidas.mjs';
+import { atender as atenderContratos, ehDosContratos } from './contratos-da-loja-simulada.mjs';
 
 export const R = JSON.parse(readFileSync(new URL('./caixa-dos-dias-respostas.json', import.meta.url), 'utf8'));
 export const HOJE = R.hoje;
@@ -21,6 +22,7 @@ export const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Gi
 const BASE = '/caixa-90-dias';
 export const LER = `GET ${BASE}`;
 export const APOIO = `GET ${BASE}/apoio`;
+export const PREVISAO = `GET ${BASE}/previsao`;
 export const DINHEIRO = `GET ${BASE}/credito`;
 export const AJUSTES = `GET ${BASE}/ajustes`;
 export const SALVAR = `PUT ${BASE}/ajustes`;
@@ -42,8 +44,10 @@ export function servidor(campos = {}) {
   return {
     /** `CAIXA_90_DIAS=1`. */
     ligada: true, gerente: false,
+    /** O servidor simulado dos contratos (`CONTRATOS_DA_LOJA=1`), que manda o recado da compra. Sem ele, estão desligados. */
+    contratos: null,
     /** O nome da resposta gravada que cada leitura devolve agora. */
-    caixa: 'caixa', dinheiro: 'dinheiro', ajustes: 'ajustes', anotadas: new Set(), lembrados: new Set(),
+    caixa: 'caixa', previsao: 'previsao · o mês inteiro', dinheiro: 'dinheiro', ajustes: 'ajustes', anotadas: new Set(), lembrados: new Set(),
     /** O que muda em toda resposta de leitura (os valores de milhões). */
     aoLer: (x) => x,
     /** Quantas vezes cada rota ainda falha por dentro; a que grava e perde a resposta; a que recusa, pelo nome da gravada; a que espera. */
@@ -68,6 +72,7 @@ function oDinheiro(S) {
 }
 function ler(S, rota, q) {
   if (rota === APOIO) return oApoio(S);
+  if (rota === PREVISAO) return R[S.previsao];
   if (rota === DINHEIRO) return oDinheiro(S);
   if (rota === AJUSTES) return R[S.ajustes];
   const se = q.get('se');
@@ -121,6 +126,8 @@ async function atender(route, S) {
   const p = decodeURIComponent(u.pathname.replace(/^.*\/api\/v1/, ''));
   if (p === '/unidades') return responder(route, LOJAS.map((l) => ({ ...l, cidade: null, endereco: null })));
   if (p === '/financeiro/fluxo') return responder(route, O_FLUXO_DE_30_DIAS);
+  // Quem diz se o Regem manda o recado da compra são os contratos: desligados, a pessoa copia e manda.
+  if (ehDosContratos(p)) return S.contratos ? atenderContratos(route, S.contratos) : responder(route, { ligada: false });
   if (p !== BASE && !p.startsWith(`${BASE}/`)) return route.fallback();
   const metodo = req.method();
   const rota = rotaDe(metodo, p);
@@ -137,7 +144,7 @@ async function atender(route, S) {
   if (S.gerente) return recusar(route, 'só o presidente');
   if (S.recusas[rota]?.length) return recusar(route, S.recusas[rota].shift());
   if (!corpo) {
-    const r = [LER, APOIO, DINHEIRO, AJUSTES].includes(rota) ? ler(S, rota, u.searchParams) : undefined;
+    const r = [LER, APOIO, PREVISAO, DINHEIRO, AJUSTES].includes(rota) ? ler(S, rota, u.searchParams) : undefined;
     if (r) return responder(route, S.aoLer(structuredClone(r)));
   } else {
     // A mesma chave outra vez: já foi feito, e nada se grava de novo.
