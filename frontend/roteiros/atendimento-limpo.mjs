@@ -6,6 +6,7 @@
 //    assume ANTES de mandar, e o 409 não manda e mantém o texto; Enter manda e Shift+Enter quebra a linha (no toque, o Enter quebra e quem
 //    manda é o botão); "Encaminhar" leva a mensagem à gaveta do entregador e nada vai sozinho; `?caso=<id>`; a janela baixa.
 //  • Girar a tela com um diálogo aberto não o fecha, nos dois sentidos (ERR-347), e quem subiu para ler não é levado ao fim.
+//  • Com quem o caso está, a resposta do entregador na faixa, "Só o atendimento" e o "Limpar filtros" das conversas agora.
 import { abrirCaso, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 import { ate, avisou, botao, chega, conferencias, dormir, espacos, focoEm, painel, semAvisos, sumiu, valoresPartidos } from './medidas.mjs';
 
@@ -43,7 +44,9 @@ const casosDaFila = () => [
   }),
 ];
 const TODOS = ['c-rua', 'c-chat', 'c-cancel', 'c-livre', 'c-espera'];
-const DA_ESPERA = ['c-espera', 'c-cancel', 'c-rua', 'c-chat', 'c-livre'];
+/** Quem tem prazo da plataforma vem primeiro em qualquer ordem; depois dele, a espera. */
+const DA_ESPERA = ['c-cancel', 'c-espera', 'c-rua', 'c-chat', 'c-livre'];
+const RECENTES = ['c-cancel', 'c-livre', 'c-chat', 'c-rua', 'c-espera'];
 const RESOLVIDO = () =>
   caso({ id: 'c-feito', cliente: 'Lia P.', telefone: '5521955550000', situacao: 'resolvido', status: 'resolvido', criadoEm: em(-200), resolvidoEm: em(-180), resolvidoPorNome: 'Ana', triagem: null });
 const NUMERO = { 'c-rua': '5521999990000', 'c-cancel': '5521977770000', 'c-livre': '5521966660000', 'c-espera': '5521988880000' };
@@ -79,6 +82,12 @@ const conversaComprida = () =>
     timestamp: Math.floor(Date.now() / 1000) - (46 - i) * 60,
   })).map((m) => (m.id === 'm46' ? { ...m, fromMe: false } : m));
 const curta = (texto) => [{ id: 'k1', fromMe: false, texto, midia: null, midiaKey: null, timestamp: Math.floor(Date.now() / 1000) - 180 }];
+
+/** Uma conversa do chat do iFood com o robô, sem caso aberto. */
+const CONVERSA_COM_O_ROBO = () => ({
+  canal: 'ifood', chave: 'chat-9', ultima: em(-2), cliente: 'Bia L.', pedidoId: 'p9', pedidoNumero: '5520', pedidoStatus: 'despachado', comRobo: true,
+  mensagens: [{ id: 'b1', direcao: 'entrada', autor: 'cliente', texto: 'Vai demorar?', estado: 'recebida', erro: null, motivo: null, quem: null, enviadoEm: null, roboIa: false, em: em(-2) }],
+});
 
 const GAVETAS = [
   ['problema', 'Detalhes do atendimento', ['Situação', 'Responsável', 'Histórico da cor']],
@@ -188,7 +197,7 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     }
     if (p === '/atendimento/fila/resolvidos') return responder(route, [RESOLVIDO()]);
     if (p === '/atendimento/equipe') return responder(route, EQUIPE);
-    if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
+    if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [CONVERSA_COM_O_ROBO()], roboResponde: true });
     if (p === '/whatsapp/conversas') {
       const numero = u.searchParams.get('busca');
       return responder(route, S.mensagens[numero] ? [{ jids: [`${numero}@s.whatsapp.net`], telefone: numero, nome: null, ultimaMensagem: '', naoLidas: 0, chamado: null }] : []);
@@ -284,7 +293,18 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     ok(await ate(async () => (await fila.isVisible()) === duas), `${w}px · com o caso aberto, a fila ${duas ? 'continua ao lado' : 'dá lugar a ele'}`);
     const fim = page.locator('[data-conversa]').getByText(RECADO, { exact: true });
     ok((await ate(() => fim.isVisible())) && (await ate(async () => (await longeDoFim(page)) < 48)), `${w}px · a conversa de 40 mensagens abre na última`);
-    await page.locator('[data-contexto="entregador"]').waitFor({ timeout: 15000 });
+    const doEntregador = page.locator('[data-contexto="entregador"]');
+    await doEntregador.waitFor({ timeout: 15000 });
+    ok(
+      (await ate(async () => (await doEntregador.locator('[data-respondeu]').count()) === 1)) && espacos(await doEntregador.textContent()).startsWith('Entregador respondeu'),
+      `${w}px · o entregador respondeu ao aviso: a faixa mostra sem abrir a gaveta (${umaLinha(espacos(await doEntregador.textContent()))})`,
+    );
+    // Com quem o caso está nunca some: ou o botão diz, ou vem escrito ao lado do canal.
+    const semDono = await rua.locator('[data-com-quem]').allInnerTexts();
+    ok(
+      (await botao(rua, 'Assumir').count()) + semDono.length === 1 && (!semDono.length || espacos(semDono[0]).includes('sem responsável')),
+      `${w}px · o caso livre diz que não tem responsável (${semDono.map(espacos).join() || 'botão "Assumir"'})`,
+    );
     await conferir(page, `${w}px · o caso com 40 mensagens`, rua, 'main');
     await barraAVista(page, `${w}px · com 40 mensagens`);
     await semRolar(page, `${w}px · o caso`);
@@ -305,6 +325,7 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
       await esc(page, gaveta, rua, `${w}px · "${nome}"`);
       ok(await focoNaMarca(page, 'data-contexto', qual), `${w}px · fechada "${nome}", o foco volta ao botão que a abriu`);
     }
+    ok(await ate(async () => (await doEntregador.locator('[data-respondeu]').count()) === 0), `${w}px · vista a resposta do entregador, o sinal sai da faixa`);
 
     // A decisão recolhe: o relógio do prazo continua à vista, e a conversa ganha o espaço.
     await abrirCaso(page, 'c-cancel');
@@ -318,6 +339,7 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
       (await corpo.isVisible()) && (await botao(decisao, 'Aceitar o cancelamento').isVisible()) && (await alca.getAttribute('aria-expanded')) === 'true',
       `${w}px · a decisão abre com o caso (${umaLinha(espacos(await decisao.innerText()))})`,
     );
+    ok(espacos(await cancelar.locator('[data-com-quem]').innerText()).includes('com você'), `${w}px · no pedido de cancelamento, sem o botão do responsável, o cabeçalho diz com quem está`);
     const parte = await decisao.evaluate((d) => d.getBoundingClientRect().height / d.parentElement.clientHeight);
     ok(parte <= 0.55, `${w}px · a decisão aberta não passa de 54% do lugar da conversa (${Math.round(parte * 100)}%)`);
     await conferir(page, `${w}px · o caso com a decisão aberta`, cancelar, 'main');
@@ -335,8 +357,27 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     ok(await ate(() => corpo.isVisible()), `${w}px · e ela abre de novo`);
 
     const voltar = botao(page.locator('main'), 'Voltar à fila');
-    if (duas) ok((await voltar.count()) === 0, `${w}px · com as duas regiões, não há "Voltar à fila"`);
-    else {
+    const soOCaso = botao(page, 'Só o atendimento');
+    ok((await soOCaso.count()) === (duas ? 1 : 0), `${w}px · "Só o atendimento" ${duas ? 'aparece com as duas regiões lado a lado' : 'não aparece com uma região só'}`);
+    if (duas) {
+      ok((await voltar.count()) === 0, `${w}px · com as duas regiões, não há "Voltar à fila"`);
+      const largura = () => cancelar.evaluate((el) => el.clientWidth);
+      const comAFila = await largura();
+      await soOCaso.click();
+      ok(
+        (await ate(async () => !(await fila.isVisible()))) && (await soOCaso.getAttribute('aria-pressed')) === 'true' && (await largura()) > comAFila,
+        `${w}px · "Só o atendimento" esconde a fila, e o caso ganha o lugar dela (${comAFila} → ${await largura()} px)`,
+      );
+      await conferir(page, `${w}px · só o atendimento`, cancelar, 'main');
+      await barraAVista(page, `${w}px · só o atendimento`);
+      await fotografar(page, 'so-o-atendimento');
+      await voltar.click();
+      ok((await ate(() => fila.isVisible())) && (await cancelar.isVisible()) && (await soOCaso.getAttribute('aria-pressed')) === 'false', `${w}px · "Voltar à fila" traz a fila, com o mesmo caso aberto`);
+      await soOCaso.click();
+      await ate(async () => !(await fila.isVisible()));
+      await soOCaso.click();
+      ok(await ate(() => fila.isVisible()), `${w}px · e o mesmo botão também a traz de volta`);
+    } else {
       await voltar.click();
       ok((await ate(() => fila.isVisible())) && !(await cancelar.isVisible()), `${w}px · "Voltar à fila" traz a fila de volta`);
       ok(await focoNaMarca(page, 'data-caso-da-fila', 'c-cancel'), `${w}px · e o foco volta à linha do caso`);
@@ -364,8 +405,8 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     ok(await naOrdem(page, TODOS), `${w}px · "Abertos" traz todos de volta`);
 
     const ordenar = (nome) => escolherNoMenu(page, page.getByRole('button', { name: /^Ordem da fila: / }), 'Ordem da fila', (m) => m.getByRole('menuitemradio', { name: nome, exact: true }));
-    ok((await ordenar('Maior espera')) && (await naOrdem(page, DA_ESPERA)), `${w}px · "Maior espera": quem chegou antes vem primeiro (${(await ordemNaTela(page)).join(', ')})`);
-    ok((await ordenar('Mais recentes')) && (await naOrdem(page, [...DA_ESPERA].reverse())), `${w}px · "Mais recentes": o contrário`);
+    ok((await ordenar('Maior espera')) && (await naOrdem(page, DA_ESPERA)), `${w}px · "Maior espera": o prazo primeiro e, depois, quem chegou antes (${(await ordemNaTela(page)).join(', ')})`);
+    ok((await ordenar('Mais recentes')) && (await naOrdem(page, RECENTES)), `${w}px · "Mais recentes": o prazo continua primeiro, e o resto ao contrário (${(await ordemNaTela(page)).join(', ')})`);
     ok((await ordenar('Prioridade e espera')) && (await naOrdem(page, TODOS)), `${w}px · "Prioridade e espera" volta à ordem do servidor`);
 
     // No largo, de dentro da conversa: o atalho leva à busca de qualquer lugar da tela.
@@ -410,6 +451,24 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     ok((await mostrar('resolvidos')) && (await naOrdem(page, ['c-feito'])) && (await abas.count()) === 0, `${w}px · o título leva aos resolvidos de hoje`);
     ok(espacos(await page.locator('#titulo-fila').innerText()) === 'Resolvidos hoje', `${w}px · e diz o que está mostrando`);
     ok((await mostrar('fila')) && (await naOrdem(page, TODOS)), `${w}px · e volta à fila`);
+
+    await page.locator('[data-aba="comigo"]').click();
+    await page.click('#bt-filtro-atendimento');
+    await filtro.waitFor({ timeout: 10000 });
+    await filtro.getByRole('group', { name: 'Prioridade' }).locator('button[aria-pressed]').filter({ hasText: /^Urgente/ }).click();
+    await botao(filtro, 'Ver 1 caso').click();
+    ok((await mostrar('conversas')) && (await ate(() => aFila(page).getByText('Bia L.').first().isVisible())), `${w}px · "Conversas agora" traz quem está com o robô`);
+    await conferir(page, `${w}px · as conversas agora`, aFila(page), 'main');
+    await page.locator('#busca-atendimento').fill('zzz');
+    await botao(aFila(page), 'Limpar filtros').click();
+    ok((await ate(() => aFila(page).getByText('Bia L.').first().isVisible())) && (await page.locator('#busca-atendimento').inputValue()) === '', `${w}px · o "Limpar filtros" delas limpa a busca`);
+    ok(
+      (await mostrar('fila')) && (await naOrdem(page, ['c-cancel'])) && (await page.locator('[data-aba="comigo"]').getAttribute('aria-pressed')) === 'true' && (await etiquetas.count()) === 1,
+      `${w}px · e não mexe na aba nem no filtro da fila`,
+    );
+    await page.locator('[data-filtro="nivel"]').click();
+    await page.locator('[data-aba="abertos"]').click();
+    ok(await naOrdem(page, TODOS), `${w}px · de volta à fila inteira`);
 
     // O que saiu da frente mora no "Mais".
     await page.click('#bt-mais-atendimento');

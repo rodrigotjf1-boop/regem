@@ -166,7 +166,8 @@ class _TelaCasoState extends State<TelaCaso> {
         _c.situacao == 'aguardando' ? 'O caso voltou.' : 'Aguardando o cliente.',
       );
 
-  /// Responder a um caso sem ninguém assume antes. O servidor decide: se outra pessoa pegou no meio, nada sai e a barra diz quem foi.
+  /// Responder a um caso sem ninguém assume antes. O servidor decide: se outra pessoa pegou no meio (409), nada sai e a barra diz quem foi.
+  /// Outra falha não segura a resposta ao cliente: assumir é ajuda (a mesma regra do computador).
   Future<String?> _assumirAntes() async {
     if (!_podeAgir || _c.responsavelId != null) return null;
     try {
@@ -185,7 +186,7 @@ class _TelaCasoState extends State<TelaCaso> {
       return null;
     } on ApiErro catch (e) {
       _reler();
-      return e.mensagem;
+      return e.status == 409 ? e.mensagem : null;
     }
   }
 
@@ -374,20 +375,38 @@ class _TelaCasoState extends State<TelaCaso> {
         ),
       );
     }
+    // O prazo que se responde FORA do Regem (a mudança que o cliente pediu pelo app do iFood, 5 min): o que ele pediu, onde e até quando.
+    if (_c.prazoEm != null && _c.aberto) {
+      return (
+        titulo: _c.detalhe['mudancaPeloApp'] is Map ? 'Responder no Gestor do iFood' : 'Tem prazo para responder',
+        corpo: Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text((_c.mensagem ?? '').trim().isEmpty ? 'Até ${hora(_c.prazoEm)} para responder.' : _c.mensagem!.trim(), style: const TextStyle(color: kNavy)),
+        ),
+      );
+    }
     return null;
   }
 
-  Widget? _blocoDaDecisao(double? alturaMax) {
+  bool get _prazoCorrendo => _c.aberto && _c.prazoEm != null && _c.detalhe['resposta'] == null;
+
+  /// [escrevendo]: com o teclado aberto, fica só o título com o relógio.
+  Widget? _blocoDaDecisao(double? alturaMax, {bool escrevendo = false}) {
     final d = _decisao;
     if (d == null) return null;
-    final correndo = _c.aberto && _c.prazoEm != null && _c.detalhe['resposta'] == null;
+    final correndo = _prazoCorrendo;
+    final aberta = _decisaoAberta && !escrevendo;
+    // A disputa e o pedido da 99 já mostram o relógio deles por extenso; o prazo que se responde fora do Regem só tem o do título.
+    final comRelogioDentro = _c.daPlataforma;
     return BlocoDaDecisao(
       titulo: d.titulo,
-      // Aberta, a decisão já mostra o relógio dela por extenso.
-      relogio: correndo && !_decisaoAberta ? tempoAte(_c.prazoEm, _agora) : '',
+      relogio: correndo && !(aberta && comRelogioDentro) ? tempoAte(_c.prazoEm, _agora) : '',
       apertado: correndo && _c.prazoEm!.difference(_agora).inSeconds < 120,
-      aberta: _decisaoAberta,
-      aoAlternar: () => setState(() => _decisaoAberta = !_decisaoAberta),
+      aberta: aberta,
+      aoAlternar: () {
+        if (escrevendo) _campo.unfocus(); // quem toca no título quer ver a decisão: o teclado dá o lugar a ela
+        setState(() => _decisaoAberta = escrevendo || !_decisaoAberta);
+      },
       alturaMax: alturaMax,
       filho: d.corpo,
     );
@@ -395,7 +414,8 @@ class _TelaCasoState extends State<TelaCaso> {
 
   @override
   Widget build(BuildContext context) {
-    // Escrevendo com o teclado aberto, o lugar é da conversa: a faixa e a decisão voltam quando ele fecha.
+    // Escrevendo com o teclado aberto, o lugar é da conversa: a faixa e a decisão voltam quando ele fecha. O prazo que corre não some: dele
+    // fica o título com o relógio.
     final escrevendo = _temConversa && _campo.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark,
@@ -420,7 +440,10 @@ class _TelaCasoState extends State<TelaCaso> {
                   ? LayoutBuilder(
                       builder: (context, cx) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         Offstage(offstage: escrevendo, child: _faixa()),
-                        Offstage(offstage: escrevendo, child: _blocoDaDecisao(cx.maxHeight * 0.45) ?? const SizedBox.shrink()),
+                        Offstage(
+                          offstage: escrevendo && !_prazoCorrendo,
+                          child: _blocoDaDecisao(cx.maxHeight * 0.45, escrevendo: escrevendo) ?? const SizedBox.shrink(),
+                        ),
                         Expanded(child: ColoredBox(color: kFundoDaConversa, child: _conversa())),
                       ]),
                     )

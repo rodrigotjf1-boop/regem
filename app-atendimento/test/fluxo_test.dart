@@ -1161,11 +1161,12 @@ void main() {
     ]);
     await parearEEntrar(t);
     Finder naAba(String aba, String n) => find.descendant(of: find.byKey(ValueKey('aba-$aba')), matching: find.text(n));
-    expect(naAba('abertos', '3'), findsOneWidget); // os que não esperam o cliente
+    expect(naAba('abertos', '4'), findsOneWidget); // todos os que não acabaram, como no computador
     expect(naAba('comigo', '1'), findsOneWidget);
     expect(naAba('aguardando', '1'), findsOneWidget);
     expect(find.text('Dora'), findsOneWidget);
-    expect(find.text('Gil'), findsNothing);
+    expect(find.text('Gil'), findsOneWidget);
+    expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('4')), findsOneWidget); // a barra de baixo, em qualquer aba
 
     await t.tap(find.byKey(const ValueKey('aba-comigo')));
     await esperar(t, 2);
@@ -1183,7 +1184,7 @@ void main() {
     await esperar(t, 2);
     expect(find.text('Édson'), findsOneWidget);
     expect(find.text('Dora'), findsNothing);
-    expect(naAba('abertos', '3'), findsOneWidget);
+    expect(naAba('abertos', '4'), findsOneWidget);
     await t.tap(find.byTooltip('Limpar a busca'));
     await esperar(t, 2);
 
@@ -1216,6 +1217,51 @@ void main() {
     expect(postsDa('/whatsapp/enviar'), isEmpty);
     expect(t.widget<TextField>(find.byType(TextField).last).controller!.text, 'Já estou vendo o seu pedido.');
     expect(find.text('WhatsApp · Bruno'), findsOneWidget);
+    await fechar(t);
+  });
+
+  testWidgets('a mudança pedida pelo app do iFood (5 min): o que o cliente quer e o relógio à vista; escrevendo, fica o relógio; aguardando, não some da fila', (t) async {
+    celular(t);
+    final caso = casoDoChat()
+      ..addAll({
+        'id': 'mu1',
+        'tipo': 'mudanca',
+        'mensagem': 'O cliente pediu no app do iFood para mudar os itens do pedido:\n"trocar a coca por guaraná"\nAceite ou recuse no Gestor de Pedidos do iFood até 20:05.',
+        'prazoEm': DateTime.now().add(const Duration(minutes: 4)).toUtc().toIso8601String(),
+        'detalhe': {
+          ...casoDoChat()['detalhe'] as Map<String, dynamic>,
+          'mudancaPeloApp': {'tipo': 'itens', 'pedido': 'trocar a coca por guaraná', 'cozinha': null},
+        },
+      });
+    servidor.casos.add(caso);
+    servidor.conversas['mu1'] = conversaDoChat();
+    await parearEEntrar(t);
+    await abrir(t, 'Isabel Cristina');
+    final bloco = find.byKey(const ValueKey('decisao'));
+    Finder relogio() => find.descendant(of: bloco, matching: find.textContaining(RegExp(r'^0?3:\d\d$')));
+    expect(find.text('Responder no Gestor do iFood'), findsOneWidget);
+    expect(find.textContaining('trocar a coca por guaraná'), findsOneWidget);
+    expect(relogio(), findsOneWidget);
+
+    // O teclado abre: a faixa dá o lugar dela, o prazo não.
+    await t.showKeyboard(find.byType(TextField).last);
+    t.view.viewInsets = const FakeViewPadding(bottom: 900);
+    await esperar(t);
+    expect(find.byKey(const ValueKey('faixa-problema')), findsNothing);
+    expect(relogio(), findsOneWidget);
+    expect(find.textContaining('trocar a coca por guaraná'), findsNothing);
+    t.view.viewInsets = FakeViewPadding.zero;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await esperar(t);
+    expect(find.textContaining('trocar a coca por guaraná'), findsOneWidget);
+
+    // "Aguardar o cliente" não para o relógio do iFood: o caso continua na primeira aba.
+    caso.addAll({'situacao': 'aguardando', 'responsavelId': 'b', 'responsavelNome': 'Bruno'});
+    await esperar(t, 90);
+    expect(find.text('iFood · Bruno · aguardando'), findsOneWidget); // com quem está, mesmo aguardando
+    await t.tap(find.byTooltip('Voltar'));
+    await esperar(t, 10);
+    expect(find.text('Isabel Cristina'), findsOneWidget);
     await fechar(t);
   });
 

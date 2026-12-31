@@ -121,7 +121,11 @@ export function FilaDeCasos({
               selecionada={conversaAberta}
               agora={agora}
               aoAbrir={aoAbrirConversa}
-              aoLimpar={tela.limpar}
+              aoLimpar={() => {
+                // Só o que vale aqui: a aba e os filtros da fila esperam a pessoa voltar.
+                tela.setBusca('');
+                tela.mudarFiltros({ canal: '' });
+              }}
             />
           ) : (
             <ListaDaFila

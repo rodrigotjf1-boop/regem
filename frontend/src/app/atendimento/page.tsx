@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { getCategoria } from '@/lib/api';
 import { idDaConversa, relerFila, useFilaDeAtendimento } from '@/lib/atendimento';
 import { cn } from '@/lib/utils';
@@ -82,7 +83,7 @@ export default function AtendimentoPage() {
   };
 
   const passagem = porOndeOChatPassa(ponte, agora);
-  const aoVoltar = duplo === false ? aberto.voltar : undefined;
+  const aoVoltar = duplo === false ? aberto.voltar : aberto.soOCaso ? () => aberto.setSoOCaso(false) : undefined;
   const lista = naConversa ? { lida: agoraMesmo.conversas !== null, erro: agoraMesmo.erro } : tela;
 
   return (
@@ -91,18 +92,31 @@ export default function AtendimentoPage() {
       compacto
       alturaCheia
       actions={
-        <MenuMais
-          itens={itensDoMais({
-            gestao,
-            comentarios,
-            chatIfood,
-            ponte: passagem,
-            aoAbrirComentarios: () => setJanela('comentarios'),
-            aoTestar: () => setJanela('testar'),
-            aoExplicarOChat: () => setJanela('chat-ifood'),
-            aoExplicarAPonte: () => setJanela('ponte'),
-          })}
-        />
+        <>
+          {aberto.podeEsconderAFila && (
+            <button
+              type="button"
+              aria-pressed={aberto.soOCaso}
+              onClick={() => aberto.setSoOCaso(!aberto.soOCaso)}
+              className="inline-flex h-11 items-center gap-2 rounded-md px-3 text-sm font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {aberto.soOCaso ? <PanelLeftOpen aria-hidden="true" className="h-5 w-5" /> : <PanelLeftClose aria-hidden="true" className="h-5 w-5" />}
+              <span className="max-[1279px]:sr-only">Só o atendimento</span>
+            </button>
+          )}
+          <MenuMais
+            itens={itensDoMais({
+              gestao,
+              comentarios,
+              chatIfood,
+              ponte: passagem,
+              aoAbrirComentarios: () => setJanela('comentarios'),
+              aoTestar: () => setJanela('testar'),
+              aoExplicarOChat: () => setJanela('chat-ifood'),
+              aoExplicarAPonte: () => setJanela('ponte'),
+            })}
+          />
+        </>
       }
     >
       <CasoDoEndereco aoPedir={abrirDoEndereco} />

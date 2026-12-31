@@ -29,6 +29,8 @@ export function useAberto(fila: ReturnType<typeof useFilaDeAtendimento>, tela: F
   const [folha, setFolha] = useState(false);
   const [casoId, setCasoId] = useState<string | null>(null);
   const [conversaId, setConversaId] = useState<string | null>(null);
+  // Só o atendimento na tela, com as duas regiões cabendo (o "modo foco" do desenho). Sem nada aberto, a fila aparece.
+  const [soOCaso, setSoOCaso] = useState(false);
 
   // Os recados também abrem: eles ficam fora de `casos`.
   const { casos, recados, paraOResponsavel } = fila;
@@ -94,7 +96,7 @@ export function useAberto(fila: ReturnType<typeof useFilaDeAtendimento>, tela: F
     caso,
     conversa,
     /** No estreito, a fila some quando há algo aberto; sem ele (resolvido em outra tela), ela volta sozinha. */
-    filaEscondida: duplo === false && folha && temAberto,
+    filaEscondida: temAberto && (duplo === false ? folha : duplo === true && soOCaso),
     direitaEscondida: duplo === false && !folha,
     escolherCaso,
     abrirCaso,
@@ -102,5 +104,8 @@ export function useAberto(fila: ReturnType<typeof useFilaDeAtendimento>, tela: F
     abrirConversa,
     voltar,
     irPara,
+    podeEsconderAFila: duplo === true && temAberto,
+    soOCaso,
+    setSoOCaso,
   };
 }

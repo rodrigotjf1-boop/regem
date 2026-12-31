@@ -41,12 +41,12 @@ Caso _caso(
 List<String> _ids(Iterable<Caso> cs) => cs.map((c) => c.id).toList();
 
 void main() {
-  test('as abas: o meu que espera o cliente está em "Comigo" e em "Aguardando"; o resolvido, em nenhuma', () {
+  test('as abas: "Abertos" traz todos, também o que espera o cliente (o prazo dele segue correndo); o resolvido, em nenhuma', () {
     final meuEsperando = _caso('1', situacao: 'aguardando', com: _eu);
     final deOutro = _caso('2', situacao: 'com_alguem', com: 'b');
     final resolvido = _caso('3', situacao: 'resolvido', com: _eu);
     bool em(Caso c, AbaDaFila a) => naAba(c, a, _eu);
-    expect([for (final a in AbaDaFila.values) em(meuEsperando, a)], [false, true, true]);
+    expect([for (final a in AbaDaFila.values) em(meuEsperando, a)], [true, true, true]);
     expect([for (final a in AbaDaFila.values) em(deOutro, a)], [true, false, false]);
     expect([for (final a in AbaDaFila.values) em(resolvido, a)], [false, false, false]);
   });

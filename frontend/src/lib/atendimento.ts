@@ -557,10 +557,18 @@ export function tempoDaFila(c: CasoDaFila, agora: number | null): TempoDaFila | 
 }
 
 export type OrdemDaFila = 'prioridade' | 'espera' | 'recentes';
-/** `prioridade` é a ordem do servidor (o nível e, dentro dele, a espera): vai como veio. */
+/**
+ * `prioridade` é a ordem do servidor (o nível e, dentro dele, a espera): vai como veio. Nas outras, o caso com prazo da plataforma continua
+ * em primeiro, do que vence antes ao que vence depois: nenhuma ordem pode escondê-lo (a mesma regra do app, `app-atendimento/lib/fila.dart`).
+ */
 export function ordenarFila(casos: CasoDaFila[], ordem: OrdemDaFila): CasoDaFila[] {
   if (ordem === 'prioridade') return casos;
   const chegada = (c: CasoDaFila) => new Date(c.criadoEm).getTime();
   const sinal = ordem === 'espera' ? 1 : -1;
-  return [...casos].sort((a, b) => sinal * (chegada(a) - chegada(b)) || (a.id < b.id ? -1 : 1));
+  const vence = (c: CasoDaFila) => (c.prazoEm ? new Date(c.prazoEm).getTime() : Infinity);
+  return [...casos].sort((a, b) => {
+    const [va, vb] = [vence(a), vence(b)];
+    if (va !== vb) return va < vb ? -1 : 1;
+    return sinal * (chegada(a) - chegada(b)) || (a.id < b.id ? -1 : 1);
+  });
 }

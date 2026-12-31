@@ -14,8 +14,8 @@ function fraseDaFalha(e: unknown): string {
 }
 
 /**
- * O pedido ligado ao caso, para a faixa de contexto e a gaveta. Lê ao abrir o caso e quando a situação do pedido muda na fila (`situacao`); não
- * tem relógio próprio. Só a leitura mais nova vale (V64), e a que falha guarda o que já estava do MESMO caso (V37).
+ * O pedido ligado ao caso, para a faixa de contexto e a gaveta. Lê ao abrir o caso e quando a situação do pedido muda na fila (`situacao`); só
+ * tem relógio enquanto a leitura falha (tenta de novo a cada 30 s, com a aba à vista). Só a leitura mais nova vale (V64), e a que falha guarda o que já estava do MESMO caso (V37).
  */
 export function usePedidoDoCaso(casoId: string, temPedido: boolean, situacao?: string | null): { pedido: PedidoDoCaso | null; lendo: boolean; erro: string | null; reler: () => void } {
   const [lido, setLido] = useState<{ casoId: string; pedido: PedidoDoCaso | null } | null>(null);
@@ -41,6 +41,16 @@ export function usePedidoDoCaso(casoId: string, temPedido: boolean, situacao?: s
     reler();
     return () => naVez.invalidar();
   }, [reler, situacao, naVez]);
+
+  // A leitura que falhou não espera alguém abrir a gaveta: sem ela, a faixa diria menos do que sabe.
+  const falhou = falha?.casoId === casoId;
+  useEffect(() => {
+    if (!temPedido || !falhou) return;
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') reler();
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [temPedido, falhou, reler]);
 
   if (!temPedido) return { pedido: null, lendo: false, erro: null, reler };
   const doCaso = lido?.casoId === casoId ? lido : null;

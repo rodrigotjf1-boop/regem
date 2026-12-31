@@ -301,6 +301,7 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
     final ocupado = _estado == 'ocupado';
     // Com o teclado da busca aberto, a barra navy dá o lugar dela à lista.
     final teclado = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final abertos = _casos.where((c) => c.aberto).length;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
@@ -329,10 +330,15 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
           height: 66,
           selectedIndex: _vista,
           onDestinationSelected: _trocarVista,
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.inbox_outlined), label: 'Fila'),
-            NavigationDestination(icon: Icon(Icons.task_alt), label: 'Feitos'),
-            NavigationDestination(icon: Icon(Icons.account_circle_outlined), label: 'Eu'),
+          destinations: [
+            // Quem está em "Feitos" ou "Eu" continua vendo quantos esperam.
+            NavigationDestination(
+              icon: Badge.count(count: abertos, isLabelVisible: abertos > 0, backgroundColor: kPerigo, child: const Icon(Icons.inbox_outlined)),
+              label: 'Fila',
+              tooltip: abertos == 1 ? 'Fila, 1 caso aberto' : 'Fila, $abertos casos abertos',
+            ),
+            const NavigationDestination(icon: Icon(Icons.task_alt), label: 'Feitos'),
+            const NavigationDestination(icon: Icon(Icons.account_circle_outlined), label: 'Eu'),
           ],
         ),
       ),

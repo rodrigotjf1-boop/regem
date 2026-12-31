@@ -30,6 +30,10 @@ export function CabecalhoDoCaso({
   const nome = nomeDoCliente(c);
   const { canal, telefone } = contatoDoCaso(c);
   const comBotaoDoResponsavel = folga !== 'estreita' && acoes.pode.assumirOuPassar;
+  const aguardando = c.situacao === 'aguardando';
+  // Com quem o caso está nunca some: sem o botão que diz isso (no estreito, aguardando, no pedido de cancelamento), vem escrito ao lado do canal.
+  const comQuem = !c.responsavelId ? 'sem responsável' : c.responsavelId === eu ? 'com você' : `com ${primeiroNome(c.responsavelNome)}`;
+  const quem = c.situacao === 'resolvido' || (comBotaoDoResponsavel && !(acoes.pode.aguardar && aguardando)) ? '' : comQuem;
   return (
     <header className="flex flex-none items-center gap-2 border-b border-border bg-card px-2 py-2.5 sm:gap-3 sm:px-5">
       {aoVoltar && (
@@ -47,6 +51,12 @@ export function CabecalhoDoCaso({
         <h2 className="line-clamp-2 break-words font-display text-lg font-bold leading-tight">{nome}</h2>
         <p className="break-words text-sm text-secondary-foreground">
           {canal}
+          {quem && (
+            <span data-com-quem>
+              {aguardando && ' · aguardando o cliente'}
+              {` · ${quem}`}
+            </span>
+          )}
           {telefone && folga === 'larga' && (
             <>
               <span aria-hidden="true"> · </span>
@@ -57,7 +67,7 @@ export function CabecalhoDoCaso({
       </div>
       <div className="flex flex-none items-center gap-1.5 sm:gap-2">
         {comBotaoDoResponsavel &&
-          (acoes.pode.aguardar && c.situacao === 'aguardando' ? (
+          (acoes.pode.aguardar && aguardando ? (
             <Button type="button" variant="outline" disabled={acoes.enviando} onClick={acoes.pararDeAguardar}>
               <RotateCcw aria-hidden="true" className="h-4 w-4" />
               Retomar

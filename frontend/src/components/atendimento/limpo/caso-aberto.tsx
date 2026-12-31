@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { ArrowRightLeft, ExternalLink, Hand, Hourglass, Info, ListOrdered, MessageCircle, Motorbike, ReceiptText } from 'lucide-react';
+import { useEntregadorDoCaso } from '@/components/atendimento/avisar-o-entregador';
 import { MudarONivel } from '@/components/atendimento/mudar-o-nivel';
 import { api } from '@/lib/api';
 import { tituloDoCaso, type CasoDaFila, type SituacaoDaPonte } from '@/lib/atendimento';
@@ -25,6 +26,7 @@ import { SemEscrever } from './sem-escrever';
 import type { GavetaDoCaso } from './tipos';
 import { useLargura } from './use-largura';
 import { usePedidoDoCaso } from './use-pedido-do-caso';
+import { useRespostaDoEntregador } from './use-resposta-do-entregador';
 
 const folgaDe = (largura: number | null): Folga => (largura === null || largura >= 660 ? 'larga' : largura >= 520 ? 'media' : 'estreita');
 
@@ -75,10 +77,16 @@ export function CasoAberto({
   const r = regrasDoCaso(c, { ponteLigada: ponte?.ligada === true, podeResponder, semPainel });
   const acoes = useAcoesDoCaso(c, { eu, aoMudar, abrirPassar: () => setDialogo('passar'), abrirResolver: () => setDialogo('resolver') });
 
-  const entregadorNaRua = pedido && pedido.situacao === 'despachado' && pedido.tipo !== 'retirada' && pedido.entregador ? pedido.entregador : null;
+  // Com o pedido na rua, a leitura do entregador corre sozinha: a troca de quem leva e a resposta dele aparecem sem abrir a gaveta.
+  const naRua = !!c.pedidoId && (c.pedidoStatus ?? pedido?.situacao) === 'despachado' && pedido?.tipo !== 'retirada';
+  const doEntregador = useEntregadorDoCaso(c.id, naRua || gaveta === 'entregador');
+  const quemLeva = doEntregador.dados ? doEntregador.dados.entregador && (doEntregador.dados.entregador.nome ?? 'Entregador') : pedido?.entregador ?? null;
+  const entregadorNaRua = naRua ? quemLeva : null;
+  const respondeu = useRespostaDoEntregador(c.id, doEntregador.dados, gaveta === 'entregador');
   const falarComOEntregador = (texto = '') => {
     setParaOEntregador(texto);
     setGaveta('entregador');
+    if (naRua) doEntregador.ler(); // já estava lendo de tempo em tempo: quem abre vê o de agora
   };
   const abrir = (g: GavetaDoCaso) => (g === 'entregador' ? falarComOEntregador() : setGaveta(g));
 
@@ -120,7 +128,7 @@ export function CasoAberto({
         className={cn('flex min-h-0 min-w-0 flex-1 flex-col bg-card outline-none', escondido && 'hidden')}
       >
         <CabecalhoDoCaso caso={c} folga={folga} acoes={acoes} itens={itens} eu={eu} aoVoltar={aoVoltar} />
-        <FaixaDeContexto caso={c} situacaoDoPedido={c.pedidoStatus ?? pedido?.situacao ?? null} entregador={entregadorNaRua} folga={folga} aoAbrir={abrir} />
+        <FaixaDeContexto caso={c} situacaoDoPedido={c.pedidoStatus ?? pedido?.situacao ?? null} entregador={entregadorNaRua} respondeu={respondeu} folga={folga} aoAbrir={abrir} />
         <div data-rola={r.conversa ? undefined : ''} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !r.conversa && 'overflow-y-auto overflow-x-hidden overscroll-contain')}>
           <DecisaoDoCaso
             caso={c}
@@ -165,7 +173,7 @@ export function CasoAberto({
       {gaveta === 'pedido' && (
         <GavetaDoPedido leitura={leitura} aoFechar={() => setGaveta(null)} aoFalarComOEntregador={entregadorNaRua && r.aberto ? () => falarComOEntregador() : undefined} />
       )}
-      {gaveta === 'entregador' && <GavetaDoEntregador caso={c} aberto={r.aberto} texto={paraOEntregador || undefined} aoFechar={() => setGaveta(null)} />}
+      {gaveta === 'entregador' && <GavetaDoEntregador caso={c} leitura={doEntregador} aberto={r.aberto} texto={paraOEntregador || undefined} aoFechar={() => setGaveta(null)} />}
       {dialogo === 'passar' && <PassarCaso caso={c} aoFechar={() => setDialogo(null)} aoPassar={aoMudar} />}
       {dialogo === 'nivel' && podeMudarONivel && <MudarONivel caso={c} triagemDaLoja={triagemDaLoja} aoFechar={() => setDialogo(null)} aoMudar={aoMudar} />}
       {dialogo === 'resolver' && (

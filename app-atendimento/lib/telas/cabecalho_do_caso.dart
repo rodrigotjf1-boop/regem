@@ -55,19 +55,17 @@ class CabecalhoDoCaso extends StatelessWidget {
     AcaoDoCaso.ligar: Icons.call_outlined,
   };
 
-  /// "WhatsApp · Comigo": o canal e com quem o caso está.
+  /// "WhatsApp · Comigo": o canal e com quem o caso está. Aguardando o cliente, o nome vem antes: numa linha só, é o fim que some.
   String get _linha {
     final c = caso;
-    final quem = !c.aberto
-        ? 'Resolvido'
-        : c.situacao == 'aguardando'
-            ? 'Aguardando o cliente'
-            : meu
-                ? 'Comigo'
-                : c.responsavelId != null
-                    ? (c.responsavelNome ?? 'Com outra pessoa')
-                    : null;
-    return [c.rotuloCanal, ?quem].join(' · ');
+    if (!c.aberto) return '${c.rotuloCanal} · Resolvido';
+    final quem = meu
+        ? 'Comigo'
+        : c.responsavelId != null
+            ? (c.responsavelNome ?? 'Com outra pessoa')
+            // Com o "Assumir" ao lado, não precisa dizer; no caso da plataforma e no que aguarda, ele não está lá.
+            : (podeAgir && c.situacao != 'aguardando' ? null : 'Sem responsável');
+    return [c.rotuloCanal, ?quem, if (c.situacao == 'aguardando') 'aguardando'].join(' · ');
   }
 
   @override

@@ -5,7 +5,7 @@ import { Bike } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
-import { MAX_DO_RECADO, avisarOEntregador, useEntregadorDoCaso } from '@/components/atendimento/avisar-o-entregador';
+import { MAX_DO_RECADO, avisarOEntregador, type LeituraDoEntregador } from '@/components/atendimento/avisar-o-entregador';
 import { STATUS_DO_PEDIDO, nomeDoCliente, numeroDoPedidoDoCaso, type CasoDaFila } from '@/lib/atendimento';
 import { AvisoAoEntregador } from './aviso-ao-entregador';
 import { soToque } from './escrever';
@@ -21,9 +21,22 @@ const cortar = (t: string) => t.slice(0, MAX_DO_RECADO).replace(/[\uD800-\uDBFF]
  * A conversa com o entregador do pedido, separada da do cliente: os avisos do robô e da equipe, o que ele fez no app e o recado novo. Com `texto`
  * ("Encaminhar" na mensagem do cliente), o recado já vem escrito: a pessoa confere, muda e envia. Nada vai sozinho.
  */
-export function GavetaDoEntregador({ caso, aberto, texto, aoFechar }: { caso: CasoDaFila; aberto: boolean; texto?: string; aoFechar: () => void }) {
+export function GavetaDoEntregador({
+  caso,
+  leitura,
+  aberto,
+  texto,
+  aoFechar,
+}: {
+  caso: CasoDaFila;
+  /** A leitura é da região do caso, que também a usa na faixa: uma só, mesmo com a gaveta aberta. */
+  leitura: LeituraDoEntregador;
+  aberto: boolean;
+  texto?: string;
+  aoFechar: () => void;
+}) {
   const doCliente = (texto ?? '').trim();
-  const { dados, erro, ler } = useEntregadorDoCaso(caso.id);
+  const { dados, erro, ler } = leitura;
   const [motivo, setMotivo] = useState(RECADO);
   const [nota, setNota] = useState(() => cortar(doCliente));
   const [enviando, setEnviando] = useState(false);

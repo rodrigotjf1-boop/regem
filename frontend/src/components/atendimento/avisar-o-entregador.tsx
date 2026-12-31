@@ -63,8 +63,9 @@ export function situacaoDoAviso(a: Aviso): string {
   return a.respondidoEm ? '' : 'Esperando o entregador abrir o aviso';
 }
 
-/** Quem entrega o pedido do caso e os avisos dele. Lê ao abrir e de 20 em 20 s (o que o entregador faz no app aparece sozinho). */
-export function useEntregadorDoCaso(casoId: string): { dados: SituacaoDoEntregador | null; erro: string; ler: () => void } {
+export type LeituraDoEntregador = { dados: SituacaoDoEntregador | null; erro: string; ler: () => void };
+/** Quem entrega o pedido do caso e os avisos dele. Enquanto `ativo`, lê na hora e de 20 em 20 s (o que o entregador faz no app aparece sozinho). */
+export function useEntregadorDoCaso(casoId: string, ativo: boolean): LeituraDoEntregador {
   const [lido, setLido] = useState<{ casoId: string; dados: SituacaoDoEntregador } | null>(null);
   const [erro, setErro] = useState('');
   const naVez = useRef(soAMaisNova()).current;
@@ -82,6 +83,7 @@ export function useEntregadorDoCaso(casoId: string): { dados: SituacaoDoEntregad
 
   useEffect(() => {
     setErro('');
+    if (!ativo) return;
     ler();
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') ler(); // a aba escondida não lê (ERR-514)
@@ -90,7 +92,7 @@ export function useEntregadorDoCaso(casoId: string): { dados: SituacaoDoEntregad
       naVez.invalidar();
       clearInterval(t);
     };
-  }, [ler, naVez]);
+  }, [ler, naVez, ativo]);
 
   return { dados: lido?.casoId === casoId ? lido.dados : null, erro, ler };
 }

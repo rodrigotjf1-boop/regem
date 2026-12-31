@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { toast } from '@/lib/toast';
 
 /**
  * O texto que a pessoa está escrevendo no caso: começa pelo que ela já tinha começado (a tela guarda por caso), avisa a tela a cada mudança e recebe
@@ -44,7 +45,10 @@ export function useTextoDaConversa({
     const antes = agora.current.slice(0, de);
     const espaco = separado && antes && !/\s$/.test(antes) ? ' ' : '';
     const novo = `${antes}${espaco}${trecho}${agora.current.slice(ate)}`;
-    if (max && novo.length > max) return porOCursor(de);
+    if (max && novo.length > max) {
+      toast.info(`Não coube: o limite deste canal é de ${max} letras. Apague um pouco e tente de novo.`);
+      return porOCursor(de);
+    }
     mudar(novo);
     porOCursor(de + espaco.length + trecho.length);
   }

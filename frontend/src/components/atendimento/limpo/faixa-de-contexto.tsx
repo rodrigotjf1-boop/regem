@@ -10,6 +10,7 @@ export function FaixaDeContexto({
   caso: c,
   situacaoDoPedido,
   entregador,
+  respondeu,
   folga,
   aoAbrir,
 }: {
@@ -17,6 +18,8 @@ export function FaixaDeContexto({
   situacaoDoPedido: string | null;
   /** O nome de quem está na rua com o pedido; `null` = o pedido não está na rua. */
   entregador: string | null;
+  /** Ele fez algo com um aviso desde a última vez que a pessoa abriu a conversa com ele. */
+  respondeu: boolean;
   folga: Folga;
   aoAbrir: (g: GavetaDoCaso) => void;
 }) {
@@ -63,9 +66,14 @@ export function FaixaDeContexto({
           icone={<Motorbike className="h-5 w-5" />}
           cor="bg-[#DEF4EE] text-[#086B55]"
           comIcone={comIcone}
-          rotulo="Entregador"
+          rotulo={respondeu ? 'Entregador respondeu' : 'Entregador'}
           valor={entregador}
-          sinal={<MessageCircle aria-hidden="true" className="h-4 w-4 flex-none text-[#086B55]" />}
+          sinal={
+            <span className="relative flex-none" data-respondeu={respondeu || undefined}>
+              <MessageCircle aria-hidden="true" className="h-4 w-4 text-[#086B55]" />
+              {respondeu && <span aria-hidden="true" className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-card bg-destructive" />}
+            </span>
+          }
           risco
           aoTocar={() => aoAbrir('entregador')}
         />

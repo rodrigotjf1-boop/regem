@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **A tela limpa do Atendimento, no computador e no app (30/12; sem migration) — depois do `.exe` 1.30.26. Vale na nuvem com o deploy do merge; o
+  servidor da loja só a mostra com o próximo `.zip` ou `.exe`; e o celular só com o APK novo do app de atendimento (1.3.0+6), que ainda NÃO foi gerado.**
+  A fila fica com três abas, uma busca e um filtro; o caso, com três ações e a conversa ocupando a tela; Problema, Pedido e Entregador abrem em
+  gaveta. O que tem prazo continua à vista, acima da conversa. Responder a um caso sem responsável passa a assumir o caso. No computador, "Só o
+  atendimento" esconde a fila.
+  A API ganhou uma leitura (`GET /atendimento/:id/pedido`). O app 1.3.0 com a API de antes abre e atende igual; só o painel do pedido diz que não
+  conseguiu abrir.
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
   loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as sete

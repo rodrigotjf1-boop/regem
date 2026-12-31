@@ -24,11 +24,12 @@ enum ComQuem { ninguem, comigo, outra }
 
 const nomeDoComQuem = {ComQuem.ninguem: 'Sem responsável', ComQuem.comigo: 'Comigo', ComQuem.outra: 'Com outra pessoa'};
 
-/// O caso está nesta aba? Um caso meu que espera o cliente aparece em "Comigo" e em "Aguardando": as duas perguntas têm resposta.
+/// O caso está nesta aba? "Abertos" traz todos os que não acabaram, como no computador: o que aguarda o cliente pode ter prazo correndo e não
+/// some da primeira aba. As outras duas são recortes dela.
 bool naAba(Caso c, AbaDaFila aba, String eu) {
   if (!c.aberto) return false;
   return switch (aba) {
-    AbaDaFila.abertos => c.situacao != 'aguardando',
+    AbaDaFila.abertos => true,
     AbaDaFila.comigo => c.responsavelId == eu,
     AbaDaFila.aguardando => c.situacao == 'aguardando',
   };
