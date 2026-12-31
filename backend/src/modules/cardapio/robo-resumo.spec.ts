@@ -2,6 +2,7 @@ import {
   OPCOES_DA_CONFERENCIA,
   OPCOES_DO_REPETIDO,
   ParaConferir,
+  confirmaDepoisDeEntender,
   ehConfirmacaoDoResumo,
   normalizarResposta,
   partesDoItem,
@@ -68,6 +69,70 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       'ah meu filho tá certinho sim pode registrar por favor viu obrigado meu querido amigo',
     ])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  // A rodada da .f108 (31/12/2026 — B22, ERR-2149): perguntou do aviso, entendeu, e "Entendi. Então tá, pode registrar." não registrou.
+  it('B22: o "entendi" e o "tá" junto de quem pede para registrar confirmam; sozinhos, não', () => {
+    for (const t of [
+      'Entendi. Então tá, pode registrar.',
+      'entendi, pode registrar',
+      'Ah tá, entendi. Pode registrar então',
+      'tudo bem, pode registrar',
+      'Legal, pode confirmar',
+      'pode registrar o pedido',
+      'pode confirmar meu pedido',
+      'pode registrar assim mesmo',
+      'tranquilo, registra aí',
+      'sem problemas, confirmo',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    // Pode ser só a resposta à explicação; e o que muda o pedido, ou nega, continua fora.
+    for (const t of [
+      'entendi',
+      'ah tá',
+      'Então tá',
+      'tudo bem',
+      'ok, entendi',
+      'legal',
+      'o pedido',
+      'entendi, mas não pode registrar',
+      'não pode registrar',
+      'entendi, pode registrar sem cebola',
+      'tudo bem, pode registrar o endereço novo',
+      'pode mandar o cardápio',
+      'pode fazer duas batatas',
+      'pode mandar os dois sem problemas',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  // A 2ª rodada da .f108 (31/12/2026 — B22): o cliente repetiu o que entendeu antes do sim, e teve de mandar só "sim" duas mensagens depois.
+  it('B22: a explicação entendida e o "pode registrar" no fim da mesma fala confirmam; o que lembra mudança, negação ou pergunta, não', () => {
+    for (const t of ['Pode registrar. Já falei, é só isso mesmo.', 'é só isso, pode registrar']) expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    for (const t of ['é só isso', 'só isso mesmo']) expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+    for (const t of [
+      'Ah, entendi. Então é só guardar o histórico e mandar oferta. Tudo bem, pode registrar.',
+      'Entendi! Então vocês não vendem os dados. Pode registrar',
+      'Entendido, é para ofertas. Pode confirmar meu pedido!',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t), confirmaDepoisDeEntender(t)]).toEqual([t, false, true]);
+    for (const t of [
+      'Entendi. Tira a cebola. Pode registrar.',
+      'Entendi. Então põe 2. Pode registrar.',
+      'Entendi. E uma coca também. Pode registrar.',
+      'Entendi. Pago no pix. Pode registrar.',
+      'Entendi. É pra entregar na Rua B. Pode registrar.',
+      'Entendi. Não pode registrar.',
+      'Entendi. Pode registrar sem a coca.',
+      'Entendi. Pode registrar?',
+      'Entendi. Obrigado.',
+      'Vocês guardam tudo. Pode registrar.',
+      'Entendi. Pode mandar o cardápio.',
+      'Pode registrar',
+      '',
+      null,
+    ])
+      expect([t, confirmaDepoisDeEntender(t)]).toEqual([t, false]);
   });
 
   it('obrigado, emoji, figurinha (texto vazio), "não", a resposta que muda o pedido e o texto longo não confirmam', () => {

@@ -60,6 +60,7 @@ import {
   semACorrecaoDeBastidor,
   tirarODesdizer,
   tirarOEcoDoPasso,
+  trocarAProcuraPeloNome,
   tirarOpcoesQuandoVaiVoltar,
   tirarOpcoesSemSentido,
   tirarOTropecoDesfeito,
@@ -601,6 +602,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let semAvisoDaVez = false;
     // ERR-2055: o pedido de outro aplicativo não recebe aviso nenhum por aqui (nem o de pronto).
     let semAvisoDoProntoDaVez = false;
+    // C26 (ERR-2144): nesta resposta houve uma procura de verdade (o número, um produto ou o valor)? Só com o nome, nada é procurado.
+    let procurouOPedido = false;
     // Os links que o Regem devolveu nesta conversa: um endereço do nosso site fora daqui a IA inventou (`trocarLinkInventado`).
     // Os links que a loja escreveu numa resposta ensinada: a linha que cita aquele site leva o dele, nunca o do nosso cardápio.
     const daLojaEnsinados = linksEnsinados(instrucoes);
@@ -623,6 +626,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       for (const p of paginasDosLinks(feito?.dados)) linksDoRegem.add(p);
       osDados.aoUsar(nome, feito);
       const dados: any = feito?.ok ? feito.dados : null;
+      if (nome === 'pedidos_do_cliente' && ['numero', 'produto', 'valorTotal'].some((k) => String((daVez as any)?.[k] ?? '').trim())) procurouOPedido = true;
       if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
       else if (nome === FERRAMENTA_DOS_DADOS) linkDaVez = osDados.linkDoCardapio ?? linkDaVez;
       else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaLoja = dados.linkCardapio;
@@ -762,7 +766,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       ),
       vezes[vezes.length - 1],
     );
-    let semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
+    // C26 (ERR-2144): "procurei pelo nome e não apareceu" sem procura nenhuma vira a verdade.
+    const semProcuraInventada = trocarAProcuraPeloNome(semDesdizer, procurouOPedido);
+    let semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semProcuraInventada, mandados) : semProcuraInventada;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
     // A10 da 16ª rodada: o link do cardápio anunciado sem nenhuma ferramenta de link nesta resposta — o Regem busca o do cliente

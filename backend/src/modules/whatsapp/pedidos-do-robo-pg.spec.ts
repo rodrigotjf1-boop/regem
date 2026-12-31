@@ -322,8 +322,19 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     expect(dois.comoResponder).not.toMatch(/mais de um|dois pedidos/i);
     expect(await buscar({ produto: 'x-bacon', valorTotal: '29,90', nome: 'Caio' })).toMatchObject({ achadoPor: 'pelos_detalhes', achado: { displayId: '308' } });
     expect(await buscar({ produto: 'x-bacon', valorTotal: '29,90', nomeDoPerfil: 'Bia' })).toMatchObject({ achadoPor: 'pelos_detalhes', achado: { displayId: '307' } });
-    // Só o nome não é procura: a lista de sempre.
-    expect(await buscar({ nome: 'Rafael' })).toEqual([]);
+    // Só o nome não é procura (C26 da rodada da .f108, ERR-2144): sem pedido neste telefone, a resposta diz que nada foi procurado e o
+    // que falta — a MESMA haja ou não um pedido com esse nome (há um do Caio, nenhum do Rafael).
+    const soNome: any[] = [];
+    for (const nome of ['Rafael', 'Caio']) {
+      const r: any = await buscar({ nome });
+      expect(r).toMatchObject({ achado: null, achadoPor: null, pedidosDesteTelefone: [] });
+      soNome.push(r.comoResponder);
+    }
+    expect(soNome[0]).toContain('não diga que procurou pelo nome');
+    expect(soNome[0]).toContain('Pergunte, numa mensagem só, um produto que ele pediu e o valor total do pedido');
+    expect(soNome[1]).toBe(soNome[0]);
+    // O nome do perfil não é o que ele disse: sem mais nada, a lista de sempre.
+    expect(await buscar({ nomeDoPerfil: 'Rafael' })).toEqual([]);
     // O DELE vem antes: com um pedido neste telefone que bate, nunca o de outra pessoa com o mesmo lanche e o mesmo valor (o Nº 301).
     await ins({ display: '309', tel: CONVERSA, nome: 'Rafael Souza', itens: XTUDO, total: 61.9, taxa: 7, horas: 20 }); // de ontem: é da lista
     for (const p of [{ produto: 'x-tudo', valorTotal: '61,90' }, { valorTotal: '62' }, { produto: 'x-tudo' }]) {
@@ -332,6 +343,8 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
       expect(semSorteio(r.achado)).toContain('/r/'); // é dele: com o acompanhamento, como em "cadê meu pedido"
       expect(r.achado).not.toHaveProperty('ordem');
     }
+    // Com um pedido neste telefone, só o nome continua sendo a lista dele, com o acompanhar.
+    expect(await buscar({ nome: 'Rafael' })).toMatchObject([{ displayId: '309' }]);
     // O que ele contou não bate com o deste telefone: segue para os outros, e o dele nunca entra no lugar.
     expect(await buscar({ produto: 'milk shake', valorTotal: '61,90' })).toMatchObject({ achadoPor: 'pelos_detalhes', achado: { displayId: '302' } });
     expect(await buscar({ produto: 'pizza', valorTotal: '61,90' })).toMatchObject({ achado: null, pedidosDesteTelefone: [{ displayId: '309' }] });

@@ -130,27 +130,52 @@ const CORTESIA = new Set([
   'amor', 'flor', 'parceiro', 'parceira', 'mano', 'irmao', 'chefe', 'patrao', 'falei', 'viu',
   'ah', 'ahh', 'aah', 'oh', 'opa', 'oi', 'ola',
 ]);
+// O SIM DEPOIS DE UMA PERGUNTA (a rodada da .f108, 31/12/2026 — B22, ERR-2149): o cliente perguntou do aviso, entendeu e escreveu
+// "Entendi. Então tá, pode registrar." — o "entendi" e o "tá" ficavam fora da lista, o pedido não saiu e ele teve de confirmar outra
+// vez. Junto de quem PEDE o registro com todas as letras, estas não atrapalham; sozinhas ("entendi", "tá", "tudo bem", "ok, entendi")
+// continuam não confirmando: podem ser só a resposta à explicação.
+const PEDE_O_REGISTRO = new Set(
+  ['pode registrar', 'pode registra', 'pode confirmar', 'pode mandar', 'pode fazer', 'pode fechar', 'pode seguir', 'registra', 'registrar', 'registre', 'confirmo', 'confirma', 'confirmar', 'confirmado'].map(
+    normalizarResposta,
+  ),
+);
+const JUNTO_DE_QUEM_PEDE = new Set(
+  ['entendi', 'entendido', 'ta', 'ata', 'tudo bem', 'tranquilo', 'legal', 'bom', 'otimo', 'sem problema', 'sem problemas', 'o pedido', 'pedido', 'esse pedido', 'assim', 'assim mesmo', 'ai', 'so isso', 'so isso mesmo', 'e so isso', 'e so isso mesmo', 'e isso', 'e isso mesmo', 'e isso ai'].map(
+    normalizarResposta,
+  ),
+);
 /** Até quantas palavras a mensagem inteira (com a cortesia) e o que sobra dela (sem a cortesia) podem ter. */
 const PALAVRAS_DA_MENSAGEM = 14;
 const PALAVRAS_SEM_CORTESIA = 8;
 /** O maior número de palavras de uma confirmação conhecida (para juntar as seguidas). */
-const PALAVRAS_DA_MAIOR = Math.max(...[...CONFIRMACOES].map((c) => c.split(' ').length));
+const PALAVRAS_DA_MAIOR = Math.max(...[...CONFIRMACOES, ...PEDE_O_REGISTRO, ...JUNTO_DE_QUEM_PEDE].map((c) => c.split(' ').length));
 
 /**
  * As palavras são uma confirmação conhecida — ou várias seguidas, "pode registrar, tá tudo certo" (F3 da 5ª rodada) e "1) Pode
  * registrar", a opção 1 copiada inteira do menu numerado (B2 da 1ª rodada)? Qualquer palavra fora delas ("sem cebola", "mas",
- * "não") e não é: o que muda o pedido manda outro resumo.
+ * "não") e não é: o que muda o pedido manda outro resumo. Com o pedido de registrar escrito ("pode registrar"), o "entendi" e o "tá"
+ * em volta também passam (`JUNTO_DE_QUEM_PEDE`).
  */
 function soConfirmacoes(palavras: readonly string[]): boolean {
   const n = palavras.length;
   if (!n) return false;
+  // Dois caminhos: `chega` só com confirmações; `comPedido` também com o que vai junto, e vale só com o pedido de registrar no meio.
   const chega = new Array<boolean>(n + 1).fill(false);
-  chega[0] = true;
+  const semPedido = new Array<boolean>(n + 1).fill(false);
+  const comPedido = new Array<boolean>(n + 1).fill(false);
+  chega[0] = semPedido[0] = true;
   for (let i = 0; i < n; i++) {
-    if (!chega[i]) continue;
-    for (let k = 1; k <= PALAVRAS_DA_MAIOR && i + k <= n; k++) if (CONFIRMACOES.has(palavras.slice(i, i + k).join(' '))) chega[i + k] = true;
+    for (let k = 1; k <= PALAVRAS_DA_MAIOR && i + k <= n; k++) {
+      const trecho = palavras.slice(i, i + k).join(' ');
+      const confirma = CONFIRMACOES.has(trecho);
+      const pede = PEDE_O_REGISTRO.has(trecho);
+      if (!confirma && !pede && !JUNTO_DE_QUEM_PEDE.has(trecho)) continue;
+      if (chega[i] && (confirma || pede)) chega[i + k] = true;
+      if (semPedido[i]) (pede ? comPedido : semPedido)[i + k] = true;
+      if (comPedido[i]) comPedido[i + k] = true;
+    }
   }
-  return chega[n];
+  return chega[n] || comPedido[n];
 }
 
 /**
@@ -184,6 +209,29 @@ function semOPodeSer(palavras: readonly string[]): string[] {
     fica.push(palavras[i]);
   }
   return fica;
+}
+
+/**
+ * A EXPLICAÇÃO E O SIM NA MESMA FALA (B22 da 2ª rodada da .f108, 31/12/2026 — ERR-2149): "Ah, entendi. Então é só guardar o histórico
+ * e mandar oferta. Tudo bem, pode registrar." Quem perguntou do aviso repete o que entendeu antes do sim, com palavras que lista
+ * nenhuma cobre. Vale quando a ÚLTIMA frase pede o registro com todas as letras, uma de antes diz que entendeu, e nada na fala lembra
+ * mudança no pedido (item, quantidade, endereço, pagamento), negação ou pergunta. Só para anotar a confirmação do resumo: quem
+ * registra continua sendo o atendente, e a mudança que ele fizer troca a versão e manda outro resumo.
+ */
+const PALAVRAS_DE_QUEM_ENTENDEU = 30;
+const LEMBRA_MUDANCA =
+  /(?:^| )(?:mas|porem|so que|sem|com|mais|menos|tambem|nao|nem|um|uma|dois|duas|tres|rua|endereco|numero|casa|apto|apartamento|dinheiro|cartao|pix|cupom|quero|queria|prefiro|antes|depois|(?:tir|retir|troc|mud|coloc|bot|adicion|acrescent|inclu|outr|entreg|busc|observ|falt|esquec|cancel|esper|desist)[a-z]*|poe|ponha|[0-9]+[a-z]*)(?= |$)/;
+export function confirmaDepoisDeEntender(texto: unknown): boolean {
+  const cru = String(texto ?? '');
+  if (cru.includes('?')) return false;
+  const frases = cru.split(/[.!;\n]+/).map(normalizarResposta).filter(Boolean);
+  const ultima = frases.pop();
+  if (!ultima || !frases.length || !ehConfirmacaoDoResumo(ultima)) return false;
+  if (![...PEDE_O_REGISTRO].some((p) => ` ${ultima} `.includes(` ${p} `))) return false;
+  // "então vocês não vendem": é o que ele entendeu do aviso, não é um "não" ao pedido.
+  const antes = frases.join(' ').replace(/(^| )nao (?:vao |vai )?(?:vend|compartilh|repass|pass)[a-z]*/g, '$1');
+  if (antes.split(' ').length > PALAVRAS_DE_QUEM_ENTENDEU) return false;
+  return /(?:^| )entendi(?:do)?(?= |$)/.test(antes) && !LEMBRA_MUDANCA.test(antes);
 }
 
 /** O outro pedido como o cliente entende: o número que ele recebeu, a hora e a situação. */

@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -328,11 +329,25 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(await l.responder('Pode registrar', 'interactive', '5521900000000')).toBe(false); // outro número: outro carrinho
     expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: false, motivo: 'confirmar' });
     expect(await q(`select count(*)::int as n from pedido_externo where tenant_id = $1`, [l.t])).toEqual([{ n: 0 }]);
+    // Sem a confirmação, o pedido diz que o resumo foi e o que cada resposta faz.
+    expect(((await robo.ver(c)) as any).pedido.proximo).toMatchObject({ campo: 'confirmar', pergunta: expect.stringContaining('JÁ FOI ENVIADO') });
     // o toque em "Pode registrar" do resumo DESTA versão: anota (uma vez só)
     expect(await l.responder('Pode registrar')).toBe(true);
+    // B13 da 2ª rodada da .f108 (ERR-2150): confirmado, o próprio pedido manda registrar — o atendente não pergunta de novo.
+    expect(((await robo.ver(c)) as any).pedido.proximo).toMatchObject({ campo: 'confirmar', pergunta: expect.stringContaining('O CLIENTE JÁ CONFIRMOU este resumo. Chame registrar_pedido AGORA') });
     expect(await l.responder('Pode registrar')).toBe(false);
     const [conf] = await q(`select versao, confirmado_versao from robo_carrinho where tenant_id = $1 and status = 'aberto'`, [l.t]);
     expect(conf.confirmado_versao).toBe(conf.versao);
+
+    // O registro recusado (a loja fechou no meio) apaga a confirmação: o pedido não manda "registre agora" ao lado do motivo, e só um
+    // sim novo registra (ERR-2150).
+    const recusou = jest.spyOn(cardapio, 'receberPedido').mockRejectedValueOnce(new BadRequestException('A loja fechou agora.'));
+    const recusado: any = await robo.registrar(c, {});
+    recusou.mockRestore();
+    expect(recusado).toMatchObject({ ok: false, motivo: 'nao_registrado' });
+    expect(recusado.pedido.proximo.pergunta).toContain('JÁ FOI ENVIADO');
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: false, motivo: 'confirmar' });
+    expect(await l.responder('Pode registrar')).toBe(true);
 
     // "Pode registrar": a versão que a IA manda não conta mais (no teste ela chutava "7") — vale a do resumo enviado.
     const reg: any = await robo.registrar(c, { versao: 7 });

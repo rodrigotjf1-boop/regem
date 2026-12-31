@@ -61,6 +61,8 @@ import {
   ehFalaDeBastidor,
   tirarAPromessaDeAviso,
   tirarASaudacaoRepetida,
+  trocarAProcuraPeloNome,
+  SO_COM_O_NOME,
   tirarFalaDeBastidor,
   tirarOSePassarRepetido,
   tirarOConviteRepetido,
@@ -1497,6 +1499,43 @@ describe('a 21ª rodada (.f78): o link de acompanhar (C2, C16), "amanhã" não �
     expect(perguntaDoNumeroDoMenu('3', ultima, agora)).toBeNull();
     expect(perguntaDoNumeroDoMenu('2', { ...ultima, resposta: 'Quantos você quer?' }, agora)).toBeNull();
     expect(perguntaDoNumeroDoMenu('2', { ...ultima, em: new Date(agora.getTime() - 31 * 60_000) }, agora)).toBeNull();
+  });
+});
+
+// C26 das rodadas da .f107 e da .f108 (31/12/2026, ERR-2144): só com o nome nada é procurado, e o atendente contava a procura.
+describe('a procura pelo nome que não aconteceu (C26)', () => {
+  it('a frase que conta a procura vira a verdade; o que pede o dado, as opções e o resto ficam', () => {
+    const pede = 'Se sua filha colocou outro telefone, me passe esse número. Ou me diga os produtos e o valor total.';
+    expect(trocarAProcuraPeloNome(`Procurei pelo nome Roberto e não apareceu nenhum pedido. 😕\n\n${pede}\nOPCOES: Tenho os produtos | Não sei`, false)).toBe(
+      `${SO_COM_O_NOME}\n\n${pede}\nOPCOES: Tenho os produtos | Não sei`,
+    );
+    for (const f of [
+      'Roberto, não achei nenhum pedido em nome de Roberto nem neste telefone.',
+      'Procurei pelo seu nome e não apareceu nenhum pedido.',
+      'Não encontrei pedido com esse nome.',
+      'Não há pedido no nome Roberto.',
+      'Busquei com o nome Roberto, mas nada apareceu.',
+      'Consultei aqui pelo nome e não tem nada.',
+    ])
+      expect([f, trocarAProcuraPeloNome(`${f} Já chamei alguém da equipe.`, false)]).toEqual([f, `${SO_COM_O_NOME} Já chamei alguém da equipe.`]);
+    // Duas frases que contam a mesma procura viram uma só.
+    expect(trocarAProcuraPeloNome('Procurei pelo nome Roberto. Não encontrei nenhum pedido no nome dele.', false)).toBe(SO_COM_O_NOME);
+  });
+
+  it('fica como veio: com a procura feita, a pergunta do nome, o nome do pedido que ele monta e a procura contada com outro dado', () => {
+    const conta = 'Procurei pelo nome Roberto e não apareceu nenhum pedido.';
+    expect(trocarAProcuraPeloNome(conta, true)).toBe(conta);
+    for (const f of [
+      'Em nome de quem o pedido foi feito?',
+      'Não encontrei o pedido neste telefone. Em nome de quem ele foi feito?',
+      'Não tem problema, deixo o pedido no nome de Ricardo.',
+      'O pedido sai no nome de Ricardo?',
+      'Procurei pelo nome, pelo produto e pelo valor, e não apareceu nenhum pedido.',
+      'Não encontrei nenhum pedido feito por este telefone.',
+      'Oi! Encontrei o pedido nº 31 no nome de Mariana.',
+      SO_COM_O_NOME,
+    ])
+      expect(trocarAProcuraPeloNome(f, false)).toBe(f);
   });
 });
 

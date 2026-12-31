@@ -73,8 +73,9 @@
   fechamento do cardápio mostra, logo acima do botão que envia, "Ao enviar, você fica ciente de que a loja guarda os seus pedidos…", com "Saiba mais".
   No pedido pelo atendente, a frase vai no resumo, só para quem ainda não a recebeu. Enviar ou registrar grava a prova, e a ficha do cliente em
   Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
-  O atendente explica o aviso a quem perguntar (instruções `.f107`). A rodada da avaliação de 31/12 não chegou a testar a frase; a próxima, já na
-  `.f108`, testa.
+  O atendente explica o aviso a quem perguntar (instruções `.f107`). A rodada da `.f108` (31/12, 13h) mostrou a frase no
+  resumo e a explicação certa. Quem entende e responde "Entendi. Então tá, pode registrar." passa a ter o pedido registrado na hora (antes, o
+  atendente pedia a confirmação outra vez).
   A mig 665 (só nuvem) já está aplicada e ficou sem uso.
 
 - **Contratos da loja, recados e pasta do advogado, e o caixa pela conversa: as fases CX3, CX4 e CX5 do Caixa dos próximos dias (31/12; mig 660, só nuvem) — depois do `.exe`

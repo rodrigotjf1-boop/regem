@@ -1027,6 +1027,47 @@ export function tirarAPromessaDeAviso(texto: string, semAviso: boolean, semAviso
 }
 
 /**
+ * A PROCURA PELO NOME QUE NÃO ACONTECEU (C26 das rodadas da .f107 e da .f108, 31/12/2026 — ERR-2144): o cliente disse só o nome, e o
+ * atendente respondeu "Procurei pelo nome Roberto e não apareceu nenhum pedido". O Regem não procura pedido só pelo nome (diria a
+ * qualquer um que há pedido no nome de outra pessoa), então a frase é falsa e faz quem pediu achar que o pedido se perdeu. Sem uma
+ * consulta com o número, um produto ou o valor NESTA resposta (`procurou`), a frase que conta essa procura vira a verdade. A frase que
+ * fala também do número, do produto ou do valor fica: pode contar a procura de uma vez anterior.
+ */
+const PROCUREI = /(?<!\p{L})(?:procurei|procuramos|busquei|buscamos|pesquisei|pesquisamos|tentei)(?!\p{L})/iu;
+const OLHEI_PELO_NOME = /(?<!\p{L})(?:consultei|verifiquei|olhei)\s+(?:\p{L}+\s+){0,3}?(?:pelo|por|com\s+[oe]|com\s+es[st]e)\s+(?:seu\s+|teu\s+)?nome(?!\p{L})/iu;
+const PELO_NOME = /(?<!\p{L})(?:pelo|por|com\s+o|com|no|em|nes[st]e|com\s+es[st]e)\s+(?:seu\s+|teu\s+)?nome(?!\p{L})/iu;
+const NAO_ACHEI =
+  /(?<!\p{L})(?:n[aã]o\s+(?:\p{L}+\s+){0,2}?(?:encontrei|encontramos|achei|achamos|localizei|apareceu|aparece|consta|existe)|(?:n[aã]o\s+(?:h[aá]|tem|tenho|vi|vejo)\s+)?nenhum\s+pedido|n[aã]o\s+(?:h[aá]|tem|tenho|vi|vejo)\s+pedido)(?!\p{L})/iu;
+const OUTRO_DADO = /(?<!\p{L})(?:n[uú]mero|produtos?|valor|ite(?:m|ns)|lanches?)(?!\p{L})/iu;
+export const SO_COM_O_NOME = 'Só com o nome eu não consigo localizar o pedido.';
+export function trocarAProcuraPeloNome(texto: string, procurou: boolean): string {
+  const t = String(texto ?? '');
+  if (procurou || !PELO_NOME.test(t)) return t;
+  const conta = (f: string) =>
+    ((PELO_NOME.test(f) && (PROCUREI.test(f) || NAO_ACHEI.test(f))) || OLHEI_PELO_NOME.test(f)) && !OUTRO_DADO.test(f) && !/\?\s*$/.test(f);
+  let jaDisse = false;
+  return t
+    .split('\n')
+    .map((linha) => {
+      if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+      const frases = frasesDaLinha(linha);
+      if (!frases.some(conta)) return linha;
+      return frases
+        .map((f) => {
+          if (!conta(f)) return f;
+          if (jaDisse) return '';
+          jaDisse = true;
+          return SO_COM_O_NOME;
+        })
+        .filter(Boolean)
+        .join(' ');
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
  * A SAUDAÇÃO REPETIDA (C16 da 24ª rodada, 05/12/2026 — ERR-1453): "Oi, Beatriz!" na primeira resposta e de novo na seguinte, no
  * meio da conversa — a instrução "cumprimente só na primeira mensagem" não segurou e a juíza leu como recomeçar o atendimento. Com
  * uma resposta do atendente nesta conversa há menos de `SAUDACAO_VALE_DEPOIS_MIN` minutos (`ultima`), o "Oi"/"Olá"/"Opa" do
