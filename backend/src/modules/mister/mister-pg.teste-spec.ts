@@ -621,7 +621,7 @@ export function testesDoMisterComPostgres(): void {
         if (!(await q(`select to_regclass($1) is not null as tem`, [tabela]))[0].tem) faltando.push(...arqs);
       for (let i = 0; i < 2; i++)
         for (const arq of [...(i ? [] : faltando), '415_ia_por_empresa.sql', '417_mister_numero_e_entrada.sql', '418_mister_perguntas.sql', '419_mister_avisos.sql', '420_mister_relatorios.sql', '424_mister_avaliacao.sql', '428_mister_proposta.sql', '432_mister_melhoria_decisao.sql', '433_mister_proposta_link.sql', '372_pedido_estorno.sql', '434_mister_analise.sql', '435_mister_instrucao_troca.sql', '436_mister_numero_provedor.sql', '437_mister_numero_qr.sql', '439_mister_documento.sql', '440_mister_conversa_config.sql', '441_mister_nota.sql', '443_mister_link_publico.sql', '444_mister_recado.sql', '445_whatsapp_gasto.sql', '446_mister_aviso_valores.sql', '447_mister_jeito.sql', '448_whatsapp_gasto_fonte.sql', '449_mister_memoria.sql', '451_whatsapp_gasto_modelos_erro.sql', '452_mister_vigia.sql', '462_mister_resumo_em_arquivo.sql', '468_mister_desligamento.sql', '472_mister_regra.sql', '473_sessao_corte.sql', '475_mister_lista_compra.sql', '476_mister_sessao_pin.sql', '414_vigia_incidente.sql', '478_mister_padrao.sql', '484_mister_aparelho.sql', '490_mister_analises.sql', '491_mister_padrao_descarte.sql', '492_mister_dado_informado.sql', '493_mister_voz_com_emocao.sql', '495_mister_lista_lida.sql', '496_mister_boletim_do_ramo.sql', '498_mister_linha_amanha.sql', '499_banco_e_repasses.sql', '526_banco_retificacao.sql', '528_banco_saldo_instante_e_correcao.sql', '501_mister_ligar_pela_ia.sql', '502_mister_ia_forte_nas_tarefas.sql', '503_mister_modelos_de_compra.sql', '506_mister_respostas_escritas.sql', '507_mister_pin_falado.sql', '508_mister_aprendizado.sql', '509_mister_imagem_na_conversa.sql', '516_mister_senha_do_codigo.sql', '518_mister_documento_codigo_unico.sql', '558_mister_marketing_ajustes.sql', '123_distribuicao_auth.sql',
-          '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql', '574_mister_cache_e_citacao.sql', '592_mister_diario.sql', '576_colaborador_dados_pessoais.sql', '595_mister_para_voce.sql', '598_mister_pin_de_aprovacao.sql'])
+          '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql', '574_mister_cache_e_citacao.sql', '592_mister_diario.sql', '576_colaborador_dados_pessoais.sql', '595_mister_para_voce.sql', '598_mister_pin_de_aprovacao.sql', '657_mister_perfil.sql'])
           await repetirNaCorridaDeCatalogo(async () => {
             const c = await pool.connect();
             try {
@@ -5028,6 +5028,12 @@ export function testesDoMisterComPostgres(): void {
         c346: { acao: 'cadastrar_aparelho', naManutencao: { qual: 'Fritadeira', tipo: 'fritadeira', fotos: 'etiqueta' } },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
+        // PV2a e PV2b: o quadro das áreas e o que a pessoa disse sobre como quer ser atendida.
+        c572: { areaDaLoja: 'Custos e taxas' },
+        c573: { acao: 'anotar', sobre: 'mim', assunto: 'Marketing', texto: 'Só no domingo à noite', oque: 'hora' },
+        c574: { acao: 'anotar', sobre: 'mim', assunto: 'Financeiro', texto: 'Chamar na hora só acima disso', limite: 1000, oque: 'limite' },
+        c578: { acao: 'trocar', sobre: 'mim', assunto: 'Compras', texto: 'Mandar a lista na quinta de manhã', oque: 'hora' },
+        c579: { acao: 'esquecer', sobre: 'mim', trecho: 'marketing' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
         c151: { acao: 'calar', assunto: 'Estoque' },
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
@@ -5239,7 +5245,8 @@ export function testesDoMisterComPostgres(): void {
       // E os três da parte da nuvem dela (M4, 29/12) logo depois: a queda de luz, o orçamento, e consertar ou trocar, comuns e ligados.
       // E os dois do pedido de dados (CD1, 26/12) no fim: a parte da gerência e o que já é do presidente, ligados.
       // E os três da CD2 e da CD3 (27/12) no fim: o caso de vazamento e a folha, ao presidente; as câmeras, ao gerente. Comuns e ligados.
-      expect(tela.avisos).toHaveLength(42);
+      // E os dois da Central de Atendimento (PV2c, 30/12) no fim: ao presidente e ao gerente, desligados.
+      expect(tela.avisos).toHaveLength(44);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5273,6 +5280,9 @@ export function testesDoMisterComPostgres(): void {
         ['dados_caso', 'Documentos e dinheiro', ['presidente'], true],
         ['dados_cameras', 'Documentos e dinheiro', ['gerente'], true],
         ['dados_folha', 'Documentos e dinheiro', ['presidente'], true],
+        // Uma voz só (PV2c): o caso da Central que pede a decisão, e o que ninguém pegou, DESLIGADOS.
+        ['caso_decisao', 'Na loja', ['presidente', 'gerente'], false],
+        ['caso_sem_dono', 'Na loja', ['presidente', 'gerente'], false],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(
@@ -12446,7 +12456,7 @@ export function testesDoMisterComPostgres(): void {
 
       it('o ajuste da empresa: "pergunta antes" segura o boleto que lançaria sozinho; desligado, a foto segue como antes; o salvar confere', async () => {
         // Versão 4 (mig 447): o jeito vem junto, no padrão (nada muda). M4d (mig 452): o "fica de olho" nasce desligado.
-        const SEM_JEITO = { analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, iaDecide: 'desligada', perfil: 'hoje', jeito: null, avisosEscritos: [], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null };
+        const SEM_JEITO = { analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, perceberJeito: false, iaDecide: 'desligada', perfil: 'hoje', jeito: null, avisosEscritos: [], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null };
         expect(await conversa.daEmpresa(A)).toEqual({ documentosLigado: true, documentosModo: 'sozinho', ...SEM_JEITO });
         await expect(conversa.salvar(usuario('ana'), { documentosModo: 'sempre' })).rejects.toBeInstanceOf(BadRequestException);
         await expect(conversa.salvar(usuario('ana'), { documentosLigado: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
@@ -12500,12 +12510,12 @@ export function testesDoMisterComPostgres(): void {
         await expect(conversa.salvar(usuario('ana'), { avisosEscritos: 'loja' })).rejects.toBeInstanceOf(BadRequestException);
         // O jeito vira uma linha só, com os espaços apertados; os grupos saem na ordem da tela, sem repetir.
         const r = await conversa.salvar(usuario('ana'), { perfil: 'descontraido', jeito: '  Fale como sócio,\n sem formalidade.  ', avisosEscritos: ['fiscal', 'loja', 'loja'] });
-        expect(r.conversa).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, iaDecide: 'desligada', documentosLigado: true, documentosModo: 'sozinho', perfil: 'descontraido', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
+        expect(r.conversa).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, perceberJeito: false, iaDecide: 'desligada', documentosLigado: true, documentosModo: 'sozinho', perfil: 'descontraido', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
         expect(auditados.filter((a) => a.acao === 'mister_conversa_alterada').at(-1)).toMatchObject({ detalhe: { antes: { perfil: 'hoje', jeito: null }, depois: { perfil: 'descontraido' } } });
         // Salvar só o perfil não apaga o jeito, os grupos nem o ajuste dos documentos.
         await conversa.salvar(usuario('ana'), { documentosModo: 'perguntar' });
         await conversa.salvar(usuario('ana'), { perfil: 'objetivo' });
-        expect(await conversa.daEmpresa(A)).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, iaDecide: 'desligada', documentosLigado: true, documentosModo: 'perguntar', perfil: 'objetivo', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
+        expect(await conversa.daEmpresa(A)).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true, perceberJeito: false, iaDecide: 'desligada', documentosLigado: true, documentosModo: 'perguntar', perfil: 'objetivo', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
         // M4d (mig 452): o "fica de olho" liga e desliga só com booleano (V15), sem mexer no resto.
         await expect(conversa.salvar(usuario('ana'), { ficaDeOlho: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
         expect((await conversa.salvar(usuario('ana'), { ficaDeOlho: true })).conversa).toMatchObject({ ficaDeOlho: true, perfil: 'objetivo', avisosEscritos: ['loja', 'fiscal'] });

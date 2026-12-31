@@ -66,6 +66,7 @@ import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
 import { Entrega, MisterAvisosService, PERMISSAO_DO_AVISO } from './mister-avisos.service';
 import { podeNasContas } from './mister-contas';
+import { casoJaNoPedido, casosNoPedido, ehAvisoDaCentral, nivelNoCartao, prazoDoCaso, semRespostaNoCaso } from './mister-avisos-da-central';
 import { avisoJaNoPedido, cartaoDaConta, CONTAS_NA_TELA, contasNoPedido, lerContasNaEspera, semOutroCartao } from './mister-contas-para-voce';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
@@ -188,8 +189,13 @@ export class MisterParaVoceService {
     return { espera: e ? contar((await this.itens(e)).itens).espera : 0 };
   }
 
+  /** O que espera por esta pessoa, na loja escolhida, para o quadro das áreas: a mesma lista da tela. */
+  async esperando(e: EscopoDoMister, loja: string | null): Promise<CartaoParaVoce[]> {
+    return (await this.itens(e)).itens.filter((i) => i.situacao === 'espera' && (!loja || !i.unidadeId || i.unidadeId === loja));
+  }
+
   /** A loja do filtro tem de ser uma das que a pessoa vê. */
-  private lojaDoFiltro(e: EscopoDoMister, loja: unknown): string | null {
+  lojaDoFiltro(e: EscopoDoMister, loja: unknown): string | null {
     if (loja === undefined || loja === null || loja === '') return null;
     if (!e.lojas.some((l) => l.id === loja)) throw new BadRequestException('Loja desconhecida.');
     return String(loja);
@@ -254,14 +260,16 @@ export class MisterParaVoceService {
     for (const p of propostas) if (p.procedimento in PROCEDIMENTOS && PROCEDIMENTOS[p.procedimento as keyof typeof PROCEDIMENTOS].tipoDoAviso) doAviso.set(p.avisoId, p);
     const situacaoDe = (p: PropostaDaPessoa) => situacaoDaProposta({ situacao: p.situacao as SituacaoDaProposta, venceEm: new Date(p.venceEm) }, agora);
     // Contas a pagar (C3): uma conta, um cartão. O pedido do PIN à espera vale pelo aviso e pela conta.
-    const noPedido = contasNoPedido(propostas.filter((p) => ['espera', 'andamento'].includes(String(situacaoDe(p)))));
+    const emPedido = propostas.filter((p) => ['espera', 'andamento'].includes(String(situacaoDe(p))));
+    const noPedido = contasNoPedido(emPedido);
+    const casos = casosNoPedido(emPedido);
     const comAviso = new Set<string>();
 
     const saida: CartaoParaVoce[] = [];
     const naEspera = new Set<string>();
     for (const a of avisos) {
       // Agenda de obrigações (O3): uma obrigação, um cartão. O lembrete do dia em que vence já está no obrigatório.
-      if (a.aberto && (avisoJaNoPedido(a, noPedido) || jaNoObrigatorio(a, avisos))) continue;
+      if (a.aberto && (avisoJaNoPedido(a, noPedido) || casoJaNoPedido(a, casos) || jaNoObrigatorio(a, avisos))) continue;
       const c = this.cartaoDoAviso(e, a, ordens, regras.get(a.tipo as TipoDeAviso), doAviso.get(a.id), agora);
       if (!c) continue;
       saida.push({ ...c, loja: loja(a.unidadeId) });
@@ -376,6 +384,8 @@ export class MisterParaVoceService {
     if (!situacao) return null;
     const obrigatorio = ehAvisoObrigatorio(a.tipo);
     const esperando = situacao === 'espera';
+    // Uma voz só (PV2c): o caso do Atendimento que a pessoa pediu para não receber só aparece aqui, e a plataforma não espera por ela.
+    const casoCalado = situacao === 'guardado' && a.aberto && ehAvisoDaCentral(a.tipo);
     // Os botões do WhatsApp e, para o presidente, os da proposta que ainda vale (a de um aviso é sempre de um toque).
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
     // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
@@ -390,7 +400,7 @@ export class MisterParaVoceService {
     // A parte da nuvem da manutenção (M4), também: e o botão que só pergunta, que não vale na tela, vira o lugar de continuar.
     const dito = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : ehAvisoDasCompras(a.tipo) ? corpoDasCompras(a, leitorDoEscopo(e), 'tela') : a.detalhe;
     const { texto: detalhe, botoes: naTela } = manutencaoSemPergunta(a, { texto: dito, botoes: doAviso }, { naTela: true });
-    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : ehAvisoDasCompras(a.tipo) ? botoesDasCompras(a, leitorDoEscopo(e), 'tela') : naTela;
+    const botoes = !a.aberto || (situacao === 'guardado' && !casoCalado) ? [] : pendente ? pendente.botoes : ehAvisoDasCompras(a.tipo) ? botoesDasCompras(a, leitorDoEscopo(e), 'tela') : naTela;
     return {
       id: `aviso:${a.id}`,
       fonte: 'aviso',
@@ -405,7 +415,7 @@ export class MisterParaVoceService {
       porque: pendente ? [detalhe, pendente.titulo].filter(Boolean).join('\n\n') : detalhe,
       desde: a.abertoEm,
       ate: pendente ? pendente.venceEm : diaDoPrazo(a),
-      semResposta: esperando ? this.seNinguemResponder(a, regra) : null,
+      semResposta: esperando || casoCalado ? this.seNinguemResponder(a, regra) : null,
       nota: adiado?.ate
         ? falaDaNota && dataNoFuso(new Date(adiado.ate as any)) > falaDaNota
           ? `Volto a falar disto em ${dataNaTela(falaDaNota)}, o último dia seguro.`
@@ -415,7 +425,7 @@ export class MisterParaVoceService {
           : lido.segurou && !lido.chegou
             ? NOTA_DO_SEGURADO[lido.segurou]
             : null,
-      botoes: botoes.map((b) => ({ id: b.id, titulo: b.titulo, nivel: 'toque' as const })),
+      botoes: botoes.map((b) => ({ id: b.id, titulo: b.titulo, nivel: nivelNoCartao(b.id) })),
       podeCiente: esperando,
       podeAgoraNao: esperando && !obrigatorio,
       podeCalar: esperando && !obrigatorio,
@@ -430,6 +440,9 @@ export class MisterParaVoceService {
       const quando = new Date(Date.parse(a.abertoEm) + r.escalaMin * 60_000);
       return `às ${horaNoFuso(quando)} vai também para ${r.escalaPara.map((d) => NOME_DO_DESTINO[d]).join(' e ')}`;
     }
+    // Uma voz só (PV2c): o que a plataforma faz sozinha no fim do prazo, ou a fila do Atendimento.
+    const doCaso = semRespostaNoCaso(a);
+    if (doCaso) return doCaso;
     // Quando o fiscal chega (QF1 e QF2): a visita e o papel continuam onde estão, até alguém mexer.
     const doFiscal = semRespostaNaFiscalizacao(a);
     if (doFiscal) return doFiscal;
@@ -991,6 +1004,7 @@ const frase = (t: string | null): string => {
 };
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
+  if (ehAvisoDaCentral(a.tipo)) return prazoDoCaso(a);
   if (ehAvisoDasCompras(a.tipo)) return prazoDasCompras(a);
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);

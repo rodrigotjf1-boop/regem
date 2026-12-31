@@ -52,6 +52,7 @@ export const AGENTE_DO_RECURSO: Readonly<Record<string, AgenteDoRegem>> = {
   mister_ideias_semana: AGENTE_MISTER,
   mister_aviso_escrito: AGENTE_MISTER,
   mister_decisao: AGENTE_MISTER,
+  mister_perfil: AGENTE_MISTER,
   mister_resposta_escrita: AGENTE_MISTER,
   // A leitura das regras da escala quando é o Mister que pede (fase E5 da escala pela conversa).
   mister_escala: AGENTE_MISTER,

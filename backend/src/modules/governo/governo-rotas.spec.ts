@@ -131,10 +131,11 @@ describe('o Regem não entra no governo', () => {
     const usados = (re: RegExp) => [...new Set(doMister.flatMap(([, texto]) => [...texto.matchAll(re)].map((m) => m.slice(1).join('.'))))].sort();
     // Uma porta só: o `GovernoMisterService`. Dos outros serviços, o que vem é tipo ou conta pura.
     expect(usados(/^import \{ (\w+Service)\b[^\n]* from '(?:\.\.\/)+governo\//gm)).toEqual(['GovernoMisterService']);
-    // Cada chamada aqui é um botão que a pessoa já tem em Vencimentos. Chamada nova só entra depois de aprovada (CG-5).
+    // Cada chamada aqui é um botão que a pessoa já tem em Vencimentos. Chamada nova só entra depois de aprovada (CG-5). As duas listas
+    // (`caixas.listar` e `diario.listar`) só leem: são o número da área Jurídico no quadro da loja (CP-1).
     expect(usados(/\bs\.(certidoes|caixas|diario|tarefas|relatorio)\.(\w+)\(/g)).toEqual([
-      'caixas.detalhe', 'caixas.olhada', 'caixas.perguntar', 'caixas.relatorio', 'certidoes.detalhe', 'certidoes.enviar', 'certidoes.ler', 'certidoes.listar',
-      'certidoes.naoSaiu', 'certidoes.perguntarAoContador', 'diario.daEmpresa', 'diario.naoE', 'relatorio.ler', 'tarefas.marcar',
+      'caixas.detalhe', 'caixas.listar', 'caixas.olhada', 'caixas.perguntar', 'caixas.relatorio', 'certidoes.detalhe', 'certidoes.enviar', 'certidoes.ler', 'certidoes.listar',
+      'certidoes.naoSaiu', 'certidoes.perguntarAoContador', 'diario.daEmpresa', 'diario.listar', 'diario.naoE', 'relatorio.ler', 'tarefas.marcar',
     ]);
     // Os arquivos só desta parte não têm rede: o arquivo que a pessoa manda baixa pelo mesmo caminho das outras fotos.
     const daParte = doMister.filter(([a]) => /governo/.test(a.split('/').pop()!));

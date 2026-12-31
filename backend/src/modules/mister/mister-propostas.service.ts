@@ -74,6 +74,7 @@ import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTOS_DA_ESCALA, apresentacaoDaEscala, ehDaEscala } from './mister-escala';
 import { ehDaAgenda } from './mister-agenda';
 import { PROCEDIMENTO_DE_LANCAR, apresentacaoDasContas, ehDasContas, nomeDoPedido } from './mister-contas';
+import { PROCEDIMENTO_DO_CASO, TEXTOS_DO_CASO, apresentacaoDoCaso, ehDoCaso } from './mister-avisos-da-central';
 import { PROCEDIMENTO_DE_MANDAR, TEXTOS_DAS_COMPRAS, apresentacaoDeMandar, ehDasCompras, esperaAFrase, nomeDoPedidoDeMandar } from './mister-compras';
 import { apresentacaoDaNota, ehAcaoDaNota } from './mister-acoes-notas-compra';
 import { apresentacaoDaConciliacao, ehAcaoDaConciliacao } from './mister-acoes-recebiveis';
@@ -255,6 +256,12 @@ export class MisterPropostasService implements OnModuleInit {
   private contas: ((p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
   registrarContas(f: (p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
     this.contas = f;
+  }
+
+  // Uma voz só (PV2c): a resposta a um caso da Central, sempre com o PIN de quem tocou, mora no `MisterCentralService`.
+  private casos: ((p: { id: string; tenantId: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
+  registrarCasos(f: (p: { id: string; tenantId: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
+    this.casos = f;
   }
 
   // A agenda de impostos (fase O3): lançar a guia, sempre com o PIN, mora no `MisterAgendaService`.
@@ -534,7 +541,7 @@ export class MisterPropostasService implements OnModuleInit {
     // E5: a escala também — as regras e a publicação são de quem pediu. As contas a pagar, igual.
     const acao =
       ehAcaoDoMister(p.procedimento) || plano || doPedido || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehDaEscala(p.procedimento) || ehDasContas(p.procedimento) || ehDaAgenda(p.procedimento) ||
-      ehDasCompras(p.procedimento) || ehDoExame(p.procedimento);
+      ehDasCompras(p.procedimento) || ehDoExame(p.procedimento) || ehDoCaso(p.procedimento);
     if (acao && v.colaboradorId !== String(p.parametros?.colaboradorId ?? '')) {
       await this.falar(quem.telefone, TEXTOS_DAS_ACOES.naoDisponivel);
       return true;
@@ -783,6 +790,18 @@ export class MisterPropostasService implements OnModuleInit {
         // Sem a mensagem do erro: a do banco traz a consulta e os dados da conta.
         this.logger.error(`a conta da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
         return this.concluir(p, false, 'não deu agora no Regem. Nada foi confirmado: confira em Financeiro › Contas a pagar.');
+      }
+    }
+    // PV2c: a resposta a um caso da Central, pelo mesmo núcleo do número da loja, que confere o caso, o valor e o limite de novo.
+    if (ehDoCaso(p.procedimento)) {
+      if (!this.casos) return this.concluir(p, false, TEXTOS_DO_CASO.indisponivel);
+      try {
+        const r = await this.casos(p);
+        return this.concluir(p, r.feita, r.texto);
+      } catch (e: any) {
+        // Sem a mensagem do erro: ela pode trazer o que o cliente escreveu.
+        this.logger.error(`o caso da proposta ${p.id} falhou: ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
+        return this.concluir(p, false, TEXTOS_DO_CASO.naoConfirmado);
       }
     }
     // O3: lançar a guia da agenda de impostos, pelo serviço da tela, como a pessoa.
@@ -1064,9 +1083,10 @@ export class MisterPropostasService implements OnModuleInit {
       // IA que reescreve. O papel que o leitor leu, igual. Os passos de quem perdeu um aparelho, o prazo da lei e os dias da distribuidora também vão como o
       // Regem os escreveu, e o que se anota de alguém da equipe, que leva o nome e as datas da lei. O acidente, igual: o prazo de comunicar é da lei, e o
       // que houve não vai à IA. E a cozinha: a medida, a hora e o "não deu" são registro da segurança dos alimentos. A visita do fiscal, igual: o que fazer com
-      // ele ao lado são as frases da tela, e o nome dele não vai à IA. O pacote do contador, também: quem recebeu e quem ficou fora.
+      // ele ao lado são as frases da tela, e o nome dele não vai à IA. O pacote do contador, também: quem recebeu e quem ficou fora. E o caso da Central:
+      // o que foi respondido à plataforma é o que o Regem mandou, letra por letra.
       const semIa =
-        ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehDoOrcamento(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehDoExame(p.procedimento) || ehDasCompras(p.procedimento) || !!p.parametros?.lido || ehAcaoDaCozinha(p.procedimento) || ehAcaoDoPacote(p.procedimento);
+        ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehDoOrcamento(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehDoExame(p.procedimento) || ehDasCompras(p.procedimento) || !!p.parametros?.lido || ehAcaoDaCozinha(p.procedimento) || ehAcaoDoPacote(p.procedimento) || ehDoCaso(p.procedimento);
       await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo), mais);
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
@@ -1133,6 +1153,10 @@ export class MisterPropostasService implements OnModuleInit {
            where tenant_id = ${v.tenantId}::uuid and colaborador_id = ${v.linkPara}::uuid and ligado_em is not null and telefone is not null`),
       );
       if (!quem?.telefone) continue;
+      if (ehDoCaso(v.procedimento)) {
+        await this.falar(quem.telefone, TEXTOS_DO_CASO.venceu(v.parametros?.resumo, horaNoFuso(new Date(v.venceEm))));
+        continue;
+      }
       let oQue = `para ${(PROCEDIMENTOS as Record<string, { nome: string } | undefined>)[v.procedimento]?.nome ?? 'um procedimento'}`;
       if (ehDoOrcamento(v.procedimento)) oQue = nomeDoOrcamento(v.parametros);
       if (v.procedimento === 'cancelar_pedido') oQue = TEXTOS_DO_CANCELAMENTO.doCancelamento((await this.lerPedido(v.tenantId, v.parametros?.pedidoId))?.nome ?? '');
@@ -1273,6 +1297,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (p.procedimento === PROCEDIMENTO_DE_PUBLICAR) apresentacao = apresentacaoDaEscala(p.parametros ?? {});
     if (ehDasContas(p.procedimento) || ehDaAgenda(p.procedimento)) apresentacao = apresentacaoDasContas(p.procedimento, p.parametros ?? {});
     if (ehDasCompras(p.procedimento)) apresentacao = apresentacaoDeMandar(p.parametros ?? {});
+    if (ehDoCaso(p.procedimento)) apresentacao = apresentacaoDoCaso(p.parametros ?? {});
     // Notas de compra (N3): as notas e o motivo como a mensagem mostrou (guardados na proposta, nunca relidos de fora).
     apresentacao = apresentacaoDaNota(p) ?? apresentacao;
     apresentacao = apresentacaoDaConciliacao(p) ?? apresentacao;
@@ -1311,7 +1336,7 @@ export class MisterPropostasService implements OnModuleInit {
       empresa: String(p.empresa ?? ''),
       ...apresentacao,
       pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, porDoPin(p.procedimento, por)),
-      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || p.procedimento === PROCEDIMENTO_DE_LANCAR || ehDaEscala(p.procedimento) || ehDasCompras(p.procedimento) || ehDoOrcamento(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
+      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || p.procedimento === PROCEDIMENTO_DE_LANCAR || ehDaEscala(p.procedimento) || ehDasCompras(p.procedimento) || ehDoOrcamento(p.procedimento) || ehDoCaso(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
       valeAte: new Date(p.venceEm).toISOString(),
       valeAteHora: horaNoFuso(new Date(p.venceEm)),
       restam: tentativasQueRestam(p.pinErros),
@@ -1765,9 +1790,10 @@ const ehSoDoPresidente = (procedimento: unknown): boolean =>
 // C3: lançar uma conta que o Regem conferiu, na loja dele (CB-4); liberar e dar baixa são só do presidente.
 // F5: a mensagem ao fornecedor da loja dele; o que ele não manda (o teto, a cobrança), a porta das compras recusa.
 // M4: o pedido de orçamento da loja dele; com "Quem manda" só para o presidente, a porta do envio recusa.
+// PV2c: a resposta a um caso da loja dele, com o mesmo limite de valor do número da loja.
 const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
   'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTO_DE_LANCAR, PROCEDIMENTO_DE_MANDAR,
-  PROCEDIMENTO_DO_ORCAMENTO, ...ACOES_DE_PIN.filter((a) => !ehSoDoPresidente(a)),
+  PROCEDIMENTO_DO_ORCAMENTO, PROCEDIMENTO_DO_CASO, ...ACOES_DE_PIN.filter((a) => !ehSoDoPresidente(a)),
 ];
 
 /**

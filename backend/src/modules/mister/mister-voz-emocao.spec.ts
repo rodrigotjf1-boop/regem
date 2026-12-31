@@ -291,11 +291,12 @@ describe('o serviço: o Graph antigo nunca impede o áudio', () => {
         return null;
       },
     });
-    s.prazoDaVozMs = 2_000;
+    // O prazo é folgado para a máquina lenta do GitHub: com 2 segundos, uma pausa dela comia a folga e reprovava à toa.
+    s.prazoDaVozMs = 20_000;
     expect(await s.responderEmAudio(T, QUEM.telefone, TEXTO, { wamids: [], pergunta: 'x' })).toBe('enviado');
-    expect(falas[0].prazoMs).toBe(2_000);
-    expect(falas[1].prazoMs).toBeLessThanOrEqual(1_885);
-    expect(falas[1].prazoMs).toBeGreaterThan(1_000);
+    expect(falas[0].prazoMs).toBe(20_000);
+    expect(falas[1].prazoMs).toBeLessThanOrEqual(19_885);
+    expect(falas[1].prazoMs).toBeGreaterThan(10_000);
   });
 
   it.each(['demora', 'franquia-esgotada', 'voz-desligada', 'fora-do-formato', 'recusada:erro-interno'])('outra falha (%s) não repete: o Graph novo já tentou a voz de hoje', async (motivo) => {

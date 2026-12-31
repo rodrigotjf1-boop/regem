@@ -4340,6 +4340,10 @@ const SO_NUVEM = new Set([
   'mister_sinal',
   'mister_tela',
   'mister_decisao',
+  // O que o Mister aprendeu de cada pessoa (mig 657, @cloud-only): só ela lê, e quem responde é a nuvem.
+  'mister_perfil',
+  'mister_perfil_linha',
+  'mister_perfil_mudanca',
   // O PIN só para aprovar pelo Mister (mig 598, @cloud-only): o resumo dele e a frase cifrada nunca descem ao computador da loja.
   'mister_aprovacao',
   // O que o Mister mandou (mig 574, @cloud-only): para a resposta que cita uma mensagem chegar à IA com o texto. Só nuvem.

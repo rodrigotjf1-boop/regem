@@ -229,7 +229,14 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'compra_atraso',
       // Lucro de cada prato, LP-7 (29/12): só ao presidente, e não é obrigatório; a tela só o mostra com `LUCRO_DO_PRATO`.
       'prato_custo',
+      // Uma voz só (30/12): os casos do Atendimento pelo Mister, desligados de fábrica; nenhum é obrigatório.
+      'caso_decisao',
+      'caso_sem_dono',
     ]);
+    for (const t of ['caso_decisao', 'caso_sem_dono'] as const) {
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Na loja', padrao: { ligado: false, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+      expect(ehAvisoObrigatorio(t)).toBe(false);
+    }
     // CF-3 e CF-15: a cobrança e o crédito são do presidente; o resto, também do gerente que manda na loja dele. LP-14: o custo do prato, só dele.
     for (const t of TIPOS_DAS_COMPRAS)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
@@ -439,6 +446,13 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
       expect(salva(t, { ligado: false, destinos: [] })).not.toHaveProperty('erro');
       for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
         expect(salva(t, x).erro).toContain(so ? 'vai só pelo WhatsApp do presidente, sem' : 'vai só pelo WhatsApp do presidente ou do gerente da loja, sem');
+    }
+    // Os casos do Atendimento: a um dos dois ou aos dois, e a fila já tem a escada dela.
+    for (const t of ['caso_decisao', 'caso_sem_dono'] as const) {
+      expect(destinosAceitos(t)).toEqual(['presidente', 'gerente']);
+      expect(salva(t, { destinos: ['gerente'] })).not.toHaveProperty('erro');
+      for (const x of [{ destinos: ['tela'] }, { destinos: ['atendimento'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
+        expect(salva(t, x).erro).toMatch(/ vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver"\.$/);
     }
     // Os da agenda de impostos seguem a mesma régua (AO-15).
     for (const t of TIPOS_DA_AGENDA) {

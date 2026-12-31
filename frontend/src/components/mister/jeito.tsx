@@ -43,7 +43,7 @@ const comoTexto = (lista: unknown): string =>
     .join(',');
 const comoLista = (v: Valor | undefined): string[] => String(v ?? '').split(',').filter(Boolean);
 
-type Conversa = { perfil?: string; jeito?: string | null; avisosEscritos?: string[]; ficaDeOlho?: boolean; respostasEscritas?: boolean; iaDecide?: string };
+type Conversa = { perfil?: string; jeito?: string | null; avisosEscritos?: string[]; ficaDeOlho?: boolean; respostasEscritas?: boolean; iaDecide?: string; perceberJeito?: boolean };
 const doServidor = (c: Conversa | undefined): Valores => ({
   perfil: c?.perfil ?? 'hoje',
   jeito: c?.jeito ?? '',
@@ -54,6 +54,8 @@ const doServidor = (c: Conversa | undefined): Valores => ({
   respostasEscritas: c?.respostasEscritas === true,
   // AG2, passo 3 (mig 595): nasce desligado; o servidor antigo (sem o campo) também é "desligado".
   iaDecide: c?.iaDecide === 'teste' ? 'teste' : 'desligada',
+  // PV2b (mig 657): nasce desligado; o servidor antigo (sem o campo) também é "desligado".
+  perceberJeito: c?.perceberJeito === true,
 });
 
 /** As marcas dos grupos (decisão 7 do protótipo: um por grupo, nascendo desligado). */
@@ -145,7 +147,7 @@ export function JeitoDoMister() {
             largo: true,
             palavras: 'avisos escritos texto ia loja servidor fiscal',
             ajuda:
-              'Em vez do texto fixo, o Mister escreve o aviso com o que importa: há quanto tempo, se é o único, o que fazer. Quem descobre o problema continua sendo a regra, sem IA. Sem IA, sem crédito ou fora das 24 horas, vai o texto de hoje. Gasta cerca de US$ 0,001 por aviso, na chave da empresa.',
+              'Em vez do texto fixo, o Mister escreve o aviso com o que importa: há quanto tempo, se é o único, o que fazer. Quem descobre o problema continua sendo a regra, sem IA. Sem IA, sem crédito ou fora das 24 horas, vai o texto de hoje. Gasta cerca de US$\u00a00,001 por aviso, na chave da empresa.',
             desenhar: (v, aoMudar) => <MarcasDosAvisos valor={v} aoMudar={aoMudar} />,
           },
           {
@@ -166,7 +168,16 @@ export function JeitoDoMister() {
             ],
             palavras: 'ia escolhe decide mensagem aviso teste importa quer agora resumo tela',
             ajuda:
-              'Em teste, a IA lê cada aviso que o Mister mandou, com o que você já disse e fez, e anota o que ela faria: mandar na hora, juntar no resumo, deixar só na tela ou perguntar. Os avisos continuam saindo como hoje, e os obrigatórios nunca passam por ela. Estimativa: cerca de R$ 2 por pessoa por mês na chave de IA da empresa. Ela para sozinha perto de R$ 0,85 por dia na empresa inteira.',
+              'Em teste, a IA lê cada aviso que o Mister mandou, com o que você já disse e fez, e anota o que ela faria: mandar na hora, juntar no resumo, deixar só na tela ou perguntar. Os avisos continuam saindo como hoje, e os obrigatórios nunca passam por ela. Estimativa: cerca de R$\u00a02 por pessoa por mês na chave de IA da empresa. Ela para sozinha perto de R$\u00a00,85 por dia na empresa inteira.',
+          },
+          {
+            // PV2b (mig 657): a leitura da madrugada. O que ela propõe só vale depois do "É isso" da pessoa, em "O que ele aprendeu de mim".
+            id: 'perceberJeito',
+            rotulo: 'Perceber o meu jeito',
+            tipo: 'chave',
+            palavras: 'perceber jeito aprender pessoa preferência hora madrugada ia percebi',
+            ajuda:
+              'De madrugada, a IA olha o que cada pessoa respondeu ao Mister (o que aceitou, recusou ou deixou para depois, e a que horas) e propõe como falar com ela. Vai para a IA essa contagem e em que assuntos a pessoa já disse o que quer, nunca o texto da conversa. Nada vale até ela tocar em "É isso", e cada um vê só o seu. Estimativa: menos de R$\u00a01 por pessoa por mês na chave de IA da empresa. Ela para sozinha perto de R$\u00a00,55 por dia na empresa inteira.',
           },
           {
             // Versão 10, C9 (mig 506; protótipo `mockups/regem-mister-v10.html`, "Na loja" › "A IA escreve as respostas").
@@ -175,7 +186,7 @@ export function JeitoDoMister() {
             tipo: 'chave',
             palavras: 'ia escreve respostas feito nao deu variar palavras robo frase fixa',
             ajuda:
-              'O "feito" e o "não deu" depois de cada botão saem escritos pela IA, no jeito da empresa, variando as palavras. Os números são os que o Regem gravou: se ela passar de 5 segundos ou mudar um número, vai a frase de hoje. O que você confirma ("Vou fazer") continua montado pelo Regem. Cerca de R$ 0,002 por resposta; com 600 no mês, uns R$ 1, na chave da empresa.',
+              'O "feito" e o "não deu" depois de cada botão saem escritos pela IA, no jeito da empresa, variando as palavras. Os números são os que o Regem gravou: se ela passar de 5 segundos ou mudar um número, vai a frase de hoje. O que você confirma ("Vou fazer") continua montado pelo Regem. Cerca de R$\u00a00,002 por resposta; com 600 no mês, uns R$\u00a01, na chave da empresa.',
           },
         ],
       },
@@ -200,6 +211,7 @@ export function JeitoDoMister() {
     if (mudou.includes('ficaDeOlho')) corpo.ficaDeOlho = valores.ficaDeOlho === true;
     if (mudou.includes('respostasEscritas')) corpo.respostasEscritas = valores.respostasEscritas === true;
     if (mudou.includes('iaDecide')) corpo.iaDecide = String(valores.iaDecide);
+    if (mudou.includes('perceberJeito')) corpo.perceberJeito = valores.perceberJeito === true;
     const enviados = valores;
     setSalvando(true);
     setErro(undefined);

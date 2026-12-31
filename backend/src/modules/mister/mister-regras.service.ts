@@ -12,6 +12,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DashboardService } from '../dashboard/dashboard.service';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { dentroDaJanelaDoWhatsapp, ehTipoDeAviso } from './mister-avisos.regras';
+import { ehAvisoDaCentral } from './mister-avisos-da-central';
 import { linhasDaAgenda } from './mister-clima-eventos';
 import { lerEventosDaBase } from './mister-clima-eventos.leitura';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
@@ -97,6 +98,9 @@ const RELOGIO_DA_LOJA = new Intl.DateTimeFormat('en-CA', {
   weekday: 'short',
   hourCycle: 'h23',
 });
+
+/** Uma regra da conversa pode ficar no lugar deste aviso? O obrigatório nunca sai, e o caso da Central tem a régua e os botões dela. */
+const podeSerSubstituido = (t: string): boolean => ehTipoDeAviso(t) && !(AVISOS_QUE_NAO_SE_CALAM as readonly string[]).includes(t) && !ehAvisoDaCentral(t);
 
 /** Agora, no relógio da loja. */
 export function agoraNaLoja(instante: Date = new Date()): Agora {
@@ -222,7 +226,7 @@ export class MisterRegrasService implements OnModuleInit {
          where tenant_id = ${e.tenantId}::uuid and colaborador_id = ${e.colaboradorId}::uuid and situacao in ('ativa', 'pausada')`),
     );
     if (Number(n) >= LIMITES_DA_REGRA.porPessoa) return recusa(TEXTOS_DAS_REGRAS.teto(Number(n)));
-    const lida = conferirRegra(en.regra, this.quemFaz(e), (t) => ehTipoDeAviso(t) && !(AVISOS_QUE_NAO_SE_CALAM as readonly string[]).includes(t));
+    const lida = conferirRegra(en.regra, this.quemFaz(e), podeSerSubstituido);
     if ('erro' in lida) return recusa(lida.erro);
     const regra = lida.regra;
     // O alvo: o nome sai do banco, e o item precisa estar no escopo da pessoa (a IA só passou o id da busca).
@@ -341,7 +345,7 @@ export class MisterRegrasService implements OnModuleInit {
 
   /** A pessoa pode ter esta regra? (a conferência do `propor`, sem gravar): a sugestão só vai a quem pode aceitá-la. */
   cabe(e: EscopoDoMister, regra: Record<string, unknown>): boolean {
-    return !('erro' in conferirRegra(regra, this.quemFaz(e), (t) => ehTipoDeAviso(t) && !(AVISOS_QUE_NAO_SE_CALAM as readonly string[]).includes(t)));
+    return !('erro' in conferirRegra(regra, this.quemFaz(e), podeSerSubstituido));
   }
 
   /**
