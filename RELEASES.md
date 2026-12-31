@@ -27,8 +27,11 @@
   A fila fica com três abas, uma busca e um filtro; o caso, com três ações e a conversa ocupando a tela; Problema, Pedido e Entregador abrem em
   gaveta. O que tem prazo continua à vista, acima da conversa. Responder a um caso sem responsável passa a assumir o caso. No computador, "Só o
   atendimento" esconde a fila.
-  A API ganhou uma leitura (`GET /atendimento/:id/pedido`). O app 1.3.0 com a API de antes abre e atende igual; só o painel do pedido diz que não
-  conseguiu abrir.
+  Desde 31/12, cada linha da fila mostra de onde veio o pedido (logotipo, nome e número), o telefone ao lado do nome, e o caso abre o histórico do
+  cliente: os outros pedidos e as reclamações.
+  A API ganhou três leituras (`GET /atendimento/:id/pedido`, `GET /atendimento/:id/historico` e a que o servidor da loja faz à nuvem,
+  `GET /atendimento/historico-da-loja`). O app 1.3.0 com a API de antes abre e atende igual; só o painel do pedido e o do histórico dizem que o servidor
+  precisa ser atualizado.
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
   loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as sete

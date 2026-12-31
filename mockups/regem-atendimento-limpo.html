@@ -95,6 +95,15 @@ input::placeholder,textarea::placeholder{color:#677988;opacity:1}
 .subline{gap:7px;font-size:.92rem;color:#344a5b}
 .orderid{font-family:var(--mono);font-weight:540;font-size:.79rem;letter-spacing:-.4px;flex-shrink:0;color:#435b6d}
 .sep{flex:none;width:3px;height:3px;border-radius:50%;background:#95a6b3}
+.logo{flex:none;width:40px;height:40px;border-radius:9px;overflow:hidden;display:grid;place-items:center;object-fit:cover;margin-top:2px}
+.logo.regem{background:#0f2230;color:#fff}.logo.regem svg{width:82%;height:82%}.logo.zap{background:#0b6e3a;color:#fff}.logo.zap .icon{width:50%;height:50%}
+.antigo .logo{width:32px;height:32px;border-radius:7px}
+.quemliga{display:flex;align-items:baseline;gap:8px;min-width:0}.fone{flex:none;white-space:nowrap;font-size:.8rem;color:#435b6d}
+.subline{justify-content:space-between}.origem{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rowmeta .reason{flex:1;min-width:0}.rowmeta .quem{flex:none;max-width:45%}
+.context.quatro{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr)}
+.ctxicon.passado{background:#f0eafb;color:#5b3e96}.recl{color:#b3261e}.ctx[data-act=passado] b{white-space:normal;line-height:1.2}
+.antigo{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.antigo>div{flex:1;min-width:0}.antigo .line{justify-content:space-between;gap:10px;flex-wrap:wrap}.antigo p{margin:2px 0 0;overflow-wrap:anywhere}
 .rowmeta{font-size:.795rem;font-weight:510;color:var(--mut);margin-top:3px}
 .dotline{gap:6px;flex-shrink:0;font-weight:570;color:var(--priority)}
 .dotline:before{content:'';width:7px;height:7px;border-radius:50%;background:var(--dot);flex:none}
@@ -236,6 +245,7 @@ body.foco .back{display:flex}
   .context,.context.pair{display:flex;flex-wrap:wrap;gap:6px 0;padding:9px var(--pad) 10px}
   .ctx{padding:0;flex:1 1 0;margin:0}.ctx:first-child{margin:0;flex:1 1 100%}.ctx:first-child .ctxicon{display:grid;width:19px;height:19px;background:transparent;color:#ae6313}.ctx:first-child .ctxicon .icon{width:17px;height:17px}.ctx:first-child .ctxtext small{display:none}.ctx:first-child .ctxtext b{font-size:.96rem}
   .ctxtext small{font-size:.79rem}.ctxtext b,.ctxtext span{font-size:.9rem}
+  .context.quatro{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 22px}.context.quatro .ctx,.context.quatro .ctx:nth-child(3){margin:0}.context.quatro .ctx .ctxicon{display:none}.context.quatro .ctx:first-child .ctxtext small{display:block}.context.quatro .ctx:first-child .ctxtext b{font-size:.9rem}.context.quatro .ctx:before{display:none}
   .ctx:nth-child(2){margin-left:0}.ctx:nth-child(2):before{display:none}.ctx:nth-child(3){margin-left:18px}.ctx:nth-child(3):before{left:-12px;height:28px}
   .context.pair .ctx:first-child{flex:1.14}.context.pair .ctx:first-child .ctxicon{display:none}.context.pair .ctx:first-child .ctxtext small{display:block}.context.pair .ctx:nth-child(2){margin-left:10px}.context.pair .ctx:first-child .ctxtext b{font-size:.9rem}
   .bubble{padding:9px 12px 6px;max-width:85%;font-size:.95rem}.bubbletime{margin-top:3px}.msg{gap:3px}.forward{padding:7px}.write{gap:4px;padding:6px;min-height:45px}.sendbar{gap:7px}.sendbar .send{min-height:45px;min-width:45px;padding:0}.sendbar .send span{display:none}.tool{min-width:29px}#compose{padding:10px 10px max(10px,env(safe-area-inset-bottom))}#thread{padding-block:14px;gap:12px}.sheet .dhead,.dfoot,.panelbody{padding:16px}.side .sheet .panelbody{padding:18px}.dfoot{gap:7px}.item{font-size:.9rem}.tab{font-size:.85rem}#tabs{justify-content:space-between;gap:5px}.top{gap:10px}.heading{font-size:1.12rem}
@@ -566,17 +576,35 @@ const options=(t,a,i='',on=false,cls='')=>`<button type="button" role="${on?'men
 const empty=(i,h,p,action='')=>`<div class="blank">${icon(i)}<h3>${h}</h3>${p?'<p>'+p+'</p>':''}${action}</div>`;
 const palette=[['#e4e6fa','#494d91'],['#d9efec','#146860'],['#fce8d7','#894823'],['#f4deea','#8f436a'],['#e0ebf7','#335c8e'],['#e4eed8','#506b30'],['#e5e8f2','#505b7d'],['#f8e5d8','#8d4a24']];
 function avatar(c){const p=palette[c.k%palette.length];return `<span class="avatar" style="--av-bg:${p[0]};--av-fg:${p[1]}" aria-hidden="true">${c.nome.split(' ').map(n=>n[0]).join('')}</span>`}
+// De onde veio o PEDIDO: quem escreve pelo WhatsApp quase sempre pediu no cardápio da loja. Sem pedido, vale por onde a pessoa escreveu.
+const origem=c=>c.id&&c.canal==='WhatsApp'?'Cardápio Regem':c.canal;
+const arquivos={'iFood':'ifood.png','99Food':'99food.png','Anota AI':'anotaai.png'};
+function logo(nome){
+ if(arquivos[nome])return `<img class="logo" src="../frontend/public/integracoes/${arquivos[nome]}" alt="">`;
+ if(nome==='Cardápio Regem')return '<span class="logo regem" aria-hidden="true"><svg viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><circle cx="40" cy="40" r="29" stroke="#E2A340" stroke-width="4.5"/><path d="M33 28V54M33 28H42A7.5 7 0 0 1 42 42H33M36 42 49 54"/><circle cx="60.5" cy="19.5" r="5.5" fill="#F2C277" stroke="none"/></svg></span>';
+ return '<span class="logo zap" aria-hidden="true">'+icon('Whatsapp')+'</span>';
+}
+// [quando, origem, número, valor, situação, itens] e [quando, origem, número, o que foi, o que disse, situação]
+const passado={
+ 'Marina Costa':{pedidos:[['28/12, 20:14','Cardápio Regem',98,58.8,'Entregue',['1× Combo Bacon','2× Coca-Cola 350 ml']],['20/12, 21:02','iFood',4417,71.9,'Entregue',['2× Duplo da casa','1× Batata grande','1× Guaraná 1 L','1× Molho da casa']],['12/12, 19:40','Anota AI',3120,36.9,'Cancelado',['1× Combo Bacon']]],
+  reclamacoes:[['20/12, 21:58','iFood',4417,'Item faltando','A batata não veio','Resolvida']]},
+ 'Bruno Almeida':{pedidos:[['18/12, 20:30','iFood',4120,43.9,'Entregue',['1× Duplo da casa','1× Batata grande']]],
+  reclamacoes:[['18/12, 21:20','iFood',4120,'Atraso na entrega','','Resolvida'],['02/12, 22:10','iFood',3988,'Item errado','Veio sem o molho','Resolvida']]},
+ 'Felipe Rocha':{pedidos:[['15/12, 22:01','Cardápio Regem',54,53.8,'Entregue',['2× X-salada','1× Guaraná 1 L']]],reclamacoes:[]}
+};
+const doPassado=c=>passado[c.nome]||{pedidos:[],reclamacoes:[]};
+const quantos=(n,um,varios)=>n+' '+(n===1?um:varios);
 let casos=exemplos(), atual=casos[0], tab='aberto', sort='prioridade', filtros={}, mobileOpen=false, popOrigin=null, toastTimer;
 const log=(c,m)=>c.historico.push([clock(),m]);
 const rota=c=>c.situacao==='Em entrega'&&!!c.motorista;
 const contatavel=c=>rota(c)&&c.status!=='fim';
 const ownerText=c=>c.dono===eu?'Comigo':c.dono||'Sem responsável';
-const canais=[...new Set(casos.map(c=>c.canal))];
+const canais=[...new Set(casos.map(origem))];
 function toast(s){clearTimeout(toastTimer);$('notice').textContent=s;$('notice').hidden=false;toastTimer=setTimeout(()=>$('notice').hidden=true,3000)}
 function match(c){
- const q=norm(search.value), local=norm([c.nome,c.problema,c.id?'#'+c.id:'Sem pedido',c.motorista,c.telefone,c.canal,c.dono,c.situacao,c.rua].join(' '));
+ const q=norm(search.value), local=norm([c.nome,c.problema,c.id?'#'+c.id:'Sem pedido',c.motorista,c.telefone,origem(c),c.dono,c.situacao,c.rua].join(' '));
  if(q&&!local.includes(q)&&!(/^[()\s\d-]+$/.test(q)&&q.replace(/\D/g,'')&&c.telefone.replace(/\D/g,'').includes(q.replace(/\D/g,''))))return false;
- return Object.entries(filtros).every(([k,v])=>!v||(k==='dono'?(c.dono||'livre')===v:k==='situacao'?c.situacao===v:String(c[k])===v));
+ return Object.entries(filtros).every(([k,v])=>!v||(k==='dono'?(c.dono||'livre')===v:k==='canal'?origem(c)===v:String(c[k])===v));
 }
 const dentro=(c,t)=> t==='meus'?c.dono===eu&&c.status!=='fim':c.status===t;
 function fila(){return casos.filter(c=>match(c)&&dentro(c,tab)).sort((a,b)=>(sort==='prioridade'?a.nivel-b.nivel:0)||((sort==='recentes'?-1:1)*(b.espera-a.espera))||a.k-b.k)}
@@ -593,11 +621,11 @@ function tabs(){
 function renderFila(){
  tabs();
  const rows=fila();
- list.innerHTML=rows.map(c=>`<button class="case" data-act="caso:${c.k}" aria-current="${atual===c}" title="${esc(c.nome+' · '+c.problema+' · '+c.canal)}">
-   ${avatar(c)}<span class="casebody">
-   <span class="rowname"><span class="name">${esc(c.nome)}</span><span class="tip">${c.status==='fim'?icon('CircleCheck')+'Resolvido':icon('Clock3')+c.espera+' min'}</span></span>
-   <span class="subline"><span class="orderid">${c.id?'#'+c.id:'Sem pedido'}</span><span class="sep"></span><span class="reason">${esc(c.problema)}</span></span>
-   <span class="rowmeta">${lev(c.nivel)}<span class="${c.dono===eu?'mine':''}">${c.rascunho?'Rascunho':c.status==='espera'&&tab==='meus'?'Aguardando':ownerText(c)}</span></span>
+ list.innerHTML=rows.map(c=>`<button class="case" data-act="caso:${c.k}" aria-current="${atual===c}" title="${esc(c.nome+' · '+c.problema+' · '+origem(c))}">
+   ${logo(origem(c))}<span class="casebody">
+   <span class="quemliga"><span class="name">${esc(c.nome)}</span>${c.telefone?'<span class="fone">'+c.telefone+'</span>':''}</span>
+   <span class="subline"><span class="origem">${esc(origem(c))} · ${c.id?'<b>#'+c.id+'</b>':'sem pedido'}</span><span class="tip">${c.status==='fim'?icon('CircleCheck')+'Resolvido':icon('Clock3')+c.espera+' min'}</span></span>
+   <span class="rowmeta">${lev(c.nivel)}<span class="reason">${esc(c.problema)}</span>${c.rascunho||c.status==='espera'||c.dono?'<span class="quem '+(c.dono===eu?'mine':'')+'">'+(c.rascunho?'Rascunho':c.status==='espera'&&tab==='meus'?'Aguardando':ownerText(c))+'</span>':''}</span>
    </span></button>`).join('')||empty('SearchX','Nenhum atendimento',search.value||Object.keys(filtros).length?'Tente outro termo ou limpe os filtros.':'Não há casos nesta fila agora.',btn('limpar','Ver fila completa','Inbox'));
 }
 function escolher(trocar=false){
@@ -625,10 +653,12 @@ function cabecalho(c){
  <div class="detailline">${c.telefone?icon('Whatsapp','whatsapp')+' ':''}${canal}${c.telefone?'<span class="phone"> · '+c.telefone+'</span>':''}</div></div>
  <div class="actions">${resolvido?btn('reabrir','Reabrir','RotateCcw'):((esp?btn('voltarAtivo','Retomar','MessageCircle'):status)+btn('resolver','Resolver','CircleCheck','positive'))}
  ${ib('mais','Mais ações do caso','EllipsisVertical')}</div>`;
- const cx=$('context');cx.className='context'+(c.situacao==='Em entrega'?'':' pair');
+ const antes=doPassado(c),naRua=c.situacao==='Em entrega',ha=antes.pedidos.length+antes.reclamacoes.length>0;
+ const cx=$('context');cx.className='context'+(naRua&&ha?' quatro':naRua||ha?'':' pair');
+ const doCliente=ha?contextBox('passado','History','passado','Histórico',[antes.pedidos.length?quantos(antes.pedidos.length,'pedido','pedidos'):'',antes.reclamacoes.length?quantos(antes.reclamacoes.length,'reclamação','reclamações'):''].filter(Boolean).join(' · '),antes.reclamacoes.length?'recl':''):'';
  cx.innerHTML=contextBox('problema','CircleAlert','','Problema',c.problema)+
  (c.id?contextBox('pedido','ReceiptText','receipt','Pedido #'+c.id,c.situacao,c.situacao==='Em entrega'?'ontheway':''):contextBox('problema','ShoppingBag','receipt','Pedido','Sem pedido'))+
- (c.situacao==='Em entrega'?contextBox(contatavel(c)?'entregador':'pedido','Moto','rider','Entregador',c.motorista||'Via '+c.canal):'');
+ (c.situacao==='Em entrega'?contextBox(contatavel(c)?'entregador':'pedido','Moto','rider','Entregador',c.motorista||'Via '+c.canal):'')+doCliente;
 }
 function mensagem(m,j,c,moto=false){
  const [sou,hora,texto,repassado]=m;
@@ -702,7 +732,7 @@ function pedido(c){
  const total=money(subtotal+frete);
  modal('Pedido #'+c.id,`
  <div class="line"><strong>${esc(c.nome)}</strong>${chip(c.situacao,c.situacao==='Em entrega'?'Moto':'ReceiptText')}</div>
- <div class="items"><div class="item"><span class="dim">Recebido</span><strong>${c.hora} · ${c.canal}</strong></div>
+ <div class="items"><div class="item"><span class="dim">Recebido</span><strong>${c.hora} · ${origem(c)}</strong></div>
  <div class="item"><span class="dim">Previsão</span><strong>${c.prazo}</strong></div>
  ${c.saida?'<div class="item"><span class="dim">Saiu para entrega</span><strong>'+c.saida+'</strong></div>':''}</div>
  <div class="info"><b>${icon('MapPin')} Endereço de entrega</b>${esc(c.rua)} · ${esc(c.bairro)}${c.ref?'<br>'+esc(c.ref):''}</div>
@@ -710,6 +740,14 @@ function pedido(c){
  <h3>Itens do pedido</h3><div class="items">${c.itens.map(([t,q,v])=>`<div class="item"><span><span class="qty">${q}×</span> ${esc(t)}</span><span>${money(v*q)}</span></div>`).join('')}
  <div class="item"><span class="dim">Entrega</span><span>${money(frete)}</span></div>
  <div class="item total"><span>Total</span><strong>${total}</strong></div><div class="item"><span class="dim">Pagamento</span><strong>${c.forma}</strong></div></div>`,
+ btn('fechar','Voltar à conversa','MessageCircle','full'),null,true)
+}
+function historicoDoCliente(c){
+ const h=doPassado(c),linha=(nota,de,titulo,lado,corpo)=>`<div class="antigo">${logo(de)}<div><div class="line"><strong>${esc(titulo)}</strong>${lado}</div><p class="note">${esc(nota)}</p>${corpo?'<p>'+esc(corpo)+'</p>':''}</div></div>`;
+ modal('Histórico do cliente',`<div class="quemliga"><h3>${esc(c.nome)}</h3><span class="fone">${c.telefone}</span></div>`+
+ (h.reclamacoes.length?`<h3 class="rule">Reclamações (${h.reclamacoes.length})</h3>`+h.reclamacoes.map(([q,d,n,o,x,s])=>linha(q+' · '+d+' · #'+n,d,o,'<strong>'+s+'</strong>',x?'“'+x+'”':'')).join(''):'')+
+ (h.pedidos.length?`<h3 class="rule">Pedidos (${h.pedidos.length})</h3><p class="note">Sem contar o deste atendimento.</p>`+h.pedidos.map(([q,d,n,v,s,i])=>linha(q+' · '+s,d,d+' · #'+n,'<span>'+money(v)+'</span>',i.slice(0,3).join(', ')+(i.length>3?' e mais '+(i.length-3):''))).join(''):'')+
+ (h.pedidos.length+h.reclamacoes.length?'':'<p class="note">Nenhum outro pedido nem reclamação deste cliente.</p>'),
  btn('fechar','Voltar à conversa','MessageCircle','full'),null,true)
 }
 function problema(c){
@@ -807,7 +845,10 @@ function notas(){
  <div class="info"><b>AL-7 · A barra do Regem continua</b>No lugar do topo escuro fica a barra de sempre, com a loja e o sino. Comentários, teste do atendente, números e o chat oficial do iFood entram em “⋮ Mais”.</div>
  <div class="info"><b>AL-8 · O aviso que pede ação aparece numa linha</b>Ponte do chat sem sinal, atendente parado, fora do horário da equipe e “segure o pedido”. Sem nada a fazer, nenhuma linha.</div>
  <div class="info"><b>AL-9 · Reabrir fica de fora</b>O cliente que escreve de novo abre outro caso, com o histórico dele. Reabrir mudaria os números do dia.</div>
- <div class="info"><b>AL-10 · O app de atendimento segue o mesmo desenho</b>Primeiro a fila, depois o caso, com os painéis em folhas que sobem de baixo. O pedido e o recado ao entregador são novos no app.</div>`,btn('fechar','Voltar à tela','MessageCircle','full'),null,true)
+ <div class="info"><b>AL-10 · O app de atendimento segue o mesmo desenho</b>Primeiro a fila, depois o caso, com os painéis em folhas que sobem de baixo. O pedido e o recado ao entregador são novos no app.</div>
+ <h3 class="rule">Pedidos do dono em 31/12/2026, vendo a prévia do app</h3>
+ <div class="info"><b>AL-11 · De onde veio o pedido, com o logotipo e o número</b>A linha da fila mostra Cardápio Regem, iFood, 99Food ou Anota AI com o logotipo, o número que o cliente conhece e o telefone ao lado do nome. Sem pedido, mostra por onde a pessoa escreveu. O telefone do iFood e o da 99 são da central, então não aparecem ao lado do nome. “Sem responsável” sai da linha: é o comum na fila, e o botão “Assumir” já diz.</div>
+ <div class="info"><b>AL-12 · O histórico do cliente</b>Os outros pedidos e as reclamações de quem está no caso, só para ler. A faixa mostra quantos quando há; sem nada, ela não fala do assunto, e o menu “⋮” continua com “Histórico do cliente”. Conta a mesma pessoa em qualquer canal com o telefone dela; o cliente do iFood e o da 99, pelo código que a plataforma manda. Na loja sem internet, mostra só os últimos dias, e diz isso.</div>`,btn('fechar','Voltar à tela','MessageCircle','full'),null,true)
 }
 function agir(el){
  const [a,k]=el.dataset.act.split(':'), c=atual;
@@ -832,6 +873,7 @@ function agir(el){
  if(!c)return;
  if(a==='pedido'&&c.id)return pedido(c);
  if(a==='problema')return problema(c);
+ if(a==='passado')return historicoDoCliente(c);
  if(a==='entregador')return entregador(c);
  if(a==='escolherMsg'&&contatavel(c))return escolherMensagem(c);
  if(a==='enc')return entregador(c,+k);
@@ -843,7 +885,7 @@ function agir(el){
    if(a==='mais')ops+=options('Alterar prioridade','nivel','ListOrdered');
    ops+='<hr>';
   }
-  ops+=options('Detalhes e histórico','problema','FileText');
+  ops+=options('Detalhes do atendimento','problema','FileText')+options('Histórico do cliente','passado','History');
   if(c.id)ops+=options('Ver pedido #'+c.id,'pedido','ReceiptText');
   if(contatavel(c))ops+=options('Falar com '+first(c.motorista),'entregador','Moto');
   return menu(el,ops)
