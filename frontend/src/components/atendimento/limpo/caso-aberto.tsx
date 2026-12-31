@@ -36,6 +36,9 @@ const folgaDe = (largura: number | null): Folga => (largura === null || largura 
  * A REGIÃO DO CASO: o cabeçalho, do que se trata, o que pede decisão e a conversa ocupando o resto. Quem usa põe `key` com o id do caso:
  * trocar de caso fecha as gavetas do anterior e nunca leva um texto dele junto.
  */
+/** As quatro partes da faixa lado a lado, com "2 reclamações" inteiro na dela. */
+const CABEM_QUATRO = 760;
+
 export function CasoAberto({
   caso: c,
   agora,
@@ -133,7 +136,7 @@ export function CasoAberto({
         className={cn('flex min-h-0 min-w-0 flex-1 flex-col bg-card outline-none', escondido && 'hidden')}
       >
         <CabecalhoDoCaso caso={c} folga={folga} acoes={acoes} itens={itens} eu={eu} aoVoltar={aoVoltar} />
-        <FaixaDeContexto caso={c} situacaoDoPedido={c.pedidoStatus ?? pedido?.situacao ?? null} entregador={entregadorNaRua} respondeu={respondeu} historico={historico.dados} folga={folga} aoAbrir={abrir} />
+        <FaixaDeContexto caso={c} situacaoDoPedido={c.pedidoStatus ?? pedido?.situacao ?? null} entregador={entregadorNaRua} respondeu={respondeu} historico={historico.dados} folga={folga} cabemQuatro={largura === null || largura >= CABEM_QUATRO} aoAbrir={abrir} />
         <div data-rola={r.conversa ? undefined : ''} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !r.conversa && 'overflow-y-auto overflow-x-hidden overscroll-contain')}>
           <DecisaoDoCaso
             caso={c}
