@@ -17,15 +17,27 @@ import { RelatoriosService } from '../relatorios/relatorios.service';
 import { BaseDoCaixaService } from './base-do-caixa.service';
 import { exigirCaixa, lerAjuste, lerODito } from './caixa-90-dias.comum';
 import { AVISAR_ANTES, DIAS_DO_CAIXA, SO_SE_FALTAR } from './caixa.regras';
+import { textosDaOpcao } from './caixa.textos';
 import { lerLinhasSemVer, lerNoGoverno, lerPropostas, lerRetiradas, lerSocios } from './dinheiro.leitura';
 import { noNomeDaEmpresa, oQueSaiSemVer, pronampeNaTela, propostasNaTela, quantoSaiDoBolso } from './dinheiro.textos';
 import { VerCaixaDto } from './dto/caixa-90-dias.dto';
+import { oQueResolve, prever } from './e-se';
 import { lerJuros, taxasDe } from './juros-do-banco-central';
 import { PrevisaoGuardadaService } from './previsao-guardada.service';
 import { lerAsEntregas } from './saidas-do-caixa.leitura';
 import { reservaDeDezembro } from './socios';
 import { reservaNaTela, retiradasDesde, sociosNaTela } from './socios-e-reserva.textos';
-import { combinadaNaTela, contaNaTela, saldoNaTela, type OpcaoNaTela } from './tela-do-caixa';
+import { combinadaNaTela, contaNaTela, provaNaTela, saldoNaTela, type OpcaoNaTela } from './tela-do-caixa';
+
+export interface CompraDeOutroDia {
+  nome: string;
+  fornecedorId: string | null;
+  /** Nulo: a conta é da empresa inteira. */
+  lojaId: string | null;
+  chave: string;
+  para: string;
+  texto: string;
+}
 
 /** Onde se vê cada coisa que saiu sem ninguém ver. */
 const NAS_TAXAS = { rotulo: 'Ver em Taxas do mês', rota: '/formas-pagamento?aba=taxas' };
@@ -62,6 +74,23 @@ export class Caixa90DiasService {
       combinadas: dito.combinadas.filter((c) => l.valendo.has(c.id)).map(combinadaNaTela),
       ajuste: { dias: guardado.ajuste.dias, minimoCentavos: guardado.ajuste.minimoCentavos },
     };
+  }
+
+  /**
+   * A compra que esta saída pede para outro dia, com o texto que a tela mostra. Nula: a saída não vale mais, ou não é de uma compra. Quem manda o recado é a
+   * peça dos contratos, pelo envio numerado das compras (`contratos-da-loja/contratos-recados.service.ts`): daqui, nada sai.
+   */
+  async compraDeOutroDia(user: AuthUser, chave: 'compra-1' | 'compra-2'): Promise<CompraDeOutroDia | null> {
+    exigirCaixa();
+    exigirPresidente(user);
+    const { guardado: _guardado, ...dito } = await lerODito(this.db, user.tenantId);
+    const { base } = await this.base.ler(user.tenantId, dito);
+    const r = base && oQueResolve(base, prever(base), {});
+    const o = r?.opcoes.find((x) => x.chave === chave);
+    if (!r || !o) return null;
+    const [{ alvo, para }] = o.mudancas;
+    const { recado } = textosDaOpcao(o, r);
+    return recado ? { nome: alvo.nome, fornecedorId: alvo.fornecedorId, lojaId: alvo.lojaId, chave: alvo.chave, para, texto: recado } : null;
   }
 
   /** A reserva de dezembro e as retiradas dos sócios. À parte: não mudam com o "E se…", e a falha delas não derruba o caixa. */
@@ -108,7 +137,7 @@ export class Caixa90DiasService {
   async previsao(user: AuthUser) {
     exigirCaixa();
     exigirPresidente(user);
-    return this.guardada.prova(user.tenantId);
+    return provaNaTela(await this.guardada.prova(user.tenantId));
   }
 
   async ajustes(user: AuthUser) {

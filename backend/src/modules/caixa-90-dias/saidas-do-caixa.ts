@@ -4,8 +4,9 @@ import { diasEntre } from '../../common/regras-escala';
 import { pareceSer, type DeQueConta, type Titulo } from '../agenda-obrigacoes/caixa-da-agenda';
 import type { SaidaDoCaixa } from '../agenda-obrigacoes/dinheiro-da-agenda';
 import type { Tipo } from '../agenda-obrigacoes/obrigacoes';
-import { diaNoMes } from '../contas-a-pagar/contas.regras';
+import { categoriaDe, diaNoMes } from '../contas-a-pagar/contas.regras';
 import { normalizarNome } from '../contas-a-pagar/quem-recebe';
+import type { ContratoNoCaixa } from '../contratos-da-loja/contratos-no-caixa.service';
 import { anteciparAoBanco, passarAoBanco } from '../perfil-cliente/calendario-regra';
 import { ehCompra, ehPrevisao, SEMANAS_DA_MEDIA, type DeOnde, type SaidaPrevista } from './caixa.regras';
 
@@ -137,6 +138,11 @@ export function comOsPedidos(compras: readonly SaidaPrevista[], pedidos: readonl
 
 // ─── As outras previsões ─────────────────────────────────────────────────────────────────
 
+const temONome = (texto: string, nome: string): boolean => {
+  const n = normalizarNome(nome);
+  return n.length > 3 && ` ${normalizarNome(texto)} `.includes(` ${n} `);
+};
+
 /** Uma conta de todo mês, pelo último valor. `jaTem`: os meses que já são conta; `chegou`: os que chegaram e esperam a conferência. */
 export type ContaDeTodoMes = {
   id: string; lojaId: string; nome: string; dia: number; centavos: number; jaTem: ReadonlySet<string>; chegou?: ReadonlyMap<string, { dia: string; centavos: number }>;
@@ -151,6 +157,43 @@ export function contasQueFaltamChegar(contas: readonly ContaDeTodoMes[], o: { ho
       return dia < o.hoje || dia > o.ate ? [] : [prevista({ chave: `todo_mes:${c.id}:${m}`, deOnde: 'todo_mes', nome: c.nome, dia, centavos: dela?.centavos ?? c.centavos, lojaId: c.lojaId })];
     }),
   );
+}
+
+/** Uma conta que pode ser a cobrança de um contrato: lançada (também a já paga), a que se repete ou a de todo mês. */
+export type ContaParecida = { lojaId: string | null; fornecedorId: string | null; textos: readonly (string | null)[]; dia: string; centavos: number };
+/** O vencimento lançado pode não ser o do contrato: o dia sem banco, o acerto com o dono do imóvel. */
+const PERTO_DO_CONTRATO = 10;
+type DeQuemE = Pick<ContratoNoCaixa, 'lojaId' | 'fornecedorId' | 'comQuem' | 'categoria'>;
+/** É do mesmo contrato: a loja, e o fornecedor, o nome de com quem é ou o grupo da conta. */
+export const ehDoContrato = (c: DeQuemE, conta: Pick<ContaParecida, 'lojaId' | 'fornecedorId' | 'textos'>): boolean =>
+  (!c.lojaId || !conta.lojaId || c.lojaId === conta.lojaId) &&
+  ((!!c.fornecedorId && c.fornecedorId === conta.fornecedorId) || conta.textos.some((t) => !!t && ((!!c.comQuem && temONome(t, c.comQuem)) || (!!c.categoria && categoriaDe(t) === c.categoria))));
+/** O reajuste muda o valor, e ainda é a mesma conta. "Aluguel de mesas" de R$ 300 não é o do ponto. */
+export const valorParecido = (a: number, b: number): boolean => a <= 2 * b && b <= 2 * a;
+
+/**
+ * O que os contratos cobram e ainda não é conta. Cada conta vale por uma cobrança só: com dois aluguéis no mesmo mês, a conta de um não esconde o
+ * outro. O dia sem banco passa ao seguinte, como o boleto.
+ */
+export function cobrancasDosContratos(contratos: readonly ContratoNoCaixa[], contas: readonly ContaParecida[], o: { hoje: string; ate: string }): SaidaPrevista[] {
+  const cobrancas = contratos.flatMap((c) => c.dias.map((dia) => ({ c, dia })));
+  // O par mais parecido se forma primeiro: a conta de R$ 6.900 é a do depósito, e não a do ponto.
+  const pares = cobrancas
+    .flatMap((b) => contas.map((x) => ({ b, x, valor: Math.abs(x.centavos - b.c.centavos), longe: Math.abs(diasEntre(x.dia, b.dia)) })))
+    .filter((p) => p.longe <= PERTO_DO_CONTRATO && valorParecido(p.x.centavos, p.b.c.centavos) && ehDoContrato(p.b.c, p.x))
+    .sort((p, r) => p.valor - r.valor || p.longe - r.longe);
+  const [lancadas, usadas] = [new Set<(typeof cobrancas)[number]>(), new Set<ContaParecida>()];
+  for (const { b, x } of pares) {
+    if (lancadas.has(b) || usadas.has(x)) continue;
+    lancadas.add(b);
+    usadas.add(x);
+  }
+  return cobrancas.flatMap((b) => {
+    const { c, dia } = b;
+    const sai = passarAoBanco(dia);
+    return lancadas.has(b) || sai < o.hoje || sai > o.ate
+      ? [] : [prevista({ chave: `contrato:${c.id}:${dia.slice(0, 7)}`, deOnde: 'contrato', nome: c.nome, dia: sai, centavos: c.centavos, lojaId: c.lojaId, fornecedorId: c.fornecedorId })];
+  });
 }
 
 /** O conserto que a loja já escolheu fazer. */
@@ -221,10 +264,6 @@ export function comAsCombinadas(saidas: readonly SaidaPrevista[], combinadas: re
 
 // ─── Cada coisa uma vez só ─────────────────────────────────────────────────────────────────
 
-const temONome = (texto: string, nome: string): boolean => {
-  const n = normalizarNome(nome);
-  return n.length > 3 && ` ${normalizarNome(texto)} `.includes(` ${n} `);
-};
 const doMesmo = (compra: SaidaPrevista, conta: SaidaPrevista): boolean =>
   (conta.lojaId === null || conta.lojaId === compra.lojaId) && (conta.fornecedorId && compra.fornecedorId ? conta.fornecedorId === compra.fornecedorId : temONome(conta.nome, compra.nome));
 /** A distância entre as duas, pelo dia de agora ou pelo de antes da mudança: mudar o dia de uma não faz a outra contar de novo. */
@@ -261,11 +300,16 @@ export type DeOndeSai = {
   todoMes: readonly ContaDeTodoMes[];
   orcamentos: readonly OrcamentoEscolhido[];
   combinadas: readonly DataCombinada[];
+  /** Os contratos que cobram todo mês, e as contas que podem ser a cobrança deles. */
+  contratos: readonly ContratoNoCaixa[];
+  parecidas: readonly ContaParecida[];
 };
 /** Tudo o que sai de hoje até o fim, e quais datas combinadas ainda valem. */
 export function oQueSai(o: DeOndeSai): { saidas: SaidaPrevista[]; valendo: Set<string> } {
   const costumes = costumeDasCompras(o.entregas, o.hoje);
   const deCostume = o.comCostume ? [...comOsPedidos(proximasCompras(costumes, o.entregas, o), o.pedidos, costumes, o.ate), ...gastosDeCostume(o.gastos, o)] : [];
-  const tudo = comAsCombinadas([...o.contas, ...gastosJaFeitos(o.gastos, o), ...contasQueFaltamChegar(o.todoMes, o), ...orcamentosQueSaem(o.orcamentos, o), ...deCostume], o.combinadas, o);
+  const deTodoMes = contasQueFaltamChegar(o.todoMes, o);
+  const dosContratos = cobrancasDosContratos(o.contratos, [...o.parecidas, ...deTodoMes.map((s) => ({ ...s, textos: [s.nome] }))], o);
+  const tudo = comAsCombinadas([...o.contas, ...gastosJaFeitos(o.gastos, o), ...deTodoMes, ...dosContratos, ...orcamentosQueSaem(o.orcamentos, o), ...deCostume], o.combinadas, o);
   return { saidas: semAsJaLancadas(tudo.saidas), valendo: tudo.valendo };
 }

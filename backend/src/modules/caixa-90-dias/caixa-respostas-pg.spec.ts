@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { somarDias } from '../../common/data';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { URL_PG } from '../contas-a-pagar/contas-pg.teste-spec';
-import { montarCaixa } from './caixa-pg.teste-spec';
-import { HOJE } from './desenho.teste-spec';
+import { AGORA, montarCaixa } from './caixa-pg.teste-spec';
+import { HOJE, SALDO } from './desenho.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -118,6 +119,28 @@ jest.setTimeout(120_000);
     await enviar('data · mudar', corpo, (c) => porta.mudarData(d.paulo, c));
     const { combinadas } = await ler('caixa · com a data mudada', () => porta.ler(d.paulo, {}));
     await ler('data · voltar', () => porta.desfazerData(d.paulo, combinadas[0].id));
+  });
+
+  it('a prova: nada para comparar, o mês pela metade e o mês inteiro contra o extrato', async () => {
+    const p = await caixa.empresa({ umaLojaSo: true });
+    await caixa.semanas(p, p.centro, 'pix', Array<number>(7).fill(100_000));
+    await caixa.extrato(p, p.centro, {});
+    await caixa.titulo(p, p.centro, 'Reforma', 4_000_000, '2027-02-10');
+    await ler('previsao', () => porta.previsao(p.paulo));
+    await caixa.guardada.guardar(p.t, new Date(AGORA));
+    const ate = (fim: string, quando: string) => {
+      const dias = Array.from({ length: 30 }, (_, i) => somarDias(HOJE, i)).filter((d) => d <= fim);
+      const reforma = fim >= '2027-02-10' ? 4_000_000 : 0;
+      return caixa.extrato(p, p.centro, {
+        saldo: SALDO + dias.length * 90_000 - reforma, em: fim, de: HOJE, ate: fim, quando,
+        linhas: [...dias.map((dia) => ({ dia, centavos: 90_000 })), ...(reforma ? [{ dia: '2027-02-10', centavos: -reforma }] : [])],
+      });
+    };
+    await ate('2027-02-03', '2027-02-04T09:00:00-03:00');
+    await ler('previsao · pela metade', () => porta.previsao(p.paulo));
+    await q('delete from banco_lancamento where tenant_id = $1 and data >= $2::date', [p.t, HOJE]);
+    await ate('2027-02-27', '2027-02-28T09:00:00-03:00');
+    await ler('previsao · o mês inteiro', () => porta.previsao(p.paulo));
   });
 
   it('os ajustes: como estão, só o que mudou, e a versão de quem abriu antes', async () => {

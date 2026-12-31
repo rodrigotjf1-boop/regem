@@ -51504,6 +51504,903 @@
         ]
       }
     },
+    "/api/v1/contratos-da-loja": {
+      "get": {
+        "operationId": "ContratosDaLojaController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      },
+      "post": {
+        "operationId": "ContratosDaLojaController_guardar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/opcoes": {
+      "get": {
+        "operationId": "ContratosDaLojaController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/encerrados": {
+      "get": {
+        "operationId": "ContratosDaLojaController_encerrados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/ajustes": {
+      "get": {
+        "operationId": "ContratosDaLojaController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      },
+      "put": {
+        "operationId": "ContratosDaLojaController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/pin": {
+      "get": {
+        "operationId": "ContratosDaLojaController_verPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/recados/compra": {
+      "post": {
+        "operationId": "ContratosDaLojaController_recadoDaCompra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/recados/mandar": {
+      "post": {
+        "operationId": "ContratosDaLojaController_mandarRecado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/recados/{envioId}/resolver": {
+      "post": {
+        "operationId": "ContratosDaLojaController_resolverRecado",
+        "parameters": [
+          {
+            "name": "envioId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/recados/{envioId}/resposta": {
+      "post": {
+        "operationId": "ContratosDaLojaController_respostaDoRecado",
+        "parameters": [
+          {
+            "name": "envioId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/recado/{qual}": {
+      "post": {
+        "operationId": "ContratosDaLojaController_abrirRecado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "qual",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/pasta": {
+      "get": {
+        "operationId": "ContratosDaLojaController_verPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/pasta/arquivo": {
+      "post": {
+        "operationId": "ContratosDaLojaController_baixarPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/pasta/mandar": {
+      "post": {
+        "operationId": "ContratosDaLojaController_mandarPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/pasta/{pastaId}/lembrar": {
+      "post": {
+        "operationId": "ContratosDaLojaController_lembrarPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pastaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/pasta/{pastaId}/parar": {
+      "post": {
+        "operationId": "ContratosDaLojaController_pararPasta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pastaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}": {
+      "get": {
+        "operationId": "ContratosDaLojaController_detalhe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      },
+      "put": {
+        "operationId": "ContratosDaLojaController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/papel": {
+      "post": {
+        "operationId": "ContratosDaLojaController_papel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/conferir": {
+      "post": {
+        "operationId": "ContratosDaLojaController_conferir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/data": {
+      "post": {
+        "operationId": "ContratosDaLojaController_data",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/lembrete": {
+      "post": {
+        "operationId": "ContratosDaLojaController_lembrete",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/certificado": {
+      "post": {
+        "operationId": "ContratosDaLojaController_certificado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/reajuste": {
+      "post": {
+        "operationId": "ContratosDaLojaController_reajuste",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/reajuste/{reajusteId}/desfazer": {
+      "post": {
+        "operationId": "ContratosDaLojaController_desfazerReajuste",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reajusteId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/vendas-por-aplicativo": {
+      "get": {
+        "operationId": "ContratosDaLojaController_vendas",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/exclusividade": {
+      "post": {
+        "operationId": "ContratosDaLojaController_exclusividade",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/resposta": {
+      "get": {
+        "operationId": "ContratosDaLojaController_resposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/quedas": {
+      "post": {
+        "operationId": "ContratosDaLojaController_anotarQueda",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/quedas/{quedaId}/tirar": {
+      "post": {
+        "operationId": "ContratosDaLojaController_tirarQueda",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "quedaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/encerrar": {
+      "post": {
+        "operationId": "ContratosDaLojaController_encerrar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/contratos-da-loja/{id}/voltar": {
+      "post": {
+        "operationId": "ContratosDaLojaController_voltar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContratosDaLoja"
+        ]
+      }
+    },
     "/api/v1/pacote-contador/disponivel": {
       "get": {
         "operationId": "PacoteController_disponivel",

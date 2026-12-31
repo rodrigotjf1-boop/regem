@@ -1,14 +1,14 @@
 import { somarDias } from '../../common/data';
 import { mesSeguinte } from '../agenda-obrigacoes/datas-das-obrigacoes';
 import { anoDoDecimo } from '../agenda-obrigacoes/dinheiro-da-agenda';
+import { O_QUE_E_A_RETIRADA, type OQueEARetirada } from './listas-da-conversa';
 
 // AS RETIRADAS DOS SÓCIOS (CX-9) e a reserva de dezembro — funções puras, em centavos inteiros. O Regem pergunta o que é cada saída e soma por
 // pessoa e por mês; quanto dá para tirar é com o contador.
 
 // ─── As retiradas ──────────────────────────────────────────────────────────────────────
 
-export const O_QUE_E_A_RETIRADA = ['pro_labore', 'lucro', 'adiantamento', 'conta_da_empresa'] as const;
-export type OQueEARetirada = (typeof O_QUE_E_A_RETIRADA)[number];
+export { O_QUE_E_A_RETIRADA, type OQueEARetirada };
 export const NOME_DA_RETIRADA: Record<OQueEARetirada, string> = {
   pro_labore: 'Salário de sócio', lucro: 'Lucro', adiantamento: 'Adiantamento', conta_da_empresa: 'Conta da empresa paga por ele',
 };

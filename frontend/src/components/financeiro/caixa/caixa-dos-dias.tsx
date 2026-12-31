@@ -14,6 +14,7 @@ import {
   type Caixa90Dias,
   type ChaveDaSaida,
   type ContaDoCaixa,
+  type ProvaDoCaixa,
   type SemanaDoCaixa,
   type SituacaoDaSemana,
 } from '@/lib/caixa-90-dias';
@@ -48,6 +49,7 @@ export function CaixaDosDias(p: Props) {
       {c.conta ? <AConta {...p} conta={c.conta} /> : <OQueFalta c={c} abrir={abrir} />}
       {c.combinadas.length > 0 && <Combinadas c={c} abrir={abrir} />}
       <Apoio vez={p.vez} abrir={abrir} />
+      <AProva vez={p.vez} />
     </div>
   );
 }
@@ -225,6 +227,38 @@ function Combinadas({ c, abrir }: { c: Caixa90Dias; abrir: Props['abrir'] }) {
         ))}
       </Linhas>
       <Dica>Contam só neste caixa. Em Contas a pagar, cada conta continua na data dela.</Dica>
+    </Quadrinho>
+  );
+}
+
+/** A previsão de cada dia, guardada, contra o que o extrato mostrou: é o que diz se dá para confiar na conta. Lê à parte, e a falha dela não tira o caixa. */
+function AProva({ vez }: { vez: number }) {
+  const id = useId();
+  const { l, carregar } = useLeitura<ProvaDoCaixa>(apiCaixa.previsao, vez, 'Não consegui conferir as previsões guardadas agora.');
+  if (l.tipo === 'lendo') return null;
+  if (l.tipo === 'erro') return <Falhou msg={l.msg} tentar={carregar} />;
+  const { faixa, disse, mostrou, erroMedioCentavos, placar, dica } = l.v;
+  return (
+    <Quadrinho id={id} titulo="Esta conta tem acertado?">
+      {l.velha && <Falhou msg={`${l.velha} O que está abaixo é o que eu já tinha lido.`} tentar={carregar} />}
+      {faixa && <FaixaDoServidor faixa={faixa} />}
+      {disse && mostrou && (
+        <Pares>
+          <Par rotulo="Eu disse">
+            <Reais centavos={disse.centavos} /> {disse.quando}
+          </Par>
+          <Par rotulo="O extrato mostrou">
+            <Reais centavos={mostrou.centavos} /> {mostrou.quando}
+          </Par>
+          {erroMedioCentavos !== null && (
+            <Par rotulo="Diferença de cada dia">
+              <Reais centavos={erroMedioCentavos} /> em média, para mais ou para menos
+            </Par>
+          )}
+        </Pares>
+      )}
+      {placar && <p className="break-words">{placar}</p>}
+      <Dica>{dica}</Dica>
     </Quadrinho>
   );
 }

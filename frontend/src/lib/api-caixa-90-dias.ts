@@ -5,7 +5,7 @@
 //
 // Os corpos levam só os campos que a porta lê (V100, V158 — `backend/src/modules/caixa-90-dias/dto/caixa-90-dias.dto.ts`). Nenhuma chamada daqui
 // paga, antecipa, contrata nem manda mensagem: elas leem, anotam e refazem a previsão.
-import type { ApoioDoCaixa, AjustesDoCaixa, ChaveDaSaida, corpoDaProposta, corpoDaRetirada, corpoDosAjustes, CustoDoDinheiro, RespostaDoCaixa } from './caixa-90-dias';
+import type { ApoioDoCaixa, AjustesDoCaixa, ChaveDaSaida, corpoDaProposta, corpoDaRetirada, corpoDosAjustes, CustoDoDinheiro, ProvaDoCaixa, RespostaDoCaixa } from './caixa-90-dias';
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
 import { semPartirValor } from './gorjeta';
 
@@ -61,6 +61,7 @@ export const apiCaixa = {
   ler: (se: ChaveDaSaida | '' = '') => pedir<RespostaDoCaixa>(`${BASE}${se ? `?se=${encodeURIComponent(se)}` : ''}`).then(semPartirValor),
   apoio: () => pedir<ApoioDoCaixa>(`${BASE}/apoio`).then(semPartirValor),
   credito: () => pedir<CustoDoDinheiro>(`${BASE}/credito`).then(semPartirValor),
+  previsao: () => pedir<ProvaDoCaixa>(`${BASE}/previsao`).then(semPartirValor),
   ajustes: () => pedir<AjustesDoCaixa>(`${BASE}/ajustes`),
   mudarAjustes: (corpo: ReturnType<typeof corpoDosAjustes>) => enviar<GravadoNoCaixa & { versao: number }>('PUT', `${BASE}/ajustes`, corpo),
 

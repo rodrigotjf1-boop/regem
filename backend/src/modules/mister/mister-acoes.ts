@@ -34,6 +34,7 @@ import { ACOES_DA_FISCALIZACAO, conferirFiscalizacao, DEFINICOES_DA_FISCALIZACAO
 import { ACOES_DA_COZINHA, conferirCozinha, DEFINICOES_DA_COZINHA, ehAcaoDaCozinha, sigaDaCozinha, type ParametrosDaCozinha } from './mister-acoes-cozinha';
 import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
 import { conferirManutencao, DEFINICOES_DA_MANUTENCAO, ehAcaoDaManutencao, sigaDaManutencao, type ParametrosDaManutencao } from './mister-acoes-manutencao';
+import { ACOES_DA_RETIRADA, conferirRetirada, DEFINICOES_DA_RETIRADA, ehAcaoDaRetirada, TEXTOS_DA_RETIRADA, type ParametrosDaRetirada } from './mister-acoes-retirada';
 import { ACOES_DO_PACOTE, conferirPacote, DEFINICOES_DO_PACOTE, ehAcaoDoPacote, sigaDoPacote, type ParametrosDoPacote } from './mister-acoes-pacote';
 import { ACOES_DOS_APLICATIVOS, conferirAplicativos, DEFINICOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, sigaDosAplicativos, type ParametrosDosAplicativos } from './mister-acoes-aplicativos';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
@@ -140,6 +141,8 @@ export const ACOES_DO_MISTER = [
   ...ACOES_DA_MANUTENCAO,
   // Pacote do contador (P5): mandar, corrigir, responder, cobrar e pedir o aviso; e, da gerência, os dias em que alguém ficou fora.
   ...ACOES_DO_PACOTE,
+  // Caixa dos próximos dias (CX5): o que foi uma retirada de sócio que o extrato já mostrou. Nada mais do caixa se grava pela conversa.
+  ...ACOES_DA_RETIRADA,
   // A loja certa em todos os aplicativos (AP5): arrumar com um toque, acertar preço e foto com o PIN e anotar a contestação que a pessoa fez.
   ...ACOES_DOS_APLICATIVOS,
 ] as const;
@@ -264,6 +267,7 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   ...DEFINICOES_DA_COZINHA,
   ...DEFINICOES_DA_MANUTENCAO,
   ...DEFINICOES_DO_PACOTE,
+  ...DEFINICOES_DA_RETIRADA,
   ...DEFINICOES_DOS_APLICATIVOS,
 };
 
@@ -297,6 +301,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? sigaDaManutencao(acao)
     : ehAcaoDoPacote(acao)
     ? sigaDoPacote(acao)
+    : ehAcaoDaRetirada(acao)
+    ? TEXTOS_DA_RETIRADA.siga
     : ehAcaoDosAplicativos(acao)
     ? sigaDosAplicativos(acao)
     : ehDadoInformado(acao)
@@ -820,6 +826,7 @@ export type ParametrosDaAcao =
   | ParametrosDaCozinha
   | ParametrosDaManutencao
   | ParametrosDoPacote
+  | ParametrosDaRetirada
   | ParametrosDosAplicativos;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
@@ -852,6 +859,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDaCozinha(acao)) return conferirCozinha(acao, en);
   if (ehAcaoDaManutencao(acao)) return conferirManutencao(acao);
   if (ehAcaoDoPacote(acao)) return conferirPacote(acao, en);
+  if (ehAcaoDaRetirada(acao)) return conferirRetirada();
   if (ehAcaoDosAplicativos(acao)) return conferirAplicativos(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);

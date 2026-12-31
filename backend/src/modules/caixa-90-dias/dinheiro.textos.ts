@@ -50,8 +50,8 @@ export type PropostaNaTela = {
   id: string; nome: string; etiqueta: string | null; emprestam: string; juroMes: string; parcelaCentavos: number; alemDoJuroCentavos: number; totalCentavos: number;
   porAno: string | null; falta: string | null;
 };
-const O_QUE_FALTA: Record<FaltaNaProposta, string> = { seguro: 'o seguro', tarifa: 'a tarifa', imposto: 'o imposto' };
-const emprestam = (p: Pick<Proposta, 'valorCentavos' | 'vezes'>): string => `${emReais(p.valorCentavos)} em ${p.vezes} ${p.vezes === 1 ? 'vez' : 'vezes'}`;
+export const O_QUE_FALTA: Record<FaltaNaProposta, string> = { seguro: 'o seguro', tarifa: 'a tarifa', imposto: 'o imposto' };
+export const emprestam = (p: Pick<Proposta, 'valorCentavos' | 'vezes'>): string => `${emReais(p.valorCentavos)} em ${p.vezes} ${p.vezes === 1 ? 'vez' : 'vezes'}`;
 
 /** Da mais barata à mais cara, com o que faltou em cada uma. */
 export function propostasNaTela(propostas: readonly PropostaGuardada[]): { frase: string | null; linhas: PropostaNaTela[] } {

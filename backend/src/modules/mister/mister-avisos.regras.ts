@@ -18,6 +18,7 @@ import { destinosDasTaxas, ehAvisoDasTaxas, type TipoDasTaxas } from './mister-a
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoCaixa, type TipoDoCaixa } from './mister-avisos-caixa';
+import { destinosDoContrato, ehAvisoDoContrato, type TipoDosContratos } from './mister-avisos-contratos';
 import { DESTINOS_DA_CENTRAL, ehAvisoDaCentral, type TipoDaCentral } from './mister-avisos-da-central';
 import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
@@ -211,6 +212,8 @@ export type TipoDeAviso =
   // `LOJAS_NOS_APLICATIVOS` ligada.
   | TipoDosAplicativos
   | TipoDoCaixa
+  // Contratos da loja, fase CX5 (protótipo `regem-caixa-e-contratos.html`, "No celular"; `mister-avisos-contratos.ts`): só com `CONTRATOS_DA_LOJA` ligada.
+  | TipoDosContratos
   // Uma voz só (PV2c; `mister-avisos-da-central.ts`): os casos da Central de Atendimento. Nascem desligados.
   | TipoDaCentral
   | TipoDasCampanhas;
@@ -1114,6 +1117,26 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Contratos da loja (CX-11; protótipo `regem-caixa-e-contratos.html`, "No celular"). Texto fixo, sem IA, ligados de fábrica e comuns: não são dos que não
+  // se desligam. A tela só os mostra com `CONTRATOS_DA_LOJA` ligada.
+  {
+    tipo: 'aluguel_prazo',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Aluguel: o prazo da renovação',
+    descricao:
+      'Quando faltam 18, 13 e 12 meses para o contrato do aluguel acabar, toda semana no último mês do prazo da lei, e quando ele vence. Depois do prazo, o direito de renovar pode ter passado: quem diz é o advogado. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'contrato_data',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Contratos: a data que chega',
+    descricao:
+      'O seguro, a internet, os serviços, a marca, o que é emprestado e a proposta para responder, antes de cada data e quando ela passa. Também o certificado da segurança, o boleto do mês do reajuste do aluguel e o recado que ninguém respondeu. Quantos dias antes muda em Vencimentos › Contratos › Ajustes. O gerente recebe só o da loja dele que não tem valor.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
   // O teto das campanhas (CV-3; protótipo `regem-campanhas-e-vagas.html`). Texto fixo, sem IA, só ao presidente, ligado de fábrica e comum. A tela
   // só o mostra com `CAMPANHAS_COM_TETO` ligada.
   {
@@ -1408,6 +1431,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasTaxas(tipo)) return destinosDasTaxas(tipo);
   if (ehAvisoDosAplicativos(tipo)) return destinosDosAplicativos(tipo);
   if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
+  if (ehAvisoDoContrato(tipo)) return destinosDoContrato(tipo);
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1596,6 +1620,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // banco, no caixa dos próximos dias, e o teto das campanhas, também.
     if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
+    // Contratos da loja (CX5): o aluguel é só do presidente, e o que o gerente vê vai só pelo WhatsApp dele. Ninguém mais tem a quem subir.
+    if (ehAvisoDoContrato(tipo) && (destinos.some((d) => !(destinosDoContrato(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'aluguel_prazo' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
     if (ehAvisoDeNotaDeCompra(tipo) && [...destinos, ...(escalaMin === null ? [] : escalaPara)].some((d) => !(destinosDaNotaDeCompra(tipo) as string[]).includes(d)))

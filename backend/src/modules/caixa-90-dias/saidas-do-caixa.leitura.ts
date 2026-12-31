@@ -19,7 +19,7 @@ import { lojasNaNuvem } from '../manutencao-nuvem/manutencao-nuvem.comum';
 import { lerOrcamentosDePe } from '../manutencao-nuvem/orcamentos/orcamentos-de-pe';
 import { passarAoBanco } from '../perfil-cliente/calendario-regra';
 import { SEMANAS_DA_MEDIA } from './caixa.regras';
-import type { ContaDeTodoMes, Entrega, GastoDoCaixa, OrcamentoEscolhido, PedidoPronto } from './saidas-do-caixa';
+import type { ContaDeTodoMes, ContaParecida, Entrega, GastoDoCaixa, OrcamentoEscolhido, PedidoPronto } from './saidas-do-caixa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -187,6 +187,17 @@ async function lerOrcamentos(ex: Executor, tenantId: string, hoje: string, agora
     orcamentos: escolhidos.flatMap((x) => (x.dia && x.dia >= hoje ? [{ ...x, dia: x.dia }] : [])),
     semDia: escolhidos.filter((x) => !x.dia || x.dia < hoje).map((x) => x.nome),
   };
+}
+
+/** As contas lançadas do período, também as pagas, com o que diz de quem elas são: a do contrato que já está ali não se prevê de novo. */
+export async function lerParecidas(ex: Executor, tenantId: string, o: { hoje: string; ate: string }): Promise<ContaParecida[]> {
+  return linhas(
+    await ex.execute(sql`
+      select ${lojaOuUnica(sql`t.unidade_id`, tenantId)}::text as loja, t.fornecedor_id::text as fornecedor, f.nome, t.categoria, t.descricao, t.vencimento::text as dia, round(t.valor * 100)::bigint as centavos
+        from titulo_financeiro t left join fornecedor f on f.id = t.fornecedor_id and f.tenant_id = t.tenant_id
+       where t.tenant_id = ${tenantId}::uuid and t.tipo = 'pagar' and t.status <> 'cancelado' and t.vencimento between ${somarDias(o.hoje, -31)}::date and ${somarDias(o.ate, 31)}::date
+       order by t.vencimento, t.id`),
+  ).map((l) => ({ lojaId: l.loja ?? null, fornecedorId: l.fornecedor ?? null, textos: [l.categoria ?? null, l.descricao ?? null, l.nome ?? null], dia: String(l.dia), centavos: Number(l.centavos) }));
 }
 
 export async function lerOQueSai(

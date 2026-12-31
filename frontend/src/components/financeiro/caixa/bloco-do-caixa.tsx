@@ -19,7 +19,8 @@ import { Reais } from './pecas';
 import { NAO_LEU_O_CAIXA, type PortaDoCaixa } from './porta';
 
 // FINANCEIRO › CONTAS A PAGAR › CAIXA DOS PRÓXIMOS DIAS e QUANTO CUSTA O DINHEIRO (protótipo `mockups/regem-caixa-e-contratos.html`, fases CX1 e
-// CX2): no lugar do quadro do fluxo de 30 dias, e só com o caixa ligado. Só do presidente. Nada daqui paga, antecipa, contrata nem manda mensagem.
+// CX2): no lugar do quadro do fluxo de 30 dias, e só com o caixa ligado. Só do presidente. Nada daqui paga, antecipa nem contrata; só o recado ao
+// fornecedor sai, com os contratos ligados e "enviar 1" digitado.
 
 const TITULO = 'caixa-dos-proximos-dias';
 type Parte = 'dias' | 'dinheiro';

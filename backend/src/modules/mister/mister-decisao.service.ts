@@ -49,6 +49,7 @@ import { ehAvisoDoPacote } from './mister-avisos-pacote';
 import { ehAvisoDasTaxas } from './mister-avisos-taxas';
 import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
+import { ehAvisoDoContrato } from './mister-avisos-contratos';
 import { ehAvisoDaSaude, prazoDoAvisoDaSaude } from './mister-avisos-saude';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { AVISOS_OBRIGATORIOS } from './mister-travas';
@@ -293,11 +294,11 @@ export class MisterDecisaoService {
         // (D5), idem: as faltas, o afastamento e o salário de alguém não vão a ela sem alguém perguntar. Da saúde e segurança (SS4), também. Da cozinha
         // e dos alimentos (S5), só o título: o resto pode trazer o que um cliente contou da saúde dele. Do caixa dos próximos dias (CX2), também
         // só o título e o dia: o saldo do banco não vai a ela sem alguém perguntar. Do pacote do contador (P5), igual: o resto traz a venda do mês e o que o
-        // escritório escreveu.
+        // escritório escreveu. Dos contratos da loja (CX5), também: o aluguel e o que o seguro cobre não vão a ela sem alguém perguntar.
         const daSaude = ehAvisoDaSaude(a.tipo);
         // As taxas, o vale e o consumo (LP5), igual: o resto é o que a loja paga, e a operadora.
         const doPacote = ehAvisoDoPacote(a.tipo) || ehAvisoDasTaxas(a.tipo) || ehAvisoDosAplicativos(a.tipo);
-        const soOTitulo = doPacote || ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || ehAvisoDoCaixa(a.tipo) || daSaude;
+        const soOTitulo = doPacote || ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || ehAvisoDoCaixa(a.tipo) || ehAvisoDoContrato(a.tipo) || daSaude;
         const prazo = daSaude ? prazoDoAvisoDaSaude({ tipo: a.tipo, dados: { dia: a.oDia } }) : doPacote ? a.oDia : soOTitulo ? a.oPrazo : a.prazo;
         saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) || ehAvisoDaCozinha(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
       }

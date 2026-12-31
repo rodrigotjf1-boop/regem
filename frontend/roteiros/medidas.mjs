@@ -122,7 +122,8 @@ export const valoresPartidos = (page, sel) =>
         // O espaço de antes só conta com o sinal: no `pre-wrap`, o do fim da linha tem largura, e o valor inteiro na linha de baixo parecia partido.
         for (const m of t.textContent.matchAll(/(?:[-−+]\s?)?R\$\s*[\d.]+,\d\d/g)) {
           const r = document.createRange();
-          r.setStart(t, m.index);
+          // O espaço da frente não é do valor: no texto que guarda os espaços (`pre-wrap`), ele fica desenhado no fim da linha de cima.
+          r.setStart(t, m.index + m[0].length - m[0].trimStart().length);
           r.setEnd(t, m.index + m[0].length);
           const tops = [...r.getClientRects()].filter((c) => c.width > 1).map((c) => Math.round(c.top));
           if (new Set(tops).size > 1) achados.push(`valor partido "${m[0].trim()}"`);

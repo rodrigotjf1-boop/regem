@@ -184,6 +184,7 @@ describe('nada aqui paga (portão da AG8)', () => {
 
     it('as ações do Financeiro são estas; "marcar uma conta como paga" só registra', () => {
       expect(ACOES_DO_MISTER.filter((a) => ACOES[a].permissao === 'financeiro').sort()).toEqual([
+        'anotar_retirada', // diz o que foi um dinheiro que já saiu do banco; não tira nem devolve
         'classificar_banco', // diz de que é uma linha do extrato
         'informar_custo_campanha', // guarda um número que a pessoa disse
         'informar_folha',

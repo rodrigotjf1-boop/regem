@@ -2,6 +2,7 @@
 
 import { useId, useState } from 'react';
 import { apiCaixa } from '@/lib/api-caixa-90-dias';
+import { apiContratos } from '@/lib/api-contratos-da-loja';
 import {
   corpoDaProposta,
   corpoDaRetirada,
@@ -30,13 +31,16 @@ import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { copiar } from '@/components/dados-da-loja/pecas';
+import { MandarRecado } from '@/components/vencimentos/contratos/mandar-recado';
+import { usePortaDosContratos } from '@/components/vencimentos/contratos/porta';
 import { Quadro } from '../agenda/dialogos';
 import { AREA_DE_TEXTO, BOTAO_DO_PE, Marca, Par, Pares } from '../contas/pecas';
 import { useEnvio } from './envio';
 import { Dica, Passos, Reais } from './pecas';
 
-// AS AÇÕES DO CAIXA E DO CUSTO DO DINHEIRO, cada uma em diálogo (protótipo `mockups/regem-caixa-e-contratos.html`). Nenhuma paga, antecipa,
-// contrata nem manda mensagem: a pessoa diz o que sabe, e a previsão é refeita. O que se faz fora do Regem vem escrito, passo a passo.
+// AS AÇÕES DO CAIXA E DO CUSTO DO DINHEIRO, cada uma em diálogo (protótipo `mockups/regem-caixa-e-contratos.html`). Nenhuma paga, antecipa nem
+// contrata: a pessoa diz o que sabe, e a previsão é refeita. O que se faz fora do Regem vem escrito, passo a passo. Só o recado do fornecedor sai
+// daqui, e só com os contratos ligados (CX-13): pela porta deles, com "enviar 1" digitado. Sem eles, a pessoa copia e manda.
 
 export type DialogoDoCaixa =
   | { qual: 'saldo' }
@@ -227,8 +231,25 @@ function Desfazer({ combinada, ...p }: Props & { combinada: Caixa90Dias['combina
   );
 }
 
+/** O recado da compra: quem diz se o Regem manda é o servidor, na hora em que a pessoa abre. */
+function Recado(p: { opcao: OpcaoDoCaixa; aoFechar: () => void }) {
+  const { porta } = usePortaDosContratos();
+  const { chave } = p.opcao;
+  if (chave !== 'compra-1' && chave !== 'compra-2') return <RecadoParaCopiar {...p} />;
+  if (porta.tipo === 'lendo')
+    return (
+      <Dialogo titulo="Um instante…" aoFechar={p.aoFechar}>
+        <p role="status" className="text-sm">
+          Escrevendo o recado.
+        </p>
+      </Dialogo>
+    );
+  if (porta.tipo === 'ligada') return <MandarRecado chave="compra" buscar={() => apiContratos.recadoDaCompra(chave)} aoMudar={() => {}} aoFechar={p.aoFechar} />;
+  return <RecadoParaCopiar {...p} />;
+}
+
 /** O texto pronto para o fornecedor. Nada sai daqui: a conversa abre com o texto escrito, e quem envia é a pessoa. */
-function Recado({ opcao, aoFechar }: { opcao: OpcaoDoCaixa; aoFechar: () => void }) {
+function RecadoParaCopiar({ opcao, aoFechar }: { opcao: OpcaoDoCaixa; aoFechar: () => void }) {
   const id = useId();
   const [texto, setTexto] = useState(opcao.recado ?? '');
   const vazio = !texto.trim();

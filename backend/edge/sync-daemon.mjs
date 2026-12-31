@@ -4741,6 +4741,16 @@ const SO_NUVEM = new Set([
   'campanha_gasto',
   'campanha_proposta',
   'campanha_pin',
+  // Os contratos da loja (mig 660, @cloud-only): o contrato, o reajuste, as quedas da internet, os recados, a pasta do advogado, a história, os
+  // ajustes e o teto do PIN. É uma parte de Vencimentos, e o recado e a pasta saem pela nuvem.
+  'contrato_loja',
+  'contrato_loja_reajuste',
+  'contrato_loja_queda',
+  'contrato_loja_recado',
+  'contrato_loja_pasta',
+  'contrato_loja_evento',
+  'contrato_loja_ajuste',
+  'contrato_loja_pin',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

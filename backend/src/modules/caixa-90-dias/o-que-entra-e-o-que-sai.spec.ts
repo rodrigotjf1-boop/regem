@@ -3,12 +3,13 @@ import { somarDias } from '../../common/data';
 import { diaDaSemanaDe } from '../../common/horario-da-data';
 import type { Titulo } from '../agenda-obrigacoes/caixa-da-agenda';
 import type { SaidaDoCaixa } from '../agenda-obrigacoes/dinheiro-da-agenda';
+import type { ContratoNoCaixa } from '../contratos-da-loja/contratos-no-caixa.service';
 import { BASE, FIM, FORMAS, HOJE, LOJA, peso, SALDO_NO_FIM, SEMANAS } from './desenho.teste-spec';
 import { prever } from './e-se';
 import { mediaPorDiaDaSemana, oQueEntra, type FormaQueEntra } from './entradas-do-caixa';
 import {
-  comAsCombinadas, comMudancas, contasQueFaltamChegar, costumeDasCompras, diaQueSai, gastosDeCostume, gastosJaFeitos, oQueSai, proximasCompras, saidasDasContas, semAsJaLancadas,
-  type DataCombinada, type DeOndeSai, type Entrega,
+  cobrancasDosContratos, comAsCombinadas, comMudancas, contasQueFaltamChegar, costumeDasCompras, diaQueSai, gastosDeCostume, gastosJaFeitos, oQueSai, proximasCompras, saidasDasContas, semAsJaLancadas,
+  type ContaParecida, type DataCombinada, type DeOndeSai, type Entrega,
 } from './saidas-do-caixa';
 
 // O QUE ENTRA E O QUE SAI, cada coisa uma vez só: a conta lançada vence o costume, a previsão diz que é previsão, e o feriado muda o dia.
@@ -39,7 +40,7 @@ const todaSemana = (diaDaSemana: number, fornecedorId: string, fornecedor: strin
   });
 };
 const ENTREGAS = [...todaSemana(2, CARNE, 'Carne', 820_000, null), ...todaSemana(4, HORTI, 'Hortifruti', 240_000, null), ...todaSemana(4, BEBIDA, 'Bebida e mercearia', 450_000, 1)];
-const NADA: DeOndeSai = { hoje: HOJE, ate: FIM, contas: [], comCostume: true, entregas: [], pedidos: [], gastos: [], saldoEm: () => HOJE, todoMes: [], orcamentos: [], combinadas: [] };
+const NADA: DeOndeSai = { hoje: HOJE, ate: FIM, contas: [], comCostume: true, entregas: [], pedidos: [], gastos: [], saldoEm: () => HOJE, todoMes: [], orcamentos: [], combinadas: [], contratos: [], parecidas: [] };
 const nomesEDias = (L: readonly { nome: string; dia: string }[]) => L.map((s) => [s.nome, s.dia]);
 
 describe('do cadastro da loja aos números do desenho', () => {
@@ -150,6 +151,43 @@ describe('a conta lançada e a compra de costume contam uma vez só', () => {
     const ja = contas(titulo('2027-03-01', 'Refrigeração Exemplo, câmara fria', 90_000));
     expect(oQueSai({ ...NADA, orcamentos, contas: ja }).saidas.map((s) => s.deOnde)).toEqual(['lancada']);
     expect(semAsJaLancadas([...ja, ...oQueSai({ ...NADA, orcamentos: [{ ...orcamentos[0], centavos: 91_000 }] }).saidas])).toHaveLength(2);
+  });
+});
+
+describe('o contrato e a conta lançada contam uma vez só', () => {
+  const VILA = randomUUID();
+  const ALUGUEL: ContratoNoCaixa = {
+    id: randomUUID(), lojaId: LOJA, fornecedorId: null, nome: 'Aluguel da Loja Centro', comQuem: 'Imobiliária Vila Nova', categoria: 'aluguel', centavos: 974_000, dias: ['2027-02-10', '2027-03-10', '2027-04-10'],
+  };
+  const conta = (dia: string, texto: string, centavos: number, mais: Partial<ContaParecida> = {}): ContaParecida => ({ lojaId: LOJA, fornecedorId: null, textos: [texto], dia, centavos, ...mais });
+  const falta = (parecidas: ContaParecida[], contratos = [ALUGUEL]) => cobrancasDosContratos(contratos, parecidas, { hoje: HOJE, ate: FIM }).map((s) => s.dia);
+  const TODOS = ['2027-02-10', '2027-03-10', '2027-04-12'];
+
+  it('sem conta nenhuma, sai nos três meses, no dia de banco, e a tela diz que veio do contrato', () => {
+    expect(cobrancasDosContratos([ALUGUEL], [], { hoje: HOJE, ate: FIM })).toMatchObject(
+      TODOS.map((dia) => ({ chave: `contrato:${ALUGUEL.id}:${dia.slice(0, 7)}`, deOnde: 'contrato', nome: 'Aluguel da Loja Centro', dia, centavos: 974_000, previsao: true, estimado: true, lojaId: LOJA })),
+    );
+  });
+  it('a conta do mesmo aluguel tira só o mês dela: pela palavra, pelo nome de com quem é ou pelo fornecedor', () => {
+    expect(falta([conta('2027-02-10', 'Aluguel', 974_000)])).toEqual(TODOS.slice(1));
+    expect(falta([conta('2027-03-05', 'Boleto Imobiliária Vila Nova', 1_050_000)])).toEqual([TODOS[0], TODOS[2]]);
+    expect(falta([conta('2027-02-10', 'Boleto 123', 974_000, { fornecedorId: VILA })], [{ ...ALUGUEL, fornecedorId: VILA }])).toEqual(TODOS.slice(1));
+    // Sem loja na conta, ela ainda pode ser a deste aluguel.
+    expect(falta([conta('2027-02-10', 'Locação do ponto', 974_000, { lojaId: null })])).toEqual(TODOS.slice(1));
+  });
+  it('o que só parece não esconde o aluguel: outra loja, outro valor, longe do dia, ou uma conta para dois contratos', () => {
+    expect(falta([conta('2027-02-10', 'Aluguel', 974_000, { lojaId: OUTRA_LOJA })])).toEqual(TODOS);
+    expect(falta([conta('2027-02-10', 'Aluguel de mesas', 30_000)])).toEqual(TODOS);
+    expect(falta([conta('2027-02-23', 'Aluguel', 974_000)])).toEqual(TODOS);
+    const deposito = { ...ALUGUEL, id: randomUUID(), nome: 'Aluguel do depósito', centavos: 700_000 };
+    const L = cobrancasDosContratos([ALUGUEL, deposito], [conta('2027-02-10', 'Aluguel', 690_000)], { hoje: HOJE, ate: '2027-02-28' });
+    expect(L.map((s) => s.nome)).toEqual(['Aluguel da Loja Centro']);
+  });
+  it('a conta de todo mês do mesmo aluguel vence o contrato, e a cobrança do sábado ainda sai na segunda', () => {
+    const todoMes = [{ id: randomUUID(), lojaId: LOJA, nome: 'Aluguel', dia: 10, centavos: 960_000, jaTem: new Set<string>() }];
+    expect(oQueSai({ ...NADA, todoMes, contratos: [ALUGUEL] }).saidas.map((s) => s.deOnde)).toEqual(['todo_mes', 'todo_mes', 'todo_mes']);
+    const o = { hoje: '2027-01-31', ate: FIM };
+    expect(cobrancasDosContratos([{ ...ALUGUEL, dias: ['2027-01-29', '2027-01-30'] }], [], o).map((s) => s.dia)).toEqual(['2027-02-01']);
   });
 });
 

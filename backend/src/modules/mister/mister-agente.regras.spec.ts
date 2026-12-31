@@ -313,6 +313,11 @@ describe('Mister — o que o modelo recebe', () => {
       // Manutenção preventiva, fase M4 (como a tela, sem chave de ambiente).
       'manutencao_da_loja',
       'pedir_orcamento_da_manutencao',
+      // Contratos da loja, fase CX5 (31/12): só vão à IA com `CONTRATOS_DA_LOJA=1`.
+      'contratos_da_loja',
+      'recado_do_contrato',
+      // Caixa dos próximos dias, fase CX5 (31/12): só vai à IA com `CAIXA_90_DIAS=1`.
+      'previsao_do_caixa',
       // Pacote do contador, fase P5 (30/12): só vai à IA com `PACOTE_DO_CONTADOR=1`.
       'pacote_do_contador',
       // Lucro de cada prato, taxas e contas de consumo, fase LP5 (31/12): só vão à IA com `LUCRO_DO_PRATO=1`.
@@ -384,6 +389,9 @@ describe('Mister — o que o modelo recebe', () => {
     expect([ehConsulta('pedir_exame_a_clinica'), podeRodarJunto('pedir_exame_a_clinica')]).toEqual([false, false]);
     // QF4: o que fazer com o fiscal na loja, o papel, o prazo e a pasta são consulta.
     expect([ehConsulta('fiscalizacao_da_loja'), podeRodarJunto('fiscalizacao_da_loja')]).toEqual([true, true]);
+    // CX5: os contratos e o caixa só se leem; o recado nasce ao ser mostrado, e vai um de cada vez.
+    for (const n of ['contratos_da_loja', 'previsao_do_caixa']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
+    expect([ehConsulta('recado_do_contrato'), podeRodarJunto('recado_do_contrato')]).toEqual([false, false]);
     // F5: o pedido pronto, o preço e o que chegou são consulta; mostrar a mensagem ao fornecedor guarda o que a pessoa viu, e vai uma de cada vez.
     expect([ehConsulta('compras_e_fornecedores'), podeRodarJunto('compras_e_fornecedores')]).toEqual([true, true]);
     expect([ehConsulta('mensagem_ao_fornecedor'), podeRodarJunto('mensagem_ao_fornecedor')]).toEqual([false, false]);
