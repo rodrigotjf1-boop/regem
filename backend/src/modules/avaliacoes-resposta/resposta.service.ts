@@ -7,7 +7,7 @@ import { AvaliacaoIfoodService } from '../atendimento/avaliacao-ifood.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { repetiuChave } from '../contas-a-pagar/contas.comum';
 import { registrarAvaliacao } from '../integracoes/ifood/ifood-avaliacao';
-import { AvaliacaoPinService } from './avaliacao-pin.service';
+import { AvaliacaoPinService, exigirPeloMister, jaConferido } from './avaliacao-pin.service';
 import type { MotivoDoEnvio } from './avaliacoes-de-fora';
 import { conflito, exigirDisponivel, exigirQuePublique, instante, linhas, naTrilha, oErro, pedidoUsado, quemFaz, recusar } from './avaliacoes.comum';
 import type { Lida } from './avaliacoes.leitura';
@@ -64,6 +64,16 @@ export class RespostaDaAvaliacaoService {
   }
 
   async publicar(u: AuthUser, unidade: string | null, id: string, d: ParaPublicar) {
+    return this.publicarCom(u, unidade, id, d, () => this.pin.conferir(u, 'publicar', d.pin));
+  }
+
+  /** A resposta que a pessoa autorizou na página do Mister, com o PIN conferido lá. Passa por tudo o que a da tela passa. */
+  async publicarAutorizada(u: AuthUser, unidade: string | null, id: string, d: Omit<ParaPublicar, 'pin'>) {
+    exigirPeloMister(u);
+    return this.publicarCom(u, unidade, id, d, jaConferido);
+  }
+
+  private async publicarCom(u: AuthUser, unidade: string | null, id: string, d: Omit<ParaPublicar, 'pin'>, conferirOPin: () => Promise<void>) {
     exigirDisponivel();
     exigirQuePublique(u);
     const texto = d.texto.trim();
@@ -75,7 +85,7 @@ export class RespostaDaAvaliacaoService {
     const lugar: LugarPublico = a.lugar;
     const conferida = await conferirAntesDePublicar(this.db, u.tenantId, { ...a, lugar }, texto);
     if (!conferida.ok) recusar(conferida.diz, 'TEXTO_RECUSADO', 400, { motivo: conferida.motivo });
-    await this.pin.conferir(u, 'publicar', d.pin);
+    await conferirOPin();
 
     if (!(await this.reservar(u, id, { ...d, texto }))) {
       // O mesmo toque duas vezes ao mesmo tempo: o outro chegou antes. Ou a avaliação mudou enquanto o PIN era conferido.
@@ -97,7 +107,7 @@ export class RespostaDaAvaliacaoService {
   }
 
   /** A vez de publicar: com ela tomada, ninguém mais manda a mesma resposta, nem de outro computador. */
-  private async reservar(u: AuthUser, id: string, d: ParaPublicar): Promise<boolean> {
+  private async reservar(u: AuthUser, id: string, d: Omit<ParaPublicar, 'pin'>): Promise<boolean> {
     const quem = quemFaz(u);
     try {
       const [l] = linhas(await this.db.execute(sql`

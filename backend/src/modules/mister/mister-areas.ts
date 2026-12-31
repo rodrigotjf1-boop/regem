@@ -83,6 +83,12 @@ const DO_AVISO: Record<string, Area> = {
   aplicativo_diferenca: 'Delivery e aplicativos',
   aplicativo_contestar: 'Delivery e aplicativos',
   bebida_pela_internet: 'Vendas e cardápio',
+  // Avaliações e quem teve problema (RC5).
+  avaliacao_nova: 'Reputação e clientes',
+  avaliacao_motivo: 'Reputação e clientes',
+  cliente_desculpa: 'Reputação e clientes',
+  desculpa_limite: 'Reputação e clientes',
+  avaliacao_semana: 'Reputação e clientes',
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',
@@ -233,6 +239,11 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   aplicativo_arrumar: 'Delivery e aplicativos',
   aplicativo_acertar: 'Delivery e aplicativos',
   cancelamento_anotar: 'Delivery e aplicativos',
+  // As avaliações e quem teve problema (RC5).
+  resposta_publicar: 'Reputação e clientes',
+  desculpa_com_brinde: 'Reputação e clientes',
+  desculpa_sem_brinde: 'Reputação e clientes',
+  motivo_decidir: 'Reputação e clientes',
   // Saúde e segurança do trabalho (SS4).
   acidente_abrir: 'Pessoas',
   acidente_anotar: 'Pessoas',

@@ -325,6 +325,8 @@ describe('Mister — o que o modelo recebe', () => {
       'pergunta_a_operadora',
       // A loja certa em todos os aplicativos, fase AP5 (30/12): só vai à IA com `LOJAS_NOS_APLICATIVOS=1`.
       'aplicativos_da_loja',
+      // Avaliações com resposta e quem teve problema, fase RC5 (31/12): só vai à IA com `AVALIACOES_COM_RESPOSTA=1`.
+      'clientes_e_avaliacoes',
       // PV2a: o quadro das áreas (como a tela, sem chave de ambiente).
       'quadro_das_areas',
       'como_usar_o_regem',

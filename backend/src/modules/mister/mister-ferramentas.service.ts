@@ -63,6 +63,8 @@ import { FERRAMENTA_DA_PERGUNTA, FERRAMENTA_DO_LUCRO } from './mister-lucro-ferr
 import { TEXTOS_DO_LUCRO } from './mister-lucro';
 import { FERRAMENTA_DOS_APLICATIVOS } from './mister-aplicativos-ferramentas';
 import { TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
+import { FERRAMENTA_DA_REPUTACAO } from './mister-reputacao-ferramentas';
+import { TEXTOS_DA_REPUTACAO_NO_MISTER } from './mister-acoes-reputacao';
 import { TIPOS_DE_GRAFICO_DA_ANALISE, TipoDeGraficoDaAnalise, planoDaMercadoria, planoDasFases, planoDoPico, planoDosCancelamentos } from './grafico/plano-da-analise';
 import {
   FOCOS_DA_ANALISE,
@@ -789,6 +791,8 @@ export class MisterFerramentasService {
         return this.lucro ? this.lucro.pergunta(e, en, loja) : Promise.resolve(recusa(TEXTOS_DO_LUCRO.indisponivel));
       case FERRAMENTA_DOS_APLICATIVOS:
         return this.aplicativos ? this.aplicativos(e, en, loja) : Promise.resolve(recusa(TEXTOS_DOS_APLICATIVOS_NO_MISTER.indisponivel));
+      case FERRAMENTA_DA_REPUTACAO:
+        return this.reputacao ? this.reputacao(e, en, loja) : Promise.resolve(recusa(TEXTOS_DA_REPUTACAO_NO_MISTER.indisponivel));
       case 'manutencao_da_loja':
         return this.manutencao ? this.manutencao(e, en, loja) : Promise.resolve(recusa('A manutenção da loja ainda não está disponível neste servidor.'));
       case 'pedir_orcamento_da_manutencao':
@@ -1100,6 +1104,11 @@ export class MisterFerramentasService {
   private pacoteDoContador: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarPacoteDoContador(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.pacoteDoContador = f;
+  }
+  // As avaliações com resposta e quem teve problema, fase RC5: a consulta `clientes_e_avaliacoes`, pelo `MisterReputacaoService`.
+  private reputacao: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarReputacao(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.reputacao = f;
   }
   // Lucro de cada prato, fase LP5: a consulta `lucro_e_taxas` e a pergunta à operadora do vale (o Regem mostra, e quem manda é a pessoa), pelo `MisterLucroService`.
   private lucro: Record<'consulta' | 'pergunta', (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>> | null = null;

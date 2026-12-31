@@ -59,6 +59,8 @@ const emMinutos = (m: number): string => `${m} ${m === 1 ? 'minuto' : 'minutos'}
 
 /** Quanto o pedido ficou pronto, esperando sair. Nulo sem as duas horas. */
 export const esperaPronta = (p: PassosDoPedido): number | null => (p.retirada ? null : minutos(p.prontoEm, p.saiuEm));
+/** Quantos minutos depois do combinado o pedido chegou. Nulo quando falta uma das horas, ou quando chegou antes. */
+export const atrasoDe = (p: PassosDoPedido): number | null => minutos(p.prometidoAte, p.entregueEm) || null;
 
 /**
  * O que se conferiu no pedido: `[hora, o que aconteceu]`, só os passos com hora. A espera entra quando passa de 5 minutos: antes disso é o
@@ -87,9 +89,6 @@ export function porQue(motivo: Motivo, p: PassosDoPedido): string {
   if ((motivo === 'murcha' || motivo === 'frio') && espera !== null && espera >= 10) return `Ficou ${emMinutos(espera)} pronto, esperando`;
   const rua = p.retirada ? null : minutos(p.saiuEm, p.entregueEm);
   if (motivo === 'frio' && rua !== null && rua >= RUA_DEMORADA) return `Ficou ${emMinutos(rua)} na rua`;
-  if (motivo === 'atraso' && p.prometidoAte != null && p.entregueEm != null && p.entregueEm > p.prometidoAte) {
-    const m = minutos(p.prometidoAte, p.entregueEm);
-    if (m) return `Chegou ${emMinutos(m)} depois do combinado`;
-  }
-  return '';
+  const atraso = motivo === 'atraso' ? atrasoDe(p) : null;
+  return atraso ? `Chegou ${emMinutos(atraso)} depois do combinado` : '';
 }

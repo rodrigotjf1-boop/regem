@@ -1,4 +1,7 @@
-import { pinFaladoLigado, pinNoTexto } from './mister-pin-falado';
+import { pinFaladoLigado, pinNoTexto, TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
+import { MisterPinFaladoService } from './mister-pin-falado.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 // Versão 10, C5: falar o PIN — o PIN tirado da transcrição (puro). O caminho inteiro, com o Postgres, está em
 // `mister-pg.teste-spec.ts`.
@@ -39,5 +42,27 @@ describe('C5 · o PIN falado', () => {
     expect(pinNoTexto('um dois três quatro cinco seis sete oito nove')).toBeNull();
     expect(pinNoTexto('')).toBeNull();
     expect(pinNoTexto(null)).toBeNull();
+  });
+
+  // RC5: o que fica público com o nome da loja se lê inteiro na página, antes do PIN.
+  it('a resposta pública não se autoriza por áudio: ele nem é transcrito; a outra ação de PIN segue como sempre', async () => {
+    const antes = process.env.MISTER_PIN_FALADO;
+    process.env.MISTER_PIN_FALADO = '1';
+    try {
+      const ouvir = async (soNaPagina: boolean) => {
+        const ditos: string[] = [];
+        const transcrever = jest.fn(async () => 'um dois três quatro');
+        const autorizar = jest.fn(async () => ({ r: 'feito' }));
+        const propostas = { pinFaladoDe: async () => true, pinsEsperando: async () => [{ id: 'p', linkHash: 'h', ...(soNaPagina ? { soNaPagina: true } : {}) }], autorizarPelaVoz: autorizar };
+        const s = new MisterPinFaladoService({} as any, propostas as any, { enviar: async (_t: string, m: { texto: string }) => ditos.push(m.texto) } as any, { transcreverParaOPin: transcrever } as any);
+        const r = await s.ouvirOPin({ tenantId: 't', colaboradorId: 'c', telefone: '550000' } as any, { tipo: 'audio', voz: true } as any, null);
+        return { r, ditos, transcreveu: transcrever.mock.calls.length, autorizou: autorizar.mock.calls.length };
+      };
+      expect(await ouvir(true)).toEqual({ r: 'tratado', ditos: [TEXTOS_DO_PIN_FALADO.soNaPagina, TEXTOS_DO_PIN_FALADO.apagueOAudio], transcreveu: 0, autorizou: 0 });
+      expect(await ouvir(false)).toMatchObject({ r: 'tratado', transcreveu: 1, autorizou: 1 });
+    } finally {
+      if (antes === undefined) delete process.env.MISTER_PIN_FALADO;
+      else process.env.MISTER_PIN_FALADO = antes;
+    }
   });
 });

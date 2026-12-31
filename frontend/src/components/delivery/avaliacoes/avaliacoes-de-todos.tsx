@@ -12,6 +12,7 @@ import { handleApiError } from '@/lib/api';
 import { apiAvaliacoes } from '@/lib/api-avaliacoes';
 import {
   LUGARES_DO_FILTRO,
+  mesmoMotivo,
   NO_MAXIMO,
   NOME_DO_LUGAR,
   nomeDaAvaliacao,
@@ -276,7 +277,24 @@ export function AvaliacoesDeTodos() {
       </section>
 
       {aberta?.tipo === 'avaliacao' && <GavetaComResposta key={aberta.id} id={aberta.id} nome={aberta.nome} voltarPara={TITULO} aoFechar={() => setAberta(null)} aoMudar={l.carregar} />}
-      {aberta?.tipo === 'motivo' && <GavetaDoMotivo m={aberta.m} voltarPara={TITULO} aoAbrir={abrirPeloId} aoFechar={() => setAberta(null)} />}
+      {aberta?.tipo === 'motivo' && (
+        <GavetaDoMotivo
+          m={t.motivos.find((m) => mesmoMotivo(m, aberta.m)) ?? aberta.m}
+          voltarPara={TITULO}
+          aoAbrir={abrirPeloId}
+          aoFechar={() => setAberta(null)}
+          aoDecidir={(diz) => {
+            setAberta(null);
+            toast.success(diz, 6000);
+            l.carregar();
+          }}
+          aoMudar={(agora, recado) => {
+            if (!agora) setAberta(null);
+            toast.info(recado, 6000);
+            l.carregar();
+          }}
+        />
+      )}
       {google && (
         <GavetaDoGoogle
           google={t.leituras.google}

@@ -13,6 +13,7 @@ import { ehAvisoDosDados, soDoPresidenteNosDados, type TipoDosDados } from './mi
 import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { destinosDosPrazos, ehAvisoDosPrazos, type TipoDosPrazos } from './mister-avisos-prazos';
 import { destinosDosAplicativos, ehAvisoDosAplicativos, type TipoDosAplicativos } from './mister-avisos-aplicativos';
+import { destinosDaReputacao, ehAvisoDaReputacao, type TipoDaReputacao } from './mister-avisos-reputacao';
 import { destinosDoPacote, ehAvisoDoPacote, type TipoDoPacote } from './mister-avisos-pacote';
 import { destinosDasTaxas, ehAvisoDasTaxas, type TipoDasTaxas } from './mister-avisos-taxas';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
@@ -211,6 +212,9 @@ export type TipoDeAviso =
   // A loja certa em todos os aplicativos, fase AP5 (protótipo `regem-lojas-nos-aplicativos.html`, "No celular"; `mister-avisos-aplicativos.ts`): só com
   // `LOJAS_NOS_APLICATIVOS` ligada.
   | TipoDosAplicativos
+  // Avaliações com resposta e quem teve problema, fase RC5 (protótipo `regem-avaliacoes-e-clientes.html`, "No celular"; `mister-avisos-reputacao.ts`): só com
+  // `AVALIACOES_COM_RESPOSTA` ligada.
+  | TipoDaReputacao
   | TipoDoCaixa
   // Contratos da loja, fase CX5 (protótipo `regem-caixa-e-contratos.html`, "No celular"; `mister-avisos-contratos.ts`): só com `CONTRATOS_DA_LOJA` ligada.
   | TipoDosContratos
@@ -671,6 +675,53 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     titulo: 'A data da regra da bebida pela internet',
     descricao:
       'Faltando 60, 30 e 7 dias para 17/03/2027, e no próprio dia, se ainda houver bebida com álcool no cardápio digital ou produto sem a resposta. A escolha é sua, em Cadastros › Cardápio › Bebida alcoólica: sem ela, nada sai sozinho.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Avaliações com resposta e quem teve problema (RC5). Os cinco nascem ligados e comuns: a empresa desliga, e a pessoa cala. O gerente lê só o da loja dele, e
+  // nunca um valor.
+  {
+    tipo: 'avaliacao_nova',
+    grupo: 'Na loja',
+    titulo: 'Avaliação esperando resposta',
+    descricao:
+      'Quando chega uma avaliação do iFood ou do Google com a nota que você escolheu, com a resposta escrita, e de novo na véspera do prazo. Nada é publicado sozinho: publicar pede o PIN, na página do Regem. Das 9:00 às 20:00, no horário da loja. Sem gerente ligado na loja, vai ao presidente.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'avaliacao_motivo',
+    grupo: 'Na loja',
+    titulo: 'O mesmo motivo em várias avaliações',
+    descricao:
+      'Quando três ou mais avaliações reclamam da mesma coisa, com a ideia para a cozinha. O recado a quem cuida da loja só vai se o presidente mandar, e no dia combinado o Mister conta como ficou. Das 9:00 às 20:00, no horário da loja.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'cliente_desculpa',
+    grupo: 'Na loja',
+    titulo: 'Cliente que teve problema e espera a desculpa',
+    descricao:
+      'Quando um problema foi confirmado e ninguém respondeu ao cliente, com a mensagem pronta, e de novo na véspera do prazo. Nada sai sozinho, e o brinde pede o PIN. O que a gerência pedir ao presidente vai a ele. Das 9:00 às 20:00, no horário da loja.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'desculpa_limite',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Limite dos brindes acabando',
+    descricao:
+      'Uma vez por mês, quando sobra menos do que um problema pode custar. Sem limite, sai só o pedido de desculpa, sem brinde. O limite se muda com o PIN, em Atendimento › Quem teve problema.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'avaliacao_semana',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Resumo semanal das avaliações',
+    descricao:
+      'Às segundas, a partir das 8:30: quantas avaliações chegaram, o que falta responder, quem deu brinde e quem voltou a pedir. Também se desliga em Delivery › Avaliações › Ajustes.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -1430,6 +1481,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDoPacote(tipo)) return destinosDoPacote(tipo);
   if (ehAvisoDasTaxas(tipo)) return destinosDasTaxas(tipo);
   if (ehAvisoDosAplicativos(tipo)) return destinosDosAplicativos(tipo);
+  if (ehAvisoDaReputacao(tipo)) return destinosDaReputacao(tipo);
   if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
   if (ehAvisoDoContrato(tipo)) return destinosDoContrato(tipo);
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
@@ -1615,6 +1667,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'relogio_agua' ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
     // Lojas nos aplicativos (AP5): o toque arruma o aplicativo ou anota a contestação, e quem está no salão não faz isso.
     if (ehAvisoDosAplicativos(tipo) && (destinos.some((d) => !(destinosDosAplicativos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
+    // Avaliações e quem teve problema (RC5): o que um cliente disse da loja é de quem responde por ela.
+    if (ehAvisoDaReputacao(tipo) && (destinos.some((d) => !(destinosDaReputacao(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
     // banco, no caixa dos próximos dias, e o teto das campanhas, também.
@@ -2936,6 +2991,12 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   aplicativo_diferenca: '📱',
   aplicativo_contestar: '🧾',
   bebida_pela_internet: '🍺',
+  // Avaliações e quem teve problema (RC5).
+  avaliacao_nova: '⭐',
+  avaliacao_motivo: '🔁',
+  cliente_desculpa: '💬',
+  desculpa_limite: '🎁',
+  avaliacao_semana: '📊',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',

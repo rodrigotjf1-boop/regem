@@ -37,6 +37,7 @@ import { conferirManutencao, DEFINICOES_DA_MANUTENCAO, ehAcaoDaManutencao, sigaD
 import { ACOES_DA_RETIRADA, conferirRetirada, DEFINICOES_DA_RETIRADA, ehAcaoDaRetirada, TEXTOS_DA_RETIRADA, type ParametrosDaRetirada } from './mister-acoes-retirada';
 import { ACOES_DO_PACOTE, conferirPacote, DEFINICOES_DO_PACOTE, ehAcaoDoPacote, sigaDoPacote, type ParametrosDoPacote } from './mister-acoes-pacote';
 import { ACOES_DOS_APLICATIVOS, conferirAplicativos, DEFINICOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, sigaDosAplicativos, type ParametrosDosAplicativos } from './mister-acoes-aplicativos';
+import { ACOES_DA_REPUTACAO, conferirReputacao, DEFINICOES_DA_REPUTACAO, ehAcaoDaReputacao, sigaDaReputacao, type ParametrosDaReputacao } from './mister-acoes-reputacao';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -145,6 +146,8 @@ export const ACOES_DO_MISTER = [
   ...ACOES_DA_RETIRADA,
   // A loja certa em todos os aplicativos (AP5): arrumar com um toque, acertar preço e foto com o PIN e anotar a contestação que a pessoa fez.
   ...ACOES_DOS_APLICATIVOS,
+  // As avaliações e quem teve problema (RC5): publicar e mandar com brinde, com o PIN; a desculpa sozinha e a decisão sobre o motivo, com o botão.
+  ...ACOES_DA_REPUTACAO,
 ] as const;
 export type AcaoDoMister = (typeof ACOES_DO_MISTER)[number];
 export const ehAcaoDoMister = (p: unknown): p is AcaoDoMister => (ACOES_DO_MISTER as readonly string[]).includes(String(p));
@@ -160,7 +163,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'fora_de_venda' | 'manutencao' | 'pacote_contador' | 'aplicativos';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'fora_de_venda' | 'manutencao' | 'pacote_contador' | 'aplicativos' | 'reputacao';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -269,6 +272,7 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   ...DEFINICOES_DO_PACOTE,
   ...DEFINICOES_DA_RETIRADA,
   ...DEFINICOES_DOS_APLICATIVOS,
+  ...DEFINICOES_DA_REPUTACAO,
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */
@@ -305,6 +309,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? TEXTOS_DA_RETIRADA.siga
     : ehAcaoDosAplicativos(acao)
     ? sigaDosAplicativos(acao)
+    : ehAcaoDaReputacao(acao)
+    ? sigaDaReputacao(acao)
     : ehDadoInformado(acao)
     ? 'Mostre o "oQueVouFazer" como veio e diga que os botões "Guardar" e "Corrigir" chegam logo abaixo. Nada fica guardado antes do toque. Não diga que guardou.'
     : acao === 'pagar_conta'
@@ -827,7 +833,8 @@ export type ParametrosDaAcao =
   | ParametrosDaManutencao
   | ParametrosDoPacote
   | ParametrosDaRetirada
-  | ParametrosDosAplicativos;
+  | ParametrosDosAplicativos
+  | ParametrosDaReputacao;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
 
@@ -861,6 +868,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDoPacote(acao)) return conferirPacote(acao, en);
   if (ehAcaoDaRetirada(acao)) return conferirRetirada();
   if (ehAcaoDosAplicativos(acao)) return conferirAplicativos(acao, en);
+  if (ehAcaoDaReputacao(acao)) return conferirReputacao(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);
   if (acao === 'pausar_canal' || acao === 'reabrir_canal') {

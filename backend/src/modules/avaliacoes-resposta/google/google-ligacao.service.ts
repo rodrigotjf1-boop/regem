@@ -161,7 +161,11 @@ export class GoogleLigacaoService {
       await repetirNoImpasse(() => this.db.transaction(async (tx) => {
         const [l] = linhas(await tx.execute(sql`select perfil from avaliacao_google where unidade_id = ${loja.id}::uuid and tenant_id = ${u.tenantId}::uuid for update`));
         if (!l) throw conflito('O Google foi desligado enquanto você escolhia. Ligue de novo.', 'GOOGLE_DESLIGADO');
-        if (l.perfil && l.perfil !== escolhido!.perfil) await this.tirarAsDela(tx, u.tenantId, loja.id);
+        if (l.perfil && l.perfil !== escolhido!.perfil) {
+          await this.tirarAsDela(tx, u.tenantId, loja.id);
+          // O perfil de antes não era o desta loja: o que se contou dele no registro do mês também não é.
+          await tx.execute(sql`delete from avaliacao_registro where tenant_id = ${u.tenantId}::uuid and unidade_id = ${loja.id}::uuid`);
+        }
         await tx.execute(sql`
           update avaliacao_google set situacao = 'ligada', perfil = ${escolhido!.perfil}, perfil_nome = ${escolhido!.nome}, falha = null, tentada_em = null, lida_em = null
            where unidade_id = ${loja.id}::uuid and tenant_id = ${u.tenantId}::uuid`);

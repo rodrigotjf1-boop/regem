@@ -1,12 +1,13 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { avaliacoesComResposta } from '../../../common/avaliacoes-com-resposta';
 import { ehServidorLocal } from '../../../common/modo';
 import { DRIZZLE, type DrizzleDB } from '../../../db/drizzle.module';
 import { semTabela } from '../../contas-a-pagar/contas.comum';
 import { EMPRESAS_EM_PARALELO, porEmpresaComLimite } from '../../integracoes/ifood/ifood.poller';
 import { guardarDeFora } from '../avaliacoes-de-fora';
+import { guardarNoRegistro } from '../registro/do-google';
 import { instante, linhas, oErro } from '../avaliacoes.comum';
 import { DIAS_DE_GUARDA_DO_GOOGLE } from '../avaliacoes.regras';
 import { googleNoAr } from './google-config';
@@ -20,6 +21,9 @@ export const MINUTOS_ENTRE_LEITURAS = 30;
 const LOJAS_POR_VOLTA = 200;
 /** O lugar que não confirmou a resposta neste tempo não vai confirmar mais: ela volta para a pessoa, com o texto. */
 export const DIAS_ESPERANDO_CONFIRMAR = 3;
+
+/** O presidente não desligou a leitura nos ajustes. O que já se leu fica até a guarda de 30 dias acabar. */
+export const lendoOGoogle = (tenant: SQL): SQL => sql`not exists (select 1 from avaliacao_ajuste j where j.tenant_id = ${tenant} and not j.ler_google)`;
 
 type Loja = { tenantId: string; lojaId: string };
 
@@ -55,7 +59,7 @@ export class GoogleLeituraRotina {
     const antesDe = instante(agora - MINUTOS_ENTRE_LEITURAS * MIN);
     const vez: Loja[] = linhas(await this.db.execute(sql`
       select g.tenant_id::text as "tenantId", g.unidade_id::text as "lojaId" from avaliacao_google g join unidade l on l.id = g.unidade_id and l.deleted_at is null
-       where g.situacao = 'ligada' and (g.tentada_em is null or g.tentada_em < ${antesDe}) ${soDaEmpresa ? sql`and g.tenant_id = ${soDaEmpresa}::uuid` : sql``}
+       where g.situacao = 'ligada' and ${lendoOGoogle(sql`g.tenant_id`)} and (g.tentada_em is null or g.tentada_em < ${antesDe}) ${soDaEmpresa ? sql`and g.tenant_id = ${soDaEmpresa}::uuid` : sql``}
        order by g.tentada_em nulls first, g.unidade_id limit ${LOJAS_POR_VOLTA}`));
     let lidas = 0;
     await porEmpresaComLimite(vez, EMPRESAS_EM_PARALELO, async (l) => {
@@ -94,6 +98,8 @@ export class GoogleLeituraRotina {
       update avaliacao_google set lida_em = ${instante(agora)}, falha = null where unidade_id = ${lojaId}::uuid and tenant_id = ${tenantId}::uuid and perfil = ${l.perfil} returning unidade_id`));
     // Desligaram, ou trocaram o perfil, enquanto a leitura corria: o que ela trouxe não é mais desta loja.
     if (!ainda) await this.db.execute(sql`delete from avaliacao_externa where tenant_id = ${tenantId}::uuid and unidade_id = ${lojaId}::uuid and lugar = 'google'`);
+    // O texto some em 30 dias; o dia, o assunto e o que a loja fez ficam para o registro do mês.
+    else await guardarNoRegistro(this.db, { tenantId, lojaId, perfil: l.perfil });
     return !!ainda;
   }
 

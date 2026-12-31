@@ -1,6 +1,6 @@
 // O PALCO dos roteiros da peça "A loja certa em todos os aplicativos" (`mockups/regem-lojas-nos-aplicativos.html`): quem atende as rotas com as
 // respostas gravadas, e o abrir, medir e fechar de cada parte. Cada roteiro traz as respostas, as rotas e as pessoas dele:
-// `lojas-nos-aplicativos`, `cancelamentos-para-contestar` e `bebida-pela-internet`.
+// `lojas-nos-aplicativos`, `cancelamentos-para-contestar` e `bebida-pela-internet`. O `quem-teve-problema`, de outra peça, usa o mesmo palco.
 //
 // Aqui nada decide o que o servidor responde: cada parte diz quais respostas gravadas vêm, na ordem (`S.proximas`), e uma gravação que ela não
 // esperava reprova (`S.desconhecidos`).
@@ -14,6 +14,8 @@ import { ate, conferencias, dormir, painel, PAINEIS, valoresPartidos } from './m
 export const doServidor = () => ({
   /** Cada chamada que chegou. */
   pedidos: [],
+  /** Cada leitura que chegou, com o que veio depois do "?". */
+  consultas: [],
   /** Cada envio que chegou: a rota, o corpo campo a campo e, na rota de um registro, qual. */
   envios: [],
   /** O que a tela pediu e este servidor não conhece: nunca pode ter nada. */
@@ -42,12 +44,13 @@ const UM_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const GRAVACAO = /^(POST|PUT|PATCH|DELETE) \/(produtos|catalogo|integracoes|delivery|estoque|lucro|atendimento)/;
 
 /**
- * Quem responde às chamadas da tela. `respostas`: as gravadas; `raiz`: o começo das rotas da peça; `deSempre` e `doApp`: rota → o que ela
- * devolve quando a parte não pede outra coisa; `daParte`: as que só respondem com o que a parte mandou; `guardar(S, gravada, id)`: o que a
- * leitura seguinte mostra depois desta resposta; `corpoDe(gravada)`: o que vai à tela (sem ela, a gravada inteira).
+ * Quem responde às chamadas da tela. `respostas`: as gravadas; `raiz`: o começo das rotas da peça, ou a lista deles; `deSempre` e `doApp`:
+ * rota → o que ela devolve quando a parte não pede outra coisa; `daParte`: as que só respondem com o que a parte mandou; `guardar(S, gravada,
+ * id, rota)`: o que a leitura seguinte mostra depois desta resposta; `corpoDe(gravada)`: o que vai à tela (sem ela, a gravada inteira).
  * A rota de um registro se escreve com `:id`.
  */
 export function quemAtende({ respostas, raiz, deSempre, doApp = {}, daParte = [], guardar = () => {}, corpoDe = (r) => r, semRota = () => undefined }) {
+  const daPeca = (p) => [raiz].flat().some((r) => p.startsWith(r));
   /** A resposta que a parte pediu: a recusa gravada traz o status; o resto é 200. */
   function aPedida(proxima) {
     const r = typeof proxima === 'string' ? respostas[proxima] : proxima;
@@ -57,18 +60,20 @@ export function quemAtende({ respostas, raiz, deSempre, doApp = {}, daParte = []
   return async function atender(route, S) {
     const req = route.request();
     const metodo = req.method();
-    const p = new URL(req.url()).pathname.replace(/^.*\/api\/v1/, '');
-    const id = p.startsWith(raiz) ? (UM_ID.exec(p)?.[0] ?? null) : null;
+    const u = new URL(req.url());
+    const p = u.pathname.replace(/^.*\/api\/v1/, '');
+    const id = daPeca(p) ? (UM_ID.exec(p)?.[0] ?? null) : null;
     const rota = `${metodo} ${id ? p.replace(id, ':id') : p}`;
     const responde = deSempre[rota] ?? doApp[rota];
     const soDaParte = daParte.includes(rota);
     if (!responde && !soDaParte) {
-      if (p.startsWith(raiz) || GRAVACAO.test(rota)) S.desconhecidos.push(rota);
+      if (daPeca(p) || GRAVACAO.test(rota)) S.desconhecidos.push(rota);
       const outra = semRota(rota);
       return outra ? responder(route, outra.corpo, outra.status) : responder(route, metodo === 'GET' ? [] : {});
     }
 
     S.pedidos.push(rota);
+    if (metodo === 'GET') S.consultas.push({ rota, busca: u.search });
     const corpo = metodo === 'GET' ? null : corpoDo(req);
     if (corpo) S.envios.push(id ? { rota, corpo, id } : { rota, corpo });
     // A resposta é decidida na chegada: a que ficou presa volta como era, também depois de uma leitura mais nova.
@@ -80,10 +85,10 @@ export function quemAtende({ respostas, raiz, deSempre, doApp = {}, daParte = []
     let resposta = null;
     if (proxima) resposta = proxima === 'queda' ? null : aPedida(proxima);
     else {
-      const r = responde(S, { corpo, id });
+      const r = responde(S, { corpo, id, consulta: u.searchParams });
       resposta = typeof r?.status === 'number' ? r : { status: 200, corpo: r, gravada: r };
     }
-    if (resposta?.gravada) guardar(S, resposta.gravada, id);
+    if (resposta?.gravada) guardar(S, resposta.gravada, id, rota);
     if (S.portoes[rota]) {
       const portao = S.portoes[rota];
       delete S.portoes[rota];
@@ -97,7 +102,7 @@ export function quemAtende({ respostas, raiz, deSempre, doApp = {}, daParte = []
 
 /**
  * Abrir a tela, os painéis, a foto e o fim de cada parte. `arquivo`: o do roteiro, para dizer em que linha a parte parou; `servidor()`: o estado
- * de fábrica; `naPagina(page)`: o que mais a página precisa, antes de abrir.
+ * de fábrica; `naPagina(page, S)`: o que mais a página precisa, antes de abrir.
  */
 export function palco({ nav, base, ok, foto }, { arquivo, atender, pessoas, servidor, caminho: deFabrica, espera: oTitulo, naPagina = async () => {} }) {
   const { conferir: medida, esc } = conferencias(ok);
@@ -117,7 +122,7 @@ export function palco({ nav, base, ok, foto }, { arquivo, atender, pessoas, serv
     const noConsole = [];
     page.on('console', (m) => m.type() === 'error' && noConsole.push(m.text()));
     await page.route('**/socket.io/**', (r) => r.abort());
-    await naPagina(page);
+    await naPagina(page, S);
     // Um erro aqui dentro deixaria a tela esperando para sempre: ele aparece no fim da parte.
     await page.route('**/api/v1/**', (route) =>
       atender(route, S).catch((e) => {

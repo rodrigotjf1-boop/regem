@@ -37,6 +37,8 @@ import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import { ehAvisoDasTaxas } from './mister-avisos-taxas';
 import { lojasNosAplicativosLigado } from '../../common/lojas-nos-aplicativos';
 import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
+import { avaliacoesComResposta } from '../../common/avaliacoes-com-resposta';
+import { ehAvisoDaReputacao } from './mister-avisos-reputacao';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -171,7 +173,9 @@ export class MisterAvisosConfigService {
           // As taxas, o vale e as contas de consumo (LP5): só com `LUCRO_DO_PRATO` ligada.
           (!ehAvisoDasTaxas(t.tipo) || lucroDoPratoLigado()) &&
           // Lojas nos aplicativos (AP5): só com `LOJAS_NOS_APLICATIVOS` ligada.
-          (!ehAvisoDosAplicativos(t.tipo) || lojasNosAplicativosLigado()),
+          (!ehAvisoDosAplicativos(t.tipo) || lojasNosAplicativosLigado()) &&
+          // Avaliações e quem teve problema (RC5): só com `AVALIACOES_COM_RESPOSTA` ligada.
+          (!ehAvisoDaReputacao(t.tipo) || avaliacoesComResposta()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

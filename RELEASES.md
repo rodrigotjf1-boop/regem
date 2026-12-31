@@ -22,6 +22,28 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **Quem teve problema, o registro do mês e as avaliações pela conversa com o Mister: as fases RC3, RC4 e RC5 das Avaliações com resposta (31/12;
+  mig 662, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `AVALIACOES_COM_RESPOSTA=1` no serviço
+  `regem-api` (a mesma chave das fases RC1 e RC2), e a loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo do `.exe` que mudou é a
+  lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo, sem pressa.
+  **Antes do merge:** a mig 662 na nuvem. A conferência dela devolve 8 linhas, todas com `ok = true`.
+  **Quem teve problema** (Atendimento › botão "Quem teve problema"): quem pediu pelo cardápio e teve o atraso que o Regem viu, ou o erro que a equipe
+  confirmou, nos últimos 90 dias. A mensagem vem escrita, e a pessoa lê antes de mandar. Com um brinde junto, pede o PIN de aprovação de quem manda
+  (o presidente ou o gerente da loja); só a desculpa sai com um toque. O brinde é o cupom de um produto, com a validade, e só entra dentro do limite que o
+  presidente definiu (por problema, por cliente, por dia em cada loja e por mês): sem limite definido, sai só a desculpa, e a que não saiu não gasta
+  nada. Com a conversa fechada, a mensagem é paga: só vai depois do toque com o preço à vista, sem brinde, e com o texto que a Meta libera uma vez.
+  Quem reclamou de ter passado mal não entra: isso é com a equipe. Cliente do iFood e da 99 não recebe mensagem nem brinde, e quem pediu SAIR também não.
+  **Registro do mês** (Delivery › Avaliações › "Registro do mês"): o que foi reclamado neste mês e no anterior, em que lugar, o que a loja fez e em
+  quantos dias, sem o nome do cliente, com a lista em PDF. A que chegou pelo Reclame Aqui, pelo consumidor.gov.br, no balcão ou por telefone a equipe anota ali.
+  **Ajustes** (Mister › Avisos e relatórios › "Avaliações e clientes", só o presidente): o que ler, de que nota avisar, o tom da resposta, o limite,
+  quem manda a desculpa e o resumo de segunda. **No Mister:** as notas, o motivo que se repete, quem espera a desculpa, o limite e o registro, pela conversa;
+  a desculpa sem brinde sai por ali com um toque, a com brinde pede o PIN na página do Regem, e publicar a resposta de uma avaliação é só nessa página.
+  O gerente vê a loja dele e nunca vê valor em reais.
+  **Para começar:** (1) o presidente define o limite em Mister › Avisos e relatórios (a sugestão é R$ 15,00 por problema, 1 a cada 30 dias por cliente,
+  R$ 60,00 por dia em cada loja e R$ 400,00 por mês); (2) cada pessoa que dá brinde cria o PIN de aprovação em Mister › Pessoas; (3) para a mensagem
+  paga, pedir a liberação do texto à Meta, na gaveta de um cliente com a conversa fechada; (4) os avisos do Mister saem com `MISTER_AVISOS_LIGADOS=1`.
+  O "Mandar um prêmio de desculpas" que já existia no Atendimento passa a gastar o mesmo limite, quando ele existe.
+
 - **A ciência no pedido: o cliente fica sabendo que a loja guarda os pedidos dele (31/12) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy
   do merge, para quem já tem `PERFIL_SO_COM_AVISO=1` e o módulo "Perfil do cliente" ligado; a loja não instala nada, nem `.zip` nem `.exe`.** O
   fechamento do cardápio mostra, logo acima do botão que envia, "Ao enviar, você fica ciente de que a loja guarda os seus pedidos…", com "Saiba mais".

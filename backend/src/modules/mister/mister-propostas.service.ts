@@ -96,6 +96,7 @@ import { apresentacaoDosPrazos, ehAcaoDosPrazos, NA_AUDITORIA_DOS_PRAZOS, ondeCo
 import { botoesDoPedidoDosPrazos } from './mister-prazos-conversa';
 import { apresentacaoDoPacote, BOTOES_DO_PACOTE, ehAcaoDoPacote, ehDoEnvio, naAuditoriaDoPacote, ondeConferirOPacote, recusadaNoPacote } from './mister-acoes-pacote';
 import { ACOES_DOS_APLICATIVOS, apresentacaoDosAplicativos, BOTOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, ondeConferirOsAplicativos, recusadaNosAplicativos } from './mister-acoes-aplicativos';
+import { apresentacaoDaReputacao, BOTOES_DA_REPUTACAO, ehAcaoDaReputacao, ondeConferirAReputacao, recusadaNaReputacao, soNaPagina } from './mister-acoes-reputacao';
 import { apresentacaoDaSaude, BOTOES_DA_SAUDE, ehAcaoDaSaude, naAuditoriaDaSaude, ondeConferirASaude, oQueFicaDaSaude, recusadaNaSaude } from './mister-acoes-saude';
 import { apresentacaoDaFiscalizacao, BOTOES_DA_FISCALIZACAO, ehAcaoDaFiscalizacao, NA_AUDITORIA_DA_FISCALIZACAO, ONDE_CONFERIR_A_FISCALIZACAO, oQueFicaDaFiscalizacao, recusadaNaFiscalizacao } from './mister-acoes-fiscalizacao';
 import { ehDoExame, esperaAFraseDoExame, TEXTOS_DO_EXAME } from './mister-saude-clinica';
@@ -649,6 +650,8 @@ export class MisterPropostasService implements OnModuleInit {
           ? TEXTOS_DA_RETIRADA.recusada
         : ehAcaoDosAplicativos(p.procedimento)
           ? recusadaNosAplicativos(p.procedimento)
+        : ehAcaoDaReputacao(p.procedimento)
+          ? recusadaNaReputacao(p.procedimento)
         : p.procedimento === 'criar_imagem'
           ? TEXTOS_DAS_ACOES.imagemMudar
           : p.procedimento === 'guardar_papel'
@@ -898,9 +901,9 @@ export class MisterPropostasService implements OnModuleInit {
         return r.esperar ? await this.esperarOAplicativo(p) : this.concluir(p, r.feita, r.texto, r.mais);
       } catch (e: any) {
         // A do governo, a dos dados da loja, a dos prazos da equipe, a da saúde, a da fiscalização, a da cozinha, a da manutenção, a do pacote do contador e a da retirada de um sócio, sem a mensagem do erro: a do banco traz a consulta e o que ia ser gravado.
-        if (ehAcaoDoGoverno(p.procedimento) || ehAcaoDosDados(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehAcaoDaCozinha(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehAcaoDoPacote(p.procedimento) || ehAcaoDaRetirada(p.procedimento) || ehAcaoDosAplicativos(p.procedimento)) this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
+        if (ehAcaoDoGoverno(p.procedimento) || ehAcaoDosDados(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehAcaoDaCozinha(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehAcaoDoPacote(p.procedimento) || ehAcaoDaRetirada(p.procedimento) || ehAcaoDosAplicativos(p.procedimento) || ehAcaoDaReputacao(p.procedimento)) this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
         else this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.message ?? e}`, e?.stack);
-        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : ehAcaoDaConciliacao(p.procedimento) ? `em ${ONDE_FICA_A_CONCILIACAO}` : ehAcaoDoGoverno(p.procedimento) ? `em ${ondeConferir(p.procedimento)}` : ehAcaoDosDados(p.procedimento) ? `em ${ONDE_FICAM_OS_DADOS}` : ehAcaoDosPrazos(p.procedimento) ? `em ${ondeConferirOsPrazos(p.procedimento)}` : ehAcaoDaSaude(p.procedimento) ? `em ${ondeConferirASaude(p.procedimento)}` : ehAcaoDaFiscalizacao(p.procedimento) ? `em ${ONDE_CONFERIR_A_FISCALIZACAO}` : ehAcaoDaCozinha(p.procedimento) ? `em ${ondeConferirNaCozinha(p.procedimento)}` : ehAcaoDaManutencao(p.procedimento) ? `em ${ONDE_FICA_A_MANUTENCAO}` : ehAcaoDoPacote(p.procedimento) ? `em ${ondeConferirOPacote(p.procedimento)}` : ehAcaoDaRetirada(p.procedimento) ? `em ${ONDE_FICAM_AS_RETIRADAS}` : ehAcaoDosAplicativos(p.procedimento) ? `em ${ondeConferirOsAplicativos(p.procedimento)}` : 'no painel do Delivery'}.`);
+        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : ehAcaoDaConciliacao(p.procedimento) ? `em ${ONDE_FICA_A_CONCILIACAO}` : ehAcaoDoGoverno(p.procedimento) ? `em ${ondeConferir(p.procedimento)}` : ehAcaoDosDados(p.procedimento) ? `em ${ONDE_FICAM_OS_DADOS}` : ehAcaoDosPrazos(p.procedimento) ? `em ${ondeConferirOsPrazos(p.procedimento)}` : ehAcaoDaSaude(p.procedimento) ? `em ${ondeConferirASaude(p.procedimento)}` : ehAcaoDaFiscalizacao(p.procedimento) ? `em ${ONDE_CONFERIR_A_FISCALIZACAO}` : ehAcaoDaCozinha(p.procedimento) ? `em ${ondeConferirNaCozinha(p.procedimento)}` : ehAcaoDaManutencao(p.procedimento) ? `em ${ONDE_FICA_A_MANUTENCAO}` : ehAcaoDoPacote(p.procedimento) ? `em ${ondeConferirOPacote(p.procedimento)}` : ehAcaoDaRetirada(p.procedimento) ? `em ${ONDE_FICAM_AS_RETIRADAS}` : ehAcaoDosAplicativos(p.procedimento) ? `em ${ondeConferirOsAplicativos(p.procedimento)}` : ehAcaoDaReputacao(p.procedimento) ? `em ${ondeConferirAReputacao(p.procedimento)}` : 'no painel do Delivery'}.`);
       }
     }
     if (p.procedimento === 'consultar_nota') {
@@ -1156,9 +1159,9 @@ export class MisterPropostasService implements OnModuleInit {
       // que houve não vai à IA. E a cozinha: a medida, a hora e o "não deu" são registro da segurança dos alimentos. A visita do fiscal, igual: o que fazer com
       // ele ao lado são as frases da tela, e o nome dele não vai à IA. O pacote do contador, também: quem recebeu e quem ficou fora. E as lojas nos
       // aplicativos: "feito" é o que o aplicativo confirmou, com a hora dele. E o caso da Central:
-      // o que foi respondido à plataforma é o que o Regem mandou, letra por letra. O recado de um contrato, também; e a retirada, que leva o nome do sócio.
+      // o que foi respondido à plataforma é o que o Regem mandou, letra por letra. As avaliações e a desculpa: "publicada" e "mandada" são o que o lugar confirmou. O recado de um contrato, também; e a retirada, que leva o nome do sócio.
       const semIa =
-        ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehDoOrcamento(p.procedimento) || ehDoRecado(p.procedimento) || ehAcaoDaRetirada(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehDoExame(p.procedimento) || ehDasCompras(p.procedimento) || !!p.parametros?.lido || ehAcaoDaCozinha(p.procedimento) || ehAcaoDoPacote(p.procedimento) || ehAcaoDosAplicativos(p.procedimento) || ehDoCaso(p.procedimento);
+        ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || ehAcaoDosDados(p.procedimento) || ehAcaoDaManutencao(p.procedimento) || ehDoOrcamento(p.procedimento) || ehDoRecado(p.procedimento) || ehAcaoDaRetirada(p.procedimento) || ehAcaoDosPrazos(p.procedimento) || ehAcaoDaSaude(p.procedimento) || ehAcaoDaFiscalizacao(p.procedimento) || ehDoExame(p.procedimento) || ehDasCompras(p.procedimento) || !!p.parametros?.lido || ehAcaoDaCozinha(p.procedimento) || ehAcaoDoPacote(p.procedimento) || ehAcaoDosAplicativos(p.procedimento) || ehAcaoDaReputacao(p.procedimento) || ehDoCaso(p.procedimento);
       await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo), mais);
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
@@ -1279,13 +1282,13 @@ export class MisterPropostasService implements OnModuleInit {
         update mister_proposta
            set link_hash = ${resumoDoCodigo(codigo)}, link_para = ${colaboradorId}::uuid, link_criado_em = now(), link_aberto_em = null, pin_erros = 0
          where id = ${propostaId}::uuid and nivel = 'pin' and situacao = 'proposta' and vence_em > now()
-        returning tenant_id::text as "tenantId"`),
+        returning tenant_id::text as "tenantId", procedimento`),
     );
     if (!p) return null;
     const url = `${baseDoApp()}${caminhoDoLink(codigo)}`;
     await this.auditar(p.tenantId, colaboradorId, 'mister_proposta_link_enviado', propostaId, {}, 'whatsapp');
-    // Versão 10, C5: quem ligou o PIN falado lê que pode mandar um áudio com o PIN (a página continua valendo).
-    const comVoz = pinFaladoLigado() && (await this.pinFaladoDe(p.tenantId, colaboradorId));
+    // Versão 10, C5: quem ligou o PIN falado lê que pode mandar um áudio com o PIN (a página continua valendo). O que fica público com o nome da loja, não: só na página.
+    const comVoz = pinFaladoLigado() && !soNaPagina(p.procedimento) && (await this.pinFaladoDe(p.tenantId, colaboradorId));
     try {
       await this.numero.enviar(telefone, { texto: comVoz ? `${texto}\n\n${TEXTOS_DO_PIN_FALADO.noLink}` : texto, link: { titulo: TEXTOS_DO_LINK.botao, url }, proposta: propostaId });
     } catch (e: any) {
@@ -1375,7 +1378,7 @@ export class MisterPropostasService implements OnModuleInit {
     // Notas de compra (N3): as notas e o motivo como a mensagem mostrou (guardados na proposta, nunca relidos de fora).
     apresentacao = apresentacaoDaNota(p) ?? apresentacao;
     apresentacao = apresentacaoDaConciliacao(p) ?? apresentacao;
-    return apresentacaoDosPrazos(p) ?? apresentacaoDoPacote(p) ?? apresentacaoDosAplicativos(p) ?? apresentacao;
+    return apresentacaoDosPrazos(p) ?? apresentacaoDoPacote(p) ?? apresentacaoDosAplicativos(p) ?? apresentacaoDaReputacao(p) ?? apresentacao;
   }
 
   private async vistaDoLink(p: any, por: 'link' | 'tela', erro: string | null = null): Promise<VistaDoLink> {
@@ -1618,7 +1621,7 @@ export class MisterPropostasService implements OnModuleInit {
       const a = await this.apresentacaoDe(p);
       return [a.titulo, ...a.itens, a.detalhe].filter(Boolean).join('\n');
     }
-    const pronta = apresentacaoDoFiscal(p) ?? apresentacaoDoGoverno(p) ?? apresentacaoDosDados(p) ?? apresentacaoDosPrazos(p) ?? apresentacaoDaSaude(p) ?? apresentacaoDaFiscalizacao(p) ?? apresentacaoDaCozinha(p) ?? apresentacaoDaManutencao(p) ?? apresentacaoDoPacote(p) ?? apresentacaoDaRetirada(p) ?? apresentacaoDosAplicativos(p) ?? apresentacaoDoOrcamento(p, 'frase') ?? apresentacaoDoRecado(p, 'frase') ?? apresentacaoDaPergunta(p, 'frase');
+    const pronta = apresentacaoDoFiscal(p) ?? apresentacaoDoGoverno(p) ?? apresentacaoDosDados(p) ?? apresentacaoDosPrazos(p) ?? apresentacaoDaSaude(p) ?? apresentacaoDaFiscalizacao(p) ?? apresentacaoDaCozinha(p) ?? apresentacaoDaManutencao(p) ?? apresentacaoDoPacote(p) ?? apresentacaoDaRetirada(p) ?? apresentacaoDosAplicativos(p) ?? apresentacaoDaReputacao(p) ?? apresentacaoDoOrcamento(p, 'frase') ?? apresentacaoDoRecado(p, 'frase') ?? apresentacaoDaPergunta(p, 'frase');
     if (pronta) return [pronta.titulo, ...pronta.itens, pronta.detalhe].filter(Boolean).join('\n');
     const par = p.parametros ?? {};
     if (p.procedimento === PROCEDIMENTO_DO_PLANO) return textoDoPlano(Array.isArray(par.passos) ? par.passos : []);
@@ -1646,6 +1649,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (ehAcaoDoPacote(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DO_PACOTE[p.procedimento]);
     if (ehAcaoDaRetirada(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DA_RETIRADA);
     if (ehAcaoDosAplicativos(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DOS_APLICATIVOS[p.procedimento]);
+    if (ehAcaoDaReputacao(p.procedimento)) return botoesDaProposta(p.id, BOTOES_DA_REPUTACAO[p.procedimento]);
     if (ehDoOrcamento(p.procedimento) || ehDoRecado(p.procedimento) || ehDaPergunta(p.procedimento)) return [];
     // Vencimentos (fase V2): o papel lido da foto. Sem a loja, ainda não dá para guardar: a pessoa responde na conversa.
     // O do leitor de documentos traz os botões do cartão, os mesmos da conversa.
@@ -1686,16 +1690,16 @@ export class MisterPropostasService implements OnModuleInit {
    * Rodada 7, MIS-D-11 (ERR-655): o áudio do PIN falado autoriza UMA delas, escolhida antes de transcrever (com mais de uma,
    * nenhuma) — antes, a escolha era "a de link mais novo" DEPOIS da transcrição, e um pedido que chegava no meio levava o PIN.
    */
-  async pinsEsperando(tenantId: string, colaboradorId: string): Promise<Array<{ id: string; linkHash: string }>> {
+  async pinsEsperando(tenantId: string, colaboradorId: string): Promise<Array<{ id: string; linkHash: string; soNaPagina?: true }>> {
     return linhas(
       await this.db.execute(sql`
-        select id::text as id, link_hash as "linkHash" from mister_proposta
+        select id::text as id, link_hash as "linkHash", procedimento from mister_proposta
          where tenant_id = ${tenantId}::uuid and link_para = ${colaboradorId}::uuid and nivel = 'pin' and situacao = 'proposta'
            and vence_em > now() and bloqueada_em is null and link_hash is not null
            and link_criado_em >= (select ligado_em from mister_vinculo where tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid)
          order by link_criado_em desc
          limit 3`),
-    ).map((l) => ({ id: String(l.id), linkHash: String(l.linkHash) }));
+    ).map((l) => ({ id: String(l.id), linkHash: String(l.linkHash), ...(soNaPagina(l.procedimento) ? { soNaPagina: true as const } : {}) }));
   }
 
   /** MIS-D-04 (ERR-655): o teto de PIN errado da pessoa no dia, entre emissões e canais — a conta é uma só com a da escala. */
@@ -1739,7 +1743,8 @@ export class MisterPropostasService implements OnModuleInit {
            -- ERR-642: só o link da ligação de agora (o da ligação anterior não vale, nem falado).
            and link_criado_em >= (select ligado_em from mister_vinculo where tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid)`),
     );
-    if (!p) return { r: 'sem_proposta' };
+    // A resposta pública (RC5) se lê inteira antes: o PIN falado não a publica, nem por engano de quem chamou.
+    if (!p || soNaPagina(p.procedimento)) return { r: 'sem_proposta' };
     if (await this.pinTravadoNoDia(tenantId, colaboradorId)) return { r: 'travado_no_dia' };
     // D-AG-63: o áudio com números demais ou de menos para o PIN desta pessoa não é um PIN errado: não gasta a tentativa.
     const porOnde = porDoPin(p.procedimento, 'voz');
@@ -1880,12 +1885,12 @@ const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
 const ehContaConferida = (procedimento: string): boolean => ehDasContas(procedimento) || ehDaAgenda(procedimento) || (contasConferidasLigada() && (procedimento === 'lancar_conta' || procedimento === 'pagar_conta'));
 
 /**
- * A resposta à SEFAZ, a correção do código fiscal, a conciliação, a conta a pagar conferida, a mensagem ao fornecedor, o pedido de orçamento e o recado de
+ * A resposta à SEFAZ, a correção do código fiscal, a conciliação, a conta a pagar conferida, a mensagem ao fornecedor, o pedido de orçamento, a resposta a uma avaliação, o brinde a um cliente e o recado de
  * um contrato saem só com o PIN de APROVAÇÃO, em qualquer lugar em que a pessoa confirme (NS-2, V169, CN-12, CB-4, CF-3, MT-6 e CX-9; a mesma régua das telas delas): no link e
  * na voz, quem ainda não criou o dele não passa com o do dia a dia.
  */
 const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma =>
-  ehSoDoPresidente(procedimento) || ehContaConferida(procedimento) || ehDasCompras(procedimento) || ehDoOrcamento(procedimento) || ehDoRecado(procedimento) ? 'tela' : por;
+  ehSoDoPresidente(procedimento) || ehContaConferida(procedimento) || ehDasCompras(procedimento) || ehDoOrcamento(procedimento) || ehAcaoDaReputacao(procedimento) || ehDoRecado(procedimento) ? 'tela' : por;
 /** ERR-644: a autorização que ficou parada (reinício, deploy) além disto não executa — a pessoa pede de novo. */
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */

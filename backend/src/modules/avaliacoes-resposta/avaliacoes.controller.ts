@@ -10,8 +10,9 @@ import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { AvaliacaoPinService } from './avaliacao-pin.service';
 import { AvaliacoesService } from './avaliacoes.service';
-import { ConferirDto, EscolherPerfilDto, FiltrosDto, idDaRota, LerDto, lerPelaPorta, LojaDto, NaoResponderDto, PublicarDto, semCampos, VoltaDoGoogleDto } from './dto/avaliacoes.dto';
+import { ConferirDto, DecidirMotivoDto, EscolherPerfilDto, FiltrosDto, idDaRota, LerDto, lerPelaPorta, LojaDto, NaoResponderDto, PublicarDto, semCampos, VoltaDoGoogleDto } from './dto/avaliacoes.dto';
 import { GoogleLigacaoService } from './google/google-ligacao.service';
+import { MotivosService } from './motivos/motivos.service';
 import { PropostaDaRespostaService } from './proposta.service';
 import { RespostaDaAvaliacaoService } from './resposta.service';
 
@@ -33,6 +34,7 @@ export class AvaliacoesController {
     private readonly proposta: PropostaDaRespostaService,
     private readonly pin: AvaliacaoPinService,
     private readonly google: GoogleLigacaoService,
+    private readonly motivos: MotivosService,
   ) {}
 
   @Get()
@@ -71,6 +73,15 @@ export class AvaliacoesController {
   @HttpCode(200)
   ler(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
     return this.avaliacoes.lerDeNovo(user, unidade, lerPelaPorta(LerDto, dto).lugar);
+  }
+
+  /** O mesmo motivo, várias vezes: "Avisar a equipe" ou "Agora não". */
+  @Post('motivos/decidir')
+  @Roles('presidente', 'gerente')
+  @HttpCode(200)
+  decidirMotivo(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    const d = lerPelaPorta(DecidirMotivoDto, dto);
+    return this.motivos.decidir(user, unidade, { lojaId: d.lojaId && d.lojaId.toLowerCase(), motivo: d.motivo, decisao: d.decisao });
   }
 
   @Post('google/ligar')

@@ -23,6 +23,7 @@ export const CONFERIR = `POST ${BASE}/:id/conferir`;
 export const ESCREVER = `POST ${BASE}/:id/escrever`;
 export const PUBLICAR = `POST ${BASE}/:id/publicar`;
 export const DEIXAR = `POST ${BASE}/:id/nao-responder`;
+export const DECIDIR = `POST ${BASE}/motivos/decidir`;
 export const LER = `POST ${BASE}/ler`;
 export const LIGAR = `POST ${BASE}/google/ligar`;
 export const CONCLUIR = `POST ${BASE}/google/concluir`;
@@ -63,6 +64,7 @@ const DE_SEMPRE = {
   [ESCREVER]: (S, { id }) => (R.escrita.id === id ? guardar(S, R.escrita) : null),
   [PUBLICAR]: (S, { id }) => guardar(S, AO_PUBLICAR[id]),
   [DEIXAR]: (S, { id }) => (R['não responder'].id === id ? guardar(S, R['não responder']) : null),
+  [DECIDIR]: (_, { corpo }) => R[corpo.decisao === 'avisada' ? 'motivo · o recado vai' : 'motivo · agora não'],
   [LER]: (_, { corpo }) => R[corpo.lugar === 'google' ? 'ler · o Google' : 'ler · o iFood'],
   [LIGAR]: () => R['google · o endereço'],
   [CONCLUIR]: (S) => S.volta,

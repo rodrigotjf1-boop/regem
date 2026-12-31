@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { chaveTelefone, sqlChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { anotarOPremio, conferirOPremio, premiosNoLimite } from '../avaliacoes-resposta/problemas/pelo-atendimento';
 import { telefoneParaWhatsapp } from '../compras/pedido-texto';
 import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import {
@@ -47,7 +48,8 @@ export type EstadoDasDesculpas = {
 // referência = o caso), com o limite por cliente conferido SOB TRAVA da transação por empresa e telefone (dois casos do
 // mesmo cliente ao mesmo tempo não passam do limite — V98), e só o perfil que o presidente escolheu. O prêmio vira cupom pessoal (como o
 // do pedido entregue) e a mensagem com o link pessoal (`/p/…`) sai pela conversa do WhatsApp da loja. Só NUVEM: no
-// servidor da loja, o Atendimento repassa à nuvem (`clube/da-loja`).
+// servidor da loja, o Atendimento repassa à nuvem (`clube/da-loja`). Com as avaliações com resposta ligadas e o limite da compensação
+// definido (mig 662), o prêmio daqui também gasta o limite da loja, na mesma transação, e fica escrito quem deu.
 @Injectable()
 export class ClubeDesculpasService {
   private readonly logger = new Logger('ClubeDesculpas');
@@ -126,7 +128,10 @@ export class ClubeDesculpasService {
     const recebidos = await this.recebidosNaJanela(this.db, quem.tenantId, chave, limite.dias);
     if (recebidos >= limite.maximo)
       return { ...base, recebidos, motivo: `Este cliente já recebeu o limite de prêmios de desculpas (${limite.rotulo}).` };
-    return { ...base, recebidos, disponivel: true };
+    const daLoja = await premiosNoLimite(this.db, { tenantId: quem.tenantId, casoId, chave, perfil: quem.perfil }, lista);
+    if (daLoja?.motivo) return { ...base, recebidos, motivo: daLoja.motivo };
+    const cabem = daLoja && new Set(daLoja.premios.map((p) => p.id));
+    return { ...base, premios: cabem ? base.premios.filter((p) => cabem.has(p.id)) : base.premios, recebidos, disponivel: true };
   }
 
   /**
@@ -161,6 +166,11 @@ export class ClubeDesculpasService {
       // A trava da transação por empresa e telefone (como a da auditoria): dois casos do mesmo cliente ao mesmo tempo
       // contam um depois do outro — vale também quando o cliente ainda não tem cadastro (não há linha para travar).
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`clube-desculpas:${quem.tenantId}`}), hashtext(${chave}))`);
+      // O limite da compensação da loja: travado aqui, antes do cadastro, na mesma ordem da tela "Quem teve problema".
+      const deQuem = { tenantId: quem.tenantId, casoId, chave, perfil: quem.perfil };
+      const premio = { tipo: String(p.tipo), valor: Number(p.valor), teto: p.teto == null ? null : Number(p.teto) };
+      const noLivro = await conferirOPremio(tx, deQuem, premio);
+      if (noLivro?.nao) throw new ConflictException(noLivro.nao);
       // O cadastro do cliente (o cupom pessoal pede um): o mais recente com a mesma chave; sem nenhum, nasce agora.
       let [cli] = this.rows(
         await tx.execute(sql`
@@ -193,6 +203,7 @@ export class ClubeDesculpasService {
         },
       });
       if (!r) throw new ConflictException('Este caso já recebeu um prêmio de desculpas.');
+      if (noLivro) await anotarOPremio(tx, deQuem, noLivro, { colaboradorId: quem.colaboradorId, clienteId: String(cli.id), direitoId: r.id, premioId: String(p.id), nome: String(p.nome), valeAte: r.validoAte });
       return r;
     });
 

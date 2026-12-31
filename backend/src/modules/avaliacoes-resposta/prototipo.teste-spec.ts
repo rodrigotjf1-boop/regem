@@ -26,9 +26,42 @@ export interface NotaDoDesenho {
   fatos?: [string, string][];
   resp?: string;
 }
+/** Quem teve problema, como o desenho o mostra. */
+export interface CasoDoDesenho {
+  id: string;
+  nome: string;
+  loja: 'c' | 'n';
+  pedido: string;
+  m: 'atraso' | 'murcha' | 'faltou' | 'frio';
+  atraso?: number;
+  oque: string;
+  q: [string, string];
+  quem: [string, string, string];
+  brinde: '' | 'pudim' | 'refri' | 'suco';
+  sit: 'mandar' | 'conferir' | 'fechada' | 'mandada' | 'voltou';
+  em?: string;
+  por?: string;
+  volta?: string;
+  msg?: string;
+}
+export interface OutraDoDesenho {
+  id: string;
+  lugar: string;
+  loja: 'c' | 'n';
+  q: [string, string];
+  oque: string;
+  feito: string;
+  em: string;
+}
 export interface DoPrototipo {
   diz: any;
   NOTAS: NotaDoDesenho[];
+  CASOS: CasoDoDesenho[];
+  OUTRAS: OutraDoDesenho[];
+  /** O nome e o preço de cada brinde, em centavos. */
+  BRINDE: Record<string, [string, number]>;
+  TETO: { caso: number; dias: number; dia: number; mes: number };
+  VALEU: Record<'com' | 'sem', Record<'c' | 'n', [number, number]>>;
   MEDIA: Record<'regem' | 'ifood', Record<'c' | 'n', [number, number]>>;
   /** O que cada pedaço da página mostrava com a tela aberta. */
   pagina(id: string): string;
@@ -59,6 +92,11 @@ export function doPrototipo(): DoPrototipo {
   return {
     diz: JSON.parse(JSON.stringify(window.__prototipo)),
     NOTAS: valor(/var NOTAS = (\[[\s\S]*?\n {2}\]);/),
+    CASOS: valor(/var CASOS = (\[[\s\S]*?\n {2}\]);/),
+    OUTRAS: valor(/var OUTRAS = (\[[\s\S]*?\n {2}\]);/),
+    BRINDE: valor(/var BRINDE = (\{[^;]*?\})[;,]/),
+    TETO: valor(/\bTETO = (\{[^;]*?\})[;,]/),
+    VALEU: valor(/var VALEU = ([^\n]*);/),
     MEDIA: valor(/var MEDIA = ([^\n]*);/),
     pagina: (id) => String(porId.get(id)?.innerHTML ?? ''),
   };

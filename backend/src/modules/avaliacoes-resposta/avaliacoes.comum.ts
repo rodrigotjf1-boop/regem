@@ -27,8 +27,8 @@ export function exigirQuePublique(u: Pick<AuthUser, 'categoria'>): void {
   if (!podePublicar(u)) throw proibido('Quem responde às avaliações é o presidente ou o gerente.', 'SO_LEITURA');
 }
 /** Ligar o Google é entregar o perfil público da loja: só o presidente. */
-export function exigirPresidente(u: Pick<AuthUser, 'categoria'>): void {
-  if (!ehPresidente(u)) throw proibido('Só o presidente liga e desliga o Google.', 'SO_PRESIDENTE');
+export function exigirPresidente(u: Pick<AuthUser, 'categoria'>, porque = 'Só o presidente liga e desliga o Google.'): void {
+  if (!ehPresidente(u)) throw proibido(porque, 'SO_PRESIDENTE');
 }
 
 /**

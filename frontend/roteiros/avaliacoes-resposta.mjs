@@ -12,7 +12,7 @@
 import { ate, avisou, botao, dormir, focoEm, igual, painel, semAvisos, sumiu } from './medidas.mjs';
 import { umaLinha } from './comum.mjs';
 import {
-  AO_PUBLICAR, A_PARTE, comATela, CONCLUIR, CONFERIR, consultas, CRIAR_O_PIN, DEIXAR, DESLIGAR, DO_CARDAPIO, DO_DESENHO, envios, ESCOLHER, ESCREVER, FALHA, LER, LIGAR, LOJAS, MODULOS, NO_GOOGLE, O_PIN, palco, PERFIS,
+  AO_PUBLICAR, A_PARTE, comATela, CONCLUIR, CONFERIR, consultas, CRIAR_O_PIN, DECIDIR, DEIXAR, DESLIGAR, DO_CARDAPIO, DO_DESENHO, envios, ESCOLHER, ESCREVER, FALHA, LER, LIGAR, LOJAS, MODULOS, NO_GOOGLE, O_PIN, palco, PERFIS,
   PUBLICAR, R, segurar, servidor, TELA, TITULO, tocar, UMA, vezes,
 } from './avaliacoes-resposta-simulada.mjs';
 
@@ -159,7 +159,9 @@ export default async function roteiroDasAvaliacoes({ nav, base, ok, foto, largur
       // o motivo que se repete
       g = await abrirPainel(page, botao(main, `Ver a ideia: ${MOTIVO.titulo}`), MOTIVO.nome, `${w}: o motivo que se repete`, [
         'Loja Norte, nos últimos 7 dias.', 'Regem, pedido 1201', '13/01 às 20:50 · esperou 27 minutos para sair', 'iFood, pedido 4858', '12/01 às 21:10 · esperou 22 minutos para sair', 'O que pode ser', MOTIVO.podeSer, 'A ideia', MOTIVO.ideia,
+        'Como vamos saber', 'Olho as notas da Loja Norte até 21/01 e conto se a reclamação parou.',
       ]);
+      ok((await botao(g, 'Já falei com a cozinha').count()) === 1 && (await botao(g, 'Agora não').count()) === 1, `${w}: sem ninguém para receber o recado, é a própria pessoa que fala com a cozinha`);
       await tirar(page, w, 'motivo', w < 700 ? 1100 : 900);
       await esc(page, g, null, `${w}: o motivo que se repete`);
       await fim(t, `${w}: a loja do desenho`);
@@ -266,7 +268,7 @@ export default async function roteiroDasAvaliacoes({ nav, base, ok, foto, largur
   await parte(async () => {
     const t = await abrir(1280);
     const partes = t.main.getByRole('group', { name: 'Partes de Avaliações', exact: true });
-    ok(igual((await partes.getByRole('button').allTextContents()).map((x) => x.trim()), ['Todos os lugares', 'Só do cardápio']) && !vezes(t.S, DO_CARDAPIO), 'ligada, a tela de sempre fica ao lado, e só é lida quando é aberta');
+    ok(igual((await partes.getByRole('button').allTextContents()).map((x) => x.trim()), ['Todos os lugares', 'Só do cardápio', 'Registro do mês']) && !vezes(t.S, DO_CARDAPIO), 'ligada, a tela de sempre e o registro do mês ficam ao lado, e a de sempre só é lida quando é aberta');
     await botao(partes, 'Só do cardápio').click();
     await mostra(t.main, ['Nota média'], 'a tela de sempre, no lugar dela');
     ok(!(await t.page.locator(TITULO).count()), 'sem a outra lista junto');
@@ -600,6 +602,45 @@ export default async function roteiroDasAvaliacoes({ nav, base, ok, foto, largur
     await mostra(painel(t.page, titulo(i2)), [fala(i2.texto)], 'o pedido do motivo abre a avaliação dele');
     ok(!(await painel(t.page, MOTIVO.nome).count()), 'no lugar da gaveta do motivo');
     await fim(t, 'do motivo à avaliação');
+  });
+  await parte(async () => {
+    // o recado a quem cuida da loja, com a resposta que se perdeu no caminho
+    const comQuemRecebe = (depois, proximas = {}) => comATela('tela · com quem recebe o recado', { proximas, depois: { [DECIDIR]: [{ telas: { '': R[depois] } }] } });
+    const corpo = { lojaId: NORTE.id, motivo: 'murcha' };
+    const [doMotivo, aIdeia] = [(t) => painel(t.page, MOTIVO.nome), `Ver a ideia: ${MOTIVO.titulo}`];
+    let t = await abrir(1280, { S: comQuemRecebe('tela · depois do recado', { [DECIDIR]: [FALHA] }) });
+    await tocar(botao(t.main, aIdeia));
+    ok(!(await botao(doMotivo(t), 'Já falei com a cozinha').count()), 'com a gerente ligada ao Mister, o recado é para ela');
+    await botao(doMotivo(t), 'Avisar Nara').click();
+    await mostra(doMotivo(t), ['A resposta não chegou. Toque de novo'], 'a falha é dita, e nada some');
+    await semOTrecho(t.page.locator('body'), DE_DENTRO, 'sem a frase da falha de dentro');
+    await botao(doMotivo(t), 'Avisar Nara').click();
+    ok(await avisou(t.page, R['motivo · o recado vai'].diz), 'o recado vai, e a tela não diz que alguém já foi avisado');
+    ok(await sumiu(doMotivo(t)), 'a gaveta se fecha');
+    await foi(osEnvios(t.S, DECIDIR), Array(2).fill({ ...corpo, decisao: 'avisada' }), 'o envio leva a loja, o motivo e a decisão');
+    await mostra(t.main, ['Paula Presidente mandou o recado a quem cuida da loja em 14/01. Em 21/01 eu conto como ficou.'], 'o quadro passa a contar o que se fez');
+    await tocar(botao(t.main, aIdeia));
+    await mostra(doMotivo(t), ['Como vamos saber', 'Em 21/01 eu conto como ficou.'], 'a gaveta também');
+    ok(!(await botao(doMotivo(t), /^(Avisar|Já falei|Agora não)/).count()), 'e não pede a decisão de novo');
+    await fim(t, 'o recado do motivo');
+
+    // "Agora não" some com ele
+    t = await abrir(1280, { S: comQuemRecebe('tela · depois do agora não') });
+    await tocar(botao(t.main, aIdeia));
+    await botao(doMotivo(t), 'Agora não').click();
+    ok(await avisou(t.page, R['motivo · agora não'].diz), '"Agora não" diz quando ele volta');
+    ok(await sumiu(botao(t.main, aIdeia)), 'e o motivo sai do quadro');
+    await foi(osEnvios(t.S, DECIDIR), [{ ...corpo, decisao: 'agora_nao' }], 'o envio leva a decisão');
+    await fim(t, 'o motivo deixado para depois');
+
+    // outra pessoa decidiu enquanto esta lia
+    t = await abrir(1280, { S: comATela('tela · com quem recebe o recado', { proximas: { [DECIDIR]: [R['recusa · o motivo mudou']] } }) });
+    await tocar(botao(t.main, aIdeia));
+    t.S.telas = { '': R['tela · depois do recado'] };
+    await botao(doMotivo(t), 'Agora não').click();
+    ok(await avisou(t.page, R['recusa · o motivo mudou'].corpo.message), 'o motivo que outra pessoa já decidiu é dito');
+    await mostra(doMotivo(t), ['Paula Presidente mandou o recado a quem cuida da loja em 14/01.'], 'e a gaveta mostra o que foi decidido');
+    await fim(t, 'o motivo que mudou no meio');
   });
 
   // ───────────────────────────────────────────── o Google de cada loja ─────────────
