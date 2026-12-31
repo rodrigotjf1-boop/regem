@@ -157,6 +157,8 @@ export interface DetalheDoContrato {
   recados: RecadoDaGaveta[];
   pastas: PastaQueFoi[];
   quedas: QuedaNaTela[];
+  /** As que o Regem viu e ninguém anotou ainda. */
+  vistas: QuedaNaTela[];
   /** Só do presidente. */
   preencher: ParaPreencher | null;
 }

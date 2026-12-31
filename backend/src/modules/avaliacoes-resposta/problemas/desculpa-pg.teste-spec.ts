@@ -7,7 +7,7 @@ import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { SCHEMA } from '../../prazos-pessoas/banco-dos-prazos.teste-spec';
 import { AGORA, HOJE, naLoja, recusaDe, type BancoDasAvaliacoes, type QuemMexe } from '../banco-das-avaliacoes.teste-spec';
 import { barreira } from '../pecas-da-resposta.teste-spec';
-import { cadastroDaPessoa } from './livro-da-desculpa';
+import { cadastroDaPessoa } from '../../../common/cadastro-da-pessoa';
 import { comCardapio, comClube, comLimite, comWhatsapp, falou, LIMITE, PecasDaDesculpa, pessoa, type PessoaDoTeste } from './cenario-dos-problemas.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

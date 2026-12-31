@@ -57,6 +57,9 @@ import {
   termoDaComunicacao,
   termoDaGuarda,
 } from './vagas';
+import { vagasEmOrdem } from '../../common/vagas-em-ordem';
+import { fecharAsQueSairam, marcadaAMao, soltarOConvite } from '../vagas-em-ordem/ganchos-das-vagas';
+import { sitesDaVaga } from '../vagas-em-ordem/texto-da-vaga';
 import { MODULO_VAGAS } from './pagina-para-o-robo';
 import { numeroDaPergunta } from './pre-entrevista/perguntas';
 
@@ -75,7 +78,7 @@ const arrTexto = (lista: string[]): SQL =>
  * (expurgada antes da ficha), pelas respostas gravadas na ficha. Nunca abaixo da 1ª.
  */
 const parouNaPergunta = (passo: unknown, c: Record<string, any>): number =>
-  passo ? Math.max(1, numeroDaPergunta(passo)) : perguntaOndeParou(c);
+  passo ? Math.max(1, numeroDaPergunta(passo, vagasEmOrdem())) : perguntaOndeParou(c, vagasEmOrdem());
 
 // O nome do módulo mora em `pagina-para-o-robo.ts` (o cardápio usa sem importar este serviço); aqui segue exportado.
 export { MODULO_VAGAS };
@@ -604,6 +607,8 @@ export class VagasService {
       if (c.situacao === 'contratado' || c.situacao === 'aprovado' || c.situacao === 'reprovado')
         throw new ConflictException('Esta ficha já tem a decisão gravada: a situação não muda pela mão.');
       await tx.execute(sql`update candidato set situacao = ${nova}, atualizado_em = clock_timestamp() where id = ${c.id}`);
+      // Quem vai para o banco de talentos sai da entrevista: o horário que escolheu volta para as outras pessoas.
+      if (nova === 'banco' && vagasEmOrdem()) await soltarOConvite(tx, c.tenant_id, [c.id], new Date());
       await this.evento(tx, c, user, 'situacao', 'Situação alterada', c.situacao, nova);
       return { c, de: c.situacao as string };
     });
@@ -700,6 +705,7 @@ export class VagasService {
       const c = await this.daLoja(tx, user.tenantId, unidade, id, true);
       // A entrevista não tira a ficha da pré-entrevista nem desfaz uma decisão (V169): ali só a data é anotada.
       const muda = !['entrevista', 'aprovado', 'contratado', 'pre_entrevista', 'reprovado'].includes(c.situacao);
+      if (vagasEmOrdem()) await marcadaAMao(tx, { id: c.id, tenantId: c.tenant_id, lojaId: c.unidade_id, entrevistaEm: c.entrevista_em }, quando, new Date());
       await tx.execute(sql`
         update candidato set entrevista_em = ${quando.toISOString()}::timestamptz,
                situacao = ${muda ? 'entrevista' : c.situacao}, atualizado_em = clock_timestamp()
@@ -836,6 +842,7 @@ export class VagasService {
               horarios = excluded.horarios, idade_minima = excluded.idade_minima, guarda_meses = excluded.guarda_meses,
               perguntas = excluded.perguntas, cor_principal = excluded.cor_principal, cor_destaque = excluded.cor_destaque,
               atualizado_em = clock_timestamp()`);
+          if (vagasEmOrdem()) await fecharAsQueSairam(tx, user.tenantId, u, p.funcoes.filter((f) => f.aberta).map((f) => f.codigo), new Date());
           if (!atual.criada)
             for (const q of QR_INICIAIS)
               await tx.execute(sql`
@@ -970,7 +977,7 @@ export class VagasService {
         select codigo from vaga_qr where tenant_id = ${linha.tenant_id} and unidade_id = ${linha.unidade_id} and codigo = ${pedida}`));
       if (q) codigos.add(String(q.codigo));
     }
-    const origem = origemQueConta(pedida, codigos);
+    const origem = origemQueConta(pedida, codigos, vagasEmOrdem() ? sitesDaVaga() : {});
     await this.db.execute(sql`
       insert into vaga_abertura (tenant_id, unidade_id, dia, origem, aberturas)
       values (${linha.tenant_id}, ${linha.unidade_id}, ${hojeISO()}::date, ${origem}, 1)
@@ -1003,7 +1010,7 @@ export class VagasService {
          group by c.origem`),
       this.db.execute(sql`select to_char(min(dia), 'YYYY-MM-DD') as dia from vaga_abertura where tenant_id = ${tenantId} and unidade_id = ${u}::uuid`),
     ]);
-    const origens = origensDasFichas(linhas(qrs) as any[], linhas(ab) as any[], linhas(fi) as any[]);
+    const origens = origensDasFichas(linhas(qrs) as any[], linhas(ab) as any[], linhas(fi) as any[], vagasEmOrdem() ? sitesDaVaga() : {});
     return {
       dias,
       desde,

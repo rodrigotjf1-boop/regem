@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
+import { idDoAutor } from '../../common/autor-da-acao';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
@@ -13,6 +14,7 @@ import { conflito, diaDe, exigirDisponivel, exigirPresidente, instante, linhas, 
 import { falaDeBebida, oQueSegura } from './o-que-a-lei-nao-deixa';
 import { ofertasQueMudaram, recusaDaOferta } from './oferta-de-agora';
 import { desfazerSeNadaSaiu } from './parar-campanha';
+import { lerCampanhaConfirmada } from './proposta-da-campanha';
 import { sqlDaLista } from './proposta.leitura';
 import { numaLinha } from './proposta.montagem';
 import { jaSaiu, type Proposta } from './propostas.leitura';
@@ -25,6 +27,7 @@ import { reais, TetoService } from './teto.service';
 // a tela mostrou recebe. A proposta marcada, os envios e o lugar no teto ficam gravados juntos, ou nada fica.
 
 export type OrdemDeMandar = { pedido: string; versao: number; quantos: number; frase: string; pin: string };
+type OrdemSemPin = Omit<OrdemDeMandar, 'pin'>;
 
 /** A mensagem que não vai por modelo da Meta leva a saída escrita. */
 export const COMO_SAIR = 'Para não receber mais, responda SAIR.';
@@ -66,7 +69,20 @@ export class MandarPropostaService {
     private readonly auditoria: AuditoriaService,
   ) {}
 
-  async mandar(u: AuthUser, unidade: string | null, id: string, o: OrdemDeMandar, agora = Date.now()) {
+  mandar(u: AuthUser, unidade: string | null, id: string, o: OrdemDeMandar, agora = Date.now()) {
+    return this.conferirEMandar(u, unidade, id, o, () => this.pin.conferir(u, 'mandar', o.pin), agora);
+  }
+
+  /** Pela conversa com o Mister: o que a pessoa viu, a frase dela e o PIN já dado estão na proposta confirmada. Tudo o mais se confere de novo, como na tela. */
+  async mandarPelaProposta(u: AuthUser, propostaDoMister: string, agora = Date.now()) {
+    exigirDisponivel();
+    exigirPresidente(u);
+    const c = await lerCampanhaConfirmada(this.db, u.tenantId, idDoAutor(u), propostaDoMister);
+    if (!c) throw conflito('Falta o seu PIN de aprovação para mandar esta campanha.', 'FALTA_PIN');
+    return this.conferirEMandar(u, null, c.propostaId, { pedido: c.tentativa, versao: c.versao, quantos: c.quantos, frase: c.frase }, async () => undefined, agora);
+  }
+
+  private async conferirEMandar(u: AuthUser, unidade: string | null, id: string, o: OrdemSemPin, conferirOPin: () => Promise<unknown>, agora: number) {
     exigirDisponivel();
     exigirPresidente(u);
     const p = await this.propostas.achar(u, unidade, id, agora);
@@ -95,7 +111,7 @@ export class MandarPropostaService {
     const lista = sqlDaLista({ ...alvo, campanhaId: uuidDeChave('campanha', u.tenantId, o.pedido) });
     const [{ recebem }] = linhas(await this.db.execute(sql`select count(*)::int as recebem from ${lista} x where x.situacao = 'envio'`));
     if (!recebem) throw alvo.maximo === 0 ? conflito('O teto do mês chegou, e esta campanha não cabe. Mude o teto para mandar.', 'TETO_DO_MES') : semGente();
-    await this.pin.conferir(u, 'mandar', o.pin);
+    await conferirOPin();
 
     const quem = quemFaz(u);
     const oficial = c.envio.caminho === 'oficial';

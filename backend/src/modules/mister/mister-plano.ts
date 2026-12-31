@@ -11,6 +11,7 @@ import { ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { ehAcaoDaManutencao, TEXTOS_DA_MANUTENCAO_NO_MISTER } from './mister-acoes-manutencao';
 import { ehAcaoDoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
+import { ehDeCampanhaOuVaga, TEXTOS_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
 import { ehAcaoDoSalao, TEXTOS_DO_SALAO_NO_MISTER } from './mister-acoes-salao';
 import { ehAcaoDosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
 import { ehAcaoDaReputacao, TEXTOS_DA_REPUTACAO_NO_MISTER } from './mister-acoes-reputacao';
@@ -100,6 +101,8 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehAcaoDoPacote(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DO_PACOTE_NO_MISTER.noPlano}` };
     // Caixa dos próximos dias (CX5): a mensagem mostra a retirada, de quem é e o que foi, e a pessoa confere antes do toque.
     if (ehAcaoDaRetirada(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_RETIRADA.noPlano}` };
+    // Campanhas e vagas (CV5): a mensagem mostra o texto ou as pessoas, e a pessoa confere antes do toque.
+    if (ehDeCampanhaOuVaga(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DE_CAMPANHA_E_VAGA.noPlano}` };
     // Regras do salão e treino da equipe (ST5): a aula vai inteira na mensagem, e a reclamação do vizinho é da hora.
     if (ehAcaoDoSalao(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DO_SALAO_NO_MISTER.noPlano}` };
     // As lojas nos aplicativos (AP5): cada uma espera a confirmação do aplicativo, ou é de um pedido cancelado só.

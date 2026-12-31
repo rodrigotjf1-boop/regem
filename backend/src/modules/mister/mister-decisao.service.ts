@@ -47,6 +47,8 @@ import { ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoPacote } from './mister-avisos-pacote';
 import { ehAvisoDasTaxas } from './mister-avisos-taxas';
+import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
+import { ehAvisoDasVagas } from './mister-avisos-vagas';
 import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoDaReputacao } from './mister-avisos-reputacao';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
@@ -299,8 +301,9 @@ export class MisterDecisaoService {
         // escritório escreveu. Das avaliações e de quem teve problema (RC5), também: o resto traz o nome do cliente e o que houve com ele. Dos contratos da loja (CX5), também: o aluguel e o que o seguro cobre não vão a ela sem alguém perguntar. Do salão e dos
         // treinos (ST5), também: o resto traz o nome de quem falta fazer o curso, ou a aula.
         const daSaude = ehAvisoDaSaude(a.tipo);
-        // As taxas, o vale e o consumo (LP5), igual: o resto é o que a loja paga, e a operadora.
-        const doPacote = ehAvisoDoPacote(a.tipo) || ehAvisoDasTaxas(a.tipo) || ehAvisoDosAplicativos(a.tipo) || ehAvisoDaReputacao(a.tipo);
+        // As taxas, o vale e o consumo (LP5), igual: o resto é o que a loja paga, e a operadora. As campanhas e as vagas (CV5), também: quanto custa, e quem
+        // falta chamar.
+        const doPacote = ehAvisoDoPacote(a.tipo) || ehAvisoDasTaxas(a.tipo) || ehAvisoDosAplicativos(a.tipo) || ehAvisoDasCampanhas(a.tipo) || ehAvisoDasVagas(a.tipo) || ehAvisoDaReputacao(a.tipo);
         const soOTitulo = doPacote || ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || ehAvisoDoCaixa(a.tipo) || ehAvisoDoContrato(a.tipo) || ehAvisoDoSalao(a.tipo) || daSaude;
         const prazo = daSaude ? prazoDoAvisoDaSaude({ tipo: a.tipo, dados: { dia: a.oDia } }) : doPacote ? a.oDia : soOTitulo ? a.oPrazo : a.prazo;
         saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) || ehAvisoDaCozinha(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });

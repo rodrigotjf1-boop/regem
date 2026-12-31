@@ -180,6 +180,10 @@ import { ehAvisoDoSalao, salaoPodeIrA, TIPOS_DO_SALAO } from './mister-avisos-sa
 import { situacoesDoSalaoNaVolta } from './mister-avisos-salao.leitura';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
+import { ehAvisoDasVagas, esteEDaGerencia, TIPOS_DAS_VAGAS, vagasPodeIrA } from './mister-avisos-vagas';
+import { situacoesDasVagasNaVolta } from './mister-avisos-vagas.leitura';
+import { botoesDeCampanhaEVaga, campanhasEVagasPelaConexao, ehDeCampanhaOuDeVaga, saiuDosAvisosDeCampanhaEVaga } from './mister-toques-campanhas-vagas';
+import { CampanhasParaAvisarService } from '../campanhas-com-teto/campanhas-para-avisar.service';
 import { TEXTOS_DO_PAPEL } from './mister-leitor';
 import { MisterLeitorCaixaService } from './mister-leitor-caixa.service';
 import {
@@ -284,6 +288,8 @@ export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'pont
   // Frente 1 da contratação: o nome e as respostas do candidato só ao gerente que vê Pessoas › Candidatos.
   pre_entrevista_concluida: 'candidatos',
   candidato_quer_pessoa: 'candidatos',
+  // Vagas em ordem (CV5): o primeiro nome de quem mandou a ficha, também.
+  vagas_fichas: 'candidatos',
   // Frente 3: o turno sem gente leva o nome de quem disse que pode e de quem não aceitou — só ao gerente que convoca.
   turno_sem_gente: 'admissoes',
   // Manutenção preventiva (M1): a agenda é de quem tem Manutenção no perfil.
@@ -341,8 +347,10 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DA_AGENDA,
   // Caixa dos próximos dias (CX2): o aperto que some da previsão pode voltar com a venda de amanhã. Ninguém ouve que "se resolveu".
   ...TIPOS_DO_CAIXA,
-  // Campanhas com teto (CV1): o mês virou, ou o presidente mudou o teto. Quem mudou já sabe.
+  // Campanhas com teto (CV1): o mês virou, ou o presidente mudou o teto. Quem mudou já sabe. A proposta decidida e a verba, idem.
   ...TIPOS_DAS_CAMPANHAS,
+  // Vagas em ordem (CV5): as fichas respondidas e a entrevista marcada, também.
+  ...TIPOS_DAS_VAGAS,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
   ...TIPOS_DE_NOTA_DE_COMPRA,
   // Conciliação (CN5): o que caiu, o que a pessoa respondeu e o mês fechado também — quem respondeu já viu na hora.
@@ -509,6 +517,15 @@ export class MisterAvisosService implements OnModuleInit {
   private notasDeCompra(): NotasCompraService | null {
     try {
       return this.moduleRef?.get(NotasCompraService, { strict: false }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** O serviço das campanhas com teto, só na nuvem. */
+  private dasCampanhas(): CampanhasParaAvisarService | null {
+    try {
+      return this.moduleRef?.get(CampanhasParaAvisarService, { strict: false }) ?? null;
     } catch {
       return null;
     }
@@ -705,6 +722,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (ehAvisoDoSalao(a.tipo) && !salaoPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
     // Campanhas com teto (CV1): o teto, também.
     if (!campanhasPodeIrA(a, v!.nivel)) return false;
+    // Vagas em ordem (CV5): o nome de quem mandou a ficha, só a quem ainda vê Candidatos.
+    if (!vagasPodeIrA(a, v!.nivel) || (ehAvisoDasVagas(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'candidatos')))) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
     if (!fiscalizacaoPodeIrA(a, v!.nivel)) return false;
     // Dados pessoais da loja (CD1): o pedido pronto, também.
@@ -760,6 +779,8 @@ export class MisterAvisosService implements OnModuleInit {
               ? SAIU_DO_PACOTE
             : ehAvisoDasTaxas(a.tipo)
               ? saiuDosAvisos(a)
+            : ehDeCampanhaOuDeVaga(a)
+              ? saiuDosAvisosDeCampanhaEVaga(a)
             : doAplicativo
               ? saiuDosAplicativos(a.dados)
             : deReputacao
@@ -884,6 +905,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDasTaxas(a.tipo)) return botoesDasTaxas(a);
         // Lojas nos aplicativos (AP5): abrir, pausar, religar, o link do PIN, o passo a passo e a contestação. O toque confere tudo de novo.
         if (ehAvisoDosAplicativos(a.tipo)) return botoesDosAplicativos(a);
+        // Campanhas e vagas (CV5): ver a campanha, deixar para lá, convidar, a tela e "Me lembra amanhã". Nenhum manda campanha nem convida sozinho.
+        if (ehDeCampanhaOuDeVaga(a)) return botoesDeCampanhaEVaga(a);
         // Avaliações e quem teve problema (RC5): o link do PIN, mudar o texto, a desculpa, a ideia para a cozinha e a tela. O toque confere tudo de novo.
         if (ehAvisoDaReputacao(a.tipo)) return botoesDaReputacao(a);
         // Saúde e segurança (SS4): pedir o horário à clínica, o texto a quem fez o programa, passar a tarefa da máquina e a tela.
@@ -1304,9 +1327,12 @@ export class MisterAvisosService implements OnModuleInit {
     // 31) As lojas nos aplicativos (AP5; protótipo `regem-lojas-nos-aplicativos.html`): a loja fechada na hora de abrir, o produto, o preço e o horário diferentes, o
     //     cancelamento que dá para contestar e a data da bebida. Só com `LOJAS_NOS_APLICATIVOS` ligada; a leitura que falha não fecha o que está aberto.
     if (this.dosAplicativos) fora.push(...(await this.dosAplicativos.situacoes(soEmpresas, agora)));
-    // 31) O teto das campanhas (CV1; protótipo `regem-campanhas-e-vagas.html`): as mensagens do mês chegaram a ele, e nada mais sai até o dia 1º.
-    //     Só com `CAMPANHAS_COM_TETO` ligada e o teto escolhido; a leitura que falha não fecha o que está aberto.
-    fora.push(...(await situacoesDasCampanhasNaVolta(this.db, soEmpresas, agora)));
+    // 31) As campanhas (CV1 e CV5; protótipo `regem-campanhas-e-vagas.html`): o teto do mês chegou, a proposta que espera o presidente e a verba do anúncio que
+    //     acaba antes. Só com `CAMPANHAS_COM_TETO` ligada; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDasCampanhasNaVolta(this.db, soEmpresas, agora, this.dasCampanhas())));
+    // 32) As vagas em ordem (CV5; o mesmo protótipo): as fichas que esperam resposta, o horário que a pessoa escolheu e a que não pode ir. Só com
+    //     `VAGAS_EM_ORDEM` ligada; a empresa que não se leu fica com os avisos como estão.
+    fora.push(...(await situacoesDasVagasNaVolta(this.db, this.modulos, soEmpresas, agora)));
     // 32) As avaliações e quem teve problema (RC5; protótipo `regem-avaliacoes-e-clientes.html`): a avaliação que espera resposta, o motivo que se repete, a desculpa,
     //     o limite dos brindes e a semana. Só com `AVALIACOES_COM_RESPOSTA` ligada; a leitura que falha não fecha o que está aberto.
     if (this.daReputacao) fora.push(...(await this.daReputacao.situacoes(soEmpresas, agora)));
@@ -2806,7 +2832,7 @@ export class MisterAvisosService implements OnModuleInit {
   }
 
   /** O perfil de AGORA tem esta permissão? O presidente tem todas. */
-  private async temNoPerfil(tenantId: string, v: { colaboradorId: string; nivel: string }, permissao: 'delivery' | 'manutencao' | 'ponto_gerencial'): Promise<boolean> {
+  private async temNoPerfil(tenantId: string, v: { colaboradorId: string; nivel: string }, permissao: 'delivery' | 'manutencao' | 'ponto_gerencial' | 'candidatos'): Promise<boolean> {
     if (v.nivel === 'presidente') return true;
     const [p] = linhas(
       await this.db.execute(sql`
@@ -2899,12 +2925,20 @@ export class MisterAvisosService implements OnModuleInit {
       contratoPodeIrA(a, l.nivel) &&
       salaoPodeIrA(a, l) &&
       campanhasPodeIrA(a, l.nivel) &&
+      vagasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
+    // Vagas em ordem (CV5): o horário que a pessoa escolheu é da gerência da loja. Com um gerente que recebe, o presidente só ouve o de quem ele convidou.
+    const haGerente = papeis.includes('gerente') && ligados.some((l) => l.nivel === 'gerente' && daLoja(l) && podeVer(l));
+    const soDaGerencia = (l: any): boolean => l.nivel === 'presidente' && haGerente && esteEDaGerencia(a, String(l.colaboradorId));
     for (const papel of papeis) {
       let quem = ligados.filter((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && podeVer(l) && !jaSabe(l));
+      if (papel === 'presidente' && quem.some(soDaGerencia)) {
+        quem = quem.filter((l) => !soDaGerencia(l));
+        if (!quem.length) continue;
+      }
       let motivo: string | undefined;
       let jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && jaSabe(l));
       if (papel === 'gerente' && !quem.length && !jaViu) {
@@ -3002,7 +3036,7 @@ export class MisterAvisosService implements OnModuleInit {
           ? saudePelaConexao(a, { texto: paraEsta, botoes: doAviso }, semJanela)
           : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : reputacaoPelaConexao(a, aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela), semJanela);
+          : campanhasEVagasPelaConexao(a, reputacaoPelaConexao(a, aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

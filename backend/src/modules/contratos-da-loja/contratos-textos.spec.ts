@@ -170,6 +170,10 @@ describe('a gaveta de cada contrato', () => {
     expect(parte(net, 'As quedas de janeiro')).toMatchObject({
       tabela: { linhas: [['Quinta, 07/01', '19:10', '20:05'], ['Sábado, 16/01', '12:20', '12:50'], ['Sábado, 23/01', '20:30', '22:00']] }, nota: '2 h 55 min sem internet. A operadora tem de descontar o tempo parado.',
     });
+    expect(parte(net, 'As quedas de janeiro')).not.toHaveProperty('texto');
+    expect(parte(gavetaDoContrato(de('Internet'), x({ quedas: { mes: '2027-01-01', lista: [] }, vistas: 1 })), 'As quedas')).toEqual({
+      titulo: 'As quedas', texto: 'Nenhuma anotada. O Regem viu a loja sem internet 1 vez. Em "Anotar uma queda", ela já vem com a hora. A operadora tem de descontar o tempo parado.',
+    });
     expect(nomes(net).slice(0, 3)).toEqual(['Pedir o desconto', 'Anotar uma queda', 'Escrever a carta de saída']);
     expect(nomes(gavetaDoContrato(semOQueEDoPresidente(de('Internet')), x({ presidente: false, quedas: QUEDAS })))).toEqual(['Pedir o desconto', 'Anotar uma queda']);
     expect(gavetaDoContrato(de('Marca'), x()).topo).toEqual({ tom: 'info', frase: 'Renove até terça, 22/06', detalhe: 'O pedido já pode ser feito. Está no último ano do registro.' });

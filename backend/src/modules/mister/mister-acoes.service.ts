@@ -151,6 +151,8 @@ import { BOTOES_DA_RETIRADA, ehAcaoDaRetirada, perguntaDaRetirada, TEXTOS_DA_RET
 import { BOTOES_DO_SALAO, ehAcaoDoSalao, ehDosTreinos, perguntaDoSalao, TEXTOS_DO_SALAO_NO_MISTER } from './mister-acoes-salao';
 import { MisterSalaoService } from './mister-salao.service';
 import { MisterPrevisaoDoCaixaService } from './mister-previsao-do-caixa.service';
+import { botoesDeCampanhaOuVaga, ehDeCampanhaOuVaga, perguntaDeCampanhaOuVaga, TEXTOS_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
+import { MisterVagasService } from './mister-vagas.service';
 import { chaveDaMudanca, fraseDaVoltaDoPreco, gravacoesDoPreco, servicoDoPreco } from './mister-lucro-preco';
 import { BOTOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, perguntaDosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER, type ParametrosDosAplicativos } from './mister-acoes-aplicativos';
 import { MisterAplicativosService, recusaDosAplicativos } from './mister-aplicativos.service';
@@ -293,6 +295,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly reputacao?: MisterReputacaoService,
     // Regras do salão e treino da equipe (ST5): o que vai na mensagem e o que se grava depois do toque, pelos serviços das telas.
     @Optional() private readonly salao?: MisterSalaoService,
+    // Campanhas com teto e vagas em ordem, fase CV5: a campanha escrita, o convite e o texto da vaga, pelos MESMOS serviços das telas.
+    @Optional() private readonly campanhasEVagas?: MisterVagasService,
   ) {}
 
   onModuleInit(): void {
@@ -340,6 +344,8 @@ export class MisterAcoesService implements OnModuleInit {
         if (ehAcaoDoPacote(en.acao)) return recusaDoPacote(pronta);
         // A retirada de um sócio (CX5): o motivo basta. O pedido da ação (C6b) levaria ao gerente o valor e o nome que o extrato mostra só ao presidente.
         if (ehAcaoDaRetirada(en.acao)) return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
+        // Campanhas e vagas (CV5): o motivo basta. O pedido da ação (C6b) levaria a outra pessoa os nomes de quem mandou a ficha.
+        if (ehDeCampanhaOuVaga(en.acao)) return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
         // O salão e os treinos (ST5): são da loja e do turno de quem está lá. O pedido ao presidente (C6b) não vai.
         if (ehAcaoDoSalao(en.acao)) return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
         // As lojas nos aplicativos (AP5): igual. O pedido da ação (C6b) levaria ao gerente o preço que ele não vê: ele pede pela tela.
@@ -370,7 +376,8 @@ export class MisterAcoesService implements OnModuleInit {
       // As do pacote, igual: a fala traz o que se responde ao escritório, ou por que alguém ficou fora. E a da retirada, que traz quanto cada sócio tirou.
       // As do salão e a da aula: a fala traz o nome de um colega, ou do vizinho que reclamou.
       // As dos aplicativos são de uma loja fechada, de um preço ou de um pedido só, e a fala pode trazer o nome do cliente que cancelou.
-      const dePessoa = ehAcaoDosPrazos(acao) || ehAcaoDaSaude(acao) || ehAcaoDoPacote(acao) || ehAcaoDaFiscalizacao(acao) || ehAcaoDaRetirada(acao) || ehAcaoDoSalao(acao);
+      // As das vagas levam o nome de quem mandou a ficha, e a de uma campanha é de um texto só.
+      const dePessoa = ehAcaoDosPrazos(acao) || ehAcaoDaSaude(acao) || ehAcaoDoPacote(acao) || ehAcaoDaFiscalizacao(acao) || ehAcaoDaRetirada(acao) || ehDeCampanhaOuVaga(acao) || ehAcaoDoSalao(acao);
       // Nem a fala que conta que alguém se machucou, ou que fala do fiscal, seja qual for a ação que ela pediu.
       const dita = origemDe(en.__origem).falas[0];
       const fala = ehAcaoDoGoverno(acao) || ehAcaoDaCozinha(acao) || ehAcaoDosDados(acao) || dePessoa || ehAcaoDaManutencao(acao) || ehAcaoDosAplicativos(acao) || ehAcaoDaReputacao(acao) || contaAcidente(dita) || contaDoFiscal(dita) ? undefined : dita;
@@ -394,7 +401,7 @@ export class MisterAcoesService implements OnModuleInit {
     } catch (err: any) {
       if (semTabela(err)) return recusa('As ações do Mister ainda não estão disponíveis neste servidor.');
       // O erro do banco pode trazer o que ia ser gravado: nas dos dados da loja, o nome e o telefone de alguém; nas da saúde, quem se machucou; nas do fiscal, o nome dele; na da retirada, o do sócio.
-      if (ehAcaoDosDados(en.acao) || ehAcaoDaSaude(en.acao) || ehAcaoDaFiscalizacao(en.acao) || ehAcaoDaManutencao(en.acao) || ehAcaoDoPacote(en.acao) || ehAcaoDaRetirada(en.acao) || ehAcaoDoSalao(en.acao) || ehAcaoDosAplicativos(en.acao) || ehAcaoDaReputacao(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
+      if (ehAcaoDosDados(en.acao) || ehAcaoDaSaude(en.acao) || ehAcaoDaFiscalizacao(en.acao) || ehAcaoDaManutencao(en.acao) || ehAcaoDoPacote(en.acao) || ehAcaoDaRetirada(en.acao) || ehDeCampanhaOuVaga(en.acao) || ehAcaoDoSalao(en.acao) || ehAcaoDosAplicativos(en.acao) || ehAcaoDaReputacao(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
       else this.logger.error(`a ação não foi proposta: ${String(err?.message ?? err).slice(0, 300)}`, err?.stack);
       return recusa('Não consegui preparar a ação agora.');
     }
@@ -422,7 +429,7 @@ export class MisterAcoesService implements OnModuleInit {
       // A de PIN vai pelo link, que também sai pela conexão por QR Code (escrito na mensagem).
       if (def.nivel === 'botao' && this.numero && (await this.numero.ler()).provedor === 'evolution')
         return {
-          erro: ehAcaoDaCozinha(def.id) ? TEXTOS_DA_COZINHA_NO_MISTER.semBotao(def.id) : ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoDaManutencao(def.id) ? TEXTOS_DA_MANUTENCAO_NO_MISTER.semBotao : ehAcaoDaSaude(def.id) ? TEXTOS_DA_SAUDE_NO_MISTER.semBotao : ehAcaoDaFiscalizacao(def.id) ? TEXTOS_DA_FISCALIZACAO_NO_MISTER.semBotao : ehAcaoDoPacote(def.id) ? TEXTOS_DO_PACOTE_NO_MISTER.semBotao(def.id) : ehAcaoDaRetirada(def.id) ? TEXTOS_DA_RETIRADA.semBotao : ehAcaoDoSalao(def.id) ? TEXTOS_DO_SALAO_NO_MISTER.semBotao : ehAcaoDosAplicativos(def.id) ? TEXTOS_DOS_APLICATIVOS_NO_MISTER.semBotao(def.id) : ehAcaoDaReputacao(def.id) ? TEXTOS_DA_REPUTACAO_NO_MISTER.semBotao(def.id) : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
+          erro: ehAcaoDaCozinha(def.id) ? TEXTOS_DA_COZINHA_NO_MISTER.semBotao(def.id) : ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoDaManutencao(def.id) ? TEXTOS_DA_MANUTENCAO_NO_MISTER.semBotao : ehAcaoDaSaude(def.id) ? TEXTOS_DA_SAUDE_NO_MISTER.semBotao : ehAcaoDaFiscalizacao(def.id) ? TEXTOS_DA_FISCALIZACAO_NO_MISTER.semBotao : ehAcaoDoPacote(def.id) ? TEXTOS_DO_PACOTE_NO_MISTER.semBotao(def.id) : ehAcaoDaRetirada(def.id) ? TEXTOS_DA_RETIRADA.semBotao : ehDeCampanhaOuVaga(def.id) ? TEXTOS_DE_CAMPANHA_E_VAGA.semBotao(def.id) : ehAcaoDoSalao(def.id) ? TEXTOS_DO_SALAO_NO_MISTER.semBotao : ehAcaoDosAplicativos(def.id) ? TEXTOS_DOS_APLICATIVOS_NO_MISTER.semBotao(def.id) : ehAcaoDaReputacao(def.id) ? TEXTOS_DA_REPUTACAO_NO_MISTER.semBotao(def.id) : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
           motivo: MOTIVO_DO_QR,
         };
       if (ehAcaoDosPrazos(c.parametros.acao)) {
@@ -442,6 +449,14 @@ export class MisterAcoesService implements OnModuleInit {
         const r = await this.previsaoDoCaixa.preparar(e, en, origemDe(en.__origem).falas);
         if ('erro' in r) return r;
         return { acao: c.parametros.acao, def, unidadeId: null, parametros: { ...r.parametros, colaboradorId: e.colaboradorId, nivel: e.nivel }, resumo: r.resumo, alvo: r.alvo };
+      }
+      if (ehDeCampanhaOuVaga(c.parametros.acao)) {
+        // Campanhas e vagas (CV5): o texto, as pessoas e os horários como a tela os mostra AGORA, e a lei antes de tudo. A loja é a da vaga ou a da campanha.
+        const { acao } = c.parametros;
+        if (!this.campanhasEVagas) return recusa(TEXTOS_DE_CAMPANHA_E_VAGA.indisponivel(acao));
+        const r = await this.campanhasEVagas.preparar(e, acao, en, loja);
+        if ('erro' in r) return r;
+        return { acao, def, unidadeId: r.unidadeId, parametros: { ...r.parametros, colaboradorId: e.colaboradorId, nivel: e.nivel }, resumo: r.resumo, alvo: r.alvo };
       }
       if (ehAcaoDoSalao(c.parametros.acao)) {
         // Regras do salão e treino da equipe (ST5): a noite, o som, a cobrança ou a aula como a tela os mostra AGORA. A loja é a da conversa, conferida lá.
@@ -2252,6 +2267,8 @@ export class MisterAcoesService implements OnModuleInit {
           ? { texto: perguntaDoPacote(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DO_PACOTE[acao]) }
         : ehAcaoDaRetirada(acao)
           ? { texto: perguntaDaRetirada(resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DA_RETIRADA) }
+        : ehDeCampanhaOuVaga(acao)
+          ? { texto: perguntaDeCampanhaOuVaga(acao, resumo, prazoMin), botoes: botoesDaProposta(id, botoesDeCampanhaOuVaga(acao)) }
         : ehAcaoDoSalao(acao)
           ? { texto: perguntaDoSalao(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DO_SALAO[acao]) }
         : ehAcaoDosAplicativos(acao)
@@ -3124,6 +3141,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDaRetirada(parametros.acao)) {
       if (!this.previsaoDoCaixa) return { feita: false, texto: TEXTOS_DA_RETIRADA.desligado };
       return this.previsaoDoCaixa.executar(p, e);
+    }
+    // Campanhas e vagas (CV5): o que a mensagem mostrou, pelos serviços das telas. A ficha muda porque foi a pessoa que chamou.
+    if (ehDeCampanhaOuVaga(parametros.acao)) {
+      if (!this.campanhasEVagas) return { feita: false, texto: TEXTOS_DE_CAMPANHA_E_VAGA.desligado };
+      return this.campanhasEVagas.executar(p, e);
     }
     // Regras do salão e treino da equipe (ST5): o que a mensagem mostrou, pelo serviço da tela.
     if (ehAcaoDoSalao(parametros.acao)) {

@@ -546,10 +546,11 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
       pedePix: true,
       documentosEnviados: [],
       frenteEmPdf: false,
+      pedeConducao: false,
     });
     await ver(carla.codigo);
     expect((await eventos(carla.admissao)).filter((e) => e.tipo === 'link_aberto').map((e) => e.texto)).toEqual(['Carla abriu o link']);
-    const vencido = { situacao: 'vencido', loja: null, primeiroNome: null, venceEm: null, vinculo: null, pedePix: false, documentosEnviados: [], frenteEmPdf: false };
+    const vencido = { situacao: 'vencido', loja: null, primeiroNome: null, venceEm: null, vinculo: null, pedePix: false, documentosEnviados: [], frenteEmPdf: false, pedeConducao: false };
     for (const outro of [novoCodigo(), 'abc', `${carla.codigo.slice(0, 31)}!`]) expect((await ver(encodeURIComponent(outro))).corpo).toEqual(vencido);
   });
 
@@ -667,6 +668,35 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     expect((await q(`select pis from colaborador_dados_pessoais where colaborador_id = $1`, [carla.colaborador]))[0].pis).toBeNull();
     expect((await ver(carla.codigo)).corpo).toMatchObject({ situacao: 'enviado', documentosEnviados: ['doc_frente', 'doc_verso'] });
     expect(await mandarDoc(carla.codigo, 'doc_verso', jpeg())).toMatchObject({ status: 409, corpo: { code: 'DADOS_JA_ENVIADOS' } });
+  });
+
+  it('a condução, com as vagas em ordem: a página a pede a quem a ficha não diz, e o que chega vai para onde o vale já lê', async () => {
+    const CONDUCAO = { tempo: '30_60', conducoes: 2, gastoCentavos: 1120, volta: 'nao_tem' };
+    const antes = process.env.VAGAS_EM_ORDEM;
+    try {
+      delete process.env.VAGAS_EM_ORDEM;
+      const f = await ficha({ nome: 'Lia Teste da Condução' });
+      const codigo = codigoDo(await contratar(f));
+      expect((await ver(codigo)).corpo.pedeConducao).toBe(false);
+      process.env.VAGAS_EM_ORDEM = '1';
+      expect((await ver(codigo)).corpo.pedeConducao).toBe(true);
+      await q(`update candidato set gasto_dia = 9.50 where id = $1`, [f.id]);
+      expect((await ver(codigo)).corpo.pedeConducao).toBe(false);
+      await q(`update candidato set gasto_dia = null where id = $1`, [f.id]);
+
+      await mandarDoc(codigo, 'doc_frente', jpeg());
+      await mandarDoc(codigo, 'doc_verso', jpeg());
+      const corpo = dados(cpfCom('741852963'), { nomeCivil: 'Lia Teste da Condução', vt: { quer: true, meios: ['ônibus'], conducao: CONDUCAO } });
+      expect((await mandarDados(codigo, corpo)).status).toBe(200);
+      const [c] = await q(`select tempo_ate_loja, conducoes, gasto_dia, volta_noite from candidato where id = $1`, [f.id]);
+      expect({ ...c, gasto_dia: Number(c.gasto_dia) }).toEqual({ tempo_ate_loja: '30_60', conducoes: 2, gasto_dia: 11.2, volta_noite: 'nao_tem' });
+      // O mesmo pedido outra vez é o mesmo; com outra condução, é outro.
+      expect((await mandarDados(codigo, corpo)).status).toBe(200);
+      expect(await mandarDados(codigo, { ...corpo, vt: { ...corpo.vt, conducao: { ...CONDUCAO, conducoes: 3 } } })).toMatchObject({ status: 409, corpo: { code: 'DADOS_JA_ENVIADOS' } });
+    } finally {
+      if (antes === undefined) delete process.env.VAGAS_EM_ORDEM;
+      else process.env.VAGAS_EM_ORDEM = antes;
+    }
   });
 
   // ── A gestão: a lista, a gaveta, o arquivo ──────────────────────────────────────────────────────────────────────

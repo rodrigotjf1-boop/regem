@@ -27,15 +27,16 @@ const PESSOAIS = new Set(['telefone', 'para', 'numero', 'cpf', 'documento']);
 // (19/12/2026): a página do trabalhador (`/publico/trabalhador/<código>` e `/publico/trabalhador/<código>/ofertas/<id>`). Dados da
 // loja (26/12/2026): a página da cópia dos dados da pessoa (`/publico/dados/<endereço>` e `/publico/dados/<endereço>/abrir`).
 // Pacote do contador (27/12/2026): a página do escritório (`/publico/pacote/<endereço>` e o que vem depois dele).
+// Vagas em ordem (31/12/2026): a página em que a pessoa escolhe o horário da entrevista (`/publico/entrevista/<código>`).
 const CODIGO_NO_CAMINHO =
-  /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|publico\/dados|publico\/pacote|rastreio)\/)[^/?#]+/gi;
+  /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|publico\/dados|publico\/pacote|publico\/entrevista|rastreio)\/)[^/?#]+/gi;
 
 // As PÁGINAS da tela abertas por um código no caminho (`frontend/src/app/<x>/[codigo]`): a admissão (`/a/`), o link e o
 // relatório do Mister (`/m/`, `/m/r/`), o PIN (`/p/`), a visualização (`/v/`), o entregador (`/e/`), o acompanhamento do
-// pedido (`/r/`), a página do trabalhador (`/t/`, frente 3), a da cópia dos dados (`/d/`) e a do escritório do contador (`/k/`). A
+// pedido (`/r/`), a página do trabalhador (`/t/`, frente 3), a da cópia dos dados (`/d/`), a do escritório do contador (`/k/`) e a da entrevista (`/h/`). A
 // telemetria do navegador manda o endereço da página: sem isto, quem lê a telemetria abria a página da pessoa (contratação, frente 2).
 // O cardápio (`/c/<token>`) é público e fica. O `m\/r` vem antes do `m`.
-const CODIGO_NA_PAGINA = /^((?:https?:\/\/[^/?#]+)?\/(?:a|m\/r|m|p|v|e|r|t|d|k)\/)[^/?#]+/i;
+const CODIGO_NA_PAGINA = /^((?:https?:\/\/[^/?#]+)?\/(?:a|m\/r|m|p|v|e|r|t|d|k|h)\/)[^/?#]+/i;
 
 /** O endereço de uma PÁGINA da tela pronto para a telemetria: sem o código do caminho, sem o `#…` e com a consulta pela
  *  {@link urlParaLog}. */

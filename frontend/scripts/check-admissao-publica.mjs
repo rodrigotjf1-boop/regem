@@ -18,8 +18,11 @@ const transpilar = (caminho) =>
   ts.transpileModule(readFileSync(caminho, 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } })
     .outputText;
 writeFileSync(join(tmp, 'br.mjs'), transpilar(join(src, 'lib', 'br.ts')));
-const estado = transpilar(join(src, 'components', 'admissao-publica', 'estado-do-formulario.ts')).replace("'@/lib/br'", "'./br.mjs'");
-const soltos = [...estado.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).filter((c) => c !== './br.mjs');
+writeFileSync(join(tmp, 'valor-digitado.mjs'), transpilar(join(src, 'lib', 'valor-digitado.ts')));
+const estado = transpilar(join(src, 'components', 'admissao-publica', 'estado-do-formulario.ts'))
+  .replace("'@/lib/br'", "'./br.mjs'")
+  .replace("'@/lib/valor-digitado'", "'./valor-digitado.mjs'");
+const soltos = [...estado.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).filter((c) => !['./br.mjs', './valor-digitado.mjs'].includes(c));
 if (soltos.length) throw new Error(`check:admissao-publica — estado-do-formulario importa ${soltos.join(', ')}: transpile-o junto e troque o caminho`);
 writeFileSync(join(tmp, 'estado.mjs'), estado);
 
@@ -137,6 +140,37 @@ try {
     assert.deepEqual(E.errosDoPasso('dados', cheio({ vt: 'nao', vtMeios: [] }), ctx), {});
   });
 
+  const COMO_VAI = { vtTempo: '30_60', vtConducoes: '2', vtGasto: '18,40', vtVolta: 'tem' };
+  caso('a condução (CV-14): só quando o servidor pede, e só de quem quer o vale', () => {
+    const pede = { ...ctx, pedeConducao: true };
+    const quatro = ['vt.conducao.conducoes', 'vt.conducao.gastoCentavos', 'vt.conducao.tempo', 'vt.conducao.volta'];
+    assert.deepEqual(E.errosDoPasso('dados', cheio(), ctx), {}, 'sem o pedido do servidor, a página é a de antes');
+    assert.deepEqual(chaves(E.errosDoPasso('dados', cheio(), pede)), quatro);
+    assert.deepEqual(E.errosDoPasso('dados', cheio(COMO_VAI), pede), {});
+    assert.deepEqual(E.errosDoPasso('dados', cheio({ vt: 'nao', vtMeios: [] }), pede), {}, 'quem não quer o vale não responde');
+    for (const gasto of ['', '0', '0,00', '-5', 'dez', '500,01', '12,3,4'])
+      assert.deepEqual(chaves(E.errosDoPasso('dados', cheio({ ...COMO_VAI, vtGasto: gasto }), pede)), ['vt.conducao.gastoCentavos'], `o gasto "${gasto}"`);
+    assert.equal(E.gastoEmCentavos('500'), E.MAIOR_GASTO_DO_DIA);
+    assert.equal(E.gastoEmCentavos('R$ 9,2'), 920);
+    assert.equal(E.passoDoCampo('vt.conducao.gastoCentavos'), 'dados');
+  });
+
+  caso('o corpo leva a condução em centavos e em número, só quando pedida', () => {
+    assert.deepEqual(E.corpoDoEnvio(cheio(COMO_VAI), 'intermitente', true).vt, {
+      quer: true, meios: ['ônibus'], conducao: { tempo: '30_60', conducoes: 2, gastoCentavos: 1840, volta: 'tem' },
+    });
+    assert.deepEqual(E.corpoDoEnvio(cheio(COMO_VAI), 'intermitente').vt, { quer: true, meios: ['ônibus'] });
+    assert.deepEqual(E.corpoDoEnvio(cheio({ ...COMO_VAI, vt: 'nao' }), 'clt_5x2', true).vt, { quer: false, meios: [] });
+    assert.deepEqual(
+      chaves(E.corpoDoEnvio(cheio(COMO_VAI), 'intermitente', true).vt.conducao),
+      listaDoServidor(/soCampos\(v,\s*\[([^\]]*)\],\s*'vt\.conducao'\)/, 'os campos da condução').sort(),
+    );
+    assert.deepEqual(E.TEMPOS_ATE_A_LOJA.map(([v]) => v), listaDoServidor(/export const TEMPOS_ATE_A_LOJA = \[([^\]]*)\] as const/, 'TEMPOS_ATE_A_LOJA'));
+    assert.deepEqual(E.VOLTA_A_NOITE.map(([v]) => v), listaDoServidor(/export const VOLTA_A_NOITE = \[([^\]]*)\] as const/, 'VOLTA_A_NOITE'));
+    assert.deepEqual(E.QUANTAS_CONDUCOES.map(([v]) => Number(v)), [1, 2, 3, 4]);
+    assert.ok(servidor.includes(`export const MAIOR_GASTO_DO_DIA = 50_000`), 'o teto do gasto é o do servidor');
+  });
+
   caso('o documento: a frente sempre; o verso só quando a frente não é PDF', () => {
     assert.match(E.errosDoPasso('documento', cheio(), ctx).documento, /frente/);
     assert.match(E.errosDoPasso('documento', cheio(), { ...ctx, documentos: ['doc_frente'] }).documento, /verso/);
@@ -182,7 +216,7 @@ try {
     const doEndereco = listaDoServidor(/soCampos\(v,\s*\[([^\]]*)\],\s*'endereco'\)/, 'os campos do endereço');
     assert.deepEqual(chaves(intermitente.endereco), [...doEndereco].sort());
     assert.deepEqual(chaves(intermitente.pix), listaDoServidor(/soCampos\(v,\s*\[([^\]]*)\],\s*'pix'\)/, 'os campos do Pix').sort());
-    assert.deepEqual(chaves(intermitente.vt), listaDoServidor(/soCampos\(v,\s*\[([^\]]*)\],\s*'vt'\)/, 'os campos do VT').sort());
+    assert.deepEqual(chaves(E.corpoDoEnvio(cheio(COMO_VAI), 'intermitente', true).vt), listaDoServidor(/soCampos\(v,\s*\[([^\]]*)\],\s*'vt'\)/, 'os campos do VT').sort());
   });
 
   caso('o corpo vai limpo: CPF só números, nome sem espaço sobrando, o Brasil, os números como número', () => {

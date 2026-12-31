@@ -23,6 +23,7 @@ import { destinosDoContrato, ehAvisoDoContrato, type TipoDosContratos } from './
 import { destinosDoSalao, ehAvisoDoSalao, type TipoDoSalao } from './mister-avisos-salao';
 import { DESTINOS_DA_CENTRAL, ehAvisoDaCentral, type TipoDaCentral } from './mister-avisos-da-central';
 import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
+import type { TipoDasVagas } from './mister-avisos-vagas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
@@ -223,7 +224,9 @@ export type TipoDeAviso =
   | TipoDoSalao
   // Uma voz só (PV2c; `mister-avisos-da-central.ts`): os casos da Central de Atendimento. Nascem desligados.
   | TipoDaCentral
-  | TipoDasCampanhas;
+  // Campanhas com teto e vagas em ordem (CV1 e CV5; protótipo `regem-campanhas-e-vagas.html`): só com `CAMPANHAS_COM_TETO` e `VAGAS_EM_ORDEM` ligadas.
+  | TipoDasCampanhas
+  | TipoDasVagas;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -524,6 +527,17 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'O turno oferecido que chega ao último dia de convocar sem ninguém, ou que fica sem a pessoa depois da recusa. Diz o turno, quem disse que pode e o que ainda dá para fazer.',
     padrao: regra(['gerente'], { escalaMin: 120, escalaPara: ['presidente'] }),
+    jaFunciona: true,
+  },
+  // Vagas em ordem (CV5; protótipo `regem-campanhas-e-vagas.html`, "No celular"). Leva o primeiro nome de quem mandou a ficha: só o presidente e o gerente que
+  // vê Candidatos. Comum, ligado de fábrica. A tela só o mostra com `VAGAS_EM_ORDEM` ligada.
+  {
+    tipo: 'vagas_fichas',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Fichas e entrevistas das vagas',
+    descricao:
+      'Quando há ficha esperando resposta em uma vaga aberta, quando a pessoa escolhe o horário da entrevista e quando ela avisa que não pode ir. Os dias sem resposta mudam em Pessoas › Candidatos › Vagas abertas. O Regem não chama, não aprova e não recusa ninguém. O horário escolhido vai ao gerente da loja; ao presidente, só o de quem ele convidou, ou se a loja não tem gerente ligado.',
+    padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
   // C6 do AG0 (`mister-lembretes-do-trabalho.ts`; levantamento do hub, 4.40 e 4.16): só a data, sem dado novo. Nascem
@@ -1248,6 +1262,24 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  {
+    tipo: 'campanha_proposta',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Campanha esperando você',
+    descricao:
+      'Quando o Regem monta uma campanha, ou o gerente pede uma, com o motivo, para quantas pessoas e quanto custa. Uma vez por campanha. Nada sai sem você escrever "enviar" e o número, e pôr o PIN. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'anuncio_verba',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'A verba do anúncio acaba antes',
+    descricao:
+      'Quando a verba de um anúncio pago acaba antes do dia marcado, com quanto custou cada pedido. Os números vêm do Liame. Uma vez por anúncio. Quem muda o anúncio é você, no Liame. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`, "No celular"; CG-12 e CG-13). Texto fixo, sem IA, só
   // ao presidente, e nenhum obrigatório. A tela só os mostra com `CERTIDOES_E_CAIXAS` ligada.
   {
@@ -1450,9 +1482,9 @@ export const botoesDoServidorSemSinal = (): { id: string; titulo: string }[] => 
 /**
  * Frente 1 da contratação: os avisos com o nome de um candidato vão só ao WhatsApp de quem pode ver os candidatos (o presidente,
  * e o gerente com "Candidatos" nas permissões) — nunca à tela da loja, ao KDS, ao Atendimento ou ao suporte da DMS. A frente 3
- * junta o "Turno sem gente": leva o nome de quem disse que pode (o gerente com "Admissões").
+ * junta o "Turno sem gente": leva o nome de quem disse que pode (o gerente com "Admissões"). As vagas em ordem (CV5), o das fichas e entrevistas.
  */
-export const TIPOS_DE_CANDIDATO: TipoDeAviso[] = ['pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_sem_gente'];
+export const TIPOS_DE_CANDIDATO: TipoDeAviso[] = ['pre_entrevista_concluida', 'candidato_quer_pessoa', 'turno_sem_gente', 'vagas_fichas'];
 export const DESTINOS_DE_CANDIDATO: Destino[] = ['presidente', 'gerente'];
 export const ehAvisoDeCandidato = (t: unknown): boolean => TIPOS_DE_CANDIDATO.includes(t as TipoDeAviso);
 
@@ -3064,6 +3096,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   pre_entrevista_concluida: '📝',
   candidato_quer_pessoa: '🙋',
   turno_em_aberto_repete: '📅',
+  // Vagas em ordem e campanhas (CV5). O teto que chegou e a verba que acaba são alerta (⚠️).
+  vagas_fichas: '📝',
+  campanha_proposta: '📣',
   // C6 do AG0: os dois lembretes do trabalho.
   det_semanal: '📬',
   consignado_do_mes: '📅',

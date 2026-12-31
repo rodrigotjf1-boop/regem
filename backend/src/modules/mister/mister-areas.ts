@@ -140,12 +140,16 @@ const DO_AVISO: Record<string, Area> = {
   // Contratos da loja (CX5): o do gerente fica com os papéis da loja, que ele vê.
   aluguel_prazo: 'Jurídico',
   contrato_data: 'Licenças e vistorias',
+  // Campanhas com teto e vagas em ordem (CV5).
   salao_show: 'Salão e direitos do cliente',
   salao_cobrancas: 'Salão e direitos do cliente',
   salao_som: 'Salão e direitos do cliente',
   salao_curso: 'Pessoas',
   aula_esperando: 'Pessoas',
   campanhas_teto: 'Marketing',
+  campanha_proposta: 'Marketing',
+  anuncio_verba: 'Marketing',
+  vagas_fichas: 'Pessoas',
   obrigacao_decimo: 'Financeiro',
   // Certidões e caixas do governo (G3): a caixa da Justiça e o Diário são do jurídico; o resto, da contabilidade.
   governo_certidao: 'Contabilidade',
@@ -269,6 +273,11 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   mandar_recado_do_contrato: 'Licenças e vistorias',
   // A mensagem à clínica, que a pessoa confere antes de mandar.
   marcar_exame_na_clinica: 'Pessoas',
+  // Campanhas com teto e vagas em ordem (CV5).
+  mandar_campanha: 'Marketing',
+  escrever_campanha: 'Marketing',
+  convidar_para_entrevista: 'Pessoas',
+  usar_texto_da_vaga: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.
   mandar_ao_fornecedor: 'Compras',
   // A pergunta sobre o vale (LP5), que a pessoa também confere antes.

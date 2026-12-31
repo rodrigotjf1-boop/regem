@@ -4756,6 +4756,11 @@ const SO_NUVEM = new Set([
   'campanha_gasto',
   'campanha_proposta',
   'campanha_pin',
+  // As vagas em ordem (mig 664, @cloud-only): a vaga aberta, o convite para a entrevista, os horários e os ajustes. As fichas moram na nuvem.
+  'vaga_aberta',
+  'entrevista_convite',
+  'entrevista_horario',
+  'vaga_ajuste',
   // Os contratos da loja (mig 660, @cloud-only): o contrato, o reajuste, as quedas da internet, os recados, a pasta do advogado, a história, os
   // ajustes e o teto do PIN. É uma parte de Vencimentos, e o recado e a pasta saem pela nuvem.
   'contrato_loja',

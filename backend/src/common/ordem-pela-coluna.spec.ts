@@ -30,6 +30,51 @@ export function ordensPelaSaida(consulta: string): string[] {
   return ruins;
 }
 
+/**
+ * Os pedaços de consulta que o arquivo guarda fora dela: a constante com as colunas (`const LINHA = sql`…``) e o ajudante da data-hora
+ * (`const iso = (c) => sql.raw(`to_char(…)`)`). Sem abri-los, a guarda não via a ordem pela saída de nenhum dos dois (ERR-2147).
+ */
+function pedacosDe(fonte: ts.SourceFile): Map<string, ts.Node> {
+  const pedacos = new Map<string, ts.Node>();
+  const primeiroModelo = (no: ts.Node): ts.Node | undefined =>
+    ts.isNoSubstitutionTemplateLiteral(no) || ts.isTemplateExpression(no) ? no : ts.forEachChild(no, primeiroModelo);
+  const visitar = (no: ts.Node): void => {
+    const nome = ts.isVariableDeclaration(no) && ts.isIdentifier(no.name) && no.initializer ? no.name.text : ts.isFunctionDeclaration(no) ? no.name?.text : undefined;
+    // Só o que é um pedaço: a constante e o ajudante curtos, e não o serviço inteiro que por acaso tem um modelo dentro.
+    if (nome && no.getText().length < 3000 && /to_char\(|\$\{/i.test(no.getText())) {
+      const modelo = primeiroModelo(no);
+      if (modelo) pedacos.set(nome, modelo);
+    }
+    ts.forEachChild(no, visitar);
+  };
+  visitar(fonte);
+  return pedacos;
+}
+
+/** O texto da consulta com os pedaços abertos no lugar em que entram. */
+function porExtenso(modelo: ts.Node, pedacos: Map<string, ts.Node>, fundo = 0): string {
+  if (!ts.isTemplateExpression(modelo)) return ts.isNoSubstitutionTemplateLiteral(modelo) ? modelo.text : modelo.getText();
+  return modelo.templateSpans.reduce((texto, parte) => {
+    const e = parte.expression;
+    const nome = ts.isIdentifier(e) ? e.text : ts.isCallExpression(e) && ts.isIdentifier(e.expression) ? e.expression.text : null;
+    const dentro = ts.isTaggedTemplateExpression(e) ? e.template : nome ? pedacos.get(nome) : undefined;
+    return `${texto}${dentro && dentro !== modelo && fundo < 4 ? porExtenso(dentro, pedacos, fundo + 1) : 'x'}${parte.literal.text}`;
+  }, modelo.head.text);
+}
+
+/** As ordens pela saída de cada consulta escrita no arquivo. */
+export function ordensDoArquivo(nome: string, texto: string): string[] {
+  const fonte = ts.createSourceFile(nome, texto, ts.ScriptTarget.Latest, true);
+  const pedacos = pedacosDe(fonte);
+  const achados: string[] = [];
+  const visitar = (no: ts.Node): void => {
+    if (ts.isNoSubstitutionTemplateLiteral(no) || ts.isTemplateExpression(no)) achados.push(...ordensPelaSaida(no.getText()), ...ordensPelaSaida(porExtenso(no, pedacos)));
+    ts.forEachChild(no, visitar);
+  };
+  visitar(fonte);
+  return [...new Set(achados)];
+}
+
 const arquivos = (d: string): string[] =>
   readdirSync(d).flatMap((n) => {
     const p = join(d, n);
@@ -44,13 +89,7 @@ describe('a ordem vai pela coluna da tabela, nunca pela data-hora já arredondad
       const texto = readFileSync(p, 'utf8');
       if (!/to_char\(/i.test(texto) || !/order\s+by/i.test(texto)) continue;
       olhados++;
-      const visitar = (no: ts.Node): void => {
-        if (ts.isNoSubstitutionTemplateLiteral(no) || ts.isTemplateExpression(no)) {
-          for (const nome of ordensPelaSaida(no.getText())) achados.push(`${relative(SRC, p).replace(/\\/g, '/')} · ${nome}`);
-        }
-        ts.forEachChild(no, visitar);
-      };
-      visitar(ts.createSourceFile(p, texto, ts.ScriptTarget.Latest, true));
+      for (const nome of ordensDoArquivo(p, texto)) achados.push(`${relative(SRC, p).replace(/\\/g, '/')} · ${nome}`);
     }
     expect(olhados).toBeGreaterThan(20);
     expect([...new Set(achados)].filter((a) => !PODE[a])).toEqual([]);
@@ -66,5 +105,14 @@ describe('a ordem vai pela coluna da tabela, nunca pela data-hora já arredondad
     expect(ordensPelaSaida(`select ${iso} as saiu_em from t order by criado_em desc`)).toEqual([]);
     expect(ordensPelaSaida(`select ${iso.replace('SS', 'SS.US')} as criado_em from t order by criado_em desc`)).toEqual([]);
     expect(ordensPelaSaida(`select to_char(dia, 'YYYY-MM-DD') as dia from t order by dia`)).toEqual([]);
+  });
+
+  it('enxerga a coluna que vem do ajudante ou da constante, também dentro do `union`', () => {
+    const iso = "const iso = (c: string) => sql.raw(`to_char(${c} at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')`);\n";
+    const arquivo = (consulta: string, antes = iso): string[] => ordensDoArquivo('x.ts', `${antes}const r = db.execute(sql\`${consulta}\`);`);
+    expect(arquivo("select * from (select id, ${iso('v.em')} as em from v union all select id, ${iso('g.em')} from g) x order by em desc, id limit ${N}")).toEqual(['em']);
+    expect(arquivo("select ${LINHA} from t order by criado_em desc limit 1", `${iso}const LINHA = sql\`id::text as id, \${iso('criado_em')} as criado_em\`;\n`)).toEqual(['criado_em']);
+    expect(arquivo("select * from (select id, ${iso('v.em')} as em, v.em as ordem from v) x order by x.ordem desc, x.id")).toEqual([]);
+    expect(arquivo("select ${iso('t.em')} as em from t order by em", iso.replace('SS', 'SS.US'))).toEqual([]);
   });
 });

@@ -120,6 +120,14 @@ export function provaDasRespostas(url: () => string): void {
       await enviar('queda', 'anotarQueda', { id: randomUUID(), dia: '2027-01-25', das: '18:00', ate: '18:40' }, { id: de.internet, quem: l.paulo });
       const { quedas } = await contrato('internet com mais uma queda', de.internet);
       await ler('queda · tirar', 'tirarQueda', { id: de.internet, params: { quedaId: quedas[quedas.length - 1].id } });
+      // A queda que o servidor da loja mediu: a janela já a traz. Anotada e tirada, ela não volta, e o resto do roteiro segue como estava.
+      await insere(l.pool, 'lucro_internet_queda', {
+        id: randomUUID(), tenant_id: l.T, unidade_id: l.NORTE, caiu_em: '2027-01-18T22:10:20Z', voltou_em: '2027-01-18T23:02:00Z', conclusao: 'internet',
+      });
+      const { vistas } = await contrato('internet com queda vista', de.internet);
+      await enviar('queda · a vista', 'anotarQueda', vistas[0], { id: de.internet, quem: l.paulo });
+      await contrato('internet com a vista anotada', de.internet);
+      await l.rota('tirarQueda', l.paulo, { id: de.internet, params: { quedaId: vistas[0].id } });
       await ler('papel · guardar', 'papel', { id: de.freezer, file: umPapel() });
       await enviar('encerrar', 'encerrar', { versao: 3 }, { id: de.freezer });
       await contrato('freezer encerrado', de.freezer);

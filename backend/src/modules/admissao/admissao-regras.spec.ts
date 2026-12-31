@@ -379,6 +379,21 @@ describe('admissão · os dados do link (V158: só os campos da página, cada um
     expect(campoDosDados(corpoValido({ termoImagem: undefined }))).toBe('termoImagem');
     expect(campoDosDados(corpoValido({ termoImagem: 'sim' }))).toBe('termoImagem');
   });
+
+  it('a condução de quem quer o vale: as quatro respostas, cada uma da lista dela; quem não quer não a leva', () => {
+    const CONDUCAO = { tempo: '30_60', conducoes: 2, gastoCentavos: 1120, volta: 'tem' };
+    const vt = (conducao: unknown, quer = true) => corpoValido({ vt: { quer, meios: quer ? ['ônibus'] : [], conducao } });
+    expect(dadosDoLink(vt(CONDUCAO), 'intermitente', HOJE).vt).toEqual({ quer: true, meios: ['ônibus'], conducao: CONDUCAO });
+    expect(dadosDoLink(vt(CONDUCAO, false), 'intermitente', HOJE).vt).toEqual({ quer: false, meios: [] });
+    // Sem ela, o envio segue: a loja completa em Pessoas › Contratação › Vale-transporte.
+    for (const nada of [undefined, null]) expect(dadosDoLink(vt(nada), 'intermitente', HOJE).vt).toEqual({ quer: true, meios: ['ônibus'] });
+    const errados: [string, unknown][] = [
+      ['tempo', 'uma hora'], ['tempo', undefined], ['conducoes', 0], ['conducoes', 5], ['conducoes', '2'], ['conducoes', 1.5], ['gastoCentavos', 0], ['gastoCentavos', -10], ['gastoCentavos', 50_001],
+      ['gastoCentavos', 11.2], ['gastoCentavos', 'R$ 10'], ['volta', true], ['bairro', 'Centro'],
+    ];
+    for (const [campo, valor] of errados) expect(campoDosDados(vt({ ...CONDUCAO, [campo]: valor }))).toBe(`vt.conducao.${campo}`);
+    expect(campoDosDados(vt('de ônibus'))).toBe('vt.conducao');
+  });
 });
 
 describe('admissão · o "Contratar" (o corpo, quem pode e a prévia)', () => {
@@ -544,7 +559,7 @@ describe('admissão · o "Contratar" (o corpo, quem pode e a prévia)', () => {
 
 describe('admissão · a página pública', () => {
   it('a resposta de "vencido" não diz nada da pessoa', () => {
-    expect(paginaVencida()).toEqual({ situacao: 'vencido', loja: null, primeiroNome: null, venceEm: null, vinculo: null, pedePix: false, documentosEnviados: [], frenteEmPdf: false });
+    expect(paginaVencida()).toEqual({ situacao: 'vencido', loja: null, primeiroNome: null, venceEm: null, vinculo: null, pedePix: false, documentosEnviados: [], frenteEmPdf: false, pedeConducao: false });
   });
 
   it('o texto do histórico quando os dados chegam', () => {

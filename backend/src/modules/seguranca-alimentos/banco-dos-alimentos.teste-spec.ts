@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { AuthUser } from '../../auth/auth-user';
 import { sinal, type CodigoDoSinal } from '../../common/triagem';
 import { BancoDaSaude } from '../saude-trabalho/banco-da-saude.teste-spec';
@@ -47,6 +49,11 @@ export class BancoDosAlimentos extends BancoDaSaude {
 
   override async montar(): Promise<void> {
     await super.montar();
+    // A fila do iFood pelo Orzuni (370) é só da nuvem, e o banco das provas é o de uma loja: sem a tabela aqui, estas provas só passavam quando a de
+    // outra área já a tinha criado no banco dividido. Só a tabela: os gatilhos dela valeriam para todas as provas.
+    const fila = readFileSync(join(__dirname, '../../../../database/migrations/370_orzuni_envio.sql'), 'utf8').match(/^create table if not exists orzuni_envio \([\s\S]*?^\);/m);
+    if (!fila) throw new Error('não achei a tabela orzuni_envio na 370');
+    await this.q(fila[0]);
     for (const nome of ['375_gestor_whatsapp', '519_atendente_turno', '538_triagem_aviso_por_nivel', '605_vencimento_regra_cidade', DESTA_FRENTE]) await this.aplicar(nome);
     const r = await this.aplicar(DESTA_FRENTE);
     this.conferenciaDosAlimentos = (Array.isArray(r) ? r[r.length - 1] : r).rows;

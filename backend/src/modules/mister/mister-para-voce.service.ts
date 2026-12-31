@@ -62,7 +62,9 @@ import { cozinhaPodeIrA, ehAvisoDaCozinha, prazoNaCozinha, seNinguemResponderNaC
 import { caixaPodeIrA, ehAvisoDoCaixa, prazoDoAvisoDoCaixa, semRespostaDoCaixa } from './mister-avisos-caixa';
 import { contratoPodeIrA, ehAvisoDoContrato, prazoDoAvisoDoContrato, semRespostaDoContrato } from './mister-avisos-contratos';
 import { ehAvisoDoSalao, prazoDoAvisoDoSalao, salaoPodeIrA, semRespostaDoSalao } from './mister-avisos-salao';
-import { campanhasPodeIrA, semRespostaDasCampanhas } from './mister-avisos-campanhas';
+import { campanhasPodeIrA, prazoDasCampanhas, semRespostaDasCampanhas } from './mister-avisos-campanhas';
+import { prazoDasVagas, semRespostaDasVagas, vagasPodeIrA } from './mister-avisos-vagas';
+import { soDaConversaNasCampanhasEVagas } from './mister-toques-campanhas-vagas';
 import { ehAvisoDaManutencaoNaNuvem, manutencaoPodeIrA, semRespostaNaManutencao } from './mister-avisos-manutencao-nuvem';
 import { manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { botoesDasCompras, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, leitorDoEscopo, prazoDasCompras, semRespostaNasCompras } from './mister-avisos-compras';
@@ -369,6 +371,8 @@ export class MisterParaVoceService {
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
     // Agenda de obrigações (O3): o imposto da empresa é só do presidente.
     if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel)) return false;
+    // Vagas em ordem (CV5): o presidente e o gerente que vê Candidatos (a permissão se confere acima).
+    if (!vagasPodeIrA(a, e.nivel)) return false;
     // Contratos da loja (CX5): ao gerente, só o que ele abre na tela.
     if (!contratoPodeIrA(a, e.nivel)) return false;
     // Regras do salão e treino da equipe (ST5): ao gerente, só com a tela no perfil.
@@ -405,7 +409,7 @@ export class MisterParaVoceService {
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
     // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
-    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNosAplicativos(id) || soDaConversaNaReputacao(id) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id) || soDaConversaNaSaude(id) || soDaConversaNoPacote(id) || soDaConversaNasTaxas(id);
+    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNosAplicativos(id) || soDaConversaNaReputacao(id) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id) || soDaConversaNaSaude(id) || soDaConversaNoPacote(id) || soDaConversaNasTaxas(id) || soDaConversaNasCampanhasEVagas(id);
     const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel, e.colaboradorId).filter((b) => !soNaConversa(b.id));
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
@@ -493,7 +497,7 @@ export class MisterParaVoceService {
     // Contas a pagar (C3), agenda de obrigações (O3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
       semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || seNinguemResponderDaAgenda(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) ||
-      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDoSalao(a) || semRespostaDasCampanhas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
+      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDoSalao(a) || semRespostaDasCampanhas(a) || semRespostaDasVagas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
     );
   }
 
@@ -652,17 +656,17 @@ export class MisterParaVoceService {
       return linhas(
         await this.db.execute(sql`
           select * from (
-            select v.id::text as id, 'regra' as tipo, r.titulo as rotulo, null::text as alvo, null::text as estado, ${iso('v.criado_em')} as em
+            select v.id::text as id, 'regra' as tipo, r.titulo as rotulo, null::text as alvo, null::text as estado, ${iso('v.criado_em')} as em, v.criado_em as ordem
               from mister_regra_envio v
               join mister_regra r on r.id = v.regra_id and r.tenant_id = v.tenant_id
              where v.tenant_id = ${e.tenantId}::uuid and v.colaborador_id = ${e.colaboradorId}::uuid and v.resultado = ${GUARDADO_COM_O_MISTER_PARADO}
                and v.criado_em > clock_timestamp() - make_interval(days => ${DIAS}::int)
             union all
-            select g.id::text, g.tipo, g.rotulo, g.alvo, g.estado, ${iso('coalesce(g.avisado_em, g.quando)')}
+            select g.id::text, g.tipo, g.rotulo, g.alvo, g.estado, ${iso('coalesce(g.avisado_em, g.quando)')}, coalesce(g.avisado_em, g.quando)
               from mister_vigia g
              where g.tenant_id = ${e.tenantId}::uuid and g.colaborador_id = ${e.colaboradorId}::uuid and g.resultado = ${GUARDADO_COM_O_MISTER_PARADO}
                and g.quando > clock_timestamp() - make_interval(days => ${DIAS}::int)
-          ) x order by em desc, id limit ${POR_FONTE}`),
+          ) x order by x.ordem desc, x.id limit ${POR_FONTE}`),
       );
     } catch (err: any) {
       if (semTabela(err)) return [];
@@ -1030,7 +1034,7 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDoContrato(a.tipo)) return prazoDoAvisoDoContrato(a);
   if (ehAvisoDoSalao(a.tipo)) return prazoDoAvisoDoSalao(a);
   if (ehAvisoDaCozinha(a.tipo)) return prazoNaCozinha(a);
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a) ?? prazoDoPacote(a) ?? prazoDasTaxas(a) ?? prazoDosAplicativos(a) ?? prazoDaReputacao(a));
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a) ?? prazoDoPacote(a) ?? prazoDasTaxas(a) ?? prazoDosAplicativos(a) ?? prazoDasCampanhas(a) ?? prazoDasVagas(a) ?? prazoDaReputacao(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */

@@ -374,6 +374,15 @@ describe('vagas · pequenas regras', () => {
     expect(perguntaOndeParou({ nome: 'C', adaptacao: 'Nada.' })).toBe(16);
     expect(PERGUNTAS_DA_PRE).toBe(16);
   });
+
+  it('sem as cinco da condução (vagas em ordem), a conta é de 11', () => {
+    expect(perguntaOndeParou({}, true)).toBe(1);
+    expect(perguntaOndeParou({ nome: 'C', maior_de_18: false }, true)).toBe(8);
+    // Quem parou no meio da condução, antes de a loja ligar: a próxima é a carteira de trabalho.
+    expect(perguntaOndeParou({ nome: 'C', tipo_vaga: 'horista' }, true)).toBe(9);
+    expect(perguntaOndeParou({ nome: 'C', tipo_vaga: 'horista', bairro: 'Centro', tempo_ate_loja: '15_30' }, true)).toBe(9);
+    expect(perguntaOndeParou({ nome: 'C', adaptacao: 'Nada.' }, true)).toBe(11);
+  });
 });
 
 describe('vagas · F2, a distância até a loja', () => {

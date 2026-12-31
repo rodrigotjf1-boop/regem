@@ -10,6 +10,7 @@ import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 import { comprasProntasLigada } from '../../common/compras-prontas';
 import { avaliacoesComResposta } from '../../common/avaliacoes-com-resposta';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
+import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alimentos';
 import { regrasDoSalaoDisponivel } from '../../common/regras-do-salao';
 import { treinoDaEquipeDisponivel } from '../../common/treino-da-equipe';
@@ -236,6 +237,8 @@ export class ModuloService {
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'delivery')) && avaliacoesComResposta()) out.avaliacoes_com_resposta = true;
     // As campanhas com teto (mig 650): com ela, Delivery › Marketing ganha as abas "Propostas" e "Resultados".
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'delivery')) && campanhasComTeto()) out.campanhas_com_teto = true;
+    // As vagas em ordem (mig 664): com ela, Pessoas › Candidatos abre na vaga aberta, com a ordem das fichas e os horários de entrevista.
+    if (['presidente', 'gerente'].includes(user.categoria) && podeAcessar(user.permissoes, 'candidatos') && vagasEmOrdem()) out.vagas_em_ordem = true;
     // O pacote do contador (mig 631) é uma aba de Contas a pagar, e o gerente de fábrica não tem a permissão "financeiro", que mostra esse
     // item: o que falta da loja dele ganha um item próprio. Quem chega por Contas a pagar não precisa de dois.
     if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && pacoteDisponivel()) out.pacote_contador = true;

@@ -14,6 +14,9 @@ import { ACOES_DA_COZINHA } from './mister-acoes-cozinha';
 import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa, instrucoesDaConversa } from './mister-agente.regras';
 import { FERRAMENTAS_DAS_COMPRAS, REGRA_DAS_COMPRAS, REGRA_DO_DESTILADO } from './mister-compras-ferramentas';
 import { FERRAMENTAS_DOS_CONTRATOS, REGRA_DOS_CONTRATOS } from './mister-contratos-ferramentas';
+import { ACOES_DAS_CAMPANHAS, ACOES_DAS_VAGAS } from './mister-acoes-campanhas-vagas';
+import { CAMPOS_DAS_CAMPANHAS, FERRAMENTAS_DAS_CAMPANHAS, REGRA_DAS_CAMPANHAS } from './mister-campanhas-ferramentas';
+import { CAMPOS_DAS_VAGAS, FERRAMENTA_DAS_VAGAS, REGRA_DAS_VAGAS } from './mister-vagas-ferramentas';
 import { CAMPOS_DA_COZINHA, FERRAMENTA_DA_COZINHA, REGRA_DA_COZINHA } from './mister-cozinha-ferramentas';
 import { CAMPOS_DA_FISCALIZACAO, FERRAMENTA_DA_FISCALIZACAO, REGRA_DA_FISCALIZACAO } from './mister-fiscalizacao-ferramentas';
 import { CAMPOS_DO_GOVERNO, FERRAMENTA_DO_GOVERNO, REGRA_DO_GOVERNO } from './mister-governo-ferramentas';
@@ -117,13 +120,13 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`, com as compras e os fornecedores, que só vão com `COMPRAS_PRONTAS=1`, e com a regra da bebida destilada, que vai sempre; e em 29/12/2026, com a manutenção da loja, que também vai sempre, com a segurança dos alimentos, que só vai com `SEGURANCA_DOS_ALIMENTOS=1`, e com a saúde e segurança do trabalho, que só vai com `SAUDE_E_SEGURANCA=1`; e em 30/12/2026, com a fiscalização, que só vai com `FISCALIZACAO=1`; e em 30/12/2026, com o pacote do contador, que só vai com `PACOTE_DO_CONTADOR=1`; e em 31/12/2026, com o lucro de cada prato, as taxas e as contas de consumo, que só vão com `LUCRO_DO_PRATO=1`; e em 30/12/2026, com as lojas nos aplicativos, que só vão com `LOJAS_NOS_APLICATIVOS=1`, e com o quadro das áreas da loja, que vai sempre; e em 31/12/2026, com as avaliações com resposta e quem teve problema, que só vão com `AVALIACOES_COM_RESPOSTA=1`; e em 31/12/2026, com os contratos da loja, que só vão com `CONTRATOS_DA_LOJA=1`, e com o caixa dos próximos dias, que só vai com `CAIXA_90_DIAS=1`; e em 31/12/2026, com o salão, que só vai com `REGRAS_DO_SALAO=1`, e com as aulas da equipe, que só vão com `TREINO_DA_EQUIPE=1`). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`; em 28/12/2026, com os dados e as câmeras da loja, que vão sempre, com os prazos das pessoas e a gorjeta do mês, que só vão com `PRAZOS_DAS_PESSOAS=1`, com as compras e os fornecedores, que só vão com `COMPRAS_PRONTAS=1`, e com a regra da bebida destilada, que vai sempre; e em 29/12/2026, com a manutenção da loja, que também vai sempre, com a segurança dos alimentos, que só vai com `SEGURANCA_DOS_ALIMENTOS=1`, e com a saúde e segurança do trabalho, que só vai com `SAUDE_E_SEGURANCA=1`; e em 30/12/2026, com a fiscalização, que só vai com `FISCALIZACAO=1`; e em 30/12/2026, com o pacote do contador, que só vai com `PACOTE_DO_CONTADOR=1`; e em 31/12/2026, com o lucro de cada prato, as taxas e as contas de consumo, que só vão com `LUCRO_DO_PRATO=1`; e em 30/12/2026, com as lojas nos aplicativos, que só vão com `LOJAS_NOS_APLICATIVOS=1`, e com o quadro das áreas da loja, que vai sempre; e em 31/12/2026, com as avaliações com resposta e quem teve problema, que só vão com `AVALIACOES_COM_RESPOSTA=1`; e em 31/12/2026, com os contratos da loja, que só vão com `CONTRATOS_DA_LOJA=1`, e com o caixa dos próximos dias, que só vai com `CAIXA_90_DIAS=1`; e em 31/12/2026, com o salão, que só vai com `REGRAS_DO_SALAO=1`, e com as aulas da equipe, que só vão com `TREINO_DA_EQUIPE=1`, e com as campanhas com teto, que só vão com `CAMPANHAS_COM_TETO=1`, e as vagas em ordem, que só vão com `VAGAS_EM_ORDEM=1`). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 89_295,
-  letrasDasFerramentas: 189_179,
-  ferramentas: 99,
+  letrasDasInstrucoes: 92_881,
+  letrasDasFerramentas: 193_391,
+  ferramentas: 102,
   ferramentasDaConversa: 60,
 };
 
@@ -512,6 +515,42 @@ describe('o retrato do pedido do Mister', () => {
     } finally {
       if (antes === undefined) delete process.env.CAIXA_90_DIAS;
       else process.env.CAIXA_90_DIAS = antes;
+    }
+  });
+
+  it.each([
+    {
+      chave: 'CAMPANHAS_COM_TETO', nome: 'as campanhas com teto', regra: REGRA_DAS_CAMPANHAS, consultas: FERRAMENTAS_DAS_CAMPANHAS as readonly string[],
+      acoes: ACOES_DAS_CAMPANHAS as readonly string[], campos: Object.keys(CAMPOS_DAS_CAMPANHAS), soDelas: ['sobreCampanhas', 'qualCampanha', 'Marketing › Propostas'],
+    },
+    {
+      chave: 'VAGAS_EM_ORDEM', nome: 'as vagas em ordem', regra: REGRA_DAS_VAGAS, consultas: [FERRAMENTA_DAS_VAGAS] as readonly string[],
+      acoes: ACOES_DAS_VAGAS as readonly string[], campos: Object.keys(CAMPOS_DAS_VAGAS), soDelas: ['qualVaga', 'qualFicha', 'Vagas abertas'],
+    },
+  ])('com $nome desligadas, o pedido é letra por letra o de antes; ligadas, entram a regra, as consultas e as ações (CV5)', (x) => {
+    const antes = process.env[x.chave];
+    const DELAS = [...x.consultas, ...x.acoes, ...x.campos, ...x.soDelas, JSON.stringify(x.regra).slice(1, -1)];
+    const oQueVai = () => JSON.stringify(instrucoesDaConversa()) + JSON.stringify(ferramentasDaConversa());
+    try {
+      delete process.env[x.chave];
+      expect(DELAS.filter((n) => oQueVai().includes(n))).toEqual([]);
+      const sem = { regras: instrucoesDaConversa(), ferramentas: ferramentasDaConversa() };
+      process.env[x.chave] = '1';
+      expect(DELAS.filter((n) => !oQueVai().includes(n))).toEqual([]);
+      expect(instrucoesDaConversa().replace(x.regra, '')).toBe(sem.regras);
+      const semElas = ferramentasDaConversa()
+        .filter((f) => !x.consultas.includes(f.name))
+        .map((f) => {
+          if (f.name !== 'propor_acao') return f;
+          const { acao, ...outros } = f.input_schema.properties as Record<string, any>;
+          for (const k of x.campos) delete outros[k];
+          return { ...f, input_schema: { ...f.input_schema, properties: { acao: { ...acao, enum: acao.enum.filter((a: string) => !x.acoes.includes(a)) }, ...outros } } };
+        });
+      expect(semElas).toEqual(sem.ferramentas);
+      noServidorDaLoja(() => expect(DELAS.filter((n) => oQueVai().includes(n))).toEqual([]));
+    } finally {
+      if (antes === undefined) delete process.env[x.chave];
+      else process.env[x.chave] = antes;
     }
   });
 

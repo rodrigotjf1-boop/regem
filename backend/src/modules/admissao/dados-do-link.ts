@@ -57,6 +57,17 @@ export interface Dependente {
   incapaz: boolean;
   descricao?: string;
 }
+/** A condução de quem quer o vale (com as vagas em ordem, a pré-entrevista não pergunta mais): vai para as colunas da ficha que o vale já lê. */
+export interface ConducaoDoLink {
+  tempo: string;
+  conducoes: number;
+  gastoCentavos: number;
+  volta: string;
+}
+export const TEMPOS_ATE_A_LOJA = ['ate_15', '15_30', '30_60', 'mais_60'] as const;
+export const VOLTA_A_NOITE = ['tem', 'nao_tem', 'nao_sei'] as const;
+/** O mais que uma pessoa gasta num dia para ir e voltar, em centavos: acima disso é erro de digitação. */
+export const MAIOR_GASTO_DO_DIA = 50_000;
 export interface DadosDoLink {
   cpf: string;
   /** O PIS (11 dígitos) — `null` quando a pessoa não informou; obrigatório só com o relógio REP-C da Portaria 1.510. */
@@ -75,7 +86,7 @@ export interface DadosDoLink {
   deficiencia: Deficiencia | Record<string, never>;
   dependentes: Dependente[];
   pix: { tipo: 'celular' | 'cpf' | 'email' | 'aleatoria'; chave: string } | null;
-  vt: { quer: boolean; meios: string[] };
+  vt: { quer: boolean; meios: string[]; conducao?: ConducaoDoLink };
   termoImagem: boolean;
 }
 
@@ -247,16 +258,30 @@ function dependentes(v: unknown, hoje: string): Dependente[] {
   });
 }
 
+function conducao(v: unknown): ConducaoDoLink | null {
+  if (v === undefined || v === null) return null;
+  if (!ehObjeto(v)) throw recusa('vt.conducao', 'Responda como você vai até a loja.');
+  soCampos(v, ['tempo', 'conducoes', 'gastoCentavos', 'volta'], 'vt.conducao');
+  if (!(TEMPOS_ATE_A_LOJA as readonly unknown[]).includes(v.tempo)) throw recusa('vt.conducao.tempo', 'Escolha quanto tempo leva até a loja.');
+  if (typeof v.conducoes !== 'number' || !Number.isInteger(v.conducoes) || v.conducoes < 1 || v.conducoes > 4)
+    throw recusa('vt.conducao.conducoes', 'Escolha quantas conduções você pega.');
+  if (typeof v.gastoCentavos !== 'number' || !Number.isInteger(v.gastoCentavos) || v.gastoCentavos < 1 || v.gastoCentavos > MAIOR_GASTO_DO_DIA)
+    throw recusa('vt.conducao.gastoCentavos', 'Diga quanto você gasta por dia para ir e voltar, até R$\u00a0500,00.');
+  if (!(VOLTA_A_NOITE as readonly unknown[]).includes(v.volta)) throw recusa('vt.conducao.volta', 'Responda se tem transporte na volta, à noite.');
+  return { tempo: v.tempo, conducoes: v.conducoes, gastoCentavos: v.gastoCentavos, volta: v.volta };
+}
+
 function vt(v: unknown): DadosDoLink['vt'] {
   if (!ehObjeto(v)) throw recusa('vt', 'Responda se quer o vale-transporte.');
-  soCampos(v, ['quer', 'meios'], 'vt');
+  soCampos(v, ['quer', 'meios', 'conducao'], 'vt');
   const quer = booleano(v.quer, 'vt.quer', 'se quer o vale-transporte');
   const meios = v.meios === undefined || v.meios === null ? [] : v.meios;
   if (!Array.isArray(meios) || meios.some((m) => !(MEIOS_DO_VT as readonly string[]).includes(m)))
     throw recusa('vt.meios', 'Escolha os meios da lista.');
   const unicos = [...new Set(meios as string[])];
   if (quer && !unicos.length) throw recusa('vt.meios', 'Marque o ônibus, o metrô ou o meio que você usa.');
-  return { quer, meios: quer ? unicos : [] };
+  const comoVai = conducao(v.conducao);
+  return { quer, meios: quer ? unicos : [], ...(quer && comoVai ? { conducao: comoVai } : {}) };
 }
 
 /**

@@ -183,6 +183,12 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     if (antesDoFiscal === undefined) delete process.env.FISCALIZACAO;
     else process.env.FISCALIZACAO = antesDoFiscal;
   });
+  const antesDasCampanhas = [process.env.CAMPANHAS_COM_TETO, process.env.VAGAS_EM_ORDEM] as const;
+  afterEach(() => {
+    for (const [i, chave] of (['CAMPANHAS_COM_TETO', 'VAGAS_EM_ORDEM'] as const).entries())
+      if (antesDasCampanhas[i] === undefined) delete process.env[chave];
+      else process.env[chave] = antesDasCampanhas[i];
+  });
   const antesDoCaixa = [process.env.CONTRATOS_DA_LOJA, process.env.CAIXA_90_DIAS] as const;
   afterEach(() => {
     for (const [i, chave] of (['CONTRATOS_DA_LOJA', 'CAIXA_90_DIAS'] as const).entries())
@@ -274,6 +280,8 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.SEGURANCA_DOS_ALIMENTOS = '1';
     process.env.CONTRATOS_DA_LOJA = '1';
     process.env.CAIXA_90_DIAS = '1';
+    process.env.CAMPANHAS_COM_TETO = '1';
+    process.env.VAGAS_EM_ORDEM = '1';
     process.env.REGRAS_DO_SALAO = '1';
     process.env.TREINO_DA_EQUIPE = '1';
     delete process.env.MISTER_LINKS;

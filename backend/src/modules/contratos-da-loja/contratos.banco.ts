@@ -169,6 +169,28 @@ export interface QuedaLida {
   das: string;
   ate: string;
 }
+/**
+ * As vezes em que o servidor da loja ficou sem internet desde aquele dia (mig 659), que ninguém anotou neste contrato: a pessoa só confirma. Fica de
+ * fora a que já foi anotada ou tirada (o id é o mesmo), a que cai dentro de uma anotada à mão, a de menos de um minuto e a de mais de um dia, que a
+ * anotação não diz. O computador que desligou não é queda da internet.
+ */
+export async function lerQuedasVistas(ex: Executor, tenantId: string, contratoId: string, loja: { id: string; fuso: string | null }, de: string): Promise<QuedaLida[]> {
+  const fuso = fusoValido(loja.fuso);
+  return linhas(
+    await ex.execute(sql`
+      select v.id::text as id, v.ini::date::text as dia, to_char(v.ini, 'HH24:MI') as das, to_char(v.fim, 'HH24:MI') as ate
+        from (select q.id, q.caiu_em at time zone ${fuso}::text as ini, q.voltou_em at time zone ${fuso}::text as fim
+                from lucro_internet_queda q
+               where q.tenant_id = ${tenantId}::uuid and q.unidade_id = ${loja.id}::uuid and q.conclusao = 'internet'
+                 and q.caiu_em >= ${de}::date::timestamp at time zone ${fuso}::text and q.voltou_em - q.caiu_em < interval '1 day') v
+       where to_char(v.ini, 'HH24:MI') <> to_char(v.fim, 'HH24:MI')
+         and not exists (
+               select 1 from contrato_loja_queda a
+                where a.tenant_id = ${tenantId}::uuid and a.contrato_id = ${contratoId}::uuid
+                  and (a.id = v.id or (a.tirada_em is null and a.dia + a.das < v.fim and a.dia + a.ate + case when a.ate <= a.das then interval '1 day' else interval '0' end > v.ini)))
+       order by v.ini, v.id limit 60`),
+  ) as QuedaLida[];
+}
 /** As quedas da internet entre dois dias (os dois contam), na ordem em que aconteceram. */
 export async function lerQuedas(ex: Executor, tenantId: string, contratoId: string, de: string, ate: string): Promise<QuedaLida[]> {
   return linhas(
