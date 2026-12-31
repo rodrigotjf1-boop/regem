@@ -49,7 +49,7 @@ export const POR_QUE_NAO_SAIU: Readonly<Record<PorQueNao, string>> = {
 };
 
 export const NOME_DA_AUTOMATICA: Readonly<Record<string, string>> = {
-  cashback: 'Cashback vencendo', aniversario: 'Aniversário', volta: 'Sentimos sua falta', inicio_mes: 'Início do mês',
+  cashback: 'Cashback vencendo', aniversario: 'Aniversário', volta: 'Sentimos sua falta', inicio_mes: 'Início do mês', vaga_aberta: 'Aviso de vaga aberta',
 };
 
 /** O mês (dia 1º) de um instante, no relógio da operação. */
@@ -220,6 +220,13 @@ export class TetoService {
         from relacionamento_envio e
         cross join (select exists (select 1 from whatsapp_numero w where w.tenant_id = ${tenantId}::uuid and w.unidade_id is null and w.provedor = 'cloud') as oficial) n
        where e.tenant_id = ${tenantId}::uuid and e.status = 'enviado' and ${doMes(sql`e.enviado_em`)}
+      on conflict (origem, envio_id) do nothing`);
+    // O aviso da vaga ao banco de talentos (mig 438): marketing para a Meta, e não é oferta.
+    await tx.execute(sql`
+      insert into campanha_gasto (tenant_id, mes, origem, envio_id, tipo, chave_telefone, oferta, cobranca, preco_dm, gasto_em)
+      select v.tenant_id, ${mes}::date, 'automatica', v.id, 'vaga_aberta', ${sqlChaveTelefone(sql`v.telefone`)}, false,
+             case when v.wamid is null then 'nada' else 'marketing' end, case when v.wamid is null then 0 else ${marketing} end, v.enviado_em
+        from vaga_aviso v where v.tenant_id = ${tenantId}::uuid and v.situacao = 'enviado' and ${doMes(sql`v.enviado_em`)}
       on conflict (origem, envio_id) do nothing`);
     await tx.execute(sql`
       insert into campanha_teto_reserva (campanha_id, tenant_id, mes, preco_dm, faltam)

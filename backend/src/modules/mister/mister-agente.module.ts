@@ -93,6 +93,9 @@ import { MisterDadosService } from './mister-dados.service';
 import { MisterManutencaoAvisosService } from './mister-manutencao-avisos.service';
 import { MisterContratosService } from './mister-contratos.service';
 import { MisterPrevisaoDoCaixaService } from './mister-previsao-do-caixa.service';
+import { MisterCampanhasService } from './mister-campanhas.service';
+import { MisterVagasService } from './mister-vagas.service';
+import { MisterCampanhasVagasToquesService } from './mister-campanhas-vagas-toques.service';
 import { MisterAplicativosService } from './mister-aplicativos.service';
 import { MisterAplicativosAvisosService } from './mister-aplicativos-avisos.service';
 import { MisterAplicativosToquesService } from './mister-aplicativos-toques.service';
@@ -325,6 +328,11 @@ import { MisterModule } from './mister.module';
     MisterContratosService,
     // Caixa dos próximos dias, fase CX5: a consulta e a anotação do que foi uma retirada de sócio. O módulo da área, igual.
     MisterPrevisaoDoCaixaService,
+    // Campanhas com teto e vagas em ordem, fase CV5: as consultas, a campanha mostrada, o "enviar" digitado, o que se faz com um toque e os botões dos avisos.
+    // Os módulos das áreas são só da nuvem e são achados na hora.
+    MisterCampanhasService,
+    MisterVagasService,
+    MisterCampanhasVagasToquesService,
     // Regras do salão e treino da equipe, fase ST5: as consultas, a lista da noite com o "enviar" digitado, a aula e o que se anota. As áreas são achadas na hora.
     MisterSalaoService,
     // E o toque nos avisos dela: a pergunta da queda de luz e a visita da distribuidora.

@@ -11,6 +11,7 @@ import { registrarSaida } from '../../common/consentimento-marketing';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { RespostaDoMarketing, RespostasDoMarketingService } from '../whatsapp/respostas-do-marketing.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { podeTerSaido, POR_QUE_NAO_SAIU, TetoService } from '../campanhas-com-teto/teto.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappNumeroService } from '../whatsapp/whatsapp-numero.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
@@ -80,6 +81,8 @@ export class VagasAvisoService implements OnModuleInit {
     private readonly auditoria: AuditoriaService,
     // As respostas ao aviso chegam pela entrada do número de marketing (o módulo do WhatsApp): o gancho se registra ao subir.
     @Optional() private readonly respostas?: RespostasDoMarketingService,
+    // O teto do mês das campanhas (mig 650): sem ele escolhido, toda mensagem segue como antes.
+    @Optional() private readonly teto?: TetoService,
   ) {}
 
   onModuleInit(): void {
@@ -287,7 +290,7 @@ export class VagasAvisoService implements OnModuleInit {
    * gravação condicional (`for update skip locked` + o ritmo no mesmo `update`). Devolve a situação em que ficou (ou null
    * se não era a vez).
    */
-  async mandarUm(tenantId: string): Promise<'enviado' | 'nao_enviado' | null> {
+  async mandarUm(tenantId: string, agora = new Date()): Promise<'enviado' | 'nao_enviado' | null> {
     const { n, modelo } = await this.numeroEModelo(tenantId);
     const via = viaDoAviso(n ? { provedor: n.provedor, vinculado: !!n.vinculado } : null, modelo.status);
     const ritmo = via === 'evolution' ? RITMO_DO_AVISO_S.evolution : RITMO_DO_AVISO_S.oficial;
@@ -325,6 +328,12 @@ export class VagasAvisoService implements OnModuleInit {
     if (!pagina || !f) return naoEnviado('a vaga fechou antes do envio');
     const loja = await this.vagas.lojaPublica(tenantId, a.unidadeId);
     const dados = { nome: String(c.nome ?? ''), loja: loja.nome, funcao: f.nome, detalhe: detalheDaVaga(pagina, f) };
+    // A Meta cobra esta mensagem como marketing: ela disputa os mesmos reais das campanhas e das automáticas. Pelo QR Code não há cobrança. Não é
+    // oferta: não conta nas que a pessoa pode receber no mês.
+    const licenca = await this.teto?.gastar(
+      { tenantId, origem: 'automatica', envioId: a.id, tipo: MODELO_DA_VAGA, telefone, oferta: false, cobranca: via === 'evolution' ? 'nada' : 'marketing' }, agora,
+    );
+    if (licenca && !licenca.pode) return naoEnviado(POR_QUE_NAO_SAIU[licenca.motivo]);
 
     let wamid: string | null = null;
     try {
@@ -335,6 +344,7 @@ export class VagasAvisoService implements OnModuleInit {
         wamid = r?.id ? String(r.id) : null;
       }
     } catch (e: any) {
+      if (!podeTerSaido(e)) await this.teto?.devolver(tenantId, 'automatica', a.id);
       return naoEnviado(`o WhatsApp recusou o envio (${curto(e?.response?.message ?? e?.message ?? e, 160)})`);
     }
     await this.db.transaction(async (tx: any) => {

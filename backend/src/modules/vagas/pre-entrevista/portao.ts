@@ -4,6 +4,7 @@ import { sql, SQL } from 'drizzle-orm';
 import { chaveTelefone, formasDaChaveTelefone } from '../../../common/telefone-chave';
 import { dataNoFuso } from '../../../common/data';
 import { ehServidorLocal } from '../../../common/modo';
+import { vagasEmOrdem } from '../../../common/vagas-em-ordem';
 import { situacaoDaEquipe } from '../../atendimento/horario-da-equipe';
 import { gerarProtocolo, paginaDaLinha, PaginaDeVagas } from '../vagas';
 import { querANoite } from '../pendencias';
@@ -282,8 +283,9 @@ function perguntaCom(ctx: Contexto, passo: P.Passo, extra: { pulou?: boolean; re
   });
 }
 
-/** O passo que vale: a pergunta da função não sai sem função aberta (nem vaga CLT). */
+/** O passo que vale: a pergunta da função não sai sem função aberta (nem vaga CLT), e as da condução ficam para a admissão com as vagas em ordem. */
 function passoQueVale(passo: P.Passo, ctx: Contexto): P.Passo {
+  if (vagasEmOrdem()) passo = P.semAConducao(passo);
   return passo === 'funcao' && !funcoesDoContexto(ctx).length ? 'ja_trabalhou' : passo;
 }
 

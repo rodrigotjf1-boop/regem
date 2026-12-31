@@ -41165,6 +41165,480 @@
         ]
       }
     },
+    "/api/v1/publico/entrevista/{codigo}": {
+      "get": {
+        "operationId": "EntrevistaPublicaController_ver",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EntrevistaPublica"
+        ]
+      },
+      "post": {
+        "operationId": "EntrevistaPublicaController_escolher",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EntrevistaPublica"
+        ]
+      }
+    },
+    "/api/v1/publico/entrevista/{codigo}/nao-posso": {
+      "post": {
+        "operationId": "EntrevistaPublicaController_naoPosso",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EntrevistaPublica"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem": {
+      "get": {
+        "operationId": "VagasEmOrdemController_tela",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/fichas/{id}": {
+      "get": {
+        "operationId": "VagasEmOrdemController_ficha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas": {
+      "post": {
+        "operationId": "VagasEmOrdemController_abrir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas/{id}": {
+      "post": {
+        "operationId": "VagasEmOrdemController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas/{id}/fechar": {
+      "post": {
+        "operationId": "VagasEmOrdemController_fechar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas/{id}/texto": {
+      "get": {
+        "operationId": "VagasEmOrdemController_textos",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      },
+      "post": {
+        "operationId": "VagasEmOrdemController_guardarTexto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas/{id}/convite": {
+      "get": {
+        "operationId": "VagasEmOrdemController_prepararConvite",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas/{id}/convidar": {
+      "post": {
+        "operationId": "VagasEmOrdemController_convidar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas/{id}/responder": {
+      "post": {
+        "operationId": "VagasEmOrdemController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/convites/{id}/link": {
+      "post": {
+        "operationId": "VagasEmOrdemController_linkDoConvite",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/convites/{id}/mandei": {
+      "post": {
+        "operationId": "VagasEmOrdemController_mandei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/horarios": {
+      "post": {
+        "operationId": "VagasEmOrdemController_abrirHorarios",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/horarios/{id}/tirar": {
+      "post": {
+        "operationId": "VagasEmOrdemController_tirarHorario",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/ajustes": {
+      "post": {
+        "operationId": "VagasEmOrdemController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
+    "/api/v1/vagas/em-ordem/vagas/{id}/banco": {
+      "get": {
+        "operationId": "VagasEmOrdemController_prepararAviso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      },
+      "post": {
+        "operationId": "VagasEmOrdemController_avisarOBanco",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VagasEmOrdem"
+        ]
+      }
+    },
     "/api/v1/governo/disponivel": {
       "get": {
         "operationId": "GovernoController_disponivel",

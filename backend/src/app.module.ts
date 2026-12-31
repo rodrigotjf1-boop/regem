@@ -73,6 +73,7 @@ import { SaudeTrabalhoModule } from './modules/saude-trabalho/saude-trabalho.mod
 import { SegurancaAlimentosModule } from './modules/seguranca-alimentos/seguranca-alimentos.module';
 import { AvaliacoesRespostaModule } from './modules/avaliacoes-resposta/avaliacoes-resposta.module';
 import { CampanhasComTetoModule } from './modules/campanhas-com-teto/campanhas-com-teto.module';
+import { VagasEmOrdemModule } from './modules/vagas-em-ordem/vagas-em-ordem.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -202,6 +203,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // O teto do mês das campanhas, a proposta da semana mandada com o PIN e quem recebeu × quem não recebeu (fases CV1 a CV3, mig 650) —
       // tabelas só da nuvem; nasce desligado (`CAMPANHAS_COM_TETO=1`), e sem teto escolhido nada muda.
       CampanhasComTetoModule,
+      VagasEmOrdemModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621) — tabelas só da nuvem; nasce desligado

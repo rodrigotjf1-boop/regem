@@ -69,6 +69,8 @@ export function RespostasDaPre({ c, nomes, hoje }: { c: FichaDoCandidato; nomes:
   const voltaDia = pre.volta_turno === 'dia' || c.turno === 'dia';
   const rotuloDaVolta = voltaDia ? `Condução na volta${fim ? `, às ${horaCurta(fim)}` : ''}` : `Ônibus na volta${fim ? `, depois das ${horaCurta(fim)}` : ', de madrugada'}`;
   const valorDoGasto = c.gastoDia !== null ? brl(c.gastoDia) : typeof pre.gasto === 'string' && pre.gasto ? `"${pre.gasto}"` : null;
+  // Com as vagas em ordem, as cinco perguntas da condução ficam para a admissão (CV-14).
+  const semTransporte = !emAndamento && !c.bairro && !c.tempoAteLoja && c.conducoes === null && !valorDoGasto && !c.voltaNoite;
 
   return (
     <>
@@ -106,13 +108,17 @@ export function RespostasDaPre({ c, nomes, hoje }: { c: FichaDoCandidato; nomes:
       </Secao>
 
       <Secao titulo="Transporte · só informação">
-        <Lista>
-          <Item rotulo="Bairro">{c.bairro || '—'}</Item>
-          {c.tempoAteLoja && <Item rotulo="Tempo até a loja">{RESPOSTA_DA_PRE.tempo_ate_loja[c.tempoAteLoja] ?? c.tempoAteLoja}</Item>}
-          {c.conducoes !== null && <Item rotulo="Conduções">{conducoesDaPre(c.conducoes)}</Item>}
-          {valorDoGasto && <Item rotulo="Gasta por dia, ida e volta">{valorDoGasto}</Item>}
-          {c.voltaNoite && <Item rotulo={rotuloDaVolta}>{RESPOSTA_DA_PRE.volta_noite[c.voltaNoite] ?? c.voltaNoite}</Item>}
-        </Lista>
+        {semTransporte ? (
+          <p className="m-0 text-sm">Esta conversa não perguntou. A pessoa responde na admissão, depois de contratada.</p>
+        ) : (
+          <Lista>
+            <Item rotulo="Bairro">{c.bairro || '—'}</Item>
+            {c.tempoAteLoja && <Item rotulo="Tempo até a loja">{RESPOSTA_DA_PRE.tempo_ate_loja[c.tempoAteLoja] ?? c.tempoAteLoja}</Item>}
+            {c.conducoes !== null && <Item rotulo="Conduções">{conducoesDaPre(c.conducoes)}</Item>}
+            {valorDoGasto && <Item rotulo="Gasta por dia, ida e volta">{valorDoGasto}</Item>}
+            {c.voltaNoite && <Item rotulo={rotuloDaVolta}>{RESPOSTA_DA_PRE.volta_noite[c.voltaNoite] ?? c.voltaNoite}</Item>}
+          </Lista>
+        )}
         <p className={`m-0 text-xs ${texto2}`}>
           Não é critério de corte. O vale-transporte vai no cartão de transporte antes do turno, nunca em dinheiro. A volta de madrugada sem ônibus fica
           a confirmar com a contabilidade.

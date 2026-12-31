@@ -34,6 +34,10 @@ const gruposDe = (dias: number): GrupoDeAjustes[] => [
       { id: 'automaticas', rotulo: 'As automáticas entram no teto', ajuda: 'Aniversário, "sentimos sua falta" e cashback.', tipo: 'livre', desenhar: travado('Sempre') },
       { id: 'mandar', rotulo: 'Mandar uma campanha', tipo: 'livre', palavras: 'PIN', desenhar: travado('Com "enviar", o número e o PIN') },
       { id: 'verba', rotulo: 'Mudar a verba de um anúncio', tipo: 'livre', palavras: 'Instagram Google', desenhar: travado('Só no Liame') },
+      {
+        id: 'avisoDaVerba', rotulo: 'Avisar quando a verba do anúncio acabar antes', ajuda: 'O aviso chega pelo Mister, só ao presidente.', tipo: 'livre',
+        palavras: 'Instagram Google WhatsApp', desenhar: escrito('Em Mister › Avisos e relatórios'),
+      },
     ],
   },
   {

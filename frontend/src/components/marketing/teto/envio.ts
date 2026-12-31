@@ -18,10 +18,15 @@ function daLei(e: unknown): AchadoDaLei | null {
   return d && typeof d.motivo === 'string' && typeof d.troca === 'string' && d.lei ? { ...(d as AchadoDaLei), nivel: 'segura' } : null;
 }
 
-export function useEnvioDaCampanha({ p, aoReler }: {
+export function useEnvioDaCampanha({ p, aoReler, pedeReler = PEDE_RELER, mudou = 'A campanha mudou. Confira de novo.', explicar }: {
   p?: PinAberto;
   /** O que a tela mostra já é outro: fecha o diálogo e lê de novo. */
   aoReler: () => void;
+  /** As recusas que fecham o diálogo. As das campanhas, quando ninguém diz. */
+  pedeReler?: ReadonlySet<string>;
+  mudou?: string;
+  /** O que mais dizer de uma recusa, pelos pedaços que ela trouxe. */
+  explicar?: (e: ApiError) => string | null;
 }) {
   const [indo, setIndo] = useState(false);
   const [recusa, setRecusa] = useState<Recusa | null>(null);
@@ -38,15 +43,15 @@ export function useEnvioDaCampanha({ p, aoReler }: {
       aoFeito(await chamar());
     } catch (e) {
       if (p?.tratarErro(e)) return;
-      if (e instanceof ApiError && e.code && PEDE_RELER.has(e.code)) {
-        toast.error(handleApiError(e, 'A campanha mudou. Confira de novo.'), 9000);
+      if (e instanceof ApiError && e.code && pedeReler.has(e.code)) {
+        toast.error(handleApiError(e, mudou), 9000);
         aoReler();
         return;
       }
       const lei = daLei(e);
       if (lei) return setRecusa({ titulo: 'A lei não deixa assim', texto: null, lei });
       if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) return setRecusa({ titulo: handleApiError(e, falha), texto: semResposta, lei: null });
-      setRecusa({ titulo: handleApiError(e, falha), texto: null, lei: null });
+      setRecusa({ titulo: handleApiError(e, falha), texto: explicar?.(e) ?? null, lei: null });
     } finally {
       p?.setPin('');
       ocupado.current = false;

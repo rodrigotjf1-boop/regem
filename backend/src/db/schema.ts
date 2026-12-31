@@ -6343,6 +6343,84 @@ export const contratoLojaPin = pgTable(
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
 
+// ===== vagas em ordem ===== (mig 664, @cloud-only; protótipo `mockups/regem-campanhas-e-vagas.html`)
+// A ordem das fichas não é gravada: ela é a conta de três respostas, refeita a cada leitura. As contas em `modules/vagas-em-ordem/`.
+export const vagaAberta = pgTable('vaga_aberta', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  funcao: text('funcao').notNull(), // o código da função na Página de vagas
+  dias: text('dias').array().notNull(),
+  entrada: text('entrada').notNull(), // HH:MM
+  saida: text('saida').notNull(),
+  texto: text('texto'), // o que a loja guardou no lugar do texto pronto
+  abertaEm: timestamp('aberta_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  abertaPor: uuid('aberta_por'),
+  abertaPorNome: text('aberta_por_nome'),
+  fechadaEm: timestamp('fechada_em', { withTimezone: true }),
+  versao: integer('versao').notNull().default(1),
+  mudouEm: timestamp('mudou_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const entrevistaConvite = pgTable('entrevista_convite', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  candidatoId: uuid('candidato_id').notNull(), // candidato(id)
+  vagaId: uuid('vaga_id').references(() => vagaAberta.id, { onDelete: 'set null' }),
+  codigoHash: text('codigo_hash').notNull(), // o código do link só existe com quem o recebeu
+  venceEm: timestamp('vence_em', { withTimezone: true }).notNull(),
+  pedido: uuid('pedido').notNull(), // a chave do toque
+  saiuPor: text('saiu_por'), // regem | a_mao
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  escolheuEm: timestamp('escolheu_em', { withTimezone: true }),
+  naoPodeEm: timestamp('nao_pode_em', { withTimezone: true }),
+  encerradoEm: timestamp('encerrado_em', { withTimezone: true }),
+  lembrouVespera: timestamp('lembrou_vespera', { withTimezone: true }),
+  lembrouNoDia: timestamp('lembrou_no_dia', { withTimezone: true }),
+  lembreteAMao: boolean('lembrete_a_mao').notNull().default(false),
+});
+
+export const entrevistaHorario = pgTable('entrevista_horario', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  inicio: timestamp('inicio', { withTimezone: true }).notNull(),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  conviteId: uuid('convite_id').references(() => entrevistaConvite.id, { onDelete: 'set null' }), // de quem é; nulo: livre
+  tomadoEm: timestamp('tomado_em', { withTimezone: true }),
+  canceladoEm: timestamp('cancelado_em', { withTimezone: true }),
+});
+
+export const vagaAjuste = pgTable('vaga_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  peso: text('peso').notNull().default('iguais'), // iguais | experiencia | horario
+  diasSemResposta: smallint('dias_sem_resposta').notNull().default(3), // 2 | 3 | 5
+  lembrete: text('lembrete').notNull().default('os_dois'), // vespera | duas_horas | os_dois
+  versao: integer('versao').notNull().default(1),
+  mudouEm: timestamp('mudou_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  mudouPor: uuid('mudou_por'),
+  mudouPorNome: text('mudou_por_nome'),
+});
+
 // ===== O treino da equipe (mig 663, só nuvem) =====
 // Protótipo `mockups/regem-salao-e-treino.html`, fases ST3 a ST5.
 export const treinoConfig = pgTable('treino_config', {

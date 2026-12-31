@@ -26,6 +26,16 @@ export type PaginaDoLink = {
   documentosEnviados: TipoDoDocumentoDaPessoa[];
   /** A frente chegou em PDF (pelos bytes): o verso pode faltar. */
   frenteEmPdf: boolean;
+  /** Com as vagas em ordem (CV-14), a conversa não perguntou da condução: quem quer o vale responde aqui. */
+  pedeConducao?: boolean;
+};
+
+/** Como a pessoa vai até a loja: o tempo, quantas conduções, o gasto do dia em centavos e a volta à noite. */
+export type ConducaoDoLink = {
+  tempo: 'ate_15' | '15_30' | '30_60' | 'mais_60';
+  conducoes: number;
+  gastoCentavos: number;
+  volta: 'tem' | 'nao_tem' | 'nao_sei';
 };
 
 export type EnderecoDoLink = {
@@ -84,7 +94,7 @@ export type CorpoDoLink = {
   dependentes: DependenteDoLink[];
   /** Só no intermitente; na CLT o campo não vai. */
   pix?: { tipo: TipoDaChavePix; chave: string; consentimento: boolean };
-  vt: { quer: boolean; meios: string[] };
+  vt: { quer: boolean; meios: string[]; conducao?: ConducaoDoLink };
   termoImagem: boolean;
 };
 

@@ -3,7 +3,8 @@
 // admissao/dados-do-link.ts` — a página avisa cedo, o servidor é quem garante), o corpo que vai no "Mandar tudo para a loja"
 // e de qual passo é cada campo que o servidor recusar. Os nomes dos campos são os do servidor (o `campo` da recusa).
 import { cpfValido } from '@/lib/br';
-import type { CorpoDoLink, DependenteDoLink, TipoDaChavePix, VinculoDaAdmissao } from '@/lib/api-admissao-publica';
+import { lerValorDigitado } from '@/lib/valor-digitado';
+import type { ConducaoDoLink, CorpoDoLink, DependenteDoLink, TipoDaChavePix, VinculoDaAdmissao } from '@/lib/api-admissao-publica';
 
 export type Passo = 'dados' | 'documento' | 'pix' | 'termo';
 export type Erros = Record<string, string>;
@@ -72,6 +73,27 @@ export const TIPOS_DE_DEPENDENTE: Array<[DependenteDoLink['tipo'], string]> = [
   ['99', 'Outra pessoa (agregado)'],
 ];
 export const MEIOS_DO_VT = ['ônibus', 'metrô', 'trem', 'barca', 'VLT ou BRT'] as const;
+// Como a pessoa vai até a loja (CV-14): com as vagas em ordem, a conversa do WhatsApp não pergunta mais isto antes da
+// entrevista; a página pergunta aqui, a quem já foi contratado e quer o vale. O servidor diz quando (`pedeConducao`).
+export const TEMPOS_ATE_A_LOJA: Array<[ConducaoDoLink['tempo'], string]> = [
+  ['ate_15', 'Até 15 min'],
+  ['15_30', 'De 15 a 30 min'],
+  ['30_60', 'De 30 min a 1 h'],
+  ['mais_60', 'Mais de 1 h'],
+];
+export const QUANTAS_CONDUCOES: Array<[string, string]> = [
+  ['1', '1'],
+  ['2', '2'],
+  ['3', '3'],
+  ['4', '4 ou mais'],
+];
+export const VOLTA_A_NOITE: Array<[ConducaoDoLink['volta'], string]> = [
+  ['tem', 'Tenho'],
+  ['nao_tem', 'Não tenho'],
+  ['nao_sei', 'Não sei'],
+];
+/** O maior gasto de um dia, em centavos (o teto do servidor). */
+export const MAIOR_GASTO_DO_DIA = 50_000;
 export const TIPOS_DA_CHAVE: Array<[TipoDaChavePix, string]> = [
   ['celular', 'Celular'],
   ['cpf', 'CPF'],
@@ -123,6 +145,11 @@ export type Formulario = {
   dependentes: DependenteNoFormulario[];
   vt: '' | 'quer' | 'nao';
   vtMeios: string[];
+  /** Só com `pedeConducao`: o tempo, quantas conduções, o gasto do dia (como a pessoa digita) e a volta à noite. */
+  vtTempo: '' | ConducaoDoLink['tempo'];
+  vtConducoes: string;
+  vtGasto: string;
+  vtVolta: '' | ConducaoDoLink['volta'];
   pixTipo: '' | TipoDaChavePix;
   pixChave: string;
   pixConsentimento: boolean;
@@ -135,7 +162,7 @@ export function formularioVazio(): Formulario {
     cep: '', ibge: '', logradouro: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '',
     temDeficiencia: '', deficiencias: [], observacaoDeficiencia: '',
     temDependentes: '', dependentes: [],
-    vt: '', vtMeios: [],
+    vt: '', vtMeios: [], vtTempo: '', vtConducoes: '', vtGasto: '', vtVolta: '',
     pixTipo: '', pixChave: '', pixConsentimento: false,
     termo: '',
   };
@@ -183,8 +210,20 @@ function data(erros: Erros, campo: string, v: string, hoje: string, falta: strin
   else if (v < '1900-01-01' || v > hoje) erros[campo] = 'A data vai de 01/01/1900 até hoje.';
 }
 
+/** O gasto do dia em centavos; `null` = vazio, texto que não é valor, zero ou acima do teto do servidor. */
+export function gastoEmCentavos(v: string): number | null {
+  const lido = lerValorDigitado(v);
+  if (lido === null || !Number.isFinite(lido)) return null;
+  const centavos = Math.round(lido * 100);
+  return centavos >= 1 && centavos <= MAIOR_GASTO_DO_DIA ? centavos : null;
+}
+
 /** A conferência do passo (antes do "Continuar" e do "Mandar tudo"): `{ campo: mensagem }`, vazio = pode seguir. */
-export function errosDoPasso(passo: Passo, f: Formulario, ctx: { hoje: string; documentos: string[]; frenteEmPdf: boolean }): Erros {
+export function errosDoPasso(
+  passo: Passo,
+  f: Formulario,
+  ctx: { hoje: string; documentos: string[]; frenteEmPdf: boolean; pedeConducao?: boolean },
+): Erros {
   const e: Erros = {};
   if (passo === 'dados') {
     if (!cpfValido(f.cpf)) e.cpf = 'O CPF não confere: confira os 11 números.';
@@ -220,6 +259,12 @@ export function errosDoPasso(passo: Passo, f: Formulario, ctx: { hoje: string; d
     }
     if (!f.vt) e['vt.quer'] = 'Responda se quer o vale-transporte.';
     else if (f.vt === 'quer' && !f.vtMeios.length) e['vt.meios'] = 'Marque o ônibus, o metrô ou o meio que você usa.';
+    if (f.vt === 'quer' && ctx.pedeConducao) {
+      if (!f.vtTempo) e['vt.conducao.tempo'] = 'Escolha quanto tempo leva até a loja.';
+      if (!f.vtConducoes) e['vt.conducao.conducoes'] = 'Escolha quantas conduções você pega.';
+      if (gastoEmCentavos(f.vtGasto) === null) e['vt.conducao.gastoCentavos'] = 'Diga quanto você gasta por dia para ir e voltar, até R$\u00a0500,00.';
+      if (!f.vtVolta) e['vt.conducao.volta'] = 'Responda se tem transporte na volta, à noite.';
+    }
   }
   if (passo === 'documento') {
     if (!ctx.documentos.includes('doc_frente')) e.documento = 'Mande a foto da frente do documento.';
@@ -250,8 +295,9 @@ export function passoDoCampo(campo: string | null): Passo {
   return 'dados';
 }
 
-/** O corpo do "Mandar tudo para a loja" — só os campos que o servidor lê; o Pix só no intermitente. */
-export function corpoDoEnvio(f: Formulario, vinculo: VinculoDaAdmissao | null): CorpoDoLink {
+/** O corpo do "Mandar tudo para a loja" — só os campos que o servidor lê; o Pix só no intermitente, e a condução só quando
+ *  a página a pediu e a pessoa quer o vale. */
+export function corpoDoEnvio(f: Formulario, vinculo: VinculoDaAdmissao | null, pedeConducao = false): CorpoDoLink {
   const opcional = (v: string) => limpo(v) || null;
   const deficiencia =
     f.temDeficiencia === 'sim'
@@ -279,6 +325,11 @@ export function corpoDoEnvio(f: Formulario, vinculo: VinculoDaAdmissao | null): 
         }))
       : [];
   const chave = f.pixTipo === 'celular' ? celularDaChave(f.pixChave) : f.pixTipo === 'cpf' ? dig(f.pixChave) : limpo(f.pixChave);
+  const gasto = gastoEmCentavos(f.vtGasto);
+  const conducao =
+    pedeConducao && f.vt === 'quer' && f.vtTempo && f.vtVolta && gasto !== null
+      ? { tempo: f.vtTempo, conducoes: Number(f.vtConducoes), gastoCentavos: gasto, volta: f.vtVolta }
+      : null;
   return {
     cpf: dig(f.cpf),
     pis: dig(f.pis) || null,
@@ -304,7 +355,7 @@ export function corpoDoEnvio(f: Formulario, vinculo: VinculoDaAdmissao | null): 
     deficiencia,
     dependentes,
     ...(vinculo === 'intermitente' ? { pix: { tipo: f.pixTipo as TipoDaChavePix, chave, consentimento: f.pixConsentimento } } : {}),
-    vt: { quer: f.vt === 'quer', meios: f.vt === 'quer' ? f.vtMeios : [] },
+    vt: { quer: f.vt === 'quer', meios: f.vt === 'quer' ? f.vtMeios : [], ...(conducao ? { conducao } : {}) },
     termoImagem: f.termo === 'quero',
   };
 }

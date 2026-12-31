@@ -10,7 +10,10 @@ import {
   ESCOLARIDADES,
   ESTADOS_CIVIS,
   MEIOS_DO_VT,
+  QUANTAS_CONDUCOES,
   RACAS,
+  TEMPOS_ATE_A_LOJA,
+  VOLTA_A_NOITE,
   dependenteVazio,
   type Erros,
   type Formulario,
@@ -24,7 +27,7 @@ import {
 
 export type PropsDoPasso = { f: Formulario; mudar: (p: Partial<Formulario>) => void; erros: Erros; hoje: string };
 
-export function PassoDados({ f, mudar, erros, hoje }: PropsDoPasso) {
+export function PassoDados({ f, mudar, erros, hoje, pedeConducao = false }: PropsDoPasso & { pedeConducao?: boolean }) {
   const [buscando, setBuscando] = useState(false);
   const vez = useRef(0);
 
@@ -398,6 +401,58 @@ export function PassoDados({ f, mudar, erros, hoje }: PropsDoPasso) {
             </div>
             <Erro id="ad-vt-meios-erro" texto={erros['vt.meios']} />
           </div>
+        )}
+        {f.vt === 'quer' && pedeConducao && (
+          <>
+            <Opcoes
+              nome="ad-vt-tempo"
+              campo="vt.conducao.tempo"
+              legenda="Quanto tempo você leva até a loja?"
+              opcoes={TEMPOS_ATE_A_LOJA}
+              valor={f.vtTempo}
+              aoMudar={(v) => mudar({ vtTempo: v as Formulario['vtTempo'] })}
+              erro={erros['vt.conducao.tempo']}
+            />
+            <Opcoes
+              nome="ad-vt-conducoes"
+              campo="vt.conducao.conducoes"
+              legenda="Quantas conduções você pega para vir?"
+              opcoes={QUANTAS_CONDUCOES}
+              valor={f.vtConducoes}
+              aoMudar={(v) => mudar({ vtConducoes: v })}
+              erro={erros['vt.conducao.conducoes']}
+            />
+            <Campo
+              id="ad-vt-gasto"
+              campo="vt.conducao.gastoCentavos"
+              rotulo="Quanto você gasta por dia, para ir e voltar? (R$)"
+              dica="Some todas as passagens do dia. É com este valor que a loja calcula o seu vale."
+              erro={erros['vt.conducao.gastoCentavos']}
+            >
+              <input
+                id="ad-vt-gasto"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                maxLength={12}
+                placeholder="0,00"
+                value={f.vtGasto}
+                onChange={(e) => mudar({ vtGasto: e.target.value })}
+                aria-invalid={erros['vt.conducao.gastoCentavos'] ? true : undefined}
+                aria-describedby={descritoPor('ad-vt-gasto', true, erros['vt.conducao.gastoCentavos'])}
+                className={CLASSE_DO_CAMPO}
+              />
+            </Campo>
+            <Opcoes
+              nome="ad-vt-volta"
+              campo="vt.conducao.volta"
+              legenda="Você tem transporte na volta, à noite?"
+              opcoes={VOLTA_A_NOITE}
+              valor={f.vtVolta}
+              aoMudar={(v) => mudar({ vtVolta: v as Formulario['vtVolta'] })}
+              erro={erros['vt.conducao.volta']}
+            />
+          </>
         )}
       </fieldset>
     </div>

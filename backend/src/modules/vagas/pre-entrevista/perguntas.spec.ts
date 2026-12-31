@@ -26,6 +26,15 @@ describe('pré-entrevista — as perguntas', () => {
     expect(P.lerPasso('pessoa:fim')).toBeNull();
   });
 
+  it('com as vagas em ordem são 11: as cinco da condução saem, e quem parou nelas está na que vem depois', () => {
+    const onze = P.perguntasQueFaz(true);
+    expect([P.perguntasQueFaz(false), onze]).toEqual([P.PERGUNTAS, ['nome', 'funcao', 'ja_trabalhou', 'experiencia', 'dias', 'turno', 'maior_18', 'tipo_vaga', 'ctps', 'conta', 'adaptacao']]);
+    expect(P.PERGUNTAS.filter((p) => !onze.includes(p))).toEqual([...P.PASSOS_DA_CONDUCAO]);
+    for (const p of P.PASSOS_DA_CONDUCAO) expect([P.semAConducao(p), P.numeroDaPergunta(p, true), P.numeroDaPergunta(`espera:${p}`, true)]).toEqual(['ctps', 9, 9]);
+    expect(['abertura', 'nome', 'tipo_vaga', 'ctps', 'adaptacao_texto', 'banco', P.PASSO_FIM].map((p) => P.numeroDaPergunta(p, true))).toEqual([0, 1, 8, 9, 11, 11, 11]);
+    expect(P.semAConducao('nome')).toBe('nome');
+  });
+
   it('cada pergunta sai com o texto e as opções do passo (botões até 3, lista com o botão de abrir)', () => {
     for (const p of P.PERGUNTAS) {
       const m = P.perguntaDoPasso(p, { nome: 'Carla Souza', funcoes: [{ valor: 'f:atendimento', titulo: 'Atendimento (salão)' }] });

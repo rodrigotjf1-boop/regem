@@ -282,6 +282,11 @@ interface PortaDosContratos {
   consultar(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
   recado(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
 }
+/** O que o `MisterCampanhasService` oferece aqui (CV5). */
+interface PortaDasCampanhas {
+  consultar(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
+  mostrar(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
+}
 /** O que o `MisterSalaoService` oferece aqui (ST5): as duas ferramentas do salão e as duas dos treinos. */
 type DaLoja = (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>;
 interface PortaDoSalao { salao: DaLoja; recado: DaLoja; treinos: DaLoja; aula: DaLoja }
@@ -805,6 +810,12 @@ export class MisterFerramentasService {
         return this.contratos ? this.contratos.consultar(e, en, loja) : Promise.resolve(recusa('Os contratos da loja ainda não estão disponíveis neste servidor.'));
       case 'recado_do_contrato':
         return this.contratos ? this.contratos.recado(e, en, loja) : Promise.resolve(recusa('Os contratos da loja ainda não estão disponíveis neste servidor.'));
+      case 'campanhas_da_loja':
+        return this.campanhasComTeto ? this.campanhasComTeto.consultar(e, en, loja) : Promise.resolve(recusa('As campanhas com teto ainda não estão disponíveis neste servidor.'));
+      case 'campanha_para_mandar':
+        return this.campanhasComTeto ? this.campanhasComTeto.mostrar(e, en, loja) : Promise.resolve(recusa('As campanhas com teto ainda não estão disponíveis neste servidor.'));
+      case 'vagas_em_ordem':
+        return this.vagasEmOrdem ? this.vagasEmOrdem(e, en, loja) : Promise.resolve(recusa('As vagas em ordem ainda não estão disponíveis neste servidor.'));
       case 'salao_da_loja':
         return this.salao ? this.salao.salao(e, en, loja) : Promise.resolve(recusa(TEXTOS_DO_SALAO_NO_MISTER.salaoIndisponivel));
       case 'recado_do_salao':
@@ -1146,6 +1157,16 @@ export class MisterFerramentasService {
   private contratos: PortaDosContratos | null = null;
   registrarContratos(f: PortaDosContratos): void {
     this.contratos = f;
+  }
+  // Campanhas com teto, CV5: a consulta e a campanha que o presidente confere antes de mandar, pelo `MisterCampanhasService`.
+  private campanhasComTeto: PortaDasCampanhas | null = null;
+  registrarCampanhas(f: PortaDasCampanhas): void {
+    this.campanhasComTeto = f;
+  }
+  // Vagas em ordem, CV5: `vagas_em_ordem`, pelo `MisterVagasService`.
+  private vagasEmOrdem: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarVagas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.vagasEmOrdem = f;
   }
   // Regras do salão e treino da equipe, ST5: as consultas, o recado que a pessoa confere e a aula escrita, pelo `MisterSalaoService`.
   private salao: PortaDoSalao | null = null;

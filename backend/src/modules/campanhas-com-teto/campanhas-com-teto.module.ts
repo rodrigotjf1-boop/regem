@@ -7,6 +7,8 @@ import { AjustesDoTetoService } from './ajustes-do-teto.service';
 import { CampanhaPinService } from './campanha-pin.service';
 import { CampanhasComTetoController } from './campanhas-com-teto.controller';
 import { CampanhasComTetoRotina } from './campanhas.rotina';
+import { CampanhasParaAvisarService } from './campanhas-para-avisar.service';
+import { CampanhasPeloMisterService } from './campanhas-pelo-mister.service';
 import { DecidirPropostaService } from './decidir.service';
 import { MandarPropostaService } from './mandar.service';
 import { MontarPropostaService } from './montar-proposta.service';
@@ -23,9 +25,9 @@ import { TetoModule } from './teto.module';
   imports: [CampanhaModule, LucroDoPratoModule, TetoModule, WhatsappModule],
   controllers: [CampanhasComTetoController],
   providers: [
-    AjustesDoTetoService, CalendarioDaLojaService, CampanhaPinService, CampanhasComTetoRotina, DecidirPropostaService, MandarPropostaService, MontarPropostaService, PropostasService,
-    QuemRecebeService, ResultadosService,
+    AjustesDoTetoService, CalendarioDaLojaService, CampanhaPinService, CampanhasComTetoRotina, CampanhasParaAvisarService, CampanhasPeloMisterService, DecidirPropostaService,
+    MandarPropostaService, MontarPropostaService, PropostasService, QuemRecebeService, ResultadosService,
   ],
-  exports: [PropostasService],
+  exports: [CampanhaPinService, CampanhasParaAvisarService, CampanhasPeloMisterService, MandarPropostaService, PropostasService],
 })
 export class CampanhasComTetoModule {}

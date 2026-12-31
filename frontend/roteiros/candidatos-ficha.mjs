@@ -17,7 +17,7 @@ const AJUSTES = { pagina: { funcoes: [{ codigo: 'atendimento', nome: 'Atendiment
 const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString();
 
 // O formato de `CandidatoNaLista` (`lib/api-candidatos.ts`).
-const linha = (id, nome, situacao, extra = {}) => ({
+export const linha = (id, nome, situacao, extra = {}) => ({
   id, protocolo: `48${id.slice(-1)}215`, situacao, nome, telefone: nome ? '21999990000' : null, contato: null,
   funcoes: ['atendimento'], setores: [], tipoVaga: 'tanto', escala: null, dias: ['sex', 'sab', 'dom'], turno: 'noite', meios: ['publico'], conducoes: 2,
   valorIda: 4.7, valorVolta: 4.7, experiencia: 'sim', estuda: null, turnoEstudo: null, trabalhando: null, comeca: null, origem: 'pre_entrevista', origemNome: null,
@@ -33,7 +33,7 @@ const LISTA = [
 ];
 
 // O formato de `FichaDoCandidato` (`lib/api-candidatos.ts`).
-const ficha = (id, nome, extra = {}) => ({
+export const ficha = (id, nome, extra = {}) => ({
   id, protocolo: '481215', situacao: 'novo', colaboradorId: null, nome, contato: null, telefone: '21999990000', email: null, unidadeId: 'u1',
   loja: 'Burger da Praça', funcaoNome: 'Atendimento (salão)', vagaClt: null, horarioDoIntermitente: { inicio: '19:00', fim: '03:00' }, maiorDe18: true,
   turno: 'noite', tempoAteLoja: '30_60', voltaNoite: 'nao_tem', gastoDia: 9.4, ctpsDigital: 'tem', contaBanco: true, adaptacao: null,

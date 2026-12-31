@@ -12,6 +12,7 @@ import { ACOES_DA_SAUDE } from './mister-acoes-saude';
 import { ACOES_DA_FISCALIZACAO } from './mister-acoes-fiscalizacao';
 import { ACOES_DO_PACOTE } from './mister-acoes-pacote';
 import { ACOES_DA_RETIRADA } from './mister-acoes-retirada';
+import { ACOES_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
 import { ACOES_DO_SALAO } from './mister-acoes-salao';
 import { ACOES_DOS_APLICATIVOS } from './mister-acoes-aplicativos';
 import { ACOES_DA_REPUTACAO } from './mister-acoes-reputacao';
@@ -71,6 +72,8 @@ const NAO_VIRAM_EXEMPLO = [
   ...ACOES_DO_PACOTE,
   // Caixa dos próximos dias (CX5): cada uma é de uma retirada só, com o nome do sócio e o valor.
   ...ACOES_DA_RETIRADA,
+  // Campanhas e vagas (CV5): cada uma é de um texto ou de umas pessoas só, com o nome de quem mandou a ficha.
+  ...ACOES_DE_CAMPANHA_E_VAGA,
   // O salão e os treinos: de uma noite, de uma conta ou de uma aula só, com o nome de colegas.
   ...ACOES_DO_SALAO,
   // As lojas nos aplicativos (AP5): cada uma é de uma diferença ou de um pedido cancelado só.

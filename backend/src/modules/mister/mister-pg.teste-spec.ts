@@ -5021,6 +5021,18 @@ export function testesDoMisterComPostgres(): void {
         c524: { qualContrato: 'segurança' },
         c527: { qualRecado: 'devolver' },
         c528: { qualRecado: 'quedas' },
+        // CV5: as campanhas com teto e as vagas em ordem. O texto e o convite só recebem o que a pessoa disse.
+        c551: { qualCampanha: 'a da terça' },
+        c552: { qualCampanha: 'a da terça' },
+        c555: { acao: 'escrever_campanha', textoDaCampanha: 'Na quinta, o X-Bacon sai por R$ 26,90 no nosso cardápio.' },
+        c556: { sobreCampanhas: 'resultados' },
+        c557: { sobreCampanhas: 'anuncio' },
+        c561: { qualVaga: 'chapa' },
+        c562: { acao: 'convidar_para_entrevista', daVaga: { qualVaga: 'chapa' } },
+        c563: { qualFicha: 'Kim' },
+        c564: { qualFicha: 'Ariel' },
+        c567: { acao: 'usar_texto_da_vaga', daVaga: { qualVaga: 'salão', textoDaVaga: 'Atender mesa de sexta a domingo, das 17:00 às 23:00. Quem se interessar manda a ficha pela nossa página.' } },
+        c568: { qualVaga: 'salão' },
         // ST5: as regras do salão e o treino da equipe.
         c530: { assuntoDoSalao: 'show' },
         c531: { acao: 'salao_na_porta', doSalao: { quem: 'Duda', diaDoShow: '2026-11-14' } },

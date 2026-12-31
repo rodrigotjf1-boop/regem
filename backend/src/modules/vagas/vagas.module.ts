@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { TetoModule } from '../campanhas-com-teto/teto.module';
 import { ColaboradorModule } from '../colaborador/colaborador.module';
 import { ModuloModule } from '../modulo/modulo.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
@@ -17,7 +18,8 @@ import { PreEntrevistaResumoService } from './pre-entrevista/resumo.service';
 // mig 427).
 @Module({
   // O IaModule dá a IA da empresa à pré-entrevista (o resumo da ficha e a leitura da resposta, quando a loja liga).
-  imports: [ModuloModule, ColaboradorModule, WhatsappModule, IaModule],
+  // O TetoModule: o aviso da vaga é marketing para a Meta, e pede licença ao teto do mês antes de cada mensagem.
+  imports: [ModuloModule, ColaboradorModule, WhatsappModule, IaModule, TetoModule],
   controllers: [VagasPublicoController, VagasController],
   // F4b parte 2 (mig 438): o aviso da vaga pelo número de marketing (a fila e a rotina da nuvem; o envio do WhatsAppModule).
   // Frente 1 da contratação (migs 580 e 581): a decisão sobre o candidato com o PIN e o retorno a ele no WhatsApp.
