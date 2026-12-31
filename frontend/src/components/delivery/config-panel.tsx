@@ -25,7 +25,6 @@ import { NumerosWhatsapp } from '@/components/delivery/numeros-whatsapp';
 import { CodigoEntregaAjuste } from '@/components/delivery/codigo-entrega-ajuste';
 import { LembreteCarrinho } from '@/components/delivery/lembrete-carrinho';
 import { Cliente99Whatsapp } from '@/components/delivery/cliente-99-whatsapp';
-import { PerguntaDoPerfil } from './pergunta-do-perfil';
 import { ConferirEntrega } from '@/components/delivery/conferir-entrega';
 import { PedirAvaliacao } from '@/components/delivery/pedir-avaliacao';
 import { NotaDoPedido } from '@/components/delivery/nota-do-pedido';
@@ -1752,7 +1751,6 @@ function Robo({ loja, up, onSalvar, salvando, pode }: { loja: any; up: (p: any) 
       <AvisoDeAtraso pode={pode} loja={loja} />
       <LembreteCarrinho pode={pode} loja={loja} />
       <ConferirEntrega pode={pode} loja={loja} />
-      <PerguntaDoPerfil pode={pode} loja={loja} />
       <NotaDoPedido pode={pode} />
       <PedirAvaliacao pode={pode} loja={loja} />
       <Cliente99Whatsapp pode={pode} loja={loja} />

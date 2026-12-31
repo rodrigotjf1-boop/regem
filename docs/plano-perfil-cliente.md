@@ -6,14 +6,20 @@
 
 ## Andamento (atualizado em 19/11/2026)
 
+**31/12/2026 — a ciência no pedido (decisão do dono; sem migration em uso).** O dono: "não deveríamos ter que pedir… quando o usuário se
+cadastra e faz pedido já deve ter um aceite de ciência dessa prática". Guardar os pedidos que o cliente faz com a própria loja, para
+atender e ofertar o que é dela, é legítimo interesse (LGPD art. 7º IX e art. 10 I): avisa-se, não se pergunta. A frase aparece (1) no
+rodapé do fechamento do cardápio, logo acima do botão que envia, com "Saiba mais"; (2) no resumo do pedido feito pelo atendente, só
+para quem ainda não a recebeu; (3) na entrada da conta e no Perfil, com "Li e continuar". Enviar ou registrar o pedido grava a prova
+(o texto, a data e a origem) em `cliente_aviso_perfil`, e o perfil sai dos pedidos antigos e novos. Não participar: a chave "Não quero ser
+analisado" no Perfil › Privacidade, ou PRIVACIDADE no WhatsApp, e ela vence o aviso. Quem não voltar a pedir continua sem perfil (a lei
+pede o aviso antes). iFood, 99 e Anota AI não passam pela frase. As ofertas pelo WhatsApp seguem a regra própria (a caixa do 1º pedido e
+o SAIR). Isto substitui o "aviso pelo WhatsApp com prova de entrega" previsto em 22/11. **Falta:** o advogado conferir a base legal.
+
 **22/11/2026 — o perfil só abre depois do aviso (mig 489, ERR-562).** A regra existe e nasce desligada: `PERFIL_SO_COM_AVISO=1` na
 API (o dono liga). Ligada, apaga o perfil, a sensibilidade e o vínculo dos cliques de quem não viu o aviso, em até 30 minutos; pedidos,
-cadastro e o que o cliente contou ficam. O perfil é refeito na rotina da manhã seguinte ou ao abrir a ficha.
-
-**30/12/2026 — a pergunta pelo WhatsApp (mig 665, só nuvem).** Era o que faltava: sem ela, só quem entrava em "Minha conta" do cardápio
-com o código via o aviso. Agora a loja pode perguntar na conversa, uma vez, minutos depois de aceitar o pedido do cardápio, com "Concordo"
-e "Não quero"; a resposta do próprio cliente, com o texto lido e a data, é a prova. Nasce desligada: Delivery › Configurações › Robô de
-atendimento › "Perguntar se pode guardar o resumo dos pedidos". Concordar com o perfil não libera ofertas.
+cadastro e o que o cliente contou ficam. O perfil é refeito na rotina da manhã seguinte ou ao abrir a ficha. Falta o aviso pelo WhatsApp
+com prova de envio e de entrega (Tema 1315 do STJ); sem ele, quem não entra no cardápio com o código fica sem perfil.
 
 | Fase | Situação | PR | Migration |
 | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type JSX } from 'react';
+import { useId, useRef, useState, type JSX } from 'react';
 import { buscarCep, localizacaoAtual } from '@/lib/geo';
 import { tempoDaArea } from '@/lib/area-entrega';
 import { numeroDoWhatsapp } from '@/lib/endereco-do-caso';
@@ -17,6 +17,7 @@ import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
 import { PontoNoFechamento } from './ponto-no-fechamento';
 import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from './cupom-na-tela';
 import { textoDaRecusa, TITULO_DA_RECUSA } from './retirada-recusada';
+import { TextoDoAviso } from './escolhas-da-entrada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -202,6 +203,7 @@ export function Checkout({ c }: { c: Cardapio }) {
             {c.avisoRepetido}
           </p>
         )}
+        {c.ciencia && !proxima && <Ciencia ciencia={c.ciencia} />}
         {f && op.botaoDizOQueFalta ? (
           <button type="button" className="p-btn falta c" onClick={avancar}>
             {f.mensagem} {f.campo && <Ic n="down" s={16} />}
@@ -1222,6 +1224,28 @@ function Beneficios({ c, semCupom }: { c: Cardapio; semCupom?: boolean }) {
     <div className="c-sec">
       <h3 className="c-h">Seus benefícios</h3>
       {partes}
+    </div>
+  );
+}
+
+/**
+ * A ciência de que a loja guarda os pedidos do cliente (os textos são do servidor): enviar o pedido é o aceite. Fica no rodapé fixo,
+ * logo acima do botão — no fim da rolagem, dava para enviar sem nunca vê-la.
+ */
+function Ciencia({ ciencia }: { ciencia: { texto: string; detalhe: string } }) {
+  const [aberto, setAberto] = useState(false);
+  const id = useId();
+  return (
+    <div data-ciencia>
+      <p className="c-note">
+        {ciencia.texto}{' '}
+        <button type="button" className="underline underline-offset-2" aria-expanded={aberto} aria-controls={id} onClick={() => setAberto((v) => !v)}>
+          {aberto ? 'Fechar' : 'Saiba mais'}
+        </button>
+      </p>
+      <div id={id} hidden={!aberto}>
+        <TextoDoAviso texto={ciencia.detalhe} />
+      </div>
     </div>
   );
 }

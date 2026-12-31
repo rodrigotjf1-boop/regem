@@ -14,7 +14,6 @@ import { RespostasDoMarketingService } from './respostas-do-marketing.service';
 import { EvolutionEntradaController } from './evolution-entrada.controller';
 import { EvolutionEntradaService } from './evolution-entrada.service';
 import { ConferirEntregaProcessor } from './conferir-entrega.processor';
-import { PerguntaDoPerfilProcessor } from './pergunta-do-perfil.processor';
 import { PedirAvaliacaoProcessor } from './pedir-avaliacao.processor';
 import { FormularioDaNotaProcessor } from './formulario-da-nota.processor';
 import { AvaliacaoPublicaController } from './avaliacao-publica.controller';
@@ -59,7 +58,6 @@ import { MisterModule } from '../mister/mister.module';
     WhatsappNumeroService,
     // A rotina do "Chegou tudo certo?" depois da entrega (B1; mig 352; só nuvem, só API oficial).
     ConferirEntregaProcessor,
-    PerguntaDoPerfilProcessor,
     // A rotina do "Pedir avaliação" depois da entrega (mig 365; só nuvem, só API oficial).
     PedirAvaliacaoProcessor,
     // A rotina que prepara o formulário da nota na conta de cada loja (fase A2, mig 456; só nuvem, só API oficial).

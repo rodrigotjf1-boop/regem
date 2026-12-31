@@ -3,7 +3,11 @@
 -- termos e conseguirmos criar o perfil do cliente de acordo com os pedidos e horários"). Só NUVEM, como a 342 (robo_config): a
 -- mensagem sai pelo WhatsApp oficial da loja, que só a nuvem alcança.
 --
--- O que entra:
+-- ⚠️ SEM USO: a pergunta não foi ao ar. Em 31/12/2026 o dono decidiu que não se pede permissão, se avisa: a ciência vai na tela que
+-- envia o pedido e no resumo do atendente (`perfil-cliente/ciencia-no-pedido.ts`, com a prova na mesma `cliente_aviso_perfil`). A coluna
+-- e o índice já estavam na nuvem e ficam lá, vazios: nenhum código os lê, e nenhuma linha usa a ação 'perguntar_perfil'.
+--
+-- O que entrou:
 --   robo_config.pergunta_perfil — a loja liga (NASCE DESLIGADO; Delivery › Configurações › Robô de atendimento › "Perguntar se
 --     pode guardar o resumo dos pedidos"). Ligado, quem pede pelo cardápio e ainda não viu o aviso do perfil (mig 489) recebe UMA
 --     mensagem explicando o que a loja guarda, com os botões "Concordo" e "Não quero".

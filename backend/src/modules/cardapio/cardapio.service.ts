@@ -215,6 +215,7 @@ import { balcaoAgora, type BalcaoAgora } from './balcao';
 import { atrasoDaCozinha, tempoAgoraDoTipo, type AmostraDaCozinha, type TempoAgora } from './tempo-de-espera';
 import { gravarOrigemPedido, medicaoDeAnuncios } from './origem-pedido';
 import { escolhaNoCheckout, promocoesDaLoja } from './promocoes-cardapio';
+import { CIENCIA_NA_CONVERSA, cienciaDoCardapio, registrarCiencia } from '../perfil-cliente/ciencia-no-pedido';
 import { TIPOS_EVENTO_FUNIL, ehTemplateCardapio, templateDoCardapio } from './menu-themes';
 import {
   aberturaDeAgora,
@@ -3519,6 +3520,8 @@ export class CardapioService {
         promocoes: await promocoes,
         // `true` = o cardápio manda os cliques (produto aberto, carrinho, busca) — módulo "Perfil do cliente" ligado.
         interesse: await interesse,
+        // `{ versao, texto }`: a frase de ciência acima do botão que envia o pedido (31/12/2026); `null` = nada a dizer.
+        ciencia: cienciaDoCardapio(await interesse),
         // `{ whatsapp, email }`: por onde pedir uma cópia, corrigir ou apagar os dados; `null` = a página não mostra.
         pedirDados: await pedirDados,
         tempoEntregaMin: cfg.tempoEntregaMin,
@@ -6453,6 +6456,8 @@ export class CardapioService {
       // A caixinha "Receber promoções…" do checkout: só vem quando ela apareceu (true = como ela
       // vem, marcada; false = o cliente desmarcou). Ausente = a tela não perguntou: nada se grava.
       promocoes?: unknown;
+      // A versão da frase de ciência que a tela mostrou acima do botão (`ciencia-no-pedido.ts`). Ausente = não apareceu: nada se grava.
+      ciencia?: unknown;
       // A observação GERAL do pedido (mig 346): "interfone ruim, ligar ao chegar". Uma linha, até 300 letras
       // (`textoDaObservacao`); vazia = sem observação.
       observacao?: unknown;
@@ -6473,7 +6478,8 @@ export class CardapioService {
     // `itensEm` (D3 da noite de 22/12/2026): quando cada item entrou no carrinho do atendente — o pedido que começou
     // antes do fechamento termina até 10 min depois (`fechouParaOCarrinho`). O cardápio online não manda: lá não há como
     // provar desde quando o cliente monta o pedido, e a regra de sempre vale.
-    interno: { telefoneVerificado?: boolean; avisoNoResumo?: boolean; itensEm?: string[] } = {},
+    // `cienciaNaConversa`: o resumo que o cliente confirmou no WhatsApp levou a frase de ciência.
+    interno: { telefoneVerificado?: boolean; avisoNoResumo?: boolean; itensEm?: string[]; cienciaNaConversa?: boolean } = {},
   ) {
     const cfg = await this.resolver(token);
     // Idempotência: se este client_ref já virou pedido, devolve o mesmo (200) —
@@ -7064,6 +7070,12 @@ export class CardapioService {
         this.logger.warn(`promoções do pedido ${ped.id} não registradas: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`),
       );
     }
+    // A ciência de que a loja guarda os pedidos dele (`ciencia-no-pedido.ts`): enviar o pedido é o aceite. Não derruba o pedido.
+    const cienciaLida = interno.cienciaNaConversa ? CIENCIA_NA_CONVERSA.versao : dto.ciencia;
+    if (ped?.id && clienteId && cienciaLida)
+      await registrarCiencia(this.db, { tenantId: cfg.tenantId, clienteId, versao: cienciaLida }).catch((e: any) =>
+        this.logger.warn(`ciência do pedido ${ped.id} não registrada: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`),
+      );
 
     // Sinal da encomenda (mig 188): grava % / valor / prazo de cancelamento. O
     // pedido já nasce 'aguardando' (via `online`); a cobrança do sinal é o pagar.

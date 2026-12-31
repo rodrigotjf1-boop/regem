@@ -257,7 +257,7 @@ export default async function roteiroAvaliacoes({ nav, base, ok, foto: arquivoFo
     await page.route('**/api/v1/**', async (route) => {
       const req = route.request();
       const p = new URL(req.url()).pathname.replace(/^.*\/api\/v1/, '');
-      const robo = () => ({ pausaMinutos: 30, opcoesPausa: [30], avaliacao: { ativa: true, link: LINK, texto: 'x {link}', depoisMin: 40, soSemProblema: true, aPartirDo: 2, deNovoDias: 60, doMes: { enviados: 0, tocaram: 0 }, opcoes: { depoisMin: [40], aPartirDo: [2], deNovoDias: [60] }, textoPadrao: 'x {link}' }, nota: ajuste, perguntaPerfil: { ligada: false, texto: 'x', opcoes: ['Concordo', 'Não quero'], regra: true, modulo: true, perguntados: 0, concordaram: 0, naoQuiseram: 0 } });
+      const robo = () => ({ pausaMinutos: 30, opcoesPausa: [30], avaliacao: { ativa: true, link: LINK, texto: 'x {link}', depoisMin: 40, soSemProblema: true, aPartirDo: 2, deNovoDias: 60, doMes: { enviados: 0, tocaram: 0 }, opcoes: { depoisMin: [40], aPartirDo: [2], deNovoDias: [60] }, textoPadrao: 'x {link}' }, nota: ajuste });
       if (p === '/whatsapp/nota-do-pedido' && req.method() === 'POST') {
         const corpo = JSON.parse(req.postData() || '{}');
         posts.push(corpo);

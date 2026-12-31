@@ -1,17 +1,36 @@
-// Roteiro de tela do AVISO DO PERFIL (ERR-562; regra `PERFIL_SO_COM_AVISO`). Um cardápio de EXEMPLO e a API simulada. Confere,
-// em cada largura:
-//  • cliente novo: depois do código, o aviso com "Não quero esse resumo" no mesmo tamanho dos outros botões; a recusa manda só
-//    a resposta ao servidor;
-//  • quem já respondeu às caixas: só o aviso, sem caixa, e "Continuar" não reenvia nenhuma escolha (não desfaz um "sim" antigo);
+// Roteiro de tela do AVISO DO PERFIL (ERR-562; regra `PERFIL_SO_COM_AVISO`). É ciência, não pergunta (decisão do dono de 31/12/2026).
+// Um cardápio de EXEMPLO e a API simulada. Confere, em cada largura:
+//  • o pedido: a frase no rodapé, à vista logo acima do botão que envia e só na última etapa, "Saiba mais" com o resto e a política, e
+//    o pedido com a versão da frase que apareceu — pelas etapas e pelo pedido expresso, e nos 4 modelos;
+//  • cliente novo: depois do código, o aviso no cartão, e continuar manda a ciência com as caixas como estão;
+//  • quem já respondeu às caixas: só o aviso, sem caixa, e "Li e continuar" não reenvia nenhuma escolha (não desfaz um "sim" antigo);
 //  • quem já estava com a conta aberta: o aviso em Sua conta › Privacidade;
-//  • regra desligada: a entrada continua como era;
+//  • regra desligada: a entrada e o pedido continuam como eram;
 //  • nenhuma barra para o lado, e nenhum erro de script.
 import { responder, umaLinha } from './comum.mjs';
 import { MENU, TOKEN } from './cardapio-para-voce.mjs';
 
-const TEXTO = 'A loja guarda um resumo dos pedidos que você fez direto com ela, inclusive antes deste cardápio.';
-const AVISO = { versao: '2026-11-22', texto: TEXTO, visto: false };
+const TEXTO = 'A loja guarda os pedidos que você faz e já fez direto com ela para atender você melhor e fazer ofertas do seu gosto. Para não participar, mande PRIVACIDADE.';
+const AVISO = { versao: '2026-12-31', texto: TEXTO, visto: false };
 const CT = 'ct-falso-do-roteiro';
+// A frase do pedido, do tamanho da de verdade (`ciencia-no-pedido.ts`).
+const CIENCIA = {
+  versao: '2026-12-31-pedido',
+  texto: 'Ao enviar, você fica ciente de que a loja guarda os seus pedidos para atender você melhor e fazer ofertas do seu gosto.',
+  detalhe:
+    'Ela guarda os pedidos que você faz e já fez direto com ela: itens, dias e horários, valores, pagamento, avaliações e reclamações. ' +
+    'Não vendemos seus dados. Para não participar, use a Privacidade do seu Perfil ou mande PRIVACIDADE no WhatsApp.',
+};
+const BAIRRO = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const menuDoPedido = (ciencia) => ({
+  ...MENU,
+  loja: { ...MENU.loja, ciencia },
+  tipos: { delivery: true, retirada: true, local: false },
+  abertoPorTipo: { entrega: true, retirada: true, local: false },
+  bairros: [{ id: BAIRRO, nome: 'Jardim Um', taxa: 7 }],
+});
+const SALVO = { id: 'e1', apelido: 'Casa', logradouro: 'Rua das Palmeiras', numero: '8', bairro: 'Jardim Um', bairroId: BAIRRO, referencia: '', principal: true };
+const ULTIMO = { id: 'p1', displayId: '7', status: 'concluido', tipo: 'entrega', formaPagamento: 'pix', total: 49.9, itens: [], criadoEm: '2026-12-20T22:00:00.000Z' };
 
 const estadoBase = (o = {}) => ({
   ativo: true,
@@ -88,30 +107,117 @@ export default async function roteiroAvisoDoPerfil({ nav, base, ok, foto, largur
     ok(erros.length === 0, `${rotulo} · nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
   };
 
+  /** Leva a sacola até a última etapa e envia; devolve os corpos que saíram. */
+  async function pedir(w, { tema = 'fluxo', ciencia = CIENCIA, expresso = false }) {
+    const onde = `pedido ${w}px · ${tema}${expresso ? ', expresso' : ''}${ciencia ? '' : ', regra desligada'}`;
+    const pedidos = [];
+    const ctx = await nav.newContext({ viewport: { width: w, height: 700 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
+    await ctx.addInitScript(([t, ct]) => localStorage.setItem(`regem_loja_clientetoken_${t}`, ct), [TOKEN, CT]);
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    await page.route('**/socket.io/**', (r) => r.abort());
+    await page.route('**/api/v1/**', async (route) => {
+      const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (p === `/publico/cardapio/${TOKEN}`) return responder(route, menuDoPedido(ciencia));
+      if (p === `/publico/cardapio/${TOKEN}/cliente`)
+        return responder(route, {
+          cliente: { id: 'c1', nome: 'Ana Souza', telefone: '21900000000' }, enderecos: [SALVO], historico: expresso ? [ULTIMO] : [], promocoes: { respondeu: true },
+        });
+      if (p === `/publico/cardapio/${TOKEN}/pedido`) {
+        pedidos.push(route.request().postDataJSON() ?? {});
+        return responder(route, { statusCode: 400, message: 'Loja de demonstração: o pedido não é gravado.' }, 400);
+      }
+      if (route.request().method() === 'POST') return responder(route, { ok: true });
+      return responder(route, {});
+    });
+    const frase = page.locator('[data-ciencia]');
+    const rodape = page.locator('.p-foot button.p-btn').last();
+    try {
+      await page.goto(`${base}/c/${TOKEN}?tema=${tema}`);
+      await page.waitForSelector('text=Burgers', { timeout: 30000 });
+      await page.waitForTimeout(300);
+      await page.getByText('Costela BBQ', { exact: true }).first().click();
+      await page.locator('button.p-btn', { hasText: 'Adicionar' }).first().click();
+      await page.getByRole('button', { name: /sacola/i }).first().click();
+      const passos = [];
+      for (let i = 0; i < 6 && !pedidos.length; i++) {
+        await rodape.waitFor({ timeout: 15000 });
+        await page.waitForTimeout(150);
+        const forma = page.locator('.p-pbody [data-campo="forma"]').first();
+        if ((await forma.count()) && /Escolha|forma/i.test(await rodape.innerText())) await page.locator('.p-pbody').getByText('Pix', { exact: true }).first().click();
+        const naTela = await frase.count();
+        passos.push(naTela);
+        if (naTela) {
+          const m = await frase.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const b = document.querySelector('.p-foot button.p-btn').getBoundingClientRect();
+            const meio = document.elementFromPoint(r.left + 8, r.top + 6);
+            return { alto: Math.round(r.height), ateOBotao: Math.round(b.top - r.bottom), aVista: r.top >= 0 && b.bottom <= innerHeight + 1 && !!meio && el.contains(meio) };
+          });
+          ok(m.aVista && m.ateOBotao >= 0 && m.ateOBotao <= 60, `${onde} · a frase está à vista, sem rolar, logo acima do botão (${JSON.stringify(m)})`);
+          ok(umaLinha(await frase.innerText(), 400) === `${CIENCIA.texto} Saiba mais`, `${onde} · a frase curta e o "Saiba mais"`);
+          await conferir(page, erros, onde);
+          if (w === 390) await page.screenshot({ path: foto(`ciencia-${tema}${expresso ? '-expresso' : ''}-${w}.png`) });
+          const mais = frase.getByRole('button', { name: 'Saiba mais' });
+          await mais.click();
+          const aberto = umaLinha(await frase.innerText(), 900);
+          ok(aberto.includes(CIENCIA.detalhe) && aberto.includes('Ler a política completa'), `${onde} · "Saiba mais" abre o resto e a política`);
+          await conferir(page, erros, `${onde}, aberto`);
+          ok(await rodape.evaluate((b) => b.getBoundingClientRect().bottom <= innerHeight + 1), `${onde}, aberto · o botão de enviar continua na tela`);
+          if (w === 320) await page.screenshot({ path: foto(`ciencia-${tema}${expresso ? '-expresso' : ''}-${w}-aberto.png`) });
+          await frase.getByRole('button', { name: 'Fechar' }).click();
+        }
+        await rodape.click();
+        for (let k = 0; k < 10 && !pedidos.length; k++) await page.waitForTimeout(60);
+      }
+      ok(pedidos.length >= 1, `${onde} · o pedido saiu (${passos.length} etapas)`);
+      if (ciencia) {
+        ok(passos.at(-1) === 1 && passos.slice(0, -1).every((x) => x === 0), `${onde} · só na última etapa (${passos.join(', ')})`);
+        ok(pedidos[0]?.ciencia === CIENCIA.versao, `${onde} · o pedido leva a versão da frase (${pedidos[0]?.ciencia})`);
+      } else {
+        ok(passos.every((x) => x === 0) && !('ciencia' in (pedidos[0] ?? {})), `${onde} · nada aparece e nada vai no pedido`);
+      }
+    } catch (e) {
+      ok(false, `${onde} · o pedido foi até o fim (${umaLinha(String(e?.message ?? e))})`);
+      await page.screenshot({ path: foto(`ciencia-${tema}-${w}-erro.png`) }).catch(() => {});
+    } finally {
+      await ctx.close();
+    }
+  }
+
   for (const w of larguras) {
-    // Cliente novo: o aviso, as caixas e a recusa.
+    await pedir(w, {});
+    if (w === 320 || w === 390) {
+      await pedir(w, { expresso: true });
+      for (const tema of ['galeria', 'balcao', 'oferta']) await pedir(w, { tema });
+    }
+    if (w === 390) await pedir(w, { ciencia: null });
+    // Cliente novo: o aviso e as caixas.
     {
       const { ctx, page, erros, posts } = await abrir(w, estadoBase());
       try {
         await entrarComCodigo(page);
-        const recusar = page.getByRole('button', { name: 'Não quero esse resumo' });
-        await recusar.waitFor({ timeout: 15000 });
+        const seguir = page.getByRole('button', { name: 'Continuar sem marcar' });
+        await seguir.waitFor({ timeout: 15000 });
         const t = await page.locator('.c-sec').first().innerText();
         ok(t.includes(TEXTO) && t.includes('Como a loja usa seus dados'), `novo ${w}px · o aviso aparece`);
-        const caixas = await page.getByRole('button', { name: /Continuar sem marcar|Aceitar e continuar|Não quero esse resumo/ }).evaluateAll((els) =>
-          els.map((e) => Math.round(e.getBoundingClientRect().width)),
-        );
-        ok(caixas.length === 3 && new Set(caixas).size === 1, `novo ${w}px · os três botões com o mesmo destaque (${caixas.join(', ')})`);
-        const desenhos = await page.getByRole('button', { name: /Continuar sem marcar|Aceitar e continuar|Não quero esse resumo/ }).evaluateAll((els) =>
+        const botoes = page.getByRole('button', { name: /Continuar sem marcar|Aceitar e continuar/ });
+        const caixas = await botoes.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+        ok(caixas.length === 2 && new Set(caixas).size === 1, `novo ${w}px · os dois botões com o mesmo destaque (${caixas.join(', ')})`);
+        const desenhos = await botoes.evaluateAll((els) =>
           els.map((e) => { const s = getComputedStyle(e); return [s.backgroundColor, s.color, s.boxShadow, s.fontWeight].join('|'); }),
         );
-        ok(desenhos.length === 3 && new Set(desenhos).size === 1, `novo ${w}px · os três botões com o mesmo desenho`);
+        ok(desenhos.length === 2 && new Set(desenhos).size === 1, `novo ${w}px · os dois botões com o mesmo desenho`);
         ok((await page.locator('.ac-aviso').count()) === 1, `novo ${w}px · o aviso no cartão`);
         await conferir(page, erros, `novo ${w}px`);
         if (w === 390) await page.screenshot({ path: foto(`aviso-perfil-novo-${w}.png`), fullPage: true });
-        await recusar.click();
-        await page.waitForFunction(() => !document.body.innerText.includes('Não quero esse resumo'), null, { timeout: 15000 });
-        ok(posts.length === 1 && posts[0].avisoPerfil === 'recusou' && !posts[0].escolhas, `novo ${w}px · a recusa manda só a resposta`);
+        await seguir.click();
+        await page.waitForFunction(() => !document.body.innerText.includes('Continuar sem marcar'), null, { timeout: 15000 });
+        ok(
+          posts.length === 1 && posts[0].avisoPerfil === 'continuou' && posts[0].escolhas?.atendimento_personalizado === false,
+          `novo ${w}px · continuar manda a ciência, e as caixas ficam como estavam`,
+        );
       } catch (e) {
         ok(false, `novo ${w}px · a tela abriu (${umaLinha(String(e?.message ?? e))})`);
         await page.screenshot({ path: foto(`aviso-perfil-novo-${w}-erro.png`) }).catch(() => {});
@@ -124,14 +230,14 @@ export default async function roteiroAvisoDoPerfil({ nav, base, ok, foto, largur
       const { ctx, page, erros, posts } = await abrir(w, estadoBase({ jaRespondeu: true, escolhas: { recomendacoes: true, atendimento_personalizado: true } }));
       try {
         await entrarComCodigo(page);
-        const continuar = page.getByRole('button', { name: 'Continuar', exact: true });
+        const continuar = page.getByRole('button', { name: 'Li e continuar', exact: true });
         await continuar.waitFor({ timeout: 15000 });
         ok((await page.getByRole('button', { name: /Aceitar|sem marcar/ }).count()) === 0, `já respondeu ${w}px · sem as caixas`);
-        ok((await page.locator('.ac-aviso .ac-aviso-acoes button').count()) === 2, `já respondeu ${w}px · o aviso no cartão, com as duas respostas`);
+        ok((await page.locator('.ac-aviso .ac-aviso-acoes button').count()) === 1, `já respondeu ${w}px · o aviso no cartão, com um botão só`);
         await conferir(page, erros, `já respondeu ${w}px`);
         await continuar.click();
-        await page.waitForFunction(() => !document.body.innerText.includes('Não quero esse resumo'), null, { timeout: 15000 });
-        ok(posts.length === 1 && posts[0].avisoPerfil === 'continuou' && !posts[0].escolhas, `já respondeu ${w}px · "Continuar" não reenvia as escolhas`);
+        await page.waitForFunction(() => !document.body.innerText.includes('Li e continuar'), null, { timeout: 15000 });
+        ok(posts.length === 1 && posts[0].avisoPerfil === 'continuou' && !posts[0].escolhas, `já respondeu ${w}px · "Li e continuar" não reenvia as escolhas`);
       } catch (e) {
         ok(false, `já respondeu ${w}px · a tela abriu (${umaLinha(String(e?.message ?? e))})`);
       } finally {
@@ -143,29 +249,19 @@ export default async function roteiroAvisoDoPerfil({ nav, base, ok, foto, largur
       const { ctx, page, erros, posts } = await abrir(w, estadoBase({ jaRespondeu: true }), { identificado: true });
       try {
         await page.getByRole('button', { name: 'Perfil', exact: true }).click();
-        const continuar = page.getByRole('button', { name: 'Continuar', exact: true });
+        const continuar = page.getByRole('button', { name: 'Li e continuar', exact: true });
         await continuar.waitFor({ timeout: 15000 });
         await continuar.scrollIntoViewIfNeeded();
         await conferir(page, erros, `conta aberta ${w}px`);
-        // O defeito visto no celular em 22/11: os botões colados um no outro e no texto.
+        // O defeito visto no celular em 22/11: o botão colado no texto.
         const medida = await page.locator('.ac-aviso').evaluate((bloco) => {
           const botoes = [...bloco.querySelectorAll('button')];
-          const [a, b] = botoes.map((x) => x.getBoundingClientRect());
-          const [ea, eb] = botoes.map((x) => getComputedStyle(x));
-          const texto = bloco.querySelector('.c-note').getBoundingClientRect();
-          return {
-            qtd: botoes.length,
-            entreBotoes: Math.round(Math.max(b.top - a.bottom, b.left - a.right)),
-            doTexto: Math.round(a.top - texto.bottom),
-            mesmoTamanho: Math.round(a.width) === Math.round(b.width) && Math.round(a.height) === Math.round(b.height),
-            mesmoDesenho: ea.backgroundColor === eb.backgroundColor && ea.color === eb.color && ea.boxShadow === eb.boxShadow && ea.fontWeight === eb.fontWeight,
-          };
+          return { qtd: botoes.length, doTexto: Math.round(botoes[0].getBoundingClientRect().top - bloco.querySelector('.c-note').getBoundingClientRect().bottom) };
         });
-        ok(medida.qtd === 2 && medida.entreBotoes >= 8 && medida.doTexto >= 8, `conta aberta ${w}px · botões separados (entre eles ${medida.entreBotoes}px, do texto ${medida.doTexto}px)`);
-        ok(medida.mesmoTamanho && medida.mesmoDesenho, `conta aberta ${w}px · os dois botões com o mesmo destaque`);
+        ok(medida.qtd === 1 && medida.doTexto >= 8, `conta aberta ${w}px · um botão só, separado do texto (${medida.doTexto}px)`);
         if (w === 390) await page.locator('.ac-aviso').screenshot({ path: foto(`aviso-perfil-conta-${w}.png`) });
         await continuar.click();
-        await page.waitForFunction(() => !document.body.innerText.includes('Não quero esse resumo'), null, { timeout: 15000 });
+        await page.waitForFunction(() => !document.body.innerText.includes('Li e continuar'), null, { timeout: 15000 });
         ok(posts.length === 1 && posts[0].avisoPerfil === 'continuou' && posts[0].origem === 'cardapio_perfil', `conta aberta ${w}px · a resposta sai pelo Perfil`);
       } catch (e) {
         ok(false, `conta aberta ${w}px · a tela abriu (${umaLinha(String(e?.message ?? e))})`);
@@ -181,7 +277,7 @@ export default async function roteiroAvisoDoPerfil({ nav, base, ok, foto, largur
     await entrarComCodigo(page);
     const seguir = page.getByRole('button', { name: 'Continuar sem marcar' });
     await seguir.waitFor({ timeout: 15000 });
-    ok((await page.getByRole('button', { name: 'Não quero esse resumo' }).count()) === 0 && !(await page.locator('body').innerText()).includes('Como a loja usa seus dados'), 'regra desligada · sem o aviso novo');
+    ok((await page.locator('.ac-aviso').count()) === 0 && !(await page.locator('body').innerText()).includes('Como a loja usa seus dados'), 'regra desligada · sem o aviso novo');
     await seguir.click();
     await page.waitForFunction(() => !document.body.innerText.includes('Continuar sem marcar'), null, { timeout: 15000 });
     ok(posts.length === 1 && posts[0].avisoPerfil === undefined, 'regra desligada · nada de resposta ao aviso');

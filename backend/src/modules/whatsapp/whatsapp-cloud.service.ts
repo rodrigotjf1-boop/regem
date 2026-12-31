@@ -25,7 +25,6 @@ import {
   textoDaResposta,
 } from '../avaliacao-pedido/formulario-da-nota';
 import { limparMarcasDoRobo } from './mensagens-do-robo';
-import { linkDaPrivacidade } from './links-do-robo';
 import { ChegadaService } from '../chegada/chegada.service';
 import { BOTOES_DO_AVISO } from '../retirada-nao-buscada/retirada-nao-buscada';
 import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
@@ -47,7 +46,6 @@ import { tierParaNumero } from './limite-meta';
 import { MisterEntradaService } from '../mister/mister-entrada.service';
 import { RespostasDoMarketingService } from './respostas-do-marketing.service';
 import { respostaDePrivacidade } from '../perfil-cliente/privacidade-pelo-whatsapp';
-import { portaoDoPerfil } from '../perfil-cliente/pergunta-do-perfil';
 import {
   CODIGO_NA_CONVERSA,
   CODIGOS_JANELA_MS,
@@ -957,23 +955,6 @@ export class WhatsappCloudService {
     }
   }
 
-  // A resposta à pergunta do perfil (`perfil-cliente/pergunta-do-perfil.ts`): grava a escolha e responde; o atendente não recebe.
-  private async respostaDoPerfil(cfg: { tenantId: string }, de: string, texto: string, opcaoId: string | null): Promise<boolean> {
-    try {
-      const r = await portaoDoPerfil(this.db, { tenantId: cfg.tenantId, telefone: de, texto, opcaoId, link: linkDaPrivacidade() });
-      if (!r.tratou) return false;
-      this.logger.log(`resposta à pergunta do perfil: ${r.resposta}${r.responder ? '' : ' (repetida)'} — de=${mascarar(de)}`);
-      if (r.responder)
-        await this.enviarTexto(cfg.tenantId, de, r.responder).catch((e: any) =>
-          this.logger.warn(`a frase da resposta do perfil não saiu para ${mascarar(de)}: ${e?.message ?? e}`),
-        );
-      return true;
-    } catch (e: any) {
-      this.logger.warn(`resposta à pergunta do perfil não gravada para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
-      return false;
-    }
-  }
-
   // É a resposta ao "Chegou tudo certo?" (conferir-entrega.ts, B1)? Se for: agradece, ou abre o caso na central
   // (problema / não chegou), e o robô NÃO recebe a mensagem. Se a conferência falhar, a mensagem segue ao robô.
   private async respostaAConferencia(cfg: any, de: string, nome: string | null, texto: string, opcaoId: string | null): Promise<boolean> {
@@ -1392,9 +1373,6 @@ export class WhatsappCloudService {
           // palavras acima, vale com o robô desligado ou calado, não vai ao atendente e não mexe no caso que o cliente tenha aberto.
           // Não deu para gerar ou mandar: a mensagem segue o caminho de sempre, e alguém responde.
           if (cfg.ativo && m?.type === 'text' && pedeOCodigoDeEntrada(txt) && (await this.responderComOCodigo(cfg, de))) continue;
-          // "Concordo" / "Não quero" da PERGUNTA DO PERFIL (mig 665): como o PRIVACIDADE, vale com o robô desligado ou calado e não mexe
-          // no caso que o cliente tenha aberto. Não é a resposta, ou a conferência falhou: segue o caminho de sempre.
-          if (await this.respostaDoPerfil(cfg, de, this.textoDe(m), String(m?.interactive?.button_reply?.id ?? '') || null)) continue;
           // O FORNECEDOR que ainda deve resposta ao pedido da loja: a mensagem fica no pedido, só como dado, e o atendente se cala
           // (common/resposta-do-fornecedor.ts). Com a chave das compras desligada, não consulta nada. Nunca rejeita.
           if (await portaoDoFornecedor(this.db, { tenantId: cfg.tenantId, telefone: de, texto: this.textoDe(m), tipo: m?.type, id: m?.id, respondeA: m?.context?.id })) continue;

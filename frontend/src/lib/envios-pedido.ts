@@ -50,8 +50,6 @@ const AVISO: Record<string, string> = {
   sem_contato: 'entregador sem contato',
   // A confirmação ao cliente que respondeu ao "sem contato" (Onda 0, 01/11/2026): "avisei o entregador e a loja".
   sem_contato_resposta: 'resposta recebida, entregador e loja avisados',
-  // A pergunta do perfil (mig 665): "Posso guardar um resumo dos seus pedidos?".
-  perguntar_perfil: 'pergunta se pode guardar o resumo dos pedidos',
 };
 
 // As marcas do SERVIDOR DA LOJA (ERR-1921): não são um envio a alguém — dizem com quem o pedido está, e que a nuvem avisou o canal

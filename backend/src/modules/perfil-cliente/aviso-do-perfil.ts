@@ -7,24 +7,25 @@ import { sql, type SQL } from 'drizzle-orm';
 //  • o cálculo só grava o perfil de quem viu o aviso (os números da loja continuam vindo de todos os pedidos);
 //  • a rotina tira de uso o que já existia: apaga o perfil e o que move o cliente, e devolve os cliques ao anônimo. Os pedidos,
 //    o cadastro e o que o cliente contou (a alergia é segurança) ficam; o perfil é refeito pelos pedidos depois do aviso;
-//  • o aviso só se grava com a prova de posse do telefone (o `clienteToken` — V79): pedido sem conta não abre perfil.
+//  • o aviso chega de três jeitos: o pedido (a frase de ciência do fechamento e do resumo do atendente — `ciencia-no-pedido.ts`), a
+//    entrada em "Minha conta" e o Perfil. É um AVISO, não uma pergunta (decisão do dono de 31/12/2026): a base é o legítimo interesse, e
+//    quem não quer marca "Não quero ser analisado" ou manda PRIVACIDADE. Até 30/12/2026 só avisava quem entrava com o código.
 // NASCE DESLIGADO: ligar apaga os perfis de quem ainda não viu o aviso, e quem liga é o dono (no Dokploy, como as `MISTER_*`).
 
 /** A regra ligada na instalação (lida a cada chamada). */
 export const perfilSoComAviso = (): boolean => String(process.env.PERFIL_SO_COM_AVISO ?? '').trim() === '1';
 
 /** Mudou o texto, muda a versão: o histórico prova o que cada cliente leu. */
-export const VERSAO_DO_AVISO = '2026-11-22';
+export const VERSAO_DO_AVISO = '2026-12-31';
 
 export const TEXTO_DO_AVISO =
-  'A loja guarda um resumo dos pedidos que você fez direto com ela, inclusive antes deste cardápio: o que costuma pedir, ' +
-  'quando, quanto gasta e suas avaliações e reclamações. Pedidos do iFood e da 99 não entram. O resumo serve para sugerir ' +
-  'produtos e atender você melhor. Não vendemos seus dados nem enviamos sua lista para anúncios. Você pode recusar agora ou ' +
-  'depois, no Perfil ou mandando PRIVACIDADE no WhatsApp. Recusar não muda preço, desconto comum nem seu pedido.';
+  'A loja guarda os pedidos que você faz e já fez direto com ela: o que costuma pedir, os dias e horários, quanto gasta, como paga ' +
+  'e suas avaliações e reclamações. Pedidos do iFood e da 99 não entram. Serve para atender você melhor e fazer ofertas do seu ' +
+  'gosto. Não vendemos seus dados nem enviamos sua lista para anúncios. Para não participar, marque "Não quero ser analisado" na ' +
+  'Privacidade do seu Perfil ou mande PRIVACIDADE no WhatsApp. Isso não muda preço, desconto comum nem seu pedido.';
 
 export const RESPOSTAS_DO_AVISO = ['continuou', 'recusou'] as const;
 export type RespostaDoAviso = (typeof RESPOSTAS_DO_AVISO)[number];
-export type TextoDoAviso = { versao: string; texto: string };
 
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
 
@@ -45,17 +46,11 @@ export async function lerAvisoDoPerfil(db: any, tenantId: string, clienteId: str
   return { versao: VERSAO_DO_AVISO, texto: TEXTO_DO_AVISO, visto: await clienteFoiAvisado(db, tenantId, clienteId) };
 }
 
-/** Grava a resposta com o texto do SERVIDOR (o do cardápio ou o da pergunta do WhatsApp), nunca o que veio do navegador. Repetir não muda a primeira. */
-export async function gravarRespostaDoAviso(
-  tx: any,
-  c: { tenantId: string; id: string },
-  resposta: RespostaDoAviso,
-  origem: string,
-  lido: TextoDoAviso = { versao: VERSAO_DO_AVISO, texto: TEXTO_DO_AVISO },
-): Promise<void> {
+/** Grava a resposta com o texto DESTE arquivo (nunca o que veio do navegador). Repetir não muda a primeira. */
+export async function gravarRespostaDoAviso(tx: any, c: { tenantId: string; id: string }, resposta: RespostaDoAviso, origem: string): Promise<void> {
   await tx.execute(sql`
     insert into cliente_aviso_perfil (tenant_id, cliente_id, versao, texto, resposta, origem)
-    values (${c.tenantId}::uuid, ${c.id}::uuid, ${lido.versao}, ${lido.texto}, ${resposta}, ${origem})
+    values (${c.tenantId}::uuid, ${c.id}::uuid, ${VERSAO_DO_AVISO}, ${TEXTO_DO_AVISO}, ${resposta}, ${origem})
     on conflict (cliente_id, versao) do nothing`);
 }
 

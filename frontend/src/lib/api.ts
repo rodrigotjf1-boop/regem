@@ -2381,12 +2381,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ conferirEntrega }),
     }),
-  // A pergunta do perfil pelo WhatsApp (mig 665): só o liga/desliga. Ler vem no robo-config.
-  whatsappPerguntaPerfilSalvar: (perguntaPerfil: boolean) =>
-    req('/whatsapp/robo-config', {
-      method: 'POST',
-      body: JSON.stringify({ perguntaPerfil }),
-    }),
   // Mídia de uma mensagem sob demanda (a foto, o áudio, o vídeo, o documento): `{ dataUrl, mime, bytes }`, com o tipo conferido
   // pelos bytes no servidor (`conversa-na-tela.ts`).
   whatsappMidia: (id: string, jid: string, fromMe: boolean) =>

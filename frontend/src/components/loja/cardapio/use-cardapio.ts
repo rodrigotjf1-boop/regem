@@ -290,6 +290,9 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     setPromoRespondida(promocoesRespondida(token));
   }, [token]);
   const perguntaPromocoes = !!promoLoja && !mesa && !promoRespondida;
+  // A frase de ciência acima do botão que envia (31/12/2026): o texto é do servidor, e o pedido leva a versão que apareceu. Na mesa,
+  // pelo QR, o pedido é da comanda e não tem cliente.
+  const ciencia: { versao: string; texto: string; detalhe: string } | null = !mesa && loja?.ciencia?.texto ? loja.ciencia : null;
 
   // ───────────────────────── identidade do cliente ─────────────────────────
   // Identidade por link no ?u=. Aceita slug curto (resolve no servidor) ou o
@@ -1268,6 +1271,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         origem: medeAnuncios ? origemParaPedido(token) ?? undefined : undefined,
         // A caixinha de promoções só vai quando apareceu (true = como vem; false = desmarcou).
         promocoes: perguntaPromocoes ? promoMarcada : undefined,
+        ciencia: ciencia?.versao,
         // A observação do pedido (mig 346): uma linha — o servidor limpa de novo e corta em 300.
         observacao: String(chk.observacao ?? '').replace(/\s+/g, ' ').trim() || undefined,
         // Pedido igual (mig 360): só o "sim" do cliente manda — e só `true` de verdade vale no servidor.
@@ -1518,7 +1522,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     totalFinal, nadaAPagar,
     enderecosSalvos, usarEndereco, cadastrarEndereco, temCliente, perfil, recarregarPerfil, sessaoMudou,
     estadoOrigem, recusarOrigemPedido, desfazerRecusaOrigem,
-    perguntaPromocoes, promoLoja, promoMarcada, setPromoMarcada,
+    perguntaPromocoes, promoLoja, promoMarcada, setPromoMarcada, ciencia,
     submitPedido, enviando, erroEnvio, setErroEnvio,
     repetido, repetidoSim, repetidoNao, avisoRepetido, recusaRetirada,
     // pós-pedido

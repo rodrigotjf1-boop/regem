@@ -234,6 +234,7 @@ import {
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
 import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
+import { CIENCIA_NA_CONVERSA, faltaACiencia } from '../perfil-cliente/ciencia-no-pedido';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
 import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
@@ -5368,6 +5369,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? [...cli!.enderecos.map((e, i) => opcaoComDetalhe(`Endereço ${i + 1}`, this.textoDoSalvo(e))), 'Cadastrar novo endereço']
         : null;
 
+    // A frase de ciência entra no resumo de quem ainda não a recebeu; o registro confere de novo antes de gravar.
+    const ciencia = podeRegistrar && (await faltaACiencia(this.db, ctx.cfg.tenantId, cli?.id)) ? CIENCIA_NA_CONVERSA.texto : null;
     const paraConferir = textoParaConferir({
       itens: linhas.map((l) => {
         const pr = precos.get(l.linha);
@@ -5391,6 +5394,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       semTroco: !nadaAPagar && !!pg?.semTroco,
       observacao: c?.observacao ?? null,
       agendadoPara,
+      ciencia,
     });
 
     const visao = {
@@ -5595,6 +5599,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // Trava o carrinho até o fim (outra mensagem do mesmo cliente espera) e confere a versão e a confirmação de novo, já
     // travado.
     const falha: { msg: string | null; repetido?: boolean; semConfirmacao?: boolean } = { msg: null };
+    const cienciaNaConversa = calc.paraConferir.includes(CIENCIA_NA_CONVERSA.texto);
     const resultado = await this.db.transaction(async (tx: any) => {
       const [linha] = linhasDe(
         await tx.execute(sql`select * from robo_carrinho where id = ${c.id}::uuid and status = 'aberto' for update`),
@@ -5644,7 +5649,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         // O número é o da conversa: o WhatsApp prova (o cupom pessoal e o "só aniversariantes" — mig 357).
         // `avisoNoResumo`: o aceite na hora não manda o "em produção" nem o código à parte — o resumo abaixo é o aviso (um
         // aviso só no aceite, regra do dono de 05/12/2026).
-      }, { telefoneVerificado: true, avisoNoResumo: true, itensEm: quandoEntraram(c.itens as Linha[]) }).catch((e: any) => {
+      }, { telefoneVerificado: true, avisoNoResumo: true, itensEm: quandoEntraram(c.itens as Linha[]), cienciaNaConversa }).catch((e: any) => {
         // Recusa do pedido (loja fechou, item esgotou no meio): o carrinho fica aberto e o robô explica.
         if (e instanceof BadRequestException) {
           falha.msg = e.message;

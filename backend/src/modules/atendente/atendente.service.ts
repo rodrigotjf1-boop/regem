@@ -99,7 +99,6 @@ import { chegadaDeQuemAcabouDePedir } from '../cardapio/robo-resumo';
 import { clienteEscreveEmIngles, tirarOIngles } from './tirar-o-ingles';
 import { DICA_DO_PEDIDO_QUE_NAO_CHEGOU, ESPERA_DO_PEDIDO, querAcompanharOPedido, temPedidoParaAcompanhar } from './esperar-o-pedido';
 import { dicaDoResumoDaChegada, resumoDaChegadaAchou } from './resumo-da-chegada';
-import { dicaDaPerguntaDoPerfil } from '../perfil-cliente/pergunta-do-perfil';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -547,9 +546,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // O papo fora do assunto: as anteriores seguidas chegaram a limite − 1 — se esta também for, a despedida (verdadeira).
     const dicaDoPapo = momento.fase === 'despedir' ? dicaDaDespedida(momento.seguidas) : '';
-    // A loja acabou de perguntar se pode guardar o resumo dos pedidos e ele escreveu em vez de tocar no botão (mig 665).
-    const dicaDoPerfil = dicaDaPerguntaDoPerfil(depois);
-    const dicas = [dicaDaChegada, dicaDoNumero, dicaDaMudanca, dicaDoSim, dicaDoPapo, dicaDelicada, dicaDoPerfil, osDados.dica].filter(Boolean).join('\n');
+    const dicas = [dicaDaChegada, dicaDoNumero, dicaDaMudanca, dicaDoSim, dicaDoPapo, dicaDelicada, osDados.dica].filter(Boolean).join('\n');
     // B3 da 21ª rodada (ERR-1406): o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção (com a dica) — com o número
     // à vista, ela o leu como quantidade ("dois Trios"). A memória e os filtros seguem com o que o cliente mandou.
     const opcaoDoNumero = veioDeAudio ? null : perguntaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
