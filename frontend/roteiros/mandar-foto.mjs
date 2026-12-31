@@ -12,7 +12,7 @@
 //    800 px → a prévia sem aumentar e Esc fecha SÓ a prévia (o foco volta ao campo); arrastar a foto para a conversa → a prévia;
 //  • fora da janela de 24 h: a prévia avisa (⏱) e "Mandar foto" fica desligado — nada é pedido ao servidor (FC-3).
 import { png, CASO, FILA, CONFIG_DO_ROBO } from './foto-na-conversa.mjs';
-import { abrirCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const agoraS = Math.floor(Date.now() / 1000);
@@ -135,6 +135,7 @@ export default async function roteiroMandarFoto({ nav, base, ok, foto: arquivoFo
       if (p === '/whatsapp/mensagens') return responder(route, MENSAGENS);
       if (p === '/whatsapp/robo-config') return responder(route, CONFIG_DO_ROBO);
       if (p === '/whatsapp/historico-config') return responder(route, { dias: 30 });
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, FILA);
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
       return responder(route, {});

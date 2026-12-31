@@ -13,7 +13,7 @@
 //   fecha o diálogo (ERR-347); em volta da largura em que a tabela vira cartões, 1 px por vez, nenhuma barra (ERR-2031).
 // `ROTEIRO_SO=oLote,oCaso`: só esses blocos (para acertar uma tela).
 import { isDeepStrictEqual } from 'node:util';
-import { abrirCaso as abrirPelaFila, abrirDetalhes, umaLinha } from './comum.mjs';
+import { abrirCaso as abrirPelaFila, abrirDetalhes, historicoDoCaso, umaLinha } from './comum.mjs';
 import { CONFIG_DO_ROBO } from './foto-na-conversa.mjs';
 import { ate, avisou, chega, focoEm, semAvisos, sumiu } from './medidas.mjs';
 import {
@@ -455,6 +455,7 @@ function noAtendimento(campos = {}) {
       'GET /whatsapp/robo-config': CONFIG_DO_ROBO,
       'GET /whatsapp/historico-config': { dias: 30 },
       [`GET /atendimento/${id}/premio-desculpas`]: premio,
+      [`GET /atendimento/${id}/historico`]: historicoDoCaso(),
       ...campos.emVolta,
     },
   });

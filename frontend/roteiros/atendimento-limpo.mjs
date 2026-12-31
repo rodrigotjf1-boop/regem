@@ -7,7 +7,10 @@
 //    manda é o botão); "Encaminhar" leva a mensagem à gaveta do entregador e nada vai sozinho; `?caso=<id>`; a janela baixa.
 //  • Girar a tela com um diálogo aberto não o fecha, nos dois sentidos (ERR-347), e quem subiu para ler não é levado ao fim.
 //  • Com quem o caso está, a resposta do entregador na faixa, "Só o atendimento" e o "Limpar filtros" das conversas agora.
-import { abrirCaso, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+//  • De onde veio o pedido (o logotipo, o nome e o número), o telefone ao lado do nome, e o histórico do cliente: na faixa só quando há, no
+//    menu sempre, com a falha, o servidor antigo e a loja sem internet.
+//  • Abrir o caso e escrever na hora: o foco que a tela põe não tira as primeiras letras (ERR-2138).
+import { abrirCaso, historicoDoCaso, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 import { ate, avisou, botao, chega, conferencias, dormir, espacos, focoEm, painel, semAvisos, sumiu, valoresPartidos } from './medidas.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
@@ -21,20 +24,20 @@ const triagem = (nivel, alvo, porque) => ({
 });
 const caso = (o) => ({
   tipo: 'humano', canal: 'whatsapp', telefone: null, mensagem: null, prioridade: 'normal', status: 'aberto', pedidoId: null, pedidoNumero: null, pedidoNaPlataforma: null,
-  pedidoStatus: null, responsavelId: null, responsavelNome: null, pegoEm: null, aguardandoDesde: null, prazoEm: null, situacao: 'fila', detalhe: null, posicao: null, ...o,
+  pedidoStatus: null, pedidoCanal: null, responsavelId: null, responsavelNome: null, pegoEm: null, aguardandoDesde: null, prazoEm: null, situacao: 'fila', detalhe: null, posicao: null, ...o,
 });
 /** Na ordem do servidor: o nível e, dentro dele, a espera. */
 const casosDaFila = () => [
   caso({
-    id: 'c-rua', tipo: 'erro', cliente: 'Joana R.', telefone: '5521999990000', pedidoId: 'p1', pedidoNumero: '1204', pedidoStatus: 'despachado', criadoEm: em(-17), posicao: 1,
+    id: 'c-rua', tipo: 'erro', cliente: 'Joana R.', telefone: '5521999990000', pedidoId: 'p1', pedidoNumero: '1204', pedidoCanal: 'cardapio', pedidoStatus: 'despachado', criadoEm: em(-17), posicao: 1,
     mensagem: 'Faltou o refrigerante do pedido.', triagem: triagem(2, 3, 'Faltou o refrigerante'),
   }),
   caso({
-    id: 'c-chat', tipo: 'chat', canal: 'ifood', cliente: 'Marcos A.', pedidoId: 'p2', pedidoNumero: '1198', pedidoNaPlataforma: '5501', pedidoStatus: 'despachado', criadoEm: em(-9), posicao: 2,
+    id: 'c-chat', tipo: 'chat', canal: 'ifood', cliente: 'Marcos A.', pedidoId: 'p2', pedidoNumero: '1198', pedidoNaPlataforma: '5501', pedidoCanal: 'ifood', pedidoStatus: 'despachado', criadoEm: em(-9), posicao: 2,
     mensagem: 'O cliente pergunta pelo pedido.', triagem: triagem(3, 6, 'Pergunta pelo pedido'),
   }),
   caso({
-    id: 'c-cancel', tipo: 'cancelamento', cliente: 'Rui C.', telefone: '5521977770000', pedidoId: 'p3', pedidoNumero: '1176', pedidoStatus: 'confirmado', criadoEm: em(-30), prazoEm: em(20),
+    id: 'c-cancel', tipo: 'cancelamento', cliente: 'Rui C.', telefone: '5521977770000', pedidoId: 'p3', pedidoNumero: '1176', pedidoNaPlataforma: '7731', pedidoCanal: 'anotaai', pedidoStatus: 'confirmado', criadoEm: em(-30), prazoEm: em(20),
     situacao: 'com_alguem', responsavelId: 'u1', responsavelNome: 'Ana', pegoEm: em(-25), mensagem: 'O cliente quer cancelar o pedido.', triagem: triagem(3, 5, 'Quer cancelar'),
   }),
   caso({ id: 'c-livre', cliente: 'Téo M.', telefone: '5521966660000', criadoEm: em(-3), posicao: 3, mensagem: 'Quer falar com uma pessoa.', triagem: triagem(4, 27, 'Quer falar com alguém') }),
@@ -47,8 +50,17 @@ const TODOS = ['c-rua', 'c-chat', 'c-cancel', 'c-livre', 'c-espera'];
 /** Quem tem prazo da plataforma vem primeiro em qualquer ordem; depois dele, a espera. */
 const DA_ESPERA = ['c-cancel', 'c-espera', 'c-rua', 'c-chat', 'c-livre'];
 const RECENTES = ['c-cancel', 'c-livre', 'c-chat', 'c-rua', 'c-espera'];
+/** O que cada linha diz de onde veio: o logotipo, o nome com o número, e o telefone ao lado do nome. */
+const DE_ONDE = {
+  'c-rua': ['cardapio', 'Cardápio Regem · #1204', '(21) 99999-0000'],
+  'c-chat': ['ifood', 'iFood · #5501', ''],
+  'c-cancel': ['anotaai', 'Anota AI · #7731', '(21) 97777-0000'],
+  'c-livre': ['whatsapp', 'WhatsApp · sem pedido', '(21) 96666-0000'],
+  // Sem o nome, o telefone já é o título: não se repete.
+  'c-espera': ['whatsapp', 'WhatsApp · sem pedido', ''],
+};
 const RESOLVIDO = () =>
-  caso({ id: 'c-feito', cliente: 'Lia P.', telefone: '5521955550000', situacao: 'resolvido', status: 'resolvido', criadoEm: em(-200), resolvidoEm: em(-180), resolvidoPorNome: 'Ana', triagem: null });
+  caso({ id: 'c-feito', cliente: 'Lia P.', telefone: '5521955550000', pedidoId: 'p8', pedidoNumero: '1160', pedidoNaPlataforma: '302214', pedidoCanal: '99food', pedidoStatus: 'concluido', situacao: 'resolvido', status: 'resolvido', criadoEm: em(-200), resolvidoEm: em(-180), resolvidoPorNome: 'Ana', triagem: null });
 const NUMERO = { 'c-rua': '5521999990000', 'c-cancel': '5521977770000', 'c-livre': '5521966660000', 'c-espera': '5521988880000' };
 
 const PC = { nome: 'PC do servidor', maquina: 'LOJA-01' };
@@ -61,6 +73,31 @@ const PEDIDOS = {
   'c-rua': () => pedidoDoCaso(),
   'c-chat': () => pedidoDoCaso({ id: 'p2', numero: '1198', canal: 'ifood', cliente: 'Marcos A.', pagamento: { forma: 'Pago no iFood', situacao: 'pago', aReceber: 0, trocoPara: null } }),
   'c-cancel': () => pedidoDoCaso({ id: 'p3', numero: '1176', situacao: 'confirmado', prontoEm: null, saiuEm: null, entregador: null, cliente: 'Rui C.' }),
+};
+const DIA = 24 * 60;
+const pedidoAntigo = (i, o = {}) => ({ id: `h${i}`, numero: String(900 + i), canal: 'cardapio', tipo: 'entrega', situacao: 'concluido', recebidoEm: em(-i * 7 * DIA), total: 54.9, itens: ['1x X-salada', '1x Batata média'], ...o });
+const HISTORICOS = {
+  'c-rua': () =>
+    historicoDoCaso({
+      pedidos: {
+        total: 12,
+        lista: [
+          pedidoAntigo(1, { canal: 'ifood', numero: '6120', total: 1234.5, itens: ['2x X-tudo com bacon e ovo', '1x Batata grande', '1x Refrigerante 2 L', '1x Pudim', '1x Molho da casa'] }),
+          pedidoAntigo(2, { situacao: 'cancelado' }),
+          pedidoAntigo(3, { canal: 'anotaai', numero: '5512', tipo: 'retirada' }),
+          ...[4, 5, 6, 7, 8, 9, 10].map((i) => pedidoAntigo(i)),
+        ],
+      },
+      reclamacoes: {
+        total: 2,
+        lista: [
+          { id: 'r1', em: em(-20 * DIA), canal: 'cardapio', numero: '0931', tipo: 'erro', motivo: 'Item faltando', produtos: ['Batata média'], texto: 'A batata não veio', situacao: 'resolvida', resolvidaEm: em(-20 * DIA + 15) },
+          { id: 'r2', em: em(-400 * DIA), canal: '99food', numero: '301177', tipo: 'atraso', motivo: null, produtos: [], texto: null, situacao: 'aberta', resolvidaEm: null },
+        ],
+      },
+      outrosAtendimentos: 3,
+    }),
+  'c-cancel': () => historicoDoCaso({ pedidos: { total: 1, lista: [pedidoAntigo(1)] } }),
 };
 const aviso = (o) => ({ id: 'a1', origem: 'atendimento', rotulo: 'O cliente pergunta pelo pedido', texto: null, enviadoPor: 'Ana', em: em(-10), vistoEm: em(-9), respondidoEm: em(-8), resposta: 'a_caminho', respostaSaiu: true, ...o });
 
@@ -92,6 +129,11 @@ const CONVERSA_COM_O_ROBO = () => ({
 const GAVETAS = [
   ['problema', 'Detalhes do atendimento', ['Situação', 'Responsável', 'Histórico da cor']],
   ['pedido', 'Pedido #1204', ['Rua das Flores, 120', 'X-salada', 'Total', 'troco para']],
+  [
+    'historico',
+    'Histórico do cliente',
+    ['Joana R.', '(21) 99999-0000', 'Reclamações (2)', 'Item faltando', 'Resolvida', 'Em aberto', '99Food · #301177', 'Pedidos (12)', 'iFood · #6120', 'e mais 2', 'Cancelado', 'retirada', 'Mostrando os 10 mais recentes de 12', 'Mais 3 atendimentos'],
+  ],
   ['entregador', 'Conversa com o entregador', ['Caio Prado', 'O cliente pergunta pelo pedido', 'Avisou o cliente que está a caminho']],
 ];
 
@@ -151,6 +193,9 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
       recados: [],
       passou: [],
       recusaAoAssumir: null,
+      /** A leitura do histórico: `null` = responde; senão, [código, mensagem]. */
+      historicoFalha: null,
+      historicos: { ...HISTORICOS },
       avisos: [aviso()],
       mensagens: {
         [NUMERO['c-rua']]: conversaComprida(),
@@ -210,9 +255,13 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
       S.mensagens[corpo.jid]?.push({ id: `e${S.enviadas.length}`, fromMe: true, texto: corpo.texto, midia: null, midiaKey: null, timestamp: Math.floor(Date.now() / 1000) });
       return responder(route, { ok: true });
     }
-    const [, id, parte] = p.match(/^\/atendimento\/([^/]+)\/(pedido|entregador|chat|pegar|passar)$/) ?? [];
+    const [, id, parte] = p.match(/^\/atendimento\/([^/]+)\/(pedido|historico|entregador|chat|pegar|passar)$/) ?? [];
     const c = S.casos.find((x) => x.id === id);
     if (parte === 'pedido') return responder(route, PEDIDOS[id]?.() ?? pedidoDoCaso(null));
+    if (parte === 'historico') {
+      const [codigo, message] = S.historicoFalha ?? [];
+      return codigo ? responder(route, { statusCode: codigo, message }, codigo) : responder(route, S.historicos[id]?.() ?? historicoDoCaso());
+    }
     if (parte === 'pegar') {
       const quem = S.recusaAoAssumir ? { responsavelId: 'u2', responsavelNome: 'Bruno' } : { responsavelId: 'u1', responsavelNome: 'Ana' };
       Object.assign(c, quem, { situacao: 'com_alguem', pegoEm: em(0), posicao: null });
@@ -265,6 +314,26 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     await item(m).click();
     return dentro && (await sumiu(m));
   };
+  /** O que está escrito e desenhado em cada linha, e o que saiu do lugar: o telefone fora da linha do nome, o logotipo que não carregou. */
+  const deOndeVieram = (page) =>
+    page.locator('[data-caso-da-fila]').evaluateAll((linhas) =>
+      linhas.map((l) => {
+        const logo = l.querySelector('[data-logo]');
+        const origem = l.querySelector('[data-origem]');
+        const [nome, telefone] = origem.parentElement.previousElementSibling.children;
+        const centro = (e) => e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2;
+        const caixa = logo.getBoundingClientRect();
+        const erros = [];
+        if (logo.tagName === 'IMG' && !(logo.complete && logo.naturalWidth > 0)) erros.push('o logotipo não carregou');
+        if (Math.round(caixa.width) !== 40 || Math.round(caixa.height) !== 40) erros.push(`o logotipo tem ${Math.round(caixa.width)}×${Math.round(caixa.height)}`);
+        if (telefone && Math.abs(centro(telefone) - centro(nome)) > 8) erros.push('o telefone caiu para outra linha');
+        if (telefone && telefone.scrollWidth > telefone.clientWidth + 1 && telefone.clientWidth) erros.push('o telefone está cortado');
+        if (origem.scrollWidth > origem.clientWidth + 1) erros.push('a origem está cortada');
+        return { id: l.dataset.casoDaFila, logo: logo.dataset.logo, origem: origem.textContent.replace(/\s+/g, ' ').trim(), telefone: telefone?.textContent ?? '', erros };
+      }),
+    );
+  const menuDoCaso = (page, id, item) =>
+    escolherNoMenu(page, botao(doCaso(page, id), 'Mais opções do caso'), 'Opções do caso', (m) => m.getByRole('menuitem', { name: item, exact: true }));
   const abrirPassar = async (page, id) => {
     await escolherNoMenu(page, botao(doCaso(page, id), 'Mais opções do caso'), 'Opções do caso', (m) => m.getByRole('menuitem', { name: 'Passar o caso', exact: true }));
     const dialogo = painel(page, 'Passar o caso');
@@ -285,6 +354,13 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
       (await ate(async () => (await fila.isVisible()) && (await rua.isVisible()) === duas, 8000)) && (await page.locator('[data-caso-aberto]').count()) === (duas ? 1 : 0),
       `${w}px · ${duas ? 'a fila e, ao lado, o primeiro caso já aberto' : 'só a fila, e nenhum caso aberto por cima'}`,
     );
+    let linhas = [];
+    await ate(async () => (linhas = await deOndeVieram(page)).length === TODOS.length && linhas.every((l) => !l.erros.length));
+    const erradas = linhas.filter((l) => l.erros.length || JSON.stringify([l.logo, l.origem, l.telefone]) !== JSON.stringify(DE_ONDE[l.id]));
+    ok(
+      linhas.length === TODOS.length && !erradas.length,
+      `${w}px · cada linha diz de onde veio, com o logotipo e o número, e o telefone ao lado do nome (${umaLinha(JSON.stringify(erradas.length ? erradas : linhas.map((l) => l.origem)), 300)})`,
+    );
     await conferir(page, `${w}px · a fila`, fila, 'main');
     await semRolar(page, `${w}px · a fila`);
     await fotografar(page, 'fila');
@@ -298,6 +374,11 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     ok(
       (await ate(async () => (await doEntregador.locator('[data-respondeu]').count()) === 1)) && espacos(await doEntregador.textContent()).startsWith('Entregador respondeu'),
       `${w}px · o entregador respondeu ao aviso: a faixa mostra sem abrir a gaveta (${umaLinha(espacos(await doEntregador.textContent()))})`,
+    );
+    const doHistorico = page.locator('[data-contexto="historico"]');
+    ok(
+      (await ate(() => doHistorico.isVisible())) && espacos(await doHistorico.innerText()).endsWith('12 pedidos · 2 reclamações'),
+      `${w}px · a faixa diz que o cliente tem histórico (${umaLinha(espacos(await doHistorico.innerText()))})`,
     );
     // Com quem o caso está nunca some: ou o botão diz, ou vem escrito ao lado do canal.
     const semDono = await rua.locator('[data-com-quem]').allInnerTexts();
@@ -396,7 +477,7 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
       `${w}px · a fila na ordem do servidor, e as abas com a contagem (${(await abas.allTextContents()).join(' ')})`,
     );
     const daEspera = espacos(await linha(page, 'c-espera').textContent());
-    ok(daEspera.includes('Sem pedido') && daEspera.includes('Aguardando') && /98888/.test(daEspera), `${w}px · sem o nome, a linha traz o telefone (${umaLinha(daEspera)})`);
+    ok(daEspera.includes('sem pedido') && daEspera.includes('Aguardando') && /98888/.test(daEspera), `${w}px · sem o nome, a linha traz o telefone (${umaLinha(daEspera)})`);
     await page.locator('[data-aba="comigo"]').click();
     ok((await naOrdem(page, ['c-cancel'])) && (await page.locator('[data-aba="comigo"]').getAttribute('aria-pressed')) === 'true', `${w}px · "Comigo" só com os meus`);
     await page.locator('[data-aba="aguardando"]').click();
@@ -420,6 +501,7 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     ok((await buscar('5501')) && (await naOrdem(page, ['c-chat'])), `${w}px · Ctrl+K leva à busca, e o número da plataforma acha o caso`);
     ok((await buscar('joana')) && (await naOrdem(page, ['c-rua'])), `${w}px · Ctrl+K de novo marca o texto: a busca nova entra no lugar da antiga`);
     ok((await buscar('98888')) && (await naOrdem(page, ['c-espera'])), `${w}px · um pedaço do telefone acha o caso`);
+    ok((await buscar('anota')) && (await naOrdem(page, ['c-cancel'])), `${w}px · o nome de onde veio o pedido também acha`);
     await buscar('zzz');
     ok(await ate(() => page.getByText('Nenhum caso com este filtro.', { exact: true }).isVisible()), `${w}px · nada encontrado: a fila diz`);
     await botao(aFila(page), 'Ver fila completa').click();
@@ -449,7 +531,11 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
 
     const mostrar = (vista) => escolherNoMenu(page, page.locator('#titulo-fila'), 'O que mostrar', (m) => m.locator(`[data-vista="${vista}"]`));
     ok((await mostrar('resolvidos')) && (await naOrdem(page, ['c-feito'])) && (await abas.count()) === 0, `${w}px · o título leva aos resolvidos de hoje`);
-    ok(espacos(await page.locator('#titulo-fila').innerText()) === 'Resolvidos hoje', `${w}px · e diz o que está mostrando`);
+    const [feito] = await deOndeVieram(page);
+    ok(
+      espacos(await page.locator('#titulo-fila').innerText()) === 'Resolvidos hoje' && feito?.logo === '99food' && feito.origem === '99Food · #302214',
+      `${w}px · e diz o que está mostrando, também com a origem do pedido (${umaLinha(JSON.stringify(feito))})`,
+    );
     ok((await mostrar('fila')) && (await naOrdem(page, TODOS)), `${w}px · e volta à fila`);
 
     await page.locator('[data-aba="comigo"]').click();
@@ -535,6 +621,67 @@ export default async function roteiroAtendimentoLimpo({ nav, base, ok, foto, lar
     await sumiu(opcoes);
     if (!toque) ok(await ate(() => botao(doCaso(page, 'c-rua'), 'O caso está com Bruno').isVisible()), `${w}px · e mostra com quem está`);
     semErros(erros, `${w}px · responder`);
+    await ctx.close();
+  }
+
+  // ── o histórico do cliente: na faixa só quando há; no menu, sempre; e quando a leitura não vem ───────────────────────────────
+  for (const w of [390, 1440]) {
+    const { ctx, page, erros, S } = await abrir(w, 800);
+    const naFaixa = page.locator('[data-contexto="historico"]');
+    const gaveta = painel(page, 'Histórico do cliente');
+    const voltar = async () => {
+      await botao(gaveta, 'Voltar ao caso').click();
+      await sumiu(gaveta);
+    };
+    await abrirCaso(page, 'c-rua');
+    await naFaixa.waitFor({ timeout: 15000 });
+    await abrirCaso(page, 'c-cancel');
+    ok(await ate(async () => (await naFaixa.count()) === 1 && espacos(await naFaixa.innerText()).endsWith('1 pedido')), `${w}px · outro cliente, outro histórico: só um pedido, sem falar em reclamação`);
+    await conferir(page, `${w}px · a faixa com três partes`, doCaso(page, 'c-cancel'), 'main');
+
+    await abrirCaso(page, 'c-livre');
+    await dormir(400);
+    ok((await naFaixa.count()) === 0 && (await page.locator('[data-contexto]').count()) === 2, `${w}px · cliente sem histórico: a faixa não fala dele`);
+    await menuDoCaso(page, 'c-livre', 'Histórico do cliente');
+    let lida = await chega(gaveta, ['Téo M.', '(21) 96666-0000', 'Nenhum outro pedido nem reclamação deste cliente.']);
+    ok(lida.ok, `${w}px · pelo menu, a gaveta diz que não há nada (${umaLinha(lida.t)})`);
+    await conferir(page, `${w}px · o histórico vazio`, gaveta);
+    await voltar();
+
+    S.historicoFalha = [500, 'Erro interno. Tente de novo.'];
+    await menuDoCaso(page, 'c-livre', 'Histórico do cliente');
+    lida = await chega(gaveta, ['Não consegui atualizar agora', 'Tentar de novo']);
+    ok(lida.ok, `${w}px · a leitura falhou com a anterior na tela: a gaveta diz, e guarda a última (${umaLinha(lida.t)})`);
+    await voltar();
+    // Outro caso, sem nada lido ainda: o servidor da loja que não conhece a rota.
+    S.historicoFalha = [404, 'Cannot GET /api/v1/atendimento/c-espera/historico'];
+    await abrirCaso(page, 'c-espera');
+    await menuDoCaso(page, 'c-espera', 'Histórico do cliente');
+    lida = await chega(gaveta, ['ele precisa ser atualizado', 'Delivery › Clientes', 'Tentar de novo']);
+    ok(lida.ok && !lida.t.includes('Cannot GET'), `${w}px · com o servidor antigo, a gaveta diz o que fazer (${umaLinha(lida.t)})`);
+    S.historicoFalha = null;
+    S.historicos['c-espera'] = () => historicoDoCaso({ pedidos: { total: 1, lista: [pedidoAntigo(1)] }, soDosUltimosDias: 7 });
+    await botao(gaveta, 'Tentar de novo').click();
+    lida = await chega(gaveta, ['estão só os últimos 7 dias', 'Pedidos (1)', 'Cardápio Regem · #901']);
+    ok(lida.ok && (await ate(async () => (await naFaixa.count()) === 1)), `${w}px · "Tentar de novo" traz, diz que são só os dias guardados na loja, e a faixa passa a mostrar (${umaLinha(lida.t)})`);
+    await conferir(page, `${w}px · o histórico só da loja`, gaveta);
+    await voltar();
+    ok(!S.mandou.length, `${w}px · ver o histórico não muda nada no caso`);
+    semErros(erros, `${w}px · histórico`);
+    await ctx.close();
+  }
+
+  // ── abrir o caso e escrever na hora, num aparelho lento: o foco que a tela põe chega depois do toque no campo (ERR-2138) ──────
+  {
+    const { ctx, page, erros } = await abrir(390, 800);
+    await page.evaluate(() => (window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 500)));
+    await abrirCaso(page, 'c-livre');
+    await campo(page, 'c-livre').evaluate((el) => el.focus());
+    await dormir(800);
+    ok((await page.evaluate(() => document.activeElement?.tagName)) === 'TEXTAREA', '390px · quem tocou logo no campo continua nele');
+    await page.keyboard.type('Boa noite');
+    ok((await campo(page, 'c-livre').inputValue()) === 'Boa noite', '390px · e nenhuma letra se perde');
+    semErros(erros, '390px · escrever na hora');
     await ctx.close();
   }
 

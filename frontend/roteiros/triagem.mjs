@@ -11,7 +11,7 @@
 //  • os quatro grupos da triagem nos ajustes do Atendimento, e o "ninguém pegar em N min" fora da tela;
 //  • as FAIXAS DOS AGENTES PARADOS (fase 3 dos agentes do hub): a do atendente, para todos que abrem a tela, e a do Mister, só para
 //    a gestão com o módulo ligado; a leitura que falha não tira a faixa — só a que diz "não está parado".
-import { abrirCaso, abrirDetalhes, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, abrirDetalhes, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 import { ate, espacos } from './medidas.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
@@ -183,6 +183,7 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
       const req = route.request();
       const u = new URL(req.url());
       const p = u.pathname.replace(/^.*\/api\/v1/, '');
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, fila);
       if (/^\/atendimento\/[^/]+\/pedido$/.test(p)) return responder(route, pedidoDoCaso(null));
       if (p === '/modulos/meus' && o.modulos) return responder(route, o.modulos);

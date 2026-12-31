@@ -15,7 +15,34 @@ export type ConversaNaTela = {
 };
 
 /** As gavetas da faixa de contexto do caso. */
-export type GavetaDoCaso = 'problema' | 'pedido' | 'entregador';
+export type GavetaDoCaso = 'problema' | 'pedido' | 'entregador' | 'historico';
+
+/** Os outros pedidos e as reclamações de quem está no caso, como `GET /atendimento/:id/historico` devolve (`historico-do-cliente.service.ts`). */
+export type HistoricoDoCliente = {
+  pedidos: {
+    total: number;
+    lista: { id: string; numero: string | null; canal: string; tipo: string; situacao: string; recebidoEm: string; total: number; itens: string[] }[];
+  };
+  reclamacoes: {
+    total: number;
+    lista: {
+      id: string;
+      em: string;
+      canal: string | null;
+      numero: string | null;
+      tipo: string;
+      motivo: string | null;
+      produtos: string[];
+      texto: string | null;
+      situacao: 'aberta' | 'resolvida';
+      resolvidaEm: string | null;
+    }[];
+  };
+  /** Os atendimentos que não foram reclamação. */
+  outrosAtendimentos: number;
+  /** O servidor da loja sem a nuvem: só o que ele guarda. */
+  soDosUltimosDias: number | null;
+};
 
 /** O pedido ligado ao caso, como `GET /atendimento/:id/pedido` devolve (`backend/src/modules/atendimento/pedido-do-caso.service.ts`). */
 export type PedidoDoCaso = {

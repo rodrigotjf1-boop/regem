@@ -17,7 +17,7 @@
 //    não passa para o lado), a legenda e "Baixar a foto" com o nome do arquivo; medido ABERTO (V45: sem barra para o lado,
 //    nada fora da janela); Esc fecha SÓ o diálogo — no caso, a conversa dele continua (ERR-275) — e o foco volta à foto.
 import { deflateSync, crc32 } from 'node:zlib';
-import { abrirCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const agoraS = Math.floor(Date.now() / 1000);
@@ -198,6 +198,7 @@ export default async function roteiroFotoNaConversa({ nav, base, ok, foto: arqui
       if (p === '/whatsapp/mensagens') return responder(route, MENSAGENS);
       if (p === '/whatsapp/robo-config') return responder(route, CONFIG_DO_ROBO);
       if (p === '/whatsapp/historico-config') return responder(route, { dias: 30 });
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, FILA);
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
       return responder(route, {});

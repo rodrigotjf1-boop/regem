@@ -4,18 +4,23 @@ import { Clock3 } from 'lucide-react';
 import {
   ROTULO_DO_ASSUNTO,
   hora,
+  nomeDaOrigem,
   nomeDoCliente,
   nomeDoProblema,
-  numeroDoPedidoDoCaso,
+  numeroDeOrigem,
+  origemDoCaso,
   recadoDe,
   responsavelDe,
+  telefoneAoLadoDoNome,
   tempoDaFila,
   type CasoDaFila,
 } from '@/lib/atendimento';
 import { nivelDoCaso } from '@/lib/triagem';
 import { cn } from '@/lib/utils';
-import { Iniciais } from './iniciais';
+import { LogoDaOrigem } from '../logo-da-origem';
 import { NivelEscrito } from './nivel-escrito';
+
+const SEM_NINGUEM = 'Sem responsável';
 
 /** Com quem está, numa palavra. "Rascunho" vem antes: é o que a pessoa começou e não mandou. */
 function comQuem(c: CasoDaFila, eu: string | null, rascunho: boolean): string {
@@ -24,11 +29,11 @@ function comQuem(c: CasoDaFila, eu: string | null, rascunho: boolean): string {
   if (c.situacao === 'abertura') return `Recado das ${hora(recadoDe(c)?.em ?? c.criadoEm)}`;
   if (c.situacao === 'responsavel') return 'Recado';
   if (c.situacao === 'aguardando') return 'Aguardando';
-  if (!c.responsavelId) return 'Sem responsável';
+  if (!c.responsavelId) return SEM_NINGUEM;
   return c.responsavelId === eu ? 'Comigo' : c.responsavelNome ?? 'Com alguém';
 }
 
-/** Um caso na fila: três linhas e nada mais. O resto (por quê, resumo, selos) está em "Detalhes do atendimento". */
+/** Um caso na fila, em três linhas: quem é (com o telefone), de onde veio o pedido e o número, e o problema. O resto está em "Detalhes do atendimento". */
 export function LinhaDoCaso({
   caso: c,
   agora,
@@ -44,7 +49,10 @@ export function LinhaDoCaso({
   rascunho: boolean;
   aoAbrir: (id: string) => void;
 }) {
-  const nome = nomeDoCliente(c);
+  const telefone = telefoneAoLadoDoNome(c);
+  const numero = numeroDeOrigem(c);
+  const quem = comQuem(c, eu, rascunho);
+  const ninguem = quem === SEM_NINGUEM;
   const tempo = tempoDaFila(c, agora);
   const recado = responsavelDe(c);
   const vivo = c.situacao !== 'resolvido';
@@ -60,10 +68,18 @@ export function LinhaDoCaso({
           aberto ? 'bg-[var(--linha-escolhida)] shadow-[inset_4px_0_0_hsl(var(--primary))]' : 'hover:bg-secondary',
         )}
       >
-        <Iniciais nome={nome} />
+        <LogoDaOrigem origem={origemDoCaso(c)} className="mt-0.5" />
         <span className="min-w-0 flex-1">
-          <span className="flex items-baseline justify-between gap-2">
-            <span className="min-w-0 truncate font-bold">{nome}</span>
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="min-w-0 truncate font-bold">{nomeDoCliente(c)}</span>
+            {telefone && <span className="flex-none whitespace-nowrap text-xs text-secondary-foreground">{telefone}</span>}
+          </span>
+          <span className="mt-0.5 flex items-baseline justify-between gap-2">
+            <span data-origem className="min-w-0 truncate text-sm">
+              {nomeDaOrigem(origemDoCaso(c))}
+              <span aria-hidden="true"> · </span>
+              {numero ? <span className="font-bold">#{numero}</span> : <span className="text-secondary-foreground">sem pedido</span>}
+            </span>
             {tempo && (
               <span data-tempo className={cn('flex flex-none items-center gap-1 whitespace-nowrap font-mono text-xs', tempo.urgente ? 'font-bold text-destructive' : 'text-secondary-foreground')}>
                 <Clock3 aria-hidden="true" className="h-3.5 w-3.5" />
@@ -72,16 +88,17 @@ export function LinhaDoCaso({
               </span>
             )}
           </span>
-          <span className="mt-0.5 block truncate text-sm text-secondary-foreground">
-            {numeroDoPedidoDoCaso(c) ?? 'Sem pedido'}
-            <span aria-hidden="true"> · </span>
-            <span data-responsavel={recado ? '' : undefined}>{recado ? ROTULO_DO_ASSUNTO[recado.assunto] ?? 'Recado' : nomeDoProblema(c)}</span>
-          </span>
-          <span className="mt-1 flex items-center justify-between gap-2 text-xs">
-            {vivo ? <NivelEscrito nivel={nivelDoCaso(c)} /> : <span className="font-semibold text-secondary-foreground">Resolvido</span>}
-            <span data-recado={c.situacao === 'abertura' ? '' : undefined} className={cn('min-w-0 truncate text-secondary-foreground', rascunho && 'font-semibold text-foreground')}>
-              {comQuem(c, eu, rascunho)}
+          <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-secondary-foreground">
+            <span className="flex-none">{vivo ? <NivelEscrito nivel={nivelDoCaso(c)} /> : <span className="font-semibold">Resolvido</span>}</span>
+            <span data-responsavel={recado ? '' : undefined} className="min-w-0 flex-1 truncate">
+              {recado ? ROTULO_DO_ASSUNTO[recado.assunto] ?? 'Recado' : nomeDoProblema(c)}
             </span>
+            {/* Ninguém ainda é o comum na fila: escrito em toda linha, só enchia a tela. Quem ouve a tela continua sabendo. */}
+            {quem && (
+              <span data-recado={c.situacao === 'abertura' ? '' : undefined} className={cn('flex-none', ninguem ? 'sr-only' : 'max-w-[45%] truncate', rascunho && 'font-semibold text-foreground')}>
+                {quem}
+              </span>
+            )}
           </span>
         </span>
       </button>

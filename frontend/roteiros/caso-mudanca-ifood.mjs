@@ -8,7 +8,7 @@
 // que a integração abre só traz essa frase com a chave da conversa (ERR-1974); a conversa aparece também sem a situação da ponte (a
 // fila do servidor da loja); a mudança pedida pelo WhatsApp não ganha o chat da plataforma; e o relógio dos outros casos segue com a
 // frase de antes.
-import { abrirCaso, abrirDetalhes, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, abrirDetalhes, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const emMin = (min) => new Date(Date.now() + min * 60_000).toISOString();
@@ -127,6 +127,7 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
       const req = route.request();
       const p = new URL(req.url()).pathname.replace(/^.*\/api\/v1/, '');
       const comigo = c.responsavelId === 'u1';
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila')
         return responder(route, {
           casos: [c],

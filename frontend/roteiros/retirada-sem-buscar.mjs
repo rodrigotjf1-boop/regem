@@ -10,7 +10,7 @@
 //  • o cardápio online: a retirada recusada deixa só o Pix, com o aviso, sem contar o motivo; sem o Pix antes, só a entrega;
 //  • nenhuma barra para o lado, nenhum texto esmagado nem vazando, nenhum erro de script.
 // Em duas larguras: a leitura que falha com "Tentar de novo", e a supervisão, que vê a lista e não libera.
-import { abrirCaso, comALojaEscolhida, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, comALojaEscolhida, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 import { MENU as MENU_BASE } from './cardapio-para-voce.mjs';
 
 const PERM = { delivery: { ver: true, editar: true }, pedidos: { ver: true } };
@@ -159,6 +159,7 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         if (l) Object.assign(l, { situacao: S.envios.at(-1)[1].situacao, aMao: true, motivo: S.envios.at(-1)[1].motivo, decididoPor: 'Ana', decididoEm: ha(0), pedidos: 0 });
         return responder(route, { ok: true });
       }
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, FILA);
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
       if (p === '/atendimento/c-ret/pedido')

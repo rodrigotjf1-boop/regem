@@ -11,8 +11,18 @@ import { useLargura } from './use-largura';
 /** Com menos que isto, a fila e o caso não cabem lado a lado. Medido na peça, nunca na janela (ERR-219). */
 const LADO_A_LADO = 860;
 
-/** Depois do render, quando a região que vai receber o foco já está à vista. */
-const focar = (seletor: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(seletor)?.focus({ preventScroll: true }));
+/**
+ * Depois do render, quando a região que vai receber o foco já está à vista. Num aparelho lento a pessoa já pode ter tocado no campo de escrever:
+ * aí o foco é dela — tirá-lo engolia as primeiras letras (ERR-2138).
+ */
+const focar = (seletor: string) => {
+  const antes = document.activeElement;
+  requestAnimationFrame(() => {
+    const agora = document.activeElement;
+    if (agora && agora !== document.body && agora !== antes) return;
+    document.querySelector<HTMLElement>(seletor)?.focus({ preventScroll: true });
+  });
+};
 
 /** O que está aberto à direita (o caso ou a conversa sem caso) e se as duas regiões cabem juntas. */
 export function useAberto(fila: ReturnType<typeof useFilaDeAtendimento>, tela: FilaNaTela, agoraMesmo: ConversasAgora) {

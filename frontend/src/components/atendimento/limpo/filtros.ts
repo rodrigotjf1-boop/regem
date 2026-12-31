@@ -1,9 +1,10 @@
 import { algarismosDaBusca, casaPeloNumero } from '@/lib/busca-de-conversa';
 import { semAcento } from '@/components/ui/lista';
 import {
-  ROTULO_DO_CANAL,
   ROTULO_DO_TIPO,
+  nomeDaOrigem,
   numeroDoPedidoDoCaso,
+  origemDoCaso,
   tituloDaConversa,
   tituloDoCaso,
   type CasoDaFila,
@@ -18,6 +19,7 @@ export type AbaDaFila = 'abertos' | 'comigo' | 'aguardando';
 export type FiltrosDaFila = {
   nivel: Nivel | null;
   passou: boolean;
+  /** De onde veio o pedido; sem pedido, por onde a pessoa escreveu — o mesmo que a linha mostra. */
   canal: string;
   tipo: string;
   /** O id de quem está com o caso; `-` = ninguém ainda. */
@@ -34,7 +36,7 @@ export function filtrosQueValem(f: FiltrosDaFila, vista: VistaDaFila): FiltrosDa
 export function passaNoFiltro(c: CasoDaFila, f: FiltrosDaFila, agora: number | null): boolean {
   if (f.nivel && nivelDoCaso(c) !== f.nivel) return false;
   if (f.passou && !(agora !== null && passouDoAlvo(c, agora))) return false;
-  if (f.canal && c.canal !== f.canal) return false;
+  if (f.canal && origemDoCaso(c) !== f.canal) return false;
   if (f.tipo && c.tipo !== f.tipo) return false;
   if (f.quem === '-') return !c.responsavelId;
   return !f.quem || c.responsavelId === f.quem;
@@ -49,7 +51,7 @@ export function passaNaAba(c: CasoDaFila, aba: AbaDaFila, eu: string | null): bo
 export function casoCasaComABusca(c: CasoDaFila, busca: string): boolean {
   const q = semAcento(busca);
   if (!q) return true;
-  const texto = `${tituloDoCaso(c)} ${c.telefone ?? ''} ${c.pedidoNumero ?? ''} ${c.pedidoNaPlataforma ?? ''} ${numeroDoPedidoDoCaso(c) ?? ''}`;
+  const texto = `${tituloDoCaso(c)} ${c.telefone ?? ''} ${c.pedidoNumero ?? ''} ${c.pedidoNaPlataforma ?? ''} ${numeroDoPedidoDoCaso(c) ?? ''} ${nomeDaOrigem(origemDoCaso(c))}`;
   return semAcento(texto).includes(q) || casaPeloNumero(c.telefone, algarismosDaBusca(busca));
 }
 
@@ -64,7 +66,7 @@ export function etiquetasDosFiltros(f: FiltrosDaFila, nomeDe: (id: string) => st
   const e: EtiquetaDoFiltro[] = [];
   if (f.nivel) e.push({ chave: 'nivel', rotulo: NOME_DO_NIVEL[f.nivel] });
   if (f.passou) e.push({ chave: 'passou', rotulo: 'Passou do alvo' });
-  if (f.canal) e.push({ chave: 'canal', rotulo: ROTULO_DO_CANAL[f.canal] ?? f.canal });
+  if (f.canal) e.push({ chave: 'canal', rotulo: nomeDaOrigem(f.canal) });
   if (f.tipo) e.push({ chave: 'tipo', rotulo: ROTULO_DO_TIPO[f.tipo] ?? f.tipo });
   if (f.quem) e.push({ chave: 'quem', rotulo: f.quem === '-' ? 'Ninguém ainda' : `Com ${nomeDe(f.quem)}` });
   return e;

@@ -2062,6 +2062,8 @@ export const api = {
     req(`/atendimento/${id}/sugestao`, { method: 'POST', body: JSON.stringify(body) }),
   // O pedido ligado ao caso (30/12/2026, a tela limpa): as horas, o endereço, os itens e como o cliente paga; `pedido: null` = sem pedido.
   atendimentoPedidoDoCaso: (id: string) => req(`/atendimento/${id}/pedido`),
+  // Os outros pedidos e as reclamações de quem está no caso (31/12/2026).
+  atendimentoHistoricoDoCliente: (id: string) => req(`/atendimento/${id}/historico`),
   // Avisar o entregador pelo caso (mig 391): o entregador do pedido, os avisos e o que ele respondeu no app; e o aviso.
   atendimentoEntregador: (id: string) => req(`/atendimento/${id}/entregador`),
   atendimentoAvisarEntregador: (id: string, body: { motivo: string; nota?: string }) =>

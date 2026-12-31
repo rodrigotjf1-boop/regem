@@ -1,16 +1,19 @@
 import type { ReactNode } from 'react';
-import { ChevronRight, CircleAlert, MessageCircle, Motorbike, ReceiptText } from 'lucide-react';
+import { ChevronRight, CircleAlert, History, MessageCircle, Motorbike, ReceiptText } from 'lucide-react';
 import { STATUS_DO_PEDIDO, nomeDoProblema, numeroDoPedidoDoCaso, type CasoDaFila } from '@/lib/atendimento';
 import { cn } from '@/lib/utils';
 import type { Folga } from './cabecalho-do-caso';
-import type { GavetaDoCaso } from './tipos';
+import type { GavetaDoCaso, HistoricoDoCliente } from './tipos';
 
-/** Do que se trata, em até três botões: o problema, o pedido e o entregador. Cada um abre a sua gaveta. */
+const quantos = (n: number, um: string, varios: string) => `${n.toLocaleString('pt-BR')} ${n === 1 ? um : varios}`;
+
+/** Do que se trata, em até quatro botões: o problema, o pedido, o entregador e o histórico do cliente. Cada um abre a sua gaveta. */
 export function FaixaDeContexto({
   caso: c,
   situacaoDoPedido,
   entregador,
   respondeu,
+  historico,
   folga,
   aoAbrir,
 }: {
@@ -20,6 +23,8 @@ export function FaixaDeContexto({
   entregador: string | null;
   /** Ele fez algo com um aviso desde a última vez que a pessoa abriu a conversa com ele. */
   respondeu: boolean;
+  /** `null` = ainda não li (ou não consegui): a faixa só fala do histórico quando sabe que há. */
+  historico: HistoricoDoCliente | null;
   folga: Folga;
   aoAbrir: (g: GavetaDoCaso) => void;
 }) {
@@ -27,15 +32,36 @@ export function FaixaDeContexto({
   const comIcone = folga === 'larga';
   const numero = numeroDoPedidoDoCaso(c);
   const situacao = situacaoDoPedido ? STATUS_DO_PEDIDO[situacaoDoPedido] ?? situacaoDoPedido : null;
-  // Com os três no estreito, o problema ganha uma linha só para ele.
-  const problemaNumaLinha = estreita && !!entregador;
+  const pedidos = historico?.pedidos.total ?? 0;
+  const reclamacoes = historico?.reclamacoes.total ?? 0;
+  const comHistorico = pedidos + reclamacoes > 0;
+  // Com três no estreito, o problema ganha uma linha só para ele; com quatro, dois a dois.
+  const problemaNumaLinha = estreita && !!entregador !== comHistorico;
+  const doHistorico = comHistorico && (
+    <Parte
+      qual="historico"
+      icone={<History className="h-5 w-5" />}
+      cor="bg-[#F0EAFB] text-[#5B3E96]"
+      comIcone={comIcone}
+      rotulo="Histórico"
+      valor={
+        <>
+          {pedidos > 0 && <span className="whitespace-nowrap">{quantos(pedidos, 'pedido', 'pedidos')}</span>}
+          {pedidos > 0 && reclamacoes > 0 && ' · '}
+          {reclamacoes > 0 && <span className="whitespace-nowrap text-destructive">{quantos(reclamacoes, 'reclamação', 'reclamações')}</span>}
+        </>
+      }
+      risco
+      aoTocar={() => aoAbrir('historico')}
+    />
+  );
   return (
     <div
       role="group"
       aria-label="Sobre este atendimento"
       className={cn(
         'grid flex-none border-b border-border bg-card py-1 sm:px-2',
-        estreita ? 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)]' : entregador ? 'grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]',
+        estreita ? COLUNAS[2] : COLUNAS[2 + Number(!!entregador) + Number(comHistorico)],
       )}
     >
       <Parte
@@ -48,6 +74,8 @@ export function FaixaDeContexto({
         numaLinha={problemaNumaLinha}
         aoTocar={() => aoAbrir('problema')}
       />
+      {/* Dois a dois no estreito: o histórico ao lado do problema, o pedido ao lado de quem o leva. */}
+      {estreita && entregador && doHistorico}
       <Parte
         qual="pedido"
         icone={<ReceiptText className="h-5 w-5" />}
@@ -56,7 +84,7 @@ export function FaixaDeContexto({
         rotulo={numero ? `Pedido ${numero}` : 'Pedido'}
         valor={situacao ?? (numero ? 'Ver o pedido' : 'Sem pedido')}
         corDoValor={situacaoDoPedido === 'cancelado' ? 'text-destructive' : situacao ? 'text-[#086B55]' : undefined}
-        risco={!problemaNumaLinha}
+        risco={!estreita || (!entregador && !comHistorico)}
         desligado={!c.pedidoId}
         aoTocar={() => aoAbrir('pedido')}
       />
@@ -78,9 +106,17 @@ export function FaixaDeContexto({
           aoTocar={() => aoAbrir('entregador')}
         />
       )}
+      {!(estreita && entregador) && doHistorico}
     </div>
   );
 }
+
+/** Pelo número de partes lado a lado. */
+const COLUNAS: Record<number, string> = {
+  2: 'grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]',
+  3: 'grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)]',
+  4: 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)]',
+};
 
 function Parte({
   qual,
@@ -101,7 +137,7 @@ function Parte({
   cor: string;
   comIcone: boolean;
   rotulo: string;
-  valor: string;
+  valor: ReactNode;
   corDoValor?: string;
   sinal?: ReactNode;
   /** O traço que separa da parte da esquerda. */

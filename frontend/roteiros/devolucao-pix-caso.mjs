@@ -10,7 +10,7 @@
 //  • depois de marcar: "Feita", a frase de avisar o cliente e nenhum botão de agir.
 // Em duas larguras: "Tentar de novo" confirmado, o caso sem a nova tentativa, a devolução que mudou por outro caminho (409 que
 // fecha e relê), a leitura que falha com "Tentar de novo", o presidente sem senha e o caso comum que nem lê a devolução.
-import { abrirCaso, abrirDetalhes, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, abrirDetalhes, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Rui' });
@@ -125,6 +125,7 @@ export default async function roteiroDevolucaoPixCaso({ nav, base, ok, foto: arq
       const req = route.request();
       const u = new URL(req.url());
       const p = u.pathname.replace(/^.*\/api\/v1/, '');
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, FILA);
       const m = /^\/atendimento\/([^/]+)\/devolucao-pix$/.exec(p);
       if (m && req.method() === 'GET') {

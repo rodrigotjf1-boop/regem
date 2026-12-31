@@ -1,8 +1,8 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { ChipDoCanal } from '@/components/atendimento/chip-do-canal';
-import { idDaConversa, resumoDaConversa, tempoDesde, tituloDaConversa, type ConversaAgora } from '@/lib/atendimento';
+import { LogoDaOrigem } from '@/components/atendimento/logo-da-origem';
+import { idDaConversa, nomeDaOrigem, resumoDaConversa, telefoneLegivel, tempoDesde, tituloDaConversa, type ConversaAgora } from '@/lib/atendimento';
 
 // "CONVERSAS AGORA" (ponte do chat — protótipo `mockups/regem-central-atendimento.html` v3): as conversas do chat do iFood
 // e da 99 da última hora sem caso aberto — quem está nelas é o robô (ou só os avisos automáticos). Cada uma pelo nome do
@@ -82,6 +82,8 @@ export function ListaDeConversas({
         const id = idDaConversa(c);
         const atual = selecionada === id;
         const comRobo = c.comRobo ?? roboResponde;
+        const titulo = tituloDaConversa(c);
+        const telefone = c.canal === 'whatsapp' ? telefoneLegivel(c.telefone) : '';
         return (
           <li key={id}>
             <button
@@ -92,12 +94,20 @@ export function ListaDeConversas({
                 atual ? 'shadow-[inset_4px_0_0_hsl(var(--primary))] ring-1 ring-primary' : 'hover:border-secondary-foreground'
               }`}
             >
-              <span className="flex flex-wrap items-center gap-1.5">
-                <ChipDoCanal canal={c.canal} />
-                {comRobo && <span className="rounded-full bg-info/15 px-2 py-0.5 text-xs font-bold text-foreground">🤖 Com o robô</span>}
+              <span className="flex min-w-0 items-center gap-2.5">
+                <LogoDaOrigem origem={c.canal} className="h-9 w-9" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <span className="min-w-0 break-words font-bold">{titulo}</span>
+                    {telefone && telefone !== titulo && <span className="flex-none whitespace-nowrap text-xs text-secondary-foreground">{telefone}</span>}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-x-2 text-xs text-secondary-foreground">
+                    {nomeDaOrigem(c.canal)}
+                    {comRobo && <span className="rounded-full bg-info/15 px-2 py-0.5 font-bold text-foreground">🤖 Com o robô</span>}
+                  </span>
+                </span>
               </span>
-              <span className="mt-1 block break-words font-bold">{tituloDaConversa(c)}</span>
-              <span className="mt-0.5 line-clamp-2 block break-words text-sm text-secondary-foreground">{resumoDaConversa(c)}</span>
+              <span className="mt-1.5 line-clamp-2 block break-words text-sm text-secondary-foreground">{resumoDaConversa(c)}</span>
               <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-secondary-foreground">
                 <span>{comRobo ? 'o robô está atendendo' : 'sem caso aberto'}</span>
                 {agora && <span>última mensagem há {tempoDesde(c.ultima, agora)}</span>}

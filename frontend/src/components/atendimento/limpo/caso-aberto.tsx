@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRightLeft, ExternalLink, Hand, Hourglass, Info, ListOrdered, MessageCircle, Motorbike, ReceiptText } from 'lucide-react';
+import { ArrowRightLeft, ExternalLink, Hand, History, Hourglass, Info, ListOrdered, MessageCircle, Motorbike, ReceiptText } from 'lucide-react';
 import { useEntregadorDoCaso } from '@/components/atendimento/avisar-o-entregador';
 import { MudarONivel } from '@/components/atendimento/mudar-o-nivel';
 import { api } from '@/lib/api';
@@ -15,6 +15,7 @@ import { ConversaEscolhida } from './conversa-escolhida';
 import { DecisaoDoCaso } from './decisao-do-caso';
 import { FaixaDeContexto } from './faixa-de-contexto';
 import { GavetaDoEntregador } from './gaveta-do-entregador';
+import { GavetaDoHistorico } from './gaveta-do-historico';
 import { GavetaDoPedido } from './gaveta-do-pedido';
 import { GavetaDosDetalhes } from './gaveta-dos-detalhes';
 import type { ItemDoMenu } from './menu';
@@ -24,6 +25,7 @@ import { ResolverCaso } from './resolver-caso';
 import { SemConversa } from './sem-conversa';
 import { SemEscrever } from './sem-escrever';
 import type { GavetaDoCaso } from './tipos';
+import { useHistoricoDoCliente } from './use-historico-do-cliente';
 import { useLargura } from './use-largura';
 import { usePedidoDoCaso } from './use-pedido-do-caso';
 import { useRespostaDoEntregador } from './use-resposta-do-entregador';
@@ -74,6 +76,7 @@ export function CasoAberto({
 
   const leitura = usePedidoDoCaso(c.id, !!c.pedidoId, c.pedidoStatus);
   const pedido = leitura.pedido;
+  const historico = useHistoricoDoCliente(c.id);
   const r = regrasDoCaso(c, { ponteLigada: ponte?.ligada === true, podeResponder, semPainel });
   const acoes = useAcoesDoCaso(c, { eu, aoMudar, abrirPassar: () => setDialogo('passar'), abrirResolver: () => setDialogo('resolver') });
 
@@ -103,7 +106,9 @@ export function CasoAberto({
         ]
       : []),
     ...(podeMudarONivel ? [{ chave: 'nivel', rotulo: 'Mudar o nível', icone: <ListOrdered />, aoTocar: () => setDialogo('nivel') }] : []),
-    { chave: 'detalhes', rotulo: 'Ver detalhes e histórico', icone: <Info />, aoTocar: () => abrir('problema') },
+    { chave: 'detalhes', rotulo: 'Ver detalhes do atendimento', icone: <Info />, aoTocar: () => abrir('problema') },
+    // Sempre aqui, mesmo sem nada para mostrar: a faixa só o mostra quando há, e quem procura precisa saber que não há.
+    { chave: 'historico', rotulo: 'Histórico do cliente', icone: <History />, aoTocar: () => abrir('historico') },
     ...(c.pedidoId ? [{ chave: 'pedido', rotulo: 'Ver o pedido', icone: <ReceiptText />, aoTocar: () => abrir('pedido') }] : []),
     // O caso resolvido e o pedido que já voltou da rua guardam a conversa com quem levou.
     ...(c.pedidoId && pedido?.tipo !== 'retirada'
@@ -128,7 +133,7 @@ export function CasoAberto({
         className={cn('flex min-h-0 min-w-0 flex-1 flex-col bg-card outline-none', escondido && 'hidden')}
       >
         <CabecalhoDoCaso caso={c} folga={folga} acoes={acoes} itens={itens} eu={eu} aoVoltar={aoVoltar} />
-        <FaixaDeContexto caso={c} situacaoDoPedido={c.pedidoStatus ?? pedido?.situacao ?? null} entregador={entregadorNaRua} respondeu={respondeu} folga={folga} aoAbrir={abrir} />
+        <FaixaDeContexto caso={c} situacaoDoPedido={c.pedidoStatus ?? pedido?.situacao ?? null} entregador={entregadorNaRua} respondeu={respondeu} historico={historico.dados} folga={folga} aoAbrir={abrir} />
         <div data-rola={r.conversa ? undefined : ''} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !r.conversa && 'overflow-y-auto overflow-x-hidden overscroll-contain')}>
           <DecisaoDoCaso
             caso={c}
@@ -173,6 +178,7 @@ export function CasoAberto({
       {gaveta === 'pedido' && (
         <GavetaDoPedido leitura={leitura} aoFechar={() => setGaveta(null)} aoFalarComOEntregador={entregadorNaRua && r.aberto ? () => falarComOEntregador() : undefined} />
       )}
+      {gaveta === 'historico' && <GavetaDoHistorico caso={c} leitura={historico} aoFechar={() => setGaveta(null)} />}
       {gaveta === 'entregador' && <GavetaDoEntregador caso={c} leitura={doEntregador} aberto={r.aberto} texto={paraOEntregador || undefined} aoFechar={() => setGaveta(null)} />}
       {dialogo === 'passar' && <PassarCaso caso={c} aoFechar={() => setDialogo(null)} aoPassar={aoMudar} />}
       {dialogo === 'nivel' && podeMudarONivel && <MudarONivel caso={c} triagemDaLoja={triagemDaLoja} aoFechar={() => setDialogo(null)} aoMudar={aoMudar} />}

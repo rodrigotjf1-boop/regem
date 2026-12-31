@@ -474,21 +474,37 @@ export function telefoneDoCaso(c: CasoDaFila): string {
   return c.canal === 'ifood' || c.canal === '99food' ? c.telefone : telefoneLegivel(c.telefone) || c.telefone;
 }
 
-/** "WhatsApp · (21) 90000-0000": por onde ele fala. O número da central da plataforma fica nos detalhes. */
+/** O telefone para pôr ao lado do nome: só o de verdade (o do iFood e o da 99 são da central, e ficam nos detalhes), e nunca repetido. */
+export function telefoneAoLadoDoNome(c: CasoDaFila): string {
+  const telefone = c.canal === 'ifood' || c.canal === '99food' ? '' : telefoneDoCaso(c);
+  return telefone === nomeDoCliente(c) ? '' : telefone;
+}
+
+/** "WhatsApp · (21) 90000-0000": por onde ele fala. */
 export function contatoDoCaso(c: CasoDaFila): { canal: string; telefone: string } {
-  const daPlataforma = c.canal === 'ifood' || c.canal === '99food';
-  const telefone = daPlataforma ? '' : telefoneDoCaso(c);
-  return { canal: ROTULO_DO_CANAL[c.canal ?? ''] ?? 'Atendimento', telefone: telefone === nomeDoCliente(c) ? '' : telefone };
+  return { canal: ROTULO_DO_CANAL[c.canal ?? ''] ?? 'Atendimento', telefone: telefoneAoLadoDoNome(c) };
+}
+
+/** De onde o PEDIDO veio, como o dono chama. Quem escreve pelo WhatsApp quase sempre pediu no cardápio, no Anota AI ou na 99. */
+export const NOME_DA_ORIGEM: Record<string, string> = { ...ROTULO_DO_CANAL, cardapio: 'Cardápio Regem', totem: 'Totem', keeta: 'Keeta', rappi: 'Rappi', manual: 'Lançado na loja' };
+export const nomeDaOrigem = (canal: string | null | undefined): string => NOME_DA_ORIGEM[canal ?? ''] ?? 'Atendimento';
+
+/** O canal do pedido; sem pedido, o da conversa. */
+export const origemDoCaso = (c: Pick<CasoDaFila, 'canal' | 'pedidoCanal'>): string | null => c.pedidoCanal ?? c.canal ?? null;
+
+/** "1041": o número que o cliente conhece (o de onde ele pediu); sem ele, o que está no caso. */
+export function numeroDeOrigem(c: Pick<CasoDaFila, 'pedidoNaPlataforma' | 'pedidoNumero'>): string | null {
+  return (c.pedidoNaPlataforma || c.pedidoNumero || '').trim().replace(/^#+/, '') || null;
 }
 
 export const nomeDoProblema = (c: Pick<CasoDaFila, 'tipo'>): string => ROTULO_DO_TIPO[c.tipo] ?? 'Atendimento';
 
-/** "iFood #4521", "#162" ou null: o número que o cliente conhece (o da plataforma, quando há). */
+/** "iFood #4521", "#162" (o nosso cardápio) ou null: o número que o cliente conhece, com o nome da plataforma quando é de outra. */
 export function numeroDoPedidoDoCaso(c: CasoDaFila): string | null {
-  const semCerquilha = (n: string) => n.trim().replace(/^#/, '');
-  const plataforma = c.canal === 'ifood' ? 'iFood' : c.canal === '99food' ? '99Food' : '';
-  if (plataforma && c.pedidoNaPlataforma) return `${plataforma} #${semCerquilha(c.pedidoNaPlataforma)}`;
-  return c.pedidoNumero ? `#${semCerquilha(c.pedidoNumero)}` : null;
+  const numero = numeroDeOrigem(c);
+  if (!numero) return null;
+  const origem = origemDoCaso(c) ?? '';
+  return ['ifood', '99food', 'anotaai', 'cardapio_web'].includes(origem) ? `${nomeDaOrigem(origem)} #${numero}` : `#${numero}`;
 }
 
 /** "AP" de "Ana Paula"; vazio quando não há letra (o telefone no lugar do nome). */

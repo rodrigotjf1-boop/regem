@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Check, Copy, MapPin, MessageCircle } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Gaveta } from '@/components/ui/sobreposto';
-import { ROTULO_DO_CANAL, STATUS_DO_PEDIDO, hora } from '@/lib/atendimento';
+import { STATUS_DO_PEDIDO, hora, nomeDaOrigem } from '@/lib/atendimento';
 import { brl } from '@/lib/calculadora-preco';
 import { itemComEscolhas } from '@/lib/escolhas-do-item';
 import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
@@ -116,7 +116,7 @@ function Miolo({ pedido: p, aoFalarComOEntregador }: { pedido: PedidoDoCaso; aoF
 
       <dl>
         <Linha rotulo="Recebido">
-          {quando(p.recebidoEm)} · {ROTULO_DO_CANAL[p.canal] ?? p.canal}
+          {quando(p.recebidoEm)} · {nomeDaOrigem(p.canal)}
         </Linha>
         {p.agendadoPara && <Linha rotulo="Agendado para">{quando(p.agendadoPara)}</Linha>}
         {p.previstoPara && !cancelado && <Linha rotulo="Previsto">{quando(p.previstoPara)}</Linha>}

@@ -35,7 +35,7 @@ export function CabecalhoDoCaso({
   const comQuem = !c.responsavelId ? 'sem responsável' : c.responsavelId === eu ? 'com você' : `com ${primeiroNome(c.responsavelNome)}`;
   const quem = c.situacao === 'resolvido' || (comBotaoDoResponsavel && !(acoes.pode.aguardar && aguardando)) ? '' : comQuem;
   return (
-    <header className="flex flex-none items-center gap-2 border-b border-border bg-card px-2 py-2.5 sm:gap-3 sm:px-5">
+    <header className="flex flex-none items-center gap-2 border-b border-border bg-card py-2.5 pl-2 pr-1 sm:gap-3 sm:pl-5 sm:pr-3">
       {aoVoltar && (
         <button
           type="button"
@@ -108,7 +108,7 @@ export function CabecalhoDoCaso({
           rotulo="Opções do caso"
           nomeDoBotao="Mais opções do caso"
           itens={itens}
-          className="-mr-2 grid h-11 w-11 place-items-center rounded-md hover:bg-secondary"
+          className="grid h-11 w-11 place-items-center rounded-md hover:bg-secondary"
         >
           <EllipsisVertical aria-hidden="true" className="h-5 w-5" />
         </Menu>

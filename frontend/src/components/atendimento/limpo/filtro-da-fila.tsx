@@ -4,7 +4,7 @@ import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FiltroSelect } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
-import { ROTULO_DO_CANAL, ROTULO_DO_TIPO, type CasoDaFila } from '@/lib/atendimento';
+import { ROTULO_DO_CANAL, ROTULO_DO_TIPO, nomeDaOrigem, type CasoDaFila } from '@/lib/atendimento';
 import { NIVEIS, alvoTexto, nivelDoCaso, passouDoAlvo, type TriagemDaLoja } from '@/lib/triagem';
 import { cn } from '@/lib/utils';
 import type { EtiquetaDoFiltro, FiltrosDaFila, VistaDaFila } from './filtros';
@@ -99,7 +99,7 @@ export function FiltroDaFila({
           valor={filtros.canal}
           aoMudar={(canal) => aoMudar({ canal })}
           todos="Todos"
-          opcoes={Object.entries(ROTULO_DO_CANAL).map(([v, rotulo]) => ({ v, rotulo }))}
+          opcoes={Object.keys(ROTULO_DO_CANAL).map((v) => ({ v, rotulo: nomeDaOrigem(v) }))}
         />
         {vista !== 'conversas' && (
           <>

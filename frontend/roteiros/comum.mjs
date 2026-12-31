@@ -110,6 +110,9 @@ export function pedidoDoCaso(o = {}) {
   };
 }
 
+/** O histórico do cliente do caso, no formato de `GET /atendimento/:id/historico` (`backend/src/modules/atendimento/historico-do-cliente.service.ts`): sem nada, o cliente novo. */
+export const historicoDoCaso = (o = {}) => ({ pedidos: { total: 0, lista: [] }, reclamacoes: { total: 0, lista: [] }, outrosAtendimentos: 0, soDosUltimosDias: null, ...o });
+
 /** Texto numa linha só, curto (para a mensagem da conferência). */
 export const umaLinha = (t, n = 160) => String(t ?? '').replace(/\s*\n\s*/g, ' / ').slice(0, n);
 

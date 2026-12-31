@@ -8,7 +8,7 @@
 // Numa largura só: o canal sem PC respondendo fica só com a faixa "sem sinal" (a causa é essa); o servidor antigo, sem a lista,
 // não mostra nada; a janela da 99 sem o nome dela; o app do entregador aberto não mostra o aviso; e o que a tela diz depois de
 // avisar, com o app aberto e com ele fechado.
-import { abrirCaso, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { abrirCaso, pedidoDoCaso, historicoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
 const agora = Date.now();
@@ -159,6 +159,7 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
     await page.route('**/api/v1/**', async (route) => {
       const req = route.request();
       const p = new URL(req.url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (/^\/atendimento\/[^/]+\/historico$/.test(p)) return responder(route, historicoDoCaso());
       if (p === '/atendimento/fila') return responder(route, { ...FILA, ponte });
       if (p === '/atendimento/c-chat/entregador') {
         if (req.method() !== 'POST') return responder(route, entregador);
