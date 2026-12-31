@@ -298,6 +298,46 @@ export function provaDosContratos(url: () => string): void {
         expect((await l.abrir(id)).quedas).toHaveLength(1);
       });
 
+      it('a queda que o Regem viu já vem com a hora, e só enquanto ninguém a anotou', async () => {
+        const { id } = await l.internet({ nome: 'Internet vista pelo Regem' });
+        const viu = async (caiu: string, voltou: string | null, mais: Record<string, unknown> = {}) => {
+          const q = randomUUID();
+          await insere(l.pool, 'lucro_internet_queda', { id: q, tenant_id: l.T, unidade_id: l.NORTE, caiu_em: caiu, voltou_em: voltou, conclusao: voltou ? 'internet' : null, ...mais });
+          return q;
+        };
+        // A hora da loja (UTC-3): das 20h10 às 20h50 do dia 14, e a que passa da meia-noite do dia 20.
+        const primeira = await viu('2027-01-14T23:10:40Z', '2027-01-14T23:50:05Z');
+        const daMadrugada = await viu('2027-01-21T02:30:00Z', '2027-01-21T03:20:00Z');
+        const doMesPassado = await viu('2026-12-10T15:00:00Z', '2026-12-10T15:30:00Z');
+        await viu('2026-11-30T15:00:00Z', '2026-11-30T15:30:00Z'); // antes do mês passado
+        await viu('2027-01-15T15:00:10Z', '2027-01-15T15:00:50Z'); // menos de um minuto
+        await viu('2027-01-16T15:00:00Z', '2027-01-18T15:00:00Z'); // mais de um dia
+        await viu('2027-01-17T15:00:00Z', '2027-01-17T16:00:00Z', { conclusao: 'computador' });
+        await viu('2027-01-29T12:50:00Z', null); // ainda sem voltar
+        await viu('2027-01-22T15:00:00Z', '2027-01-22T16:00:00Z', { unidade_id: l.CENTRO });
+        // A que a pessoa já tinha anotado de cabeça, com a hora meio errada, é a mesma queda.
+        await viu('2027-01-23T15:04:00Z', '2027-01-23T15:41:00Z');
+        await l.rota('anotarQueda', l.paulo, { id, body: { id: randomUUID(), dia: '2027-01-23', das: '12:00', ate: '12:40' } });
+        const vistas = async (quem = l.paulo) => (await l.abrir(id, quem)).vistas;
+        expect(await vistas()).toEqual([
+          { id: doMesPassado, dia: '2026-12-10', das: '12:00', ate: '12:30' }, { id: primeira, dia: '2027-01-14', das: '20:10', ate: '20:50' }, { id: daMadrugada, dia: '2027-01-20', das: '23:30', ate: '00:20' },
+        ]);
+        const asQuedas = async () => (await l.abrir(id)).gaveta.partes.find((p: any) => p.titulo === 'As quedas de janeiro').texto;
+        expect(await asQuedas()).toBe('O Regem viu a loja sem internet mais 3 vezes. Em "Anotar uma queda", elas já vêm com a hora.');
+        // Anotar a vista é anotar com o id dela: duas vezes é uma, ela sai da oferta e não volta nem depois de tirada.
+        const anotar = async () => l.rota('anotarQueda', l.paulo, { id, body: (await vistas()).find((q: any) => q.id === daMadrugada) ?? { id: daMadrugada, dia: '2027-01-20', das: '23:30', ate: '00:20' } });
+        expect((await anotar()).repetido).toBeUndefined();
+        expect(await anotar()).toMatchObject({ repetido: true });
+        expect((await l.abrir(id)).quedas.map((q: any) => q.id)).toContain(daMadrugada);
+        await l.rota('tirarQueda', l.paulo, { id, params: { quedaId: daMadrugada } });
+        expect((await vistas()).map((q: any) => q.id)).toEqual([doMesPassado, primeira]);
+        expect(await asQuedas()).toBe('O Regem viu a loja sem internet mais 2 vezes. Em "Anotar uma queda", elas já vêm com a hora.');
+        // O contrato que acabou não oferece nada, e o de outro ramo também não.
+        await l.rota('encerrar', l.sergio, { id, body: { versao: (await l.abrir(id)).versao } });
+        expect(await vistas(l.sergio)).toEqual([]);
+        await l.pool.query(`delete from lucro_internet_queda where tenant_id = $1`, [l.T]);
+      });
+
       it('o certificado da segurança, o lembrete da marca e a conta da exclusividade', async () => {
         const porta = (await l.guardar({ tipo: 'servico', ramo: 'seguranca', nome: 'Segurança da porta' })).id;
         await expect(l.rota('certificado', l.sergio, { id: porta, body: { versao: 1, ate: '2027-01-28' } })).rejects.toMatchObject(codigo('CERTIFICADO_VENCIDO'));

@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { CloudOnly } from '../../common/cloud-only.decorator';
+import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -184,6 +185,8 @@ export class VagasController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 20 } })
   avisarPeloMarketing(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    // Com as vagas em ordem, este aviso custa e é do presidente, com o PIN (`vagas-em-ordem/avisar-o-banco.service.ts`): por aqui ninguém passa por fora.
+    if (vagasEmOrdem()) throw new ConflictException({ message: 'Avise o banco de talentos pela vaga aberta, no alto de Candidatos. Atualize a tela.', code: 'AVISAR_PELA_VAGA' });
     return this.aviso.enfileirar(user, unidade, dto);
   }
 

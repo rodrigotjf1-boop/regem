@@ -23,6 +23,43 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **As vagas em ordem e as campanhas pela conversa com o Mister: as fases CV4 e CV5 das Campanhas com teto e vagas (31/12; mig 664, só nuvem) —
+  depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `VAGAS_EM_ORDEM=1` (as vagas) e `CAMPANHAS_COM_TETO=1` (as
+  campanhas pela conversa) no serviço `regem-api`.** No servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que
+  mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as quatro tabelas novas (V21): vai no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 664 na nuvem. A conferência dela devolve 6 linhas, todas com `ok = true`.
+  Com `VAGAS_EM_ORDEM=1`, Pessoas › Candidatos ganha a parte **Vagas abertas**. A vaga tem os dias e o horário, e as fichas dela aparecem **na ordem
+  para olhar**, por uma conta de três respostas: a experiência na função, o horário e quando a pessoa pode começar. A ficha mostra a conta linha por
+  linha. Nome, sexo, idade, endereço, foto e filhos nunca entram, nem o que a pessoa escreveu: a frase escrita para a IA aparece marcada e não muda
+  nada. **Nenhuma ficha anda sozinha:** quem chama, aprova e recusa é o gerente ou o presidente, e a trava dos 18 anos é a de hoje.
+  **A entrevista:** a loja abre os horários, convida, e a pessoa escolhe o dela por um link curto, sem senha e sem dado nenhum dela na página. O
+  horário é de uma pessoa só, também com duas tocando ao mesmo tempo. Quando o número da loja não pode mandar, a conversa vem pronta para o WhatsApp de
+  quem convidou. O lembrete vai na véspera e 2 horas antes.
+  **Onde a vaga está:** o texto pronto de cada lugar, para copiar (o Regem não publica em site nenhum), com o que a lei não deixa dito na hora: sexo,
+  idade, aparência, religião, filhos. **Onde as pessoas desistem:** de quantas abriram a página a quantas foram contratadas. As cinco perguntas da
+  condução saem da pré-entrevista e vão para a admissão, onde o vale-transporte precisa delas.
+  **O aviso ao banco de talentos** passa a mostrar quanto custa e a respeitar o teto das campanhas, e só sai com "enviar", o número e o PIN do
+  presidente. Com a chave ligada, o botão antigo dá lugar a este.
+  **No Mister:** três avisos novos, comuns, ligados de fábrica, que se desligam em Mister › Avisos e relatórios: a proposta de campanha que espera e a
+  verba do anúncio que acaba antes (só ao presidente), e as fichas das vagas (quem espera resposta, quem escolheu o horário e quem não pode ir, ao
+  presidente e ao gerente da loja). Pela conversa, o presidente vê as campanhas, o resultado e o anúncio, guarda uma campanha escrita por ele e manda uma com "enviar", o
+  número e o PIN na página do Regem, pelo mesmo caminho da tela: a lista de quem recebe é refeita na hora, e o teto nunca é passado. O gerente vê a
+  proposta e a loja dele sem nenhum valor em reais. Os dois perguntam das vagas e convidam com um toque.
+  **Para começar:** (1) em Pessoas › Candidatos › Vagas abertas, dizer os dias e o horário de cada função aberta e abrir os horários de entrevista;
+  (2) para as campanhas, o teto escolhido em Delivery › Marketing › Propostas; (3) no Console, depois do deploy, rodar a avaliação do Mister (20
+  perguntas novas, c550 a c569).
+  **Com as chaves desligadas, nada muda.** Sem outra variável, sem APK, sem modelo novo na Meta, sem IA para pôr as fichas em ordem e sem custo fixo.
+
+- **A via do cliente da comanda na ordem em que os itens entraram (31/12; sem migration) — depois do `.exe` 1.30.27; na loja com servidor, só com o
+  próximo `.zip` ou `.exe`.** Ao fechar a comanda, os itens eram lidos sem dizer a ordem: o item mudado podia ir para o fim da via. O valor e a baixa
+  do estoque não mudam. A reimpressão já saía na ordem.
+- **Contratos: a queda da internet que o Regem viu já vem com a hora, e três consertos pequenos (31/12; sem migration) — depois do `.exe` 1.30.27; SÓ
+  DA NUVEM: vale com o deploy do merge.** Em Vencimentos › Contratos (`CONTRATOS_DA_LOJA=1`), "Anotar uma queda" traz as vezes em que o servidor da loja
+  ficou sem internet neste mês e no passado, com o dia e a hora; a pessoa confirma, ou escolhe "Foi em outra hora" e digita. A que já foi anotada não
+  volta, nem depois de tirada. As quedas são medidas pela peça do lucro (`LUCRO_DO_PRATO=1`): sem ela, a janela fica como é hoje.
+  **Consertos:** o prêmio de desculpas e o prêmio da campanha não falham mais quando o cliente faz um pedido no mesmo instante e o cadastro dele nasce
+  por lá; e, em Mister › Para você, dois recados do mesmo segundo ficam na ordem em que chegaram.
+
 - **O treino da equipe, o curso que a lei pede com o certificado e o salão pela conversa com o Mister: as fases ST3, ST4 e ST5 das Regras do salão
   (31/12; mig 663, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `TREINO_DA_EQUIPE=1` (as aulas) e
   `REGRAS_DO_SALAO=1` (o curso, os recados, o som e os avisos) no serviço `regem-api`.** No servidor da loja nada disto existe: nem as tabelas, nem

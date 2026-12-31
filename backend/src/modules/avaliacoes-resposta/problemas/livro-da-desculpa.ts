@@ -1,5 +1,4 @@
 import { sql } from 'drizzle-orm';
-import { sqlChaveTelefone, telefoneCadastro } from '../../../common/telefone-chave';
 import { validadeDoPresente } from '../../aniversario/aniversario.service';
 import { codigoDoCupom } from '../../relacionamento/relacionamento';
 import { instante, linhas, type Executor, type Quem } from '../avaliacoes.comum';
@@ -54,23 +53,6 @@ export async function gravarDesculpa(tx: Executor, n: NovaDesculpa): Promise<str
             ${n.via}, ${n.custoMilesimos}, ${n.dia}::date, ${instante(n.em)}, ${n.quem.id}::uuid, ${n.quem.nome})
     returning id::text as id`));
   return l.id;
-}
-
-/**
- * O cadastro da pessoa: o cupom pessoal pede um. O mais recente com o mesmo telefone; sem nenhum, nasce agora. A trava da pessoa é só das
- * desculpas: um pedido novo dela pode criar o cadastro entre a procura e o insert, e aí vale o dele.
- */
-export async function cadastroDaPessoa(tx: Executor, tenantId: string, o: { chave: string; nome: string | null; telefone: string }): Promise<string> {
-  const achar = async (): Promise<string | undefined> =>
-    linhas(await tx.execute(sql`
-      select id::text as id from cliente where tenant_id = ${tenantId}::uuid and ${sqlChaveTelefone(sql`telefone`)} = ${o.chave} order by ultimo_pedido_em desc nulls last, criado_em limit 1`))[0]?.id;
-  const ja = await achar();
-  if (ja) return ja;
-  const [novo] = linhas(await tx.execute(sql`
-    insert into cliente (tenant_id, nome, telefone) values (${tenantId}::uuid, ${o.nome}, ${telefoneCadastro(o.telefone)}) on conflict do nothing returning id::text as id`));
-  const id = novo?.id ?? (await achar());
-  if (!id) throw new Error('o cadastro da pessoa não ficou gravado');
-  return id;
 }
 
 /** O cupom que nasceu com o prêmio do Clube. */

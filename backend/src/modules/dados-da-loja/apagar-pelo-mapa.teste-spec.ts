@@ -25,7 +25,7 @@ export const provaDoApagarPeloMapa = (url: () => string): void => describe('apag
   const APP = `apagar-mapa-${process.pid}`;
   const DIA = 86_400_000;
   /** As tabelas em que a ficha de vaga dela aparece, além das que ficam. */
-  const DA_VAGA = ['candidato', 'candidato_curso', 'candidato_evento', 'candidato_experiencia', 'mister_aviso', 'pre_entrevista', 'vaga_aviso'];
+  const DA_VAGA = ['candidato', 'candidato_curso', 'candidato_evento', 'candidato_experiencia', 'entrevista_convite', 'mister_aviso', 'pre_entrevista', 'vaga_aviso'];
   let pool: Pool;
   let db: any;
   let olho: Awaited<ReturnType<typeof olhoNoBanco>>;

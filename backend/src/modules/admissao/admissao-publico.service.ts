@@ -6,6 +6,7 @@ import { hojeISO } from '../../common/data';
 import { domingoQuinzenalDe } from '../../common/domingo-quinzenal';
 import { PONTO_OFICIAL_LEITURA, PONTO_SEM_RELOGIO, type PontoOficialLeitura } from '../../common/ponto-oficial-leitura';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { sha256 } from '../contratacao/arquivo-do-acordo';
 import { LIMITE_DA_ADMISSAO, tipoPelosBytes } from './arquivo-da-admissao';
@@ -45,11 +46,13 @@ export interface PaginaDoLink {
   documentosEnviados: TipoDoDocumento[];
   /** A frente chegou em PDF: o verso pode faltar (o PDF costuma ter as duas faces). */
   frenteEmPdf: boolean;
+  /** Quem quer o vale responde aqui como vai até a loja: a pré-entrevista não perguntou (vagas em ordem) e a ficha não tem o gasto. */
+  pedeConducao: boolean;
 }
 
 /** A resposta de "vencido" — a mesma para o código errado, o que não existe, o encerrado e o vencido. */
 export function paginaVencida(): PaginaDoLink {
-  return { situacao: 'vencido', loja: null, primeiroNome: null, venceEm: null, vinculo: null, pedePix: false, documentosEnviados: [], frenteEmPdf: false };
+  return { situacao: 'vencido', loja: null, primeiroNome: null, venceEm: null, vinculo: null, pedePix: false, documentosEnviados: [], frenteEmPdf: false, pedeConducao: false };
 }
 
 /** O 23505 do índice único do CPF por empresa (mig 576). */
@@ -101,6 +104,8 @@ export function mesmoPedido(g: any, d: DadosDoLink, chaveGravada: string | null)
     [chaveGravada, d.pix?.chave ?? null],
     [g.vt_quer, d.vt.quer],
     [canonico(g.vt_meios ?? []), canonico(d.vt.meios)],
+    // A condução só se compara quando a página perguntou: a ficha pode já ter o que a pessoa disse antes, e a página não mostra.
+    [d.vt.conducao ? canonico(g.conducao ?? null) : null, d.vt.conducao ? canonico(d.vt.conducao) : null],
     [g.termo_imagem_pedido, d.termoImagem],
   ];
   return iguais.every(([a, b]) => a === b);
@@ -151,7 +156,7 @@ export class AdmissaoPublicoService {
     const [a] = linhas(
       await conn.execute(sql`
         select a.id, a.tenant_id, a.unidade_id, a.colaborador_id, a.vinculo, a.situacao, a.link_vence_em, a.link_aberto_em,
-               a.dados_recebidos_em, a.vaga_pede_18, a.vt_quer, a.vt_meios, a.termo_imagem_pedido,
+               a.dados_recebidos_em, a.vaga_pede_18, a.vt_quer, a.vt_meios, a.termo_imagem_pedido, a.candidato_id,
                split_part(btrim(coalesce(dp.nome_social, dp.nome_civil, c.nome, '')), ' ', 1) as primeiro_nome
           from admissao a
           join colaborador c on c.id = a.colaborador_id and c.tenant_id = a.tenant_id
@@ -162,6 +167,25 @@ export class AdmissaoPublicoService {
          ${travar ? sql`for update of a` : sql``}`),
     );
     return a ?? null;
+  }
+
+  /** A condução que está na ficha de quem foi contratado (nula sem a ficha, ou com ela já apagada). */
+  private async conducaoDaFicha(conn: any, a: any): Promise<{ temGasto: boolean; gravada: { tempo: string | null; conducoes: number | null; gastoCentavos: number | null; volta: string | null } } | null> {
+    if (!a.candidato_id) return null;
+    const [c] = linhas(
+      await conn.execute(sql`
+        select tempo_ate_loja, conducoes, round(gasto_dia * 100)::int as gasto, volta_noite,
+               (gasto_dia is not null or valor_ida is not null or valor_volta is not null) as tem_gasto
+          from candidato where id = ${a.candidato_id}::uuid and tenant_id = ${a.tenant_id}::uuid`),
+    );
+    if (!c) return null;
+    return {
+      temGasto: c.tem_gasto === true,
+      gravada: {
+        tempo: c.tempo_ate_loja ?? null, conducoes: c.conducoes === null || c.conducoes === undefined ? null : Number(c.conducoes),
+        gastoCentavos: c.gasto === null || c.gasto === undefined ? null : Number(c.gasto), volta: c.volta_noite ?? null,
+      },
+    };
   }
 
   /** Os arquivos do documento que estão valendo (o tipo e se é PDF). */
@@ -193,7 +217,9 @@ export class AdmissaoPublicoService {
             await registrarEventoDaAdmissao(tx, String(a.tenant_id), String(a.id), 'link_aberto', `${a.primeiro_nome || 'A pessoa'} abriu o link`);
         }
         const docs = await this.documentos(tx, a);
+        const conducao = vagasEmOrdem() ? await this.conducaoDaFicha(tx, a) : null;
         return {
+          pedeConducao: !!conducao && !conducao.temGasto,
           situacao: a.dados_recebidos_em ? 'enviado' : 'aberto',
           loja: await nomeDaLoja(tx, String(a.tenant_id), a.unidade_id ?? null),
           primeiroNome: a.primeiro_nome || null,
@@ -282,7 +308,8 @@ export class AdmissaoPublicoService {
                 chave = null;
               }
             }
-            const gravado = { ...(g ?? {}), vt_quer: a.vt_quer, vt_meios: a.vt_meios, termo_imagem_pedido: a.termo_imagem_pedido };
+            const conducao = d.vt.conducao ? (await this.conducaoDaFicha(tx, a))?.gravada : null;
+            const gravado = { ...(g ?? {}), vt_quer: a.vt_quer, vt_meios: a.vt_meios, termo_imagem_pedido: a.termo_imagem_pedido, conducao };
             if (g && mesmoPedido(gravado, d, chave)) return resposta;
             throw new ConflictException({ message: MSG_JA_CHEGOU, code: 'DADOS_JA_ENVIADOS' });
           }
@@ -344,6 +371,13 @@ export class AdmissaoPublicoService {
                set dados_recebidos_em = clock_timestamp(), vt_quer = ${d.vt.quer}, vt_meios = ${JSON.stringify(d.vt.meios)}::jsonb,
                    termo_imagem_pedido = ${d.termoImagem}
              where id = ${a.id}::uuid and tenant_id = ${a.tenant_id}::uuid`);
+          // A condução vai para as mesmas colunas que a pré-entrevista preenchia: a conta do vale lê de lá.
+          if (d.vt.conducao && a.candidato_id)
+            await tx.execute(sql`
+              update candidato
+                 set tempo_ate_loja = ${d.vt.conducao.tempo}, conducoes = ${d.vt.conducao.conducoes},
+                     gasto_dia = ${d.vt.conducao.gastoCentavos}::int / 100.0, volta_noite = ${d.vt.conducao.volta}, atualizado_em = clock_timestamp()
+               where id = ${a.candidato_id}::uuid and tenant_id = ${a.tenant_id}::uuid`);
           await registrarEventoDaAdmissao(tx, String(a.tenant_id), String(a.id), 'dados_recebidos', textoDosDados(nome, docs.length, !!d.pix));
           // A trava dos 18 anos de novo, agora com a data de nascimento: a conta mostra o bloqueio "idade".
           if (a.vaga_pede_18 === true && menor18) {

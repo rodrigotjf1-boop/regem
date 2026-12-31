@@ -4720,7 +4720,8 @@ export class VendasService {
       const itens = await tx
         .select()
         .from(comandaItem)
-        .where(eq(comandaItem.comandaId, comandaId));
+        .where(eq(comandaItem.comandaId, comandaId))
+        .orderBy(comandaItem.createdAt, comandaItem.descricao, comandaItem.id); // a via do cliente na ordem em que os itens entraram
       if (!itens.length)
         throw new BadRequestException('Comanda sem itens');
 

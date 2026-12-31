@@ -56,6 +56,8 @@ export function nomeDaFuncao(codigo: string, nomes: Record<string, string>): str
 /** De onde a ficha veio: o nome do QR da loja; sem QR, o caminho conhecido (robô, indicação, link) ou o código legível. */
 export const ORIGEM_LINK_ROTULO: Record<string, string> = {
   robo: 'Robô do WhatsApp', indicacao: 'Indicação', link: 'Link da vaga', pre_entrevista: 'Pré-entrevista no WhatsApp',
+  // Os sites de vagas do texto pronto (mig 664).
+  catho: 'Catho', infojobs: 'InfoJobs', sine: 'Sine',
 };
 export function nomeDaOrigem(codigo: string | null, nomeDoQr: string | null | undefined): string {
   if (!codigo) return '';
@@ -168,7 +170,8 @@ export interface ConducaoDosAprovados { pessoas: PessoaNaConducao[]; porMes: num
 
 /** F5a — "De onde vêm as fichas" (`GET /vagas/aberturas`, `origensDasFichas` no servidor). */
 /** `conversa` = a pré-entrevista pelo atendente (frente 1): sem a página, nunca tem aberturas. */
-export interface OrigemDasFichas { origem: string; nome: string; tipo: 'qr' | 'robo' | 'link' | 'conversa'; aberturas: number; fichas: number }
+/** `site`: o link do texto pronto para um site de vagas (mig 664). */
+export interface OrigemDasFichas { origem: string; nome: string; tipo: 'qr' | 'robo' | 'link' | 'conversa' | 'site'; aberturas: number; fichas: number }
 export interface AberturasDaPagina {
   dias: number;
   desde: string;
@@ -430,7 +433,7 @@ export function horaCurta(h: string | null | undefined): string {
   if (!m) return '';
   return m[2] === '00' ? `${Number(m[1])}h` : `${Number(m[1])}h${m[2]}`;
 }
-/** "parou na 1ª pergunta" — a pergunta em que a pré-entrevista está (1 a 16, do servidor). */
+/** "parou na 1ª pergunta" — a pergunta em que a pré-entrevista está (1 a 16, ou 1 a 11 sem as da condução; do servidor). */
 export function parouNaTexto(n: number | null | undefined): string {
   return n && n > 0 ? `parou na ${n}ª pergunta` : 'ainda não respondeu';
 }

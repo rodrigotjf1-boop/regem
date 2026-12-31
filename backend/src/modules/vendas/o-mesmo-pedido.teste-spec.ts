@@ -226,6 +226,9 @@ export const CAMINHOS: { nome: string; naLoja: boolean; fazer: (l: Loja, s: Serv
       for (const i of [{ produtoId: l.lanche }, { produtoId: l.combo }, { produtoId: l.monte, complementos: [l.opLanche] }])
         postos.push(await s.vendas.adicionarItem(l.t, l.ator, c.id, { quantidade: 1, ...i }));
       const [{ id }] = await l.q(`select id from comanda_item where comanda_id = $1 and produto_id = $2`, [c.id, l.combo]);
+      // A linha mexida muda de lugar na tabela: a via do cliente segue na ordem em que os itens entraram.
+      await l.q(`update comanda_item set observacao = repeat('x', 200) where comanda_id = $1 and produto_id = $2`, [c.id, l.lanche]);
+      await l.q(`update comanda_item set observacao = null where comanda_id = $1 and produto_id = $2`, [c.id, l.lanche]);
       return [c, postos, await s.vendas.removerItem(l.t, l.ator, 'presidente', id, 'Desistiu, de teste'), await s.vendas.fecharComanda(l.t, l.ator, 'presidente', c.id, { forma: 'dinheiro' }, null)];
     },
   },

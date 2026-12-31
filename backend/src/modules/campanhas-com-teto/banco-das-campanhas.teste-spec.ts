@@ -29,11 +29,11 @@ const CADEIA = [
   '300_marketing_consentimento', '356_relacionamento_automaticas', '357_aniversario_do_cliente', '358_sentimos_sua_falta', '445_whatsapp_gasto', '448_whatsapp_gasto_fonte',
   '451_whatsapp_gasto_modelos_erro', '459_perfil_do_cliente', '463_cliente_evento_sensibilidade', '464_relacionamento_volta_pelo_ritmo', '465_campanha_grupo_de_controle',
   '466_cardapio_interacao', '471_clube_de_recompra_base', '477_campanha_premio_surpresa', '480_campanha_hora_habitual', '481_lembrete_viu_na_conversa',
-  '486_automatica_inicio_mes', '562_campanha_chave_da_criacao',
+  '486_automatica_inicio_mes', '562_campanha_chave_da_criacao', '438_vaga_aviso',
 ];
 
 const DAQUI = [
-  'campanha_pin', 'campanha_proposta', 'campanha_gasto', 'campanha_teto_reserva', 'campanha_teto_mes', 'campanha_teto', 'campanha_envio', 'campanha', 'relacionamento_envio',
+  'vaga_aviso', 'campanha_pin', 'campanha_proposta', 'campanha_gasto', 'campanha_teto_reserva', 'campanha_teto_mes', 'campanha_teto', 'campanha_envio', 'campanha', 'relacionamento_envio',
   'relacionamento_config', 'whatsapp_gasto', 'whatsapp_gasto_leitura', 'whatsapp_template', 'whatsapp_numero', 'marketing_optout', 'marketing_consentimento', 'cliente_escolha',
 ];
 /** Dos filhos para os pais. */

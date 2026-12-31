@@ -17,6 +17,7 @@ const TIPO: Record<OrigemDasFichas['tipo'], string> = {
   robo: 'link que o robô mandou',
   link: 'link sem marca de origem',
   conversa: 'respondeu as perguntas no WhatsApp, sem a página',
+  site: 'link do texto da vaga nesse site',
 };
 const pct = (t: number | null) => (t === null ? '—' : `${t}%`);
 

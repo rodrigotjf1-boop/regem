@@ -89,6 +89,15 @@ describe('endereço no log', () => {
     expect(paginaParaLog('')).toBeNull();
   });
 
+  it('vagas em ordem: a página da entrevista (`/h/<código>`) e a API dela saem sem o código', () => {
+    const codigo = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
+    expect(urlParaLog(`/api/v1/publico/entrevista/${codigo}`)).toBe('/api/v1/publico/entrevista/***');
+    expect(urlParaLog(`/api/v1/publico/entrevista/${codigo}/nao-posso`)).toBe('/api/v1/publico/entrevista/***/nao-posso');
+    const app = 'https://app.dmsregem.com';
+    expect(paginaParaLog(`${app}/h/${codigo}?x=1#topo`)).toBe(`${app}/h/***?x=1`);
+    expect(paginaParaLog(`/h/${codigo}`)).toBe('/h/***');
+  });
+
   it('pacote do contador: a página do escritório (`/k/<endereço>`) e a API dela saem sem o endereço', () => {
     const endereco = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
     const arquivo = '0b6f7a52-3c1d-4e8f-9a2b-5c6d7e8f9a0b';

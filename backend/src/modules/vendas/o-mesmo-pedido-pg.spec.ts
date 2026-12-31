@@ -88,6 +88,11 @@ descrever('o mesmo pedido, com e sem a peça do produto tirado de venda (Postgre
         const aMais = a.consultas.length - b.consultas.length;
         expect({ aMais, quais: aMais === (A_MAIS[nome]?.[0] ?? 0) ? 'as escritas' : sobra(a.consultas, b.consultas) }).toEqual({ aMais: A_MAIS[nome]?.[0] ?? 0, quais: 'as escritas' });
       });
+
+      it('a via do cliente da comanda segue a ordem em que os itens entraram', () => {
+        const fechada = (com['a comanda: três itens, um tirado, a conta fechada'].resposta as any[])[3];
+        expect(fechada.viaClienteItens.map((i: any) => i.descricao)).toEqual(['Lanche de teste', 'Monte o seu de teste']);
+      });
     });
 
   it('o que a loja recebe da pausa comum segue a mesma regra das outras tabelas, em todo par de estados e de datas', async () => {

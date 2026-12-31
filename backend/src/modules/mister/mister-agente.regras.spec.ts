@@ -316,6 +316,11 @@ describe('Mister — o que o modelo recebe', () => {
       // Contratos da loja, fase CX5 (31/12): só vão à IA com `CONTRATOS_DA_LOJA=1`.
       'contratos_da_loja',
       'recado_do_contrato',
+      // Campanhas com teto, fase CV5 (31/12): só vão à IA com `CAMPANHAS_COM_TETO=1`.
+      'campanhas_da_loja',
+      'campanha_para_mandar',
+      // Vagas em ordem, fase CV5 (31/12): só vai à IA com `VAGAS_EM_ORDEM=1`.
+      'vagas_em_ordem',
       // Caixa dos próximos dias, fase CX5 (31/12): só vai à IA com `CAIXA_90_DIAS=1`.
       'previsao_do_caixa',
       // As regras do salão e o treino da equipe, fase ST5 (31/12): só vão à IA com `REGRAS_DO_SALAO=1` e com `TREINO_DA_EQUIPE=1`.
@@ -399,6 +404,9 @@ describe('Mister — o que o modelo recebe', () => {
     // CX5: os contratos e o caixa só se leem; o recado nasce ao ser mostrado, e vai um de cada vez.
     for (const n of ['contratos_da_loja', 'previsao_do_caixa']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
     expect([ehConsulta('recado_do_contrato'), podeRodarJunto('recado_do_contrato')]).toEqual([false, false]);
+    // CV5: as campanhas e as vagas são consulta; mostrar a campanha com a frase de mandar vai uma de cada vez.
+    for (const n of ['campanhas_da_loja', 'vagas_em_ordem']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
+    expect([ehConsulta('campanha_para_mandar'), podeRodarJunto('campanha_para_mandar')]).toEqual([false, false]);
     // ST5: o salão e os treinos se leem; o recado nasce ao ser mostrado, e a aula nasce ao ser escrita.
     for (const n of ['salao_da_loja', 'treinos_da_equipe']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
     for (const n of ['recado_do_salao', 'preparar_aula']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);

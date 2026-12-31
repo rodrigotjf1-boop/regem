@@ -104,7 +104,7 @@ function aGaveta(n: string, presidente: boolean): DetalheDoContrato {
   return {
     id: c.id, versao: c.versao, nome: c.nome, tipo: c.tipo, loja: c.loja, lojaId: c.lojaId, hoje: HOJE, situacao, situacaoNome: NOME_DA_SITUACAO[situacao], encerrado: false,
     gaveta: gavetaDoContrato(presidente ? c : semOQueEDoPresidente(c), { presidente, reajuste, seguro: presidente && c === SEGURO ? oSeguro : null, quedas, ultimaVisita: null }),
-    historia: [], recados: presidente && c === SEGURANCA ? [{ qual: 'certificado', nome: TITULO_DO_RECADO.certificado, lembroEm: null, envio: A_RESPOSTA }] : [], pastas: [], quedas: quedas?.lista ?? [], preencher: null,
+    historia: [], recados: presidente && c === SEGURANCA ? [{ qual: 'certificado', nome: TITULO_DO_RECADO.certificado, lembroEm: null, envio: A_RESPOSTA }] : [], pastas: [], quedas: quedas?.lista ?? [], vistas: [], preencher: null,
   };
 }
 

@@ -1,6 +1,7 @@
 import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../../auth/auth-user';
+import { cadastroDaPessoa } from '../../../common/cadastro-da-pessoa';
 import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
 import { DRIZZLE, type DrizzleDB } from '../../../db/drizzle.module';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
@@ -13,7 +14,7 @@ import { AvaliacaoPinService, exigirPeloMister, jaConferido } from '../avaliacao
 import { conflito, diaDe, ehPresidente, exigirDisponivel, exigirQuePublique, instante, linhas, naTrilha, oErro, pedidoUsado, proibido, quemFaz, recusar, type Executor } from '../avaliacoes.comum';
 import { marcaDoBrinde, type Brinde, type OsBrindes } from './brindes';
 import { lerAjuste, noLimiteDoClube } from './limite';
-import { cabeNoLimite, cadastroDaPessoa, cupomDaPessoa, cupomDoDireito, desfazerDesculpa, gravarDesculpa, subirAVersao, travarAPessoa, type NovaDesculpa } from './livro-da-desculpa';
+import { cabeNoLimite, cupomDaPessoa, cupomDoDireito, desfazerDesculpa, gravarDesculpa, subirAVersao, travarAPessoa, type NovaDesculpa } from './livro-da-desculpa';
 import { MODELO_DA_DESCULPA, type Problema } from './problemas.leitura';
 import { gravarNoProblema, nomeOuPedido, podeMandarADesculpa, podeMandarAPaga, ProblemasService } from './problemas.service';
 import type { Limites, NaoCabe } from './problemas.regras';

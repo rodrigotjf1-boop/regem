@@ -19,6 +19,7 @@ import { comecouACozinha, ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { comecouAManutencao, ehAcaoDaManutencao } from './mister-acoes-manutencao';
 import { comecouOPacote, ehAcaoDoPacote } from './mister-acoes-pacote';
 import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
+import { ehDeCampanhaOuVaga, TEXTOS_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
 import { comecouNoSalao, ehAcaoDoSalao } from './mister-acoes-salao';
 import { comecouNosAplicativos, ehAcaoDosAplicativos } from './mister-acoes-aplicativos';
 import { comecouNaReputacao, ehAcaoDaReputacao } from './mister-acoes-reputacao';
@@ -176,6 +177,8 @@ export const TEXTOS_DA_PROPOSTA = {
       ? comecouOPacote(p)
       : ehAcaoDaRetirada(p)
       ? TEXTOS_DA_RETIRADA.comecou
+      : ehDeCampanhaOuVaga(p)
+      ? TEXTOS_DE_CAMPANHA_E_VAGA.comecou[p]
       : ehAcaoDoSalao(p)
       ? comecouNoSalao(p)
       : ehAcaoDosAplicativos(p)

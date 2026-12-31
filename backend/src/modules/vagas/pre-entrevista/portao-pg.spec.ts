@@ -251,6 +251,39 @@ descrever('pré-entrevista · o portão, a ficha e os avisos (Postgres)', () => 
     expect((await fala(de, 'obrigada!')).tratou).toBe(false);
   });
 
+  it('com as vagas em ordem, da vaga vai direto à carteira: nada sobre onde a pessoa mora; a pergunta que já tinha saído ainda vale', async () => {
+    const antes = process.env.VAGAS_EM_ORDEM;
+    process.env.VAGAS_EM_ORDEM = '1';
+    try {
+      const responder = async (de: string, passos: string[]) => {
+        let r = await toca(de, P.ID_COMECAR);
+        r = await fala(de, 'Bia Teste');
+        for (const p of passos) r = p.startsWith('pre:') ? await toca(de, p) : await fala(de, p);
+        return r;
+      };
+      const ateAVaga = ['pre:funcao:f:atendimento', 'Primeiro emprego', 'Pular', 'pre:dias:todos', 'noite', 'pre:maior_18:sim', 'intermitente'];
+      const de = novoTelefone();
+      await iniciar(de);
+      expect(textos(await responder(de, ateAVaga))).toEqual(['Você já tem a Carteira de Trabalho Digital?']);
+      await toca(de, 'pre:ctps:tem');
+      await fala(de, 'tenho');
+      expect(textos(await toca(de, 'pre:adaptacao:nao'))[0]).toBe(P.textoDoFim('Bia Teste'));
+      expect(await ficha(de)).toMatchObject({ situacao: 'novo', bairro: null, tempo_ate_loja: null, conducoes: null, gasto_dia: null, volta_noite: null, ctps_digital: 'tem', conta_banco: true });
+
+      // A conversa que estava no bairro quando a loja ligou: a resposta é guardada, e a seguinte já é a de depois da condução.
+      delete process.env.VAGAS_EM_ORDEM;
+      const outra = novoTelefone();
+      await iniciar(outra);
+      expect(textos(await responder(outra, ateAVaga))[0]).toMatch(/^Em que bairro/);
+      process.env.VAGAS_EM_ORDEM = '1';
+      expect(textos(await fala(outra, 'Jardim América'))).toEqual(['Você já tem a Carteira de Trabalho Digital?']);
+      expect(await ficha(outra)).toMatchObject({ bairro: 'Jardim América', tempo_ate_loja: null });
+    } finally {
+      if (antes === undefined) delete process.env.VAGAS_EM_ORDEM;
+      else process.env.VAGAS_EM_ORDEM = antes;
+    }
+  });
+
   it('o banco de talentos: "Agora não" não grava o aceite; o "sim" escrito só nas 24 h; o toque a qualquer hora', async () => {
     const umaConcluida = async () => {
       const de = novoTelefone();

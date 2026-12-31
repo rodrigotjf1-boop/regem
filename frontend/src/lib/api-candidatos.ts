@@ -102,7 +102,7 @@ export interface CandidatoNaLista {
   vagaId: string | null;
   funcaoNome: string | null;
   vagaClt: VagaCltDaFicha | null;
-  /** Na pré-entrevista em andamento: a pergunta em que parou (1 a 16). */
+  /** Na pré-entrevista em andamento: a pergunta em que parou (1 a 16, ou 1 a 11 sem as da condução). */
   parouNa: number | null;
   preCompleta: boolean;
   pendencias: PendenciaDaFicha[];

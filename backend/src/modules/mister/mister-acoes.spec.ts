@@ -136,12 +136,18 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'aplicativo_arrumar',
       'aplicativo_acertar',
       'cancelamento_anotar',
+      // Campanhas com teto e vagas em ordem, fase CV5 (31/12): um toque cada. Mandar uma campanha não é ação: pede "enviar", o número e o PIN.
+      'escrever_campanha',
+      'convidar_para_entrevista',
+      'usar_texto_da_vaga',
       // Avaliações com resposta e quem teve problema, fase RC5 (31/12): publicar e mandar com brinde, com o PIN.
       'resposta_publicar',
       'desculpa_com_brinde',
       'desculpa_sem_brinde',
       'motivo_decidir',
     ]);
+    expect(ACOES.escrever_campanha).toMatchObject({ id: 'escrever_campanha', nivel: 'botao', permissao: 'delivery', prazoMin: 60 });
+    for (const a of ['convidar_para_entrevista', 'usar_texto_da_vaga'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'candidatos', prazoMin: 60 });
     for (const a of ['resposta_publicar', 'desculpa_com_brinde'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'reputacao', prazoMin: 15 });
     for (const a of ['desculpa_sem_brinde', 'motivo_decidir'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'reputacao', prazoMin: 10 });
     expect(ACOES.anotar_retirada).toMatchObject({ id: 'anotar_retirada', nivel: 'botao', permissao: 'financeiro', prazoMin: 60, soPresidente: true, pedeVerValores: true });

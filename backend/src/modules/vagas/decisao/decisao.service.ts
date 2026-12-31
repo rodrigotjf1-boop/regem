@@ -14,6 +14,8 @@ import { WhatsappCloudService } from '../../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../../whatsapp/whatsapp.service';
 import { menuNumerado } from '../../whatsapp/robo-resposta.service';
 import { paginaDaLinha } from '../vagas';
+import { vagasEmOrdem } from '../../../common/vagas-em-ordem';
+import { soltarOConvite } from '../../vagas-em-ordem/ganchos-das-vagas';
 import {
   ANOS_DA_DECISAO,
   BOTAO_EXPLICACAO,
@@ -154,6 +156,8 @@ export class DecisaoService {
                vaga_id = ${escalaDaDecisao(pedido.decisao) ? sql`${pedido.vagaId}::uuid` : sql`vaga_id`},
                atualizado_em = clock_timestamp()
          where id = ${c.id} and tenant_id = ${c.tenant_id}`);
+      // Quem não segue não ocupa mais o horário de entrevista que escolheu pelo link.
+      if (pedido.decisao === 'nao_seguir' && vagasEmOrdem()) await soltarOConvite(tx, c.tenant_id, [c.id], new Date());
       const texto =
         pedido.decisao === 'nao_seguir'
           ? `Decisão: não seguir — ${MOTIVO_ROTULO[pedido.motivo as MotivoDoNao]}.`

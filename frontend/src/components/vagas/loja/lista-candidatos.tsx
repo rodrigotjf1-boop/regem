@@ -84,7 +84,11 @@ export function andamentoDaPre(c: Pick<Candidato, 'nome' | 'preIniciadaEm' | 're
   return `Começou ${quando} · ${parouNaTexto(c.parouNa)}.${c.nome ? '' : ' O nome chega na resposta.'}`;
 }
 
-export function ListaCandidatos({ nomesDasFuncoes }: { nomesDasFuncoes: Record<string, string> }) {
+export function ListaCandidatos({ nomesDasFuncoes, aoVerAsVagas }: {
+  nomesDasFuncoes: Record<string, string>;
+  /** Com as vagas em ordem (mig 664), avisar o banco de talentos é na parte "Vagas abertas": aqui fica só o caminho. */
+  aoVerAsVagas?: () => void;
+}) {
   const [lista, setLista] = useState<Candidato[] | null>(null);
   const [erro, setErro] = useState(false);
   const [busca, setBusca] = useState('');
@@ -168,8 +172,8 @@ export function ListaCandidatos({ nomesDasFuncoes }: { nomesDasFuncoes: Record<s
       {lista.length > 0 && (
         <IndicadoresDosCandidatos lista={lista} conducao={conducao} aoVerConducao={() => setVendoConducao(true)} aoTentarConducao={carregarConducao} />
       )}
-      <FaixaVagaAberta versao={versaoDoAviso} aoAvisar={(f) => setAvisando(f)} />
-      <FaixaVagaClt versao={versaoDoAviso} aoAvisar={(f) => setAvisando(f)} />
+      {!aoVerAsVagas && <FaixaVagaAberta versao={versaoDoAviso} aoAvisar={(f) => setAvisando(f)} />}
+      <FaixaVagaClt versao={versaoDoAviso} aoAvisar={aoVerAsVagas ?? ((f) => setAvisando(f))} />
       <TituloLista id="candidatos-titulo" titulo="Fichas recebidas" total={lista.length} mostrando={linhas.length} um="ficha" varios="fichas" />
       {lista.length === 0 ? (
         <Vazio>

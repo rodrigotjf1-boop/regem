@@ -76,7 +76,9 @@ export function FormularioDaAdmissao({
   const topo = useRef<HTMLDivElement>(null);
 
   const passo = passos[Math.min(i, passos.length - 1)];
-  const ctx = { hoje, documentos, frenteEmPdf };
+  // Decidido ao abrir: a página relida depois de um documento não tira as perguntas do meio do preenchimento.
+  const [pedeConducao] = useState(pagina.pedeConducao === true);
+  const ctx = { hoje, documentos, frenteEmPdf, pedeConducao };
 
   const mudar = useCallback((p: Partial<Formulario>) => {
     setF((antes) => ({ ...antes, ...p }));
@@ -128,7 +130,7 @@ export function FormularioDaAdmissao({
     setEnviando(true);
     setAviso(null);
     try {
-      const r = await mandarDados(codigo, corpoDoEnvio(f, pagina.vinculo));
+      const r = await mandarDados(codigo, corpoDoEnvio(f, pagina.vinculo, pedeConducao));
       aoEnviado(r.primeiroNome);
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0;
@@ -170,7 +172,7 @@ export function FormularioDaAdmissao({
   return (
     <div ref={topo} className="grid scroll-mt-4 gap-3" data-passo={passo}>
       <CartaoDoPasso id={idDoTitulo} rotulo={`Passo ${i + 1} de ${passos.length} · ${TITULO_DO_PASSO[passo]}`} titulo={TITULO[passo]}>
-        {passo === 'dados' && <PassoDados f={f} mudar={mudar} erros={erros} hoje={hoje} />}
+        {passo === 'dados' && <PassoDados f={f} mudar={mudar} erros={erros} hoje={hoje} pedeConducao={pedeConducao} />}
         {passo === 'documento' && (
           <PassoDocumento codigo={codigo} documentos={documentos} frenteEmPdf={frenteEmPdf} aoEnviar={aoEnviarDocumento} erros={erros} />
         )}

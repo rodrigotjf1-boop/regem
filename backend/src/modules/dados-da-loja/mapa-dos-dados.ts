@@ -239,6 +239,7 @@ const CANDIDATO: LinhaDoMapa[] = [
   sai('candidato', 'vaga', 'mister_aviso', { candidato: `dados->>'candidatoId'` }, 'O aviso com o nome de quem quer a vaga.'),
   sai('candidato', 'vaga', 'pre_entrevista', { candidato: 'candidato_id', telefone: 'telefone' }, 'Em que ponto da entrevista a conversa está.'),
   sai('candidato', 'vaga', 'vaga_aviso', { candidato: 'candidato_id', telefone: 'telefone' }, 'Os avisos de vaga mandados.'),
+  sai('candidato', 'vaga', 'entrevista_convite', { candidato: 'candidato_id' }, 'O convite para a entrevista.'),
   sai('candidato', 'vaga', 'candidato_evento', { candidato: 'candidato_id' }, 'O que aconteceu com a ficha.'),
   sai('candidato', 'vaga', 'candidato_experiencia', { candidato: 'candidato_id' }, 'Onde a pessoa trabalhou.'),
   sai('candidato', 'vaga', 'candidato_curso', { candidato: 'candidato_id' }, 'O que a pessoa estudou.'),
@@ -367,7 +368,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   // A porta recusa o nome, o telefone e o e-mail; do Google fica só o dia e o assunto, por uma lista fixa.
   'a reclamação do mês: o dia, o lugar, o assunto e o que a loja fez, sem dizer de quem': ['avaliacao_reclamacao', 'avaliacao_registro', 'avaliacao_motivo_decisao'],
   'texto que a loja escreve para todos': [
-    'vaga_pagina', 'campanha', 'campanha_proposta', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
+    'vaga_pagina', 'vaga_aberta', 'campanha', 'campanha_proposta', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
     'atendente_conhecimento', 'atendente_teste_msg', 'pulso_boletim', 'pausa_canal', 'vencimento_regra', 'vencimento_evento', 'acordo_coletivo', 'prazo_pessoa_convencao',
     'alimentos_procedimento', 'alimentos_assinatura', 'treino_aula',
   ],

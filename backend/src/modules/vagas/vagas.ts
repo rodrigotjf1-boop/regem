@@ -214,11 +214,15 @@ export function lerPagina(dto: unknown, atual: PaginaDeVagas): PaginaDeVagas {
   }
   if (p.ligada) {
     if (!p.funcoes.some((f) => f.aberta)) recusar('Para ligar a página, deixe pelo menos uma função aberta.', 'funcoes');
-    const fixaOk = p.vagaFixa && (p.horarios['12x36'].ativa || p.horarios['5x2'].ativa);
-    const horistaOk = p.horista && p.horarios.horista.ativa && p.horarios.horista.dias.length > 0;
-    if (!fixaOk && !horistaOk) recusar('Para ligar a página, deixe um tipo de vaga com horário (fixa ou horista).', 'horarios');
+    if (!temTipoDeVaga(p)) recusar('Para ligar a página, deixe um tipo de vaga com horário (fixa ou horista).', 'horarios');
   }
   return p;
+}
+
+/** A página só vai ao ar com um tipo de vaga que tenha horário. */
+export function temTipoDeVaga(p: PaginaDeVagas): boolean {
+  const fixaOk = p.vagaFixa && (p.horarios['12x36'].ativa || p.horarios['5x2'].ativa);
+  return fixaOk || (p.horista && p.horarios.horista.ativa && p.horarios.horista.dias.length > 0);
 }
 
 /** A página como a tela da loja e o servidor guardam, lida da linha do banco (o que faltar vem do padrão). */
@@ -555,17 +559,17 @@ export const PERIODOS_DAS_ABERTURAS = [7, 30, 90] as const;
  * A origem que CONTA: o código de um QR da loja ou um canal do robô; qualquer outra coisa (vazia, apagada, inventada)
  * vira '' — "link sem origem". Ninguém cria linha com texto que a loja não criou.
  */
-export function origemQueConta(v: unknown, codigosDosQr: ReadonlySet<string>): string {
+export function origemQueConta(v: unknown, codigosDosQr: ReadonlySet<string>, sites: Readonly<Record<string, string>> = {}): string {
   const o = lerOrigem(v);
   if (!o) return '';
-  return codigosDosQr.has(o) || o in ORIGENS_DO_ROBO ? o : '';
+  return codigosDosQr.has(o) || o in ORIGENS_DO_ROBO || o in sites ? o : '';
 }
 
 export interface OrigemDasFichas {
   origem: string;
   nome: string;
-  /** `conversa`: a pré-entrevista pelo atendente (sem a página; nunca tem aberturas). */
-  tipo: 'qr' | 'robo' | 'link' | 'conversa';
+  /** `conversa`: a pré-entrevista pelo atendente (sem a página; nunca tem aberturas). `site`: o link do texto pronto para um site de vagas. */
+  tipo: 'qr' | 'robo' | 'link' | 'conversa' | 'site';
   aberturas: number;
   fichas: number;
 }
@@ -579,6 +583,8 @@ export function origensDasFichas(
   qrs: Array<{ codigo: string; nome: string }>,
   aberturas: Array<{ origem: string; n: number }>,
   fichas: Array<{ origem: string | null; n: number }>,
+  /** Os sites de vagas com link próprio (`vagas-em-ordem/texto-da-vaga.ts`): só com a peça ligada. */
+  sites: Readonly<Record<string, string>> = {},
 ): OrigemDasFichas[] {
   const codigos = new Set(qrs.map((q) => q.codigo));
   const m = new Map<string, OrigemDasFichas>();
@@ -590,13 +596,15 @@ export function origensDasFichas(
         ? { origem, nome: qr.nome, tipo: 'qr', aberturas: 0, fichas: 0 }
         : origem in ORIGENS_DO_ROBO
           ? { origem, nome: ORIGENS_DO_ROBO[origem], tipo: 'robo', aberturas: 0, fichas: 0 }
+          : origem in sites
+          ? { origem, nome: sites[origem], tipo: 'site', aberturas: 0, fichas: 0 }
           : { origem: '', nome: 'Link sem origem', tipo: 'link', aberturas: 0, fichas: 0 };
       m.set(o.origem, o);
     }
     return o;
   };
   for (const q of qrs) pegar(q.codigo);
-  for (const a of aberturas) pegar(origemQueConta(a.origem, codigos)).aberturas += Number(a.n) || 0;
+  for (const a of aberturas) pegar(origemQueConta(a.origem, codigos, sites)).aberturas += Number(a.n) || 0;
   for (const f of fichas) {
     if (f.origem === ORIGEM_DA_PRE_ENTREVISTA) {
       const o = m.get(ORIGEM_DA_PRE_ENTREVISTA) ?? { origem: ORIGEM_DA_PRE_ENTREVISTA, nome: 'Pré-entrevista no WhatsApp', tipo: 'conversa' as const, aberturas: 0, fichas: 0 };
@@ -604,7 +612,7 @@ export function origensDasFichas(
       m.set(ORIGEM_DA_PRE_ENTREVISTA, o);
       continue;
     }
-    pegar(origemQueConta(f.origem, codigos)).fichas += Number(f.n) || 0;
+    pegar(origemQueConta(f.origem, codigos, sites)).fichas += Number(f.n) || 0;
   }
   return [...m.values()]
     .filter((o) => o.tipo === 'qr' || o.aberturas > 0 || o.fichas > 0)
@@ -820,7 +828,7 @@ export const PERGUNTAS_DA_PRE = 16;
  * grava na hora (a pergunta pulada — "Pular" na experiência, "Não preciso" na adaptação — não grava nada, por isso vale a
  * última, não a primeira em branco). Nenhuma respondida: a 1ª.
  */
-export function perguntaOndeParou(c: Record<string, any>): number {
+export function perguntaOndeParou(c: Record<string, any>, semConducao = false): number {
   const pre = ehObjeto(c.pre_respostas) ? c.pre_respostas : {};
   const tem = (v: unknown) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0);
   const respondidas = [
@@ -841,8 +849,10 @@ export function perguntaOndeParou(c: Record<string, any>): number {
     tem(c.conta_banco),
     tem(c.adaptacao),
   ];
+  // Sem as cinco da condução (do bairro à volta), a conversa tem 11.
+  if (semConducao) respondidas.splice(8, 5);
   const ultima = respondidas.lastIndexOf(true);
-  return Math.min(ultima + 2, PERGUNTAS_DA_PRE);
+  return Math.min(ultima + 2, respondidas.length);
 }
 
 // ── F2: a distância até a loja (mig 397) — o mapa auto-hospedado (OSRM da VPS, de carro), sem Google ─────────────────

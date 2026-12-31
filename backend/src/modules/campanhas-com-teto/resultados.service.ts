@@ -58,6 +58,11 @@ export class ResultadosService {
     };
   }
 
+  /** Só o anúncio pago destas lojas, com o que um pedido deixa: o aviso da verba não precisa medir campanha nenhuma. */
+  async soOAnuncio(tenantId: string, lojas: Loja[], agora = Date.now()): Promise<{ naoLi: boolean; lojas: AnunciosDaLoja[]; deixa: QuantoDeixa | null }> {
+    return this.oAnuncio(tenantId, lojas, await lerPropostas(this.db, { tenantId, lojas: lojas.map((l) => l.id), agora, dias: DIAS_DO_RESULTADO }), agora);
+  }
+
   /** O Liame que não respondeu não derruba o resultado das campanhas: a tela diz que não leu, e não que não há anúncio. */
   private async oAnuncio(tenantId: string, lojas: Loja[], propostas: Proposta[], agora: number): Promise<{ naoLi: boolean; lojas: AnunciosDaLoja[]; deixa: QuantoDeixa | null }> {
     try {

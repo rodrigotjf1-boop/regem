@@ -76,6 +76,17 @@ export const PERGUNTAS: readonly Passo[] = [
   'adaptacao',
 ];
 
+/**
+ * Os cinco passos da condução. Dizem onde a pessoa mora e só servem ao vale-transporte: com as vagas em ordem (CV-14, mig 664) saem da conversa,
+ * e quem foi contratado responde na página da admissão. Sem a chave, são perguntados aqui, como sempre.
+ */
+export const PASSOS_DA_CONDUCAO = ['bairro', 'tempo', 'conducoes', 'gasto', 'volta'] as const;
+const ehDaConducao = (p: Passo): boolean => (PASSOS_DA_CONDUCAO as readonly string[]).includes(p);
+/** O passo seguinte com a condução de fora: qualquer um dos cinco vira o que vem depois deles. */
+export const semAConducao = (p: Passo): Passo => (ehDaConducao(p) ? 'ctps' : p);
+/** As perguntas que a conversa faz: as 16, ou as 11 sem a condução. */
+export const perguntasQueFaz = (semConducao: boolean): readonly Passo[] => (semConducao ? PERGUNTAS.filter((p) => !ehDaConducao(p)) : PERGUNTAS);
+
 const PASSOS: readonly Passo[] = ['abertura', ...PERGUNTAS, 'dias_texto', 'adaptacao_texto', 'banco'];
 export const ehPasso = (v: unknown): v is Passo => typeof v === 'string' && (PASSOS as readonly string[]).includes(v);
 
@@ -102,16 +113,18 @@ export function lerPasso(gravado: unknown): { passo: Passo; esperando: boolean; 
 
 /**
  * A pergunta em que a pessoa parou (1 a 16), pelo passo gravado em `pre_entrevista.passo` — para a lista de Pessoas ›
- * Candidatos ("parou na Nª pergunta"). A abertura é 0 (não começou); o banco de talentos, 16 (respondeu todas).
+ * Candidatos ("parou na Nª pergunta"). A abertura é 0 (não começou); o banco de talentos, 16 (respondeu todas). Sem a condução são 11, e
+ * quem tinha parado numa das cinco volta na que vem depois delas.
  */
-export function numeroDaPergunta(gravado: unknown): number {
-  if (gravado === PASSO_FIM) return PERGUNTAS.length;
+export function numeroDaPergunta(gravado: unknown, semConducao = false): number {
+  const perguntas = perguntasQueFaz(semConducao);
+  if (gravado === PASSO_FIM) return perguntas.length;
   const l = lerPasso(gravado);
   if (!l) return 0;
   if (l.passo === 'abertura') return 0;
-  if (l.passo === 'banco') return PERGUNTAS.length;
+  if (l.passo === 'banco') return perguntas.length;
   const base: Passo = l.passo === 'dias_texto' ? 'dias' : l.passo === 'adaptacao_texto' ? 'adaptacao' : l.passo;
-  return PERGUNTAS.indexOf(base) + 1;
+  return perguntas.indexOf(semConducao ? semAConducao(base) : base) + 1;
 }
 
 // ───────────────────────── a leitura do texto ─────────────────────────

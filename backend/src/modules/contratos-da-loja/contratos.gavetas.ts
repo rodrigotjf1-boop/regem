@@ -47,6 +47,8 @@ export interface ParaAGaveta {
   seguro: (SeguroContraALoja & { estoqueCentavos: number | null }) | null;
   /** As quedas do mês que a gaveta mostra: este mês ou, sem nenhuma, o mês passado. */
   quedas: { mes: string; lista: QuedaLida[] } | null;
+  /** Quantas o Regem viu e ninguém anotou ainda. */
+  vistas?: number;
   /** O dia do último papel de controle de pragas guardado em Vencimentos. */
   ultimaVisita: string | null;
 }
@@ -328,12 +330,15 @@ function daInternet(c: Contrato, x: ParaAGaveta): Omit<Gaveta, 'acoes'> {
   };
   const partes: Parte[] = [{ titulo: 'O contrato', linhas: [...linha('Com quem', c.comQuem), ...linha('Plano', c.dados.sobre), ...valorPorMes(c), ...(x.presidente ? todoDia(c) : [])] }];
   const q = x.quedas;
+  const vi = (mais: string) => `O Regem viu a loja sem internet ${mais}${x.vistas === 1 ? '1 vez' : `${x.vistas} vezes`}. Em "Anotar uma queda", ${x.vistas === 1 ? 'ela já vem com a hora' : 'elas já vêm com a hora'}.`;
   if (q?.lista.length)
     partes.push({
       titulo: `As quedas de ${mesNaFrase(q.mes, c.hoje)}`,
+      ...(x.vistas ? { texto: vi('mais ') } : {}),
       tabela: { legenda: `As quedas da internet em ${mesNaFrase(q.mes, c.hoje)}`, colunas: ['Dia', 'Das', 'Até'], linhas: q.lista.map((l) => [comMaiuscula(diaComSemana(l.dia, c.hoje)), l.das, l.ate]) },
       nota: `${tempoEscrito(minutosParados(q.lista))} sem internet. A operadora tem de descontar o tempo parado.`,
     });
+  else if (x.vistas) partes.push({ titulo: 'As quedas', texto: `Nenhuma anotada. ${vi('')} A operadora tem de descontar o tempo parado.` });
   else partes.push({ titulo: 'As quedas', texto: 'Nenhuma anotada. Quando a internet cair, anote a hora: a operadora tem de descontar o tempo parado.' });
   partes.push({
     titulo: 'O que dá para fazer',

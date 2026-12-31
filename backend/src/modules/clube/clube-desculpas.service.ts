@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { chaveTelefone, sqlChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
+import { cadastroDaPessoa } from '../../common/cadastro-da-pessoa';
+import { chaveTelefone } from '../../common/telefone-chave';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { anotarOPremio, conferirOPremio, premiosNoLimite } from '../avaliacoes-resposta/problemas/pelo-atendimento';
 import { telefoneParaWhatsapp } from '../compras/pedido-texto';
@@ -171,23 +172,13 @@ export class ClubeDesculpasService {
       const premio = { tipo: String(p.tipo), valor: Number(p.valor), teto: p.teto == null ? null : Number(p.teto) };
       const noLivro = await conferirOPremio(tx, deQuem, premio);
       if (noLivro?.nao) throw new ConflictException(noLivro.nao);
-      // O cadastro do cliente (o cupom pessoal pede um): o mais recente com a mesma chave; sem nenhum, nasce agora.
-      let [cli] = this.rows(
-        await tx.execute(sql`
-          select id from cliente where tenant_id = ${quem.tenantId}::uuid and ${sqlChaveTelefone(sql`telefone`)} = ${chave}
-           order by ultimo_pedido_em desc nulls last, criado_em limit 1`),
-      );
-      if (!cli)
-        [cli] = this.rows(
-          await tx.execute(sql`
-            insert into cliente (tenant_id, nome, telefone) values (${quem.tenantId}::uuid, ${c.cliente ?? null}, ${telefoneCadastro(c.telefone)})
-            returning id`),
-        );
+      // O cadastro do cliente: o cupom pessoal pede um.
+      const clienteId = await cadastroDaPessoa(tx, quem.tenantId, { chave, nome: c.cliente ?? null, telefone: c.telefone });
       if ((await this.recebidosNaJanela(tx, quem.tenantId, chave, limite.dias)) >= limite.maximo)
         throw new BadRequestException(`Este cliente já recebeu o limite de prêmios de desculpas (${limite.rotulo}).`);
       const r = await this.surpresa.criarDireito(tx, {
         tenantId: quem.tenantId,
-        clienteId: String(cli.id),
+        clienteId,
         chave,
         gatilho: 'reclamacao',
         ref: casoId,
@@ -203,7 +194,7 @@ export class ClubeDesculpasService {
         },
       });
       if (!r) throw new ConflictException('Este caso já recebeu um prêmio de desculpas.');
-      if (noLivro) await anotarOPremio(tx, deQuem, noLivro, { colaboradorId: quem.colaboradorId, clienteId: String(cli.id), direitoId: r.id, premioId: String(p.id), nome: String(p.nome), valeAte: r.validoAte });
+      if (noLivro) await anotarOPremio(tx, deQuem, noLivro, { colaboradorId: quem.colaboradorId, clienteId, direitoId: r.id, premioId: String(p.id), nome: String(p.nome), valeAte: r.validoAte });
       return r;
     });
 

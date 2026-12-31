@@ -134,6 +134,8 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'turno_em_aberto_repete',
       // Frente 3 da contratação (19/12): o turno oferecido sem gente, ao gerente e, se ninguém resolver, ao presidente.
       'turno_sem_gente',
+      // Vagas em ordem, CV5 (31/12): a ficha sem resposta e o horário escolhido, à gerência; a tela só o mostra com `VAGAS_EM_ORDEM`.
+      'vagas_fichas',
       // C6 do AG0 (18/12): os dois lembretes do trabalho, ao presidente, DESLIGADOS, em "Pessoas e ponto".
       'det_semanal',
       'consignado_do_mes',
@@ -238,6 +240,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'aula_esperando',
       // Campanhas com teto, CV1 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAMPANHAS_COM_TETO`.
       'campanhas_teto',
+      // CV5 (31/12): a campanha pronta que espera por ele, e a verba do anúncio que acaba antes. Só ao presidente, e nenhum é obrigatório.
+      'campanha_proposta',
+      'anuncio_verba',
       // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.
       'governo_certidao',
       'governo_caixa',
