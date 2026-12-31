@@ -90,7 +90,7 @@ class FiltroDaFila {
   bool aceita(Caso c, String eu, DateTime agora) {
     // "Passou do alvo" mora no grupo da prioridade e SOMA com os níveis marcados (nível 2 ou o que passou do alvo).
     if ((niveis.isNotEmpty || passou) && !niveis.contains(c.nivel) && !(passou && passouDoAlvo(c, agora))) return false;
-    if (canais.isNotEmpty && !canais.contains(c.canal ?? '')) return false;
+    if (canais.isNotEmpty && !canais.contains(c.origem ?? '')) return false; // a origem é o que a linha mostra
     if (tipos.isNotEmpty && !tipos.contains(c.tipo)) return false;
     if (comQuem.isNotEmpty && !comQuem.contains(comQuemEsta(c, eu))) return false;
     return true;
@@ -100,7 +100,7 @@ class FiltroDaFila {
   List<({String texto, FiltroDaFila sem})> get etiquetas => [
         for (final n in niveis.toList()..sort()) (texto: nomeDoNivel[n] ?? '', sem: com(niveis: _sem(niveis, n))),
         if (passou) (texto: 'Passou do alvo', sem: com(passou: false)),
-        for (final c in canais) (texto: rotuloDoCanal[c] ?? 'Atendimento', sem: com(canais: _sem(canais, c))),
+        for (final c in canais) (texto: nomeDaOrigem(c), sem: com(canais: _sem(canais, c))),
         for (final t in tipos) (texto: rotuloDoTipo[t] ?? 'Atendimento', sem: com(tipos: _sem(tipos, t))),
         for (final q in comQuem) (texto: nomeDoComQuem[q]!, sem: com(comQuem: _sem(comQuem, q))),
       ];

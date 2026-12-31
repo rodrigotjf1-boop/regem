@@ -14,11 +14,9 @@
 //   - a letra legível: encolhe para caber, mas na tela nunca fica abaixo de 70% do tamanho normal do tema.
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -26,7 +24,6 @@ import 'package:http/testing.dart';
 
 import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/modelo.dart';
-import 'package:regem_atendimento/tema.dart';
 import 'package:regem_atendimento/entregador_do_caso.dart';
 import 'package:regem_atendimento/fila.dart';
 import 'package:regem_atendimento/rascunhos.dart';
@@ -40,42 +37,7 @@ import 'package:regem_atendimento/telas/parear.dart';
 import 'package:regem_atendimento/telas/pin.dart';
 import 'package:regem_atendimento/telas/topo_da_fila.dart';
 
-/// A pasta das fontes que vêm com o Flutter (`bin/cache/artifacts/material_fonts`), achada pela raiz do Flutter ou pelo
-/// próprio executável do teste (`.../artifacts/engine/<plataforma>/flutter_tester`).
-Directory _pastaDasFontes() {
-  final candidatas = <String>[
-    if (Platform.environment['FLUTTER_ROOT'] != null) '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts',
-    '${File(Platform.resolvedExecutable).parent.parent.parent.path}/material_fonts',
-  ];
-  for (final c in candidatas) {
-    if (File('$c/roboto-regular.ttf').existsSync()) return Directory(c);
-  }
-  throw StateError('Não achei a Roboto do Flutter (material_fonts). Procurei em: ${candidatas.join(' | ')}');
-}
-
-Future<void> _carregarRoboto() async {
-  final pasta = _pastaDasFontes().path;
-  final l = FontLoader('Roboto');
-  for (final p in ['regular', 'medium', 'bold', 'black']) {
-    final bytes = await File('$pasta/roboto-$p.ttf').readAsBytes();
-    l.addFont(Future.value(ByteData.sublistView(bytes)));
-  }
-  await l.load();
-}
-
-/// O tema do app com a família escrita nos botões e no título da barra: no celular, o texto sem família sai na fonte do
-/// sistema (Roboto); no motor de teste, sai em caixas (ERR-1776). Tamanho e peso das letras ficam os do tema.
-ThemeData _temaComRoboto() {
-  final t = temaRegem();
-  TextStyle comFamilia(TextStyle? s) => (s ?? const TextStyle()).copyWith(fontFamily: 'Roboto');
-  ButtonStyle? botao(ButtonStyle? b) => b?.copyWith(textStyle: WidgetStatePropertyAll(comFamilia(b.textStyle?.resolve(<WidgetState>{}))));
-  return t.copyWith(
-    appBarTheme: t.appBarTheme.copyWith(titleTextStyle: comFamilia(t.appBarTheme.titleTextStyle)),
-    filledButtonTheme: FilledButtonThemeData(style: botao(t.filledButtonTheme.style)),
-    outlinedButtonTheme: OutlinedButtonThemeData(style: botao(t.outlinedButtonTheme.style)),
-    textButtonTheme: TextButtonThemeData(style: botao(t.textButtonTheme.style)),
-  );
-}
+import 'apoio/celular_estreito.dart';
 
 const _sessao = Sessao(
   token: 'token-de-teste',
@@ -104,23 +66,6 @@ Caso _caso({required String situacao, String? responsavelId, String? pedidoStatu
       'detalhe': <String, dynamic>{},
     });
 
-/// Desenha [tela] numa tela de [largura] dp com a letra em [letra] (1.0 = normal).
-Future<void> _desenhar(WidgetTester t, Widget tela, {required double largura, double letra = 1.0}) async {
-  t.view.physicalSize = Size(largura, 760);
-  t.view.devicePixelRatio = 1.0;
-  t.view.padding = FakeViewPadding.zero;
-  t.view.viewPadding = FakeViewPadding.zero;
-  t.platformDispatcher.textScaleFactorTestValue = letra;
-  await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: _temaComRoboto(), home: tela));
-  await t.pump(const Duration(milliseconds: 50));
-}
-
-Future<void> _desmontar(WidgetTester t) async {
-  await t.pumpWidget(const SizedBox.shrink());
-  t.view.reset();
-  t.platformDispatcher.clearTextScaleFactorTestValue();
-}
-
 /// Confere um rótulo: uma linha, nada cortado, dentro do botão e a letra em pelo menos 70%. [noBotao] separa o rótulo de
 /// um texto igual fora do botão (o título "Mudar o nível" da folha).
 void _conferirRotulo(WidgetTester t, String rotulo, String onde, {Type? noBotao}) {
@@ -146,13 +91,10 @@ void _conferirRotulo(WidgetTester t, String rotulo, String onde, {Type? noBotao}
       reason: '$onde: "$rotulo" encolheu demais para ler (${(naTela * 100).round()}% da letra normal)');
 }
 
-const _larguras = [320.0, 360.0, 412.0];
-const _letras = [1.0, 1.3];
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUpAll(_carregarRoboto);
+  setUpAll(carregarRoboto);
 
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
@@ -169,18 +111,6 @@ void main() {
     Api.terminalId = null;
     Api.segredo = null;
   });
-
-  /// Roda [conferir] em cada largura e tamanho de letra.
-  Future<void> emCadaCelular(WidgetTester t, String oQue, Widget Function() tela, void Function(String onde) conferir) async {
-    for (final largura in _larguras) {
-      for (final letra in _letras) {
-        await _desenhar(t, tela(), largura: largura, letra: letra);
-        conferir('$oQue em ${largura.toInt()} dp, letra ${(letra * 100).round()}%');
-        expect(t.takeException(), isNull);
-        await _desmontar(t);
-      }
-    }
-  }
 
   testWidgets('o cabeçalho do caso: Assumir, Retomar e Resolver cabem', (t) async {
     await emCadaCelular(t, 'caso de ninguém', () => TelaCaso(caso: _caso(situacao: 'fila')), (onde) {
@@ -265,24 +195,24 @@ void main() {
   });
 
   testWidgets('a folha "Mudar o nível": Voltar e Mudar o nível cabem', (t) async {
-    for (final largura in _larguras) {
-      for (final letra in _letras) {
-        await _desenhar(t, const Scaffold(body: MudarONivel(agora: 3, minimo: 3, decide: true)), largura: largura, letra: letra);
+    for (final largura in larguras) {
+      for (final letra in letras) {
+        await desenhar(t, const Scaffold(body: MudarONivel(agora: 3, minimo: 3, decide: true)), largura: largura, letra: letra);
         final onde = 'mudar o nível em ${largura.toInt()} dp, letra ${(letra * 100).round()}%';
         _conferirRotulo(t, 'Voltar', onde, noBotao: OutlinedButton);
         _conferirRotulo(t, 'Mudar o nível', onde, noBotao: FilledButton);
-        await _desmontar(t);
+        await desmontar(t);
       }
     }
   });
 
   testWidgets('o teclado do PIN: Apagar, Entrar e Entrando… cabem', (t) async {
-    for (final largura in _larguras) {
-      for (final letra in _letras) {
+    for (final largura in larguras) {
+      for (final letra in letras) {
         // A entrada fica pendente (o servidor não responde) para a tecla mostrar "Entrando…"; no fim, ele responde.
         final resposta = Completer<http.Response>();
         Api.cliente = MockClient((_) => resposta.future);
-        await _desenhar(t, TelaPin(aoEntrar: () {}, aoEsquecer: () {}), largura: largura, letra: letra);
+        await desenhar(t, TelaPin(aoEntrar: () {}, aoEsquecer: () {}), largura: largura, letra: letra);
         final onde = 'PIN em ${largura.toInt()} dp, letra ${(letra * 100).round()}%';
         _conferirRotulo(t, 'Apagar', onde);
         _conferirRotulo(t, 'Entrar', onde);
@@ -295,7 +225,7 @@ void main() {
         _conferirRotulo(t, 'Entrando…', onde);
         resposta.complete(http.Response('{"message":"PIN não confere."}', 401, headers: {'content-type': 'application/json'}));
         await t.pump(const Duration(milliseconds: 50));
-        await _desmontar(t);
+        await desmontar(t);
       }
     }
   });
@@ -303,19 +233,19 @@ void main() {
   // O link da política de privacidade (a Play exige dentro do app, 12/12/2026): um botão sozinho na linha, mas na tela mais
   // apertada (o "Primeira vez", com 24 dp de margem) e com a letra grande ele também não pode quebrar nem cortar.
   testWidgets('"Política de privacidade" cabe numa linha no "Primeira vez" e no PIN', (t) async {
-    for (final largura in _larguras) {
-      for (final letra in _letras) {
+    for (final largura in larguras) {
+      for (final letra in letras) {
         final onde = 'política em ${largura.toInt()} dp, letra ${(letra * 100).round()}%';
-        await _desenhar(t, TelaParear(aoParear: () {}), largura: largura, letra: letra);
+        await desenhar(t, TelaParear(aoParear: () {}), largura: largura, letra: letra);
         await t.ensureVisible(find.text(kRotuloDaPolitica));
         await t.pump();
         _conferirRotulo(t, kRotuloDaPolitica, 'Primeira vez · $onde');
-        await _desmontar(t);
-        await _desenhar(t, TelaPin(aoEntrar: () {}, aoEsquecer: () {}), largura: largura, letra: letra);
+        await desmontar(t);
+        await desenhar(t, TelaPin(aoEntrar: () {}, aoEsquecer: () {}), largura: largura, letra: letra);
         await t.ensureVisible(find.text(kRotuloDaPolitica));
         await t.pump();
         _conferirRotulo(t, kRotuloDaPolitica, 'PIN · $onde');
-        await _desmontar(t);
+        await desmontar(t);
       }
     }
   });

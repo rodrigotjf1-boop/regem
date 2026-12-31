@@ -47,6 +47,8 @@ void main() {
   test('o título: cliente + plataforma + número (o da plataforma quando há)', () {
     expect(Caso({'cliente': 'Ana P.', 'canal': 'ifood', 'pedidoNaPlataforma': '4521', 'pedidoNumero': '12'}).titulo, 'Ana P. · pedido iFood 4521');
     expect(Caso({'cliente': 'Carlos', 'canal': 'whatsapp', 'pedidoNumero': '1180'}).titulo, 'Carlos · pedido #1180');
+    // Quem escreve pelo WhatsApp quase sempre pediu noutro lugar: vale a origem do pedido.
+    expect(Caso({'cliente': 'Bia', 'canal': 'whatsapp', 'pedidoCanal': 'anotaai', 'pedidoNaPlataforma': '88', 'pedidoNumero': '88'}).titulo, 'Bia · pedido Anota AI 88');
     expect(Caso({'pedidoCliente': 'Juliana'}).titulo, 'Juliana');
     expect(Caso({}).titulo, 'Cliente');
   });

@@ -19,6 +19,9 @@ Separado do app do entregador. Fala com o Regem na **nuvem** (decisão do dono, 
    **Na 1.3 (30/12/2026, `mockups/regem-atendimento-limpo.html`):** a fila e o caso foram redesenhados — uma linha por caso, busca e
    filtro numa folha, e o Problema, o Pedido e o Entregador cada um na sua folha. Responder a um caso sem ninguém assume antes, a
    mensagem do cliente se encaminha ao entregador e o texto começado fica guardado por caso enquanto o app está aberto.
+   A linha da fila traz o logotipo de onde veio o pedido, o número que o cliente conhece e o telefone ao lado do nome (no iFood e na 99
+   ele não aparece: é o da central). O caso lê os outros pedidos e as reclamações do cliente (`GET /atendimento/:id/historico`): a faixa
+   mostra quantos há, e a folha "Histórico do cliente" abre também pelo ⋮. Os logotipos ficam em `assets/canais/`.
    **Desde a 1.1 (10/11):** as conversas do caso como no computador — o chat do iFood e da 99 (a resposta entra na fila
    da ponte do PC da loja), o Direct do Instagram e o Messenger (saem na hora, dentro da janela de 24 h) — e o
    "✨ Sugerir resposta" do copiloto em todas (a sugestão vai para o campo; nada sai sozinho). Ler é de todos; responder,

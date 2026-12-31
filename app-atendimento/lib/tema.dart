@@ -35,25 +35,10 @@ Color corDoPonto(int nivel) => switch (nivel) {
       _ => const Color(0xFF3874BD),
     };
 
-/// O círculo das iniciais: o fundo claro e a letra escura, sempre os mesmos para o mesmo caso.
-({Color fundo, Color letra}) corDoCirculo(String chave) {
-  const cores = [
-    (fundo: Color(0xFFE2E4F8), letra: Color(0xFF3A3F8F)),
-    (fundo: Color(0xFFD5EFE6), letra: Color(0xFF14614C)),
-    (fundo: Color(0xFFFBE5D6), letra: Color(0xFF86420F)),
-    (fundo: Color(0xFFF4DEEA), letra: Color(0xFF86295C)),
-    (fundo: Color(0xFFDDE9F6), letra: Color(0xFF1C4B7C)),
-    (fundo: Color(0xFFE3EDD6), letra: Color(0xFF46600F)),
-  ];
-  return cores[chave.runes.fold(0, (s, r) => s + r) % cores.length];
-}
-
-/// A cor de cada canal no "chip" do caso (o nome vai escrito — a cor só ajuda a achar).
+/// A cor do canal que não tem a marca aqui (`widgets/logo_da_origem.dart`): as do computador, com o ícone branco legível (4,5:1 ou
+/// mais). O nome vai sempre escrito ao lado.
 Color corDoCanal(String? canal) => switch (canal) {
-      'whatsapp' => kVerde,
-      'ifood' => const Color(0xFFC8102E),
-      '99food' => const Color(0xFF8A5A00),
-      // Os do computador, com o branco legível (Instagram 5,97:1; Messenger 4,82:1).
+      'whatsapp' => const Color(0xFF0B6E3A),
       'instagram' => const Color(0xFFB02E7A),
       'messenger' => const Color(0xFF0866FF),
       _ => kNavy,

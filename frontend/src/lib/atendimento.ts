@@ -458,14 +458,17 @@ export function fraseDoRoboNoCaso(c: CasoDaFila): string {
 // A TELA LIMPA (protótipo `mockups/regem-atendimento-limpo.html`): o que a linha da fila e o cabeçalho do caso escrevem. O título
 // inteiro (`tituloDoCaso`) continua valendo nas outras telas e na busca.
 
+/** O WhatsApp sem nome manda o próprio número no lugar dele: vai escrito como telefone, e uma vez só. */
+const nomeOuNumero = (n: string) => (!/\p{L}/u.test(n) && n.replace(/\D/g, '').length >= 10 ? telefoneLegivel(n) : n);
+
 /** Só quem é: "Ana P.", "@ana.p", o telefone ou "Cliente" — o canal e o pedido têm o seu lugar na tela. */
 export function nomeDoCliente(c: CasoDaFila): string {
-  const nome = (c.cliente || c.pedidoCliente || '').trim();
+  const nome = nomeOuNumero((c.cliente || c.pedidoCliente || '').trim());
   const arroba = (u: unknown) => (typeof u === 'string' && u.trim() ? `@${u.trim().replace(/^@/, '')}` : '');
   if (c.tipo === 'instagram') return nome || arroba(c.detalhe?.instagram?.usuario) || 'Cliente';
   if (c.tipo === 'instagram_comentario') return arroba(c.detalhe?.comentario?.autorUsuario) || nome || 'Cliente';
   if (c.tipo === 'messenger') return String(c.detalhe?.messenger?.nome ?? '').trim() || nome || 'Cliente';
-  return nome || telefoneDoCaso(c) || 'Cliente';
+  return nome || telefoneDoCliente(c) || 'Cliente';
 }
 
 /** O telefone do cliente para ler. No iFood e na 99 é o da central (com o localizador): vai como a plataforma mandou. */
@@ -474,9 +477,12 @@ export function telefoneDoCaso(c: CasoDaFila): string {
   return c.canal === 'ifood' || c.canal === '99food' ? c.telefone : telefoneLegivel(c.telefone) || c.telefone;
 }
 
-/** O telefone para pôr ao lado do nome: só o de verdade (o do iFood e o da 99 são da central, e ficam nos detalhes), e nunca repetido. */
+/** Só o telefone de verdade: o do iFood e o da 99 são da central, e ficam nos detalhes. */
+const telefoneDoCliente = (c: CasoDaFila) => (c.canal === 'ifood' || c.canal === '99food' ? '' : telefoneDoCaso(c));
+
+/** O telefone para pôr ao lado do nome, nunca repetido. */
 export function telefoneAoLadoDoNome(c: CasoDaFila): string {
-  const telefone = c.canal === 'ifood' || c.canal === '99food' ? '' : telefoneDoCaso(c);
+  const telefone = telefoneDoCliente(c);
   return telefone === nomeDoCliente(c) ? '' : telefone;
 }
 

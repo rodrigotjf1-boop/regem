@@ -78,6 +78,7 @@ Map<String, dynamic> _casoDaDisputa() => {
       'id': 'demo-disputa',
       'tipo': 'disputa',
       'canal': 'ifood',
+      'pedidoCanal': 'ifood',
       'cliente': 'Patrícia L.',
       'pedidoNaPlataforma': '8342',
       'mensagem': 'Veio faltando a batata e o refrigerante do combo.',
@@ -118,6 +119,7 @@ Map<String, dynamic> _casoDoWhatsapp({bool comigo = false}) => {
       'cliente': 'Juliana Martins',
       'telefone': '5511912345678',
       'pedidoId': 'demo-pedido',
+      'pedidoCanal': 'cardapio',
       'pedidoNumero': 1041,
       'pedidoStatus': 'despachado',
       'mensagem': null,
@@ -150,6 +152,7 @@ Map<String, dynamic> _casoDoChat({bool comigo = false}) => {
       'tipo': 'chat',
       'canal': 'ifood',
       'cliente': 'Larissa N.',
+      'pedidoCanal': 'ifood',
       'pedidoNaPlataforma': '7315',
       'mensagem': 'Pedi o lanche sem cebola e veio com cebola 😕',
       'prioridade': 'normal',
@@ -287,6 +290,42 @@ Map<String, dynamic> _entregadorDoWhatsapp() => {
       ],
     };
 
+/// Os outros pedidos e as reclamações da mesma cliente, como `GET /atendimento/:id/historico` devolve.
+Map<String, dynamic> _historicoDoWhatsapp() => {
+      'pedidos': {
+        'total': 4,
+        'lista': [
+          {
+            'id': 'demo-p1', 'numero': '987', 'canal': 'cardapio', 'tipo': 'entrega', 'situacao': 'concluido', 'recebidoEm': _haMin(6 * 1440), //
+            'total': 46.8, 'itens': ['1× Combo da casa', '1× Refrigerante lata'],
+          },
+          {
+            'id': 'demo-p2', 'numero': '6120', 'canal': 'ifood', 'tipo': 'entrega', 'situacao': 'concluido', 'recebidoEm': _haMin(13 * 1440), //
+            'total': 58.7, 'itens': ['2× Lanche da casa', '1× Batata frita média'],
+          },
+          {
+            'id': 'demo-p3', 'numero': '412', 'canal': '99food', 'tipo': 'entrega', 'situacao': 'cancelado', 'recebidoEm': _haMin(31 * 1440), //
+            'total': 32.9, 'itens': ['1× Combo da casa'],
+          },
+          {
+            'id': 'demo-p4', 'numero': '604', 'canal': 'cardapio', 'tipo': 'retirada', 'situacao': 'concluido', 'recebidoEm': _haMin(44 * 1440), //
+            'total': 21.9, 'itens': ['1× Lanche da casa'],
+          },
+        ],
+      },
+      'reclamacoes': {
+        'total': 1,
+        'lista': [
+          {
+            'id': 'demo-r1', 'em': _haMin(13 * 1440 - 40), 'canal': 'ifood', 'numero': '6120', 'tipo': 'erro', 'motivo': 'Faltou item', //
+            'produtos': ['Batata frita média'], 'texto': 'Faltou a batata do pedido.', 'situacao': 'resolvida', 'resolvidaEm': _haMin(13 * 1440 - 55),
+          },
+        ],
+      },
+      'outrosAtendimentos': 2,
+      'soDosUltimosDias': null,
+    };
+
 // ============================== o servidor de demonstração ==============================
 
 http.Response _json(Object corpo, [int status = 200]) => http.Response.bytes(
@@ -344,6 +383,8 @@ Future<http.Response> _servidorDemo(http.Request r) async {
       return _json({'pedido': _pedidoDoWhatsapp()});
     case 'GET /atendimento/demo-whatsapp/entregador':
       return _json(_entregadorDoWhatsapp());
+    case 'GET /atendimento/demo-whatsapp/historico':
+      return _json(_historicoDoWhatsapp());
   }
   return _json({'message': 'Rota fora da demonstração: ${r.method} $caminho'}, 404);
 }
@@ -417,7 +458,19 @@ Future<void> _assentar(WidgetTester t, [int vezes = 20]) async {
   }
 }
 
+/// Os logotipos dos aplicativos: a imagem de `assets/` só abre fora do relógio do teste. Sem isto, sai um buraco no lugar.
+Future<void> _abrirLogotipos(WidgetTester t) async {
+  final imagens = t.widgetList<Image>(find.byType(Image)).toList();
+  await t.runAsync(() async {
+    for (final i in imagens) {
+      await precacheImage(i.image, _moldura.currentContext!);
+    }
+  });
+  await t.pump();
+}
+
 Future<void> _fotografar(WidgetTester t, String nome) async {
+  await _abrirLogotipos(t);
   final ro = _moldura.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await t.runAsync(() async {
     final img = await ro.toImage(pixelRatio: 3);
@@ -609,8 +662,8 @@ void main() {
       _casos = [_casoDaDisputa(), _casoDoWhatsapp(), _casoDoChat(), _casoDoDirect()];
       await t.pumpWidget(_app(TelaInicio(aoSair: () {})));
       await _assentar(t);
-      expect(find.text('iFood #8342 · Disputa'), findsOneWidget);
-      expect(find.text('Muito urgente'), findsWidgets);
+      expect(find.textContaining('iFood · #8342', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Muito urgente · Problema no pedido', findRichText: true), findsOneWidget);
       await _fotografar(t, '01-fila');
     });
   });
@@ -672,6 +725,18 @@ void main() {
       await _assentar(t);
       expect(find.text('Enviar ao entregador'), findsOneWidget);
       await _fotografar(t, '08-entregador');
+    });
+  });
+
+  testWidgets('09 — o histórico do cliente', (t) async {
+    await _captura(t, () async {
+      final caso = _casoDoWhatsapp(comigo: true);
+      _casos = [caso];
+      await _abrirPorCima(t, TelaCaso(caso: Caso(caso)));
+      await t.tap(find.byKey(const ValueKey('faixa-historico')));
+      await _assentar(t);
+      expect(find.text('Reclamações (1)'), findsOneWidget);
+      await _fotografar(t, '09-historico');
     });
   });
 

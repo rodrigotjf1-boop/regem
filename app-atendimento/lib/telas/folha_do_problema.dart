@@ -40,7 +40,7 @@ class FolhaDoProblema extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = caso;
     final mensagem = (c.mensagem ?? '').trim();
-    final telefone = telefoneLegivel(c.telefone);
+    final telefone = c.telefoneAoLadoDoNome;
     final escalado = c.escalado;
     final historico = c.historico;
     void escolher(AcaoDoCaso a) => Navigator.of(context).pop(a);
@@ -51,8 +51,10 @@ class FolhaDoProblema extends StatelessWidget {
         ParteDaFolha(
           'Cliente',
           Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(c.nome, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kNavy)),
+            // Dá para copiar: sem nome, é o telefone que está aqui.
+            SelectableText(c.nome, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kNavy)),
             if (telefone.isNotEmpty) SelectableText(telefone, style: const TextStyle(color: kTinta2)),
+            if (c.telefoneDaCentral.isNotEmpty) SelectableText('Telefone da central: ${c.telefoneDaCentral}', style: const TextStyle(color: kTinta2)),
             if (podeLigar)
               Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => escolher(AcaoDoCaso.ligar), icon: const Icon(Icons.call_outlined, size: 19), label: const Text('Ligar para o cliente'))),
           ]),

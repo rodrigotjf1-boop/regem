@@ -30,13 +30,28 @@ const rotuloDoCanal = <String, String>{
   'whatsapp': 'WhatsApp',
   'ifood': 'iFood',
   '99food': '99Food',
-  'cardapio': 'Cardápio',
+  'cardapio': 'Cardápio Regem',
   'balcao': 'Balcão',
   'anotaai': 'Anota AI',
   'instagram': 'Instagram',
   'messenger': 'Messenger',
   'cardapio_web': 'Cardápio Web',
+  'totem': 'Totem',
+  'keeta': 'Keeta',
+  'rappi': 'Rappi',
+  'manual': 'Lançado na loja',
 };
+
+String nomeDaOrigem(String? origem) => rotuloDoCanal[origem ?? ''] ?? 'Atendimento';
+
+/// As origens em que o pedido leva o nome delas junto do número ("iFood #4521"); no cardápio da loja, o número basta.
+const _outraPlataforma = {'ifood', '99food', 'anotaai', 'cardapio_web'};
+
+/// O número sem o "#" que já venha escrito (a tela põe um só); null quando não há.
+String? numeroSemCerquilha(Object? v) {
+  final n = '${v ?? ''}'.trim().replaceFirst(RegExp(r'^#+\s*'), '');
+  return n.isEmpty ? null : n;
+}
 
 // A TRIAGEM DA CENTRAL (Q2; protótipo `mockups/regem-triagem-atendimento.html`, aprovado em 01/12/2026): os 5 níveis. O
 // nível vem decidido do servidor (`caso.triagem`); o nome vai SEMPRE escrito junto da cor (TR-1).
@@ -100,38 +115,59 @@ class Caso {
   String get rotulo => rotuloDoTipo[tipo] ?? 'Atendimento';
   String get rotuloCanal => rotuloDoCanal[canal ?? ''] ?? (canal ?? 'Atendimento');
 
-  /// Quem fala: o nome no caso; sem ele, o do pedido.
-  String get nome {
+  /// O telefone do cliente para ler; vazio quando a CONVERSA é do iFood ou da 99, em que o número é o da central ou um provisório.
+  String get telefoneDoCliente => canal == 'ifood' || canal == '99food' ? '' : telefoneLegivel(telefone);
+
+  /// O número com o localizador que o iFood e a 99 mandam no lugar do telefone do cliente; vazio nos outros.
+  String get telefoneDaCentral => canal == 'ifood' || canal == '99food' ? (telefone ?? '').trim() : '';
+
+  static final _letra = RegExp(r'\p{L}', unicode: true);
+
+  /// O WhatsApp sem nome manda o próprio número no lugar dele.
+  bool _ehOTelefone(String n) => !_letra.hasMatch(n) && n.replaceAll(RegExp(r'\D'), '').length >= 8 && mesmoNumero(n, telefone);
+
+  String? get _nomeEscrito {
     for (final n in [cliente, bruto['pedidoCliente'] as String?]) {
-      if (n != null && n.trim().isNotEmpty) return n.trim();
+      if (n != null && n.trim().isNotEmpty && !_ehOTelefone(n)) return n.trim();
     }
-    return 'Cliente';
+    return null;
   }
 
-  String get primeiroNome => nome.split(RegExp(r'\s+')).first;
+  /// Quem fala: o nome no caso; sem ele, o do pedido; sem nenhum, o telefone.
+  String get nome => _nomeEscrito ?? (telefoneDoCliente.isEmpty ? 'Cliente' : telefoneDoCliente);
 
-  String get _plataforma => canal == 'ifood' ? 'iFood' : canal == '99food' ? '99Food' : '';
+  /// Para falar da pessoa ("Responder a Ana"). O telefone vai inteiro: a primeira parte dele é só o DDD.
+  String get primeiroNome => _nomeEscrito?.split(RegExp(r'\s+')).first ?? nome;
 
-  /// O número que vale para quem atende: o da plataforma quando há; senão, o da loja.
-  String? get _numeroDoPedido {
-    final n = (pedidoNaPlataforma != null && _plataforma.isNotEmpty) ? pedidoNaPlataforma : pedidoNumero;
-    return (n == null || n.isEmpty) ? null : n;
+  /// O telefone para pôr ao lado do nome: vazio quando já é ele que está no lugar do nome.
+  String get telefoneAoLadoDoNome => _nomeEscrito == null ? '' : telefoneDoCliente;
+
+  /// DE ONDE VEIO O PEDIDO; sem pedido, por onde a pessoa fala. Quem escreve pelo WhatsApp quase sempre pediu no cardápio, no
+  /// Anota AI ou na 99.
+  String? get origem {
+    final p = '${bruto['pedidoCanal'] ?? ''}'.trim();
+    return p.isEmpty ? canal : p;
   }
+
+  /// "1041": o número que o cliente conhece (o de onde ele pediu); sem ele, o da loja.
+  String? get numeroDaOrigem => numeroSemCerquilha(pedidoNaPlataforma) ?? numeroSemCerquilha(pedidoNumero);
+
+  String get _plataforma => _outraPlataforma.contains(origem) ? '${nomeDaOrigem(origem)} ' : '';
 
   /// "Ana P. · pedido iFood 4521": cliente + plataforma + número (o texto dos avisos do celular).
   String get titulo {
-    final n = _numeroDoPedido;
-    return n == null ? nome : '$nome · pedido ${_plataforma.isNotEmpty ? '$_plataforma ' : '#'}$n';
+    final n = numeroDaOrigem;
+    return n == null ? nome : '$nome · pedido ${_plataforma.isEmpty ? '#' : _plataforma}$n';
   }
 
-  /// "#162" · "iFood #4521" · null sem pedido (a segunda linha da fila e a faixa do caso).
+  /// "#162" · "iFood #4521" · null sem pedido (a faixa do caso e o título da folha do pedido).
   String? get referenciaDoPedido {
-    final n = _numeroDoPedido;
-    return n == null ? null : '${_plataforma.isNotEmpty ? '$_plataforma ' : ''}#$n';
+    final n = numeroDaOrigem;
+    return n == null ? null : '$_plataforma#$n';
   }
 
   String? get pedidoNaPlataforma => bruto['pedidoNaPlataforma']?.toString();
-  bool get temPedido => bruto['pedidoId'] != null || _numeroDoPedido != null;
+  bool get temPedido => bruto['pedidoId'] != null || numeroDaOrigem != null;
   DateTime? get aguardandoDesde => _data(bruto['aguardandoDesde']);
 
   /// O que aconteceu com o nível do caso (chegou, subiu pela espera, alguém mudou…), do mais antigo ao mais novo.

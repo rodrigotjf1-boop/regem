@@ -7,6 +7,7 @@ import '../abrir.dart';
 import '../api.dart';
 import '../conversa.dart';
 import '../entregador_do_caso.dart';
+import '../historico_do_cliente.dart';
 import '../modelo.dart';
 import '../rascunhos.dart';
 import '../tema.dart';
@@ -21,6 +22,7 @@ import 'endereco_depois_que_saiu.dart';
 import 'faixa_do_caso.dart';
 import 'folha.dart';
 import 'folha_do_entregador.dart';
+import 'folha_do_historico.dart';
 import 'folha_do_pedido.dart';
 import 'folha_do_problema.dart';
 import 'mudar_o_nivel.dart';
@@ -28,7 +30,7 @@ import 'passar_o_caso.dart';
 import 'pedido_da_99.dart';
 
 /// UM CASO: a conversa ocupa a tela, com a barra de escrever presa embaixo. Em cima, o cabeçalho (quem é, assumir, resolver e o ⋮), a
-/// faixa Problema · Pedido · Entregador (cada um abre a sua folha) e, quando há o que decidir, o bloco da decisão. As ações são as
+/// faixa Problema · Pedido · Entregador · Histórico (cada um abre a sua folha) e, quando há o que decidir, o bloco da decisão. As ações são as
 /// mesmas do computador; quem confere cada uma é o servidor.
 class TelaCaso extends StatefulWidget {
   final Caso caso;
@@ -60,6 +62,10 @@ class _TelaCasoState extends State<TelaCaso> {
 
   EntregadorDoCaso? _entregador;
   int _leituraDoEntregador = 0;
+
+  /// Os outros pedidos e as reclamações de quem está no caso (null = ainda não li, ou não consegui).
+  HistoricoDoCliente? _historico;
+  int _leituraDoHistorico = 0;
 
   /// Até quando a pessoa já viu o que o entregador fez, por caso. Só na memória do app: é um sinal, não um registro.
   static final Map<String, DateTime> _vistoAte = {};
@@ -95,6 +101,7 @@ class _TelaCasoState extends State<TelaCaso> {
       if (_naRua) _lerEntregador();
     });
     _lerEntregador();
+    _lerHistorico();
   }
 
   @override
@@ -144,6 +151,16 @@ class _TelaCasoState extends State<TelaCaso> {
       final e = EntregadorDoCaso.ler(await Api.entregadorDoCaso(_c.id));
       if (mounted && n == _leituraDoEntregador) setState(() => _entregador = e);
     } on ApiErro {/* fica o que já se sabia */}
+  }
+
+  /// Uma vez, ao abrir: a faixa só fala do histórico quando sabe que há. Não leu, a tela segue sem isso e o ⋮ continua abrindo a folha,
+  /// que diz o porquê.
+  Future<void> _lerHistorico() async {
+    final n = ++_leituraDoHistorico;
+    try {
+      final h = HistoricoDoCliente.ler(await Api.historicoDoCliente(_c.id));
+      if (mounted && h != null && n == _leituraDoHistorico) setState(() => _historico = h);
+    } on ApiErro {/* a folha diz o porquê */}
   }
 
   Future<void> _fazer(Future<void> Function() acao, String feito, {bool sai = false}) async {
@@ -314,6 +331,18 @@ class _TelaCasoState extends State<TelaCaso> {
 
   void _verPedido() => abrirFolha<void>(context, (_) => FolhaDoPedido(caso: _c));
 
+  void _verHistorico() => abrirFolha<void>(
+        context,
+        (_) => FolhaDoHistorico(
+          caso: _c,
+          lido: _historico,
+          aoLer: (h) {
+            _leituraDoHistorico++; // a leitura da abertura, se ainda está a caminho, é mais velha que esta
+            if (mounted) setState(() => _historico = h);
+          },
+        ),
+      );
+
   Future<void> _verEntregador([String? encaminhar]) async {
     await abrirFolha<void>(context, (_) => FolhaDoEntregador(caso: _c, lido: _entregador, encaminhar: encaminhar, ultimaDoCliente: _ultimaDoCliente, aoLer: (e) => _entregador = e));
     if (!mounted) return;
@@ -332,6 +361,7 @@ class _TelaCasoState extends State<TelaCaso> {
         if (_podeAgir && _c.triagem != null) AcaoDoCaso.mudarNivel,
         AcaoDoCaso.detalhes,
         if (_c.temPedido) AcaoDoCaso.pedido,
+        AcaoDoCaso.historico,
         if (_entregador?.temEntregador ?? false) AcaoDoCaso.entregador,
         if (ligarPara(_c) != null) AcaoDoCaso.ligar,
       ];
@@ -350,6 +380,8 @@ class _TelaCasoState extends State<TelaCaso> {
         _verProblema();
       case AcaoDoCaso.pedido:
         _verPedido();
+      case AcaoDoCaso.historico:
+        _verHistorico();
       case AcaoDoCaso.entregador:
         _verEntregador();
       case AcaoDoCaso.ligar:
@@ -484,6 +516,8 @@ class _TelaCasoState extends State<TelaCaso> {
         aoVerProblema: _verProblema,
         aoVerPedido: _verPedido,
         aoVerEntregador: _verEntregador,
+        historico: _historico,
+        aoVerHistorico: _verHistorico,
       );
 
   Widget _conversa() {

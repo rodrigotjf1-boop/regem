@@ -149,10 +149,12 @@ class PedidoDoCaso {
   String get enderecoParaCopiar => [?endereco, ?referencia].join(' — ');
 }
 
-/// "20:12" hoje; "30/12 20:12" noutro dia (o pedido agendado, o caso que virou a noite).
+/// "20:12" hoje; "30/12 20:12" noutro dia (o pedido agendado, o caso que virou a noite); "12/03/2025 20:12" quando já faz perto de um
+/// ano (o histórico do cliente), porque sem o ano o dia seria lido como o deste.
 String quandoFoi(DateTime? t, DateTime agora) {
   if (t == null) return '—';
   final mesmoDia = t.year == agora.year && t.month == agora.month && t.day == agora.day;
   String d(int n) => n.toString().padLeft(2, '0');
-  return mesmoDia ? hora(t) : '${d(t.day)}/${d(t.month)} ${hora(t)}';
+  final ano = agora.difference(t).inDays > 300 ? '/${t.year}' : '';
+  return mesmoDia ? hora(t) : '${d(t.day)}/${d(t.month)}$ano ${hora(t)}';
 }

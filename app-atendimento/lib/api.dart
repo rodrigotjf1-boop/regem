@@ -273,6 +273,9 @@ class Api {
     return r is Map ? r['pedido'] : null;
   }
 
+  /// Os outros pedidos e as reclamações de quem está no caso (1.4). A API de antes também responde 404.
+  static Future<Object?> historicoDoCliente(String id) async => await _chamar('GET', '/atendimento/$id/historico');
+
   /// O entregador do pedido do caso (1.3): quem é, se dá para avisar e os recados já trocados.
   static Future<Map<String, dynamic>> entregadorDoCaso(String id) async =>
       Map<String, dynamic>.from((await _chamar('GET', '/atendimento/$id/entregador') as Map?) ?? const {});

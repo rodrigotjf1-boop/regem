@@ -25,7 +25,7 @@ const SEM_NINGUEM = 'Sem responsável';
 /** Com quem está, numa palavra. "Rascunho" vem antes: é o que a pessoa começou e não mandou. */
 function comQuem(c: CasoDaFila, eu: string | null, rascunho: boolean): string {
   if (rascunho && c.situacao !== 'resolvido') return 'Rascunho';
-  if (c.situacao === 'resolvido') return c.resolvidoPorNome ? `por ${c.resolvidoPorNome}` : '';
+  if (c.situacao === 'resolvido') return c.resolvidoPorNome ? `por ${c.resolvidoPorNome.trim().split(/\s+/)[0]}` : '';
   if (c.situacao === 'abertura') return `Recado das ${hora(recadoDe(c)?.em ?? c.criadoEm)}`;
   if (c.situacao === 'responsavel') return 'Recado';
   if (c.situacao === 'aguardando') return 'Aguardando';
@@ -77,8 +77,8 @@ export function LinhaDoCaso({
           <span className="mt-0.5 flex items-baseline justify-between gap-2">
             <span data-origem className="min-w-0 truncate text-sm">
               {nomeDaOrigem(origemDoCaso(c))}
-              <span aria-hidden="true"> · </span>
-              {numero ? <span className="font-bold">#{numero}</span> : <span className="text-secondary-foreground">sem pedido</span>}
+              {(numero || !c.pedidoId) && <span aria-hidden="true"> · </span>}
+              {numero ? <span className="font-bold">#{numero}</span> : !c.pedidoId && <span className="text-secondary-foreground">sem pedido</span>}
             </span>
             {tempo && (
               <span data-tempo className={cn('flex flex-none items-center gap-1 whitespace-nowrap font-mono text-xs', tempo.urgente ? 'font-bold text-destructive' : 'text-secondary-foreground')}>

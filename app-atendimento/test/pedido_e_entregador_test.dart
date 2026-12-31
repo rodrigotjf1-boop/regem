@@ -72,6 +72,7 @@ void main() {
     final agora = DateTime(2026, 12, 30, 1, 0);
     expect(quandoFoi(DateTime(2026, 12, 30, 0, 5), agora), '00:05');
     expect(quandoFoi(DateTime(2026, 12, 29, 23, 50), agora), '29/12 23:50');
+    expect(quandoFoi(DateTime(2025, 12, 29, 23, 50), agora), '29/12/2025 23:50'); // sem o ano, seria lido como o deste
     expect(quandoFoi(null, agora), '—');
   });
 
@@ -113,6 +114,7 @@ void main() {
     test('a referência do pedido: o número da plataforma quando há; senão, o da loja', () {
       expect(caso({'canal': 'ifood', 'pedidoNaPlataforma': '4521', 'pedidoNumero': 162}).referenciaDoPedido, 'iFood #4521');
       expect(caso({'canal': 'whatsapp', 'pedidoNumero': 162}).referenciaDoPedido, '#162');
+      expect(caso({'canal': 'whatsapp', 'pedidoCanal': '99food', 'pedidoNaPlataforma': '#7712'}).referenciaDoPedido, '99Food #7712');
       expect(caso({'canal': 'whatsapp'}).temPedido, isFalse);
     });
 

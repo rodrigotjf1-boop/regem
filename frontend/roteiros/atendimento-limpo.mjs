@@ -42,7 +42,7 @@ const casosDaFila = () => [
   }),
   caso({ id: 'c-livre', cliente: 'Téo M.', telefone: '5521966660000', criadoEm: em(-3), posicao: 3, mensagem: 'Quer falar com uma pessoa.', triagem: triagem(4, 27, 'Quer falar com alguém') }),
   caso({
-    id: 'c-espera', cliente: null, telefone: '5521988880000', criadoEm: em(-40), situacao: 'aguardando', responsavelId: 'u2', responsavelNome: 'Bruno', pegoEm: em(-35), aguardandoDesde: em(-20),
+    id: 'c-espera', cliente: '+55 21 98888-0000', telefone: '5521988880000', criadoEm: em(-40), situacao: 'aguardando', responsavelId: 'u2', responsavelNome: 'Bruno', pegoEm: em(-35), aguardandoDesde: em(-20),
     mensagem: 'Quer falar com uma pessoa.', triagem: triagem(4, 10, 'Quer falar com alguém'),
   }),
 ];
@@ -56,7 +56,7 @@ const DE_ONDE = {
   'c-chat': ['ifood', 'iFood · #5501', ''],
   'c-cancel': ['anotaai', 'Anota AI · #7731', '(21) 97777-0000'],
   'c-livre': ['whatsapp', 'WhatsApp · sem pedido', '(21) 96666-0000'],
-  // Sem o nome, o telefone já é o título: não se repete.
+  // O WhatsApp sem nome manda o número no lugar dele: vai escrito como telefone, uma vez só.
   'c-espera': ['whatsapp', 'WhatsApp · sem pedido', ''],
 };
 const RESOLVIDO = () =>
@@ -92,7 +92,7 @@ const HISTORICOS = {
         total: 2,
         lista: [
           { id: 'r1', em: em(-20 * DIA), canal: 'cardapio', numero: '0931', tipo: 'erro', motivo: 'Item faltando', produtos: ['Batata média'], texto: 'A batata não veio', situacao: 'resolvida', resolvidaEm: em(-20 * DIA + 15) },
-          { id: 'r2', em: em(-400 * DIA), canal: '99food', numero: '301177', tipo: 'atraso', motivo: null, produtos: [], texto: null, situacao: 'aberta', resolvidaEm: null },
+          { id: 'r2', em: em(-400 * DIA), canal: '99food', numero: '301177', tipo: 'reembolso_99', motivo: null, produtos: [], texto: null, situacao: 'aberta', resolvidaEm: null },
         ],
       },
       outrosAtendimentos: 3,

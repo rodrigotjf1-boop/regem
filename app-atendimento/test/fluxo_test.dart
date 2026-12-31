@@ -426,9 +426,10 @@ void main() {
     await parearEEntrar(t);
     expect(find.text('Loja Centro'), findsOneWidget);
     expect(find.text('Carlos'), findsOneWidget);
-    expect(find.text('Muito urgente'), findsOneWidget); // a triagem: o urgente de antes (servidor sem a triagem) é Muito urgente
-    expect(find.text('Sem pedido · Problema no pedido'), findsOneWidget);
-    expect(find.text('Sem responsável'), findsOneWidget);
+    expect(find.text('Muito urgente · Problema no pedido'), findsOneWidget); // a triagem: o urgente de antes (servidor sem a triagem) é Muito urgente
+    expect(find.text('WhatsApp · sem pedido'), findsOneWidget);
+    expect(find.text('Sem responsável'), findsNothing); // é o comum na fila: só a leitura de tela diz
+    expect(find.bySemanticsLabel(RegExp('sem responsável')), findsOneWidget);
     // O resumo do robô não ocupa a fila: está dentro do caso.
     expect(find.textContaining('saber quando chega'), findsNothing);
     final pareou = servidor.pedidos.firstWhere((r) => r.url.path.endsWith('/publico/terminal/parear'));

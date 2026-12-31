@@ -59,7 +59,8 @@ function Pedido({ p }: { p: HistoricoDoCliente['pedidos']['lista'][number] }) {
   );
 }
 
-function Miolo({ dados: h }: { dados: HistoricoDoCliente }) {
+/** `comPedido`: o caso tem um pedido ligado, que o servidor deixa fora da lista. */
+function Miolo({ dados: h, comPedido }: { dados: HistoricoDoCliente; comPedido: boolean }) {
   const { pedidos, reclamacoes, outrosAtendimentos: outros } = h;
   return (
     <div className="space-y-5 text-base">
@@ -82,7 +83,7 @@ function Miolo({ dados: h }: { dados: HistoricoDoCliente }) {
       {pedidos.total > 0 && (
         <section aria-label="Pedidos">
           <h3 className="font-display font-bold">Pedidos ({pedidos.total})</h3>
-          <p className="text-sm text-secondary-foreground">Sem contar o deste atendimento.</p>
+          {comPedido && <p className="text-sm text-secondary-foreground">Sem contar o deste atendimento.</p>}
           <ul className="divide-y divide-border">
             {pedidos.lista.map((p) => (
               <Pedido key={p.id} p={p} />
@@ -131,7 +132,7 @@ export function GavetaDoHistorico({ caso: c, leitura, aoFechar }: { caso: CasoDa
               {tentar}
             </div>
           )}
-          <Miolo dados={dados} />
+          <Miolo dados={dados} comPedido={!!c.pedidoId} />
         </>
       ) : erro ? (
         <div role="alert" className="space-y-3 py-6 text-center">

@@ -18,6 +18,7 @@ Caso _caso(
   int? venceEmMin,
   int? alvoHaMin,
   String canal = 'whatsapp',
+  String? canalDoPedido,
   String tipo = 'erro',
   String? telefone,
   Object? pedido,
@@ -29,6 +30,7 @@ Caso _caso(
       'situacao': situacao,
       'responsavelId': com,
       'canal': canal,
+      'pedidoCanal': canalDoPedido,
       'tipo': tipo,
       'telefone': telefone,
       'pedidoNumero': pedido,
@@ -73,6 +75,9 @@ void main() {
     expect(com(const FiltroDaFila(niveis: {2})), ['1']);
     expect(com(const FiltroDaFila(niveis: {2}, passou: true)), ['1', '2']);
     expect(com(const FiltroDaFila(canais: {'ifood'})), ['3']);
+    // O canal do filtro é o que a linha mostra: de onde veio o pedido, também quando a conversa é pelo WhatsApp.
+    expect(const FiltroDaFila(canais: {'anotaai'}).aceita(_caso('4', canalDoPedido: 'anotaai'), _eu, _agora), isTrue);
+    expect(const FiltroDaFila(canais: {'whatsapp'}).aceita(_caso('4', canalDoPedido: 'anotaai'), _eu, _agora), isFalse);
     expect(com(const FiltroDaFila(comQuem: {ComQuem.outra})), ['3']);
     expect(com(const FiltroDaFila(niveis: {4}, canais: {'whatsapp'})), ['2']);
   });

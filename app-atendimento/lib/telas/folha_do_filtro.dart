@@ -42,7 +42,7 @@ class _FolhaDoFiltroState extends State<FolhaDoFiltro> {
   Widget build(BuildContext context) {
     final casos = widget.casos;
     final porNivel = contarPor(casos, (c) => c.nivel);
-    final porCanal = contarPor(casos, (c) => c.canal ?? '');
+    final porCanal = contarPor(casos, (c) => c.origem ?? '');
     final porTipo = contarPor(casos, (c) => c.tipo);
     final porQuem = contarPor(casos, (c) => comQuemEsta(c, widget.eu));
     final passaram = casos.where((c) => passouDoAlvo(c, widget.agora)).length;

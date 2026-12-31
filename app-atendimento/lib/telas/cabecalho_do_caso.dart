@@ -4,7 +4,7 @@ import '../modelo.dart';
 import '../tema.dart';
 
 /// O que o ⋮ do caso faz.
-enum AcaoDoCaso { assumir, passar, aguardar, mudarNivel, detalhes, pedido, entregador, ligar }
+enum AcaoDoCaso { assumir, passar, aguardar, mudarNivel, detalhes, pedido, historico, entregador, ligar }
 
 /// O CABEÇALHO DO CASO numa linha só: voltar, quem é, o canal e com quem está; "Assumir" (ou "Retomar"), "Resolver" e o ⋮ com o
 /// resto. O ⋮ só traz o que vale agora — quem monta a lista é a tela do caso.
@@ -38,8 +38,9 @@ class CabecalhoDoCaso extends StatelessWidget {
         AcaoDoCaso.passar => 'Passar o caso',
         AcaoDoCaso.aguardar => caso.situacao == 'aguardando' ? 'Parar de aguardar' : 'Aguardar o cliente',
         AcaoDoCaso.mudarNivel => 'Mudar o nível',
-        AcaoDoCaso.detalhes => 'Ver detalhes e histórico',
+        AcaoDoCaso.detalhes => 'Ver detalhes do atendimento',
         AcaoDoCaso.pedido => 'Ver o pedido',
+        AcaoDoCaso.historico => 'Histórico do cliente',
         AcaoDoCaso.entregador => 'Falar com o entregador',
         AcaoDoCaso.ligar => 'Ligar para o cliente',
       };
@@ -51,6 +52,7 @@ class CabecalhoDoCaso extends StatelessWidget {
     AcaoDoCaso.mudarNivel: Icons.flag_outlined,
     AcaoDoCaso.detalhes: Icons.info_outline,
     AcaoDoCaso.pedido: Icons.receipt_long_outlined,
+    AcaoDoCaso.historico: Icons.history,
     AcaoDoCaso.entregador: Icons.two_wheeler,
     AcaoDoCaso.ligar: Icons.call_outlined,
   };
