@@ -45690,6 +45690,179 @@
         ]
       }
     },
+    "/api/v1/quanto-preparar/disponivel": {
+      "get": {
+        "operationId": "PreparoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar": {
+      "get": {
+        "operationId": "PreparoController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/item": {
+      "get": {
+        "operationId": "PreparoController_item",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      },
+      "put": {
+        "operationId": "PreparoController_mudarItem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/previsto-e-real": {
+      "get": {
+        "operationId": "PreparoController_acertos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/ordens": {
+      "post": {
+        "operationId": "PreparoController_abrir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/ordem": {
+      "post": {
+        "operationId": "PreparoController_abrirUma",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/tem": {
+      "post": {
+        "operationId": "PreparoController_oQueTem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/dias": {
+      "post": {
+        "operationId": "PreparoController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/dias/{id}": {
+      "delete": {
+        "operationId": "PreparoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
+    "/api/v1/quanto-preparar/ajustes": {
+      "get": {
+        "operationId": "PreparoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      },
+      "put": {
+        "operationId": "PreparoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Preparo"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",

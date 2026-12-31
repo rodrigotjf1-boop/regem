@@ -1,0 +1,207 @@
+'use client';
+
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
+import { handleApiError } from '@/lib/api';
+import { apiPreparo } from '@/lib/api-quanto-preparar';
+import { ajustesNaTela, corpoDosAjustes, emQueUnidade, FOLGA_DE_CADA, FOLGAS_EM_TUDO, HORAS_DA_LISTA, MINIMO, noCampo, quantidadeEscrita, type AjustesLidos } from '@/lib/quanto-preparar';
+import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
+import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
+import { Ajustes, alterados, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { SkeletonList } from '@/components/ui/skeleton';
+import { Dialogo } from '@/components/ui/sobreposto';
+import { fixo } from '@/components/vencimentos/vista-dos-ajustes';
+import { CampoQueSalva, Dica } from './pecas';
+
+// OS AJUSTES DO QUANTO PREPARAR (só do presidente; o gerente lê que são dele): o que entra na conta e o que ninguém muda. Só o que mudou vai à
+// porta (V16). O tamanho do pacote de cada insumo congelado se salva sozinho: é ele que põe o insumo em "Tirar do freezer".
+
+const ID = 'preparo-ajustes';
+
+const gruposDe = (congelados: AjustesLidos['congelados'], aoGravar: () => void): GrupoDeAjustes[] => [
+  {
+    titulo: 'A lista',
+    itens: [
+      { id: 'prontaAs', rotulo: 'Pronta às', ajuda: 'Nesta hora a previsão do dia fica gravada, mesmo que ninguém tenha aberto a lista.', tipo: 'selecao', opcoes: HORAS_DA_LISTA.map((h) => ({ v: h, rotulo: h })) },
+      { id: 'chuvaEDatas', rotulo: 'Contar com a chuva e as datas', ajuda: `Só o que a loja já viveu ${MINIMO} vezes ou mais.`, tipo: 'chave' },
+      {
+        id: 'folga', rotulo: 'Folga', ajuda: 'O que dura pouco e custa caro leva menos.', tipo: 'selecao',
+        opcoes: [{ v: FOLGA_DE_CADA, rotulo: 'De cada item' }, ...FOLGAS_EM_TUDO.map((n) => ({ v: String(n), rotulo: `${n}% em tudo` }))],
+      },
+      { id: 'freezer', rotulo: 'Mostrar o que tirar do freezer', ajuda: 'O que o preparo de amanhã usa, em pacotes fechados.', tipo: 'chave' },
+    ],
+    depois: <OsPacotes congelados={congelados} aoGravar={aoGravar} />,
+  },
+  {
+    titulo: 'O que não muda',
+    itens: [
+      fixo('abrir', 'Abrir a ordem', 'Sempre uma pessoa'),
+      fixo('venceu', 'O que venceu', 'Vai para o lixo'),
+      fixo('minimo', `Menos de ${MINIMO} dias parecidos`, 'Ele diz "ainda não dá"'),
+      fixo('quem', 'Quem errou', 'Ele não aponta'),
+    ],
+  },
+];
+
+/** O insumo que a loja compra congelado: com o tamanho do pacote, ele aparece na lista de tirar do freezer; vazio, não. */
+function OsPacotes({ congelados, aoGravar }: { congelados: AjustesLidos['congelados']; aoGravar: () => void }) {
+  const lojas = congelados.filter((l) => l.insumos.length);
+  if (!lojas.length) return <Dica>Nenhuma ficha dos itens de preparo usa insumo do estoque ainda.</Dica>;
+  return (
+    <div className="space-y-4">
+      <p className="break-words text-sm">
+        <b className="block">O tamanho do pacote congelado</b>
+        Escreva só no que a loja compra congelado. Vazio, o insumo não aparece em "Tirar do freezer".
+      </p>
+      {lojas.map((l) => (
+        <section key={l.id} aria-label={l.nome} className="space-y-3">
+          {congelados.length > 1 && <h4 className="break-words text-sm font-bold">{l.nome}</h4>}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {l.insumos.map((i) => (
+              <CampoQueSalva
+                key={i.item}
+                rotulo={congelados.length > 1 ? `${i.nome}, ${l.nome}` : i.nome}
+                tipo="numero"
+                sufixo={emQueUnidade(i.unidade)}
+                gravado={noCampo(i.pacote)}
+                ler={(t) => quantidadeEscrita(t, i.unidade)}
+                aoSalvar={async (t) => {
+                  const lido = t ? quantidadeEscrita(t, i.unidade) : null;
+                  await apiPreparo.mudarItem({ loja: l.id, item: i.item, pacote: lido && 'valor' in lido ? lido.valor : null });
+                  toast.success(t ? 'Pacote guardado.' : 'Fora da lista do freezer.');
+                  aoGravar();
+                }}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+export function AjustesDoPreparo({ aoPender }: { aoPender: (quantos: number) => void }) {
+  const [vez, setVez] = useState(0);
+  const { l, carregar, trocar } = useLeitura(apiPreparo.ajustes, vez, 'Não consegui ler os ajustes agora.');
+  if (l.tipo === 'lendo')
+    return (
+      <div aria-busy="true">
+        <p className="sr-only" role="status">
+          Carregando os ajustes
+        </p>
+        <SkeletonList rows={4} />
+      </div>
+    );
+  if (l.tipo === 'erro')
+    return (
+      <Card className="p-4">
+        <Falhou msg={l.msg} tentar={carregar} />
+      </Card>
+    );
+  if (!l.v.podeMudar)
+    return (
+      <Card className="p-8 text-center text-sm">
+        <b className="block">Estes ajustes são do presidente</b>
+        Você usa a lista, muda as quantidades e conta o que houve em cada dia.
+      </Card>
+    );
+  const { v } = l;
+  return (
+    <Formulario
+      dados={v}
+      aoPender={aoPender}
+      aoGravarPacote={() => setVez((x) => x + 1)}
+      aoSalvar={async (corpo) => {
+        const { valores } = await apiPreparo.salvarAjustes(corpo);
+        trocar({ ...v, valores });
+        return valores;
+      }}
+    />
+  );
+}
+
+function Formulario({ dados, aoPender, aoGravarPacote, aoSalvar }: {
+  dados: AjustesLidos;
+  aoPender: (quantos: number) => void;
+  aoGravarPacote: () => void;
+  aoSalvar: (corpo: ReturnType<typeof corpoDosAjustes>) => Promise<AjustesLidos['valores']>;
+}) {
+  const gravarPacote = useRef(aoGravarPacote);
+  gravarPacote.current = aoGravarPacote;
+  const grupos = useMemo(() => gruposDe(dados.congelados, () => gravarPacote.current()), [dados.congelados]);
+  const salvos: Valores = ajustesNaTela(dados.valores);
+  const [valores, setValores] = useState<Valores>(salvos);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState('');
+  const mudaram = alterados(grupos, valores, salvos);
+  const pender = useRef(aoPender);
+  pender.current = aoPender;
+  // Antes de a tela ser pintada: quem troca de parte logo depois de mudar também é perguntado. Ao sair, nada fica por salvar.
+  useLayoutEffect(() => pender.current(mudaram.length), [mudaram.length]);
+  useLayoutEffect(() => () => pender.current(0), []);
+  const irPara = useLevarOFoco();
+  const irParaOTitulo = () => irPara(`${ID}-titulo`, true);
+
+  const salvar = async () => {
+    if (salvando || !mudaram.length) return;
+    setErro('');
+    setSalvando(true);
+    try {
+      const enviados = valores;
+      const novos = await aoSalvar(corpoDosAjustes(valores, mudaram));
+      // O que a pessoa mudou enquanto salvava fica na tela, por salvar (V64).
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos)));
+      toast.success('Ajustes salvos.');
+      irParaOTitulo();
+    } catch (e) {
+      setErro(handleApiError(e, 'tente de novo.'));
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <Ajustes
+      id={ID}
+      titulo="Ajustes"
+      grupos={grupos}
+      valores={valores}
+      salvos={salvos}
+      aoMudar={(chave, valor) => setValores((v) => ({ ...v, [chave]: valor }))}
+      aoSalvar={() => void salvar()}
+      aoDescartar={() => {
+        setValores(salvos);
+        setErro('');
+        irParaOTitulo();
+      }}
+      salvando={salvando}
+      erro={erro}
+    />
+  );
+}
+
+/** Trocar de parte com ajuste por salvar pergunta antes. */
+export function SairSemSalvar({ aoFicar, aoSair }: { aoFicar: () => void; aoSair: () => void }) {
+  return (
+    <Dialogo
+      alerta
+      titulo="Sair sem salvar?"
+      aoFechar={aoFicar}
+      rodape={
+        <>
+          <Button type="button" variant="outline" data-foco-inicial onClick={aoFicar}>
+            Continuar editando
+          </Button>
+          <Button type="button" variant="destructive" onClick={aoSair}>
+            Sair sem salvar
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm">O que você mudou nos ajustes ainda não foi salvo. Se sair agora, se perde.</p>
+    </Dialogo>
+  );
+}

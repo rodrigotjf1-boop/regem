@@ -21,6 +21,10 @@ import { ConcluirOrdem } from '@/components/ordens/ordem-concluir';
 import { NovaOrdem } from '@/components/ordens/ordem-form';
 import { QuadroOrdens } from '@/components/ordens/quadro';
 import { RelatorioOrdens } from '@/components/ordens/relatorio';
+import { AjustesDoPreparo, SairSemSalvar } from '@/components/preparo/ajustes-do-preparo';
+import { PreparoDeHoje } from '@/components/preparo/preparo-de-hoje';
+import { OPrevistoEOReal } from '@/components/preparo/previsto-e-real';
+import { ehGestao, usePreparoLigado } from '@/components/preparo/use-preparo-ligado';
 import { avisoDaLista, continuacaoDe, juntarSemRepetir, lerPaginas, listaDaResposta, temMais, type Continuacao } from '@/components/ordens/leitura-das-ordens';
 import {
   A_FAZER, EM_PRODUCAO, ENCERRADA, PENDENCIA, STATUS_TOM, apoioDe, fichaDe, grupoDe, podeCancelar, podeConcluir, podeIniciar, podeLiberar, quandoDe, rotuloDe,
@@ -28,7 +32,9 @@ import {
 } from '@/components/ordens/ordem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Parte = 'ordens' | 'quadro' | 'relatorio';
+type DoPreparo = 'preparo' | 'previsto' | 'ajustes';
+type Parte = 'ordens' | 'quadro' | 'relatorio' | DoPreparo;
+const DO_PREPARO: readonly string[] = ['preparo', 'previsto', 'ajustes'] satisfies DoPreparo[];
 const ID_TITULO = 'ordens-titulo';
 const buscarOrdens = (consulta: string) => api.ordensProducao(consulta);
 const PENDENTES = 'situacao=abertas&pendentes=true';
@@ -46,14 +52,19 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
 //    sempre inteiro, e as encerradas do período escolhido.
 //  • Quadro — as três colunas, como painel da produção interna.
 //  • Relatório — planejado × produzido.
+// Com o "Quanto preparar" ligado (mockup `mockups/regem-quanto-preparar.html`; só nuvem, desligado de fábrica), mais três: Preparo de hoje, Previsto
+// e real e Ajustes. Sem ele, a tela é a de sempre.
 export default function OrdensProducaoPage() {
   const router = useRouter();
   const [parte, setParte] = useState<Parte>('ordens');
+  const comPreparo = usePreparoLigado() === true;
+  const [porSalvar, setPorSalvar] = useState(0);
+  const [indoPara, setIndoPara] = useState<Parte | null>(null);
   const [gestao, setGestao] = useState(false);
-  const [abertas, setAbertas] = useState<any[] | null>(null);
+  const [lidas, setAbertas] = useState<any[] | null>(null);
   const [continuar, setContinuar] = useState<Continuacao>({ pendencias: '', abertas: '' });
   const [lendoMais, setLendoMais] = useState(false);
-  const [encerradas, setEncerradas] = useState<any[] | null>(null);
+  const [lidasEncerradas, setEncerradas] = useState<any[] | null>(null);
   const [erroCarga, setErroCarga] = useState('');
   const [periodo, setPeriodo] = useState<string>(PERIODO_PADRAO);
   // O período das encerradas que ESTÃO na tela (o da leitura que pintou), não o da seleção (EST-R5-06).
@@ -135,6 +146,13 @@ export default function OrdensProducaoPage() {
     if (getToken()) void carregar(periodo);
   }, [carregar, periodo]);
 
+  // `?aba=preparo` abre direto na parte do preparo, quando ela existe para esta pessoa.
+  useEffect(() => {
+    const aba = new URLSearchParams(window.location.search).get('aba') ?? '';
+    if (comPreparo && DO_PREPARO.includes(aba) && (aba !== 'ajustes' || ehGestao())) setParte(aba as Parte);
+  }, [comPreparo]);
+  const irPara = (p: Parte) => (porSalvar && parte === 'ajustes' && p !== parte ? setIndoPara(p) : setParte(p));
+
   // Depois de uma ação (liberar, iniciar, concluir, cancelar, nova ordem): relê o período da tela de AGORA, não o do clique.
   const recarregar = () => carregar(periodoDaTela(periodoAgora));
   async function agir(o: any, pedido: () => Promise<unknown>, feito: string) {
@@ -153,21 +171,23 @@ export default function OrdensProducaoPage() {
   const liberar = (o: any) => void agir(o, () => api.liberarOrdem(o.id), 'Ordem liberada.');
   const iniciar = (o: any) => void agir(o, () => api.iniciarOrdem(o.id), 'Produção iniciada.');
 
-  if (erroCarga)
+  const semOrdens = erroCarga ? (
+    <Card className="space-y-3 p-5 text-sm">
+      <p role="alert">{erroCarga}</p>
+      <Button type="button" variant="outline" size="sm" onClick={() => void recarregar()}>Tentar de novo</Button>
+    </Card>
+  ) : !lidas || !lidasEncerradas ? (
+    <SkeletonList rows={6} />
+  ) : null;
+  // As partes do preparo não esperam as ordens, nem somem com a falha delas. Sem o preparo, a página inteira espera, como sempre.
+  if (semOrdens && !comPreparo)
     return (
       <Shell eyebrow="Tarefas" title="Ordens de produção">
-        <Card className="space-y-3 p-5 text-sm">
-          <p role="alert">{erroCarga}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void recarregar()}>Tentar de novo</Button>
-        </Card>
+        {semOrdens}
       </Shell>
     );
-  if (!abertas || !encerradas)
-    return (
-      <Shell eyebrow="Tarefas" title="Ordens de produção">
-        <SkeletonList rows={6} />
-      </Shell>
-    );
+  const abertas = lidas ?? [];
+  const encerradas = lidasEncerradas ?? [];
 
   const ordens = [...abertas, ...encerradas];
   const pendencias = abertas.filter((o) => grupoDe(o) === PENDENCIA).length;
@@ -195,21 +215,30 @@ export default function OrdensProducaoPage() {
     ...(gestao && podeCancelar(o) ? [{ rotulo: 'Cancelar', icone: Ban, aoClicar: setCancelando, tom: 'perigo' as const, ocupada }] : []),
   ];
 
+  const doPreparo = { aoAbrirOrdem: () => void recarregar(), aoVerOrdens: () => irPara('ordens') };
+
   return (
     <Shell eyebrow="Tarefas" title="Ordens de produção">
       <div className="space-y-4">
         <Partes<Parte>
           rotulo="Partes de Ordens de produção"
           ativa={parte}
-          aoEscolher={setParte}
+          aoEscolher={irPara}
           partes={[
-            { key: 'ordens', label: 'Ordens', conta: abertas.length },
-            { key: 'quadro', label: 'Quadro', conta: abertas.filter((o) => [A_FAZER, EM_PRODUCAO].includes(grupoDe(o))).length },
+            ...(comPreparo ? [{ key: 'preparo' as const, label: 'Preparo de hoje' }] : []),
+            { key: 'ordens', label: 'Ordens', conta: semOrdens ? null : abertas.length },
+            { key: 'quadro', label: 'Quadro', conta: semOrdens ? null : abertas.filter((o) => [A_FAZER, EM_PRODUCAO].includes(grupoDe(o))).length },
             { key: 'relatorio', label: 'Relatório' },
+            ...(comPreparo ? [{ key: 'previsto' as const, label: 'Previsto e real' }] : []),
+            ...(comPreparo && ehGestao() ? [{ key: 'ajustes' as const, label: 'Ajustes' }] : []),
           ]}
         />
 
-        {parte === 'ordens' && (
+        {comPreparo && parte === 'preparo' && <PreparoDeHoje {...doPreparo} />}
+        {comPreparo && parte === 'previsto' && <OPrevistoEOReal presidente={getCategoria() === 'presidente'} {...doPreparo} />}
+        {comPreparo && parte === 'ajustes' && <AjustesDoPreparo aoPender={setPorSalvar} />}
+        {(parte === 'ordens' || parte === 'quadro') && semOrdens}
+        {parte === 'ordens' && !semOrdens && (
           <section className="space-y-3" aria-labelledby={ID_TITULO}>
             <TituloLista id={ID_TITULO} titulo="Ordens de produção" total={ordens.length} mostrando={linhas.length} um="ordem" varios="ordens"
               extra={`${pendencias ? `${plural(pendencias, 'pendência', 'pendências')} para lançar` : 'nenhuma pendência'} · encerradas: ${periodoLido ? rotuloPeriodo : 'todo o período'}`}>
@@ -266,7 +295,7 @@ export default function OrdensProducaoPage() {
           </section>
         )}
 
-        {parte === 'quadro' && (
+        {parte === 'quadro' && !semOrdens && (
           <section className="space-y-3" aria-labelledby="quadro-titulo">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -286,6 +315,7 @@ export default function OrdensProducaoPage() {
         {parte === 'relatorio' && <RelatorioOrdens />}
       </div>
 
+      {indoPara && <SairSemSalvar aoFicar={() => setIndoPara(null)} aoSair={() => { setPorSalvar(0); setParte(indoPara); setIndoPara(null); }} />}
       {nova && <NovaOrdem gestao={gestao} voltarPara={ID_TITULO} aoFechar={() => setNova(false)} aoSalvar={() => { setNova(false); void recarregar(); }} />}
       {concluindo && <ConcluirOrdem ordem={concluindo} voltarPara={ID_TITULO} aoFechar={() => setConcluindo(null)} aoSalvar={() => { setConcluindo(null); void recarregar(); }} />}
       {cancelando && <CancelarOrdem ordem={cancelando} voltarPara={ID_TITULO} aoFechar={() => setCancelando(null)} aoCancelar={() => { setCancelando(null); void recarregar(); }} />}

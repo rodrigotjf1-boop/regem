@@ -15,6 +15,7 @@ import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alim
 import { regrasDoSalaoDisponivel } from '../../common/regras-do-salao';
 import { treinoDaEquipeDisponivel } from '../../common/treino-da-equipe';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
+import { quantoPrepararLigado } from '../../common/quanto-preparar';
 import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
@@ -247,6 +248,8 @@ export class ModuloService {
     if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && pacoteDisponivel()) out.pacote_contador = true;
     // As contas de consumo (mig 659), do mesmo jeito: é o gerente que manda as duas fotos do relógio da água.
     if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && lucroDoPratoLigado()) out.contas_consumo = true;
+    // Quanto preparar (mig 653): com ele, Tarefas › Pedidos de produção ganha "Preparo de hoje", "Previsto e real" e "Ajustes".
+    if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'producao_kds')) && quantoPrepararLigado()) out.quanto_preparar = true;
     return out;
   }
 

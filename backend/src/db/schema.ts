@@ -6677,3 +6677,111 @@ export const atendenteCancelaDia = pgTable('atendente_cancela_dia', {
   pedidos: uuid('pedidos').array().notNull().default(sql`'{}'`),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
 });
+
+// ===== Quanto preparar (mig 653, @cloud-only; protótipo `mockups/regem-quanto-preparar.html`) =====
+// A venda, a receita, o saldo e as ordens não se copiam: a conta sai deles (`modules/quanto-preparar`). O que cada tabela guarda está no
+// cabeçalho da migration.
+export const preparoAjuste = pgTable('preparo_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  prontaAs: text('pronta_as').notNull().default('14:00'), // 11:00 | 14:00 | 16:00
+  chuvaEDatas: boolean('chuva_e_datas').notNull().default(true),
+  folga: smallint('folga'), // 5 | 10 | 15 por cento em tudo; nula = a de cada item
+  freezer: boolean('freezer').notNull().default(true),
+  versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// O que a pessoa disse de um item numa loja. `tem_*` só vale para o dia `tem_dia`.
+export const preparoItem = pgTable(
+  'preparo_item',
+  {
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => itemEstoque.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    folga: smallint('folga'), // 0 a 50 por cento
+    prontoAte: text('pronto_ate'), // HH:MM
+    pacote: numeric('pacote', { precision: 14, scale: 3 }), // o que se guarda congelado, na unidade do item
+    quemId: uuid('quem_id'),
+    quemNome: text('quem_nome'),
+    temQuanto: numeric('tem_quanto', { precision: 14, scale: 3 }),
+    temSaiu: numeric('tem_saiu', { precision: 14, scale: 3 }),
+    temDia: date('tem_dia'),
+    temEm: timestamp('tem_em', { withTimezone: true }),
+    temPorId: uuid('tem_por_id'),
+    temPorNome: text('tem_por_nome'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.unidadeId, t.itemId] }) }),
+);
+
+export const preparoDia = pgTable('preparo_dia', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  itemId: uuid('item_id').references(() => itemEstoque.id, { onDelete: 'cascade' }), // nulo = a loja inteira
+  dia: date('dia').notNull(),
+  tipo: text('tipo').notNull(), // fora | acabou | contar
+  motivo: text('motivo').notNull(),
+  hora: text('hora'), // só 'acabou'
+  origem: text('origem').notNull().default('pessoa'), // pessoa | estoque | pausa
+  sabidoEm: date('sabido_em').notNull(),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// A previsão de um item num dia, feita antes da venda. Nunca se refaz por cima.
+export const preparoPrevisao = pgTable(
+  'preparo_previsao',
+  {
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => itemEstoque.id, { onDelete: 'cascade' }),
+    dia: date('dia').notNull(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    versao: smallint('versao').notNull(), // a da conta
+    unidade: text('unidade').notNull(),
+    dias: smallint('dias').notNull(),
+    media: numeric('media', { precision: 16, scale: 4 }).notNull(),
+    chuva: numeric('chuva', { precision: 16, scale: 4 }),
+    data: numeric('data', { precision: 16, scale: 4 }),
+    previsto: numeric('previsto', { precision: 16, scale: 4 }).notNull(),
+    folga: smallint('folga').notNull(),
+    gravadaEm: timestamp('gravada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.unidadeId, t.itemId, t.dia] }) }),
+);
+
+// A conta do dia já feita: dado que se refaz.
+export const preparoLoja = pgTable('preparo_loja', {
+  unidadeId: uuid('unidade_id')
+    .primaryKey()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  dia: date('dia').notNull(),
+  versao: smallint('versao').notNull(),
+  marca: text('marca').notNull(),
+  conta: jsonb('conta').notNull(),
+  feitaEm: timestamp('feita_em', { withTimezone: true }).notNull(),
+});

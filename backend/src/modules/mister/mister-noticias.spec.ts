@@ -69,6 +69,11 @@ describe('as notícias do ramo no Mister', () => {
       if (antesDoCaixa[i] === undefined) delete process.env[chave];
       else process.env[chave] = antesDoCaixa[i];
   });
+  const antesDoPreparo = process.env.QUANTO_PREPARAR;
+  afterEach(() => {
+    if (antesDoPreparo === undefined) delete process.env.QUANTO_PREPARAR;
+    else process.env.QUANTO_PREPARAR = antesDoPreparo;
+  });
   const antesDoSalao = [process.env.REGRAS_DO_SALAO, process.env.TREINO_DA_EQUIPE] as const;
   afterEach(() => {
     for (const [i, chave] of (['REGRAS_DO_SALAO', 'TREINO_DA_EQUIPE'] as const).entries())
@@ -159,6 +164,7 @@ describe('as notícias do ramo no Mister', () => {
     process.env.VAGAS_EM_ORDEM = '1';
     process.env.REGRAS_DO_SALAO = '1';
     process.env.TREINO_DA_EQUIPE = '1';
+    process.env.QUANTO_PREPARAR = '1';
     expect(noticiasNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('noticias_do_ramo');
     expect(FERRAMENTAS.map((f) => f.name)).toContain('noticias_do_ramo');

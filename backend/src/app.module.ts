@@ -92,6 +92,7 @@ import { LucroDoPratoModule } from './modules/lucro-do-prato/lucro-do-prato.modu
 import { LojasNosAplicativosModule } from './modules/lojas-nos-aplicativos/lojas-nos-aplicativos.module';
 import { RegrasDoSalaoModule } from './modules/regras-do-salao/regras-do-salao.module';
 import { TreinoEquipeModule } from './modules/treino-equipe/treino-equipe.module';
+import { QuantoPrepararModule } from './modules/quanto-preparar/quanto-preparar.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -229,6 +230,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Checklist & registros › Treinos (fase ST3, mig 663): as aulas de 2 minutos tiradas dos procedimentos da casa — tabelas só da nuvem;
       // nasce desligado (`TREINO_DA_EQUIPE=1`).
       TreinoEquipeModule,
+      // Tarefas › Pedidos de produção › Preparo de hoje (fases QP1 e QP2, mig 653): quanto fazer de cada item, a prova da conta e as ordens abertas com
+      // um toque — tabelas só da nuvem; nasce desligado (`QUANTO_PREPARAR=1`).
+      QuantoPrepararModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,

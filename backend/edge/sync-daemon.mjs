@@ -4779,6 +4779,13 @@ const SO_NUVEM = new Set([
   'contrato_loja_evento',
   'contrato_loja_ajuste',
   'contrato_loja_pin',
+  // Quanto preparar (mig 653, @cloud-only): os ajustes, o que a pessoa disse de cada item e de cada dia, a previsão de cada dia e a conta do
+  // dia já feita. Só a nuvem faz a conta; a ordem que a pessoa abre é uma `ordem_producao`, e desce à loja como as outras.
+  'preparo_ajuste',
+  'preparo_item',
+  'preparo_dia',
+  'preparo_previsao',
+  'preparo_loja',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que
