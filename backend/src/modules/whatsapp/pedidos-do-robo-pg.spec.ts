@@ -300,7 +300,7 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     expect(soOProduto.comoResponder).toContain('Pergunte, numa mensagem só, o valor total do pedido, e consulte');
     // Nada bate — o produto de um com o valor do outro, o nome que não confere, o de 13 horas atrás, o do totem, o de outra empresa: a
     // mesma resposta, e a equipe.
-    const respostas = [];
+    const respostas: string[] = [];
     for (const p of [
       { produto: 'pizza', valorTotal: '61,90' },
       { produto: 'x-tudo', valorTotal: '61,90', nome: 'Juliana' },
