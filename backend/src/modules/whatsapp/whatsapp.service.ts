@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { cardapioConfig, pedidoExterno } from '../../db/schema';
@@ -32,11 +32,23 @@ import {
   pedidoDeOutroTelefone,
   referenciaDoPedido,
 } from './pedido-pelo-numero-do-cliente';
+import {
+  algumDetalheConfere,
+  comoResponderPelosDetalhes,
+  comoSeguirSemAchar,
+  detalhesConferem,
+  escolherPelosDetalhes,
+  folgaDoValor,
+  lerPistas,
+  type PistasDoCliente,
+  type ProcuraDoCliente,
+} from './pedido-pelos-detalhes';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prontoAvisadoPeloRegem } from '../cuidados-anotaai/pronto-do-anotaai';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { mudancasDosPedidos } from '../pedido-alterado/mudancas-do-cliente';
+import { type PixDoPedido, pixDosPedidos } from '../cardapio/pix-do-pedido';
 import { caminhoDaAvaliacao, responderPelaAvaliacao } from '../../common/avaliacao-do-atendente';
 
 /**
@@ -108,6 +120,9 @@ async function idDaMensagemEnviada(res: Response): Promise<string | null> {
     return null;
   }
 }
+
+/** A loja do robô, no que a situação de um pedido lê dela. */
+type LojaDoRobo = { tenantId: string; tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null };
 
 @Injectable()
 export class WhatsappService {
@@ -1279,7 +1294,7 @@ export class WhatsappService {
     telefone: string | undefined,
     phoneNumberId: string | undefined,
     ficha: unknown,
-    procura: { numero?: unknown; nome?: unknown; nomeDoPerfil?: unknown } | undefined,
+    procura: ProcuraDoCliente | undefined,
   ): Promise<any>;
   async pedidosPorTelefoneBot(
     instancia: string,
@@ -1288,8 +1303,9 @@ export class WhatsappService {
     phoneNumberId?: string,
     ficha?: unknown,
     // O número que o cliente disse e o nome do pedido (o atendente do Regem, 22/12/2026): com o número, volta o pedido achado
-    // com a frase de como responder (`pedidoPeloNumeroDoCliente`); sem ele, a lista de sempre.
-    procura?: { numero?: unknown; nome?: unknown; nomeDoPerfil?: unknown },
+    // com a frase de como responder (`pedidoQueOClienteDisse`); sem ele, a lista de sempre. Desde 31/12/2026, também o telefone
+    // que ele pôs no pedido, um produto e o valor total.
+    procura?: ProcuraDoCliente,
   ) {
     if (!segredoDoRoboOk(secret)) throw new BadRequestException('Não autorizado.');
     // A conversa de TESTE do atendente (mig 382): o "cliente" do teste não tem pedido nenhum — como um cliente novo. Nunca
@@ -1338,7 +1354,8 @@ export class WhatsappService {
     const lista = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, rows));
     // O NÚMERO que o cliente disse (o atendente do Regem, 22/12/2026 — `pedido-pelo-numero-do-cliente.ts`): o pedido dele,
     // achado na ordem do dono, com a frase de como responder; sem número, a lista de sempre.
-    if (procura && String(procura.numero ?? '').trim()) return this.pedidoPeloNumeroDoCliente(cfg, doTelefone, procura, lista);
+    if (procura && [procura.numero, procura.telefoneDoPedido, procura.produto, procura.valorTotal].some((v) => String(v ?? '').trim()))
+      return this.pedidoQueOClienteDisse(cfg, doTelefone, chave, procura, lista, rows.map((r) => r.id));
     return lista;
   }
 
@@ -1372,7 +1389,7 @@ export class WhatsappService {
       unidadeId: pedidoExterno.unidadeId,
       endereco: pedidoExterno.endereco,
       enderecoReferencia: pedidoExterno.enderecoReferencia,
-      // O nome do pedido: só confere o pedido de OUTRO telefone pelo nome (`pedidoPeloNumeroDoCliente`). Não vai ao robô.
+      // O nome do pedido: só confere o pedido de OUTRO telefone pelo nome (`pedidoQueOClienteDisse`). Não vai ao robô.
       clienteNome: pedidoExterno.clienteNome,
     };
   }
@@ -1383,11 +1400,17 @@ export class WhatsappService {
     // acabou de receber "pedido aceito": o "cadê meu pedido?" não responde "recebemos, ele entra em preparo já já".
     const aceitos = await aceitesJaAvisados(this.db, cfg.tenantId, lidos.filter((r) => r.status === 'novo').map((r) => String(r.id)));
     const rows = aceitos.size ? lidos.map((r) => (aceitos.has(String(r.id)) ? { ...r, status: 'confirmado' } : r)) : lidos;
-    const [acompanhar, mudancas] = await Promise.all([
+    const doCardapio = rows.filter((r) => r.canal === 'cardapio').map((r) => r.id);
+    const [acompanhar, mudancas, pixDaMudanca] = await Promise.all([
       this.acompanharDosPedidos(cfg.tenantId, rows),
       // O que o cliente já mudou por aqui, com o desfecho (a noite de 27/12/2026). O pedido de outro telefone não leva
       // (`pedidoDeOutroTelefone`: só a situação).
-      mudancasDosPedidos(this.db, cfg.tenantId, rows.filter((r) => r.canal === 'cardapio').map((r) => r.id)),
+      mudancasDosPedidos(this.db, cfg.tenantId, doCardapio),
+      // O Pix que ele mesmo mandou (ERR-2133): "já paguei" sem isto vira "como você quer pagar?". Um a mais: sem a leitura, como antes.
+      pixDosPedidos(this.db, cfg.tenantId, doCardapio).catch((e: any) => {
+        this.logger.warn(`o Pix da mudança não foi lido para o atendente: ${e?.message ?? e}`);
+        return new Map<string, PixDoPedido>();
+      }),
     ]);
     // O nome do entregador da loja só com a permissão dele (a regra do rastreio — `common/entregador-para-o-cliente.ts`).
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);
@@ -1406,28 +1429,107 @@ export class WhatsappService {
         statusTexto: this.textoStatusPedido(r, cfg),
         ...(enderecoNoPedido ? { enderecoNoPedido } : {}),
         ...(mudancas.has(String(id)) ? { mudancasDoCliente: mudancas.get(String(id)) } : {}),
+        ...(pixDaMudanca.get(String(id))?.texto ? { pixDoPedido: pixDaMudanca.get(String(id))!.texto } : {}),
         ...(a ? { acompanhar: a } : {}),
       };
     });
   }
 
   /**
-   * O PEDIDO PELO NÚMERO QUE O CLIENTE DISSE (`pedido-pelo-numero-do-cliente.ts`, 22/12/2026): primeiro nos pedidos do
-   * telefone da conversa, na ordem do dono (o código do resumo → a senha do dia → o código do iFood/99/Anota AI); sem nada
-   * ali, nos pedidos das últimas 12 horas de outro telefone, só com o NOME conferido e só a situação. Sem o nome conferido, a
-   * resposta é a mesma de "não existe" — nunca se diz que há um pedido com aquele número (ERR-483). `lista` = os pedidos do
-   * telefone, como sem o número.
+   * O PEDIDO QUE O CLIENTE DISSE (`pedido-pelo-numero-do-cliente.ts`, 22/12/2026, e `pedido-pelos-detalhes.ts`, 31/12/2026). Pelo
+   * número: primeiro nos pedidos do telefone da conversa, na ordem do dono (o código do resumo → a senha do dia → o código do
+   * iFood/99/Anota AI); sem nada ali, nos das últimas 12 horas de outro telefone, só com o NOME ou um detalhe do pedido conferido.
+   * Sem o número (ou com o que não achou): o pedido DESTE telefone que bate com o que ele contou — antes dos outros, senão o de outra
+   * pessoa com o mesmo lanche passaria pelo dele —, o telefone que ele pôs no pedido com um detalhe, ou um produto e o valor. De outro
+   * telefone, só a situação; sem nada conferido, a resposta é a mesma de "não existe" — nunca se diz que há um pedido com aqueles
+   * dados (ERR-483) — e traz o que perguntar agora, ou manda chamar a equipe. `lista` = os pedidos do telefone, como sem procura.
    */
-  private async pedidoPeloNumeroDoCliente(
-    cfg: { tenantId: string; tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null },
-    doTelefone: SQL | undefined,
-    procura: { numero?: unknown; nome?: unknown; nomeDoPerfil?: unknown },
-    lista: unknown[],
-  ) {
-    const dito = numeroDoClienteDito(procura.numero);
-    const base = { numeroProcurado: String(procura.numero ?? '').trim().slice(0, 30), pedidosDesteTelefone: lista };
-    if (!dito) return { ...base, achado: null, achadoPor: null, comoResponder: comoResponderPeloNumero('numero_invalido', '') };
-    const ref = `Nº ${dito.texto}`;
+  private async pedidoQueOClienteDisse(cfg: LojaDoRobo, doTelefone: SQL | undefined, daConversa: string, procura: ProcuraDoCliente, lista: Record<string, unknown>[], idsDaLista: string[]) {
+    const pistas = lerPistas(procura, daConversa);
+    const numeroCru = String(procura.numero ?? '').trim();
+    const base = { numeroProcurado: numeroCru.slice(0, 30), pedidosDesteTelefone: lista };
+    const temOutraPista = !!pistas.telefone || pistas.produtos.length > 0 || !!pistas.valor;
+    const dito = numeroCru ? numeroDoClienteDito(numeroCru) : null;
+    if (numeroCru && !dito && !temOutraPista) return { ...base, achado: null, achadoPor: null, comoResponder: comoResponderPeloNumero('numero_invalido', '') };
+    const peloNumero = dito ? await this.pedidoPeloNumeroDoCliente(cfg, doTelefone, dito, pistas) : null;
+    if (peloNumero) return { ...base, ...peloNumero };
+    const dele = await this.daListaPelosDetalhes(cfg, idsDaLista, pistas);
+    if (dele >= 0) {
+      const { ordem: _o, maisRecente: _m, ...p } = lista[dele];
+      return { ...base, achado: p, achadoPor: 'deste_telefone', comoResponder: comoResponderPeloNumero('deste_telefone', referenciaDoPedido(p, '')) };
+    }
+    const pelosDetalhes = await this.pedidoPelosDetalhes(cfg, doTelefone, pistas);
+    if ('achado' in pelosDetalhes) return { ...base, ...pelosDetalhes };
+    return { ...base, achado: null, achadoPor: null, comoResponder: comoSeguirSemAchar(dito ? `o pedido Nº ${dito.texto}` : 'o pedido', pistas, pelosDetalhes.motivo) };
+  }
+
+  /** A posição, na lista deste telefone, do pedido mais novo que bate com tudo o que o cliente contou; -1 = nenhum. */
+  private async daListaPelosDetalhes(cfg: LojaDoRobo, idsDaLista: string[], pistas: PistasDoCliente): Promise<number> {
+    if (!idsDaLista.length || (!pistas.produtos.length && !pistas.valor)) return -1;
+    const lidos = await this.db
+      .select({ id: pedidoExterno.id, itens: pedidoExterno.itens, total: pedidoExterno.total, taxaEntrega: pedidoExterno.taxaEntrega })
+      .from(pedidoExterno)
+      .where(and(eq(pedidoExterno.tenantId, cfg.tenantId), inArray(pedidoExterno.id, idsDaLista)));
+    const conferem = new Set(lidos.filter((l) => detalhesConferem(pistas, l)).map((l) => l.id));
+    return idsDaLista.findIndex((id) => conferem.has(id));
+  }
+
+  /** Pelos detalhes que o cliente contou, nos pedidos das últimas 12 horas de OUTRO telefone (`escolherPelosDetalhes`). */
+  private async pedidoPelosDetalhes(cfg: LojaDoRobo, doTelefone: SQL | undefined, pistas: PistasDoCliente) {
+    const detalhe = pistas.produtos.length > 0 || !!pistas.valor;
+    const peloTelefone = pistas.telefone && detalhe ? pistas.telefone : null;
+    const valor = pistas.produtos.length ? pistas.valor : null;
+    if (!peloTelefone && !valor) return { motivo: 'nenhum' as const };
+    // O valor corta no banco (a conta fina é a da função): o total, ou o total sem a taxa de entrega.
+    const folga = valor ? folgaDoValor(valor) : 0;
+    const perto = (v: SQL) => sql`abs(round(${v} * 100) - ${valor!.centavos}) <= ${folga}`;
+    const candidatos = await this.db
+      .select({
+        id: pedidoExterno.id,
+        clienteNome: pedidoExterno.clienteNome,
+        clienteTelefone: pedidoExterno.clienteTelefone,
+        clienteTelefone2: pedidoExterno.clienteTelefone2,
+        itens: pedidoExterno.itens,
+        total: pedidoExterno.total,
+        taxaEntrega: pedidoExterno.taxaEntrega,
+        status: pedidoExterno.status,
+        criadoEm: pedidoExterno.criadoEm,
+      })
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, cfg.tenantId),
+          sql`${pedidoExterno.criadoEm} > now() - make_interval(hours => ${JANELA_DE_OUTRO_TELEFONE_HORAS})`,
+          // O do totem fica fora: o cliente está na loja, com a senha na mão. O deste telefone já está na lista.
+          sql`${pedidoExterno.canal} not in ('totem', 'gogem')`,
+          sql`not coalesce(${doTelefone}, false)`,
+          or(
+            peloTelefone
+              ? sql`(${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${peloTelefone} or ${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone2}`)} = ${peloTelefone})`
+              : undefined,
+            valor ? sql`(${perto(sql`${pedidoExterno.total}`)} or ${perto(sql`(${pedidoExterno.total} - ${pedidoExterno.taxaEntrega})`)})` : undefined,
+          ),
+        ),
+      )
+      .orderBy(desc(pedidoExterno.criadoEm))
+      .limit(300);
+    const r = escolherPelosDetalhes(candidatos, pistas);
+    if (!('pedido' in r)) return r;
+    const linhas = await this.db
+      .select(this.colunasDoPedidoParaORobo())
+      .from(pedidoExterno)
+      .where(and(eq(pedidoExterno.tenantId, cfg.tenantId), eq(pedidoExterno.id, r.pedido.id)));
+    const [p] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, linhas));
+    if (!p) return { motivo: 'nenhum' as const };
+    return {
+      achado: { ...pedidoDeOutroTelefone(p), deOutroTelefone: true },
+      achadoPor: 'pelos_detalhes',
+      comoResponder: comoResponderPelosDetalhes(referenciaDoPedido(p, ''), String(p.criadoEmTexto ?? '')),
+    };
+  }
+
+  /** Pelo número dito: `null` = não achou (ou achou o de outra pessoa, e nada do que o cliente disse confere). */
+  private async pedidoPeloNumeroDoCliente(cfg: LojaDoRobo, doTelefone: SQL | undefined, dito: NonNullable<ReturnType<typeof numeroDoClienteDito>>, pistas: PistasDoCliente) {
     const colunas = colunasDaTabela(pedidoExterno);
     const deste = await procurarPeloNumero(
       dito.procurado,
@@ -1444,7 +1546,7 @@ export class WhatsappService {
     if (deste.linhas.length) {
       // Sem a posição da lista (`ordem`, `maisRecente`): o achado é o pedido do número, não o mais novo do telefone.
       const [{ ordem: _o, maisRecente: _m, ...p }] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, deste.linhas));
-      return { ...base, achado: p, achadoPor: 'deste_telefone', comoResponder: comoResponderPeloNumero('deste_telefone', referenciaDoPedido(p, dito.texto)) };
+      return { achado: p, achadoPor: 'deste_telefone', comoResponder: comoResponderPeloNumero('deste_telefone', referenciaDoPedido(p, dito.texto)) };
     }
     // O CÓDIGO DE ENTREGA de um pedido em andamento deste telefone (ERR-2088): "o código 4158 é pro entregador?" — o resumo o mostra.
     const doCodigo = await this.db
@@ -1462,19 +1564,19 @@ export class WhatsappService {
       .limit(1);
     if (doCodigo.length) {
       const [{ ordem: _o, maisRecente: _m, ...p }] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, doCodigo));
-      return { ...base, achado: p, achadoPor: 'codigo_de_entrega', comoResponder: comoResponderPeloNumero('codigo_de_entrega', referenciaDoPedido(p, dito.texto), dito.texto) };
+      return { achado: p, achadoPor: 'codigo_de_entrega', comoResponder: comoResponderPeloNumero('codigo_de_entrega', referenciaDoPedido(p, dito.texto), dito.texto) };
     }
-    // OUTRO telefone: o nome que o cliente disse vale mais que o do perfil; sem nenhum dos dois, nem procura (a resposta é a
-    // mesma). O nome entra em cada etapa — o pedido de outra pessoa com o mesmo código não segura a busca da senha.
-    const nomes = [procura.nome, procura.nomeDoPerfil].map((n) => String(n ?? '').trim().slice(0, 80)).filter(Boolean);
-    const nomeDito = String(procura.nome ?? '').trim();
-    if (nomes.length) {
+    // OUTRO telefone: confere o nome (o que o cliente disse, ou o do perfil) ou um detalhe do pedido (um produto, o valor); sem
+    // nada disso, nem procura (a resposta é a mesma). A conferência entra em cada etapa — o pedido de outra pessoa com o mesmo
+    // código não segura a busca da senha.
+    const nomes = [pistas.nome, pistas.nomeDoPerfil].filter(Boolean);
+    if (nomes.length || pistas.produtos.length || pistas.valor) {
       const outro = await procurarPeloNumero(
         dito.procurado,
         colunas,
         async (onde) => {
           const linhas = await this.db
-            .select(this.colunasDoPedidoParaORobo())
+            .select({ ...this.colunasDoPedidoParaORobo(), itens: pedidoExterno.itens, taxaEntrega: pedidoExterno.taxaEntrega })
             .from(pedidoExterno)
             .where(
               and(
@@ -1485,21 +1587,20 @@ export class WhatsappService {
             )
             .orderBy(desc(pedidoExterno.criadoEm))
             .limit(10);
-          return linhas.filter((l) => nomes.some((n) => nomeConfere(n, l.clienteNome)));
+          return linhas.filter((l) => nomes.some((n) => nomeConfere(n, l.clienteNome)) || algumDetalheConfere(pistas, l)).map(({ itens: _i, taxaEntrega: _t, ...l }) => l);
         },
         { codigoPrimeiro: true },
       );
       if (outro.linhas.length) {
         const [p] = pedidosParaORobo(await this.pedidosParaOAtendente(cfg, outro.linhas.slice(0, 1)));
         return {
-          ...base,
           achado: { ...pedidoDeOutroTelefone(p), deOutroTelefone: true },
           achadoPor: 'outro_telefone',
           comoResponder: comoResponderPeloNumero('outro_telefone', referenciaDoPedido(p, dito.texto)),
         };
       }
     }
-    return { ...base, achado: null, achadoPor: null, comoResponder: comoResponderPeloNumero(nomeDito ? 'nome_nao_confere' : 'pedir_o_nome', ref) };
+    return null;
   }
 
   /**

@@ -12,10 +12,14 @@ import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDosDados, soDoPresidenteNosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { destinosDosPrazos, ehAvisoDosPrazos, type TipoDosPrazos } from './mister-avisos-prazos';
+import { destinosDosAplicativos, ehAvisoDosAplicativos, type TipoDosAplicativos } from './mister-avisos-aplicativos';
 import { destinosDoPacote, ehAvisoDoPacote, type TipoDoPacote } from './mister-avisos-pacote';
+import { destinosDasTaxas, ehAvisoDasTaxas, type TipoDasTaxas } from './mister-avisos-taxas';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoCaixa, type TipoDoCaixa } from './mister-avisos-caixa';
+import { DESTINOS_DA_CENTRAL, ehAvisoDaCentral, type TipoDaCentral } from './mister-avisos-da-central';
+import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
@@ -200,7 +204,16 @@ export type TipoDeAviso =
   // Pacote do contador, fase P5 (protótipo `regem-pacote-do-contador.html`, "No celular"; `mister-avisos-pacote.ts`): só com
   // `PACOTE_DO_CONTADOR` ligada.
   | TipoDoPacote
-  | TipoDoCaixa;
+  // As taxas, o vale e as contas de consumo, fase LP5 (protótipo `regem-lucro-do-prato-e-taxas.html`; `mister-avisos-taxas.ts`): só com
+  // `LUCRO_DO_PRATO` ligada.
+  | TipoDasTaxas
+  // A loja certa em todos os aplicativos, fase AP5 (protótipo `regem-lojas-nos-aplicativos.html`, "No celular"; `mister-avisos-aplicativos.ts`): só com
+  // `LOJAS_NOS_APLICATIVOS` ligada.
+  | TipoDosAplicativos
+  | TipoDoCaixa
+  // Uma voz só (PV2c; `mister-avisos-da-central.ts`): os casos da Central de Atendimento. Nascem desligados.
+  | TipoDaCentral
+  | TipoDasCampanhas;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -610,6 +623,52 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'No começo do mês, o que a gerência tem de acertar antes de o pacote ir à contabilidade: a batida que faltou, o dia da volta de alguém, a contagem do estoque. Avisa uma vez, e de novo a cada "Pedir à gerência" do presidente. Nunca traz valor. Das 9:00 às 20:00. Vai só ao gerente da loja. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
     padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  // A loja certa em todos os aplicativos (AP5). Os cinco nascem ligados e comuns: a empresa desliga, e a pessoa cala. O gerente lê só o da loja dele, e nunca um valor.
+  {
+    tipo: 'aplicativo_loja_fechada',
+    grupo: 'Na loja',
+    titulo: 'Loja fechada num aplicativo na hora de abrir',
+    descricao:
+      'Quando a loja está fechada no iFood ou na 99 no horário em que devia estar aberta, com o botão de abrir. Nada abre sozinho. O tempo de espera se muda em Delivery › Gestão do catálogo › Arrumar nos aplicativos.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'aplicativo_produto',
+    grupo: 'Na loja',
+    titulo: 'Produto à venda, pausado ou esgotado diferente nos aplicativos',
+    descricao:
+      'Quando um produto acabou, ou saiu de venda, e continua à venda no iFood, na 99 ou na TV, e quando ele voltou e segue pausado por lá. O botão pausa ou religa nos aplicativos. Sai com a loja aberta. Sem gerente ligado na loja, vai ao presidente.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'aplicativo_diferenca',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Preço, foto, horário ou feriado diferente nos aplicativos',
+    descricao:
+      'Quando o preço, a foto, o horário ou um dia especial está diferente no iFood ou na 99. Preço e foto mudam só com o PIN; horário e feriado, só no Portal, com o passo a passo. Das 9:00 às 20:00, no horário da loja.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'aplicativo_contestar',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Cancelamento que dá para contestar',
+    descricao:
+      'Quando um pedido cancelado do iFood ou da 99 ainda dá para contestar, antes de o prazo acabar, e depois, para saber se o dinheiro voltou. O Regem não contesta: mostra a prova e o texto para copiar. Das 9:00 às 20:00.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'bebida_pela_internet',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'A data da regra da bebida pela internet',
+    descricao:
+      'Faltando 60, 30 e 7 dias para 17/03/2027, e no próprio dia, se ainda houver bebida com álcool no cardápio digital ou produto sem a resposta. A escolha é sua, em Cadastros › Cardápio › Bebida alcoólica: sem ela, nada sai sozinho.',
+    padrao: regra(['presidente']),
     jaFunciona: true,
   },
   // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
@@ -1055,6 +1114,17 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // O teto das campanhas (CV-3; protótipo `regem-campanhas-e-vagas.html`). Texto fixo, sem IA, só ao presidente, ligado de fábrica e comum. A tela
+  // só o mostra com `CAMPANHAS_COM_TETO` ligada.
+  {
+    tipo: 'campanhas_teto',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O teto das campanhas chegou',
+    descricao:
+      'Quando as mensagens do mês chegam ao teto que você escolheu, e nenhuma campanha nem automática sai mais até o dia 1º. Uma vez por teto. O teto muda em Delivery › Marketing › Propostas. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`, "No celular"; CG-12 e CG-13). Texto fixo, sem IA, só
   // ao presidente, e nenhum obrigatório. A tela só os mostra com `CERTIDOES_E_CAIXAS` ligada.
   {
@@ -1136,8 +1206,55 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Documentos e dinheiro',
     titulo: 'Prato que ficou mais caro de fazer',
     descricao:
-      'Quando a nota de compra chega e o custo de um prato sobe mais do que o limite, ou ele passa a dar prejuízo. Vai com o custo de antes, o de agora e o preço que resolve. Com o aviso do preço de compra também ligado, sai uma mensagem só. O Mister não muda preço. Vai só ao presidente.',
+      'Quando a nota de compra chega e o custo de um prato sobe mais do que o limite, ou ele passa a dar prejuízo. Vai com o custo de antes, o de agora e o preço que resolve. Com o aviso do preço de compra também ligado, sai uma mensagem só. O Mister não muda preço sozinho: o botão de subir leva ao seu PIN. Vai só ao presidente.',
     padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Uma voz só (PV2c). Texto fixo, sem IA. Quem decide que o caso pede um gestor é a Central, pela régua de sempre.
+  {
+    tipo: 'caso_decisao',
+    grupo: 'Na loja',
+    titulo: 'Caso que pede a sua decisão',
+    descricao:
+      'A disputa do iFood, o cancelamento e o reembolso da 99 e o cancelamento pelo cardápio, com Aceitar e Recusar. Para responder, o Mister pede o seu PIN, e o limite de valor é o de "Aceitar pelo WhatsApp até", em Delivery › Configurações › Atendimento. Ligado, o aviso segue o que você pediu ao Mister: horário de ficar quieto, "não me mande isso", limite de mensagens e PARAR AVISOS. O que ficar guardado aparece em Para você. Se o Mister não puder falar com você, sai pelo número da loja, para quem também ligou o "Gerente no WhatsApp".',
+    padrao: regra(['presidente', 'gerente'], { ligado: false }),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'caso_sem_dono',
+    grupo: 'Na loja',
+    titulo: 'Caso que ninguém pegou',
+    descricao:
+      'O caso que passou do tempo do nível dele em Atendimento sem ninguém pegar, e a notícia de quem pegou. Ligado, segue o que você pediu ao Mister, como o aviso de cima, e sai pelo número da loja quando o Mister não puder falar com você. Os tempos de cada nível ficam nos ajustes do Atendimento.',
+    padrao: regra(['presidente', 'gerente'], { ligado: false }),
+    jaFunciona: true,
+  },
+  // As taxas, o vale e as contas de consumo (LP5). Texto fixo, sem IA, e nenhum obrigatório. A tela só os mostra com `LUCRO_DO_PRATO` ligada.
+  {
+    tipo: 'taxa_a_mais',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Taxa do vale e da maquininha',
+    descricao:
+      'Quando um vale desconta mais ou demora mais do que o limite, com os números e a mensagem pronta para a operadora, que só sai se você mandar. Também quando ela responde, ou passa do prazo sem responder, e quando a antecipação da maquininha está ligada. Os vales e a antecipação se desligam em Delivery › Gestão do catálogo, nos ajustes de Lucro de cada prato. Das 9:00 às 20:00. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'consumo_subiu',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Conta de consumo que subiu',
+    descricao:
+      'Quando a conta de luz, água ou gás gasta mais por dia do que o limite, com o que dá para separar da diferença; quando a água correu com a loja fechada; e quando a internet caiu a ponto de haver desconto a pedir, ou a fidelidade dela está perto do fim. Das 9:00 às 20:00. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'relogio_agua',
+    grupo: 'Na loja',
+    titulo: 'Fotos do relógio da água',
+    descricao:
+      'O pedido das duas fotos do relógio, uma ao fechar e outra ao abrir, para saber se a água corre com a loja fechada. Só sai quando a conta de água sobe, ou uma vez por semana, se você ligou. Nunca traz valor. A da noite sai das 16:00 às 22:00 e a da manhã, das 8:00 às 20:00. Vai ao gerente da loja.',
+    padrao: regra(['gerente']),
     jaFunciona: true,
   },
 ];
@@ -1281,13 +1398,16 @@ const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornece
 
 /** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
+  if (ehAvisoDaCentral(tipo)) return [...DESTINOS_DA_CENTRAL];
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDosDados(tipo)) return soDoPresidenteNosDados(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
   if (ehAvisoDoPacote(tipo)) return destinosDoPacote(tipo);
-  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) return ['presidente'];
+  if (ehAvisoDasTaxas(tipo)) return destinosDasTaxas(tipo);
+  if (ehAvisoDosAplicativos(tipo)) return destinosDosAplicativos(tipo);
+  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1442,7 +1562,7 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Leitor de documentos (LD3 e LD4): o papel mandado é só do presidente, e nenhum dos dois tem a quem mais subir. O da manutenção (M1)
     // também não: a equipe já vê o que é dela em Tarefas. Os das compras (F5) também: têm contato, preço e o que o fornecedor escreveu. Os da
     // cozinha e dos alimentos (S5), também: a medida já aparece no KDS e em Tarefas, e o cliente que passou mal, em Atendimento.
-    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDaCozinha(tipo) || ehAvisoDasCompras(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDaCozinha(tipo) || ehAvisoDasCompras(tipo) || ehAvisoDaCentral(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`,
       };
@@ -1466,9 +1586,15 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Pacote do contador (P5): o envio é só do presidente, e o que falta de uma loja, só de quem é gerente dela.
     if (ehAvisoDoPacote(tipo) && (destinos.some((d) => !(destinosDoPacote(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do ${destinosDoPacote(tipo)[0]}${tipo === 'pacote_da_loja' ? ' da loja' : ''}, sem "se ninguém resolver".` };
+    // As taxas, o vale e o consumo (LP5): o valor é do presidente, e as fotos do relógio, de quem está na loja. Nenhum vai à tela do salão, ao KDS nem ao Atendimento.
+    if (ehAvisoDasTaxas(tipo) && (destinos.some((d) => !(destinosDasTaxas(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'relogio_agua' ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
+    // Lojas nos aplicativos (AP5): o toque arruma o aplicativo ou anota a contestação, e quem está no salão não faz isso.
+    if (ehAvisoDosAplicativos(tipo) && (destinos.some((d) => !(destinosDosAplicativos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
-    // banco, no caixa dos próximos dias, também.
-    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+    // banco, no caixa dos próximos dias, e o teto das campanhas, também.
+    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
@@ -2778,6 +2904,11 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   pacote_do_mes: '📁',
   pacote_escritorio: '📬',
   pacote_da_loja: '📋',
+  // Lojas nos aplicativos (AP5): a loja fechada é alerta (⚠️).
+  aplicativo_produto: '📱',
+  aplicativo_diferenca: '📱',
+  aplicativo_contestar: '🧾',
+  bebida_pela_internet: '🍺',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',
@@ -2833,6 +2964,12 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   compra_resposta: '💬',
   compra_atraso: '🚚',
   prato_custo: '🍽️',
+  // As taxas e o consumo (LP5): também não.
+  taxa_a_mais: '💳',
+  consumo_subiu: '💡',
+  relogio_agua: '🚰',
+  caso_decisao: '⚖️',
+  caso_sem_dono: '🔔',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

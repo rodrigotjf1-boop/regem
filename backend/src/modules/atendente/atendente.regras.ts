@@ -1459,6 +1459,30 @@ export function trocarLinkInventado(texto: string, conhecidas: Set<string>, cert
     .trim();
 }
 
+/**
+ * O LINK ENSINADO FORA DO ASSUNTO DELE (a noite de 30/12/2026, ERR-2133): a loja ensinou o link do cardápio antigo para quem quer usar os
+ * pontos de lá. O cliente tocou em "Fazer outro pedido" e recebeu esse link como se fosse o cardápio de hoje. O link ensinado que o texto
+ * apresenta como o do cardápio (ou de pedir) só vale quando alguém falou daquele lugar: na resposta, na pergunta ou na vez anterior —
+ * fora dos endereços. Devolve o endereço errado, como está no texto; o link de outra coisa (o mapa, a avaliação) não é tocado.
+ */
+export function linkDeOutroLugar(texto: string, ensinados: readonly string[], conversa: readonly unknown[]): string | null {
+  if (!ensinados.length) return null;
+  const t = String(texto ?? '');
+  const semEnderecos = (x: unknown) => String(x ?? '').replace(ENDERECO_NA_RESPOSTA, ' ');
+  const falado = [t, ...conversa].map(semEnderecos).join('\n');
+  let anuncio = '';
+  for (const linha of t.split('\n')) {
+    const daLinha = semEnderecos(linha).trim();
+    if (daLinha) anuncio = daLinha;
+    for (const m of linha.matchAll(ENDERECO_NA_RESPOSTA)) {
+      const pagina = paginaDoLink(m[0]);
+      const dele = pagina ? ensinados.find((l) => paginaDoLink(l) === pagina) : undefined;
+      if (dele && nomeDoSite(dele) && !linkDoSiteCitado(falado, [dele]) && assuntoDoLink(anuncio) === 'cardapio') return m[0].replace(/[).,!?;:*_]+$/, '');
+    }
+  }
+  return null;
+}
+
 /** O cliente fala do link agora ("cadê o link?", "manda o cardápio de novo", "não abriu"): o link pode ir de novo. */
 const PEDE_O_LINK = /\blink\b|\bcard[aá]pio\b|\bsite\b|\blogin\b|\bde\s+novo\b|\bn[aã]o\s+(?:chegou|apareceu|abriu|abre|veio)\b/iu;
 /** …depois de recusar o link, só pedindo o LINK mesmo ("manda o link de novo"): "quero ver o cardápio completo" é a lista. */

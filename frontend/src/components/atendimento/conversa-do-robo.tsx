@@ -139,6 +139,7 @@ export function ConversaDoRobo({
   podeAssumir,
   aoAssumir,
   semTitulo = false,
+  fechada = false,
 }: {
   conversa: ConversaAgora;
   roboResponde: boolean;
@@ -146,12 +147,16 @@ export function ConversaDoRobo({
   /** O id do caso que nasceu (ou o que já existia sem ninguém); `null` quando não deu. */
   aoAssumir: (casoId: string | null) => Promise<void>;
   semTitulo?: boolean;
+  /** Não dá para falar por aqui, e quem abriu a conversa já disse o motivo: só as mensagens. */
+  fechada?: boolean;
 }) {
   const [assumindo, setAssumindo] = useState(false);
   const whatsapp = c.canal === 'whatsapp';
   const direct = c.canal === 'instagram';
   const messenger = c.canal === 'messenger';
-  const comRobo = c.comRobo ?? roboResponde;
+  // O pedido aberto pelo Painel do Delivery pode não ter mensagem ainda: aí quem começa a conversa é a loja.
+  const semMensagens = (c.canal === 'ifood' || c.canal === '99food') && !c.mensagens.length;
+  const comRobo = !semMensagens && (c.comRobo ?? roboResponde);
   const doCanal = whatsapp ? 'no WhatsApp' : direct ? 'do Instagram' : messenger ? 'do Messenger' : c.canal === 'ifood' ? 'do iFood' : 'da 99';
   const plataforma = c.canal === 'ifood' ? 'iFood' : '99Food';
 
@@ -182,12 +187,12 @@ export function ConversaDoRobo({
           </div>
           {!semTitulo && <h3 className="mt-1 break-words font-display text-lg font-bold">{tituloDaConversa(c)}</h3>}
           <p className="break-words text-sm text-secondary-foreground">
-            {comRobo ? 'o robô está atendendo' : 'sem caso aberto · o robô do chat está desligado'}
+            {semMensagens ? 'ninguém escreveu neste chat ainda' : comRobo ? 'o robô está atendendo' : 'sem caso aberto · o robô do chat está desligado'}
           </p>
         </div>
-        {podeAssumir && (
+        {podeAssumir && !fechada && (
           <Button type="button" disabled={assumindo} onClick={() => void assumir()}>
-            {assumindo ? 'Assumindo…' : 'Assumir a conversa'}
+            {semMensagens ? (assumindo ? 'Abrindo…' : 'Escrever ao cliente') : assumindo ? 'Assumindo…' : 'Assumir a conversa'}
           </Button>
         )}
       </header>
@@ -211,6 +216,8 @@ export function ConversaDoRobo({
           <div className="max-h-80 min-h-24 space-y-1.5 overflow-y-auto overflow-x-hidden rounded-md bg-secondary/40 p-2" aria-label="Mensagens da conversa">
             {whatsapp ? (
               <MensagensDoWhatsapp jids={c.jids?.length ? c.jids : [String(c.telefone ?? '')]} />
+            ) : semMensagens ? (
+              <p className="px-1 py-4 text-center text-secondary-foreground">Ninguém escreveu no chat deste pedido ainda.</p>
             ) : (
               c.mensagens.map((m) => (
                 <Bolha
@@ -224,13 +231,17 @@ export function ConversaDoRobo({
               ))
             )}
           </div>
-          <p className="mt-2 text-xs text-secondary-foreground">
-            {!podeAssumir
-              ? `Quem responde no ${direct ? 'Direct' : messenger ? 'Messenger' : 'chat'} é a gerência ou a supervisão.`
-              : comRobo
-                ? 'O robô está atendendo. "Assumir a conversa" cala o robô e põe o caso com você.'
-                : '"Assumir a conversa" abre o caso com você para responder ao cliente por aqui.'}
-          </p>
+          {!fechada && (
+            <p className="mt-2 text-xs text-secondary-foreground">
+              {!podeAssumir
+                ? `Quem responde no ${direct ? 'Direct' : messenger ? 'Messenger' : 'chat'} é a gerência ou a supervisão.`
+                : semMensagens
+                  ? `"Escrever ao cliente" abre o caso com você; a mensagem sai pelo chat ${doCanal}.`
+                  : comRobo
+                    ? 'O robô está atendendo. "Assumir a conversa" cala o robô e põe o caso com você.'
+                    : '"Assumir a conversa" abre o caso com você para responder ao cliente por aqui.'}
+            </p>
+          )}
         </section>
 
         {direct && (

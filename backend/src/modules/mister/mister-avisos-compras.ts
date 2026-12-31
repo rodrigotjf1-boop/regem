@@ -33,6 +33,7 @@ import { RESPONDA_NA_TELA, textoDeFora } from './mister-avisos-notas-compra';
 import type { Situacao } from './mister-avisos.regras';
 import { botaoDePedir, linhasDoPedido, minuscula, paraMandar, PREFIXO_DAS_COMPRAS } from './mister-compras';
 import type { EscopoDoMister } from './mister-ferramentas.service';
+import { botaoDeDeixar, botaoDeSubir, lerPratoASubir, type PratoASubir } from './mister-avisos-taxas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -305,6 +306,7 @@ function doPreco(m: Mesa, p: PrecoQueMudou, lucro: DoLucro): Situacao | null {
   ], {
     grupo: p.loja.id, item: g.itemId, insumo: nome(g.nome), caro, vale: { limiteDia: somarDias(p.dia, DIAS_DO_PRECO + 1), limiteHora: null }, rota: rota(`/operacao?aba=precos&insumo=${g.itemId}`, p),
     ...(contados.length ? { pratos: contados } : {}),
+    ...(pratos.length ? osPratos(pratos) : {}),
   });
 }
 
@@ -322,6 +324,12 @@ export interface DoLucro {
 const SEM_LUCRO: DoLucro = { pratos: [], junta: false, naoEspera: () => true };
 /** As mudanças de custo que este aviso contou: o que já foi dito não se diz de novo, nem em outro aviso. */
 const pratosDitos = (a: AvisoVisto): string[] => (Array.isArray(a.dados.pratos) ? a.dados.pratos : []);
+
+/** Os pratos de que o aviso fala agora, e o que tem o preço sugerido na frase. O preço não se guarda: ele se relê no toque. A variação se muda no cadastro. */
+function osPratos(pratos: readonly PratoQueApertou[]): { quais: string[]; sobe: PratoASubir | null } {
+  const p = pratos.find((x) => x.sugestao);
+  return { quais: [...new Set(pratos.map((x) => x.prato))], sobe: p && !p.prato.includes(':') ? { prato: p.prato, lugar: p.sugestao!.lugar } : null };
+}
 
 const LETRAS_DOS_PRATOS = { noPreco: 220, sozinho: 350 };
 /** O antes e o depois de cada um, o preço que resolve e onde se muda. */
@@ -341,7 +349,7 @@ function dosPratos(m: Mesa, pratos: readonly PratoQueApertou[], naoEspera: DoLuc
     const [{ loja, prato }] = lista;
     const dia = lista.reduce((d, p) => (p.dia > d ? p.dia : d), '');
     return situacao(lista[0], 'prato', chave, tituloDosPratos(lista), [{ t: oQueSubiu(lista) }, ...partesDosPratos(lista, LETRAS_DOS_PRATOS.sozinho)], {
-      grupo: loja.id, pratos: contados, vale: { limiteDia: somarDias(dia, DIAS_DO_PRECO + 1), limiteHora: null },
+      grupo: loja.id, pratos: contados, ...osPratos(lista), vale: { limiteDia: somarDias(dia, DIAS_DO_PRECO + 1), limiteHora: null },
       rota: rota(`/catalogo?aba=lucro${lista.length === 1 ? `&prato=${encodeURIComponent(prato)}` : ''}`, lista[0]),
     });
   };
@@ -508,6 +516,9 @@ function todosOsBotoes(a: { id: string; tipo: string; chave: string; unidadeId?:
   const d = (a.dados ?? {}) as Record<string, any>;
   const botao = (acao: AcaoDoAviso, titulo: string): Botao => ({ id: `${PREFIXO_DAS_COMPRAS}${acao}:${a.id}`, titulo });
   const agoraNao = botao('agoranao', 'Agora não');
+  // O preço do prato, só ao presidente: o toque o relê e leva ao PIN.
+  const sobe = l.nivel === 'presidente' ? lerPratoASubir(d) : null;
+  const subir = sobe ? [botaoDeSubir(a.id, sobe)] : [];
   switch (d.assunto as AssuntoDasCompras) {
     case 'pedir_hoje':
     case 'pediram': {
@@ -516,9 +527,9 @@ function todosOsBotoes(a: { id: string; tipo: string; chave: string; unidadeId?:
       return d.gerente === 'pedir' ? [botaoDePedir(d.rascunho, d.versao), conta, mudar] : [conta, mudar];
     }
     case 'preco':
-      return [...(d.caro && podeMandar(usuario(l)) ? [botao('cotar', 'Escrever a cotação')] : []), botao('abrir', 'Abrir no Regem'), agoraNao];
+      return [...subir, ...(d.caro && podeMandar(usuario(l)) ? [botao('cotar', 'Escrever a cotação')] : []), ...(sobe && d.caro ? [] : [botao('abrir', 'Abrir no Regem')]), agoraNao];
     case 'prato':
-      return [botao('abrir', 'Ver a conta'), agoraNao];
+      return [...subir, botao('abrir', 'Ver a conta'), botaoDeDeixar(a.id), ...(sobe ? [] : [agoraNao])];
     case 'diferenca':
       return [botao('mostrar', 'Ver a mensagem'), botao('falo', 'Eu falo com ele'), agoraNao];
     case 'credito':

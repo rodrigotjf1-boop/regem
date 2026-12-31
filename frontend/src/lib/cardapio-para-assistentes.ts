@@ -28,6 +28,8 @@ type Loja = {
   /** As frases que acompanham os avisos dos pratos: a cautela da loja (mig 454) e a do asterisco (mig 628). */
   fraseDeCautela?: Valor;
   asterisco?: Valor;
+  /** A loja que tirou a bebida alcoólica do cardápio digital diz onde ela está. */
+  bebidaSoNaLoja?: Valor;
 };
 type Horario = { dia?: Valor; abre?: Valor; fecha?: Valor; ativo?: Valor };
 type DiaEspecial = { data?: Valor; dataFim?: Valor; funcionamento?: Valor; abre?: Valor; fecha?: Valor; conjunto?: Valor };
@@ -44,6 +46,8 @@ type Produto = {
   alergenos?: { gluten?: Valor; lactose?: Valor } | null;
   /** O que o cliente lê do prato (mig 628): só na loja que marcou algum aviso. */
   avisos?: { texto?: Valor; aConferir?: Valor; cru?: Valor } | null;
+  /** A bebida alcoólica (mig 666): a idade e o documento, como na página. */
+  bebidaAlcoolica?: { aviso?: Valor } | null;
 };
 export type CardapioPublico = {
   loja?: Loja | null;
@@ -198,7 +202,7 @@ function diasEspeciais(proximos: DiaEspecial[] | null | undefined) {
 /** A descrição e, na loja que marcou algum aviso, o mesmo texto que a página escreve — nunca cortado, com o ponto que os separa. */
 function descricaoDoItem(p: Produto): string {
   const desc = texto(p?.descricao, 300);
-  const avisos = [texto(p?.avisos?.texto, 2000), texto(p?.avisos?.aConferir, 300)].filter(Boolean).join(' ');
+  const avisos = [texto(p?.avisos?.texto, 2000), texto(p?.avisos?.aConferir, 300), texto(p?.bebidaAlcoolica?.aviso, 300)].filter(Boolean).join(' ');
   if (!desc || !avisos) return desc || avisos;
   return `${/[.!?…]$/.test(desc) ? desc : `${desc}.`} ${avisos}`;
 }
@@ -228,11 +232,13 @@ function item(p: Produto) {
   return out;
 }
 
-/** O que vale para todos os avisos dos pratos: os adicionais, a cautela da loja e a frase do asterisco. Sem nenhum aviso, nada. */
+/** O que vale para todos os avisos dos pratos: os adicionais, a cautela da loja, a frase do asterisco e onde está a bebida que saiu. Sem nada, nada. */
 function notaDosAvisos(m: CardapioPublico): string {
-  if (!(m.produtos ?? []).some((p) => texto(p?.avisos?.texto))) return '';
+  const soNaLoja = texto(m.loja?.bebidaSoNaLoja, 300);
+  const bebida = soNaLoja ? `Bebidas alcoólicas. ${soNaLoja}` : '';
+  if (!(m.produtos ?? []).some((p) => texto(p?.avisos?.texto))) return bebida;
   const asterisco = texto(m.loja?.asterisco, 1000);
-  return ['Os avisos valem para o produto como vem; os adicionais podem mudar.', texto(m.loja?.fraseDeCautela, 400), asterisco ? `* ${asterisco}` : ''].filter(Boolean).join(' ');
+  return ['Os avisos valem para o produto como vem; os adicionais podem mudar.', texto(m.loja?.fraseDeCautela, 400), asterisco ? `* ${asterisco}` : '', bebida].filter(Boolean).join(' ');
 }
 
 function cardapio(m: CardapioPublico) {

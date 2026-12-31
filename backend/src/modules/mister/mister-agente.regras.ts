@@ -11,6 +11,7 @@ import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.com
 import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
+import { lojasNosAplicativosLigado } from '../../common/lojas-nos-aplicativos';
 import { ASSUNTOS_AO_CONTADOR, LETRAS_AO_CONTADOR } from '../fiscal-conferencia/fiscal-conferencia.telas';
 import { ASSUNTOS_DO_LINK } from './link-de-conferencia';
 import { fontesParaAIa } from './mister-regra';
@@ -34,7 +35,12 @@ import { ACOES_DA_COZINHA } from './mister-acoes-cozinha';
 import { CAMPOS_DA_COZINHA, definicaoDaCozinha, FERRAMENTA_DA_COZINHA, REGRA_DA_COZINHA } from './mister-cozinha-ferramentas';
 import { ACOES_DO_PACOTE } from './mister-acoes-pacote';
 import { CAMPOS_DO_PACOTE, definicaoDoPacote, FERRAMENTA_DO_PACOTE, REGRA_DO_PACOTE } from './mister-pacote-ferramentas';
+import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
+import { definicaoDaPergunta, definicaoDoLucro, FERRAMENTA_DA_PERGUNTA, FERRAMENTAS_DO_LUCRO, REGRA_DO_LUCRO } from './mister-lucro-ferramentas';
+import { ACOES_DOS_APLICATIVOS } from './mister-acoes-aplicativos';
+import { CAMPOS_DOS_APLICATIVOS, definicaoDosAplicativos, FERRAMENTA_DOS_APLICATIVOS, REGRA_DOS_APLICATIVOS } from './mister-aplicativos-ferramentas';
 import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
+import { definicaoDoQuadro, FERRAMENTA_DO_QUADRO, REGRA_DO_QUADRO } from './quadro/quadro-ferramenta';
 import { CAMPOS_DA_MANUTENCAO, definicaoDaManutencao, definicaoDoOrcamento, FERRAMENTA_DO_ORCAMENTO, REGRA_DA_MANUTENCAO } from './mister-manutencao-ferramentas';
 import { primeiroNome } from './mister.regras';
 import { AREAS } from './mister-areas';
@@ -180,7 +186,7 @@ ${REGRA_DO_LEITOR}- As notas de compra pela SEFAZ (Estoque › Notas de compra),
 - Ajustar o ponto é PROPOR com o PIN, sempre com o motivo: incluir a marcação esquecida (incluir_marcacao com pessoaDoPonto, tipoDaMarcacao, diaDaMarcacao — padrão hoje — e horaDaMarcacao) ou desconsiderar a marcação errada (desconsiderar_marcacao com pessoaDoPonto, diaDaMarcacao e horaDaMarcacao como está no ponto). Nada se apaga (Portaria 671): a inclusão entra como marcação de ajuste e a desconsiderada continua no registro. Abono e atestado ficam na tela (Pessoas › Gerenciamento de ponto).
 - Pagar o acerto de um entregador é PROPOR com o PIN (pagar_entregador com entregadorDoAcerto = o nome): o valor é o do cálculo da tela, nunca um valor dito na conversa; consulte acerto_dos_entregadores antes quando a pessoa perguntar quanto é. Sai como sangria do caixa de entregas, que precisa estar aberto.
 - Lançar uma contagem do estoque é PROPOR com o botão: contar_estoque com contados (cada um com insumo, quantidade e, se a pessoa disser, medida) e listaDeContagem quando houver mais de uma lista em Estoque › Contagem. Só os insumos ditos são contados e ajustados; diga isso. Insumo fora da lista não entra: a lista se muda pela tela.
-${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}${REGRA_DA_SAUDE}${REGRA_DA_FISCALIZACAO}${REGRA_DA_COZINHA}${REGRA_DA_MANUTENCAO}${REGRA_DO_PACOTE}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
+${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}${REGRA_DA_SAUDE}${REGRA_DA_FISCALIZACAO}${REGRA_DA_COZINHA}${REGRA_DA_MANUTENCAO}${REGRA_DO_PACOTE}${REGRA_DO_LUCRO}${REGRA_DOS_APLICATIVOS}${REGRA_DO_QUADRO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
 - Mudar o preço de um produto também é só PROPOR, e pede o PIN: chame propor_acao com mudar_preco, produto, canais e precoNovo (o preço FINAL em reais). O Regem tem dois preços: balcao (o preço no balcão: PDV, comanda e mesa, QR da mesa e totem) e cardapio (o preço no cardápio digital: o cardápio online, o atendente do WhatsApp e a entrega lançada à mão); os outros canais são ifood e 99. "No Regem" sem dizer qual vai como regem: com o cardápio digital em branco, muda o balcão e o cardápio segue junto; com preço próprio no cardápio, o Regem devolve a pergunta — pergunte se é o do balcão, o do cardápio digital ou os dois, e proponha de novo com balcao, cardapio ou os dois. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta SÓ, com precos (um canal e o precoNovo de cada), no lugar de canais e precoNovo: nunca duas propostas do mesmo produto, porque a segunda troca a primeira. Sem o canal ou o preço final, pergunte; se a pessoa disser "aumenta 10%" ou "2 reais a mais", pergunte o preço final, sem fazer a conta. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nunca peça o PIN na conversa.
 - Mudar o horário da SEMANA da loja também é só PROPOR, e pede o PIN: chame propor_acao com mudar_horario, dias (os dias da semana) e abre e fecha em "HH:MM", ou fechado: true. Sem o dia ou a hora, pergunte. Se a pessoa falar de um dia só ("hoje", "amanhã", "neste domingo"), pergunte se é o horário de toda semana; para fechar só hoje ou por um tempo, é a pausa do canal, não o horário. Se a resposta disser que a loja tem horário separado, pergunte se é o de entrega ou o de retirada e passe em horarioDe. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
 ${REGRA_DA_AGENDA}- Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
@@ -257,7 +263,9 @@ O TRABALHO EM ANDAMENTO
 O QUE VOCÊ LEMBRA
 - O bloco "Esta conversa" pode trazer o que foi anotado desta empresa e desta pessoa. Use como contexto (o jeito de falar com ela, os apelidos, o que priorizar), nunca como número: número vem sempre da consulta desta pergunta.
 - Quando a pessoa pedir para lembrar ("lembra que…") ou corrigir o seu jeito ("prefiro sem centavos"), chame lembrar com acao anotar — sobre "mim" se é dela, "empresa" se vale para todos — e diga em uma frase o que anotou ("Anotado ✅ …"). Não anote o que ela não pediu.
-- "O que você sabe de mim?": responda com o que está anotado dela, numa lista curta, e pergunte se quer esquecer alguma. "Esquece …": chame lembrar com acao esquecer e um pedaço do que está anotado. O que é da empresa, só o presidente pede para trocar ou esquecer.
+- Quando ela disser COMO quer ser atendida ("marketing, só no domingo à noite", "de dinheiro me chama na hora só acima de mil", "fala mais curto"), passe também o assunto (e o limite em reais, só se ela disse o valor). Se já houver uma linha daquele assunto dizendo outra coisa, use trocar em vez de anotar. Siga as linhas do bloco ao conversar com ela; elas não autorizam fazer nada sozinho.
+- "O que você sabe de mim?": responda numa lista só, com o que está anotado dela e o que ela disse por assunto, pergunte se quer mudar ou esquecer alguma e diga que tudo está em Mister › Jeito e memória. "Esquece …": chame lembrar com acao esquecer e um pedaço do que está anotado. "Desfaz", logo depois de uma mudança dessas: acao desfazer. O que é da empresa, só o presidente pede para trocar ou esquecer.
+- Quando você perguntou "Faço sempre assim?" ou "Continua assim?" e ela responder por escrito, chame lembrar com acao e_isso ou nao_e. Não faça essas perguntas por conta própria: o Regem as põe no fim da resposta, na hora certa.
 - Se a ferramenta disser que a memória está cheia, diga o que está anotado e peça para esquecer uma — ou junte duas parecidas com acao trocar. Se ela recusar (valor em reais, dado de cliente, senha), diga o motivo em uma frase.
 
 FICA DE OLHO E LEMBRETE
@@ -543,6 +551,11 @@ export type NomeDaFerramenta =
   | 'prazos_das_pessoas'
   // Pacote do contador, fase P5 (só com `PACOTE_DO_CONTADOR=1`): o que Financeiro › Pacote do contador mostra a quem pergunta.
   | typeof FERRAMENTA_DO_PACOTE
+  // Lucro de cada prato, fase LP5 (só com `LUCRO_DO_PRATO=1`): quanto sobra, as taxas, o consumo e o desconto no Pix, como as telas os mostram a quem pergunta,
+  // e a pergunta à operadora do vale, que o Regem mostra e a pessoa manda digitando "enviar" e o número.
+  | (typeof FERRAMENTAS_DO_LUCRO)[number]
+  // A loja certa em todos os aplicativos, fase AP5 (só com `LOJAS_NOS_APLICATIVOS=1`): o que está diferente, os cancelamentos e a bebida, como as telas mostram.
+  | typeof FERRAMENTA_DOS_APLICATIVOS
   // Saúde e segurança do trabalho, fase SS4 (só com `SAUDE_E_SEGURANCA=1`): o que Pessoas › Saúde e segurança mostra a quem pergunta, e a mensagem à clínica.
   | FerramentaDaSaude
   // Quando o fiscal chega, fase QF4 (só com `FISCALIZACAO=1`): a visita, o papel, o prazo e a pasta, como Vencimentos › Fiscalização os mostra a quem pergunta.
@@ -554,6 +567,8 @@ export type NomeDaFerramenta =
   | 'manutencao_da_loja'
   // E o pedido de orçamento, que o Regem mostra e a pessoa manda digitando "enviar" e o número.
   | 'pedir_orcamento_da_manutencao'
+  // PV2a: como está cada área da loja, pelo mesmo quadro de Mister › Para você.
+  | typeof FERRAMENTA_DO_QUADRO
   | 'como_usar_o_regem'
   | 'conversas_anteriores'
   | 'anotar_o_que_falta'
@@ -743,6 +758,8 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   FERRAMENTA_DO_EXAME,
   // M4: escreve o pedido de orçamento e o mostra em outra mensagem; quem manda é a pessoa.
   FERRAMENTA_DO_ORCAMENTO,
+  // LP5: escreve a pergunta à operadora do vale e a mostra em outra mensagem; `lucro_e_taxas` é consulta.
+  FERRAMENTA_DA_PERGUNTA,
 ];
 // F4.2b: cancelar_pedido (de PIN) nasce da pergunta, preso ao pedido que a pessoa disse — não a um aviso.
 export const PROCEDIMENTOS_QUE_A_IA_PROPOE = ['imprimir_teste', 'consultar_nota', 'cancelar_pedido'] as const;
@@ -920,11 +937,11 @@ const CAMPOS_DO_FISCAL = {
   textoAoContador: { type: 'string', description: `Para mandar_ao_contador: SÓ o texto que a pessoa ditou no lugar da mensagem pronta, até ${LETRAS_AO_CONTADOR} letras, sem link; vazio = a mensagem pronta.` },
 };
 /**
- * `propor_acao` com as ações que têm chave própria: as do fiscal, as da conciliação, as do governo, as dos prazos da equipe, as da saúde e segurança, as da fiscalização, as da cozinha e as do pacote do contador. Sem
+ * `propor_acao` com as ações que têm chave própria: as do fiscal, as da conciliação, as do governo, as dos prazos da equipe, as da saúde e segurança, as da fiscalização, as da cozinha, as do pacote do contador e as das lojas nos aplicativos. Sem
  * nenhuma, é letra por letra a de antes delas. O pedido sobre dados e o caso do que sumiu (CD4) vão sempre, e só aqui: no plano não entram, porque cada um tem a mensagem e os botões
  * dele. As da manutenção (M4), igual.
  */
-const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boolean; prazos: boolean; saude: boolean; fiscalizacao: boolean; cozinha: boolean; pacote: boolean }) => ({
+const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boolean; prazos: boolean; saude: boolean; fiscalizacao: boolean; cozinha: boolean; pacote: boolean; aplicativos: boolean }) => ({
   ...CAMPOS_DA_ACAO,
   acao: {
     ...CAMPOS_DA_ACAO.acao,
@@ -940,6 +957,7 @@ const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boo
       ...(com.cozinha ? ACOES_DA_COZINHA : []),
       ...ACOES_DA_MANUTENCAO,
       ...(com.pacote ? ACOES_DO_PACOTE : []),
+      ...(com.aplicativos ? ACOES_DOS_APLICATIVOS : []),
     ],
   },
   ...(com.fiscal ? CAMPOS_DO_FISCAL : {}),
@@ -952,6 +970,7 @@ const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean; governo: boo
   ...(com.cozinha ? CAMPOS_DA_COZINHA : {}),
   ...CAMPOS_DA_MANUTENCAO,
   ...(com.pacote ? CAMPOS_DO_PACOTE : {}),
+  ...(com.aplicativos ? CAMPOS_DOS_APLICATIVOS : {}),
 });
 // O que a pessoa informa tem botão próprio ("Guardar" e "Corrigir"): fica fora do plano, como a imagem. O papel da foto também.
 const {
@@ -1340,6 +1359,10 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   definicaoDaManutencao(LOJA),
   definicaoDoOrcamento(LOJA),
   definicaoDoPacote(LOJA),
+  definicaoDoLucro(LOJA),
+  definicaoDaPergunta(LOJA),
+  definicaoDosAplicativos(LOJA),
+  definicaoDoQuadro(LOJA),
   {
     name: 'como_usar_o_regem',
     description:
@@ -1469,12 +1492,15 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
     // Versão 4, M4b (mig 449; o padrão do Hermes: a ferramenta de memória com adicionar, trocar e tirar).
     name: 'lembrar',
     description:
-      'Não é consulta: ANOTA, TROCA ou ESQUECE o que você deve lembrar nas próximas conversas. Use quando a pessoa pedir ("lembra que…", "esquece…") ou corrigir o seu jeito ("prefiro sem centavos"). "sobre": "mim" (a pessoa desta conversa — só na conversa dela) ou "empresa" (vale para todos da empresa). Uma frase curta (até 300 letras), de contexto ou preferência: nunca valor em reais, dado de cliente, senha, código ou PIN — o Regem recusa e diz o motivo. Para trocar ou esquecer, passe um pedaço do que está anotado ("trecho"). O que é da empresa, só o presidente troca ou esquece.',
+      'Não é consulta: ANOTA, TROCA ou ESQUECE o que você deve lembrar nas próximas conversas. Use quando a pessoa pedir ("lembra que…", "esquece…") ou corrigir o seu jeito ("prefiro sem centavos"). "sobre": "mim" (a pessoa desta conversa — só na conversa dela) ou "empresa" (vale para todos da empresa). Uma frase curta (até 300 letras), de contexto ou preferência: nunca valor em reais, dado de cliente, senha, código ou PIN — o Regem recusa e diz o motivo. Para trocar ou esquecer, passe um pedaço do que está anotado ("trecho"). O que é da empresa, só o presidente troca ou esquece. Quando a frase diz como ESTA pessoa quer ser atendida num assunto da loja (a hora, a quantidade de mensagens, o valor que chama na hora, o jeito de falar, quem decide), passe também o "assunto": aí a frase vai até 160 letras e o valor em reais pode, se ela o disse.',
     input_schema: {
       type: 'object',
       properties: {
-        acao: { type: 'string', enum: ['anotar', 'trocar', 'esquecer'] },
+        acao: { type: 'string', enum: ['anotar', 'trocar', 'esquecer', 'desfazer', 'e_isso', 'nao_e'], description: 'desfazer: volta a última mudança. e_isso e nao_e: a resposta dela à pergunta que você fez sobre o jeito dela.' },
         sobre: { type: 'string', enum: ['mim', 'empresa'] },
+        assunto: { type: 'string', enum: [...AREAS, 'Jeito de falar'], description: 'Só com "mim", quando é como ela quer ser atendida. "Jeito de falar" para o que vale em todos os assuntos.' },
+        oque: { type: 'string', enum: ['hora', 'quantidade', 'limite', 'jeito', 'quem_decide'], description: 'Com assunto: do que a frase fala.' },
+        limite: { type: 'number', description: 'Com assunto: o valor em reais que ela disse. Fora, se não disse.' },
         texto: { type: 'string', description: 'Para anotar ou trocar: a frase como deve ficar (ex.: "Ana prefere os valores sem centavos").' },
         trecho: { type: 'string', description: 'Para trocar ou esquecer: um pedaço do que está anotado.' },
       },
@@ -1885,7 +1911,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
       'Não é consulta: PROPÕE uma ação no Regem (versão 6) que só acontece quando a pessoa toca em "Autorizar", pelo mesmo caminho da tela. informar_saldo, informar_folha e informar_custo_campanha (só o presidente; botões "Guardar" e "Corrigir"): valorInformado, com dataDoSaldo no saldo que não é de hoje e campanha (o cupom) no custo; use só com o valor que a pessoa disse. mudar_preco (vai com o link que pede o PIN, sem botões): produto, canais (balcao = o preço no balcão; cardapio = o preço no cardápio digital; regem = "no Regem" sem dizer qual, que o Regem resolve ou devolve para você perguntar; ifood; 99) e precoNovo, o preço final em reais — ou precos, um par canal e precoNovo, quando cada canal tem um preço (numa proposta só). mudar_horario (também pelo link com PIN): dias da semana e abre e fecha "HH:MM", ou fechado: true; horarioDe só se a loja tiver horário separado. pagar_conta (também pelo link com PIN; só registra a baixa, não paga no banco): conta, formaDePagamento e, se dito, pagoEm, valorPago e venceEm. movimentar_estoque: item, tipo (entrada ou saida com quantidade; ajuste com saldoContado) e medidaDita. criar_imagem (botões "Gerar" e "Mudar"): pedidoDaImagem completo e proporcao; número da loja só se consultado nesta pergunta (ou dito pela pessoa), escrito como deve aparecer; nunca dado de cliente. pausar_canal: canais (cardapio, ifood, 99), motivo e o tempo — minutos (cardápio e iFood: 15, 30 ou 60; 99: 10, 20 ou 30) ou ate "HH:MM" (cardápio e iFood) ou fimDoDia (99). reabrir_canal: canais. aceitar_pedido, pedido_pronto e despachar_pedido: numero do pedido como a pessoa disse. concluir_tarefa: tarefa (o título de uma tarefa de HOJE) e estado (feita, parcial ou nao_feita — esta pede a justificativa). pausar_produto e reativar_produto: produto (o nome no cardápio) e, se a pessoa disser, canais (regem = balcão e cardápio digital, ifood, 99); sem canal, todos em que o produto está. criar_tarefa: titulo, funcao (quem faz, como no cadastro das funções — obrigatória), e, se a pessoa disser, horario "HH:MM" e responsavel (o nome). Devolve o "oQueVouFazer"; os botões vão junto da sua resposta.',
     input_schema: {
       type: 'object',
-      properties: camposDaAcao({ fiscal: true, conciliacao: true, governo: true, prazos: true, saude: true, fiscalizacao: true, cozinha: true, pacote: true }),
+      properties: camposDaAcao({ fiscal: true, conciliacao: true, governo: true, prazos: true, saude: true, fiscalizacao: true, cozinha: true, pacote: true, aplicativos: true }),
       required: ['acao'],
       additionalProperties: false,
     },
@@ -1950,6 +1976,8 @@ const REGRAS_COM_CHAVE: readonly { regra: string; ligada: () => boolean }[] = [
   { regra: REGRA_DAS_COMPRAS, ligada: () => comprasProntasLigada() },
   { regra: REGRA_DA_COZINHA, ligada: () => segurancaDosAlimentosDisponivel() },
   { regra: REGRA_DO_PACOTE, ligada: () => pacoteDisponivel() },
+  { regra: REGRA_DO_LUCRO, ligada: () => lucroDoPratoLigado() },
+  { regra: REGRA_DOS_APLICATIVOS, ligada: () => lojasNosAplicativosLigado() },
 ];
 /** As instruções numa conversa de verdade: a regra que tem chave só vai com ela ligada. A avaliação recebe todas. */
 export const instrucoesDaConversa = (texto: string = INSTRUCOES_DO_MISTER): string =>
@@ -1964,9 +1992,10 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
   const comFiscalizacao = fiscalizacaoLigada();
   const comCozinha = segurancaDosAlimentosDisponivel();
   const comPacote = pacoteDisponivel();
-  const campos = camposDaAcao({ fiscal: comFiscal, conciliacao: comConciliacao, governo: comGoverno, prazos: comPrazos, saude: comSaude, fiscalizacao: comFiscalizacao, cozinha: comCozinha, pacote: comPacote });
+  const comAplicativos = lojasNosAplicativosLigado();
+  const campos = camposDaAcao({ fiscal: comFiscal, conciliacao: comConciliacao, governo: comGoverno, prazos: comPrazos, saude: comSaude, fiscalizacao: comFiscalizacao, cozinha: comCozinha, pacote: comPacote, aplicativos: comAplicativos });
   const todas =
-    comFiscal && comConciliacao && comGoverno && comPrazos && comSaude && comFiscalizacao && comCozinha && comPacote
+    comFiscal && comConciliacao && comGoverno && comPrazos && comSaude && comFiscalizacao && comCozinha && comPacote && comAplicativos
       ? FERRAMENTAS
       : FERRAMENTAS.map((f) => (f.name === 'propor_acao' ? { ...f, input_schema: { ...f.input_schema, properties: campos } } : f));
   const fora = [
@@ -1979,6 +2008,8 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
     ...(comFiscalizacao ? [] : [FERRAMENTA_DA_FISCALIZACAO]),
     ...(comCozinha ? [] : [FERRAMENTA_DA_COZINHA]),
     ...(comPacote ? [] : [FERRAMENTA_DO_PACOTE]),
+    ...(lucroDoPratoLigado() ? [] : FERRAMENTAS_DO_LUCRO),
+    ...(comAplicativos ? [] : [FERRAMENTA_DOS_APLICATIVOS]),
     ...(noticiasNoMister() ? [] : ['noticias_do_ramo']),
     ...(marketingNoMister() ? [] : ['marketing_da_loja']),
     ...(linksNoMister() ? [] : [FERRAMENTA_DE_ABRIR]),

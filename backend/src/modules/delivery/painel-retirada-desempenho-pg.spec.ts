@@ -292,10 +292,11 @@ descrever('quadro do Delivery e hub de Retirada — desempenho (Postgres real)',
     expect(hubAntigo).toHaveLength(22 + 4);
     const hub: any = await delivery.listarRetirada(t, l);
     // A senha da venda (24/12/2026), a espera do cliente e a marca de quem não busca (mig 629) são acréscimos do hub, como a
-    // chegada e o grupo do canal. Neste cenário ninguém espera nem deixou pedido: as duas vêm vazias.
-    expect(hub.pedidos.every((p: any) => p.espera === null && p.naoBusca === null)).toBe(true);
+    // chegada e o grupo do canal. Neste cenário ninguém espera nem deixou pedido: as duas vêm vazias. O aviso de "pronto para
+    // retirar" (31/12/2026) também é acréscimo, e ninguém foi avisado.
+    expect(hub.pedidos.every((p: any) => p.espera === null && p.naoBusca === null && p.avisoDoPronto === null)).toBe(true);
     expect(
-      hub.pedidos.map(({ chegada, grupoCanal, codigoRetirada, retiradaTipo, senha, senhaPrefixo, espera, naoBusca, ...resto }: any) => resto),
+      hub.pedidos.map(({ chegada, grupoCanal, codigoRetirada, retiradaTipo, senha, senhaPrefixo, espera, avisoDoPronto, naoBusca, ...resto }: any) => resto),
     ).toEqual(hubAntigo.map(({ retiradaTipo, ...resto }) => resto));
     // O painel antigo: os 200 e o filtro da retirada em memória (a entrega com horário continua no painel).
     const painelAntigo = todos.filter((r) => r.tipo !== 'retirada');

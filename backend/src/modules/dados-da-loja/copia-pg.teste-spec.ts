@@ -524,8 +524,10 @@ export function provaDaCopia(url: () => string): void {
           'Número da comunicação: 2027.0202.0091, de 02/02/2027.', 'Loja Centro. Sem atendimento. A loja não sabe se estava com o equipamento de proteção. A loja ainda não tem o número da comunicação.',
           'O que o médico escreveu não está aqui: o Regem não guarda.',
         ]) expect(texto).toContain(semEspacos(x));
+        // "No cadastro desde" é o dia em que o teste roda, e ele pode ser um destes.
+        const semODiaDeHoje = texto.replace(/Nocadastrodesde\d{2}\/\d{2}\/\d{4}/, '');
         for (const x of ['16/02/2027', '27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia', '27/10/2026', 'Testemunha', 'A luva estava longe', 'engano', '20/03/2027']) {
-          expect(texto).not.toContain(semEspacos(x));
+          expect(semODiaDeHoje).not.toContain(semEspacos(x));
         }
         expect((await l.pedido(p.id)).resultado.equipe).toMatchObject(conta);
       });

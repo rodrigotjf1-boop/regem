@@ -45,6 +45,7 @@ import {
   prepararResposta,
   pedidoDoChatParaAIa,
   resumoDoCliente,
+  linkDeOutroLugar,
   temLinkInventado,
   trocarLinkInventado,
   separarAgoraDasInstrucoes,
@@ -566,6 +567,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // não sabia a situação e passava à equipe o "já saiu?".
     const daConversa = [
       situacaoDeAgora,
+      // AP4: na loja que tirou a bebida da internet, a regra dela vai fora do trecho em cache (só existe depois de 17/03/2027).
+      typeof contexto?.bebidaAlcoolica === 'string' ? contexto.bebidaAlcoolica : '',
       sistemaDaConversa({
         nome: veu ? veu.nome : msg?.nome,
         veioDeAudio,
@@ -771,16 +774,24 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const esqueceuAsImagens = !falha && noWhatsapp && !separarCardapio(semEco).cardapio && anunciaOCardapioEmImagem(semEco);
     if (esqueceuAsImagens) semEco = `${semEco}\nCARDAPIO: imagem`;
     const vaoAsImagens = separarCardapio(semEco).cardapio;
-    if (!falha && !linkDaVez && !linkDaLoja && !vaoAsImagens && noWhatsapp && anunciaLinkDoCardapioSemEndereco(semEco, linkDeAcompanharDaVez, daLojaEnsinados)) {
+    const buscarOLinkDoCliente = async () => {
+      if (linkDaVez || linkDaLoja || !noWhatsapp) return;
       const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
       if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
+    };
+    if (!falha && !vaoAsImagens && anunciaLinkDoCardapioSemEndereco(semEco, linkDeAcompanharDaVez, daLojaEnsinados)) await buscarOLinkDoCliente();
+    // O link que a loja ensinou para outro assunto, mandado como se fosse o cardápio (ERR-2133): vai o do cliente no lugar. Sem o certo,
+    // fica como a IA escreveu — o anúncio sem link nenhum é pior.
+    const deOutroLugar = falha ? null : linkDeOutroLugar(semEco, daLojaEnsinados, [perguntaDaVez, escolhida, vezes[vezes.length - 1]?.pergunta, vezes[vezes.length - 1]?.resposta]);
+    if (deOutroLugar) {
+      await buscarOLinkDoCliente();
+      const certo = linkDaVez ?? linkDaLoja;
+      this.logger.warn(`a resposta mandava o link ensinado de outro lugar como se fosse o cardápio: ${certo ? 'foi trocado pelo do cardápio' : 'ficou (sem o link do cardápio agora)'}`);
+      if (certo) semEco = semEco.split(deOutroLugar).join(certo);
     }
     // O link do nosso site que ninguém devolveu: vai o do cliente (buscado agora, se preciso) no lugar.
     if (!falha && temLinkInventado(semEco, linksDoRegem)) {
-      if (!linkDaVez && !linkDaLoja && noWhatsapp) {
-        const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
-        if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
-      }
+      await buscarOLinkDoCliente();
       this.logger.warn(`a resposta trazia um link do nosso site que o Regem não devolveu: ${linkDaVez ?? linkDaLoja ? 'foi trocado pelo do cardápio' : 'saiu'}`);
       semEco = trocarLinkInventado(semEco, linksDoRegem, linkDaVez ?? linkDaLoja);
     }

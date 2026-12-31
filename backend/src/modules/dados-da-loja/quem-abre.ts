@@ -6,7 +6,7 @@ import { Permissoes, podeAcessar } from '../../auth/permissoes';
 export type Assunto = 'clientes' | 'conversas' | 'equipe' | 'candidatos' | 'notas' | 'fotos' | 'negocio';
 const ABRE: Record<Assunto, readonly (keyof Permissoes)[]> = {
   clientes: ['delivery', 'pedidos', 'pdv'],
-  conversas: ['bot', 'pedidos'],
+  conversas: ['bot', 'delivery', 'pedidos'],
   equipe: ['cadastros', 'ponto_gerencial', 'admissoes'],
   candidatos: ['candidatos'],
   notas: ['fiscal'],

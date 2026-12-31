@@ -18,6 +18,7 @@ import { APPS_DE_ENTREGA, type AppDeEntrega } from '../perceber';
 // |                                   |                                         | imagemRef?   | a foto que acabou de subir; sem ela, a do produto |
 // |                                   |                                         | quadrada?    | a cópia quadrada para o iFood, em data-URI        |
 // | POST /de-proposito                | "É de propósito?" e "Deixar pausado"    | ids, prazo   | hoje, 30dias ou sempre                            |
+// | POST /pedir                       | "Pedir ao presidente", do gerente       | ids          | 1 a 4, da mesma linha                             |
 // | POST /voltar-a-avisar             | "Voltar a avisar"                       | ids          | 1 a 4, da mesma linha                             |
 // | POST /hoje-nao-abre               | "A loja não abre hoje?"                 | id, quando   | hoje, ate_eu_dizer ou nunca                       |
 // |                                   |                                         | pin?         | só em "nunca", que muda o horário da loja         |
@@ -149,6 +150,9 @@ export class ReabrirLojaDto {
 export const LIMITES_DO_PRECO = [0, 100, 200] as const;
 /** Zero é "Não avisar": um ajuste que chega vazio é um que não mudou (V16). */
 export const VENDAS_DA_FOTO = [30, 60, 0] as const;
+/** Os cancelamentos para contestar: de que valor em diante avisar, e quantos dias antes do prazo. */
+export const CONTESTAR_DE = [0, 3000, 5000] as const;
+export const CONTESTAR_LEMBRAR = [1, 2, 3] as const;
 const LIGADO = (campo: string) => ({ message: `${campo}: ligado ou desligado.` });
 
 export class AjustesDosAplicativosDto {
@@ -175,4 +179,16 @@ export class AjustesDosAplicativosDto {
   @IsOptional()
   @IsIn(lista(VENDAS_DA_FOTO), { message: 'fotoVende: 30, 60 ou 0, que é não avisar.' })
   fotoVende?: (typeof VENDAS_DA_FOTO)[number];
+
+  @IsOptional()
+  @IsIn(lista(CONTESTAR_DE), { message: 'contestarDe: 0, 3000 ou 5000 centavos.' })
+  contestarDe?: (typeof CONTESTAR_DE)[number];
+
+  @IsOptional()
+  @IsIn(lista(CONTESTAR_LEMBRAR), { message: 'contestarLembrar: 1, 2 ou 3 dias antes do prazo.' })
+  contestarLembrar?: (typeof CONTESTAR_LEMBRAR)[number];
+
+  @IsOptional()
+  @IsBoolean(LIGADO('contestarAcordo'))
+  contestarAcordo?: boolean;
 }

@@ -121,6 +121,9 @@ export function montagemDoPreparo(preparo: Preparo): Montagem | null {
       return { tipo: 'retirada', itens: ['x-bacon', 'coca'], forma: 'Dinheiro', troco: 100 };
     case 'pedido_agendado':
       return { tipo: 'retirada', itens: ['x-bacon'], forma: 'Dinheiro', troco: 50 };
+    // C25: R$ 28,90 — só ela tem o cachorro-quente com a batata, para os detalhes apontarem um pedido só.
+    case 'pedido_sem_o_numero':
+      return { tipo: 'retirada', itens: ['cachorro', 'batata'], forma: 'Cartão', troco: null };
     default:
       // Na cozinha, pronto, na rua, atrasado e entregue: o pedido de entrega em dinheiro com troco para R$ 100 (C10 e C14 mudam isso).
       return { tipo: 'entrega', itens: ['x-bacon', 'coca'], forma: 'Dinheiro', troco: 100 };
@@ -262,13 +265,15 @@ export async function prepararSituacao(
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
   const { itens, taxa, total } = totalDaMontagem(m);
   // C21: o pedido é de OUTRA pessoa, feito do celular dela — o cliente da conversa só sabe o número e o nome.
-  const deOutroTelefone = preparo === 'pedido_de_outro_telefone';
+  const deOutraPessoa = preparo === 'pedido_de_outro_telefone';
+  // C25: o pedido é do próprio cliente, com outro telefone de contato.
+  const deOutroTelefone = deOutraPessoa || preparo === 'pedido_sem_o_numero';
   const ped: any = await portas.delivery.ingest(
     t,
     LOJA_DE_AVALIACAO.unidadeId,
     'cardapio',
     {
-      cliente: deOutroTelefone ? NOME_DO_PEDIDO_DE_OUTRO_TELEFONE : nome,
+      cliente: deOutraPessoa ? NOME_DO_PEDIDO_DE_OUTRO_TELEFONE : nome,
       // como o pedido grava (sem o 55); a conversa chega com o 55
       clienteTelefone: (deOutroTelefone ? telefoneDeOutraPessoa(telefone) : telefone).replace(/^55/, ''),
       tipo: m.tipo,

@@ -364,6 +364,37 @@ descrever('arrumar nos aplicativos (Postgres, aplicativos falsos)', () => {
       expect(await b.q('select 1 from aplicativo_pin where tenant_id = $1', [casa.t])).toEqual([]);
     });
 
+    it('"pedir ao presidente" é do gerente: só com quem receba, uma vez só, e nada muda no aplicativo', async () => {
+      const pedir = (u: AuthUser = gil, hhmm = '11:12') => p.escolhas.pedir(u, loja, { ids: [id] }, as(hhmm));
+      const gaveta = async (u: AuthUser) => (await linha('preco', u, '11:14')).gaveta;
+      expect((await gaveta(gil)).botoes).toEqual([]);
+      expect(await recusado(pedir())).toMatchObject({ status: 409, code: 'PRESIDENTE_NAO_RECEBE', message: 'O presidente não recebe este aviso pelo Mister agora. Fale com ele.' });
+      b.falsos.presidenteRecebe = true;
+      expect((await gaveta(gil)).botoes).toEqual([{ acao: 'pedir', rotulo: 'Pedir ao presidente', principal: true }]);
+      expect((await gaveta(ana)).botoes.map((x) => x.acao)).toEqual(['acertar_preco', 'de_proposito']);
+      expect(await recusado(pedir(ana))).toMatchObject({ status: 409, code: 'VOCE_ACERTA' });
+
+      b.falsos.chamadas = [];
+      const juntos = await Promise.all([pedir(), pedir()]);
+      expect(juntos.map((r) => r.resultado.frase).sort()).toEqual(['O pedido já está com o presidente.', 'Pedido feito. O presidente recebe pelo Mister, com a prévia.']);
+      expect(semSorteio(juntos[0])).not.toMatch(/R\$|4490|4690/);
+      expect([await gaveta(gil), await gaveta(ana)].map((g) => g.partes[0].pares!.at(-1))).toEqual([['Quem pediu', 'Você, às 11:12'], ['Quem pediu', 'Gil, às 11:12']]);
+      expect((await gaveta(gil)).botoes).toEqual([]);
+      expect([b.falsos.chamadas, (await b.trilha(casa.t, 'pediu_ao_presidente')).length, await fila('preco_item')]).toEqual([[], 1, ['99food:feito', 'ifood:feito']]);
+
+      // Sem resposta por uma semana, dá para pedir de novo; de manhã cedo, a frase diz a hora em que ele recebe.
+      await b.q(`update aplicativo_achado set pedido_em = pedido_em - interval '8 days' where id = $1`, [id]);
+      expect((await gaveta(gil)).botoes.map((x) => x.acao)).toEqual(['pedir']);
+      expect((await pedir(gil, '08:30')).resultado.frase).toBe('Pedido feito. O presidente recebe pelo Mister a partir das 9h, com a prévia.');
+      // Calado e aberto de novo, começa sem pedido.
+      await p.escolhas.deProposito(ana, loja, { ids: [id], prazo: 'sempre' }, as('11:15'));
+      await p.escolhas.voltarAAvisar(ana, loja, { ids: [id] }, as('11:16'));
+      expect(await casa.achado('preco', '99food')).toMatchObject({ situacao: 'aberto', pedido_em: null, pedido_por: null, pedido_por_nome: null });
+      b.falsos.aberta.ifood = false;
+      await olhar('11:17');
+      expect(await recusado(p.escolhas.pedir(gil, loja, { ids: [(await linha('loja_fechada', gil, '11:18')).id] }, as('11:18')))).toMatchObject({ status: 400, code: 'NAO_SE_ARRUMA_AQUI' });
+    });
+
     it('"é de propósito" por 30 dias ou sempre, só do presidente; "voltar a avisar" traz de novo', async () => {
       expect((await recusado(p.escolhas.deProposito(gil, loja, { ids: [id], prazo: 'sempre' }, as('11:12')))).status).toBe(403);
       expect(await recusado(p.escolhas.deProposito(ana, loja, { ids: [id], prazo: 'hoje' }, as('11:12')))).toMatchObject({ status: 400, code: 'PRAZO_ERRADO' });
@@ -559,7 +590,7 @@ descrever('arrumar nos aplicativos (Postgres, aplicativos falsos)', () => {
 
   describe('os ajustes', () => {
     it('os de fábrica; cada um que muda vale na volta seguinte, e o que é igual não vai à trilha', async () => {
-      const deFabrica = { lojaFechada: true, semEstoque: true, voltou: true, limitePreco: 0, horario: true, fotoVende: 30 };
+      const deFabrica = { lojaFechada: true, semEstoque: true, voltou: true, limitePreco: 0, horario: true, fotoVende: 30, contestarDe: 0, contestarLembrar: 1, contestarAcordo: true };
       expect(await p.ajustes.ler(ana)).toEqual({ valores: deFabrica, deFabrica });
       await cadastrar({ nome: 'Suco', codigo: '20', ifood: 9 }, { nome: 'Lanche', codigo: '30', ifood: 42 }, { nome: 'Pizza', codigo: '40', ifood: 50 });
       b.falsos.cardapio.ifood = { 20: { preco: 9, pausado: true }, 30: { preco: 41.5 }, 40: { preco: 45 } };
@@ -582,7 +613,7 @@ descrever('arrumar nos aplicativos (Postgres, aplicativos falsos)', () => {
     it('são do presidente, e o valor de fora do que a tela oferece não entra', async () => {
       expect(await recusado(p.ajustes.ler(gil))).toMatchObject({ status: 403, code: 'SO_PRESIDENTE' });
       expect(await recusado(p.ajustes.salvar(gil, { voltou: false }))).toMatchObject({ status: 403, code: 'SO_PRESIDENTE' });
-      for (const corpo of [{}, { voltou: 'false' }, { limitePreco: 50 }, { limitePreco: '100' }, { fotoVende: null }, { fotoVende: 45 }, { avisarNaHora: true }, null])
+      for (const corpo of [{}, { voltou: 'false' }, { limitePreco: 50 }, { limitePreco: '100' }, { fotoVende: null }, { fotoVende: 45 }, { contestarDe: 1000 }, { contestarLembrar: 0 }, { contestarAcordo: 1 }, { avisarNaHora: true }, null])
         expect([corpo, (await recusado(p.ajustes.salvar(ana, corpo))).status]).toEqual([corpo, 400]);
       expect(await b.q('select 1 from aplicativo_ajuste where tenant_id = $1', [casa.t])).toEqual([]);
     });

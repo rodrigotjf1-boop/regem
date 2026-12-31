@@ -16,7 +16,9 @@ import { lerEnviosDaLoja, lerRelogio, lerUso, vendasGuardadas, type Relogio } fr
 import { LeituraDosAplicativosService } from './leitura-dos-aplicativos.service';
 import { lerLeituras, lojaNoApp, type Leituras } from './leituras-guardadas';
 import { aberturaAgora, APPS_DE_ENTREGA, DIAS_ANTES_DO_FERIADO, ESPERA_DA_ABERTURA_MIN, TV_CALADA_HORAS, type Ajuste, type AppDeEntrega } from './perceber';
-import { montarQuadro, type LeituraNoQuadro, type LojaNoQuadro, type NoLugar, type PausaNoQuadro, type Quadro, type SemLeitura } from './quadro';
+import { DIAS_DO_PEDIDO, O_QUE_SE_PEDE } from './linha-do-achado';
+import { PresidenteRecebeService } from './presidente-recebe.service';
+import { montarQuadro, type Entrada, type LeituraNoQuadro, type LojaNoQuadro, type NoLugar, type PausaNoQuadro, type Quadro, type SemLeitura } from './quadro';
 
 const MIN = 60_000;
 /** Quantas lojas se olham ao mesmo tempo quando a pessoa abre a tela. */
@@ -43,6 +45,7 @@ export class QuadroService {
     private readonly leitura: LeituraDosAplicativosService,
     private readonly conferencia: ConferenciaService,
     private readonly pausa: PausaDoCanalService,
+    private readonly doPresidente: PresidenteRecebeService,
   ) {}
 
   async ler(u: AuthUser, unidade: string | null, agora = new Date()): Promise<Quadro> {
@@ -80,6 +83,11 @@ export class QuadroService {
   }
 
   async montar(u: AuthUser, unidade: string | null, agora = new Date()): Promise<Quadro> {
+    return montarQuadro(await this.guardado(u, unidade, agora));
+  }
+
+  /** O que está guardado das lojas que a pessoa vê, antes de virar tela. O Mister lê daqui: a frase dele e a da tela saem da mesma conta. */
+  async guardado(u: AuthUser, unidade: string | null, agora = new Date()): Promise<Entrada> {
     const t = u.tenantId;
     const presidente = ehPresidente(u);
     const lojas = await exigirLojas(this.db, u, unidade);
@@ -91,7 +99,11 @@ export class QuadroService {
     await emGrupos(lojas, async (l) => void das.set(l.id, await this.umaLoja(t, l, leituras(l.id), ajuste, agora)));
     const lidas = lojas.map((l) => das.get(l.id)!);
     const quem = new Map(vivos.map((a) => [a.id, a.quemDisse]));
-    return montarQuadro({
+    const pedidos = new Map(
+      vivos.filter((a) => a.pedidoEm && agora.getTime() - Date.parse(a.pedidoEm) < DIAS_DO_PEDIDO * 24 * 60 * MIN).map((a) => [a.id, { ...a.quemPediu, em: a.pedidoEm! }]),
+    );
+    const chegaAoPresidente = presidente ? new Set<string>() : await this.ondeDaParaPedir(t, vivos);
+    return {
       lojas: lidas.map((d) => d.noQuadro),
       achados: vivos,
       leituras: lidas.flatMap((d) => d.leituras),
@@ -103,9 +115,17 @@ export class QuadroService {
         andamento: (g) => andamentoDaLinha((g as readonly Vivo[]).filter(estaVivo), das.get(g[0].lojaId)!.envios, !presidente),
         quemDisse: (id) => quem.get(id) ?? null,
         temFoto: (id) => comFoto.has(id),
+        pedido: { pode: (lojaId) => chegaAoPresidente.has(lojaId), de: (id) => pedidos.get(id) ?? null },
         proximaAbertura: (lojaId, dia) => proximaAbertura(das.get(lojaId)?.relogio, dia),
       },
-    });
+    };
+  }
+
+  /** As lojas em que o "Pedir ao presidente" chega a alguém: sem ninguém para receber, a tela não o oferece. */
+  private async ondeDaParaPedir(tenantId: string, vivos: readonly Vivo[]): Promise<Set<string>> {
+    const lojas = [...new Set(vivos.filter((a) => a.situacao === 'aberto' && O_QUE_SE_PEDE.includes(a.assunto)).map((a) => a.lojaId))];
+    const sim = await Promise.all(lojas.map((l) => this.doPresidente.recebe(tenantId, l, 'aplicativo_diferenca')));
+    return new Set(lojas.filter((_, i) => sim[i]));
   }
 
   private async comFoto(tenantId: string, vivos: readonly Vivo[]): Promise<Set<string>> {
@@ -164,7 +184,7 @@ export class QuadroService {
     }
     return {
       noQuadro: {
-        id: loja.id, nome: loja.nome, naHora: relogio.semana.length ? !!aberta : null, semConferir: !ajuste.lojaFechada, abriuAgora: aberta && aberta.ha < ESPERA_DA_ABERTURA_MIN + 1 ? aberta.abre : null,
+        id: loja.id, nome: loja.nome, fuso: loja.fuso, naHora: relogio.semana.length ? !!aberta : null, semConferir: !ajuste.lojaFechada, abriuAgora: aberta && aberta.ha < ESPERA_DA_ABERTURA_MIN + 1 ? aberta.abre : null,
         lugares, ligados: APLICATIVOS.filter((a) => ligados[a] !== false),
       },
       relogio, leituras, semLeitura, envios, vendas: vendasGuardadas(l.de('regem', 'vendas').dados), na99: ligados['99food'] === true,

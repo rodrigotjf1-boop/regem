@@ -1,14 +1,15 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
-import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
+import { dataNoFuso, somarDias } from '../../common/data';
 import { aberturaDeAgora, especiaisDoTipo } from '../../common/horario-da-data';
 import { ehServidorLocal } from '../../common/modo';
 import { lerDiasEspeciais } from '../cardapio/dias-especiais';
 import { FalhaDaIa, IaEmpresaService, PedidoDeIa } from '../ia/ia-empresa.service';
-import { MODELO_MAIS_CARO, MotivoDaFalha, custoEstimadoUsd, usoDaSoma } from '../ia/ia.regras';
+import { gastoDeHojeUsd } from '../ia/gasto-do-recurso';
+import { MODELO_MAIS_CARO, MotivoDaFalha, custoEstimadoUsd } from '../ia/ia.regras';
 import { AREAS, Area, areaDoAviso, areaDoProcedimento, ehArea } from './mister-areas';
 import {
   ComparacaoDaDecisao,
@@ -45,10 +46,14 @@ import { ehAvisoDaCozinha } from './mister-avisos-cozinha';
 import { ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoPacote } from './mister-avisos-pacote';
+import { ehAvisoDasTaxas } from './mister-avisos-taxas';
+import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
 import { ehAvisoDaSaude, prazoDoAvisoDaSaude } from './mister-avisos-saude';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { AVISOS_OBRIGATORIOS } from './mister-travas';
+import { linhaNaConversa } from './perfil/perfil.regras';
+import { MisterPerfilService } from './perfil/perfil.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -118,6 +123,7 @@ export class MisterDecisaoService {
     private readonly memoria: MisterMemoriaService,
     private readonly preferencia: MisterPreferenciaService,
     private readonly ferramentas: MisterFerramentasService,
+    @Optional() private readonly perfil?: MisterPerfilService,
   ) {}
 
   // ONDE RODA: só na nuvem.
@@ -142,7 +148,7 @@ export class MisterDecisaoService {
     for (const l of pegas) porEmpresa.set(l.tenantId, [...(porEmpresa.get(l.tenantId) ?? []), l]);
     let gravadas = 0;
     for (const [tenantId, doTenant] of porEmpresa) {
-      const conta = { gasto: await this.gastoDeHoje(tenantId) };
+      const conta = { gasto: await gastoDeHojeUsd(this.db, tenantId, RECURSO_DA_DECISAO) };
       const porPessoa = new Map<string, LinhaPega[]>();
       for (const l of doTenant) porPessoa.set(l.colaboradorId, [...(porPessoa.get(l.colaboradorId) ?? []), l]);
       const leituras = new Map<string, LeituraUm>();
@@ -289,7 +295,8 @@ export class MisterDecisaoService {
         // só o título e o dia: o saldo do banco não vai a ela sem alguém perguntar. Do pacote do contador (P5), igual: o resto traz a venda do mês e o que o
         // escritório escreveu.
         const daSaude = ehAvisoDaSaude(a.tipo);
-        const doPacote = ehAvisoDoPacote(a.tipo);
+        // As taxas, o vale e o consumo (LP5), igual: o resto é o que a loja paga, e a operadora.
+        const doPacote = ehAvisoDoPacote(a.tipo) || ehAvisoDasTaxas(a.tipo) || ehAvisoDosAplicativos(a.tipo);
         const soOTitulo = doPacote || ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || ehAvisoDoCaixa(a.tipo) || daSaude;
         const prazo = daSaude ? prazoDoAvisoDaSaude({ tipo: a.tipo, dados: { dia: a.oDia } }) : doPacote ? a.oDia : soOTitulo ? a.oPrazo : a.prazo;
         saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) || ehAvisoDaCozinha(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });
@@ -349,8 +356,9 @@ export class MisterDecisaoService {
   }
 
   private async quadroDaPessoa(e: EscopoDoMister, ate: Date, fila: readonly LinhaPega[]): Promise<{ quadro: QuadroDaPessoa; falas: Map<string, string> }> {
-    const [memoria, ordens, numeros, ultimas, janela] = await Promise.all([
+    const [memoria, perfil, ordens, numeros, ultimas, janela] = await Promise.all([
       this.memoria.paraAConversa(e.tenantId, e.colaboradorId),
+      this.perfil?.ativas(e) ?? [],
       this.preferencia.ordens(e),
       this.numeros(e, ate),
       this.ultimas(e, ate, fila),
@@ -359,7 +367,11 @@ export class MisterDecisaoService {
          where tenant_id = ${e.tenantId}::uuid and colaborador_id = ${e.colaboradorId}::uuid and ligado_em is not null`),
     ]);
     // Só o que a pessoa já tinha dito na hora do aviso: a fala de depois ("para de me mandar isso") tornaria a decisão adivinhação.
-    const disse = memoria.pessoa.filter((m) => new Date(m.criadoEm).getTime() <= ate.getTime());
+    // O que ela disse por assunto (PV2b) vem na frente do que anotou solto; o que o Mister só percebeu, sem o "É isso", não entra.
+    const disse = [
+      ...perfil.map((l) => ({ id: `perfil:${l.id}`, texto: linhaNaConversa(l), criadoEm: l.desde })),
+      ...memoria.pessoa.map((m) => ({ id: `memoria:${m.id}`, texto: m.texto, criadoEm: m.criadoEm })),
+    ].filter((m) => new Date(m.criadoEm).getTime() <= ate.getTime());
     const falas = new Map(disse.map((m, i) => [`p${i + 1}`, m.id]));
     return {
       falas,
@@ -443,7 +455,7 @@ export class MisterDecisaoService {
         destino: d?.destino ?? null,
         quer: d?.quer ?? null,
         motivo: d?.motivo || null,
-        pesou: fala ? `memoria:${fala}` : (d?.pesou ?? null),
+        pesou: fala ?? d?.pesou ?? null,
       };
     });
     return linhas(
@@ -479,19 +491,6 @@ export class MisterDecisaoService {
     }
   }
 
-  /** O que a decisão já gastou hoje nesta empresa, do medidor. Sem conseguir ler, não gasta. */
-  private async gastoDeHoje(tenantId: string): Promise<number> {
-    return linhas(
-      await this.db.execute(sql`
-        select modelo, sum(tokens_entrada)::float8 as entrada, sum(tokens_cache_escrita)::float8 as "cacheEscrita",
-               sum(tokens_cache_escrita_1h)::float8 as "cacheEscrita1h", sum(tokens_cache_leitura)::float8 as "cacheLeitura", sum(tokens_saida)::float8 as saida
-          from ia_uso_dia where tenant_id = ${tenantId}::uuid and dia = ${hojeISO()}::date and recurso = ${RECURSO_DA_DECISAO} group by modelo`),
-    ).reduce((s, l) => {
-      const uso = usoDaSoma(l);
-      return s + (custoEstimadoUsd(String(l.modelo), uso) ?? custoEstimadoUsd(MODELO_MAIS_CARO, uso) ?? 0);
-    }, 0);
-  }
-
   // ───────────────────────────── a tela ─────────────────────────────
 
   /**
@@ -524,8 +523,10 @@ export class MisterDecisaoService {
     const lidas = linhas(
       await this.db.execute(sql`
         select x.id::text as id, ${iso('x.em')} as em, x.assunto, x.destino, x.motivo, x.pesou, x.importa, x.falha, a.titulo,
-               (select m.texto from mister_memoria m where x.pesou like 'memoria:%' and m.id::text = substr(x.pesou, 9)
-                   and m.tenant_id = x.tenant_id and m.colaborador_id = x.colaborador_id) as fala,
+               coalesce((select m.texto from mister_memoria m where x.pesou like 'memoria:%' and m.id::text = substr(x.pesou, 9)
+                            and m.tenant_id = x.tenant_id and m.colaborador_id = x.colaborador_id),
+                        (select l.assunto || ': ' || l.ordem from mister_perfil_linha l where x.pesou like 'perfil:%' and l.id::text = substr(x.pesou, 8)
+                            and l.situacao = 'ativa' and l.tenant_id = x.tenant_id and l.colaborador_id = x.colaborador_id)) as fala,
                (select coalesce(json_agg(distinct s.sinal), '[]'::json) from mister_sinal s
                  where s.tenant_id = x.tenant_id and s.colaborador_id = x.colaborador_id and s.ref = x.ref and s.em > x.em) as sinais
           from mister_decisao x

@@ -1,7 +1,8 @@
 // ROTEIRO — Mister › Para você (AG2, mig 595; protótipo mockups/regem-mister-para-voce.html, aprovado pelo dono em 20/12/2026 com as
 // recomendadas, CP-1 a CP-9). Com a API simulada (o filtro, a contagem e o que cada botão grava como o servidor faz):
 //  • o Mister ABRE em "Para você" (presidente e gerente), com o número ao lado do nome da parte; o gerente vê só a loja dele, sem
-//    "O que o Mister faz por você" (e a tela nem pede), e em "Jeito e memória" só o bloco "Quando ele pode falar";
+//    "O que o Mister faz por você" (e a tela nem pede), e em "Jeito e memória" só o que é dele ("O que ele aprendeu de mim" e "Quando
+//    ele pode falar"); o quadro das áreas e o perfil têm o roteiro deles (`mister-quadro-e-perfil.mjs`);
 //  • o cartão: até quando responder, o que acontece sem resposta, "um toque" × "pede o PIN", o obrigatório sem "Agora não" nem "Não me
 //    mande isso", o instante e o dia escritos no fuso da loja;
 //  • cada ação com o CORPO que sai: o toque (resposta curta = aviso rápido; comprida = diálogo, com o botão da continuação), Ciente,
@@ -20,6 +21,7 @@
 //  • em 16 larguras: a tela, os três diálogos, a gaveta, o PIN, a conversa e "Quando ele pode falar", cada um ABERTO, sem barra para o lado, nada fora
 //    da janela, nenhum texto vazando ou esmagado (V45, ERR-1748, ERR-1822) e o Esc fechando.
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { R as DO_QUADRO_E_DO_PERFIL } from './mister-quadro-e-perfil-simulado.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Ana Souza', sub: 'c1', colaboradorId: 'c1' });
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Carlos Lima', sub: 'c2', colaboradorId: 'c2' });
@@ -264,6 +266,8 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
         if (S.atraso[sit]) await new Promise((r) => setTimeout(r, S.atraso[sit]));
         return responder(route, dado).catch(() => undefined);
       }
+      if (p === '/mister/para-voce/areas') return responder(route, DO_QUADRO_E_DO_PERFIL[S.gerente ? 'quadro · gerente' : 'quadro · todas']);
+      if (p === '/mister/perfil') return responder(route, DO_QUADRO_E_DO_PERFIL[S.gerente ? 'perfil · gerente' : 'perfil · cheio']);
       if (p === '/mister/para-voce/contagem') return responder(route, { espera: S.cartoes.filter((c) => c.situacao === 'espera').length });
       if (p === '/mister/para-voce/quando') return responder(route, quando());
       if (p === '/mister/para-voce/quieto') {
@@ -357,7 +361,7 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     const bol = (await doCartao(page, BOLETO).innerText()).replace(/\s+/g, ' ');
     const d5 = diaSP(5);
     ok(new RegExp(`Responder até: \\S+ ${d5.slice(8)}/${d5.slice(5, 7)}`).test(bol), `o prazo em dia sai com o dia da semana e a data (${umaLinha(bol, 300)})`);
-    ok(!/17 áreas/.test(t), 'o quadro das áreas não aparece (nada de tela vazia)');
+    ok(await page.getByText('As 17 áreas da loja', { exact: true }).waitFor({ timeout: 15000 }).then(() => true, () => false), 'embaixo da lista, o quadro das 17 áreas');
     ok(/Neste mês o Mister gastou cerca de US\$ 1,23 da chave de IA da empresa/.test(t), 'o que o Mister custou no mês');
     await page.click('summary:has-text("Avisos obrigatórios (5): esses não desligam")');
     const det = (await page.locator('details').innerText()).replace(/\s+/g, ' ');
@@ -592,10 +596,11 @@ export default async function roteiroMisterParaVoce({ nav, base, ok, foto, largu
     ok(/O que o Mister viu na loja Loja Vila Nova e depende de uma resposta sua\./.test(t), 'gerente: o texto é o da loja dele');
     ok(!/O que o Mister faz por você/.test(t) && !S.pedidos.some((x) => x.includes('/faz')), 'gerente: sem o bloco de ligar e desligar, e a tela nem pede');
     ok((await page.locator('#pv-loja').count()) === 0, 'gerente: uma loja só, sem o filtro de loja');
+    ok(await page.getByText('As 11 áreas da loja que são com você', { exact: true }).waitFor({ timeout: 15000 }).then(() => true, () => false), 'gerente: o quadro só com as 11 áreas dele');
     await page.click('[aria-label="Partes do Mister"] button:has-text("Jeito e memória")');
     await page.waitForSelector('#t-hora', { timeout: 10000 });
     const tj = await texto(page);
-    ok(/Quando ele pode falar/.test(tj) && !/O jeito do Mister/.test(tj) && !/O que o Mister sabe/.test(tj), 'gerente: em "Jeito e memória", só o horário dele');
+    ok(/O que ele aprendeu de mim/.test(tj) && /Quando ele pode falar/.test(tj) && !/O jeito do Mister/.test(tj) && !/O que o Mister sabe/.test(tj), 'gerente: em "Jeito e memória", só o que é dele');
     ok(erros.length === 0, `gerente: sem erro (${umaLinha(erros.join(' | '))})`);
     await ctx.close();
   }

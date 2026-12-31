@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { PIN, PIN_ERRADO, URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
 import { DEZEMBRO, HOJE, type CasaDoPacote } from '../pacote-contador/pacote-banco.teste-spec';
 import { titulos, type Dita } from './banco-dos-prazos-no-mister.teste-spec';
@@ -293,7 +294,7 @@ comBanco('o pacote do contador no Mister (Postgres)', () => {
       expect((await consulta(gabriel, { mesDoPacote: '', parteDoPacote: 'vendas' })).ok).toBe(false);
       // Ao presidente, a venda do mês vem em número, e o contato do escritório não vem.
       const doPaulo = await consulta(casa.paulo, { mesDoPacote: '', parteDoPacote: '' });
-      expect([doPaulo.ok, doPaulo.dados.soma.vendaDoMes, JSON.stringify(doPaulo.dados)]).toEqual([true, { reais: 40, vendas: 1 }, expect.not.stringMatching(CONTATO)]);
+      expect([doPaulo.ok, doPaulo.dados.soma.vendaDoMes, semSorteio(doPaulo.dados)]).toEqual([true, { reais: 40, vendas: 1 }, expect.not.stringMatching(CONTATO)]);
     });
 
     it('sem a permissão do ponto, nem as datas ele anota', async () => {
@@ -374,6 +375,6 @@ comBanco('o pacote do contador no Mister (Postgres)', () => {
     expect(codigo.length).toBeGreaterThan(20);
     const [guardada] = await q('select x::text as linha from mister_proposta x where tenant_id = $1', [casa.t]);
     expect(guardada.linha).not.toContain(codigo);
-    expect(guardada.linha).not.toMatch(CONTATO);
+    expect(semSorteio(guardada.linha)).not.toMatch(CONTATO); // a hora gravada tem dígitos sorteados: "…00.845521" (CI do #1982)
   });
 });

@@ -596,8 +596,8 @@ export function taxaDoBairro(menu: any, bairro: string, tem: { localizacao?: boo
       soEmParte: true,
       taxa: b.taxa,
       comoResponder: comTaxa
-        ? `A loja entrega só em parte do bairro ${b.nome}, com a taxa de ${b.taxa}. Diga as duas coisas e peça a rua e o número: a equipe confere se o endereço está na parte atendida.`
-        : `A loja entrega só em parte do bairro ${b.nome}, e a taxa é a equipe que confirma. Diga isso, peça a rua e o número e chame a equipe (chamar_atendente) com o endereço.`,
+        ? `A loja entrega só em parte do bairro ${b.nome}, com a taxa de ${b.taxa}. Diga as duas coisas e peça só a rua e o número: quem confere se o endereço está na parte atendida é a equipe. Nunca pergunte ao cliente se ele fica dentro ou fora da área (ele não tem como saber) nem diga que a mensagem dele está confusa.`
+        : `A loja entrega só em parte do bairro ${b.nome}, e a taxa é a equipe que confirma. Diga isso, peça a rua e o número e chame a equipe (chamar_atendente) com o endereço. Nunca pergunte ao cliente se ele fica dentro ou fora da área (ele não tem como saber).`,
     };
   }
   if (exato) return { modo, encontrado: true, bairro: exato.nome, taxa: reais(exato.taxa) };

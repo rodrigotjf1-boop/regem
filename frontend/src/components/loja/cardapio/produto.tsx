@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { CartItem } from '@/components/loja/tipos';
 import { OPCOES_TEMPLATE, type TemplateChave } from './tipos-template';
-import { brl, extrasDe, Foto, Ic, irAoCampo, NomeDoPrato, pctDesconto, Preco, Qtd, selosDe } from './partes';
+import { AvisoDaBebida, brl, extrasDe, Foto, Ic, irAoCampo, NomeDoPrato, pctDesconto, Preco, Qtd, selosDe } from './partes';
 import { AlergenosDoProduto } from './alergenos-do-produto';
 import { precoNaTela } from './preco-anunciado';
 import { ehObrigatorio, etapaAtendida, linhaDaSacola, marcadasDeFabrica, permiteRepetir, quantasNaEtapa, type Escolhas } from './escolhas-do-produto';
@@ -264,6 +264,7 @@ export function ProdutoTela({
     <>
       {soSelos}
       <AlergenosDoProduto a={sel.alergenos} avisos={sel.avisos} frase={loja?.fraseDeCautela} asterisco={loja?.asterisco} />
+      <AvisoDaBebida p={sel} />
     </>
   );
   const off = pctDesconto(anunciado);

@@ -53,6 +53,8 @@ import { type Recusa as RecusaDaRetirada } from '../retirada-nao-buscada/retirad
 import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
+import { aRegraPodeValer, bebidasDoMenu, bebidasDoPedido, lerBebidas, regraDaBebidaAgora } from './bebida-do-cardapio';
+import { AVISO_DA_BEBIDA, AVISO_DA_BEBIDA_NA_RETIRADA, BEBIDA_SO_NA_LOJA, recusaDaBebida } from '../../common/bebida-pela-internet';
 import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
 import type { LinhaDaForma } from './robo-bandeiras';
 import { PIX_TRANSFERIDO } from '../../common/pix-transferido';
@@ -1349,7 +1351,7 @@ export class CardapioService {
           left join item_estoque ie on ie.id = a.item_id
           left join ficha_tecnica ft on ft.id = a.sub_ficha_id`),
       this.db.execute(
-        sql`select combo_produto_id, componente_produto_id from produto_combo_item where tenant_id = ${tenantId}::uuid`,
+        sql`select combo_produto_id, componente_produto_id from produto_combo_item where tenant_id = ${tenantId}::uuid and deleted_at is null`,
       ),
     ]);
     const ingredientes = new Map<string, Set<string>>();
@@ -3266,7 +3268,9 @@ export class CardapioService {
     // Os alérgenos e os avisos do prato (mig 454 e 628): na empresa que marcou algum, todo produto diz o que contém ou "não
     // informado" (SA-8); a que nunca marcou não paga a leitura e não recebe nada novo. Sem conseguir ler, o cardápio segue sem
     // o bloco — nunca cai por causa disso.
+    let avisosLidos = true;
     const alergenosDoMenu = lerAlergenosDoCardapio(this.db, cfg.tenantId).catch((e) => {
+      avisosLidos = false;
       this.logger.warn(`menu: os alérgenos não foram lidos (${e?.message ?? e}); segue sem eles`);
       return new Map() as Awaited<ReturnType<typeof lerAlergenosDoCardapio>>;
     });
@@ -3300,7 +3304,8 @@ export class CardapioService {
              item_id as "itemId",
              disponivel_cardapio as "disponivelCardapio", pausado_estoque as "pausadoEstoque",
              permite_negativo as "permiteNegativo", destaque,
-             atacado_ativo as "atacadoAtivo"
+             atacado_ativo as "atacadoAtivo",
+             ncm, bebida_alcoolica as "bebidaAlcoolica"
       from produto
       where tenant_id = ${cfg.tenantId} and deleted_at is null
         and ativo = true
@@ -3323,7 +3328,24 @@ export class CardapioService {
     // uma extra —, e aparece em cada uma das abertas (`categoriaId` + `categoriasExtras`). A regra é a do fechamento do pedido.
     const extrasPorProduto = await extrasDoMenu;
     const ondeAparece = new Map<string, { categoriaId: string | null; categoriasExtras: string[] }>();
-    const lista = (((prods as any).rows ?? prods) as any[]).filter((p: any) => {
+    const daEmpresa = ((prods as any).rows ?? prods) as any[];
+    // A bebida alcoólica (mig 666): no cardápio digital, o aviso de maior de 18 anos; e, na loja que escolheu, a partir de 18/03/2027 ela sai ou
+    // fica só para retirar (`bebida-do-cardapio.ts`). O QR da mesa é o balcão: a pessoa está na loja, e nada muda.
+    const nomeDoGrupo = new Map(catsRaw.map((c: any) => [c.id, String(c.nome ?? '')]));
+    const bebidasDaqui =
+      canalDoPreco === 'cardapio'
+        ? alergenosDoMenu.then((avisos) =>
+            bebidasDoMenu(this.db, cfg, {
+              avisos: avisosLidos ? avisos : null,
+              produtos: daEmpresa.map((p) => ({ id: p.id, nome: p.nome, grupo: nomeDoGrupo.get(p.categoriaId) ?? null, ncm: p.ncm ?? null, bebidaAlcoolica: p.bebidaAlcoolica ?? null })),
+            }),
+          )
+        : Promise.resolve(null);
+    // Só espera por ela aqui quando a regra já pode valer: antes disso nenhum produto sai, e as consultas seguintes correm junto.
+    const tiradas = aRegraPodeValer() ? await bebidasDaqui : null;
+    const foraDoDigital = (id: string) => tiradas?.como === 'fora' && tiradas.produtos.has(id);
+    const lista = daEmpresa.filter((p: any) => {
+      if (foraDoDigital(p.id)) return false;
       const onde = ondeApareceAgora(p.categoriaId, extrasPorProduto.get(String(p.id)), (c) => fechadas.has(c));
       if (onde) ondeAparece.set(String(p.id), onde);
       return !!onde;
@@ -3452,7 +3474,7 @@ export class CardapioService {
     const imgPorOrigem = new Map(imgs.map((o) => [o.id, o.imagemRef]));
     // Adicional esgotado/desativado na opção de origem não aparece (o pedido também recusa — opcao-fora-de-venda.ts).
     const origemForaDeVenda = new Set(imgs.filter((o: any) => opcaoForaDeVenda(o)).map((o: any) => o.id));
-    const opcaoEmVenda = (o: any) => !(o.origemOpcaoId && origemForaDeVenda.has(o.origemOpcaoId)) && !opcoesTravadas.has(o.id);
+    const opcaoEmVenda = (o: any) => !(o.origemOpcaoId && origemForaDeVenda.has(o.origemOpcaoId)) && !opcoesTravadas.has(o.id) && !(tiradas?.como === 'fora' && tiradas.opcoes.has(o.id));
     // As etapas de cada produto, as opções de cada etapa e as variações de cada produto, agrupadas UMA vez (DES-R1-09,
     // auditoria de desempenho, rodada 1): cada produto filtrava as listas INTEIRAS da empresa — 200 produtos com 400 etapas,
     // 2.000 opções e 400 variações davam ~1,4 milhão de comparações por abertura do cardápio. O agrupamento mantém a ordem
@@ -3482,6 +3504,7 @@ export class CardapioService {
       cardapioTemPix(formasCardapio, cfg.pagamentos) ? await this.cobraOnline(cfg.tenantId) : false,
     );
     const alergs = await alergenosDoMenu;
+    const bebidas = await bebidasDaqui;
     const avisosDe = (p: any) => avisosParaOCardapio(alergs.get(String(p.id)));
 
     return {
@@ -3489,6 +3512,8 @@ export class CardapioService {
         nome: cfg.nomePublico ?? 'Cardápio',
         // A frase de cautela dos alérgenos (mig 454, A9), que fecha o bloco dos avisos na página do produto.
         fraseDeCautela: alergs.size ? fraseDeCautela(cfg.alergenosCautela) : null,
+        // A bebida alcoólica que saiu do cardápio digital: o cliente lê onde ela está, em vez de achar que acabou.
+        ...(daEmpresa.some((p) => p.disponivelCardapio !== false && foraDoDigital(p.id)) ? { bebidaSoNaLoja: BEBIDA_SO_NA_LOJA } : {}),
         // A frase da regra, no pé do cardápio (SA-9): só quando algum produto desta página leva o asterisco.
         ...(lista.some((p: any) => avisosDe(p)?.cru) ? { asterisco: ASTERISCO } : {}),
         ramo: cfg.ramo,
@@ -3634,6 +3659,8 @@ export class CardapioService {
         ausencia: cfg.roboAusencia ?? null,
         prompt: cfg.roboPrompt ?? null,
         mensagens: cfg.roboMensagens ?? [],
+        // Só para o atendente (o `menuParaOPublico` tira): como a bebida alcoólica está nesta loja agora e as que saíram, para ele dizer o motivo.
+        bebida: { como: bebidas?.como ?? 'vende', fora: daEmpresa.filter((p) => p.disponivelCardapio !== false && foraDoDigital(p.id)).map((p) => ({ id: p.id, nome: p.nome })) },
       },
       modo: cfg.modo,
       bairros: (await this.listarBairros(cfg.tenantId, cfg.unidadeId)).map((b) => ({
@@ -3686,6 +3713,10 @@ export class CardapioService {
           // O que o cliente lê (mig 628): o texto pronto, o mesmo do cardápio de papel, e se o nome leva o asterisco. A chave só
           // existe na empresa que marcou algum aviso.
           ...(alergs.has(String(p.id)) ? { avisos: avisosDe(p) } : {}),
+          // A bebida alcoólica: o aviso ao cliente, e se só dá para retirar (o fechamento confere de novo). A chave só existe nela.
+          ...(bebidas?.produtos.has(p.id)
+            ? { bebidaAlcoolica: { aviso: bebidas.como === 'so_retirada' ? AVISO_DA_BEBIDA_NA_RETIRADA : AVISO_DA_BEBIDA, soRetirada: bebidas.como === 'so_retirada' } }
+            : {}),
           duracaoMin: p.duracaoMin,
           destaque: p.destaque === true,
           // Atacado por volume (mig 184): faixas "a partir de N un → -X%" (só se ligado).
@@ -5702,7 +5733,10 @@ export class CardapioService {
     const carrinho = (produtosCsv ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     // O tirado de venda não é sugerido (`common/fora-de-venda.ts`).
     const foraDeVenda = await produtosForaDeVenda(this.db, cfg.tenantId, await lojaDoCanal(this.db, cfg.tenantId, cfg.unidadeId));
-    const excluir = new Set([...carrinho, ...foraDeVenda]);
+    // A bebida que saiu do cardápio digital também não; a que é só para retirar não se oferece, porque aqui não se sabe se o pedido é de entrega.
+    const semBebida = canalDoPreco === 'cardapio' && (await regraDaBebidaAgora(this.db, cfg)) !== 'vende';
+    const bebidas = semBebida ? [...(await lerBebidas(this.db, cfg.tenantId)).values()].filter((b) => b.eh === 'sim').map((b) => b.id) : [];
+    const excluir = new Set([...carrinho, ...foraDeVenda, ...bebidas]);
     const disp = (p: any) => p.ativo !== false && p.disponivelCardapio !== false && !excluir.has(p.id);
     const mapProd = (p: any, variacoes: { precoVenda: unknown; precoCardapio: unknown }[]) => ({
       id: p.id,
@@ -5861,7 +5895,12 @@ export class CardapioService {
       if (exige.has(id)) throw new BadRequestException(`Escolha uma opção de ${porId.get(id)?.nome ?? 'um item do pedido'}.`);
   }
 
-  async conferirProdutosDoPedido(cfg: any, itens: { produtoId: string; complementos?: string[] | null }[]) {
+  /** `o.tipo` = entrega ou retirada, quando já se sabe; `o.mesa` = o QR da mesa, que lança na comanda (a pessoa está na loja). */
+  async conferirProdutosDoPedido(
+    cfg: any,
+    itens: { produtoId: string; complementos?: string[] | null }[],
+    o: { tipo?: string | null; mesa?: boolean } = {},
+  ) {
     // O item sem produto (ERR-1917): o "Peça de novo" punha na sacola o pedido do Anota AI, que não traz `produtoId`, e a lista
     // com `undefined` virava `in ()` — erro 500 no fechamento. A recusa vem antes de qualquer consulta.
     if (itens.some((i) => !ehUuid(i?.produtoId))) throw new BadRequestException(RECUSA_DO_ITEM_SEM_PRODUTO);
@@ -5912,6 +5951,14 @@ export class CardapioService {
     const opcoes = itens.flatMap((i) => (Array.isArray(i.complementos) ? i.complementos.filter(ehUuid) : []));
     const travados = await foraDeVendaAqui(this.db, cfg.tenantId, lojaPedido, ids, opcoes);
     if (travados.length) throw new BadRequestException(textoAoCliente(travados));
+    // A bebida alcoólica (AP4): quem estava com ela na sacola quando a regra virou recebe o motivo aqui, sem o pedido ter sido gravado.
+    if (!o.mesa) {
+      const como = await regraDaBebidaAgora(this.db, cfg);
+      if (como === 'fora' || (como === 'so_retirada' && o.tipo === 'entrega')) {
+        const bebidas = await bebidasDoPedido(this.db, cfg.tenantId, ids, opcoes);
+        if (bebidas.length) throw new BadRequestException(recusaDaBebida(como, bebidas));
+      }
+    }
     // E o que esgotou AGORA e a pausa ainda não gravou (EST-R2-07): o recálculo espera 1,5 s para juntar as baixas — nesse
     // intervalo o carrinho aberto fechava o pedido com o produto que acabou de esgotar.
     const esgotadosAgora = await this.esgotadosAgora(cfg.tenantId, lojaPedido, prods);
@@ -6620,7 +6667,7 @@ export class CardapioService {
       sinalRule = this.resolverSinal(cfg, regrasSinal, qtdItens);
     }
     const ids = [...new Set(dto.itens.map((i) => i.produtoId))];
-    const { porId, faixasAtacado } = await this.conferirProdutosDoPedido(cfg, dto.itens);
+    const { porId, faixasAtacado } = await this.conferirProdutosDoPedido(cfg, dto.itens, { tipo: dto.tipo === 'entrega' ? 'entrega' : 'retirada', mesa: cfg.modo === 'mesa' && !!dto.mesa });
     // A variação do produto que tem variação ativa é escolha obrigatória — no servidor, não só na tela (antes do mesa e da entrega).
     // A ocorrência da encomenda recorrente (`_sistema`) repete o que o cliente combinou antes: uma variação criada depois não a
     // recusa (a recusa ali só vira log, e a encomenda não sairia).

@@ -1538,6 +1538,9 @@ export const produto = pgTable('produto', {
   // Contém álcool, no próprio produto (mig 628): sem ficha, é a resposta dele; com ficha, só o 'sim' soma. null = NINGUÉM DISSE, e
   // nunca "sem álcool". Quem precisa da resposta do prato lê `lerAlergenosDoCardapio` (a ficha entra na conta), não esta coluna.
   alcool: text('alcool'),
+  // É bebida alcoólica (mig 666), a resposta da pessoa: true = é; false = não é, inclusive a comida com álcool; null = NINGUÉM DISSE.
+  // Quem decide lê `lerBebidas` (`cardapio/bebida-do-cardapio.ts`), que soma a marca do prato inteiro; nunca esta coluna sozinha.
+  bebidaAlcoolica: boolean('bebida_alcoolica'),
   // Cru ou mal passado (mig 628): leva o asterisco e a frase no pé do cardápio. null = ninguém disse.
   cru: boolean('cru'),
   // O tipo da comida e o prazo do fabricante, para conferir o prazo da etiqueta (mig 628; `etiqueta-validade/prazo-da-etiqueta.ts`).
@@ -5425,6 +5428,13 @@ export const lucroAjuste = pgTable('lucro_ajuste', {
   quemId: uuid('quem_id'),
   quemNome: text('quem_nome'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  // O vale, a maquininha e as contas de consumo (mig 659).
+  conferirVales: boolean('conferir_vales').notNull().default(true),
+  reclamarDesde: integer('reclamar_desde').notNull().default(2000), // 0 | 2000 | 5000 centavos
+  avisarAntecipacao: boolean('avisar_antecipacao').notNull().default(true),
+  consumoAcima: smallint('consumo_acima').notNull().default(20), // 10 | 20 | 30 por cento, por dia
+  aguaSemanal: boolean('agua_semanal').notNull().default(false),
+  somarQuedas: boolean('somar_quedas').notNull().default(true),
 });
 
 // Cada vez que alguém mudou preços por aqui. `volta_de`: esta é a volta de outra.
@@ -5537,6 +5547,113 @@ export const lucroPin = pgTable(
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
 
+// ===== O vale, a maquininha e as contas de consumo (mig 659, @cloud-only; protótipo `mockups/regem-lucro-do-prato-e-taxas.html`) =====
+// A taxa e o repasse são da conciliação (mig 619); o consumo de cada mês, do leitor de documentos (mig 617); a mensagem que sai, das compras
+// (mig 623). O que cada tabela guarda está no cabeçalho da migration.
+export const lucroReclamacao = pgTable('lucro_reclamacao', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  mes: date('mes').notNull(), // o dia 1º
+  operadora: text('operadora').notNull(),
+  operadoraChave: text('operadora_chave').notNull(),
+  rascunhoId: uuid('rascunho_id').references(() => compraRascunho.id, { onDelete: 'set null' }),
+  versao: integer('versao').notNull().default(1),
+  esperaLeituraEm: timestamp('espera_leitura_em', { withTimezone: true }),
+  numeros: jsonb('numeros').notNull().default({}),
+  enviadaEm: timestamp('enviada_em', { withTimezone: true }),
+  enviadaPor: uuid('enviada_por'),
+  enviadaPorNome: text('enviada_por_nome'),
+  responderAte: date('responder_ate'),
+  desfecho: text('desfecho'), // resolveu | nao_resolveu
+  desfechoEm: timestamp('desfecho_em', { withTimezone: true }),
+  desfechoPor: uuid('desfecho_por'),
+  desfechoPorNome: text('desfecho_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const lucroIluminacao = pgTable(
+  'lucro_iluminacao',
+  {
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    mes: date('mes').notNull(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    centavos: integer('centavos').notNull(),
+    quemId: uuid('quem_id'),
+    quemNome: text('quem_nome'),
+    em: timestamp('em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.unidadeId, t.mes] }) }),
+);
+
+export const lucroInternet = pgTable('lucro_internet', {
+  unidadeId: uuid('unidade_id')
+    .primaryKey()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  mensalCentavos: integer('mensal_centavos'),
+  fidelidadeAte: date('fidelidade_ate'),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const lucroInternetQueda = pgTable('lucro_internet_queda', {
+  id: uuid('id').primaryKey(), // do servidor e do último sinal: a mesma queda é uma linha só
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  servidorId: uuid('servidor_id').references(() => equipamento.id, { onDelete: 'set null' }),
+  caiuEm: timestamp('caiu_em', { withTimezone: true }).notNull(),
+  voltouEm: timestamp('voltou_em', { withTimezone: true }),
+  conclusao: text('conclusao'), // internet | computador | sem_saber; nulo enquanto não voltou
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// As duas leituras do relógio da água, em centésimos de m³. A foto não fica guardada.
+export const lucroRelogio = pgTable('lucro_relogio', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  motivo: text('motivo').notNull(), // conta | semana | pessoa
+  mes: date('mes'), // só na 'conta'
+  dia: date('dia').notNull(),
+  situacao: text('situacao').notNull().default('aberto'), // aberto | feito | cancelado
+  versao: integer('versao').notNull().default(1),
+  pedidoPor: uuid('pedido_por'),
+  pedidoPorNome: text('pedido_por_nome'),
+  pedidoEm: timestamp('pedido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  fechouCentesimos: integer('fechou_centesimos'),
+  fechouEm: timestamp('fechou_em', { withTimezone: true }),
+  fechouPor: uuid('fechou_por'),
+  fechouPorNome: text('fechou_por_nome'),
+  abriuCentesimos: integer('abriu_centesimos'),
+  abriuEm: timestamp('abriu_em', { withTimezone: true }),
+  abriuPor: uuid('abriu_por'),
+  abriuPorNome: text('abriu_por_nome'),
+  resolvidoEm: timestamp('resolvido_em', { withTimezone: true }),
+  resolvidoPor: uuid('resolvido_por'),
+  resolvidoPorNome: text('resolvido_por_nome'),
+});
+
 // ===== A loja certa em todos os aplicativos (mig 646, @cloud-only; protótipo `mockups/regem-lojas-nos-aplicativos.html`) =====
 // O cadastro e o cardápio de cada aplicativo não se copiam (`modules/lojas-nos-aplicativos`). O que cada tabela guarda está no cabeçalho da
 // migration.
@@ -5550,6 +5667,10 @@ export const aplicativoAjuste = pgTable('aplicativo_ajuste', {
   limitePreco: integer('limite_preco').notNull().default(0), // 0 | 100 | 200 centavos
   horario: boolean('horario').notNull().default(true),
   fotoVende: smallint('foto_vende').default(30), // 30 | 60 em 30 dias; nulo = não conferir
+  // Os cancelamentos para contestar (mig 661).
+  contestarDe: integer('contestar_de').notNull().default(0), // 0 | 3000 | 5000 centavos
+  contestarLembrar: smallint('contestar_lembrar').notNull().default(1), // 1 | 2 | 3 dias antes do prazo
+  contestarAcordo: boolean('contestar_acordo').notNull().default(true),
   versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
   quemId: uuid('quem_id'),
   quemNome: text('quem_nome'),
@@ -5621,6 +5742,49 @@ export const aplicativoPin = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
 );
+
+// ===== Cancelamentos para contestar (mig 661, @cloud-only) =====
+// Só o que a pessoa disse de cada pedido. O motivo, o prazo, a prova e o texto se calculam do que já está gravado
+// (`modules/lojas-nos-aplicativos/cancelamentos`). O que cada coluna guarda está no cabeçalho da migration.
+export const aplicativoContestacao = pgTable('aplicativo_contestacao', {
+  pedidoId: uuid('pedido_id')
+    .primaryKey()
+    .references(() => pedidoExterno.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  motivoDito: text('motivo_dito'), // logistica | naorecebeu | cliente | automatico | cinza
+  largadoEm: timestamp('largado_em', { withTimezone: true }),
+  contestadoEm: date('contestado_em'),
+  protocolo: text('protocolo'),
+  valorCentavos: integer('valor_centavos'), // o total do pedido no dia em que foi contestado
+  resposta: text('resposta'), // aceitou | nao_aceitou
+  respostaMotivo: text('resposta_motivo'),
+  respondidoEm: timestamp('respondido_em', { withTimezone: true }),
+  voltouEm: date('voltou_em'),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// ===== A bebida alcoólica pela internet (mig 661, @cloud-only) =====
+// O que a empresa escolheu para o cardápio digital a partir de 18/03/2027 (`common/bebida-pela-internet.ts`). Sem linha = ninguém escolheu.
+export const bebidaInternet = pgTable('bebida_internet', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  escolha: text('escolha').notNull(), // tirar | retirada | seguir
+  escolhidaEm: timestamp('escolhida_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
 
 // ===== Regras do salão =====
 // Migs 649 (@cloud-only) e 658 (desce à loja); protótipo `mockups/regem-salao-e-treino.html`.
@@ -5761,3 +5925,121 @@ export const salaoNaConta = pgTable('salao_na_conta', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ===== campanhas com teto ===== (mig 650, @cloud-only; protótipo `mockups/regem-campanhas-e-vagas.html`)
+// O dinheiro do teto é em décimos de milésimo de real (`_dm`): uma mensagem custa R$ 0,3217. As contas em `modules/campanhas-com-teto/`.
+export const campanhaTeto = pgTable('campanha_teto', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tetoCentavos: integer('teto_centavos'), // nulo: ninguém escolheu, e nada muda nas campanhas de sempre
+  propostasPorSemana: smallint('propostas_por_semana').notNull().default(1),
+  pctSemReceber: smallint('pct_sem_receber').notNull().default(10),
+  olhouEm: timestamp('olhou_em', { withTimezone: true }), // a vez da rotina: uma procura por dia
+  olharFalhou: boolean('olhar_falhou').notNull().default(false),
+  versao: integer('versao').notNull().default(1),
+  mudouEm: timestamp('mudou_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  mudouPor: uuid('mudou_por'),
+  mudouPorNome: text('mudou_por_nome'),
+});
+
+export const campanhaTetoMes = pgTable(
+  'campanha_teto_mes',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    mes: date('mes').notNull(), // o dia 1º
+    tetoDm: bigint('teto_dm', { mode: 'number' }).notNull(),
+    usadoDm: bigint('usado_dm', { mode: 'number' }).notNull().default(0),
+    marcadoDm: bigint('marcado_dm', { mode: 'number' }).notNull().default(0),
+    ajusteDm: bigint('ajuste_dm', { mode: 'number' }).notNull().default(0), // o que a Meta informou além da nossa conta
+    metaAte: timestamp('meta_ate', { withTimezone: true }),
+    metaDm: bigint('meta_dm', { mode: 'number' }),
+    chegouEm: timestamp('chegou_em', { withTimezone: true }),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.mes] }) }),
+);
+
+export const campanhaTetoReserva = pgTable('campanha_teto_reserva', {
+  campanhaId: uuid('campanha_id')
+    .primaryKey()
+    .references(() => campanha.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  mes: date('mes').notNull(),
+  precoDm: integer('preco_dm').notNull(),
+  faltam: integer('faltam').notNull(),
+});
+
+export const campanhaGasto = pgTable('campanha_gasto', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  mes: date('mes').notNull(),
+  origem: text('origem').notNull(), // campanha | automatica
+  envioId: uuid('envio_id').notNull(), // uma linha por mensagem: é o que impede cobrar duas vezes
+  campanhaId: uuid('campanha_id').references(() => campanha.id, { onDelete: 'set null' }),
+  tipo: text('tipo').notNull(),
+  chaveTelefone: text('chave_telefone'),
+  oferta: boolean('oferta').notNull(),
+  cobranca: text('cobranca').notNull(), // marketing | utilidade | nada (a que sai pelo QR Code)
+  precoDm: integer('preco_dm').notNull(),
+  gastoEm: timestamp('gasto_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  devolvidoEm: timestamp('devolvido_em', { withTimezone: true }),
+});
+
+export const campanhaProposta = pgTable('campanha_proposta', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }), // nula: todas as lojas
+  numero: integer('numero').notNull(),
+  motivo: text('motivo').notNull(), // dia_fraco | sobra | data | escrita | pedida
+  chave: text('chave'),
+  situacao: text('situacao').notNull().default('esperando'), // esperando | segurada | marcada | nao_saiu | desistida | dispensada | passou
+  nome: text('nome').notNull(),
+  mensagem: text('mensagem').notNull(),
+  saiEm: timestamp('sai_em', { withTimezone: true }).notNull(),
+  produtoId: uuid('produto_id').references(() => produto.id, { onDelete: 'set null' }),
+  variacaoId: uuid('variacao_id'), // o tamanho cujo preço a mensagem diz
+  publico: jsonb('publico').notNull(),
+  porque: jsonb('porque').notNull().default({}),
+  conta: jsonb('conta'),
+  soMaiores: boolean('so_maiores').notNull().default(false),
+  lei: jsonb('lei'),
+  criadaEm: timestamp('criada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  criadaPor: uuid('criada_por'),
+  criadaPorNome: text('criada_por_nome'),
+  pedidaEm: timestamp('pedida_em', { withTimezone: true }),
+  pedidaPor: uuid('pedida_por'),
+  pedidaPorNome: text('pedida_por_nome'),
+  decididaEm: timestamp('decidida_em', { withTimezone: true }),
+  decididaPor: uuid('decidida_por'),
+  decididaPorNome: text('decidida_por_nome'),
+  porqueNao: text('porque_nao'), // nao_gostei | hora | por_fora
+  naoAntesDe: date('nao_antes_de'),
+  envioPedido: uuid('envio_pedido'),
+  campanhaId: uuid('campanha_id').references(() => campanha.id, { onDelete: 'set null' }),
+  parou: jsonb('parou'), // por que não saiu: o preço mudou ou o prato saiu do cardápio
+  versao: integer('versao').notNull().default(1),
+});
+
+export const campanhaPin = pgTable(
+  'campanha_pin',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    colaboradorId: uuid('colaborador_id')
+      .notNull()
+      .references(() => colaborador.id, { onDelete: 'cascade' }),
+    alvo: text('alvo').notNull(),
+    erros: integer('erros').notNull().default(0),
+    errosEm: timestamp('erros_em', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
+);

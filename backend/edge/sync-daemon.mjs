@@ -4340,6 +4340,10 @@ const SO_NUVEM = new Set([
   'mister_sinal',
   'mister_tela',
   'mister_decisao',
+  // O que o Mister aprendeu de cada pessoa (mig 657, @cloud-only): só ela lê, e quem responde é a nuvem.
+  'mister_perfil',
+  'mister_perfil_linha',
+  'mister_perfil_mudanca',
   // O PIN só para aprovar pelo Mister (mig 598, @cloud-only): o resumo dele e a frase cifrada nunca descem ao computador da loja.
   'mister_aprovacao',
   // O que o Mister mandou (mig 574, @cloud-only): para a resposta que cita uma mensagem chegar à IA com o texto. Só nuvem.
@@ -4658,12 +4662,24 @@ const SO_NUVEM = new Set([
   'lucro_custo_mudou',
   'lucro_inflacao',
   'lucro_pin',
+  // O vale, a maquininha e as contas de consumo (mig 659, @cloud-only): a mensagem à operadora do vale, a iluminação da rua de cada conta, o
+  // contrato e as quedas da internet, e as duas leituras do relógio da água. Só a nuvem confere, manda e escuta a batida do servidor da loja.
+  'lucro_reclamacao',
+  'lucro_iluminacao',
+  'lucro_internet',
+  'lucro_internet_queda',
+  'lucro_relogio',
   // A loja certa em todos os aplicativos (mig 646, @cloud-only): o que está diferente do cadastro em cada aplicativo, a última leitura de cada
   // coisa, os ajustes e o teto do PIN. Só a nuvem lê o iFood e a 99; a pausa e o preço que se arrumam descem pelo `produto`, como sempre.
   'aplicativo_achado',
   'aplicativo_leitura',
   'aplicativo_ajuste',
   'aplicativo_pin',
+  // Os cancelamentos para contestar (mig 661, @cloud-only): só o que a pessoa disse de cada pedido. A lista, a prova e o prazo saem do pedido.
+  'aplicativo_contestacao',
+  // A escolha do presidente para a bebida alcoólica no cardápio digital (mig 661, @cloud-only). O cardápio digital e o atendente vivem na nuvem;
+  // a resposta "este produto é bebida alcoólica" desce pelo `produto` (mig 666), porque a via do entregador da loja precisa dela.
+  'bebida_internet',
   // Segurança dos alimentos, a equipe, os recolhidos e o caso do cliente que passou mal (fases S3 a S5, mig 637, @cloud-only): os ajustes,
   // quem mexe com a comida, o curso, o que foi mandado para Tarefas, as pias, os procedimentos assinados, a lista da Anvisa, a conferência
   // do lote e quem tirou um prato de venda. Só a nuvem grava e lê. O que a loja precisa desce pelas tabelas de sempre: a tarefa, o documento
@@ -4717,6 +4733,14 @@ const SO_NUVEM = new Set([
   'caixa_dias_proposta',
   'caixa_dias_retirada',
   'bc_juro',
+  // As campanhas com teto (mig 650, @cloud-only): o teto do mês e a conta dele, o livro de cada mensagem, a proposta da semana e o teto do
+  // PIN. As mensagens de marketing saem pela nuvem, e a conta delas mora lá.
+  'campanha_teto',
+  'campanha_teto_mes',
+  'campanha_teto_reserva',
+  'campanha_gasto',
+  'campanha_proposta',
+  'campanha_pin',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

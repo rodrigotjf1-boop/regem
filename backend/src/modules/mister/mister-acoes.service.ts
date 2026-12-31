@@ -147,6 +147,9 @@ import { contaDoFiscal } from './mister-fiscal-nao-fica';
 import { MisterFiscalizacaoService } from './mister-fiscalizacao.service';
 import { BOTOES_DO_PACOTE, ehAcaoDoPacote, perguntaDoPacote, TEXTOS_DO_PACOTE_NO_MISTER, type ParametrosDoPacote } from './mister-acoes-pacote';
 import { MisterPacoteService, recusaDoPacote } from './mister-pacote.service';
+import { chaveDaMudanca, fraseDaVoltaDoPreco, gravacoesDoPreco, servicoDoPreco } from './mister-lucro-preco';
+import { BOTOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, perguntaDosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER, type ParametrosDosAplicativos } from './mister-acoes-aplicativos';
+import { MisterAplicativosService, recusaDosAplicativos } from './mister-aplicativos.service';
 import { ehAcaoDaCozinha, perguntaDaCozinha, SO_DE_QUEM_MEDIU, TEXTOS_DA_COZINHA_NO_MISTER, type ParametrosDaCozinha } from './mister-acoes-cozinha';
 import { botoesDoPedidoDaCozinha } from './mister-cozinha-conversa';
 import { MisterCozinhaService } from './mister-cozinha.service';
@@ -276,6 +279,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly pacote?: MisterPacoteService,
     // Quando o fiscal chega, fase QF4: a visita, o que a loja arruma e a pergunta a quem responde, pelos MESMOS serviços da tela.
     @Optional() private readonly fiscalizacao?: MisterFiscalizacaoService,
+    // A loja certa em todos os aplicativos, fase AP5: arrumar, acertar e anotar, pelos MESMOS serviços das telas.
+    @Optional() private readonly aplicativos?: MisterAplicativosService,
   ) {}
 
   onModuleInit(): void {
@@ -321,6 +326,8 @@ export class MisterAcoesService implements OnModuleInit {
         if (ehAcaoDosPrazos(en.acao) || ehAcaoDaSaude(en.acao) || ehAcaoDaFiscalizacao(en.acao)) return pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro);
         // Pacote do contador (P5): o motivo basta, e o que é só da tela vai com o link dela. O pedido da ação (C6b) não vai: o envio é decisão do presidente.
         if (ehAcaoDoPacote(en.acao)) return recusaDoPacote(pronta);
+        // As lojas nos aplicativos (AP5): igual. O pedido da ação (C6b) levaria ao gerente o preço que ele não vê: ele pede pela tela.
+        if (ehAcaoDosAplicativos(en.acao)) return recusaDosAplicativos(pronta);
         // Versão 10, C6b: o gerente pediu o que o perfil dele não faz — se a MESMA ação passa como o presidente, o pedido a ele
         // vai junto da recusa ("Pedir ao presidente" e "Agora não", depois da resposta). Nasce desligado. A medida da cozinha e o que foi
         // feito com a comida ficam de fora: só quem mediu conta.
@@ -343,10 +350,11 @@ export class MisterAcoesService implements OnModuleInit {
       // As dos dados da loja, igual: ela traz o nome de quem pediu. As dos prazos da equipe também não: a fala pode contar da saúde de alguém, e o resumo
       // do recado é o recado inteiro. As da manutenção são de um aparelho e de um dia só. As do fiscal podem trazer o nome dele, ou o que alguém acha dele.
       // As do pacote, igual: a fala traz o que se responde ao escritório, ou por que alguém ficou fora.
+      // As dos aplicativos são de uma loja fechada, de um preço ou de um pedido só, e a fala pode trazer o nome do cliente que cancelou.
       const dePessoa = ehAcaoDosPrazos(acao) || ehAcaoDaSaude(acao) || ehAcaoDoPacote(acao) || ehAcaoDaFiscalizacao(acao);
       // Nem a fala que conta que alguém se machucou, ou que fala do fiscal, seja qual for a ação que ela pediu.
       const dita = origemDe(en.__origem).falas[0];
-      const fala = ehAcaoDoGoverno(acao) || ehAcaoDaCozinha(acao) || ehAcaoDosDados(acao) || dePessoa || ehAcaoDaManutencao(acao) || contaAcidente(dita) || contaDoFiscal(dita) ? undefined : dita;
+      const fala = ehAcaoDoGoverno(acao) || ehAcaoDaCozinha(acao) || ehAcaoDosDados(acao) || dePessoa || ehAcaoDaManutencao(acao) || ehAcaoDosAplicativos(acao) || contaAcidente(dita) || contaDoFiscal(dita) ? undefined : dita;
       const parametros = { ...conferidos, ...(fala ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}), ...(dePessoa ? {} : { resumoDaAcao: textoAprendido(paraAIa, FEITO_MAX) }) };
       const p = await this.gravar(e, acao, unidadeId, parametros, alvo);
       if (!p) return recusa('Essa mesma ação já foi autorizada e está em andamento; o resultado chega na conversa.');
@@ -367,7 +375,7 @@ export class MisterAcoesService implements OnModuleInit {
     } catch (err: any) {
       if (semTabela(err)) return recusa('As ações do Mister ainda não estão disponíveis neste servidor.');
       // O erro do banco pode trazer o que ia ser gravado: nas dos dados da loja, o nome e o telefone de alguém; nas da saúde, quem se machucou; nas do fiscal, o nome dele.
-      if (ehAcaoDosDados(en.acao) || ehAcaoDaSaude(en.acao) || ehAcaoDaFiscalizacao(en.acao) || ehAcaoDaManutencao(en.acao) || ehAcaoDoPacote(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
+      if (ehAcaoDosDados(en.acao) || ehAcaoDaSaude(en.acao) || ehAcaoDaFiscalizacao(en.acao) || ehAcaoDaManutencao(en.acao) || ehAcaoDoPacote(en.acao) || ehAcaoDosAplicativos(en.acao)) this.logger.error(`a ação não foi proposta (${codigoDoErro(err)})`, pilhaSemOsDados(err));
       else this.logger.error(`a ação não foi proposta: ${String(err?.message ?? err).slice(0, 300)}`, err?.stack);
       return recusa('Não consegui preparar a ação agora.');
     }
@@ -395,7 +403,7 @@ export class MisterAcoesService implements OnModuleInit {
       // A de PIN vai pelo link, que também sai pela conexão por QR Code (escrito na mensagem).
       if (def.nivel === 'botao' && this.numero && (await this.numero.ler()).provedor === 'evolution')
         return {
-          erro: ehAcaoDaCozinha(def.id) ? TEXTOS_DA_COZINHA_NO_MISTER.semBotao(def.id) : ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoDaManutencao(def.id) ? TEXTOS_DA_MANUTENCAO_NO_MISTER.semBotao : ehAcaoDaSaude(def.id) ? TEXTOS_DA_SAUDE_NO_MISTER.semBotao : ehAcaoDaFiscalizacao(def.id) ? TEXTOS_DA_FISCALIZACAO_NO_MISTER.semBotao : ehAcaoDoPacote(def.id) ? TEXTOS_DO_PACOTE_NO_MISTER.semBotao(def.id) : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
+          erro: ehAcaoDaCozinha(def.id) ? TEXTOS_DA_COZINHA_NO_MISTER.semBotao(def.id) : ehAcaoDoGoverno(def.id) ? TEXTOS_DO_GOVERNO_NO_MISTER.semBotao : ehAcaoDosDados(def.id) ? TEXTOS_DOS_DADOS_NO_MISTER.semBotao : ehAcaoDosPrazos(def.id) ? TEXTOS_DOS_PRAZOS_NO_MISTER.semBotao : ehAcaoDaManutencao(def.id) ? TEXTOS_DA_MANUTENCAO_NO_MISTER.semBotao : ehAcaoDaSaude(def.id) ? TEXTOS_DA_SAUDE_NO_MISTER.semBotao : ehAcaoDaFiscalizacao(def.id) ? TEXTOS_DA_FISCALIZACAO_NO_MISTER.semBotao : ehAcaoDoPacote(def.id) ? TEXTOS_DO_PACOTE_NO_MISTER.semBotao(def.id) : ehAcaoDosAplicativos(def.id) ? TEXTOS_DOS_APLICATIVOS_NO_MISTER.semBotao(def.id) : ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
           motivo: MOTIVO_DO_QR,
         };
       if (ehAcaoDosPrazos(c.parametros.acao)) {
@@ -436,6 +444,16 @@ export class MisterAcoesService implements OnModuleInit {
         // mensagem mostra, com a versão que ela viu.
         if (!this.pacote) return recusa(TEXTOS_DO_PACOTE_NO_MISTER.indisponivel);
         const r = await this.pacote.preparar(e, c.parametros as ParametrosDoPacote, loja);
+        if ('erro' in r) return r;
+        return {
+          acao: c.parametros.acao, def, unidadeId: r.unidadeId, parametros: { ...r.parametros, colaboradorId: e.colaboradorId, nivel: e.nivel }, resumo: r.resumo,
+          alvo: `${r.alvo}:${r.unidadeId ?? 'empresa'}`,
+        };
+      }
+      if (ehAcaoDosAplicativos(c.parametros.acao)) {
+        // As lojas nos aplicativos (AP5): o que está diferente e o pedido cancelado como a tela os mostra AGORA. A proposta guarda só o que a mensagem mostra.
+        if (!this.aplicativos) return recusa(TEXTOS_DOS_APLICATIVOS_NO_MISTER.indisponivel);
+        const r = await this.aplicativos.preparar(e, c.parametros as ParametrosDosAplicativos, loja);
         if ('erro' in r) return r;
         return {
           acao: c.parametros.acao, def, unidadeId: r.unidadeId, parametros: { ...r.parametros, colaboradorId: e.colaboradorId, nivel: e.nivel }, resumo: r.resumo,
@@ -2189,6 +2207,8 @@ export class MisterAcoesService implements OnModuleInit {
           ? { texto: perguntaDaManutencao(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DA_MANUTENCAO[acao]) }
         : ehAcaoDoPacote(acao)
           ? { texto: perguntaDoPacote(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DO_PACOTE[acao]) }
+        : ehAcaoDosAplicativos(acao)
+          ? { texto: perguntaDosAplicativos(acao, resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DOS_APLICATIVOS[acao]) }
           : { texto: TEXTOS_DAS_ACOES.pergunta(resumo, prazoMin), botoes: botoesDaProposta(id) };
   }
 
@@ -2482,11 +2502,14 @@ export class MisterAcoesService implements OnModuleInit {
    * Lote 8: o preço pelo `ProdutoService.precosDosCanais` — as regras da Gestão do catálogo (a mesma conferência de cada valor e
    * de cada canal, a auditoria do "de → para", o gatilho que põe o app na fila) com todos os canais numa gravação só, tudo ou nada
    * (3ª revisão de 22/12/2026, achados 3 e 4). O desfecho sai do que ficou gravado, canal a canal.
+   * Lucro de cada prato (LP5): com `LUCRO_DO_PRATO` ligada, o presidente grava pela porta da tela dele, com as mesmas regras, e o
+   * preço também volta por 30 dias.
    */
   private async aplicarPreco(
-    p: { tenantId: string },
+    p: { id: string; tenantId: string; respondidaEm?: unknown },
     a: { produto: string; canais: CanalDoPreco[]; precoNovo: number; precos?: { canal: CanalDoPreco; precoNovo: number }[]; produtoId?: string; mudanca?: MudancaDePreco },
     ator: { id: string; perfil: string },
+    user: AuthUser,
   ): Promise<{ feita: boolean; texto: string }> {
     if (!this.produtos || !a.produtoId) return { feita: false, texto: 'o cadastro dos produtos não está disponível agora. Nada foi feito.' };
     const nome = a.mudanca?.nome ?? a.produto;
@@ -2528,8 +2551,12 @@ export class MisterAcoesService implements OnModuleInit {
     // Achados 3 e 4 da 3ª revisão (V118, V74): todos os pares numa gravação só, tudo ou nada, com o par balcão × cardápio conferido
     // no ESTADO FINAL pela regra da tela — nunca um canal por vez (o balcão ficava gravado com o cardápio recusado, e o par válido
     // era recusado pelo estado do meio).
+    const comVolta = ator.perfil === 'presidente' ? gravacoesDoPreco(produtoId, gravados, agora) : [];
+    const doLucro = comVolta.length ? servicoDoPreco(this.moduleRef) : null;
+    let voltaAte: string | null = null;
     try {
-      await this.produtos.precosDosCanais(p.tenantId, produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
+      if (doLucro) ({ voltaAte } = await doLucro.pelaConversa(user, chaveDaMudanca(p.id, p.respondidaEm), comVolta));
+      else await this.produtos.precosDosCanais(p.tenantId, produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
     } catch (err: any) {
       // 4ª revisão de 22/12/2026, achado 2 (V142): só a RECUSA do serviço (a `HttpException` que ele lança antes do `update` — a
       // regra da promoção, o canal desligado, o valor, o produto que sumiu) prova que nada foi gravado: a transação voltou, e a
@@ -2555,7 +2582,8 @@ export class MisterAcoesService implements OnModuleInit {
     // A confirmação diz onde o preço ficou, pelo que ficou GRAVADO: com o cardápio digital em branco, ele seguiu o balcão; com
     // um preço por canal, os dois — cada um com o seu (achado 4).
     const temApp = a.canais.some((c) => c === 'ifood' || c === '99food');
-    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, '', precosEOnde(pares, emBranco(l.precoCardapio)), temApp) };
+    if (certos.length === a.canais.length)
+      return { feita: true, texto: `${TEXTOS_DAS_ACOES.precoFeito(nome, '', precosEOnde(pares, emBranco(l.precoCardapio)), temApp)}${voltaAte ? fraseDaVoltaDoPreco(voltaAte) : ''}` };
     if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, null) };
     // Gravou, e a releitura não bate em todos (alguém mexeu logo depois): o que está gravado agora, canal a canal.
     return {
@@ -2936,7 +2964,7 @@ export class MisterAcoesService implements OnModuleInit {
    * pergunta) e confere o efeito pelo estado que ficou. Devolve o desfecho; quem grava "feita"/"não deu" e avisa a pessoa é
    * o serviço das propostas.
    */
-  async executar(p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null }): Promise<{ feita: boolean; texto: string; mais?: MaisDoFeito }> {
+  async executar(p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null; respondidaEm?: unknown }): Promise<{ feita: boolean; texto: string; mais?: MaisDoFeito; esperar?: boolean }> {
     if (!ehAcaoDoMister(p.procedimento)) return { feita: false, texto: 'essa ação não existe mais. Nada foi feito.' };
     const quem = p.autorizadaPor;
     if (!quem || quem !== String(p.parametros?.colaboradorId ?? '')) return { feita: false, texto: 'a ação só vale com o "Autorizar" de quem pediu. Nada foi feito.' };
@@ -2953,6 +2981,7 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDaFiscalizacao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DA_FISCALIZACAO_NO_MISTER.perdeuOAcesso };
     if (ehAcaoDaManutencao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DA_MANUTENCAO_NO_MISTER.semAcesso };
     if (ehAcaoDoPacote(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DO_PACOTE_NO_MISTER.perdeuOAcesso };
+    if (ehAcaoDosAplicativos(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: TEXTOS_DOS_APLICATIVOS_NO_MISTER.perdeuOAcesso };
     if (!e || !podeFazer(e, def)) return { feita: false, texto: `o seu perfil no Regem não permite mais ${def.nome}. Nada foi feito.` };
     // Rodada 7, MIS-D-09 (ERR-655): a LOJA também é conferida de novo. O gerente que mudou de loja (ou ficou sem loja) entre a
     // pergunta e o toque não faz mais na loja antiga — e a pessoa que vai à tela é montada com a loja DELA agora, não a da
@@ -2971,7 +3000,7 @@ export class MisterAcoesService implements OnModuleInit {
       });
     }
     if (parametros.acao === 'movimentar_estoque') return this.lancarEstoque(p, parametros as any, user);
-    if (parametros.acao === 'mudar_preco') return this.aplicarPreco(p, parametros as any, { id: quem, perfil: e.nivel });
+    if (parametros.acao === 'mudar_preco') return this.aplicarPreco(p, parametros as any, { id: quem, perfil: e.nivel }, user);
     if (parametros.acao === 'mudar_horario') return this.aplicarHorario(p, parametros as any, { id: quem, perfil: e.nivel });
     if (parametros.acao === 'pagar_conta') return this.aplicarBaixa(p, parametros as any, e, quem);
     if (ehDadoInformado(parametros.acao)) return this.guardarDado(p, parametros as any, e.nivel, quem);
@@ -3034,6 +3063,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDoPacote(parametros.acao)) {
       if (!this.pacote) return { feita: false, texto: TEXTOS_DO_PACOTE_NO_MISTER.desligado };
       return this.pacote.executar(p, e);
+    }
+    // As lojas nos aplicativos (AP5): o que a mensagem mostrou, pelo serviço da tela. Com `esperar`, o aplicativo ainda não mostrou a mudança.
+    if (ehAcaoDosAplicativos(parametros.acao)) {
+      if (!this.aplicativos) return { feita: false, texto: TEXTOS_DOS_APLICATIVOS_NO_MISTER.desligado };
+      return this.aplicativos.executar(p, e);
     }
     if (ehCadastro(parametros.acao)) return this.aplicarCadastro(p, parametros as any, e, quem);
     if (ehDaLoja(parametros.acao)) return this.aplicarDaLoja(p, parametros as any, e, quem);

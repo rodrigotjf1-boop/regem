@@ -42,6 +42,8 @@ import { dadosPodeIrA, ehDosDados, prazoDoAvisoDosDados, semRespostaNosDados } f
 import { ehAvisoDaSaude, prazoDoAvisoDaSaude, saudePodeIrA, semRespostaNaSaude, soDaConversaNaSaude } from './mister-avisos-saude';
 import { prazoDosPrazos, prazosPodeIrA, semRespostaNosPrazos, soDaConversaNosPrazos } from './mister-avisos-prazos';
 import { pacotePodeIrA, prazoDoPacote, semRespostaNoPacote, soDaConversaNoPacote } from './mister-avisos-pacote';
+import { prazoDasTaxas, semRespostaNasTaxas, soDaConversaNasTaxas, taxasPodeIrA } from './mister-avisos-taxas';
+import { aplicativoPodeIrA, ehAvisoDosAplicativos, prazoDosAplicativos, semRespostaNosAplicativos, soDaConversaNosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoDoLeitor, leitorPodeIrA, prazoDoAvisoDoLeitor, semRespostaDoLeitor } from './mister-avisos-leitor';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { agendaPodeIrA, ehAvisoDaAgenda, jaNoObrigatorio, prazoDoAvisoDaAgenda, seNinguemResponderDaAgenda } from './mister-avisos-agenda';
@@ -57,6 +59,7 @@ import { governoPodeIrA, prazoDoGoverno, semRespostaNoGoverno, soDaConversaNoGov
 import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO } from './mister-avisos-manutencao';
 import { cozinhaPodeIrA, ehAvisoDaCozinha, prazoNaCozinha, seNinguemResponderNaCozinha } from './mister-avisos-cozinha';
 import { caixaPodeIrA, ehAvisoDoCaixa, prazoDoAvisoDoCaixa, semRespostaDoCaixa } from './mister-avisos-caixa';
+import { campanhasPodeIrA, semRespostaDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDaManutencaoNaNuvem, manutencaoPodeIrA, semRespostaNaManutencao } from './mister-avisos-manutencao-nuvem';
 import { manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { botoesDasCompras, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, leitorDoEscopo, prazoDasCompras, semRespostaNasCompras } from './mister-avisos-compras';
@@ -65,6 +68,7 @@ import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
 import { Entrega, MisterAvisosService, PERMISSAO_DO_AVISO } from './mister-avisos.service';
 import { podeNasContas } from './mister-contas';
+import { casoJaNoPedido, casosNoPedido, ehAvisoDaCentral, nivelNoCartao, prazoDoCaso, semRespostaNoCaso } from './mister-avisos-da-central';
 import { avisoJaNoPedido, cartaoDaConta, CONTAS_NA_TELA, contasNoPedido, lerContasNaEspera, semOutroCartao } from './mister-contas-para-voce';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
@@ -187,8 +191,13 @@ export class MisterParaVoceService {
     return { espera: e ? contar((await this.itens(e)).itens).espera : 0 };
   }
 
+  /** O que espera por esta pessoa, na loja escolhida, para o quadro das áreas: a mesma lista da tela. */
+  async esperando(e: EscopoDoMister, loja: string | null): Promise<CartaoParaVoce[]> {
+    return (await this.itens(e)).itens.filter((i) => i.situacao === 'espera' && (!loja || !i.unidadeId || i.unidadeId === loja));
+  }
+
   /** A loja do filtro tem de ser uma das que a pessoa vê. */
-  private lojaDoFiltro(e: EscopoDoMister, loja: unknown): string | null {
+  lojaDoFiltro(e: EscopoDoMister, loja: unknown): string | null {
     if (loja === undefined || loja === null || loja === '') return null;
     if (!e.lojas.some((l) => l.id === loja)) throw new BadRequestException('Loja desconhecida.');
     return String(loja);
@@ -215,7 +224,7 @@ export class MisterParaVoceService {
   async soOsDela(e: EscopoDoMister, avisos: AvisoDoBanco[]): Promise<{ avisos: AvisoDoBanco[]; regras: Map<TipoDeAviso, RegraDoAviso> }> {
     const [regras, marketingDoGerente] = await this.regrasEMarketing(e);
     const daLoja = (a: AvisoDoBanco) => !a.unidadeId || e.lojas.some((l) => l.id === a.unidadeId);
-    return { avisos: avisos.filter((a) => daLoja(a) && this.ehMeu(e, a, regras, marketingDoGerente)), regras };
+    return { avisos: await this.avisos.queAindaPedem(e.tenantId, avisos.filter((a) => daLoja(a) && this.ehMeu(e, a, regras, marketingDoGerente))), regras };
   }
 
   private regrasEMarketing(e: EscopoDoMister): Promise<[Map<TipoDeAviso, RegraDoAviso>, boolean]> {
@@ -232,7 +241,7 @@ export class MisterParaVoceService {
 
   private async avisosComAsRegras(e: EscopoDoMister, id?: string): Promise<{ avisos: AvisoDoBanco[]; regras: Map<TipoDeAviso, RegraDoAviso>; lidos: number }> {
     const [lidos, [regras, marketingDoGerente]] = await Promise.all([this.lerAvisos(e, id), this.regrasEMarketing(e)]);
-    return { avisos: lidos.filter((a) => this.ehMeu(e, a, regras, marketingDoGerente)), regras, lidos: lidos.length };
+    return { avisos: await this.avisos.queAindaPedem(e.tenantId, lidos.filter((a) => this.ehMeu(e, a, regras, marketingDoGerente))), regras, lidos: lidos.length };
   }
 
   private async itens(e: EscopoDoMister): Promise<{ itens: CartaoParaVoce[]; cortado: boolean }> {
@@ -253,14 +262,16 @@ export class MisterParaVoceService {
     for (const p of propostas) if (p.procedimento in PROCEDIMENTOS && PROCEDIMENTOS[p.procedimento as keyof typeof PROCEDIMENTOS].tipoDoAviso) doAviso.set(p.avisoId, p);
     const situacaoDe = (p: PropostaDaPessoa) => situacaoDaProposta({ situacao: p.situacao as SituacaoDaProposta, venceEm: new Date(p.venceEm) }, agora);
     // Contas a pagar (C3): uma conta, um cartão. O pedido do PIN à espera vale pelo aviso e pela conta.
-    const noPedido = contasNoPedido(propostas.filter((p) => ['espera', 'andamento'].includes(String(situacaoDe(p)))));
+    const emPedido = propostas.filter((p) => ['espera', 'andamento'].includes(String(situacaoDe(p))));
+    const noPedido = contasNoPedido(emPedido);
+    const casos = casosNoPedido(emPedido);
     const comAviso = new Set<string>();
 
     const saida: CartaoParaVoce[] = [];
     const naEspera = new Set<string>();
     for (const a of avisos) {
       // Agenda de obrigações (O3): uma obrigação, um cartão. O lembrete do dia em que vence já está no obrigatório.
-      if (a.aberto && (avisoJaNoPedido(a, noPedido) || jaNoObrigatorio(a, avisos))) continue;
+      if (a.aberto && (avisoJaNoPedido(a, noPedido) || casoJaNoPedido(a, casos) || jaNoObrigatorio(a, avisos))) continue;
       const c = this.cartaoDoAviso(e, a, ordens, regras.get(a.tipo as TipoDeAviso), doAviso.get(a.id), agora);
       if (!c) continue;
       saida.push({ ...c, loja: loja(a.unidadeId) });
@@ -345,10 +356,14 @@ export class MisterParaVoceService {
     if (!prazosPodeIrA(a, { nivel: e.nivel, unidadeId: e.presa })) return false;
     // Pacote do contador (P5): o envio é do presidente, e o que falta de uma loja, de quem é gerente dela.
     if (!pacotePodeIrA(a, { nivel: e.nivel, unidadeId: e.presa })) return false;
+    // As taxas, o vale e o consumo (LP5): o que tem valor é do presidente, e as fotos do relógio, também de quem é gerente da loja.
+    if (!taxasPodeIrA(a, { nivel: e.nivel, unidadeId: e.presa })) return false;
+    // Lojas nos aplicativos (AP5): a loja, o nível e a permissão da tela de cada assunto.
+    if (!aplicativoPodeIrA(a, { nivel: e.nivel, unidadeId: e.presa, permissoes: e.permissoes })) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
     // Agenda de obrigações (O3): o imposto da empresa é só do presidente.
-    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel)) return false;
+    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel)) return false;
     // Certidões e caixas do governo (G3), também.
     if (!governoPodeIrA(a, e.nivel)) return false;
     // Segurança dos alimentos (S5): ao gerente, só com a tela daquele assunto no perfil.
@@ -375,11 +390,13 @@ export class MisterParaVoceService {
     if (!situacao) return null;
     const obrigatorio = ehAvisoObrigatorio(a.tipo);
     const esperando = situacao === 'espera';
+    // Uma voz só (PV2c): o caso do Atendimento que a pessoa pediu para não receber só aparece aqui, e a plataforma não espera por ela.
+    const casoCalado = situacao === 'guardado' && a.aberto && ehAvisoDaCentral(a.tipo);
     // Os botões do WhatsApp e, para o presidente, os da proposta que ainda vale (a de um aviso é sempre de um toque).
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
     // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
-    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id) || soDaConversaNaSaude(id) || soDaConversaNoPacote(id);
+    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNosAplicativos(id) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id) || soDaConversaNaSaude(id) || soDaConversaNoPacote(id) || soDaConversaNasTaxas(id);
     const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel, e.colaboradorId).filter((b) => !soNaConversa(b.id));
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
@@ -387,9 +404,9 @@ export class MisterParaVoceService {
     // Contas a pagar (C3): o valor só a quem o vê, e sem prometer a mensagem seguinte. A venda ao lado do consumo (LD4), também. Nos outros
     // avisos, o texto é o gravado.
     // A parte da nuvem da manutenção (M4), também: e o botão que só pergunta, que não vale na tela, vira o lugar de continuar.
-    const dito = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : ehAvisoDasCompras(a.tipo) ? corpoDasCompras(a, leitorDoEscopo(e), 'tela') : a.detalhe;
+    const dito = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) || ehAvisoDosAplicativos(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : ehAvisoDasCompras(a.tipo) ? corpoDasCompras(a, leitorDoEscopo(e), 'tela') : a.detalhe;
     const { texto: detalhe, botoes: naTela } = manutencaoSemPergunta(a, { texto: dito, botoes: doAviso }, { naTela: true });
-    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : ehAvisoDasCompras(a.tipo) ? botoesDasCompras(a, leitorDoEscopo(e), 'tela') : naTela;
+    const botoes = !a.aberto || (situacao === 'guardado' && !casoCalado) ? [] : pendente ? pendente.botoes : ehAvisoDasCompras(a.tipo) ? botoesDasCompras(a, leitorDoEscopo(e), 'tela') : naTela;
     return {
       id: `aviso:${a.id}`,
       fonte: 'aviso',
@@ -404,7 +421,7 @@ export class MisterParaVoceService {
       porque: pendente ? [detalhe, pendente.titulo].filter(Boolean).join('\n\n') : detalhe,
       desde: a.abertoEm,
       ate: pendente ? pendente.venceEm : diaDoPrazo(a),
-      semResposta: esperando ? this.seNinguemResponder(a, regra) : null,
+      semResposta: esperando || casoCalado ? this.seNinguemResponder(a, regra) : null,
       nota: adiado?.ate
         ? falaDaNota && dataNoFuso(new Date(adiado.ate as any)) > falaDaNota
           ? `Volto a falar disto em ${dataNaTela(falaDaNota)}, o último dia seguro.`
@@ -414,7 +431,7 @@ export class MisterParaVoceService {
           : lido.segurou && !lido.chegou
             ? NOTA_DO_SEGURADO[lido.segurou]
             : null,
-      botoes: botoes.map((b) => ({ id: b.id, titulo: b.titulo, nivel: 'toque' as const })),
+      botoes: botoes.map((b) => ({ id: b.id, titulo: b.titulo, nivel: nivelNoCartao(b.id) })),
       podeCiente: esperando,
       podeAgoraNao: esperando && !obrigatorio,
       podeCalar: esperando && !obrigatorio,
@@ -429,6 +446,9 @@ export class MisterParaVoceService {
       const quando = new Date(Date.parse(a.abertoEm) + r.escalaMin * 60_000);
       return `às ${horaNoFuso(quando)} vai também para ${r.escalaPara.map((d) => NOME_DO_DESTINO[d]).join(' e ')}`;
     }
+    // Uma voz só (PV2c): o que a plataforma faz sozinha no fim do prazo, ou a fila do Atendimento.
+    const doCaso = semRespostaNoCaso(a);
+    if (doCaso) return doCaso;
     // Quando o fiscal chega (QF1 e QF2): a visita e o papel continuam onde estão, até alguém mexer.
     const doFiscal = semRespostaNaFiscalizacao(a);
     if (doFiscal) return doFiscal;
@@ -464,7 +484,7 @@ export class MisterParaVoceService {
     // Contas a pagar (C3), agenda de obrigações (O3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
       semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || seNinguemResponderDaAgenda(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) ||
-      semRespostaDoCaixa(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
+      semRespostaDoCaixa(a) || semRespostaDasCampanhas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
     );
   }
 
@@ -990,6 +1010,7 @@ const frase = (t: string | null): string => {
 };
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
+  if (ehAvisoDaCentral(a.tipo)) return prazoDoCaso(a);
   if (ehAvisoDasCompras(a.tipo)) return prazoDasCompras(a);
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
@@ -998,7 +1019,7 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
   if (ehAvisoDoCaixa(a.tipo)) return prazoDoAvisoDoCaixa(a);
   if (ehAvisoDaCozinha(a.tipo)) return prazoNaCozinha(a);
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a) ?? prazoDoPacote(a));
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a) ?? prazoDoPacote(a) ?? prazoDasTaxas(a) ?? prazoDosAplicativos(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */

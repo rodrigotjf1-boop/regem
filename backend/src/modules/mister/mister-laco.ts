@@ -1,6 +1,6 @@
 import { FalhaDaIa, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
-import { FERRAMENTAS, FERRAMENTAS_DA_ANALISE, INSTRUCOES_DO_MISTER, MODELO_DAS_ANALISES, MODELO_DAS_PERGUNTAS, MotivoSemResposta, RECURSO_DAS_PERGUNTAS, TETOS, TrocaDaMemoria, ehFerramenta, entradaParaATrilha, ferramentasDaConversa, instrucoesDaConversa, perguntaDaMemoria, podeRodarJunto } from './mister-agente.regras';
+import { FERRAMENTA_DE_LEMBRAR, FERRAMENTAS, FERRAMENTAS_DA_ANALISE, INSTRUCOES_DO_MISTER, MODELO_DAS_ANALISES, MODELO_DAS_PERGUNTAS, MotivoSemResposta, RECURSO_DAS_PERGUNTAS, TETOS, TrocaDaMemoria, ehFerramenta, entradaParaATrilha, ferramentasDaConversa, instrucoesDaConversa, perguntaDaMemoria, podeRodarJunto } from './mister-agente.regras';
 
 /** O modelo das perguntas: o da distribuição (`MISTER_MODELO_PERGUNTAS`), se estiver na tabela de preços; senão o padrão. */
 export function modeloDasPerguntas(): string {
@@ -278,7 +278,8 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
         if (p.name === FERRAMENTA_DE_CONFERIR) return { ...p.input, __origem: { textos } };
         // LD3: a correção de um papel só vale com o que a pessoa disse.
         // S5: a consulta da cozinha responde, junto do dado, o que a pessoa pediu e o Mister não faz.
-        const comOrigem = ['propor_acao', 'grafico_livre', 'fazer_no_regem', 'regras_da_escala', FERRAMENTA_DO_PAPEL, FERRAMENTA_DA_COZINHA].includes(p.name);
+        // PV2b: o limite em reais que a pessoa disse para um assunto também só vale com a fala dela.
+        const comOrigem = ['propor_acao', 'grafico_livre', 'fazer_no_regem', 'regras_da_escala', FERRAMENTA_DO_PAPEL, FERRAMENTA_DA_COZINHA, FERRAMENTA_DE_LEMBRAR].includes(p.name);
         return comOrigem ? { ...p.input, __origem: { resultados: [...resultados], falas, deAgora } } : p.input;
       };
       const rodados = await rodarNaOrdem(

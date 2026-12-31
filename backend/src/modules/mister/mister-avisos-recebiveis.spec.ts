@@ -478,7 +478,10 @@ describe('os botões, a tela e o "Agora não"', () => {
       const semEla = await naTela();
       expect(semEla.filter(ehAvisoDaConciliacao)).toEqual([]);
       process.env.CONCILIACAO = '1';
-      expect(await naTela()).toEqual([...semEla, ...TIPOS_DE_AVISO.map((t) => t.tipo).filter(ehAvisoDaConciliacao)]);
+      // Ligada, entram os dela, e os outros continuam na mesma ordem. A posição não se confere: aviso novo entra depois destes.
+      const comEla = await naTela();
+      expect(comEla.filter(ehAvisoDaConciliacao)).toEqual(TIPOS_DE_AVISO.map((t) => t.tipo).filter(ehAvisoDaConciliacao));
+      expect(comEla.filter((t) => !ehAvisoDaConciliacao(t))).toEqual(semEla);
     } finally {
       if (antes === undefined) delete process.env.CONCILIACAO;
       else process.env.CONCILIACAO = antes;

@@ -3,7 +3,8 @@
 // `delivery.service.ts › listarRetirada`), só com nomes de teste. Confere, em cada largura:
 //  • a Retirada: o contador de cada cartão (no prazo, atenção, não buscou), a marca de quem já deixou pedido para trás, as situações
 //    com a contagem que filtram, "Esperar mais 10 min" e o cancelamento com "O cliente não veio buscar" já marcado, a frase da
-//    contagem e o corpo que vai ao servidor;
+//    contagem e o corpo que vai ao servidor; o aviso do "Pronto" que a cozinha já mandou (a hora, ou por que não saiu) e o botão que
+//    abre a conversa do pedido, também para o perfil Execução (pedidos do dono, 31/12/2026);
 //  • Clientes › Retiradas não buscadas: os bloqueados com o motivo e onde, a gaveta com o histórico, "Liberar" só com o motivo;
 //  • Atendimento: o caso "Retirada não buscada" com as quatro ações, "Esperar mais 10 min" e o cancelamento;
 //  • Delivery › Configurações › Atendimento: os 8 ajustes, e só o que mudou vai ao servidor;
@@ -15,6 +16,7 @@ import { MENU as MENU_BASE } from './cardapio-para-voce.mjs';
 
 const PERM = { delivery: { ver: true, editar: true }, pedidos: { ver: true } };
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana', perm: PERM });
+const EXECUCAO = tokenFalso({ cat: 'execucao', perfil: 'execucao', nome: 'Eva', perm: PERM });
 const SUPERVISAO = tokenFalso({ cat: 'supervisao', perfil: 'supervisao', nome: 'Sol', perm: PERM });
 const ha = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const limpo = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
@@ -28,16 +30,20 @@ const pedido = (id, numero, cliente, extra = {}) => ({
   clienteNome: cliente, clientePedidosCount: 4, clienteTelefone: '21900000000', observacao: null, comandaId: `com-${id}`, pago: false, statusPagamento: 'na_entrega',
   formaPagamento: 'dinheiro', formaPagamentoLabel: 'Dinheiro', trocoPara: null, total: '54.90', taxaEntrega: '0.00', desconto: '0.00', descontos: [], descontoLinhas: [],
   pagamentos: [{ rotulo: 'dinheiro', valor: 54.9, prepago: false }], itens: [{ descricao: 'TRIO X-Tudo', quantidade: 1, precoUnitario: 54.9, complementos: [] }],
-  chegada: null, senha: numero, senhaPrefixo: 'D', codigoRetirada: null, logistica: null, avisadoProntoEm: null, espera: null, naoBusca: null, ...extra,
+  chegada: null, senha: numero, senhaPrefixo: 'D', codigoRetirada: null, logistica: null, avisadoProntoEm: null, avisoDoPronto: null, espera: null, naoBusca: null, ...extra,
 });
 const SEM_BUSCAR = 'Carla Menezes de Teste';
+// O "Pronto" da cozinha já tentou avisar (`aviso-do-pronto.ts`): a hora em que saiu, ou o motivo de não ter saído.
+const avisado = (min) => ({ em: ha(min), saiu: true, motivo: null });
+const NAO_SAIU = 'o cliente ainda não escreveu para a loja e o aviso aprovado pela Meta não está pronto; o aviso ficou no cardápio online';
 const DA_RETIRADA = () => [
-  pedido('r1', 401, 'Ana No Prazo de Teste', { espera: espera(4) }),
+  pedido('r1', 401, 'Ana No Prazo de Teste', { espera: espera(4), avisoDoPronto: { em: ha(4), saiu: false, motivo: NAO_SAIU } }),
+  pedido('r5', 405, 'Elias Avisado de Teste', { espera: espera(3), avisoDoPronto: avisado(3) }),
   pedido('r2', 402, 'Bruno Atenção de Teste', {
-    avisadoProntoEm: ha(12), espera: espera(12, { avisadoEm: ha(2), avisoSaiu: true, respondeu: 'a_caminho', respondeuEm: ha(1), guardadoAte: ha(-18), adiadoPor: 'cliente' }),
+    avisadoProntoEm: ha(12), avisoDoPronto: avisado(12), espera: espera(12, { avisadoEm: ha(2), avisoSaiu: true, respondeu: 'a_caminho', respondeuEm: ha(1), guardadoAte: ha(-18), adiadoPor: 'cliente' }),
   }),
   pedido('r3', 403, SEM_BUSCAR, {
-    avisadoProntoEm: ha(26), espera: espera(26, { avisadoEm: ha(16), avisoSaiu: true }), naoBusca: { pedidos: 2, classe: 'alerta', comMaisUm: 'bloqueado' },
+    avisadoProntoEm: ha(26), avisoDoPronto: avisado(26), espera: espera(26, { avisadoEm: ha(16), avisoSaiu: true }), naoBusca: { pedidos: 2, classe: 'alerta', comMaisUm: 'bloqueado' },
   }),
   pedido('r4', 404, 'Davi Aplicativo de Teste', { canal: 'ifood', grupoCanal: 'marketplace', clienteTelefone: '08000000000', espera: espera(31) }),
 ];
@@ -203,7 +209,7 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         const t = limpo(await cartao(SEM_BUSCAR).innerText());
         ok(t.includes('Já deixou 2 pedidos sem buscar') && t.includes('lembrado às') && /Falar com o cliente/.test(t), `${w}px · Retirada: o "não buscou" traz a marca, o lembrete e "Falar com o cliente"`);
         ok(
-          (await page.locator('[data-espera="no_prazo"]').count()) === 1 && (await page.locator('[data-espera="atencao"]').count()) === 1 && (await page.locator('[data-espera="nao_buscou"]').count()) === 2,
+          (await page.locator('[data-espera="no_prazo"]').count()) === 2 && (await page.locator('[data-espera="atencao"]').count()) === 1 && (await page.locator('[data-espera="nao_buscou"]').count()) === 2,
           `${w}px · Retirada: cada cartão na situação dele`,
         );
         ok(limpo(await cartao('Bruno Atenção').innerText()).includes('A caminho · espera até'), `${w}px · Retirada: "Estou a caminho" aparece com a hora`);
@@ -211,6 +217,18 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         ok(corDoAtencao === 'rgb(250, 204, 21)', `${w}px · Retirada: "Atenção" em amarelo, como o dono pediu (${corDoAtencao})`);
         const doApp = limpo(await cartao('Davi Aplicativo').innerText());
         ok(!doApp.includes('Falar com o cliente'), `${w}px · Retirada: no iFood, sem "Falar com o cliente" (quem fala é o aplicativo)`);
+        // o aviso do "Pronto" da cozinha: a hora de quem recebeu, o motivo de quem não recebeu, e o botão que combina com cada um
+        const elias = limpo(await cartao('Elias Avisado').innerText());
+        ok(/🔔 Cliente avisado às \d{2}:\d{2}/.test(elias) && /Avisar de novo/.test(elias) && !/Avisar pronto/.test(elias), `${w}px · Retirada: o "Pronto" da cozinha já avisou, com a hora, e o botão é o lembrete (${umaLinha(elias, 200)})`);
+        const ana = cartao('Ana No Prazo');
+        const daAna = limpo(await ana.innerText());
+        ok(daAna.includes(`⚠ O aviso não saiu: ${NAO_SAIU}`) && /Avisar pronto/.test(daAna) && !/Avisar de novo/.test(daAna), `${w}px · Retirada: o aviso que não saiu diz por quê e deixa tentar (${umaLinha(daAna, 260)})`);
+        // o botão da conversa, ao lado do telefone
+        const conversa = (nome) => cartao(nome).locator('[data-conversa-do-pedido]');
+        ok(
+          (await conversa('Ana No Prazo').getAttribute('href')) === '/whatsapp?numero=5521900000000' && (await conversa('Davi Aplicativo').getAttribute('href')) === '/atendimento?pedido=r4',
+          `${w}px · Retirada: o botão abre o WhatsApp no pedido da loja e o Atendimento no do iFood`,
+        );
         await semSobra(page, `${w}px · Retirada`);
         if (w === 375 || w === 1280) await page.screenshot({ path: foto(`retirada-sem-buscar-${w}.png`), fullPage: true });
 
@@ -411,8 +429,24 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
       });
   }
 
-  // ── em duas larguras: a leitura que falha, e a supervisão ──
+  // ── em duas larguras: o perfil Execução na Retirada, a leitura que falha, e a supervisão ──
   for (const w of [larguras[0], larguras[larguras.length - 1]]) {
+    await parte('Retirada, a Execução', w, async () => {
+      const { ctx, page, erros } = await abrir('/pdv/retirada', w, {}, EXECUCAO);
+      try {
+        const cartao = page.locator('[data-espera]', { hasText: SEM_BUSCAR });
+        await cartao.waitFor({ timeout: 30000 });
+        ok(
+          (await cartao.getByRole('link', { name: 'Falar com o cliente' }).getAttribute('href')) === '/whatsapp?numero=5521900000000',
+          `${w}px · Retirada: o perfil Execução fala com o cliente que não buscou`,
+        );
+        ok((await page.locator('[data-conversa-do-pedido="whatsapp"]').count()) === 4, `${w}px · Retirada: a Execução tem o botão da conversa em cada pedido da loja`);
+        await semSobra(page, `${w}px · Retirada da Execução`);
+        semErro(erros, `${w}px · Retirada da Execução`);
+      } finally {
+        await ctx.close();
+      }
+    });
     await parte('Clientes, a leitura falha', w, async () => {
       const { ctx, page } = await abrir('/clientes/retiradas', w, { falhar: '/delivery/retirada/nao-buscadas' });
       try {

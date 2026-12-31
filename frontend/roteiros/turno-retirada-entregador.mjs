@@ -1,5 +1,7 @@
 // Roteiro de tela de três pedidos do dono de 29/12/2026, com a API simulada (o corpo do servidor):
 //  • Relatórios › Turnos: o faturamento e as vendas de cada turno, só para o presidente — o gerente não vê coluna, bloco nem lê a rota;
+//  • o mesmo fechamento com as sangrias e os suprimentos do turno, cada um com o motivo, quem fez e quem deu a permissão (pedido do
+//    dono, 31/12/2026) — para o presidente e para o gerente;
 //  • Retirada: a janela de receber com as opções do balcão — as formas, o dinheiro com as notas e o troco, e o "Dividir conta" por
 //    pessoas, por valor e por item, fechando o total do pedido com desconto;
 //  • Painel do Delivery: trocar o entregador do pedido que já saiu (também o pago), informar quem levou, e a troca que outra pessoa já fez;
@@ -32,6 +34,18 @@ const VENDAS = [
   // O aplicativo deu a entrega por terminada antes de a loja receber do entregador (ERR-2110).
   venda('#98', 'entrega', 'ifood', 40.85, ['Dinheiro'], { paga: 'sem_registro', online: 0 }),
 ];
+// As sangrias e os suprimentos (`common/movimentos-do-turno.ts`), um de cada jeito de dar a permissão.
+const movimento = (id, categoria, hora, valor, extra) => ({
+  id, categoria, tipo: categoria === 'sangria' ? 'saida' : 'entrada', em: `2026-12-29T0${hora}:00.000Z`, valor, tipoDaSangria: null, descricao: null, quem: 'Bia de Teste', permissao: 'sem_senha', autorizadoPor: null, ...extra,
+});
+const MOVIMENTOS = [
+  movimento('mv1', 'suprimento', '0:10', 100, { descricao: 'troco para a noite', permissao: 'senha', autorizadoPor: 'Ana Gerente de Teste' }),
+  movimento('mv2', 'sangria', '1:30', 11250.5, {
+    tipoDaSangria: 'Diária de entregador', descricao: 'Wellington Albuquerque Maranhão, com o combustível da segunda viagem', permissao: 'senha', autorizadoPor: 'Ana Gerente de Teste',
+  }),
+  movimento('mv3', 'sangria', '3:05', 40, { descricao: 'gelo' }),
+  movimento('mv4', 'sangria', '4:20', 9.9, { permissao: 'sem_registro' }),
+];
 
 // ── a retirada: R$ 66,90 em itens, com R$ 6,69 de desconto ──
 const FORMAS = [
@@ -48,7 +62,7 @@ const TURNO = {
 const DA_RETIRADA = {
   id: 'r1', numero: 501, displayId: '501', canal: 'cardapio', grupoCanal: 'regem', tipo: 'retirada', retiradaTipo: 'retirada', status: 'pronto', criadoEm: ha(30), clienteNome: 'Elisa Retira de Teste',
   clientePedidosCount: 2, endereco: null, observacao: null, comandaId: 'com-r1', pago: false, statusPagamento: 'na_entrega', formaPagamento: 'dinheiro', formaPagamentoLabel: 'Dinheiro', senha: 501, senhaPrefixo: 'D',
-  chegada: null, total: '60.21', taxaEntrega: '0.00', desconto: '6.69', descontos: [], descontoLinhas: [], pagamentos: [{ rotulo: 'Dinheiro', valor: 60.21, prepago: false }],
+  chegada: null, avisoDoPronto: null, total: '60.21', taxaEntrega: '0.00', desconto: '6.69', descontos: [], descontoLinhas: [], pagamentos: [{ rotulo: 'Dinheiro', valor: 60.21, prepago: false }],
   naPorta: [{ grupo: 'dinheiro', rotulo: 'Dinheiro', valor: 60.21, trocoPara: 150, bandeira: null }],
   itens: [
     { descricao: 'TRIO X-BURG (batata grande, refrigerante lata)', quantidade: 1, precoUnitario: '46.90', opcaoIds: ['o1', 'o2'] },
@@ -127,13 +141,32 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     await page.setViewportSize({ width: 1280, height: 900 });
   }
 
+  /** As sangrias e os suprimentos na gaveta do turno: o motivo, quem fez, quem deu a permissão e a soma de cada um. */
+  async function sangriasDoTurno(page, gaveta, quem) {
+    const parte = gaveta.getByRole('region', { name: 'Sangrias e suprimentos' });
+    await parte.locator('li').first().waitFor({ timeout: 8000 });
+    const linhas = (await parte.locator('li').allInnerTexts()).map(espacos);
+    ok(
+      linhas.length === 4 &&
+        /^suprimento troco para a noite .* · feito por Bia de Teste · autorizado por Ana Gerente de Teste, com a senha R\$ 100,00$/i.test(linhas[0]) &&
+        /^sangria Diária de entregador · Wellington Albuquerque Maranhão, com o combustível da segunda viagem .* · feita por Bia de Teste · autorizada por Ana Gerente de Teste, com a senha R\$ 11\.250,50$/i.test(linhas[1]) &&
+        /^sangria gelo .* · feita por Bia de Teste · não pediu senha R\$ 40,00$/i.test(linhas[2]) &&
+        /^sangria sem motivo escrito .* · sem registro de quem autorizou R\$ 9,90$/i.test(linhas[3]),
+      `${quem}: cada sangria e suprimento com o motivo, quem fez e quem deu a permissão (${linhas.join(' | ')})`,
+    );
+    ok(/3 sangrias: R\$ 11\.300,40 · 1 suprimento: R\$ 100,00/.test(await texto(parte)), `${quem}: a soma das sangrias e a dos suprimentos (${await texto(parte)})`);
+    return parte;
+  }
+
   // ── TURNOS, com o presidente ────────────────────────────────────────────────────────────────────────────────────────────────
   {
     let falhas = 1;
+    let semMovimentos = 1;
     const x = await abrir('/caixa/fechamentos', 1280, {
       token: PRESIDENTE,
       rotas: (r) => {
         if (r === 'GET /financeiro/caixa/fechamentos') return [{ ...FECHADO, vendasDoTurno: RESUMO }];
+        if (r === 'GET /financeiro/caixa/cx-1/movimentos') return semMovimentos-- > 0 ? [{ message: 'O servidor não respondeu às sangrias.' }, 500] : { movimentos: MOVIMENTOS };
         if (r === 'GET /financeiro/caixa/cx-1/vendas') return falhas-- > 0 ? [{ message: 'O servidor não respondeu.' }, 500] : { vendas: VENDAS };
         return undefined;
       },
@@ -157,6 +190,11 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
     ok(/foi concluído sem ninguém registrar como o cliente pagou/.test(t) && /O que o entregador trouxe desta venda aparece como sobra na contagem do caixa/.test(t), `turnos: a venda sem pagamento registrado explica a sobra (${t})`);
     ok(/sem os R\$ 5,00 de taxa de serviço/.test(t) && /não sai na impressão do fechamento/.test(t), 'turnos: a tela diz o que entra na conta e que não sai no papel');
     ok(/Esperado R\$ 600,00/.test(await texto(gaveta)) && /Contado R\$ 600,00/.test(await texto(gaveta)), 'turnos: o que o fechamento já mostrava continua');
+    const dasSangrias = gaveta.getByRole('region', { name: 'Sangrias e suprimentos' });
+    await dasSangrias.getByText('O servidor não respondeu às sangrias.').waitFor({ timeout: 8000 });
+    ok(!/Nenhuma sangria/.test(await texto(dasSangrias)), 'turnos: a leitura que falhou não vira "nenhuma sangria"');
+    await botao(dasSangrias, 'Tentar de novo').click();
+    await emCadaLargura(page, 'turnos-sangrias', await sangriasDoTurno(page, gaveta, 'turnos'));
     await botao(bloco, 'Ver as 6 vendas').click();
     await bloco.getByText('O servidor não respondeu.').waitFor({ timeout: 8000 });
     ok(true, 'turnos: a lista que não veio diz que não veio');
@@ -175,10 +213,11 @@ export default async function roteiroTurnoRetiradaEntregador({ nav, base, ok, fo
   }
   {
     // O gerente: o servidor não manda o campo, e a tela não abre espaço para ele.
-    const x = await abrir('/caixa/fechamentos', 1280, { rotas: (r) => (r === 'GET /financeiro/caixa/fechamentos' ? [FECHADO] : undefined) });
+    const x = await abrir('/caixa/fechamentos', 1280, { rotas: (r) => (r === 'GET /financeiro/caixa/fechamentos' ? [FECHADO] : r === 'GET /financeiro/caixa/cx-1/movimentos' ? { movimentos: MOVIMENTOS } : undefined) });
     const { page, S } = x;
     await page.getByRole('button', { name: /Ver fechamento/ }).first().click({ timeout: 20000 });
     await painel(page, 'Fechamento do turno 01').waitFor({ timeout: 8000 });
+    await sangriasDoTurno(page, painel(page, 'Fechamento do turno 01'), 'turnos, gerente');
     ok(!/faturamento/i.test(await texto(page.locator('body'))) && (await page.locator('[data-vendas-do-turno]').count()) === 0, 'turnos, gerente: nenhum faturamento na lista nem na gaveta');
     ok(!S.lidas.some((p) => p.endsWith('/vendas')), 'turnos, gerente: a tela não pede as vendas');
     await semErro(x, 'turnos do gerente');

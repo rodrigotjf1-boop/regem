@@ -66,6 +66,11 @@ import { MisterRelatorioController } from './mister-relatorio.controller';
 import { MisterMarketingController } from './mister-marketing.controller';
 import { MisterParaVoceController } from './mister-para-voce.controller';
 import { MisterParaVoceService } from './mister-para-voce.service';
+import { MisterPerfilController } from './perfil/perfil.controller';
+import { MisterPerfilConversaService } from './perfil/perfil.conversa.service';
+import { MisterPerfilNoiteService } from './perfil/perfil.noite.service';
+import { MisterPerfilTelaService } from './perfil/perfil.tela.service';
+import { MisterQuadroService } from './quadro/quadro.service';
 import { MisterPedidoPlanoService } from './mister-pedido-plano.service';
 import { MisterConversaTelaController } from './mister-conversa-tela.controller';
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
@@ -86,7 +91,11 @@ import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { MisterDadosService } from './mister-dados.service';
 import { MisterManutencaoAvisosService } from './mister-manutencao-avisos.service';
+import { MisterAplicativosService } from './mister-aplicativos.service';
+import { MisterAplicativosAvisosService } from './mister-aplicativos-avisos.service';
+import { MisterAplicativosToquesService } from './mister-aplicativos-toques.service';
 import { MisterPacoteAvisosService } from './mister-pacote-avisos.service';
+import { MisterCentralService } from './mister-central.service';
 import { MisterPacoteToquesService } from './mister-pacote-toques.service';
 import { MisterPacoteService } from './mister-pacote.service';
 import { MisterPrazosAvisosService } from './mister-prazos-avisos.service';
@@ -101,6 +110,8 @@ import { MisterCozinhaAvisosService } from './mister-cozinha-avisos.service';
 import { MisterManutencaoFotosService } from './mister-manutencao-fotos.service';
 import { MisterManutencaoService } from './mister-manutencao.service';
 import { MisterOrcamentosService } from './mister-orcamentos.service';
+import { MisterLucroToquesService } from './mister-lucro-toques.service';
+import { MisterLucroService } from './mister-lucro.service';
 import { MisterSaudeFotoService } from './mister-saude-foto.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
@@ -235,6 +246,14 @@ import { MisterModule } from './mister.module';
     MisterCompraModelosService,
     // AG2 (mig 595): a tela "Para você" e o que ficou guardado e volta (o fim do horário de ficar quieto, o "agora não", a semana).
     MisterParaVoceService,
+    // PV2a: as 17 áreas da loja. Cada área pergunta ao serviço da tela dela, achado na hora (`ModuleRef`).
+    MisterQuadroService,
+    // "O que ele aprendeu de mim" na tela (PV2b, mig 657).
+    MisterPerfilTelaService,
+    // E na conversa: o bloco, a ferramenta `lembrar` com assunto, a pergunta no fim da resposta e os botões.
+    MisterPerfilConversaService,
+    // "Perceber o meu jeito": a madrugada com IA (nasce desligada) e a limpeza do dia.
+    MisterPerfilNoiteService,
     MisterGuardadosService,
     // AG2, passo 5: "por que você me mandou isso?", "não me mande isso" e o horário de ficar quieto, pela conversa.
     MisterMeusAvisosService,
@@ -296,6 +315,16 @@ import { MisterModule } from './mister.module';
     MisterPacoteService,
     MisterPacoteToquesService,
     MisterPacoteAvisosService,
+    // Lucro de cada prato, fase LP5: a consulta, a pergunta à operadora do vale e o "enviar" digitado; e os botões dos avisos.
+    MisterLucroService,
+    MisterLucroToquesService,
+    // A loja certa em todos os aplicativos, fase AP5: a consulta e as ações. O módulo delas é só da nuvem e é achado na hora.
+    MisterAplicativosService,
+    // E os botões dos avisos, e os avisos.
+    MisterAplicativosToquesService,
+    MisterAplicativosAvisosService,
+    // Uma voz só (PV2c): os casos da Central de Atendimento pelo Mister, quando a empresa liga.
+    MisterCentralService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").
@@ -303,7 +332,7 @@ import { MisterModule } from './mister.module';
   // M3c (mig 443): as rotas públicas da página do link para encaminhar (`/m/r/<código>`).
   // Versão 6, M6f: a parte "Regras" do Mister na loja (a lista, pausar, retomar e apagar).
   // Versão 9, O2: a parte "Modelos de compra" do Mister na loja.
-  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController, MisterParaVoceController, MisterConversaTelaController],
+  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController, MisterParaVoceController, MisterConversaTelaController, MisterPerfilController],
   exports: [MisterAgenteService, MisterAvisosService],
 })
 export class MisterAgenteModule {}

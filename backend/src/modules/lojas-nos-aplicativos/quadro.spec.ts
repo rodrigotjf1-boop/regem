@@ -131,6 +131,29 @@ describe('o gerente', () => {
   });
 });
 
+describe('"Pedir ao presidente"', () => {
+  const pedido = (de: Record<string, { id: string | null; nome: string | null; em: string }> = {}) => ({ pode: (lojaId: string) => lojaId === CENTRO, de: (id: string) => de[id] ?? null });
+  const linha = (q: ReturnType<typeof quadro>, nome: string) => q.linhas.find((l) => l.nome === nome)!;
+  it('é do gerente, no preço, na foto e no horário, e só na loja em que o presidente recebe', () => {
+    const q = quadro(false, {}, { pedido: pedido() });
+    expect(q.linhas.filter((l) => l.gaveta.botoes.some((b) => b.acao === 'pedir')).map((l) => l.nome)).toEqual(['Filé à parmegiana', 'Sanduíche de pernil']);
+    expect(linha(q, 'Filé à parmegiana').gaveta.botoes).toEqual([{ acao: 'pedir', rotulo: 'Pedir ao presidente', principal: true }]);
+    // No horário, o que vem primeiro continua sendo mudar no Portal.
+    const horario = linha(quadro(false, {}, { pedido: { ...pedido(), pode: () => true } }), 'Horário da semana');
+    expect(horario.gaveta.botoes.map((b) => [b.acao, !!b.principal])).toEqual([['ja_mudei', true], ['copiar_passos', false], ['pedir', false]]);
+    expect(JSON.stringify(quadro(true, {}, { pedido: { ...pedido(), pode: () => true } }))).not.toContain('Pedir ao presidente');
+    expect(linha(quadro(false, {}, { pedido: pedido(), andamento: () => ({ como: 'indo', frase: 'Pedi agora.' }) }), 'Filé à parmegiana').gaveta.botoes).toEqual([]);
+  });
+  it('pedido feito: o botão sai, e os dois veem quem pediu e quando', () => {
+    const { ids } = linha(quadro(), 'Sanduíche de pernil');
+    // A linha da foto é dos dois aplicativos: o pedido de um deles já vale para ela.
+    const de = { [ids[1]]: { id: 'g1', nome: 'Gil Souza', em: iso('10:20') } };
+    const [doDono, doGil, deOutro] = [quadro(true, {}, { pedido: pedido(de) }), quadro(false, {}, { pedido: pedido(de), colaboradorId: 'g1' }), quadro(false, {}, { pedido: pedido(de), colaboradorId: 'g2' })].map((q) => linha(q, 'Sanduíche de pernil').gaveta);
+    expect([doDono, doGil, deOutro].map((g) => g.partes[0].pares!.at(-1))).toEqual([['Quem pediu', 'Gil, às 10:20'], ['Quem pediu', 'Você, às 10:20'], ['Quem pediu', 'Gil, às 10:20']]);
+    expect([doDono.botoes.length, doGil.botoes, deOutro.botoes]).toEqual([2, [], []]);
+  });
+});
+
 describe('o que não se leu', () => {
   const nada = { achados: [] as Guardado[], lojas: [LOJAS[0]] };
   it('tudo lido e nada aberto: tudo certo', () => {

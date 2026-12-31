@@ -156,7 +156,7 @@ export default async function roteiroDoLucro({ nav, base, ok, foto, larguras }) 
       await esc(page, g, null, `${w}: os preços mudados`);
 
       // os ajustes, com a barra e a pergunta antes de sair
-      g = await abrirPainel(page, botao(main, 'Ajustes'), 'Ajustes', `${w}: os ajustes`, ['Lucro e taxas', 'Avisar quando um prato der prejuízo', 'Inflação de comer fora', 'Só com o seu PIN', 'Por 30 dias', 'Só o presidente']);
+      g = await abrirPainel(page, botao(main, 'Ajustes'), 'Ajustes', `${w}: os ajustes`, ['Lucro e taxas', 'Avisar quando um prato der prejuízo', 'Inflação de comer fora', 'Só com o seu PIN', 'Por 30 dias', 'Vale e maquininha', 'Só reclamar a partir de', 'Sempre: a DMS lê no dia', 'Luz, água, gás e internet', 'Avisar quando o consumo por dia subir', 'Somar as quedas da internet', 'Só o presidente']);
       await g.locator('#lucro-ajustes-limiteCusto').selectOption('5');
       await mostra(g, ['1 alteração ainda não salva', 'Salvar alterações'], `${w}: a barra dos ajustes`);
       await conferir(page, `${w}: os ajustes com a barra`, botao(g, 'Salvar alterações'));

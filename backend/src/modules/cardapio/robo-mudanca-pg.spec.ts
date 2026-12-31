@@ -16,6 +16,7 @@ import { VendasService } from '../vendas/vendas.service';
 import { AtendimentoService, consultaDosAvisosDoEndereco } from '../atendimento/atendimento.service';
 import { sql } from 'drizzle-orm';
 import { CardapioService } from './cardapio.service';
+import { BEBIDA_SO_NA_LOJA_AO_ATENDENTE, BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE } from './robo-bebida';
 import { RoboPedidoService } from './robo-pedido.service';
 import * as bcrypt from 'bcryptjs';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
@@ -322,6 +323,55 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
   const daVenda = (comandaId: string) =>
     q(`select descricao, quantidade::float8 as quantidade, preco_unitario::float8 as preco from comanda_item where comanda_id = $1 order by created_at, descricao`, [comandaId]);
   const ultimo = () => enviados[enviados.length - 1];
+
+  // A BEBIDA ALCOÓLICA PELA INTERNET (AP4): o suco de teste faz o papel da cerveja, e o cardápio já vem como o `menu` o entrega na loja que escolheu.
+  describe('o pedido feito e a bebida alcoólica que saiu da internet', () => {
+    const comABebida = (lojas: Loja[], como: 'fora' | 'so_retirada') => {
+      const ehBebida = (p: any) => lojas.some((l) => l.suco === p.id);
+      const deVerdade = cardapio.menu.bind(cardapio);
+      return jest.spyOn(cardapio, 'menu').mockImplementation(async (...a: any[]) => {
+        const m: any = await (deVerdade as any)(...a);
+        const doCardapio = m.produtos
+          .filter((p: any) => como !== 'fora' || !ehBebida(p))
+          .map((p: any) => (ehBebida(p) ? { ...p, bebidaAlcoolica: { aviso: 'Só para maiores de 18 anos.', soRetirada: true } } : p));
+        return { ...m, produtos: doCardapio, robo: { ...m.robo, bebida: { como, fora: como === 'fora' ? m.produtos.filter(ehBebida).map((p: any) => ({ id: p.id, nome: p.nome })) : [] } } };
+      });
+    };
+
+    it('a que saiu: não entra mais uma nem outra, com o motivo; a que já estava fica, e tirar continua podendo', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const espia = comABebida([l], 'fora');
+      try {
+        const c = await l.ctx();
+        const motivo = { ok: false, motivo: 'bebida', mensagem: BEBIDA_SO_NA_LOJA_AO_ATENDENTE };
+        expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'suco de teste' })).toMatchObject(motivo);
+        expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'uma cerveja' })).toMatchObject(motivo);
+        expect(await robo.mexerNosItens(c, { acao: 'pedido_trocar', linha: 2, quantidade: 3 })).toMatchObject(motivo);
+        expect(await alteracoes(p.id)).toHaveLength(0);
+        expect(await robo.mexerNosItens(c, { acao: 'pedido_tirar', linha: 2 })).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca' } });
+      } finally {
+        espia.mockRestore();
+      }
+    });
+
+    it('a de só retirar: a retirada com ela não vira entrega, e o pedido fica como estava; na entrega, ela não entra', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l, { tipo: 'retirada', troco: 100 });
+      const outra = await loja();
+      await pedidoAceito(outra);
+      const espia = comABebida([l, outra], 'so_retirada');
+      try {
+        const r: any = await robo.mexerNosItens(await l.ctx(), { acao: 'pedido_virar_entrega' });
+        expect(r).toMatchObject({ ok: false, motivo: 'bebida' });
+        expect(r.mensagem).toBe(`${BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE} O pedido continua para retirar, como estava.`);
+        expect((await q(`select tipo from pedido_externo where id = $1`, [p.id]))[0]).toEqual({ tipo: 'retirada' });
+        expect(await robo.mexerNosItens(await outra.ctx(), { acao: 'pedido_por', produto: 'suco de teste' })).toMatchObject({ ok: false, motivo: 'bebida', mensagem: BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE });
+      } finally {
+        espia.mockRestore();
+      }
+    });
+  });
 
   it('pôr um item (loja sem servidor): a pergunta do troco, a conferência e o "Pode alterar" pela alteração da equipe, com o preço do cardápio', async () => {
     const l = await loja();

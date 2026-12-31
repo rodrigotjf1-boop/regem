@@ -17,6 +17,10 @@ export type RegraNoConsole = {
   contato?: true;
   /** Uma regra do salão: o "prazo" é a frase que a loja lê em Checklist & registros › Salão, e não há papel com data. */
   salao?: true;
+  /** O limite do vale: a leitura vale só no dia em que alguém da DMS a fez, porque a loja escreve à operadora com base nela. */
+  doDia?: true;
+  /** Só na do dia: quantas empresas abriram a mensagem e esperam a leitura. */
+  esperam?: number;
   onde: string;
   abrangencia: Abrangencia;
   uf: string | null;
@@ -88,6 +92,9 @@ export const dataBr = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.
 
 export const folgaNaLista = (r: RegraNoConsole) => (r.folgaDias ? plural(r.folgaDias, 'dia', 'dias') : '—');
 
+/** "3 empresas esperam a leitura de hoje"; nulo quando ninguém espera. */
+export const quemEspera = (r: RegraNoConsole): string | null => (r.esperam ? `${plural(r.esperam, 'empresa espera', 'empresas esperam')} a leitura de hoje` : null);
+
 /** A folga na gaveta: a da regra, ou a que o papel já traz quando a regra não diz outra. */
 export function folgaNaGaveta(r: RegraNoConsole): string {
   if (r.folgaDias) return `${plural(r.folgaDias, 'dia', 'dias')} antes`;
@@ -103,6 +110,12 @@ export function oQueMudaParaAsLojas(r: RegraNoConsole): string {
     if (r.situacao === 'a_confirmar') return `Ainda não aparece para as lojas. ${semEle}`;
     if (r.situacao === 'conferir_de_novo') return r.naConta ? `Continua aparecendo até ${dataBr(r.valeAte)}. Sem conferência até lá, sai da tela das lojas.` : `Saiu da tela das lojas: valeu até ${dataBr(r.valeAte)}. ${semEle}`;
     return 'As lojas deste lugar veem o telefone no caso de quem passou mal. Quem liga é a loja.';
+  }
+  if (r.doDia) {
+    if (!r.ativa) return 'Está desligada. As lojas não comparam o vale com limite nenhum, e nenhuma mensagem à operadora sai.';
+    if (r.situacao === 'a_confirmar') return 'Ninguém leu ainda: as lojas veem o que a operadora cobrou, sem comparar, e a mensagem à operadora espera.';
+    if (r.situacao === 'conferir_de_novo') return `As lojas comparam o vale com este limite e leem que ele foi lido em ${dataBr(r.conferidaEm)}. A mensagem à operadora só sai depois de alguém ler de novo hoje.`;
+    return 'As lojas comparam o vale com este limite, e hoje a mensagem à operadora pode sair. Amanhã, ela espera outra leitura.';
   }
   if (r.salao) {
     const conferindo = 'as lojas deste lugar leem "a DMS está conferindo" no Salão, sem aviso e sem contar como falta.';

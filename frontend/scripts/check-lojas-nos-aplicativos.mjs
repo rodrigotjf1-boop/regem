@@ -34,7 +34,7 @@ const linha = (o = {}) => ({
 
 try {
   const gravar = (nome, texto) =>
-    writeFileSync(join(tmp, `${nome}.mjs`), emJs(texto).replace(/from '\.\/(lojas-nos-aplicativos|api-lucro|lucro-do-prato|conciliacao)'/g, "from './$1.mjs'").replace(/from '\.\/api'/g, "from './api-de-mentira.mjs'"));
+    writeFileSync(join(tmp, `${nome}.mjs`), emJs(texto).replace(/from '\.\/(lojas-nos-aplicativos|api-lucro|lucro-do-prato|conciliacao|gorjeta)'/g, "from './$1.mjs'").replace(/from '\.\/api'/g, "from './api-de-mentira.mjs'"));
   const abrir = (nome) => import(pathToFileURL(join(tmp, `${nome}.mjs`)).href);
   writeFileSync(
     join(tmp, 'api-de-mentira.mjs'),
@@ -44,7 +44,7 @@ export const responder = { com: () => ({}) };
 const chamar = (metodo) => (caminho, corpo) => { chamadas.push({ metodo, caminho, corpo }); return Promise.resolve().then(() => responder.com(caminho)); };
 export const api = { get: chamar('GET'), post: chamar('POST'), put: chamar('PUT') };`,
   );
-  for (const nome of ['conciliacao', 'lucro-do-prato', 'api-lucro', 'lojas-nos-aplicativos', 'api-aplicativos']) gravar(nome, ler(join(lib, `${nome}.ts`)));
+  for (const nome of ['conciliacao', 'gorjeta', 'lucro-do-prato', 'api-lucro', 'lojas-nos-aplicativos', 'api-aplicativos']) gravar(nome, ler(join(lib, `${nome}.ts`)));
   const l = await abrir('lojas-nos-aplicativos');
   const { apiAplicativos } = await abrir('api-aplicativos');
   const { ApiError, chamadas, responder } = await abrir('api-de-mentira');
@@ -78,7 +78,7 @@ export const api = { get: chamar('GET'), post: chamar('POST'), put: chamar('PUT'
     assert.deepEqual(textos(tela.get('QuandoNaoAbre')), listaDe(dto, 'QUANDO_NAO_ABRE'));
     assert.ok(tela.get('CorpoDaPausa').getText().includes(listaDe(dto, 'TEMPOS_DA_PAUSA').map((t) => `'${t}'`).join(' | ')));
     assert.deepEqual(l.LIMITES_DO_PRECO.map((x) => Number(x.v)), listaDe(dto, 'LIMITES_DO_PRECO'));
-    assert.deepEqual(l.VENDAS_DA_FOTO.map((x) => Number(x.v)), listaDe(dto, 'VENDAS_DA_FOTO'));
+    for (const nome of ['VENDAS_DA_FOTO', 'CONTESTAR_DE', 'CONTESTAR_LEMBRAR']) assert.deepEqual(l[nome].map((x) => Number(x.v)), listaDe(dto, nome), nome);
     const papeis = [.../@Roles\(([^)]*)\)\n@RequirePerm\('loja'\)/.exec(ler(controlador))[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
     // O suporte entra como gerente no guarda.
     assert.deepEqual([...l.VEEM_OS_APLICATIVOS], [...papeis, 'suporte']);
@@ -116,6 +116,7 @@ export const api = { get: chamar('GET'), post: chamar('POST'), put: chamar('PUT'
     await leva('IdsDto', { ids }, () => apiAplicativos.arrumar(ids));
     await leva('IdsDto', { ids }, () => apiAplicativos.acompanhar(ids));
     await leva('IdsDto', { ids }, () => apiAplicativos.voltarAAvisar(ids));
+    await leva('IdsDto', { ids }, () => apiAplicativos.pedir(ids));
     // O que sobrar na mão da tela não vai junto: a porta recusa o corpo inteiro por um campo de fora.
     await leva('AcertarDto', { id: 'a', de: 3890, para: 4190, pin }, () => apiAplicativos.acertar({ id: 'a', de: 3890, para: 4190, pin, nome: 'x' }));
     await leva('FotoDto', { ids, temFoto: true, pin }, () => apiAplicativos.foto({ ids, temFoto: true, imagemRef: '', quadrada: undefined, pin }));
@@ -192,10 +193,10 @@ export const api = { get: chamar('GET'), post: chamar('POST'), put: chamar('PUT'
   });
 
   await caso('os ajustes: a escolha é texto na tela, e só o que mudou volta à porta, com o tipo dela', () => {
-    const v = { lojaFechada: true, semEstoque: true, voltou: false, limitePreco: 0, horario: true, fotoVende: 30 };
-    assert.deepEqual(l.ajustesNaTela(v), { ...v, limitePreco: '0', fotoVende: '30' });
-    // O zero é uma escolha ("Qualquer diferença", "Não conferir"), e vai como número.
-    assert.deepEqual(l.corpoDosAjustes({ ...l.ajustesNaTela(v), fotoVende: '0', voltou: true }, ['fotoVende', 'voltou', 'limitePreco']), { fotoVende: 0, voltou: true, limitePreco: 0 });
+    const v = { lojaFechada: true, semEstoque: true, voltou: false, limitePreco: 0, horario: true, fotoVende: 30, contestarDe: 3000, contestarLembrar: 1, contestarAcordo: true };
+    assert.deepEqual(l.ajustesNaTela(v), { ...v, limitePreco: '0', fotoVende: '30', contestarDe: '3000', contestarLembrar: '1' });
+    // O zero é uma escolha ("Qualquer diferença", "Não avisar"), e vai como número.
+    assert.deepEqual(l.corpoDosAjustes({ ...l.ajustesNaTela(v), fotoVende: '0', voltou: true }, ['fotoVende', 'voltou', 'limitePreco', 'contestarDe']), { fotoVende: 0, voltou: true, limitePreco: 0, contestarDe: 3000 });
     assert.deepEqual(l.corpoDosAjustes(l.ajustesNaTela(v), []), {});
   });
 

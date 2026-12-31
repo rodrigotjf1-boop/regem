@@ -25,6 +25,7 @@ import {
 import type { TemaKds } from '@/lib/kds-tema';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
+import { ehPausaDoPagamento } from '@/lib/pausa-do-pagamento';
 import { useMarcadosDoCartao } from './use-marcados-do-cartao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -94,6 +95,8 @@ export function KdsCartaoPedido({
   // C12: a pausa do cancelamento pedido pelo cliente — a mesma faixa, "Cliente quer cancelar", sem a hora (prazo técnico).
   const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
   const pausaDoEndereco = travado && ehPausaDoEndereco(p.travaQuer);
+  // TR-9: o cliente está pagando no Pix — a faixa avisa, e o "Pronto" segue (só a saída da loja espera).
+  const pausaDoPagamento = travado && ehPausaDoPagamento(p.travaQuer);
   const esperaCliente = prontoEsperaOCliente(p, agoraMs, proximoNome, etapas);
   const entregador = textoEntregadorDoCanal(p.logistica);
   const lugar = etiquetasDoLugar(p);
@@ -148,24 +151,34 @@ export function KdsCartaoPedido({
         {/* CLIENTE ALTERANDO (mig 517): o mesmo bloco invertido do "Pedido alterado", com a pausa e a hora em que a trava
             acaba sem resposta; embaixo, o que o cliente quer mudar. */}
         {travado && (
-          <div className="k-alt k-trava" role="status" data-kds-trava data-kds-trava-cancelar={pausaDeCancelar ? '' : undefined}>
+          <div className="k-alt k-trava" role="status" data-kds-trava data-kds-trava-cancelar={pausaDeCancelar ? '' : undefined} data-kds-trava-pagamento={pausaDoPagamento ? '' : undefined}>
             <span className="ex" aria-hidden="true">
               ⏸
             </span>
             <span className="tx">
-              <b>{pausaDeCancelar ? 'Cliente quer cancelar' : pausaDoEndereco ? 'Conferir o endereço' : 'Cliente alterando'}</b>
+              <b>
+                {pausaDeCancelar
+                  ? 'Cliente quer cancelar'
+                  : pausaDoEndereco
+                    ? 'Conferir o endereço'
+                    : pausaDoPagamento
+                      ? 'Cliente pagando no Pix'
+                      : 'Cliente alterando'}
+              </b>
               {!pausaDeCancelar && <span>até {hm(new Date(p.travadoAte).getTime())}</span>}
               <small>
                 {pausaDeCancelar
                   ? 'Segure o pedido: a equipe está vendo com o cliente.'
                   : pausaDoEndereco
                     ? 'Parece fora da área de entrega. Segure o pedido: a equipe está conferindo.'
-                    : 'Segure o pedido: não finalize nem despache.'}
+                    : pausaDoPagamento
+                      ? 'Pode terminar o preparo. O pedido só sai da loja depois que o pagamento cair.'
+                      : 'Segure o pedido: não finalize nem despache.'}
               </small>
             </span>
           </div>
         )}
-        {travado && p.travaQuer && !pausaDeCancelar && !pausaDoEndereco && (
+        {travado && p.travaQuer && !pausaDeCancelar && !pausaDoEndereco && !pausaDoPagamento && (
           <p className="k-linha-inf" data-kds-trava-quer>
             <b>O cliente quer:</b> {p.travaQuer}
           </p>

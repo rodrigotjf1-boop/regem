@@ -343,6 +343,14 @@ export class AtendimentoController {
     return this.chat.conversa(user, id);
   }
 
+  // A CONVERSA DO PEDIDO do iFood e da 99 (o botão do Painel do Delivery): o caso aberto dele, ou a conversa sem caso. Lê quem
+  // atende a fila, como o chat do caso; no servidor da loja, vem da nuvem (V37). Começar a conversa é o "assumir", logo abaixo.
+  @Get('conversa-do-pedido/:pedidoId')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
+  conversaDoPedido(@CurrentUser() user: AuthUser, @Param('pedidoId') pedidoId: string, @UnidadeAtual() unidade: string | null) {
+    return this.chat.conversaDoPedido(user, pedidoId, unidade);
+  }
+
   // "CONVERSAS AGORA" (protótipo v3): as conversas do chat do iFood e da 99 que o robô (ou os avisos) atende, sem caso
   // aberto, na última hora — e as do WhatsApp com o robô, só para quem atende a caixa do WhatsApp (o serviço confere).
   // As mensagens moram na nuvem: no servidor da loja o serviço pede a ela, com quem está na tela de lá (V37).

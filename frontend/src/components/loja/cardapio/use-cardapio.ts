@@ -32,6 +32,7 @@ import {
   type Falta,
 } from './etapas';
 import { ruaEscrita } from './endereco-da-entrega';
+import { soParaRetirar as itensSoParaRetirar } from './bebida-so-retirada';
 import { formasComARecusa, recusaDaRetirada, recusaQueVale, type RetiradaRecusada } from './retirada-recusada';
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
@@ -1100,6 +1101,8 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   }
 
   // ───────────────────────── checkout em etapas ─────────────────────────
+  // A bebida alcoólica que só sai para retirar (AP-12): a tela diz antes; o servidor confere de novo no envio.
+  const soParaRetirar = mesaDireta || isServico ? [] : itensSoParaRetirar(cart, produtos);
   const estadoFalta: EstadoFalta = {
     template,
     qtdItens,
@@ -1120,6 +1123,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     pausada: !!menu?.pausa,
     precisaAgendar: agendar,
     tipoDisponivel: tipoDisponivel && recusaRetirada !== 'indisponivel',
+    soParaRetirar: soParaRetirar.length,
     pagamentos: pagamentosDoPedido,
     formasCartao: loja?.formasCartao ?? [],
     nadaAPagar,
@@ -1507,7 +1511,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     pilha, topo, abrir, voltar, fecharTudo, etapaAtual, checkoutAberto, toast, avisar, pulo, abaInicialConta,
     // produto e carrinho
     sel, abrirProduto, adicionarRapido, adicionarDoProduto, onAdd,
-    cart, qtdItens, total, mudarQtd, removeItem, upsell: upsellFinal, reordenar, reordenarUltimo, repetindo, pecaDeNovo, paraVoce,
+    cart, qtdItens, total, mudarQtd, removeItem, soParaRetirar, upsell: upsellFinal, reordenar, reordenarUltimo, repetindo, pecaDeNovo, paraVoce,
     // checkout
     chk, setChk, etapas, falta, avancar, abrirSacola, fecharCheckout, podeExpresso, trocarNoExpresso, ultimoDoPerfil,
     encAtiva, enc, agendar, km, bairroSel,

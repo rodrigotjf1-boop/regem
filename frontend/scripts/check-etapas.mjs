@@ -17,6 +17,7 @@ const arquivos = [
   ['endereco-da-entrega', join(raiz, 'endereco-da-entrega.ts')],
   // A mesma regra no servidor: as duas têm de responder igual (ERR-2008).
   ['endereco-do-servidor', join(raiz, '..', '..', '..', '..', '..', 'backend', 'src', 'modules', 'cardapio', 'endereco-da-entrega.ts')],
+  ['bebida-so-retirada', join(raiz, 'bebida-so-retirada.ts')],
   ['etapas', join(raiz, 'etapas.ts')],
 ];
 for (const [nome, caminho] of arquivos) {
@@ -25,6 +26,7 @@ for (const [nome, caminho] of arquivos) {
   })
     .outputText.replace("'./tipos-template'", "'./tipos-template.mjs'")
     .replace("'./endereco-da-entrega'", "'./endereco-da-entrega.mjs'")
+    .replace("'./bebida-so-retirada'", "'./bebida-so-retirada.mjs'")
     .replace("'@/lib/br'", "'./br.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
@@ -32,6 +34,7 @@ const { etapasAtivas, falta, faltaNoPedido, rotuloAvancar, tituloEtapa, foraDaAr
 const { templateDe, ehTemplate, dadosNaEntrega } = await import(pathToFileURL(join(tmp, 'tipos-template.mjs')).href);
 const daTela = await import(pathToFileURL(join(tmp, 'endereco-da-entrega.mjs')).href);
 const doServidor = await import(pathToFileURL(join(tmp, 'endereco-do-servidor.mjs')).href);
+const bebida = await import(pathToFileURL(join(tmp, 'bebida-so-retirada.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -267,6 +270,21 @@ try {
     const f3 = falta('entrega', est({ areaRaio: true, pedeBairro: true, foraDaArea: { mapa: true } }, { bairroId: '' }));
     assert.equal(f3.campo, 'bairroDito');
     assert.match(falta('entrega', est({ areaRaio: true, pedeBairro: true, foraDaArea: { mapa: true } }, { bairroId: '', bairroDito: 'Centro' })).mensagem, /fora da nossa área/);
+  });
+
+  caso('AP-12: a bebida que só sai para retirar para a entrega antes do endereço, e nunca a retirada nem a mesa', () => {
+    const menu = [{ id: 'c', bebidaAlcoolica: { soRetirada: true } }, { id: 'v', bebidaAlcoolica: { soRetirada: false } }, { id: 'x' }];
+    const sacola = [{ key: '1', produtoId: 'c', nome: 'Cerveja 600 ml' }, { key: '2', produtoId: 'c', nome: 'Cerveja 600 ml' }, { key: '3', produtoId: 'v', nome: 'Vinho' }, { key: '4', produtoId: 'x', nome: 'Lanche' }, { key: '5', nome: 'Avulso' }];
+    const presos = bebida.soParaRetirar(sacola, menu);
+    assert.deepEqual(presos.map((i) => i.key), ['1', '2']);
+    assert.equal(bebida.textoSoParaRetirar(presos), 'Cerveja 600 ml: na entrega não vai. Na retirada, traga um documento com foto.');
+    assert.deepEqual(bebida.soParaRetirar(sacola, [{ id: 'x' }, { id: 'v', bebidaAlcoolica: { soRetirada: false } }]), []);
+    assert.deepEqual(falta('entrega', est({ soParaRetirar: 2 }, { rua: '' })), { campo: 'tipo', mensagem: bebida.FALTA_SO_PARA_RETIRAR });
+    assert.equal(falta('entrega', est({ soParaRetirar: 2 }, { tipo: 'retirada' })), null);
+    assert.equal(falta('entrega', est({ soParaRetirar: 0 })), null);
+    assert.equal(falta('sacola', est({ soParaRetirar: 2 })), null);
+    // O pedido expresso não passa por cima.
+    assert.equal(falta('revisar', est({ soParaRetirar: 1 })).mensagem, bebida.FALTA_SO_PARA_RETIRAR);
   });
 
   console.log(`\n${n} grupos de casos: tudo certo.`);

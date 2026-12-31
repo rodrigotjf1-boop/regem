@@ -3,7 +3,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
-import { RequirePerm } from '../../auth/require-perm.decorator';
+import { RequirePerm, RequirePermUmaDe } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { ehServidorLocal } from '../../common/modo';
@@ -16,8 +16,10 @@ import { EnviarFotoDto } from './foto-para-mandar';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A CAIXA DE CONVERSAS DO WHATSAPP (tela Delivery › WhatsApp) — nas DUAS pontas, com as mesmas travas (perfil +
-// permissão `bot`):
+// A CAIXA DE CONVERSAS DO WHATSAPP (tela Delivery › WhatsApp) — nas DUAS pontas, com as mesmas travas: a permissão
+// `delivery` (a do item do menu) ou a `bot`, em qualquer perfil. A Execução entrou em 31/12/2026, a pedido do dono: é ela
+// que fala com o cliente da retirada no balcão; antes, o menu aparecia para ela e a tela respondia 403. O tempo de guarda
+// do histórico (apaga mensagens) continua com o presidente e o gerente, com a permissão `bot`.
 //  • na NUVEM, atende direto (Evolution, API oficial, histórico, pausa do robô);
 //  • no SERVIDOR DA LOJA, confere o login e a permissão do colaborador AQUI e repassa à nuvem (whatsapp/da-loja, com o
 //    token do servidor) — o WhatsApp só existe na nuvem. Decisão do dono (29/10/2026): o atendente da loja responde
@@ -27,7 +29,7 @@ import { EnviarFotoDto } from './foto-para-mandar';
 // Configurar números (QR, API oficial) segue no WhatsappController, só pela nuvem.
 @Controller('whatsapp')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
-@RequirePerm('bot')
+@RequirePermUmaDe('delivery', 'bot')
 export class WhatsappCaixaController {
   constructor(
     private readonly service: WhatsappService,
@@ -41,7 +43,7 @@ export class WhatsappCaixaController {
   }
 
   @Get('status')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   status(@CurrentUser() user: AuthUser) {
     if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'status' });
     return this.service.status(user.tenantId);
@@ -50,14 +52,14 @@ export class WhatsappCaixaController {
   // Roteia pelo provedor da loja: Evolution guarda as conversas nele mesmo; na Cloud elas vêm do nosso banco.
   // `busca` (22/12/2026): o nome ou o número em todo o histórico (até 60 letras — mais que isso, 400 com o motivo).
   @Get('conversas')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   conversas(@CurrentUser() user: AuthUser, @Query('busca') busca?: string) {
     if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'conversas', query: { busca } });
     return this.provedores.conversas(user.tenantId, busca);
   }
 
   @Get('mensagens')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   mensagens(@CurrentUser() user: AuthUser, @Query('jids') jids?: string, @Query('jid') jid?: string) {
     if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'mensagens', query: { jids, jid } });
     return this.provedores.mensagens(user.tenantId, jids || jid || '');
@@ -65,7 +67,7 @@ export class WhatsappCaixaController {
 
   // Enviado pelo atendente, o robô fica calado na conversa pelo tempo da loja (robo-pausa.ts).
   @Post('enviar')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   enviar(@CurrentUser() user: AuthUser, @Body() dto: { numero?: string; jid?: string; texto?: string }) {
     if (ehServidorLocal())
       return this.repassar(user, { metodo: 'POST', caminho: 'enviar', corpo: { numero: dto?.numero, jid: dto?.jid, texto: dto?.texto } });
@@ -76,7 +78,7 @@ export class WhatsappCaixaController {
   // A foto da equipe ao cliente (Fase 2 do protótipo `regem-foto-na-conversa.html`): os mesmos perfis do texto; mandada, o
   // robô fica calado como depois do texto. No servidor da loja, repassa à nuvem com prazo maior (subir a foto à Meta e mandar).
   @Post('enviar-foto')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   enviarFoto(@CurrentUser() user: AuthUser, @Body() dto: EnviarFotoDto) {
     if (ehServidorLocal())
       return this.repassar(user, {
@@ -92,7 +94,7 @@ export class WhatsappCaixaController {
   // Baixa a mídia de uma mensagem sob demanda (a foto, o áudio, o vídeo, o documento). No servidor da loja, repassa à nuvem
   // com o prazo da mídia (a nuvem pede o endereço à Meta e baixa o arquivo).
   @Get('midia')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   midia(
     @CurrentUser() user: AuthUser,
     @Query('id') id?: string,
@@ -106,7 +108,7 @@ export class WhatsappCaixaController {
 
   // Cardápios ativos (para o inbox perguntar de qual, se houver mais de um).
   @Get('cardapios')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   cardapios(@CurrentUser() user: AuthUser) {
     if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'cardapios' });
     return this.service.listarCardapios(user.tenantId);
@@ -114,7 +116,7 @@ export class WhatsappCaixaController {
 
   // Envia o cardápio em PDF para o número da conversa.
   @Post('enviar-cardapio')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   enviarCardapio(@CurrentUser() user: AuthUser, @Body() dto: { numero?: string; cardapioId?: string }) {
     if (ehServidorLocal())
       return this.repassar(user, {
@@ -129,7 +131,7 @@ export class WhatsappCaixaController {
   // Pausa/retoma o robô só nesta conversa (o humano assume). `minutos`: por quanto tempo (0 = até alguém retomar;
   // ausente = o tempo da loja em robo-config).
   @Post('pausar-conversa')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   pausarConversa(@CurrentUser() user: AuthUser, @Body() dto: { numero?: string; pausar?: boolean; minutos?: number }) {
     const minutos = minutosDoPedido(dto?.minutos);
     if (ehServidorLocal())
@@ -154,6 +156,7 @@ export class WhatsappCaixaController {
 
   @Post('historico-config')
   @Roles('presidente', 'gerente')
+  @RequirePerm('bot')
   salvarHistoricoConfig(@CurrentUser() user: AuthUser, @Body() dto: any) {
     if (ehServidorLocal())
       return this.repassar(user, { metodo: 'POST', caminho: 'historico-config', corpo: { retencaoDias: dto?.retencaoDias } });
@@ -162,7 +165,7 @@ export class WhatsappCaixaController {
 
   // Por quanto tempo o robô fica calado depois que o humano assume (mig 342) — a caixa mostra nas opções de Pausar.
   @Get('robo-config')
-  @Roles('presidente', 'gerente', 'supervisao')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   roboConfig(@CurrentUser() user: AuthUser) {
     if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'robo-config' });
     return this.provedores.roboConfig(user.tenantId);

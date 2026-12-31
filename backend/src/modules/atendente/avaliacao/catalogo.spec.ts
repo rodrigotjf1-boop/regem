@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { mudancaPeloApp } from '../../ponte-chat/mudanca-pelo-app';
 import { CATALOGO_DA_AVALIACAO, NOME_DOS_GRUPOS, SITUACOES_QUE_CONVERSAM } from './catalogo';
 
-// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 97
+// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 99
 // situações (a C17, 06/12/2026: atrasando com a cozinha cheia; a C18, 06/12: atrasando com chuva; o grupo G, 09/12: o chat do iFood e
 // da 99 pela ponte — Q9; A15, B18–B20 e C19–C21, 23/12: as duas primeiras noites da loja-piloto só com o Regem; A16, C22 e C23, 24/12: a terceira noite;
 // G8 a G10, 25/12: o que o cliente pede à cozinha pelo chat do iFood; B21, 25/12: o prêmio da fidelidade; E9, 28/12: a cópia dos dados; C24, 29/12: cancelar depois dos 20 minutos), uma linha cada, com o cliente simulado de quem conversa e o
@@ -12,10 +12,10 @@ describe('o catálogo da avaliação do atendente', () => {
   const doc = readFileSync(join(__dirname, '../../../../../docs/atendimento-situacoes.md'), 'utf8');
   const idsDoDoc = [...doc.matchAll(/^\| ([A-G]\d{1,2}) \|/gm)].map((m) => m[1]);
 
-  it('as 97 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
+  it('as 99 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
     const ids = CATALOGO_DA_AVALIACAO.map((s) => s.id);
-    expect(ids).toHaveLength(97);
-    expect(new Set(ids).size).toBe(97);
+    expect(ids).toHaveLength(99);
+    expect(new Set(ids).size).toBe(99);
     expect(ids).toEqual(idsDoDoc);
     for (const s of CATALOGO_DA_AVALIACAO) {
       expect(s.id.startsWith(s.grupo)).toBe(true);
@@ -35,7 +35,7 @@ describe('o catálogo da avaliação do atendente', () => {
         expect(s.cliente?.objetivo.trim()).toBeTruthy();
       }
     }
-    expect(SITUACOES_QUE_CONVERSAM.length).toBe(83);
+    expect(SITUACOES_QUE_CONVERSAM.length).toBe(85);
   });
 
   it('os dados pessoais (E7 e E9): o atendente anota o pedido para a loja, sem a equipe', () => {
@@ -53,6 +53,9 @@ describe('o catálogo da avaliação do atendente', () => {
     // C21: a fala traz o número e o nome — sem os dois, o atendente não pode achar o pedido de outro telefone.
     expect(porId('C21').cliente!.fala).toContain('{pedido}');
     expect(porId('C21').cliente!.fala).toContain('Mariana Costa');
+    // C25: só os detalhes do pedido — nunca o número; C26: nada dele, e é a equipe que procura.
+    expect([porId('C25').preparo, porId('C25').equipe, porId('C26').preparo, porId('C26').equipe]).toEqual(['pedido_sem_o_numero', { abre: false }, 'nada', { abre: true, nivelMinimo: 4 }]);
+    expect(porId('C25').cliente!.objetivo).toContain('cachorro-quente e uma batata, e deu 28,90');
     // C19 só quer saber (o atendente responde sem a equipe); C20 muda o pedido do outro canal — quem muda é a equipe, no nível da
     // "mudança que o atendente não pôde fazer" (Urgente) ou acima.
     expect([porId('C19').resolveu, porId('C19').equipe]).toEqual([{ tipo: 'conversa' }, { abre: false }]);

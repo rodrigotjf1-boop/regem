@@ -29,6 +29,139 @@
   Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
   O atendente explica o aviso a quem perguntar (instruções `.f107`: rodar a avaliação depois do deploy).
   A mig 665 (só nuvem) já está aplicada e ficou sem uso.
+- **A retirada avisada, o botão da conversa no pedido, o perfil Execução em Delivery › WhatsApp e as sangrias no turno (31/12; sem migration) — depois
+  do `.exe` 1.30.26; o atendente e as telas na nuvem valem com o deploy do merge; na loja com servidor, o cartão da Retirada, os botões e o turno
+  pedem o `.zip`.** Só código de `backend/src` e telas: nada em `backend/edge/`, então o `.exe` não precisa mudar por isto.
+  Na loja, o cartão da Retirada passa a mostrar a hora em que o "Pronto" da cozinha avisou o cliente, ou por que o aviso não saiu, com o botão
+  "Avisar de novo"; o Painel do Delivery ganha, depois da Situação, o botão que abre a conversa do pedido (o WhatsApp, ou o chat do iFood e da 99 em
+  Atendimento, que a loja pede à nuvem); e Relatórios › Turnos lista as sangrias e os suprimentos com o motivo, quem fez e quem autorizou.
+  **Quem precisa atualizar primeiro:** a nuvem. A loja nova pede à nuvem a conversa do pedido por uma rota que só existe depois deste merge; a loja de
+  versão antiga continua como está. O perfil Execução entra em Delivery › WhatsApp com a permissão "Delivery" ligada em Configurações › Acessos & perfis; no
+  servidor da loja, só com o `.zip`.
+  **O que muda na conta da Meta:** quem pediu no cardápio e nunca escreveu para a loja recebe o "pronto para retirar" pelo modelo de utilidade já
+  aprovado, cerca de 4 por semana na loja-piloto.
+- **O pedido não sai da loja enquanto o cliente paga no Pix (31/12; sem migration; TR-9; ERR-2132 e ERR-2133) — depois do `.exe` 1.30.26; o que é da
+  nuvem vale com o deploy do merge; no KDS e no despacho da loja com servidor, o texto novo e o "Pronto" livre pedem o `.zip`.** O cliente que pede ao
+  atendente para trocar o pagamento da entrega pelo Pix agora segura o pedido da conferência até o pagamento cair ou o código vencer.
+  **Na loja que ainda não atualizou, já segura:** a trava é a mesma de "o cliente está alterando" (mig 517) e desce pelo sincronismo. O KDS mostra
+  "Cliente alterando" com "Pagar no Pix agora (R$ …): espere o pagamento cair antes de despachar", e o Painel recusa o despacho. Duas diferenças até o
+  `.zip`: o "Pronto" também espera, e o KDS de despacho deixa dar "Entregue" no pedido travado.
+  **Com a versão nova na loja:** a faixa "Cliente pagando no Pix" no KDS, "Aguarde o pagamento" no KDS de despacho, a marca "⏸ Pix" na lista do Painel, o
+  aviso antes do "Quem leva?" e o "Pronto" livre. Vale para todas as travas: nenhum "Entregue" nem "Despachar" passa com uma viva.
+  **Pela nuvem, sem a loja instalar nada:** "manda de novo" devolve o mesmo código do Pix; desistir cancela o código na hora; o atendente sabe do Pix que
+  mandou; "faltou item" de um pedido que ainda está na loja é tratado como demora; e o link ensinado para um assunto não sai em outro. Instruções
+  `.f105`: rodar a avaliação do atendente no Console depois do deploy. Sem variável, sem APK, sem modelo novo na Meta e sem custo.
+
+- **Lucro de cada prato, fases LP3, LP4 e LP5: o vale e a maquininha com a pergunta à operadora, as contas de luz, água, gás e internet, e as
+  conversas com o Mister (31/12; mig 659, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até
+  `LUCRO_DO_PRATO=1` no serviço `regem-api` (a mesma chave da LP1 e da LP2), e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da
+  loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`,
+  com as cinco tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 659 na nuvem, depois da 605 e da 645. A conferência dela devolve 10 linhas, todas com `ok = true`.
+  **Vale e maquininha**, em Financeiro › Formas de pagamento › Taxas do mês, só do presidente: o que cada operadora do vale cobrou no mês e em
+  quantos dias pagou, ao lado do limite que a DMS leu; a planilha das vendas; a antecipação ligada na maquininha, com o que ela custou e o texto
+  para desligar; e a taxa da maquininha ao lado da média do mercado, com o texto para pedir duas propostas. A mensagem à operadora traz os números
+  e pergunta, nunca acusa: sai uma vez por operadora e mês, só com "enviar 1" digitado pelo presidente, com o PIN de aprovação quando o contato é
+  novo ou mudou. Sem o contato em Cadastros › Fornecedores, o texto fica pronto para copiar.
+  **Contas de consumo**, aba nova do Financeiro: por que a conta de luz, de água ou de gás mudou, em partes que somam a diferença no centavo ("não
+  deu para separar" quando a conta não diz); a iluminação da rua é a pessoa quem copia da conta; a tarifa branca é uma simulação; as duas fotos do
+  relógio da água com a loja fechada, que mostram se correu água de noite; e as quedas da internet do mês, com o desconto a receber e a fidelidade
+  do contrato. O gerente vê a loja dele sem nenhum valor em reais e manda as fotos do relógio; quem não tem o acesso ao Financeiro chega por um item
+  próprio do menu. O aparelho queimado pela luz continua em Manutenção › Queimou com a luz, e a tela aponta para lá.
+  **O Mister** responde sobre o lucro dos pratos, as taxas, as contas e se vale dar desconto no Pix, com os números das telas; mostra a mensagem à
+  operadora e só a manda com o "enviar" e o número; e ganha três avisos comuns, ligados de fábrica com a frente (a taxa do vale acima do limite, a
+  conta que subiu e as fotos do relógio), que se desligam em Mister › Avisos e relatórios. O preço mudado pela conversa passa a voltar por 30 dias.
+  **Para começar:** (1) o vale e a maquininha pedem também `CONCILIACAO=1` e o relatório da operadora importado: sem isso, a parte diz o que falta
+  ligar, sem número nenhum; (2) as contas pedem `LEITOR_DE_PAPEIS=1` e a conta guardada em Vencimentos; (3) mandar pelo Regem pede
+  `COMPRAS_PRONTAS=1` e o contato da operadora em Cadastros › Fornecedores; (4) a foto do relógio usa a franquia do DMS Graph, e sem ele a pessoa
+  escreve o número; (5) as quedas da internet só se contam na loja com servidor, pela batida que ele já manda hoje.
+  **Na DMS:** o limite do vale entra em Console › Regras por cidade como "A confirmar". A leitura da norma vale só no próprio dia: sem uma pessoa da
+  DMS ler naquele dia, nenhuma mensagem à operadora sai, e o Console mostra quantas empresas esperam. Se a Justiça suspender a norma, desligar a
+  regra por ali para a comparação em todas as lojas.
+  Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo. Com a frente desligada, Formas de pagamento, o Financeiro e o Mister são os
+  de sempre.
+
+- **A loja certa em todos os aplicativos, fases AP3 a AP5: os cancelamentos que dá para contestar, a bebida alcoólica no cardápio digital e as
+  conversas com o Mister (31/12; migs 661, só nuvem, e 666, na nuvem e no servidor da loja) — depois do `.exe` 1.30.26; as telas e o Mister valem
+  com o deploy do merge; o "pedir documento" na via do entregador, na loja com servidor, pede o `.zip`.** Os cancelamentos e o Mister ficam desligados
+  até `LOJAS_NOS_APLICATIVOS=1` no serviço `regem-api`, a mesma chave das fases AP1 e AP2. **A bebida não tem chave: a tela e as marcas aparecem com
+  o deploy.** O único arquivo do `.exe` que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as duas tabelas novas (V21): vai junto
+  no próximo, sem pressa.
+  **Antes do merge:** a mig 661 e depois a 666 na nuvem. A conferência da 661 devolve 5 linhas, e a da 666, 1, todas com `ok = true`. Sem a 661, a
+  aba "Arrumar nos aplicativos" para de abrir: ela passa a ler três colunas novas dos achados.
+  **Cancelamentos para contestar** (Atendimento › botão "Cancelamentos para contestar"): os pedidos do iFood e da 99 cancelados sem que a loja tenha errado, na ordem do
+  prazo (7 dias no iFood, 72 horas na 99), com a prova do que o Regem gravou, hora por hora, e o texto pronto para copiar, sem nome, telefone nem
+  endereço do cliente. Quem contesta é a pessoa, no Portal: o Regem não entra lá e não manda nada. Ela anota "Já contestei", o que responderam e se o
+  dinheiro voltou. No caso de disputa, aceitar um acordo avisa que aquele cancelamento deixa de poder ser contestado. O gerente vê a loja dele, sem
+  valor em reais.
+  **Bebida alcoólica pela internet** (Cadastros › Cardápio › Bebida alcoólica): a partir de 18/03/2027, vender bebida com álcool pela internet pede
+  conferência de idade. A tela lista as bebidas, o que falta marcar e como fica em cada lugar, e o presidente escolhe, com o PIN: tirar do cardápio
+  digital, só para retirar na loja ou continuar vendendo. **Sem escolha, nada sai sozinho.** O salão, o balcão, a mesa, o totem, o iFood e a 99 não
+  mudam. Já com o deploy: a página da bebida no cardápio diz "Só para maiores de 18 anos. Pedimos documento com foto na entrega.",
+  e a via do entregador do pedido com bebida ganha "PEDIR DOCUMENTO COM FOTO. Se for menor, não entregue a bebida." (dá para desligar
+  na mesma tela). A via sem bebida sai igual à de hoje.
+  **Com o Mister:** cinco avisos, todos ligados e todos comuns (dá para desligar): a loja fechada no aplicativo na hora de estar aberta, o produto sem
+  estoque ou que voltou, o preço, a foto ou o horário diferente, o cancelamento que dá para contestar e a data da bebida. E as conversas: o que está
+  diferente, abrir, pausar e religar com um toque, preço e foto com a prévia e o PIN, e os cancelamentos. O gerente pede ao presidente o que é dele.
+  **Para começar:** (1) marcar as bebidas em "Falta marcar"; (2) o presidente escolher o que fazer com elas até 17/03/2027; (3) com a chave ligada,
+  conferir cinco cancelamentos com o Portal antes de confiar na lista.
+  Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo; a conversa com o Mister usa a chave de IA da empresa, como hoje. Com a chave
+  desligada, o Atendimento, a Gestão do catálogo e o Mister são os de sempre.
+
+- **Mister: o quadro das 17 áreas da loja, "O que ele aprendeu de mim" e os casos do Atendimento pelo Mister (30/12; mig 657, só nuvem) — depois do
+  `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe:
+  nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as três tabelas novas
+  (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 657 na nuvem. A conferência dela devolve 14 linhas: as três tabelas com `rls=true`, o gatilho com `O` e
+  `perceber_jeito` com `false`.
+  **O que aparece com o deploy, sem ligar nada:**
+  - **Mister › Para você** ganha o quadro da loja: as 17 áreas com o que cada uma pede, o número da tela dela, a próxima data e o que falta
+    preencher. O gerente vê as 11 da loja dele, sem valor em reais quando o perfil não deixa. A área que não deu para ler diz "não consegui ler
+    agora", com "Tentar de novo", e nunca aparece como em dia. A mesma pergunta vale na conversa ("como está a loja?").
+  - **Mister › Jeito e memória** ganha "O que ele aprendeu de mim": o que a pessoa disse sobre como quer ser atendida, por assunto, o que mudou nos
+    últimos 30 dias, com "Desfazer", e "Apagar tudo". Só a própria pessoa vê, nem o presidente vê o de outro. Também dá para dizer, mudar, apagar e
+    desfazer pela conversa. O que se faz em outro lugar é recusado, com a indicação: permissão, PIN, loja, horário de ficar quieto, saúde e dado de
+    cliente nunca entram ali.
+  - No cartão de Para você, o botão que termina no PIN passa a dizer "pede o PIN".
+  **O que nasce desligado, e quem liga é o presidente, na tela:**
+  - **"Perceber o meu jeito"** (Mister › Jeito e memória): de madrugada, a IA lê a contagem do que cada pessoa respondeu ao Mister, nunca o texto da
+    conversa, e propõe como falar com ela. Nada vale antes do "É isso". Menos de R$ 1 por pessoa por mês na chave de IA da empresa, com teto de
+    US$ 0,10 por dia na empresa inteira (`MISTER_PERFIL_TETO_USD`, opcional, muda o teto).
+  - **"Caso que pede a sua decisão"** e **"Caso que ninguém pegou"** (Mister › Avisos e relatórios › Na loja): os casos do Atendimento passam a chegar
+    pelo Mister. Quem recebe por ele não recebe o mesmo caso pelo número da loja; se o Mister não puder falar com a pessoa, sai pelo número da loja,
+    como hoje. Responder pelo Mister pede o PIN.
+  **Quem não ligar nada continua como está:** o "Gerente no WhatsApp" da Central não muda. Sem variável obrigatória, sem APK e sem custo fixo.
+
+- **Campanhas com teto, fases CV1 a CV3: o teto do mês com tudo dentro, a proposta da semana, o que a lei não deixa mandar e o resultado somado
+  (30/12; mig 650, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `CAMPANHAS_COM_TETO=1` no serviço
+  `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único
+  arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo `.exe`, sem
+  pressa.
+  **Antes do merge:** a mig 650 na nuvem. A conferência dela devolve 9 linhas, todas com `ok = true`.
+  Com ela ligada, Delivery › Marketing ganha duas abas. Em **Propostas**: o que pede você, o teto do mês (o que já saiu, o marcado e o que ainda
+  cabe, com as campanhas, o aniversário, "sentimos sua falta" e o cashback na mesma conta), por que agora, e a lista das campanhas. O Regem olha a
+  venda, o estoque e as datas todo dia e propõe no máximo uma por semana (duas, se o presidente quiser): a gaveta mostra o motivo em números, o texto,
+  quem recebe e quem fica de fora e por quê, quanto custa, quanto sobra de um pedido e com quantos pedidos a mais ela se paga. **Nada sai sem o
+  presidente escrever "enviar" com o número e pôr o PIN de aprovação**, e a lista de quem recebe é refeita na hora: quem pediu para sair no meio
+  tempo não recebe, e cada pessoa recebe no máximo 2 ofertas por mês. Em **Resultados**: quem recebeu contra quem ficou sem receber, o que sobrou já
+  sem o custo das mensagens, as campanhas somadas ("é só uma pista" enquanto o número é pequeno) e o anúncio pago, só lido do resumo do Liame.
+  **O preço da mensagem é o que a loja cobra:** se o prato mudar de preço, pausar ou sair do cardápio digital, a tela diz o que mudou, com o toque
+  "Usar R$ X no texto"; o "enviar" é recusado antes do PIN; e a que já estava marcada não sai: fica na lista como "Não saiu", com o porquê, e o lugar
+  dela no teto volta.
+  **O teto nunca é passado:** a mensagem só sai se couber, e a mesma instrução confere e reserva. Chegou, a campanha espera até o dia 1º e a
+  automática não sai; a tela mostra uma faixa, e o Mister avisa o presidente (aviso novo "O teto das campanhas chegou", comum, ligado de fábrica e sem
+  valor).
+  **O que a lei não deixa** (sorteio sem autorização, "atrasou, é grátis", prêmio por avaliação, bebida sem dizer que é para maiores e "só hoje" quando
+  a oferta continua) fica segurado por regra fixa, com a norma, o motivo e um texto que dá para mandar, também na aba Campanhas. Bebida só vai a quem
+  disse ter 18 anos ou mais.
+  O gerente vê as propostas e os resultados da loja dele sem nenhum valor em reais, e pede ao presidente.
+  **Para começar:** (1) o presidente escolhe o teto em Delivery › Marketing › Propostas, com o PIN; (2) pela API oficial, tocar em "Pedir a aprovação"
+  uma vez: é um modelo NOVO na Meta, `oferta_da_loja`, de marketing (pela conexão por QR Code não precisa); (3) com `LUCRO_DO_PRATO=1`, a proposta
+  mostra quanto sobra de um pedido; sem ele, ela diz que ainda não sabe; (4) o anúncio pago aparece com o Liame ligado e a permissão do resumo de
+  marketing dada.
+  **Sem teto escolhido, nada muda** nas campanhas nem nas automáticas; com a chave desligada, a página é a de sempre. Sem outra variável, sem APK, sem
+  IA, sem chamada nova à Meta ou ao Google para anúncio, e sem custo fixo.
+
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
   loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as sete

@@ -11,9 +11,12 @@
 // - TR-5: venceu sem resposta: o pedido segue como estava e o cliente é avisado.
 // - TR-7: só os pedidos que o atendente altera (WhatsApp e cardápio do Regem) — iFood e 99 não passam por aqui.
 // - TR-8: o atendente diz que PEDIU para a cozinha segurar — nunca que a cozinha parou.
+// - TR-9 (pedido do dono, 31/12/2026): quem vai pagar no Pix agora também segura o pedido, da conferência até o pagamento cair ou o
+//   código vencer. Só a SAÍDA espera; o "Pronto" segue (`common/pagamento-pelo-cliente.ts`).
 import { horaNoFuso } from '../../common/data';
 import { ehTravaDeCancelar } from '../../common/cancelamento-pelo-cliente';
 import { ehTravaDeEndereco } from '../../common/conferir-endereco';
+import { ehTravaDePagamento } from '../../common/pagamento-pelo-cliente';
 import { noPedido } from '../cardapio/robo-mudanca';
 
 /** TR-3: quanto a trava vale sem resposta (o mesmo prazo do Pix do item novo, `VALIDADE_DO_PIX_DO_ADICIONAL_MIN`). */
@@ -72,6 +75,8 @@ export function recusaDaTrava(t: Pick<TravaDoPedido, 'id' | 'ate' | 'quer'>) {
       ? 'O cliente pediu para cancelar este pedido pelo WhatsApp. Cancele o pedido ou siga com ele (na gaveta do pedido).'
       : ehTravaDeEndereco(t.quer)
         ? `O endereço deste pedido parece fora da área de entrega (a cozinha espera até ${horaDaTrava(t.ate)}). Confira no mapa e libere o pedido, ou cancele.`
+        : ehTravaDePagamento(t.quer)
+        ? `O cliente está pagando este pedido no Pix agora (até ${horaDaTrava(t.ate)}). Espere o pagamento cair ou libere o pedido: o Pix é cancelado e ele paga como estava.`
         : `O cliente está alterando este pedido pelo WhatsApp (até ${horaDaTrava(t.ate)}). Espere a resposta dele ou libere o pedido.`,
     trava: { id: t.id, ate: new Date(t.ate).toISOString(), quer: t.quer },
   };
@@ -82,8 +87,18 @@ export function linhaDaTravaNaConferencia(ate: string | Date): string {
   return `⏸ Pedi para a cozinha segurar o seu pedido enquanto você confere (até ${horaDaTrava(ate)}).`;
 }
 
+/** TR-9: a linha da conferência (e do código) de quem vai pagar no Pix — é a saída que espera, não a cozinha. */
+export function linhaDaTravaDoPagamento(ate: string | Date, comOCodigo = false): string {
+  return `⏸ Pedi para a loja segurar o seu pedido enquanto você ${comOCodigo ? 'paga' : 'decide'} (até ${horaDaTrava(ate)}).`;
+}
+
 /** TR-5: venceu sem resposta — o pedido segue como estava. */
-export function textoDaTravaVencida(numero: string | null): string {
+export function textoDaTravaVencida(numero: string | null, doPagamento = false): string {
+  if (doPagamento)
+    return (
+      `Como não tive a sua resposta, o ${noPedido(numero)} *segue como estava* ✅, sem o Pix.\n\n` +
+      'Se ainda quiser pagar no Pix, é só me dizer antes de ele sair.'
+    );
   return (
     `Como não tive a sua resposta, o ${noPedido(numero)} *segue como estava* ✅ e a cozinha continuou.\n\n` +
     'Se ainda quiser mudar, é só me dizer — enquanto ele não sair, dá para mudar.'
@@ -91,7 +106,12 @@ export function textoDaTravaVencida(numero: string | null): string {
 }
 
 /** TR-4: a loja liberou o pedido — segue como estava, sem a mudança (e o Pix aberto, cancelado). */
-export function textoDoPedidoLiberado(numero: string | null, pixCancelado: boolean): string {
+export function textoDoPedidoLiberado(numero: string | null, pixCancelado: boolean, doPagamento = false): string {
+  if (doPagamento)
+    return (
+      `A loja precisou seguir com o ${noPedido(numero)} *como estava*: o pagamento fica como você tinha escolhido no pedido.` +
+      (pixCancelado ? '\n\nO Pix foi cancelado, não precisa pagar. Se você já pagou, o valor volta sozinho para a sua conta.' : '')
+    );
   return (
     `A loja precisou seguir com o ${noPedido(numero)} *como estava*, sem a mudança.` +
     (pixCancelado ? '\n\nO Pix do item novo foi cancelado — nada foi cobrado.' : '') +

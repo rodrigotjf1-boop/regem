@@ -163,14 +163,17 @@ export function SituacoesContadas({
   opcoes,
   valor,
   aoMudar,
+  nome = 'Situação',
 }: {
+  /** O nome do grupo para o leitor de tela, quando a tela tem mais de um. */
+  nome?: string;
   todas: { rotulo: string; n: number };
   opcoes: { rotulo: string; n: number; tom?: 'aviso' | 'critico' }[];
   valor: number;
   aoMudar: (i: number) => void;
 }) {
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Situação">
+    <div className="flex flex-wrap gap-2" role="group" aria-label={nome}>
       <button type="button" aria-pressed={valor < 0} className={fichaDaSituacao(valor < 0)} onClick={() => aoMudar(-1)}>
         {todas.rotulo} <span className={contaDaSituacao(valor < 0)}>{todas.n}</span>
       </button>

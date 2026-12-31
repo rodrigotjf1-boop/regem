@@ -37,6 +37,13 @@ const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.code === '42703'; // banco sem a 417
 const ID_DA_META = /^\d{5,32}$/;
 const cortar = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
+/** A linha de uma lista tem 24 letras: a opção maior que isso é cortada na palavra e vai inteira na descrição (72). */
+export function linhaDaLista(b: { id: string; titulo: string }): { id: string; title: string; description?: string } {
+  if (b.titulo.length <= 24) return { id: b.id, title: b.titulo };
+  const cabe = b.titulo.slice(0, 23);
+  const naPalavra = cabe.includes(' ') ? cabe.slice(0, cabe.lastIndexOf(' ')) : cabe;
+  return { id: b.id, title: `${naPalavra.trimEnd()}…`, description: cortar(b.titulo, 72) };
+}
 /** H3 (mig 574): o maior texto guardado de uma mensagem enviada (o `check` da tabela é o mesmo). */
 export const ENVIADA_TEXTO_MAX = 1500;
 
@@ -394,7 +401,18 @@ export class MisterNumeroService {
     if (!token) throw new FalhaDoEnvioDoMister('sem_acesso');
     const comLink = !resposta.botoes?.length && !!resposta.link?.url;
     const texto = cortar(String(resposta.texto ?? '').trim(), resposta.botoes?.length || comLink ? 1024 : 4096);
-    const corpo = resposta.botoes?.length
+    const corpo = resposta.botoes?.length && resposta.lista
+      ? {
+          // A lista de opções, no formato da documentação da Meta ("Interactive list messages"): até 10 linhas.
+          to: destino,
+          type: 'interactive',
+          interactive: {
+            type: 'list',
+            body: { text: texto },
+            action: { button: cortar(resposta.lista, 20), sections: [{ title: 'Opções', rows: resposta.botoes.slice(0, 10).map(linhaDaLista) }] },
+          },
+        }
+      : resposta.botoes?.length
       ? {
           to: destino,
           type: 'interactive',

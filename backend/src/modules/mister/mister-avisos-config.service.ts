@@ -16,6 +16,8 @@ import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { ehAvisoDaAgenda } from './mister-avisos-agenda';
 import { caixa90DiasLigado } from '../../common/caixa-90-dias';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
+import { campanhasComTeto } from '../../common/campanhas-com-teto';
+import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
@@ -29,6 +31,10 @@ import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.com
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { ehAvisoDoPacote } from './mister-avisos-pacote';
+import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
+import { ehAvisoDasTaxas } from './mister-avisos-taxas';
+import { lojasNosAplicativosLigado } from '../../common/lojas-nos-aplicativos';
+import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -146,6 +152,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDaAgenda(t.tipo) || agendaObrigacoesLigada()) &&
           // Caixa dos próximos dias (CX2): só com `CAIXA_90_DIAS` ligada.
           (!ehAvisoDoCaixa(t.tipo) || caixa90DiasLigado()) &&
+          // Campanhas com teto (CV1): só com `CAMPANHAS_COM_TETO` ligada.
+          (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
           (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()) &&
           // Saúde e segurança (SS1): só com `SAUDE_E_SEGURANCA` ligada.
@@ -155,7 +163,11 @@ export class MisterAvisosConfigService {
           // Prazos das pessoas e gorjeta (D5): só com `PRAZOS_DAS_PESSOAS` ligada.
           (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()) &&
           // Pacote do contador (P5): só com `PACOTE_DO_CONTADOR` ligada.
-          (!ehAvisoDoPacote(t.tipo) || pacoteDisponivel()),
+          (!ehAvisoDoPacote(t.tipo) || pacoteDisponivel()) &&
+          // As taxas, o vale e as contas de consumo (LP5): só com `LUCRO_DO_PRATO` ligada.
+          (!ehAvisoDasTaxas(t.tipo) || lucroDoPratoLigado()) &&
+          // Lojas nos aplicativos (AP5): só com `LOJAS_NOS_APLICATIVOS` ligada.
+          (!ehAvisoDosAplicativos(t.tipo) || lojasNosAplicativosLigado()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

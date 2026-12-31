@@ -461,6 +461,20 @@ export const CATALOGO_RELACIONAMENTO: Array<{
       { tipo: 'quick_reply', texto: 'Não quero mais receber' },
     ],
   },
+  // 9) As campanhas com teto (Delivery › Marketing › Propostas, mig 650): um modelo só para todas as propostas, com o texto da semana no {{2}}.
+  //    Pedido à Meta pela própria aba, uma vez. Bebida e o que a lei não deixa são barrados antes, no Regem.
+  {
+    nome: 'oferta_da_loja',
+    categoria: 'MARKETING',
+    cabecalho: 'Novidade',
+    corpo: 'Oi, {{1}}! Novidade da {loja}: {{2}} Para pedir, é só tocar no botão.',
+    rodape: 'Para não receber mais, responda SAIR.',
+    exemplo: ['Marina', 'Terça tem Praça Duplo com batata por R$ 29,90. É só pedir no nosso cardápio.'],
+    botoes: [
+      { tipo: 'url', texto: 'Fazer meu pedido' },
+      { tipo: 'optout', texto: 'Sair das ofertas' },
+    ],
+  },
 ];
 
 // Só os dígitos, para comparar telefone vindo em qualquer formato.

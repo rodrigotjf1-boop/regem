@@ -926,6 +926,8 @@ export const api = {
   upload: (file: File) => uploadFile('/midia/upload', file),
   // A foto do rótulo de um insumo (Avisos ao cliente): só é lida, e não fica guardada.
   fotoDoRotulo: (file: File) => uploadFile('/rotulos/foto', file) as unknown as Promise<unknown>,
+  /** Uma foto para uma porta que responde o que leu dela. */
+  mandarFoto: (path: string, file: File) => uploadFile(path, file) as unknown as Promise<unknown>,
   post: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path: string, body: Record<string, unknown>) =>
@@ -1982,6 +1984,8 @@ export const api = {
   salvarAtendimentoTriagem: (dto: Record<string, unknown>) => req('/atendimento/triagem', { method: 'PUT', body: JSON.stringify(dto) }),
   // "Conversas agora" (ponte do chat): as conversas que o robô atende, e "Assumir a conversa" (o caso nasce com quem assumiu).
   atendimentoConversasAgora: () => req('/atendimento/conversas-agora'),
+  // A conversa do pedido do iFood e da 99 (o botão do Painel do Delivery): o caso aberto dele, ou a conversa sem caso.
+  atendimentoConversaDoPedido: (pedidoId: string) => req(`/atendimento/conversa-do-pedido/${encodeURIComponent(pedidoId)}`),
   // No WhatsApp vai junto o nome do perfil (o caso nasce com ele).
   atendimentoAssumirConversa: (canal: string, chave: string, nome?: string | null) =>
     req('/atendimento/conversas-agora/assumir', { method: 'POST', body: JSON.stringify({ canal, chave, ...(nome ? { nome } : {}) }) }),
@@ -3221,6 +3225,8 @@ export const api = {
   },
   /** As vendas de um turno, uma a uma (só o presidente; o servidor recusa os outros). */
   vendasDoTurno: (id: string) => req(`/financeiro/caixa/${encodeURIComponent(id)}/vendas`),
+  /** As sangrias e os suprimentos de um turno, com o motivo e quem deu a permissão. */
+  movimentosDoTurno: (id: string) => req(`/financeiro/caixa/${encodeURIComponent(id)}/movimentos`),
   // P3: recomputa o esperado do ledger imutável e compara com o gravado (verificador).
   reconciliarCaixa: (id: string) =>
     req(`/financeiro/caixa/${id}/reconciliar`, { method: 'POST', body: '{}' }),

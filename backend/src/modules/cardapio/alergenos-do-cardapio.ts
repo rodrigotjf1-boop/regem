@@ -79,7 +79,7 @@ export async function lerAlergenosDoCardapio(
   const pedidos = opcoes.produtoIds ? sql.join(opcoes.produtoIds.map((id) => sql`${id}::uuid`), sql`, `) : null;
   const filtro = pedidos
     ? sql`and (p.id in (${pedidos}) or p.id in (select x.componente_produto_id from produto_combo_item x
-                                               where x.tenant_id = ${tenantId}::uuid and x.combo_produto_id in (${pedidos})))`
+                                               where x.tenant_id = ${tenantId}::uuid and x.deleted_at is null and x.combo_produto_id in (${pedidos})))`
     : sql``;
   // Os produtos (com o ajuste) e os combos: o combo sem ficha herda dos produtos que leva (que entram na leitura).
   const [prodsR, combosR] = await Promise.all([
@@ -91,7 +91,7 @@ export async function lerAlergenosDoCardapio(
       select pci.combo_produto_id, pci.componente_produto_id, c.nome as componente_nome
         from produto_combo_item pci
         join produto c on c.id = pci.componente_produto_id and c.tenant_id = pci.tenant_id
-       where pci.tenant_id = ${tenantId}::uuid and c.deleted_at is null`),
+       where pci.tenant_id = ${tenantId}::uuid and pci.deleted_at is null and c.deleted_at is null`),
   ]);
   const prods = linhasDe(prodsR);
   const componentes = new Map<string, Array<{ id: string; nome: string }>>();

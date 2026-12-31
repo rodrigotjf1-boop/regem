@@ -69,6 +69,7 @@ import {
   valorDeAbertura,
 } from '../../common/contagem-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
+import { lerMovimentosDoTurno } from '../../common/movimentos-do-turno';
 import { resumoDasVendasDosTurnos, vendasDoTurno } from '../../common/vendas-do-turno';
 import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { CreateTituloDto } from './dto/create-titulo.dto';
@@ -2053,6 +2054,7 @@ export class FinanceiroService {
     // O que ficou gravado com esta chave quando ela se repete (FIN-R2-02, rodada 3): o mesmo diálogo confirmado de novo com
     // OUTRO valor ("50" perdeu a resposta, a pessoa corrigiu para "60") não é "já estava registrado" — é outra intenção.
     let gravado: unknown = null;
+    let idGravado: string | null = null;
     // A data do movimento é a da LOJA do turno (FIN-R4-09): o instante de agora no fuso gravado da unidade. Antes ia pelo fuso da
     // operação (São Paulo) e a sangria das 23h30 de 30/11 em Manaus entrava em 01/12 — no dia e no mês seguintes.
     const dataDoMovimento = await this.dataNaLoja(tenantId, s.unidadeId ?? null);
@@ -2093,6 +2095,7 @@ export class FinanceiroService {
         })
         .onConflictDoNothing({ target: lancamentoCaixa.id })
         .returning({ id: lancamentoCaixa.id });
+      idGravado = gravou[0]?.id ?? null;
       if (!gravou.length) {
         repetido = true;
         // Lido na mesma transação: o `on conflict do nothing` esperou o primeiro terminar, e esta leitura já o enxerga.
@@ -2152,6 +2155,8 @@ export class FinanceiroService {
       entidadeTipo: 'caixa_sessao',
       entidadeId: s.id,
       detalhe: {
+        // O lançamento desta linha: Relatórios › Turnos lê daqui quem liberou cada um (`common/movimentos-do-turno.ts`).
+        lancamentoId: idGravado,
         valor: Number(dto.valor),
         motivo: dto.descricao ?? null,
         ...(tipo ? { tipoDaSangria: tipo.nome, tipoSangriaId: tipo.id } : {}),
@@ -2747,6 +2752,16 @@ export class FinanceiroService {
   // As vendas de um turno, uma a uma (só o presidente, na tela Relatórios › Turnos). O papel do fechamento não traz esta lista
   // nem o total dela: quem fecha o caixa continua contando sem ver o que a loja vendeu.
   async vendasDoTurno(tenantId: string, sessaoId: string, atual: string | null) {
+    return { vendas: await vendasDoTurno(this.db, tenantId, await this.turnoDaLoja(tenantId, sessaoId, atual)) };
+  }
+
+  // As sangrias e os suprimentos de um turno, com o motivo e quem deu a permissão (pedido do dono, 31/12/2026).
+  async movimentosDoTurno(tenantId: string, sessaoId: string, atual: string | null) {
+    return { movimentos: await lerMovimentosDoTurno(this.db, tenantId, await this.turnoDaLoja(tenantId, sessaoId, atual)) };
+  }
+
+  /** O turno desta empresa, na loja em uso; fora dela, 404 (nunca diz que ele existe noutra loja). */
+  private async turnoDaLoja(tenantId: string, sessaoId: string, atual: string | null): Promise<string> {
     const [s] = UUID_RE.test(sessaoId)
       ? await this.db
           .select({ id: caixaSessao.id })
@@ -2754,7 +2769,7 @@ export class FinanceiroService {
           .where(and(eq(caixaSessao.id, sessaoId), eq(caixaSessao.tenantId, tenantId), condUnidade(caixaSessao.unidadeId, atual)))
       : [];
     if (!s) throw new NotFoundException('Turno não encontrado.');
-    return { vendas: await vendasDoTurno(this.db, tenantId, s.id) };
+    return s.id;
   }
 
   // ===== Verificador de reconciliação (P3) =====

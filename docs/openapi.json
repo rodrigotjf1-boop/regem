@@ -6592,6 +6592,30 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "telefoneDoPedido",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "produto",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "valorTotal",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -9224,6 +9248,29 @@
     "/api/v1/financeiro/caixa/{id}/vendas": {
       "get": {
         "operationId": "FinanceiroController_vendasDoTurno",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Financeiro"
+        ]
+      }
+    },
+    "/api/v1/financeiro/caixa/{id}/movimentos": {
+      "get": {
+        "operationId": "FinanceiroController_movimentosDoTurno",
         "parameters": [
           {
             "name": "id",
@@ -21441,6 +21488,36 @@
         ]
       }
     },
+    "/api/v1/atendimento/conversa-do-pedido/{pedidoId}": {
+      "get": {
+        "operationId": "AtendimentoController_conversaDoPedido",
+        "parameters": [
+          {
+            "name": "pedidoId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Atendimento"
+        ]
+      }
+    },
     "/api/v1/atendimento/conversas-agora": {
       "get": {
         "operationId": "AtendimentoController_conversasAgora",
@@ -22291,6 +22368,44 @@
       "post": {
         "operationId": "AtendimentoLojaController_assumirDaLoja",
         "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AtendimentoLoja"
+        ]
+      }
+    },
+    "/api/v1/atendimento/conversa-do-pedido-da-loja": {
+      "get": {
+        "operationId": "AtendimentoLojaController_conversaDoPedidoDaLoja",
+        "parameters": [
+          {
+            "name": "pedido",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unidade",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -39483,6 +39598,1015 @@
         ]
       }
     },
+    "/api/v1/campanhas-com-teto": {
+      "get": {
+        "operationId": "CampanhasComTetoController_tela",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/resultados": {
+      "get": {
+        "operationId": "CampanhasComTetoController_osResultados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/aprovacao": {
+      "get": {
+        "operationId": "CampanhasComTetoController_aprovacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}": {
+      "get": {
+        "operationId": "CampanhasComTetoController_uma",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/teto": {
+      "post": {
+        "operationId": "CampanhasComTetoController_teto",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/ajustes": {
+      "post": {
+        "operationId": "CampanhasComTetoController_osAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/modelo": {
+      "post": {
+        "operationId": "CampanhasComTetoController_modelo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/montar": {
+      "post": {
+        "operationId": "CampanhasComTetoController_procurar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/conferir": {
+      "post": {
+        "operationId": "CampanhasComTetoController_conferir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/pedir": {
+      "post": {
+        "operationId": "CampanhasComTetoController_pedirNova",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}/mandar": {
+      "post": {
+        "operationId": "CampanhasComTetoController_mandarEsta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}/desistir": {
+      "post": {
+        "operationId": "CampanhasComTetoController_desistir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}/texto": {
+      "post": {
+        "operationId": "CampanhasComTetoController_texto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}/preco": {
+      "post": {
+        "operationId": "CampanhasComTetoController_preco",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}/agora-nao": {
+      "post": {
+        "operationId": "CampanhasComTetoController_agoraNao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}/usar": {
+      "post": {
+        "operationId": "CampanhasComTetoController_usar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/campanhas-com-teto/{id}/pedir": {
+      "post": {
+        "operationId": "CampanhasComTetoController_pedirEsta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CampanhasComTeto"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/disponivel": {
+      "get": {
+        "operationId": "LucroDoPratoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato": {
+      "get": {
+        "operationId": "LucroDoPratoController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/deixar": {
+      "post": {
+        "operationId": "LucroDoPratoController_deixar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/notas/conferir": {
+      "post": {
+        "operationId": "LucroDoPratoController_conferirNota",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/previa": {
+      "post": {
+        "operationId": "LucroDoPratoController_previa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas": {
+      "post": {
+        "operationId": "LucroDoPratoController_mudar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      },
+      "get": {
+        "operationId": "LucroDoPratoController_mudancas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas/{id}": {
+      "get": {
+        "operationId": "LucroDoPratoController_mudanca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas/{id}/volta/previa": {
+      "post": {
+        "operationId": "LucroDoPratoController_previaDaVolta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/mudancas/{id}/volta": {
+      "post": {
+        "operationId": "LucroDoPratoController_voltar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/reajuste": {
+      "get": {
+        "operationId": "LucroDoPratoController_lerReajuste",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/pin": {
+      "get": {
+        "operationId": "LucroDoPratoController_lerPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/ajustes": {
+      "get": {
+        "operationId": "LucroDoPratoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      },
+      "put": {
+        "operationId": "LucroDoPratoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LucroDoPrato"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas": {
+      "get": {
+        "operationId": "TaxasController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/prova": {
+      "get": {
+        "operationId": "TaxasController_prova",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/pin": {
+      "get": {
+        "operationId": "TaxasController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/previa": {
+      "post": {
+        "operationId": "TaxasController_previa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/enviar": {
+      "post": {
+        "operationId": "TaxasController_enviar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/resolver": {
+      "post": {
+        "operationId": "TaxasController_resolver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/por-fora": {
+      "post": {
+        "operationId": "TaxasController_porFora",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/desfecho": {
+      "post": {
+        "operationId": "TaxasController_desfecho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/disponivel": {
+      "get": {
+        "operationId": "ConsumoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo": {
+      "get": {
+        "operationId": "ConsumoController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/iluminacao": {
+      "post": {
+        "operationId": "ConsumoController_iluminacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/internet": {
+      "post": {
+        "operationId": "ConsumoController_internet",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio": {
+      "post": {
+        "operationId": "ConsumoController_pedir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/foto": {
+      "post": {
+        "operationId": "ConsumoController_lerFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/fechou": {
+      "post": {
+        "operationId": "ConsumoController_fechou",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/abriu": {
+      "post": {
+        "operationId": "ConsumoController_abriu",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/cancelar": {
+      "post": {
+        "operationId": "ConsumoController_cancelar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/resolver": {
+      "post": {
+        "operationId": "ConsumoController_resolver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
     "/api/v1/governo/disponivel": {
       "get": {
         "operationId": "GovernoController_disponivel",
@@ -41819,23 +42943,9 @@
         ]
       }
     },
-    "/api/v1/lucro-do-prato/disponivel": {
+    "/api/v1/lojas-nos-aplicativos/bebida": {
       "get": {
-        "operationId": "LucroDoPratoController_disponivel",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "LucroDoPrato"
-        ]
-      }
-    },
-    "/api/v1/lucro-do-prato": {
-      "get": {
-        "operationId": "LucroDoPratoController_ler",
+        "operationId": "BebidaController_ler",
         "parameters": [],
         "responses": {
           "200": {
@@ -41850,41 +42960,13 @@
           }
         },
         "tags": [
-          "LucroDoPrato"
+          "Bebida"
         ]
       }
     },
-    "/api/v1/lucro-do-prato/deixar": {
-      "post": {
-        "operationId": "LucroDoPratoController_deixar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "LucroDoPrato"
-        ]
-      }
-    },
-    "/api/v1/lucro-do-prato/notas/conferir": {
-      "post": {
-        "operationId": "LucroDoPratoController_conferirNota",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "LucroDoPrato"
-        ]
-      }
-    },
-    "/api/v1/lucro-do-prato/previa": {
-      "post": {
-        "operationId": "LucroDoPratoController_previa",
+    "/api/v1/lojas-nos-aplicativos/bebida/pin": {
+      "get": {
+        "operationId": "BebidaController_oPin",
         "parameters": [],
         "responses": {
           "200": {
@@ -41899,39 +42981,34 @@
           }
         },
         "tags": [
-          "LucroDoPrato"
+          "Bebida"
         ]
       }
     },
-    "/api/v1/lucro-do-prato/mudancas": {
+    "/api/v1/lojas-nos-aplicativos/bebida/escolha": {
       "post": {
-        "operationId": "LucroDoPratoController_mudar",
+        "operationId": "BebidaController_escolher",
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
-          "LucroDoPrato"
-        ]
-      },
-      "get": {
-        "operationId": "LucroDoPratoController_mudancas",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "LucroDoPrato"
+          "Bebida"
         ]
       }
     },
-    "/api/v1/lucro-do-prato/mudancas/{id}": {
-      "get": {
-        "operationId": "LucroDoPratoController_mudanca",
+    "/api/v1/lojas-nos-aplicativos/bebida/produtos/{id}": {
+      "post": {
+        "operationId": "BebidaController_marcar",
         "parameters": [
           {
             "name": "id",
@@ -41944,63 +43021,24 @@
         ],
         "responses": {
           "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "LucroDoPrato"
-        ]
-      }
-    },
-    "/api/v1/lucro-do-prato/mudancas/{id}/volta/previa": {
-      "post": {
-        "operationId": "LucroDoPratoController_previaDaVolta",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
             }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
         },
         "tags": [
-          "LucroDoPrato"
+          "Bebida"
         ]
       }
     },
-    "/api/v1/lucro-do-prato/mudancas/{id}/volta": {
+    "/api/v1/lojas-nos-aplicativos/bebida/via": {
       "post": {
-        "operationId": "LucroDoPratoController_voltar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "LucroDoPrato"
-        ]
-      }
-    },
-    "/api/v1/lucro-do-prato/reajuste": {
-      "get": {
-        "operationId": "LucroDoPratoController_lerReajuste",
+        "operationId": "BebidaController_via",
         "parameters": [],
         "responses": {
           "200": {
@@ -42015,13 +43053,27 @@
           }
         },
         "tags": [
-          "LucroDoPrato"
+          "Bebida"
         ]
       }
     },
-    "/api/v1/lucro-do-prato/pin": {
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/disponivel": {
       "get": {
-        "operationId": "LucroDoPratoController_lerPin",
+        "operationId": "CancelamentosController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cancelamentos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/cancelamentos": {
+      "get": {
+        "operationId": "CancelamentosController_ler",
         "parameters": [],
         "responses": {
           "200": {
@@ -42036,33 +43088,217 @@
           }
         },
         "tags": [
-          "LucroDoPrato"
+          "Cancelamentos"
         ]
       }
     },
-    "/api/v1/lucro-do-prato/ajustes": {
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/{id}": {
       "get": {
-        "operationId": "LucroDoPratoController_lerAjustes",
-        "parameters": [],
+        "operationId": "CancelamentosController_abrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
-          "LucroDoPrato"
+          "Cancelamentos"
         ]
-      },
-      "put": {
-        "operationId": "LucroDoPratoController_salvarAjustes",
-        "parameters": [],
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/{id}/contestei": {
+      "post": {
+        "operationId": "CancelamentosController_contestei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
-          "LucroDoPrato"
+          "Cancelamentos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/{id}/respondeu": {
+      "post": {
+        "operationId": "CancelamentosController_respondeu",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cancelamentos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/{id}/voltou": {
+      "post": {
+        "operationId": "CancelamentosController_voltou",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cancelamentos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/{id}/largar": {
+      "post": {
+        "operationId": "CancelamentosController_largar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cancelamentos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/{id}/motivo": {
+      "post": {
+        "operationId": "CancelamentosController_motivo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cancelamentos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/cancelamentos/{id}/desfazer": {
+      "post": {
+        "operationId": "CancelamentosController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cancelamentos"
         ]
       }
     },
@@ -42209,6 +43445,27 @@
     "/api/v1/lojas-nos-aplicativos/de-proposito": {
       "post": {
         "operationId": "LojasNosAplicativosController_deProposito",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "LojasNosAplicativos"
+        ]
+      }
+    },
+    "/api/v1/lojas-nos-aplicativos/pedir": {
+      "post": {
+        "operationId": "LojasNosAplicativosController_pedir",
         "parameters": [],
         "responses": {
           "200": {
@@ -51905,6 +53162,44 @@
         ]
       }
     },
+    "/api/v1/mister/para-voce/areas": {
+      "get": {
+        "operationId": "MisterParaVoceController_areas",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "area",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterParaVoce"
+        ]
+      }
+    },
     "/api/v1/mister/para-voce/contagem": {
       "get": {
         "operationId": "MisterParaVoceController_contagem",
@@ -52360,6 +53655,238 @@
         },
         "tags": [
           "MisterConversaTela"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil": {
+      "get": {
+        "operationId": "MisterPerfilController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      },
+      "delete": {
+        "operationId": "MisterPerfilController_apagarTudo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas": {
+      "post": {
+        "operationId": "MisterPerfilController_dizer",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}/mudar": {
+      "post": {
+        "operationId": "MisterPerfilController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}": {
+      "delete": {
+        "operationId": "MisterPerfilController_apagar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}/responder": {
+      "post": {
+        "operationId": "MisterPerfilController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/linhas/{id}/continua": {
+      "post": {
+        "operationId": "MisterPerfilController_continua",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/mudancas/{id}/desfazer": {
+      "post": {
+        "operationId": "MisterPerfilController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
+        ]
+      }
+    },
+    "/api/v1/mister/perfil/comeco": {
+      "post": {
+        "operationId": "MisterPerfilController_comeco",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MisterPerfil"
         ]
       }
     },

@@ -22,9 +22,11 @@ import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 import { PROCEDIMENTOS_DA_ESCALA } from './mister-escala';
 import { ehDaAgenda } from './mister-agenda';
 import { ehDasContas } from './mister-contas';
+import { ehDoCaso } from './mister-avisos-da-central';
 import { ehDasCompras, lerEnviar, PROCEDIMENTO_DE_MANDAR } from './mister-compras';
 import { ehDoExame, PROCEDIMENTO_DO_EXAME } from './mister-saude-clinica';
 import { ehDoOrcamento, PROCEDIMENTO_DO_ORCAMENTO } from '../manutencao-nuvem/orcamentos/proposta-do-orcamento';
+import { ehDaPergunta, PROCEDIMENTO_DA_PERGUNTA } from '../lucro-do-prato/taxas/proposta-da-pergunta';
 import type { ListaLida } from './mister-lista';
 import { PREFIXO_DE_CALAR } from './mister-meus-avisos';
 import { AgentesService, OndeAge } from '../agentes/agentes.service';
@@ -116,11 +118,12 @@ const MENSAGEM_VELHA_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * ERR-648 (rodada 7, MIS-A-09): a autorização que só QUEM PEDIU decide (a mesma regra do `responder` das propostas): a ação, o
- * plano, o pedido ao presidente, a tarefa pelo mapa, as contas a pagar, a guia da agenda, a mensagem ao fornecedor e a mensagem à clínica. As outras
+ * plano, o pedido ao presidente, a tarefa pelo mapa, as contas a pagar, a guia da agenda, a mensagem ao fornecedor, a mensagem à clínica e o caso da
+ * Central. As outras
  * (os avisos), só o presidente.
  */
 export function decididaPorQuemPediu(procedimento: unknown): boolean {
-  return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || ehDaAgenda(procedimento) || ehDasCompras(procedimento) || ehDoExame(procedimento) || ehDoOrcamento(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
+  return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || ehDaAgenda(procedimento) || ehDasCompras(procedimento) || ehDoExame(procedimento) || ehDoOrcamento(procedimento) || ehDaPergunta(procedimento) || ehDoCaso(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
 }
 
 /** M3a (versão 3 do protótipo): a foto ou o documento que chegou na conversa. O arquivo se baixa pelo `id` da Meta. */
@@ -206,6 +209,8 @@ export interface QuemTocou {
   vinculos: Array<{ tenantId: string; colaboradorId: string; unidadeId: string | null; nivel: NivelDoMister; empresa: string }>;
   wamid: string | null;
 }
+/** De quem pode ser a mensagem que o "enviar 4" digitado manda. */
+type QuemTrataOEnviar = 'saude' | 'lucro' | 'manutencao' | 'compras';
 /** Quem trata o toque (o serviço dos avisos ou o dos relatórios). Devolve se achou o que o modelo anunciou. */
 export type TratarToque = (id: string, quem: QuemTocou) => Promise<boolean>;
 /**
@@ -334,19 +339,20 @@ export class MisterEntradaService {
   }
 
   /**
-   * Quem trata o "enviar 4" que a pessoa DIGITOU depois de ver uma mensagem: a saúde e segurança (o pedido à clínica, fase SS4), a manutenção (o pedido
-   * de orçamento, fase M4) e as compras (fase F5). Cada uma devolve se a frase era resposta a ela; de nenhuma, ela segue como pergunta. A saúde vem
-   * antes: ela só responde quando a última mensagem que pediu esta frase foi a da clínica. A manutenção e as compras numeram na mesma fila: ela
-   * responde primeiro, só pelo pedido de orçamento, e é quem diz quando os números são das duas.
+   * Quem trata o "enviar 4" que a pessoa DIGITOU depois de ver uma mensagem: a saúde e segurança (o pedido à clínica, fase SS4), as taxas (a pergunta à
+   * operadora do vale, fase LP5), a manutenção (o pedido de orçamento, fase M4) e as compras (fase F5). Cada uma devolve se a frase era resposta a ela; de
+   * nenhuma, ela segue como pergunta. A saúde vem antes: ela só responde quando a última mensagem que pediu esta frase foi a da clínica. As taxas, a
+   * manutenção e as compras numeram na mesma fila: as duas primeiras respondem antes, cada uma só pelo que é dela, e são quem diz quando os números são de
+   * mais de uma.
    */
-  private readonly enviar: Record<'saude' | 'manutencao' | 'compras', ((texto: string, quem: QuemTocou) => Promise<boolean>) | null> = { saude: null, manutencao: null, compras: null };
-  registrarEnviar(deQuem: 'saude' | 'manutencao' | 'compras', tratar: (texto: string, quem: QuemTocou) => Promise<boolean>): void {
+  private readonly enviar: Record<QuemTrataOEnviar, ((texto: string, quem: QuemTocou) => Promise<boolean>) | null> = { saude: null, lucro: null, manutencao: null, compras: null };
+  registrarEnviar(deQuem: QuemTrataOEnviar, tratar: (texto: string, quem: QuemTocou) => Promise<boolean>): void {
     this.enviar[deQuem] = tratar;
   }
   /** Só a frase sozinha chega a quem trata: "pode mandar o 4", o áudio e o texto encaminhado são conversa. */
   private async enviou(texto: string, quem: QuemTocou): Promise<boolean> {
     if (!lerEnviar(texto)) return false;
-    for (const tratar of [this.enviar.saude, this.enviar.manutencao, this.enviar.compras]) {
+    for (const tratar of [this.enviar.saude, this.enviar.lucro, this.enviar.manutencao, this.enviar.compras]) {
       try {
         if (tratar && (await tratar(texto, quem))) return true;
       } catch (err: any) {
@@ -484,8 +490,8 @@ export class MisterEntradaService {
             left join perfil_acesso pa on pa.id = co.perfil_acesso_id
             left join mister_conversa cv on cv.telefone = ${tel}
            where p.situacao = 'proposta' and p.nivel = 'botao' and p.vence_em > now()
-             -- A mensagem ao fornecedor, a mensagem à clínica e o pedido de orçamento não têm botão nem "1": a pessoa digita a frase.
-             and p.procedimento not in (${PROCEDIMENTO_DE_MANDAR}, ${PROCEDIMENTO_DO_EXAME}, ${PROCEDIMENTO_DO_ORCAMENTO})
+             -- A mensagem ao fornecedor, a mensagem à clínica, o pedido de orçamento e a pergunta à operadora não têm botão nem "1": a pessoa digita a frase.
+             and p.procedimento not in (${PROCEDIMENTO_DE_MANDAR}, ${PROCEDIMENTO_DO_EXAME}, ${PROCEDIMENTO_DO_ORCAMENTO}, ${PROCEDIMENTO_DA_PERGUNTA})
              and not exists (select 1 from mister_conversa c
                               where c.telefone = ${tel} and c.perguntada_em > now() - make_interval(mins => ${PENDENTE_VALE_MIN}))
            order by p.criada_em desc

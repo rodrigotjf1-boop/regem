@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Pencil, Trash2 } from 'lucide-react';
 import { api, getCategoria, getToken, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { Shell } from '@/components/app-shell/shell';
@@ -16,12 +16,15 @@ import { usePortaDasContas } from '@/components/financeiro/contas/porta';
 import { SecaoDasContas } from '@/components/financeiro/contas/secao-das-contas';
 import { usePortaDoPacote } from '@/components/financeiro/pacote/porta';
 import { AbaDoPacote } from '@/components/financeiro/pacote/secao-do-pacote';
+import { AbaDoConsumo } from '@/components/lucro/consumo/contas-de-consumo';
+import { useLucroLigado } from '@/components/lucro/use-lucro-ligado';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { Partes } from '@/components/ui/partes';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
+import { lerConsumoDisponivel } from '@/lib/api-lucro';
 import { lerValorDigitado } from '@/lib/valor-digitado';
 import { diaBr, type ListaDeContas } from '@/lib/contas-a-pagar';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
@@ -53,6 +56,17 @@ const FILTROS = [
 const IMPOSTOS = { valor: 'impostos', label: 'Impostos e obrigações' };
 /** A aba do pacote do contador, do mesmo jeito. */
 const PACOTE = { valor: 'pacote', label: 'Pacote do contador' };
+/** A aba da luz, da água, do gás e da internet, do mesmo jeito. */
+const CONSUMO = { valor: 'consumo', label: 'Contas de consumo' };
+
+/** O item do menu tocado com a página já aberta muda só o endereço: quem lê a parte pedida é esta peça, e não a montagem da página. */
+function ParteDoEndereco({ aoPedir }: { aoPedir: (q: { has: (nome: string) => boolean }) => void }) {
+  const q = useSearchParams();
+  const pedir = useRef(aoPedir);
+  pedir.current = aoPedir;
+  useEffect(() => pedir.current(q), [q]);
+  return null;
+}
 
 /** Contas por página (FIN-R3-13): a lista para em 100 e o "Carregar mais" traz as seguintes — antes, a 301ª nunca aparecia. */
 const PAGINA = 100;
@@ -82,6 +96,8 @@ export default function FinanceiroPage() {
   // A agenda de impostos pergunta junto, e a página não espera por ela: desligada, tudo continua como é hoje.
   const agenda = usePortaDaAgenda(isPresidente === true);
   const pacote = usePortaDoPacote(doPacote === true);
+  // As contas de consumo seguem a mesma regra do pacote: o gerente vê as da loja dele, sem os valores.
+  const consumo = useLucroLigado(lerConsumoDisponivel);
   // O caixa dos próximos dias toma o lugar do fluxo de 30 dias. Desligado, o fluxo continua onde está.
   const caixa = usePortaDoCaixa(isPresidente === true);
   // Com ela, quem não tem "Ver valores em R$" fica só com a lista das contas a pagar, que já vem do servidor sem os valores; e o
@@ -134,19 +150,23 @@ export default function FinanceiroPage() {
   const temAgenda = agenda.porta.tipo === 'ligada' || agenda.porta.tipo === 'erro' || (naAgenda && agenda.porta.tipo === 'lendo');
   const noPacote = filtro === PACOTE.valor;
   const temPacote = pacote.porta.tipo === 'ligada' || pacote.porta.tipo === 'erro' || (noPacote && pacote.porta.tipo === 'lendo');
-  /** Nas abas da agenda e do pacote, nada das contas aparece. */
-  const foraDasContas = naAgenda || noPacote;
+  const noConsumo = filtro === CONSUMO.valor;
+  const temConsumo = consumo === true || (noConsumo && consumo === null);
+  /** Nas abas da agenda, do pacote e do consumo, nada das contas aparece. */
+  const foraDasContas = naAgenda || noPacote || noConsumo;
   // O link de um aviso da agenda (`?obrigacao=`), o de uma guia que o escritório mandou (`?chegou=`) e o dos ajustes dela (`?impostos=`) abrem
-  // na aba dela, e o do pacote do contador (`?pacote=`), na dele; com a aba desligada, ou se o servidor a desligou, volta para "A pagar".
-  useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
+  // na aba dela; o do pacote do contador (`?pacote=`) e o das contas de consumo (`?consumo=`), na deles. Com a aba desligada, ou se o servidor
+  // a desligou, volta para "A pagar".
+  const abrirAParte = (q: { has: (nome: string) => boolean }) => {
     if (q.has('obrigacao') || q.has('chegou') || q.has('impostos')) setFiltro(IMPOSTOS.valor);
     else if (q.has('pacote')) setFiltro(PACOTE.valor);
-  }, []);
+    else if (q.has('consumo')) setFiltro(CONSUMO.valor);
+  };
   useEffect(() => {
     if (naAgenda && agenda.porta.tipo === 'desligada') setFiltro('pagar');
     if (noPacote && (doPacote === false || pacote.porta.tipo === 'desligada')) setFiltro('pagar');
-  }, [naAgenda, agenda.porta.tipo, noPacote, doPacote, pacote.porta.tipo]);
+    if (noConsumo && consumo === false) setFiltro('pagar');
+  }, [naAgenda, agenda.porta.tipo, noPacote, doPacote, pacote.porta.tipo, noConsumo, consumo]);
   /** "Ver em Contas a pagar": a gaveta da conta abre pelo endereço, como o link de um aviso. */
   const verNasContas = (contaId: string | null) => {
     window.history.replaceState(null, '', contaId && ligada ? `${window.location.pathname}?conta=${contaId}` : window.location.pathname);
@@ -180,9 +200,9 @@ export default function FinanceiroPage() {
           api.empresaMinha(),
         ]);
         const [tipo, status] = daAba(f, soRecebidos);
-        // As contas a pagar conferidas têm a lista delas (`SecaoDasContas`), e a agenda de impostos e o pacote do contador também: a de
-        // sempre só existe com a chave desligada.
-        const comListaPropria = f === IMPOSTOS.valor || f === PACOTE.valor || (porta.tipo !== 'desligada' && f === 'pagar');
+        // As contas a pagar conferidas têm a lista delas (`SecaoDasContas`), e a agenda de impostos, o pacote do contador e as contas de
+        // consumo também: a de sempre só existe com a chave desligada.
+        const comListaPropria = f === IMPOSTOS.valor || f === PACOTE.valor || f === CONSUMO.valor || (porta.tipo !== 'desligada' && f === 'pagar');
         const t = comListaPropria ? [] : ((await api.financeiroTitulos(tipo, status, { limite })) as any[]);
         return { res, forn, flx, dr, emp, t };
       },
@@ -659,9 +679,14 @@ export default function FinanceiroPage() {
     </div>
   );
 
-  // As partes que esta pessoa tem: sem os valores, ou com as contas sem abrir, só "A pagar", a agenda e o pacote do contador.
-  const partes = [...(porta.tipo === 'erro' || !comValores ? FILTROS.slice(0, 1) : FILTROS), ...(temAgenda ? [IMPOSTOS] : []), ...(temPacote ? [PACOTE] : [])];
-  const abas = partes.length > 1 && (ligada || temAgenda || temPacote) && (
+  // As partes que esta pessoa tem: sem os valores, ou com as contas sem abrir, só "A pagar", a agenda, o pacote do contador e o consumo.
+  const partes = [
+    ...(porta.tipo === 'erro' || !comValores ? FILTROS.slice(0, 1) : FILTROS),
+    ...(temAgenda ? [IMPOSTOS] : []),
+    ...(temPacote ? [PACOTE] : []),
+    ...(temConsumo ? [CONSUMO] : []),
+  ];
+  const abas = partes.length > 1 && (ligada || temAgenda || temPacote || temConsumo) && (
     <Partes
       rotulo="Partes do Financeiro"
       partes={partes.map((f) => ({ key: f.valor, label: f.valor === 'pago' && soRecebidos ? 'Recebidos' : f.label }))}
@@ -681,6 +706,15 @@ export default function FinanceiroPage() {
     </section>
   );
 
+  const consumoDoGerente = isPresidente === false && temConsumo && (
+    <section className="space-y-3" aria-labelledby="contas-de-consumo">
+      <h2 id="contas-de-consumo" className="font-display text-xl font-bold">
+        {CONSUMO.label}
+      </h2>
+      <AbaDoConsumo ligado={consumo} presidente={presidente} />
+    </section>
+  );
+
   // A lista que a porta já leu, uma vez só: voltar para "A pagar" depois lê de novo.
   const usada = useRef<ListaDeContas | null>(null);
   const primeira = () => {
@@ -691,8 +725,12 @@ export default function FinanceiroPage() {
 
   return (
     <Shell eyebrow="Gestão · financeiro" title="Financeiro">
+      <Suspense fallback={null}>
+        <ParteDoEndereco aoPedir={abrirAParte} />
+      </Suspense>
       <div className="space-y-5">
         {noPacote && doGerente}
+        {noConsumo && consumoDoGerente}
         <FormasPagamentoCard />
 
         {isPresidente === false && (
@@ -703,6 +741,7 @@ export default function FinanceiroPage() {
           </Card>
         )}
         {!noPacote && doGerente}
+        {!noConsumo && consumoDoGerente}
 
         {isPresidente && porta.tipo === 'lendo' && <SkeletonList rows={6} />}
 
@@ -711,6 +750,7 @@ export default function FinanceiroPage() {
         {abas}
         {naAgenda && <AbaDaAgenda porta={agenda.porta} primeira={agenda.primeira} tentar={agenda.tentar} comPacote={presidente && pacote.porta.tipo === 'ligada'} aoVerNasContas={verNasContas} />}
         {noPacote && <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} aoConferir={conferirAGuia} />}
+        {noConsumo && <AbaDoConsumo ligado={consumo} presidente={presidente} />}
         {porta.tipo === 'desligada' && !foraDasContas && (
           <>
             {totais}

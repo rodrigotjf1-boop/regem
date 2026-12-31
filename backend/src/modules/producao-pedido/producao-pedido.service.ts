@@ -145,6 +145,7 @@ import { consolidarCopiasDaLinha } from './itens-do-despacho';
 import { CARTAO_ALTERADO, lerRevisaoDoPedido, mesmaRevisao, revisaoDoPedido, sqlMesmaRevisao } from './revisao-do-cartao';
 import { type CartaoVisto } from './finalizar-todos';
 import { fluxoDaLoja, motivoSemProximaEtapa, proximaEtapa } from '../../common/etapas-do-kds';
+import type { PassoDoPedido } from '../../common/pagamento-pelo-cliente';
 import { cartaoDoTipoVigente, origemPeloTipoDoPedido } from './tipo-vigente';
 import { lerQuemLeva, type DespachanteDoKds, type EntregaNoDespacho, type EntregadorNoDespacho } from './despachante-do-kds';
 
@@ -196,6 +197,9 @@ export const alteracaoNaoVista = (p: {
 const tiradoAindaNaoVisto = (p: any, i: any) =>
   i.status === 'removido' && i.mudouEm != null && p.alteradoEm != null && !vistoCobreAlteracao(p, i.mudouEm);
 
+
+/** O pedido do canal que já saiu da loja (ou acabou): a trava do cliente não segura mais nada. */
+const JA_SAIU = new Set(['despachado', 'entregue', 'concluido', 'cancelado']);
 
 // Item da venda que NÃO vai para a produção (a lata, o item sem produto ligado): a via completa o lista em letra pequena,
 // depois de "TAMBEM NO PEDIDO", para quem embala conferir o pedido inteiro.
@@ -428,15 +432,24 @@ export class ProducaoPedidoService {
   // Dentro de uma transação (`tx`), o pedido do canal fica travado para leitura (`for share`) até o fim dela: o
   // `PedidoTravaService.travar` trava a MESMA linha para gravar, então a trava não nasce entre esta conferência e a
   // gravação de quem chamou ("Pronto" do KDS, "Despachar" do despacho — auditoria do KDS, rodada 2, KDS-R2-05).
-  private async exigirPedidoSemTrava(tenantId: string, comandaId: string | null | undefined, tx?: any): Promise<void> {
+  // `passo` (TR-9): quem está pagando no Pix segura só a saída. O "Despachar" do KDS de despacho é a saída do pedido de entrega; na
+  // retirada, "Pronto: chamar a senha" ainda é o pronto. O pedido que já saiu (ou acabou) não espera mais ninguém.
+  private async exigirPedidoSemTrava(
+    tenantId: string,
+    comandaId: string | null | undefined,
+    tx?: any,
+    passo: PassoDoPedido | 'despacho' = 'sair',
+  ): Promise<void> {
     if (!this.travas || !comandaId) return;
     const exec = tx ?? this.db;
     const r: any = await exec.execute(sql`
-      select id from pedido_externo where tenant_id = ${tenantId}::uuid and comanda_id = ${comandaId}::uuid
+      select id, tipo, status from pedido_externo where tenant_id = ${tenantId}::uuid and comanda_id = ${comandaId}::uuid
        order by criado_em desc, id limit 1
        ${tx ? sql`for share` : sql``}`);
     const pe = (Array.isArray(r) ? r : (r?.rows ?? []))[0];
-    if (pe) await this.travas.exigirSemTrava(tenantId, String(pe.id), exec);
+    if (!pe || JA_SAIU.has(String(pe.status))) return;
+    const doPasso: PassoDoPedido = passo === 'despacho' ? (pe.tipo === 'entrega' ? 'sair' : 'pronto') : passo;
+    await this.travas.exigirSemTrava(tenantId, String(pe.id), exec, doPasso);
   }
 
   private chegadaLocal?: ChegadaService;
@@ -2043,6 +2056,8 @@ export class ProducaoPedidoService {
               ? [`COBRAR ${money(dados.cobrarCliente)}`]
               : [dados.semCusto ? 'NADA A COBRAR' : 'PAGO - NADA A COBRAR'],
       bandeiras: () => (dados.bandeiras ? [`Bandeira: ${dados.bandeiras}`] : []),
+      // Só no pedido que leva bebida alcoólica: quem entrega pede o documento.
+      documento: () => (Array.isArray(dados.documento) ? dados.documento.map(textoNaVia) : []),
       // O pacote da entrega (mig 628): o que os pratos contêm e as duas frases, separado do pagamento por um traço.
       pacote: () => (Array.isArray(dados.pacote) && dados.pacote.length ? ['-'.repeat(24), ...dados.pacote.map(textoNaVia)] : []),
       qrcode: () => (dados.qrData ? [`@QR:${dados.qrData}`] : []),
@@ -4109,6 +4124,7 @@ export class ProducaoPedidoService {
     const r: any = await this.db.execute(sql`
       select id::text as id, comanda_id::text as comanda from pedido_externo
        where tenant_id = ${tenantId}::uuid
+         and status not in ('despachado', 'entregue', 'concluido', 'cancelado')
          and comanda_id in (${sql.join([...new Set(comandaIds)].map((c) => sql`${c}::uuid`), sql`, `)})`);
     const linhas = (r.rows ?? r) as any[];
     const travas = await this.travas.travasAtivas(tenantId, linhas.map((x) => String(x.id)));
@@ -5343,7 +5359,7 @@ export class ProducaoPedidoService {
         ? await repetirNoImpasse(() =>
             this.db.transaction(async (tx: any) => {
               gravandoFichas = false;
-              if (novo === 'pronto' && p.comandaId) await this.exigirPedidoSemTrava(tenantId, p.comandaId, tx);
+              if (novo === 'pronto' && p.comandaId) await this.exigirPedidoSemTrava(tenantId, p.comandaId, tx, 'pronto');
               const r = await tx.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
               if (r.length && fichas.length) {
                 gravandoFichas = true;
@@ -7594,6 +7610,9 @@ export class ProducaoPedidoService {
       const prontos = await repetirNoImpasse(() =>
         this.db.transaction(async (tx: any) => {
           gravandoFichas = false;
+          // Sem quem leva (a retirada, o KDS de versão anterior), só aqui a trava é conferida: o pedido não sai com o cliente
+          // pagando ou mudando (TR-2 e TR-9). Com quem leva, o `conferirQuemLeva` já conferiu — e a trava pode ter nascido depois.
+          await this.exigirPedidoSemTrava(tenantId, comandaId, tx);
           const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
           const vivosAgora = agoraNaComanda.filter((c) => c.status !== 'cancelado' && daqui(c));
           const abertos = vivosAgora.filter(aberto);
@@ -7644,7 +7663,7 @@ export class ProducaoPedidoService {
     const pendentes = vivos.filter((c) => c.destinoEquipamentoId !== k.id && aberto(c));
     if (!esperando.length && !pendentes.length) throw new ConflictException('O pedido já está pronto.');
     // A trava do pedido enquanto o cliente altera (mig 517, TR-2): o despacho espera o cliente conferir a mudança.
-    await this.exigirPedidoSemTrava(tenantId, comandaId);
+    await this.exigirPedidoSemTrava(tenantId, comandaId, undefined, 'despacho');
     const nomesFaltando = pendentes.length
       ? [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(pendentes.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))]
       : [];
@@ -7674,7 +7693,7 @@ export class ProducaoPedidoService {
         // gravar, NESTA ordem (a alteração do pedido trava o pedido e depois a comanda): a alteração confirmada que pôs um
         // cartão novo na comanda depois da leitura acima espera ou já entrou — e aqui os cartões são relidos. Antes o despacho
         // confirmava "pronto" com a batata nova em preparo na Chapa (auditoria do KDS, rodada 2, KDS-R2-03).
-        await this.exigirPedidoSemTrava(tenantId, comandaId, tx);
+        await this.exigirPedidoSemTrava(tenantId, comandaId, tx, 'despacho');
         const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
         const conhecidos = new Set(mover.map((c) => c.id));
         const novos = agoraNaComanda.filter((c) => aberto(c) && !conhecidos.has(c.id) && daqui(c));

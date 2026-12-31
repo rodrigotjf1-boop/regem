@@ -24,6 +24,9 @@ import { REGIOES_DO_INDICE } from '../regioes-do-indice';
 // | PUT  /ajustes                   | Mister › Avisos e relatórios, só o que mudou | avisarPrejuizo?, mostrarTipos?, gerenteVe? | ligado ou desligado |
 // |                                 |                                              | limiteCusto? | 5, 10 ou 15                                  |
 // |                                 |                                              | inflacao?  | cidade, pais ou o código de uma das regiões    |
+// |                                 |                                              | conferirVales?, avisarAntecipacao?, aguaSemanal?, somarQuedas? | ligado ou desligado |
+// |                                 |                                              | reclamarDesde? | 0, 2000 ou 5000 centavos                    |
+// |                                 |                                              | consumoAcima? | 10, 20 ou 30                                 |
 
 export const PRATO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/;
 /** Todo o cardápio de uma loja grande, em cada lugar, de uma vez. */
@@ -124,6 +127,10 @@ export class ConferirNotaDto {
 }
 
 export const LIMITES_DO_CUSTO = [5, 10, 15] as const;
+/** A partir de quanto vale reclamar com a operadora do vale, em centavos; zero: qualquer valor. */
+export const RECLAMAR_DESDE = [0, 2_000, 5_000] as const;
+/** Quanto o consumo por dia tem de subir para o Regem avisar, em %. */
+export const CONSUMO_ACIMA = [10, 20, 30] as const;
 const INFLACOES = ['cidade', 'pais', ...REGIOES_DO_INDICE.map((r) => r.codigo)];
 const LIGADO = (campo: string) => ({ message: `${campo}: ligado ou desligado.` });
 
@@ -147,4 +154,28 @@ export class AjustesDoLucroDto {
   @IsOptional()
   @IsBoolean(LIGADO('gerenteVe'))
   gerenteVe?: boolean;
+
+  @IsOptional()
+  @IsBoolean(LIGADO('conferirVales'))
+  conferirVales?: boolean;
+
+  @IsOptional()
+  @IsIn(lista(RECLAMAR_DESDE), { message: 'reclamarDesde: 0, 2000 ou 5000 centavos.' })
+  reclamarDesde?: (typeof RECLAMAR_DESDE)[number];
+
+  @IsOptional()
+  @IsBoolean(LIGADO('avisarAntecipacao'))
+  avisarAntecipacao?: boolean;
+
+  @IsOptional()
+  @IsIn(lista(CONSUMO_ACIMA), { message: 'consumoAcima: 10, 20 ou 30.' })
+  consumoAcima?: (typeof CONSUMO_ACIMA)[number];
+
+  @IsOptional()
+  @IsBoolean(LIGADO('aguaSemanal'))
+  aguaSemanal?: boolean;
+
+  @IsOptional()
+  @IsBoolean(LIGADO('somarQuedas'))
+  somarQuedas?: boolean;
 }

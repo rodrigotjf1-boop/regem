@@ -70,6 +70,7 @@ import { CardapioService } from './cardapio.service';
 import { marcaDoBairro } from './area-de-entrega';
 import { PEDIR_LOCALIZACAO_PELO_BOTAO, bairroSoEmParte, fraseDaCoberturaDoBairro, nomeDoBairroLimpo, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
+import { BEBIDA_SO_NA_LOJA_AO_ATENDENTE, BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE, bebidaQueSaiu, linhaDaBebida, motivoDaBebida, soParaRetirar } from './robo-bebida';
 import {
   EntregaDoCarrinho,
   EstadoDaConducao,
@@ -221,6 +222,7 @@ import { devolveItemNoPix, lerBaseDaDevolucao } from '../pedido-alterado/devoluc
 import { TETO_NAO_LIDO, type OQueTemTeto, devolucoesDoAtendente, motivoDoTeto, trocasDeNotaDoAtendente } from './teto-do-atendente';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
+import { pixDosPedidos } from './pix-do-pedido';
 import { type CpfNaNota, documentoDoTexto, documentoEscondido } from '../delivery/cpf-na-nota';
 import {
   ACOES_DO_CPF,
@@ -232,7 +234,8 @@ import {
   textoDoLinkDaNota,
 } from './robo-cpf';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
-import { linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
+import { linhaDaTravaDoPagamento, linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
+import { FOLGA_DEPOIS_DO_PIX_MIN, querPagarNoPix } from '../../common/pagamento-pelo-cliente';
 import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { CIENCIA_NA_CONVERSA, faltaACiencia } from '../perfil-cliente/ciencia-no-pedido';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
@@ -305,6 +308,9 @@ function trocoPossivelNaPorta(ped: any): boolean {
   if (naPorta.length && naPorta.every((x: any) => x.meio === 'dinheiro' || x.meio === 'cartao')) return naPorta.some((x: any) => x.meio === 'dinheiro');
   return pedeTroco(ped?.formaPagamento);
 }
+
+/** A mudança é "pagar no Pix agora" (de tudo ou de uma parte)? A trava, os avisos e os textos dela são os do pagamento (TR-9). */
+const ehPagarNoPix = (m: MudancaDoRobo | null | undefined): boolean => m?.op?.tipo === 'forma' && Number(m.op.pix ?? 0) > 0;
 
 /** O que acompanha a conta dos pontos de um plano que o cliente já completou (ERR-2081): sem isso, "0 de 10" parecia "ainda não ganhou". */
 const PONTOS_DO_PROXIMO_PREMIO = 'ele já completou este plano e o prêmio está em premiosParaUsar, pronto para usar; estes pontos já são do PRÓXIMO prêmio';
@@ -794,8 +800,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`chave da memória não lida: ${e?.message ?? e}`);
       return null;
     });
+    const bebida = ehChaveDoChat(ctx.conversa.chave) ? '' : linhaDaBebida(menu);
     return {
       ...(chaveDaMemoria ? { chaveDaMemoria } : {}),
+      ...(bebida ? { bebidaAlcoolica: bebida } : {}),
       cliente: cli
         ? { conhecido: true, nome: cli.nome ?? null }
         : { conhecido: false, nome: null, dica: 'Cliente novo: pergunte o nome para o pedido.' },
@@ -1901,7 +1909,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       .limit(2);
     const ped: any = pedidos[0];
     if (!ped) return null;
-    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma, aceiteAvisado, naLojaDesde] = await Promise.all([
+    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDaMudanca, quemTrocaOTipo, mudaForma, aceiteAvisado, naLojaDesde] = await Promise.all([
       ped.comandaId ? this.itensDoPedidoFeito(tenantId, ped.comandaId, ped.itens) : Promise.resolve([] as ItemDoPedidoFeito[]),
       this.db
         .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca, pedidoDoCliente: pedidoAlteracao.pedidoDoCliente })
@@ -1913,7 +1921,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.delivery ? this.delivery.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null) : Promise.resolve('nuvem' as const),
       // O Pix do item novo no pedido já pago (mig 373): o ajuste e o Pix que já está aberto.
       this.adicionalPix ? this.cobraAdicionalNoPix(tenantId) : Promise.resolve(false),
-      this.adicionalPix ? this.temPixDoAdicionalAberto(tenantId, ped.id) : Promise.resolve(false),
+      this.adicionalPix ? pixDosPedidos(this.db, tenantId, [ped.id]).then((x) => x.get(String(ped.id)) ?? null) : Promise.resolve(null),
       // C9: quem aplicaria a TROCA DE TIPO agora (o servidor da loja precisa da versão que a conhece).
       this.delivery ? this.delivery.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null, { trocaOTipo: true }) : Promise.resolve('nuvem' as const),
       // C14: "O cliente muda a forma de pagamento pelo atendente" (mig 539; nasce ligado).
@@ -1945,7 +1953,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       pagoAntes: pagoAntes(ped),
       pagoNoPix: pagoNoPixOnline(ped),
       cobraNoPix,
-      pixDoAdicionalAberto,
+      pixDoAdicionalAberto: !!pixDaMudanca?.aberto,
+      pixParaOAtendente: pixDaMudanca?.texto ?? null,
       comNota,
       // C15 (01/12/2026): sem limite de mudanças por pedido — as marcas "já mudou" (3A, 8, RE-5) saíram.
       agendado: ped.retiradaTipo === 'agendado' || ped.retiradaTipo === 'encomenda' || ped.agendamento != null,
@@ -2087,22 +2096,6 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Um Pix de item novo deste pedido está aberto (esperando o pagamento, ou pago e entrando)? */
-  private async temPixDoAdicionalAberto(tenantId: string, pedidoId: string): Promise<boolean> {
-    try {
-      const r = linhasDe(
-        await this.db.execute(sql`
-          select 1 from pedido_adicional_pix
-           where tenant_id = ${tenantId}::uuid and pedido_id = ${pedidoId}::uuid and situacao in ('aguardando', 'pago', 'pedido_a_loja')
-           limit 1`),
-      );
-      return r.length > 0;
-    } catch (e: any) {
-      if (e?.code === '42P01') return false;
-      throw e;
-    }
-  }
-
   /** A recusa da mudança para o robô: o que dizer e, quando a equipe resolve, os botões da oferta da equipe. */
   private naoMuda(x: MotivoParaNaoMudar) {
     return { ok: false, motivo: x.motivo, mensagem: x.mensagem, chamaEquipe: x.chamaEquipe, ...(x.chamaEquipe ? { opcoes: OPCOES_DE_AJUDA } : {}) };
@@ -2148,8 +2141,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * linha "⏸ Pedi para a cozinha segurar…" para o fim do texto (TR-8), ou '' sem a trava. Nunca lança: sem a trava, a
    * mudança segue como antes.
    */
-  private async travarPedido(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo): Promise<string> {
+  private async travarPedido(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo, pix: { expiraEm: string } | null = null): Promise<string> {
     if (!this.travas) return '';
+    // TR-9: quem vai pagar no Pix agora segura a SAÍDA do pedido — da conferência até o código vencer (com a folga da última volta).
+    const pagaNoPix = m.op.tipo === 'forma' ? Number(m.op.pix ?? 0) : 0;
     try {
       // A loja com servidor numa versão sem a trava não segura o pedido: nada de travar pela metade nem de prometer.
       if (this.delivery && !(await this.delivery.travaValeNaLoja(ctx.cfg.tenantId, f.ped.unidadeId ?? null))) return '';
@@ -2158,9 +2153,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         tenantId: ctx.cfg.tenantId,
         unidadeId: f.ped.unidadeId ?? null,
         pedidoId: f.p.id,
-        quer: linhasDaMudanca(m.op).join(' · '),
+        quer: pagaNoPix > 0 ? querPagarNoPix(pagaNoPix) : linhasDaMudanca(m.op).join(' · '),
+        ...(pix ? { ate: new Date(new Date(pix.expiraEm).getTime() + FOLGA_DEPOIS_DO_PIX_MIN * 60_000) } : {}),
       });
-      return t ? `\n\n${linhaDaTravaNaConferencia(t.ate)}` : '';
+      if (!t) return '';
+      return `\n\n${pagaNoPix > 0 ? linhaDaTravaDoPagamento(pix ? pix.expiraEm : t.ate, !!pix) : linhaDaTravaNaConferencia(t.ate)}`;
     } catch (e: any) {
       this.logger.warn(`trava do pedido ${f.p.id} (mudança ${m.id}): não travou — ${e?.message ?? e}`);
       return '';
@@ -2231,7 +2228,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (qtdDita === null) return recusa('quantidade', 'A quantidade vai de 1 a 50.');
     const ehRecusa = (x: unknown): x is Recusa => (x as Recusa)?.ok === false;
     if (tipo === 'por') {
-      const entra = await this.itemQueEntra(ctx, menu, dto, null, produtos);
+      const entra = await this.itemQueEntra(ctx, menu, dto, null, produtos, p.tipo);
       return ehRecusa(entra) ? entra : { tipo: 'por', entra };
     }
     const item = this.itemDoPedidoFeito(p, dto, tipo);
@@ -2239,8 +2236,15 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const sai = { comandaItemId: item.comandaItemId, descricao: item.descricao, quantidade: item.quantidade, precoUnitario: item.precoUnitario };
     const avulso = () =>
       recusa('item_avulso', `O ${item.descricao} não dá para mudar por aqui.`, { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA });
+    // Mais uma da bebida que saiu do cardápio digital é uma venda nova; a que já estava no pedido fica.
+    const maisBebida = (quantidade: number): Recusa | null => {
+      if (quantidade <= item.quantidade || !item.produtoId) return null;
+      if (bebidaQueSaiu(menu, item.produtoId)) return recusa('bebida', BEBIDA_SO_NA_LOJA_AO_ATENDENTE);
+      return p.tipo === 'entrega' && soParaRetirar(produtos.get(item.produtoId)) ? recusa('bebida', BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE) : null;
+    };
     const mesmo = (quantidade: number, observacao: string | null): Entra | Recusa =>
-      item.produtoId
+      maisBebida(quantidade) ??
+      (item.produtoId
         ? {
             produtoId: item.produtoId,
             variacaoId: item.variacaoId,
@@ -2250,7 +2254,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             descricao: item.descricao,
             precoUnitario: item.precoUnitario,
           }
-        : avulso();
+        : avulso());
     if (tipo === 'tirar') {
       // Tirar só parte ("tira uma das cocas"): o item fica com o resto, pelo preço que o cliente já pagou.
       if (qtdDita != null && qtdDita < item.quantidade) {
@@ -2262,7 +2266,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // Trocar por OUTRO produto ("troca a coca por guaraná").
     const achado = String(dto?.produto ?? '').trim() ? acharProduto(menu, dto.produto) : null;
     if (achado && (!achado.ok || achado.produto.id !== item.produtoId)) {
-      const entra = await this.itemQueEntra(ctx, menu, { ...dto, quantidade: qtdDita ?? item.quantidade }, null, produtos);
+      const entra = await this.itemQueEntra(ctx, menu, { ...dto, quantidade: qtdDita ?? item.quantidade }, null, produtos, p.tipo);
       return ehRecusa(entra) ? entra : { tipo: 'trocar', sai, entra };
     }
     // O mesmo produto: a quantidade, a observação, a versão ou os adicionais.
@@ -2278,7 +2282,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     if (!item.produtoId) return avulso();
     const base = { produtoId: item.produtoId, variacaoId: item.variacaoId, complementos: item.opcaoIds, quantidade: qtdNova, observacao: obsNova };
-    const entra = await this.itemQueEntra(ctx, menu, dto, base, produtos);
+    const entra = await this.itemQueEntra(ctx, menu, dto, base, produtos, p.tipo);
     return ehRecusa(entra) ? entra : { tipo: 'trocar', sai, entra };
   }
 
@@ -2292,10 +2296,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     dto: any,
     base: { produtoId: string; variacaoId: string | null; complementos: string[]; quantidade: number; observacao: string | null } | null,
     produtos: Map<string, any>,
+    tipo?: string | null,
   ): Promise<Entra | Recusa> {
     let p: any;
     if (base) {
       p = produtos.get(base.produtoId);
+      if (!p && bebidaQueSaiu(menu, base.produtoId)) return recusa('bebida', BEBIDA_SO_NA_LOJA_AO_ATENDENTE);
       if (!p)
         return recusa('produto_fora', 'Esse item saiu do cardápio: a versão e os adicionais dele não mudam por aqui.', { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA });
     } else {
@@ -2305,8 +2311,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? recusa('varios_produtos', 'Mais de um produto com esse nome: pergunte qual o cliente quer.', { opcoes: achado.opcoes })
           : achado.motivo === 'esgotado'
             ? recusa('esgotado', `${achado.produto.nome} está esgotado agora. Ofereça outra opção.`)
-            : recusa('produto_nao_encontrado', 'Não achei esse produto no cardápio: use a busca do cardápio e confira o nome.');
+            : this.naoAcheiOProduto(menu, dto?.produto);
       p = achado.produto;
+      if (tipo === 'entrega' && soParaRetirar(p)) return recusa('bebida', BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE);
     }
     if (p.esgotado) return recusa('esgotado', `${p.nome} está esgotado agora. Ofereça outra opção.`);
     const qtd = base ? base.quantidade : quantidadeDoPedido(dto?.quantidade);
@@ -2332,7 +2339,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         { faltaEscolher: faltam.map((x) => ({ grupo: x.grupo, opcoes: x.opcoes })) },
       );
     try {
-      const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido([linha]));
+      const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido([linha]), { tipo });
       const { itensOut } = await this.cardapio.precificarItensDoPedido(ctx.cfg, itensDoPedido([linha]), porId, faixasAtacado);
       const it = itensOut[0];
       return {
@@ -2347,6 +2354,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     } catch (e: any) {
       return recusa('produto', e?.message ?? 'Não deu para conferir esse produto agora.');
     }
+  }
+
+  /** Não está no cardápio: a bebida que saiu dele tem o motivo dela, que nunca é "acabou" (AP4, V131). */
+  private naoAcheiOProduto(menu: any, pedido: unknown): Recusa {
+    const bebida = motivoDaBebida(menu, pedido);
+    return bebida ? recusa('bebida', bebida) : recusa('produto_nao_encontrado', 'Não achei esse produto no cardápio: use a busca do cardápio e confira o nome.');
   }
 
   /**
@@ -2549,17 +2562,21 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (code === 'ADICIONAL_ABERTO')
         return this.naoMuda({
           motivo: 'pix_aberto',
-          mensagem: `O Pix do item novo do ${noPedido(m.numero)} está esperando o pagamento: assim que cair, o item entra no pedido.`,
+          mensagem: `Um Pix do ${noPedido(m.numero)} já está esperando o pagamento: assim que cair, a confirmação chega aqui.`,
           chamaEquipe: false,
         });
-      return this.naoMuda({ motivo: 'pix_falhou', mensagem: `Não consegui gerar o Pix do item novo do ${noPedido(m.numero)} agora.`, chamaEquipe: true });
+      return this.naoMuda({ motivo: 'pix_falhou', mensagem: `Não consegui gerar o Pix ${doPagamento ? '' : 'do item novo '}do ${noPedido(m.numero)} agora.`, chamaEquipe: true });
     }
     await this.gravarMudanca(ctx, { ...m, via, situacao: 'pix', avisada: true }, (a) => a?.id === m.id);
-    // TR-3 (mig 517): a trava acompanha o Pix — até ele ser pago (a rotina do Pix encerra) ou vencer.
-    await this.travas
-      ?.estender(ctx.cfg.tenantId, m.id, new Date(pix.expiraEm))
-      .catch((e: any) => this.logger.warn(`trava da mudança ${m.id}: o prazo do Pix não entrou — ${e?.message ?? e}`));
-    const texto = textoDoPix(m.numero, pix.descricao, pix.valor);
+    // TR-3 (mig 517): a trava acompanha o Pix — até ele ser pago (a rotina do Pix encerra) ou vencer. A do pagamento (TR-9) é
+    // renovada pela mesma porta que a criou: a da conferência pode não ter nascido (o pedido ainda entrando na loja).
+    let linhaDaTrava = '';
+    if (doPagamento) linhaDaTrava = (await this.travarPedido(ctx, f, m, pix)).trim();
+    else
+      await this.travas
+        ?.estender(ctx.cfg.tenantId, m.id, new Date(pix.expiraEm))
+        .catch((e: any) => this.logger.warn(`trava da mudança ${m.id}: o prazo do Pix não entrou — ${e?.message ?? e}`));
+    const texto = textoDoPix(m.numero, pix.descricao, pix.valor, linhaDaTrava);
     const pausado = await estadoDaPausa(this.db, ctx.cfg.tenantId, ctx.conversa.telefone)
       .then((x) => x.pausado)
       .catch(() => false);
@@ -2662,9 +2679,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (m.situacao === 'pix')
       return {
         ok: true,
-        feito: 'o Pix do item novo já foi mandado: o item entra quando o pagamento cair',
+        feito: m.op.tipo === 'forma' ? 'o Pix do pagamento já foi mandado: o pedido fica pago quando ele cair' : 'o Pix do item novo já foi mandado: o item entra quando o pagamento cair',
         jaFeita: true,
-        orientacao: 'Diga só que, assim que o Pix for pago, o item entra no pedido e o Regem avisa aqui.',
+        orientacao:
+          m.op.tipo === 'forma'
+            ? 'Diga só que, assim que o Pix cair, a confirmação chega aqui. Se ele quer o código de novo: acao = pedido_pagamento e observacao = "pix".'
+            : 'Diga só que, assim que o Pix for pago, o item entra no pedido e o Regem avisa aqui.',
       };
     if (m.situacao === 'recusada')
       return {
@@ -2847,6 +2867,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const semPix = motivoDoPixAgora(f.p);
       if (semPix) {
         await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+        await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
         return this.naoMuda(semPix);
       }
       return this.mandarPixDoAdicional(ctx, f, m);
@@ -3016,6 +3037,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (o.virarEntrega && f.p.tipo === 'entrega')
       return recusa('ja_e_entrega', `O ${noPedido(f.p.numero)} já é de entrega. Para outro endereço, use acao = pedido_endereco.`);
     const virarEntrega = f.p.tipo === 'retirada';
+    if (virarEntrega) {
+      const menu = await this.cardapio.menu(ctx.token);
+      const daRetirada = new Set((menu?.produtos ?? []).filter(soParaRetirar).map((p: any) => p.id));
+      if (f.p.itens.some((i) => i.produtoId && daRetirada.has(i.produtoId))) return recusa('bebida', `${BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE} O pedido continua para retirar, como estava.`);
+    }
     // O pedido JÁ SAIU (PR 3b-2, decisão 8): o robô pega o endereço novo e chama a equipe como urgente — não muda.
     const depoisQueSaiu = !virarEntrega && f.p.status === 'despachado';
     const motivo = depoisQueSaiu
@@ -3312,6 +3338,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     // O código de novo (ERR-2050): não muda nada no pedido — vale também com o ajuste desligado e no banco que não deixa cancelar.
     if (f.p.pixAguardando && soOPix(dito)) return this.pixDeNovo(ctx, f);
+    if (f.p.pixDoAdicionalAberto && soOPix(dito)) {
+      const deNovo = await this.pixDaMudancaDeNovo(ctx, f);
+      if (deNovo) return deNovo;
+    }
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
     // Quem só retira pagando antes (mig 629) não troca o Pix que ainda espera pelo pagamento no balcão.
@@ -3401,6 +3431,34 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * O PIX DA MUDANÇA DE NOVO (31/12/2026): a cliente que não conseguia pagar no banco pediu o código três vezes, e cada pedido esperava
+   * o anterior vencer. Com um Pix deste pedido aberto, vai o MESMO código — nunca uma segunda cobrança. Null = o aberto não é desta conversa.
+   */
+  private async pixDaMudancaDeNovo(ctx: Contexto, f: { p: PedidoFeito; ped: any }) {
+    const m = lerMudanca((await this.carrinhoAberto(ctx))?.mudanca);
+    if (!this.adicionalPix || !m || m.situacao !== 'pix' || m.pedidoId !== f.p.id) return null;
+    const pix = await this.adicionalPix.abertoDaMudanca(ctx.cfg.tenantId, m.id);
+    if (!pix) return null;
+    const texto = `Aqui está o mesmo código do Pix de ${reais(pix.valor)} do ${noPedido(m.numero)} 👇\nVale até ${horaNoFuso(new Date(pix.expiraEm))}. Assim que o pagamento cair, eu te aviso aqui.`;
+    const pausado = await estadoDaPausa(this.db, ctx.cfg.tenantId, ctx.conversa.telefone)
+      .then((x) => x.pausado)
+      .catch(() => false);
+    if (!pausado)
+      try {
+        await this.adicionalPix.enviarCodigo(ctx.cfg.tenantId, ctx.conversa.telefone, m.via ?? 'cloud', texto, pix.copiaECola);
+        return { ok: true, feito: 'o MESMO código do Pix foi mandado de novo', numero: f.p.numero, jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU };
+      } catch (e: any) {
+        this.logger.warn(`Pix de novo do pedido ${f.p.id}: a mensagem não saiu (o robô manda) — ${e?.message ?? e}`);
+      }
+    return {
+      ok: true,
+      feito: 'o MESMO código do Pix (a mensagem não saiu por aqui)',
+      mensagemParaOCliente: `${texto}\n\n${pix.copiaECola}`,
+      orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio — o código Pix inteiro, sem mudar nada.',
+    };
+  }
+
+  /**
    * A base da conta da porta: o pedido como está (o que falta pagar pelo saldo reconciliado) ou, no Pix ainda NÃO PAGO (P1b-2), o
    * pedido sem nada pago, contra o total inteiro — a MESMA base de `CardapioService.trocarPixPelaEntrega` (V74): lá a conferência
    * e a gravação saem da mesma conta.
@@ -3479,6 +3537,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? { motivo: 'uma_por_vez', mensagem: `A mudança anterior do ${noPedido(m.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`, chamaEquipe: false }
           : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
       );
+    // TR-9 (31/12/2026): com o Pix agora no meio, o pedido espera na loja desde já — a trava leva até um minuto e meio para chegar ao
+    // KDS, e a cliente que pagou 24 segundos depois do "Despachar" recebeu o dinheiro de volta e pagou na porta. O cartão e o dinheiro
+    // continuam sem segurar nada (o entregador recebe do mesmo jeito).
+    if (Number(op.pix) > 0 && !op.doPix && !m.depoisQueSaiu) texto += await this.travarPedido(ctx, f, novo);
     texto = comAbertura(ctx.abertura, texto);
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = novo.aguardaTroco ? 'pergunta do troco da forma de pagamento enviada' : 'conferência da forma de pagamento enviada';
@@ -3790,6 +3852,21 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // A que estava anotada, esperando o pedido entrar (ERR-2107): sai também — a conferência não chega depois da desistência.
     const anotada = await this.tirarAAnotada(ctx);
     if (anotada && (!m || m.situacao)) return { ok: true, feito: `mudança desfeita (${anotada.quer}): o ${noPedido(anotada.numero)} continua como estava` };
+    // Desistiu com o código na mão (31/12/2026): o Pix fecha agora e o pedido segue, em vez de esperar o código vencer.
+    if (m?.situacao === 'pix' && this.adicionalPix) {
+      const fim = await this.adicionalPix.fechar(ctx.cfg.tenantId, m.id, 'o cliente desistiu do Pix');
+      if (fim === 'pago')
+        return {
+          ok: true,
+          feito: `o Pix do ${noPedido(m.numero)} já tinha caído: a mudança vale`,
+          orientacao: 'Diga que o Pix já caiu, por isso a mudança vale, e que a confirmação chega aqui. Se ele quer o dinheiro de volta, chame a equipe.',
+        };
+      if (fim === 'fechado') {
+        await this.gravarMudanca(ctx, null, (a) => a?.id === m.id);
+        await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'desistiu');
+        return { ok: true, feito: `o Pix foi cancelado (não dá mais para pagar por ele): o ${noPedido(m.numero)} continua como estava` };
+      }
+    }
     if (!m || m.situacao) return { ok: true, feito: 'não havia mudança esperando: o pedido continua como estava' };
     await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
     // "Deixar como estava": a cozinha segue (mig 517).
@@ -3903,7 +3980,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         if (!fim) continue; // outra volta (ou réplica) já encerrou
         const c = await this.tirarMudancaDaConversa(String(v.tenant_id), String(v.id), ['']);
         if (!c) continue; // a conversa já não espera esta mudança (desistiu, outra mudança): nada a dizer
-        await this.enviarDaRotina(String(v.tenant_id), c.telefone, textoDaTravaVencida(c.m.numero ?? null), null, c.m.via ?? null);
+        await this.enviarDaRotina(String(v.tenant_id), c.telefone, textoDaTravaVencida(c.m.numero ?? null, ehPagarNoPix(c.m)), null, c.m.via ?? null);
         n++;
       } catch (e: any) {
         this.logger.warn(`fim da trava vencida ${v?.id}: ${e?.message ?? e}`);
@@ -3922,20 +3999,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     for (const l of liberadas) {
       try {
         const tenantId = String(l.tenant_id);
-        // O Pix aberto do item: fecha AQUI (aguardando → expirado) antes de tirar a mudança — pago no meio do caminho, a
-        // rotina do Pix aplica ou devolve, e este aviso não sai.
-        const [pix] = linhasDe(
-          await this.db.execute(sql`
-            update pedido_adicional_pix set situacao = 'expirado', erro = 'a loja liberou o pedido', atualizado_em = clock_timestamp()
-             where id = ${String(l.id)}::uuid and tenant_id = ${tenantId}::uuid and situacao = 'aguardando'
-            returning gateway_provider, gateway_payment_id`),
-        );
-        const situacoes = pix ? ['pix'] : [''];
-        const c = await this.tirarMudancaDaConversa(tenantId, String(l.id), situacoes);
+        // O Pix aberto: fecha AQUI (aguardando → expirado) antes de tirar a mudança — pago no meio do caminho, a mudança entra (ou o
+        // valor volta) pela rotina do Pix, e este aviso não sai.
+        const fim = this.adicionalPix ? await this.adicionalPix.fechar(tenantId, String(l.id), 'a loja liberou o pedido') : 'nada';
+        const c = await this.tirarMudancaDaConversa(tenantId, String(l.id), fim === 'fechado' ? ['pix'] : ['']);
         if (!c) continue;
-        if (pix?.gateway_payment_id)
-          await this.cardapio.cancelarPixAvulso(tenantId, String(pix.gateway_provider), String(pix.gateway_payment_id));
-        await this.enviarDaRotina(tenantId, c.telefone, textoDoPedidoLiberado(c.m.numero ?? null, !!pix), null, c.m.via ?? null);
+        await this.enviarDaRotina(tenantId, c.telefone, textoDoPedidoLiberado(c.m.numero ?? null, fim === 'fechado', ehPagarNoPix(c.m)), null, c.m.via ?? null);
         n++;
       } catch (e: any) {
         this.logger.warn(`aviso do pedido liberado (trava ${l?.id}): ${e?.message ?? e}`);
@@ -4167,7 +4236,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? recusa('varios_produtos', 'Mais de um produto com esse nome: pergunte qual o cliente quer.', { opcoes: achado.opcoes })
           : achado.motivo === 'esgotado'
             ? recusa('esgotado', `${achado.produto.nome} está esgotado agora. Ofereça outra opção.`)
-            : recusa('produto_nao_encontrado', 'Não achei esse produto no cardápio: use a busca do cardápio e confira o nome.');
+            : this.naoAcheiOProduto(menu, dto?.produto);
       return this.semMudar(ctx, menu, r);
     }
     const p = achado.produto;
@@ -4199,6 +4268,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // Os extras (adicional e observação) só se perguntam no lanche — e não quando o cliente já pediu com eles.
     const extras = !pedeExtras(p, this.nomeDaCategoria(menu, p)) || !!obs || temAdicionalOpcional(p, dto?.adicionais);
     const r = await this.mudar(ctx, (c) => {
+      if (soParaRetirar(p) && (c.entrega as any)?.tipo === 'entrega') return recusa('bebida', BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE);
       const linhas = this.linhasDe(c);
       const chave = (l: Pick<Linha, 'produtoId' | 'variacaoId' | 'complementos' | 'observacao'>) =>
         `${l.produtoId}|${l.variacaoId ?? ''}|${[...(l.complementos ?? [])].sort().join(',')}|${l.observacao ?? ''}`;
@@ -4879,7 +4949,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         'sem_pedido',
         corpo.numero
           ? `Não há pedido nº ${corpo.numero} deste telefone nos últimos 3 dias: nada foi mandado. Se o cliente pediu de outro telefone, use pedidos_do_cliente com o numero (e o nome, se ele disse) e siga o comoResponder — de outro telefone só se diz a situação.`
-          : `Este telefone não tem pedido ${corpo.chegada ? 'feito na última hora' : 'nas últimas 24 horas'}: nada foi mandado. Pergunte o número do pedido (o do resumo ou da página do pedido) e use pedidos_do_cliente com o numero.`,
+          : `Este telefone não tem pedido ${corpo.chegada ? 'feito na última hora' : 'nas últimas 24 horas'}: nada foi mandado. Pergunte o número do pedido (o do resumo ou da página do pedido) ou, se ele não souber, um produto que pediu e o valor total, e use pedidos_do_cliente com o que ele disser.`,
       );
     const tenantId = ctx.cfg.tenantId;
     // O tempo de preparo só pesa no agendado ("a cozinha começa às…"): o cardápio só é lido para ele (na resposta do atendente,
@@ -5072,7 +5142,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     for (const l of linhas) {
       const p = produtos.get(l.produtoId);
       if (!p) {
-        avisos.push(`O item ${l.linha} saiu do cardápio: tire do pedido.`);
+        const bebida = bebidaQueSaiu(menu, l.produtoId);
+        avisos.push(bebida ? `O item ${l.linha} (${bebida.nome}) sai do pedido. ${BEBIDA_SO_NA_LOJA_AO_ATENDENTE}` : `O item ${l.linha} saiu do cardápio: tire do pedido.`);
         bloqueado = true;
       } else if (p.esgotado) {
         avisos.push(`O item ${l.linha} (${p.nome}) esgotou agora: tire do pedido ou troque.`);
@@ -5096,7 +5167,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     let itensPrecificados: any[] = [];
     if (prontas.length) {
       const precificar = async (ls: Linha[]) => {
-        const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido(ls));
+        const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido(ls), { tipo: (c?.entrega as any)?.tipo ?? null });
         return this.cardapio.precificarItensDoPedido(ctx.cfg, itensDoPedido(ls), porId, faixasAtacado);
       };
       try {

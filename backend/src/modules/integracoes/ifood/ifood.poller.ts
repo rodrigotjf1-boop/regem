@@ -245,6 +245,8 @@ export class IfoodPoller {
           // (INT-R1-73/82): agora o iFood cancelou — o caso sai da fila. Não gravou → lança: sem ACK, o CAN volta.
           const resolvidos = await this.ifood.resolverCancelamentoNaoFeito(ig, String(ev.orderId));
           if (resolvidos) this.logger.log(`pedido ${String(ev.orderId).slice(0, 8)}: o iFood cancelou — ${resolvidos} caso(s) do cancelamento resolvido(s)`);
+          // Os nomes dos campos que vieram, para saber se o iFood diz o motivo e se dá para contestar. Não segura a confirmação: nunca rejeita (V3).
+          void this.ifood.anotarFormaDoCancelamento?.(ig, ev);
         } else if (code === 'CARF' || code === 'CANCELLATION_REQUEST_FAILED') {
           // O iFood RECUSOU o cancelamento que o Regem pediu (INT-R1-73). O 202 do `requestCancellation` só diz que o pedido de
           // cancelar chegou; o resultado vem por evento (doc "Cancelamento" e "Order events": CAN = cancelado, CARF =

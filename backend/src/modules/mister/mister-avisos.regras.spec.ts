@@ -151,6 +151,12 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'pacote_do_mes',
       'pacote_escritorio',
       'pacote_da_loja',
+      // As lojas nos aplicativos, AP5 (30/12): ligados e comuns, também a data da bebida; a tela só os mostra com `LOJAS_NOS_APLICATIVOS`.
+      'aplicativo_loja_fechada',
+      'aplicativo_produto',
+      'aplicativo_diferenca',
+      'aplicativo_contestar',
+      'bebida_pela_internet',
       // AG5 (20/12): a rotina da loja que saiu do normal, ao presidente, DESLIGADOS.
       'venda_abaixo',
       'caixa_repete',
@@ -215,6 +221,8 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'obrigacao_pedido',
       // Caixa dos próximos dias, CX2 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAIXA_90_DIAS`.
       'caixa_dias',
+      // Campanhas com teto, CV1 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAMPANHAS_COM_TETO`.
+      'campanhas_teto',
       // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.
       'governo_certidao',
       'governo_caixa',
@@ -227,7 +235,23 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'compra_atraso',
       // Lucro de cada prato, LP-7 (29/12): só ao presidente, e não é obrigatório; a tela só o mostra com `LUCRO_DO_PRATO`.
       'prato_custo',
+      // Uma voz só (30/12): os casos do Atendimento pelo Mister, desligados de fábrica; nenhum é obrigatório.
+      'caso_decisao',
+      'caso_sem_dono',
+      // LP5 (31/12): as taxas, as contas de consumo e o relógio da água. Nenhum é obrigatório.
+      'taxa_a_mais',
+      'consumo_subiu',
+      'relogio_agua',
     ]);
+    // A taxa e a conta têm valor: são do presidente. As fotos do relógio são de quem está na loja.
+    for (const [t, grupo, destinos] of [
+      ['taxa_a_mais', 'Documentos e dinheiro', ['presidente']], ['consumo_subiu', 'Documentos e dinheiro', ['presidente']], ['relogio_agua', 'Na loja', ['gerente']],
+    ] as const)
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo, padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+    for (const t of ['caso_decisao', 'caso_sem_dono'] as const) {
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Na loja', padrao: { ligado: false, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+      expect(ehAvisoObrigatorio(t)).toBe(false);
+    }
     // CF-3 e CF-15: a cobrança e o crédito são do presidente; o resto, também do gerente que manda na loja dele. LP-14: o custo do prato, só dele.
     for (const t of TIPOS_DAS_COMPRAS)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
@@ -438,6 +462,13 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
       for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
         expect(salva(t, x).erro).toContain(so ? 'vai só pelo WhatsApp do presidente, sem' : 'vai só pelo WhatsApp do presidente ou do gerente da loja, sem');
     }
+    // Os casos do Atendimento: a um dos dois ou aos dois, e a fila já tem a escada dela.
+    for (const t of ['caso_decisao', 'caso_sem_dono'] as const) {
+      expect(destinosAceitos(t)).toEqual(['presidente', 'gerente']);
+      expect(salva(t, { destinos: ['gerente'] })).not.toHaveProperty('erro');
+      for (const x of [{ destinos: ['tela'] }, { destinos: ['atendimento'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
+        expect(salva(t, x).erro).toMatch(/ vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver"\.$/);
+    }
     // Os da agenda de impostos seguem a mesma régua (AO-15).
     for (const t of TIPOS_DA_AGENDA) {
       expect(destinosAceitos(t)).toEqual(['presidente']);
@@ -490,6 +521,22 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
       expect(salva(tipo, { destinos: ['presidente', 'gerente'] }).erro).toBe(daGerencia ? undefined : recusa);
     }
     expect([destinosAceitos('prazo_dia_seguro'), destinosAceitos('gorjeta_do_mes')]).toEqual([['presidente', 'gerente'], ['presidente']]);
+  });
+  it('os das lojas nos aplicativos vão só pelo WhatsApp, sem "se ninguém resolver": preço, foto, horário e a bebida só ao presidente. Os cinco se desligam', () => {
+    for (const [tipo, padrao, aceitos] of [
+      ['aplicativo_loja_fechada', ['presidente', 'gerente'], ['presidente', 'gerente']], ['aplicativo_produto', ['gerente'], ['presidente', 'gerente']], ['aplicativo_diferenca', ['presidente'], ['presidente']],
+      ['aplicativo_contestar', ['presidente'], ['presidente', 'gerente']], ['bebida_pela_internet', ['presidente'], ['presidente']],
+    ] as const) {
+      const regra = { ligado: true, destinos: [...padrao], escalaMin: null, escalaPara: [], parametro: null };
+      const salva = (x: Record<string, unknown> = {}) => conferirRegras({ regras: [{ tipo, ...regra, ...x }] }) as any;
+      const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo)!;
+      const recusa = `"${t.titulo}" vai só pelo WhatsApp do presidente${aceitos.length > 1 ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`;
+      expect([t.padrao.ligado, t.padrao.destinos, destinosAceitos(tipo), ehAvisoObrigatorio(tipo)]).toEqual([true, padrao, aceitos, false]);
+      expect(salva()).toEqual([{ tipo, regra }]);
+      expect(salva({ ligado: false, destinos: [] })).not.toHaveProperty('erro');
+      expect(salva({ destinos: ['gerente'] }).erro).toBe(aceitos.length > 1 ? undefined : recusa);
+      for (const x of [{ destinos: ['presidente', 'tela'] }, { destinos: ['kds'] }, { escalaMin: 15, escalaPara: ['presidente'] }]) expect(salva(x).erro).toBe(recusa);
+    }
   });
   it('os do pacote do contador têm um destino só: o do mês e o do escritório, o presidente; o da loja, o gerente dela. Os três se desligam', () => {
     for (const [tipo, quem, outro, frase] of [

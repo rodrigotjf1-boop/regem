@@ -15,12 +15,13 @@ import ts from 'typescript';
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, '..', 'src');
 const tmp = mkdtempSync(join(tmpdir(), 'check-leituras-'));
-for (const nome of ['releitura-agrupada', 'leitura-com-aba-visivel', 'kds-tela', 'senha', 'hoje-na-loja', 'kds-fila']) {
+for (const nome of ['releitura-agrupada', 'leitura-com-aba-visivel', 'kds-tela', 'senha', 'hoje-na-loja', 'pausa-do-pagamento', 'kds-fila']) {
   const js = ts.transpileModule(readFileSync(join(raiz, 'lib', `${nome}.ts`), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
   })
     .outputText.replace("'./senha'", "'./senha.mjs'")
-    .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'");
+    .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'")
+    .replace("'./pausa-do-pagamento'", "'./pausa-do-pagamento.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
 const ra = await import(pathToFileURL(join(tmp, 'releitura-agrupada.mjs')).href);

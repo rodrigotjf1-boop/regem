@@ -15,6 +15,7 @@
 // situações, o medidor, a busca e a origem, anotar com a recusa do servidor no campo, mudar, esquecer, vazio e erro, e a
 // gaveta e o diálogo abertos em cada largura.
 import { focoChega, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { R as DO_QUADRO_E_DO_PERFIL } from './mister-quadro-e-perfil-simulado.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: {} });
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: { delivery: { ver: true } } });
@@ -639,6 +640,9 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
         return S.escolhasFalha ? responder(route, { statusCode: 500, message: 'Erro interno' }, 500) : responder(route, S.escolhas);
       }
       if (p === '/mister/para-voce/contagem') return responder(route, { espera: 0 });
+      // O quadro das áreas e o perfil têm o roteiro deles (mister-quadro-e-perfil.mjs); aqui, só o que a tela precisa para abrir.
+      if (p === '/mister/para-voce/areas') return responder(route, DO_QUADRO_E_DO_PERFIL['quadro · empresa nova']);
+      if (p === '/mister/perfil') return responder(route, DO_QUADRO_E_DO_PERFIL['perfil · primeiro dia, desligado']);
       if (p === '/mister/para-voce/quando') return responder(route, { quieto: null, sugerido: { das: '22:00', as: '07:00' }, whatsapp: { ligado: true, pausadoEm: null }, calados: [] });
       if (p === '/mister/para-voce/faz') return responder(route, { tarefas: [], obrigatorios: [], iaDoMesUsd: 0 });
       if (p === '/mister/para-voce') return responder(route, { nivel: 'presidente', nome: 'Ana', lidoEm: new Date().toISOString(), lojas: [], whatsapp: { ligado: true, pausadoEm: null }, contagens: { espera: 0, andamento: 0, feita: 0, guardado: 0, vencida: 0 }, areas: [], itens: [], cortado: false });

@@ -32,9 +32,11 @@ import { EnderecoDepoisQueSaiu } from '@/components/atendimento/endereco-depois-
 import { AvisarOEntregador } from '@/components/atendimento/avisar-o-entregador';
 import { ListaDeConversas } from '@/components/atendimento/lista-de-conversas';
 import { ConversaDoRobo } from '@/components/atendimento/conversa-do-robo';
+import { ConversaDoPedido } from '@/components/atendimento/conversa-do-pedido';
 import { OQueAconteceu, type MarcaDoCaso } from '@/components/atendimento/o-que-aconteceu';
 import { TestarAtendente } from '@/components/atendimento/testar-atendente';
 import { ComentariosDoInstagram, ehSemComentarios } from '@/components/atendimento/comentarios-do-instagram';
+import { BotaoDosCancelamentos } from '@/components/atendimento/cancelamentos/botao-dos-cancelamentos';
 import { ComentarioDoCaso } from '@/components/atendimento/comentario-do-caso';
 import { ConversaDoMessenger } from '@/components/atendimento/conversa-do-messenger';
 import type { ListaDeComentarios } from '@/lib/comentarios-do-instagram';
@@ -343,6 +345,12 @@ export default function AtendimentoPage() {
     if (!duplo) setFolha(true);
   };
 
+  const abrirVindoDoPedido = (id: string) => {
+    limpar();
+    setSelecionado(id);
+    setFolha(true);
+  };
+
   const total = contagens?.abertos ?? casos.length;
   const veNumeros = categoria === 'presidente' || categoria === 'gerente';
 
@@ -411,6 +419,7 @@ export default function AtendimentoPage() {
               <span aria-hidden="true">🧪</span>
               Testar o atendente
             </button>
+            <BotaoDosCancelamentos />
             <Link
               href="/atendimento/numeros"
               className="inline-flex min-h-10 items-center gap-2 rounded-md border border-input bg-card px-3 text-sm font-semibold hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -632,6 +641,9 @@ export default function AtendimentoPage() {
           )}
         </div>
       </div>
+
+      {/* `?pedido=`: a conversa do pedido do iFood e da 99, aberta pelo Painel do Delivery. */}
+      <ConversaDoPedido aoAbrirCaso={abrirVindoDoPedido} />
 
       {!duplo && folha && naConversa && conversa && (
         <Gaveta titulo={tituloDaConversa(conversa)} media aoFechar={() => setFolha(false)} fecharNoFundo>

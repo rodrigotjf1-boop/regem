@@ -14,7 +14,7 @@ import { Partes } from '@/components/ui/partes';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { texto2 } from '@/components/ui/lista';
 import { ImpressorasLista } from '@/components/impressao/impressoras-lista';
-import { PerfisCupom } from '@/components/impressao/perfis-cupom';
+import { type LigadosFora, PerfisCupom } from '@/components/impressao/perfis-cupom';
 import { OndeCadaDocumento, regraDoValor, valorDaRegra } from '@/components/impressao/onde-cada-documento';
 import {
   avisoDaPresenca, presencaDepoisDaFalha, presencaDepoisDaLeitura, PRESENCA_AINDA_NAO_LIDA, SUSPENSO_EM_IMPRESSORAS, type PresencaLida,
@@ -54,7 +54,7 @@ export default function ImpressaoPage() {
   const [setores, setSetores] = useState<any[]>([]);
   const [presenca, setPresenca] = useState<PresencaLida>(PRESENCA_AINDA_NAO_LIDA);
   const [relendoPresenca, setRelendoPresenca] = useState(false);
-  const [perfis, setPerfis] = useState<Fonte<{ perfis: any[]; campos: any[]; pacoteLigado: boolean }> | null>(null);
+  const [perfis, setPerfis] = useState<Fonte<{ perfis: any[]; campos: any[]; ligados: LigadosFora }> | null>(null);
   const [texto, setTexto] = useState<Fonte<true> | null>(null);
   const [salvos, setSalvos] = useState<Valores>({});
   const [valores, setValores] = useState<Valores>({});
@@ -77,7 +77,7 @@ export default function ImpressaoPage() {
   const lerPerfis = useCallback(async () => {
     try {
       const r: any = await api.cupomPerfis();
-      setPerfis({ dado: { perfis: r?.perfis ?? [], campos: r?.campos ?? [], pacoteLigado: r?.pacoteLigado === true } });
+      setPerfis({ dado: { perfis: r?.perfis ?? [], campos: r?.campos ?? [], ligados: { pacote: r?.pacoteLigado === true, documento: r?.documentoLigado === true } } });
     } catch (e) {
       setPerfis({ erro: motivo(e) });
     }
@@ -250,7 +250,7 @@ export default function ImpressaoPage() {
           ) : perfis.erro !== undefined ? (
             falhou('Perfis de cupom', perfis.erro, () => { setPerfis(null); void lerPerfis(); })
           ) : (
-            <PerfisCupom perfis={perfis.dado.perfis} catalogo={perfis.dado.campos} pacoteLigado={perfis.dado.pacoteLigado} impressoras={impressoras?.dado ?? null} pode={pode} recarregar={lerPerfis} />
+            <PerfisCupom perfis={perfis.dado.perfis} catalogo={perfis.dado.campos} ligados={perfis.dado.ligados} impressoras={impressoras?.dado ?? null} pode={pode} recarregar={lerPerfis} />
           ))}
 
         {parte === 'texto' &&

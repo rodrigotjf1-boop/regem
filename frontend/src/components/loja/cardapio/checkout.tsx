@@ -16,6 +16,7 @@ import { AgendadoJanelas } from './agendado-janelas';
 import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
 import { PontoNoFechamento } from './ponto-no-fechamento';
 import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from './cupom-na-tela';
+import { textoSoParaRetirar, TITULO_SO_PARA_RETIRAR } from './bebida-so-retirada';
 import { textoDaRecusa, TITULO_DA_RECUSA } from './retirada-recusada';
 import { TextoDoAviso } from './escolhas-da-entrada';
 
@@ -194,6 +195,23 @@ export function Checkout({ c }: { c: Cardapio }) {
                   Falar com a loja
                 </a>
               )}
+            </span>
+          </div>
+        )}
+        {/* A bebida alcoólica que só sai para retirar (AP-12): as duas saídas, antes de o servidor recusar. */}
+        {c.soParaRetirar.length > 0 && c.chk.tipo === 'entrega' && (etapa === 'entrega' || etapa === 'pagamento' || etapa === 'revisar') && (
+          <div role="alert" className="p-erro" data-bebida-so-retirada>
+            <b className="block">{TITULO_SO_PARA_RETIRAR}</b>
+            <span className="block break-words font-normal">{textoSoParaRetirar(c.soParaRetirar)}</span>
+            <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+              {c.dispRetirada && (
+                <button type="button" className="min-h-8 underline underline-offset-2" onClick={() => c.setChk((s: any) => ({ ...s, tipo: 'retirada' }))}>
+                  Retirar na loja
+                </button>
+              )}
+              <button type="button" className="min-h-8 underline underline-offset-2" onClick={() => c.soParaRetirar.forEach((i) => c.removeItem(i.key))}>
+                Tirar da sacola
+              </button>
             </span>
           </div>
         )}
