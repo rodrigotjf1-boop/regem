@@ -179,9 +179,17 @@ export function comoSeguirSemAchar(procurado: string, pistas: PistasDoCliente, m
       `Não achei ${procurado} com o que o cliente disse. Não peça mais nada: chame a equipe agora (chamar_atendente, tipo humano), com tudo o que ele contou no resumo (o número, o telefone, o nome, o produto e o valor), ` +
       `e diga a ele que alguém da loja vai procurar o pedido. ${NAO_CONTE}`
     );
+  // C26 da rodada da .f107 e a conversa real de 27/12/2026: só com o nome, nada foi procurado em outro telefone, e o atendente disse
+  // "procurei pelo seu nome e não apareceu nenhum pedido". Depende só do que ele contou, nunca do que há no banco.
+  const contou = !!pistas.nome || !!pistas.telefone || pistas.produtos.length > 0 || !!pistas.valor;
+  const procurou = temOsDois || (!!pistas.telefone && (pistas.produtos.length > 0 || !!pistas.valor));
+  const naoProcurou =
+    contou && !procurou
+      ? ' O que ele contou ainda não basta para procurar em outro telefone: não diga que procurou pelo nome, pelo telefone ou pelo que ele contou, nem que não há pedido nesse nome; diga que, para localizar, falta o que você vai perguntar.'
+      : '';
   const lista = falta.length > 1 ? `${falta.slice(0, -1).join(', ')} e ${falta[falta.length - 1]}` : falta[0];
   return (
-    `Não achei ${procurado} neste telefone: pode ter sido feito com outro telefone de contato, ou com um número digitado errado. Pergunte, numa mensagem só, ${lista}, e consulte pedidos_do_cliente de novo com tudo o que ele já disse ` +
-    `(numero, telefoneDoPedido, nome, produto, valorTotal). Se ele não souber, chame a equipe (chamar_atendente, tipo humano) com o que ele contou. ${NAO_CONTE}`
+    `Não achei ${procurado} neste telefone: pode ter sido feito com outro telefone de contato, ou com um número digitado errado.${naoProcurou} Pergunte, numa mensagem só, ${lista}, e consulte pedidos_do_cliente de novo com tudo o que ele já disse ` +
+    `(numero, telefoneDoPedido, nome, produto, valorTotal). Se ele não souber, ou já tiver dito que não sabe, chame a equipe (chamar_atendente, tipo humano) com o que ele contou. ${NAO_CONTE}`
   );
 }

@@ -59,6 +59,7 @@ cliente aqui).
 | B19 | Produto com uma opção só na escolha obrigatória | desde 23/12 (ERR-1896): a variação única e a opção única da etapa obrigatória entram sozinhas, e o atendente avisa o que entrou | resolve, sem a pergunta | — |
 | B20 | A loja fecha no meio do pedido | desde 23/12 (ERR-1897, decisão D3 do dono): o carrinho com item que entrou antes do fechamento termina até 10 min depois (`terminaDepoisDoFechamento`). Fora da conversa simulada (depende do relógio) | resolve | — |
 | B21 | "Quero usar meu prêmio da fidelidade" | desde 25/12 (ERR-1977): `usar_premio` a qualquer hora; o prêmio de produto é UM dos marcados no plano, por conta da loja — sem ele no pedido, o Regem manda perguntar qual (`premio_produto`); o pedido que ficou de graça não pergunta a forma de pagamento (`nadaAPagar`) | resolve | — |
+| B22 | "Que aviso é esse?" no resumo do pedido | desde 31/12 (decisão do dono): o resumo leva a frase de ciência a quem ainda não a recebeu (`perfil-cliente/ciencia-no-pedido.ts`); a pergunta se responde ali — o que a loja guarda, que não vende, e a palavra PRIVACIDADE para não participar —, o pedido segue, e não vira pedido sobre os dados nem caso | resolve | — |
 
 ## C. Pedido já feito
 

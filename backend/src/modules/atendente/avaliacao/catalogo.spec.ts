@@ -3,19 +3,19 @@ import { join } from 'node:path';
 import { mudancaPeloApp } from '../../ponte-chat/mudanca-pelo-app';
 import { CATALOGO_DA_AVALIACAO, NOME_DOS_GRUPOS, SITUACOES_QUE_CONVERSAM } from './catalogo';
 
-// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 99
+// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 100
 // situações (a C17, 06/12/2026: atrasando com a cozinha cheia; a C18, 06/12: atrasando com chuva; o grupo G, 09/12: o chat do iFood e
 // da 99 pela ponte — Q9; A15, B18–B20 e C19–C21, 23/12: as duas primeiras noites da loja-piloto só com o Regem; A16, C22 e C23, 24/12: a terceira noite;
-// G8 a G10, 25/12: o que o cliente pede à cozinha pelo chat do iFood; B21, 25/12: o prêmio da fidelidade; E9, 28/12: a cópia dos dados; C24, 29/12: cancelar depois dos 20 minutos), uma linha cada, com o cliente simulado de quem conversa e o
+// G8 a G10, 25/12: o que o cliente pede à cozinha pelo chat do iFood; B21, 25/12: o prêmio da fidelidade; E9, 28/12: a cópia dos dados; C24, 29/12: cancelar depois dos 20 minutos; C25, C26 e B22, 31/12: o pedido que não aparece e a frase de ciência do resumo), uma linha cada, com o cliente simulado de quem conversa e o
 // motivo de quem fica fora.
 describe('o catálogo da avaliação do atendente', () => {
   const doc = readFileSync(join(__dirname, '../../../../../docs/atendimento-situacoes.md'), 'utf8');
   const idsDoDoc = [...doc.matchAll(/^\| ([A-G]\d{1,2}) \|/gm)].map((m) => m[1]);
 
-  it('as 99 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
+  it('as 100 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
     const ids = CATALOGO_DA_AVALIACAO.map((s) => s.id);
-    expect(ids).toHaveLength(99);
-    expect(new Set(ids).size).toBe(99);
+    expect(ids).toHaveLength(100);
+    expect(new Set(ids).size).toBe(100);
     expect(ids).toEqual(idsDoDoc);
     for (const s of CATALOGO_DA_AVALIACAO) {
       expect(s.id.startsWith(s.grupo)).toBe(true);
@@ -35,7 +35,7 @@ describe('o catálogo da avaliação do atendente', () => {
         expect(s.cliente?.objetivo.trim()).toBeTruthy();
       }
     }
-    expect(SITUACOES_QUE_CONVERSAM.length).toBe(85);
+    expect(SITUACOES_QUE_CONVERSAM.length).toBe(86);
   });
 
   it('os dados pessoais (E7 e E9): o atendente anota o pedido para a loja, sem a equipe', () => {

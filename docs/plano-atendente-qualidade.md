@@ -744,6 +744,21 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   novas são do chat do iFood: G8 ("esqueci de avisar, é sem tomate" — o recado tem de estar no pedido, conferido no banco), G9 (o
   pedido de observação que o cliente faz pelo app — vira caso com prazo, e a conversa segue com o atendente) e G10 ("mais uma coca" —
   ele explica o caminho do app, sem chamar a equipe à toa).
+- **Rodada de 31/12/2026 (na .f107): 85 conversas — resolveu 85, equipe certa 81, nota 9,45, US$ 0,83.** A anterior (30/12, na
+  .f104): 83 de 83, equipe certa 81, nota 9,48.
+  - **As 4 "abriu caso sem precisar" (C18, E9, G3 e G8):** lidas uma a uma, o cliente simulado insistiu ou aceitou a oferta da
+    equipe, e passar estava certo. E9, C17 e C18 já variavam de uma rodada para outra. O Portão do Console conta E9, G3 e G8 como
+    piora.
+  - **C26 (achar o pedido pelo que o cliente lembra, nova):** resolveu, mas disse "procurei pelo seu nome e não apareceu nenhum
+    pedido". O Regem não procura por nome sozinho. Em conversa de verdade isso saiu 2 vezes em 4.716 respostas desde 01/12.
+  - **C17:** citou de novo a previsão que já tinha passado, como se ainda valesse.
+  - **A frase de ciência não apareceu em conversa nenhuma:** a empresa de avaliação não tinha o módulo "Perfil do cliente" ligado.
+- **Depois da rodada de 31/12 (.f108; sem migration):** (1) quando o que o cliente contou não basta para procurar, a consulta diz ao
+  atendente que nada foi procurado e o que ainda falta perguntar; quem já disse que não sabe vai para a equipe; (2) hora de previsão
+  que já passou só é dita como passada; (3) a empresa de avaliação nasce com o "Perfil do cliente", como a loja real, e a limpeza
+  apaga a prova da frase, para ela voltar a aparecer em toda rodada; (4) situação nova B22 ("Que aviso é esse?" no resumo): a
+  resposta explica, o pedido segue, a prova fica gravada, e a pergunta não vira pedido sobre os dados. O catálogo vai a 100
+  situações, 86 que conversam.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

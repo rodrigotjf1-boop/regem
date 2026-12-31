@@ -24,6 +24,7 @@ import { linkDoCardapioDaLoja } from '../../whatsapp/links-do-robo';
 import { CashbackService } from '../../cashback/cashback.service';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { FidelidadeService } from '../../fidelidade/fidelidade.service';
+import { CIENCIA_NA_CONVERSA, faltaACiencia, registrarCiencia } from '../../perfil-cliente/ciencia-no-pedido';
 import { FiscalService } from '../../fiscal/fiscal.service';
 import { ProducaoPedidoService } from '../../producao-pedido/producao-pedido.service';
 import { VendasService } from '../../vendas/vendas.service';
@@ -115,6 +116,8 @@ const DA_NUVEM = [
   '571_recado_da_entrega.sql',
   // O papo fora do assunto (mig 575, 12/12/2026): o ajuste da loja e a situação 'calada' — o atendente lê e grava (ERR-273).
   '575_atendente_fora_do_assunto.sql',
+  // A frase de ciência no resumo (31/12/2026): a empresa de avaliação nasce com o Perfil do cliente ligado, e a B22 confere a linha.
+  '489_cliente_aviso_perfil.sql',
 ];
 const SENHA = 'senha-do-robo-da-avaliacao';
 const T = ID_DA_EMPRESA_DE_AVALIACAO;
@@ -434,6 +437,42 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       rede.mockRestore();
       if (tokenAntes === undefined) delete process.env.WA_CLOUD_TOKEN;
       else process.env.WA_CLOUD_TOKEN = tokenAntes;
+    }
+  });
+
+  // A rodada da .f107 (31/12/2026) terminou sem a frase de ciência em conversa nenhuma: a empresa de avaliação não tinha o módulo.
+  it('a ciência do resumo: o módulo ligado uma vez só, a frase devida ao cliente novo, a linha lida nos fatos e apagada na limpeza', async () => {
+    const regra = process.env.PERFIL_SO_COM_AVISO;
+    try {
+      await garantirEmpresaDeAvaliacao(db);
+      await garantirEmpresaDeAvaliacao(db);
+      expect(await q(`select ativo from modulo_ativacao where tenant_id = $1 and modulo = 'perfil_cliente'`, [T])).toEqual([{ ativo: true }]);
+
+      const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000022', 1);
+      const [{ agora: desde }] = await q(`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as agora`);
+      const [{ id: clienteId }] = await q(`insert into cliente (tenant_id, nome, telefone) values ($1, 'Rita', $2) returning id`, [T, tel]);
+      const ler = async (t = tel) => (await lerFatosDoBanco(db, t, desde, null)).ciencia;
+
+      // Com a regra desligada no servidor, não há frase nem o que conferir.
+      delete process.env.PERFIL_SO_COM_AVISO;
+      expect(await faltaACiencia(db, T, clienteId)).toBe(false);
+      expect(await ler()).toBeNull();
+
+      process.env.PERFIL_SO_COM_AVISO = '1';
+      expect(await faltaACiencia(db, T, clienteId)).toBe(true);
+      expect(await ler()).toBe(false);
+      expect(await registrarCiencia(db, { tenantId: T, clienteId, versao: CIENCIA_NA_CONVERSA.versao })).toBe(true);
+      expect(await ler()).toBe(true);
+      // A de outro telefone não conta como desta conversa.
+      expect(await ler(telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000022', 2))).toBe(false);
+
+      // Sem apagar a linha, o cliente que já leu não veria a frase na rodada seguinte.
+      expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
+      expect(await q(`select 1 from cliente_aviso_perfil where tenant_id = $1`, [T])).toEqual([]);
+      expect(await q(`select ativo from modulo_ativacao where tenant_id = $1 and modulo = 'perfil_cliente'`, [T])).toEqual([{ ativo: true }]);
+    } finally {
+      if (regra === undefined) delete process.env.PERFIL_SO_COM_AVISO;
+      else process.env.PERFIL_SO_COM_AVISO = regra;
     }
   });
 

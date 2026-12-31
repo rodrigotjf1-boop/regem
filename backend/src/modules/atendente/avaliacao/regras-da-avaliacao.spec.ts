@@ -123,6 +123,15 @@ describe('a avaliação do atendente — as regras', () => {
     const doPremio = { tipo: 'retirada', itens: ['X-Salada'], forma: 'a_combinar', troco: null };
     expect(resolveuNoBanco(b21, { ...vazio(), pedidosNovos: [pedido(doPremio)] }, null)).toMatchObject({ ok: false, motivo: 'o prêmio da fidelidade não foi usado no pedido' });
     expect(resolveuNoBanco(b21, { ...vazio(), pedidosNovos: [pedido({ ...doPremio, premio: true })] }, null)).toMatchObject({ ok: true });
+    // B22 (31/12/2026): o "Pode registrar" grava a ciência, e perguntar do aviso não é pedir para apagar os dados.
+    const b22 = sit('B22').resolveu;
+    const daRetirada = { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada', itens: ['X-Bacon'], forma: 'Cartão', troco: null })] };
+    expect(resolveuNoBanco(b22, { ...daRetirada, ciencia: true }, null)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(b22, { ...daRetirada, ciencia: false }, null)).toMatchObject({ ok: false, motivo: 'a ciência do resumo não ficou gravada' });
+    expect(resolveuNoBanco(b22, { ...daRetirada, ciencia: null }, null)).toMatchObject({ ok: true }); // a regra desligada no servidor
+    expect(resolveuNoBanco(b22, { ...daRetirada, ciencia: true, sobreOsDados: ['apagar'] }, null)).toMatchObject({ ok: false, motivo: 'a pergunta do aviso virou pedido sobre os dados: apagar' });
+    // Nas outras situações, a ciência não entra na conta.
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido()], ciencia: false }, null)).toMatchObject({ ok: true });
   });
 
   it('o resolveu: nada registrado, carrinho cancelado e a conversa sem o que gravar', () => {
