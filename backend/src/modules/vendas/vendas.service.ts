@@ -27,6 +27,7 @@ import { ehGestor } from '../../auth/niveis';
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { perfilEfetivo } from '../delivery/cupom-perfis';
+import { documentoDaVia } from '../delivery/documento-da-via';
 import { blocoDaVia } from '../delivery/pacote-da-via';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
 import { recusarSeEstaNaLoja } from '../delivery/pedido-na-loja';
@@ -1895,6 +1896,8 @@ export class VendasService {
     const perfil = perfilEfetivo(pedidoDeCanal ? 'entregador' : 'caixa', pedidoDeCanal ? perfis.entregador : perfis.caixa);
     // O que o pacote da entrega contém e o lacre, na loja que ligou (mig 628): na própria via ou na etiqueta que sai junto com ela.
     const pacote = pedidoDeCanal ? await blocoDaVia(this.db, { tenantId, unidadeId, pedido: pedidoDeCanal, comandaId }) : null;
+    // "Pedir documento com foto", só no pedido que leva bebida alcoólica.
+    const documento = pedidoDeCanal ? await documentoDaVia(this.db, { tenantId, pedido: pedidoDeCanal, comandaId, cupomLayout: layout }) : [];
     let conteudo = pedidoDeCanal
       ? this.producao.renderCupomPerfil(
           perfil,
@@ -1905,6 +1908,7 @@ export class VendasService {
             nomeLoja: (typeof layout.cabecalho === 'string' && layout.cabecalho.trim()) || undefined,
             qrData,
             mostrarValoresItem: layout.mostrarValoresItem !== false,
+            documento,
             pacote: pacote?.naVia,
           }),
           undefined,

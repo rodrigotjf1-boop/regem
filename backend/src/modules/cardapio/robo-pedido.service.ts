@@ -70,6 +70,7 @@ import { CardapioService } from './cardapio.service';
 import { marcaDoBairro } from './area-de-entrega';
 import { PEDIR_LOCALIZACAO_PELO_BOTAO, bairroSoEmParte, fraseDaCoberturaDoBairro, nomeDoBairroLimpo, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
+import { BEBIDA_SO_NA_LOJA_AO_ATENDENTE, BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE, bebidaQueSaiu, linhaDaBebida, motivoDaBebida, soParaRetirar } from './robo-bebida';
 import {
   EntregaDoCarrinho,
   EstadoDaConducao,
@@ -798,8 +799,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`chave da memória não lida: ${e?.message ?? e}`);
       return null;
     });
+    const bebida = ehChaveDoChat(ctx.conversa.chave) ? '' : linhaDaBebida(menu);
     return {
       ...(chaveDaMemoria ? { chaveDaMemoria } : {}),
+      ...(bebida ? { bebidaAlcoolica: bebida } : {}),
       cliente: cli
         ? { conhecido: true, nome: cli.nome ?? null }
         : { conhecido: false, nome: null, dica: 'Cliente novo: pergunte o nome para o pedido.' },
@@ -2224,7 +2227,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (qtdDita === null) return recusa('quantidade', 'A quantidade vai de 1 a 50.');
     const ehRecusa = (x: unknown): x is Recusa => (x as Recusa)?.ok === false;
     if (tipo === 'por') {
-      const entra = await this.itemQueEntra(ctx, menu, dto, null, produtos);
+      const entra = await this.itemQueEntra(ctx, menu, dto, null, produtos, p.tipo);
       return ehRecusa(entra) ? entra : { tipo: 'por', entra };
     }
     const item = this.itemDoPedidoFeito(p, dto, tipo);
@@ -2232,8 +2235,15 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const sai = { comandaItemId: item.comandaItemId, descricao: item.descricao, quantidade: item.quantidade, precoUnitario: item.precoUnitario };
     const avulso = () =>
       recusa('item_avulso', `O ${item.descricao} não dá para mudar por aqui.`, { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA });
+    // Mais uma da bebida que saiu do cardápio digital é uma venda nova; a que já estava no pedido fica.
+    const maisBebida = (quantidade: number): Recusa | null => {
+      if (quantidade <= item.quantidade || !item.produtoId) return null;
+      if (bebidaQueSaiu(menu, item.produtoId)) return recusa('bebida', BEBIDA_SO_NA_LOJA_AO_ATENDENTE);
+      return p.tipo === 'entrega' && soParaRetirar(produtos.get(item.produtoId)) ? recusa('bebida', BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE) : null;
+    };
     const mesmo = (quantidade: number, observacao: string | null): Entra | Recusa =>
-      item.produtoId
+      maisBebida(quantidade) ??
+      (item.produtoId
         ? {
             produtoId: item.produtoId,
             variacaoId: item.variacaoId,
@@ -2243,7 +2253,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             descricao: item.descricao,
             precoUnitario: item.precoUnitario,
           }
-        : avulso();
+        : avulso());
     if (tipo === 'tirar') {
       // Tirar só parte ("tira uma das cocas"): o item fica com o resto, pelo preço que o cliente já pagou.
       if (qtdDita != null && qtdDita < item.quantidade) {
@@ -2255,7 +2265,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // Trocar por OUTRO produto ("troca a coca por guaraná").
     const achado = String(dto?.produto ?? '').trim() ? acharProduto(menu, dto.produto) : null;
     if (achado && (!achado.ok || achado.produto.id !== item.produtoId)) {
-      const entra = await this.itemQueEntra(ctx, menu, { ...dto, quantidade: qtdDita ?? item.quantidade }, null, produtos);
+      const entra = await this.itemQueEntra(ctx, menu, { ...dto, quantidade: qtdDita ?? item.quantidade }, null, produtos, p.tipo);
       return ehRecusa(entra) ? entra : { tipo: 'trocar', sai, entra };
     }
     // O mesmo produto: a quantidade, a observação, a versão ou os adicionais.
@@ -2271,7 +2281,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     if (!item.produtoId) return avulso();
     const base = { produtoId: item.produtoId, variacaoId: item.variacaoId, complementos: item.opcaoIds, quantidade: qtdNova, observacao: obsNova };
-    const entra = await this.itemQueEntra(ctx, menu, dto, base, produtos);
+    const entra = await this.itemQueEntra(ctx, menu, dto, base, produtos, p.tipo);
     return ehRecusa(entra) ? entra : { tipo: 'trocar', sai, entra };
   }
 
@@ -2285,10 +2295,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     dto: any,
     base: { produtoId: string; variacaoId: string | null; complementos: string[]; quantidade: number; observacao: string | null } | null,
     produtos: Map<string, any>,
+    tipo?: string | null,
   ): Promise<Entra | Recusa> {
     let p: any;
     if (base) {
       p = produtos.get(base.produtoId);
+      if (!p && bebidaQueSaiu(menu, base.produtoId)) return recusa('bebida', BEBIDA_SO_NA_LOJA_AO_ATENDENTE);
       if (!p)
         return recusa('produto_fora', 'Esse item saiu do cardápio: a versão e os adicionais dele não mudam por aqui.', { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA });
     } else {
@@ -2298,8 +2310,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? recusa('varios_produtos', 'Mais de um produto com esse nome: pergunte qual o cliente quer.', { opcoes: achado.opcoes })
           : achado.motivo === 'esgotado'
             ? recusa('esgotado', `${achado.produto.nome} está esgotado agora. Ofereça outra opção.`)
-            : recusa('produto_nao_encontrado', 'Não achei esse produto no cardápio: use a busca do cardápio e confira o nome.');
+            : this.naoAcheiOProduto(menu, dto?.produto);
       p = achado.produto;
+      if (tipo === 'entrega' && soParaRetirar(p)) return recusa('bebida', BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE);
     }
     if (p.esgotado) return recusa('esgotado', `${p.nome} está esgotado agora. Ofereça outra opção.`);
     const qtd = base ? base.quantidade : quantidadeDoPedido(dto?.quantidade);
@@ -2325,7 +2338,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         { faltaEscolher: faltam.map((x) => ({ grupo: x.grupo, opcoes: x.opcoes })) },
       );
     try {
-      const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido([linha]));
+      const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido([linha]), { tipo });
       const { itensOut } = await this.cardapio.precificarItensDoPedido(ctx.cfg, itensDoPedido([linha]), porId, faixasAtacado);
       const it = itensOut[0];
       return {
@@ -2340,6 +2353,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     } catch (e: any) {
       return recusa('produto', e?.message ?? 'Não deu para conferir esse produto agora.');
     }
+  }
+
+  /** Não está no cardápio: a bebida que saiu dele tem o motivo dela, que nunca é "acabou" (AP4, V131). */
+  private naoAcheiOProduto(menu: any, pedido: unknown): Recusa {
+    const bebida = motivoDaBebida(menu, pedido);
+    return bebida ? recusa('bebida', bebida) : recusa('produto_nao_encontrado', 'Não achei esse produto no cardápio: use a busca do cardápio e confira o nome.');
   }
 
   /**
@@ -3017,6 +3036,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (o.virarEntrega && f.p.tipo === 'entrega')
       return recusa('ja_e_entrega', `O ${noPedido(f.p.numero)} já é de entrega. Para outro endereço, use acao = pedido_endereco.`);
     const virarEntrega = f.p.tipo === 'retirada';
+    if (virarEntrega) {
+      const menu = await this.cardapio.menu(ctx.token);
+      const daRetirada = new Set((menu?.produtos ?? []).filter(soParaRetirar).map((p: any) => p.id));
+      if (f.p.itens.some((i) => i.produtoId && daRetirada.has(i.produtoId))) return recusa('bebida', `${BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE} O pedido continua para retirar, como estava.`);
+    }
     // O pedido JÁ SAIU (PR 3b-2, decisão 8): o robô pega o endereço novo e chama a equipe como urgente — não muda.
     const depoisQueSaiu = !virarEntrega && f.p.status === 'despachado';
     const motivo = depoisQueSaiu
@@ -4211,7 +4235,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? recusa('varios_produtos', 'Mais de um produto com esse nome: pergunte qual o cliente quer.', { opcoes: achado.opcoes })
           : achado.motivo === 'esgotado'
             ? recusa('esgotado', `${achado.produto.nome} está esgotado agora. Ofereça outra opção.`)
-            : recusa('produto_nao_encontrado', 'Não achei esse produto no cardápio: use a busca do cardápio e confira o nome.');
+            : this.naoAcheiOProduto(menu, dto?.produto);
       return this.semMudar(ctx, menu, r);
     }
     const p = achado.produto;
@@ -4243,6 +4267,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // Os extras (adicional e observação) só se perguntam no lanche — e não quando o cliente já pediu com eles.
     const extras = !pedeExtras(p, this.nomeDaCategoria(menu, p)) || !!obs || temAdicionalOpcional(p, dto?.adicionais);
     const r = await this.mudar(ctx, (c) => {
+      if (soParaRetirar(p) && (c.entrega as any)?.tipo === 'entrega') return recusa('bebida', BEBIDA_SO_PARA_RETIRAR_AO_ATENDENTE);
       const linhas = this.linhasDe(c);
       const chave = (l: Pick<Linha, 'produtoId' | 'variacaoId' | 'complementos' | 'observacao'>) =>
         `${l.produtoId}|${l.variacaoId ?? ''}|${[...(l.complementos ?? [])].sort().join(',')}|${l.observacao ?? ''}`;
@@ -5116,7 +5141,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     for (const l of linhas) {
       const p = produtos.get(l.produtoId);
       if (!p) {
-        avisos.push(`O item ${l.linha} saiu do cardápio: tire do pedido.`);
+        const bebida = bebidaQueSaiu(menu, l.produtoId);
+        avisos.push(bebida ? `O item ${l.linha} (${bebida.nome}) sai do pedido. ${BEBIDA_SO_NA_LOJA_AO_ATENDENTE}` : `O item ${l.linha} saiu do cardápio: tire do pedido.`);
         bloqueado = true;
       } else if (p.esgotado) {
         avisos.push(`O item ${l.linha} (${p.nome}) esgotou agora: tire do pedido ou troque.`);
@@ -5140,7 +5166,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     let itensPrecificados: any[] = [];
     if (prontas.length) {
       const precificar = async (ls: Linha[]) => {
-        const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido(ls));
+        const { porId, faixasAtacado } = await this.cardapio.conferirProdutosDoPedido(ctx.cfg, itensDoPedido(ls), { tipo: (c?.entrega as any)?.tipo ?? null });
         return this.cardapio.precificarItensDoPedido(ctx.cfg, itensDoPedido(ls), porId, faixasAtacado);
       };
       try {

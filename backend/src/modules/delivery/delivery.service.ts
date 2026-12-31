@@ -205,6 +205,7 @@ import { validarTokenPagBank } from '../../common/pagbank';
 import {
   perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom, aplicarNoPersonalizado, lerOperacaoNoPersonalizado, type OperacaoNoPersonalizado,
 } from './cupom-perfis';
+import { documentoDaVia, pedeDocumentoNaVia } from './documento-da-via';
 import { blocoDaVia, lerAjusteDoPacote } from './pacote-da-via';
 import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
 import { canalNaVia, codigoDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
@@ -287,6 +288,7 @@ import { botoesDaPortaria, pedidoJaPago } from '../../common/aviso-da-portaria';
 import { sqlVistoCobreAlteracao } from '../../common/visto-do-kds';
 import { canalAvisaPeloWhatsapp, grupoDoCanal, type GrupoDoCanal } from '../../common/grupo-do-canal';
 import { conferirPixTransferido, type ConferenciaDoPixTransferido } from '../../common/pix-transferido';
+import { ENTREGUE_COM_CODIGO } from '../../common/contestar-no-aplicativo';
 import {
   ACOES_DO_CANAL,
   aceiteJaAvisado,
@@ -2241,6 +2243,11 @@ export class DeliveryService {
     // Código válido → o canal registrou a entrega. No Regem, marca ENTREGUE (o cliente
     // recebeu); a CONCLUSÃO fica com a conferência do atendente. Não conclui direto.
     await this.marcarEntregue(tenantId, atorId, id);
+    // A prova de quem contesta "o cliente disse que não recebeu" (30/12/2026): o aplicativo aceitou o código que ele deu na porta. O código não fica.
+    await this.auditoria?.registrar({
+      tenantId, unidadeId: ped.unidadeId ?? null, atorId: atorId || null, tipo: 'delivery', acao: ENTREGUE_COM_CODIGO, entidadeTipo: 'pedido_externo', entidadeId: ped.id,
+      detalhe: { pedido: ped.numero ?? null, canal: ped.canal ?? null }, origem: 'web',
+    });
     return { ok: true, valid: true };
   }
 
@@ -8244,6 +8251,7 @@ export class DeliveryService {
           nomeLoja: (typeof cfg?.cupomLayout?.cabecalho === 'string' && cfg.cupomLayout.cabecalho.trim()) || undefined,
           qrData: `${base}/e/${token}`,
           mostrarValoresItem: cfg?.cupomLayout?.mostrarValoresItem !== false,
+          documento: await documentoDaVia(this.db, { tenantId, pedido: ped, comandaId: ped.comandaId ?? null, cupomLayout: cfg?.cupomLayout }),
           pacote: pacote.naVia,
         },
       ),
@@ -8264,13 +8272,13 @@ export class DeliveryService {
   async getCupomPerfis(
     tenantId: string,
     unidadeId?: string | null,
-  ): Promise<{ perfis: PerfilCupom[]; campos: typeof CAMPOS_CATALOGO; pacoteLigado: boolean }> {
+  ): Promise<{ perfis: PerfilCupom[]; campos: typeof CAMPOS_CATALOGO; pacoteLigado: boolean; documentoLigado: boolean }> {
     const cfg = await this.getConfig(tenantId, unidadeId);
     // O bloco do pacote (mig 628) liga em Configurações › Cozinha e alimentos: a prévia do modelo só o mostra quando ele sai no papel.
     const { ligado, impressora } = await lerAjusteDoPacote(this.db, tenantId, unidadeId ?? null);
     const ov = ((cfg?.cupomPerfis as any) ?? {}) as Record<string, any>;
     // Padrão (com override) + perfis personalizados da loja (Fase 3a).
-    return { perfis: listarPerfis(ov), campos: CAMPOS_CATALOGO, pacoteLigado: ligado && !impressora };
+    return { perfis: listarPerfis(ov), campos: CAMPOS_CATALOGO, pacoteLigado: ligado && !impressora, documentoLigado: pedeDocumentoNaVia(cfg?.cupomLayout) };
   }
 
   // A pausa da loja saiu daqui (mig 392): é por canal e por loja, em `pausa-do-canal.service.ts`. As colunas
@@ -8767,6 +8775,19 @@ export class DeliveryService {
       if (caixaNaRede) await this.gravarCaixaDoDeliveryNaRede(tx, tenantId, caixaNaRede.valor);
     });
     return this.getConfig(tenantId, unidadeId);
+  }
+
+  /**
+   * "PEDIR DOCUMENTO" na via do entregador (`documento-da-via.ts`): vale para a empresa inteira. A loja com linha própria não herda a da rede,
+   * e por isso a chave vai em todas as linhas que existem; nenhuma nasce por causa dela (V59, ERR-450). Sem linha nenhuma, nasce a da rede.
+   */
+  async pedirDocumentoNaVia(tenantId: string, ligado: boolean): Promise<void> {
+    const mudadas = await this.db
+      .update(deliveryConfig)
+      .set({ cupomLayout: sql`${deliveryConfig.cupomLayout} || ${JSON.stringify({ pedirDocumento: ligado })}::jsonb`, updatedAt: new Date() })
+      .where(eq(deliveryConfig.tenantId, tenantId))
+      .returning({ id: deliveryConfig.id });
+    if (!mudadas.length) await this.setConfig(tenantId, null, { cupomLayout: { pedirDocumento: ligado } });
   }
 
   /**

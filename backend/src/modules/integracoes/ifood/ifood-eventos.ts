@@ -72,17 +72,40 @@ export function formaDoEvento(ev: any): FormaDoEvento {
  * rejeita; devolve `false` quando não gravou — e o poller então NÃO confirma o evento (decisão do dono de 29/11/2026, a
  * recomendada da auditoria de Integrações: o diagnóstico é durável antes do ACK; o iFood repete).
  */
-export async function anotarEventoNaoTratado(
+export function anotarEventoNaoTratado(
   db: any,
   ig: { tenantId: string; unidadeId: string | null },
   ev: any,
   aviso: (m: string) => void = () => undefined,
 ): Promise<boolean> {
+  return anotar(db, ig, ev, aviso, (codigo, f) => ({
+    tipo: 'ifood_evento_nao_tratado',
+    mensagem: `O iFood mandou o evento ${codigo}${f.code && f.fullCode && f.code !== f.fullCode ? ` (${f.code})` : ''} e o Regem ainda não trata`,
+    nivel: 'warn',
+    aberto: true,
+  }));
+}
+
+/**
+ * A FORMA do aviso de cancelamento (30/12/2026, a peça dos cancelamentos para contestar): a doc que o Regem leu não diz se ele traz o motivo e se dá
+ * para contestar. Só os nomes dos campos, uma linha por empresa, já resolvida: não é erro, e não conta no console. Quem chama não espera por ela para
+ * confirmar o aviso.
+ */
+export function anotarFormaDoCancelamento(db: any, ig: { tenantId: string; unidadeId: string | null }, ev: any, aviso: (m: string) => void = () => undefined): Promise<boolean> {
+  return anotar(db, ig, ev, aviso, () => ({ tipo: 'ifood_forma_do_cancelamento', mensagem: 'Os campos que vêm no aviso de cancelamento do iFood (só os nomes)', nivel: 'info', aberto: false }));
+}
+
+async function anotar(
+  db: any,
+  ig: { tenantId: string; unidadeId: string | null },
+  ev: any,
+  aviso: (m: string) => void,
+  como: (codigo: string, f: FormaDoEvento) => { tipo: string; mensagem: string; nivel: 'warn' | 'info'; aberto: boolean },
+): Promise<boolean> {
   try {
     const f = formaDoEvento(ev);
     const codigo = f.fullCode || f.code;
-    const tipo = 'ifood_evento_nao_tratado';
-    const mensagem = `O iFood mandou o evento ${codigo}${f.code && f.fullCode && f.code !== f.fullCode ? ` (${f.code})` : ''} e o Regem ainda não trata`;
+    const { tipo, mensagem, nivel, aberto } = como(codigo, f);
     const hash = createHash('sha256').update(`ifood|${tipo}|${codigo}`).digest('hex').slice(0, 32);
     const contexto = {
       ...f,
@@ -90,10 +113,10 @@ export async function anotarEventoNaoTratado(
       em: ev?.createdAt ? String(ev.createdAt).slice(0, 40) : null,
     };
     await db.execute(sql`
-      insert into telemetria_evento (tenant_id, unidade_id, origem, nivel, tipo, mensagem, hash, contexto)
-      values (${ig.tenantId}, ${ig.unidadeId ?? null}, 'ifood', 'warn', ${tipo}, ${mensagem}, ${hash}, ${JSON.stringify(contexto)}::jsonb)
+      insert into telemetria_evento (tenant_id, unidade_id, origem, nivel, tipo, mensagem, hash, contexto, resolvido)
+      values (${ig.tenantId}, ${ig.unidadeId ?? null}, 'ifood', ${nivel}, ${tipo}, ${mensagem}, ${hash}, ${JSON.stringify(contexto)}::jsonb, ${!aberto})
       on conflict (coalesce(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), hash) do update
-        set ocorrencias = telemetria_evento.ocorrencias + 1, ultimo_em = now(), resolvido = false,
+        set ocorrencias = telemetria_evento.ocorrencias + 1, ultimo_em = now(), resolvido = excluded.resolvido,
             contexto = excluded.contexto`);
     return true;
   } catch (e: any) {

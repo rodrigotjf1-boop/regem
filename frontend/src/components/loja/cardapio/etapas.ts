@@ -5,6 +5,7 @@
 // o botão sem dizer por quê); `submitPedido()` e o servidor continuam conferindo tudo de novo.
 
 import { cnpjComLetras } from '@/lib/br';
+import { FALTA_SO_PARA_RETIRAR } from './bebida-so-retirada';
 import { faltaNoEndereco } from './endereco-da-entrega';
 import { dadosNaEntrega, type TemplateChave } from './tipos-template';
 
@@ -76,6 +77,8 @@ export type EstadoFalta = {
   precisaAgendar: boolean;
   /** O tipo escolhido está disponível agora (ou o pedido é agendado). */
   tipoDisponivel: boolean;
+  /** Quantos itens da sacola só saem para retirar (a bebida alcoólica, na loja que escolheu isso). */
+  soParaRetirar?: number;
   pagamentos: string[];
   formasCartao: string[];
   /** Nada a pagar (o prêmio da fidelidade cobriu o pedido — ERR-1978): a forma de pagamento não é pedida. */
@@ -141,6 +144,7 @@ function faltaEntrega(s: EstadoFalta): Falta {
       return { campo: 'tipo', mensagem: c.tipo === 'entrega' ? 'Entrega indisponível agora' : 'Retirada indisponível agora' };
     }
     if (c.tipo === 'entrega') {
+      if (s.soParaRetirar) return { campo: 'tipo', mensagem: FALTA_SO_PARA_RETIRAR };
       if (!s.areaRaio && !c.bairroId) {
         return { campo: 'bairroId', mensagem: s.temBairros ? 'Escolha o bairro' : 'Esta loja ainda não tem área de entrega' };
       }

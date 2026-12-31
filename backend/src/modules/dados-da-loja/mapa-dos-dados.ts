@@ -130,6 +130,10 @@ const CLIENTE: LinhaDoMapa[] = [
   semNome('avaliacoes', 'avaliacao_pedida', { pedido: 'pedido_id', chave: 'chave_telefone' }, {
     chave_telefone: SEM_TELEFONE, motivo: `case when resultado <> 'falhou' then motivo end`,
   }, 'Quantas vezes a loja pediu uma nota.'),
+  semNome('pedidos', 'aplicativo_contestacao', { pedido: 'pedido_id' }, { resposta_motivo: 'null' }, 'O cancelamento que a loja contestou no aplicativo, sem o que ele respondeu.', {
+    protocolo: 'o número que o aplicativo deu à contestação da loja',
+    resposta: 'só se o aplicativo aceitou ou não aceitou',
+  }),
   semNome('casos', 'atendimento_chamado', { pedido: 'pedido_id', telefone: 'telefone' }, {
     cliente: 'null', telefone: 'null', mensagem: 'null', sinais: 'null', nivel_ia_motivo: 'null',
     nivel_manual: `case when jsonb_typeof(nivel_manual) = 'object' then nivel_manual - 'motivo' end`,
@@ -266,7 +270,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'campanha_pin',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'bebida_internet', 'campanha_pin',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'manutencao_config', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
@@ -394,6 +398,7 @@ export const SO_CODIGO: Readonly<Record<string, readonly string[]>> = {
   pedido_avaliacao: ['pesou', 'origem'],
   avaliacao_externa: ['lugar', 'externo_id', 'pedido_numero', 'no_lugar', 'envio_situacao', 'envio_motivo', 'dispensada_motivo'],
   avaliacao_pedida: ['resultado', 'link'],
+  aplicativo_contestacao: ['motivo_dito'],
   atendimento_chamado: ['tipo', 'pedido_numero', 'prioridade', 'canal', 'externo_id'],
   campanha_envio: ['variante', 'minutos_alvo'],
   relacionamento_envio: ['tipo'],

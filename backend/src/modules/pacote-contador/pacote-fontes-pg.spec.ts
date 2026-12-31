@@ -1,3 +1,4 @@
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { paraCentavos } from '../../util/dinheiro';
 import { URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
 import { DEZEMBRO, HOJE, montarPacote, SEGREDOS, type CasaDoPacote, type Dezembro } from './pacote-banco.teste-spec';
@@ -265,7 +266,7 @@ comBanco('as leituras do pacote do mês (Postgres)', () => {
       expect(PARTES.filter((x) => m.fatos[x]?.ligada)).toEqual(['vendas', 'bebida', 'estoque', 'areceber', 'equipe', 'jornada']);
       expect(m.detalhes).toMatchObject({ notas: null, compra: null, contas: [], espelhos: [] });
       expect(m.detalhes.cadastro.size).toBe(0);
-      for (const nome of ['Helena', 'Igor', 'Farinha', 'Refrigerante', 'Atacarejo', '4821']) expect(JSON.stringify(m)).not.toContain(nome);
+      for (const nome of ['Helena', 'Igor', 'Farinha', 'Refrigerante', 'Atacarejo', '4821']) expect(semSorteio(m)).not.toContain(nome);
     });
 
     it('o motivo de um dia, de uma saída ou de um cancelamento não sai em lugar nenhum', () => {

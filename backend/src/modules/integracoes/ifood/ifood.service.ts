@@ -14,7 +14,7 @@ import {
 } from '../cancel-pendente';
 import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
-import { anotarEventoNaoTratado } from './ifood-eventos';
+import { anotarEventoNaoTratado, anotarFormaDoCancelamento } from './ifood-eventos';
 import { pedidoDoIfood, registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
 import {
   abrirCasoDoCancelamento,
@@ -101,6 +101,9 @@ export class IfoodService {
 
   anotarEventoNaoTratado(ig: IntegIfood, ev: any) {
     return anotarEventoNaoTratado(this.db, ig, ev, (m) => this.logger.warn(m));
+  }
+  anotarFormaDoCancelamento(ig: IntegIfood, ev: any) {
+    return anotarFormaDoCancelamento(this.db, ig, ev, (m) => this.logger.warn(m));
   }
 
   /**

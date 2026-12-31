@@ -59,6 +59,8 @@ import { FERRAMENTA_DA_COZINHA } from './mister-cozinha-ferramentas';
 import { FERRAMENTA_DO_QUADRO } from './quadro/quadro-ferramenta';
 import { FERRAMENTA_DO_PACOTE } from './mister-pacote-ferramentas';
 import { TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
+import { FERRAMENTA_DOS_APLICATIVOS } from './mister-aplicativos-ferramentas';
+import { TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
 import { TIPOS_DE_GRAFICO_DA_ANALISE, TipoDeGraficoDaAnalise, planoDaMercadoria, planoDasFases, planoDoPico, planoDosCancelamentos } from './grafico/plano-da-analise';
 import {
   FOCOS_DA_ANALISE,
@@ -774,6 +776,8 @@ export class MisterFerramentasService {
         return this.cozinha ? this.cozinha(e, en, loja) : Promise.resolve(recusa('A segurança dos alimentos ainda não está disponível neste servidor.'));
       case FERRAMENTA_DO_PACOTE:
         return this.pacoteDoContador ? this.pacoteDoContador(e, en, loja) : Promise.resolve(recusa(TEXTOS_DO_PACOTE_NO_MISTER.indisponivel));
+      case FERRAMENTA_DOS_APLICATIVOS:
+        return this.aplicativos ? this.aplicativos(e, en, loja) : Promise.resolve(recusa(TEXTOS_DOS_APLICATIVOS_NO_MISTER.indisponivel));
       case 'manutencao_da_loja':
         return this.manutencao ? this.manutencao(e, en, loja) : Promise.resolve(recusa('A manutenção da loja ainda não está disponível neste servidor.'));
       case 'pedir_orcamento_da_manutencao':
@@ -1079,6 +1083,11 @@ export class MisterFerramentasService {
   private pacoteDoContador: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarPacoteDoContador(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.pacoteDoContador = f;
+  }
+  // A loja certa em todos os aplicativos, fase AP5: a consulta `aplicativos_da_loja`, pelo `MisterAplicativosService`.
+  private aplicativos: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarAplicativos(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.aplicativos = f;
   }
   // Manutenção preventiva, fase M4: a consulta `manutencao_da_loja`, pelo `MisterManutencaoService`.
   private manutencao: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;

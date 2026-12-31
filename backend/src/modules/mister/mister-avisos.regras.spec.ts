@@ -151,6 +151,12 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'pacote_do_mes',
       'pacote_escritorio',
       'pacote_da_loja',
+      // As lojas nos aplicativos, AP5 (30/12): ligados e comuns, também a data da bebida; a tela só os mostra com `LOJAS_NOS_APLICATIVOS`.
+      'aplicativo_loja_fechada',
+      'aplicativo_produto',
+      'aplicativo_diferenca',
+      'aplicativo_contestar',
+      'bebida_pela_internet',
       // AG5 (20/12): a rotina da loja que saiu do normal, ao presidente, DESLIGADOS.
       'venda_abaixo',
       'caixa_repete',
@@ -506,6 +512,22 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
       expect(salva(tipo, { destinos: ['presidente', 'gerente'] }).erro).toBe(daGerencia ? undefined : recusa);
     }
     expect([destinosAceitos('prazo_dia_seguro'), destinosAceitos('gorjeta_do_mes')]).toEqual([['presidente', 'gerente'], ['presidente']]);
+  });
+  it('os das lojas nos aplicativos vão só pelo WhatsApp, sem "se ninguém resolver": preço, foto, horário e a bebida só ao presidente. Os cinco se desligam', () => {
+    for (const [tipo, padrao, aceitos] of [
+      ['aplicativo_loja_fechada', ['presidente', 'gerente'], ['presidente', 'gerente']], ['aplicativo_produto', ['gerente'], ['presidente', 'gerente']], ['aplicativo_diferenca', ['presidente'], ['presidente']],
+      ['aplicativo_contestar', ['presidente'], ['presidente', 'gerente']], ['bebida_pela_internet', ['presidente'], ['presidente']],
+    ] as const) {
+      const regra = { ligado: true, destinos: [...padrao], escalaMin: null, escalaPara: [], parametro: null };
+      const salva = (x: Record<string, unknown> = {}) => conferirRegras({ regras: [{ tipo, ...regra, ...x }] }) as any;
+      const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo)!;
+      const recusa = `"${t.titulo}" vai só pelo WhatsApp do presidente${aceitos.length > 1 ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`;
+      expect([t.padrao.ligado, t.padrao.destinos, destinosAceitos(tipo), ehAvisoObrigatorio(tipo)]).toEqual([true, padrao, aceitos, false]);
+      expect(salva()).toEqual([{ tipo, regra }]);
+      expect(salva({ ligado: false, destinos: [] })).not.toHaveProperty('erro');
+      expect(salva({ destinos: ['gerente'] }).erro).toBe(aceitos.length > 1 ? undefined : recusa);
+      for (const x of [{ destinos: ['presidente', 'tela'] }, { destinos: ['kds'] }, { escalaMin: 15, escalaPara: ['presidente'] }]) expect(salva(x).erro).toBe(recusa);
+    }
   });
   it('os do pacote do contador têm um destino só: o do mês e o do escritório, o presidente; o da loja, o gerente dela. Os três se desligam', () => {
     for (const [tipo, quem, outro, frase] of [

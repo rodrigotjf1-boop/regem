@@ -30,6 +30,7 @@ import { ForaDeVendaNoCardapio } from '@/components/seguranca-alimentos/fora-de-
 import { foraDeVenda } from '@/lib/fora-de-venda';
 import { PublicarIntegracoes } from '@/components/produtos/publicar-integracoes';
 import { AvisosAoCliente } from '@/components/produtos/avisos-ao-cliente';
+import { BebidaAlcoolica, veABebida } from '@/components/produtos/bebida/bebida-alcoolica';
 import { AvisosDoProdutoCard } from '@/components/produtos/avisos-do-produto-card';
 import { BarraCodigosPdv } from '@/components/produtos/barra-codigos-pdv';
 import { useCodigosPdv } from '@/components/produtos/use-codigos-pdv';
@@ -67,10 +68,16 @@ export default function ProdutosPage() {
 
   const [f, setF] = useState<any>(vazio());
   const [editId, setEditId] = useState<string | null>(null);
-  const [aba, setAba] = useState<'produtos' | 'complementos' | 'opcoes' | 'avisos'>('produtos');
-  // Quem vem de outra tela completar os avisos chega neles: `/produtos?aba=avisos`.
+  const [aba, setAba] = useState<'produtos' | 'complementos' | 'opcoes' | 'avisos' | 'bebida'>('produtos');
+  // "Bebida alcoólica" (mig 661 e 666): só do presidente e do gerente, e só pela internet. Lida depois do 1º desenho (V35).
+  const [comBebida, setComBebida] = useState(false);
+  // Quem vem de outra tela completar os avisos chega neles: `/produtos?aba=avisos`. Do Mister, `?aba=bebida`.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('aba') === 'avisos') setAba('avisos');
+    const pedida = new URLSearchParams(window.location.search).get('aba');
+    const podeVer = veABebida();
+    setComBebida(podeVer);
+    if (pedida === 'avisos') setAba('avisos');
+    if (pedida === 'bebida' && podeVer) setAba('bebida');
   }, []);
   const [formAberto, setFormAberto] = useState(false); // cadastro/edição em modal
   const [modalAba, setModalAba] = useState<'info' | 'complementos' | 'disponibilidade'>('info');
@@ -927,7 +934,7 @@ export default function ProdutosPage() {
           /* ---------- Lista / abas do catálogo ---------- */
           <>
             <div className="flex flex-wrap items-center gap-1 border-b border-border">
-              {([['produtos', 'Produtos'], ['complementos', 'Complementos'], ['opcoes', 'Opções'], ['avisos', 'Avisos ao cliente']] as const).map(([k, label]) => (
+              {([['produtos', 'Produtos'], ['complementos', 'Complementos'], ['opcoes', 'Opções'], ['avisos', 'Avisos ao cliente'], ...(comBebida ? ([['bebida', 'Bebida alcoólica']] as const) : [])] as const).map(([k, label]) => (
                 <button
                   key={k}
                   type="button"
@@ -938,7 +945,7 @@ export default function ProdutosPage() {
                 </button>
               ))}
               <div className="mb-1 ml-auto flex flex-wrap items-center justify-end gap-2">
-                {aba !== 'avisos' && (
+                {aba !== 'avisos' && aba !== 'bebida' && (
                   <label
                     title={codigos.ligado && codigos.pendentes.length ? 'Salve ou descarte os códigos antes de esconder.' : undefined}
                     className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold transition-colors hover:border-primary"
@@ -972,6 +979,8 @@ export default function ProdutosPage() {
             {aba === 'complementos' && <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1"><ComplementosCatalogoCard codigos={codigos} /></div>}
             {/* Avisos ao cliente (mig 454 e 628): o que o cardápio diz de cada prato, o prazo da etiqueta e o pacote da entrega. */}
             {aba === 'avisos' && <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1"><AvisosAoCliente /></div>}
+            {/* Bebida alcoólica pela internet (mig 661 e 666): que produto é bebida com álcool, e o que o cardápio digital faz com ela. */}
+            {aba === 'bebida' && <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1"><BebidaAlcoolica /></div>}
 
             {aba === 'produtos' && (
               <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(240px,320px)_minmax(0,1fr)]">

@@ -8,11 +8,11 @@
 //  • Numa largura: desligado, sem resposta ou para quem não vê, a Gestão do catálogo é a de sempre; "feito" só depois da resposta do aplicativo,
 //    com a tela perguntando de novo e nunca pedindo de novo; o corpo de cada envio, campo a campo (V100, V158); o PIN errado, bloqueado e por
 //    criar; o que mudou no meio; a resposta que se perdeu; a falha de dentro sem a frase dela (V37); as três respostas do "Hoje não abre"; "De
-//    propósito" e a volta; o passo a passo copiado; a loja pausada e reaberta; o gerente sem nenhum valor; e só o ajuste que mudou indo à porta (V16).
+//    propósito" e a volta; o passo a passo copiado; a loja pausada e reaberta; o gerente sem nenhum valor, e o pedido dele ao presidente; e só o ajuste que mudou indo à porta (V16).
 import { ate, avisou, botao, dormir, focoEm, painel, PAINEIS, semAvisos, sumiu } from './medidas.mjs';
 import { umaLinha } from './comum.mjs';
 import {
-  A_FOTO, ACERTAR, ACOMPANHAR, AJUSTES, ARRUMAR, CRIAR_O_PIN, DE_PROPOSITO, envios, FOTO, FOTO_GUARDADA, HOJE_NAO_ABRE, JA_MUDEI, LIGADO, O_PIN, palco, PAUSAR_A_LOJA, QUADRO, R, REABRIR, RELER,
+  A_FOTO, ACERTAR, ACOMPANHAR, AJUSTES, ARRUMAR, CRIAR_O_PIN, DE_PROPOSITO, envios, FOTO, FOTO_GUARDADA, HOJE_NAO_ABRE, JA_MUDEI, LIGADO, O_PIN, palco, PAUSAR_A_LOJA, PEDIR, QUADRO, R, REABRIR, RELER,
   SALVAR, segurar, servidor, tocar, vezes, VOLTAR_A_AVISAR, voltouAAba,
 } from './lojas-nos-aplicativos-simulada.mjs';
 
@@ -219,7 +219,7 @@ export default async function roteiroDosAplicativos({ nav, base, ok, foto, largu
       const t = await abrir(w, { caminho: '/mister?parte=avisos', espera: '#aplicativos-ajustes-titulo' });
       const { page, main } = t;
       const ajustes = main.locator('section[aria-labelledby="aplicativos-ajustes-titulo"]');
-      await mostra(ajustes, ['Aplicativos', 'O que conferir', 'Loja fechada na hora de abrir', 'Olho 5 minutos depois do horário da loja.', 'Quem confirma', 'Pausar ou religar um produto', 'Um toque', 'Preço, horário e foto', 'Pausar a loja inteira', 'Seu PIN'], `${w}: os ajustes dos aplicativos`);
+      await mostra(ajustes, ['Aplicativos', 'O que conferir', 'Loja fechada na hora de abrir', 'Avisa 5 minutos depois do horário.', 'Quem confirma', 'Pausar ou religar um produto', 'Um toque', 'Preço, horário e foto', 'Pausar a loja inteira', 'Seu PIN'], `${w}: os ajustes dos aplicativos`);
       await ajustes.locator('#aplicativos-ajustes-limitePreco').selectOption('100');
       await mostra(ajustes, ['1 alteração ainda não salva', 'Salvar alterações'], `${w}: a barra dos ajustes`);
       await conferir(page, `${w}: os ajustes com a barra`, botao(ajustes, 'Salvar alterações'), 'section[aria-labelledby="aplicativos-ajustes-titulo"]');
@@ -683,6 +683,60 @@ export default async function roteiroDosAplicativos({ nav, base, ok, foto, largu
     await botao(main, 'Reabrir: iFood').click();
     ok(await avisou(page, frase('reabrir · o iFood')), 'e reabre a loja com um toque');
     await fim(t, 'o gerente');
+  });
+
+  // ───────────────────────────────────────────── "Pedir ao presidente" ─────────────
+  await parte(async () => {
+    const [ANTES, DEPOIS, SEM_QUEM_RECEBA] = ['pedir · o quadro do gerente', 'pedir · feito', 'pedir · o quadro sem quem receba'].map((n) => R[n].quadro ?? R[n]);
+    const [PRECO, HORA] = ['preco', 'horario'].map((a) => daLinha(a, ANTES));
+    const NOME = 'Pedir ao presidente';
+    const t = await abrir(1280, { S: servidor({ quem: 'gerente', quadro: ANTES, proximas: { [PEDIR]: [FALHA, 'pedir · feito', 'recusa · o presidente não recebe'] } }) });
+    const { page, main, S } = t;
+    await tocar(abrirLinha(main, PRECO));
+    let g = painel(page, PRECO.nome);
+    await botao(g, NOME).click();
+    ok(await avisou(page, SEM_RESPOSTA), 'pedir: a falha de dentro não vira "pedido feito"');
+    await semOTrecho(page.locator('body'), DE_DENTRO, 'pedir: nem mostra a frase dela');
+    await semAvisos(page);
+    if (!(await g.count())) await tocar(abrirLinha(main, PRECO));
+    g = painel(page, PRECO.nome);
+    await botao(g, NOME).click();
+    ok(await avisou(page, frase('pedir · feito')), 'pedir: feito, a tela diz que o presidente recebe pelo Mister');
+    await foi(envios(S, PEDIR), Array(2).fill({ ids: PRECO.ids }), 'pedir: o pedido leva só de que linha é');
+    ok(!DINHEIRO.test(JSON.stringify(R['pedir · feito'])), 'pedir: e o gerente segue sem nenhum valor em reais');
+    await semAvisos(page);
+    await page.keyboard.press('Escape');
+    await tocar(abrirLinha(main, PRECO));
+    g = painel(page, PRECO.nome);
+    await mostra(g, daGaveta(daLinha('preco', DEPOIS)), 'pedir: a gaveta passa a dizer quem pediu');
+    ok(!(await botao(g, NOME).count()), 'pedir: e o mesmo não se pede duas vezes');
+    await page.keyboard.press('Escape');
+    await sumiu(g);
+
+    // o presidente parou de receber entre a leitura e o toque
+    await tocar(abrirLinha(main, HORA));
+    g = painel(page, HORA.nome);
+    S.quadro = SEM_QUEM_RECEBA;
+    await botao(g, NOME).click();
+    ok(await avisou(page, R['recusa · o presidente não recebe'].corpo.message), 'pedir: sem ninguém para receber, a tela diz para falar com ele');
+    await semAvisos(page);
+    await page.keyboard.press('Escape');
+    await voltouAAba(page);
+    await tocar(abrirLinha(main, HORA));
+    g = painel(page, HORA.nome);
+    await mostra(g, ['Já mudei', 'Copiar o passo a passo'], 'pedir: o passo a passo do Portal continua ali');
+    ok(await sumiu(botao(g, NOME)), 'pedir: e o botão some enquanto ninguém recebe');
+    await fim(t, 'pedir ao presidente');
+
+    // do outro lado, o presidente vê quem pediu, e resolve como sempre
+    const DELE = R['pedir · o quadro do presidente'];
+    const p = await abrir(1280, { S: servidor({ quadro: DELE }) });
+    const linha = daLinha('preco', DELE);
+    await tocar(abrirLinha(p.main, linha));
+    const d = painel(p.page, linha.nome);
+    await mostra(d, [...daGaveta(linha), 'Quem pediu', 'Marina, às 11:07'], 'pedir: o presidente vê quem pediu');
+    ok(!(await botao(d, NOME).count()) && (await botao(d, principal(linha)).count()) === 1, 'pedir: e resolve com o botão de sempre');
+    await fim(p, 'o pedido visto pelo presidente');
   });
 
   // ───────────────────────────────────────────── os ajustes, em Mister › Avisos e relatórios ─────────────

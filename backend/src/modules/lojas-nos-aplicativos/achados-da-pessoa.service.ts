@@ -5,6 +5,7 @@ import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { APLICATIVOS, chaveDe, type Assunto } from './achado';
 import { estaVivo, lerPelosIds, lerVivos, type Acao, type AchadoLido, type Vivo } from './achados-guardados';
 import { AchadosService } from './achados.service';
+import { DIAS_DO_PEDIDO } from './linha-do-achado';
 import { conflito, exigirLojas, linhas, naoAchei, naVezDaLoja, recusa, uuids, type Loja } from './comum';
 
 /** Quanto tempo o pedido de uma pessoa segura o de outra: passou disto sem resposta, dá para pedir de novo. */
@@ -78,7 +79,7 @@ export class AchadosDaPessoaService {
   async voltarAAvisar(u: AuthUser, loja: Loja, ids: readonly string[], agora: Date): Promise<number> {
     return this.mudar(
       u, loja, ids,
-      sql`situacao = 'aberto', aberto_em = ${agora.toISOString()}::timestamptz, quieto_ate = null, quieto_em = null, quieto_por = null, quieto_por_nome = null`,
+      sql`situacao = 'aberto', aberto_em = ${agora.toISOString()}::timestamptz, quieto_ate = null, quieto_em = null, quieto_por = null, quieto_por_nome = null, pedido_em = null, pedido_por = null, pedido_por_nome = null`,
       sql`situacao = 'proposito'`,
     );
   }
@@ -89,6 +90,16 @@ export class AchadosDaPessoaService {
       u, loja, ids,
       sql`situacao = 'mudei', mudei_em = ${agora.toISOString()}::timestamptz, mudei_por = ${u.colaboradorId ?? null}::uuid, mudei_por_nome = ${u.nome ?? null}, acao = null, acao_em = null`,
       sql`situacao = 'aberto'`,
+    );
+  }
+
+  /** "Pedir ao presidente". Zero: o pedido de alguém ainda vale, e não se faz outro. */
+  async pedir(u: AuthUser, loja: Loja, ids: readonly string[], agora: Date): Promise<number> {
+    const em = sql`${agora.toISOString()}::timestamptz`;
+    return this.mudar(
+      u, loja, ids,
+      sql`pedido_em = ${em}, pedido_por = ${u.colaboradorId ?? null}::uuid, pedido_por_nome = ${u.nome ?? null}`,
+      sql`situacao = 'aberto' and (pedido_em is null or pedido_em < ${em} - make_interval(days => ${DIAS_DO_PEDIDO}))`,
     );
   }
 

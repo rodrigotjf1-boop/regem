@@ -62,9 +62,31 @@ export function NomeDoPrato({ p }: { p: any }) {
   );
 }
 
-/** A frase do asterisco, no pé da vitrine: só no cardápio em que algum nome o leva. */
+/**
+ * O pé da vitrine: a frase do asterisco, só no cardápio em que algum nome o leva; e, na loja que tirou a bebida alcoólica do
+ * cardápio digital, onde ela está — sem isso, o cliente acha que acabou.
+ */
 export function PeDosAvisos({ loja }: { loja: any }) {
-  return loja?.asterisco ? <p className="p-ast">* {loja.asterisco}</p> : null;
+  return (
+    <>
+      {loja?.bebidaSoNaLoja && (
+        <p className="p-ast">
+          <b>Bebidas alcoólicas.</b> {loja.bebidaSoNaLoja}
+        </p>
+      )}
+      {loja?.asterisco && <p className="p-ast">* {loja.asterisco}</p>}
+    </>
+  );
+}
+
+/** A bebida alcoólica na página do produto: a idade e o documento (o texto vem do servidor). */
+export function AvisoDaBebida({ p }: { p: any }) {
+  const aviso = p?.bebidaAlcoolica?.aviso;
+  return typeof aviso === 'string' && aviso ? (
+    <section className="p-alerg" aria-label="Bebida alcoólica">
+      <p>{aviso}</p>
+    </section>
+  ) : null;
 }
 
 /**

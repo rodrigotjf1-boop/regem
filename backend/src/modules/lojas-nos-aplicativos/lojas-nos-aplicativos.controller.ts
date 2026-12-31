@@ -102,6 +102,14 @@ export class LojasNosAplicativosController {
     return this.escolhas.deProposito(user, unidade, corpo);
   }
 
+  /** Do gerente: o preço, a foto e o horário são do presidente, e ele recebe o pedido pelo Mister. */
+  @Post('pedir')
+  @HttpCode(200)
+  @Throttle(UM_TOQUE)
+  pedir(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() corpo: unknown) {
+    return this.escolhas.pedir(user, unidade, corpo);
+  }
+
   @Post('voltar-a-avisar')
   @HttpCode(200)
   @Throttle(UM_TOQUE)

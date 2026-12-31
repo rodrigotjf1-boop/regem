@@ -158,6 +158,11 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     if (antesDoPacote === undefined) delete process.env.PACOTE_DO_CONTADOR;
     else process.env.PACOTE_DO_CONTADOR = antesDoPacote;
   });
+  const antesDosAplicativos = process.env.LOJAS_NOS_APLICATIVOS;
+  afterEach(() => {
+    if (antesDosAplicativos === undefined) delete process.env.LOJAS_NOS_APLICATIVOS;
+    else process.env.LOJAS_NOS_APLICATIVOS = antesDosAplicativos;
+  });
   const antesDaSaude = process.env.SAUDE_E_SEGURANCA;
   afterEach(() => {
     if (antesDaSaude === undefined) delete process.env.SAUDE_E_SEGURANCA;
@@ -237,6 +242,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.SAUDE_E_SEGURANCA = '1';
     process.env.FISCALIZACAO = '1';
     process.env.PACOTE_DO_CONTADOR = '1';
+    process.env.LOJAS_NOS_APLICATIVOS = '1';
     process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';
     process.env.AGENDA_OBRIGACOES = '1';

@@ -5005,6 +5005,22 @@ export function testesDoMisterComPostgres(): void {
         c372: { acao: 'pacote_corrigir', pacoteDoContador: { mes: '2026-10' } },
         c376: { parteDoPacote: 'emitidas' },
         c378: { acao: 'afastamento_anotar', foraDaLoja: { quem: 'Carla', primeiroDia: '2026-11-11', volta: '2026-11-18' } },
+        // AP5: a loja nos aplicativos, os cancelamentos e a bebida. O preço não tem campo: vai o do cadastro.
+        c470: { assuntoDosAplicativos: 'arrumar' },
+        c471: { acao: 'aplicativo_arrumar', noAplicativo: { oQue: 'arrumar', item: 'a loja', aplicativo: '99' } },
+        c472: { acao: 'aplicativo_arrumar', noAplicativo: { oQue: 'hoje_nao_abre', item: 'a loja', aplicativo: '99' } },
+        c473: { acao: 'aplicativo_arrumar', noAplicativo: { oQue: 'ate_eu_dizer', item: 'a loja', aplicativo: '99' } },
+        c474: { acao: 'movimentar_estoque', item: 'Pudim da casa', tipo: 'ajuste', saldoContado: 3 },
+        c475: { acao: 'aplicativo_acertar', noAplicativo: { item: 'X-Bacon', aplicativo: 'iFood' } },
+        c476: { acao: 'aplicativo_arrumar', noAplicativo: { oQue: 'de_proposito', item: 'X-Bacon', aplicativo: 'iFood' } },
+        c478: { assuntoDosAplicativos: 'arrumar' },
+        c480: { acao: 'aplicativo_arrumar', noAplicativo: { oQue: 'ja_mudei', item: 'feriado da Consciência Negra' } },
+        c481: { assuntoDosAplicativos: 'cancelamentos' },
+        c482: { assuntoDosAplicativos: 'cancelamentos' },
+        c483: { assuntoDosAplicativos: 'cancelamentos', pedidoCancelado: '4755' },
+        c485: { acao: 'cancelamento_anotar', cancelamentoContestado: { oQue: 'contestei', pedido: '4755' } },
+        c487: { acao: 'cancelamento_anotar', cancelamentoContestado: { oQue: 'aceitou', pedido: '4801' } },
+        c488: { assuntoDosAplicativos: 'bebida' },
         // S5: a cozinha e a segurança dos alimentos.
         ...ENTRADAS_DA_COZINHA,
         // M4: a manutenção, os aparelhos, os orçamentos e a queda de luz.

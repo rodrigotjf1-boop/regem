@@ -10,14 +10,19 @@ import { ProdutoService } from '../produto/produto.service';
 import { maiuscula, O } from './achado';
 import type { Vivo } from './achados-guardados';
 import { AchadosDaPessoaService } from './achados-da-pessoa.service';
-import { atorDe, conflito, exigirLigado, exigirPresidente, linhas, naAuditoria, naoAchei, recusa, semOsDados, type Loja } from './comum';
+import { atorDe, conflito, exigirLigado, exigirPresidente, linhas, naAuditoria, naoAchei, proibido, recusa, semOsDados, type Loja } from './comum';
 import { AcertarDto, FotoDto } from './dto/aplicativos.dto';
 import { AplicativosPinService } from './pin.service';
 import { RespostaDasAcoesService, type Resposta } from './resposta-das-acoes.service';
 
+type OPreco = { id: string; de: number; para: number };
+type AFoto = { ids: string[]; temFoto: boolean; imagemRef?: string; quadrada?: string };
+
 /**
  * O QUE MUDA O QUE O CLIENTE VÊ (AP-4): acertar o preço e pôr a foto. Só o presidente, com a prévia e o PIN de aprovação. O preço que vai é o do
  * cadastro, nunca um digitado aqui, e sai por "Conferir com os apps"; a foto é a do produto, pelos mesmos envios da Gestão do catálogo.
+ *
+ * `acertarAutorizado` e `fotoAutorizada` são do Mister: a página dele já conferiu o PIN da pessoa. Nenhuma rota chega nelas.
  */
 @Injectable()
 export class MudancasComPinService {
@@ -37,12 +42,19 @@ export class MudancasComPinService {
   async acertar(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<Resposta> {
     exigirLigado();
     exigirPresidente(u);
-    const { id, de, para, pin } = lerPelaPorta(AcertarDto, corpo);
+    const { pin, ...p } = lerPelaPorta(AcertarDto, corpo);
+    return this.oPreco(u, unidade, p, () => this.pin.conferir(u, 'preco', pin), agora);
+  }
+  acertarAutorizado(u: AuthUser, unidade: string | null, p: OPreco, agora = new Date()): Promise<Resposta> {
+    exigirPeloMister(u);
+    return this.oPreco(u, unidade, p, jaConferido, agora);
+  }
+  private async oPreco(u: AuthUser, unidade: string | null, { id, de, para }: OPreco, conferirOPin: () => Promise<unknown>, agora: Date): Promise<Resposta> {
     const linha = await this.pessoa.pegar(u, unidade, [id], ['preco']);
     const [a] = await this.pessoa.pendentes(u, linha, agora);
     const { noApp, noRegem, chave } = a.visto;
     if (noApp !== de || noRegem !== para) throw conflito('O preço mudou enquanto você olhava. Confira de novo.', 'MUDOU', { noApp, noRegem });
-    await this.pin.conferir(u, 'preco', pin);
+    await conferirOPin();
 
     if (!(await this.pessoa.pegarAVez(u, linha.loja, [{ id: a.id, acao: 'acertar_preco' }])).length) return this.respostas.de(u, unidade, linha, agora);
     const desde = await this.respostas.horaDoBanco();
@@ -60,14 +72,22 @@ export class MudancasComPinService {
   async foto(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<Resposta> {
     exigirLigado();
     exigirPresidente(u);
-    const { ids, temFoto, imagemRef, quadrada, pin } = lerPelaPorta(FotoDto, corpo);
+    const { pin, ...p } = lerPelaPorta(FotoDto, corpo);
+    return this.aFoto(u, unidade, p, () => this.pin.conferir(u, 'foto', pin), agora);
+  }
+  /** Só a foto que o produto já tem: a nova entra pela tela. */
+  fotoAutorizada(u: AuthUser, unidade: string | null, ids: string[], agora = new Date()): Promise<Resposta> {
+    exigirPeloMister(u);
+    return this.aFoto(u, unidade, { ids, temFoto: true }, jaConferido, agora);
+  }
+  private async aFoto(u: AuthUser, unidade: string | null, { ids, temFoto, imagemRef, quadrada }: AFoto, conferirOPin: () => Promise<unknown>, agora: Date): Promise<Resposta> {
     const linha = await this.pessoa.pegar(u, unidade, ids, ['foto']);
     const abertos = await this.pessoa.pendentes(u, linha, agora);
     const produtoId = abertos[0].produtoId!;
     if ((await this.temFoto(u.tenantId, produtoId)) !== temFoto) throw conflito('A foto deste produto mudou enquanto você olhava. Confira de novo.', 'MUDOU');
     if (imagemRef && !daPastaDaEmpresa(imagemRef, u.tenantId)) throw recusa('Suba a foto de novo: a que chegou não é a que o Regem guardou.', 'FOTO_DE_FORA');
     if (!imagemRef && !temFoto) throw recusa('Escolha ou tire a foto do prato.', 'FALTA_A_FOTO');
-    await this.pin.conferir(u, 'foto', pin);
+    await conferirOPin();
 
     const daVez = await this.pessoa.pegarAVez(u, linha.loja, abertos.map((a) => ({ id: a.id, acao: 'por_foto' as const })));
     const meus = abertos.filter((a) => daVez.includes(a.id));
@@ -115,6 +135,14 @@ export class MudancasComPinService {
   private auditar(u: AuthUser, loja: Loja, acao: string, meus: readonly Vivo[], mais: Record<string, unknown> = {}): Promise<unknown> {
     return this.auditoria.registrar(naAuditoria(u, acao, { ...RespostaDasAcoesService.oQue(meus), ...mais }, loja.id, 'aplicativo_achado', meus[0].id));
   }
+}
+
+const jaConferido = async (): Promise<void> => undefined;
+/** Só quem vem do Mister, que confere o PIN na página dele e uma vez só para cada pedido. */
+function exigirPeloMister(u: AuthUser): void {
+  exigirLigado();
+  exigirPresidente(u);
+  if (u.origem !== 'mister') throw proibido('Falta o PIN de aprovação.', 'FALTA_O_PIN');
 }
 
 /** A foto que o envio do Regem acabou de guardar, na pasta desta empresa: outro endereço, de fora ou de outra empresa, não entra no cadastro. */
