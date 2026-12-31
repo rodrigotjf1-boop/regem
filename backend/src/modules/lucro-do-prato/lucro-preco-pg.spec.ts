@@ -290,7 +290,10 @@ comBanco('mudar o preço pelo lucro do prato, e voltar', () => {
 
   it('os ajustes: os de fábrica, só o que veio muda, e a trilha guarda o antes e o depois', async () => {
     const { t, u } = await loja();
-    const fabrica = { avisarPrejuizo: true, limiteCusto: 10, mostrarTipos: true, inflacao: 'cidade', gerenteVe: false };
+    const fabrica = {
+      avisarPrejuizo: true, limiteCusto: 10, mostrarTipos: true, inflacao: 'cidade', gerenteVe: false, conferirVales: true, reclamarDesde: 2000, avisarAntecipacao: true, consumoAcima: 20, aguaSemanal: false,
+      somarQuedas: true,
+    };
     const lidos = await s.ajustes.ler(u);
     expect([lidos.valores, lidos.deFabrica]).toEqual([fabrica, fabrica]);
     expect(lidos.regioes).toHaveLength(16);

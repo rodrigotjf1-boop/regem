@@ -27,7 +27,7 @@ import type { QueVolta } from './tela-do-lucro';
 
 /** O nome de cada lugar no catálogo: o "Preço no balcão" da Gestão é o canal `regem`. */
 const CANAL: PorLugar<CanalDePreco> = { balcao: 'regem', cardapio: 'cardapio', ifood: 'ifood', '99food': '99food' };
-const LUGAR = Object.fromEntries(Object.entries(CANAL).map(([lugar, canal]) => [canal, lugar])) as Record<CanalDePreco, Lugar>;
+export const LUGAR = Object.fromEntries(Object.entries(CANAL).map(([lugar, canal]) => [canal, lugar])) as Record<CanalDePreco, Lugar>;
 /** Na trilha de cada preço, para se saber que mudou por aqui e não pela Gestão. */
 const ORIGEM = 'lucro_do_prato';
 /** Quantas mudanças a lista traz de cada vez. */
@@ -101,6 +101,19 @@ export class LucroPrecoService {
     const gravar = emOrdem(planejar(pratos, d.mudancas).flatMap((p) => p.gravar));
     conferirAFrase('mudar', quantosPratos(gravar), d.frase);
     return this.gravar(u, 'mudar', d, gravar, null);
+  }
+
+  /**
+   * O preço que a pessoa autorizou na página do PIN do Mister (`mudar_preco`): a mesma gravação da tela, para ele também voltar por 30 dias. Quem chama já
+   * conferiu o PIN e o que a mensagem mostrou; o preço que mudou no meio é recusado aqui, com nada gravado. `chave`: uma por confirmação.
+   */
+  async pelaConversa(u: AuthUser, chave: string, gravacoes: readonly Gravacao[]): Promise<{ voltaAte: string }> {
+    exigirLigado();
+    exigirPresidente(u);
+    const gravar = emOrdem(gravacoes);
+    const repetida = await this.daChave(this.db, u.tenantId, chave, gravar, null);
+    const { voltaAte } = repetida ? await this.ver(u, repetida) : await this.gravar(u, 'mudar', { chave }, gravar, null, true);
+    return { voltaAte };
   }
 
   /** O que volta, o que fica como está e por quê. `pratos`: só alguns dos que mudaram juntos. */
@@ -179,7 +192,8 @@ export class LucroPrecoService {
 
   // ─── A gravação ────────────────────────────────────────────────────────────
 
-  private async gravar(u: AuthUser, verbo: Verbo, d: { chave: string; pin?: string }, gravar: readonly Gravacao[], voltaDe: string | null) {
+  /** `comOPin`: o PIN de aprovação já foi conferido na página do Mister. */
+  private async gravar(u: AuthUser, verbo: Verbo, d: { chave: string; pin?: string }, gravar: readonly Gravacao[], voltaDe: string | null, comOPin = false) {
     const { tenantId } = u;
     const pedidos = new Map<string, { id: string; precos: { canal: CanalDePreco; valor: string; visto: number | null }[] }>();
     for (const g of gravar) {
@@ -187,7 +201,7 @@ export class LucroPrecoService {
       pedidos.get(g.prato)!.precos.push({ canal: CANAL[g.lugar], valor: g.para === null ? '' : (g.para / 100).toFixed(2), visto: g.de });
     }
     const conferidos = await this.produto.conferirPrecos(tenantId, [...pedidos.values()] satisfies PedidoDePrecos[]);
-    await this.pin.conferir(u, verbo === 'mudar' ? 'preco' : 'volta', d.pin);
+    if (!comOPin) await this.pin.conferir(u, verbo === 'mudar' ? 'preco' : 'volta', d.pin);
 
     const naTransacao = naVezDaEmpresa(this.db, tenantId, async (tx) => {
       const repetida = await this.daChave(tx, tenantId, d.chave, gravar, voltaDe);

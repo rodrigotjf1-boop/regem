@@ -20,6 +20,7 @@ import {
   valeAte,
 } from './vencimento-regras';
 import { contatosPorCidade, oQueFaltaNoContato, TELEFONE_DA_VIGILANCIA } from './contatos-por-cidade';
+import { limiteDoVale } from './regra-do-vale';
 import { TIPOS_COM_REGRA, enderecoDaNorma, fraseDoHistorico, temRegra } from './vencimento-regras.service';
 import { ehReservada } from '../vencimentos/vencimentos.regras';
 
@@ -224,6 +225,13 @@ describe('regras por cidade — o que o console aceita', () => {
     expect(enderecoDaNorma(null)).toBeNull();
     for (const ruim of ['http://exemplo.gov.br', 'exemplo.gov.br/norma', 'javascript:alert(1)', 'https://', 'https://localhost/x', 'https://127.0.0.1/x', 'https://a:b@exemplo.gov.br/', 'ftp://exemplo.gov.br'])
       expect(() => enderecoDaNorma(ruim)).toThrow();
+  });
+
+  it('o limite do vale sai da frase, e só da frase de forma fixa', () => {
+    expect(limiteDoVale('Taxa de até 3,6% e repasse em até 15 dias corridos')).toEqual({ tetoCentesimos: 360, prazoDias: 15 });
+    expect(limiteDoVale('Taxa de até 3% e repasse em até 9 dias corridos')).toEqual({ tetoCentesimos: 300, prazoDias: 9 });
+    expect(limiteDoVale('Taxa de até  2,75% e repasse em até 10 dias corridos')).toEqual({ tetoCentesimos: 275, prazoDias: 10 });
+    for (const ruim of ['Taxa de até 0% e repasse em até 15 dias corridos', 'Taxa de até 3,6% e repasse em até 15 dias', '3,6% em 15 dias', '', null]) expect(limiteDoVale(ruim)).toBeNull();
   });
 
   it('o histórico diz o que mudou, com o antes e o depois', () => {

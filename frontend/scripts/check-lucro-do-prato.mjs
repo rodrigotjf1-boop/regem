@@ -73,7 +73,7 @@ const BASES = [
 ];
 
 try {
-  const gravar = (nome, texto) => writeFileSync(join(tmp, `${nome}.mjs`), emJs(texto).replace(/from '\.\/(conciliacao|lucro-do-prato)'/g, "from './$1.mjs'").replace(/from '\.\/api'/, "from './api-de-mentira.mjs'"));
+  const gravar = (nome, texto) => writeFileSync(join(tmp, `${nome}.mjs`), emJs(texto).replace(/from '\.\/(conciliacao|gorjeta|lucro-do-prato)'/g, "from './$1.mjs'").replace(/from '\.\/api'/, "from './api-de-mentira.mjs'"));
   const abrir = (nome) => import(pathToFileURL(join(tmp, `${nome}.mjs`)).href);
 
   // ── 1. a conta é a da calculadora de preço ──
@@ -122,7 +122,7 @@ export const responder = { com: () => ({}) };
 const chamar = (metodo) => (caminho, corpo) => { chamadas.push({ metodo, caminho, corpo }); return Promise.resolve().then(() => responder.com(caminho)); };
 export const api = { get: chamar('GET'), post: chamar('POST'), put: chamar('PUT') };`,
   );
-  for (const nome of ['conciliacao', 'lucro-do-prato', 'api-lucro']) gravar(nome, ler(join(lib, `${nome}.ts`)));
+  for (const nome of ['conciliacao', 'gorjeta', 'lucro-do-prato', 'api-lucro']) gravar(nome, ler(join(lib, `${nome}.ts`)));
   const l = await abrir('lucro-do-prato');
   const { apiLucro, lerLucroDisponivel } = await abrir('api-lucro');
   const { ApiError, chamadas, responder } = await abrir('api-de-mentira');
@@ -148,7 +148,14 @@ export const api = { get: chamar('GET'), post: chamar('POST'), put: chamar('PUT'
   });
 
   await dosDoisLados('as escolhas dos ajustes, a frase de vários e quem vê são os da porta', async () => {
-    assert.deepEqual([...l.LIMITES_DO_CUSTO], listaDe(join(porta, 'dto', 'lucro.dto.ts'), 'LIMITES_DO_CUSTO'));
+    for (const lista of ['LIMITES_DO_CUSTO', 'CONSUMO_ACIMA']) assert.deepEqual([...l[lista]], listaDe(join(porta, 'dto', 'lucro.dto.ts'), lista), lista);
+    assert.equal(/RECLAMAR_DESDE = (\[[^\]]+\])/.exec(ler(join(porta, 'dto', 'lucro.dto.ts')))[1], `[${l.RECLAMAR_DESDE.map((c) => (c ? `${c / 1000}_000` : '0')).join(', ')}]`);
+    // Cada campo que a porta lê existe na tela, e a escolha de uma lista volta como número.
+    const daTela = tiposDe(join(lib, 'lucro-do-prato.ts'));
+    assert.deepEqual(camposDe(daTela, 'AjustesDoLucro').map((f) => f.slice(1)), dtosDe(join(porta, 'dto', 'lucro.dto.ts'))('AjustesDoLucroDto'));
+    assert.deepEqual(l.corpoDosAjustes({ limiteCusto: '10', reclamarDesde: '0', consumoAcima: '30', aguaSemanal: true, inflacao: 'pais' }, ['limiteCusto', 'reclamarDesde', 'consumoAcima', 'aguaSemanal', 'inflacao']), {
+      limiteCusto: 10, reclamarDesde: 0, consumoAcima: 30, aguaSemanal: true, inflacao: 'pais',
+    });
     const { fraseDe } = await import(`data:text/javascript,${encodeURIComponent(emJs(/export const fraseDe = [^\n]+/.exec(ler(join(porta, 'mudanca-de-preco.ts')))[0]))}`);
     for (const [verbo, n] of [['mudar', 1], ['mudar', 6], ['voltar', 14]]) assert.equal(l.fraseDe(verbo, n), fraseDe(verbo, n));
     // A mesma régua de quem escreveu: maiúscula e espaço a mais não contam.

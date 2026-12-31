@@ -1,8 +1,9 @@
-// O "ENVIAR 4" DIGITADO TEM TRÊS DONOS: o pedido de exame à clínica (SS4), o pedido de orçamento da manutenção (M4) e as compras (F5); os dois últimos
-// numeram na mesma fila. Aqui, a quem a entrada pergunta primeiro e o que acontece com a frase que não é de nenhum; o que cada um responde está nas
-// provas deles (a da clínica, em `mister-enviar-saude.spec.ts`).
+// O "ENVIAR 4" DIGITADO TEM QUATRO DONOS: o pedido de exame à clínica (SS4), a pergunta à operadora do vale (LP5), o pedido de orçamento da manutenção
+// (M4) e as compras (F5); os três últimos numeram na mesma fila. Aqui, a quem a entrada pergunta primeiro e o que acontece com a frase que não é de
+// nenhum; o que cada um responde está nas provas deles (a da clínica, em `mister-enviar-saude.spec.ts`; a da operadora, em `mister-lucro-pg.spec.ts`).
 import { Logger } from '@nestjs/common';
 import { MisterEntradaService } from './mister-entrada.service';
+import { MisterLucroService } from './mister-lucro.service';
 import { MisterOrcamentosService } from './mister-orcamentos.service';
 
 type Entrada = Pick<MisterEntradaService, 'registrarEnviar'> & { enviou(texto: string, quem: unknown): Promise<boolean> };
@@ -33,16 +34,18 @@ describe('o "enviar" digitado, entre a manutenção e as compras', () => {
     }
   });
 
-  it('com as três áreas, a saúde é a primeira: a frase que não é da clínica passa à manutenção e às compras', async () => {
+  it('com as quatro áreas, a saúde é a primeira: a frase que não é da clínica passa à operadora do vale, à manutenção e às compras', async () => {
     const casos: Array<[quem: string | null, perguntou: string[]]> = [
       ['saúde', ['saúde']],
-      ['manutenção', ['saúde', 'manutenção']],
-      ['compras', ['saúde', 'manutenção', 'compras']],
-      [null, ['saúde', 'manutenção', 'compras']],
+      ['lucro', ['saúde', 'lucro']],
+      ['manutenção', ['saúde', 'lucro', 'manutenção']],
+      ['compras', ['saúde', 'lucro', 'manutenção', 'compras']],
+      [null, ['saúde', 'lucro', 'manutenção', 'compras']],
     ];
     for (const [dono, quais] of casos) {
       const e = nova();
       const perguntou = com(e, dono === 'manutenção', dono === 'compras');
+      e.registrarEnviar('lucro', async () => (perguntou.push('lucro'), dono === 'lucro'));
       e.registrarEnviar('saude', async () => (perguntou.push('saúde'), dono === 'saúde'));
       expect([dono, await e.enviou('enviar 9', QUEM), perguntou]).toEqual([dono, dono !== null, quais]);
     }
@@ -55,6 +58,17 @@ describe('o "enviar" digitado, entre a manutenção e as compras', () => {
     const orcamentos: MisterOrcamentosService = new (MisterOrcamentosService as any)(undefined, porta, porta, undefined, undefined, undefined, e);
     const enviar = jest.spyOn(orcamentos, 'enviar').mockResolvedValue(true);
     orcamentos.onModuleInit();
+    expect([await e.enviou('enviar 9', QUEM), perguntou]).toEqual([true, []]);
+    expect(enviar).toHaveBeenCalledWith('enviar 9', QUEM);
+  });
+
+  it('a pergunta à operadora do vale chega à entrada como o lucro, antes da manutenção e das compras', async () => {
+    const e = nova();
+    const perguntou = com(e, true, true);
+    const porta = { registrarLucro: () => undefined, registrarAndamento: () => undefined, registrarPergunta: () => undefined };
+    const lucro: MisterLucroService = new (MisterLucroService as any)(undefined, porta, porta, undefined, undefined, undefined, e);
+    const enviar = jest.spyOn(lucro, 'enviar').mockResolvedValue(true);
+    lucro.onModuleInit();
     expect([await e.enviou('enviar 9', QUEM), perguntou]).toEqual([true, []]);
     expect(enviar).toHaveBeenCalledWith('enviar 9', QUEM);
   });

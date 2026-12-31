@@ -315,6 +315,9 @@ describe('Mister — o que o modelo recebe', () => {
       'pedir_orcamento_da_manutencao',
       // Pacote do contador, fase P5 (30/12): só vai à IA com `PACOTE_DO_CONTADOR=1`.
       'pacote_do_contador',
+      // Lucro de cada prato, taxas e contas de consumo, fase LP5 (31/12): só vão à IA com `LUCRO_DO_PRATO=1`.
+      'lucro_e_taxas',
+      'pergunta_a_operadora',
       // A loja certa em todos os aplicativos, fase AP5 (30/12): só vai à IA com `LOJAS_NOS_APLICATIVOS=1`.
       'aplicativos_da_loja',
       // PV2a: o quadro das áreas (como a tela, sem chave de ambiente).

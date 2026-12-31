@@ -125,8 +125,8 @@ const AUTO: PapelNaConversa = {
   },
 };
 
-/** O consumo de luz por mês de referência: novembro deste ano ficou 19% acima, por dia, do de 2025. */
-const CONSUMO: readonly (ConsumoDoMes & { papelId: string | null })[] = (
+/** O consumo de luz por mês de referência: novembro deste ano ficou 19% acima, por dia, do de 2025. As contas de consumo contam o mesmo. */
+export const CONSUMO_DE_LUZ: readonly (ConsumoDoMes & { papelId: string | null })[] = (
   [
     ['2025-11', 30, 4212, 4310.27],
     ['2025-12', 31, 4527, 4633.15],
@@ -145,15 +145,15 @@ const CONSUMO: readonly (ConsumoDoMes & { papelId: string | null })[] = (
 ).map(([mes, dias, consumo, valor]) => ({ tipo: 'luz', mes: `${mes}-01`, dias, de: null, ate: null, consumo, medida: 'kwh', valor, papelId: null }));
 
 function serieDaLuz(verValores: boolean): SerieDeConsumo {
-  const agora = CONSUMO[CONSUMO.length - 1];
-  const antes = baseDoConsumo(agora, CONSUMO);
+  const agora = CONSUMO_DE_LUZ[CONSUMO_DE_LUZ.length - 1];
+  const antes = baseDoConsumo(agora, CONSUMO_DE_LUZ);
   const mudou = mudancaPorDia(agora, antes);
   return {
     unidadeId: LOJAS[0].id,
     loja: LOJA,
     tipo: 'luz',
     nome: NOME_DO_CONSUMO.luz,
-    meses: mesesDoConsumo(CONSUMO, CONSUMO, verValores),
+    meses: mesesDoConsumo(CONSUMO_DE_LUZ, CONSUMO_DE_LUZ, verValores),
     frase: fraseDoConsumo(agora, antes, mudou, verValores ? A_VENDA : null),
     acimaDoNormal: acimaDoNormal(mudou, AJUSTES_PADRAO.consumoAcima),
   };

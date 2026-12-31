@@ -147,6 +147,7 @@ import { contaDoFiscal } from './mister-fiscal-nao-fica';
 import { MisterFiscalizacaoService } from './mister-fiscalizacao.service';
 import { BOTOES_DO_PACOTE, ehAcaoDoPacote, perguntaDoPacote, TEXTOS_DO_PACOTE_NO_MISTER, type ParametrosDoPacote } from './mister-acoes-pacote';
 import { MisterPacoteService, recusaDoPacote } from './mister-pacote.service';
+import { chaveDaMudanca, fraseDaVoltaDoPreco, gravacoesDoPreco, servicoDoPreco } from './mister-lucro-preco';
 import { BOTOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, perguntaDosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER, type ParametrosDosAplicativos } from './mister-acoes-aplicativos';
 import { MisterAplicativosService, recusaDosAplicativos } from './mister-aplicativos.service';
 import { ehAcaoDaCozinha, perguntaDaCozinha, SO_DE_QUEM_MEDIU, TEXTOS_DA_COZINHA_NO_MISTER, type ParametrosDaCozinha } from './mister-acoes-cozinha';
@@ -2501,11 +2502,14 @@ export class MisterAcoesService implements OnModuleInit {
    * Lote 8: o preço pelo `ProdutoService.precosDosCanais` — as regras da Gestão do catálogo (a mesma conferência de cada valor e
    * de cada canal, a auditoria do "de → para", o gatilho que põe o app na fila) com todos os canais numa gravação só, tudo ou nada
    * (3ª revisão de 22/12/2026, achados 3 e 4). O desfecho sai do que ficou gravado, canal a canal.
+   * Lucro de cada prato (LP5): com `LUCRO_DO_PRATO` ligada, o presidente grava pela porta da tela dele, com as mesmas regras, e o
+   * preço também volta por 30 dias.
    */
   private async aplicarPreco(
-    p: { tenantId: string },
+    p: { id: string; tenantId: string; respondidaEm?: unknown },
     a: { produto: string; canais: CanalDoPreco[]; precoNovo: number; precos?: { canal: CanalDoPreco; precoNovo: number }[]; produtoId?: string; mudanca?: MudancaDePreco },
     ator: { id: string; perfil: string },
+    user: AuthUser,
   ): Promise<{ feita: boolean; texto: string }> {
     if (!this.produtos || !a.produtoId) return { feita: false, texto: 'o cadastro dos produtos não está disponível agora. Nada foi feito.' };
     const nome = a.mudanca?.nome ?? a.produto;
@@ -2547,8 +2551,12 @@ export class MisterAcoesService implements OnModuleInit {
     // Achados 3 e 4 da 3ª revisão (V118, V74): todos os pares numa gravação só, tudo ou nada, com o par balcão × cardápio conferido
     // no ESTADO FINAL pela regra da tela — nunca um canal por vez (o balcão ficava gravado com o cardápio recusado, e o par válido
     // era recusado pelo estado do meio).
+    const comVolta = ator.perfil === 'presidente' ? gravacoesDoPreco(produtoId, gravados, agora) : [];
+    const doLucro = comVolta.length ? servicoDoPreco(this.moduleRef) : null;
+    let voltaAte: string | null = null;
     try {
-      await this.produtos.precosDosCanais(p.tenantId, produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
+      if (doLucro) ({ voltaAte } = await doLucro.pelaConversa(user, chaveDaMudanca(p.id, p.respondidaEm), comVolta));
+      else await this.produtos.precosDosCanais(p.tenantId, produtoId, gravados.map(({ canal, para }) => ({ canal, valor: para })), ator);
     } catch (err: any) {
       // 4ª revisão de 22/12/2026, achado 2 (V142): só a RECUSA do serviço (a `HttpException` que ele lança antes do `update` — a
       // regra da promoção, o canal desligado, o valor, o produto que sumiu) prova que nada foi gravado: a transação voltou, e a
@@ -2574,7 +2582,8 @@ export class MisterAcoesService implements OnModuleInit {
     // A confirmação diz onde o preço ficou, pelo que ficou GRAVADO: com o cardápio digital em branco, ele seguiu o balcão; com
     // um preço por canal, os dois — cada um com o seu (achado 4).
     const temApp = a.canais.some((c) => c === 'ifood' || c === '99food');
-    if (certos.length === a.canais.length) return { feita: true, texto: TEXTOS_DAS_ACOES.precoFeito(nome, '', precosEOnde(pares, emBranco(l.precoCardapio)), temApp) };
+    if (certos.length === a.canais.length)
+      return { feita: true, texto: `${TEXTOS_DAS_ACOES.precoFeito(nome, '', precosEOnde(pares, emBranco(l.precoCardapio)), temApp)}${voltaAte ? fraseDaVoltaDoPreco(voltaAte) : ''}` };
     if (!certos.length) return { feita: false, texto: TEXTOS_DAS_ACOES.precoNaoMudou(nome, null) };
     // Gravou, e a releitura não bate em todos (alguém mexeu logo depois): o que está gravado agora, canal a canal.
     return {
@@ -2955,7 +2964,7 @@ export class MisterAcoesService implements OnModuleInit {
    * pergunta) e confere o efeito pelo estado que ficou. Devolve o desfecho; quem grava "feita"/"não deu" e avisa a pessoa é
    * o serviço das propostas.
    */
-  async executar(p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null }): Promise<{ feita: boolean; texto: string; mais?: MaisDoFeito; esperar?: boolean }> {
+  async executar(p: { id: string; tenantId: string; unidadeId: string | null; procedimento: string; parametros: any; autorizadaPor: string | null; respondidaEm?: unknown }): Promise<{ feita: boolean; texto: string; mais?: MaisDoFeito; esperar?: boolean }> {
     if (!ehAcaoDoMister(p.procedimento)) return { feita: false, texto: 'essa ação não existe mais. Nada foi feito.' };
     const quem = p.autorizadaPor;
     if (!quem || quem !== String(p.parametros?.colaboradorId ?? '')) return { feita: false, texto: 'a ação só vale com o "Autorizar" de quem pediu. Nada foi feito.' };
@@ -2991,7 +3000,7 @@ export class MisterAcoesService implements OnModuleInit {
       });
     }
     if (parametros.acao === 'movimentar_estoque') return this.lancarEstoque(p, parametros as any, user);
-    if (parametros.acao === 'mudar_preco') return this.aplicarPreco(p, parametros as any, { id: quem, perfil: e.nivel });
+    if (parametros.acao === 'mudar_preco') return this.aplicarPreco(p, parametros as any, { id: quem, perfil: e.nivel }, user);
     if (parametros.acao === 'mudar_horario') return this.aplicarHorario(p, parametros as any, { id: quem, perfil: e.nivel });
     if (parametros.acao === 'pagar_conta') return this.aplicarBaixa(p, parametros as any, e, quem);
     if (ehDadoInformado(parametros.acao)) return this.guardarDado(p, parametros as any, e.nivel, quem);

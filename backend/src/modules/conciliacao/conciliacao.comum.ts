@@ -1,7 +1,6 @@
 import { ConflictException, ForbiddenException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
 import type { AuthUser } from '../../auth/auth-user';
 import type { DrizzleDB } from '../../db/drizzle.module';
-import type { Executor } from './conciliacao.fontes';
 import type { Loja } from './conciliacao.montagem';
 import { conciliacaoDisponivel } from './conciliacao.regras';
 
@@ -69,4 +68,4 @@ const semLoja = () => proibido('O seu acesso não está ligado a uma loja. Peça
 
 /** Várias consultas, um retrato: a conta do mês nunca mistura o extrato de antes com o de depois de uma importação. */
 export const RETRATO = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
-export const noRetrato = <T>(db: DrizzleDB, ler: (ex: Executor) => Promise<T>): Promise<T> => db.transaction((tx) => ler(tx), RETRATO);
+export const noRetrato = <T>(db: DrizzleDB, ler: (ex: Pick<DrizzleDB, 'execute'>) => Promise<T>): Promise<T> => db.transaction((tx) => ler(tx), RETRATO);

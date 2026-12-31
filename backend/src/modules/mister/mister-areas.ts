@@ -151,6 +151,10 @@ const DO_AVISO: Record<string, Area> = {
   compra_atraso: 'Compras',
   // Lucro de cada prato (LP-7): o prato que a nota apertou pede preço novo.
   prato_custo: 'Vendas e cardápio',
+  // As taxas, o vale e as contas de consumo (LP5). As fotos do relógio são da loja: quem as faz é a gerência.
+  taxa_a_mais: 'Custos e taxas',
+  consumo_subiu: 'Custos e taxas',
+  relogio_agua: 'Manutenção',
   // Uma voz só (PV2c): os casos da Central de Atendimento.
   caso_decisao: 'Delivery e aplicativos',
   caso_sem_dono: 'Delivery e aplicativos',
@@ -240,6 +244,8 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   marcar_exame_na_clinica: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.
   mandar_ao_fornecedor: 'Compras',
+  // A pergunta sobre o vale (LP5), que a pessoa também confere antes.
+  mandar_pergunta_a_operadora: 'Custos e taxas',
   // Segurança dos alimentos (S5).
   anotar_medida: 'Segurança dos alimentos',
   comida_da_medida: 'Segurança dos alimentos',

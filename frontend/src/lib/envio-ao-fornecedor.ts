@@ -4,6 +4,7 @@
 // toque leva sempre a mesma `tentativa`, e quem não sabe se foi pergunta de novo em vez de mandar outra. O `npm run check:compras-prontas`
 // compara com a porta.
 import type { AvisoDoPlastico, MarcaDoItem } from './compras-prontas';
+import type { PinDaPagina } from './mister-link';
 
 // ─── O que a porta devolve ───────────────────────────────────────────────────
 
@@ -166,14 +167,26 @@ export function escritosQueValem(escritos: Readonly<Record<string, string>>, ant
 /** Troca, na lista, o envio que mudou. */
 export const comOEnvio = (envios: readonly EnvioNaTela[], novo: EnvioNaTela): EnvioNaTela[] => envios.map((e) => (e.id === novo.id ? novo : e));
 
-/** O que se manda, como a tela o abriu: os dois recados ao fornecedor (a licença e a outra hora) são o mesmo tipo na porta. */
-export type OQueSeManda = PreviaDoEnvio['tipo'] | 'hora';
+/**
+ * O que se manda, como a tela o abriu: os dois recados ao fornecedor (a licença e a outra hora) são o mesmo tipo na porta, e o `vale` é a
+ * pergunta à operadora, que sai pela porta do lucro de cada prato.
+ */
+export type OQueSeManda = PreviaDoEnvio['tipo'] | 'hora' | 'vale';
+/** Quem prepara, manda e guarda no que deu. O passo a passo é o mesmo em todas as portas. */
+export type PortaDoEnvio = {
+  pin: () => Promise<PinDaPagina>;
+  previa: (itens: readonly QuemVai[]) => Promise<PreviaDoEnvio>;
+  mandar: (corpo: CorpoDoEnvio) => Promise<Mandado>;
+  /** A pessoa conferiu com quem recebe se a mensagem chegou. */
+  resolver: (envioId: string, recebeu: boolean) => Promise<{ envios: EnvioNaTela[]; avisos: string[] }>;
+};
 const DEPOIS_DE_MANDADO: Readonly<Record<OQueSeManda, string>> = {
   pedido: 'Acompanhe a resposta em Estoque › Pedidos.',
   cotacao: 'Acompanhe as respostas na cotação.',
   cobranca: 'Quando ele responder, a resposta aparece na diferença.',
   licenca: 'Quando a licença chegar, guarde a foto dela no cadastro dele.',
   hora: 'Se ele aceitar, a hora do cadastro só muda com você.',
+  vale: 'Quando a operadora responder, diga no vale dela, em Taxas do mês, se resolveu.',
 };
 /** O recado de quando tudo foi: o fecho do diálogo, e onde a resposta aparece. */
 export function recadoDeMandado(tipo: OQueSeManda, envios: readonly Pick<EnvioNaTela, 'para'>[]): string {

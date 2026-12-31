@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { distApi } from '@/lib/api';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { CAMPO, CARTAO, NEUTRO, PRIMARIO, mensagemDe } from './vigia-codigo/comum';
-import { type FiltroDaRegra, type PainelDasRegras, type RegraAberta, type RegraNoConsole, SITUACOES, SeloDaRegra, dataBr, folgaNaLista } from './regras-por-cidade/comum';
+import { type FiltroDaRegra, type PainelDasRegras, type RegraAberta, type RegraNoConsole, SITUACOES, SeloDaRegra, dataBr, folgaNaLista, quemEspera } from './regras-por-cidade/comum';
 import { GavetaDaRegra } from './regras-por-cidade/gaveta-da-regra';
 import { GavetaDeEditarRegra } from './regras-por-cidade/gaveta-de-editar';
 
@@ -66,6 +66,7 @@ export function RegrasPorCidadeNoConsole({ aoContar }: { aoContar?: (conferirDeN
         </h2>
         <p className="mt-1 max-w-3xl text-xs text-slate-300">
           O prazo e a norma de cada papel da loja, por lugar: a da cidade vence a do estado, e a do estado vence a do Brasil. Regra sem conferência há mais de 180 dias vai para &quot;Conferir de novo&quot; e continua valendo por mais 30. Depois disso ela sai do cálculo, e a loja passa a usar só a data do papel.
+          {itens.some((r) => r.doDia) && ' O limite do vale é diferente: a leitura vale só no dia, e quem pede é a loja que vai escrever à operadora.'}
         </p>
       </div>
 
@@ -162,6 +163,7 @@ export function RegrasPorCidadeNoConsole({ aoContar }: { aoContar?: (conferirDeN
                 <tr key={r.id} className="border-b border-slate-800/70 align-top">
                   <th scope="row" className="break-words py-2.5 pr-3 text-left font-semibold text-slate-100">
                     {r.papel}
+                    {quemEspera(r) && <span className="mt-0.5 block text-xs text-amber-100">{quemEspera(r)}</span>}
                   </th>
                   <td className="break-words px-3 py-2.5 text-slate-200">{r.onde}</td>
                   <td className="break-words px-3 py-2.5 text-slate-200">{r.prazo}</td>
@@ -186,6 +188,7 @@ export function RegrasPorCidadeNoConsole({ aoContar }: { aoContar?: (conferirDeN
                   <p className="min-w-0 break-words text-sm font-semibold text-slate-100">{r.papel}</p>
                   <SeloDaRegra r={r} />
                 </div>
+                {quemEspera(r) && <p className="break-words text-xs font-semibold text-amber-100">{quemEspera(r)}</p>}
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
                   <dt className="text-xs leading-5 text-slate-400">Onde vale</dt>
                   <dd className="break-words text-slate-200">{r.onde}</dd>

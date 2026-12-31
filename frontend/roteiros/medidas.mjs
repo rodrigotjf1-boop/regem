@@ -119,7 +119,8 @@ export const valoresPartidos = (page, sel) =>
       while (w.nextNode()) {
         const t = w.currentNode;
         if (!t.parentElement?.getClientRects().length || t.parentElement.closest('.sr-only, option, select')) continue;
-        for (const m of t.textContent.matchAll(/[-−+]?\s?R\$\s*[\d.]+,\d\d/g)) {
+        // O espaço de antes só conta com o sinal: no `pre-wrap`, o do fim da linha tem largura, e o valor inteiro na linha de baixo parecia partido.
+        for (const m of t.textContent.matchAll(/(?:[-−+]\s?)?R\$\s*[\d.]+,\d\d/g)) {
           const r = document.createRange();
           r.setStart(t, m.index);
           r.setEnd(t, m.index + m[0].length);

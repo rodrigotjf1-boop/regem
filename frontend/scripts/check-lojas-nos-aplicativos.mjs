@@ -34,7 +34,7 @@ const linha = (o = {}) => ({
 
 try {
   const gravar = (nome, texto) =>
-    writeFileSync(join(tmp, `${nome}.mjs`), emJs(texto).replace(/from '\.\/(lojas-nos-aplicativos|api-lucro|lucro-do-prato|conciliacao)'/g, "from './$1.mjs'").replace(/from '\.\/api'/g, "from './api-de-mentira.mjs'"));
+    writeFileSync(join(tmp, `${nome}.mjs`), emJs(texto).replace(/from '\.\/(lojas-nos-aplicativos|api-lucro|lucro-do-prato|conciliacao|gorjeta)'/g, "from './$1.mjs'").replace(/from '\.\/api'/g, "from './api-de-mentira.mjs'"));
   const abrir = (nome) => import(pathToFileURL(join(tmp, `${nome}.mjs`)).href);
   writeFileSync(
     join(tmp, 'api-de-mentira.mjs'),
@@ -44,7 +44,7 @@ export const responder = { com: () => ({}) };
 const chamar = (metodo) => (caminho, corpo) => { chamadas.push({ metodo, caminho, corpo }); return Promise.resolve().then(() => responder.com(caminho)); };
 export const api = { get: chamar('GET'), post: chamar('POST'), put: chamar('PUT') };`,
   );
-  for (const nome of ['conciliacao', 'lucro-do-prato', 'api-lucro', 'lojas-nos-aplicativos', 'api-aplicativos']) gravar(nome, ler(join(lib, `${nome}.ts`)));
+  for (const nome of ['conciliacao', 'gorjeta', 'lucro-do-prato', 'api-lucro', 'lojas-nos-aplicativos', 'api-aplicativos']) gravar(nome, ler(join(lib, `${nome}.ts`)));
   const l = await abrir('lojas-nos-aplicativos');
   const { apiAplicativos } = await abrir('api-aplicativos');
   const { ApiError, chamadas, responder } = await abrir('api-de-mentira');

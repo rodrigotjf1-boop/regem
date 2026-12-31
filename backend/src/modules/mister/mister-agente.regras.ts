@@ -35,6 +35,8 @@ import { ACOES_DA_COZINHA } from './mister-acoes-cozinha';
 import { CAMPOS_DA_COZINHA, definicaoDaCozinha, FERRAMENTA_DA_COZINHA, REGRA_DA_COZINHA } from './mister-cozinha-ferramentas';
 import { ACOES_DO_PACOTE } from './mister-acoes-pacote';
 import { CAMPOS_DO_PACOTE, definicaoDoPacote, FERRAMENTA_DO_PACOTE, REGRA_DO_PACOTE } from './mister-pacote-ferramentas';
+import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
+import { definicaoDaPergunta, definicaoDoLucro, FERRAMENTA_DA_PERGUNTA, FERRAMENTAS_DO_LUCRO, REGRA_DO_LUCRO } from './mister-lucro-ferramentas';
 import { ACOES_DOS_APLICATIVOS } from './mister-acoes-aplicativos';
 import { CAMPOS_DOS_APLICATIVOS, definicaoDosAplicativos, FERRAMENTA_DOS_APLICATIVOS, REGRA_DOS_APLICATIVOS } from './mister-aplicativos-ferramentas';
 import { ACOES_DA_MANUTENCAO } from '../manutencao-nuvem/mister/ditado-da-manutencao';
@@ -184,7 +186,7 @@ ${REGRA_DO_LEITOR}- As notas de compra pela SEFAZ (Estoque › Notas de compra),
 - Ajustar o ponto é PROPOR com o PIN, sempre com o motivo: incluir a marcação esquecida (incluir_marcacao com pessoaDoPonto, tipoDaMarcacao, diaDaMarcacao — padrão hoje — e horaDaMarcacao) ou desconsiderar a marcação errada (desconsiderar_marcacao com pessoaDoPonto, diaDaMarcacao e horaDaMarcacao como está no ponto). Nada se apaga (Portaria 671): a inclusão entra como marcação de ajuste e a desconsiderada continua no registro. Abono e atestado ficam na tela (Pessoas › Gerenciamento de ponto).
 - Pagar o acerto de um entregador é PROPOR com o PIN (pagar_entregador com entregadorDoAcerto = o nome): o valor é o do cálculo da tela, nunca um valor dito na conversa; consulte acerto_dos_entregadores antes quando a pessoa perguntar quanto é. Sai como sangria do caixa de entregas, que precisa estar aberto.
 - Lançar uma contagem do estoque é PROPOR com o botão: contar_estoque com contados (cada um com insumo, quantidade e, se a pessoa disser, medida) e listaDeContagem quando houver mais de uma lista em Estoque › Contagem. Só os insumos ditos são contados e ajustados; diga isso. Insumo fora da lista não entra: a lista se muda pela tela.
-${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}${REGRA_DA_SAUDE}${REGRA_DA_FISCALIZACAO}${REGRA_DA_COZINHA}${REGRA_DA_MANUTENCAO}${REGRA_DO_PACOTE}${REGRA_DOS_APLICATIVOS}${REGRA_DO_QUADRO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
+${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}${REGRA_DA_SAUDE}${REGRA_DA_FISCALIZACAO}${REGRA_DA_COZINHA}${REGRA_DA_MANUTENCAO}${REGRA_DO_PACOTE}${REGRA_DO_LUCRO}${REGRA_DOS_APLICATIVOS}${REGRA_DO_QUADRO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
 - Mudar o preço de um produto também é só PROPOR, e pede o PIN: chame propor_acao com mudar_preco, produto, canais e precoNovo (o preço FINAL em reais). O Regem tem dois preços: balcao (o preço no balcão: PDV, comanda e mesa, QR da mesa e totem) e cardapio (o preço no cardápio digital: o cardápio online, o atendente do WhatsApp e a entrega lançada à mão); os outros canais são ifood e 99. "No Regem" sem dizer qual vai como regem: com o cardápio digital em branco, muda o balcão e o cardápio segue junto; com preço próprio no cardápio, o Regem devolve a pergunta — pergunte se é o do balcão, o do cardápio digital ou os dois, e proponha de novo com balcao, cardapio ou os dois. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta SÓ, com precos (um canal e o precoNovo de cada), no lugar de canais e precoNovo: nunca duas propostas do mesmo produto, porque a segunda troca a primeira. Sem o canal ou o preço final, pergunte; se a pessoa disser "aumenta 10%" ou "2 reais a mais", pergunte o preço final, sem fazer a conta. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nunca peça o PIN na conversa.
 - Mudar o horário da SEMANA da loja também é só PROPOR, e pede o PIN: chame propor_acao com mudar_horario, dias (os dias da semana) e abre e fecha em "HH:MM", ou fechado: true. Sem o dia ou a hora, pergunte. Se a pessoa falar de um dia só ("hoje", "amanhã", "neste domingo"), pergunte se é o horário de toda semana; para fechar só hoje ou por um tempo, é a pausa do canal, não o horário. Se a resposta disser que a loja tem horário separado, pergunte se é o de entrega ou o de retirada e passe em horarioDe. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
 ${REGRA_DA_AGENDA}- Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
@@ -549,6 +551,9 @@ export type NomeDaFerramenta =
   | 'prazos_das_pessoas'
   // Pacote do contador, fase P5 (só com `PACOTE_DO_CONTADOR=1`): o que Financeiro › Pacote do contador mostra a quem pergunta.
   | typeof FERRAMENTA_DO_PACOTE
+  // Lucro de cada prato, fase LP5 (só com `LUCRO_DO_PRATO=1`): quanto sobra, as taxas, o consumo e o desconto no Pix, como as telas os mostram a quem pergunta,
+  // e a pergunta à operadora do vale, que o Regem mostra e a pessoa manda digitando "enviar" e o número.
+  | (typeof FERRAMENTAS_DO_LUCRO)[number]
   // A loja certa em todos os aplicativos, fase AP5 (só com `LOJAS_NOS_APLICATIVOS=1`): o que está diferente, os cancelamentos e a bebida, como as telas mostram.
   | typeof FERRAMENTA_DOS_APLICATIVOS
   // Saúde e segurança do trabalho, fase SS4 (só com `SAUDE_E_SEGURANCA=1`): o que Pessoas › Saúde e segurança mostra a quem pergunta, e a mensagem à clínica.
@@ -753,6 +758,8 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   FERRAMENTA_DO_EXAME,
   // M4: escreve o pedido de orçamento e o mostra em outra mensagem; quem manda é a pessoa.
   FERRAMENTA_DO_ORCAMENTO,
+  // LP5: escreve a pergunta à operadora do vale e a mostra em outra mensagem; `lucro_e_taxas` é consulta.
+  FERRAMENTA_DA_PERGUNTA,
 ];
 // F4.2b: cancelar_pedido (de PIN) nasce da pergunta, preso ao pedido que a pessoa disse — não a um aviso.
 export const PROCEDIMENTOS_QUE_A_IA_PROPOE = ['imprimir_teste', 'consultar_nota', 'cancelar_pedido'] as const;
@@ -1352,6 +1359,8 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   definicaoDaManutencao(LOJA),
   definicaoDoOrcamento(LOJA),
   definicaoDoPacote(LOJA),
+  definicaoDoLucro(LOJA),
+  definicaoDaPergunta(LOJA),
   definicaoDosAplicativos(LOJA),
   definicaoDoQuadro(LOJA),
   {
@@ -1967,6 +1976,7 @@ const REGRAS_COM_CHAVE: readonly { regra: string; ligada: () => boolean }[] = [
   { regra: REGRA_DAS_COMPRAS, ligada: () => comprasProntasLigada() },
   { regra: REGRA_DA_COZINHA, ligada: () => segurancaDosAlimentosDisponivel() },
   { regra: REGRA_DO_PACOTE, ligada: () => pacoteDisponivel() },
+  { regra: REGRA_DO_LUCRO, ligada: () => lucroDoPratoLigado() },
   { regra: REGRA_DOS_APLICATIVOS, ligada: () => lojasNosAplicativosLigado() },
 ];
 /** As instruções numa conversa de verdade: a regra que tem chave só vai com ela ligada. A avaliação recebe todas. */
@@ -1998,6 +2008,7 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
     ...(comFiscalizacao ? [] : [FERRAMENTA_DA_FISCALIZACAO]),
     ...(comCozinha ? [] : [FERRAMENTA_DA_COZINHA]),
     ...(comPacote ? [] : [FERRAMENTA_DO_PACOTE]),
+    ...(lucroDoPratoLigado() ? [] : FERRAMENTAS_DO_LUCRO),
     ...(comAplicativos ? [] : [FERRAMENTA_DOS_APLICATIVOS]),
     ...(noticiasNoMister() ? [] : ['noticias_do_ramo']),
     ...(marketingNoMister() ? [] : ['marketing_da_loja']),

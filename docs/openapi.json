@@ -40169,6 +40169,444 @@
         ]
       }
     },
+    "/api/v1/lucro-do-prato/taxas": {
+      "get": {
+        "operationId": "TaxasController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/prova": {
+      "get": {
+        "operationId": "TaxasController_prova",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/pin": {
+      "get": {
+        "operationId": "TaxasController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/previa": {
+      "post": {
+        "operationId": "TaxasController_previa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/enviar": {
+      "post": {
+        "operationId": "TaxasController_enviar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/resolver": {
+      "post": {
+        "operationId": "TaxasController_resolver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/por-fora": {
+      "post": {
+        "operationId": "TaxasController_porFora",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/taxas/perguntas/{id}/desfecho": {
+      "post": {
+        "operationId": "TaxasController_desfecho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Taxas"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/disponivel": {
+      "get": {
+        "operationId": "ConsumoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo": {
+      "get": {
+        "operationId": "ConsumoController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/iluminacao": {
+      "post": {
+        "operationId": "ConsumoController_iluminacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/internet": {
+      "post": {
+        "operationId": "ConsumoController_internet",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio": {
+      "post": {
+        "operationId": "ConsumoController_pedir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/foto": {
+      "post": {
+        "operationId": "ConsumoController_lerFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/fechou": {
+      "post": {
+        "operationId": "ConsumoController_fechou",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/abriu": {
+      "post": {
+        "operationId": "ConsumoController_abriu",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/cancelar": {
+      "post": {
+        "operationId": "ConsumoController_cancelar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
+    "/api/v1/lucro-do-prato/consumo/relogio/{id}/resolver": {
+      "post": {
+        "operationId": "ConsumoController_resolver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Consumo"
+        ]
+      }
+    },
     "/api/v1/governo/disponivel": {
       "get": {
         "operationId": "GovernoController_disponivel",

@@ -12,7 +12,7 @@ import {
 } from './porta-da-tela.mjs';
 
 const porta = join(modulos, 'campanhas-com-teto');
-const { abrir, fim } = osModulos('campanhas-com-teto', 'api-campanhas-com-teto', 'api-lucro', 'conciliacao', 'totais-do-relatorio');
+const { abrir, fim } = osModulos('campanhas-com-teto', 'api-campanhas-com-teto', 'api-lucro', 'conciliacao', 'gorjeta', 'totais-do-relatorio');
 
 try {
   const lib = join(front, 'lib', 'campanhas-com-teto.ts');

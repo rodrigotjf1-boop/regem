@@ -46,6 +46,7 @@ import { ehAvisoDaCozinha } from './mister-avisos-cozinha';
 import { ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { ehAvisoDoPacote } from './mister-avisos-pacote';
+import { ehAvisoDasTaxas } from './mister-avisos-taxas';
 import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
 import { ehAvisoDaSaude, prazoDoAvisoDaSaude } from './mister-avisos-saude';
@@ -294,7 +295,8 @@ export class MisterDecisaoService {
         // só o título e o dia: o saldo do banco não vai a ela sem alguém perguntar. Do pacote do contador (P5), igual: o resto traz a venda do mês e o que o
         // escritório escreveu.
         const daSaude = ehAvisoDaSaude(a.tipo);
-        const doPacote = ehAvisoDoPacote(a.tipo) || ehAvisoDosAplicativos(a.tipo);
+        // As taxas, o vale e o consumo (LP5), igual: o resto é o que a loja paga, e a operadora.
+        const doPacote = ehAvisoDoPacote(a.tipo) || ehAvisoDasTaxas(a.tipo) || ehAvisoDosAplicativos(a.tipo);
         const soOTitulo = doPacote || ehAvisoDoGoverno(a.tipo) || ehAvisoDosPrazos(a.tipo) || ehAvisoDoCaixa(a.tipo) || daSaude;
         const prazo = daSaude ? prazoDoAvisoDaSaude({ tipo: a.tipo, dados: { dia: a.oDia } }) : doPacote ? a.oDia : soOTitulo ? a.oPrazo : a.prazo;
         saida.set(l.id, { titulo: String(a.titulo), detalhe: soOTitulo || ehAvisoDaConciliacao(a.tipo) || ehAvisoDaCozinha(a.tipo) ? null : (a.detalhe ?? null), desde: a.desde, prazo: /^\d{4}-\d{2}-\d{2}$/.test(String(prazo ?? '')) ? prazo : null });

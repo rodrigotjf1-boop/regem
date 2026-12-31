@@ -1,10 +1,11 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { dataNoFuso, somarDias } from '../../common/data';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { DIAS_DO_PRECO, type Lidos } from '../compras-prontas/compras-para-avisar';
 import { MemoriaPorEmpresa } from '../compras-prontas/memoria-por-empresa';
+import { ContasParaAvisarService, type ContasParaAvisar } from './contas-para-avisar.service';
 import { CustoQueMudouService, TABELAS_DO_CUSTO } from './custo-que-mudou.service';
 import { lerAdiados, lerCustosQueMudaram, porPrato, type MudouGuardado } from './lucro-guardado.leitura';
 import { linhas, listaPg, lojasDaEmpresa, semOsDados, semTabela, type Loja } from './lucro.comum';
@@ -45,7 +46,13 @@ export class LucroParaAvisarService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly custos: CustoQueMudouService,
     private readonly quadro: QuadroDoLucroService,
+    @Optional() private readonly dasContas?: ContasParaAvisarService,
   ) {}
+
+  /** O que o vale, a maquininha e as contas de consumo têm a avisar. Nulo: a chave está desligada. */
+  async contas(empresas: readonly string[] | null, agora = new Date()): Promise<ContasParaAvisar | null> {
+    return (await this.dasContas?.ler(empresas, agora)) ?? null;
+  }
 
   /** Empresa → as mudanças destes dias que já estão guardadas. Com a chave desligada, ou sem conseguir ler, nenhuma. */
   async jaGuardadas(empresas: readonly string[] | null, agora = new Date()): Promise<Map<string, ReadonlySet<string>>> {
