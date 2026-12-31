@@ -146,7 +146,7 @@ export default async function roteiroAvisoDoPerfil({ nav, base, ok, foto, largur
         await page.waitForTimeout(150);
         // O que falta vem no próprio botão ou na dica acima dele, conforme o modelo.
         if (/como vai pagar|forma de pagamento/i.test(await page.locator('.p-foot').innerText())) {
-          await page.locator('.p-pbody').getByText('Pix', { exact: true }).first().click();
+          await page.locator('[data-campo="forma"] button').first().click();
           await page.waitForTimeout(100);
         }
         const naTela = await frase.count();
