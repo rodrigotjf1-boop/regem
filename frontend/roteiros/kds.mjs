@@ -727,6 +727,76 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     await ctx.close();
   }
 
+  // ── 4e. O CLIENTE PAGANDO NO PIX (TR-9, pedido do dono de 31/12/2026): a faixa avisa com a hora, e o "Pronto" SEGUE (a comida é a
+  //       mesma); no KDS de despacho, o "Despachar" e o "Entregue ao entregador" esperam, e a retirada ainda chama a senha ──
+  const PAGANDO = 'Pagar no Pix agora (R$ 30,50): espere o pagamento cair antes de despachar';
+  for (const tema of ['claro', 'escuro']) {
+    Object.assign(S, {
+      pedidos: [...pedidosIniciais(), { ...pedidoTravado(), travaQuer: PAGANDO, travadoAte: daqui(9) }],
+      pausas: [], semSocket: false, nuvem: false, filaFalha: false, vistos: [],
+    });
+    const { ctx, page, erros } = await abrir({ w: 1280, h: 900, tema });
+    const c246 = page.locator('[data-kds-cartao="d246"]');
+    await c246.waitFor({ timeout: 15000 });
+    const faixa = umaLinha(await c246.locator('[data-kds-trava-pagamento]').innerText(), 200);
+    ok(/Cliente pagando no Pix/i.test(faixa) && /até \d{2}:\d{2}/.test(faixa) && /só sai da loja depois que o pagamento cair/i.test(faixa), `${tema}: a faixa "Cliente pagando no Pix", com a hora ("${faixa}")`);
+    ok((await c246.locator('[data-kds-trava-quer]').count()) === 0 && !/cliente alterando/i.test(await c246.innerText()), `${tema}: nada de "O cliente quer" nem "Cliente alterando"`);
+    ok((await c246.locator('[data-kds-espera-cliente]').count()) === 0 && (await c246.locator('.k-avancar').isEnabled()), `${tema}: o "Pronto" segue (a comida é a mesma)`);
+    await page.waitForFunction(() => /Cliente pagando no Pix — Senha D-246/i.test(document.querySelector('.k-pe')?.textContent || ''), null, { timeout: 15000 });
+    ok(/não despache até o pagamento cair/i.test(await page.locator('.k-pe').innerText()), `${tema}: o rodapé diz para não despachar`);
+    await c246.screenshot({ path: foto(`1280-${tema}-pagando-no-pix.png`) });
+    ok(erros.length === 0, `${tema}: sem erro na página (pagando no Pix): ${erros.join(' | ')}`);
+    await ctx.close();
+  }
+  {
+    const pagando = (id, o) => ({ comandaId: id, situacao: 'pronto_para_despachar', criadoEm: ha(12), cartoes: [{ id: 'c-' + id }], estacoes: [{ kds: 'k1', nome: 'Cozinha', estado: 'feito' }], falta: [], itens: [{ id: 'i-' + id, quantidade: 1, descricao: 'X-Burger' }], travadoAte: daqui(9), travaQuer: PAGANDO, ...o });
+    const NO_DESPACHO = () => [
+      pagando('p251', { senha: 251, senhaPrefixo: 'D', origem: 'delivery', plataforma: 'Cardápio Regem' }),
+      pagando('p252', { senha: 252, senhaPrefixo: 'D', origem: 'delivery', plataforma: 'Cardápio Regem', situacao: 'pronto' }),
+      pagando('p31', { senha: 31, senhaPrefixo: 'B', origem: 'balcao' }),
+      pagando('p32', { senha: 32, senhaPrefixo: 'B', origem: 'balcao', situacao: 'pronto' }),
+    ];
+    for (const [w, tema] of [[1280, 'claro'], [1280, 'escuro'], [375, 'claro'], [320, 'escuro']]) {
+      Object.assign(S, { pedidos: pedidosIniciais(), despacho: NO_DESPACHO() });
+      const ctx = await nav.newContext({ viewport: { width: w, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
+      await ctx.addInitScript(
+        ([jwt, tema]) => {
+          localStorage.setItem('regen_token', jwt);
+          localStorage.setItem('kds-equip', 'k2');
+          localStorage.setItem('kds-canal', 'todos');
+          localStorage.setItem('kds-tema', tema);
+          localStorage.setItem('kds-view', JSON.stringify({ escala: 1, uso: 'toque' }));
+        },
+        [TOKEN, tema],
+      );
+      const page = await ctx.newPage();
+      const erros = [];
+      page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+      try {
+        await rotas(page);
+        await page.goto(base + '/kds');
+        const cartao = (senha) => page.locator(`article[aria-label="Senha ${senha}"]`);
+        await cartao('D-251').waitFor({ timeout: 20000 });
+        for (const senha of ['D-251', 'D-252', 'B-32']) {
+          const c = cartao(senha);
+          const botao = c.locator('[data-kds-espera-cliente]');
+          ok((await botao.count()) === 1 && (await botao.isDisabled()) && /Aguarde o pagamento/i.test(await botao.innerText()), `despacho ${w} ${tema}: ${senha} não sai — "Aguarde o pagamento"`);
+          ok(/Cliente pagando no Pix/i.test(await c.innerText()) && /espere o pagamento cair/i.test(await c.innerText()), `despacho ${w} ${tema}: ${senha} com a faixa do Pix`);
+        }
+        const retirada = cartao('B-31');
+        ok((await retirada.locator('[data-kds-espera-cliente]').count()) === 0 && (await retirada.getByRole('button', { name: 'Pronto: chamar a senha' }).isEnabled()), `despacho ${w} ${tema}: a retirada ainda chama a senha`);
+        ok(/Só entregue depois que o pagamento cair/i.test(await retirada.innerText()), `despacho ${w} ${tema}: a retirada avisa para não entregar`);
+        const m = await medir(page);
+        ok(m.achados.length === 0 && m.pequenos.length === 0, `despacho ${w} ${tema}: pagando no Pix sem barra/corte/toque pequeno ${[...m.achados, ...m.pequenos].slice(0, 3).join(' | ')}`);
+        await page.screenshot({ path: foto(`${w}-despacho-pagando-no-pix-${tema}.png`) });
+        ok(erros.length === 0, `despacho ${w} ${tema}: sem erro na página (pagando no Pix) ${erros.join(' | ')}`);
+      } finally {
+        await ctx.close();
+      }
+    }
+    S.despacho = null;
+  }
+
   // ── 5. os avisos guardados (onda 3, mig 412): o urgente que volta, o "Ciente" no servidor e nas outras telas, o histórico ──
   Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], semSocket: false, nuvem: false, filaFalha: false, cientes: [], avisosK1: null });
   S.pendentes = [

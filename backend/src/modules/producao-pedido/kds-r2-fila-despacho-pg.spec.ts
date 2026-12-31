@@ -7,6 +7,7 @@ import { ProducaoPedidoService } from './producao-pedido.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
 import { EVENTO_TRAVA_DO_PEDIDO, PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { DeliveryService } from '../delivery/delivery.service';
+import { querPagarNoPix } from '../../common/pagamento-pelo-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -257,6 +258,69 @@ descrever('KDS — fila, avanço e despacho (auditoria rodada 2, Postgres)', () 
       c.release();
     }
     expect((await ler(id)).status).toBe('preparo');
+  });
+
+  // TR-9 (pedido do dono, 31/12/2026): o cliente pagando no Pix segura só a SAÍDA — a comida é a mesma, e o "Pronto" segue.
+  describe('TR-9: o cliente pagando no Pix', () => {
+    // Os pedidos daqui não ficam para as varreduras dos testes seguintes (elas olham a empresa inteira).
+    afterAll(() => q(`update pedido_externo set status = 'concluido' where tenant_id = $1`, [T]).then(() => undefined));
+    const comTrava = () => new ProducaoPedidoService(db, { registrar: async () => undefined } as any, { emit: () => true } as any, undefined, undefined, new PedidoTravaService(db));
+    const travarCom = async (pedido: string, quer: string) => {
+      const id = randomUUID();
+      await q(`insert into pedido_trava (id, tenant_id, unidade_id, pedido_id, quer, ate) values ($1,$2,$3,$4,$5, now() + interval '10 minutes')`, [id, T, U, pedido, quer]);
+      return id;
+    };
+    const semTrava = (id: string) => q(`update pedido_trava set situacao = 'confirmada' where id = $1`, [id]);
+    const recusado = { response: { code: 'PEDIDO_EM_ALTERACAO', message: expect.stringContaining('O cliente está pagando este pedido no Pix agora') } };
+
+    it('entrega: a estação dá o "Pronto"; o despacho não sai até a trava acabar', async () => {
+      const s = comTrava();
+      const v = await vender([p.burger]);
+      const trava = await travarCom(await pedidoDoCanal(v.cmd), querPagarNoPix(30.5));
+      const id = cartao(v, CHAPA);
+      await s.avancar(T, ATOR.id, id, 'entrega', CHAPA);
+      await s.avancar(T, ATOR.id, id, 'entrega', CHAPA); // pronto na Chapa: passou ao despacho
+      expect((await ler(id)).destino).toBe(DESP);
+      await expect(s.acaoDespacho(T, ATOR, DESP, { comandaId: v.cmd, acao: 'pronto' })).rejects.toMatchObject(recusado);
+      expect((await ler(id)).status).toBe('recebido'); // nada saiu
+      await semTrava(trava);
+      expect(await s.acaoDespacho(T, ATOR, DESP, { comandaId: v.cmd, acao: 'pronto' })).toMatchObject({ ok: true });
+    });
+
+    it('a última estação também dá o "Pronto" com o pagamento; com a mudança do item, não (como sempre)', async () => {
+      const s = comTrava();
+      const naUltima = async (quer: string) => {
+        const v = await vender([p.pizza]);
+        const id = cartao(v, FORNO);
+        await q(`update producao_pedido set destino_equipamento_id = $2, status = 'preparo' where id = $1`, [id, FINAL]);
+        await travarCom(await pedidoDoCanal(v.cmd), quer);
+        return id;
+      };
+      const pagando = await naUltima(querPagarNoPix(20));
+      await s.avancar(T, ATOR.id, pagando, 'entrega', FINAL, 'preparo');
+      expect((await ler(pagando)).status).toBe('pronto');
+      const mudando = await naUltima('➕ 1 Batata');
+      await expect(s.avancar(T, ATOR.id, mudando, 'entrega', FINAL, 'preparo')).rejects.toMatchObject({ response: { code: 'PEDIDO_EM_ALTERACAO' } });
+      expect((await ler(mudando)).status).toBe('preparo');
+    });
+
+    it('retirada: chama a senha, mas não entrega ao cliente; o pedido que já saiu não espera mais ninguém', async () => {
+      const s = comTrava();
+      const v = await vender([p.burger]);
+      const pedido = await pedidoDoCanal(v.cmd);
+      await q(`update pedido_externo set tipo = 'retirada' where id = $1`, [pedido]);
+      await travarCom(pedido, querPagarNoPix(20));
+      const id = cartao(v, CHAPA);
+      await terminar(id, CHAPA);
+      expect(await s.acaoDespacho(T, ATOR, DESP, { comandaId: v.cmd, acao: 'pronto' })).toMatchObject({ ok: true });
+      await expect(s.acaoDespacho(T, ATOR, DESP, { comandaId: v.cmd, acao: 'entregue' })).rejects.toMatchObject(recusado);
+      expect((await ler(id)).status).toBe('pronto');
+      // Saiu por outra tela (o Painel, com a trava liberada na nuvem e ainda não aqui): o cartão fecha.
+      await q(`update pedido_externo set status = 'despachado' where id = $1`, [pedido]);
+      const depois = await ler(id);
+      if (depois.status === 'pronto') expect(await s.acaoDespacho(T, ATOR, DESP, { comandaId: v.cmd, acao: 'entregue' })).toMatchObject({ ok: true });
+      expect((await ler(id)).status).toBe('entregue');
+    });
   });
 
   // O REFLEXO DO "PRONTO" NO PEDIDO (KDS-R2-05 na outra ordem e o de passagem DP-K2): o `DeliveryService` de verdade, com a

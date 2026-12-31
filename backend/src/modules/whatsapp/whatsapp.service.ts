@@ -37,6 +37,7 @@ import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prontoAvisadoPeloRegem } from '../cuidados-anotaai/pronto-do-anotaai';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { mudancasDosPedidos } from '../pedido-alterado/mudancas-do-cliente';
+import { type PixDoPedido, pixDosPedidos } from '../cardapio/pix-do-pedido';
 import { caminhoDaAvaliacao, responderPelaAvaliacao } from '../../common/avaliacao-do-atendente';
 
 /**
@@ -1383,11 +1384,17 @@ export class WhatsappService {
     // acabou de receber "pedido aceito": o "cadê meu pedido?" não responde "recebemos, ele entra em preparo já já".
     const aceitos = await aceitesJaAvisados(this.db, cfg.tenantId, lidos.filter((r) => r.status === 'novo').map((r) => String(r.id)));
     const rows = aceitos.size ? lidos.map((r) => (aceitos.has(String(r.id)) ? { ...r, status: 'confirmado' } : r)) : lidos;
-    const [acompanhar, mudancas] = await Promise.all([
+    const doCardapio = rows.filter((r) => r.canal === 'cardapio').map((r) => r.id);
+    const [acompanhar, mudancas, pixDaMudanca] = await Promise.all([
       this.acompanharDosPedidos(cfg.tenantId, rows),
       // O que o cliente já mudou por aqui, com o desfecho (a noite de 27/12/2026). O pedido de outro telefone não leva
       // (`pedidoDeOutroTelefone`: só a situação).
-      mudancasDosPedidos(this.db, cfg.tenantId, rows.filter((r) => r.canal === 'cardapio').map((r) => r.id)),
+      mudancasDosPedidos(this.db, cfg.tenantId, doCardapio),
+      // O Pix que ele mesmo mandou (ERR-2133): "já paguei" sem isto vira "como você quer pagar?". Um a mais: sem a leitura, como antes.
+      pixDosPedidos(this.db, cfg.tenantId, doCardapio).catch((e: any) => {
+        this.logger.warn(`o Pix da mudança não foi lido para o atendente: ${e?.message ?? e}`);
+        return new Map<string, PixDoPedido>();
+      }),
     ]);
     // O nome do entregador da loja só com a permissão dele (a regra do rastreio — `common/entregador-para-o-cliente.ts`).
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);
@@ -1406,6 +1413,7 @@ export class WhatsappService {
         statusTexto: this.textoStatusPedido(r, cfg),
         ...(enderecoNoPedido ? { enderecoNoPedido } : {}),
         ...(mudancas.has(String(id)) ? { mudancasDoCliente: mudancas.get(String(id)) } : {}),
+        ...(pixDaMudanca.get(String(id))?.texto ? { pixDoPedido: pixDaMudanca.get(String(id))!.texto } : {}),
         ...(a ? { acompanhar: a } : {}),
       };
     });

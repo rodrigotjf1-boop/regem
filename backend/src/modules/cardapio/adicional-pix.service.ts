@@ -144,6 +144,47 @@ export class AdicionalPixService {
     }
   }
 
+  /** O Pix aberto da mudança `id`, com o código (o "manda de novo"), ou null. */
+  async abertoDaMudanca(tenantId: string, id: string): Promise<{ copiaECola: string; expiraEm: string; valor: number; descricao: string; via: string | null } | null> {
+    const [j] = linhasDe(
+      await this.db.execute(sql`
+        select copia_cola, expira_em, valor, descricao, via from pedido_adicional_pix
+         where tenant_id = ${tenantId}::uuid and id = ${id}::uuid and situacao = 'aguardando' and copia_cola is not null
+           and expira_em > clock_timestamp()`),
+    );
+    return j
+      ? { copiaECola: String(j.copia_cola), expiraEm: new Date(j.expira_em).toISOString(), valor: Number(j.valor), descricao: String(j.descricao), via: j.via ?? null }
+      : null;
+  }
+
+  /**
+   * O cliente desistiu do Pix que esperava ("deixa, pago em dinheiro mesmo"), ou a loja liberou o pedido: o código fecha AGORA, em vez
+   * de segurar o pedido até vencer. O banco responde antes: o Pix que acabou de cair vale (`pago` — a mudança entra pelo caminho de
+   * sempre). Sem a resposta do banco, fecha do mesmo jeito: o pago depois de fechado a rotina devolve.
+   */
+  async fechar(tenantId: string, id: string, motivo: string): Promise<'fechado' | 'pago' | 'nada'> {
+    const [row] = linhasDe(
+      await this.db.execute(sql`select * from pedido_adicional_pix where tenant_id = ${tenantId}::uuid and id = ${id}::uuid and situacao = 'aguardando'`),
+    );
+    if (!row) return 'nada';
+    if (row.gateway_payment_id)
+      await this.conferir(row).catch((e: any) => this.logger.warn(`adicional ${id}: o banco não respondeu antes de fechar (${e?.message ?? e})`));
+    const [fechou] = linhasDe(
+      await this.db.execute(sql`
+        update pedido_adicional_pix set situacao = 'expirado', erro = ${motivo.slice(0, 200)}, atualizado_em = clock_timestamp()
+         where tenant_id = ${tenantId}::uuid and id = ${id}::uuid and situacao = 'aguardando'
+        returning *`),
+    );
+    if (!fechou) {
+      const [agora] = linhasDe(await this.db.execute(sql`select situacao from pedido_adicional_pix where tenant_id = ${tenantId}::uuid and id = ${id}::uuid`));
+      return ['pago', 'pedido_a_loja', 'aplicado', 'estornar', 'estornando', 'estornado'].includes(String(agora?.situacao)) ? 'pago' : 'nada';
+    }
+    if (fechou.gateway_payment_id)
+      await this.cardapio.cancelarPixAvulso(tenantId, String(fechou.gateway_provider), String(fechou.gateway_payment_id));
+    this.avisarAEquipe(tenantId, id);
+    return 'fechado';
+  }
+
   /** O aviso do gateway (Mercado Pago, PagBank) de um pagamento que não é de pedido: se for de um Pix de adicional, confere. */
   async confirmarPeloAviso(paymentId: string): Promise<{ ok: true; adicional?: boolean }> {
     if (!paymentId) return { ok: true };
@@ -263,6 +304,10 @@ export class AdicionalPixService {
           returning *`),
       );
       if (!pago) return 'nada'; // outra volta (ou o aviso do gateway) já pegou
+      // Pago: o pedido espera a mudança entrar (o servidor da loja aplica) — a trava não vence no meio do caminho.
+      await this.travas
+        ?.estender(String(pago.tenant_id), String(pago.id), new Date(Date.now() + (VALIDADE_DA_PEDIDA_MIN + MARGEM_DA_DECISAO_MIN) * 60_000))
+        .catch((e: any) => this.logger.warn(`adicional ${pago.id}: a trava do pedido pago não foi estendida (${e?.message ?? e})`));
       this.avisarAEquipe(String(pago.tenant_id), String(pago.id));
       return (await this.aplicar(pago)) === 'aplicado' ? 'aplicado' : 'nada';
     }

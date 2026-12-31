@@ -14,7 +14,9 @@
    em modo edição pelo cliente na cozinha pedindo a pausa até que o cliente conclua alteração, para não ter o risco do
    pedido sair." Vistas: (1) No WhatsApp — a conversa e os quatro finais (confirmou, desistiu, sem resposta, a loja
    liberou), com o pedido pago na entrega e o já pago no Pix; (2) KDS — a faixa CLIENTE ALTERANDO, claro e escuro;
-   (3) Painel e despacho — o despacho recusado e o "Liberar o pedido"; (4) Plano e decisões (TR-1 a TR-8). */
+   (3) Painel e despacho — o despacho recusado e o "Liberar o pedido"; (4) Plano e decisões (TR-1 a TR-8).
+   31/12/2026 — TR-9, pedido do dono: "uma trava avisando que o cliente está efetuando pagamento no Pix, impedindo despachar,
+   com aviso tanto no KDS e na tela do atendimento". A situação "está pagando no Pix" entra nas três vistas. */
 :root{
   --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
   --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
@@ -243,7 +245,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 .dlg-fixo .dlg{box-shadow:0 10px 30px rgba(15,34,48,.25)}
 .dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:6px}
 .linha-tempo{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.linha-tempo li{display:grid;grid-template-columns:4.5ch minmax(0,1fr);gap:10px;font-size:14px}
+.linha-tempo li{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px;font-size:14px}
 .linha-tempo time{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
 .campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
 .inp{display:block;width:100%;box-sizing:border-box;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
@@ -254,7 +256,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <body>
 <header class="proto">
   <strong>Protótipo · o pedido em alteração pelo cliente</strong>
-  <span class="obs">28/11/2026 · para o dono aprovar · nada aqui fala com o Regem</span>
+  <span class="obs">28/11/2026 · TR-9 (pagando no Pix) em 31/12/2026 · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="robo">No WhatsApp</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="kds">KDS</button>
@@ -332,6 +334,29 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         </div>
       </div>
     </article>
+
+    <article class="caso" data-teste="pagar-no-pix">
+      <h2><span class="n">3</span> "Posso pagar no Pix?" (TR-9)</h2>
+      <div class="fone alto"><div class="vidro">
+        <div class="wa-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>conta comercial</small></div></div>
+        <div class="wa">
+          <span class="wa-dia">Hoje</span>
+          <div class="bolha eu"><p>Vou pagar no Pix em vez de dinheiro, pode ser?</p><small>20:14</small></div>
+          <div class="bolha"><p><b>Mudança no pedido nº 124</b><br>Pagamento: dinheiro → <b>Pix agora</b><br>Total: R$ 32,00</p><p>Eu te mando um Pix de R$ 32,00. Ele vale 10 minutos: se não for pago a tempo, o pedido continua como estava, para pagar na entrega.</p><p>Mando o Pix? 👇</p><p>⏸ Pedi para a loja segurar o seu pedido enquanto você decide (até 20:24).</p><small>20:14</small></div>
+          <div class="wa-bts"><span>Mandar o Pix</span><span>Deixar como estava</span></div>
+          <div class="bolha eu"><p>Mandar o Pix</p><small>20:15</small></div>
+          <div class="bolha"><p>Aqui está o Pix de R$ 32,00 do pedido nº 124 👇<br>Vale por 10 minutos. Assim que o pagamento cair, eu te aviso aqui.<br>Se não for pago a tempo, o código expira e o pedido continua como estava, para pagar na entrega.<br>⏸ Pedi para a loja segurar o seu pedido enquanto você paga (até 20:25).</p><small>20:15</small></div>
+          <div class="bolha"><p class="mono">00020101021226…5802BR</p><small>20:15</small></div>
+          <div class="bolha eu"><p>O banco deu erro, manda de novo?</p><small>20:18</small></div>
+          <div class="bolha"><p>Aqui está o mesmo código do Pix de R$ 32,00 do pedido nº 124 👇<br>Vale até 20:25. Assim que o pagamento cair, eu te aviso aqui.</p><small>20:18</small></div>
+          <div class="bolha eu"><p>Pix enviado</p><small>20:21</small></div>
+          <div class="bolha"><p>Obrigado! Assim que o pagamento cair, a confirmação chega aqui.</p><small>20:21</small></div>
+          <div class="bolha"><p>✅ Pix recebido! O pedido nº 124 está pago: o entregador não cobra nada.</p><small>20:22</small></div>
+        </div>
+        <div class="wa-escrever"><span>Mensagem</span></div>
+      </div></div>
+      <p class="leg">O pedido <b>não sai da loja</b> da conferência até o pagamento cair ou o código vencer (com 2 minutos de folga, para o Pix pago no último instante). "Manda de novo" devolve o <b>mesmo</b> código, nunca uma segunda cobrança. "Deixa, pago em dinheiro" cancela o Pix na hora e solta o pedido.</p>
+    </article>
   </div>
 </section>
 
@@ -346,7 +371,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="ctl"><span>Situação:</span>
       <button type="button" data-grupo="kds" data-valor="travado">o cliente está alterando</button>
       <button type="button" data-grupo="kds" data-valor="alterado">o cliente confirmou</button>
-      <button type="button" data-grupo="kds" data-valor="segue">desistiu ou venceu</button></div>
+      <button type="button" data-grupo="kds" data-valor="segue">desistiu ou venceu</button>
+      <button type="button" data-grupo="kds" data-valor="pagando">o cliente está pagando no Pix</button></div>
   </div>
   <div class="kds" id="kds" data-tema="claro">
     <div class="k-topo">
@@ -369,6 +395,12 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
             <span class="ate">até 20:00</span>
             <small>Segure o pedido: não finalize nem despache.</small>
           </div>
+          <div class="faixa-pausa" data-mostra="kds:pagando" data-teste="faixa-pagamento">
+            <span class="pausa-ic" aria-hidden="true">⏸</span>
+            <b>CLIENTE PAGANDO NO PIX</b>
+            <span class="ate">até 20:00</span>
+            <small>Pode terminar o preparo. O pedido só sai da loja depois que o pagamento cair.</small>
+          </div>
           <div class="muda" data-mostra="kds:travado"><span>O cliente quer</span>➕ 1 Batata frita média</div>
           <div class="faixa-alt" data-mostra="kds:alterado">
             <span class="excl" aria-hidden="true">!</span>
@@ -382,7 +414,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
             <li data-mostra="kds:alterado"><span class="q">1×</span><div><span class="d">Batata frita média</span> <span class="ktag cheia">Novo</span></div></li>
           </ul>
           <button type="button" class="avancar" data-mostra="kds:travado" aria-disabled="true" title="O cliente está alterando este pedido">Aguarde o cliente</button>
-          <button type="button" class="avancar" data-mostra="kds:alterado|segue">Pronto</button>
+          <button type="button" class="avancar" data-mostra="kds:alterado|segue|pagando">Pronto</button>
         </div>
       </article>
       <article class="kc t-ok" aria-label="Senha 130, 3 minutos, em preparo">
@@ -399,17 +431,41 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
           <button type="button" class="avancar">Pronto</button>
         </div>
       </article>
+      <article class="kc t-warn" aria-label="No KDS de despacho: senha 123, o cliente está pagando no Pix" data-mostra="kds:pagando" data-teste="despacho-pagamento">
+        <div class="cab">
+          <span class="ident">Senha 123</span>
+          <span class="tempo">12<small>min</small></span>
+          <span class="sub"><span>No KDS de despacho · Pronto · Entrega</span></span>
+        </div>
+        <div class="cc">
+          <div class="faixa-pausa">
+            <span class="pausa-ic" aria-hidden="true">⏸</span>
+            <b>CLIENTE PAGANDO NO PIX</b>
+            <span class="ate">até 20:00</span>
+            <small>Segure o pedido: espere o pagamento cair.</small>
+          </div>
+          <ul class="itens">
+            <li><span class="q">1×</span><div><span class="d">X-Bacon</span></div></li>
+            <li><span class="q">1×</span><div><span class="d">Coca-Cola lata</span></div></li>
+          </ul>
+          <button type="button" class="avancar" aria-disabled="true" title="O cliente está pagando este pedido no Pix">Aguarde o pagamento</button>
+        </div>
+      </article>
     </div>
     <div class="k-alerta pausa" data-mostra="kds:travado" role="status" data-teste="rodape-pausa">
       <span class="lado">Pausado</span>
       <span class="txt"><span>Senha 123: o cliente está alterando até 20:00 — segure o pedido</span></span>
+    </div>
+    <div class="k-alerta pausa" data-mostra="kds:pagando" role="status" data-teste="rodape-pagamento">
+      <span class="lado">Pausado</span>
+      <span class="txt"><span>Senha 123: o cliente está pagando no Pix até 20:00 — não despache até o pagamento cair</span></span>
     </div>
     <div class="k-alerta" data-mostra="kds:alterado" role="status">
       <span class="lado">Alterado</span>
       <span class="txt"><span>Senha 123: + 1 Batata frita média — toque em Visto no cartão</span></span>
     </div>
   </div>
-  <p class="mini">Confirmou: a faixa vira a do "PEDIDO ALTERADO" de sempre (com a via nova e o Visto). Desistiu ou venceu: a faixa some e sobra a etiqueta "Segue como estava" por 2 minutos. Na visão "por item" e no KDS de despacho, a mesma faixa no pedido inteiro. A TV de senhas não muda.</p>
+  <p class="mini">Confirmou: a faixa vira a do "PEDIDO ALTERADO" de sempre (com a via nova e o Visto). Desistiu ou venceu: a faixa some e sobra a etiqueta "Segue como estava" por 2 minutos. Na visão "por item" e no KDS de despacho, a mesma faixa no pedido inteiro. A TV de senhas não muda. Pagando no Pix (TR-9): a comida é a mesma, então o <b>Pronto continua livre</b> e só a saída espera; na retirada, o KDS de despacho ainda chama a senha, e quem espera é o "Entregue".</p>
 </section>
 
 <!-- ═════════════ 3. PAINEL E DESPACHO ═════════════ -->
@@ -420,7 +476,34 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="ctl"><span>Ver:</span>
       <button type="button" data-grupo="painel" data-valor="gaveta">a gaveta do pedido</button>
       <button type="button" data-grupo="painel" data-valor="despachar">ao tocar em "Despachar"</button>
-      <button type="button" data-grupo="painel" data-valor="liberar">"Liberar o pedido"</button></div>
+      <button type="button" data-grupo="painel" data-valor="liberar">"Liberar o pedido"</button>
+      <button type="button" data-grupo="painel" data-valor="pix">pagando no Pix: a gaveta</button>
+      <button type="button" data-grupo="painel" data-valor="pixdesp">pagando no Pix: ao tocar em "Avançar"</button></div>
+  </div>
+
+  <div class="gav" data-mostra="painel:pix" data-teste="gaveta-pagamento">
+    <div class="gav-cab">
+      <h2>Pedido 124</h2>
+      <span class="chip ok">Pronto</span>
+      <span class="chip warn">⏸ Pix</span>
+    </div>
+    <div class="gav-sec">
+      <div class="travado" role="status">
+        <b>⏸ O cliente está pagando este pedido no Pix</b>
+        <span>Não despache até o pagamento cair (até 20:25). A cozinha pode terminar o preparo. Quando cair, o pedido sai com "não cobrar"; sem o pagamento, segue como estava.</span>
+      </div>
+      <div class="acoes-l"><button type="button" class="bt-a">Liberar o pedido</button></div>
+      <p class="mini">Liberar cancela o Pix, e o entregador cobra na entrega como estava. Se o cliente já tiver pago, o valor volta sozinho para a conta dele. Na lista do Painel, o pedido leva a marca "⏸ Pix". Em Atendimento, o alerta "✋ Segure o pedido" diz para não despachar até o pagamento cair.</p>
+    </div>
+  </div>
+
+  <div class="dlg-fixo" data-mostra="painel:pixdesp" data-teste="despacho-pagamento-recusado">
+    <div class="dlg" role="dialog" aria-labelledby="t-pixdesp">
+      <h3 id="t-pixdesp">O cliente está pagando no Pix o pedido 124</h3>
+      <p>O cliente está pagando este pedido no Pix agora (até 20:25). Espere o pagamento cair ou libere o pedido: o Pix é cancelado e ele paga como estava.</p>
+      <p class="mini" style="margin:0 0 8px">Quando o pagamento cair, o pedido sai com "não cobrar" e a trava acaba sozinha. Sem o pagamento, ela acaba na hora marcada. O aviso vem antes do "Quem leva?".</p>
+      <div class="bts"><button type="button" class="bt-a pri" data-grupo="painel" data-valor="pix">Esperar</button><button type="button" class="bt-a">Liberar o pedido</button></div>
+    </div>
   </div>
 
   <div class="gav" data-mostra="painel:gaveta" data-teste="gaveta-travado">
@@ -496,6 +579,11 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <li>Nos pedidos que o atendente pode alterar (WhatsApp e cardápio do Regem). iFood e 99 não: quem altera é a plataforma <span class="rec">recomendada</span></li></ol></div>
     <div class="dec"><h3>TR-8 · O que o atendente diz</h3><ol>
       <li>"<b>Pedi</b> para a cozinha segurar o seu pedido" — nunca "a cozinha parou" (a trava chega ao servidor da loja pelo sincronismo, em segundos) <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>TR-9 · O cliente está pagando no Pix (pedido do dono, 31/12/2026)</h3><ol>
+      <li>Segura só a <b>saída</b> do pedido, da conferência "Pix agora" até o pagamento cair ou o código vencer: "Despachar", "Entregue ao entregador" e "Entregue" recusam com o motivo, no Painel e no KDS. O <b>Pronto continua livre</b>, porque a comida é a mesma <span class="rec">recomendada</span></li>
+      <li>Segura tudo, como na troca de item: a cozinha para sem precisar, e o pedido esfria a fila.</li>
+      <li>Só avisa, sem travar: foi o que aconteceu em 30/12. O pagamento caiu 24 segundos depois do despacho, o valor voltou e a cliente pagou de novo na porta.</li></ol>
+      <p class="mini">Se o Pix cai depois que o pedido saiu, a regra não muda: o valor volta e o pagamento é na porta. A trava existe para isso não acontecer. "Liberar o pedido" (TR-4) vale aqui também: cancela o Pix.</p></div>
 
     <h2>O plano</h2>
     <div class="pr"><h3>T1 · A trava no servidor</h3><ul>
@@ -506,6 +594,10 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="pr"><h3>T2 · O KDS e o painel</h3><ul>
       <li>A faixa "CLIENTE ALTERANDO" no cartão (por pedido, por item e despacho), o Pronto bloqueado, o rodapé e o som; o chip e o "Liberar o pedido" no painel.</li></ul>
       <span class="zip">.zip</span></div>
+    <div class="pr"><h3>T3 · Pagando no Pix (TR-9, 31/12/2026)</h3><ul>
+      <li>A mesma trava, reconhecida pelo começo do "quer" ("Pagar no Pix agora"). O servidor da loja de versão anterior já segura o pedido, com o texto de sempre e também o "Pronto"; o texto novo e o "Pronto" livre vêm com a versão seguinte.</li>
+      <li>O mesmo código quando o cliente pede de novo, o Pix cancelado na hora quando ele desiste, e o atendente que sabe do Pix aberto ("Pix enviado").</li></ul>
+      <span class="zip">sem migration · .zip</span></div>
   </div>
 </section>
 
@@ -529,7 +621,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && estado.vista === 'painel' && estado.painel !== 'gaveta') { estado.painel = 'gaveta'; aplicar(); }
+    if (e.key === 'Escape' && estado.vista === 'painel' && !['gaveta', 'pix'].includes(estado.painel)) { estado.painel = estado.painel === 'pixdesp' ? 'pix' : 'gaveta'; aplicar(); }
   });
   aplicar();
 })();

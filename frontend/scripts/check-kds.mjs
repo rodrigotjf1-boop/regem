@@ -11,12 +11,13 @@ import ts from 'typescript';
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib');
 const tmp = mkdtempSync(join(tmpdir(), 'check-kds-'));
-for (const nome of ['senha', 'kds-fila', 'origem-api', 'kds-tema', 'hoje-na-loja']) {
+for (const nome of ['senha', 'kds-fila', 'origem-api', 'kds-tema', 'hoje-na-loja', 'pausa-do-pagamento']) {
   const js = ts.transpileModule(readFileSync(join(raiz, `${nome}.ts`), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
   })
     .outputText.replace("'./senha'", "'./senha.mjs'")
-    .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'");
+    .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'")
+    .replace("'./pausa-do-pagamento'", "'./pausa-do-pagamento.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
 // A regra dos complementos UM POR LINHA mora no servidor (via impressa); a tela tem a cópia em kds-fila — as duas se
@@ -54,6 +55,9 @@ for (const [arq, saida] of [
   // Os códigos do teclado (mig 599): a regra do servidor e a cópia da tela.
   [join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'codigos-do-kds.ts'), 'codigos-servidor.mjs'],
   [join(raiz, 'codigos-do-kds.ts'), 'codigos-tela.mjs'],
+  // O cliente pagando no Pix (TR-9): a marca da trava no servidor e na tela.
+  [join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'pagamento-pelo-cliente.ts'), 'pagamento-servidor.mjs'],
+  [join(raiz, 'pausa-do-pagamento.ts'), 'pagamento-tela.mjs'],
 ])
   writeFileSync(
     join(tmp, saida),
@@ -63,6 +67,8 @@ const aberturaServidor = await import(pathToFileURL(join(tmp, 'abertura-servidor
 const aberturaTela = await import(pathToFileURL(join(tmp, 'abertura-tela.mjs')).href);
 const codigosServidor = await import(pathToFileURL(join(tmp, 'codigos-servidor.mjs')).href);
 const codigosTela = await import(pathToFileURL(join(tmp, 'codigos-tela.mjs')).href);
+const pagamentoServidor = await import(pathToFileURL(join(tmp, 'pagamento-servidor.mjs')).href);
+const pagamentoTela = await import(pathToFileURL(join(tmp, 'pagamento-tela.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -435,6 +441,28 @@ try {
     assert.equal(k.prontoEsperaOCliente({ travadoAte: ate, status: 'preparo' }, agora, 'Montagem'), false); // passagem segue
     assert.equal(k.prontoEsperaOCliente({ travadoAte: ate, status: 'recebido' }, agora, null, { usaPreparo: false }), true);
     assert.equal(k.prontoEsperaOCliente({ travadoAte: null, status: 'preparo' }, agora, null), false);
+  });
+
+  // TR-9 (31/12/2026): o texto que marca a trava é o MESMO dos dois lados, e só a saída da loja espera o pagamento.
+  caso('cliente pagando no Pix: o "Pronto" segue; o "Despachar" e o "Entregue" esperam; a retirada ainda chama a senha', () => {
+    const agora = Date.parse('2026-12-31T03:20:00Z');
+    const travadoAte = '2026-12-31T03:30:00.000Z';
+    const travaQuer = pagamentoServidor.querPagarNoPix(30.5);
+    assert.equal(pagamentoTela.COMECO_DO_PAGAR_NO_PIX, pagamentoServidor.COMECO_DO_PAGAR_NO_PIX);
+    for (const quer of [travaQuer, 'Cancelar o pedido', '➕ 1 Batata frita', '', null])
+      assert.equal(pagamentoTela.ehPausaDoPagamento(quer), pagamentoServidor.ehTravaDePagamento(quer));
+    assert.equal(k.prontoEsperaOCliente({ travadoAte, travaQuer, status: 'preparo' }, agora, null), false);
+    const entrega = { origem: 'delivery', travadoAte, travaQuer };
+    const retirada = { origem: 'balcao', travadoAte, travaQuer };
+    assert.equal(k.despachoEsperaOCliente(entrega, 'pronto', agora), true);
+    assert.equal(k.despachoEsperaOCliente(entrega, 'entregue', agora), true);
+    assert.equal(k.despachoEsperaOCliente(retirada, 'pronto', agora), false);
+    assert.equal(k.despachoEsperaOCliente(retirada, 'entregue', agora), true);
+    assert.equal(k.despachoEsperaOCliente(entrega, 'pronto', Date.parse(travadoAte) + 1), false); // venceu
+    assert.equal(k.despachoEsperaOCliente({ ...entrega, travadoAte: null }, 'entregue', agora), false);
+    assert.equal(k.despachoEsperaOCliente(entrega, undefined, agora), false);
+    // A mudança do pedido segura também a senha da retirada (como sempre).
+    assert.equal(k.despachoEsperaOCliente({ ...retirada, travaQuer: '➕ 1 Batata frita' }, 'pronto', agora), true);
   });
 
   caso('estação com "vai para": o botão diz para onde o cartão vai', () => {
