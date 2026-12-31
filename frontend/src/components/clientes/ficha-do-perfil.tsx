@@ -127,8 +127,8 @@ export function FichaDoPerfil({ clienteId, nome, aoFechar }: { clienteId: string
         <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm">
           <p className="font-semibold">O perfil abre depois do aviso.</p>
           <p className="mt-1 text-muted-foreground">
-            Este cliente ainda não viu o aviso de privacidade. O cadastro, os pedidos e o que ele contou continuam. Quando ele entrar no cardápio
-            e continuar, o perfil é refeito pelos pedidos.
+            Este cliente ainda não viu o aviso de que a loja guarda os pedidos dele. O aviso vai no próximo pedido pelo cardápio ou pelo
+            WhatsApp, e o perfil abre sozinho, já com os pedidos antigos feitos direto com a loja.
           </p>
         </div>
       )}

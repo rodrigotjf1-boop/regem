@@ -52,6 +52,8 @@ export type ParaConferir = {
   observacao: string | null;
   /** Pedido agendado (D4c): "amanhã (sexta), 19:30" — a linha "🕒 Agendado para" no resumo. */
   agendadoPara?: string | null;
+  /** A frase de ciência (`perfil-cliente/ciencia-no-pedido.ts`), só para quem ainda não a recebeu. */
+  ciencia?: string | null;
 };
 
 /** No lugar da forma de pagamento, quando o desconto cobriu o pedido inteiro (ERR-1978). */
@@ -262,6 +264,7 @@ export function textoParaConferir(c: ParaConferir): string {
     l.push(String(c.observacao).trim());
   }
   l.push('');
+  if (c.ciencia) l.push(c.ciencia, '');
   l.push('Está tudo certo? 👇');
   return l.join('\n');
 }

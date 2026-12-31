@@ -81,9 +81,9 @@ export function PrivacidadeNaConta({ token, clienteToken, setErro }: { token: st
       <b>Privacidade</b>
       <p className="c-note">O que a loja sabe de você e como ela pode usar. Mude quando quiser.</p>
 
-      {/* Quem já estava com a conta aberta quando a regra do aviso foi ligada responde aqui. */}
+      {/* Quem já estava com a conta aberta quando a regra do aviso foi ligada vê aqui. */}
       {estado.avisoPerfil && !estado.avisoPerfil.visto && (
-        <CartaoDoAviso texto={estado.avisoPerfil.texto} ocupado={ocupado} aoResponder={(r) => void salvar({ avisoPerfil: r })} />
+        <CartaoDoAviso texto={estado.avisoPerfil.texto} ocupado={ocupado} aoContinuar={() => void salvar({ avisoPerfil: 'continuou' })} />
       )}
 
       <Chave

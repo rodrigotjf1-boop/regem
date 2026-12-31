@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **A ciência no pedido: o cliente fica sabendo que a loja guarda os pedidos dele (31/12) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy
+  do merge, para quem já tem `PERFIL_SO_COM_AVISO=1` e o módulo "Perfil do cliente" ligado; a loja não instala nada, nem `.zip` nem `.exe`.** O
+  fechamento do cardápio mostra, logo acima do botão que envia, "Ao enviar, você fica ciente de que a loja guarda os seus pedidos…", com "Saiba mais".
+  No pedido pelo atendente, a frase vai no resumo, só para quem ainda não a recebeu. Enviar ou registrar grava a prova, e a ficha do cliente em
+  Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
+  O atendente explica o aviso a quem perguntar (instruções `.f107`: rodar a avaliação depois do deploy).
+  A mig 665 (só nuvem) já está aplicada e ficou sem uso.
 - **A retirada avisada, o botão da conversa no pedido, o perfil Execução em Delivery › WhatsApp e as sangrias no turno (31/12; sem migration) — depois
   do `.exe` 1.30.26; o atendente e as telas na nuvem valem com o deploy do merge; na loja com servidor, o cartão da Retirada, os botões e o turno
   pedem o `.zip`.** Só código de `backend/src` e telas: nada em `backend/edge/`, então o `.exe` não precisa mudar por isto.

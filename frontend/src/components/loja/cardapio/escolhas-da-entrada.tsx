@@ -18,8 +18,9 @@ import { Caixa } from './partes';
 //  • o servidor guarda o texto mostrado, a data e a origem `cardapio_entrada`; "Continuar sem marcar" grava o "não";
 //  • as ofertas usam a MESMA chave do Perfil (`clientePromocoes`) e a caixa mostra a frase que ela grava; só aparece na loja
 //    que manda promoção e para quem ainda não recebe;
-//  • com a regra `PERFIL_SO_COM_AVISO` ligada, o aviso do perfil (o texto do servidor) vem primeiro, com "Não quero esse resumo"
-//    no mesmo destaque. Quem já tinha respondido às caixas vê só o aviso: reenviar as caixas vazias desfaria um "sim" antigo.
+//  • com a regra `PERFIL_SO_COM_AVISO` ligada, o aviso do perfil (o texto do servidor) vem primeiro. É ciência, não pergunta (decisão
+//    do dono de 31/12/2026; legítimo interesse): continuar basta, e o texto diz como não participar. Quem já tinha respondido às caixas
+//    vê só o aviso, com "Li e continuar": reenviar as caixas vazias desfaria um "sim" antigo.
 
 export type Promocoes = { ativo: boolean; frase?: string } | null | undefined;
 
@@ -38,17 +39,15 @@ export function TextoDoAviso({ texto }: { texto: string }) {
   );
 }
 
-/** O aviso do perfil num cartão, com as duas respostas no mesmo desenho: recusar não pode parecer menor que aceitar. */
+/** O aviso do perfil num cartão, com o "Li e continuar" (a ciência). Não participar é a chave da Privacidade, como o texto diz. */
 export function CartaoDoAviso({
   texto,
   ocupado,
-  aoResponder,
-  rotuloContinuar = 'Continuar',
+  aoContinuar,
 }: {
   texto: string;
   ocupado: boolean;
-  aoResponder: (resposta: 'continuou' | 'recusou') => void;
-  rotuloContinuar?: string;
+  aoContinuar: () => void;
 }) {
   const id = useId();
   return (
@@ -58,11 +57,8 @@ export function CartaoDoAviso({
       </h3>
       <TextoDoAviso texto={texto} />
       <div className="ac-aviso-acoes">
-        <button type="button" className="p-btn2" disabled={ocupado} onClick={() => aoResponder('continuou')}>
-          {rotuloContinuar}
-        </button>
-        <button type="button" className="p-btn2" disabled={ocupado} onClick={() => aoResponder('recusou')}>
-          Não quero esse resumo
+        <button type="button" className="p-btn2" disabled={ocupado} onClick={aoContinuar}>
+          {ocupado ? 'Salvando…' : 'Li e continuar'}
         </button>
       </div>
     </div>
@@ -132,13 +128,13 @@ export function EscolhasDaEntrada({
     }
   }
 
-  /** Responde só ao aviso: "Continuar" (quem já tinha respondido às caixas) ou "Não quero esse resumo". */
-  async function responderAviso(resposta: 'continuou' | 'recusou') {
+  /** Só a ciência: "Li e continuar", de quem já tinha respondido às caixas. */
+  async function continuarSoComAviso() {
     if (busy) return;
     setBusy(true);
     setErro('');
     try {
-      await api.clienteDefinirPrivacidade(token, { clienteToken, origem: 'cardapio_entrada', avisoPerfil: resposta });
+      await api.clienteDefinirPrivacidade(token, { clienteToken, origem: 'cardapio_entrada', avisoPerfil: 'continuou' });
       await onPronto();
     } catch (e) {
       if (vivo.current) setErro(e instanceof Error ? e.message : 'Não foi possível salvar a sua resposta. Tente de novo.');
@@ -166,7 +162,7 @@ export function EscolhasDaEntrada({
   if (avisoPerfil && soAviso) {
     return (
       <div className="c-sec">
-        <CartaoDoAviso texto={avisoPerfil.texto} ocupado={busy} aoResponder={(r) => void responderAviso(r)} rotuloContinuar={busy ? 'Salvando…' : 'Continuar'} />
+        <CartaoDoAviso texto={avisoPerfil.texto} ocupado={busy} aoContinuar={() => void continuarSoComAviso()} />
         {erro && (
           <p className="c-msg err" role="alert">
             {erro}
@@ -220,11 +216,6 @@ export function EscolhasDaEntrada({
       <button type="button" className={classeDosBotoes} onClick={() => void salvar({ conv, ofe, maior })} disabled={busy}>
         {busy ? 'Salvando…' : algumMarcado ? 'Continuar com o que marquei' : 'Continuar sem marcar'}
       </button>
-      {avisoPerfil && (
-        <button type="button" className={classeDosBotoes} onClick={() => void responderAviso('recusou')} disabled={busy}>
-          Não quero esse resumo
-        </button>
-      )}
     </div>
   );
 }
