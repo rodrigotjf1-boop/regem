@@ -3,6 +3,9 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE } from '../../db/drizzle.module';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
+import { ehTravaDeCancelar } from '../../common/cancelamento-pelo-cliente';
+import { ehTravaDeEndereco } from '../../common/conferir-endereco';
+import { COMECO_DO_PAGAR_NO_PIX, ehTravaDePagamento, type PassoDoPedido } from '../../common/pagamento-pelo-cliente';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   FimDaTrava,
@@ -17,16 +20,20 @@ import {
 
 const linhasDe = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
 
+/** TR-9: a trava de quem está pagando no Pix não segura o "pronto" — só a saída do pedido. */
+const seguraOPasso = (passo: PassoDoPedido) =>
+  passo === 'pronto' ? sql`and left(t.quer, ${COMECO_DO_PAGAR_NO_PIX.length}::int) <> ${COMECO_DO_PAGAR_NO_PIX}` : sql``;
+
 /**
  * "O pedido não está travado" em SQL, para as listas que escolhem pedidos prontos (app do entregador: procurar, a fila,
  * a próxima saída). A MESMA régua do `travaAtiva` (V74): ativa, no prazo e com a mudança ainda não decidida pela loja.
  * `tabela` é o nome (ou apelido) da tabela de pedidos na consulta — constante do código, nunca do usuário.
  */
-export function pedidoSemTravaSql(tabela = 'pedido_externo') {
+export function pedidoSemTravaSql(tabela = 'pedido_externo', passo: PassoDoPedido = 'sair') {
   const pe = sql.raw(tabela);
   return sql`not exists (select 1 from pedido_trava t
                            where t.tenant_id = ${pe}.tenant_id and t.pedido_id = ${pe}.id
-                             and t.situacao = 'ativa' and t.ate > clock_timestamp()
+                             and t.situacao = 'ativa' and t.ate > clock_timestamp() ${seguraOPasso(passo)}
                              and not exists (select 1 from pedido_alteracao a
                                               where a.tenant_id = t.tenant_id and a.id = t.id
                                                 and a.situacao in ('aplicada', 'recusada')))`;
@@ -81,15 +88,25 @@ export class PedidoTravaService {
   /**
    * TR-1: trava o pedido para a mudança `id` (a conferência foi mandada). Repetir com a MESMA mudança (o troco perguntado
    * e a conferência de novo) só renova o prazo e o "quer" enquanto ela está ativa; a encerrada não reabre. Devolve a trava
-   * gravada (ou null, se a mudança já tinha acabado).
+   * gravada (ou null, se a mudança já tinha acabado). A do pagamento no Pix (TR-9) não toma o lugar da pausa do cancelamento nem da
+   * do endereço: o pedido já está seguro, e é a equipe quem decide aquelas (null, sem prometer nada ao cliente).
    */
   async travar(a: { id: string; tenantId: string; unidadeId: string | null; pedidoId: string; quer: string; ate?: Date }): Promise<TravaDoPedido | null> {
     const ate = a.ate ?? ateDaTrava();
-    const { r, antigas } = await this.db.transaction(async (tx: any) => {
+    const { r, antigas } = await this.db.transaction(async (tx: any): Promise<{ r: any; antigas: any[] }> => {
       // O pedido fica travado para gravar até o fim: o "Pronto" do KDS e o "Despachar" conferem a trava com a mesma linha
       // travada para leitura (`for share`) e gravam na mesma transação — a trava não nasce mais entre a conferência deles e
       // a gravação do cartão (auditoria do KDS, rodada 2, KDS-R2-05).
       await tx.execute(sql`select 1 from pedido_externo where tenant_id = ${a.tenantId}::uuid and id = ${a.pedidoId}::uuid for update`);
+      if (ehTravaDePagamento(a.quer)) {
+        const daEquipe = linhasDe(
+          await tx.execute(sql`
+            select quer from pedido_trava
+             where tenant_id = ${a.tenantId}::uuid and pedido_id = ${a.pedidoId}::uuid and situacao = 'ativa'
+               and ate > clock_timestamp() and id <> ${a.id}::uuid`),
+        ).some((x: any) => ehTravaDeCancelar(x.quer) || ehTravaDeEndereco(x.quer));
+        if (daEquipe) return { r: null, antigas: [] };
+      }
       // Outra mudança do mesmo pedido tomou o lugar (o robô guarda uma por conversa): a trava dela acaba aqui.
       const antigas = linhasDe(
         await tx.execute(sql`
@@ -144,14 +161,14 @@ export class PedidoTravaService {
   /**
    * A trava que segura o pedido AGORA (ou null): ativa, no prazo, e cuja mudança a loja ainda não decidiu — na loja com
    * servidor, o "Pode alterar" vira a alteração "pedida" e o servidor aplica (ou recusa) em segundos: decidida, o pedido
-   * segue, mesmo antes de a nuvem gravar o fim da trava.
+   * segue, mesmo antes de a nuvem gravar o fim da trava. `passo`: o "pronto" não espera quem está pagando no Pix (TR-9).
    */
-  async travaAtiva(tenantId: string, pedidoId: string, executor: any = this.db): Promise<TravaDoPedido | null> {
+  async travaAtiva(tenantId: string, pedidoId: string, executor: any = this.db, passo: PassoDoPedido = 'sair'): Promise<TravaDoPedido | null> {
     const [r] = linhasDe(
       await executor.execute(sql`
         select t.* from pedido_trava t
          where t.tenant_id = ${tenantId}::uuid and t.pedido_id = ${pedidoId}::uuid
-           and t.situacao = 'ativa' and t.ate > clock_timestamp()
+           and t.situacao = 'ativa' and t.ate > clock_timestamp() ${seguraOPasso(passo)}
            and not exists (select 1 from pedido_alteracao a
                             where a.tenant_id = t.tenant_id and a.id = t.id and a.situacao in ('aplicada', 'recusada'))
          order by t.created_at desc, t.id
@@ -164,9 +181,14 @@ export class PedidoTravaService {
    * TR-2: "Pronto", "Despachar" e "Saiu para entrega" passam por aqui — com a trava valendo, 409 com o código
    * `PEDIDO_EM_ALTERACAO`, a hora e o que o cliente quer (a tela abre o diálogo "Esperar | Liberar o pedido").
    */
-  async exigirSemTrava(tenantId: string, pedidoId: string | null | undefined, executor: any = this.db): Promise<void> {
+  async exigirSemTrava(
+    tenantId: string,
+    pedidoId: string | null | undefined,
+    executor: any = this.db,
+    passo: PassoDoPedido = 'sair',
+  ): Promise<void> {
     if (!pedidoId) return;
-    const t = await this.travaAtiva(tenantId, pedidoId, executor);
+    const t = await this.travaAtiva(tenantId, pedidoId, executor, passo);
     if (t) throw new ConflictException(recusaDaTrava(t));
   }
 

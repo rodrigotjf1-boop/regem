@@ -243,6 +243,14 @@ export class AtendimentoLojaController {
     return this.chat.assumirVindoDaLoja(ctx.tenantId, dto);
   }
 
+  // A conversa do pedido do iFood e da 99 para a tela do servidor da loja (o login de quem está lá foi conferido lá).
+  @Get('conversa-do-pedido-da-loja')
+  @CloudOnly()
+  @UseGuards(SyncTokenGuard)
+  conversaDoPedidoDaLoja(@SyncCtx() ctx: SyncCtxData, @Query('pedido') pedido?: string, @Query('unidade') unidade?: string) {
+    return this.chat.conversaDoPedidoDaEmpresa(ctx.tenantId, pedido, unidade);
+  }
+
   // O chat do iFood e da 99 dentro do caso, para a tela do servidor da loja (as mensagens moram só na nuvem — V37).
   @Get('chat-da-loja')
   @CloudOnly()

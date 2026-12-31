@@ -152,6 +152,7 @@ const CLIENTE: LinhaDoMapa[] = [
     cliente_id: 'null', telefone: SEM_TELEFONE, chave_telefone: SEM_TELEFONE, motivo: `case when status <> 'falha' then motivo end`,
     status: `case when status = 'pendente' then 'fora' else status end`,
   }, 'Quantas mensagens automáticas saíram.', { referencia: 'o que evita mandar a mesma mensagem duas vezes' }),
+  semNome('conversas', 'campanha_gasto', { chave: 'chave_telefone' }, { chave_telefone: 'null' }, 'Quanto as mensagens custaram no mês, sem dizer a quem foram.'),
 
   // ── A CONVERSA ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   sai('cliente', 'conversas', 'whatsapp_mensagem', { telefone: 'telefone' }, 'As mensagens com a loja.'),
@@ -265,7 +266,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'campanha_pin',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'manutencao_config', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
@@ -287,7 +288,7 @@ const EQUIPE: LinhaDoMapa[] = [
   ...fica('equipe', 'A trilha de quem fez o quê: não se apaga.', 'audit_log'),
   ...fica('equipe', MISTER,
     'mister_aprendizado', 'mister_aprovacao', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
-    'mister_lista_compra', 'mister_memoria', 'mister_mensagem', 'mister_padrao', 'mister_pergunta', 'mister_preferencia', 'mister_proposta', 'mister_recado', 'mister_regra',
+    'mister_lista_compra', 'mister_memoria', 'mister_mensagem', 'mister_padrao', 'mister_perfil', 'mister_perfil_linha', 'mister_perfil_mudanca', 'mister_pergunta', 'mister_preferencia', 'mister_proposta', 'mister_recado', 'mister_regra',
     'mister_regra_envio', 'mister_relatorio', 'mister_sinal', 'mister_tela', 'mister_vigia', 'mister_vinculo'),
 ];
 
@@ -352,7 +353,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   ],
   'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
   'texto que a loja escreve para todos': [
-    'vaga_pagina', 'campanha', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
+    'vaga_pagina', 'campanha', 'campanha_proposta', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
     'atendente_conhecimento', 'atendente_teste_msg', 'pulso_boletim', 'pausa_canal', 'vencimento_regra', 'vencimento_evento', 'acordo_coletivo', 'prazo_pessoa_convencao',
     'alimentos_procedimento', 'alimentos_assinatura',
   ],
@@ -396,6 +397,7 @@ export const SO_CODIGO: Readonly<Record<string, readonly string[]>> = {
   atendimento_chamado: ['tipo', 'pedido_numero', 'prioridade', 'canal', 'externo_id'],
   campanha_envio: ['variante', 'minutos_alvo'],
   relacionamento_envio: ['tipo'],
+  campanha_gasto: ['origem', 'tipo', 'cobranca'],
   dados_pedido: ['quem', 'por_onde', 'prova', 'separado_onde', 'resultado'],
 };
 

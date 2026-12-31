@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { Shell } from '@/components/app-shell/shell';
 import { ComoFuncionaOChatDoIfood, useChatDoIfood } from '@/components/atendimento/chat-do-ifood';
 import { ComentariosDoInstagram } from '@/components/atendimento/comentarios-do-instagram';
+import { ConversaDoPedido } from '@/components/atendimento/conversa-do-pedido';
 import { porOndeOChatPassa } from '@/components/atendimento/faixa-da-ponte';
 import { TestarAtendente } from '@/components/atendimento/testar-atendente';
 import { AvisosDoAlto } from '@/components/atendimento/limpo/avisos-do-alto';
@@ -120,6 +121,8 @@ export default function AtendimentoPage() {
       }
     >
       <CasoDoEndereco aoPedir={abrirDoEndereco} />
+      {/* `?pedido=…`: a conversa do pedido do iFood e da 99, pelo botão do Painel do Delivery e da Retirada. */}
+      <ConversaDoPedido aoAbrirCaso={abrirDoEndereco} />
       <AvisosDoAlto fila={fila} chatIfood={chatIfood.aviso} agora={agora} />
 
       {/* O botão do chat oficial do iFood fica no canto de baixo, por cima da tela: com ele aberto, o Enviar e o fim do que rola saem de lá. */}

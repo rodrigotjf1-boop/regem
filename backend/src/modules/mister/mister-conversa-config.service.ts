@@ -107,6 +107,11 @@ export interface ConversaDoMister {
    * diferente). Nasce desligada (custo); só o presidente muda.
    */
   iaDecide: ModoDaDecisao;
+  /**
+   * PV2b (mig 657): "Perceber o meu jeito" — uma vez por madrugada, a IA lê o que cada pessoa fez com os avisos (sem texto de conversa) e propõe até
+   * cinco linhas, que só valem com o "É isso" da pessoa. Nasce desligado: usa a chave de IA da empresa.
+   */
+  perceberJeito: boolean;
 }
 /** As horas que o PIN da sessão vale (a escolha do presidente). */
 export const HORAS_DO_PIN = [6, 12, 24] as const;
@@ -135,6 +140,7 @@ export const CONVERSA_PADRAO: ConversaDoMister = {
   marketingGerente: false,
   marketingNoResumo: true,
   iaDecide: 'desligada',
+  perceberJeito: false,
 };
 
 /** O jeito como vai ao banco e às instruções: uma linha, espaços apertados; vazio vira null. */
@@ -238,6 +244,10 @@ export function conferirConversa(dto: unknown): Partial<ConversaDoMister> | { er
     if (!ehModoDaDecisao(d.iaDecide)) return { erro: 'A IA escolhe o que vira mensagem: escolha desligada ou em teste.' };
     fora.iaDecide = d.iaDecide;
   }
+  if (d.perceberJeito !== undefined) {
+    if (typeof d.perceberJeito !== 'boolean') return { erro: 'Perceber o meu jeito: escolha ligado ou desligado.' };
+    fora.perceberJeito = d.perceberJeito;
+  }
   if (d.marketingNoResumo !== undefined) {
     // V15: liga/desliga só com booleano de verdade.
     if (typeof d.marketingNoResumo !== 'boolean') return { erro: 'Marketing no resumo da semana: diga se fica ligado ou desligado.' };
@@ -271,6 +281,7 @@ const COLUNA: Record<keyof ConversaDoMister, { coluna: string; valor: (v: any) =
   marketingGerente: { coluna: 'marketing_gerente', valor: (v) => sql`${v}::boolean` },
   marketingNoResumo: { coluna: 'marketing_no_resumo', valor: (v) => sql`${v}::boolean` },
   iaDecide: { coluna: 'ia_decide', valor: (v) => sql`${v}` },
+  perceberJeito: { coluna: 'perceber_jeito', valor: (v) => sql`${v}::boolean` },
 };
 
 /**
@@ -278,6 +289,7 @@ const COLUNA: Record<keyof ConversaDoMister, { coluna: string; valor: (v: any) =
  * lê as da anterior. Nunca devolver o padrão de um campo que está salvo (o "perguntar" dos documentos, o perfil).
  */
 const LEITURAS = [
+  sql`documentos_ligado as "documentosLigado", documentos_modo as "documentosModo", perfil, jeito, avisos_escritos as "avisosEscritos", fica_de_olho as "ficaDeOlho", resumo_entrega as "resumoEntrega", responder_audio as "responderAudio", pin_a_cada_h as "pinACadaH", analises_profundas as "analisesProfundas", voz_com_emocao as "vozComEmocao", ligar_pela_ia as "ligarPelaIa", ia_forte_nas_tarefas as "iaForteNasTarefas", aprender_modelos as "aprenderModelos", respostas_escritas as "respostasEscritas", aprender_tarefas as "aprenderTarefas", imagem_na_conversa as "imagemNaConversa", marketing_gerente as "marketingGerente", marketing_no_resumo as "marketingNoResumo", ia_decide as "iaDecide", perceber_jeito as "perceberJeito"`,
   sql`documentos_ligado as "documentosLigado", documentos_modo as "documentosModo", perfil, jeito, avisos_escritos as "avisosEscritos", fica_de_olho as "ficaDeOlho", resumo_entrega as "resumoEntrega", responder_audio as "responderAudio", pin_a_cada_h as "pinACadaH", analises_profundas as "analisesProfundas", voz_com_emocao as "vozComEmocao", ligar_pela_ia as "ligarPelaIa", ia_forte_nas_tarefas as "iaForteNasTarefas", aprender_modelos as "aprenderModelos", respostas_escritas as "respostasEscritas", aprender_tarefas as "aprenderTarefas", imagem_na_conversa as "imagemNaConversa", marketing_gerente as "marketingGerente", marketing_no_resumo as "marketingNoResumo", ia_decide as "iaDecide"`,
   sql`documentos_ligado as "documentosLigado", documentos_modo as "documentosModo", perfil, jeito, avisos_escritos as "avisosEscritos", fica_de_olho as "ficaDeOlho", resumo_entrega as "resumoEntrega", responder_audio as "responderAudio", pin_a_cada_h as "pinACadaH", analises_profundas as "analisesProfundas", voz_com_emocao as "vozComEmocao", ligar_pela_ia as "ligarPelaIa", ia_forte_nas_tarefas as "iaForteNasTarefas", aprender_modelos as "aprenderModelos", respostas_escritas as "respostasEscritas", aprender_tarefas as "aprenderTarefas", imagem_na_conversa as "imagemNaConversa", marketing_gerente as "marketingGerente", marketing_no_resumo as "marketingNoResumo"`,
   sql`documentos_ligado as "documentosLigado", documentos_modo as "documentosModo", perfil, jeito, avisos_escritos as "avisosEscritos", fica_de_olho as "ficaDeOlho", resumo_entrega as "resumoEntrega", responder_audio as "responderAudio", pin_a_cada_h as "pinACadaH", analises_profundas as "analisesProfundas", voz_com_emocao as "vozComEmocao", ligar_pela_ia as "ligarPelaIa", ia_forte_nas_tarefas as "iaForteNasTarefas", aprender_modelos as "aprenderModelos", respostas_escritas as "respostasEscritas", aprender_tarefas as "aprenderTarefas", imagem_na_conversa as "imagemNaConversa"`,
@@ -340,6 +352,7 @@ export class MisterConversaConfigService {
         marketingGerente: l.marketingGerente === true,
         marketingNoResumo: l.marketingNoResumo !== false,
         iaDecide: ehModoDaDecisao(l.iaDecide) ? l.iaDecide : 'desligada',
+        perceberJeito: l.perceberJeito === true,
       };
     } catch (e: any) {
       // Sem a 440 (a migration ainda não entrou, ou o servidor da loja): o padrão, que não muda nada.

@@ -644,6 +644,16 @@ const blocoVendido = (t) => {
     <p class="ajuda" style="margin:6px 0">Conta o que foi vendido enquanto este caixa estava aberto. “Pagamento online” é o que foi pago no iFood, na 99, no Anota AI ou no Pix do cardápio, sem passar por este caixa${t.origem === 'Delivery' ? '. Dele, R$ 6,01 são de vendas recebidas aqui: o cupom que o aplicativo paga ou a parte paga antes' : ''}. Só a presidência vê, e não sai na impressão do fechamento.</p>
     <details class="ver-tab"><summary>Ver as ${um(v.n)}</summary><ul style="list-style:none;margin:8px 0 0;padding:0">${linhas.map(([o, f, s, val]) => `<li style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1 1 190px;min-width:0"><b>${o}</b><span class="ajuda" style="display:block">${f}</span></span><span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">${s}<span class="num" style="white-space:nowrap">${brl(val)}</span></span></li>`).join('')}</ul></details></div>`;
 };
+// Sangrias e suprimentos com o motivo, quem fez e quem deu a permissão (pedido do dono, 31/12/2026).
+const blocoMovimentos = (t, valor = brl) => {
+  const linhas = [
+    ...(t.sang ? [['sangria', 'crit', 'Pagar entregador · diária', 2, `feita por ${t.oper} · autorizada por Caio Gerente, com a senha`, t.sang]] : []),
+    ...(t.supr ? [['suprimento', 'ok', 'Troco', 1, `feito por ${t.oper} · não pediu senha`, t.supr]] : []),
+  ];
+  return `<div><span class="rot">Sangrias e suprimentos</span>${linhas.length ? `<p style="margin:4px 0 6px">${linhas.map((l) => `1 ${l[0]}: <span class="num" style="white-space:nowrap">${valor(l[5])}</span>`).join(' · ')}</p>
+    <ul style="list-style:none;margin:0;padding:0">${linhas.map(([q, tom, motivo, h, quem, v]) => `<li style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1 1 220px;min-width:0">${selo(tom, q)} <b>${motivo}</b><span class="ajuda" style="display:block">${dh(t.d, t.hA + h, 10)} · ${quem}</span></span><span class="num" style="white-space:nowrap">${valor(v)}</span></li>`).join('')}</ul>
+    ${t.supr ? '<p class="ajuda" style="margin:6px 0 0">“Não pediu senha”: o acesso de quem fez já permite mexer no caixa.</p>' : ''}` : '<p class="ajuda" style="margin:4px 0 0">Nenhuma sangria nem suprimento neste turno.</p>'}</div>`;
+};
 function gavetaFechamento(t) {
   const formas = Object.entries(t.porForma);
   painel({
@@ -654,6 +664,7 @@ function gavetaFechamento(t) {
       ${VER.perfil === 'pres' ? blocoVendido(t) : ''}
       <div><span class="rot">Diferença por forma de pagamento</span>
       ${formas.length ? tab(['Forma', 'Diferença'], formas.map(([f, v]) => [f, `<span class="num">${v > 0 ? '+' : '−'}${brl(Math.abs(v))}</span>`]), 'Diferença por forma de pagamento') : '<p class="ajuda" style="margin:4px 0 0">Todas as formas bateram com o esperado.</p>'}</div>
+      ${blocoMovimentos(t)}
       ${t.obs ? `<div><span class="rot">Observação de quem fechou</span><p style="margin:4px 0 0">${t.obs}</p></div>` : ''}`,
   });
   const b = $('#gRec'); if (b) b.onclick = () => dialogoReconciliar(t);
@@ -799,7 +810,7 @@ function gavetaCupom(t) {
       ${kpis([['Abertura', R(t.abertura)], ['Esperado', t.aberto ? '—' : R(t.esperado)], ['Informado', t.aberto ? '—' : R(t.esperado + t.dif)], ['Diferença', seloDif(t.dif)]])}
       ${gorj && fin() ? `<div class="nota">Do que entrou no turno, <b>${brl(t.vendas - gorj)}</b> é venda e <b>${brl(gorj)}</b> é taxa de serviço (repasse ao funcionário). O caixa fecha pelo valor cheio.</div>` : ''}
       <div><span class="rot">Vendas por forma</span>${tab(['Forma', 'Vendas', 'Total'], f.map(([n, v, q]) => [n, `<span class="num">${q}</span>`, `<span class="num">${R(v)}</span>`]), 'Vendas por forma de pagamento')}</div>
-      ${t.sang || t.supr ? `<div><span class="rot">Sangrias e suprimentos</span>${tab(['Tipo', 'Descrição', 'Valor'], [...(t.sang ? [[selo('crit', 'sangria'), 'Depósito no cofre', `<span class="num">${R(t.sang)}</span>`]] : []), ...(t.supr ? [[selo('ok', 'suprimento'), 'Troco', `<span class="num">${R(t.supr)}</span>`]] : [])], 'Sangrias e suprimentos')}</div>` : ''}`,
+      ${t.sang || t.supr ? blocoMovimentos(t, R) : ''}`,
   });
 }
 function parteOperacoes() {

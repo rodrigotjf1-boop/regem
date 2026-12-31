@@ -41,11 +41,36 @@ describe('instruções do robô', () => {
     expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
   });
 
+  // .f106 (31/12/2026, pedido do dono) — o pedido que não aparece neste telefone: o número, o outro telefone, ou um produto e o valor.
+  it('.f106: diz que pediu e não aparece: pede o número ou um produto e o valor; sem isso, a equipe', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-31.f106').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const texto = instrucoesDoRobo({ loja: 'Burger da Praça' }, fluxo).texto;
+      expect(texto).toContain('DIZ QUE PEDIU E NÃO APARECE');
+      expect(texto).toContain('se ele não souber, serve um produto que pediu e o valor total');
+      expect(texto).toContain('chame a equipe (chamar_atendente, tipo humano) com o que ele contou no resumo');
+      expect(texto).toContain('faça como em DIZ QUE PEDIU E NÃO APARECE');
+    }
+  });
+
   // .f104 (30/12/2026) — a rodada da .f103 (C23): "o link abre sem login?" virou "não consigo confirmar" e a equipe chamada à toa.
   it('.f104: o link de acompanhar abre sem login, nos dois fluxos', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-30.f104').toBe(true);
     for (const fluxo of ['1', '2'])
       expect(instrucoesDoRobo({ loja: 'Burger da Praça' }, fluxo).texto).toContain('Ele abre direto no navegador, sem login, senha nem cadastro');
+  });
+
+  // .f105 (31/12/2026) — a noite de 30/12: "Pix enviado" virou "como você quer pagar?", e o pedido ainda na loja virou "item faltando" (ERR-2133).
+  it('.f105: o Pix já mandado se lê no pedido, e item faltando é só do que o cliente recebeu', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-31.f105').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Burger da Praça' }, '2').texto;
+    expect(f2).toContain('- O PIX QUE VOCÊ JÁ MANDOU para o pedido vem em pixDoPedido');
+    expect(f2).toContain('consulte o pedido ANTES de responder e siga o pixDoPedido — nunca pergunte de novo como ele quer pagar');
+    expect(f2).toContain('Enquanto ele paga, o sistema pediu para a loja segurar o pedido');
+    for (const f of ['1', '2'])
+      expect(instrucoesDoRobo({ loja: 'Burger da Praça' }, f).texto).toContain(
+        'Só vale para o que ele RECEBEU: o pedido que ainda não saiu da loja e "não chegou" é PEDIDO ATRASADO (abaixo), sem pedir foto.',
+      );
   });
 
   // .f103 (29/12/2026, o dono) — "não podemos confundir os pontos de lá e os pontos do Regem"; o link que a loja ensinou (ERR-2086).

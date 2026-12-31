@@ -328,6 +328,8 @@ describe('a taxa por bairro: em parte, e quem manda só a localização', () => 
     const comTaxa: any = taxaDoBairro(M, 'Jardim Teste');
     expect(comTaxa).toMatchObject({ encontrado: true, bairro: 'Jardim Teste', soEmParte: true, taxa: 'R$ 14,00' });
     expect(comTaxa.comoResponder).toContain('só em parte do bairro Jardim Teste, com a taxa de R$ 14,00');
+    // A noite de 30/12/2026: o cliente ouviu "você fica dentro ou fora da área?" — quem sabe disso é a loja.
+    for (const r of [semTaxa, comTaxa]) expect(r.comoResponder).toContain('Nunca pergunte ao cliente se ele fica dentro ou fora da área');
     // a lista de bairros do resumo e os parecidos também
     expect((resumoDaLoja(M, 'x') as any).bairros.slice(-2)).toEqual([
       { nome: 'Vila Exemplo', taxa: 'a equipe confirma', soEmParte: true },

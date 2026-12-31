@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, getCategoria, getColaboradorDaSessao, getPermissoes, getUnidadeAtual } from '@/lib/api';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import { uuid } from '@/lib/uuid';
@@ -17,6 +17,10 @@ import { PremioDaCampanha } from '@/components/marketing/premio-da-campanha';
 import { QuandoEnviar, type PreviaHabitual } from '@/components/marketing/quando-enviar';
 import { HistoricoDeCampanhas } from '@/components/marketing/historico-de-campanhas';
 import { ListaDeSaida } from '@/components/marketing/lista-de-saida';
+import { AvisoDoTeto } from '@/components/marketing/teto/aviso-do-teto';
+import { AbaDasPropostas } from '@/components/marketing/teto/propostas';
+import { AbaDosResultados } from '@/components/marketing/teto/resultados';
+import { CHAVE_DO_TETO } from '@/lib/campanhas-com-teto';
 import {
   avisoDoCupom,
   codigoAoEscolherModelo,
@@ -154,7 +158,13 @@ export default function MarketingPage() {
   const [limite, setLimite] = useState<{ limite: number | null; usadoHoje: number; tier: string | null } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // Abas + provedor + templates (para campanha na API oficial)
-  const [aba, setAba] = useState<'campanhas' | 'modelos' | 'automaticas' | 'clube'>('campanhas');
+  const [aba, setAba] = useState<'campanhas' | 'modelos' | 'automaticas' | 'clube' | 'propostas' | 'resultados'>('campanhas');
+  // Campanhas com teto (mig 650): as abas Propostas e Resultados só existem com a peça ligada. A tela abre em Propostas, menos para quem já
+  // tocou em outra aba enquanto a resposta vinha.
+  const [tetoOk, setTetoOk] = useState(false);
+  const [aAbrir, setAAbrir] = useState<string | null>(null);
+  const tocou = useRef(false);
+  const naProposta = useRef(false);
   const [numeros, setNumeros] = useState<any>(null);
   const [templates, setTemplates] = useState<any[]>([]);
   const [templateNome, setTemplateNome] = useState('');
@@ -206,7 +216,8 @@ export default function MarketingPage() {
   const numeroConectado = !!(numeros?.principal?.vinculado || numeros?.marketing?.vinculado);
   // Na API oficial o modelo é PRÉ-REQUISITO → aba "Modelos" vem primeiro.
   // "Automáticas" (Onda 3): as mensagens que saem sozinhas, todo dia — depois das campanhas.
-  const abas = temCloud ? (['modelos', 'campanhas', 'automaticas', 'clube'] as const) : (['campanhas', 'automaticas', 'clube'] as const);
+  const abasDeSempre = temCloud ? (['modelos', 'campanhas', 'automaticas', 'clube'] as const) : (['campanhas', 'automaticas', 'clube'] as const);
+  const abas = tetoOk ? (['propostas', ...abasDeSempre, 'resultados'] as const) : abasDeSempre;
   const semModeloAprovado = temCloud && templates.length === 0;
 
   useEffect(() => {
@@ -215,7 +226,17 @@ export default function MarketingPage() {
     setPode(cat === 'presidente' || cat === 'gerente' || !!perms?.delivery);
     setPodeExcluir(cat === 'presidente' || !!perms?.campanha_excluir);
     if (cat === 'presidente' || cat === 'gerente')
-      api.modulosMeus().then((m: any) => setPerfilOk(m?.perfil_cliente === true)).catch(() => setPerfilOk(false));
+      api
+        .modulosMeus()
+        .then((m: any) => {
+          setPerfilOk(m?.perfil_cliente === true);
+          if (m?.[CHAVE_DO_TETO] !== true) return;
+          setTetoOk(true);
+          if (tocou.current) return;
+          naProposta.current = true;
+          setAba('propostas');
+        })
+        .catch(() => setPerfilOk(false));
     api.whatsappNumeros().then(setNumeros).catch(() => {});
     api
       .whatsappTemplatesLocais()
@@ -229,7 +250,7 @@ export default function MarketingPage() {
   useEffect(() => {
     if (abaAjustada.current || !numeros) return;
     abaAjustada.current = true;
-    if (temCloud && templates.length === 0) setAba('modelos');
+    if (temCloud && templates.length === 0 && !naProposta.current) setAba('modelos');
   }, [numeros, temCloud, templates.length]);
 
   // Desempenho dos modelos na Meta (só desta loja — backend filtra por tenant).
@@ -318,7 +339,10 @@ export default function MarketingPage() {
   }
 
   /** Abre "Nova campanha" sempre do começo (PROMO-R1-32: o código e o cupom da campanha anterior não ficam). */
+  const esquecerAAbrir = useCallback(() => setAAbrir(null), []);
+
   function abrirNova() {
+    tocou.current = true;
     resetar();
     setNovo(true);
   }
@@ -415,6 +439,12 @@ export default function MarketingPage() {
         setCupomConferido({ acao: 'recusar', cupom: det?.cupom ?? null, recusa: { status: erro.status, code: String(erro.code), message: erro.message, divergencias: det?.divergencias ?? [] } });
       // Já criada com esta chave (outro conteúdo): a lista mostra a gravada.
       if (erro?.code === 'CAMPANHA_JA_CRIADA') setVersaoHistorico((v) => v + 1);
+      // A lei não deixa o texto (campanhas com teto): ela ficou segurada em Propostas, com o motivo e o que dá para mandar no lugar.
+      const segurada = (erro?.details ?? null) as { id?: unknown } | null;
+      if (erro?.code === 'CAMPANHA_SEGURADA' && tetoOk && typeof segurada?.id === 'string') {
+        setAAbrir(segurada.id);
+        setAba('propostas');
+      }
       toast.error(e instanceof Error ? e.message : 'Não foi possível criar.');
     } finally {
       setEnviando(false);
@@ -511,7 +541,10 @@ export default function MarketingPage() {
             <button
               key={k}
               type="button"
-              onClick={() => setAba(k)}
+              onClick={() => {
+                tocou.current = true;
+                setAba(k);
+              }}
               aria-pressed={aba === k}
               className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold transition ${
                 aba === k
@@ -519,7 +552,7 @@ export default function MarketingPage() {
                   : 'border-transparent text-foreground/60 hover:text-foreground'
               }`}
             >
-              {k === 'campanhas' ? 'Campanhas' : k === 'clube' ? 'Clube' : k === 'automaticas' ? (
+              {k === 'propostas' ? 'Propostas' : k === 'resultados' ? 'Resultados' : k === 'campanhas' ? 'Campanhas' : k === 'clube' ? 'Clube' : k === 'automaticas' ? (
                 <>
                   Automáticas <span className="ml-1 rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-foreground">novo</span>
                 </>
@@ -597,6 +630,12 @@ export default function MarketingPage() {
             ⚠️ Nenhum número de WhatsApp conectado. Conecte em <strong>Delivery · Configurações · Robô</strong> antes de criar campanhas.
           </div>
         )}
+
+        {tetoOk && aba === 'propostas' && (
+          <AbaDasPropostas abrir={aAbrir} aoAberta={esquecerAAbrir} aoVerCampanhas={() => setAba('campanhas')} aoVerResultados={() => setAba('resultados')} />
+        )}
+        {tetoOk && aba === 'resultados' && <AbaDosResultados />}
+        {tetoOk && (aba === 'campanhas' || aba === 'automaticas') && <AvisoDoTeto key={`${aba}-${versaoHistorico}`} aoVer={() => setAba('propostas')} />}
 
         {aba === 'modelos' && temCloud && <ModelosWhatsapp pode={pode} />}
         {aba === 'automaticas' && <Automaticas />}

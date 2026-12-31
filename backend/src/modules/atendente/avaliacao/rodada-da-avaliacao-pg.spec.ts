@@ -274,7 +274,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
 
   it('as noites de 21 e 22/12 (C19 a C21): o pedido do Anota Aí com o código que o cliente recebeu, e o de outro telefone achado pelo número e pelo nome', async () => {
     const wa = new WhatsappService(db);
-    const pedidosDoAtendente = (tel: string, procura?: { numero?: string; nome?: string }) =>
+    const pedidosDoAtendente = (tel: string, procura?: { numero?: string; nome?: string; produto?: string; valorTotal?: string }) =>
       wa.pedidosPorTelefoneBot(INSTANCIA_DA_AVALIACAO, SENHA, tel, PHONE_ID_DA_AVALIACAO, undefined, procura) as Promise<any>;
     // C19 e C20: o pedido do MESMO telefone, vindo do Anota Aí, com o código de 3 dígitos — o atendente o lê pelo código e diz
     // de onde veio (ERR-1893); a fala do cliente simulado leva o mesmo código.
@@ -305,6 +305,15 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const achou = await pedidosDoAtendente(tel2, { numero: outro!.numero, nome: 'Mariana Costa' });
     expect(achou).toMatchObject({ achadoPor: 'outro_telefone', achado: { deOutroTelefone: true } });
     expect((await pedidosDoAtendente(tel2, { numero: outro!.numero, nome: 'Juliana' })).achado).toBeNull();
+    // C25 (31/12/2026): o pedido do próprio cliente com outro telefone de contato. Sem o número, um produto e o valor acham — só a
+    // situação; só o produto pede o valor; o que não bate vai para a equipe.
+    const tel25 = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000004', 65);
+    await prepararSituacao({ db, delivery }, 'pedido_sem_o_numero', tel25, 'Renata');
+    expect(await pedidosDoAtendente(tel25)).toEqual([]);
+    const peloDetalhe = await pedidosDoAtendente(tel25, { produto: 'cachorro quente e batata', valorTotal: '28,90' });
+    expect(peloDetalhe).toMatchObject({ achadoPor: 'pelos_detalhes', achado: { deOutroTelefone: true, tipo: 'retirada' } });
+    expect((await pedidosDoAtendente(tel25, { produto: 'cachorro quente' })).comoResponder).toContain('o valor total do pedido');
+    expect((await pedidosDoAtendente(tel25, { produto: 'pizza', valorTotal: '28,90' })).comoResponder).toContain('chame a equipe agora');
     // C22 (ERR-2088): o código de entrega do resumo é achado como código — só o do próprio telefone, e só antes de entregue.
     const tel3 = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000004', 63);
     const comCodigo = await prepararSituacao({ db, delivery }, 'pedido_na_cozinha', tel3, 'Aline');

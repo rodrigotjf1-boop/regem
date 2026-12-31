@@ -88,6 +88,26 @@ caso('a linha dos avisos diz o que saiu, e o que não saiu', () => {
   assert.equal(E.linhaDosAvisos(null, espera(12, { avisadoEm: ha(2), avisoSaiu: false })), '🔔 O lembrete não saiu');
   assert.match(E.linhaDosAvisos(ha(12), espera(12, { avisadoEm: ha(2), avisoSaiu: true, respondeu: 'a_caminho', respondeuEm: ha(1) })), /respondeu "estou a caminho" às 19:59$/);
 });
+// O "Pronto" da cozinha avisa o cliente sozinho (31/12/2026): a linha sai do registro do envio, e não do toque no botão — sem ela a
+// equipe não via que o aviso tinha saído e mandava outro.
+const saiu = (min) => ({ em: ha(min), saiu: true, motivo: null });
+caso('o aviso que saiu sozinho no "Pronto" aparece com a hora, sem ninguém tocar no botão', () => {
+  assert.equal(E.linhaDosAvisos(null, espera(5), saiu(5)), '🔔 Cliente avisado às 19:55');
+  assert.equal(E.linhaDosAvisos(null, espera(12, { avisadoEm: ha(2), avisoSaiu: true }), saiu(12)), '🔔 Avisado às 19:48 e lembrado às 19:58');
+  assert.equal(E.linhaDosAvisos(ha(3), espera(5), saiu(5)), '🔔 Cliente avisado às 19:55'); // o registro vale mais que o toque
+  assert.equal(E.linhaDosAvisos(ha(3), espera(5), null), '🔔 Cliente avisado às 19:57'); // sem o registro, a do botão
+});
+caso('o aviso que não saiu diz por quê — e o toque no botão não vira "avisado"', () => {
+  const nao = { em: ha(5), saiu: false, motivo: 'o telefone do cliente não é um celular do Brasil' };
+  assert.equal(E.linhaDosAvisos(ha(5), espera(5), nao), '⚠ O aviso não saiu: o telefone do cliente não é um celular do Brasil');
+  assert.equal(E.linhaDosAvisos(null, espera(5), { ...nao, motivo: null }), '⚠ O aviso não saiu');
+});
+caso('"Avisar de novo" só depois de um aviso que saiu', () => {
+  assert.equal(E.jaAvisado({ avisoDoPronto: saiu(5) }), true);
+  assert.equal(E.jaAvisado({ avisadoProntoEm: ha(5), avisoDoPronto: { em: ha(5), saiu: false, motivo: null } }), false);
+  assert.equal(E.jaAvisado({ avisadoProntoEm: ha(5) }), true);
+  assert.equal(E.jaAvisado({ avisadoProntoEm: null, avisoDoPronto: null }), false);
+});
 caso('a marca do cliente', () => {
   assert.equal(E.marcaDoCliente(null), null);
   assert.equal(E.marcaDoCliente({ pedidos: 0, classe: null, comMaisUm: 'atencao' }), null);

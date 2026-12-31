@@ -10,7 +10,7 @@ import { periodoDaTela } from '../../common/periodo';
 import { apurarPorFormaDoCaixa, lerMovimentoDaSessao, rotuloDaFormaDoCaixa } from '../../common/apuracao-do-caixa';
 import { totaisDoGravado } from '../../common/contagem-do-caixa';
 import { naoEntraNoCaixa } from '../../common/forma-do-caixa';
-import { juntarTipoDaSangria } from '../../common/tipo-de-sangria';
+import { lerMovimentosDoTurno } from '../../common/movimentos-do-turno';
 import { paraCentavos } from '../../util/dinheiro';
 import {
   brutoPedido,
@@ -737,12 +737,7 @@ export class RelatoriosService {
                        group by l.comanda_id) nesta
                 join comanda c on c.id = nesta.comanda_id
                where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)}) x`);
-    const movimentos = await this.rows(sql`
-      select l.categoria, l.tipo, l.valor, l.descricao, l.created_at as "em", ts.nome as "tipoDaSangria"
-      from lancamento_caixa l ${juntarTipoDaSangria('l')}
-      where l.tenant_id = ${tenantId} and l.sessao_id = ${sessaoId}
-        and l.categoria in ('sangria','suprimento')
-      order by l.created_at, l.id`);
+    const movimentos = await lerMovimentosDoTurno(this.db, tenantId, s.id);
     return {
       sessao: {
         id: s.id,
@@ -776,14 +771,8 @@ export class RelatoriosService {
         qtdOutrasSaidas: a.qtdOutrasSaidas,
         total: reais(a.liquido),
       })),
-      movimentos: movimentos.map((r) => ({
-        categoria: r.categoria,
-        tipo: r.tipo,
-        valor: m(r.valor),
-        descricao: r.descricao,
-        tipoDaSangria: r.tipoDaSangria ?? null,
-        em: r.em,
-      })),
+      // Cada sangria e suprimento com o motivo, quem fez e quem deu a permissão (pedido do dono, 31/12/2026).
+      movimentos: movimentos.map((r) => ({ ...r, valor: m(r.valor) })),
     };
   }
 

@@ -51,12 +51,16 @@ export const FERRAMENTAS_DO_ATENDENTE = [
   ),
   ferramenta(
     'pedidos_do_cliente',
-    "Os pedidos recentes deste cliente (até 5), com o status em linguagem simples e a estimativa. Use para 'cadê meu pedido'. Se o cliente citou o NÚMERO de um pedido (o do resumo, a senha, o código do iFood ou da 99), mande o numero: volta o pedido achado (achado) e o comoResponder, que você segue.",
+    "Os pedidos recentes deste cliente (até 5), com o status em linguagem simples e a estimativa. Use para 'cadê meu pedido'. Se o cliente citou o NÚMERO de um pedido (o do resumo, a senha, o código do iFood ou da 99), mande o numero: volta o pedido achado (achado) e o comoResponder, que você segue. Se ele não sabe o número e nada aparece neste telefone, mande o que ele contar do pedido: o produto e o valorTotal, e o telefoneDoPedido se ele pôs outro.",
     [
       // 22/12/2026 (a primeira noite em produção): a cliente pediu pelo "Nº 98" de outro telefone e o atendente só via os
       // pedidos do telefone da conversa — `whatsapp/pedido-pelo-numero-do-cliente.ts`.
       ['numero', 'O número do pedido que o cliente citou, só o número como ele escreveu (ex.: 98, 0189, T5). Vazio se ele não citou número', 'string'],
       ['nome', 'Em nome de quem o pedido foi feito, se o cliente disse (o pedido feito por outro telefone só aparece com o nome). Vazio se ele não disse', 'string'],
+      // 31/12/2026 (pedido do dono): o cliente que não sabe o número, ou pôs outro telefone no pedido — `whatsapp/pedido-pelos-detalhes.ts`.
+      ['telefoneDoPedido', 'O telefone de contato que o cliente disse ter colocado no pedido, se foi outro que não o desta conversa. Vazio se ele não disse', 'string'],
+      ['produto', 'O que o cliente disse que pediu, só o nome dos produtos (ex.: x-tudo e coca). Vazio se ele não disse', 'string'],
+      ['valorTotal', 'O valor total do pedido, como o cliente disse (ex.: 54,90). Vazio se ele não disse', 'string'],
     ],
   ),
   // 24/12/2026 (o dono: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do pedido dele"): o Regem manda
@@ -292,6 +296,9 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
           nome: texto(i.nome).trim().slice(0, 80),
           // O nome do perfil do WhatsApp: confere o pedido de outro telefone quando o cliente ainda não disse o nome.
           nomeDoPerfil: String(c.nome ?? '').trim().slice(0, 80),
+          telefoneDoPedido: texto(i.telefoneDoPedido).trim().slice(0, 30),
+          produto: texto(i.produto).trim().slice(0, 200),
+          valorTotal: texto(i.valorTotal).trim().slice(0, 30),
         },
       };
     case 'resumo_do_pedido':

@@ -12,6 +12,7 @@ import { CartaoDoParaVoce, type AcaoDoCartao } from '@/components/mister/para-vo
 import { DialogoAgoraNao, DialogoCalar, DialogoResposta, GavetaDeOndeVeio, type OQueCalar, type QuandoVolta } from '@/components/mister/para-voce-dialogos';
 import { OQueOMisterFazPorVoce } from '@/components/mister/para-voce-faz';
 import { DialogoDoPin } from '@/components/mister/para-voce-pin';
+import { QuadroDasAreasDaLoja } from '@/components/mister/quadro-das-areas';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { SITUACOES, cabeNoAviso, instanteEscrito, linkDaConversa, rotaDoItem, semNegrito, type CartaoParaVoce, type ParaVoceLido, type RespostaDoMister, type SituacaoDoCartao } from '@/lib/para-voce';
@@ -22,7 +23,7 @@ import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 // a CP-9): o que espera uma resposta de quem está logado, o que está andando, o que já foi feito, o que ficou só aqui e o que
 // venceu. É a parte em que o Mister abre, para o presidente e para o gerente (que só vê o que o acesso dele permite — quem decide
 // é o servidor). Responder aqui e no WhatsApp é a mesma coisa: o mesmo serviço, e vale a primeira resposta.
-// Ainda não está aqui: o quadro das 17 áreas (fases seguintes, sem tela vazia).
+// Embaixo da lista, o quadro das áreas da loja (PV2a), que lê sozinho depois dela.
 
 type Aberto =
   | { tipo: 'agoraNao' | 'calar' | 'detalhe' | 'pin'; cartao: CartaoParaVoce }
@@ -54,6 +55,10 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [aberto, setAberto] = useState<Aberto>(null);
   const [numero, setNumero] = useState<string | null>(null);
+  // O quadro das áreas espera a lista responder (bem ou mal), relê depois de cada resposta da pessoa e abre um cartão da lista.
+  const [listaRespondeu, setListaRespondeu] = useState(false);
+  const [vezDoQuadro, setVezDoQuadro] = useState(0);
+  const [cartaoPedido, setCartaoPedido] = useState<string | null>(null);
   const leitura = useRef(soAMaisNova()).current;
   const irPara = useLevarOFoco();
   const contar = useRef(aoContar);
@@ -73,6 +78,7 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
         // Perdeu o acesso (ou o módulo foi desligado): o que estava na tela sai. Falha de passagem guarda a última leitura.
         if (e instanceof ApiError && (e.status === 403 || e.status === 404)) setLido(null);
       },
+      () => setListaRespondeu(true),
     );
   }, [leitura]);
 
@@ -116,6 +122,7 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
     } finally {
       await ler();
       setOcupado(null);
+      setVezDoQuadro((n) => n + 1);
       irPara('t-espera', true);
     }
   };
@@ -188,6 +195,26 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
     setBusca('');
     setBuscaFeita('');
   };
+
+  /** Do quadro para a lista: tira os filtros que esconderiam o cartão e leva a pessoa até ele quando a lista chegar. */
+  const abrirCartao = (id: string) => {
+    setSituacao('espera');
+    limpar();
+    setCartaoPedido(id);
+  };
+  const semFiltro = situacao === 'espera' && !filtrando && !busca;
+  useEffect(() => {
+    if (!cartaoPedido || !semFiltro || !daConsulta) return;
+    setCartaoPedido(null);
+    const el = [...document.querySelectorAll<HTMLElement>('[data-cartao]')].find((e) => e.dataset.cartao === cartaoPedido);
+    if (!el) {
+      toast.info('Este pedido não espera mais por você.');
+      document.getElementById('t-espera')?.focus();
+      return;
+    }
+    el.scrollIntoView({ block: 'center' });
+    el.focus({ preventScroll: true });
+  }, [cartaoPedido, semFiltro, daConsulta]);
   const faixa = 'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm';
 
   return (
@@ -298,6 +325,8 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
           </>
         )}
       </Card>
+
+      {listaRespondeu && <QuadroDasAreasDaLoja presidente={presidente} loja={loja} variasLojas={lojas.length > 1} vez={vezDoQuadro} aoAbrirCartao={abrirCartao} />}
 
       {presidente && <OQueOMisterFazPorVoce />}
 

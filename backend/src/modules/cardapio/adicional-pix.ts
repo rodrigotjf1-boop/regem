@@ -94,12 +94,13 @@ export function avisoDoPixNaConferencia(diferenca: number, o: { entrega?: boolea
 }
 
 /** A mensagem que vai com o código (o código vai SOZINHO na mensagem seguinte, para copiar com um toque). */
-export function textoDoPix(numero: string | null, descricao: string, diferenca: number): string {
+export function textoDoPix(numero: string | null, descricao: string, diferenca: number, linhaDaTrava = ''): string {
   if (ehPixDoPagamento(descricao))
     return [
       `Aqui está o Pix de ${valor(diferenca)} do ${noPedido(numero)} 👇`,
       `Vale por ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos. Assim que o pagamento cair, eu te aviso aqui.`,
       'Se não for pago a tempo, o código expira e o pedido continua como estava, para pagar na entrega.',
+      ...(linhaDaTrava ? [linhaDaTrava] : []),
     ].join('\n');
   if (ehPixDaEntrega(descricao))
     return [
@@ -171,7 +172,7 @@ export function textoDoAlerta(a: { numero: string | null; descricao: string; val
   const n = a.numero ? `#${a.numero}` : '';
   if (ehPixDoPagamento(a.descricao))
     return a.situacao === 'aguardando'
-      ? `Pedido ${n}: o cliente vai pagar ${valor(a.valor)} no Pix agora e o robô espera o pagamento. Até cair, o pedido segue para pagar na entrega como estava.`
+      ? `Pedido ${n}: o cliente vai pagar ${valor(a.valor)} no Pix agora e o robô espera o pagamento. Segure o pedido: não despache até o pagamento cair (sem pagar, ele segue como estava).`
       : `Pedido ${n}: o Pix de ${valor(a.valor)} foi pago — o pagamento do pedido está mudando (a via "PEDIDO ALTERADO" diz o que cobrar).`;
   if (ehPixDaEntrega(a.descricao))
     return a.situacao === 'aguardando'
@@ -180,6 +181,45 @@ export function textoDoAlerta(a: { numero: string | null; descricao: string; val
   if (a.situacao === 'aguardando')
     return `Pedido ${n}: o robô está pondo ${a.descricao} (${valor(a.valor)}) e espera o Pix do cliente. Segure o pedido: não libere até a conclusão.`;
   return `Pedido ${n}: o Pix de ${a.descricao} (${valor(a.valor)}) foi pago — a mudança está entrando. Segure o pedido até a via "PEDIDO ALTERADO" sair.`;
+}
+
+/** O Pix que a equipe e o atendente ainda precisam enxergar no pedido: o aberto e o que fechou há pouco (o cliente diz "Pix enviado"). */
+export const MINUTOS_DO_PIX_FECHADO_PARA_O_ATENDENTE = 30;
+
+/**
+ * O PIX DO PEDIDO COMO O ATENDENTE O LÊ (a noite de 30/12/2026, ERR-2133): a cliente escreveu "Pix enviado", o atendente consultou o
+ * pedido, viu "pagar na entrega" e nada do Pix que ele mesmo tinha mandado — e perguntou de novo como ela queria pagar. O estado do Pix
+ * vai junto do pedido, com o que dizer em cada caso. `null` = nada a dizer. `hora` = até quando ele vale (ou quando venceu).
+ */
+export function pixDoPedidoParaOAtendente(x: { situacao: string; descricao: string; valor: number; hora: string } | null | undefined): string | null {
+  if (!x) return null;
+  const pix = `Pix de ${valor(x.valor)} ${doQueOPixPaga(x.descricao)}`;
+  switch (x.situacao) {
+    case 'aguardando':
+      return (
+        `O ${pix} já foi mandado ao cliente, vale até ${x.hora} e ainda não caiu aqui. Se ele diz que pagou (ou "Pix enviado"): agradeça e diga que, ` +
+        'assim que o pagamento cair, a confirmação chega nesta conversa; não diga que deu errado, não peça para pagar de novo e não pergunte a forma de pagamento. ' +
+        'Quer o código de novo: mexer_no_pedido com acao = pedido_pagamento e observacao = "pix" (vai o MESMO código). ' +
+        'Desistiu do Pix (vai pagar como estava): acao = desistir_da_mudanca.'
+      );
+    case 'pago':
+    case 'pedido_a_loja':
+      return `O ${pix} já caiu e a loja está registrando agora: diga que o pagamento foi recebido e que a confirmação chega aqui em instantes. Não peça outro pagamento.`;
+    case 'estornar':
+    case 'estornando':
+    case 'estornado':
+      return (
+        `O cliente pagou o ${pix}, mas não deu para registrar no pedido (ele já estava saindo, ou o código tinha vencido): o valor volta sozinho para a mesma conta. ` +
+        'O pedido continua com o pagamento de antes. Não peça outro Pix.'
+      );
+    case 'expirado':
+      return (
+        `O último ${pix} venceu (${x.hora}) sem o pagamento cair. Se ele diz que pagou, peça o comprovante aqui mesmo; o que for pago depois de vencido volta sozinho. ` +
+        'Se ainda quer pagar no Pix e o pedido não saiu da loja: mexer_no_pedido com acao = pedido_pagamento e observacao = "pix" manda outro código.'
+      );
+    default:
+      return null;
+  }
 }
 
 /** O caso URGENTE quando o estorno do adicional não sai (a loja devolve à mão). */

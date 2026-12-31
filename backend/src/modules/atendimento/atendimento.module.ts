@@ -89,6 +89,7 @@ import { TreinoDoAtendenteService } from './treino.service';
     HistoricoDoClienteService,
   ],
   // AvaliacaoIfoodService: a resposta à avaliação por Delivery › Avaliações sai pelo mesmo caminho (mig 647; módulo só da nuvem).
-  exports: [AtendimentoService, AvaliacaoIfoodService],
+  // GestorWhatsappService (PV2c): o Mister se apresenta a ele e decide pelo mesmo núcleo.
+  exports: [AtendimentoService, AvaliacaoIfoodService, GestorWhatsappService],
 })
 export class AtendimentoModule {}

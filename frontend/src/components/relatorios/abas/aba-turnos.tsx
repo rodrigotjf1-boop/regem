@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/lista';
 import { AvisoDeAtualizacao, ErroDeLeitura, Indicadores } from '@/components/relatorios/pecas';
 import { useLeitura, type Leitura } from '@/components/relatorios/leitura';
+import { ListaDeMovimentos } from '@/components/relatorios/movimentos-do-turno';
 import { AvisoSemValores } from '@/components/relatorios/bloco';
 import { dataHora, rs } from '@/components/relatorios/formatos';
 
@@ -143,17 +144,7 @@ function CupomDoTurno({ turno, todas, aoFechar }: { turno: any; todas: boolean; 
           {movimentos.length > 0 && (
             <section className="space-y-1" aria-label="Sangrias e suprimentos">
               <h3 className={`text-xs font-bold uppercase tracking-wide ${texto2}`}>Sangrias e suprimentos</h3>
-              <ul className="divide-y divide-border rounded-md border border-border">
-                {movimentos.map((m, i) => (
-                  <li key={i} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm">
-                    <span className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Selo tom={m.categoria === 'sangria' ? 'critico' : 'ok'}>{m.categoria}</Selo>
-                      <span className="min-w-0 break-words">{[m.tipoDaSangria, m.descricao].filter(Boolean).join(' · ') || 'sem descrição'}</span>
-                    </span>
-                    <span className="font-mono">{rs(m.valor)}</span>
-                  </li>
-                ))}
-              </ul>
+              <ListaDeMovimentos movimentos={movimentos} mostrar={rs} />
             </section>
           )}
         </>

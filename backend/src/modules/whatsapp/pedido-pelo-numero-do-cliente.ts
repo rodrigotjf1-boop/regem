@@ -11,7 +11,9 @@ import { numeroProcurado, type NumeroProcurado } from '../../common/pedido-pelo-
 // pedidos das últimas 12 horas de outro telefone — e esse só aparece com o NOME conferido (o que o cliente disse, ou o nome
 // do perfil do WhatsApp dele): o número sozinho é sequencial, qualquer um chuta. Do pedido de outro telefone vai só a
 // situação — nunca o link de acompanhar, os itens, o endereço, os valores ou o entregador — e mudar ou cancelar é com a equipe.
-// Sem o nome conferido, a resposta é a mesma de "não existe": nunca se diz que há um pedido com aquele número.
+// Sem o nome conferido, a resposta é a mesma de "não existe": nunca se diz que há um pedido com aquele número. Desde 31/12/2026, um
+// detalhe do pedido (um produto ou o valor) vale como o nome, e quem não sabe o número procura pelos detalhes
+// (`pedido-pelos-detalhes.ts`, que também diz o que perguntar quando nada foi achado).
 
 /** Até quando o pedido de OUTRO telefone pode ser achado pelo número (o "acabei de fazer o pedido"). */
 export const JANELA_DE_OUTRO_TELEFONE_HORAS = 12;
@@ -73,7 +75,7 @@ export const referenciaDoPedido = (p: { displayId?: unknown; numero?: unknown },
 
 /** Como a IA responde, em cada desfecho da busca pelo número (V131: o motivo exato e "sem acrescentar outro"). */
 export function comoResponderPeloNumero(
-  desfecho: 'deste_telefone' | 'codigo_de_entrega' | 'outro_telefone' | 'pedir_o_nome' | 'nome_nao_confere' | 'numero_invalido',
+  desfecho: 'deste_telefone' | 'codigo_de_entrega' | 'outro_telefone' | 'numero_invalido',
   ref: string,
   dito = '',
 ): string {
@@ -88,18 +90,8 @@ export function comoResponderPeloNumero(
       return `É o pedido ${ref} deste cliente: diga a situação dele pelo statusTexto e pelo acompanhar, como no "cadê meu pedido".`;
     case 'outro_telefone':
       return (
-        `O pedido ${ref} foi feito por outro telefone e o nome confere: diga só a situação dele, pelo statusTexto, sem acrescentar outra coisa. ` +
+        `O pedido ${ref} foi feito por outro telefone e o que o cliente disse confere: diga só a situação dele, pelo statusTexto, sem acrescentar outra coisa. ` +
         'Não mande link, itens, endereço, valores nem o entregador desse pedido. Mudar ou cancelar esse pedido é com a equipe: se o cliente pedir, chame a equipe com o número do pedido.'
-      );
-    case 'pedir_o_nome':
-      return (
-        `Não achei o pedido ${ref} neste telefone. Pergunte em nome de quem o pedido foi feito (pode ter sido por outro telefone) e consulte pedidos_do_cliente de novo com o numero e o nome. ` +
-        'Não diga se existe ou não um pedido com esse número, nem fale de outro pedido deste telefone como se fosse esse.'
-      );
-    case 'nome_nao_confere':
-      return (
-        `Não achei o pedido ${ref} com esse nome. Peça para o cliente conferir o número (o que veio no resumo do pedido ou na página do pedido); se ele insistir, chame a equipe com o número e o nome que ele disse. ` +
-        'Não diga se existe ou não um pedido com esse número, nem fale de outro pedido deste telefone como se fosse esse.'
       );
     default:
       return 'Não entendi o número do pedido. Peça o número que veio no resumo do pedido ou na página do pedido.';

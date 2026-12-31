@@ -21,6 +21,7 @@ import {
   perguntaDoAudio,
   perguntaDoTexto,
   MENSAGEM_NAO_SUPORTADA,
+  linkDeOutroLugar,
   linkDoSiteCitado,
   porOLinkAnunciado,
   porOLinkDeAcompanhar,
@@ -322,6 +323,25 @@ describe('o link anunciado sem o endereço (A9 da 9ª rodada, ERR-1252)', () => 
       null,
       null,
     ]);
+  });
+
+  // A noite de 30/12/2026 (ERR-2133): "Fazer outro pedido" recebeu o link do cardápio antigo, ensinado só para os pontos de lá.
+  it('o link ensinado de outro lugar, mandado como o cardápio sem ninguém falar dele, é apontado; no assunto dele, fica', () => {
+    const ANTIGO = 'https://pedido.anota.ai/loja/burger-da-praca';
+    const ia = `Claro! Pelo cardápio online você vê as fotos e monta o pedido. Aqui está o link:\n\n${ANTIGO}\n\nQualquer dúvida, me chama.`;
+    expect(linkDeOutroLugar(ia, [ANTIGO], ['Fazer outro pedido', null])).toBe(ANTIGO);
+    expect(linkDeOutroLugar(`Segue o link do cardápio 👇 ${ANTIGO}.`, [ANTIGO], ['quero pedir'])).toBe(ANTIGO);
+    // Alguém falou daquele lugar: na resposta, na pergunta ou na vez anterior.
+    expect(linkDeOutroLugar(`Os pontos do Anota Aí valem lá. O cardápio de lá é este:\n${ANTIGO}`, [ANTIGO], ['e meus pontos?'])).toBeNull();
+    expect(linkDeOutroLugar(ia, [ANTIGO], ['me manda o cardápio do anota ai'])).toBeNull();
+    expect(linkDeOutroLugar(ia, [ANTIGO], ['sim', 'e meus pontos?', 'Os do Anota AI valem lá até 15/01. Quer o link?'])).toBeNull();
+    // O endereço na vez anterior não é "falar do lugar": repetir o link errado não o torna certo.
+    expect(linkDeOutroLugar(ia, [ANTIGO], ['cadê o link?', `Aqui está: ${ANTIGO}`])).toBe(ANTIGO);
+    // O link ensinado de outra coisa (o mapa) e o do nosso cardápio não são tocados.
+    const MAPA = 'https://maps.app.goo.gl/exemplo123';
+    expect(linkDeOutroLugar(`Estamos na Rua das Flores, 10. Veja no mapa:\n${MAPA}`, [MAPA], ['onde fica?'])).toBeNull();
+    expect(linkDeOutroLugar(`Segue o link do cardápio:\n${LINK}`, [ANTIGO], ['quero pedir'])).toBeNull();
+    expect(linkDeOutroLugar(ia, [], ['quero pedir'])).toBeNull();
   });
 
   it('fica como veio: o link já está no texto, nada anuncia um link, o link é o que já foi, ou não há link buscado nesta resposta', () => {
@@ -1343,12 +1363,18 @@ describe('as ferramentas', () => {
     // outro telefone só aparece com o nome conferido).
     expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({
       rota: 'pedidos',
-      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: '', nome: '', nomeDoPerfil: 'Ana' },
+      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: '', nome: '', nomeDoPerfil: 'Ana', telefoneDoPedido: '', produto: '', valorTotal: '' },
     });
     expect(pedidoDaFerramenta('pedidos_do_cliente', { numero: ' Nº 98 ', nome: ' Bella ' }, c)).toEqual({
       rota: 'pedidos',
-      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: 'Nº 98', nome: 'Bella', nomeDoPerfil: 'Ana' },
+      query: { instancia: 'inst', phoneNumberId: '', telefone: c.de, numero: 'Nº 98', nome: 'Bella', nomeDoPerfil: 'Ana', telefoneDoPedido: '', produto: '', valorTotal: '' },
     });
+    // O que o cliente contou do pedido que não acha (31/12/2026): o valor também quando a IA o manda como número.
+    expect(pedidoDaFerramenta('pedidos_do_cliente', { numero: '', nome: '', telefoneDoPedido: ' 21 90000-0000 ', produto: ' x-tudo e coca ', valorTotal: 54.9 }, c)).toMatchObject({
+      query: { telefone: c.de, telefoneDoPedido: '21 90000-0000', produto: 'x-tudo e coca', valorTotal: '54.9' },
+    });
+    const daFerramenta: any = FERRAMENTAS_DO_ATENDENTE.find((f) => f.name === 'pedidos_do_cliente');
+    expect(daFerramenta.input_schema.required).toEqual(['numero', 'nome', 'telefoneDoPedido', 'produto', 'valorTotal']);
     expect((pedidoDaFerramenta('pedidos_do_cliente', { numero: '9'.repeat(50), nome: 'x'.repeat(100) }, c) as any).query).toMatchObject({
       numero: '9'.repeat(30),
       nome: 'x'.repeat(80),

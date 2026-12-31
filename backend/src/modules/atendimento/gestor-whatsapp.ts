@@ -29,7 +29,7 @@ export const AJUSTE_GESTOR_WA_PADRAO: AjusteGestorWa = { ligado: false, decisoes
 /** As escolhas da lista "Aceitar pelo WhatsApp até" (a mesma regra da coluna, mig 375). */
 export const LIMITES_DO_GESTOR_WA = [0, 3000, 5000, 10000, 20000] as const;
 
-const ROTULO_DO_CANAL: Record<string, string> = {
+export const ROTULO_DO_CANAL: Record<string, string> = {
   whatsapp: 'WhatsApp',
   cardapio: 'Cardápio',
   anotaai: 'Anota AI',
@@ -159,18 +159,21 @@ function oQueDisse(c: CasoDoAviso): string {
   return citacao(c.mensagem);
 }
 
-/** O prazo e o que acontece sozinho, com as mesmas frases da tela (V39). */
-function linhaDoPrazo(c: CasoDoAviso): string {
-  if (!c.prazoEm) return '';
+/** O que acontece sozinho no fim do prazo, com as mesmas frases da tela (V39). `null`: sem prazo, ou nada acontece sozinho. */
+export function seNinguemResponder(c: CasoDoAviso): { hora: string; oQue: string } | null {
+  if (!c.prazoEm) return null;
   const h = hora(c.prazoEm);
-  if (c.tipo === 'disputa')
-    return `⏱ Se ninguém responder até ${h}, ${IFOOD_SOZINHO[String(c.detalhe?.disputa?.acaoAutomatica ?? '')] ?? 'o iFood decide sozinho.'}`;
-  if (c.tipo === 'cancelamento_99') return `⏱ Se ninguém responder até ${h}, a 99 recusa sozinha.`;
-  if (c.tipo === 'reembolso_99')
-    return c.detalhe?.semMotivoParaRecusar
-      ? `⏱ Se ninguém responder até ${h}, a 99 reembolsa sozinha.`
-      : `⏱ Se ninguém responder até ${h}, o Regem recusa com o motivo do ajuste.`;
-  return `⏱ Responda até ${h}.`;
+  if (c.tipo === 'disputa') return { hora: h, oQue: IFOOD_SOZINHO[String(c.detalhe?.disputa?.acaoAutomatica ?? '')] ?? 'o iFood decide sozinho.' };
+  if (c.tipo === 'cancelamento_99') return { hora: h, oQue: 'a 99 recusa sozinha.' };
+  if (c.tipo === 'reembolso_99') return { hora: h, oQue: c.detalhe?.semMotivoParaRecusar ? 'a 99 reembolsa sozinha.' : 'o Regem recusa com o motivo do ajuste.' };
+  return null;
+}
+
+/** O prazo e o que acontece sozinho, numa linha. */
+export function linhaDoPrazo(c: CasoDoAviso): string {
+  const s = seNinguemResponder(c);
+  if (s) return `⏱ Se ninguém responder até ${s.hora}, ${s.oQue}`;
+  return c.prazoEm ? `⏱ Responda até ${hora(c.prazoEm)}.` : '';
 }
 
 function titulo(c: CasoDoAviso): string {
@@ -196,7 +199,7 @@ function minutosDesde(d: Date | string, agora: Date): number {
 
 /**
  * O texto que vai ao WhatsApp do gestor (dentro da janela de 24 h ou depois do "Ver por aqui"). `comBotoes`: a decisão vai
- * com os botões (parte 5b) — o link fica de reserva.
+ * com os botões (parte 5b) — o link fica de reserva; no "ninguém pegou", é o link que vai num botão, e a linha dele sai do texto.
  */
 export function textoDoAviso(c: CasoDoAviso, tipo: 'decisao' | 'ninguem_pegou', agora: Date = new Date(), comBotoes = false): string {
   if (tipo === 'ninguem_pegou' && ehNivel(c.nivel)) {
@@ -212,7 +215,7 @@ export function textoDoAviso(c: CasoDoAviso, tipo: 'decisao' | 'ninguem_pegou', 
     return [
       `${EMOJI_DO_NIVEL[n]} *${NOME_DO_NIVEL[n].toUpperCase()}*${porque ? ` · ${porque}` : ''}`,
       `${partes.join(' · ')}. Ninguém pegou ainda — esperando há ${minutosDesde(c.criadoEm, agora)} min.`,
-      `Abrir no Regem: ${linkDoCaso(c.id)}`,
+      ...(comBotoes ? [] : [`Abrir no Regem: ${linkDoCaso(c.id)}`]),
     ].join('\n');
   }
   if (tipo === 'ninguem_pegou') {
@@ -225,7 +228,7 @@ export function textoDoAviso(c: CasoDoAviso, tipo: 'decisao' | 'ninguem_pegou', 
     return [
       '🔔 *Ninguém pegou um caso*',
       `${partes.join(' · ')}. Esperando há ${minutosDesde(c.criadoEm, agora)} min.`,
-      `Abrir no Regem: ${linkDoCaso(c.id)}`,
+      ...(comBotoes ? [] : [`Abrir no Regem: ${linkDoCaso(c.id)}`]),
     ].join('\n');
   }
   const link = comBotoes ? `Responda aqui ou no Regem: ${linkDoCaso(c.id)}` : `Para responder, abra no Regem: ${linkDoCaso(c.id)}`;

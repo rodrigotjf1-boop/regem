@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { api, ApiError, getToken, getCategoria } from '@/lib/api';
+import { api, ApiError, getToken, getCategoria, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CaixaPanel } from '@/components/pdv/caixa-panel';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
+import { BotaoDeConversa } from '@/components/delivery/botao-de-conversa';
 import { FalhasEnvioAviso } from '@/components/delivery/falhas-envio-aviso';
 import { NovoPedido } from '@/components/delivery/novo-pedido';
 import { UnidadeSeletor } from '@/components/app-shell/unidade-seletor';
@@ -20,6 +21,7 @@ import { SeloEntregadorDoCanal, textoEntregadorDoCanal } from '@/components/deli
 import { ondeSaiu } from '@/lib/reimpressao';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
+import { ehPausaDoPagamento } from '@/lib/pausa-do-pagamento';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante } from '@/lib/comprovante';
 import { Dialogo } from '@/components/ui/sobreposto';
@@ -41,6 +43,7 @@ import { BotaoDaChuva } from '@/components/delivery/tempo/botao-da-chuva';
 import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
 import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
+import { acessoAsConversas, conversaDoPedido, type AcessoAsConversas } from '@/lib/conversa-do-pedido';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
 import { TrocarEntregador } from '@/components/delivery/trocar-entregador';
@@ -167,6 +170,8 @@ export default function DeliveryPage() {
   const [detalheModo, setDetalheModo] = useState<'view' | 'alterar' | 'liberar'>('view'); // abre em edição pelo botão "Editar pedido"
   // "Pronto"/"Despachar" recusado porque o cliente está alterando o pedido pelo WhatsApp (mig 517): "Esperar" ou "Liberar".
   const [recusaTrava, setRecusaTrava] = useState<{ pedido: any; mensagem: string } | null>(null);
+  // O "quer" da trava pode ter nascido depois da lista que a pessoa tocou: vale o da lista relida pela recusa.
+  const querDaRecusa = recusaTrava ? ((pedidos ?? []).find((x: any) => x.id === recusaTrava.pedido.id)?.travaQuer ?? recusaTrava.pedido.travaQuer) : null;
   // O aceite recusado porque o servidor da loja já está com o pedido (ERR-1921): "Esperar a loja" ou "Aceitar assim mesmo".
   const [naLoja, setNaLoja] = useState<PedidoNaLoja<any> | null>(null);
   const [filaConferencia, setFilaConferencia] = useState<any[]>([]); // fila de conferência (abre o 1º)
@@ -296,8 +301,12 @@ export default function DeliveryPage() {
     );
   }, [lerAtendimentos]);
 
+  // Quem pode abrir a conversa do cliente a partir da lista (a coluna depois do Status, 31/12/2026).
+  const [acesso, setAcesso] = useState<AcessoAsConversas>({ whatsapp: false, atendimento: false });
+
   useEffect(() => {
     setCat(getCategoria());
+    setAcesso(acessoAsConversas(getCategoria(), getPermissoes()));
     if (!getToken()) {
       router.replace('/entrar');
       return;
@@ -488,6 +497,17 @@ export default function DeliveryPage() {
     if (!lista.length) return;
     if (lista.length > 50) {
       toast.error('Despache até 50 pedidos de uma vez.');
+      return;
+    }
+    // O cliente está pagando este pedido no Pix (TR-9, pedido do dono de 31/12/2026): o aviso vem antes do "Quem leva?". O servidor
+    // recusa do mesmo jeito; a lista é relida para a trava que acabou de cair.
+    const unico = lista.length === 1 ? lista[0] : null;
+    if (unico?.travadoAte && new Date(unico.travadoAte).getTime() > Date.now() && ehPausaDoPagamento(unico.travaQuer)) {
+      setRecusaTrava({
+        pedido: unico,
+        mensagem: `O cliente está pagando este pedido no Pix agora (até ${horaDe(unico.travadoAte)}). Espere o pagamento cair ou libere o pedido: o Pix é cancelado e ele paga como estava.`,
+      });
+      void reload();
       return;
     }
     const daPlataforma = lista.filter((p) => entregaDaPlataforma(p));
@@ -1064,6 +1084,7 @@ export default function DeliveryPage() {
                 titulo="Pedidos pendentes"
                 cor="var(--warn)"
                 variante="pendentes"
+                acesso={acesso}
                 lista={pendentes}
                 ofertas={ofertasDoPedido}
                 selId={sel?.id}
@@ -1083,6 +1104,7 @@ export default function DeliveryPage() {
                 titulo="Entregas em andamento"
                 cor="var(--primary)"
                 variante="andamento"
+                acesso={acesso}
                 lista={andamento}
                 selId={sel?.id}
                 agora={agora}
@@ -1208,20 +1230,24 @@ export default function DeliveryPage() {
             data-recusa-trava
           >
             <h3 id="recusa-trava-titulo" className="font-display text-lg font-bold">
-              {ehPausaDeCancelar(recusaTrava.pedido.travaQuer)
+              {ehPausaDeCancelar(querDaRecusa)
                 ? 'O cliente quer cancelar o pedido'
-                : ehPausaDoEndereco(recusaTrava.pedido.travaQuer)
+                : ehPausaDoEndereco(querDaRecusa)
                   ? 'Confira o endereço do pedido'
-                  : 'O cliente está alterando o pedido'}{' '}
+                  : ehPausaDoPagamento(querDaRecusa)
+                    ? 'O cliente está pagando no Pix o pedido'
+                    : 'O cliente está alterando o pedido'}{' '}
               {recusaTrava.pedido.numero != null ? `#${recusaTrava.pedido.numero}` : ''}
             </h3>
             <p className="mt-2 text-sm">{recusaTrava.mensagem}</p>
             <p className="mt-2 text-xs text-muted-foreground">
-              {ehPausaDeCancelar(recusaTrava.pedido.travaQuer)
+              {ehPausaDeCancelar(querDaRecusa)
                 ? 'Na gaveta do pedido: cancele, ou siga com o pedido e escreva ao cliente por que ele não foi cancelado.'
-                : ehPausaDoEndereco(recusaTrava.pedido.travaQuer)
+                : ehPausaDoEndereco(querDaRecusa)
                   ? 'Se a loja entrega nesse endereço, libere o pedido. Se não entrega, fale com o cliente antes de cancelar.'
-                  : 'Se precisar seguir agora, libere o pedido: ele sai como estava, sem a mudança.'}
+                  : ehPausaDoPagamento(querDaRecusa)
+                    ? 'Quando o pagamento cair, o pedido sai com "não cobrar" e a trava acaba sozinha. Sem o pagamento, ela acaba na hora marcada.'
+                    : 'Se precisar seguir agora, libere o pedido: ele sai como estava, sem a mudança.'}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" className="flex-1" onClick={() => setRecusaTrava(null)} autoFocus>
@@ -1239,7 +1265,7 @@ export default function DeliveryPage() {
                   setDetalhe(p);
                 }}
               >
-                {ehPausaDeCancelar(recusaTrava.pedido.travaQuer) ? 'Abrir o pedido' : 'Liberar o pedido'}
+                {ehPausaDeCancelar(querDaRecusa) ? 'Abrir o pedido' : 'Liberar o pedido'}
               </Button>
             </div>
           </div>
@@ -1339,11 +1365,13 @@ type ColDef = { k: string; t: string; w?: string };
 // estreitamento — por isso "Cód. ext." e não "Cod. externo".
 const W_COD_EXTERNO = 'w-[76px]';
 const W_ENDERECO = 'w-[280px]';
-const W_ENDERECO_COMPACTO = 'w-[110px]'; // a tabela compacta (ERR-430): o bairro; o endereço inteiro fica no title e na prévia
+const W_ENDERECO_COMPACTO = 'w-[96px]'; // a tabela compacta (ERR-430): o bairro; o endereço inteiro fica no title e na prévia
 function ListaPedidos({
   titulo, cor, variante, lista, selId, agora, cfg, corPorCanal, onSelecionar, className,
-  marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado, ofertas,
+  marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado, ofertas, acesso,
 }: {
+  /** Quais conversas quem está na tela pode abrir: sem nenhuma, a coluna não aparece. */
+  acesso: AcessoAsConversas;
   /** O pedido oferecido ao MEI prestador, só nos pendentes: "Oferecido a Elias", ou a recusa, que pede outra pessoa. */
   ofertas?: Map<string, Oferta>;
   /** Os recados do cliente à entrega de cada pedido (F2b da Q9): o bloco debaixo da linha, com o "Visto". */
@@ -1394,11 +1422,12 @@ function ListaPedidos({
   // A lista NUNCA rola para o lado (ERR-430, V45): mede-se a tabela no espaço que ela tem. 0 = a tabela inteira;
   // 1 = compacta (sem o código externo e a data, endereço mais curto); 2 = cartões. A tabela pedia 877 px numa coluna de
   // ~690 px e rolava em toda largura, até 1366 px.
-  const { caixa, modo } = useModoDaLista(`${variante}:${cols.map((c) => c.k).join(',')}`);
+  const comConversa = acesso.whatsapp || acesso.atendimento;
+  const { caixa, modo } = useModoDaLista(`${variante}:${cols.map((c) => c.k).join(',')}${comConversa ? ',conversa' : ''}`);
   const compacta = modo === 1;
   const emCartoes = modo === 2;
   const colsVisiveis = compacta ? cols.filter((c) => c.k !== 'displayId') : cols;
-  const nCols = colsVisiveis.length + 1; // +1 = coluna do checkbox
+  const nCols = colsVisiveis.length + 1 + (comConversa ? 1 : 0); // +1 = coluna do checkbox; +1 = a da conversa
   const idOrdem = useId();
 
   // O que cada pedido mostra — o mesmo na tabela e no cartão.
@@ -1438,18 +1467,23 @@ function ListaPedidos({
               ? 'Cliente quer cancelar — a cozinha segura o pedido até a equipe decidir'
               : ehPausaDoEndereco(p.travaQuer)
                 ? `Conferir o endereço: parece fora da área — a cozinha espera até ${horaDe(p.travadoAte)}`
-                : `Cliente alterando até ${horaDe(p.travadoAte)}${p.travaQuer ? `: ${p.travaQuer}` : ''} — a cozinha segura o pedido`
+                : ehPausaDoPagamento(p.travaQuer)
+                  ? `Cliente pagando no Pix até ${horaDe(p.travadoAte)} — não despache até o pagamento cair`
+                  : `Cliente alterando até ${horaDe(p.travadoAte)}${p.travaQuer ? `: ${p.travaQuer}` : ''} — a cozinha segura o pedido`
           }
           aria-label={
             ehPausaDeCancelar(p.travaQuer)
               ? 'Cliente quer cancelar'
               : ehPausaDoEndereco(p.travaQuer)
                 ? `Conferir o endereço até ${horaDe(p.travadoAte)}`
-                : `Cliente alterando até ${horaDe(p.travadoAte)}`
+                : ehPausaDoPagamento(p.travaQuer)
+                  ? `Cliente pagando no Pix até ${horaDe(p.travadoAte)}`
+                  : `Cliente alterando até ${horaDe(p.travadoAte)}`
           }
           data-pedido-travado-lista
         >
-          ⏸
+          {/* Quem despacha precisa ver, sem passar o mouse, que falta o pagamento cair (pedido do dono, 31/12/2026). */}
+          {ehPausaDoPagamento(p.travaQuer) ? '⏸ Pix' : '⏸'}
         </span>
       )}
       {/* Pedido igual (mig 360) ainda sem o "São dois pedidos": ícone compacto como o 📝 (a célula não
@@ -1507,6 +1541,12 @@ function ListaPedidos({
     textoEntregadorDoCanal(p.logistica)
       ? <SeloEntregadorDoCanal l={p.logistica} />
       : p.entregadorNome ? <span className="text-xs font-medium">🛵 {p.entregadorNome}</span> : <span className="text-xs text-muted-foreground">—</span>;
+  // A CONVERSA DO PEDIDO (pedido do dono, 31/12/2026): o da loja com celular abre a do WhatsApp; o do iFood e o da 99, a do
+  // Atendimento, pela ponte. Nos outros o aplicativo fala com o cliente: a célula fica vazia.
+  const conversa = (p: any) => {
+    const c = comConversa ? conversaDoPedido(p, acesso) : null;
+    return c && <BotaoDeConversa conversa={c} />;
+  };
   const statusDoPendente = (p: any, l: ReturnType<typeof linha>) => (
     <span className="inline-flex items-center gap-1.5">
       {status(l)}
@@ -1585,7 +1625,10 @@ function ListaPedidos({
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                         <span className="min-w-0 break-words">{cliente(p)}</span>
-                        {variante === 'andamento' ? status(l) : statusDoPendente(p, l)}
+                        <span className="inline-flex items-center gap-1.5">
+                          {variante === 'andamento' ? status(l) : statusDoPendente(p, l)}
+                          {conversa(p)}
+                        </span>
                       </div>
                       {variante === 'pendentes' ? (
                         <div className="truncate text-xs text-muted-foreground" title={l.enderecoTexto}>{l.enderecoTexto}</div>
@@ -1618,6 +1661,11 @@ function ListaPedidos({
                     </button>
                   </th>
                 ))}
+                {comConversa && (
+                  <th scope="col" className="w-8 pr-1">
+                    <span className="sr-only">Conversar com o cliente</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -1647,7 +1695,7 @@ function ListaPedidos({
                     </td>
                     {/* Conteúdo de forma fixa (nº, badge, hora, status): nunca deve quebrar
                         — era isso que dobrava a altura da linha quando o espaço apertava. */}
-                    <td className="whitespace-nowrap px-3">{numero(p)}</td>
+                    <td className="whitespace-nowrap px-2">{numero(p)}</td>
                     {!compacta && (
                       <td className="px-2 py-2 font-mono text-xs text-muted-foreground">
                         <div className={`${W_COD_EXTERNO} truncate`} title={codigoExterno(p)}>{codigoExterno(p) || '—'}</div>
@@ -1664,8 +1712,9 @@ function ListaPedidos({
                         <div className={`${compacta ? W_ENDERECO_COMPACTO : W_ENDERECO} truncate`} title={l.enderecoTexto}>{compacta ? l.bairro : l.enderecoTexto}</div>
                       </td>
                     )}
-                    <td className="whitespace-nowrap px-3 py-2">{variante === 'andamento' ? entregador(p) : statusDoPendente(p, l)}</td>
-                    {variante === 'andamento' && <td className="whitespace-nowrap px-3 py-2">{status(l)}</td>}
+                    <td className="whitespace-nowrap px-2 py-2">{variante === 'andamento' ? entregador(p) : statusDoPendente(p, l)}</td>
+                    {variante === 'andamento' && <td className="whitespace-nowrap px-2 py-2">{status(l)}</td>}
+                    {comConversa && <td className="w-8 pr-1">{conversa(p)}</td>}
                   </tr>
                   {comOferta && (
                     <tr className={`${recs.length ? '' : 'border-b border-border/60'} ${fundoDaLinha(l)}`} data-oferta-do-pedido={p.id}>

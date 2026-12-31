@@ -1,6 +1,6 @@
-// AS ÁREAS DA LOJA (o quadro das 17 áreas do plano do ecossistema de agentes; protótipo `regem-mister-para-voce.html`). Hoje servem
-// para dizer de que assunto é cada cartão da tela "Para você" e para "Tudo de Estoque" no "não me mande isso". O quadro em si
-// chega nas fases seguintes; os nomes já são os dele.
+// AS ÁREAS DA LOJA (o quadro das 17 áreas do plano do ecossistema de agentes; protótipo `regem-mister-para-voce.html`). Servem
+// para dizer de que assunto é cada cartão da tela "Para você", para "Tudo de Estoque" no "não me mande isso", para o quadro (pasta
+// quadro) e para o que cada pessoa disse que quer (pasta perfil).
 
 export const AREAS = [
   'Estoque',
@@ -23,6 +23,11 @@ export const AREAS = [
 ] as const;
 export type Area = (typeof AREAS)[number];
 export const ehArea = (v: unknown): v is Area => (AREAS as readonly string[]).includes(String(v));
+
+/** As áreas que o gerente não recebe, com qualquer permissão. */
+export const SO_DO_PRESIDENTE: readonly Area[] = ['Financeiro', 'Marketing', 'Contabilidade', 'Fiscal', 'Jurídico', 'Custos e taxas'];
+/** As áreas desta pessoa: as 17 do presidente, as 11 do gerente. */
+export const areasDe = (nivel: 'presidente' | 'gerente'): Area[] => AREAS.filter((a) => nivel === 'presidente' || !SO_DO_PRESIDENTE.includes(a));
 
 /** Área de cada tipo de aviso (e de sugestão, que usa o mesmo "não me mande isso"). Tipo novo sem linha aqui reprova no teste. */
 const DO_AVISO: Record<string, Area> = {
@@ -120,6 +125,7 @@ const DO_AVISO: Record<string, Area> = {
   obrigacao_pedido: 'Contabilidade',
   obrigacao_caixa: 'Financeiro',
   caixa_dias: 'Financeiro',
+  campanhas_teto: 'Marketing',
   obrigacao_decimo: 'Financeiro',
   // Certidões e caixas do governo (G3): a caixa da Justiça e o Diário são do jurídico; o resto, da contabilidade.
   governo_certidao: 'Contabilidade',
@@ -139,6 +145,9 @@ const DO_AVISO: Record<string, Area> = {
   compra_atraso: 'Compras',
   // Lucro de cada prato (LP-7): o prato que a nota apertou pede preço novo.
   prato_custo: 'Vendas e cardápio',
+  // Uma voz só (PV2c): os casos da Central de Atendimento.
+  caso_decisao: 'Delivery e aplicativos',
+  caso_sem_dono: 'Delivery e aplicativos',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
   pin_de_aprovacao: 'Tecnologia e dados',
@@ -159,6 +168,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   imprimir_teste: 'Tecnologia e dados',
   reiniciar_impressao: 'Tecnologia e dados',
   cancelar_pedido: 'Delivery e aplicativos',
+  caso_decidir: 'Delivery e aplicativos',
   mudar_preco: 'Vendas e cardápio',
   mudar_horario: 'Vendas e cardápio',
   promocao_do_produto: 'Vendas e cardápio',

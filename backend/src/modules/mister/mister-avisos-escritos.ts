@@ -9,6 +9,7 @@ import { TIPOS_DA_MANUTENCAO } from './mister-avisos-manutencao';
 import { AVISOS_DA_COZINHA } from './mister-avisos-cozinha';
 import { TIPOS_DA_MANUTENCAO_NA_NUVEM } from './mister-avisos-manutencao-nuvem';
 import { TIPOS_DAS_COMPRAS } from './mister-avisos-compras';
+import { TIPOS_DA_CENTRAL } from './mister-avisos-da-central';
 import { TIPOS_DE_AVISO, type TipoDeAviso } from './mister-avisos.regras';
 
 // OS AVISOS ESCRITOS PELO MISTER (versão 4, fase M4c; protótipo `mockups/regem-mister-jeito-memoria.html`, aprovado pelo
@@ -47,7 +48,7 @@ const GRUPO_ESCRITO: Record<string, GrupoDeAvisoEscrito> = {
  * cozinha e dos alimentos, a medida, o que a regra diz e o que um cliente contou da saúde dele: nada disso vai à IA que escreve. Os das
  * compras levam o pedido linha por linha, o "enviar" e o número, e o que o fornecedor escreveu.
  */
-const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR, ...TIPOS_DA_CONCILIACAO, ...TIPOS_DO_GOVERNO, ...AVISOS_DOS_DADOS, ...TIPOS_DA_MANUTENCAO, ...AVISOS_DA_COZINHA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS]);
+const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR, ...TIPOS_DA_CONCILIACAO, ...TIPOS_DO_GOVERNO, ...AVISOS_DOS_DADOS, ...TIPOS_DA_MANUTENCAO, ...AVISOS_DA_COZINHA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS, ...TIPOS_DA_CENTRAL]);
 export function grupoEscritoDoTipo(tipo: string): GrupoDeAvisoEscrito | null {
   if (SEMPRE_FIXO.has(tipo)) return null;
   const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo);

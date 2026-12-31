@@ -27,6 +27,7 @@ import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tem
 import { botaoDoAviso, lerRefDoAviso, nomeDoAviso } from '@/lib/kds-medidas';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
+import { ehPausaDoPagamento } from '@/lib/pausa-do-pagamento';
 import { criarReleituraAgrupada } from '@/lib/releitura-agrupada';
 import {
   AVISOS_DA_TELA,
@@ -662,10 +663,12 @@ export default function KdsPage() {
               ? { titulo: `⏸ Cliente quer cancelar — ${identPedido(p)}`, detalhe: 'segure o pedido: a equipe está vendo com o cliente' }
               : ehPausaDoEndereco(p.travaQuer)
                 ? { titulo: `⏸ Conferir o endereço — ${identPedido(p)}`, detalhe: `até ${hm(new Date(p.travadoAte))} · parece fora da área — segure o pedido` }
-                : {
-                  titulo: `⏸ Cliente alterando — ${identPedido(p)}`,
-                  detalhe: `até ${hm(new Date(p.travadoAte))}${p.travaQuer ? ` · ${p.travaQuer}` : ''} — segure o pedido`,
-                }),
+                : ehPausaDoPagamento(p.travaQuer)
+                  ? { titulo: `⏸ Cliente pagando no Pix — ${identPedido(p)}`, detalhe: `até ${hm(new Date(p.travadoAte))} · não despache até o pagamento cair` }
+                  : {
+                      titulo: `⏸ Cliente alterando — ${identPedido(p)}`,
+                      detalhe: `até ${hm(new Date(p.travadoAte))}${p.travaQuer ? ` · ${p.travaQuer}` : ''} — segure o pedido`,
+                    }),
             prioridade: 'alta' as const,
             em,
             restanteSeg: 60,

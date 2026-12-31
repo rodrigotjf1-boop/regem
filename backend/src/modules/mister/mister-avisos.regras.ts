@@ -16,6 +16,8 @@ import { destinosDoPacote, ehAvisoDoPacote, type TipoDoPacote } from './mister-a
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoCaixa, type TipoDoCaixa } from './mister-avisos-caixa';
+import { DESTINOS_DA_CENTRAL, ehAvisoDaCentral, type TipoDaCentral } from './mister-avisos-da-central';
+import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
@@ -200,7 +202,10 @@ export type TipoDeAviso =
   // Pacote do contador, fase P5 (protótipo `regem-pacote-do-contador.html`, "No celular"; `mister-avisos-pacote.ts`): só com
   // `PACOTE_DO_CONTADOR` ligada.
   | TipoDoPacote
-  | TipoDoCaixa;
+  | TipoDoCaixa
+  // Uma voz só (PV2c; `mister-avisos-da-central.ts`): os casos da Central de Atendimento. Nascem desligados.
+  | TipoDaCentral
+  | TipoDasCampanhas;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -1055,6 +1060,17 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // O teto das campanhas (CV-3; protótipo `regem-campanhas-e-vagas.html`). Texto fixo, sem IA, só ao presidente, ligado de fábrica e comum. A tela
+  // só o mostra com `CAMPANHAS_COM_TETO` ligada.
+  {
+    tipo: 'campanhas_teto',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O teto das campanhas chegou',
+    descricao:
+      'Quando as mensagens do mês chegam ao teto que você escolheu, e nenhuma campanha nem automática sai mais até o dia 1º. Uma vez por teto. O teto muda em Delivery › Marketing › Propostas. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`, "No celular"; CG-12 e CG-13). Texto fixo, sem IA, só
   // ao presidente, e nenhum obrigatório. A tela só os mostra com `CERTIDOES_E_CAIXAS` ligada.
   {
@@ -1138,6 +1154,25 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'Quando a nota de compra chega e o custo de um prato sobe mais do que o limite, ou ele passa a dar prejuízo. Vai com o custo de antes, o de agora e o preço que resolve. Com o aviso do preço de compra também ligado, sai uma mensagem só. O Mister não muda preço. Vai só ao presidente.',
     padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Uma voz só (PV2c). Texto fixo, sem IA. Quem decide que o caso pede um gestor é a Central, pela régua de sempre.
+  {
+    tipo: 'caso_decisao',
+    grupo: 'Na loja',
+    titulo: 'Caso que pede a sua decisão',
+    descricao:
+      'A disputa do iFood, o cancelamento e o reembolso da 99 e o cancelamento pelo cardápio, com Aceitar e Recusar. Para responder, o Mister pede o seu PIN, e o limite de valor é o de "Aceitar pelo WhatsApp até", em Delivery › Configurações › Atendimento. Ligado, o aviso segue o que você pediu ao Mister: horário de ficar quieto, "não me mande isso", limite de mensagens e PARAR AVISOS. O que ficar guardado aparece em Para você. Se o Mister não puder falar com você, sai pelo número da loja, para quem também ligou o "Gerente no WhatsApp".',
+    padrao: regra(['presidente', 'gerente'], { ligado: false }),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'caso_sem_dono',
+    grupo: 'Na loja',
+    titulo: 'Caso que ninguém pegou',
+    descricao:
+      'O caso que passou do tempo do nível dele em Atendimento sem ninguém pegar, e a notícia de quem pegou. Ligado, segue o que você pediu ao Mister, como o aviso de cima, e sai pelo número da loja quando o Mister não puder falar com você. Os tempos de cada nível ficam nos ajustes do Atendimento.',
+    padrao: regra(['presidente', 'gerente'], { ligado: false }),
     jaFunciona: true,
   },
 ];
@@ -1281,13 +1316,14 @@ const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornece
 
 /** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
+  if (ehAvisoDaCentral(tipo)) return [...DESTINOS_DA_CENTRAL];
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDosDados(tipo)) return soDoPresidenteNosDados(tipo) ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
   if (ehAvisoDoPacote(tipo)) return destinosDoPacote(tipo);
-  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) return ['presidente'];
+  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1442,7 +1478,7 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Leitor de documentos (LD3 e LD4): o papel mandado é só do presidente, e nenhum dos dois tem a quem mais subir. O da manutenção (M1)
     // também não: a equipe já vê o que é dela em Tarefas. Os das compras (F5) também: têm contato, preço e o que o fornecedor escreveu. Os da
     // cozinha e dos alimentos (S5), também: a medida já aparece no KDS e em Tarefas, e o cliente que passou mal, em Atendimento.
-    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDaCozinha(tipo) || ehAvisoDasCompras(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+    if ((ehAvisoDoLeitor(tipo) || ehAvisoDaManutencao(tipo) || ehAvisoDaCozinha(tipo) || ehAvisoDasCompras(tipo) || ehAvisoDaCentral(tipo)) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`,
       };
@@ -1467,8 +1503,8 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (ehAvisoDoPacote(tipo) && (destinos.some((d) => !(destinosDoPacote(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do ${destinosDoPacote(tipo)[0]}${tipo === 'pacote_da_loja' ? ' da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
-    // banco, no caixa dos próximos dias, também.
-    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+    // banco, no caixa dos próximos dias, e o teto das campanhas, também.
+    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
@@ -2833,6 +2869,8 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   compra_resposta: '💬',
   compra_atraso: '🚚',
   prato_custo: '🍽️',
+  caso_decisao: '⚖️',
+  caso_sem_dono: '🔔',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

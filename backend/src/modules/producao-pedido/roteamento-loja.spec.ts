@@ -354,6 +354,7 @@ descrever('roteamento da impressão por loja (Postgres com todas as migrations)'
       dsvc.db = db;
       dsvc.logger = new Logger('teste');
       dsvc.avisosRecentes = new Map();
+      dsvc.avisosQueNaoSairam = new Map();
     });
 
     it('nunca rejeita — um erro no envio não derruba a API (era: processo encerrado)', async () => {

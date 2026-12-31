@@ -82,6 +82,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 .gav-sec:last-child{border-bottom:0}
 .gav-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px;font-family:var(--display)}
 .acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bt-conv{width:28px;height:28px;border:0;border-radius:6px;background:#0b7a3e;color:#fff;font-size:14px;line-height:1;padding:0}
 .bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
 .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
 .bt-a.perigo{color:var(--crit);border-color:#E7B8B8}
@@ -285,7 +286,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <article class="ped" data-classe-min>
       <div class="ped-l"><span class="ped-n">#4127</span><span class="chip">🏪 Retirada</span><span class="chip">Cardápio</span></div>
       <p class="ped-c">Marina de Teste</p>
-      <p class="mini" style="margin:0">(21) 90000-0001</p>
+      <div class="ped-l"><button type="button" class="bt-conv" aria-label="Conversar com Marina de Teste no WhatsApp" title="Abre a conversa dela em Delivery › WhatsApp">💬</button><span class="mini" style="margin:0">(21) 90000-0001</span></div>
       <div class="ped-l">
         <span class="conta neutro" data-mostra="min:4 resp:nada|caminho">⏱ Pronto há 4 min</span>
         <span class="conta am" data-mostra="min:13 resp:nada">⏱ Atenção · há 13 min</span>
@@ -297,12 +298,12 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       </div>
       <ul class="ped-i"><li>1× X-Bacon da Praça</li><li>1× Batata média</li><li>2× Refrigerante lata</li></ul>
       <div class="ped-l"><b class="ped-v">R$ 54,90</b><span class="chip warn" data-mostra="pago:loja">A pagar</span><span class="chip ok" data-mostra="pago:pix">Pago online</span></div>
-      <p class="mini" data-mostra="min:4">🔔 Cliente avisado que está pronto às 19:35</p>
+      <p class="mini" data-mostra="min:4">🔔 Avisado às 19:35</p>
       <p class="mini" data-mostra="min:13|24 resp:nada|chegou">🔔 Avisado às 19:35 e lembrado às 19:45</p>
       <p class="mini" data-mostra="min:13|24 resp:caminho">🔔 Lembrado às 19:45 · respondeu "estou a caminho" às 19:49</p>
       <div class="acoes-l">
         <button type="button" class="bt-a pri"><span data-mostra="pago:loja">Cobrar e entregar</span><span data-mostra="pago:pix">Entregar</span></button>
-        <button type="button" class="bt-a" data-mostra="min:4">Avisar pronto</button>
+        <button type="button" class="bt-a" data-mostra="min:4">Avisar de novo</button>
         <button type="button" class="bt-a" data-mostra="min:13|24">Falar com o cliente</button>
         <button type="button" class="bt-a" data-mostra="min:24 resp:nada">Esperar mais 10 min</button>
         <button type="button" class="bt-a perigo">Cancelar</button>
@@ -508,6 +509,12 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
   <div class="notas">
     <h1 id="t-notas">Notas e decisões</h1>
     <p class="intro">O pedido do dono (26/12/2026): 10 minutos sem retirar, atenção em amarelo e o alerta ao cliente de que em mais 10 o pedido vai ser cancelado; aos 20, alertar o atendimento; e classificar quem não busca: 1 atenção, 2 alerta, 3 bloqueado, com um local em Clientes que mostra os motivos e onde estão bloqueados.</p>
+
+    <h2>Mudou em 31/12/2026 (pedido do dono)</h2>
+    <ul>
+      <li>O "Pronto" da cozinha ou da tela de despacho já avisa o cliente. O cartão mostra a hora em que o aviso saiu, ou por que não saiu, e o botão passa a "Avisar de novo". Antes, sem ver que ele tinha saído, a equipe avisava outra vez: em 7 dias, 38 de 103 clientes receberam o mesmo aviso repetido.</li>
+      <li>O botão ao lado do telefone abre a conversa com o cliente em Delivery › WhatsApp. No pedido do iFood e da 99, abre o chat no Atendimento. O perfil Execução também entra em Delivery › WhatsApp, com a permissão "Delivery".</li>
+    </ul>
 
     <h2>A decisão do dono (26/12/2026)</h2>
     <div class="dec"><h3>RS-1 · O bloqueado pode retirar se pagar antes no Pix? <span class="dono">decidida pelo dono</span></h3>
