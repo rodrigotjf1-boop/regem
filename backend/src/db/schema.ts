@@ -4300,6 +4300,8 @@ export const roboConfig = pgTable('robo_config', {
   // O cliente da 99 pelo WhatsApp da loja (mig 388): nasce desligado — rastreio, "chegando", "sem contato" e a posição.
   // O "já mandei" de cada aviso mora em `pedido_aviso_99` (mig 388; lida e gravada em SQL — DeliveryService).
   cliente99Whatsapp: boolean('cliente_99_whatsapp').notNull().default(false),
+  // A pergunta do perfil pelo WhatsApp ("Concordo" / "Não quero") depois do pedido do cardápio (mig 665): nasce desligada.
+  perguntaPerfil: boolean('pergunta_perfil').notNull().default(false),
   // "Ler as fotos que o cliente manda" e "Mandar print de ajuda" (mig 442, grupo "Fotos do cliente"): nascem desligados.
   fotosLer: boolean('fotos_ler').notNull().default(false),
   printAjuda: boolean('print_ajuda').notNull().default(false),

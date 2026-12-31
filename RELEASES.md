@@ -22,6 +22,13 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **A pergunta pelo WhatsApp se a loja pode guardar o resumo dos pedidos do cliente (pedido do dono, 30/12; mig 665, só nuvem) — depois do `.exe`
+  1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até o presidente ou o gerente ligar, e a loja não instala nada, nem `.zip` nem `.exe`.**
+  Nenhum arquivo de `backend/edge/` mudou, e nenhuma tabela nasce: a 665 põe uma coluna em `robo_config` e um índice em `pedido_envio`.
+  **Antes do merge:** a mig 665 na nuvem. A conferência dela devolve 2 linhas, as duas com `ok = true`.
+  **Para ligar:** Delivery › Configurações › Robô de atendimento › "Perguntar se pode guardar o resumo dos pedidos". Pede o WhatsApp oficial, o módulo
+  "Perfil do cliente" e `PERFIL_SO_COM_AVISO=1` no serviço `regem-api`. Sem modelo novo na Meta; cada pergunta é uma mensagem de atendimento.
+
 - **Quando o fiscal chega, fases QF3 e QF4: a pasta para quem responde ao fiscal, e as conversas com o Mister (30/12; mig 644, só nuvem) — depois do
   `.exe` 1.30.25; SÓ DA NUVEM: vale com o deploy do merge, desligada até `FISCALIZACAO=1` no serviço `regem-api` (a mesma chave da QF1 e da QF2), e a
   loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as sete

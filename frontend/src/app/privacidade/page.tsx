@@ -422,6 +422,12 @@ const SECOES: Secao[] = [
             como uma alergia que você pediu para guardar ou uma reclamação repetida.
           </li>
           <li>
+            <strong>Quando a loja pergunta:</strong> depois de um pedido pelo cardápio, a loja pode
+            perguntar pelo WhatsApp se pode guardar esse resumo. Responder &quot;Não quero&quot; vale
+            como recusa e não muda o pedido, o preço nem os descontos comuns. Responder
+            &quot;Concordo&quot; não autoriza o envio de ofertas, que tem uma escolha própria.
+          </li>
+          <li>
             <strong>Como recusar:</strong> no cardápio da loja, abra Sua conta › Perfil › Privacidade
             e marque &quot;Não quero ser analisado&quot;, ou mande PRIVACIDADE no WhatsApp da loja
             para receber o link. O perfil calculado é apagado na hora e não é refeito, e o robô e a

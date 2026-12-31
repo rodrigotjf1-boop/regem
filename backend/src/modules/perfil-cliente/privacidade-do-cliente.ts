@@ -19,7 +19,7 @@ export async function gravarPrivacidade(tx: any, c: { tenantId: string; id: stri
                         order by x.em desc limit 1), not ${e.valor}::boolean) <> ${e.valor}::boolean`);
   }
   // A prova do aviso do perfil (só com a regra ligada; quem chama já conferiu a posse do telefone).
-  if (p.avisoPerfil && perfilSoComAviso()) await gravarRespostaDoAviso(tx, c, p.avisoPerfil, p.origem);
+  if (p.avisoPerfil && perfilSoComAviso()) await gravarRespostaDoAviso(tx, c, p.avisoPerfil, p.origem, p.textoDoAviso);
   for (const d of p.declarado) {
     if (d.valor === null) {
       await tx.execute(sql`delete from cliente_declarado

@@ -43,6 +43,14 @@ const dataBr = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(
 const num = (v: any, casas = 1) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: casas }));
 const valorDeclarado = (v: any) => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'sim' : 'não') : String(v ?? ''));
 
+/** Como o aviso chega a quem ainda não viu: a pergunta pelo WhatsApp (mig 665) ou, desligada, só ao entrar na conta do cardápio. */
+function comoOAvisoChega(p?: { ligada: boolean; perguntadoEm: string | null } | null): string {
+  if (p?.perguntadoEm) return `Perguntado pelo WhatsApp em ${dataBr(p.perguntadoEm)}, ainda sem resposta.`;
+  if (p?.ligada) return 'A pergunta vai pelo WhatsApp no próximo pedido dele pelo cardápio.';
+  const naConta = 'Hoje ele só é avisado quando entra em "Minha conta" do cardápio.';
+  return p ? `${naConta} Para perguntar também pelo WhatsApp, ligue em Delivery › Configurações › Robô de atendimento.` : naConta;
+}
+
 function Camada({ n, titulo, conf, etiqueta, children }: { n: number; titulo: string; conf?: string | null; etiqueta?: string | null; children: React.ReactNode }) {
   const c = conf ? CONFIANCA[conf] : null;
   return (
@@ -127,9 +135,10 @@ export function FichaDoPerfil({ clienteId, nome, aoFechar }: { clienteId: string
         <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm">
           <p className="font-semibold">O perfil abre depois do aviso.</p>
           <p className="mt-1 text-muted-foreground">
-            Este cliente ainda não viu o aviso de privacidade. O cadastro, os pedidos e o que ele contou continuam. Quando ele entrar no cardápio
-            e continuar, o perfil é refeito pelos pedidos.
+            Este cliente ainda não viu o aviso de privacidade. O cadastro, os pedidos e o que ele contou continuam. O perfil é feito pelos pedidos
+            dele assim que ele concordar.
           </p>
+          <p className="mt-2 text-muted-foreground">{comoOAvisoChega(dados?.pergunta)}</p>
         </div>
       )}
       {dados?.situacao === 'perfil_apagado' && (

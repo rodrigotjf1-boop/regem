@@ -24,6 +24,7 @@ export const TEXTO_DO_AVISO =
 
 export const RESPOSTAS_DO_AVISO = ['continuou', 'recusou'] as const;
 export type RespostaDoAviso = (typeof RESPOSTAS_DO_AVISO)[number];
+export type TextoDoAviso = { versao: string; texto: string };
 
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
 
@@ -44,11 +45,17 @@ export async function lerAvisoDoPerfil(db: any, tenantId: string, clienteId: str
   return { versao: VERSAO_DO_AVISO, texto: TEXTO_DO_AVISO, visto: await clienteFoiAvisado(db, tenantId, clienteId) };
 }
 
-/** Grava a resposta com o texto DESTE arquivo (nunca o que veio do navegador). Repetir não muda a primeira. */
-export async function gravarRespostaDoAviso(tx: any, c: { tenantId: string; id: string }, resposta: RespostaDoAviso, origem: string): Promise<void> {
+/** Grava a resposta com o texto do SERVIDOR (o do cardápio ou o da pergunta do WhatsApp), nunca o que veio do navegador. Repetir não muda a primeira. */
+export async function gravarRespostaDoAviso(
+  tx: any,
+  c: { tenantId: string; id: string },
+  resposta: RespostaDoAviso,
+  origem: string,
+  lido: TextoDoAviso = { versao: VERSAO_DO_AVISO, texto: TEXTO_DO_AVISO },
+): Promise<void> {
   await tx.execute(sql`
     insert into cliente_aviso_perfil (tenant_id, cliente_id, versao, texto, resposta, origem)
-    values (${c.tenantId}::uuid, ${c.id}::uuid, ${VERSAO_DO_AVISO}, ${TEXTO_DO_AVISO}, ${resposta}, ${origem})
+    values (${c.tenantId}::uuid, ${c.id}::uuid, ${lido.versao}, ${lido.texto}, ${resposta}, ${origem})
     on conflict (cliente_id, versao) do nothing`);
 }
 

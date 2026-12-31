@@ -67,6 +67,7 @@ descrever('o perfil só abre depois do aviso (Postgres)', () => {
     await admin.query(`create schema ${SCHEMA}`);
     for (const m of [
       '196_cardapio_evento.sql',
+      '342_robo_pausa_e_config.sql', // a ficha de quem espera o aviso lê a pergunta pelo WhatsApp (mig 665)
       '356_relacionamento_automaticas.sql',
       '459_perfil_do_cliente.sql',
       '463_cliente_evento_sensibilidade.sql',

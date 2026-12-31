@@ -93,7 +93,7 @@ const GRANDE = 'O arquivo passa de 16 MB e não abre aqui — veja no WhatsApp d
 const DOCUMENTO = { dataUrl: `data:application/pdf;base64,${PDF.toString('base64')}`, mime: 'application/pdf', bytes: PDF.length };
 const PRAZO = 'A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.';
 const CONVERSA = { jids: [`${CLIENTE}@s.whatsapp.net`], telefone: CLIENTE, nome: 'Carla Menezes', ultimaMensagem: 'Sentimos muito!', naoLidas: 0, chamado: null };
-export const CONFIG_DO_ROBO = { pausaMinutos: 30, opcoesPausa: [15, 30, 60, 0], avisoAtraso: false, avisoAtrasoToleranciaMin: 10, lembreteCarrinho: false, conferirEntrega: false, cliente99Whatsapp: false, opcoesToleranciaAtraso: [0, 10] };
+export const CONFIG_DO_ROBO = { pausaMinutos: 30, opcoesPausa: [15, 30, 60, 0], avisoAtraso: false, avisoAtrasoToleranciaMin: 10, lembreteCarrinho: false, conferirEntrega: false, cliente99Whatsapp: false, opcoesToleranciaAtraso: [0, 10], perguntaPerfil: { ligada: false, texto: 'x', opcoes: ['Concordo', 'Não quero'], regra: true, modulo: true, perguntados: 0, concordaram: 0, naoQuiseram: 0 } };
 
 export const CASO = {
   id: 'c-foto',

@@ -8,8 +8,12 @@
 
 **22/11/2026 — o perfil só abre depois do aviso (mig 489, ERR-562).** A regra existe e nasce desligada: `PERFIL_SO_COM_AVISO=1` na
 API (o dono liga). Ligada, apaga o perfil, a sensibilidade e o vínculo dos cliques de quem não viu o aviso, em até 30 minutos; pedidos,
-cadastro e o que o cliente contou ficam. O perfil é refeito na rotina da manhã seguinte ou ao abrir a ficha. Falta o aviso pelo WhatsApp
-com prova de envio e de entrega (Tema 1315 do STJ); sem ele, quem não entra no cardápio com o código fica sem perfil.
+cadastro e o que o cliente contou ficam. O perfil é refeito na rotina da manhã seguinte ou ao abrir a ficha.
+
+**30/12/2026 — a pergunta pelo WhatsApp (mig 665, só nuvem).** Era o que faltava: sem ela, só quem entrava em "Minha conta" do cardápio
+com o código via o aviso. Agora a loja pode perguntar na conversa, uma vez, minutos depois de aceitar o pedido do cardápio, com "Concordo"
+e "Não quero"; a resposta do próprio cliente, com o texto lido e a data, é a prova. Nasce desligada: Delivery › Configurações › Robô de
+atendimento › "Perguntar se pode guardar o resumo dos pedidos". Concordar com o perfil não libera ofertas.
 
 | Fase | Situação | PR | Migration |
 | --- | --- | --- | --- |

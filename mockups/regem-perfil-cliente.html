@@ -678,7 +678,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 <!-- ============ 6. NO CARDÁPIO ============ -->
 <section class="vista" id="v-cardapio" aria-labelledby="t-card">
-  <div class="cartao"><h1 id="t-card">No cardápio Regem, para o cliente identificado</h1><p class="sub">Da esquerda para a direita: a entrada com o telefone e as três escolhas (proposta do dono, 19/11); o código pelo WhatsApp da loja; o começo do cardápio com o "Seu de sempre" e o "Você viu"; as perguntas depois do pedido; e o Perfil com o que a loja sabe e as escolhas de privacidade.</p></div>
+  <div class="cartao"><h1 id="t-card">No cardápio Regem, para o cliente identificado</h1><p class="sub">Da esquerda para a direita: a entrada com o telefone e as três escolhas (proposta do dono, 19/11); o código pelo WhatsApp da loja; o começo do cardápio com o "Seu de sempre" e o "Você viu"; as perguntas depois do pedido; a pergunta do resumo pelo WhatsApp; e o Perfil com o que a loja sabe e as escolhas de privacidade.</p></div>
   <div class="celulares">
     <div class="cel" aria-label="Entrar com o telefone">
       <div class="cel-topo"><b>Entrar para pedir</b><br><span class="mini">Brasa Burger · leva 10 segundos</span></div>
@@ -749,6 +749,19 @@ button,input,select,textarea{font:inherit;color:inherit}
         <p class="mini sub">Só uma destas três por pedido, e cada uma aparece uma vez. As de recomendações e time só para quem não marcou na entrada. "Sem lactose" e outras de dieta entram só na soma da loja, nunca no seu perfil.</p>
       </div>
     </div>
+    <div class="cel" aria-label="A pergunta no WhatsApp da loja">
+      <div class="cel-topo"><b>Brasa Burger</b><br><span class="mini">WhatsApp · 3 minutos ou mais depois do aceite</span></div>
+      <div class="cel-corpo">
+        <div class="conversa" aria-label="Conversa">
+          <div class="bal robo">Pedido #2081 aceito! 🍔 Previsão 21h20.<span class="h">20:42</span></div>
+          <div class="bal robo"><b>📋 Posso guardar um resumo dos seus pedidos?</b><br><br>É para atender você melhor e sugerir o que combina com o seu gosto. Entra só o que você pede direto com a loja, inclusive os pedidos antigos: o que costuma pedir, os dias e horários, quanto gasta, como paga e suas avaliações e reclamações. Pedidos do iFood e da 99 não entram.<br><br>Não vendemos seus dados nem enviamos sua lista para anúncios. Responder "não" não muda seu pedido, o preço nem os descontos comuns.<br><br>Mude quando quiser: é só mandar PRIVACIDADE aqui.<span class="h">20:47</span></div>
+          <div class="acoes" role="group" aria-label="Os dois botões da mensagem"><button class="btn sm" type="button">Concordo</button><button class="btn sm" type="button">Não quero</button></div>
+          <div class="bal cli">Concordo<span class="h">20:49</span></div>
+          <div class="bal robo">Combinado! 😊 Seu resumo ajuda a gente a atender você melhor. Se mudar de ideia, é só mandar PRIVACIDADE aqui.<span class="h">20:49</span></div>
+        </div>
+        <p class="mini sub">Desde 30/12/2026 (pedido do dono), na loja do WhatsApp oficial que ligar o ajuste. Só no pedido do cardápio Regem, com a conversa aberta nas últimas 24 horas e parada, e sem ninguém da equipe nela. Sem resposta, volta uma vez, em outro pedido, depois de 7 dias. "Não quero" responde "Tudo bem! Não vou guardar esse resumo, e o seu pedido segue normal."</p>
+      </div>
+    </div>
     <div class="cel" aria-label="Perfil">
       <div class="cel-topo"><b>Perfil · Ana Paula</b><br><span class="mini">(21) 9••••-•412</span></div>
       <div class="cel-corpo">
@@ -770,6 +783,18 @@ button,input,select,textarea{font:inherit;color:inherit}
         <p class="mini sub">Como a loja usa seus dados: aviso de privacidade da Brasa Burger.</p>
       </div>
     </div>
+  </div>
+  <div class="cartao" id="aj-pergunta">
+    <h2 style="margin-top:0">O ajuste da loja: Delivery › Configurações › Robô de atendimento</h2>
+    <div class="linha-aj"><div class="txt"><b>Perguntar se pode guardar o resumo dos pedidos</b><br><span class="mini sub">Quem toca em "Concordo" ganha o perfil, feito também com os pedidos antigos. Quem toca em "Não quero" não é analisado, e o pedido segue igual. Concordar com o perfil não libera ofertas. Cada mensagem é cobrada pela Meta como atendimento.</span></div><button class="chave" type="button" aria-pressed="false"><span class="t"></span><span class="lbl">Desligado</span></button></div>
+    <p class="peq" style="margin-top:8px">Perguntados nos últimos 90 dias: <b>120</b> · Concordaram: <b>81</b> · Não quiseram: <b>9</b></p>
+    <p class="mini sub">Nasce desligado. A mensagem inteira abre no cartão, em "Ver a mensagem que o cliente recebe". Não liga, com o motivo escrito, sem o WhatsApp oficial, com o módulo "Perfil do cliente" desligado ou na instalação em que o perfil já abre sem a pergunta.</p>
+    <h2>Na ficha de quem ainda não viu o aviso</h2>
+    <ul class="peq">
+      <li>"Perguntado pelo WhatsApp em 28/12/2026, ainda sem resposta."</li>
+      <li>"A pergunta vai pelo WhatsApp no próximo pedido dele pelo cardápio."</li>
+      <li>"Hoje ele só é avisado quando entra em 'Minha conta' do cardápio. Para perguntar também pelo WhatsApp, ligue em Delivery › Configurações › Robô de atendimento."</li>
+    </ul>
   </div>
 </section>
 

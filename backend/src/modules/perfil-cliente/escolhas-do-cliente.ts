@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { RESPOSTAS_DO_AVISO, type RespostaDoAviso } from './aviso-do-perfil';
+import { RESPOSTAS_DO_AVISO, type RespostaDoAviso, type TextoDoAviso } from './aviso-do-perfil';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -50,12 +50,15 @@ const booleano = (v: any, campo: string): boolean | null => {
 };
 
 export type Pedido = {
-  origem: (typeof ORIGENS)[number];
+  /** As do cardápio vêm no corpo da chamada; 'whatsapp' só a resposta à pergunta (`pergunta-do-perfil.ts`). */
+  origem: (typeof ORIGENS)[number] | 'whatsapp';
   escolhas: { escolha: string; valor: boolean }[];
   /** chave → valor (jsonb) a gravar; `null` = apagar a chave. */
   declarado: { chave: string; valor: any }[];
   /** A resposta ao aviso do perfil (`aviso-do-perfil.ts`). */
   avisoPerfil?: RespostaDoAviso;
+  /** O texto que o cliente leu, quando não foi o do cardápio. */
+  textoDoAviso?: TextoDoAviso;
 };
 
 /** Lê e confere o corpo da chamada. Só entra o que veio; nada vira "sim" por omissão (D15). */

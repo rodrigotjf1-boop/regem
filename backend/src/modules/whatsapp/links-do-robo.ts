@@ -12,6 +12,11 @@ export function linkDoCardapioDaLoja(token: string): string {
   return `${base}/c/${token}`;
 }
 
+/** A política de privacidade, no mesmo site do cardápio. */
+export function linkDaPrivacidade(): string {
+  return `${linkDoCardapioDaLoja('').replace(/\/c\/$/, '')}/privacidade`;
+}
+
 /** "app.dmsregem.com" de "https://www.App.dmsregem.com/c/x" (sem www, minúsculo); null se não der para ler. */
 export function hostDe(endereco: unknown): string | null {
   const s = String(endereco ?? '').trim();

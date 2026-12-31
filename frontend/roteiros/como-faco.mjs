@@ -34,6 +34,10 @@ const NUMEROS_DO_WHATSAPP = { principal: numero('principal', true), marketing: n
 const CONFIG_DO_ROBO = {
   pausaMinutos: 30, opcoesPausa: [15, 30, 60, 120, 240, 0],
   avisoAtraso: false, avisoAtrasoToleranciaMin: 10, lembreteCarrinho: false, conferirEntrega: false, cliente99Whatsapp: false,
+  perguntaPerfil: {
+    ligada: false, regra: true, modulo: true, perguntados: 0, concordaram: 0, naoQuiseram: 0, opcoes: ['Concordo', 'Não quero'],
+    texto: '📋 *Posso guardar um resumo dos seus pedidos?*\n\nÉ para atender você melhor.',
+  },
   opcoesToleranciaAtraso: [0, 5, 10, 15, 20, 30],
   avaliacao: {
     ativa: false, link: null, texto: 'Oi, {nome}! Gostou do pedido? Conta pra gente: {link}', depoisMin: 40, soSemProblema: true, aPartirDo: 1, deNovoDias: 60,

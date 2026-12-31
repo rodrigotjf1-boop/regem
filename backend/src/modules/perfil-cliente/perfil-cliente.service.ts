@@ -4,6 +4,7 @@ import { calcularSensibilidadeDaEmpresa } from './sensibilidade-da-empresa';
 import { expurgarFunil, expurgarInteracoes, oQueOlha } from './interacoes-do-cardapio';
 import { expurgarPerfisVencidos, temPedidoDireto } from './retencao-do-perfil';
 import { clienteFoiAvisado, perfilSoComAviso, retirarPerfisSemAviso } from './aviso-do-perfil';
+import { perguntaNaFicha } from './pergunta-do-perfil';
 import { sqlOlhouENaoPediu } from '../../common/interesse-do-cliente';
 import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
@@ -237,6 +238,8 @@ export class PerfilClienteService {
     const perfilApagado = !perfil && !naoAnalisar && (await temPedidoDireto(this.db, tenantId, clienteId));
     // Tem pedido direto e ainda não viu o aviso: não é "apagado pelo prazo".
     const aguardandoAviso = perfilApagado && !avisado;
+    // A pergunta pelo WhatsApp (mig 665): a ficha diz se está ligada e quando foi feita a este cliente.
+    const pergunta = aguardandoAviso ? await perguntaNaFicha(this.db, tenantId, clienteId) : null;
     return {
       cliente: { id: c.id, nome: c.nome, telefone: c.telefone, desde: c.criado_em },
       situacao: naoAnalisar
@@ -255,6 +258,7 @@ export class PerfilClienteService {
       escolhas,
       sensibilidade,
       olha,
+      pergunta,
     };
   }
 

@@ -22,6 +22,8 @@ import { comMarcaDoRobo } from './mensagens-do-robo';
 import { OPCOES_A_PARTIR_DO, OPCOES_DEPOIS_MIN, OPCOES_DE_NOVO_DIAS, TEXTO_PADRAO, ajustesNovos, lerAvaliacao } from './pedir-avaliacao';
 import { OPCOES_CASO_ATE, OPCOES_PRAZO_DIAS, ajustesDaNotaNovos, lerNota } from '../avaliacao-pedido/nota-do-pedido';
 import { situacaoDoFormulario } from '../avaliacao-pedido/nota-pelo-whatsapp';
+import { lerPerguntaDoPerfil } from '../perfil-cliente/pergunta-do-perfil';
+import { linkDaPrivacidade } from './links-do-robo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Escolha do PROVEDOR de WhatsApp pela loja (F2c).
@@ -215,6 +217,8 @@ export class WhatsappProvedorService {
         // O formulário do WhatsApp oficial (fase A2, mig 456): só a situação — o motivo de uma recusa é da distribuição.
         formulario: await situacaoDoFormulario(this.db, tenantId),
       },
+      // "Perguntar se pode guardar o resumo dos pedidos" (mig 665): o ajuste, o texto que sai, o que falta e os números.
+      perguntaPerfil: await lerPerguntaDoPerfil(this.db, tenantId, linkDaPrivacidade()),
     };
   }
 
@@ -333,11 +337,13 @@ export class WhatsappProvedorService {
     const temLembrete = dto?.lembreteCarrinho !== undefined;
     const temConferir = dto?.conferirEntrega !== undefined;
     const temCliente99 = dto?.cliente99Whatsapp !== undefined;
-    if (!temPausa && !temAviso && !temTolerancia && !temLembrete && !temConferir && !temCliente99)
+    const temPergunta = dto?.perguntaPerfil !== undefined;
+    if (!temPausa && !temAviso && !temTolerancia && !temLembrete && !temConferir && !temCliente99 && !temPergunta)
       throw new BadRequestException(
-        'Nada para salvar: informe pausaMinutos, avisoAtraso, avisoAtrasoToleranciaMin, lembreteCarrinho, conferirEntrega ou cliente99Whatsapp.',
+        'Nada para salvar: informe pausaMinutos, avisoAtraso, avisoAtrasoToleranciaMin, lembreteCarrinho, conferirEntrega, cliente99Whatsapp ou perguntaPerfil.',
       );
     const cliente99 = temCliente99 ? exigirBooleano(dto.cliente99Whatsapp, 'cliente99Whatsapp') : undefined;
+    const pergunta = temPergunta ? exigirBooleano(dto.perguntaPerfil, 'perguntaPerfil') : undefined;
     const v = dto?.pausaMinutos;
     if (temPausa && (typeof v !== 'number' || !OPCOES_PAUSA.includes(v)))
       throw new BadRequestException(`pausaMinutos deve ser um destes: ${OPCOES_PAUSA.join(', ')} (0 = até alguém retomar).`);
@@ -373,6 +379,15 @@ export class WhatsappProvedorService {
         on conflict (tenant_id) do update
            set cliente_99_whatsapp = excluded.cliente_99_whatsapp,
                atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+    // A pergunta do perfil (mig 665) também grava SÓ a coluna dela.
+    const perguntava = pergunta !== undefined && (await lerPerguntaDoPerfil(this.db, ator.tenantId, linkDaPrivacidade())).ligada;
+    if (pergunta !== undefined)
+      await this.db.execute(sql`
+        insert into robo_config (tenant_id, pergunta_perfil, atualizado_por)
+        values (${ator.tenantId}::uuid, ${pergunta}, ${ator.colaboradorId}::uuid)
+        on conflict (tenant_id) do update
+           set pergunta_perfil = excluded.pergunta_perfil,
+               atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
     const registrar = (acao: string, detalhe: Record<string, unknown>) =>
       this.auditoria.registrar({
         tenantId: ator.tenantId,
@@ -384,6 +399,7 @@ export class WhatsappProvedorService {
         entidadeId: ator.tenantId,
         detalhe,
       });
+    if (pergunta !== undefined && perguntava !== pergunta) await registrar(pergunta ? 'pergunta_perfil_ligada' : 'pergunta_perfil_desligada', {});
     if (de !== pausa) await registrar('robo_pausa_alterada', { de, para: pausa });
     if (antes.avisoAtraso !== ligado) await registrar(ligado ? 'aviso_atraso_ligado' : 'aviso_atraso_desligado', { tolerancia });
     if (antes.avisoAtrasoToleranciaMin !== tolerancia)
