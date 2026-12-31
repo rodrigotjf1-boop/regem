@@ -211,6 +211,33 @@ for (const { nome, texto } of arquivos) {
   doPc.close();
 }
 
+{
+  const { servirComoNaNuvem } = await import(pathToFileURL(join(raiz, 'roteiros', 'como-na-nuvem.mjs')).href);
+  // O navegador que fecha a página no meio do carregamento: o repasse solta a conexão dela (ele guarda 64), e as páginas seguintes abrem.
+  const doPc = http.createServer((req, res) => res.end(req.url === '/grande' ? Buffer.alloc(3 * 1024 * 1024, 97) : req.url));
+  await new Promise((ok) => doPc.listen(0, '127.0.0.1', ok));
+  const repasse = await servirComoNaNuvem(`http://127.0.0.1:${doPc.address().port}`);
+  const largarNoMeio = () =>
+    new Promise((ok) => {
+      const prazo = setTimeout(() => (pedido.destroy(), ok(false)), 5000);
+      const pedido = http.get(`${repasse.base}/grande`, { agent: false }, (r) =>
+        r.once('data', () => {
+          clearTimeout(prazo);
+          pedido.destroy();
+          ok(true);
+        }),
+      );
+      pedido.on('error', () => {});
+    });
+  let vieram = 0;
+  while (vieram < 80 && (await largarNoMeio())) vieram++;
+  assert.equal(vieram, 80, 'a página largada no meio não prende a conexão do repasse');
+  assert.equal(await (await fetch(`${repasse.base}/a`)).text(), '/a', 'e a página seguinte abre');
+  repasse.fechar();
+  doPc.closeAllConnections();
+  doPc.close();
+}
+
 console.log(
   `check:cabecalhos ok — ${PAGINAS_DO_APP.length + CARDAPIO.length} páginas × 2 lados; programas de fora: ${[...deFora].join(', ')}; ` +
     `${leituras.api} leituras da API e ${leituras.fora.size} de fora: ${[...leituras.fora].join(', ')}; mapas: ${mapas.join(', ')}`,

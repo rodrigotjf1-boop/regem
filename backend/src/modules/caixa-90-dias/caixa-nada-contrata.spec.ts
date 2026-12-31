@@ -162,6 +162,16 @@ describe('nada aqui pede, contrata, transfere ou paga', () => {
       const usam = arquivosDe(join(SRC, 'modules', 'mister')).filter((a) => /CaixaGravacaoService|JurosDoBancoCentral/.test(ler(a).texto));
       expect(usam.map(curto)).toEqual([]);
     });
+    // Decidido na CX5: ele lê o caixa e o crédito, e grava uma coisa só, o que foi uma retirada que JÁ SAIU do banco, depois do botão. Não muda a data de
+    // conta nenhuma, não guarda proposta de empréstimo e não corrige o saldo: isso é da tela.
+    it('a conversa entra por uma porta só, que lê e anota o que foi uma retirada, e mais nada', () => {
+      const DOS_SERVICOS = /\b(Caixa(?:90Dias|Gravacao|ParaAvisar|PeloMister)Service|PrevisaoGuardadaService|BaseDoCaixaService|JurosDoBancoCentral)\b/g;
+      const usa = arquivosDe(join(SRC, 'modules', 'mister')).flatMap((a) => ler(a).texto.match(DOS_SERVICOS) ?? []);
+      expect([...new Set(usa)].filter((s) => s !== 'CaixaParaAvisarService' && s !== 'CaixaPeloMisterService')).toEqual([]);
+      const { texto } = ler(join(__dirname, 'caixa-pelo-mister.service.ts'));
+      const chama = (peca: string) => [...new Set([...texto.matchAll(new RegExp(`this\\.${peca}\\.(\\w+)`, 'g'))].map((m) => m[1]))].sort();
+      expect([chama('caixa'), chama('gravacao')]).toEqual([['apoio', 'credito', 'ler'], ['dizerRetirada']]);
+    });
   });
 
   describe('a chave de ligar', () => {

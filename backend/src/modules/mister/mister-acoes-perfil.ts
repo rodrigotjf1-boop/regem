@@ -4,12 +4,14 @@ import { TIRA_DE_VENDA } from '../seguranca-alimentos/alimentos.comum';
 import { ACOES, TEXTOS_DAS_ACOES, type AcaoDoMister, type DefinicaoDaAcao } from './mister-acoes';
 import { TEXTOS_DA_COZINHA_NO_MISTER } from './mister-acoes-cozinha';
 import { ehAcaoDosAplicativos, podeNosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
+import { ehAcaoDaReputacao, podeNaReputacao, temValorNaReputacao, TEXTOS_DA_REPUTACAO_NO_MISTER } from './mister-acoes-reputacao';
 import { ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
 import { ehAcaoDaFiscalizacao, podeNaFiscalizacao, temAFiscalizacao, TEXTOS_DA_FISCALIZACAO_NO_MISTER } from './mister-acoes-fiscalizacao';
 import { ehAcaoDoGoverno, TEXTOS_DO_GOVERNO_NO_MISTER } from './mister-acoes-governo';
 import { ehAcaoDoPacote, ehDoEnvio, podeNoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { ehAcaoDosPrazos, soDoPresidenteNosPrazos, TEXTOS_DOS_PRAZOS_NO_MISTER } from './mister-acoes-prazos';
 import { ehAcaoDaConciliacao, TEXTOS_DA_CONCILIACAO_NO_MISTER } from './mister-acoes-recebiveis';
+import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { ehAcaoDoAcidente, QUEM_CUIDA_DA_SAUDE, TEXTOS_DA_SAUDE_NO_MISTER, veASaude } from './mister-acoes-saude';
 import { MOTIVO_DO_PIN, motivoDoPerfil, type MotivoDaFerramenta } from './mister-motivo';
 
@@ -57,7 +59,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador' | 'aplicativos'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador' | 'aplicativos' | 'reputacao'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   // Tirar de venda (S5) é de quem tem uma das áreas da rota da tela.
@@ -86,6 +88,8 @@ export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, 
       ? podeNoPacote(e, def.id)
       : def.permissao === 'aplicativos'
       ? podeNosAplicativos(e, def.id)
+      : def.permissao === 'reputacao'
+      ? podeNaReputacao(e, def.id)
       : temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro)));
 
 /** Quem pode, dito na recusa: o presidente, ou o gerente com a permissão da tela. */
@@ -116,6 +120,11 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
     if (!podeFazer(e, def)) return ehDoEnvio(acao) ? { erro: TEXTOS_DO_PACOTE_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') } : { erro: TEXTOS_DO_PACOTE_NO_MISTER.semPonto, motivo: motivoDoPerfil(QUEM_PODE_PELA_PERMISSAO) };
     if (e.nivel === 'presidente' && !e.verValores) return { erro: TEXTOS_DO_PACOTE_NO_MISTER.pinDaSessao, motivo: MOTIVO_DO_PIN };
   }
+  // As avaliações e quem teve problema (RC5): só a desculpa com brinde traz valor, e é ela que espera o PIN da sessão.
+  if (ehAcaoDaReputacao(acao)) {
+    if (!podeFazer(e, def)) return { erro: TEXTOS_DA_REPUTACAO_NO_MISTER.semPermissao, motivo: motivoDoPerfil(QUEM_PODE_PELA_PERMISSAO) };
+    if (e.nivel === 'presidente' && !e.verValores && temValorNaReputacao(acao)) return { erro: TEXTOS_DA_REPUTACAO_NO_MISTER.pinDaSessao, motivo: MOTIVO_DO_PIN };
+  }
   // As lojas nos aplicativos (AP5): preço e foto são do presidente, e o que ele vê ali tem valor: espera o PIN da sessão.
   if (ehAcaoDosAplicativos(acao)) {
     const { soPresidente, semPermissao, pinDaSessao } = TEXTOS_DOS_APLICATIVOS_NO_MISTER;
@@ -126,6 +135,11 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
     if (e.nivel !== 'presidente') return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };
     // O pedido mostra o valor: espera o PIN da sessão.
     if (!e.verValores) return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.pinDaSessao, motivo: MOTIVO_DO_PIN };
+  }
+  // A retirada de um sócio (CX5): só do presidente da empresa inteira, com o PIN da sessão, que a mensagem mostra o valor.
+  if (ehAcaoDaRetirada(acao)) {
+    if (e.nivel !== 'presidente' || e.presa) return { erro: TEXTOS_DA_RETIRADA.soPresidente, motivo: motivoDoPerfil('o presidente') };
+    if (!e.verValores) return { erro: TEXTOS_DA_RETIRADA.pedeOPin, motivo: MOTIVO_DO_PIN };
   }
   if (def.soPresidente && e.nivel !== 'presidente') return { erro: TEXTOS_DAS_ACOES.dadoSoPresidente, motivo: motivoDoPerfil('o presidente') };
   if (def.soPresidente && e.presa) return { erro: TEXTOS_DAS_ACOES.dadoEmpresaInteira, motivo: motivoDoPerfil('o presidente da empresa inteira') };

@@ -10,7 +10,9 @@ import { ehAcaoDaFiscalizacao, TEXTOS_DA_FISCALIZACAO_NO_MISTER } from './mister
 import { ehAcaoDaCozinha } from './mister-acoes-cozinha';
 import { ehAcaoDaManutencao, TEXTOS_DA_MANUTENCAO_NO_MISTER } from './mister-acoes-manutencao';
 import { ehAcaoDoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
+import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { ehAcaoDosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
+import { ehAcaoDaReputacao, TEXTOS_DA_REPUTACAO_NO_MISTER } from './mister-acoes-reputacao';
 import { botoesDaProposta } from './mister-procedimentos';
 
 // VÁRIAS TAREFAS NUM PEDIDO (versão 7, V7c; decisões V7-1, V7-2 e V7-3; protótipo `mockups/regem-mister-v7.html`, "Várias
@@ -95,8 +97,12 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehAcaoDaManutencao(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_MANUTENCAO_NO_MISTER.noPlano}` };
     // Pacote do contador (P5): a mensagem mostra o que vai e a quem, e a pessoa confere antes do toque ou do PIN.
     if (ehAcaoDoPacote(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DO_PACOTE_NO_MISTER.noPlano}` };
+    // Caixa dos próximos dias (CX5): a mensagem mostra a retirada, de quem é e o que foi, e a pessoa confere antes do toque.
+    if (ehAcaoDaRetirada(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_RETIRADA.noPlano}` };
     // As lojas nos aplicativos (AP5): cada uma espera a confirmação do aplicativo, ou é de um pedido cancelado só.
     if (ehAcaoDosAplicativos(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DOS_APLICATIVOS_NO_MISTER.noPlano}` };
+    // As avaliações e a desculpa (RC5): o texto vai a um cliente ou fica público, e cada um se lê sozinho.
+    if (ehAcaoDaReputacao(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DA_REPUTACAO_NO_MISTER.noPlano}` };
     // A loja é uma só para o plano inteiro: um passo não escolhe outra.
     if (passo.loja !== undefined && passo.loja !== null && passo.loja !== '') return { erro: `Passo ${i + 1}: a loja vai no plano, não em cada passo.` };
     passos.push(passo);

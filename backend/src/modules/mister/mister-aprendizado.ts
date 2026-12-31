@@ -11,7 +11,9 @@ import { ACOES_DOS_PRAZOS } from './mister-acoes-prazos';
 import { ACOES_DA_SAUDE } from './mister-acoes-saude';
 import { ACOES_DA_FISCALIZACAO } from './mister-acoes-fiscalizacao';
 import { ACOES_DO_PACOTE } from './mister-acoes-pacote';
+import { ACOES_DA_RETIRADA } from './mister-acoes-retirada';
 import { ACOES_DOS_APLICATIVOS } from './mister-acoes-aplicativos';
+import { ACOES_DA_REPUTACAO } from './mister-acoes-reputacao';
 import { semValoresNoTexto } from './mister-agente.regras';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 
@@ -66,8 +68,12 @@ const NAO_VIRAM_EXEMPLO = [
   ...ACOES_DA_MANUTENCAO,
   // Pacote do contador (P5): cada uma é de um mês, de uma pergunta do escritório ou de uma pessoa da equipe.
   ...ACOES_DO_PACOTE,
+  // Caixa dos próximos dias (CX5): cada uma é de uma retirada só, com o nome do sócio e o valor.
+  ...ACOES_DA_RETIRADA,
   // As lojas nos aplicativos (AP5): cada uma é de uma diferença ou de um pedido cancelado só.
   ...ACOES_DOS_APLICATIVOS,
+  // As avaliações e quem teve problema (RC5): cada texto é de um cliente só, e a fala pode trazer o nome dele.
+  ...ACOES_DA_REPUTACAO,
 ];
 
 /** O texto que fica guardado: sem dado pessoal (e-mail, 9 dígitos), uma linha, cortado. */

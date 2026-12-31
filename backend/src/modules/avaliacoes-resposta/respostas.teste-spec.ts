@@ -5,13 +5,11 @@
 // Cinco mundos, cada um começando do banco vazio: o do desenho, os casos à parte, o Google de cada loja, o iFood que não responde e as listas
 // vazia e comprida.
 import { randomUUID } from 'node:crypto';
-import { Logger } from '@nestjs/common';
-import type { AuthUser } from '../../auth/auth-user';
-import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
-import { semSorteio } from '../../common/sem-sorteio.teste-spec';
-import { ApiDasAvaliacoes, type Como } from './api-das-avaliacoes.teste-spec';
-import { AGORA, HOJE, naLoja, type BancoDasAvaliacoes, type LojaDoTeste, type QuemMexe } from './banco-das-avaliacoes.teste-spec';
+import type { Como } from './api-das-avaliacoes.teste-spec';
+import { HOJE, naLoja, type BancoDasAvaliacoes, type LojaDoTeste } from './banco-das-avaliacoes.teste-spec';
 import { CLIENTE, RECUSA, SEGREDO } from './google/google-de-mentira.teste-spec';
+import { ligadaAoMister } from './motivos/motivos-pg.teste-spec';
+import { comLimite, passarOsMundos, type Mundo } from './mundos-do-roteiro.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -27,95 +25,18 @@ const TELA = `GET ${P}`;
 const UMA = `GET ${P}/:id`;
 const CONFERIR = `POST ${P}/:id/conferir`;
 const PUBLICAR = `POST ${P}/:id/publicar`;
+const DECIDIR = `POST ${P}/motivos/decidir`;
 /** O que a tela pede com cada filtro: a mesma consulta, com o limite dela. */
 const FILTROS = ['', 'sit=responder', 'sit=equipe', 'sit=respondida', 'lugar=google', 'lugar=regem', 'sit=equipe&lugar=google', 'nota=baixa', 'busca=batata', 'busca=nada disso'];
-const comLimite = (filtro: string, limite = 50): Como => ({ consulta: { ...Object.fromEntries(new URLSearchParams(filtro)), limite: String(limite) } });
-
-interface Mundo {
-  banco: BancoDasAvaliacoes;
-  api: ApiDasAvaliacoes;
-  quem: QuemMexe;
-  guardar: (nome: string, resposta: unknown) => void;
-  certo: (nome: string, u: AuthUser, rota: string, como?: Como) => Promise<any>;
-  recusa: (nome: string, code: string, u: AuthUser, rota: string, como?: Como) => Promise<any>;
-  varias: (nome: string, u: AuthUser, rota: string, quais: ReadonlyArray<readonly [string, Como]>) => Promise<Record<string, any>>;
-  passo: (u: AuthUser, rota: string, como?: Como) => Promise<any>;
-}
 
 export function provaDoRoteiro(banco: BancoDasAvaliacoes): void {
-  it('as respostas do roteiro de tela são as que a porta devolve', async () => {
-    const api = new ApiDasAvaliacoes(banco);
-    await api.abrir();
-    for (const nivel of ['warn', 'error', 'log'] as const) jest.spyOn(Logger.prototype, nivel).mockImplementation(() => undefined);
-    const doRoteiro = respostasDoRoteiro('avaliacoes-resposta-respostas.json');
-    const frases = new Set<string>();
-    const guardar = (nome: string, resposta: unknown): void => {
-      doRoteiro(nome, resposta);
-      const colher = (v: unknown): void => {
-        if (typeof v === 'string') frases.add(v);
-        else if (v && typeof v === 'object') Object.values(v).forEach(colher);
-      };
-      colher(resposta);
-    };
-    const passo: Mundo['passo'] = async (u, rota, como) => {
-      const { status, corpo } = await api.pedir(u, rota, como);
-      expect([rota, status, corpo?.code ?? null]).toEqual([rota, 200, null]);
-      return corpo;
-    };
-    const m: Omit<Mundo, 'quem'> = {
-      banco, api, passo, guardar,
-      certo: async (nome, u, rota, como) => {
-        const corpo = await passo(u, rota, como);
-        guardar(nome, corpo);
-        return corpo;
-      },
-      recusa: async (nome, code, u, rota, como) => {
-        const { status, corpo } = await api.pedir(u, rota, como);
-        expect([nome, status < 400, corpo?.code]).toEqual([nome, false, code]);
-        guardar(nome, { status, corpo });
-        return corpo;
-      },
-      varias: async (nome, u, rota, quais) => {
-        const lidas: Record<string, any> = {};
-        for (const [chave, como] of quais) lidas[chave] = await passo(u, rota, como);
-        guardar(nome, lidas);
-        return lidas;
-      },
-    };
-    try {
-      for (const mundo of [oDoDesenho, osCasosAParte, oGoogleDeCadaLoja, oIfoodQueNaoResponde, asOutrasListas]) {
-        await banco.limpar();
-        api.limpar();
-        jest.setSystemTime(AGORA);
-        delete process.env.GOOGLE_AVALIACOES;
-        const quem = await banco.quemMexe();
-        await comDelivery(banco, [quem.gerente, quem.gerenteDoNorte, quem.supervisora]);
-        await mundo({ ...m, quem });
-      }
-    } finally {
-      delete process.env.GOOGLE_AVALIACOES;
-      jest.restoreAllMocks();
-      await api.fechar();
-    }
-    // O que a tela mostra: português simples, sem travessão, sem o dia como o banco guarda e sem nada de dentro.
-    const ditas = [...frases].filter((t) => /\s/.test(t));
-    expect(ditas.length).toBeGreaterThan(90);
-    expect(ditas.filter((t) => /[—–]|undefined|null|NaN|\[object|\d{4}-\d{2}-\d{2}|renovacao-de|acesso-de-uma|segredo-de/.test(semSorteio(t)))).toEqual([]);
-  });
+  it('as respostas do roteiro de tela são as que a porta devolve', () =>
+    passarOsMundos(banco, {
+      arquivo: 'avaliacoes-resposta-respostas.json', areas: { delivery: true }, frases: 90, nunca: /renovacao-de|acesso-de-uma|segredo-de/,
+      mundos: [oDoDesenho, osCasosAParte, oGoogleDeCadaLoja, oIfoodQueNaoResponde, asOutrasListas],
+    }));
 }
 
-/** O gerente e a supervisão com a área do Delivery no perfil de acesso: a sessão relê as áreas do banco. */
-async function comDelivery(banco: BancoDasAvaliacoes, pessoas: AuthUser[]): Promise<void> {
-  await banco.q(`update colaborador set perfil_acesso_id = null where tenant_id = $1`, [banco.T]);
-  await banco.q(`delete from perfil_acesso where tenant_id = $1`, [banco.T]);
-  const areas = { delivery: true };
-  const perfis = new Map<string, string>();
-  for (const u of pessoas) {
-    if (!perfis.has(u.categoria)) perfis.set(u.categoria, await banco.novo('perfil_acesso', { tenant_id: banco.T, nome: 'Perfil do teste', nivel: u.categoria, permissoes: JSON.stringify(areas) }));
-    await banco.q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [u.colaboradorId, perfis.get(u.categoria)]);
-    u.permissoes = areas as unknown as AuthUser['permissoes'];
-  }
-}
 const googleLiberado = () => Object.assign(process.env, { GOOGLE_AVALIACOES: '1', GOOGLE_AVALIACOES_CLIENT_ID: CLIENTE, GOOGLE_AVALIACOES_CLIENT_SECRET: SEGREDO });
 const LIDO_AS_9_45 = { avaliacoesLeitura: { ok: naLoja(HOJE, '09:45') } };
 /** A pessoa vai à página do Google e volta com o que ele mandou. */
@@ -186,6 +107,18 @@ async function oDoDesenho(m: Mundo): Promise<void> {
   const { itens } = await certo('tela · depois de todas', PR, TELA, comLimite(''));
   // O texto continua guardado, mas "resposta pronta" é só da que espera a pessoa.
   expect(itens.filter((a: any) => a.pronta).map((a: any) => a.sit)).toEqual(['responder']);
+
+  // O motivo que se repete: o recado a quem cuida da loja, o "Agora não" e quem chegou depois.
+  await banco.novo('modulo_ativacao', { tenant_id: banco.T, unidade_id: null, modulo: 'mister', ativo: true });
+  await ligadaAoMister(banco, quem.gerenteDoNorte);
+  const decidir = (decisao: string): Como => ({ corpo: { lojaId: banco.norte.id, motivo: 'murcha', decisao } });
+  expect((await certo('tela · com quem recebe o recado', PR, TELA, comLimite(''))).motivos[0]).toMatchObject({ avisar: 'Nara', estado: 'pede' });
+  await certo('motivo · agora não', PR, DECIDIR, decidir('agora_nao'));
+  expect((await certo('tela · depois do agora não', PR, TELA, comLimite(''))).motivos[0].estado).toBe('quieto');
+  await banco.q(`delete from avaliacao_motivo_decisao where tenant_id = $1`, [banco.T]);
+  await certo('motivo · o recado vai', PR, DECIDIR, decidir('avisada'));
+  expect((await certo('tela · depois do recado', PR, TELA, comLimite(''))).motivos[0].estado).toBe('olhando');
+  await recusa('recusa · o motivo mudou', 'MOTIVO_MUDOU', PR, DECIDIR, decidir('agora_nao'));
 }
 
 // ─── 2. os casos à parte ──────────────────────────────────────────────────

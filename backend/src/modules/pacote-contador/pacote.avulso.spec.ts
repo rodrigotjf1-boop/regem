@@ -9,8 +9,8 @@ const em = (dia: string, hora: string): Date => new Date(`${dia}T${hora}:00-03:0
 describe('quem recebe o papel', () => {
   it('quem cuida daquele lado ou de tudo; o papel que este código não conhece não vai a ninguém', () => {
     expect((['folha', 'tudo', 'fiscal'] as const).map((cuida) => cuidaDoPapel(cuida, 'acidente'))).toEqual([true, true, false]);
-    for (const que of ['', 'contrato', 'toString', 'constructor']) expect([que, cuidaDoPapel('tudo', que)]).toEqual([que, false]);
-    expect(PAPEIS).toEqual({ acidente: { lado: 'folha' }, fiscalizacao_trabalho: { lado: 'folha' }, fiscalizacao: { lado: 'fiscal' } });
+    for (const que of ['', 'exame', 'toString', 'constructor']) expect([que, cuidaDoPapel('tudo', que)]).toEqual([que, false]);
+    expect(PAPEIS).toEqual({ acidente: { lado: 'folha' }, fiscalizacao_trabalho: { lado: 'folha' }, fiscalizacao: { lado: 'fiscal' }, contrato: { lado: 'fiscal' } });
     expect((['folha', 'tudo', 'fiscal'] as const).map((cuida) => [cuidaDoPapel(cuida, 'fiscalizacao_trabalho'), cuidaDoPapel(cuida, 'fiscalizacao')])).toEqual([[true, false], [true, true], [false, true]]);
   });
 

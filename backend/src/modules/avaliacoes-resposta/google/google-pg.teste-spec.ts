@@ -60,7 +60,7 @@ export function provaDoGoogle(banco: BancoDasAvaliacoes): void {
           const antes = process.env[tirar];
           delete process.env[tirar];
           const t = await banco.avaliacoes().tela(quem.presidente, null);
-          expect([t.leituras.google, t.total]).toEqual([{ situacao: 'esperando', lojas: [] }, 1]);
+          expect([t.leituras.google, t.total]).toEqual([{ situacao: 'esperando', lojas: [], parada: false }, 1]);
           await recusaDe(ligacao.ligar(quem.presidente, banco.centro.id), 'GOOGLE_ESPERANDO');
           process.env[tirar] = antes;
         }
@@ -96,6 +96,7 @@ export function provaDoGoogle(banco: BancoDasAvaliacoes): void {
             { lojaId: banco.centro.id, loja: 'Loja Centro', situacao: 'ligada', perfil: 'Bar do Teste, Centro', falha: null, lida: null },
             { lojaId: banco.norte.id, loja: 'Loja Norte', situacao: 'desligado', perfil: null, falha: null, lida: null },
           ],
+          parada: false,
         });
         const trilha = await banco.trilha('avaliacao_google_ligado', quem.presidente);
         expect(JSON.stringify([v, t, trilha])).not.toMatch(/v1:|renovacao|acesso-de/);

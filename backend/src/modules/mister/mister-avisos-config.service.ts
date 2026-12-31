@@ -15,7 +15,9 @@ import { ehAvisoDaFiscalizacao } from './mister-avisos-fiscalizacao';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { ehAvisoDaAgenda } from './mister-avisos-agenda';
 import { caixa90DiasLigado } from '../../common/caixa-90-dias';
+import { contratosDaLojaLigado } from '../../common/contratos-da-loja';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
+import { ehAvisoDoContrato } from './mister-avisos-contratos';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
@@ -35,6 +37,8 @@ import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import { ehAvisoDasTaxas } from './mister-avisos-taxas';
 import { lojasNosAplicativosLigado } from '../../common/lojas-nos-aplicativos';
 import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
+import { avaliacoesComResposta } from '../../common/avaliacoes-com-resposta';
+import { ehAvisoDaReputacao } from './mister-avisos-reputacao';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -152,6 +156,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDaAgenda(t.tipo) || agendaObrigacoesLigada()) &&
           // Caixa dos próximos dias (CX2): só com `CAIXA_90_DIAS` ligada.
           (!ehAvisoDoCaixa(t.tipo) || caixa90DiasLigado()) &&
+          // Contratos da loja (CX5): só com `CONTRATOS_DA_LOJA` ligada.
+          (!ehAvisoDoContrato(t.tipo) || contratosDaLojaLigado()) &&
           // Campanhas com teto (CV1): só com `CAMPANHAS_COM_TETO` ligada.
           (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
@@ -167,7 +173,9 @@ export class MisterAvisosConfigService {
           // As taxas, o vale e as contas de consumo (LP5): só com `LUCRO_DO_PRATO` ligada.
           (!ehAvisoDasTaxas(t.tipo) || lucroDoPratoLigado()) &&
           // Lojas nos aplicativos (AP5): só com `LOJAS_NOS_APLICATIVOS` ligada.
-          (!ehAvisoDosAplicativos(t.tipo) || lojasNosAplicativosLigado()),
+          (!ehAvisoDosAplicativos(t.tipo) || lojasNosAplicativosLigado()) &&
+          // Avaliações e quem teve problema (RC5): só com `AVALIACOES_COM_RESPOSTA` ligada.
+          (!ehAvisoDaReputacao(t.tipo) || avaliacoesComResposta()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

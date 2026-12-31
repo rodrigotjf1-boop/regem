@@ -25,6 +25,7 @@ import { useCancelamentosParaContestar } from '@/components/atendimento/limpo/us
 import { useComentariosDoInstagram } from '@/components/atendimento/limpo/use-comentarios-do-instagram';
 import { useConversasAgora } from '@/components/atendimento/limpo/use-conversas-agora';
 import { useFilaNaTela } from '@/components/atendimento/limpo/use-fila-na-tela';
+import { useQuemTeveProblema } from '@/components/atendimento/limpo/use-quem-teve-problema';
 import { useRascunhos } from '@/components/atendimento/limpo/use-rascunhos';
 
 // CENTRAL DE ATENDIMENTO: a fila de um lado, o caso do outro, e o resto em gavetas, menus e filtros (desenho do dono, 30/12/2026).
@@ -53,6 +54,7 @@ export default function AtendimentoPage() {
   const chatIfood = useChatDoIfood();
   const { comentarios, ler: lerComentarios, contar: contarComentarios } = useComentariosDoInstagram(gestao);
   const cancelamentos = useCancelamentosParaContestar();
+  const problemas = useQuemTeveProblema();
   const agoraMesmo = useConversasAgora(casos, ponte?.ligada === true);
   const tela = useFilaNaTela(fila, agoraMesmo.existe, agora);
   const aberto = useAberto(fila, tela, agoraMesmo);
@@ -112,6 +114,7 @@ export default function AtendimentoPage() {
               gestao,
               comentarios,
               cancelamentos,
+              problemas,
               chatIfood,
               ponte: passagem,
               aoAbrirComentarios: () => setJanela('comentarios'),

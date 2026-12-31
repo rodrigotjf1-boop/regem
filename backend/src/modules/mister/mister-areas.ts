@@ -83,6 +83,12 @@ const DO_AVISO: Record<string, Area> = {
   aplicativo_diferenca: 'Delivery e aplicativos',
   aplicativo_contestar: 'Delivery e aplicativos',
   bebida_pela_internet: 'Vendas e cardápio',
+  // Avaliações e quem teve problema (RC5).
+  avaliacao_nova: 'Reputação e clientes',
+  avaliacao_motivo: 'Reputação e clientes',
+  cliente_desculpa: 'Reputação e clientes',
+  desculpa_limite: 'Reputação e clientes',
+  avaliacao_semana: 'Reputação e clientes',
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',
@@ -131,6 +137,9 @@ const DO_AVISO: Record<string, Area> = {
   obrigacao_pedido: 'Contabilidade',
   obrigacao_caixa: 'Financeiro',
   caixa_dias: 'Financeiro',
+  // Contratos da loja (CX5): o do gerente fica com os papéis da loja, que ele vê.
+  aluguel_prazo: 'Jurídico',
+  contrato_data: 'Licenças e vistorias',
   campanhas_teto: 'Marketing',
   obrigacao_decimo: 'Financeiro',
   // Certidões e caixas do governo (G3): a caixa da Justiça e o Diário são do jurídico; o resto, da contabilidade.
@@ -202,6 +211,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   nao_conheco_nota: 'Fiscal',
   aceitar_diferenca: 'Financeiro',
   fechar_conciliacao: 'Financeiro',
+  anotar_retirada: 'Financeiro',
   caixa_olhada: 'Contabilidade',
   guardar_lista_do_bc: 'Contabilidade',
   guardar_certidao: 'Contabilidade',
@@ -229,6 +239,11 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   aplicativo_arrumar: 'Delivery e aplicativos',
   aplicativo_acertar: 'Delivery e aplicativos',
   cancelamento_anotar: 'Delivery e aplicativos',
+  // As avaliações e quem teve problema (RC5).
+  resposta_publicar: 'Reputação e clientes',
+  desculpa_com_brinde: 'Reputação e clientes',
+  desculpa_sem_brinde: 'Reputação e clientes',
+  motivo_decidir: 'Reputação e clientes',
   // Saúde e segurança do trabalho (SS4).
   acidente_abrir: 'Pessoas',
   acidente_anotar: 'Pessoas',
@@ -240,6 +255,8 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   papel_do_fiscal_tarefa: 'Licenças e vistorias',
   papel_do_fiscal_feito: 'Licenças e vistorias',
   papel_do_fiscal_pergunta: 'Licenças e vistorias',
+  // Contratos da loja (CX5): moram em Vencimentos, ao lado dos papéis.
+  mandar_recado_do_contrato: 'Licenças e vistorias',
   // A mensagem à clínica, que a pessoa confere antes de mandar.
   marcar_exame_na_clinica: 'Pessoas',
   // Compras (F5): a mensagem que a pessoa confere antes de mandar.

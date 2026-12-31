@@ -15,6 +15,8 @@ export const PAPEIS = {
   acidente: { lado: 'folha' },
   /** A pasta para responder a um fiscal: a do trabalho é de quem cuida da folha; as outras, da parte fiscal. */
   fiscalizacao_trabalho: { lado: 'folha' }, fiscalizacao: { lado: 'fiscal' },
+  /** A pasta de um contrato da loja (mig 660). Vai só ao advogado da empresa. */
+  contrato: { lado: 'fiscal' },
 } as const satisfies Record<string, { lado: Lado }>;
 export type QuePapel = keyof typeof PAPEIS;
 /** O papel que este código não conhece não vai a ninguém. */

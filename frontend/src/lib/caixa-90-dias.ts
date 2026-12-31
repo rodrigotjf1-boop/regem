@@ -130,6 +130,17 @@ export interface ApoioDoCaixa {
   /** Nulo: "Perguntar o que é cada retirada" está desligado. */
   socios: SociosDoCaixa | null;
 }
+/** O que a conta disse e o que o extrato mostrou depois. Sem `disse`, nenhum dia guardado apareceu no extrato ainda. */
+export interface ProvaDoCaixa {
+  completas: number;
+  acertaramODia: number;
+  faixa: FaixaDoCaixa | null;
+  disse: { quando: string; centavos: number } | null;
+  mostrou: { quando: string; centavos: number } | null;
+  erroMedioCentavos: number | null;
+  placar: string | null;
+  dica: string;
+}
 /** O sócio que não tem cadastro no Regem: vale o nome escrito. */
 export const OUTRO_SOCIO = 'outro';
 export const LETRAS_DO_SOCIO = 80;

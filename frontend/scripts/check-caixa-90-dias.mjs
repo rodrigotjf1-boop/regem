@@ -58,7 +58,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     const regras = join(porta, 'caixa.regras.ts');
     const uniao = (nome) => palavras(daTela, daTela.get(nome));
     assert.deepEqual(uniao('ChaveDaSaida'), ordenada(listaDe(join(porta, 'e-se.ts'), 'CHAVES_DO_ESE')), 'as saídas');
-    assert.deepEqual(uniao('OQueERetirada'), ordenada(listaDe(join(porta, 'socios.ts'), 'O_QUE_E_A_RETIRADA')), 'o que é a retirada');
+    assert.deepEqual(uniao('OQueERetirada'), ordenada(listaDe(join(porta, 'listas-da-conversa.ts'), 'O_QUE_E_A_RETIRADA')), 'o que é a retirada');
     const situacoes = palavras(tiposDe(regras), tiposDe(regras).get('SituacaoDaSemana'));
     assert.deepEqual([uniao('SituacaoDaSemana'), ordenada(Object.keys(c.SITUACAO_DA_SEMANA))], [situacoes, situacoes], 'as situações da semana');
     assert.deepEqual(ordenada([...c.AJUSTES_DO_CAIXA, 'versao']), ordenada(Object.keys(campos('AjustesDoCaixaDto'))), 'os ajustes da porta');
@@ -69,13 +69,13 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   });
 
   await caso('cada resposta gravada do serviço cabe inteira no tipo que a tela lê', () => {
-    const DO_TIPO = [[/^caixa( ·|$)/, 'RespostaDoCaixa'], [/^apoio( ·|$)/, 'ApoioDoCaixa'], [/^dinheiro( ·|$)/, 'CustoDoDinheiro'], [/^ajustes( · salvos)?$/, 'AjustesDoCaixa']];
+    const DO_TIPO = [[/^caixa( ·|$)/, 'RespostaDoCaixa'], [/^apoio( ·|$)/, 'ApoioDoCaixa'], [/^dinheiro( ·|$)/, 'CustoDoDinheiro'], [/^ajustes( · salvos)?$/, 'AjustesDoCaixa'], [/^previsao( ·|$)/, 'ProvaDoCaixa']];
     const comparadas = Object.keys(R).filter((nome) => {
       const [, tipo] = DO_TIPO.find(([qual]) => qual.test(nome)) ?? [];
       if (tipo) assert.deepEqual(comparar(R[nome], tipo, nome).slice(0, 5), [], `${nome}: a resposta do servidor e o tipo ${tipo}`);
       return !!tipo;
     });
-    assert.ok(comparadas.length >= 18, `achei as respostas (${comparadas.length})`);
+    assert.ok(comparadas.length >= 21, `achei as respostas (${comparadas.length})`);
     // O comparador reprova o que falta, o que sobra e o que veio de outro jeito.
     const { faltam: _f, ...semFaltam } = R.caixa;
     assert.match(comparar(semFaltam, 'Caixa90Dias', 'x')[0], /x\.faltam: a tela lê, e o servidor não manda/);
@@ -149,6 +149,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
       [() => apiCaixa.ler('compra-1'), 'GET /caixa-90-dias', 'VerCaixaDto', ['se']],
       [() => apiCaixa.apoio(), 'GET /caixa-90-dias/apoio'],
       [() => apiCaixa.credito(), 'GET /caixa-90-dias/credito'],
+      [() => apiCaixa.previsao(), 'GET /caixa-90-dias/previsao'],
       [() => apiCaixa.ajustes(), 'GET /caixa-90-dias/ajustes'],
       [() => apiCaixa.mudarAjustes(c.corpoDosAjustes(1, c.valoresDosAjustes(R.ajustes), c.AJUSTES_DO_CAIXA)), 'PUT /caixa-90-dias/ajustes', 'AjustesDoCaixaDto', [...c.AJUSTES_DO_CAIXA]],
       [() => apiCaixa.dizerSaldo({ id: 'u1', centavos: -100 }), 'POST /caixa-90-dias/saldo', 'SaldoDto'],
@@ -174,9 +175,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
       assert.deepEqual(ordenada(mandados), ordenada([...Object.keys(daPorta).filter((k) => daPorta[k]), ...opcionais]), `${rota}: os campos que vão e os da porta`);
       for (const k of opcionais) assert.equal(daPorta[k], false, `${rota}: ${k} é opcional`);
     }
-    // A prova da previsão contra o que o extrato mostrou é lida por quem confere a conta, e não por esta tela.
-    const semTela = ['GET /caixa-90-dias/previsao'];
-    assert.deepEqual(ordenada([...new Set(CASOS.map(([, rota]) => rota)), ...semTela]), ordenada(rotas), 'as rotas da porta e as desta tabela');
+    assert.deepEqual(ordenada([...new Set(CASOS.map(([, rota]) => rota))]), ordenada(rotas), 'as rotas da porta e as desta tabela');
     const conferidas = CASOS.map(([chamar]) => String(chamar)).join('\n');
     assert.deepEqual(Object.keys(apiCaixa).filter((f) => !conferidas.includes(`apiCaixa.${f}(`)), [], 'as chamadas que ninguém conferiu');
 
@@ -236,6 +235,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     const ONDE = {
       'Mister › Avisos e relatórios': () => /label: 'Mister'/.test(menu) && pagina('app', 'mister', 'page.tsx').includes('Avisos e relatórios'),
       'Vencimentos › Caixas do governo': () => /label: 'Vencimentos'/.test(menu) && pagina('components', 'vencimentos', 'vencimentos-em-partes.tsx').includes("label: 'Caixas do governo'"),
+      'Vencimentos › Contratos': () => /label: 'Vencimentos'/.test(menu) && pagina('components', 'vencimentos', 'vencimentos-em-partes.tsx').includes("label: 'Contratos'"),
       'Financeiro › Contas a pagar': () => /href: '\/financeiro', label: 'Contas a pagar'/.test(menu),
       'Cadastros › Fornecedores': () => pagina('components', 'cadastros', 'build-secoes.ts').includes("titulo: 'Fornecedores'"),
       'Formas de pagamento › Taxas do mês': () => /label: 'Formas de pagamento'/.test(menu) && pagina('components', 'conciliacao', 'abas-das-formas.tsx').includes("label: 'Taxas do mês'"),

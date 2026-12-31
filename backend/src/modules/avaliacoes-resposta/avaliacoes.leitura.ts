@@ -36,10 +36,13 @@ export interface Lida extends Avaliacao {
   envioMotivo: string | null;
   envioEm: number | null;
   dispensadaPor: DispensadaPor | null;
+  dispensadaEm: number | null;
   proposta: string | null;
   /** Quantas vezes já se tentou escrever a proposta. */
   tentativas: number;
   casoId: string | null;
+  /** Quando a Central fechou o caso dela. */
+  casoFechadoEm: number | null;
   cliente: string | null;
 }
 
@@ -73,15 +76,15 @@ export async function lerAvaliacoes(ex: Executor, o: OQueLer): Promise<Lida[]> {
     select a.id::text as id, a.lugar, a.unidade_id::text as loja, a.nota::float8 as nota, a.texto, ${horaDoPasso('a.avaliada_em')} as em, a.pedido_id::text as "pedidoId",
            a.pedido_numero as pedido, a.externo_id as "externoId", a.no_lugar as "noLugar", a.resposta, ${horaDoPasso('a.respondida_em')} as "respondidaEm",
            a.respondida_por_nome as "respondidaPor", a.envio_situacao as envio, a.envio_pedido::text as "envioPedido", a.envio_texto as "envioTexto", a.envio_motivo as "envioMotivo",
-           ${horaDoPasso('a.envio_em')} as "envioEm", a.dispensada_motivo as "dispensadaPor", a.proposta, a.proposta_tentativas as tentativas, a.versao,
-           c.id::text as "casoId", c.status as "casoStatus", c.decisao as "casoDecisao", c.detalhe -> 'resposta' as "daCentral", ${PASSOS}
+           ${horaDoPasso('a.envio_em')} as "envioEm", a.dispensada_motivo as "dispensadaPor", ${horaDoPasso('a.dispensada_em')} as "dispensadaEm", a.proposta, a.proposta_tentativas as tentativas, a.versao,
+           c.id::text as "casoId", c.status as "casoStatus", ${horaDoPasso('c.resolvido_em')} as "casoFechadoEm", c.decisao as "casoDecisao", c.detalhe -> 'resposta' as "daCentral", ${PASSOS}
       from avaliacao_externa a ${O_PEDIDO}
       left join atendimento_chamado c on c.tenant_id = a.tenant_id and a.lugar = 'ifood' and c.canal = 'ifood' and c.externo_id = 'avaliacao:' || a.externo_id
      where a.tenant_id = ${tenantId}::uuid and a.avaliada_em >= ${desde(DIAS_DA_TELA)} and ${daLoja} ${doId}
        and (a.lugar <> 'google' or a.avaliada_em >= ${desde(DIAS_DE_GUARDA_DO_GOOGLE)})`));
   const doCardapio = o.id && deFora.length ? [] : linhas(await ex.execute(sql`
     select a.id::text as id, 'regem' as lugar, a.unidade_id::text as loja, a.nota::float8 as nota, a.comentario as texto, a.pesou, ${horaDoPasso('a.criado_em')} as em,
-           a.pedido_id::text as "pedidoId", coalesce(p.display_id, p.numero::text) as pedido, c.id::text as "casoId", c.status as "casoStatus", ${PASSOS}
+           a.pedido_id::text as "pedidoId", coalesce(p.display_id, p.numero::text) as pedido, c.id::text as "casoId", c.status as "casoStatus", ${horaDoPasso('c.resolvido_em')} as "casoFechadoEm", ${PASSOS}
       from pedido_avaliacao a ${O_PEDIDO}
       left join atendimento_chamado c on c.id = a.chamado_id and c.tenant_id = a.tenant_id
      where a.tenant_id = ${tenantId}::uuid and a.criado_em >= ${desde(DIAS_DA_TELA)} and ${daLoja} ${doId}`));
@@ -117,7 +120,8 @@ function montar(x: any, loja: Loja | null, agora: number): Lida {
     ...a, fuso, emMs: x.em, sit, por, prazo: sit === 'responder' ? prazoDe(a) : '', pesou, passos, versao: Number(x.versao ?? 0), externoId: x.externoId ?? null,
     resposta: x.resposta ?? daCentral?.texto ?? null, respondidaEm: x.respondidaEm ?? (Number.isFinite(naCentral) ? naCentral : null), respondidaPor: x.respondidaPor ?? daCentral?.por ?? null,
     envio: x.envio ?? null, envioPedido: x.envioPedido ?? null, envioTexto: x.envioTexto ?? null, envioMotivo: x.envioMotivo ?? null, envioEm: x.envioEm ?? null,
-    dispensadaPor: x.dispensadaPor ?? null, proposta: x.proposta ?? null, tentativas: Number(x.tentativas ?? 0), casoId: x.casoId ?? null, cliente: x.cliente ?? null,
+    dispensadaPor: x.dispensadaPor ?? null, dispensadaEm: x.dispensadaEm ?? null, proposta: x.proposta ?? null, tentativas: Number(x.tentativas ?? 0), casoId: x.casoId ?? null,
+    casoFechadoEm: casoFechado ? (x.casoFechadoEm ?? null) : null, cliente: x.cliente ?? null,
   };
 }
 

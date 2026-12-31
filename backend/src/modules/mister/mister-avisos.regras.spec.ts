@@ -157,6 +157,12 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'aplicativo_diferenca',
       'aplicativo_contestar',
       'bebida_pela_internet',
+      // Avaliações e quem teve problema, RC5 (31/12): ligados e comuns; a tela só os mostra com `AVALIACOES_COM_RESPOSTA`.
+      'avaliacao_nova',
+      'avaliacao_motivo',
+      'cliente_desculpa',
+      'desculpa_limite',
+      'avaliacao_semana',
       // AG5 (20/12): a rotina da loja que saiu do normal, ao presidente, DESLIGADOS.
       'venda_abaixo',
       'caixa_repete',
@@ -221,6 +227,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'obrigacao_pedido',
       // Caixa dos próximos dias, CX2 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAIXA_90_DIAS`.
       'caixa_dias',
+      // Contratos da loja, CX5 (31/12): nenhum é obrigatório; a tela só os mostra com `CONTRATOS_DA_LOJA`.
+      'aluguel_prazo',
+      'contrato_data',
       // Campanhas com teto, CV1 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAMPANHAS_COM_TETO`.
       'campanhas_teto',
       // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.
@@ -526,6 +535,22 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     for (const [tipo, padrao, aceitos] of [
       ['aplicativo_loja_fechada', ['presidente', 'gerente'], ['presidente', 'gerente']], ['aplicativo_produto', ['gerente'], ['presidente', 'gerente']], ['aplicativo_diferenca', ['presidente'], ['presidente']],
       ['aplicativo_contestar', ['presidente'], ['presidente', 'gerente']], ['bebida_pela_internet', ['presidente'], ['presidente']],
+    ] as const) {
+      const regra = { ligado: true, destinos: [...padrao], escalaMin: null, escalaPara: [], parametro: null };
+      const salva = (x: Record<string, unknown> = {}) => conferirRegras({ regras: [{ tipo, ...regra, ...x }] }) as any;
+      const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo)!;
+      const recusa = `"${t.titulo}" vai só pelo WhatsApp do presidente${aceitos.length > 1 ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".`;
+      expect([t.padrao.ligado, t.padrao.destinos, destinosAceitos(tipo), ehAvisoObrigatorio(tipo)]).toEqual([true, padrao, aceitos, false]);
+      expect(salva()).toEqual([{ tipo, regra }]);
+      expect(salva({ ligado: false, destinos: [] })).not.toHaveProperty('erro');
+      expect(salva({ destinos: ['gerente'] }).erro).toBe(aceitos.length > 1 ? undefined : recusa);
+      for (const x of [{ destinos: ['presidente', 'tela'] }, { destinos: ['kds'] }, { escalaMin: 15, escalaPara: ['presidente'] }]) expect(salva(x).erro).toBe(recusa);
+    }
+  });
+  it('os das avaliações e de quem teve problema vão só pelo WhatsApp, sem "se ninguém resolver": o limite e a semana, só ao presidente. Os cinco se desligam', () => {
+    for (const [tipo, padrao, aceitos] of [
+      ['avaliacao_nova', ['gerente'], ['presidente', 'gerente']], ['avaliacao_motivo', ['presidente', 'gerente'], ['presidente', 'gerente']], ['cliente_desculpa', ['gerente'], ['presidente', 'gerente']],
+      ['desculpa_limite', ['presidente'], ['presidente']], ['avaliacao_semana', ['presidente'], ['presidente']],
     ] as const) {
       const regra = { ligado: true, destinos: [...padrao], escalaMin: null, escalaPara: [], parametro: null };
       const salva = (x: Record<string, unknown> = {}) => conferirRegras({ regras: [{ tipo, ...regra, ...x }] }) as any;

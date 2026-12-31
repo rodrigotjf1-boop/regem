@@ -1,13 +1,15 @@
-import { AtSign, ChartColumn, FlaskConical, Info, MessageCircle, MessagesSquare, ReceiptText, Route } from 'lucide-react';
+import { AtSign, ChartColumn, FlaskConical, HeartHandshake, Info, MessageCircle, MessagesSquare, ReceiptText, Route } from 'lucide-react';
 import type { ChatOficialDoIfood } from '@/components/atendimento/chat-do-ifood';
 import type { ItemDoMenu } from './menu';
 import type { CancelamentosNoMenu } from './use-cancelamentos-para-contestar';
+import type { ProblemasNoMenu } from './use-quem-teve-problema';
 
 /** Os itens do "⋮ Mais", na ordem. Um item novo entra na lista com a contagem (`contagem`, e `alerta` se espera a pessoa). */
 export function itensDoMais({
   gestao,
   comentarios,
   cancelamentos,
+  problemas,
   chatIfood,
   ponte,
   aoAbrirComentarios,
@@ -20,6 +22,7 @@ export function itensDoMais({
   /** `null` = sem o Instagram conectado, ou ainda não li: o item não aparece. */
   comentarios: { semResposta: number } | 'reconectar' | null;
   cancelamentos: CancelamentosNoMenu | null;
+  problemas: ProblemasNoMenu | null;
   chatIfood: ChatOficialDoIfood;
   ponte: { marca: string; texto: string } | null;
   aoAbrirComentarios: () => void;
@@ -54,6 +57,20 @@ export function itensDoMais({
       alerta: !naoLeu && pedem > 0,
       marcas: naoLeu || pedem > 0 ? { 'data-conta-cancelamentos': naoLeu ? '!' : String(pedem) } : undefined,
       href: '/atendimento/cancelamentos',
+    });
+  }
+  if (problemas) {
+    const { esperam, naoLeu } = problemas;
+    const situacao = naoLeu ? 'não consegui ler agora' : esperam === 0 ? '' : esperam === 1 ? '1 pessoa espera a loja' : `${esperam} pessoas esperam a loja`;
+    itens.push({
+      chave: 'problemas',
+      rotulo: 'Quem teve problema',
+      leitura: situacao ? `Quem teve problema: ${situacao}` : undefined,
+      icone: <HeartHandshake />,
+      contagem: naoLeu ? '!' : esperam || null,
+      alerta: !naoLeu && esperam > 0,
+      marcas: naoLeu || esperam > 0 ? { 'data-conta-problemas': naoLeu ? '!' : String(esperam) } : undefined,
+      href: '/atendimento/problemas',
     });
   }
   if (gestao) {

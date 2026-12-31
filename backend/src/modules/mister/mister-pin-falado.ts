@@ -105,6 +105,8 @@ export const TEXTOS_DO_PIN_FALADO = {
   autorizadoO: (oQue: string) => `PIN conferido: ${oQue}. Fazendo agora…`,
   /** MIS-D-04: o teto de PIN errado da pessoa no dia (página e voz somados). */
   travadoNoDia: `Foram ${PIN_ERRADOS_NO_DIA} PIN errados nas últimas 24 horas: pelo Mister o PIN fica travado até amanhã, e nada foi feito. Faça pela tela do Regem.`,
+  /** RC5: o que fica público com o nome da loja se lê inteiro, na página, antes do PIN. */
+  soNaPagina: 'Isto fica público com o nome da loja: o PIN falado não vale aqui. Abra o link, leia o texto e digite o PIN lá. Nada foi feito.',
   /** A linha a mais no link do PIN para quem ligou o PIN falado. */
   noLink: 'Ou mande um áudio seu falando o PIN (não vale áudio encaminhado).',
 } as const;

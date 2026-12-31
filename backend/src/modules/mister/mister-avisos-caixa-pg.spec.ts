@@ -13,6 +13,7 @@ import type { QuemFalaDoCaixa } from './mister-avisos-caixa';
 import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
+import { provaDoCaixaNaConversa } from './mister-previsao-do-caixa-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -213,4 +214,6 @@ interface Dita { para: string; texto: string }
     expect((await gravados(e.t)).filter((a) => a.situacao === 'aberto')).toEqual([]);
     expect(semSorteio(JSON.stringify(await gravados(e.t)))).not.toMatch(/gerente|Gerson/);
   });
+
+  provaDoCaixaNaConversa(caixa);
 });

@@ -162,14 +162,19 @@ import { botoesDasTaxas, ehAvisoDasTaxas, saiuDosAvisos, taxasPelaConexao, taxas
 import { situacoesDasTaxasNaVolta } from './mister-avisos-taxas.leitura';
 import { aplicativoPodeIrA, aplicativosPelaConexao, botoesDosAplicativos, ehAvisoDosAplicativos, saiuDosAplicativos, TIPOS_DOS_APLICATIVOS } from './mister-avisos-aplicativos';
 import { MisterAplicativosAvisosService } from './mister-aplicativos-avisos.service';
+import { botoesDaReputacao, ehAvisoDaReputacao, reputacaoPelaConexao, reputacaoPodeIrA, saiuDaReputacao, TIPOS_DA_REPUTACAO } from './mister-avisos-reputacao';
+import { MisterReputacaoAvisosService } from './mister-reputacao-avisos.service';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
 import { CaixaParaAvisarService } from '../caixa-90-dias/caixa-para-avisar.service';
+import { ContratosParaAvisarService } from '../contratos-da-loja/contratos-para-avisar.service';
 import { caixaPodeIrA, TIPOS_DO_CAIXA } from './mister-avisos-caixa';
 import { botoesDoCaso, ehAvisoDaCentral, TIPOS_DA_CENTRAL } from './mister-avisos-da-central';
 import { MisterCentralService } from './mister-central.service';
 import { situacoesDoCaixaNaVolta } from './mister-avisos-caixa.leitura';
+import { contratoPodeIrA, semOsDoContrato, TIPOS_DOS_CONTRATOS } from './mister-avisos-contratos';
+import { situacoesDosContratosNaVolta } from './mister-avisos-contratos.leitura';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
 import { TEXTOS_DO_PAPEL } from './mister-leitor';
@@ -327,6 +332,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DAS_TAXAS,
   // Lojas nos aplicativos (AP5): o que foi arrumado, o que é de propósito e o que saiu do prazo, também.
   ...TIPOS_DOS_APLICATIVOS,
+  // Avaliações e quem teve problema (RC5): quem respondeu já viu, e o prazo também acaba sem ninguém ter feito nada.
+  ...TIPOS_DA_REPUTACAO,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
   ...TIPOS_DA_AGENDA,
   // Caixa dos próximos dias (CX2): o aperto que some da previsão pode voltar com a venda de amanhã. Ninguém ouve que "se resolveu".
@@ -479,6 +486,10 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly dosAplicativos?: MisterAplicativosAvisosService,
     // Uma voz só (PV2c): os casos da Central de Atendimento. Sem ele, ou sem a empresa ligar, nada.
     @Optional() private readonly daCentral?: MisterCentralService,
+    // Contratos da loja (CX5): as datas, o certificado, o boleto do reajuste e o recado sem resposta. Sem ele, ou desligado, nada.
+    @Optional() private readonly dosContratos?: ContratosParaAvisarService,
+    // Avaliações e quem teve problema (RC5): a resposta que falta, o motivo que se repete, a desculpa, o limite e a semana. Sem ele, ou desligado, nada.
+    @Optional() private readonly daReputacao?: MisterReputacaoAvisosService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -683,6 +694,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
     // Caixa dos próximos dias (CX2): o saldo do banco é só do presidente, com o nível de agora.
     if (!caixaPodeIrA(a, v!.nivel)) return false;
+    // Contratos da loja (CX5): o aluguel, o seguro e o que tem valor, também; o resto, o gerente da loja lê.
+    if (!contratoPodeIrA(a, v!.nivel)) return false;
     // Campanhas com teto (CV1): o teto, também.
     if (!campanhasPodeIrA(a, v!.nivel)) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
@@ -700,7 +713,10 @@ export class MisterAvisosService implements OnModuleInit {
     // Lojas nos aplicativos (AP5): a loja, o nível e a permissão da tela de cada assunto, com o perfil de agora. O que já foi arrumado é como o que fechou.
     const doAplicativo = ehAvisoDosAplicativos(a.tipo);
     if (doAplicativo && !aplicativoPodeIrA(a, { ...v!, ...(await this.perfilDeAgora(a.tenantId, v!.colaboradorId)) })) return false;
-    if (doAplicativo && a.situacao === 'aberto' && !(await this.aindaPede(a))) a.situacao = 'resolvido';
+    // Avaliações e quem teve problema (RC5): também, e o que já foi respondido é como o que fechou.
+    const deReputacao = ehAvisoDaReputacao(a.tipo);
+    if (deReputacao && !reputacaoPodeIrA(a, { ...v!, ...(await this.perfilDeAgora(a.tenantId, v!.colaboradorId)) })) return false;
+    if ((doAplicativo || deReputacao) && a.situacao === 'aberto' && !(await this.aindaPede(a))) a.situacao = 'resolvido';
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Certidões e caixas do governo (G3), também.
@@ -720,7 +736,7 @@ export class MisterAvisosService implements OnModuleInit {
         : TEXTOS_DO_AVISO_DAS_COMPRAS.fechou(a)
       : // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
       a.situacao === 'aberto' || a.tipo === 'consumo_fora_do_normal'
-        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: vePrecos || ((ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo) || doAplicativo) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId)))) })
+        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: vePrecos || ((ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo) || doAplicativo || deReputacao) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId)))) })
         : ehAvisoDaFiscalizacao(a.tipo)
           ? fechouNaFiscalizacao(a)
         : a.tipo === 'papel_mandado'
@@ -739,6 +755,8 @@ export class MisterAvisosService implements OnModuleInit {
               ? saiuDosAvisos(a)
             : doAplicativo
               ? saiuDosAplicativos(a.dados)
+            : deReputacao
+              ? saiuDaReputacao(a.dados)
             : ehAvisoDaSaude(a.tipo)
               ? saiuDaSaude(a)
               : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
@@ -859,6 +877,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDasTaxas(a.tipo)) return botoesDasTaxas(a);
         // Lojas nos aplicativos (AP5): abrir, pausar, religar, o link do PIN, o passo a passo e a contestação. O toque confere tudo de novo.
         if (ehAvisoDosAplicativos(a.tipo)) return botoesDosAplicativos(a);
+        // Avaliações e quem teve problema (RC5): o link do PIN, mudar o texto, a desculpa, a ideia para a cozinha e a tela. O toque confere tudo de novo.
+        if (ehAvisoDaReputacao(a.tipo)) return botoesDaReputacao(a);
         // Saúde e segurança (SS4): pedir o horário à clínica, o texto a quem fez o programa, passar a tarefa da máquina e a tela.
         if (ehAvisoDaSaude(a.tipo)) return botoesDaSaude(a);
         // Conciliação (CN5): o texto para quem paga, "Reconheço", fechar o mês com o PIN e a tela.
@@ -1208,7 +1228,10 @@ export class MisterAvisosService implements OnModuleInit {
     );
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
-    fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    //      O aluguel e o seguro que já são um contrato com a data conferida falam por lá (CX5; protótipo `regem-caixa-e-contratos.html`, CX-11), e o
+    //      aviso do papel se cala. Só com `CONTRATOS_DA_LOJA` ligada; a leitura que falha não fecha o que está aberto.
+    const dosContratos = await situacoesDosContratosNaVolta(this.db, this.dosContratos, (t, tipo) => this.comOAvisoLigado(t, tipo), soEmpresas, agora);
+    fora.push(...dosContratos.situacoes, ...semOsDoContrato(await this.vencimentosNasSituacoes(so, agora), dosContratos.falam));
     // 18a) Quando o fiscal chega (QF1 e QF2; protótipo `regem-quando-o-fiscal-chega.html`): a visita aberta na loja, a decisão que não chegou e, sem o leitor, o papel que
     //      espera o presidente. Só com `FISCALIZACAO` ligada; o último dia seguro do papel é o aviso acima.
     fora.push(...(await situacoesDaFiscalizacao(this.db, so, agora)));
@@ -1274,21 +1297,28 @@ export class MisterAvisosService implements OnModuleInit {
     // 31) O teto das campanhas (CV1; protótipo `regem-campanhas-e-vagas.html`): as mensagens do mês chegaram a ele, e nada mais sai até o dia 1º.
     //     Só com `CAMPANHAS_COM_TETO` ligada e o teto escolhido; a leitura que falha não fecha o que está aberto.
     fora.push(...(await situacoesDasCampanhasNaVolta(this.db, soEmpresas, agora)));
+    // 32) As avaliações e quem teve problema (RC5; protótipo `regem-avaliacoes-e-clientes.html`): a avaliação que espera resposta, o motivo que se repete, a desculpa,
+    //     o limite dos brindes e a semana. Só com `AVALIACOES_COM_RESPOSTA` ligada; a leitura que falha não fecha o que está aberto.
+    if (this.daReputacao) fora.push(...(await this.daReputacao.situacoes(soEmpresas, agora)));
     return fora;
   }
 
-  /** Lojas nos aplicativos (AP5): o que este aviso diz ainda pede alguém agora? Os das outras frentes, sempre. */
+  /** Lojas nos aplicativos (AP5) e avaliações (RC5): o que este aviso diz ainda pede alguém agora? Os das outras frentes, sempre. */
   private async aindaPede(a: { tenantId: string; tipo: string; dados?: any }): Promise<boolean> {
     return (await this.queAindaPedem(a.tenantId, [{ ...a, aberto: true }])).length > 0;
   }
 
-  /** Destes avisos, os que ainda valem mostrar: sai o aberto das lojas nos aplicativos que alguém já arrumou e que a próxima volta fecha. */
+  /** Destes avisos, os que ainda valem mostrar: sai o aberto das lojas nos aplicativos ou das avaliações que alguém já resolveu e que a próxima volta fecha. */
   async queAindaPedem<A extends { tipo: string; aberto: boolean; dados?: any }>(tenantId: string, avisos: A[]): Promise<A[]> {
-    const confere = avisos.filter((a) => a.aberto && ehAvisoDosAplicativos(a.tipo));
-    if (!confere.length) return avisos;
-    const pedem = (await this.dosAplicativos?.aindaPedem(confere.map((a) => ({ tenantId, tipo: a.tipo, dados: a.dados })))) ?? [];
-    const sairam = new Set(confere.filter((_, i) => !pedem[i]));
-    return avisos.filter((a) => !sairam.has(a));
+    const sairam = new Set<A>();
+    const fontes = [[ehAvisoDosAplicativos, this.dosAplicativos], [ehAvisoDaReputacao, this.daReputacao]] as const;
+    for (const [eDela, fonte] of fontes) {
+      const confere = avisos.filter((a) => a.aberto && eDela(a.tipo));
+      if (!confere.length) continue;
+      const pedem = (await fonte?.aindaPedem(confere.map((a) => ({ tenantId, tipo: a.tipo, dados: a.dados })))) ?? [];
+      confere.forEach((a, i) => pedem[i] || sairam.add(a));
+    }
+    return sairam.size ? avisos.filter((a) => !sairam.has(a)) : avisos;
   }
 
   /** Destas empresas, as que deixam este aviso ligado. */
@@ -2631,7 +2661,7 @@ export class MisterAvisosService implements OnModuleInit {
 
   /** Entrega o aviso aos destinos de uma fase e grava a trilha. Devolve quantas entregas saíram. */
   private async entregar(a: AvisoAberto, destinos: Destino[], fase: Fase, agora: Date): Promise<number> {
-    // Lojas nos aplicativos (AP5): entre a leitura e a mensagem, alguém pode ter arrumado pela tela. Aí não há o que avisar, e a volta seguinte fecha.
+    // Lojas nos aplicativos (AP5) e avaliações (RC5): entre a leitura e a mensagem, alguém pode ter resolvido pela tela. Aí não há o que avisar, e a volta seguinte fecha.
     if (!(await this.aindaPede(a))) return 0;
     // Uma voz só (PV2c): quem manda é a Central, na hora dela e uma vez (`mister-central.service.ts`).
     if (ehAvisoDaCentral(a.tipo)) return 0;
@@ -2701,8 +2731,12 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DAS_TAXAS,
         // Lojas nos aplicativos (AP5): também — preço, foto e cancelamento têm a régua de cada tela.
         ...TIPOS_DOS_APLICATIVOS,
+        // Avaliações e quem teve problema (RC5): também — o que um cliente disse é de quem responde pela loja, e o limite, só do presidente.
+        ...TIPOS_DA_REPUTACAO,
         // Caixa dos próximos dias (CX2): também — o saldo do banco é só dele.
         ...TIPOS_DO_CAIXA,
+        // Contratos da loja (CX5): também — o aluguel e o seguro são só dele.
+        ...TIPOS_DOS_CONTRATOS,
         // Campanhas com teto (CV1): também — o teto é só dele.
         ...TIPOS_DAS_CAMPANHAS,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
@@ -2846,9 +2880,11 @@ export class MisterAvisosService implements OnModuleInit {
       pacotePodeIrA(a, l) &&
       taxasPodeIrA(a, l) &&
       aplicativoPodeIrA(a, l) &&
+      reputacaoPodeIrA(a, l) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       caixaPodeIrA(a, l.nivel) &&
+      contratoPodeIrA(a, l.nivel) &&
       campanhasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);
@@ -2860,8 +2896,8 @@ export class MisterAvisosService implements OnModuleInit {
       let jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && jaSabe(l));
       if (papel === 'gerente' && !quem.length && !jaViu) {
         const barrado = ehAvisoDoMarketing(a.tipo) && !gerenteVeOMarketing && ligados.some((l) => l.nivel === 'gerente' && daLoja(l));
-        // O que falta da loja (P5) não sobe: o presidente já lê o mesmo no aviso do pacote.
-        quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l) && pacotePodeIrA(a, l) && !jaSabe(l));
+        // O que falta da loja (P5) não sobe: o presidente já lê o mesmo no aviso do pacote. O recado dele à gerência (RC5) também não.
+        quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l) && pacotePodeIrA(a, l) && reputacaoPodeIrA(a, l) && !jaSabe(l));
         jaViu = !quem.length && ligados.some((l) => l.nivel === 'presidente' && jaSabe(l));
         motivo = barrado ? 'gerente_sem_o_marketing_foi_ao_presidente' : 'sem_gerente_ligado_foi_ao_presidente';
       }
@@ -2953,7 +2989,7 @@ export class MisterAvisosService implements OnModuleInit {
           ? saudePelaConexao(a, { texto: paraEsta, botoes: doAviso }, semJanela)
           : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela);
+          : reputacaoPelaConexao(a, aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

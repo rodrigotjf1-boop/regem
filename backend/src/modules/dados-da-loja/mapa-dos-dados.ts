@@ -127,6 +127,10 @@ const CLIENTE: LinhaDoMapa[] = [
       resposta: 'o que a loja publicou no lugar, sem o nome de ninguém',
       envio_texto: 'a resposta que a loja mandou, sem o nome de ninguém',
     }),
+  // O número da mensagem do WhatsApp leva o telefone dentro dele, e o erro do envio pode levar também.
+  semNome('avaliacoes', 'avaliacao_desculpa', { pedido: 'pedido_id', cadastro: 'cliente_id', chave: 'chave_telefone' }, {
+    cliente_id: 'null', chave_telefone: 'null', texto: 'null', wamid: 'null', falha: 'null',
+  }, 'Que a loja pediu desculpa e o que deu junto, sem a mensagem e sem dizer a quem.', { brinde_nome: 'o nome do prêmio ou do produto do cardápio' }),
   semNome('avaliacoes', 'avaliacao_pedida', { pedido: 'pedido_id', chave: 'chave_telefone' }, {
     chave_telefone: SEM_TELEFONE, motivo: `case when resultado <> 'falhou' then motivo end`,
   }, 'Quantas vezes a loja pediu uma nota.'),
@@ -270,7 +274,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'bebida_internet', 'campanha_pin',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'bebida_internet', 'campanha_pin', 'contrato_loja_pin',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'manutencao_config', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
@@ -320,6 +324,8 @@ const OUTROS: LinhaDoMapa[] = [
   ...fica('outros', 'A clínica que faz os exames da equipe.', 'sst_clinica'),
   ...fica('outros', 'O caixa da empresa, só do dono: o saldo que ele digitou, a compra que mudou de dia, a proposta do banco e o que é cada retirada dos sócios.',
     'caixa_dias_ajuste', 'caixa_dias_saldo', 'caixa_dias_data', 'caixa_dias_proposta', 'caixa_dias_retirada'),
+  ...fica('outros', 'O contrato da loja, com o dono do imóvel, a seguradora ou a operadora, o que se escreveu a ele e a pasta que foi ao advogado: é com isto que a loja prova o que combinou.',
+    'contrato_loja', 'contrato_loja_reajuste', 'contrato_loja_queda', 'contrato_loja_recado', 'contrato_loja_pasta', 'contrato_loja_evento', 'contrato_loja_ajuste'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];
@@ -335,7 +341,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
     'pedido_envio', 'pedido_aviso_vez', 'pedido_aviso_99', 'pedido_aviso_atraso', 'pedido_prazo', 'pedido_repetido_ok', 'pedido_externo_pagamento', 'comanda_pagamento',
     'impressao_edge_feito', 'lancamento_caixa', 'dados_pedido_evento', 'dados_codigo',
   ],
-  'o que a equipe fez no caso do cliente e com o prato, só com o código do passo e a hora': ['alimentos_caso_passo', 'alimentos_fora_de_venda'],
+  'o que a equipe fez no caso do cliente e com o prato, só com o código do passo e a hora': ['alimentos_caso_passo', 'alimentos_fora_de_venda', 'avaliacao_problema'],
   'a data e a conta tiradas de um papel da loja': ['vencimento_data', 'vencimento_consumo'],
   'o passo da agenda de impostos (data, valor e código) e o sim ou não da empresa sobre eles': ['obrigacao_evento', 'obrigacao_pergunta'],
   'a certidão da empresa e para que ela foi pedida: data, situação e código': ['certidao', 'certidao_dependencia'],
@@ -356,6 +362,8 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
     'dados_camera', 'alimentos_pia', 'salao_placa_foto',
   ],
   'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
+  // A porta recusa o nome, o telefone e o e-mail; do Google fica só o dia e o assunto, por uma lista fixa.
+  'a reclamação do mês: o dia, o lugar, o assunto e o que a loja fez, sem dizer de quem': ['avaliacao_reclamacao', 'avaliacao_registro', 'avaliacao_motivo_decisao'],
   'texto que a loja escreve para todos': [
     'vaga_pagina', 'campanha', 'campanha_proposta', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
     'atendente_conhecimento', 'atendente_teste_msg', 'pulso_boletim', 'pausa_canal', 'vencimento_regra', 'vencimento_evento', 'acordo_coletivo', 'prazo_pessoa_convencao',
@@ -397,6 +405,7 @@ export const SO_CODIGO: Readonly<Record<string, readonly string[]>> = {
   encomenda_recorrencia: ['tipo', 'forma_pagamento', 'dias', 'hora'],
   pedido_avaliacao: ['pesou', 'origem'],
   avaliacao_externa: ['lugar', 'externo_id', 'pedido_numero', 'no_lugar', 'envio_situacao', 'envio_motivo', 'dispensada_motivo'],
+  avaliacao_desculpa: ['situacao', 'compensacao', 'via'],
   avaliacao_pedida: ['resultado', 'link'],
   aplicativo_contestacao: ['motivo_dito'],
   atendimento_chamado: ['tipo', 'pedido_numero', 'prioridade', 'canal', 'externo_id'],

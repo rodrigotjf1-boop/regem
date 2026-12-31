@@ -168,6 +168,11 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     if (antesDoLucro === undefined) delete process.env.LUCRO_DO_PRATO;
     else process.env.LUCRO_DO_PRATO = antesDoLucro;
   });
+  const antesDasAvaliacoes = process.env.AVALIACOES_COM_RESPOSTA;
+  afterEach(() => {
+    if (antesDasAvaliacoes === undefined) delete process.env.AVALIACOES_COM_RESPOSTA;
+    else process.env.AVALIACOES_COM_RESPOSTA = antesDasAvaliacoes;
+  });
   const antesDaSaude = process.env.SAUDE_E_SEGURANCA;
   afterEach(() => {
     if (antesDaSaude === undefined) delete process.env.SAUDE_E_SEGURANCA;
@@ -177,6 +182,12 @@ describe('o link para abrir no Regem — nasce desligado', () => {
   afterEach(() => {
     if (antesDoFiscal === undefined) delete process.env.FISCALIZACAO;
     else process.env.FISCALIZACAO = antesDoFiscal;
+  });
+  const antesDoCaixa = [process.env.CONTRATOS_DA_LOJA, process.env.CAIXA_90_DIAS] as const;
+  afterEach(() => {
+    for (const [i, chave] of (['CONTRATOS_DA_LOJA', 'CAIXA_90_DIAS'] as const).entries())
+      if (antesDoCaixa[i] === undefined) delete process.env[chave];
+      else process.env[chave] = antesDoCaixa[i];
   });
   const antesDosPrazos = process.env.PRAZOS_DAS_PESSOAS;
   afterEach(() => {
@@ -249,11 +260,14 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.PACOTE_DO_CONTADOR = '1';
     process.env.LUCRO_DO_PRATO = '1';
     process.env.LOJAS_NOS_APLICATIVOS = '1';
+    process.env.AVALIACOES_COM_RESPOSTA = '1';
     process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';
     process.env.AGENDA_OBRIGACOES = '1';
     process.env.COMPRAS_PRONTAS = '1';
     process.env.SEGURANCA_DOS_ALIMENTOS = '1';
+    process.env.CONTRATOS_DA_LOJA = '1';
+    process.env.CAIXA_90_DIAS = '1';
     delete process.env.MISTER_LINKS;
     expect(linksNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('abrir_no_regem');

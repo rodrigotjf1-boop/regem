@@ -33,6 +33,28 @@
   `GET /atendimento/historico-da-loja`). O app 1.3.0 com a API de antes abre e atende igual; só o painel do pedido e o do histórico dizem que o servidor
   precisa ser atualizado.
 
+- **Quem teve problema, o registro do mês e as avaliações pela conversa com o Mister: as fases RC3, RC4 e RC5 das Avaliações com resposta (31/12;
+  mig 662, só nuvem) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `AVALIACOES_COM_RESPOSTA=1` no serviço
+  `regem-api` (a mesma chave das fases RC1 e RC2), e a loja não instala nada, nem `.zip` nem `.exe`.** O único arquivo do `.exe` que mudou é a
+  lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai junto no próximo, sem pressa.
+  **Antes do merge:** a mig 662 na nuvem. A conferência dela devolve 8 linhas, todas com `ok = true`.
+  **Quem teve problema** (Atendimento › Mais › "Quem teve problema"): quem pediu pelo cardápio e teve o atraso que o Regem viu, ou o erro que a equipe
+  confirmou, nos últimos 90 dias. A mensagem vem escrita, e a pessoa lê antes de mandar. Com um brinde junto, pede o PIN de aprovação de quem manda
+  (o presidente ou o gerente da loja); só a desculpa sai com um toque. O brinde é o cupom de um produto, com a validade, e só entra dentro do limite que o
+  presidente definiu (por problema, por cliente, por dia em cada loja e por mês): sem limite definido, sai só a desculpa, e a que não saiu não gasta
+  nada. Com a conversa fechada, a mensagem é paga: só vai depois do toque com o preço à vista, sem brinde, e com o texto que a Meta libera uma vez.
+  Quem reclamou de ter passado mal não entra: isso é com a equipe. Cliente do iFood e da 99 não recebe mensagem nem brinde, e quem pediu SAIR também não.
+  **Registro do mês** (Delivery › Avaliações › "Registro do mês"): o que foi reclamado neste mês e no anterior, em que lugar, o que a loja fez e em
+  quantos dias, sem o nome do cliente, com a lista em PDF. A que chegou pelo Reclame Aqui, pelo consumidor.gov.br, no balcão ou por telefone a equipe anota ali.
+  **Ajustes** (Mister › Avisos e relatórios › "Avaliações e clientes", só o presidente): o que ler, de que nota avisar, o tom da resposta, o limite,
+  quem manda a desculpa e o resumo de segunda. **No Mister:** as notas, o motivo que se repete, quem espera a desculpa, o limite e o registro, pela conversa;
+  a desculpa sem brinde sai por ali com um toque, a com brinde pede o PIN na página do Regem, e publicar a resposta de uma avaliação é só nessa página.
+  O gerente vê a loja dele e nunca vê valor em reais.
+  **Para começar:** (1) o presidente define o limite em Mister › Avisos e relatórios (a sugestão é R$ 15,00 por problema, 1 a cada 30 dias por cliente,
+  R$ 60,00 por dia em cada loja e R$ 400,00 por mês); (2) cada pessoa que dá brinde cria o PIN de aprovação em Mister › Pessoas; (3) para a mensagem
+  paga, pedir a liberação do texto à Meta, na gaveta de um cliente com a conversa fechada; (4) os avisos do Mister saem com `MISTER_AVISOS_LIGADOS=1`.
+  O "Mandar um prêmio de desculpas" que já existia no Atendimento passa a gastar o mesmo limite, quando ele existe.
+
 - **A ciência no pedido: o cliente fica sabendo que a loja guarda os pedidos dele (31/12) — depois do `.exe` 1.30.26; SÓ DA NUVEM: vale com o deploy
   do merge, para quem já tem `PERFIL_SO_COM_AVISO=1` e o módulo "Perfil do cliente" ligado; a loja não instala nada, nem `.zip` nem `.exe`.** O
   fechamento do cardápio mostra, logo acima do botão que envia, "Ao enviar, você fica ciente de que a loja guarda os seus pedidos…", com "Saiba mais".
@@ -40,6 +62,33 @@
   Delivery › Clientes passa a abrir com os pedidos antigos e os novos. Quem mandar PRIVACIDADE ou marcar "Não quero ser analisado" fica fora.
   O atendente explica o aviso a quem perguntar (instruções `.f107`: rodar a avaliação depois do deploy).
   A mig 665 (só nuvem) já está aplicada e ficou sem uso.
+
+- **Contratos da loja, recados e pasta do advogado, e o caixa pela conversa: as fases CX3, CX4 e CX5 do Caixa dos próximos dias (31/12; mig 660, só nuvem) — depois do `.exe`
+  1.30.26; SÓ DA NUVEM: vale com o deploy do merge, desligada até `CONTRATOS_DA_LOJA=1` no serviço `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No
+  servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as oito
+  tabelas novas (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 660 na nuvem. A conferência dela devolve 11 linhas, todas com `ok = true`.
+  Com ela ligada, Vencimentos ganha a parte **Contratos**: o aluguel, o seguro, a internet, a segurança, o que é emprestado, a marca e a proposta de exclusividade, cada um com a
+  data que ainda dá para decidir. O aluguel avisa com 18, 13 e 12 meses, porque depois disso o direito de renovar PODE ter passado: a tela diz para perguntar ao advogado, e nunca
+  dá parecer. O contrato que já estava guardado em Vencimentos aparece ali sozinho. A data que o Regem leu do papel só vale depois de a pessoa conferir, com o trecho ao lado; sem
+  data, o contrato aparece como "Falta um papel", nunca como "em dia". O gerente vê só a internet, os serviços e o que é emprestado da loja dele, sem valor nenhum.
+  **O boleto do aluguel** se confere contra o índice do contrato, que a pessoa digita com o mês e de onde tirou: o Regem não busca índice na internet nem usa outro no lugar.
+  **Os recados** (o boleto errado, o desconto das quedas da internet, a carta de saída, o certificado da segurança, a devolução do que é emprestado) saem pelo mesmo caminho das
+  Compras prontas, uma vez só, com "enviar" e o número, para o contato de Cadastros › Fornecedores; a carta de saída, a primeira mensagem a um contato e o contato que mudou pedem
+  também o PIN de aprovação. Sem contato, o texto se copia. No **caixa**, o recado
+  "Escrever ao fornecedor" também sai por ali, e o aluguel, o seguro e os serviços guardados entram na conta dos 90 dias, uma vez só, mesmo com a conta já lançada.
+  **A pasta do advogado** vai por um link com código, só com "enviar", a quantidade e o PIN, e o que falta aparece com o motivo. Exame, atestado e papel de sócio não entram.
+  **O caixa** ganha também o quadro "Esta conta tem acertado?" (este, com `CAIXA_90_DIAS=1`): o que a conta disse há 30 dias contra o que o extrato mostrou.
+  **No Mister:** dois avisos novos, ligados de fábrica e que dá para desligar em Mister › Avisos e relatórios: "Aluguel: o prazo da renovação" (só ao presidente) e "Contratos: a
+  data que chega" (ao presidente e, do que é dele, ao gerente da loja). Pela conversa, o presidente pergunta dos contratos, do caixa, do limite, de um empréstimo e das retiradas,
+  diz o que foi uma retirada com um toque e manda o recado de um contrato com "enviar" e o número. Ele não assina, não renova, não pega empréstimo e não paga.
+  **Para começar:** (1) guardar o aluguel e o seguro, e conferir as datas em "O que pede você"; (2) para o Regem mandar os recados, `COMPRAS_PRONTAS=1` e o e-mail ou o WhatsApp de
+  cada empresa em Cadastros › Fornecedores; (3) para a pasta ir pelo Regem, `PACOTE_DO_CONTADOR=1` e o advogado com e-mail E WhatsApp em Vencimentos › Caixas do governo › Ajustes;
+  sem isso, ela só se baixa; (4) o PIN de aprovação do presidente; (5) para o papel ser lido da foto, `LEITOR_DE_PAPEIS=1`; (6) no Console, depois do deploy, rodar a avaliação do
+  Mister (20 perguntas novas, c510 a c529). Cada área funciona sem a outra: sem `CAIXA_90_DIAS`, os contratos avisam do mesmo jeito; sem `CONTRATOS_DA_LOJA`, o caixa é o de antes.
+  **Com a chave desligada, nada muda.** Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo. O Mister passa a ler um pouco mais em cada conversa só com as chaves
+  ligadas (cerca de 8 mil letras com as duas).
+
 - **A retirada avisada, o botão da conversa no pedido, o perfil Execução em Delivery › WhatsApp e as sangrias no turno (31/12; sem migration) — depois
   do `.exe` 1.30.26; o atendente e as telas na nuvem valem com o deploy do merge; na loja com servidor, o cartão da Retirada, os botões e o turno
   pedem o `.zip`.** Só código de `backend/src` e telas: nada em `backend/edge/`, então o `.exe` não precisa mudar por isto.

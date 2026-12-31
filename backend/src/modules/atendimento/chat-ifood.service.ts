@@ -64,6 +64,15 @@ function ajusteDe(bruto: unknown): AjusteIfood {
   };
 }
 
+/** Grava SÓ a chave `atendimentoIfood`, mesclando no banco (V82): o token e o resto da config ficam. */
+export async function mesclarAjusteIfood(ex: Pick<DrizzleDB, 'execute'>, tenantId: string, parcial: Partial<AjusteIfood>): Promise<void> {
+  await ex.execute(sql`
+      update integracao
+         set config = coalesce(config, '{}'::jsonb)
+                      || jsonb_build_object('atendimentoIfood', coalesce(config -> 'atendimentoIfood', '{}'::jsonb) || ${JSON.stringify(parcial)}::jsonb)
+       where tenant_id = ${tenantId} and canal = 'ifood' and ativo`);
+}
+
 @Injectable()
 export class ChatIfoodService {
   private readonly logger = new Logger('ChatIfood');
@@ -86,17 +95,12 @@ export class ChatIfoodService {
     return { conectadoIfood: !!ig?.ativo, ajusteIfood: ig?.ativo ? ajusteDe(ig.config?.atendimentoIfood) : null, minutosDeNovo: MINUTOS_DE_NOVO };
   }
 
-  /** Grava SÓ a chave `atendimentoIfood`, mesclando no banco (V82): o token e o resto da config ficam. */
   async salvarAjustes(user: AuthUser, dto: unknown) {
     const parcial = lerAjusteIfood(dto);
     const antes = await this.ajustes(user.tenantId);
     if (!Object.keys(parcial).length) return antes;
     if (!antes.conectadoIfood) throw new BadRequestException('O iFood não está conectado nesta empresa.');
-    await this.db.execute(sql`
-      update integracao
-         set config = coalesce(config, '{}'::jsonb)
-                      || jsonb_build_object('atendimentoIfood', coalesce(config -> 'atendimentoIfood', '{}'::jsonb) || ${JSON.stringify(parcial)}::jsonb)
-       where tenant_id = ${user.tenantId} and canal = 'ifood' and ativo`);
+    await mesclarAjusteIfood(this.db, user.tenantId, parcial);
     const depois = await this.ajustes(user.tenantId);
     await this.auditoria?.registrar({
       tenantId: user.tenantId,

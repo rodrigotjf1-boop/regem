@@ -3,9 +3,10 @@ import { somarDias } from '../../common/data';
 import { LEITURA_VAZIA, type LeituraDoCaixa } from '../mister/mister-caixa-banco';
 import { BASE, HOJE, LOJA, SALDO } from './desenho.teste-spec';
 import { prever } from './e-se';
-import { compararComOExtrato, DIAS_DA_PROVA, saldosDeVerdade, type ExtratoDaConta } from './previsto-e-real';
+import { aProva, compararComOExtrato, DIAS_DA_PROVA, saldosDeVerdade, type ExtratoDaConta } from './previsto-e-real';
 import { pedacoQueFalta, saldoDeHoje, saldoServe, type SaldoDigitado } from './saldo-do-caixa';
 import { LUCRO_SEM_IMPOSTO_NO_MES, reservaDeDezembro, retiradasDoMes, type Retirada } from './socios';
+import { provaNaTela } from './tela-do-caixa';
 
 // DE ONDE SAI O SALDO, as retiradas dos sócios, a reserva e a prova da previsão. O extrato velho ou com um pedaço faltando não começa a conta.
 
@@ -170,5 +171,22 @@ describe('a prova: um mês de previsão contra o extrato', () => {
     expect([...duas.keys()].sort()).toEqual(todosOsDias(HOJE, '2027-02-03'));
     expect(duas.get(HOJE)).toBe(2 * 2_944_000);
     expect(saldosDeVerdade([], HOJE).size).toBe(0);
+  });
+  it('na tela: o que ela disse ao lado do que o extrato mostrou, sem chamar de acerto o que ainda não fechou', () => {
+    const naTela = (ate: string, mudou = {}, fotos = [foto]) => provaNaTela(aProva(fotos, saldosDeVerdade(aconteceu(ate, mudou), HOJE)));
+    const limpo = (t: string | undefined) => t?.replace(/\u00a0/g, ' ');
+    expect(naTela(fim)).toMatchObject({
+      completas: 1, acertaramODia: 1, erroMedioCentavos: 0, placar: null, disse: { quando: 'na terça, 09/02', centavos: -518_100 }, mostrou: { quando: 'na terça, 09/02', centavos: -518_100 },
+      faixa: { tom: 'ok', titulo: 'O menor saldo caiu no dia que eu disse.', texto: 'A conta de sexta, 29/01 já fechou os 30 dias.' },
+    });
+    const errou = naTela(fim, { '2027-02-09': 820_000, '2027-02-11': -820_000 });
+    expect(errou).toMatchObject({ acertaramODia: 0, mostrou: { quando: 'na sexta, 05/02', centavos: 221_400 }, faixa: { tom: 'atencao', titulo: 'O menor saldo caiu em outro dia, com 4 dias de diferença.' } });
+    expect(limpo(naTela('2027-02-03').faixa?.titulo)).toBe('O extrato já mostrou 6 dos 30 dias.');
+    expect(naTela('2027-02-03').faixa?.texto).toBe('A conta de sexta, 29/01 vai até sábado, 27/02. Até aqui, o dia do menor saldo é o que ela disse.');
+    // Duas que fecharam: uma acertou o dia, a outra não.
+    const torta = { feitaEm: HOJE, dias: previsao.map((d) => (d.dia === '2027-02-20' ? { ...d, saldoCentavos: -9_000_000 } : d)) };
+    expect(naTela(fim, {}, [foto, torta]).placar).toBe('Das 2 previsões que já fecharam 30 dias, 1 acertou o dia do menor saldo.');
+    expect(naTela(fim, {}, [torta, torta]).placar).toBe('Das 2 previsões que já fecharam 30 dias, nenhuma acertou o dia do menor saldo.');
+    expect(provaNaTela(aProva([], new Map()))).toMatchObject({ faixa: null, disse: null, mostrou: null, erroMedioCentavos: null, placar: null, dica: expect.stringMatching(/Quando o extrato mostrar/) });
   });
 });

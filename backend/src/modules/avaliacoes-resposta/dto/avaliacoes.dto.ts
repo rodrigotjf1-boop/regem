@@ -5,6 +5,7 @@ import type { DispensadaPor } from '../avaliacoes.leitura';
 import { LUGARES, SITUACOES, type Lugar, type Situacao } from '../avaliacoes.regras';
 import type { FiltroDaNota } from '../avaliacoes.service';
 import { FORMATO_DO_PERFIL } from '../google/google-perfil';
+import { DECISOES_DO_MOTIVO, MOTIVOS_COM_IDEIA, type DecisaoDoMotivo, type MotivoComIdeia } from '../motivos/motivos.regras';
 
 // AS PORTAS DAS AVALIAÇÕES COM RESPOSTA — V100 e V158: a consulta e o corpo chegam crus e são conferidos pela classe, com o campo de fora
 // recusado: 400 com o nome dele, nada lido nem gravado, nem PIN gasto. Desligada, a resposta é sempre a mesma (409
@@ -30,6 +31,9 @@ import { FORMATO_DO_PERFIL } from '../google/google-perfil';
 // | POST /:id/nao-responder      | versao     | como acima                                                         |
 // |                              | motivo     | falei, xingamento, deixar                                          |
 // | POST /ler                    | lugar      | ifood, google                                                      |
+// | POST /motivos/decidir        | lojaId     | uuid, ou nulo: o motivo das notas sem loja                         |
+// |                              | motivo     | murcha, faltou, atraso, frio                                       |
+// |                              | decisao    | avisada, agora_nao                                                 |
 // | POST /google/ligar           | lojaId     | uuid                                                               |
 // | POST /google/concluir        | code?, state?, error?, iss? | o que o Google pôs no endereço da volta           |
 // | GET  /google/perfis          | lojaId     | uuid                                                               |
@@ -80,6 +84,12 @@ export class NaoResponderDto extends ComVersao {
 
 export class LerDto {
   @IsIn(['ifood', 'google'], { message: 'lugar: ifood, google.' }) lugar!: 'ifood' | 'google';
+}
+
+export class DecidirMotivoDto {
+  @ValidateIf((_o, v) => v !== null) @IsUUID('loose', { message: 'lojaId: a loja do motivo, ou nulo.' }) lojaId!: string | null;
+  @IsIn([...MOTIVOS_COM_IDEIA], { message: `motivo: ${MOTIVOS_COM_IDEIA.join(', ')}.` }) motivo!: MotivoComIdeia;
+  @IsIn([...DECISOES_DO_MOTIVO], { message: `decisao: ${DECISOES_DO_MOTIVO.join(', ')}.` }) decisao!: DecisaoDoMotivo;
 }
 
 export class LojaDto {

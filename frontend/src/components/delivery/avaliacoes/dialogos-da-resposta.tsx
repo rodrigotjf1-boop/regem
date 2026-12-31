@@ -68,8 +68,9 @@ export function Publicar({ a, texto, voltarPara, aoFechar, aoGravar, aoMudar, ao
   );
 }
 
-type Opcao<K extends string> = { v: K; rotulo: string; sub?: string };
-function Escolhas<K extends string>({ legenda, opcoes, valor, aoMudar }: { legenda: string; opcoes: readonly Opcao<K>[]; valor: K | ''; aoMudar: (v: K) => void }) {
+export type Opcao<K extends string> = { v: K; rotulo: string; sub?: string };
+/** Uma escolha entre poucas, com a explicação embaixo de cada uma. O cursor começa na primeira. */
+export function Escolhas<K extends string>({ legenda, opcoes, valor, aoMudar }: { legenda: string; opcoes: readonly Opcao<K>[]; valor: K | ''; aoMudar: (v: K) => void }) {
   const nome = useId();
   return (
     <fieldset className="space-y-2">

@@ -77,6 +77,7 @@ const PROPRIO: Record<string, (x: Contexto) => Record<string, any>> = {
   encomenda_recorrencia: (x) => ({ itens: ITENS(x) }),
   pedido_avaliacao: (x) => ({ nota: 5, origem: 'pagina', comentario: x.texto }),
   avaliacao_externa: (x) => ({ lugar: 'ifood', nota: 2, texto: x.texto, proposta: x.texto }),
+  avaliacao_desculpa: (x) => ({ tentativa: randomUUID(), situacao: 'mandada', texto: x.texto, compensacao: 'nada', valor_centavos: 0, via: 'conversa', dia: '2027-01-13', falha: x.texto }),
   avaliacao_pedida: (x) => ({ resultado: 'falhou', motivo: x.texto }),
   aplicativo_contestacao: (x) => ({ motivo_dito: 'naorecebeu', contestado_em: emDias(-2), valor_centavos: 2000, resposta: 'nao_aceitou', respondido_em: emDias(-1), resposta_motivo: x.texto }),
   atendimento_chamado: (x) => ({ status: 'aberto', decisao: null, nivel_manual: JSON.stringify({ nivel: 2, motivo: x.texto }) }),

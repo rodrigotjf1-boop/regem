@@ -13,11 +13,13 @@ import {
   type Loja,
 } from './avaliacoes.comum';
 import { lerAvaliacoes, venceEm, type DispensadaPor, type Lida } from './avaliacoes.leitura';
-import { mediaDasNotas, motivosRepetidos, ordemDaLista, porPrazo, SITUACOES, type Lugar, type Situacao } from './avaliacoes.regras';
+import { mediaDasNotas, ordemDaLista, porPrazo, SITUACOES, type Lugar, type Situacao } from './avaliacoes.regras';
 import { googlePronto, type SituacaoDoGoogle } from './google/google-config';
+import { lendoOGoogle } from './google/google-leitura.rotina';
 import { fatosDoPedido, NOME_DO_MOTIVO, porQue } from './motivo-da-nota';
+import { MotivosService } from './motivos/motivos.service';
 import { TENTATIVAS_DA_ROTINA } from './proposta';
-import { chamadaDe, daFalaDelicada, NOME_DA_SITUACAO, oQueHouveComOEnvio, textosDoMotivo, topoDe } from './textos-da-avaliacao';
+import { chamadaDe, daFalaDelicada, NOME_DA_SITUACAO, oQueHouveComOEnvio, topoDe } from './textos-da-avaliacao';
 
 export type FiltroDaNota = 'baixa' | 'media' | 'alta';
 export interface Filtros {
@@ -47,6 +49,7 @@ export class AvaliacoesService {
     private readonly auditoria: AuditoriaService,
     private readonly events: EventEmitter2,
     private readonly ia: IaEmpresaService,
+    private readonly motivos: MotivosService,
   ) {}
 
   async tela(u: AuthUser, unidade: string | null, f: Filtros = {}) {
@@ -77,7 +80,7 @@ export class AvaliacoesService {
       // A que vence antes, quando alguma vence.
       faixa: abertas.length && abertas[0].prazo ? linha(abertas[0]) : null,
       pedem: abertas.slice(0, PARA_PEDIR).map((a) => ({ ...linha(a), chamada: chamadaDe(a) })),
-      motivos: this.motivos(todas, agora),
+      motivos: await this.motivos.da(u, todas, agora),
       medias: { regem: this.media(todas, 'regem'), ifood: this.media(todas, 'ifood') },
       contagem,
       total: lista.length,
@@ -154,7 +157,7 @@ export class AvaliacoesService {
       ? sql`update integracao set config = config - 'avaliacoesUltimaVolta'
              where tenant_id = ${u.tenantId}::uuid and canal = 'ifood' and ativo and config #>> '{avaliacoesLeitura,falha}' is not null returning id`
       : sql`update avaliacao_google set tentada_em = null
-             where tenant_id = ${u.tenantId}::uuid and unidade_id = any(${listaPg(lojas.map((l) => l.id))}::uuid[]) and situacao = 'ligada' and falha is not null returning unidade_id`));
+             where tenant_id = ${u.tenantId}::uuid and unidade_id = any(${listaPg(lojas.map((l) => l.id))}::uuid[]) and situacao = 'ligada' and falha is not null and ${lendoOGoogle(sql`avaliacao_google.tenant_id`)} returning unidade_id`));
     return { vaiLer: r.length > 0 };
   }
 
@@ -176,16 +179,6 @@ export class AvaliacoesService {
   private media(todas: readonly Lida[], lugar: Lugar) {
     const notas = todas.filter((a) => a.lugar === lugar && a.nota !== null).map((a) => a.nota!);
     return { avaliacoes: notas.length, media: mediaDasNotas([{ soma: notas.reduce((t, n) => t + n, 0), n: notas.length }]) };
-  }
-
-  /** O mesmo motivo repetido. A nota do Google fica de fora: a regra dele não deixa somar com a dos outros lugares. */
-  private motivos(todas: readonly Lida[], agora: number) {
-    const porId = new Map(todas.map((a) => [a.id, a]));
-    return motivosRepetidos(todas.filter((a) => a.lugar !== 'google'), diaDe(agora, null)).map((m) => ({
-      motivo: m.motivo, nome: NOME_DO_MOTIVO[m.motivo], loja: m.loja, notas: m.notas, ...textosDoMotivo(m),
-      pedidos: m.ids.map((id) => porId.get(id)!).sort((x, y) => y.emMs - x.emMs || (x.id < y.id ? -1 : 1))
-        .map((a) => ({ id: a.id, lugar: a.lugar, pedido: a.pedido, dia: a.dia, hora: a.hora, espera: a.espera })),
-    }));
   }
 
   /** O Google não diz qual foi o pedido, e o Regem não dá palpite: só conta os da loja nas horas de antes. */
@@ -230,7 +223,7 @@ export class AvaliacoesService {
         : lidaEm === null ? ('esperando' as const) : agora - lidaEm > LEITURA_VELHA_MS ? ('fora' as const) : ('ok' as const),
       lida: quando(lidaEm),
     };
-    if (!googleDasAvaliacoes() || !googlePronto()) return { ifood, google: { situacao: 'esperando' as SituacaoDoGoogle, lojas: [] } };
+    if (!googleDasAvaliacoes() || !googlePronto()) return { ifood, google: { situacao: 'esperando' as SituacaoDoGoogle, lojas: [], parada: false } };
     const ligacoes = new Map(linhas(await this.db.execute(sql`
       select unidade_id::text as loja, situacao, perfil_nome as perfil, falha, floor(extract(epoch from lida_em) * 1000)::float8 as lida from avaliacao_google where tenant_id = ${tenantId}::uuid`,
     )).map((x) => [x.loja, x]));
@@ -239,6 +232,7 @@ export class AvaliacoesService {
       return { lojaId: l.id, loja: l.nome, situacao: (g?.situacao ?? 'desligado') as 'desligado' | 'escolher' | 'ligada' | 'caiu', perfil: (g?.perfil ?? null) as string | null, falha: (g?.falha ?? null) as string | null, lida: quando(g?.lida ?? null) };
     });
     const situacao: SituacaoDoGoogle = daLoja.some((g) => g.falha === 'esperando') ? 'esperando' : 'liberado';
-    return { ifood, google: { situacao, lojas: daLoja } };
+    const [a] = linhas(await this.db.execute(sql`select ler_google as lendo from avaliacao_ajuste where tenant_id = ${tenantId}::uuid`));
+    return { ifood, google: { situacao, lojas: daLoja, parada: a?.lendo === false } };
   }
 }

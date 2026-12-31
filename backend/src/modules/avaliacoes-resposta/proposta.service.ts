@@ -11,6 +11,7 @@ import { conflito, exigirDisponivel, exigirQuePublique, instante, linhas, oErro 
 import type { Lida } from './avaliacoes.leitura';
 import { AvaliacoesService } from './avaliacoes.service';
 import { porQue } from './motivo-da-nota';
+import { lerAjuste, type Tom } from './problemas/limite';
 import { pedidoDaResposta, RECURSO_DA_RESPOSTA, SAIDA_DA_RESPOSTA, TENTATIVAS_AO_TODO, textoDaIa, textoSemComentario, TEXTOS_POR_DIA } from './proposta';
 import { conferirAntesDePublicar } from './quem-nao-aparece';
 
@@ -57,7 +58,8 @@ export class PropostaDaRespostaService {
          and (select coalesce(sum(d.proposta_tentativas), 0) from avaliacao_externa d where d.tenant_id = a.tenant_id and d.proposta_vez >= ${instanteDe(hojeISO())}) < ${o.teto}
       returning a.id`));
     if (!vez) return 'sem_vez';
-    const texto = a.texto ? await this.daIa(tenantId, alvo) : textoSemComentario(a.nota);
+    const { tom } = await lerAjuste(this.db, tenantId);
+    const texto = a.texto ? await this.daIa(tenantId, alvo, tom) : textoSemComentario(a.nota, tom);
     if (!texto) return 'nao_deu';
     const conferida = await conferirAntesDePublicar(this.db, tenantId, alvo, texto);
     if (!conferida.ok) {
@@ -73,11 +75,11 @@ export class PropostaDaRespostaService {
     return posta ? 'escrita' : 'sem_vez';
   }
 
-  private async daIa(tenantId: string, a: Lida & { lugar: LugarPublico }): Promise<string | null> {
+  private async daIa(tenantId: string, a: Lida & { lugar: LugarPublico }, tom: Tom): Promise<string | null> {
     const perfis = await perfisDaEmpresa(this.db, tenantId);
     // O jeito que a loja escolheu para falar em público; sem um, o do WhatsApp.
     const jeito = jeitoDoAtendente(perfis, 'comentarios', true) || jeitoDoAtendente(perfis, 'whatsapp', true);
-    const { system, mensagem } = pedidoDaResposta({ lugar: a.lugar, nota: a.nota, texto: a.texto!, motivo: a.motivo, porQue: a.passos ? porQue(a.motivo, a.passos) : '' }, jeito);
+    const { system, mensagem } = pedidoDaResposta({ lugar: a.lugar, nota: a.nota, texto: a.texto!, motivo: a.motivo, porQue: a.passos ? porQue(a.motivo, a.passos) : '' }, jeito, tom);
     try {
       const r = await this.ia.pedir(tenantId, {
         recurso: RECURSO_DA_RESPOSTA, unidadeId: a.lojaId, modelo: MODELO, ...SAIDA_DA_RESPOSTA, prazoMs: PRAZO_MS, system, messages: [{ role: 'user', content: mensagem }],

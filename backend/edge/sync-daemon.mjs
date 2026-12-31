@@ -4717,6 +4717,14 @@ const SO_NUVEM = new Set([
   'avaliacao_google',
   'avaliacao_google_pedido',
   'avaliacao_pin',
+  // Quem teve problema e o registro do mês (mig 662, @cloud-only): o que a loja conferiu de um pedido, o livro das desculpas com o limite, os
+  // ajustes, a reclamação anotada à mão, o dia e o assunto da avaliação do Google e o que se fez do motivo que se repete.
+  'avaliacao_problema',
+  'avaliacao_desculpa',
+  'avaliacao_ajuste',
+  'avaliacao_reclamacao',
+  'avaliacao_registro',
+  'avaliacao_motivo_decisao',
   // As regras do salão (mig 649, @cloud-only): o que a loja faz, a foto de cada placa, a noite de show, o curso da equipe e o que se decidiu de
   // cada cobrança. A loja só precisa do aviso na hora de lançar, que desce por `salao_na_conta`.
   'salao_config',
@@ -4741,6 +4749,16 @@ const SO_NUVEM = new Set([
   'campanha_gasto',
   'campanha_proposta',
   'campanha_pin',
+  // Os contratos da loja (mig 660, @cloud-only): o contrato, o reajuste, as quedas da internet, os recados, a pasta do advogado, a história, os
+  // ajustes e o teto do PIN. É uma parte de Vencimentos, e o recado e a pasta saem pela nuvem.
+  'contrato_loja',
+  'contrato_loja_reajuste',
+  'contrato_loja_queda',
+  'contrato_loja_recado',
+  'contrato_loja_pasta',
+  'contrato_loja_evento',
+  'contrato_loja_ajuste',
+  'contrato_loja_pin',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

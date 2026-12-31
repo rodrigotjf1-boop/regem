@@ -51,15 +51,24 @@ export interface AvaliacaoAberta extends LinhaDaAvaliacao {
   podePublicar: boolean;
 }
 
+export type DecisaoDoMotivo = 'avisada' | 'agora_nao';
 export interface MotivoQueSeRepete {
   motivo: string;
   nome: string;
+  lojaId: string | null;
   loja: string | null;
   notas: number;
   titulo: string;
   texto: string;
   podeSer: string;
   ideia: string;
+  comoSaber: string;
+  /** `pede`: ninguém decidiu, ou a queixa voltou. `olhando`: a equipe foi avisada. `quieto`: "Agora não", até aparecer mais uma. */
+  estado: 'pede' | 'olhando' | 'quieto';
+  decidido: { id: string; decisao: DecisaoDoMotivo; dia: string; olharAte: string; por: string | null; recado: boolean } | null;
+  /** Quem recebe o recado pelo Mister. Nulo: a própria pessoa fala com a cozinha. */
+  avisar: string | null;
+  podeDecidir: boolean;
   pedidos: { id: string; lugar: Lugar; pedido: string | null; dia: string; hora: string; espera: number | null }[];
 }
 
@@ -74,7 +83,8 @@ export interface GoogleDaLoja {
 }
 export interface Leituras {
   ifood: { situacao: 'sem_ifood' | 'desligado' | 'acesso' | 'fora' | 'esperando' | 'ok'; lida: Quando };
-  google: { situacao: 'esperando' | 'liberado'; lojas: GoogleDaLoja[] };
+  /** `parada`: o presidente desligou a leitura, em Mister › Avisos e relatórios. */
+  google: { situacao: 'esperando' | 'liberado'; lojas: GoogleDaLoja[]; parada?: boolean };
 }
 
 interface MediaDoLugar {
@@ -166,6 +176,15 @@ export const nomeDaAvaliacao = (a: Pick<LinhaDaAvaliacao, 'lugar' | 'nota'>): st
 export const nomeDaLinha = (a: Pick<LinhaDaAvaliacao, 'lugar' | 'nota' | 'dia' | 'hora'>): string => `${nomeDaAvaliacao(a)}, ${quandoFoi(a)}`;
 export const quandoFoi = (a: { dia: string; hora: string }): string => `${diaCurto(a.dia)} às ${a.hora}`;
 
+export const mesmoMotivo = (a: Pick<MotivoQueSeRepete, 'motivo' | 'lojaId'>, b: Pick<MotivoQueSeRepete, 'motivo' | 'lojaId'>): boolean => a.motivo === b.motivo && a.lojaId === b.lojaId;
+/** O que já se fez do motivo. O recado que vai ainda não é recado entregue: por isso "mandou o recado", e nunca "avisou". */
+export function oQueSeFezDoMotivo(m: MotivoQueSeRepete): string {
+  if (!m.decidido) return '';
+  const { decisao, dia, olharAte, por, recado } = m.decidido;
+  if (decisao === 'agora_nao') return `${por ?? 'Alguém'} deixou para depois em ${diaCurto(dia)}. Se aparecer mais uma, eu falo de novo.`;
+  return `${por ?? 'Alguém'} ${recado ? 'mandou o recado a quem cuida da loja' : 'falou com a cozinha'} em ${diaCurto(dia)}. Em ${diaCurto(olharAte)} eu conto como ficou.`;
+}
+
 /** A coluna "Prazo": o último dia, ou por que não há um. */
 export function prazoDaLinha(a: LinhaDaAvaliacao): { texto: string; sub: string } {
   if (a.sit === 'responder') return a.prazo ? { texto: diaCurto(a.prazo), sub: a.vence ? `Vence ${a.vence}` : '' } : { texto: 'Sem prazo', sub: '' };
@@ -200,10 +219,11 @@ export const SEM_LEITURA_DO_IFOOD: Readonly<Partial<Record<Leituras['ifood']['si
   esperando: 'A primeira leitura chega em até 30 minutos.',
 };
 
-export type EstadoDoGoogle = 'esperando' | 'nenhuma' | 'pede' | 'ligado';
+export type EstadoDoGoogle = 'esperando' | 'parada' | 'nenhuma' | 'pede' | 'ligado';
 /** Uma frase só para as lojas todas. `pede`: falta escolher o perfil, o acesso caiu ou a leitura falhou, em alguma delas. */
 export function resumoDoGoogle(g: Leituras['google']): { estado: EstadoDoGoogle; texto: string } {
   if (g.situacao === 'esperando') return { estado: 'esperando', texto: 'Esperando o Google liberar a leitura para o Regem. Quando liberar, elas entram nesta lista.' };
+  if (g.parada) return { estado: 'parada', texto: 'A leitura das avaliações do Google está desligada. Quem liga é o presidente, em Mister › Avisos e relatórios.' };
   const daSituacao = (s: GoogleDaLoja['situacao']) => g.lojas.filter((l) => l.situacao === s);
   const ligadas = daSituacao('ligada').length;
   const caiu = daSituacao('caiu')[0];

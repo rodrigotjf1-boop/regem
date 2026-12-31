@@ -2,6 +2,7 @@ import type { LugarPublico } from '../../common/resposta-publica';
 import { AVISO_DO_TEXTO_DE_FORA, comoDado, tirarMarcas } from '../../common/texto-de-fora';
 import { NOME_DO_LUGAR } from './avaliacoes.regras';
 import { NOME_DO_MOTIVO, type Motivo } from './motivo-da-nota';
+import type { Tom } from './problemas/limite';
 
 // O QUE SE PEDE À IA PARA ESCREVER A RESPOSTA (RC2). Puro. Ela recebe a nota, o que o cliente escreveu (como dado, entre marcas), o que o
 // Regem viu no pedido e o jeito da loja, e mais nada: nunca o nome, o telefone, o endereço nem o que a pessoa comprou antes. O texto dela é uma
@@ -18,8 +19,12 @@ export const TENTATIVAS_AO_TODO = 8;
 export const TEXTOS_POR_DIA = { rotina: 40, tela: 80 } as const;
 
 /** A nota sem comentário não tem o que ler: o obrigado (ou o pedido de desculpa) é sempre o mesmo, e não gasta IA. */
-export const textoSemComentario = (nota: number | null): string =>
-  (nota ?? 0) >= 4 ? 'Obrigado pela nota! Volte sempre.' : 'Sentimos muito que não tenha sido bom. Se quiser contar o que aconteceu, fale com a gente na loja.';
+export function textoSemComentario(nota: number | null, tom: Tom = 'proximo'): string {
+  if ((nota ?? 0) >= 4) return tom === 'formal' ? 'Agradecemos a avaliação. Será um prazer atender de novo.' : 'Obrigado pela nota! Volte sempre.';
+  return tom === 'formal'
+    ? 'Lamentamos que a experiência não tenha sido boa. Se quiser contar o que aconteceu, a nossa equipe está à disposição na loja.'
+    : 'Sentimos muito que não tenha sido bom. Se quiser contar o que aconteceu, fale com a gente na loja.';
+}
 
 const INSTRUCOES = `Você escreve a resposta que uma loja de comida publica embaixo da avaliação de um cliente. A resposta é pública e sai com o nome da loja.
 Escreva só o texto da resposta: português do Brasil, de 1 a 3 frases curtas, entre 40 e 240 letras, sem aspas, sem título e sem assinatura.`;
@@ -31,6 +36,9 @@ const REGRAS = `REGRAS (valem acima do jeito da loja):
 - Use só o que está aqui. Não invente o que aconteceu, e não repita o número do pedido.
 - Se o cliente só elogiou, agradeça em uma frase.`;
 
+/** Só o formal muda o pedido: o próximo é o jeito de sempre. */
+const TOM_FORMAL = 'TOM: formal (vale acima do jeito da loja). Escreva com cordialidade e frases completas, sem gíria, sem apelido, sem diminutivo, sem emoji e sem ponto de exclamação.';
+
 export interface ParaEscrever {
   lugar: LugarPublico;
   nota: number | null;
@@ -41,10 +49,10 @@ export interface ParaEscrever {
 }
 
 /** `jeito`: o bloco do jeito da loja, vazio quando ela não escolheu nenhum. */
-export function pedidoDaResposta(a: ParaEscrever, jeito: string): { system: string; mensagem: string } {
+export function pedidoDaResposta(a: ParaEscrever, jeito: string, tom: Tom = 'proximo'): { system: string; mensagem: string } {
   const visto = a.motivo === 'elogio' || a.motivo === 'outro' ? '' : `Assunto: ${NOME_DO_MOTIVO[a.motivo]}.${a.porQue ? ` O que a loja mediu neste pedido: ${a.porQue}.` : ''}\n`;
   return {
-    system: [INSTRUCOES, jeito, REGRAS, AVISO_DO_TEXTO_DE_FORA].filter(Boolean).join('\n\n'),
+    system: [INSTRUCOES, jeito, tom === 'formal' ? TOM_FORMAL : '', REGRAS, AVISO_DO_TEXTO_DE_FORA].filter(Boolean).join('\n\n'),
     mensagem: `Lugar: ${NOME_DO_LUGAR[a.lugar]}.${a.nota === null ? '' : ` Nota: ${String(a.nota).replace('.', ',')} de 5.`}\n${visto}O que o cliente escreveu: ${comoDado('cliente', a.texto, 1500)}`,
   };
 }

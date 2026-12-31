@@ -10,18 +10,19 @@ import { lerContasDoCaixa } from '../agenda-obrigacoes/contas-do-caixa.leitura';
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { ContasLeituraService } from '../contas-a-pagar/contas-leitura.service';
 import { linhas } from '../contas-a-pagar/contas.comum';
+import { ContratosNoCaixaService } from '../contratos-da-loja/contratos-no-caixa.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { lerCaixaDoBanco } from '../mister/mister-caixa-banco.leitura';
 import { CalendarioDaLojaService } from '../perfil-cliente/calendario-da-loja.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
-import { avisosDoQueEntra, avisosDoQueSai, avisosSemAgenda, FALA_DO_CAIXA, SEM_FALAR_DA_AGENDA } from './avisos-do-caixa';
+import { avisosDoQueEntra, avisosDoQueSai, avisosDosContratos, avisosSemAgenda, FALA_DO_CAIXA, SEM_FALAR_DA_AGENDA } from './avisos-do-caixa';
 import { HORIZONTE, type AjusteDoCaixa } from './caixa.regras';
 import type { BaseDoCaixa } from './e-se';
 import { oQueEntra, type DiaFraco } from './entradas-do-caixa';
 import { lerOQueEntra } from './entradas-do-caixa.leitura';
 import { saldoDeHoje, type SaldoDeHoje, type SaldoDigitado } from './saldo-do-caixa';
-import { oQueSai, saidasDasContas, type DataCombinada } from './saidas-do-caixa';
-import { lerOQueSai } from './saidas-do-caixa.leitura';
+import { ehDoContrato, oQueSai, saidasDasContas, type ContaParecida, type DataCombinada } from './saidas-do-caixa';
+import { lerOQueSai, lerParecidas } from './saidas-do-caixa.leitura';
 
 /** Quanto do extrato se lê: as 4 semanas que não podem ter falha, e uma de folga. */
 const DIAS_DE_EXTRATO = 35;
@@ -65,6 +66,7 @@ export class BaseDoCaixaService {
     private readonly financeiro: FinanceiroService,
     private readonly contas: ContasLeituraService,
     private readonly calendario: CalendarioDaLojaService,
+    private readonly contratos: ContratosNoCaixaService,
   ) {}
 
   /** O relógio, num lugar só: a spec põe a data do caso. */
@@ -96,8 +98,16 @@ export class BaseDoCaixaService {
     });
     const entra = await lerOQueEntra(this.db, this.calendario, tenantId, { hoje, ate, desde, lojas });
     const { fora, ...sai } = await lerOQueSai(this.db, this.contas, tenantId, { hoje, ate, agora });
+    const dosContratos = await this.contratos.ler(tenantId, { hoje, ate, agora });
+    // As lançadas e as que se repetem em Contas a pagar. Sem contrato nenhum, não há por que as ler de novo.
+    const parecidas: ContaParecida[] = dosContratos.contratos.length || dosContratos.incompletos.length
+      ? [
+          ...(await lerParecidas(this.db, tenantId, { hoje, ate })),
+          ...contas.abertos.filter((t) => t.prevista).map((t) => ({ lojaId: t.lojaId, fornecedorId: t.fornecedorId ?? null, textos: [t.categoria, t.nome], dia: t.dia, centavos: t.centavos })),
+        ]
+      : [];
     const { saidas, valendo } = oQueSai({
-      ...sai, hoje, ate, contas: saidasDasContas(s.saidas, s.daConta), comCostume: dito.ajuste.costume, combinadas: dito.combinadas,
+      ...sai, contratos: dosContratos.contratos, parecidas, hoje, ate, contas: saidasDasContas(s.saidas, s.daConta), comCostume: dito.ajuste.costume, combinadas: dito.combinadas,
       // Com a agenda, o imposto e a folha são dela, mesmo que alguém os tenha posto entre as contas de todo mês.
       todoMes: agenda ? sai.todoMes.filter((c) => !pareceSer({ nome: c.nome, categoria: null }).length) : sai.todoMes,
       saldoEm: (lojaId) => porLoja.find((c) => c.lojaId === lojaId)?.saldoEm ?? desde,
@@ -120,6 +130,7 @@ export class BaseDoCaixaService {
         })),
         ...avisosDoQueEntra(entra, { comTaxas: conciliacaoDisponivel() }),
         ...avisosDoQueSai({ ...fora, semVencimento: contas.semVencimento }),
+        ...avisosDosContratos(dosContratos.incompletos.filter((c) => !parecidas.some((x) => ehDoContrato(c, x))).map((c) => c.nome)),
       ],
       base: faltam.length || !saldo.saldos.length ? null : {
         hoje, ate, saldos: saldo.saldos, saidas, minimoCentavos: dito.ajuste.minimoCentavos, entra: oQueEntra({ hoje, ate, desde, formas: entra.formas, repasses: entra.repasses, peso: entra.peso }),

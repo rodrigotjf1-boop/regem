@@ -19,13 +19,14 @@ export const MINIMO_DE_SEMANAS = 4;
  * De onde veio cada saída. Conta de verdade é só a lançada (e a da agenda de impostos com o valor certo): o resto é previsão, e a tela diz
  * qual é qual.
  */
-export const DE_ONDE = ['lancada', 'recorrente', 'agenda', 'todo_mes', 'costume', 'pedido', 'orcamento', 'caixa'] as const;
+export const DE_ONDE = ['lancada', 'recorrente', 'agenda', 'todo_mes', 'contrato', 'costume', 'pedido', 'orcamento', 'caixa'] as const;
 export type DeOnde = (typeof DE_ONDE)[number];
 export const ROTULO_DE_ONDE: Record<DeOnde, string> = {
   lancada: 'Já em Contas a pagar',
   recorrente: 'Se repetem em Contas a pagar',
   agenda: 'Da agenda de impostos',
   todo_mes: 'Contas de todo mês, pelo último valor',
+  contrato: 'Dos contratos da loja',
   costume: 'Compras pelo costume',
   pedido: 'Pedidos que ainda não chegaram',
   orcamento: 'Orçamentos escolhidos na manutenção',
