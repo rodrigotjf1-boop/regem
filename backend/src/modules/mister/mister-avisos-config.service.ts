@@ -21,6 +21,8 @@ import { ehAvisoDoContrato } from './mister-avisos-contratos';
 import { avisoDoSalaoLigado, ehAvisoDoSalao } from './mister-avisos-salao';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
+import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
+import { ehAvisoDasAutorizacoes } from './autorizacoes/aviso';
 import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { ehAvisoDasVagas } from './mister-avisos-vagas';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
@@ -165,6 +167,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDoSalao(t.tipo) || avisoDoSalaoLigado(t.tipo)) &&
           // Campanhas com teto (CV1): só com `CAMPANHAS_COM_TETO` ligada.
           (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
+          // O que o Mister pode fazer sem perguntar (AG12): só com `MISTER_AUTORIZACOES` ligada.
+          (!ehAvisoDasAutorizacoes(t.tipo) || misterAutorizacoesLigado()) &&
           // Vagas em ordem (CV5): só com `VAGAS_EM_ORDEM` ligada.
           (!ehAvisoDasVagas(t.tipo) || vagasEmOrdem()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.

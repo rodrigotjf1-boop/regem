@@ -4371,6 +4371,14 @@ const SO_NUVEM = new Set([
   // As propostas do Mister (mig 428, @cloud-only): o procedimento proposto para um aviso, a autorização e a conferência.
   // Quem propõe, executa e confere é a nuvem.
   'mister_proposta',
+  // O que o Mister pode fazer sem perguntar (mig 651, @cloud-only): a frase que o presidente assinou, a loja que saiu dela, cada uso, o que foi
+  // oferecido ou pedido, os ajustes, e os cancelamentos do dia que já ocupam o limite do atendente. Quem confere, faz e conta é a nuvem.
+  'mister_autorizacao',
+  'mister_autorizacao_fora',
+  'mister_autorizacao_uso',
+  'mister_autorizacao_oferta',
+  'mister_autorizacao_ajuste',
+  'atendente_cancela_dia',
   // Os documentos por foto do Mister (mig 439, @cloud-only): o boleto ou a conta que chegou pelo WhatsApp do Mister, o
   // que foi lido e a conta a pagar criada. Quem lê e lança é a nuvem (a conta a pagar desce pelo sync de sempre).
   'mister_documento',

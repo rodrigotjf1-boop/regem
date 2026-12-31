@@ -1,6 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { exigirBooleano } from '../../common/exigir';
+import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
 import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
+import { type LimiteDeCancelamentos, lerLimiteDeCancelamentos } from '../cardapio/limite-de-cancelamentos';
 import { parcelasReconciliadas, pedidoSemCusto } from '../delivery/valor-na-porta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -76,6 +78,7 @@ export function lerAjusteAlterado(dto: unknown): {
   roboMuda?: boolean;
   roboCobraPix?: boolean;
   clienteCancela?: boolean;
+  cancelaPorDia?: LimiteDeCancelamentos;
   roboMudaForma?: boolean;
   roboTrocaNotaCpf?: boolean;
   roboDevolvePix?: boolean;
@@ -86,6 +89,7 @@ export function lerAjusteAlterado(dto: unknown): {
     roboMuda?: boolean;
     roboCobraPix?: boolean;
     clienteCancela?: boolean;
+    cancelaPorDia?: LimiteDeCancelamentos;
     roboMudaForma?: boolean;
     roboTrocaNotaCpf?: boolean;
     roboDevolvePix?: boolean;
@@ -100,6 +104,8 @@ export function lerAjusteAlterado(dto: unknown): {
   if (d.roboCobraPix !== undefined) r.roboCobraPix = exigirBooleano(d.roboCobraPix, 'O robô cobra no Pix o item posto em pedido já pago');
   // "O cliente cancela pelo atendente" (mig 529, C12; nasce ligado).
   if (d.clienteCancela !== undefined) r.clienteCancela = exigirBooleano(d.clienteCancela, 'O cliente cancela pelo atendente');
+  // O limite de cancelamentos por dia (mig 651, SQ-12; nasce sem limite). Com a parte desligada, a tela não o mostra e ele não vale.
+  if (d.cancelaPorDia !== undefined && misterAutorizacoesLigado()) r.cancelaPorDia = lerLimiteDeCancelamentos(d.cancelaPorDia);
   // C14/E4 (mig 539; nascem ligados).
   if (d.roboMudaForma !== undefined) r.roboMudaForma = exigirBooleano(d.roboMudaForma, 'O cliente muda a forma de pagamento pelo atendente');
   if (d.roboTrocaNotaCpf !== undefined) r.roboTrocaNotaCpf = exigirBooleano(d.roboTrocaNotaCpf, 'O atendente troca a nota para pôr o CPF');

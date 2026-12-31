@@ -65,6 +65,7 @@ import { ehAvisoDoSalao, prazoDoAvisoDoSalao, salaoPodeIrA, semRespostaDoSalao }
 import { campanhasPodeIrA, prazoDasCampanhas, semRespostaDasCampanhas } from './mister-avisos-campanhas';
 import { prazoDasVagas, semRespostaDasVagas, vagasPodeIrA } from './mister-avisos-vagas';
 import { soDaConversaNasCampanhasEVagas } from './mister-toques-campanhas-vagas';
+import { autorizacoesPodeIrA, semRespostaDasAutorizacoes } from './autorizacoes/aviso';
 import { ehAvisoDaManutencaoNaNuvem, manutencaoPodeIrA, semRespostaNaManutencao } from './mister-avisos-manutencao-nuvem';
 import { manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { botoesDasCompras, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, leitorDoEscopo, prazoDasCompras, semRespostaNasCompras } from './mister-avisos-compras';
@@ -370,7 +371,7 @@ export class MisterParaVoceService {
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
     // Agenda de obrigações (O3): o imposto da empresa é só do presidente.
-    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel)) return false;
+    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel) || !autorizacoesPodeIrA(a, e.nivel)) return false;
     // Vagas em ordem (CV5): o presidente e o gerente que vê Candidatos (a permissão se confere acima).
     if (!vagasPodeIrA(a, e.nivel)) return false;
     // Contratos da loja (CX5): ao gerente, só o que ele abre na tela.
@@ -497,7 +498,7 @@ export class MisterParaVoceService {
     // Contas a pagar (C3), agenda de obrigações (O3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
       semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || seNinguemResponderDaAgenda(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) ||
-      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDoSalao(a) || semRespostaDasCampanhas(a) || semRespostaDasVagas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
+      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDoSalao(a) || semRespostaDasCampanhas(a) || semRespostaDasAutorizacoes(a) || semRespostaDasVagas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
     );
   }
 

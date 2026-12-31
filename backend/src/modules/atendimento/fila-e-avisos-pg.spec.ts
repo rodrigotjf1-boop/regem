@@ -138,6 +138,7 @@ descrever('fila e avisos (Postgres)', () => {
       '539_atendente_forma_e_cpf.sql', // "O cliente muda a forma de pagamento pelo atendente" e o CPF (`robo_config.muda_forma`, C14/E4)
       '469_tempo_medio_da_fila.sql', // "Tempo médio para resolver um caso" (`robo_config.tempo_medio_min`) — ERR-273
       '575_atendente_fora_do_assunto.sql', // "Papo fora do assunto" (`robo_config.fora_do_assunto`) — o GET dos ajustes lê (ERR-273)
+      '651_mister_autorizacoes.sql', // "Cancelamentos por dia" (`robo_config.cancela_por_dia`, SQ-12)
     ])
       await aplicar(m);
     A = await empresa('teste aviso ao gerente A');
@@ -404,6 +405,38 @@ descrever('fila e avisos (Postgres)', () => {
     expect(auditados.map((a) => a.acao)).toEqual(['robo_muda_forma_desligado', 'robo_muda_forma_ligado', 'robo_troca_nota_cpf_desligado']);
     expect((await q(`select muda_forma, troca_nota_cpf from robo_config where tenant_id = $1`, [D]))[0]).toEqual({ muda_forma: true, troca_nota_cpf: false });
     await expect(rota.salvarAjustes(user, null, { alterado: {} })).rejects.toThrow('nada para salvar');
+  });
+
+  // O LIMITE DE CANCELAMENTOS POR DIA (mig 651, SQ-12 — `cardapio/limite-de-cancelamentos.ts`): no grupo "Pedido alterado".
+  it('"Cancelamentos por dia": nasce sem limite; só 3, 5, 10 ou sem limite; grava só a dele, com a auditoria; com a parte desligada, não aparece nem grava', async () => {
+    const L = await empresa('teste limite de cancelamentos');
+    const user = { tenantId: L, colaboradorId: null, categoria: 'gerente' } as any;
+    const nada = { ajustes: async () => ({}) } as any;
+    const nenhum = { ajustes: async () => null } as any;
+    const rota = new AtendimentoController({} as any, {} as any, nada, nada, svc, nenhum, nenhum, { somDoAlterado: async () => '1min' } as any, nenhum, {} as any);
+    const antes = process.env.MISTER_AUTORIZACOES;
+    try {
+      delete process.env.MISTER_AUTORIZACOES;
+      await expect(rota.salvarAjustes(user, null, { alterado: { cancelaPorDia: 3 } })).rejects.toThrow('nada para salvar');
+      const semAParte: any = await rota.salvarAjustes(user, null, { alterado: { roboMuda: false } });
+      expect(Object.keys(semAParte.alterado)).not.toContain('cancelaPorDia');
+
+      process.env.MISTER_AUTORIZACOES = '1';
+      for (const ruim of [0, 4, '3', true, 3.5])
+        await expect(rota.salvarAjustes(user, null, { alterado: { roboMuda: true, cancelaPorDia: ruim } })).rejects.toThrow('Limite de cancelamentos por dia');
+      const [cru] = await q(`select muda_pedido, cancela_por_dia from robo_config where tenant_id = $1`, [L]);
+      expect(cru).toEqual({ muda_pedido: false, cancela_por_dia: null });
+      auditados.length = 0;
+      const cinco: any = await rota.salvarAjustes(user, null, { alterado: { cancelaPorDia: 5 } });
+      expect(cinco.alterado).toMatchObject({ cancelaPorDia: 5, cancelaPorDiaOpcoes: [3, 5, 10], roboMuda: false });
+      await rota.salvarAjustes(user, null, { alterado: { cancelaPorDia: 5 } }); // de novo: nada muda, nada na auditoria
+      expect(auditados.map((a) => [a.acao, a.detalhe])).toEqual([['robo_cancela_por_dia', { de: null, para: 5 }]]);
+      const sem: any = await rota.salvarAjustes(user, null, { alterado: { cancelaPorDia: null } });
+      expect(sem.alterado.cancelaPorDia).toBeNull();
+    } finally {
+      if (antes === undefined) delete process.env.MISTER_AUTORIZACOES;
+      else process.env.MISTER_AUTORIZACOES = antes;
+    }
   });
 
   // O PAPO FORA DO ASSUNTO (mig 575 — o dono, 12/12/2026; `atendente/fora-do-assunto.ts`): no grupo "Assuntos que não são pedido".

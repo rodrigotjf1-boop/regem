@@ -27,6 +27,8 @@ import { estadoDaPausa, pausarConversa } from '../whatsapp/robo-pausa';
 import { DevolucaoPixService, idDoCasoDaDevolucao, lerAcaoDoCaso } from './devolucao-pix.service';
 import { EstornoPixService } from './estorno-pix.service';
 import { TETO_NAO_LIDO } from './teto-do-atendente';
+import { diaDaLoja, guardarLugar } from './limite-de-cancelamentos';
+import { juntarNaGravacao } from '../../common/juntar-na-gravacao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -180,6 +182,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     await aplicar('524_estorno_protocolo_e_diferenca.sql'); // as colunas do protocolo e da diferença (idempotente)
     // O índice parcial da rotina do "Endereço atualizado!" (PR 3b-2) — idempotente.
     await aplicar('364_pedido_alteracao_aviso_do_endereco.sql');
+    // O limite de cancelamentos por dia (mig 651, SQ-12): `robo_config.cancela_por_dia` e a conta do dia (só nuvem — ERR-273).
+    await aplicar('651_mister_autorizacoes.sql');
   });
   beforeEach(() => {
     enviados.length = 0;
@@ -191,7 +195,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     if (antes.edge !== undefined) process.env.EDGE_MODE = antes.edge;
     if (antes.osrm !== undefined) process.env.OSRM_URL = antes.osrm;
     if (empresas.length) {
-      for (const t of ['retirada_nao_buscada', 'nota_fiscal', 'fiscal_config', 'entregador_aviso', 'entregador_posicao', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
+      for (const t of ['atendente_cancela_dia', 'retirada_nao_buscada', 'nota_fiscal', 'fiscal_config', 'entregador_aviso', 'entregador_posicao', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
         'cashback_movimento', 'cashback_saldo', 'cashback_plano', 'pedido_externo', 'lancamento_caixa', 'comanda', 'cliente_endereco', 'cliente',
         'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config', 'produto', 'categoria_produto', 'equipamento', 'edge_heartbeat', 'edge_comando',
         'colaborador', 'funcao', 'unidade'])
@@ -3089,6 +3093,121 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
         const c = await l.ctx();
         const semBanco = new RoboPedidoService({ execute: async () => Promise.reject(new Error('fora do ar')) } as any, cardapio, whats, oficial);
         expect(await (semBanco as any).passouDoTeto(c, 'devolucoes', {})).toBe(TETO_NAO_LIDO);
+      });
+    });
+
+    // SQ-12 (`mockups/regem-mister-autorizacoes.html`): quantos pedidos por dia, em cada loja, o atendente cancela sozinho. Nasce sem limite.
+    describe('o limite de cancelamentos por dia (SQ-12)', () => {
+      const roboLimite = new RoboPedidoService(db, cardapio, whats, oficial, deliveryComTrava, atendimentoDeVerdade, undefined, travas, devolucoes);
+      const antesDaChave = process.env.MISTER_AUTORIZACOES;
+      beforeEach(() => (process.env.MISTER_AUTORIZACOES = '1'));
+      afterEach(() => {
+        if (antesDaChave === undefined) delete process.env.MISTER_AUTORIZACOES;
+        else process.env.MISTER_AUTORIZACOES = antesDaChave;
+      });
+      const situacao = async (id: string) => (await q(`select status from pedido_externo where id = $1`, [id]))[0].status;
+      const escolher = (l: Loja, limite: number | null) =>
+        q(`insert into robo_config (tenant_id, cancela_por_dia) values ($1, $2) on conflict (tenant_id) do update set cancela_por_dia = excluded.cancela_por_dia`, [l.t, limite]);
+      const guardados = async (l: Loja) => (await q(`select unidade_id, pedidos from atendente_cancela_dia where tenant_id = $1`, [l.t])).map((x: any) => x.pedidos.length);
+      const desistir = async (l: Loja) => {
+        const p = await pedidoAceito(l);
+        const r: any = await roboLimite.mexerNosItens(await l.ctx(), { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar: desisti' });
+        return { p, r };
+      };
+      /** Um pedido que o atendente já cancelou agora há pouco — ou a equipe, com outro motivo. */
+      const jaCancelado = async (l: Loja, o: { loja?: string; motivo?: string; quando?: Date } = {}) => {
+        const p = await pedidoAceito(l);
+        await q(`update pedido_externo set status = 'cancelado', cancelado_em = $2, motivo_cancelamento = $3, unidade_id = coalesce($4, unidade_id) where id = $1`, [
+          p.id,
+          o.quando ?? new Date(),
+          o.motivo ?? 'Cancelado pelo cliente (WhatsApp): imprevisto',
+          o.loja ?? null,
+        ]);
+        return p;
+      };
+
+      it('"Sem limite, como hoje": o quarto cancela como o primeiro, e nada é gravado; com a parte desligada, o limite escolhido não vale', async () => {
+        const l = await loja();
+        for (let i = 0; i < 4; i++) expect((await desistir(l)).r).toMatchObject({ ok: true, cancelado: true });
+        expect(await guardados(l)).toEqual([]);
+        await escolher(l, 3);
+        delete process.env.MISTER_AUTORIZACOES;
+        expect((await desistir(l)).r).toMatchObject({ ok: true, cancelado: true });
+        expect(await guardados(l)).toEqual([]);
+      });
+
+      it('com 3 por dia, o quarto vai à equipe com o motivo e sem o cliente ouvir do limite; o que já tinha sido cancelado hoje conta, e só o do atendente', async () => {
+        const l = await loja();
+        await jaCancelado(l);
+        await jaCancelado(l, { motivo: 'Faltou ingrediente' }); // a equipe
+        await escolher(l, 3);
+        expect((await desistir(l)).r).toMatchObject({ cancelado: true });
+        expect((await desistir(l)).r).toMatchObject({ cancelado: true });
+        expect(await guardados(l)).toEqual([3]);
+        const { p, r } = await desistir(l);
+        expect(r).toMatchObject({ ok: true, pausado: true, chamouEquipe: true });
+        expect(r.cancelado).toBeUndefined();
+        expect(JSON.stringify(r)).not.toMatch(/limite/i);
+        expect(await situacao(p.id)).toBe('confirmado');
+        const [caso] = await q(`select tipo, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
+        expect(caso.tipo).toBe('cancelamento');
+        expect(caso.mensagem).toContain('o atendente já cancelou 3 pedidos hoje nesta loja, o limite dele: este é com a equipe');
+        expect(caso.mensagem).toContain('desisti');
+        // Mais folga: o mesmo dia segue de onde estava.
+        await escolher(l, 5);
+        expect((await desistir(l)).r).toMatchObject({ cancelado: true });
+        expect(await guardados(l)).toEqual([4]);
+      });
+
+      it('é por loja e por dia dela: a outra loja e o dia de ontem não entram na conta', async () => {
+        const l = await loja();
+        const [{ id: outra }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Norte') returning id`, [l.t]);
+        const { de } = diaDaLoja(new Date(), null);
+        for (let i = 0; i < 3; i++) await jaCancelado(l, { loja: outra });
+        for (let i = 0; i < 3; i++) await jaCancelado(l, { quando: new Date(new Date(de).getTime() - 60_000) });
+        await escolher(l, 3);
+        const lugar = (unidadeId: string) => guardarLugar(db, { tenantId: l.t, unidadeId, pedidoId: randomUUID() });
+        expect((await lugar(outra)).porque).toContain('já cancelou 3 pedidos hoje');
+        expect((await lugar(l.u)).porque).toBeNull();
+      });
+
+      it('dois no último lugar ao mesmo tempo: um cancela, o outro vai à equipe; quem não cancelou devolve o lugar', async () => {
+        const l = await loja();
+        await escolher(l, 3);
+        const lugar = () => guardarLugar(db, { tenantId: l.t, unidadeId: l.u, pedidoId: randomUUID() });
+        await lugar();
+        await lugar();
+        const soltar = juntarNaGravacao(pool, '', 2, 2000, /^\s*with hoje as/i);
+        const juntos = await Promise.all([lugar(), lugar()]).finally(soltar);
+        expect(juntos.filter((x) => x.porque === null)).toHaveLength(1);
+        expect(await guardados(l)).toEqual([3]);
+        await juntos.find((x) => x.porque === null)!.devolver();
+        expect(await guardados(l)).toEqual([2]);
+        // O mesmo pedido outra vez não gasta outro lugar.
+        const pedidoId = randomUUID();
+        for (let i = 0; i < 2; i++) expect((await guardarLugar(db, { tenantId: l.t, unidadeId: l.u, pedidoId })).porque).toBeNull();
+        expect(await guardados(l)).toEqual([3]);
+      });
+
+      it('o cancelamento que não saiu devolve o lugar, também quando dá erro', async () => {
+        const l = await loja();
+        await escolher(l, 3);
+        const pedido = await pedidoAceito(l);
+        const cancelar = (r: () => Promise<any>) => {
+          const parado = new RoboPedidoService(db, cardapio, whats, oficial, Object.assign(Object.create(deliveryComTrava), { cancelarSistema: r }), atendimentoDeVerdade, undefined, travas, devolucoes);
+          return l.ctx().then((c) => parado.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' }));
+        };
+        await expect(cancelar(async () => Promise.reject(new Error('caiu no meio')))).rejects.toThrow('caiu no meio');
+        expect(await guardados(l)).toEqual([0]);
+        const r: any = await cancelar(async () => ({ ok: false }));
+        expect(r.cancelado).toBeUndefined();
+        expect(await guardados(l)).toEqual([0]);
+        expect(await situacao(pedido.id)).toBe('confirmado');
+      });
+
+      it('a conta que não se lê: com a equipe, nunca "pode"', async () => {
+        const semBanco = { execute: async () => Promise.reject(new Error('fora do ar')) };
+        expect((await guardarLugar(semBanco, { tenantId: randomUUID(), unidadeId: null, pedidoId: randomUUID() })).porque).toBe(TETO_NAO_LIDO);
       });
     });
 

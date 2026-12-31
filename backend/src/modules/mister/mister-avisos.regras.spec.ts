@@ -110,6 +110,8 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'fiscal_contador',
       'fiscal_datas',
       'chave_ia',
+      // O que o Mister pode fazer sem perguntar, SQ1 (31/12): só ao presidente, e não é obrigatório; a tela só o mostra com `MISTER_AUTORIZACOES`.
+      'autorizacao_parou',
       'boleto_vencendo',
       'ponto_esquecido',
       'ponto_do_mes',

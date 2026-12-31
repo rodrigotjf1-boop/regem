@@ -64,6 +64,8 @@ import { PausaDoCanalService } from '../delivery/pausa-do-canal.service';
 import { lerAjusteGestorWa } from './gestor-whatsapp';
 import { LIMITES_DA_TRIAGEM, TRIAGEM_PADRAO, lerAjustesDaTriagem } from '../../common/triagem';
 import { FORA_DO_ASSUNTO_PADRAO, OPCOES_DO_FORA_DO_ASSUNTO, lerLimiteDoForaDoAssunto } from '../atendente/fora-do-assunto';
+import { LIMITES_DE_CANCELAMENTO } from '../cardapio/limite-de-cancelamentos';
+import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
 import { FRASE_FORA_PADRAO, MINUTOS_ANTES_DA_EQUIPE, MINUTOS_DEPOIS_DA_EQUIPE, TEXTO_FORA_MAX, lerAjusteDaEquipe } from './horario-da-equipe';
 import { CANAIS_DO_PERFIL, JEITO_MAX, PERFIS_DO_ATENDENTE, PERFIS_FORA_DO_HORARIO, ROTULO_DO_CANAL, lerPerfisDoAtendente } from '../cardapio/perfis-do-atendente';
 import {
@@ -472,6 +474,8 @@ export class AtendimentoController {
     ]);
     // "O cliente cancela pelo atendente" (mig 529, C12): no grupo "Pedido alterado"; da empresa; nasce ligado.
     const clienteCancela = await this.filaEAvisos.roboClienteCancela(user.tenantId);
+    // O limite de cancelamentos por dia (mig 651, SQ-12): da empresa, em cada loja; nasce sem limite. Só com a parte das autorizações no ar.
+    const limite = misterAutorizacoesLigado() ? { cancelaPorDia: await this.filaEAvisos.cancelaPorDia(user.tenantId), cancelaPorDiaOpcoes: LIMITES_DE_CANCELAMENTO } : {};
     // C14/E4 (mig 539): a forma de pagamento e o CPF na nota pelo atendente; da empresa; nascem ligados.
     const formaECpf = await this.filaEAvisos.roboFormaECpf(user.tenantId);
     // Mig 557: "O atendente devolve no Pix o item tirado de pedido pago"; da empresa; nasce desligado (EP-10).
@@ -490,6 +494,7 @@ export class AtendimentoController {
       roboMuda,
       roboCobraPix,
       clienteCancela,
+      ...limite,
       roboMudaForma: formaECpf.mudaForma,
       roboTrocaNotaCpf: formaECpf.trocaNotaCpf,
       roboDevolvePix,
@@ -599,6 +604,7 @@ export class AtendimentoController {
     if (alterado?.roboMuda !== undefined) await this.filaEAvisos.salvarRoboMudaPedido(user, alterado.roboMuda);
     if (alterado?.roboCobraPix !== undefined) await this.filaEAvisos.salvarRoboCobraAdicionalPix(user, alterado.roboCobraPix);
     if (alterado?.clienteCancela !== undefined) await this.filaEAvisos.salvarRoboClienteCancela(user, alterado.clienteCancela);
+    if (alterado?.cancelaPorDia !== undefined) await this.filaEAvisos.salvarCancelaPorDia(user, alterado.cancelaPorDia);
     if (alterado?.roboMudaForma !== undefined || alterado?.roboTrocaNotaCpf !== undefined)
       await this.filaEAvisos.salvarRoboFormaECpf(user, { mudaForma: alterado.roboMudaForma, trocaNotaCpf: alterado.roboTrocaNotaCpf });
     if (alterado?.roboDevolvePix !== undefined) await this.filaEAvisos.salvarRoboDevolvePix(user, alterado.roboDevolvePix);

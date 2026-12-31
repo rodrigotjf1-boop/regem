@@ -123,7 +123,7 @@ export function osModulos(...nomes) {
 export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; export const clearToken = () => {}; export const getJwt = () => null;
 export const getUnidadeAtual = () => 'loja-do-topo'; export const getToken = () => null; export const getUnidadeFixa = () => null;
 const pedir = (method) => (url, corpo) => fetch(url, { method, headers: { 'X-Unidade-Id': getUnidadeAtual() }, body: corpo && JSON.stringify(corpo) }).then((r) => r.json());
-export const api = { get: pedir('GET'), post: pedir('POST') };`,
+export const api = { get: pedir('GET'), post: pedir('POST'), patch: pedir('PATCH') };`,
   );
   writeFileSync(join(tmp, 'anexo-do-servidor.mjs'), `export const nomeDoAnexo = () => '';`);
   const { ESNext } = ts.ModuleKind;
@@ -236,8 +236,14 @@ const ONDE = {
   'Delivery › Marketing': () => temNoMenu('Marketing'),
   'Delivery › Marketing › Propostas': () => temNoMenu('Marketing') && doFront('app', 'marketing', 'page.tsx').includes("k === 'propostas' ? 'Propostas'"),
   'Delivery › Marketing › Clube': () => temNoMenu('Marketing') && /k === 'clube' \? 'Clube'/.test(doFront('app', 'marketing', 'page.tsx')),
+  'Delivery › Marketing › Automáticas': () => temNoMenu('Marketing') && doFront('app', 'marketing', 'page.tsx').includes('Automáticas <span'),
+  'Delivery › Gestão do catálogo': () => temNoMenu('Gestão do catálogo'),
+  'Delivery › Configurações › Atendimento': () => temNoMenu('Configurações') && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'atendimento', label: 'Atendimento' }"),
+  'Delivery › Configurações › Robô de atendimento': () => temNoMenu('Configurações') && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'robo', label: 'Robô de atendimento' }"),
+  'Configurações › Aplicativos conectados': () => temNoMenu('Aplicativos conectados'),
   'Financeiro › Pacote do contador': () => temNoMenu('Pacote do contador'),
   'Mister › Pessoas': () => temNoMenu('Mister'),
+  'Mister › Autorizações': () => temNoMenu('Mister') && doFront('app', 'mister', 'page.tsx').includes("autorizacoes: 'Autorizações'"),
   'Mister › Avisos e relatórios': () => temNoMenu('Mister') && doFront('app', 'mister', 'page.tsx').includes("avisos: 'Avisos e relatórios'"),
 };
 /** V65: cada caminho de menu escrito nestes arquivos, da tela e do servidor, existe com esse nome. Devolve quantos achou. */

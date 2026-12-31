@@ -161,6 +161,8 @@ interface PreparoDaTransmissao {
  * "nota fiscal sem resposta" usar o MESMO número (V74): a nota que gastou todas é a que precisa de uma pessoa.
  */
 export const MAX_TENTATIVAS_CONSULTA_DA_NOTA = 12;
+/** Os minutos de espera entre uma consulta e a seguinte da mesma nota (o porquê está em `recuoMinutos`). A autorização do Mister usa os MESMOS. */
+export const RECUO_DA_CONSULTA_MIN: readonly number[] = [10, 30, 120, 360, 720, 1440];
 
 /** A série e o número da nota de teste, reservados por quem a pediu, dentro da transação que a monta. */
 export type ReservaDoTeste = (tx: Pick<DrizzleDB, 'execute'>) => Promise<{ serie: number; numero: number }>;
@@ -819,7 +821,7 @@ export class FiscalService {
   //
   // Com esta escada, a mesma nota é consultada no máximo 3 vezes na primeira hora (aos 2, 12 e
   // 42 minutos), e vai rareando. O botão da tela usa a MESMA conta — senão bastaria clicar.
-  private static readonly RECUO_MINUTOS = [10, 30, 120, 360, 720, 1440];
+  private static readonly RECUO_MINUTOS = RECUO_DA_CONSULTA_MIN;
 
   private static recuoMinutos(tentativas: number): number {
     const i = Math.max(0, Math.min(FiscalService.RECUO_MINUTOS.length - 1, Number(tentativas ?? 0)));

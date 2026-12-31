@@ -13,6 +13,7 @@ import { type PerfisDoAtendente, perfisDaEmpresa, salvarPerfisDoAtendente } from
 import { type AssuntosDoAtendente, assuntosDaEmpresa, paraOResponsavelSql, salvarAssuntosDoAtendente } from '../cardapio/assuntos-do-atendente';
 import { ajustesGravadosDaLoja, avisoDevido, casoDaLinha, nivelAgora, nivelDoEscalado } from '../../common/triagem';
 import { FORA_DO_ASSUNTO_PADRAO, limiteGravado } from '../atendente/fora-do-assunto';
+import { type LimiteDeCancelamentos, limiteDeCancelamentos } from '../cardapio/limite-de-cancelamentos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -478,6 +479,33 @@ export class FilaEAvisosService {
       if (e?.code === '42703' || e?.code === '42P01') return true; // banco sem a 529 (ou sem o robô): como nasce
       throw e;
     }
+  }
+
+  /** Quantos pedidos por dia o atendente cancela sozinho em cada loja (mig 651, SQ-12). `null` = sem limite, como sempre foi. */
+  cancelaPorDia(tenantId: string): Promise<LimiteDeCancelamentos> {
+    return limiteDeCancelamentos(this.db, tenantId);
+  }
+
+  /** Grava SÓ a coluna dele (V82); a mudança vai à auditoria, com o de antes e o de agora. */
+  async salvarCancelaPorDia(user: AuthUser, limite: LimiteDeCancelamentos): Promise<LimiteDeCancelamentos> {
+    const antes = await this.cancelaPorDia(user.tenantId);
+    if (antes === limite) return antes;
+    await this.db.execute(sql`
+      insert into robo_config (tenant_id, cancela_por_dia, atualizado_por)
+      values (${user.tenantId}::uuid, ${limite}::smallint, ${user.colaboradorId}::uuid)
+      on conflict (tenant_id) do update
+         set cancela_por_dia = excluded.cancela_por_dia, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+    await this.auditoria?.registrar({
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'config',
+      acao: 'robo_cancela_por_dia',
+      entidadeTipo: 'robo_config',
+      entidadeId: user.tenantId,
+      detalhe: { de: antes, para: limite },
+    });
+    return this.cancelaPorDia(user.tenantId);
   }
 
   /**

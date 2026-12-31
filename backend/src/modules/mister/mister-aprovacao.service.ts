@@ -112,6 +112,8 @@ export const ACAO_PIN_ERRADO_NOS_APLICATIVOS = 'aplicativos_pin_errado';
 export const ACAO_PIN_ERRADO_NA_CAMPANHA = 'campanha_pin_errado';
 /** E ao mandar ao advogado a pasta de um contrato (mig 660). Só o presidente lê, como o resto da pasta. */
 export const ACAO_PIN_ERRADO_NOS_CONTRATOS = 'so_presidente_contrato_pin_errado';
+/** E ao assinar o que o Mister pode fazer sem perguntar (mig 651). */
+export const ACAO_PIN_ERRADO_NA_AUTORIZACAO = 'mister_autorizacao_pin_errado';
 
 /**
  * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA nas últimas 24 horas, somando todo lugar em que ela digita o PIN de
@@ -119,6 +121,11 @@ export const ACAO_PIN_ERRADO_NOS_CONTRATOS = 'so_presidente_contrato_pin_errado'
  * já fica lá, com quem errou.
  */
 export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: string): Promise<boolean> {
+  return (await pinsErradosNoDia(db, tenantId, colaboradorId)) >= PIN_ERRADOS_NO_DIA;
+}
+
+/** Quantos desses a pessoa já errou nas últimas 24 horas. */
+export async function pinsErradosNoDia(db: any, tenantId: string, colaboradorId: string): Promise<number> {
   const [l] = linhas(
     await db.execute(sql`
       select count(*)::int as n from audit_log
@@ -129,9 +136,9 @@ export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: 
                       ${ACAO_PIN_ERRADO_NOS_DADOS}, ${ACAO_PIN_ERRADO_NA_COMPRA}, ${ACAO_PIN_ERRADO_NOS_PRAZOS},
                       ${ACAO_PIN_ERRADO_NO_PACOTE}, ${ACAO_PIN_ERRADO_NO_PRECO}, ${ACAO_PIN_ERRADO_NOS_ALIMENTOS}, ${ACAO_PIN_ERRADO_NA_SAUDE},
                       ${ACAO_PIN_ERRADO_NA_AVALIACAO}, ${ACAO_PIN_ERRADO_NA_FISCALIZACAO}, ${ACAO_PIN_ERRADO_NOS_APLICATIVOS},
-                      ${ACAO_PIN_ERRADO_NA_CAMPANHA}, ${ACAO_PIN_ERRADO_NOS_CONTRATOS})`),
+                      ${ACAO_PIN_ERRADO_NA_CAMPANHA}, ${ACAO_PIN_ERRADO_NOS_CONTRATOS}, ${ACAO_PIN_ERRADO_NA_AUTORIZACAO})`),
   );
-  return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
+  return Number(l?.n ?? 0);
 }
 
 export interface MeuPinDeAprovacao {

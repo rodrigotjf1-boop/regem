@@ -221,6 +221,7 @@ import {
 } from '../pedido-alterado/devolucao-pix';
 import { devolveItemNoPix, lerBaseDaDevolucao } from '../pedido-alterado/devolucao-pix-base';
 import { TETO_NAO_LIDO, type OQueTemTeto, devolucoesDoAtendente, motivoDoTeto, trocasDeNotaDoAtendente } from './teto-do-atendente';
+import { guardarLugar } from './limite-de-cancelamentos';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
 import { pixDosPedidos } from './pix-do-pedido';
@@ -1220,11 +1221,24 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     // O teto (Q12): cancelar o pedido pago no Pix devolve dinheiro — passou do limite do atendente, a cozinha segura e a equipe
     // decide, pelo mesmo caminho do ajuste desligado. O pedido que se paga na entrega não devolve nada e não conta.
-    const teto = caminho === 'cancela' && f.p.pagoNoPix ? await this.passouDoTeto(ctx, 'devolucoes', f.ped) : null;
+    const doTeto = caminho === 'cancela' && f.p.pagoNoPix ? await this.passouDoTeto(ctx, 'devolucoes', f.ped) : null;
+    // O limite de cancelamentos por dia (SQ-12), quando a loja escolheu um: o lugar deste fica guardado antes de cancelar.
+    const lugar =
+      caminho === 'cancela' && !doTeto && this.delivery
+        ? await guardarLugar(this.db, { tenantId, unidadeId: f.ped.unidadeId ?? null, pedidoId: f.p.id })
+        : null;
+    const teto = doTeto ?? lugar?.porque ?? null;
     if (caminho === 'cancela' && !teto && this.delivery) {
-      const r = await this.delivery.cancelarSistema(tenantId, f.p.id, motivoDoCancelamentoPeloCliente(motivoDoCliente), {
-        soNasSituacoes: SITUACOES_QUE_O_CLIENTE_CANCELA,
-      });
+      const devolver = () => lugar?.devolver().catch((e: any) => this.logger.warn(`limite de cancelamentos: o lugar do pedido ${f.p.id} não voltou (${e?.message ?? e})`));
+      const r = await this.delivery
+        .cancelarSistema(tenantId, f.p.id, motivoDoCancelamentoPeloCliente(motivoDoCliente), {
+          soNasSituacoes: SITUACOES_QUE_O_CLIENTE_CANCELA,
+        })
+        .catch(async (e: any) => {
+          await devolver();
+          throw e;
+        });
+      if (!r?.ok) await devolver();
       if (r?.ok)
         return {
           ok: true,

@@ -30,7 +30,8 @@ describe('mister — os avisos escritos: os grupos e quando', () => {
       'Servidor da loja': ['servidor'],
       // FR4: os três da conferência fiscal ficam no texto fixo (os códigos e os valores são os da conferência — V132).
       Fiscal: ['fiscal', 'null'],
-      'O próprio Mister': ['mister'],
+      // AG12: a autorização que parou diz o motivo gravado e como ela volta: fica no texto fixo.
+      'O próprio Mister': ['mister', 'null'],
       'Documentos e dinheiro': ['null'],
       'Pessoas e ponto': ['null'],
       // ST5: o salão e os treinos ficam no texto fixo: a lei, a data e a conta são as da tela.

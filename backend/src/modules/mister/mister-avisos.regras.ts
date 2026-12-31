@@ -23,6 +23,7 @@ import { destinosDoContrato, ehAvisoDoContrato, type TipoDosContratos } from './
 import { destinosDoSalao, ehAvisoDoSalao, type TipoDoSalao } from './mister-avisos-salao';
 import { DESTINOS_DA_CENTRAL, ehAvisoDaCentral, type TipoDaCentral } from './mister-avisos-da-central';
 import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
+import { ehAvisoDasAutorizacoes, type TipoDasAutorizacoes } from './autorizacoes/aviso';
 import type { TipoDasVagas } from './mister-avisos-vagas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
@@ -226,6 +227,8 @@ export type TipoDeAviso =
   | TipoDaCentral
   // Campanhas com teto e vagas em ordem (CV1 e CV5; protótipo `regem-campanhas-e-vagas.html`): só com `CAMPANHAS_COM_TETO` e `VAGAS_EM_ORDEM` ligadas.
   | TipoDasCampanhas
+  // O que o Mister pode fazer sem perguntar (AG12; `autorizacoes/aviso.ts`): só com `MISTER_AUTORIZACOES` ligada.
+  | TipoDasAutorizacoes
   | TipoDasVagas;
 
 export interface RegraDoAviso {
@@ -361,6 +364,16 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'O próprio Mister',
     titulo: 'A chave de IA parou',
     descricao: 'Sem crédito, no teto de gasto ou recusada: as perguntas e os relatórios param até a chave voltar.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // O que o Mister pode fazer sem perguntar (AG12; protótipo `regem-mister-autorizacoes.html`). Texto fixo, sem IA, só ao presidente, ligado de fábrica e
+  // comum. A tela só o mostra com `MISTER_AUTORIZACOES` ligada.
+  {
+    tipo: 'autorizacao_parou',
+    grupo: 'O próprio Mister',
+    titulo: 'Uma autorização parou sozinha',
+    descricao: 'Duas falhas seguidas, dois "não era para fazer", ou aquilo de que ela depende caiu. Daí em diante ele pergunta, e ela só volta com o PIN, em Mister › Autorizações.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -1563,7 +1576,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasTaxas(tipo)) return destinosDasTaxas(tipo);
   if (ehAvisoDosAplicativos(tipo)) return destinosDosAplicativos(tipo);
   if (ehAvisoDaReputacao(tipo)) return destinosDaReputacao(tipo);
-  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
+  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo) || ehAvisoDasAutorizacoes(tipo)) return ['presidente'];
   if (ehAvisoDoContrato(tipo)) return destinosDoContrato(tipo);
   if (ehAvisoDoSalao(tipo)) return destinosDoSalao(tipo);
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
@@ -1754,8 +1767,8 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (ehAvisoDaReputacao(tipo) && (destinos.some((d) => !(destinosDaReputacao(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
-    // banco, no caixa dos próximos dias, e o teto das campanhas, também.
-    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+    // banco, no caixa dos próximos dias, o teto das campanhas e a autorização que parou, também.
+    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo) || ehAvisoDasAutorizacoes(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
     // Contratos da loja (CX5): o aluguel é só do presidente, e o que o gerente vê vai só pelo WhatsApp dele. Ninguém mais tem a quem subir.
     if (ehAvisoDoContrato(tipo) && (destinos.some((d) => !(destinosDoContrato(tipo) as string[]).includes(d)) || escalaMin !== null))

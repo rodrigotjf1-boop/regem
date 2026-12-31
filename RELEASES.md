@@ -23,6 +23,29 @@
 > inclusive o marcado "depois do `.exe` 1.30.25" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1977 vai marcado "**depois do `.exe` 1.30.26**".
 
+- **O que o Mister pode fazer sem perguntar: a pré-autorização assinada com o PIN, com limite, data para acabar e um botão de parar (fases SQ1 e SQ2
+  da AG12; 31/12; mig 651, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `MISTER_AUTORIZACOES=1` no
+  serviço `regem-api`.** No servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs`, com as seis tabelas novas (V21): vai no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 651 na nuvem. A conferência dela devolve 11 linhas, todas com `ok = true`.
+  Com a chave ligada, o Mister ganha a parte **Autorizações**, ao lado de "Para você". O presidente assina com o PIN de aprovação uma frase ("Sempre
+  que uma impressora ficar 2 minutos parada com via esperando, o Mister pode reiniciar a impressão dela. Até 5 por dia. Vale até tal dia, na loja tal"),
+  e o pedido que ele aprovaria com um toque passa a ser feito na hora, pela mesma porta de sempre. **São cinco, e só estas:** religar o produto que
+  voltou, pedir o próximo plano de postagens, reiniciar a impressão parada, mandar a via de teste e consultar a nota de novo. Nenhuma paga, publica,
+  manda dado para fora nem pede o PIN hoje. Cada uma vale até 90 dias e para sozinha com duas falhas seguidas, com dois "não era para fazer" em 30 dias
+  ou quando quem assinou perde o acesso. Parar é na hora, sem o PIN; voltar pede o PIN. O gerente vê e para as da loja dele, e pede uma ao presidente.
+  Depois de 6 aprovações seguidas da mesma coisa, o Mister oferece.
+  **O que já sai sozinho:** um quadro só de leitura com o que a loja já deixava sair por ajuste (cancelar, devolver no Pix, trocar a nota, avisar o
+  cliente), com quanto saiu no mês, hoje e o limite. O que ninguém registra aparece como "Ainda não conto", nunca zero.
+  **O limite de cancelamentos do atendente:** em Delivery › Configurações › Atendimento › Pedido alterado, quantos pedidos por dia ele cancela sozinho em
+  cada loja (3, 5 ou 10). Nasce em "Sem limite, como hoje": nenhuma loja muda sem alguém escolher. Passou do limite, o pedido vai para a equipe.
+  **Um aviso novo, comum,** que se desliga em Mister › Avisos e relatórios: uma autorização parou sozinha (só ao presidente). O resumo do dia ganha uma
+  linha com o que ele fez por autorização.
+  **Para começar:** (1) o presidente cria o PIN de aprovação, em Mister › Pessoas ou na própria tela; (2) religar o produto pede um aplicativo, o totem ou a TV ligados;
+  pedir o plano pede o Liame ligado, com o pedido de plano liberado.
+  **Com a chave desligada, nada muda:** as mesmas perguntas de hoje, e a parte nova não aparece. Sem outra variável, sem APK, sem modelo novo na Meta,
+  sem ferramenta nova de IA e sem custo. Falta a SQ3 (oferecer e parar pelo WhatsApp, o aviso da véspera e o resumo) e a SQ4 (as que mexem com dinheiro).
+
 - **As vagas em ordem e as campanhas pela conversa com o Mister: as fases CV4 e CV5 das Campanhas com teto e vagas (31/12; mig 664, só nuvem) —
   depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `VAGAS_EM_ORDEM=1` (as vagas) e `CAMPANHAS_COM_TETO=1` (as
   campanhas pela conversa) no serviço `regem-api`.** No servidor da loja nada disto existe: nem as tabelas, nem as rotas. O único arquivo de lá que
