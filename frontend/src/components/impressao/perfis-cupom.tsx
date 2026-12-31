@@ -80,6 +80,7 @@ const CUPOM_MOCK: Record<string, string[]> = {
   cobrarCliente: ['COBRAR R$ 32,00'],
   bandeiras: ['Bandeira: Visa'],
   qrcode: ['[   QR CODE   ]'],
+  documento: ['PEDIR DOCUMENTO COM FOTO.', 'Se for menor, não entregue a bebida.'],
   pacote: ['Contém trigo, ovos e leite', 'Produto para consumo imediato.', 'Se o lacre estiver rompido, não consuma.'],
   // campos de produção / totem / caixa
   origemPedido: ['Totem - autoatendimento'],
@@ -111,8 +112,16 @@ const CUPOM_MOCK: Record<string, string[]> = {
 const GRUPOS: Record<string, string> = { cliente: 'Cliente', producao: 'Produção', caixa: 'Caixa' };
 const grupoDe = (p: any) => GRUPOS[p.grupo] ?? 'Cliente';
 const ehPseudo = (c: any) => c.key === '_espaco' || c.key === '_tracejado';
-/** O campo sai no papel? O do pacote depende também da frase, ligada em Configurações › Cozinha e alimentos para sair nesta via. */
-const saiNoPapel = (c: any, pacoteLigado: boolean): boolean => !!c.visivel && (c.key !== 'pacote' || pacoteLigado);
+/** Os campos que se ligam em outra tela: o do pacote em Configurações › Cozinha e alimentos, e o de pedir documento em Cadastros › Cardápio. */
+export interface LigadosFora {
+  pacote: boolean;
+  documento: boolean;
+}
+const ONDE_LIGA: Record<keyof LigadosFora, string> = { pacote: '(liga em Cozinha e alimentos)', documento: '(liga em Cardápio, na parte Bebida alcoólica)' };
+const ligaFora = (key: string): key is keyof LigadosFora => key === 'pacote' || key === 'documento';
+const ondeLiga = (key: string): string => (ligaFora(key) ? ONDE_LIGA[key] : '(sempre)');
+const estaLigado = (key: string, ligados: LigadosFora): boolean => !ligaFora(key) || ligados[key];
+const saiNoPapel = (c: any, ligados: LigadosFora): boolean => !!c.visivel && estaLigado(c.key, ligados);
 const nomeDoCampo = (c: any) => (c.key === '_espaco' ? 'Linha em branco' : c.key === '_tracejado' ? 'Linha divisória' : c.label);
 const ID_TITULO = 'perfis-titulo';
 
@@ -169,13 +178,13 @@ async function gravarPerfil(p: any, excluir = false) {
 // cupom imprime, em que ordem e em quais impressoras. Lista dos perfis; a edição (campos, ordem,
 // tamanho, impressoras) é na gaveta larga, com a prévia ao lado, e grava só o perfil editado.
 export function PerfisCupom({
-  perfis, catalogo, pacoteLigado, impressoras, pode, recarregar,
+  perfis, catalogo, ligados, impressoras, pode, recarregar,
 }: {
   perfis: any[];
   /** Todos os campos que um perfil personalizado pode puxar. */
   catalogo: { key: string; label: string; grupo: string }[];
-  /** A frase do pacote está ligada nesta loja, e sai na via (e não numa etiqueta à parte). */
-  pacoteLigado: boolean;
+  /** O que se liga em outra tela e está ligado nesta loja. A frase do pacote: ligada, e saindo na via (e não numa etiqueta à parte). */
+  ligados: LigadosFora;
   /** `null` = a lista de impressoras não carregou: a tela conta as do perfil, sem dizer o nome. */
   impressoras: any[] | null;
   pode: boolean;
@@ -257,7 +266,7 @@ export function PerfisCupom({
               titulo: 'Campos no cupom',
               celula: (p) => {
                 const dados = p.campos.filter((c: any) => !ehPseudo(c));
-                return <span className="whitespace-nowrap font-mono">{dados.filter((c: any) => saiNoPapel(c, pacoteLigado)).length} de {dados.length}</span>;
+                return <span className="whitespace-nowrap font-mono">{dados.filter((c: any) => saiNoPapel(c, ligados)).length} de {dados.length}</span>;
               },
             },
           ]}
@@ -277,7 +286,7 @@ export function PerfisCupom({
       )}
 
       {editando && (
-        <EditorPerfil perfil={editando} catalogo={catalogo} pacoteLigado={pacoteLigado} impressoras={impressoras ?? []} pode={pode} aoFechar={() => setEditando(null)}
+        <EditorPerfil perfil={editando} catalogo={catalogo} ligados={ligados} impressoras={impressoras ?? []} pode={pode} aoFechar={() => setEditando(null)}
           aoSalvar={async () => { setEditando(null); await recarregar(); }} />
       )}
       {excluindo && (
@@ -301,8 +310,8 @@ const BOTAO_ICONE =
   'grid h-10 w-10 flex-none place-items-center rounded-md border border-input bg-card text-secondary-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40';
 
 function EditorPerfil({
-  perfil, catalogo, pacoteLigado, impressoras, pode, aoFechar, aoSalvar,
-}: { perfil: any; catalogo: { key: string; label: string }[]; pacoteLigado: boolean; impressoras: any[]; pode: boolean; aoFechar: () => void; aoSalvar: () => void }) {
+  perfil, catalogo, ligados, impressoras, pode, aoFechar, aoSalvar,
+}: { perfil: any; catalogo: { key: string; label: string }[]; ligados: LigadosFora; impressoras: any[]; pode: boolean; aoFechar: () => void; aoSalvar: () => void }) {
   const formId = useId();
   const [p, setP] = useState<any>(() => ({ ...perfil, campos: perfil.campos.map((c: any) => ({ ...c })), impressoras: [...(perfil.impressoras ?? [])] }));
   const [sujo, setSujo] = useState(false);
@@ -394,7 +403,7 @@ function EditorPerfil({
     const out: LinhaDaPrevia[] = [];
     let anteriorSimples = false; // o campo de cima ocupou uma linha só (o servidor só agrupa nesse caso)
     for (const c of p.campos) {
-      if (!saiNoPapel(c, pacoteLigado)) continue;
+      if (!saiNoPapel(c, ligados)) continue;
       // O tipo do movimento é o próprio rótulo do perfil (SANGRIA, SUPRIMENTO, CANCELAMENTO…).
       const mock =
         c.key === '_espaco' ? [''] : c.key === '_tracejado' ? ['-'.repeat(24)]
@@ -558,14 +567,14 @@ function EditorPerfil({
                         className={`hidden flex-none cursor-grab lg:inline-flex ${texto2}`}>
                         <GripVertical className="h-4 w-4" />
                       </span>
-                      <span className={`min-w-[9rem] flex-1 text-sm ${pseudo ? `italic ${texto2}` : 'font-semibold'} ${saiNoPapel(c, pacoteLigado) ? '' : 'line-through decoration-1'}`}>
+                      <span className={`min-w-[9rem] flex-1 text-sm ${pseudo ? `italic ${texto2}` : 'font-semibold'} ${saiNoPapel(c, ligados) ? '' : 'line-through decoration-1'}`}>
                         {pseudo ? `— ${nome.toLowerCase()} —` : nome}
-                        {c.fixo && <span className={`ml-1 text-xs font-normal ${texto2}`}>{c.key === 'pacote' ? '(liga em Cozinha e alimentos)' : '(sempre)'}</span>}
+                        {c.fixo && <span className={`ml-1 text-xs font-normal ${texto2}`}>{ondeLiga(c.key)}</span>}
                       </span>
                       {!pseudo && (
                         <>
                           <label className={MARCA}>
-                            <input type="checkbox" className="h-5 w-5 accent-primary" checked={c.fixo ? saiNoPapel(c, pacoteLigado) : !!c.visivel} disabled={!!c.fixo} onChange={(e) => mudarCampo(i, { visivel: e.target.checked })} aria-label={`Mostrar ${nome} no cupom`} />
+                            <input type="checkbox" className="h-5 w-5 accent-primary" checked={c.fixo ? saiNoPapel(c, ligados) : !!c.visivel} disabled={!!c.fixo} onChange={(e) => mudarCampo(i, { visivel: e.target.checked })} aria-label={`Mostrar ${nome} no cupom`} />
                             Mostrar
                           </label>
                           <label className={MARCA} title={ehAvisoNaoFiscal(c.key) ? 'O aviso de que não é documento fiscal sai sempre em negrito' : undefined}>

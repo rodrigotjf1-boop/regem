@@ -1,7 +1,7 @@
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
-import { anotarEventoNaoTratado, deveAnotar, formaDoEvento } from './ifood-eventos';
+import { anotarEventoNaoTratado, anotarFormaDoCancelamento, deveAnotar, formaDoEvento } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -103,5 +103,16 @@ descrever('iFood — eventos que o Regem ainda não trata (Postgres)', () => {
     expect(l1.contexto).toMatchObject({ pedido: 'o-2', campos: ['address', 'address.streetName', 'address.complement'] });
     expect(JSON.stringify(l1.contexto)).not.toMatch(/Secreta|apto/);
     expect(l2).toMatchObject({ ocorrencias: 1, contexto: { mudancas: ['EDIT_ITEMS'], pedido: 'o-3' } });
+  });
+
+  it('o aviso de cancelamento deixa só os nomes dos campos, já resolvido, e continua assim na vez seguinte', async () => {
+    const ig = { tenantId: tenant, unidadeId: null };
+    const can = (pedido: string) => ({ code: 'CAN', fullCode: 'CANCELLED', orderId: pedido, metadata: { CANCEL_REASON: 'Cliente Inventado não atendeu', details: { reasonCode: '501' } } });
+    expect(await anotarFormaDoCancelamento(db, ig, can('c-1'))).toBe(true);
+    expect(await anotarFormaDoCancelamento(db, ig, can('c-2'))).toBe(true);
+    const linhas = await q(`select nivel, ocorrencias, resolvido, contexto from telemetria_evento where tenant_id = $1 and tipo = 'ifood_forma_do_cancelamento'`, [tenant]);
+    expect(linhas).toEqual([expect.objectContaining({ nivel: 'info', ocorrencias: 2, resolvido: true })]);
+    expect(linhas[0].contexto.campos).toEqual(['CANCEL_REASON', 'details', 'details.reasonCode']);
+    expect(semSorteio(linhas[0].contexto)).not.toMatch(/Inventado|501/);
   });
 });

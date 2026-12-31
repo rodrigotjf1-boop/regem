@@ -18,6 +18,9 @@ export type AchadoLido = Omit<Guardado, 'situacao'> & {
   acaoHaMs: number | null;
   resolvidoEm: string | null;
   quemDisse: { id: string | null; nome: string | null };
+  /** O gerente pediu ao presidente. */
+  pedidoEm: string | null;
+  quemPediu: { id: string | null; nome: string | null };
 };
 export type Vivo = AchadoLido & Guardado;
 export const estaVivo = (a: AchadoLido): a is Vivo => a.situacao !== 'resolvido';
@@ -28,11 +31,11 @@ const ler = async (ex: Executor, tenantId: string, onde: SQL): Promise<AchadoLid
       select id::text as id, unidade_id::text as "lojaId", aplicativo, assunto, alvo, produto_id::text as "produtoId", situacao, visto, ${sqlInstante(sql`leitura_em`)} as "leituraEm",
              ${sqlInstante(sql`aberto_em`)} as "abertoEm", quieto_ate::text as "quietoAte", ${sqlInstante(sql`quieto_em`)} as "quietoEm", quieto_por::text as quem, quieto_por_nome as quem_nome,
              ${sqlInstante(sql`mudei_em`)} as "mudeiEm", acao, ${sqlInstante(sql`acao_em`)} as "acaoEm", extract(epoch from clock_timestamp() - acao_em)::float8 * 1000 as "acaoHaMs",
-             ${sqlInstante(sql`resolvido_em`)} as "resolvidoEm"
+             ${sqlInstante(sql`resolvido_em`)} as "resolvidoEm", ${sqlInstante(sql`pedido_em`)} as "pedidoEm", pedido_por::text as pediu, pedido_por_nome as pediu_nome
         from aplicativo_achado
        where tenant_id = ${tenantId}::uuid and ${onde}
        order by aberto_em, id`),
-  ).map(({ quem, quem_nome, ...a }) => ({ ...a, quemDisse: { id: quem ?? null, nome: quem_nome ?? null } }));
+  ).map(({ quem, quem_nome, pediu, pediu_nome, ...a }) => ({ ...a, quemDisse: { id: quem ?? null, nome: quem_nome ?? null }, quemPediu: { id: pediu ?? null, nome: pediu_nome ?? null } }));
 
 /** O que está vivo em cada loja. */
 export const lerVivos = async (ex: Executor, tenantId: string, lojaIds: readonly string[]): Promise<Vivo[]> =>
@@ -59,7 +62,9 @@ export async function gravarMudancas(tx: Executor, tenantId: string, lojaId: str
              quieto_por = case when x.reabre then null else a.quieto_por end, quieto_por_nome = case when x.reabre then null else a.quieto_por_nome end,
              mudei_em = case when x.reabre then null else a.mudei_em end, mudei_por = case when x.reabre then null else a.mudei_por end,
              mudei_por_nome = case when x.reabre then null else a.mudei_por_nome end,
-             acao = case when x.reabre then null else a.acao end, acao_em = case when x.reabre then null else a.acao_em end
+             acao = case when x.reabre then null else a.acao end, acao_em = case when x.reabre then null else a.acao_em end,
+             pedido_em = case when x.reabre then null else a.pedido_em end, pedido_por = case when x.reabre then null else a.pedido_por end,
+             pedido_por_nome = case when x.reabre then null else a.pedido_por_nome end
         from jsonb_to_recordset(${JSON.stringify(m.mudar)}::jsonb) as x(id uuid, situacao text, visto jsonb, "leituraEm" timestamptz, reabre boolean)
        where ${daLoja} and a.id = x.id`);
   const abriu = m.novos.length

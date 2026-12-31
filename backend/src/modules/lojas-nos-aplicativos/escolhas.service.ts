@@ -14,19 +14,20 @@ import { lerPelosIds, type AchadoLido, type Vivo } from './achados-guardados';
 import { AchadosDaPessoaService, type LinhaPedida } from './achados-da-pessoa.service';
 import { AchadosService } from './achados.service';
 import { feito } from './andamento';
-import { atorDe, conflito, exigirLigado, exigirPresidente, linhas, lojasDaEmpresa, naAuditoria, recusa } from './comum';
+import { atorDe, conflito, ehPresidente, exigirLigado, exigirPresidente, linhas, lojasDaEmpresa, naAuditoria, recusa } from './comum';
 import { DePropositoDto, HojeNaoAbreDto, IdsDto, JaMudeiDto } from './dto/aplicativos.dto';
 import { LeituraDosAplicativosService } from './leitura-dos-aplicativos.service';
-import { comoConfiroOFeriado, naoUsa, nosDias } from './linha-do-achado';
+import { comoConfiroOFeriado, DIAS_DO_PEDIDO, naoUsa, nosDias, O_QUE_SE_PEDE } from './linha-do-achado';
 import { AplicativosPinService } from './pin.service';
+import { PresidenteRecebeService } from './presidente-recebe.service';
 import { DE_PROPOSITO_DIAS } from './quadro';
 import { RespostaDasAcoesService, type Resposta } from './resposta-das-acoes.service';
 
 const MUDOU = () => conflito('Isto mudou enquanto você olhava. Confira de novo.', 'MUDOU');
 
 /**
- * O QUE A PESSOA DIZ sobre um achado, sem mandar nada a aplicativo nenhum: "é de propósito", "hoje não abre", "já mudei no Portal" e "volte a
- * avisar". "Nunca às segundas" é a exceção que grava no cadastro: muda o horário da loja no Regem, com o PIN do presidente.
+ * O QUE A PESSOA DIZ sobre um achado, sem mandar nada a aplicativo nenhum: "é de propósito", "hoje não abre", "já mudei no Portal", "volte a
+ * avisar" e, de quem está na loja, "peça ao presidente". "Nunca às segundas" é a exceção que grava no cadastro: muda o horário da loja no Regem, com o PIN do presidente.
  */
 @Injectable()
 export class EscolhasService {
@@ -39,6 +40,7 @@ export class EscolhasService {
     private readonly conferencia: ConferenciaService,
     private readonly pin: AplicativosPinService,
     private readonly auditoria: AuditoriaService,
+    private readonly doPresidente: PresidenteRecebeService,
   ) {}
 
   /** Preço, horário e foto: para sempre ou por 30 dias, e é com o presidente. O produto que "fica pausado" vale só hoje, e é de quem está na loja. */
@@ -61,6 +63,21 @@ export class EscolhasService {
     } else if (!(await this.pessoa.calar(u, linha.loja, abertos.map((a) => a.id), ate, agora))) throw MUDOU();
     await this.auditar(u, linha, 'disse_que_e_de_proposito', abertos, { ate });
     return this.respostas.com(u, unidade, feito(soHoje ? 'Combinado. Não pergunto mais hoje.' : 'Guardado. Fica em "De propósito".'), agora);
+  }
+
+  /** Preço, foto e horário são do presidente: quem está na loja pede, e ele recebe pelo Mister, com a prévia. Nada muda no aplicativo. */
+  async pedir(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<Resposta> {
+    exigirLigado();
+    if (ehPresidente(u)) throw conflito('Quem acerta é você: não precisa pedir.', 'VOCE_ACERTA');
+    const { ids } = lerPelaPorta(IdsDto, corpo);
+    const linha = await this.pessoa.pegar(u, unidade, ids, O_QUE_SE_PEDE);
+    const abertos = await this.pessoa.pendentes(u, linha, agora);
+    const jaPediram = abertos.some((a) => a.pedidoEm && agora.getTime() - Date.parse(a.pedidoEm) < DIAS_DO_PEDIDO * 864e5);
+    if (!jaPediram && !(await this.doPresidente.recebe(u.tenantId, linha.loja.id, 'aplicativo_diferenca')))
+      throw conflito('O presidente não recebe este aviso pelo Mister agora. Fale com ele.', 'PRESIDENTE_NAO_RECEBE');
+    if (jaPediram || !(await this.pessoa.pedir(u, linha.loja, abertos.map((a) => a.id), agora))) return this.respostas.com(u, unidade, feito('O pedido já está com o presidente.'), agora);
+    await this.auditar(u, linha, 'pediu_ao_presidente', abertos);
+    return this.respostas.com(u, unidade, feito(`Pedido feito. ${this.doPresidente.quando(agora, linha.loja.fuso)}`), agora);
   }
 
   async voltarAAvisar(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()): Promise<Resposta> {

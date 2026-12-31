@@ -2056,6 +2056,8 @@ export class ProducaoPedidoService {
               ? [`COBRAR ${money(dados.cobrarCliente)}`]
               : [dados.semCusto ? 'NADA A COBRAR' : 'PAGO - NADA A COBRAR'],
       bandeiras: () => (dados.bandeiras ? [`Bandeira: ${dados.bandeiras}`] : []),
+      // Só no pedido que leva bebida alcoólica: quem entrega pede o documento.
+      documento: () => (Array.isArray(dados.documento) ? dados.documento.map(textoNaVia) : []),
       // O pacote da entrega (mig 628): o que os pratos contêm e as duas frases, separado do pagamento por um traço.
       pacote: () => (Array.isArray(dados.pacote) && dados.pacote.length ? ['-'.repeat(24), ...dados.pacote.map(textoNaVia)] : []),
       qrcode: () => (dados.qrData ? [`@QR:${dados.qrData}`] : []),

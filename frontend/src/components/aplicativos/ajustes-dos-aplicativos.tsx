@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { handleApiError } from '@/lib/api';
 import { apiAplicativos } from '@/lib/api-aplicativos';
-import { ajustesNaTela, corpoDosAjustes, LIMITES_DO_PRECO, VENDAS_DA_FOTO, type AjustesDosAplicativos as Gravados, type AjustesLidos } from '@/lib/lojas-nos-aplicativos';
+import { ajustesNaTela, CONTESTAR_DE, CONTESTAR_LEMBRAR, corpoDosAjustes, LIMITES_DO_PRECO, VENDAS_DA_FOTO, type AjustesDosAplicativos as Gravados, type AjustesLidos } from '@/lib/lojas-nos-aplicativos';
 import { toast } from '@/lib/toast';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
@@ -14,7 +14,8 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { useAplicativosLigado } from './use-aplicativos-ligado';
 
 // OS AJUSTES DE "ARRUMAR NOS APLICATIVOS" (protótipo `mockups/regem-lojas-nos-aplicativos.html`, "Ajustes"), só do presidente: em Mister ›
-// Avisos e relatórios. Dizem o que o Regem confere e mostra na aba. O PIN de cada mudança e o prato tirado de venda não se desligam.
+// Avisos e relatórios. Dizem o que o Regem confere e mostra na aba e em Atendimento › Mais › Cancelamentos para contestar. O PIN de cada mudança e o prato
+// tirado de venda não se desligam.
 
 const ID = 'aplicativos-ajustes';
 const cadeado = (texto: string) => () => <span className="block text-sm font-semibold">🔒 {texto}</span>;
@@ -23,7 +24,7 @@ const GRUPOS: GrupoDeAjustes[] = [
   {
     titulo: 'O que conferir',
     itens: [
-      { id: 'lojaFechada', rotulo: 'Loja fechada na hora de abrir', ajuda: 'Olho 5 minutos depois do horário da loja.', tipo: 'chave', palavras: 'aberta pausada iFood 99' },
+      { id: 'lojaFechada', rotulo: 'Loja fechada na hora de abrir', ajuda: 'Avisa 5 minutos depois do horário.', tipo: 'chave', palavras: 'aberta pausada iFood 99' },
       { id: 'semEstoque', rotulo: 'Produto sem estoque e à venda', ajuda: 'E o que está pausado no Regem, e segue à venda no aplicativo.', tipo: 'chave' },
       { id: 'voltou', rotulo: 'Produto que voltou ao estoque e segue pausado', tipo: 'chave', palavras: 'religar' },
       { id: 'limitePreco', rotulo: 'Preço diferente do cadastro', tipo: 'selecao', opcoes: [...LIMITES_DO_PRECO] },
@@ -37,6 +38,15 @@ const GRUPOS: GrupoDeAjustes[] = [
       { id: 'umToque', rotulo: 'Pausar ou religar um produto', tipo: 'livre', desenhar: cadeado('Um toque') },
       { id: 'comPin', rotulo: 'Preço, horário e foto', ajuda: 'Com a prévia do que o cliente vai ver.', tipo: 'livre', palavras: 'PIN', desenhar: cadeado('Seu PIN') },
       { id: 'lojaInteira', rotulo: 'Pausar a loja inteira', ajuda: 'Reabrir é com um toque.', tipo: 'livre', palavras: 'PIN', desenhar: cadeado('Seu PIN') },
+    ],
+  },
+  {
+    titulo: 'Cancelamentos para contestar',
+    itens: [
+      { id: 'contestarDe', rotulo: 'Avisar a partir de', ajuda: 'Os menores continuam na lista, em Atendimento.', tipo: 'selecao', palavras: 'contestação iFood 99 reembolso', opcoes: [...CONTESTAR_DE] },
+      { id: 'contestarLembrar', rotulo: 'Lembrar antes do prazo', tipo: 'selecao', palavras: 'contestação', opcoes: [...CONTESTAR_LEMBRAR] },
+      { id: 'contestarAcordo', rotulo: 'Avisar antes de aceitar um acordo', ajuda: 'Quem aceita não pode contestar depois.', tipo: 'chave', palavras: 'disputa iFood' },
+      { id: 'contestar', rotulo: 'Contestar', ajuda: 'O Regem escreve o texto e mostra a prova.', tipo: 'livre', palavras: 'contestação', desenhar: cadeado('Sempre você, no Portal') },
     ],
   },
 ];

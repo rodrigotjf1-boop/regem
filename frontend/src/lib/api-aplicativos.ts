@@ -46,6 +46,8 @@ export const apiAplicativos = {
   foto: ({ ids, temFoto, imagemRef, quadrada, pin }: CorpoDaFoto) => mandar('/foto', { ids: [...ids], temFoto, ...(imagemRef ? { imagemRef } : {}), ...(quadrada ? { quadrada } : {}), pin }),
 
   deProposito: (ids: readonly string[], prazo: Prazo) => mandar('/de-proposito', { ids: [...ids], prazo }),
+  /** Do gerente: o preço, a foto e o horário são do presidente, e ele recebe o pedido pelo Mister. */
+  pedir: (ids: readonly string[]) => mandar('/pedir', { ids: [...ids] }),
   voltarAAvisar: (ids: readonly string[]) => mandar('/voltar-a-avisar', { ids: [...ids] }),
   /** O PIN só vai em "nunca neste dia", que muda o horário da loja. */
   hojeNaoAbre: (id: string, quando: QuandoNaoAbre, pin?: string) => mandar('/hoje-nao-abre', { id, quando, ...(pin ? { pin } : {}) }),

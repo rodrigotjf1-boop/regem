@@ -12,6 +12,7 @@ import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDosDados, soDoPresidenteNosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
 import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { destinosDosPrazos, ehAvisoDosPrazos, type TipoDosPrazos } from './mister-avisos-prazos';
+import { destinosDosAplicativos, ehAvisoDosAplicativos, type TipoDosAplicativos } from './mister-avisos-aplicativos';
 import { destinosDoPacote, ehAvisoDoPacote, type TipoDoPacote } from './mister-avisos-pacote';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
@@ -202,6 +203,9 @@ export type TipoDeAviso =
   // Pacote do contador, fase P5 (protótipo `regem-pacote-do-contador.html`, "No celular"; `mister-avisos-pacote.ts`): só com
   // `PACOTE_DO_CONTADOR` ligada.
   | TipoDoPacote
+  // A loja certa em todos os aplicativos, fase AP5 (protótipo `regem-lojas-nos-aplicativos.html`, "No celular"; `mister-avisos-aplicativos.ts`): só com
+  // `LOJAS_NOS_APLICATIVOS` ligada.
+  | TipoDosAplicativos
   | TipoDoCaixa
   // Uma voz só (PV2c; `mister-avisos-da-central.ts`): os casos da Central de Atendimento. Nascem desligados.
   | TipoDaCentral
@@ -615,6 +619,52 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'No começo do mês, o que a gerência tem de acertar antes de o pacote ir à contabilidade: a batida que faltou, o dia da volta de alguém, a contagem do estoque. Avisa uma vez, e de novo a cada "Pedir à gerência" do presidente. Nunca traz valor. Das 9:00 às 20:00. Vai só ao gerente da loja. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
     padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  // A loja certa em todos os aplicativos (AP5). Os cinco nascem ligados e comuns: a empresa desliga, e a pessoa cala. O gerente lê só o da loja dele, e nunca um valor.
+  {
+    tipo: 'aplicativo_loja_fechada',
+    grupo: 'Na loja',
+    titulo: 'Loja fechada num aplicativo na hora de abrir',
+    descricao:
+      'Quando a loja está fechada no iFood ou na 99 no horário em que devia estar aberta, com o botão de abrir. Nada abre sozinho. O tempo de espera se muda em Delivery › Gestão do catálogo › Arrumar nos aplicativos.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'aplicativo_produto',
+    grupo: 'Na loja',
+    titulo: 'Produto à venda, pausado ou esgotado diferente nos aplicativos',
+    descricao:
+      'Quando um produto acabou, ou saiu de venda, e continua à venda no iFood, na 99 ou na TV, e quando ele voltou e segue pausado por lá. O botão pausa ou religa nos aplicativos. Sai com a loja aberta. Sem gerente ligado na loja, vai ao presidente.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'aplicativo_diferenca',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Preço, foto, horário ou feriado diferente nos aplicativos',
+    descricao:
+      'Quando o preço, a foto, o horário ou um dia especial está diferente no iFood ou na 99. Preço e foto mudam só com o PIN; horário e feriado, só no Portal, com o passo a passo. Das 9:00 às 20:00, no horário da loja.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'aplicativo_contestar',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Cancelamento que dá para contestar',
+    descricao:
+      'Quando um pedido cancelado do iFood ou da 99 ainda dá para contestar, antes de o prazo acabar, e depois, para saber se o dinheiro voltou. O Regem não contesta: mostra a prova e o texto para copiar. Das 9:00 às 20:00.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'bebida_pela_internet',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'A data da regra da bebida pela internet',
+    descricao:
+      'Faltando 60, 30 e 7 dias para 17/03/2027, e no próprio dia, se ainda houver bebida com álcool no cardápio digital ou produto sem a resposta. A escolha é sua, em Cadastros › Cardápio › Bebida alcoólica: sem ela, nada sai sozinho.',
+    padrao: regra(['presidente']),
     jaFunciona: true,
   },
   // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
@@ -1323,6 +1373,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDosPrazos(tipo)) return destinosDosPrazos(tipo);
   if (ehAvisoDoPacote(tipo)) return destinosDoPacote(tipo);
+  if (ehAvisoDosAplicativos(tipo)) return destinosDosAplicativos(tipo);
   if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
@@ -1502,6 +1553,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Pacote do contador (P5): o envio é só do presidente, e o que falta de uma loja, só de quem é gerente dela.
     if (ehAvisoDoPacote(tipo) && (destinos.some((d) => !(destinosDoPacote(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do ${destinosDoPacote(tipo)[0]}${tipo === 'pacote_da_loja' ? ' da loja' : ''}, sem "se ninguém resolver".` };
+    // Lojas nos aplicativos (AP5): o toque arruma o aplicativo ou anota a contestação, e quem está no salão não faz isso.
+    if (ehAvisoDosAplicativos(tipo) && (destinos.some((d) => !(destinosDosAplicativos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
     // banco, no caixa dos próximos dias, e o teto das campanhas, também.
     if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
@@ -2814,6 +2868,11 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   pacote_do_mes: '📁',
   pacote_escritorio: '📬',
   pacote_da_loja: '📋',
+  // Lojas nos aplicativos (AP5): a loja fechada é alerta (⚠️).
+  aplicativo_produto: '📱',
+  aplicativo_diferenca: '📱',
+  aplicativo_contestar: '🧾',
+  bebida_pela_internet: '🍺',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',

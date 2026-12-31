@@ -1,11 +1,13 @@
-import { AtSign, ChartColumn, FlaskConical, Info, MessageCircle, MessagesSquare, Route } from 'lucide-react';
+import { AtSign, ChartColumn, FlaskConical, Info, MessageCircle, MessagesSquare, ReceiptText, Route } from 'lucide-react';
 import type { ChatOficialDoIfood } from '@/components/atendimento/chat-do-ifood';
 import type { ItemDoMenu } from './menu';
+import type { CancelamentosNoMenu } from './use-cancelamentos-para-contestar';
 
 /** Os itens do "⋮ Mais", na ordem. Um item novo entra na lista com a contagem (`contagem`, e `alerta` se espera a pessoa). */
 export function itensDoMais({
   gestao,
   comentarios,
+  cancelamentos,
   chatIfood,
   ponte,
   aoAbrirComentarios,
@@ -17,6 +19,7 @@ export function itensDoMais({
   gestao: boolean;
   /** `null` = sem o Instagram conectado, ou ainda não li: o item não aparece. */
   comentarios: { semResposta: number } | 'reconectar' | null;
+  cancelamentos: CancelamentosNoMenu | null;
   chatIfood: ChatOficialDoIfood;
   ponte: { marca: string; texto: string } | null;
   aoAbrirComentarios: () => void;
@@ -37,6 +40,20 @@ export function itensDoMais({
       alerta: comentarios === 'reconectar' || n > 0,
       marcas: n > 0 ? { 'data-conta-comentarios': String(n) } : undefined,
       aoTocar: aoAbrirComentarios,
+    });
+  }
+  if (cancelamentos) {
+    const { pedem, naoLeu } = cancelamentos;
+    const situacao = naoLeu ? 'não consegui ler agora' : pedem === 0 ? '' : pedem === 1 ? '1 pede você' : `${pedem} pedem você`;
+    itens.push({
+      chave: 'cancelamentos',
+      rotulo: 'Cancelamentos para contestar',
+      leitura: situacao ? `Cancelamentos para contestar: ${situacao}` : undefined,
+      icone: <ReceiptText />,
+      contagem: naoLeu ? '!' : pedem || null,
+      alerta: !naoLeu && pedem > 0,
+      marcas: naoLeu || pedem > 0 ? { 'data-conta-cancelamentos': naoLeu ? '!' : String(pedem) } : undefined,
+      href: '/atendimento/cancelamentos',
     });
   }
   if (gestao) {

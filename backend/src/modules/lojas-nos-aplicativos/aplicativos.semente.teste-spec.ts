@@ -1,5 +1,5 @@
 // SÓ PARA AS SPECS de "Arrumar nos aplicativos" com Postgres (o jest só roda `.spec.ts`). Tudo acontece num esquema de cada spec: as tabelas da
-// loja entram copiadas, vazias, e a fila do iFood, a da 99, a conferência e a 646 entram inteiras por cima, com os gatilhos do cadastro, como na
+// loja entram copiadas, vazias, e a fila do iFood, a da 99, a conferência, a 646 e a 661 entram inteiras por cima, com os gatilhos do cadastro, como na
 // nuvem. Nada se cria nem se apaga nas tabelas que as outras specs dividem. O iFood e a 99 são falsos, e tudo aqui é inventado.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { cifrar } from '../../common/cifra-segredo';
 import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { diaDaSemanaDe, somarDias } from '../../common/horario-da-data';
 import { hojeISO } from '../../common/data';
+import { TelemetriaExceptionFilter } from '../../common/telemetria-exception.filter';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { inserir, type Consulta } from '../compras-prontas/compras-prontas.semente.teste-spec';
@@ -31,6 +32,7 @@ import { MudancasComPinService } from './mudancas-com-pin.service';
 import { PausaDaLojaService } from './pausa-da-loja.service';
 import type { AppDeEntrega } from './perceber';
 import { AplicativosPinService } from './pin.service';
+import { PresidenteRecebeService } from './presidente-recebe.service';
 import { QuadroService } from './quadro.service';
 import { RespostaDasAcoesService } from './resposta-das-acoes.service';
 
@@ -42,11 +44,13 @@ export const PIN_ERRADO = '111111';
 
 const CHAVES_DO_AMBIENTE = ['EDGE_MODE', 'LOJAS_NOS_APLICATIVOS', 'SEGREDOS_CHAVE', 'DIAS_ESPECIAIS_PAUSA_AUTOMATICA'];
 const migration = (arquivo: string): string => readFileSync(join(__dirname, '../../../../database/migrations', arquivo), 'utf8').replace(/\r\n/g, '\n');
-export const A_646 = migration('646_lojas_nos_aplicativos.sql').replace(/^set local lock_timeout = '\d+s';/m, "set local lock_timeout = '300ms';");
+const semEsperar = (arquivo: string): string => migration(arquivo).replace(/^set local lock_timeout = '\d+s';/m, "set local lock_timeout = '300ms';");
+export const A_646 = semEsperar('646_lojas_nos_aplicativos.sql');
+export const A_661 = semEsperar('661_cancelamentos_para_contestar.sql');
 /** As tabelas da loja que a frente lê ou grava, copiadas vazias. */
 const DA_LOJA = [
   'empresa', 'unidade', 'perfil_acesso', 'funcao', 'colaborador', 'entitlement', 'integracao', 'categoria_produto', 'produto', 'produto_variacao', 'produto_combo_item', 'produto_pausa_estoque',
-  'opcao', 'complemento_opcao', 'cardapio_config', 'horario_especial', 'pausa_canal', 'comanda', 'comanda_item', 'comanda_pagamento', 'pedido_externo', 'audit_log', 'audit_cadeia_cabeca',
+  'opcao', 'complemento_opcao', 'cardapio_config', 'horario_especial', 'pausa_canal', 'comanda', 'comanda_item', 'comanda_pagamento', 'pedido_externo', 'atendimento_chamado', 'audit_log', 'audit_cadeia_cabeca',
 ];
 /** De outras migrations só da nuvem, uma tabela cada, com os índices dela. */
 function soATabela(arquivo: string, tabela: string): string {
@@ -63,6 +67,8 @@ const DA_NUVEM = [
   `${soATabela('316_integracao_retrato_aviso.sql', 'integracao_retrato_mudanca')}
    alter table integracao_retrato_mudanca drop constraint if exists ck_integracao_retrato_mudanca_recurso;`,
   soATabela('598_mister_pin_de_aprovacao.sql', 'mister_aprovacao'),
+  // A linha da vizinha está no meio: sem ela, a `equipamento`, que as outras specs dividem, fica em paz.
+  soATabela('366_ponte_do_chat.sql', 'chat_plataforma_msg').replace('alter table chat_ponte enable row level security;', ''),
   ...[
     '370_orzuni_envio.sql', '371_orzuni_ocultar_pausa.sql', '399_onde_vende_sem_ocultar_no_ifood.sql', '400_orzuni_nome_descricao_codigo.sql', '542_orzuni_marcar_soma.sql',
     '402_food99_envio.sql', '404_food99_envio_opcao.sql', '405_conferencia_com_os_apps.sql', '406_ligar_produto_ao_app.sql',
@@ -97,6 +103,8 @@ export type AplicativosFalsos = {
   cai: Set<string>;
   chamadas: string[];
   totem: Set<string>;
+  /** O presidente recebe os avisos pelo Mister. Na bancada do Mister, quem responde é a régua de verdade. */
+  presidenteRecebe: boolean;
 };
 
 export type NovoProduto = { nome: string; codigo: string; preco?: number; ifood?: number | null; na99?: number | null; foto?: string | null; mais?: Record<string, unknown> };
@@ -129,13 +137,16 @@ export type Bancada = {
   trilha(t: string, acao?: string): Promise<any[]>;
   comTudoNaFila(segurar: (c: PoolClient) => Promise<unknown>, quantas: number, disparar: () => Promise<unknown>[]): Promise<PromiseSettledResult<unknown>[]>;
   vezDaLoja(loja: string): (c: PoolClient) => Promise<unknown>;
-  /** A última linha de cada migration inteira que tem conferência no fim. */
+  /** As linhas da conferência no fim da migration. */
   conferencia646: { objeto: string; ok: boolean }[];
+  conferencia661: { objeto: string; ok: boolean }[];
+  /** A 661 de novo, como a loja que recebe o mesmo arquivo duas vezes. */
+  aplicarDeNovoA661(): Promise<{ objeto: string; ok: boolean }[]>;
   fechar(): Promise<void>;
 };
 
 export const doZero = (): AplicativosFalsos => ({
-  aberta: { ifood: true, '99food': true }, pausas: [], turnos: turnosDoIfood(SEMANA), cardapio: { ifood: {}, '99food': {} }, fotoRecusada: null, cai: new Set(), chamadas: [], totem: new Set(),
+  aberta: { ifood: true, '99food': true }, pausas: [], turnos: turnosDoIfood(SEMANA), cardapio: { ifood: {}, '99food': {} }, fotoRecusada: null, cai: new Set(), chamadas: [], totem: new Set(), presidenteRecebe: false,
 });
 
 export async function abrirABancada(nome: string): Promise<Bancada> {
@@ -150,6 +161,7 @@ export async function abrirABancada(nome: string): Promise<Bancada> {
   const db = drizzle(pool, { schema }) as any;
   const falsos = doZero();
   let conferencia646: Bancada['conferencia646'] = [];
+  let conferencia661: Bancada['conferencia661'] = [];
 
   const numaTransacao = (texto: string): Promise<any[]> =>
     repetirNaCorridaDeCatalogo(async () => {
@@ -166,6 +178,10 @@ export async function abrirABancada(nome: string): Promise<Bancada> {
         c.release();
       }
     }, 15, 100);
+  const conferida = async (texto: string): Promise<{ objeto: string; ok: boolean }[]> => {
+    const r = await numaTransacao(texto);
+    return r[r.length - 1].rows;
+  };
   const fechar = async (): Promise<void> => {
     for (const [k, v] of antes)
       if (v === undefined) delete process.env[k];
@@ -178,8 +194,8 @@ export async function abrirABancada(nome: string): Promise<Bancada> {
     await admin.query(`create schema ${esquema}`);
     for (const x of DA_LOJA) await numaTransacao(`create table ${esquema}.${x} (like public.${x} including all);`);
     for (const texto of DA_NUVEM) await numaTransacao(texto);
-    const r = await numaTransacao(A_646);
-    conferencia646 = r[r.length - 1].rows;
+    conferencia646 = await conferida(A_646);
+    conferencia661 = await conferida(A_661);
   } catch (e) {
     await fechar();
     throw e;
@@ -254,7 +270,7 @@ export async function abrirABancada(nome: string): Promise<Bancada> {
   };
 
   return {
-    esquema, pool, db, q, auditoria: new AuditoriaService(db), falsos, novaEmpresa, conferencia646, fechar,
+    esquema, pool, db, q, auditoria: new AuditoriaService(db), falsos, novaEmpresa, conferencia646, conferencia661, aplicarDeNovoA661: () => conferida(A_661), fechar,
     trilha: (t, acao = '%') => q('select actor_id, acao, entidade_id, detalhe from audit_log where tenant_id = $1 and acao like $2 order by created_at, seq', [t, acao]),
     vezDaLoja: (loja) => (c) => c.query('select pg_advisory_xact_lock(hashtext($1), 0)', [`lojas-nos-aplicativos:${loja}`]),
     comTudoNaFila: async (segurar, quantas, disparar) => {
@@ -345,8 +361,12 @@ export function servicosDa(b: Pick<Bancada, 'db' | 'auditoria' | 'falsos'>) {
 }
 export type Servicos = ReturnType<typeof servicosDa>;
 
+/** A régua de quem recebe, com a resposta que o teste escolher. */
+export const quemRecebe = (b: Pick<Bancada, 'db' | 'falsos'>): PresidenteRecebeService =>
+  Object.assign(new PresidenteRecebeService(b.db), { recebe: async () => b.falsos.presidenteRecebe });
+
 /** As portas da aba, montadas como o módulo as monta. A pausa da loja inteira é a de verdade; só a ligação com cada canal é falsa. */
-export function portasDa(b: Pick<Bancada, 'db' | 'auditoria' | 'falsos'>, s: Servicos = servicosDa(b)) {
+export function portasDa(b: Pick<Bancada, 'db' | 'auditoria' | 'falsos'>, s: Servicos = servicosDa(b), doPresidente: PresidenteRecebeService = quemRecebe(b)) {
   const { conferencia, leitura, achados, produto, orzuni, food99, publicar } = s;
   const naLoja = async (t: string, unidade: string | null) => {
     const l = await leitura.ligados(t, unidade!);
@@ -354,15 +374,15 @@ export function portasDa(b: Pick<Bancada, 'db' | 'auditoria' | 'falsos'>, s: Ser
     return { ifood: canal('ifood', 'O iFood'), food99: canal('99food', 'A 99') };
   };
   const pausaDoCanal = new PausaDoCanalService(b.db, b.auditoria, { canaisExternos: naLoja, acordar: async () => undefined } as any);
-  const quadro = new QuadroService(b.db, achados, leitura, conferencia, pausaDoCanal);
+  const quadro = new QuadroService(b.db, achados, leitura, conferencia, pausaDoCanal, doPresidente);
   const pessoa = new AchadosDaPessoaService(b.db, achados);
   const respostas = new RespostaDasAcoesService(b.db, achados, pessoa, conferencia, quadro);
   const pin = new AplicativosPinService(b.db, b.auditoria);
   return {
-    ...s, pausaDoCanal, quadro, pin,
+    ...s, pausaDoCanal, quadro, pin, doPresidente,
     arrumar: new ArrumarService(b.db, pessoa, respostas, leitura, conferencia, produto, orzuni as any, food99, publicar, b.auditoria),
     comPin: new MudancasComPinService(b.db, pessoa, respostas, pin, conferencia, produto, b.auditoria),
-    escolhas: new EscolhasService(b.db, pessoa, achados, respostas, leitura, conferencia, pin, b.auditoria),
+    escolhas: new EscolhasService(b.db, pessoa, achados, respostas, leitura, conferencia, pin, b.auditoria, doPresidente),
     pausa: new PausaDaLojaService(b.db, pausaDoCanal, leitura, achados, pin, respostas),
     ajustes: new AplicativosAjustesService(b.db, b.auditoria),
   };
@@ -374,4 +394,18 @@ export async function recusado(p: Promise<unknown>): Promise<{ code: string; sta
   const e: any = await p.then((v) => Object.assign(new Error('não recusou'), { v }), (x) => x);
   if (typeof e?.getResponse !== 'function') throw e;
   return { status: e.getStatus(), ...e.getResponse() };
+}
+
+/** O corpo inteiro com que uma falha sai pela porta, com a situação dela: é o que os roteiros de tela guardam. */
+export function pelaPorta(e: unknown): { status: number; corpo: any } {
+  const saiu = { status: 0, corpo: null as any };
+  const res = { headersSent: false, status: (s: number) => ((saiu.status = s), res), json: (c: any) => ((saiu.corpo = c), res), setHeader: () => undefined };
+  const host: any = { getType: () => 'http', switchToHttp: () => ({ getRequest: () => ({ requestId: 'pedido-do-teste', url: '/x', method: 'POST' }), getResponse: () => res }) };
+  new TelemetriaExceptionFilter().catch(e, host);
+  return saiu;
+}
+export async function recusaPelaPorta(p: Promise<unknown>): Promise<{ status: number; corpo: any }> {
+  const e: any = await p.then(() => null, (x) => x);
+  if (typeof e?.getResponse !== 'function') throw e ?? new Error('não recusou');
+  return pelaPorta(e);
 }

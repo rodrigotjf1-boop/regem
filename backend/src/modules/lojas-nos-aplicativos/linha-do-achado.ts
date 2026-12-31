@@ -1,7 +1,7 @@
 import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { diaCurto, diaDaSemanaDe, somarDias } from '../../common/horario-da-data';
 import { formatarReais } from '../../util/dinheiro';
-import { ehEla, junta, maiuscula, NA_FRASE, nivelDo, NO, NOME, O, plural, type Aplicativo, type Guardado, type Lugar, type Nivel } from './achado';
+import { ehEla, junta, maiuscula, NA_FRASE, nivelDo, NO, NOME, O, plural, type Aplicativo, type Assunto, type Guardado, type Lugar, type Nivel } from './achado';
 import { faixasIguais, nomeDoDia } from './horario-no-aplicativo';
 import { ESPERA_DA_ABERTURA_MIN } from './perceber';
 
@@ -9,7 +9,7 @@ import { ESPERA_DA_ABERTURA_MIN } from './perceber';
 // reais só sai para o presidente (AP-15), e quem não é ele nem recebe o campo. Funções puras.
 
 export type AcaoDaLinha =
-  | 'abrir' | 'pausar' | 'religar' | 'tirar_da_tv' | 'acertar_preco' | 'por_foto' | 'de_proposito' | 'hoje_nao_abre' | 'deixar_pausado' | 'ja_mudei' | 'copiar_passos' | 'voltar_a_avisar' | 'ver_estoque';
+  | 'abrir' | 'pausar' | 'religar' | 'tirar_da_tv' | 'acertar_preco' | 'por_foto' | 'de_proposito' | 'hoje_nao_abre' | 'deixar_pausado' | 'ja_mudei' | 'copiar_passos' | 'voltar_a_avisar' | 'ver_estoque' | 'pedir';
 export type Botao = { acao: AcaoDaLinha; rotulo: string; principal?: true };
 export type Vitrine = { titulo: string; valor: string; sub: string | null };
 export type Parte = { titulo: string; pares?: [rotulo: string, valor: string][]; pontos?: string[]; passos?: string[]; texto?: string; previa?: { hoje: Vitrine[]; depois: Vitrine[] } };
@@ -18,6 +18,15 @@ export type Parte = { titulo: string; pares?: [rotulo: string, valor: string][];
 export type Escolha = { quando: 'hoje' | 'ate_eu_dizer' | 'nunca'; titulo: string; texto: string; pin?: true };
 /** O que a pessoa pediu e o aplicativo ainda não respondeu, ou recusou. */
 export type Andamento = { como: 'indo' | 'nao_deu'; frase: string };
+
+/** O que só o presidente acerta, e quem está na loja pode pedir a ele. */
+export const O_QUE_SE_PEDE: readonly Assunto[] = ['preco', 'foto', 'horario'];
+/** Sem resposta depois disto, dá para pedir de novo. */
+export const DIAS_DO_PEDIDO = 7;
+export type Pediu = { id: string | null; nome: string | null; em: string };
+/** O primeiro nome de quem fez; "Você" para quem está olhando. */
+export const quemFoi = (p: { id: string | null; nome: string | null } | null, colaboradorId: string | null): string =>
+  p?.id && p.id === colaboradorId ? 'Você' : p?.nome?.trim().split(/\s+/)[0] || 'Alguém';
 
 /** Quanto o produto vende em cada aplicativo, em 30 dias: a quantidade e o preço dele lá. */
 export type VendaNoApp = { quantidade: number; centavos: number };
@@ -58,6 +67,8 @@ export type Contexto = {
   /** Quem disse "é de propósito", pelo id do achado. */
   quemDisse: (id: string) => { id: string | null; nome: string | null } | null;
   temFoto: (produtoId: string) => boolean;
+  /** O "Pedir ao presidente": em que loja ele chega a alguém, e o pedido que ainda vale. */
+  pedido?: { pode: (lojaId: string) => boolean; de: (id: string) => Pediu | null };
   /** A próxima vez que a loja abre, depois deste dia. */
   proximaAbertura: (lojaId: string, depoisDe: string) => { dia: string; abre: string } | null;
 };
@@ -319,6 +330,10 @@ const DIZER: Record<Guardado['assunto'], (g: Grupo, c: Contexto, quieto: boolean
 };
 const TOPO: Record<Nivel, string> = { toque: 'Arruma com um toque.', pin: 'Arruma com a prévia e o PIN.', portal: 'Só no Portal do iFood. Quem entra é você.' };
 
+/** O pedido que ainda vale; de uma linha com mais de um aplicativo, o último. */
+export const pedidoDe = (grupo: readonly Guardado[], c: Contexto): Pediu | null =>
+  grupo.map((g) => c.pedido?.de(g.id) ?? null).filter((p): p is Pediu => p !== null).sort((a, b) => b.em.localeCompare(a.em))[0] ?? null;
+
 /** A linha de um grupo do mesmo assunto (`agrupar`). */
 export function linhaDaTela(grupo: Grupo, c: Contexto): LinhaDaTela {
   const [g] = grupo;
@@ -328,7 +343,7 @@ export function linhaDaTela(grupo: Grupo, c: Contexto): LinhaDaTela {
   const d = DIZER[g.assunto](grupo, c, quieto);
   const onde = grupo.map((x) => x.aplicativo);
   const disse = quieto ? c.quemDisse(g.id) : null;
-  const quem = disse?.id && disse.id === c.colaboradorId ? 'Você' : disse?.nome?.trim().split(/\s+/)[0] || 'Alguém';
+  const quem = quemFoi(disse, c.colaboradorId);
   const ditoEm = g.quietoEm ? diaCurto(dataNoFuso(new Date(g.quietoEm))) : null;
   const semPoder = !c.presidente && nivel === 'pin';
   if (quieto)
@@ -336,16 +351,20 @@ export function linhaDaTela(grupo: Grupo, c: Contexto): LinhaDaTela {
       titulo: 'A diferença',
       pares: [...(d.partes[0].pares ?? []), [`${quem} disse`, `${porEscolha(g) ? naoUsa(g.aplicativo) : 'É de propósito'}${ditoEm ? `, em ${ditoEm}` : ''}${g.quietoAte === hoje ? '. Vale só hoje' : g.quietoAte ? `. Pergunto de novo em ${diaCurto(somarDias(g.quietoAte, 1))}` : ''}`]],
     };
+  const andamento = quieto ? null : c.andamento(grupo);
+  const pediu = quieto ? null : pedidoDe(grupo, c);
+  if (pediu) d.partes[0] = { ...d.partes[0], pares: [...(d.partes[0].pares ?? []), ['Quem pediu', `${quemFoi(pediu, c.colaboradorId)}, ${quando(pediu.em, hoje)}`]] };
+  const daParaPedir = !c.presidente && !quieto && !pediu && andamento?.como !== 'indo' && O_QUE_SE_PEDE.includes(g.assunto) && !!c.pedido?.pode(g.lojaId);
   return {
     id: g.id, ids: grupo.map((x) => x.id), assunto: g.assunto, nivel: quieto ? 'quieto' : nivel, lojaId: g.lojaId, loja: c.lojas.get(g.lojaId)?.nome ?? '', produtoId: g.produtoId,
     nome: d.nome, onde, ondeTexto: onde.length === 1 ? NOME[onde[0]] : junta(onde.map((a) => NA_FRASE[a])), errado: d.errado,
     peso: quieto && ditoEm ? { texto: `${quem} disse em ${ditoEm}` } : d.peso,
-    andamento: quieto ? null : c.andamento(grupo),
+    andamento,
     gaveta: {
       tom: quieto || nivel === 'portal' ? 'info' : g.assunto === 'fora_de_venda' || g.assunto === 'loja_fechada' ? 'crit' : 'warn',
       frase: quieto ? 'Não aviso mais deste.' : semPoder ? NOTA_DO_GERENTE : TOPO[nivel],
       partes: d.partes,
-      botoes: quieto ? (c.presidente || nivel !== 'pin' ? [botao('voltar_a_avisar', 'Voltar a avisar')] : []) : d.botoes,
+      botoes: quieto ? (c.presidente || nivel !== 'pin' ? [botao('voltar_a_avisar', 'Voltar a avisar')] : []) : [...d.botoes, ...(daParaPedir ? [botao('pedir', 'Pedir ao presidente', nivel === 'pin')] : [])],
     },
     ...(g.assunto === 'loja_fechada' && !quieto ? { escolhas: escolhasDe(g, c) } : {}),
     ...(g.assunto === 'feriado' ? { comoConfiro: comoConfiroOFeriado(g.visto) } : g.assunto === 'horario' ? { comoConfiro: 'Eu leio o horário no iFood na hora, e digo se já está certo.' } : {}),

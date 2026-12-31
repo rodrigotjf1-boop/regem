@@ -31,6 +31,8 @@ import { prazosDasPessoasDisponivel } from '../prazos-pessoas/prazos-pessoas.com
 import { ehAvisoDosPrazos } from './mister-avisos-prazos';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { ehAvisoDoPacote } from './mister-avisos-pacote';
+import { lojasNosAplicativosLigado } from '../../common/lojas-nos-aplicativos';
+import { ehAvisoDosAplicativos } from './mister-avisos-aplicativos';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -159,7 +161,9 @@ export class MisterAvisosConfigService {
           // Prazos das pessoas e gorjeta (D5): só com `PRAZOS_DAS_PESSOAS` ligada.
           (!ehAvisoDosPrazos(t.tipo) || prazosDasPessoasDisponivel()) &&
           // Pacote do contador (P5): só com `PACOTE_DO_CONTADOR` ligada.
-          (!ehAvisoDoPacote(t.tipo) || pacoteDisponivel()),
+          (!ehAvisoDoPacote(t.tipo) || pacoteDisponivel()) &&
+          // Lojas nos aplicativos (AP5): só com `LOJAS_NOS_APLICATIVOS` ligada.
+          (!ehAvisoDosAplicativos(t.tipo) || lojasNosAplicativosLigado()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

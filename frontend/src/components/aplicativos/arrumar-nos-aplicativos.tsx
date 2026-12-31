@@ -74,7 +74,7 @@ const DIALOGO: Partial<Record<AcaoDaLinha, 'preco' | 'foto' | 'proposito' | 'hoj
 /** Vai direto, sem perguntar nada. */
 const DIRETO: Partial<Record<AcaoDaLinha, (ids: readonly string[]) => Promise<Resposta>>> = {
   abrir: apiAplicativos.arrumar, pausar: apiAplicativos.arrumar, religar: apiAplicativos.arrumar, tirar_da_tv: apiAplicativos.arrumar,
-  deixar_pausado: (ids) => apiAplicativos.deProposito(ids, 'hoje'), voltar_a_avisar: apiAplicativos.voltarAAvisar,
+  deixar_pausado: (ids) => apiAplicativos.deProposito(ids, 'hoje'), voltar_a_avisar: apiAplicativos.voltarAAvisar, pedir: apiAplicativos.pedir,
 };
 
 function Vista({ q, acoes, trocar, fotoDoRegem, relerProdutos }: DaPagina & { q: Quadro; acoes: Acoes; trocar: (q: Quadro) => void }) {

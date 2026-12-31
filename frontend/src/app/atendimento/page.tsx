@@ -21,6 +21,7 @@ import { MenuMais } from '@/components/atendimento/limpo/menu-mais';
 import { NadaAberto } from '@/components/atendimento/limpo/nada-aberto';
 import { PorOndeOChatPassa } from '@/components/atendimento/limpo/por-onde-o-chat-passa';
 import { useAberto } from '@/components/atendimento/limpo/use-aberto';
+import { useCancelamentosParaContestar } from '@/components/atendimento/limpo/use-cancelamentos-para-contestar';
 import { useComentariosDoInstagram } from '@/components/atendimento/limpo/use-comentarios-do-instagram';
 import { useConversasAgora } from '@/components/atendimento/limpo/use-conversas-agora';
 import { useFilaNaTela } from '@/components/atendimento/limpo/use-fila-na-tela';
@@ -51,6 +52,7 @@ export default function AtendimentoPage() {
 
   const chatIfood = useChatDoIfood();
   const { comentarios, ler: lerComentarios, contar: contarComentarios } = useComentariosDoInstagram(gestao);
+  const cancelamentos = useCancelamentosParaContestar();
   const agoraMesmo = useConversasAgora(casos, ponte?.ligada === true);
   const tela = useFilaNaTela(fila, agoraMesmo.existe, agora);
   const aberto = useAberto(fila, tela, agoraMesmo);
@@ -109,6 +111,7 @@ export default function AtendimentoPage() {
             itens={itensDoMais({
               gestao,
               comentarios,
+              cancelamentos,
               chatIfood,
               ponte: passagem,
               aoAbrirComentarios: () => setJanela('comentarios'),
