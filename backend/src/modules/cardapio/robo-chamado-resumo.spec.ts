@@ -69,6 +69,50 @@ describe('o chamado do robô leva o resumo', () => {
     }
   });
 
+  // ERR-2178: gravar o caso também toca o marcador do sync da empresa; com várias conversas ao mesmo tempo o Postgres derruba uma
+  // (40P01) — e quem pedia uma pessoa ficava sem o caso. A que caiu não gravou nada: repete e abre UMA vez.
+  describe('o impasse do banco ao abrir o caso (ERR-2178)', () => {
+    const impasse = () => Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    const corpo = (telefone: string) => ({ tipo: 'humano', telefone, mensagem: 'Motivo: quer falar com uma pessoa' });
+    let avisos: string[];
+    let vezes: number;
+    /** Cai `quedas` vezes e depois abre, como a transação que volta inteira. */
+    const abreDepoisDe = (quedas: number, erro: () => unknown = impasse) => async () => {
+      if (++vezes <= quedas) throw erro();
+      return { ok: true, id: 'c1', posicao: 2, comAlguem: false };
+    };
+    beforeEach(() => {
+      avisos = [];
+      vezes = 0;
+      svc.logger = { warn: (m: string) => avisos.push(m) };
+    });
+
+    it('repete e o caso abre, no WhatsApp, no Direct, no Messenger e no comentário', async () => {
+      for (const telefone of ['21987654321', 'ig:17841400000000001', 'fb:24000000000000001', 'cm:17900000000000001']) {
+        vezes = 0;
+        const abrir = abreDepoisDe(1);
+        svc.atendimento = { abrirPeloRobo: abrir };
+        svc.instagram = { abrirPeloRobo: abrir, comentarios: { chamarPeloRobo: abrir } };
+        svc.messenger = { abrirPeloRobo: abrir };
+        const r = await svc.abrirAtendimento('tok', corpo(telefone), 'senha-do-robo');
+        expect([telefone, vezes, r]).toEqual([telefone, 2, { ok: true, id: 'c1', posicao: 2, comAlguem: false }]);
+      }
+      expect(avisos).toHaveLength(4);
+      expect(avisos[0]).toContain('40P01');
+      expect(avisos.join(' ')).not.toContain('21987654321');
+    });
+
+    it('a terceira queda sobe como veio; outro erro não repete', async () => {
+      svc.atendimento = { abrirPeloRobo: abreDepoisDe(9) };
+      await expect(svc.abrirAtendimento('tok', corpo('21987654321'), 'senha-do-robo')).rejects.toThrow('deadlock detected');
+      expect(vezes).toBe(3);
+      vezes = 0;
+      svc.atendimento = { abrirPeloRobo: abreDepoisDe(9, () => Object.assign(new Error('coluna não existe'), { code: '42703' })) };
+      await expect(svc.abrirAtendimento('tok', corpo('21987654321'), 'senha-do-robo')).rejects.toThrow('coluna não existe');
+      expect(vezes).toBe(1);
+    });
+  });
+
   it('sem a senha do robô: recusa, nada abre (ERR-320)', async () => {
     await expect(svc.abrirAtendimento('tok', { mensagem: 'Motivo: x' }, 'errada')).rejects.toThrow('Não autorizado.');
     expect(abertos).toEqual([]);
