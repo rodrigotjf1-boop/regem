@@ -722,6 +722,12 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     }
   });
 
+  it('C1 (ERR-2169): "a loja já tem o código para informar ao entregador" sai como "diga a ele o código"', async () => {
+    const m = montar([usar('pedidos_do_cliente'), texto('Quando ele sair para a entrega, a loja já tem o código de entrega 6983 para informar ao entregador.')]);
+    await m.servico.responder({ ...msg, texto: 'cadê meu pedido?' });
+    expect(m.respondidos[0].texto).toBe('Quando o entregador chegar, diga a ele o código de entrega 6983.');
+  });
+
   // A noite de 29/12/2026: o cliente tocou em "Quero acompanhar meu pedido!" e recebeu dois botões e nenhum link.
   it('quem pede para acompanhar recebe o link do pedido, e a opção que só o abria sai', async () => {
     // A hora da previsão desta conversa ainda vale, a qualquer hora em que o teste rode (ERR-2145).

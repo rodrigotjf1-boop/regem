@@ -236,9 +236,13 @@ function oQueALojaFez(d: DepoisDaUltimaResposta): string {
     const texto = String(m.texto ?? '').replace(/\s+/g, ' ').trim();
     return `- ${horaEmBrasilia(m.em)}, ${m.daLoja ? 'a loja' : 'o cliente'}: ${texto ? `"${texto.length > 220 ? `${texto.slice(0, 220)}…` : texto}"` : `[${m.tipo}]`}`;
   });
+  // C1 da rodada de 01/01/2027: "Código de entrega: 6983. Informe ao entregador quando ele chegar", lido como fala da loja, virou "a loja
+  // já tem o código para informar ao entregador".
+  const temCodigo = mensagens.some((m) => m.daLoja && /c[oó]digo\s+de\s+entrega/iu.test(String(m.texto ?? '')));
   return [
     'DEPOIS DA SUA ÚLTIMA RESPOSTA (do sistema; o cliente já viu o que a loja mandou — a equipe pela tela ou um aviso automático):',
     ...linhas,
+    ...(temCodigo ? ['- Sobre o código de entrega: quem o diz ao entregador é o CLIENTE, na porta, quando o pedido chega. A loja não o informa a ninguém.'] : []),
     ...(d.resolvidoEm ? [`- ${horaEmBrasilia(d.resolvidoEm)}: a equipe encerrou o caso desta conversa.`] : []),
     'Continue daqui: não repita o que a loja já disse e não desdiga a equipe.' +
       (d.resolvidoEm ? ' Nunca diga que a equipe "já foi avisada" nem que ela "vai responder" pelo caso encerrado: se o cliente ainda precisar dela, chame de novo.' : ''),
@@ -670,16 +674,18 @@ const DESDIZ =
   /(?<!\p{L})n[aã]o\s+(?:os\s+|as\s+|o\s+|a\s+)?(?:confirme|considere)(?!\p{L})|(?<!\p{L})desconsider\p{L}*|(?<!\p{L})corri(?:j\p{L}*|gindo)\s+o\s+que\s+(?:eu\s+)?(?:disse|falei|passei|mencionei|informei)(?!\p{L})/iu;
 /** "Não consultei/conferi/confirmei" — só desdiz quando fala do que foi dito antes, na mesma frase. */
 const NAO_CONSULTEI = /(?<!\p{L})n[aã]o\s+(?:consultei|conferi|confirmei)(?!\p{L})/iu;
-const DO_QUE_FOI_DITO = /(?<!\p{L})(?:disse|falei|passei|mencionei|informei|antes|anterior|aquele|aquela)(?!\p{L})/iu;
+const DO_QUE_FOI_DITO = /(?<!\p{L})(?:disse|falei|passei|mencionei|citei|informei|antes|anterior|aquele|aquela)(?!\p{L})/iu;
 /** "Eu não deveria ter dito o prazo sem confirmar" (E9 da rodada da .f103): a confissão não diz nada ao cliente. */
 const DISSE_SEM_CONFERIR = /(?<!\p{L})n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|falado|afirmado|passado|informado|prometido)(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})sem\s+(?:antes\s+)?(?:confirm|confer|consult|verific)\p{L}*/iu;
 /**
  * "Afirmei que é pago na entrega sem ter conferido", "eu falei em taxas de R$ 6,00 a R$ 11,00 sem ter consultado" (C2 da 2ª rodada da
  * .f103 e a loja em 28/12/2026 — ERR-2112): só em primeira pessoa — "o entregador disse que confirmou" é informação e fica.
  * + "eu tinha falado em prazo sem ter a informação certa" (E9 da rodada das 19h37 de 31/12/2026).
+ * + "eu citei o valor de R$ 36,90 sem consultar o sistema" (C24 da rodada de 01/01/2027 — o valor veio do pedido e estava certo; a causa
+ * era a nota da memória, `perguntaDaMemoria`).
  */
 const FALEI_SEM_CONFERIR =
-  /(?<!\p{L})(?:eu\s+(?:te\s+|lhe\s+|j[aá]\s+)?(?:disse|passei)|(?:eu\s+)?(?:falei|afirmei|informei|respondi)|eu\s+(?:tinha|havia)\s+(?:te\s+)?(?:dito|falado|passado|informado|afirmado|respondido))(?!\p{L})[^.!?:\n]{0,140}?(?<!\p{L})sem\s+(?:(?:ter\s+|antes\s+)?(?:confer|consult|verific|confirm)\p{L}*|ter\s+(?:a\s+|essa\s+|esta\s+)?(?:informa[cç][aã]o|certeza|confirma[cç][aã]o)(?:\s+certa)?)/iu;
+  /(?<!\p{L})(?:eu\s+(?:te\s+|lhe\s+|j[aá]\s+)?(?:disse|passei)|(?:eu\s+)?(?:falei|afirmei|informei|respondi|citei|mencionei)|eu\s+(?:tinha|havia)\s+(?:te\s+)?(?:dito|falado|passado|informado|afirmado|respondido|citado|mencionado))(?!\p{L})[^.!?:\n]{0,140}?(?<!\p{L})sem\s+(?:(?:ter\s+|antes\s+)?(?:confer|consult|verific|confirm)\p{L}*|ter\s+(?:a\s+|essa\s+|esta\s+)?(?:informa[cç][aã]o|certeza|confirma[cç][aã]o)(?:\s+certa)?)/iu;
 /** "Antes eu disse que tinha conferido, mas a conferência só foi feita agora" (E9 da mesma rodada). */
 const DISSE_QUE_CONFERIU = /(?<!\p{L})(?:eu\s+disse|falei|afirmei|informei)\s+que\s+(?:j[aá]\s+)?(?:tinha|havia)\s+(?:confer|consult|verific|confirm)\p{L}*/iu;
 /** A correção com o valor (ou a hora) certo no lugar ("o certo é R$ 38,90", "na verdade é até as 20h10") — essa fica. */
@@ -693,7 +699,7 @@ const COM_O_CERTO =
  * mesma frase; e nunca sobre o pagamento — "o seu Pix ainda não está confirmado" é a situação de agora e fica.
  */
 const NAO_ESTA_CONFIRMADO = /(?<!\p{L})n[aã]o\s+(?:est[aá]|tenho|foi|t[aá])\s+(?:\p{L}+\s+){0,5}confirmad[oa]s?(?!\p{L})/iu;
-const AJUSTE_DO_DITO = /(?<!\p{L})(?:ajuste|corre[cç][aã]o|disse|falei|passei|mencionei|informei)(?!\p{L})/iu;
+const AJUSTE_DO_DITO = /(?<!\p{L})(?:ajuste|corre[cç][aã]o|disse|falei|passei|mencionei|citei|informei)(?!\p{L})/iu;
 const DO_PAGAMENTO = /(?<!\p{L})(?:pix|pagamento|pago|paga|cobran[cç]a|comprovante|estorno|cart[aã]o)(?!\p{L})/iu;
 
 /** A frase desdiz o que já foi dito sem pôr o valor certo no lugar. */
@@ -721,10 +727,11 @@ function desdizSemOCerto(frase: string): boolean {
  * O RABO DA FRASE QUE DESDIZ (B16 da 18ª rodada, 04/12/2026): o cancelamento do pedido nº 200 saiu com "Não tinha essa informação
  * para afirmar." solto num parágrafo — a frase antes dele (a que desdizia o que foi dito) saiu e ele ficou, sem sentido. A frase que
  * só explica o desdito ("não tinha essa informação", "não devia ter dito", "foi um erro meu", "desculpe pela confusão") sai junto
- * quando vem LOGO depois de uma frase que saiu, na mesma linha ou na seguinte; sozinha, fica.
+ * quando vem LOGO depois de uma frase que saiu, na mesma linha ou na seguinte; sozinha, fica. O mesmo com "quando a equipe responder, ela
+ * te passa o valor certo" (C24 da rodada de 01/01/2027): sem a frase de antes, ela põe em dúvida um valor que estava certo.
  */
 const RABO_DO_DESDIZER =
-  /^\s*(?:(?:e|mas)\s+)?(?:eu\s+)?(?:n[aã]o\s+(?:tinha|tenho|havia)\s+(?:essa\s+|esta\s+|a\s+|como\s+)?(?:informa[cç][aã]o|afirmar|saber|confirmar|garantir)|n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|afirmado|falado|escrito)|(?:falei|disse|afirmei)\s+sem\s+(?:ter\s+)?(?:conferi|consulta|confirma|olha|ver)|foi\s+(?:um\s+)?(?:erro|engano|equ[ií]voco)\s+meu|me\s+enganei|se\s+(?:voc[eê]\s+)?quiser,?\s+(?:eu\s+)?(?:j[aá]\s+)?(?:confiro|posso\s+conferir)(?:\s+isso)?(?:\s+(?:agora|para\s+voc[eê]))*\s*[.!?]|(?:me\s+)?desculp\p{L}*\s+(?:pela|pelo)\s+(?:confus[aã]o|erro|engano|equ[ií]voco))/iu;
+  /^\s*(?:(?:e|mas)\s+)?(?:eu\s+)?(?:n[aã]o\s+(?:tinha|tenho|havia)\s+(?:essa\s+|esta\s+|a\s+|como\s+)?(?:informa[cç][aã]o|afirmar|saber|confirmar|garantir)|n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|afirmado|falado|escrito)|(?:falei|disse|afirmei)\s+sem\s+(?:ter\s+)?(?:conferi|consulta|confirma|olha|ver)|foi\s+(?:um\s+)?(?:erro|engano|equ[ií]voco)\s+meu|me\s+enganei|se\s+(?:voc[eê]\s+)?quiser,?\s+(?:eu\s+)?(?:j[aá]\s+)?(?:confiro|posso\s+conferir)(?:\s+isso)?(?:\s+(?:agora|para\s+voc[eê]))*\s*[.!?]|(?:me\s+)?desculp\p{L}*\s+(?:pela|pelo)\s+(?:confus[aã]o|erro|engano|equ[ií]voco)|(?:(?:quando|assim\s+que)\s+a\s+(?:equipe|loja)\s+[^.!?,\n]{1,40},\s+)?(?:ela|a\s+(?:equipe|loja))\s+(?:vai\s+)?(?:te\s+|lhe\s+)?(?:pass|inform|confirm|diz)\p{L}*\s+[^.!?\n]{0,20}?(?:cert|corret|confirmad)[oa](?!\p{L}))/iu;
 
 /**
  * O PEDIDO QUE ANDOU NÃO É ERRO (ERR-2112 — a loja, de 22 a 30/12/2026, quase uma vez por dia): "Também preciso corrigir o que eu disse
@@ -1138,12 +1145,15 @@ export function trocarAProcuraPeloNome(texto: string, procurou: boolean): string
  * previsão até as 16h27". A instrução já dizia que a hora vencida não sai como hora que ainda vale, e saiu. Com a hora vencida há até
  * `PREVISAO_VENCIDA_ATE_MIN` minutos (`agora` = "HH:MM" da operação), a frase passa a dizer que ela passou: "e a previsão, que era até as
  * 16h27, já passou". A que já conta no passado ("a previsão era até…") ou diz que passou fica, e também a de outro dia (o agendado).
- * O par dela, "se passar das 16h27, é só me chamar", vira "se demorar mais, é só me chamar".
+ * O par dela, "se passar das 16h27, é só me chamar", vira "se demorar mais, é só me chamar". E o "se até lá ainda não tiver chegado" que
+ * sobra depois da hora vencida (C17 da rodada de 01/01/2027), quando a resposta não traz nenhuma hora pela frente: não há "lá".
  */
 const PREVISAO_VENCIDA_ATE_MIN = 240;
 const PREVISAO_COM_HORA =
   /(,?[ \t]*(?<!\p{L})com\s+(?:a\s+|uma\s+)?)?(?<!\p{L})(previs[aã]o)((?:\s+d[aeo]\s+(?!at[eé](?!\p{L}))\p{L}+(?:\s+pronto)?)?)\s*:?(?:\s+(?:ainda\s+)?(?:é|está|fica|segue|continua(?:\s+sendo)?))?(?:\s+(?:de|que(?:\s+\p{L}+){1,5}?))?\s+((?:até\s+|para\s+|pra\s+|por\s+volta\s+d[ae]s?\s+)?(?:as\s+|às\s+|a\s+)?(\d{1,2})[h:](\d{2}))(?!\d)/giu;
 const SE_PASSAR_DA_HORA = /(?<!\p{L})(s)e\s+(?:(?:o\s+pedido|ele|ela)\s+)?passar\s+(?:muito\s+)?d[ae]s?\s+(\d{1,2})[h:](\d{2})(?!\d)/giu;
+const SE_ATE_LA = /(?<!\p{L})(s)e\s+at[eé]\s+l[aá]\s+[^,.!?\n]{1,60}(?=,)/giu;
+const HORA_ESCRITA = /(?<!\d)(\d{1,2})[h:](\d{2})(?!\d)/giu;
 const JA_DIZ_QUE_PASSOU = /(?<!\p{L})(?:era|j[aá]\s+(?:\p{L}+\s+)?pass\p{L}+|passou|passaram|venceu)(?!\p{L})/iu;
 const DE_OUTRO_DIA = /(?<!\p{L})(?:amanh[aã]|ontem|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?!\p{L})|\d{1,2}\/\d{1,2}/iu;
 export function dizerQueAPrevisaoPassou(texto: string, agora: string): string {
@@ -1157,8 +1167,11 @@ export function dizerQueAPrevisaoPassou(texto: string, agora: string): string {
     const passou = (agoraMin - (Number(h) * 60 + Number(m)) + 1440) % 1440;
     return passou >= 1 && passou <= PREVISAO_VENCIDA_ATE_MIN;
   };
-  const daFrase = (f: string) => {
-    if (DE_OUTRO_DIA.test(f)) return f;
+  const horas = [...t.matchAll(HORA_ESCRITA)];
+  const semHoraPelaFrente = horas.length > 0 && horas.every((h) => venceu(h[1], h[2])) && !DE_OUTRO_DIA.test(t);
+  const daFrase = (frase: string) => {
+    if (DE_OUTRO_DIA.test(frase)) return frase;
+    const f = semHoraPelaFrente ? frase.replace(SE_ATE_LA, (_tudo, s: string) => `${s}e demorar mais`) : frase;
     const semOSe = f.replace(SE_PASSAR_DA_HORA, (tudo, s: string, h: string, m: string) => (venceu(h, m) ? `${s}e demorar mais` : tudo));
     if (JA_DIZ_QUE_PASSOU.test(f)) return semOSe;
     return semOSe.replace(PREVISAO_COM_HORA, (tudo, com: string | undefined, prev: string, dequem: string, hora: string, h: string, m: string, onde: number) => {
@@ -1171,7 +1184,7 @@ export function dizerQueAPrevisaoPassou(texto: string, agora: string): string {
   return t
     .split('\n')
     .map((linha) => {
-      if (OPC.test(linha) || REA.test(linha) || !falaDaHora.test(linha)) return linha;
+      if (OPC.test(linha) || REA.test(linha) || !(falaDaHora.test(linha) || /(?<!\p{L})at[eé]\s+l[aá](?!\p{L})/iu.test(linha))) return linha;
       const frases = frasesDaLinha(linha);
       const novas = frases.map(daFrase);
       return novas.every((f, i) => f === frases[i]) ? linha : novas.join(' ');
@@ -1336,6 +1349,47 @@ const ABRE_CONFIRMANDO = /^(?:pronto|anotad[oa]|cert[oa]|certinho|combinado|perf
  * ela, "Pagamento: …" é a frase). Sem a flag `i`: com ela, o `\p{Lu}` casaria a minúscula também.
  */
 const NOME_DEPOIS_DA_CONFIRMACAO = /^\p{Lu}\p{Ll}+\s*[,:!—–-]\s*/u;
+
+/**
+ * O CÓDIGO DE ENTREGA É O CLIENTE QUEM DIZ (C1 da rodada de 01/01/2027): "a loja já tem o código de entrega 6983 para informar ao
+ * entregador" — ao contrário. Quem lê isso não guarda o código, e na porta a entrega trava. A frase em que a loja informa o código ao
+ * entregador, ou em que o entregador o informa ao cliente, vira a verdade, com o número que ela trazia; o que vinha antes dela na mesma
+ * frase fica. A que já diz "para você informar", a que nega e a pergunta ficam como vieram.
+ */
+const UM_CODIGO = String.raw`(?:\s+(?:o|esse|este|seu|teu|um))*\s+c[oó]digo(?!\p{L})`;
+const A_LOJA_DIZ_O_CODIGO = new RegExp(
+  String.raw`(?<!\p{L})(?:(?:a|nossa)\s+(?:loja|equipe|cozinha)|n[oó]s|eu)(?!\p{L})(?:\s+\p{L}+){0,3}?\s+(?:tem|temos|tenho|inform\p{L}*|pass\p{L}*|repass\p{L}*|diz|dizer)${UM_CODIGO}[^.!?\n]{0,60}?(?<!\p{L})(?:ao|para\s+o|pro|com\s+o)\s+entregador(?!\p{L})`,
+  'iu',
+);
+const O_ENTREGADOR_DIZ_O_CODIGO = new RegExp(
+  String.raw`(?<!\p{L})o\s+entregador(?!\p{L})(?:\s+j[aá])?\s+(?:tem|est[aá]\s+com|(?:te|lhe)\s+(?:informa|diz|passa|d[aá])|vai\s+(?:te\s+|lhe\s+)?(?:informar|dizer|passar|dar))${UM_CODIGO}`,
+  'iu',
+);
+const PARA_O_CLIENTE_DIZER = /(?<!\p{L})(?:voc[eê]|o\s+senhor|a\s+senhora)(?!\p{L})/iu;
+export function dizerQuemFalaOCodigo(texto: string): string {
+  const t = String(texto ?? '');
+  if (!/c[oó]digo/iu.test(t)) return t;
+  let jaDisse = false;
+  return t
+    .split('\n')
+    .map((linha) => {
+      if (OPC.test(linha) || REA.test(linha) || !/c[oó]digo/iu.test(linha)) return linha;
+      const frases = frasesDaLinha(linha);
+      const novas = frases.map((f) => {
+        const m = A_LOJA_DIZ_O_CODIGO.exec(f) ?? O_ENTREGADOR_DIZ_O_CODIGO.exec(f);
+        if (!m || PARA_O_CLIENTE_DIZER.test(m[0]) || NEGA.test(m[0]) || /\?\s*$/.test(f)) return f;
+        const numero = /c[oó]digo[^\d.!?\n]{0,16}(\d{4})(?!\d)/iu.exec(f)?.[1];
+        const certo = jaDisse ? '' : `Quando o entregador chegar, diga a ele o ${numero ? `código de entrega ${numero}` : 'seu código de entrega'}.`;
+        jaDisse = true;
+        const antes = f.slice(0, m.index).replace(/[\s,;:]*(?:(?<!\p{L})(?:e|mas|pois|porque)\s*)?$/iu, '');
+        return [/\p{L}/u.test(antes) && !/^\s*(?:quando|assim\s+que|na\s+hora)(?!\p{L})/iu.test(antes) ? `${antes}.` : '', certo].filter(Boolean).join(' ');
+      });
+      return novas.every((f, i) => f === frases[i]) ? linha : novas.filter(Boolean).join(' ');
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 /**
  * As frases de uma linha: depois de ".", "!", "?" e "…" e também depois de um emoji seguido de maiúscula ("registrado 🎉 Ele já
@@ -1787,13 +1841,17 @@ export const SO_LEEM = new Set(['consultar_loja', 'buscar_no_cardapio', 'taxa_de
  * A pergunta antiga como volta ao modelo: com a hora e o que foi consultado e feito naquela vez (ERR-663 — sem isso o
  * modelo via respostas "sem consulta" no histórico e passava a responder sem consultar). A nota vai na fala do CLIENTE,
  * entre colchetes, nunca na resposta (o modelo imitaria a nota ao escrever).
+ * A ação também traz dado do sistema (C24 da rodada de 01/01/2027): "sem consulta · ações feitas naquela hora: mexer_no_pedido" fez o
+ * atendente concluir que tinha dito o valor do pedido sem conferir e "corrigir" o que estava certo. "Sem consulta" é só de quem não chamou nada.
  */
 export function perguntaDaMemoria(v: VezDaConversa): string {
   const consultas = [...new Set(v.consultas.filter((n) => SO_LEEM.has(n)))];
   const acoes = [...new Set(v.consultas.filter((n) => !SO_LEEM.has(n)))];
-  const como = consultas.length ? `consultas feitas naquela hora: ${consultas.join(', ')}` : 'sem consulta';
-  const feitas = acoes.length ? ` · ações feitas naquela hora: ${acoes.join(', ')}` : '';
-  return `[mensagem das ${v.hora} · ${como}${feitas}]\n${v.pergunta}`;
+  const como = [
+    consultas.length ? `consultas feitas naquela hora: ${consultas.join(', ')}` : '',
+    acoes.length ? `ações feitas naquela hora: ${acoes.join(', ')}${consultas.length ? '' : ' (o que você respondeu veio do sistema)'}` : '',
+  ].filter(Boolean);
+  return `[mensagem das ${v.hora} · ${como.join(' · ') || 'sem consulta'}]\n${v.pergunta}`;
 }
 
 /** A memória em mensagens, da mais velha para a mais nova, sempre em pares (cliente, atendente). */

@@ -33,6 +33,7 @@ import {
   dicaDoNumeroDoMenu,
   dicaDoSimDoMenu,
   dizerQueAPrevisaoPassou,
+  dizerQuemFalaOCodigo,
   horarioComOPeriodoDoCliente,
   horarioDaOpcaoEscolhida,
   modeloDoAtendente,
@@ -793,7 +794,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     );
     // C26 (ERR-2144): "procurei pelo nome e não apareceu" sem procura nenhuma vira a verdade.
     // C17 (ERR-2145): "com previsão até as 16h27", dito às 16h32, vira "a previsão, que era até as 16h27, já passou".
-    const semProcuraInventada = dizerQueAPrevisaoPassou(trocarAProcuraPeloNome(semDesdizer, procurouOPedido), horaAgora());
+    // C1 da rodada de 01/01/2027: "a loja já tem o código para informar ao entregador" vira "diga a ele o código".
+    const semProcuraInventada = dizerQuemFalaOCodigo(dizerQueAPrevisaoPassou(trocarAProcuraPeloNome(semDesdizer, procurouOPedido), horaAgora()));
     let semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semProcuraInventada, mandados) : semProcuraInventada;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.

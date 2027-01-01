@@ -802,6 +802,14 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **B16:** "desisti" com o pedido em montagem: a IA chamou a ação do pedido já feito, disse que cancelou, e nada foi cancelado. Sem
     pedido feito, a ação cancela o que está em montagem (ERR-2165).
   - **B22:** "não vou mandar privacidade, pode registrar" também é o sim do resumo (ERR-2149).
+- **Rodada de 01/01/2027, 01h04 (com as correções das 21h49 e das 22h35 no ar): 86 de 86 resolvidas, equipe certa 85, nota 9,23,
+  US$ 0,88.** A C11, a B16, a B22 e a A16 passaram. Corrigido, sem migration e com as instruções iguais:
+  - **C1:** "a loja já tem o código de entrega para informar ao entregador", ao contrário: quem diz o código, na porta, é o cliente. O
+    aviso automático "Informe ao entregador quando ele chegar" chegava à IA como fala da loja. Ela passa a ler de quem é o código, e a
+    frase invertida é trocada antes de sair (ERR-2169).
+  - **C24:** o atendente disse o valor certo do pedido e, na resposta seguinte, avisou que tinha falado "sem consultar o sistema". A
+    nota da conversa dizia "sem consulta" quando ele só tinha agido; a ação também traz o dado do sistema (ERR-2170).
+  - **C17:** "se até lá ainda não tiver chegado", com a única hora da resposta já vencida, vira "se demorar mais" (ERR-2145).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
