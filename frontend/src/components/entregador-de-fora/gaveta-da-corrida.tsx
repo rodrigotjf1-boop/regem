@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { apiDeFora } from '@/lib/api-entregador-de-fora';
 import { emReais } from '@/lib/conciliacao';
 import {
-  diferenca, NA_RUA, numeroDe, oCaminho, ondeQuemLeva, osPedidos, podeReclamar, PORQUES, quandoFoi, quantoFoi, quemTraz, reclamacao, topoDaCorrida, type ComoFoi, type Corrida, type Porque,
+  deQuantos, diferenca, falaDe, NA_RUA, numeroDe, oCaminho, ondeQuemLeva, osPedidos, podeReclamar, PORQUES, quandoFoi, quantoFoi, quemTraz, reclamacao, topoDaCorrida, type ComoFoi, type Corrida, type Porque,
 } from '@/lib/entregador-de-fora';
 import { toast } from '@/lib/toast';
 import { copiar, Escolhas, Quadro } from '@/components/dados-da-loja/pecas';
@@ -32,6 +32,7 @@ export function GavetaDaCorrida({ c, agora, aoMudar, aoFechar, voltarPara }: { c
   const dialogo = { c, aoMudar, aoFechar: fechar };
   const quando = quandoFoi(c, agora);
   const preco = quantoFoi(c);
+  const { onde, curto } = falaDe(c.servico);
   const botao = (rotulo: string, qual: NonNullable<typeof aberto>, principal = false) => (
     <Button key={qual} type="button" variant={principal ? 'default' : 'outline'} className={BOTAO_DO_PE} onClick={() => setAberto(qual)}>
       {rotulo}
@@ -42,7 +43,7 @@ export function GavetaDaCorrida({ c, agora, aoMudar, aoFechar, voltarPara }: { c
   const pe = [
     c.podeCancelar && !c.cancelando && botao('Cancelar a corrida', 'cancelar'),
     podeReclamar(c) && botao('Reclamar com o serviço', 'reclamar'),
-    c.conferir && botao('Conferi no Portal', 'conferir', true),
+    c.conferir && botao(`Conferi ${curto}`, 'conferir', true),
     mandarDeNovo && botao('Mandar de novo', 'denovo', true),
   ].filter(Boolean);
   const d = c.centavos != null && c.taxa != null && c.cobranca === 'valor' ? diferenca(c.centavos, c.taxa) : null;
@@ -74,14 +75,12 @@ export function GavetaDaCorrida({ c, agora, aoMudar, aoFechar, voltarPara }: { c
             </ol>
             {NA_RUA.has(c.situacao) && c.pedidos.some((p) => p.rastreio) && (
               <p className="flex flex-wrap gap-2">
-                {c.pedidos.map(
-                  (p) =>
-                    p.rastreio && (
-                      <a key={p.id} href={p.rastreio} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
-                        {c.pedidos.length > 1 ? `Ver o ${numeroDe(p)} no mapa do serviço` : 'Ver no mapa do serviço'}
-                      </a>
-                    ),
-                )}
+                {/* Os dois pedidos da mesma corrida têm um mapa só. */}
+                {[...new Map(c.pedidos.flatMap((p) => (p.rastreio ? [[p.rastreio, p] as const] : [])))].map(([mapa, p], _, todos) => (
+                  <a key={mapa} href={mapa} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+                    {todos.length > 1 ? `Ver o ${numeroDe(p)} no mapa do serviço` : 'Ver no mapa do serviço'}
+                  </a>
+                ))}
               </p>
             )}
           </Secao>
@@ -100,9 +99,9 @@ export function GavetaDaCorrida({ c, agora, aoMudar, aoFechar, voltarPara }: { c
           {preco && (
             <Secao titulo="Quanto custou">
               {d ? (
-                <AConta linhas={[['A corrida', c.centavos!], ['O cliente pagou de taxa', c.taxa!], [d.rotulo === 'Sobra' ? 'Sobrou' : 'A loja pôs', d.centavos]]} />
+                <AConta linhas={[['A corrida', c.centavos!], [deQuantos(c, 'O cliente pagou de taxa', 'Os dois clientes pagaram de taxa'), c.taxa!], [d.rotulo === 'Sobra' ? 'Sobrou' : 'A loja pôs', d.centavos]]} />
               ) : (
-                <p className="break-words">{c.cobranca === 'nada' ? 'Nada foi cobrado.' : `Até ${emReais(c.centavos!)}. A taxa do cancelamento se confere no Portal do Parceiro.`}</p>
+                <p className="break-words">{c.cobranca === 'nada' ? 'Nada foi cobrado.' : `Até ${emReais(c.centavos!)}. A taxa do cancelamento se confere ${onde}.`}</p>
               )}
             </Secao>
           )}
@@ -111,7 +110,7 @@ export function GavetaDaCorrida({ c, agora, aoMudar, aoFechar, voltarPara }: { c
           </Secao>
           {mandarDeNovo && (
             <Secao titulo="E agora">
-              <p className="break-words">Fale com o cliente antes de mandar de novo. {c.cobranca === 'valor' ? 'A corrida que voltou conta no gasto do dia. O valor final está no Portal do Parceiro.' : ''}</p>
+              <p className="break-words">Fale com o cliente antes de mandar de novo. {c.cobranca === 'valor' ? `A corrida que voltou conta no gasto do dia. O valor final está ${onde}.` : ''}</p>
             </Secao>
           )}
         </div>
@@ -126,7 +125,7 @@ export function GavetaDaCorrida({ c, agora, aoMudar, aoFechar, voltarPara }: { c
 
 type DaCorrida = DoDialogo & { c: Corrida };
 
-/** Os motivos são os que o serviço aceita agora, lidos na hora. Quem diz se cancelou é ele. */
+/** Os motivos são os que o serviço aceita agora, lidos na hora. Quem diz se cancelou é ele: o iFood depois, a Lalamove na resposta. */
 function Cancelar({ c, aoMudar, aoFechar }: DaCorrida) {
   const id = useId();
   const { l, carregar } = useLeitura(() => apiDeFora.motivos(c.id), 0, 'Não consegui ler os motivos agora.');
@@ -135,36 +134,41 @@ function Cancelar({ c, aoMudar, aoFechar }: DaCorrida) {
   const envio = useEnvio({ aoMudar, aoFechar });
   const motivos = l.tipo === 'ok' ? l.v.motivos : [];
   const escolhido = motivos.find((m) => String(m.id) === motivo) ?? null;
+  const fala = falaDe(c.servico);
+  const semMotivo = c.servico === 'Lalamove';
   const cancelar = () =>
     void envio.mandar(
-      () => apiDeFora.cancelar(c.id, escolhido!.id, porque!),
-      () => {
-        toast.success(`Cancelamento pedido. Quem confirma é o ${c.servico}.`, 6000);
+      () => apiDeFora.cancelar(c.id, escolhido?.id ?? null, porque!),
+      ({ corrida }) => {
+        if (corrida.situacao === 'cancelada') toast.success('Corrida cancelada.');
+        else toast.success(`Cancelamento pedido. Quem confirma é ${fala.o}.`, 6000);
         aoMudar();
         aoFechar();
       },
     );
   return (
-    <Quadro titulo="Cancelar a corrida" botao="Cancelar a corrida" perigo pronto={!!escolhido && !!porque} envio={envio} aoFechar={() => !envio.enviando && aoFechar()} aoEnviar={cancelar}>
+    <Quadro titulo="Cancelar a corrida" botao="Cancelar a corrida" perigo pronto={l.tipo === 'ok' && (semMotivo || !!escolhido) && !!porque} envio={envio} aoFechar={() => !envio.enviando && aoFechar()} aoEnviar={cancelar}>
       <p className="break-words font-semibold">{osPedidos(c)}</p>
-      {l.tipo === 'lendo' && <Lendo oQue={`Lendo os motivos do ${c.servico}`} linhas={2} />}
+      {l.tipo === 'lendo' && <Lendo oQue={`Lendo os motivos ${fala.do}`} linhas={2} />}
       {l.tipo === 'erro' && <Falhou msg={l.msg} tentar={carregar} />}
       {l.tipo === 'ok' && (
         <>
           <Faixa tom={l.v.jaAceitou ? 'aviso' : 'info'}>{l.v.jaAceitou ? 'O entregador já aceitou. O serviço pode cobrar uma taxa.' : 'Nenhum entregador aceitou ainda.'}</Faixa>
           <Escolhas legenda="Por quê" opcoes={PORQUES.map((v) => ({ v, rotulo: v }))} valor={porque} aoMudar={setPorque} />
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-motivo`}>O motivo que vai ao {c.servico}</Label>
-            <Select id={`${id}-motivo`} value={motivo} onChange={(e) => setMotivo(e.target.value)}>
-              <option value="">Escolha</option>
-              {motivos.map((m) => (
-                <option key={m.id} value={String(m.id)}>
-                  {m.descricao}
-                </option>
-              ))}
-            </Select>
-            <Dica>A lista é dele.</Dica>
-          </div>
+          {!semMotivo && (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-motivo`}>O motivo que vai ao {c.servico}</Label>
+              <Select id={`${id}-motivo`} value={motivo} onChange={(e) => setMotivo(e.target.value)}>
+                <option value="">Escolha</option>
+                {motivos.map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    {m.descricao}
+                  </option>
+                ))}
+              </Select>
+              <Dica>A lista é dele.</Dica>
+            </div>
+          )}
         </>
       )}
     </Quadro>
@@ -221,20 +225,21 @@ function Reclamar({ c, aoFechar }: { c: Corrida; aoFechar: () => void }) {
           className="w-full rounded-md border border-input bg-card p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       </div>
-      <Dica>Copie e mande pelo atendimento do serviço, no Portal do Parceiro.</Dica>
+      <Dica>Copie e mande pelo atendimento do serviço, {falaDe(c.servico).onde}.</Dica>
     </Quadro>
   );
 }
 
-/** A resposta que se perdeu, ou a corrida que nunca teve fim: quem olhou no Portal diz o que houve. */
+/** A resposta que se perdeu, ou a corrida que nunca teve fim: quem olhou no site do serviço diz o que houve. */
 function Conferir({ c, aoMudar, aoFechar }: DaCorrida) {
   const [foi, setFoi] = useState<ComoFoi | null>(null);
   const envio = useEnvio({ aoMudar, aoFechar });
   const recebeu = c.conferir === 'recebeu';
+  const fala = falaDe(c.servico);
   const opcoes: { v: ComoFoi; rotulo: string; dica?: string }[] = recebeu
     ? [
-        { v: 'sim', rotulo: 'A corrida está lá', dica: 'Fica valendo, e eu acompanho.' },
-        { v: 'nao', rotulo: 'Não está', dica: 'Nada foi cobrado, e o pedido volta a esperar quem leve.' },
+        { v: 'sim', rotulo: 'A corrida está lá', dica: fala.avisa ? 'Fica valendo, e eu acompanho.' : 'Fica valendo. Diga aqui quando ela acabar.' },
+        { v: 'nao', rotulo: 'Não está', dica: `Nada foi cobrado, e ${deQuantos(c, 'o pedido volta', 'os pedidos voltam')} a esperar quem leve.` },
       ]
     : [
         { v: 'entregue', rotulo: 'Foi entregue' },
@@ -250,8 +255,11 @@ function Conferir({ c, aoMudar, aoFechar }: DaCorrida) {
       },
     );
   return (
-    <Quadro titulo="O que está no Portal do Parceiro?" botao="Guardar" pronto={!!foi} envio={envio} aoFechar={() => !envio.enviando && aoFechar()} aoEnviar={gravar}>
-      <p className="break-words">{osPedidos(c)}. Procure a corrida no Portal do Parceiro, em Sob Demanda.</p>
+    <Quadro titulo={`O que está ${fala.onde}?`} botao="Guardar" pronto={!!foi} envio={envio} aoFechar={() => !envio.enviando && aoFechar()} aoEnviar={gravar}>
+      <p className="break-words">
+        {osPedidos(c)}. Procure a corrida {fala.onde}
+        {c.servico === 'iFood' && ', em Sob Demanda'}.
+      </p>
       <Escolhas legenda="O que você viu" opcoes={opcoes} valor={foi} aoMudar={setFoi} />
     </Quadro>
   );

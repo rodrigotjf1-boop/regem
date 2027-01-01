@@ -3,7 +3,7 @@
 import { useCallback, useState } from 'react';
 import { apiDeFora } from '@/lib/api-entregador-de-fora';
 import { diaCurto, emReais } from '@/lib/conciliacao';
-import { deOndeVeio, diferenca, nomeDoDia, ONDE, poucaHistoria, porDia, quantoPos, quantos, SEMANAS_DA_CONTA, SEMANAS_QUE_BASTAM, valeMaisUm, type ContaDaLoja, type QuantoCusta } from '@/lib/entregador-de-fora';
+import { deOndeVeio, diferenca, nomeDoDia, ONDE, poucaHistoria, porDia, quantasDeFora, quantoPos, quantos, SEMANAS_DA_CONTA, SEMANAS_QUE_BASTAM, valeMaisUm, type ContaDaLoja, type QuantoCusta } from '@/lib/entregador-de-fora';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
 import { Barras, Dica, Linha, Linhas, Numero } from '@/components/preparo/pecas';
 import { Card } from '@/components/ui/card';
@@ -125,7 +125,7 @@ function Vista({ r }: { r: QuantoCusta }) {
             <Dica>É a corrida menos a taxa que o cliente pagou.</Dica>
             {aConferir > 0 && (
               <Dica>
-                {quantos(aConferir, 'corrida cancelada', 'corridas canceladas')} depois do aceite {aConferir === 1 ? 'fica' : 'ficam'} fora desta conta: o iFood pode ter cobrado. Confira no Portal do Parceiro.
+                {quantos(aConferir, 'corrida cancelada', 'corridas canceladas')} depois do aceite {aConferir === 1 ? 'fica' : 'ficam'} fora desta conta: o serviço pode ter cobrado. Confira no Portal do Parceiro ou no painel da Lalamove.
               </Dica>
             )}
           </Painel>
@@ -142,7 +142,7 @@ function Vista({ r }: { r: QuantoCusta }) {
 function PorEntrega({ l, varias }: { l: ContaDaLoja; varias: boolean }) {
   const { deFora, daCasa } = l;
   const barras = [
-    ...(deFora.medio == null ? [] : [{ chave: 'fora', nome: 'De fora', apoio: quantos(deFora.corridas, 'corrida', 'corridas'), valor: deFora.medio, texto: emReais(deFora.medio) }]),
+    ...(deFora.medio == null ? [] : [{ chave: 'fora', nome: 'De fora', apoio: quantasDeFora(l), valor: deFora.medio, texto: emReais(deFora.medio) }]),
     ...(daCasa.porEntrega == null
       ? []
       : [{ chave: 'casa', nome: 'Da casa', apoio: quantos(daCasa.entregas, 'entrega', 'entregas'), valor: daCasa.porEntrega, texto: emReais(daCasa.porEntrega), tom: 'alvo' as const }]),

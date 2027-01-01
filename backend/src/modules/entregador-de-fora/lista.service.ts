@@ -5,9 +5,16 @@ import { fusoValido } from '../../common/dia-util';
 import { entregadorDeForaLigado } from '../../common/entregador-de-fora';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
-import { lerAjuste, lerCorridas, lerGasto, lerPrecos, lerRecados, lerServicos, MINUTOS_DO_PRECO, type Ajuste, type Corrida, type PrecoGuardado, type Recado, type ServicoNaLoja } from './banco';
-import { diaDaLoja, ehPresidente, exigirGestao, exigirLigado, exigirLojas, NOME_DO_SERVICO, uuids, veValores, type Loja } from './comum';
-import { doMinuto, NA_PORTA, noMinuto, ofertas, ondeVai, ORDEM, plano, RITMO_PADRAO, semOsDeFora, viagem, type Falta, type Oferta, type Plano, type Pronto, type Ritmo, type Situacao } from './contas';
+import {
+  chaveDosDois, lerAjuste, lerCorridas, lerGasto, lerPrecos, lerPrecosDosDois, lerRecados, lerServicos, MINUTOS_DO_PRECO, principal,
+  type Ajuste, type Corrida, type PrecoGuardado, type Recado, type ServicoNaLoja,
+} from './banco';
+import { diaDaLoja, ehPresidente, exigirGestao, exigirLigado, exigirLojas, LEVA_DOIS, NOME_DO_SERVICO, SERVICOS, uuids, veValores, type Loja, type Servico } from './comum';
+import {
+  doMinuto, juntar, NA_PORTA, noMinuto, ofertas, ondeVai, ORDEM, plano, RITMO_PADRAO, semOsDeFora, separados, viagem,
+  type Falta, type Oferta, type OsDois, type Plano, type Preco, type Pronto, type Ritmo, type Situacao,
+} from './contas';
+import { semAcento } from './corpo-da-lalamove';
 import { oQueFalta, type DadoQueFalta } from './corpo-do-ifood';
 import { DaCasaService, type Pessoa } from './da-casa.service';
 import { MapaDaEntregaService, type Ponto } from './mapa.service';
@@ -30,8 +37,8 @@ export type NaLista = {
   falta: Falta | null;
   daCasa: Plano | null;
   ofertas: Oferta[];
-  /** O serviço não deu preço, e o porquê. */
-  semPreco: PrecoGuardado | null;
+  /** Os serviços que não deram preço agora há pouco, e o porquê de cada um. */
+  recusas: PrecoGuardado[];
   /** O que falta no cadastro para o de fora levar. */
   faltaDado: DadoQueFalta[];
   recado: Recado | null;
@@ -39,7 +46,26 @@ export type NaLista = {
   /** A última corrida que acabou sem entregar: ninguém aceitou, voltou, foi cancelada ou recusada. */
   ultima: Corrida | null;
 };
-export type LojaLida = { loja: Loja; dia: string; pessoas: Pessoa[]; ritmo: Ritmo | null; temPonto: boolean; ajuste: Ajuste; servico: ServicoNaLoja; gasto: { centavos: number; corridas: number }; pedidos: NaLista[] };
+/** Dois pedidos numa corrida só (EF-6): o preço dos dois, e quanto sairiam separados. */
+export type Juntos = OsDois & { precoId: string; servico: Servico; centavos: number; separados: number; valeAte: Date };
+export type LojaLida = {
+  loja: Loja; dia: string; pessoas: Pessoa[]; ritmo: Ritmo | null; temPonto: boolean; ajuste: Ajuste;
+  /** Quantos quilômetros entre dois pontos desta leitura: a loja e os pedidos dela. */
+  km: ((a: Ponto, b: Ponto) => number | null) | null;
+  servicos: ServicoNaLoja[];
+  gasto: { centavos: number; corridas: number }; pedidos: NaLista[];
+  /** Os pares que cabem numa corrida só, com ou sem o preço. */
+  pares: OsDois[];
+  /** Os pares que saem mais baratos juntos. */
+  juntos: Juntos[];
+};
+
+/** O preço guardado, na hora de agora: ele é de uns minutos atrás, e a hora de chegar anda com o relógio. */
+const deAgora = (q: PrecoGuardado, minuto: number): Preco => ({
+  id: q.id, servico: q.servico, centavos: q.centavos!, estimada: !!q.lojaEm,
+  naLoja: q.lojaEm ? minuto + Math.round((q.lojaEm.getTime() - q.pedidoEm.getTime()) / 60_000) : null,
+  chega: minuto + Math.ceil((q.chegaEm!.getTime() - q.pedidoEm.getTime()) / 60_000),
+});
 
 /**
  * DELIVERY › PAINEL › QUEM LEVA? (EF1). Quem da casa chega a tempo em cada pedido pronto e, para o que ninguém chega, os preços que já
@@ -80,6 +106,7 @@ export class ListaDoDeForaService {
         : Promise.resolve([] as Corrida[]),
       this.mapa.pontos(tenantId, ids),
     ]);
+    const ligados = servicos.get(loja.id)!.filter((s) => s.ligado).map((s) => s.servico);
     const km = equipe.loja ? await this.mapa.distancias([equipe.loja, ...pontos.values()]) : null;
     const ritmo = equipe.ritmo ?? RITMO_PADRAO;
 
@@ -123,27 +150,30 @@ export class ListaDoDeForaService {
     const pedidos = base.map((b): NaLista => {
       const { pedido, pronto, ponto, recado, ultima } = b;
       const daCasa = planos.get(pedido.id) ?? null;
-      const so = (situacao: SituacaoNaLista, falta: Falta | null = null): NaLista => ({ pedido, pronto, ponto, situacao, falta, daCasa, ofertas: [], semPreco: null, faltaDado: [], recado, corrida: b.viva, ultima });
+      const so = (situacao: SituacaoNaLista, falta: Falta | null = null): NaLista => ({ pedido, pronto, ponto, situacao, falta, daCasa, ofertas: [], recusas: [], faltaDado: [], recado, corrida: b.viva, ultima });
       if (b.viva) return { ...so('chamada'), daCasa: null };
       if (donoDe(b)) return so('casa');
       const antes = semOsDeFora(minuto, pronto, daCasa ?? undefined, casa, a.esperaMin);
       if (antes.situacao === 'casa' || antes.falta === 'hora' || antes.falta === 'distancia') return so(antes.situacao, antes.falta);
       const faltaDado = oQueFalta({ ...pedido.destino, lat: ponto?.lat ?? null, lng: ponto?.lng ?? null });
-      const q = precos.get(pedido.id) ?? null;
-      const vale = q && q.centavos != null && q.chegaEm && q.valeAte && q.valeAte > agora ? q : null;
-      const of = vale
-        ? ofertas(pronto, [{
-            id: vale.id, servico: vale.servico, centavos: vale.centavos!,
-            // O preço é de uns minutos atrás: a hora de chegar anda com o relógio.
-            naLoja: vale.lojaEm ? minuto + Math.round((vale.lojaEm.getTime() - vale.pedidoEm.getTime()) / 60_000) : null,
-            chega: minuto + Math.ceil((vale.chegaEm!.getTime() - vale.pedidoEm.getTime()) / 60_000),
-          }], a.tetoPedido)
-        : [];
+      const dele = (precos.get(pedido.id) ?? []).filter((q) => ligados.includes(q.servico));
+      const valem = dele.filter((q) => q.centavos != null && q.chegaEm && q.valeAte && q.valeAte > agora);
+      const of = ofertas(pronto, valem.map((q) => deAgora(q, minuto)), a.tetoPedido, a.escolha);
+      const recusas = dele.filter((q) => q.recusa && agora.getTime() - q.pedidoEm.getTime() < esperaDaRecusa(q)).sort((x, y) => SERVICOS.indexOf(x.servico) - SERVICOS.indexOf(y.servico));
       const s = ondeVai(antes, of);
-      return { ...so(s.situacao, s.falta), ofertas: of, semPreco: q?.recusa && agora.getTime() - q.pedidoEm.getTime() < esperaDaRecusa(q) ? q : null, faltaDado };
+      return { ...so(s.situacao, s.falta), ofertas: of, recusas, faltaDado };
     });
     pedidos.sort(naOrdem);
-    return { loja, dia, pessoas: equipe.pessoas, ritmo: equipe.ritmo, temPonto: !!equipe.loja, ajuste: a, servico: servicos.get(loja.id)!, gasto, pedidos };
+    const pares = a.juntar && ligados.includes(LEVA_DOIS) ? paresDe(pedidos, km, ritmo) : [];
+    const dosPares = await lerPrecosDosDois(this.db, tenantId, pares.map((p) => p.ids), new Date(agora.getTime() - MINUTOS_DO_PRECO * 60_000));
+    const juntos = pares.flatMap((par): Juntos[] => {
+      const q = dosPares.get(chaveDosDois(par.ids));
+      const soltos = separados(par.ids.map((id) => pedidos.find((n) => n.pedido.id === id)!.ofertas));
+      // Junto só vale a pena quando sai mais barato do que as duas corridas.
+      if (q?.centavos == null || !q.valeAte || q.valeAte <= agora || soltos == null || q.centavos >= soltos || q.centavos > a.tetoPedido) return [];
+      return [{ ...par, precoId: q.id, servico: q.servico, centavos: q.centavos, separados: soltos, valeAte: q.valeAte }];
+    });
+    return { loja, dia, pessoas: equipe.pessoas, ritmo: equipe.ritmo, temPonto: !!equipe.loja, ajuste: a, km, servicos: servicos.get(loja.id)!, gasto, pedidos, pares, juntos };
   }
 
   async ver(u: AuthUser, unidade: string | null, agora = new Date()) {
@@ -163,8 +193,12 @@ export class ListaDoDeForaService {
       ajustes: { esperaMin: ajuste.esperaMin, oferecerPix: ajuste.oferecerPix, tetoPedido: reais(ajuste.tetoPedido), tetoDia: reais(ajuste.tetoDia) },
       lojas: lidas.map((l) => ({
         id: l.loja.id, nome: l.loja.nome, fuso: fusoValido(l.loja.fuso), temPonto: l.temPonto, gasto: reais(l.gasto.centavos), corridas: l.gasto.corridas, resta: reais(Math.max(0, ajuste.tetoDia - l.gasto.centavos)),
-        servico: { id: l.servico.servico, nome: NOME_DO_SERVICO[l.servico.servico], ligado: l.servico.ligado, resposta: l.servico.resposta, motivo: l.servico.motivo },
+        servico: servicoNaTela(principal(l.servicos)), servicos: l.servicos.map(servicoNaTela),
       })),
+      juntos: lidas.flatMap((l) => l.juntos.map((j) => ({
+        precoId: j.precoId, lojaId: l.loja.id, servico: NOME_DO_SERVICO[j.servico], pedidos: j.ids, centavos: reais(j.centavos), separados: reais(j.separados),
+        naLoja: hora(j.naLoja), chega: j.chega.map((m) => hora(m)!), valeAte: j.valeAte.toISOString(),
+      }))),
       casa: lidas.flatMap((l) => l.pessoas.map((e) => ({ id: e.id, nome: e.nome, lojaId: e.lojaId, situacao: e.situacao, volta: e.situacao === 'volta' ? hora(e.volta) : null, como: e.como }))),
       pedidos: lidas.flatMap((l) => l.pedidos.map((n) => ({ l, n }))).sort((x, y) => naOrdem(x.n, y.n)).map(({ l, n }) => {
         const quem = l.pessoas.find((e) => e.id === (n.daCasa?.quem ?? n.pedido.entregador?.id ?? n.recado?.colaboradorId));
@@ -177,18 +211,42 @@ export class ListaDoDeForaService {
           daCasa: n.daCasa ? { id: n.daCasa.quem, nome: quem?.nome ?? '', sai: hora(n.daCasa.sai), chega: hora(n.daCasa.chega), ok: n.daCasa.ok, atrasoMin: Math.max(0, n.daCasa.atraso) } : null,
           ofertas: n.ofertas.map((o) => ({
             precoId: o.id, servico: NOME_DO_SERVICO[o.servico as keyof typeof NOME_DO_SERVICO] ?? o.servico, centavos: reais(o.centavos), naLoja: hora(o.naLoja), chega: hora(o.chega), ok: o.ok, cabe: o.cabe,
-            atrasoMin: n.pronto.prometido == null ? 0 : Math.max(0, o.chega - n.pronto.prometido),
+            atrasoMin: n.pronto.prometido == null ? 0 : Math.max(0, o.chega - n.pronto.prometido), estimada: o.estimada === true,
           })),
-          semPreco: n.semPreco ? { motivo: n.semPreco.motivo, em: n.semPreco.pedidoEm.toISOString() } : null,
+          // Nenhum deu preço: por que não. Com um preço na mão, quem recusou fica só em `recusas`.
+          semPreco: n.recusas.length && !n.ofertas.length
+            ? { motivo: n.recusas.map((q) => q.motivo).join(' '), em: new Date(Math.max(...n.recusas.map((q) => q.pedidoEm.getTime()))).toISOString() }
+            : null,
+          recusas: n.recusas.map((q) => ({ servico: NOME_DO_SERVICO[q.servico], motivo: q.motivo })),
           faltaDado: n.faltaDado,
           recado: n.recado ? { tipo: n.recado.tipo, quem: n.recado.quem, em: n.recado.em, precoId: n.recado.precoId, centavos: reais(n.recado.centavos), colaborador: n.recado.colaborador, chega: n.recado.chegaEm } : null,
-          corrida: n.corrida ? { id: n.corrida.id, situacao: n.corrida.situacao, entregador: n.corrida.entregador, chega: n.corrida.prevChegaEm.toISOString(), centavos: reais(n.corrida.centavos) } : null,
-          ultimaCorrida: n.ultima ? { id: n.ultima.id, situacao: n.ultima.situacao, motivo: n.ultima.motivo } : null,
+          corrida: n.corrida
+            ? {
+                id: n.corrida.id, servico: NOME_DO_SERVICO[n.corrida.servico], situacao: n.corrida.situacao, entregador: n.corrida.entregador,
+                chega: (n.corrida.pedidos.find((x) => x.id === n.pedido.id)?.chega ?? n.corrida.prevChegaEm).toISOString(), centavos: reais(n.corrida.centavos),
+              }
+            : null,
+          ultimaCorrida: n.ultima ? { id: n.ultima.id, servico: NOME_DO_SERVICO[n.ultima.servico], situacao: n.ultima.situacao, motivo: n.ultima.motivo } : null,
         };
       }),
     };
   }
 }
+
+/** Só entram os que o serviço já leva sozinho a tempo e dentro do teto: os dois juntos nunca custam menos nem chegam antes que um. */
+function paresDe(pedidos: readonly NaLista[], km: LojaLida['km'], ritmo: Ritmo): OsDois[] {
+  const de = new Map(pedidos.map((n) => [n.pedido.id, n]));
+  const podem = pedidos.flatMap((n) => {
+    const o = n.situacao === 'fora' && !n.faltaDado.length && n.ponto ? n.ofertas.find((x) => x.servico === LEVA_DOIS && x.ok && x.cabe) : undefined;
+    const { bairro, cidade } = n.pedido.destino;
+    return o?.naLoja != null && n.pronto.km != null && n.pronto.prometido != null && semAcento(bairro)
+      ? [{ id: n.pedido.id, bairro: `${semAcento(bairro)}|${semAcento(cidade)}`, prometido: n.pronto.prometido, km: n.pronto.km, naLoja: o.naLoja }]
+      : [];
+  });
+  return juntar(podem, (a, b) => km?.(de.get(a)!.ponto!, de.get(b)!.ponto!) ?? null, ritmo);
+}
+
+const servicoNaTela = (s: ServicoNaLoja) => ({ id: s.servico, nome: NOME_DO_SERVICO[s.servico], ligado: s.ligado, resposta: s.resposta, motivo: s.motivo });
 
 /** Quanto vale uma recusa: a da loja inteira passa antes (a frota volta), a do pedido é do endereço dele. */
 export function esperaDaRecusa(q: Pick<PrecoGuardado, 'recusa'>): number {

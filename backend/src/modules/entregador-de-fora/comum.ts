@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
-import { entregadorDeForaLigado } from '../../common/entregador-de-fora';
+import { entregadorDeForaLigado, FALA_DO_SERVICO, type ServicoDeFora } from '../../common/entregador-de-fora';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import type { AuditEntry } from '../auditoria/auditoria.service';
@@ -68,6 +68,10 @@ export const dataDe = (v: unknown): Date | null => {
   return t ? new Date(t) : null;
 };
 
-/** Os serviços de entrega. O segundo entra na EF3: a tabela já o aceita, e nenhuma rota o liga. */
-export type Servico = 'ifood' | 'lalamove';
-export const NOME_DO_SERVICO: Readonly<Record<Servico, string>> = { ifood: 'iFood', lalamove: 'Lalamove' };
+/** Os serviços de entrega, na ordem da tela. */
+export type Servico = ServicoDeFora;
+export const SERVICOS: readonly Servico[] = ['ifood', 'lalamove'];
+export const NOME_DO_SERVICO: Readonly<Record<Servico, string>> = { ifood: FALA_DO_SERVICO.ifood.nome, lalamove: FALA_DO_SERVICO.lalamove.nome };
+export const fala = (s: Servico) => FALA_DO_SERVICO[s];
+/** Quem leva dois pedidos da loja numa corrida só, com um preço só. O do iFood é uma entrega por chamado. */
+export const LEVA_DOIS: Servico = 'lalamove';

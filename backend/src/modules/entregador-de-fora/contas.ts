@@ -70,17 +70,82 @@ export function plano(agora: number, casa: readonly DaCasa[], pedidos: readonly 
 }
 
 /** O preço que um serviço deu para um pedido. `naLoja`: o minuto em que chega à loja; nulo = o serviço não diz. */
-export type Preco = { id: string; servico: string; naLoja: number | null; chega: number; centavos: number };
+export type Preco = { id: string; servico: string; naLoja: number | null; chega: number; centavos: number; /** O serviço não diz a hora de chegar: a conta é do Regem. */ estimada?: boolean };
 export type Oferta = Preco & { ok: boolean; cabe: boolean };
 
-/** Os preços, do mais barato ao mais caro: se chega a tempo e se cabe no teto do pedido. */
-export function ofertas(p: Pick<Pronto, 'prometido'>, precos: readonly Preco[], teto: number): Oferta[] {
+/** Como a loja escolhe entre os serviços que chegam a tempo: o que cobra menos, ou o que chega antes. */
+export type Escolha = 'barato' | 'primeiro';
+/** Os preços, do mais barato ao mais caro (ou do que chega antes ao que chega depois): se chega a tempo e se cabe no teto do pedido. */
+export function ofertas(p: Pick<Pronto, 'prometido'>, precos: readonly Preco[], teto: number, escolha: Escolha = 'barato'): Oferta[] {
+  const peloPreco = (a: Oferta, b: Oferta): number => a.centavos - b.centavos || a.chega - b.chega;
+  const pelaHora = (a: Oferta, b: Oferta): number => a.chega - b.chega || a.centavos - b.centavos;
   return precos
     .map((q) => ({ ...q, ok: p.prometido != null && q.chega <= p.prometido, cabe: q.centavos <= teto }))
-    .sort((a, b) => a.centavos - b.centavos || a.chega - b.chega || (a.servico < b.servico ? -1 : 1));
+    .sort((a, b) => (escolha === 'primeiro' ? pelaHora(a, b) : peloPreco(a, b)) || (a.servico < b.servico ? -1 : 1));
 }
-/** O mais barato que chega a tempo e cabe no teto (EF-2). */
+/** O primeiro, na ordem que a loja escolheu, que chega a tempo e cabe no teto (EF-2). */
 export const melhor = (of: readonly Oferta[]): Oferta | null => of.find((o) => o.ok && o.cabe) ?? null;
+
+/** Quantos minutos um entregador de fora leva até a loja, enquanto ela não tem corridas que bastem para dizer. */
+export const ATE_A_LOJA_PADRAO = 15;
+/** Com quantas corridas medidas a loja tem o tempo dela. */
+export const CORRIDAS_QUE_BASTAM = 5;
+/** Do chamado até pegar o pedido, pela mediana das corridas desta loja com o serviço que não diz a hora de chegar. */
+export const minutosAteALoja = (medidas: readonly number[]): number => {
+  const v = medidas.filter((m) => Number.isFinite(m) && m >= 0);
+  return v.length < CORRIDAS_QUE_BASTAM ? ATE_A_LOJA_PADRAO : Math.max(1, Math.round(mediana(v)));
+};
+/** O minuto em que chega a cada porta, na ordem: a da loja até a primeira, e de uma à seguinte com a espera na porta. `ate`: quando pega o pedido. */
+export function chegadas(ate: number, daLoja: number, entre: readonly number[], ritmo: Ritmo = RITMO_PADRAO): number[] {
+  const v = [ate + viagem(daLoja, ritmo)];
+  for (const km of entre) v.push(v[v.length - 1] + NA_PORTA + Math.round(km * ritmo.porKm));
+  return v;
+}
+
+/** Um pedido que pode dividir a corrida: o bairro já normalizado, a hora prometida, a distância da loja e o minuto em que o serviço chega nela. */
+export type ParaJuntar = { id: string; bairro: string; prometido: number; km: number; naLoja: number };
+/** Os dois, na ordem das portas, com a hora de cada um. */
+export type OsDois = { ids: [string, string]; naLoja: number; chega: [number, number] };
+
+/**
+ * Os pares do mesmo bairro em que os DOIS chegam a tempo (EF-6), cada pedido num par só. Pela hora prometida: cada um se junta ao primeiro
+ * vizinho que dá certo. Das duas ordens das portas, a que deixa os dois a tempo e acaba antes (no mesmo minuto, a de menos quilômetros).
+ * `entre`: os quilômetros de uma porta à outra.
+ */
+export function juntar(pedidos: readonly ParaJuntar[], entre: (a: string, b: string) => number | null, ritmo: Ritmo = RITMO_PADRAO): OsDois[] {
+  const naOrdem = (a: ParaJuntar, b: ParaJuntar): OsDois | null => {
+    const km = entre(a.id, b.id);
+    if (km == null) return null;
+    const naLoja = Math.max(a.naLoja, b.naLoja);
+    const [x, y] = chegadas(naLoja, a.km, [km], ritmo);
+    return x <= a.prometido && y <= b.prometido ? { ids: [a.id, b.id], naLoja, chega: [x, y] } : null;
+  };
+  const sai: OsDois[] = [];
+  const livres = [...pedidos].filter((p) => p.bairro).sort((a, b) => a.prometido - b.prometido || (a.id < b.id ? -1 : 1));
+  while (livres.length > 1) {
+    const a = livres.shift()!;
+    for (const b of livres.filter((x) => x.bairro === a.bairro)) {
+      // O caminho entre as portas é o mesmo nas duas ordens: a de menos quilômetros é a que começa pela mais perto da loja.
+      const ordens = [a, b].sort((x, y) => x.km - y.km);
+      const [melhorOrdem] = [naOrdem(ordens[0], ordens[1]), naOrdem(ordens[1], ordens[0])].filter((x): x is OsDois => !!x).sort((x, y) => x.chega[1] - y.chega[1]);
+      if (!melhorOrdem) continue;
+      sai.push(melhorOrdem);
+      livres.splice(livres.indexOf(b), 1);
+      break;
+    }
+  }
+  return sai;
+}
+/** Quanto os dois custam separados: o mais barato de cada um entre os que chegam a tempo e cabem no teto. Nulo: um deles não tem como ir sozinho. */
+export function separados(de: readonly (readonly Oferta[])[]): number | null {
+  let soma = 0;
+  for (const of of de) {
+    const servem = of.filter((o) => o.ok && o.cabe).map((o) => o.centavos);
+    if (!servem.length) return null;
+    soma += Math.min(...servem);
+  }
+  return soma;
+}
 
 /**
  * A situação de um pedido pronto:
@@ -156,7 +221,7 @@ export const ENTREGAS_QUE_BASTAM = 20;
 const RITMO_NO_MINIMO = 1.2;
 const RITMO_NO_MAXIMO = 8;
 
-const mediana = (v: readonly number[]): number => {
+export const mediana = (v: readonly number[]): number => {
   const o = [...v].sort((a, b) => a - b);
   const m = o.length >> 1;
   return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2;

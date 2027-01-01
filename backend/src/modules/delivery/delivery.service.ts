@@ -7150,7 +7150,7 @@ export class DeliveryService {
           const chega = ped.previsaoChegada ? ` Chega por volta das ${ped.previsaoChegada}.` : '';
           return {
             titulo: 'Saiu para entrega',
-            texto: `Seu pedido${ref} saiu para entrega com um entregador parceiro, do ${ped.deFora.servico}! 🛵${chega} Acompanhe a chegada ${abaixo}.\n🔑 Na porta, ele pede os 4 últimos números do seu telefone.`,
+            texto: `Seu pedido${ref} saiu para entrega com um entregador parceiro, ${ped.deFora.doServico}! 🛵${chega} Acompanhe a chegada ${abaixo}.${ped.deFora.codigo ? '\n🔑 Na porta, ele pede os 4 últimos números do seu telefone.' : ''}`,
           };
         }
         const lembrete = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador para liberar o pedido.` : lembrete99;

@@ -184,6 +184,25 @@ export class PerfilNoGoogle {
     return { situacao: estado === 'APPROVED' ? 'confirmada' : estado === 'REJECTED' ? 'recusada' : 'conferindo', em: texto(corpo?.updateTime, 40) || null };
   }
 
+  /** Como o público vê este perfil agora: o horário, os feriados e o telefone. Já com o que o próprio Google trocou (fase VI2). */
+  async mostrado(acesso: string, perfil: string): Promise<any> {
+    return this.ler(`${LOCAIS}/${this.local(perfil)}:getGoogleUpdated?readMask=regularHours,specialHours,phoneNumbers`, acesso);
+  }
+
+  /** Muda UM campo do perfil. `soConferir`: o Google só diz se aceitaria, e nada muda. */
+  async mudar(acesso: string, perfil: string, mascara: 'regularHours' | 'specialHours' | 'phoneNumbers', corpo: unknown, soConferir: boolean): Promise<void> {
+    const r = await this.falar(`${LOCAIS}/${this.local(perfil)}?updateMask=${mascara}${soConferir ? '&validateOnly=true' : ''}`, {
+      method: 'PATCH', headers: { authorization: `Bearer ${acesso}`, 'content-type': 'application/json' }, body: JSON.stringify(corpo),
+    }, soConferir ? 'fora' : 'incerta');
+    if (r.status !== 200) throw motivoDaRecusa(r.status, r.corpo, true);
+  }
+
+  /** `locations/…`: a porta das informações não leva a conta na frente. */
+  private local(perfil: string): string {
+    if (!FORMATO_DO_PERFIL.test(perfil)) throw new GoogleRecusou('sumiu');
+    return perfil.slice(perfil.indexOf('locations/'));
+  }
+
   private async ler(url: string, acesso: string): Promise<any> {
     const { status, corpo } = await this.falar(url, { headers: { authorization: `Bearer ${acesso}` } });
     if (status !== 200 || corpo === null || typeof corpo !== 'object') throw status === 200 ? new GoogleRecusou('fora', status) : motivoDaRecusa(status, corpo);

@@ -3,6 +3,9 @@ import type { AuthUser } from '../../auth/auth-user';
 import { hojeISO, somarDias } from '../../common/data';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { comCardapio, naPortaDosAssistentes } from '../assistentes-de-ia/assistentes-pg.teste-spec';
+import { comOGoogleDeMentira, ligarAoGoogle, semanaNoGoogle } from '../assistentes-de-ia/google/google-da-vitrine-pg.teste-spec';
+import { GoogleDaVitrineRotina } from '../assistentes-de-ia/google/google-da-vitrine.rotina';
+import { GoogleDeMentira, RECUSA } from '../avaliacoes-resposta/google/google-de-mentira.teste-spec';
 import { comPin } from '../mister/autorizacoes/semente.teste-spec';
 import type { Bancada } from '../mister/quadro/bancada.teste-spec';
 import { batizar, DUAS_LOJAS, pelaPorta } from '../mister/respostas-pg.teste-spec';
@@ -58,6 +61,79 @@ export function provaDasRespostas(bancada: () => Bancada, porta: () => PortaDeTe
       guardar('cartão · uma loja fora', await p.cartao(ana));
       guardar('pedido · resolvido', await p.responder(ana, doPresidente.pedidos[0].id, { situacao: 'feito' }));
       await recusa('o pedido já foi respondido', () => p.responder(ana, doPresidente.pedidos[0].id, { situacao: 'agora_nao' }));
+    });
+
+    it('o cartão com o Google ao lado, e as correções', async () => {
+      const g = new GoogleDeMentira(), desfazer = comOGoogleDeMentira(b, g);
+      try {
+        const casa = await batizar(b, await b.novaCasa(2), DUAS_LOJAS), ana = casa.presidente, [centro, vila] = casa.lojas;
+        const p = naPortaDosAssistentes(b), ler = (agora = Date.now()) => b.peca(GoogleDaVitrineRotina).volta(agora, casa.tenantId);
+        const cartao = async (nome: string, u: AuthUser = ana) => guardar(`cartão · Google, ${nome}`, await p.cartao(u));
+        await comCardapio(b, casa, centro.id, { whatsapp: '(21) 5555-0140' });
+        await comCardapio(b, casa, vila.id, { whatsapp: '(21) 5555-0172' });
+        // De hoje até depois de amanhã: o feriado do cartão é sempre este, em qualquer dia do ano em que se grave.
+        for (const loja of [centro, vila])
+          await b.inserir('horario_especial', { tenant_id: casa.tenantId, unidade_id: loja.id, data: hoje, data_fim: somarDias(hoje, 2), nome: 'Folga da casa', funcionamento: 'fechada' });
+        const marina = await b.pessoa(casa, 'gerente', { loja: vila.id, nome: 'Marina Lopes' });
+
+        await cartao('nenhuma ligada');
+        await ligarAoGoogle(b, casa, 0);
+        await ligarAoGoogle(b, casa, 1, { perfil: 'accounts/11/locations/22' });
+        await cartao('ainda sem leitura');
+        g.recusar = { parte: ':getGoogleUpdated', com: RECUSA.cotaZero };
+        await ler();
+        await cartao('esperando');
+        g.recusar = null;
+
+        const semana = semanaNoGoogle('18:00', '23:30');
+        semana.periods[4].closeTime = { hours: 22 };
+        g.mostrados['locations/21'] = { location: { regularHours: semana, phoneNumbers: { primaryPhone: '(21) 5555-0140' } } };
+        g.mostrados['locations/22'] = { location: { regularHours: semanaNoGoogle('18:00', '23:30'), phoneNumbers: { primaryPhone: '(21) 5555-0199' } }, diffMask: 'phoneNumbers' };
+        await b.q(`update assistente_google set avaliar_em = clock_timestamp() - interval '1 minute' where tenant_id = $1`, [casa.tenantId]);
+        await ler();
+        await cartao('presidente');
+        await cartao('gerente', marina);
+
+        const horario = { unidadeId: centro.id, item: 'horario' }, feriado = { unidadeId: centro.id, item: 'feriado' }, telefone = { unidadeId: vila.id, item: 'telefone' };
+        const { marca } = (await p.cartao(ana)).fatos.find((x: any) => x.item === 'horario' && x.unidadeId === centro.id);
+        guardar('deixar · assim', await p.deixar(ana, { ...horario, deixar: true, marca }));
+        await cartao('deixado');
+        await recusa('a diferença mudou', () => p.deixar(ana, { ...horario, deixar: true, marca: 'f'.repeat(32) }));
+        guardar('deixar · voltou a comparar', await p.deixar(ana, { ...horario, deixar: false }));
+        const ver = async (nome: string, alvo: object): Promise<any> => {
+          const r = await p.previa(ana, alvo);
+          guardar(`google · prévia, ${nome}`, r);
+          return r;
+        };
+        await ver('sem o PIN', telefone);
+        await comPin(b, ana);
+        const [h, f, t] = [await ver('o horário', horario), await ver('o feriado', feriado), await ver('o telefone', telefone)];
+        const mandar = (alvo: object, previa: any, o: object = {}) => p.corrigir(ana, { ...alvo, chave: randomUUID(), marca: previa.marca, pin: PIN, ...o });
+        await recusa('o PIN errado no Google', () => mandar(telefone, t, { pin: '730952' }));
+        await recusa('o Google mudou no meio', () => mandar(telefone, h));
+        g.publicaNaHora = false;
+        const chave = randomUUID();
+        guardar('google · mandou', await mandar(telefone, t, { chave }));
+        guardar('google · mandou, de novo', await mandar(telefone, t, { chave }));
+        g.recusar = { parte: '?updateMask=regularHours', com: 'cai' };
+        guardar('google · não se sabe', await mandar(horario, h));
+        g.recusar = { parte: '?updateMask=specialHours', com: RECUSA.texto };
+        guardar('google · o Google não aceitou', await mandar(feriado, f));
+        await cartao('depois de corrigir');
+        g.recusar = { parte: ':getGoogleUpdated', com: RECUSA.fora };
+        await recusa('o Google fora do ar', () => p.previa(ana, telefone));
+        g.recusar = null;
+        // Dois dias depois, ele ainda mostra o de antes.
+        await ler(Date.now() + 2 * 86_400_000);
+        await cartao('não mudou');
+        g.mostrados['locations/22'].location.phoneNumbers.primaryPhone = '(21) 5555-0172';
+        await recusa('o Google já está igual', () => p.previa(ana, telefone));
+        await b.q(`update avaliacao_google set situacao = 'caiu' where tenant_id = $1 and unidade_id = $2`, [casa.tenantId, centro.id]);
+        await cartao('uma caiu');
+        await recusa('a ligação com o Google caiu', () => p.previa(ana, horario));
+      } finally {
+        desfazer();
+      }
     });
 
     it('as ligações, as decisões e o que ela leu', async () => {

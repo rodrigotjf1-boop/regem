@@ -1,7 +1,7 @@
-// O SERVIDOR SIMULADO e o palco do roteiro do entregador de fora (`entregador-de-fora.mjs`; mig 656 — `mockups/regem-entregador-de-fora.html`,
-// EF-1 a EF-13).
+// O SERVIDOR SIMULADO e o palco dos roteiros do entregador de fora (`entregador-de-fora.mjs` e `lalamove.mjs`; migs 656 e 669 —
+// `mockups/regem-entregador-de-fora.html`, EF-1 a EF-13).
 //
-// AS RESPOSTAS SÃO AS DO SERVIDOR: `entregador-de-fora-respostas.json` guarda o que a API devolveu num banco de teste, com o iFood simulado,
+// AS RESPOSTAS SÃO AS DO SERVIDOR: `entregador-de-fora-respostas.json` guarda o que a API devolveu num banco de teste, com os dois serviços simulados,
 // gravado pela `entregador-de-fora-respostas-pg.spec.ts` (GRAVAR_RESPOSTAS=1), que também reprova se um campo mudar (V47, ERR-1919). O que as
 // telas de sempre do Delivery leem vem do roteiro do acerto. Nomes, números e valores são inventados, e nenhum serviço de entrega é chamado.
 import { readFileSync } from 'node:fs';
@@ -32,7 +32,13 @@ export const AJUSTES = `GET ${BASE}/ajustes`;
 export const SALVAR = `PUT ${BASE}/ajustes`;
 export const LIGAR = `POST ${BASE}/servicos/ifood/conferir`;
 export const DESLIGAR = `POST ${BASE}/servicos/ifood/desligar`;
+export const LIGAR_LALAMOVE = `POST ${BASE}/servicos/lalamove/conferir`;
+export const DESLIGAR_LALAMOVE = `POST ${BASE}/servicos/lalamove/desligar`;
 export const PAGINA = 'GET /rastreio/tk310';
+/** O console da DMS: a chave da Lalamove de cada loja. */
+export const NO_CONSOLE = `GET /distribuicao${BASE}`;
+export const GUARDAR = `POST /distribuicao${BASE}/lojas/:id/lalamove`;
+export const TIRAR = `POST /distribuicao${BASE}/lojas/:id/lalamove/tirar`;
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 /** O pedido de uma lista e a corrida de um período, pelo número. */
@@ -52,12 +58,26 @@ const COMPRIDOS = [
 export const comprida = (r) => COMPRIDOS.reduce((t, [de, por]) => t.replaceAll(de, por), JSON.stringify(r));
 export const comNomesCompridos = (r) => JSON.parse(comprida(r));
 /** Os valores em centavos, mil vezes maiores: "R$ 390.400,00". */
-const EM_CENTAVOS = new Set(['centavos', 'medio', 'taxa', 'pos', 'porEntrega', 'diaria', 'gasto', 'resta', 'tetoDia', 'tetoPedido']);
+const EM_CENTAVOS = new Set(['centavos', 'separados', 'medio', 'taxa', 'pos', 'porEntrega', 'diaria', 'gasto', 'resta', 'tetoDia', 'tetoPedido']);
 export const comMilhares = (r) => JSON.parse(JSON.stringify(r), (k, v) => (EM_CENTAVOS.has(k) && typeof v === 'number' ? v * 1000 : v));
 
 /** Os ajustes com o que a tela mandou: só os campos que vieram mudam. */
 export const comOsAjustes = (antes, corpo) => ({ ...antes, valores: { ...antes.valores, ...corpo } });
-const comServico = (ajustes, loja, servico) => ({ ...ajustes, lojas: ajustes.lojas.map((l) => (l.id === loja ? { ...l, servico } : l)) });
+const comServico = (ajustes, loja, servico) => ({
+  ...ajustes,
+  lojas: ajustes.lojas.map((l) => (l.id === loja ? { ...l, servico: l.servico.id === servico.id ? servico : l.servico, servicos: l.servicos.map((s) => (s.id === servico.id ? servico : s)) } : l)),
+});
+/** Ligar e desligar um serviço: a loja passa a ler o que o servidor respondeu. */
+const respondeu = (nome) => (S, { corpo }) => {
+  S.ajustes = comServico(S.ajustes, corpo.unidadeId, R[nome].servico);
+  return R[nome];
+};
+/** O console com a loja que o servidor devolveu no lugar da que estava. */
+const noConsole = (nome) => (S, { id }) => {
+  const loja = { ...R[nome].loja, id };
+  S.console = { ...S.console, lojas: S.console.lojas.map((l) => (l.id === id ? loja : l)) };
+  return { loja };
+};
 
 /** O que cada rota responde quando a parte não pede outra coisa. O que o `depois` mudou já entrou: a resposta é a de agora. */
 const DE_SEMPRE = {
@@ -78,14 +98,13 @@ const DE_SEMPRE = {
   [CUSTO]: (S, { consulta }) => S.custo ?? R[`quanto · ${consulta.get('semanas')} semanas`],
   [AJUSTES]: (S) => S.ajustes,
   [SALVAR]: (S, { corpo }) => ({ valores: (S.ajustes = comOsAjustes(S.ajustes, corpo)).valores }),
-  [LIGAR]: (S, { corpo }) => {
-    S.ajustes = comServico(S.ajustes, corpo.unidadeId, R['servico · ligado'].servico);
-    return R['servico · ligado'];
-  },
-  [DESLIGAR]: (S, { corpo }) => {
-    S.ajustes = comServico(S.ajustes, corpo.unidadeId, R['servico · desligado'].servico);
-    return R['servico · desligado'];
-  },
+  [LIGAR]: respondeu('servico · ligado'),
+  [DESLIGAR]: respondeu('servico · desligado'),
+  [LIGAR_LALAMOVE]: respondeu('servico · a Lalamove ligada'),
+  [DESLIGAR_LALAMOVE]: respondeu('servico · a Lalamove desligada'),
+  [NO_CONSOLE]: (S, { consulta }) => ({ ...S.console, busca: consulta.get('busca') ?? '' }),
+  [GUARDAR]: noConsole('console · guardada'),
+  [TIRAR]: noConsole('console · tirada'),
 };
 
 /** As telas de sempre do Delivery, com o que elas leem ao abrir. */
@@ -110,6 +129,7 @@ const DO_APP = {
   'GET /financeiro/caixa/pendencias': () => ({ total: 0, pedidos: [] }),
   'GET /cardapio/config': () => ({ id: 'c1', ativo: true, roboAtivo: false, horarios: [], modo: 'delivery' }),
   'GET /tempo-estimado/agora': () => null,
+  'GET /distribuicao/me': (S) => ({ sub: 'u1', nome: 'Suporte do Teste', perfil: S.doConsole }),
   // A página do cliente: o pedido na rua, com quem traz.
   [PAGINA]: (S) => ({
     numero: 310, status: 'despachado', statusLabel: 'saiu para entrega', entregador: null, destino: null, parada: null, etaMin: null, codigoEntrega: null, rota: null, deFora: S.pagina,
@@ -138,6 +158,9 @@ export const servidor = (mudou = {}) => ({
   custo: null,
   ajustes: R['ajustes · ligado'],
   pagina: R['pagina · com o de fora'],
+  console: R['console · com uma loja'],
+  /** O perfil de quem abre o console da DMS. */
+  doConsole: 'tecnico',
   /** Cada chamada que chegou, com `:id` no lugar do id do caminho; a leitura, com a consulta. */
   pedidos: [],
   /** Cada envio que chegou: a rota, o id do caminho e o corpo campo a campo. */
@@ -226,6 +249,7 @@ export function palco({ nav, base, ok, foto }) {
     await ctx.addInitScript((jwt) => {
       if (!localStorage.getItem('regen_token')) localStorage.setItem('regen_token', jwt);
     }, tokenFalso(PESSOAS[S.quem]));
+    await ctx.addInitScript((jwt) => localStorage.setItem('regem_dist_token', jwt), tokenFalso({ escopo: 'distribuicao', perfil: S.doConsole, nome: 'Suporte do Teste' }));
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
@@ -266,7 +290,7 @@ export function palco({ nav, base, ok, foto }) {
     try {
       await fazer();
     } catch (e) {
-      const linha = /entregador-de-fora\.mjs:(\d+)/.exec(String(e?.stack))?.[1];
+      const linha = /(?:entregador-de-fora|lalamove)\.mjs:(\d+)/.exec(String(e?.stack))?.[1];
       ok(false, `a parte parou${linha ? ` na linha ${linha}` : ''}: ${umaLinha(e?.message, 900)}`);
       for (const ctx of nav.contexts()) await ctx.close().catch(() => {});
     }

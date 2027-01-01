@@ -1,10 +1,11 @@
-// SÓ PARA SPECS (o jest só roda `.spec.ts`) — a noite do protótipo dentro do Postgres, e um iFood de mentira que responde como a documentação
-// oficial mostra. Tudo inventado: as pessoas, as ruas, os telefones e as lojas, que ficam no meio do oceano.
-import { randomBytes, randomUUID } from 'node:crypto';
+// SÓ PARA SPECS (o jest só roda `.spec.ts`) — a noite do protótipo dentro do Postgres, e um iFood e uma Lalamove de mentira que respondem como a
+// documentação oficial de cada um mostra. Tudo inventado: as pessoas, as ruas, os telefones, as chaves e as lojas, que ficam no meio do oceano.
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolClient } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
+import { cifrar } from '../../common/cifra-segredo';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { inserir, type Consulta } from '../compras-prontas/compras-prontas.semente.teste-spec';
@@ -16,18 +17,23 @@ import { IfoodService } from '../integracoes/ifood/ifood.service';
 import { aCasa } from '../lucro-do-prato/lucro.semente.teste-spec';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { VendasService } from '../vendas/vendas.service';
+import { AcompanharLalamoveService } from './acompanhar.service';
 import { AjustesDoDeForaService } from './ajustes.service';
 import { ChamarDeForaService } from './chamar.service';
 import { viagem } from './contas';
 import { CorridasDeForaService } from './corridas.service';
 import { DaCasaService } from './da-casa.service';
+import { EntregadorDeForaConsoleController } from './entregador-de-fora-console.controller';
+import { EntregadorDeForaConsoleService } from './entregador-de-fora-console.service';
 import { EntregadorDeForaController } from './entregador-de-fora.controller';
 import { EntregadorDeForaRotina } from './entregador-de-fora.rotina';
 import { ListaDoDeForaService } from './lista.service';
 import { MapaDaEntregaService } from './mapa.service';
 import { PassosDaCorridaService } from './passos.service';
 import { EntregadorDeForaPinService } from './pin.service';
+import { PortaDaLalamoveService } from './porta-da-lalamove.service';
 import { PortaDoIfoodService } from './porta.service';
+import { PortasDeEntregaService } from './portas.service';
 import { PrecosDoDeForaService } from './precos.service';
 import { QuantoCustaService } from './quanto-custa.service';
 
@@ -143,6 +149,126 @@ export const avisoDele = (pedido: string, fullCode: string, em: Date = AGORA, me
   id, orderId: pedido, merchantId: 'loja-do-teste', fullCode, code: fullCode, createdAt: em.toISOString(), salesChannel: 'POS', metadata,
 });
 
+// ── a Lalamove de mentira ───────────────────────────────────────────────────────────────
+
+/** Inventadas: abrem só a porta de mentira daqui. */
+export const CHAVE_DELA = { chave: 'pk_test_chave-de-mentira-0000', segredo: 'sk_test_segredo-de-mentira' };
+export type PortaDela = 'cidades' | 'preco' | 'chamar' | 'ver' | 'entregador' | 'cancelar';
+export const erroDela = (status: number, id: string): Responde => () => ({ status, corpo: { errors: [{ id, message: 'x' }] } });
+type CorridaDela = { situacao: string; entregador: string; total: number; pagina: string; corpo: any };
+
+/** A Lalamove como a documentação da versão 3 a descreve (V20): ela confere a assinatura de cada pedido, e o que não for da lista dela reprova. */
+export class LalamoveDeMentira {
+  chamadas: Chamada[] = [];
+  /** O preço de cada caminho: um ponto, ou dois na ordem, separados por "|". Em centavos. */
+  readonly precos = new Map<string, number>();
+  readonly corridas = new Map<string, CorridaDela>();
+  readonly nomes = new Map<string, string>();
+  private readonly cotacoes = new Map<string, { total: number; valeAte: Date }>();
+  responde: Partial<Record<PortaDela, Responde>> = {};
+  /** As cidades que ela atende. */
+  cidades = ['Cidade do Teste', 'Outra Cidade'];
+  agora = AGORA;
+  private n = 0;
+
+  limpar(): void {
+    this.chamadas = [];
+    this.responde = {};
+    this.agora = AGORA;
+    this.cidades = ['Cidade do Teste', 'Outra Cidade'];
+    this.precos.clear();
+  }
+  das = (porta: PortaDela): Chamada[] => this.chamadas.filter((c) => this.qual(c) === porta);
+  /** O que aconteceu do lado dela com a corrida, sem avisar ninguém. */
+  mudar(id: string, situacao: string, entregador = ''): void {
+    Object.assign(this.corridas.get(id)!, { situacao, entregador });
+  }
+  static caminho = (...pontos: { lat: number; lng: number }[]): string => pontos.map(IfoodDeMentira.ponto).join('|');
+
+  private qual({ metodo, caminho }: Pick<Chamada, 'metodo' | 'caminho'>): PortaDela | null {
+    const de = `${metodo} ${caminho}`;
+    if (de === 'GET /v3/cities') return 'cidades';
+    if (de === 'POST /v3/quotations') return 'preco';
+    if (de === 'POST /v3/orders') return 'chamar';
+    if (/^GET \/v3\/orders\/[^/]+\/drivers\/[^/]+$/.test(de)) return 'entregador';
+    if (/^GET \/v3\/orders\/[^/]+$/.test(de)) return 'ver';
+    return /^DELETE \/v3\/orders\/[^/]+$/.test(de) ? 'cancelar' : null;
+  }
+  private daqui = (c: Chamada): CorridaDela | undefined => this.corridas.get(decodeURIComponent(c.caminho.split('/')[3]));
+  private aCorrida = (id: string, x: CorridaDela) => ({
+    data: {
+      orderId: id, quotationId: x.corpo.quotationId, priceBreakdown: { base: '8', total: (x.total / 100).toFixed(2), currency: 'BRL' }, driverId: x.entregador, shareLink: x.pagina, status: x.situacao,
+      distance: { value: '2100', unit: 'm' }, stops: [], metadata: x.corpo.metadata,
+    },
+  });
+  private readonly semCorrida = { status: 404, corpo: { message: 'ERR_ORDER_NOT_FOUND' } };
+
+  private readonly deFabrica: Record<PortaDela, Responde> = {
+    cidades: () => ({
+      status: 200,
+      corpo: {
+        data: this.cidades.map((name) => ({
+          locode: 'BR TST', name,
+          services: [{ key: 'CARRO', description: 'Até 200 kg', load: { value: '200', unit: 'kg' } }, { key: 'LALAPRO', description: 'Motocicleta', load: { value: '20', unit: 'kg' } }],
+        })),
+      },
+    }),
+    preco: (c) => {
+      const { stops, serviceType } = c.corpo.data;
+      const centavos = this.precos.get(LalamoveDeMentira.caminho(...stops.slice(1).map((s: any) => ({ lat: Number(s.coordinates.lat), lng: Number(s.coordinates.lng) })))) ?? 1300;
+      const id = `cotacao-dela-${++this.n}`, valeAte = new Date(this.agora.getTime() + 5 * 60_000);
+      this.cotacoes.set(id, { total: centavos, valeAte });
+      return {
+        status: 201,
+        corpo: {
+          data: {
+            quotationId: id, expiresAt: valeAte.toISOString(), serviceType, language: 'pt_BR', isRouteOptimized: false,
+            stops: stops.map((s: any, i: number) => ({ stopId: `${id}-parada-${i}`, ...s })), priceBreakdown: { base: '8', total: (centavos / 100).toFixed(2), currency: 'BRL' },
+            distance: { value: '2100', unit: 'm' },
+          },
+        },
+      };
+    },
+    chamar: (c) => {
+      const id = `lala-${randomUUID()}`, corpo = c.corpo.data, cotacao = this.cotacoes.get(corpo.quotationId);
+      // A cotação errada ou vencida não serve, nem pelo mesmo preço.
+      if (!cotacao || cotacao.valeAte <= this.agora) return { status: 422, corpo: { errors: [{ id: 'ERR_INVALID_QUOTATION_ID', message: 'x' }] } };
+      const nova: CorridaDela = { situacao: 'ASSIGNING_DRIVER', entregador: '', total: cotacao.total, pagina: `https://acompanhe.lalamove.test/${id}`, corpo };
+      this.corridas.set(id, nova);
+      return { status: 201, corpo: this.aCorrida(id, nova) };
+    },
+    ver: (c) => {
+      const x = this.daqui(c);
+      return x ? { status: 200, corpo: this.aCorrida(c.caminho.split('/')[3], x) } : this.semCorrida;
+    },
+    entregador: (c) => {
+      const id = c.caminho.split('/')[5];
+      return { status: 200, corpo: { data: { driverId: id, name: this.nomes.get(id) ?? 'Wagner Inventado', phone: '+5511900000000', plateNumber: 'AAA0000', photo: '' } } };
+    },
+    cancelar: (c) => {
+      const x = this.daqui(c);
+      if (!x) return this.semCorrida;
+      x.situacao = 'CANCELED';
+      return { status: 204 };
+    },
+  };
+
+  readonly fetch = async (url: unknown, init: any = {}): Promise<Response> => {
+    const u = new URL(String(url));
+    const corpo = typeof init.body === 'string' ? init.body : '';
+    const c: Chamada = { metodo: String(init.method ?? 'GET').toUpperCase(), caminho: u.pathname + u.search, corpo: corpo ? JSON.parse(corpo) : null, chave: null };
+    const porta = this.qual(c);
+    if (!porta) throw new Error(`o teste pediu à Lalamove o que ela não tem: ${c.metodo} ${c.caminho}`);
+    this.chamadas.push(c);
+    const h = new Headers(init.headers);
+    const [, chave, ms, dita] = /^hmac ([^:]+):(\d{13}):([0-9a-f]{64})$/.exec(h.get('Authorization') ?? '') ?? [];
+    const certa = createHmac('sha256', CHAVE_DELA.segredo).update(`${ms}\r\n${c.metodo}\r\n${c.caminho}\r\n\r\n${corpo}`).digest('hex');
+    if (chave !== CHAVE_DELA.chave || dita !== certa || h.get('Market') !== 'BR' || !h.get('Request-ID')) return new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 });
+    const r = await (this.responde[porta] ?? this.deFabrica[porta])(c);
+    return new Response(r.corpo === undefined ? null : JSON.stringify(r.corpo), { status: r.status });
+  };
+}
+
 // ── os serviços, montados como o módulo os monta ────────────────────────────────────────
 
 export type Mensagem = { para: string; texto: string };
@@ -160,18 +286,21 @@ export function servicosDo(db: any) {
   const ifood = new IfoodService(db);
   const mapa = new MapaDaEntregaService(db); // sem o serviço que procura o endereço na internet: o ponto de cada pedido já está no banco
   const porta = new PortaDoIfoodService(ifood);
+  const lalamove = new PortaDaLalamoveService(db);
+  const portas = new PortasDeEntregaService(porta, lalamove);
   const lista = new ListaDoDeForaService(db, new DaCasaService(db, mapa), mapa);
-  const precos = new PrecosDoDeForaService(db, lista, porta);
+  const precos = new PrecosDoDeForaService(db, lista, portas);
   const pin = new EntregadorDeForaPinService(db, auditoria);
   const passos = new PassosDaCorridaService(db, porta, delivery, auditoria);
-  const corridas = new CorridasDeForaService(db, porta, passos, auditoria);
-  const chamar = new ChamarDeForaService(db, lista, precos, porta, pin, delivery, auditoria);
+  const acompanhar = new AcompanharLalamoveService(db, lalamove, passos);
+  const corridas = new CorridasDeForaService(db, portas, passos, acompanhar, auditoria);
+  const chamar = new ChamarDeForaService(db, lista, precos, portas, pin, delivery, auditoria);
   const quanto = new QuantoCustaService(db, entregador);
-  const ajustes = new AjustesDoDeForaService(db, porta, auditoria);
+  const ajustes = new AjustesDoDeForaService(db, portas, auditoria);
   ifood.definirSobDemanda((ig, ev) => passos.aviso(ig, ev));
   return {
-    mensagens, auditoria, delivery, entregador, ifood, porta, lista, precos, pin, passos, corridas, chamar, quanto, ajustes, rotina: new EntregadorDeForaRotina(db, porta, passos),
-    controlador: new EntregadorDeForaController(lista, precos, chamar, corridas, quanto, ajustes, pin),
+    mensagens, auditoria, delivery, entregador, ifood, porta, lalamove, lista, precos, pin, passos, acompanhar, corridas, chamar, quanto, ajustes, rotina: new EntregadorDeForaRotina(db, portas, passos, acompanhar),
+    controlador: new EntregadorDeForaController(lista, precos, chamar, corridas, quanto, ajustes, pin), console: new EntregadorDeForaConsoleController(new EntregadorDeForaConsoleService(db, lalamove)),
   };
 }
 export type Servicos = ReturnType<typeof servicosDo>;
@@ -187,6 +316,8 @@ export type NovoPedido = {
   km?: number | null;
   /** O preço e os minutos até a porta que o iFood dá para este endereço. */
   ifood?: [centavos: number, minutos: number];
+  /** O preço que a Lalamove dá para este endereço, em centavos. A hora ela não diz. */
+  lalamove?: number;
   receber?: 'dinheiro' | 'credito' | null;
   /** Em reais, como o cadastro grava. */
   taxa?: number;
@@ -199,7 +330,7 @@ const TEMPO_DE_ENTREGA = 60;
 const RUA = { endereco_rua: 'Rua das Andorinhas', endereco_bairro: 'Centro', endereco_cidade: 'Cidade do Teste', endereco_uf: 'SP', endereco_cep: '01000000' };
 
 export class Rede {
-  constructor(readonly q: Consulta, readonly t: string, readonly lojas: Record<Sigla, string>, readonly ele: IfoodDeMentira) {}
+  constructor(readonly q: Consulta, readonly t: string, readonly lojas: Record<Sigla, string>, readonly ele: IfoodDeMentira, readonly ela: LalamoveDeMentira) {}
   private seq = 400;
   presidente!: AuthUser;
   gerente!: AuthUser;
@@ -224,6 +355,7 @@ export class Rede {
       const p = aKm(loja, km);
       await this.q('insert into entregador_chegada (tenant_id, pedido_id, lat, lng) values ($1, $2, $3, $4)', [this.t, id, p.lat, p.lng]);
       if (o.ifood) this.ele.precos.set(IfoodDeMentira.ponto(p), { centavos: o.ifood[0], minutos: o.ifood[1] });
+      if (o.lalamove != null) this.ela.precos.set(LalamoveDeMentira.caminho(p), o.lalamove);
     }
     return id;
   }
@@ -274,6 +406,16 @@ export class Rede {
       [this.lojas[loja], this.t, ligado],
     );
   }
+  /** A Lalamove com a credencial guardada, como o console a deixa, e ligada nesta loja. `telefone`: o da loja, que ela passa ao entregador. */
+  async ligarLalamove(loja: Sigla = 'c', o: { ligado?: boolean; telefone?: string | null } = {}): Promise<void> {
+    await this.q('update cardapio_config set contato_loja = $2 where unidade_id = $1', [this.lojas[loja], o.telefone === undefined ? '(11) 3000-0000' : o.telefone]);
+    await this.q(
+      `insert into entrega_fora_servico (unidade_id, servico, tenant_id, ligado, resposta, conferido_em, credencial, credencial_final, ambiente, credencial_em, credencial_por)
+       values ($1, 'lalamove', $2, $3, 'pronto', now(), $4, '0000', 'teste', now(), 'Suporte do Teste')
+       on conflict (unidade_id, servico) do update set ligado = excluded.ligado`,
+      [this.lojas[loja], this.t, o.ligado ?? true, cifrar(JSON.stringify(CHAVE_DELA))],
+    );
+  }
   /** Passa a ligação do iFood da empresa para esta loja, com o Sob Demanda ligado nela. */
   async ifoodNa(loja: Sigla): Promise<any[]> {
     await this.ligarIfood(loja);
@@ -315,6 +457,7 @@ export type Bancada = {
   q: Consulta;
   s: Servicos;
   ele: IfoodDeMentira;
+  ela: LalamoveDeMentira;
   nome: string;
   /** Uma empresa com as duas lojas do desenho, o presidente com o PIN e o gerente da Loja Norte. Sem pedido e sem entregador. */
   rede(): Promise<Rede>;
@@ -336,11 +479,11 @@ export async function bancada(qual: string): Promise<Bancada> {
   const pool = new Pool({ connectionString: banco.url, max: 8, application_name: nome });
   const db: any = drizzle(pool, { schema });
   const q: Consulta = async (texto, valores = []) => (await pool.query(texto, valores as any[])).rows;
-  const ele = new IfoodDeMentira();
-  const espiao = jest.spyOn(globalThis, 'fetch').mockImplementation(ele.fetch as any);
+  const ele = new IfoodDeMentira(), ela = new LalamoveDeMentira();
+  const espiao = jest.spyOn(globalThis, 'fetch').mockImplementation(((url: unknown, init: any) => (new URL(String(url)).host === 'rest.sandbox.lalamove.com' ? ela : ele).fetch(url, init)) as any);
 
   return {
-    banco, pool, db, q, ele, nome, s: servicosDo(db),
+    banco, pool, db, q, ele, ela, nome, s: servicosDo(db),
     rede: async () => {
       const t = randomUUID();
       await inserir(q, 'empresa', { id: t, nome: 'Rede de Teste' });
@@ -356,7 +499,7 @@ export async function bancada(qual: string): Promise<Bancada> {
       await inserir(q, 'integracao', {
         tenant_id: t, unidade_id: lojas.c, canal: 'ifood', ativo: true, merchant_id: `merchant-${lojas.c}`, token: 'acesso-do-teste', config: { tokenExp: Date.now() + 86_400_000 },
       });
-      const r = new Rede(q, t, lojas, ele);
+      const r = new Rede(q, t, lojas, ele, ela);
       r.presidente = await r.pessoa('Helena', 'presidente', { valores: true, pin: true });
       r.gerente = await r.pessoa('Marcos', 'gerente', { unidade: lojas.n, valores: true, pin: true });
       return r;

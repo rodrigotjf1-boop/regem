@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { type BancoDaNuvem, bancoDaNuvem } from '../dados-da-loja/banco-da-nuvem.teste-spec';
 import { provaDosAssistentes } from '../assistentes-de-ia/assistentes-pg.teste-spec';
+import { provaDoGoogleDaVitrine } from '../assistentes-de-ia/google/google-da-vitrine-pg.teste-spec';
 import { abrirABancada, type Bancada } from '../mister/quadro/bancada.teste-spec';
 import { abrirAPorta, type PortaDeTeste } from './a-porta.teste-spec';
 import { provaDaAutorizacao } from './autorizacao-pg.teste-spec';
@@ -43,7 +44,16 @@ descrever('assistentes de IA e a IA do dono (o aplicativo inteiro, com todas as 
     expect(conferencia.filter((l) => !l.ok)).toEqual([]);
   });
 
+  it('a migration 669 roda de novo sem mudar nada, e a conferência dela passa inteira', async () => {
+    const texto = readFileSync(join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '669_google_e_lalamove.sql'), 'utf8');
+    await repetirNaCorridaDeCatalogo(() => bancada.q(`begin; ${texto}; commit`), 15, 100);
+    const conferencia = await bancada.q(texto.slice(texto.indexOf('with minhas(nome')));
+    expect(conferencia.length).toBeGreaterThan(4);
+    expect(conferencia.filter((l) => !l.ok)).toEqual([]);
+  });
+
   provaDosAssistentes(() => bancada, () => porta);
+  provaDoGoogleDaVitrine(() => bancada);
   provaDaPortaFechada(() => bancada, () => porta);
   provaDaAutorizacao(() => bancada, () => porta);
   provaDasConsultas(() => bancada, () => porta);

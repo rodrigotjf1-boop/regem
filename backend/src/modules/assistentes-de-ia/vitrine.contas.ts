@@ -22,6 +22,8 @@ export type Fato = {
   de?: number;
   /** O que o Google mostra: ausente = não conferido; `null` = em branco. */
   google?: string | null;
+  /** A diferença que o presidente deixou como está: o Google com a hora do balcão, e o cadastro com a da entrega. */
+  deixado?: boolean;
   /** Por onde o cliente chega até a loja: errado, ele pode falar com outra pessoa. */
   contato?: boolean;
   /** O que falta, dito para a pessoa, ou o que ela precisa saber deste item. */
@@ -29,16 +31,16 @@ export type Fato = {
 };
 
 export type SituacaoDoFato = 'diferente' | 'branco' | 'preencher' | 'certo';
-export function situacaoDoFato(f: Pick<Fato, 'regem' | 'tem' | 'de' | 'google'>): SituacaoDoFato {
+export function situacaoDoFato(f: Pick<Fato, 'regem' | 'tem' | 'de' | 'google' | 'deixado'>): SituacaoDoFato {
   if (f.de !== undefined) return (f.tem ?? 0) < f.de ? 'preencher' : 'certo';
   if (f.regem === null) return 'preencher';
   if (f.google === undefined) return 'certo';
   if (f.google === null) return 'branco';
-  return f.google === f.regem ? 'certo' : 'diferente';
+  return f.deixado || f.google === f.regem ? 'certo' : 'diferente';
 }
 
 /** O telefone errado vem primeiro; depois o que está diferente, em branco e por preencher. */
-export function pesoDoFato(f: Pick<Fato, 'regem' | 'tem' | 'de' | 'google' | 'contato'>): number {
+export function pesoDoFato(f: Pick<Fato, 'regem' | 'tem' | 'de' | 'google' | 'deixado' | 'contato'>): number {
   const s = situacaoDoFato(f);
   if (s === 'certo') return 9;
   if (s === 'diferente') return f.contato ? 0 : 1;

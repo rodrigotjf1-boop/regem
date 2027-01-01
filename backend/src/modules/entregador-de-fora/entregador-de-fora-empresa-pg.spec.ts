@@ -143,12 +143,12 @@ import { EntregadorDeForaController } from './entregador-de-fora.controller';
     it('toda rota responde que não existe antes de ler o corpo, menos a pergunta "está ligado?"', async () => {
       expect(await pelaRota(controlador(), 'disponivel', { user: r.presidente })).toEqual({ ligado: false, podeChamar: false });
       const rotas = Object.getOwnPropertyNames(EntregadorDeForaController.prototype).filter((x) => !['constructor', 'disponivel'].includes(x));
-      expect(rotas).toHaveLength(18);
+      expect(rotas).toHaveLength(20);
       // Um corpo errado de propósito, e quem nem poderia pedir: a resposta é a mesma.
       for (const user of [r.presidente, await r.pessoa('Caio', 'supervisao', { unidade: r.lojas.n })])
         for (const rota of rotas)
           expect([rota, await recusado(pelaRota(controlador(), rota as any, { user, body: { lixo: 1 }, query: { lixo: '1' }, params: { id: 'x' } }))]).toEqual([rota, expect.objectContaining({ status: 404, code: 'NAO_EXISTE' })]);
-      expect(b.ele.chamadas).toEqual([]);
+      expect([b.ele.chamadas, b.ela.chamadas]).toEqual([[], []]);
     });
 
     it('o iFood, a rotina, o aviso e a página do pedido seguem como sem a peça', async () => {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiDeFora } from '@/lib/api-entregador-de-fora';
-import { ofertaParaChamar, ONDE, PEDE_RELER, type AcaoDoPedido, type Oferta, type PedidoPronto, type QuemLeva } from '@/lib/entregador-de-fora';
+import { ofertaDosDois, ofertaParaChamar, ONDE, PEDE_RELER, type AcaoDoPedido, type Oferta, type OsDois, type PedidoPronto, type QuemLeva } from '@/lib/entregador-de-fora';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { toast } from '@/lib/toast';
 import { useAberto } from '@/components/cozinha/ganchos';
@@ -72,7 +72,7 @@ function useQuemLeva() {
 }
 
 /** O diálogo aberto guarda o pedido e a oferta que a pessoa viu: a releitura por baixo não troca o valor que ela está aprovando. */
-type Aberto = { acao: 'chamar' | 'pedir'; p: PedidoPronto; oferta: Oferta } | { acao: 'esperar'; p: PedidoPronto } | null;
+type Aberto = { acao: 'chamar' | 'pedir'; p: PedidoPronto; oferta: Oferta; dois: OsDois | null } | { acao: 'esperar'; p: PedidoPronto } | null;
 
 export function QuemLevaDeFora() {
   const { r, erro, semPreco, reler, receber } = useQuemLeva();
@@ -103,7 +103,7 @@ function Vista({ r, aoReler, aoReceber }: { r: QuemLeva; aoReler: () => void; ao
   }, []);
 
   /** O preço de um pedido só, e o recado que se fecha: sem diálogo, porque não chamam ninguém. */
-  const direto = async (acao: 'preco' | 'agora_nao', p: PedidoPronto) => {
+  const direto = async (acao: 'preco' | 'agora_nao', p: PedidoPronto, dois: OsDois | null) => {
     if (ocupada) return;
     setOcupada(true);
     try {
@@ -111,10 +111,10 @@ function Vista({ r, aoReler, aoReceber }: { r: QuemLeva; aoReler: () => void; ao
         const { lista } = await apiDeFora.precos(p.id);
         aoReceber(lista);
         const agora = lista.pedidos.find((x) => x.id === p.id);
-        if (agora && !agora.ofertas.length) toast.info(agora.semPreco?.motivo ?? 'O iFood não deu o preço agora.', 9000);
+        if (agora && !agora.ofertas.length) toast.info(agora.semPreco?.motivo ?? 'Nenhum serviço deu o preço agora.', 9000);
       } else {
         await apiDeFora.fecharRecado(p.id);
-        toast.success(p.recado?.tipo === 'esperar' ? 'Volto a propor um de fora neste pedido.' : 'Certo. O pedido segue com os da casa.');
+        toast.success(p.recado?.tipo === 'esperar' ? 'Volto a propor um de fora neste pedido.' : `Certo. ${dois ? 'Os dois pedidos seguem' : 'O pedido segue'} com os da casa.`);
         reler();
       }
     } catch (e) {
@@ -124,19 +124,19 @@ function Vista({ r, aoReler, aoReceber }: { r: QuemLeva; aoReler: () => void; ao
       setOcupada(false);
     }
   };
-  const agir = (acao: AcaoDoPedido, p: PedidoPronto) => {
+  const agir = (acao: AcaoDoPedido, p: PedidoPronto, dois: OsDois | null = null) => {
     if (acao === 'abrir') return setGaveta(p.id);
-    if (acao === 'preco' || acao === 'agora_nao') return void direto(acao, p);
+    if (acao === 'preco' || acao === 'agora_nao') return void direto(acao, p, dois);
     if (acao === 'esperar') return p.daCasa ? setAberto({ acao, p }) : setGaveta(p.id);
-    const oferta = ofertaParaChamar(p);
-    if (oferta) setAberto({ acao, p, oferta });
+    const oferta = dois ? ofertaDosDois(dois) : ofertaParaChamar(p);
+    if (oferta) setAberto({ acao, p, oferta, dois });
   };
   const fechar = () => setAberto(null);
   const doDialogo = { r, aoMudar: reler, aoFechar: fechar };
 
   return (
     <>
-      <OQuePedeVoce r={r} aoAgir={(acao, { pedido }) => agir(acao, pedido)} />
+      <OQuePedeVoce r={r} aoAgir={(acao, { pedido, dois }) => agir(acao, pedido, dois)} />
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <OsDaCasa r={r} />
         <div className="grid grid-cols-1 gap-4">
@@ -166,8 +166,8 @@ function Vista({ r, aoReler, aoReceber }: { r: QuemLeva; aoReler: () => void; ao
           voltarPara={ID_DOS_PEDIDOS}
         />
       )}
-      {aberto?.acao === 'chamar' && aberto.oferta.centavos != null && <Chamar {...doDialogo} p={aberto.p} oferta={{ ...aberto.oferta, centavos: aberto.oferta.centavos }} />}
-      {aberto?.acao === 'pedir' && <PedirAoPresidente {...doDialogo} p={aberto.p} oferta={aberto.oferta} />}
+      {aberto?.acao === 'chamar' && aberto.oferta.centavos != null && <Chamar {...doDialogo} p={aberto.p} dois={aberto.dois} oferta={{ ...aberto.oferta, centavos: aberto.oferta.centavos }} />}
+      {aberto?.acao === 'pedir' && <PedirAoPresidente {...doDialogo} p={aberto.p} dois={aberto.dois} oferta={aberto.oferta} />}
       {aberto?.acao === 'esperar' && aberto.p.daCasa && <Esperar {...doDialogo} p={aberto.p} quem={aberto.p.daCasa} />}
     </>
   );

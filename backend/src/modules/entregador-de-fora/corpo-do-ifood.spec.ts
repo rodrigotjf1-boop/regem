@@ -68,6 +68,7 @@ describe('o pedido que vai ao iFood', () => {
     // O DDD 55 (Santa Maria) sem o código do país continua sendo o DDD.
     expect(telefoneEmPartes('55999991234')).toEqual({ countryCode: '55', areaCode: '55', number: '999991234' });
     expect([telefoneEmPartes(''), telefoneEmPartes('999999999'), telefoneEmPartes('00011999999999')]).toEqual([null, null, null]);
+    expect([telefoneEmPartes('0800 123 4567'), telefoneEmPartes('0300 123 4567')]).toEqual([null, null]);
     expect(codigoNaPorta('(11) 99999-4321')).toBe('4321');
   });
 

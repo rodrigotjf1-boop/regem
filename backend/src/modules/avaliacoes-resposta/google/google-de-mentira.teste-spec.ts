@@ -46,6 +46,12 @@ export class GoogleDeMentira {
   contas: { name: string }[] = [{ name: 'accounts/11' }];
   locais: Record<string, any[]> = { 'accounts/11': [{ name: 'locations/21', title: 'Bar do Teste, Centro', storefrontAddress: { addressLines: ['Rua do Teste, 10'], locality: 'Rio de Janeiro' } }] };
   avaliacoes: Record<string, AvaliacaoLa[]> = {};
+  /** O que o público vê de cada local (`:getGoogleUpdated`), pelo nome dele (`locations/21`). */
+  mostrados: Record<string, any> = {};
+  /** As mudanças que o Google aceitou. A que veio com `validateOnly` não muda nada. */
+  mudancas: { local: string; mascara: string; corpo: any; soConferir: boolean }[] = [];
+  /** `false`: aceita a mudança e ainda não a mostra, como quando ela fica em análise. */
+  publicaNaHora = true;
   /** Quantas avaliações por página. */
   porPagina = 50;
   /** A resposta mandada fica assim. */
@@ -87,6 +93,22 @@ export class GoogleDeMentira {
     if (url.pathname === '/v1/accounts') return { status: 200, corpo: { accounts: this.contas } };
     const locais = /^\/v1\/(accounts\/\w+)\/locations$/.exec(url.pathname);
     if (locais) return { status: 200, corpo: { locations: this.locais[locais[1]] ?? [] } };
+    const mostrado = /^\/v1\/(locations\/\w+):getGoogleUpdated$/.exec(url.pathname);
+    if (mostrado) {
+      await this.noMeio?.();
+      const l = this.mostrados[mostrado[1]];
+      return l ? { status: 200, corpo: l } : RECUSA.sumiu;
+    }
+    const local = /^\/v1\/(locations\/\w+)$/.exec(url.pathname);
+    if (local && init.method === 'PATCH') {
+      const l = this.mostrados[local[1]], corpo = JSON.parse(init.body), mascara = url.searchParams.get('updateMask') ?? '';
+      // O campo da máscara é trocado inteiro: o que não veio nele some.
+      if (!l || Object.keys(corpo).join() !== mascara) return RECUSA.texto;
+      const soConferir = url.searchParams.get('validateOnly') === 'true';
+      this.mudancas.push({ local: local[1], mascara, corpo, soConferir });
+      if (!soConferir && this.publicaNaHora) l.location = { ...l.location, ...corpo };
+      return { status: 200, corpo: { ...l.location, ...corpo } };
+    }
     const resposta = /^\/v4\/(accounts\/\w+\/locations\/\w+)\/reviews\/([^/]+)\/reply$/.exec(url.pathname);
     if (resposta && init.method === 'PUT') {
       const a = this.avaliacoes[resposta[1]]?.find((x) => x.reviewId === decodeURIComponent(resposta[2]));

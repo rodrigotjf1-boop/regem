@@ -4386,6 +4386,9 @@ const SO_NUVEM = new Set([
   'assistente_chegada',
   'assistente_vitrine',
   'assistente_pedido',
+  // O que se leu do Google de cada loja, e o que o presidente mandou corrigir lá (mig 669).
+  'assistente_google',
+  'assistente_google_correcao',
   'ia_dono_ajuste',
   'ia_dono_ligacao',
   'ia_dono_codigo',

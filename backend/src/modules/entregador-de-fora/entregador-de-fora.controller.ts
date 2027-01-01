@@ -162,6 +162,21 @@ export class EntregadorDeForaController {
     return this.ajustesDe.conferirServico(user, unidade, corpo);
   }
 
+  /** "Ligar" a Lalamove na loja que já tem a credencial: pergunta um preço ao lado da loja. Não chama ninguém. */
+  @Post('servicos/lalamove/conferir')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  conferirLalamove(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() corpo: unknown) {
+    return this.ajustesDe.conferirServico(user, unidade, corpo, 'lalamove');
+  }
+
+  @Post('servicos/lalamove/desligar')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  desligarLalamove(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() corpo: unknown) {
+    return this.ajustesDe.desligarServico(user, unidade, corpo, 'lalamove');
+  }
+
   @Post('servicos/ifood/desligar')
   @HttpCode(200)
   @Throttle({ default: { ttl: 60_000, limit: 10 } })

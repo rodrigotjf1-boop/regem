@@ -33,6 +33,9 @@ export const naPortaDosAssistentes = (b: Bancada) => {
     mudar: (user: AuthUser, id: string, body: unknown) => pelaRota(c(), 'mudar', { user, params: { id }, body }),
     pedir: (user: AuthUser, body: unknown) => pelaRota(c(), 'pedir', { user, body }),
     responder: (user: AuthUser, id: string, body: unknown) => pelaRota(c(), 'responder', { user, params: { id }, body }),
+    previa: (user: AuthUser, body: unknown) => pelaRota(c(), 'previa', { user, body }),
+    corrigir: (user: AuthUser, body: unknown) => pelaRota(c(), 'corrigir', { user, body }),
+    deixar: (user: AuthUser, body: unknown) => pelaRota(c(), 'deixar', { user, body }),
     chegou: (token: string, body: unknown) => pelaRota(b.peca(ChegadaDoAssistenteController), 'chegou', { user: null, params: { token }, body }),
     menu: (token: string) => pelaRota(b.peca(CardapioPublicoController), 'menu', { user: null, params: { token } }),
   };
