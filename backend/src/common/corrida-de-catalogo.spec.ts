@@ -7,6 +7,7 @@ import {
   SO_QUANDO_FALTA_A_TABELA,
   TRAVA_DA_EMPRESA,
   apagarEsquemaDeTeste,
+  comEsperaCurta,
   comTravaDaEmpresa,
   ehCorridaDeCatalogo,
   migrationJaCriada,
@@ -109,6 +110,13 @@ describe('a trava da empresa na frente da migration (ERR-377)', () => {
     expect(comTravaDaEmpresa('-- cabeçalho\ncreate index if not exists i on t (c)')).toBe(
       'lock table empresa in share row exclusive mode;\n-- cabeçalho\ncreate index if not exists i on t (c)',
     );
+  });
+
+  it('a espera curta troca só o tempo que a migration já traz, e deixa o resto do texto como está (ERR-2083)', () => {
+    expect(comEsperaCurta("-- cabeçalho\nset local lock_timeout = '5s';\nalter table x add column if not exists y int;")).toBe(
+      "-- cabeçalho\nset local lock_timeout = '300ms';\nalter table x add column if not exists y int;",
+    );
+    expect(comEsperaCurta('alter table x add column if not exists y int')).toBe('alter table x add column if not exists y int');
   });
 
   // Vistoria: toda spec do schema COMUM que executa o texto de um arquivo (`.query(readFileSync(…))`, `q(readFileSync(…))`)
@@ -294,6 +302,45 @@ descreverPg('a trava da empresa contra a limpeza em cascata (ERR-377, Postgres)'
       await d.query('rollback').catch(() => {});
       await m.query(apagarEsquemaDeTeste(esq)).catch(() => {});
       await m.query(apagarEsquemaDeTeste(fora)).catch(() => {});
+      await m.end();
+      await d.end();
+    }
+  }, 60_000);
+
+  // A limpeza que apaga PESSOAS não passa pela `empresa`: segura a `colaborador` e desce a cascata até a tabela que a
+  // migration já alterou, e a migration espera a `colaborador` para criar a FK. Com os 5 s quem cai é a limpeza, que não
+  // repete (a `leitor-pg`, CI de 31/12); com a espera curta quem desiste é a migration.
+  it.each([
+    ['com os 5 s da migration, a limpeza da vizinha cai no impasse', (sql: string) => sql, { migration: null, limpeza: '40P01' }],
+    ['com a espera curta, quem desiste é a migration, e a limpeza termina', comEsperaCurta, { migration: '55P03', limpeza: null }],
+  ])('apagar pessoas no meio da migration: %s (ERR-2083)', async (_nome, espera, esperado) => {
+    const esq = `teste_err2083_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const m = new Client({ connectionString: URL_PG }); // a bancada que aplica a migration
+    const d = new Client({ connectionString: URL_PG }); // a vizinha, limpando as pessoas dela
+    await m.connect();
+    await d.connect();
+    const codigo = (p: Promise<unknown>): Promise<string | null> => p.then(() => null, (e) => String(e?.code ?? e));
+    try {
+      await m.query(`create schema ${esq}`);
+      await m.query(`create table ${esq}.pessoa (id int primary key)`);
+      await m.query(`create table ${esq}.papel (id int primary key, pessoa_id int references ${esq}.pessoa(id) on delete cascade)`);
+      await m.query(`insert into ${esq}.pessoa values (1)`);
+      const [{ pid }] = (await d.query('select pg_backend_pid() as pid')).rows;
+      await m.query('begin');
+      await m.query(espera(`set local lock_timeout = '5s';\nalter table ${esq}.papel add column nota text;`));
+      const limpeza = codigo(d.query(`delete from ${esq}.pessoa where id = 1`));
+      let presa = false;
+      for (let i = 0; i < 100 && !presa; i++) {
+        presa = (await m.query('select pg_backend_pid() = any(pg_blocking_pids($1)) as presa', [pid])).rows[0].presa;
+        if (!presa) await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(presa).toBe(true);
+      const migration = await codigo(m.query(`create table ${esq}.afastamento (pessoa_id int references ${esq}.pessoa(id))`));
+      await m.query(migration ? 'rollback' : 'commit');
+      expect({ migration, limpeza: await limpeza }).toEqual(esperado);
+    } finally {
+      await m.query('rollback').catch(() => {});
+      await m.query(apagarEsquemaDeTeste(esq)).catch(() => {});
       await m.end();
       await d.end();
     }

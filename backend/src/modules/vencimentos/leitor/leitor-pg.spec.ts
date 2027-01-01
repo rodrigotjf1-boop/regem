@@ -11,7 +11,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolClient } from 'pg';
 import { perfilPadrao } from '../../../auth/permissoes';
 import { CloudOnlyGuard } from '../../../common/cloud-only.guard';
-import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
+import { NA_ESPERA_CURTA, apagarEsquemaDeTeste, comEsperaCurta, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../../common/data';
 import { respostasDoRoteiro } from '../../../common/respostas-do-roteiro.teste-spec';
 import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
@@ -291,7 +291,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const c = await pool.connect();
       try {
         await c.query('begin');
-        const r: any = await c.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8')));
+        const r: any = await c.query(comTravaDaEmpresa(comEsperaCurta(readFileSync(MIG(arq), 'utf8'))));
         await c.query('commit');
         return r;
       } catch (e) {
@@ -300,7 +300,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       } finally {
         c.release();
       }
-    });
+    }, ...NA_ESPERA_CURTA);
 
   /** Uma pessoa com a função do nível dela: os guardas leem o perfil no banco a cada sessão, não no token. */
   const pessoa = async (t: string, nome: string, loja: string | null, o: { nivel?: string; vinculo?: string } = {}): Promise<string> => {

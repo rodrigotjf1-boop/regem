@@ -9,7 +9,7 @@ import { Pool, type PoolClient } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import { perfilPadrao } from '../../auth/permissoes';
 import { cifrar } from '../../common/cifra-segredo';
-import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { NA_ESPERA_CURTA, apagarEsquemaDeTeste, comEsperaCurta, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import * as schema from '../../db/schema';
 import { itensDaConvencao, resumoDaConvencao, type ItemDigitado } from './convencao';
@@ -133,7 +133,7 @@ export class BancoDosPrazos {
 
   /** O texto de uma migration, inteiro ou só uma tabela dela: a `empresa` travada primeiro, e de novo no impasse (ERR-377). */
   protected aplicarTexto(sql: string): Promise<any> {
-    const texto = comTravaDaEmpresa(sql);
+    const texto = comTravaDaEmpresa(comEsperaCurta(sql));
     return repetirNaCorridaDeCatalogo(async () => {
       const c = await this.pool.connect();
       try {
@@ -147,7 +147,7 @@ export class BancoDosPrazos {
       } finally {
         c.release();
       }
-    });
+    }, ...NA_ESPERA_CURTA);
   }
 
   // ─── Quem existe na empresa ─────────────────────────────────────────────────────────

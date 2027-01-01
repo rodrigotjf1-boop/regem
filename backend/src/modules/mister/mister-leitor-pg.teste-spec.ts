@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { NA_ESPERA_CURTA, apagarEsquemaDeTeste, comEsperaCurta, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO } from '../../common/data';
 import * as schema from '../../db/schema';
 import { FalhaDaIa } from '../ia/ia-empresa.service';
@@ -219,7 +219,7 @@ export function montarOLeitor(nome: string) {
       const c = await pool.connect();
       try {
         await c.query('begin');
-        await c.query(comTravaDaEmpresa(readFileSync(join(__dirname, '../../../../database/migrations', arq), 'utf8')));
+        await c.query(comTravaDaEmpresa(comEsperaCurta(readFileSync(join(__dirname, '../../../../database/migrations', arq), 'utf8'))));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => {});
@@ -227,7 +227,7 @@ export function montarOLeitor(nome: string) {
       } finally {
         c.release();
       }
-    });
+    }, ...NA_ESPERA_CURTA);
 
   let telefones = 0;
   const pessoa = async (t: string, nomeDela: string, nivel: Pessoa['nivel'], loja: string | null): Promise<Pessoa> => {

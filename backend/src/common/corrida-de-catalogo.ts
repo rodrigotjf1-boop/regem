@@ -67,6 +67,17 @@ const semInstrucao = (sql: string): boolean =>
  *  instrução volta como veio: a trava sozinha ficaria fora de transação, e o Postgres a recusa. */
 export const comTravaDaEmpresa = (sql: string): string => (semInstrucao(sql) ? sql : `${TRAVA_DA_EMPRESA};\n${sql}`);
 
+// ── A espera curta (ERR-2083) ───────────────────────────────────────────────────────────────────────────────────────
+// A trava da `empresa` só segura quem passa por ela. A limpeza que apaga PESSOAS (`delete from colaborador`) desce a
+// cascata sem tocar na `empresa`, e a migration que já alterou uma filha espera a `colaborador`: impasse. Com os 5 s da
+// migration, o Postgres decide antes (`deadlock_timeout` de 1 s) e quase sempre derruba a spec vizinha, que não repete
+// (CI de 31/12: a limpeza da `leitor-pg` caiu com a 617 aplicada por outra bancada). Com 300 ms quem desiste é a
+// migration, e ela tenta de novo: `repetirNaCorridaDeCatalogo(…, ...NA_ESPERA_CURTA)`.
+export const comEsperaCurta = (sql: string): string => sql.replace(/^set local lock_timeout = '[^']+';/gm, "set local lock_timeout = '300ms';");
+
+/** Quantas vezes tentar, e o passo da espera entre elas, quando a migration desiste em 300 ms. */
+export const NA_ESPERA_CURTA = [15, 100] as const;
+
 // ── O `drop schema … cascade` do schema PRÓPRIO de uma spec (ERR-1798, irmão do ERR-377) ─────────────────────────────
 // As tabelas do schema de teste apontam para tabelas de FORA dele — a `empresa` compartilhada quase sempre, às vezes a
 // `unidade`, o `colaborador`. Para tirar cada FK, o drop pede a tabela de fora em AccessExclusiveLock, DEPOIS de já
