@@ -5,7 +5,7 @@ import { BOTAO_DO_PE, Faixa, Par, Pares, Secao } from '@/components/financeiro/c
 import { Dica } from '@/components/seguranca-alimentos/pecas';
 import { Button } from '@/components/ui/button';
 import { Gaveta } from '@/components/ui/sobreposto';
-import { A_PLACA, oCanal, oQueConfere, porQuantosDias, SEMPRE_NA_MESMA_HORA, topoDaCamera, type CameraNaTela } from '@/lib/recorte-do-caixa';
+import { A_PLACA, oCanal, oQueConfere, oQueOGravadorGuarda, SEMPRE_NA_MESMA_HORA, topoDaCamera, type CameraNaTela } from '@/lib/recorte-do-caixa';
 
 // A GAVETA DE UMA CÂMERA: se está com imagem, quantas vezes parou, o relógio do gravador, por quantos dias ele guarda e a placa. Não mostra imagem.
 
@@ -72,7 +72,7 @@ export function GavetaDaCamera({ c, guardaDias, voltarPara, aoFechar, aoAbrir }:
         </Secao>
         <Secao titulo="A imagem">
           <Pares>
-            <Par rotulo="No gravador">{porQuantosDias(guardaDias)}</Par>
+            <Par rotulo="No gravador">{oQueOGravadorGuarda(c, guardaDias)}</Par>
             {c.caixas && <Par rotulo="Para o Regem">{c.caixas.length ? 'Só o recorte da área do caixa, quando você pede' : 'Nada'}</Par>}
             {placa && <Par rotulo="A placa">{placa}</Par>}
           </Pares>

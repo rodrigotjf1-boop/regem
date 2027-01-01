@@ -12,13 +12,15 @@ export interface RecorteDaLinha {
   /** A câmera do caixa já estava parada naquela hora. */
   semImagem: boolean;
 }
-export type FaltaDoRecorte = 'desligada' | 'ciencia' | 'aviso' | 'impacto' | 'placa' | 'sem_chave' | 'farol';
+export type FaltaDoRecorte = 'desligada' | 'ciencia' | 'aviso' | 'aviso_sozinha' | 'impacto' | 'placa' | 'sem_chave' | 'farol';
 export interface ImagensDoCaso {
   /** O que falta antes de pedir. Vazia: pode pedir. */
   falta: { o: FaltaDoRecorte; diz: string }[];
   prontos: number;
+  /** Quantos foram pedidos quando o caso nasceu, sem o presidente tocar em nada. */
+  sozinhos: number;
   apaga: { em: string; aberto: boolean } | null;
-  noGravador: { ficaAte: string | null; jaSaiu: boolean };
+  noGravador: { ficaAte: string | null; jaSaiu: boolean; semGravacao: boolean };
   abriu: { voce: boolean; nome: string | null; em: string; hora: string } | null;
 }
 export interface RelogioDoGravador {
@@ -38,7 +40,19 @@ export interface RecorteNaTela {
   hora: string;
   imagem: { largura: number; altura: number } | null;
   /** A hora é a que aparece NO gravador: o que ele está adiantado já entrou na conta. */
-  gravador: { camera: string | null; quando: string; das: string; ate: string; ficaAte: string | null; jaSaiu: boolean };
+  gravador: {
+    camera: string | null;
+    quando: string;
+    das: string;
+    ate: string;
+    ficaAte: string | null;
+    jaSaiu: boolean;
+    /** "perto de 15 horas", medido nele pelo Farol, ou "30 dias", pelo que a loja respondeu. */
+    guarda: string | null;
+    medido: boolean;
+    /** O gravador respondeu que não tem gravação nenhuma desta câmera. */
+    semGravacao: boolean;
+  };
   relogio: RelogioDoGravador;
   apagaEm: string | null;
 }
@@ -46,6 +60,8 @@ export interface RecorteNaTela {
 export interface ParaORecorte {
   /** O aviso que a equipe confirma conta da câmera? */
   avisoFala: boolean;
+  /** E diz que a imagem pode ser guardada sozinha, antes de alguém pedir? */
+  avisoDizSozinha: boolean;
   /** A chave que guarda a imagem cifrada. É da DMS. */
   chave: boolean;
   lojas: { id: string; nome: string; placa: boolean; farol: boolean }[];
@@ -61,8 +77,10 @@ export const ESTAVA_SEM_IMAGEM = 'A câmera estava sem imagem';
 
 export const quantoFica = (i: Pick<ImagensDoCaso, 'apaga'>): string =>
   !i.apaga ? 'Nenhum guardado' : i.apaga.aberto ? `Fica até o caso fechar, no máximo até ${i.apaga.em}` : `Apaga em ${i.apaga.em}`;
-/** Nulo: a loja ainda não disse por quantos dias o gravador guarda. */
-export const noGravadorAte = (g: ImagensDoCaso['noGravador']): string | null => (g.ficaAte === null ? null : g.jaSaiu ? `Ficou até ${g.ficaAte}` : `Até ${g.ficaAte}`);
+/** Nulo: o presidente pediu todos. */
+export const oQueNasceuSozinho = (i: Pick<ImagensDoCaso, 'sozinhos'>): string | null => (i.sozinhos ? `${plural(i.sozinhos, 'recorte', 'recortes')}, quando o caso nasceu` : null);
+/** Nulo: a loja ainda não disse por quantos dias o gravador guarda, e ninguém mediu. */
+export const noGravadorAte = (g: ImagensDoCaso['noGravador']): string | null => (g.semGravacao ? 'Nenhuma gravação desta câmera' : g.ficaAte === null ? null : g.jaSaiu ? `Ficou até ${g.ficaAte}` : `Até ${g.ficaAte}`);
 export const quemAbriu = (a: ImagensDoCaso['abriu']): string => (a ? `${a.voce ? 'Você' : (a.nome ?? 'Outra pessoa')}, em ${a.em}, às ${a.hora}` : 'Ninguém ainda');
 
 export const ONDE_SE_MARCA_A_PLACA = 'Configurações › Dados e câmeras';
@@ -72,6 +90,7 @@ export const COMO_RESOLVER: Record<FaltaDoRecorte, string> = {
   desligada: 'Ligue de novo em Ajustes, nesta parte.',
   ciencia: 'Cada pessoa abre o aviso em Checklist & registros e toca em "Dar ciência".',
   aviso: 'É em "Para ver o recorte do balcão", nesta parte.',
+  aviso_sozinha: 'É em "Para ver o recorte do balcão", nesta parte.',
   impacto: 'Guarde de novo, nesta parte.',
   placa: `Marque em ${ONDE_SE_MARCA_A_PLACA}, na parte Câmeras.`,
   sem_chave: 'Quem resolve é a DMS.',
@@ -84,9 +103,11 @@ const NADA_NO_GRAVADOR: readonly string[] = ['sem_imagem_na_hora', 'hora_apagada
 export function ondeEstaOTrecho(r: Pick<RecorteNaTela, 'gravador' | 'motivo'>): string | null {
   const g = r.gravador;
   if (r.motivo && NADA_NO_GRAVADOR.includes(r.motivo)) return null;
-  if (g.jaSaiu) return `O gravador da loja guarda até ${g.ficaAte}. O trecho inteiro não deve estar mais lá.`;
+  if (g.semGravacao) return 'O gravador da loja respondeu que não tem gravação nenhuma desta câmera. Confira nele se ela está gravando.';
+  if (g.jaSaiu) return `O gravador da loja guarda ${g.medido ? g.guarda : `até ${g.ficaAte}`}. O trecho inteiro não deve estar mais lá.`;
+  const fica = !g.ficaAte ? '' : g.medido ? ` Fica lá até ${g.ficaAte}: o gravador guarda ${g.guarda}.` : ` Fica lá até ${g.ficaAte}.`;
   const lugar = `${g.camera ? `${g.camera}, ` : ''}${minha(g.quando)}, das ${g.das} às ${g.ate}.`;
-  return `${g.camera ? 'O trecho inteiro está no gravador' : 'O trecho inteiro pode estar no gravador da loja'}: ${lugar}${g.ficaAte ? ` Fica lá até ${g.ficaAte}.` : ''}`;
+  return `${g.camera ? 'O trecho inteiro está no gravador' : 'O trecho inteiro pode estar no gravador da loja'}: ${lugar}${fica}`;
 }
 /** O relógio já entrou na conta das horas acima. Sem medida, a tela diz que não sabe. */
 export function oRelogioDiz(r: RelogioDoGravador): string {
@@ -106,17 +127,19 @@ export interface ParteDoRecorte {
   o: 'aviso' | 'placa' | 'farol' | 'chave';
   titulo: string;
   texto: string;
-  /** O que fazer, quando falta. */
+  /** O que fazer, quando falta. No aviso que já serve para pedir, o que fazer para o recorte nascer com o caso. */
   como: string | null;
   pronta: boolean;
 }
 /** O aviso que fala da câmera, a placa na área do caixa e o Farol ligado, loja por loja. A chave da DMS só aparece quando falta. */
 export function paraVerORecorte(r: ParaORecorte, temAviso: boolean): ParteDoRecorte[] {
   const [semPlaca, semFarol] = [r.lojas.filter((l) => !l.placa), r.lojas.filter((l) => !l.farol)];
+  const soPedir = r.avisoFala && !r.avisoDizSozinha;
   return [
     {
-      o: 'aviso', titulo: 'O aviso à equipe fala da câmera', pronta: r.avisoFala, como: null,
-      texto: r.avisoFala ? 'A equipe sabe que a imagem pode ser pedida.' : temAviso ? 'O aviso de agora não fala da câmera. Publique o texto novo, que fala.' : 'O texto que já vem escrito fala.',
+      o: 'aviso', titulo: 'O aviso à equipe fala da câmera', pronta: r.avisoFala,
+      texto: soPedir ? 'A equipe sabe que a imagem pode ser pedida, mas não que ela pode ser guardada sozinha.' : r.avisoFala ? 'A equipe sabe que a imagem pode ser pedida, ou guardada sozinha.' : temAviso ? 'O aviso de agora não fala da câmera. Publique o texto novo, que fala.' : 'O texto que já vem escrito fala.',
+      como: soPedir ? 'Para pedir o recorte quando o caso nasce, publique o aviso novo. Todos leem de novo e, até lá, o recorte não sai.' : null,
     },
     { o: 'placa', titulo: 'A placa na área do caixa', pronta: !semPlaca.length, texto: faltaEm(semPlaca, r.lojas.length, 'A loja marcou que ela está lá.'), como: semPlaca.length ? COMO_RESOLVER.placa : null },
     {
@@ -150,6 +173,8 @@ export interface CameraNaTela {
   quedas: string[];
   mesmaHora: boolean;
   vista: string | null;
+  /** O que o gravador guarda dela, medido nele. `guarda` nulo: nenhuma gravação. `menos`: é menos do que a loja marcou. Nula: ninguém mediu. */
+  gravacao: { guarda: string | null; em: string; menos: boolean } | null;
   placa: 'posta' | 'falta' | 'nao_pede';
   /** Só para o presidente: os caixas que ela vê. Para o gerente, nem o campo. */
   caixas?: string[];
@@ -229,6 +254,12 @@ export function topoDaCamera(c: CameraNaTela): { tom: 'critico' | 'aviso' | 'neu
 }
 export const SEMPRE_NA_MESMA_HORA = 'Sempre perto da mesma hora. Vale ver o que liga nessa hora na mesma tomada.';
 export const porQuantosDias = (dias: number | null): string => (dias === null ? 'A loja ainda não disse por quantos dias' : `${plural(dias, 'dia', 'dias')}, na loja`);
+/** O que o gravador guarda desta câmera: o medido nele, quando alguém mediu. Sem medida, o que a loja respondeu. */
+export function oQueOGravadorGuarda({ gravacao: g }: Pick<CameraNaTela, 'gravacao'>, dias: number | null): string {
+  if (!g) return porQuantosDias(dias);
+  if (g.guarda === null) return `Nenhuma gravação desta câmera. Medido ${g.em}. Confira no gravador se ela está gravando.`;
+  return `${g.guarda.charAt(0).toUpperCase()}${g.guarda.slice(1)}. Medido ${g.em}.${g.menos && dias !== null ? ` Aqui a loja marcou ${plural(dias, 'dia', 'dias')}: acerte em "Mudar".` : ''}`;
+}
 export const A_PLACA: Record<CameraNaTela['placa'], string | null> = { posta: 'Está na área', falta: 'Falta pôr', nao_pede: null };
 
 export interface RecadoDoFarol {

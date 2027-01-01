@@ -256,6 +256,8 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'foto_outra',
       'foto_semana',
       'caixa_fora_do_comum',
+      // A câmera sem imagem, com a mesma chave do caixa: ao gerente, e ao presidente se a empresa marcar.
+      'camera_sem_imagem',
       // A IA do dono ligada ao Regem, VI3 e VI4: só ao presidente, e nenhum dos dois é obrigatório; a tela só os mostra com `IA_DO_DONO`.
       'ia_ligada_parou',
       'ia_ligada_vencendo',

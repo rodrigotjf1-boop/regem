@@ -294,6 +294,66 @@ descrever('as respostas que o roteiro do caixa usa (Postgres)', () => {
     guardar('recusa · falta para o recorte', await recusa(() => tela.pedir(p(), c.id, as('23:46'))));
   });
 
+  it('o recorte que nasce com o caso (OL4): o aviso de antes, pronto numa loja só, ligado, o caso que já veio com ele, e parado', async () => {
+    const antigo = await tudoPronto();
+    await tela.ligada({ ciencia_documento_id: antigo });
+    await comOFarol();
+    let a = await tela.ajustes(p());
+    expect(a.sozinho.falta.map((f: any) => f.o)).toEqual(['aviso_sozinha']);
+    guardar('ajustes · o aviso de antes', a);
+    guardar('recusa · falta para o que nasce sozinho', await recusa(async () => tela.porta.mudarAjustes(p(), { versao: a.versao, pedeSozinho: true })));
+    a = await tela.porta.ciencia(p(), { id: randomUUID(), versao: a.versao, texto: a.aviso.texto });
+    for (const { id } of await banco.q('select distinct colaborador_id::text as id from ciencia where tenant_id = $1 and documento_id = $2', [T, antigo])) await tela.leu(id, a.documentoId);
+    await banco.q('delete from dados_camera_placa where tenant_id = $1 and unidade_id = $2', [T, banco.norte.id]);
+    a = await tela.ajustes(p());
+    expect([a.sozinho.falta, a.sozinho.fora]).toEqual([[], ['Loja Norte']]);
+    guardar('ajustes · pronto para nascer', a);
+    guardar('aba · pronto para nascer', await tela.aba(p()));
+    guardar('ajustes · nasce com o caso', await tela.porta.mudarAjustes(p(), { versao: a.versao, pedeSozinho: true }));
+
+    await banco.q('update caixa_recorte_ajuste set pede_sozinho_em = $2 where tenant_id = $1', [T, naLoja('2027-07-01', '00:00')]);
+    const turno = await viver(doDesenho('cancela'));
+    await tela.volta();
+    await tela.doRecorte.umaBusca(T);
+    await tela.doRecorte.umaBusca(T);
+    const c = await aberto(turno);
+    expect([c.imagens.prontos, c.imagens.sozinhos]).toEqual([2, 2]);
+    guardar('recorte · caso que nasceu com ele', c);
+
+    await banco.q('delete from dados_camera_placa where tenant_id = $1', [T]);
+    a = await tela.ajustes(p());
+    expect([a.sozinho.ligado, a.sozinho.falta.map((f: any) => f.o)]).toEqual([true, ['placa']]);
+    guardar('ajustes · nasce com o caso, parado', a);
+    guardar('aba · nasce com o caso, parado', await tela.aba(p()));
+  });
+
+  it('o que o gravador ainda guarda, medido nele (OL4): poucas horas, com o trecho lá e já fora, e nenhuma gravação', async () => {
+    await tela.ligada({ ciencia_documento_id: await tudoPronto() });
+    await comOFarol();
+    const turno = await viver(doDesenho('cancela'));
+    await tela.volta();
+    const c = await aberto(turno);
+    const as2346 = c.faltam.find((l: any) => l.hora === '23:46').id;
+    const medida = async (horas: number | null): Promise<any> => {
+      const em = Date.parse(naLoja('2027-07-12', '06:12'));
+      tela.farol.cameras = [umaCamera({ gravacao: { mais_antiga: horas === null ? null : new Date(em - horas * 3_600_000).toISOString(), medida_em: new Date(em).toISOString() } })];
+      tela.passam(2);
+      return tela.asCameras(p(), banco.centro.id);
+    };
+    guardar('cameras · poucas horas no gravador', await medida(40));
+    guardar('recorte · caso com poucas horas no gravador', await aberto(turno));
+    tela.farol.demora = 1;
+    await tela.pedir(p(), c.id, as2346);
+    const aindaLa = await tela.recorte(p(), c.id, as2346);
+    expect(aindaLa.gravador).toMatchObject({ ficaAte: '12/07, às 15:46', jaSaiu: false, guarda: 'perto de 40 horas', medido: true });
+    guardar('recorte · poucas horas no gravador', aindaLa);
+    await medida(15);
+    guardar('recorte · já saiu do gravador', await tela.recorte(p(), c.id, as2346));
+    guardar('cameras · nenhuma gravação', await medida(null));
+    guardar('recorte · nenhuma gravação', await tela.recorte(p(), c.id, as2346));
+    guardar('recorte · caso sem gravação nenhuma', await aberto(turno));
+  });
+
   it('as câmeras que o Farol vê: o que pede você, tudo certo, o gerente, e o Farol que não respondeu', async () => {
     await comOFarol();
     await banco.q(`delete from dados_camera_placa where tenant_id = $1 and unidade_id = $2`, [T, banco.centro.id]);

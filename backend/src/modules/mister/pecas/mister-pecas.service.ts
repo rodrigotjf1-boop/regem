@@ -91,7 +91,7 @@ export class MisterPecasService implements OnModuleInit {
     const id = pecaDaFerramenta(nome);
     const r = await this.pelaArea(id, e, 'naoLi', lugarDaConsulta(id, en), (area) => area.consultar(aPessoa(e), lojaDaConversa(e, loja), en, { valores: e.verValores }));
     if ('erro' in r) return recusaDaPeca(r);
-    return { ok: true, dados: r.dados, ...(r.rota ? { abrir: [{ rotulo: 'Abrir no Regem', url: noEndereco(r.rota) }] } : {}) };
+    return { ok: true, dados: r.dados, ...(r.rota ? { abrir: [{ rotulo: r.rotulo ?? 'Abrir no Regem', url: noEndereco(r.rota) }] } : {}) };
   }
 
   /** Os turnos de que nenhuma consulta diz quem estava (OL4). A leitura que falhou esconde de todos. */

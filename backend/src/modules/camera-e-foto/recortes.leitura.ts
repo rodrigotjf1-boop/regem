@@ -26,6 +26,8 @@ export interface RecorteGravado {
   lojaId: string;
   casoId: string;
   linhaId: string;
+  /** O turno do caso: só para contar o teto. Nunca sai para a tela. */
+  sessaoId: string;
   /** O nome do caixa, como foi pedido ao Farol. */
   caixa: string;
   em: number;
@@ -40,6 +42,8 @@ export interface RecorteGravado {
   largura: number | null;
   altura: number | null;
   pedidoEm: number;
+  /** Quando o Regem pediu sem ninguém tocar. Nula: o presidente pediu. */
+  sozinhoEm: number | null;
   abertoEm: number | null;
   abertoPor: string | null;
   abertoPorNome: string | null;
@@ -50,19 +54,26 @@ const ms = (v: unknown): number | null => (v === null || v === undefined ? null 
 export const lerRecortes = async (ex: Executor, onde: SQL): Promise<RecorteGravado[]> =>
   linhas(
     await ex.execute(sql`
-      select r.id::text as id, r.tenant_id::text as "tenantId", r.unidade_id::text as "lojaId", r.caso_id::text as "casoId", r.linha_id::text as "linhaId", k.caixa, ${emMs(sql`r.em`)} as em, r.situacao, r.tentativa,
+      select r.id::text as id, r.tenant_id::text as "tenantId", r.unidade_id::text as "lojaId", r.caso_id::text as "casoId", r.linha_id::text as "linhaId", k.sessao_id::text as "sessaoId", k.caixa, ${emMs(sql`r.em`)} as em, r.situacao, r.tentativa,
              r.farol_id::text as "farolId", r.no_farol as "noFarol", r.motivo, r.camera, r.canal, r.relogio_s as "relogioS", r.largura, r.altura, ${emMs(sql`r.pedido_em`)} as "pedidoEm",
-             ${emMs(sql`r.aberto_em`)} as "abertoEm", r.aberto_por::text as "abertoPor", q.nome as "abertoPorNome", r.no_maximo::text as "noMaximo"
+             ${emMs(sql`r.sozinho_em`)} as "sozinhoEm", ${emMs(sql`r.aberto_em`)} as "abertoEm", r.aberto_por::text as "abertoPor", q.nome as "abertoPorNome", r.no_maximo::text as "noMaximo"
         from caixa_recorte r join caixa_caso k on k.id = r.caso_id and k.tenant_id = r.tenant_id left join colaborador q on q.id = r.aberto_por and q.tenant_id = r.tenant_id
        where ${onde} order by r.pedido_em, r.id`),
   ).map((l) => ({
     ...l, em: Number(l.em), tentativa: Number(l.tentativa), canal: ms(l.canal), relogioS: ms(l.relogioS), largura: ms(l.largura), altura: ms(l.altura), pedidoEm: Number(l.pedidoEm), abertoEm: ms(l.abertoEm),
+    sozinhoEm: ms(l.sozinhoEm),
   }));
 
 /** "Guardar o recorte por": 15, 30 ou 60 dias. Ninguém mexeu: 30. */
 export async function lerGuarda(ex: Executor, tenantId: string): Promise<number> {
   const [l] = linhas(await ex.execute(sql`select guarda_dias from caixa_recorte_ajuste where tenant_id = ${tenantId}::uuid`));
   return l ? Number(l.guarda_dias) : GUARDA_DE_FABRICA;
+}
+
+/** "Pedir o recorte quando o caso nasce", e desde quando. Ninguém mexeu: desligado. */
+export async function lerSozinho(ex: Executor, tenantId: string): Promise<{ ligado: boolean; desde: number | null }> {
+  const [l] = linhas(await ex.execute(sql`select pede_sozinho as ligado, ${emMs(sql`pede_sozinho_em`)} as desde from caixa_recorte_ajuste where tenant_id = ${tenantId}::uuid`));
+  return { ligado: l?.ligado === true, desde: ms(l?.desde) };
 }
 
 export interface LeituraGuardada {

@@ -2,8 +2,8 @@ import { relogioDaLoja } from '../cozinha/cozinha-contas';
 import { AVISO_A_EQUIPE } from './ligar-o-caixa.service';
 import { CONTRATO, marcaDe, naResposta, oBalcaoDesenhado } from './o-farol.teste-spec';
 import {
-  aImagem, apagaEm, avisoFalaDaCamera, BYTES_DA_IMAGEM, BYTES_DO_CORPO, casoAberto, ehMotivo, LADO_MAIOR, MOTIVOS_DO_RECORTE, noDia, noGravador, nomeDaCameraDoFarol, O_QUE_FALTA_PARA_O_RECORTE,
-  oRecorteQueVeio, oRelogio, relogioDoFarol, venceu,
+  aImagem, apagaEm, avisoDizSozinha, avisoFalaDaCamera, BYTES_DA_IMAGEM, BYTES_DO_CORPO, casoAberto, ehMotivo, LADO_MAIOR, MOTIVOS_DO_RECORTE, noDia, noGravador, nomeDaCameraDoFarol,
+  O_QUE_FALTA_PARA_O_RECORTE, ondeValeSozinho, oQueFaltaNaLoja, oRecorteQueVeio, oRelogio, quaisSozinhos, quantoGuarda, relogioDoFarol, tentaDeNovo, venceu, type CasaDoRecorte,
 } from './recorte-do-caixa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -47,7 +47,7 @@ describe('onde está o trecho inteiro', () => {
   it('com o gravador 7 minutos adiantado, a hora dita é a que aparece NELE', () => {
     // O cancelamento foi às 23:11 no caixa.
     expect(noGravador(em('2027-07-11T02:11:00Z'), { ...pedido, relogioS: 420, guardaDias: 30 })).toEqual({
-      camera: 'câmera 2 (Balcão)', quando: 'Sábado, 10/07', das: '23:17', ate: '23:19', ficaAte: '09/08', jaSaiu: false,
+      camera: 'câmera 2 (Balcão)', quando: 'Sábado, 10/07', das: '23:17', ate: '23:19', ficaAte: '09/08', jaSaiu: false, guarda: '30 dias', medido: false, semGravacao: false,
     });
     expect(noGravador(em('2027-07-11T02:11:00Z'), { ...pedido, relogioS: null, guardaDias: 30 })).toMatchObject({ das: '23:10', ate: '23:12' });
   });
@@ -56,8 +56,37 @@ describe('onde está o trecho inteiro', () => {
     expect(noGravador(em('2027-07-11T03:02:00Z'), { ...pedido, relogioS: -420, guardaDias: null })).toMatchObject({ quando: 'Sábado, 10/07', das: '23:54', ate: '23:56' });
   });
   it('"fica lá até" só quando a loja disse por quantos dias o gravador guarda', () => {
-    expect(noGravador(em('2027-07-11T02:11:00Z'), { ...pedido, relogioS: 0, guardaDias: null })).toMatchObject({ ficaAte: null, jaSaiu: false });
+    expect(noGravador(em('2027-07-11T02:11:00Z'), { ...pedido, relogioS: 0, guardaDias: null })).toMatchObject({ ficaAte: null, jaSaiu: false, guarda: null });
     expect(noGravador(em('2027-07-11T02:11:00Z'), { ...pedido, relogioS: 0, guardaDias: 1 })).toMatchObject({ ficaAte: '11/07', jaSaiu: true });
+  });
+  describe('com o que o Farol mediu no gravador', () => {
+    const HORA = 60 * 60_000;
+    // O cancelamento foi no sábado, 10/07, às 23:11.
+    const quando = em('2027-07-11T02:11:00Z');
+    const com = (ms: number | null, agora: string, guardaDias: number | null = 30, medidaEm = em(agora) - 3 * HORA) =>
+      noGravador(quando, { ...pedido, hoje: agora.slice(0, 10), relogioS: 0, guardaDias, medida: { gravacao: { ms, medidaEm }, agora: em(agora) } });
+    it('vale a distância contada da hora do caso, e não a data da gravação mais antiga', () => {
+      expect(com(15.4 * HORA, '2027-07-11T12:00:00Z')).toMatchObject({ ficaAte: '11/07, às 14:35', jaSaiu: false, guarda: 'perto de 15 horas', medido: true });
+      expect(com(15.4 * HORA, '2027-07-11T17:36:00Z')).toMatchObject({ ficaAte: '11/07, às 14:35', jaSaiu: true });
+      expect(com(8.5 * 24 * HORA, '2027-07-12T12:00:00Z')).toMatchObject({ ficaAte: '19/07', jaSaiu: false, guarda: 'perto de 8 dias' });
+    });
+    it('o menor entre o medido e o que a loja respondeu', () => {
+      expect(com(40 * 24 * HORA, '2027-07-12T12:00:00Z')).toMatchObject({ ficaAte: '09/08', guarda: '30 dias', medido: false });
+      expect(com(40 * 24 * HORA, '2027-07-12T12:00:00Z', null)).toMatchObject({ ficaAte: '19/08', guarda: 'perto de 40 dias', medido: true });
+      expect(com(7 * 24 * HORA, '2027-07-12T12:00:00Z', 30)).toMatchObject({ ficaAte: '17/07', guarda: 'perto de 7 dias', medido: true });
+    });
+    it('o gravador sem gravação nenhuma desta câmera não tem até quando', () => {
+      expect(com(null, '2027-07-12T12:00:00Z')).toMatchObject({ ficaAte: null, jaSaiu: false, guarda: null, medido: true, semGravacao: true });
+    });
+    it('a medida de mais de três dias não vale: fica o que a loja respondeu', () => {
+      const velha = em('2027-07-12T12:00:00Z') - 72 * HORA - 1;
+      for (const ms of [15 * HORA, null]) expect(com(ms, '2027-07-12T12:00:00Z', 30, velha)).toMatchObject({ ficaAte: '09/08', medido: false, semGravacao: false });
+    });
+    it('quanto ele guarda, em palavras', () => {
+      expect([0.4, 1, 1.4, 15.4, 24, 40, 48, 71, 72].map((h) => quantoGuarda(h * HORA))).toEqual([
+        'menos de 1 hora', 'perto de 1 hora', 'perto de 1 hora', 'perto de 15 horas', 'perto de 24 horas', 'perto de 40 horas', 'perto de 2 dias', 'perto de 2 dias', 'perto de 3 dias',
+      ]);
+    });
   });
   it('o nome da câmera: o número e o nome que ela tem no Farol', () => {
     expect([nomeDaCameraDoFarol('Balcão', 2), nomeDaCameraDoFarol(null, 2), nomeDaCameraDoFarol('Balcão', null), nomeDaCameraDoFarol(null, null)]).toEqual(['câmera 2 (Balcão)', 'câmera 2', 'câmera Balcão', null]);
@@ -136,5 +165,64 @@ describe('o aviso à equipe conta da câmera?', () => {
   });
   it('o documento que é um arquivo não dá para ler daqui: vale a palavra do presidente', () => {
     expect([null, '', '  '].map(avisoFalaDaCamera)).toEqual([true, true, true]);
+  });
+});
+
+describe('o aviso diz que a imagem pode ser guardada sozinha? (OL4)', () => {
+  it('o texto de agora diz; o de antes, que só falava em pedir, não', () => {
+    expect(avisoDizSozinha(AVISO_A_EQUIPE.texto)).toBe(true);
+    expect(avisoDizSozinha('Na hora de um cancelamento que ninguém explicou, o presidente pode pedir a imagem da câmera, só da área do caixa. Só o presidente abre a imagem.')).toBe(false);
+  });
+  it('o texto que a loja escreveu, e o que diz o contrário', () => {
+    for (const t of ['O recorte do balcão é guardado automaticamente.', 'A foto do caixa pode ser guardada sozinha.']) expect([t, avisoDizSozinha(t)]).toEqual([t, true]);
+    for (const t of [
+      'A imagem nunca é guardada sozinha.', 'A imagem pode ser guardada sozinha.\nNenhuma imagem é guardada automaticamente.', 'O Regem confere sozinho a hora e o valor. A imagem da câmera só vem quando o presidente pede.',
+    ]) expect([t, avisoDizSozinha(t)]).toEqual([t, false]);
+  });
+  it('o que não dá para ler daqui não vale: a equipe tem de saber', () => {
+    expect([null, '', '  '].map(avisoDizSozinha)).toEqual([false, false, false]);
+  });
+});
+
+describe('o recorte que nasce com o caso (OL4)', () => {
+  const casa = (o: Partial<CasaDoRecorte> = {}, r: Partial<CasaDoRecorte['recorte']> = {}): CasaDoRecorte => ({
+    ligado: true, ciencia: { pronta: true, titulo: 'O aviso' }, impacto: { pronto: true }, ...o,
+    recorte: { avisoFala: true, avisoDizSozinha: true, chave: true, lojas: [{ id: 'a', nome: 'Centro', placa: true, farol: true }, { id: 'b', nome: 'Norte', placa: false, farol: true }], ...r },
+  });
+  it('vale na loja em que está tudo pronto, e diz em qual ainda não', () => {
+    expect(ondeValeSozinho(casa())).toEqual({ falta: [], fora: ['Norte'] });
+    expect([oQueFaltaNaLoja(casa(), 'a', true), oQueFaltaNaLoja(casa(), 'b', true), oQueFaltaNaLoja(casa(), 'de outra empresa', true)]).toEqual([[], ['placa'], ['placa']]);
+  });
+  it('o aviso que não serve vem antes da ciência; e para pedir à mão ele continua servindo', () => {
+    const semA = casa({ ciencia: { pronta: false, titulo: 'O aviso' } }, { avisoDizSozinha: false });
+    expect([oQueFaltaNaLoja(semA, 'a', true), oQueFaltaNaLoja(semA, 'a')]).toEqual([['aviso_sozinha'], ['ciencia']]);
+    expect(oQueFaltaNaLoja(casa({}, { avisoDizSozinha: false }), 'a')).toEqual([]);
+    expect(oQueFaltaNaLoja(casa({ ciencia: { pronta: false, titulo: null } }, { avisoFala: false, avisoDizSozinha: false }), 'a', true)).toEqual(['ciencia']);
+    expect(oQueFaltaNaLoja(casa({}, { avisoFala: false, avisoDizSozinha: false }), 'a', true)).toEqual(['aviso']);
+  });
+  it('sem nenhuma loja pronta, diz o que falta na que está mais perto, na ordem em que se resolve', () => {
+    expect(ondeValeSozinho(casa({ ligado: false, impacto: { pronto: false } })).falta).toEqual(['desligada', 'impacto']);
+    expect(ondeValeSozinho(casa({}, { chave: false })).falta).toEqual(['sem_chave']);
+    expect(ondeValeSozinho(casa({}, { lojas: [{ id: 'b', nome: 'Norte', placa: false, farol: true }] })).falta).toEqual(['placa']);
+    expect(ondeValeSozinho(casa({}, { lojas: [] }))).toEqual({ falta: ['placa'], fora: [] });
+  });
+
+  const nova = (linhaId: string, centavos: number | null, o: object = {}) => ({ linhaId, sessaoId: 't1', lojaId: 'a', em: 1, centavos, ...o });
+  it('o de maior valor primeiro; o sem valor por último; no empate, o que aconteceu antes', () => {
+    expect(quaisSozinhos([nova('x', null), nova('y', 10, { em: 9 }), nova('z', 10, { em: 3 }), nova('w', 50)], []).map((l) => l.linhaId)).toEqual(['w', 'z', 'y']);
+  });
+  it('três por turno e dez por dia em cada loja, contando os que já foram, também os que não deram certo', () => {
+    const muitas = [1, 2, 3, 4, 5].flatMap((t) => [1, 2, 3, 4].map((n) => nova(`${t}-${n}`, 100 - t * 10 - n, { sessaoId: `t${t}` })));
+    expect(quaisSozinhos(muitas, []).map((l) => l.linhaId)).toEqual(['1-1', '1-2', '1-3', '2-1', '2-2', '2-3', '3-1', '3-2', '3-3', '4-1']);
+    const ja = (sessaoId: string, lojaId: string, deHoje: boolean) => ({ sessaoId, lojaId, deHoje });
+    expect(quaisSozinhos(muitas, [ja('t1', 'a', false), ja('t1', 'a', false)]).filter((l) => l.sessaoId === 't1')).toHaveLength(1);
+    expect(quaisSozinhos(muitas, Array(9).fill(ja('outro', 'a', true)))).toHaveLength(1);
+    expect(quaisSozinhos(muitas, Array(10).fill(ja('outro', 'b', true)))).toHaveLength(10);
+  });
+  it('tenta de novo só o que passa sozinho, de hora em hora, por um dia; o que o presidente pediu, nunca', () => {
+    const HORA = 3_600_000;
+    const r = (o: object = {}) => ({ situacao: 'sem_recorte', motivo: 'programa_desligado', pedidoEm: 0, sozinhoEm: 0, ...o });
+    expect([tentaDeNovo(r(), HORA - 1), tentaDeNovo(r(), HORA), tentaDeNovo(r({ pedidoEm: 23 * HORA }), 24 * HORA), tentaDeNovo(r({ pedidoEm: 23 * HORA }), 24 * HORA + 1)]).toEqual([false, true, true, false]);
+    for (const o of [{ sozinhoEm: null }, { situacao: 'pronto', motivo: null }, { situacao: 'pedido', motivo: null }, { motivo: 'hora_apagada' }, { motivo: 'falta_a_area' }, { motivo: 'programa_antigo' }]) expect([o, tentaDeNovo(r(o), 2 * HORA)]).toEqual([o, false]);
   });
 });

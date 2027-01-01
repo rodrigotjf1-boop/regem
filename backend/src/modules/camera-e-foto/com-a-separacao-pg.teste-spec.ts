@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -6,6 +7,7 @@ import { comCaminhoPorEmpresa } from '../../db/drizzle.module';
 import { comEmpresaNoBanco, PoolComEmpresa } from '../../db/pool-com-empresa';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { PedidoManutencaoService } from '../pedido-manutencao/pedido-manutencao.service';
 import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { AsFotos, NAO, NAO_DEU, PONTOS, SIM } from './as-fotos.teste-spec';
 import { AGORA, BancoDaFoto, HOJE, impressao, onde, SO_O_RELOGIO, type QuemMexe } from './banco-da-foto.teste-spec';
@@ -234,7 +236,7 @@ export function provaDaCameraEFoto(url: () => string): void {
       fotos.limpar();
       caixa.limpar();
       const [daFoto, doCaixa] = [fotos.porta as any, caixa.porta as any];
-      return { fotos, caixa, peca: new CameraPeloMisterService(banco.db, fotos.relogio, daFoto.fotos, daFoto.certas, doCaixa.caixa) };
+      return { fotos, caixa, peca: new CameraPeloMisterService(banco.db, fotos.relogio, daFoto.fotos, daFoto.certas, doCaixa.caixa, caixa.doFarol, new PedidoManutencaoService(banco.db, new EventEmitter2(), banco.auditoria), caixa.recortes) };
     }
 
     it('pelo Mister, depois das duas histórias: o que se lê, se propõe, se faz e se avisa também é o mesmo', async () => {
@@ -261,7 +263,7 @@ export function provaDaCameraEFoto(url: () => string): void {
           return { pronto, feito: await banco.pedido(() => peca.fazer(u, acao, pronto, `${banco.T}:${acao}`)) };
         };
         // A leitura dos avisos olha todas as empresas: vai pela conexão de sempre, e cada aviso fica com a empresa dele.
-        const avisos = (await new CameraParaAvisarService(banco.db, fotos.relogio).ler([banco.T], AGORA))!.empresas;
+        const avisos = (await new CameraParaAvisarService(banco.db, fotos.relogio, caixa.doFarol).ler([banco.T], AGORA))!.empresas;
         expect(avisos.flatMap((e) => e.avisos.map((a) => a.tipo)).sort()).toEqual(['caixa_fora_do_comum', 'foto_outra']);
         return {
           avisos,

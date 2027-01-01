@@ -1,6 +1,6 @@
 import { relogioDaLoja } from '../cozinha/cozinha-contas';
 import {
-  aCameraNaTela, asCamerasQueVieram, cameraDoCaixa, lugarDaCamera, pedidoDaCamera, placaDaCamera, quedasDaSemana, sempreNaMesmaHora, situacaoDaCamera, type CameraDoFarol,
+  aCameraNaTela, asCamerasQueVieram, cameraDoCaixa, comecoDaParada, comOComecoDaParada, lugarDaCamera, pedidoDaCamera, placaDaCamera, quedasDaSemana, sempreNaMesmaHora, situacaoDaCamera, type CameraDoFarol,
 } from './cameras-do-farol';
 import { CONTRATO } from './o-farol.teste-spec';
 
@@ -27,8 +27,10 @@ describe('a resposta do Farol', () => {
     expect(l.cameras[0]).toEqual({
       id: R.cameras[0].id, nome: 'Balcão', canal: 2, setor: 'Atendimento', caixas: ['Caixa 1'], confere: ['Fila no balcão'], imagem: 'com', vistaEm: Date.parse('2026-12-27T11:00:00.000Z'), semImagemDesde: null,
       quedas: [], relogioS: 420, relogioEm: Date.parse('2026-12-27T12:00:08.000Z'),
+      // De 26/12, 15:10, a 27/12, 06:00: o que vale é a distância.
+      gravacao: { ms: (14 * 60 + 50) * 60_000 + 12_000, medidaEm: Date.parse('2026-12-27T09:00:12.000Z') },
     });
-    expect(l.cameras[1]).toMatchObject({ imagem: 'sem', relogioS: null, quedas: R.cameras[1].quedas.map((q: string) => Date.parse(q)) });
+    expect(l.cameras[1]).toMatchObject({ imagem: 'sem', relogioS: null, gravacao: null, quedas: R.cameras[1].quedas.map((q: string) => Date.parse(q)) });
   });
   it('o que não tem a forma combinada não é lido: a leitura de antes continua', () => {
     for (const torta of [null, [], 'câmeras', {}, { programa: {}, cameras: [] }, { programa: { ligado: 'sim' }, cameras: [] }, { programa: { ligado: true }, cameras: {} }]) expect(asCamerasQueVieram(torta)).toBeNull();
@@ -39,7 +41,18 @@ describe('a resposta do Farol', () => {
   });
   it('um campo estranho numa câmera não derruba as outras', () => {
     const l = asCamerasQueVieram({ ...R, cameras: [null, 7, { id: '' }, { id: 'x', nome: 5, canal: 'dois', caixas: 'Caixa 1', confere: [1, 'Fila'], imagem: 'talvez', quedas: ['ontem'], relogio: 'certo' }] })!;
-    expect(l.cameras).toEqual([{ id: 'x', nome: null, canal: null, setor: null, caixas: [], confere: ['Fila'], imagem: 'nao_sei', vistaEm: null, semImagemDesde: null, quedas: [], relogioS: null, relogioEm: null }]);
+    expect(l.cameras).toEqual([{ id: 'x', nome: null, canal: null, setor: null, caixas: [], confere: ['Fila'], imagem: 'nao_sei', vistaEm: null, semImagemDesde: null, quedas: [], relogioS: null, relogioEm: null, gravacao: null }]);
+  });
+  it('até onde vai a gravação: a distância, "nenhuma" e o que não vale como medida', () => {
+    const [mais_antiga, medida_em] = ['2027-07-11T20:00:00Z', '2027-07-12T12:00:00Z'];
+    const le = (gravacao: unknown) => asCamerasQueVieram({ ...R, cameras: [{ ...R.cameras[0], gravacao }] })!.cameras[0].gravacao;
+    expect(le({ mais_antiga, medida_em })).toEqual({ ms: 16 * 3_600_000, medidaEm: Date.parse(medida_em) });
+    expect(le({ mais_antiga: null, medida_em })).toEqual({ ms: null, medidaEm: Date.parse(medida_em) });
+    for (const torta of [undefined, null, [], 'sim', 15, {}, { mais_antiga }, { medida_em }, { mais_antiga: null, medida_em: null }, { mais_antiga: 'ontem', medida_em }, { mais_antiga: 1_783_800_000, medida_em }, { mais_antiga: medida_em, medida_em: mais_antiga }])
+      expect(le(torta)).toBeNull();
+    // O Farol de antes, que não manda o campo.
+    const { gravacao: _, ...semOCampo } = R.cameras[0];
+    expect(asCamerasQueVieram({ ...R, cameras: [semOCampo] })!.cameras[0].gravacao).toBeNull();
   });
   it('a câmera de um caixa, pelo nome que a loja marcou, com ou sem acento', () => {
     const C = [camera({ id: 'a', caixas: ['Caixa 1'] }), camera({ id: 'b', caixas: ['CAIXA DO  BALCAO'] })];
@@ -69,6 +82,23 @@ describe('a situação de cada câmera, na ordem do que se perde', () => {
   });
 });
 
+describe('o que o gravador guarda de cada uma', () => {
+  const HORA = 3_600_000;
+  const medida = (ms: number | null, em = naLoja(HOJE, '06:12')) => ({ gravacao: { ms, medidaEm: em } });
+  const comDias = (guardaDias: number | null, tem: boolean | null = true) => ({ daLoja: { ...DA_LOJA, tem, guardaDias } });
+  it('a medida de hoje, e se é menos do que a loja marcou', () => {
+    expect(tela(camera(medida(15.4 * HORA)), comDias(30)).gravacao).toEqual({ guarda: 'perto de 15 horas', em: 'hoje, às 06:12', menos: true });
+    expect(tela(camera(medida(29.5 * 24 * HORA)), comDias(30)).gravacao).toEqual({ guarda: 'perto de 29 dias', em: 'hoje, às 06:12', menos: false });
+    expect(tela(camera(medida(15.4 * HORA)), comDias(null)).gravacao).toMatchObject({ menos: false });
+    expect(tela(camera(medida(15.4 * HORA)), comDias(30, null)).gravacao).toMatchObject({ menos: false });
+    expect(tela(camera(medida(null)), comDias(30)).gravacao).toEqual({ guarda: null, em: 'hoje, às 06:12', menos: false });
+  });
+  it('sem medida, ou com a de mais de três dias, ninguém mediu', () => {
+    for (const c of [camera(), camera({ gravacao: null }), camera(medida(15 * HORA, AGORA - 72 * HORA - 1)), camera(medida(null, AGORA - 96 * HORA))]) expect(tela(c, comDias(30)).gravacao).toBeNull();
+    expect(tela(camera(medida(15 * HORA, AGORA - 72 * HORA)), comDias(30)).gravacao).toMatchObject({ guarda: 'perto de 15 horas' });
+  });
+});
+
 describe('as vezes em que ela parou', () => {
   const horaDe = (ms: number) => Number(SP.hora(ms).slice(0, 2));
   it('só as dos últimos sete dias contam', () => {
@@ -81,6 +111,39 @@ describe('as vezes em que ela parou', () => {
     expect(sempreNaMesmaHora(às('23:00', '00:00', '23:10'), horaDe)).toBe(true);
     expect(sempreNaMesmaHora(às('22:00', '22:30'), horaDe)).toBe(false);
     expect(sempreNaMesmaHora(às('22:00', '22:30', '09:00'), horaDe)).toBe(false);
+  });
+});
+
+// O Farol só olha sete dias para trás. Numa câmera parada há mais tempo, o "desde" dele anda uma hora a cada hora, e sem isto cada leitura seria outra parada.
+describe('a mesma parada, de uma leitura para a outra', () => {
+  const PAROU = naLoja('2027-07-04', '01:00');
+  const parada = (desde: number, vista: number, o: Partial<CameraDoFarol> = {}) => camera({ imagem: 'sem', semImagemDesde: desde, quedas: [desde], vistaEm: vista, ...o });
+  const depois = (...leituras: CameraDoFarol[]): CameraDoFarol => leituras.reduce<CameraDoFarol[]>((antes, c) => comOComecoDaParada(antes, [c]), [])[0];
+
+  it('a parada de mais de sete dias guarda o começo verdadeiro, e continua uma só', () => {
+    const l = depois(parada(PAROU, naLoja('2027-07-10', '23:00')), parada(naLoja('2027-07-04', '11:00'), naLoja('2027-07-11', '10:00')), parada(naLoja('2027-07-05', '10:00'), naLoja('2027-07-12', '09:00')));
+    expect([l.paradaEm, l.semImagemDesde, comecoDaParada(l)]).toEqual([PAROU, PAROU, PAROU]);
+    // A queda que o Farol repete na beirada da semana é ela mesma: não conta como mais uma vez.
+    expect(tela(l)).toMatchObject({ parada: { desde: 'domingo, 04/07, por volta das 01:00', vezes: 1 }, quedas: [], mesmaHora: false });
+  });
+  it('a que voltou e parou de novo é outra parada, mesmo sem uma leitura no meio', () => {
+    const DE_NOVO = naLoja('2027-07-11', '22:00');
+    const visto = camera({ vistaEm: naLoja('2027-07-11', '12:00') });
+    expect(depois(parada(PAROU, naLoja('2027-07-10', '23:00')), visto).paradaEm).toBeNull();
+    expect(depois(parada(PAROU, naLoja('2027-07-10', '23:00')), visto, parada(DE_NOVO, naLoja(HOJE, '09:00'))).paradaEm).toBe(DE_NOVO);
+    expect(depois(parada(PAROU, naLoja('2027-07-10', '23:00')), parada(DE_NOVO, naLoja(HOJE, '09:00'), { quedas: [DE_NOVO, PAROU] }))).toMatchObject({ paradaEm: DE_NOVO, semImagemDesde: DE_NOVO, quedas: [DE_NOVO, PAROU] });
+  });
+  it('a que o Farol deixou de ver não voltou nem parou: a parada fica à espera, e vale se ela aparecer ainda sem imagem', () => {
+    const sumiu = camera({ imagem: 'nao_sei', vistaEm: null });
+    const l = depois(parada(PAROU, naLoja('2027-07-10', '23:00')), sumiu);
+    expect([l.imagem, l.paradaEm, tela(l).parada]).toEqual(['nao_sei', PAROU, null]);
+    expect(depois(parada(PAROU, naLoja('2027-07-10', '23:00')), sumiu, parada(naLoja('2027-07-05', '10:00'), naLoja(HOJE, '09:00'))).paradaEm).toBe(PAROU);
+    expect(comecoDaParada(depois(sumiu))).toBeNull();
+  });
+  it('a leitura guardada antes disto não tem o campo: o começo é o que o Farol dizia', () => {
+    const { paradaEm: _fora, ...antiga } = parada(PAROU, naLoja('2027-07-10', '23:00'));
+    expect(comecoDaParada(antiga as CameraDoFarol)).toBe(PAROU);
+    expect(comOComecoDaParada([antiga as CameraDoFarol], [parada(naLoja('2027-07-05', '10:00'), naLoja(HOJE, '09:00'))])[0].paradaEm).toBe(PAROU);
   });
 });
 

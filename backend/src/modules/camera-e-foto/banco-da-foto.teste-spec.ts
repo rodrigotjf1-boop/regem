@@ -51,6 +51,7 @@ const DA_NUVEM: readonly (readonly [string, string])[] = [
   ['634_cameras_e_vazamento', 'dados_anexo'], ['419_mister_avisos', 'mister_aviso_regra'],
 ];
 export const A_DO_RECORTE = '667_recorte_do_caixa';
+export const A_DO_SOZINHO = '670_recorte_sozinho';
 
 export class BancoDaFoto extends BancoDosPrazos {
   auditoria!: AuditoriaService;
@@ -66,6 +67,7 @@ export class BancoDaFoto extends BancoDosPrazos {
       alter table dados_ajuste add column if not exists guarda_imagem_dias integer not null default 30, add column if not exists perguntar_meses integer not null default 6,
         add column if not exists gerente_cameras boolean not null default true;`);
     await this.aplicar(A_DO_RECORTE);
+    await this.aplicar(A_DO_SOZINHO);
     this.auditoria = new AuditoriaService(this.db);
     await this.q(`insert into empresa (id, nome) values ($1, 'Burger da Praça'), ($2, 'Outra empresa do teste')`, [this.T, this.T2]);
     this.centro = await this.loja(this.T, 'Loja Centro');
@@ -99,8 +101,8 @@ export class BancoDaFoto extends BancoDosPrazos {
   }
 
   /** A migration do recorte outra vez, como quando alguém repete o Run: a conferência do fim dela. */
-  deNovoADoRecorte = async (): Promise<{ objeto: string; ok: boolean }[]> => {
-    const r = await this.aplicar(A_DO_RECORTE);
+  deNovoADoRecorte = async (qual = A_DO_RECORTE): Promise<{ objeto: string; ok: boolean }[]> => {
+    const r = await this.aplicar(qual);
     return (Array.isArray(r) ? r[r.length - 1] : r).rows;
   };
 

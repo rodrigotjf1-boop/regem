@@ -1,6 +1,6 @@
 import { emReais } from './conciliacao';
-import { minha } from './padrao-por-foto';
-import type { ImagensDoCaso, ParaORecorte, RecorteDaLinha } from './recorte-do-caixa';
+import { junta, minha } from './padrao-por-foto';
+import type { FaltaDoRecorte, ImagensDoCaso, ParaORecorte, RecorteDaLinha } from './recorte-do-caixa';
 
 // RELATÓRIOS › CANCELAMENTOS DE ITENS › CAIXA E CÂMERA (protótipo `mockups/regem-camera-e-foto.html`, OL-1 a OL-8; mig 654): o que o servidor devolve
 // (`backend/src/modules/camera-e-foto/caixa.service.ts` e `ligar-o-caixa.service.ts`) e as palavras da tela. As contas vêm prontas de lá. Nenhuma frase
@@ -72,6 +72,16 @@ export interface LigarOCaixa {
   /** Por quantos dias o recorte do caso já explicado fica. */
   guardaRecorteDias: number;
   recorte: ParaORecorte;
+  /** "Pedir o recorte quando o caso nasce". Nasce desligado. */
+  sozinho: {
+    ligado: boolean;
+    /** O que falta. Ligado e com falta: está parado, e nada é pedido. */
+    falta: { o: FaltaDoRecorte; diz: string }[];
+    /** As lojas em que ainda não vale. */
+    fora: string[];
+    porTurno: number;
+    porDia: number;
+  };
 }
 export interface OsTrinta {
   turnos: number;
@@ -232,7 +242,7 @@ export function quemEntrouDepois(l: LigarOCaixa): string | null {
 }
 /** O que o relatório de impacto precisa dizer, no mínimo (LGPD, artigo 38, parágrafo único). */
 export const O_RELATORIO_DIZ: readonly string[] = [
-  'Que dados são olhados: a hora, o número do pedido, o valor, o que o próprio caixa explica e, quando o presidente pede, a imagem da área do caixa.',
+  'Que dados são olhados: a hora, o número do pedido, o valor, o que o próprio caixa explica e a imagem da área do caixa, quando o presidente pede ou, se a empresa ligar isso, quando o caso nasce.',
   'De onde eles vêm e como ficam protegidos: do caixa e da câmera da loja, com o rosto de todos apagado antes de a imagem sair, e só o presidente vê.',
   'Que cuidados a loja toma: ninguém é apontado nem reconhecido, a equipe é ouvida antes, e cada caso fica no máximo 90 dias, com a imagem junto.',
 ];
@@ -242,12 +252,28 @@ export const O_RELATORIO_DIZ: readonly string[] = [
 export const A_PARTIR_DE: readonly number[] = [3, 4, 5, 6];
 /** "Guardar o recorte por", em dias. */
 export const GUARDAS_DO_RECORTE: readonly number[] = [15, 30, 60];
-export type ValoresDoCaixa = Pick<AjustesDoCaixa, 'ligado' | 'aPartirDe' | 'guardaRecorteDias'>;
+export type ValoresDoCaixa = Pick<AjustesDoCaixa, 'ligado' | 'aPartirDe' | 'guardaRecorteDias'> & { pedeSozinho: boolean };
 /** A lista de escolhas trabalha com texto. */
-export const ajustesDoCaixaNaTela = (a: ValoresDoCaixa): Record<string, string | boolean> => ({ ligado: a.ligado, aPartirDe: String(a.aPartirDe), guardaRecorteDias: String(a.guardaRecorteDias) });
+export const ajustesDoCaixaNaTela = (a: Omit<ValoresDoCaixa, 'pedeSozinho'> & { sozinho: { ligado: boolean } }): Record<string, string | boolean> => ({
+  ligado: a.ligado, aPartirDe: String(a.aPartirDe), pedeSozinho: a.sozinho.ligado, guardaRecorteDias: String(a.guardaRecorteDias),
+});
+/** "Pedir o recorte quando o caso nasce": o teto, as lojas em que ainda não vale, e por que está parado ou não liga. */
+export function doQueNasceSozinho({ ligado, falta, fora, porTurno, porDia }: LigarOCaixa['sozinho']): { ajuda: string; travado: string | null } {
+  const oQueFalta = falta.map((f) => f.diz).join(' ');
+  return {
+    ajuda: [
+      `Só do que o caixa não explica. Até ${porTurno} por turno, os de maior valor, e ${porDia} por dia em cada loja. Os outros, você pede.`,
+      ...(ligado ? [] : ['O relatório de impacto da empresa precisa contar disto.']),
+      ...(fora.length ? [`Ainda não vale em ${junta(fora)}.`] : []),
+      ...(ligado && falta.length ? [`Parado agora. ${oQueFalta}`] : []),
+    ].join(' '),
+    travado: !ligado && falta.length ? `Ainda não dá para ligar. ${oQueFalta}` : null,
+  };
+}
 /** Só o que mudou vai à porta (V16). */
 export const corpoDosAjustesDoCaixa = (valores: Record<string, unknown>, mudaram: readonly string[]): Partial<ValoresDoCaixa> => ({
   ...(mudaram.includes('ligado') ? { ligado: valores.ligado === true } : {}),
+  ...(mudaram.includes('pedeSozinho') ? { pedeSozinho: valores.pedeSozinho === true } : {}),
   ...(mudaram.includes('aPartirDe') ? { aPartirDe: Number(valores.aPartirDe) } : {}),
   ...(mudaram.includes('guardaRecorteDias') ? { guardaRecorteDias: Number(valores.guardaRecorteDias) } : {}),
 });

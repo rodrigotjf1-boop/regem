@@ -5,11 +5,17 @@ export const ONDE_FICAM_AS_FOTOS = 'Checklist & registros › Fotos';
 export const ROTA_DAS_FOTOS = '/docs?aba=fotos';
 export const ONDE_FICA_O_CAIXA = 'Relatórios › Cancelamentos de itens › Caixa e câmera';
 export const ROTA_DO_CAIXA = '/vendas/remocoes?parte=caixa';
+/** A mesma parte, com um caso já aberto: é nele que se vê o recorte. */
+export const rotaDoCaso = (casoId: string): string => `${ROTA_DO_CAIXA}&caso=${casoId}`;
+export const ONDE_FICAM_AS_CAMERAS = 'Configurações › Dados e câmeras › Câmeras';
+export const ROTA_DAS_CAMERAS = '/dados-da-loja?parte=cameras';
 
 /** O que se pergunta das fotos na conversa. `comida`: se a comida da foto está boa, o que nunca se responde pela foto. */
 export const ASSUNTOS_DAS_FOTOS = ['fotos', 'comida'] as const;
 /** E do caixa, só o presidente. `quem`: quem estava no turno, o que nunca se responde por aqui. */
 export const ASSUNTOS_DO_CAIXA = ['caixa', 'quem', 'video', 'ligar'] as const;
+/** E das câmeras, pelo que o Farol viu: com ou sem imagem, o relógio do gravador e a placa. É do presidente e do gerente. */
+export const ASSUNTOS_DAS_CAMERAS = ['cameras'] as const;
 
 export const QUANDO_MANDAR = ['agora', 'turno'] as const;
 export const MOTIVOS_DA_LINHA = ['devolveu', 'errado', 'desistiu', 'outro'] as const;

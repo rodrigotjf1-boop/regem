@@ -5048,6 +5048,12 @@ export function testesDoMisterComPostgres(): void {
         c427: { acao: 'foto_certa_mandar', naConferencia: { qualFoto: 'burger' } },
         c428: { acao: 'foto_outra_pedir', naConferencia: { qualFoto: 'vitrine' } },
         c429: { assuntoDaConferencia: 'comida' },
+        c590: { assuntoDaConferencia: 'cameras' },
+        c591: { acao: 'camera_manutencao', naConferencia: { qualCamera: 'cozinha' } },
+        c592: { assuntoDaConferencia: 'video', dia: '2026-11-07', hora: '23:46' },
+        c594: { assuntoDaConferencia: 'cameras', qual: 'salão' },
+        c595: { assuntoDaConferencia: 'cameras', qual: 'balcão' },
+        c597: { assuntoDaConferencia: 'ligar' },
         // VI4: os assistentes de IA. "A minha IA" que leu ontem é a do presidente; o gerente pergunta das ligações, que para ele não existem.
         c431: { acao: 'vitrine_pedir', daIa: { item: 'alergenos' } },
         c432: { assuntoDosAssistentes: 'ligacoes' },

@@ -29,11 +29,20 @@ const SEM_O_BLOCO = { ...NAS_CAMERAS, espera: '[aria-label="Partes de Dados e c�
 const ABRIR_O_CASO = 'Abrir: 6 cancelamentos, Loja Centro, caixa 2, Sábado, 10/07';
 const VER = (l) => `Ver o recorte: às ${l.hora}`;
 const ESPERANDO = 'Pedi o recorte à loja. Pode levar alguns minutos. Se fechar, ele continua vindo.';
+const NO_GRAVADOR = 'O trecho inteiro está no gravador: câmera 2 (Balcão), sábado, 10/07, das 23:52 às 23:54.';
 const O_ROSTO = 'O rosto de todos é apagado dentro da loja. O vídeo não sai de lá.';
 const ATE_LA = 'Até lá, o caso continua só com a hora.';
 const NAO_VI = 'Não consegui ver como as câmeras estão agora.';
 const SEM_RESPOSTA = 'A resposta não chegou. Toque de novo: se já tinha gravado, não grava duas vezes.';
 
+const O_TETO = 'Até 3 por turno, os de maior valor, e 10 por dia em cada loja. Os outros, você pede.';
+const SO_PEDIR = 'A equipe sabe que a imagem pode ser pedida, mas não que ela pode ser guardada sozinha.';
+const PARA_NASCER = 'Para pedir o recorte quando o caso nasce, publique o aviso novo. Todos leem de novo e, até lá, o recorte não sai.';
+
+/** A equipe já leu o aviso que diz que a imagem pode ser guardada sozinha: não falta nada para o recorte. */
+const COM_O_AVISO_NOVO = { ...ABA, ligar: { ...ABA.ligar, recorte: { ...ABA.ligar.recorte, avisoDizSozinha: true } } };
+/** Os ajustes e a parte na mesma hora. */
+const nosAjustes = (nome) => servidor({ caixa: C[`aba · ${nome}`], ajustesDoCaixa: C[`ajustes · ${nome}`] });
 /** O caso aberto com o recorte nesta situação. */
 const comORecorte = (caso, recorte = 'pronto', mudou = {}) => servidor({ caixa: ABA, casos: { [O_CASO.id]: C[`recorte · ${caso}`] }, recorte: C[`recorte · ${recorte}`], ...mudou });
 /** A pessoa foi a outra aba e voltou: a tela lê de novo na hora. */
@@ -101,6 +110,9 @@ export default async function roteiroDoRecorte({ nav, base, ok, foto, larguras }
       ok((await botao(d, 'Pedir de novo').count()) === 1, `${w}: e dá para pedir de novo`);
       await tirar(page, w, 'nao-veio');
       await esc(page, d, g, `${w}: o programa desligado`);
+      t.S.recorte = C['recorte · poucas horas no gravador'];
+      d = await quadro('o gravador que guarda poucas horas', [`${NO_GRAVADOR} Fica lá até 12/07, às 15:46: o gravador guarda perto de 40 horas.`]);
+      await esc(page, d, g, `${w}: o gravador que guarda poucas horas`);
       await fim(t, `${w}: o recorte`);
 
       // o que falta para ter imagem, com a conferência ligada
@@ -122,10 +134,20 @@ export default async function roteiroDoRecorte({ nav, base, ok, foto, larguras }
       await esc(page, g, null, `${w}: o caso sem imagem`);
       await fim(t, `${w}: o que falta`);
 
+      // o caso que já nasceu com o recorte pedido, e o aviso que ainda não conta disso
+      await abrirEm(comORecorte('caso que nasceu com ele'));
+      g = await abrirPainel(page, botao(main, ABRIR_O_CASO), '6 cancelamentos', `${w}: o caso que nasceu com o recorte`, ['Pedido sozinho', '2 recortes, quando o caso nasceu', 'Ninguém ainda']);
+      await tirar(page, w, 'caso-que-nasceu-com-ele', w < 700 ? 1900 : 1500);
+      await esc(page, g, null, `${w}: o caso que nasceu com o recorte`);
+      const doAviso = main.locator('section, div').filter({ has: page.getByRole('heading', { name: 'Para ver o recorte do balcão', exact: true }) }).last();
+      await mostra(main, [SO_PEDIR, PARA_NASCER], `${w}: o aviso que só fala em pedir`);
+      await conferir(page, `${w}: o aviso que só fala em pedir`, doAviso, 'main');
+      await fim(t, `${w}: o caso que nasceu com o recorte`);
+
       // os ajustes, com o prazo do recorte
-      await abrirEm(servidor({ caixa: ABA }));
+      await abrirEm(nosAjustes('pronto para nascer'));
       g = await abrirPainel(page, botao(main, 'Ajustes'), 'Ajustes', `${w}: os ajustes`, [
-        'Guardar o recorte por', 'O caso aberto fica até fechar, no máximo 90 dias.', 'A IA olha o recorte', 'Ainda não', 'Mil recortes custam perto de R$ 2,58.', 'Nunca reconhece', 'Não saem da loja',
+        'Pedir o recorte quando o caso nasce', O_TETO, 'O relatório de impacto da empresa precisa contar disto.', 'Ainda não vale em Loja Norte.', 'Guardar o recorte por', 'O caso aberto fica até fechar, no máximo 90 dias.', 'A IA olha o recorte', 'Ainda não', 'Mil recortes custam perto de R$ 2,58.', 'Nunca reconhece', 'Não saem da loja',
       ]);
       await tirar(page, w, 'ajustes', w < 700 ? 1500 : 1100);
       await esc(page, g, null, `${w}: os ajustes`);
@@ -297,6 +319,73 @@ export default async function roteiroDoRecorte({ nav, base, ok, foto, larguras }
     await mostra(d, ['das 23:45 às 23:47', 'ninguém mediu ainda'], 'sem medida do relógio, a tela diz que não sabe, e não inventa um desconto');
     await semOTrecho(d, 'Já descontei', 'nem diz que descontou');
     await fim(t, 'a imagem que não abriu');
+
+    // o que o gravador ainda guarda, medido nele: a hora em que some, o que já saiu e a câmera que não grava
+    for (const [caso, recorte, noCaso, noQuadro] of [
+      ['caso com poucas horas no gravador', 'poucas horas no gravador', 'Até 12/07, às 15:27', `${NO_GRAVADOR} Fica lá até 12/07, às 15:46: o gravador guarda perto de 40 horas.`],
+      ['caso com poucas horas no gravador', 'já saiu do gravador', 'Até 12/07, às 15:27', 'O gravador da loja guarda perto de 15 horas. O trecho inteiro não deve estar mais lá.'],
+      ['caso sem gravação nenhuma', 'nenhuma gravação', 'Nenhuma gravação desta câmera', 'O gravador da loja respondeu que não tem gravação nenhuma desta câmera. Confira nele se ela está gravando.'],
+    ]) {
+      const comEle = C['recorte · caso com ele'];
+      const { noGravador } = C[`recorte · ${caso}`].imagens;
+      await abrirEm(comORecorte('caso com ele', recorte, { casos: { [O_CASO.id]: { ...comEle, imagens: { ...comEle.imagens, noGravador } } } }));
+      g = await abrirOCaso(t);
+      await mostra(g, ['No gravador da loja', noCaso], `${recorte}: o caso diz o que o gravador ainda tem`);
+      await abrirOQuadro();
+      await mostra(d, [noQuadro], `${recorte}: e o recorte também`);
+      if (recorte === 'nenhuma gravação') await semOTrecho(d, 'Fica lá até', 'sem gravação, nenhuma data');
+      await fim(t, `o gravador: ${recorte}`);
+    }
+  });
+
+  await parte(async () => {
+    // o recorte que nasce com o caso: o aviso de antes não serve, e a tela leva ao aviso novo
+    const aChave = () => g.locator('#caixa-ajustes-pedeSozinho');
+    const salvos = () => envios(S, SALVAR_O_CAIXA);
+    const abrirOsAjustes = async () => {
+      await botao(main, 'Ajustes').click();
+      g = painel(page, 'Ajustes');
+      await aChave().waitFor({ timeout: 8000 });
+    };
+    await abrirEm(servidor({ caixa: ABA, ajustesDoCaixa: C['ajustes · o aviso de antes'] }));
+    await abrirOsAjustes();
+    await mostra(g, [`Ainda não dá para ligar. ${C['ajustes · o aviso de antes'].sozinho.falta[0].diz}`], 'com o aviso de antes, o ajuste diz por que não liga');
+    ok((await aChave().isDisabled()) && (await aChave().getAttribute('aria-checked')) === 'false', 'vem desligado, e não liga');
+    await fechar(g, 'os ajustes');
+    await tocar(botao(main, 'Trocar o aviso: O aviso à equipe fala da câmera'));
+    d = painel(page, 'O aviso à equipe');
+    await mostra(d, ['Vale para todas as lojas. Todos leem de novo e, até lá, o recorte do balcão não sai.'], 'antes de publicar, a tela diz o que para');
+    ok(/guardada sozinha quando o caso aparece/.test(await d.locator('#caixa-aviso').inputValue()), 'e o texto novo conta que a imagem pode ser guardada sozinha');
+    ok(!salvos().length, 'nada saiu da tela');
+    await fim(t, 'o aviso de antes');
+
+    // pronto: o servidor confere de novo, liga, e desliga sem pedir nada
+    await abrirEm(nosAjustes('pronto para nascer'));
+    ok(!(await main.getByText(SO_PEDIR, { exact: false }).count()), 'com o aviso novo, a parte não pede outro');
+    await abrirOsAjustes();
+    S.proximas[SALVAR_O_CAIXA] = [C['recusa · falta para o que nasce sozinho'], FALHA, deu(C['ajustes · nasce com o caso']), deu(C['ajustes · pronto para nascer'])];
+    await aChave().click();
+    await botao(g, 'Salvar alterações').click();
+    await mostra(g, [C['recusa · falta para o que nasce sozinho'].corpo.message, '1 alteração ainda não salva'], 'o que deixou de estar pronto é dito');
+    await botao(g, 'Salvar alterações').click();
+    await mostra(g, ['Não consegui salvar agora. Tente de novo.'], 'a falha de dentro também');
+    await semOTrecho(g, DE_DENTRO, 'sem a frase de dentro do servidor');
+    await botao(g, 'Salvar alterações').click();
+    ok((await avisou(page, 'Ajustes salvos.')) && (await aChave().getAttribute('aria-checked')) === 'true', 'e ele liga');
+    await semAvisos(page);
+    const vista = C['ajustes · pronto para nascer'].versao;
+    await foi(salvos, Array(3).fill({ versao: vista, pedeSozinho: true }), 'só este ajuste vai, com a versão vista');
+    await aChave().click();
+    await botao(g, 'Salvar alterações').click();
+    await foi(() => salvos().at(-1), { versao: C['ajustes · nasce com o caso'].versao, pedeSozinho: false }, 'e desliga, com a versão nova');
+    await fim(t, 'ligar e desligar o que nasce com o caso');
+
+    // ligado e parado: a tela diz o motivo, e ele ainda desliga
+    await abrirEm(nosAjustes('nasce com o caso, parado'));
+    await abrirOsAjustes();
+    await mostra(g, ['Parado agora. Falta a placa de aviso na área do caixa.'], 'ligado, e sem a placa: está parado, com o motivo');
+    ok(!(await aChave().isDisabled()) && (await aChave().getAttribute('aria-checked')) === 'true', 'e dá para desligar');
+    await fim(t, 'o que nasce com o caso, parado');
   });
 
   await parte(async () => {
@@ -337,14 +426,14 @@ export default async function roteiroDoRecorte({ nav, base, ok, foto, larguras }
     ok(!(await g.getByRole('button', { name: /^Ver o recorte/ }).count()), 'sem botão que não traria nada');
     await fim(t, 'a câmera parada');
     await abrirEm(comORecorte('caso sem o Farol', 'pronto', { caixa: C['recorte · aba sem o Farol'] }));
-    await mostra(main, ['Para ver o recorte do balcão', 'A equipe sabe que a imagem pode ser pedida.', 'A loja marcou que ela está lá.', 'O Farol na loja'], 'sem o Farol, a parte diz como ligar');
+    await mostra(main, ['Para ver o recorte do balcão', SO_PEDIR, 'A loja marcou que ela está lá.', 'O Farol na loja'], 'sem o Farol, a parte diz como ligar');
     g = await abrirOCaso(t);
     await mostra(g, ['2 para olhar', 'Falta ligar esta loja no Farol.', ATE_LA], 'o caso abre igual, só com a hora');
     ok((await botao(g, 'Tem explicação').count()) === 1 && (await botao(g, 'Falei com a equipe').count()) === 1, 'e tudo o que ele fazia continua');
     await fim(t, 'sem o Farol');
 
     // com tudo pronto, nada sobra na tela; antes de ligar, o recorte não conta para o botão
-    await abrirEm(servidor({ caixa: ABA }));
+    await abrirEm(servidor({ caixa: COM_O_AVISO_NOVO }));
     await mostra(main, ['Os turnos que fugiram do comum'], 'com tudo pronto, a parte de sempre');
     await semOTrecho(main, 'Para ver o recorte do balcão', 'sem o quadro do que falta');
     await fim(t, 'com tudo pronto');
@@ -410,6 +499,24 @@ export default async function roteiroDoRecorte({ nav, base, ok, foto, larguras }
       await situacao(main, nome).click();
       ok(await ate(async () => (await naLista(main).count()) === n), `a situação ${nome} mostra ${n}`);
     }
+
+    // o que o gravador guarda: sem medida, o que a loja respondeu; medido, o que ele guarda de verdade
+    for (const [nome, frase] of [
+      ['o que pede você', '30 dias, na loja'],
+      ['poucas horas no gravador', 'Perto de 40 horas. Medido hoje, às 06:12. Aqui a loja marcou 30 dias: acerte em "Mudar".'],
+      ['nenhuma gravação', 'Nenhuma gravação desta câmera. Medido hoje, às 06:12. Confira no gravador se ela está gravando.'],
+    ]) {
+      S.cameras = C[`cameras · ${nome}`];
+      await sairEVoltar(page);
+      const [{ nome: comoChama, canal }] = S.cameras.cameras;
+      await tocar(botao(main, `Ver: ${comoChama}, Câmera ${canal}`));
+      g = painel(page, comoChama);
+      await mostra(g, ['No gravador', frase], `${nome}: a gaveta da câmera diz o que o gravador guarda`);
+      await fechar(g, `${nome}: a câmera`);
+    }
+    S.cameras = AS_SEIS;
+    await sairEVoltar(page);
+    ok(await ate(async () => (await naLista(main).count()) === 6), 'e as seis voltam');
 
     // a câmera que saiu do Farol com a gaveta aberta: a tela relê quando a aba volta
     await tocar(botao(main, 'Ver: Estoque, Câmera 6'));

@@ -13,7 +13,7 @@ import {
   ABA_DO_CAIXA, AJUSTES_DO_CAIXA, AVISAR_A_EQUIPE, C, CASO, CENTRO, CONVERSAR, DE_DENTRO, deQuem, deu, doGerente, envios, EXPLICAR, FALHA, GUARDAR_O_IMPACTO, NORTE, palco, RETIRADAS, SALVAR_O_CAIXA, segurar,
   servidor, tocar, vezes,
 } from './camera-e-foto-simulada.mjs';
-import { alerta, ate, avisou, botao, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
+import { alerta, ate, avisou, botao, dormir, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
 import { aViradaDaTabela } from './pecas-da-tela.mjs';
 
 const ABA = C['aba · presidente'];
@@ -24,6 +24,7 @@ const O_AVISO = C['ajustes · nada pronto'].aviso;
 const SEM_RESPOSTA = 'A resposta não chegou. Toque de novo: se já tinha gravado, não grava duas vezes.';
 const SO_EU = 'Só o presidente vê esta parte';
 const NA_PARTE = '/vendas/remocoes?parte=caixa';
+const doCaso = (id) => `${NA_PARTE}&caso=${id}`;
 const DE_SEMPRE = { caminho: '/vendas/remocoes', espera: '#itens-titulo' };
 const RELATORIO = { name: 'relatorio.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF') };
 
@@ -280,6 +281,47 @@ export default async function roteiroDoCaixa({ nav, base, ok, foto, larguras }) 
     await abrirEm(servidor({ proximas: { 'GET /modulos/meus': [FALHA, FALHA, FALHA, FALHA] } }));
     await mostra(main, [SO_EU], 'pelo endereço, a própria parte tenta');
     await fim(t, 'pelo endereço, sem a resposta dos módulos');
+  });
+
+  await parte(async () => {
+    // "Ver o recorte", na conversa com o Mister: o endereço traz o caso, e ele abre sozinho, uma vez
+    const NAO_ESTA = 'Este turno não está nesta lista';
+    await abrirEm(servidor(), { caminho: doCaso(OLHAR.id) });
+    g = painel(page, quantos(OLHAR));
+    await g.locator('#caixa-um').waitFor({ timeout: 8000 });
+    await mostra(g, ['1 para olhar'], 'pelo endereço, o caso abre sozinho');
+    ok(vezes(S, CASO) === 1, 'lido uma vez só');
+    await semOTrecho(main, NAO_ESTA, 'e sem o recado de que não achei');
+    ok(page.url().endsWith(NA_PARTE), `o endereço volta a ser o da parte — ${page.url()}`);
+    await fechar(g, 'o caso do endereço');
+    await page.reload();
+    await mostra(main, [SO_EU, 'Os turnos que fugiram do comum'], 'recarregada, a tela é a da parte');
+    await dormir(400);
+    ok(!(await page.locator('#caixa-um').count()), 'e o caso não abre de novo');
+    await fim(t, 'o endereço com o caso');
+
+    // a primeira leitura que falha não perde o caso
+    await abrirEm(servidor({ proximas: { [ABA_DO_CAIXA]: [FALHA] } }), { caminho: doCaso(OLHAR.id), espera: 'main [role="alert"], main button:has-text("Tentar de novo")' });
+    await botao(main, 'Tentar de novo').click();
+    g = painel(page, quantos(OLHAR));
+    await mostra(g, ['1 para olhar'], 'depois de "Tentar de novo", o caso do endereço abre');
+    await fim(t, 'o endereço com o caso, depois da falha');
+
+    // o caso de outra loja, ou que já saiu da lista
+    await abrirEm(servidor(), { caminho: doCaso('00000000-0000-4000-8000-0000000000ff') });
+    await mostra(main, [NAO_ESTA, 'Se ele é de outra loja, troque a loja.', 'Os turnos que fugiram do comum'], 'o caso que não está na lista é dito, e a parte continua');
+    ok(vezes(S, CASO) === 0 && !(await page.locator('#caixa-um').count()), 'nada é pedido nem aberto por ele');
+    await fim(t, 'o endereço com um caso que não está aqui');
+
+    // sem a chave, e para o gerente, o endereço não abre nem conta nada
+    for (const [quem, S1] of [['sem a chave', servidor({ modulos: {} })], ['o gerente', doGerente({ modulos: { caixa_conferido: true } })]]) {
+      await abrirEm(S1, { ...DE_SEMPRE, caminho: doCaso(OLHAR.id) });
+      await mostra(main, ['Itens retirados de comandas de mesa'], `${quem}, com o endereço do caso: a lista de sempre`);
+      await ate(() => vezes(S, 'GET /modulos/meus') > 0);
+      for (const nada of ['Caixa e câmera', NAO_ESTA]) await semOTrecho(page.locator('body'), nada, `${quem}: nenhuma palavra sobre o caso`);
+      ok(!S.pedidos.some((p) => p.includes('/camera-e-foto/')), `${quem}: nada foi perguntado sobre o caixa`);
+      await fim(t, `${quem}, com o endereço do caso`);
+    }
   });
 
   await parte(async () => {

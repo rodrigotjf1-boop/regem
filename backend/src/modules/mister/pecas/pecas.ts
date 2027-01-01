@@ -140,5 +140,6 @@ export const lugarDoAviso = (t: TipoDasPecas): Lugar => avisoDaPeca(t).lugar ?? 
 export const avisoDaPecaLigado = (t: TipoDasPecas): boolean => (avisoDaPeca(t).ligada ?? PECAS[pecaDoAviso(t)].ligada)();
 export const destinosDaPeca = (t: TipoDasPecas): ('presidente' | 'gerente')[] => [...avisoDaPeca(t).aceita] as ('presidente' | 'gerente')[];
 export const areasDosAvisos = (): Record<TipoDasPecas, Area> => Object.fromEntries(TIPOS_DAS_PECAS.map((t) => [t, avisoDaPeca(t).area])) as Record<TipoDasPecas, Area>;
-/** O perfil de agora, como a rota da tela pede. A loja, cada um confere por si. */
-export const pecaPodeIrA = (a: { tipo: string }, q: QuemPede): boolean => !ehAvisoDaPeca(a.tipo) || (avisoDaPeca(a.tipo).aceita.includes(q.nivel as never) && avisoDaPeca(a.tipo).pode(q));
+/** O perfil de agora, como a rota da tela pede, e o que a área reservou ao presidente. A loja, cada um confere por si. */
+export const pecaPodeIrA = (a: { tipo: string; dados?: any }, q: QuemPede): boolean =>
+  !ehAvisoDaPeca(a.tipo) || (avisoDaPeca(a.tipo).aceita.includes(q.nivel as never) && avisoDaPeca(a.tipo).pode(q) && (a.dados?.soPresidente !== true || q.nivel === 'presidente'));

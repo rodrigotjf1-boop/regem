@@ -25,6 +25,7 @@ import { GUARDAS_DO_RECORTE } from '../recorte-do-caixa';
 // |                                |                               | ligado?      | sim ou não                                                 |
 // |                                |                               | aPartirDe?   | 3, 4, 5 ou 6                                               |
 // |                                |                               | guardaRecorteDias? | 15, 30 ou 60                                         |
+// |                                |                               | pedeSozinho? | sim ou não                                                 |
 // | POST /ciencia                  | "Usar este" e "Publicar"      | versao       | a que a tela mostrou                                       |
 // |                                |                               | documentoId? | um documento publicado; ou                                 |
 // |                                |                               | id?, texto?  | uuid da tela, e o texto que a equipe vai ler               |
@@ -68,6 +69,7 @@ export class AjustesDoCaixaDto {
   @SeVier() @SimOuNao() ligado?: boolean;
   @SeVier() @IsIn(A_PARTIR_DE, { message: 'aPartirDe: 3, 4, 5 ou 6.' }) aPartirDe?: number;
   @SeVier() @IsIn(GUARDAS_DO_RECORTE, { message: 'guardaRecorteDias: 15, 30 ou 60.' }) guardaRecorteDias?: number;
+  @SeVier() @SimOuNao() pedeSozinho?: boolean;
 }
 /** As câmeras de uma loja. Aqui também chega o gerente, que não sabe do resto. */
 export class VerAsCamerasDto {

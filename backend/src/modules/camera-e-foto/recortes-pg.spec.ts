@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
-import { BancoDaFoto, onde, recusaDe, SO_O_RELOGIO, URL_PG, AGORA, type QuemMexe } from './banco-da-foto.teste-spec';
+import { A_DO_SOZINHO, BancoDaFoto, onde, recusaDe, SO_O_RELOGIO, URL_PG, AGORA, type QuemMexe } from './banco-da-foto.teste-spec';
+import { AVISO_A_EQUIPE } from './ligar-o-caixa.service';
 import { naLoja, OCaixa, type TurnoDoTeste } from './o-caixa.teste-spec';
 import { CONTRATO, FAROL_DO_TESTE, grandeDemais, naResposta, oBalcaoDesenhado, problema, umaCamera } from './o-farol.teste-spec';
 import { DESISTE_DEPOIS } from './recortes.service';
@@ -69,12 +70,24 @@ descrever('o recorte do balcão (Postgres)', () => {
     await tela.pedir(p(), c.id, daLinha(c, hora));
     return tela.recorte(p(), c.id, daLinha(c, hora));
   };
+  /** O que a casa precisa ter antes de qualquer pedido, e como cada coisa se perde. */
+  const TUDO: [string, () => Promise<unknown>, string][] = [
+    ['a conferência desligada', () => banco.q('update camera_foto_ajuste set caixa_ligado = false where tenant_id = $1', [T]), 'desligada'],
+    ['a equipe sem confirmar o aviso', () => banco.q('delete from ciencia where tenant_id = $1 and colaborador_id = $2', [T, quem.supervisora.colaboradorId]), 'ciencia'],
+    ['o aviso que não fala da câmera', () => banco.q(`update documento_controlado set conteudo = '{"texto":"Esta conferência não usa imagem de câmera."}' where tenant_id = $1`, [T]), 'aviso'],
+    ['sem o relatório de impacto', () => banco.q('update camera_foto_ajuste set impacto_ref = null where tenant_id = $1', [T]), 'impacto'],
+    ['sem a placa no caixa', () => banco.q(`update dados_camera_placa set lugar = 'entrada' where tenant_id = $1`, [T]), 'placa'],
+    ['a placa que saiu da parede', () => banco.q(`update dados_camera_placa set saiu_em = now() where tenant_id = $1`, [T]), 'placa'],
+    ['sem a chave da nuvem', async () => void delete process.env.SEGREDOS_CHAVE, 'sem_chave'],
+    ['a loja fora do Farol', () => banco.q(`update integracao_token_loja set revogado_em = now() where tenant_id = $1`, [T]), 'farol'],
+    ['o Farol sem configuração', async () => void delete process.env.FAROL_RECORTE_TOKEN, 'farol'],
+  ];
 
   describe('pedir e ver', () => {
     it('a hora do cancelamento vai ao Farol, a imagem volta, fica cifrada aqui e sai de lá', async () => {
       await tela.respondeu(banco.centro, 30);
       const c = await tudoPronto();
-      expect(c.imagens).toEqual({ falta: [], prontos: 0, apaga: null, noGravador: { ficaAte: '09/08', jaSaiu: false }, abriu: null });
+      expect(c.imagens).toEqual({ falta: [], prontos: 0, sozinhos: 0, apaga: null, noGravador: { ficaAte: '09/08', jaSaiu: false, semGravacao: false }, abriu: null });
       expect(c.faltam.map((l: any) => l.recorte)).toEqual(Array(4).fill({ situacao: 'nenhum', semImagem: false }));
 
       const esperando = await tela.pedir(p(), c.id, daLinha(c));
@@ -84,7 +97,7 @@ descrever('o recorte do balcão (Postgres)', () => {
       const veio = await tela.recorte(p(), c.id, daLinha(c));
       expect(veio).toEqual({
         situacao: 'pronto', motivo: null, frase: null, deNovo: false, hora: '23:11', imagem: { largura: 640, altura: 360 }, apagaEm: '08/10',
-        gravador: { camera: 'câmera 2 (Balcão)', quando: 'Sábado, 10/07', das: '23:17', ate: '23:19', ficaAte: '09/08', jaSaiu: false },
+        gravador: { camera: 'câmera 2 (Balcão)', quando: 'Sábado, 10/07', das: '23:17', ate: '23:19', ficaAte: '09/08', jaSaiu: false, guarda: '30 dias', medido: false, semGravacao: false },
         relogio: { situacao: 'errado', minutos: 7, adiantado: true, diz: '7 minutos adiantado' },
       });
       // Guardada aqui, a cópia de lá é apagada na mesma hora.
@@ -162,20 +175,9 @@ descrever('o recorte do balcão (Postgres)', () => {
   });
 
   describe('antes de pedir, a casa em ordem (OL-8)', () => {
-    const TUDO: [string, (c: any) => Promise<unknown>, string][] = [
-      ['a conferência desligada', () => tela.ligada({ caixa_ligado: false }), 'desligada'],
-      ['a equipe sem confirmar o aviso', () => banco.q('delete from ciencia where tenant_id = $1 and colaborador_id = $2', [T, quem.supervisora.colaboradorId]), 'ciencia'],
-      ['o aviso que não fala da câmera', () => banco.q(`update documento_controlado set conteudo = '{"texto":"Esta conferência não usa imagem de câmera."}' where tenant_id = $1`, [T]), 'aviso'],
-      ['sem o relatório de impacto', () => banco.q('update camera_foto_ajuste set impacto_ref = null where tenant_id = $1', [T]), 'impacto'],
-      ['sem a placa no caixa', () => banco.q(`update dados_camera_placa set lugar = 'entrada' where tenant_id = $1`, [T]), 'placa'],
-      ['a placa que saiu da parede', () => banco.q(`update dados_camera_placa set saiu_em = now() where tenant_id = $1`, [T]), 'placa'],
-      ['sem a chave da nuvem', async () => void delete process.env.SEGREDOS_CHAVE, 'sem_chave'],
-      ['a loja fora do Farol', () => banco.q(`update integracao_token_loja set revogado_em = now() where tenant_id = $1`, [T]), 'farol'],
-      ['o Farol sem configuração', async () => void delete process.env.FAROL_RECORTE_TOKEN, 'farol'],
-    ];
     it.each(TUDO)('%s: recusa com o motivo, e nada sai daqui', async (_, tirar, falta) => {
       const c = await tudoPronto();
-      await tirar(c);
+      await tirar();
       const recusa = await recusaDe(tela.pedir(p(), c.id, daLinha(c)), 'FALTA_PARA_O_RECORTE');
       expect(recusa.details.falta.map((f: any) => f.o)).toContain(falta);
       expect(recusa.message).toContain(recusa.details.falta[0].diz);
@@ -349,7 +351,32 @@ descrever('o recorte do balcão (Postgres)', () => {
       expect((await chegou(c)).gravador).toMatchObject({ ficaAte: null, jaSaiu: false });
       await tela.respondeu(banco.centro, 1);
       expect((await tela.recorte(p(), c.id, daLinha(c))).gravador).toMatchObject({ ficaAte: '11/07', jaSaiu: true });
-      expect((await tela.caso(p(), c.id)).imagens.noGravador).toEqual({ ficaAte: '11/07', jaSaiu: true });
+      expect((await tela.caso(p(), c.id)).imagens.noGravador).toEqual({ ficaAte: '11/07', jaSaiu: true, semGravacao: false });
+    });
+    it('o que o Farol mediu no gravador vale quando acaba antes do que a loja contou; a medida velha, e o Farol que não manda o campo, deixam como estava', async () => {
+      await tela.respondeu(banco.centro, 30);
+      const c = await tudoPronto();
+      const [HORA, hoje] = [3_600_000, naLoja('2027-07-12', '06:12')];
+      const medida = (horas: number | null, em = Date.parse(hoje)) => ({ mais_antiga: horas === null ? null : new Date(em - horas * HORA).toISOString(), medida_em: new Date(em).toISOString() });
+      const com = async (gravacao: unknown, canal = 2): Promise<any> => {
+        tela.farol.cameras = [umaCamera({ canal, gravacao })];
+        tela.passam(2);
+        await tela.asCameras(p(), banco.centro.id);
+        return (await tela.caso(p(), c.id)).imagens.noGravador;
+      };
+      const DA_LOJA = { ficaAte: '09/08', jaSaiu: false, semGravacao: false };
+      // A primeira que falta olhar é das 23:04 de sábado.
+      expect(await com(medida(15))).toEqual({ ficaAte: '11/07, às 14:04', jaSaiu: true, semGravacao: false });
+      expect(await com(medida(50))).toEqual({ ficaAte: '13/07, às 01:04', jaSaiu: false, semGravacao: false });
+      expect(await com(medida(5 * 24))).toEqual({ ficaAte: '15/07', jaSaiu: false, semGravacao: false });
+      expect(await com(medida(40 * 24))).toEqual(DA_LOJA);
+      expect(await com(medida(null))).toEqual({ ficaAte: null, jaSaiu: false, semGravacao: true });
+      expect(await com(medida(15, Date.parse(hoje) - 72 * HORA))).toEqual(DA_LOJA);
+      for (const semMedida of [undefined, null, 'quinze horas', { mais_antiga: 'ontem', medida_em: 'hoje' }]) expect(await com(semMedida)).toEqual(DA_LOJA);
+      // O recorte que veio de outra câmera não usa a medida desta.
+      await com(medida(15), 9);
+      await chegou(c);
+      expect((await tela.recorte(p(), c.id, daLinha(c))).gravador).toMatchObject({ camera: expect.stringMatching(/^câmera 2/), ...DA_LOJA });
     });
     it('a câmera que já estava parada naquela hora: a linha diz, antes de alguém pedir', async () => {
       const c = await tudoPronto();
@@ -399,7 +426,7 @@ descrever('o recorte do balcão (Postgres)', () => {
       expect(await limpa()).toEqual({ apagados: 0, falharam: 0 });
       aMeiaNoite('2027-07-25');
       expect(await limpa()).toEqual({ apagados: 1, falharam: 0 });
-      expect((await banco.trilha('caixa_conferido_ajustes')).map((t) => t.detalhe)).toEqual([{ ligado: true, aPartirDe: 4, guardaRecorteDias: 15 }]);
+      expect((await banco.trilha('caixa_conferido_ajustes')).map((t) => t.detalhe)).toEqual([{ ligado: true, aPartirDe: 4, guardaRecorteDias: 15, pedeSozinho: false }]);
     });
 
     it('o do caso aberto fica passados os 30 dias, e sai aos 90 mesmo aberto', async () => {
@@ -497,6 +524,236 @@ descrever('o recorte do balcão (Postgres)', () => {
     });
   });
 
+  describe('o recorte que nasce com o caso (OL4)', () => {
+    const PRECO: Record<string, number> = { '23:04': 10, '23:11': 40, '23:19': 30, '23:46': 20 };
+    /** O turno de sábado com quatro cancelamentos sem explicação, cada um de um valor. Nada pediu nada ainda. */
+    const nasceu = async (): Promise<any> => {
+      turno = await tela.turno(banco.centro, caixa2, SABADO);
+      await tela.historia(turno, [1, 1, 1, 1]);
+      for (const [i, hora] of Object.keys(PRECO).entries()) await tela.semMotivo(turno, hora, { itens: [{ nome: `Prato ${i}`, preco: PRECO[hora] }], numero: 212 + i });
+      await tela.volta();
+      return tela.caso(p(), (await tela.doTurno(turno)).id);
+    };
+    const busca = () => tela.doRecorte.umaBusca(T);
+    /** As horas do caixa que foram ao Farol, uma por chave. */
+    const pedidas = (): string[] => [...new Map(tela.farol.pedidos().map((x) => [x.chave, x.corpo.hora])).values()].map((h) => new Date(Date.parse(h) - 3 * 60 * MINUTO).toISOString().slice(11, 16)).sort();
+    const situacoes = async (c: any) => (await tela.caso(p(), c.id)).faltam.map((l: any) => [l.hora, l.recorte.situacao]);
+
+    it('desligado, como vem de fábrica: o caso nasce, e nada é pedido', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      await banco.q('delete from caixa_recorte_ajuste where tenant_id = $1', [T]);
+      const c = await nasceu();
+      expect(await busca()).toEqual({ vistos: 0, falharam: 0 });
+      expect([tela.farol.chamadas, await tela.osRecortes()]).toEqual([[], []]);
+      expect(c.imagens).toMatchObject({ falta: [], sozinhos: 0 });
+      expect((await tela.ajustes(p())).sozinho).toEqual({ ligado: false, falta: [], fora: ['Loja Norte'], porTurno: 3, porDia: 10 });
+    });
+
+    it('ligado: as três de maior valor vêm sozinhas, uma vez só, e a quarta o presidente ainda pode pedir', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      const c = await nasceu();
+      expect(await busca()).toEqual({ vistos: 3, falharam: 0 });
+      expect(await situacoes(c)).toEqual([['23:04', 'nenhum'], ['23:11', 'pedido'], ['23:19', 'pedido'], ['23:46', 'pedido']]);
+      expect(await busca()).toEqual({ vistos: 3, falharam: 0 });
+      expect(await situacoes(c)).toEqual([['23:04', 'nenhum'], ['23:11', 'pronto'], ['23:19', 'pronto'], ['23:46', 'pronto']]);
+      expect((await tela.caso(p(), c.id)).imagens).toMatchObject({ prontos: 3, sozinhos: 3, abriu: null });
+      expect(pedidas()).toEqual(['23:11', '23:19', '23:46']);
+      expect(tela.farol.guardados()).toBe(0);
+      // As voltas seguintes não pedem mais nada: nem as mesmas, nem a quarta.
+      const n = tela.farol.chamadas.length;
+      for (let i = 0; i < 2; i++) expect(await busca()).toEqual({ vistos: 0, falharam: 0 });
+      expect(tela.farol.chamadas).toHaveLength(n);
+      // A trilha diz que foi o Regem, e quantos. Nunca a hora, o caixa nem uma pessoa.
+      expect((await banco.trilha('recorte_')).map((t) => [t.acao, t.detalhe, t.de, t.ator, t.perfil])).toEqual([['so_presidente_caixa_conferido_recorte_pediu_sozinho', { quantos: 3 }, c.id, null, null]]);
+      expect(await chegou(c, '23:04')).toMatchObject({ situacao: 'pronto' });
+      expect((await tela.osRecortes()).map((r) => r.sozinho)).toEqual([false, true, true, true]);
+      expect((await tela.caso(p(), c.id)).imagens).toMatchObject({ prontos: 4, sozinhos: 3 });
+    });
+
+    it('duas voltas e o toque do presidente ao mesmo tempo: um pedido por linha', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      const c = await nasceu();
+      await Promise.all([busca(), busca(), tela.pedir(p(), c.id, daLinha(c)), busca()]);
+      await busca();
+      expect(await tela.osRecortes()).toHaveLength(new Set(tela.farol.pedidos().map((x) => x.chave)).size);
+      expect(new Set(tela.farol.pedidos().map((x) => x.corpo.hora)).size).toBe(new Set(tela.farol.pedidos().map((x) => x.chave)).size);
+      expect((await tela.osRecortes()).filter((r) => r.sozinho).length).toBeLessThanOrEqual(3);
+      expect((await tela.osRecortes()).every((r) => r.tentativa === 1)).toBe(true);
+    });
+
+    it.each([
+      ...TUDO,
+      ['o aviso que só fala em pedir', () => banco.q(`update documento_controlado set conteudo = jsonb_build_object('texto', 'O presidente pode pedir a imagem da câmera do caixa, com o rosto apagado.') where tenant_id = $1`, [T]), 'aviso_sozinha'],
+      ['o aviso que não dá para ler daqui', () => banco.q(`update documento_controlado set conteudo = '{}' where tenant_id = $1`, [T]), 'aviso_sozinha'],
+      ['o texto que mudou depois de a equipe ler', () => banco.q(`update ciencia set data = (select d.updated_at - interval '1 minute' from documento_controlado d where d.id = documento_id) where tenant_id = $1`, [T]), 'aviso_sozinha'],
+    ] as typeof TUDO)('%s: nada é pedido, e o ajuste diz o que falta', async (_, tirar, falta) => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      await nasceu();
+      await tirar();
+      expect(await busca()).toEqual({ vistos: 0, falharam: 0 });
+      expect([tela.farol.chamadas, await tela.osRecortes(), await banco.trilha('recorte_')]).toEqual([[], [], []]);
+      const { sozinho } = await tela.ajustes(p());
+      expect(sozinho.ligado).toBe(true);
+      expect(sozinho.falta.map((f: any) => f.o)).toContain(falta);
+    });
+
+    it('confere de novo a cada volta: a placa que faltava foi posta, e aí ele pede', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      await banco.q('delete from dados_camera_placa where tenant_id = $1', [T]);
+      await nasceu();
+      expect(await busca()).toEqual({ vistos: 0, falharam: 0 });
+      await tela.placa(banco.centro);
+      expect(await busca()).toEqual({ vistos: 3, falharam: 0 });
+    });
+
+    it('o que aconteceu antes de o presidente ligar não é pedido, nem quando o caso nasce depois', async () => {
+      await tela.nasceComOCaso(quem, banco.centro, { desde: naLoja(SABADO, '23:15') });
+      await nasceu();
+      await busca();
+      expect(pedidas()).toEqual(['23:19', '23:46']);
+    });
+
+    it('só o que ninguém explicou: a linha dita, a câmera que já estava parada e o caso de que o presidente já cuidou ficam de fora', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      const c = await nasceu();
+      await tela.explicar(p(), c, [daLinha(c, '23:11')]);
+      tela.farol.cameras = [umaCamera({ imagem: 'sem', sem_imagem_desde: new Date(naLoja(SABADO, '23:30')).toISOString() })];
+      await tela.asCameras(p(), banco.centro.id);
+      await busca();
+      expect(pedidas()).toEqual(['23:04', '23:19']);
+
+      await banco.q('delete from caixa_recorte where tenant_id = $1', [T]);
+      await tela.conversa(p(), await tela.caso(p(), c.id), 'acompanha');
+      await busca();
+      expect(await tela.osRecortes()).toEqual([]);
+    });
+
+    it('o teto: três por turno e dez por dia em cada loja; no dia seguinte segue, ainda com três por turno', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      await tela.tipoDeSangria();
+      // A sangria sem o tipo dito é caso sozinha: quatro caixas do centro, com quatro em cada um, e um do norte, que não tem a placa.
+      for (let i = 0; i < 4; i++) {
+        const t = await tela.turno(banco.centro, await tela.terminal(banco.centro, `Caixa ${5 + i}`), SABADO);
+        for (let j = 0; j < 4; j++) await tela.sangria(t, `2${j}:0${i}`, 100 - i * 10 - j);
+      }
+      const doNorte = await tela.turno(banco.norte, await tela.terminal(banco.norte, 'Caixa 1'), SABADO);
+      await tela.sangria(doNorte, '20:30', 500);
+      await tela.volta();
+      const porTurno = async () => (await banco.q(`select k.caixa, count(*)::int as n from caixa_recorte r join caixa_caso k on k.id = r.caso_id where r.tenant_id = $1 group by 1 order by 1`, [T])).map((l) => [l.caixa, l.n]);
+      expect(await busca()).toEqual({ vistos: 10, falharam: 0 });
+      expect(await porTurno()).toEqual([['Caixa 5', 3], ['Caixa 6', 3], ['Caixa 7', 3], ['Caixa 8', 1]]);
+      await busca();
+      expect(await tela.osRecortes()).toHaveLength(10);
+      tela.passam(24 * 60);
+      await busca();
+      expect(await porTurno()).toEqual([['Caixa 5', 3], ['Caixa 6', 3], ['Caixa 7', 3], ['Caixa 8', 3]]);
+    });
+
+    it('o computador da loja desligado depois do turno: tenta de novo de hora em hora, no mesmo recorte, até ele voltar', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      const c = await nasceu();
+      tela.farol.semRecorte = 'programa_desligado';
+      await busca();
+      expect((await tela.osRecortes()).map((r) => [r.situacao, r.motivo])).toEqual(Array(3).fill(['sem_recorte', 'programa_desligado']));
+      const n = tela.farol.pedidos().length;
+      tela.passam(59);
+      await busca();
+      expect(tela.farol.pedidos()).toHaveLength(n);
+      tela.farol.semRecorte = null;
+      tela.passam(1);
+      await busca();
+      await busca();
+      expect(await situacoes(c)).toEqual([['23:04', 'nenhum'], ['23:11', 'pronto'], ['23:19', 'pronto'], ['23:46', 'pronto']]);
+      expect(await tela.osRecortes()).toHaveLength(3);
+      expect(await banco.trilha('recorte_')).toHaveLength(1);
+    });
+    it('depois de um dia ele para de tentar; e o que espera alguém resolver não é tentado nenhuma vez', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      await nasceu();
+      tela.farol.semRecorte = 'programa_desligado';
+      await busca();
+      tela.passam(24 * 60 + 1);
+      const n = tela.farol.pedidos().length;
+      await busca();
+      expect(tela.farol.pedidos()).toHaveLength(n);
+      await banco.q('delete from caixa_recorte where tenant_id = $1', [T]);
+      tela.farol.semRecorte = 'falta_a_area';
+      await busca();
+      const m = tela.farol.pedidos().length;
+      tela.passam(61);
+      await busca();
+      expect([m, tela.farol.pedidos().length]).toEqual([n + 3, n + 3]);
+    });
+
+    it('uma empresa que falha não segura a busca das outras, nem a dela', async () => {
+      await tela.nasceComOCaso(quem, banco.centro);
+      const c = await nasceu();
+      await tela.pedir(p(), c.id, daLinha(c));
+      const nascer = jest.spyOn(tela.recortes, 'pedirSozinho').mockRejectedValue(new Error('o banco caiu'));
+      try {
+        expect(await busca()).toEqual({ vistos: 1, falharam: 1 });
+      } finally {
+        nascer.mockRestore();
+      }
+      expect((await situacoes(c))[1]).toEqual(['23:11', 'pronto']);
+    });
+
+    describe('ligar', () => {
+      const mudar = async (corpo: object, u = p()) => tela.porta.mudarAjustes(u, { versao: (await tela.ajustes(p())).versao, ...corpo });
+      it('com tudo pronto em uma loja, liga, diz onde ainda não vale e fica na trilha; desligar não pede nada', async () => {
+        await tela.nasceComOCaso(quem, banco.centro);
+        await banco.q('delete from caixa_recorte_ajuste where tenant_id = $1', [T]);
+        const a = await mudar({ pedeSozinho: true });
+        expect(a.sozinho).toEqual({ ligado: true, falta: [], fora: ['Loja Norte'], porTurno: 3, porDia: 10 });
+        // A mesma coisa outra vez não grava de novo.
+        expect((await mudar({ pedeSozinho: true })).versao).toBe(a.versao);
+        await banco.q('delete from dados_camera_placa where tenant_id = $1', [T]);
+        expect((await mudar({ pedeSozinho: false })).sozinho).toMatchObject({ ligado: false });
+        expect((await banco.trilha('sozinho_')).map((t) => [t.acao.replace('so_presidente_caixa_conferido_', ''), t.ator])).toEqual([['sozinho_ligou', p().colaboradorId], ['sozinho_desligou', p().colaboradorId]]);
+        // Ligou agora, e não desde o dia 1º: o sábado que passou não entra.
+        const [{ desde }] = await banco.q('select pede_sozinho_em as desde from caixa_recorte_ajuste where tenant_id = $1', [T]);
+        expect(new Date(desde).toISOString()).toBe(AGORA.toISOString());
+      });
+
+      it.each(TUDO.filter(([, , falta]) => falta !== 'desligada'))('%s: não liga, e diz o que falta', async (_, tirar, falta) => {
+        await tela.nasceComOCaso(quem, banco.centro);
+        await banco.q('delete from caixa_recorte_ajuste where tenant_id = $1', [T]);
+        await tirar();
+        const r = await recusaDe(mudar({ pedeSozinho: true }), 'FALTA_PARA_O_SOZINHO');
+        expect(r.details.falta.map((f: any) => f.o)).toContain(falta);
+        expect(r.message).toContain(r.details.falta[0].diz);
+        expect((await tela.ajustes(p())).sozinho.ligado).toBe(false);
+        expect(await banco.trilha('sozinho_')).toEqual([]);
+      });
+
+      it('a equipe que só leu o aviso de antes não basta: publicado o novo, falta cada um ler', async () => {
+        await tela.prontoParaORecorte(quem, banco.centro);
+        expect((await recusaDe(mudar({ pedeSozinho: true }), 'FALTA_PARA_O_SOZINHO')).details.falta).toEqual([{ o: 'aviso_sozinha', diz: 'O aviso que a equipe confirmou não diz que a imagem pode ser guardada sozinha. Publique o aviso novo.' }]);
+        // À mão, o recorte continua valendo com o aviso de antes.
+        expect((await umCaso()).imagens.falta).toEqual([]);
+        const { versao } = await tela.ajustes(p());
+        const novo = await tela.porta.ciencia(p(), { versao, id: randomUUID(), texto: AVISO_A_EQUIPE.texto });
+        expect((await recusaDe(mudar({ pedeSozinho: true }), 'FALTA_PARA_O_SOZINHO')).details.falta.map((f: any) => f.o)).toEqual(['ciencia']);
+        for (const u of tela.aEquipe(quem)) await tela.leu(u, novo.documentoId as string);
+        expect((await mudar({ pedeSozinho: true })).sozinho.ligado).toBe(true);
+      });
+
+      it('desligar a conferência desliga junto, e ligá-la de novo não o traz de volta; com ela desligada, ele não liga', async () => {
+        await tela.nasceComOCaso(quem, banco.centro);
+        expect((await mudar({ ligado: false })).sozinho.ligado).toBe(false);
+        expect((await recusaDe(mudar({ pedeSozinho: true }), 'FALTA_PARA_O_SOZINHO')).details.falta[0].o).toBe('desligada');
+        expect((await mudar({ ligado: true })).sozinho.ligado).toBe(false);
+        expect((await mudar({ ligado: true, pedeSozinho: true })).sozinho.ligado).toBe(true);
+      });
+
+      it('só o presidente, e só sim ou não', async () => {
+        await tela.nasceComOCaso(quem, banco.centro);
+        for (const u of [quem.gerente, quem.supervisora, quem.cozinheira]) expect((await mudar({ pedeSozinho: true }, u).then(() => null, (e) => e))?.getStatus?.()).toBe(403);
+        for (const v of ['true', 1, null, 'sim']) expect((await mudar({ pedeSozinho: v }).then(() => null, (e) => e))?.getStatus?.()).toBe(400);
+      });
+    });
+  });
+
   describe('as câmeras, em Dados e câmeras', () => {
     const PARADA = { nome: 'Estoque', canal: 6, caixas: [], confere: [], imagem: 'sem', sem_imagem_desde: new Date(naLoja(SABADO, '01:00')).toISOString(), vista_em: new Date(naLoja(SABADO, '00:59')).toISOString(), relogio: null };
     beforeEach(async () => {
@@ -576,6 +833,8 @@ descrever('o recorte do balcão (Postgres)', () => {
     expect(await banco.deNovoADoRecorte()).toEqual([
       { objeto: 'as três tabelas', ok: true }, { objeto: 'os cinco índices', ok: true }, { objeto: 'RLS ligada nas três', ok: true }, { objeto: 'a separação por empresa nas três (quando ela existe neste banco)', ok: true },
     ]);
+    // A 670 também: as colunas já existem, e nada muda.
+    expect(await banco.deNovoADoRecorte(A_DO_SOZINHO)).toEqual([{ objeto: 'as três colunas', ok: true }, { objeto: 'o índice', ok: true }]);
     expect(await tela.osRecortes()).toEqual(feito);
   });
 });

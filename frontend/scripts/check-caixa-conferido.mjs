@@ -86,6 +86,9 @@ try {
   const semNada = R['recusa · falta para o recorte'];
   assert.deepEqual([semNada.status, semNada.corpo.code], [409, 'FALTA_PARA_O_RECORTE'], 'sem a placa, a ciência ou o relatório, a porta recusa antes de pedir');
   for (const o of semNada.corpo.details.falta) assert.ok(o.diz && q.COMO_RESOLVER[o.o], `a tela sabe dizer onde se resolve: ${o.o}`);
+  const naoNasce = R['recusa · falta para o que nasce sozinho'];
+  assert.deepEqual([naoNasce.status, naoNasce.corpo.code, naoNasce.corpo.details.falta.map((o) => o.o)], [409, 'FALTA_PARA_O_SOZINHO', ['aviso_sozinha']], 'com o aviso de antes, o recorte não nasce com o caso');
+  conferir('recusa · falta para o que nasce sozinho', naoNasce.corpo.details.ajustes, 'LigarOCaixa');
 
   // ── O que não pode existir: quem estava no turno ──
   const DE_QUEM = /colaborador|operador|atendente|"quem"|quemId|porId|autor|abertoPor|fechadoPor|"pin/i;
@@ -145,6 +148,19 @@ try {
   assert.equal(q.ondeEstaOTrecho({ motivo: null, gravador: { ...r('pronto').gravador, camera: null } }), 'O trecho inteiro pode estar no gravador da loja: sábado, 10/07, das 23:52 às 23:54. Fica lá até 09/08.');
   assert.equal(q.ondeEstaOTrecho({ motivo: null, gravador: { ...r('pronto').gravador, jaSaiu: true } }), 'O gravador da loja guarda até 09/08. O trecho inteiro não deve estar mais lá.');
   assert.equal(q.ondeEstaOTrecho(r('não gravou nessa hora')), null, 'a câmera parada não manda procurar o que não existe');
+  // O que o Farol mediu no gravador: a hora em que some, o que ele guarda de verdade, e o que não tem gravação nenhuma.
+  assert.deepEqual(['poucas horas no gravador', 'já saiu do gravador', 'nenhuma gravação'].map((n) => q.ondeEstaOTrecho(r(n))), [
+    'O trecho inteiro está no gravador: câmera 2 (Balcão), sábado, 10/07, das 23:52 às 23:54. Fica lá até 12/07, às 15:46: o gravador guarda perto de 40 horas.',
+    'O gravador da loja guarda perto de 15 horas. O trecho inteiro não deve estar mais lá.',
+    'O gravador da loja respondeu que não tem gravação nenhuma desta câmera. Confira nele se ela está gravando.',
+  ]);
+  const noGravador = (n) => q.oQueOGravadorGuarda(R[`cameras · ${n}`].cameras[0], R[`cameras · ${n}`].guardaDias);
+  assert.deepEqual(['o que pede você', 'poucas horas no gravador', 'nenhuma gravação'].map(noGravador), [
+    '30 dias, na loja', 'Perto de 40 horas. Medido hoje, às 06:12. Aqui a loja marcou 30 dias: acerte em "Mudar".',
+    'Nenhuma gravação desta câmera. Medido hoje, às 06:12. Confira no gravador se ela está gravando.',
+  ], 'sem medida, a tela fica como era');
+  assert.equal(q.oQueOGravadorGuarda({ gravacao: { guarda: 'perto de 28 dias', em: 'ontem, às 22:10', menos: false } }, null), 'Perto de 28 dias. Medido ontem, às 22:10.', 'medido vale também para a loja que não disse por quantos dias');
+  assert.equal(q.oQueOGravadorGuarda({ gravacao: null }, null), 'A loja ainda não disse por quantos dias');
   assert.deepEqual([r('pronto'), r('relógio certo'), r('relógio que ninguém mediu')].map((x) => q.oRelogioDiz(x.relogio)), [
     'O relógio do gravador está 7 minutos adiantado. Já descontei.', 'O relógio do gravador está certo.',
     'Não sei se o relógio do gravador está certo: ninguém mediu ainda. Procure também um pouco antes e um pouco depois.',
@@ -152,7 +168,7 @@ try {
   const imagens = (nome) => r(nome).imagens;
   assert.deepEqual([imagens('caso'), imagens('caso com ele'), imagens('caso explicado')].map(q.quantoFica), ['Nenhum guardado', 'Fica até o caso fechar, no máximo até 08/10', 'Apaga em 09/08']);
   assert.deepEqual([q.quemAbriu(imagens('caso').abriu), q.quemAbriu(imagens('caso com ele').abriu), q.quemAbriu({ voce: false, nome: null, em: '12/07', hora: '10:00' })], ['Ninguém ainda', 'Você, em 12/07, às 10:00', 'Outra pessoa, em 12/07, às 10:00']);
-  assert.deepEqual([q.noGravadorAte({ ficaAte: null, jaSaiu: false }), q.noGravadorAte(imagens('caso').noGravador)], [null, 'Até 09/08']);
+  assert.deepEqual([q.noGravadorAte({ ficaAte: null, jaSaiu: false, semGravacao: false }), ...['caso', 'caso com poucas horas no gravador', 'caso sem gravação nenhuma'].map((n) => q.noGravadorAte(imagens(n).noGravador))], [null, 'Até 09/08', 'Até 12/07, às 15:27', 'Nenhuma gravação desta câmera']);
   const linha = (situacao, semImagem = false) => ({ situacao, semImagem });
   assert.deepEqual(
     [q.doRecorte(linha('nenhum'), true), q.doRecorte(linha('nenhum', true), true), q.doRecorte(linha('pedido', true), true), q.doRecorte(linha('sem_recorte'), true), q.doRecorte(linha('sem_recorte'), false), q.doRecorte(linha('pronto'), false)],
@@ -164,7 +180,21 @@ try {
   assert.match(daTela['ajustes-do-caixa.tsx'], /Mil recortes custam perto de R\$\\u00a02,58\.', tipo: 'livre', desenhar: nuncaMuda\('Ainda não'\)/, 'a IA não olha o recorte nesta fase');
   // O que falta para pedir, loja por loja.
   const paraVer = (nome) => q.paraVerORecorte(r(nome).ligar.recorte, !!r(nome).ligar.ciencia.titulo).map((p) => [p.o, p.pronta, p.texto]);
-  assert.deepEqual(paraVer('aba'), [['aviso', true, 'A equipe sabe que a imagem pode ser pedida.'], ['placa', true, 'A loja marcou que ela está lá.'], ['farol', true, 'Está ligado.']]);
+  assert.deepEqual(paraVer('aba'), [['aviso', true, 'A equipe sabe que a imagem pode ser pedida, mas não que ela pode ser guardada sozinha.'], ['placa', true, 'A loja marcou que ela está lá.'], ['farol', true, 'Está ligado.']]);
+
+  // ── O recorte que nasce com o caso (OL4): os números são os do servidor, e a tela diz quando não liga, onde não vale e quando parou ──
+  const nasce = (nome) => c.doQueNasceSozinho(R[`ajustes · ${nome}`].sozinho);
+  const oTeto = 'Só do que o caixa não explica. Até 3 por turno, os de maior valor, e 10 por dia em cada loja. Os outros, você pede.';
+  const oImpacto = 'O relatório de impacto da empresa precisa contar disto.';
+  const semOSozinha = naoNasce.corpo.details.falta[0].diz;
+  assert.deepEqual(nasce('o aviso de antes'), { ajuda: `${oTeto} ${oImpacto}`, travado: `Ainda não dá para ligar. ${semOSozinha}` });
+  assert.deepEqual(nasce('pronto para nascer'), { ajuda: `${oTeto} ${oImpacto} Ainda não vale em Loja Norte.`, travado: null });
+  assert.deepEqual(nasce('nasce com o caso'), { ajuda: `${oTeto} Ainda não vale em Loja Norte.`, travado: null });
+  assert.deepEqual(nasce('nasce com o caso, parado'), { ajuda: `${oTeto} Parado agora. Falta a placa de aviso na área do caixa.`, travado: null }, 'ligado e parado: dá para desligar');
+  assert.match(nasce('desligado').travado, /A conferência do caixa está desligada\./);
+  const doAviso = (x) => q.paraVerORecorte(x.recorte, !!x.ciencia.titulo)[0];
+  assert.deepEqual([doAviso(R['ajustes · o aviso de antes']).como, doAviso(R['ajustes · pronto para nascer']).como], ['Para pedir o recorte quando o caso nasce, publique o aviso novo. Todos leem de novo e, até lá, o recorte não sai.', null]);
+  assert.deepEqual(['caso com ele', 'caso que nasceu com ele'].map((n) => q.oQueNasceuSozinho(imagens(n))), [null, '2 recortes, quando o caso nasceu']);
 
   // ── As câmeras ──
   const cams = (nome) => R[`cameras · ${nome}`];
@@ -204,8 +234,9 @@ try {
   const valores = c.ajustesDoCaixaNaTela(L('ligado'));
   assert.deepEqual(
     [valores, c.corpoDosAjustesDoCaixa({ ...valores, aPartirDe: '6' }, ['aPartirDe']), c.corpoDosAjustesDoCaixa({ ...valores, guardaRecorteDias: '60' }, ['guardaRecorteDias']), c.corpoDosAjustesDoCaixa(valores, [])],
-    [{ ligado: true, aPartirDe: '4', guardaRecorteDias: '30' }, { aPartirDe: 6 }, { guardaRecorteDias: 60 }, {}], 'só o que mudou, e o número como número',
+    [{ ligado: true, aPartirDe: '4', pedeSozinho: false, guardaRecorteDias: '30' }, { aPartirDe: 6 }, { guardaRecorteDias: 60 }, {}], 'só o que mudou, e o número como número',
   );
+  assert.deepEqual([true, false].map((pedeSozinho) => c.corpoDosAjustesDoCaixa({ ...valores, pedeSozinho }, ['pedeSozinho'])), [{ pedeSozinho: true }, { pedeSozinho: false }], 'liga e desliga');
 
   // ── V100 e V158: cada chamada do cliente existe na porta e leva só o que o DTO lê ──
   const P = '/camera-e-foto/caixa';
@@ -217,7 +248,7 @@ try {
     [() => apiCaixa.explicar('c1', { ...daAnotacao, linhas: ['l1'], motivo: 'errado', texto: 'x' }), `POST ${P}/casos/:id/explicar`, 'ExplicarDto', ['texto']],
     [() => apiCaixa.conversar('c1', { ...daAnotacao, resultado: 'acompanha' }), `POST ${P}/casos/:id/conversa`, 'ConversaDto', []],
     [() => apiCaixa.ajustes(), `GET ${P}/ajustes`, null, []],
-    [() => apiCaixa.mudarAjustes({ versao: 0, ...c.corpoDosAjustesDoCaixa(valores, Object.keys(valores)) }), `POST ${P}/ajustes`, 'AjustesDoCaixaDto', ['ligado', 'aPartirDe', 'guardaRecorteDias']],
+    [() => apiCaixa.mudarAjustes({ versao: 0, ...c.corpoDosAjustesDoCaixa(valores, Object.keys(valores)) }), `POST ${P}/ajustes`, 'AjustesDoCaixaDto', ['ligado', 'aPartirDe', 'pedeSozinho', 'guardaRecorteDias']],
     [() => apiCaixa.pedirRecorte('c1', 'l1'), `POST ${P}/casos/:id/recortes/:linha`, null, []],
     [() => apiCaixa.verRecorte('c1', 'l1'), `GET ${P}/casos/:id/recortes/:linha`, null, []],
     [() => apiCaixa.imagemDoRecorte('c1', 'l1'), `GET ${P}/casos/:id/recortes/:linha/imagem`, null, []],

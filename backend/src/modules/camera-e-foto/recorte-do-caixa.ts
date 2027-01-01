@@ -60,22 +60,53 @@ export interface NoGravador {
   /** Do relógio do GRAVADOR, um minuto antes e um depois: é por ela que a pessoa procura lá. */
   das: string;
   ate: string;
-  /** Até quando o gravador guarda, pelo que a loja respondeu. Nula: ela não respondeu, e a frase não aparece. */
+  /** Até quando o gravador guarda: o menor entre o que o Farol mediu e o que a loja respondeu. Nula: nenhum dos dois disse, e a frase não aparece. */
   ficaAte: string | null;
-  /** A conta da loja já passou: lá também não deve estar mais. */
+  /** Essa conta já passou: lá também não deve estar mais. */
   jaSaiu: boolean;
+  /** "perto de 15 horas", medido, ou "30 dias", da loja: o que decidiu o "até". */
+  guarda: string | null;
+  medido: boolean;
+  /** O gravador respondeu que não tem gravação nenhuma desta câmera. */
+  semGravacao: boolean;
 }
 export const nomeDaCameraDoFarol = (nome: string | null, canal: number | null): string | null =>
   canal === null ? (nome ? `câmera ${nome}` : null) : `câmera ${canal}${nome ? ` (${nome})` : ''}`;
 
-/** Onde procurar o trecho inteiro. O adiantado do gravador já entra na conta: a hora dita é a que aparece NELE. */
-export function noGravador(em: number, o: { relogio: RelogioDaLoja; relogioS: number | null; camera: string | null; guardaDias: number | null; hoje: string }): NoGravador {
+/** O que o gravador ainda tem de uma câmera, medido nele. */
+export interface GravacaoDaCamera {
+  /** Da gravação mais antiga até a hora da medida: é esta distância que vale, porque a data da mais antiga anda todo dia. Nula: não há nenhuma. */
+  ms: number | null;
+  medidaEm: number;
+}
+const [HORA, DIA] = [60 * MINUTO, 1440 * MINUTO];
+/** O Farol mede uma vez por dia: a medida parada há mais que isto não diz o que há no gravador agora. */
+const A_MEDIDA_VALE = 3 * DIA;
+/** Nula: ninguém mediu, ou a medida velha demais. Não é "guarda tudo", nem "não guarda nada". */
+export const gravacaoDeAgora = (g: GravacaoDaCamera | null | undefined, agora: number): GravacaoDaCamera | null => (g && Math.abs(agora - g.medidaEm) <= A_MEDIDA_VALE ? g : null);
+export const quantoGuarda = (ms: number): string =>
+  ms < HORA ? 'menos de 1 hora' : ms < 2 * DIA ? `perto de ${plural(Math.round(ms / HORA), 'hora', 'horas')}` : `perto de ${plural(Math.floor(ms / DIA), 'dia', 'dias')}`;
+
+/**
+ * Onde procurar o trecho inteiro. O adiantado do gravador já entra na conta: a hora dita é a que aparece NELE. Até quando fica lá: o que o Farol mediu e o
+ * que a loja respondeu, o que acabar antes. Sem medida, só o que a loja respondeu.
+ */
+export function noGravador(
+  em: number,
+  o: { relogio: RelogioDaLoja; relogioS: number | null; camera: string | null; guardaDias: number | null; hoje: string; medida?: { gravacao: GravacaoDaCamera | null; agora: number } },
+): NoGravador {
   const la = em + (o.relogioS ?? 0) * 1000;
-  const fica = o.guardaDias === null ? null : somarDias(o.relogio.dia(em), o.guardaDias);
-  return {
-    camera: o.camera, quando: maiuscula(brs(o.relogio.dia(la - MINUTO), o.hoje)), das: o.relogio.hora(la - MINUTO), ate: o.relogio.hora(la + MINUTO), ficaAte: fica && noDia(fica, o.hoje),
-    jaSaiu: fica !== null && o.hoje > fica,
-  };
+  const onde = { camera: o.camera, quando: maiuscula(brs(o.relogio.dia(la - MINUTO), o.hoje)), das: o.relogio.hora(la - MINUTO), ate: o.relogio.hora(la + MINUTO) };
+  const g = o.medida ? gravacaoDeAgora(o.medida.gravacao, o.medida.agora) : null;
+  if (g && g.ms === null) return { ...onde, ficaAte: null, jaSaiu: false, guarda: null, medido: true, semGravacao: true };
+  const daLoja = o.guardaDias === null ? null : somarDias(o.relogio.dia(em), o.guardaDias);
+  if (g && g.ms !== null) {
+    const sai = em + g.ms;
+    // Com poucos dias guardados, a hora em que sai importa tanto quanto o dia.
+    const ate = `${noDia(o.relogio.dia(sai), o.hoje)}${g.ms < A_MEDIDA_VALE ? `, às ${o.relogio.hora(sai)}` : ''}`;
+    if (daLoja === null || o.relogio.dia(sai) <= daLoja) return { ...onde, ficaAte: ate, jaSaiu: (o.medida?.agora ?? 0) > sai, guarda: quantoGuarda(g.ms), medido: true, semGravacao: false };
+  }
+  return { ...onde, ficaAte: daLoja && noDia(daLoja, o.hoje), jaSaiu: daLoja !== null && o.hoje > daLoja, guarda: o.guardaDias === null ? null : plural(o.guardaDias, 'dia', 'dias'), medido: false, semGravacao: false };
 }
 
 // ─── Por que o recorte não veio ─────────────────────────────────────────────
@@ -151,6 +182,15 @@ export function relogioDoFarol(v: unknown): { relogioS: number | null; relogioEm
   const s = r && typeof r.adiantado_s === 'number' && Number.isFinite(r.adiantado_s) && Math.abs(r.adiantado_s) <= 86_400 ? Math.round(r.adiantado_s) : null;
   return { relogioS: s, relogioEm: s === null ? null : instanteDoFarol(r?.medido_em) };
 }
+/** Até onde vai a gravação. Nula: ninguém mediu, o Farol ainda não manda o campo, ou ele veio sem a forma combinada. */
+export function gravacaoDoFarol(v: unknown): GravacaoDaCamera | null {
+  const g = objeto(v);
+  const medidaEm = instanteDoFarol(g?.medida_em);
+  if (!g || medidaEm === null) return null;
+  if (g.mais_antiga === null) return { ms: null, medidaEm };
+  const maisAntiga = instanteDoFarol(g.mais_antiga);
+  return maisAntiga === null || maisAntiga >= medidaEm ? null : { ms: medidaEm - maisAntiga, medidaEm };
+}
 export const canalDoFarol = (v: unknown): number | null => inteiro(v, 1, 999);
 
 /** A imagem conferida antes de ocupar lugar: o tamanho pelo texto, o tipo pelos bytes, as medidas pelo arquivo e a marca pela conta. Nula: não serve. */
@@ -192,12 +232,13 @@ export function oRecorteQueVeio(corpo: unknown, pedido: { caixa: string; hora: n
 
 // ─── O que falta antes de pedir ─────────────────────────────────────────────
 
-export type FaltaDoRecorte = 'desligada' | 'ciencia' | 'aviso' | 'impacto' | 'placa' | 'sem_chave' | 'farol';
+export type FaltaDoRecorte = 'desligada' | 'ciencia' | 'aviso' | 'aviso_sozinha' | 'impacto' | 'placa' | 'sem_chave' | 'farol';
 /** Na ordem em que se resolve. O Farol é o último: nada é pedido a ele antes de a casa estar em ordem (OL-8). */
 export const O_QUE_FALTA_PARA_O_RECORTE: Record<FaltaDoRecorte, string> = {
   desligada: 'A conferência do caixa está desligada.',
   ciencia: 'Falta a equipe confirmar o aviso.',
   aviso: 'O aviso que a equipe confirmou não fala da câmera. Publique o aviso novo.',
+  aviso_sozinha: 'O aviso que a equipe confirmou não diz que a imagem pode ser guardada sozinha. Publique o aviso novo.',
   impacto: 'Falta guardar o relatório de impacto.',
   placa: 'Falta a placa de aviso na área do caixa.',
   sem_chave: 'Falta uma configuração da DMS para guardar a imagem com segurança.',
@@ -213,3 +254,77 @@ export function avisoFalaDaCamera(texto: string | null): boolean {
   if (!t) return true;
   return !/\b(nao|nunca|sem)\s+(se\s+)?(usa\w*|usar|olha\w*|ve|ver|pega\w*|tem|guarda\w*)?\s*(a\s+|as\s+|nenhuma\s+)?(imagem|imagens|foto|fotos|recorte)?\s*(d[ae]s?\s+)?cameras?\b/.test(t) && /\b(cameras?|recortes?|filma\w*)\b/.test(t);
 }
+/**
+ * O aviso diz que a imagem pode ser guardada sozinha, sem ninguém pedir? É mais do que "o presidente pode pedir", e a equipe tem de saber antes. Aqui não
+ * há palavra por conta: o documento que não dá para ler daqui não vale, e uma frase que diga o contrário derruba as outras.
+ */
+export function avisoDizSozinha(texto: string | null): boolean {
+  const frases = semAcento(texto ?? '').split(/[.!?;\n]+/).filter((f) => /\b(imagem|imagens|fotos?|recortes?|cameras?)\b/.test(f) && /\b(sozinh[ao]s?|automatic\w*)\b/.test(f));
+  return frases.length > 0 && !frases.some((f) => /\b(nao|nunca|jamais|nenhum\w*)\b/.test(f));
+}
+
+/** A casa, como `LigarOCaixaService.situacao` a lê. */
+export interface CasaDoRecorte {
+  ligado: boolean;
+  ciencia: { pronta: boolean; titulo: string | null };
+  impacto: { pronto: boolean };
+  recorte: { avisoFala: boolean; avisoDizSozinha: boolean; chave: boolean; lojas: readonly { id: string; nome: string; placa: boolean; farol: boolean }[] };
+}
+/**
+ * O que falta antes de pedir nesta loja, na ordem em que se resolve. O Farol entra por último, e só é dito quando a casa está em ordem. `sozinho`: o aviso
+ * tem de contar também disto, e isso vem antes da ciência: confirmar um texto que não serve seria trabalho perdido.
+ */
+export function oQueFaltaNaLoja(s: CasaDoRecorte, lojaId: string, sozinho = false): FaltaDoRecorte[] {
+  const daLoja = s.recorte.lojas.find((l) => l.id === lojaId);
+  const doAviso = (): FaltaDoRecorte | null => {
+    if (sozinho && s.ciencia.titulo !== null && !(s.recorte.avisoFala && s.recorte.avisoDizSozinha)) return s.recorte.avisoFala ? 'aviso_sozinha' : 'aviso';
+    if (!s.ciencia.pronta) return 'ciencia';
+    return s.recorte.avisoFala ? null : 'aviso';
+  };
+  const aviso = doAviso();
+  const casa: FaltaDoRecorte[] = [...(s.ligado ? [] : ['desligada' as const]), ...(aviso ? [aviso] : []), ...(s.impacto.pronto ? [] : ['impacto' as const]), ...(daLoja?.placa ? [] : ['placa' as const])];
+  return casa.length ? casa : [...(s.recorte.chave ? [] : ['sem_chave' as const]), ...(daLoja?.farol ? [] : ['farol' as const])];
+}
+
+// ─── O que nasce sozinho (OL4) ──────────────────────────────────────────────
+
+/** O teto: o que passar continua podendo ser pedido à mão. Os dois números estão escritos no ajuste. */
+export const SOZINHOS_POR_TURNO = 3;
+export const SOZINHOS_POR_DIA = 10;
+
+/** O ajuste vale em cada loja em que está tudo pronto. `falta`: nenhuma está, e é isto que falta na que está mais perto. `fora`: as que ainda não entram. */
+export function ondeValeSozinho(s: CasaDoRecorte): { falta: FaltaDoRecorte[]; fora: string[] } {
+  const L = s.recorte.lojas.map((l) => ({ nome: l.nome, falta: oQueFaltaNaLoja(s, l.id, true) }));
+  if (L.some((l) => !l.falta.length)) return { falta: [], fora: L.filter((l) => l.falta.length).map((l) => l.nome) };
+  return { falta: [...L].sort((a, b) => a.falta.length - b.falta.length)[0]?.falta ?? oQueFaltaNaLoja(s, '', true), fora: [] };
+}
+
+export interface ParaNascer {
+  linhaId: string;
+  sessaoId: string;
+  lojaId: string;
+  em: number;
+  centavos: number | null;
+}
+/** Quais pedir agora, dentro do teto: os de maior valor primeiro. `ja`: os que já nasceram sozinhos, também os que não deram certo. */
+export function quaisSozinhos<T extends ParaNascer>(novos: readonly T[], ja: readonly { sessaoId: string; lojaId: string; deHoje: boolean }[]): T[] {
+  const [noTurno, noDia] = [new Map<string, number>(), new Map<string, number>()];
+  const conta = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
+  for (const r of ja) {
+    conta(noTurno, r.sessaoId);
+    if (r.deHoje) conta(noDia, r.lojaId);
+  }
+  const ordem = [...novos].sort((a, b) => (b.centavos ?? -1) - (a.centavos ?? -1) || a.em - b.em || (a.linhaId < b.linhaId ? -1 : 1));
+  return ordem.filter((n) => {
+    if ((noTurno.get(n.sessaoId) ?? 0) >= SOZINHOS_POR_TURNO || (noDia.get(n.lojaId) ?? 0) >= SOZINHOS_POR_DIA) return false;
+    conta(noTurno, n.sessaoId);
+    conta(noDia, n.lojaId);
+    return true;
+  });
+}
+
+/** O que passa sozinho: o computador da loja, que se desliga logo depois de o caixa fechar, volta no dia seguinte. O resto espera alguém resolver. */
+const PASSA_SOZINHO: readonly string[] = ['ainda_gravando', 'programa_desligado', 'gravador_fora', 'falhou', 'farol_fora', 'limite'] satisfies MotivoDoRecorte[];
+/** O que nasceu sozinho e não veio: tenta de novo de hora em hora, por um dia. */
+export const tentaDeNovo = (r: { situacao: string; motivo: string | null; pedidoEm: number; sozinhoEm: number | null }, agora: number): boolean =>
+  r.situacao === 'sem_recorte' && r.sozinhoEm !== null && PASSA_SOZINHO.includes(r.motivo ?? '') && agora - r.pedidoEm >= HORA && agora - r.sozinhoEm <= 24 * HORA;

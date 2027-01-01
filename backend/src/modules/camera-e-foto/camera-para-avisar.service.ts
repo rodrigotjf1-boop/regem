@@ -7,10 +7,13 @@ import { padraoPorFotoDisponivel } from '../../common/padrao-por-foto';
 import type { AreaQueAvisa, AvisoPeloMister, AvisosDaEmpresa, BotaoDoAviso } from '../../common/pelo-mister';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { semOsDados } from '../compras-prontas/compras-prontas.comum';
+import { lerAjustes } from '../dados-da-loja/os-ajustes';
 import { avisoDoCaixa } from './caixa-na-conversa';
 import { lerCasos } from './caixa.leitura';
 import { casoSemRecorte } from './caixa.service';
 import { ONDE_FICA_O_CAIXA, ONDE_FICAM_AS_FOTOS, ROTA_DAS_FOTOS, ROTA_DO_CAIXA } from './camera.nomes';
+import { aCamera, avisoDaCamera, avisoDasCameras, JA_VI, JUNTAS, prontoDaCamera, SEM_RESPOSTA_DA_CAMERA, VER_AS_CAMERAS } from './cameras-na-conversa';
+import { CamerasDoFarolService, type AsCamerasNaTela, type ParadaDaCamera } from './cameras-do-farol.service';
 import { asSemanas, brs, caiHa, diaDaSemana, faltaNa, minha } from './contas-das-fotos';
 import { DIAS_ACOMPANHANDO, situacaoDoCaso } from './contas-do-caixa';
 import { lerAjuste, linhas, listaPg, RelogioDaPeca, type LojaVista } from './foto.comum';
@@ -22,13 +25,17 @@ import { aPartirDeQuantas } from './quem-recebe-as-fotos';
 // O QUE A CONFERÊNCIA TEM A AVISAR (OL4) — só lê, e não conhece o Mister.
 //
 //  • `foto_certa`: o mesmo ponto faltou em tantas fotos desde a última vez em que a certa foi mandada. `foto_outra`: a última foto não serviu.
-//    `foto_semana`: na segunda, a conta da semana. `caixa_fora_do_comum`: um turno que o presidente ainda não olhou.
-//  • Mandada a certa, chegada a outra foto ou olhado o caso, o aviso some daqui e fecha calado.
+//    `foto_semana`: na segunda, a conta da semana. `caixa_fora_do_comum`: um turno que o presidente ainda não olhou. `camera_sem_imagem`: uma câmera parou,
+//    pelo que o Farol viu, com ou sem a conferência do caixa ligada.
+//  • Mandada a certa, chegada a outra foto, olhado o caso, pedida a manutenção ou de volta a imagem, o aviso some daqui e fecha calado.
+//  • Com o Farol sem responder, ou sem ver a câmera, não se sabe se ela voltou: o aviso aberto fica, e nenhum novo abre.
 //  • Quem tirou a foto e quem estava no caixa não são lidos por nenhuma consulta daqui.
 
 /** O que já passou não vira aviso agora: a loja que liga a peça hoje não recebe o mês inteiro. */
 const DIAS = { certa: 7, outra: 1, caixa: 3 } as const;
 const NOVE_HORAS = '09:00';
+/** O Farol espera até 12 segundos por loja: lidas de poucas em poucas, uma rede grande não segura a volta dos avisos. */
+const LOJAS_JUNTAS = 4;
 
 type DaLoja = LojaVista & { tenantId: string; sozinha: boolean };
 type Loja = LojaNaFoto & { sozinha: boolean };
@@ -47,6 +54,7 @@ export class CameraParaAvisarService implements AreaQueAvisa {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly relogio: RelogioDaPeca,
+    private readonly cameras: CamerasDoFarolService,
   ) {}
 
   async ler(empresas: readonly string[] | null, agora: Date): Promise<{ empresas: AvisosDaEmpresa[]; naoLidas: string[] } | null> {
@@ -61,7 +69,8 @@ export class CameraParaAvisarService implements AreaQueAvisa {
     if (!vistas.length) return [];
     const agora = this.relogio.agora();
     const lojas: Loja[] = naHoraDela(vistas, agora).map((l, i) => ({ ...l, sozinha: vistas[i].sozinha }));
-    return [...(padraoPorFotoDisponivel() ? await this.dasFotos(tenantId, lojas, agora) : []), ...(caixaConferidoDisponivel() ? await this.doCaixa(tenantId, lojas) : [])];
+    const doCaixa = caixaConferidoDisponivel() ? [...(await this.doCaixa(tenantId, lojas)), ...(await this.dasCameras(tenantId, lojas, agora))] : [];
+    return [...(padraoPorFotoDisponivel() ? await this.dasFotos(tenantId, lojas, agora) : []), ...doCaixa];
   }
 
   // ─── As fotos ──────────────────────────────────────────────────────────────
@@ -108,7 +117,20 @@ export class CameraParaAvisarService implements AreaQueAvisa {
     });
   }
 
-  /** As lojas vivas com uma foto certa valendo, ou com um caso do caixa que ninguém explicou. */
+  // ─── As câmeras ────────────────────────────────────────────────────────────
+
+  /** Lidas como o gerente as vê, mesmo quando só o presidente recebe: nada daqui diz qual câmera vê o caixa. */
+  private async dasCameras(tenantId: string, lojas: readonly Loja[], agora: number): Promise<AvisoPeloMister[]> {
+    const soPresidente = !(await lerAjustes(this.db, tenantId)).gerenteCameras;
+    const saida: AvisoPeloMister[] = [];
+    for (let i = 0; i < lojas.length; i += LOJAS_JUNTAS) {
+      const lidas = await Promise.all(lojas.slice(i, i + LOJAS_JUNTAS).map(async (l) => ({ l, ...(await this.cameras.comAsParadas(tenantId, l, false, agora)) })));
+      saida.push(...lidas.flatMap(({ l, tela, paradas }) => dasParadas(l, tela, paradas, soPresidente)));
+    }
+    return saida;
+  }
+
+  /** As lojas vivas com uma foto certa valendo, com um caso do caixa que ninguém explicou, ou ligadas ao Farol. A ligação certa quem confere é a leitura. */
   private async lojas(empresas: readonly string[] | null): Promise<DaLoja[]> {
     const lidas = linhas(
       await this.db.execute(sql`
@@ -116,7 +138,8 @@ export class CameraParaAvisarService implements AreaQueAvisa {
           from unidade u join empresa e on e.id = u.tenant_id and e.deleted_at is null
          where u.deleted_at is null ${empresas ? sql`and u.tenant_id = any(${listaPg(empresas)}::uuid[])` : sql``}
            and (exists (select 1 from foto_certa c where c.tenant_id = u.tenant_id and c.unidade_id = u.id and c.saiu_em is null)
-                or exists (select 1 from caixa_caso k where k.tenant_id = u.tenant_id and k.unidade_id = u.id and k.fechado_em is null and k.sessao_id is not null))
+                or exists (select 1 from caixa_caso k where k.tenant_id = u.tenant_id and k.unidade_id = u.id and k.fechado_em is null and k.sessao_id is not null)
+                ${caixaConferidoDisponivel() ? sql`or exists (select 1 from integracao_token_loja t where t.cliente = 'farol' and t.tenant_id = u.tenant_id and (t.unidade_id is null or t.unidade_id = u.id) and t.revogado_em is null)` : sql``})
          order by u.tenant_id, u.nome, u.id`),
     );
     return lidas.map((l) => ({ tenantId: l.tenantId, id: l.id, nome: String(l.nome ?? ''), fuso: l.fuso ?? null, sozinha: l.sozinha === true }));
@@ -127,6 +150,33 @@ function porEmpresa(lojas: readonly DaLoja[]): Map<string, DaLoja[]> {
   const m = new Map<string, DaLoja[]>();
   for (const l of lojas) m.set(l.tenantId, [...(m.get(l.tenantId) ?? []), l]);
   return m;
+}
+
+/**
+ * Um aviso por câmera parada, com o pedido de manutenção; as que pararam juntas são um aviso só, porque quase nunca é a câmera. A parada que já tem
+ * pedido não avisa. O sufixo do marco separa o aviso de quando só o presidente cuida das câmeras: o que o gerente tinha aberto fecha.
+ */
+function dasParadas(loja: Loja, tela: AsCamerasNaTela, paradas: readonly ParadaDaCamera[], soPresidente: boolean): AvisoPeloMister[] {
+  const so = soPresidente ? ':p' : '';
+  const nomeDaLoja = loja.sozinha ? null : doTexto(loja.nome, 40);
+  const base = { tipo: 'camera_sem_imagem', lojaId: loja.id, semResposta: SEM_RESPOSTA_DA_CAMERA, aQualquerHora: false, fuso: loja.fuso ?? '', ...(soPresidente ? { soPresidente: true as const } : {}) };
+  const jaVi: BotaoDoAviso = { titulo: 'Já vi', responde: JA_VI };
+  const naMesmaHora = new Map<number, ParadaDaCamera[]>();
+  for (const p of paradas) if (p.em !== null) naMesmaHora.set(p.em, [...(naMesmaHora.get(p.em) ?? []), p]);
+  const juntas = [...naMesmaHora].filter(([, l]) => l.length >= JUNTAS);
+  const emGrupo = new Set(juntas.flatMap(([, l]) => l));
+  const aDela = (p: ParadaDaCamera) => tela.cameras.find((c) => c.id === p.cameraId)!;
+  return [
+    ...juntas.filter(([, l]) => !l.some((p) => p.pedida)).map(([em, l]): AvisoPeloMister => ({
+      ...base, marco: `cameras:${loja.id}:${em}${so}`, ...avisoDasCameras(l.map(aDela), nomeDaLoja), podeAbrir: l.filter((p) => p.vista).length >= JUNTAS, botoes: [VER_AS_CAMERAS, jaVi],
+    })),
+    ...paradas.filter((p) => !emGrupo.has(p) && !p.pedida).map((p): AvisoPeloMister => {
+      const [c, marco] = [aDela(p), `camera:${p.pedidoId}${so}`];
+      // Sem ver a câmera, não há pedido a oferecer: este só mantém aberto o que já foi dito.
+      if (!p.vista || !c.manutencao) return { ...base, marco, ...avisoDaCamera(c, nomeDaLoja), podeAbrir: false, botoes: [VER_AS_CAMERAS, jaVi] };
+      return { ...base, marco, ...avisoDaCamera(c, nomeDaLoja), podeAbrir: true, botoes: [{ titulo: 'Pedir a manutenção', faz: { acao: 'camera_manutencao', pronto: prontoDaCamera(loja.id, c, `${aCamera(c.nome)}${nomeDaLoja ? `, ${nomeDaLoja}` : ''}`) } }, jaVi] };
+    }),
+  ];
 }
 
 function daCerta(c: FotoCerta, loja: Loja, dela: readonly FotoLida[], recados: ReadonlyMap<string, number>, temTurno: boolean, aPartirDe: number): AvisoPeloMister | null {

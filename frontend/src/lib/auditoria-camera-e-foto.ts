@@ -17,7 +17,10 @@ const DO_CAIXA: Record<string, string> = {
   ajustes: 'Mudou os ajustes da conferência do caixa',
   ciencia: 'Escolheu o aviso da conferência do caixa à equipe',
   impacto: 'Guardou o relatório de impacto da conferência do caixa',
+  sozinho_ligou: 'Ligou o recorte que é pedido quando o caso nasce',
+  sozinho_desligou: 'Desligou o recorte que é pedido quando o caso nasce',
   recorte_pediu: 'Pediu um recorte do balcão',
+  recorte_pediu_sozinho: 'Pediu o recorte de um caso do caixa que nasceu',
   recorte_abriu: 'Abriu um recorte do balcão',
 };
 const com = (comeco: string, acoes: Record<string, string>) => Object.fromEntries(Object.entries(acoes).map(([acao, texto]) => [`${comeco}${acao}`, texto]));

@@ -114,6 +114,7 @@ function EscolherOAviso({ a, voltarPara, aoFechar, aoGravar, aoErro }: DosDialog
   const [texto, setTexto] = useState(a.aviso.texto);
   const [versao, setVersao] = useState(a.versao);
   const curto = texto.trim().length < LIMITES_DO_CAIXA.avisoNoMinimo;
+  const ateLerem = a.ligado ? 'Todos leem de novo e, até lá, o recorte do balcão não sai.' : 'Leia antes de publicar.';
   const pronto = como === 'texto' ? !curto : !!documentoId;
   /** Outra pessoa mexeu nos ajustes: o que foi escrito aqui fica, com o recado, e o próximo toque já vai com a versão de agora. */
   const erro = (e: ApiError): boolean => {
@@ -143,7 +144,7 @@ function EscolherOAviso({ a, voltarPara, aoFechar, aoGravar, aoErro }: DosDialog
         />
       )}
       {como === 'texto' ? (
-        <Campo id="caixa-aviso" rotulo={a.aviso.titulo} ajuda={curto ? 'O texto está curto. Diga o que muda, o que é olhado e por quanto tempo fica.' : 'Vale para todas as lojas. Leia antes de publicar.'}>
+        <Campo id="caixa-aviso" rotulo={a.aviso.titulo} ajuda={curto ? 'O texto está curto. Diga o que muda, o que é olhado e por quanto tempo fica.' : `Vale para todas as lojas. ${ateLerem}`}>
           <textarea
             id="caixa-aviso"
             rows={12}

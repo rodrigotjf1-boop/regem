@@ -11,7 +11,7 @@ import { CasosDoCaixaService, idDoCaso } from './casos-do-caixa.service';
 import type { TipoDoCaso } from './contas-do-caixa';
 import { FarolRecorteCliente } from './farol-recorte.cliente';
 import { RelogioDaPeca } from './foto.comum';
-import { LigarOCaixaService } from './ligar-o-caixa.service';
+import { AVISO_A_EQUIPE, LigarOCaixaService } from './ligar-o-caixa.service';
 import { OFarol } from './o-farol.teste-spec';
 import { RecortesRotina } from './recortes.rotina';
 import { RecortesService } from './recortes.service';
@@ -62,6 +62,8 @@ export class OCaixa {
   readonly farol = new OFarol(() => this.relogio.agora());
   porta!: CaixaController;
   cameras!: CamerasDoFarolController;
+  /** O que a conversa e os avisos leem das câmeras: o mesmo serviço da tela. */
+  doFarol!: CamerasDoFarolService;
   recortes!: RecortesService;
   doRecorte!: RecortesRotina;
   rotina!: CaixaRotina;
@@ -80,7 +82,8 @@ export class OCaixa {
     cliente.rede = this.farol.rede;
     this.recortes = new RecortesService(db, this.relogio, ligar, auditoria, cliente);
     this.doRecorte = new RecortesRotina(this.recortes);
-    this.cameras = new CamerasDoFarolController(new CamerasDoFarolService(db, this.relogio, cliente));
+    this.doFarol = new CamerasDoFarolService(db, this.relogio, cliente);
+    this.cameras = new CamerasDoFarolController(this.doFarol);
     this.porta = new CaixaController(new CaixaService(db, this.relogio, ligar, auditoria, this.recortes), ligar, this.recortes);
   }
   /** Cada teste começa às 10:00 de segunda, 12/07/2027, com a rotina que ainda não olhou nada. */
@@ -127,13 +130,13 @@ export class OCaixa {
   osRecortes = (t = this.banco.T): Promise<any[]> =>
     this.banco.q(
       `select id::text as id, caso_id::text as caso, linha_id::text as linha, situacao, motivo, tentativa, farol_id::text as farol, no_farol, camera, canal, relogio_s, mime, bytes, largura, altura, conteudo,
-              no_maximo::text as no_maximo, aberto_por::text as abriu from caixa_recorte where tenant_id = $1 order by em, id`,
+              no_maximo::text as no_maximo, aberto_por::text as abriu, sozinho_em is not null as sozinho from caixa_recorte where tenant_id = $1 order by em, id`,
       [t],
     );
   /** A loja que o presidente ligou ao Farol; sem loja, a empresa inteira. */
   ligadaAoFarol = (loja: LojaDoTeste | null, o: Record<string, unknown> = {}, t = this.banco.T): Promise<string> =>
     this.banco.novo('integracao_token_loja', {
-      id: randomUUID(), tenant_id: t, unidade_id: loja?.id ?? null, cliente: 'farol', prefixo: 'rgm_it_teste', token_hash: `hash-${randomUUID()}`, escopos: ['cameras.teste'], autorizado_por: randomUUID(),
+      id: randomUUID(), tenant_id: t, unidade_id: loja?.id ?? null, cliente: 'farol', prefixo: 'rgm_it_teste', token_hash: `hash-${randomUUID()}`, escopos: ['producao.ler'], autorizado_por: randomUUID(),
       autorizado_por_nome: 'Presidente do teste', autorizado_via: 'autorizacao_loja', ...o,
     });
   placa = (loja: LojaDoTeste, lugar = 'caixa', t = this.banco.T): Promise<string> =>
@@ -153,6 +156,14 @@ export class OCaixa {
     await this.ligada({ ciencia_documento_id: await this.avisoDaCamera(q, undefined, t) }, t);
     await this.placa(loja, 'caixa', t);
     await this.ligadaAoFarol(loja, {}, t);
+  }
+
+  /** Tudo em ordem, com o aviso que conta disto, e "Pedir o recorte quando o caso nasce" ligado (desde o dia 1º, ou desde quando a prova disser). */
+  async nasceComOCaso(q: QuemMexe, loja: LojaDoTeste, o: { desde?: string; texto?: string } = {}, t = this.banco.T): Promise<void> {
+    await this.ligada({ ciencia_documento_id: await this.avisoDaCamera(q, o.texto ?? AVISO_A_EQUIPE.texto, t) }, t);
+    await this.placa(loja, 'caixa', t);
+    await this.ligadaAoFarol(loja, {}, t);
+    await this.banco.q('insert into caixa_recorte_ajuste (tenant_id, pede_sozinho, pede_sozinho_em) values ($1, true, $2)', [t, o.desde ?? naLoja('2027-07-01', '00:00')]);
   }
 
   /** A conferência já ligada, com as duas partes prontas, desde o dia 1º. */
