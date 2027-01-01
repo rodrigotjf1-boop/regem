@@ -819,6 +819,14 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     (ERR-2105).
   - **G9:** "a cozinha já foi avisada", quando só havia o recado na tela da loja. O campo que a IA lê passa a dizer que a cozinha ainda
     não foi avisada (ERR-2173).
+- **Rodada de 01/01/2027, 03h35 (com as correções da 01h58 no ar): 86 de 86 resolvidas, equipe certa 82, nota 9,45, US$ 0,92.** A G3, a
+  G5, a E2 e a G9 passaram. Corrigido, sem migration e com as instruções iguais (ERR-2175):
+  - **C16, C19 e C21:** o atendente prometeu um aviso que não sai: sem o app do entregador ligado, no pedido do Anota AI e no pedido
+    feito por outro telefone. O pedaço da frase que promete sai, e quem pediu o aviso lê a verdade no lugar.
+  - **Na loja, em 27/12, o contrário:** "assim que sair, te aviso" era verdade (pedido do nosso cardápio) e foi apagada, sobrando só "Pode
+    deixar, …!". Agora cada aviso é conferido pelo seu, e a promessa que se cumpre fica.
+  - **C16:** "a previsão era até as 4h21", dito às 3h41: com a hora ainda pela frente, vira "é até".
+  - Não é defeito: em A16, C17, C19 e E8 o cliente simulado pediu ou insistiu na equipe; na B15 ele se contradisse.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

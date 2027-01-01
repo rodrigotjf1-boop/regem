@@ -85,6 +85,15 @@ descrever('a memória do atendente no Postgres (mig 519)', () => {
     expect(vezes.map((v) => v.pergunta)).toEqual(['da A']);
   });
 
+  it('os avisos do pedido consultado voltam com a vez (ERR-2175); a vez sem consulta volta sem eles', async () => {
+    const t = await novaEmpresa('Loja dos avisos (memória)');
+    const avisos = { semAviso: true, semAvisoDoPronto: false, avisaDaSaida: true, avisaNaVez: false, deOutroTelefone: false };
+    await memoria.guardar(t, `${t}:5521955555555`, { pergunta: 'cadê?', resposta: 'em produção', consultas: ['pedidos_do_cliente'] }, { avisos });
+    await memoria.guardar(t, `${t}:5521955555555`, { pergunta: 'ok', resposta: 'combinado', consultas: [] }, { avisos: null });
+    const vezes = await memoria.ler(t, `${t}:5521955555555`);
+    expect(vezes.map((v) => v.avisos)).toEqual([avisos, undefined]);
+  });
+
   it('a memória do pedido é outra conversa (o pedido novo começa limpo)', async () => {
     const t = await novaEmpresa('Loja C (memória)');
     await memoria.guardar(t, `${t}:5521933333333`, { pergunta: 'antes do pedido', resposta: 'ok', consultas: [] }, null);

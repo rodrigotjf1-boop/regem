@@ -391,6 +391,8 @@ export interface VezDaConversa {
   em?: Date;
   /** O papo fora do assunto (`fora-do-assunto.ts`): a vez marcada fora do assunto ou a da despedida. A calada não volta na leitura. */
   assunto?: MarcaDoAssunto;
+  /** O que o pedido consultado naquela vez avisa por aqui (`avisosDaConversa`). */
+  avisos?: AvisosDoPedido;
 }
 
 /** Quanto tempo depois da resposta com menu o número sozinho ainda é a escolha dele (o aviso automático vem depois). */
@@ -1085,33 +1087,202 @@ export function tirarOConviteRepetido(texto: string, anteriores: string[]): stri
  * resposta fica como veio.
  * ERR-2055 (a noite de 26/12/2026): o mesmo com o aviso de PRONTO (ou de "saiu") no pedido feito em outro aplicativo — o Regem não manda
  * nada por aqui (`acompanhar.avisaAqui` = false, `semAvisoDoPronto`).
+ *
+ * ERR-2175 (a leitura de 01/01/2027, 03h48): a função errava dos dois lados. Apagava a promessa VERDADEIRA — no pedido do nosso cardápio o
+ * "saiu para entrega" sai sozinho (`avisaAqui` = true), e "assim que sair, te aviso" ia embora só porque o aviso de CHEGADA não é
+ * garantido — e deixava passar a falsa escrita de outro jeito ("quando ele estiver vindo até você, chega um aviso aqui"). Agora:
+ * - cada aviso é conferido pelo seu: o da chegada (`semAviso`), o da saída (`mais.avisaDaSaida`), o da vez na rota (`mais.avisaNaVez`);
+ * - o pedido feito por OUTRO telefone (`mais.deOutroTelefone`) não avisa nada por aqui: os avisos vão para o telefone que pediu;
+ * - sai só o pedaço da frase que promete, com o "quando…" dele; o resto da frase fica;
+ * - quem PEDIU o aviso (`mais.pediu`), ou receberia uma resposta vazia, lê a verdade no lugar dela, uma vez.
  */
-const PROMETE_AVISO =
-  /(?<!\p{L})(?:(?:eu|te|lhe)\s+aviso|(?:te|lhe)\s+avisamos|aviso\s+(?:por\s+aqui|aqui|voc[eê]|a\s+senhora|o\s+senhor|assim\s+que|quando)|avisarei|vou\s+(?:te\s+|lhe\s+)?avisar|(?:te\s+)?mando\s+(?:um\s+)?aviso|manda(?:mos)?\s+(?:as\s+)?atualiza[cç][oõ]es|receb(?:e|er[aá]?)\s+(?:um\s+|o\s+)?aviso)(?!\p{L})/iu;
-const DA_CHEGADA = /(?<!\p{L})(?:cheg\p{L}*|perto|sa(?:ir|indo|iu)|a\s+caminho|em\s+rota|na\s+(?:porta|portaria))(?!\p{L})/iu;
-const DO_PRONTO = /(?<!\p{L})(?:pront[oa]s?|atualiza[cç][oõ]es|novidades?|sa(?:ir|indo|iu))(?!\p{L})/iu;
+const PROMETE_AVISO = new RegExp(
+  '(?<!\\p{L})(?:' +
+    [
+      '(?:eu|te|lhe)\\s+aviso',
+      '(?:te|lhe)\\s+avisamos',
+      'avisamos\\s+(?:por\\s+aqui|aqui|voc[eê]|na\\s+conversa|quando|assim\\s+que)',
+      'aviso\\s+(?:por\\s+aqui|aqui|voc[eê]|a\\s+senhora|o\\s+senhor|assim\\s+que|quando)',
+      'avisarei',
+      '(?:vou|vamos|consigo|posso)\\s+(?:conseguir\\s+)?(?:te\\s+|lhe\\s+)?avisar',
+      '(?:te\\s+)?mando\\s+(?:uma?\\s+)?(?:aviso|mensagem)',
+      'manda(?:mos)?\\s+(?:as\\s+)?atualiza[cç][oõ]es',
+      'receb(?:e|er[aá]?)\\s+(?:uma?\\s+|o\\s+|as?\\s+)?(?:aviso|atualiza[cç](?:ão|ao|[oõ]es))',
+      '(?:chega|chegar[aá]|vai\\s+chegar|vem|aparece|sai)\\s+(?:um|o|outro)\\s+aviso',
+      '(?:um|o|outro)\\s+aviso\\s+(?:chega|chegar[aá]|vai\\s+chegar|vem|aparece|sai)',
+      'voc[eê]\\s+(?:é|ser[aá]|vai\\s+ser)\\s+avisad[oa]',
+    ].join('|') +
+    ')(?!\\p{L})',
+  'iu',
+);
+/** "chega um aviso", "o aviso chega": quem chega é o aviso, não o entregador. */
+const O_AVISO_CHEGA =
+  /(?<!\p{L})(?:(?:chega|chegar[aá]|vai\s+chegar|vem|sai)\s+(?:um|o|outro)\s+aviso|aviso\s+(?:chega|chegar[aá]|vai\s+chegar|vem|sai))(?!\p{L})/giu;
+const DA_CHEGADA = /(?<!\p{L})(?:cheg\p{L}*|perto|na\s+(?:porta|portaria))(?!\p{L})/iu;
+const DA_SAIDA = /(?<!\p{L})(?:sa(?:ir|indo|iu)|a\s+caminho|em\s+rota|vindo)(?!\p{L})/iu;
+const DO_PRONTO = /(?<!\p{L})(?:pront[oa]s?|atualiza[cç](?:ão|ao|[oõ]es)|novidades?)(?!\p{L})/iu;
 const NEGA = /(?<!\p{L})(?:n[aã]o|nem|sem)(?!\p{L})/iu;
-export function tirarAPromessaDeAviso(texto: string, semAviso: boolean, semAvisoDoPronto = false): string {
-  const t = String(texto ?? '');
-  if (!(semAviso || semAvisoDoPronto) || !PROMETE_AVISO.test(t)) return t;
-  const doAssunto = (f: string) => (semAviso && DA_CHEGADA.test(f)) || (semAvisoDoPronto && (DO_PRONTO.test(f) || DA_CHEGADA.test(f)));
-  const promete = (f: string) => PROMETE_AVISO.test(f) && doAssunto(f) && !NEGA.test(f);
-  const linhas = t.split('\n').map((linha) => {
-    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
-    return frasesDaLinha(linha)
-      .filter((f) => !promete(f))
-      .join(' ');
+/** O "quando…" da promessa, até o fim do pedaço; e os pedaços da frase (a vírgula do preço não separa). */
+const A_CONDICAO = /(?:^|\s+)(?:(?:e|mas)\s+)?(?:quando|assim\s+que|logo\s+que|na\s+hora\s+(?:em\s+)?que|depois\s+que)\s[^]*$/iu;
+const SE_NO_COMECO = /^\s*(?:(?:e|mas)\s+)?se\s/iu;
+const PEDACOS_DA_FRASE =
+  /(\s*,(?!\d)\s*|\s*;\s*|:\s+|\s+[—–]\s+|\s+(?:e|mas)\s+(?=(?:eu\s+|a\s+gente\s+)?(?:(?:te|lhe)\s+avis|(?:vou|consigo)\s+(?:conseguir\s+)?(?:te\s+|lhe\s+)?avisar|avisarei|voc[eê]\s+(?:vai\s+)?receb|chega\s+(?:um|o)\s+aviso|pode\s|d[aá]\s+(?:para|pra)\s|tamb[eé]m\s|o\s+link\s)))/iu;
+/** A abertura que confirma o pedido do cliente ("Pode deixar, Jô!"): antes da verdade, ela vira só o nome. */
+const ABERTURA_QUE_CONFIRMA = '(?:[Pp]ode\\s+deixar|[Cc]laro|[Cc]om\\s+certeza|[Aa]notado|[Cc]ombinado|[Cc]erto|[Bb]eleza|[Pp]erfeito|[Ff]echado|[Oo]k)';
+const SO_A_ABERTURA = new RegExp(`^${ABERTURA_QUE_CONFIRMA}(?!\\p{L})`, 'u');
+const ONDE_ESTAVA = '\u0000';
+const ABERTURA_E_A_VERDADE = new RegExp(
+  `(?<=^|\\n|[.!?…]\\s)${ABERTURA_QUE_CONFIRMA}(?:,?\\s+sim)?(?:,\\s+(\\p{Lu}\\p{L}+(?:\\s+\\p{Lu}\\p{L}+)?))?\\s*[.!…]*(?:\\s*\\p{Extended_Pictographic}\\u{FE0F}?)*\\s*${ONDE_ESTAVA}`,
+  'u',
+);
+const JA_NEGA_O_AVISO = /(?<!\p{L})(?:n[aã]o|nem|sem)(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})avis/iu;
+export const SEM_AVISO_DE_CHEGADA = 'Não consigo garantir um aviso quando ele estiver chegando.';
+/** "Garantir", e não "mandar": no chat do iFood e da 99 a ponte pode avisar o "saiu", e o acompanhar não sabe disso. */
+export const SEM_AVISO_NENHUM = 'Não consigo garantir esse aviso por aqui.';
+export const SEM_AVISO_DE_OUTRO_TELEFONE = 'Por aqui eu não consigo avisar sobre esse pedido: ele foi feito por outro telefone.';
+
+/** O cliente pediu para ser avisado nesta mensagem? ("me avisa quando sair", "me chama quando ele chegar") */
+export const pediuUmAviso = (fala: string): boolean =>
+  /(?<!\p{L})(?:avis(?:a|e|ar|am|em)|me\s+(?:fal[ae]|diz|diga|cham[ae]|mand[ae])[^.!?\n]{0,40}\s(?:quando|assim\s+que|na\s+hora))(?!\p{L})/iu.test(String(fala ?? ''));
+
+const palavras = (s: string): number => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+
+/** A frase sem o pedaço que promete o aviso que não sai; a mesma frase quando não há; "" quando não sobra o que dizer. */
+function semOPedacoQuePromete(frase: string, naoSai: (trecho: string) => boolean): string {
+  const partes = frase.split(PEDACOS_DA_FRASE);
+  const pedacos = partes.filter((_, i) => i % 2 === 0);
+  const separadores = partes.filter((_, i) => i % 2 === 1);
+  const fica: Array<string | null> = [...pedacos];
+  pedacos.forEach((p, i) => {
+    if (!PROMETE_AVISO.test(p)) return;
+    let de = i;
+    let ate = i;
+    let antesDaCondicao = '';
+    let trecho = p;
+    if (!A_CONDICAO.test(p) && !/\sse\s/iu.test(p)) {
+      for (let j = i - 1; j >= Math.max(0, i - 2) && de === i; j--) {
+        const onde = SE_NO_COMECO.test(pedacos[j]) ? 0 : (A_CONDICAO.exec(pedacos[j])?.index ?? -1);
+        if (onde < 0) continue;
+        trecho = [pedacos[j].slice(onde), ...pedacos.slice(j + 1, i + 1)].join(' ');
+        // "Quando ele estiver vindo, o acompanhamento mostra onde ele está, e você recebe um aviso": só a promessa sai.
+        if (palavras(pedacos.slice(j + 1, i).join(' ')) >= 4) break;
+        de = j;
+        antesDaCondicao = pedacos[j].slice(0, onde).trim();
+      }
+      if (de === i && A_CONDICAO.exec(pedacos[i + 1] ?? '')?.index === 0) {
+        ate = i + 1;
+        trecho = `${p} ${pedacos[ate]}`;
+      }
+    }
+    // Sem o "quando…", o assunto é o da frase ("O pedido está a caminho, te aviso por aqui") — e só a promessa sai.
+    const semCondicao = trecho === p && !A_CONDICAO.test(p) && !/\sse\s/iu.test(p);
+    if (NEGA.test(trecho) || !(naoSai(trecho) || (semCondicao && naoSai(frase)))) return;
+    for (let k = de; k <= ate; k++) fica[k] = null;
+    if (antesDaCondicao) fica[de] = antesDaCondicao;
   });
-  const limpo = linhas
-    .join('\n')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  const comPalavra = limpo
+  if (fica.every((p, i) => p === pedacos[i])) return frase;
+  let resto = '';
+  fica.forEach((p, i) => {
+    if (p !== null) resto += resto ? separadores[i - 1] + p : p;
+  });
+  resto = resto
+    .trim()
+    .replace(/^(?:e|mas|por[eé]m|ent[aã]o)[\s,]+/iu, '')
+    .replace(/[\s,;:—–]+$/u, '');
+  if (palavras(resto) < 3 && !SO_A_ABERTURA.test(resto)) return '';
+  const inteira = resto.replace(/^\p{Ll}/u, (l) => l.toLocaleUpperCase('pt-BR'));
+  return /[.!?…][^\p{L}\p{N}]*$/u.test(inteira) ? inteira : `${inteira}${/![^\p{L}\p{N}]*$/u.test(frase) ? '!' : '.'}`;
+}
+
+export function tirarAPromessaDeAviso(
+  texto: string,
+  semAviso: boolean,
+  semAvisoDoPronto = false,
+  mais: { avisaDaSaida?: boolean; avisaNaVez?: boolean; deOutroTelefone?: boolean; pediu?: boolean } = {},
+): string {
+  const t = String(texto ?? '');
+  const nenhumAviso = semAvisoDoPronto || !!mais.deOutroTelefone;
+  if (!(semAviso || nenhumAviso) || !PROMETE_AVISO.test(t)) return t;
+  const naoSai = (trecho: string) => {
+    const s = trecho.replace(O_AVISO_CHEGA, ' ');
+    if (nenhumAviso) return DO_PRONTO.test(s) || DA_CHEGADA.test(s) || DA_SAIDA.test(s);
+    return DA_CHEGADA.test(s) || (DA_SAIDA.test(s) && !mais.avisaDaSaida && !mais.avisaNaVez);
+  };
+  let tirou = false;
+  const limpo = t
+    .split('\n')
+    .map((linha) => {
+      if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+      const frases: string[] = [];
+      for (const f of frasesDaLinha(linha)) {
+        const resto = semOPedacoQuePromete(f, naoSai);
+        if (resto) frases.push(resto);
+        if (resto !== f && !tirou) {
+          tirou = true;
+          frases.push(ONDE_ESTAVA);
+        }
+      }
+      return frases.join(' ');
+    })
+    .join('\n');
+  if (!tirou) return t;
+  const arrumado = (s: string) =>
+    s
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  const semAPromessa = arrumado(limpo.replace(ONDE_ESTAVA, ''));
+  const comPalavra = semAPromessa
     .split('\n')
     .filter((l) => !OPC.test(l) && !REA.test(l))
     .join(' ');
-  return /[\p{L}\p{N}]/u.test(comPalavra) ? limpo : t;
+  const sobrou = /[\p{L}\p{N}]/u.test(comPalavra);
+  if (sobrou && (!mais.pediu || JA_NEGA_O_AVISO.test(semAPromessa))) return semAPromessa;
+  const verdade = mais.deOutroTelefone ? SEM_AVISO_DE_OUTRO_TELEFONE : semAvisoDoPronto ? SEM_AVISO_NENHUM : SEM_AVISO_DE_CHEGADA;
+  const comONome = limpo.replace(ABERTURA_E_A_VERDADE, (_tudo, nome?: string) => (nome ? `${nome}, ${verdade[0].toLocaleLowerCase('pt-BR')}${verdade.slice(1)}` : verdade));
+  return arrumado(comONome.replace(ONDE_ESTAVA, verdade));
+}
+
+/** O que o pedido consultado avisa por aqui: vai à trilha da vez, para a resposta seguinte não prometer o que a consulta já disse que não há. */
+export interface AvisosDoPedido {
+  semAviso: boolean;
+  semAvisoDoPronto: boolean;
+  avisaDaSaida: boolean;
+  avisaNaVez: boolean;
+  deOutroTelefone: boolean;
+}
+export function avisosDoAcompanhar(a: any): AvisosDoPedido {
+  return {
+    semAviso: a?.avisoDeChegada?.situacao === 'semAviso',
+    semAvisoDoPronto: a?.avisaAqui === false,
+    avisaDaSaida: a?.avisaAqui === true,
+    avisaNaVez: a?.avisaNaVez === true,
+    deOutroTelefone: false,
+  };
+}
+export const AVISOS_DE_OUTRO_TELEFONE: AvisosDoPedido = { semAviso: false, semAvisoDoPronto: false, avisaDaSaida: false, avisaNaVez: false, deOutroTelefone: true };
+/** O que veio do banco (jsonb): só um objeto com as marcas; o resto não vale. */
+export function lerAvisos(v: unknown): AvisosDoPedido | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  return {
+    semAviso: o.semAviso === true,
+    semAvisoDoPronto: o.semAvisoDoPronto === true,
+    avisaDaSaida: o.avisaDaSaida === true,
+    avisaNaVez: o.avisaNaVez === true,
+    deOutroTelefone: o.deOutroTelefone === true,
+  };
+}
+/** Os avisos lidos na última consulta desta conversa (até 1 hora). O pedido registrado depois dela é outro: não valem mais. */
+export const AVISOS_VALEM_MIN = 60;
+export function avisosDaConversa(vezes: VezDaConversa[], agora: Date = new Date()): AvisosDoPedido | null {
+  for (let i = vezes.length - 1; i >= 0; i--) {
+    const v = vezes[i];
+    if (!v.em || agora.getTime() - v.em.getTime() > AVISOS_VALEM_MIN * 60_000 || v.consultas.includes('registrar_pedido')) return null;
+    if (v.avisos) return v.avisos;
+  }
+  return null;
 }
 
 /**
@@ -1170,6 +1341,10 @@ const SE_PASSAR_DA_HORA = /(?<!\p{L})(s)e\s+(?:(?:o\s+pedido|ele|ela)\s+)?passar
 const SE_ATE_LA = /(?<!\p{L})(s)e\s+at[eé]\s+l[aá]\s+[^,.!?\n]{1,60}(?=,)/giu;
 const HORA_ESCRITA = /(?<!\d)(\d{1,2})[h:](\d{2})(?!\d)/giu;
 const JA_DIZ_QUE_PASSOU = /(?<!\p{L})(?:era|j[aá]\s+(?:\p{L}+\s+)?pass\p{L}+|passou|passaram|venceu)(?!\p{L})/iu;
+/** "A previsão era até as 4h21", dito às 3h41: a hora ainda vale, e o "era" faz o cliente achar que o pedido atrasou. */
+const ERA_COM_HORA_PELA_FRENTE =
+  /(previs[aã]o(?:\s+d[aeo]\s+\p{L}+(?:\s+pronto)?)?(?:,?\s+que)?\s+)era(?=\s+(?:de\s+)?(?:(?:at[eé]|para|pra|por\s+volta\s+d[ae]s?)\s+)?(?:as\s+|às\s+|a\s+)?(\d{1,2})[h:](\d{2})(?!\d))/iu;
+const A_HORA_MUDOU = /(?<!\p{L})(?:pass(?:ou|aram|ado)|venceu|agora|nov[ao]|mudou|antes|atras\p{L}*)(?!\p{L})/iu;
 const DE_OUTRO_DIA = /(?<!\p{L})(?:amanh[aã]|ontem|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?!\p{L})|\d{1,2}\/\d{1,2}/iu;
 export function dizerQueAPrevisaoPassou(texto: string, agora: string): string {
   const t = String(texto ?? '');
@@ -1182,10 +1357,17 @@ export function dizerQueAPrevisaoPassou(texto: string, agora: string): string {
     const passou = (agoraMin - (Number(h) * 60 + Number(m)) + 1440) % 1440;
     return passou >= 1 && passou <= PREVISAO_VENCIDA_ATE_MIN;
   };
+  const aindaVale = (h: string, m: string) => {
+    if (Number(h) > 23 || Number(m) > 59) return false;
+    const falta = (Number(h) * 60 + Number(m) - agoraMin + 1440) % 1440;
+    return falta >= 1 && falta <= PREVISAO_VENCIDA_ATE_MIN;
+  };
   const horas = [...t.matchAll(HORA_ESCRITA)];
   const semHoraPelaFrente = horas.length > 0 && horas.every((h) => venceu(h[1], h[2])) && !DE_OUTRO_DIA.test(t);
   const daFrase = (frase: string) => {
     if (DE_OUTRO_DIA.test(frase)) return frase;
+    if ([...frase.matchAll(HORA_ESCRITA)].length === 1 && !A_HORA_MUDOU.test(frase))
+      frase = frase.replace(ERA_COM_HORA_PELA_FRENTE, (tudo, antes: string, h: string, m: string) => (aindaVale(h, m) ? `${antes}é` : tudo));
     const f = semHoraPelaFrente ? frase.replace(SE_ATE_LA, (_tudo, s: string) => `${s}e demorar mais`) : frase;
     const semOSe = f.replace(SE_PASSAR_DA_HORA, (tudo, s: string, h: string, m: string) => (venceu(h, m) ? `${s}e demorar mais` : tudo));
     if (JA_DIZ_QUE_PASSOU.test(f)) return semOSe;

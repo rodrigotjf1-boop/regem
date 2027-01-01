@@ -73,6 +73,9 @@ export const referenciaDoPedido = (p: { displayId?: unknown; numero?: unknown },
   return `Nº ${ref.replace(/^#/, '')}`;
 };
 
+/** Os avisos do pedido vão para o telefone que pediu: por esta conversa o cliente não recebe nenhum (ERR-2175). */
+export const NAO_PROMETA_AVISO = 'Não prometa nem ofereça avisar quando ele ficar pronto, sair ou chegar: os avisos desse pedido vão para o telefone que pediu.';
+
 /** Como a IA responde, em cada desfecho da busca pelo número (V131: o motivo exato e "sem acrescentar outro"). */
 export function comoResponderPeloNumero(
   desfecho: 'deste_telefone' | 'codigo_de_entrega' | 'outro_telefone' | 'numero_invalido',
@@ -91,7 +94,7 @@ export function comoResponderPeloNumero(
     case 'outro_telefone':
       return (
         `O pedido ${ref} foi feito por outro telefone e o que o cliente disse confere: diga só a situação dele, pelo statusTexto, sem acrescentar outra coisa. ` +
-        'Não mande link, itens, endereço, valores nem o entregador desse pedido. Mudar ou cancelar esse pedido é com a equipe: se o cliente pedir, chame a equipe com o número do pedido.'
+        `Não mande link, itens, endereço, valores nem o entregador desse pedido. ${NAO_PROMETA_AVISO} Mudar ou cancelar esse pedido é com a equipe: se o cliente pedir, chame a equipe com o número do pedido.`
       );
     default:
       return 'Não entendi o número do pedido. Peça o número que veio no resumo do pedido ou na página do pedido.';

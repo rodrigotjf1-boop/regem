@@ -1,4 +1,5 @@
 import {
+  type VezDaConversa,
   AUDIO_SEM_ENTENDER,
   agoraEmBrasilia,
   anunciaLinkDoCardapioSemEndereco,
@@ -61,6 +62,13 @@ import {
   tirarOTropecoDesfeito,
   tirarOJaRespondi,
   ehFalaDeBastidor,
+  SEM_AVISO_DE_CHEGADA,
+  SEM_AVISO_DE_OUTRO_TELEFONE,
+  SEM_AVISO_NENHUM,
+  avisosDaConversa,
+  avisosDoAcompanhar,
+  lerAvisos,
+  pediuUmAviso,
   tirarAPromessaDeAviso,
   tirarASaudacaoRepetida,
   trocarAProcuraPeloNome,
@@ -1694,7 +1702,8 @@ describe('a 22ª rodada (.f79): a promessa de aviso sem aviso e o "não prometa"
     expect(tirarAPromessaDeAviso(nega, true)).toBe(nega);
     const outro = 'Se passar das 00h36, me avise aqui. Também não há aviso automático de chegada para este pedido.';
     expect(tirarAPromessaDeAviso(outro, true)).toBe(outro);
-    expect(tirarAPromessaDeAviso('Te aviso quando ele chegar!', true)).toBe('Te aviso quando ele chegar!');
+    // A resposta que era só a promessa: desde o ERR-2175, a verdade no lugar dela (antes, a promessa falsa saía como veio).
+    expect(tirarAPromessaDeAviso('Te aviso quando ele chegar!', true)).toBe(SEM_AVISO_DE_CHEGADA);
     const opcoes = 'Saiu às 23h03. Eu aviso quando ele chegar.\nOPCOES: Acompanhar pedido';
     expect(tirarAPromessaDeAviso(opcoes, true)).toBe('Saiu às 23h03.\nOPCOES: Acompanhar pedido');
   });
@@ -2185,5 +2194,112 @@ describe('a rodada das 19h37 de 31/12/2026: o raciocínio que foi ao cliente', (
     expect(vai).toContain('A loja responde por aqui em até 15 dias, contados de hoje.');
     expect(vai).not.toMatch(/sem ter a informação|uma correção/i);
     for (const t of ['Eu tinha dito que o prazo era de 15 dias, e continua valendo.', 'Não dá para prometer o prazo sem ter a confirmação da loja.']) expect(doServico(t)).toBe(t);
+  });
+});
+
+// A leitura de 01/01/2027, 03h48 (ERR-2175): C16, C19, C21 e C25 da rodada, e dois pedidos do nosso cardápio na loja. Nomes inventados.
+describe('ERR-2175: a promessa de aviso — a falsa sai, a verdadeira fica, e quem pediu lê a verdade', () => {
+  const doCardapio = { avisaDaSaida: true };
+
+  it('a promessa VERDADEIRA fica: o pedido do nosso cardápio avisa quando sai, mesmo sem o aviso de chegada', () => {
+    for (const t of [
+      'Pode deixar, Jô! Assim que o pedido sair para entrega, te aviso por aqui.',
+      'Pode deixar, Jô! Te aviso quando ele estiver a caminho.',
+      'Está em produção. Quando sair, você recebe o aviso aqui.',
+    ])
+      expect(tirarAPromessaDeAviso(t, true, false, { ...doCardapio, pediu: true })).toBe(t);
+    // …e a da chegada, na mesma resposta, sai sozinha.
+    expect(tirarAPromessaDeAviso('Quando sair, te aviso, e quando estiver chegando, te aviso também.', true, false, doCardapio)).toBe('Quando sair, te aviso.');
+    // O entregador com outras entregas antes: o aviso "a caminho da sua casa" sai; o "chegando", não.
+    expect(tirarAPromessaDeAviso('Quando ele estiver a caminho, você recebe um aviso.', true, false, { avisaNaVez: true })).toBe('Quando ele estiver a caminho, você recebe um aviso.');
+    expect(tirarAPromessaDeAviso('Saiu às 20h10. Quando ele estiver chegando, você recebe um aviso.', true, false, { avisaNaVez: true })).toBe('Saiu às 20h10.');
+  });
+
+  it('a falsa escrita de outro jeito sai, e o resto da frase fica', () => {
+    const casos: Array<[string, string]> = [
+      ['Não tenho uma hora exata ainda, mas quando ele estiver vindo até você, chega um aviso aqui na conversa.', 'Não tenho uma hora exata ainda.'],
+      ['O pedido está a caminho, te aviso por aqui.', 'O pedido está a caminho.'],
+      ['O pedido está em produção e quando sair, te aviso!', 'O pedido está em produção!'],
+      ['Quando ele chegar, o aviso chega aqui, e dá para ver pelo link.', 'Dá para ver pelo link.'],
+      ['São R$ 36,90 no total, e te aviso quando ele estiver perto.', 'São R$ 36,90 no total.'],
+      // Como saíram na loja (22 a 31/12/2026).
+      ['Quando ele estiver vindo até você, chega um aviso aqui na conversa, e o link de acompanhamento mostra onde ele está.', 'O link de acompanhamento mostra onde ele está.'],
+      ['Quando ele estiver vindo para cá, o acompanhamento passa a mostrar onde ele está, e você recebe um aviso aqui.', 'Quando ele estiver vindo para cá, o acompanhamento passa a mostrar onde ele está.'],
+      ['Quando ele sair, você recebe o aviso aqui e pode acompanhar pelo link.', 'Pode acompanhar pelo link.'],
+      ['Acompanhe: te aviso quando chegar. O link é https://app.dmsregem.com/r/t1', 'O link é https://app.dmsregem.com/r/t1'],
+    ];
+    for (const [t, esperado] of casos) expect([t, tirarAPromessaDeAviso(t, true)]).toEqual([t, esperado]);
+    for (const f of ['Assim que ele sair, vou conseguir te avisar pelo acompanhamento.', 'Assim que eu tiver uma atualização, eu te aviso por aqui.', 'Quando ficar pronto, você será avisado.', 'Te mando uma mensagem quando ele sair!', 'Assim que ele sair para a entrega, você recebe a atualização.', 'Sim, o aviso chega aqui na conversa assim que o pedido ficar pronto para retirada.'])
+      expect([f, tirarAPromessaDeAviso(`Está em produção. ${f}`, false, true)]).toEqual([f, 'Está em produção.']);
+  });
+
+  it('fica como veio: outro assunto, quem nega e o "chega" que é do aviso', () => {
+    for (const t of [
+      'Se passar do horário previsto, o aviso chega aqui sozinho.',
+      'O pedido já saiu. Assim que a equipe confirmar, você recebe o aviso aqui.',
+      'Não vou conseguir te avisar quando ele chegar, mas dá para acompanhar pelo link.',
+      'Quando o Pix cair, você recebe um aviso aqui.',
+      'Se houver atraso, eu te aviso aqui na conversa.',
+      'O troco já foi pedido à loja, e assim que ela confirmar você recebe o aviso aqui.',
+      'Quando quiser pedir, é só me avisar que eu te ajudo.',
+      'Só um aviso: a entrega está fechada agora e abre às 19:00.',
+      'Beto, o pedido saiu às 20h48, mas não consigo garantir um aviso quando o entregador estiver chegando.',
+    ])
+      for (const nenhum of [false, true]) expect([t, tirarAPromessaDeAviso(t, true, nenhum, { pediu: true })]).toEqual([t, t]);
+  });
+
+  it('quem pediu o aviso lê a verdade no lugar da promessa, uma vez, e o "pode deixar" não confirma o que não será feito', () => {
+    const pediu = { pediu: true };
+    expect(tirarAPromessaDeAviso('Pode deixar, Jô! Te aviso quando ele estiver chegando. Também dá para acompanhar pelo link.', true, false, pediu)).toBe(
+      'Jô, não consigo garantir um aviso quando ele estiver chegando. Também dá para acompanhar pelo link.',
+    );
+    expect(tirarAPromessaDeAviso('Claro, Ana Lima! 😊 Assim que sair, te aviso.\nOPCOES: Acompanhar pedido', false, true, pediu)).toBe(
+      'Ana Lima, não consigo garantir esse aviso por aqui.\nOPCOES: Acompanhar pedido',
+    );
+    expect(tirarAPromessaDeAviso('Anotado, Jô, te aviso quando ele chegar!', true, false, pediu)).toBe('Jô, não consigo garantir um aviso quando ele estiver chegando.');
+    expect(tirarAPromessaDeAviso('Está em produção. Te aviso quando ficar pronto. Te aviso quando sair.', false, true, pediu)).toBe(`Está em produção. ${SEM_AVISO_NENHUM}`);
+    // A resposta que já diz a verdade não a repete.
+    expect(tirarAPromessaDeAviso('Não consigo garantir o aviso de chegada. Mas te aviso quando ele estiver perto!', true, false, pediu)).toBe('Não consigo garantir o aviso de chegada.');
+  });
+
+  it('o pedido feito por OUTRO telefone não avisa nada por aqui (C21 e C25)', () => {
+    const deOutro = { deOutroTelefone: true };
+    const t = 'O pedido está em produção. Quando ele sair para a entrega, você recebe o aviso por aqui.';
+    expect(tirarAPromessaDeAviso(t, false, false, deOutro)).toBe('O pedido está em produção.');
+    expect(tirarAPromessaDeAviso(t, false, false, { ...deOutro, pediu: true })).toBe(`O pedido está em produção. ${SEM_AVISO_DE_OUTRO_TELEFONE}`);
+  });
+
+  it('o pedido de aviso do cliente: as falas que pedem e as que não', () => {
+    for (const f of ['me avisa quando sair?', 'avise quando estiver chegando', 'vc pode me avisar', 'me chama quando ele chegar', 'me manda msg assim que sair']) expect([f, pediuUmAviso(f)]).toEqual([f, true]);
+    for (const f of ['cadê meu pedido?', 'recebi um aviso aqui', 'ninguém me avisou nada', 'me manda o cardápio', 'que horas chega?']) expect([f, pediuUmAviso(f)]).toEqual([f, false]);
+  });
+
+  it('o que o pedido avisa vem do acompanhar e vale na resposta seguinte, até 1 hora e até o pedido novo', () => {
+    const avisos = avisosDoAcompanhar({ avisoDeChegada: { situacao: 'semAviso' }, avisaAqui: true, avisaNaVez: false });
+    expect(avisos).toEqual({ semAviso: true, semAvisoDoPronto: false, avisaDaSaida: true, avisaNaVez: false, deOutroTelefone: false });
+    expect(avisosDoAcompanhar({ avisaAqui: null })).toEqual({ semAviso: false, semAvisoDoPronto: false, avisaDaSaida: false, avisaNaVez: false, deOutroTelefone: false });
+    expect(lerAvisos(JSON.parse(JSON.stringify(avisos)))).toEqual(avisos);
+    for (const v of [null, undefined, 'x', [], 1]) expect(lerAvisos(v)).toBeUndefined();
+
+    const agora = new Date('2027-01-01T23:00:00Z');
+    const vez = (min: number, extra: Partial<VezDaConversa> = {}): VezDaConversa => ({ pergunta: 'p', resposta: 'r', consultas: [], hora: '20:00', em: new Date(agora.getTime() - min * 60_000), ...extra });
+    expect(avisosDaConversa([vez(10, { avisos }), vez(5)], agora)).toEqual(avisos);
+    expect(avisosDaConversa([vez(61, { avisos }), vez(5)], agora)).toBeNull();
+    expect(avisosDaConversa([vez(10, { avisos }), vez(5, { consultas: ['registrar_pedido'] })], agora)).toBeNull();
+    expect(avisosDaConversa([], agora)).toBeNull();
+  });
+});
+
+describe('"a previsão era até as 4h21", dito às 3h41: a hora ainda vale', () => {
+  it('o "era" vira "é" só com a hora pela frente e sem outra hora nem mudança na frase', () => {
+    expect(dizerQueAPrevisaoPassou('O pedido está em produção. A previsão era até as 4h21.', '03:41')).toBe('O pedido está em produção. A previsão é até as 4h21.');
+    expect(dizerQueAPrevisaoPassou('A previsão de chegada era por volta das 00h10.', '23:50')).toBe('A previsão de chegada é por volta das 00h10.');
+    for (const [t, agora] of [
+      ['A previsão era até as 4h21.', '04:30'],
+      ['A previsão era até as 4h21, e agora é até as 4h50.', '03:41'],
+      ['A previsão era até as 4h21, mas mudou.', '03:41'],
+      ['A previsão era até as 20h10.', '03:41'],
+    ])
+      expect([t, dizerQueAPrevisaoPassou(t, agora)]).toEqual([t, t]);
   });
 });

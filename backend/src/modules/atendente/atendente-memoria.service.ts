@@ -6,7 +6,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { sqlForaDaConversaDoCaso } from '../../common/passou-mal';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { naoCalaSql } from '../../common/caso-que-nao-cala';
-import { TETOS, VezDaConversa, blocoDoQueAconteceuDepois, horaEmBrasilia } from './atendente.regras';
+import { TETOS, VezDaConversa, blocoDoQueAconteceuDepois, horaEmBrasilia, lerAvisos } from './atendente.regras';
 import { FORA_DO_ASSUNTO_PADRAO, lerMarca, limiteGravado } from './fora-do-assunto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -33,7 +33,7 @@ export class AtendenteMemoriaService {
     try {
       const r = linhas(
         await this.db.execute(sql`
-          select pergunta, resposta, consultas, criado_em, trilha ->> 'assunto' as assunto
+          select pergunta, resposta, consultas, criado_em, trilha ->> 'assunto' as assunto, trilha -> 'avisos' as avisos
             from atendente_turno
            where tenant_id = ${tenantId}::uuid and conversa = ${conversa}
              and criado_em > clock_timestamp() - make_interval(hours => ${TETOS.memoriaHoras})
@@ -44,6 +44,7 @@ export class AtendenteMemoriaService {
       return r.reverse().map((l) => {
         const em = l.criado_em instanceof Date ? l.criado_em : new Date(l.criado_em);
         const assunto = lerMarca(l.assunto);
+        const avisos = lerAvisos(l.avisos);
         return {
           pergunta: String(l.pergunta ?? ''),
           resposta: String(l.resposta ?? ''),
@@ -51,6 +52,7 @@ export class AtendenteMemoriaService {
           hora: horaEmBrasilia(em),
           em,
           ...(assunto ? { assunto } : {}),
+          ...(avisos ? { avisos } : {}),
         };
       });
     } catch (e: any) {
