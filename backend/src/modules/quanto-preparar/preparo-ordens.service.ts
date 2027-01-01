@@ -88,18 +88,7 @@ export class PreparoOrdensService {
       throw recusa(`A receita de ${l.item.nome} rende em ${l.item.rendeEm}, e o estoque dele é em ${l.item.unidade}. Abra esta ordem em "Nova ordem".`, 'RECEITA_NOUTRA_UNIDADE');
     const p: ParaAbrir = { ...l, quantidade: this.quantidade(pedido.quantidade, l), obs: pedido.motivo };
     const chave = (await this.chaves(u.tenantId, [p])).get(p)!;
-    const jaAberta = async () => conflito(`${l.item.nome}: a ordem de hoje já está aberta.`, 'JA_ABERTA', { lista: await this.tela.lista(u, unidade, agora) });
-    // O mesmo toque que chega de novo, sem a resposta do primeiro, encontra a ordem dele; a de outra pessoa, não.
-    if (l.linha.ordem && !(await this.existe(u.tenantId, chave))) throw await jaAberta();
-    let aberta: Aberta;
-    try {
-      aberta = await this.umaOrdem(u, p, chave);
-    } catch (e) {
-      if (e instanceof HttpException) throw e;
-      this.log.error(`a ordem à mão do preparo falhou: ${semOsDados(e)}`);
-      throw new ServiceUnavailableException({ message: 'Não consegui abrir a ordem agora. Tente de novo.', code: 'NAO_ABRIU' });
-    }
-    if (aberta.deOutro) throw await jaAberta();
+    const ordem = await this.soEsta(u, unidade, p, chave, !l.linha.ordem, agora);
 
     // A ordem já existe: se o dia não se anotar, a resposta diz, e a ordem não se perde.
     let anotado: boolean | null = null;
@@ -112,14 +101,50 @@ export class PreparoOrdensService {
         return false;
       });
     }
-    const { deOutro: _deOutro, ...ordem } = aberta;
     await this.auditoria.registrar(
       naAuditoria(u, 'abriu_uma_ordem_do_preparo', { nome: ordem.nome, quantidade: ordem.quantidade, unidade: ordem.unidade, daConta: l.linha.fazer, motivo: pedido.motivo, soHoje: pedido.soHoje }, ordem.loja, ordem.item),
     );
     return { aberta: ordem, anotado };
   }
 
+  /**
+   * Mais do mesmo item, no dia em que ele vai acabar antes de fechar (QP4): a ordem da manhã já entregou, e falta para o fim da noite. `vistas`:
+   * quantas ordens já entregues a mensagem viu, ao menos uma. Com outra aberta de lá para cá, ou uma que ainda vai entregar, nada se abre.
+   */
+  async abrirMais(u: AuthUser, unidade: string | null, pedido: LinhaDto & { quantidade: number; vistas: number }, agora = new Date()): Promise<OrdemAberta> {
+    exigirLigado();
+    const l = (await this.asLinhas(u, unidade, [pedido], agora))(pedido);
+    if (!l) throw naoAchei('Este item não está na lista de hoje desta loja.', 'ITEM_FORA_DA_LISTA');
+    if (l.item.passo === null) throw recusa(`A receita de ${l.item.nome} rende em ${l.item.rendeEm}, e o estoque dele é em ${l.item.unidade}. Abra esta ordem em "Nova ordem".`, 'RECEITA_NOUTRA_UNIDADE');
+    const p: ParaAbrir = { ...l, quantidade: this.quantidade(pedido.quantidade, l), obs: 'Está saindo mais do que o previsto' };
+    const base = (await this.chaves(u.tenantId, [p])).get(p)!;
+    // A porta das ordens só aceita chave de até 100 letras: a mais comprida ficaria sem chave, e dois toques dariam duas ordens.
+    const { ordem: antes } = l.linha;
+    const ordem = await this.soEsta(u, unidade, p, base.replace(/^preparo-/, `mais${pedido.vistas}-`), !!antes?.pronta && antes.quantas === pedido.vistas, agora);
+    await this.auditoria.registrar(
+      naAuditoria(u, 'abriu_uma_ordem_do_preparo', { nome: ordem.nome, quantidade: ordem.quantidade, unidade: ordem.unidade, daConta: l.linha.fazer, motivo: p.obs, soHoje: false }, ordem.loja, ordem.item),
+    );
+    return ordem;
+  }
+
   // ─── As peças ──────────────────────────────────────────────────────────────
+
+  /** Uma ordem à mão. O mesmo toque que chega de novo, sem a resposta do primeiro, encontra a ordem dele; a de outra pessoa, não. */
+  private async soEsta(u: AuthUser, unidade: string | null, p: ParaAbrir, chave: string, livre: boolean, agora: Date): Promise<OrdemAberta> {
+    const jaAberta = async () => conflito(`${p.item.nome}: a ordem de hoje já está aberta.`, 'JA_ABERTA', { lista: await this.tela.lista(u, unidade, agora) });
+    if (!livre && !(await this.existe(u.tenantId, chave))) throw await jaAberta();
+    let aberta: Aberta;
+    try {
+      aberta = await this.umaOrdem(u, p, chave);
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      this.log.error(`a ordem à mão do preparo falhou: ${semOsDados(e)}`);
+      throw new ServiceUnavailableException({ message: 'Não consegui abrir a ordem agora. Tente de novo.', code: 'NAO_ABRIU' });
+    }
+    if (aberta.deOutro) throw await jaAberta();
+    const { deOutro: _deOutro, ...ordem } = aberta;
+    return ordem;
+  }
 
   /** As linhas de agora das lojas pedidas. A loja que não respondeu para tudo: sem a conta dela, nada se confere. */
   private async asLinhas(u: AuthUser, unidade: string | null, pedidas: readonly LinhaDto[], agora: Date): Promise<(p: LinhaDto) => Linha | null> {

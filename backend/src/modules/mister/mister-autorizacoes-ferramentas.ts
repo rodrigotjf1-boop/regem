@@ -1,4 +1,4 @@
-import { DIAS, TIPOS } from './autorizacoes/catalogo';
+import { DIAS, tiposDaInstalacao } from './autorizacoes/catalogo';
 import { PORQUES } from './autorizacoes/contas';
 
 // AS AUTORIZAÇÕES, NO PEDIDO À IA (AG12, fase SQ3): a regra, a consulta e o que a pessoa manda fazer com elas. Só entram com a área ligada
@@ -26,7 +26,12 @@ export const REGRA_DAS_AUTORIZACOES = `- Autorizações (Mister › Autorizaçõ
 
 const texto = (description: string) => ({ type: 'string', description });
 const numero = (description: string) => ({ type: 'number', description });
-const QUAL = { type: 'string', enum: [...TIPOS], description: 'Qual das seis: religar (o produto que voltou), plano (de postagens), impressao (parada), teste (a via de teste), nota (sem resposta da SEFAZ), boleto (por foto).' };
+/** A sétima só existe com o entregador de fora nesta instalação: a regra dela está com a das outras coisas dele (`pecas/entregador.ts`). */
+const comODeFora = (): boolean => tiposDaInstalacao().includes('de_fora');
+const qual = (mais: string) => ({
+  type: 'string', enum: tiposDaInstalacao(),
+  description: `Qual das ${comODeFora() ? 'sete' : 'seis'}: religar (o produto que voltou), plano (de postagens), impressao (parada), teste (a via de teste), nota (sem resposta da SEFAZ), boleto (por foto)${comODeFora() ? ', de_fora (chamar o entregador de fora)' : ''}. ${mais}`,
+});
 
 export const definicaoDeVerAutorizacoes = () => ({
   name: FERRAMENTA_DE_VER_AUTORIZACOES,
@@ -38,7 +43,7 @@ export const definicaoDeVerAutorizacoes = () => ({
     type: 'object',
     properties: {
       sobreAutorizacoes: { type: 'string', enum: [...ASSUNTOS_DAS_AUTORIZACOES], description: 'O que a pessoa quer saber; vazio = valendo.' },
-      qualAutorizacao: { ...QUAL, description: `${QUAL.description} Com ela, vem a frase assinada inteira e as últimas vezes; vazio = todas.` },
+      qualAutorizacao: qual('Com ela, vem a frase assinada inteira e as últimas vezes; vazio = todas.'),
       diaDoUso: texto('Para fez: o dia, em AAAA-MM-DD; vazio = hoje.'),
     },
     additionalProperties: false,
@@ -56,10 +61,10 @@ export const definicaoDeMexerNaAutorizacao = (loja: unknown) => ({
     type: 'object',
     properties: {
       atoDaAutorizacao: { type: 'string', enum: [...ATOS_DA_AUTORIZACAO], description: 'O que fazer.' },
-      qualAutorizacao: { ...QUAL, description: `${QUAL.description} Vazio se a pessoa não disse.` },
+      qualAutorizacao: qual('Vazio se a pessoa não disse.'),
       loja,
-      vezes: numero('Para autorizar ou renovar: até quantas vezes, se a pessoa disse.'),
-      valorDeCada: numero('Para o boleto: até quanto cada um, em reais, se a pessoa disse.'),
+      vezes: numero(`Para autorizar ou renovar: até quantas vezes, se a pessoa disse.${comODeFora() ? ' Em de_fora, até quantos reais por dia.' : ''}`),
+      valorDeCada: numero(`Para o boleto: até quanto cada um, em reais, se a pessoa disse.${comODeFora() ? ' Em de_fora, até quantos reais por pedido.' : ''}`),
       porDias: numero(`Para autorizar ou renovar: por quantos dias (${DIAS.join(', ')}), se a pessoa disse.`),
       qualUso: texto('Para nao_era: o código do uso, como veio em ver_autorizacoes.'),
       porqueNao: { type: 'string', enum: [...PORQUES], description: 'Para nao_era de um produto religado: estoque_errado, nao_queria (não queria vender) ou outro. Vazio se a pessoa não disse.' },

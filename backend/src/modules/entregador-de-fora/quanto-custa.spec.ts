@@ -1,4 +1,5 @@
-import { contaDaLoja, quantasNoites, umAMais, type Lido } from './quanto-custa.service';
+import { contaDaLoja, quantasNoites, type Lido } from './quanto-custa.contas';
+import { umAMais } from './quanto-custa.service';
 
 // "QUANTO CUSTA" SEM BANCO: as duas lojas do protótipo, de 20/08 a 16/09/2027 (hoje é sexta, 17/09), e as bordas da comparação.
 const HOJE = '2027-09-17';

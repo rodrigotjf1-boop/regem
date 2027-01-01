@@ -15,6 +15,7 @@ import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { ehAcaoDoSalao, QUEM_CUIDA_DO_SALAO, TEXTOS_DO_SALAO_NO_MISTER, veOSalao } from './mister-acoes-salao';
 import { ehAcaoDoAcidente, QUEM_CUIDA_DA_SAUDE, TEXTOS_DA_SAUDE_NO_MISTER, veASaude } from './mister-acoes-saude';
 import { MOTIVO_DO_PIN, motivoDoPerfil, type MotivoDaFerramenta } from './mister-motivo';
+import { ehAcaoDaPeca, podeNaPeca, semAcessoNaPeca } from './pecas/pecas';
 
 // A CONFERÊNCIA DO PERFIL das ações do Mister (o que a rota da tela pede), pura: o serviço das ações (`preparar`) e a avaliação
 // usam a MESMA. Versão 10, C6: a recusa volta com o motivo e os caminhos (`mister-motivo.ts`).
@@ -60,7 +61,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador' | 'aplicativos' | 'salao' | 'reputacao'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'pacote_contador' | 'aplicativos' | 'salao' | 'reputacao' | 'pecas'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   // Tirar de venda (S5) é de quem tem uma das áreas da rota da tela.
@@ -93,6 +94,8 @@ export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, 
       ? veOSalao(e)
       : def.permissao === 'reputacao'
       ? podeNaReputacao(e, def.id)
+      : def.permissao === 'pecas'
+      ? podeNaPeca(e, def.id)
       : temAPermissao(e.permissoes, def.permissao, def.crud) && (!def.pedeVerValores || !!e.permissoes?.ver_financeiro)));
 
 /** Quem pode, dito na recusa: o presidente, ou o gerente com a permissão da tela. */
@@ -103,7 +106,7 @@ const QUEM_PODE_PELA_PERMISSAO = 'o presidente, ou um gerente com essa permissã
  * folha, custo de campanha) é do presidente da empresa inteira; o dinheiro pede o PIN da sessão em dia; Banco e repasses é só
  * do presidente, como a rota (V8-2).
  */
-export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: string; motivo: MotivoDaFerramenta } | null {
+export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: string; motivo?: MotivoDaFerramenta } | null {
   const def = ACOES[acao];
   if (ehAcaoFiscal(acao) && e.nivel !== 'presidente') return { erro: TEXTOS_DO_FISCAL_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };
   if (ehAcaoDoGoverno(acao) && e.nivel !== 'presidente') return { erro: TEXTOS_DO_GOVERNO_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };
@@ -146,6 +149,8 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
   }
   // O salão e os treinos (ST5): de quem abre a tela. A supervisão vê e não grava, como lá.
   if (ehAcaoDoSalao(acao) && !podeFazer(e, def)) return { erro: TEXTOS_DO_SALAO_NO_MISTER.semAcesso, motivo: motivoDoPerfil(QUEM_CUIDA_DO_SALAO) };
+  // As peças da pasta `pecas`: o motivo da área, e nada do que ela sabe.
+  if (ehAcaoDaPeca(acao) && !podeFazer(e, def)) return semAcessoNaPeca(acao);
   if (def.soPresidente && e.nivel !== 'presidente') return { erro: TEXTOS_DAS_ACOES.dadoSoPresidente, motivo: motivoDoPerfil('o presidente') };
   if (def.soPresidente && e.presa) return { erro: TEXTOS_DAS_ACOES.dadoEmpresaInteira, motivo: motivoDoPerfil('o presidente da empresa inteira') };
   if (def.soPresidente && !e.verValores) return { erro: TEXTOS_DAS_ACOES.dadoPedePin, motivo: MOTIVO_DO_PIN };

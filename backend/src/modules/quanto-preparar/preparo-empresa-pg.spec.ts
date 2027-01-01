@@ -8,6 +8,8 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { bancoDaNuvem, type BancoDaNuvem } from '../dados-da-loja/banco-da-nuvem.teste-spec';
 import { aCasa } from '../lucro-do-prato/lucro.semente.teste-spec';
 import { HOJE } from './desenho-do-preparo.teste-spec';
+import { PreparoParaAvisarService } from './preparo-para-avisar.service';
+import { PreparoPeloMisterService } from './preparo-pelo-mister.service';
 import { AGORA, as, comPreparo, inserir, recusado, semearODesenho, servicosDo, URL_PG, type Casa, type Desenho } from './preparo.semente.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,6 +25,8 @@ import { AGORA, as, comPreparo, inserir, recusado, semearODesenho, servicosDo, U
   let daEmpresa: PoolComEmpresa;
   let semEla: ReturnType<typeof servicosDo>;
   let comEla: ReturnType<typeof servicosDo>;
+  let mister: { semEla: PreparoPeloMisterService; comEla: PreparoPeloMisterService };
+  let avisa: { semEla: PreparoParaAvisarService; comEla: PreparoParaAvisarService };
   let d: Desenho;
   let outra: Casa;
   const q = async (texto: string, valores: unknown[] = []): Promise<any[]> => (await pool.query(texto, valores as any[])).rows;
@@ -44,7 +48,11 @@ import { AGORA, as, comPreparo, inserir, recusado, semearODesenho, servicosDo, U
     const deSempre = drizzle(pool, { schema }) as any;
     semEla = porServicos(deSempre);
     // Como no ar: o pedido com empresa vai pelo banco dela; a rotina, sem empresa, pela conexão de sempre.
-    comEla = porServicos(comCaminhoPorEmpresa(deSempre, drizzle(daEmpresa, { schema }) as any));
+    const pelaEmpresa = comCaminhoPorEmpresa(deSempre, drizzle(daEmpresa, { schema }) as any);
+    comEla = porServicos(pelaEmpresa);
+    const noMister = (db: any, s: typeof semEla) => new PreparoPeloMisterService(db, s.tela, s.abre, s.dito);
+    mister = { semEla: noMister(deSempre, semEla), comEla: noMister(pelaEmpresa, comEla) };
+    avisa = { semEla: new PreparoParaAvisarService(deSempre, semEla.contas), comEla: new PreparoParaAvisarService(pelaEmpresa, comEla.contas) };
     d = await semearODesenho({ q, pool, novaEmpresa }, randomInt(9_000_000, 9_900_000));
     outra = await novaEmpresa(['Loja da outra']);
   }, 400_000);
@@ -97,11 +105,41 @@ import { AGORA, as, comPreparo, inserir, recusado, semearODesenho, servicosDo, U
     expect(await q('select distinct tenant_id from ordem_producao where origem = $1', ['preparo'])).toEqual([{ tenant_id: d.t }]);
   });
 
+  it('pelo Mister: o que se lê, se propõe e se avisa é o mesmo, e a ordem e a escolha de quem recebe gravam pela empresa', async () => {
+    const VISTA = { valores: false };
+    const gerente = { ...d.gerente, permissoes: { producao_kds: true } };
+    const assuntos = [{}, { assuntoDoPreparo: 'conta', qualItem: 'hambúrguer' }, { assuntoDoPreparo: 'erros' }, { diaDoPreparo: 'amanha' }];
+    const ler = async (m: PreparoPeloMisterService, a: PreparoParaAvisarService) => ({
+      leituras: await Promise.all(assuntos.map((p) => m.consultar(d.presidente, null, p, VISTA, AGORA))),
+      proposta: await m.preparar(gerente, d.lojas.n, 'preparo_abrir', { doPreparo: {} }, VISTA, AGORA),
+      avisos: (await a.reler(d.t, AGORA))!.avisos,
+    });
+    const igual = await ler(mister.semEla, avisa.semEla);
+    expect(igual.avisos.length).toBeGreaterThan(0);
+    expect(await comEmpresaNoBanco(d.t, () => ler(mister.comEla, avisa.comEla))).toEqual(igual);
+    // A leitura dos avisos é de todas as empresas: sai pela conexão de sempre, e cada aviso fica com a empresa dele.
+    expect((await avisa.comEla.ler([d.t, outra.t], AGORA))!.empresas.find((e) => e.tenantId === d.t)!.avisos).toEqual(igual.avisos);
+
+    const { proposta } = igual;
+    if (!('ditado' in proposta)) throw new Error(JSON.stringify(proposta));
+    const fazer = (chave: string, quando = AGORA) => mister.comEla.fazer(gerente, 'preparo_abrir', { lojaId: proposta.lojaId, ditado: proposta.ditado }, chave, quando);
+    await comEmpresaNoBanco(d.t, async () => {
+      // O dia virou entre a mensagem e o toque; até as 6h da manhã, ainda é o mesmo dia de trabalho.
+      expect(await fazer('a', as('2027-06-12', '10:00'))).toEqual({ feito: false, texto: 'esta lista era de sexta, 11/06, e o dia já virou. Nada foi aberto.' });
+      expect(await fazer('b', as('2027-06-12', '05:10'))).toMatchObject({ feito: true, texto: expect.stringMatching(/ordens abertas|Ordem aberta/) });
+      expect(await fazer('c')).toMatchObject({ feito: true, texto: expect.stringMatching(/já estava/) });
+      await comEla.ajustes.salvar(d.presidente, { presidenteRecebe: 'lista' });
+    });
+    expect((await semEla.ajustes.ler(d.presidente, null)).valores.presidenteRecebe).toBe('lista');
+    expect(await q('select distinct tenant_id, unidade_id from ordem_producao where origem = $1 and unidade_id = $2', ['preparo', d.lojas.n])).toEqual([{ tenant_id: d.t, unidade_id: d.lojas.n }]);
+  });
+
   it('com a empresa errada no banco, nem o id certo lê ou grava', async () => {
     const antes = await q('select count(*)::int as n from ordem_producao');
     await comEmpresaNoBanco(outra.t, async () => {
       expect(await recusado(comEla.tela.lista(d.presidente, null, AGORA))).toMatchObject({ status: 404, code: 'LOJA_NAO_ENCONTRADA' });
       expect(await recusado(comEla.abre.abrirUma(d.presidente, null, { loja: d.lojas.c, item: d.de.burger.item, quantidade: 5, motivo: 'Outro motivo', soHoje: false }, AGORA))).toMatchObject({ status: 404, code: 'LOJA_NAO_ENCONTRADA' });
+      expect(await recusado(mister.comEla.consultar(d.presidente, null, {}, { valores: true }, AGORA))).toMatchObject({ status: 404, code: 'LOJA_NAO_ENCONTRADA' });
     });
     expect(await q('select count(*)::int as n from ordem_producao')).toEqual(antes);
   });

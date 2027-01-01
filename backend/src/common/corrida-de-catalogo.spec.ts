@@ -326,6 +326,10 @@ descreverPg('a trava da empresa contra a limpeza em cascata (ERR-377, Postgres)'
       await m.query(`create table ${esq}.papel (id int primary key, pessoa_id int references ${esq}.pessoa(id) on delete cascade)`);
       await m.query(`insert into ${esq}.pessoa values (1)`);
       const [{ pid }] = (await d.query('select pg_backend_pid() as pid')).rows;
+      // Quem percebe o impasse é quem olha: cada sessão olha UMA vez, depois do `deadlock_timeout` dela. Com o 1 s de fábrica, a máquina lenta que
+      // demora a mandar o comando da migration troca a vítima (CI de 01/01). Aqui a limpeza olha aos 3 s, e a migration não chega a olhar.
+      await d.query(`set deadlock_timeout = '3s'`);
+      await m.query(`set deadlock_timeout = '30s'`);
       await m.query('begin');
       await m.query(espera(`set local lock_timeout = '5s';\nalter table ${esq}.papel add column nota text;`));
       const limpeza = codigo(d.query(`delete from ${esq}.pessoa where id = 1`));

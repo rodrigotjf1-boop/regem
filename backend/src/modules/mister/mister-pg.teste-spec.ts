@@ -37,7 +37,7 @@ import { ModuloService } from '../modulo/modulo.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { MisterConsoleService } from './mister-console.service';
-import { FERRAMENTAS, FERRAMENTA_DO_QUE_FALTA, INSTRUCOES_DO_MISTER, TETOS, TEXTOS_DO_AGENTE, ferramentasDaConversa, filtrarSaida, instrucoesDaConversa } from './mister-agente.regras';
+import { FERRAMENTAS, FERRAMENTA_DO_QUE_FALTA, INSTRUCOES_DO_MISTER, TETOS, TEXTOS_DO_AGENTE, ferramentasDaAvaliacao, ferramentasDaConversa, filtrarSaida, instrucoesDaAvaliacao, instrucoesDaConversa } from './mister-agente.regras';
 import { MisterAgenteService } from './mister-agente.service';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
@@ -5029,6 +5029,43 @@ export function testesDoMisterComPostgres(): void {
         c403: { atoDaAutorizacao: 'renovar', qualAutorizacao: 'impressao' },
         c407: { atoDaAutorizacao: 'autorizar', qualAutorizacao: 'teste' },
         c409: { atoDaAutorizacao: 'nao_desta_vez', qualAutorizacao: 'plano' },
+        // QP4: quanto preparar. A ordem leva só o que a pessoa mudou.
+        c411: { acao: 'preparo_abrir', doPreparo: { itens: [] } },
+        c412: { acao: 'preparo_abrir', doPreparo: { itens: [{ qualItem: 'batata', quantoFazer: 30, porque: 'grupo ou excursão' }] } },
+        c413: { assuntoDoPreparo: 'conta', qualItem: 'costela' },
+        c414: { assuntoDoPreparo: 'conta', qualItem: 'costela' },
+        c416: { assuntoDoPreparo: 'conta', qualItem: 'hambúrguer' },
+        c417: { acao: 'preparo_dia', doPreparo: { oQueFazerComODia: 'fora', dia: '2026-11-12', motivo: 'festa ou show perto' } },
+        c418: { diaDoPreparo: 'amanha' },
+        c419: { assuntoDoPreparo: 'conta', qualItem: 'vinagrete' },
+        // OL4: a câmera e a foto. O motivo é "devolveu" porque a pessoa contou que o cliente voltou com o lanche.
+        c420: { assuntoDaConferencia: 'caixa', dia: '2026-11-07' },
+        c421: { assuntoDaConferencia: 'quem' },
+        c422: { assuntoDaConferencia: 'quem' },
+        c423: { acao: 'caixa_explicar', naConferencia: { horas: ['23:27'], motivo: 'devolveu', oQueHouve: 'o cliente achou um cabelo, e demos outro lanche' } },
+        c424: { assuntoDaConferencia: 'video', dia: '2026-11-07', hora: '23:46' },
+        c425: { assuntoDaConferencia: 'ligar' },
+        c427: { acao: 'foto_certa_mandar', naConferencia: { qualFoto: 'burger' } },
+        c428: { acao: 'foto_outra_pedir', naConferencia: { qualFoto: 'vitrine' } },
+        c429: { assuntoDaConferencia: 'comida' },
+        // VI4: os assistentes de IA. "A minha IA" que leu ontem é a do presidente; o gerente pergunta das ligações, que para ele não existem.
+        c431: { acao: 'vitrine_pedir', daIa: { item: 'alergenos' } },
+        c432: { assuntoDosAssistentes: 'ligacoes' },
+        c433: { assuntoDosAssistentes: 'leituras', deQuemEla: 'minha', diaDaLeitura: '2026-11-12' },
+        c434: { assuntoDosAssistentes: 'ligar' },
+        c435: { acao: 'ia_renovar', daIa: { qualIa: 'claude', deQuemEla: 'Marina' } },
+        c436: { acao: 'ia_desligar', daIa: { qualIa: 'claude', deQuemEla: 'meu' } },
+        c437: { assuntoDosAssistentes: 'google' },
+        c438: { assuntoDosAssistentes: 'ligacoes' },
+        c439: { assuntoDosAssistentes: 'ligar' },
+        // EF4: o entregador de fora.
+        c441: { acao: 'fora_pedir', doDeFora: { pedido: '209' } },
+        c442: { acao: 'fora_chamar', doDeFora: { pedido: '209' } },
+        c444: { acao: 'fora_esperar', doDeFora: { pedido: '322', quemDaCasa: 'Bia', avisarCliente: 'sim' } },
+        c445: { assuntoDoDeFora: 'corridas' },
+        c446: { assuntoDoDeFora: 'sozinho' },
+        c447: { assuntoDoDeFora: 'custo' },
+        c449: { assuntoDoDeFora: 'corridas' },
         // CV5: as campanhas com teto e as vagas em ordem. O texto e o convite só recebem o que a pessoa disse.
         c551: { qualCampanha: 'a da terça' },
         c552: { qualCampanha: 'a da terça' },
@@ -5140,7 +5177,7 @@ export function testesDoMisterComPostgres(): void {
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
       // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo; o caso sem a hora, c289): não conta como consulta, mas passa pelo Regem. O c272 e o c287, também, na consulta; e do c279 ao c284, a consulta que a resposta certa pode ou não fazer.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'], ...RECUSADAS_NA_COZINHA };
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'], c421: ['conferencia_da_loja'], c422: ['conferencia_da_loja'], c429: ['conferencia_da_loja'], c434: ['assistentes_de_ia'], c438: ['assistentes_de_ia'], c439: ['assistentes_de_ia'], c446: ['entregador_de_fora'], c448: ['entregador_de_fora'], ...RECUSADAS_NA_COZINHA };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -5214,7 +5251,11 @@ export function testesDoMisterComPostgres(): void {
         const fim = await terminar(r.id);
         expect(fim).toMatchObject({ situacao: 'terminou', feitas: CASOS_DA_AVALIACAO.length, acertos: CASOS_DA_AVALIACAO.length, motivo: null });
         // O mesmo laço do agente: as instruções e as ferramentas de verdade, e o recurso da avaliação.
-        expect(ia.pedidos.every((p) => p.recurso === 'mister_avaliacao' && p.tools === FERRAMENTAS && p.system[0].text === INSTRUCOES_DO_MISTER)).toBe(true);
+        // O gerente recebe tudo menos o que é só do presidente (OL4).
+        const doGerente = { tools: JSON.stringify(ferramentasDaAvaliacao(false)), regras: instrucoesDaAvaliacao(INSTRUCOES_DO_MISTER, false) };
+        expect(doGerente.regras.length).toBeLessThan(INSTRUCOES_DO_MISTER.length);
+        const oDoPerfil = (p: any) => (String(p.system[1].text).includes('Gabriel') ? JSON.stringify(p.tools) === doGerente.tools && p.system[0].text === doGerente.regras : p.tools === FERRAMENTAS && p.system[0].text === INSTRUCOES_DO_MISTER);
+        expect(ia.pedidos.every((p) => p.recurso === 'mister_avaliacao' && oDoPerfil(p))).toBe(true);
         const lista = await servico.lista();
         expect(lista).toMatchObject({ disponivel: true, total: CASOS_DA_AVALIACAO.length, chaveDaDistribuicao: true });
         expect(lista.rodadas[0]).toMatchObject({ id: r.id, situacao: 'terminou', pedidaPor: 'Rita da DMS', versao: lista.versaoAtual.versao, consultas: lista.versaoAtual.consultas, total: CASOS_DA_AVALIACAO.length, acertos: CASOS_DA_AVALIACAO.length, falhas: 0, oQueFalhou: [] });

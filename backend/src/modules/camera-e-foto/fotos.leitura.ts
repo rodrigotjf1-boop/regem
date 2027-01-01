@@ -136,6 +136,17 @@ export async function ultimosRecados(ex: Executor, tenantId: string, lojaIds: re
   );
   return new Map(lidos.map((l) => [String(l.tarefa), Number(l.em)]));
 }
+/** A mesma conta, para uma foto só: quando a certa desta tarefa foi mandada por último. Zero: nunca. */
+export async function mandadaAte(ex: Executor, tenantId: string, certaId: string): Promise<number> {
+  const [l] = linhas(
+    await ex.execute(sql`
+      select ${emMs(sql`max(r.criado_em)`)} as em from foto_certa esta
+        join foto_certa c on c.tenant_id = esta.tenant_id and c.unidade_id = esta.unidade_id and c.tarefa_def_id = esta.tarefa_def_id
+        join foto_recado r on r.foto_certa_id = c.id and r.tenant_id = c.tenant_id
+       where esta.id = ${certaId}::uuid and esta.tenant_id = ${tenantId}::uuid`),
+  );
+  return Number(l?.em ?? 0);
+}
 
 /** As fotos do mês, como o DMS Graph as contou por último: a mesma conta do atendente e do Mister. Nula: sem ligação, ou ainda sem número. */
 export async function lerFranquia(ex: Executor, tenantId: string): Promise<(FranquiaDoMes & { em: number }) | null> {

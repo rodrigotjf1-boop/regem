@@ -66,7 +66,8 @@ import { campanhasPodeIrA, prazoDasCampanhas, semRespostaDasCampanhas } from './
 import { prazoDasVagas, semRespostaDasVagas, vagasPodeIrA } from './mister-avisos-vagas';
 import { soDaConversaNasCampanhasEVagas } from './mister-toques-campanhas-vagas';
 import { autorizacoesPodeIrA, semRespostaDasAutorizacoes } from './autorizacoes/aviso';
-import { iasPodeIrA, prazoDasIas, semRespostaDasIas } from '../ia-do-dono/aviso';
+import { ehAvisoDaPeca, pecaPodeIrA } from './pecas/pecas';
+import { prazoDaPeca, semRespostaDaPeca, soDaConversaNasPecas } from './pecas/pecas-avisos';
 import { ehAvisoDaManutencaoNaNuvem, manutencaoPodeIrA, semRespostaNaManutencao } from './mister-avisos-manutencao-nuvem';
 import { manutencaoSemPergunta } from './mister-toques-da-manutencao';
 import { botoesDasCompras, comprasPodeIrA, corpoDasCompras, ehAvisoDasCompras, leitorDoEscopo, prazoDasCompras, semRespostaNasCompras } from './mister-avisos-compras';
@@ -372,13 +373,15 @@ export class MisterParaVoceService {
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
     // Agenda de obrigações (O3): o imposto da empresa é só do presidente.
-    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel) || !autorizacoesPodeIrA(a, e.nivel, e.colaboradorId) || !iasPodeIrA(a, e.nivel)) return false;
+    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel) || !autorizacoesPodeIrA(a, e.nivel, e.colaboradorId)) return false;
     // Vagas em ordem (CV5): o presidente e o gerente que vê Candidatos (a permissão se confere acima).
     if (!vagasPodeIrA(a, e.nivel)) return false;
     // Contratos da loja (CX5): ao gerente, só o que ele abre na tela.
     if (!contratoPodeIrA(a, e.nivel)) return false;
     // Regras do salão e treino da equipe (ST5): ao gerente, só com a tela no perfil.
     if (!salaoPodeIrA(a, e)) return false;
+    // As peças da pasta `pecas`: o perfil de agora, como a rota da tela de cada uma.
+    if (!pecaPodeIrA(a, e)) return false;
     // Certidões e caixas do governo (G3), também.
     if (!governoPodeIrA(a, e.nivel)) return false;
     // Segurança dos alimentos (S5): ao gerente, só com a tela daquele assunto no perfil.
@@ -411,7 +414,7 @@ export class MisterParaVoceService {
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
     // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
-    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNosAplicativos(id) || soDaConversaNaReputacao(id) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id) || soDaConversaNaSaude(id) || soDaConversaNoPacote(id) || soDaConversaNasTaxas(id) || soDaConversaNasCampanhasEVagas(id);
+    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNosAplicativos(id) || soDaConversaNaReputacao(id) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id) || soDaConversaNosPrazos(id) || soDaConversaNaSaude(id) || soDaConversaNoPacote(id) || soDaConversaNasTaxas(id) || soDaConversaNasCampanhasEVagas(id) || soDaConversaNasPecas(id);
     const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso({ ...a, tenantId: e.tenantId }, e.nivel, e.colaboradorId).filter((b) => !soNaConversa(b.id));
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
@@ -499,7 +502,7 @@ export class MisterParaVoceService {
     // Contas a pagar (C3), agenda de obrigações (O3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
       semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || seNinguemResponderDaAgenda(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) ||
-      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDoSalao(a) || semRespostaDasCampanhas(a) || semRespostaDasAutorizacoes(a) || semRespostaDasIas(a) || semRespostaDasVagas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
+      semRespostaDoCaixa(a) || semRespostaDoContrato(a) || semRespostaDoSalao(a) || semRespostaDaPeca(a) || semRespostaDasCampanhas(a) || semRespostaDasAutorizacoes(a) || semRespostaDasVagas(a) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || semRespostaNosPrazos(a) || semRespostaNoPacote(a) || semRespostaNosAplicativos(a) || semRespostaNasTaxas(a) || semRespostaNaReputacao(a) || (ehAvisoDaManutencao(a.tipo) && TEXTOS_DO_AVISO_DA_MANUTENCAO.semResposta) || semRespostaNaManutencao(a) || 'continua aberto até se resolver'
     );
   }
 
@@ -1035,8 +1038,9 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDoCaixa(a.tipo)) return prazoDoAvisoDoCaixa(a);
   if (ehAvisoDoContrato(a.tipo)) return prazoDoAvisoDoContrato(a);
   if (ehAvisoDoSalao(a.tipo)) return prazoDoAvisoDoSalao(a);
+  if (ehAvisoDaPeca(a.tipo)) return prazoDaPeca(a);
   if (ehAvisoDaCozinha(a.tipo)) return prazoNaCozinha(a);
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDasIas(a) ?? prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a) ?? prazoDoPacote(a) ?? prazoDasTaxas(a) ?? prazoDosAplicativos(a) ?? prazoDasCampanhas(a) ?? prazoDasVagas(a) ?? prazoDaReputacao(a));
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) || ehAvisoDaManutencaoNaNuvem(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a) ?? prazoDosPrazos(a) ?? prazoDoPacote(a) ?? prazoDasTaxas(a) ?? prazoDosAplicativos(a) ?? prazoDasCampanhas(a) ?? prazoDasVagas(a) ?? prazoDaReputacao(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */

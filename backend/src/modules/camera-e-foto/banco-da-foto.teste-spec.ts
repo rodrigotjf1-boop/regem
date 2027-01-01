@@ -24,7 +24,7 @@ export const AGORA = new Date('2027-07-12T13:00:00Z');
 /** Do banco dividido com as outras specs, dos filhos para os pais. */
 const ENTRE_UM_E_OUTRO = [
   ...['caixa_recorte', 'caixa_recorte_ajuste', 'camera_leitura', 'dados_camera_placa', 'dados_camera_quem', 'dados_camera', 'dados_camera_loja', 'dados_ajuste', 'integracao_token_loja', 'pedido_manutencao'],
-  'foto_recado', 'foto_conferida', 'foto_certa', 'caixa_caso', 'camera_foto_ajuste', 'graph_ligacao', 'vigia_incidente', 'alerta_kds', 'tarefa_instancia', 'tarefa_def', 'escala_alocacao', 'escala_regra', 'etiqueta',
+  'mister_aviso_regra', 'foto_recado', 'foto_conferida', 'foto_certa', 'caixa_caso', 'camera_foto_ajuste', 'graph_ligacao', 'vigia_incidente', 'alerta_kds', 'tarefa_instancia', 'tarefa_def', 'escala_alocacao', 'escala_regra', 'etiqueta',
   'ciencia', 'documento_controlado', 'atendimento_chamado', 'sangria_correcao', 'lancamento_caixa', 'tipo_sangria', 'retirada_nao_buscada', 'comanda_item', 'pedido_externo', 'comanda', 'caixa_sessao', 'equipamento',
   'produto', 'modulo_ativacao', 'entitlement', 'colaborador',
 ];
@@ -48,7 +48,7 @@ const DA_NUVEM: readonly (readonly [string, string])[] = [
   ['414_vigia_incidente', 'vigia_incidente'], ['450_graph_ligacao', 'graph_ligacao'], ['617_leitor_de_documentos', 'ponto_afastamento'], ['604_escala_regra_loja', 'escala_regra_loja'],
   ['295_integracao_token_loja', 'integracao_token_loja'], ['329_integracao_ligacao', 'integracao_ligacao'], ['624_dados_da_loja', 'dados_ajuste'], ['634_cameras_e_vazamento', 'dados_camera_loja'],
   ['634_cameras_e_vazamento', 'dados_camera'], ['634_cameras_e_vazamento', 'dados_camera_quem'], ['634_cameras_e_vazamento', 'dados_camera_placa'], ['634_cameras_e_vazamento', 'dados_caso'],
-  ['634_cameras_e_vazamento', 'dados_anexo'],
+  ['634_cameras_e_vazamento', 'dados_anexo'], ['419_mister_avisos', 'mister_aviso_regra'],
 ];
 export const A_DO_RECORTE = '667_recorte_do_caixa';
 

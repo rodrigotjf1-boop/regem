@@ -21,6 +21,7 @@ import { comecouOPacote, ehAcaoDoPacote } from './mister-acoes-pacote';
 import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { ehDeCampanhaOuVaga, TEXTOS_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
 import { comecouNoSalao, ehAcaoDoSalao } from './mister-acoes-salao';
+import { comecouNaPeca, ehAcaoDaPeca } from './pecas/pecas';
 import { comecouNosAplicativos, ehAcaoDosAplicativos } from './mister-acoes-aplicativos';
 import { comecouNaReputacao, ehAcaoDaReputacao } from './mister-acoes-reputacao';
 
@@ -181,6 +182,8 @@ export const TEXTOS_DA_PROPOSTA = {
       ? TEXTOS_DE_CAMPANHA_E_VAGA.comecou[p]
       : ehAcaoDoSalao(p)
       ? comecouNoSalao(p)
+      : ehAcaoDaPeca(p)
+      ? comecouNaPeca(p)
       : ehAcaoDosAplicativos(p)
       ? comecouNosAplicativos(p)
       : ehAcaoDaReputacao(p)

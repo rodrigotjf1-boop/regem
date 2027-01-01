@@ -4,7 +4,7 @@ import { quantoPrepararLigado } from '../../common/quanto-preparar';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { somarDias } from '../perfil-cliente/calendario-regra';
-import type { ContaDaLoja } from './conta-do-preparo';
+import type { ContaDaLoja, ContaDoItem } from './conta-do-preparo';
 import { ContaDoPreparoService, type LojaDeAgora } from './conta-do-preparo.service';
 import { arredondar, type DataMedida } from './dias-parecidos';
 import { LinhaDto } from './dto/preparo.dto';
@@ -65,27 +65,10 @@ export class PreparoService {
     const pedido = lerPelaPorta(LinhaDto, consulta);
     const loja = (await exigirLojas(this.db, u, unidade)).find((l) => l.id === pedido.loja);
     if (!loja) throw naoAchei('Loja não encontrada.', 'LOJA_NAO_ENCONTRADA');
-    const { conta, vivo } = await this.contas.deAgora(u.tenantId, loja, agora);
-    const i = conta.itens.find((x) => x.id === pedido.item);
+    const de = await this.contas.deAgora(u.tenantId, loja, agora);
+    const i = de.conta.itens.find((x) => x.id === pedido.item);
     if (!i) throw naoAchei('Este item não saiu nas últimas 8 semanas nesta loja.', 'ITEM_FORA_DA_LISTA');
-    const { exato, ...linha } = linhaDoPreparo(i, vivo);
-    const pronto = oQueTem(i, vivo);
-    const na = (q: number) => arredondar(q, i.unidade);
-    const ajuste = (a: NonNullable<typeof i.previsao>['chuva']) => a && { nome: a.nome, vezes: a.vezes, variacao: a.variacao, soma: na(a.soma) };
-    return {
-      loja: { id: loja.id, nome: loja.nome }, hoje: conta.hoje, linha: { ...linha, loja: loja.id }, ficha: { nome: i.ficha, rendeEm: i.rendeEm, validadeDias: i.validadeDias },
-      conta: i.previsao && {
-        dias: i.previsao.n, media: na(i.previsao.media), chuva: ajuste(i.previsao.chuva), data: ajuste(i.previsao.data), folga: linha.folga, custaCaro: i.custaCaro,
-        folgaDoItem: vivo.dito.get(i.id)?.folga ?? null, folgaDeFabrica: i.folgaDeFabrica, folgaEmTudo: vivo.ajuste.folga !== null,
-        tem: linha.tem, temDeQuem: linha.temDeQuem, saiuHoje: linha.saiuHoje, aCaminho: na(pronto.aCaminho),
-        sobra: exato !== null && exato.falta <= 0,
-      },
-      pelaReceita: i.pelaReceita, chuvaEDatas: vivo.ajuste.chuvaEDatas,
-      parecidos: i.parecidos.map((p) => ({ dia: p.dia, saiu: na(p.saiu), acabouAs: p.acabouAs, parte: p.parte, precisou: p.precisou === null ? null : na(p.precisou), fora: p.fora })),
-      quemUsa: i.quemUsa, tempo: i.tempo && { minutos: Math.round(i.tempo.base + i.tempo.cada * (linha.fazer || i.passo || 1)), ordens: i.tempo.ordens },
-      prova: provaNaTela(i), provaDe4: i.provaDe4.n ? i.provaDe4.conta : null, aoVivo: { dias: i.aoVivo.n, conta: i.aoVivo.conta, semana: i.aoVivo.semana }, ritmo: i.ritmo,
-      ultimos: i.ultimos.map((d) => diaNaTela(d, i.unidade)),
-    };
+    return itemNaTela(de, i);
   }
 
   /** O PREVISTO E O REAL: ontem, os 60 dias contra repetir a semana passada, e os dias em que mais errou. */
@@ -105,6 +88,28 @@ export class PreparoService {
     );
     return { lojas: dasLojas, ontem: ontemNaTela(contas), erro: erroMedio(contas), piores: piorDiaDeCadaLoja(contas), itens: linhasDoAcerto(contas), falharam };
   }
+}
+
+/** A conta de um item do jeito que a tela a recebe. Sem banco: a conversa com o Mister usa a mesma. */
+export function itemNaTela({ loja, conta, vivo }: Pick<LojaDeAgora, 'loja' | 'conta' | 'vivo'>, i: ContaDoItem) {
+  const { exato, ...linha } = linhaDoPreparo(i, vivo);
+  const pronto = oQueTem(i, vivo);
+  const na = (q: number) => arredondar(q, i.unidade);
+  const ajuste = (a: NonNullable<typeof i.previsao>['chuva']) => a && { nome: a.nome, vezes: a.vezes, variacao: a.variacao, soma: na(a.soma) };
+  return {
+    loja: { id: loja.id, nome: loja.nome }, hoje: conta.hoje, linha: { ...linha, loja: loja.id }, ficha: { nome: i.ficha, rendeEm: i.rendeEm, validadeDias: i.validadeDias },
+    conta: i.previsao && {
+      dias: i.previsao.n, media: na(i.previsao.media), chuva: ajuste(i.previsao.chuva), data: ajuste(i.previsao.data), folga: linha.folga, custaCaro: i.custaCaro,
+      folgaDoItem: vivo.dito.get(i.id)?.folga ?? null, folgaDeFabrica: i.folgaDeFabrica, folgaEmTudo: vivo.ajuste.folga !== null,
+      tem: linha.tem, temDeQuem: linha.temDeQuem, saiuHoje: linha.saiuHoje, aCaminho: na(pronto.aCaminho),
+      sobra: exato !== null && exato.falta <= 0,
+    },
+    pelaReceita: i.pelaReceita, chuvaEDatas: vivo.ajuste.chuvaEDatas,
+    parecidos: i.parecidos.map((p) => ({ dia: p.dia, saiu: na(p.saiu), acabouAs: p.acabouAs, parte: p.parte, precisou: p.precisou === null ? null : na(p.precisou), fora: p.fora })),
+    quemUsa: i.quemUsa, tempo: i.tempo && { minutos: Math.round(i.tempo.base + i.tempo.cada * (linha.fazer || i.passo || 1)), ordens: i.tempo.ordens },
+    prova: provaNaTela(i), provaDe4: i.provaDe4.n ? i.provaDe4.conta : null, aoVivo: { dias: i.aoVivo.n, conta: i.aoVivo.conta, semana: i.aoVivo.semana }, ritmo: i.ritmo,
+    ultimos: i.ultimos.map((d) => diaNaTela(d, i.unidade)),
+  };
 }
 
 /** A lista do jeito que a tela a recebe: a de quem abre a página e a que volta junto com a recusa de uma lista velha. */

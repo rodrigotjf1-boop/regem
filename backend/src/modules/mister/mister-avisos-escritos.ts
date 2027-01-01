@@ -2,7 +2,7 @@ import { paraOWhatsapp } from '../whatsapp/formato-da-resposta';
 import type { GrupoDeAvisoEscrito } from './mister-conversa-config.service';
 import { TIPOS_DO_FISCAL } from './mister-avisos-fiscal';
 import { TIPOS_DAS_AUTORIZACOES } from './autorizacoes/aviso';
-import { TIPOS_DAS_IAS } from '../ia-do-dono/aviso';
+import { TIPOS_DAS_PECAS } from './pecas/pecas';
 import { AVISOS_DOS_DADOS } from './mister-avisos-dados-da-loja';
 import { AVISOS_DO_LEITOR } from './mister-avisos-leitor';
 import { TIPOS_DA_CONCILIACAO } from './mister-avisos-recebiveis';
@@ -53,7 +53,7 @@ const GRUPO_ESCRITO: Record<string, GrupoDeAvisoEscrito> = {
  * feita pelo Regem, o limite com a data em que foi lido e a operadora, de quem nunca se diz mais do que os números mostram. Os da IA ligada, a
  * hora e quantas consultas foram, que são a prova de quem usou.
  */
-const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DAS_AUTORIZACOES, ...TIPOS_DAS_IAS, ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR, ...TIPOS_DA_CONCILIACAO, ...TIPOS_DO_GOVERNO, ...AVISOS_DOS_DADOS, ...TIPOS_DA_MANUTENCAO, ...AVISOS_DA_COZINHA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS, ...TIPOS_DAS_TAXAS, ...TIPOS_DA_CENTRAL]);
+const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DAS_AUTORIZACOES, ...TIPOS_DAS_PECAS, ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR, ...TIPOS_DA_CONCILIACAO, ...TIPOS_DO_GOVERNO, ...AVISOS_DOS_DADOS, ...TIPOS_DA_MANUTENCAO, ...AVISOS_DA_COZINHA, ...TIPOS_DA_MANUTENCAO_NA_NUVEM, ...TIPOS_DAS_COMPRAS, ...TIPOS_DAS_TAXAS, ...TIPOS_DA_CENTRAL]);
 export function grupoEscritoDoTipo(tipo: string): GrupoDeAvisoEscrito | null {
   if (SEMPRE_FIXO.has(tipo)) return null;
   const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo);

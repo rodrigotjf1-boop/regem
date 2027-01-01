@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { apiAutorizacoes } from '@/lib/api-autorizacoes';
-import { ondeDaParaDar, type Escolha, type OpcaoDeAutorizar, type TelaDasAutorizacoes, type TelaDeDar } from '@/lib/autorizacoes';
+import { limiteEscrito, ondeDaParaDar, rotuloDoLimite, type Escolha, type OpcaoDeAutorizar, type TelaDasAutorizacoes, type TelaDeDar } from '@/lib/autorizacoes';
 import { emReais } from '@/lib/conciliacao';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Bloco } from '@/components/conciliacao/quadro';
@@ -111,7 +111,7 @@ function OQue({ t, aoEscolher }: { t: TelaDeDar; aoEscolher: (o: OpcaoDeAutoriza
             ))}
           </Linhas>
           <p className="text-sm">{t.aindaNao.texto}</p>
-          <Barra gasto={t.aindaNao.dias} teto={t.aindaNao.de} />
+          {t.nivel === 'presidente' && <Barra gasto={t.aindaNao.dias} teto={t.aindaNao.de} />}
           <Dica>{t.aindaNao.dica}</Dica>
         </Bloco>
         <Bloco titulo="Nunca">
@@ -144,7 +144,7 @@ function Montando({ t, e, passo, aoMudar, aoIr, aoDecidir }: {
         <Bloco titulo="Até quanto e até quando">
           {lugares.length > 1 && <Escolher id={`${id}-onde`} rotulo="Onde" valor={lugar.v} opcoes={lugares} aoMudar={(onde) => aoMudar({ ...e, onde })} />}
           {o.limites.length > 1 && (
-            <Escolher id={`${id}-limite`} rotulo={`Quantas vezes por ${o.por}`} valor={e.limite} opcoes={o.limites.map((n) => ({ v: n, rotulo: `Até ${n}` }))} aoMudar={(limite) => aoMudar({ ...e, limite })} />
+            <Escolher id={`${id}-limite`} rotulo={rotuloDoLimite(o.por, o.emReais)} valor={e.limite} opcoes={o.limites.map((n) => ({ v: n, rotulo: `Até ${limiteEscrito(n, o.emReais)}` }))} aoMudar={(limite) => aoMudar({ ...e, limite })} />
           )}
           {e.valor !== undefined && <Escolher id={`${id}-valor`} rotulo="Até quanto cada um" valor={e.valor} opcoes={o.valores.map((v) => ({ v, rotulo: emReais(v) }))} aoMudar={(valor) => aoMudar({ ...e, valor })} />}
           <Escolher id={`${id}-dias`} rotulo="Por quantos dias vale" valor={e.dias} opcoes={t.dias.map((n) => ({ v: n, rotulo: `${n} dias` }))} aoMudar={(dias) => aoMudar({ ...e, dias })} />

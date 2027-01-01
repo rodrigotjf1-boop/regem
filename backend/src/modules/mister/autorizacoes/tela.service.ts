@@ -9,8 +9,9 @@ import { lerAjustes, type AjustesDasAutorizacoes } from './ajustes';
 import { AutorizacoesService, ve } from './autorizacoes.service';
 import { comoAntes, ultimoQuePassou } from './boleto';
 import { AINDA_NAO, CATALOGO, CONFERE_O_LIMITE, DIAS, DIAS_DE_PROVA, lojasDitas, naLoja, NUNCA, ondeVale, TIPOS, type Dias, type Tipo } from './catalogo';
+import { diasDaProva, lerPortao } from './portao';
 import { hojeNa, horaNa, lojasDaEmpresa, naoEncontrada, UUID, type Loja, type Quem } from './comum';
-import { DEU_LUGAR, diaDito, diasEntre, estaViva, faltaDito, lojasSemEla, provaSemErro, vezes } from './contas';
+import { DEU_LUGAR, diaDito, diasEntre, estaViva, faltaDito, lojasSemEla, vezes } from './contas';
 import { planosPorPedir } from './fatos';
 import { lerAutorizacoes, lerForas, lerUsos, lojasDela, nomesDe, type Autorizacao, type Uso } from './leitura';
 import { lojasLigadas, PRECISA, tipoNoAr } from './ligacao';
@@ -71,6 +72,8 @@ export interface OpcaoDeAutorizar {
   lojas: { id: string; nome: string }[];
   todas: boolean;
   limites: number[];
+  /** O limite é em reais, e não em vezes. */
+  emReais?: true;
   por: string;
   /** Até quanto cada um, em centavos. Vazio nos que não têm valor. */
   valores: number[];
@@ -242,28 +245,31 @@ export class AutorizacoesTelaService {
     const l = await this.ler(u, agora);
     const { e, v, ajustes, minhas, todas, hoje } = l;
     const opcoes: OpcaoDeAutorizar[] = [];
-    for (const tipo of TIPOS.filter((t) => tipoNoAr(t) && (v.presidente || !CATALOGO[t].soPresidente))) {
+    // A que gasta só é oferecida com o portão aberto. Até lá, ela fica em "Ainda não", com os dias que já passaram.
+    const portao = await lerPortao(this.db, e.tenantId, agora);
+    for (const tipo of TIPOS.filter((t) => tipoNoAr(t) && (v.presidente || !CATALOGO[t].soPresidente) && (portao.aberto || !CATALOGO[t].soDepoisDaProva))) {
       const t = CATALOGO[tipo];
       const { livres, ligadas, valem } = await this.ondeFalta(l, tipo);
       const abertas = livres.filter((x) => ligadas.some((y) => y.id === x.id));
       opcoes.push({
         tipo, nome: t.nome, volta: t.volta, situacao: abertas.length ? 'livre' : livres.length ? 'sem_ligacao' : 'ja_vale',
         nota: abertas.length ? (valem.length ? `Já vale ${ondeVale(valem)}.` : null) : livres.length ? PRECISA[tipo] : null, lojas: abertas.map(({ id, nome }) => ({ id, nome })),
-        todas: abertas.length > 1 && abertas.length === todas.length, limites: [...t.limites], por: t.por === 'mes' ? 'mês' : 'dia', valores: [...(t.valores ?? [])],
+        todas: abertas.length > 1 && abertas.length === todas.length, limites: [...t.limites], ...(t.limiteEmReais ? { emReais: true as const } : {}), por: t.por === 'mes' ? 'mês' : 'dia', valores: [...(t.valores ?? [])],
         deInicio: { limite: t.deInicio.limite, ...(t.deInicio.valor ? { valor: t.deInicio.valor } : {}), dias: ajustes.diasNova },
         confere: [...t.confere, CONFERE_O_LIMITE], paraSozinha: ['Duas falhas seguidas.', 'Dois "não era para fazer" em 30 dias.', 'O seu acesso ao Regem terminou.', t.cai],
         avisaAntes: t.avisaAntes ? `${ajustes.avisarAntes === 1 ? 'Na véspera' : 'Dois dias antes'}, em "O que pede você", com o botão "Não desta vez"` : 'Não. Aqui não dá tempo',
       });
     }
-    const erros = l.usos.filter((x) => x.situacao === 'falhou').map((x) => x.dia).sort();
-    const primeira = l.autorizacoes.filter((a) => ve(e, a)).map((a) => a.de).sort()[0] ?? null;
-    const prova = provaSemErro(erros.at(-1) ?? null, primeira, hoje, DIAS_DE_PROVA);
+    const jaEntrou = (x: (typeof AINDA_NAO)[number]): boolean => !!x.tipo && portao.aberto && tipoNoAr(x.tipo);
     return {
       nivel: v.presidente ? 'presidente' : 'gerente', onde: minhas.length ? lojasDitas(minhas) : '', semPin: await this.semPin(e, u), dias: [...DIAS], contaDepois: CONTAR_DITO[ajustes.contar], opcoes,
       todasAsLojas: minhas.length > 1 && minhas.length === todas.length ? { ids: minhas.map((x) => x.id), nome: lojasDitas(minhas) } : null, nunca: [...NUNCA],
       aindaNao: {
-        linhas: AINDA_NAO.map((x) => ({ ...x })), texto: `Mexem com dinheiro. Entram depois de ${DIAS_DE_PROVA} dias sem nenhum erro nas primeiras.`, dias: Math.min(prova?.dias ?? 0, DIAS_DE_PROVA), de: DIAS_DE_PROVA,
-        dica: !prova ? 'A conta começa na primeira autorização que você der.' : `${['Nenhum dia ainda', 'Já foi 1'][prova.dias] ?? `Já foram ${prova.dias}`}.${erros.length ? ` O último erro foi ${noDia(erros.at(-1)!, hoje)}.` : ''}`,
+        linhas: AINDA_NAO.filter((x) => !jaEntrou(x)).map(({ nome, como }) => ({ nome, como })), texto: `Mexem com dinheiro. Entram depois de ${DIAS_DE_PROVA} dias sem nenhum erro nas primeiras.`, de: DIAS_DE_PROVA,
+        // A conta olha a empresa inteira. Ao gerente, ela diria que existe uma autorização que ele não vê.
+        ...(v.presidente
+          ? { dias: portao.dias ?? 0, dica: `${diasDaProva(portao)}${portao.ultimoErro ? ` O último erro foi ${noDia(portao.ultimoErro, hoje)}.` : ''}` }
+          : { dias: 0, dica: 'A conta é da empresa inteira, e quem a acompanha é o presidente.' }),
       },
     };
   }
@@ -285,10 +291,13 @@ export class AutorizacoesTelaService {
   }
 }
 
-const fezNoDia = (l: Lido, dia: string | null): UsoNaTela[] =>
-  l.vistas
-    .flatMap((x) => x.usos.filter((y) => y.dia === (dia ?? x.hoje) && y.situacao !== 'nao_desta_vez').map((y) => ({ em: y.em, linha: usoDeHoje(y, x, l.v) })))
-    .sort((a, b) => (a.em < b.em ? 1 : -1))
+/** Do mais novo ao mais velho. No mesmo instante, vale a ordem do registro, que é a da leitura. */
+const fezNoDia = (l: Lido, dia: string | null): UsoNaTela[] => {
+  const lugar = new Map(l.usos.map((u, i) => [u.id, i]));
+  return l.vistas
+    .flatMap((x) => x.usos.filter((y) => y.dia === (dia ?? x.hoje) && y.situacao !== 'nao_desta_vez').map((y) => ({ em: y.em, lugar: lugar.get(y.id) ?? 0, linha: usoDeHoje(y, x, l.v) })))
+    .sort((a, b) => (a.em === b.em ? a.lugar - b.lugar : a.em < b.em ? 1 : -1))
     .map((f) => f.linha);
+};
 export const faltaCriar = (p: PinDaPagina): boolean => p.tipo !== 'aprovacao';
 const daLojaDita = (lojas: readonly Loja[]): string => (lojas.length === 1 ? naLoja(lojas[0].nome).replace(/^na /, 'da ').replace(/^em /, 'de ') : 'das suas lojas');

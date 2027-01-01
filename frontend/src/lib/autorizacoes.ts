@@ -7,7 +7,7 @@ export type TomDoServidor = 'ok' | 'warn' | 'crit' | 'info' | 'neu';
 export type TomNaTela = 'ok' | 'aviso' | 'critico' | 'info' | 'neutro';
 export const TOM: Readonly<Record<TomDoServidor, TomNaTela>> = { ok: 'ok', warn: 'aviso', crit: 'critico', info: 'info', neu: 'neutro' };
 
-export type TipoDeAutorizacao = 'religar' | 'plano' | 'impressao' | 'teste' | 'nota' | 'boleto';
+export type TipoDeAutorizacao = 'religar' | 'plano' | 'impressao' | 'teste' | 'nota' | 'boleto' | 'de_fora';
 export type LojaDita = { id: string; nome: string };
 export type SituacaoDaAutorizacao = 'sozinha' | 'acaba' | 'valendo' | 'parada' | 'venceu';
 
@@ -81,7 +81,7 @@ export type AutorizacaoAberta = LinhaDaLista & {
   confere: string[];
   parouEm: string | null;
   pode: { parar: string | null; naLoja: string; continuaEm: string | null; desta: boolean; renovar: boolean; mudar: boolean; voltar: boolean; pedir: boolean };
-  escolhas: { limites: number[]; por: string; limite: number; valores: number[]; valor: number | null; dias: number };
+  escolhas: { limites: number[]; emReais?: true; por: string; limite: number; valores: number[]; valor: number | null; dias: number };
 };
 export type OpcaoDeAutorizar = {
   tipo: TipoDeAutorizacao;
@@ -92,6 +92,8 @@ export type OpcaoDeAutorizar = {
   lojas: LojaDita[];
   todas: boolean;
   limites: number[];
+  /** O limite é em reais, e não em vezes: só no que gasta. */
+  emReais?: true;
   por: string;
   /** Até quanto cada um, em centavos. Vazio nas que não têm valor. */
   valores: number[];
@@ -162,6 +164,10 @@ export function fraseQueMudou(detalhes: unknown): Pick<FraseParaAssinar, 'frase'
 export const TITULO_DE_ASSINAR: Readonly<Record<AcaoDaAssinatura, string>> = {
   nova: 'Assinar a autorização', mudar: 'Mudar o limite', renovar: 'Renovar a autorização', voltar: 'Fazer valer de novo',
 };
+/** O limite escolhido: "5", ou "R$ 60,00" no que gasta. */
+export const limiteEscrito = (limite: number, comReais?: true): string => (comReais ? limite.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : String(limite));
+/** O rótulo do campo em que se escolhe o limite. */
+export const rotuloDoLimite = (por: string, comReais?: true): string => (comReais ? `Até quanto por ${por}` : `Quantas vezes por ${por}`);
 /** "até 10 por mês, de até R$ 2.000,00 cada", no meio de uma frase. */
 export const limiteNaFrase = (limite: string, cada: string | null): string => (cada ? `${limite}, ${cada.charAt(0).toLowerCase()}${cada.slice(1)}` : limite);
 /** Em "Mudar o limite", quando só dá para mudar por quantos dias ela vale. */

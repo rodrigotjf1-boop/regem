@@ -19,12 +19,11 @@ import { contratosDaLojaLigado } from '../../common/contratos-da-loja';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
 import { ehAvisoDoContrato } from './mister-avisos-contratos';
 import { avisoDoSalaoLigado, ehAvisoDoSalao } from './mister-avisos-salao';
+import { avisoDaPecaLigado, ehAvisoDaPeca } from './pecas/pecas';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
 import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
-import { iaDoDonoAberta } from '../../common/ia-do-dono';
 import { ehAvisoDasAutorizacoes } from './autorizacoes/aviso';
-import { ehAvisoDasIas } from '../ia-do-dono/aviso';
 import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { ehAvisoDasVagas } from './mister-avisos-vagas';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
@@ -167,12 +166,12 @@ export class MisterAvisosConfigService {
           (!ehAvisoDoContrato(t.tipo) || contratosDaLojaLigado()) &&
           // Regras do salão e treino da equipe (ST5): cada um com a chave da área dele.
           (!ehAvisoDoSalao(t.tipo) || avisoDoSalaoLigado(t.tipo)) &&
+          // As peças da pasta `pecas`: cada aviso com a chave da peça dele.
+          (!ehAvisoDaPeca(t.tipo) || avisoDaPecaLigado(t.tipo)) &&
           // Campanhas com teto (CV1): só com `CAMPANHAS_COM_TETO` ligada.
           (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
           // O que o Mister pode fazer sem perguntar (AG12): só com `MISTER_AUTORIZACOES` ligada.
           (!ehAvisoDasAutorizacoes(t.tipo) || misterAutorizacoesLigado()) &&
-          // A IA do dono ligada ao Regem (VI3): só com `IA_DO_DONO` ligada.
-          (!ehAvisoDasIas(t.tipo) || iaDoDonoAberta()) &&
           // Vagas em ordem (CV5): só com `VAGAS_EM_ORDEM` ligada.
           (!ehAvisoDasVagas(t.tipo) || vagasEmOrdem()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.

@@ -122,16 +122,38 @@ export class LigacoesDaIaService {
     exigirAberta();
     exigirPresidente(u);
     const c = lerCorpo(dto, ['versao', 'pin']);
-    const versao = lerVersao(c.versao), hoje = hojeISO();
+    const antes = await this.aRenovar(u, id, lerVersao(c.versao));
+    await this.pin.conferir(u, c.pin, 'renovar');
+    return this.gravarRenovada(u, antes, await this.novoPrazo(u.tenantId, antes));
+  }
+
+  /**
+   * Pela página do PIN do Mister (VI4): o PIN já foi conferido ali, e a pessoa assinou a data que leu. Se a conta de agora dá outra (o dia virou, ou o
+   * prazo mudou nos ajustes), nada é gravado, e a data de agora volta para ela conferir.
+   */
+  async renovarAte(u: AuthUser, id: string, lida: { versao: number; ate: string }): Promise<{ mudou: boolean; ate: string }> {
+    exigirAberta();
+    exigirPresidente(u);
+    const antes = await this.aRenovar(u, id, lida.versao);
+    const prazo = await this.novoPrazo(u.tenantId, antes);
+    if (prazo.ate !== lida.ate) return { mudou: true, ate: prazo.ate };
+    return { mudou: false, ate: (await this.gravarRenovada(u, antes, prazo)).ate };
+  }
+
+  private async aRenovar(u: AuthUser, id: string, versao: number): Promise<Ligacao> {
     const antes = await this.viva(this.db, u.tenantId, id);
     if (antes.versao !== versao) throw conflito(SEM_A_VERSAO_DE_AGORA, 'VERSAO_DE_ANTES');
     if (antes.parouPor) throw conflito('Esta ligação está parada. Religue primeiro.', 'LIGACAO_PARADA');
-    if (situacaoDaLigacao({ parou: false, ate: antes.ate }, hoje) === 'ligada') throw conflito('Ainda não é hora de renovar esta ligação.', 'AINDA_NAO_VENCE');
+    if (situacaoDaLigacao({ parou: false, ate: antes.ate }, hojeISO()) === 'ligada') throw conflito('Ainda não é hora de renovar esta ligação.', 'AINDA_NAO_VENCE');
     await this.acessoPara(this.db, u.tenantId, antes.colaboradorId, antes.assuntos, true);
-    await this.pin.conferir(u, c.pin, 'renovar');
-    const { valeDias } = await ajusteDaEmpresa(this.db, u.tenantId);
-    const ate = ateDepoisDeRenovar(antes.ate, valeDias, hoje);
-    return this.gravar(u, antes.id, versao, 'renovada', { de: antes.ate, para: ate }, sql`ate = ${ate}::date, vale_dias = ${valeDias}`, (l) => ({ id: l.id, ate: l.ate, versao: l.versao }));
+    return antes;
+  }
+  private async novoPrazo(tenantId: string, antes: Ligacao): Promise<{ ate: string; valeDias: number }> {
+    const { valeDias } = await ajusteDaEmpresa(this.db, tenantId);
+    return { valeDias, ate: ateDepoisDeRenovar(antes.ate, valeDias, hojeISO()) };
+  }
+  private gravarRenovada(u: AuthUser, antes: Ligacao, { ate, valeDias }: { ate: string; valeDias: number }): Promise<{ id: string; ate: string; versao: number }> {
+    return this.gravar(u, antes.id, antes.versao, 'renovada', { de: antes.ate, para: ate }, sql`ate = ${ate}::date, vale_dias = ${valeDias}`, (l) => ({ id: l.id, ate: l.ate, versao: l.versao }));
   }
 
   /** A que parou sozinha volta a ler, com a conta da hora zerada. */

@@ -24,7 +24,7 @@ import { destinosDoSalao, ehAvisoDoSalao, type TipoDoSalao } from './mister-avis
 import { DESTINOS_DA_CENTRAL, ehAvisoDaCentral, type TipoDaCentral } from './mister-avisos-da-central';
 import { ehAvisoDasCampanhas, type TipoDasCampanhas } from './mister-avisos-campanhas';
 import { ehAvisoDasAutorizacoes, type TipoDasAutorizacoes } from './autorizacoes/aviso';
-import { ehAvisoDasIas, type TipoDasIas } from '../ia-do-dono/aviso';
+import { avisoDaPeca, destinosDaPeca, ehAvisoDaPeca, TIPOS_DAS_PECAS, type TipoDasPecas } from './pecas/pecas';
 import type { TipoDasVagas } from './mister-avisos-vagas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
@@ -230,8 +230,8 @@ export type TipoDeAviso =
   | TipoDasCampanhas
   // O que o Mister pode fazer sem perguntar (AG12; `autorizacoes/aviso.ts`): só com `MISTER_AUTORIZACOES` ligada.
   | TipoDasAutorizacoes
-  // A IA do dono ligada ao Regem (VI3; `ia-do-dono/aviso.ts`): só com `IA_DO_DONO` ligada.
-  | TipoDasIas
+  // As peças da pasta `pecas` (QP4, OL4, VI4 e EF4): cada uma com a chave dela.
+  | TipoDasPecas
   | TipoDasVagas;
 
 export interface RegraDoAviso {
@@ -417,24 +417,6 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'O próprio Mister',
     titulo: 'Um recado tentou usar a sua autorização',
     descricao: 'Quando a nota de um fornecedor traz um texto mandando fazer o que você autorizou. Ele não faz: só vale o registro do Regem.',
-    padrao: regra(['presidente']),
-    jaFunciona: true,
-  },
-  // A IA do dono ligada ao Regem (VI3; protótipo `regem-ia-do-dono.html`). Texto fixo, só ao presidente, ligados de fábrica e comuns. A tela só os mostra com
-  // `IA_DO_DONO` ligada.
-  {
-    tipo: 'ia_ligada_parou',
-    grupo: 'O próprio Mister',
-    titulo: 'Uma IA ligada parou sozinha',
-    descricao: 'Ela passou do limite de consultas por hora, ou um código de entrada dela apareceu duas vezes. Só volta com o PIN, em Configurações › Aplicativos conectados.',
-    padrao: regra(['presidente']),
-    jaFunciona: true,
-  },
-  {
-    tipo: 'ia_ligada_vencendo',
-    grupo: 'O próprio Mister',
-    titulo: 'A ligação de uma IA perto de vencer',
-    descricao: 'Sete dias antes, uma vez. Sem renovar, ela para de ler no fim do prazo.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
@@ -1325,6 +1307,12 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  // As peças da pasta `pecas` (QP4, OL4, VI4 e EF4). Texto fixo, sem IA, ligados de fábrica e comuns: o nome, a frase e para onde vai estão no arquivo de
+  // cada peça. A tela só os mostra com a chave dela ligada.
+  ...TIPOS_DAS_PECAS.map((tipo): TipoDoAviso => {
+    const { grupo, titulo, descricao, deFabrica, parametro } = avisoDaPeca(tipo);
+    return { tipo, grupo, titulo, descricao, padrao: regra([...deFabrica], parametro ? { parametro: parametro.deFabrica } : {}), jaFunciona: true };
+  }),
   // O teto das campanhas (CV-3; protótipo `regem-campanhas-e-vagas.html`). Texto fixo, sem IA, só ao presidente, ligado de fábrica e comum. A tela
   // só o mostra com `CAMPANHAS_COM_TETO` ligada.
   {
@@ -1637,9 +1625,10 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasTaxas(tipo)) return destinosDasTaxas(tipo);
   if (ehAvisoDosAplicativos(tipo)) return destinosDosAplicativos(tipo);
   if (ehAvisoDaReputacao(tipo)) return destinosDaReputacao(tipo);
-  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo) || ehAvisoDasAutorizacoes(tipo) || ehAvisoDasIas(tipo)) return ['presidente'];
+  if (ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo) || ehAvisoDasAutorizacoes(tipo)) return ['presidente'];
   if (ehAvisoDoContrato(tipo)) return destinosDoContrato(tipo);
   if (ehAvisoDoSalao(tipo)) return destinosDoSalao(tipo);
+  if (ehAvisoDaPeca(tipo)) return destinosDaPeca(tipo);
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDaFiscalizacao(tipo)) return ['presidente'];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1698,10 +1687,14 @@ function regraSalvaOuPadrao(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | nu
             ? (QUANDO_DO_PONTO as readonly number[]).includes(Number(salva.parametro)) && salva.parametro !== null
               ? Number(salva.parametro)
               : p.parametro
-            : null,
+            : parametroDaPeca(tipo)?.includes(Number(salva.parametro))
+              ? Number(salva.parametro)
+              : p.parametro,
     ...valores(),
   };
 }
+
+const parametroDaPeca = (tipo: TipoDeAviso): readonly number[] | undefined => (ehAvisoDaPeca(tipo) ? avisoDaPeca(tipo).parametro?.valores : undefined);
 
 /**
  * Confere o que a tela manda salvar — toda recusa ANTES da gravação (V86). Devolve a lista pronta para gravar ou a frase do
@@ -1747,6 +1740,10 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
       parametro = r.parametro === null || r.parametro === undefined || r.parametro === '' ? NaN : Number(r.parametro);
       if (!(QUANDO_DO_PONTO as readonly number[]).includes(parametro))
         return { erro: 'Escolha quando avisar do ponto esquecido: no dia seguinte às 10h, 30 minutos depois ou 1 hora depois.' };
+    }
+    if (parametroDaPeca(tipo)) {
+      parametro = Number(r.parametro ?? NaN);
+      if (!parametroDaPeca(tipo)!.includes(parametro)) return { erro: avisoDaPeca(tipo as TipoDasPecas).parametro!.erro };
     }
     // O gasto do WhatsApp oficial (G2): só os destinos de dinheiro, sem "se ninguém resolver"; o gasto com os valores.
     let valores: number[] | undefined;
@@ -1828,8 +1825,8 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     if (ehAvisoDaReputacao(tipo) && (destinos.some((d) => !(destinosDaReputacao(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir. O saldo do
-    // banco, no caixa dos próximos dias, o teto das campanhas, a autorização que parou e a IA ligada, também.
-    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo) || ehAvisoDasAutorizacoes(tipo) || ehAvisoDasIas(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+    // banco, no caixa dos próximos dias, o teto das campanhas e a autorização que parou, também.
+    if ((ehAvisoDaAgenda(tipo) || ehAvisoDoCaixa(tipo) || ehAvisoDasCampanhas(tipo) || ehAvisoDasAutorizacoes(tipo)) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
     // Contratos da loja (CX5): o aluguel é só do presidente, e o que o gerente vê vai só pelo WhatsApp dele. Ninguém mais tem a quem subir.
     if (ehAvisoDoContrato(tipo) && (destinos.some((d) => !(destinosDoContrato(tipo) as string[]).includes(d)) || escalaMin !== null))
@@ -1837,6 +1834,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Regras do salão e treino da equipe (ST5): o que falta e o que se confere é de quem abre a tela, e nada disso aparece na frente do cliente.
     if (ehAvisoDoSalao(tipo) && (destinos.some((d) => !(destinosDoSalao(tipo) as string[]).includes(d)) || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'salao_som' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".` };
+    // As peças da pasta `pecas`: só pelo WhatsApp de quem abre a tela dela.
+    if (ehAvisoDaPeca(tipo) && (destinos.some((d) => !(destinosDaPeca(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${destinosAceitos(tipo).includes('gerente') ? ' ou do gerente da loja' : ''}, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
     if (ehAvisoDeNotaDeCompra(tipo) && [...destinos, ...(escalaMin === null ? [] : escalaPara)].some((d) => !(destinosDaNotaDeCompra(tipo) as string[]).includes(d)))

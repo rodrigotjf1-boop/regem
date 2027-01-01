@@ -27,6 +27,7 @@ const NOME_DO_ITEM: Record<ItemDaVitrine, string> = {
   alergenos: 'Alérgenos', preco: 'Preço dos pratos',
 };
 
+export type CartaoDosAssistentes = Awaited<ReturnType<AssistentesDeIaService['cartao']>>;
 /** A última correção de um item, quando ela ainda diz alguma coisa: a que pegou some com o "Certo". */
 function aCorrecao(f: Fato, n: NoGoogle | null): { correcao?: Pick<Correcao, 'situacao' | 'dito' | 'em' | 'quem'> } {
   const k = f.google === undefined || situacaoDoFato(f) === 'certo' ? null : n?.correcoes.find((x) => x.item === f.item && x.situacao !== 'confirmada');

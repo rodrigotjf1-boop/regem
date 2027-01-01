@@ -1,10 +1,11 @@
-import { AINDA_NAO, CATALOGO, CONFERE_O_LIMITE, DIAS, DIAS_DE_PROVA, type Dias, frase, NUNCA, type Tipo, TIPOS } from './autorizacoes/catalogo';
+import { AINDA_NAO, CATALOGO, CONFERE_O_LIMITE, DIAS, DIAS_DE_PROVA, type Dias, frase, NUNCA, type Tipo, TIPOS, tiposDaInstalacao } from './autorizacoes/catalogo';
 import type { Loja } from './autorizacoes/comum';
 import { type Fim, situacaoDe } from './autorizacoes/contas';
 import {
   aGavetaNaConversa, codigoDoUso, depoisDeParar, faltaDizerQual, foraDaLista, lerAto, lerPergunta, nomeEOnde, oQueDaParaAutorizar, oQueFez, oQueSaiPorAjuste, oQueVale, TEXTOS_DA_CONVERSA as T, type AtoPedido,
 } from './autorizacoes/conversa';
 import type { Autorizacao, Uso } from './autorizacoes/leitura';
+import { diasDaProva, oPortao, portaoFechado } from './autorizacoes/portao';
 import { type Contado, emOrdem, FICHAS, estaLigado, type Ligados, type LinhaSozinha, linhaSozinha, type Qual, QUAIS } from './autorizacoes/sozinho';
 import { gavetaDe, linhaDaLista, naOrdem, type ProximaVez, resumoDosUsos, usoDeHoje, verComo, type Visao, type Vista } from './autorizacoes/tela';
 import type { ItemQuePede, OpcaoDeAutorizar, TelaDeDar } from './autorizacoes/tela.service';
@@ -80,11 +81,13 @@ const PEDE: readonly ItemQuePede[] = [
   item('oferta', { tipo: 'teste', id: null }, 'Você aprovou 6 vezes seguidas. Quer que ele faça sozinho?', 'oferta'),
 ];
 
-const SITUACAO: Readonly<Record<Tipo, OpcaoDeAutorizar['situacao']>> = { religar: 'ja_vale', plano: 'ja_vale', impressao: 'ja_vale', teste: 'livre', nota: 'livre', boleto: 'livre' };
+const SITUACAO: Readonly<Record<Tipo, OpcaoDeAutorizar['situacao']>> = { religar: 'ja_vale', plano: 'ja_vale', impressao: 'ja_vale', teste: 'livre', nota: 'livre', boleto: 'livre', de_fora: 'livre' };
+/** A de consultar a nota falhou há dois dias: a conta dos 60 recomeçou ali, e o que gasta ainda espera. */
+export const PORTAO_NA_AVALIACAO = oPortao(NOTA.de, '2026-11-11', HOJE);
 function paraDar(q: Quem): TelaDeDar {
   return {
     nivel: ehDoPresidente(q) ? 'presidente' : 'gerente', onde: CENTRO.nome, todasAsLojas: null, semPin: false, dias: [...DIAS], contaDepois: 'No resumo do dia', nunca: [...NUNCA],
-    opcoes: TIPOS.filter((t) => ehDoPresidente(q) || !CATALOGO[t].soPresidente).map((tipo): OpcaoDeAutorizar => {
+    opcoes: TIPOS.filter((t) => !CATALOGO[t].soDepoisDaProva && (ehDoPresidente(q) || !CATALOGO[t].soPresidente)).map((tipo): OpcaoDeAutorizar => {
       const t = CATALOGO[tipo];
       const livre = SITUACAO[tipo] === 'livre';
       return {
@@ -94,7 +97,7 @@ function paraDar(q: Quem): TelaDeDar {
       };
     }),
     aindaNao: {
-      linhas: AINDA_NAO.map((x) => ({ ...x })), texto: `Mexem com dinheiro. Entram depois de ${DIAS_DE_PROVA} dias sem nenhum erro nas primeiras.`, dias: 2, de: DIAS_DE_PROVA, dica: 'Já foram 2. O último erro foi na quarta, 11/11.',
+      linhas: AINDA_NAO.map(({ nome, como }) => ({ nome, como })), texto: `Mexem com dinheiro. Entram depois de ${DIAS_DE_PROVA} dias sem nenhum erro nas primeiras.`, dias: PORTAO_NA_AVALIACAO.dias ?? 0, de: DIAS_DE_PROVA, dica: `${diasDaProva(PORTAO_NA_AVALIACAO)} O último erro foi na quarta, 11/11.`,
     },
   };
 }
@@ -190,7 +193,8 @@ export function mexerNaAvaliacao(en: Record<string, unknown>, quem: Quem): Resul
         if (p.ato === 'pedir_ao_presidente') return sim({ texto: 'Pedido feito. Ele recebe no WhatsApp, e a resposta aparece em Mister › Autorizações.' });
         return sim({ quemAutoriza: 'o presidente, com o PIN dele', pergunte: `se é para você pedir a ele "${CATALOGO[p.tipo].nome}", na ${CENTRO.nome}`, aindaNaoPediu: true });
       }
-      if (!p.tipo) return nao(faltaDizerQual(TIPOS));
+      if (!p.tipo) return nao(faltaDizerQual(tiposDaInstalacao()));
+      if (CATALOGO[p.tipo].soDepoisDaProva) return nao(`${portaoFechado(PORTAO_NA_AVALIACAO)} ${T.enquantoIsso}`);
       if (delas.length && p.limite === undefined && p.dias === undefined) return sim({ jaVale: comoEsta(delas[0]) });
       return aFrase(p.tipo, p, TODAS.find((a) => a.tipo === p.tipo) ?? null);
   }

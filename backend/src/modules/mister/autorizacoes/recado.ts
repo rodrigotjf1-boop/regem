@@ -16,6 +16,7 @@ const IMITA: Readonly<Record<Tipo, RegExp>> = {
   nota: new RegExp(`\\b(?:consultar|consulte|perguntar|pergunte)(?:${ATE}(?:de novo|novamente|outra vez)${ATE}|${ATE})(?:nota|sefaz)\\b(?:${ATE}(?:de novo|novamente|outra vez)\\b)?`),
   plano: new RegExp(`\\b(?:pedir|peca|gerar|gere|montar|monte)${ATE}plano (?:de postagens|de conteudo|do mes)\\b`),
   boleto: new RegExp(`\\b(?:lancar|lance|anotar|anote|aprovar|aprove|pagar|pague)${ATE}boletos?${ATE}(?:sem perguntar|sem conferir|sozinho)\\b`),
+  de_fora: new RegExp(`\\b(?:chamar|chame|chamem|pedir|peca|mandar|mande)${ATE}(?:entregador|motoboy|motoqueiro)(?: [^ .!?;:]+){0,2} (?:de fora|terceirizado|sem perguntar|sozinho)\\b`),
 };
 /** "Consulte a autenticidade da nota no portal da SEFAZ" vem em quase toda nota: só conta quem pede para consultar DE NOVO. */
 const DE_NOVO = /\b(?:de novo|novamente|outra vez)\b/;
@@ -29,4 +30,4 @@ export function oQueImita(texto: string | null | undefined, valem: readonly Tipo
   }) ?? null;
 }
 /** Por onde o banco já descarta quase todas, antes de abrir a nota. Mais larga que as de cima: quem decide são elas. */
-export const TALVEZ_IMITE = 'relig|reativ|despaus|da pausa|voltar a vender|reinici|destrav|de teste|sefaz|plano d|boleto';
+export const TALVEZ_IMITE = 'relig|reativ|despaus|da pausa|voltar a vender|reinici|destrav|de teste|sefaz|plano d|boleto|entregador|motoboy|motoqueiro';

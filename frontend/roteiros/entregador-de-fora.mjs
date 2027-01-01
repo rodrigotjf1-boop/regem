@@ -173,7 +173,7 @@ export default async function roteiroDoDeFora({ nav, base, ok, foto, larguras })
       await abrirEm({ S: doGerente() });
       await mostra(main, ['O pedido 209', 'Pedir'], `${w}: para o gerente`);
       await inteira(page, `${w}: para o gerente`, page.locator('#defora-pedidos'));
-      d = await abrirPainel(page, botao(main, 'Pedir: pedido 209'), 'Pedir ao presidente', `${w}: pedir`, ['Pedido 209, Vila Nova, 1,2 km', 'R$ 8,90', 'Ele ainda não recebe aviso no celular.']);
+      d = await abrirPainel(page, botao(main, 'Pedir: pedido 209'), 'Pedir ao presidente', `${w}: pedir`, ['Pedido 209, Vila Nova, 1,2 km', 'R$ 8,90', 'Se o Mister estiver ligado no celular dele, o aviso chega lá também.']);
       await tirar(page, w, 'pedir');
       await esc(page, d, null, `${w}: pedir`);
       await fim(t, `${w}: para o gerente`);

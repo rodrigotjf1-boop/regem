@@ -14,6 +14,8 @@ import { EntregadorDeForaConsoleController } from './entregador-de-fora-console.
 import { EntregadorDeForaConsoleService } from './entregador-de-fora-console.service';
 import { EntregadorDeForaController } from './entregador-de-fora.controller';
 import { EntregadorDeForaRotina } from './entregador-de-fora.rotina';
+import { EntregadorParaAvisarService } from './entregador-para-avisar.service';
+import { EntregadorPeloMisterService } from './entregador-pelo-mister.service';
 import { ListaDoDeForaService } from './lista.service';
 import { MapaDaEntregaService } from './mapa.service';
 import { PassosDaCorridaService } from './passos.service';
@@ -37,6 +39,8 @@ import { QuantoCustaService } from './quanto-custa.service';
     AcompanharLalamoveService, AjustesDoDeForaService, ChamarDeForaService, CorridasDeForaService, DaCasaService, EntregadorDeForaPinService, EntregadorDeForaRotina, ListaDoDeForaService,
     MapaDaEntregaService, PassosDaCorridaService, PortaDaLalamoveService, PortaDoIfoodService, PortasDeEntregaService, PrecosDoDeForaService, QuantoCustaService,
     EntregadorDeForaConsoleService, DistribuicaoService, DistribuicaoGuard, PerfilDistGuard,
+    // A conversa e os avisos do Mister (EF4): ele os acha pela classe.
+    EntregadorParaAvisarService, EntregadorPeloMisterService,
   ],
   exports: [ListaDoDeForaService, CorridasDeForaService],
 })

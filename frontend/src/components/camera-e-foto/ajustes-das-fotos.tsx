@@ -12,6 +12,10 @@ const GRUPOS: GrupoDeAjustes[] = [
       { id: 'compararFoto', rotulo: 'Comparar com a foto certa', ajuda: 'Só nas tarefas que têm foto certa.', tipo: 'chave' },
       { id: 'pedirOutra', rotulo: 'Pedir outra quando a foto é repetida', ajuda: 'Antes de a tarefa fechar. Quem tirou ainda pode dizer que é esta mesmo.', tipo: 'chave' },
       {
+        id: 'avisarGerente', rotulo: 'Avisar o gerente', ajuda: 'Pelo WhatsApp, quando o mesmo ponto falta na foto. Na tela, toda foto diferente aparece na hora.', tipo: 'selecao',
+        opcoes: [{ v: 'primeira', rotulo: 'Na primeira foto diferente' }, { v: 'terceira', rotulo: 'Na terceira foto diferente' }, { v: 'semana', rotulo: 'Só no resumo da semana' }],
+      },
+      {
         id: 'quandoAcabando', rotulo: 'Quando as fotos do mês estiverem acabando', tipo: 'selecao',
         opcoes: [{ v: 'prato_vitrine', rotulo: 'Conferir só prato e vitrine' }, { v: 'parar', rotulo: 'Parar de conferir' }],
       },

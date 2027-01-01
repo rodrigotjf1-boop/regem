@@ -15,7 +15,7 @@ const HOJE = '2027-05-17';
 const CENTRO: LojaDita = { id: 'c', nome: 'Loja Centro' };
 const NORTE: LojaDita = { id: 'n', nome: 'Loja Norte' };
 const DUAS = [CENTRO, NORTE];
-const SEM_VALOR = TIPOS.filter((t) => t !== 'boleto');
+const SEM_VALOR = TIPOS.filter((t) => !CATALOGO[t].valores);
 
 type Uso = UsoParaContar & { loja: string; oQue: string };
 const u = (dia: string, loja: string, oQue: string, certo = true, naoEra = false): Uso => ({ dia, loja, oQue, situacao: certo ? 'feito' : 'falhou', naoEra });
@@ -97,7 +97,7 @@ describe('as contas, iguais às do desenho', () => {
 
   it('o que ainda dá para dar, a oferta depois de seis iguais, e os 60 dias sem erro', () => {
     const vivas = DESENHO.filter((a) => estaViva(sit(a))).map((a) => ({ tipo: a.tipo, lojas: a.lojas.map((l) => l.id) }));
-    expect(TIPOS.map((t) => [t, lojasSemEla(t, ['c', 'n'], vivas)])).toEqual([['religar', []], ['plano', []], ['impressao', ['n']], ['teste', ['c', 'n']], ['nota', ['c', 'n']], ['boleto', ['c', 'n']]]);
+    expect(TIPOS.map((t) => [t, lojasSemEla(t, ['c', 'n'], vivas)])).toEqual([['religar', []], ['plano', []], ['impressao', ['n']], ['teste', ['c', 'n']], ['nota', ['c', 'n']], ['boleto', ['c', 'n']], ['de_fora', ['c', 'n']]]);
     expect(seguidas([1, 1, 1, 1, 1, 1, 0, 1].map((x) => ({ sim: !!x })))).toBe(6);
     expect(seguidas([])).toBe(0);
     expect(provaSemErro('2027-05-15', '2027-01-18', HOJE, 60)).toEqual({ dias: 2, quando: '2027-07-14' });
@@ -170,35 +170,36 @@ describe('o boleto por foto com a frase assinada', () => {
 });
 
 describe('o catálogo é fechado', () => {
-  it('tem os cinco tipos da primeira leva e o boleto por foto, e nada além deles', () => {
+  it('tem os cinco tipos da primeira leva, o boleto por foto e o entregador de fora, e nada além deles', () => {
     expect(Object.keys(CATALOGO)).toEqual([...TIPOS]);
-    expect([...TIPOS]).toEqual(['religar', 'plano', 'impressao', 'teste', 'nota', 'boleto']);
+    expect([...TIPOS]).toEqual(['religar', 'plano', 'impressao', 'teste', 'nota', 'boleto', 'de_fora']);
     for (const fora of ['entregador', 'pagar', 'cancelar', 'constructor', '__proto__', '', null, undefined, 1]) expect(ehTipo(fora)).toBe(false);
   });
 
-  it('nenhuma porta pede PIN, mexe com dinheiro, publica ou leva dado de alguém', () => {
+  it('nenhuma porta publica ou leva dado de alguém, e a única que gasta, e por isso pede o PIN na conversa, espera o portão', () => {
     expect(TIPOS.map((t) => [t, CATALOGO[t].porta])).toEqual([
-      ['religar', 'aplicativo_arrumar'], ['plano', 'pedido_de_plano'], ['impressao', 'reiniciar_impressao'], ['teste', 'imprimir_teste'], ['nota', 'consultar_nota'], ['boleto', 'anotar_boleto'],
+      ['religar', 'aplicativo_arrumar'], ['plano', 'pedido_de_plano'], ['impressao', 'reiniciar_impressao'], ['teste', 'imprimir_teste'], ['nota', 'consultar_nota'], ['boleto', 'anotar_boleto'], ['de_fora', 'fora_chamar'],
     ]);
     const portas = new Set<string>(TIPOS.map((t) => CATALOGO[t].porta));
-    // As ações da conversa: tirando a de arrumar nos aplicativos (que aqui só religa), nenhuma tem autorização.
+    // As ações da conversa: tirando a de arrumar nos aplicativos (que aqui só religa) e a de chamar o de fora, nenhuma tem autorização.
     const doPin = Object.entries(ACOES).filter(([, a]) => a.nivel === 'pin').map(([k]) => k);
     expect(doPin.length).toBeGreaterThan(20);
-    expect(doPin.filter((k) => portas.has(k))).toEqual([]);
-    expect(Object.keys(ACOES).filter((k) => portas.has(k))).toEqual(['aplicativo_arrumar']);
+    expect(doPin.filter((k) => portas.has(k))).toEqual(['fora_chamar']);
+    expect(TIPOS.filter((t) => CATALOGO[t].soDepoisDaProva)).toEqual(['de_fora']);
+    expect(Object.keys(ACOES).filter((k) => portas.has(k))).toEqual(['fora_chamar', 'aplicativo_arrumar']);
     expect(ACOES.aplicativo_arrumar.nivel).toBe('botao');
     for (const p of ['reiniciar_impressao', 'imprimir_teste', 'consultar_nota'] as const) expect(PROCEDIMENTOS[p].nivel).toBe('botao');
     // E o que as frases dizem: nenhuma promete o que não se autoriza.
     const proibido = /\bpag(?:ar|a|ue)\b|transferir|estorn|devolver|publicar|postar|apagar|excluir|senha|mensagem|e-mail|telefone|\bcpf\b|cliente|admitir|demitir|assinar/i;
     for (const t of SEM_VALOR) expect(`${CATALOGO[t].quando} ${CATALOGO[t].faz}`).not.toMatch(proibido);
-    // O boleto é o único com valor: anota "nas contas a pagar", e diz que pagar continua com a pessoa.
-    expect(TIPOS.filter((t) => CATALOGO[t].valores)).toEqual(['boleto']);
+    // O boleto anota "nas contas a pagar", e diz que pagar continua com a pessoa. Só ele e o de fora têm valor.
+    expect(TIPOS.filter((t) => CATALOGO[t].valores)).toEqual(['boleto', 'de_fora']);
     expect(`${CATALOGO.boleto.quando} ${CATALOGO.boleto.faz}`.replace('nas contas a pagar', '')).not.toMatch(proibido);
     expect(CATALOGO.boleto.fica).toBe('Pagar continua com você.');
   });
 
   it('os limites e os dias são os do desenho, e o começo cabe neles', () => {
-    expect(TIPOS.map((t) => [t, ...CATALOGO[t].limites])).toEqual([['religar', 3, 5, 10], ['plano', 1], ['impressao', 1, 2, 3, 5], ['teste', 1, 3, 5], ['nota', 5, 10, 20], ['boleto', 5, 10, 20]]);
+    expect(TIPOS.map((t) => [t, ...CATALOGO[t].limites])).toEqual([['religar', 3, 5, 10], ['plano', 1], ['impressao', 1, 2, 3, 5], ['teste', 1, 3, 5], ['nota', 5, 10, 20], ['boleto', 5, 10, 20], ['de_fora', 40, 60, 100]]);
     expect(CATALOGO.boleto.valores).toEqual([50_000, 100_000, 200_000, 500_000]);
     expect(CATALOGO.boleto.valores).toContain(CATALOGO.boleto.deInicio.valor);
     expect([...DIAS]).toEqual([30, 60, 90]);

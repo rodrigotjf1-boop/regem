@@ -62,6 +62,7 @@ import { TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacote';
 import { FERRAMENTA_DA_PERGUNTA, FERRAMENTA_DO_LUCRO } from './mister-lucro-ferramentas';
 import { TEXTOS_DO_LUCRO } from './mister-lucro';
 import { TEXTOS_DO_SALAO_NO_MISTER } from './mister-acoes-salao';
+import { ehFerramentaDaPeca, PECAS, pecaDaFerramenta, type FerramentaDaPeca } from './pecas/pecas';
 import { FERRAMENTA_DOS_APLICATIVOS } from './mister-aplicativos-ferramentas';
 import { TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
 import { FERRAMENTA_DA_REPUTACAO } from './mister-reputacao-ferramentas';
@@ -154,6 +155,7 @@ import type { FerramentaDasCompras } from './mister-compras-ferramentas';
 import { MisterPropostasService, PropostaPendente } from './mister-propostas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo, motivoDoPerfil } from './mister-motivo';
+import { algumSemNome, ehDoCaixa, foraDosSemNome, PORQUE_SEM_NOME, semNomeNaHora, semNomeNoTurno, type TurnosSemNome } from './mister-sem-nome';
 import { PROCEDIMENTOS, propostaDoAviso } from './mister-procedimentos';
 import {
   PROCEDIMENTOS_QUE_A_IA_PROPOE,
@@ -715,6 +717,7 @@ export class MisterFerramentasService {
   }
 
   private rodar(nome: NomeDaFerramenta, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
+    if (ehFerramentaDaPeca(nome)) return this.pecas ? this.pecas(nome, e, en, loja) : Promise.resolve(recusa(PECAS[pecaDaFerramenta(nome)].indisponivel));
     switch (nome) {
       case 'resumo_do_dia':
         return this.resumoDoDia(e, en, loja);
@@ -1184,6 +1187,19 @@ export class MisterFerramentasService {
   private vagasEmOrdem: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarVagas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.vagasEmOrdem = f;
+  }
+  // As peças da pasta `pecas`: a consulta de cada uma, pelo `MisterPecasService`.
+  private pecas: ((nome: FerramentaDaPeca, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarPecas(f: NonNullable<MisterFerramentasService['pecas']>): void {
+    this.pecas = f;
+  }
+  // OL4: os turnos em que quem estava no caixa não vai à IA. Sem a conferência do caixa ligada, nenhum.
+  private semNome: ((e: EscopoDoMister) => Promise<TurnosSemNome>) | null = null;
+  registrarSemNome(f: (e: EscopoDoMister) => Promise<TurnosSemNome>): void {
+    this.semNome = f;
+  }
+  private turnosSemNome(e: EscopoDoMister): Promise<TurnosSemNome> {
+    return this.semNome?.(e) ?? Promise.resolve([]);
   }
   // Regras do salão e treino da equipe, ST5: as consultas, o recado que a pessoa confere e a aula escrita, pelo `MisterSalaoService`.
   private salao: PortaDoSalao | null = null;
@@ -4079,6 +4095,8 @@ export class MisterFerramentasService {
     const { de: ini, fimExclusivo: fim } = pontas;
     const dinheiro = (v: unknown) => (e.verValores ? reais(v) : null);
     const dados: Record<string, unknown> = { loja: loja.nome, periodo: p.rotulo, ...comoContei(p, conta), ...(e.verValores ? {} : { aviso: SEM_VALORES }) };
+    const semNome = await this.turnosSemNome(e);
+    if (algumSemNome(semNome, p.de, p.ate)) dados.semNome = PORQUE_SEM_NOME;
 
     if (verPedidos) {
       const quando = 'coalesce(pe.cancelado_em, pe.criado_em)';
@@ -4111,10 +4129,10 @@ export class MisterFerramentasService {
       const onde = sql`c.tenant_id = ${e.tenantId}::uuid and c.status = 'cancelada' ${sqlUnidade('c.unidade_id', loja.atual)}
           and ${noPeriodoAte(quando, ini, fim)} and not ${comandaEhDeCanal('c')}`;
       const [total] = linhas(await this.db.execute(sql`select count(*)::int as qtd, coalesce(sum(c.total), 0) as valor from comanda c where ${onde}`));
-      const porMotivo = linhas(await this.db.execute(sql`select ${motivoDe('c')} as motivo, count(*)::int as qtd from comanda c where ${onde} group by 1 order by 2 desc, 1 limit 8`));
+      const porMotivo = linhas(await this.db.execute(sql`select ${motivoDe('c')} as motivo, count(*)::int as qtd from comanda c where ${onde} ${foraDosSemNome(semNome, quando)} group by 1 order by 2 desc, 1 limit 8`));
       const ultimas = linhas(
         await this.db.execute(sql`
-          select ${motivoDe('c')} as motivo, c.total as valor, col.nome as quem,
+          select ${motivoDe('c')} as motivo, c.total as valor, col.nome as quem, ${sql.raw(quando)} as em,
                  to_char(${sql.raw(quando)} at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as quando
             from comanda c
             left join colaborador col on col.id = c.cancelada_por_id and col.tenant_id = c.tenant_id
@@ -4126,7 +4144,7 @@ export class MisterFerramentasService {
         canceladas: inteiro(total?.qtd),
         valor: dinheiro(total?.valor),
         porMotivo: porMotivo.map((m) => ({ motivo: String(m.motivo), vendas: inteiro(m.qtd) })),
-        ultimas: ultimas.map((u) => ({ quando: String(u.quando), quemCancelou: u.quem ? String(u.quem) : null, motivo: String(u.motivo), valor: dinheiro(u.valor) })),
+        ultimas: ultimas.map((u) => ({ quando: String(u.quando), ...(semNomeNaHora(semNome, u.em) ? {} : { quemCancelou: u.quem ? String(u.quem) : null, motivo: String(u.motivo) }), valor: dinheiro(u.valor) })),
       };
     } else dados.vendasCanceladasNaLoja = { aviso: SEM_PERMISSAO };
 
@@ -4137,9 +4155,8 @@ export class MisterFerramentasService {
         ...(itens.length >= 300 ? { observacao: 'A lista do Regem para em 300 itens: pode haver mais no período.' } : {}),
         ultimos: itens.slice(0, 10).map((i) => ({
           quando: dataHoraCurta(i.data),
-          quemRemoveu: String(i.ator ?? ''),
           item: String(i.descricao ?? '').slice(0, 80),
-          justificativa: String(i.justificativa ?? '').trim().slice(0, 120) || 'sem justificativa',
+          ...(semNomeNaHora(semNome, i.data) ? {} : { quemRemoveu: String(i.ator ?? ''), justificativa: String(i.justificativa ?? '').trim().slice(0, 120) || 'sem justificativa' }),
         })),
       };
     } else dados.itensRemovidosDeComandas = { aviso: SEM_PERMISSAO };
@@ -4155,12 +4172,15 @@ export class MisterFerramentasService {
     if ('erro' in p) return recusa(p.erro);
     const pontas = recorteDosDias(p, conta.madrugada);
     const agora = Date.now();
+    const semNome = await this.turnosSemNome(e);
+    const algum = algumSemNome(semNome, p.de, p.ate);
     const turno = (t: any) => {
       const aberto = t.status === 'aberta';
       const minutos = minutosDesde(t.abertaEm, agora);
+      const comNome = !semNomeNoTurno(semNome, t.id);
       return {
         caixa: t.origem === 'delivery' ? 'delivery' : 'balcão',
-        abertoPor: String(t.abertaPor ?? ''),
+        ...(comNome ? { abertoPor: String(t.abertaPor ?? '') } : {}),
         abertoEm: dataHoraCurta(t.abertaEm),
         ...(aberto
           ? {
@@ -4169,7 +4189,7 @@ export class MisterFerramentasService {
               // A regra do caixa (`common/turno.ts`): passou de 24 h, o Regem pede o fechamento (não trava a venda).
               passouDe24Horas: idadeDoTurno(t.abertaEm, agora).passouDoLimite,
             }
-          : { fechadoPor: String(t.fechadaPor ?? ''), fechadoEm: dataHoraCurta(t.fechadaEm) }),
+          : { ...(comNome ? { fechadoPor: String(t.fechadaPor ?? '') } : {}), fechadoEm: dataHoraCurta(t.fechadaEm) }),
         abertura: reais(t.abertura),
         // A venda e o estorno do turno lado a lado (REL-R1-02): o Pix estornado no mesmo turno não fica como venda.
         vendas: reais(t.vendas),
@@ -4203,6 +4223,7 @@ export class MisterFerramentasService {
         lidoAs: horaAgora(),
         ...comoContei(p, conta),
         ...(e.verValores ? {} : { aviso: SEM_VALORES }),
+        ...(algum ? { semNome: PORQUE_SEM_NOME } : {}),
         abertosAgora: abertos.map(turno),
         turnosAbertosNoPeriodo: {
           total: turnos.length,
@@ -4214,7 +4235,7 @@ export class MisterFerramentasService {
         sangriasESuprimentos: {
           sangrias: reais(operacoes?.movimentosTotal?.sangrias),
           suprimentos: reais(operacoes?.movimentosTotal?.suprimentos),
-          porOperador: ((operacoes?.movimentos ?? []) as any[]).map((m) => ({
+          porOperador: algum ? undefined : ((operacoes?.movimentos ?? []) as any[]).map((m) => ({
             operador: String(m.operador ?? ''),
             sangrias: reais(m.sangrias),
             quantasSangrias: inteiro(m.qtdSangrias),
@@ -4361,21 +4382,33 @@ export class MisterFerramentasService {
       }
       return Object.keys(o).length ? o : undefined;
     };
+    // OL4: o que foi do caixa num turno fora do comum vai sem quem fez. A busca que só casou pelo nome, ou pelo que foi escrito ali, não traz a linha: ela
+    // diria de quem é.
+    const semNome = await this.turnosSemNome(e);
+    const calado = (a: any): boolean => ehDoCaixa(a.tipo, a.acao) && semNomeNaHora(semNome, a.em);
+    const semONome = (a: any): Record<string, unknown> => {
+      const { nome, ...resto } = doDetalhe(a.detalhe) ?? {};
+      return calado(a) || nome === undefined ? resto : { nome, ...resto };
+    };
+    const ditos = eventos.filter((a) => !calado(a) || !busca || `${a.acao ?? ''} ${JSON.stringify(semONome(a))}`.toLowerCase().includes(busca));
     return {
       ok: true,
       dados: {
         de: diaMes(de),
         ate: diaMes(ate),
         ...(busca ? { busca } : {}),
-        eventos: eventos.slice(0, 40).map((a) => ({
-          quando: dataHoraCurta(a.em),
-          quem: a.quem ? String(a.quem) : a.origem === 'sistema' ? 'o sistema' : 'alguém sem cadastro',
-          perfil: a.perfil ? String(a.perfil) : null,
-          area: String(a.tipo ?? ''),
-          oQueFez: String(a.acao ?? '').replace(/_/g, ' '),
-          ...(doDetalhe(a.detalhe) ? { detalhe: doDetalhe(a.detalhe) } : {}),
-          ...(a.origem && a.origem !== 'web' ? { por: String(a.origem) } : {}),
-        })),
+        ...(ditos.some(calado) ? { semNome: PORQUE_SEM_NOME } : {}),
+        eventos: ditos.slice(0, 40).map((a) => {
+          const detalhe = semONome(a);
+          return {
+            quando: dataHoraCurta(a.em),
+            ...(calado(a) ? {} : { quem: a.quem ? String(a.quem) : a.origem === 'sistema' ? 'o sistema' : 'alguém sem cadastro', perfil: a.perfil ? String(a.perfil) : null }),
+            area: String(a.tipo ?? ''),
+            oQueFez: String(a.acao ?? '').replace(/_/g, ' '),
+            ...(Object.keys(detalhe).length ? { detalhe } : {}),
+            ...(a.origem && a.origem !== 'web' ? { por: String(a.origem) } : {}),
+          };
+        }),
         ...(eventos.length > 40 ? { observacao: 'Há mais de 40 eventos: peça um período menor ou uma busca.' } : {}),
         comoLer: 'O registro é imutável (append-only). Do detalhe só vem o que diz o que mudou; o resto fica em Configurações › Auditoria.',
       },

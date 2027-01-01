@@ -26,7 +26,8 @@ describe('quem pode, e com que confirmação', () => {
     expect([...ACOES_DA_RETIRADA]).toEqual([ACAO_DA_RETIRADA]);
     expect(ACOES[ACAO_DA_RETIRADA]).toBe(DEFINICOES_DA_RETIRADA[ACAO_DA_RETIRADA]);
     expect([ACOES[ACAO_DA_RETIRADA].nivel, ACOES[ACAO_DA_RETIRADA].soPresidente, areaDoProcedimento(ACAO_DA_RETIRADA)]).toEqual(['botao', true, 'Financeiro']);
-    expect(ACOES_DO_MISTER.filter((a) => /emprest|credito|antecip|limite_do|proposta|contrat|renova|assin/.test(a))).toEqual([]);
+    // A única que o filtro acha é renovar o prazo da ligação da IA do dono, que só lê: não é dinheiro nem contrato.
+    expect(ACOES_DO_MISTER.filter((a) => /emprest|credito|antecip|limite_do|proposta|contrat|renova|assin/.test(a))).toEqual(['ia_renovar']);
   });
 
   it('o gerente, mesmo com o Financeiro no perfil, e o presidente de uma loja só recebem o motivo, sem valor nem nome', () => {

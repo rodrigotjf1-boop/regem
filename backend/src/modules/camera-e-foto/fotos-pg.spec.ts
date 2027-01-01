@@ -476,7 +476,7 @@ descrever('as fotos das tarefas (Postgres)', () => {
 
     it('só o presidente muda; a loja fica sabendo na mesma gravação; a tela velha volta como está agora', async () => {
       await tela.guardar(quem.gerente, burger);
-      expect(await tela.porta.lerAjustes(quem.gerente, {})).toEqual({ compararFoto: true, pedirOutra: true, quandoAcabando: 'prato_vitrine', versao: 0, podeMudar: false });
+      expect(await tela.porta.lerAjustes(quem.gerente, {})).toEqual({ compararFoto: true, pedirOutra: true, quandoAcabando: 'prato_vitrine', avisarGerente: 'terceira', versao: 0, podeMudar: false });
       await recusaDe(mudar(quem.gerente, { pedirOutra: false }), 'SO_PRESIDENTE');
       expect(await mudar(quem.presidente, { pedirOutra: false })).toMatchObject({ pedirOutra: false, compararFoto: true, versao: 1, podeMudar: true });
       expect(await certas()).toMatchObject([{ compara: true, recusa: false }]);
@@ -484,9 +484,29 @@ descrever('as fotos das tarefas (Postgres)', () => {
       await mudar(quem.presidente, { compararFoto: false, versao: 1 });
       expect(await certas()).toMatchObject([{ compara: false, recusa: false }]);
       expect(await banco.trilha('foto_ajustes')).toMatchObject([{ detalhe: { de: { pedirOutra: true }, para: { pedirOutra: false } } }, { detalhe: { para: { compararFoto: false } } }]);
-      for (const torto of [{ quandoAcabando: 'nunca' }, { compararFoto: 'sim' }, { aPartirDe: 3 }]) await expect(mudar(quem.presidente, torto)).rejects.toMatchObject({ status: 400 });
+      for (const torto of [{ quandoAcabando: 'nunca' }, { compararFoto: 'sim' }, { avisarGerente: 'nunca' }, { aPartirDe: 3 }]) await expect(mudar(quem.presidente, torto)).rejects.toMatchObject({ status: 400 });
       // Nada do caixa sai por aqui, nem o nome.
       expect(JSON.stringify(await tela.aba(quem.gerente)).toLowerCase()).not.toContain('caixa');
+    });
+
+    it('"Avisar o gerente" é a regra dos avisos do Mister: muda sozinho, sem a versão desta linha, e o que a empresa escolheu lá fica', async () => {
+      const regras = () => banco.q(`select tipo, ligado, destinos, parametro from mister_aviso_regra where tenant_id = $1 order by tipo`, [T]);
+      await recusaDe(mudar(quem.gerente, { avisarGerente: 'primeira' }), 'SO_PRESIDENTE');
+      expect(await mudar(quem.presidente, { avisarGerente: 'terceira' })).toMatchObject({ avisarGerente: 'terceira', versao: 0 });
+      expect(await regras()).toEqual([]);
+      expect(await mudar(quem.presidente, { avisarGerente: 'primeira' })).toMatchObject({ avisarGerente: 'primeira', versao: 0 });
+      expect(await regras()).toMatchObject([{ tipo: 'foto_certa', ligado: true, destinos: ['gerente'], parametro: 1 }]);
+      await banco.q(`update mister_aviso_regra set destinos = '{gerente,presidente}' where tenant_id = $1`, [T]);
+      // A versão velha não segura o aviso, que mora em outra linha; segura o resto, e aí nada se grava.
+      await mudar(quem.presidente, { pedirOutra: false });
+      await recusaDe(mudar(quem.presidente, { compararFoto: false, avisarGerente: 'semana' }), 'MUDOU');
+      expect(await tela.porta.lerAjustes(quem.gerente, {})).toMatchObject({ compararFoto: true, avisarGerente: 'primeira' });
+      expect(await mudar(quem.presidente, { avisarGerente: 'semana' })).toMatchObject({ avisarGerente: 'semana', versao: 1 });
+      expect(await regras()).toMatchObject([{ tipo: 'foto_certa', ligado: true, destinos: ['presidente'], parametro: 1 }, { tipo: 'foto_outra', ligado: false }]);
+      expect((await tela.aba(quem.presidente)).ajustes.avisarGerente).toBe('semana');
+      expect((await banco.trilha('foto_ajustes')).map((t) => t.detalhe)).toMatchObject([
+        { de: { avisarGerente: 'terceira' }, para: { avisarGerente: 'primeira' } }, { para: { pedirOutra: false } }, { de: { avisarGerente: 'primeira' }, para: { avisarGerente: 'semana' } },
+      ]);
     });
 
     it('sem comparar, a foto nova não entra na fila e nada se gasta', async () => {

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { somarDias } from '../../../common/data';
+import { gastosDaFrase } from '../../entregador-de-fora/para-a-frase';
 import { ehTipo, type Tipo } from './catalogo';
 import { hojeNa, linhas, listaPg, sqlInstante, turnosAbertos, type Executor, type Loja } from './comum';
 import { estaViva, situacaoDe, type Fim, type Situacao, type SituacaoDoUso, type UsoParaContar } from './contas';
@@ -106,7 +107,7 @@ const DIAS_DE_USO = 95;
 /** Os usos dessas histórias, do mais novo ao mais velho. */
 export async function lerUsos(ex: Executor, tenantId: string, raizes: readonly string[], hoje: string): Promise<Uso[]> {
   if (!raizes.length) return [];
-  return linhas(
+  const usos: Uso[] = linhas(
     await ex.execute(sql`
       select u.id::text as id, u.autorizacao_id::text as "autorizacaoId", u.raiz_id::text as "raizId", u.tipo, u.unidade_id::text as "unidadeId", u.fato, u.o_que as "oQue", u.dados,
              u.situacao, u.resultado, u.proposta_id::text as "propostaId", u.pedido_plano_id::text as "pedidoPlanoId", to_char(u.dia, 'YYYY-MM-DD') as dia,
@@ -116,6 +117,11 @@ export async function lerUsos(ex: Executor, tenantId: string, raizes: readonly s
        where u.tenant_id = ${tenantId}::uuid and u.raiz_id = any(${listaPg(raizes)}::uuid[]) and u.dia >= ${somarDias(hoje, -DIAS_DE_USO)}::date
        order by u.ordem desc`),
   );
+  // O que gasta conta pelo que custou de verdade: a corrida que não foi cobrada devolve o lugar. A que ainda não saiu conta pelo preço aprovado.
+  const queGastam = usos.filter((u) => u.tipo === 'de_fora');
+  if (!queGastam.length) return usos;
+  const custou = await gastosDaFrase(ex, tenantId, queGastam.map((u) => u.id));
+  return usos.map((u) => (u.tipo === 'de_fora' ? { ...u, centavos: custou.get(u.id) ?? Number(u.dados.centavos ?? 0) } : u));
 }
 
 /** A loja em que alguém parou uma que vale em mais: quem, quando e por quê. */

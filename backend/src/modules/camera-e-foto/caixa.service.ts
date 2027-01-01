@@ -65,6 +65,8 @@ export interface CasoNaTela extends CasoNaLista {
   /** Até quando o caso fica guardado. Nulo: ainda aberto. */
   fica: string | null;
 }
+/** O caso sem olhar o que há no cofre dos recortes: é o que a conversa e os avisos do Mister leem. */
+export type CasoSemRecorte = Omit<CasoNaTela, 'faltam' | 'voce' | 'imagens'> & { faltam: LinhaNaTela[]; voce: LinhaNaTela[] };
 export interface OCaixaNaTela {
   hoje: string;
   lojas: { id: string; nome: string }[];
@@ -81,6 +83,27 @@ export const TEXTO_NO_MAXIMO = 300;
 /** O "vou acompanhar" do mesmo caixa, do mesmo tipo: enquanto ele vale, o caso novo dali é marcado. */
 const deNovo = (c: CasoGravado, todos: readonly CasoGravado[]): boolean =>
   todos.some((x) => x.id !== c.id && x.lojaId === c.lojaId && x.caixa === c.caixa && x.tipo === c.tipo && x.conversa?.resultado === 'acompanha' && x.dia < c.dia && c.dia <= (x.conversa.ate ?? ''));
+
+export function casoNaLista(c: CasoGravado, loja: LojaNaFoto, todos: readonly CasoGravado[]): CasoNaLista {
+  const falta = semExplicar(c);
+  const horas = falta.length ? falta : c.linhas;
+  return {
+    id: c.id, versao: c.versao, tipo: c.tipo, lojaId: loja.id, loja: loja.nome, caixa: c.caixa, dia: c.dia, quando: maiuscula(brs(c.dia, loja.hoje)), situacao: situacaoDoCaso(c, loja.hoje), quantos: c.linhas.length,
+    falta: falta.length, centavos: valor(falta), semValor: semValor(falta), das: horas[0].hora, ate: horas[horas.length - 1].hora, comum: doComum(c), deNovo: deNovo(c, todos),
+  };
+}
+export function casoSemRecorte(c: CasoGravado, loja: LojaNaFoto, vizinhos: readonly CasoGravado[]): CasoSemRecorte {
+  const falta = semExplicar(c);
+  return {
+    ...casoNaLista(c, loja, vizinhos), faltam: falta.map(linha), voce: deVoce(c).map(linha), doCaixa: doCaixa(c).map(linha), podeSer: c.conversa ? [] : podeSer(c.tipo, falta),
+    conversa: c.conversa ? { resultado: c.conversa.resultado, dia: ddmm(c.conversa.dia), ate: c.conversa.ate ? ddmm(c.conversa.ate) : null, texto: c.conversa.texto } : null,
+    fica: guardadoAte(c, loja),
+  };
+}
+function guardadoAte(c: CasoGravado, loja: LojaNaFoto): string | null {
+  const ate = ficaAte(c.fechadoEm === null ? null : loja.relogio.dia(c.fechadoEm));
+  return ate && (ate.slice(0, 4) === loja.hoje.slice(0, 4) ? ddmm(ate) : `${ddmm(ate)}/${ate.slice(0, 4)}`);
+}
 
 /**
  * RELATÓRIOS › CANCELAMENTOS DE ITENS › "CAIXA E CÂMERA" (fase OL2): os turnos que fugiram do comum. Só o presidente, e o servidor confere em cada porta:
@@ -105,21 +128,13 @@ export class CaixaService {
     const hoje = [...lojas.values()][0].hoje;
     // O caso ainda aberto aparece até alguém olhar; o fechado, por 30 dias. O "acompanha" mais antigo entra na leitura só para marcar o que voltou.
     const todos = (await lerCasos(this.db, u.tenantId, sql`(k.fechado_em is null or k.dia >= ${somarDias(hoje, -DIAS_NA_TELA)}::date)`)).filter((c) => lojas.has(c.lojaId));
-    const casos = todos.map((c) => this.naLista(c, lojas.get(c.lojaId) as LojaNaFoto, todos)).sort((a, b) => ORDEM_DOS_CASOS[a.situacao] - ORDEM_DOS_CASOS[b.situacao]);
+    const casos = todos.map((c) => casoNaLista(c, lojas.get(c.lojaId) as LojaNaFoto, todos)).sort((a, b) => ORDEM_DOS_CASOS[a.situacao] - ORDEM_DOS_CASOS[b.situacao]);
     return {
       hoje,
       lojas: [...lojas.values()].map(({ id, nome }) => ({ id, nome })),
       ligar: await this.ligar.situacao(this.db, u),
       casos,
       trinta: osTrinta(todos.filter((c) => c.dia >= somarDias(lojas.get(c.lojaId)!.hoje, -DIAS_NA_TELA)), hoje),
-    };
-  }
-  private naLista(c: CasoGravado, loja: LojaNaFoto, todos: readonly CasoGravado[]): CasoNaLista {
-    const falta = semExplicar(c);
-    const horas = falta.length ? falta : c.linhas;
-    return {
-      id: c.id, versao: c.versao, tipo: c.tipo, lojaId: loja.id, loja: loja.nome, caixa: c.caixa, dia: c.dia, quando: maiuscula(brs(c.dia, loja.hoje)), situacao: situacaoDoCaso(c, loja.hoje), quantos: c.linhas.length,
-      falta: falta.length, centavos: valor(falta), semValor: semValor(falta), das: horas[0].hora, ate: horas[horas.length - 1].hora, comum: doComum(c), deNovo: deNovo(c, todos),
     };
   }
 
@@ -131,20 +146,11 @@ export class CaixaService {
     const c = await acharCaso(ex, u, lojas, id);
     const vizinhos = await lerCasos(ex, u.tenantId, sql`k.unidade_id = ${c.lojaId}::uuid and k.dia >= ${somarDias(c.dia, -DIAS_ACOMPANHANDO)}::date and k.conversa is not null`);
     const loja = lojas.get(c.lojaId) as LojaNaFoto;
-    const falta = semExplicar(c);
     const { porLinha, imagens } = await this.recortes.doCaso(ex, u, c, loja);
-    const comRecorte = (l: LinhaDoCaso) => ({ ...linha(l), recorte: porLinha.get(l.id) as RecorteDaLinha });
-    return {
-      ...this.naLista(c, loja, vizinhos), faltam: falta.map(comRecorte), imagens, voce: deVoce(c).map(comRecorte), doCaixa: doCaixa(c).map(linha), podeSer: c.conversa ? [] : podeSer(c.tipo, falta),
-      conversa: c.conversa ? { resultado: c.conversa.resultado, dia: ddmm(c.conversa.dia), ate: c.conversa.ate ? ddmm(c.conversa.ate) : null, texto: c.conversa.texto } : null,
-      fica: this.guardadoAte(c, loja),
-    };
+    const comRecorte = (l: LinhaNaTela) => ({ ...l, recorte: porLinha.get(l.id) as RecorteDaLinha });
+    const caso = casoSemRecorte(c, loja, vizinhos);
+    return { ...caso, faltam: caso.faltam.map(comRecorte), imagens, voce: caso.voce.map(comRecorte) };
   }
-  private guardadoAte(c: CasoGravado, loja: LojaNaFoto): string | null {
-    const ate = ficaAte(c.fechadoEm === null ? null : loja.relogio.dia(c.fechadoEm));
-    return ate && (ate.slice(0, 4) === loja.hoje.slice(0, 4) ? ddmm(ate) : `${ddmm(ate)}/${ate.slice(0, 4)}`);
-  }
-
 
   /** "Tem explicação": o que você sabe destas linhas. Sem nada mais faltando, o caso fecha. */
   explicar(u: AuthUser, unidade: string | null, id: string, d: ExplicarDto): Promise<CasoNaTela> {

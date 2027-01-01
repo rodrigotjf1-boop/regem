@@ -10,7 +10,7 @@ import { DE_FABRICA, lerAjuste, lerCorrida, lerPreco, type Corrida } from './ban
 import {
   conflito, diaDaLoja, exigirGestao, exigirLigado, exigirLojas, exigirPresidente, fala, linhas, naAuditoria, naoAchei, naVezDaLoja, recusa, semOsDados, uuids, type Executor, type Loja, type Servico,
 } from './comum';
-import { doMinuto, noMinuto, RITMO_PADRAO, viagem } from './contas';
+import { doMinuto } from './contas';
 import { oQueFalta, type Destino } from './corpo-do-ifood';
 import { CepDto, ChamarDto, EsperarDto, PedidoDto, PedirDto } from './dto/entregador-de-fora.dto';
 import { ListaDoDeForaService, type LojaLida, type NaLista } from './lista.service';
@@ -19,7 +19,8 @@ import { lerPedidos, type PedidoLido } from './pedidos.leitura';
 import { EntregadorDeForaPinService } from './pin.service';
 import type { Chamou } from './porta.service';
 import { PortasDeEntregaService } from './portas.service';
-import { horasDasPortas, motivoDeNaoChamar, PrecosDoDeForaService, type PrecoInteiro } from './precos.service';
+import { horasDasPortas, PrecosDoDeForaService, type PrecoInteiro } from './precos.service';
+import { motivoDeNaoChamar, quandoEntrega } from './reguas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -37,6 +38,10 @@ function deQual(e: unknown, n: NaLista, ns: readonly NaLista[]): unknown {
   return new HttpException({ ...r, message: `Pedido ${n.pedido.numero ?? 'sem número'}: ${r.message}` }, e.getStatus());
 }
 const osPedidos = (p: PedirDto): string[] => (p.junto ? [p.pedidoId, p.junto] : [p.pedidoId]);
+
+/** Como o presidente aprovou: o PIN desta tela, o PIN da página do Mister, com o mesmo valor à vista, ou a frase que ele assinou. */
+export type ComoAprovou = 'pin' | 'mister' | 'frase';
+type Chamado = Pick<ChamarDto, 'chave' | 'pedidoId' | 'precoId' | 'centavos'>;
 
 /**
  * CHAMAR, PEDIR, ESPERAR E OFERECER O PIX (EF1 e EF2). Chamar é do presidente, com o PIN dele, para UM valor: o preço que subiu pede outra
@@ -111,6 +116,17 @@ export class ChamarDeForaService {
     exigirLigado();
     exigirPresidente(u);
     const p = lerPelaPorta(ChamarDto, corpo);
+    return this.oChamado(u, unidade, p, 'pin', agora, () => this.pin.conferir(u, p.pin));
+  }
+
+  /** O que o Mister já tem aprovado. Só o PIN fica de fora: o resto, e os dois tetos, são os de qualquer chamado. */
+  async chamarAprovado(u: AuthUser, unidade: string | null, p: Chamado, como: Exclude<ComoAprovou, 'pin'>, agora = new Date()) {
+    exigirLigado();
+    exigirPresidente(u);
+    return this.oChamado(u, unidade, p, como, agora);
+  }
+
+  private async oChamado(u: AuthUser, unidade: string | null, p: Chamado, como: ComoAprovou, agora: Date, conferirPin?: () => Promise<unknown>) {
     // O segundo toque é a mesma corrida: devolve a que já existe, sem PIN e sem chamar de novo.
     const ja = await this.pelaChave(this.db, u.tenantId, p);
     if (ja) return this.resposta(ja, true);
@@ -119,14 +135,14 @@ export class ChamarDeForaService {
     if (!l.servicos.some((s) => s.ligado && s.servico === daTela.servico)) throw conflito(`${fala(daTela.servico).O} não está mais ligad${daTela.servico === 'ifood' ? 'o' : 'a'} nesta loja. Peça outro preço.`, 'SEM_SERVICO');
     if (p.centavos !== daTela.centavos) throw this.mudou(daTela);
     this.caber(l, daTela.centavos);
-    await this.pin.conferir(u, p.pin);
+    await conferirPin?.();
 
     let vale: PrecoInteiro = daTela;
     if (daTela.valeAte.getTime() - agora.getTime() < PRESTES_A_VENCER_MS || agora.getTime() - daTela.pedidoEm.getTime() > PRECO_SERVE_MS) {
       // Ao mesmo serviço: a pessoa aprovou um entregador dele, e não só um valor.
       const novo = await this.precos.perguntar(u.tenantId, l, ns, daTela.servico, agora);
       if (!novo.ok) throw conflito(novo.frase, 'SEM_PRECO');
-      // O PIN aprovou um valor: mais caro que ele, pede outra aprovação (EF-9).
+      // Aprovou-se um valor: mais caro que ele, pede outra aprovação (EF-9).
       if (novo.centavos > p.centavos) throw this.mudou(novo);
       vale = novo;
     }
@@ -144,7 +160,7 @@ export class ChamarDeForaService {
       await this.auditoria.registrar(
         naAuditoria(
           u, 'chamou_entregador_de_fora',
-          { corrida: corridaId, pedido: n.pedido.numero, ...juntoCom(n, ns), servico: vale.servico, centavos: vale.centavos, aprovado: p.centavos, situacao: corrida.situacao }, l.loja.id, n.pedido.id,
+          { corrida: corridaId, pedido: n.pedido.numero, ...juntoCom(n, ns), servico: vale.servico, centavos: vale.centavos, aprovado: p.centavos, como, situacao: corrida.situacao }, l.loja.id, n.pedido.id,
         ),
       );
     return this.resposta(corrida, false);
@@ -163,7 +179,7 @@ export class ChamarDeForaService {
 
   /** A corrida no banco, antes de sair daqui. Tudo pelo `tx` (V136). */
   private async reservar(
-    tx: any, u: AuthUser, l: LojaLida, p: ChamarDto, vale: PrecoInteiro, ns: readonly NaLista[], agora: Date,
+    tx: any, u: AuthUser, l: LojaLida, p: Chamado, vale: PrecoInteiro, ns: readonly NaLista[], agora: Date,
   ): Promise<{ ja: Corrida } | { corridaId: string; destinos: Destino[] }> {
     const { loja } = l;
     const ja = await this.pelaChave(tx, u.tenantId, p);
@@ -258,7 +274,7 @@ export class ChamarDeForaService {
   }
 
   /** A corrida desta mesma intenção. A chave com outro pedido ou outro valor não é repetição: a resposta seria de uma corrida que não é a pedida (V149). */
-  private async pelaChave(ex: Executor, tenantId: string, p: ChamarDto): Promise<Corrida | null> {
+  private async pelaChave(ex: Executor, tenantId: string, p: Chamado): Promise<Corrida | null> {
     const ids = osPedidos(p);
     const [l] = linhas(
       await ex.execute(sql`
@@ -313,7 +329,7 @@ export class ChamarDeForaService {
   }
 
   /** A loja espera alguém da casa: o Regem para de propor o de fora neste pedido e, se a pessoa quis, diz ao cliente a hora nova. */
-  async esperar(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date()) {
+  async esperar(u: AuthUser, unidade: string | null, corpo: unknown, agora = new Date(), mesmaHoraMin?: number) {
     exigirLigado();
     exigirGestao(u);
     const p = lerPelaPorta(EsperarDto, corpo);
@@ -322,10 +338,14 @@ export class ChamarDeForaService {
     if (n.pedido.entregador) throw conflito(`O pedido já está com ${n.pedido.entregador.nome ?? 'um entregador da casa'}.`, 'JA_TEM_QUEM_LEVA');
     const e = l.pessoas.find((x) => x.id === p.colaboradorId);
     if (!e || e.faltou) throw conflito('Esta pessoa não está entregando agora nesta loja.', 'NAO_ESTA_NA_LOJA');
-    const chega = n.daCasa?.quem === e.id ? n.daCasa.chega : e.volta != null && n.pronto.km != null ? Math.max(noMinuto(agora), e.volta) + viagem(n.pronto.km, l.ritmo ?? RITMO_PADRAO) : null;
+    const chega = quandoEntrega(l, n, e, agora);
     if (chega == null) throw conflito(`Não sei a que horas ${e.nome} entrega este pedido.`, 'NAO_SEI_A_HORA');
     const chegaEm = doMinuto(chega);
-    await this.guardarRecado(u, l.loja, [p.pedidoId], sql`'esperar', null, null, ${e.id}::uuid, ${chegaEm.toISOString()}::timestamptz`);
+    // Pelo Mister, o mesmo botão chega a mais de uma pessoa: quem toca depois não manda ao cliente a mensagem que ele já recebeu.
+    const igual = mesmaHoraMin == null ? undefined
+      : sql`r.tipo = 'esperar' and r.colaborador_id = ${e.id}::uuid and r.chega_em >= ${chegaEm.toISOString()}::timestamptz - make_interval(mins => ${mesmaHoraMin}::int)`;
+    const ja = await this.guardarRecado(u, l.loja, [p.pedidoId], sql`'esperar', null, null, ${e.id}::uuid, ${chegaEm.toISOString()}::timestamptz`, igual);
+    if (ja && (ja.avisado || !p.avisarCliente)) return { ok: true, entregador: e.nome, chega: chegaEm.toISOString(), aviso: null, jaFoi: true };
     await this.auditoria.registrar(naAuditoria(u, 'vai_esperar_entregador_da_casa', { pedido: n.pedido.numero, entregador: e.nome, chega: chegaEm.toISOString(), avisou: p.avisarCliente }, l.loja.id, p.pedidoId));
     const aviso = p.avisarCliente ? await this.delivery.avisarDeQuemLeva(u.tenantId, p.pedidoId, { aviso: 'hora_nova', chega: chegaEm }) : null;
     return { ok: true, entregador: e.nome, chega: chegaEm.toISOString(), aviso: aviso ? { saiu: aviso.saiu, motivo: aviso.motivo ?? null } : null };
@@ -363,8 +383,13 @@ export class ChamarDeForaService {
     return { ok: true, jaFoi: !gravou.length };
   }
 
-  private async guardarRecado(u: AuthUser, loja: Loja, pedidos: readonly string[], valores: ReturnType<typeof sql>): Promise<void> {
-    await naVezDaLoja(this.db, loja.id, async (tx) => {
+  /** `igual`: o recado aberto `r` que já diz a mesma coisa. Com ele nada é gravado, e a resposta diz se o cliente já soube (ou está sabendo agora). */
+  private async guardarRecado(u: AuthUser, loja: Loja, pedidos: readonly string[], valores: ReturnType<typeof sql>, igual?: ReturnType<typeof sql>): Promise<{ avisado: boolean } | null> {
+    return naVezDaLoja(this.db, loja.id, async (tx) => {
+      const [ja] = igual ? linhas(await tx.execute(sql`
+        select r.criado_em > clock_timestamp() - interval '1 minute' or exists (select 1 from pedido_aviso_atraso a where a.pedido_id = r.pedido_id and a.tenant_id = r.tenant_id) as avisado
+          from entrega_fora_recado r where r.tenant_id = ${u.tenantId}::uuid and r.pedido_id in (${uuids(pedidos)}) and r.fim_em is null and ${igual}`)) : [];
+      if (ja) return { avisado: ja.avisado === true };
       await tx.execute(sql`
         update entrega_fora_recado set fim_em = clock_timestamp(), fim = 'trocou', fim_por = ${u.colaboradorId ?? null}::uuid
          where tenant_id = ${u.tenantId}::uuid and pedido_id in (${uuids(pedidos)}) and fim_em is null`);
@@ -372,6 +397,7 @@ export class ChamarDeForaService {
         await tx.execute(sql`
           insert into entrega_fora_recado (tenant_id, unidade_id, pedido_id, quem_id, quem_nome, tipo, preco_id, centavos, colaborador_id, chega_em)
           values (${u.tenantId}::uuid, ${loja.id}::uuid, ${pedidoId}::uuid, ${u.colaboradorId ?? null}::uuid, ${u.nome ?? null}, ${valores})`);
+      return null;
     });
   }
 }

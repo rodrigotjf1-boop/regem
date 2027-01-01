@@ -164,7 +164,7 @@ export default async function roteiroDoPreparo({ nav, base, ok, foto, larguras }
 
       // os ajustes, com a barra e a pergunta antes de sair
       await irPara(main, 'Ajustes');
-      await mostra(main, ['Pronta às', 'Contar com a chuva e as datas', 'De cada item', 'Mostrar o que tirar do freezer', 'O tamanho do pacote congelado', 'Carne moída, Loja Centro', 'O que não muda', 'Sempre uma pessoa', 'Ele diz "ainda não dá"'], `${w}: os ajustes`);
+      await mostra(main, ['Pronta às', 'Contar com a chuva e as datas', 'De cada item', 'Mostrar o que tirar do freezer', 'O tamanho do pacote congelado', 'Carne moída, Loja Centro', 'Quem recebe', 'O gerente de cada loja', 'Aviso por aviso, você escolhe em Mister › Avisos e relatórios.', 'O que não muda', 'Sempre uma pessoa', 'Ele diz "ainda não dá"'], `${w}: os ajustes`);
       await main.locator('#preparo-ajustes-folga').selectOption('15');
       await mostra(main, ['1 alteração ainda não salva', 'Salvar alterações'], `${w}: a barra dos ajustes`);
       await conferir(page, `${w}: os ajustes com a barra`, botao(main, 'Salvar alterações'), 'main');
@@ -635,16 +635,26 @@ export default async function roteiroDoPreparo({ nav, base, ok, foto, larguras }
     await foi(() => envios(S, SALVAR), [{ prontaAs: '11:00' }], 'só o que mudou vai à porta');
     await mostra(main, ['1 alteração ainda não salva'], 'o que mudou enquanto salvava continua por salvar');
     // o pacote se salva sozinho, e a releitura não desfaz o que está por salvar
-    S.depois[MUDAR] = [{ ajustes: R['ajustes · sem o pacote da carne'] }];
+    const semACarne = R['ajustes · sem o pacote da carne'];
+    S.depois[MUDAR] = [{ ajustes: { ...semACarne, valores: { ...semACarne.valores, prontaAs: '11:00' } } }];
     await main.getByLabel('Carne moída, Loja Centro', { exact: true }).fill('');
     await botao(main, 'Salvar: Carne moída, Loja Centro').click();
     ok(await avisou(page, 'Fora da lista do freezer.'), 'sem o pacote, o insumo sai do freezer');
+    // quem recebe: a chave do gerente e as três escolhas de quem é o presidente
+    const voce = main.locator('#preparo-ajustes-presidenteRecebe');
+    const escolhas = await voce.locator('option').allTextContents();
+    ok(escolhas.join(' | ') === 'O resumo da semana | A lista todo dia | Nada', `o que o presidente recebe (${escolhas.join(' | ')})`);
+    ok((await voce.inputValue()) === 'semana' && (await chaveDo('O gerente de cada loja').getAttribute('aria-checked')) === 'true', 'como nasce: o gerente recebe, e o presidente, o resumo da semana');
+    await chaveDo('O gerente de cada loja').click();
+    await voce.selectOption('lista');
+    await mostra(main, ['3 alterações ainda não salvas'], 'quem recebe entra na barra');
     await foi(() => envios(S, MUDAR), [{ loja: CENTRO.id, item: CARNE.item, pacote: null }], 'o corpo do pacote');
     await mostra(main, ['ainda não salva'], 'o que estava por salvar continua');
     S.proximas[SALVAR] = [FALHA];
     await botao(main, 'Salvar alterações').click();
     await mostra(main, ['Não foi possível salvar: tente de novo.'], 'a falha ao salvar é dita na barra');
     await semOTrecho(page.locator('body'), DE_DENTRO, 'sem a frase da falha de dentro');
+    ok(JSON.stringify(envios(S, SALVAR)[1]) === JSON.stringify({ freezer: false, gerenteRecebe: false, presidenteRecebe: 'lista' }), `quem recebe vai à porta com o que mudou (${umaLinha(JSON.stringify(envios(S, SALVAR)[1]), 200)})`);
     // sair com ajuste por salvar pergunta
     await irPara(main, 'Preparo de hoje');
     await botao(alerta(page, 'Sair sem salvar?'), 'Sair sem salvar').click();

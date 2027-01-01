@@ -4,11 +4,12 @@ import type { AuthUser } from '../../auth/auth-user';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { chaveDosDois, lerAjuste, lerPrecos, lerPrecosDosDois, type PrecoGuardado } from './banco';
-import { conflito, exigirGestao, exigirLigado, exigirLojas, LEVA_DOIS, linhas, naoAchei, recusa, type Servico } from './comum';
+import { conflito, exigirGestao, exigirLigado, exigirLojas, LEVA_DOIS, linhas, naoAchei, type Servico } from './comum';
 import { chegadas, minutosAteALoja, RITMO_PADRAO } from './contas';
 import { PrecosDto } from './dto/entregador-de-fora.dto';
 import { esperaDaRecusa, ListaDoDeForaService, type LojaLida, type NaLista } from './lista.service';
 import { PortasDeEntregaService } from './portas.service';
+import { motivoDeNaoChamar } from './reguas';
 
 /** Preços pedidos de uma vez, e quanto esperar para pedir de novo o do mesmo pedido. */
 const DE_UMA_VEZ = 6;
@@ -185,19 +186,6 @@ export function horasDasPortas(l: Pick<LojaLida, 'km' | 'ritmo'>, ns: readonly N
   if (!caminho) return ns.map(() => q.chegaEm);
   const portas = chegadas(0, caminho.daLoja, caminho.entre, l.ritmo ?? RITMO_PADRAO);
   return portas.map((m) => new Date(q.chegaEm.getTime() - (portas[portas.length - 1] - m) * 60_000));
-}
-
-/** O pedido que nunca vai com o de fora, com o motivo que a pessoa lê. A mesma régua no preço, no pedido do gerente, no chamado e no "Esperar". */
-export function motivoDeNaoChamar(n: NaLista): void {
-  const { pedido: p, pronto } = n;
-  if (n.situacao === 'chamada') throw conflito('Já tem um entregador de fora com este pedido.', 'JA_TEM_CORRIDA');
-  if (pronto.receber) throw conflito('O cliente paga na porta. Este pedido só vai com os da casa.', 'A_RECEBER');
-  if (pronto.deFora) throw conflito('Pedido de outro aplicativo não vai com o entregador de fora.', 'PEDIDO_DE_FORA');
-  if (p.entregador) throw conflito(`O pedido já está com ${p.entregador.nome ?? 'um entregador da casa'}.`, 'JA_TEM_QUEM_LEVA');
-  if (n.situacao === 'casa' && n.daCasa?.ok) throw conflito('Um entregador da casa chega a tempo neste pedido.', 'TEM_DA_CASA');
-  if (n.falta === 'hora') throw conflito('Este pedido não tem hora prometida. Informe o tempo de entrega em Delivery › Configurações.', 'SEM_HORA');
-  if (n.falta === 'distancia' || !n.ponto) throw conflito('O endereço deste pedido não foi achado no mapa.', 'SEM_PONTO');
-  if (n.faltaDado.length) throw recusa(`Para um de fora levar, falta ${n.faltaDado.join(', ')}.`, 'FALTA_DADO', { falta: n.faltaDado });
 }
 
 function podePerguntar(q: PrecoGuardado | undefined, agora: Date): boolean {

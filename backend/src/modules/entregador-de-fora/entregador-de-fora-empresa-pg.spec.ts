@@ -73,6 +73,43 @@ import { EntregadorDeForaController } from './entregador-de-fora.controller';
       expect(lista.pedidos.find((x) => x.numero === '321')).toMatchObject({ situacao: 'casa', recado: { tipo: 'esperar' } });
     });
 
+    it('pelo Mister: o que se lê, se propõe e se avisa é o mesmo, e o pedido, a espera e o chamado gravam pela empresa', async () => {
+      const { r: s, p: dela } = await aNoiteDoDesenho(b);
+      await s.corridaFeita('c', HOJE, { centavos: 940, horas: { pediu_em: '19:20', aceitou_em: '19:22', pegou_em: '19:30', entregou_em: '19:45' } });
+      const VISTA = { valores: true };
+      const ler = async ({ mister, avisa }: Pick<typeof comEla, 'mister' | 'avisa'>) => ({
+        // Um de cada vez: a primeira leitura é a que pede os preços.
+        agora: await mister.consultar(s.presidente, null, {}, VISTA, AGORA),
+        resto: await Promise.all(['corridas', 'custo', 'sozinho'].map((assuntoDoDeFora) => mister.consultar(s.presidente, null, { assuntoDoDeFora }, VISTA, AGORA))),
+        doGerente: await mister.consultar(s.gerente, s.lojas.n, {}, { valores: false }, AGORA),
+        propostas: [
+          await mister.preparar(s.presidente, null, 'fora_chamar', { doDeFora: { pedido: '318' } }, VISTA, AGORA), await mister.preparar(s.presidente, null, 'fora_esperar', { doDeFora: { pedido: '321' } }, VISTA, AGORA),
+        ],
+        avisos: (await avisa.reler(s.t, AGORA))!.avisos,
+        fatos: await avisa.fatosDaFrase(s.t, [{ id: s.lojas.c, nome: 'Loja Centro', fuso: null, sozinha: false }], AGORA),
+      });
+      const igual = await comEmpresaNoBanco(s.t, () => ler(comEla));
+      expect([igual.avisos.length > 0, igual.fatos.map((f) => f.oQue)]).toEqual([true, ['Pedido 318', 'Pedido 321']]);
+      expect(await ler(b.s)).toEqual(igual);
+      // A leitura dos avisos é de todas as empresas: sai pela conexão de sempre, e cada aviso fica com a empresa dele.
+      expect((await comEla.avisa.ler([s.t, outra.t], AGORA))!.empresas.find((e) => e.tenantId === s.t)!.avisos).toEqual(igual.avisos);
+
+      const [chamar, esperar] = igual.propostas.map((x) => {
+        if (!('ditado' in x)) throw new Error(JSON.stringify(x));
+        return { lojaId: x.lojaId, ditado: x.ditado };
+      });
+      const chave = randomUUID();
+      await comEmpresaNoBanco(s.t, async () => {
+        expect(await comEla.mister.fazer(s.presidente, 'fora_chamar', chamar, chave, AGORA)).toMatchObject({ feito: true });
+        expect(await comEla.mister.fazer(s.presidente, 'fora_chamar', chamar, chave, AGORA)).toMatchObject({ feito: true, texto: expect.stringContaining('já estava feito') });
+        expect(await comEla.mister.fazer(s.presidente, 'fora_esperar', esperar, randomUUID(), AGORA)).toMatchObject({ feito: true });
+      });
+      expect(await b.q('select tenant_id::text as t, unidade_id::text as loja from entrega_fora_corrida where chave = $1', [chave])).toEqual([{ t: s.t, loja: s.lojas.c }]);
+      expect((await b.s.lista.ver(s.presidente, null, AGORA)).pedidos.filter((x) => x.id === dela['318'] || x.id === dela['321']).map((x) => [x.numero, x.situacao, x.recado?.tipo ?? null]).sort()).toEqual([
+        ['318', 'chamada', null], ['321', 'casa', 'esperar'],
+      ]);
+    });
+
     it('com a empresa errada no banco, nem o id certo lê, pede preço ou chama', async () => {
       b.ele.limpar();
       const antes = await r.corridas();
@@ -80,6 +117,8 @@ import { EntregadorDeForaController } from './entregador-de-fora.controller';
         for (const feito of [
           comEla.lista.ver(r.presidente, null, AGORA), comEla.precos.pedir(r.presidente, null, { pedidoId: p['318'] }, AGORA), comEla.corridas.lista(r.presidente, null, {}, AGORA),
           comEla.chamar.chamar(r.presidente, null, { chave: randomUUID(), pedidoId: p['318'], precoId: randomUUID(), centavos: 1100, pin: PIN }, AGORA),
+          comEla.mister.consultar(r.presidente, null, {}, { valores: true }, AGORA), comEla.mister.preparar(r.presidente, null, 'fora_chamar', { doDeFora: { pedido: '318' } }, { valores: true }, AGORA),
+          comEla.mister.fazer(r.presidente, 'fora_esperar', { lojaId: r.lojas.c, ditado: { pedidoId: p['318'], colaboradorId: r.casa.Rita, avisarCliente: false } }, randomUUID(), AGORA),
         ])
           expect(await recusado(feito)).toMatchObject({ status: 404 });
       });

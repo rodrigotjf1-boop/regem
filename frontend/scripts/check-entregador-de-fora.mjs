@@ -5,9 +5,9 @@
 // Uso: npm run check:entregador-de-fora
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
-  arquivosDe, comparador, compararComOsTipos, conferirAsChamadas, conferirAsRecusas, conferirOsTextos, dtosDe, front, ler, listaDe, moduloDoServidor, modulos, ordenada, osModulos,
+  arquivosDe, comparador, compararComOsTipos, conferirAsChamadas, conferirAsRecusas, conferirOsCaminhos, conferirOsTextos, dtosDe, front, ler, listaDe, moduloDoServidor, modulos, ordenada, osModulos,
   respostasGravadas, rotasDe, semNbsp, temNoMenu, uniaoDe,
 } from './porta-da-tela.mjs';
 
@@ -409,6 +409,12 @@ try {
   assert.match(ler(join(front, 'app', 'distribuicao', 'page.tsx')), /\{aba === 'defora' && podeTelemetria && <LalamoveNoConsole \/>\}/, 'a aba só para a Diretoria e o Técnico');
   conferirOsTextos(telas);
   assert.ok(temNoMenu('Painel', 'Entregadores', 'Configurações', 'Relatórios de entrega', 'Loja'), 'as telas que os textos citam');
+  // Os caminhos e os endereços que o Mister diz pelo WhatsApp são os da tela.
+  const doMister = arquivosDe(porta).filter((a) => /^(entregador[.-]|para-a-frase|servico-na-conversa)/.test(basename(a)));
+  assert.ok(conferirOsCaminhos(doMister) >= 5, 'achei os caminhos que o Mister diz');
+  const nomes = ler(servico('entregador.nomes.ts'));
+  for (const [nome, endereco] of [['ROTA_DE_QUEM_LEVA', q.ONDE.quemLeva], ['ROTA_DAS_CORRIDAS', q.ONDE.corridas], ['ROTA_DO_CUSTO', q.ONDE.custo], ['ROTA_DOS_AJUSTES', q.ONDE.ajustes]])
+    assert.ok(nomes.includes(`export const ${nome} = '${endereco}';`), `o Mister abre ${endereco}`);
   // O pedido que foi com o de fora saiu sem ninguém marcado: no Painel, o botão que aparece é este.
   assert.ok(ler(join(front, 'components', 'delivery', 'trocar-entregador.tsx')).includes("p.entregadorId ? 'Trocar entregador' : 'Informar quem levou'"), 'o botão do Painel');
   assert.ok(ler(join(pasta, 'gaveta-da-corrida.tsx')).includes('toque em "Informar quem levou"'), 'o que "Mandar de novo" cita');

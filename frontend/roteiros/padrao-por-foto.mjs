@@ -191,7 +191,7 @@ export default async function roteiroDasFotos({ nav, base, ok, foto, larguras })
       await esc(page, d, null, `${w}: a foto certa nova`);
 
       g = await abrirPainel(page, botao(main, 'Ajustes'), 'Ajustes', `${w}: os ajustes`, [
-        'Padrão por foto', 'Comparar com a foto certa', 'Pedir outra quando a foto é repetida', 'Quando as fotos do mês estiverem acabando', 'O que não muda', 'Nunca reconhece', 'Não aparece aqui', 'Não existe', 'Ele não diz',
+        'Padrão por foto', 'Comparar com a foto certa', 'Pedir outra quando a foto é repetida', 'Avisar o gerente', 'Quando as fotos do mês estiverem acabando', 'O que não muda', 'Nunca reconhece', 'Não aparece aqui', 'Não existe', 'Ele não diz',
       ]);
       await g.locator('#fotos-ajustes-quandoAcabando').selectOption('parar');
       await mostra(g, ['1 alteração ainda não salva'], `${w}: a barra dos ajustes`);
@@ -582,6 +582,14 @@ export default async function roteiroDasFotos({ nav, base, ok, foto, larguras })
     await botao(g, 'Salvar alterações').click();
     await mostra(g, [F['recusa · os ajustes mudaram'].corpo.message, '1 alteração ainda não salva'], 'o que outra pessoa salvou no meio é dito');
     await foi(() => envios(S, SALVAR_AS_FOTOS).at(-1), { versao: 1, compararFoto: false }, 'desligar leva só isso, com a versão nova');
+    await semAvisos(page);
+    await botao(g, 'Descartar').click();
+    await g.locator('#fotos-ajustes-avisarGerente').selectOption('semana');
+    S.proximas[SALVAR_AS_FOTOS] = [deu(F['ajustes · só no resumo'])];
+    await botao(g, 'Salvar alterações').click();
+    ok(await avisou(page, 'Ajustes salvos.'), 'quando avisar o gerente também se salva');
+    await foi(() => envios(S, SALVAR_AS_FOTOS).at(-1), { versao: 1, avisarGerente: 'semana' }, 'só a escolha do gerente');
+    ok((await g.locator('#fotos-ajustes-avisarGerente').inputValue()) === 'semana', 'e ela fica na tela');
     await fim(t, 'os ajustes');
 
     const desligada = { ...ABA, ajustes: { ...ABA.ajustes, compararFoto: false } };

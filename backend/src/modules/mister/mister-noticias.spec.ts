@@ -1,6 +1,7 @@
 import { FERRAMENTAS, ferramentasDaConversa, noticiasNoMister } from './mister-agente.regras';
 import { CUIDADO_DAS_NOTICIAS, DIAS_DAS_NOTICIAS_MAX, NOTICIAS_NA_RESPOSTA, consultarNoticias, montarNoticias, pedidoDasNoticias } from './mister-noticias';
 import type { BoletimDoRamo, NoticiaDoBoletim } from '../pulso/pulso.regras';
+import { mexerNasChaves } from './pecas/chaves.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -69,16 +70,8 @@ describe('as notícias do ramo no Mister', () => {
       if (antesDoCaixa[i] === undefined) delete process.env[chave];
       else process.env[chave] = antesDoCaixa[i];
   });
-  const antesDoDeFora = process.env.ENTREGADOR_DE_FORA;
-  afterEach(() => {
-    if (antesDoDeFora === undefined) delete process.env.ENTREGADOR_DE_FORA;
-    else process.env.ENTREGADOR_DE_FORA = antesDoDeFora;
-  });
-  const antesDoPreparo = process.env.QUANTO_PREPARAR;
-  afterEach(() => {
-    if (antesDoPreparo === undefined) delete process.env.QUANTO_PREPARAR;
-    else process.env.QUANTO_PREPARAR = antesDoPreparo;
-  });
+  let devolverAsPecas = () => {};
+  afterEach(() => devolverAsPecas());
   const antesDasAutorizacoes = process.env.MISTER_AUTORIZACOES;
   afterEach(() => {
     if (antesDasAutorizacoes === undefined) delete process.env.MISTER_AUTORIZACOES;
@@ -175,8 +168,7 @@ describe('as notícias do ramo no Mister', () => {
     process.env.REGRAS_DO_SALAO = '1';
     process.env.TREINO_DA_EQUIPE = '1';
     process.env.MISTER_AUTORIZACOES = '1';
-    process.env.QUANTO_PREPARAR = '1';
-    process.env.ENTREGADOR_DE_FORA = '1';
+    devolverAsPecas = mexerNasChaves('1');
     expect(noticiasNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('noticias_do_ramo');
     expect(FERRAMENTAS.map((f) => f.name)).toContain('noticias_do_ramo');

@@ -131,7 +131,7 @@ try {
     [() => apiFotos.leuErrado('f1', loja), `POST ${P}/:id/certo`, 'EstaCertoDto', []],
     [() => apiFotos.mudouOJeito('f1', { ...loja, ...certa }), `POST ${P}/:id/certo`, 'EstaCertoDto', ['id', 'pontos', 'versao']],
     [() => apiFotos.ajustes(), `GET ${P}/ajustes`, null, []],
-    [() => apiFotos.mudarAjustes({ versao: 0, ...f.corpoDosAjustesDasFotos(valores, Object.keys(valores)) }), `POST ${P}/ajustes`, 'AjustesDasFotosDto', ['compararFoto', 'pedirOutra', 'quandoAcabando']],
+    [() => apiFotos.mudarAjustes({ versao: 0, ...f.corpoDosAjustesDasFotos(valores, Object.keys(valores)) }), `POST ${P}/ajustes`, 'AjustesDasFotosDto', ['avisarGerente', 'compararFoto', 'pedirOutra', 'quandoAcabando']],
   ];
   const { DaLojaDto } = dtosDe(join(modulos, 'regras-do-salao', 'dto', 'salao.dto.ts'));
   // Os DTOs das fotos herdam o da loja, que mora no arquivo do Salão; os ajustes são da empresa inteira.

@@ -5,7 +5,7 @@ import { daPessoa, deFora } from '../../governo/governo.textos';
 import { limpo } from '../../manutencao-nuvem/mister/na-conversa';
 import { ASSUNTOS_DAS_AUTORIZACOES, ATOS_DA_AUTORIZACAO, type AssuntoDasAutorizacoes, type AtoDaAutorizacao } from '../mister-autorizacoes-ferramentas';
 import type { TipoDasAutorizacoes } from './aviso';
-import { CATALOGO, DIAS, ehDias, ehTipo, emReais, ondeVale, POR_DITO, type LojaDita, type Tipo, TIPOS } from './catalogo';
+import { CATALOGO, DIAS, ehDias, ehTipo, emReais, oLimite as limiteEscrito, ondeVale, POR_DITO, type LojaDita, type Tipo, tiposDaInstalacao } from './catalogo';
 import { diaDito, diasEntre, estaViva, PORQUES, type Porque } from './contas';
 import { lojasDela, type Autorizacao } from './leitura';
 import type { LinhaSozinha } from './sozinho';
@@ -32,6 +32,7 @@ export const TEXTOS_DA_CONVERSA = {
   codigoErrado: 'Não achei esse uso nos últimos 30 dias. Veja de novo em ver_autorizacoes (fez).',
   semProxima: 'Essa não tem uma próxima vez marcada: ela só age quando o fato acontece. O que dá é parar.',
   semOferta: 'Não há oferta sua nem pedido de gerente esperando resposta. Nada mudou.',
+  enquantoIsso: 'Enquanto isso, a cada pedido sem quem leve a tempo, você manda a proposta com o preço e a hora, e a pessoa aprova com o PIN. Não anote isto como se já valesse.',
   aindaNaoVale: 'A frase inteira e o link da página do PIN vão logo depois da sua resposta. Ainda não vale: só depois do PIN.',
   voltaAPerguntar: 'Daqui para a frente, você pergunta antes de cada uma. Para valer de novo, só com o PIN do presidente.',
   ajustesOnde: `${ONDE_FICAM}, em "O que já sai sozinho"`,
@@ -42,7 +43,8 @@ export const TEXTOS_DA_CONVERSA = {
 
 const asOpcoes = (tipos: readonly Tipo[]): string => tipos.map((t) => `"${CATALOGO[t].nome}"`).join(', ');
 export const faltaDizerQual = (tipos: readonly Tipo[]): string => `Falta dizer qual: ${asOpcoes(tipos)}.`;
-const TIPO_ERRADO = `Isto não se autoriza. Só existem: ${asOpcoes(TIPOS)}.`;
+const tipoErrado = (): string => `Isto não se autoriza. Só existem: ${asOpcoes(tiposDaInstalacao())}.`;
+const aQual = (dito: string): Tipo | null => tiposDaInstalacao().find((t) => t === dito) ?? null;
 /** "3, 5 ou 10". */
 const emLista = (ns: readonly (string | number)[]): string => (ns.length === 1 ? String(ns[0]) : `${ns.slice(0, -1).join(', ')} ou ${ns[ns.length - 1]}`);
 
@@ -55,11 +57,11 @@ export interface PerguntaDasAutorizacoes {
 export function lerPergunta(en: Dados): PerguntaDasAutorizacoes | { erro: string } {
   const dia = ditoNaFerramenta(en.diaDoUso);
   const sobre = dia ? 'fez' : ditoNaFerramenta(en.sobreAutorizacoes) || 'valendo';
-  const tipo = ditoNaFerramenta(en.qualAutorizacao);
+  const dito = ditoNaFerramenta(en.qualAutorizacao), tipo = aQual(dito);
   if (!(ASSUNTOS_DAS_AUTORIZACOES as readonly string[]).includes(sobre)) return { erro: `Escolha um destes: ${ASSUNTOS_DAS_AUTORIZACOES.join(', ')}.` };
-  if (tipo && !ehTipo(tipo)) return { erro: TIPO_ERRADO };
+  if (dito && !tipo) return { erro: tipoErrado() };
   if (dia && !ehDia(dia)) return { erro: 'Diga o dia em AAAA-MM-DD.' };
-  return { sobre: sobre as AssuntoDasAutorizacoes, tipo: ehTipo(tipo) ? tipo : null, dia: dia || null };
+  return { sobre: sobre as AssuntoDasAutorizacoes, tipo, dia: dia || null };
 }
 
 export interface AtoPedido {
@@ -83,17 +85,17 @@ function numeroDito(v: unknown): number | null | undefined {
 }
 export function lerAto(en: Dados): AtoPedido | { erro: string } {
   const ato = ditoNaFerramenta(en.atoDaAutorizacao);
-  const tipo = ditoNaFerramenta(en.qualAutorizacao);
+  const dito = ditoNaFerramenta(en.qualAutorizacao), tipo = aQual(dito);
   const porque = ditoNaFerramenta(en.porqueNao);
   const uso = ditoNaFerramenta(en.qualUso).toLowerCase();
   const [limite, reais, dias] = [numeroDito(en.vezes), numeroDito(en.valorDeCada), numeroDito(en.porDias)];
   if (!(ATOS_DA_AUTORIZACAO as readonly string[]).includes(ato)) return { erro: `Escolha um destes: ${ATOS_DA_AUTORIZACAO.join(', ')}.` };
-  if (tipo && !ehTipo(tipo)) return { erro: TIPO_ERRADO };
+  if (dito && !tipo) return { erro: tipoErrado() };
   if (porque && !PORQUES.includes(porque as Porque)) return { erro: `O porquê é um destes: ${PORQUES.join(', ')}.` };
   if (uso && !/^[0-9a-f]{8}$/.test(uso)) return { erro: TEXTOS_DA_CONVERSA.codigoErrado };
   if (limite === null || reais === null || dias === null) return { erro: 'Diga as vezes, o valor e os dias em número.' };
   return {
-    ato: ato as AtoDaAutorizacao, tipo: ehTipo(tipo) ? tipo : null, limite, valor: reais === undefined ? undefined : Math.round(reais * 100), dias, uso: uso || null,
+    ato: ato as AtoDaAutorizacao, tipo, limite, valor: reais === undefined ? undefined : Math.round(reais * 100), dias, uso: uso || null,
     porque: (porque || null) as Porque | null, motivo: daPessoa(ditoNaFerramenta(en.motivo), 300) || null,
   };
 }
@@ -101,7 +103,7 @@ export function lerAto(en: Dados): AtoPedido | { erro: string } {
 /** O que a pessoa disse e não está entre as opções: a recusa traz as opções, e ela escolhe. */
 export function foraDaLista(tipo: Tipo, p: Pick<AtoPedido, 'limite' | 'valor' | 'dias'>): string | null {
   const t = CATALOGO[tipo];
-  if (p.limite !== undefined && !t.limites.includes(p.limite)) return `O limite de "${t.nome}" é ${emLista(t.limites)} por ${POR_DITO[t.por]}.`;
+  if (p.limite !== undefined && !t.limites.includes(p.limite)) return `O limite de "${t.nome}" é ${emLista(t.limites.map((n) => limiteEscrito(tipo, n)))} por ${POR_DITO[t.por]}.`;
   if (p.valor !== undefined && !t.valores) return `"${t.nome}" não tem valor em reais: o limite é só de quantas vezes.`;
   if (p.valor !== undefined && !t.valores!.includes(p.valor)) return `Cada um pode ir até ${emLista(t.valores!.map(emReais))}.`;
   if (p.dias !== undefined && !ehDias(p.dias)) return `Uma autorização vale por ${emLista(DIAS)} dias.`;
@@ -167,13 +169,14 @@ export function oQueDaParaAutorizar(d: TelaDeDar, tipo: Tipo | null): Dados {
   return limpo({
     daParaAutorizar: quais.map((o) =>
       limpo({
-        autorizacao: o.tipo, nome: o.nome, situacao: SITUACAO_DA_OPCAO[o.situacao], nota: o.nota, onde: o.lojas.map((l) => l.nome), limites: `${emLista(o.limites)} por ${o.por}`,
-        ateQuantoCadaUmReais: o.valores.map((v) => v / 100), sePessoaNaoDisser: `até ${o.deInicio.limite} por ${o.por}${o.deInicio.valor ? `, de até ${emReais(o.deInicio.valor)} cada` : ''}, por ${o.deInicio.dias} dias`,
+        autorizacao: o.tipo, nome: o.nome, situacao: SITUACAO_DA_OPCAO[o.situacao], nota: o.nota, onde: o.lojas.map((l) => l.nome), limites: `${emLista(o.limites.map((n) => limiteEscrito(o.tipo, n)))} por ${o.por}`,
+        ateQuantoCadaUmReais: o.valores.map((v) => v / 100), sePessoaNaoDisser: `até ${limiteEscrito(o.tipo, o.deInicio.limite)} por ${o.por}${o.deInicio.valor ? `, de até ${emReais(o.deInicio.valor)} cada` : ''}, por ${o.deInicio.dias} dias`,
         seErrar: o.volta, ...(tipo ? { confereAntes: o.confere, paraSozinha: o.paraSozinha, avisaAntes: o.avisaAntes } : {}),
       }),
     ),
     porDias: emLista(d.dias), quemAssina: d.nivel === 'presidente' ? 'a própria pessoa, com o PIN, na página do Regem' : 'o presidente; o gerente só pede', contaDepois: d.contaDepois,
-    ...(tipo ? {} : { aindaNao: `${d.aindaNao.linhas.map((x) => `${x.nome} (${x.como.charAt(0).toLowerCase()}${x.como.slice(1)})`).join('; ')}. ${d.aindaNao.texto} ${d.aindaNao.dica}`, ninguemAutoriza: d.nunca }),
+    // A que ainda espera o portão não é opção: ela está entre as que ainda não dão.
+    ...(tipo && (quais.length || !CATALOGO[tipo].soDepoisDaProva) ? {} : { aindaNao: `${d.aindaNao.linhas.map((x) => `${x.nome} (${x.como.charAt(0).toLowerCase()}${x.como.slice(1)})`).join('; ')}. ${d.aindaNao.texto} ${d.aindaNao.dica}`, ninguemAutoriza: d.nunca }),
     faltaPin: d.semPin ? TEXTOS_DA_CONVERSA.faltaPin : null,
   });
 }

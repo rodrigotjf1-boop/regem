@@ -1,7 +1,7 @@
 import { diaCurto } from '../../../common/horario-da-data';
 import { comMaiuscula, diaBr, noDia, plural } from '../../fiscal-conferencia/fiscal-conferencia.textos';
 import { deFora } from '../../governo/governo.textos';
-import { CATALOGO, emReais, lojasDitas, ondeVale, POR_DITO, type LojaDita, type Tipo } from './catalogo';
+import { CATALOGO, emReais, lojasDitas, oLimite, ondeVale, POR_DITO, type LojaDita, type Tipo } from './catalogo';
 import { diaDito, faltaDito } from './contas';
 
 // O QUE OS AVISOS DAS AUTORIZAÇÕES DIZEM (AG12, fase SQ3; `mockups/regem-mister-autorizacoes.html`, "No celular"). Textos fixos, sem IA. O título
@@ -25,13 +25,15 @@ const OFERTA: Readonly<Record<Tipo, { vezQue: string; mandou: string; faca: stri
   teste: { vezQue: 'que uma impressora voltou', mandou: 'você mandou a via de teste na hora', faca: 'mande' },
   nota: { vezQue: 'que uma nota ficou sem resposta', mandou: 'você mandou perguntar de novo à SEFAZ', faca: 'pergunte' },
   boleto: { vezQue: 'que você fotografou um boleto', mandou: 'você mandou anotar', faca: 'anote' },
+  de_fora: { vezQue: 'que um pedido ficou sem quem leve a tempo', mandou: 'você mandou chamar um entregador de fora', faca: 'chame' },
 };
 export function textoDaOferta(tipo: Tipo, loja: LojaDita, quantas: number): TextoDoAviso {
   const o = OFERTA[tipo];
   const t = CATALOGO[tipo];
+  const ate = `até ${t.limiteEmReais ? `${emReais(t.deInicio.valor!)} por pedido e ` : ''}${oLimite(tipo, t.deInicio.limite)} por ${POR_DITO[t.por]}`;
   return {
     titulo: `Dá para eu fazer sozinho, se você autorizar: ${comLojas(tipo, [loja])}`,
-    detalhe: `Nas últimas ${quantas} vezes ${o.vezQue}, ${o.mandou}. Nenhuma deu errado. Quer que eu ${o.faca} sozinho, ${ondeVale([loja])}, até ${t.deInicio.limite} por ${POR_DITO[t.por]}?\n\n${t.fica}`,
+    detalhe: `Nas últimas ${quantas} vezes ${o.vezQue}, ${o.mandou}. Nenhuma deu errado. Quer que eu ${o.faca} sozinho, ${ondeVale([loja])}, ${ate}?\n\n${t.fica}`,
   };
 }
 
@@ -104,6 +106,7 @@ export const QUEM_DIZ: Readonly<Record<Tipo, string>> = {
   teste: 'Quem me diz que a impressora voltou é o computador dela, não o que está escrito',
   nota: 'Quem me diz que a nota ficou sem resposta é o registro dela no Regem, não o que está escrito',
   boleto: 'Só anoto sem perguntar o boleto que você mesmo fotografa, não o que pedem por escrito',
+  de_fora: 'Quem me diz que um pedido ficou sem quem leve é o registro dele no Regem, não o que está escrito',
 };
 export function textoDoRecado(tipo: Tipo, emitente: string | null, recado: string): TextoDoAviso {
   const de = deFora(emitente, 60);

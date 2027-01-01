@@ -23,6 +23,32 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **As conversas do Mister sobre o preparo, a câmera e a foto, a IA do dono e o entregador de fora (fases QP4, OL4, VI4 e EF4; AG13; 01/01/2027; sem
+  migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge.** Nenhuma chave nova: cada conversa nasce com a chave da peça dela
+  (`QUANTO_PREPARAR=1`, `PADRAO_POR_FOTO=1`, `CAIXA_CONFERIDO=1`, `IA_DO_DONO=1`, `ENTREGADOR_DE_FORA=1`). Sem a chave, o Mister não sabe que a peça existe:
+  nem consulta, nem ação, nem aviso, nem frase. No servidor da loja nada disto existe, e nada de `backend/edge` mudou.
+  **Quanto preparar:** "o que preparo hoje?" e "por que tanto?", com a conta de cada item; "abre as ordens", com um toque, na quantidade que a pessoa disser e
+  com o motivo dela; e "ontem acabou cedo", que acerta a conta daquele dia. Três avisos: a lista da manhã, o item que vai acabar
+  antes do fim do turno (ao gerente) e o resumo da segunda (ao presidente). Quem recebe cada um se escolhe em Pedidos de produção › Preparo de hoje › Ajustes.
+  **Câmera e foto:** a foto do checklist ao lado da certa, "manda a certa para a cozinha" e "pede outra foto"; e, só para o presidente, o turno fora do comum
+  do caixa, com "explicar" em um toque. O nome de quem estava no caixa nunca é dito, nem quando se pergunta. O recorte do balcão se vê na tela, e a conversa
+  diz isso ou o que falta para pedi-lo. Quatro avisos: a foto que não bateu, a que precisa de outra, a semana das fotos e o turno fora do comum. Nos ajustes
+  das fotos há uma opção nova, "Avisar o gerente".
+  **A IA do dono e a vitrine:** o que os assistentes encontram da loja, o que falta preencher, o que o Google mostra ao lado do cadastro e o que a IA ligada
+  leu. Desligar é um toque; renovar pede o PIN; corrigir o Google continua só na tela, com o PIN. O endereço da ligação nunca vai pelo WhatsApp. Os dois
+  avisos da ligação (parou, está vencendo) passam a ter botões e a sair pelo quadro de avisos do Mister.
+  **O entregador de fora:** quem chega a tempo em cada pedido, o preço e a hora de cada serviço que a loja tem, e "chama", com o PIN, um pedido por vez. O
+  gerente pede, e quem pediu sabe da resposta. Três avisos: o pedido pronto sem quem leve, o pedido do gerente e a corrida que não deu certo.
+  **"Deixa chamar sozinho até tanto":** mais uma autorização de Mister › Autorizações (`MISTER_AUTORIZACOES=1`). Por mexer com dinheiro, só pode ser assinada
+  depois de 60 dias das cinco primeiras sem erro. Até lá, o Mister diz ao presidente quanto falta. Com ela, o Mister chama um pedido por vez, dentro do limite por pedido, do
+  limite por dia da frase e do limite da loja, e conta cada um.
+  **Muda também, sem chave:** quando a resposta do Mister teve uma ação e nenhuma consulta, a memória da conversa passa a dizer as duas coisas certas; e, com o
+  caixa conferido ligado, as outras consultas do Mister deixam de dizer ao presidente quem cancelou ou deu desconto no turno que está em conferência.
+  Sem variável nova, sem APK e sem modelo novo na Meta. Os avisos nascem ligados só com a chave da peça e se desligam em Mister › Avisos e relatórios. O pedido
+  do Mister à IA cresce com as peças ligadas, e fica igual com elas desligadas. Nada foi chamado de verdade: WhatsApp, IA, Google, iFood e Lalamove foram
+  simulados. Depois do deploy: a rodada da avaliação do Mister no Console e os roteiros de tela `quanto-preparar`, `padrao-por-foto`, `ia-do-dono`,
+  `mister-autorizacoes`, `entregador-de-fora` e `lalamove`. Falta da AG13: a QP3 (o lixo).
+
 - **A loja comparada com o Google (fase VI2) e a Lalamove como segundo serviço de entregador de fora, com dois pedidos na mesma corrida (fase EF3)
   (AG13; 01/01/2027; mig 669, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge.** Nenhuma chave nova: o Google usa as das
   avaliações (`AVALIACOES_COM_RESPOSTA=1` e `GOOGLE_AVALIACOES=1`, com a loja ligada ao Perfil da Empresa) e a Lalamove usa `ENTREGADOR_DE_FORA=1`. Sem elas,

@@ -1,6 +1,7 @@
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import * as cozinha from '../../cozinha/dto/cozinha.dto';
 import { DaLojaDto, DaTela, SeVier, SimOuNao, Versao } from '../../regras-do-salao/dto/salao.dto';
+import { AVISAR_O_GERENTE, type AvisarOGerente } from '../camera.nomes';
 import { QUANDO_ACABANDO, TIPOS_DA_FOTO, type QuandoAcabando, type TipoDaFoto } from '../contas-das-fotos';
 import { exigirFotos } from '../foto.comum';
 
@@ -33,6 +34,7 @@ import { exigirFotos } from '../foto.comum';
 // | POST /ajustes (só o presidente)     | "Salvar", nos ajustes            | versao               | a que a tela mostrou                             |
 // |                                     |                                  | compararFoto?, pedirOutra? | sim ou não                                 |
 // |                                     |                                  | quandoAcabando?      | prato_vitrine ou parar                           |
+// |                                     |                                  | avisarGerente?       | primeira, terceira ou semana (a regra do aviso do Mister, sem versão) |
 
 export function lerPelaPorta<T extends object>(Classe: new () => T, corpo: unknown): T {
   exigirFotos();
@@ -92,4 +94,5 @@ export class AjustesDasFotosDto {
   @SeVier() @SimOuNao() compararFoto?: boolean;
   @SeVier() @SimOuNao() pedirOutra?: boolean;
   @SeVier() @IsIn(QUANDO_ACABANDO, { message: 'quandoAcabando: prato_vitrine ou parar.' }) quandoAcabando?: QuandoAcabando;
+  @SeVier() @IsIn(AVISAR_O_GERENTE, { message: 'avisarGerente: primeira, terceira ou semana.' }) avisarGerente?: AvisarOGerente;
 }

@@ -1,6 +1,6 @@
 import { FalhaDaIa, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
-import { FERRAMENTA_DE_LEMBRAR, FERRAMENTAS, FERRAMENTAS_DA_ANALISE, INSTRUCOES_DO_MISTER, MODELO_DAS_ANALISES, MODELO_DAS_PERGUNTAS, MotivoSemResposta, RECURSO_DAS_PERGUNTAS, TETOS, TrocaDaMemoria, ehFerramenta, entradaParaATrilha, ferramentasDaConversa, instrucoesDaConversa, perguntaDaMemoria, podeRodarJunto } from './mister-agente.regras';
+import { FERRAMENTA_DE_LEMBRAR, FERRAMENTAS_DA_ANALISE, INSTRUCOES_DO_MISTER, MODELO_DAS_ANALISES, MODELO_DAS_PERGUNTAS, MotivoSemResposta, RECURSO_DAS_PERGUNTAS, TETOS, TrocaDaMemoria, ehFerramenta, entradaParaATrilha, ferramentasDaAvaliacao, ferramentasDaConversa, instrucoesDaAvaliacao, instrucoesDaConversa, perguntaDaMemoria, podeRodarJunto } from './mister-agente.regras';
 
 /** O modelo das perguntas: o da distribuição (`MISTER_MODELO_PERGUNTAS`), se estiver na tabela de preços; senão o padrão. */
 export function modeloDasPerguntas(): string {
@@ -143,6 +143,8 @@ export interface PortasDoLaco {
   instrucoes?: string;
   /** A avaliação mede também a consulta que ainda não foi ligada nas conversas (fase N3 das Notícias do ramo). */
   todasAsFerramentas?: boolean;
+  /** Quem pergunta é o presidente? Sem dizer, não: o que é só dele não vai no pedido. */
+  presidente?: boolean;
   pedir(p: PedidoDeIa): Promise<RespostaDaIa>;
   executar(nome: unknown, entrada: unknown): Promise<ResultadoDaFerramenta>;
   /** Recebe cada resultado na ORDEM em que o modelo pediu (as consultas juntas terminam em qualquer ordem). */
@@ -188,8 +190,10 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
   // cache a conversa que a anterior mandou, em vez de pagar a entrada inteira de novo. A de 1 hora vem antes (a doc:
   // "cache entries with longer TTL must appear before shorter TTLs") — as instruções estão antes das mensagens.
   const instrucoes = portas.instrucoes ?? INSTRUCOES_DO_MISTER;
+  const presidente = portas.presidente === true;
+  const ferramentas = portas.todasAsFerramentas ? ferramentasDaAvaliacao(presidente) : ferramentasDaConversa(presidente);
   const system = [
-    { type: 'text', text: portas.todasAsFerramentas ? instrucoes : instrucoesDaConversa(instrucoes), cache_control: portas.cacheLongo ? MARCA_1_HORA : MARCA_5_MIN },
+    { type: 'text', text: (portas.todasAsFerramentas ? instrucoesDaAvaliacao : instrucoesDaConversa)(instrucoes, presidente), cache_control: portas.cacheLongo ? MARCA_1_HORA : MARCA_5_MIN },
     { type: 'text', text: portas.conversa },
   ];
   const guarda = new GuardaDaRepeticao();
@@ -217,7 +221,7 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
           maxTokens: portas.saida ? portas.saida.maxTokens : modelo === portas.modelo ? TETOS.maxTokens : TETOS.maxTokensDaAnalise,
           ...(esforco ? { esforco } : {}),
           system,
-          tools: portas.todasAsFerramentas ? FERRAMENTAS : ferramentasDaConversa(),
+          tools: ferramentas,
           messages: comMarcaNaUltima(messages),
           prazoMs: Math.min(prazoDaChamadaMs, resta),
         });

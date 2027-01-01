@@ -56,6 +56,8 @@ export function fatosDe(tipo: Tipo, ex: Executor, tenantId: string, lojas: reado
       return impressorasQueVoltaram(ex, tenantId, lojas, agora);
     case 'nota':
       return notasSemResposta(ex, tenantId, lojas, agora);
+    case 'de_fora':
+      // O pedido que ninguém da casa leva a tempo depende do preço e da hora de agora: quem acha é o serviço do entregador de fora (`uso.service.ts`).
     case 'boleto':
       // O fato é a foto que chega, e quem confere é `boleto.service.ts`, na hora. A rotina não procura boleto nenhum.
       return Promise.resolve([]);

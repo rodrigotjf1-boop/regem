@@ -256,6 +256,7 @@ export class MisterAvaliacaoService {
         modeloDaTarefa: maior && ehCasoDeTarefa(caso) ? maior : null,
         instrucoes,
         todasAsFerramentas: true,
+        presidente: perfil.nivel === 'presidente',
         recurso: RECURSO_DA_AVALIACAO,
         conversa: conversaDaAvaliacao(perfil),
         pedir: async (p: PedidoDeIa) => {

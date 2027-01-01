@@ -179,13 +179,14 @@ import { SalaoParaAvisarService } from '../treino-equipe/salao-para-avisar.servi
 import { AutorizacoesUsoService } from './autorizacoes/uso.service';
 import { ehAvisoDoSalao, salaoPodeIrA, TIPOS_DO_SALAO } from './mister-avisos-salao';
 import { situacoesDoSalaoNaVolta } from './mister-avisos-salao.leitura';
+import { MisterPecasAvisosService } from './pecas/mister-pecas-avisos.service';
+import { ehAvisoDaPeca, pecaPodeIrA, TIPOS_DAS_PECAS } from './pecas/pecas';
+import { botoesDaPecaNoAviso, pecaPelaConexao, saiuDaPeca } from './pecas/pecas-avisos';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
 import { autorizacoesPodeIrA, ehAvisoDasAutorizacoes, TIPOS_DAS_AUTORIZACOES } from './autorizacoes/aviso';
 import { situacoesDasAutorizacoes } from './autorizacoes/aviso.leitura';
 import { autorizacoesPelaConexao, botoesDaAutorizacao, saiuDasAutorizacoes } from './autorizacoes/toques';
-import { iasPodeIrA, TIPOS_DAS_IAS } from '../ia-do-dono/aviso';
-import { situacoesDasIas } from '../ia-do-dono/aviso.leitura';
 import { ehAvisoDasVagas, esteEDaGerencia, TIPOS_DAS_VAGAS, vagasPodeIrA } from './mister-avisos-vagas';
 import { situacoesDasVagasNaVolta } from './mister-avisos-vagas.leitura';
 import { botoesDeCampanhaEVaga, campanhasEVagasPelaConexao, ehDeCampanhaOuDeVaga, saiuDosAvisosDeCampanhaEVaga } from './mister-toques-campanhas-vagas';
@@ -357,8 +358,6 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DAS_CAMPANHAS,
   // A autorização que parou sozinha (AG12): quem a deu de novo assinou com o PIN.
   ...TIPOS_DAS_AUTORIZACOES,
-  // A IA ligada (VI3): quem religou, renovou ou desligou já sabe.
-  ...TIPOS_DAS_IAS,
   // Vagas em ordem (CV5): as fichas respondidas e a entrevista marcada, também.
   ...TIPOS_DAS_VAGAS,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -515,6 +514,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly doSalao?: SalaoParaAvisarService,
     // O que o Mister pode fazer sem perguntar (AG12, fase SQ1): sem ele, ou sem autorização, os avisos seguem como sempre.
     @Optional() private readonly autorizacoes?: AutorizacoesUsoService,
+    // As peças da pasta `pecas` (QP4, OL4, VI4 e EF4): o que cada uma tem a avisar. Sem ele, ou com a chave da peça desligada, nada.
+    @Optional() private readonly dasPecas?: MisterPecasAvisosService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -732,8 +733,10 @@ export class MisterAvisosService implements OnModuleInit {
     if (!contratoPodeIrA(a, v!.nivel)) return false;
     // Regras do salão e treino da equipe (ST5): ao gerente, só com Checklist & registros no perfil de agora.
     if (ehAvisoDoSalao(a.tipo) && !salaoPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
+    // As peças da pasta `pecas`: o perfil de agora, como a rota da tela de cada uma.
+    if (ehAvisoDaPeca(a.tipo) && !pecaPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
     // Campanhas com teto (CV1): o teto, também.
-    if (!campanhasPodeIrA(a, v!.nivel) || !autorizacoesPodeIrA(a, v!.nivel, v!.colaboradorId) || !iasPodeIrA(a, v!.nivel)) return false;
+    if (!campanhasPodeIrA(a, v!.nivel) || !autorizacoesPodeIrA(a, v!.nivel, v!.colaboradorId)) return false;
     // Vagas em ordem (CV5): o nome de quem mandou a ficha, só a quem ainda vê Candidatos.
     if (!vagasPodeIrA(a, v!.nivel) || (ehAvisoDasVagas(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'candidatos')))) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
@@ -795,6 +798,8 @@ export class MisterAvisosService implements OnModuleInit {
               ? saiuDosAvisosDeCampanhaEVaga(a)
             : ehAvisoDasAutorizacoes(a.tipo)
               ? saiuDasAutorizacoes()
+            : ehAvisoDaPeca(a.tipo)
+              ? saiuDaPeca({ tipo: a.tipo })
             : doAplicativo
               ? saiuDosAplicativos(a.dados)
             : deReputacao
@@ -923,6 +928,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehDeCampanhaOuDeVaga(a)) return botoesDeCampanhaEVaga(a);
         // O que o Mister pode fazer sem perguntar (SQ3): a frase com o link do PIN, parar, "não desta vez" e dispensar. Nenhum assina.
         if (ehAvisoDasAutorizacoes(a.tipo)) return botoesDaAutorizacao(a);
+        // As peças da pasta `pecas`: o que a mensagem mostrou, a tela ou a resposta pronta. Quem trata é o `MisterPecasService`, que confere tudo de novo.
+        if (ehAvisoDaPeca(a.tipo)) return botoesDaPecaNoAviso(a);
         // Avaliações e quem teve problema (RC5): o link do PIN, mudar o texto, a desculpa, a ideia para a cozinha e a tela. O toque confere tudo de novo.
         if (ehAvisoDaReputacao(a.tipo)) return botoesDaReputacao(a);
         // Saúde e segurança (SS4): pedir o horário à clínica, o texto a quem fez o programa, passar a tarefa da máquina e a tela.
@@ -1355,9 +1362,8 @@ export class MisterAvisosService implements OnModuleInit {
     // 33) O que o Mister pode fazer sem perguntar (AG12; protótipo `regem-mister-autorizacoes.html`): a autorização que parou sozinha. Só com
     //     `MISTER_AUTORIZACOES` ligada; a leitura que falha não fecha o que está aberto.
     fora.push(...(await situacoesDasAutorizacoes(this.db, soEmpresas, agora)));
-    // 34) A IA do dono ligada ao Regem (VI3; protótipo `regem-ia-do-dono.html`): a que parou sozinha e a que vence em 7 dias. Só com `IA_DO_DONO` ligada;
-    //     a leitura que falha não fecha o que está aberto.
-    fora.push(...(await situacoesDasIas(this.db, soEmpresas, agora)));
+    // 34) As peças da pasta `pecas` (QP4, OL4, VI4 e EF4): cada uma só com a chave dela; a que não se leu fica com os avisos como estão.
+    if (this.dasPecas) fora.push(...(await this.dasPecas.situacoes((t, tipo) => this.comOAvisoLigado(t, tipo), soEmpresas, agora)));
     return fora;
   }
 
@@ -2804,8 +2810,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DAS_CAMPANHAS,
         // As autorizações (AG12): também — quem assina é só ele.
         ...TIPOS_DAS_AUTORIZACOES,
-        // A IA ligada (VI3): também — quem liga e renova é só ele.
-        ...TIPOS_DAS_IAS,
+        // As peças da pasta `pecas`: também — cada uma tem a régua da tela dela.
+        ...TIPOS_DAS_PECAS,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
         // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
@@ -2953,9 +2959,9 @@ export class MisterAvisosService implements OnModuleInit {
       caixaPodeIrA(a, l.nivel) &&
       contratoPodeIrA(a, l.nivel) &&
       salaoPodeIrA(a, l) &&
+      pecaPodeIrA(a, l) &&
       campanhasPodeIrA(a, l.nivel) &&
       autorizacoesPodeIrA(a, l.nivel, l.colaboradorId) &&
-      iasPodeIrA(a, l.nivel) &&
       vagasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);
@@ -3067,6 +3073,8 @@ export class MisterAvisosService implements OnModuleInit {
           ? saudePelaConexao(a, { texto: paraEsta, botoes: doAviso }, semJanela)
           : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
+          : ehAvisoDaPeca(a.tipo)
+          ? pecaPelaConexao(a, { texto: paraEsta, botoes: doAviso }, semJanela)
           : autorizacoesPelaConexao(a, campanhasEVagasPelaConexao(a, reputacaoPelaConexao(a, aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela), semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
