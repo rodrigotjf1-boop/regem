@@ -92,7 +92,7 @@ export function EscreverAReclamacao({
       aoSalvar={enviar}
     >
       <div ref={corpo} className="space-y-4">
-        <p className="break-words">A do cardápio, a do iFood e a do Google entram sozinhas. Anote aqui a que chegou por outro lugar.</p>
+        <p className="break-words">A do cardápio, a do iFood, a da 99 e a do Google entram sozinhas. Anote aqui a que chegou por outro lugar.</p>
         <Escolhas legenda="Onde ela chegou" opcoes={LUGARES_DA_ANOTADA} valor={v.lugar} aoMudar={(lugar) => mudar({ lugar })} />
         {!a && t.lojas.length > 1 && (
           <Campo id={`${id}-loja`} rotulo="Loja" erro={erroDe('lojaId')}>

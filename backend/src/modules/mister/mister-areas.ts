@@ -177,6 +177,7 @@ const DO_AVISO: Record<string, Area> = {
   compra_diferenca: 'Compras',
   compra_resposta: 'Compras',
   compra_atraso: 'Compras',
+  compra_licenca: 'Compras',
   // Lucro de cada prato (LP-7): o prato que a nota apertou pede preço novo.
   prato_custo: 'Vendas e cardápio',
   // As taxas, o vale e as contas de consumo (LP5). As fotos do relógio são da loja: quem as faz é a gerência.

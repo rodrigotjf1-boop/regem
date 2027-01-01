@@ -10,7 +10,8 @@ import type { QueMes } from './registro.service';
 // |-------------------------------|------------|--------------------------------------------------------------------------------|
 // | GET  (a lista)                | mes?       | este, anterior                                                                 |
 // |                               | sit?       | aberta, resolvida                                                              |
-// |                               | lugar?     | regem, ifood, google, reclame_aqui, consumidor, balcao, telefone, outro        |
+// |                               | lugar?     | regem, ifood, 99food, google, reclame_aqui, consumidor, balcao, telefone,      |
+// |                               |            | outro                                                                          |
 // |                               | busca?     | até 60 letras                                                                  |
 // |                               | limite?    | 1 a 500, em texto                                                              |
 // | GET  /lista.pdf               | mes?       | como acima. O mês inteiro, sem os filtros                                      |

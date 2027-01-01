@@ -181,16 +181,19 @@ import { abrirABancada, AGORA, as, recusado, servicosDo, URL_PG, type Bancada } 
       [{ tipo: 'preparo_lista', ligado: true, destinos: ['gerente', 'presidente'] }, { tipo: 'preparo_semana', ligado: false, destinos: ['presidente'] }],
     ]);
     await Promise.all([s.ajustes.salvar(dono, { gerenteRecebe: false }), s.ajustes.salvar(dono, { presidenteRecebe: 'nada' })]);
-    expect([await recebem(), (await regras()).map((r: any) => r.ligado)]).toEqual([[false, 'nada'], [false, false, false]]);
+    // Os do lixo vão junto: para o gerente, é uma escolha só.
+    expect([await recebem(), (await regras()).map((r: any) => [r.tipo, r.ligado])]).toEqual([
+      [false, 'nada'], ['lixo_sobrou', 'lixo_vence', 'preparo_lista', 'preparo_semana', 'preparo_vai_acabar'].map((x) => [x, false]),
+    ]);
     // Ligado de novo só para um: o outro, que estava na lista guardada, não volta junto.
     await s.ajustes.salvar(dono, { presidenteRecebe: 'lista' });
-    expect([await recebem(), (await regras())[0]]).toEqual([[false, 'lista'], { tipo: 'preparo_lista', ligado: true, destinos: ['presidente'] }]);
+    expect([await recebem(), (await regras()).find((r: any) => r.tipo === 'preparo_lista')]).toEqual([[false, 'lista'], { tipo: 'preparo_lista', ligado: true, destinos: ['presidente'] }]);
     // Mudado em Mister › Avisos e relatórios: a tela daqui lê a mesma regra, e o aviso que ela não mostra fica como está.
     await b.q(`update mister_aviso_regra set ligado = true, destinos = '{presidente}' where tenant_id = $1 and tipo in ('preparo_vai_acabar', 'preparo_semana')`, [t]);
     await s.ajustes.salvar(dono, { presidenteRecebe: 'semana' });
     expect([await recebem(), (await regras()).map((r: any) => [r.tipo, r.ligado, r.destinos])]).toEqual([
       [false, 'semana'],
-      [['preparo_lista', false, ['presidente']], ['preparo_semana', true, ['presidente']], ['preparo_vai_acabar', true, ['presidente']]],
+      [['lixo_sobrou', false, ['gerente']], ['lixo_vence', false, ['gerente']], ['preparo_lista', false, ['presidente']], ['preparo_semana', true, ['presidente']], ['preparo_vai_acabar', true, ['presidente']]],
     ]);
     const trilha = await b.trilha(t, 'mudou_ajustes_do_preparo');
     expect(trilha.map((x: any) => x.detalhe ?? x)).toContainEqual({ de: { prontaAs: '14:00', presidenteRecebe: 'semana' }, para: { prontaAs: '16:00', presidenteRecebe: 'lista' } });

@@ -34,7 +34,7 @@ describe('o registro das peças', () => {
   afterEach(() => devolver());
 
   // As listas do Mister leem estes arquivos ao nascer. Uma volta de `import` deixa uma das pontas vazia, conforme quem vem primeiro.
-  it.each(['./pecas', '../mister-agente.regras', '../mister-avisos.regras', '../../quanto-preparar/dto/preparo.dto', '../../quanto-preparar/preparo-na-conversa', '../../camera-e-foto/dto/fotos.dto', '../../camera-e-foto/caixa-na-conversa', '../../camera-e-foto/cameras-na-conversa', '../../camera-e-foto/fotos-na-conversa', '../../ia-do-dono/ligacoes-na-conversa', '../../assistentes-de-ia/vitrine-na-conversa', '../../entregador-de-fora/entregador-na-conversa', '../../entregador-de-fora/entregador-proposto', '../../entregador-de-fora/entregador-a-avisar', '../../entregador-de-fora/entregador-a-propor', '../autorizacoes/catalogo', '../autorizacoes/uso.service', '../mister-acoes'])('carrega inteiro começando por %s', (porta) => {
+  it.each(['./pecas', '../mister-agente.regras', '../mister-avisos.regras', '../../quanto-preparar/dto/preparo.dto', '../../quanto-preparar/preparo-na-conversa', '../../camera-e-foto/dto/fotos.dto', '../../camera-e-foto/caixa-na-conversa', '../../camera-e-foto/cameras-na-conversa', '../../camera-e-foto/fotos-na-conversa', '../../ia-do-dono/ligacoes-na-conversa', '../../assistentes-de-ia/vitrine-na-conversa', '../../entregador-de-fora/entregador-na-conversa', '../../entregador-de-fora/entregador-proposto', '../../entregador-de-fora/entregador-a-avisar', '../../entregador-de-fora/entregador-a-propor', '../../lixo/lixo-na-conversa', '../../lixo/lixo-ditado', '../../lixo/dto/lixo.dto', '../autorizacoes/catalogo', '../autorizacoes/uso.service', '../mister-acoes'])('carrega inteiro começando por %s', (porta) => {
     jest.isolateModules(() => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       expect(Object.values(require(porta)).filter((v) => v === undefined)).toEqual([]);
@@ -80,7 +80,7 @@ describe('o registro das peças', () => {
     for (const f of [d.titulo, d.descricao]) expect(f).not.toMatch(/—|undefined/);
   });
 
-  it('sem a chave de uma peça, somem a ferramenta, as ações e os campos dela, e só os dela', () => {
+  it('sem a chave de uma peça, somem a ferramenta, as ações e os campos dela, e só os dela e os de quem entra com a mesma chave', () => {
     for (const id of IDS_DAS_PECAS) {
       const voltar = mexerNasChaves('', CHAVES_DE_CADA_PECA[id]);
       try {
@@ -88,7 +88,9 @@ describe('o registro das peças', () => {
         expect(ferramentasForaDaConversa(LIGADO).every((f) => !definicoesDasPecas({}, LIGADO).some((d) => d.name === f))).toBe(true);
         expect(acoesNaConversa(LIGADO).filter((a) => pecaDaAcao(a) === id)).toEqual([]);
         for (const c of Object.keys(PECAS[id].campos(TUDO))) expect(camposDasPecas(LIGADO)).not.toHaveProperty(c);
-        expect(definicoesDasPecas({}, LIGADO)).toHaveLength(IDS_DAS_PECAS.length - 1);
+        const ficam = IDS_DAS_PECAS.filter((x) => !CHAVES_DE_CADA_PECA[x].every((k) => CHAVES_DE_CADA_PECA[id].includes(k)));
+        expect(IDS_DAS_PECAS.filter((x) => PECAS[x].ligada())).toEqual(ficam);
+        expect(definicoesDasPecas({}, LIGADO)).toHaveLength(ficam.length);
       } finally {
         voltar();
       }

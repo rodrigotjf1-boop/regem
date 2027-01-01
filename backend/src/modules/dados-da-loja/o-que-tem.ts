@@ -1,6 +1,7 @@
 import { SQL, sql } from 'drizzle-orm';
 import { hojeISO } from '../../common/data';
 import { fusoValido } from '../../common/dia-util';
+import { sqlTemOSinal } from '../../common/passou-mal';
 import { lerCursosDoSalao } from '../regras-do-salao/o-que-e-dela';
 import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { lerDaCozinha } from '../seguranca-alimentos/o-que-e-dela';
@@ -111,6 +112,16 @@ export async function contarDaPessoa(ex: Executor, p: Pessoa): Promise<Contagem>
     premios: n(l.premios), avaliacoes: n(l.avaliacoes), casos: n(l.casos), naoBuscadas: n(l.nao_buscadas), decisaoRetirada: n(l.decisao_retirada),
     semPromocao: n(l.sem_promocao), fichas: p.candidatos.length, entrevistas: n(l.entrevistas), talentos: n(l.talentos), decisoes: n(l.decisoes),
   };
+}
+
+/**
+ * O caso em que a pessoa disse que passou mal: quantos e quando foi o último. O "apagar" tira o que ela contou, e quem decide precisa saber disso
+ * antes. Só os dos últimos 5 anos, o prazo para pedir indenização pelo dano (Código de Defesa do Consumidor, art. 27).
+ */
+export async function casosDeSaude(ex: Executor, p: Pessoa): Promise<{ quantos: number; ultimo: Date | null }> {
+  const de = daPessoa(linhaDo('atendimento_chamado'), p, sql`${sqlTemOSinal(sql`sinais`)} and criado_em > now() - interval '5 years'`);
+  const [l] = de ? linhas(await ex.execute(sql`select count(*)::int as quantos, (extract(epoch from max(criado_em)) * 1000)::float8 as ultimo ${de}`)) : [];
+  return { quantos: Number(l?.quantos ?? 0), ultimo: l?.ultimo ? new Date(Number(l.ultimo)) : null };
 }
 
 export const CONTAGEM_VAZIA: Contagem = Object.fromEntries(CHAVES_DA_CONTAGEM.map((k) => [k, 0])) as Contagem;

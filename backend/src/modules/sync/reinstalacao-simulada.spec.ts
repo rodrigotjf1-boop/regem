@@ -95,6 +95,8 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
   // A prova de cada destilado (mig 635): a chave da nota, as fotos, o lote e quem abriu a caixa voltam inteiros, também a do recebimento
   // desfeito — a loja reinstalada continua sabendo de onde veio cada garrafa.
   const DOS_DESTILADOS = ['destilado_entrada'];
+  // O fim do dia e a doação (mig 673): o que a equipe respondeu e o que foi doado, com a entidade que levou, voltam inteiros.
+  const DO_LIXO = ['lixo_resposta', 'doacao_alimento'];
   const inteiras = async (pool: Pool, tabelas: readonly string[]) => {
     const linhas: Record<string, any[]> = {};
     for (const t of tabelas) linhas[t] = (await pool.query(`select to_jsonb(x) - 'updated_at' as l from ${t} x where tenant_id = $1 order by id`, [T])).rows.map((r) => r.l);
@@ -107,6 +109,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     cozinha: await inteiras(pool, DA_COZINHA),
     manutencao: await inteiras(pool, DA_MANUTENCAO),
     destilados: await inteiras(pool, DOS_DESTILADOS),
+    lixo: await inteiras(pool, DO_LIXO),
   });
 
   beforeAll(async () => {
@@ -199,6 +202,13 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     const doGin = { item_id: randomUUID(), origem: 'compra', chave: chaveDeTeste(4180), foto_lacre_ref: fotoDeTeste(T), foto_rotulo_ref: fotoDeTeste(T), pessoa1_id: randomUUID(), pessoa2_id: randomUUID() };
     await daCozinha('destilado_entrada', { ...doGin, movimento_id: randomUUID(), origem_id: randomUUID(), linha_id: randomUUID(), lote: 'L-4180', conferida_em: '2026-05-02T14:00:00Z' });
     await daCozinha('destilado_entrada', { ...doGin, movimento_id: randomUUID(), origem_id: randomUUID(), linha_id: randomUUID(), chave: chaveDeTeste(5210), lote: 'L-5210', conferida_em: umaHoraAtras, desfeita_em: umaHoraAtras });
+    // O fim do dia: um item que foi para o lixo, o dia em que não sobrou nada; e uma doação.
+    await daCozinha('lixo_resposta', { dia: '2026-05-02', item_id: randomUUID(), fim: 'lixo', quantidade: 2.5, unidade_medida: 'un', palpite: 3, desperdicio_id: randomUUID() });
+    await daCozinha('lixo_resposta', { dia: '2026-05-03', fim: 'nada' });
+    await daCozinha('doacao_alimento', {
+      dia: '2026-05-02', item_id: randomUUID(), item_nome: 'Arroz cozido', lote_id: randomUUID(), quantidade: 3, unidade_medida: 'kg', custo_unitario: 6.4,
+      quem_levou: 'Banco de alimentos', na_validade: true, na_temperatura: true,
+    });
 
     // A NUVEM DE TESTE: as rotas do sincronismo no SyncService DE VERDADE (sobre o banco do teste); as rotas de saúde
     // do servidor da loja respondem vazio.
@@ -253,7 +263,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     await loja?.end().catch(() => undefined);
     if (nuvem) {
       await nuvem.query('delete from sync_push_lock where equipamento_id = $1', [SERVIDOR]).catch(() => undefined);
-      for (const t of ['kds_cor_config', 'delivery_config', ...DA_COZINHA, ...DA_MANUTENCAO, ...DOS_DESTILADOS, 'sync_exclusao'])
+      for (const t of ['kds_cor_config', 'delivery_config', ...DA_COZINHA, ...DA_MANUTENCAO, ...DOS_DESTILADOS, ...DO_LIXO, 'sync_exclusao'])
         await nuvem.query(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
       await nuvem.query('update equipamento set estacao_id = null, pdv_main_id = null, impressora_padrao_id = null, impressora_destino_id = null where tenant_id = $1', [T]).catch(() => undefined);
       await nuvem.query('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
@@ -270,6 +280,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     expect(DA_COZINHA.map((t) => antes.cozinha[t].length)).toEqual([2, 1, 1, 3, 1, 1, 1, 1]);
     expect(DA_MANUTENCAO.map((t) => antes.manutencao[t].length)).toEqual([1, 2, 3, 2]);
     expect(antes.destilados.destilado_entrada).toHaveLength(2);
+    expect(DO_LIXO.map((t) => antes.lixo[t].length)).toEqual([2, 1]);
 
     // 1. O --descarregar do instalador: sai 0 (tudo na nuvem; nada que só exista aqui).
     const desc = await daemon('--descarregar');
@@ -279,6 +290,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     expect(naNuvem.cozinha).toEqual(antes.cozinha); // o que a equipe anotou na loja está inteiro na nuvem antes de apagar
     expect(naNuvem.manutencao).toEqual(antes.manutencao);
     expect(naNuvem.destilados).toEqual(antes.destilados);
+    expect(naNuvem.lixo).toEqual(antes.lixo);
     // EDGE-R3-01: a conferência final pelo id, na nuvem de verdade, achou tudo (a versão que o envio gravou bate com a daqui —
     // nada é reenviado à toa).
     expect(conferencias).toContain('equipamento');
@@ -294,6 +306,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     expect(Object.values((await fotografia(loja)).cozinha).flat()).toEqual([]);
     expect(Object.values((await fotografia(loja)).manutencao).flat()).toEqual([]);
     expect(Object.values((await fotografia(loja)).destilados).flat()).toEqual([]);
+    expect(Object.values((await fotografia(loja)).lixo).flat()).toEqual([]);
 
     // 3. O sincronismo traz de volta (alguns ciclos: as tabelas descem em ordem, pais antes dos filhos).
     let depois = await fotografia(loja);
@@ -310,6 +323,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     expect(depois.cozinha).toEqual(antes.cozinha);
     expect(depois.manutencao).toEqual(antes.manutencao);
     expect(depois.destilados).toEqual(antes.destilados);
+    expect(depois.lixo).toEqual(antes.lixo);
     expect(errosDaNuvem).toEqual([]);
     expect(rotasDesconhecidas).toEqual([]);
   });

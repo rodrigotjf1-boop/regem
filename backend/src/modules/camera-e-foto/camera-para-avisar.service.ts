@@ -12,7 +12,9 @@ import { avisoDoCaixa } from './caixa-na-conversa';
 import { lerCasos } from './caixa.leitura';
 import { casoSemRecorte } from './caixa.service';
 import { ONDE_FICA_O_CAIXA, ONDE_FICAM_AS_FOTOS, ROTA_DAS_FOTOS, ROTA_DO_CAIXA } from './camera.nomes';
-import { aCamera, avisoDaCamera, avisoDasCameras, JA_VI, JUNTAS, prontoDaCamera, SEM_RESPOSTA_DA_CAMERA, VER_AS_CAMERAS } from './cameras-na-conversa';
+import {
+  aCamera, avisoDaCamera, avisoDasCameras, avisoSemGravar, JA_VI, JUNTAS, prontoDaCamera, SEM_RESPOSTA_DA_CAMERA, SEM_RESPOSTA_SEM_GRAVAR, VER_AS_CAMERAS,
+} from './cameras-na-conversa';
 import { CamerasDoFarolService, type AsCamerasNaTela, type ParadaDaCamera } from './cameras-do-farol.service';
 import { asSemanas, brs, caiHa, diaDaSemana, faltaNa, minha } from './contas-das-fotos';
 import { DIAS_ACOMPANHANDO, situacaoDoCaso } from './contas-do-caixa';
@@ -26,7 +28,7 @@ import { aPartirDeQuantas } from './quem-recebe-as-fotos';
 //
 //  • `foto_certa`: o mesmo ponto faltou em tantas fotos desde a última vez em que a certa foi mandada. `foto_outra`: a última foto não serviu.
 //    `foto_semana`: na segunda, a conta da semana. `caixa_fora_do_comum`: um turno que o presidente ainda não olhou. `camera_sem_imagem`: uma câmera parou,
-//    pelo que o Farol viu, com ou sem a conferência do caixa ligada.
+//    ou tem imagem e não grava, pelo que o Farol viu, com ou sem a conferência do caixa ligada.
 //  • Mandada a certa, chegada a outra foto, olhado o caso, pedida a manutenção ou de volta a imagem, o aviso some daqui e fecha calado.
 //  • Com o Farol sem responder, ou sem ver a câmera, não se sabe se ela voltou: o aviso aberto fica, e nenhum novo abre.
 //  • Quem tirou a foto e quem estava no caixa não são lidos por nenhuma consulta daqui.
@@ -125,7 +127,7 @@ export class CameraParaAvisarService implements AreaQueAvisa {
     const saida: AvisoPeloMister[] = [];
     for (let i = 0; i < lojas.length; i += LOJAS_JUNTAS) {
       const lidas = await Promise.all(lojas.slice(i, i + LOJAS_JUNTAS).map(async (l) => ({ l, ...(await this.cameras.comAsParadas(tenantId, l, false, agora)) })));
-      saida.push(...lidas.flatMap(({ l, tela, paradas }) => dasParadas(l, tela, paradas, soPresidente)));
+      saida.push(...lidas.flatMap(({ l, tela, paradas }) => [...dasParadas(l, tela, paradas, soPresidente), ...dasSemGravar(l, tela, soPresidente)]));
     }
     return saida;
   }
@@ -177,6 +179,27 @@ function dasParadas(loja: Loja, tela: AsCamerasNaTela, paradas: readonly ParadaD
       return { ...base, marco, ...avisoDaCamera(c, nomeDaLoja), podeAbrir: true, botoes: [{ titulo: 'Pedir a manutenção', faz: { acao: 'camera_manutencao', pronto: prontoDaCamera(loja.id, c, `${aCamera(c.nome)}${nomeDaLoja ? `, ${nomeDaLoja}` : ''}`) } }, jaVi] };
     }),
   ];
+}
+
+/**
+ * A que tem imagem e não grava: uma com o pedido de manutenção, várias num aviso só. O marco é o do episódio; com o Farol sem responder, o que já foi
+ * dito fica, e nada novo abre.
+ */
+function dasSemGravar(loja: Loja, tela: AsCamerasNaTela, soPresidente: boolean): AvisoPeloMister[] {
+  const so = soPresidente ? ':p' : '';
+  const nomeDaLoja = loja.sozinha ? null : doTexto(loja.nome, 40);
+  const delas = tela.cameras.filter((c) => c.situacao === 'nao_grava' && c.manutencao && !c.manutencao.pedida);
+  if (!delas.length) return [];
+  const base = {
+    tipo: 'camera_sem_imagem', lojaId: loja.id, semResposta: SEM_RESPOSTA_SEM_GRAVAR, aQualquerHora: false, fuso: loja.fuso ?? '', podeAbrir: tela.farol === 'pronto',
+    ...(soPresidente ? { soPresidente: true as const } : {}),
+  };
+  const jaVi: BotaoDoAviso = { titulo: 'Já vi', responde: JA_VI };
+  if (delas.length >= JUNTAS) return [{ ...base, marco: `gravam:${loja.id}:${delas.map((c) => c.manutencao!.id.slice(0, 8)).sort().join('.')}${so}`, ...avisoSemGravar(delas, nomeDaLoja), botoes: [VER_AS_CAMERAS, jaVi] }];
+  return delas.map((c): AvisoPeloMister => ({
+    ...base, marco: `grava:${c.manutencao!.id}${so}`, ...avisoSemGravar([c], nomeDaLoja),
+    botoes: [{ titulo: 'Pedir a manutenção', faz: { acao: 'camera_manutencao', pronto: prontoDaCamera(loja.id, c, `${aCamera(c.nome)}${nomeDaLoja ? `, ${nomeDaLoja}` : ''}`) } }, VER_AS_CAMERAS, jaVi],
+  }));
 }
 
 function daCerta(c: FotoCerta, loja: Loja, dela: readonly FotoLida[], recados: ReadonlyMap<string, number>, temTurno: boolean, aPartirDe: number): AvisoPeloMister | null {

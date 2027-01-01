@@ -1,9 +1,9 @@
 // OS AVISOS DAS COMPRAS NO MISTER (fase F5 de "Compras e fornecedores"; protótipo `mockups/regem-compras-e-fornecedores.html`, "No celular") —
 // regras puras: nada aqui lê banco, rede ou relógio.
 //
-//  • Cinco tipos em Avisos e relatórios, para oito assuntos: o pedido que sai hoje (e o que a gerência pediu), o preço que mudou, o que chegou
-//    diferente (e o crédito que não veio), a resposta do fornecedor (e a falta dela) e a entrega de quem costuma atrasar.
-//  • Um sexto, o prato que a nota apertou, é do lucro de cada prato (`mister-avisos-lucro.ts`). Mora aqui porque nasce da mesma nota: quando o
+//  • Seis tipos em Avisos e relatórios, para nove assuntos: o pedido que sai hoje (e o que a gerência pediu), o preço que mudou, o que chegou
+//    diferente (e o crédito que não veio), a resposta do fornecedor (e a falta dela), a entrega de quem costuma atrasar e a licença que vence.
+//  • Um sétimo, o prato que a nota apertou, é do lucro de cada prato (`mister-avisos-lucro.ts`). Mora aqui porque nasce da mesma nota: quando o
 //    preço do insumo também avisa, sai uma mensagem só, com os pratos dentro.
 //  • Quantidade, valor, dia e hora saem das contas das telas, e o texto é fixo: a IA não o escreve.
 //  • O aviso guarda as partes do texto, com quem lê cada uma. O `detalhe` gravado é só o que todos podem ler: sem valor em reais, sem o "enviar"
@@ -14,8 +14,8 @@ import { perfilPadrao, type Permissoes } from '../../auth/permissoes';
 import { comprasProntasLigada } from '../../common/compras-prontas';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import {
-  DIAS_DA_ENTREGA, DIAS_DO_PRECO, FIM_DA_MADRUGADA, type CobrancaPronta, type ComprasParaAvisar, type CreditoQueNaoVeio, type EntregaQueAtrasa, type MensagemMandada,
-  type PedidoParaMandar, type PrecoQueMudou, type TipoMandado,
+  DIAS_DA_ENTREGA, DIAS_DO_PRECO, FIM_DA_MADRUGADA, type CobrancaPronta, type ComprasParaAvisar, type CreditoQueNaoVeio, type EntregaQueAtrasa, type LicencaQueVence,
+  type MensagemMandada, type PedidoParaMandar, type PrecoQueMudou, type TipoMandado,
 } from '../compras-prontas/compras-para-avisar';
 import { agoraNaLoja, podeMandar, veValores, type Loja } from '../compras-prontas/compras-prontas.comum';
 import { duracao } from '../compras-prontas/entregas/fornecedor.textos';
@@ -48,6 +48,7 @@ const TIPO_DO_ASSUNTO = {
   sem_resposta: 'compra_resposta',
   respondeu: 'compra_resposta',
   atrasa: 'compra_atraso',
+  licenca: 'compra_licenca',
 } as const;
 export type AssuntoDasCompras = keyof typeof TIPO_DO_ASSUNTO;
 export type TipoDasCompras = (typeof TIPO_DO_ASSUNTO)[AssuntoDasCompras];
@@ -90,6 +91,7 @@ export function comprasPodeIrA(a: { tipo: string; chave: string; unidadeId?: str
   switch (assunto as AssuntoDasCompras) {
     case 'pedir_hoje':
     case 'atrasa':
+    case 'licenca':
       return podeMandar(u);
     case 'preco':
       return veValores(u);
@@ -138,6 +140,7 @@ export function ondeFica(a: { chave: string }): string {
     case 'respondeu':
       return DA_MENSAGEM[mensagem as TipoMandado] ?? MENU.pedidos;
     case 'atrasa':
+    case 'licenca':
       return MENU.fornecedores;
     default:
       return MENU.pedidos;
@@ -163,9 +166,10 @@ const HORAS: Readonly<Record<Exclude<AssuntoDasCompras, 'pedir_hoje'>, readonly 
   sem_resposta: ['08:00', '21:00'],
   respondeu: ['07:00', '22:00'],
   atrasa: ['17:00', '21:00'],
+  licenca: ['09:00', '18:00'],
 };
-/** Avisos novos por dia: do preço, do prato e do que chegou diferente, em cada loja; da resposta dele, em cada mensagem. */
-const NOVOS_POR_DIA: Partial<Record<AssuntoDasCompras, number>> = { preco: 3, prato: 3, diferenca: 3, respondeu: 3 };
+/** Avisos novos por dia: do preço, do prato, do que chegou diferente e da licença, em cada loja; da resposta dele, em cada mensagem. */
+const NOVOS_POR_DIA: Partial<Record<AssuntoDasCompras, number>> = { preco: 3, prato: 3, diferenca: 3, respondeu: 3, licenca: 2 };
 
 const nome = (t: string | null | undefined, max = 60): string => textoDeFora(t, max);
 const maiuscula = (t: string): string => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
@@ -468,6 +472,21 @@ function doAtraso(m: Mesa, x: EntregaQueAtrasa): Situacao | null {
   });
 }
 
+// ─── A licença do fornecedor que vence ───────────────────────────────────────
+
+/** Uma vez quando faltam 30 dias, e outra se ela vencer sem a nova. A que a loja já pediu só volta vencida. */
+function daLicenca(m: Mesa, x: LicencaQueVence): Situacao | null {
+  const venceu = x.dias < 0;
+  if (x.pedidaEm && !venceu) return null;
+  const chave = `${x.fornecedorId}:${x.id}:${venceu ? 'venceu' : 'vence'}`;
+  if (!sai(m, x, 'licenca', chave, x.loja.id)) return null;
+  const quando = x.dias === 0 ? 'vence hoje' : `${venceu ? 'venceu' : 'vence'} em ${diaBr(x.validade)}`;
+  return situacao(x, 'licenca', chave, `A licença sanitária de ${nome(x.fornecedor)} ${quando}`, [
+    x.pedidaEm ? { t: `A loja pediu a nova em ${diaBr(x.pedidaEm)}, e ela ainda não foi guardada no Regem.` } : null,
+    { t: `Ele vende alimento à loja. ${x.pedidaEm ? 'Se quiser, eu escrevo o pedido de novo' : 'Se quiser, eu escrevo o pedido da nova'}, e você confere antes de mandar. Quando ela chegar, guarde a foto em ${MENU.fornecedores}.` },
+  ], { grupo: x.loja.id, fornecedor: x.fornecedorId, data: venceu ? undefined : x.validade, rota: `/cadastros?secao=fornecedor&fornecedor=${x.fornecedorId}` });
+}
+
 // ─── Tudo de uma empresa ─────────────────────────────────────────────────────
 
 /** Os itens desta empresa em cada assunto; nulo, não deu para ler agora. */
@@ -484,6 +503,7 @@ export function situacoesDasCompras(tenantId: string, c: DaEmpresa, vistos: read
   const ou = <T>(itens: readonly T[] | null, assuntos: readonly AssuntoDasCompras[], fazer: (x: T) => (Situacao | null)[]): Situacao[] =>
     itens ? itens.flatMap(fazer).filter((s): s is Situacao => !!s) : comoEstavam(assuntos);
   const maiorNaFrente = c.cobrancas && [...c.cobrancas].sort((a, b) => b.centavos - a.centavos || (a.id < b.id ? -1 : 1));
+  const aQueVencePrimeiro = c.licencas && [...c.licencas].sort((a, b) => a.dias - b.dias || (a.id < b.id ? -1 : 1));
   return [
     ...ou(c.pedidos, ['pedir_hoje', 'pediram'], (p) => doPedido(m, p)),
     // O preço antes do prato: o que entrou na mensagem dele não ganha outra.
@@ -493,12 +513,13 @@ export function situacoesDasCompras(tenantId: string, c: DaEmpresa, vistos: read
     ...ou(c.creditos, ['credito'], (x) => [doCredito(m, x)]),
     ...ou(c.mandadas, ['sem_resposta', 'respondeu'], (x) => [semResposta(m, x), respondeu(m, x)]),
     ...ou(c.atrasos, ['atrasa'], (x) => [doAtraso(m, x)]),
+    ...ou(aQueVencePrimeiro, ['licenca'], (x) => [daLicenca(m, x)]),
   ];
 }
 
 // ─── Os botões ───────────────────────────────────────────────────────────────
 
-const ACOES = ['conta', 'abrir', 'mostrar', 'cotar', 'falo', 'veio', 'hora', 'respondeu', 'agoranao'] as const;
+const ACOES = ['conta', 'abrir', 'mostrar', 'cotar', 'falo', 'veio', 'hora', 'licenca', 'respondeu', 'agoranao'] as const;
 export type AcaoDoAviso = (typeof ACOES)[number];
 type Botao = { id: string; titulo: string };
 const BOTAO = new RegExp(`^${PREFIXO_DAS_COMPRAS}(${ACOES.join('|')}):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$`, 'i');
@@ -540,6 +561,8 @@ function todosOsBotoes(a: { id: string; tipo: string; chave: string; unidadeId?:
       return [botao('abrir', d.mensagem === 'cotacao' ? 'Ver a comparação' : 'Abrir no Regem')];
     case 'atrasa':
       return [botao('hora', `Pedir às ${d.pede}`), agoraNao];
+    case 'licenca':
+      return [botao('licenca', 'Pedir a licença'), botao('abrir', 'Abrir no Regem'), agoraNao];
     default:
       return [];
   }
@@ -587,7 +610,11 @@ export const TEXTOS_DO_AVISO_DAS_COMPRAS = {
     `Falta dizer a quem mais pedir o preço, ou quanto cotar. Escreva aqui "cota ${insumo} com" e os nomes dos fornecedores, ou abra o insumo em ${MENU.precos} e toque em "Pedir cotação".`,
   cotacaoJaFoi: `As mensagens desta cotação já foram. As respostas ficam em ${MENU.precos}.`,
   /** "amanhã, às 09:00" */
-  depois: (volta: string | null): string => (volta ? `Combinado. Volto a falar disto ${volta}, se ainda valer.` : 'Combinado: a entrega segue na hora combinada.'),
+  depois: (volta: string): string => `Combinado. Volto a falar disto ${volta}, se ainda valer.`,
+  /** Os que não voltam no dia seguinte, com o que fica valendo. */
+  naoVolta: {
+    atrasa: 'Combinado: a entrega segue na hora combinada.', licenca: `Combinado. Ela continua em ${MENU.fornecedores}.`,
+  } as Partial<Record<AssuntoDasCompras, string>>,
   falhou: 'Não deu agora no Regem. Tente daqui a pouco, ou pela tela.',
 } as const;
 
@@ -604,6 +631,7 @@ const SEM_RESPOSTA: Readonly<Record<AssuntoDasCompras, string>> = {
   sem_resposta: 'ninguém cobra a resposta dele',
   respondeu: 'ninguém responde a ele',
   atrasa: 'a entrega segue na hora combinada',
+  licenca: 'ninguém pede a nova, e a loja fica com a licença vencida dele',
 };
 export const semRespostaNasCompras = (a: { tipo: string; dados?: any }): string | null =>
   ehAvisoDasCompras(a.tipo) ? (SEM_RESPOSTA[a.dados?.assunto as AssuntoDasCompras] ?? null) : null;

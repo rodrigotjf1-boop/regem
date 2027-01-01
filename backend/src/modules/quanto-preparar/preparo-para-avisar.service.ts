@@ -4,7 +4,14 @@ import { LeiturasParaAvisar } from '../../common/leituras-para-avisar';
 import type { AreaQueAvisa, AvisoPeloMister, AvisosDaEmpresa } from '../../common/pelo-mister';
 import { quantoPrepararLigado } from '../../common/quanto-preparar';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
+import { quanto } from '../compras-prontas/quanto-pedir.textos';
 import { plural } from '../cozinha/cozinha-textos';
+import { prontoDoTeste } from '../lixo/lixo-ditado';
+import { paraAbrir, repeteNaSemana } from '../lixo/lixo-na-conversa';
+import { linhasDe, type Proposta } from '../lixo/lixo-na-tela';
+import { ONDE_FICA_O_LIXO, ROTA_DO_LIXO } from '../lixo/lixo.nomes';
+import { LixoService } from '../lixo/lixo.service';
+import type { LinhaDoLixo } from '../lixo/o-que-se-repete';
 import { diaDaSemana, somarDias } from '../perfil-cliente/calendario-regra';
 import type { ContaDaLoja } from './conta-do-preparo';
 import { ContaDoPreparoService, type LojaDeAgora } from './conta-do-preparo.service';
@@ -19,7 +26,7 @@ import { diasQueServem, podeAcabar, ritmoDosDias, vaiAcabar, type RitmoDosDias }
 // O QUE O PREPARO TEM A AVISAR (QP4) — só lê, e não conhece o Mister: devolve os fatos e as frases, e quem escolhe a quem e manda é ele.
 //
 //  • `preparo_lista`: na hora que a loja escolheu, o que fazer e quanto, com "Abrir as ordens". `preparo_vai_acabar`: o item que acaba antes de
-//    fechar, com o ritmo desta loja e o saldo conhecido. `preparo_semana`: na segunda, quanto a conta errou.
+//    fechar, com o ritmo desta loja e o saldo conhecido. `preparo_semana`: na segunda, quanto a conta errou e o que se repete no lixo.
 //  • A lista que já virou ordem, e o item que ganhou uma ordem ou que já acabou, somem daqui: o aviso fecha calado.
 //  • A conta é a que a tela usa. Ler para avisar não guarda a previsão do dia: ela é a da hora da lista.
 
@@ -29,8 +36,14 @@ export const AVISOS_DO_PREPARO = ['preparo_lista', 'preparo_vai_acabar', 'prepar
 const LISTA_ATE_MIN = 240;
 /** Segunda, a partir das 9h da loja. */
 const SEMANA = { dia: 1, desde: posicaoNoDia('09:00') };
+/** Com botões, a mensagem tem até 1.024 letras, contando o título e o que acontece sem resposta. */
+const LETRAS_DA_SEMANA = 820;
+/** De quantos itens que se repetem o resumo fala. */
+const REPETEM_NA_SEMANA = 3;
 
 type DaLoja = { tenantId: string; loja: Loja; prontaAs: string };
+/** O que se repete no lixo, e a primeira mudança que dá para testar. */
+type NoLixo = { repetem: string[]; teste: { loja: Loja; linha: LinhaDoLixo; proposta: Proposta } | null };
 
 @Injectable()
 export class PreparoParaAvisarService implements AreaQueAvisa {
@@ -62,15 +75,37 @@ export class PreparoParaAvisarService implements AreaQueAvisa {
     for (const { loja, prontaAs } of lojas) {
       const conta = await this.contas.daLoja(tenantId, loja, agora);
       contas.push(conta);
-      const de: LojaDeAgora = { loja, conta, vivo: await this.contas.aoVivo(tenantId, loja, conta), freezer: [] };
+      const de: LojaDeAgora = { loja, conta, vivo: await this.contas.aoVivo(tenantId, loja, conta, agora), freezer: [] };
       const posicao = posicaoNoDia(hojeNaLoja(loja, agora).hora);
       const lista = daLista(de, prontaAs, posicao);
       if (lista) avisos.push(lista);
       avisos.push(...(await this.oQueAcaba(tenantId, de, posicao)));
     }
     const primeira = lojas[0]?.loja;
-    if (primeira) avisos.push(...daSemana(contas, primeira, hojeNaLoja(primeira, agora)));
+    if (primeira && ehODiaDoResumo(primeira, agora)) avisos.push(...daSemana(contas, await this.noLixo(tenantId, lojas.map((l) => l.loja), agora), primeira, hojeNaLoja(primeira, agora).dia));
     return avisos;
+  }
+
+  /** Sem conseguir ler o lixo, o resumo sai só com a conta. */
+  private async noLixo(tenantId: string, lojas: readonly Loja[], agora: Date): Promise<NoLixo> {
+    try {
+      const lixo = new LixoService(this.db);
+      const lido = await lixo.ler(tenantId, lojas, lojas[0].sozinha, agora);
+      const todas = linhasDe(lido, false);
+      let teste: NoLixo['teste'] = null;
+      for (const linha of paraAbrir(todas).slice(0, REPETEM_NA_SEMANA)) {
+        const loja = lojas.find((l) => l.id === linha.loja)!;
+        const { proposta } = linha.teste ? { proposta: null } : await lixo.abrir(tenantId, loja, linha.item, lido, linha);
+        if (!proposta) continue;
+        teste = { loja, linha, proposta };
+        break;
+      }
+      // Com uma loja só, o nome dela não entra na frase.
+      return { repetem: repeteNaSemana({ lojas: lojas[0].sozinha ? [] : lojas }, todas, REPETEM_NA_SEMANA), teste };
+    } catch (e) {
+      this.log.warn(`o resumo da semana saiu sem o lixo: não deu para ler (${semOsDados(e)})`);
+      return { repetem: [], teste: null };
+    }
   }
 
   private async oQueAcaba(tenantId: string, de: LojaDeAgora, posicao: number): Promise<AvisoPeloMister[]> {
@@ -176,15 +211,42 @@ function daLista(de: LojaDeAgora, prontaAs: string, posicao: number): AvisoPeloM
   };
 }
 
-/** Uma vez, na segunda: o que a conta errou na semana que acabou de passar. */
-function daSemana(contas: readonly ContaDaLoja[], loja: Loja, agora: { dia: string; hora: string }): AvisoPeloMister[] {
-  if (diaDaSemana(agora.dia) !== SEMANA.dia || posicaoNoDia(agora.hora) < SEMANA.desde) return [];
+function ehODiaDoResumo(loja: Loja, agora: Date): boolean {
+  const { dia, hora } = hojeNaLoja(loja, agora);
+  return diaDaSemana(dia) === SEMANA.dia && posicaoNoDia(hora) >= SEMANA.desde;
+}
+/** Uma vez, na segunda: o que a conta errou na semana que acabou de passar, o que se repete no lixo e o que dá para testar. */
+function daSemana(contas: readonly ContaDaLoja[], lixo: NoLixo, loja: Loja, hoje: string): AvisoPeloMister[] {
   const s = semanaDaConta(contas);
-  if (!s) return [];
+  if (!s && !lixo.repetem.length) return [];
+  const daConta = s ? textoDaSemana(s) : '';
+  const t = lixo.teste;
+  const noTeste = t ? oTesteInteiro(t) : '';
+  // O botão faz o que a mensagem mostrou, inteiro. Sem espaço para os dois, o teste fica para a tela.
+  const oferece = !!t && daConta.length + noTeste.length + lixo.repetem[0].length + 60 <= LETRAS_DA_SEMANA;
+  const { cabem, fora } = queCabem(lixo.repetem, LETRAS_DA_SEMANA - daConta.length - (oferece ? noTeste.length : 0) - 50);
+  const ondes = [s ? 'A conta está em Tarefas › Pedidos de produção, em Previsto e real.' : '', lixo.repetem.length ? `O que se repete no lixo está em ${ONDE_FICA_O_LIXO}, em O que vai para o lixo.` : ''];
   return [{
-    tipo: 'preparo_semana', marco: `semana:${agora.dia}`, lojaId: null, titulo: `A conta do preparo, de ${curto(somarDias(agora.dia, -7))} a ${curto(somarDias(agora.dia, -1))}`, detalhe: textoDaSemana(s),
+    tipo: 'preparo_semana', marco: `semana:${hoje}`, lojaId: null, titulo: s ? `A conta do preparo, de ${curto(somarDias(hoje, -7))} a ${curto(somarDias(hoje, -1))}` : 'O que se repete no lixo',
+    detalhe: [
+      daConta, cabem.length ? [...(s ? ['O que se repete no lixo:'] : []), ...cabem.map((l) => `• ${l}`)].join('\n') : '', fora ? (cabem.length ? 'O resto está na tela.' : 'O que se repete no lixo está na tela.') : '', oferece ? noTeste : '',
+    ].filter(Boolean).join('\n\n'),
     semResposta: 'nada muda: é só para você saber', podeAbrir: true, aQualquerHora: false, fuso: loja.fuso ?? '',
-    botoes: [{ titulo: 'Ver no Regem', rota: ROTA_DO_PREPARO, diz: 'Está em Tarefas › Pedidos de produção, em Previsto e real.' }],
+    botoes: [
+      ...(oferece
+        ? [
+            { titulo: 'Testar', faz: { acao: 'lixo_testar', pronto: prontoDoTeste(t.loja.id, t.linha, t.proposta, t.loja.sozinha ? null : t.loja.nome) } },
+            { titulo: 'Agora não', responde: 'Certo, nada mudou. A loja continua fazendo como fazia.' },
+          ]
+        : []),
+      { titulo: 'Ver no Regem', rota: s ? ROTA_DO_PREPARO : ROTA_DO_LIXO, diz: ondes.filter(Boolean).join(' ') },
+    ],
   }];
+}
+/** "Dá para testar em Molho da casa, Loja Norte. Fazer 2 kg a menos nas próximas 3 terças: … Nesses dias, a lista do preparo pede no máximo 6 kg." */
+function oTesteInteiro({ loja, linha, proposta: p }: NonNullable<NoLixo['teste']>): string {
+  const q = (v: number): string => quanto(v, linha.unidade);
+  const naLista = p.fazia === null ? 'Não sei quanto a loja faz nesse dia, e a lista do preparo não muda: quem faz menos é a cozinha.' : `Nesses dias, a lista do preparo pede no máximo ${q(Number(Math.max(0, p.fazia - p.menos).toPrecision(6)))}.`;
+  return `Dá para testar em ${nome(linha.nome)}${loja.sozinha ? '' : `, ${nome(loja.nome)}`}. ${p.dita} ${naLista} Testo?`;
 }
 const curto = (dia: string): string => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;

@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { MOTIVOS_DESPERDICIO, exigirMotivo, normalizarMotivo } from './motivos';
+import { MOTIVO_DA_SOBRA, MOTIVOS_DESPERDICIO, ORIGEM_DA_SOBRA, exigirMotivo, motivoDito, normalizarMotivo } from './motivos';
 
 // Motivo do desperdício é LISTA FECHADA: o que já se gravava e os jeitos comuns de escrever caem
 // num motivo da lista; o resto é recusado (não vira motivo novo).
@@ -22,6 +22,15 @@ describe('motivos de desperdício', () => {
     for (const t of ['forno', 'cliente devolveu', '', '   ', 'validade e queda']) expect([t, normalizarMotivo(t)]).toEqual([t, null]);
     expect(normalizarMotivo(undefined)).toBeNull();
     expect(normalizarMotivo(3)).toBeNull();
+  });
+
+  it('a sobra do dia usa um motivo da lista, e a origem é que diz que foi a sobra', () => {
+    expect(MOTIVOS_DESPERDICIO).toContain(MOTIVO_DA_SOBRA);
+    expect(motivoDito({ motivo: MOTIVO_DA_SOBRA, origem: ORIGEM_DA_SOBRA })).toBe('Sobra do dia');
+    expect(motivoDito({ motivo: 'Outro', origem: null })).toBe('Outro');
+    expect(motivoDito({ motivo: 'validade' })).toBe('Validade');
+    expect(motivoDito({ motivo: ' forno ' })).toBe('forno'); // o texto antigo, de antes da lista fechada
+    expect(motivoDito({ motivo: '  ', origem: null })).toBe('Sem motivo');
   });
 
   it('exigirMotivo devolve o da lista ou recusa com 400 mostrando as opções', () => {

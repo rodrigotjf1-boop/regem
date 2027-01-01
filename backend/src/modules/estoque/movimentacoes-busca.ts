@@ -12,6 +12,7 @@ export function tituloDoMovimento(tipo: string, origem: string): string {
   if (origem === 'saldo_contado' && tipo === 'ajuste') return 'Acerto pelo saldo contado';
   if (origem === 'producao') return tipo === 'entrada' ? 'Entrada pela produção' : 'Saída pela produção';
   if (origem === 'desperdicio') return 'Perda (desperdício)';
+  if (origem === 'doacao') return 'Doação';
   if (tipo === 'entrada') return 'Entrada lançada à mão';
   if (tipo === 'saida') return 'Saída lançada à mão';
   return 'Ajuste lançado à mão';

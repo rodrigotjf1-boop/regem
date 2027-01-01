@@ -625,6 +625,8 @@ export const desperdicio = pgTable('desperdicio', {
   // O lote ESCOLHIDO na perda (mig 570, EST-R1-95): o preferido, não os que o PVPS completou — a repetição da mesma
   // intenção compara por ele. null = perda sem lote escolhido (FEFO), ou registrada antes da coluna.
   loteId: uuid('lote_id'),
+  // De onde a anotação veio (mig 673): null = à mão; 'sobra_do_dia' = a resposta da pergunta do fim do dia.
+  origem: text('origem'),
 });
 
 export const vistoria = pgTable('vistoria', {
@@ -7324,4 +7326,94 @@ export const caixaRecorteAjuste = pgTable('caixa_recorte_ajuste', {
   pedeSozinho: boolean('pede_sozinho').notNull().default(false), // mig 670
   pedeSozinhoEm: timestamp('pede_sozinho_em', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// ===== o lixo e a doação ===== (mig 673, nas duas pontas; protótipo `mockups/regem-quanto-preparar.html`, aba "O lixo")
+// `lixo_resposta` e `doacao_alimento` nascem na loja ou na nuvem; as outras três só a nuvem escreve, e descem. As contas moram em `modules/lixo/`.
+export const lixoAjuste = pgTable('lixo_ajuste', {
+  id: uuid('id').primaryKey(), // o da empresa
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  perguntar: boolean('perguntar').notNull().default(true),
+  diasAntes: integer('dias_antes').notNull().default(2), // 1 | 2 | 3
+  doar: boolean('doar').notNull().default(true),
+  naLoja: boolean('na_loja').notNull().default(false),
+  versao: integer('versao').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const lixoResposta = pgTable('lixo_resposta', {
+  id: uuid('id').primaryKey(), // da loja, do dia e do item
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  dia: date('dia').notNull(),
+  itemId: uuid('item_id'), // null = não sobrou nada no dia inteiro
+  fim: text('fim').notNull(), // lixo | guardado | nada
+  quantidade: numeric('quantidade'),
+  unidadeMedida: text('unidade_medida'),
+  palpite: numeric('palpite'),
+  desperdicioId: uuid('desperdicio_id'),
+  respondidoPorId: uuid('respondido_por_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const doacaoAlimento = pgTable('doacao_alimento', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  dia: date('dia').notNull(),
+  itemId: uuid('item_id').notNull(),
+  itemNome: text('item_nome').notNull(),
+  loteId: uuid('lote_id'),
+  quantidade: numeric('quantidade').notNull(),
+  unidadeMedida: text('unidade_medida'),
+  custoUnitario: numeric('custo_unitario'),
+  quemLevou: text('quem_levou').notNull(), // o banco de alimentos ou a entidade
+  naValidade: boolean('na_validade').notNull(),
+  naTemperatura: boolean('na_temperatura').notNull(),
+  registradoPorId: uuid('registrado_por_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const lotePrimeiro = pgTable('lote_primeiro', {
+  id: uuid('id').primaryKey(), // o do lote
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  itemId: uuid('item_id').notNull(),
+  naoPreparar: boolean('nao_preparar').notNull().default(false),
+  vale: boolean('vale').notNull().default(true),
+  pedidoPorId: uuid('pedido_por_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const lixoMudanca = pgTable('lixo_mudanca', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  itemId: uuid('item_id').notNull(),
+  tipo: text('tipo').notNull(), // teste | motivo
+  situacao: text('situacao').notNull(), // teste | ficou | voltou | sabe
+  menos: numeric('menos'),
+  fazia: numeric('fazia'), // o que a loja fazia nesse dia da semana; null = não se sabe
+  diaSemana: smallint('dia_semana'), // 0 = domingo; null = todo dia
+  desde: date('desde').notNull(),
+  ate: date('ate'),
+  texto: text('texto'),
+  porId: uuid('por_id'),
+  versao: integer('versao').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

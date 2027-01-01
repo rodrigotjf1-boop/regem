@@ -1,4 +1,4 @@
-import { acompanharPedido, horaDoPedido, motivoDoAtraso } from './acompanhar-pedido';
+import { acompanharPedido, horaDoPedido, motivoDoAtraso, situacaoComAVolta } from './acompanhar-pedido';
 import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -242,6 +242,23 @@ describe('o acompanhamento do pedido para o atendente', () => {
       expect(motivoDoAtraso({ chovendo: true, cozinhaCheia: true }, true)).toBe('chuva');
       expect(motivoDoAtraso({ chovendo: false, cozinhaCheia: true }, true)).toBe('cozinhaCheia');
     });
+  });
+
+  it('o que voltou com o entregador de fora: nada do caminho vale, a equipe é chamada, e a IA recebe o que dizer', () => {
+    const despachado = { status: 'despachado', tipo: 'entrega', canal: 'cardapio', codigoEntrega: '4821', rastreioToken: 'abc' };
+    const mais = { basePublica: BASE, chegaPorVoltaDe: '20h35', esperaAVez: true, avisoDeChegada: { situacao: 'vaiAvisar', minutosAntes: null } as const };
+    const naLoja = acompanharPedido(despachado, { ...mais, volta: { naLoja: true, em: new Date('2026-12-30T23:40:00Z') } })!;
+    expect(naLoja).toMatchObject({ chegaPorVoltaDe: null, esperaAVez: false, avisoDeChegada: null, codigoNaEntrega: null, chamarAEquipe: true });
+    expect(naLoja.naoFoiEntregue).toMatch(/^O entregador não conseguiu entregar e o pedido voltou para a loja às 20h40\. Peça desculpas, conte isso e chame a equipe/);
+    expect(situacaoComAVolta(naLoja, 'saiu para entrega')).toBe('não foi entregue: a equipe combina a nova entrega');
+    const voltando = acompanharPedido(despachado, { ...mais, volta: { naLoja: false, em: new Date('2026-12-30T23:40:00Z') } })!;
+    expect(voltando.naoFoiEntregue).toContain('está trazendo o pedido de volta para a loja');
+    // Sem a volta, e fora da entrega da loja que saiu (mesmo que alguém mande): nem o campo aparece.
+    for (const p of [despachado, { ...despachado, status: 'pronto' }, { ...despachado, tipo: 'retirada' }]) {
+      const a = acompanharPedido(p, { ...mais, volta: p === despachado ? null : { naLoja: true, em: new Date() } })!;
+      expect(a).not.toHaveProperty('naoFoiEntregue');
+      expect(situacaoComAVolta(a, 'a de sempre')).toBe('a de sempre');
+    }
   });
 
   // Q6 (30/11/2026 — o dono: "se tiver contato liberado, já encaminhar ao cliente se ele quiser").

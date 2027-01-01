@@ -139,6 +139,42 @@ export function provaDoRegistro(banco: BancoDasAvaliacoes): void {
       expect((await tela()).itens[3]).toMatchObject({ feito: 'Resolvida em Atendimento', resolvida: '2027-01-13' });
     });
 
+    it('o que chegou pelo iFood e pela 99 sem ser avaliação: uma linha por pedido, com o que o aplicativo mandou e sem nada do cliente', async () => {
+      await comWhatsapp(banco);
+      const pedido = (numero: string, canal: string, o: { loja?: LojaDoTeste; t?: string } = {}) => banco.pedido(o.loja ?? banco.centro, numero, { canal, dia: '2027-01-12', entrou: '19:00', ...(o.t ? { t: o.t } : {}) });
+      const caso = (pedidoId: string | null, hora: string, o: Record<string, unknown>, loja: LojaDoTeste = banco.centro) => banco.novo('atendimento_chamado', {
+        tenant_id: T, unidade_id: loja.id, tipo: 'disputa', canal: 'ifood', status: 'resolvido', pedido_id: pedidoId, cliente: 'Fulana de Tal', mensagem: 'Cadê o meu lanche, estou esperando na portaria', criado_em: naLoja('2027-01-12', hora),
+        resolvido_em: o.status === 'aberto' ? null : naLoja('2027-01-12', '23:50'), ...o,
+      });
+      const disputa = (tipo: string | null, encerramento: unknown = null) => JSON.stringify({ plataforma: 'ifood', ...(tipo ? { disputa: { tipo, mensagem: 'Cadê o meu lanche' } } : {}), encerramento });
+      const marca = (motivo: string, produtos: string[] = []) => JSON.stringify({ classificacao: { motivo, produtos } });
+      const demora = await pedido('7001', 'ifood');
+      await caso(demora, '20:01', { detalhe: disputa('DELAY', { proposta: { tipo: 'ADDITIONAL_TIME' } }), decisao: 'proposta_aceita' });
+      const chat = await caso(demora, '20:40', { tipo: 'chat', status: 'aberto', detalhe: marca('faltou', ['A batata']) });
+      const norte = await caso(await pedido('7002', 'ifood', { loja: banco.norte }), '20:02', { detalhe: disputa('AFTER_DELIVERY_PARTIALLY'), decisao: 'aceito' }, banco.norte);
+      await caso(await pedido('7003', 'ifood'), '20:03', { detalhe: disputa('PREPARATION_TIME'), decisao: 'aceito' });
+      await caso(await pedido('7004', '99food'), '20:04', { canal: '99food', tipo: 'reembolso_99', detalhe: '{}', decisao: 'recusado_automatico' });
+      await caso(await pedido('7005', '99food'), '20:05', { canal: '99food', tipo: 'chat', detalhe: marca('nao') });
+      await caso(await pedido('7006', 'ifood'), '20:06', { tipo: 'chat', detalhe: '{}' });
+      // O mesmo pedido com a avaliação no iFood: conta uma vez, pela avaliação.
+      const avaliado = await pedido('7007', 'ifood');
+      await banco.deFora('ifood', banco.centro, 2, 'O lanche chegou frio.', ['2027-01-12', '22:00'], { pedido_id: avaliado });
+      await caso(avaliado, '20:07', { detalhe: disputa('AFTER_DELIVERY'), decisao: 'aceito' });
+      const t = await tela();
+      expect(t.itens.map((x) => [x.hora, x.lugarNome, x.loja, x.assunto, x.feito, x.resolvida, x.tipo])).toEqual([
+        ['22:00', 'iFood', 'Loja Centro', 'O pedido chegou frio', expect.stringMatching(/^Falta responder/), null, 'avaliacao'],
+        ['20:04', '99', 'Loja Centro', 'Pediu o dinheiro de volta', 'A loja não aceitou', '2027-01-12', 'atendimento'],
+        ['20:02', 'iFood', 'Loja Norte', 'Pediu de volta uma parte do dinheiro', 'A loja aceitou', '2027-01-12', 'atendimento'],
+        ['20:01', 'iFood', 'Loja Centro', 'Faltou a batata', 'A equipe está cuidando em Atendimento', null, 'atendimento'],
+      ]);
+      expect([t.itens[3].id, t.itens[2].id]).toEqual([chat, norte]);
+      expect(t.lugares.map((l) => l.nome)).toEqual(['iFood', '99']);
+      expect((await tela({ lugar: '99food' })).itens.map((x) => x.hora)).toEqual(['20:04']);
+      // Nem o que a pessoa escreveu, nem o nome dela, na tela e no papel; e o gerente só vê a loja dele.
+      expect(JSON.stringify([t, (await papel()).paginas])).not.toMatch(/Fulana|portaria|Cadê/);
+      expect((await tela({}, quem.gerente)).itens.map((x) => x.hora)).toEqual(['22:00', '20:04', '20:01']);
+    });
+
     it('passaram os 5 dias: continua aberta até a loja dizer que falou com a pessoa', async () => {
       await comWhatsapp(banco);
       const p = await pessoa(banco, banco.centro, { dia: '2027-01-05' });

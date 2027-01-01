@@ -7,13 +7,13 @@ import { somarDias } from '../perfil-cliente/calendario-regra';
 import { lerAjuste } from './compras-ajustes.service';
 import { agoraNaLoja, linhas, listaPg, semOsDados, semTabela, sqlInstante, type Loja } from './compras-prontas.comum';
 import {
-  DIAS_DA_ENTREGA, DIAS_DO_PRECO, FIM_DA_MADRUGADA, respostaDele, type CobrancaPronta, type ComprasParaAvisar, type CreditoQueNaoVeio, type EntregaQueAtrasa, type Lidos,
-  type MensagemMandada, type PedidoParaMandar, type PrecoQueMudou,
+  DIAS_DA_ENTREGA, DIAS_DO_PRECO, FIM_DA_MADRUGADA, respostaDele, type CobrancaPronta, type ComprasParaAvisar, type CreditoQueNaoVeio, type EntregaQueAtrasa,
+  type LicencaQueVence, type Lidos, type MensagemMandada, type PedidoParaMandar, type PrecoQueMudou,
 } from './compras-para-avisar';
 import { DiferencasService, type Achada } from './entregas/diferencas.service';
 import { oFato, tituloDaDiferenca } from './entregas/diferenca.textos';
 import { oQueHouve } from './entregas/diferencas.telas';
-import { atrasadas, mediaDoAtraso, umaHoraAntes } from './entregas/fornecedor';
+import { atrasadas, DIAS_PARA_PEDIR, mediaDoAtraso, umaHoraAntes } from './entregas/fornecedor';
 import { FornecedoresDasComprasService } from './entregas/fornecedores.service';
 import { daCobranca } from './entregas/mensagens-da-entrega';
 import { lerCanais, lerVias } from './envio/canais';
@@ -50,6 +50,9 @@ const PRECOS_POR_LOJA = 6;
 /** Quando se olha: o preço e a véspera da entrega são contas caras, e fora destas horas ninguém as recebe. */
 const HORA_DO_PRECO = { de: '08:00', ate: '21:00' };
 const HORA_DA_VESPERA = { de: '17:00', ate: '21:00' };
+const HORA_DA_LICENCA = { de: '09:00', ate: '18:00' };
+/** Da que venceu se avisa até tantos dias depois: a mais velha fica na tela. */
+const DIAS_DEPOIS_DE_VENCER = 7;
 /** O pedido de entrega para amanhã foi feito há até tantos dias. */
 const DIAS_DO_PEDIDO = 15;
 /** O pedido de outra hora já saiu há menos do que isto: não se pede de novo. */
@@ -107,6 +110,7 @@ export class ComprasParaAvisarService {
   private readonly dasDiferencas = new MemoriaPorEmpresa<DasDiferencas>(VALE);
   private readonly dosPrecos = new MemoriaPorEmpresa<PrecoQueMudou[]>(VALE_UMA_HORA);
   private readonly dosAtrasos = new MemoriaPorEmpresa<EntregaQueAtrasa[]>(VALE_UMA_HORA);
+  private readonly dasLicencas = new MemoriaPorEmpresa<LicencaQueVence[]>(VALE_UMA_HORA);
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -132,6 +136,7 @@ export class ComprasParaAvisarService {
       creditos: diferencas && { itens: diferencas.itens.flatMap((d) => d.creditos), naoLidas: diferencas.naoLidas },
       mandadas: await this.semParar('as mensagens mandadas', () => this.lerMandadas(o)),
       atrasos: await this.semParar('as entregas de amanhã', () => this.lerAtrasos(o)),
+      licencas: await this.semParar('as licenças dos fornecedores', () => this.lerLicencas(o)),
     };
   }
 
@@ -376,6 +381,40 @@ export class ComprasParaAvisarService {
       },
     });
     return { itens: [...lidas.values()].flat(), naoLidas: [...naoLidas, ...[...lojas.keys()].filter((t) => !daHora.includes(t))] };
+  }
+
+  // ─── A licença que vence ───────────────────────────────────────────────────
+
+  /** A licença é da empresa inteira: o dia e a hora são os da primeira loja, como na tela. */
+  private async lerLicencas({ lojas, agora, todas }: Volta): Promise<Lidos<LicencaQueVence>> {
+    const daHora = [...lojas].filter(([, dela]) => naHora(dela[0], agora, HORA_DA_LICENCA)).map(([t]) => t);
+    const foraDaHora = [...lojas.keys()].filter((t) => !daHora.includes(t));
+    if (!daHora.length) return { itens: [], naoLidas: foraDaHora };
+    // A que vale é a última guardada. Um dia de folga de cada lado: o dia certo é o da loja, e quem o conta é a regra da tela.
+    const aVencer = linhas(
+      await this.db.execute(sql`
+        select x.tenant, x.id, to_char(x.validade, 'YYYY-MM-DD') as validade
+          from (select distinct on (k.fornecedor_id) k.tenant_id::text as tenant, k.id::text as id, k.validade
+                  from compra_licenca k where k.tenant_id = any(${listaPg(daHora)}::uuid[]) and k.tirada_em is null
+                 order by k.fornecedor_id, k.guardada_em desc, k.id desc) x
+         where x.validade between ${agora.toISOString()}::timestamptz::date - ${DIAS_DEPOIS_DE_VENCER + 1}::int and ${agora.toISOString()}::timestamptz::date + ${DIAS_PARA_PEDIR + 1}::int`),
+    );
+    const dela = porEmpresa(aVencer, (l: any) => String(l.tenant));
+    const hojeDe = (t: string): string => agoraNaLoja((lojas.get(t) as Loja[])[0].fuso, agora).dia;
+    const { lidas, naoLidas } = await this.dasLicencas.ler(marcas(dela, (l: any) => `${l.id}.${l.validade}.${hojeDe(l.tenant)}`), {
+      agora, todas, falhou: this.falhou('as licenças dos fornecedores de uma empresa'), ler: (t) => this.licencasDela(t, lojas.get(t) as Loja[], agora),
+    });
+    return { itens: [...lidas.values()].flat(), naoLidas: [...naoLidas, ...foraDaHora] };
+  }
+
+  private async licencasDela(tenantId: string, lojas: readonly Loja[], agora: Date): Promise<LicencaQueVence[]> {
+    return (await this.fornecedores.comLicencaVencendo(tenantId, lojas, agora)).flatMap((v) => {
+      const { validade, dias } = v.licenca;
+      const loja = lojas.find((l) => l.id === v.entregas[v.entregas.length - 1]?.lojaId);
+      if (!loja || !v.f.licenca || !validade || dias === null || dias < -DIAS_DEPOIS_DE_VENCER) return [];
+      const pedidaEm = v.pedidaEm && agoraNaLoja(loja.fuso, new Date(v.pedidaEm)).dia;
+      return [{ tenantId, loja, id: v.f.licenca.id, fornecedorId: v.f.id, fornecedor: v.f.nome, validade, dias, pedidaEm }];
+    });
   }
 
   private async atrasosDaLoja(tenantId: string, loja: Loja, amanha: string, quem: ReadonlySet<string>, agora: Date): Promise<EntregaQueAtrasa[]> {

@@ -18,7 +18,7 @@ import {
 import type { ListarPedidosDto } from './dto/dados-da-loja.dto';
 import { CadastroDoPedido, cadastrosDosPedidos, nomeDiferente, porQuem } from './o-cadastro';
 import { AjustesLidos, lerAjustes } from './os-ajustes';
-import { Contagem, contarDaEquipe, contarDaPessoa } from './o-que-tem';
+import { Contagem, casosDeSaude, contarDaEquipe, contarDaPessoa } from './o-que-tem';
 import { PedidoComConta, bateNoPedido, lerPedidos, limparBusca, paraAConta, pedidaPelaGerencia, pedidosComConta, sqlBateComABusca, umPedido } from './pedido-lido';
 import { juntarEventos } from './vazamento.regras';
 
@@ -112,7 +112,8 @@ export interface Gaveta {
     codigo: CodigoValendo | null;
   };
   prazo: f.LinhaDeDados[];
-  tem: { titulo: string; itens: f.Item[]; aviso: string | null };
+  /** `aviso`: por que ainda não dá para apagar. `atencao`: dá, mas há algo a saber antes. */
+  tem: { titulo: string; itens: f.Item[]; aviso: string | null; atencao: string | null };
   /** A contagem que a tela devolve ao apagar. */
   contagem: Contagem | null;
   aconteceu: { quando: string; texto: string }[];
@@ -317,7 +318,10 @@ export class PedidosLeituraService {
     const { itens, contagem, pessoa } = await this.oQueTem(p);
     const para = this.paraAsAcoes(p, cadastro, contagem);
     const acoes = acoesDoPedido(para, 'presidente');
-    const aviso = p.quer === 'apagar' && pessoa && p.situacao !== 'feito' ? f.seguraPeloPedido(pessoa.emAndamento) : null;
+    const vaiApagar = p.quer === 'apagar' && p.situacao !== 'feito' ? pessoa : null;
+    const aviso = vaiApagar && f.seguraPeloPedido(vaiApagar.emAndamento);
+    const saude = vaiApagar && (await casosDeSaude(this.db, vaiApagar));
+    const atencao = saude?.ultimo ? f.antesDeApagarASaude(saude.quantos, f.naLoja(saude.ultimo, p.fuso).dia, p.hoje) : null;
     const copia = arquivos.find((a) => a.tipo === 'copia');
     return {
       tipo: 'pedido', id: p.id, numero: p.numero, versao: p.versao, situacao: p.situacao, quem: p.quem, quer: p.quer,
@@ -331,7 +335,7 @@ export class PedidosLeituraService {
         codigo: p.prova || p.situacao === 'feito' ? null : this.naHora(codigo, p.fuso),
       },
       prazo: f.oPrazo(p, await this.folga(u.tenantId)),
-      tem: { titulo: f.TITULO_DA_LISTA[p.quer], itens, aviso },
+      tem: { titulo: f.TITULO_DA_LISTA[p.quer], itens, aviso, atencao },
       contagem: p.quer === 'apagar' && p.situacao !== 'feito' ? contagem : null,
       aconteceu: eventos.map((e) => ({ quando: f.quandoFoi(e.em, p.fuso, p.hoje), texto: f.fraseDoEvento(e, eu) })),
       acoes,
@@ -449,7 +453,7 @@ export class PedidosLeituraService {
       quemE: { estado: 'nao_precisa', texto: 'Para parar mensagem, basta pedir.', cadastro: null, codigo: null },
       prazo: [],
       tem: {
-        titulo: f.TITULO_DA_LISTA.promocao, aviso: null,
+        titulo: f.TITULO_DA_LISTA.promocao, aviso: null, atencao: null,
         itens: [
           { titulo: 'Mensagens de promoção', detalhe: 'Pararam na hora', tom: 'ok', destino: 'Feito' }, { titulo: 'Aviso do pedido', detalhe: 'Continua chegando', tom: 'neu', destino: 'Fica' },
         ],

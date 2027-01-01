@@ -6,6 +6,7 @@ import { lerAvaliacoes } from '../avaliacoes.leitura';
 import { lerProblemas } from '../problemas/problemas.leitura';
 import { mesCivil, relogioDaLei } from '../problemas/problemas.regras';
 import { assuntoDoRegistro } from '../problemas/problemas.textos';
+import { lerCasosDosAplicativos, linhasDosAplicativos } from './dos-aplicativos';
 import {
   assuntoDaNota, DIAS_DO_CONSUMIDOR, ehReclamacao, feitoDaAvaliacao, feitoDaDeFora, feitoDaGuardada, feitoDoProblema, maisNovaAntes, MESES_DO_RECLAME_AQUI, type DosOutrosLugares, type LinhaDoRegistro,
   type LugarDaAnotada,
@@ -14,7 +15,8 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // LER O REGISTRO DO MÊS (RC4): as reclamações de cada lugar numa lista só, sem copiar nada. A do cardápio é a mesma de "Quem teve problema"; a do
-// iFood e a do Google, a mesma de Avaliações; a do Google que já saiu daqui vem do que se guardou dela; e a dos outros lugares, a equipe anota.
+// iFood e a do Google, a mesma de Avaliações; a do Google que já saiu daqui vem do que se guardou dela; a do iFood e a da 99 que não veio como
+// avaliação, dos casos de Atendimento; e a dos outros lugares, a equipe anota.
 
 export interface OQueLerDoRegistro {
   tenantId: string;
@@ -75,6 +77,7 @@ export async function lerRegistro(ex: Executor, o: OQueLerDoRegistro): Promise<{
   const guardadas = linhas(await ex.execute(sql`
     select avaliacao_id::text as id, unidade_id::text as "lojaId", ${emMs(sql`chegou_em`)} as em, motivo, resolvida_dia::text as dia, como
       from avaliacao_registro where tenant_id = ${o.tenantId}::uuid and ${daLoja(o)} and chegou_em >= ${instanteDe(somarDias(de, -1))}`)).filter((x: any) => !lidas.has(x.id));
+  const casos = await lerCasosDosAplicativos(ex, o, somarDias(de, -1));
   const anotadas = await lerAnotadas(ex, o, seisMeses < de ? seisMeses : somarDias(de, -1));
   const porId = new Map(o.lojas.map((l) => [l.id, l]));
 
@@ -90,6 +93,7 @@ export async function lerRegistro(ex: Executor, o: OQueLerDoRegistro): Promise<{
     ...avaliacoes.map((a): LinhaDoRegistro => ({
       tipo: 'avaliacao', id: a.id, lugar: a.lugar, lojaId: a.lojaId, loja: a.loja, emMs: a.emMs, dia: a.dia, hora: a.hora, assunto: assuntoDaNota(a.motivo), ...feitoDaAvaliacao(a),
     })),
+    ...linhasDosAplicativos(casos, o.lojas, new Set(avaliacoes.flatMap((a) => (a.pedidoId ? [a.pedidoId] : [])))),
     ...guardadas.map((x: any): LinhaDoRegistro => {
       const loja = porId.get(x.lojaId) ?? null;
       const fuso = loja?.fuso ?? null;

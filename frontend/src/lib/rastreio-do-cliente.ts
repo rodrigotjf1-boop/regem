@@ -20,6 +20,8 @@ export type MapaDoRastreio = {
   entregador?: { pos: { lat: number; lng: number } | null; nome: string | null; aoVivo?: boolean } | null;
   /** false = na rua, mas o entregador ainda não vem até este endereço. Ausente (servidor antigo) = como antes. */
   naVez?: boolean;
+  /** O entregador de fora não conseguiu entregar: o pedido está voltando, ou já está na loja. Ausente em todos os outros. */
+  volta?: { naLoja: boolean };
 };
 
 /**
@@ -48,6 +50,10 @@ export const TEXTO_ESPERANDO_A_VEZ =
 /** O mesmo, com o entregador que não está mandando a posição: só o que se sabe. */
 export const TEXTO_ESPERANDO_SEM_SINAL = 'O entregador já está na rua com o seu pedido.';
 
+/** O pedido que voltou: o que houve e com quem falar. Sem hora nem promessa: quem combina a nova entrega é a loja. */
+export const textoDaVolta = (v: { naLoja: boolean }): string =>
+  `O entregador não conseguiu entregar ${v.naLoja ? 'e o seu pedido voltou para a loja' : 'e está levando o seu pedido de volta para a loja'}. Fale com a loja para combinar a nova entrega.`;
+
 /** O que está no mapa: só os marcadores que aparecem agora. */
 export function legendaDoMapa(d: MapaDoRastreio): string {
   return [d.loja && '🏪 Loja', d.destino && '🏠 Seu endereço', d.entregador?.pos && '🛵 Entregador']
@@ -57,6 +63,7 @@ export function legendaDoMapa(d: MapaDoRastreio): string {
 
 /** O texto embaixo do mapa. */
 export function textoDoMapa(d: MapaDoRastreio): string {
+  if (d.volta) return 'Quando o pedido sair de novo, você acompanha por aqui.';
   const semSinal = d.entregador?.aoVivo === false;
   if (d.status === 'despachado' && d.naVez === false) return semSinal ? TEXTO_ESPERANDO_SEM_SINAL : TEXTO_ESPERANDO_A_VEZ;
   if (d.entregador?.pos)

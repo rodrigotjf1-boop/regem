@@ -152,7 +152,7 @@ export function paraVerORecorte(r: ParaORecorte, temAviso: boolean): ParteDoReco
 
 // ─── As câmeras ──────────────────────────────────────────────────────────────
 
-export type SituacaoDaCamera = 'parada' | 'relogio' | 'placa' | 'nao_sei' | 'ok';
+export type SituacaoDaCamera = 'parada' | 'nao_grava' | 'relogio' | 'placa' | 'nao_sei' | 'ok';
 export interface ConsertoDaCamera {
   id: string;
   titulo: string;
@@ -193,22 +193,24 @@ export interface CamerasDoFarol {
 
 export const DA_CAMERA: Record<SituacaoDaCamera, { tom: 'critico' | 'aviso' | 'neutro' | 'ok'; rotulo: string }> = {
   parada: { tom: 'critico', rotulo: 'Sem imagem' },
+  nao_grava: { tom: 'critico', rotulo: 'Sem gravar' },
   relogio: { tom: 'aviso', rotulo: 'Relógio errado' },
   placa: { tom: 'aviso', rotulo: 'Falta a placa' },
   nao_sei: { tom: 'neutro', rotulo: 'Sem informação' },
   ok: { tom: 'ok', rotulo: 'Funcionando' },
 };
-export const SITUACOES_DA_CAMERA: readonly SituacaoDaCamera[] = ['parada', 'relogio', 'placa', 'nao_sei', 'ok'];
+export const SITUACOES_DA_CAMERA: readonly SituacaoDaCamera[] = ['parada', 'nao_grava', 'relogio', 'placa', 'nao_sei', 'ok'];
 export const oCanal = (c: Pick<CameraNaTela, 'nome' | 'canal'>): string | undefined => (c.canal === null || c.nome === `Câmera ${c.canal}` ? undefined : `Câmera ${c.canal}`);
 /** O gerente não sabe do caixa: para ele, a câmera que não confere mais nada "grava", sem dizer que é só isso. */
-export function oQueConfere(c: Pick<CameraNaTela, 'confere' | 'caixas'>): string {
+export function oQueConfere(c: Pick<CameraNaTela, 'confere' | 'caixas'> & { situacao?: SituacaoDaCamera }): string {
   const tudo = [...c.confere, ...(c.caixas ?? [])];
+  if (!tudo.length && c.situacao === 'nao_grava') return 'Nada';
   return tudo.length ? tudo.join(', ') : c.caixas ? 'Nada. Só grava' : 'Grava';
 }
 
 export interface PedeDasCameras {
-  o: 'parada' | 'relogio' | 'placa';
-  /** As câmeras da linha: a parada é uma por linha; o relógio e a placa juntam as iguais. */
+  o: 'parada' | 'nao_grava' | 'relogio' | 'placa';
+  /** As câmeras da linha: a parada e a que não grava são uma por linha; o relógio e a placa juntam as iguais. */
   cameras: CameraNaTela[];
   titulo: string;
   texto: string;
@@ -221,6 +223,9 @@ export function oQuePedemAsCameras(cameras: readonly CameraNaTela[]): PedeDasCam
     const { desde, vezes } = c.parada as NonNullable<CameraNaTela['parada']>;
     return { o: 'parada', cameras: [c], titulo: c.nome, texto: `Sem imagem${desde ? ` desde ${desde}` : ''}.${vezes > 1 ? ` É a ${vezes}ª vez em 7 dias.` : ''}${c.manutencao?.pedida ? ' A manutenção já foi pedida.' : ''}` };
   });
+  const semGravar = cameras.filter((c) => c.situacao === 'nao_grava').map((c): PedeDasCameras => ({
+    o: 'nao_grava', cameras: [c], titulo: c.nome, texto: `Tem imagem, e o gravador não tem nenhuma gravação dela.${c.manutencao?.pedida ? ' A manutenção já foi pedida.' : ' Confira nele se ela está marcada para gravar.'}`,
+  }));
   const erradas = cameras.filter((c) => c.relogio.situacao === 'errado');
   const relogios = [...new Set(erradas.map((c) => c.relogio.diz))].map((diz): PedeDasCameras => {
     const delas = erradas.filter((c) => c.relogio.diz === diz);
@@ -228,7 +233,7 @@ export function oQuePedemAsCameras(cameras: readonly CameraNaTela[]): PedeDasCam
   });
   const semPlaca = cameras.filter((c) => c.placa === 'falta');
   return [
-    ...paradas, ...relogios,
+    ...paradas, ...semGravar, ...relogios,
     ...(semPlaca.length ? [{ o: 'placa' as const, cameras: semPlaca, titulo: osNomes(semPlaca), texto: `Falta a placa de aviso ${semPlaca.length === 1 ? 'nesta área' : 'nestas áreas'}.` }] : []),
   ];
 }
@@ -245,6 +250,7 @@ export function topoDaCamera(c: CameraNaTela): { tom: 'critico' | 'aviso' | 'neu
   const { tom, rotulo: titulo } = DA_CAMERA[c.situacao];
   const texto: Record<SituacaoDaCamera, string> = {
     parada: c.parada?.desde ? `Desde ${c.parada.desde}.` : 'O Farol não diz desde quando.',
+    nao_grava: 'Ela tem imagem, e o gravador não tem nenhuma gravação dela.',
     relogio: `Está ${c.relogio.diz}, pela hora do computador da loja.`,
     placa: c.caixas?.length ? 'Sem o aviso na área, não peço o recorte do caixa.' : 'A área desta câmera ainda não tem o aviso.',
     nao_sei: 'O Farol ainda não disse se ela está com imagem.',

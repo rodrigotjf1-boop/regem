@@ -68,11 +68,13 @@ export function saidasPelaVenda(vendas: readonly VendaDoPrato[], porVenda: (v: V
 }
 
 export type QuemUsa = { nome: string; quanto: number };
+type PratoAVenda = { nome: string; fichaId: string | null; itemId: string | null; fator: number };
 /** Os pratos à venda que levam o item, do que leva mais ao que leva menos. O nome fecha a ordem (V168). */
-export function quemUsa(e: Estrutura, item: ItemPreparado, pratos: readonly { nome: string; fichaId: string | null; itemId: string | null; fator: number }[]): QuemUsa[] {
+export function pratosQueLevam<T extends PratoAVenda>(e: Estrutura, item: ItemPreparado, pratos: readonly T[]): { prato: T; quanto: number }[] {
   const quanto = quantoVaiDoItem(e, item);
   return pratos
-    .map((p) => ({ nome: p.nome, quanto: Number(quanto(p).toPrecision(6)) }))
+    .map((prato) => ({ prato, quanto: Number(quanto(prato).toPrecision(6)) }))
     .filter((p) => p.quanto > 0)
-    .sort((a, b) => b.quanto - a.quanto || (a.nome < b.nome ? -1 : a.nome > b.nome ? 1 : 0));
+    .sort((a, b) => b.quanto - a.quanto || (a.prato.nome < b.prato.nome ? -1 : a.prato.nome > b.prato.nome ? 1 : 0));
 }
+export const quemUsa = (e: Estrutura, item: ItemPreparado, pratos: readonly PratoAVenda[]): QuemUsa[] => pratosQueLevam(e, item, pratos).map(({ prato, quanto }) => ({ nome: prato.nome, quanto }));

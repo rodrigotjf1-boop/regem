@@ -4,6 +4,7 @@ import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 import { modoEntrega, type ModoEntrega } from '../entregador/modo-entrega';
 import type { AvisoDeChegada } from '../../common/aviso-de-chegada';
 import { canalAvisaPeloWhatsapp } from '../../common/grupo-do-canal';
+import type { VoltaDoPedido } from '../entregador-de-fora/corrida-do-pedido.leitura';
 
 // "CADÊ MEU PEDIDO?" COM A PREVISÃO REAL (item 1 do plano das leituras do Mister para o atendente — aprovado pelo dono em
 // 26/11/2026). A rota dos pedidos do robô dava só o texto da situação ("saiu para entrega"), e a descrição da ferramenta no
@@ -131,6 +132,11 @@ export type Acompanhar = {
    * null = não se sabe (não afirmar nem negar). Nunca o número: quem o mostra é a página e o aviso do pedido.
    */
   codigoNaEntrega: 'naPagina' | 'noAppDoPedido' | 'semCodigo' | null;
+  /**
+   * Só no pedido que o entregador de fora não conseguiu entregar (mig 656): o que aconteceu e o que dizer. Aí nada do caminho vale (a
+   * hora, o aviso "chegando", o código), e é a equipe quem combina a nova entrega. Ausente em todos os outros.
+   */
+  naoFoiEntregue?: string;
 };
 
 const ENCERRADOS = new Set(['entregue', 'concluido', 'cancelado']);
@@ -176,6 +182,8 @@ export function acompanharPedido(
     prazo?: PrazoDoPedido | null;
     /** A retirada de outro canal que o Regem avisa quando fica pronta (`prontoAvisadoPeloRegem`, mig 652). */
     prontoAvisado?: boolean;
+    /** O entregador de fora não conseguiu entregar (`pedidosQueVoltaram`) — só vale na entrega da loja que já saiu. */
+    volta?: VoltaDoPedido | null;
     /** O relógio da conta (os testes fixam; o padrão é agora). */
     agora?: Date;
   },
@@ -190,8 +198,9 @@ export function acompanharPedido(
   const canal = String(p.canal ?? '');
   // A vez do cliente: só a entrega da loja que saiu; com outra entrega antes, nada do entregador (previsão, contato) — mesmo que
   // alguém mande.
-  const esperaAVez = saiu && quemEntrega === 'loja' && extra.esperaAVez === true;
-  const chegaPorVoltaDe = saiu && quemEntrega === 'loja' && !esperaAVez ? (extra.chegaPorVoltaDe ?? null) : null;
+  const volta = saiu && quemEntrega === 'loja' ? (extra.volta ?? null) : null;
+  const esperaAVez = saiu && quemEntrega === 'loja' && !volta && extra.esperaAVez === true;
+  const chegaPorVoltaDe = saiu && quemEntrega === 'loja' && !esperaAVez && !volta ? (extra.chegaPorVoltaDe ?? null) : null;
   const prazo = prazoDoAcompanhar(p, status, quemEntrega, extra.prazo ?? null, extra.agora ?? new Date());
   const linkAcompanhar = quemEntrega !== 'plataforma' && token && /^https:\/\//i.test(base) ? `${base}/r/${encodeURIComponent(token)}` : null;
   return {
@@ -220,19 +229,30 @@ export function acompanharPedido(
     motivoDoAtraso: prazo.motivoDoAtraso,
     // Com a previsão ao vivo do entregador, a notícia é a chegada — a equipe não tem o que fazer além dele (o cliente que
     // pedir uma pessoa ou estiver chateado segue as regras de sempre).
-    chamarAEquipe: prazo.passouDaTolerancia && !chegaPorVoltaDe,
+    chamarAEquipe: !!volta || (prazo.passouDaTolerancia && !chegaPorVoltaDe),
     lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,
     avisaSozinhoSeAtrasar: prazo.avisaSozinhoSeAtrasar,
     // O "chegando" é do entregador da loja: a plataforma avisa pelo app dela; na retirada não há entregador. Um aviso que diz
     // "já saiu"/"vai avisar" num pedido que ainda não saiu (ou o contrário) não vale — confere com a situação de agora.
-    avisoDeChegada: avisoDoAcompanhar(extra.avisoDeChegada ?? null, quemEntrega, saiu),
+    avisoDeChegada: volta ? null : avisoDoAcompanhar(extra.avisoDeChegada ?? null, quemEntrega, saiu),
     avisaAqui:
       !canal || quemEntrega === 'plataforma' || status === 'despachado' || (status === 'pronto' && quemEntrega === 'retirada')
         ? null
         : canalAvisaPeloWhatsapp(canal) || (quemEntrega === 'retirada' && extra.prontoAvisado === true),
-    codigoNaEntrega: codigoDoAcompanhar(p, modo, !!linkAcompanhar),
+    codigoNaEntrega: volta ? null : codigoDoAcompanhar(p, modo, !!linkAcompanhar),
+    ...(volta ? { naoFoiEntregue: oQueDizerDaVolta(volta) } : {}),
   };
 }
+
+/** O que a IA recebe do pedido que voltou: o que aconteceu, o que dizer e o que não vale mais. */
+function oQueDizerDaVolta(v: VoltaDoPedido): string {
+  const onde = v.naLoja ? `e o pedido voltou para a loja às ${horaDoPedido(v.em)}` : 'e está trazendo o pedido de volta para a loja';
+  return `O entregador não conseguiu entregar ${onde}. Peça desculpas, conte isso e chame a equipe da loja, que combina a nova entrega. O pedido não está a caminho e não há hora de chegada.`;
+}
+
+/** A situação em poucas palavras: o pedido que voltou não está "a caminho" nem "saiu para entrega". */
+export const situacaoComAVolta = (a: Pick<Acompanhar, 'naoFoiEntregue'> | null | undefined, situacao: string): string =>
+  a?.naoFoiEntregue ? 'não foi entregue: a equipe combina a nova entrega' : situacao;
 
 /** A mesma régua do `pedeCodigoNaEntrega` (`delivery/codigo-na-conclusao.ts`), com "não li a coluna" separado de "não tem" (V37). */
 function codigoDoAcompanhar(p: LinhaParaAcompanhar, modo: ModoEntrega, temPagina: boolean): Acompanhar['codigoNaEntrega'] {

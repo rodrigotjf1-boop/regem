@@ -19288,6 +19288,93 @@
         ]
       }
     },
+    "/api/v1/sobra-do-dia": {
+      "get": {
+        "operationId": "SobraDoDiaController_tela",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SobraDoDia"
+        ]
+      },
+      "post": {
+        "operationId": "SobraDoDiaController_responder",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SobraDoDia"
+        ]
+      }
+    },
+    "/api/v1/sobra-do-dia/nada": {
+      "post": {
+        "operationId": "SobraDoDiaController_nada",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SobraDoDia"
+        ]
+      }
+    },
+    "/api/v1/doacoes": {
+      "get": {
+        "operationId": "SobraDoDiaController_doacoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SobraDoDia"
+        ]
+      },
+      "post": {
+        "operationId": "SobraDoDiaController_doar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SobraDoDia"
+        ]
+      }
+    },
+    "/api/v1/doacoes/lotes": {
+      "get": {
+        "operationId": "SobraDoDiaController_lotes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SobraDoDia"
+        ]
+      }
+    },
     "/api/v1/cozinha/medidas": {
       "get": {
         "operationId": "CozinhaController_aba",
@@ -46422,6 +46509,153 @@
         },
         "tags": [
           "Preparo"
+        ]
+      }
+    },
+    "/api/v1/lixo": {
+      "get": {
+        "operationId": "LixoController_tela",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/item": {
+      "get": {
+        "operationId": "LixoController_item",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/vencendo": {
+      "get": {
+        "operationId": "LixoController_oQueVence",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/pratos": {
+      "get": {
+        "operationId": "LixoController_pratos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/mudancas": {
+      "post": {
+        "operationId": "LixoController_testar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/mudancas/{id}": {
+      "post": {
+        "operationId": "LixoController_decidir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/motivo": {
+      "post": {
+        "operationId": "LixoController_motivo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/usar-primeiro": {
+      "post": {
+        "operationId": "LixoController_usarPrimeiro",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      }
+    },
+    "/api/v1/lixo/ajustes": {
+      "get": {
+        "operationId": "LixoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
+        ]
+      },
+      "put": {
+        "operationId": "LixoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Lixo"
         ]
       }
     },

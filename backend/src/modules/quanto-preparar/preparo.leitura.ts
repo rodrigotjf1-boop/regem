@@ -31,7 +31,7 @@ export const DIAS_DOS_PEDIDOS = 400;
 type LojaLida = Pick<Loja, 'id' | 'sozinha' | 'fuso'>;
 const fusoDe = (loja: LojaLida): string => fusoValido(loja.fuso);
 /** O que é da loja; na empresa de uma loja só, também o que ficou sem loja. */
-const daLoja = (coluna: SQL, loja: LojaLida): SQL => (loja.sozinha ? sql`(${coluna} = ${loja.id}::uuid or ${coluna} is null)` : sql`${coluna} = ${loja.id}::uuid`);
+export const daLoja = (coluna: SQL, loja: Pick<Loja, 'id' | 'sozinha'>): SQL => (loja.sozinha ? sql`(${coluna} = ${loja.id}::uuid or ${coluna} is null)` : sql`${coluna} = ${loja.id}::uuid`);
 
 export function diasEntre(de: string, ate: string): string[] {
   const dias: string[] = [];
@@ -94,12 +94,12 @@ export async function lerSaidas(ex: Executor, tenantId: string, loja: LojaLida, 
 }
 
 /** As vendas que contam, de `de` às 6h até o fim da noite de `ate`. */
-function recorte(tenantId: string, loja: LojaLida, de: string, ate: string): RecorteDasVendas {
+export function recorte(tenantId: string, loja: LojaLida, de: string, ate: string): RecorteDasVendas {
   const as6 = (dia: string) => sql`((${dia}::date + make_interval(hours => ${VIRADA_DO_DIA}::int)) at time zone ${fusoDe(loja)}::text)`;
   return { tenantId, unidade: loja.sozinha ? null : loja.id, periodo: (c) => sql`${sql.raw(c)} >= ${as6(de)} and ${sql.raw(c)} < ${as6(somarDias(ate, 1))}` };
 }
 /** O dia de trabalho de um instante. */
-const sqlDiaDeTrabalho = (instante: SQL, loja: LojaLida): SQL =>
+export const sqlDiaDeTrabalho = (instante: SQL, loja: LojaLida): SQL =>
   sql`to_char((${instante} at time zone ${fusoDe(loja)}::text) - make_interval(hours => ${VIRADA_DO_DIA}::int), 'YYYY-MM-DD')`;
 
 /** Quantos pedidos a loja teve em cada dia, em todos os canais. */

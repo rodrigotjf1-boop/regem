@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { viagem } from './contas';
-import { corridaDoPedido } from './corrida-do-pedido.leitura';
+import { corridaDoPedido, pedidosQueVoltaram } from './corrida-do-pedido.leitura';
 import {
   AGORA, aNoiteDoDesenho, as, avisoDele, bancada, depois, horaDe, MOTIVOS, PIN, PIN_ERRADO, recusado, recusaDele, semConexao, semResposta, type Bancada, type Rede,
 } from './entregador-de-fora.semente.teste-spec';
@@ -654,6 +654,37 @@ import { casosDaLalamove } from './lalamove-pg.teste-spec';
       expect((await dele(as('20:27')))?.chegaEm).toBeNull();
       await avisar(r, externo, 'DELIVERY_RETURNED_TO_ORIGIN', depois(30));
       expect(await dele(depois(8))).toBeNull();
+    });
+
+    it('o que ele não conseguiu entregar: a página e o atendente deixam de dizer que está a caminho, até alguém levar de novo', async () => {
+      const { r, pedido, externo } = await uma({ mais: { rastreio_token: randomUUID().replace(/-/g, ''), codigo_entrega: '4821' } });
+      const { rastreio_token: token } = await r.noBanco(pedido);
+      const pagina = async () => (await b.s.entregador.rastreioPublico(token)) as any;
+      const voltaram = async () => Object.fromEntries([...(await pedidosQueVoltaram(b.db, r.t, [pedido, randomUUID()]))].map(([id, v]) => [id, v.naLoja]));
+      await avisar(r, externo, 'DISPATCHED', depois(8));
+      expect([await voltaram(), (await pagina()).statusLabel]).toEqual([{}, 'a caminho']);
+      await avisar(r, externo, 'DELIVERY_RETURNING_TO_ORIGIN', depois(20));
+      expect(await voltaram()).toEqual({ [pedido]: false });
+      expect(await pagina()).toMatchObject({ statusLabel: 'voltando para a loja', volta: { naLoja: false }, codigoEntrega: null });
+      expect(await pagina()).not.toHaveProperty('deFora');
+      await avisar(r, externo, 'DELIVERY_RETURNED_TO_ORIGIN', depois(30));
+      expect(await voltaram()).toEqual({ [pedido]: true });
+      expect(await pagina()).toMatchObject({ statusLabel: 'voltou para a loja', volta: { naLoja: true }, codigoEntrega: null });
+      // De outra empresa, nada; com a peça desligada, também não, sem ler o banco.
+      expect((await pedidosQueVoltaram(b.db, randomUUID(), [pedido])).size).toBe(0);
+      const ligada = process.env.ENTREGADOR_DE_FORA;
+      delete process.env.ENTREGADOR_DE_FORA;
+      try {
+        expect((await pedidosQueVoltaram({ execute: () => { throw new Error('não era para ler'); } } as any, r.t, [pedido])).size).toBe(0);
+      } finally {
+        process.env.ENTREGADOR_DE_FORA = ligada;
+      }
+      // Alguém da casa levou: volta ao de sempre, com o código.
+      const ana = await r.entregador('Ana', 'c');
+      await r.q(`update pedido_externo set entregador_id = $2, entregador_nome = 'Ana' where id = $1`, [pedido, ana]);
+      expect(await voltaram()).toEqual({});
+      expect(await pagina()).toMatchObject({ codigoEntrega: '4821' });
+      expect(await pagina()).not.toHaveProperty('volta');
     });
   });
 

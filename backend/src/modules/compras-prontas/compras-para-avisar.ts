@@ -53,6 +53,15 @@ export interface EntregaQueAtrasa extends DaLoja {
   fornecedorId: string; fornecedor: string; entregaEm: string; combinadaAs: string; pedeAs: string; atrasos: number; de: number; mediaMin: number;
 }
 
+/** A licença sanitária de quem vende alimento à loja, a 30 dias ou menos de vencer, ou vencida há pouco. `loja`: a da última entrega dele. */
+export interface LicencaQueVence extends DaLoja {
+  id: string; fornecedorId: string; fornecedor: string; validade: string;
+  /** Negativo: já venceu. */
+  dias: number;
+  /** O dia em que a loja pediu a nova, se ela ainda não chegou. */
+  pedidaEm: string | null;
+}
+
 /** Cada assunto com a sua leitura: nulo, ela falhou inteira. */
 export interface ComprasParaAvisar {
   pedidos: Lidos<PedidoParaMandar> | null;
@@ -61,6 +70,7 @@ export interface ComprasParaAvisar {
   creditos: Lidos<CreditoQueNaoVeio> | null;
   mandadas: Lidos<MensagemMandada> | null;
   atrasos: Lidos<EntregaQueAtrasa> | null;
+  licencas: Lidos<LicencaQueVence> | null;
 }
 
 // ─── A resposta dele ─────────────────────────────────────────────────────────

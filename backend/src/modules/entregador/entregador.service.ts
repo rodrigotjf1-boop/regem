@@ -60,7 +60,7 @@ import { posicaoDaPlataforma } from './posicao-da-plataforma';
 import { METROS_PARA_CONSULTAR_A_ROTA, METROS_POR_MINUTO, ehEnderecoDePredio, lerMinutosDaPortaria } from '../../common/aviso-da-portaria';
 import { AvisosDoChatService } from '../ponte-chat/avisos-do-chat.service';
 import { ligacaoDoPedido } from './ligacao';
-import { corridaDoPedido } from '../entregador-de-fora/corrida-do-pedido.leitura';
+import { corridaDoPedido, pedidosQueVoltaram } from '../entregador-de-fora/corrida-do-pedido.leitura';
 import { ChatDoEntregadorService } from './chat-do-entregador.service';
 import {
   CODIGO_PRESTADOR_ESCOLHE,
@@ -2497,11 +2497,14 @@ export class EntregadorService implements OnModuleInit {
     // Quem leva é um entregador de fora (mig 656): a página diz de onde ele é, a hora prevista e o que ele pede na porta, com a página do
     // serviço para o mapa. Com a peça desligada, nulo sem ler nada.
     const deFora = naRua ? await corridaDoPedido(this.db, tenantId, String(ped.id)) : null;
+    // O que ele não conseguiu entregar e trouxe de volta: a página não diz "a caminho", nem pede o código.
+    const volta = naRua && !deFora ? ((await pedidosQueVoltaram(this.db, tenantId, [String(ped.id)])).get(String(ped.id)) ?? null) : null;
     // Código de entrega (Fase 5) — o CLIENTE vê aqui p/ informar ao entregador. Só entrega
     // própria (não marketplace, que valida pela API do canal) e enquanto não foi entregue.
     const codigoEntrega =
       ped.tipo !== 'retirada' &&
       !deFora &&
+      !volta &&
       !['ifood', '99food'].includes(String(ped.canal)) &&
       ped.codigo_entrega &&
       !['entregue', 'concluido', 'cancelado'].includes(String(ped.status))
@@ -2522,7 +2525,7 @@ export class EntregadorService implements OnModuleInit {
     return {
       numero: ped.numero,
       status: String(ped.status),
-      statusLabel: naVez ? (rotulo[String(ped.status)] ?? String(ped.status)) : 'na rua com o entregador',
+      statusLabel: volta ? (volta.naLoja ? 'voltou para a loja' : 'voltando para a loja') : naVez ? (rotulo[String(ped.status)] ?? String(ped.status)) : 'na rua com o entregador',
       // false = o pedido está na rua, mas o entregador ainda não está vindo até este endereço (a página diz isso, sem o mapa dele).
       naVez,
       entregador,
@@ -2535,6 +2538,7 @@ export class EntregadorService implements OnModuleInit {
       codigoNoAppDe:
         String(ped.canal) === '99food' && !['entregue', 'concluido', 'cancelado'].includes(String(ped.status)) ? '99' : null,
       ...(deFora ? { deFora: { servico: deFora.servico, nome: deFora.nome, chegaEm: deFora.chegaEm?.toISOString() ?? null, url: deFora.rastreioUrl } } : {}),
+      ...(volta ? { volta: { naLoja: volta.naLoja } } : {}),
     };
   }
 

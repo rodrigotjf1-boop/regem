@@ -1,3 +1,4 @@
+import { frear, type DoLixo, type Freio } from '../lixo/na-lista-do-preparo';
 import type { ContaDaLoja, ContaDoItem } from './conta-do-preparo';
 import { arredondar, familiaDaUnidade } from './dias-parecidos';
 import type { OrdemLida } from './preparo.leitura';
@@ -23,6 +24,8 @@ export type AoVivo = {
   saiuHoje: ReadonlyMap<string, number>;
   /** As de hoje, por ficha. */
   ordens: ReadonlyMap<string, readonly OrdemLida[]>;
+  /** O lote que vem primeiro, a mudança em teste e o que foi guardado ontem (QP3). */
+  lixo?: DoLixo;
 };
 
 /** A ordem que ainda vai entregar, e a que já entregou tudo, seguram a linha. A que ficou pela metade ou foi cancelada pede outra. */
@@ -30,12 +33,14 @@ const VAI_ENTREGAR = new Set(['planejada', 'liberada', 'em_producao', 'aguardand
 const ENTREGOU = 'concluida_total';
 export const seguraALinha = (o: Pick<OrdemLida, 'status'>): boolean => VAI_ENTREGAR.has(o.status) || o.status === ENTREGOU;
 
-export type DeQuemEOTem = 'estoque' | 'pessoa';
+/** `guardado`: o que alguém guardou ontem com etiqueta, na pergunta do fim do dia. */
+export type DeQuemEOTem = 'estoque' | 'pessoa' | 'guardado';
 export type OQueTem = Pronto & { deQuem: DeQuemEOTem | null; quem: string | null };
 
 /**
  * O que está pronto agora. O que a pessoa disse hoje vence, com o que saiu e o que ficou pronto depois dali. Sem ela, o saldo do estoque,
- * quando o item é controlado. Negativo é entrada que não foi lançada, e o preparado que sai pela receita não tem saldo: "não sei".
+ * quando o item é controlado; sem saldo, o que foi guardado ontem com etiqueta. Negativo é entrada que não foi lançada, e o preparado que
+ * sai pela receita não tem saldo: "não sei".
  */
 export function oQueTem(i: Pick<ContaDoItem, 'id' | 'fichaId' | 'pelaReceita'>, v: AoVivo): OQueTem {
   const saiu = v.saiuHoje.get(i.id) ?? 0;
@@ -49,6 +54,8 @@ export function oQueTem(i: Pick<ContaDoItem, 'id' | 'fichaId' | 'pelaReceita'>, 
   }
   const saldo = i.pelaReceita ? undefined : v.saldos.get(i.id);
   if (saldo !== undefined && saldo >= 0) return { tem: saldo, saiuHoje: saiu, aCaminho, deQuem: 'estoque', quem: null };
+  const guardado = v.lixo?.guardados.get(i.id);
+  if (guardado !== undefined) return { tem: Math.max(0, guardado + soma(ordens, (o) => o.produzida) - saiu), saiuHoje: saiu, aCaminho, deQuem: 'guardado', quem: null };
   // Sem saber o que tem, o que as ordens de hoje já entregaram conta: parte dele pode ter saído, e não se desconta duas vezes.
   return { tem: null, saiuHoje: Math.max(saiu, soma(ordens, (o) => o.produzida)), aCaminho, deQuem: null, quem: null };
 }
@@ -77,6 +84,8 @@ export type LinhaDoPreparo = {
   desdeQuando: string;
   semanaPassada: ContaDoItem['semanaPassada'];
   ordem: OrdemDaLinha | null;
+  /** O que fez a quantidade ficar abaixo da conta; sem nada, o campo não vem. */
+  freio?: Freio;
 };
 
 function ordemDaLinha(ordens: readonly OrdemLida[]): OrdemDaLinha | null {
@@ -94,8 +103,12 @@ export function linhaDoPreparo(i: ContaDoItem, v: AoVivo): LinhaDoPreparo & { ex
   const dito = v.dito.get(i.id);
   const pct = folgaDoItem(v.ajuste.folga, dito?.folga ?? null, i.folgaDeFabrica);
   const pronto = oQueTem(i, v);
-  const fazer = i.previsao ? quantoFazer(i.previsao.valor, pct, pronto, i.passo ?? 0) : null;
-  const ordem = ordemDaLinha(v.ordens.get(i.fichaId) ?? []);
+  const daConta = i.previsao ? quantoFazer(i.previsao.valor, pct, pronto, i.passo ?? 0) : null;
+  const ordens = v.ordens.get(i.fichaId) ?? [];
+  const jaFeito = pronto.aCaminho + ordens.reduce((s, o) => s + o.produzida, 0);
+  const { quantidade: cabe, freio } = frear(daConta?.quantidade ?? 0, i.passo ?? 0, jaFeito, i.id, v.lixo);
+  const fazer = daConta && { ...daConta, quantidade: cabe };
+  const ordem = ordemDaLinha(ordens);
   const prontoAte = dito?.prontoAte ?? null;
   const quantidade = fazer && i.passo ? fazer.quantidade : null;
   return {
@@ -104,7 +117,7 @@ export function linhaDoPreparo(i: ContaDoItem, v: AoVivo): LinhaDoPreparo & { ex
     deveSair: i.previsao && arredondar(i.previsao.valor, i.unidade), folga: fazer && { pct, soma: arredondar(fazer.folga, i.unidade) },
     tem: pronto.tem === null ? null : arredondar(pronto.tem, i.unidade), temDeQuem: pronto.deQuem, saiuHoje: arredondar(pronto.saiuHoje, i.unidade),
     fazer: quantidade, passo: i.passo, comecarAs: quantidade ? comecarAs(prontoAte, i.tempo, quantidade) : null, prontoAte,
-    falta: i.falta, desdeQuando: i.desdeQuando, semanaPassada: i.semanaPassada, ordem, exato: fazer,
+    falta: i.falta, desdeQuando: i.desdeQuando, semanaPassada: i.semanaPassada, ordem, ...(freio && { freio }), exato: fazer,
   };
 }
 

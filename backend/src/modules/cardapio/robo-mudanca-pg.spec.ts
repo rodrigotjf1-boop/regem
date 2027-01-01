@@ -1808,6 +1808,25 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await situacao(p.id)).toBe('despachado'); // em rota, quem cancela é a equipe
     });
 
+    it('o que o entregador de fora não conseguiu entregar: o pedido de cancelar vai direto à equipe, sem dizer que está na rua', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await q(`update pedido_externo set status = 'despachado', despachado_em = now() where id = $1`, [p.id]);
+      const volta = jest.spyOn(roboCancela as any, 'acompanharDoFeito').mockResolvedValue({ naoFoiEntregue: 'O entregador não conseguiu entregar.' });
+      try {
+        const r: any = await roboCancela.mexerNosItens(await l.ctx(), { acao: 'cancelar_pedido_feito' });
+        expect(r).toMatchObject({ ok: true, emRota: false, avisouEntregador: false, chamouEquipe: true });
+        expect(r.orientacao).toContain('o entregador não conseguiu entregar');
+      } finally {
+        volta.mockRestore();
+      }
+      const [caso] = await casos(p.id);
+      expect(caso).toMatchObject({ tipo: 'cancelamento', prioridade: 'urgente' });
+      expect(caso.mensagem).toContain('que o entregador de fora não conseguiu entregar');
+      expect(caso.mensagem).toContain('Já fiz: só passei para a equipe. Falta cancelar e, se foi pago, devolver');
+      expect(await situacao(p.id)).toBe('despachado');
+    });
+
     it('em rota com o entregador da loja: com o app dele aberto, avisa e diz que avisou; fechado, o recado fica e a equipe liga (ERR-1943)', async () => {
       const naRua = async (appMin: number) => {
         const l = await loja();

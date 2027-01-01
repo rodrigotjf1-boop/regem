@@ -23,13 +23,13 @@ import { GavetaDaCamera } from './gaveta-da-camera';
 import { useRelerComOFoco } from './pecas';
 
 // CONFIGURAÇÕES › DADOS E CÂMERAS › CÂMERAS › COMO ELAS ESTÃO AGORA (protótipo `mockups/regem-camera-e-foto.html`, "As câmeras"; OL-5): o que cada uma
-// confere, a que está sem imagem, a de relógio errado e a sem placa, pelo que o Farol viu. Mora na tela de todos: sem o recurso, ou quando a leitura
+// confere, a que está sem imagem ou sem gravar, a de relógio errado e a sem placa, pelo que o Farol viu. Mora na tela de todos: sem o recurso, ou quando a leitura
 // falha, o resto da tela continua igual. Do que é do caixa, o servidor não manda nada ao gerente.
 
 const ID = 'cameras-agora';
 const TITULO = 'Como elas estão agora';
 const SITUACOES: Situacao<CameraNaTela>[] = SITUACOES_DA_CAMERA.map((s) => ({
-  rotulo: DA_CAMERA[s].rotulo, filtro: (c) => c.situacao === s, tom: s === 'parada' ? 'critico' : s === 'relogio' || s === 'placa' ? 'aviso' : undefined,
+  rotulo: DA_CAMERA[s].rotulo, filtro: (c) => c.situacao === s, tom: s === 'parada' || s === 'nao_grava' ? 'critico' : s === 'relogio' || s === 'placa' ? 'aviso' : undefined,
 }));
 /** O recurso não existe nesta instalação, ou as câmeras não são desta pessoa: o bloco some. */
 const naoEDaqui = (e: unknown): boolean => e instanceof ApiError && (e.status === 404 || e.status === 403);
@@ -134,7 +134,7 @@ function OQuePedem({ cameras, baixando, aoAbrir, aoBaixarAPlaca }: { cameras: re
             const [{ id, manutencao }] = p.cameras;
             return (
               <LinhaDoQuadro key={CHAVE(p)} n={i + 1} titulo={p.titulo} texto={p.texto}>
-                {p.o === 'parada' && manutencao && !manutencao.pedida && temPermissao('manutencao') && (
+                {(p.o === 'parada' || p.o === 'nao_grava') && manutencao && !manutencao.pedida && temPermissao('manutencao') && (
                   <BotaoDaLinha rotulo="Pedir a manutenção" de={p.titulo} tom={tom} aoClicar={() => aoAbrir({ o: 'manutencao', id })} />
                 )}
                 {p.o === 'relogio' && <BotaoDaLinha rotulo="Como acertar" de={p.titulo} tom={tom} aoClicar={() => aoAbrir({ o: 'relogio', id })} />}
