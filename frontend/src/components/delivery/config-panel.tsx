@@ -11,6 +11,8 @@ import { InputMoeda } from '@/components/ui/input-moeda';
 import { MapaAreaEntrega } from '@/components/delivery/mapa-area';
 import { AreasDesenhadas } from '@/components/delivery/area-entrega/areas-desenhadas';
 import { OrzuniIntegracao } from '@/components/integracoes/orzuni-clique';
+import { AjustesDoDeFora } from '@/components/entregador-de-fora/ajustes-do-de-fora';
+import { useDeForaLigado } from '@/components/entregador-de-fora/use-de-fora-ligado';
 import { cartaoDa99, lerComFalha } from '@/lib/leitura-dos-apps';
 import { corpoDaRecusaDa99, resultadoDaRecusaDa99, type CandidataDa99 } from '@/lib/vinculo-da-99';
 import { cartaoDoIfood, corpoDoSalvarCw } from '@/lib/cartoes-de-integracao';
@@ -117,6 +119,9 @@ const MENU: { grupo: string; itens: { k: string; label: string; breve?: boolean 
     ],
   },
 ];
+// O entregador de fora (mig 656) só entra no menu com a peça ligada.
+const DE_FORA = { k: 'defora', label: 'Entregador de fora' };
+const COM_O_DE_FORA: typeof MENU = MENU.map((g) => (g.grupo === 'Operação' ? { ...g, itens: [...g.itens, DE_FORA] } : g));
 
 export function ConfigPanel({
   isGestor,
@@ -134,6 +139,11 @@ export function ConfigPanel({
     const aba = new URLSearchParams(window.location.search).get('aba');
     if (aba && MENU.some((g) => g.itens.some((i) => i.k === aba))) setSec(aba);
   }, []);
+  const deFora = useDeForaLigado() === true;
+  const menu = deFora ? COM_O_DE_FORA : MENU;
+  useEffect(() => {
+    if (deFora && new URLSearchParams(window.location.search).get('aba') === DE_FORA.k) setSec(DE_FORA.k);
+  }, [deFora]);
   const [loja, setLoja] = useState<any>(null);
   const [regrasSinal, setRegrasSinal] = useState<any[]>([]); // faixas de sinal da encomenda (mig 187)
   const [bairros, setBairros] = useState<any[]>([]);
@@ -561,7 +571,7 @@ export function ConfigPanel({
         {/* Abas no topo (modo página) — quebram a linha no estreito: nada de barra de rolagem para o lado (V45). */}
         {pagina && (
           <div className="mb-3 flex flex-wrap gap-1 border-b border-border pb-1">
-            {MENU.flatMap((g) => g.itens).map((it) => (
+            {menu.flatMap((g) => g.itens).map((it) => (
               <button
                 key={it.k}
                 type="button"
@@ -578,7 +588,7 @@ export function ConfigPanel({
         {!pagina && (
           <aside className="w-52 shrink-0 overflow-y-auto border-r border-border bg-secondary/40 p-3">
             <p className="mb-2 px-1 font-display text-sm font-bold">Configurações</p>
-            {MENU.map((g) => (
+            {menu.map((g) => (
               <div key={g.grupo} className="mb-3">
                 <p className="mb-1 px-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{g.grupo}</p>
                 {g.itens.map((it) => (
@@ -1139,6 +1149,9 @@ export function ConfigPanel({
 
                 {/* TEMPO ESTIMADO AUTOMÁTICO (F2b, mig 561): o que o Regem aprendeu desta loja, o modo sombra e a conta */}
                 {sec === 'tempo' && <AjustesDoTempo />}
+
+                {/* ENTREGADOR DE FORA (mig 656, só ligado): quando propor, até quanto e os serviços de cada loja */}
+                {sec === DE_FORA.k && <AjustesDoDeFora />}
               </>
             )}
           </div>
@@ -1158,7 +1171,7 @@ export function ConfigPanel({
 }
 
 function secLabel(k: string) {
-  const all = MENU.flatMap((g) => g.itens);
+  const all = COM_O_DE_FORA.flatMap((g) => g.itens);
   return all.find((i) => i.k === k)?.label ?? 'Configurações';
 }
 

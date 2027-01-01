@@ -90,7 +90,7 @@ const PEDIDOS_DO_RELATORIO = () => [
     partes: [parte('debito', 'Débito', 32.5)], total: 32.5,
   }),
 ];
-function relatorioPedidos(q) {
+export function relatorioPedidos(q) {
   const hoje = diaNaLoja();
   const periodo =
     q.periodo === 'turno'
@@ -208,7 +208,7 @@ const ENTREGADORES_DO_ACERTO = [
   { id: 'e1', nome: 'Carlos', comandas: 2, apresentar: 174 },
   { id: 'e2', nome: 'Jonas', comandas: 0, apresentar: 0 },
 ];
-const RESUMO = {
+export const RESUMO = {
   entregadores: [
     { id: 'e1', nome: 'Carlos', comandas: 2, apresentar: 174, vendas: 129, troco: 45, aConferir: 1 },
     { id: 'e2', nome: 'Jonas', comandas: 1, apresentar: 32.5, vendas: 32.5, troco: 0, aConferir: 0 },
@@ -235,7 +235,7 @@ const RECEBIMENTO = () => ({
 });
 
 // ── Delivery › Entregadores: o fechamento com o "Em aberto com a loja" (AE-10) ──
-const FECHAMENTO = [
+export const FECHAMENTO = [
   {
     colaboradorId: 'e1', nome: 'Carlos Henrique de Albuquerque Neto', entregas: 9, diariaCentavos: 5000, taxasCentavos: 4500, totalCentavos: 9500,
     pagoNoTurno: false,
@@ -244,18 +244,18 @@ const FECHAMENTO = [
   },
   { colaboradorId: 'e2', nome: 'Jonas', entregas: 4, diariaCentavos: 5000, taxasCentavos: 2000, totalCentavos: 7000, pagoNoTurno: false, emAberto: { comandas: 0, apresentar: 0 } },
 ];
-const CONFIG_PAGAMENTO = { modelo: 'diaria_taxas', diariaCentavos: 5000, taxaEntregaCentavos: 500, taxaFixaCentavos: 0, raioChegadaM: 70, baseTaxa: 'real', periodicidade: 'dia', maxPedidosEntregador: 1 };
+export const CONFIG_PAGAMENTO = { modelo: 'diaria_taxas', diariaCentavos: 5000, taxaEntregaCentavos: 500, taxaFixaCentavos: 0, raioChegadaM: 70, baseTaxa: 'real', periodicidade: 'dia', maxPedidosEntregador: 1 };
 
 // ── Delivery › Painel (AE-8) ──
-const PEDIDOS_DO_PAINEL = () => [
+export const PEDIDOS_DO_PAINEL = () => [
   { id: 'p310', numero: 310, displayId: null, canal: 'cardapio', tipo: 'delivery', status: 'confirmado', criadoEm: ha(16), clienteNome: 'Marta Dias', clientePedidosCount: 3, endereco: 'Rua das Laranjeiras, 77 — Laranjeiras', enderecoBairro: 'Laranjeiras', pago: false },
   { id: 'p311', numero: 311, displayId: '4830', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(2), clienteNome: 'Lia', clientePedidosCount: 1, endereco: 'Travessa Um, 2 — Centro' },
 ];
-const PARA_DESPACHO = () => [
+export const PARA_DESPACHO = () => [
   { id: 'e1', nome: 'Carlos', emRota: 2, saiuEm: ha(20) },
   { id: 'e2', nome: 'Jonas', emRota: 0, saiuEm: null },
 ];
-const A_RECEBER = {
+export const A_RECEBER = {
   pedidos: [
     {
       pedidoId: 'p310', numero: 310, displayId: null, status: 'confirmado', pago: false, pedeQuemLeva: true, aReceber: 55, troco: 45,

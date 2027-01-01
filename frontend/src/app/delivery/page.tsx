@@ -40,6 +40,7 @@ import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
 import { useTempoAgora } from '@/components/delivery/tempo/use-tempo-agora';
 import { FaixasDoTempo } from '@/components/delivery/tempo/faixas-do-tempo';
 import { BotaoDaChuva } from '@/components/delivery/tempo/botao-da-chuva';
+import { FaixaDoDeFora } from '@/components/entregador-de-fora/faixa-do-painel';
 import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
 import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
@@ -899,6 +900,9 @@ export default function DeliveryPage() {
           canais={pausas.estado?.canais ?? null}
           aoPausar={pausas.receber}
         />
+
+        {/* O pedido pronto que ninguém da casa leva a tempo (protótipo `regem-entregador-de-fora`, desligado de fábrica). */}
+        <FaixaDoDeFora />
 
         {/* O que o Regem tentou enviar ao canal ou ao cliente e falhou (últimas 24 h) */}
         <FalhasEnvioAviso

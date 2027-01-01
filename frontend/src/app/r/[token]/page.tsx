@@ -7,7 +7,7 @@ import { ComoFoiOPedido } from '@/components/rastreio/como-foi-o-pedido';
 import { PremioDoPedido } from '@/components/rastreio/premio-do-pedido';
 import { SeloDoPedido } from '@/components/rastreio/selo-do-pedido';
 import { MetaDoPedido } from '@/components/rastreio/meta-do-pedido';
-import { legendaDoMapa, textoDoMapa } from '@/lib/rastreio-do-cliente';
+import { legendaDoMapa, mapaDoServico, textoDoDeFora, textoDoMapa, type DeForaNoRastreio } from '@/lib/rastreio-do-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Rastreio PÚBLICO do cliente (sem login) — consome GET /rastreio/:token.
@@ -65,6 +65,8 @@ type Dados = {
   codigoEntrega: string | null;
   // O cliente da 99 (mig 388): o código de entrega é o que aparece no app da 99. Servidor antigo não manda.
   codigoNoAppDe?: string | null;
+  // Quem traz é um entregador de fora (mig 656): só vem com o pedido na rua com ele.
+  deFora?: DeForaNoRastreio;
   rota: { geometry: string; duracaoMin: number; distanciaM: number } | null;
 };
 
@@ -315,6 +317,22 @@ export default function RastreioPage() {
                 }}
               >
                 🔑 Na entrega, informe ao entregador o código que aparece no app da {dados.codigoNoAppDe}.
+              </div>
+            )}
+
+            {dados.deFora && !entregue && (
+              <div
+                role="note"
+                style={{ background: '#f8ecd6', border: `1px solid ${OURO}`, borderRadius: 12, padding: '10px 16px', marginBottom: 12, textAlign: 'center', fontSize: 13.5, color: NAVY, overflowWrap: 'anywhere' }}
+              >
+                🛵 {textoDoDeFora(dados.deFora, (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))}
+                {mapaDoServico(dados.deFora) && (
+                  <div style={{ marginTop: 6 }}>
+                    <a href={mapaDoServico(dados.deFora)!} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', padding: '8px 4px', fontWeight: 700, color: NAVY, textDecoration: 'underline' }}>
+                      Ver onde ele está
+                    </a>
+                  </div>
+                )}
               </div>
             )}
 

@@ -11,6 +11,8 @@ import type { RecadoNaLoja } from '@/lib/recado-da-entrega';
 import { FaixaDaOferta } from './oferta-ao-mei';
 import { RecadoDaEntrega } from './recado-da-entrega';
 import { useOfertas } from './use-ofertas';
+import { ONDE } from '@/lib/entregador-de-fora';
+import { useDeForaLigado } from '@/components/entregador-de-fora/use-de-fora-ligado';
 import {
   fraseCurtaDoAReceber,
   fraseDoAReceber,
@@ -72,6 +74,7 @@ export function QuemLevaDialogo({
   // "Oferecer ao MEI" e "Desistir da oferta": a gravação em curso.
   const [naOferta, setNaOferta] = useState<'oferecer' | 'desistir' | null>(null);
   // Cada lista tem as suas leituras (a de abrir, a de "Tentar de novo", a de voltar do cadastro): só a mais nova pinta (V64).
+  const deFora = useDeForaLigado() === true;
   const lerLista = useRef(soAMaisNova()).current;
   const lerAReceber = useRef(soAMaisNova()).current;
   const ids = useMemo(() => pedidos.map((p) => p.id), [pedidos]);
@@ -361,6 +364,16 @@ export function QuemLevaDialogo({
               </ul>
             )}
           </fieldset>
+        )}
+
+        {/* Quem da casa chega a tempo e, se ninguém chegar, o preço de um serviço de entrega (mig 656, desligado de fábrica). */}
+        {deFora && !saiuComOMei && (
+          <p className="break-words">
+            Ninguém da casa chega a tempo?{' '}
+            <Link href={ONDE.quemLeva} className="font-semibold underline">
+              Veja um de fora
+            </Link>
+          </p>
         )}
 
         {/* O pedido oferecido ao MEI: esperando, aceito, recusado, sem resposta ou cancelado. */}

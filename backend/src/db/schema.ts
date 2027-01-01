@@ -6934,6 +6934,194 @@ export const preparoLoja = pgTable('preparo_loja', {
   feitaEm: timestamp('feita_em', { withTimezone: true }).notNull(),
 });
 
+// ===== Entregador de fora (mig 656, @cloud-only; protótipo `mockups/regem-entregador-de-fora.html`) =====
+// Quem está na rua, a hora prometida e o que o da casa custa não se copiam (`modules/entregador-de-fora`). O que cada tabela guarda está no
+// cabeçalho da migration.
+export const entregaForaAjuste = pgTable('entrega_fora_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  esperaMin: smallint('espera_min').notNull().default(0), // 0 | 5 | 8
+  oferecerPix: boolean('oferecer_pix').notNull().default(true),
+  tetoPedido: integer('teto_pedido').notNull().default(1500), // centavos: 1200 | 1500 | 2000
+  tetoDia: integer('teto_dia').notNull().default(6000), // centavos, de cada loja: 4000 | 6000 | 10000
+  juntar: boolean('juntar').notNull().default(true),
+  escolha: text('escolha').notNull().default('barato'), // barato | primeiro
+  versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const entregaForaServico = pgTable(
+  'entrega_fora_servico',
+  {
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    servico: text('servico').notNull(), // ifood | lalamove
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    ligado: boolean('ligado').notNull().default(false),
+    resposta: text('resposta').notNull().default('nao_conferido'), // nao_conferido | pronto | sem_servico | nao_respondeu
+    motivo: text('motivo'),
+    conferidoEm: timestamp('conferido_em', { withTimezone: true }),
+    quemId: uuid('quem_id'),
+    quemNome: text('quem_nome'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.unidadeId, t.servico] }) }),
+);
+
+// O preço que um serviço deu, ou o motivo de não ter dado. Nada do cliente.
+export const entregaForaPreco = pgTable('entrega_fora_preco', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  servico: text('servico').notNull(),
+  pedidos: uuid('pedidos').array().notNull(),
+  cotacaoId: text('cotacao_id'),
+  centavos: integer('centavos'),
+  valeAte: timestamp('vale_ate', { withTimezone: true }),
+  lojaEm: timestamp('loja_em', { withTimezone: true }),
+  chegaEm: timestamp('chega_em', { withTimezone: true }),
+  recusa: text('recusa'),
+  motivo: text('motivo'),
+  pedidoEm: timestamp('pedido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// O gerente pediu ao presidente, ou a loja vai esperar alguém da casa. Um aberto por pedido.
+export const entregaForaRecado = pgTable('entrega_fora_recado', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  pedidoId: uuid('pedido_id')
+    .notNull()
+    .references(() => pedidoExterno.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(), // pedir | esperar
+  precoId: uuid('preco_id'),
+  centavos: integer('centavos'),
+  colaboradorId: uuid('colaborador_id').references(() => colaborador.id, { onDelete: 'cascade' }),
+  chegaEm: timestamp('chega_em', { withTimezone: true }),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  fimEm: timestamp('fim_em', { withTimezone: true }),
+  fim: text('fim'), // chamou | nao | saiu | trocou
+  fimPor: uuid('fim_por'),
+});
+
+// A situação sai das horas de cada passo (`corrida.ts`), nunca de um campo à parte.
+export const entregaForaCorrida = pgTable('entrega_fora_corrida', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  servico: text('servico').notNull(),
+  chave: uuid('chave').notNull(), // a intenção de quem tocou
+  dia: date('dia').notNull(), // o da loja
+  cotacaoId: text('cotacao_id').notNull(),
+  aprovadoCentavos: integer('aprovado_centavos').notNull(),
+  centavos: integer('centavos').notNull(),
+  cobranca: text('cobranca').notNull().default('valor'), // valor | nada | a_conferir
+  taxaCentavos: integer('taxa_centavos').notNull().default(0), // o que o cliente pagou de entrega
+  prevLojaEm: timestamp('prev_loja_em', { withTimezone: true }),
+  prevChegaEm: timestamp('prev_chega_em', { withTimezone: true }).notNull(),
+  prometidoEm: timestamp('prometido_em', { withTimezone: true }),
+  externoId: text('externo_id'),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  pedidaPorNome: text('pedida_por_nome'),
+  entregadorNome: text('entregador_nome'), // só o primeiro nome
+  entregadorVeiculo: text('entregador_veiculo'),
+  codigoVolta: text('codigo_volta'),
+  motivo: text('motivo'),
+  atencao: text('atencao'),
+  porFalta: boolean('por_falta').notNull().default(false),
+  cancelouPorNome: text('cancelou_por_nome'),
+  cancelarEm: timestamp('cancelar_em', { withTimezone: true }), // a última vez que o Regem pediu o cancelamento
+  pediuEm: timestamp('pediu_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  registradaEm: timestamp('registrada_em', { withTimezone: true }),
+  semRespostaEm: timestamp('sem_resposta_em', { withTimezone: true }),
+  recusouEm: timestamp('recusou_em', { withTimezone: true }),
+  aceitouEm: timestamp('aceitou_em', { withTimezone: true }),
+  naLojaEm: timestamp('na_loja_em', { withTimezone: true }),
+  pegouEm: timestamp('pegou_em', { withTimezone: true }),
+  noClienteEm: timestamp('no_cliente_em', { withTimezone: true }),
+  entregouEm: timestamp('entregou_em', { withTimezone: true }),
+  voltandoEm: timestamp('voltando_em', { withTimezone: true }),
+  voltouEm: timestamp('voltou_em', { withTimezone: true }),
+  cancelandoEm: timestamp('cancelando_em', { withTimezone: true }),
+  cancelouEm: timestamp('cancelou_em', { withTimezone: true }),
+  ninguemEm: timestamp('ninguem_em', { withTimezone: true }),
+  fimEm: timestamp('fim_em', { withTimezone: true }),
+  aFazer: text('a_fazer').array().notNull().default(sql`'{}'`), // saiu | entregue | voltou | acabou_sem_levar
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const entregaForaCorridaPedido = pgTable(
+  'entrega_fora_corrida_pedido',
+  {
+    corridaId: uuid('corrida_id')
+      .notNull()
+      .references(() => entregaForaCorrida.id, { onDelete: 'cascade' }),
+    pedidoId: uuid('pedido_id')
+      .notNull()
+      .references(() => pedidoExterno.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    viva: boolean('viva').notNull().default(true),
+    rastreioUrl: text('rastreio_url'), // a página do serviço, que o cliente abre
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.corridaId, t.pedidoId] }) }),
+);
+
+export const entregaForaEvento = pgTable(
+  'entrega_fora_evento',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    eventoId: text('evento_id').notNull(),
+    corridaId: uuid('corrida_id')
+      .notNull()
+      .references(() => entregaForaCorrida.id, { onDelete: 'cascade' }),
+    nome: text('nome').notNull(),
+    em: timestamp('em', { withTimezone: true }),
+    recebidoEm: timestamp('recebido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.eventoId] }) }),
+);
+
+export const entregaForaPin = pgTable(
+  'entrega_fora_pin',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    colaboradorId: uuid('colaborador_id')
+      .notNull()
+      .references(() => colaborador.id, { onDelete: 'cascade' }),
+    alvo: text('alvo').notNull(),
+    erros: integer('erros').notNull().default(0),
+    errosEm: timestamp('erros_em', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
+);
+
 // ===== conferir pela foto e pelo caixa ===== (mig 654; protótipo `mockups/regem-camera-e-foto.html`, fases OL1 e OL2)
 // `foto_certa` desce à loja; as outras quatro são só da nuvem. As contas moram em `modules/camera-e-foto/`.
 export const fotoCerta = pgTable('foto_certa', {

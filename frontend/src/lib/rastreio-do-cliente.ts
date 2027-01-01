@@ -22,6 +22,23 @@ export type MapaDoRastreio = {
   naVez?: boolean;
 };
 
+/**
+ * QUEM TRAZ É UM ENTREGADOR DE FORA (mig 656): o do serviço de entrega que a loja chamou. A posição dele está na página do serviço, nunca no
+ * nosso mapa; aqui se diz de onde ele é, a hora prevista e o que ele pede na porta.
+ */
+export type DeForaNoRastreio = { servico: string; nome: string | null; chegaEm: string | null; url: string | null };
+export function textoDoDeFora(f: DeForaNoRastreio, hora: (iso: string) => string): string {
+  return [
+    f.nome ? `Quem traz é ${f.nome}, entregador parceiro do ${f.servico}.` : `Quem traz é um entregador parceiro do ${f.servico}.`,
+    f.chegaEm ? `Deve chegar por volta das ${hora(f.chegaEm)}.` : '',
+    'Na porta, ele pede os 4 últimos números do seu telefone.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+/** O endereço da página do serviço, só quando é um endereço seguro de verdade. */
+export const mapaDoServico = (f: DeForaNoRastreio): string | null => (f.url && /^https:\/\/[^\s]+$/.test(f.url) ? f.url : null);
+
 /** O texto do pedido na rua esperando a vez do cliente (o mesmo do aviso de "saiu" que o cliente recebeu). */
 export const TEXTO_ESPERANDO_A_VEZ =
   'O entregador já está na rua com o seu pedido. Quando ele estiver vindo até você, o mapa mostra onde ele está.';

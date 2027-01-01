@@ -56,7 +56,7 @@ export function novaPessoa(tenantId: string, unidadeId: string, igualA: Partial<
 /** Os 8 últimos algarismos do telefone dela e as palavras que só ela tem, para procurar no banco inteiro. */
 export const marcasDe = (g: Gente) => ({ palavras: [g.nome.split(' ')[1], g.rua.split(' ')[1]], fim: g.telefone.slice(-8) });
 
-type Contexto = Omit<Semeada, 'linhas'> & { texto: string; campanhaId: string; planoId: string };
+type Contexto = Omit<Semeada, 'linhas'> & { texto: string; campanhaId: string; planoId: string; corridaId: string };
 
 const ITENS = (x: Contexto) => JSON.stringify([{ nome: 'Lanche da casa', quantidade: 1, preco: 20, observacao: x.texto }]);
 
@@ -90,6 +90,7 @@ const PROPRIO: Record<string, (x: Contexto) => Record<string, any>> = {
   robo_pausa: () => ({ motivo: 'manual' }),
   chat_plataforma_msg: (x) => ({ canal: 'ifood', direcao: 'entrada', autor: 'cliente', texto: x.texto, estado: 'recebida' }),
   entrega_recado: (x) => ({ canal: 'ifood', texto: x.texto }),
+  entrega_fora_corrida_pedido: (x) => ({ corrida_id: x.corridaId }),
   edge_comando: (x) => ({ comando: 'imprimir', dados: JSON.stringify({ pedidoId: x.pedidoId, comandaId: x.comandaId, conteudo: x.texto }) }),
   // ── o benefício
   cashback_movimento: () => ({ tipo: 'valor', delta: 8.4, origem: 'credito' }),
@@ -178,9 +179,9 @@ let catalogo: Promise<Coluna[]> | null = null;
 export async function semearAPessoa(q: Consulta, g: Gente): Promise<Semeada> {
   const todas = await (catalogo ??= q(COLUNAS) as Promise<Coluna[]>);
   const doMapa = new Map(MAPA.map((l) => [l.tabela, l]));
-  const { cupomId, cupomSoDelaId, campanhaId, planoId } = await oDaLoja(q, g);
+  const { cupomId, cupomSoDelaId, campanhaId, planoId, corridaId } = await oDaLoja(q, g);
   const x: Contexto = {
-    ...g, cupomId, cupomSoDelaId, campanhaId, planoId, clienteId: randomUUID(), candidatoId: randomUUID(), pedidoId: randomUUID(), comandaId: randomUUID(), cozinhaId: randomUUID(),
+    ...g, cupomId, cupomSoDelaId, campanhaId, planoId, corridaId, clienteId: randomUUID(), candidatoId: randomUUID(), pedidoId: randomUUID(), comandaId: randomUUID(), cozinhaId: randomUUID(),
     pedidoDeDadosId: randomUUID(), texto: `${g.nome}, ${g.outroJeito}, ${g.rua}, 731`,
   };
 
@@ -211,12 +212,16 @@ export async function semearAPessoa(q: Consulta, g: Gente): Promise<Semeada> {
   return { ...x, linhas };
 }
 
-/** O que é da loja e as linhas da pessoa apontam: dois cupons, a campanha e o plano de pontos. */
+/** O que é da loja e as linhas da pessoa apontam: dois cupons, a campanha, o plano de pontos e a corrida do entregador de fora. */
 async function oDaLoja(q: Consulta, g: Gente) {
   const [c1, c2] = await q(`insert into cupom (tenant_id, codigo) values ($1, $2), ($1, $3) returning id`, [g.tenantId, letras(10), letras(10)]);
   const [ca] = await q(`insert into campanha (tenant_id, segmento, mensagem) values ($1, 'todos', 'Oi!') returning id`, [g.tenantId]);
   const [pl] = await q(`insert into fidelidade_plano (tenant_id, nome) values ($1, 'Pontos da casa') returning id`, [g.tenantId]);
-  return { cupomId: c1.id as string, cupomSoDelaId: c2.id as string, campanhaId: ca.id as string, planoId: pl.id as string };
+  const [co] = await q(
+    `insert into entrega_fora_corrida (tenant_id, unidade_id, servico, chave, dia, cotacao_id, aprovado_centavos, centavos, prev_chega_em) values ($1, $2, 'ifood', $3, $4, 'c1', 1120, 1120, $5) returning id`,
+    [g.tenantId, g.unidadeId, randomUUID(), '2027-01-13', emDias(-3)],
+  );
+  return { cupomId: c1.id as string, cupomSoDelaId: c2.id as string, campanhaId: ca.id as string, planoId: pl.id as string, corridaId: co.id as string };
 }
 
 /** As linhas de alguém, como estão agora: para provar que ninguém mexeu nelas. */

@@ -50,6 +50,16 @@ export interface IntegIfood {
   config: any;
 }
 
+export type RespostaDoSobDemanda = { saiu: false; porque: 'sem_acesso' | 'sem_conexao' } | { saiu: true; status: number | null; corpo: unknown };
+
+/** Os erros de rede de antes de a conexão abrir: nada chegou do outro lado. Qualquer outro (o tempo esgotado, a queda no meio) é dúvida. */
+const ANTES_DE_ABRIR: ReadonlySet<string> = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+function conexaoNemAbriu(e: any): boolean {
+  const codigos: unknown[] = [];
+  for (let x = e, i = 0; x && i < 5; x = x.cause, i++) codigos.push(x.code, ...(Array.isArray(x.errors) ? x.errors.map((y: any) => y?.code) : []));
+  return codigos.some((c) => ANTES_DE_ABRIR.has(String(c)));
+}
+
 @Injectable()
 export class IfoodService {
   private readonly logger = new Logger('iFood');
@@ -292,6 +302,59 @@ export class IfoodService {
       .from(integracao)
       .where(and(eq(integracao.tenantId, tenantId), eq(integracao.canal, CANAL), eq(integracao.ativo, true)));
     return this.mapRow(r);
+  }
+
+  /**
+   * A ligação do iFood DESTA loja (V59): a dela; sem ela, a que não diz a loja, só na empresa de uma loja. Nunca a de outra filial.
+   */
+  async integracaoDaLoja(tenantId: string, unidadeId: string): Promise<IntegIfood | null> {
+    const rows = await this.db
+      .select()
+      .from(integracao)
+      .where(and(eq(integracao.tenantId, tenantId), eq(integracao.canal, CANAL), eq(integracao.ativo, true)));
+    const daLoja = rows.find((r) => r.unidadeId === unidadeId);
+    if (daLoja) return this.mapRow(daLoja);
+    const semLoja = rows.find((r) => !r.unidadeId);
+    if (!semLoja) return null;
+    const u: any = await this.db.execute(sql`select count(*)::int as n from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null`);
+    return Number((u?.rows ?? u)?.[0]?.n ?? 0) === 1 ? this.mapRow(semLoja) : null;
+  }
+
+  // ===== A porta do Sob Demanda (o entregador de fora, mig 656) =====
+  // Quem sabe o que mandar e o que a resposta quer dizer é `modules/entregador-de-fora`. Aqui fica só a conversa, com o mesmo acesso do
+  // aplicativo. O módulo de lá se apresenta ao subir (`definirSobDemanda`): o módulo daqui não o importa, e sem ele nada muda.
+
+  /**
+   * Uma chamada, e o que se sabe dela. `saiu: false` = o iFood com certeza não recebeu (sem acesso, ou a conexão nem abriu). `status: null` =
+   * saiu e a resposta se perdeu: NÃO se sabe se ele recebeu. Nunca lança.
+   */
+  async sobDemanda(ig: IntegIfood, caminho: string, init: RequestInit = {}): Promise<RespostaDoSobDemanda> {
+    if (!(await this.token(ig))) return { saiu: false, porque: 'sem_acesso' };
+    try {
+      const res = await this.req(ig, caminho, init);
+      const texto = await res.text().catch(() => null);
+      let corpo: unknown = null;
+      try {
+        corpo = texto ? JSON.parse(texto) : null;
+      } catch {
+        corpo = null;
+      }
+      return { saiu: true, status: res.status, corpo };
+    } catch (e: any) {
+      return conexaoNemAbriu(e) ? { saiu: false, porque: 'sem_conexao' } : { saiu: true, status: null, corpo: null };
+    }
+  }
+
+  private donoDoSobDemanda?: (ig: IntegIfood, ev: any) => Promise<'nao' | 'feito' | 'volta'>;
+  definirSobDemanda(fn: NonNullable<IfoodService['donoDoSobDemanda']>): void {
+    this.donoDoSobDemanda = fn;
+  }
+  /**
+   * O evento é de uma corrida que o Regem chamou? `feito`: guardado, pode confirmar. `volta`: ainda não, sem confirmar. `nao`: é de um pedido
+   * da loja, e segue o caminho de sempre.
+   */
+  async eventoDoSobDemanda(ig: IntegIfood, ev: any): Promise<'nao' | 'feito' | 'volta'> {
+    return this.donoDoSobDemanda ? this.donoDoSobDemanda(ig, ev) : 'nao';
   }
 
   // ===== Fluxo de integração (modelo parceiro) =====
