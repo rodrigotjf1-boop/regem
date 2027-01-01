@@ -110,5 +110,6 @@ describe('como o atendente segue', () => {
     const achou = comoResponderPelosDetalhes('Nº 301', '31/12 20:10');
     expect(achou).toContain('o Nº 301, de 31/12 20:10');
     expect(achou).toContain('Não mande link, itens, endereço, valores, nome, telefone nem o entregador');
+    expect(achou).toContain('Não prometa nem ofereça avisar'); // ERR-2175
   });
 });

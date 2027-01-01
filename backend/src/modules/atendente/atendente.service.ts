@@ -61,6 +61,11 @@ import {
   sistemaDaConversa,
   SO_LEEM,
   textoQueOSistemaMandou,
+  AVISOS_DE_OUTRO_TELEFONE,
+  AvisosDoPedido,
+  avisosDaConversa,
+  avisosDoAcompanhar,
+  pediuUmAviso,
   tirarAPromessaDeAviso,
   tirarASaudacaoRepetida,
   tirarLinkRepetido,
@@ -148,6 +153,8 @@ export interface TrilhaDaResposta {
    * ficou sem resposta ('calado'); null quando nada disso (e a contagem recomeça).
    */
   assunto?: MarcaDoAssunto | null;
+  /** O que o pedido consultado nesta vez avisa por aqui (só marcas), ou null (`avisosDaConversa` lê na resposta seguinte). */
+  avisos?: AvisosDoPedido | null;
   /**
    * O atendente estava parado (os agentes do hub, fase 3): não respondeu e a conversa foi para a equipe — `caso` — ou o caso não
    * abriu — `sem_caso`, e a rotina das respostas paradas tenta de novo.
@@ -616,10 +623,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let linkDaLoja: string | null = null;
     // F6 da 15ª rodada: o link de ACOMPANHAR o pedido mais recente em andamento que o pedidos_do_cliente devolveu nesta resposta.
     let linkDeAcompanharDaVez: string | null = null;
-    // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
-    let semAvisoDaVez = false;
-    // ERR-2055: o pedido de outro aplicativo não recebe aviso nenhum por aqui (nem o de pronto).
-    let semAvisoDoProntoDaVez = false;
+    // C16 da 22ª rodada (ERR-1444) e ERR-2055: o que esse pedido avisa por aqui (a chegada, a saída, o pronto). Sem consulta nesta
+    // resposta, vale a última da conversa (ERR-2175) — "quando sair, te aviso" veio numa resposta sem consulta nenhuma.
+    let avisosDaVez: AvisosDoPedido | null = null;
+    let avisosDaResposta = avisosDaConversa(vezes);
     // C26 (ERR-2144): nesta resposta houve uma procura de verdade (o número, um produto ou o valor)? Só com o nome, nada é procurado.
     let procurouOPedido = false;
     // Os links que o Regem devolveu nesta conversa: um endereço do nosso site fora daqui a IA inventou (`trocarLinkInventado`).
@@ -653,6 +660,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       osDados.aoUsar(nome, feito);
       const dados: any = feito?.ok ? feito.dados : null;
       if (nome === 'pedidos_do_cliente' && ['numero', 'produto', 'valorTotal'].some((k) => String((daVez as any)?.[k] ?? '').trim())) procurouOPedido = true;
+      // O pedido novo é outro: o que se leu do anterior não vale para ele.
+      if (nome === 'registrar_pedido' && feito?.ok) avisosDaVez = avisosDaResposta = null;
       if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
       else if (nome === FERRAMENTA_DOS_DADOS) linkDaVez = osDados.linkDoCardapio ?? linkDaVez;
       else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaLoja = dados.linkCardapio;
@@ -664,9 +673,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         const doAcompanhar = lista.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
         if (doAcompanhar) {
           linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
-          semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';
-          semAvisoDoProntoDaVez = doAcompanhar.avisaAqui === false;
-        }
+          avisosDaVez = avisosDoAcompanhar(doAcompanhar);
+        } else if (dados.achado?.deOutroTelefone === true) avisosDaVez = AVISOS_DE_OUTRO_TELEFONE;
+        if (avisosDaVez) avisosDaResposta = avisosDaVez;
       }
       return feito;
     };
@@ -786,7 +795,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A7 e B4 da 17ª rodada: o tropeço que o próprio atendente desfez na vez ("apaguei sem querer e já pus de volta") sai também.
     // A9 da 18ª rodada: a abertura que cobra ("Já respondi isso:", "Como eu disse,") sai do começo da frase.
     // C1 e C16 da 20ª rodada (ERR-1403): o "se passar das 22h54, é só me chamar" já dito nesta conversa não se repete sem o cliente falar disso.
-    // C16 da 22ª rodada (ERR-1444): com o pedido da vez sem aviso de chegada, "quando ele chegar, eu aviso por aqui" sai.
+    // C16 da 22ª rodada (ERR-1444): com o pedido da vez sem aviso de chegada, "quando ele chegar, eu aviso por aqui" sai. Quem pediu o
+    // aviso lê a verdade no lugar, e a promessa que se cumpre ("assim que sair", no pedido do nosso cardápio) fica (ERR-2175).
     // C16 da 24ª rodada (ERR-1453): o "Oi, Nome!" de novo no meio da conversa sai (a última resposta há menos de 1 hora).
     // C12 da 25ª rodada (ERR-1457): o "é só me chamar 😊" já dito nesta conversa não se repete.
     const semDesdizer = tirarASaudacaoRepetida(
@@ -795,8 +805,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
           tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(semACorrecaoDeBastidor(tirarOTropecoDesfeito(textoDe(r))))), vezes.map((v) => v.resposta), perguntaDaVez),
           vezes.map((v) => v.resposta),
         ),
-        semAvisoDaVez,
-        semAvisoDoProntoDaVez,
+        !!avisosDaResposta?.semAviso,
+        !!avisosDaResposta?.semAvisoDoPronto,
+        { ...avisosDaResposta, pediu: pediuUmAviso(perguntaDaVez) },
       ),
       vezes[vezes.length - 1],
     );
@@ -933,6 +944,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       chegaramNoMeio: chegaram.textos.length,
       retomada: !!opcoes.retomada,
       assunto,
+      avisos: avisosDaVez,
     };
     // A memória guarda o que o cliente VIU da IA (a frase que repetia o passo nunca saiu). Sem texto, "👆" — a mensagem do passo,
     // logo acima, foi a resposta (a vez sem resposta sumiria da memória, e com ela a fala do cliente) —, com os botões que foram nela.

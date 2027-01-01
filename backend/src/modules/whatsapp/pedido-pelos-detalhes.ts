@@ -1,7 +1,7 @@
 import { chaveTelefone } from '../../common/telefone-chave';
 import { paraCentavos } from '../../util/dinheiro';
 import { normalizar } from '../cardapio/robo-consultas';
-import { nomeConfere } from './pedido-pelo-numero-do-cliente';
+import { NAO_PROMETA_AVISO, nomeConfere } from './pedido-pelo-numero-do-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -160,7 +160,8 @@ const NAO_CONTE = 'Não diga se existe ou não um pedido com esses dados, nem fa
 /** O pedido achado pelos detalhes: a hora dele deixa o cliente conferir se é o seu, sem mostrar nada do pedido. */
 export const comoResponderPelosDetalhes = (ref: string, criadoEm: string): string =>
   `Um pedido feito por outro telefone bate com o que o cliente disse: o ${ref}${criadoEm ? `, de ${criadoEm}` : ''}. Diga o número, a hora em que foi feito e a situação, pelo statusTexto, e pergunte se é esse, sem acrescentar outra coisa. ` +
-  'Não mande link, itens, endereço, valores, nome, telefone nem o entregador desse pedido. Se ele disser que não é, ou quiser mudar ou cancelar, chame a equipe com o número do pedido e o que ele contou.';
+  `Não mande link, itens, endereço, valores, nome, telefone nem o entregador desse pedido. ${NAO_PROMETA_AVISO} ` +
+  'Se ele disser que não é, ou quiser mudar ou cancelar, chame a equipe com o número do pedido e o que ele contou.';
 
 /**
  * Nada achado: o que perguntar agora, numa mensagem só, e nunca o que ele já disse. Com o produto e o valor na mão (ou sem ele saber),

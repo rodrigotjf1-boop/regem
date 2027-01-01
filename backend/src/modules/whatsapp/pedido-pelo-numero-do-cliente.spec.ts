@@ -65,6 +65,7 @@ describe('como o atendente responde', () => {
     const t = comoResponderPeloNumero('outro_telefone', 'Nº 98');
     expect(t).toContain('O pedido Nº 98 foi feito por outro telefone');
     expect(t).toContain('Não mande link, itens, endereço, valores nem o entregador');
+    expect(t).toContain('Não prometa nem ofereça avisar'); // ERR-2175
     expect(t).toContain('é com a equipe');
   });
 

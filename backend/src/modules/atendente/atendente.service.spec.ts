@@ -809,6 +809,29 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     }
   });
 
+  // ERR-2175: a resposta seguinte, sem consulta nenhuma, usa o que a última consulta da conversa disse sobre os avisos.
+  it('a promessa de aviso: a do pedido do cardápio fica, a do pedido de outro telefone vira a verdade, também sem consulta nova', async () => {
+    const verdadeira = 'Pode deixar, Jô! Assim que ele sair para a entrega, te aviso por aqui.';
+    const pedido = (acompanhar: any) => (nome: string) =>
+      nome === 'pedidos_do_cliente' ? [{ displayId: '98', acompanhar: { linkAcompanhar: 'https://app.dmsregem.com/r/tok-98', ...acompanhar } }] : { de: nome };
+    const nosso = montar([usar('pedidos_do_cliente'), texto(verdadeira)], { dados: pedido({ avisaAqui: true, avisoDeChegada: { situacao: 'semAviso', minutosAntes: null } }) });
+    await nosso.servico.responder({ ...msg, texto: 'me avisa quando sair?' });
+    expect(nosso.respondidos[0].texto).toContain(verdadeira);
+    expect(nosso.guardados[0][3].avisos).toEqual({ semAviso: true, semAvisoDoPronto: false, avisaDaSaida: true, avisaNaVez: false, deOutroTelefone: false });
+
+    const achado = { numeroProcurado: '98', achadoPor: 'outro_telefone', achado: { displayId: '98', deOutroTelefone: true }, pedidosDesteTelefone: [], comoResponder: '…' };
+    const deOutro = montar([usar('pedidos_do_cliente'), texto('O pedido 98 está em produção.')], { dados: (nome) => (nome === 'pedidos_do_cliente' ? achado : { de: nome }) });
+    await deOutro.servico.responder({ ...msg, texto: 'cadê o pedido 98 da Ana?' });
+    const avisos = deOutro.guardados[0][3].avisos;
+    expect(avisos.deOutroTelefone).toBe(true);
+
+    const vezes = [{ pergunta: 'cadê o pedido 98 da Ana?', resposta: 'O pedido 98 está em produção.', consultas: ['pedidos_do_cliente'], hora: '20:00', em: new Date(), avisos }];
+    const depois = montar([texto('Claro, Ana! Quando ele sair, você recebe o aviso por aqui.')], { memoria: vezes });
+    await depois.servico.responder({ ...msg, texto: 'me avisa quando sair?' });
+    expect(depois.respondidos[0].texto).toBe('Ana, por aqui eu não consigo avisar sobre esse pedido: ele foi feito por outro telefone.');
+    expect(depois.guardados[0][3].avisos).toBeNull();
+  });
+
   it('C12 da 15ª rodada: a frase que desdiz o valor já dito, sem o certo no lugar, não chega ao cliente nem à memória', async () => {
     const ia =
       'Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Também corrijo o que eu disse antes: não consultei o valor, então não confirme aquele R$ 36,90 que mencionei. Quando quiser, é só me chamar.';
