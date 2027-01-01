@@ -12,7 +12,7 @@
 // O que reprova sempre, e não conta: as conferências que leem os próprios workflows (`bateria-do-github`, `politica-das-pecas`, `versao-do-node`).
 //
 // O relógio adianta DENTRO do passo dos testes e volta no fim dele: com ele adiantado além da validade de um certificado do GitHub, a máquina perde
-// contato e o job fica pendurado. Por isso o dia das telas (meia hora de passo) fica antes de 04/02/2027.
+// contato e o job fica pendurado. Por isso o dia das telas (meia hora de passo) vai no máximo a 30 dias à frente, e o script recusa mais que isso.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,6 +33,11 @@ const commit = opcao('commit', 'HEAD');
 const soVer = opcao('so-ver', null);
 const ehInstante = (t) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(t) && !Number.isNaN(Date.parse(t));
 if (!dias.length || !dias.every(ehInstante) || (diaDasTelas && !ehInstante(diaDasTelas))) recusa('Diga os dias no formato 2027-01-19T15:00:00Z: --dias <um>,<outro> [--telas <um>]');
+// As telas levam perto de meia hora com o relógio adiantado: passou da validade do certificado do GitHub, a máquina cai no meio e a parte sai vermelha
+// sem defeito nenhum (ERR-2181). Os testes do servidor são curtos e aguentam qualquer dia.
+const MAXIMO_DAS_TELAS_EM_DIAS = 30;
+if (diaDasTelas && Date.parse(diaDasTelas) - Date.now() > MAXIMO_DAS_TELAS_EM_DIAS * 86_400_000)
+  recusa(`As telas só até ${MAXIMO_DAS_TELAS_EM_DIAS} dias à frente: depois disso a máquina do GitHub perde o contato no meio do roteiro. Um dia mais longe vai só em --dias.`);
 if (!/^prova\/[a-z0-9-]+$/.test(ramo)) recusa('O ramo da prova começa com prova/, com letras minúsculas, números e traço.');
 
 const git = (args, extra = {}) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...extra }).toString();

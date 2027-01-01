@@ -127,7 +127,7 @@ export function PedirAoPresidente({ p, r, dois, oferta, aoMudar, aoFechar }: DaC
         <OQueVai p={p} r={r} dois={dois} servico={oferta.servico} chega={oferta.chega} />
         {oferta.centavos != null && <OPreco centavos={oferta.centavos} dois={dois} />}
       </Pares>
-      <Dica>Aparece para o presidente no Painel do Delivery. Ele ainda não recebe aviso no celular.</Dica>
+      <Dica>Aparece para o presidente no Painel do Delivery. Se o Mister estiver ligado no celular dele, o aviso chega lá também.</Dica>
     </Quadro>
   );
 }

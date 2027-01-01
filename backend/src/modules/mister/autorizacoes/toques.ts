@@ -2,6 +2,7 @@ import { diaBr } from '../../fiscal-conferencia/fiscal-conferencia.textos';
 import { RESPONDA_NA_TELA } from '../mister-avisos-notas-compra';
 import { ehDia } from '../../../common/regras-escala';
 import { ehAvisoDasAutorizacoes, PREFIXO_DAS_AUTORIZACOES } from './aviso';
+import { ONDE_FICAM_AS_CORRIDAS } from '../../entregador-de-fora/entregador.nomes';
 import { CATALOGO, ehTipo, ondeVale, type Tipo } from './catalogo';
 import { cadaDito, diaDito, estaViva, limiteDito, PORQUES, type Porque } from './contas';
 import { lojasDela, type Autorizacao } from './leitura';
@@ -100,7 +101,7 @@ export const ONDE_FICAM = 'Mister › Autorizações';
 export const ROTA_DAS_AUTORIZACOES = '/mister?parte=autorizacoes';
 export const ONDE_FICAM_AS_NOTAS = { rotulo: 'Estoque › Notas de compra', rota: '/operacao?aba=notas' } as const;
 
-const FIZ: Readonly<Record<Tipo, string>> = { religar: 'religuei', plano: 'pedi', impressao: 'reiniciei', teste: 'mandei', nota: 'perguntei', boleto: 'anotei' };
+const FIZ: Readonly<Record<Tipo, string>> = { religar: 'religuei', plano: 'pedi', impressao: 'reiniciei', teste: 'mandei', nota: 'perguntei', boleto: 'anotei', de_fora: 'chamei' };
 /** "X-Burger: religuei às 09:12, na Loja Norte. À venda nos dois aplicativos." É a linha da tela, na voz dele. */
 export function linhaDoUso(u: Pick<UsoNaTela, 'tipo' | 'oQue' | 'texto'>): string {
   const { fez } = CATALOGO[u.tipo];
@@ -152,6 +153,7 @@ export const TEXTOS_DO_TOQUE = {
     parou ? `Guardado. Era o segundo em 30 dias: parei de fazer isso sozinho, e só volto com o PIN ${presidente ? 'de quem autoriza' : 'do presidente'}.` : 'Guardado.',
   continuaAVenda: 'O produto continua à venda. Quer que eu pause de novo?',
   aContaContinua: 'A conta continua na lista: para tirar, use "Desfazer" na conversa do boleto.',
+  aCorridaContinua: `A corrida continua: para cancelar, use ${ONDE_FICAM_AS_CORRIDAS}.`,
   pausei: 'O produto está pausado de novo.',
   naoPausei: 'Não consegui pausar em todos os aplicativos. Confira em Delivery › Gestão do catálogo.',
   passouDaHora: 'Já passou um dia, e o produto pode ter mudado. Para pausar, use Delivery › Gestão do catálogo.',
@@ -174,6 +176,7 @@ export const pedeOPorque = (uso: Pick<UsoAVista, 'tipo' | 'naoEra' | 'situacao'>
 export function depoisDoNaoEra(uso: Pick<UsoAVista, 'id' | 'tipo' | 'naoEra' | 'dados'>, parou: boolean, presidente: boolean): { texto: string; botoes?: Botao[] } {
   const partes: string[] = [TEXTOS_DO_TOQUE.guardado(parou, presidente)];
   if (uso.tipo === 'boleto') partes.push(TEXTOS_DO_TOQUE.aContaContinua);
+  if (uso.tipo === 'de_fora') partes.push(TEXTOS_DO_TOQUE.aCorridaContinua);
   const daParaPausar = uso.tipo === 'religar' && !uso.naoEra && uso.dados?.aplicativos?.length;
   return daParaPausar ? { texto: [...partes, TEXTOS_DO_TOQUE.continuaAVenda].join(' '), botoes: [botaoDePausar(uso.id)] } : { texto: partes.join(' ') };
 }

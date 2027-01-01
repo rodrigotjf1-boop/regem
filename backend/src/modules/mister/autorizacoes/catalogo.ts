@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { entregadorDeForaLigado } from '../../../common/entregador-de-fora';
 import { diaBr, noDia } from '../../fiscal-conferencia/fiscal-conferencia.textos';
 
 // O CATÁLOGO DO QUE SE PODE AUTORIZAR (AG12, fase SQ1; `mockups/regem-mister-autorizacoes.html`) — FECHADO, no código.
@@ -9,9 +10,11 @@ import { diaBr, noDia } from '../../fiscal-conferencia/fiscal-conferencia.textos
 //
 // As frases são as que a pessoa assina com o PIN, e saem só daqui: a tela, a página do PIN e a conversa mostram o que este arquivo monta.
 
-export const TIPOS = ['religar', 'plano', 'impressao', 'teste', 'nota', 'boleto'] as const;
+export const TIPOS = ['religar', 'plano', 'impressao', 'teste', 'nota', 'boleto', 'de_fora'] as const;
 export type Tipo = (typeof TIPOS)[number];
 export const ehTipo = (v: unknown): v is Tipo => TIPOS.includes(v as Tipo);
+/** Os que existem nesta instalação: sem a chave do entregador de fora, ninguém ouve falar do dele. */
+export const tiposDaInstalacao = (): Tipo[] => TIPOS.filter((t) => t !== 'de_fora' || entregadorDeForaLigado());
 
 export type Por = 'dia' | 'mes';
 export const POR_DITO: Readonly<Record<Por, string>> = { dia: 'dia', mes: 'mês' };
@@ -26,7 +29,11 @@ export interface TipoDeAutorizacao {
   fica: string;
   por: Por;
   limites: readonly number[];
-  /** Até quanto cada um, em centavos. Só o que mexe com a lista de contas tem. */
+  /** O limite do período é em reais, pela soma do que cada vez custou, e não em vezes. */
+  limiteEmReais?: true;
+  /** Gasta dinheiro: só se oferece e se assina com o portão aberto (SQ-10; `portao.ts`). */
+  soDepoisDaProva?: true;
+  /** Até quanto cada um, em centavos. Só o que mexe com a lista de contas, ou gasta, tem. */
   valores?: readonly number[];
   /** O que vem escolhido em "Dar uma". */
   deInicio: { limite: number; valor?: number; dias: Dias };
@@ -40,10 +47,10 @@ export interface TipoDeAutorizacao {
   /** A ligação de que ela depende: caiu, ela para sozinha. */
   cai: string;
   /**
-   * A porta por onde a ação sai: o procedimento da proposta, o pedido do plano, ou a anotação do boleto que a pessoa fotografou. Nada de PIN,
-   * pagamento, publicação ou dado de alguém.
+   * A porta por onde a ação sai: o procedimento da proposta, o pedido do plano, ou a anotação do boleto que a pessoa fotografou. Nada de
+   * pagamento, publicação ou dado de alguém. Só uma gasta, e é a que tem `soDepoisDaProva`: o entregador de fora, com os dois tetos.
    */
-  porta: 'aplicativo_arrumar' | 'pedido_de_plano' | 'reiniciar_impressao' | 'imprimir_teste' | 'consultar_nota' | 'anotar_boleto';
+  porta: 'aplicativo_arrumar' | 'pedido_de_plano' | 'reiniciar_impressao' | 'imprimir_teste' | 'consultar_nota' | 'anotar_boleto' | 'fora_chamar';
   /**
    * A versão da porta. Mudou o que a ação faz? Suba o número: quem assinou a anterior deixa de valer e assina de novo (a frase dizia
    * outra coisa).
@@ -117,7 +124,20 @@ export const CATALOGO: Readonly<Record<Tipo, TipoDeAutorizacao>> = {
     confere: ['O valor e a data saem do código de barras.', 'O CNPJ é o do fornecedor do cadastro.', 'Esse boleto ainda não está na lista.'],
     cai: 'O fornecedor mudou de conta ou de CNPJ.', porta: 'anotar_boleto', versao: 1,
   },
+  // EF-3: gasta dinheiro. O preço e a hora são relidos no chamado, e o teto dos ajustes de cada loja continua valendo por cima da frase.
+  de_fora: {
+    nome: 'Chamar o entregador de fora',
+    quando: 'um pedido pronto não tiver entregador da casa que chegue na hora',
+    faz: 'chamar um entregador de fora para ele',
+    fica: 'O que o cliente paga na porta continua com os da casa. O teto de cada loja continua valendo. O serviço recebe só o endereço e o contato da entrega.',
+    por: 'dia', limites: [40, 60, 100], limiteEmReais: true, soDepoisDaProva: true, valores: [1_200, 1_500, 2_000], deInicio: { limite: 60, valor: 1_500, dias: 30 },
+    fez: 'Chamou', volta: 'Dá para cancelar. Depois do aceite, o serviço de entrega pode cobrar.', soPresidente: true, avisaAntes: false,
+    confere: ['O pedido está pronto, e ninguém da casa chega a tempo.', 'O entregador de fora chega dentro do prometido.', 'O preço é o de agora, e cabe no valor por pedido.'],
+    cai: 'O serviço de entrega foi desligado.', porta: 'fora_chamar', versao: 1,
+  },
 };
+/** O limite, na unidade dele: "5", ou "R$ 60,00". */
+export const oLimite = (tipo: Tipo, limite: number): string => (CATALOGO[tipo].limiteEmReais ? emReais(limite * 100) : String(limite));
 
 /** O que toda autorização confere por último, qualquer que seja o tipo. */
 export const CONFERE_O_LIMITE = 'O limite ainda não chegou.';
@@ -128,8 +148,8 @@ export const NUNCA: readonly string[] = [
   'Apagar, trocar senha ou permissão.', 'Assinar ou mandar ao governo.', 'Admitir, demitir ou punir.',
 ];
 /** As que mexem com dinheiro: só depois de `DIAS_DE_PROVA` dias sem nenhum erro nas primeiras (SQ-10). */
-export const AINDA_NAO: ReadonlyArray<{ nome: string; como: string }> = [
-  { nome: 'Chamar o entregador de fora', como: 'Com um limite em reais por dia' },
+export const AINDA_NAO: ReadonlyArray<{ nome: string; como: string; tipo?: Tipo }> = [
+  { nome: 'Chamar o entregador de fora', como: 'Com um limite em reais por dia', tipo: 'de_fora' },
   { nome: 'Mandar o prêmio de desculpas', como: 'Com um limite em reais por mês' },
 ];
 export const DIAS_DE_PROVA = 60;
@@ -172,7 +192,11 @@ export interface ParaAssinar {
 export function frase(a: Pick<ParaAssinar, 'tipo' | 'lojas' | 'limite' | 'valor' | 'ate'>): string {
   const t = CATALOGO[a.tipo];
   const cada = a.valor ? `, de até ${emReais(a.valor)} cada` : '';
-  return `Sempre que ${t.quando}, o Mister pode ${t.faz}. Até ${a.limite} por ${POR_DITO[t.por]}${cada}. Vale até ${diaBr(a.ate)}, ${ondeVale(a.lojas)}.`;
+  // O que gasta diz primeiro quanto pode ir em cada pedido, e que o dia é um só para as lojas da frase.
+  const ate = t.limiteEmReais
+    ? `Até ${emReais(a.valor ?? 0)} por pedido e ${oLimite(a.tipo, a.limite)} por ${POR_DITO[t.por]}${a.lojas.length > 1 ? ', somando as lojas' : ''}`
+    : `Até ${a.limite} por ${POR_DITO[t.por]}${cada}`;
+  return `Sempre que ${t.quando}, o Mister pode ${t.faz}. ${ate}. Vale até ${diaBr(a.ate)}, ${ondeVale(a.lojas)}.`;
 }
 
 /**

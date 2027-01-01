@@ -3,24 +3,27 @@ import { sql } from 'drizzle-orm';
 import { somarDias } from '../../../common/data';
 import { DRIZZLE, type DrizzleDB } from '../../../db/drizzle.module';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { ONDE_FICAM_AS_CORRIDAS } from '../../entregador-de-fora/entregador.nomes';
+import { corridasDoMes } from '../../entregador-de-fora/para-a-frase';
 import { diaBr } from '../../fiscal-conferencia/fiscal-conferencia.textos';
 import { ProdutoService } from '../../produto/produto.service';
 import type { PinDaPagina } from '../mister-aprovacao';
 import { MisterFerramentasService, type EscopoDoMister } from '../mister-ferramentas.service';
 import { CAMPOS_DOS_AJUSTES, DE_FABRICA, gravarAjustes, lerAjustes, lerPedidoDeAjustes, type AjustesDasAutorizacoes } from './ajustes';
-import { CATALOGO, ehDias, ehTipo, frase, marcaDaFrase, ondeVale, quandoAcabaDito, type Dias, type Tipo } from './catalogo';
+import { CATALOGO, ehDias, ehTipo, frase, marcaDaFrase, ondeVale, quandoAcabaDito, tiposDaInstalacao, type Dias, type Tipo } from './catalogo';
 import {
   conflito, exigirLigado, hojeNa, lerCorpo, lerTexto, lerVersao, linhas, listaPg, lojasDaEmpresa, naAuditoria, naoAchei, naoEncontrada, naVezDasAutorizacoes, proibido, recusa, semOsDados, UUID,
   type Executor, type Loja, type Quem,
 } from './comum';
 import { comoAntes, valoresDosBoletos } from './boleto';
-import { caiPelosUsos, DEU_LUGAR, estaViva, lojasSemEla, PORQUES, previaDoBoleto, previaDoLimite, type PreviaDoLimite } from './contas';
+import { caiPelosUsos, DEU_LUGAR, estaViva, lojasSemEla, PORQUES, previaDoBoleto, previaDoDeFora, previaDoLimite, type PreviaDoLimite } from './contas';
 import { encerrar } from './encerrar';
 import { planosPorPedir } from './fatos';
 import { porDiaNoHistorico } from './historico';
 import { lerAutorizacoes, lerUsos, lojasDela, type Autorizacao } from './leitura';
 import { lojasLigadas, PRECISA } from './ligacao';
 import { AutorizacoesPinService } from './pin.service';
+import { lerPortao, portaoFechado } from './portao';
 import { lerAssinaturaConfirmada } from './proposta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -45,7 +48,7 @@ interface Pedido {
   autorizacaoId: string | null;
   versao: number | null;
   limite: number | null;
-  /** Até quanto cada um, em centavos. Só no boleto. */
+  /** Até quanto cada um, em centavos. Só nos que têm valor. */
   valor: number | null;
   dias: number | null;
 }
@@ -137,6 +140,7 @@ export class AutorizacoesService {
   }
   /** O que aconteceria com esse limite, pelo que aconteceu nos últimos 30 dias. */
   private async previaDe(tenantId: string, m: Montada, agora: Date): Promise<PreviaDoLimite> {
+    if (m.tipo === 'de_fora') return previaDoDeFora(await corridasDoMes(this.db, tenantId, m.lojas, agora), m.limite, m.valor!);
     if (m.valor !== null) return previaDoBoleto(await valoresDosBoletos(this.db, tenantId, m.lojas, agora), m.limite, m.valor);
     return previaDoLimite(m.tipo, await porDiaNoHistorico(m.tipo, this.db, tenantId, m.lojas, agora), m.limite);
   }
@@ -157,6 +161,11 @@ export class AutorizacoesService {
     if (!t.limites.includes(limite)) throw recusa('Escolha um dos limites da tela.', 'LIMITE_INVALIDO');
     if (t.valores ? !t.valores.includes(valor ?? 0) : p.valor !== null) throw recusa('Escolha até quanto cada um.', 'VALOR_INVALIDO');
     if (!ehDias(dias)) throw recusa('Uma autorização vale por 30, 60 ou 90 dias.', 'DIAS_INVALIDOS');
+    // A que gasta só começa, ou volta, com o portão aberto. A que já vale continua: dá para renovar e para mudar o limite.
+    if (t.soDepoisDaProva && (p.acao === 'nova' || p.acao === 'voltar')) {
+      const portao = await lerPortao(ex, e.tenantId, agora);
+      if (!portao.aberto) throw conflito(portaoFechado(portao), 'FALTA_A_PROVA');
+    }
 
     const vivas = (await lerAutorizacoes(ex, e.tenantId, todas, agora, { tipo, semFim: true })).filter((a) => estaViva(a.situacao) && a.id !== antiga?.id);
     const livres = lojasSemEla(tipo, lojas.map((l) => l.id), vivas.map((a) => ({ tipo, lojas: lojasDela(a).map((l) => l.id) })));
@@ -164,7 +173,7 @@ export class AutorizacoesService {
     if (jaVale.length) throw conflito(`"${t.nome}" já vale ${ondeVale(jaVale)}.`, 'JA_VALE');
     const ligadas = await lojasLigadas(tipo, ex, e.tenantId, lojas);
     // A que já valia segue enquanto uma das lojas tiver a ligação; a nova só se dá onde ela existe.
-    if (antiga ? !ligadas.length : ligadas.length < lojas.length) throw conflito(`Não dá para autorizar isto agora. ${tipo === 'boleto' ? PRECISA.boleto : t.cai}`, 'SEM_LIGACAO');
+    if (antiga ? !ligadas.length : ligadas.length < lojas.length) throw conflito(`Não dá para autorizar isto agora. ${tipo === 'boleto' || tipo === 'de_fora' ? PRECISA[tipo] : t.cai}`, 'SEM_LIGACAO');
 
     const de = hojeNa(lojas[0], agora);
     const ate = somarDias(de, dias);
@@ -328,6 +337,7 @@ export class AutorizacoesService {
       ...(pausou.length ? ['O produto está pausado de novo.'] : []),
       ...(naoPausou.length ? ['Não consegui pausar em todos os aplicativos. Confira em Delivery › Gestão do catálogo.'] : []),
       ...(uso.tipo === 'boleto' ? ['A conta continua na lista: para tirar, use "Desfazer" na conversa do boleto.'] : []),
+      ...(uso.tipo === 'de_fora' ? [`A corrida continua: para cancelar, use ${ONDE_FICAM_AS_CORRIDAS}.`] : []),
       ...(r.caiu ? ['Era o segundo em 30 dias: esta autorização parou, e só volta com o PIN.'] : []),
     ];
     return { parou: r.caiu, pausou, naoPausou, texto: partes.join(' ') };
@@ -553,9 +563,9 @@ function lerPedido(c: Record<string, any>): Pedido {
     return { ...base, tipo: null, lojas: null, autorizacaoId: c.autorizacaoId, versao: lerVersao(c.versao) };
   }
   if (c.autorizacaoId !== undefined || c.versao !== undefined) throw recusa('Pedido inválido.', 'PEDIDO_INVALIDO');
-  if (!ehTipo(c.tipo)) throw recusa('Isto não se autoriza.', 'TIPO_INVALIDO');
+  if (!ehTipo(c.tipo) || !tiposDaInstalacao().includes(c.tipo)) throw recusa('Isto não se autoriza.', 'TIPO_INVALIDO');
   if (!Array.isArray(c.lojas) || !c.lojas.length || c.lojas.length > 500 || c.lojas.some((l) => typeof l !== 'string' || !UUID.test(l))) throw recusa('Escolha onde ela vale.', 'ESCOLHA_A_LOJA');
-  if (base.limite === null) throw recusa('Escolha até quantas vezes.', 'LIMITE_INVALIDO');
+  if (base.limite === null) throw recusa(CATALOGO[c.tipo].limiteEmReais ? 'Escolha até quanto por dia.' : 'Escolha até quantas vezes.', 'LIMITE_INVALIDO');
   if (base.dias === null) throw recusa('Escolha por quantos dias.', 'DIAS_INVALIDOS');
   return { ...base, tipo: c.tipo, lojas: [...new Set(c.lojas as string[])], autorizacaoId: null, versao: null };
 }

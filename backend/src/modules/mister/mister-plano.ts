@@ -13,6 +13,7 @@ import { ehAcaoDoPacote, TEXTOS_DO_PACOTE_NO_MISTER } from './mister-acoes-pacot
 import { ehAcaoDaRetirada, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { ehDeCampanhaOuVaga, TEXTOS_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
 import { ehAcaoDoSalao, TEXTOS_DO_SALAO_NO_MISTER } from './mister-acoes-salao';
+import { ehAcaoDaPeca, TEXTOS_DAS_PECAS } from './pecas/pecas';
 import { ehAcaoDosAplicativos, TEXTOS_DOS_APLICATIVOS_NO_MISTER } from './mister-acoes-aplicativos';
 import { ehAcaoDaReputacao, TEXTOS_DA_REPUTACAO_NO_MISTER } from './mister-acoes-reputacao';
 import { botoesDaProposta } from './mister-procedimentos';
@@ -105,6 +106,8 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehDeCampanhaOuVaga(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DE_CAMPANHA_E_VAGA.noPlano}` };
     // Regras do salão e treino da equipe (ST5): a aula vai inteira na mensagem, e a reclamação do vizinho é da hora.
     if (ehAcaoDoSalao(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DO_SALAO_NO_MISTER.noPlano}` };
+    // As peças da pasta `pecas`: cada mensagem mostra a lista, a foto ou o preço daquela hora, e a pessoa confere antes do toque.
+    if (ehAcaoDaPeca(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DAS_PECAS.noPlano(passo.acao)}` };
     // As lojas nos aplicativos (AP5): cada uma espera a confirmação do aplicativo, ou é de um pedido cancelado só.
     if (ehAcaoDosAplicativos(passo.acao)) return { erro: `Passo ${i + 1}: ${TEXTOS_DOS_APLICATIVOS_NO_MISTER.noPlano}` };
     // As avaliações e a desculpa (RC5): o texto vai a um cliente ou fica público, e cada um se lê sozinho.

@@ -82,6 +82,7 @@ import {
   type TurnoSemGenteDoAviso,
 } from './mister-avisos.regras';
 import { ehAvisoObrigatorio } from './mister-travas';
+import { avisoDaPeca, TIPOS_DAS_PECAS } from './pecas/pecas';
 import { REGRAS_DO_VIGIA } from '../vigia/vigia.regras';
 import { diasParaVencer } from '../fiscal/certificado';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
@@ -118,9 +119,6 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'autorizacao_pedido',
       'autorizacao_oferta',
       'autorizacao_recado',
-      // A IA do dono ligada ao Regem, VI3 (31/12): só ao presidente, e nenhum dos dois é obrigatório; a tela só os mostra com `IA_DO_DONO`.
-      'ia_ligada_parou',
-      'ia_ligada_vencendo',
       'boleto_vencendo',
       'ponto_esquecido',
       'ponto_do_mes',
@@ -249,6 +247,22 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'salao_som',
       'salao_curso',
       'aula_esperando',
+      // As conversas da AG13 (01/01/2027): nenhum é obrigatório; a tela só os mostra com a chave da peça. Quanto preparar, QP4: `QUANTO_PREPARAR`.
+      'preparo_lista',
+      'preparo_vai_acabar',
+      'preparo_semana',
+      // A câmera e a foto, OL4: `PADRAO_POR_FOTO`; o do caixa, só ao presidente, com `CAIXA_CONFERIDO`.
+      'foto_certa',
+      'foto_outra',
+      'foto_semana',
+      'caixa_fora_do_comum',
+      // A IA do dono ligada ao Regem, VI3 e VI4: só ao presidente, e nenhum dos dois é obrigatório; a tela só os mostra com `IA_DO_DONO`.
+      'ia_ligada_parou',
+      'ia_ligada_vencendo',
+      // O entregador de fora, EF4 (01/01): os dois primeiros só ao presidente, a corrida também ao gerente. Nenhum é obrigatório; a tela só os mostra com `ENTREGADOR_DE_FORA`.
+      'pedido_sem_quem_leve',
+      'pediram_de_fora',
+      'corrida_de_fora',
       // Campanhas com teto, CV1 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAMPANHAS_COM_TETO`.
       'campanhas_teto',
       // CV5 (31/12): a campanha pronta que espera por ele, e a verba do anúncio que acaba antes. Só ao presidente, e nenhum é obrigatório.
@@ -282,6 +296,14 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
     for (const t of ['caso_decisao', 'caso_sem_dono'] as const) {
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Na loja', padrao: { ligado: false, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
       expect(ehAvisoObrigatorio(t)).toBe(false);
+    }
+    // AG13: cada aviso das peças sai ligado e comum, para quem a peça diz, e a tela só aceita esses destinos.
+    for (const t of TIPOS_DAS_PECAS) {
+      const a = avisoDaPeca(t);
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
+        grupo: a.grupo, titulo: a.titulo, padrao: { ligado: true, destinos: a.deFabrica, escalaMin: null, escalaPara: [], parametro: a.parametro?.deFabrica ?? null }, jaFunciona: true,
+      });
+      expect([t, destinosAceitos(t), ehAvisoObrigatorio(t)]).toEqual([t, [...a.aceita], false]);
     }
     // CF-3 e CF-15: a cobrança e o crédito são do presidente; o resto, também do gerente que manda na loja dele. LP-14: o custo do prato, só dele.
     for (const t of TIPOS_DAS_COMPRAS)
@@ -423,6 +445,14 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
     });
     // O parâmetro só existe no pedido parado.
     expect(regraQueVale('caixa_24h', { ligado: true, destinos: ['gerente'], parametro: 30 }).parametro).toBeNull();
+    // OL4: a partir de quantas fotos diferentes o aviso sai. O número que a peça não conhece vale o de fábrica, e não se grava.
+    const daFoto = (parametro: number | null) => ({ tipo: 'foto_certa', ligado: true, destinos: ['gerente'], escalaMin: null, escalaPara: [], parametro });
+    expect([1, 3, 2, null].map((n) => regraQueVale('foto_certa', daFoto(n) as never).parametro)).toEqual([1, 3, 3, 3]);
+    expect(conferirRegras({ regras: [daFoto(1)] })).toEqual([{ tipo: 'foto_certa', regra: { ligado: true, destinos: ['gerente'], escalaMin: null, escalaPara: [], parametro: 1 } }]);
+    for (const torto of [2, null]) expect(conferirRegras({ regras: [daFoto(torto)] })).toEqual({ erro: 'O aviso da foto diferente sai na primeira ou na terceira foto.' });
+    // O do caixa não tem outro destino: nem a gerência, nem a tela da loja.
+    for (const destino of ['gerente', 'tela', 'atendimento'])
+      expect(conferirRegras({ regras: [{ tipo: 'caixa_fora_do_comum', ligado: true, destinos: ['presidente', destino], escalaMin: null, escalaPara: [] }] })).toHaveProperty('erro');
     expect(regraQueVale('pedido_parado', { ligado: true, destinos: ['kds'], parametro: 30 }).parametro).toBe(30);
   });
   it('todas as regras do vigia que viram aviso existem no vigia', () => {

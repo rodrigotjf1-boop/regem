@@ -1,28 +1,33 @@
 import { dataNoFuso, FUSO_OPERACAO, hojeISO, somarDias } from '../../common/data';
 import { diaCurto } from '../../common/horario-da-data';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
-import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { MisterAvisosConfigService } from '../mister/mister-avisos-config.service';
 import { MisterAvisosService } from '../mister/mister-avisos.service';
+import { MisterPecasAvisosService } from '../mister/pecas/mister-pecas-avisos.service';
+import { pecaPodeIrA } from '../mister/pecas/pecas';
+import { prazoDaPeca, semRespostaDaPeca } from '../mister/pecas/pecas-avisos';
 import type { Bancada, CasaDeTeste } from '../mister/quadro/bancada.teste-spec';
 import { abrirAChave, casaComPin, clienteDaIa, PIN, type ClienteDaIa, type PortaDeTeste } from './a-porta.teste-spec';
-import { iasPodeIrA, prazoDasIas, semRespostaDasIas } from './aviso';
-import { situacoesDasIas } from './aviso.leitura';
+import { AVISOS_DA_IA_LIGADA } from './ia.nomes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// OS DOIS AVISOS DO MISTER: a IA que parou sozinha e a que vence em 7 dias. Só ao presidente, uma vez, de dia, e calados quando ele resolve.
+// OS DOIS AVISOS DO MISTER: a IA que parou sozinha e a que vence em 7 dias. Só ao presidente, uma vez, de dia, e calados quando ele resolve. Nenhuma destas
+// empresas tem alguém no WhatsApp do Mister: os dois nascem assim mesmo, e a pessoa os vê em Mister › Para você. A conversa está em
+// `mister/pecas/ia-no-mister-pg.teste-spec.ts`.
 
 export function provaDosAvisos(bancada: () => Bancada, porta: () => PortaDeTeste): void {
   describe('os avisos do Mister', () => {
     let b: Bancada, c: ClienteDaIa, fechar: () => void;
     const hoje = hojeISO();
     const as = (hora: string): Date => instanteDoRelogio(`${dataNoFuso(new Date())}T${hora}`, FUSO_OPERACAO)!;
-    const ler = (casa: CasaDeTeste, hora = '11:00') => situacoesDasIas(b.app.get<DrizzleDB>(DRIZZLE, { strict: false }), [casa.tenantId], as(hora));
+    const ler = async (casa: CasaDeTeste, hora = '11:00') =>
+      (await b.peca(MisterPecasAvisosService).situacoes(async (empresas) => new Set(empresas), [casa.tenantId], as(hora))).filter((s) => (AVISOS_DA_IA_LIGADA as readonly string[]).includes(s.tipo));
     const avisos = async (casa: CasaDeTeste): Promise<string[]> =>
       (await b.q(`select tipo, situacao from mister_aviso where tenant_id = $1 and tipo like 'ia_ligada%' order by aberto_em, tipo`, [casa.tenantId])).map((a) => `${a.tipo} ${a.situacao}`);
     const parar = (id: string, em: Date, por: 'limite' | 'codigo' = 'limite') =>
       b.q(`update ia_dono_ligacao set parou_em = $2, parou_por = $3, parou_com = $4, parou_limite = $5, versao = versao + 1 where id = $1`, [id, em, por, por === 'limite' ? 61 : null, por === 'limite' ? 60 : null]);
+    const osBotoes = (s: any): string[] => s.dados.botoes.map((x: any) => `${x.titulo}: ${x.faz?.acao ?? x.rota ?? 'só responde'}`);
     beforeAll(() => {
       fechar = abrirAChave();
       b = bancada();
@@ -38,8 +43,9 @@ export function provaDosAvisos(bancada: () => Bancada, porta: () => PortaDeTeste
       expect(await ler(casa, '04:00')).toEqual([]);
       const [s, ...mais] = await ler(casa);
       expect(mais).toEqual([]);
-      expect(s).toMatchObject({ tenantId: casa.tenantId, unidadeId: null, tipo: 'ia_ligada_parou', titulo: `Parei a ligação do Claude de ${primeiro}`, dados: { soPresidente: true, semResolvido: true } });
-      expect(s.detalhe).toBe(`Parei em ${diaCurto(hoje)}, às 03:12: 61 consultas em uma hora, e o limite é 60. Ela só leu: nada mudou na loja.\n\nSe foi alguém da loja, religue com o seu PIN. Se ninguém reconhece, desligue. É em Configurações › Aplicativos conectados.`);
+      expect(s).toMatchObject({ tenantId: casa.tenantId, unidadeId: null, tipo: 'ia_ligada_parou', titulo: `Parei a ligação do Claude de ${primeiro}`, dados: { semResolvido: true, semResposta: 'ela continua parada, sem ler nada' } });
+      expect(s.detalhe).toBe(`Parei em ${diaCurto(hoje)}, às 03:12: 61 consultas em uma hora, e o limite é 60. Ela só leu: nada mudou na loja.\n\nFoi você, ou alguém da loja? Ela está em Configurações › Aplicativos conectados.`);
+      expect(osBotoes(s)).toEqual(['Reconheço: /integracoes?parte=ia', 'Não reconheço: ia_desligar', 'Ver o que ela leu: /integracoes?parte=lidas']);
 
       const daVolta = b.peca(MisterAvisosService);
       await daVolta.volta([casa.tenantId], as('11:00'));
@@ -56,8 +62,8 @@ export function provaDosAvisos(bancada: () => Bancada, porta: () => PortaDeTeste
       const casa = await casaComPin(b, 1), u = casa.presidente, l = await c.ligar(u, { ia: 'chatgpt' });
       await parar(l.id, new Date(`${somarDias(hoje, -1)}T22:05:00-03:00`), 'codigo');
       const [s] = await ler(casa);
-      expect([s.titulo.startsWith('Parei a ligação do ChatGPT de '), s.detalhe.split('\n')[0]]).toEqual([true, `Parei em ${diaCurto(somarDias(hoje, -1))}, às 22:05: um código de entrada dela apareceu duas vezes, e isso pode ser outra pessoa. Ela só leu: nada mudou na loja.`]);
-      // Nenhum segredo da ligação vai no aviso.
+      expect([s.titulo.startsWith('Parei a ligação do ChatGPT de '), s.detalhe!.split('\n')[0]]).toEqual([true, `Parei em ${diaCurto(somarDias(hoje, -1))}, às 22:05: um código de entrada dela apareceu duas vezes, e isso pode ser outra pessoa. Ela só leu: nada mudou na loja.`]);
+      // Nenhum segredo da ligação vai no aviso, nem no que os botões guardam.
       expect(JSON.stringify(s).includes(new URL(l.endereco).pathname.split('/').at(-1) as string)).toBe(false);
       await parar(l.id, new Date(`${somarDias(hoje, -8)}T10:00:00-03:00`), 'codigo');
       expect(await ler(casa)).toEqual([]);
@@ -75,10 +81,12 @@ export function provaDosAvisos(bancada: () => Bancada, porta: () => PortaDeTeste
       expect(await ler(casa)).toEqual([]);
       await c.noPrazo(l.id, -83, 7);
       expect(await ler(casa, '04:00')).toEqual([]);
-      const ate = somarDias(hoje, 7), [s] = await ler(casa);
-      expect(s).toMatchObject({ unidadeId: loja.id, tipo: 'ia_ligada_vencendo', titulo: `A ligação do Claude de Marina vale só até ${diaCurto(ate)}`, dados: { ate } });
-      expect(s.detalhe).toMatch(/^Ela vê os pedidos e o estoque (na|em) .+\. Depois desse dia, não lê mais nada\.\n\nPara renovar, só com o seu PIN, em Configurações › Aplicativos conectados\.$/);
+      const ate = somarDias(hoje, 7), nova = somarDias(ate, 90), [s] = await ler(casa);
+      expect(s).toMatchObject({ unidadeId: loja.id, tipo: 'ia_ligada_vencendo', titulo: `A ligação do Claude de Marina vale só até ${diaCurto(ate)}`, dados: { prazo: ate } });
+      expect(s.detalhe).toMatch(/^Ela vê os pedidos e o estoque (na|em) .+\. Depois desse dia, não lê mais nada\.\n\nRenovo por mais 90 dias\? Só com o seu PIN, por aqui ou em Configurações › Aplicativos conectados\.$/);
       expect(s.detalhe).toContain(loja.nome);
+      expect(osBotoes(s)).toEqual(['Renovar: ia_renovar', 'Deixar vencer: só responde']);
+      expect((s.dados as any).botoes[0].faz.pronto).toMatchObject({ titulo: 'Renovar a ligação do Claude de Marina', ditado: { ligacaoId: l.id, versao: 1, ate: nova } });
       const daVolta = b.peca(MisterAvisosService);
       for (const hora of ['11:00', '11:01']) await daVolta.volta([casa.tenantId], as(hora));
       expect(await avisos(casa)).toEqual(['ia_ligada_vencendo aberto']);
@@ -115,12 +123,27 @@ export function provaDosAvisos(bancada: () => Bancada, porta: () => PortaDeTeste
       expect(await avisos(casa)).toEqual(['ia_ligada_parou resolvido']);
     });
 
+    it('desligado em "Avisos e relatórios", o aviso não nasce, e o aberto fecha; o outro segue', async () => {
+      const casa = await casaComPin(b, 1), l = await c.ligar(casa.presidente), daVolta = b.peca(MisterAvisosService);
+      await parar(l.id, new Date(`${hoje}T03:12:00-03:00`));
+      const ligado = (sim: boolean) =>
+        b.q(`insert into mister_aviso_regra (tenant_id, tipo, ligado, destinos) values ($1, 'ia_ligada_parou', $2, '{presidente}') on conflict (tenant_id, tipo) do update set ligado = excluded.ligado`, [casa.tenantId, sim]);
+      await ligado(false);
+      await daVolta.volta([casa.tenantId], as('11:00'));
+      expect(await avisos(casa)).toEqual([]);
+      await ligado(true);
+      await daVolta.volta([casa.tenantId], as('11:01'));
+      expect(await avisos(casa)).toEqual(['ia_ligada_parou aberto']);
+      await ligado(false);
+      await daVolta.volta([casa.tenantId], as('11:02'));
+      expect(await avisos(casa)).toEqual(['ia_ligada_parou resolvido']);
+    });
+
     it('só o presidente recebe, e o "Para você" diz o que acontece sem resposta', () => {
-      const parou = { tipo: 'ia_ligada_parou' }, vence = { tipo: 'ia_ligada_vencendo', dados: { ate: '2027-08-22' } };
-      for (const a of [parou, vence]) expect(['presidente', 'gerente', 'supervisao', 'execucao', null].map((n) => iasPodeIrA(a, n))).toEqual([true, false, false, false, false]);
-      expect(iasPodeIrA({ tipo: 'impressora' }, 'gerente')).toBe(true);
-      expect([prazoDasIas(parou), prazoDasIas(vence), prazoDasIas({ tipo: 'boleto_vencendo', dados: { ate: '2027-08-22' } })]).toEqual([null, '2027-08-22', null]);
-      expect([semRespostaDasIas(parou), semRespostaDasIas(vence), semRespostaDasIas({ tipo: 'impressora' })]).toEqual(['ela continua parada, sem ler nada', 'a ligação vence, e ela não lê mais nada', null]);
+      for (const tipo of AVISOS_DA_IA_LIGADA) expect(['presidente', 'gerente', 'supervisao', 'execucao'].map((nivel) => pecaPodeIrA({ tipo }, { nivel, permissoes: null }))).toEqual([true, false, false, false]);
+      const [parou, vence] = [{ tipo: 'ia_ligada_parou', dados: { semResposta: 'ela continua parada, sem ler nada' } }, { tipo: 'ia_ligada_vencendo', dados: { prazo: '2027-08-22', semResposta: 'a ligação vence, e ela não lê mais nada' } }];
+      expect([prazoDaPeca(parou), prazoDaPeca(vence)]).toEqual([null, '2027-08-22']);
+      expect([semRespostaDaPeca(parou), semRespostaDaPeca(vence)]).toEqual(['ela continua parada, sem ler nada', 'a ligação vence, e ela não lê mais nada']);
     });
   });
 }

@@ -244,6 +244,7 @@ descrever('as respostas que o roteiro das fotos usa (Postgres)', () => {
     const mudar = (o: object): Promise<any> => tela.porta.mudarAjustes(quem.presidente, { versao: 0, ...o }) as any;
     guardar('ajustes · salvos', await mudar({ quandoAcabando: 'parar' }));
     guardar('recusa · os ajustes mudaram', await recusa(() => mudar({ pedirOutra: false })));
+    guardar('ajustes · só no resumo', await mudar({ avisarGerente: 'semana', versao: 1 }));
   });
 
   it('a foto repetida, na porta das tarefas: o que a tela da tarefa recebe', async () => {

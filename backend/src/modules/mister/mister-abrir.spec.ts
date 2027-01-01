@@ -3,6 +3,7 @@ import { join } from 'path';
 import { FERRAMENTAS, ferramentasDaConversa, filtrarSaida, linksNoMister } from './mister-agente.regras';
 import { LINKS_PARA_ABRIR_MAX, TELA_DAS_NOTICIAS, linhasParaAbrir, montarLinks, pedidoDoLink } from './mister-abrir';
 import { CASOS_DA_AVALIACAO, executarNaAvaliacao } from './mister-avaliacao-casos';
+import { mexerNasChaves } from './pecas/chaves.teste-spec';
 import type { BoletimDoRamo, NoticiaDoBoletim } from '../pulso/pulso.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -189,6 +190,8 @@ describe('o link para abrir no Regem — nasce desligado', () => {
       if (antesDasCampanhas[i] === undefined) delete process.env[chave];
       else process.env[chave] = antesDasCampanhas[i];
   });
+  let devolverAsPecas = () => {};
+  afterEach(() => devolverAsPecas());
   const antesDoCaixa = [process.env.CONTRATOS_DA_LOJA, process.env.CAIXA_90_DIAS] as const;
   afterEach(() => {
     for (const [i, chave] of (['CONTRATOS_DA_LOJA', 'CAIXA_90_DIAS'] as const).entries())
@@ -283,6 +286,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.AGENDA_OBRIGACOES = '1';
     process.env.COMPRAS_PRONTAS = '1';
     process.env.SEGURANCA_DOS_ALIMENTOS = '1';
+    devolverAsPecas = mexerNasChaves('1');
     process.env.CONTRATOS_DA_LOJA = '1';
     process.env.CAIXA_90_DIAS = '1';
     process.env.CAMPANHAS_COM_TETO = '1';

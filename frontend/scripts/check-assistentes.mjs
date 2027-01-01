@@ -136,7 +136,11 @@ try {
   assert.deepEqual([c.aLojaNoGoogle({ google: [{ unidadeId: 'u1' }] }, { unidadeId: null })?.unidadeId, c.aLojaNoGoogle(doGoogle('presidente'), { unidadeId: null })], ['u1', null], 'a loja do item');
 
   // ── V65: cada item abre a tela em que ele se preenche, e ela existe ──
-  const lugares = [['horario', 'horarios'], ['feriado', 'horarios'], ['telefone', 'loja'], ['endereco', 'loja'], ['descricao', 'cardapio'], ['alergenos', 'cardapio']].map(([item, muda]) => c.ondeSePreenche({ item, muda }));
+  const ITENS = [['horario', 'horarios'], ['feriado', 'horarios'], ['telefone', 'loja'], ['endereco', 'loja'], ['descricao', 'cardapio'], ['alergenos', 'cardapio']].map(([item, muda]) => ({ item, muda }));
+  const lugares = ITENS.map(c.ondeSePreenche);
+  // O Mister diz o mesmo caminho que a tela abre.
+  const { caminhoDoItem } = await doServidor.abrir(naPorta('vitrine.contas.ts'), { '../../common/data': 'export const somarDias = (d) => d;' });
+  assert.deepEqual(ITENS.map(caminhoDoItem), lugares.map((l) => l.caminho), 'o caminho dito pelo Mister');
   for (const { rota } of lugares) assert.ok(existsSync(join(front, 'app', ...rota.split('?')[0].split('/').filter(Boolean), 'page.tsx')), `a página ${rota}`);
   // E a tela de destino lê o que o endereço manda.
   const produtos = ler(join(front, 'app', 'produtos', 'page.tsx'));
@@ -165,7 +169,7 @@ try {
   for (const [metodo, l] of [['previa', ['unidadeId', 'item']], ['corrigir', ['chave', 'unidadeId', 'item', 'marca', 'pin']], ['deixar', ['unidadeId', 'item', 'deixar', 'marca']]]) assert.deepEqual(lidos(metodo, 'google/google-da-vitrine.service.ts'), l, `os campos de ${metodo}`);
 
   const todas = [lib, cliente, chegada, ...telas];
-  const doModulo = ['assistentes-de-ia.service.ts', 'fatos-da-vitrine.ts', 'vitrine.contas.ts', 'chegada.regras.ts', 'google/google-da-vitrine.service.ts', 'google/o-que-o-google-mostra.ts'].map(naPorta);
+  const doModulo = ['assistentes-de-ia.service.ts', 'fatos-da-vitrine.ts', 'vitrine.contas.ts', 'vitrine-na-conversa.ts', 'chegada.regras.ts', 'google/google-da-vitrine.service.ts', 'google/o-que-o-google-mostra.ts', 'google/google-na-conversa.ts'].map(naPorta);
   const recusas = conferirAsRecusas(todas, doModulo.map(ler).join('\n'));
   conferirOsTextos(todas);
   const caminhos = conferirOsCaminhos([...todas, ...doModulo]);

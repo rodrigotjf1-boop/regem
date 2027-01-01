@@ -1,7 +1,7 @@
 import { diaCurto } from '../../../common/horario-da-data';
 import { somarDias } from '../../../common/data';
 import { mesEscrito, noDia, plural } from '../../fiscal-conferencia/fiscal-conferencia.textos';
-import { CATALOGO, emReais, Por, Tipo } from './catalogo';
+import { CATALOGO, emReais, oLimite, Por, Tipo } from './catalogo';
 
 // AS CONTAS DAS AUTORIZAÇÕES (AG12, fase SQ1): a situação, o limite, quando acaba e o que faz cair. Funções puras, sem relógio próprio:
 // quem chama diz que dia é hoje na loja. A tela, a rotina e a conversa usam as mesmas (V74), e a spec as confere com o protótipo.
@@ -34,6 +34,8 @@ export interface UsoParaContar {
   situacao: SituacaoDoUso;
   /** Alguém disse "não era para fazer". */
   naoEra: boolean;
+  /** O que ele custou, nos que têm o limite em reais. Zero: não foi cobrado. */
+  centavos?: number;
 }
 
 /** O que ocupa lugar no limite: tudo o que saiu ou ainda pode sair. O que não saiu devolve o lugar. */
@@ -45,6 +47,16 @@ const noPeriodo = (d: string, por: Por, hoje: string): boolean => (por === 'mes'
 /** Quantas vezes já usou no dia (ou no mês), pela conta do limite. */
 export const quantosUsou = (usos: readonly UsoParaContar[], por: Por, hoje: string): number =>
   usos.filter((u) => ocupa(u.situacao) && noPeriodo(u.dia, por, hoje)).length;
+/** Quanto do limite já foi: as vezes ou, no que gasta, os centavos. Quem compara com o limite passa por aqui. */
+export const gastoDe = (tipo: Tipo, usos: readonly UsoParaContar[], hoje: string): number => {
+  const { por, limiteEmReais } = CATALOGO[tipo];
+  return limiteEmReais ? usos.filter((u) => ocupa(u.situacao) && noPeriodo(u.dia, por, hoje)).reduce((t, u) => t + (u.centavos ?? 0), 0) : quantosUsou(usos, por, hoje);
+};
+/** O limite na mesma unidade de `gastoDe`. */
+export const tetoDe = (tipo: Tipo, limite: number): number => (CATALOGO[tipo].limiteEmReais ? limite * 100 : limite);
+/** Mais este cabe? No que gasta, o preço dele tem de caber no valor de cada um e no que sobra do dia. */
+export const cabeNoLimite = (tipo: Tipo, a: { limite: number; valorCentavos: number | null }, usos: readonly UsoParaContar[], hoje: string, centavos: number): boolean =>
+  CATALOGO[tipo].limiteEmReais ? centavos <= (a.valorCentavos ?? 0) && gastoDe(tipo, usos, hoje) + centavos <= tetoDe(tipo, a.limite) : gastoDe(tipo, usos, hoje) < tetoDe(tipo, a.limite);
 export const noMes = (usos: readonly UsoParaContar[], hoje: string): number => quantosUsou(usos, 'mes', hoje);
 export const noDiaDe = (usos: readonly UsoParaContar[], d: string): number => usos.filter((u) => ocupa(u.situacao) && u.dia === d).length;
 
@@ -123,18 +135,22 @@ export const diaDito = (dia: string, hoje: string): string => {
   const n = diasEntre(hoje, dia);
   return n === 0 ? 'hoje' : n === -1 ? 'ontem' : n === 1 ? 'amanhã' : noDia(dia, hoje);
 };
-export const limiteDito = (tipo: Tipo, limite: number): string => `Até ${limite} por ${CATALOGO[tipo].por === 'mes' ? 'mês' : 'dia'}`;
+export const limiteDito = (tipo: Tipo, limite: number): string => `Até ${oLimite(tipo, limite)} por ${CATALOGO[tipo].por === 'mes' ? 'mês' : 'dia'}`;
 
 /** "De até R$ 2.000,00 cada", ao lado do limite. */
 export const cadaDito = (valor: number | null): string | null => (valor ? `De até ${emReais(valor)} cada` : null);
 
-/** "1 de 5". Com o limite baixado depois, "3, de até 2": o que já saiu continua escrito. */
-export const gastoDito = (n: number, limite: number): string => (n > limite ? `${n}, de até ${limite}` : `${n} de ${limite}`);
+/** "1 de 5", "R$ 18,40 de R$ 60,00". Com o limite baixado depois, "3, de até 2": o que já saiu continua escrito. */
+export function gastoDito(tipo: Tipo, usos: readonly UsoParaContar[], limite: number, hoje: string): string {
+  const [n, teto] = [gastoDe(tipo, usos, hoje), tetoDe(tipo, limite)];
+  const dito = CATALOGO[tipo].limiteEmReais ? emReais : String;
+  return n > teto ? `${dito(n)}, de até ${dito(teto)}` : `${dito(n)} de ${dito(teto)}`;
+}
 
 /** "1 de 5 hoje", "0 de 1 este mês"; a que não vale mais, "5 vezes em maio". */
 export function quantasDito(tipo: Tipo, limite: number, usos: readonly UsoParaContar[], s: Situacao, hoje: string): string {
   const { por } = CATALOGO[tipo];
-  if (estaViva(s)) return `${gastoDito(quantosUsou(usos, por, hoje), limite)} ${por === 'mes' ? 'este mês' : 'hoje'}`;
+  if (estaViva(s)) return `${gastoDito(tipo, usos, limite, hoje)} ${por === 'mes' ? 'este mês' : 'hoje'}`;
   const n = noMes(usos, hoje);
   return `${n ? vezes(n) : 'Nenhuma'} em ${mesEscrito(hoje)}`;
 }
@@ -185,6 +201,27 @@ export function previaDoBoleto(valores: readonly number[], limite: number, valor
   const viriam = valores.length - Math.min(limite, valores.filter((v) => v <= valor).length);
   const texto = valores.length ? `Nos últimos 30 dias, você mandou ${plural(valores.length, 'boleto', 'boletos')}. ${ficaPara(viriam, 'nenhum')}` : 'Nos últimos 30 dias, você não mandou nenhum boleto.';
   return { vezes: valores.length, maisCheio: 0, viriam, texto };
+}
+
+/**
+ * O mesmo, no entregador de fora: as que passam do valor por pedido, e as que chegam com o dia já gasto, ainda viram pergunta. `corridas`: as dos
+ * últimos 30 dias, na ordem em que foram chamadas.
+ */
+export function previaDoDeFora(corridas: ReadonlyArray<{ dia: string; centavos: number }>, limite: number, valor: number): PreviaDoLimite {
+  if (!corridas.length) return { vezes: 0, maisCheio: 0, viriam: 0, texto: 'Nos últimos 30 dias, nenhum entregador de fora foi chamado.' };
+  const noDia = new Map<string, number>(), pelaFrase = new Map<string, number>();
+  let viriam = 0;
+  for (const c of corridas) {
+    noDia.set(c.dia, (noDia.get(c.dia) ?? 0) + c.centavos);
+    const com = (pelaFrase.get(c.dia) ?? 0) + c.centavos;
+    if (c.centavos > valor || com > limite * 100) viriam++;
+    else pelaFrase.set(c.dia, com);
+  }
+  const maisCheio = Math.max(...noDia.values());
+  return {
+    vezes: corridas.length, maisCheio, viriam,
+    texto: `Nos últimos 30 dias, ${corridas.length === 1 ? 'foi 1 corrida' : `foram ${corridas.length} corridas`} de fora. No dia mais caro, ${emReais(maisCheio)}. ${ficaPara(viriam, 'nenhuma')}`,
+  };
 }
 
 // ── o boleto de quem já usava (SQ-3) ──

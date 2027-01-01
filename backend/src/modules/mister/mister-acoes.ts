@@ -40,6 +40,7 @@ import { ACOES_DO_SALAO, conferirSalao, DEFINICOES_DO_SALAO, ehAcaoDoSalao, siga
 import { ACOES_DO_PACOTE, conferirPacote, DEFINICOES_DO_PACOTE, ehAcaoDoPacote, sigaDoPacote, type ParametrosDoPacote } from './mister-acoes-pacote';
 import { ACOES_DOS_APLICATIVOS, conferirAplicativos, DEFINICOES_DOS_APLICATIVOS, ehAcaoDosAplicativos, sigaDosAplicativos, type ParametrosDosAplicativos } from './mister-acoes-aplicativos';
 import { ACOES_DA_REPUTACAO, conferirReputacao, DEFINICOES_DA_REPUTACAO, ehAcaoDaReputacao, sigaDaReputacao, type ParametrosDaReputacao } from './mister-acoes-reputacao';
+import { acaoReservada, ACOES_DAS_PECAS, conferirPeca, DEFINICOES_DAS_PECAS, ehAcaoDaPeca, sigaDaPeca, type ParametrosDaPeca } from './pecas/pecas';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -148,6 +149,8 @@ export const ACOES_DO_MISTER = [
   ...ACOES_DA_RETIRADA,
   // Regras do salão e treino da equipe (ST5): quem conta na porta, o som, a pergunta a um colega e a aula, pelos serviços das telas. Conta, dinheiro e escala, não.
   ...ACOES_DO_SALAO,
+  // As peças da pasta `pecas` (a lista de todas em `pecas.ts`), cada uma pelo serviço da tela dela.
+  ...ACOES_DAS_PECAS,
   // A loja certa em todos os aplicativos (AP5): arrumar com um toque, acertar preço e foto com o PIN e anotar a contestação que a pessoa fez.
   ...ACOES_DOS_APLICATIVOS,
   // Campanhas com teto e vagas em ordem (CV5): a campanha escrita vira proposta, o convite para a entrevista e o texto de uma vaga. Mandar uma campanha não
@@ -170,7 +173,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'fora_de_venda' | 'manutencao' | 'pacote_contador' | 'aplicativos' | 'candidatos' | 'salao' | 'reputacao';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo' | 'dados_da_loja' | 'prazos' | 'saude_trabalho' | 'fiscalizacao' | 'fora_de_venda' | 'manutencao' | 'pacote_contador' | 'aplicativos' | 'candidatos' | 'salao' | 'reputacao' | 'pecas';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -279,6 +282,7 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   ...DEFINICOES_DO_PACOTE,
   ...DEFINICOES_DA_RETIRADA,
   ...DEFINICOES_DO_SALAO,
+  ...DEFINICOES_DAS_PECAS,
   ...DEFINICOES_DOS_APLICATIVOS,
   ...DEFINICOES_DE_CAMPANHA_E_VAGA,
   ...DEFINICOES_DA_REPUTACAO,
@@ -320,6 +324,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? TEXTOS_DE_CAMPANHA_E_VAGA.siga(acao)
     : ehAcaoDoSalao(acao)
     ? sigaDoSalao(acao)
+    : ehAcaoDaPeca(acao)
+    ? sigaDaPeca(acao)
     : ehAcaoDosAplicativos(acao)
     ? sigaDosAplicativos(acao)
     : ehAcaoDaReputacao(acao)
@@ -848,6 +854,7 @@ export type ParametrosDaAcao =
   | ParametrosDaRetirada
   | ParametrosDeCampanhaOuVaga
   | ParametrosDoSalao
+  | ParametrosDaPeca
   | ParametrosDosAplicativos
   | ParametrosDaReputacao;
 
@@ -858,7 +865,7 @@ const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')
  * parâmetros limpos e o "o que vou fazer" da pergunta, ou o erro em português (volta à IA, que pergunta à pessoa).
  */
 export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: Date = new Date()): { parametros: ParametrosDaAcao; resumo: string } | { erro: string } {
-  if (!ehAcaoDoMister(acao)) return { erro: `Essa ação não existe. As ações são: ${ACOES_DO_MISTER.join(', ')}.` };
+  if (!ehAcaoDoMister(acao)) return { erro: `Essa ação não existe. As ações são: ${ACOES_DO_MISTER.filter((a) => !acaoReservada(a)).join(', ')}.` };
   if (ehCadastro(acao)) return conferirCadastro(acao, en);
   if (ehDaLoja(acao)) return conferirAcaoDaLoja(acao, en, dataNoFuso(agora));
   if (acao === 'classificar_banco') return conferirClassificacao(en, dataNoFuso(agora));
@@ -884,6 +891,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDaRetirada(acao)) return conferirRetirada();
   if (ehDeCampanhaOuVaga(acao)) return conferirCampanhaOuVaga(acao);
   if (ehAcaoDoSalao(acao)) return conferirSalao(acao);
+  if (ehAcaoDaPeca(acao)) return conferirPeca(acao);
   if (ehAcaoDosAplicativos(acao)) return conferirAplicativos(acao, en);
   if (ehAcaoDaReputacao(acao)) return conferirReputacao(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);

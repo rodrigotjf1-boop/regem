@@ -4,7 +4,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { handleApiError } from '@/lib/api';
 import { apiPreparo } from '@/lib/api-quanto-preparar';
-import { ajustesNaTela, corpoDosAjustes, emQueUnidade, FOLGA_DE_CADA, FOLGAS_EM_TUDO, HORAS_DA_LISTA, MINIMO, noCampo, quantidadeEscrita, type AjustesLidos } from '@/lib/quanto-preparar';
+import {
+  ajustesNaTela, corpoDosAjustes, emQueUnidade, FOLGA_DE_CADA, FOLGAS_EM_TUDO, HORAS_DA_LISTA, MINIMO, noCampo, O_QUE_RECEBE, PRESIDENTE_RECEBE, quantidadeEscrita, type AjustesLidos,
+} from '@/lib/quanto-preparar';
 import { toast } from '@/lib/toast';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
@@ -17,7 +19,8 @@ import { fixo } from '@/components/vencimentos/vista-dos-ajustes';
 import { CampoQueSalva, Dica } from './pecas';
 
 // OS AJUSTES DO QUANTO PREPARAR (só do presidente; o gerente lê que são dele): o que entra na conta e o que ninguém muda. Só o que mudou vai à
-// porta (V16). O tamanho do pacote de cada insumo congelado se salva sozinho: é ele que põe o insumo em "Tirar do freezer".
+// porta (V16). O tamanho do pacote de cada insumo congelado se salva sozinho: é ele que põe o insumo em "Tirar do freezer". "Quem recebe" é a
+// mesma escolha de Mister › Avisos e relatórios, dita do jeito desta tela.
 
 const ID = 'preparo-ajustes';
 
@@ -34,6 +37,14 @@ const gruposDe = (congelados: AjustesLidos['congelados'], aoGravar: () => void):
       { id: 'freezer', rotulo: 'Mostrar o que tirar do freezer', ajuda: 'O que o preparo de amanhã usa, em pacotes fechados.', tipo: 'chave' },
     ],
     depois: <OsPacotes congelados={congelados} aoGravar={aoGravar} />,
+  },
+  {
+    titulo: 'Quem recebe',
+    nota: 'Pelo WhatsApp, na conversa com o Mister. Aviso por aviso, você escolhe em Mister › Avisos e relatórios.',
+    itens: [
+      { id: 'gerenteRecebe', rotulo: 'O gerente de cada loja', ajuda: 'A lista e o aviso de que um item vai acabar.', palavras: 'whatsapp mister aviso', tipo: 'chave' },
+      { id: 'presidenteRecebe', rotulo: 'Você', palavras: 'presidente whatsapp mister resumo', tipo: 'selecao', opcoes: PRESIDENTE_RECEBE.map((v) => ({ v, rotulo: O_QUE_RECEBE[v] })) },
+    ],
   },
   {
     titulo: 'O que não muda',

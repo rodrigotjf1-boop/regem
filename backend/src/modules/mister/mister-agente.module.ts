@@ -137,6 +137,8 @@ import { Caixa90DiasModule } from '../caixa-90-dias/caixa-90-dias.module';
 import { ContratosDaLojaModule } from '../contratos-da-loja/contratos-da-loja.module';
 import { TreinoEquipeModule } from '../treino-equipe/treino-equipe.module';
 import { MisterSalaoService } from './mister-salao.service';
+import { MisterPecasService } from './pecas/mister-pecas.service';
+import { MisterPecasAvisosService } from './pecas/mister-pecas-avisos.service';
 import { ManutencaoModule } from '../manutencao/manutencao.module';
 import { ComprasProntasModule } from '../compras-prontas/compras-prontas.module';
 import { LucroDoPratoModule } from '../lucro-do-prato/lucro-do-prato.module';
@@ -345,6 +347,9 @@ import { MisterModule } from './mister.module';
     MisterCampanhasVagasToquesService,
     // Regras do salão e treino da equipe, fase ST5: as consultas, a lista da noite com o "enviar" digitado, a aula e o que se anota. As áreas são achadas na hora.
     MisterSalaoService,
+    // As peças da pasta `pecas` (QP4, OL4, VI4 e EF4): a consulta, o que se faz com um toque ou com o PIN, e os avisos. As áreas são achadas na hora.
+    MisterPecasService,
+    MisterPecasAvisosService,
     // E o toque nos avisos dela: a pergunta da queda de luz e a visita da distribuidora.
     MisterManutencaoAvisosService,
     // Pacote do contador, fase P5: a consulta e as ações, os botões dos avisos e os avisos. O módulo dele é só da nuvem e é achado na hora.

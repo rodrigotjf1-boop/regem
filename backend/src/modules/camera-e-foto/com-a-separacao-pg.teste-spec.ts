@@ -9,6 +9,8 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { AsFotos, NAO, NAO_DEU, PONTOS, SIM } from './as-fotos.teste-spec';
 import { AGORA, BancoDaFoto, HOJE, impressao, onde, SO_O_RELOGIO, type QuemMexe } from './banco-da-foto.teste-spec';
+import { CameraParaAvisarService } from './camera-para-avisar.service';
+import { CameraPeloMisterService } from './camera-pelo-mister.service';
 import { naLoja, OCaixa, RELATORIO } from './o-caixa.teste-spec';
 import { FAROL_DO_TESTE, umaCamera } from './o-farol.teste-spec';
 
@@ -223,6 +225,59 @@ export function provaDaCameraEFoto(url: () => string): void {
     it.each([['as fotos', asFotos], ['o caixa', oCaixa]])('%s: a mesma história dá as mesmas respostas', async (_, historia) => {
       const deSempre = await historia('sempre');
       expect(semIds(await historia('separada'))).toEqual(semIds(deSempre));
+    });
+
+    /** A conversa usa os serviços das duas telas, como a porta de cada uma os recebe. */
+    function peloMister(banco: BancoDaNuvemDaFoto) {
+      const [fotos, caixa] = [new AsFotos(banco), new OCaixa(banco)];
+      fotos.ligar();
+      fotos.limpar();
+      caixa.limpar();
+      const [daFoto, doCaixa] = [fotos.porta as any, caixa.porta as any];
+      return { fotos, caixa, peca: new CameraPeloMisterService(banco.db, fotos.relogio, daFoto.fotos, daFoto.certas, doCaixa.caixa) };
+    }
+
+    it('pelo Mister, depois das duas histórias: o que se lê, se propõe, se faz e se avisa também é o mesmo', async () => {
+      const conversa = async (qual: 'sempre' | 'separada') => {
+        const banco = bancos[qual];
+        const { presidente, gerente, cozinheira } = quem[qual];
+        const { fotos, caixa, peca } = peloMister(banco);
+        // Mais uma foto que não deu para ver (já com a certa nova), e mais um turno que foge do comum: é o que se avisa.
+        fotos.passam(30);
+        await fotos.feita(BURGER, HOJE, { em: '2027-07-12T13:20:00Z', por: cozinheira.colaboradorId });
+        fotos.graph.respostas = [{ temGente: false, pontos: [NAO_DEU, NAO_DEU] }];
+        expect(await fotos.volta()).toMatchObject({ lidas: 1 });
+        caixa.noCaixa = cozinheira.colaboradorId;
+        await banco.q(`update produto set codigo = codigo || '-antes' where tenant_id = $1`, [banco.T]);
+        const turno = await caixa.turno(banco.centro, await caixa.terminal(banco.centro, 'Caixa 3'), SABADO);
+        await caixa.historia(turno, [1, 1, 1, 1]);
+        for (const hora of ['22:04', '22:11', '22:19', '22:46']) await caixa.semMotivo(turno, hora);
+        expect(await caixa.volta()).toMatchObject({ novos: 1 });
+
+        const le = (u: typeof gerente, assuntoDaConferencia: string) => banco.pedido(() => peca.consultar(u, onde(u), { assuntoDaConferencia }, { valores: true }));
+        const propoe = async (u: typeof gerente, acao: string, naConferencia: Record<string, unknown>) => {
+          const pronto: any = await banco.pedido(() => peca.preparar(u, onde(u), acao, { naConferencia }, { valores: true }));
+          expect(pronto).not.toHaveProperty('erro');
+          return { pronto, feito: await banco.pedido(() => peca.fazer(u, acao, pronto, `${banco.T}:${acao}`)) };
+        };
+        // A leitura dos avisos olha todas as empresas: vai pela conexão de sempre, e cada aviso fica com a empresa dele.
+        const avisos = (await new CameraParaAvisarService(banco.db, fotos.relogio).ler([banco.T], AGORA))!.empresas;
+        expect(avisos.flatMap((e) => e.avisos.map((a) => a.tipo)).sort()).toEqual(['caixa_fora_do_comum', 'foto_outra']);
+        return {
+          avisos,
+          lidos: [await le(presidente, 'fotos'), await le(gerente, 'fotos'), await le(presidente, 'caixa'), await le(presidente, 'ligar'), await le(gerente, 'caixa')],
+          outra: await propoe(gerente, 'foto_outra_pedir', { qualFoto: 'burger' }),
+          certa: await propoe(gerente, 'foto_certa_mandar', { qualFoto: 'burger', quando: 'agora' }),
+          caixa: await propoe(presidente, 'caixa_explicar', { caixa: 'Caixa 3', horas: ['22:04'], motivo: 'desistiu' }),
+          depois: [await le(gerente, 'fotos'), await le(presidente, 'caixa')],
+          semNome: (await banco.pedido(() => peca.turnosSemNome(presidente))).length,
+        };
+      };
+      const deSempre = await conversa('sempre');
+      expect(semIds(await conversa('separada'))).toEqual(semIds(deSempre));
+      expect([deSempre.semNome, deSempre.outra.feito.feito, deSempre.certa.feito.feito, deSempre.caixa.feito.feito]).toEqual([2, true, true, true]);
+      // No banco de cá, quem é de lá não lê nem um turno.
+      expect(await bancos.separada.pedido(() => peloMister(bancos.separada).peca.turnosSemNome(quem.sempre.presidente))).toEqual([]);
     });
 
     it('o pedido foi mesmo pelo banco da empresa, que não mostra nem deixa mudar linha de outra', async () => {

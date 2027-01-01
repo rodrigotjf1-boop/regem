@@ -1,3 +1,5 @@
+import { areasDasAcoes, areasDosAvisos } from './pecas/pecas';
+
 // AS ÁREAS DA LOJA (o quadro das 17 áreas do plano do ecossistema de agentes; protótipo `regem-mister-para-voce.html`). Servem
 // para dizer de que assunto é cada cartão da tela "Para você", para "Tudo de Estoque" no "não me mande isso", para o quadro (pasta
 // quadro) e para o que cada pessoa disse que quer (pasta perfil).
@@ -52,8 +54,6 @@ const DO_AVISO: Record<string, Area> = {
   autorizacao_pedido: 'Tecnologia e dados',
   autorizacao_oferta: 'Tecnologia e dados',
   autorizacao_recado: 'Tecnologia e dados',
-  ia_ligada_parou: 'Tecnologia e dados',
-  ia_ligada_vencendo: 'Tecnologia e dados',
   boleto_vencendo: 'Financeiro',
   ponto_esquecido: 'Pessoas',
   ponto_do_mes: 'Pessoas',
@@ -154,6 +154,8 @@ const DO_AVISO: Record<string, Area> = {
   salao_som: 'Salão e direitos do cliente',
   salao_curso: 'Pessoas',
   aula_esperando: 'Pessoas',
+  // As peças da pasta `pecas`: cada uma diz a área dela.
+  ...areasDosAvisos(),
   campanhas_teto: 'Marketing',
   campanha_proposta: 'Marketing',
   anuncio_verba: 'Marketing',
@@ -234,6 +236,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   salao_som_baixou: 'Salão e direitos do cliente',
   salao_perguntar: 'Salão e direitos do cliente',
   aula_mandar: 'Pessoas',
+  ...areasDasAcoes(),
   caixa_olhada: 'Contabilidade',
   guardar_lista_do_bc: 'Contabilidade',
   guardar_certidao: 'Contabilidade',

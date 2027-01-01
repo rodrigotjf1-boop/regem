@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
 import { sql } from 'drizzle-orm';
+import { aindaPrecisaDoDeFora, type DoPedidoDeFora } from '../../entregador-de-fora/para-a-frase';
 import type { ModuloService } from '../../modulo/modulo.service';
 import { pessoaVale } from '../mister-vinculo.service';
 import { CATALOGO, type Tipo } from './catalogo';
 import { hojeNa, linhas, listaPg, lojasDaEmpresa, turnosAbertos, type Executor, type Loja } from './comum';
-import { aindaVale, caiPelosUsos, esperaResposta, estaViva, quantosUsou } from './contas';
+import { aindaVale, cabeNoLimite, caiPelosUsos, esperaResposta, estaViva } from './contas';
 import { fatosDe, type Fato } from './fatos';
 import { lerAutorizacoes, lerUsos, lojasDela, type Autorizacao } from './leitura';
 import { lojasLigadas } from './ligacao';
@@ -75,7 +76,9 @@ export type NaoReservou = { nao: Impede | 'fato' | 'perguntado' | 'espera' | 'us
  * Guarda o lugar de UM fato no limite, e grava a proposta já autorizada pela frase. Roda dentro da vez da empresa
  * (`naVezDasAutorizacoes`): dois fatos disputando a última vez do dia passam um de cada vez, e o segundo lê o primeiro.
  */
-export async function reservar(tx: any, modulos: Pick<ModuloService, 'ativo'>, tenantId: string, autorizacaoId: string, visto: Pick<Fato, 'chave' | 'unidadeId'>, agora: Date | null): Promise<Reserva | NaoReservou> {
+export async function reservar(
+  tx: any, modulos: Pick<ModuloService, 'ativo'>, tenantId: string, autorizacaoId: string, visto: Pick<Fato, 'chave' | 'unidadeId'> & Partial<Fato>, agora: Date | null,
+): Promise<Reserva | NaoReservou> {
   const quando = agora ?? new Date();
   const todas = await lojasDaEmpresa(tx, tenantId);
   const loja = todas.find((l) => l.id === visto.unidadeId);
@@ -83,7 +86,7 @@ export async function reservar(tx: any, modulos: Pick<ModuloService, 'ativo'>, t
   const impede = await oQueImpede(tx, modulos, tenantId, a, loja, quando);
   if (impede) return { nao: impede };
 
-  const f = (await fatosDe(a.tipo, tx, tenantId, [loja!], agora)).find((x) => x.chave === visto.chave);
+  const f = a.tipo === 'de_fora' ? await oDeFora(tx, tenantId, loja!, visto, quando) : (await fatosDe(a.tipo, tx, tenantId, [loja!], agora)).find((x) => x.chave === visto.chave);
   if (!f) return { nao: 'fato' };
   if (await jaPerguntado(tx, tenantId, a, f)) return { nao: 'perguntado' };
 
@@ -92,7 +95,7 @@ export async function reservar(tx: any, modulos: Pick<ModuloService, 'ativo'>, t
   if (usos.some((u) => u.fato === f.chave)) return { nao: 'usado' };
   if (esperaResposta(usos)) return { nao: 'espera' };
   if (caiPelosUsos(usos.filter((u) => u.autorizacaoId === a.id), hoje)) return { nao: 'usos' };
-  if (quantosUsou(usos, CATALOGO[a.tipo].por, hoje) >= a.limite) return { nao: 'limite' };
+  if (!cabeNoLimite(a.tipo, a, usos, hoje, Number(f.dados.centavos ?? 0))) return { nao: 'limite' };
 
   const usoId = randomUUID();
   const [novo] = linhas(
@@ -108,7 +111,7 @@ export async function reservar(tx: any, modulos: Pick<ModuloService, 'ativo'>, t
   const [p] = linhas(
     await tx.execute(sql`
       insert into mister_proposta (tenant_id, unidade_id, aviso_id, procedimento, parametros, nivel, situacao, autorizada_por, respondida_em, vence_em)
-      values (${tenantId}::uuid, ${f.unidadeId}::uuid, ${usoId}::uuid, ${porta}, ${JSON.stringify({ ...parametrosDe(a.tipo, f), colaboradorId: a.assinadaPor, autorizacaoId: a.id, usoId })}::jsonb,
+      values (${tenantId}::uuid, ${f.unidadeId}::uuid, ${usoId}::uuid, ${porta}, ${JSON.stringify({ ...parametrosDe(a.tipo, f, usoId), colaboradorId: a.assinadaPor, autorizacaoId: a.id, usoId })}::jsonb,
               'botao', 'autorizada', ${a.assinadaPor}::uuid, clock_timestamp(), clock_timestamp() + make_interval(mins => ${RESERVA_MAX_MIN}::int))
       returning id::text as id`),
   );
@@ -116,8 +119,12 @@ export async function reservar(tx: any, modulos: Pick<ModuloService, 'ativo'>, t
   return { ...base, propostaId: p.id };
 }
 
-/** Os mesmos parâmetros da proposta que a pessoa aprovaria com um toque. */
-function parametrosDe(tipo: Tipo, f: Fato): Record<string, unknown> {
+/** O fato do entregador de fora chega lido, com o preço que o serviço de entrega deu: aqui nada vai à rede. Confere-se que ele continua de pé. */
+const oDeFora = async (tx: Executor, tenantId: string, loja: Loja, visto: Partial<Fato>, agora: Date): Promise<Fato | null> =>
+  visto.dados && (await aindaPrecisaDoDeFora(tx, tenantId, loja, visto.dados as unknown as DoPedidoDeFora, agora)) ? (visto as Fato) : null;
+
+/** Os mesmos parâmetros da proposta que a pessoa aprovaria. */
+function parametrosDe(tipo: Tipo, f: Fato, usoId: string): Record<string, unknown> {
   const d = f.dados;
   switch (tipo) {
     case 'religar':
@@ -130,6 +137,13 @@ function parametrosDe(tipo: Tipo, f: Fato): Record<string, unknown> {
     case 'impressao':
     case 'teste':
       return { servidorId: d.servidorId, impressoraId: d.impressoraId, incidenteId: d.incidenteId };
+    case 'de_fora': {
+      const { pedidoId, precoId, servico, centavos, numero, quemPediu: q } = d as unknown as DoPedidoDeFora;
+      return {
+        acao: 'fora_chamar', titulo: `Chamar um entregador de fora para o pedido ${numero}`, linhas: [], lojaId: f.unidadeId, nivel: 'presidente', ditado: { pedidoId, precoId, servico, centavos, numero, pelaFrase: usoId },
+        ...(q ? { pedidaPor: q.id, pedidaPorNome: q.nome, resumoDoPedido: q.oQue } : {}),
+      };
+    }
     case 'plano':
     case 'boleto':
       return {};
@@ -138,11 +152,13 @@ function parametrosDe(tipo: Tipo, f: Fato): Record<string, unknown> {
 
 /**
  * O Mister já perguntou isto a alguém, e a pergunta espera resposta, está sendo feita, ou ouviu "não": é da pessoa. Na impressora, também o
- * que ela já mandou fazer neste mesmo episódio.
+ * que ela já mandou fazer neste mesmo episódio. No entregador de fora, a pergunta é pelo pedido, venha do aviso ou da conversa.
  */
 async function jaPerguntado(tx: Executor, tenantId: string, a: Autorizacao, f: Fato): Promise<boolean> {
   if (!f.aviso) return false;
-  const daMesma = f.aviso.ids
+  const daMesma = a.tipo === 'de_fora'
+    ? sql`p.procedimento = 'fora_chamar' and p.criada_em > now() - interval '1 day' and p.parametros -> 'ditado' ->> 'pedidoId' = ${f.dados.pedidoId}`
+    : f.aviso.ids
     ? sql`p.procedimento = 'aplicativo_arrumar' and p.criada_em > now() - interval '1 day' and (p.parametros -> 'ditado' -> 'ids') ?| ${listaPg(f.aviso.ids)}::text[]`
     : sql`exists (select 1 from mister_aviso v where v.id = p.aviso_id and v.tenant_id = p.tenant_id and v.tipo = ${f.aviso.tipo} and v.chave = ${f.aviso.chave} and v.situacao = 'aberto')`;
   const [r] = linhas(

@@ -6,6 +6,8 @@ import { AjustesDasFotosService } from './ajustes-das-fotos.service';
 import { CaixaController } from './caixa.controller';
 import { CaixaRotina } from './caixa.rotina';
 import { CaixaService } from './caixa.service';
+import { CameraParaAvisarService } from './camera-para-avisar.service';
+import { CameraPeloMisterService } from './camera-pelo-mister.service';
 import { CamerasDoFarolController } from './cameras-do-farol.controller';
 import { CamerasDoFarolService } from './cameras-do-farol.service';
 import { CasosDoCaixaService } from './casos-do-caixa.service';
@@ -21,15 +23,15 @@ import { RecadosDaFotoService } from './recados-da-foto.service';
 import { RecortesRotina } from './recortes.rotina';
 import { RecortesService } from './recortes.service';
 
-// Conferir pela foto e pelo caixa, fases OL1 e OL2 (protótipo `mockups/regem-camera-e-foto.html`; mig 654), e o recorte do balcão com as câmeras pelo
-// Farol, fase OL3 (mig 667). Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`. O que roda também na loja é a foto repetida, na porta das
-// tarefas (`marcas-da-tarefa.ts`).
+// Conferir pela foto e pelo caixa, fases OL1 e OL2 (protótipo `mockups/regem-camera-e-foto.html`; mig 654), o recorte do balcão com as câmeras pelo
+// Farol, fase OL3 (mig 667), e as conversas e os avisos do Mister (OL4). Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`. O que roda
+// também na loja é a foto repetida, na porta das tarefas (`marcas-da-tarefa.ts`).
 @Module({
   imports: [KdsModule, GraphModule, MidiaModule],
   controllers: [FotosController, CaixaController, CamerasDoFarolController],
   providers: [
     RelogioDaPeca, AjustesDasFotosService, FotosService, RecadosDaFotoService, FotoCertaService, LerFotosService, FotosRotina, LigarOCaixaService, CaixaService, CasosDoCaixaService, CaixaRotina,
-    FarolRecorteCliente, RecortesService, RecortesRotina, CamerasDoFarolService,
+    FarolRecorteCliente, RecortesService, RecortesRotina, CamerasDoFarolService, CameraPeloMisterService, CameraParaAvisarService,
   ],
 })
 export class CameraEFotoModule {}

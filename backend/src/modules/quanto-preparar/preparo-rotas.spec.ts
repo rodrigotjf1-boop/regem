@@ -62,7 +62,9 @@ describe('as rotas do quanto preparar', () => {
     const tabelas = new Set<string>();
     for (const [, t] of CODIGO) for (const m of t.matchAll(/\b(?:insert into|delete from|update)\s+([a-z_0-9]+)\s*(?:(?:as\s+)?\w+\s+)?(?:\(|set\b|where\b)/gi)) tabelas.add(m[1]);
     expect([...tabelas].sort()).toEqual(['preparo_ajuste', 'preparo_dia', 'preparo_item', 'preparo_loja', 'preparo_previsao']);
-    expect(quemTem(/this\.ordens\.\w+\(/)).toEqual(['preparo-ordens.service.ts', 'preparo.controller.ts']);
+    // A regra dos avisos é a única de fora: "Quem recebe", nos ajustes, é a mesma escolha de Mister › Avisos e relatórios.
+    expect(quemTem(/gravarAsRegras/)).toEqual(['quem-recebe-o-preparo.ts']);
+    expect(quemTem(/this\.ordens\.\w+\(/)).toEqual(['preparo-ordens.service.ts', 'preparo-pelo-mister.service.ts', 'preparo.controller.ts']);
   });
 
   it('não chama IA, não manda mensagem e não busca nada na rede; e quem abre a ordem nunca é a rotina', () => {

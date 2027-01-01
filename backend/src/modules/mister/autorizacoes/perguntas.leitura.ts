@@ -13,6 +13,7 @@ import { pessoaVale } from '../mister-vinculo.service';
 import { lerAjustes, type AjustesDasAutorizacoes } from './ajustes';
 import { type TipoDasAutorizacoes } from './aviso';
 import { comoAntes } from './boleto';
+import { CHAMAM_SEMPRE_DE_FORA } from '../../entregador-de-fora/para-a-frase';
 import { CATALOGO, type Tipo } from './catalogo';
 import { hojeNa, horaNa, linhas, listaPg, lojasDaEmpresa, semOsDados, semTabela, type Loja } from './comum';
 import { DIAS_DO_HISTORICO, diasEntre, estaViva, ocupa } from './contas';
@@ -90,7 +91,8 @@ async function empresasQueContam(db: DrizzleDB, soEmpresas?: readonly string[]):
          where v.ligado_em is not null ${so('v')}
            and (select count(*) from mister_proposta p
                  where p.tenant_id = v.tenant_id and p.criada_em > now() - interval '91 days' and p.autorizada_por = v.colaborador_id and p.situacao = 'feita'
-                   and p.procedimento in ('consultar_nota', 'reiniciar_impressao', 'imprimir_teste', 'aplicativo_arrumar')) >= 5) x
+                   and p.procedimento in ('consultar_nota', 'reiniciar_impressao', 'imprimir_teste', 'aplicativo_arrumar')) >= 5
+        ${tipoNoAr('de_fora') ? sql`union select d.tenant_id from (${CHAMAM_SEMPRE_DE_FORA(5, 91)}) d where true ${so('d')}` : sql``}) x
         join empresa e on e.id = x.tenant_id and e.deleted_at is null
        order by x.tenant_id`),
   );

@@ -27,6 +27,8 @@ import { EntregadorDeForaConsoleController } from './entregador-de-fora-console.
 import { EntregadorDeForaConsoleService } from './entregador-de-fora-console.service';
 import { EntregadorDeForaController } from './entregador-de-fora.controller';
 import { EntregadorDeForaRotina } from './entregador-de-fora.rotina';
+import { EntregadorParaAvisarService } from './entregador-para-avisar.service';
+import { EntregadorPeloMisterService } from './entregador-pelo-mister.service';
 import { ListaDoDeForaService } from './lista.service';
 import { MapaDaEntregaService } from './mapa.service';
 import { PassosDaCorridaService } from './passos.service';
@@ -301,6 +303,8 @@ export function servicosDo(db: any) {
   return {
     mensagens, auditoria, delivery, entregador, ifood, porta, lalamove, lista, precos, pin, passos, acompanhar, corridas, chamar, quanto, ajustes, rotina: new EntregadorDeForaRotina(db, portas, passos, acompanhar),
     controlador: new EntregadorDeForaController(lista, precos, chamar, corridas, quanto, ajustes, pin), console: new EntregadorDeForaConsoleController(new EntregadorDeForaConsoleService(db, lalamove)),
+    // O que o Mister usa: as mesmas peças da tela.
+    mister: new EntregadorPeloMisterService(db, lista, precos, chamar, corridas, quanto), avisa: new EntregadorParaAvisarService(db, lista, precos),
   };
 }
 export type Servicos = ReturnType<typeof servicosDo>;
@@ -466,7 +470,8 @@ export type Bancada = {
   fechar(): Promise<void>;
 };
 
-export async function bancada(qual: string): Promise<Bancada> {
+/** `jaPronto`: um banco que outra prova já montou, e que ela mesma fecha. */
+export async function bancada(qual: string, jaPronto?: BancoDaNuvem): Promise<Bancada> {
   const antes = Object.fromEntries(CHAVES_DO_AMBIENTE.map((k) => [k, process.env[k]]));
   delete process.env.EDGE_MODE;
   delete process.env.OSRM_URL;
@@ -475,7 +480,7 @@ export async function bancada(qual: string): Promise<Bancada> {
   process.env.IFOOD_CLIENT_ID = 'app-do-teste';
   process.env.IFOOD_CLIENT_SECRET = 'segredo-do-teste';
   const nome = `defora_${qual}_${process.pid}`;
-  const banco = await bancoDaNuvem(`defora_${qual}`);
+  const banco = jaPronto ?? (await bancoDaNuvem(`defora_${qual}`));
   const pool = new Pool({ connectionString: banco.url, max: 8, application_name: nome });
   const db: any = drizzle(pool, { schema });
   const q: Consulta = async (texto, valores = []) => (await pool.query(texto, valores as any[])).rows;
@@ -533,7 +538,7 @@ export async function bancada(qual: string): Promise<Bancada> {
     fechar: async () => {
       espiao.mockRestore();
       await pool.end();
-      await banco.fechar();
+      if (!jaPronto) await banco.fechar();
       for (const [k, v] of Object.entries(antes))
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;

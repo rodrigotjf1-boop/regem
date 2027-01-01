@@ -97,6 +97,12 @@ const naLista = (f: FotoLida, loja: LojaNaFoto): FotoNaLista => ({
   oQueNaoBate: oQueNaoBate(f, loja.hoje), pontos: f.pontos.length,
 });
 
+/** Em quantas fotos faltou cada ponto da certa, depois da última vez em que ela foi mandada para a cozinha. */
+export const vezesDeCadaPonto = (c: FotoCerta, dela: readonly FotoLida[], recados: ReadonlyMap<string, number>): number[] =>
+  c.pontos.map((p) => dela.filter((f) => f.situacao === 'diferente' && f.em > (recados.get(c.tarefaId) ?? 0) && faltaNa(f).includes(p)).length);
+/** A posição dos que faltaram, o que mais faltou primeiro. */
+export const osQueFaltam = (vezes: readonly number[]): number[] => vezes.map((n, i) => [n, i]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(([, i]) => i);
+
 /** O que pede uma pessoa: o prato que saiu diferente depois da última vez em que a certa foi mandada, e a última foto de cada tarefa que não serviu. */
 export function oQuePede(fotos: readonly FotoLida[], certas: readonly FotoCerta[], recados: ReadonlyMap<string, number>, lojas: readonly LojaNaFoto[]): PedeVoce[] {
   const mandar: PedeVoce[] = [];
@@ -106,8 +112,8 @@ export function oQuePede(fotos: readonly FotoLida[], certas: readonly FotoCerta[
     const loja = lojas.find((l) => l.id === c.lojaId);
     const dela = fotos.filter((f) => f.tarefaId === c.tarefaId);
     if (!loja || !dela.length) continue;
-    const vezes = c.pontos.map((p) => dela.filter((f) => f.situacao === 'diferente' && f.em > (recados.get(c.tarefaId) ?? 0) && faltaNa(f).includes(p)).length);
-    const faltam = vezes.map((n, i) => [n, i]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(([, i]) => i);
+    const vezes = vezesDeCadaPonto(c, dela, recados);
+    const faltam = osQueFaltam(vezes);
     if (faltam.length)
       mandar.push({ faz: 'mandar', id: c.id, lojaId: loja.id, nome: nome(c.nome, loja), faltam, texto: `${faltam.map((i) => `${c.pontos[i]}: diferente em ${plural(vezes[i], 'foto', 'fotos')}`).join('. ')}.` });
     const ultima = dela.reduce((a, b) => (b.em > a.em ? b : a));
@@ -163,7 +169,7 @@ export class FotosService {
         usadas: mes.usados, total: mes.total, acabam: acabamAntes(mes, hoje),
         lendo: podeLer('limpeza', mes, hoje, ajuste.quandoAcabando) === 'pode' ? 'tudo' : podeLer('prato', mes, hoje, ajuste.quandoAcabando) === 'pode' ? 'prato_vitrine' : 'nada',
       },
-      ajustes: this.ajustes.naTela(u, ajuste),
+      ajustes: await this.ajustes.naTela(u, ajuste),
     };
   }
 

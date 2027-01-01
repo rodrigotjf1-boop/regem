@@ -118,7 +118,7 @@ export type NaoAbriu = { loja: string; item: string; nome: string; motivo: strin
 export type AsOrdens = { abertas: OrdemAberta[]; jaEstavam: OrdemAberta[]; naoAbriu: NaoAbriu[] };
 export type UmaOrdem = { aberta: OrdemAberta; anotado: boolean | null };
 
-export type ValoresDosAjustes = { prontaAs: string; chuvaEDatas: boolean; folga: number | null; freezer: boolean };
+export type ValoresDosAjustes = { prontaAs: string; chuvaEDatas: boolean; folga: number | null; freezer: boolean; gerenteRecebe: boolean; presidenteRecebe: PresidenteRecebe };
 export type InsumoDaLoja = { item: string; nome: string; unidade: string; pacote: number | null };
 export type AjustesLidos = { valores: ValoresDosAjustes; deFabrica: ValoresDosAjustes; podeMudar: boolean; congelados: { id: string; nome: string; insumos: InsumoDaLoja[] }[] };
 
@@ -135,6 +135,9 @@ export type MotivoDaQuantidade = (typeof MOTIVOS_DA_QUANTIDADE)[number];
 export const MOTIVOS_DO_DIA = ['Festa ou show perto', 'Promoção', 'Faltou outro produto'] as const;
 export type MotivoDoDia = (typeof MOTIVOS_DO_DIA)[number];
 export const HORAS_DA_LISTA = ['11:00', '14:00', '16:00'] as const;
+export const PRESIDENTE_RECEBE = ['semana', 'lista', 'nada'] as const;
+export type PresidenteRecebe = (typeof PRESIDENTE_RECEBE)[number];
+export const O_QUE_RECEBE: Record<PresidenteRecebe, string> = { semana: 'O resumo da semana', lista: 'A lista todo dia', nada: 'Nada' };
 export const FOLGAS_EM_TUDO = [5, 10, 15] as const;
 export const FOLGA_MAXIMA = 50;
 /** Os dias parecidos, e as vezes de cada data, de que a conta precisa. */
@@ -486,9 +489,12 @@ export function comoFicaram(r: AsOrdens, lojas: readonly Nomeada[]): { abriu: st
 
 // ─── Os ajustes ──────────────────────────────────────────────────────────────
 
-export type NaTelaDosAjustes = { prontaAs: string; chuvaEDatas: boolean; folga: string; freezer: boolean };
+export type NaTelaDosAjustes = Omit<ValoresDosAjustes, 'folga'> & { folga: string };
 export const FOLGA_DE_CADA = 'item';
-export const ajustesNaTela = (v: ValoresDosAjustes): NaTelaDosAjustes => ({ prontaAs: v.prontaAs, chuvaEDatas: v.chuvaEDatas, folga: v.folga === null ? FOLGA_DE_CADA : String(v.folga), freezer: v.freezer });
+export const ajustesNaTela = (v: ValoresDosAjustes): NaTelaDosAjustes => ({
+  prontaAs: v.prontaAs, chuvaEDatas: v.chuvaEDatas, folga: v.folga === null ? FOLGA_DE_CADA : String(v.folga), freezer: v.freezer,
+  gerenteRecebe: v.gerenteRecebe, presidenteRecebe: v.presidenteRecebe,
+});
 /** Só o que mudou, do jeito que a porta lê. */
 export function corpoDosAjustes(valores: Record<string, string | number | boolean>, mudaram: readonly string[]): Partial<ValoresDosAjustes> {
   const corpo: Partial<ValoresDosAjustes> = {};
@@ -496,5 +502,7 @@ export function corpoDosAjustes(valores: Record<string, string | number | boolea
   if (mudaram.includes('chuvaEDatas')) corpo.chuvaEDatas = valores.chuvaEDatas === true;
   if (mudaram.includes('folga')) corpo.folga = valores.folga === FOLGA_DE_CADA ? null : Number(valores.folga);
   if (mudaram.includes('freezer')) corpo.freezer = valores.freezer === true;
+  if (mudaram.includes('gerenteRecebe')) corpo.gerenteRecebe = valores.gerenteRecebe === true;
+  if (mudaram.includes('presidenteRecebe')) corpo.presidenteRecebe = valores.presidenteRecebe as PresidenteRecebe;
   return corpo;
 }

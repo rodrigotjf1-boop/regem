@@ -9,7 +9,7 @@ import { FORA_MAIS_DE_MIN, PARADA_MIN } from './fatos';
 
 const ids = (lojas: readonly Loja[]) => listaPg(lojas.map((l) => l.id));
 
-const DO_REGISTRO: Readonly<Record<Exclude<Tipo, 'plano' | 'boleto'>, (tenantId: string, lojas: readonly Loja[]) => ReturnType<typeof sql>>> = {
+const DO_REGISTRO: Readonly<Record<Exclude<Tipo, 'plano' | 'boleto' | 'de_fora'>, (tenantId: string, lojas: readonly Loja[]) => ReturnType<typeof sql>>> = {
   religar: (tenantId, lojas) => sql`
     select 'religar:' || a.unidade_id::text || ':' || a.produto_id::text || ':' || ${sqlInstante(sql`(a.visto ->> 'desde')::timestamptz`)} as chave, a.unidade_id, (a.visto ->> 'desde')::timestamptz as em
       from aplicativo_achado a
@@ -33,9 +33,9 @@ const DO_REGISTRO: Readonly<Record<Exclude<Tipo, 'plano' | 'boleto'>, (tenantId:
        and (n.consultada_em >= n.created_at + interval '10 minutes' or (n.status = 'pendente' and n.created_at < now() - interval '10 minutes'))`,
 };
 
-/** Quantas vezes em cada dia (só os dias em que houve). O dia é o de cada loja. O boleto conta por valor, em `boleto.ts`. */
+/** Quantas vezes em cada dia (só os dias em que houve). O dia é o de cada loja. O que tem valor conta por ele: `boleto.ts` e `para-a-frase.ts`. */
 export async function porDiaNoHistorico(tipo: Tipo, ex: Executor, tenantId: string, lojas: readonly Loja[], agora: Date): Promise<number[]> {
-  if (tipo === 'plano' || tipo === 'boleto' || !lojas.length) return [];
+  if (tipo === 'plano' || tipo === 'boleto' || tipo === 'de_fora' || !lojas.length) return [];
   const desde = new Date(agora.getTime() - DIAS_DO_HISTORICO * 864e5).toISOString();
   const lidos = linhas(
     await ex.execute(sql`

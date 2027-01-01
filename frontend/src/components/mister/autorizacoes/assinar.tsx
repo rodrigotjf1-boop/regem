@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { handleApiError } from '@/lib/api';
 import { apiAutorizacoes } from '@/lib/api-autorizacoes';
-import { DIAS_QUE_VALE, consultaDaFrase, fraseQueMudou, tituloDeAssinar, type Escolha, type FraseParaAssinar } from '@/lib/autorizacoes';
+import { DIAS_QUE_VALE, consultaDaFrase, fraseQueMudou, limiteEscrito, rotuloDoLimite, tituloDeAssinar, type Escolha, type FraseParaAssinar } from '@/lib/autorizacoes';
 import { emReais } from '@/lib/conciliacao';
 import { uuid } from '@/lib/uuid';
 import { Falhou } from '@/components/financeiro/contas/leitura';
@@ -50,7 +50,7 @@ export function useFrase(e: Escolha) {
 export type OQueAssinar = {
   escolha: Escolha;
   /** Só em "Mudar o limite". */
-  limites?: { opcoes: readonly number[]; por: string; valores: readonly number[] };
+  limites?: { opcoes: readonly number[]; emReais?: true; por: string; valores: readonly number[] };
   /** A que está valendo acaba quando: "no sábado, 22/05". */
   acabaA?: string;
 };
@@ -100,9 +100,9 @@ export function Assinar({ q, aoFeito, aoReler, aoFechar, voltarPara }: {
           {opcoes.length > 1 && (
             <Escolher
               id={`${id}-limite`}
-              rotulo={`Quantas vezes por ${q.limites!.por}`}
+              rotulo={rotuloDoLimite(q.limites!.por, q.limites!.emReais)}
               valor={escolha.limite}
-              opcoes={opcoes.map((n) => ({ v: n, rotulo: `Até ${n}` }))}
+              opcoes={opcoes.map((n) => ({ v: n, rotulo: `Até ${limiteEscrito(n, q.limites!.emReais)}` }))}
               aoMudar={(limite) => setEscolha({ ...escolha, limite })}
             />
           )}

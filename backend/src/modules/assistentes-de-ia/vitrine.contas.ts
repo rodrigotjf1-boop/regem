@@ -30,6 +30,13 @@ export type Fato = {
   nota?: string;
 };
 
+/** O caminho do menu, para quem responde sem tela (o Mister). O `check:assistentes` confere que é o mesmo da tela. */
+export function caminhoDoItem(f: Pick<Fato, 'item' | 'muda'>): string {
+  if (f.muda === 'horarios') return 'Delivery › Configurações › Horários';
+  if (f.muda === 'loja') return 'Configurações › Loja';
+  return f.item === 'alergenos' ? 'Cadastros › Cardápio › Avisos ao cliente' : 'Cadastros › Cardápio';
+}
+
 export type SituacaoDoFato = 'diferente' | 'branco' | 'preencher' | 'certo';
 export function situacaoDoFato(f: Pick<Fato, 'regem' | 'tem' | 'de' | 'google' | 'deixado'>): SituacaoDoFato {
   if (f.de !== undefined) return (f.tem ?? 0) < f.de ? 'preencher' : 'certo';

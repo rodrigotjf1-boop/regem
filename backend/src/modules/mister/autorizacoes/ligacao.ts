@@ -1,6 +1,8 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { documentosNaInstalacao } from '../../../common/documento-por-foto';
+import { entregadorDeForaLigado } from '../../../common/entregador-de-fora';
 import { lojasNosAplicativosLigado } from '../../../common/lojas-nos-aplicativos';
+import { TEM_SERVICO_DE_FORA } from '../../entregador-de-fora/para-a-frase';
 import { CLIENTE_DA_TV } from '../../integracao-api/catalogo-integracao';
 import { pedidoDePlanoLigado } from '../mister-pedido-plano';
 import { lojasLiberadasParaOPlano } from '../mister-pedido-plano.service';
@@ -14,14 +16,22 @@ import { linhas, listaPg, type Executor, type Loja } from './comum';
 export const DIAS_SEM_O_COMPUTADOR = 7;
 
 /** A parte do Regem que faz isto está no ar? Desligada pela distribuição, a autorização só espera: não é a ligação que caiu. */
-export const tipoNoAr = (tipo: Tipo): boolean =>
-  tipo === 'plano' ? pedidoDePlanoLigado() : tipo === 'religar' ? lojasNosAplicativosLigado() : tipo !== 'boleto' || documentosNaInstalacao();
+export function tipoNoAr(tipo: Tipo): boolean {
+  switch (tipo) {
+    case 'plano': return pedidoDePlanoLigado();
+    case 'religar': return lojasNosAplicativosLigado();
+    case 'boleto': return documentosNaInstalacao();
+    case 'de_fora': return entregadorDeForaLigado();
+    default: return true;
+  }
+}
 
 /** Falta a ligação para começar: o que a pessoa precisa ter antes. (`cai` é o que se diz de quem já tinha e perdeu.) */
 export const PRECISA: Readonly<Record<Tipo, string>> = {
   religar: 'Precisa de um aplicativo de entrega, do totem ou da TV ligados ao Regem.', plano: 'Precisa do Liame ligado, com o pedido de plano liberado.', impressao: 'Precisa do servidor da loja ligado.',
   teste: 'Precisa de uma impressora no cadastro.', nota: 'Precisa do cupom fiscal ligado, com o certificado valendo.',
   boleto: 'Precisa do boleto por foto ligado, sem perguntar toda vez, em Mister › Avisos e relatórios.',
+  de_fora: 'Precisa de um serviço de entrega ligado, em Delivery › Configurações › Entregador de fora.',
 };
 
 /** As lojas em que aquilo de que o tipo depende está ligado agora. */
@@ -57,4 +67,5 @@ const LIGADA: Readonly<Record<Exclude<Tipo, 'plano'>, SQL>> = {
     and coalesce((select k.cert_valido_ate > now() from fiscal_credencial k where ${daLoja('k')} order by k.unidade_id is null limit 1), false)`,
   // O ajuste da empresa: "perguntar sempre" vence a frase. Sem a linha, vale o de fábrica.
   boleto: sql`coalesce((select c.documentos_ligado and c.documentos_modo = 'sozinho' from mister_conversa_config c where c.tenant_id = u.tenant_id), true)`,
+  de_fora: TEM_SERVICO_DE_FORA,
 };

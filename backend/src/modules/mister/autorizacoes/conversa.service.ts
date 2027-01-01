@@ -11,12 +11,13 @@ import { comMotivo, motivoDoPerfil } from '../mister-motivo';
 import type { AtoDaAutorizacao } from '../mister-autorizacoes-ferramentas';
 import { AutorizacoesService } from './autorizacoes.service';
 import { autorizacoesPodeIrA, TIPOS_DAS_AUTORIZACOES } from './aviso';
-import { CATALOGO, naLoja, type Tipo, TIPOS } from './catalogo';
+import { CATALOGO, naLoja, type Tipo, TIPOS, tiposDaInstalacao } from './catalogo';
 import { hojeNa, linhas, lojasDaEmpresa, semTabela } from './comum';
 import {
   aGavetaNaConversa, depoisDeParar, faltaDizerQual, foraDaLista, lerAto, lerPergunta, linhaDaAutorizacao, nomeEOnde, oQueDaParaAutorizar, oQueFez, oQueSaiPorAjuste, oQueVale, TEXTOS_DA_CONVERSA as T,
   type AtoPedido, type PerguntaDasAutorizacoes,
 } from './conversa';
+import { lerPortao, portaoFechado } from './portao';
 import { lerAutorizacoes, lojasDela, type Autorizacao } from './leitura';
 import { AutorizacoesPeloMisterService, type OQueAssinar, recusaNaVozDele } from './pelo-mister.service';
 import { PROCEDIMENTO_DE_ASSINAR } from './proposta';
@@ -197,11 +198,16 @@ export class AutorizacoesConversaService implements OnModuleInit {
   private async autorizar(e: EscopoDoMister, p: AtoPedido, onde: string | null, agora: Date): Promise<ResultadoDaFerramenta> {
     const { tipo } = p;
     if (!ehDoPresidente(e)) return this.oGerenteQuer(e, tipo, onde, agora);
-    if (!tipo) return nao(faltaDizerQual(TIPOS));
+    if (!tipo) return nao(faltaDizerQual(tiposDaInstalacao()));
+    const viva = await this.peloMister.queVale(e, tipo, onde, agora);
+    // Antes do portão, não se escolhe limite nenhum: o que dá é aprovar cada uma.
+    if (!viva && CATALOGO[tipo].soDepoisDaProva) {
+      const portao = await lerPortao(this.db, e.tenantId, agora);
+      if (!portao.aberto) return nao(`${portaoFechado(portao)} ${T.enquantoIsso}`);
+    }
     const fora = foraDaLista(tipo, p);
     if (fora) return nao(fora);
     const escolhas = { limite: p.limite, valor: p.valor, dias: p.dias };
-    const viva = await this.peloMister.queVale(e, tipo, onde, agora);
     if (viva) {
       const muda = (p.limite ?? viva.limite) !== viva.limite || (p.valor ?? viva.valorCentavos) !== viva.valorCentavos || (p.dias ?? viva.dias) !== viva.dias;
       return muda ? this.aFrase(e, { acao: 'mudar', antiga: viva, ...escolhas }, agora) : sim({ jaVale: comoEsta(viva) });

@@ -1,7 +1,7 @@
 'use client';
 
 import { apiAutorizacoes } from '@/lib/api-autorizacoes';
-import { TOM, escolhaDaOferta, limiteNaFrase, tituloDeAssinar, type AutorizacaoAberta, type Escolha, type OpcaoDeAutorizar, type QuePede, type TelaDasAutorizacoes, type UsoNaTela } from '@/lib/autorizacoes';
+import { TOM, escolhaDaOferta, limiteEscrito, limiteNaFrase, tituloDeAssinar, type AutorizacaoAberta, type Escolha, type OpcaoDeAutorizar, type QuePede, type TelaDasAutorizacoes, type UsoNaTela } from '@/lib/autorizacoes';
 import { emReais } from '@/lib/conciliacao';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
 import { BOTAO_DO_PE, Faixa, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
@@ -81,7 +81,7 @@ function OPe({ a, pedir, aoDecidir }: { a: AutorizacaoAberta; pedir: TelaDasAuto
               o: 'assinar',
               q: {
                 escolha: { acao: 'mudar', ...base, limite: escolhas.limite, ...(escolhas.valor ? { valor: escolhas.valor } : {}), dias: escolhas.dias },
-                limites: { opcoes: escolhas.limites, por: escolhas.por, valores: escolhas.valores },
+                limites: { opcoes: escolhas.limites, ...(escolhas.emReais ? { emReais: true as const } : {}), por: escolhas.por, valores: escolhas.valores },
               },
             })
           }
@@ -244,7 +244,7 @@ export function GavetaDaOferta({ item, vez, aoDecidir, aoFechar }: { item: QuePe
 
 function DaEscolha({ escolha, o, semLoja }: { escolha: Escolha; o: OpcaoDeAutorizar; semLoja: boolean }) {
   const f = useFrase(escolha);
-  const limite = limiteNaFrase(`até ${o.deInicio.limite} por ${o.por}`, o.deInicio.valor ? `de até ${emReais(o.deInicio.valor)} cada` : null);
+  const limite = limiteNaFrase(`até ${limiteEscrito(o.deInicio.limite, o.emReais)} por ${o.por}`, o.deInicio.valor ? `de até ${emReais(o.deInicio.valor)} cada` : null);
   return (
     <>
       <Secao titulo="A frase que você assinaria">

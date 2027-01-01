@@ -59,7 +59,7 @@ const CHAVES = ['QUANTO_PREPARAR', 'LUCRO_DO_PRATO', 'EDGE_MODE'];
 
 export async function abrirABancada(nome: string, o: { agora?: string | null; textos?: readonly string[] } = {}): Promise<Bancada> {
   const antes = CHAVES.map((k) => [k, process.env[k]] as const);
-  const b = await abrirADoLucro(nome, { agora: AGORA.toISOString(), migrations: ['461_calendario_da_loja.sql', '470_pulso_eventos_e_clima.sql', '653_quanto_preparar.sql'], ...o });
+  const b = await abrirADoLucro(nome, { agora: AGORA.toISOString(), migrations: ['419_mister_avisos.sql', '461_calendario_da_loja.sql', '470_pulso_eventos_e_clima.sql', '653_quanto_preparar.sql'], ...o });
   // Só a chave daqui: nada do quanto preparar pode depender da de outra peça.
   delete process.env.LUCRO_DO_PRATO;
   process.env.QUANTO_PREPARAR = '1';

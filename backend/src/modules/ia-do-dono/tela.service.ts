@@ -2,12 +2,13 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { hojeISO } from '../../common/data';
-import { noFuso } from '../../common/fuso-sql';
+import { noFuso, noPeriodoDeDias } from '../../common/fuso-sql';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { acessosDaEmpresa, alcanceDaLigacao, type AcessoDaPessoa } from './acesso';
-import { ehPresidente, exigirAberta, exigirPresidente, lerCorpo, linhas, proibido, recusa, UUID } from './comum';
+import { ehPresidente, exigirAberta, exigirPresidente, lerCorpo, linhas, listaPg, proibido, recusa, UUID } from './comum';
 import type { DeFora, LinhaQueSaiu, Motivo, SituacaoDaConsulta } from './consulta.contas';
 import { porOrdem, situacaoDaLigacao, veOnde, type Assunto, type Ia, type SituacaoDaLigacao } from './ligacao.contas';
+import type { LeituraDela } from './ligacoes-na-conversa';
 import { ajusteDaEmpresa, CAMPOS_DA_LIGACAO, comoLigacao, type Ajuste } from './ligacoes.service';
 import { IaDoDonoPinService } from './pin.service';
 
@@ -157,6 +158,24 @@ export class TelaDaIaService {
       contagem, total: c.situacao ? contagem[c.situacao as SituacaoDaConsulta] : SITUACOES.reduce((s, x) => s + contagem[x], 0), pagina, porPagina: POR_PAGINA,
       ligacoes: linhas(ligacoes) as any, itens: linhas(itens) as any,
     };
+  }
+
+  /** O que foi lido num dia da loja, a mais nova primeiro (VI4: "o que a minha IA leu ontem?"). `quais`: só estas ligações; nulo, todas. */
+  async lidasNoDia(u: AuthUser, dia: string, quais: readonly string[] | null, quantas: number): Promise<{ total: number; itens: LeituraDela[] }> {
+    exigirAberta();
+    exigirPresidente(u);
+    const lidas = linhas(
+      await this.db.execute(sql`
+        select l.ia, l.colaborador_id = ${u.colaboradorId}::uuid as eu, coalesce(p.nome, '') as dono, un.nome as loja, c.assunto, c.titulo, ${SITUACAO} as situacao, c.motivo, ${momento('c.em')} as em,
+               c.saiu, c.linhas, c.fora, count(*) over ()::int as total
+          from ia_dono_consulta c
+          join ia_dono_ligacao l on l.id = c.ligacao_id and l.tenant_id = c.tenant_id
+          left join colaborador p on p.id = l.colaborador_id and p.tenant_id = l.tenant_id
+          left join unidade un on un.id = l.unidade_id and un.tenant_id = l.tenant_id
+         where c.tenant_id = ${u.tenantId}::uuid and ${noPeriodoDeDias(sql`c.em`, dia, dia)} ${quais ? sql`and c.ligacao_id = any(${listaPg(quais)}::uuid[])` : sql``}
+         order by c.em desc, c.ordem desc limit ${quantas}`),
+    );
+    return { total: lidas[0]?.total ?? 0, itens: lidas.map(({ total: _, ...i }) => ({ ...i, saiu: i.saiu ?? [], fora: i.fora ?? [], linhas: Number(i.linhas ?? 0) }) as LeituraDela) };
   }
 }
 

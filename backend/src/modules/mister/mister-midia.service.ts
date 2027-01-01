@@ -21,6 +21,7 @@ import { MisterManutencaoService } from './mister-manutencao.service';
 import { MisterFiscalizacaoService } from './mister-fiscalizacao.service';
 import { MisterSaudeFotoService } from './mister-saude-foto.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
+import { notasDaFoto } from './pecas/pecas';
 import { FRASES_DO_PAPEL_DE_SAUDE } from '../vencimentos/leitura-do-papel';
 import { ListaLida, NOTA_DA_LISTA_INCOMPLETA, instrucoesDaListaLida, lerListaLida, notaDaListaLida, pareceListaDeCompras } from './mister-lista';
 import {
@@ -328,6 +329,7 @@ export class MisterMidiaService implements OnModuleInit {
           const nota = await area?.daFoto(quem, midia.id, arquivo.buffer);
           if (nota) notas.push(nota);
         }
+      if (!notaDaLista && !visto.financeiro) notas.push(...notasDaFoto());
       return {
         pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true, notas),
         documento: visto.financeiro,

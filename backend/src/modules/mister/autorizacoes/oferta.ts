@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm';
+import { respostasDoDeFora } from '../../entregador-de-fora/para-a-frase';
 import type { AjustesDasAutorizacoes } from './ajustes';
 import { CATALOGO, TIPOS, type Tipo } from './catalogo';
 import { hojeNa, linhas, listaPg, sqlInstante, type Executor, type Loja } from './comum';
 import { estaViva, seguidas } from './contas';
 import { lojasDela, type Autorizacao } from './leitura';
-import { lojasLigadas } from './ligacao';
+import { lojasLigadas, tipoNoAr } from './ligacao';
+import { lerPortao } from './portao';
 
 // A OFERTA (SQ-6): a pessoa aprovou a mesma coisa várias vezes seguidas, e nenhuma deu errado. E o pedido do gerente, que quem assina é o
 // presidente. Aqui só se lê: quem responde é `autorizacoes.service.ts`.
@@ -36,7 +38,9 @@ const DIAS_DAS_RESPOSTAS = 90;
 
 /** O que esta pessoa respondeu nas propostas que uma autorização resolveria, da mais nova para a mais velha. A da frase não conta. */
 export async function respostasDe(ex: Executor, tenantId: string, quem: string, lojas: readonly Loja[], agora: Date): Promise<RespostaDada[]> {
-  const desde = new Date(agora.getTime() - DIAS_DAS_RESPOSTAS * 864e5).toISOString();
+  const de = new Date(agora.getTime() - DIAS_DAS_RESPOSTAS * 864e5), desde = de.toISOString();
+  // As do entregador de fora estão nas corridas e nos recados dele: a pessoa também chama pela tela.
+  const doDeFora = tipoNoAr('de_fora') ? await respostasDoDeFora(ex, tenantId, quem, lojas, de) : [];
   const lidas = linhas(
     await ex.execute(sql`
       select p.procedimento, p.unidade_id::text as loja, p.situacao, ${sqlInstante(sql`p.respondida_em`)} as em,
@@ -52,11 +56,12 @@ export async function respostasDe(ex: Executor, tenantId: string, quem: string, 
                   and exists (select 1 from aplicativo_achado a where a.tenant_id = p.tenant_id and a.assunto = 'voltou' and p.parametros -> 'ditado' -> 'ids' ? a.id::text)))
        order by p.respondida_em desc, p.id limit 500`),
   );
-  return lidas.flatMap((l) => {
+  const dasPropostas = lidas.flatMap((l): RespostaDada[] => {
     const tipo = TIPOS.find((t) => CATALOGO[t].porta === l.procedimento);
     const lojaId = l.loja ?? (lojas.length === 1 && lojas[0].sozinha ? lojas[0].id : null);
     return tipo && lojaId ? [{ tipo, lojaId, oQue: String(l.oQue ?? '') || CATALOGO[tipo].nome, em: l.em, sim: l.situacao === 'feita' }] : [];
   });
+  return [...dasPropostas, ...doDeFora];
 }
 
 /** O que oferecer a esta pessoa agora. `autorizacoes`: todas as da empresa, também as que acabaram. */
@@ -74,7 +79,7 @@ export async function ofertasPara(
   const saida: Oferta[] = [];
   for (const tipo of TIPOS) {
     const delas = respostas.filter((r) => r.tipo === tipo);
-    if (delas.length < ajustes.oferecerVezes) continue;
+    if (delas.length < ajustes.oferecerVezes || (CATALOGO[tipo].soDepoisDaProva && !(await lerPortao(ex, tenantId, agora)).aberto)) continue;
     const mesmas = autorizacoes.filter((a) => a.tipo === tipo);
     for (const loja of await lojasLigadas(tipo, ex, tenantId, lojas)) {
       if (mesmas.some((a) => estaViva(a.situacao) && lojasDela(a).some((l) => l.id === loja.id))) continue;

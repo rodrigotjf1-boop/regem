@@ -77,6 +77,7 @@ const FIZ: Readonly<Record<Tipo, (n: number) => string>> = {
   teste: (n) => `mandei ${plural(n, 'via de teste', 'vias de teste')}`,
   nota: (n) => `perguntei ${plural(n, 'vez', 'vezes')} à SEFAZ`,
   boleto: (n) => `anotei ${plural(n, 'boleto', 'boletos')} nas contas a pagar`,
+  de_fora: (n) => `chamei o entregador de fora ${plural(n, 'vez', 'vezes')}`,
 };
 /** "Sem perguntar, com a autorização assinada: reiniciei a impressão 2 vezes e religuei 1 produto. 1 não deu certo." */
 export function linhaDoResumo(quantas: ReadonlyArray<{ tipo: Tipo; feitas: number; falhas: number; semResposta: number }>): string | null {

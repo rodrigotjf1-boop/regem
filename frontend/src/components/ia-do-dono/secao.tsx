@@ -44,9 +44,10 @@ export function AIaDoDono({ aplicativos }: { aplicativos: React.ReactNode }) {
   // Fechou com a pessoa numa das partes que somem: ela fica na que explica.
   const parte: Aba = !q && (aba === 'lidas' || aba === 'ajustes') ? 'ia' : aba;
 
-  // O aviso do Mister e a página de autorizar trazem a pessoa direto para cá: `?parte=ia`. Lido depois do 1º desenho (V35).
+  // O aviso do Mister e a página de autorizar trazem a pessoa direto para cá: `?parte=ia`, ou `?parte=lidas`. Lido depois do 1º desenho (V35).
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('parte') === 'ia') setAba('ia');
+    const pedida = new URLSearchParams(window.location.search).get('parte');
+    if (pedida === 'ia' || pedida === 'lidas') setAba(pedida);
   }, []);
   // A sua IA consulta a qualquer hora, e a ligação para sozinha: com a parte aberta, ela se relê.
   const ler = useRef(carregar);

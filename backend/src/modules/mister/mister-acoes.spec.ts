@@ -1,5 +1,6 @@
 import { instanteDeSaoPaulo } from '../../common/pedido-agendado';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
+import { ACOES_DAS_PECAS, acaoDaPeca } from './pecas/pecas';
 import {
   ACOES,
   ACOES_DO_MISTER,
@@ -132,6 +133,17 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'salao_som_baixou',
       'salao_perguntar',
       'aula_mandar',
+      // As conversas da AG13 (01/01/2027). Quanto preparar, fase QP4: abrir as ordens e anotar um dia, com um toque.
+      'preparo_abrir',
+      'preparo_dia',
+      // A câmera e a foto, fase OL4: mandar a foto certa, pedir outra, e o que houve num turno do caixa (só o presidente), com um toque.
+      'foto_certa_mandar',
+      'foto_outra_pedir',
+      'caixa_explicar',
+      // VI4: a IA do dono.
+      'ia_desligar', 'ia_renovar', 'vitrine_pedir',
+      // EF4: o entregador de fora. Chamar é do presidente, com o PIN.
+      'fora_chamar', 'fora_pedir', 'fora_esperar', 'fora_recusar',
       // A loja certa em todos os aplicativos, fase AP5 (30/12): preço e foto são do presidente, com o PIN.
       'aplicativo_arrumar',
       'aplicativo_acertar',
@@ -154,6 +166,8 @@ describe('Mister · ações — o catálogo e os canais', () => {
     for (const a of ['salao_na_porta', 'salao_perguntar', 'aula_mandar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'salao', prazoMin: 60 });
     // A hora é o que se anota: quem toca muito depois anotaria a hora errada.
     for (const a of ['salao_som', 'salao_som_baixou'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'salao', prazoMin: 10 });
+    // AG13: a peça diz o nível e o prazo; quem confere o perfil é ela também.
+    for (const a of ACOES_DAS_PECAS) expect(ACOES[a]).toMatchObject({ id: a, nivel: acaoDaPeca(a).nivel, permissao: 'pecas', prazoMin: acaoDaPeca(a).prazoMin });
     expect(ACOES.aplicativo_acertar).toMatchObject({ id: 'aplicativo_acertar', nivel: 'pin', permissao: 'aplicativos', prazoMin: 15 });
     for (const a of ['aplicativo_arrumar', 'cancelamento_anotar'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'aplicativos', prazoMin: 10 });
     for (const a of ['pacote_mandar', 'pacote_corrigir'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', permissao: 'pacote_contador', prazoMin: 15 });

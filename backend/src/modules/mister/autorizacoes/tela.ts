@@ -1,9 +1,10 @@
 import { somarDias } from '../../../common/data';
 import { comMaiuscula, mesEscrito, noDia } from '../../fiscal-conferencia/fiscal-conferencia.textos';
+import { ROTA_DAS_CORRIDAS } from '../../entregador-de-fora/entregador.nomes';
 import { CATALOGO, CONFERE_O_LIMITE, emReais, lojasDitas, naLoja, ondeVale, quandoAcabaDito, type Tipo, TIPOS } from './catalogo';
 import { hojeNa, horaNa, type Loja } from './comum';
 import {
-  ateQuando, cadaDito, diaDito, diasEntre, estaViva, faltaDito, gastoDito, limiteDito, naoEraQueContam, noDiaDe, noMes, ORDEM_DA_SITUACAO, quantasDito, quantosUsou, SITUACAO_DITA, teima, vezes, type Fim, type Situacao, type SituacaoDoUso,
+  ateQuando, cadaDito, diaDito, diasEntre, estaViva, faltaDito, gastoDe, gastoDito, limiteDito, naoEraQueContam, noDiaDe, noMes, ORDEM_DA_SITUACAO, quantasDito, SITUACAO_DITA, teima, tetoDe, vezes, type Fim, type Situacao, type SituacaoDoUso,
 } from './contas';
 import { lojasDela, type Autorizacao, type Fora, type Uso } from './leitura';
 
@@ -158,7 +159,7 @@ export function linhaDaLista(x: Vista): LinhaDaLista {
   const viva = estaViva(x.situacao);
   return {
     id: x.a.id, versao: x.a.versao, tipo: x.a.tipo, nome: CATALOGO[x.a.tipo].nome, onde: lojasDitas(x.lojas), limite: limiteDe(x), cada: cadaDito(x.a.valorCentavos), usou: quantasDito(x.a.tipo, x.a.limite, x.usos, x.situacao, x.hoje),
-    gasto: viva ? quantosUsou(x.usos, CATALOGO[x.a.tipo].por, x.hoje) : null, teto: x.a.limite,
+    gasto: viva ? gastoDe(x.a.tipo, x.usos, x.hoje) : null, teto: tetoDe(x.a.tipo, x.a.limite),
     ate: ateQuando({ ate: x.a.ate, fim: x.parou?.fim ?? null, fimEm: x.parou?.dia ?? null }, x.situacao, x.hoje), situacao: x.situacao, situacaoDita: SITUACAO_DITA[x.situacao], tom: TOM_DA_SITUACAO[x.situacao],
   };
 }
@@ -250,7 +251,7 @@ export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: Pr
       quem: `${quemAssinou} assinou ${diaDito(a.de, hoje)}, às ${horaNa(relogio, new Date(a.assinadaEm))}, com o PIN.`,
     },
     usos: [
-      ...(viva ? [{ rotulo: t.por === 'mes' ? 'Este mês' : 'Hoje', valor: gastoDito(quantosUsou(x.usos, t.por, hoje), a.limite), barra: { gasto: quantosUsou(x.usos, t.por, hoje), teto: a.limite } }] : []),
+      ...(viva ? [{ rotulo: t.por === 'mes' ? 'Este mês' : 'Hoje', valor: gastoDito(a.tipo, x.usos, a.limite, hoje), barra: { gasto: gastoDe(a.tipo, x.usos, hoje), teto: tetoDe(a.tipo, a.limite) } }] : []),
       ...(t.por === 'dia' ? [{ rotulo: `Em ${mesEscrito(hoje)}`, valor: vezes(noMes(x.usos, hoje)), barra: null }] : []),
       ...(v.presidente ? [{ rotulo: `Desde que ${minuscula(semVirgula(quemAssinou))} assinou`, valor: vezes(x.usos.filter((u) => u.autorizacaoId === a.id && noDiaDe([u], u.dia)).length), barra: null }] : []),
       ...(mais.passou ? [{ rotulo: 'Passou do limite', valor: `${mais.passou.quem}, ${emReais(mais.passou.centavos)}. ${comMaiuscula(noDia(mais.passou.dia, hoje))}, ele perguntou a você.`, barra: null }] : []),
@@ -268,7 +269,7 @@ export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: Pr
       parar: viva && podeParar ? (continuam.length ? `Parar ${ondeVale(x.lojas)}` : 'Parar') : null, naLoja: ondeVale(x.lojas), continuaEm: continuam.length ? comMaiuscula(ondeVale(continuam)) : null,
       desta: v.presidente && viva && !!proxima, renovar: v.presidente && s === 'acaba', mudar: v.presidente && viva, voltar: v.presidente && !viva && a.ultima, pedir: !v.presidente && !viva && !t.soPresidente,
     },
-    escolhas: { limites: [...t.limites], por: t.por === 'mes' ? 'mês' : 'dia', limite: a.limite, valores: [...(t.valores ?? [])], valor: a.valorCentavos, dias: a.dias },
+    escolhas: { limites: [...t.limites], ...(t.limiteEmReais ? { emReais: true as const } : {}), por: t.por === 'mes' ? 'mês' : 'dia', limite: a.limite, valores: [...(t.valores ?? [])], valor: a.valorCentavos, dias: a.dias },
   };
 }
 const semVirgula = (t: string) => t.replace(/,$/, '').replace(/, (gerente|presidente)$/, '');
@@ -285,7 +286,7 @@ function topoDe(x: Vista, v: Visao): GavetaDaAutorizacao['topo'] {
 }
 const ONDE_OLHAR: Partial<Record<Tipo, { texto: string; rota: string }>> = {
   nota: { texto: 'Ver as notas', rota: '/notas' }, impressao: { texto: 'Ver as impressoras', rota: '/impressao' }, teste: { texto: 'Ver as impressoras', rota: '/impressao' },
-  religar: { texto: 'Ver a Gestão do catálogo', rota: '/catalogo' },
+  religar: { texto: 'Ver a Gestão do catálogo', rota: '/catalogo' }, de_fora: { texto: 'Ver as corridas', rota: ROTA_DAS_CORRIDAS },
 };
 function asFalhas(x: Vista, v: Visao): GavetaDaAutorizacao['aconteceu'] {
   const falhas = x.usos.filter((u) => u.autorizacaoId === x.a.id && u.situacao === 'falhou').slice(0, 2);

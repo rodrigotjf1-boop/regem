@@ -138,6 +138,12 @@ describe('a véspera', () => {
   });
 });
 
+it('o que gasta: a oferta diz quanto pode ir em cada pedido e no dia, em reais', () => {
+  expect(textoDaOferta('de_fora', CENTRO, 6).detalhe.split('\n\n')[0]).toBe(
+    'Nas últimas 6 vezes que um pedido ficou sem quem leve a tempo, você mandou chamar um entregador de fora. Nenhuma deu errado. Quer que eu chame sozinho, na Loja Centro, até R$\u00a015,00 por pedido e R$\u00a060,00 por dia?',
+  );
+});
+
 it('cada tipo que oferece tem a frase dele', () => {
   const frases = new Set(TIPOS.map((t: Tipo) => textoDaOferta(t, CENTRO, 6).detalhe));
   expect(frases.size).toBe(TIPOS.length);

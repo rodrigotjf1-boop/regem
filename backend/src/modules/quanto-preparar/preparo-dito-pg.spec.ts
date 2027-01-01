@@ -146,7 +146,7 @@ import { abrirABancada, AGORA, as, recusado, servicosDo, URL_PG, type Bancada } 
 
   it('os ajustes são do presidente: só o que veio muda, a folga de todos vence a de cada item, e a conta se refaz', async () => {
     const { t, um, carne, burger, dono, gerente, cozinha, linha } = await empresa();
-    const deFabrica = { prontaAs: '14:00', chuvaEDatas: true, folga: null, freezer: true };
+    const deFabrica = { prontaAs: '14:00', chuvaEDatas: true, folga: null, freezer: true, gerenteRecebe: true, presidenteRecebe: 'semana' };
     expect(await s.ajustes.ler(gerente, um)).toEqual({
       valores: deFabrica, deFabrica, podeMudar: false, congelados: [{ id: um, nome: 'Loja Um', insumos: [{ item: carne, nome: 'Carne moída', unidade: 'kg', pacote: null }] }],
     });
@@ -157,11 +157,44 @@ import { abrirABancada, AGORA, as, recusado, servicosDo, URL_PG, type Bancada } 
     expect((await linha()).folga).toMatchObject({ pct: 15 });
     // Dois presidentes, cada um com um ajuste: nenhum desfaz o do outro.
     await Promise.all([s.ajustes.salvar(dono, { prontaAs: '11:00' }), s.ajustes.salvar(dono, { chuvaEDatas: false })]);
-    expect(await s.ajustes.salvar(dono, { folga: null })).toEqual({ valores: { prontaAs: '11:00', chuvaEDatas: false, folga: null, freezer: true } });
+    expect(await s.ajustes.salvar(dono, { folga: null })).toEqual({ valores: { ...deFabrica, prontaAs: '11:00', chuvaEDatas: false } });
     expect((await linha()).folga).toMatchObject({ pct: 20 });
     await s.ajustes.salvar(dono, { folga: null });
     expect(await b.trilha(t, 'mudou_ajustes_do_preparo')).toHaveLength(4);
-    for (const o of [{}, { prontaAs: '12:00' }, { folga: 7 }, { freezer: 'sim' }, { freezer: null }, { avisos: true }]) expect(await recusado(s.ajustes.salvar(dono, o))).toMatchObject({ status: 400 });
+    for (const o of [{}, { prontaAs: '12:00' }, { folga: 7 }, { freezer: 'sim' }, { freezer: null }, { gerenteRecebe: 'sim' }, { presidenteRecebe: 'tudo' }, { presidenteRecebe: null }, { avisos: true }]) expect(await recusado(s.ajustes.salvar(dono, o))).toMatchObject({ status: 400 });
+  });
+
+  it('"Quem recebe" é a regra de cada aviso: só muda o que a pessoa escolheu, e o que se mudou no Mister aparece aqui', async () => {
+    const { t, um, dono } = await empresa();
+    const regras = () => b.q(`select tipo, ligado, destinos from mister_aviso_regra where tenant_id = $1 order by tipo`, [t]);
+    const recebem = async () => {
+      const { gerenteRecebe, presidenteRecebe } = (await s.ajustes.ler(dono, um)).valores;
+      return [gerenteRecebe, presidenteRecebe];
+    };
+    expect([await recebem(), await regras()]).toEqual([[true, 'semana'], []]);
+    // Igual ao que já vale: nada se grava.
+    await s.ajustes.salvar(dono, { gerenteRecebe: true, presidenteRecebe: 'semana' });
+    expect(await regras()).toEqual([]);
+    await s.ajustes.salvar(dono, { presidenteRecebe: 'lista', prontaAs: '16:00' });
+    expect([await recebem(), await regras()]).toEqual([
+      [true, 'lista'],
+      [{ tipo: 'preparo_lista', ligado: true, destinos: ['gerente', 'presidente'] }, { tipo: 'preparo_semana', ligado: false, destinos: ['presidente'] }],
+    ]);
+    await Promise.all([s.ajustes.salvar(dono, { gerenteRecebe: false }), s.ajustes.salvar(dono, { presidenteRecebe: 'nada' })]);
+    expect([await recebem(), (await regras()).map((r: any) => r.ligado)]).toEqual([[false, 'nada'], [false, false, false]]);
+    // Ligado de novo só para um: o outro, que estava na lista guardada, não volta junto.
+    await s.ajustes.salvar(dono, { presidenteRecebe: 'lista' });
+    expect([await recebem(), (await regras())[0]]).toEqual([[false, 'lista'], { tipo: 'preparo_lista', ligado: true, destinos: ['presidente'] }]);
+    // Mudado em Mister › Avisos e relatórios: a tela daqui lê a mesma regra, e o aviso que ela não mostra fica como está.
+    await b.q(`update mister_aviso_regra set ligado = true, destinos = '{presidente}' where tenant_id = $1 and tipo in ('preparo_vai_acabar', 'preparo_semana')`, [t]);
+    await s.ajustes.salvar(dono, { presidenteRecebe: 'semana' });
+    expect([await recebem(), (await regras()).map((r: any) => [r.tipo, r.ligado, r.destinos])]).toEqual([
+      [false, 'semana'],
+      [['preparo_lista', false, ['presidente']], ['preparo_semana', true, ['presidente']], ['preparo_vai_acabar', true, ['presidente']]],
+    ]);
+    const trilha = await b.trilha(t, 'mudou_ajustes_do_preparo');
+    expect(trilha.map((x: any) => x.detalhe ?? x)).toContainEqual({ de: { prontaAs: '14:00', presidenteRecebe: 'semana' }, para: { prontaAs: '16:00', presidenteRecebe: 'lista' } });
+    expect(trilha).toHaveLength(5);
   });
 
   it('o gerente não mexe na outra loja, nem a outra empresa nesta', async () => {

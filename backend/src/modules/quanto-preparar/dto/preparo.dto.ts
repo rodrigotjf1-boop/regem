@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsUUID, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { FOLGAS_EM_TUDO, HORAS_DA_LISTA } from '../preparo.banco';
+import { MOTIVOS_DA_QUANTIDADE, MOTIVOS_DO_DIA, PRESIDENTE_RECEBE } from '../preparo.nomes';
 import { FOLGA_MAXIMA } from '../quanto-fazer';
 
 // AS PORTAS DO QUANTO PREPARAR: o corpo e a consulta chegam crus e são conferidos pela classe, que recusa o campo de fora (`lerPelaPorta`,
@@ -27,9 +28,8 @@ import { FOLGA_MAXIMA } from '../quanto-fazer';
 // |                             |                                             | item?, hora? | o que acabou e quando, no `acabou`              |
 // | DELETE /dias/:id            | "Desfazer"                                  |            |                                                   |
 // | PUT    /ajustes             | "Salvar", só o que mudou                    | prontaAs?, chuvaEDatas?, folga?, freezer? | os do desenho       |
+// |                             |                                             | gerenteRecebe?, presidenteRecebe? | "Quem recebe": a regra de cada aviso em Mister › Avisos e relatórios |
 
-export const MOTIVOS_DA_QUANTIDADE = ['Grupo ou excursão', 'Festa ou show perto', 'A loja vai fechar mais cedo', 'Outro motivo'] as const;
-export const MOTIVOS_DO_DIA = ['Festa ou show perto', 'Promoção', 'Faltou outro produto'] as const;
 export const MAX_ORDENS = 200;
 const MAX_QUANTIDADE = 100_000;
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -145,4 +145,12 @@ export class AjustesDoPreparoDto {
   @IsOptional()
   @IsBoolean({ message: 'freezer: ligado ou desligado.' })
   freezer?: boolean;
+
+  @IsOptional()
+  @IsBoolean({ message: 'gerenteRecebe: ligado ou desligado.' })
+  gerenteRecebe?: boolean;
+
+  @IsOptional()
+  @IsIn(lista(PRESIDENTE_RECEBE), { message: `presidenteRecebe: ${PRESIDENTE_RECEBE.join(', ')}.` })
+  presidenteRecebe?: (typeof PRESIDENTE_RECEBE)[number];
 }

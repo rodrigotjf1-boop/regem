@@ -141,6 +141,7 @@ export type Recado = {
   colaboradorId: string | null;
   colaborador: string | null;
   chegaEm: string | null;
+  quemId: string | null;
   quem: string | null;
   em: string;
 };
@@ -150,7 +151,7 @@ export async function lerRecados(ex: Executor, tenantId: string, pedidos: readon
   const lidos = linhas(
     await ex.execute(sql`
       select r.id::text as id, r.pedido_id::text as pedido, r.tipo, r.preco_id::text as preco, r.centavos, r.colaborador_id::text as colaborador, c.nome as nome,
-             r.chega_em, r.quem_nome, r.criado_em
+             r.chega_em, r.quem_id::text as quem_id, r.quem_nome, r.criado_em
         from entrega_fora_recado r
         left join colaborador c on c.id = r.colaborador_id and c.tenant_id = r.tenant_id
        where r.tenant_id = ${tenantId}::uuid and r.fim_em is null and r.pedido_id in (${uuids(pedidos)})`),
@@ -160,7 +161,7 @@ export async function lerRecados(ex: Executor, tenantId: string, pedidos: readon
       String(l.pedido),
       {
         id: l.id, pedidoId: l.pedido, tipo: l.tipo, precoId: l.preco ?? null, centavos: l.centavos == null ? null : Number(l.centavos), colaboradorId: l.colaborador ?? null,
-        colaborador: l.nome ?? null, chegaEm: iso(l.chega_em), quem: l.quem_nome ?? null, em: iso(l.criado_em)!,
+        colaborador: l.nome ?? null, chegaEm: iso(l.chega_em), quemId: l.quem_id ?? null, quem: l.quem_nome ?? null, em: iso(l.criado_em)!,
       },
     ]),
   );

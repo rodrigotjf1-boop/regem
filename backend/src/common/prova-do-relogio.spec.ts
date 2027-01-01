@@ -8,7 +8,9 @@ import { join, resolve } from 'node:path';
 
 const raiz = resolve(__dirname, '../../..');
 const DIAS = ['2027-01-19T15:00:00Z', '2027-12-31T23:30:00Z'];
-const TELAS = '2027-02-02T15:00:00Z';
+/** O dia das telas vai no máximo a 30 dias à frente (ERR-2181): conta a partir de hoje, senão este teste vence sozinho. */
+const daquiA = (dias: number) => `${new Date(Date.now() + dias * 86_400_000).toISOString().slice(0, 19)}Z`;
+const TELAS = daquiA(20);
 /** No ramo da própria prova os workflows já são os montados, e não há o que montar de novo. */
 const jaEhAProva = readFileSync(join(raiz, '.github/workflows/ci.yml'), 'utf8').includes('DIA: ${{ matrix.dia }}');
 
@@ -30,7 +32,7 @@ const jaEhAProva = readFileSync(join(raiz, '.github/workflows/ci.yml'), 'utf8').
     expect(ci).toMatch(/^permissions:\n  contents: read$/m);
   });
 
-  it.each([[['--dias', '19/01/2027']], [['--dias', '']], [['--dias', DIAS[0], '--ramo', 'main']]])('recusa o dia que não entende e o ramo que não é de prova: %j', (args) => {
+  it.each([[['--dias', '19/01/2027']], [['--dias', '']], [['--dias', DIAS[0], '--ramo', 'main']], [['--dias', DIAS[0], '--telas', daquiA(40)]]])('recusa o dia que não entende, o ramo que não é de prova e as telas longe demais: %j', (args) => {
     expect(() => rodar(...args, '--so-ver', pasta)).toThrow();
   });
 });

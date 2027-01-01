@@ -24,7 +24,9 @@ try {
 
   // ── V74: as listas e os números da tela são os da porta ──
   for (const [daTela, daPorta, arquivo] of [
-    ['MOTIVOS_DA_QUANTIDADE', 'MOTIVOS_DA_QUANTIDADE', dto], ['MOTIVOS_DO_DIA', 'MOTIVOS_DO_DIA', dto], ['HORAS_DA_LISTA', 'HORAS_DA_LISTA', servico('preparo.banco.ts')],
+    ['MOTIVOS_DA_QUANTIDADE', 'MOTIVOS_DA_QUANTIDADE', servico('preparo.nomes.ts')], ['MOTIVOS_DO_DIA', 'MOTIVOS_DO_DIA', servico('preparo.nomes.ts')],
+    ['PRESIDENTE_RECEBE', 'PRESIDENTE_RECEBE', servico('preparo.nomes.ts')],
+    ['HORAS_DA_LISTA', 'HORAS_DA_LISTA', servico('preparo.banco.ts')],
     ['FOLGAS_EM_TUDO', 'FOLGAS_EM_TUDO', servico('preparo.banco.ts')],
   ])
     assert.deepEqual(q[daTela].map(String), listaDe(arquivo, daPorta), daTela);
@@ -183,7 +185,9 @@ try {
   // ── Os ajustes: só o que mudou ──
   const lidos = R['ajustes · presidente'].valores;
   const naTela = q.ajustesNaTela(lidos);
-  assert.deepEqual(naTela, { prontaAs: '14:00', chuvaEDatas: true, folga: 'item', freezer: true }, 'os de fábrica na tela');
+  assert.deepEqual(naTela, { prontaAs: '14:00', chuvaEDatas: true, folga: 'item', freezer: true, gerenteRecebe: true, presidenteRecebe: 'semana' }, 'os de fábrica na tela');
+  assert.deepEqual(q.corpoDosAjustes({ ...naTela, gerenteRecebe: false, presidenteRecebe: 'lista' }, ['gerenteRecebe', 'presidenteRecebe']), { gerenteRecebe: false, presidenteRecebe: 'lista' }, 'quem recebe');
+  assert.deepEqual(Object.keys(q.O_QUE_RECEBE), [...q.PRESIDENTE_RECEBE], 'cada escolha do presidente tem o nome dela');
   assert.deepEqual(q.corpoDosAjustes({ ...naTela, folga: '15', prontaAs: '11:00' }, ['folga', 'prontaAs']), { prontaAs: '11:00', folga: 15 }, 'dois mudaram');
   assert.deepEqual(q.corpoDosAjustes({ ...naTela, chuvaEDatas: false }, ['chuvaEDatas', 'folga']), { chuvaEDatas: false, folga: null }, 'desligar, e voltar à de cada item');
   assert.deepEqual(q.corpoDosAjustes(naTela, []), {}, 'nada mudou');

@@ -547,6 +547,7 @@ export class MisterAgenteService implements OnModuleInit {
         // Versão 9, O6: com uma tarefa em andamento (cupom, nota, lista), a pergunta inteira no modelo maior.
         modeloDaTarefa: iaForteNasTarefas && tarefaAberta && !opcoes.recurso ? modeloDasAnalises() : null,
         instrucoes,
+        presidente: escopo.nivel === 'presidente',
         recurso: opcoes.recurso,
         // ERR-1791: o relatório (texto longo) com o teto, o esforço e o prazo dele; a pergunta segue com os de sempre.
         saida: opcoes.recurso ? SAIDA_DO_RELATORIO : undefined,

@@ -16,6 +16,7 @@ import { ACOES_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
 import { ACOES_DO_SALAO } from './mister-acoes-salao';
 import { ACOES_DOS_APLICATIVOS } from './mister-acoes-aplicativos';
 import { ACOES_DA_REPUTACAO } from './mister-acoes-reputacao';
+import { ACOES_DAS_PECAS } from './pecas/pecas';
 import { semValoresNoTexto } from './mister-agente.regras';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 
@@ -80,6 +81,8 @@ const NAO_VIRAM_EXEMPLO = [
   ...ACOES_DOS_APLICATIVOS,
   // As avaliações e quem teve problema (RC5): cada texto é de um cliente só, e a fala pode trazer o nome dele.
   ...ACOES_DA_REPUTACAO,
+  // As peças da pasta `pecas`: cada uma é de um dia, de uma foto, de uma ligação ou de uma entrega só.
+  ...ACOES_DAS_PECAS,
 ];
 
 /** O texto que fica guardado: sem dado pessoal (e-mail, 9 dígitos), uma linha, cortado. */

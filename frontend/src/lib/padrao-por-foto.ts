@@ -61,6 +61,8 @@ export interface AjustesDasFotos {
   compararFoto: boolean;
   pedirOutra: boolean;
   quandoAcabando: QuandoAcabando;
+  /** Quando o Mister avisa o gerente: a mesma escolha de Mister › Avisos e relatórios. */
+  avisarGerente: 'primeira' | 'terceira' | 'semana';
   versao: number;
   podeMudar: boolean;
 }
@@ -235,9 +237,9 @@ export function faltaNaCerta(f: { nome?: string; foto?: string; tarefaId?: strin
 
 // ─── Os ajustes ──────────────────────────────────────────────────────────────
 
-const DOS_AJUSTES = ['compararFoto', 'pedirOutra', 'quandoAcabando'] as const;
+const DOS_AJUSTES = ['compararFoto', 'pedirOutra', 'avisarGerente', 'quandoAcabando'] as const;
 export type ValoresDasFotos = Pick<AjustesDasFotos, (typeof DOS_AJUSTES)[number]>;
-export const ajustesDasFotosNaTela = (a: ValoresDasFotos): Record<string, string | boolean> => ({ compararFoto: a.compararFoto, pedirOutra: a.pedirOutra, quandoAcabando: a.quandoAcabando });
+export const ajustesDasFotosNaTela = (a: ValoresDasFotos): Record<string, string | boolean> => ({ compararFoto: a.compararFoto, pedirOutra: a.pedirOutra, avisarGerente: a.avisarGerente, quandoAcabando: a.quandoAcabando });
 /** Só o que mudou vai à porta (V16). */
 export const corpoDosAjustesDasFotos = (valores: Record<string, unknown>, mudaram: readonly string[]): Partial<ValoresDasFotos> =>
   Object.fromEntries(DOS_AJUSTES.filter((k) => mudaram.includes(k)).map((k) => [k, valores[k]]));

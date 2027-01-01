@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { Interval } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { hojeISO, somarDias } from '../../../common/data';
@@ -8,6 +9,8 @@ import { DRIZZLE, type DrizzleDB } from '../../../db/drizzle.module';
 import { AGENTE_MISTER } from '../../agentes/agentes.regras';
 import { AgentesService } from '../../agentes/agentes.service';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { EntregadorParaAvisarService } from '../../entregador-de-fora/entregador-para-avisar.service';
+import { comoFicouAFrase } from '../../entregador-de-fora/para-a-frase';
 import { porEmpresaComLimite } from '../../integracoes/ifood/ifood.poller';
 import { ModuloService } from '../../modulo/modulo.service';
 import { MisterNumeroService } from '../mister-numero.service';
@@ -22,7 +25,7 @@ import { CATALOGO, type Tipo } from './catalogo';
 import { daRotina, hojeNa, linhas, listaPg, lojasDaEmpresa, naVezDasAutorizacoes, semOsDados, semTabela, type Executor, type Loja } from './comum';
 import { caiPelosUsos, estaViva, type Fim, type SituacaoDoUso } from './contas';
 import { encerrar } from './encerrar';
-import { fatosDe, PARADA_MIN } from './fatos';
+import { fatosDe, PARADA_MIN, type Fato } from './fatos';
 import { lerAutorizacoes, lerUsos, lojasDela, type Autorizacao } from './leitura';
 import { lojasLigadas, tipoNoAr } from './ligacao';
 import { NADA_SAIU, oQueImpede, quemAssinouVale, RESERVA_MAX_MIN, reservar, type Reserva } from './reserva';
@@ -73,6 +76,7 @@ export class AutorizacoesUsoService implements OnModuleInit {
     private readonly auditoria: AuditoriaService,
     @Optional() private readonly agentes?: AgentesService,
     @Optional() private readonly travas?: MisterTravasService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   onModuleInit(): void {
@@ -138,7 +142,7 @@ export class AutorizacoesUsoService implements OnModuleInit {
     const quando = agora ?? new Date();
     const vivas = (await lerAutorizacoes(this.db, tenantId, await lojasDaEmpresa(this.db, tenantId), quando, { semFim: true })).filter((a) => estaViva(a.situacao));
     for (const a of vivas) {
-      const fatos = await fatosDe(a.tipo, this.db, tenantId, lojasDela(a), agora);
+      const fatos = a.tipo === 'de_fora' ? await this.pedidosSemQuemLeve(tenantId, lojasDela(a), quando) : await fatosDe(a.tipo, this.db, tenantId, lojasDela(a), agora);
       // O que avisa na véspera só acontece com quem assinou sabendo.
       for (const f of CATALOGO[a.tipo].avisaAntes ? await osAvisados(this.db, tenantId, a.assinadaPor, lojasDela(a), fatos, quando) : fatos) {
         if (await this.agentes?.parado(AGENTE_MISTER, { tenantId, unidadeId: f.unidadeId })) continue;
@@ -149,6 +153,17 @@ export class AutorizacoesUsoService implements OnModuleInit {
       }
     }
     return reservas;
+  }
+
+  /** Quem acha é o serviço do entregador de fora: o preço e a hora são os que ele acabou de ler. Falhou: o Mister pergunta, como sempre. */
+  private async pedidosSemQuemLeve(tenantId: string, lojas: Loja[], agora: Date): Promise<Fato[]> {
+    if (!this.moduleRef || !tipoNoAr('de_fora')) return [];
+    try {
+      return await this.moduleRef.get(EntregadorParaAvisarService, { strict: false }).fatosDaFrase(tenantId, lojas, agora);
+    } catch (e) {
+      this.logger.warn(`os pedidos sem quem leve não foram lidos para a autorização: ${semOsDados(e)}`);
+      return [];
+    }
   }
 
   // ─── o efeito ──────────────────────────────────────────────────────────────
@@ -200,9 +215,12 @@ export class AutorizacoesUsoService implements OnModuleInit {
 
   /** O que a proposta da frase deu. */
   private async depois(p: PropostaDaFrase, feita: boolean, resultado: string): Promise<void> {
-    const comoFoi = feita ? 'feito' : NINGUEM_CONFIRMOU.includes(resultado) ? 'sem_resposta' : 'falhou';
-    const u = await this.fechar(p.tenantId, String(p.parametros?.usoId ?? ''), comoFoi, resultado, null);
-    if (u && u.situacao !== 'nao_saiu') await this.contarNaHora(p.tenantId, u, resultado);
+    const usoId = String(p.parametros?.usoId ?? '');
+    // O chamado deixa registro: o que deu sai dele, e não da frase que a pessoa lê.
+    const comoFoi = p.parametros?.acao === 'fora_chamar' ? await comoFicouAFrase(this.db, p.tenantId, usoId) : feita ? 'feito' : NINGUEM_CONFIRMOU.includes(resultado) ? 'sem_resposta' : 'falhou';
+    const u = await this.fechar(p.tenantId, usoId, comoFoi, resultado, null);
+    // O chamado que o serviço recusou já tem o aviso da corrida, que chega a quem está na loja e traz o que dá para fazer.
+    if (u && u.situacao !== 'nao_saiu' && !(u.tipo === 'de_fora' && u.situacao === 'falhou')) await this.contarNaHora(p.tenantId, u, resultado);
   }
 
   /** Só quando a empresa escolheu "na hora", no WhatsApp de quem assinou, com o teto e o horário de ficar quieto dele. Nunca lança: a tela conta sempre. */
@@ -292,6 +310,10 @@ export class AutorizacoesUsoService implements OnModuleInit {
   private async daProposta(u: UsoAberto): Promise<Desfecho | null> {
     if (u.situacao === 'sem_resposta') return (await this.esclareceu(u)) ?? (u.umDia ? { deu: 'falhou', texto: 'Em um dia, ninguém confirmou.' } : null);
     const [p] = linhas(await this.db.execute(sql`select situacao, resultado from mister_proposta where id = ${u.propostaId}::uuid and tenant_id = ${u.tenantId}::uuid`));
+    if (u.tipo === 'de_fora') {
+      const fechada = p?.situacao === 'feita' || p?.situacao === 'nao_deu';
+      return fechada || u.velho ? { deu: await comoFicouAFrase(this.db, u.tenantId, u.id), texto: String((fechada && p.resultado) || TEXTOS_DA_PROPOSTA.naoConfirmou) } : null;
+    }
     if (p?.situacao === 'feita') return { deu: 'feito', texto: String(p.resultado ?? '') };
     if (p?.situacao === 'nao_deu') return { deu: NINGUEM_CONFIRMOU.includes(p.resultado) ? 'sem_resposta' : 'falhou', texto: String(p.resultado ?? '') };
     return p || !u.velho ? null : { deu: 'sem_resposta', texto: TEXTOS_DA_PROPOSTA.naoConfirmou };
@@ -315,6 +337,10 @@ export class AutorizacoesUsoService implements OnModuleInit {
              order by executado_em desc nulls last limit 1`),
         );
         return c ? (c.status === 'erro' ? { deu: 'falhou', texto: String(c.resultado ?? 'A via de teste não saiu.') } : { deu: 'feito', texto: DEPOIS }) : null;
+      }
+      case 'de_fora': {
+        const c = await comoFicouAFrase(this.db, u.tenantId, u.id);
+        return c === 'feito' ? { deu: c, texto: DEPOIS } : c === 'falhou' ? { deu: c, texto: 'O serviço de entrega não tinha recebido o chamado.' } : null;
       }
       case 'plano':
       case 'boleto':
@@ -392,12 +418,16 @@ export class AutorizacoesUsoService implements OnModuleInit {
       const empresas = listaPg([...new Set(alvo.map((s) => s.tenantId))]);
       const [cuidados, abertos] = await Promise.all([
         this.db.execute(sql`
-          select u.tenant_id::text as t, case when u.tipo = 'nota' then 'nota:' || (u.dados ->> 'notaId') end as chave, u.dados -> 'ids' as ids, null::uuid as loja, i.chave as impressora
+          select u.tenant_id::text as t, case u.tipo when 'nota' then 'nota:' || (u.dados ->> 'notaId') when 'de_fora' then 'fora:' || (u.dados ->> 'pedidoId') end as chave, u.dados -> 'ids' as ids, null::uuid as loja,
+                 case when u.tipo = 'de_fora' then 'pedir:' || (u.dados ->> 'recadoId') else 'vigia:impressora_parada:' || i.chave end as outra
             from mister_autorizacao_uso u left join vigia_incidente i on u.tipo = 'impressao' and i.id::text = u.dados ->> 'incidenteId' and i.tenant_id = u.tenant_id
-           where u.tenant_id = any(${empresas}::uuid[]) and u.situacao in ('reservado', 'saindo')
+           where u.tenant_id = any(${empresas}::uuid[])
+             and (u.situacao in ('reservado', 'saindo')
+                  -- O aviso pode ter sido lido antes do chamado que esta mesma volta acabou de fazer.
+                  or (u.tipo = 'de_fora' and u.situacao <> 'nao_saiu' and u.fechado_em > clock_timestamp() - interval '10 minutes'))
           union all
           -- A impressora que acabou de parar: antes de perguntar, a frase tem a vez dela.
-          select i.tenant_id::text, null, null, i.unidade_id, i.chave
+          select i.tenant_id::text, null, null, i.unidade_id, 'vigia:impressora_parada:' || i.chave
             from vigia_incidente i
            where i.tenant_id = any(${empresas}::uuid[]) and i.regra = 'impressora_parada' and i.situacao = 'aberto' and i.evidencia ->> 'motivo' = 'sem_responder'
              and i.primeira_em > now() - make_interval(mins => ${ESPERA_A_FRASE_MIN}::int)
@@ -408,7 +438,7 @@ export class AutorizacoesUsoService implements OnModuleInit {
           ? this.db.execute(sql`select tenant_id::text as t, tipo, chave from mister_aviso where tenant_id = any(${empresas}::uuid[]) and situacao = 'aberto' and tipo = any(${listaPg(CUIDA)}::text[])`)
           : { rows: [] },
       ]);
-      const chaves = new Set(linhas(cuidados).flatMap((l) => [l.chave && `${l.t} ${l.chave}`, l.impressora && `${l.t} vigia:impressora_parada:${l.impressora}`]).filter(Boolean));
+      const chaves = new Set(linhas(cuidados).flatMap((l) => [l.chave && `${l.t} ${l.chave}`, l.outra && `${l.t} ${l.outra}`]).filter(Boolean));
       const produtos = new Set(linhas(cuidados).flatMap((l) => (Array.isArray(l.ids) ? l.ids.map((id: string) => `${l.t} ${id}`) : [])));
       const jaSaiu = new Set(linhas(abertos).map((l) => `${l.t} ${l.tipo} ${l.chave}`));
       return avisos.filter((s) => {
@@ -438,7 +468,7 @@ async function porQueCai(ex: Executor, tenantId: string, a: Autorizacao, lojas: 
 
 type Desfecho = { deu: 'feito' | 'falhou' | 'sem_resposta' | 'nao_saiu'; texto: string };
 /** Os avisos que uma frase pode resolver. O do plano que acaba é do Liame, e sai antes da hora de pedir. */
-const CUIDA: readonly string[] = ['impressora', 'nota_sem_resposta', 'aplicativo_produto'];
+const CUIDA: readonly string[] = ['impressora', 'nota_sem_resposta', 'aplicativo_produto', 'pedido_sem_quem_leve', 'pediram_de_fora'];
 /** Foi pedido, e ninguém disse se deu: nem acerto, nem falha. */
 const NINGUEM_CONFIRMOU: readonly unknown[] = [TEXTOS_DA_PROPOSTA.naoConfirmou, TEXTOS_DO_REINICIO.servidorNaoPegou];
 const curto = (t: string): string => t.replace(/\s+/g, ' ').trim().slice(0, 300);
