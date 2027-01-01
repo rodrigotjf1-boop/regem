@@ -1,5 +1,6 @@
 import { emReais } from './conciliacao';
 import { minha } from './padrao-por-foto';
+import type { ImagensDoCaso, ParaORecorte, RecorteDaLinha } from './recorte-do-caixa';
 
 // RELATÓRIOS › CANCELAMENTOS DE ITENS › CAIXA E CÂMERA (protótipo `mockups/regem-camera-e-foto.html`, OL-1 a OL-8; mig 654): o que o servidor devolve
 // (`backend/src/modules/camera-e-foto/caixa.service.ts` e `ligar-o-caixa.service.ts`) e as palavras da tela. As contas vêm prontas de lá. Nenhuma frase
@@ -46,10 +47,15 @@ export interface LinhaDoCaso {
   centavos: number | null;
   porque: string;
 }
+/** A linha que o caixa não explica sozinho: é dela que se pede o recorte do balcão. */
+export interface LinhaComRecorte extends LinhaDoCaso {
+  recorte: RecorteDaLinha;
+}
 export interface UmCaso extends CasoNaLista {
-  faltam: LinhaDoCaso[];
-  voce: LinhaDoCaso[];
+  faltam: LinhaComRecorte[];
+  voce: LinhaComRecorte[];
   doCaixa: LinhaDoCaso[];
+  imagens: ImagensDoCaso;
   podeSer: string[];
   conversa: { resultado: ResultadoDaConversa; dia: string; ate: string | null; texto: string | null } | null;
   /** Até quando fica guardado. Nulo: ainda aberto. */
@@ -63,6 +69,9 @@ export interface LigarOCaixa {
   impacto: { pronto: boolean; nome: string | null; em: string | null; url: string | null };
   /** Quantas das duas partes ainda faltam. */
   faltam: number;
+  /** Por quantos dias o recorte do caso já explicado fica. */
+  guardaRecorteDias: number;
+  recorte: ParaORecorte;
 }
 export interface OsTrinta {
   turnos: number;
@@ -117,6 +126,9 @@ export const oCaixa = (nome: string): string => (/^caixa(\s|$)/i.test(nome) ? mi
 export const noCaixa = (nome: string): string => (/^caixa(\s|$)/i.test(nome) ? `no ${minha(nome)}` : `no caixa ${nome}`);
 const asHoras = (c: Pick<CasoNaLista, 'das' | 'ate'>): string => (c.das === c.ate ? `às ${c.das}` : `das ${c.das} às ${c.ate}`);
 const comMaiuscula = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** O caso fechado não pede imagem nova, e sem tudo pronto o servidor recusa antes de pedir. */
+export const podePedirRecorte = (c: Pick<UmCaso, 'situacao' | 'imagens'>): boolean => c.situacao !== 'explicado' && !c.imagens.falta.length;
 
 /** O caso que a conversa fechou não deve mais nada, mesmo sem uma explicação em cada linha. */
 export const faltaOlhar = (c: Pick<CasoNaLista, 'situacao' | 'falta'>): number => (c.situacao === 'explicado' ? 0 : c.falta);
@@ -220,19 +232,22 @@ export function quemEntrouDepois(l: LigarOCaixa): string | null {
 }
 /** O que o relatório de impacto precisa dizer, no mínimo (LGPD, artigo 38, parágrafo único). */
 export const O_RELATORIO_DIZ: readonly string[] = [
-  'Que dados são olhados: a hora, o número do pedido, o valor e o que o próprio caixa explica.',
-  'De onde eles vêm e como ficam protegidos: do caixa da loja, e só o presidente vê.',
-  'Que cuidados a loja toma: ninguém é apontado, a equipe é ouvida antes, e cada caso fica no máximo 90 dias.',
+  'Que dados são olhados: a hora, o número do pedido, o valor, o que o próprio caixa explica e, quando o presidente pede, a imagem da área do caixa.',
+  'De onde eles vêm e como ficam protegidos: do caixa e da câmera da loja, com o rosto de todos apagado antes de a imagem sair, e só o presidente vê.',
+  'Que cuidados a loja toma: ninguém é apontado nem reconhecido, a equipe é ouvida antes, e cada caso fica no máximo 90 dias, com a imagem junto.',
 ];
 
 // ─── Os ajustes ──────────────────────────────────────────────────────────────
 
 export const A_PARTIR_DE: readonly number[] = [3, 4, 5, 6];
-export type ValoresDoCaixa = Pick<AjustesDoCaixa, 'ligado' | 'aPartirDe'>;
+/** "Guardar o recorte por", em dias. */
+export const GUARDAS_DO_RECORTE: readonly number[] = [15, 30, 60];
+export type ValoresDoCaixa = Pick<AjustesDoCaixa, 'ligado' | 'aPartirDe' | 'guardaRecorteDias'>;
 /** A lista de escolhas trabalha com texto. */
-export const ajustesDoCaixaNaTela = (a: ValoresDoCaixa): Record<string, string | boolean> => ({ ligado: a.ligado, aPartirDe: String(a.aPartirDe) });
+export const ajustesDoCaixaNaTela = (a: ValoresDoCaixa): Record<string, string | boolean> => ({ ligado: a.ligado, aPartirDe: String(a.aPartirDe), guardaRecorteDias: String(a.guardaRecorteDias) });
 /** Só o que mudou vai à porta (V16). */
 export const corpoDosAjustesDoCaixa = (valores: Record<string, unknown>, mudaram: readonly string[]): Partial<ValoresDoCaixa> => ({
   ...(mudaram.includes('ligado') ? { ligado: valores.ligado === true } : {}),
   ...(mudaram.includes('aPartirDe') ? { aPartirDe: Number(valores.aPartirDe) } : {}),
+  ...(mudaram.includes('guardaRecorteDias') ? { guardaRecorteDias: Number(valores.guardaRecorteDias) } : {}),
 });

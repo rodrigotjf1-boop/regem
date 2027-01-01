@@ -4,8 +4,9 @@ import { GUARDA_MAX, GUARDA_PADRAO } from './dados.regras';
 // AS CÂMERAS DA LOJA — as contas puras da fase CD2 (protótipo `mockups/regem-dados-da-loja.html`, aba "Câmeras", CD-8 e CD-9). A tela, a
 // gravação e o aviso do Mister leem daqui, para nunca dizerem coisas diferentes (V74). A prova é o próprio script do protótipo.
 //
-// O REGEM NÃO VÊ, NÃO RECEBE E NÃO GUARDA IMAGEM DE CÂMERA. Aqui só existe o que a loja COMBINOU: onde tem câmera, a placa, quem vê, por
+// ESTA PEÇA NÃO VÊ, NÃO RECEBE E NÃO GUARDA IMAGEM DE CÂMERA. Aqui só existe o que a loja COMBINOU: onde tem câmera, a placa, quem vê, por
 // quantos dias o gravador guarda e o som. Não há endereço de câmera, vídeo nem senha de gravador em lugar nenhum desta peça (uma spec varre).
+// A única imagem que chega ao Regem é o recorte do balcão do caixa (mig 667), de outra peça: `modules/camera-e-foto/recortes.service.ts`.
 //
 // Câmera em banheiro, vestiário ou provador não se cadastra: o servidor recusa, com o motivo. A que fica no corredor e PEGA A PORTA de um
 // deles se cadastra, porque existe de verdade, e entra no alto do "Para acertar" até alguém virar.

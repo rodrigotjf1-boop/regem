@@ -3,6 +3,7 @@ import * as cozinha from '../../cozinha/dto/cozinha.dto';
 import { DaTela, SeVier, SimOuNao, Versao } from '../../regras-do-salao/dto/salao.dto';
 import { A_PARTIR_DE, MOTIVOS_DITOS, type MotivoDito } from '../contas-do-caixa';
 import { exigirCaixa } from '../foto.comum';
+import { GUARDAS_DO_RECORTE } from '../recorte-do-caixa';
 
 // AS PORTAS DO CAIXA (fase OL2) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, com o campo de fora recusado. Só o presidente
 // chega aqui. Quem manda cada campo é Relatórios › Cancelamentos de itens › Caixa e câmera.
@@ -23,10 +24,15 @@ import { exigirCaixa } from '../foto.comum';
 // | POST /ajustes                  | "Salvar" e "Ligar"            | versao       | a que a tela mostrou                                       |
 // |                                |                               | ligado?      | sim ou não                                                 |
 // |                                |                               | aPartirDe?   | 3, 4, 5 ou 6                                               |
+// |                                |                               | guardaRecorteDias? | 15, 30 ou 60                                         |
 // | POST /ciencia                  | "Usar este" e "Publicar"      | versao       | a que a tela mostrou                                       |
 // |                                |                               | documentoId? | um documento publicado; ou                                 |
 // |                                |                               | id?, texto?  | uuid da tela, e o texto que a equipe vai ler               |
 // | POST /impacto                  | "Guardar o relatório"         | arquivo      | a foto ou o PDF, até 8 MB                                  |
+// | POST /casos/:id/recortes/:linha | "Ver o recorte"              | (nenhum)     | o caso e a linha vão no caminho: dois toques, um pedido    |
+// | GET  /casos/:id/recortes/:linha | o recorte, enquanto espera   | (nenhum)     |                                                            |
+// | GET  …/recortes/:linha/imagem  | o recorte, quando chega       | (nenhum)     |                                                            |
+// | GET  /camera-e-foto/cameras    | Dados e câmeras › Câmeras     | lojaId?      | uuid; sem ela, a primeira loja que a pessoa vê             |
 
 export function lerPelaPorta<T extends object>(Classe: new () => T, corpo: unknown): T {
   exigirCaixa();
@@ -61,6 +67,11 @@ export class AjustesDoCaixaDto {
   @Versao() versao!: number;
   @SeVier() @SimOuNao() ligado?: boolean;
   @SeVier() @IsIn(A_PARTIR_DE, { message: 'aPartirDe: 3, 4, 5 ou 6.' }) aPartirDe?: number;
+  @SeVier() @IsIn(GUARDAS_DO_RECORTE, { message: 'guardaRecorteDias: 15, 30 ou 60.' }) guardaRecorteDias?: number;
+}
+/** As câmeras de uma loja. Aqui também chega o gerente, que não sabe do resto. */
+export class VerAsCamerasDto {
+  @SeVier() @IsUUID('loose', { message: 'lojaId: a loja vem pelo id dela.' }) lojaId?: string;
 }
 export class CienciaDoCaixaDto {
   @Versao() versao!: number;

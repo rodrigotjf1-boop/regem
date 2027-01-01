@@ -132,6 +132,13 @@ describe('a folha segue os ajustes e o que a loja tem', () => {
     expect(cam([{ dias: 15 }]).ateQuando).toBe('30 dias'); // guardar menos não é erro
   });
 
+  it('com um recorte do balcão guardado, a linha das câmeras diz o que há aqui; sem nenhum, nada muda', () => {
+    expect(linha('cameras', {}).nota).toBe('Ficam no gravador da loja. O Regem não vê, não recebe e não guarda.');
+    const nota = linha('cameras', { recorteDoCaixa: true }).nota;
+    expect(nota).toContain('com os rostos apagados: só ele abre, e sai sozinho em até 90 dias');
+    expect(nota).not.toContain('não guarda');
+  });
+
   it('sem contabilidade cadastrada, a folha não inventa nome', () => {
     expect([linha('notas', { contador: null }).quemVe, linha('equipe', { contador: null }).quemVe]).toEqual(['Você e a contabilidade', 'Você e a contabilidade']);
   });

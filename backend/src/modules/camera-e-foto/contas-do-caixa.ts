@@ -149,7 +149,7 @@ export const ficaAte = (fechadoEm: string | null): string | null => (fechadoEm ?
 
 /** O nome do caixa como a loja o chama. O que leva o nome de alguém da equipe ("Caixa da Ana") vira o nome do lugar. */
 export function nomeDoCaixa(terminal: string | null, origem: 'pdv' | 'delivery', equipe: ReadonlySet<string>): string {
-  const limpo = String(terminal ?? '').replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 40);
+  const limpo = String(terminal ?? '').replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 40).trimEnd();
   const lugar = origem === 'delivery' ? 'caixa do delivery' : 'caixa do balcão';
   return limpo && !palavras(limpo).some((p) => equipe.has(p)) ? limpo : lugar;
 }

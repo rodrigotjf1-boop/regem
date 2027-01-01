@@ -17,6 +17,8 @@ const DO_CAIXA: Record<string, string> = {
   ajustes: 'Mudou os ajustes da conferência do caixa',
   ciencia: 'Escolheu o aviso da conferência do caixa à equipe',
   impacto: 'Guardou o relatório de impacto da conferência do caixa',
+  recorte_pediu: 'Pediu um recorte do balcão',
+  recorte_abriu: 'Abriu um recorte do balcão',
 };
 const com = (comeco: string, acoes: Record<string, string>) => Object.fromEntries(Object.entries(acoes).map(([acao, texto]) => [`${comeco}${acao}`, texto]));
 export const ACOES_DA_CAMERA_E_FOTO: Record<string, string> = { ...com('foto_', DAS_FOTOS), ...com('so_presidente_caixa_conferido_', DO_CAIXA) };

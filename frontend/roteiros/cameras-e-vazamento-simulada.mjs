@@ -136,6 +136,8 @@ export async function atender(route, S) {
   const metodo = req.method();
   const rota = `${metodo} ${p.replace(UUID, ':id')}`;
   S.pedidos.push(`${metodo} ${p}${u.search}`);
+  // Sem a conferência pela câmera na empresa, a porta das câmeras diz que não existe, e a tela é a de sempre (`recorte-do-balcao.mjs` tem as outras).
+  if (p === '/camera-e-foto/cameras') return responder(route, { statusCode: 404, code: 'NAO_ENCONTRADO', message: 'Não encontrado.' }, 404);
   if (!p.startsWith('/dados-da-loja/')) return responder(route, p === '/modulos/meus' || metodo !== 'GET' ? {} : []);
 
   const id = p.match(UUID)?.[0];

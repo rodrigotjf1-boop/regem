@@ -2,7 +2,7 @@
 // devolve, as listas da gaveta "Mudar" e as contas sem tela. O que falta acertar, a faixa e as frases vêm prontos do servidor. O `check:dados-da-loja`
 // compara as listas daqui com as de lá.
 //
-// O Regem não vê, não recebe e não guarda imagem de câmera: aqui não há campo de vídeo, de endereço de câmera nem de senha de gravador.
+// Aqui não há imagem de câmera, nem campo de vídeo, de endereço de câmera ou de senha de gravador: é só o que a loja contou.
 import type { FaixaDoPedido, LinhaDeDados, LinhaMarcada, LojaNaTela } from './dados-da-loja';
 
 // ── o que o servidor devolve ─────────────────────────────────────────────────

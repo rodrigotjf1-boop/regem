@@ -188,7 +188,8 @@ export const apiCozinha = {
 };
 
 /** O pedido de Tarefas › Manutenção, na loja do equipamento (a do seletor pode ser outra). O `id` é da tentativa: repetida, não abre outro. */
-export const abrirConserto = (lojaId: string, pedido: PedidoDeConserto & { id: string; prioridade?: string }) => enviar<unknown>('POST', '/manutencao', pedido, { lojaId });
+export const abrirConserto = (lojaId: string, pedido: Omit<PedidoDeConserto, 'aparelhoId'> & { id: string; aparelhoId?: string; prioridade?: string }) =>
+  enviar<unknown>('POST', '/manutencao', pedido, { lojaId });
 
 /**
  * A foto guardada no servidor da loja tem o endereço dele por dentro (`localhost`): de outro aparelho da loja, ela abre pelo mesmo servidor

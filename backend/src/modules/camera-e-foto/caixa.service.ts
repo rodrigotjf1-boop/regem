@@ -11,9 +11,11 @@ import {
   type SituacaoDoCaso, type TipoDoCaso,
 } from './contas-do-caixa';
 import type { ConversaDto, ExplicarDto } from './dto/caixa.dto';
-import { anotarCaixa, asLojasDe, conflito, exigirCaixa, exigirPresidente, instante, naoAchei, naVez, pedidoUsado, recusar, RelogioDaPeca, umTexto, type Executor } from './foto.comum';
-import { naHoraDela, type LojaNaFoto } from './fotos.leitura';
+import { anotarCaixa, conflito, instante, naVez, pedidoUsado, recusar, RelogioDaPeca, umTexto, type Executor } from './foto.comum';
+import type { LojaNaFoto } from './fotos.leitura';
 import { LigarOCaixaService, type CaixaLigadoNaTela } from './ligar-o-caixa.service';
+import { acharCaso, asLojasDoCaixa } from './recortes.leitura';
+import { RecortesService, type ImagensDoCaso, type RecorteDaLinha } from './recortes.service';
 
 export interface CasoNaLista {
   id: string;
@@ -51,8 +53,11 @@ export interface LinhaNaTela {
   porque: string;
 }
 export interface CasoNaTela extends CasoNaLista {
-  faltam: LinhaNaTela[];
-  voce: LinhaNaTela[];
+  /** O que falta explicar, com o recorte de cada linha: é só nelas que ele se pede. */
+  faltam: (LinhaNaTela & { recorte: RecorteDaLinha })[];
+  imagens: ImagensDoCaso;
+  /** O que você já explicou. O recorte que veio antes disso continua aqui até o prazo. */
+  voce: (LinhaNaTela & { recorte: RecorteDaLinha })[];
   doCaixa: LinhaNaTela[];
   /** O motivo inocente vem primeiro. */
   podeSer: string[];
@@ -70,7 +75,7 @@ export interface OCaixaNaTela {
 
 const ddmm = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const linha = (l: LinhaDoCaso): LinhaNaTela => ({ id: l.id, oque: l.oque, hora: l.hora, numero: l.numero, nome: l.nome, centavos: l.centavos, porque: porque(l) });
-const SEM_ACHAR = () => naoAchei('Este caso não está mais aqui. Atualize a tela.', 'CASO_NAO_ENCONTRADO');
+
 export const TEXTO_NO_MAXIMO = 300;
 
 /** O "vou acompanhar" do mesmo caixa, do mesmo tipo: enquanto ele vale, o caso novo dali é marcado. */
@@ -88,12 +93,11 @@ export class CaixaService {
     private readonly relogio: RelogioDaPeca,
     private readonly ligar: LigarOCaixaService,
     private readonly auditoria: AuditoriaService,
+    private readonly recortes: RecortesService,
   ) {}
 
-  private async lojasDe(ex: Executor, u: AuthUser, unidade: string | null): Promise<Map<string, LojaNaFoto>> {
-    exigirCaixa();
-    exigirPresidente(u);
-    return new Map(naHoraDela(await asLojasDe(ex, u, unidade), this.relogio.agora()).map((l) => [l.id, l]));
+  private lojasDe(ex: Executor, u: AuthUser, unidade: string | null): Promise<Map<string, LojaNaFoto>> {
+    return asLojasDoCaixa(ex, u, unidade, this.relogio.agora());
   }
 
   async aba(u: AuthUser, unidade: string | null): Promise<OCaixaNaTela> {
@@ -124,12 +128,14 @@ export class CaixaService {
     return this.oCaso(this.db, u, lojas, id);
   }
   private async oCaso(ex: Executor, u: AuthUser, lojas: ReadonlyMap<string, LojaNaFoto>, id: string): Promise<CasoNaTela> {
-    const c = await this.achar(ex, u, lojas, id);
+    const c = await acharCaso(ex, u, lojas, id);
     const vizinhos = await lerCasos(ex, u.tenantId, sql`k.unidade_id = ${c.lojaId}::uuid and k.dia >= ${somarDias(c.dia, -DIAS_ACOMPANHANDO)}::date and k.conversa is not null`);
     const loja = lojas.get(c.lojaId) as LojaNaFoto;
     const falta = semExplicar(c);
+    const { porLinha, imagens } = await this.recortes.doCaso(ex, u, c, loja);
+    const comRecorte = (l: LinhaDoCaso) => ({ ...linha(l), recorte: porLinha.get(l.id) as RecorteDaLinha });
     return {
-      ...this.naLista(c, loja, vizinhos), faltam: falta.map(linha), voce: deVoce(c).map(linha), doCaixa: doCaixa(c).map(linha), podeSer: c.conversa ? [] : podeSer(c.tipo, falta),
+      ...this.naLista(c, loja, vizinhos), faltam: falta.map(comRecorte), imagens, voce: deVoce(c).map(comRecorte), doCaixa: doCaixa(c).map(linha), podeSer: c.conversa ? [] : podeSer(c.tipo, falta),
       conversa: c.conversa ? { resultado: c.conversa.resultado, dia: ddmm(c.conversa.dia), ate: c.conversa.ate ? ddmm(c.conversa.ate) : null, texto: c.conversa.texto } : null,
       fica: this.guardadoAte(c, loja),
     };
@@ -138,11 +144,7 @@ export class CaixaService {
     const ate = ficaAte(c.fechadoEm === null ? null : loja.relogio.dia(c.fechadoEm));
     return ate && (ate.slice(0, 4) === loja.hoje.slice(0, 4) ? ddmm(ate) : `${ddmm(ate)}/${ate.slice(0, 4)}`);
   }
-  private async achar(ex: Executor, u: AuthUser, lojas: ReadonlyMap<string, LojaNaFoto>, id: string): Promise<CasoGravado> {
-    const [c] = await lerCasos(ex, u.tenantId, sql`k.id = ${id}::uuid`);
-    if (!c || !lojas.has(c.lojaId)) throw SEM_ACHAR();
-    return c;
-  }
+
 
   /** "Tem explicação": o que você sabe destas linhas. Sem nada mais faltando, o caso fecha. */
   explicar(u: AuthUser, unidade: string | null, id: string, d: ExplicarDto): Promise<CasoNaTela> {
@@ -179,7 +181,7 @@ export class CaixaService {
   ): Promise<CasoNaTela> {
     const lojas = await this.lojasDe(this.db, u, unidade);
     await naVez(this.db, 'caixa', u.tenantId, async (tx) => {
-      const c = await this.achar(tx, u, lojas, id);
+      const c = await acharCaso(tx, u, lojas, id);
       const toque = c.toques[d.id.toLowerCase()];
       if (toque !== undefined) {
         if (toque !== oque) throw pedidoUsado();

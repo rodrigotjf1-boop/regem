@@ -8,10 +8,13 @@ import * as portas from './dto/cameras.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O REGEM NÃO VÊ, NÃO RECEBE E NÃO GUARDA IMAGEM DE CÂMERA (CD-9). Aqui cada porta das câmeras, cada campo que ela lê e cada coluna que guarda está
-// escrito numa lista fechada: um campo novo (um vídeo, o endereço de uma câmera, a senha de um gravador) reprova até alguém ler esta linha.
+// DADOS E CÂMERAS NÃO VÊ, NÃO RECEBE E NÃO GUARDA IMAGEM DE CÂMERA (CD-9). Aqui cada porta das câmeras, cada campo que ela lê e cada coluna que guarda
+// está escrito numa lista fechada: um campo novo (um vídeo, o endereço de uma câmera, a senha de um gravador) reprova até alguém ler esta linha.
 //
 // A única imagem que entra é uma foto que a loja tira: a da câmera no teto ou a da placa na parede. Os bytes são conferidos em `cameras-pg.teste-spec.ts`.
+//
+// A EXCEÇÃO É UMA SÓ, e mora em outra peça (mig 667, fase OL3 de "Conferir pela câmera e pela foto"): `caixa_recorte`, a área do caixa na hora de um
+// cancelamento, com a cabeça de todos apagada dentro da loja, cifrada, só para o presidente e com prazo. A última prova daqui a mantém sozinha.
 
 /** O que nenhum caminho, campo ou coluna das câmeras pode ter no nome. */
 const DE_IMAGEM = /v[ií]deo|stream|rtsp|rtmp|onvif|snapshot|frame|ao.?vivo|playback|\bdvr\b|\bnvr\b|imagem|endereco|\burl\b|\bhost\b|\bip\b|porta_de_rede|\blogin\b|usuario|senha|password|token|chave/i;
@@ -62,6 +65,8 @@ it('as colunas que guardam as câmeras são estas, e nada mais', () => {
       'a_partir_de', 'caixa_ligado', 'caixa_ligado_em', 'ciencia_documento_id', 'comparar_foto', 'criado_em', 'impacto_em', 'impacto_nome', 'impacto_ref', 'leitura', 'leitura_em',
       'pedir_outra', 'quando_acabando', 'updated_at', 'versao',
     ],
+    // O que o Farol disse de cada câmera (mig 667): com ou sem imagem, desde quando, as quedas e o relógio. Nenhuma imagem, endereço ou senha.
+    camera_leitura: ['cameras', 'falha', 'lido_em', 'manda_recorte', 'programa_ligado', 'programa_visto_em', 'tentou_em', 'unidade_id'],
     dados_camera: ['criado_em', 'id', 'lugar', 'mostra', 'nome', 'pega_porta', 'saiu_em', 'unidade_id', 'virada_em'],
     dados_camera_loja: [
       'atualizado_em', 'aviso_documento_id', 'conferida_em', 'conferida_por', 'conferida_por_nome', 'criado_em', 'guarda_dias', 'som', 'tem_camera', 'unidade_id', 'versao',
@@ -72,6 +77,19 @@ it('as colunas que guardam as câmeras são estas, e nada mais', () => {
   expect(Object.values(colunas).flat().filter((c) => DE_IMAGEM.test(c))).toEqual([]);
   // O único arquivo é o anexo, e o banco só aceita dele foto (e o PDF do boletim, no caso de vazamento).
   expect(de('dados_anexo')).toEqual(['bytes', 'camera_id', 'caso_id', 'conteudo', 'criado_em', 'criado_por', 'criado_por_nome', 'id', 'mime', 'placa_id', 'sha256', 'tipo']);
+});
+
+it('a única imagem de câmera que o Regem guarda é o recorte do balcão do caixa, e só um arquivo do servidor a lê', () => {
+  const comImagem = [...colunasDasMigrations()].filter(([, colunas]) => colunas.has('farol_id') && colunas.has('conteudo')).map(([t]) => t);
+  expect(comImagem).toEqual(['caixa_recorte']);
+  const raiz = join(__dirname, '..');
+  const arquivos = (readdirSync(raiz, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && !/spec\.ts$/.test(f));
+  // Quem tem uma consulta a `caixa_recorte` e fala de `conteudo`: o serviço do recorte, e mais ninguém.
+  const quem = arquivos.filter((f) => {
+    const codigo = readFileSync(join(raiz, f), 'utf8');
+    return /\b(from|join|update|into)\s+caixa_recorte\b/.test(codigo) && /\bconteudo\b/.test(codigo.replace(/conteudo->>/g, ''));
+  });
+  expect(quem.map((f) => f.replace(/\\/g, '/'))).toEqual(['camera-e-foto/recortes.service.ts']);
 });
 
 it('o servidor das câmeras não abre conexão com nada: ele não tem como chegar numa câmera', () => {

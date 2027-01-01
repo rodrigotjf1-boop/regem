@@ -552,9 +552,12 @@ export default async function roteiroDoCaixa({ nav, base, ok, foto, larguras }) 
     ok(await avisou(page, 'Ajustes salvos.'), 'os ajustes são salvos');
     await foi(() => envios(S, SALVAR_O_CAIXA), [{ versao: 1, aPartirDe: 6 }, { versao: 1, aPartirDe: 6 }], 'só o ajuste que mudou, com a versão vista');
     ok(await focoEm(page, 'caixa-ajustes-titulo'), 'o foco volta ao título dos ajustes');
+    await semAvisos(page);
     await g.locator('#caixa-ajustes-ligado').click();
     await botao(g, 'Salvar alterações').click();
     await foi(() => envios(S, SALVAR_O_CAIXA).at(-1), { versao: 2, ligado: false }, 'desligar leva só isso, com a versão nova');
+    // O pedido sai antes de a resposta chegar: enquanto grava, a gaveta não fecha.
+    ok(await avisou(page, 'Ajustes salvos.'), 'e o segundo salvar também é dito');
     await semAvisos(page);
     await page.keyboard.press('Escape');
     ok(await sumiu(g), 'sem nada por salvar, fecha sem perguntar');

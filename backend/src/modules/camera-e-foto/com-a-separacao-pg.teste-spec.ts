@@ -10,6 +10,7 @@ import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { AsFotos, NAO, NAO_DEU, PONTOS, SIM } from './as-fotos.teste-spec';
 import { AGORA, BancoDaFoto, HOJE, impressao, onde, SO_O_RELOGIO, type QuemMexe } from './banco-da-foto.teste-spec';
 import { naLoja, OCaixa, RELATORIO } from './o-caixa.teste-spec';
+import { FAROL_DO_TESTE, umaCamera } from './o-farol.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -18,8 +19,9 @@ import { naLoja, OCaixa, RELATORIO } from './o-caixa.teste-spec';
 // banco da empresa dele, e a rotina, que olha todas, pela de sempre. As respostas têm de ser as mesmas. Tudo inventado.
 
 const NOME = 'camera_e_foto_separada';
-const TABELAS = ['foto_certa', 'foto_conferida', 'foto_recado', 'caixa_caso', 'camera_foto_ajuste'] as const;
+const TABELAS = ['foto_certa', 'foto_conferida', 'foto_recado', 'caixa_caso', 'camera_foto_ajuste', 'caixa_recorte', 'caixa_recorte_ajuste', 'camera_leitura'] as const;
 const APAGAR = [
+  ...['caixa_recorte', 'caixa_recorte_ajuste', 'camera_leitura', 'dados_camera_placa', 'dados_camera_loja', 'integracao_token_loja'],
   ...['foto_recado', 'foto_conferida', 'foto_certa', 'caixa_caso', 'camera_foto_ajuste', 'graph_ligacao', 'alerta_kds', 'tarefa_instancia', 'tarefa_def', 'escala_alocacao', 'escala_regra', 'etiqueta'],
   ...['ciencia', 'documento_controlado', 'lancamento_caixa', 'comanda_item', 'comanda', 'caixa_sessao', 'equipamento', 'produto', 'contador', 'colaborador'],
 ];
@@ -65,13 +67,14 @@ const recusa = async (p: Promise<unknown>): Promise<unknown> => p.then(() => 'n�
 
 export function provaDaCameraEFoto(url: () => string): void {
   describe('a câmera e a foto, com a separação por empresa ligada no banco', () => {
-    const chaves = { PADRAO_POR_FOTO: process.env.PADRAO_POR_FOTO, CAIXA_CONFERIDO: process.env.CAIXA_CONFERIDO };
+    const AMBIENTE = { PADRAO_POR_FOTO: '1', CAIXA_CONFERIDO: '1', SEGREDOS_CHAVE: Buffer.alloc(32, 7).toString('base64'), ...FAROL_DO_TESTE };
+    const chaves = Object.fromEntries(Object.keys(AMBIENTE).map((k) => [k, process.env[k]]));
     let bancos: Record<'sempre' | 'separada', BancoDaNuvemDaFoto>;
     let quem: Record<'sempre' | 'separada', QuemMexe>;
 
     beforeAll(async () => {
       jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: AGORA });
-      Object.assign(process.env, { PADRAO_POR_FOTO: '1', CAIXA_CONFERIDO: '1' });
+      Object.assign(process.env, AMBIENTE);
       bancos = { sempre: new BancoDaNuvemDaFoto(url(), false), separada: new BancoDaNuvemDaFoto(url(), true) };
       for (const b of Object.values(bancos)) await b.montar();
       quem = { sempre: await bancos.sempre.quemMexe(), separada: await bancos.separada.quemMexe() };
@@ -177,11 +180,43 @@ export function provaDaCameraEFoto(url: () => string): void {
       const { casos } = await diz(() => tela.aba(presidente));
       expect(casos).toHaveLength(1);
       const c = await diz(() => tela.caso(presidente, casos[0].id));
+      // O recorte: falta a placa e o Farol; com os dois, pede, espera, vê e abre. Outra linha fica para a rotina, e a cópia de lá também.
+      saida.push(await recusa(banco.pedido(() => tela.pedir(presidente, c.id, c.faltam[1].id))));
+      await tela.placa(banco.centro, 'caixa', banco.T);
+      await tela.respondeu(banco.centro, 30, banco.T);
+      await tela.ligadaAoFarol(banco.centro, { escopos: ['producao.ler'] }, banco.T);
+      await diz(() => tela.pedir(presidente, c.id, c.faltam[1].id));
+      const veio = await diz(() => tela.recorte(presidente, c.id, c.faltam[1].id));
+      expect(veio).toMatchObject({ situacao: 'pronto', gravador: { das: '23:17', ate: '23:19' } });
+      saida.push((await banco.pedido(() => tela.imagem(presidente, c.id, c.faltam[1].id))).bytes.length);
+      await diz(() => tela.pedir(presidente, c.id, c.faltam[2].id));
+      saida.push(await tela.doRecorte.umaBusca(banco.T));
+      tela.farol.cameras = [umaCamera({ id: 'balcao' }), umaCamera({ id: 'salao', nome: 'Salão', canal: 1, caixas: [], imagem: 'sem', sem_imagem_desde: '2027-07-11T04:00:00.000Z' })];
+      await diz(() => tela.asCameras(presidente, banco.centro.id));
+      const doGerente = await diz(() => tela.asCameras(quem[qual].gerente));
+      expect(doGerente.cameras.map((x: any) => x.situacao)).toEqual(['parada', 'relogio']);
+      const ajuste = await banco.pedido(() => tela.ajustes(presidente));
+      await diz(() => tela.porta.mudarAjustes(presidente, { versao: ajuste.versao, guardaRecorteDias: 15 }));
+      saida.push((await tela.osRecortes(banco.T)).map(({ conteudo: _cifrado, ...r }) => r));
+      expect(tela.farol.foraDoContrato).toEqual([]);
+
       const explicado = await diz(() => tela.explicar(presidente, c, [c.faltam[0].id]));
       await diz(() => tela.conversa(presidente, explicado, 'acompanha', { texto: 'Combinei de olhar juntos' }));
       saida.push(await recusa(banco.pedido(() => tela.explicar(presidente, c, [c.faltam[1].id]))));
       await diz(() => tela.aba(presidente));
       saida.push(await tela.gravados(), await banco.trilha('caixa_'));
+      // O prazo, pela rotina que olha todas: acompanhando, o caso está aberto e nada sai; no dia em que ele fecha, os dois saem.
+      tela.em(naLoja('2027-08-11', '23:50'));
+      const acompanhando = await tela.doRecorte.umaLimpeza(banco.T);
+      expect(acompanhando).toEqual({ apagados: 0, falharam: 0 });
+      saida.push(acompanhando);
+      tela.em(naLoja('2027-08-12', '00:01'));
+      const limpou = await tela.doRecorte.umaLimpeza(banco.T);
+      expect(limpou).toEqual({ apagados: 2, falharam: 0 });
+      saida.push(limpou, await tela.osRecortes(banco.T));
+      // Um de volta, para a prova de quem vê o quê.
+      tela.em(AGORA.toISOString());
+      await diz(() => tela.pedir(presidente, c.id, c.faltam[1].id));
       return saida;
     }
 

@@ -17,7 +17,7 @@ import { baixar } from './papeis.service';
 // Configurações › Dados e câmeras › Câmeras (fase CD2; protótipo `mockups/regem-dados-da-loja.html`, CD-8 e CD-9; mig 634). Só NUVEM.
 //
 //  • Quem cuida: o presidente (e o C&O) em todas as lojas; o gerente, na dele, quando o ajuste deixa. A régua é do serviço.
-//  • O Regem não vê, não recebe e não guarda imagem de câmera: não há porta para vídeo, endereço de câmera nem senha de gravador
+//  • Por aqui não entra nem sai imagem de câmera: não há porta para vídeo, endereço de câmera nem senha de gravador
 //    (`cameras-sem-imagem.spec.ts`). A foto que entra é a da câmera no teto ou a da placa na parede.
 //  • Câmera em banheiro, vestiário ou provador é recusada, com o motivo.
 @Controller('dados-da-loja')

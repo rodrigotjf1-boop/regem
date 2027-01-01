@@ -39,6 +39,8 @@ export interface FatosDaFolha {
   candidatosSemFim: number;
   fotos: { ponto: number; vistoria: number; tarefa: number };
   cameras: readonly { loja: string; dias: number | null; situacao: SituacaoDasCameras; onde: readonly string[] }[];
+  /** Há recorte do balcão do caixa guardado (mig 667)? É a única imagem de câmera que chega aqui, já sem rosto. */
+  recorteDoCaixa?: boolean;
   combinado: number;
   /** O nome da contabilidade, quando a loja cadastrou. */
   contador: string | null;
@@ -139,7 +141,9 @@ export function montarFolha(f: FatosDaFolha): LinhaDaFolha[] {
     },
     cameras: {
       titulo: 'Imagens das câmeras', oQue: oQueFilma(f), paraQue: 'Segurança', quemVe: 'Quem está em Câmeras', ateQuando: ateDasCameras(f),
-      nota: 'Ficam no gravador da loja. O Regem não vê, não recebe e não guarda.',
+      nota: f.recorteDoCaixa
+        ? 'O vídeo fica no gravador da loja. Aqui só há o recorte do balcão que o presidente pediu, com os rostos apagados: só ele abre, e sai sozinho em até 90 dias.'
+        : 'Ficam no gravador da loja. O Regem não vê, não recebe e não guarda.',
     },
     negocio: {
       titulo: 'Fornecedores e quem ajuda a loja', oQue: 'Nome, telefone e e-mail de fornecedor, contador e advogado', paraQue: 'Comprar, pagar e pedir ajuda',

@@ -260,6 +260,7 @@ const ONDE = {
   'Pessoas › Gerenciamento de ponto': () => temNoMenu('Gerenciamento de ponto'),
   'Pessoas › Gerenciamento de ponto › Desligamento de colaborador': () => temNoMenu('Gerenciamento de ponto') && desligamento().includes('Desligamento de colaborador'),
   'Pessoas › Gerenciamento de ponto › Registrar desligamento': () => temNoMenu('Gerenciamento de ponto') && desligamento().includes("'Registrar desligamento'"),
+  'Configurações › Dados e câmeras': () => temNoMenu('Dados e câmeras'),
   'Financeiro › Impostos e obrigações': () => temNoMenu('Impostos e obrigações'),
   'Delivery › WhatsApp': () => temNoMenu('WhatsApp'),
   'Delivery › Configurações › Integrações': () => menu().includes("{ href: '/delivery/configuracoes', label: 'Configurações'") && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'integracoes', label: 'Integrações' }"),

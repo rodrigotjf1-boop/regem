@@ -10,17 +10,19 @@ import { texto2 } from '@/components/ui/lista';
 import type { ApiError } from '@/lib/api';
 import { apiCaixa } from '@/lib/api-caixa-conferido';
 import { ondeSeLe, quemEntrouDepois, type CasoNaLista } from '@/lib/caixa-conferido';
+import { paraVerORecorte } from '@/lib/recorte-do-caixa';
 import { toast } from '@/lib/toast';
 import { AjustesDoCaixaEmGaveta } from './ajustes-do-caixa';
 import { AntesDeLigar, Ligar, OAvisoAEquipe, ORelatorioDeImpacto, type OQueLigar } from './antes-de-ligar';
 import { GavetaDoCaso } from './gaveta-do-caso';
 import { OsTurnosQueFugiram } from './lista-dos-casos';
+import { ParaVerORecorte } from './para-ver-o-recorte';
 import { mudouNoCaixa, useRelerComOFoco } from './pecas';
 import { NosUltimosTrintaDias, OQuePedeVoce } from './quadros-do-caixa';
 
 // RELATÓRIOS › CANCELAMENTOS DE ITENS › CAIXA E CÂMERA (protótipo `mockups/regem-camera-e-foto.html`, OL-1 a OL-8; mig 654, só na nuvem, desligada de
-// fábrica): os turnos que fugiram do comum, já sem o que o próprio caixa explica. Só o presidente vê, e quem confere é o servidor. Nesta fase não há
-// imagem de câmera.
+// fábrica): os turnos que fugiram do comum, já sem o que o próprio caixa explica, e o recorte do balcão na hora de cada um. Só o presidente vê, e quem
+// confere é o servidor.
 
 const ALTO = 'caixa-alto';
 type Aberto = { o: 'caso'; caso: CasoNaLista } | { o: 'ajustes' } | { o: OQueLigar } | null;
@@ -50,6 +52,8 @@ export function SecaoDoCaixa() {
     aoErro: (e: ApiError) => mudouNoCaixa(e, { aoFechar: fechar, reler: relerDaAcao }),
   };
   const semLer = quemEntrouDepois(ligar);
+  const faltaParaORecorte = paraVerORecorte(ligar.recorte, !!ligar.ciencia.titulo).some((p) => !p.pronta);
+  const recorte = <ParaVerORecorte l={ligar} aoTrocarOAviso={() => setAberto({ o: 'ciencia' })} />;
 
   return (
     <div className="space-y-4">
@@ -79,7 +83,12 @@ export function SecaoDoCaixa() {
           )}
         </Faixa>
       )}
-      {!ligar.ligado && <AntesDeLigar l={ligar} aoAbrir={(o) => setAberto({ o })} />}
+      {!ligar.ligado && (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <AntesDeLigar l={ligar} aoAbrir={(o) => setAberto({ o })} />
+          {recorte}
+        </div>
+      )}
       {casos.length > 0 ? (
         <>
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
@@ -96,6 +105,7 @@ export function SecaoDoCaixa() {
           </Card>
         )
       )}
+      {ligar.ligado && faltaParaORecorte && recorte}
 
       {aberto?.o === 'caso' && <GavetaDoCaso key={aberto.caso.id} caso={aberto.caso} voltarPara={ALTO} aoFechar={fechar} aoMudar={carregar} />}
       {aberto?.o === 'ajustes' && <AjustesDoCaixaEmGaveta l={ligar} voltarPara={ALTO} aoFechar={fechar} aoSalvo={carregar} />}

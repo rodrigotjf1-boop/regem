@@ -4758,6 +4758,10 @@ const SO_NUVEM = new Set([
   'foto_recado',
   'caixa_caso',
   'camera_foto_ajuste',
+  // O recorte do balcão e como está cada câmera (mig 667, @cloud-only): a imagem vem do Farol direto para a nuvem, e só o presidente a abre, lá.
+  'caixa_recorte',
+  'caixa_recorte_ajuste',
+  'camera_leitura',
   // mig 663 — a aula de 2 minutos com quem recebe e quem fez, a reclamação de som e o recado a um colega: a aula chega pelo celular da pessoa, que já
   // fala com a nuvem, e o resto é do presidente e do gerente.
   'treino_config',

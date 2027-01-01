@@ -23,6 +23,7 @@ export const AGORA = new Date('2027-07-12T13:00:00Z');
 
 /** Do banco dividido com as outras specs, dos filhos para os pais. */
 const ENTRE_UM_E_OUTRO = [
+  ...['caixa_recorte', 'caixa_recorte_ajuste', 'camera_leitura', 'dados_camera_placa', 'dados_camera_quem', 'dados_camera', 'dados_camera_loja', 'dados_ajuste', 'integracao_token_loja', 'pedido_manutencao'],
   'foto_recado', 'foto_conferida', 'foto_certa', 'caixa_caso', 'camera_foto_ajuste', 'graph_ligacao', 'vigia_incidente', 'alerta_kds', 'tarefa_instancia', 'tarefa_def', 'escala_alocacao', 'escala_regra', 'etiqueta',
   'ciencia', 'documento_controlado', 'atendimento_chamado', 'sangria_correcao', 'lancamento_caixa', 'tipo_sangria', 'retirada_nao_buscada', 'comanda_item', 'pedido_externo', 'comanda', 'caixa_sessao', 'equipamento',
   'produto', 'modulo_ativacao', 'entitlement', 'colaborador',
@@ -42,6 +43,15 @@ export const onde = (u: AuthUser): string | null => u.unidadeId ?? null;
 /** Uma impressão inventada: a mesma palavra, a mesma impressão. */
 export const impressao = (palavra: string): string => createHash('sha256').update(palavra).digest('hex');
 
+/** O que é só da nuvem e a conferência do caixa lê: as câmeras que a loja contou e a ligação com o Farol. Dos pais para os filhos. */
+const DA_NUVEM: readonly (readonly [string, string])[] = [
+  ['414_vigia_incidente', 'vigia_incidente'], ['450_graph_ligacao', 'graph_ligacao'], ['617_leitor_de_documentos', 'ponto_afastamento'], ['604_escala_regra_loja', 'escala_regra_loja'],
+  ['295_integracao_token_loja', 'integracao_token_loja'], ['329_integracao_ligacao', 'integracao_ligacao'], ['624_dados_da_loja', 'dados_ajuste'], ['634_cameras_e_vazamento', 'dados_camera_loja'],
+  ['634_cameras_e_vazamento', 'dados_camera'], ['634_cameras_e_vazamento', 'dados_camera_quem'], ['634_cameras_e_vazamento', 'dados_camera_placa'], ['634_cameras_e_vazamento', 'dados_caso'],
+  ['634_cameras_e_vazamento', 'dados_anexo'],
+];
+export const A_DO_RECORTE = '667_recorte_do_caixa';
+
 export class BancoDaFoto extends BancoDosPrazos {
   auditoria!: AuditoriaService;
 
@@ -50,7 +60,12 @@ export class BancoDaFoto extends BancoDosPrazos {
     await this.admin.query(`create schema ${SCHEMA}`);
     this.pool = new Pool({ connectionString: process.env.TEST_PG_URL, max: 8, application_name: SCHEMA, options: `-c search_path=${SCHEMA},public -c timezone=UTC` });
     this.db = drizzle(this.pool, { schema });
-    for (const [migration, tabela] of [['414_vigia_incidente', 'vigia_incidente'], ['450_graph_ligacao', 'graph_ligacao'], ['617_leitor_de_documentos', 'ponto_afastamento'], ['604_escala_regra_loja', 'escala_regra_loja']]) await this.aplicarTexto(soATabela(migration, tabela));
+    for (const [migration, tabela] of DA_NUVEM) await this.aplicarTexto(soATabela(migration, tabela));
+    // Como depois da 302 (a autorização da empresa inteira) e da 634 (os ajustes das câmeras).
+    await this.aplicarTexto(`alter table integracao_token_loja alter column unidade_id drop not null, drop constraint if exists ck_integracao_token_loja_escopos;
+      alter table dados_ajuste add column if not exists guarda_imagem_dias integer not null default 30, add column if not exists perguntar_meses integer not null default 6,
+        add column if not exists gerente_cameras boolean not null default true;`);
+    await this.aplicar(A_DO_RECORTE);
     this.auditoria = new AuditoriaService(this.db);
     await this.q(`insert into empresa (id, nome) values ($1, 'Burger da Praça'), ($2, 'Outra empresa do teste')`, [this.T, this.T2]);
     this.centro = await this.loja(this.T, 'Loja Centro');
@@ -82,6 +97,12 @@ export class BancoDaFoto extends BancoDosPrazos {
       cozinheira: await this.usuario(T, 'Célia Cozinheira', 'execucao', centro),
     };
   }
+
+  /** A migration do recorte outra vez, como quando alguém repete o Run: a conferência do fim dela. */
+  deNovoADoRecorte = async (): Promise<{ objeto: string; ok: boolean }[]> => {
+    const r = await this.aplicar(A_DO_RECORTE);
+    return (Array.isArray(r) ? r[r.length - 1] : r).rows;
+  };
 
   // ─── As tarefas e as fotos ──────────────────────────────────────────────
 

@@ -295,7 +295,8 @@ const EQUIPE: LinhaDoMapa[] = [
   ...fica('equipe', 'O mês mandado ao contador, com o ponto e com quem entrou, saiu ou se afastou: fica cifrado, e o arquivo com dado de pessoa se apaga quando nenhum link vale mais.',
     'pacote_parte', 'pacote_arquivo', 'pacote_mudanca'),
   ...fica('equipe', 'O insumo do estoque, com quem conferiu o rótulo: é o que prova que alguém olhou.', 'item_estoque'),
-  ...fica('equipe', 'Quem vê as imagens das câmeras da loja. A imagem fica no gravador da loja, nunca aqui.', 'dados_camera_quem'),
+  ...fica('equipe', 'Quem vê as imagens das câmeras da loja. O vídeo fica no gravador da loja, nunca aqui.', 'dados_camera_quem'),
+  ...fica('equipe', 'O balcão do caixa na hora de um cancelamento, com a cabeça de todos apagada dentro da loja: não diz quem é. Fica cifrado, só o presidente abre, e sai sozinho em até 90 dias.', 'caixa_recorte'),
   ...fica('equipe', 'O registro de um vazamento, com quem usava o aparelho, quem decidiu e as provas: a regra da ANPD manda guardar por 5 anos.',
     'dados_caso', 'dados_caso_evento', 'dados_caso_envio', 'dados_anexo'),
   ...fica('equipe', 'A entrada de cada destilado, com quem abriu a caixa, a nota e as fotos: é o que diz de onde a bebida veio.', 'destilado_entrada'),
@@ -369,7 +370,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'nome de setor, função, turno, lugar, aparelho, lista ou regra da loja': [
     'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'aparelho', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
     'horario_especial', 'feriado', 'evento_loja', 'pulso_evento', 'tipo_ocorrencia', 'tipo_sangria', 'sangria_correcao', 'forma_pagamento', 'cardapio_area_entrega', 'cardapio_bairro', 'vaga', 'vaga_qr',
-    'dados_camera', 'alimentos_pia', 'salao_placa_foto', 'salao_som', 'camera_foto_ajuste',
+    'dados_camera', 'alimentos_pia', 'salao_placa_foto', 'salao_som', 'camera_foto_ajuste', 'caixa_recorte_ajuste', 'camera_leitura',
   ],
   // A foto da tarefa continua na tarefa, com o prazo de 30 dias dela. Aqui ficam os pontos e a impressão, e a foto com gente não sai pela rota.
   'a foto certa do prato e o que cada foto da tarefa mostrou dela': ['foto_certa', 'foto_conferida', 'foto_recado'],

@@ -53,7 +53,7 @@ export async function lerFatos(
   const ids = Object.keys(PRINCIPAIS) as (keyof typeof PRINCIPAIS)[];
   const [tem] = linhas(
     await ex.execute(sql`
-      select ${sql.join(ids.map((id) => sql`(${alguma(PRINCIPAIS[id])}) as ${sql.raw(id)}`), sql`, `)}, (${alguma(COM_FOTO, sql`foto_ref is not null`)}) as fotos,
+      select ${sql.join(ids.map((id) => sql`(${alguma(PRINCIPAIS[id])}) as ${sql.raw(id)}`), sql`, `)}, (${alguma(COM_FOTO, sql`foto_ref is not null`)}) as fotos, ${existe('caixa_recorte')} as recorte_do_caixa,
              ${sql.join(SEM_LIMPEZA.map((x, i) => sql`${existe(x.tabela, x.mais)} as ${sql.raw(`sem_limpeza_${i}`)}`), sql`, `)}`),
   );
   // A limpeza das conversas (a cada 6 horas) vale para a empresa inteira, pelo menor prazo que alguma loja escolheu.
@@ -88,6 +88,7 @@ export async function lerFatos(
     candidatosSemFim: DIAS_DA_CONVERSA,
     fotos: GUARDA_DAS_FOTOS,
     cameras: nasLojas,
+    recorteDoCaixa: tem.recorte_do_caixa === true,
     combinado: o.combinado,
     contador: o.contador,
     perfis: [...perfis.values()].sort((a, b) => ordemDoNivel(a.nivel) - ordemDoNivel(b.nivel) || (a.nome < b.nome ? -1 : 1)),

@@ -531,3 +531,39 @@ empurra.
   entrega (o reenvio) que guardar (auditoria do KDS, KDS-R1-31 — antes ia à tela das duas vezes).
   Credencial recusada (401/403) — na busca **ou ao devolver o resultado** —: o Regem espera 5 min antes de tentar de novo
   (e não manda os resultados que faltavam do lote: o Farol reenvia); outra falha, 30 s (KDS-R1-26).
+
+## 11. Regem → Farol: o recorte do balcão e as câmeras (fase OL3 da "câmera e foto", mig 667)
+
+O caso do caixa (`CAIXA_CONFERIDO=1`) já sabe a hora. O Regem pede ao Farol **a área daquele caixa naquela hora**; o
+programa da loja corta a área, apaga a cabeça de todos ali mesmo e manda só isso. O vídeo não sai da loja, e a imagem
+inteira da câmera nunca chega ao Regem. O contrato é um arquivo só, guardado nos dois repositórios, byte a byte:
+`contratos/recorte-do-caixa.json` (Farol) e `backend/src/modules/camera-e-foto/recorte-do-caixa.farol.json` (Regem). Mudou
+um lado, muda o outro no mesmo dia.
+
+- **Quem pede:** a nuvem do Regem (`farol-recorte.cliente.ts`), em `{FAROL_ALERTAS_URL}` (a mesma dos alertas), com
+  `Authorization: Bearer {FAROL_RECORTE_TOKEN}`. O token é outro, só para isto: no Farol,
+  `npm run provisionar -- transporte regem-recorte recorte`. Sem uma das duas variáveis, nada é pedido, e a tela diz que
+  a loja não está ligada.
+- **Para qual loja:** a mesma régua da porta (§1): um acesso do cliente `farol` para a loja ou para a empresa dela, vivo.
+
+| O quê | Rota do Farol |
+|---|---|
+| pedir | `POST /v1/integracao/recortes` `{ loja_regem_id, caixa, hora }`, com `Idempotency-Key` |
+| saber se já veio, e a imagem | `GET /v1/integracao/recortes/{id}?loja_regem_id=` |
+| apagar a cópia de lá | `DELETE /v1/integracao/recortes/{id}?loja_regem_id=` |
+| como está cada câmera | `GET /v1/integracao/cameras?loja_regem_id=` |
+
+- **Antes de pedir**, o Regem confere, nesta ordem: a conferência ligada, a equipe ciente de um aviso que fala da câmera, o
+  relatório de impacto, a placa na área do caixa, a chave que cifra a imagem e a ligação com o Farol. Falta uma, e nada sai.
+- **Uma linha do caso, um recorte:** a chave é `regem:<id do recorte>:<tentativa>`. A tentativa só anda quando o Farol já
+  tinha respondido; o pedido que talvez não tenha chegado repete a mesma.
+- **O que volta é conferido** (`recorte-do-caixa.ts`): é o pedido certo, a hora pedida, a imagem pelos bytes, no máximo
+  1.500.000 bytes e 960 de lado, e a marca SHA-256. Fora disso, não é guardada.
+- **Guardado e apagado:** o Regem cifra a imagem no banco da nuvem e manda o Farol apagar a cópia dele logo depois; sem a
+  confirmação, a rotina repete de 2 em 2 minutos (lá, ela morre sozinha em 24 horas). Aqui, sai 30 dias depois do turno (15
+  ou 60, no ajuste); a do caso aberto, quando ele fechar, e no máximo em 90 dias.
+- **Quem vê:** só o presidente. As câmeras (com ou sem imagem, o relógio do gravador e a placa) também o gerente, da loja
+  dele, sem nada do que é do caixa.
+- **O relógio do gravador** (`relogio.adiantado_s`): nulo é "ninguém mediu". Nunca vira zero.
+- **O Farol de antes** responde 404 `rota_nao_encontrada`: a tela diz que o Farol desta loja ainda não manda o recorte, e o
+  caso segue só com a hora.

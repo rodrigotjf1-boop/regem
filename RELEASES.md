@@ -23,6 +23,27 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O recorte do balcão sem rosto e "As câmeras": a fase OL3 da conferência pela câmera e pela foto (01/01/2027; mig 667, só nuvem; com o Farol,
+  migration 070 de lá) — depois do `.exe` 1.30.27; nada para a loja instalar do Regem (a linha nova do `sync-daemon.mjs` só diz que as três tabelas
+  não sincronizam, e viaja no próximo `.zip` e `.exe`).** Usa a chave que já existe, `CAIXA_CONFERIDO=1`, e uma variável nova no serviço da nuvem,
+  `FAROL_RECORTE_TOKEN`. Sem ela, a tela diz que a loja não está ligada no Farol, e o caso do caixa segue só com a hora.
+  **Antes do merge:** a mig 667 na nuvem. A conferência dela devolve 4 linhas, todas com `ok = true`. São três tabelas: `caixa_recorte`,
+  `camera_leitura` e `caixa_recorte_ajuste`.
+  **A ordem dos dois lados não importa:** o Regem novo com o Farol de antes diz "O Farol desta loja ainda não manda o recorte"; o Farol novo com o
+  Regem de antes não recebe pedido nenhum.
+  **No caso do caixa (só o presidente):** "Ver o recorte" em cada linha que o próprio caixa não explica. Abrir é pedir: o programa do Farol, no
+  computador da loja, corta só a área do caixa naquela hora, apaga a cabeça de todos ali mesmo e manda a imagem. O vídeo não sai da loja. Ao lado, onde
+  o trecho inteiro está no gravador, com o relógio dele já descontado, ou a frase de que ninguém mediu. A imagem fica cifrada no banco da nuvem, sai 30
+  dias depois do turno (15 ou 60 no ajuste), a do caso aberto quando ele fechar, e nunca passa de 90 dias. A auditoria do recorte é só do presidente.
+  **Antes de pedir, o Regem confere:** a conferência ligada, a equipe ciente de um aviso que fala da câmera, o relatório de impacto, a placa na área
+  do caixa e o Farol ligado na loja. **O aviso publicado antes desta versão diz que não usa câmera:** quem já publicou precisa publicar o novo e a
+  equipe confirmar de novo. A conferência do caixa continua ligando sem nada disso.
+  **Em Configurações › Dados e câmeras › Câmeras:** "Como elas estão agora", com a câmera sem imagem, a de relógio errado e a sem placa; pedir a
+  manutenção, como acertar o relógio e baixar a placa. O gerente vê as da loja dele, sem nenhuma palavra do que é do caixa.
+  **O que falta para a loja ver a primeira imagem:** implantar a API do Farol, atualizar o programa do Farol no computador da loja, marcar no console
+  do Farol a área de cada caixa (papel "caixa e gaveta", com o nome que o caixa tem no Regem) e emitir o token. Sem APK e sem custo fixo: a IA não olha
+  o recorte nesta versão. Fica para depois: as conversas e os avisos pelo Mister (OL4).
+
 - **O que o Mister pode fazer sem perguntar, pelo WhatsApp, e o boleto por foto com a frase assinada (fase SQ3 e o boleto da SQ4, da AG12; 01/01;
   sem migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, pela mesma chave de antes, `MISTER_AUTORIZACOES=1` no serviço
   `regem-api`.** No servidor da loja nada disto existe, e nenhum arquivo de lá mudou.
