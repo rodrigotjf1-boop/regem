@@ -111,7 +111,8 @@ export function mudancaParaOAtendente(m: DetalheDaMudanca, agora: Date = new Dat
     m.cozinha === 'cozinha'
       ? 'O recado já está com a cozinha'
       : m.cozinha === 'loja'
-        ? 'O recado está na tela da loja, que vai ver com a cozinha se ainda dá'
+        ? // G9 de 01/01/2027: sem o "ainda não foi avisada", a IA disse "a cozinha já foi avisada" e desdisse em seguida.
+          'O recado está na tela da loja, e a cozinha ainda não foi avisada: a loja vai ver com ela se ainda dá'
         : 'A loja foi avisada; a cozinha ainda não';
   return `Às ${horaDe(m.em)} o cliente pediu pelo app do iFood a observação: "${m.pedido}". ${cozinha}; ${resposta}.`;
 }

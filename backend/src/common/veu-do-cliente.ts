@@ -20,13 +20,30 @@ export type Veu = {
 
 /** O que a IA precisa saber das marcas (vai junto da conversa). */
 export const AVISO_DO_VEU =
-  'Nesta conversa, o que está entre colchetes — [nome], [endereço 1], [telefone 1] — são dados do cliente que o sistema guardou. Para usar um deles (na resposta, no recado a quem entrega, no resumo), escreva a marca igual, com os colchetes: o sistema põe o dado certo no lugar. Nunca diga ao cliente que há uma marca nem que falta o dado.';
+  'Nesta conversa, o que está entre colchetes — [nome], [endereço 1], [telefone 1] — são dados do cliente que o sistema guardou. Para usar um deles (na resposta, no recado a quem entrega, no resumo), escreva a marca igual, com os colchetes: o sistema põe o dado certo no lugar. Nunca diga ao cliente que há uma marca nem que falta o dado. Sem a marca [nome], fale com ele sem usar nome: nunca escreva um nome que não está nesta conversa.';
 
 const MARCA = /\[(nome|sobrenome|endere[çc]o|telefone|documento|e-?mail)(?:\s+(\d{1,3}))?\]/giu;
 const semAcento = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 /** Palavras que a plataforma manda no lugar do nome, ou que o texto usa o tempo todo: não são nome de ninguém. */
 const NAO_E_NOME = new Set(['cliente', 'consumidor', 'usuario', 'ifood', 'loja', 'pedido', 'entregador', 'nome', 'endereco', 'telefone']);
+
+/**
+ * O NOME QUE A IA INVENTOU (G3 de 31/12/2026 e G5 de 01/01/2027): "Bom jantar, Ana!", "Pode deixar, Ana!" — e a cliente era a Fernanda.
+ * Com o véu, a IA nunca lê o nome do cliente: o nome com que ela o chama e que não está em nada do que leu saiu dela. No lugar vai a
+ * marca, que o Regem troca pelo nome certo; sem o nome da plataforma, a frase fica sem nome. Só no chamado ("…, Ana!" e "Entendi,
+ * Ana."): o nome no meio da frase é assunto, e a palavra que está na conversa (o lanche, quem vai receber) fica.
+ */
+const NAO_E_CHAMADO = new Set([...NAO_E_NOME, ...'obrigado obrigada valeu abraco abracos tchau pessoal amigo amiga senhor senhora feliz bom boa ate sim nao claro certo pronto'.split(' ')]);
+const CHAMADO_COM_EXCLAMACAO = /,[ \t]+(\p{Lu}\p{Ll}{2,})(?=[ \t]*!)/gu;
+const CHAMADO_NA_ABERTURA =
+  /(?<=(?<![\p{L}\p{N}])(?:[Oo]i|[Oo]l[áa]|[Pp]ode deixar|[Dd]e nada|[Oo]brigad[oa]|[Ee]ntend[io]|[Cc]laro|[Cc]erto|[Pp]ronto|[Pp]rontinho|[Aa]notado|[Pp]erfeito|[Cc]ombinado|[Ii]magina|[Ii]sso mesmo|[Ss]into muito|[Pp]oxa|[Dd]esculp[ae]|[Bb]o[am] [a-zç]{3,7})),[ \t]+(\p{Lu}\p{Ll}{2,})(?=[ \t]*(?:[.,:;?]|$))/gmu;
+export function trocarONomeInventado(texto: string, lido: readonly unknown[], marca: string | null): string {
+  const t = String(texto ?? '');
+  const conhecidas = new Set(semAcento(lido.map((x) => String(x ?? '')).join(' ')).match(/\p{L}+/gu) ?? []);
+  const trocar = (tudo: string, nome: string) => (conhecidas.has(semAcento(nome)) || NAO_E_CHAMADO.has(semAcento(nome)) ? tudo : marca ? `, ${marca}` : '');
+  return t.replace(CHAMADO_COM_EXCLAMACAO, trocar).replace(CHAMADO_NA_ABERTURA, trocar);
+}
 
 const LOGRADOURO = new Set(
   'rua r avenida av travessa tv trav estrada estr rodovia rod alameda al praca beco viela ladeira servidao condominio cond conjunto loteamento vila bairro'.split(' '),

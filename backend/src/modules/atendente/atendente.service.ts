@@ -74,6 +74,7 @@ import {
   tirarOTropecoDesfeito,
   tirarOJaRespondi,
   tirarFalaDeBastidor,
+  tirarAPerguntaASiMesmo,
   tirarORascunho,
   trocarAFerramentaPeloSistema,
   tirarOSePassarRepetido,
@@ -89,7 +90,7 @@ import { AtendenteMemoriaService } from './atendente-memoria.service';
 import { OsDadosNaVez } from './os-dados-na-vez';
 import { esperarOPiso } from './piso-da-resposta';
 import { DICA_DO_MENOR_ANTES, chamadoDaFala, dicaDaFala, falaDelicada, menorNaConversa } from '../atendimento/fala-delicada';
-import { AVISO_DO_VEU, veuDoCliente } from '../../common/veu-do-cliente';
+import { AVISO_DO_VEU, trocarONomeInventado, veuDoCliente } from '../../common/veu-do-cliente';
 import {
   CONFERENCIA,
   INSTRUCAO_DO_ASSUNTO,
@@ -669,13 +670,17 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       }
       return feito;
     };
+    // No véu, o que a IA leu nas consultas desta resposta (o nome do entregador, o do produto): não é nome que ela inventou.
+    const lidoNasConsultas: string[] = [];
     const portas = {
       pedir: pedirAIa,
       // Com o véu: a ferramenta recebe o dado do cliente (o recado sai inteiro) e a IA lê o retorno com as marcas.
       executar: veu
         ? async (nome: string, entrada: unknown) => {
             const feito = await executarAFerramenta(nome, veu.descobrir(entrada));
-            return { ...feito, dados: veu.cobrirTudo(feito.dados) };
+            const dados = veu.cobrirTudo(feito.dados);
+            if (SO_LEEM.has(nome)) lidoNasConsultas.push(JSON.stringify(dados ?? ''));
+            return { ...feito, dados };
           }
         : executarAFerramenta,
       modelo,
@@ -709,10 +714,13 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // O papo fora do assunto: a linha `ASSUNTO: fora` sai antes de tudo (o cliente nunca a vê; sozinha, a resposta é vazia).
     // A frase em inglês que escapa sai aqui também — menos para quem escreve em inglês (a noite de 27/12/2026).
     const emIngles = clienteEscreveEmIngles([pergunta, ...falasDeAntes]);
+    // No véu: o que o cliente escreveu e o pedido, sem as respostas de antes (um nome inventado lá não vira conhecido).
+    const oQueAIaLeu = () => [daConversa, perguntaParaAIa, ...lidoNasConsultas, ...memoria.filter((m) => m.role === 'user').map((m) => m.content)];
+    // E2 e G5 da rodada de 01/01/2027: a hesitação da IA ("Anotado, Beatriz? Não, …então:") e, no véu, o nome que ela inventou.
     const textoDe = (r: FimDoLaco) => {
-      const semBastidor = r.motivo === null ? trocarAFerramentaPeloSistema(tirarORascunho(tirarFalaDeBastidor(separarOAssunto(r.texto).texto))) : '';
+      const semBastidor = r.motivo === null ? trocarAFerramentaPeloSistema(tirarAPerguntaASiMesmo(tirarORascunho(tirarFalaDeBastidor(separarOAssunto(r.texto).texto)))) : '';
       const texto = emIngles ? semBastidor : tirarOIngles(semBastidor);
-      return veu ? veu.descobrir(texto) : texto;
+      return veu ? veu.descobrir(trocarONomeInventado(texto, oQueAIaLeu(), veu.nome)) : texto;
     };
     let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;

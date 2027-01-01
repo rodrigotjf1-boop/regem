@@ -94,7 +94,7 @@ describe('o que cada um lê', () => {
     expect(mudancaParaOAtendente(detalhe({ cozinha: 'cozinha' }), antes)).toBe(
       'Às 20:41 o cliente pediu pelo app do iFood a observação: "sem picles". O recado já está com a cozinha; a loja responde pelo app do iFood até 20:46.',
     );
-    expect(mudancaParaOAtendente(detalhe({ cozinha: 'loja' }), antes)).toContain('O recado está na tela da loja, que vai ver com a cozinha se ainda dá');
+    expect(mudancaParaOAtendente(detalhe({ cozinha: 'loja' }), antes)).toContain('O recado está na tela da loja, e a cozinha ainda não foi avisada: a loja vai ver com ela se ainda dá; a loja responde');
     for (const cozinha of ['nao', null] as const) expect(mudancaParaOAtendente(detalhe({ cozinha }), antes)).toContain('A loja foi avisada; a cozinha ainda não');
     expect(mudancaParaOAtendente(detalhe({ cozinha: 'cozinha' }), depois)).toContain('o prazo da loja no app acabou às 20:46 (sem resposta da loja, o pedido segue como estava)');
     const itens = mudancaParaOAtendente(detalhe({ tipo: 'itens', pedido: 'trocar o guaraná por coca' }), antes);

@@ -810,6 +810,15 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **C24:** o atendente disse o valor certo do pedido e, na resposta seguinte, avisou que tinha falado "sem consultar o sistema". A
     nota da conversa dizia "sem consulta" quando ele só tinha agido; a ação também traz o dado do sistema (ERR-2170).
   - **C17:** "se até lá ainda não tiver chegado", com a única hora da resposta já vencida, vira "se demorar mais" (ERR-2145).
+- **Rodada de 01/01/2027, 01h58 (com as correções da 01h04 no ar): 86 de 86 resolvidas, equipe certa 84, nota 9,38, US$ 0,82.** A C1, a
+  C24 e a C17 passaram. Corrigido, sem migration e com as instruções iguais:
+  - **G5 e G3:** no chat do iFood a IA não lê o nome do cliente e chamou a Fernanda de "Ana". O nome que não está em nada do que ela leu
+    vira o certo antes de sair; sem o nome da plataforma, a frase fica sem nome (ERR-2172). O raciocínio em inglês que veio junto
+    ("Wait, I should not invent the name…") também sai (ERR-2105).
+  - **E2:** "Anotado, Beatriz? Não, este contato é de representante, então: chamei alguém da equipe": fica só o que ela decidiu dizer
+    (ERR-2105).
+  - **G9:** "a cozinha já foi avisada", quando só havia o recado na tela da loja. O campo que a IA lê passa a dizer que a cozinha ainda
+    não foi avisada (ERR-2173).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
