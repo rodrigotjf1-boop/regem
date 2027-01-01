@@ -14,6 +14,7 @@ import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alimentos';
 import { regrasDoSalaoDisponivel } from '../../common/regras-do-salao';
 import { treinoDaEquipeDisponivel } from '../../common/treino-da-equipe';
+import { iaDoDonoAberta } from '../../common/ia-do-dono';
 import { caixaConferidoDisponivel } from '../../common/caixa-conferido';
 import { padraoPorFotoDisponivel } from '../../common/padrao-por-foto';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
@@ -254,6 +255,8 @@ export class ModuloService {
     if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && pacoteDisponivel()) out.pacote_contador = true;
     // As contas de consumo (mig 659), do mesmo jeito: é o gerente que manda as duas fotos do relógio da água.
     if (user.categoria === 'gerente' && !podeAcessar(user.permissoes, 'financeiro') && lucroDoPratoLigado()) out.contas_consumo = true;
+    // A IA do dono (mig 655) mora em Aplicativos conectados, que é do presidente: com a porta aberta, o gerente chega ali só para pedir a dele.
+    if (user.categoria === 'gerente' && iaDoDonoAberta()) out.ia_do_dono = true;
     // Quanto preparar (mig 653): com ele, Tarefas › Pedidos de produção ganha "Preparo de hoje", "Previsto e real" e "Ajustes".
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'producao_kds')) && quantoPrepararLigado()) out.quanto_preparar = true;
     return out;

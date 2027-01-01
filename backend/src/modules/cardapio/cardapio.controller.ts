@@ -69,7 +69,10 @@ export class CardapioPublicoController {
   // `?mesa=12` = aberto pelo QR da mesa: no modo mesa, os preços são os do balcão, sem promoção — o que a comanda cobra (mig 609,
   // P-1/P-5). Sem a mesa, o preço do cardápio digital.
   async menu(@Param('token') token: string, @Query('evento') evento?: string, @Query('mesa') mesa?: string) {
-    return menuParaOPublico(await this.service.menu(token, evento, typeof mesa === 'string' ? mesa : undefined));
+    const [menu, fora] = await Promise.all([this.service.menu(token, evento, typeof mesa === 'string' ? mesa : undefined), this.service.foraDosAssistentes(token)]);
+    const publico = menuParaOPublico(menu);
+    // A loja tirou o cardápio dos assistentes (mig 655): a página sai dos índices de busca e perde os dados para eles. Só vem quando é verdade.
+    return fora ? { ...publico, foraDosAssistentes: true } : publico;
   }
 
   // Beacon anônimo do funil (F4) — best-effort, rate-limitado (sem PII).

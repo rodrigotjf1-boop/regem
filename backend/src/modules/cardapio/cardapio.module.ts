@@ -104,6 +104,7 @@ import { CARDAPIO_EM_IMAGEM } from '../../common/cardapio-em-imagem';
     { provide: CARDAPIO_EM_IMAGEM, useExisting: CardapioEmImagemService },
   ],
   // A trava do prato tirado de venda (`travarForaDeVenda`): quem a põe e tira é a segurança dos alimentos.
-  exports: [CardapioService],
+  // DiasEspeciaisService: o feriado sem resposta, no cartão "Assistentes de IA" (mig 655).
+  exports: [CardapioService, DiasEspeciaisService],
 })
 export class CardapioModule {}

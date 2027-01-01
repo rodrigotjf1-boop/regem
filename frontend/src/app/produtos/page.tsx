@@ -59,6 +59,9 @@ const CANAL_LABEL: Record<string, string> = {
   keeta: 'Keeta',
 };
 
+/** Os pratos que saem no cardápio sem descrição: os mesmos que o cartão "Assistentes de IA" conta. */
+const semDescricao = (lista: any[]): any[] => lista.filter((p) => p.ativo !== false && !String(p.descricao ?? '').trim());
+
 export default function ProdutosPage() {
   const router = useRouter();
   const { produtos, categorias, fichas, setores, equipamentos, erro, setErro, reload } =
@@ -69,6 +72,8 @@ export default function ProdutosPage() {
   const [f, setF] = useState<any>(vazio());
   const [editId, setEditId] = useState<string | null>(null);
   const [aba, setAba] = useState<'produtos' | 'complementos' | 'opcoes' | 'avisos' | 'bebida'>('produtos');
+  // Do cartão "Assistentes de IA" (mig 655): só os pratos sem descrição, `/produtos?falta=descricao`.
+  const [soSemDescricao, setSoSemDescricao] = useState(false);
   // "Bebida alcoólica" (mig 661 e 666): só do presidente e do gerente, e só pela internet. Lida depois do 1º desenho (V35).
   const [comBebida, setComBebida] = useState(false);
   // Quem vem de outra tela completar os avisos chega neles: `/produtos?aba=avisos`. Do Mister, `?aba=bebida`.
@@ -77,6 +82,7 @@ export default function ProdutosPage() {
     const podeVer = veABebida();
     setComBebida(podeVer);
     if (pedida === 'avisos') setAba('avisos');
+    setSoSemDescricao(new URLSearchParams(window.location.search).get('falta') === 'descricao');
     if (pedida === 'bebida' && podeVer) setAba('bebida');
   }, []);
   const [formAberto, setFormAberto] = useState(false); // cadastro/edição em modal
@@ -1012,8 +1018,18 @@ export default function ProdutosPage() {
                   <ForaDeVendaNoCardapio nomes={(produtos ?? []).filter(foraDeVenda).map((p) => String(p.nome))} aoVoltar={() => void reload()} />
                   {/* VC-8: as cópias sem código com o nome de outro produto, com o "Juntar ao original". */}
                   <JuntarCopias versao={versaoLista} aoJuntar={() => void reload()} />
+                  {soSemDescricao && produtos && (
+                    <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border-l-4 border-info bg-info/10 p-3 text-sm">
+                      <p className="min-w-0 flex-1 basis-56 break-words">
+                        Só os pratos sem descrição: {semDescricao(produtosFiltrados).length}. É o que o cardápio e os assistentes de IA dizem de cada um.
+                      </p>
+                      <Button type="button" size="sm" variant="outline" onClick={() => setSoSemDescricao(false)}>
+                        Ver todos
+                      </Button>
+                    </div>
+                  )}
                   <ProdutosLista
-                    produtos={produtosFiltrados}
+                    produtos={soSemDescricao ? semDescricao(produtosFiltrados) : produtosFiltrados}
                     soNaCategoria={catSel || undefined}
                     categorias={categorias}
                     onEditar={editar}

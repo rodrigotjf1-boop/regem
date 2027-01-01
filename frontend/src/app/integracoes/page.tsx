@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, Plug, Unplug } from 'lucide-react';
-import { api, getToken } from '@/lib/api';
+import { api, getCategoria, getToken } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { idsAConferir, listaDepoisDaFalha, statusDaFalha } from '@/lib/leitura-guardada';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
@@ -16,6 +16,8 @@ import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2,
   type Situacao,
 } from '@/components/ui/lista';
+import { PedirUmaLigacao } from '@/components/ia-do-dono/pedir-ligacao';
+import { AIaDoDono } from '@/components/ia-do-dono/secao';
 import { DialogoRevogar } from '@/components/integracoes/dialogo-revogar';
 import { GavetaDoAcesso } from '@/components/integracoes/gaveta-do-acesso';
 import { SeloApp } from '@/components/integracoes/selo-app';
@@ -63,7 +65,7 @@ function QuemEQuando({ quem, quando }: { quem: string; quando: string }) {
 // levou a tela de 01/10/2026 ao modelo de lista): as ferramentas que leem dados das lojas com a
 // autorização do presidente — um acesso por linha, com o que recebe, o último acesso e o botão de
 // revogar. Só o presidente (o servidor recusa os demais) e só na nuvem.
-export default function AplicativosConectadosPage() {
+function OsAplicativos() {
   const router = useRouter();
   const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
   const [pedido, setPedido] = useState<Pedido | null>(null);
@@ -175,16 +177,9 @@ export default function AplicativosConectadosPage() {
   }
 
   const aviso = (titulo: string, descricao: string, acao?: React.ReactNode) => (
-    <Shell eyebrow="Configurações" title="Aplicativos conectados">
-      <EmptyState icon={<Plug className="h-6 w-6" aria-hidden="true" />} title={titulo} description={descricao} action={acao} />
-    </Shell>
+    <EmptyState icon={<Plug className="h-6 w-6" aria-hidden="true" />} title={titulo} description={descricao} action={acao} />
   );
-  if (estado.fase === 'carregando')
-    return (
-      <Shell eyebrow="Configurações" title="Aplicativos conectados">
-        <SkeletonList rows={3} />
-      </Shell>
-    );
+  if (estado.fase === 'carregando') return <SkeletonList rows={3} />;
   if (estado.fase === 'so_nuvem')
     return aviso('Disponível pelo Regem na internet', 'Os aplicativos conectados são vistos e revogados em app.dmsregem.com. O servidor da loja não guarda essas autorizações.');
   if (estado.fase === 'sem_acesso')
@@ -203,7 +198,7 @@ export default function AplicativosConectadosPage() {
   const limpar = () => { setBusca(''); setFiltroApp(''); setFiltroLoja(''); setSit(-1); };
 
   return (
-    <Shell eyebrow="Configurações" title="Aplicativos conectados">
+    <>
       <section className="space-y-3" aria-labelledby={ID_TITULO}>
         <TituloLista id={ID_TITULO} titulo="Aplicativos conectados" total={todas.length} mostrando={linhas.length} um="acesso" varios="acessos"
           extra="ferramentas que leem dados das suas lojas com a sua autorização · você revoga quando quiser">
@@ -360,6 +355,34 @@ export default function AplicativosConectadosPage() {
           aoRevogar={() => void revogar()}
           voltarPara={ID_TITULO}
         />
+      )}
+    </>
+  );
+}
+
+type Quem = 'lendo' | 'presidente' | 'gerente' | 'outro';
+
+/**
+ * Configurações › Aplicativos conectados: as ferramentas de sempre e, para o presidente, "A sua IA" ao lado (mig 655). O gerente chega aqui só
+ * para pedir a ligação da IA dele. Quem entrou só se sabe no navegador: a primeira pintura espera (V35).
+ */
+export default function AplicativosConectadosPage() {
+  const [quem, setQuem] = useState<Quem>('lendo');
+  useEffect(() => {
+    const nivel = process.env.NEXT_PUBLIC_EDGE === '1' || !getToken() ? null : getCategoria();
+    setQuem(nivel === 'presidente' || nivel === 'gerente' ? nivel : 'outro');
+  }, []);
+  return (
+    <Shell eyebrow="Configurações" title="Aplicativos conectados">
+      {quem === 'lendo' ? (
+        <SkeletonList rows={3} />
+      ) : quem === 'presidente' ? (
+        <AIaDoDono aplicativos={<OsAplicativos />} />
+      ) : (
+        <div className="space-y-5">
+          <OsAplicativos />
+          {quem === 'gerente' && <PedirUmaLigacao />}
+        </div>
       )}
     </Shell>
   );

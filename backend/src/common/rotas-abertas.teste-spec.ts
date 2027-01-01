@@ -17,6 +17,8 @@ export const GUARDAS_DE_ENTRADA = [
   'BandejaGuard',
   'PonteChatGuard',
   'TelaSenhasGuard',
+  // A porta da IA do dono: o acesso que a IA ganhou na autorização, apresentado no endereço da ligação dele.
+  'PortaDaIaGuard',
 ] as const;
 
 /** Os guardas que só valem DEPOIS de um de entrada (leem o que ele montou: a pessoa, a loja, o aparelho), e os globais.
@@ -166,6 +168,15 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
   },
   {
     motivo:
+      'A IA do dono (fase VI3), fechada até `IA_DO_DONO=1`. A descoberta (RFC 9728 e 8414) só diz endereços, iguais para a ligação que existe e a que não existe. A troca confere o código, ou a renovação, com o PKCE, o endereço de volta e o recurso; quem chama é o servidor da IA, sem sessão.',
+    rotas: [
+      'GET /.well-known/oauth-authorization-server/api/v1/conector',
+      'GET /.well-known/oauth-protected-resource/api/v1/conector/{codigo}',
+      'POST /api/v1/conector/token',
+    ],
+  },
+  {
+    motivo:
       'Cardápio público da loja: a loja pelo token do cardápio no endereço. O que é do cliente (conta, pedidos, saldo, pontos, endereços, recorrências, resgates) só com o `clienteToken` que o Regem assina depois do código, conferido no serviço; o resto é o que a vitrine mostra.',
     rotas: [
       'DELETE /api/v1/publico/cardapio/{token}/cliente/endereco/{id}',
@@ -190,6 +201,8 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'GET /api/v1/publico/cardapio/{token}/ultimo-pedido',
       'POST /api/v1/publico/cardapio/{token}/atendimento',
       'POST /api/v1/publico/cardapio/{token}/cashback/resgatar',
+      // O contador de quem chegou por um assistente de IA (mig 655): só um nome de uma lista fechada, nada de pessoa.
+      'POST /api/v1/publico/cardapio/{token}/chegada-assistente',
       'POST /api/v1/publico/cardapio/{token}/cliente/aniversario',
       'POST /api/v1/publico/cardapio/{token}/cliente/aniversario/agora-nao',
       'POST /api/v1/publico/cardapio/{token}/cliente/clube/album',

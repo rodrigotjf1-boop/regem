@@ -151,6 +151,8 @@ export default async function roteiroGraphClique({ nav, base: endereco, ok, foto
         return responder(route, { cnpj: String(corpo?.cnpj ?? '') });
       }
       if (p === '/atendimento/ajustes') return responder(route, AJUSTES);
+      // O cartão "Assistentes de IA", vizinho na grade, tem o roteiro dele (`ia-do-dono`): recusado, ele não aparece.
+      if (p === '/assistentes-de-ia') return responder(route, { statusCode: 403, message: 'Seu perfil não vê esta parte.' }, 403);
       if (/banners|cupons|regras-sinal|formas|impressoras|integrac|numeros|robo|eventos|fidelidade|cashback|bairros|areas-entrega/.test(p)) return responder(route, []);
       return responder(route, {});
     });

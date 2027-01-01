@@ -74,6 +74,8 @@ import { SegurancaAlimentosModule } from './modules/seguranca-alimentos/seguranc
 import { AvaliacoesRespostaModule } from './modules/avaliacoes-resposta/avaliacoes-resposta.module';
 import { CampanhasComTetoModule } from './modules/campanhas-com-teto/campanhas-com-teto.module';
 import { VagasEmOrdemModule } from './modules/vagas-em-ordem/vagas-em-ordem.module';
+import { AssistentesDeIaModule } from './modules/assistentes-de-ia/assistentes-de-ia.module';
+import { IaDoDonoModule } from './modules/ia-do-dono/ia-do-dono.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -206,6 +208,11 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // tabelas só da nuvem; nasce desligado (`CAMPANHAS_COM_TETO=1`), e sem teto escolhido nada muda.
       CampanhasComTetoModule,
       VagasEmOrdemModule,
+      // O que os assistentes de IA encontram da loja e quantos chegaram por um deles (fase VI1, mig 655) — tabelas só da nuvem; sem chave.
+      AssistentesDeIaModule,
+      // O Regem na IA que o dono já usa, só para ler (fase VI3, mig 655) — tabelas só da nuvem; nasce fechado (`IA_DO_DONO=1`), e fechado é 404 em toda
+      // rota dele. Só abre depois do teste de segurança feito por gente de fora.
+      IaDoDonoModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621) — tabelas só da nuvem; nasce desligado

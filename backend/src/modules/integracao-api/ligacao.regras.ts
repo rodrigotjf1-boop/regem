@@ -8,6 +8,7 @@ import {
   ErroTokenDmsId,
   lerChave,
 } from '../../dms/integracao-dms';
+import { CAMINHO_DO_EMISSOR, CAMINHO_DO_RECURSO_PROTEGIDO } from '../ia-do-dono/enderecos';
 import { CLIENTES_INTEGRACAO, ESCOPOS_INTEGRACAO, type EscopoIntegracao } from './escopos';
 import { enderecoDeServico } from './hub.regras';
 import { ProblemaException } from './problema';
@@ -43,6 +44,9 @@ export const CAMINHO_DO_MANIFESTO = CAMINHO_MANIFESTO.replace(/^\//, '');
 export const ROTAS_FORA_DO_PREFIXO = [
   { path: CAMINHO_DOS_METADADOS, method: RequestMethod.GET },
   { path: CAMINHO_DO_MANIFESTO, method: RequestMethod.GET },
+  // A descoberta da porta da IA do dono (fase VI3, `modules/ia-do-dono/enderecos.ts`): 404 enquanto ela estiver fechada.
+  { path: CAMINHO_DO_RECURSO_PROTEGIDO, method: RequestMethod.GET },
+  { path: CAMINHO_DO_EMISSOR, method: RequestMethod.GET },
 ];
 
 /** A frase de toda ligação que não vale — a mesma para todo motivo. */

@@ -41646,6 +41646,382 @@
         ]
       }
     },
+    "/api/v1/assistentes-de-ia": {
+      "get": {
+        "operationId": "AssistentesDeIaController_cartao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AssistentesDeIa"
+        ]
+      }
+    },
+    "/api/v1/assistentes-de-ia/cardapios/{id}": {
+      "patch": {
+        "operationId": "AssistentesDeIaController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AssistentesDeIa"
+        ]
+      }
+    },
+    "/api/v1/assistentes-de-ia/pedidos": {
+      "post": {
+        "operationId": "AssistentesDeIaController_pedir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AssistentesDeIa"
+        ]
+      }
+    },
+    "/api/v1/assistentes-de-ia/pedidos/{id}": {
+      "patch": {
+        "operationId": "AssistentesDeIaController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AssistentesDeIa"
+        ]
+      }
+    },
+    "/api/v1/publico/cardapio/{token}/chegada-assistente": {
+      "post": {
+        "operationId": "ChegadaDoAssistenteController_chegou",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ChegadaDoAssistente"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono": {
+      "get": {
+        "operationId": "IaDoDonoController_quadro",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/consultas": {
+      "get": {
+        "operationId": "IaDoDonoController_consultas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/ligacoes": {
+      "post": {
+        "operationId": "IaDoDonoController_criar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/ligacoes/{id}": {
+      "patch": {
+        "operationId": "IaDoDonoController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/ligacoes/{id}/renovar": {
+      "post": {
+        "operationId": "IaDoDonoController_renovar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/ligacoes/{id}/religar": {
+      "post": {
+        "operationId": "IaDoDonoController_religar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/ligacoes/{id}/desligar": {
+      "post": {
+        "operationId": "IaDoDonoController_desligar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/ajustes": {
+      "patch": {
+        "operationId": "IaDoDonoController_ajustar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/pedidos": {
+      "post": {
+        "operationId": "IaDoDonoController_pedir",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/pedidos/{id}/agora-nao": {
+      "post": {
+        "operationId": "IaDoDonoController_recusar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/autorizar/ler": {
+      "post": {
+        "operationId": "IaDoDonoController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/ia-do-dono/autorizar": {
+      "post": {
+        "operationId": "IaDoDonoController_autorizar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "IaDoDono"
+        ]
+      }
+    },
+    "/api/v1/conector/token": {
+      "post": {
+        "operationId": "PortaDaIaController_token",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PortaDaIa"
+        ]
+      }
+    },
+    "/api/v1/conector/{codigo}": {
+      "post": {
+        "operationId": "PortaDaIaController_conversar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PortaDaIa"
+        ]
+      },
+      "get": {
+        "operationId": "PortaDaIaController_ouvir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PortaDaIa"
+        ]
+      },
+      "delete": {
+        "operationId": "PortaDaIaController_encerrar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PortaDaIa"
+        ]
+      }
+    },
     "/api/v1/governo/disponivel": {
       "get": {
         "operationId": "GovernoController_disponivel",

@@ -15,6 +15,7 @@ import { cartaoDa99, lerComFalha } from '@/lib/leitura-dos-apps';
 import { corpoDaRecusaDa99, resultadoDaRecusaDa99, type CandidataDa99 } from '@/lib/vinculo-da-99';
 import { cartaoDoIfood, corpoDoSalvarCw } from '@/lib/cartoes-de-integracao';
 import { GraphIntegracao } from '@/components/integracoes/graph-clique';
+import { AssistentesDeIa } from '@/components/integracoes/assistentes-de-ia';
 import { Label } from '@/components/ui/label';
 import { Chave } from '@/components/ui/chave';
 import { ImageUpload } from '@/components/ui/image-upload';
@@ -1124,6 +1125,7 @@ export function ConfigPanel({
                     onSalvar={salvarIntegracao}
                     pode={isGestor}
                     cardapioAtivo={!!loja?.ativo}
+                    aoAbrirHorarios={() => setSec('horarios')}
                   />
                 )}
 
@@ -1891,6 +1893,7 @@ function Integracoes({
   onSalvar,
   pode,
   cardapioAtivo,
+  aoAbrirHorarios,
 }: {
   lista: any[];
   /** Já houve uma leitura boa da lista (INT-R1-54): sem ela, a falha não mostra "nenhuma integração". */
@@ -1900,6 +1903,8 @@ function Integracoes({
   onSalvar: (dto: any) => void;
   pode: boolean;
   cardapioAtivo: boolean;
+  /** "Preencher" o horário ou o feriado, no cartão dos assistentes: é a parte "Horários" desta mesma tela. */
+  aoAbrirHorarios: () => void;
 }) {
   // n8n é webhook puro (sem UI de card) — não precisa aparecer na lista de integrações.
   const visiveis = lista.filter(
@@ -1974,6 +1979,8 @@ function Integracoes({
         <OrzuniIntegracao />
         {/* O DMS Graph (mig 450, G5b): o presidente liga a EMPRESA pelo clique; só aparece com o Graph liberado para ela. */}
         <GraphIntegracao />
+        {/* Os assistentes de IA (mig 655): o que o ChatGPT, o Muse e os outros encontram da loja. Só presidente e gerente, na nuvem. */}
+        <AssistentesDeIa aoAbrirHorarios={aoAbrirHorarios} />
       </div>
       {itemAberto && (
         <ModalIntegracao it={itemAberto} onClose={() => setAberto(null)}>

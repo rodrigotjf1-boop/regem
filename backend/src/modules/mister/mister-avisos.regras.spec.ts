@@ -112,6 +112,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'chave_ia',
       // O que o Mister pode fazer sem perguntar, SQ1 (31/12): só ao presidente, e não é obrigatório; a tela só o mostra com `MISTER_AUTORIZACOES`.
       'autorizacao_parou',
+      // A IA do dono ligada ao Regem, VI3 (31/12): só ao presidente, e nenhum dos dois é obrigatório; a tela só os mostra com `IA_DO_DONO`.
+      'ia_ligada_parou',
+      'ia_ligada_vencendo',
       'boleto_vencendo',
       'ponto_esquecido',
       'ponto_do_mes',

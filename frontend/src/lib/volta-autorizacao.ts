@@ -8,7 +8,9 @@
 // o pedido do aplicativo já venceu.
 
 const CHAVE = 'regem_volta_autorizacao';
-const PREFIXO = '/integracoes/autorizar?';
+// Os dois começos que valem, e até que tamanho: o pedido da IA leva três endereços inteiros e o texto que ela confere na volta.
+const PAGINAS: Readonly<Record<string, number>> = { '/integracoes/autorizar?': 2000, '/autorizar-ia?': 8000 };
+const paginaDe = (caminho: string): string | null => Object.keys(PAGINAS).find((p) => caminho.startsWith(p) && caminho.length <= PAGINAS[p]) ?? null;
 const VALIDADE_MS = 15 * 60 * 1000;
 const ROTULOS: Record<string, string> = { liame: 'o Liame' };
 
@@ -19,7 +21,7 @@ function ler(): Guardado | null {
   try {
     const g = JSON.parse(sessionStorage.getItem(CHAVE) || 'null') as Guardado | null;
     if (!g || typeof g.caminho !== 'string' || typeof g.em !== 'number') return null;
-    if (!g.caminho.startsWith(PREFIXO) || g.caminho.length > 2000) return null;
+    if (!paginaDe(g.caminho)) return null;
     if (Date.now() - g.em > VALIDADE_MS) return null;
     return g;
   } catch {
@@ -29,7 +31,7 @@ function ler(): Guardado | null {
 
 /** Guarda o caminho da autorização em andamento (o que não for desta página é ignorado). */
 export function guardarVoltaAutorizacao(caminho: string) {
-  if (typeof window === 'undefined' || !caminho.startsWith(PREFIXO)) return;
+  if (typeof window === 'undefined' || !paginaDe(caminho)) return;
   try {
     sessionStorage.setItem(CHAVE, JSON.stringify({ caminho, em: Date.now() } satisfies Guardado));
   } catch {
@@ -59,6 +61,8 @@ export function voltaAutorizacao(): string | null {
 export function quemEsperaAutorizacao(): string | null {
   const g = ler();
   if (!g) return null;
-  const cliente = new URLSearchParams(g.caminho.slice(PREFIXO.length)).get('cliente') ?? '';
+  const pagina = paginaDe(g.caminho) ?? '';
+  if (pagina === '/autorizar-ia?') return 'a sua IA';
+  const cliente = new URLSearchParams(g.caminho.slice(pagina.length)).get('cliente') ?? '';
   return ROTULOS[cliente] ?? 'o aplicativo';
 }

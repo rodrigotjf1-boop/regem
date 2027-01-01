@@ -4,6 +4,7 @@ import { connection } from 'next/server';
 import icone from '@/components/pagina-de-links/arte/icone.png';
 import previa from '@/components/pagina-de-links/arte/previa.jpg';
 import { PaginaMisterBurguer } from '@/components/pagina-de-links/mister-burguer';
+import { ContarChegada } from '@/components/loja/contar-chegada';
 import { paginaDeLinks } from '@/lib/pagina-de-links';
 
 // A página de links da loja, a que fica na bio do Instagram (ver `lib/pagina-de-links.ts`). Pública, sem login e sem o
@@ -42,5 +43,10 @@ export default async function PaginaDeLinksPage({ params }: Parametros) {
   const p = await lerPagina(params);
   if (!p) notFound();
   await connection(); // o horário é o de agora: nunca o da montagem
-  return <PaginaMisterBurguer pagina={p} />;
+  return (
+    <>
+      <ContarChegada token={p.cardapio} />
+      <PaginaMisterBurguer pagina={p} />
+    </>
+  );
 }

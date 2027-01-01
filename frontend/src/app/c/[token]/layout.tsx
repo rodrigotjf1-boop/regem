@@ -6,11 +6,13 @@ import {
   descricaoDoCardapio,
   imagemDoCardapio,
   jsonLdSeguro,
+  lidoPelosAssistentes,
   linkDoCardapio,
   tituloDoCardapio,
   tokenDoCardapioValido,
   type CardapioPublico,
 } from '@/lib/cardapio-para-assistentes';
+import { ContarChegada } from '@/components/loja/contar-chegada';
 
 // O cabeçalho do cardápio público montado no SERVIDOR (fase P1 do `mockups/regem-assistentes-ia-muse.html`, PO-1): o título
 // com o nome e a cidade da loja, a descrição, a imagem da prévia do link e os dados schema.org. A página (`page.tsx`) continua
@@ -53,6 +55,8 @@ export async function generateMetadata({ params }: Parametros): Promise<Metadata
   return {
     title: titulo,
     description: descricao,
+    // A loja que tirou o cardápio dos assistentes: a página sai dos índices de busca, e quem tem o link continua abrindo.
+    ...(lidoPelosAssistentes(m) ? {} : { robots: { index: false, follow: false } }),
     alternates: { canonical: url },
     openGraph: {
       type: 'website',
@@ -70,10 +74,11 @@ export async function generateMetadata({ params }: Parametros): Promise<Metadata
 export default async function CardapioPublicoLayout({ children, params }: Parametros & { children: React.ReactNode }) {
   const { token } = await params;
   const m = await lerCardapio(token);
-  const dados = m ? dadosSchemaOrg(m, token) : null;
+  const dados = m && lidoPelosAssistentes(m) ? dadosSchemaOrg(m, token) : null;
   return (
     <>
       {dados && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdSeguro(dados) }} />}
+      <ContarChegada token={token} />
       {children}
     </>
   );

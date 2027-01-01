@@ -119,6 +119,8 @@ export default async function roteiroAplicativosConectados({ nav, base, ok, foto
         return responder(route, { ok: true }, 201);
       }
       if (p === '/mister/avisos/abertos') return responder(route, { avisos: [] });
+      // A porta da IA do dono nasce fechada: a rota não existe (o roteiro dela é o `ia-do-dono`).
+      if (p === '/ia-do-dono') return responder(route, { statusCode: 404, code: 'NAO_EXISTE', message: 'Não encontrado.' }, 404);
       return responder(route, {});
     });
     await page.goto(`${base}/integracoes`, { waitUntil: 'domcontentloaded' });

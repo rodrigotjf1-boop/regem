@@ -114,6 +114,8 @@ export const ACAO_PIN_ERRADO_NA_CAMPANHA = 'campanha_pin_errado';
 export const ACAO_PIN_ERRADO_NOS_CONTRATOS = 'so_presidente_contrato_pin_errado';
 /** E ao assinar o que o Mister pode fazer sem perguntar (mig 651). */
 export const ACAO_PIN_ERRADO_NA_AUTORIZACAO = 'mister_autorizacao_pin_errado';
+/** E ao ligar, mudar, renovar ou religar uma IA na porta de consulta (mig 655). Só o presidente lê. */
+export const ACAO_PIN_ERRADO_NA_IA_DO_DONO = 'so_presidente_ia_do_dono_pin_errado';
 
 /**
  * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA nas últimas 24 horas, somando todo lugar em que ela digita o PIN de
@@ -136,7 +138,8 @@ export async function pinsErradosNoDia(db: any, tenantId: string, colaboradorId:
                       ${ACAO_PIN_ERRADO_NOS_DADOS}, ${ACAO_PIN_ERRADO_NA_COMPRA}, ${ACAO_PIN_ERRADO_NOS_PRAZOS},
                       ${ACAO_PIN_ERRADO_NO_PACOTE}, ${ACAO_PIN_ERRADO_NO_PRECO}, ${ACAO_PIN_ERRADO_NOS_ALIMENTOS}, ${ACAO_PIN_ERRADO_NA_SAUDE},
                       ${ACAO_PIN_ERRADO_NA_AVALIACAO}, ${ACAO_PIN_ERRADO_NA_FISCALIZACAO}, ${ACAO_PIN_ERRADO_NOS_APLICATIVOS},
-                      ${ACAO_PIN_ERRADO_NA_CAMPANHA}, ${ACAO_PIN_ERRADO_NOS_CONTRATOS}, ${ACAO_PIN_ERRADO_NA_AUTORIZACAO})`),
+                      ${ACAO_PIN_ERRADO_NA_CAMPANHA}, ${ACAO_PIN_ERRADO_NOS_CONTRATOS}, ${ACAO_PIN_ERRADO_NA_AUTORIZACAO},
+                      ${ACAO_PIN_ERRADO_NA_IA_DO_DONO})`),
   );
   return Number(l?.n ?? 0);
 }

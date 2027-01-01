@@ -6680,6 +6680,152 @@ export const atendenteCancelaDia = pgTable('atendente_cancela_dia', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
 });
 
+// ===== A loja nos assistentes de IA, e o Regem na IA do dono (mig 655, só nuvem) =====
+// Protótipo `mockups/regem-ia-do-dono.html`, fases VI1 e VI3.
+// Quantos chegaram ao cardápio por um assistente: um número por dia, loja e assistente. Nada de pessoa nem de pedido.
+export const assistenteChegada = pgTable('assistente_chegada', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }),
+  dia: date('dia').notNull(),
+  assistente: text('assistente').notNull(), // a lista fechada: `assistentes-de-ia/chegada.regras.ts`
+  visitas: integer('visitas').notNull().default(1),
+});
+
+// O cardápio que a loja tirou dos assistentes e das buscas. Sem a linha, eles leem.
+export const assistenteVitrine = pgTable('assistente_vitrine', {
+  cardapioId: uuid('cardapio_id')
+    .primaryKey()
+    .references(() => cardapioConfig.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  leem: boolean('leem').notNull().default(true),
+  mudadoPor: uuid('mudado_por'),
+  mudadoEm: timestamp('mudado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// O que o gerente pediu ao presidente: corrigir um item da loja dele, ou ligar a IA dele.
+export const assistentePedido = pgTable('assistente_pedido', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(), // item | ligacao
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  pedidoPor: uuid('pedido_por').notNull(),
+  alvo: text('alvo').notNull(),
+  situacao: text('situacao').notNull().default('aberto'), // aberto | feito | agora_nao
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  respondidoEm: timestamp('respondido_em', { withTimezone: true }),
+  respondidoPor: uuid('respondido_por'),
+});
+
+export const iaDonoAjuste = pgTable('ia_dono_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  valeDias: smallint('vale_dias').notNull().default(90), // 30 | 90 | 180
+  limiteHora: smallint('limite_hora').notNull().default(60), // 30 | 60 | 120
+  venda99: boolean('venda_99').notNull().default(false),
+  versao: integer('versao').notNull().default(1),
+  mudadoPor: uuid('mudado_por'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// Cada IA ligada. Dono, loja, IA e endereço não mudam, e a desligada não volta (há um gatilho).
+export const iaDonoLigacao = pgTable('ia_dono_ligacao', {
+  id: uuid('id').primaryKey(), // nasce na tela: a mesma tentativa é uma ligação só
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  ia: text('ia').notNull(), // claude | chatgpt
+  colaboradorId: uuid('colaborador_id')
+    .notNull()
+    .references(() => colaborador.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'cascade' }), // nula = todas as lojas
+  assuntos: text('assuntos').array().notNull(), // vendas | pedidos | estoque | contas
+  marca: text('marca').notNull(), // a impressão do endereço, que só aparece na criação
+  desde: date('desde').notNull(),
+  ate: date('ate').notNull(),
+  valeDias: smallint('vale_dias').notNull(),
+  ligadaPor: uuid('ligada_por').notNull(),
+  ligadaEm: timestamp('ligada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  entrouEm: timestamp('entrou_em', { withTimezone: true }),
+  ultimaEm: timestamp('ultima_em', { withTimezone: true }),
+  usos: timestamp('usos', { withTimezone: true }).array().notNull().default(sql`'{}'`), // as consultas da última hora
+  parouEm: timestamp('parou_em', { withTimezone: true }),
+  parouPor: text('parou_por'), // limite | codigo
+  parouCom: smallint('parou_com'),
+  parouLimite: smallint('parou_limite'),
+  desligadaEm: timestamp('desligada_em', { withTimezone: true }),
+  desligadaPor: uuid('desligada_por'),
+  desligadaPorque: text('desligada_porque'), // pessoa | acesso
+  versao: integer('versao').notNull().default(1),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const iaDonoCodigo = pgTable('ia_dono_codigo', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  ligacaoId: uuid('ligacao_id')
+    .notNull()
+    .references(() => iaDonoLigacao.id, { onDelete: 'cascade' }),
+  marca: text('marca').notNull(),
+  desafio: text('desafio').notNull(),
+  volta: text('volta').notNull(),
+  venceEm: timestamp('vence_em', { withTimezone: true }).notNull(),
+  usadoEm: timestamp('usado_em', { withTimezone: true }),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const iaDonoToken = pgTable('ia_dono_token', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  ligacaoId: uuid('ligacao_id')
+    .notNull()
+    .references(() => iaDonoLigacao.id, { onDelete: 'cascade' }),
+  familia: uuid('familia').notNull(),
+  marca: text('marca').notNull(),
+  venceEm: timestamp('vence_em', { withTimezone: true }).notNull(),
+  marcaRenova: text('marca_renova').notNull(),
+  renovaAte: timestamp('renova_ate', { withTimezone: true }).notNull(),
+  trocadoEm: timestamp('trocado_em', { withTimezone: true }),
+  encerradoEm: timestamp('encerrado_em', { withTimezone: true }),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// "O que ela leu": o que o Regem buscou e o que saiu. O texto que a IA mandou nunca é gravado. 90 dias.
+export const iaDonoConsulta = pgTable('ia_dono_consulta', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ordem: bigint('ordem', { mode: 'number' }).generatedAlwaysAsIdentity(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  ligacaoId: uuid('ligacao_id')
+    .notNull()
+    .references(() => iaDonoLigacao.id, { onDelete: 'cascade' }),
+  em: timestamp('em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  assunto: text('assunto').notNull(), // vendas | pedidos | estoque | contas | outro
+  titulo: text('titulo').notNull(),
+  desfecho: text('desfecho').notNull().default('lendo'), // lendo | ok | parte | nao | parada | falhou
+  motivo: text('motivo'), // a lista fechada: `ia-do-dono/consulta.contas.ts`
+  saiu: jsonb('saiu').notNull().default(sql`'[]'::jsonb`),
+  linhas: integer('linhas').notNull().default(0),
+  fora: text('fora').array().notNull().default(sql`'{}'`),
+  quantas: smallint('quantas'),
+  limite: smallint('limite'),
+});
+
 // ===== Quanto preparar (mig 653, @cloud-only; protótipo `mockups/regem-quanto-preparar.html`) =====
 // A venda, a receita, o saldo e as ordens não se copiam: a conta sai deles (`modules/quanto-preparar`). O que cada tabela guarda está no
 // cabeçalho da migration.

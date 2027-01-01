@@ -22,7 +22,9 @@ import { avisoDoSalaoLigado, ehAvisoDoSalao } from './mister-avisos-salao';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
 import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
+import { iaDoDonoAberta } from '../../common/ia-do-dono';
 import { ehAvisoDasAutorizacoes } from './autorizacoes/aviso';
+import { ehAvisoDasIas } from '../ia-do-dono/aviso';
 import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { ehAvisoDasVagas } from './mister-avisos-vagas';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
@@ -169,6 +171,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
           // O que o Mister pode fazer sem perguntar (AG12): só com `MISTER_AUTORIZACOES` ligada.
           (!ehAvisoDasAutorizacoes(t.tipo) || misterAutorizacoesLigado()) &&
+          // A IA do dono ligada ao Regem (VI3): só com `IA_DO_DONO` ligada.
+          (!ehAvisoDasIas(t.tipo) || iaDoDonoAberta()) &&
           // Vagas em ordem (CV5): só com `VAGAS_EM_ORDEM` ligada.
           (!ehAvisoDasVagas(t.tipo) || vagasEmOrdem()) &&
           // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
