@@ -24,6 +24,8 @@ export interface SemPronto {
 export interface LidoPeloMister {
   dados: Dados;
   rota?: string;
+  /** O que o link diz. Sem ele, "Abrir no Regem". */
+  rotulo?: string;
 }
 
 /** O que a mensagem vai mostrar inteiro, e o que se grava para fazer depois: a mensagem e o `ditado` dizem a mesma coisa (V125). */
@@ -73,6 +75,8 @@ export interface AvisoPeloMister {
   podeAbrir: boolean;
   /** Verdadeiro: a hora é a do que se avisa, e não espera o horário comercial. O horário de ficar quieto de cada pessoa continua valendo. */
   aQualquerHora: boolean;
+  /** Nesta empresa, agora, só o presidente cuida disto: o gerente não recebe, nem com o aviso marcado para ele. */
+  soPresidente?: true;
   fuso: string;
   botoes: BotaoDoAviso[];
 }

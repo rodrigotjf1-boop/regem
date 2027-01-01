@@ -296,7 +296,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'pacote_parte', 'pacote_arquivo', 'pacote_mudanca'),
   ...fica('equipe', 'O insumo do estoque, com quem conferiu o rótulo: é o que prova que alguém olhou.', 'item_estoque'),
   ...fica('equipe', 'Quem vê as imagens das câmeras da loja. O vídeo fica no gravador da loja, nunca aqui.', 'dados_camera_quem'),
-  ...fica('equipe', 'O balcão do caixa na hora de um cancelamento, com a cabeça de todos apagada dentro da loja: não diz quem é. Fica cifrado, só o presidente abre, e sai sozinho em até 90 dias.', 'caixa_recorte'),
+  ...fica('equipe', 'O balcão do caixa na hora de um cancelamento, com a cabeça de todos apagada dentro da loja: não diz quem é. O presidente pede, ou ele é guardado quando o caso nasce, se a empresa ligou isso. Fica cifrado, só o presidente abre, e sai sozinho em até 90 dias.', 'caixa_recorte'),
   ...fica('equipe', 'O registro de um vazamento, com quem usava o aparelho, quem decidiu e as provas: a regra da ANPD manda guardar por 5 anos.',
     'dados_caso', 'dados_caso_evento', 'dados_caso_envio', 'dados_anexo'),
   ...fica('equipe', 'A entrada de cada destilado, com quem abriu a caixa, a nota e as fotos: é o que diz de onde a bebida veio.', 'destilado_entrada'),

@@ -7281,6 +7281,7 @@ export const caixaRecorte = pgTable('caixa_recorte', {
   altura: integer('altura'),
   sha256: text('sha256'),
   pedidoEm: timestamp('pedido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  sozinhoEm: timestamp('sozinho_em', { withTimezone: true }), // mig 670; nula: o presidente pediu
   prontoEm: timestamp('pronto_em', { withTimezone: true }),
   abertoEm: timestamp('aberto_em', { withTimezone: true }),
   abertoPor: uuid('aberto_por'),
@@ -7310,5 +7311,7 @@ export const caixaRecorteAjuste = pgTable('caixa_recorte_ajuste', {
     .primaryKey()
     .references(() => empresa.id, { onDelete: 'cascade' }),
   guardaDias: smallint('guarda_dias').notNull().default(30), // 15 | 30 | 60
+  pedeSozinho: boolean('pede_sozinho').notNull().default(false), // mig 670
+  pedeSozinhoEm: timestamp('pede_sozinho_em', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
 });

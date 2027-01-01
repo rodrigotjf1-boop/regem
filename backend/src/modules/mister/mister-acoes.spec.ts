@@ -140,6 +140,8 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'foto_certa_mandar',
       'foto_outra_pedir',
       'caixa_explicar',
+      // E pedir a manutenção da câmera sem imagem (o presidente, e o gerente com Manutenção no perfil).
+      'camera_manutencao',
       // VI4: a IA do dono.
       'ia_desligar', 'ia_renovar', 'vitrine_pedir',
       // EF4: o entregador de fora. Chamar é do presidente, com o PIN.

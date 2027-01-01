@@ -6,26 +6,29 @@ import { idDoAutor } from '../../common/autor-da-acao';
 import { somarDias } from '../../common/data';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { lojasVisiveis } from '../cozinha/cozinha.comum';
 import { abrirArquivo, cifrarArquivo } from '../dados-da-loja/arquivo-guardado';
 import { guardaDosGravadores } from '../dados-da-loja/cameras-lidas';
 import { lerCasos, type CasoGravado } from './caixa.leitura';
 import { cameraDoCaixa, type CameraDoFarol } from './cameras-do-farol';
-import { situacaoDoCaso } from './contas-do-caixa';
+import { semExplicar, situacaoDoCaso, type LinhaDoCaso } from './contas-do-caixa';
 import { FarolRecorteCliente } from './farol-recorte.cliente';
-import { anotarCaixa, conflito, instante, linhas, listaPg, naoAchei, naVez, RelogioDaPeca, type Executor } from './foto.comum';
+import { anotarCaixa, conflito, instante, linhas, listaPg, naoAchei, naVez, oRegem, RelogioDaPeca, type Executor } from './foto.comum';
 import { naHoraDela, type LojaNaFoto } from './fotos.leitura';
 import { LigarOCaixaService } from './ligar-o-caixa.service';
 import {
-  apagaEm, casoAberto, DIAS_NO_MAXIMO, ehMotivo, MOTIVOS_DO_RECORTE, noDia, noGravador, nomeDaCameraDoFarol, O_QUE_FALTA_PARA_O_RECORTE, oRecorteQueVeio, oRelogio, venceu, type FaltaDoRecorte,
-  type MotivoDoRecorte, type NoGravador, type RecorteLido, type RelogioDoGravador, type TipoDaImagem,
+  apagaEm, casoAberto, DIAS_NO_MAXIMO, ehMotivo, MOTIVOS_DO_RECORTE, noDia, noGravador, nomeDaCameraDoFarol, O_QUE_FALTA_PARA_O_RECORTE, oQueFaltaNaLoja, oRecorteQueVeio, oRelogio, quaisSozinhos,
+  tentaDeNovo, venceu, type FaltaDoRecorte, type MotivoDoRecorte, type NoGravador, type ParaNascer, type RecorteLido, type RelogioDoGravador, type TipoDaImagem,
 } from './recorte-do-caixa';
-import { acharCaso, asLojasDoCaixa, lerGuarda, lerLeitura, lerRecortes, type RecorteGravado } from './recortes.leitura';
+import { acharCaso, asLojasDoCaixa, lerGuarda, lerLeitura, lerRecortes, lerSozinho, type RecorteGravado } from './recortes.leitura';
 
 const MINUTO = 60_000;
 /** O Farol desiste em 4 minutos. Passou disto sem ele responder, a tela para de esperar, e a pessoa pode pedir de novo. */
 export const DESISTE_DEPOIS = 12 * MINUTO;
 /** A cópia de lá morre sozinha em 24 horas: depois disto, não há mais o que mandar apagar. */
 const VIDA_NO_FAROL = 24 * 60 * MINUTO;
+/** O recorte nasce com o caso. O turno que fechou há mais do que isto é passado: o que faltou dele se pede à mão. */
+const NASCE_ATE = 3 * 24 * 60 * MINUTO;
 /** O pedido que talvez não tenha chegado repete com a mesma chave: se chegou, o Farol devolve o mesmo recorte. */
 const TALVEZ_NAO_CHEGOU: readonly string[] = ['farol_fora', 'limite'];
 
@@ -54,10 +57,18 @@ export interface ImagensDoCaso {
   falta: { o: FaltaDoRecorte; diz: string }[];
   /** Quantos recortes prontos este caso tem. */
   prontos: number;
+  /** Quantos o Regem pediu sozinho quando o caso nasceu. */
+  sozinhos: number;
   /** O dia em que eles saem, e se é o do caso ainda aberto. Nulo: não há nenhum. */
   apaga: { em: string; aberto: boolean } | null;
-  noGravador: { ficaAte: string | null; jaSaiu: boolean };
+  noGravador: Pick<NoGravador, 'ficaAte' | 'jaSaiu' | 'semGravacao'>;
   abriu: { voce: boolean; nome: string | null; em: string; hora: string } | null;
+}
+
+/** Onde procurar um registro no gravador, e o que se sabe do relógio dele. */
+export interface OndeNoGravador {
+  gravador: NoGravador;
+  relogio: RelogioDoGravador;
 }
 
 interface Contexto {
@@ -67,6 +78,12 @@ interface Contexto {
   aberto: boolean;
   guardaDoGravador: number | null;
   camera: CameraDoFarol | null;
+  agora: number;
+}
+interface NaVezDeNascer extends ParaNascer {
+  c: CasoGravado;
+  l: LinhaDoCaso;
+  ja: RecorteGravado | null;
 }
 const chaveDe = (r: Pick<RecorteGravado, 'id' | 'tentativa'>): string => `regem:${r.id}:${r.tentativa}`;
 const SAIU = () => naoAchei('Este recorte não está mais aqui.', 'RECORTE_NAO_ENCONTRADO');
@@ -94,21 +111,14 @@ export class RecortesService {
     const leitura = await lerLeitura(ex, tenantId, c.lojaId);
     return {
       c, loja, guarda: await lerGuarda(ex, tenantId), aberto: casoAberto(situacaoDoCaso(c, loja.hoje)), guardaDoGravador: (await guardaDosGravadores(ex, tenantId, [c.lojaId])).get(c.lojaId) ?? null,
-      camera: leitura ? cameraDoCaixa(leitura.cameras, c.caixa) : null,
+      camera: leitura ? cameraDoCaixa(leitura.cameras, c.caixa) : null, agora: this.relogio.agora(),
     };
   }
   private async dosCaso(ex: Executor, tenantId: string, casoId: string, linhaId?: string): Promise<RecorteGravado[]> {
     return lerRecortes(ex, sql`r.tenant_id = ${tenantId}::uuid and r.caso_id = ${casoId}::uuid ${linhaId ? sql`and r.linha_id = ${linhaId}::uuid` : sql``}`);
   }
-  /** O que falta antes de pedir, na ordem em que se resolve. O Farol entra por último, e só é dito quando a casa está em ordem. */
   private async oQueFalta(ex: Executor, u: AuthUser, lojaId: string): Promise<FaltaDoRecorte[]> {
-    const s = await this.ligar.situacao(ex, u);
-    const daLoja = s.recorte.lojas.find((l) => l.id === lojaId);
-    const casa: FaltaDoRecorte[] = [
-      ...(s.ligado ? [] : ['desligada' as const]), ...(s.ciencia.pronta ? [] : ['ciencia' as const]), ...(s.recorte.avisoFala || !s.ciencia.pronta ? [] : ['aviso' as const]),
-      ...(s.impacto.pronto ? [] : ['impacto' as const]), ...(daLoja?.placa ? [] : ['placa' as const]),
-    ];
-    return casa.length ? casa : [...(s.recorte.chave ? [] : ['sem_chave' as const]), ...(daLoja?.farol ? [] : ['farol' as const])];
+    return oQueFaltaNaLoja(await this.ligar.situacao(ex, u), lojaId);
   }
 
   private naTela(x: Contexto, em: number, r: RecorteGravado | undefined): RecorteNaTela {
@@ -116,11 +126,14 @@ export class RecortesService {
     const motivo = !fora && r.situacao === 'sem_recorte' ? (ehMotivo(r.motivo) ? r.motivo : 'falhou') : null;
     // O relógio medido na hora do recorte vale mais do que o da última leitura das câmeras.
     const relogioS = r?.relogioS ?? x.camera?.relogioS ?? null;
+    // A medida é de uma câmera: se o recorte veio de outra (a loja mudou a área do caixa), ela não diz nada desta.
+    const aMesma = r?.canal == null || r.canal === x.camera?.canal;
     return {
       situacao: fora ? 'nenhum' : r.situacao, motivo, frase: motivo && MOTIVOS_DO_RECORTE[motivo].frase, deNovo: motivo !== null && MOTIVOS_DO_RECORTE[motivo].deNovo, hora: x.loja.relogio.hora(em),
       imagem: !fora && r.situacao === 'pronto' ? { largura: r.largura ?? 0, altura: r.altura ?? 0 } : null,
       gravador: noGravador(em, {
         relogio: x.loja.relogio, relogioS, guardaDias: x.guardaDoGravador, hoje: x.loja.hoje, camera: nomeDaCameraDoFarol(r?.camera ?? x.camera?.nome ?? null, r?.canal ?? x.camera?.canal ?? null),
+        medida: { gravacao: (aMesma && x.camera?.gravacao) || null, agora: x.agora },
       }),
       relogio: oRelogio(relogioS), apagaEm: fora ? null : noDia(apagaEm(x.c.dia, x.aberto, x.guarda), x.loja.hoje),
     };
@@ -133,18 +146,32 @@ export class RecortesService {
     const telas = new Map(c.linhas.map((l) => [l.id, this.naTela(x, Date.parse(l.em), R.get(l.id))]));
     const prontos = [...telas].filter(([, t]) => t.situacao === 'pronto').map(([id]) => R.get(id) as RecorteGravado);
     const abriu = prontos.filter((r) => r.abertoEm !== null).sort((a, b) => (b.abertoEm as number) - (a.abertoEm as number))[0];
-    const primeira = telas.get(c.linhas[0]?.id)?.gravador;
+    // O prazo que aperta é o da primeira que falta olhar: o que o caixa já explica não precisa do vídeo.
+    const primeira = telas.get((semExplicar(c)[0] ?? c.linhas[0])?.id)?.gravador;
     const parada = x.camera?.semImagemDesde ?? null;
     return {
       porLinha: new Map(c.linhas.map((l) => [l.id, { situacao: telas.get(l.id)!.situacao, semImagem: parada !== null && Date.parse(l.em) >= parada }])),
       imagens: {
         falta: (await this.oQueFalta(ex, u, c.lojaId)).map((o) => ({ o, diz: O_QUE_FALTA_PARA_O_RECORTE[o] })), prontos: prontos.length,
-        apaga: prontos.length ? { em: noDia(apagaEm(c.dia, x.aberto, x.guarda), loja.hoje), aberto: x.aberto } : null, noGravador: { ficaAte: primeira?.ficaAte ?? null, jaSaiu: primeira?.jaSaiu ?? false },
+        sozinhos: [...telas].filter(([id, t]) => t.situacao !== 'nenhum' && R.get(id)?.sozinhoEm !== null).length,
+        apaga: prontos.length ? { em: noDia(apagaEm(c.dia, x.aberto, x.guarda), loja.hoje), aberto: x.aberto } : null, noGravador: { ficaAte: primeira?.ficaAte ?? null, jaSaiu: primeira?.jaSaiu ?? false, semGravacao: primeira?.semGravacao ?? false },
         abriu: abriu
           ? { voce: abriu.abertoPor !== null && abriu.abertoPor === idDoAutor(u), nome: abriu.abertoPorNome, em: noDia(loja.relogio.dia(abriu.abertoEm as number), loja.hoje), hora: loja.relogio.hora(abriu.abertoEm as number) }
           : null,
       },
     };
+  }
+
+  /** Onde está cada registro do caso no gravador, para a conversa: é a conta da tela, com o relógio dele já descontado. */
+  async ondeNoGravador(ex: Executor, tenantId: string, c: CasoGravado, loja: LojaNaFoto): Promise<Map<string, OndeNoGravador>> {
+    const x = await this.contexto(ex, tenantId, c, loja);
+    const R = new Map((await this.dosCaso(ex, tenantId, c.id)).map((r) => [r.linhaId, r]));
+    return new Map(
+      c.linhas.map((l) => {
+        const { gravador, relogio } = this.naTela(x, Date.parse(l.em), R.get(l.id));
+        return [l.id, { gravador, relogio }];
+      }),
+    );
   }
 
   // ── as portas do presidente ──────────────────────────────────────────────────────────────────────────
@@ -183,20 +210,26 @@ export class RecortesService {
       if (falta.length) throw conflito(`Ainda não dá para pedir o recorte. ${O_QUE_FALTA_PARA_O_RECORTE[falta[0]]}`, 'FALTA_PARA_O_RECORTE', { falta: falta.map((o) => ({ o, diz: O_QUE_FALTA_PARA_O_RECORTE[o] })) });
       const motivo = ja && ehMotivo(ja.motivo) ? ja.motivo : null;
       if (motivo && !MOTIVOS_DO_RECORTE[motivo].deNovo) return;
-      const agora = instante(this.relogio.agora());
-      if (ja) {
-        await tx.execute(sql`
-          update caixa_recorte set situacao = 'pedido', motivo = null, tentativa = tentativa + ${TALVEZ_NAO_CHEGOU.includes(ja.motivo ?? '') && !ja.farolId ? 0 : 1}, farol_id = null, no_farol = false, camera = null,
-                 canal = null, relogio_s = null, relogio_em = null, pedido_em = ${agora}, updated_at = clock_timestamp()
-           where id = ${ja.id}::uuid and tenant_id = ${u.tenantId}::uuid`);
-      } else {
-        await tx.execute(sql`
-          insert into caixa_recorte (id, tenant_id, unidade_id, caso_id, linha_id, em, pedido_em, no_maximo)
-          values (${randomUUID()}::uuid, ${u.tenantId}::uuid, ${c.lojaId}::uuid, ${c.id}::uuid, ${l.id}::uuid, ${instante(Date.parse(l.em))}, ${agora}, ${somarDias(c.dia, DIAS_NO_MAXIMO)}::date)`);
-      }
+      await this.gravarPedido(tx, u.tenantId, c, l, ja ?? null, null);
       await anotarCaixa(this.auditoria, tx, u, 'recorte_pediu', { deNovo: !!ja }, { unidadeId: c.lojaId, tipo: 'caixa_caso', id: c.id });
     });
     return this.um(u, unidade, casoId, linhaId);
+  }
+  /** O pedido: a linha nova, ou a mesma outra vez. `sozinhoEm`: nasceu sem ninguém tocar, e isso não muda quando ele é pedido de novo. */
+  private async gravarPedido(tx: Executor, tenantId: string, c: CasoGravado, l: Pick<LinhaDoCaso, 'id' | 'em'>, ja: RecorteGravado | null, sozinhoEm: number | null): Promise<void> {
+    const agora = instante(this.relogio.agora());
+    if (ja) {
+      await tx.execute(sql`
+        update caixa_recorte set situacao = 'pedido', motivo = null, tentativa = tentativa + ${TALVEZ_NAO_CHEGOU.includes(ja.motivo ?? '') && !ja.farolId ? 0 : 1}, farol_id = null, no_farol = false, camera = null,
+               canal = null, relogio_s = null, relogio_em = null, pedido_em = ${agora}, updated_at = clock_timestamp()
+         where id = ${ja.id}::uuid and tenant_id = ${tenantId}::uuid`);
+      return;
+    }
+    await tx.execute(sql`
+      insert into caixa_recorte (id, tenant_id, unidade_id, caso_id, linha_id, em, pedido_em, sozinho_em, no_maximo)
+      values (${randomUUID()}::uuid, ${tenantId}::uuid, ${c.lojaId}::uuid, ${c.id}::uuid, ${l.id}::uuid, ${instante(Date.parse(l.em))}, ${agora}, ${sozinhoEm === null ? null : instante(sozinhoEm)},
+              ${somarDias(c.dia, DIAS_NO_MAXIMO)}::date)
+      on conflict (caso_id, linha_id) do nothing`);
   }
 
   /** A imagem. Cada vez que alguém abre fica gravado: quem, e quando. */
@@ -272,6 +305,76 @@ export class RecortesService {
     if (!veio.ok && veio.falha !== 'nao_encontrado') return false;
     await this.db.execute(sql`update caixa_recorte set no_farol = false, updated_at = clock_timestamp() where id = ${r.id}::uuid and tenant_id = ${r.tenantId}::uuid and farol_id = ${farolId}::uuid`);
     return true;
+  }
+
+  // ── o que nasce com o caso (OL4) ─────────────────────────────────────────────────────────────────────
+
+  /** As empresas em que o presidente ligou "Pedir o recorte quando o caso nasce". */
+  async asQuePedemSozinhas(soDaEmpresa?: string): Promise<string[]> {
+    return linhas(
+      await this.db.execute(sql`
+        select a.tenant_id::text as id from caixa_recorte_ajuste a join camera_foto_ajuste f on f.tenant_id = a.tenant_id and f.caixa_ligado
+         where a.pede_sozinho ${soDaEmpresa ? sql`and a.tenant_id = ${soDaEmpresa}::uuid` : sql``} order by 1`),
+    ).map((l) => String(l.id));
+  }
+  /**
+   * Pede o recorte do que falta explicar nos casos que nasceram agora. Dentro da vez, tudo é lido e conferido de novo: o ajuste, a ciência no texto que
+   * conta disto, o relatório, a placa e o Farol de cada loja. Faltou um, não pede. Aqui só se grava o pedido: quem fala com o Farol é a volta de sempre,
+   * fora da gravação. Devolve quantos pediu.
+   */
+  async pedirSozinho(tenantId: string): Promise<number> {
+    if (!(await this.osDaVez(this.db, tenantId)).length) return 0;
+    return naVez(this.db, 'caixa', tenantId, async (tx) => {
+      const vez = await this.osDaVez(tx, tenantId);
+      const s = vez.length ? await this.ligar.situacao(tx, { tenantId }) : null;
+      if (!s?.sozinho.ligado) return 0;
+      const prontas = new Set(s.recorte.lojas.filter((l) => !oQueFaltaNaLoja(s, l.id, true).length).map((l) => l.id));
+      const agora = this.relogio.agora();
+      const porCaso = new Map<CasoGravado, number>();
+      const pedidos = vez.filter((v) => prontas.has(v.lojaId));
+      for (const v of pedidos) {
+        await this.gravarPedido(tx, tenantId, v.c, v.l, v.ja, agora);
+        if (!v.ja) porCaso.set(v.c, (porCaso.get(v.c) ?? 0) + 1);
+      }
+      const u = oRegem(tenantId);
+      for (const [c, quantos] of porCaso) await anotarCaixa(this.auditoria, tx, u, 'recorte_pediu_sozinho', { quantos }, { unidadeId: c.lojaId, tipo: 'caixa_caso', id: c.id });
+      return pedidos.length;
+    });
+  }
+  /**
+   * O que está na vez: só a linha que o caixa não explica, de um caso que ninguém olhou ainda, acontecida depois de o presidente ligar, com a câmera que
+   * não estava parada, dentro do teto. E o que nasceu sozinho e não veio por um motivo que passa.
+   */
+  private async osDaVez(ex: Executor, tenantId: string): Promise<NaVezDeNascer[]> {
+    const [agora, { ligado, desde }] = [this.relogio.agora(), await lerSozinho(ex, tenantId)];
+    if (!ligado || desde === null) return [];
+    const lojas = new Map(naHoraDela(await lojasVisiveis(ex, { tenantId, categoria: 'presidente' }, null), agora).map((l) => [l.id, l]));
+    const casos = (await lerCasos(ex, tenantId, sql`k.fechado_em is null and k.conversa is null and k.turno_fechado_em >= ${instante(agora - NASCE_ATE)}`)).filter((c) => lojas.has(c.lojaId));
+    if (!casos.length) return [];
+    const R = await lerRecortes(
+      ex,
+      sql`r.tenant_id = ${tenantId}::uuid and (r.caso_id = any(${listaPg(casos.map((c) => c.id))}::uuid[])
+          or (r.sozinho_em is not null and (r.sozinho_em >= ${instante(agora - 2 * VIDA_NO_FAROL)} or k.sessao_id = any(${listaPg(casos.map((c) => c.sessaoId))}::uuid[]))))`,
+    );
+    const daLinha = new Map(R.map((r) => [`${r.casoId} ${r.linhaId}`, r]));
+    const paradas = new Map<string, CameraDoFarol[]>();
+    for (const id of new Set(casos.map((c) => c.lojaId))) paradas.set(id, (await lerLeitura(ex, tenantId, id))?.cameras ?? []);
+    const [novas, outraVez]: NaVezDeNascer[][] = [[], []];
+    for (const c of casos) {
+      const parada = cameraDoCaixa(paradas.get(c.lojaId) ?? [], c.caixa)?.semImagemDesde ?? null;
+      for (const l of semExplicar(c)) {
+        const [em, ja] = [Date.parse(l.em), daLinha.get(`${c.id} ${l.id}`) ?? null];
+        if (em < desde || (parada !== null && em >= parada)) continue;
+        const v = { linhaId: l.id, sessaoId: c.sessaoId, lojaId: c.lojaId, em, centavos: l.centavos, c, l, ja };
+        if (!ja) novas.push(v);
+        else if (tentaDeNovo(ja, agora)) outraVez.push(v);
+      }
+    }
+    const hojeLa = (r: RecorteGravado): boolean => {
+      const loja = lojas.get(r.lojaId);
+      return !!loja && loja.relogio.dia(r.sozinhoEm as number) === loja.hoje;
+    };
+    return [...quaisSozinhos(novas, R.filter((r) => r.sozinhoEm !== null).map((r) => ({ sessaoId: r.sessaoId, lojaId: r.lojaId, deHoje: hojeLa(r) }))), ...outraVez];
   }
 
   // ── o que anda sozinho ───────────────────────────────────────────────────────────────────────────────

@@ -28,7 +28,7 @@ export function ParaVerORecorte({ l, aoTrocarOAviso }: { l: LigarOCaixa; aoTroca
             }
           >
             <Selo tom={p.pronta ? 'ok' : 'aviso'}>{p.pronta ? 'Pronto' : 'Falta'}</Selo>
-            {p.o === 'aviso' && !p.pronta && temAviso && <BotaoDaLinha rotulo="Trocar o aviso" de={p.titulo} aoClicar={aoTrocarOAviso} />}
+            {p.o === 'aviso' && (!p.pronta || p.como) && temAviso && <BotaoDaLinha rotulo="Trocar o aviso" de={p.titulo} aoClicar={aoTrocarOAviso} />}
             {p.o === 'placa' && !p.pronta && (
               <Link href="/dados-da-loja?parte=cameras" className={LINK_DE_BOTAO}>
                 Abrir as câmeras

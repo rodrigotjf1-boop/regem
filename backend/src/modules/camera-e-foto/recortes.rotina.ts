@@ -10,8 +10,9 @@ import { RecortesService } from './recortes.service';
 
 const EMPRESAS_AO_MESMO_TEMPO = 2;
 
-// O QUE O RECORTE FAZ SOZINHO (fase OL3; mig 667): busca o que o Farol ainda não tinha mandado quando a pessoa fechou a tela, manda o Farol apagar a cópia
-// dele, e apaga daqui no prazo. O registro só tem números: nunca o turno, o caixa nem a hora.
+// O QUE O RECORTE FAZ SOZINHO (fases OL3 e OL4; migs 667 e 670): pede o do caso que nasceu, na empresa em que o presidente ligou isso; busca o que o Farol
+// ainda não tinha mandado quando a pessoa fechou a tela; manda o Farol apagar a cópia dele; e apaga daqui no prazo. O registro só tem números: nunca o
+// turno, o caixa nem a hora.
 @Injectable()
 export class RecortesRotina {
   private readonly log = new Logger('RecorteDoCaixa');
@@ -36,6 +37,8 @@ export class RecortesRotina {
   /** Com a conferência desligada na distribuição, nada novo é buscado; mandar apagar a cópia de lá vale sempre. `soDaEmpresa`: só para os testes (V32). */
   async umaBusca(soDaEmpresa?: string): Promise<{ vistos: number; falharam: number }> {
     const total = { vistos: 0, falharam: 0 };
+    // Antes da busca: o que nasceu agora já vai ao Farol nesta volta.
+    if (caixaConferidoDisponivel()) total.falharam += await this.osQueNascem(soDaEmpresa);
     await porEmpresaComLimite(await this.recortes.asPendencias(soDaEmpresa), EMPRESAS_AO_MESMO_TEMPO, async (r) => {
       try {
         await this.recortes.umaPendencia(r, caixaConferidoDisponivel());
@@ -46,6 +49,19 @@ export class RecortesRotina {
       }
     });
     return total;
+  }
+  /** O recorte do caso que nasceu (OL4). O que falhar numa empresa não segura as outras, nem a busca. Devolve quantas ficaram para a próxima volta. */
+  private async osQueNascem(soDaEmpresa?: string): Promise<number> {
+    let falharam = 0;
+    await porEmpresaComLimite((await this.recortes.asQuePedemSozinhas(soDaEmpresa)).map((tenantId) => ({ tenantId })), EMPRESAS_AO_MESMO_TEMPO, async ({ tenantId }) => {
+      try {
+        await this.recortes.pedirSozinho(tenantId);
+      } catch (e) {
+        falharam++;
+        this.log.warn(`O recorte que nasce com o caso ficou para a próxima volta em uma empresa (${oErro(e)}).`);
+      }
+    });
+    return falharam;
   }
 
   // ONDE RODA: só na nuvem, com a peça ligada ou não: o prazo vale sempre. De hora em hora, pelo relógio: o que falhou sai na próxima.

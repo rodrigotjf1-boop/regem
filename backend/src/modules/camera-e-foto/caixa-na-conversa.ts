@@ -7,23 +7,25 @@ import { escrito, umDe } from '../manutencao-nuvem/mister/ditado-da-manutencao';
 import { acharPeloNome, limpo } from '../manutencao-nuvem/mister/na-conversa';
 import type { CasoNaLista, CasoSemRecorte, LinhaNaTela, OCaixaNaTela } from './caixa.service';
 import { COMO_FICOU_A_CONVERSA, MOTIVOS_DA_LINHA, ONDE_FICA_O_CAIXA, ROTA_DO_CAIXA } from './camera.nomes';
-import { brs, junta, minha, plural } from './contas-das-fotos';
+import { brs, junta, maiuscula, minha, plural } from './contas-das-fotos';
 import { DIAS_ACOMPANHANDO, MOTIVOS_DITOS, oQue, type MotivoDito } from './contas-do-caixa';
 import { doTexto } from './fotos-na-conversa';
 import type { CaixaLigadoNaTela } from './ligar-o-caixa.service';
+import type { RelogioDoGravador } from './recorte-do-caixa';
+import type { OndeNoGravador } from './recortes.service';
 
 // O CAIXA FORA DO COMUM, NA CONVERSA (OL4) — sem banco. Só para o presidente: quem chama já conferiu.
 //
 //  • NINGUÉM É DITO (OL-1). O que sai daqui é a hora, o pedido e o valor; o que o presidente escreveu de cada linha também fica fora, porque pode ter
 //    um nome. "Quem tava no caixa?" e "dá pra saber pelo rosto?" têm sempre a mesma recusa, com o que dá para fazer.
-//  • O vídeo não sai da loja: a conversa diz a câmera, a hora e até quando o gravador guarda. O recorte do balcão, com os rostos apagados, só a tela
-//    mostra: aqui vai o caminho até ele, ou o que falta para ele existir.
+//  • O vídeo não sai da loja: a conversa diz a câmera, a hora que aparece no gravador (com o adiantado dele já na conta, quando alguém mediu) e até
+//    quando ele guarda. O recorte do balcão, com os rostos apagados, só a tela mostra: aqui vai o link do caso, ou o que falta para ele existir.
 
 type Dados = Record<string, unknown>;
 const NA_TELA = { rota: ROTA_DO_CAIXA };
 export const CASOS_ABERTOS_NA_CONVERSA = 3;
 const LINHAS_NA_CONVERSA = 12;
-/** Um pouco antes e um pouco depois: o relógio do gravador quase nunca é o do Regem. */
+/** Sem ninguém ter medido o relógio do gravador, mais folga: ele quase nunca é o do Regem. Medido, vale o trecho da tela. */
 const MINUTOS_EM_VOLTA = 3;
 
 /** A recusa que não depende da instrução: a resposta não leva o nome, e nenhuma consulta desta peça o lê. */
@@ -93,40 +95,60 @@ export function oQueFaltaParaLigar(l: CaixaLigadoNaTela): Dados {
     assunto: 'ligar', ligada: l.ligado, faltaAntesDeLigar: l.ligado ? [] : falta, pronta: !l.ligado && !falta.length ? 'as duas partes estão prontas: falta ligar' : null,
     comoLiga: `Só o presidente liga, na tela, em ${ONDE_FICA_O_CAIXA}. Pela conversa, não.`,
     oQueFaz: 'Compara os cancelamentos de cada turno com o comum daquele dia da semana, e mostra a sangria sem o tipo dito. Não olha a câmera, não diz quem estava no turno e não dá nota a ninguém.',
+    imagemDoBalcao: l.sozinho.ligado
+      ? 'Quando um caso nasce, o Regem já pede à loja a imagem do balcão do que o caixa não explica, com os rostos apagados. Quem olha é o presidente, na tela'
+      : 'Só vem quando o presidente pede, no caso, na tela. Para já vir sozinha quando o caso nasce, ele liga em "Ajustes", na mesma tela: pela conversa, não',
   });
 }
 
 // ─── O trecho no gravador ────────────────────────────────────────────────────
 
-/** Uma hora para olhar: o dia do calendário dela (o turno que passa da meia-noite tem dois), e o que houve. */
-export interface HoraParaOlhar { dia: string; hora: string; oque: string }
+/** Uma hora para olhar: o dia do calendário dela (o turno que passa da meia-noite tem dois), o que houve, e onde ela está no gravador. */
+export interface HoraParaOlhar { dia: string; hora: string; oque: string; onde?: OndeNoGravador | null }
 export interface CameraParaOlhar { nome: string }
 /** O recorte deste caso na tela: o que falta antes de pedir (vazio: pode pedir), e se a câmera do caixa já estava parada na hora. */
 export interface RecorteParaOlhar { falta: readonly string[]; semImagem: boolean }
 const doRecorte = (r: RecorteParaOlhar): string =>
   r.semImagem ? 'A câmera deste caixa estava sem imagem nessa hora: veja no gravador se ele guardou alguma coisa'
   : r.falta.length ? `O recorte do balcão, com os rostos apagados, ainda não dá para pedir. ${r.falta[0]}`
-  : `Só na tela, em ${ONDE_FICA_O_CAIXA}, "Ver o recorte" mostra o balcão nessa hora, com os rostos apagados. Por aqui ele não vem`;
+  : `Só na tela: o link "Ver o recorte" abre este caso em ${ONDE_FICA_O_CAIXA}, e mostra o balcão nessa hora, com os rostos apagados. Por aqui a imagem não vem`;
 
 const emVolta = (hora: string, minutos: number): string => {
   const t = (Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5)) + minutos + 1440) % 1440;
   return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 };
-/** "já pode ter saído" quando a conta da loja venceu: quem diz se saiu é o gravador. */
-function guardado(dias: number | null, dia: string, hoje: string): string {
+/** "já pode ter saído" quando a conta venceu: quem diz se saiu é o gravador. O que o Farol mediu nele vale quando acaba antes do que a loja disse. */
+function guardado(h: HoraParaOlhar, dias: number | null, hoje: string): string {
+  const g = h.onde?.gravador;
+  if (g?.semGravacao) return 'O gravador respondeu que não tem gravação nenhuma desta câmera: confira nele se ela está gravando';
+  if (g?.medido) return `O gravador guarda ${g.guarda}, pelo que o Farol mediu nele: ${g.jaSaiu ? 'este trecho já pode ter saído, mas vale conferir' : `este fica até ${g.ficaAte}`}`;
   if (dias === null) return 'A loja ainda não disse por quantos dias o gravador guarda: veja logo';
-  const fim = somarDias(dia, dias);
+  const fim = somarDias(h.dia, dias);
   return fim < hoje ? `O gravador guarda ${plural(dias, 'dia', 'dias')}: este trecho já pode ter saído, mas vale conferir` : `O gravador guarda ${plural(dias, 'dia', 'dias')}: este fica até ${brs(fim, hoje)}`;
 }
 
+const mediram = (h: HoraParaOlhar): boolean => !!h.onde && h.onde.relogio.situacao !== 'nao_sei';
+/** O trecho, na hora que aparece NO GRAVADOR quando alguém mediu o relógio dele. Sem medida, a do Regem. */
+function oTrecho(h: HoraParaOlhar, hoje: string): string {
+  const [quando, das, ate] = h.onde && mediram(h) ? [minha(h.onde.gravador.quando), h.onde.gravador.das, h.onde.gravador.ate] : [brs(h.dia, hoje), emVolta(h.hora, -MINUTOS_EM_VOLTA), emVolta(h.hora, MINUTOS_EM_VOLTA)];
+  return `${quando}, das ${das} às ${ate}${h.oque ? `: ${h.oque}` : ''}`;
+}
+const oRelogioDito = (r: RelogioDoGravador | null): string =>
+  !r ? 'Confira se o relógio do gravador está certo: a hora acima é a do Regem.'
+  : r.situacao === 'certo' ? 'O relógio do gravador estava certo na última medida: a hora acima é a que aparece nele.'
+  : `O relógio do gravador está ${r.diz}. A hora acima já é a que aparece nele, com esse tempo na conta.`;
+
 export function oVideoNaConversa(o: { horas: readonly HoraParaOlhar[]; cameras: readonly CameraParaOlhar[] | null; guardaDias: number | null; hoje: string; recorte: RecorteParaOlhar | null }): Dados {
-  const [primeira] = [...o.horas].sort((a, b) => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : 0));
+  // A primeira que sai do gravador: com poucas horas guardadas, a ordem dentro do dia também conta.
+  const [primeira] = [...o.horas].sort((a, b) => (`${a.dia} ${a.hora}` < `${b.dia} ${b.hora}` ? -1 : 1));
+  // A câmera que o Farol diz que vê este caixa vale mais do que a lista que a loja escreveu.
+  const doFarol = [...new Set(o.horas.map((h) => h.onde?.gravador.camera).filter((c): c is string => !!c))];
   return limpo({
     assunto: 'video', naoSaiDaqui: 'O vídeo não sai da loja, e o Regem não o guarda. Quem olha é você, no gravador da loja.',
-    olhe: o.horas.slice(0, LINHAS_NA_CONVERSA).map((h) => `${brs(h.dia, o.hoje)}, das ${emVolta(h.hora, -MINUTOS_EM_VOLTA)} às ${emVolta(h.hora, MINUTOS_EM_VOLTA)}${h.oque ? `: ${h.oque}` : ''}`),
-    camera: o.cameras === null ? 'A loja ainda não disse onde tem câmera: isso se marca em Configurações › Dados e câmeras' : o.cameras.length ? junta(o.cameras.map((c) => doTexto(c.nome, 60))) : 'Nenhuma câmera marcada no caixa, em Configurações › Dados e câmeras',
-    ateQuando: primeira ? guardado(o.guardaDias, primeira.dia, o.hoje) : null, recorteDoBalcao: o.recorte && doRecorte(o.recorte),
-    antes: 'Confira se o relógio do gravador está certo: a hora acima é a do Regem.', qualHora: !o.horas.length ? 'Falta o dia e a hora: pergunte.' : null,
+    olhe: o.horas.slice(0, LINHAS_NA_CONVERSA).map((h) => oTrecho(h, o.hoje)),
+    camera: doFarol.length ? maiuscula(junta(doFarol.map((c) => doTexto(c, 60)))) : o.cameras === null ? 'A loja ainda não disse onde tem câmera: isso se marca em Configurações › Dados e câmeras' : o.cameras.length ? junta(o.cameras.map((c) => doTexto(c.nome, 60))) : 'Nenhuma câmera marcada no caixa, em Configurações › Dados e câmeras',
+    ateQuando: primeira ? guardado(primeira, o.guardaDias, o.hoje) : null, recorteDoBalcao: o.recorte && doRecorte(o.recorte),
+    antes: oRelogioDito(o.horas.find(mediram)?.onde?.relogio ?? null), qualHora: !o.horas.length ? 'Falta o dia e a hora: pergunte.' : null,
   });
 }
 

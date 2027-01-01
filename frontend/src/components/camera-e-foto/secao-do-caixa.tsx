@@ -19,6 +19,7 @@ import { OsTurnosQueFugiram } from './lista-dos-casos';
 import { ParaVerORecorte } from './para-ver-o-recorte';
 import { mudouNoCaixa, useRelerComOFoco } from './pecas';
 import { NosUltimosTrintaDias, OQuePedeVoce } from './quadros-do-caixa';
+import { useCasoDoEndereco } from './use-caso-do-endereco';
 
 // RELATÓRIOS › CANCELAMENTOS DE ITENS › CAIXA E CÂMERA (protótipo `mockups/regem-camera-e-foto.html`, OL-1 a OL-8; mig 654, só na nuvem, desligada de
 // fábrica): os turnos que fugiram do comum, já sem o que o próprio caixa explica, e o recorte do balcão na hora de cada um. Só o presidente vê, e quem
@@ -31,6 +32,8 @@ export function SecaoDoCaixa() {
   const { l, carregar } = useTela(apiCaixa.aba, 0, 'Não consegui conferir o caixa agora. Os cancelamentos continuam em Relatórios.', DE_NOVO_MS);
   const [aberto, setAberto] = useState<Aberto>(null);
   const fechar = useCallback(() => setAberto(null), []);
+  const abrir = useCallback((caso: CasoNaLista) => setAberto({ o: 'caso', caso }), []);
+  const naoAchei = useCasoDoEndereco(l.tipo === 'ok' ? l.v.casos : null, abrir);
   const relerDaAcao = useRelerComOFoco(l.tipo === 'ok' ? l.v : null, ALTO, carregar);
   if (l.tipo === 'lendo') return <Carregando texto="Lendo o caixa" />;
   if (l.tipo === 'erro')
@@ -40,7 +43,6 @@ export function SecaoDoCaixa() {
       </Card>
     );
   const { ligar, casos, trinta } = l.v;
-  const abrir = (caso: CasoNaLista) => setAberto({ o: 'caso', caso });
   const doQuadro = {
     voltarPara: ALTO,
     aoFechar: fechar,
@@ -52,7 +54,8 @@ export function SecaoDoCaixa() {
     aoErro: (e: ApiError) => mudouNoCaixa(e, { aoFechar: fechar, reler: relerDaAcao }),
   };
   const semLer = quemEntrouDepois(ligar);
-  const faltaParaORecorte = paraVerORecorte(ligar.recorte, !!ligar.ciencia.titulo).some((p) => !p.pronta);
+  // O aviso que só fala em pedir também aparece: é ali que se publica o que deixa o recorte nascer com o caso.
+  const faltaParaORecorte = paraVerORecorte(ligar.recorte, !!ligar.ciencia.titulo).some((p) => !p.pronta || p.como);
   const recorte = <ParaVerORecorte l={ligar} aoTrocarOAviso={() => setAberto({ o: 'ciencia' })} />;
 
   return (
@@ -69,6 +72,11 @@ export function SecaoDoCaixa() {
         <Card className="p-4">
           <Falhou msg={`${l.velha} O que está aqui é da leitura de antes.`} tentar={carregar} />
         </Card>
+      )}
+      {naoAchei && (
+        <Faixa tom="aviso" titulo="Este turno não está nesta lista">
+          Ela mostra o que falta olhar e os últimos 30 dias da loja escolhida no alto da tela. Se ele é de outra loja, troque a loja.
+        </Faixa>
       )}
       <Faixa tom="info" titulo="Só o presidente vê esta parte">
         O gerente também fica no caixa. Por isso os casos não aparecem para ele.

@@ -1,9 +1,10 @@
 import { caixaConferidoDisponivel } from '../../../common/caixa-conferido';
 import { padraoPorFotoDisponivel } from '../../../common/padrao-por-foto';
 import {
-  A_PARTIR_DE_QUANTAS_FOTOS, ASSUNTOS_DAS_FOTOS, ASSUNTOS_DO_CAIXA, COMO_FICOU_A_CONVERSA, DE_FABRICA_NAS_FOTOS, MOTIVOS_DA_LINHA, ONDE_FICA_O_CAIXA, ONDE_FICAM_AS_FOTOS, QUANDO_MANDAR, ROTA_DAS_FOTOS, ROTA_DO_CAIXA,
+  A_PARTIR_DE_QUANTAS_FOTOS, ASSUNTOS_DAS_CAMERAS, ASSUNTOS_DAS_FOTOS, ASSUNTOS_DO_CAIXA, COMO_FICOU_A_CONVERSA, DE_FABRICA_NAS_FOTOS, MOTIVOS_DA_LINHA, ONDE_FICA_O_CAIXA, ONDE_FICAM_AS_CAMERAS, ONDE_FICAM_AS_FOTOS,
+  QUANDO_MANDAR, ROTA_DAS_CAMERAS, ROTA_DAS_FOTOS, ROTA_DO_CAIXA,
 } from '../../camera-e-foto/camera.nomes';
-import { daGestaoCom, soOPresidente, texto, umDe, type AcaoDaPeca, type AvisoDaPeca, type Lugar, type NaConversaDe, type Peca } from './peca';
+import { daGestaoCom, soOPresidente, texto, umDe, type AcaoDaPeca, type AvisoDaPeca, type Lugar, type NaConversaDe, type Peca, type QuemPede } from './peca';
 
 // CONFERIR PELA FOTO E PELO CAIXA, NA CONVERSA (OL4). Quem lê, confere e faz é `camera-e-foto/camera-pelo-mister.service.ts`.
 //
@@ -11,20 +12,30 @@ import { daGestaoCom, soOPresidente, texto, umDe, type AcaoDaPeca, type AvisoDaP
 //  • O caixa entra com `CAIXA_CONFERIDO=1`, e só para o presidente: para qualquer outro, a consulta, a ação, o campo e a regra não existem, e o aviso
 //    não tem outro destino. O gerente também fica no caixa (OL-1).
 //  • O recorte do balcão (OL3) só a tela mostra: a conversa diz a câmera e a hora, o caminho até ele, e quem olha é a pessoa.
+//  • As câmeras (sem imagem, relógio, placa) entram com a mesma chave do caixa, para o presidente e para o gerente, como na tela delas. O que o gerente lê
+//    daqui nunca fala do caixa.
 
 const NO_CAIXA: Lugar = { onde: ONDE_FICA_O_CAIXA, rota: ROTA_DO_CAIXA };
+const NAS_CAMERAS: Lugar = { onde: ONDE_FICAM_AS_CAMERAS, rota: ROTA_DAS_CAMERAS };
 export const FERRAMENTA_DA_CAMERA = 'conferencia_da_loja' as const;
 const DAS_FOTOS = ['foto_certa_mandar', 'foto_outra_pedir'] as const;
-export const ACOES_DA_CAMERA = [...DAS_FOTOS, 'caixa_explicar'] as const;
-export const AVISOS_DA_CAMERA = ['foto_certa', 'foto_outra', 'foto_semana', 'caixa_fora_do_comum'] as const;
+export const ACOES_DA_CAMERA = [...DAS_FOTOS, 'caixa_explicar', 'camera_manutencao'] as const;
+export const AVISOS_DA_CAMERA = ['foto_certa', 'foto_outra', 'foto_semana', 'caixa_fora_do_comum', 'camera_sem_imagem'] as const;
 
 const QUEM = 'o presidente, ou um gerente com Checklist & registros no perfil';
+const QUEM_PEDE = 'o presidente, ou um gerente com Manutenção no perfil';
 const pode = daGestaoCom('checklist');
+const podePedir = daGestaoCom('manutencao');
+/** Dados e câmeras não pede uma tela no perfil: o que fecha para o gerente é o ajuste da empresa, e quem o confere é a área. */
+const daGestao = (q: QuemPede): boolean => q.nivel === 'presidente' || q.nivel === 'gerente';
 const comAsFotos = (c: NaConversaDe): boolean => c.tudo || padraoPorFotoDisponivel();
 const comOCaixa = (c: NaConversaDe): boolean => c.presidente && (c.tudo || caixaConferidoDisponivel());
+const comAsCameras = (c: NaConversaDe): boolean => c.tudo || caixaConferidoDisponivel();
 
 const REGRA_DAS_FOTOS = `- As fotos do checklist ao lado da foto certa da casa se leem com conferencia_da_loja: o que não bateu, a repetida, a que não deu para ver e a conta da semana. Da que saiu diferente, ofereça mandar a foto certa para a tela da cozinha (foto_certa_mandar); da repetida e da que não deu para ver, pedir outra (foto_outra_pedir). Nunca diga quem tirou a foto.
 - Se a comida está boa para servir, isso nunca se responde por uma foto, nem pela que a pessoa acabou de mandar, nem com "parece": quem diz é a etiqueta e o termômetro. Com a pergunta, leia conferencia_da_loja com o assunto comida, e responda o que vier.
+`;
+const REGRA_DAS_CAMERAS = `- Se alguma câmera está sem imagem, com o relógio errado ou sem a placa se lê com conferencia_da_loja, assunto cameras, pelo que o Farol viu. O que ele não viu você não sabe: diga isso, nunca que está tudo bem. Da que está sem imagem e ainda sem pedido, ofereça pedir a manutenção (camera_manutencao). A imagem não sai pela conversa.
 `;
 const REGRA_DO_CAIXA = `- O turno do caixa que fugiu do comum (muito cancelamento, ou sangria sem o tipo) se lê com conferencia_da_loja, assunto caixa; só o presidente o vê. Não prova nada: diga as horas que faltam olhar e o que o próprio caixa já explica, sem suspeitar de ninguém. O que a pessoa contar que houve é caixa_explicar.
 - Quem estava no caixa, quem cancelou ou quem aparece na câmera você não diz e não deduz: não cruze com a escala, o ponto, a auditoria nem outra consulta. Leia o assunto quem, e responda o que vier. O vídeo não sai da loja: o assunto video traz a câmera, a hora e até quando o gravador guarda.
@@ -49,6 +60,12 @@ const acoes: Record<(typeof ACOES_DA_CAMERA)[number], AcaoDaPeca> = {
     siga: 'Avise em uma frase que a anotação chega logo abaixo para conferir, com os botões "Anotar" e "Agora não". Nada fica anotado antes do toque.',
     comecou: 'Anotando agora…', recusada: 'Certo, não anotei nada. O caso continua como estava.',
   },
+  camera_manutencao: {
+    nivel: 'botao', prazoMin: 60, nome: 'pedir a manutenção de uma câmera', autorizar: 'Pedir a manutenção', naoAgora: 'Agora não', pergunta: 'Peço?', area: 'Tecnologia e dados', pode: podePedir, quemPode: QUEM_PEDE,
+    semAcesso: `Este perfil não abre pedidos de manutenção no Regem. Quem pede é ${QUEM_PEDE}.`, ligada: caixaConferidoDisponivel, lugar: NAS_CAMERAS,
+    siga: 'Avise em uma frase que o pedido chega logo abaixo para conferir, com os botões "Pedir a manutenção" e "Agora não". Nada é pedido antes do toque.',
+    comecou: 'Pedindo agora…', recusada: `Certo, não pedi. A câmera continua em ${ONDE_FICAM_AS_CAMERAS}.`,
+  },
 };
 
 const daFoto = { grupo: 'Na loja', aceita: ['gerente', 'presidente'], deFabrica: ['gerente'], area: 'Vendas e cardápio', pode, ligada: padraoPorFotoDisponivel } as const;
@@ -65,35 +82,46 @@ const avisos: Record<(typeof AVISOS_DA_CAMERA)[number], AvisoDaPeca> = {
     lugar: NO_CAIXA,
     descricao: `Muito mais cancelamento que o comum daquele dia da semana, ou sangria sem o tipo, já sem o que o próprio caixa explica. Diz a hora de cada um, sem valor e sem nome: está em ${ONDE_FICA_O_CAIXA}. Vai só ao presidente, sempre.`,
   },
+  // Comum, como todos os das peças. É candidato a obrigatório (sem imagem, não há gravação para olhar depois), e só com o sim escrito do dono.
+  camera_sem_imagem: {
+    grupo: 'Na loja', titulo: 'Uma câmera ficou sem imagem', aceita: ['gerente', 'presidente'], deFabrica: ['gerente'], area: 'Tecnologia e dados', pode: podePedir, ligada: caixaConferidoDisponivel, lugar: NAS_CAMERAS,
+    descricao: 'Pelo que o Farol viu: desde quando, e quantas vezes parou em 7 dias. Com "Pedir a manutenção". As que param juntas vêm num aviso só. Se na empresa só o presidente cuida das câmeras, marque ele aqui.',
+  },
 };
 
 export const PECA_DA_CAMERA: Peca = {
   ligada: () => padraoPorFotoDisponivel() || caixaConferidoDisponivel(),
   onde: ONDE_FICAM_AS_FOTOS,
   rota: ROTA_DAS_FOTOS,
-  lugarDe: (p) => ((ASSUNTOS_DO_CAIXA as readonly unknown[]).includes(p.assuntoDaConferencia) ? NO_CAIXA : { onde: ONDE_FICAM_AS_FOTOS, rota: ROTA_DAS_FOTOS }),
-  ve: pode,
+  lugarDe: (p) =>
+    (ASSUNTOS_DO_CAIXA as readonly unknown[]).includes(p.assuntoDaConferencia) ? NO_CAIXA
+    : (ASSUNTOS_DAS_CAMERAS as readonly unknown[]).includes(p.assuntoDaConferencia) || !padraoPorFotoDisponivel() ? NAS_CAMERAS
+    : { onde: ONDE_FICAM_AS_FOTOS, rota: ROTA_DAS_FOTOS },
+  // As fotos pedem Checklist & registros no perfil, e a área confere de novo; as câmeras, não.
+  ve: (q) => pode(q) || (caixaConferidoDisponivel() && daGestao(q)),
   quemVe: QUEM,
   semAcesso: 'Este perfil não abre Checklist & registros no Regem. Diga que é com o presidente, ou com um gerente que tem Checklist & registros no perfil.',
   indisponivel: 'A conferência pela foto ainda não está disponível neste servidor.',
   regras: [
     { texto: REGRA_DAS_FOTOS, ligada: padraoPorFotoDisponivel },
+    { texto: REGRA_DAS_CAMERAS, ligada: caixaConferidoDisponivel },
     { texto: REGRA_DO_CAIXA, ligada: caixaConferidoDisponivel, soDoPresidente: true },
   ],
-  existe: (c) => comAsFotos(c) || comOCaixa(c),
+  existe: (c) => comAsFotos(c) || comAsCameras(c),
   definicao: (loja, c) => ({
     name: FERRAMENTA_DA_CAMERA,
     description: [
       'O que o Regem confere na loja. assuntoDaConferencia:',
       comAsFotos(c) ? 'fotos ("como estão as fotos do checklist?", "o que faltou no frango?", com qual) e comida ("esse frango tá bom?").' : '',
       comOCaixa(c) ? 'caixa ("teve algo estranho no caixa?"), quem ("quem tava no caixa?", "dá pra saber pelo rosto?"), video ("me manda o vídeo das 23:46") e ligar ("liga a conferência do caixa").' : '',
-      `Sem assunto, ${comAsFotos(c) ? 'as fotos' : 'o caixa'}. Só lê.`,
+      comAsCameras(c) ? 'cameras ("tem câmera sem imagem?", "a câmera da cozinha voltou?", com qual).' : '',
+      `Sem assunto, ${comAsFotos(c) ? 'as fotos' : comOCaixa(c) ? 'o caixa' : 'as câmeras'}. Só lê.`,
     ].filter(Boolean).join(' '),
     input_schema: {
       type: 'object',
       properties: {
-        assuntoDaConferencia: umDe([...(comAsFotos(c) ? ASSUNTOS_DAS_FOTOS : []), ...(comOCaixa(c) ? ASSUNTOS_DO_CAIXA : [])], 'O que a pessoa quer saber.'),
-        qual: texto(`${[comAsFotos(c) ? 'O prato ou a tarefa' : '', comOCaixa(c) ? 'o caixa' : ''].filter(Boolean).join(', ou ')}, com as palavras da pessoa; vazio = tudo.`),
+        assuntoDaConferencia: umDe([...(comAsFotos(c) ? ASSUNTOS_DAS_FOTOS : []), ...(comOCaixa(c) ? ASSUNTOS_DO_CAIXA : []), ...(comAsCameras(c) ? ASSUNTOS_DAS_CAMERAS : [])], 'O que a pessoa quer saber.'),
+        qual: texto(`Qual ${[comAsFotos(c) ? 'prato ou tarefa' : '', comOCaixa(c) ? 'caixa' : '', comAsCameras(c) ? 'câmera' : ''].filter(Boolean).join(', ')}, com as palavras da pessoa; vazio = tudo.`),
         ...(comOCaixa(c) ? { dia: texto('Para o caixa: o dia, AAAA-MM-DD; vazio = os que faltam olhar.'), hora: texto('Para o caixa: a hora que ela disse, HH:MM.') } : {}),
         loja,
       },
@@ -103,7 +131,7 @@ export const PECA_DA_CAMERA: Peca = {
   campos: (c) => ({
     naConferencia: {
       type: 'object',
-      description: `Para ${[comAsFotos(c) ? DAS_FOTOS.join(', ') : '', comOCaixa(c) ? 'caixa_explicar' : ''].filter(Boolean).join(' e ')}: só o que a PESSOA disse nesta conversa; o que ela não disse fica vazio.`,
+      description: `Para ${[comAsFotos(c) ? DAS_FOTOS.join(', ') : '', comOCaixa(c) ? 'caixa_explicar' : '', comAsCameras(c) ? 'camera_manutencao' : ''].filter(Boolean).join(', ')}: só o que a PESSOA disse nesta conversa; o que ela não disse fica vazio.`,
       properties: {
         ...(comAsFotos(c)
           ? { qualFoto: texto('Para as fotos: o prato ou a tarefa, com as palavras da pessoa.'), quando: umDe(QUANDO_MANDAR, 'Para foto_certa_mandar: agora, ou turno = antes do próximo turno; vazio = o Regem escolhe.') }
@@ -118,6 +146,7 @@ export const PECA_DA_CAMERA: Peca = {
               falei: umDe(COMO_FICOU_A_CONVERSA, 'Só quando ela diz que falou com a equipe sobre o turno INTEIRO: explicado = ficou explicado; acompanha = quer acompanhar este caixa.'),
             }
           : {}),
+        ...(comAsCameras(c) ? { qualCamera: texto('Para camera_manutencao: a câmera, com as palavras da pessoa.') } : {}),
       },
       additionalProperties: false,
     },

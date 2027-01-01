@@ -12,8 +12,8 @@ import { MidiaService, type UploadedFileLike } from '../midia/midia.service';
 import type { AjustesDoCaixaDto, CienciaDoCaixaDto } from './dto/caixa.dto';
 import { configuracaoDoRecorte } from './farol-recorte.cliente';
 import { anotarCaixa, conflito, exigirCaixa, exigirPresidente, instante, lerAjuste, linhas, naoAchei, naVez, pedidoUsado, recusar, RelogioDaPeca, type AjusteDaPeca, type Executor } from './foto.comum';
-import { avisoFalaDaCamera } from './recorte-do-caixa';
-import { lerGuarda } from './recortes.leitura';
+import { avisoDizSozinha, avisoFalaDaCamera, O_QUE_FALTA_PARA_O_RECORTE, ondeValeSozinho, SOZINHOS_POR_DIA, SOZINHOS_POR_TURNO, type CasaDoRecorte, type FaltaDoRecorte } from './recorte-do-caixa';
+import { lerGuarda, lerSozinho } from './recortes.leitura';
 
 /** O que a equipe lê antes de a conferência começar. O presidente lê, muda o que quiser e publica. */
 export const AVISO_A_EQUIPE = {
@@ -26,7 +26,8 @@ export const AVISO_A_EQUIPE = {
     'A hora, o número do pedido, o valor e o que o próprio caixa explica: o pedido refeito, o item que passou para outra mesa, a reclamação do cliente, a impressora que parou.',
     '',
     'A câmera do caixa',
-    'Na hora de um cancelamento que ninguém explicou, o presidente pode pedir a imagem da câmera, só da área do caixa. O rosto de todos é apagado dentro da loja, antes de a imagem sair. O vídeo continua no gravador da loja. Só o presidente abre a imagem.',
+    'Na hora de um cancelamento que ninguém explicou, ou de uma sangria sem o tipo dito, o presidente pode pedir a imagem da câmera, só da área do caixa. A empresa também pode deixar que essa imagem seja guardada sozinha quando o caso aparece, antes de alguém pedir.',
+    'O rosto de todos é apagado dentro da loja, antes de a imagem sair. O vídeo continua no gravador da loja. Só o presidente abre a imagem.',
     '',
     'O que não é feito',
     'O Regem não diz quem estava no turno, não reconhece ninguém e não dá nota a ninguém. Um turno que fugiu do comum não prova nada: antes de concluir, o presidente ouve a equipe.',
@@ -54,11 +55,28 @@ export interface CaixaLigadoNaTela {
   recorte: {
     /** O aviso que a equipe confirma conta da câmera? */
     avisoFala: boolean;
+    /** E conta que a imagem pode ser guardada sozinha? Quem leu um texto que mudou depois não leu este. */
+    avisoDizSozinha: boolean;
     /** A chave da nuvem para guardar a imagem cifrada existe. É da DMS. */
     chave: boolean;
     lojas: { id: string; nome: string; placa: boolean; farol: boolean }[];
   };
+  /** "Pedir o recorte quando o caso nasce" (OL4). Nasce desligado. */
+  sozinho: {
+    ligado: boolean;
+    /** O que falta. Vazia: vale em pelo menos uma loja. Ligado e com falta: está parado, e nada é pedido. */
+    falta: { o: FaltaDoRecorte; diz: string }[];
+    /** As lojas em que ainda não vale. */
+    fora: string[];
+    porTurno: number;
+    porDia: number;
+  };
 }
+/** O que falta para o ajuste valer, com a frase de cada coisa. */
+const doSozinho = (s: CasaDoRecorte): Pick<CaixaLigadoNaTela['sozinho'], 'falta' | 'fora'> => {
+  const { falta, fora } = ondeValeSozinho(s);
+  return { falta: falta.map((o) => ({ o, diz: O_QUE_FALTA_PARA_O_RECORTE[o] })), fora };
+};
 export interface AjustesDoCaixaNaTela extends CaixaLigadoNaTela {
   /** Os documentos publicados que valem em todas as lojas: um deles pode ser o aviso. */
   documentos: { id: string; titulo: string }[];
@@ -80,7 +98,7 @@ export class LigarOCaixaService {
   ) {}
 
   /** A conferência é da empresa inteira: a ciência conta a equipe de todas as lojas, qualquer que seja a loja do seletor. */
-  async situacao(ex: Executor, u: AuthUser, aj?: AjusteDaPeca): Promise<CaixaLigadoNaTela> {
+  async situacao(ex: Executor, u: Pick<AuthUser, 'tenantId'>, aj?: AjusteDaPeca): Promise<CaixaLigadoNaTela> {
     const a = aj ?? (await lerAjuste(ex, u.tenantId));
     const lojas = await lojasVisiveis(ex, { tenantId: u.tenantId, categoria: 'presidente' }, null);
     const ciencia: CaixaLigadoNaTela['ciencia'] = { pronta: false, titulo: null, confirmaram: 0, de: 0, lojas: [] };
@@ -97,19 +115,27 @@ export class LigarOCaixaService {
     if (!valeEmTodas) Object.assign(ciencia, { titulo: null, confirmaram: 0, de: 0, lojas: [] });
     ciencia.pronta = valeEmTodas && ciencia.confirmaram >= ciencia.de;
     const impacto = { pronto: a.impactoRef !== null, nome: a.impactoNome, em: a.impactoEm === null ? null : new Date(a.impactoEm).toISOString(), url: a.impactoRef };
+    const casa = { ligado: a.caixaLigado, ciencia, impacto, recorte: await this.oRecorte(ex, u.tenantId, lojas, valeEmTodas ? a.cienciaDocumentoId : null) };
     return {
-      ligado: a.caixaLigado, aPartirDe: a.aPartirDe, versao: a.versao, ciencia, impacto, faltam: Number(!ciencia.pronta) + Number(!impacto.pronto), guardaRecorteDias: await lerGuarda(ex, u.tenantId),
-      recorte: await this.oRecorte(ex, u.tenantId, lojas, valeEmTodas ? a.cienciaDocumentoId : null),
+      ...casa, aPartirDe: a.aPartirDe, versao: a.versao, faltam: Number(!ciencia.pronta) + Number(!impacto.pronto), guardaRecorteDias: await lerGuarda(ex, u.tenantId),
+      sozinho: { ligado: (await lerSozinho(ex, u.tenantId)).ligado, ...doSozinho(casa), porTurno: SOZINHOS_POR_TURNO, porDia: SOZINHOS_POR_DIA },
     };
   }
   /** A placa na área do caixa é a que a loja marcou em Dados e câmeras; a ligação com o Farol, a mesma régua da porta de integração (V75). */
   private async oRecorte(ex: Executor, tenantId: string, lojas: readonly { id: string; nome: string }[], documentoId: string | null): Promise<CaixaLigadoNaTela['recorte']> {
     const cameras = await lerCameras(ex, tenantId, lojas.map((l) => l.id));
     const configurado = configuracaoDoRecorte() !== null;
-    const saida: CaixaLigadoNaTela['recorte'] = { avisoFala: false, chave: chaveSegredosDisponivel(), lojas: [] };
+    const saida: CaixaLigadoNaTela['recorte'] = { avisoFala: false, avisoDizSozinha: false, chave: chaveSegredosDisponivel(), lojas: [] };
     if (documentoId) {
-      const [d] = linhas(await ex.execute(sql`select conteudo->>'texto' as texto from documento_controlado where id = ${documentoId}::uuid and tenant_id = ${tenantId}::uuid`));
+      // O documento editado no lugar continua na mesma versão: a ciência dada antes da edição é do texto de antes.
+      const [d] = linhas(
+        await ex.execute(sql`
+          select d.conteudo->>'texto' as texto,
+                 exists (select 1 from ciencia k where k.tenant_id = d.tenant_id and k.documento_id = d.id and k.versao = d.versao and k.data < d.updated_at) as "lidoAntes"
+            from documento_controlado d where d.id = ${documentoId}::uuid and d.tenant_id = ${tenantId}::uuid`),
+      );
       saida.avisoFala = !!d && avisoFalaDaCamera(d.texto ?? null);
+      saida.avisoDizSozinha = !!d && !d.lidoAntes && avisoDizSozinha(d.texto ?? null);
     }
     for (const l of lojas) {
       saida.lojas.push({
@@ -133,29 +159,38 @@ export class LigarOCaixaService {
     return linhas(await ex.execute(sql`select d.id::text as id, d.titulo from documento_controlado d where ${emTodas} order by d.publicado_em desc nulls last, d.id limit 100`)).map((l) => ({ id: l.id, titulo: l.titulo }));
   }
 
-  /** Ligar, desligar e a partir de quantos. Ligar confere as duas partes de novo, na mesma gravação; desligar nunca pede nada. */
+  /**
+   * Ligar, desligar e a partir de quantos. Ligar confere as partes de novo, na mesma gravação; desligar nunca pede nada. O recorte que nasce com o caso só
+   * liga com a casa toda em ordem em pelo menos uma loja, e a conferência desligada o desliga junto: ligá-la de novo não o traz de volta.
+   */
   async mudar(u: AuthUser, d: AjustesDoCaixaDto): Promise<AjustesDoCaixaNaTela> {
     exigirCaixa();
     exigirPresidente(u);
     await naVez(this.db, 'caixa', u.tenantId, async (tx) => {
       const antes = await this.travado(tx, u.tenantId);
-      const guarda = await lerGuarda(tx, u.tenantId);
-      const novo = { ligado: d.ligado ?? antes.caixaLigado, aPartirDe: d.aPartirDe ?? antes.aPartirDe, guardaRecorteDias: d.guardaRecorteDias ?? guarda };
-      if (novo.ligado === antes.caixaLigado && novo.aPartirDe === antes.aPartirDe && novo.guardaRecorteDias === guarda) return;
+      const [guarda, sozinho] = [await lerGuarda(tx, u.tenantId), (await lerSozinho(tx, u.tenantId)).ligado];
+      const novo = { ligado: d.ligado ?? antes.caixaLigado, aPartirDe: d.aPartirDe ?? antes.aPartirDe, guardaRecorteDias: d.guardaRecorteDias ?? guarda, pedeSozinho: d.pedeSozinho ?? sozinho };
+      if (!novo.ligado && !d.pedeSozinho) novo.pedeSozinho = false;
+      if (novo.ligado === antes.caixaLigado && novo.aPartirDe === antes.aPartirDe && novo.guardaRecorteDias === guarda && novo.pedeSozinho === sozinho) return;
       if (antes.versao !== d.versao) throw conflito('Os ajustes mudaram depois que você abriu. Nada foi gravado: confira de novo.', 'MUDOU', { ajustes: await this.situacao(tx, u, antes) });
-      const liga = novo.ligado && !antes.caixaLigado;
-      if (liga) {
+      const [liga, ligaSozinho] = [novo.ligado && !antes.caixaLigado, novo.pedeSozinho && (!sozinho || !novo.ligado)];
+      if (liga || ligaSozinho) {
         const agora = await this.situacao(tx, u, antes);
-        if (agora.faltam) throw conflito('Ainda não dá para ligar. Veja o que falta.', 'FALTA_PARA_LIGAR', { ajustes: agora });
+        if (liga && agora.faltam) throw conflito('Ainda não dá para ligar. Veja o que falta.', 'FALTA_PARA_LIGAR', { ajustes: agora });
+        const { falta } = doSozinho({ ...agora, ligado: novo.ligado });
+        if (ligaSozinho && falta.length) throw conflito(`Ainda não dá para pedir o recorte quando o caso nasce. ${falta[0].diz}`, 'FALTA_PARA_O_SOZINHO', { falta, ajustes: agora });
       }
       await tx.execute(sql`
         update camera_foto_ajuste set caixa_ligado = ${novo.ligado}, caixa_ligado_em = ${liga ? instante(this.relogio.agora()) : sql`caixa_ligado_em`}, a_partir_de = ${novo.aPartirDe}, versao = versao + 1,
                updated_at = clock_timestamp() where tenant_id = ${u.tenantId}::uuid`);
-      if (novo.guardaRecorteDias !== guarda)
+      if (novo.guardaRecorteDias !== guarda || novo.pedeSozinho !== sozinho)
         await tx.execute(sql`
-          insert into caixa_recorte_ajuste (tenant_id, guarda_dias) values (${u.tenantId}::uuid, ${novo.guardaRecorteDias})
-          on conflict (tenant_id) do update set guarda_dias = excluded.guarda_dias, updated_at = clock_timestamp()`);
-      await anotarCaixa(this.auditoria, tx, u, liga ? 'ligou' : !novo.ligado && antes.caixaLigado ? 'desligou' : 'ajustes', novo, {
+          insert into caixa_recorte_ajuste as a (tenant_id, guarda_dias, pede_sozinho, pede_sozinho_em)
+          values (${u.tenantId}::uuid, ${novo.guardaRecorteDias}, ${novo.pedeSozinho}, ${ligaSozinho ? instante(this.relogio.agora()) : null})
+          on conflict (tenant_id) do update set guarda_dias = excluded.guarda_dias, pede_sozinho = excluded.pede_sozinho, pede_sozinho_em = coalesce(excluded.pede_sozinho_em, a.pede_sozinho_em),
+                 updated_at = clock_timestamp()`);
+      const [desliga, mudouSozinho] = [!novo.ligado && antes.caixaLigado, novo.pedeSozinho !== sozinho];
+      await anotarCaixa(this.auditoria, tx, u, liga ? 'ligou' : desliga ? 'desligou' : !mudouSozinho ? 'ajustes' : novo.pedeSozinho ? 'sozinho_ligou' : 'sozinho_desligou', novo, {
         unidadeId: null, tipo: 'camera_foto_ajuste', id: u.tenantId,
       });
     });

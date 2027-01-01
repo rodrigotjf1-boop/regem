@@ -10,7 +10,7 @@ import {
 } from './pecas';
 import { ferramentasDaConversa, instrucoesDaConversa } from '../mister-agente.regras';
 import { conferirAcao } from '../mister-acoes';
-import { ASSUNTOS_DO_CAIXA } from '../../camera-e-foto/camera.nomes';
+import { ASSUNTOS_DAS_CAMERAS, ASSUNTOS_DO_CAIXA } from '../../camera-e-foto/camera.nomes';
 import { ASSUNTOS_DA_VITRINE, ASSUNTOS_DAS_LIGACOES } from '../../ia-do-dono/ia.nomes';
 import { FERRAMENTA_DA_CAMERA, PECA_DA_CAMERA } from './camera';
 import { PECA_DO_DE_FORA } from './entregador';
@@ -34,7 +34,7 @@ describe('o registro das peças', () => {
   afterEach(() => devolver());
 
   // As listas do Mister leem estes arquivos ao nascer. Uma volta de `import` deixa uma das pontas vazia, conforme quem vem primeiro.
-  it.each(['./pecas', '../mister-agente.regras', '../mister-avisos.regras', '../../quanto-preparar/dto/preparo.dto', '../../quanto-preparar/preparo-na-conversa', '../../camera-e-foto/dto/fotos.dto', '../../camera-e-foto/caixa-na-conversa', '../../camera-e-foto/fotos-na-conversa', '../../ia-do-dono/ligacoes-na-conversa', '../../assistentes-de-ia/vitrine-na-conversa', '../../entregador-de-fora/entregador-na-conversa', '../../entregador-de-fora/entregador-proposto', '../../entregador-de-fora/entregador-a-avisar', '../../entregador-de-fora/entregador-a-propor', '../autorizacoes/catalogo', '../autorizacoes/uso.service', '../mister-acoes'])('carrega inteiro começando por %s', (porta) => {
+  it.each(['./pecas', '../mister-agente.regras', '../mister-avisos.regras', '../../quanto-preparar/dto/preparo.dto', '../../quanto-preparar/preparo-na-conversa', '../../camera-e-foto/dto/fotos.dto', '../../camera-e-foto/caixa-na-conversa', '../../camera-e-foto/cameras-na-conversa', '../../camera-e-foto/fotos-na-conversa', '../../ia-do-dono/ligacoes-na-conversa', '../../assistentes-de-ia/vitrine-na-conversa', '../../entregador-de-fora/entregador-na-conversa', '../../entregador-de-fora/entregador-proposto', '../../entregador-de-fora/entregador-a-avisar', '../../entregador-de-fora/entregador-a-propor', '../autorizacoes/catalogo', '../autorizacoes/uso.service', '../mister-acoes'])('carrega inteiro começando por %s', (porta) => {
     jest.isolateModules(() => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       expect(Object.values(require(porta)).filter((v) => v === undefined)).toEqual([]);
@@ -104,15 +104,38 @@ describe('o registro das peças', () => {
     expect(assuntos(true)).toEqual(expect.arrayContaining([...ASSUNTOS_DO_CAIXA]));
     expect(assuntos(false).filter((a) => (ASSUNTOS_DO_CAIXA as readonly string[]).includes(a))).toEqual([]);
     expect(JSON.stringify(definicoesDasPecas({}, { tudo: true, presidente: false }).concat(camposDasPecas({ tudo: true, presidente: false }) as never))).not.toMatch(/caixa|cancelamento|rosto|vídeo/i);
+    // A das câmeras é dos dois, e o que o gerente lê dela também não fala do caixa.
+    const avisoDela = avisoDaPeca('camera_sem_imagem');
+    for (const t of [...PECA_DA_CAMERA.regras.filter((r) => !r.soDoPresidente).map((r) => r.texto), avisoDela.titulo, avisoDela.descricao, ...Object.values(acaoDaPeca('camera_manutencao')).filter((x) => typeof x === 'string')])
+      expect(t).not.toMatch(/caixa|cancelamento|rosto|vídeo/i);
     const semFotos = mexerNasChaves('', ['PADRAO_POR_FOTO']);
     try {
-      expect([assuntos(true), ferramentasDaConversa(false).some((f) => f.name === FERRAMENTA_DA_CAMERA)]).toEqual([[...ASSUNTOS_DO_CAIXA], false]);
+      // Sem as fotos, o gerente só tem as câmeras; o presidente, as duas partes.
+      expect([assuntos(true), assuntos(false)]).toEqual([[...ASSUNTOS_DO_CAIXA, ...ASSUNTOS_DAS_CAMERAS], [...ASSUNTOS_DAS_CAMERAS]]);
     } finally {
       semFotos();
     }
     expect(semAcessoNaPeca('caixa_explicar')).toEqual({ erro: 'Essa ação não existe. As ações são as da lista de propor_acao.' });
     expect(JSON.stringify(conferirAcao('inventada', {}))).not.toContain('caixa_explicar');
     for (const nivel of ['gerente', 'supervisao', 'execucao']) expect(pecaPodeIrA({ tipo: 'caixa_fora_do_comum' }, { nivel, permissoes: perfilPadrao('gerente').permissoes })).toBe(false);
+  });
+
+  it('as câmeras entram com a chave do caixa; pedir a manutenção pede essa tela no perfil, e a empresa pode deixá-las só com o presidente', () => {
+    const semCaixa = mexerNasChaves('', ['CAIXA_CONFERIDO']);
+    try {
+      expect(JSON.stringify(ferramentasDaConversa(true).find((f) => f.name === FERRAMENTA_DA_CAMERA))).not.toMatch(/câmera|cameras/i);
+      expect(JSON.stringify(ferramentasDaConversa(true)) + instrucoesDaConversa(undefined, true)).not.toContain('camera_manutencao');
+      expect(PECA_DA_CAMERA.ve({ nivel: 'gerente', permissoes: { ...perfilPadrao('gerente').permissoes, checklist: false } as any })).toBe(false);
+    } finally {
+      semCaixa();
+    }
+    const gerente = (o: Record<string, boolean>) => ({ nivel: 'gerente', permissoes: { ...perfilPadrao('gerente').permissoes, ...o } as any });
+    const [semChecklist, semManutencao] = [{ checklist: false }, { manutencao: false }];
+    expect([gerente({}), gerente(semManutencao), gerente(semChecklist)].map((g) => acaoDaPeca('camera_manutencao').pode(g))).toEqual([true, false, true]);
+    expect([gerente(semChecklist), gerente({ ...semChecklist, ...semManutencao })].map((g) => PECA_DA_CAMERA.ve(g))).toEqual([true, true]);
+    for (const nivel of ['supervisao', 'execucao']) expect(PECA_DA_CAMERA.ve({ nivel, permissoes: null })).toBe(false);
+    const so = { tipo: 'camera_sem_imagem', dados: { soPresidente: true } };
+    expect([pecaPodeIrA(so, gerente({})), pecaPodeIrA({ tipo: 'camera_sem_imagem', dados: {} }, gerente({})), pecaPodeIrA(so, { nivel: 'presidente' })]).toEqual([false, true, true]);
   });
 
   // VI-9: o gerente pede ao presidente, e não sabe quais IAs estão ligadas nem o que elas leram.
@@ -196,6 +219,8 @@ describe('os avisos das peças', () => {
     expect(sair(aviso({ aQualquerHora: true }), '20:30')).toHaveLength(1);
     expect(sair(aviso({ podeAbrir: false }))).toEqual([]);
     expect(sair(aviso(), '10:00', [], [])).toEqual([]);
+    // O que a área reservou ao presidente vai escrito no aviso: a régua de quem recebe o lê a cada envio.
+    expect([sair(aviso({ soPresidente: true }))[0].dados, sair(aviso())[0].dados]).toEqual([expect.objectContaining({ soPresidente: true }), expect.not.objectContaining({ soPresidente: true })]);
   });
 
   it('o aberto fica como foi mandado; o que fechou há pouco não fala de novo', () => {

@@ -12,7 +12,7 @@ import { apiCaixa } from '@/lib/api-caixa-conferido';
 import {
   comoFoi, guardado, naLista, O_QUE_FALTA, ondeVer, oQueDaParaAnotar, podePedirRecorte, tituloDoQueFalta, topoDoCaso, type CasoNaLista, type LinhaComRecorte, type LinhaDoCaso, type UmCaso,
 } from '@/lib/caixa-conferido';
-import { COMO_RESOLVER, doRecorte, ESTAVA_SEM_IMAGEM, noGravadorAte, quantoFica, quemAbriu } from '@/lib/recorte-do-caixa';
+import { COMO_RESOLVER, doRecorte, ESTAVA_SEM_IMAGEM, noGravadorAte, oQueNasceuSozinho, quantoFica, quemAbriu } from '@/lib/recorte-do-caixa';
 import { toast } from '@/lib/toast';
 import { FaleiComAEquipe, OQueAconteceu } from './anotar-no-caso';
 import { ORecorte } from './o-recorte';
@@ -164,6 +164,7 @@ function AsImagens({ c }: { c: UmCaso }) {
   if (fechado && !i.prontos) return null;
   const falta = fechado ? [] : i.falta;
   const gravador = noGravadorAte(i.noGravador);
+  const sozinhos = oQueNasceuSozinho(i);
   return (
     <Secao titulo="As imagens">
       {falta.length > 0 && (
@@ -179,6 +180,7 @@ function AsImagens({ c }: { c: UmCaso }) {
       {(!falta.length || i.prontos > 0) && (
         <Pares>
           <Par rotulo="O recorte">{quantoFica(i)}</Par>
+          {sozinhos && <Par rotulo="Pedido sozinho">{sozinhos}</Par>}
           {gravador && <Par rotulo="No gravador da loja">{gravador}</Par>}
           {i.prontos > 0 && <Par rotulo="Quem abriu">{quemAbriu(i.abriu)}</Par>}
         </Pares>

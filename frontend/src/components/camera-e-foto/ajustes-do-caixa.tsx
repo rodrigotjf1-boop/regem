@@ -2,9 +2,13 @@
 
 import type { GrupoDeAjustes } from '@/components/ui/ajustes';
 import { apiCaixa } from '@/lib/api-caixa-conferido';
-import { A_PARTIR_DE, ajustesDoCaixaNaTela, corpoDosAjustesDoCaixa, GUARDAS_DO_RECORTE, type LigarOCaixa } from '@/lib/caixa-conferido';
+import { A_PARTIR_DE, ajustesDoCaixaNaTela, corpoDosAjustesDoCaixa, doQueNasceSozinho, GUARDAS_DO_RECORTE, type LigarOCaixa } from '@/lib/caixa-conferido';
 import { AjustesEmGaveta, nuncaMuda } from './ajustes-em-gaveta';
 
+const sozinho = (l: LigarOCaixa) => {
+  const { ajuda, travado } = doQueNasceSozinho(l.sozinho);
+  return { ajuda, ...(travado ? { travado } : {}) };
+};
 const gruposDe = (l: LigarOCaixa): GrupoDeAjustes[] => [
   {
     titulo: 'Caixa e câmera',
@@ -14,6 +18,7 @@ const gruposDe = (l: LigarOCaixa): GrupoDeAjustes[] => [
         ...(!l.ligado && l.faltam ? { travado: `${l.faltam === 1 ? 'Ainda falta 1 parte' : `Ainda faltam ${l.faltam} partes`}. Veja em "Antes de ligar".` } : {}),
       },
       { id: 'aPartirDe', rotulo: 'Vira caso a partir de', ajuda: 'E só se passar do triplo do comum.', tipo: 'selecao', opcoes: A_PARTIR_DE.map((n) => ({ v: String(n), rotulo: `${n} no mesmo turno` })) },
+      { id: 'pedeSozinho', rotulo: 'Pedir o recorte quando o caso nasce', tipo: 'chave', ...sozinho(l) },
       {
         id: 'guardaRecorteDias', rotulo: 'Guardar o recorte por', ajuda: 'O caso aberto fica até fechar, no máximo 90 dias.', tipo: 'selecao',
         opcoes: GUARDAS_DO_RECORTE.map((n) => ({ v: String(n), rotulo: `${n} dias` })),

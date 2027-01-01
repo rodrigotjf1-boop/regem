@@ -83,7 +83,10 @@ export async function lerAjuste(ex: Executor, tenantId: string): Promise<AjusteD
 
 type DeQue = { unidadeId: string | null; tipo: string; id: string | null };
 type Trilha = Pick<AuditoriaService, 'registrarNaTransacao'>;
-const naTrilha = (tipo: string, comeco: string) => async (auditoria: Trilha, tx: Executor, u: AuthUser, acao: string, detalhe: Record<string, unknown>, de: DeQue): Promise<void> => {
+type QuemFez = Pick<AuthUser, 'tenantId'> & { categoria: AuthUser['categoria'] | null; origem?: string; colaboradorId?: string };
+/** O que o Regem fez sem ninguém tocar: a linha fica sem pessoa e sem perfil. */
+export const oRegem = (tenantId: string): QuemFez => ({ tenantId, categoria: null, origem: 'sistema' });
+const naTrilha = (tipo: string, comeco: string) => async (auditoria: Trilha, tx: Executor, u: QuemFez, acao: string, detalhe: Record<string, unknown>, de: DeQue): Promise<void> => {
   await auditoria.registrarNaTransacao(tx, {
     tenantId: u.tenantId, atorId: idDoAutor(u), atorPerfil: u.categoria, tipo, acao: `${comeco}${acao}`, detalhe, origem: u.origem ?? 'web', unidadeId: de.unidadeId, entidadeTipo: de.tipo, entidadeId: de.id,
   });

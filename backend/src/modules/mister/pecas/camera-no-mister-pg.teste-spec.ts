@@ -7,18 +7,23 @@ import { BancoDaFoto, HOJE, type LojaDoTeste, type QuemMexe } from '../../camera
 import { CaixaService } from '../../camera-e-foto/caixa.service';
 import { CameraParaAvisarService } from '../../camera-e-foto/camera-para-avisar.service';
 import { CameraPeloMisterService } from '../../camera-e-foto/camera-pelo-mister.service';
+import { CamerasDoFarolService } from '../../camera-e-foto/cameras-do-farol.service';
 import type { Resposta } from '../../camera-e-foto/contas-das-fotos';
+import { FarolRecorteCliente } from '../../camera-e-foto/farol-recorte.cliente';
 import { FotoCertaService } from '../../camera-e-foto/foto-certa.service';
 import { RelogioDaPeca } from '../../camera-e-foto/foto.comum';
 import { FotosService } from '../../camera-e-foto/fotos.service';
 import { LigarOCaixaService } from '../../camera-e-foto/ligar-o-caixa.service';
 import { naLoja, OCaixa, type TurnoDoTeste } from '../../camera-e-foto/o-caixa.teste-spec';
+import { FAROL_DO_TESTE, umaCamera } from '../../camera-e-foto/o-farol.teste-spec';
 import { RecadosDaFotoService } from '../../camera-e-foto/recados-da-foto.service';
 import { AlertaKdsService } from '../../kds/alerta-kds.service';
+import { PedidoManutencaoService } from '../../pedido-manutencao/pedido-manutencao.service';
 import { RelatoriosService } from '../../relatorios/relatorios.service';
 import { VendasService } from '../../vendas/vendas.service';
 import { type Dita, titulos } from '../mister-da-saude.teste-spec';
 import { AVISOS_DA_CAMERA } from './camera';
+import { provaDasCameras } from './cameras-no-mister-pg.teste-spec';
 import { mexerNasChaves } from './chaves.teste-spec';
 import { type BancoDasPecas, diz, MisterDasPecas, para, propoe, semNbsp, textos, usa } from './mister-das-pecas.teste-spec';
 import { MisterPecasService } from './mister-pecas.service';
@@ -39,6 +44,8 @@ const CHAO = 'Foto do chão do salão';
 /** O que uma prova deixa, dos filhos para os pais. As pessoas e as lojas ficam. */
 const ENTRE_UMA_E_OUTRA = [
   ...['foto_recado', 'foto_conferida', 'foto_certa', 'caixa_caso', 'camera_foto_ajuste', 'alerta_kds', 'tarefa_instancia', 'tarefa_def', 'escala_alocacao', 'escala_regra', 'etiqueta', 'dados_camera', 'dados_camera_loja'],
+  ...['caixa_recorte', 'caixa_recorte_ajuste', 'dados_camera_placa', 'ciencia', 'documento_controlado'],
+  ...['camera_leitura', 'integracao_token_loja', 'pedido_manutencao', 'dados_ajuste'],
   ...['lancamento_caixa', 'comanda_item', 'pedido_externo', 'comanda', 'caixa_sessao', 'equipamento', 'produto'],
 ];
 
@@ -79,8 +86,14 @@ export function provaDaCamera(banco: () => BancoDasPecas): void {
       const fotos = new FotosService(db, relogio, new AjustesDasFotosService(db, auditoria), auditoria);
       const certas = new FotoCertaService(db, relogio, fotos, new RecadosDaFotoService(db, relogio, new AlertaKdsService(db, new EventEmitter2())), {} as any, auditoria);
       caixa.ligar();
-      peca = new CameraPeloMisterService(db, relogio, fotos, certas, new CaixaService(db, relogio, new LigarOCaixaService(db, relogio, {} as any, auditoria), auditoria, caixa.recortes));
-      avisa = new CameraParaAvisarService(db, relogio);
+      const cliente = new FarolRecorteCliente();
+      cliente.rede = caixa.farol.rede;
+      const cameras = new CamerasDoFarolService(db, relogio, cliente);
+      peca = new CameraPeloMisterService(
+        db, relogio, fotos, certas, new CaixaService(db, relogio, new LigarOCaixaService(db, relogio, {} as any, auditoria), auditoria, caixa.recortes), cameras, new PedidoManutencaoService(db, new EventEmitter2(), auditoria),
+        caixa.recortes,
+      );
+      avisa = new CameraParaAvisarService(db, relogio, cameras);
       m = new MisterDasPecas(b, [[CameraPeloMisterService, peca], [CameraParaAvisarService, avisa]]);
       await m.montar();
       const soComOBanco = (S: any): any => Object.assign(Object.create(S.prototype), { db });
@@ -238,7 +251,48 @@ export function provaDaCamera(banco: () => BancoDasPecas): void {
         await foto.novo('dados_camera', { tenant_id: foto.T, unidade_id: foto.centro.id, lugar: 'cozinha', nome: 'Câmera da chapa' });
         const lido = await video();
         expect(lido).toMatchObject({ camera: 'Câmera do balcão', naoSaiDaqui: expect.stringMatching(/^O vídeo não sai da loja/), ateQuando: expect.stringMatching(/guarda 15 dias: este fica até .*25\/07/) });
-        expect([lido.olhe.length, lido.olhe[0]]).toEqual([1, expect.stringMatching(/10\/07, das 23:43 às 23:49: pedido 229$/)]);
+        expect([lido.olhe.length, lido.olhe[0], lido.antes]).toEqual([1, expect.stringMatching(/10\/07, das 23:43 às 23:49: pedido 229$/), 'Confira se o relógio do gravador está certo: a hora acima é a do Regem.']);
+        semACelia();
+      });
+
+      it('com o relógio do gravador medido, a hora é a que aparece nele; o link abre o caso, e a imagem não sai por aqui', async () => {
+        await oSabado();
+        const ambiente = { SEGREDOS_CHAVE: Buffer.alloc(32, 7).toString('base64'), ...FAROL_DO_TESTE };
+        const [antes, { id }] = [new Map(Object.keys(ambiente).map((k) => [k, process.env[k]])), await oCaso()];
+        Object.assign(process.env, ambiente);
+        try {
+          await caixa.prontoParaORecorte(quem, foto.centro);
+          caixa.farol.cameras = [umaCamera({ nome: 'Balcão', canal: 2, caixas: ['Caixa 2'], relogio: { adiantado_s: 420, medido_em: '2027-07-12T09:00:00.000Z' } })];
+          await caixa.asCameras(quem.presidente);
+          const video = async (hora?: string): Promise<any> => (await m.escreve(quem.presidente, 'me manda o vídeo', usa('conferencia_da_loja', { assuntoDaConferencia: 'video', ...(hora ? { hora } : {}) }), diz('O vídeo fica na loja.')), m.oQueAIaLeu());
+          const lido = await video('23:46');
+          expect(lido).toMatchObject({
+            camera: 'Câmera 2 (Balcão)', olhe: ['sábado, 10/07, das 23:52 às 23:54: pedido 229'], antes: 'O relógio do gravador está 7 minutos adiantado. A hora acima já é a que aparece nele, com esse tempo na conta.',
+            recorteDoBalcao: expect.stringMatching(/^Só na tela: o link "Ver o recorte" abre este caso/),
+          });
+          expect(await peca.consultar(quem.presidente, null, { assuntoDaConferencia: 'video', hora: '23:46' }, { valores: true })).toMatchObject({ rota: `/vendas/remocoes?parte=caixa&caso=${id}`, rotulo: 'Ver o recorte' });
+          // O adiantado leva a hora para o outro dia: quem procura no gravador procura no domingo.
+          expect(lido.ateQuando).toMatch(/ainda não disse por quantos dias/);
+          caixa.farol.cameras[0].relogio = { adiantado_s: 1200, medido_em: '2027-07-12T09:00:00.000Z' };
+          // O gravador respondeu o que ainda tem: conta da hora do primeiro registro, 23:27 de sábado.
+          caixa.farol.cameras[0].gravacao = { mais_antiga: '2027-07-09T21:00:00.000Z', medida_em: '2027-07-12T09:00:00.000Z' };
+          caixa.passam(120);
+          await caixa.asCameras(quem.presidente);
+          expect(await video()).toMatchObject({
+            olhe: ['sábado, 10/07, das 23:46 às 23:48: pedido 221', 'domingo, 11/07, das 00:05 às 00:07: pedido 229'],
+            ateQuando: 'O gravador guarda perto de 2 dias, pelo que o Farol mediu nele: este fica até 13/07, às 11:27',
+          });
+          caixa.farol.cameras[0].gravacao = { mais_antiga: null, medida_em: '2027-07-12T09:00:00.000Z' };
+          caixa.passam(2);
+          await caixa.asCameras(quem.presidente);
+          expect((await video()).ateQuando).toMatch(/^O gravador respondeu que não tem gravação nenhuma desta câmera/);
+          // Nenhum pedido de recorte sai pela conversa, e o gerente não tem a pergunta.
+          expect([await foto.q('select id from caixa_recorte where tenant_id = $1', [foto.T]), caixa.farol.chamadas.filter((c: any) => c.metodo === 'POST')]).toEqual([[], []]);
+          await m.escreve(quem.gerente, 'me manda o vídeo das 23:46', usa('conferencia_da_loja', { assuntoDaConferencia: 'video', hora: '23:46' }), diz('Isso eu não tenho aqui.'));
+          expect(m.oQueAIaLeu()).toEqual({ erro: 'Este assunto não existe nesta consulta. O que há aqui: fotos, comida e cameras.' });
+        } finally {
+          for (const [k, v] of antes) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+        }
         semACelia();
       });
 
@@ -288,7 +342,7 @@ export function provaDaCamera(banco: () => BancoDasPecas): void {
         await asFotos();
         await m.escreve(quem.gerente, 'teve algo estranho no caixa?', usa('conferencia_da_loja', { assuntoDaConferencia: 'caixa' }), propoe('caixa_explicar', { naConferencia: { motivo: 'desistiu' } }), diz('Isso eu não tenho aqui.'));
         const [lido, proposto] = osLidos();
-        expect(lido).toEqual({ erro: 'Este assunto não existe nesta consulta. O que há aqui: fotos e comida.' });
+        expect(lido).toEqual({ erro: 'Este assunto não existe nesta consulta. O que há aqui: fotos, comida e cameras.' });
         await m.escreve(quem.gerente, 'x', usa('conferencia_da_loja', { assuntoDaConferencia: 'inventado' }), propoe('acao_inventada', {}), diz('Isso eu não tenho aqui.'));
         const [inventado, daInventada] = osLidos();
         expect(inventado).toEqual(lido);
@@ -300,11 +354,13 @@ export function provaDaCamera(banco: () => BancoDasPecas): void {
         expect(await faltam()).toEqual(['23:27', '23:46']);
       });
 
-      it('sem as fotos no servidor, a consulta inteira não existe para ele, e existe para o presidente', async () => {
+      it('sem as fotos no servidor, a consulta dele só tem as câmeras, e a do presidente tem também o caixa', async () => {
         const voltar = mexerNasChaves('', ['PADRAO_POR_FOTO']);
         try {
-          await m.escreve(quem.gerente, 'e o caixa?', diz('Isso eu não tenho aqui.'));
-          expect([m.oferecidas().includes('conferencia_da_loja'), JSON.stringify(m.pedidos).includes('conferencia_da_loja')]).toEqual([false, false]);
+          const assuntos = (): string[] => m.pedidos[m.pedidos.length - 1].tools.find((t: any) => t.name === 'conferencia_da_loja').input_schema.properties.assuntoDaConferencia.enum;
+          await m.escreve(quem.gerente, 'e o caixa?', usa('conferencia_da_loja', { assuntoDaConferencia: 'caixa' }), diz('Isso eu não tenho aqui.'));
+          expect([assuntos(), m.oQueAIaLeu()]).toEqual([['cameras'], { erro: 'Este assunto não existe nesta consulta. O que há aqui: cameras.' }]);
+          expect(JSON.stringify([m.pedidos[m.pedidos.length - 1].system, m.pedidos[m.pedidos.length - 1].tools])).not.toMatch(/caixa_explicar|fugiu do comum|caixa conferido|Caixa e câmera|fora do comum/);
           await m.escreve(quem.presidente, 'e o caixa?', usa('conferencia_da_loja'), diz('Nada fora do comum.'));
           expect(m.acoesOferecidas().filter((a) => /^(caixa|foto)_/.test(a))).toEqual(['caixa_explicar']);
         } finally {
@@ -416,6 +472,8 @@ export function provaDaCamera(banco: () => BancoDasPecas): void {
         }
       });
     });
+
+    provaDasCameras(() => ({ m, foto, caixa, quem }));
 
     // ─── Os avisos ───────────────────────────────────────────────────────────
 

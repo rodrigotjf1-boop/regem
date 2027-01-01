@@ -1,13 +1,16 @@
 import type { RelogioDaLoja } from '../cozinha/cozinha-contas';
 import { LUGARES_DA_PLACA, lugarIntimo, NOME_DO_LUGAR, placasDaLoja, type AsCameras, type LugarDaPlaca } from '../dados-da-loja/cameras.regras';
 import { brs } from './contas-das-fotos';
-import { canalDoFarol, instanteDoFarol, nomeDaCameraDoFarol, oRelogio, relogioDoFarol, textoDoFarol, type RelogioDoGravador } from './recorte-do-caixa';
+import {
+  canalDoFarol, gravacaoDeAgora, gravacaoDoFarol, instanteDoFarol, nomeDaCameraDoFarol, oRelogio, quantoGuarda, relogioDoFarol, textoDoFarol, type GravacaoDaCamera, type RelogioDoGravador,
+} from './recorte-do-caixa';
 
 // AS CÂMERAS (fase OL3; protótipo `mockups/regem-camera-e-foto.html`, aba "As câmeras"): o que o Farol disse de cada uma, sem imagem nenhuma. Funções
 // puras: a tela e a frente que fala com o Mister leem daqui. O que o Farol manda é dado, e só entra o que tem a forma combinada.
 //
 //  • SEM IMAGEM vem antes do relógio, e o relógio antes da placa: é a ordem do que se perde.
 //  • O FAROL CONTA POR HORA CHEIA: a parada é "por volta das 01:00", nunca um minuto que ele não sabe.
+//  • E SÓ OLHA SETE DIAS PARA TRÁS: o começo de uma parada mais antiga quem guarda é o Regem (`comOComecoDaParada`), senão ela viraria outra a cada hora.
 //  • CÂMERA EM BANHEIRO, VESTIÁRIO, PROVADOR OU DORMITÓRIO não entra, nem na lista.
 
 export interface CameraDoFarol {
@@ -22,10 +25,17 @@ export interface CameraDoFarol {
   imagem: 'com' | 'sem' | 'nao_sei';
   vistaEm: number | null;
   semImagemDesde: number | null;
+  /**
+   * Quando começou a parada que ainda não se viu acabar: é o que a distingue de outra. Fica também na câmera que o Farol deixou de ver (`nao_sei`).
+   * Ausente nas leituras guardadas antes de 01/01/2027.
+   */
+  paradaEm?: number | null;
   /** Quando ela parou, cada vez, a mais nova primeiro. */
   quedas: number[];
   relogioS: number | null;
   relogioEm: number | null;
+  /** O que o gravador ainda tem dela. Nula ou ausente (o Farol de antes, a leitura guardada antes de 01/01/2027): ninguém mediu. */
+  gravacao?: GravacaoDaCamera | null;
 }
 export interface LeituraDoFarol {
   programa: { ligado: boolean; vistoEm: number | null; mandaRecorte: boolean };
@@ -50,9 +60,29 @@ export function asCamerasQueVieram(corpo: unknown): LeituraDoFarol | null {
     return [{
       id, nome, canal: canalDoFarol(k.canal), setor, caixas: textos(k.caixas, 20), confere: textos(k.confere, 30), imagem: k.imagem === 'com' || k.imagem === 'sem' ? k.imagem : 'nao_sei',
       vistaEm: instanteDoFarol(k.vista_em), semImagemDesde: k.imagem === 'sem' ? instanteDoFarol(k.sem_imagem_desde) : null, quedas: instantes(k.quedas), ...relogioDoFarol(k.relogio),
+      gravacao: gravacaoDoFarol(k.gravacao),
     }];
   });
   return { programa: { ligado: p.ligado, vistoEm: instanteDoFarol(p.visto_em), mandaRecorte: p.manda_recorte === true }, cameras };
+}
+
+export const comecoDaParada = (c: CameraDoFarol): number | null => c.paradaEm ?? (c.imagem === 'sem' ? (c.semImagemDesde ?? c.quedas[0] ?? c.vistaEm) : null);
+/**
+ * A leitura nova, com o começo verdadeiro de cada parada. Nos sete dias que o Farol olha, o "desde" de uma parada mais antiga anda junto com o relógio:
+ * se na leitura de antes ela já estava parada e ninguém a viu voltar, o começo é o de antes. A que voltou e parou de novo é outra parada.
+ */
+export function comOComecoDaParada(antes: readonly CameraDoFarol[], agora: readonly CameraDoFarol[]): CameraDoFarol[] {
+  const eram = new Map(antes.map((c) => [c.id, c]));
+  return agora.map((c) => {
+    if (c.imagem === 'com') return { ...c, paradaEm: null };
+    const era = eram.get(c.id);
+    const foi = era ? comecoDaParada(era) : null;
+    if (c.imagem === 'nao_sei') return { ...c, paradaEm: foi };
+    const [diz, vistaAntes] = [comecoDaParada({ ...c, paradaEm: null }), era?.vistaEm ?? null];
+    const aMesma = foi !== null && diz !== null && foi <= diz && (vistaAntes === null || diz <= vistaAntes);
+    if (!aMesma) return { ...c, paradaEm: diz };
+    return { ...c, paradaEm: foi, semImagemDesde: c.semImagemDesde === null ? null : foi, quedas: c.quedas.map((q) => (q === diz ? foi : q)) };
+  });
 }
 
 const igual = (t: string | null): string => (t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -120,18 +150,30 @@ export interface CameraNaTela {
   mesmaHora: boolean;
   /** "hoje, às 12:00", da última imagem que o Farol viu. */
   vista: string | null;
+  /**
+   * O que o gravador guarda dela, medido nele: "perto de 15 horas". `guarda` nulo: ele não tem gravação nenhuma dela. `menos`: é menos do que a loja
+   * marcou. Nula: ninguém mediu, e vale o que a loja respondeu.
+   */
+  gravacao: { guarda: string | null; em: string; menos: boolean } | null;
   placa: 'posta' | 'falta' | 'nao_pede';
   /** Só para o presidente: os caixas com a área marcada. Para os outros, nem o campo. */
   caixas?: string[];
 }
-export const aCameraNaTela = (c: CameraDoFarol, o: { daLoja: Pick<AsCameras, 'tem' | 'cameras' | 'placas'>; relogio: RelogioDaLoja; hoje: string; agora: number; presidente: boolean }): CameraNaTela => {
+export const aCameraNaTela = (
+  c: CameraDoFarol,
+  o: { daLoja: Pick<AsCameras, 'tem' | 'cameras' | 'placas'> & { guardaDias?: number | null }; relogio: RelogioDaLoja; hoje: string; agora: number; presidente: boolean },
+): CameraNaTela => {
   const placa = placaDaCamera(c, o.daLoja);
+  const medida = gravacaoDeAgora(c.gravacao, o.agora);
+  const marcou = o.daLoja.tem === true ? (o.daLoja.guardaDias ?? null) : null;
   const semana = quedasDaSemana(c.quedas, o.agora);
   const quando = (ms: number): string => `${o.relogio.dia(ms) === o.hoje ? 'hoje' : brs(o.relogio.dia(ms), o.hoje)}, às ${o.relogio.hora(ms)}`;
   return {
     id: c.id, nome: c.nome ?? (c.canal === null ? 'Câmera sem nome' : `Câmera ${c.canal}`), canal: c.canal, situacao: situacaoDaCamera(c, placa), confere: c.confere, relogio: oRelogio(c.relogioS),
-    relogioEm: c.relogioEm === null ? null : quando(c.relogioEm), parada: c.imagem === 'sem' ? { desde: c.semImagemDesde === null ? null : porVolta(c.semImagemDesde, o.relogio, o.hoje), vezes: semana.length } : null,
+    relogioEm: c.relogioEm === null ? null : quando(c.relogioEm), parada: c.imagem === 'sem' ? { desde: c.semImagemDesde === null ? null : porVolta(c.semImagemDesde, o.relogio, o.hoje), vezes: Math.max(1, semana.length) } : null,
     quedas: semana.map((q) => porVolta(q, o.relogio, o.hoje)), mesmaHora: sempreNaMesmaHora(semana, (q) => Number(o.relogio.hora(q).slice(0, 2))), vista: c.vistaEm === null ? null : quando(c.vistaEm), placa,
+    // Um dia a menos ainda é o que a loja marcou: a medida é de uma vez por dia.
+    gravacao: medida && { guarda: medida.ms === null ? null : quantoGuarda(medida.ms), em: quando(medida.medidaEm), menos: marcou !== null && medida.ms !== null && medida.ms < (marcou - 1) * DIA },
     ...(o.presidente ? { caixas: c.caixas } : {}),
   };
 };

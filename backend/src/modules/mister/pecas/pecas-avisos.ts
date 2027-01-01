@@ -29,7 +29,7 @@ export function situacoesDasPecas(e: AvisosDaEmpresa, ligados: ReadonlySet<strin
 }
 const novo = (tenantId: string, a: AvisoPeloMister): Situacao => ({
   tenantId, unidadeId: a.lojaId, tipo: a.tipo as TipoDasPecas, chave: a.marco, titulo: a.titulo, detalhe: a.detalhe,
-  dados: { marco: a.marco, semResposta: a.semResposta, semResolvido: true, ...(a.prazo ? { prazo: a.prazo } : {}), botoes: a.botoes },
+  dados: { marco: a.marco, semResposta: a.semResposta, semResolvido: true, ...(a.prazo ? { prazo: a.prazo } : {}), ...(a.soPresidente ? { soPresidente: true } : {}), botoes: a.botoes },
 });
 /** Vai sair mensagem? É quando vale a pena ler de novo antes. */
 export const temAvisoNovo = (situacoes: readonly Situacao[], vistos: readonly VistoDaEmpresa[]): boolean =>

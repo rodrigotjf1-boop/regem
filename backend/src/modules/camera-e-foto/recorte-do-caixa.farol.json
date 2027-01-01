@@ -28,6 +28,11 @@
     "corpo": {
       "relogios": [{ "pontoId": "6f0c1a52-3c0e-4f0e-9a53-0d6f3f5b7a11", "adiantadoS": 420 }]
     },
+    "corpoComAGravacao": {
+      "relogios": [
+        { "pontoId": "6f0c1a52-3c0e-4f0e-9a53-0d6f3f5b7a11", "adiantadoS": 420, "gravacaoMaisAntiga": "2026-12-26T18:10:00Z" }
+      ]
+    },
     "resposta": { "ok": true, "guardados": 1 }
   },
   "limites": {
@@ -144,7 +149,8 @@
             "vista_em": "2026-12-27T11:00:00.000Z",
             "sem_imagem_desde": null,
             "quedas": [],
-            "relogio": { "adiantado_s": 420, "medido_em": "2026-12-27T12:00:08.000Z" }
+            "relogio": { "adiantado_s": 420, "medido_em": "2026-12-27T12:00:08.000Z" },
+            "gravacao": { "mais_antiga": "2026-12-26T18:10:00.000Z", "medida_em": "2026-12-27T09:00:12.000Z" }
           },
           {
             "id": "9a7d5b0c-6f6e-4b62-8a55-7c1f5d3e2b55",
@@ -157,7 +163,8 @@
             "vista_em": "2026-12-27T11:00:00.000Z",
             "sem_imagem_desde": "2026-12-27T01:00:00.000Z",
             "quedas": ["2026-12-27T01:00:00.000Z", "2026-12-25T01:00:00.000Z", "2026-12-23T02:00:00.000Z"],
-            "relogio": null
+            "relogio": null,
+            "gravacao": null
           }
         ]
       }

@@ -23,6 +23,25 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **As câmeras pelo Mister, e o recorte que não se perde (fase OL4, a parte das câmeras; AG13; 01/01/2027; mig 670, só nuvem) — depois do `.exe` 1.30.27;
+  SÓ DA NUVEM: vale com o deploy do merge, pela mesma chave de antes, `CAIXA_CONFERIDO=1` no serviço da nuvem.** Sem a chave, nada disto aparece: nem o aviso,
+  nem a ação, nem o ajuste. No servidor da loja nada muda, e nada de `backend/edge` mudou. A migration vai antes do merge.
+  **"Uma câmera ficou sem imagem":** aviso novo do Mister, com desde quando e quantas vezes parou em 7 dias, pelo que o Farol viu, e "Pedir a manutenção" em um
+  toque. Vai ao gerente da loja; o presidente marca se quiser receber também. Três ou mais câmeras que param juntas vêm num aviso só. A mesma parada é um pedido
+  só, pelo aviso, pela conversa ou pela tela. "Tem câmera sem imagem?" responde com o que o Farol viu, e diz quando não sabe.
+  **"Me manda o vídeo das 23:46":** só para o presidente. O vídeo não sai da loja, e a imagem não vai pelo WhatsApp: a resposta diz a câmera, a hora que aparece
+  no gravador (já com o relógio dele descontado), até quando o trecho fica lá, e traz o link "Ver o recorte", que abre a tela direto no caso.
+  **"Pedir o recorte quando o caso nasce":** ajuste novo em Cancelamentos de itens › Caixa e câmera › Ajustes, desligado de fábrica. Com ele, a imagem do balcão do
+  que o caixa não explica é pedida sozinha, antes de o gravador apagar: até 3 por turno, os de maior valor, e 10 por dia em cada loja. Só liga com a conferência
+  ligada, a equipe ciente do aviso novo, o relatório de impacto, a placa e o Farol; faltou um, nada é pedido, e a tela diz o quê. O aviso à equipe ganhou a frase
+  que conta disto: quem já publicou o aviso de antes publica o novo, todos leem de novo e, até lá, o recorte à mão também espera. A tela avisa antes.
+  **"Fica lá até":** quando o Farol mede de quando é a gravação mais antiga (campo `gravacao`, opcional no contrato do Farol), vale o medido se ele acaba antes
+  do que a loja contou: a tela e a conversa dizem "o gravador guarda perto de 40 horas", com a hora em que some, ou que ele não tem gravação daquela câmera. Sem o
+  campo, a tela é a de antes.
+  Sem variável nova, sem APK e sem modelo novo na Meta. O aviso nasce ligado só com a chave e se desliga em Mister › Avisos e relatórios. Nada foi chamado de
+  verdade: WhatsApp, IA e Farol foram simulados. Depois do deploy: a rodada da avaliação do Mister no Console (8 perguntas novas, c590 a c597) e os roteiros de
+  tela `recorte-do-balcao` e `caixa-conferido`.
+
 - **As conversas do Mister sobre o preparo, a câmera e a foto, a IA do dono e o entregador de fora (fases QP4, OL4, VI4 e EF4; AG13; 01/01/2027; sem
   migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge.** Nenhuma chave nova: cada conversa nasce com a chave da peça dela
   (`QUANTO_PREPARAR=1`, `PADRAO_POR_FOTO=1`, `CAIXA_CONFERIDO=1`, `IA_DO_DONO=1`, `ENTREGADOR_DE_FORA=1`). Sem a chave, o Mister não sabe que a peça existe:
