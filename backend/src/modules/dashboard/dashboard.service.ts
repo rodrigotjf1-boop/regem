@@ -4,7 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { faturamentoComanda, faturamentoPedido, gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
 import { comandaDaLojaConta, pedidoDoCanalConta, type RecorteDasVendas } from '../../common/vendas-que-contam';
 import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
-import { noPeriodoDeDias } from '../../common/fuso-sql';
+import { noPeriodoAte, noPeriodoDeDias } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
 import { sqlEsperaOPagamentoOnline } from '../delivery/deve-materializar';
 
@@ -22,7 +22,11 @@ export class DashboardService {
     data: string,
     verFinanceiro = false,
     unidadeId?: string | null,
+    // O expediente de quem fecha de madrugada, no Mister (`mister-expediente.ts`): vendas, pedidos e produção entre estas pontas. A escala, as
+    // tarefas, o desperdício e a vistoria têm a DATA do dia e seguem nela. O Painel não manda: o dia dele é o do calendário.
+    expediente?: { de: string; fimExclusivo: string } | null,
   ) {
+    const noDia = (coluna: SQL) => (expediente ? noPeriodoAte(coluna, expediente.de, expediente.fimExclusivo) : noPeriodoDeDias(coluna, data, data));
     // Fragmento de filtro por unidade (vazio = rede toda). `uni` sem alias; `uniI`
     // para subquery com alias `i` (item_estoque).
     const uni = unidadeId ? sql`and unidade_id = ${unidadeId}` : sql``;
@@ -71,7 +75,7 @@ export class DashboardService {
     const recorte: RecorteDasVendas = {
       tenantId,
       unidade: unidadeId ?? null,
-      periodo: (coluna) => noPeriodoDeDias(sql.raw(coluna), data, data),
+      periodo: (coluna) => noDia(sql.raw(coluna)),
     };
     // Balcão e canais, cada um UMA vez: o canal é um recorte do faturado, não um segundo total.
     const balcao = await this.row(sql`
@@ -105,7 +109,7 @@ export class DashboardService {
              coalesce(sum((detalhe->>'custoTotal')::numeric), 0) as custo
       from audit_log
       where tenant_id = ${tenantId} and acao = 'produziu_ficha' ${uni}
-        and ${noPeriodoDeDias(sql`created_at`, data, data)}`);
+        and ${noDia(sql`created_at`)}`);
 
     const total = Number(t.total);
     const feitas = Number(t.feitas);

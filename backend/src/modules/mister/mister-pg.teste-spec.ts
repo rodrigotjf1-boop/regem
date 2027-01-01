@@ -149,6 +149,7 @@ import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
 import { mesesCompletos, ultimosDiasDaSemana } from './mister-analises';
 import { testesDasNotasDeCompraNoMister } from './mister-notas-compra-pg.teste-spec';
+import { testesDoExpedienteNoMister } from './mister-expediente-pg.teste-spec';
 import { ENTRADAS_DA_COZINHA, RECUSADAS_NA_COZINHA } from './mister-cozinha-avaliacao.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -10770,6 +10771,23 @@ export function testesDoMisterComPostgres(): void {
       }
     });
 
+    /**
+     * A loja vendeu no dia do resumo marcado para 10 minutos antes de `agora`: o dia em que ela não abriu não tem resumo. Marcado antes das 6 h, o resumo é
+     * da véspera, e por isso há também uma venda de 6 horas antes. A de três dias atrás é o movimento que faz a regra valer, rode este teste sozinho ou não.
+     */
+    const lojaAbriu = async (agora: Date): Promise<string[]> => {
+      const ids: string[] = [];
+      for (const horas of [0, 6, 72]) {
+        const quando = new Date(agora.getTime() - 10 * 60_000 - horas * 3_600_000);
+        const [{ id }] = await q(
+          `insert into comanda (tenant_id, unidade_id, status, total, forma, aberta_em, fechada_em) values ($1, $2, 'fechada', 12, 'dinheiro', $3::timestamptz, $3::timestamptz) returning id::text as id`,
+          [A, lojaDeA, quando],
+        );
+        ids.push(id);
+      }
+      return ids;
+    };
+
     it('a volta dos relatórios: um resumo por pessoa no escopo dela, uma vez, fora da janela o convite pelo modelo (a IA só no toque), e os motivos', async () => {
       const relatoriosConfig = new MisterRelatoriosConfigService(db, auditoria);
       const pedidos: any[] = [];
@@ -10791,6 +10809,7 @@ export function testesDoMisterComPostgres(): void {
       await ligar('ana', telAna);
       await ligar('carlos', telCarlos, A, 'gerente');
       const agora = new Date();
+      const vendas = await lojaAbriu(agora);
       // O horário foi 10 minutos atrás (depois da meia-noite, foi ontem — a regra trata a virada).
       await relatoriosConfig.salvar(usuario('ana'), { relatorios: [{ tipo: 'resumo_dia', ligado: true, hora: horaNoFuso(new Date(agora.getTime() - 10 * 60_000)) }] });
       // Carlos falou com o Mister há 25 horas: fora da janela da Meta.
@@ -10922,6 +10941,7 @@ export function testesDoMisterComPostgres(): void {
       );
       expect(await relatorios.volta(agora, [A])).toMatchObject({ devidos: 0 });
       expect(await linhasDe()).toEqual([expect.objectContaining({ situacao: 'nao_enviado', motivo: 'interrompido' })]);
+      await q(`delete from comanda where id = any($1::uuid[])`, [vendas]);
     });
 
     it('AG2, passo 2 (D-AG-41): com um resumo ligado, o "Resolvido" espera o próximo resumo de cada pessoa; o obrigatório sai na hora', async () => {
@@ -10937,6 +10957,7 @@ export function testesDoMisterComPostgres(): void {
       await janelaAberta('ana');
       await janelaAberta('carlos');
       const agora = new Date();
+      const vendas = await lojaAbriu(agora);
       await relatoriosConfig.salvar(usuario('ana'), { relatorios: [{ tipo: 'resumo_dia', ligado: true, hora: horaNoFuso(new Date(agora.getTime() - 10 * 60_000)) }] });
       await avisosConfig.salvar(usuario('ana'), {
         regras: [
@@ -11011,6 +11032,7 @@ export function testesDoMisterComPostgres(): void {
       await q(`update mister_aviso set resolvido_em = now() - interval '9 days', aberto_em = now() - interval '10 days' where id = $1`, [daImpressora.id]);
       expect(await resolvidosDaPessoa(db, quem)).toEqual([]);
 
+      await q(`delete from comanda where id = any($1::uuid[])`, [vendas]);
       // Sem resumo nenhum ligado, o "Resolvido" sai na hora, como antes (senão ninguém saberia).
       await relatoriosConfig.salvar(usuario('ana'), { relatorios: [{ tipo: 'resumo_dia', ligado: false, hora: '22:00' }] });
       avisos.incidentes = [incidente('impressora_parada', 'srv:1:impressora:9')];
@@ -21221,6 +21243,9 @@ export function testesDoMisterComPostgres(): void {
         });
       });
     });
+
+    // O dia de quem fecha de madrugada: os relatórios e a rotina de verdade, numa empresa própria.
+    testesDoExpedienteNoMister({ db, q, numero, entrada, ferramentas, auditoria, pessoa, usuario, telefone, ligar, modulo, numeroConectado, resumoDaSenha: RESUMO_DA_SENHA });
 
     // Notas de compra pela SEFAZ (fase N3), por último: o módulo registra os botões e as ações dele nos serviços daqui de cima.
     testesDasNotasDeCompraNoMister({

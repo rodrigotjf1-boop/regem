@@ -53,7 +53,7 @@ export function textoDaVespera(lista: DaVespera[], quando: 'Amanhã' | 'Hoje' = 
 }
 
 /** A linha do fim do resumo do dia, ou null. */
-export function linhaDeAmanha(lista: DaVespera[]): string | null {
+export function linhaDeAmanha(lista: DaVespera[], quando: 'Amanhã' | 'Hoje' = 'Amanhã'): string | null {
   if (!lista.length) return null;
   const frase = (v: DaVespera) => {
     const max = [v.inmet?.maxima, v.cptec?.maxima].filter((n): n is number => typeof n === 'number').sort((a, b) => a - b);
@@ -61,7 +61,7 @@ export function linhaDeAmanha(lista: DaVespera[]): string | null {
     return faixa ? `${fraseDoDia(v).replace(/\.$/, '')}${faixa}.` : fraseDoDia(v);
   };
   const iguais = new Set(lista.map(comoVeio)).size === 1;
-  return `*Amanhã:* ${iguais ? frase(lista[0]) : lista.map((v) => `${v.loja}: ${frase(v)}`).join(' ')}`;
+  return `*${quando}:* ${iguais ? frase(lista[0]) : lista.map((v) => `${v.loja}: ${frase(v)}`).join(' ')}`;
 }
 
 export const botoesDaVespera = (id: string) => [

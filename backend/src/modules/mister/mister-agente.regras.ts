@@ -402,6 +402,8 @@ export interface ConversaDoMister {
   agora: string;
   /** Passou da meia-noite e ainda é madrugada: o dia (dd/mm) em que a noite de trabalho começou. */
   noiteDe?: string | null;
+  /** A loja fecha de madrugada: o dia dela é o expediente (`mister-expediente.ts`), e estes são os dias (dd/mm) de "hoje" e de "ontem". */
+  expediente?: { hoje: string; ontem: string } | null;
   /** Versão 4, M4a (mig 447): o perfil que o presidente escolheu (as chaves do atendente virtual); "hoje" = nada. */
   perfil?: string | null;
   /** Versão 4, M4a (mig 447): o "Jeito da empresa", uma frase do presidente. */
@@ -487,7 +489,9 @@ export function blocoDaConversa(c: ConversaDoMister): string {
       ? ['- Por onde: a pessoa está logada na TELA do Regem, não no WhatsApp. A resposta, os botões, os gráficos e os arquivos aparecem ali mesmo: não diga que mandou ou vai mandar ao WhatsApp ou ao celular dela.']
       : []),
     // Bar e restaurante viram a meia-noite trabalhando: para quem pergunta à 1h, "hoje" ainda é a noite que começou ontem.
-    ...(c.noiteDe
+    ...(c.expediente
+      ? [`- A loja trabalha depois da meia-noite: cada dia é o EXPEDIENTE, das 6h às 6h do dia seguinte. "Hoje" e "a noite" são o que começou em ${c.expediente.hoje}; "ontem", o que começou em ${c.expediente.ontem}. As consultas de venda, pedidos e caixa já contam assim: peça "hoje" ou "ontem" uma vez só, sem juntar dois dias, e diga a data.`]
+      : c.noiteDe
       ? [`- Passou da meia-noite: a noite de trabalho começou em ${c.noiteDe}. Quando a pessoa disser "hoje" ou "a noite", ou continuar um assunto de antes da meia-noite, consulte ontem e hoje e diga os dois, cada um com a sua data.`]
       : []),
     ...linhasDoJeito(c.perfil, c.jeito),

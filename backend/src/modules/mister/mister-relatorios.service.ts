@@ -24,6 +24,7 @@ import { MisterResumoArquivoService } from './mister-resumo-arquivo.service';
 import type { TipoDoResumo } from './grafico/plano-do-resumo';
 import {
   AgoraNaOperacao,
+  ATRASO_MAXIMO_DO_RELATORIO_MIN,
   CONVITE_ENVIADO,
   type ExtrasDaPergunta,
   FAZENDO_NO_TOQUE,
@@ -62,6 +63,9 @@ import {
   textoDaVespera,
 } from './mister-vespera';
 import { pessoaVale } from './mister-vinculo.service';
+import { instanteDeSaoPaulo } from '../../common/pedido-agendado';
+import { expedientesPossiveis, resumoDoExpedienteSaiAgora } from './mister-expediente';
+import { houveExpediente, lerCaixasDoExpediente, lerLojasDeMadrugadaDe, type LojasDeMadrugada } from './mister-expediente.leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -93,6 +97,9 @@ const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.code === '42703';
 /** Só o resumo do dia e o da semana têm o PDF e os gráficos (M5e); as ideias da semana (C8) vão só por escrito. */
 const temArquivoDoResumo = (t: TipoDeRelatorio): boolean => t === 'resumo_dia' || t === 'resumo_semana';
+
+/** "AAAA-MM-DDTHH:MM" no relógio da operação → o instante. */
+const instante = (relogio: string): Date => instanteDeSaoPaulo(relogio)!;
 
 /** O endereço da tela de Candidatos na nuvem (vai no fim do resumo das fichas). */
 export function linkDosCandidatos(): string {
@@ -170,15 +177,23 @@ export class MisterRelatoriosService implements OnModuleInit {
     const relogio = agoraNaOperacao(agora);
     // O horário de ficar quieto (mig 595): o relatório marcado para dentro dele sai no fim dele, com o período de sempre.
     const quietos = await this.quietos(ligadas.map((l) => l.tenantId));
-    const devidas = ligadas.filter((l) => relatorioDevido(l.tipo, l.regra, relogio) || [...(quietos.get(l.tenantId)?.values() ?? [])].some((q) => this.devidoPara(l, q, agora)));
+    // O resumo do dia de quem fecha de madrugada tem outro relógio: o do expediente (`resumoDoExpediente`).
+    const daNoite = await this.lojasDeMadrugada(ligadas, agora);
+    const vence = (l: (typeof ligadas)[number]) => !!relatorioDevido(l.tipo, l.regra, relogio) || [...(quietos.get(l.tenantId)?.values() ?? [])].some((q) => this.devidoPara(l, q, agora));
+    const devidas = ligadas.filter((l) => (l.tipo === 'resumo_dia' ? daNoite !== null && (daNoite.has(l.tenantId) || vence(l)) : vence(l)));
     if (!devidas.length) return fim;
     // A chave geral do número do Mister: desligada, nada sai (e nada se gasta).
     if (!(await this.numero.ler()).ligado) return fim;
     for (const d of devidas) {
-      fim.devidos++;
+      const lojas = d.tipo === 'resumo_dia' ? daNoite?.get(d.tenantId) : undefined;
+      let contou = !lojas;
+      if (contou) fim.devidos++;
       for (const pessoa of await this.quemRecebe(d.tenantId)) {
-        const devido = this.devidoPara(d, quietos.get(d.tenantId)?.get(pessoa.colaboradorId) ?? null, agora);
+        const quieto = quietos.get(d.tenantId)?.get(pessoa.colaboradorId) ?? null;
+        const devido = lojas ? await this.resumoDoExpediente(d, lojas, pessoa, quieto, agora) : this.devidoPara(d, quieto, agora);
         if (!devido) continue;
+        if (!contou) fim.devidos++;
+        contou = true;
         const r = await this.fazer(d.tenantId, d.tipo, d.regra, devido, pessoa, agora);
         if (r === null) continue;
         fim.feitos++;
@@ -195,6 +210,59 @@ export class MisterRelatoriosService implements OnModuleInit {
     if (!q) return relatorioDevido(l.tipo, l.regra, agoraNaOperacao(agora));
     if (estaQuieto(q, horaNoFuso(agora))) return null;
     return relatorioDevido(l.tipo, l.regra, agoraNaOperacao(new Date(agora.getTime() - esperaDoRelatorio(q, l.regra.hora) * 60_000)));
+  }
+
+  /**
+   * As empresas com o resumo do dia ligado, marcado para agora ou antes, e alguma loja que atravessa a meia-noite. Sem conseguir ler, null: o
+   * resumo do dia fica para a volta seguinte — sair pelo calendário partiria a noite em duas.
+   */
+  private async lojasDeMadrugada(ligadas: ReadonlyArray<{ tenantId: string; tipo: TipoDeRelatorio; regra: RegraDoRelatorio }>, agora: Date): Promise<Map<string, LojasDeMadrugada> | null> {
+    const empresas = ligadas.filter((l) => l.tipo === 'resumo_dia' && expedientesPossiveis(agora, l.regra.hora, instante).length).map((l) => l.tenantId);
+    try {
+      return new Map([...(await lerLojasDeMadrugadaDe(this.db, empresas, agora))].filter(([, l]) => l.vale(null)));
+    } catch (e: any) {
+      this.logger.error(`não li como as lojas contam os dias (o resumo do dia fica para a volta seguinte) — ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /** O resumo do dia de quem fecha de madrugada: o expediente inteiro, depois de a loja fechar. A pessoa presa a uma loja que não vira a noite segue no dia do calendário. */
+  private async resumoDoExpediente(
+    l: { tenantId: string; tipo: TipoDeRelatorio; regra: RegraDoRelatorio },
+    lojas: LojasDeMadrugada,
+    pessoa: { colaboradorId: string; telefone: string },
+    quieto: Quieto | null,
+    agora: Date,
+  ): Promise<RelatorioDevido | null> {
+    const possiveis = expedientesPossiveis(agora, l.regra.hora, instante);
+    const feitos = new Set(
+      linhas(
+        await this.db.execute(sql`
+          select to_char(referencia, 'YYYY-MM-DD') as dia from mister_relatorio
+           where tenant_id = ${l.tenantId}::uuid and tipo = 'resumo_dia' and colaborador_id = ${pessoa.colaboradorId}::uuid
+             and referencia in (${sql.join(possiveis.map((d) => sql`${d}::date`), sql`, `)})`),
+      ).map((x) => String(x.dia)),
+    );
+    const faltam = possiveis.filter((d) => !feitos.has(d));
+    if (!faltam.length) return null;
+    const escopo = await this.ferramentas.escopo(l.tenantId, pessoa.colaboradorId, pessoa.telefone).catch(() => null);
+    if (!escopo || escopo.semLoja) return null;
+    const atual = escopo.presa ?? null;
+    if (!lojas.vale(atual)) return this.devidoPara(l, quieto, agora);
+    for (const dia of faltam) {
+      const caixas = await lerCaixasDoExpediente(this.db, l.tenantId, atual, dia);
+      if (resumoDoExpedienteSaiAgora({ dia, hora: l.regra.hora, agora, caixas, quieto, atrasoMaximoMin: ATRASO_MAXIMO_DO_RELATORIO_MIN, instante })) return { referencia: dia, ate: dia };
+    }
+    return null;
+  }
+
+  /** Dia em que a loja não abriu não tem resumo. Só para quem já teve movimento nos últimos dias: a empresa que só usa a escala segue recebendo. */
+  private async lojaFechada(tenantId: string, pessoa: { colaboradorId: string; telefone: string }, dia: string): Promise<boolean> {
+    const escopo = await this.ferramentas.escopo(tenantId, pessoa.colaboradorId, pessoa.telefone);
+    if (!escopo || escopo.semLoja) return false; // quem perdeu o acesso tem o motivo dele, na linha
+    const atual = escopo.presa ?? null;
+    const { madrugada } = await this.ferramentas.diasDaLoja(escopo);
+    return !(await houveExpediente(this.db, tenantId, atual, dia, madrugada));
   }
 
   /** Os horários de ficar quieto das empresas: empresa → pessoa → horário. Sem ler, ninguém espera. */
@@ -223,6 +291,7 @@ export class MisterRelatoriosService implements OnModuleInit {
    * resumo da semana" e um resumo para esta pessoa (`marketingNoResumo`). O resumo do dia e as ideias nunca levam (nem leem o banco).
    */
   private async extrasDaPergunta(tipo: TipoDeRelatorio, escopo: EscopoDoMister): Promise<ExtrasDaPergunta> {
+    if (tipo === 'resumo_dia') return (await this.ferramentas.diasDaLoja(escopo)).madrugada ? { expediente: true } : {};
     return tipo === 'resumo_semana' && (await this.ferramentas.marketingNoResumo(escopo)) ? { marketing: true } : {};
   }
 
@@ -253,6 +322,15 @@ export class MisterRelatoriosService implements OnModuleInit {
     pessoa: { colaboradorId: string; telefone: string; ultimaEntrada: Date | null; empresa: string },
     agora: Date,
   ): Promise<boolean | 'convite' | null> {
+    // O resumo do dia: antes da vez, se a loja abriu. Dia fechado = nada sai e nada fica (e nada se gasta com IA).
+    if (tipo === 'resumo_dia') {
+      try {
+        if (await this.lojaFechada(tenantId, pessoa, devido.referencia)) return null;
+      } catch (e: any) {
+        this.logger.error(`não li se a loja abriu em ${devido.referencia} (empresa ${tenantId}); tento na volta seguinte — ${e?.message ?? e}`, e?.stack);
+        return null;
+      }
+    }
     // Fichas novas: antes da vez, se a pessoa vê candidatos e se chegou ficha. Nada a dizer = nada sai e nada fica.
     let fichas: { texto: string; total: number } | null = null;
     if (tipo === 'fichas_novas') {
@@ -716,7 +794,9 @@ export class MisterRelatoriosService implements OnModuleInit {
   /** O resumo com a linha "Amanhã". A leitura que falha não segura o resumo: ele sai sem a linha. */
   private async comLinhaDeAmanha(escopo: EscopoDoMister, referencia: string, texto: string): Promise<string> {
     try {
-      const linha = linhaDeAmanha(await this.doDiaNasLojas(escopo, somarDias(referencia, 1), referencia));
+      // O resumo da noite sai de madrugada: o dia seguinte a ela já é hoje.
+      const seguinte = somarDias(referencia, 1);
+      const linha = linhaDeAmanha(await this.doDiaNasLojas(escopo, seguinte, referencia), seguinte === dataNoFuso(new Date()) ? 'Hoje' : 'Amanhã');
       return linha ? `${texto}\n\n${linha}` : texto;
     } catch (e: any) {
       this.logger.warn(`a linha "Amanhã" do resumo não foi lida — ${e?.message ?? e}`);

@@ -143,7 +143,7 @@ const MARKETING_SEM_PERMISSAO = () => ({ ...MARKETING_RECEBENDO(), situacao: 'se
 // Os relatórios (mig 420): os dois desligados, como o padrão; o do dia com um envio que não saiu (fora da janela).
 const RELATORIOS_PADRAO = () => [
   {
-    tipo: 'resumo_dia', titulo: 'Resumo do dia', descricao: 'Pedidos, vendas, tempo médio, cancelamentos e o que saiu do lugar.',
+    tipo: 'resumo_dia', titulo: 'Resumo do dia', descricao: 'Pedidos, vendas, tempo médio, cancelamentos, cada turno de caixa e o que saiu do lugar. A loja que fecha de madrugada recebe o expediente inteiro: ele sai na hora escolhida ou uns 20 minutos depois de o último caixa fechar, o que vier por último. Dia em que a loja não abriu não tem resumo.',
     regra: { ligado: false, hora: '23:30', diaSemana: null },
     ultimo: { referencia: '2026-11-13', situacao: 'nao_enviado', motivo: 'fora_da_janela_de_24h', em: '2026-11-14T02:31:00.000Z' },
   },

@@ -50,7 +50,12 @@ export const PADRAO_DO_RELATORIO: Record<TipoDeRelatorio, RegraDoRelatorio> = {
 };
 
 export const RELATORIO_NA_TELA: Record<TipoDeRelatorio, { titulo: string; descricao: string; vaiPara?: string; usaIa: boolean }> = {
-  resumo_dia: { titulo: 'Resumo do dia', descricao: 'Pedidos, vendas, tempo médio, cancelamentos e o que saiu do lugar.', usaIa: true },
+  resumo_dia: {
+    titulo: 'Resumo do dia',
+    descricao:
+      'Pedidos, vendas, tempo médio, cancelamentos, cada turno de caixa e o que saiu do lugar. A loja que fecha de madrugada recebe o expediente inteiro: ele sai na hora escolhida ou uns 20 minutos depois de o último caixa fechar, o que vier por último. Dia em que a loja não abriu não tem resumo.',
+    usaIa: true,
+  },
   resumo_semana: { titulo: 'Resumo da semana', descricao: 'Os 7 dias até a véspera contra os 7 anteriores.', usaIa: true },
   ideias_semana: {
     titulo: 'Ideias da semana',
@@ -226,6 +231,8 @@ export const LINHA_DO_MARKETING_NO_RESUMO =
 /** O que entra além do pedido de sempre (o marketing só vale para o resumo da semana: o do dia nunca leva — D-PC-45). */
 export interface ExtrasDaPergunta {
   marketing?: boolean;
+  /** A loja fecha de madrugada: o resumo do dia é do expediente inteiro (`mister-expediente.ts`). */
+  expediente?: boolean;
 }
 
 /**
@@ -236,7 +243,10 @@ export function perguntaDoRelatorio(tipo: RelatorioDaIa, d: RelatorioDevido, ext
   if (tipo === 'resumo_dia') {
     const titulo = `*Resumo de ${nomeDoDia(d.referencia)}, ${diaMesDoRelatorio(d.referencia)}*`;
     return [
-      `Escreva o meu resumo do dia ${diaMesDoRelatorio(d.referencia)} (${d.referencia}), como no fim do expediente.`,
+      extras.expediente
+        ? `Escreva o meu resumo do expediente de ${diaMesDoRelatorio(d.referencia)} (${d.referencia}): o movimento inteiro, de quando a loja abriu até fechar, também depois da meia-noite. As consultas do dia ${d.referencia} já trazem a noite toda: não some o dia seguinte.`
+        : `Escreva o meu resumo do dia ${diaMesDoRelatorio(d.referencia)} (${d.referencia}), como no fim do expediente.`,
+      'Diga a que horas abriu o primeiro caixa e a que horas fechou o último. Com mais de um turno de caixa, dê primeiro o total e depois cada turno em uma linha: balcão ou delivery, que horas abriu e fechou e quanto entrou (se eu vejo valores). Com o caixa ainda aberto, diga.',
       'Traga os pedidos e as vendas, o faturamento e o ticket médio (se eu vejo valores), o tempo médio dos pedidos, os cancelamentos (quantos e o valor) e o que saiu do lugar: problema no servidor ou na impressora, estoque abaixo do mínimo, atraso fora do comum.',
       `Comece com "${titulo}". Sem pergunta no fim. Se não houve vendas no dia, diga isso em uma linha.`,
       // Versão 5: o texto do resumo vai por escrito; o PDF e o link dele saem do plano do Regem (M5e), nunca da IA.

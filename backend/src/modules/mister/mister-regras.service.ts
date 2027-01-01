@@ -54,6 +54,9 @@ import { GUARDADO_COM_O_MISTER_PARADO } from './mister-travas';
 import { FOLGA_DA_SUGESTAO_MIN, canalDoPedido, comOutroLimite, inicioDoDiaDeTrabalho, limiteDeTempo, pedidoDoDia, simularRegraNoDia, tipoDoPedido } from './mister-regra-dia';
 import { nomeDaImpressora } from './mister-padroes';
 import { pessoaVale } from './mister-vinculo.service';
+import { diaDeTrabalho } from './mister-analises';
+import { recorteDosDias } from './mister-expediente';
+import { lerLojasDeMadrugada } from './mister-expediente.leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1114,18 +1117,25 @@ export class MisterRegrasService implements OnModuleInit {
     }
   }
 
-  /** As vendas de hoje, as mesmas do Painel, na loja da pessoa (ou de todas, para o presidente). Uma linha. */
+  /**
+   * As vendas de hoje, as mesmas do Painel, na loja da pessoa (ou de todas, para o presidente). Uma linha. Na loja que fecha de madrugada, "hoje"
+   * é o expediente (`mister-expediente.ts`): a conta não zera à meia-noite, no meio do movimento, e o aviso de um valor sai uma vez por noite.
+   */
   private async vendas(tenantId: string, e: EscopoDoMister, agora: Agora): Promise<LinhaDaFonte[]> {
     if (!this.dashboard) return [];
-    const r: any = await this.dashboard.resumo(tenantId, agora.dia, e.verValores, e.presa);
+    const madrugada = (await lerLojasDeMadrugada(this.db, tenantId)).vale(e.presa);
+    const dia = madrugada ? diaDeTrabalho(agora.dia, Number(agora.hora.slice(0, 2))) : agora.dia;
+    const r: any = await (madrugada
+      ? this.dashboard.resumo(tenantId, dia, e.verValores, e.presa, recorteDosDias({ de: dia, ate: dia }, true))
+      : this.dashboard.resumo(tenantId, dia, e.verValores, e.presa));
     const c = r?.comercial ?? null;
     const loja = e.presa ? (e.lojas[0]?.nome ?? 'a loja') : e.lojaUnica ? (e.lojas[0]?.nome ?? e.empresa) : 'todas as lojas';
     return [
       {
-        id: `vendas:${tenantId}:${e.presa ?? 'todas'}:${agora.dia}`,
+        id: `vendas:${tenantId}:${e.presa ?? 'todas'}:${dia}`,
         alvoId: `vendas:${tenantId}`,
         unidadeId: e.presa,
-        rotulo: `Vendas de hoje até ${agora.hora} (${loja})`,
+        rotulo: `${dia === agora.dia ? 'Vendas de hoje' : `Vendas da noite de ${dia.slice(8, 10)}/${dia.slice(5, 7)}`} até ${agora.hora} (${loja})`,
         campos: {
           faturamento: c ? num(c.faturado) : null,
           vendas: Number(r?.vendas?.total ?? 0),
