@@ -471,6 +471,21 @@ describe('o link repetido (A10 da 9ª rodada, ERR-1254)', () => {
     expect(tirarLinkRepetido(primeira, ['Oi! Tudo bem?'], 'qual o mais pedido?')).toBe(primeira);
   });
 
+  // C19 da rodada das 21h49 (31/12/2026): saiu "Ele mostra quando o pedido ficar pronto e sair.", sem dizer quem mostra.
+  it('a frase que falava do link que saiu passa a dizer de que link fala', () => {
+    const PAGINA = 'https://app.dmsregem.com/r/f67f7b11';
+    const antes = [`Ainda não saiu. Assim que sair, você pode acompanhar por aqui: ${PAGINA}`];
+    const p = 'tem ideia de quanto tempo demora?';
+    expect(tirarLinkRepetido(`Não tenho a previsão de saída.\n\nDá para acompanhar por este link: ${PAGINA}\nEle mostra quando o pedido ficar pronto e sair.\n\nQualquer coisa, me chame.`, antes, p)).toBe(
+      'Não tenho a previsão de saída.\n\nO link que te mandei mostra quando o pedido ficar pronto e sair.\n\nQualquer coisa, me chame.',
+    );
+    expect(tirarLinkRepetido(`Não tenho a previsão. Acompanhe aqui: ${PAGINA} . Nele você vê a situação.`, antes, p)).toBe('Não tenho a previsão. No link que te mandei você vê a situação.');
+    // O "Ele" que não vem logo depois do link, ou que não é o link, fica como está; e sem link repetido nada muda.
+    expect(tirarLinkRepetido(`Acompanhe aqui: ${PAGINA}\nEle já saiu da loja.`, antes, p)).toBe('Ele já saiu da loja.');
+    expect(tirarLinkRepetido(`Acompanhe aqui: ${PAGINA}\nQualquer coisa, me chame. Ele mostra a situação.`, antes, p)).toBe('Qualquer coisa, me chame. Ele mostra a situação.');
+    expect(tirarLinkRepetido(`Acompanhe aqui: ${PAGINA}\nEle mostra a situação.`, ['Oi!'], p)).toBe(`Acompanhe aqui: ${PAGINA}\nEle mostra a situação.`);
+  });
+
   it('se não sobrar nada além do link, vai como veio (a resposta não fica vazia); as opções e a reação não contam como texto', () => {
     expect(tirarLinkRepetido(CARDAPIO, [primeira], 'ok')).toBe(CARDAPIO);
     const soLinkComOpcoes = `Pelo cardápio: ${CARDAPIO}\nOPCOES: X-Bacon | X-Salada`;

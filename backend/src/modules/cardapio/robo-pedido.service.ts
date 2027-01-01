@@ -915,6 +915,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (b.premios.length && minimo > 0)
         dicas.push(`Na entrega, usar o prêmio pede ${reais(minimo)} em itens (o produto do prêmio conta); na retirada, não há mínimo.`);
       if (r.fidelidadeNaoContou) dicas.push('Se ele achar que falta ponto, o motivo é o fidelidadeNaoContou: explique por ele, nunca por outro.');
+      // "E os que eu fiz aqui mesmo?" (A16): o Regem sabe que nenhum daqui ficou de fora — é resposta, não caso para a equipe.
+      if (b.fidelidadeNaoContou?.feitosAqui) dicas.push('Se ele perguntar dos pedidos que fez aqui, responda pelo feitosAqui: é o que o sistema conferiu, não precisa da equipe.');
       return { ...r, dica: dicas.join(' ') };
     } catch (e: any) {
       // Benefício que não se leu não derruba a conversa: o robô só não sabe o saldo agora.

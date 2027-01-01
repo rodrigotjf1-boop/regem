@@ -92,12 +92,26 @@ const NOMEIA_O_LINK = new RegExp(
  * dúvida, me chama aqui" e o link embaixo, o "aqui" é a conversa.
  */
 const APONTA_O_LINK = /(?<!\p{L})(por[ \t]+aqui|aqui|em|no|pelo)(?:[ \t]*:((?:[ \t]*👇)*)\s*|((?:[ \t]*👇)+)\s*|[ \t]+)$/iu;
-/** "Para acompanhar, use este link:" — vira "use o botão abaixo". ("é só abrir este link", com o botão embaixo, já se entende.) */
+/** "Para acompanhar, use este link:" — vira "use o botão abaixo". */
 const USA_O_LINK = new RegExp(`(?<!\\p{L})(use|usar)[ \\t]+(?:o|est[ea]|ess[ea])[ \\t]+link(?:[ \\t]+abaixo)?[ \\t]*:?${SETA_NO_FIM}`, 'iu');
+/**
+ * "É só abrir este link:" vira "é só tocar no botão abaixo". Ficava "é só abrir este link", sem ponto e sem link nenhum à vista, com
+ * outra frase embaixo antes do botão (C17 da rodada das 21h49 de 31/12/2026, ERR-2041).
+ */
+const ABRE_O_LINK = new RegExp(`(?<!\\p{L})(abrir|abra|abre)[ \\t]+(?:o|est[ea]|ess[ea])[ \\t]+link(?:[ \\t]+abaixo)?[ \\t]*:?${SETA_NO_FIM}`, 'iu');
+const TOCA: Record<string, string> = { abrir: 'tocar', abra: 'toque', abre: 'toca' };
+/** "Se quiser acompanhar, o link é este:" (C18 da mesma rodada) e "Este é o link:" viram "é só tocar no botão abaixo". */
+const O_LINK_E_ESTE = new RegExp(
+  `(?<!\\p{L})(?:o[ \\t]+link(?:[ \\t]+(?:d[eao]|para|pra)[ \\t]+[^\\n.,;:!?]{1,40}?)?[ \\t]+[eé][ \\t]+es[st][ea]|es[st][ea][ \\t]+[eé][ \\t]+o[ \\t]+link)[ \\t]*:?${SETA_NO_FIM}`,
+  'iu',
+);
 /** O verbo colado no link: "Para ver as fotos, acesse https://…". */
 const MANDA_ABRIR = new RegExp(`(?<!\\p{L})(acesse|clique|toque)[ \\t]*:?${SETA_NO_FIM}`, 'iu');
 /** Depois destas palavras é "no botão" ("está no botão abaixo", "é só clicar no botão abaixo"); nas outras, "pelo botão". */
 const PEDE_NO = /(?<!\p{L})(?:est[aáã]o?|t[aá]|ficam?|segue[m]?|cli(?:que|car|ca)|to(?:que|car|ca)|entr(?:e|ar|a))(?:[ \t]+(?:tudo|tamb[eé]m))?[ \t]+$/iu;
+
+/** O texto novo com a maiúscula do que ele substitui ("Abra" → "Toque"). */
+const comACaixaDe = (era: string, novo: string): string => (/^\p{Lu}/u.test(era) ? `${novo[0].toUpperCase()}${novo.slice(1)}` : novo);
 
 /** O trecho antes do link com a chamada trocada pelo botão. `trocou` = a frase agora fala do botão. */
 function chamadaPeloBotao(antes: string): { texto: string; trocou: boolean } {
@@ -105,6 +119,10 @@ function chamadaPeloBotao(antes: string): { texto: string; trocou: boolean } {
   if (semRotulo !== antes) return { texto: semRotulo, trocou: false };
   const usa = USA_O_LINK.exec(antes);
   if (usa) return { texto: `${antes.slice(0, usa.index)}${usa[1]} o botão abaixo${usa[2].trim() ? ` ${usa[2].trim()}` : ''}`, trocou: true };
+  const abre = ABRE_O_LINK.exec(antes);
+  if (abre) return { texto: `${antes.slice(0, abre.index)}${comACaixaDe(abre[1], TOCA[abre[1].toLowerCase()])} no botão abaixo${abre[2].trim() ? ` ${abre[2].trim()}` : ''}`, trocou: true };
+  const este = O_LINK_E_ESTE.exec(antes);
+  if (este) return { texto: `${antes.slice(0, este.index)}${comACaixaDe(este[0], 'é só tocar no botão abaixo')}${este[1].trim() ? ` ${este[1].trim()}` : ''}`, trocou: true };
   const nomeia = NOMEIA_O_LINK.exec(antes);
   const aponta = nomeia ? null : APONTA_O_LINK.exec(antes);
   const m = nomeia ?? aponta ?? MANDA_ABRIR.exec(antes);

@@ -220,6 +220,13 @@ function semOPodeSer(palavras: readonly string[]): string[] {
  * registra continua sendo o atendente, e a mudança que ele fizer troca a versão e manda outro resumo.
  */
 const PALAVRAS_DE_QUEM_ENTENDEU = 30;
+/**
+ * O que responde ao AVISO e não ao pedido (B22 da rodada das 21h49 de 31/12/2026 — ERR-2149): "Não quero receber oferta, mas o pedido pode
+ * ir. Pode registrar." O "não", o "quero" e o "mas" dali contavam como mudança, e o cliente teve de mandar só "sim".
+ */
+const RECUSA_A_OFERTA =
+  /(^| )(?:so )?nao (?:quero|queria|preciso|gosto)(?: (?:de|receber|participar|mais|nenhuma?|ess[ae]s?|as|os|d[ae]s?))* (?:ofertas?|promoc[a-z]*|propagandas?|anuncios?|mensage[a-z]*|novidades?)(?: d[aeo] (?:voces|vcs|loja|promocao|oferta))?(?= |$)/g;
+const O_PEDIDO_PODE_IR = /(^| )(?:mas |porem |so que )?(?:o |meu |o meu )?pedido pode (?:ir|seguir|continuar)(?= |$)/g;
 const LEMBRA_MUDANCA =
   /(?:^| )(?:mas|porem|so que|sem|com|mais|menos|tambem|nao|nem|um|uma|dois|duas|tres|rua|endereco|numero|casa|apto|apartamento|dinheiro|cartao|pix|cupom|quero|queria|prefiro|antes|depois|(?:tir|retir|troc|mud|coloc|bot|adicion|acrescent|inclu|outr|entreg|busc|observ|falt|esquec|cancel|esper|desist)[a-z]*|poe|ponha|[0-9]+[a-z]*)(?= |$)/;
 export function confirmaDepoisDeEntender(texto: unknown): boolean {
@@ -232,9 +239,12 @@ export function confirmaDepoisDeEntender(texto: unknown): boolean {
   while (frases.length && doFim(frases[frases.length - 1])) fim.push(frases.pop() as string);
   if (!frases.length || !fim.some((f) => [...PEDE_O_REGISTRO].some((p) => ` ${f} `.includes(` ${p} `)))) return false;
   // "então vocês não vendem": é o que ele entendeu do aviso, não é um "não" ao pedido.
-  const antes = frases.join(' ').replace(/(^| )nao (?:vao |vai )?(?:vend|compartilh|repass|pass)[a-z]*/g, '$1');
-  if (antes.split(' ').length > PALAVRAS_DE_QUEM_ENTENDEU) return false;
-  return /(?:^| )entendi(?:do)?(?= |$)/.test(antes) && !LEMBRA_MUDANCA.test(antes);
+  const dito = frases.join(' ');
+  const semOferta = dito.replace(RECUSA_A_OFERTA, '$1');
+  const antes = semOferta.replace(O_PEDIDO_PODE_IR, '$1').replace(/(^| )nao (?:vao |vai )?(?:vend|compartilh|repass|pass)[a-z]*/g, '$1');
+  if (dito.split(' ').length > PALAVRAS_DE_QUEM_ENTENDEU) return false;
+  const falaDoAviso = semOferta !== dito || /(?:^| )entendi(?:do)?(?= |$)/.test(antes);
+  return falaDoAviso && !LEMBRA_MUDANCA.test(antes);
 }
 
 /** O outro pedido como o cliente entende: o número que ele recebeu, a hora e a situação. */

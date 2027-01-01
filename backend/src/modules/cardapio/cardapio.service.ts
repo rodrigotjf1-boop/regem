@@ -6372,7 +6372,7 @@ export class CardapioService {
         pontosCashback: null as number | null,
         premios: [] as PremioDoCliente[],
         fidelidade: [] as { plano: string; pontos: number; meta: number; faltam: number; recompensa: string; escolhaEntre?: string[] }[],
-        fidelidadeNaoContou: null as { pedidos: Record<string, number>; regra: string } | null,
+        fidelidadeNaoContou: null as { pedidos: Record<string, number>; regra: string; feitosAqui?: string } | null,
       };
     const [usar, fid, saldo, fidelidadeNaoContou] = await Promise.all([
       this.cashback.avaliarDescontos(cfg.tenantId, tel, Math.max(0, Number(base) || 0)),

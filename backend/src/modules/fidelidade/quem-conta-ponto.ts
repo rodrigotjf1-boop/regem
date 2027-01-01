@@ -91,6 +91,16 @@ export function contasDeFora(lista: { motivo: MotivoDeFora; canal: string | null
   return contas;
 }
 
+/**
+ * "E OS QUE EU FIZ AQUI MESMO?" (A16 da rodada das 21h49 de 31/12/2026, ERR-1914): com só pedidos de outro app na lista de fora, o atendente
+ * não sabia dizer se havia pedido daqui sem ponto ("não consigo ver o motivo") e abria um caso para a equipe conferir o que o Regem já
+ * sabia. `null` = há pedido daqui fora da conta (o motivo dele já vai na lista), ou a lista veio cortada.
+ */
+export function osDaquiJaContaram(lista: { canal: string | null }[], cortada = false): string | null {
+  if (cortada || lista.some((p) => p.canal === CANAL_QUE_PONTUA)) return null;
+  return 'Neste telefone não há pedido feito aqui (no nosso cardápio ou pelo WhatsApp) que tenha ficado fora dos pontos. Se o cliente lembra de outro, ele foi feito por outro telefone ou por outro aplicativo, ou ficou sem pagar no Pix e não chegou à loja.';
+}
+
 /** A regra em uma frase. `itens`: os nomes das categorias ou produtos que o plano pede (`null` = qualquer item). */
 export function regraDoPonto(itens: string[] | null, horas: number): string {
   return [
