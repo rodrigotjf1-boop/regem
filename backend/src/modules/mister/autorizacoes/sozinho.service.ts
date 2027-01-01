@@ -13,11 +13,11 @@ import { limiteDeCancelamentos } from '../../cardapio/limite-de-cancelamentos';
 import { JUSTIFICATIVA_DO_CPF } from '../../fiscal/troca-da-nota';
 import { ACAO_PERGUNTA } from '../../whatsapp/conferir-entrega';
 import { deCadaVez } from '../quadro/quadro.service';
-import { lojasDitas } from './catalogo';
+import { CATALOGO, lojasDitas, TIPOS } from './catalogo';
 import { AutorizacoesService } from './autorizacoes.service';
 import { hojeNa, linhas, listaPg, lojasDaEmpresa, semTabela, type Loja, type Quem } from './comum';
 import { OCUPAM } from './contas';
-import { emOrdem, linhaSozinha, QUAIS, somaDoMes, type Contado, type Contagem, type Ligados, type LinhaSozinha, type Qual, type SomaDoMes } from './sozinho';
+import { emOrdem, estaLigado, FICHAS, linhaSozinha, QUAIS, somaDoMes, type Contado, type Contagem, type Ligados, type LinhaSozinha, type Qual, type SomaDoMes } from './sozinho';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -37,6 +37,8 @@ export interface TelaDoSozinho {
   lidoEm: string;
   soma: SomaDoMes;
   linhas: LinhaSozinha[];
+  /** Os boletos que entraram pela frase assinada, neste mês. Só o presidente recebe, e só quem já assinou uma. */
+  boleto: { nome: string; vezes: number; centavos: number } | null;
 }
 
 /** Desde quando contar, no relógio de uma loja. */
@@ -75,11 +77,11 @@ export class AutorizacoesSozinhoService {
     const hoje = hojeNa(lojas[0] ?? { fuso: null }, agora);
     const base = { nivel: presidente ? ('presidente' as const) : ('gerente' as const), onde: lojas.length ? lojasDitas(lojas) : '', mes: MESES[Number(hoje.slice(5, 7)) - 1], lidoEm: agora.toISOString() };
     // O gerente sem loja no cadastro não vê nada: a conta da empresa inteira não é dele.
-    if (!lojas.length) return { ...base, soma: somaDoMes([], 0), linhas: [] };
+    if (!lojas.length) return { ...base, soma: somaDoMes([], 0), linhas: [], boleto: null };
 
     const relogios = lojas.map((l) => relogioDe(l, agora));
     const c: Contexto = { tenantId: e.tenantId, lojas, loja: presidente || lojas.length > 1 ? null : lojas[0].id, relogios, desde: relogios.map((r) => r.mes).sort()[0], agora };
-    const [ligados, assinada, pedidos] = await Promise.all([this.ligados(e.tenantId), this.comAutorizacao(c, hoje), this.contar('os avisos do pedido', () => this.avisosDoPedido(c))]);
+    const [ligados, assinada, pedidos] = await Promise.all([this.ligados(e.tenantId), this.comAutorizacao(c, hoje, presidente), this.contar('os avisos do pedido', () => this.avisosDoPedido(c))]);
     const contados = await deCadaVez(DE_CADA_VEZ, QUAIS, (q): Promise<Contado> => {
       if (q === 'andamento' || q === 'certo' || q === 'atraso') return Promise.resolve(typeof pedidos === 'string' ? pedidos : pedidos[q]);
       if (!presidente && (q === 'cupom' || q === 'euvi')) return Promise.resolve([]);
@@ -87,7 +89,14 @@ export class AutorizacoesSozinhoService {
     });
     const v = { presidente, lojas, empresaInteira: presidente && lojas.length === todas.length };
     const saiu = QUAIS.flatMap((q, i) => linhaSozinha(q, contados[i], ligados, v) ?? []).sort(emOrdem);
-    return { ...base, soma: somaDoMes(saiu, assinada), linhas: saiu };
+    return { ...base, soma: somaDoMes(saiu, assinada.quantas), linhas: saiu, boleto: presidente ? assinada.boleto : null };
+  }
+
+  /** O que continua saindo depois do "para tudo", pelo nome: são ajustes da loja, e parar as autorizações não mexe neles. */
+  async oQueContinua(u: Quem): Promise<string[]> {
+    const e = await this.autorizacoes.escopo(u);
+    const ligados = await this.ligados(e.tenantId);
+    return QUAIS.filter((q) => estaLigado(q, ligados) && (e.nivel === 'presidente' || !FICHAS[q].soPresidente)).map((q) => FICHAS[q].nome);
   }
 
   /** Sem a tabela, ninguém registra. Qualquer outro erro é deste momento, e a tela diz. */
@@ -227,14 +236,19 @@ export class AutorizacoesSozinhoService {
   }
 
   /** O que saiu neste mês pela frase assinada, nas lojas que a pessoa vê. */
-  private async comAutorizacao(c: Contexto, hoje: string): Promise<number> {
+  private async comAutorizacao(c: Contexto, hoje: string, presidente: boolean): Promise<{ quantas: number; boleto: TelaDoSozinho['boleto'] }> {
+    // As que são da empresa inteira não entram na conta do gerente: o número contaria a ele que existem.
+    const tipos = TIPOS.filter((t) => presidente || !CATALOGO[t].soPresidente);
     const [l] = linhas(
       await this.db.execute(sql`
-        select count(*)::int as quantas from mister_autorizacao_uso u
-         where u.tenant_id = ${c.tenantId}::uuid and u.dia >= ${`${hoje.slice(0, 7)}-01`}::date and u.situacao = any(${listaPg(OCUPAM)}::text[])
+        select count(*)::int as quantas, count(*) filter (where u.tipo = 'boleto')::int as boletos,
+               coalesce(sum((u.dados ->> 'centavos')::bigint) filter (where u.tipo = 'boleto'), 0)::float8 as centavos,
+               exists (select 1 from mister_autorizacao a where a.tenant_id = ${c.tenantId}::uuid and a.tipo = 'boleto') as assinou
+          from mister_autorizacao_uso u
+         where u.tenant_id = ${c.tenantId}::uuid and u.dia >= ${`${hoje.slice(0, 7)}-01`}::date and u.situacao = any(${listaPg(OCUPAM)}::text[]) and u.tipo = any(${listaPg(tipos)}::text[])
            and u.unidade_id = any(${listaPg(c.lojas.map((x) => x.id))}::uuid[])`),
     );
-    return Number(l?.quantas ?? 0);
+    return { quantas: Number(l?.quantas ?? 0), boleto: l?.assinou ? { nome: CATALOGO.boleto.nome, vezes: Number(l.boletos), centavos: Number(l.centavos) } : null };
   }
 }
 

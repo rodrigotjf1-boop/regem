@@ -62,6 +62,25 @@ const semAcento = (s: unknown) =>
     .toLowerCase();
 const LIMITE_DA_LISTA = 200;
 
+/** O boleto em que o código de barras e o fornecedor já conferiram: falta saber se ele entra sem perguntar. */
+export interface BoletoConferido {
+  tenantId: string;
+  colaboradorId: string;
+  unidadeId: string | null;
+  documentoId: string;
+  centavos: number;
+  beneficiario: string | null;
+  vencimento: string | null;
+  encaminhada: boolean;
+}
+/** `usoId` nulo: entrou como antes, sem frase (os 30 dias de quem já usava). `dito`: por que ele pergunta. */
+export type PelaFrase = { entra: true; usoId: string | null } | { entra: false; dito: string | null };
+export interface FraseDoBoleto {
+  ligada(): boolean;
+  podeEntrar(b: BoletoConferido): Promise<PelaFrase>;
+  terminou(tenantId: string, usoId: string, comoFoi: 'entrou' | 'nao_entrou' | 'quem_recebe_mudou', vencimento: string | null): Promise<void>;
+}
+
 /** Um documento na parte "Documentos" (Mister na loja). A situação "pago" e "cancelado" vem da conta a pagar ligada. */
 export interface DocumentoNaTela {
   id: string;
@@ -182,6 +201,12 @@ export class MisterDocumentosService implements OnModuleInit {
   private pelaConversa: ContasDoMister | null = null;
   registrarContas(f: ContasDoMister): void {
     this.pelaConversa = f;
+  }
+
+  // A frase que o presidente assinou (`mister/autorizacoes/boleto.service.ts`): é ela que diz se o boleto que conferiu entra sem perguntar.
+  private frase: FraseDoBoleto | null = null;
+  registrarFrase(f: FraseDoBoleto): void {
+    this.frase = f;
   }
 
   // A guia de imposto (fase O3) é da agenda: devolve se ela respondeu. O que ela não reconhece segue como conta a pagar.
@@ -357,13 +382,28 @@ export class MisterDocumentosService implements OnModuleInit {
     const mais = this.conferidas
       ? { ...pixLidoParaGuardar(leitura.pix), ...(midia.encaminhada ? { encaminhada: true } : {}), ...(leitura.avisoDeCorte ? { avisoDeCorte: leitura.avisoDeCorte } : {}) }
       : undefined;
+    // Com as autorizações ligadas, tudo conferir não basta: quem diz que entra sem perguntar é a frase assinada. Guardado como pergunta antes.
+    const frase = decisao.acao === 'lancar' && pessoa.nivel !== 'gerente' && this.frase?.ligada() ? this.frase : null;
+    const sozinho = frase ? 'sem_autorizacao' : 'sozinho';
+    const pelaFrase = (documentoId: string, d: DadosDoLancamento): Promise<PelaFrase> =>
+      frase!.podeEntrar({
+        tenantId: quem.tenantId, colaboradorId: quem.colaboradorId, unidadeId: quem.unidadeId, documentoId, centavos: d.valorCentavos ?? 0, beneficiario: d.beneficiario, vencimento: d.vencimento,
+        encaminhada: midia.encaminhada === true,
+      });
     // Com ela ligada, a foto não lança nem pergunta "Lanço?": a conta entra (se tudo confere), espera na tela ou fica segurada.
     if (this.conferidas && (decisao.acao === 'confirmar' || decisao.acao === 'lancar')) {
       const id = await this.registrar(quem, wamid, {
-        tipo: decisao.dados.tipo, situacao: 'confirmar', motivo: decisao.acao === 'lancar' ? 'sozinho' : decisao.porque, dados: decisao.dados, fornecedorId: fornecedor, fotoRef, mais,
+        tipo: decisao.dados.tipo, situacao: 'confirmar', motivo: decisao.acao === 'lancar' ? sozinho : decisao.porque, dados: decisao.dados, fornecedorId: fornecedor, fotoRef, mais,
       });
-      if (id) await this.falar(quem.telefone, (await this.conferirEResponder(pessoa, id)).resposta);
-      else await this.descartarFoto(fotoRef);
+      if (!id) {
+        await this.descartarFoto(fotoRef);
+        return true;
+      }
+      const f = frase ? await pelaFrase(id, decisao.dados) : null;
+      const { resposta, como } = await this.conferirEResponder(pessoa, id);
+      if (f?.entra && f.usoId)
+        await frase!.terminou(quem.tenantId, f.usoId, como === 'lancada' ? 'entrou' : como === 'segurada' ? 'quem_recebe_mudou' : 'nao_entrou', decisao.dados.vencimento);
+      await this.falar(quem.telefone, f && !f.entra && f.dito && como === 'conferir' ? { ...resposta, texto: `${resposta.texto}\n\n${f.dito}` } : resposta);
       return true;
     }
 
@@ -404,9 +444,18 @@ export class MisterDocumentosService implements OnModuleInit {
         return true;
       }
       case 'lancar': {
-        const id = await this.registrar(quem, wamid, { tipo: decisao.dados.tipo, situacao: 'confirmar', motivo: 'sozinho', dados: decisao.dados, fornecedorId: fornecedor, fotoRef });
+        const id = await this.registrar(quem, wamid, { tipo: decisao.dados.tipo, situacao: 'confirmar', motivo: sozinho, dados: decisao.dados, fornecedorId: fornecedor, fotoRef });
         if (!id) return this.descartarFoto(fotoRef).then(() => true);
+        const f = frase ? await pelaFrase(id, decisao.dados) : null;
+        if (f && !f.entra) {
+          await this.falar(quem.telefone, {
+            texto: FRASES_DO_DOCUMENTO.confirmar(decisao.dados, 'modo', f.dito),
+            botoes: [botao('lancar', id, 'Lançar'), botao('outra', id, 'Mandar outra foto')],
+          });
+          return true;
+        }
         const titulo = await this.lancar(id, quem.tenantId, quem.colaboradorId, quem.unidadeId);
+        if (f?.entra && f.usoId) await frase!.terminou(quem.tenantId, f.usoId, titulo && titulo !== JA_LANCADO ? 'entrou' : 'nao_entrou', decisao.dados.vencimento);
         if (titulo === JA_LANCADO) {
           await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.jaNasContas });
           return true;

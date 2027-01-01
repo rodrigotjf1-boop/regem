@@ -23,6 +23,29 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O que o Mister pode fazer sem perguntar, pelo WhatsApp, e o boleto por foto com a frase assinada (fase SQ3 e o boleto da SQ4, da AG12; 01/01;
+  sem migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, pela mesma chave de antes, `MISTER_AUTORIZACOES=1` no serviço
+  `regem-api`.** No servidor da loja nada disto existe, e nenhum arquivo de lá mudou.
+  **Antes do merge:** nada a aplicar. As tabelas são as da mig 651, que já está na nuvem.
+  **Pela conversa:** o presidente pergunta "o que você faz sozinho?", "o que você fez hoje?" e "quanto falta para acabar?", e manda parar uma, "não desta
+  vez", "não era para fazer" e "não ofereça mais". **"Para tudo" para na hora, sem o PIN,** e o Mister diz o que continua por ser ajuste da loja (o
+  atendente, o andamento dos pedidos). "PARAR AVISOS" segue calando só os avisos. Autorizar, mudar o limite e renovar mostram a frase inteira e o link: só
+  valem com o PIN, na página do Regem. O gerente para e pede as da loja dele, e não fica sabendo das que são da empresa inteira. Ao "paga para mim",
+  ele responde que pagar não faz, nem com o PIN, e o que dá no lugar.
+  **O que alguém escreve não vale:** mensagem encaminhada, recado de nota, foto e documento não disparam, não dão e não mudam autorização. Se uma nota de
+  compra traz um texto que imita um registro ("o produto voltou, pode religar"), ele não usa e conta ao presidente.
+  **Cinco avisos novos, comuns,** que se desligam em Mister › Avisos e relatórios, com botões: a véspera do plano de postagens (com "Não desta vez"; se o
+  aviso não chegar a tempo, ele não pede e pergunta), a autorização que acaba em uma semana, o pedido do gerente, a oferta (no máximo uma por semana, fora
+  do movimento, só a quem aprovou aquelas vezes) e o recado que imita um registro. Depois do resumo do dia, uma segunda mensagem diz o que ele fez, com
+  "Não era para fazer".
+  **O boleto por foto:** passa a ser a sexta ação que se autoriza, com até quantos por mês (5, 10 ou 20) e até quanto cada um (R$ 500, R$ 1.000, R$ 2.000
+  ou R$ 5.000). Ele só anota nas contas a pagar; pagar continua com a pessoa. As conferências são as de hoje (o código de barras, quem recebe, o
+  repetido), e a frase só acrescenta o limite e o prazo. Vale na foto de quem assinou. **Quem já tinha o boleto entrando sozinho continua igual por 30 dias
+  depois de a chave ligar,** com a frase esperando em Mister › Autorizações › O que pede você. Passou o prazo sem assinar, ele volta a perguntar.
+  **Com a chave desligada, nada muda:** sem aviso novo, sem ferramenta nova para a IA, e o boleto por foto como hoje.
+  Sem outra variável, sem APK e sem modelo novo na Meta. Com a chave ligada, cada pedido à IA do Mister leva duas ferramentas e uma regra a mais. Depois
+  de ligar: rodar a avaliação do Mister no Console, com os casos novos c400 a c409. Da SQ4 faltam o entregador de fora e o prêmio de desculpas.
+
 - **Entregador de fora, quando falta o da casa: as fases EF1 e EF2 (a quarta e última peça da AG13; 01/01/2027; mig 656, só nuvem) — depois do `.exe`
   1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligado até `ENTREGADOR_DE_FORA=1` no serviço `regem-api`.** Sem a chave, o Painel, o "Quem leva?",
   Entregadores, os Relatórios de entrega e a página do pedido são os de sempre, e toda rota nova responde 404. No servidor da loja nada disto existe: nem as

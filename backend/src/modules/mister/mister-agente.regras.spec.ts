@@ -319,6 +319,9 @@ describe('Mister — o que o modelo recebe', () => {
       // Campanhas com teto, fase CV5 (31/12): só vão à IA com `CAMPANHAS_COM_TETO=1`.
       'campanhas_da_loja',
       'campanha_para_mandar',
+      // O que ele faz sem perguntar, fase SQ3 (31/12): só vão à IA com `MISTER_AUTORIZACOES=1`.
+      'ver_autorizacoes',
+      'mexer_na_autorizacao',
       // Vagas em ordem, fase CV5 (31/12): só vai à IA com `VAGAS_EM_ORDEM=1`.
       'vagas_em_ordem',
       // Caixa dos próximos dias, fase CX5 (31/12): só vai à IA com `CAIXA_90_DIAS=1`.
@@ -407,6 +410,9 @@ describe('Mister — o que o modelo recebe', () => {
     // CV5: as campanhas e as vagas são consulta; mostrar a campanha com a frase de mandar vai uma de cada vez.
     for (const n of ['campanhas_da_loja', 'vagas_em_ordem']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
     expect([ehConsulta('campanha_para_mandar'), podeRodarJunto('campanha_para_mandar')]).toEqual([false, false]);
+    // SQ3: as autorizações se leem; parar, dispensar e preparar a frase vão uma de cada vez.
+    expect([ehConsulta('ver_autorizacoes'), podeRodarJunto('ver_autorizacoes')]).toEqual([true, true]);
+    expect([ehConsulta('mexer_na_autorizacao'), podeRodarJunto('mexer_na_autorizacao')]).toEqual([false, false]);
     // ST5: o salão e os treinos se leem; o recado nasce ao ser mostrado, e a aula nasce ao ser escrita.
     for (const n of ['salao_da_loja', 'treinos_da_equipe']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, true, true]);
     for (const n of ['recado_do_salao', 'preparar_aula']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);

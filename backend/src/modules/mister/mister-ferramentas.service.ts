@@ -289,6 +289,8 @@ interface PortaDasCampanhas {
 }
 /** O que o `MisterSalaoService` oferece aqui (ST5): as duas ferramentas do salão e as duas dos treinos. */
 type DaLoja = (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>;
+/** O que o `AutorizacoesConversaService` oferece aqui (AG12, SQ3). */
+interface PortaDasAutorizacoes { ver: DaLoja; mexer: DaLoja }
 interface PortaDoSalao { salao: DaLoja; recado: DaLoja; treinos: DaLoja; aula: DaLoja }
 /** O que o `MisterLeitorConsultaService` oferece aqui (LD3): as duas ferramentas e o papel que espera, para o "TRABALHO EM ANDAMENTO". */
 interface PortaDoLeitor {
@@ -814,6 +816,10 @@ export class MisterFerramentasService {
         return this.campanhasComTeto ? this.campanhasComTeto.consultar(e, en, loja) : Promise.resolve(recusa('As campanhas com teto ainda não estão disponíveis neste servidor.'));
       case 'campanha_para_mandar':
         return this.campanhasComTeto ? this.campanhasComTeto.mostrar(e, en, loja) : Promise.resolve(recusa('As campanhas com teto ainda não estão disponíveis neste servidor.'));
+      case 'ver_autorizacoes':
+        return this.autorizacoes ? this.autorizacoes.ver(e, en, loja) : Promise.resolve(recusa('As autorizações ainda não estão disponíveis neste servidor.'));
+      case 'mexer_na_autorizacao':
+        return this.autorizacoes ? this.autorizacoes.mexer(e, en, loja) : Promise.resolve(recusa('As autorizações ainda não estão disponíveis neste servidor.'));
       case 'vagas_em_ordem':
         return this.vagasEmOrdem ? this.vagasEmOrdem(e, en, loja) : Promise.resolve(recusa('As vagas em ordem ainda não estão disponíveis neste servidor.'));
       case 'salao_da_loja':
@@ -1162,6 +1168,11 @@ export class MisterFerramentasService {
   private campanhasComTeto: PortaDasCampanhas | null = null;
   registrarCampanhas(f: PortaDasCampanhas): void {
     this.campanhasComTeto = f;
+  }
+  // O que ele faz sem perguntar, SQ3: a consulta e o que a pessoa manda fazer com as autorizações, pelo `AutorizacoesConversaService`. Nenhuma das duas usa uma.
+  private autorizacoes: PortaDasAutorizacoes | null = null;
+  registrarAutorizacoes(f: PortaDasAutorizacoes): void {
+    this.autorizacoes = f;
   }
   // Vagas em ordem, CV5: `vagas_em_ordem`, pelo `MisterVagasService`.
   private vagasEmOrdem: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;

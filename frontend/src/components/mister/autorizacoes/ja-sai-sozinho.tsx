@@ -74,7 +74,7 @@ function Resumo({ t }: { t: TelaDoSozinho }) {
         <Dica>Os três primeiros são ajustes da loja. Cada um tem o seu limite.</Dica>
         {t.soma.semContar.length > 0 && <Dica>Ficou fora da soma: {t.soma.semContar.join(', ')}.</Dica>}
       </Bloco>
-      {dinheiro.length > 0 && (
+      {(dinheiro.length > 0 || t.boleto) && (
         <Bloco titulo="O que mexe com dinheiro">
           <Linhas>
             {dinheiro.map((x) => (
@@ -91,6 +91,21 @@ function Resumo({ t }: { t: TelaDoSozinho }) {
                 {x.cheio ? <Selo tom="critico">No limite</Selo> : x.hoje !== null && x.de ? <Selo>{`${x.hoje} de ${x.de} hoje`}</Selo> : null}
               </li>
             ))}
+            {t.boleto && (
+              <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 text-sm first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1 basis-56">
+                  <b className="block break-words">{t.boleto.nome}</b>
+                  {vezesDitas(t.boleto.vezes)}
+                  {t.boleto.vezes > 0 && (
+                    <>
+                      , <Valor>{emReais(t.boleto.centavos)}</Valor>
+                    </>
+                  )}
+                  . Nada é pago
+                </div>
+                <Selo tom="ok">Com autorização</Selo>
+              </li>
+            )}
           </Linhas>
         </Bloco>
       )}

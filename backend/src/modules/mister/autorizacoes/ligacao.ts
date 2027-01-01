@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { documentosNaInstalacao } from '../../../common/documento-por-foto';
 import { lojasNosAplicativosLigado } from '../../../common/lojas-nos-aplicativos';
 import { CLIENTE_DA_TV } from '../../integracao-api/catalogo-integracao';
 import { pedidoDePlanoLigado } from '../mister-pedido-plano';
@@ -13,7 +14,15 @@ import { linhas, listaPg, type Executor, type Loja } from './comum';
 export const DIAS_SEM_O_COMPUTADOR = 7;
 
 /** A parte do Regem que faz isto está no ar? Desligada pela distribuição, a autorização só espera: não é a ligação que caiu. */
-export const tipoNoAr = (tipo: Tipo): boolean => (tipo === 'plano' ? pedidoDePlanoLigado() : tipo !== 'religar' || lojasNosAplicativosLigado());
+export const tipoNoAr = (tipo: Tipo): boolean =>
+  tipo === 'plano' ? pedidoDePlanoLigado() : tipo === 'religar' ? lojasNosAplicativosLigado() : tipo !== 'boleto' || documentosNaInstalacao();
+
+/** Falta a ligação para começar: o que a pessoa precisa ter antes. (`cai` é o que se diz de quem já tinha e perdeu.) */
+export const PRECISA: Readonly<Record<Tipo, string>> = {
+  religar: 'Precisa de um aplicativo de entrega, do totem ou da TV ligados ao Regem.', plano: 'Precisa do Liame ligado, com o pedido de plano liberado.', impressao: 'Precisa do servidor da loja ligado.',
+  teste: 'Precisa de uma impressora no cadastro.', nota: 'Precisa do cupom fiscal ligado, com o certificado valendo.',
+  boleto: 'Precisa do boleto por foto ligado, sem perguntar toda vez, em Mister › Avisos e relatórios.',
+};
 
 /** As lojas em que aquilo de que o tipo depende está ligado agora. */
 export async function lojasLigadas(tipo: Tipo, ex: Executor, tenantId: string, lojas: readonly Loja[]): Promise<Loja[]> {
@@ -46,4 +55,6 @@ const LIGADA: Readonly<Record<Exclude<Tipo, 'plano'>, SQL>> = {
   nota: sql`
     coalesce((select c.ativo from fiscal_config c where ${daLoja('c')} order by c.unidade_id is null limit 1), false)
     and coalesce((select k.cert_valido_ate > now() from fiscal_credencial k where ${daLoja('k')} order by k.unidade_id is null limit 1), false)`,
+  // O ajuste da empresa: "perguntar sempre" vence a frase. Sem a linha, vale o de fábrica.
+  boleto: sql`coalesce((select c.documentos_ligado and c.documentos_modo = 'sozinho' from mister_conversa_config c where c.tenant_id = u.tenant_id), true)`,
 };

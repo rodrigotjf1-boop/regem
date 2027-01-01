@@ -392,6 +392,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       }
       await this.contouOsResolvidos(escopo, resolvidos.ids);
       await this.concluir(vez.id, 'enviado', null, { texto: textoFinal, trilha });
+      await this.logoDepois(escopo, pessoa.telefone, tipo, devido.referencia);
       return true;
     } catch (e: any) {
       this.logger.error(`o relatório ${tipo} de ${devido.referencia} (empresa ${tenantId}) não foi feito — ${e?.message ?? e}`, e?.stack);
@@ -569,6 +570,7 @@ export class MisterRelatoriosService implements OnModuleInit {
            set situacao = ${saiu ? 'enviado' : 'nao_enviado'}, motivo = ${saiu ? null : 'envio'}, texto = ${textoFinal},
                trilha = ${JSON.stringify(trilha)}::jsonb, concluido_em = clock_timestamp()
          where id = ${vez.id}::uuid and motivo = ${FAZENDO_NO_TOQUE}`);
+      if (saiu) await this.logoDepois(escopo, quem.telefone, tipo, devido.referencia);
       return true;
     } catch (e: any) {
       this.logger.error(`o resumo ${vez.id} não foi feito no toque — ${e?.message ?? e}`, e?.stack);
@@ -688,6 +690,15 @@ export class MisterRelatoriosService implements OnModuleInit {
     }
     await this.numero.enviar(telefone, { texto });
     await this.numero.enviar(telefone, { texto: 'Quer que eu confira o estoque para amanhã?', botoes });
+  }
+
+  /** AG12, fase SQ3: o que vai numa mensagem só, com os botões, logo depois do resumo do dia. Quem escreve é o `AutorizacoesToquesService`. */
+  private depoisDoResumo: ((e: EscopoDoMister, telefone: string, dia: string) => Promise<void>) | null = null;
+  registrarDepoisDoResumo(f: (e: EscopoDoMister, telefone: string, dia: string) => Promise<void>): void {
+    this.depoisDoResumo = f;
+  }
+  private async logoDepois(escopo: EscopoDoMister, telefone: string, tipo: TipoDeRelatorio, referencia: string): Promise<void> {
+    if (tipo === 'resumo_dia') await this.depoisDoResumo?.(escopo, telefone, referencia).catch((e: any) => this.logger.warn(`o que vai depois do resumo não saiu — ${e?.code ?? e?.name ?? 'erro'}`));
   }
 
   /** AG12: o resumo do dia conta o que saiu sem perguntar, pela autorização assinada. A leitura que falha não segura o resumo: a tela conta. */

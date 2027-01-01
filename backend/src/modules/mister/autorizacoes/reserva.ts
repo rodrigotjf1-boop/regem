@@ -131,6 +131,7 @@ function parametrosDe(tipo: Tipo, f: Fato): Record<string, unknown> {
     case 'teste':
       return { servidorId: d.servidorId, impressoraId: d.impressoraId, incidenteId: d.incidenteId };
     case 'plano':
+    case 'boleto':
       return {};
   }
 }

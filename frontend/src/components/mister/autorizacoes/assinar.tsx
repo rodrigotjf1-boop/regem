@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { handleApiError } from '@/lib/api';
 import { apiAutorizacoes } from '@/lib/api-autorizacoes';
 import { DIAS_QUE_VALE, consultaDaFrase, fraseQueMudou, tituloDeAssinar, type Escolha, type FraseParaAssinar } from '@/lib/autorizacoes';
+import { emReais } from '@/lib/conciliacao';
 import { uuid } from '@/lib/uuid';
 import { Falhou } from '@/components/financeiro/contas/leitura';
 import { Faixa } from '@/components/financeiro/contas/pecas';
@@ -49,7 +50,7 @@ export function useFrase(e: Escolha) {
 export type OQueAssinar = {
   escolha: Escolha;
   /** Só em "Mudar o limite". */
-  limites?: { opcoes: readonly number[]; por: string };
+  limites?: { opcoes: readonly number[]; por: string; valores: readonly number[] };
   /** A que está valendo acaba quando: "no sábado, 22/05". */
   acabaA?: string;
 };
@@ -104,6 +105,9 @@ export function Assinar({ q, aoFeito, aoReler, aoFechar, voltarPara }: {
               opcoes={opcoes.map((n) => ({ v: n, rotulo: `Até ${n}` }))}
               aoMudar={(limite) => setEscolha({ ...escolha, limite })}
             />
+          )}
+          {escolha.valor !== undefined && (
+            <Escolher id={`${id}-valor`} rotulo="Até quanto cada um" valor={escolha.valor} opcoes={q.limites!.valores.map((v) => ({ v, rotulo: emReais(v) }))} aoMudar={(valor) => setEscolha({ ...escolha, valor })} />
           )}
           <Escolher id={`${id}-dias`} rotulo="Por quantos dias vale" valor={escolha.dias} opcoes={DIAS_QUE_VALE.map((n) => ({ v: n, rotulo: `${n} dias` }))} aoMudar={(dias) => setEscolha({ ...escolha, dias })} />
         </>

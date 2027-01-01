@@ -13,13 +13,15 @@ import {
   conflito, exigirLigado, hojeNa, lerCorpo, lerTexto, lerVersao, linhas, listaPg, lojasDaEmpresa, naAuditoria, naoAchei, naoEncontrada, naVezDasAutorizacoes, proibido, recusa, semOsDados, UUID,
   type Executor, type Loja, type Quem,
 } from './comum';
-import { caiPelosUsos, DEU_LUGAR, estaViva, lojasSemEla, previaDoLimite, type PreviaDoLimite } from './contas';
+import { comoAntes, valoresDosBoletos } from './boleto';
+import { caiPelosUsos, DEU_LUGAR, estaViva, lojasSemEla, PORQUES, previaDoBoleto, previaDoLimite, type PreviaDoLimite } from './contas';
 import { encerrar } from './encerrar';
 import { planosPorPedir } from './fatos';
 import { porDiaNoHistorico } from './historico';
 import { lerAutorizacoes, lerUsos, lojasDela, type Autorizacao } from './leitura';
-import { lojasLigadas } from './ligacao';
+import { lojasLigadas, PRECISA } from './ligacao';
 import { AutorizacoesPinService } from './pin.service';
+import { lerAssinaturaConfirmada } from './proposta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -34,7 +36,6 @@ import { AutorizacoesPinService } from './pin.service';
 
 export const ACOES_DA_ASSINATURA = ['nova', 'mudar', 'renovar', 'voltar'] as const;
 export type AcaoDaAssinatura = (typeof ACOES_DA_ASSINATURA)[number];
-export const PORQUES = ['estoque_errado', 'nao_queria', 'outro'] as const;
 
 /** O que a pessoa escolheu, já conferido campo a campo. */
 interface Pedido {
@@ -44,6 +45,8 @@ interface Pedido {
   autorizacaoId: string | null;
   versao: number | null;
   limite: number | null;
+  /** Até quanto cada um, em centavos. Só no boleto. */
+  valor: number | null;
   dias: number | null;
 }
 /** A frase pronta para assinar. */
@@ -51,6 +54,7 @@ interface Montada {
   tipo: Tipo;
   lojas: Loja[];
   limite: number;
+  valor: number | null;
   dias: Dias;
   de: string;
   ate: string;
@@ -65,6 +69,7 @@ export interface FraseParaAssinar {
   nome: string;
   lojas: { id: string; nome: string }[];
   limite: number;
+  valor: number | null;
   dias: number;
   ate: string;
   frase: string;
@@ -124,11 +129,16 @@ export class AutorizacoesService {
     const e = await this.presidente(u);
     const pedido = lerPedido(daConsulta(q));
     const m = await this.montar(this.db, e, pedido, agora);
-    const [porDia, pin] = await Promise.all([porDiaNoHistorico(m.tipo, this.db, e.tenantId, m.lojas, agora), this.pin.pagina(u)]);
+    const [previa, pin] = await Promise.all([this.previaDe(e.tenantId, m, agora), this.pin.pagina(u)]);
     return {
-      acao: pedido.acao, tipo: m.tipo, nome: CATALOGO[m.tipo].nome, lojas: m.lojas.map(({ id, nome }) => ({ id, nome })), limite: m.limite, dias: m.dias, ate: m.ate, frase: m.frase,
-      fica: m.fica, marca: m.marca, acaba: quandoAcabaDito(m.ate, m.de), previa: previaDoLimite(m.tipo, porDia, m.limite), pin,
+      acao: pedido.acao, tipo: m.tipo, nome: CATALOGO[m.tipo].nome, lojas: m.lojas.map(({ id, nome }) => ({ id, nome })), limite: m.limite, valor: m.valor, dias: m.dias, ate: m.ate, frase: m.frase,
+      fica: m.fica, marca: m.marca, acaba: quandoAcabaDito(m.ate, m.de), previa, pin,
     };
+  }
+  /** O que aconteceria com esse limite, pelo que aconteceu nos últimos 30 dias. */
+  private async previaDe(tenantId: string, m: Montada, agora: Date): Promise<PreviaDoLimite> {
+    if (m.valor !== null) return previaDoBoleto(await valoresDosBoletos(this.db, tenantId, m.lojas, agora), m.limite, m.valor);
+    return previaDoLimite(m.tipo, await porDiaNoHistorico(m.tipo, this.db, tenantId, m.lojas, agora), m.limite);
   }
 
   /** Monta a frase com o que vale agora, e recusa o que não dá para assinar. É a mesma conta da tela, da conferência antes do PIN e da gravação. */
@@ -143,7 +153,9 @@ export class AutorizacoesService {
 
     const limite = p.limite ?? antiga!.limite;
     const dias = p.dias ?? antiga!.dias;
+    const valor = t.valores ? (p.valor ?? antiga?.valorCentavos ?? null) : null;
     if (!t.limites.includes(limite)) throw recusa('Escolha um dos limites da tela.', 'LIMITE_INVALIDO');
+    if (t.valores ? !t.valores.includes(valor ?? 0) : p.valor !== null) throw recusa('Escolha até quanto cada um.', 'VALOR_INVALIDO');
     if (!ehDias(dias)) throw recusa('Uma autorização vale por 30, 60 ou 90 dias.', 'DIAS_INVALIDOS');
 
     const vivas = (await lerAutorizacoes(ex, e.tenantId, todas, agora, { tipo, semFim: true })).filter((a) => estaViva(a.situacao) && a.id !== antiga?.id);
@@ -152,11 +164,11 @@ export class AutorizacoesService {
     if (jaVale.length) throw conflito(`"${t.nome}" já vale ${ondeVale(jaVale)}.`, 'JA_VALE');
     const ligadas = await lojasLigadas(tipo, ex, e.tenantId, lojas);
     // A que já valia segue enquanto uma das lojas tiver a ligação; a nova só se dá onde ela existe.
-    if (antiga ? !ligadas.length : ligadas.length < lojas.length) throw conflito(`Não dá para autorizar isto agora. ${t.cai}`, 'SEM_LIGACAO');
+    if (antiga ? !ligadas.length : ligadas.length < lojas.length) throw conflito(`Não dá para autorizar isto agora. ${tipo === 'boleto' ? PRECISA.boleto : t.cai}`, 'SEM_LIGACAO');
 
     const de = hojeNa(lojas[0], agora);
     const ate = somarDias(de, dias);
-    const a = { tipo, lojas, limite, dias, de, ate };
+    const a = { tipo, lojas, limite, valor, dias, de, ate };
     return { ...a, frase: frase(a), fica: t.fica, marca: marcaDaFrase(e.tenantId, a), antiga };
   }
 
@@ -168,7 +180,7 @@ export class AutorizacoesService {
    */
   async assinar(u: Quem, dto: unknown, agora = new Date()): Promise<Assinada> {
     const e = await this.presidente(u);
-    const c = lerCorpo(dto, ['id', 'acao', 'tipo', 'lojas', 'autorizacaoId', 'versao', 'limite', 'dias', 'marca', 'pin']);
+    const c = lerCorpo(dto, ['id', 'acao', 'tipo', 'lojas', 'autorizacaoId', 'versao', 'limite', 'valor', 'dias', 'marca', 'pin']);
     if (typeof c.id !== 'string' || !UUID.test(c.id)) throw recusa('Abra de novo e tente outra vez.', 'FALTA_A_CHAVE');
     if (typeof c.marca !== 'string' || !/^[0-9a-f]{64}$/.test(c.marca)) throw recusa('Leia a frase antes de assinar.', 'FALTA_A_FRASE');
     const { id, marca } = c as { id: string; marca: string };
@@ -177,7 +189,26 @@ export class AutorizacoesService {
     if (ja) return ja;
     await this.conferirFrase(e, pedido, marca, agora);
     await this.pin.conferir(u, c.pin, pedido.acao);
+    return this.gravar(u, e, { id, pedido, marca }, agora);
+  }
 
+  /**
+   * A frase que a pessoa pediu pela conversa, leu na página do Regem e assinou com o PIN ali. Daqui só se sabe qual é a proposta: o que se grava
+   * sai dela, autorizada por esta pessoa e em execução agora.
+   */
+  async assinarPelaPagina(u: Quem, propostaId: string, agora = new Date()): Promise<Assinada> {
+    const e = await this.presidente(u);
+    const c = await lerAssinaturaConfirmada(this.db, e.tenantId, u.colaboradorId, propostaId);
+    if (!c) throw recusa('A autorização se assina com o seu PIN de aprovação.', 'FALTA_PIN');
+    const tentativa = { id: c.tentativa, pedido: lerPedido(c.pedido), marca: c.marca };
+    const ja = await this.jaAssinada(this.db, e.tenantId, tentativa.id, tentativa.marca);
+    if (ja) return ja;
+    await this.conferirFrase(e, tentativa.pedido, tentativa.marca, agora);
+    return this.gravar(u, e, tentativa, agora);
+  }
+
+  /** Chamar só depois do PIN. Na vez da empresa: a frase é montada de novo, e tem de ser a que a pessoa leu. */
+  private async gravar(u: Quem, e: EscopoDoMister, { id, pedido, marca }: { id: string; pedido: Pedido; marca: string }, agora: Date): Promise<Assinada> {
     const r = await naVezDasAutorizacoes(this.db, e.tenantId, async (tx) => {
       const repetida = await this.jaAssinada(tx, e.tenantId, id, marca);
       if (repetida) return { assinada: repetida, m: null, fechou: false };
@@ -186,23 +217,23 @@ export class AutorizacoesService {
       const fechou = m.antiga ? await encerrar(tx, m.antiga.id, pedido.acao === 'mudar' ? 'mudou' : 'renovou', { por: u.colaboradorId }) : false;
       const [nova] = linhas(
         await tx.execute(sql`
-          insert into mister_autorizacao (id, tenant_id, raiz_id, tipo, lojas, limite, por, dias, de, ate, frase, fica, marca, porta, assinada_por)
-          values (${id}::uuid, ${e.tenantId}::uuid, ${m.antiga?.raizId ?? id}::uuid, ${m.tipo}, ${listaPg(m.lojas.map((l) => l.id))}::uuid[], ${m.limite}, ${CATALOGO[m.tipo].por}, ${m.dias},
+          insert into mister_autorizacao (id, tenant_id, raiz_id, tipo, lojas, limite, por, valor_centavos, dias, de, ate, frase, fica, marca, porta, assinada_por)
+          values (${id}::uuid, ${e.tenantId}::uuid, ${m.antiga?.raizId ?? id}::uuid, ${m.tipo}, ${listaPg(m.lojas.map((l) => l.id))}::uuid[], ${m.limite}, ${CATALOGO[m.tipo].por}, ${m.valor}, ${m.dias},
                   ${m.de}::date, ${m.ate}::date, ${m.frase}, ${m.fica}, ${m.marca}, ${CATALOGO[m.tipo].versao}, ${u.colaboradorId}::uuid)
           on conflict (id) do nothing returning id::text as id`),
       );
       if (!nova) throw TENTATIVA_DIFERENTE();
-      // O que o gerente pediu, e o que o Mister ofereceu, para estas lojas: respondido.
+      // O que o gerente pediu, e o que o Mister ofereceu, para estas lojas (ou para a empresa inteira): respondido.
       await tx.execute(sql`
         update mister_autorizacao_oferta set situacao = 'assinada', respondida_em = clock_timestamp(), respondida_por = ${u.colaboradorId}::uuid, updated_at = clock_timestamp()
-         where tenant_id = ${e.tenantId}::uuid and tipo = ${m.tipo} and situacao = 'aberta' and unidade_id = any(${listaPg(m.lojas.map((l) => l.id))}::uuid[])`);
+         where tenant_id = ${e.tenantId}::uuid and tipo = ${m.tipo} and situacao = 'aberta' and (unidade_id is null or unidade_id = any(${listaPg(m.lojas.map((l) => l.id))}::uuid[]))`);
       return { assinada: feita(id, m.ate), m, fechou };
     });
     if ('mudou' in r) throw fraseMudou(r.mudou!);
     if (r.m)
       await this.auditoria.registrar(
         naAuditoria(u, 'mister_autorizacao_assinada', {
-          como: pedido.acao, autorizacao: r.m.tipo, limite: r.m.limite, dias: r.m.dias, ate: r.m.ate, frase: r.m.frase, lojas: r.m.lojas.map((l) => l.id),
+          como: pedido.acao, autorizacao: r.m.tipo, limite: r.m.limite, ...(r.m.valor !== null ? { valor: r.m.valor / 100 } : {}), dias: r.m.dias, ate: r.m.ate, frase: r.m.frase, lojas: r.m.lojas.map((l) => l.id),
           ...(r.m.antiga ? { antes: r.m.antiga.id, limiteAntes: r.m.antiga.limite, fechouADeAntes: r.fechou } : {}),
         }, id, r.m.lojas.length === 1 ? r.m.lojas[0].id : null),
       );
@@ -278,12 +309,7 @@ export class AutorizacoesService {
     if (typeof usoId !== 'string' || !UUID.test(usoId)) throw naoEncontrada();
 
     const r = await naVezDasAutorizacoes(this.db, e.tenantId, async (tx) => {
-      const [uso] = linhas(
-        await tx.execute(sql`
-          select u.id::text as id, u.autorizacao_id::text as "autorizacaoId", u.raiz_id::text as "raizId", u.unidade_id::text as "unidadeId", u.tipo, u.o_que as "oQue", u.dados, u.situacao, u.nao_era as "naoEra"
-            from mister_autorizacao_uso u where u.id = ${usoId}::uuid and u.tenant_id = ${e.tenantId}::uuid for update`),
-      );
-      if (!uso || !ehTipo(uso.tipo) || !e.lojas.some((l) => l.id === uso.unidadeId) || (CATALOGO[uso.tipo as Tipo].soPresidente && e.nivel !== 'presidente')) throw naoEncontrada();
+      const uso = await usoAVista(tx, e, usoId, true);
       if (!['feito', 'sem_resposta'].includes(uso.situacao)) throw conflito('Isto não chegou a ser feito.', 'NAO_FOI_FEITO');
       if (uso.naoEra) return { uso, novo: false, caiu: false };
       await tx.execute(sql`
@@ -301,9 +327,15 @@ export class AutorizacoesService {
       'Guardado.',
       ...(pausou.length ? ['O produto está pausado de novo.'] : []),
       ...(naoPausou.length ? ['Não consegui pausar em todos os aplicativos. Confira em Delivery › Gestão do catálogo.'] : []),
+      ...(uso.tipo === 'boleto' ? ['A conta continua na lista: para tirar, use "Desfazer" na conversa do boleto.'] : []),
       ...(r.caiu ? ['Era o segundo em 30 dias: esta autorização parou, e só volta com o PIN.'] : []),
     ];
     return { parou: r.caiu, pausou, naoPausou, texto: partes.join(' ') };
+  }
+
+  /** O que ele fez, à vista desta pessoa. Só lê. */
+  async oUso(u: Quem, usoId: string): Promise<UsoAVista> {
+    return usoAVista(this.db, await this.escopo(u), usoId);
   }
 
   /** Pelo mesmo serviço da Gestão do catálogo, um aplicativo por vez. */
@@ -322,8 +354,11 @@ export class AutorizacoesService {
     return { pausou, naoPausou };
   }
 
-  /** A próxima vez que ele avisou antes: desta, a pessoa dispensa. A autorização continua valendo para a seguinte. */
-  async naoDestaVez(u: Quem, id: string, dto: unknown, agora = new Date()): Promise<{ texto: string }> {
+  /**
+   * A próxima vez que ele avisou antes: desta, a pessoa dispensa. A autorização continua valendo para a seguinte. `so`: o fato que a mensagem
+   * mostrou, e mais nenhum; na tela, a próxima vez é a da autorização inteira.
+   */
+  async naoDestaVez(u: Quem, id: string, dto: unknown, agora = new Date(), so: string | null = null): Promise<{ texto: string }> {
     const e = await this.presidente(u);
     lerCorpo(dto, []);
     const r = await naVezDasAutorizacoes(this.db, e.tenantId, async (tx) => {
@@ -333,8 +368,15 @@ export class AutorizacoesService {
       const lojas = lojasDela(a);
       const hoje = hojeNa(lojas[0], agora);
       const dispensados: string[] = [];
-      let havia = false;
-      for (const f of await planosPorPedir(tx, e.tenantId, lojas, agora)) {
+      const jaFoi = () => conflito('Ele já pediu o plano. Dá para jogar fora o rascunho no Liame.', 'JA_FOI');
+      const comoFicou = async (fato: string): Promise<string | null> =>
+        linhas(await tx.execute(sql`select situacao from mister_autorizacao_uso where tenant_id = ${e.tenantId}::uuid and tipo = ${a.tipo} and fato = ${fato}`))[0]?.situacao ?? null;
+      const planos = (await planosPorPedir(tx, e.tenantId, lojas, agora)).filter((x) => !so || x.chave === so);
+      // O plano que a mensagem mostrou saiu da lista: ou ele já pediu, ou a pessoa já tinha dispensado.
+      const antes = so && !planos.length ? await comoFicou(so) : null;
+      if (antes && antes !== 'nao_desta_vez') throw jaFoi();
+      let havia = !!antes;
+      for (const f of planos) {
         const [novo] = linhas(
           await tx.execute(sql`
             insert into mister_autorizacao_uso (tenant_id, autorizacao_id, raiz_id, tipo, unidade_id, fato, fato_em, dia, o_que, dados, situacao, fechado_em)
@@ -344,10 +386,7 @@ export class AutorizacoesService {
         );
         havia = true;
         if (novo) dispensados.push(novo.loja);
-        else {
-          const [ja] = linhas(await tx.execute(sql`select situacao from mister_autorizacao_uso where tenant_id = ${e.tenantId}::uuid and tipo = ${a.tipo} and fato = ${f.chave}`));
-          if (ja?.situacao !== 'nao_desta_vez') throw conflito('Ele já pediu o plano. Dá para jogar fora o rascunho no Liame.', 'JA_FOI');
-        }
+        else if ((await comoFicou(f.chave)) !== 'nao_desta_vez') throw jaFoi();
       }
       if (!havia) throw conflito('Não há um próximo plano para pedir agora.', 'SEM_PROXIMA');
       return { a, dispensados };
@@ -390,27 +429,32 @@ export class AutorizacoesService {
     if (c.de !== 'mister' && c.de !== 'gerente') throw recusa('Pedido inválido.', 'PEDIDO_INVALIDO');
     if (c.quando !== 'depois' && c.quando !== 'nunca') throw recusa('Diga quando ele pode oferecer de novo.', 'FALTA_QUANDO');
     const { tipo, de } = c;
-    const loja = e.lojas.find((l) => l.id === c.loja);
-    if (!loja) throw recusa('Loja desconhecida.', 'LOJA_DESCONHECIDA');
-    const nunca = await naVezDasAutorizacoes(this.db, e.tenantId, async (tx) => {
+    // A frase do boleto é uma só para a empresa: a oferta dela não tem loja.
+    const daEmpresa = tipo === 'boleto' && de === 'mister';
+    if (daEmpresa && c.loja !== undefined) throw recusa('Pedido inválido.', 'PEDIDO_INVALIDO');
+    const loja = daEmpresa ? null : e.lojas.find((l) => l.id === c.loja);
+    if (loja === undefined) throw recusa('Loja desconhecida.', 'LOJA_DESCONHECIDA');
+    const { nunca, antes } = await naVezDasAutorizacoes(this.db, e.tenantId, async (tx) => {
       const { agoraNao } = await lerAjustes(tx, e.tenantId);
       const sem = c.quando === 'nunca' || agoraNao === 0;
       const todas = await lojasDaEmpresa(tx, e.tenantId);
-      const volta = sem ? null : somarDias(hojeNa(todas.find((l) => l.id === loja.id) ?? { fuso: null }, agora), agoraNao);
+      const relogio = todas.find((l) => l.id === loja?.id) ?? todas[0] ?? { fuso: null };
+      const volta = sem ? null : somarDias(hojeNa(relogio, agora), agoraNao);
       const resposta = sql`situacao = ${sem ? 'nunca' : 'agora_nao'}, volta_em = ${volta}::date, respondida_em = clock_timestamp(), respondida_por = ${u.colaboradorId}::uuid, updated_at = clock_timestamp()`;
       const respondida = linhas(
         await tx.execute(sql`
           update mister_autorizacao_oferta set ${resposta}
-           where tenant_id = ${e.tenantId}::uuid and tipo = ${tipo} and unidade_id = ${loja.id}::uuid and de = ${de} and situacao = 'aberta' returning id`),
+           where tenant_id = ${e.tenantId}::uuid and tipo = ${tipo} and unidade_id is not distinct from ${loja?.id ?? null}::uuid and de = ${de} and situacao = 'aberta' returning id`),
       );
       // A oferta do Mister nasce da conta, e só vira linha com a resposta.
       if (!respondida.length && de === 'mister')
         await tx.execute(sql`
           insert into mister_autorizacao_oferta (tenant_id, tipo, unidade_id, de, situacao, volta_em, respondida_em, respondida_por)
-          values (${e.tenantId}::uuid, ${tipo}, ${loja.id}::uuid, 'mister', ${sem ? 'nunca' : 'agora_nao'}, ${volta}::date, clock_timestamp(), ${u.colaboradorId}::uuid)`);
-      return sem;
+          values (${e.tenantId}::uuid, ${tipo}, ${loja?.id ?? null}::uuid, 'mister', ${sem ? 'nunca' : 'agora_nao'}, ${volta}::date, clock_timestamp(), ${u.colaboradorId}::uuid)`);
+      return { nunca: sem, antes: daEmpresa ? await comoAntes(tx, e.tenantId, relogio, agora) : null };
     });
-    await this.auditoria.registrar(naAuditoria(u, 'mister_autorizacao_agora_nao', { autorizacao: tipo, de, nunca }, null, loja.id));
+    await this.auditoria.registrar(naAuditoria(u, 'mister_autorizacao_agora_nao', { autorizacao: tipo, de, nunca }, null, loja?.id ?? null));
+    if (antes?.vale) return { texto: `Guardado. Até ${diaBr(antes.ate)}, o boleto continua como está. Depois, ele pergunta antes de anotar.` };
     return { texto: de === 'gerente' ? 'Guardado. Ele continua perguntando ao gerente.' : 'Guardado. Continuo perguntando.' };
   }
 
@@ -449,6 +493,30 @@ async function tirarAsLojas(tx: Executor, a: Autorizacao, lojas: readonly Loja[]
   await tx.execute(sql`update mister_autorizacao set versao = versao + 1, updated_at = clock_timestamp() where id = ${a.id}::uuid`);
 }
 
+/** Um uso à vista desta pessoa. O de outra empresa, o de outra loja e o que não existe respondem igual. */
+export interface UsoAVista {
+  id: string;
+  autorizacaoId: string;
+  raizId: string;
+  unidadeId: string;
+  tipo: Tipo;
+  oQue: string;
+  dados: any;
+  situacao: string;
+  naoEra: string | null;
+  naoEraEm: string | Date | null;
+}
+async function usoAVista(ex: Executor, e: EscopoDoMister, usoId: string, travar = false): Promise<UsoAVista> {
+  if (typeof usoId !== 'string' || !UUID.test(usoId)) throw naoEncontrada();
+  const [uso] = linhas(
+    await ex.execute(sql`
+      select u.id::text as id, u.autorizacao_id::text as "autorizacaoId", u.raiz_id::text as "raizId", u.unidade_id::text as "unidadeId", u.tipo, u.o_que as "oQue", u.dados, u.situacao, u.nao_era as "naoEra", u.nao_era_em as "naoEraEm"
+        from mister_autorizacao_uso u where u.id = ${usoId}::uuid and u.tenant_id = ${e.tenantId}::uuid ${travar ? sql`for update` : sql``}`),
+  );
+  if (!uso || !ehTipo(uso.tipo) || !e.lojas.some((l) => l.id === uso.unidadeId) || (CATALOGO[uso.tipo as Tipo].soPresidente && e.nivel !== 'presidente')) throw naoEncontrada();
+  return uso as UsoAVista;
+}
+
 // ─── o que a porta aceita ────────────────────────────────────────────────────
 
 /** Esta pessoa vê esta autorização? A da empresa inteira é só do presidente; a de uma loja, de quem é daquela loja. */
@@ -466,9 +534,10 @@ function daConsulta(q: Record<string, unknown>): Record<string, unknown> {
   const texto = (v: unknown) => (v === undefined || v === '' ? undefined : v);
   return {
     acao: texto(q.acao), tipo: texto(q.tipo), lojas: typeof q.lojas === 'string' && q.lojas ? q.lojas.split(',') : undefined, autorizacaoId: texto(q.autorizacaoId), versao: numero(q.versao),
-    limite: numero(q.limite), dias: numero(q.dias),
+    limite: numero(q.limite), valor: centavos(q.valor), dias: numero(q.dias),
   };
 }
+const centavos = (v: unknown) => (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : v === undefined || v === '' ? undefined : NaN);
 function lerPedido(c: Record<string, any>): Pedido {
   const acao = c.acao as AcaoDaAssinatura;
   if (!ACOES_DA_ASSINATURA.includes(acao)) throw recusa('Pedido inválido.', 'PEDIDO_INVALIDO');
@@ -477,7 +546,7 @@ function lerPedido(c: Record<string, any>): Pedido {
     if (typeof v !== 'number' || !Number.isInteger(v)) throw recusa('Escolha um dos valores da tela.', code);
     return v;
   };
-  const base = { acao, limite: inteiro(c.limite, 'LIMITE_INVALIDO'), dias: inteiro(c.dias, 'DIAS_INVALIDOS') };
+  const base = { acao, limite: inteiro(c.limite, 'LIMITE_INVALIDO'), valor: inteiro(c.valor, 'VALOR_INVALIDO'), dias: inteiro(c.dias, 'DIAS_INVALIDOS') };
   if (acao !== 'nova') {
     if (c.tipo !== undefined || c.lojas !== undefined) throw recusa('O que ele faz e onde vale são os da autorização de antes.', 'PEDIDO_INVALIDO');
     if (typeof c.autorizacaoId !== 'string' || !UUID.test(c.autorizacaoId)) throw naoEncontrada();

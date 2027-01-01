@@ -29,11 +29,11 @@ try {
   assert.deepEqual(ordenada(uniaoDe(lib, 'SituacaoDaAutorizacao')), ordenada(uniaoDe(naPorta('contas.ts'), 'Situacao')), 'as situações');
   assert.deepEqual(ordenada(c.SITUACOES_DA_LISTA.map((s) => s.situacao)), ordenada(uniaoDe(lib, 'SituacaoDaAutorizacao')), 'a tela filtra por todas as situações');
   assert.deepEqual(ordenada(c.SITUACOES_DO_SOZINHO.map((s) => s.tipo)), ordenada(uniaoDe(naPorta('sozinho.ts'), 'TipoDoSozinho')), 'e por todos os tipos do que já sai');
-  assert.deepEqual(ordenada(uniaoDe(cliente, 'PorqueNaoEra')), ordenada(listaDe(naPorta('autorizacoes.service.ts'), 'PORQUES')), 'os motivos de "não era para fazer"');
+  assert.deepEqual(ordenada(uniaoDe(cliente, 'PorqueNaoEra')), ordenada(listaDe(naPorta('contas.ts'), 'PORQUES')), 'os motivos de "não era para fazer"');
   assert.deepEqual([...c.DIAS_QUE_VALE].map(String), listaDe(naPorta('catalogo.ts'), 'DIAS'), 'por quantos dias vale');
   // Cada ajuste da tela oferece os valores que a porta aceita, e nenhum outro.
   const aceitos = Object.fromEntries([.../const VALORES[^=]*= \{([\s\S]*?)\n\};/.exec(ler(naPorta('ajustes.ts')))[1].matchAll(/(\w+): (?:\[([^\]]*)\]|DIAS)/g)].map(([, k, v]) => [k, v === undefined ? c.DIAS_QUE_VALE.map(String) : v.split(', ').map((x) => x.replace(/'/g, ''))]));
-  const ajustes = daTela('ajustes-das-autorizacoes.tsx');
+  const ajustes = daTela('ajustes-das-autorizacoes.tsx').replaceAll('\r\n', '\n');
   const oferecidos = (id) => {
     const linha = ajustes.slice(ajustes.indexOf(`id: '${id}'`), ajustes.indexOf('},\n', ajustes.indexOf(`id: '${id}'`)));
     if (/opcoes: OFERECER_VEZES/.test(linha)) return c.OFERECER_VEZES.map(String);
@@ -103,6 +103,19 @@ try {
   const { todasAsLojas } = R['dar · presidente'];
   assert.deepEqual(c.ondeDaParaDar(teste, todasAsLojas).map((o) => o.lojas.length), [1, 1, 2], 'onde não vale em nenhuma: cada loja, ou todas');
   assert.deepEqual(c.ondeDaParaDar({ ...teste, todas: false, lojas: teste.lojas.slice(0, 1) }, todasAsLojas).map((o) => o.lojas.length), [1], 'onde já vale numa: só a que falta');
+  // A frase do boleto de quem já o usava não tem loja: assina-se em todas, com o valor de cada um. A que já vale não se assina de novo.
+  const espera = R['tela · o boleto espera'].pede.find((x) => x.tipo === 'boleto');
+  const paraDar = R['dar · o boleto espera'];
+  const boleto = paraDar.opcoes.find((o) => o.tipo === 'boleto');
+  assert.equal(espera.loja, null, 'a frase do boleto é da empresa inteira');
+  const doBoletoInteiro = { acao: 'nova', tipo: 'boleto', lojas: paraDar.todasAsLojas.ids, limite: 10, valor: 200_000, dias: 90 };
+  assert.deepEqual(c.escolhaDaOferta(espera, boleto, paraDar.todasAsLojas), doBoletoInteiro, 'o que se assina do boleto');
+  assert.deepEqual(c.escolhaDaOferta({ tipo: 'teste', loja: teste.lojas[0] }, teste, todasAsLojas), { acao: 'nova', tipo: 'teste', lojas: [teste.lojas[0].id], ...teste.deInicio }, 'e de uma oferta, só na loja dela');
+  for (const [o, item] of [[undefined, espera], [{ ...boleto, situacao: 'ja_vale' }, espera], [{ ...teste, lojas: [] }, { tipo: 'teste', loja: teste.lojas[0] }]]) assert.equal(c.escolhaDaOferta(item, o, todasAsLojas), null, 'não dá mais para dar esta');
+  assert.equal(R['frase · boleto'].valor, 200_000, 'a frase responde com o valor pedido');
+  assert.ok(boleto.valores.includes(boleto.deInicio.valor), 'o valor de início é um dos que a tela oferece');
+  for (const o of R['dar · presidente'].opcoes) assert.equal(o.valores.length > 0, 'valor' in o.deInicio, `${o.nome}: quem tem valor começa com um`);
+  assert.deepEqual([c.limiteNaFrase('Até 10 por mês', 'De até R$ 500,00 cada'), c.limiteNaFrase('Até 3 por dia', null)], ['Até 10 por mês, de até R$ 500,00 cada', 'Até 3 por dia'], 'o limite no meio da frase');
   assert.deepEqual(c.corpoDosAjustes({ oferecerVezes: '10', contar: 'hora', gerentePara: false, diasNova: '60' }, ['oferecerVezes', 'contar', 'gerentePara']), { oferecerVezes: 10, contar: 'hora', gerentePara: false }, 'só o que mudou');
   assert.deepEqual(c.corpoDosAjustes(c.ajustesNaTela(R['ajustes · presidente'].valores), Object.keys(aceitos)), R['ajustes · presidente'].valores, 'a ida e a volta dos ajustes');
   assert.deepEqual([c.tituloDeAssinar('mudar', 1), c.tituloDeAssinar('mudar', 4), c.tituloDeAssinar('nova', 1)], ['Mudar por quantos dias vale', 'Mudar o limite', 'Assinar a autorização'], 'o título da gaveta');
@@ -115,7 +128,8 @@ try {
   };
   const B = '/mister/autorizacoes';
   const daEscolha = {
-    nova: { acao: 'nova', tipo: 'teste', lojas: ['l1', 'l2'], limite: 3, dias: 90 }, mudar: { acao: 'mudar', autorizacaoId: 'a1', versao: 1, limite: 2, dias: 30 },
+    nova: { acao: 'nova', tipo: 'teste', lojas: ['l1', 'l2'], limite: 3, dias: 90 }, doBoleto: { acao: 'nova', tipo: 'boleto', lojas: ['l1', 'l2'], limite: 10, valor: 200_000, dias: 90 },
+    mudar: { acao: 'mudar', autorizacaoId: 'a1', versao: 1, limite: 2, dias: 30 }, mudarOValor: { acao: 'mudar', autorizacaoId: 'a1', versao: 1, limite: 10, valor: 50_000, dias: 30 },
     renovar: { acao: 'renovar', autorizacaoId: 'a1', versao: 1 }, voltar: { acao: 'voltar', autorizacaoId: 'a1', versao: 1 },
   };
   const todos = (nomes) => Object.fromEntries(nomes.map((k) => [k, true]));
@@ -140,7 +154,9 @@ try {
     [() => api.naoEra('u1', 'nao_queria', true), `POST ${B}/usos/:id/nao-era`, { porque: true, pausar: false }, ['pausar']],
     [() => api.pedir({ tipo: 'teste', loja: 'l1', porque: '' }), `POST ${B}/pedir`, { tipo: true, loja: true, porque: false }, []],
     [() => api.pedir({ tipo: 'teste', loja: 'l1', porque: 'x' }), `POST ${B}/pedir`, { tipo: true, loja: true, porque: false }, ['porque']],
-    [() => api.agoraNao({ de: 'mister', tipo: 'teste', loja: 'l1', quando: 'nunca' }), `POST ${B}/agora-nao`, { de: true, tipo: true, loja: true, quando: true }, []],
+    [() => api.agoraNao({ de: 'mister', tipo: 'teste', loja: 'l1', quando: 'nunca' }), `POST ${B}/agora-nao`, { de: true, tipo: true, loja: false, quando: true }, ['loja']],
+    // A frase do boleto é da empresa inteira: sem loja, o campo nem vai.
+    [() => api.agoraNao({ de: 'mister', tipo: 'boleto', quando: 'depois' }), `POST ${B}/agora-nao`, { de: true, tipo: true, loja: false, quando: true }, []],
   ];
   const rotas = rotasDe(naPorta('autorizacoes.controller.ts'));
   await conferirAsChamadas({ casos, rotas, dtos: {}, cliente: api, nomeDoCliente: 'api' });

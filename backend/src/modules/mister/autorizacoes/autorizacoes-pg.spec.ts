@@ -1,10 +1,18 @@
 import { type BancoDaNuvem, bancoDaNuvem } from '../../dados-da-loja/banco-da-nuvem.teste-spec';
 import { abrirABancada, type Bancada } from '../quadro/bancada.teste-spec';
 import { MisterAcoesService } from '../mister-acoes.service';
+import { AutorizacoesBoletoService } from './boleto.service';
+import { provaDoBoleto } from './boleto-pg.teste-spec';
+import { AutorizacoesConversaService } from './conversa.service';
+import { provaDaConversa } from './conversa-pg.teste-spec';
+import { AutorizacoesPeloMisterService } from './pelo-mister.service';
+import { provaDasPerguntas } from './perguntas-pg.teste-spec';
 import { provaDeAssinar } from './assinar-pg.teste-spec';
 import { provaDasRespostas } from './respostas-pg.teste-spec';
 import { ligarAsChaves } from './semente.teste-spec';
 import { provaDoQueJaSai } from './sozinho-pg.teste-spec';
+import { provaDosToques } from './toques-pg.teste-spec';
+import { AutorizacoesToquesService } from './toques.service';
 import { provaDoUso } from './uso-pg.teste-spec';
 import { AutorizacoesUsoService } from './uso.service';
 
@@ -26,6 +34,10 @@ descrever('Mister › Autorizações (o aplicativo inteiro, com todas as migrati
     // A bancada não liga as rotinas: só o que cada peça registra na outra ao nascer.
     bancada.peca(AutorizacoesUsoService).onModuleInit();
     bancada.peca(MisterAcoesService).onModuleInit();
+    bancada.peca(AutorizacoesBoletoService).onModuleInit();
+    bancada.peca(AutorizacoesPeloMisterService).onModuleInit();
+    bancada.peca(AutorizacoesToquesService).onModuleInit();
+    bancada.peca(AutorizacoesConversaService).onModuleInit();
   }, 420_000);
   afterAll(async () => {
     await bancada?.fechar();
@@ -36,5 +48,9 @@ descrever('Mister › Autorizações (o aplicativo inteiro, com todas as migrati
   provaDeAssinar(() => bancada);
   provaDoUso(() => bancada);
   provaDoQueJaSai(() => bancada);
+  provaDoBoleto(() => bancada);
+  provaDasPerguntas(() => bancada);
+  provaDosToques(() => bancada);
+  provaDaConversa(() => bancada);
   provaDasRespostas(() => bancada);
 });

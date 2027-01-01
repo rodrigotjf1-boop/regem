@@ -115,7 +115,7 @@ export function provaDeAssinar(bancada: () => Bancada): void {
 
       const vizinha = await b.novaCasa(1);
       const casos: [Record<string, unknown>, number, string][] = [
-        [{ tipo: 'boleto' }, 400, 'TIPO_INVALIDO'], [{ tipo: 'pagar' }, 400, 'TIPO_INVALIDO'], [{ limite: 4 }, 400, 'LIMITE_INVALIDO'], [{ limite: '2' }, 400, 'LIMITE_INVALIDO'], [{ limite: undefined }, 400, 'LIMITE_INVALIDO'],
+        [{ tipo: 'entregador' }, 400, 'TIPO_INVALIDO'], [{ tipo: 'pagar' }, 400, 'TIPO_INVALIDO'], [{ limite: 4 }, 400, 'LIMITE_INVALIDO'], [{ limite: '2' }, 400, 'LIMITE_INVALIDO'], [{ limite: undefined }, 400, 'LIMITE_INVALIDO'],
         [{ dias: 91 }, 400, 'DIAS_INVALIDOS'], [{ dias: 365 }, 400, 'DIAS_INVALIDOS'], [{ lojas: [] }, 400, 'ESCOLHA_A_LOJA'], [{ lojas: 'todas' }, 400, 'ESCOLHA_A_LOJA'], [{ lojas: ['x'] }, 400, 'ESCOLHA_A_LOJA'],
         [{ lojas: casa.lojas.slice(0, 2).map((l) => l.id) }, 400, 'UMA_OU_TODAS'], [{ lojas: [vizinha.lojas[0].id] }, 404, 'LOJA_NAO_ENCONTRADA'], [{ acao: 'dar' }, 400, 'PEDIDO_INVALIDO'], [{ versao: 1 }, 400, 'PEDIDO_INVALIDO'],
         [{ marca: 'x' }, 400, 'FALTA_A_FRASE'], [{ id: '1' }, 400, 'FALTA_A_CHAVE'], [{ frase: 'Sempre que eu quiser, o Mister pode tudo.' }, 400, 'CAMPO_A_MAIS'], [{ nivel: 'pin' }, 400, 'CAMPO_A_MAIS'],

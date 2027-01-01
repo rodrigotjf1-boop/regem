@@ -438,7 +438,8 @@ export function cabecalho(d: Pick<DadosDoLancamento, 'tipo' | 'beneficiario' | '
 export const FRASES_DO_DOCUMENTO = {
   lancado: (d: DadosDoLancamento) =>
     `${cabecalho(d)}\n\nO código de barras confere com o valor e o vencimento, e ${d.beneficiario ?? 'o beneficiário'} já é seu fornecedor. Lancei nas contas a pagar.`,
-  confirmar: (d: DadosDoLancamento, porque: PorqueConfirma) => {
+  /** `dito`: por que ele pergunta o que costuma entrar sozinho (a frase que a pessoa assinou, ou a falta dela). */
+  confirmar: (d: DadosDoLancamento, porque: PorqueConfirma, dito?: string | null) => {
     const motivo =
       porque === 'conta'
         ? 'O código de barras conferiu; o vencimento eu li da foto.'
@@ -453,7 +454,7 @@ export const FRASES_DO_DOCUMENTO = {
                 : porque === 'pelo_nome'
                   ? `O código de barras conferiu. Achei ${d.beneficiario ?? 'o beneficiário'} nos seus fornecedores pelo nome, sem o CNPJ para conferir.`
                   : 'O código de barras conferiu.';
-    return `${cabecalho(d)}\n\n${motivo} ${porque === 'informado' ? 'Lanço assim?' : 'Lanço nas contas a pagar?'}`;
+    return `${cabecalho(d)}\n\n${motivo} ${dito ? `${dito} ` : ''}${porque === 'informado' ? 'Lanço assim?' : 'Lanço nas contas a pagar?'}`;
   },
   // Conversa 13: pede outra foto OU que a pessoa diga só o que faltou (a resposta em texto completa o documento).
   perguntar: (falta: Array<'valor' | 'vencimento'>) => {

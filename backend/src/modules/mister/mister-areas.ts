@@ -47,6 +47,11 @@ const DO_AVISO: Record<string, Area> = {
   fiscal_datas: 'Fiscal',
   chave_ia: 'Tecnologia e dados',
   autorizacao_parou: 'Tecnologia e dados',
+  autorizacao_vespera: 'Tecnologia e dados',
+  autorizacao_acabando: 'Tecnologia e dados',
+  autorizacao_pedido: 'Tecnologia e dados',
+  autorizacao_oferta: 'Tecnologia e dados',
+  autorizacao_recado: 'Tecnologia e dados',
   ia_ligada_parou: 'Tecnologia e dados',
   ia_ligada_vencendo: 'Tecnologia e dados',
   boleto_vencendo: 'Financeiro',
@@ -276,6 +281,8 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   mandar_recado_do_contrato: 'Licenças e vistorias',
   // A mensagem à clínica, que a pessoa confere antes de mandar.
   marcar_exame_na_clinica: 'Pessoas',
+  // A frase que o presidente assina para o Mister fazer sem perguntar (SQ3).
+  assinar_autorizacao: 'Tecnologia e dados',
   // Campanhas com teto e vagas em ordem (CV5).
   mandar_campanha: 'Marketing',
   escrever_campanha: 'Marketing',

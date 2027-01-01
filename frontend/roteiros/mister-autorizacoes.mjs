@@ -1,4 +1,4 @@
-// Roteiro de tela — O QUE O MISTER PODE FAZER SEM PERGUNTAR (AG12, fases SQ1 e SQ2, mig 651 — `mockups/regem-mister-autorizacoes.html`): a parte
+// Roteiro de tela — O QUE O MISTER PODE FAZER SEM PERGUNTAR (AG12, fases SQ1 a SQ3 e o boleto por foto da SQ4, mig 651 — `mockups/regem-mister-autorizacoes.html`): a parte
 // "Autorizações" do Mister, os ajustes dela em "Avisos e relatórios" e o limite de cancelamentos do atendente. A parte só existe com
 // `MISTER_AUTORIZACOES=1`: sem a chave, a faixa do Mister é a de sempre.
 //
@@ -7,8 +7,8 @@
 //
 //  • Em cada largura, com CADA peça ABERTA: a lista, as gavetas (parou sozinha, a próxima vez, acaba logo, valendo, parada, venceu), a oferta e o
 //    pedido do gerente, cada diálogo, "Dar uma" nos três passos, "O que já sai sozinho" com a gaveta, a vista do gerente, os vazios, sem o PIN, os
-//    nomes mais compridos com os números de uma empresa grande, e os ajustes — sem barra para o lado, nada vazando nem esmagado, e o Esc fecha só
-//    o de cima.
+//    nomes mais compridos com os números de uma empresa grande, o boleto por foto (a frase de quem já o usava, a que vale e o valor de cada um), e os
+//    ajustes — sem barra para o lado, nada vazando nem esmagado, e o Esc fecha só o de cima.
 //  • Numa largura: assinar com a impressão da frase que está na tela; o PIN errado; a frase que mudou no meio; a resposta que se perdeu, repetida com
 //    a mesma chave (V149); o que já é outro, relido (V141); renovar, mudar o limite, parar, parar todas, "Não desta vez", "Não era para fazer" e
 //    "Agora não", cada um com o corpo inteiro; a frase atrasada da escolha de antes (V64); a falha de dentro sem o texto dela (V37); o gerente, que
@@ -17,7 +17,7 @@ import { comALojaEscolhida, umaLinha } from './comum.mjs';
 import { comOFoco, provas } from './cozinha.mjs';
 import { ate, avisou, botao, conferencias, dormir, focoEm, painel, PAINEIS, relogioEm, semAvisos, sumiu, valoresPartidos } from './medidas.mjs';
 import {
-  AGORA, AGORA_NAO, AJUSTES, ASSINAR, CENTRO, DAR, DESTA, DO_ATENDIMENTO, envios, FRASE, ID, LER, ligarServidor, NAO_ERA, osMaiores, PARAR, PARAR_TODAS, PEDIR, PESSOAS, PIN, R, SALVAR, segurar, servidor,
+  AGORA, AGORA_NAO, AJUSTES, ASSINAR, CENTRO, DAR, DESTA, DO_ATENDIMENTO, DO_BOLETO, envios, FRASE, ID, LER, ligarServidor, NAO_ERA, osMaiores, PARAR, PARAR_TODAS, PEDIR, PESSOAS, PIN, R, SALVAR, segurar, servidor,
   SOZINHO, UMA, vezes, VILA,
 } from './mister-autorizacoes-simulada.mjs';
 
@@ -39,6 +39,11 @@ const frase = (nome) => R[`frase · ${nome}`];
 const TESTE = R['dar · presidente'].opcoes.find((o) => o.tipo === 'teste');
 const DO_MES = R['sozinho · presidente'];
 const doMes = (tela, trecho) => tela.linhas.find((x) => x.nome.startsWith(trecho));
+/** O boleto por foto: a empresa que já o usava, com a frase esperando; e a mesma, com a frase assinada. */
+const BOLETO = quePede(R['tela · o boleto espera'], 'oferta');
+const ESPERA = { tela: 'o boleto espera', dar: 'o boleto espera' };
+const VALE = { tela: 'o boleto vale', dar: 'o boleto espera', sozinho: 'com o boleto' };
+const QUANTO = 'Até quanto cada um';
 
 export default async function roteiroDasAutorizacoes({ nav, base, ok, foto, larguras }) {
   const { conferir, esc } = conferencias(ok);
@@ -148,7 +153,7 @@ export default async function roteiroDasAutorizacoes({ nav, base, ok, foto, larg
       await esc(page, oferta, null, `${w}: a oferta`);
       const religou = doTipo(TELA, 'religar');
       await medida(page, await pelo(main, `Não era para fazer: ${religou.oQue}`, 'Não era para fazer'), `${w}: não era para fazer`, { trechos: [religou.texto, 'Eu não queria vender hoje', `Pausar de novo: ${religou.oQue}`, 'No segundo em 30 dias'] });
-      await medida(page, await pelo(main, TELA.parar.botao, `${TELA.parar.botao}?`), `${w}: parar todas`, { trechos: [...TELA.parar.quais, 'O atendente e o andamento dos pedidos são ajustes da loja e continuam.'] });
+      await medida(page, await pelo(main, TELA.parar.botao, `${TELA.parar.botao}?`), `${w}: parar todas`, { trechos: [...TELA.parar.quais, 'O atendente e o andamento dos pedidos são ajustes da loja e continuam.', 'No WhatsApp, é só escrever "para tudo".'] });
 
       // 2. "Dar uma", passo a passo
       await aba(main, 'Dar uma autorização').click();
@@ -240,6 +245,44 @@ export default async function roteiroDasAutorizacoes({ nav, base, ok, foto, larg
       await ate(async () => !(partidos = await valoresPartidos(page, `main, ${PAINEIS}`)).length, 3000);
       ok(!partidos.length, `${w}: nenhum valor partido${partidos.length ? ` (${umaLinha(partidos.join('; '), 300)})` : ''}`);
       await fim(t, `${w}: os nomes compridos`);
+    }
+
+    // o boleto por foto: a frase de quem já o usava, e a que vale, com o valor de cada um
+    {
+      const t = await abrir(w, { S: servidor(ESPERA) });
+      const { page, main } = t;
+      await mostra(main, ['Você ainda não autorizou nada', BOLETO.nome, BOLETO.texto], `${w}: a frase do boleto espera a assinatura`);
+      await semOTrecho(main, 'Hoje o Mister pergunta toda vez.', `${w}: quem já o usava não lê que ele pergunta toda vez`);
+      await conferir(page, `${w}: a frase do boleto espera`, main, 'main');
+      const g = await pelo(main, `Ver: ${BOLETO.nome}`, BOLETO.nome);
+      await medida(page, g, `${w}: a frase do boleto`, {
+        trechos: ['Falta a sua assinatura', BOLETO.texto, ...dito('boleto'), frase('boleto').previa.texto, 'Sem a assinatura', 'Ele faz na hora, até 10 por mês, de até R$ 2.000,00 cada, e conta depois'], sair: false,
+      });
+      await semOTrecho(g, 'seguidas', `${w}: sem dizer que a pessoa aprovou várias vezes`);
+      await tirar(page, w, 'boleto', w < 700 ? 1700 : 1100);
+      await medida(page, await pelo(g, 'Agora não', 'Agora não'), `${w}: agora não, ao boleto`, { trechos: ['Em 30 dias', 'O que vale hoje não muda com isto.', 'Não ofereça mais esta'], deBaixo: g });
+      await esc(page, g, null, `${w}: a frase do boleto`);
+      await aba(main, 'Dar uma autorização').click();
+      await botao(main, `Escolher: ${BOLETO.nome}`).click();
+      await mostra(main, [QUANTO, ...dito('boleto'), frase('boleto').previa.texto], `${w}: dar a do boleto, com o valor de cada um`);
+      await conferir(page, `${w}: dar a do boleto, passo 2`, main, 'main');
+      await fim(t, `${w}: o boleto espera`);
+    }
+    {
+      const v = gaveta('boleto');
+      const t = await abrir(w, { S: servidor(VALE) });
+      const { page, main } = t;
+      await mostra(main, [v.nome, v.limite, v.cada, v.usou], `${w}: a do boleto na lista, com o valor de cada um`);
+      await conferir(page, `${w}: a lista com a do boleto`, main, 'main');
+      const g = await pelo(main, `Abrir: ${v.nome}, ${v.onde}`, v.nome);
+      await medida(page, g, `${w}: a do boleto, aberta`, { trechos: ['Até 10 por mês, de até R$ 2.000,00 cada.', v.assinou.frase, v.assinou.fica, ...v.usos.map((u) => u.valor), ...v.ultimas.flatMap((u) => [u.oQue, u.texto])], sair: false });
+      await medida(page, await pelo(g, 'Mudar o limite', 'Mudar o limite'), `${w}: mudar o limite do boleto`, { trechos: [QUANTO, ...dito('boleto, mudar')], deBaixo: g });
+      await esc(page, g, null, `${w}: a do boleto`);
+      await aba(main, 'O que já sai sozinho').click();
+      const s = R['sozinho · com o boleto'];
+      await mostra(main, ['O que mexe com dinheiro', s.boleto.nome, '2 vezes, R$ 1.723,10. Nada é pago', 'Com autorização'], `${w}: o boleto em "O que já sai sozinho"`);
+      await conferir(page, `${w}: o que já sai sozinho, com o boleto`, main, 'main');
+      await fim(t, `${w}: o boleto vale`);
     }
 
     // 7. os ajustes, em "Avisos e relatórios"
@@ -398,6 +441,50 @@ export default async function roteiroDasAutorizacoes({ nav, base, ok, foto, larg
     ok((await sumiu(assinar)) && (await sumiu(outra)), 'assinou a que o gerente pediu');
     await mandou(() => envios(S, ASSINAR), daEscolha('a que o gerente pediu', nova({ tipo: 'impressao', lojas: [VILA.id], limite: 2 })), 'só na loja que pediu');
     await fim(t, 'as respostas');
+  }
+
+  // o boleto por foto: assinar em todas as lojas, o valor de cada um, e o "agora não" da empresa inteira
+  {
+    const t = await abrir(W, { S: servidor(ESPERA) });
+    const { page, main, S } = t;
+    const g = await pelo(main, `Ver: ${BOLETO.nome}`, BOLETO.nome);
+    const agoraNao = await pelo(g, 'Agora não', 'Agora não');
+    await agoraNao.getByLabel('Em 30 dias').check();
+    await botao(agoraNao, 'Guardar').click();
+    ok(await avisou(page, R['feito · agora não, ao boleto'].texto), 'agora não, ao boleto: diz até quando continua como está');
+    await foi(() => envios(S, AGORA_NAO), [{ de: 'mister', tipo: 'boleto', quando: 'depois' }], 'sem loja: a frase é da empresa inteira');
+    const outra = await pelo(main, `Ver: ${BOLETO.nome}`, BOLETO.nome);
+    const assinar = await pelo(outra, 'Assinar com o PIN', 'Assinar a autorização');
+    await digitar(assinar);
+    await botao(assinar, 'Assinar').click();
+    ok((await sumiu(assinar)) && (await sumiu(outra)), 'assinou a do boleto');
+    await mandou(() => envios(S, ASSINAR), daEscolha('boleto', DO_BOLETO), 'em todas as lojas, com o valor em centavos');
+
+    await aba(main, 'Dar uma autorização').click();
+    await botao(main, `Escolher: ${BOLETO.nome}`).click();
+    await main.getByLabel(QUANTO).selectOption({ label: 'R$\u00a0500,00' });
+    await mostra(main, [...dito('boleto, até R$ 500 cada'), frase('boleto, até R$ 500 cada').previa.texto], 'a frase e a conta acompanham o valor de cada um');
+    await botao(main, 'Ver a frase').click();
+    const nova500 = await pelo(main, 'Assinar com o PIN', 'Assinar a autorização');
+    await digitar(nova500);
+    await botao(nova500, 'Assinar').click();
+    ok(await sumiu(nova500), 'assinou com o valor menor');
+    await mandou(() => envios(S, ASSINAR), daEscolha('boleto, até R$ 500 cada', { ...DO_BOLETO, valor: 50_000 }), 'o valor que a pessoa escolheu', 2);
+    await fim(t, 'o boleto espera');
+  }
+  {
+    const t = await abrir(W, { S: servidor(VALE) });
+    const { main, S } = t;
+    const v = gaveta('boleto');
+    const g = await pelo(main, `Abrir: ${v.nome}, ${v.onde}`, v.nome);
+    const mudar = await pelo(g, 'Mudar o limite', 'Mudar o limite');
+    await mudar.getByLabel(QUANTO).selectOption({ label: 'R$\u00a0500,00' });
+    await mostra(mudar, dito('boleto, mudar o valor'), 'mudar o valor: a frase muda junto');
+    await digitar(mudar);
+    await botao(mudar, 'Assinar').click();
+    ok(await sumiu(mudar), 'mudou o valor');
+    await mandou(() => envios(S, ASSINAR), daEscolha('boleto, mudar o valor', { acao: 'mudar', autorizacaoId: ID.boleto, versao: v.versao, limite: 10, valor: 50_000, dias: 90 }), 'só o valor mudou, com a versão vista');
+    await fim(t, 'o boleto vale');
   }
 
   // 11. o que já é outro, e as falhas

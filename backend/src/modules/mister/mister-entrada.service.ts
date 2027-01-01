@@ -29,6 +29,8 @@ import { ehDoRecado, PROCEDIMENTO_DO_RECADO } from '../contratos-da-loja/propost
 import { ehDoOrcamento, PROCEDIMENTO_DO_ORCAMENTO } from '../manutencao-nuvem/orcamentos/proposta-do-orcamento';
 import { ehDaPergunta, PROCEDIMENTO_DA_PERGUNTA } from '../lucro-do-prato/taxas/proposta-da-pergunta';
 import { ehDaCampanha } from '../campanhas-com-teto/proposta-da-campanha';
+import { seguraOMister } from './autorizacoes/aviso';
+import { ehDaAssinatura } from './autorizacoes/proposta';
 import type { ListaLida } from './mister-lista';
 import { PREFIXO_DE_CALAR } from './mister-meus-avisos';
 import { AgentesService, OndeAge } from '../agentes/agentes.service';
@@ -121,10 +123,10 @@ const MENSAGEM_VELHA_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * ERR-648 (rodada 7, MIS-A-09): a autorização que só QUEM PEDIU decide (a mesma regra do `responder` das propostas): a ação, o
  * plano, o pedido ao presidente, a tarefa pelo mapa, a escala, as contas a pagar, a guia da agenda, a mensagem ao fornecedor e à clínica, o pedido de
- * orçamento, o recado de um contrato, a pergunta à operadora e o caso da Central. As outras (os avisos), só o presidente.
+ * orçamento, o recado de um contrato, a pergunta à operadora, o caso da Central e a autorização que se assina. As outras (os avisos), só o presidente.
  */
 export function decididaPorQuemPediu(procedimento: unknown): boolean {
-  return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || ehDaAgenda(procedimento) || ehDasCompras(procedimento) || ehDoExame(procedimento) || ehDoOrcamento(procedimento) || ehDoRecado(procedimento) || ehDaCampanha(procedimento) || ehDaPergunta(procedimento) || ehDoCaso(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
+  return ehAcaoDoMister(procedimento) || ehDasContas(procedimento) || ehDaAgenda(procedimento) || ehDasCompras(procedimento) || ehDoExame(procedimento) || ehDoOrcamento(procedimento) || ehDoRecado(procedimento) || ehDaCampanha(procedimento) || ehDaPergunta(procedimento) || ehDoCaso(procedimento) || ehDaAssinatura(procedimento) || [PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA].includes(String(procedimento) as never);
 }
 
 /** As partes do Regem que mostram uma mensagem e esperam a pessoa digitar "enviar" e o número. */
@@ -217,9 +219,9 @@ export interface QuemTocou {
 export type TratarToque = (id: string, quem: QuemTocou) => Promise<boolean>;
 /**
  * Com o Mister parado (fase 3 dos agentes), só valem os botões em que a PESSOA protege ou cala alguma coisa — nenhum faz o
- * Mister agir: o "Não reconheço" do celular ligado e o "não me mande isso".
+ * Mister agir: o "Não reconheço" do celular ligado, o "não me mande isso", e parar uma autorização ou dispensar a próxima vez dela.
  */
-export const botaoValeParado = (botaoId: string): boolean => [PREFIXO_NAO_RECONHECO, PREFIXO_DE_CALAR].some((p) => botaoId.startsWith(p));
+export const botaoValeParado = (botaoId: string): boolean => [PREFIXO_NAO_RECONHECO, PREFIXO_DE_CALAR].some((p) => botaoId.startsWith(p)) || seguraOMister(botaoId);
 /** E só os modelos do aviso (o dono dele manda só o obrigatório) e da trava. */
 const TOQUES_COM_ELE_PARADO: readonly ToqueNoModelo['tipo'][] = ['aviso', 'trava'];
 

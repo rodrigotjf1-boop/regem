@@ -21,7 +21,7 @@ export const FRASE_SECRETA = 'o girassol da varanda';
 
 /** As chaves que a frente usa. Devolve quem desfaz. */
 export function ligarAsChaves(): () => void {
-  const novas: Record<string, string> = { MISTER_AUTORIZACOES: '1', LOJAS_NOS_APLICATIVOS: '1', MISTER_PEDIDO_DE_PLANO: '1', SEGREDOS_CHAVE: randomBytes(32).toString('base64') };
+  const novas: Record<string, string> = { MISTER_AUTORIZACOES: '1', LOJAS_NOS_APLICATIVOS: '1', MISTER_PEDIDO_DE_PLANO: '1', MISTER_DOCUMENTOS: '1', SEGREDOS_CHAVE: randomBytes(32).toString('base64') };
   const antes = Object.fromEntries(Object.keys(novas).map((c) => [c, process.env[c]]));
   Object.assign(process.env, novas);
   return () => {
@@ -147,11 +147,11 @@ export const naPorta = (b: Bancada) => {
 export type Portas = ReturnType<typeof naPorta>;
 
 /** Lê a frase e a assina, como a tela faz. */
-export async function dar(p: Portas, u: AuthUser, o: { tipo: Tipo; lojas: string[]; limite: number; dias?: number; pin?: string }): Promise<{ id: string; frase: any }> {
-  const { tipo, lojas, limite, dias = 90 } = o;
-  const frase = await p.frase(u, { acao: 'nova', tipo, lojas: lojas.join(','), limite: String(limite), dias: String(dias) });
+export async function dar(p: Portas, u: AuthUser, o: { tipo: Tipo; lojas: string[]; limite: number; valor?: number; dias?: number; pin?: string }): Promise<{ id: string; frase: any }> {
+  const { tipo, lojas, limite, valor, dias = 90 } = o;
+  const frase = await p.frase(u, { acao: 'nova', tipo, lojas: lojas.join(','), limite: String(limite), ...(valor ? { valor: String(valor) } : {}), dias: String(dias) });
   const id = randomUUID();
-  await p.assinar(u, { id, acao: 'nova', tipo, lojas, limite, dias, marca: frase.marca, pin: o.pin ?? PIN });
+  await p.assinar(u, { id, acao: 'nova', tipo, lojas, limite, ...(valor ? { valor } : {}), dias, marca: frase.marca, pin: o.pin ?? PIN });
   return { id, frase };
 }
 

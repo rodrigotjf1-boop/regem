@@ -278,6 +278,7 @@ const ONDE = {
   'Configurações › Loja': () => temNoMenu('Loja'),
   'Financeiro › Pacote do contador': () => temNoMenu('Pacote do contador'),
   'Mister › Pessoas': () => temNoMenu('Mister'),
+  'Mister › Para você': () => temNoMenu('Mister') && doFront('app', 'mister', 'page.tsx').includes("'para-voce': 'Para você'"),
   'Mister › Autorizações': () => temNoMenu('Mister') && doFront('app', 'mister', 'page.tsx').includes("autorizacoes: 'Autorizações'"),
   'Mister › Avisos e relatórios': () => temNoMenu('Mister') && doFront('app', 'mister', 'page.tsx').includes("avisos: 'Avisos e relatórios'"),
 };

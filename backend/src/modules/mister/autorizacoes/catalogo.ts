@@ -9,7 +9,7 @@ import { diaBr, noDia } from '../../fiscal-conferencia/fiscal-conferencia.textos
 //
 // As frases são as que a pessoa assina com o PIN, e saem só daqui: a tela, a página do PIN e a conversa mostram o que este arquivo monta.
 
-export const TIPOS = ['religar', 'plano', 'impressao', 'teste', 'nota'] as const;
+export const TIPOS = ['religar', 'plano', 'impressao', 'teste', 'nota', 'boleto'] as const;
 export type Tipo = (typeof TIPOS)[number];
 export const ehTipo = (v: unknown): v is Tipo => TIPOS.includes(v as Tipo);
 
@@ -26,8 +26,10 @@ export interface TipoDeAutorizacao {
   fica: string;
   por: Por;
   limites: readonly number[];
+  /** Até quanto cada um, em centavos. Só o que mexe com a lista de contas tem. */
+  valores?: readonly number[];
   /** O que vem escolhido em "Dar uma". */
-  deInicio: { limite: number; dias: Dias };
+  deInicio: { limite: number; valor?: number; dias: Dias };
   fez: string;
   volta: string;
   /** Vale para a empresa inteira, e só o presidente vê. */
@@ -37,8 +39,11 @@ export interface TipoDeAutorizacao {
   confere: readonly string[];
   /** A ligação de que ela depende: caiu, ela para sozinha. */
   cai: string;
-  /** A porta por onde a ação sai: o procedimento da proposta, ou o pedido do plano. Nada de PIN, dinheiro, publicação ou dado de alguém. */
-  porta: 'aplicativo_arrumar' | 'pedido_de_plano' | 'reiniciar_impressao' | 'imprimir_teste' | 'consultar_nota';
+  /**
+   * A porta por onde a ação sai: o procedimento da proposta, o pedido do plano, ou a anotação do boleto que a pessoa fotografou. Nada de PIN,
+   * pagamento, publicação ou dado de alguém.
+   */
+  porta: 'aplicativo_arrumar' | 'pedido_de_plano' | 'reiniciar_impressao' | 'imprimir_teste' | 'consultar_nota' | 'anotar_boleto';
   /**
    * A versão da porta. Mudou o que a ação faz? Suba o número: quem assinou a anterior deixa de valer e assina de novo (a frase dizia
    * outra coisa).
@@ -101,6 +106,17 @@ export const CATALOGO: Readonly<Record<Tipo, TipoDeAutorizacao>> = {
     confere: ['A nota foi mandada e ficou sem resposta.', 'A última pergunta foi há mais de 10 minutos.', 'Ainda cabe no limite de perguntas da SEFAZ.'],
     cai: 'O certificado da loja venceu.', porta: 'consultar_nota', versao: 1,
   },
+  // SQ-3: o fato é a foto que a pessoa manda. Só anota, nas mesmas condições de antes da frase; ela acrescenta o valor, a quantidade e a data.
+  boleto: {
+    nome: 'Anotar o boleto por foto',
+    quando: 'você mandar a foto de um boleto com o código certo, de um fornecedor do cadastro',
+    faz: 'anotar esse boleto nas contas a pagar',
+    fica: 'Pagar continua com você.',
+    por: 'mes', limites: [5, 10, 20], valores: [50_000, 100_000, 200_000, 500_000], deInicio: { limite: 10, valor: 200_000, dias: 90 },
+    fez: 'Anotou', volta: 'Tem "Desfazer", e nada é pago.', soPresidente: true, avisaAntes: false,
+    confere: ['O valor e a data saem do código de barras.', 'O CNPJ é o do fornecedor do cadastro.', 'Esse boleto ainda não está na lista.'],
+    cai: 'O fornecedor mudou de conta ou de CNPJ.', porta: 'anotar_boleto', versao: 1,
+  },
 };
 
 /** O que toda autorização confere por último, qualquer que seja o tipo. */
@@ -137,10 +153,15 @@ export const lojasDitas = (lojas: readonly LojaDita[]): string =>
 
 // ── a frase ──
 
+/** "R$ 2.000,00", sem quebrar entre o cifrão e o número. */
+export const emReais = (centavos: number): string => `R$\u00a0${(centavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 export interface ParaAssinar {
   tipo: Tipo;
   lojas: readonly LojaDita[];
   limite: number;
+  /** Até quanto cada um, em centavos. Nulo nos tipos sem valor. */
+  valor?: number | null;
   dias: Dias;
   /** O dia da assinatura e o último dia em que ela vale (AAAA-MM-DD). */
   de: string;
@@ -148,9 +169,10 @@ export interface ParaAssinar {
 }
 
 /** A frase inteira, como a pessoa a assina. */
-export function frase(a: Pick<ParaAssinar, 'tipo' | 'lojas' | 'limite' | 'ate'>): string {
+export function frase(a: Pick<ParaAssinar, 'tipo' | 'lojas' | 'limite' | 'valor' | 'ate'>): string {
   const t = CATALOGO[a.tipo];
-  return `Sempre que ${t.quando}, o Mister pode ${t.faz}. Até ${a.limite} por ${POR_DITO[t.por]}. Vale até ${diaBr(a.ate)}, ${ondeVale(a.lojas)}.`;
+  const cada = a.valor ? `, de até ${emReais(a.valor)} cada` : '';
+  return `Sempre que ${t.quando}, o Mister pode ${t.faz}. Até ${a.limite} por ${POR_DITO[t.por]}${cada}. Vale até ${diaBr(a.ate)}, ${ondeVale(a.lojas)}.`;
 }
 
 /**
@@ -160,7 +182,8 @@ export function frase(a: Pick<ParaAssinar, 'tipo' | 'lojas' | 'limite' | 'ate'>)
  */
 export function marcaDaFrase(tenantId: string, a: ParaAssinar): string {
   const t = CATALOGO[a.tipo];
-  const partes = [tenantId, a.tipo, String(t.versao), [...a.lojas].map((l) => l.id).sort().join(','), String(a.limite), String(a.dias), a.de, a.ate, frase(a), t.fica];
+  // O valor só entra quando existe: a impressão das que não têm continua a mesma.
+  const partes = [tenantId, a.tipo, String(t.versao), [...a.lojas].map((l) => l.id).sort().join(','), String(a.limite), String(a.dias), a.de, a.ate, frase(a), t.fica, ...(a.valor ? [String(a.valor)] : [])];
   return createHash('sha256').update(partes.join('\u0000')).digest('hex');
 }
 

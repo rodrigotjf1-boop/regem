@@ -1,7 +1,8 @@
 'use client';
 
 import { apiAutorizacoes } from '@/lib/api-autorizacoes';
-import { TOM, tituloDeAssinar, type AutorizacaoAberta, type Escolha, type OpcaoDeAutorizar, type QuePede, type TelaDasAutorizacoes, type UsoNaTela } from '@/lib/autorizacoes';
+import { TOM, escolhaDaOferta, limiteNaFrase, tituloDeAssinar, type AutorizacaoAberta, type Escolha, type OpcaoDeAutorizar, type QuePede, type TelaDasAutorizacoes, type UsoNaTela } from '@/lib/autorizacoes';
+import { emReais } from '@/lib/conciliacao';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
 import { BOTAO_DO_PE, Faixa, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
 import { Button } from '@/components/ui/button';
@@ -75,7 +76,15 @@ function OPe({ a, pedir, aoDecidir }: { a: AutorizacaoAberta; pedir: TelaDasAuto
       {pode.mudar && (
         <Button
           type="button" variant="outline" className={BOTAO_DO_PE}
-          onClick={() => aoDecidir({ o: 'assinar', q: { escolha: { acao: 'mudar', ...base, limite: escolhas.limite, dias: escolhas.dias }, limites: { opcoes: escolhas.limites, por: escolhas.por } } })}
+          onClick={() =>
+            aoDecidir({
+              o: 'assinar',
+              q: {
+                escolha: { acao: 'mudar', ...base, limite: escolhas.limite, ...(escolhas.valor ? { valor: escolhas.valor } : {}), dias: escolhas.dias },
+                limites: { opcoes: escolhas.limites, por: escolhas.por, valores: escolhas.valores },
+              },
+            })
+          }
         >
           {tituloDeAssinar('mudar', escolhas.limites.length)}
         </Button>
@@ -89,7 +98,7 @@ function Conteudo({ a, velha, aoDecidir }: { a: AutorizacaoAberta; velha?: strin
     <div className="space-y-4">
       {velha && <Faixa tom="aviso" titulo={velha} />}
       <p className={`text-sm ${texto2}`}>
-        {a.onde}. {a.limite}.
+        {a.onde}. {limiteNaFrase(a.limite, a.cada)}.
       </p>
       <Faixa tom={TOM[a.topo.tom]} titulo={a.topo.titulo}>
         {a.topo.texto}
@@ -170,9 +179,10 @@ export function GavetaDaOferta({ item, vez, aoDecidir, aoFechar }: { item: QuePe
   // O limite com que ela começa vem de "Dar uma", que sabe também onde ainda dá para autorizar.
   const { l, carregar } = useLeitura(apiAutorizacoes.dar, vez, 'Não consegui ler esta autorização agora.');
   const o = l.tipo === 'ok' ? l.v.opcoes.find((x) => x.tipo === item.tipo) : undefined;
-  const livre = !!o && !!item.loja && o.lojas.some((x) => x.id === item.loja!.id);
-  const escolha: Escolha | null = livre ? { acao: 'nova', tipo: item.tipo, lojas: [item.loja!.id], ...o!.deInicio } : null;
+  const escolha = l.tipo === 'ok' ? escolhaDaOferta(item, o, l.v.todasAsLojas) : null;
   const n = item.respostas.length;
+  // Quem já tinha o boleto por foto entrando sozinho não aprovou nada aqui: falta a assinatura, e até quando nada muda vem escrito.
+  const semLoja = item.qual === 'oferta' && !item.loja;
   return (
     <Gaveta
       titulo={item.nome}
@@ -192,7 +202,11 @@ export function GavetaDaOferta({ item, vez, aoDecidir, aoFechar }: { item: QuePe
       }
     >
       <div className="space-y-4">
-        {item.qual === 'oferta' ? (
+        {semLoja ? (
+          <Faixa tom="info" titulo="Falta a sua assinatura">
+            {item.texto}
+          </Faixa>
+        ) : item.qual === 'oferta' ? (
           <Faixa tom="info" titulo={`Você aprovou ${n === 1 ? '1 vez' : `${n} vezes`} seguidas`}>
             Nenhuma deu errado. Se você quiser, ele faz sozinho.
           </Faixa>
@@ -206,10 +220,10 @@ export function GavetaDaOferta({ item, vez, aoDecidir, aoFechar }: { item: QuePe
         ) : l.tipo === 'erro' ? (
           <Falhou msg={l.msg} tentar={carregar} />
         ) : escolha ? (
-          <DaEscolha escolha={escolha} o={o!} />
+          <DaEscolha escolha={escolha} o={o!} semLoja={semLoja} />
         ) : (
           <Faixa tom="aviso" titulo="Ainda não dá para autorizar">
-            {o?.nota ?? 'Esta já vale nesta loja.'}
+            {o?.nota ?? (semLoja ? 'Esta já vale.' : 'Esta já vale nesta loja.')}
           </Faixa>
         )}
         {n > 0 && (
@@ -228,8 +242,9 @@ export function GavetaDaOferta({ item, vez, aoDecidir, aoFechar }: { item: QuePe
   );
 }
 
-function DaEscolha({ escolha, o }: { escolha: Escolha; o: OpcaoDeAutorizar }) {
+function DaEscolha({ escolha, o, semLoja }: { escolha: Escolha; o: OpcaoDeAutorizar; semLoja: boolean }) {
   const f = useFrase(escolha);
+  const limite = limiteNaFrase(`até ${o.deInicio.limite} por ${o.por}`, o.deInicio.valor ? `de até ${emReais(o.deInicio.valor)} cada` : null);
   return (
     <>
       <Secao titulo="A frase que você assinaria">
@@ -238,8 +253,10 @@ function DaEscolha({ escolha, o }: { escolha: Escolha; o: OpcaoDeAutorizar }) {
       </Secao>
       <Secao titulo="O que muda">
         <Pares>
-          <Par rotulo="Hoje">Ele pergunta, e você responde toda vez</Par>
-          <Par rotulo="Com a autorização">Ele faz na hora, até {o.deInicio.limite} por {o.por}, e conta depois</Par>
+          <Par rotulo={semLoja ? 'Sem a assinatura' : 'Hoje'}>Ele pergunta, e você responde toda vez</Par>
+          <Par rotulo="Com a autorização">
+            Ele faz na hora, {limite}, e conta depois
+          </Par>
         </Pares>
       </Secao>
       <Secao titulo="O que ele confere antes de cada vez">

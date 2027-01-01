@@ -172,6 +172,8 @@ export function provaDoUso(bancada: () => Bancada): void {
         const as = (hora: string) => instanteDoRelogio(`${hoje}T${hora}`, FUSO_OPERACAO)!;
         for (const { id } of c.lojas) await planoAcabando(b, c, id, await liameLigado(b, c, id), 5);
         const { id } = await dar(p, u, { tipo: 'plano', lojas: c.lojas.map((l) => l.id), limite: 1 });
+        // A véspera tem a prova dela, em `perguntas-pg`: aqui ela está desligada, e vale a hora do fato.
+        await b.q(`insert into mister_aviso_regra (tenant_id, tipo, ligado) values ($1, 'autorizacao_vespera', false)`, [c.tenantId]);
         expect((await volta(c, as('09:59'))).usou).toBe(0);
         // Um por mês, somando as lojas da frase.
         expect((await volta(c, as('10:00'))).usou).toBe(1);
@@ -258,7 +260,8 @@ export function provaDoUso(bancada: () => Bancada): void {
         expect([...perguntas, ...religou, ...(await comandos(c))]).toEqual([]);
 
         // E a prova pelo outro lado: as tabelas que a volta lê. Conversa, documento, e-mail e pedido não estão entre elas.
-        const lidas = new Set(textos.flatMap((t) => [...t.matchAll(/\b(?:from|join)\s+([a-z_0-9]+)/g)].map((m) => m[1])));
+        // Fora a frase do boleto por foto (`abrirAsFrases`): ela conta quem já o usava, só para a frase esperar a assinatura. Não usa autorização nenhuma.
+        const lidas = new Set(textos.filter((t) => !/^\s*insert into mister_autorizacao_oferta/.test(t)).flatMap((t) => [...t.matchAll(/\b(?:from|join)\s+([a-z_0-9]+)/g)].map((m) => m[1])));
         const DO_REGISTRO = [
           'aplicativo_achado', 'caixa_sessao', 'colaborador', 'edge_status', 'empresa', 'equipamento', 'ficha_ingrediente', 'fiscal_config', 'fiscal_credencial', 'funcao', 'integracao', 'integracao_token_loja',
           'mister_autorizacao', 'mister_autorizacao_fora', 'mister_autorizacao_uso', 'mister_numero', 'modulo_ativacao', 'movimento_estoque', 'nota_fiscal', 'orzuni_ligacao', 'perfil_acesso', 'produto', 'produto_combo_item',
@@ -531,7 +534,7 @@ export function provaDoUso(bancada: () => Bancada): void {
         await dar(p, c.presidente, { tipo: 'nota', lojas: c.lojas.map((l) => l.id), limite: 10 });
         await dar(p, c.presidente, { tipo: 'impressao', lojas: c.lojas.map((l) => l.id), limite: 5 });
         const hoje = dataNoFuso(new Date());
-        const resumo = (lojas: { id: string }[]) => doDiaNoResumo(db(), { tenantId: c.tenantId, lojas } as any, hoje);
+        const resumo = (lojas: { id: string }[]) => doDiaNoResumo(db(), { tenantId: c.tenantId, lojas, nivel: 'presidente' } as any, hoje);
         expect(await resumo(c.lojas)).toBeNull();
         await notaSemResposta(b, c, c.l[0].id, { min: 90 });
         await notaSemResposta(b, c, c.l[1].id, { min: 80 });
@@ -564,7 +567,10 @@ export function provaDoUso(bancada: () => Bancada): void {
         await p.salvarAjustes(c.presidente, { contar: 'os_dois' });
         const n = await notaSemResposta(b, c, c.l[0].id, { min: 60 });
         await volta(c);
-        expect(enviar.mock.calls).toEqual([['5511911112222', { texto: `Perguntou: Nota ${n.numero}. A SEFAZ autorizou a nota nº ${n.numero}.` }]]);
+        const [{ id }] = await b.q(`select id::text as id from mister_autorizacao_uso where tenant_id = $1 and o_que = $2`, [c.tenantId, `Nota ${n.numero}`]);
+        expect(enviar.mock.calls).toEqual([
+          ['5511911112222', { texto: `Perguntou: Nota ${n.numero}. A SEFAZ autorizou a nota nº ${n.numero}.`, botoes: [{ id: `aut:nao_era:${id}`, titulo: 'Não era para fazer' }] }],
+        ]);
         vez.mockResolvedValue({ pode: false, motivo: 'quieto' } as any);
         await notaSemResposta(b, c, c.l[0].id, { min: 55 });
         await volta(c);

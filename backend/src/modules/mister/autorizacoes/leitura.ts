@@ -17,6 +17,8 @@ export interface Autorizacao {
   /** Em quais delas alguém já parou. */
   fora: string[];
   limite: number;
+  /** Até quanto cada um. Nulo nos tipos sem valor. */
+  valorCentavos: number | null;
   dias: number;
   de: string;
   ate: string;
@@ -73,7 +75,7 @@ export type QuaisLer = {
 export async function lerAutorizacoes(ex: Executor, tenantId: string, lojas: readonly Loja[], agora: Date, q: QuaisLer = {}): Promise<Autorizacao[]> {
   const lidas = linhas(
     await ex.execute(sql`
-      select a.id::text as id, a.raiz_id::text as "raizId", a.tipo, a.lojas::text[] as lojas, a.limite, a.dias, to_char(a.de, 'YYYY-MM-DD') as de, to_char(a.ate, 'YYYY-MM-DD') as ate,
+      select a.id::text as id, a.raiz_id::text as "raizId", a.tipo, a.lojas::text[] as lojas, a.limite, a.valor_centavos as "valorCentavos", a.dias, to_char(a.de, 'YYYY-MM-DD') as de, to_char(a.ate, 'YYYY-MM-DD') as ate,
              a.frase, a.fica, a.marca, a.porta, a.assinada_por::text as "assinadaPor", ${sqlInstante(sql`a.assinada_em`)} as "assinadaEm", a.fim, ${sqlInstante(sql`a.fim_em`)} as "fimEm",
              a.fim_por::text as "fimPor", a.fim_motivo as "fimMotivo", a.versao,
              not exists (select 1 from mister_autorizacao n where n.tenant_id = a.tenant_id and n.raiz_id = a.raiz_id and n.assinada_em > a.assinada_em) as ultima,
@@ -87,7 +89,7 @@ export async function lerAutorizacoes(ex: Executor, tenantId: string, lojas: rea
   const turnos = await turnosAbertos(ex, tenantId, lojas);
   return lidas.map((l) => {
     const dela = lojas.filter((x) => l.lojas.includes(x.id));
-    return { ...l, lojas: dela, situacao: situacaoEm(l, dela.filter((x) => !l.fora.includes(x.id)), turnos, agora, lojas) };
+    return { ...l, valorCentavos: l.valorCentavos === null ? null : Number(l.valorCentavos), lojas: dela, situacao: situacaoEm(l, dela.filter((x) => !l.fora.includes(x.id)), turnos, agora, lojas) };
   });
 }
 

@@ -84,6 +84,7 @@ function PararTodas({ botao, quais, aoFeito, aoReler, aoFechar, voltarPara }: Fi
       <Lista itens={quais} />
       <Texto rotulo="O motivo (opcional)" valor={motivo} aoMudar={setMotivo} />
       <Dica>O atendente e o andamento dos pedidos são ajustes da loja e continuam.</Dica>
+      <Dica>{'No WhatsApp, é só escrever "para tudo".'}</Dica>
     </Quadro>
   );
 }
@@ -139,14 +140,15 @@ function AgoraNao({ item, aoFeito, aoReler, aoFechar, voltarPara }: Fim & { item
   const { l, carregar } = useLeitura(apiAutorizacoes.ajustes, 0, 'Não consegui ler o seu ajuste agora.');
   const dias = l.tipo === 'ok' ? l.v.valores.agoraNao : null;
   const opcoes = [
-    ...(dias ? [{ v: 'depois' as const, rotulo: `Em ${dias} dias`, apoio: 'Até lá, ele continua perguntando toda vez.' }] : []),
+    // Sem loja, é a frase do boleto por foto: dizer "agora não" não encurta nem estica o prazo de quem já o usava.
+    ...(dias ? [{ v: 'depois' as const, rotulo: `Em ${dias} dias`, apoio: item.loja ? 'Até lá, ele continua perguntando toda vez.' : 'O que vale hoje não muda com isto.' }] : []),
     { v: 'nunca' as const, rotulo: 'Não ofereça mais esta', apoio: 'Se quiser, você dá em "Dar uma autorização".' },
   ];
   return (
     <Quadro
       titulo="Agora não" botao="Guardar" pronto={!!quando} d={d} aoFechar={aoFechar} voltarPara={voltarPara}
       aoMandar={() =>
-        quando && item.loja && void d.mandar(() => apiAutorizacoes.agoraNao({ de: 'mister', tipo: item.tipo, loja: item.loja!.id, quando }), (r) => aoFeito(r.texto), 'Não consegui guardar agora.')
+        quando && void d.mandar(() => apiAutorizacoes.agoraNao({ de: 'mister', tipo: item.tipo, loja: item.loja?.id, quando }), (r) => aoFeito(r.texto), 'Não consegui guardar agora.')
       }
     >
       <p className="break-words font-semibold">{item.nome}</p>

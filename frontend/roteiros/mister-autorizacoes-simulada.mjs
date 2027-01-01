@@ -38,20 +38,24 @@ export const PESSOAS = {
 };
 
 /** As autorizações do desenho, pelo nome da resposta gravada. */
-export const ID = Object.fromEntries(['valendo', 'parou sozinha', 'acaba logo', 'a próxima vez', 'parada', 'venceu', 'mudou o limite'].map((nome) => [nome, R[`gaveta · ${nome}`].id]));
+export const ID = Object.fromEntries(['valendo', 'parou sozinha', 'acaba logo', 'a próxima vez', 'parada', 'venceu', 'mudou o limite', 'boleto'].map((nome) => [nome, R[`gaveta · ${nome}`].id]));
 const doNome = (nome) => ({ autorizacaoId: ID[nome], versao: R[`gaveta · ${nome}`].versao });
 const nova = (o) => ({ acao: 'nova', tipo: 'teste', limite: 3, dias: 90, ...o });
 const DUAS = R['dar · presidente'].todasAsLojas.ids;
+/** O boleto por foto é de outra empresa de teste: a que já o usava antes das autorizações. */
+export const DO_BOLETO = { acao: 'nova', tipo: 'boleto', lojas: R['dar · o boleto espera'].todasAsLojas.ids, limite: 10, valor: 200_000, dias: 90 };
 /** A escolha que cada frase gravada responde. */
 const FRASES = [
   ['nova, nas duas', nova({ lojas: DUAS })], ['nova, nas duas, até 5', nova({ lojas: DUAS, limite: 5 })], ['nova, nas duas, até 5 por 30 dias', nova({ lojas: DUAS, limite: 5, dias: 30 })],
   ['nova, numa loja', nova({ lojas: [CENTRO.id] })], ['a que o gerente pediu', nova({ tipo: 'impressao', lojas: [VILA.id], limite: 2 })],
   ['mudar', { acao: 'mudar', ...doNome('valendo'), limite: 5, dias: 90 }], ['mudar para 2', { acao: 'mudar', ...doNome('valendo'), limite: 2, dias: 90 }],
   ['renovar', { acao: 'renovar', ...doNome('acaba logo') }], ['voltar', { acao: 'voltar', ...doNome('parou sozinha') }],
+  ['boleto', DO_BOLETO], ['boleto, até R$ 500 cada', { ...DO_BOLETO, valor: 50_000 }],
+  ['boleto, mudar', { acao: 'mudar', ...doNome('boleto'), limite: 10, valor: 200_000, dias: 90 }], ['boleto, mudar o valor', { acao: 'mudar', ...doNome('boleto'), limite: 10, valor: 50_000, dias: 90 }],
 ];
 const fraseDe = (escolha) => FRASES.find(([, e]) => igual(e, escolha))?.[0];
 /** O que o servidor responde a quem assina cada uma. */
-const ASSINADAS = { 'nova, nas duas': 'assinou', 'nova, numa loja': 'assinou', 'a que o gerente pediu': 'assinou', 'mudar para 2': 'mudou o limite', renovar: 'renovou', voltar: 'renovou' };
+const ASSINADAS = { 'nova, nas duas': 'assinou', 'nova, numa loja': 'assinou', 'a que o gerente pediu': 'assinou', 'mudar para 2': 'mudou o limite', renovar: 'renovou', voltar: 'renovou', boleto: 'assinou', 'boleto, até R$ 500 cada': 'assinou', 'boleto, mudar o valor': 'assinou' };
 
 /** A falha de dentro, como o servidor a manda: com o código e o texto de sempre, que a tela nunca mostra. */
 const DE_DENTRO = [{ statusCode: 500, code: 'INTERNAL_ERROR', message: 'Ocorreu um erro interno.' }, 500];
@@ -95,7 +99,7 @@ const aGaveta = (S, id) => {
   return nome && R[`gaveta · ${S.quem === 'gerente' ? `gerente, ${nome}` : nome}`];
 };
 /** A consulta da frase, com o tipo que o serviço dá a cada campo. */
-const daConsulta = (q) => Object.fromEntries([...q].map(([k, v]) => [k, k === 'lojas' ? v.split(',') : ['versao', 'limite', 'dias'].includes(k) ? Number(v) : v]));
+const daConsulta = (q) => Object.fromEntries([...q].map(([k, v]) => [k, k === 'lojas' ? v.split(',') : ['versao', 'limite', 'valor', 'dias'].includes(k) ? Number(v) : v]));
 function ler(S, rota, { id, q }) {
   if (rota === LER) return R[`tela · ${S.tela ?? S.quem}`];
   if (rota === DAR) return R[`dar · ${S.dar ?? S.quem}`];
@@ -126,12 +130,16 @@ function gravar(S, rota, id, corpo) {
     if (S.assinadas.has(chave)) return S.assinadas.get(chave);
     if (marca !== R[`frase · ${nome}`].marca) return { recusa: 'a frase mudou' };
     if (pin !== PIN) return { recusa: 'PIN errado' };
-    const r = R[`feito · ${ASSINADAS[nome]}`];
+    const feito = R[`feito · ${ASSINADAS[nome]}`];
+    // Depois de mudar, a tela abre a nova. A do boleto com outro valor não está gravada: abre a dele.
+    const r = nome === 'boleto, mudar o valor' ? { ...feito, id: ID.boleto } : feito;
     S.assinadas.set(chave, r);
     return r;
   }
   if (rota === DESTA && tem() && id === ID['a próxima vez']) return R['feito · não desta vez'];
-  if (rota === AGORA_NAO && tem('de', 'tipo', 'loja', 'quando')) return R[corpo.de === 'gerente' ? 'feito · agora não, ao gerente' : 'feito · agora não'];
+  // Só a frase do boleto é da empresa inteira, e vai sem a loja.
+  if (rota === AGORA_NAO && tem('de', 'tipo', 'quando') && corpo.de === 'mister' && corpo.tipo === 'boleto') return R['feito · agora não, ao boleto'];
+  if (rota === AGORA_NAO && corpo.tipo !== 'boleto' && tem('de', 'tipo', 'loja', 'quando')) return R[corpo.de === 'gerente' ? 'feito · agora não, ao gerente' : 'feito · agora não'];
   if (rota === SALVAR && chaves(corpo)) return (S.ajustes = { ...S.ajustes, valores: { ...S.ajustes.valores, ...corpo } });
   return undefined;
 }

@@ -90,6 +90,7 @@ import { ehDoRecado, PROCEDIMENTO_DO_RECADO } from '../contratos-da-loja/propost
 import { apresentacaoDoSalao, BOTOES_DO_SALAO, ehAcaoDoSalao, naAuditoriaDoSalao, ondeConferirNoSalao, recusadaNoSalao } from './mister-acoes-salao';
 import { apresentacaoDaRetirada, BOTOES_DA_RETIRADA, ehAcaoDaRetirada, NA_AUDITORIA_DA_RETIRADA, TEXTOS_DA_RETIRADA } from './mister-acoes-retirada';
 import { apresentacaoDoRecado, NA_AUDITORIA_DO_RECADO, nomeDoRecadoVencido, TEXTOS_DO_RECADO_DO_CONTRATO } from './mister-contratos';
+import { apresentacaoDaAssinatura, ehDaAssinatura, nomeDaAssinaturaVencida, TEXTOS_DE_ASSINAR } from './autorizacoes/proposta';
 import { ehDaCampanha, PROCEDIMENTO_DA_CAMPANHA } from '../campanhas-com-teto/proposta-da-campanha';
 import { apresentacaoDeMandarCampanha, NA_AUDITORIA_DA_CAMPANHA, nomeDaCampanhaVencida, TEXTOS_DA_CAMPANHA } from './mister-campanhas';
 import { apresentacaoDeCampanhaOuVaga, botoesDeCampanhaOuVaga, ehDeCampanhaOuVaga, naAuditoriaDeCampanhaOuVaga, ondeFica, TEXTOS_DE_CAMPANHA_E_VAGA } from './mister-acoes-campanhas-vagas';
@@ -288,6 +289,11 @@ export class MisterPropostasService implements OnModuleInit {
   private frase: PelaFrase | null = null;
   registrarPelaFrase(f: PelaFrase): void {
     this.frase = f;
+  }
+  // E a própria frase, que o presidente leu na página e assinou com o PIN (SQ3): quem a grava é o `AutorizacoesPeloMisterService`.
+  private assinatura: ((p: { id: string; tenantId: string; parametros: unknown; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
+  registrarAssinatura(f: (p: { id: string; tenantId: string; parametros: unknown; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
+    this.assinatura = f;
   }
 
   // As contas a pagar conferidas (fase C3): lançar, liberar e dar baixa, sempre com o PIN, moram no `MisterContasService`.
@@ -671,6 +677,8 @@ export class MisterPropostasService implements OnModuleInit {
           ? TEXTOS_DE_CAMPANHA_E_VAGA.recusada[p.procedimento]
         : ehDaCampanha(p.procedimento)
           ? TEXTOS_DA_CAMPANHA.recusada
+        : ehDaAssinatura(p.procedimento)
+          ? TEXTOS_DE_ASSINAR.recusada
         : ehAcaoDoSalao(p.procedimento)
           ? recusadaNoSalao(p.procedimento)
         : ehAcaoDosAplicativos(p.procedimento)
@@ -850,6 +858,17 @@ export class MisterPropostasService implements OnModuleInit {
       } catch (e: any) {
         this.logger.error(`a campanha da proposta ${p.id} falhou (${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'})`);
         return this.concluir(p, false, TEXTOS_DA_CAMPANHA.naoConfirmado);
+      }
+    }
+    // SQ3: a frase que a página do PIN mostrou, pela porta da tela das autorizações, como a pessoa.
+    if (ehDaAssinatura(p.procedimento)) {
+      if (!this.assinatura) return this.concluir(p, false, TEXTOS_DE_ASSINAR.indisponivel);
+      try {
+        const r = await this.assinatura(p);
+        return this.concluir(p, r.feita, r.texto);
+      } catch (e: any) {
+        this.logger.error(`a autorização da proposta ${p.id} falhou (${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'})`);
+        return this.concluir(p, false, TEXTOS_DE_ASSINAR.naoConfirmado);
       }
     }
     // CX5: o recado de um contrato, pela porta do envio da tela, como a pessoa.
@@ -1284,6 +1303,7 @@ export class MisterPropostasService implements OnModuleInit {
       if (ehDoOrcamento(v.procedimento)) oQue = nomeDoOrcamento(v.parametros);
       if (ehDoRecado(v.procedimento)) oQue = nomeDoRecadoVencido(v.parametros);
       if (ehDaCampanha(v.procedimento)) oQue = nomeDaCampanhaVencida(v.parametros);
+      if (ehDaAssinatura(v.procedimento)) oQue = nomeDaAssinaturaVencida(v.parametros);
       if (ehDaPergunta(v.procedimento)) oQue = nomeDaPergunta(v.parametros);
       if (v.procedimento === 'cancelar_pedido') oQue = TEXTOS_DO_CANCELAMENTO.doCancelamento((await this.lerPedido(v.tenantId, v.parametros?.pedidoId))?.nome ?? '');
       if (ehDasContas(v.procedimento) || ehDaAgenda(v.procedimento)) oQue = nomeDoPedido(v.parametros ?? {});
@@ -1336,8 +1356,8 @@ export class MisterPropostasService implements OnModuleInit {
     if (!p) return null;
     const url = `${baseDoApp()}${caminhoDoLink(codigo)}`;
     await this.auditar(p.tenantId, colaboradorId, 'mister_proposta_link_enviado', propostaId, {}, 'whatsapp');
-    // Versão 10, C5: quem ligou o PIN falado lê que pode mandar um áudio com o PIN (a página continua valendo). O que fica público com o nome da loja, não: só na página.
-    const comVoz = pinFaladoLigado() && !soNaPagina(p.procedimento) && (await this.pinFaladoDe(p.tenantId, colaboradorId));
+    // Versão 10, C5: quem ligou o PIN falado lê que pode mandar um áudio com o PIN (a página continua valendo). O que se assina só na página, não.
+    const comVoz = pinFaladoLigado() && !seAssinaNaPagina(p.procedimento) && (await this.pinFaladoDe(p.tenantId, colaboradorId));
     try {
       await this.numero.enviar(telefone, { texto: comVoz ? `${texto}\n\n${TEXTOS_DO_PIN_FALADO.noLink}` : texto, link: { titulo: TEXTOS_DO_LINK.botao, url }, proposta: propostaId });
     } catch (e: any) {
@@ -1419,7 +1439,7 @@ export class MisterPropostasService implements OnModuleInit {
     apresentacao = apresentacaoDoFiscal(p) ?? apresentacao;
     // C4 Onda 1: a tarefa de PIN pelo mapa mostra o "Vou fazer" montado pelo Regem.
     if (p.procedimento === PROCEDIMENTO_DA_TAREFA && p.parametros?.resumo) apresentacao = apresentacaoDaTarefa(p.parametros);
-    apresentacao = apresentacaoDoOrcamento(p, 'pin') ?? apresentacaoDoRecado(p, 'pin') ?? apresentacaoDeMandarCampanha(p) ?? apresentacaoDaPergunta(p, 'pin') ?? apresentacao;
+    apresentacao = apresentacaoDoOrcamento(p, 'pin') ?? apresentacaoDoRecado(p, 'pin') ?? apresentacaoDeMandarCampanha(p) ?? apresentacaoDaAssinatura(p) ?? apresentacaoDaPergunta(p, 'pin') ?? apresentacao;
     if (p.procedimento === PROCEDIMENTO_DE_PUBLICAR) apresentacao = apresentacaoDaEscala(p.parametros ?? {});
     if (ehDasContas(p.procedimento) || ehDaAgenda(p.procedimento)) apresentacao = apresentacaoDasContas(p.procedimento, p.parametros ?? {});
     if (ehDasCompras(p.procedimento)) apresentacao = apresentacaoDeMandar(p.parametros ?? {});
@@ -1462,7 +1482,7 @@ export class MisterPropostasService implements OnModuleInit {
       empresa: String(p.empresa ?? ''),
       ...apresentacao,
       pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, porDoPin(p.procedimento, por)),
-      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || p.procedimento === PROCEDIMENTO_DE_LANCAR || ehDaEscala(p.procedimento) || ehDasCompras(p.procedimento) || ehDoOrcamento(p.procedimento) || ehDoRecado(p.procedimento) || ehDaCampanha(p.procedimento) || ehDoCaso(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
+      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || p.procedimento === PROCEDIMENTO_DE_LANCAR || ehDaEscala(p.procedimento) || ehDasCompras(p.procedimento) || ehDoOrcamento(p.procedimento) || ehDoRecado(p.procedimento) || ehDaCampanha(p.procedimento) || ehDaAssinatura(p.procedimento) || ehDoCaso(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
       valeAte: new Date(p.venceEm).toISOString(),
       valeAteHora: horaNoFuso(new Date(p.venceEm)),
       restam: tentativasQueRestam(p.pinErros),
@@ -1743,7 +1763,7 @@ export class MisterPropostasService implements OnModuleInit {
    * Rodada 7, MIS-D-11 (ERR-655): o áudio do PIN falado autoriza UMA delas, escolhida antes de transcrever (com mais de uma,
    * nenhuma) — antes, a escolha era "a de link mais novo" DEPOIS da transcrição, e um pedido que chegava no meio levava o PIN.
    */
-  async pinsEsperando(tenantId: string, colaboradorId: string): Promise<Array<{ id: string; linkHash: string; soNaPagina?: true }>> {
+  async pinsEsperando(tenantId: string, colaboradorId: string): Promise<Array<{ id: string; linkHash: string; soNaPagina?: true; frase?: true }>> {
     return linhas(
       await this.db.execute(sql`
         select id::text as id, link_hash as "linkHash", procedimento from mister_proposta
@@ -1752,7 +1772,7 @@ export class MisterPropostasService implements OnModuleInit {
            and link_criado_em >= (select ligado_em from mister_vinculo where tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid)
          order by link_criado_em desc
          limit 3`),
-    ).map((l) => ({ id: String(l.id), linkHash: String(l.linkHash), ...(soNaPagina(l.procedimento) ? { soNaPagina: true as const } : {}) }));
+    ).map((l) => ({ id: String(l.id), linkHash: String(l.linkHash), ...(seAssinaNaPagina(l.procedimento) ? { soNaPagina: true as const } : {}), ...(ehDaAssinatura(l.procedimento) ? { frase: true as const } : {}) }));
   }
 
   /** MIS-D-04 (ERR-655): o teto de PIN errado da pessoa no dia, entre emissões e canais — a conta é uma só com a da escala. */
@@ -1796,8 +1816,8 @@ export class MisterPropostasService implements OnModuleInit {
            -- ERR-642: só o link da ligação de agora (o da ligação anterior não vale, nem falado).
            and link_criado_em >= (select ligado_em from mister_vinculo where tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid)`),
     );
-    // A resposta pública (RC5) se lê inteira antes: o PIN falado não a publica, nem por engano de quem chamou.
-    if (!p || soNaPagina(p.procedimento)) return { r: 'sem_proposta' };
+    // A resposta pública (RC5) e a autorização (SQ3) se leem inteiras antes: o PIN falado não assina nenhuma, nem por engano de quem chamou.
+    if (!p || seAssinaNaPagina(p.procedimento)) return { r: 'sem_proposta' };
     if (await this.pinTravadoNoDia(tenantId, colaboradorId)) return { r: 'travado_no_dia' };
     // D-AG-63: o áudio com números demais ou de menos para o PIN desta pessoa não é um PIN errado: não gasta a tentativa.
     const porOnde = porDoPin(p.procedimento, 'voz');
@@ -1914,11 +1934,13 @@ export class MisterPropostasService implements OnModuleInit {
 /**
  * A resposta a uma nota de compra à SEFAZ (NS-5), as ações do fiscal (FR-3), as da conciliação (CN-13), as do governo (CG-12), o envio do pacote à contabilidade (P5), o preço e a foto num aplicativo (AP5), a pergunta à
  * operadora do vale (LP5) e, nos prazos das pessoas, decidir, pagar, falar com a contabilidade e fechar a gorjeta (DP-14), e a retirada de um sócio (CX-9): nenhum perfil de gerente libera.
+ * E mandar uma campanha (CV-5): o teto é do presidente, e a frase e o PIN são dele. Dar uma autorização (SQ3), também.
  */
 const ehSoDoPresidente = (procedimento: unknown): boolean =>
-  ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) || ehAcaoDaConciliacao(procedimento) || ehAcaoDoGoverno(procedimento) || ehDoEnvio(procedimento) || ehAcaoDaRetirada(procedimento) || ehDaPergunta(procedimento) || ehDaCampanha(procedimento) || procedimento === 'aplicativo_acertar' || soDoPresidenteNosPrazos(procedimento) !== null;
+  ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) || ehAcaoDaConciliacao(procedimento) || ehAcaoDoGoverno(procedimento) || ehDoEnvio(procedimento) || ehAcaoDaRetirada(procedimento) || ehDaPergunta(procedimento) || ehDaCampanha(procedimento) || ehDaAssinatura(procedimento) || procedimento === 'aplicativo_acertar' || soDoPresidenteNosPrazos(procedimento) !== null;
 
-/** E mandar uma campanha (CV-5): o teto é do presidente, e a frase e o PIN são dele. */
+/** O que fica público com o nome da loja (RC5) e a autorização (SQ3): a pessoa lê inteiro e assina na página. Áudio não vale. */
+const seAssinaNaPagina = (procedimento: unknown): boolean => soNaPagina(procedimento) || ehDaAssinatura(procedimento);
 
 /** Os procedimentos de PIN que o gerente autoriza, com o PIN dele: a sessão e as ações de PIN que ele mesmo pediu. */
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).

@@ -2,10 +2,10 @@ import { somarDias } from '../../../common/data';
 import { misterAutorizacoesLigado } from '../../../common/mister-autorizacoes';
 import { ACOES } from '../mister-acoes';
 import { PROCEDIMENTOS } from '../mister-procedimentos';
-import { CATALOGO, DIAS, LojaDita, ParaAssinar, TIPOS, Tipo, ehTipo, frase, lojasDitas, marcaDaFrase, naLoja, ondeVale } from './catalogo';
+import { CATALOGO, DIAS, emReais, LojaDita, ParaAssinar, TIPOS, Tipo, ehTipo, frase, lojasDitas, marcaDaFrase, naLoja, ondeVale } from './catalogo';
 import {
-  Fim, SITUACOES_DO_USO, Situacao, UsoParaContar, aindaVale, ateQuando, caiPelosUsos, diasEntre, esperaResposta, estaViva, falhasSeguidas, limiteDito, lojasSemEla,
-  naoEraQueContam, noDiaDe, noMes, previaDoLimite, provaSemErro, quantasDito, quantasViriam, quantosUsou, seguidas, situacaoDe, teima,
+  Fim, SITUACOES_DO_USO, Situacao, UsoParaContar, aindaVale, ateQuando, ateQuandoComoAntes, caiPelosUsos, diasEntre, esperaResposta, estaViva, falhasSeguidas, limiteDito, lojasSemEla,
+  naoEraQueContam, noDiaDe, noMes, porqueNaoPelaFrase, previaDoBoleto, previaDoLimite, provaSemErro, quantasDito, quantasViriam, quantosUsou, seguidas, situacaoDe, teima,
 } from './contas';
 
 // As contas e as frases contra o desenho aprovado (`mockups/regem-mister-autorizacoes.html`): os mesmos dados, as mesmas respostas. No
@@ -15,6 +15,7 @@ const HOJE = '2027-05-17';
 const CENTRO: LojaDita = { id: 'c', nome: 'Loja Centro' };
 const NORTE: LojaDita = { id: 'n', nome: 'Loja Norte' };
 const DUAS = [CENTRO, NORTE];
+const SEM_VALOR = TIPOS.filter((t) => t !== 'boleto');
 
 type Uso = UsoParaContar & { loja: string; oQue: string };
 const u = (dia: string, loja: string, oQue: string, certo = true, naoEra = false): Uso => ({ dia, loja, oQue, situacao: certo ? 'feito' : 'falhou', naoEra });
@@ -77,7 +78,7 @@ describe('as contas, iguais às do desenho', () => {
   it('quantas ainda viriam para a pessoa, com o que aconteceu nos últimos 30 dias', () => {
     const HIST: Partial<Record<Tipo, number[]>> = { religar: [1, 1, 1, 2, 1, 1, 1, 1, 3, 1, 1], impressao: [1, 2, 1, 3], teste: [1, 1, 1, 1, 1], nota: [1, 2, 1] };
     const comO = (t: Tipo, limite: number) => previaDoLimite(t, HIST[t] ?? [], limite);
-    expect(TIPOS.map((t) => [t, comO(t, t === 'impressao' ? 2 : CATALOGO[t].deInicio.limite).viriam])).toEqual([['religar', 0], ['plano', 0], ['impressao', 1], ['teste', 0], ['nota', 0]]);
+    expect(SEM_VALOR.map((t) => [t, comO(t, t === 'impressao' ? 2 : CATALOGO[t].deInicio.limite).viriam])).toEqual([['religar', 0], ['plano', 0], ['impressao', 1], ['teste', 0], ['nota', 0]]);
     expect(quantasViriam(HIST.religar!, 1)).toBe(3);
     expect(comO('religar', 5).texto).toBe('Nos últimos 30 dias, isso aconteceu 14 vezes. No dia mais cheio, 3. Com esse limite, nenhuma viria para você.');
     expect(comO('impressao', 2).texto).toBe('Nos últimos 30 dias, isso aconteceu 7 vezes. No dia mais cheio, 3. Com esse limite, 1 ainda viria para você.');
@@ -86,9 +87,17 @@ describe('as contas, iguais às do desenho', () => {
     expect(previaDoLimite('teste', [], 3).texto).toBe('Nos últimos 30 dias, isso não aconteceu nenhuma vez.');
   });
 
+  it('o boleto: o que passa do valor e o que passa da quantidade viriam para a pessoa', () => {
+    const VALS = [128_490, 43_820, 62_000, 264_000];
+    expect([previaDoBoleto(VALS, 10, 200_000), previaDoBoleto(VALS, 10, 100_000), previaDoBoleto(VALS, 2, 500_000)].map((p) => p.viriam)).toEqual([1, 2, 2]);
+    expect(previaDoBoleto(VALS, 10, 200_000).texto).toBe('Nos últimos 30 dias, você mandou 4 boletos. Com esse limite, 1 ainda viria para você.');
+    expect(previaDoBoleto(VALS, 10, 500_000).texto).toBe('Nos últimos 30 dias, você mandou 4 boletos. Com esse limite, nenhum viria para você.');
+    expect(previaDoBoleto([], 10, 200_000).viriam).toBe(0);
+  });
+
   it('o que ainda dá para dar, a oferta depois de seis iguais, e os 60 dias sem erro', () => {
     const vivas = DESENHO.filter((a) => estaViva(sit(a))).map((a) => ({ tipo: a.tipo, lojas: a.lojas.map((l) => l.id) }));
-    expect(TIPOS.map((t) => [t, lojasSemEla(t, ['c', 'n'], vivas)])).toEqual([['religar', []], ['plano', []], ['impressao', ['n']], ['teste', ['c', 'n']], ['nota', ['c', 'n']]]);
+    expect(TIPOS.map((t) => [t, lojasSemEla(t, ['c', 'n'], vivas)])).toEqual([['religar', []], ['plano', []], ['impressao', ['n']], ['teste', ['c', 'n']], ['nota', ['c', 'n']], ['boleto', ['c', 'n']]]);
     expect(seguidas([1, 1, 1, 1, 1, 1, 0, 1].map((x) => ({ sim: !!x })))).toBe(6);
     expect(seguidas([])).toBe(0);
     expect(provaSemErro('2027-05-15', '2027-01-18', HOJE, 60)).toEqual({ dias: 2, quando: '2027-07-14' });
@@ -107,6 +116,9 @@ describe('a frase que se assina', () => {
       'Sempre que um produto parado por falta voltar a ter estoque, o Mister pode religar esse produto nos aplicativos em que ele estava à venda. Até 5 por dia. Vale até 20/06/2027, nas duas lojas.',
     );
     expect(frase(daOferta({ tipo: 'plano', lojas: DUAS, limite: 1 }))).toContain('Até 1 por mês. Vale até 15/08/2027, nas duas lojas.');
+    expect(frase(daOferta({ tipo: 'boleto', lojas: DUAS, limite: 10, valor: 200_000 }))).toBe(
+      'Sempre que você mandar a foto de um boleto com o código certo, de um fornecedor do cadastro, o Mister pode anotar esse boleto nas contas a pagar. Até 10 por mês, de até R$\u00a02.000,00 cada. Vale até 15/08/2027, nas duas lojas.',
+    );
   });
 
   it('diz as lojas pelo nome, e as da empresa pela conta', () => {
@@ -127,19 +139,46 @@ describe('a frase que se assina', () => {
     ];
     expect(new Set([base, ...outras]).size).toBe(outras.length + 1);
     expect(marcaDaFrase('e1', daOferta({ lojas: [NORTE, CENTRO] }))).toBe(marcaDaFrase('e1', daOferta({ lojas: DUAS })));
+    // O valor também é parte do que se assina, e a frase sem valor continua com a impressão de antes.
+    const boleto = (valor: number) => marcaDaFrase('e1', daOferta({ tipo: 'boleto', limite: 10, valor }));
+    expect(boleto(200_000)).not.toBe(boleto(500_000));
+    expect(marcaDaFrase('e1', daOferta({ valor: null }))).toBe(base);
+  });
+});
+
+describe('o boleto por foto com a frase assinada', () => {
+  const a = { limite: 10, valorCentavos: 200_000 };
+  const b = { centavos: 128_490, encaminhada: false, deQuemAssinou: true };
+
+  it('entra dentro do valor e da quantidade, na foto de quem assinou; fora disso, ele pergunta e sabe por quê', () => {
+    expect(porqueNaoPelaFrase(a, b, 9, false)).toBeNull();
+    expect(porqueNaoPelaFrase(a, { ...b, centavos: 200_000 }, 0, false)).toBeNull();
+    expect(porqueNaoPelaFrase(a, { ...b, centavos: 200_001 }, 0, false)).toBe('acima_do_valor');
+    expect(porqueNaoPelaFrase(a, b, 10, false)).toBe('acima_do_limite');
+    expect(porqueNaoPelaFrase(a, { ...b, encaminhada: true }, 0, false)).toBe('encaminhada');
+    expect(porqueNaoPelaFrase(a, { ...b, deQuemAssinou: false }, 0, false)).toBe('outra_assinou');
+    expect(porqueNaoPelaFrase(a, b, 0, true)).toBe('autorizacao_parada');
+    // Sem valor lido, ou sem o valor da frase, não há o que comparar: ele pergunta.
+    expect(porqueNaoPelaFrase(a, { ...b, centavos: 0 }, 0, false)).not.toBeNull();
+    expect(porqueNaoPelaFrase({ ...a, valorCentavos: null }, b, 0, false)).not.toBeNull();
+  });
+
+  it('quem já usava continua por 30 dias, contados do dia em que a frase apareceu', () => {
+    expect(ateQuandoComoAntes('2027-05-17')).toBe('2027-06-16');
+    expect(emReais(200_000)).toBe('R$\u00a02.000,00');
   });
 });
 
 describe('o catálogo é fechado', () => {
-  it('tem os cinco tipos da primeira leva, e nada além deles', () => {
+  it('tem os cinco tipos da primeira leva e o boleto por foto, e nada além deles', () => {
     expect(Object.keys(CATALOGO)).toEqual([...TIPOS]);
-    expect([...TIPOS]).toEqual(['religar', 'plano', 'impressao', 'teste', 'nota']);
-    for (const fora of ['boleto', 'pagar', 'cancelar', 'constructor', '__proto__', '', null, undefined, 1]) expect(ehTipo(fora)).toBe(false);
+    expect([...TIPOS]).toEqual(['religar', 'plano', 'impressao', 'teste', 'nota', 'boleto']);
+    for (const fora of ['entregador', 'pagar', 'cancelar', 'constructor', '__proto__', '', null, undefined, 1]) expect(ehTipo(fora)).toBe(false);
   });
 
   it('nenhuma porta pede PIN, mexe com dinheiro, publica ou leva dado de alguém', () => {
     expect(TIPOS.map((t) => [t, CATALOGO[t].porta])).toEqual([
-      ['religar', 'aplicativo_arrumar'], ['plano', 'pedido_de_plano'], ['impressao', 'reiniciar_impressao'], ['teste', 'imprimir_teste'], ['nota', 'consultar_nota'],
+      ['religar', 'aplicativo_arrumar'], ['plano', 'pedido_de_plano'], ['impressao', 'reiniciar_impressao'], ['teste', 'imprimir_teste'], ['nota', 'consultar_nota'], ['boleto', 'anotar_boleto'],
     ]);
     const portas = new Set<string>(TIPOS.map((t) => CATALOGO[t].porta));
     // As ações da conversa: tirando a de arrumar nos aplicativos (que aqui só religa), nenhuma tem autorização.
@@ -151,11 +190,17 @@ describe('o catálogo é fechado', () => {
     for (const p of ['reiniciar_impressao', 'imprimir_teste', 'consultar_nota'] as const) expect(PROCEDIMENTOS[p].nivel).toBe('botao');
     // E o que as frases dizem: nenhuma promete o que não se autoriza.
     const proibido = /\bpag(?:ar|a|ue)\b|transferir|estorn|devolver|publicar|postar|apagar|excluir|senha|mensagem|e-mail|telefone|\bcpf\b|cliente|admitir|demitir|assinar/i;
-    for (const t of TIPOS) expect(`${CATALOGO[t].quando} ${CATALOGO[t].faz}`).not.toMatch(proibido);
+    for (const t of SEM_VALOR) expect(`${CATALOGO[t].quando} ${CATALOGO[t].faz}`).not.toMatch(proibido);
+    // O boleto é o único com valor: anota "nas contas a pagar", e diz que pagar continua com a pessoa.
+    expect(TIPOS.filter((t) => CATALOGO[t].valores)).toEqual(['boleto']);
+    expect(`${CATALOGO.boleto.quando} ${CATALOGO.boleto.faz}`.replace('nas contas a pagar', '')).not.toMatch(proibido);
+    expect(CATALOGO.boleto.fica).toBe('Pagar continua com você.');
   });
 
   it('os limites e os dias são os do desenho, e o começo cabe neles', () => {
-    expect(TIPOS.map((t) => [t, ...CATALOGO[t].limites])).toEqual([['religar', 3, 5, 10], ['plano', 1], ['impressao', 1, 2, 3, 5], ['teste', 1, 3, 5], ['nota', 5, 10, 20]]);
+    expect(TIPOS.map((t) => [t, ...CATALOGO[t].limites])).toEqual([['religar', 3, 5, 10], ['plano', 1], ['impressao', 1, 2, 3, 5], ['teste', 1, 3, 5], ['nota', 5, 10, 20], ['boleto', 5, 10, 20]]);
+    expect(CATALOGO.boleto.valores).toEqual([50_000, 100_000, 200_000, 500_000]);
+    expect(CATALOGO.boleto.valores).toContain(CATALOGO.boleto.deInicio.valor);
     expect([...DIAS]).toEqual([30, 60, 90]);
     for (const t of TIPOS) {
       expect(CATALOGO[t].limites).toContain(CATALOGO[t].deInicio.limite);
