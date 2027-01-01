@@ -10,7 +10,7 @@
 //  - CI-6: na 5x2, turno de até 8 h por dia (a Constituição, art. 7º, XIII; as 8 h 24 min só com acordo de compensação);
 //  - CI-8: domingo de folga — na 5x2 o domingo está nas folgas; na 12x36 (dia sim, dia não) cai a cada 2 semanas;
 //  - CI-4: a hora pelo divisor da data (`divisorDaHora`: 210 desde 16/12/2026, 200 desde 16/12/2027);
-//  - o piso da função: o MAIOR piso vigente na data (lido pelo servidor); sem piso, o salário mínimo;
+//  - o piso da função: o MAIOR piso vigente na data (lido pelo servidor); sem piso, ou com ele abaixo, o salário mínimo da data;
 //  - CI-7: a 12x36 só com convenção ou acordo coletivo que a permita, vigente e com o arquivo assinado;
 //  - a média do mês da 12x36: o mês de 31 dias com 16 turnos contra o teto da média da semana (42 h → 186 h).
 // Dinheiro em CENTAVOS do começo ao fim; a hora arredonda a centavo UMA vez (V157).
@@ -30,6 +30,7 @@ import {
   type Violacao,
 } from '../../common/regras-escala';
 import { somarDias } from '../../common/data';
+import { salarioMinimoNaData } from '../../common/salario-minimo';
 
 export const DIAS_DA_SEMANA = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'] as const;
 export type DiaDaSemana = (typeof DIAS_DA_SEMANA)[number];
@@ -52,11 +53,6 @@ const COM_ARTIGO: Record<DiaDaSemana, string> = {
   sab: 'no sáb.',
   dom: 'no dom.',
 };
-
-// O salário mínimo nacional de 2026: R$ 1.621,00 (o valor do plano aprovado e do protótipo; o decreto: [confirmar]).
-// Vale para a vaga sem piso cadastrado: passar dele não basta (vale o maior piso da função). Muda todo 1º de janeiro —
-// o valor de 2027 entra aqui quando for publicado.
-export const SALARIO_MINIMO = { desde: '2026-01-01', centavos: 162_100 } as const;
 
 export const ESCALAS_DA_VAGA = ['5x2', '12x36'] as const;
 export type EscalaDaVaga = (typeof ESCALAS_DA_VAGA)[number];
@@ -493,7 +489,11 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
 
   // 3) O salário: a hora pelo divisor (CI-4) e o piso da função.
   let horaCentavos: number | null = null;
-  const pisoCentavos = ctx.piso?.centavos ?? null;
+  // O salário nunca fica abaixo do mínimo da data. O piso cadastrado só manda quando alcança o mínimo: em janeiro o mínimo
+  // sobe antes da convenção, e o piso do ano anterior fica para trás (em 2027, R$ 1.637,21 contra R$ 1.743,00).
+  const minimo = salarioMinimoNaData(data);
+  const pisoCadastrado = ctx.piso?.centavos ?? null;
+  const pisoCentavos = pisoCadastrado !== null && pisoCadastrado >= minimo.centavos ? pisoCadastrado : null;
   if (e.salarioCentavos === null) {
     itens.push({
       codigo: 'salario',
@@ -541,42 +541,62 @@ export function conferirVagaClt(e: EntradaDaVaga, ctx: ContextoDaVaga): Conferen
               titulo: 'Piso da função',
               detalhe:
                 `${reais(e.salarioCentavos)} fica abaixo do piso de ${reais(pisoCentavos)} (na hora, ${reais(horaCentavos)} contra ` +
-                `${reais(pisoHora)}). Passar do salário mínimo (${reais(SALARIO_MINIMO.centavos)}) não basta: vale o maior piso da função.`,
+                `${reais(pisoHora)}). Passar do salário mínimo (${reais(minimo.centavos)}) não basta: vale o maior piso da função.`,
               motivo: 'O salário fica abaixo do piso da função.',
               conserto: { rotulo: `Salário de ${reais(pisoCentavos)}`, muda: { salarioCentavos: pisoCentavos } },
             },
       );
     } else {
-      if (e.escala === '5x2') linhas.push({ rotulo: 'Salário mínimo no mês', valor: reais(SALARIO_MINIMO.centavos) });
+      if (e.escala === '5x2') linhas.push({ rotulo: 'Salário mínimo no mês', valor: reais(minimo.centavos) });
       itens.push(
-        e.salarioCentavos >= SALARIO_MINIMO.centavos
+        e.salarioCentavos >= minimo.centavos
           ? {
               codigo: 'piso',
               ok: true,
               tipo: 'regra',
               titulo: 'Piso da função',
-              detalhe: `${reais(e.salarioCentavos)} por mês, acima do salário mínimo (${reais(SALARIO_MINIMO.centavos)}).`,
+              detalhe: `${reais(e.salarioCentavos)} por mês, ${e.salarioCentavos === minimo.centavos ? 'igual ao' : 'acima do'} salário mínimo (${reais(minimo.centavos)}).`,
             }
           : {
               codigo: 'piso',
               ok: false,
               tipo: 'regra',
               titulo: 'Piso da função',
-              detalhe: `${reais(e.salarioCentavos)} fica abaixo do salário mínimo (${reais(SALARIO_MINIMO.centavos)}).`,
+              detalhe: `${reais(e.salarioCentavos)} fica abaixo do salário mínimo (${reais(minimo.centavos)}).`,
               motivo: 'O salário fica abaixo do salário mínimo.',
-              conserto: { rotulo: `Salário de ${reais(SALARIO_MINIMO.centavos)}`, muda: { salarioCentavos: SALARIO_MINIMO.centavos } },
+              conserto: { rotulo: `Salário de ${reais(minimo.centavos)}`, muda: { salarioCentavos: minimo.centavos } },
             },
       );
+      itens.push(
+        pisoCadastrado !== null
+          ? {
+              codigo: 'piso_abaixo_do_minimo',
+              ok: true,
+              tipo: 'aviso',
+              titulo: 'O piso cadastrado ficou abaixo do salário mínimo',
+              detalhe:
+                `O piso de ${reais(pisoCadastrado)} é menor que o salário mínimo de ${reais(minimo.centavos)}: vale o mínimo. Quando a ` +
+                'convenção nova sair, cadastre o piso em Pessoas › Contratação › Ajustes.',
+            }
+          : {
+              codigo: 'sem_piso',
+              ok: true,
+              tipo: 'aviso',
+              titulo: 'Nenhum piso cadastrado para a função',
+              detalhe:
+                'Passar do salário mínimo não basta: vale o maior piso da função na convenção da loja. O piso se cadastra em ' +
+                'Pessoas › Contratação › Ajustes.',
+            },
+      );
+    }
+    if (!minimo.doAno)
       itens.push({
-        codigo: 'sem_piso',
+        codigo: 'minimo_do_ano',
         ok: true,
         tipo: 'aviso',
-        titulo: 'Nenhum piso cadastrado para a função',
-        detalhe:
-          'Passar do salário mínimo não basta: vale o maior piso da função na convenção da loja. O piso se cadastra em ' +
-          'Pessoas › Contratação › Ajustes.',
+        titulo: `O salário mínimo de ${data.slice(0, 4)} ainda não está no Regem`,
+        detalhe: `A conta usou o último que o Regem tem, ${reais(minimo.centavos)}. Confirme o valor com a contabilidade.`,
       });
-    }
   }
 
   // 4) Os avisos (não barram): a hora noturna e a semana de 40 h que vem.

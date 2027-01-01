@@ -17,8 +17,9 @@ import {
   variavel,
   type PorQueSemModelo,
 } from '../convocacao/textos';
+import { salarioMinimoNaData } from '../../common/salario-minimo';
 import { listaComE } from '../contrato/textos/comum';
-import { horaCurta, horasPorExtenso, reais, SALARIO_MINIMO } from '../vaga-clt/conferencia-da-vaga';
+import { horaCurta, horasPorExtenso, reais } from '../vaga-clt/conferencia-da-vaga';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -438,9 +439,9 @@ const diaMes = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 /** Quantas contas do mês a linha do bruto escreve uma a uma. */
 const CONTAS_ESCRITAS = 4;
 
-/** O bruto do mês abaixo do salário mínimo (a fonte única do valor: `SALARIO_MINIMO`). */
-export function abaixoDoMinimo(brutoDoMes: number): boolean {
-  return brutoDoMes < SALARIO_MINIMO.centavos;
+/** O bruto do mês abaixo do salário mínimo da competência (a fonte única do valor: `common/salario-minimo.ts`). */
+export function abaixoDoMinimo(brutoDoMes: number, competencia: string): boolean {
+  return brutoDoMes < salarioMinimoNaData(competencia).centavos;
 }
 
 /** A frase do imposto de renda (C:137): o zero até R$ 5.000,00 ou, acima dele, o aviso [proposta] — nunca um valor. */
@@ -502,8 +503,8 @@ export function inssDaGaveta(p: {
         `Pelo acumulado, o 3º turno do mês desconta ${reais(tres.inssDoMes)} − ${reais(dois.inssDoMes)} = ` +
         `${reais(tres.inssDoMes - dois.inssDoMes)}, e o último Pix do mês já sai certo.`,
     },
-    abaixoDoMinimo: abaixoDoMinimo(p.brutoDoMes)
-      ? `Com ${n} ${n === 1 ? 'convocação' : 'convocações'}, o mês fica abaixo de ${reais(SALARIO_MINIMO.centavos)} e só conta como tempo de ` +
+    abaixoDoMinimo: abaixoDoMinimo(p.brutoDoMes, p.competencia)
+      ? `Com ${n} ${n === 1 ? 'convocação' : 'convocações'}, o mês fica abaixo de ${reais(salarioMinimoNaData(p.competencia).centavos)} e só conta como tempo de ` +
         `contribuição se ${aPessoa(p.nome, p.sexo)} complementar (Emenda Constitucional 103/2019, art. 29); a guia e a alíquota ficam a confirmar.`
       : null,
     ir: { aConfirmar: p.irAConfirmar, texto: textoDoIr(p.irAConfirmar, p.competencia, p.brutoDoMes) },

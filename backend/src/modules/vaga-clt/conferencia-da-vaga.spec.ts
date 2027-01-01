@@ -1,6 +1,6 @@
 // A conferência da vaga CLT com os casos do protótipo (aba "Vaga CLT" de mockups/regem-contratacao-intermitente.html):
-// 5x2 tudo certo, o turno de 8 h 24 min, sem domingo de folga, abaixo do piso de R$ 1.637,21, e a 12x36 sem e com o
-// acordo coletivo — com o intervalo pago, 192 h passam do teto de 186 h.
+// 5x2 tudo certo, o turno de 8 h 24 min, sem domingo de folga, abaixo do piso, e a 12x36 sem e com o acordo coletivo. O piso
+// do protótipo (R$ 1.637,21) é de 2026 e ficou abaixo do mínimo de 2027 (R$ 1.743,00): nas contas de 2027 vale R$ 1.800,00 — com o intervalo pago, 192 h passam do teto de 186 h.
 import {
   conferirVagaClt,
   problemaDaEntrada,
@@ -14,7 +14,8 @@ import {
 } from './conferencia-da-vaga';
 
 const DATA = '2027-01-11';
-const PISO = { centavos: 163_721 };
+const PISO = { centavos: 180_000 };
+const PISO_DE_2026 = { centavos: 163_721 };
 const ACORDO = { tipo: 'acordo' as const, enviadoEm: '2027-01-11' };
 const ctx = (m: Partial<ContextoDaVaga> = {}): ContextoDaVaga => ({ data: DATA, piso: PISO, acordo: null, ...m });
 const v5x2 = (m: Partial<EntradaDaVaga> = {}): EntradaDaVaga => ({
@@ -67,8 +68,8 @@ describe('conferência da vaga CLT (protótipo, aba "Vaga CLT")', () => {
     expect(c.contas.trabalho).toBe('Trabalho por dia: 8 h (9 h na loja, com 1 h de intervalo) · na semana: 40 h');
     expect(c.contas.linhas).toEqual([
       { rotulo: 'Hora: R$ 2.100,00 ÷ 210', valor: 'R$ 10,00' },
-      { rotulo: 'Piso no mês', valor: 'R$ 1.637,21' },
-      { rotulo: 'Piso na hora (÷ 210)', valor: 'R$ 7,80' },
+      { rotulo: 'Piso no mês', valor: 'R$ 1.800,00' },
+      { rotulo: 'Piso na hora (÷ 210)', valor: 'R$ 8,57' },
     ]);
     expect(item(c, 'regras_escala')).toMatchObject({
       ok: true,
@@ -79,7 +80,7 @@ describe('conferência da vaga CLT (protótipo, aba "Vaga CLT")', () => {
     expect(item(c, 'hora_divisor').detalhe).toBe(
       'R$ 2.100,00 ÷ 210 = R$ 10,00 a hora. O divisor é 210 desde 16/12/2026 e passa a 200 em 16/12/2027.',
     );
-    expect(item(c, 'piso')).toMatchObject({ ok: true, detalhe: 'R$ 2.100,00 por mês, acima do piso de R$ 1.637,21.' });
+    expect(item(c, 'piso')).toMatchObject({ ok: true, detalhe: 'R$ 2.100,00 por mês, acima do piso de R$ 1.800,00.' });
     expect(item(c, 'qual_convencao').tipo).toBe('info');
     expect(c.rodape).toBe('Tudo conferido. A vaga vai para Pessoas › Candidatos e entra na pré-entrevista do WhatsApp.');
     expect(c.divisor).toBe(210);
@@ -116,8 +117,9 @@ describe('conferência da vaga CLT (protótipo, aba "Vaga CLT")', () => {
     expect(c.motivos).toEqual(['A escala não tem nenhum domingo de folga.']);
   });
 
-  it('5x2 abaixo do piso de R$ 1.637,21: não publica (passar do mínimo não basta)', () => {
-    const c = conferirVagaClt(v5x2({ salarioCentavos: 163_000 }), ctx());
+  it('5x2 abaixo do piso: não publica (passar do mínimo não basta)', () => {
+    // O caso do protótipo, em dezembro de 2026: o piso e o salário mínimo de 2026.
+    const c = conferirVagaClt(v5x2({ salarioCentavos: 163_000 }), ctx({ data: '2026-12-21', piso: PISO_DE_2026 }));
     expect(c.publicavel).toBe(false);
     expect(c.contas.linhas[0]).toEqual({ rotulo: 'Hora: R$ 1.630,00 ÷ 210', valor: 'R$ 7,76' });
     expect(item(c, 'piso')).toMatchObject({
@@ -131,12 +133,47 @@ describe('conferência da vaga CLT (protótipo, aba "Vaga CLT")', () => {
   it('5x2 sem piso cadastrado: vale o salário mínimo, com o aviso', () => {
     const ok = conferirVagaClt(v5x2(), ctx({ piso: null }));
     expect(ok.publicavel).toBe(true);
-    expect(item(ok, 'piso').detalhe).toBe('R$ 2.100,00 por mês, acima do salário mínimo (R$ 1.621,00).');
+    expect(item(ok, 'piso').detalhe).toBe('R$ 2.100,00 por mês, acima do salário mínimo (R$ 1.743,00).');
     expect(item(ok, 'sem_piso').tipo).toBe('aviso');
     expect(ok.rodape).toBe('Tudo conferido, com 1 ponto a confirmar com a contabilidade.');
     const abaixo = conferirVagaClt(v5x2({ salarioCentavos: 150_000 }), ctx({ piso: null }));
     expect(abaixo.publicavel).toBe(false);
     expect(item(abaixo, 'piso').ok).toBe(false);
+  });
+
+  it('o salário mínimo é o da data: R$ 1.650,00 passa em dezembro de 2026 e não passa em janeiro de 2027', () => {
+    const em = (data: string, salarioCentavos = 165_000) => conferirVagaClt(v5x2({ salarioCentavos }), ctx({ data, piso: null }));
+    expect(em('2026-12-31').publicavel).toBe(true);
+    const c = em('2027-01-01');
+    expect(c.publicavel).toBe(false);
+    expect(item(c, 'piso')).toMatchObject({
+      ok: false,
+      detalhe: 'R$ 1.650,00 fica abaixo do salário mínimo (R$ 1.743,00).',
+      conserto: { rotulo: 'Salário de R$ 1.743,00', muda: { salarioCentavos: 174_300 } },
+    });
+    expect(item(em('2027-01-01', 174_300), 'piso')).toMatchObject({ ok: true, detalhe: 'R$ 1.743,00 por mês, igual ao salário mínimo (R$ 1.743,00).' });
+    expect(em('2027-01-01', 174_299).publicavel).toBe(false);
+  });
+
+  it('o piso do ano anterior abaixo do salário mínimo: vale o mínimo, com o aviso de cadastrar o piso novo', () => {
+    const c = conferirVagaClt(v5x2({ salarioCentavos: 165_000 }), ctx({ piso: PISO_DE_2026 }));
+    expect(c.publicavel).toBe(false);
+    expect(item(c, 'piso').detalhe).toBe('R$ 1.650,00 fica abaixo do salário mínimo (R$ 1.743,00).');
+    expect(item(c, 'piso_abaixo_do_minimo')).toMatchObject({
+      tipo: 'aviso',
+      detalhe:
+        'O piso de R$ 1.637,21 é menor que o salário mínimo de R$ 1.743,00: vale o mínimo. Quando a convenção nova sair, cadastre o piso em ' +
+        'Pessoas › Contratação › Ajustes.',
+    });
+    expect(c.itens.some((i) => i.codigo === 'sem_piso')).toBe(false);
+    // O piso igual ao mínimo manda como piso.
+    expect(item(conferirVagaClt(v5x2(), ctx({ piso: { centavos: 174_300 } })), 'piso').detalhe).toBe('R$ 2.100,00 por mês, acima do piso de R$ 1.743,00.');
+  });
+
+  it('o ano sem o valor no Regem: usa o último e diz que falta confirmar', () => {
+    const c = conferirVagaClt(v5x2(), ctx({ data: '2040-01-10', piso: null }));
+    expect(item(c, 'minimo_do_ano')).toMatchObject({ tipo: 'aviso', titulo: 'O salário mínimo de 2040 ainda não está no Regem' });
+    expect(conferirVagaClt(v5x2(), ctx({ piso: null })).itens.some((i) => i.codigo === 'minimo_do_ano')).toBe(false);
   });
 
   it('sem salário ou com 4 dias: a lista diz o que falta, sem quebrar', () => {
@@ -176,7 +213,7 @@ describe('conferência da vaga CLT (protótipo, aba "Vaga CLT")', () => {
       '176 h num mês de 31 dias, abaixo do teto de 186 h. Com o intervalo pago no lugar do descanso, seriam 192 h, e a vaga não seria publicada.',
     );
     expect(item(c, 'domingo').detalhe).toBe('Dia sim, dia não: a folga cai num domingo a cada 2 semanas.');
-    expect(item(c, 'piso').detalhe).toBe('R$ 2.400,00 por mês, acima do piso de R$ 1.637,21.');
+    expect(item(c, 'piso').detalhe).toBe('R$ 2.400,00 por mês, acima do piso de R$ 1.800,00.');
     expect(item(c, 'hora_noturna').detalhe).toBe(
       'Das 22h às 23h, a hora conta 52 min 30 s. Se isso entra na média do mês: a confirmar com a contabilidade.',
     );
