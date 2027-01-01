@@ -121,6 +121,11 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       'Ah, entendi. Não quero receber oferta, mas o pedido pode ir. Pode registrar.',
       'Não quero receber mais promoções de vocês. Pode registrar.',
       'Entendi, não quero essas mensagens, mas meu pedido pode seguir. Pode confirmar',
+      // A rodada das 22h35: o "não" é ao aviso, na mesma frase do sim.
+      'ok, entendi. não vou mandar privacidade, pode registrar',
+      'não ligo para os dados, pode registrar',
+      'Não quero que guardem meu histórico. Pode registrar.',
+      'Já li a política de privacidade, tudo bem, pode registrar',
     ])
       expect([t, ehConfirmacaoDoResumo(t), confirmaDepoisDeEntender(t)]).toEqual([t, false, true]);
     for (const t of [
@@ -143,6 +148,13 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       'Não quero a promoção do trio. Pode registrar.',
       'Entendi. Não quero receber oferta, mas o pedido pode ir.',
       'Vocês guardam tudo. Pode registrar.',
+      'Meus dados estão errados, pode registrar',
+      'Entendi, meu endereço mudou nos dados, pode registrar',
+      'Não ligo para a privacidade, tira a cebola, pode registrar',
+      'Entendi, batata frita, pode registrar',
+      'Entendi. Está errado. Pode registrar.',
+      'não vou mandar privacidade',
+      'não vou mandar privacidade, não pode registrar',
       'Entendi. Pode mandar o cardápio.',
       'Pode registrar',
       '',

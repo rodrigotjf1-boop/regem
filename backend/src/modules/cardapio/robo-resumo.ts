@@ -227,12 +227,27 @@ const PALAVRAS_DE_QUEM_ENTENDEU = 30;
 const RECUSA_A_OFERTA =
   /(^| )(?:so )?nao (?:quero|queria|preciso|gosto)(?: (?:de|receber|participar|mais|nenhuma?|ess[ae]s?|as|os|d[ae]s?))* (?:ofertas?|promoc[a-z]*|propagandas?|anuncios?|mensage[a-z]*|novidades?)(?: d[aeo] (?:voces|vcs|loja|promocao|oferta))?(?= |$)/g;
 const O_PEDIDO_PODE_IR = /(^| )(?:mas |porem |so que )?(?:o |meu |o meu )?pedido pode (?:ir|seguir|continuar)(?= |$)/g;
+/**
+ * A PARTE DA FALA QUE É SÓ SOBRE O AVISO (B22 da rodada das 22h35 de 31/12/2026 — ERR-2149): "não vou mandar privacidade, pode
+ * registrar". Com a palavra do aviso e sem nada que lembre o pedido (`MEXE_NO_PEDIDO`), o trecho entre vírgulas responde ao aviso.
+ */
+const PALAVRA_DO_AVISO = /(?:^| )(?:privacidade|dados|historico|politica|termos|lgpd)(?= |$)/;
+const MEXE_NO_PEDIDO =
+  /(?:^| )(?:rua|endereco|telefone|nome|numero|casa|apto|apartamento|dinheiro|cartao|pix|cupom|dois|duas|tres|(?:tir|retir|troc|mud|coloc|bot|adicion|acrescent|inclu|outr|entreg|busc|observ|falt|esquec|cancel|esper|desist|errad|incorret|corrig|corrij|alter|atualiz)[a-z]*|poe|ponha|[0-9]+[a-z]*)(?= |$)/;
+const soDoAviso = (trecho: string) => PALAVRA_DO_AVISO.test(trecho) && !MEXE_NO_PEDIDO.test(trecho);
 const LEMBRA_MUDANCA =
-  /(?:^| )(?:mas|porem|so que|sem|com|mais|menos|tambem|nao|nem|um|uma|dois|duas|tres|rua|endereco|numero|casa|apto|apartamento|dinheiro|cartao|pix|cupom|quero|queria|prefiro|antes|depois|(?:tir|retir|troc|mud|coloc|bot|adicion|acrescent|inclu|outr|entreg|busc|observ|falt|esquec|cancel|esper|desist)[a-z]*|poe|ponha|[0-9]+[a-z]*)(?= |$)/;
+  /(?:^| )(?:mas|porem|so que|sem|com|mais|menos|tambem|nao|nem|um|uma|dois|duas|tres|rua|endereco|numero|casa|apto|apartamento|dinheiro|cartao|pix|cupom|quero|queria|prefiro|antes|depois|(?:tir|retir|troc|mud|coloc|bot|adicion|acrescent|inclu|outr|entreg|busc|observ|falt|esquec|cancel|esper|desist|errad|incorret|corrig|corrij|alter|atualiz)[a-z]*|poe|ponha|[0-9]+[a-z]*)(?= |$)/;
 export function confirmaDepoisDeEntender(texto: unknown): boolean {
   const cru = String(texto ?? '');
   if (cru.includes('?')) return false;
-  const frases = cru.split(/[.!;…\n]+/).map(normalizarResposta).filter(Boolean);
+  // A frase com a parte do aviso entre vírgulas ("não vou mandar privacidade, pode registrar") conta por trechos; as outras, inteiras.
+  const frases = cru
+    .split(/[.!;…\n]+/)
+    .flatMap((f) => {
+      const trechos = f.split(',').map(normalizarResposta).filter(Boolean);
+      return trechos.length > 1 && trechos.some((t) => soDoAviso(t) || t.replace(RECUSA_A_OFERTA, '$1') !== t) ? trechos : [normalizarResposta(f)];
+    })
+    .filter(Boolean);
   const fim: string[] = [];
   // A cortesia sozinha no fim ("Pode registrar. Obrigado!") não tira o sim de antes dela.
   const doFim = (f: string) => ehConfirmacaoDoResumo(f) || f.split(' ').every((p) => CORTESIA.has(p));
@@ -240,7 +255,10 @@ export function confirmaDepoisDeEntender(texto: unknown): boolean {
   if (!frases.length || !fim.some((f) => [...PEDE_O_REGISTRO].some((p) => ` ${f} `.includes(` ${p} `)))) return false;
   // "então vocês não vendem": é o que ele entendeu do aviso, não é um "não" ao pedido.
   const dito = frases.join(' ');
-  const semOferta = dito.replace(RECUSA_A_OFERTA, '$1');
+  const semOferta = frases
+    .filter((f) => !soDoAviso(f))
+    .join(' ')
+    .replace(RECUSA_A_OFERTA, '$1');
   const antes = semOferta.replace(O_PEDIDO_PODE_IR, '$1').replace(/(^| )nao (?:vao |vai )?(?:vend|compartilh|repass|pass)[a-z]*/g, '$1');
   if (dito.split(' ').length > PALAVRAS_DE_QUEM_ENTENDEU) return false;
   const falaDoAviso = semOferta !== dito || /(?:^| )entendi(?:do)?(?= |$)/.test(antes);
