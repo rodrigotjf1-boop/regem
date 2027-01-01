@@ -4028,7 +4028,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -45863,6 +45870,447 @@
         ]
       }
     },
+    "/api/v1/camera-e-foto/fotos": {
+      "get": {
+        "operationId": "FotosController_aba",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/tarefas": {
+      "get": {
+        "operationId": "FotosController_tarefas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/certas": {
+      "post": {
+        "operationId": "FotosController_guardar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/certas/{id}/copiar": {
+      "post": {
+        "operationId": "FotosController_copiar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/certas/{id}/tirar": {
+      "post": {
+        "operationId": "FotosController_tirar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/certas/{id}/mandar": {
+      "post": {
+        "operationId": "FotosController_mandar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/ajustes": {
+      "get": {
+        "operationId": "FotosController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      },
+      "post": {
+        "operationId": "FotosController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/{id}": {
+      "get": {
+        "operationId": "FotosController_uma",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/{id}/outra": {
+      "post": {
+        "operationId": "FotosController_outra",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/fotos/{id}/certo": {
+      "post": {
+        "operationId": "FotosController_certo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Fotos"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa": {
+      "get": {
+        "operationId": "CaixaController_aba",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa/ajustes": {
+      "get": {
+        "operationId": "CaixaController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      },
+      "post": {
+        "operationId": "CaixaController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa/ciencia": {
+      "post": {
+        "operationId": "CaixaController_ciencia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa/impacto": {
+      "post": {
+        "operationId": "CaixaController_impacto",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa/casos/{id}": {
+      "get": {
+        "operationId": "CaixaController_um",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa/casos/{id}/explicar": {
+      "post": {
+        "operationId": "CaixaController_explicar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa/casos/{id}/conversa": {
+      "post": {
+        "operationId": "CaixaController_conversa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",
@@ -58363,6 +58811,26 @@
           "data"
         ]
       },
+      "MarcaDaFotoDto": {
+        "type": "object",
+        "properties": {
+          "foto": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "arquivo": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "imagem": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "foto"
+        ]
+      },
       "ConcluirTarefaDto": {
         "type": "object",
         "properties": {
@@ -58390,6 +58858,16 @@
             }
           },
           "conclusaoEmMassa": {
+            "type": "boolean"
+          },
+          "marcas": {
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarcaDaFotoDto"
+            }
+          },
+          "mesmaFoto": {
             "type": "boolean"
           }
         },

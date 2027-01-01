@@ -1,3 +1,4 @@
+import { provaDaCameraEFoto } from '../camera-e-foto/com-a-separacao-pg.teste-spec';
 import { provaDosDadosNoMister } from '../mister/mister-dados-pg.teste-spec';
 import { provaDoApagarPelaTela } from './apagar-pela-tela.teste-spec';
 import { provaDoApagarPeloMapa } from './apagar-pelo-mapa.teste-spec';
@@ -48,4 +49,6 @@ descrever('dados da loja (Postgres com todas as migrations)', () => {
   provaDosDadosNoMister(() => banco.url);
   provaDasRespostas(() => banco.url);
   provaDasRespostasDasCameras(() => banco.url);
+  // De outra área: ela precisa do mesmo banco, e montar todas as migrations de novo só para ela custaria minutos (ERR-451).
+  provaDaCameraEFoto(() => banco.url);
 });

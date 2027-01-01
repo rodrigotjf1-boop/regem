@@ -362,8 +362,12 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'nome de setor, função, turno, lugar, aparelho, lista ou regra da loja': [
     'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'aparelho', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
     'horario_especial', 'feriado', 'evento_loja', 'pulso_evento', 'tipo_ocorrencia', 'tipo_sangria', 'sangria_correcao', 'forma_pagamento', 'cardapio_area_entrega', 'cardapio_bairro', 'vaga', 'vaga_qr',
-    'dados_camera', 'alimentos_pia', 'salao_placa_foto', 'salao_som',
+    'dados_camera', 'alimentos_pia', 'salao_placa_foto', 'salao_som', 'camera_foto_ajuste',
   ],
+  // A foto da tarefa continua na tarefa, com o prazo de 30 dias dela. Aqui ficam os pontos e a impressão, e a foto com gente não sai pela rota.
+  'a foto certa do prato e o que cada foto da tarefa mostrou dela': ['foto_certa', 'foto_conferida', 'foto_recado'],
+  // Quem lança o motivo é avisado para não escrever nome, e a tabela não diz quem estava no caixa. Sai em 90 dias; fica a contagem do mês.
+  'o turno que fugiu do comum: a hora, o valor e a explicação, sem dizer quem estava no caixa': ['caixa_caso'],
   'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
   // A porta recusa o nome, o telefone e o e-mail; do Google fica só o dia e o assunto, por uma lista fixa.
   'a reclamação do mês: o dia, o lugar, o assunto e o que a loja fez, sem dizer de quem': ['avaliacao_reclamacao', 'avaliacao_registro', 'avaliacao_motivo_decisao'],

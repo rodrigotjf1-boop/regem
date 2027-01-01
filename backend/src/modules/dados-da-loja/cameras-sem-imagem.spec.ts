@@ -57,6 +57,11 @@ it('as colunas que guardam as câmeras são estas, e nada mais', () => {
   const de = (t: string) => [...(todas.get(t)?.keys() ?? [])].filter((c) => c !== 'tenant_id').sort();
   const colunas = Object.fromEntries([...todas.keys()].filter((t) => /camera/.test(t)).sort().map((t) => [t, de(t)]));
   expect(colunas).toEqual({
+    // Os ajustes de "Conferir pela câmera e pela foto" (mig 654): liga e desliga, a ciência da equipe e a referência do relatório de impacto. Nenhuma imagem.
+    camera_foto_ajuste: [
+      'a_partir_de', 'caixa_ligado', 'caixa_ligado_em', 'ciencia_documento_id', 'comparar_foto', 'criado_em', 'impacto_em', 'impacto_nome', 'impacto_ref', 'leitura', 'leitura_em',
+      'pedir_outra', 'quando_acabando', 'updated_at', 'versao',
+    ],
     dados_camera: ['criado_em', 'id', 'lugar', 'mostra', 'nome', 'pega_porta', 'saiu_em', 'unidade_id', 'virada_em'],
     dados_camera_loja: [
       'atualizado_em', 'aviso_documento_id', 'conferida_em', 'conferida_por', 'conferida_por_nome', 'criado_em', 'guarda_dias', 'som', 'tem_camera', 'unidade_id', 'versao',

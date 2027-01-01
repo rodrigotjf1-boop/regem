@@ -233,6 +233,7 @@ const ONDE = {
   'Pessoas › Gerenciamento de ponto › Registrar desligamento': () => temNoMenu('Gerenciamento de ponto') && desligamento().includes("'Registrar desligamento'"),
   'Financeiro › Impostos e obrigações': () => temNoMenu('Impostos e obrigações'),
   'Delivery › WhatsApp': () => temNoMenu('WhatsApp'),
+  'Delivery › Configurações › Integrações': () => menu().includes("{ href: '/delivery/configuracoes', label: 'Configurações'") && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'integracoes', label: 'Integrações' }"),
   'Delivery › Marketing': () => temNoMenu('Marketing'),
   'Delivery › Marketing › Propostas': () => temNoMenu('Marketing') && doFront('app', 'marketing', 'page.tsx').includes("k === 'propostas' ? 'Propostas'"),
   'Delivery › Marketing › Clube': () => temNoMenu('Marketing') && /k === 'clube' \? 'Clube'/.test(doFront('app', 'marketing', 'page.tsx')),

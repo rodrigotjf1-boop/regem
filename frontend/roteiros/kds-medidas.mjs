@@ -134,7 +134,7 @@ async function daMedida(route, S, { c, metodo, corpo, doAparelho, loja }) {
 }
 
 /** O tempo real por polling (Engine.IO): o aperto de mão, a conexão e, depois, o que houver para esta tela. */
-async function tempoReal(page, S) {
+export async function tempoReal(page, S) {
   let conectou = false;
   await page.route('**/socket.io/**', async (route) => {
     const cair = () => route.abort().catch(() => {});
@@ -161,7 +161,7 @@ const envios = (S, rota) => S.envios.filter((e) => e.rota === rota).map((e) => e
 const lidos = (S) => S.pedidos.filter((x) => x.metodo === 'GET' && /\/medidas\/(aparelho|esfriamento)\//.test(x.p)).map((x) => x.p.split('/').at(-1));
 
 /** O texto do quadro e das faixas com menos de 4,5:1 sobre o fundo que se vê atrás dele. O botão desligado fica de fora. */
-const semContraste = (page) =>
+export const semContraste = (page) =>
   page.evaluate(() => {
     const cor = (s) => (s.match(/[\d.]+/g) ?? [0, 0, 0, 0]).map(Number);
     const canal = (v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);

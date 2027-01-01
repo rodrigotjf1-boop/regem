@@ -1,0 +1,185 @@
+// Confere a parte "Caixa e câmera" (`src/lib/caixa-conferido.ts`, `api-caixa-conferido.ts` e as telas de `src/components/camera-e-foto/`; protótipo
+// `regem-camera-e-foto`, OL-1 a OL-8, mig 654): as listas da tela contra as da porta (V74), cada resposta gravada do serviço contra o tipo que a tela
+// lê (ERR-1919), cada chamada contra a rota e o DTO dela (V100, V158) e só o que mudou indo à porta (V16). O que não pode existir em lugar nenhum:
+// quem estava no turno, e a parte aparecendo para quem não é o presidente.
+// Uso: npm run check:caixa-conferido
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import {
+  arquivosDe, comparador, compararComOsTipos, conferirAsChamadas, conferirAsRecusas, conferirOsCaminhos, conferirOsTextos, dtosDe, front, ler, modulos, ordenada, osModulos, respostasGravadas, rotasDe,
+  semComentario, semNbsp, temNoMenu, uniaoDe,
+} from './porta-da-tela.mjs';
+
+const porta = join(modulos, 'camera-e-foto');
+const { abrir, fim } = osModulos(
+  'caixa-conferido', 'api-caixa-conferido', 'auditoria-camera-e-foto', 'conciliacao', 'padrao-por-foto', 'api-cozinha', 'contagem-leitura', 'fila-do-aparelho', 'cozinha', 'leitura-com-aba-visivel',
+);
+
+try {
+  const lib = join(front, 'lib', 'caixa-conferido.ts');
+  const c = await abrir('caixa-conferido');
+  const { apiCaixa } = await abrir('api-caixa-conferido');
+  const { ACOES_DA_CAMERA_E_FOTO } = await abrir('auditoria-camera-e-foto');
+  const R = respostasGravadas('caixa-conferido-respostas.json');
+  const contas = ler(join(porta, 'contas-do-caixa.ts'));
+  const servico = ler(join(porta, 'caixa.service.ts'));
+  const ligar = ler(join(porta, 'ligar-o-caixa.service.ts'));
+  const oDto = ler(join(porta, 'dto', 'caixa.dto.ts'));
+
+  // ── V74: as listas da tela são as da porta ──
+  const numero = (texto, nome) => Number(new RegExp(`const ${nome} = (\\d+)`).exec(texto)?.[1]);
+  const doObjeto = (nome) => [...(new RegExp(`export const ${nome} = \\{([^}]+)\\}`).exec(contas)?.[1] ?? '').matchAll(/(\w+): '([^']+)'/g)].map(([, v, rotulo]) => [v, rotulo]);
+  assert.deepEqual(uniaoDe(lib, 'SituacaoDoCaso'), uniaoDe(join(porta, 'contas-do-caixa.ts'), 'SituacaoDoCaso'), 'as situações, na ordem da lista');
+  assert.deepEqual([...c.SITUACOES_DO_CASO], uniaoDe(lib, 'SituacaoDoCaso'), 'a tela filtra por todas');
+  const tipos = [...(/TIPOS_DO_CASO = \[([^\]]+)\]/.exec(contas)?.[1] ?? '').matchAll(/'(\w+)'/g)].map(([, t]) => t);
+  assert.deepEqual(uniaoDe(lib, 'TipoDoCaso'), tipos, 'os tipos');
+  assert.deepEqual(c.MOTIVOS_DITOS.map((m) => [m.v, m.rotulo]), doObjeto('MOTIVOS_DITOS'), 'os motivos, com as mesmas palavras que o caso vai mostrar');
+  assert.deepEqual(uniaoDe(lib, 'MotivoDito'), c.MOTIVOS_DITOS.map((m) => m.v));
+  assert.deepEqual(c.motivosDe('sangria').map((m) => m.v), ['errado', 'outro'], 'na sangria não há cliente');
+  assert.deepEqual(c.motivosDe('cancela').length, 4);
+  const resultados = [...(/@IsIn\(\[([^\]]+)\], \{ message: 'resultado/.exec(oDto)?.[1] ?? '').matchAll(/'(\w+)'/g)].map(([, r]) => r);
+  assert.deepEqual([uniaoDe(lib, 'ResultadoDaConversa'), c.COMO_FICOU.map((x) => x.v)], [resultados, resultados], 'como a conversa ficou');
+  assert.deepEqual([...c.A_PARTIR_DE], JSON.parse(/export const A_PARTIR_DE = (\[[^\]]+\])/.exec(contas)[1]), 'a partir de quantos');
+  assert.deepEqual({ ...c.LIMITES_DO_CAIXA }, { texto: numero(servico, 'TEXTO_NO_MAXIMO'), avisoNoMinimo: numero(ligar, 'TEXTO_NO_MINIMO'), avisoNoMaximo: Number(/@MaxLength\((6000),/.exec(oDto)?.[1]) }, 'os limites');
+  const telas = ['secao-do-caixa.tsx', 'quadros-do-caixa.tsx', 'lista-dos-casos.tsx', 'gaveta-do-caso.tsx', 'anotar-no-caso.tsx', 'antes-de-ligar.tsx', 'ajustes-do-caixa.tsx', 'use-parte-do-caixa.ts', 'ajustes-em-gaveta.tsx'].map((x) =>
+    join(front, 'components', 'camera-e-foto', x),
+  );
+  const daTela = Object.fromEntries(telas.map((t) => [t.split(/[\\/]/).pop(), semComentario(ler(t))]));
+  // Os números que a tela escreve são os da conta.
+  const [acompanha, guarda, minimo] = [numero(contas, 'DIAS_ACOMPANHANDO'), numero(contas, 'DIAS_DO_CASO'), numero(contas, 'TURNOS_NO_MINIMO')];
+  assert.match(c.COMO_FICOU[1].ajuda, new RegExp(`em ${acompanha} dias`));
+  assert.match(c.guardado({ fica: null }), new RegExp(`no máximo por ${guarda} dias`));
+  assert.match(daTela['ajustes-do-caixa.tsx'], new RegExp(`No máximo ${guarda} dias`));
+  for (const x of ['secao-do-caixa.tsx', 'antes-de-ligar.tsx']) assert.match(daTela[x], new RegExp(`menos de ${minimo} turnos no mesmo dia da semana`), x);
+
+  // ── ERR-1919: cada resposta gravada do serviço cabe inteira no tipo que a tela lê ──
+  const { conferir, sobraram, quantas } = compararComOsTipos(R, [[/^aba · /, 'AbaDoCaixa'], [/^(caso|feito) · /, 'UmCaso'], [/^ajustes · /, 'AjustesDoCaixa']], comparador(lib));
+  assert.deepEqual(sobraram, [], 'as respostas que ninguém comparou com um tipo');
+  for (const [nome, code, dentro, tipo] of [
+    ['caso fechado', 'CASO_FECHADO', 'caso', 'UmCaso'], ['mudou no meio', 'MUDOU_NO_MEIO', 'caso', 'UmCaso'], ['falta para ligar', 'FALTA_PARA_LIGAR', 'ajustes', 'LigarOCaixa'], ['os ajustes mudaram', 'MUDOU', 'ajustes', 'LigarOCaixa'],
+  ]) {
+    const { status, corpo } = R[`recusa · ${nome}`];
+    assert.deepEqual([status, corpo.code], [409, code], `recusa: ${nome}`);
+    conferir(`recusa · ${nome}`, corpo.details[dentro], tipo);
+  }
+
+  // ── O que não pode existir: quem estava no turno ──
+  const DE_QUEM = /colaborador|operador|atendente|"quem"|quemId|porId|autor|abertoPor|fechadoPor|"pin/i;
+  assert.doesNotMatch(JSON.stringify(R), DE_QUEM, 'nenhuma resposta diz quem estava no turno');
+  assert.doesNotMatch(semComentario(ler(lib)), DE_QUEM, 'nem a tela tem onde pôr');
+
+  // ── As palavras, com os números do desenho ──
+  const claro = (x) => JSON.parse(semNbsp(JSON.stringify(x)));
+  const casos = R['aba · presidente'].casos;
+  assert.deepEqual(claro(c.oQuePede(casos[0])), { titulo: '1 cancelamento, Loja Centro', texto: 'Sábado, 10/07, às 23:46, no caixa 2. R$ 83,40.' });
+  assert.deepEqual(claro(c.oQuePede(R['caso · sangria'])), { titulo: '1 sangria sem o tipo, Loja Centro', texto: 'Quinta, 08/07, às 21:52, no caixa 1. R$ 300,00.' });
+  assert.deepEqual(claro(casos.map(c.naLista)), [
+    { titulo: '6 cancelamentos', onde: 'Loja Centro, caixa 2', quando: 'Sábado, 10/07', horas: 'Às 23:46', falta: '1 de 6', valor: 'R$ 83,40' },
+    { titulo: '4 cancelamentos', onde: 'Loja Centro, caixa 2', quando: 'Sexta, 02/07', horas: 'Das 22:31 às 22:47', falta: '2 de 4', valor: 'R$ 94,50' },
+    { titulo: '1 sangria sem o tipo', onde: 'Loja Centro, caixa 1', quando: 'Quinta, 08/07', horas: 'Às 21:52', falta: 'Nada', valor: null },
+    { titulo: '5 cancelamentos', onde: 'Loja Norte, caixa 1', quando: 'Terça, 06/07', horas: 'Das 20:14 às 20:40', falta: 'Nada', valor: null },
+  ]);
+  const topo = (nome) => c.topoDoCaso(R[nome]);
+  assert.deepEqual(topo('caso · falta olhar'), { tom: 'aviso', titulo: '1 para olhar', texto: 'O comum de sábado é 1. Este turno teve 6. Aconteceu de novo num caixa que você acompanha.' });
+  assert.deepEqual(topo('caso · quatro para olhar'), { tom: 'aviso', titulo: '4 para olhar', texto: 'O comum de sábado é 1. Este turno teve 4.' });
+  assert.deepEqual(topo('caso · sangria'), { tom: 'aviso', titulo: '1 para olhar', texto: 'O comum é dizer o tipo. Este turno teve 1 sem ele.' });
+  assert.deepEqual(topo('caso · acompanhando'), { tom: 'info', titulo: 'Acompanhando', texto: 'Desde 05/07, até 04/08: "Conversei com o gerente. Vou acompanhar até o fim de julho."' });
+  assert.deepEqual(topo('caso · o caixa explica'), { tom: 'ok', titulo: 'Explicado', texto: 'O próprio caixa explica os 5.' });
+  assert.deepEqual(topo('feito · ficou explicado'), { tom: 'ok', titulo: 'Explicado', texto: 'Você falou com a equipe em 12/07.' });
+  assert.deepEqual(topo('feito · explicado'), { tom: 'ok', titulo: 'Explicado', texto: 'Nada falta olhar.' });
+  const cheio = R['caso · falta olhar'];
+  assert.deepEqual(claro([...cheio.faltam, ...cheio.doCaixa.slice(0, 2), R['caso · sangria'].faltam[0]].map(c.comoFoi)), [
+    'Pedido 231, R$ 83,40', 'Pedido 212, R$ 48,90', 'Prato do pedido 215, do pedido 215, R$ 32,00', 'Sangria, R$ 300,00',
+  ]);
+  assert.equal(c.comoFoi({ id: 'x', oque: 'item', hora: '20:00', numero: null, nome: null, centavos: null, porque: '' }), 'Um item, sem o valor gravado', 'o registro antigo');
+  // O registro antigo não dizia o valor: a tela diz isso, nunca "R$ 0,00".
+  assert.deepEqual([{ centavos: 0, semValor: 1, falta: 1 }, { centavos: 6680, semValor: 1, falta: 3 }, { centavos: 6680, semValor: 0, falta: 3 }].map(c.oValor).map(semNbsp), ['Sem o valor gravado', 'R$ 66,80, e 1 sem o valor', 'R$ 66,80']);
+  assert.deepEqual(['caixa 2', 'Caixa 2', 'Frente de loja', 'caixa do balcão'].map(c.noCaixa), ['no caixa 2', 'no caixa 2', 'no caixa Frente de loja', 'no caixa do balcão']);
+  // O caso que a conversa fechou não deve mais nada, mesmo com linhas sem explicação uma a uma.
+  assert.deepEqual([R['feito · ficou explicado'].falta, c.faltaOlhar(R['feito · ficou explicado']), c.tituloDoQueFalta(R['feito · ficou explicado'])], [3, 0, 'Explicado na conversa']);
+  assert.deepEqual(
+    ['falta olhar', 'acompanhando', 'o caixa explica'].map((n) => c.oQueDaParaAnotar(R[`caso · ${n}`])).concat(c.oQueDaParaAnotar(R['feito · ficou explicado'])),
+    [{ explicar: true, conversar: true }, { explicar: true, conversar: false }, { explicar: false, conversar: false }, { explicar: false, conversar: false }],
+    'o caso fechado só se lê',
+  );
+  assert.deepEqual([c.depoisDeExplicar(R['feito · explicado']), c.depoisDeExplicar(R['feito · uma das quatro'])], ['Anotado. Nada mais falta olhar neste turno.', 'Anotado. Faltam olhar 3 neste turno.']);
+  const { trinta } = R['aba · presidente'];
+  assert.equal(c.nosTrinta(trinta), '4 turnos fugiram do comum, com 16 registros:');
+  assert.deepEqual(c.partesDosTrinta(trinta).map((p) => p.quantos), [11, 2, 2, 1]);
+  for (const [nome, { trinta: t }] of Object.entries(R).filter(([n]) => n.startsWith('aba · '))) assert.equal(c.partesDosTrinta(t).reduce((s, p) => s + p.quantos, 0), t.registros, `${nome}: as partes somam o total`);
+
+  // ── Antes de ligar ──
+  const L = (nome) => R[`ajustes · ${nome}`];
+  assert.deepEqual(['nada pronto', 'sete de nove', 'falta uma parte', 'tudo pronto'].map((n) => c.quandoAbre(L(n).faltam)), [
+    'O botão abre quando as 2 partes estiverem prontas. Faltam 2.', 'O botão abre quando as 2 partes estiverem prontas. Faltam 2.', 'O botão abre quando as 2 partes estiverem prontas. Falta 1.', 'As 2 partes estão prontas.',
+  ]);
+  assert.deepEqual([c.comoEstaACiencia(L('sete de nove').ciencia), c.porLoja(L('sete de nove').ciencia), c.porLoja(L('tudo pronto').ciencia)], ['7 de 9 pessoas leram o aviso.', 'Loja Centro: 5 de 6. Loja Norte: 2 de 3.', null]);
+  assert.equal(c.comoEstaOImpacto(L('falta uma parte').impacto), 'Guardado em 12/07/2027: Relatório de impacto.pdf.');
+  assert.deepEqual([c.quemEntrouDepois(L('ligado')), c.quemEntrouDepois(L('sete de nove'))], [null, null], 'pronta, ou ainda desligada: nada a dizer');
+  assert.equal(c.quemEntrouDepois({ ...L('sete de nove'), ligado: true }), '2 pessoas ainda não leram o aviso à equipe.', 'conta, sem dizer quem');
+  assert.equal(c.quemEntrouDepois({ ...L('nada pronto'), ligado: true }), 'O aviso à equipe saiu do ar. Publique outro.');
+  const valores = c.ajustesDoCaixaNaTela(L('ligado'));
+  assert.deepEqual([valores, c.corpoDosAjustesDoCaixa({ ...valores, aPartirDe: '6' }, ['aPartirDe']), c.corpoDosAjustesDoCaixa(valores, [])], [{ ligado: true, aPartirDe: '4' }, { aPartirDe: 6 }, {}], 'só o que mudou, e o número como número');
+
+  // ── V100 e V158: cada chamada do cliente existe na porta e leva só o que o DTO lê ──
+  const P = '/camera-e-foto/caixa';
+  const rotas = rotasDe(join(porta, 'caixa.controller.ts'));
+  const daAnotacao = { id: 'u-1', versao: 1 };
+  const chamadas = [
+    [() => apiCaixa.aba(), `GET ${P}`, null, []],
+    [() => apiCaixa.um('c1'), `GET ${P}/casos/:id`, null, []],
+    [() => apiCaixa.explicar('c1', { ...daAnotacao, linhas: ['l1'], motivo: 'errado', texto: 'x' }), `POST ${P}/casos/:id/explicar`, 'ExplicarDto', ['texto']],
+    [() => apiCaixa.conversar('c1', { ...daAnotacao, resultado: 'acompanha' }), `POST ${P}/casos/:id/conversa`, 'ConversaDto', []],
+    [() => apiCaixa.ajustes(), `GET ${P}/ajustes`, null, []],
+    [() => apiCaixa.mudarAjustes({ versao: 0, ...c.corpoDosAjustesDoCaixa(valores, Object.keys(valores)) }), `POST ${P}/ajustes`, 'AjustesDoCaixaDto', ['ligado', 'aPartirDe']],
+    [() => apiCaixa.usarDocumento({ versao: 0, documentoId: 'd1' }), `POST ${P}/ciencia`, 'CienciaDoCaixaDto', ['documentoId']],
+    [() => apiCaixa.publicarAviso({ versao: 0, id: 'u-1', texto: 'x' }), `POST ${P}/ciencia`, 'CienciaDoCaixaDto', ['id', 'texto']],
+    [() => apiCaixa.guardarImpacto(new File(['x'], 'relatorio.pdf', { type: 'application/pdf' })), `POST ${P}/impacto`, { arquivo: true }, []],
+  ];
+  // As duas anotações herdam a tentativa, a versão e o texto da mesma classe.
+  const { DoCasoDto, ...outros } = dtosDe(join(porta, 'dto', 'caixa.dto.ts'));
+  const dtos = Object.fromEntries(Object.entries(outros).map(([nome, campos]) => [nome, ['ExplicarDto', 'ConversaDto'].includes(nome) ? { ...DoCasoDto, ...campos } : campos]));
+  await conferirAsChamadas({ casos: chamadas, rotas, dtos, cliente: apiCaixa, nomeDoCliente: 'apiCaixa', param: /:id/g });
+
+  // ── Só o presidente: a porta, a chave e a pergunta ──
+  const controle = semComentario(ler(join(porta, 'caixa.controller.ts')));
+  assert.match(controle, /@Roles\('presidente'\)/, 'a porta é do presidente');
+  assert.doesNotMatch(controle, /@Roles\([^)]*gerente/, 'e só dele');
+  assert.equal(c.CHAVE_DO_CAIXA, 'caixa_conferido');
+  assert.match(ler(join(modulos, 'modulo', 'modulo.service.ts')), /caixa_conferido/, 'a chave é a que o servidor manda');
+  const parte = daTela['use-parte-do-caixa.ts'];
+  assert.ok(parte.indexOf("getCategoria() !== 'presidente') return;") >= 0 && parte.indexOf("getCategoria() !== 'presidente') return;") < parte.indexOf('api.modulosMeus()'), 'para os outros não sai nem a pergunta');
+  const pagina = semComentario(ler(join(front, 'app', 'vendas', 'remocoes', 'page.tsx')));
+  assert.match(pagina, /const partes = doCaixa\.existe && \(/, 'sem a parte, a tela não tem nem a faixa');
+  assert.match(pagina, /if \(doCaixa\.aberta\)\s+return \(/, 'e a parte só abre quando existe');
+
+  // ── A Auditoria: cada ação gravada tem nome, e as do caixa só o presidente recebe ──
+  const servicos = arquivosDe(porta).map((x) => semComentario(ler(x))).join('\n');
+  const [, soEle] = /SO_O_PRESIDENTE_LE = '(\w+)'/.exec(ler(join(modulos, 'auditoria', 'auditoria.service.ts'))) ?? [];
+  assert.match(servicos, /anotarFoto = naTrilha\('checklist', 'foto_'\)/);
+  assert.match(servicos, /anotarCaixa = naTrilha\('gestao', `\$\{SO_O_PRESIDENTE_LE\}caixa_conferido_`\)/, 'o começo que só o presidente lê');
+  const gravadas = (funcao) => [...servicos.matchAll(new RegExp(`${funcao}\\(this\\.auditoria, tx, u, ([^{]+?), \\{`, 'g'))].flatMap(([, x]) => [...x.matchAll(/'([a-z_]+)'/g)].map(([, a]) => a));
+  const doCaso = [...semComentario(servico).matchAll(/acao: '([a-z_]+)'/g)].map(([, a]) => a);
+  assert.deepEqual(ordenada(Object.keys(ACOES_DA_CAMERA_E_FOTO)), ordenada(new Set([...gravadas('anotarFoto').map((a) => `foto_${a}`), ...[...gravadas('anotarCaixa'), ...doCaso].map((a) => `${soEle}caixa_conferido_${a}`)])), 'as ações e os nomes');
+  assert.match(ler(join(front, 'app', 'auditoria', 'page.tsx')), /\.\.\.ACOES_DA_CAMERA_E_FOTO/);
+  for (const texto of Object.values(ACOES_DA_CAMERA_E_FOTO)) assert.doesNotMatch(texto, /R\$|turno/, 'sem valor e sem turno');
+
+  // ── Os textos, as recusas e os caminhos ──
+  const doModulo = [...arquivosDe(porta), join(porta, 'dto', 'caixa.dto.ts')];
+  const arquivos = [lib, join(front, 'lib', 'api-caixa-conferido.ts'), ...telas];
+  const recusas = conferirAsRecusas([...arquivos, join(front, 'components', 'camera-e-foto', 'pecas.tsx')], doModulo.map(ler).join('\n'));
+  assert.ok(recusas >= 3, 'achei os códigos que a tela trata');
+  conferirOsTextos(arquivos, (texto, nome) => {
+    assert.doesNotMatch(texto, /localStorage|sessionStorage/, `${nome}: nada do caixa fica guardado no aparelho`);
+    assert.doesNotMatch(texto, /desvi|roubo|furto|fraude|suspeit|culpad|flagra/i, `${nome}: o caso não acusa ninguém`);
+  });
+  conferirOsCaminhos([...arquivos, ...doModulo]);
+  assert.ok(temNoMenu('Turnos', 'Cancelamentos de itens'), 'as telas de Relatórios que os textos dizem');
+  assert.match(daTela['gaveta-do-caso.tsx'], /href="\/caixa\/fechamentos"/, '"Ver o turno" abre Turnos');
+  assert.match(ler(join(front, 'components', 'app-shell', 'shell.tsx')), /label: 'Checklist & registros'/, 'onde a equipe lê o aviso');
+  assert.match(ler(join(front, 'components', 'docs', 'documento-card.tsx')), /Dar ciência/, 'e o botão que ela toca');
+
+  console.log(`check:caixa-conferido ok (${chamadas.length} chamadas contra ${rotas.length} rotas, ${quantas()} respostas do servidor, ${recusas} recusas)`);
+} finally {
+  fim();
+}

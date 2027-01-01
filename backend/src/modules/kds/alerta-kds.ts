@@ -21,7 +21,10 @@ export type AvisoDaTela = {
   fica: boolean;
   em: string;
   origem: string | null;
-  /** Só no aviso da medida da cozinha: o que ele pede e de quem, para a tela abrir o teclado certo (`cozinha-pedidos.ts`). */
+  /**
+   * Só em dois avisos: o da medida da cozinha, com o que ele pede e de quem, para a tela abrir o teclado certo (`cozinha-pedidos.ts`); e o da foto
+   * certa (mig 654), com o endereço dela, que abre no toque.
+   */
   ref?: string;
 };
 
@@ -33,6 +36,10 @@ export function kdsDoAviso(kds: unknown): string[] | null {
 
 /** Quanto tempo fica no rodapé: de 3 s a 1 h (60 s sem número). */
 export const duracaoDoAviso = (s: unknown): number => Math.max(3, Math.min(3600, Number(s) || 60));
+
+/** O começo do `ref` do aviso que leva a foto certa de um prato ou de um lugar: depois dele vem o endereço da foto. */
+export const FOTO_CERTA = 'foto-certa:';
+const levaRef = (r: any): boolean => !!r.ref && (r.tipo === 'medida' || String(r.ref).startsWith(FOTO_CERTA));
 
 /** O começo do `ref` do aviso que pede uma medida da cozinha. */
 export const PEDE_A_MEDIDA = 'medir:';
@@ -54,7 +61,7 @@ export function avisoDaLinha(r: any): AvisoDaTela {
     fica: (r.fica ?? false) === true,
     em: em instanceof Date ? em.toISOString() : new Date(em ?? Date.now()).toISOString(),
     origem: r.origem ?? null,
-    ...(r.tipo === 'medida' && r.ref ? { ref: String(r.ref) } : {}),
+    ...(levaRef(r) ? { ref: String(r.ref) } : {}),
   };
 }
 

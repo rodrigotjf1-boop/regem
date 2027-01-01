@@ -23,6 +23,29 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **Conferir pela foto e pelo caixa: as fases OL1 e OL2 (31/12; mig 654, nas duas pontas) — depois do `.exe` 1.30.27; a nuvem vale com o deploy do
+  merge, desligada até `PADRAO_POR_FOTO=1` (as fotos) e `CAIXA_CONFERIDO=1` (o caixa) no serviço `regem-api`; a parte da loja pede `.zip` e `.exe`
+  (toca `backend/edge/sync-daemon.mjs`).** O servidor da loja não lê nenhuma das duas chaves.
+  **Antes do merge:** a mig 654 na nuvem. A conferência dela devolve 6 linhas, todas com `ok = true`. Na loja ela entra com a atualização: a tabela
+  `foto_certa` (só desce) e a coluna `tarefa_instancia.fotos_marcas` (vai e volta com a tarefa). As outras quatro tabelas ficam só na nuvem.
+  **As fotos (Checklist & registros › Fotos; presidente e gerente):** a pessoa guarda a foto certa de uma tarefa, com 1 a 5 pontos para conferir, e
+  cada foto que a equipe já tira naquela tarefa é comparada com ela, ponto por ponto. O resultado é "igual", "diferente", "repetida" ou "não dá para
+  ver"; na dúvida, "não dá para ver". A lista, a semana de cada loja, as fotos usadas no mês, "Mandar a certa" para a tela da cozinha, "Pedir outra"
+  e "Está certo assim". Nenhuma tela diz quem tirou a foto, nem se a comida está boa. A foto com gente não aparece.
+  **O caixa (Relatórios › Cancelamentos de itens › "Caixa e câmera"; só o presidente, e só na nuvem):** o turno que cancelou 4 vezes ou mais, e mais
+  que o triplo do comum daquele dia da semana naquele caixa, aparece já sem o que o próprio caixa explica: o pedido refeito em até 10 minutos, o item
+  que passou para outra comanda, a reclamação, a impressora parada. A sangria sem o tipo dito também aparece. O presidente anota a explicação ou a
+  conversa. Nenhuma tela, rota, aviso ou arquivo diz quem estava no turno. Só liga depois da ciência da equipe e do relatório de impacto guardados.
+  **O que muda na loja, com o `.zip` e o `.exe`:** a foto certa desce; a mesma foto em dois dias é vista antes de a tarefa fechar, sem internet e sem
+  IA ("Tirar outra" ou "É esta mesmo"); a foto da tarefa que tem foto certa sobe para a nuvem comparar (as outras continuam só no disco da loja); o
+  aviso com a foto certa na tela da cozinha traz "Ver a foto"; e tirar um item da comanda grava também o produto, a quantidade e o preço. Antes da
+  atualização, a loja segue como hoje: a foto dela não sobe, então não é comparada, e o item retirado fica "sem valor" no caixa.
+  **O que a loja precisa ter:** para as fotos, o DMS Graph ligado (Delivery › Configurações › Integrações) e a tarefa com foto; a leitura usa a
+  franquia de fotos do plano, com 100 guardadas para os outros usos, e para quando ela acaba. Para o caixa, 4 turnos fechados do mesmo dia da semana,
+  e os tipos de sangria (Financeiro › Sangrias e gastos) para a sangria entrar.
+  **Com as chaves desligadas, nada muda**, na nuvem e na loja. Sem outra variável, sem APK, sem custo fixo. Fica para depois: o recorte do vídeo, as
+  câmeras e a placa (OL3, que pede rota nova no Farol) e as conversas e os avisos pelo Mister (OL4).
+
 - **Quanto preparar hoje, com a conta aberta e a prova de que ela erra menos: as fases QP1 e QP2 (31/12; mig 653, só nuvem) — depois do `.exe`
   1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligada até `QUANTO_PREPARAR=1` no serviço `regem-api`.** No servidor da loja nada disto
   existe: nem as tabelas, nem as rotas, nem as partes novas da tela. O único arquivo de lá que mudou é a lista `SO_NUVEM` do

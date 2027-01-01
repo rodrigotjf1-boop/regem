@@ -20,10 +20,12 @@ import { KdsResumoItens } from '@/components/kds/kds-resumo-itens';
 import { KdsProdutosGaveta } from '@/components/kds/kds-produtos-gaveta';
 import { KdsDespacho, type KdsDespachoUi, type QuemLevaNoKds, type ResultadoNoDespacho } from '@/components/kds/kds-despacho';
 import { MedidasGuardadas } from '@/components/kds/medidas-guardadas';
+import { FotoCertaNoKds } from '@/components/kds/foto-certa-no-kds';
 import { PedidoDeMedida } from '@/components/kds/pedido-de-medida';
 import { avisoNaTela, useMedidasDoKds } from '@/components/kds/use-medidas-do-kds';
 import { kdsPerguntaQuemLeva } from '@/lib/acerto-entregador';
 import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tema';
+import { fotoDoAviso } from '@/lib/kds-foto-certa';
 import { botaoDoAviso, lerRefDoAviso, nomeDoAviso } from '@/lib/kds-medidas';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { ehPausaDoEndereco } from '@/lib/pausa-do-endereco';
@@ -132,7 +134,8 @@ type Alerta = {
   servidor?: boolean;
   // O tipo do aviso guardado (loja, farol, gestão…): a tela que deixou de receber o tipo o tira do rodapé (KDS-R1-49).
   tipo?: string;
-  // Só o das medidas da cozinha (mig 622): o que ele espera e de qual equipamento, ou comida. Abre o quadro de anotar.
+  // Só o das medidas da cozinha (mig 622): o que ele espera e de qual equipamento, ou comida. Abre o quadro de anotar. E o da foto certa
+  // (mig 654): o endereço dela, que só abre no toque.
   ref?: string;
 };
 
@@ -1366,18 +1369,24 @@ export default function KdsPage() {
   const tirarAvisos = useCallback((sai: (a: Alerta) => boolean) => setAlertas((prev) => (prev.some(sai) ? prev.filter((x) => !sai(x)) : prev)), []);
   const medidas = useMedidasDoKds({ alertas, conectado, tirar: tirarAvisos });
   const { naTela: avisosNaTela, aberto: medidaAberta, fechar: fecharMedida } = medidas;
-  /** O botão do aviso: "Anotar" ou "Abrir" no das medidas, "Visto" no pedido alterado, "Ciente" nos outros. */
+  /** O aviso da foto certa aberto (mig 654). */
+  const [fotoAberta, setFotoAberta] = useState<Alerta | null>(null);
+  const fecharFoto = useCallback(() => setFotoAberta(null), []);
+  /** O botão do aviso: "Anotar" ou "Abrir" no das medidas, "Ver a foto" no da foto certa, "Visto" no pedido alterado, "Ciente" nos outros. */
   const acaoDoAviso = (a: Alerta) => {
+    if (fotoDoAviso(a.ref)) return { rotulo: 'Ver a foto', nome: `Ver a foto: ${nomeDoAviso(a.titulo)}` };
     const ref = lerRefDoAviso(a.ref);
     return ref ? { rotulo: botaoDoAviso(ref), nome: `${botaoDoAviso(ref)}: ${nomeDoAviso(a.titulo)}` } : { rotulo: a.cartaoId ? 'Visto' : 'Ciente', nome: undefined };
   };
   function responderAviso(a: Alerta) {
-    if (!lerRefDoAviso(a.ref)) return void ciente(a);
+    const temFoto = !!fotoDoAviso(a.ref);
+    if (!temFoto && !lerRefDoAviso(a.ref)) return void ciente(a);
     if (listaAberta) {
       setListaAberta(false);
       maisBtRef.current?.focus({ preventScroll: true }); // a lista fecha: é para cá que o foco volta depois do quadro
     }
-    medidas.abrir(a);
+    if (temFoto) setFotoAberta(a);
+    else medidas.abrir(a);
   }
 
   const mostrado = escolherAlertaDoRodape(avisosNaTela);
@@ -1717,13 +1726,14 @@ export default function KdsPage() {
   //    número só leva o foco para o campo.
   //  · forma de uso TOQUE — como sempre foi: número solto cai na senha; Enter num botão é do botão.
   // Esc fecha só o que está por cima: o diálogo, depois a lista de avisos, depois a gaveta.
-  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho || pedindoSenha || !!medidaAberta;
+  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho || pedindoSenha || !!medidaAberta || !!fotoAberta;
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         // O diálogo da senha abre por cima da gaveta ⚙: o Esc fecha só ele (ERR-275).
         if (pedindoSenha) return fecharPedidoDeSenha();
         if (medidaAberta) return fecharMedida();
+        if (fotoAberta) return fecharFoto();
         if (dialogoFinalizar) return fecharDialogo();
         if (listaAberta) {
           setListaAberta(false);
@@ -1751,7 +1761,7 @@ export default function KdsPage() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta, pedindoSenha, fecharPedidoDeSenha, medidaAberta, fecharMedida]);
+  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta, pedindoSenha, fecharPedidoDeSenha, medidaAberta, fecharMedida, fotoAberta, fecharFoto]);
 
   // Forma de uso TECLADO: o campo da senha é o dono do foco — ao abrir a tela, ao fechar um
   // painel, ao voltar para a janela e depois de QUALQUER clique (botão, filtro, cartão, fundo).
@@ -2681,6 +2691,25 @@ export default function KdsPage() {
       {/* A medida da cozinha, com o teclado de números da tela. O Esc fecha; tocar fora, não. */}
       {medidaAberta && (
         <PedidoDeMedida key={medidaAberta.aviso.id} aberto={medidaAberta} m={medidas} aoCiente={ciente} aoMudar={() => void recuperarPendentes()} avisar={mostrarToque} />
+      )}
+
+      {/* A foto certa que a gestão mandou. O Esc fecha; tocar fora, não. */}
+      {fotoAberta && (
+        <FotoCertaNoKds
+          key={fotoAberta.id}
+          titulo={fotoAberta.titulo}
+          detalhe={fotoAberta.detalhe}
+          foto={fotoDoAviso(fotoAberta.ref) ?? ''}
+          fechar={fecharFoto}
+          ciente={
+            avisosNaTela.some((a) => a.id === fotoAberta.id)
+              ? () => {
+                  fecharFoto();
+                  void ciente(fotoAberta);
+                }
+              : undefined
+          }
+        />
       )}
 
       {/* Atalho abriu com ?full=1 → oferece tela cheia (o navegador exige um clique). */}

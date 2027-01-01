@@ -8,7 +8,7 @@ import { alertaKds } from '../../db/schema';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { ehTipoDeAviso, prioridadeDoKds, type TipoDeAviso } from '../../common/avisos-do-kds';
-import { avisoDaLinha, duracaoDoAviso, kdsDoAviso, PEDE_A_MEDIDA, soSaiComAMedida, type AvisoDaTela } from './alerta-kds';
+import { avisoDaLinha, duracaoDoAviso, FOTO_CERTA, kdsDoAviso, PEDE_A_MEDIDA, soSaiComAMedida, type AvisoDaTela } from './alerta-kds';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -182,7 +182,8 @@ export class AlertaKdsService {
       duracaoSeg: duracaoDoAviso(p.duracaoSeg),
       fica: p.fica === true,
       kdsIds: kdsDoAviso(p.kds),
-      ref: p.ref ? String(p.ref).slice(0, 120) : null,
+      // O endereço de uma foto não se corta: passa inteiro, até o tamanho que o envio dá a ele.
+      ref: p.ref ? String(p.ref).slice(0, String(p.ref).startsWith(FOTO_CERTA) ? 500 : 120) : null,
       lado,
       entregarNaLoja: lado === 'nuvem' && p.naLoja === true,
     };

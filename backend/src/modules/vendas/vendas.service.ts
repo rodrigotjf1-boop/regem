@@ -4552,7 +4552,11 @@ export class VendasService {
       acao: 'removeu_item_comanda',
       entidadeTipo: 'comanda_item',
       entidadeId: itemId,
-      detalhe: { descricao: it.descricao, comandaId: it.comandaId, justificativa: just },
+      // O produto, a quantidade e o preço (OL2): sem eles, a conferência do caixa não sabe o valor do item que saiu.
+      detalhe: {
+        descricao: it.descricao, comandaId: it.comandaId, justificativa: just, produtoId: it.produtoId ?? null, variacaoId: it.variacaoId ?? null, quantidade: Number(it.quantidade),
+        precoUnitario: Number(it.precoUnitario),
+      },
     });
     return { ok: true };
   }

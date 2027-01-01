@@ -592,7 +592,7 @@ function NaoLi({ motivo, tentar }: { motivo: string; tentar: () => void }) {
   );
 }
 
-function Quadro({ titulo, largo = false, aoEnviar, pe, children }: { titulo: string; largo?: boolean; aoEnviar?: () => void; pe: ReactNode; children: ReactNode }) {
+export function Quadro({ titulo, largo = false, classe = '', aoEnviar, pe, children }: { titulo: string; largo?: boolean; classe?: string; aoEnviar?: () => void; pe: ReactNode; children: ReactNode }) {
   const id = useId();
   const cabeca = useRef<HTMLHeadingElement>(null);
   // O quadro que não tem campo põe o foco no título: o Enter de quem acabou de digitar não aperta nenhum botão.
@@ -605,7 +605,7 @@ function Quadro({ titulo, largo = false, aoEnviar, pe, children }: { titulo: str
     <>
       <div className="k-fundo" aria-hidden="true" />
       <form
-        className={`k-dialogo k-medida${largo ? ' larga' : ''}`}
+        className={`k-dialogo k-medida${largo ? ' larga' : ''}${classe ? ` ${classe}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={id}

@@ -1643,6 +1643,21 @@
   background: var(--k-panel-2);
   color: var(--k-muted);
 }
+/* A foto certa (mig 654), no quadro do "Ver a foto": inteira, sem cortar, com o que conferir embaixo. */
+.k-foto-certa {
+  width: min(760px, calc(100vw - 24px));
+}
+.k-foto-certa img {
+  display: block;
+  max-width: 100%;
+  max-height: 55vh;
+  max-height: 55dvh;
+  margin: 0 auto;
+  object-fit: contain;
+}
+.k-foto-certa .diz {
+  font: 700 19px/1.35 var(--fb);
+}
 .k-mede {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

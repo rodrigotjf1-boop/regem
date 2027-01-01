@@ -14,6 +14,8 @@ import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { segurancaDosAlimentosDisponivel } from '../../common/seguranca-dos-alimentos';
 import { regrasDoSalaoDisponivel } from '../../common/regras-do-salao';
 import { treinoDaEquipeDisponivel } from '../../common/treino-da-equipe';
+import { caixaConferidoDisponivel } from '../../common/caixa-conferido';
+import { padraoPorFotoDisponivel } from '../../common/padrao-por-foto';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import { quantoPrepararLigado } from '../../common/quanto-preparar';
 import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
@@ -235,6 +237,10 @@ export class ModuloService {
     if (['presidente', 'gerente'].includes(user.categoria) && regrasDoSalaoDisponivel()) out.regras_do_salao = true;
     // As aulas de 2 minutos (mig 663), do mesmo jeito: com elas, a parte "Treinos" mostra as aulas.
     if (['presidente', 'gerente'].includes(user.categoria) && treinoDaEquipeDisponivel()) out.treino_equipe = true;
+    // A conferência pela foto e pelo caixa (mig 654): com a primeira, a parte "Fotos" de Checklist & registros existe. A do caixa só vem para o
+    // presidente: na tela dos outros, nada diz que ela existe.
+    if (['presidente', 'gerente'].includes(user.categoria) && padraoPorFotoDisponivel()) out.padrao_por_foto = true;
+    if (user.categoria === 'presidente' && caixaConferidoDisponivel()) out.caixa_conferido = true;
     // As avaliações com resposta (mig 647): com ela, Delivery › Avaliações abre a lista de todos os lugares; sem ela, a do cardápio.
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'delivery')) && avaliacoesComResposta()) out.avaliacoes_com_resposta = true;
     // As campanhas com teto (mig 650): com ela, Delivery › Marketing ganha as abas "Propostas" e "Resultados".
