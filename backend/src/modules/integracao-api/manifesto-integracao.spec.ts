@@ -11,6 +11,7 @@ import { ESCOPOS_DO_PARCEIRO, ESCOPOS_INTEGRACAO } from './escopos';
 import { IntegracaoApiController } from './integracao-api.controller';
 import { ESCOPOS_KEY } from './integracao-token.guard';
 import { CAMINHO_DO_MANIFESTO, ROTAS_FORA_DO_PREFIXO } from './ligacao.regras';
+import { PortaDasSugestoesController } from '../mister/de-fora/porta.controller';
 import { ESCOPOS_DA_PORTA, manifestoDaPorta, ROTAS_DA_PORTA } from './manifesto-integracao';
 import { EVENTO_DO_RECURSO, EVENTO_DO_RETRATO } from './webhook-integracao';
 
@@ -26,8 +27,11 @@ const PARAMETROS_DO_SWAGGER = 'swagger/apiParameters';
 
 /** As rotas do controller da porta, lidas dos decoradores do Nest: `MÉTODO /api/v1/integracao/... permissão`. */
 function rotasDoController(): string[] {
-  const prefixo = Reflect.getMetadata(PATH_METADATA, IntegracaoApiController) as string;
-  const proto = IntegracaoApiController.prototype as unknown as Record<string, unknown>;
+  return [...rotasDe(IntegracaoApiController), ...rotasDe(PortaDasSugestoesController)].sort();
+}
+function rotasDe(controlador: { prototype: unknown }): string[] {
+  const prefixo = Reflect.getMetadata(PATH_METADATA, controlador) as string;
+  const proto = controlador.prototype as Record<string, unknown>;
   const rotas: string[] = [];
   for (const nome of Object.getOwnPropertyNames(proto)) {
     const fn = proto[nome];
@@ -40,7 +44,7 @@ function rotasDoController(): string[] {
     const completo = `/api/v1/${prefixo}/${caminho}`.replace(/\/+$/, '').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
     rotas.push(`${RequestMethod[metodo]} ${completo} ${escopos[0] ?? '-'}`);
   }
-  return rotas.sort();
+  return rotas;
 }
 
 /**
@@ -88,7 +92,7 @@ describe('manifesto da porta de integração (Padrão §13)', () => {
   it('cada rota do controller está no manifesto, com o método, o caminho e a permissão do código: nenhuma a mais, nenhuma a menos', () => {
     const doManifesto = ROTAS_DA_PORTA.map((r) => `${r.metodo} ${r.caminho} ${r.permissao ?? '-'}`).sort();
     expect(doManifesto).toEqual(rotasDoController());
-    expect(doManifesto.length).toBe(22); // + os canais da Central (mig 398) + os pedidos por bairro (Liame, D-RG-8) + os públicos do perfil (mig 483) + o resumo do marketing (mig 541) + as 3 do pedido de plano (mig 603, P55)
+    expect(doManifesto.length).toBe(24); // + os canais da Central (mig 398) + os pedidos por bairro (Liame, D-RG-8) + os públicos do perfil (mig 483) + o resumo do marketing (mig 541) + as 3 do pedido de plano (mig 603, P55)
   });
 
   it('cada parâmetro de consulta que o controller lê está no manifesto, com a obrigatoriedade do @ApiQuery: nenhum a mais, nenhum a menos (INT-R1-90)', () => {

@@ -5414,6 +5414,16 @@ export const bcJuro = pgTable('bc_juro', {
   erro: text('erro'),
 });
 
+// O dólar de venda do PTAX, do Banco Central (mig 672, @cloud-only): uma linha só, dado público (sem `tenant_id`). Quem lê: `modules/ia/dolar.rotina.ts`.
+export const bcDolar = pgTable('bc_dolar', {
+  moeda: text('moeda').primaryKey(), // USD
+  venda: numeric('venda', { precision: 10, scale: 5 }), // 5.67680 = R$ 5,6768 por dólar
+  dia: date('dia'),
+  lidaEm: timestamp('lida_em', { withTimezone: true }),
+  tentouEm: timestamp('tentou_em', { withTimezone: true }),
+  erro: text('erro'),
+});
+
 // ===== O lucro de cada prato (mig 645, @cloud-only; protótipo `mockups/regem-lucro-do-prato-e-taxas.html`) =====
 // O preço, o custo, as taxas e as vendas não se copiam: a conta sai deles na hora (`modules/lucro-do-prato`). `prato` é o id do produto, ou
 // `produto:variação`. O que cada tabela guarda está no cabeçalho da migration.

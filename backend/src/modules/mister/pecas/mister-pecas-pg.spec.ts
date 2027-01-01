@@ -5,6 +5,7 @@ import { provaDaCamera } from './camera-no-mister-pg.teste-spec';
 import { provaDoDeFora } from './entregador-no-mister-pg.teste-spec';
 import { provaDaIa } from './ia-no-mister-pg.teste-spec';
 import { provaDoPreparo } from './preparo-no-mister-pg.teste-spec';
+import { provaDasSugestoes } from './sugestoes-no-mister-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -43,4 +44,5 @@ descrever('as peças da AG13, no Mister (Postgres)', () => {
   provaDaCamera(() => banco);
   provaDaIa(() => banco);
   provaDoDeFora(() => nuvem);
+  provaDasSugestoes(() => banco);
 });

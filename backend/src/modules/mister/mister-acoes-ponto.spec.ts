@@ -56,14 +56,14 @@ describe('o ajuste de ponto pela conversa (etapa 5 de 24/11)', () => {
     expect(marcacoesDoDia([])).toBe('nenhuma marcação');
     const incluir = conferirPonto('incluir_marcacao', base, AGORA) as any;
     expect(resumoDoPonto(incluir.parametros, 'Bruna Lima', 'entrada 18:02')).toBe(
-      'Incluir a saída de Bruna Lima em 23/11 às 23:10 (motivo: esqueceu de bater). No dia já tem: entrada 18:02. Entra como marcação de ajuste, com o seu NSR; as que já existem ficam como estão.',
+      'Incluir a saída de Bruna Lima em 23/11 às 23:10 (motivo: esqueceu de bater). No dia já tem: entrada 18:02. Entra como marcação de ajuste, com número próprio; as que já existem ficam como estão.',
     );
     const descons = { acao: 'desconsiderar_marcacao' as const, pessoa: 'Bruna', tipo: 'saida' as const, dia: '2026-11-23', hora: '23:41', motivo: 'bateu duas vezes' };
-    expect(resumoDoPonto(descons, 'Bruna Lima', doDia)).toContain('A marcação continua no registro do ponto (AFD); só deixa de contar no espelho.');
+    expect(resumoDoPonto(descons, 'Bruna Lima', doDia)).toContain('A marcação continua guardada no registro do ponto; só deixa de contar no espelho.');
     expect(apresentacaoDoPonto({ ...incluir.parametros, nomeDaPessoa: 'Bruna Lima', doDia: 'entrada 18:02' })).toEqual({
       titulo: 'Incluir a marcação de ponto',
       itens: ['Pessoa: Bruna Lima', 'Marcação: saída', 'Dia e hora: 23/11 às 23:10', 'Motivo: esqueceu de bater', 'No dia: entrada 18:02'],
-      detalhe: 'Portaria 671: entra como marcação nova de ajuste, com NSR; nenhuma marcação é apagada.',
+      detalhe: 'Portaria 671: entra como marcação nova de ajuste, com número próprio; nenhuma marcação é apagada.',
       valor: null,
       botao: 'Incluir',
     });

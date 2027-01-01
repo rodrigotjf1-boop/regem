@@ -8,13 +8,17 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { IaEmpresaService } from './ia-empresa.service';
+import { UsoDaIaService } from './uso-da-ia.service';
 
 // A CHAVE DE IA DA EMPRESA e o medidor de uso (mig 415). Só o presidente, só na nuvem: é o segredo de uma conta paga do
 // lojista e o gasto dela. Nenhuma rota devolve a chave — só o provedor, os 4 últimos caracteres e a situação.
 @Controller('ia')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
 export class IaController {
-  constructor(private readonly ia: IaEmpresaService) {}
+  constructor(
+    private readonly ia: IaEmpresaService,
+    private readonly usoDaIa: UsoDaIaService,
+  ) {}
 
   /** De onde vem a IA da empresa e, se ela tem chave própria, a situação dela. */
   @Get('chave')
@@ -52,12 +56,12 @@ export class IaController {
     return this.ia.remover(user);
   }
 
-  /** O uso da IA no período (padrão: os últimos 30 dias), com o custo estimado. */
+  /** O que a IA fez no período (padrão: os últimos 30 dias), por resultado e em reais. O modelo e o detalhe do consumo são do console da DMS. */
   @Get('uso')
   @CloudOnly()
   @Roles('presidente')
   @RequirePerm('visao_co')
   uso(@CurrentUser() user: AuthUser, @Query('de') de?: string, @Query('ate') ate?: string) {
-    return this.ia.uso(user.tenantId, de, ate);
+    return this.usoDaIa.porResultado(user.tenantId, de, ate);
   }
 }

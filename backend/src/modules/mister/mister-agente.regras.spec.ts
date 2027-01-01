@@ -1,6 +1,7 @@
 import * as regrasDoAgente from './mister-agente.regras';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { LINHA_DO_DICIONARIO } from '../../common/dicionario-do-dono';
 import { REACOES } from '../whatsapp/formato-da-resposta';
 import { comOsNumerosDaFala, origemDaResposta } from './mister-imagem-numeros';
 import {
@@ -27,6 +28,8 @@ import {
   PREPARO_DA_ENCOMENDA_MIN,
   entradaParaATrilha,
   filtrarSaida,
+  PALAVRAS_POR_TEXTO_MAX,
+  instrucoesDaConversa,
   fraseDoMotivo,
   juntarPerguntas,
   lojaPedida,
@@ -339,6 +342,8 @@ describe('Mister — o que o modelo recebe', () => {
       'assistentes_de_ia',
       // O entregador de fora, fase EF4: só vai à IA com `ENTREGADOR_DE_FORA=1`.
       'entregador_de_fora',
+      // O que os outros sistemas viram (AG5): só vai à IA com `SUGESTOES_DE_FORA=1`.
+      'ver_outros_sistemas',
       // Pacote do contador, fase P5 (30/12): só vai à IA com `PACOTE_DO_CONTADOR=1`.
       'pacote_do_contador',
       // Lucro de cada prato, taxas e contas de consumo, fase LP5 (31/12): só vão à IA com `LUCRO_DO_PRATO=1`.
@@ -809,6 +814,21 @@ describe('Mister — o filtro de saída', () => {
     const contas = [{ proximas: [{ valor: 2655 }, { valor: 232.36 }] }];
     expect(filtrarSaida('Vencem R$ 2.655,00 e R$ 232,36: R$ 2.887,36 no total.', contas).notas).toEqual([]);
     expect(filtrarSaida('Vencem R$ 2.655,00 e R$ 232,36: R$ 2.900,00 no total.', contas).notas).toEqual(['valor_sem_origem']);
+  });
+
+  it('D-AG-66: a palavra de dentro sai na língua do dono; a da DMS fica e é contada; valor, link, menu e nome do cadastro não mudam', () => {
+    const dados = [{ valorMedio: 47.38, itens: [{ produto: 'Combo Opus', vendidos: 12 }] }];
+    const r = filtrarSaida('**Ticket médio**: R$ 47,38.\nO servidor da loja está ligado; veja em Configurações › Servidor local.\nCombo Opus: 12. A API respondeu. Veja https://exemplo.com/api agora.', dados);
+    expect(r.texto).toBe('*Valor médio do pedido*: R$ 47,38.\nO computador do Regem na loja está ligado; veja em Configurações › Servidor local.\nCombo Opus: 12. A API respondeu. Veja agora.');
+    expect(r.notas).toEqual(['link_tirado', 'palavra:API']);
+    // A palavra que a pessoa usou volta na resposta.
+    expect(filtrarSaida('O ticket médio foi R$ 47,38.', dados, ['qual o ticket medio de hoje?'])).toEqual({ texto: 'O ticket médio foi R$ 47,38.', notas: [] });
+    // Um texto só de palavras da DMS não enche a trilha.
+    expect(filtrarSaida(Array.from({ length: 60 }, () => 'API').join(' ')).notas).toHaveLength(PALAVRAS_POR_TEXTO_MAX);
+  });
+
+  it('D-AG-66: a linha do dicionário entra uma vez na instrução da conversa', () => {
+    expect(instrucoesDaConversa().split(LINHA_DO_DICIONARIO)).toHaveLength(2);
   });
 });
 

@@ -1,3 +1,4 @@
+import { falarComoODono } from '../../common/dicionario-do-dono';
 import { paraOWhatsapp } from '../whatsapp/formato-da-resposta';
 
 // A RESPOSTA ESCRITA PELA IA (versão 10, fase C9; aprovada pelo dono em 25/11/2026: "até na saída robótica, o ideal é a IA
@@ -47,5 +48,6 @@ export function conferirRespostaEscrita(escrito: unknown, fixo: string): { texto
   const plano = (t: string) => t.replace(/[*_~]/g, '').replace(/\s+/g, ' ');
   for (const m of fixo.match(/[^\s.,:;()]+(?:\s+›\s+[^\s.,:;()]+)+/g) ?? []) if (!plano(texto).includes(plano(m))) return { motivo: 'menu' };
   for (const m of fixo.match(/"[^"]{2,80}"/g) ?? []) if (!plano(texto).includes(plano(m))) return { motivo: 'aspas' };
-  return { texto };
+  // D-AG-66: na língua do dono; o que a frase fixa já traz escrito fica como está.
+  return { texto: falarComoODono(texto, { falas: [fixo] }).texto };
 }

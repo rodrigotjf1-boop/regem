@@ -29,6 +29,8 @@ type Qualidade = {
   motivos: { motivo: string; quantas: number }[];
   consultas: { nome: string; vezes: number; pct: number; falhas: number }[];
   porEmpresa: { empresa: string; perguntas: number; semResposta: number; custoUsd: number; chave: string | null }[];
+  /** O dicionário do dono (D-AG-66) — opcional: a API de antes do deploy não o traz. */
+  palavras?: { palavra: string; vezes: number; textos: number; empresas: number }[];
 };
 
 const CARTAO = 'rounded-xl border border-slate-800 bg-slate-900/40 p-4';
@@ -170,6 +172,17 @@ export function QualidadeDoMister() {
           <p className="text-xs text-slate-400">O custo é estimado pela tabela de preços lida em {doPeriodo.custo.precosLidosEm.split('-').reverse().join('/')}, a mesma da tela "IA e uso" de cada empresa.</p>
           <OQueMelhorar padroes={doPeriodo.melhorar ?? []} dias={doPeriodo.dias} aoMudar={() => carregar(dias)} />
         </>
+      )}
+      {doPeriodo?.palavras && (
+        <div className={CARTAO} data-palavras-da-loja>
+          <h3 className="mb-1 text-sm font-semibold text-slate-100">Palavras que a loja não devia ler</h3>
+          <p className="mb-2 text-xs text-slate-400">O que o Mister escreveu com palavra de sistema, nas respostas e nos resumos dos últimos {doPeriodo.dias} dias. Só a palavra e quantas vezes, nunca o texto.</p>
+          {doPeriodo.palavras.length ? (
+            <Barras itens={doPeriodo.palavras.map((p) => ({ nome: `${p.palavra} · ${p.empresas} ${p.empresas === 1 ? 'empresa' : 'empresas'}`, valor: p.vezes, texto: p.vezes.toLocaleString('pt-BR') }))} />
+          ) : (
+            <p className="text-sm text-slate-400">Nenhuma neste período.</p>
+          )}
+        </div>
       )}
       {/* A avaliação de regressão (F5.3) não depende do período nem das perguntas das lojas: aparece sempre, com o
           carregar e o erro dela. */}

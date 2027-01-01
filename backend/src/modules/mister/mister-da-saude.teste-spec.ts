@@ -203,9 +203,13 @@ export class MisterDaSaude {
     const de0 = this.ditas.length;
     this.roteiro = [...roteiro];
     await fazer();
-    while (this.executando.size) await Promise.allSettled([...this.executando]);
+    await this.oQueComecou();
     if (this.semRoteiro || this.roteiro.length) throw new Error(this.semRoteiro ? 'a IA de mentira ficou sem roteiro' : `sobrou roteiro da IA: ${JSON.stringify(this.roteiro)}`);
     return this.ditas.slice(de0);
+  }
+  /** O que já começou a ser feito, até acabar: para quem toca pela tela, e não pela conversa. */
+  async oQueComecou(): Promise<void> {
+    while (this.executando.size) await Promise.allSettled([...this.executando]);
   }
   private async chega(u: AuthUser, m: Partial<MensagemDoMister>): Promise<void> {
     this.fez = await this.um(MisterEntradaService).receber({ telefone: this.telefoneDe(u), texto: '', botaoId: null, wamid: `wamid.${randomUUID()}`, codigoDoModelo: null, midia: null, cita: null, ...m });

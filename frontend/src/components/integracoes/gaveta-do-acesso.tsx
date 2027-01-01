@@ -7,7 +7,7 @@ import { Selo } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { SeloApp } from './selo-app';
 import { DialogoTextoGuardado } from './texto-guardado';
-import { ESCOPO_DO_RESUMO_DO_MARKETING, ESCOPO_DOS_PEDIDOS_DE_PLANO, PARAR_DE_RECEBER, TEXTO_ESCOPO, autorizadoPor, comoSaiu, diaEHora, haQuanto, type Acesso, type Aplicativo } from './textos';
+import { ESCOPO_DO_RESUMO_DO_MARKETING, ESCOPO_DOS_AVISOS_AO_MISTER, ESCOPO_DOS_PEDIDOS_DE_PLANO, PARAR_DE_RECEBER, TEXTO_ESCOPO, autorizadoPor, comoSaiu, diaEHora, haQuanto, type Acesso, type Aplicativo } from './textos';
 
 function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
@@ -63,7 +63,11 @@ export function GavetaDoAcesso({
   // pedidos de plano pelo Mister (P55) também: o Liame os busca e responde ao Mister.
   const enviaOResumo = acesso.ativo && acesso.escopos.includes(ESCOPO_DO_RESUMO_DO_MARKETING);
   const atendeOsPedidos = acesso.ativo && acesso.escopos.includes(ESCOPO_DOS_PEDIDOS_DE_PLANO);
-  const itens = recebe(app, acesso).filter((i) => i.id !== ESCOPO_DO_RESUMO_DO_MARKETING && i.id !== ESCOPO_DOS_PEDIDOS_DE_PLANO);
+  // Os avisos ao Mister (mig 671: Orzuni, GoGeM, RegeMBoard e RegemCast) também são o que o aplicativo ENVIA.
+  const avisaOMister = acesso.ativo && acesso.escopos.includes(ESCOPO_DOS_AVISOS_AO_MISTER);
+  const ENVIA = [ESCOPO_DO_RESUMO_DO_MARKETING, ESCOPO_DOS_PEDIDOS_DE_PLANO, ESCOPO_DOS_AVISOS_AO_MISTER];
+  const doAcesso = recebe(app, acesso);
+  const itens = doAcesso.filter((i) => !ENVIA.includes(i.id));
   const resumo = acesso.envia?.resumo ?? null;
   const naoRecebe = texto
     ? [...texto.opcionais, ...texto.dadosDosClientes].filter((o) => !acesso.escopos.includes(o.id)).map((o) => o.rotulo.toLowerCase())
@@ -156,7 +160,7 @@ export function GavetaDoAcesso({
           )}
         </Bloco>
 
-        {(enviaOResumo || atendeOsPedidos) && (
+        {(enviaOResumo || atendeOsPedidos || avisaOMister) && (
           <Bloco titulo="Envia ao Regem">
             {enviaOResumo && (
               <div>
@@ -209,6 +213,28 @@ export function GavetaDoAcesso({
                       onClick={() => aoPararDeReceber(ESCOPO_DOS_PEDIDOS_DE_PLANO)}
                     >
                       {PARAR_DE_RECEBER[ESCOPO_DOS_PEDIDOS_DE_PLANO].botao}
+                    </Button>
+                  </p>
+                )}
+              </div>
+            )}
+            {avisaOMister && (
+              <div className={enviaOResumo || atendeOsPedidos ? 'mt-4 border-t border-border pt-3' : undefined} data-avisos-ao-mister>
+                <p>
+                  <b className="font-semibold">{TEXTO_ESCOPO[ESCOPO_DOS_AVISOS_AO_MISTER].rotulo}</b>
+                </p>
+                <p className="mt-1 text-[13px] text-secondary-foreground">
+                  {doAcesso.find((i) => i.id === ESCOPO_DOS_AVISOS_AO_MISTER)?.texto ?? TEXTO_ESCOPO[ESCOPO_DOS_AVISOS_AO_MISTER].texto}
+                </p>
+                {aoPararDeReceber && (
+                  <p className="mt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="border-destructive/40 font-bold text-destructive hover:bg-destructive/10"
+                      onClick={() => aoPararDeReceber(ESCOPO_DOS_AVISOS_AO_MISTER)}
+                    >
+                      {PARAR_DE_RECEBER[ESCOPO_DOS_AVISOS_AO_MISTER].botao}
                     </Button>
                   </p>
                 )}

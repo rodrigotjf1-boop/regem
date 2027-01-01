@@ -1,8 +1,8 @@
 import type { IdDaPeca } from './pecas';
 
-// As chaves das peças da AG13, para as specs que contam o que o Mister tem com tudo ligado, e para as que provam que, sem a chave, nada existe.
+// As chaves das peças da AG13 e das sugestões dos outros sistemas, para as specs que contam o que o Mister tem com tudo ligado, e para as que provam que, sem a chave, nada existe.
 
-export const CHAVES_DE_CADA_PECA: Record<IdDaPeca, readonly string[]> = { preparo: ['QUANTO_PREPARAR'], camera: ['PADRAO_POR_FOTO', 'CAIXA_CONFERIDO'], ia: ['IA_DO_DONO'], entregador: ['ENTREGADOR_DE_FORA'] };
+export const CHAVES_DE_CADA_PECA: Record<IdDaPeca, readonly string[]> = { preparo: ['QUANTO_PREPARAR'], camera: ['PADRAO_POR_FOTO', 'CAIXA_CONFERIDO'], ia: ['IA_DO_DONO'], entregador: ['ENTREGADOR_DE_FORA'], sugestoes: ['SUGESTOES_DE_FORA'] };
 export const CHAVES_DAS_PECAS: readonly string[] = Object.values(CHAVES_DE_CADA_PECA).flat();
 
 /** Liga (ou desliga) todas, e devolve como estavam. */

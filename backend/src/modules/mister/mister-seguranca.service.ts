@@ -15,7 +15,10 @@ import { DESFECHOS_DA_SEGURANCA, NOTA_NA_SEGURANCA, pedeAtencao } from './mister
 
 const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.cause?.code === '42P01';
-const NOTAS = sql`case when jsonb_typeof(p.conferencia) = 'array' then p.conferencia else '[]'::jsonb end`;
+// As palavras que a loja não devia ler (`palavra:…`, D-AG-66) moram na mesma coluna e não são segurança: contam na Qualidade.
+const NOTAS = sql`case when jsonb_typeof(p.conferencia) = 'array'
+                       then (select coalesce(jsonb_agg(n.nota), '[]'::jsonb) from jsonb_array_elements(p.conferencia) n(nota) where n.nota #>> '{}' not like 'palavra:%')
+                       else '[]'::jsonb end`;
 const TRILHA = sql`case when jsonb_typeof(p.ferramentas) = 'array' then p.ferramentas else '[]'::jsonb end`;
 
 @Injectable()

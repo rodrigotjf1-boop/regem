@@ -62,6 +62,8 @@ export type OQueOMisterFaz = {
   tarefas: { id: string; titulo: string; detalhe: string; ligado: boolean }[];
   obrigatorios: { texto: string; aQualquerHora: boolean }[];
   iaDoMesUsd: number;
+  /** O mesmo valor em reais, pelo último dólar do Banco Central; null (ou ausente) sem nenhum lido. */
+  iaDoMesReais?: number | null;
 };
 
 /** As situações da lista, na ordem da tela, com o que dizer quando cada uma está vazia. */
@@ -122,12 +124,13 @@ export function linkDaConversa(numero: string | null | undefined): string | null
   return d.length >= 10 ? `https://wa.me/${d}` : null;
 }
 
-/** "Neste mês o Mister gastou cerca de US$ 1,23 da chave de IA da empresa". */
-export function custoDoMes(usd: number): string {
+/** "Neste mês o Mister gastou cerca de R$ 6,98 da chave de IA da empresa" (em dólar só enquanto nenhum dólar foi lido). */
+export function custoDoMes(usd: number, reais?: number | null): string {
   if (!(usd > 0)) return 'Neste mês o Mister ainda não gastou da chave de IA da empresa.';
-  if (usd < 0.01) return 'Neste mês o Mister gastou menos de US$ 0,01 da chave de IA da empresa; o resto está incluído no seu plano.';
-  const v = usd.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `Neste mês o Mister gastou cerca de US$ ${v} da chave de IA da empresa; o resto está incluído no seu plano.`;
+  const [moeda, valor] = typeof reais === 'number' && reais > 0 ? ['R$', reais] : ['US$', usd];
+  if (valor < 0.01) return `Neste mês o Mister gastou menos de ${moeda}\u00a00,01 da chave de IA da empresa; o resto está incluído no seu plano.`;
+  const v = valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `Neste mês o Mister gastou cerca de ${moeda}\u00a0${v} da chave de IA da empresa; o resto está incluído no seu plano.`;
 }
 
 /** "5 esperando você" do Painel. */

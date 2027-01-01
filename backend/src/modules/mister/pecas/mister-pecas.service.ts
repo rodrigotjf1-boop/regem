@@ -12,6 +12,8 @@ import { EntregadorPeloMisterService } from '../../entregador-de-fora/entregador
 import { IaPeloMisterService } from '../../ia-do-dono/ia-pelo-mister.service';
 import { aFraseDaRecusa } from '../../manutencao-nuvem/mister/manutencao-pelo-mister.service';
 import { PreparoPeloMisterService } from '../../quanto-preparar/preparo-pelo-mister.service';
+import { ENDERECO_DO_REGEMCAST } from '../de-fora/catalogo';
+import { ForaPeloMisterService } from '../de-fora/fora-pelo-mister.service';
 import { TEXTOS_DAS_ACOES } from '../mister-acoes';
 import { pinDaPagina } from '../mister-aprovacao.service';
 import { MisterEntradaService, type QuemTocou } from '../mister-entrada.service';
@@ -41,7 +43,10 @@ import { botaoGravado, lerBotaoDaPeca, PREFIXO_DAS_PECAS, saiuDaPeca } from './p
 //  • O toque no botão de um aviso faz o que a mensagem mostrou, com o acesso de agora. O que mudou de lá para cá quem diz é a área, sem fazer nada.
 
 /** O serviço de cada área. */
-const SERVICOS: Record<IdDaPeca, Type<AreaPeloMister>> = { preparo: PreparoPeloMisterService, camera: CameraPeloMisterService, ia: IaPeloMisterService, entregador: EntregadorPeloMisterService };
+const SERVICOS: Record<IdDaPeca, Type<AreaPeloMister>> = { preparo: PreparoPeloMisterService, camera: CameraPeloMisterService, ia: IaPeloMisterService, entregador: EntregadorPeloMisterService, sugestoes: ForaPeloMisterService };
+
+/** O outro sistema que um botão abre. O endereço nunca vem do que está gravado. */
+const OUTROS_SISTEMAS = { regemcast: { titulo: 'Abrir o RegemCast', url: ENDERECO_DO_REGEMCAST } } as const;
 
 type Loja = { atual: string | null; nome: string };
 type Feita = { feita: boolean; texto: string };
@@ -183,6 +188,7 @@ export class MisterPecasService implements OnModuleInit {
     const b = botaoGravado(a, qual);
     // Abrir a tela vale sempre, também depois que o aviso fechou.
     if (b && 'rota' in b) return this.dizer(quem, { texto: b.diz, link: { ...daTela, url: noEndereco(b.rota) } });
+    if (b && 'fora' in b) return this.dizer(quem, { texto: b.diz, link: OUTROS_SISTEMAS[b.fora] });
     if (b && 'responde' in b) return this.dizer(quem, { texto: b.responde }, guardar);
     if (!b || a.situacao !== 'aberto' || !ehAcaoDaPeca(b.faz.acao) || !acaoLigada(b.faz.acao)) return this.dizer(quem, { texto: saiuDaPeca(a), link: daTela });
     const acao = b.faz.acao;

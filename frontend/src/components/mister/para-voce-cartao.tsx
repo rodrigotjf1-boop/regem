@@ -35,7 +35,7 @@ export function CartaoDoParaVoce({ cartao: c, ocupado, semWhatsapp, aoAgir }: { 
       <div className="flex flex-wrap items-center gap-1.5">
         {c.obrigatorio && <Selo tom="critico">🔒 Aviso obrigatório</Selo>}
         {c.area && <Selo>{c.area}</Selo>}
-        {c.loja && <Selo>{c.loja}</Selo>}
+        {c.loja && <Selo quebrar>{c.loja}</Selo>}
         {c.situacao === 'feita' && <Selo tom="ok">Respondido</Selo>}
       </div>
 

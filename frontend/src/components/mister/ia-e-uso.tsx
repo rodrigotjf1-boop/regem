@@ -5,19 +5,18 @@ import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Selo, hojeIso, type Tom } from '@/components/ui/lista';
-import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
+import { Selo, type Tom } from '@/components/ui/lista';
 import { Select } from '@/components/ui/select';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { FotosEAudiosDoGraph } from '@/components/mister/fotos-e-audios';
+import { UsoDaIa } from '@/components/mister/uso-da-ia';
 
 // MISTER › IA E USO (protótipo `mockups/regem-mister.html`, aprovado em 13/11/2026; rotas da mig 415).
 // A chave de IA da EMPRESA (o presidente cola, o servidor prova no provedor antes de guardar; ela nunca volta — só o
-// provedor, os 4 últimos caracteres e a situação) e o medidor de uso com o custo estimado. Só o presidente, só na nuvem:
+// provedor, os 4 últimos caracteres e a situação) e, em `uso-da-ia.tsx`, o que a IA fez e quanto custou. Só o presidente, só na nuvem:
 // quem decide se a tela aparece é a página (`app/mister/page.tsx`); aqui é só a tela.
 
 type Situacao = 'ok' | 'chave_recusada' | 'sem_credito' | 'teto_atingido';
@@ -26,60 +25,7 @@ export type EstadoDaChave = {
   origem: 'propria' | 'incluida' | null;
   chave: { provedor: string; final: string; situacao: Situacao; conferidaEm: string | null; salvaEm: string | null } | null;
 };
-type Tokens = { entrada: number; cacheEscrita: number; cacheLeitura: number; saida: number };
-type ItemDeUso = {
-  recurso: string;
-  provedor: string;
-  modelo: string;
-  origem: 'lojista' | 'distribuicao';
-  chamadas: number;
-  falhas: number;
-  tokens: Tokens;
-  custoEstimadoUsd: number | null;
-};
-type Uso = { de: string; ate: string; precosLidosEm: string; itens: ItemDeUso[]; custoEstimadoUsd: { lojista: number; distribuicao: number }; semPreco: string[] };
-
 const PROVEDOR: Record<string, string> = { anthropic: 'Anthropic' };
-// `mister_perguntas` = o agente que responde às perguntas pelo WhatsApp (o nome vem do `RECURSO_DAS_PERGUNTAS` do servidor).
-const RECURSO: Record<string, string> = {
-  copiloto: 'Copiloto do atendimento',
-  // A leitura da foto que o cliente manda ao atendente virtual (o nome vem do `RECURSO_DA_FOTO` do servidor).
-  foto_do_cliente: 'Atendente · fotos do cliente',
-  prova: 'Teste da chave',
-  mister_perguntas: 'Mister · perguntas',
-  // Os relatórios (mig 420; o nome vem do `RECURSO_DO_RELATORIO` do servidor).
-  mister_resumo_dia: 'Mister · resumo do dia',
-  mister_resumo_semana: 'Mister · resumo da semana',
-  // Os documentos por foto (M3a, mig 439; o nome vem do `RECURSO_DO_DOCUMENTO` do servidor).
-  mister_documento: 'Mister · boletos por foto',
-  // Os avisos escritos pelo Mister (versão 4, M4c; o nome vem do `RECURSO_DO_AVISO_ESCRITO` do servidor).
-  mister_aviso_escrito: 'Mister · avisos escritos',
-  // A foto que a equipe manda, lida pela IA da empresa quando o DMS Graph não lê (versão 5, M5a; `RECURSO_DA_FOTO_DO_MISTER`).
-  mister_foto: 'Mister · fotos (reserva do DMS Graph)',
-  // A conferência dos números da imagem gerada pelo DMS Graph (versão 10, C10a; `RECURSO_DA_CONFERENCIA_DA_IMAGEM`).
-  mister_imagem_conferida: 'Mister · conferência das imagens',
-  // A foto do papel em Vencimentos, na tela e na conversa (fase V2; `RECURSO_DA_LEITURA_DO_PAPEL` do servidor).
-  vencimento_papel: 'Vencimentos · leitura do papel pela foto',
-  // O "feito" e o "não deu" das ações escritos pela IA (versão 10, C9; `RECURSO_DA_RESPOSTA_ESCRITA`).
-  mister_resposta_escrita: 'Mister · respostas escritas',
-  // A IA que escolhe o que vira mensagem, em teste (AG2, passo 3, mig 595; `RECURSO_DA_DECISAO` do servidor).
-  mister_decisao: 'Mister · escolha do que vira mensagem (em teste)',
-  mister_perfil: 'Mister · perceber o jeito de cada pessoa',
-  // A pré-entrevista no WhatsApp (frente 1 da contratação, mig 580; os dois nascem desligados em Pessoas › Contratação ›
-  // Ajustes): o resumo da ficha (menos de R$ 0,01 por ficha) e o atendente que entende a resposta livre (R$ 0,07 a R$ 0,12
-  // por pré-entrevista). O nome do recurso vem de `vagas/pre-entrevista/resumo.service.ts` e `portao.ts`.
-  pre_entrevista_resumo: 'Pré-entrevista · resumo da ficha',
-  pre_entrevista_ia: 'Pré-entrevista · atendente com IA',
-  // A conversa de "Montar escala" (fase E4, mig 606; nasce desligada; o nome vem do `RECURSO_DA_CONVERSA` do servidor).
-  escala: 'Escala · conversa das regras',
-  // A mesma leitura quando quem pede é o Mister (fase E5): conta no gasto do Mister (`RECURSO_DA_CONVERSA_NO_MISTER`).
-  mister_escala: 'Mister · regras da escala pela conversa',
-};
-const MODELO: Record<string, string> = {
-  'claude-haiku-5-5': 'Claude Haiku 5.5',
-  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
-  'claude-opus-5-5': 'Claude Opus 5.5',
-};
 const SITUACAO: Record<Situacao, { tom: Tom; selo: string; fundo: string; texto: string; falha: string }> = {
   ok: { tom: 'ok', selo: 'funcionando', fundo: 'bg-ok/15', texto: '', falha: '' },
   sem_credito: {
@@ -105,19 +51,6 @@ const SITUACAO: Record<Situacao, { tom: Tom; selo: string; fundo: string; texto:
   },
 };
 
-/** "3,4 mi", "810 mil", "16": o tamanho do consumo sem encher a linha de dígitos. */
-export function tokensCurtos(n: number): string {
-  const v = Number(n) || 0;
-  if (v >= 1_000_000) return `${(v / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
-  if (v >= 1_000) return `${Math.round(v / 1_000).toLocaleString('pt-BR')} mil`;
-  return v.toLocaleString('pt-BR');
-}
-/** Custo em dólar (a conta do provedor é em dólar); sem preço na tabela = travessão. */
-export function emDolar(v: number | null): string {
-  if (v === null || v === undefined) return '—';
-  return `US$ ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-const menosDias = (iso: string, dias: number) => new Date(Date.parse(`${iso}T12:00:00Z`) - dias * 86_400_000).toISOString().slice(0, 10);
 function diaEHora(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -289,7 +222,7 @@ function ChaveDeIa() {
                 placeholder={salva ? '•••••• (mantém)' : 'cole a chave que começa com sk-ant-'}
               />
               <p id={idAjuda} className="text-sm text-muted-foreground">
-                A chave fica cifrada, não aparece de novo e não vai para o servidor da loja. Só o presidente cadastra ou troca.
+                A chave fica cifrada, não aparece de novo e não vai para o computador do Regem na loja. Só o presidente cadastra ou troca.
                 {salva ? ' Deixe em branco para manter a que está salva.' : ''}
               </p>
             </div>
@@ -409,155 +342,5 @@ function GuiaDaChave() {
         outra e cole aqui.
       </p>
     </div>
-  );
-}
-
-// ───────────────────────────── o uso ─────────────────────────────
-
-const ATALHOS = [
-  { rotulo: 'Hoje', dias: 0 },
-  { rotulo: '7 dias', dias: 6 },
-  { rotulo: '30 dias', dias: 29 },
-] as const;
-
-function UsoDaIa() {
-  const idDe = useId();
-  const idAte = useId();
-  // A data de hoje fica fora do primeiro desenho da tela (V35): entra depois de montar.
-  const [de, setDe] = useState('');
-  const [ate, setAte] = useState('');
-  const [uso, setUso] = useState<Uso | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
-  const [lendo, setLendo] = useState(true);
-
-  useEffect(() => {
-    const hoje = hojeIso();
-    setAte(hoje);
-    setDe(menosDias(hoje, 29));
-  }, []);
-
-  const invertido = !!de && !!ate && de > ate;
-  const ler = useCallback(async () => {
-    if (!de || !ate || de > ate) return;
-    setLendo(true);
-    setErro(null);
-    try {
-      setUso((await api.get(`/ia/uso?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`)) as Uso);
-    } catch (e) {
-      setUso(null);
-      setErro(mensagem(e, 'Não consegui ler o uso agora.'));
-    } finally {
-      setLendo(false);
-    }
-  }, [de, ate]);
-  useEffect(() => {
-    void ler();
-  }, [ler]);
-
-  const hoje = ate ? hojeIso() : '';
-  const atalho = (dias: number) => {
-    const h = hojeIso();
-    setAte(h);
-    setDe(menosDias(h, dias));
-  };
-
-  const colunas: Column<ItemDeUso>[] = [
-    {
-      key: 'recurso',
-      header: 'Recurso',
-      render: (i) => (
-        <span className="inline-flex flex-wrap items-center gap-2">
-          <strong>{RECURSO[i.recurso] ?? i.recurso}</strong>
-          {i.origem === 'distribuicao' && <Selo tom="info">IA incluída</Selo>}
-          {i.falhas > 0 && <span className="text-xs text-muted-foreground">{i.falhas === 1 ? '1 falha' : `${i.falhas} falhas`}</span>}
-        </span>
-      ),
-    },
-    { key: 'modelo', header: 'Modelo', render: (i) => MODELO[i.modelo] ?? i.modelo },
-    { key: 'chamadas', header: 'Chamadas', align: 'right', mono: true, render: (i) => i.chamadas.toLocaleString('pt-BR') },
-    {
-      key: 'tokens',
-      header: 'Tokens (entrada · saída)',
-      align: 'right',
-      mono: true,
-      render: (i) => `${tokensCurtos(i.tokens.entrada + i.tokens.cacheEscrita + i.tokens.cacheLeitura)} · ${tokensCurtos(i.tokens.saida)}`,
-    },
-    { key: 'custo', header: 'Custo estimado', align: 'right', mono: true, render: (i) => (i.custoEstimadoUsd === null ? 'sem preço' : emDolar(i.custoEstimadoUsd)) },
-  ];
-  const chamadas = uso?.itens.reduce((s, i) => s + i.chamadas, 0) ?? 0;
-
-  return (
-    <Card className="p-5">
-      <h2 className="font-display text-lg font-bold">Uso da IA</h2>
-      <p className="mt-1 max-w-3xl text-sm text-muted-foreground">Quanto cada parte gastou no período. É uma estimativa: a conta de verdade é a do console da empresa de IA.</p>
-
-      <div className="mt-4 flex flex-wrap items-end gap-3">
-        <div className="grid w-full max-w-[11rem] gap-1.5">
-          <Label htmlFor={idDe}>De</Label>
-          <Input id={idDe} type="date" value={de} max={ate || undefined} onChange={(e) => setDe(e.target.value)} />
-        </div>
-        <div className="grid w-full max-w-[11rem] gap-1.5">
-          <Label htmlFor={idAte}>Até</Label>
-          <Input id={idAte} type="date" value={ate} min={de || undefined} onChange={(e) => setAte(e.target.value)} />
-        </div>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Atalhos de período">
-          {ATALHOS.map((a) => (
-            <Button key={a.rotulo} type="button" variant="outline" aria-pressed={!!hoje && ate === hoje && de === menosDias(hoje, a.dias)} onClick={() => atalho(a.dias)}>
-              {a.rotulo}
-            </Button>
-          ))}
-        </div>
-      </div>
-      {invertido && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
-          A data inicial vem depois da final.
-        </p>
-      )}
-
-      <div className="mt-4">
-        {lendo && !invertido && <SkeletonList rows={2} />}
-        {!lendo && erro && (
-          <EmptyState
-            icon="⚠️"
-            title="Não consegui ler o uso agora."
-            description={erro}
-            action={
-              <Button type="button" variant="outline" onClick={() => void ler()}>
-                Tentar de novo
-              </Button>
-            }
-          />
-        )}
-        {!lendo && !erro && uso && uso.itens.length === 0 && <EmptyState icon="📊" title="Nenhum uso de IA neste período." />}
-        {!lendo && !erro && uso && uso.itens.length > 0 && (
-          <>
-            <ResponsiveTable
-              caption="Uso da IA por recurso e modelo, com chamadas, tokens e custo estimado em dólar"
-              columns={colunas}
-              rows={uso.itens}
-              rowKey={(i) => `${i.recurso}|${i.modelo}|${i.origem}`}
-            />
-            <p className="mt-3 flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm font-semibold">
-              <span>
-                Total do período: <span className="font-mono">{chamadas.toLocaleString('pt-BR')}</span> chamadas
-              </span>
-              <span>
-                Na sua chave: <span className="font-mono">{emDolar(uso.custoEstimadoUsd.lojista)}</span>
-                {uso.custoEstimadoUsd.distribuicao > 0 && (
-                  <>
-                    {' '}
-                    · IA incluída: <span className="font-mono">{emDolar(uso.custoEstimadoUsd.distribuicao)}</span>
-                  </>
-                )}
-              </span>
-            </p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Preços da tabela pública da Anthropic lida em {uso.precosLidosEm.split('-').reverse().join('/')}.
-              {uso.semPreco.length > 0 ? ` Sem preço na tabela (fora da soma): ${uso.semPreco.join(', ')}.` : ' Modelo que não está na tabela aparece sem preço.'}
-            </p>
-          </>
-        )}
-      </div>
-    </Card>
   );
 }

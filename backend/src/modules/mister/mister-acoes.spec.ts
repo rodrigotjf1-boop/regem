@@ -146,6 +146,8 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'ia_desligar', 'ia_renovar', 'vitrine_pedir',
       // EF4: o entregador de fora. Chamar é do presidente, com o PIN.
       'fora_chamar', 'fora_pedir', 'fora_esperar', 'fora_recusar',
+      // AG5: o que os outros sistemas viram. Um toque cada.
+      'sugestao_religar', 'sugestao_manutencao', 'sugestao_deixar',
       // A loja certa em todos os aplicativos, fase AP5 (30/12): preço e foto são do presidente, com o PIN.
       'aplicativo_arrumar',
       'aplicativo_acertar',

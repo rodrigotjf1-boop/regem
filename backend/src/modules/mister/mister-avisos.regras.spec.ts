@@ -265,6 +265,11 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'pedido_sem_quem_leve',
       'pediram_de_fora',
       'corrida_de_fora',
+      // O que os outros sistemas viram, AG5 (01/01): ao gerente da loja, e a campanha só ao presidente. Nenhum é obrigatório; a tela só os mostra com `SUGESTOES_DE_FORA` e a ligação com a permissão.
+      'item_fora_do_ar',
+      'totem_parado',
+      'tv_parada',
+      'campanha_espera',
       // Campanhas com teto, CV1 (30/12): só ao presidente, e não é obrigatório; a tela só o mostra com `CAMPANHAS_COM_TETO`.
       'campanhas_teto',
       // CV5 (31/12): a campanha pronta que espera por ele, e a verba do anúncio que acaba antes. Só ao presidente, e nenhum é obrigatório.

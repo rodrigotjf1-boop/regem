@@ -90,7 +90,7 @@ describe('o plano do resumo (M5e)', () => {
     expect(p.numeros.map((n) => [n.valor, n.rotulo, n.nota, n.tom])).toEqual([
       ['R$ 4.130', 'faturamento', '53% a mais que a quarta passada', 'bom'],
       ['86', 'vendas', null, null],
-      ['R$ 48,02', 'ticket médio', null, null],
+      ['R$ 48,02', 'valor médio do pedido', null, null],
       ['21h', 'pico', 'R$ 1.040', null],
       ['2', 'cancelamentos', 'R$ 96,00', null],
     ]);

@@ -5,6 +5,7 @@ import { APLICATIVOS_DO_CLIQUE, PERMISSAO_NA_TELA, cnpjComMascara, naOrdemDoCata
 import { listaNaFrase } from './autorizacao-clique.tela';
 import { CLIENTES_INTEGRACAO, type EscopoIntegracao } from './escopos';
 import { ehClienteDeParceiro, FRASES_DO_PARCEIRO, NAO_PODE_NO_EMAIL_DO_PARCEIRO, type FraseDaPermissao } from './parceiros.regras';
+import { comOsAvisosAoMister } from './sugestoes-no-clique';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -360,9 +361,11 @@ export async function avisarAutorizacaoPorClique(db: any, d: AutorizacaoPorCliqu
     const link = linkDosAplicativos();
     const conta = { nome: String(a.conta_que_pede?.nome ?? ''), cnpj: cnpjComMascara(a.conta_que_pede?.cnpj ?? null) };
     const desligado = naOrdemDoCatalogo(a.opcionais_desligados ?? []);
-    const naoPode = parceiro ? NAO_PODE_NO_EMAIL_DO_PARCEIRO : (APLICATIVOS_DO_CLIQUE[d.cliente]?.naoPodeNoEmail ?? '');
+    const daDms = parceiro ? undefined : APLICATIVOS_DO_CLIQUE[d.cliente];
+    const app = daDms && comOsAvisosAoMister(d.cliente, daDms);
+    const naoPode = parceiro ? NAO_PODE_NO_EMAIL_DO_PARCEIRO : (app?.naoPodeNoEmail ?? '');
     // O que grava no Regem (o resumo do marketing do Liame): só os produtos da DMS têm; o parceiro só lê.
-    const gravam = parceiro ? undefined : APLICATIVOS_DO_CLIQUE[d.cliente]?.gravam;
+    const gravam = app?.gravam;
     const emails: { assunto: string; texto: string; html: string; para: { nome: string; email: string } }[] = [];
     for (const p of destinos) {
       if (novas.length) {

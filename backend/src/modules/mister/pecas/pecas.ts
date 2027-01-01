@@ -9,6 +9,7 @@ import { ACOES_DO_DE_FORA, AVISOS_DO_DE_FORA, FERRAMENTA_DO_DE_FORA, PECA_DO_DE_
 import { ACOES_DA_IA, AVISOS_DA_IA, FERRAMENTA_DA_IA, PECA_DA_IA } from './ia';
 import type { AcaoDaPeca, AvisoDaPeca, Lugar, NaConversaDe, Peca, QuemPede } from './peca';
 import { ACOES_DO_PREPARO, AVISOS_DO_PREPARO, FERRAMENTA_DO_PREPARO, PECA_DO_PREPARO } from './preparo';
+import { ACOES_DE_FORA, AVISOS_DE_FORA, FERRAMENTA_DE_FORA, PECA_DAS_SUGESTOES } from './sugestoes';
 
 // AS PEÇAS DO MISTER — a lista de todas, e as frases que são iguais em qualquer uma. O Mister liga cada lista sua aqui uma vez; peça nova entra só
 // neste arquivo, com o arquivo dela. Sem a chave de uma peça, a regra, a consulta, as ações e os avisos dela não existem.
@@ -16,7 +17,7 @@ import { ACOES_DO_PREPARO, AVISOS_DO_PREPARO, FERRAMENTA_DO_PREPARO, PECA_DO_PRE
 // As listas do Mister leem isto ao nascer. Por isso o arquivo de cada peça só usa, da área dela, nomes de um arquivo sem volta para o Mister
 // (`preparo.nomes.ts`): um `import` do serviço da área aqui deixa uma das pontas vazia, conforme quem carrega primeiro.
 
-export const PECAS = { preparo: PECA_DO_PREPARO, camera: PECA_DA_CAMERA, ia: PECA_DA_IA, entregador: PECA_DO_DE_FORA } as const satisfies Record<string, Peca>;
+export const PECAS = { preparo: PECA_DO_PREPARO, camera: PECA_DA_CAMERA, ia: PECA_DA_IA, entregador: PECA_DO_DE_FORA, sugestoes: PECA_DAS_SUGESTOES } as const satisfies Record<string, Peca>;
 export type IdDaPeca = keyof typeof PECAS;
 export const IDS_DAS_PECAS = Object.keys(PECAS) as IdDaPeca[];
 const TODAS: readonly Peca[] = Object.values(PECAS);
@@ -24,9 +25,9 @@ const existe = (p: Peca, c: NaConversaDe): boolean => (c.tudo || p.ligada()) && 
 
 // ─── A conversa ──────────────────────────────────────────────────────────────
 
-export const FERRAMENTAS_DAS_PECAS = [FERRAMENTA_DO_PREPARO, FERRAMENTA_DA_CAMERA, FERRAMENTA_DA_IA, FERRAMENTA_DO_DE_FORA] as const;
+export const FERRAMENTAS_DAS_PECAS = [FERRAMENTA_DO_PREPARO, FERRAMENTA_DA_CAMERA, FERRAMENTA_DA_IA, FERRAMENTA_DO_DE_FORA, FERRAMENTA_DE_FORA] as const;
 export type FerramentaDaPeca = (typeof FERRAMENTAS_DAS_PECAS)[number];
-const DE_QUAL_FERRAMENTA: Record<FerramentaDaPeca, IdDaPeca> = { [FERRAMENTA_DO_PREPARO]: 'preparo', [FERRAMENTA_DA_CAMERA]: 'camera', [FERRAMENTA_DA_IA]: 'ia', [FERRAMENTA_DO_DE_FORA]: 'entregador' };
+const DE_QUAL_FERRAMENTA: Record<FerramentaDaPeca, IdDaPeca> = { [FERRAMENTA_DO_PREPARO]: 'preparo', [FERRAMENTA_DA_CAMERA]: 'camera', [FERRAMENTA_DA_IA]: 'ia', [FERRAMENTA_DO_DE_FORA]: 'entregador', [FERRAMENTA_DE_FORA]: 'sugestoes' };
 export const ehFerramentaDaPeca = (n: unknown): n is FerramentaDaPeca => (FERRAMENTAS_DAS_PECAS as readonly unknown[]).includes(n);
 export const pecaDaFerramenta = (n: FerramentaDaPeca): IdDaPeca => DE_QUAL_FERRAMENTA[n];
 /** A tela do que se perguntou. */
@@ -43,7 +44,7 @@ export const notasDaFoto = (): string[] => TODAS.flatMap((p) => p.naFoto?.() ?? 
 
 // ─── As ações ────────────────────────────────────────────────────────────────
 
-export const ACOES_DAS_PECAS = [...ACOES_DO_PREPARO, ...ACOES_DA_CAMERA, ...ACOES_DA_IA, ...ACOES_DO_DE_FORA] as const;
+export const ACOES_DAS_PECAS = [...ACOES_DO_PREPARO, ...ACOES_DA_CAMERA, ...ACOES_DA_IA, ...ACOES_DO_DE_FORA, ...ACOES_DE_FORA] as const;
 export type AcaoDasPecas = (typeof ACOES_DAS_PECAS)[number];
 export const ehAcaoDaPeca = (a: unknown): a is AcaoDasPecas => (ACOES_DAS_PECAS as readonly unknown[]).includes(a);
 const DA_ACAO = new Map<string, { peca: IdDaPeca; acao: AcaoDaPeca }>(IDS_DAS_PECAS.flatMap((id) => Object.entries((PECAS[id] as Peca).acoes).map(([a, acao]) => [a, { peca: id, acao }] as const)));
@@ -130,7 +131,7 @@ export const TEXTOS_DAS_PECAS = {
 
 // ─── Os avisos ───────────────────────────────────────────────────────────────
 
-export const TIPOS_DAS_PECAS = [...AVISOS_DO_PREPARO, ...AVISOS_DA_CAMERA, ...AVISOS_DA_IA, ...AVISOS_DO_DE_FORA] as const;
+export const TIPOS_DAS_PECAS = [...AVISOS_DO_PREPARO, ...AVISOS_DA_CAMERA, ...AVISOS_DA_IA, ...AVISOS_DO_DE_FORA, ...AVISOS_DE_FORA] as const;
 export type TipoDasPecas = (typeof TIPOS_DAS_PECAS)[number];
 export const ehAvisoDaPeca = (t: unknown): t is TipoDasPecas => (TIPOS_DAS_PECAS as readonly unknown[]).includes(t);
 const DO_AVISO = new Map<string, { peca: IdDaPeca; aviso: AvisoDaPeca }>(IDS_DAS_PECAS.flatMap((id) => Object.entries((PECAS[id] as Peca).avisos).map(([t, aviso]) => [t, { peca: id, aviso }] as const)));

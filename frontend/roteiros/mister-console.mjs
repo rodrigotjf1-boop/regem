@@ -1,6 +1,6 @@
 // Roteiro de tela do MISTER NO CONSOLE DA DISTRIBUIÇÃO (protótipo `mockups/regem-mister.html`, aba "Console da
 // distribuição", aprovado em 13/11/2026), com a API e a janela da Meta simuladas.
-// Confere: a aba só existe para a Diretoria; número não conectado — "Conectar com a Meta" só libera depois de escolher a
+// Confere: o Mister é da Diretoria, e o Técnico abre a aba só com o uso da IA; número não conectado — "Conectar com a Meta" só libera depois de escolher a
 // forma, e na forma "só na API" depois do PIN de seis dígitos; o que vai ao servidor (a forma, o código da Meta, o PIN só
 // quando é o caso) e o `featureType` da janela; a janela fechada não muda nada; os avisos da Meta aparecem; conectar NÃO
 // liga a chave geral; conectado — os dados do número e o aviso da coexistência; desconectar e desligar pedem
@@ -82,6 +82,11 @@ const QUALIDADE = {
   ],
   empresas: 3,
   pessoas: 9,
+  // O dicionário do dono (D-AG-66): só a palavra e quantas vezes.
+  palavras: [
+    { palavra: 'token expirado', vezes: 4, textos: 3, empresas: 2 },
+    { palavra: 'churn', vezes: 1, textos: 1, empresas: 1 },
+  ],
   tempo: { medianaS: 6, p90S: 14.2 },
   custo: { totalUsd: 0.45, porPerguntaUsd: 0.0011, precosLidosEm: '2026-11-12' },
   motivos: [
@@ -236,6 +241,32 @@ const AVISOS_DO_SUPORTE = () => {
   ];
 };
 
+// O uso da IA (D-AG-79): o corpo é o do servidor (`uso-da-ia-no-console.service.ts`). O nome comprido e o modelo fora da tabela são de propósito.
+const EMPRESAS_DO_USO = [
+  { id: '00000000-0000-4000-8000-00000000000a', nome: 'Burger da Praça', chamadas: 1284, falhas: 3, naChaveDelaUsd: 7.315, naDaRegemUsd: 0, semPreco: false },
+  { id: '00000000-0000-4000-8000-00000000000c', nome: 'Empório Sabor da Serra Comércio de Alimentos e Bebidas Artesanais Ltda', chamadas: 212, falhas: 0, naChaveDelaUsd: 0, naDaRegemUsd: 0.0042, semPreco: true },
+];
+const ITENS_DO_USO = [
+  { recurso: 'mister_perguntas', naTelaDaLoja: 'Perguntas respondidas', provedor: 'anthropic', modelo: 'claude-sonnet-5-5', chave: 'empresa', chamadas: 812, falhas: 2, tokensEntrada: 41_234_567, tokensEntradaDoCache: 38_900_000, tokensSaida: 512_300, custoUsd: 6.9012 },
+  { recurso: 'mister_aviso_escrito', naTelaDaLoja: 'Avisos escritos', provedor: 'anthropic', modelo: 'claude-haiku-5-5', chave: 'empresa', chamadas: 472, falhas: 1, tokensEntrada: 512_000, tokensEntradaDoCache: 0, tokensSaida: 61_000, custoUsd: 0.4138 },
+  { recurso: 'banner-melhorar-pedido', naTelaDaLoja: 'Textos de banner', provedor: 'anthropic', modelo: 'claude-haiku-5-5', chave: 'regem', chamadas: 4, falhas: 0, tokensEntrada: 2100, tokensEntradaDoCache: 0, tokensSaida: 420, custoUsd: 0.0042 },
+  { recurso: 'foto_do_cliente', naTelaDaLoja: 'Fotos de clientes lidas', provedor: 'anthropic', modelo: 'modelo-que-ainda-nao-tem-preco', chave: 'regem', chamadas: 208, falhas: 0, tokensEntrada: 310_000, tokensEntradaDoCache: 0, tokensSaida: 21_000, custoUsd: null },
+];
+const USO_DA_IA = (busca, empresas = EMPRESAS_DO_USO) => {
+  const escolhida = busca.get('empresa');
+  const soma = (k) => empresas.reduce((s, e) => s + e[k], 0);
+  const itens = !empresas.length || (escolhida && escolhida === EMPRESAS_DO_USO[1].id) ? [] : ITENS_DO_USO;
+  return {
+    de: busca.get('de'),
+    ate: busca.get('ate'),
+    empresa: escolhida,
+    precosLidosEm: '2026-11-12',
+    total: { empresas: empresas.length, chamadas: soma('chamadas'), falhas: soma('falhas'), naChaveDelasUsd: soma('naChaveDelaUsd'), naDaRegemUsd: soma('naDaRegemUsd') },
+    empresas,
+    itens,
+  };
+};
+
 const medir = (page) =>
   page.evaluate(() => {
     const achados = [];
@@ -277,6 +308,9 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
       falhaDasDependencias: !!o.falhaDasDependencias,
       qualidade: o.qualidade ?? QUALIDADE,
       falhaDaQualidade: !!o.falhaDaQualidade,
+      empresasDoUso: o.empresasDoUso,
+      falhaDoUso: !!o.falhaDoUso,
+      buscasDoUso: [],
       avaliacoes: o.avaliacoes ?? AVALIACOES(),
       daEscolha: DA_ESCOLHA(), corposDaAvaliacao: [],
       seguranca: o.seguranca ?? SEGURANCA,
@@ -476,6 +510,10 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
         const dias = Number(url.searchParams.get('dias')) === 30 ? 30 : 7;
         return responder(route, { ...S.qualidade, dias, perguntas: dias === 30 ? S.qualidade.perguntas * 3 : S.qualidade.perguntas });
       }
+      if (p === '/distribuicao/mister/uso-da-ia') {
+        S.buscasDoUso.push(Object.fromEntries(url.searchParams));
+        return S.falhaDoUso ? responder(route, { statusCode: 500, message: 'Erro interno' }, 500) : responder(route, USO_DA_IA(url.searchParams, S.empresasDoUso));
+      }
       // A conferência dos aparelhos (versão 6, M6.0): desligada e sem telefones. Sem ela, o `[]` do fim derrubava a aba inteira
       // ("Algo deu errado"): o roteiro tinha ficado para trás quando o quadro entrou.
       if (p === '/distribuicao/mister/aparelho' && route.request().method() === 'GET')
@@ -515,12 +553,66 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
     await page.waitForSelector('h2:has-text("Número do Mister")', { timeout: 20000 });
   };
 
-  // ── a aba é da Diretoria: o técnico não a vê e o painel do Mister nem é pedido ──
+  // ── o Técnico abre a aba só com o uso da IA (D-AG-79): o resto do Mister é da Diretoria e nem é pedido ──
   {
     const { ctx, page, S } = await abrir(1280, 900, { token: TECNICO });
     await page.waitForSelector('nav button:has-text("Frota")', { timeout: 20000 });
-    ok((await page.locator('nav button:has-text("Mister")').count()) === 0, 'perfil técnico: a aba Mister não aparece');
-    ok(S.pedidos.length === 0, 'perfil técnico: o painel do Mister não é pedido');
+    await page.click('nav button:has-text("Mister")');
+    await page.locator('section[aria-labelledby="mister-uso-da-ia"] >> text=mister_perguntas').waitFor({ timeout: 20000 });
+    ok((await page.locator('h2:has-text("Número do Mister"), h2:has-text("Qualidade"), h2:has-text("Segurança")').count()) === 0, 'perfil técnico: na aba Mister, só o uso da IA');
+    ok(S.pedidos.length > 0 && S.pedidos.every((x) => x.p === '/distribuicao/mister/uso-da-ia'), 'perfil técnico: o resto do Mister não é pedido ao servidor');
+    await ctx.close();
+  }
+
+  // ── o uso da IA (D-AG-79): o total, por empresa, por recurso e modelo, uma empresa só, o período, o vazio e o erro ──
+  {
+    const { ctx, page, S, erros } = await abrir(1280, 900, { numero: conectado(), liberado: true });
+    await naAba(page);
+    const sec = page.locator('section[aria-labelledby="mister-uso-da-ia"]');
+    const texto = async () => (await sec.innerText()).replace(/\s+/g, ' ');
+    const depois = (acao) => Promise.all([page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/distribuicao/mister/uso-da-ia')), acao()]);
+    await sec.locator('text=mister_perguntas').waitFor({ timeout: 20000 });
+    let t = await texto();
+    ok(/2 empresas de .* 1\.496 chamadas, 3 falhas · na chave delas US\$ 7,32 · na chave da Regem US\$ 0,0042/.test(t), `uso da IA: o total do período (${t.slice(t.indexOf('2 empresas'), t.indexOf('2 empresas') + 170)})`);
+    ok(/Por recurso e modelo · todas as empresas/.test(t) && /mister_perguntas Na loja: Perguntas respondidas · claude-sonnet-5-5 Chamadas 812 Falhas 2 Custo US\$ 6,90 Tokens de entrada 41\.234\.567 Deles, do cache 38\.900\.000 Tokens de saída 512\.300/.test(t), 'uso da IA: o recurso, o nome na loja, o modelo, as chamadas, as falhas, os tokens e o custo');
+    ok(/modelo-que-ainda-nao-tem-preco · na chave da Regem Chamadas 208 Falhas 0 Custo sem preço/.test(t) && /uma parte sem preço/.test(t), 'uso da IA: o modelo fora da tabela sai "sem preço", nunca zero');
+    const [b] = S.buscasDoUso;
+    ok((Date.parse(b.ate) - Date.parse(b.de)) / 86_400_000 === 6 && !('empresa' in b), 'uso da IA: abre em 7 dias e com todas as empresas');
+    await depois(() => sec.locator('button:has-text("30 dias")').click());
+    const b30 = S.buscasDoUso.at(-1);
+    ok((Date.parse(b30.ate) - Date.parse(b30.de)) / 86_400_000 === 29 && (await sec.locator('button[aria-pressed="true"]').innerText()) === '30 dias', 'uso da IA: "30 dias" lê o período no servidor e fica marcado');
+    await depois(() => sec.locator('button[aria-label="Ver o detalhe de Burger da Praça"]').click());
+    await sec.locator('text=Por recurso e modelo · Burger da Praça').waitFor({ timeout: 10000 });
+    t = await texto();
+    ok(S.buscasDoUso.at(-1).empresa === EMPRESAS_DO_USO[0].id && !/Por empresa/.test(t) && (await sec.locator('select').inputValue()) === EMPRESAS_DO_USO[0].id, 'uso da IA: "Ver o detalhe" lê só aquela empresa, e a escolha aparece no campo');
+    await depois(() => sec.locator('select').selectOption(EMPRESAS_DO_USO[1].id));
+    await sec.locator('text=Ltda não usou a IA').waitFor({ timeout: 10000 });
+    ok(true, 'uso da IA: a empresa sem uso no período diz isso');
+    S.falhaDoUso = true;
+    await depois(() => sec.locator('select').selectOption(''));
+    await sec.locator('[role="alert"] >> text=Tentar de novo').waitFor({ timeout: 10000 });
+    S.falhaDoUso = false;
+    await depois(() => sec.locator('button:has-text("Tentar de novo")').click());
+    await sec.locator('text=mister_perguntas').waitFor({ timeout: 10000 });
+    ok(true, 'uso da IA: o erro fica no bloco, e "Tentar de novo" lê de novo');
+    ok(erros.length === 0, `uso da IA: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    const { ctx, page } = await abrir(1280, 900, { token: TECNICO, empresasDoUso: [] });
+    await page.click('nav button:has-text("Mister")');
+    await page.locator('text=Nenhuma empresa usou a IA').waitFor({ timeout: 20000 });
+    ok(true, 'uso da IA: o vazio diz que ninguém usou');
+    await ctx.close();
+  }
+  for (const w of larguras) {
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { token: TECNICO });
+    await page.click('nav button:has-text("Mister")');
+    const sec = page.locator('section[aria-labelledby="mister-uso-da-ia"]');
+    await sec.locator('text=mister_perguntas').waitFor({ timeout: 20000 });
+    const m = [...(await medir(page)), ...(await esmagados(page, 'section[aria-labelledby="mister-uso-da-ia"]'))];
+    ok(m.length === 0 && erros.length === 0, `${w}px: o uso da IA inteiro na tela, sem barra lateral e legível (${[...m, ...erros].slice(0, 3).join(' | ')})`);
+    if (w === 375 || w === 1440) await sec.screenshot({ path: foto(`${w}-uso-da-ia.png`) });
     await ctx.close();
   }
 
@@ -883,6 +975,7 @@ export default async function roteiroMisterConsole({ nav, base, ok, foto, largur
       `qualidade: o que melhorar, com a observação, a causa e a proposta (${t.slice(t.indexOf('O que melhorar'), t.indexOf('O que melhorar') + 260)})`,
     );
     ok(/Burger da Praça 318 perguntas 4 sem resposta US\$ 0,35 da empresa · ok/.test(t) && /Pizzaria do Porto .* recusada/.test(t) && /sem chave própria/.test(t), 'qualidade: por empresa, com a situação da chave');
+    ok(/Palavras que a loja não devia ler/.test(t) && /token expirado · 2 empresas 4/.test(t) && /churn · 1 empresa 1/.test(t), 'qualidade: as palavras que a loja não devia ler, a palavra e quantas vezes');
     ok((await sec.locator('button[aria-pressed="true"]:has-text("7 dias")').count()) === 1, 'qualidade: 7 dias marcado');
     await sec.locator('button:has-text("30 dias")').click();
     await sec.locator('text=1.236').first().waitFor({ timeout: 10000 });

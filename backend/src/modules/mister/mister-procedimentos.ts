@@ -60,7 +60,7 @@ export const PROCEDIMENTOS: Record<ProcedimentoDoMister, Procedimento> = {
   // F4.4 (a conversa 5 do protótipo): a impressora que parou de RESPONDER, com o servidor da loja na versão que sabe
   // reiniciar o serviço de impressão (`edge_comando` `reiniciar_impressao`, no `.exe`). Conferido como a via de teste:
   // o servidor reiniciou (o retorno do comando) e a impressora voltou a responder (o aviso fecha).
-  reiniciar_impressao: { id: 'reiniciar_impressao', tipoDoAviso: 'impressora', nivel: 'botao', prazoMin: 10, conferirMin: 5, nome: 'reiniciar o serviço de impressão do servidor da loja' },
+  reiniciar_impressao: { id: 'reiniciar_impressao', tipoDoAviso: 'impressora', nivel: 'botao', prazoMin: 10, conferirMin: 5, nome: 'reiniciar o serviço de impressão do computador do Regem na loja' },
   // Versão 6, M6d (mig 476): a SESSÃO COM PIN — com o ajuste ligado, os valores em reais, os dados de pessoas e as ações de
   // botão pedem o PIN pelo link; o PIN certo libera por 6, 12 ou 24 horas (`mister_vinculo.pin_ate`). Da própria pessoa
   // (presidente ou gerente), nasce da conversa, vale 15 minutos. O efeito é imediato (não há o que conferir depois).
@@ -136,7 +136,7 @@ export function perguntaDaProposta(p: ProcedimentoDoMister): string {
   const prazo = PROCEDIMENTOS[p].prazoMin;
   if (p === 'consultar_nota') return `Posso consultar esta nota de novo na SEFAZ? Leva alguns segundos. A pergunta vale por ${prazo} minutos.`;
   if (p === 'reiniciar_impressao')
-    return `Posso reiniciar o serviço de impressão do servidor da loja? Leva uns 20 segundos, e as vias da fila saem em seguida. A pergunta vale por ${prazo} minutos.`;
+    return `Posso reiniciar o serviço de impressão do computador do Regem na loja? Leva uns 20 segundos, e as vias da fila saem em seguida. A pergunta vale por ${prazo} minutos.`;
   return `Posso mandar uma via de teste para esta impressora? Se ela imprimir, voltou a responder. A pergunta vale por ${prazo} minutos.`;
 }
 
@@ -197,7 +197,7 @@ export const TEXTOS_DA_PROPOSTA = {
       : p === 'consultar_nota'
         ? 'Autorizado. Consultando a SEFAZ…'
         : p === 'reiniciar_impressao'
-          ? 'Autorizado. Pedi ao servidor da loja para reiniciar o serviço de impressão; confiro em alguns minutos.'
+          ? 'Autorizado. Pedi ao computador do Regem na loja para reiniciar o serviço de impressão; confiro em alguns minutos.'
           : 'Autorizado. Mandei a via de teste; confiro em alguns minutos.',
   recusada: 'Certo, não faço nada. O aviso continua aberto no Regem.',
   /** M6j: a ação que a pessoa pediu e depois não autorizou (não há aviso aberto por trás). */
@@ -212,10 +212,10 @@ export const TEXTOS_DA_PROPOSTA = {
 export const TEXTOS_DO_REINICIO = {
   feito: 'O serviço de impressão reiniciou e a impressora voltou a responder.',
   naoReiniciou: (dito: string) =>
-    `o servidor da loja não conseguiu reiniciar o serviço de impressão — ${dito.replace(/[.\s]+$/, '').slice(0, 160)}. Reinicie o computador do servidor; se continuar, fale com o suporte.`,
-  semVersao: 'o servidor da loja ainda não sabe reiniciar a impressão por aqui (falta a versão nova do Regem nele). Reinicie o computador do servidor.',
+    `o computador do Regem na loja não conseguiu reiniciar o serviço de impressão — ${dito.replace(/[.\s]+$/, '').slice(0, 160)}. Reinicie esse computador; se continuar, fale com o suporte.`,
+  semVersao: 'o computador do Regem na loja ainda não sabe reiniciar a impressão por aqui (falta a versão nova nele). Reinicie esse computador.',
   impressoraNaoVoltou: 'o serviço de impressão reiniciou, mas a impressora ainda não responde. Confira se ela está ligada, com papel e no cabo ou na rede.',
-  servidorNaoPegou: 'o servidor da loja não pegou o pedido. Confira se o computador do servidor está ligado e com internet.',
+  servidorNaoPegou: 'o computador do Regem na loja não pegou o pedido. Confira se ele está ligado e com internet.',
 };
 
 /**
@@ -231,13 +231,13 @@ export function desfechoDoTeste(
   if (p.executado && p.aviso === 'resolvido') return { feita: true, texto: 'A impressora recebeu a via de teste e voltou a responder.' };
   if (!p.executado && p.erroDoTeste) {
     const porque = String(p.erroDoTeste).replace(/^não impresso:\s*/i, '').replace(/[.\s]+$/, '').slice(0, 200);
-    return { feita: false, texto: `o servidor da loja não imprimiu a via de teste: ${porque}.` };
+    return { feita: false, texto: `o computador do Regem na loja não imprimiu a via de teste: ${porque}.` };
   }
   if (new Date(p.conferirAte).getTime() > agora) return null;
   return {
     feita: false,
     texto: p.executado
-      ? 'o servidor da loja mandou a via de teste, mas a impressora ainda não responde. Confira se ela está ligada, com papel e no cabo ou na rede.'
+      ? 'o computador do Regem na loja mandou a via de teste, mas a impressora ainda não responde. Confira se ela está ligada, com papel e no cabo ou na rede.'
       : TEXTOS_DO_REINICIO.servidorNaoPegou,
   };
 }

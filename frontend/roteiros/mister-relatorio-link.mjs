@@ -77,7 +77,7 @@ const vistaDoResumo = () => ({
     numeros: [
       { valor: 'R$ 4.130', rotulo: 'faturamento', nota: '53% a mais que a quarta passada', tom: 'bom' },
       { valor: '86', rotulo: 'vendas', nota: null, tom: null },
-      { valor: 'R$ 48,02', rotulo: 'ticket médio', nota: null, tom: null },
+      { valor: 'R$ 48,02', rotulo: 'valor médio do pedido', nota: null, tom: null },
       { valor: '21h', rotulo: 'pico', nota: 'R$ 1.040', tom: null },
       { valor: '2', rotulo: 'cancelamentos', nota: 'R$ 96,00', tom: null },
     ],

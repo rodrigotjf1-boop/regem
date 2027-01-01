@@ -326,7 +326,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['Robô de atendimento', 'Números de WhatsApp da loja', 'Grátis (não oficial)', 'Oficial (Meta)', 'Conectar (QR)', 'Conectar com a Meta (recomendado)', 'Salvar escolha'],
     imagem: ['Delivery › Configurações, no menu', 'a aba "Robô de atendimento"', 'o cartão do "Número Principal" (o de Marketing fica ao lado)'],
-    notas: ['Na API oficial, a Meta cobra as mensagens direto da loja.'],
+    notas: ['No número oficial, a Meta cobra as mensagens direto da loja.'],
   },
   {
     id: 'robo',
@@ -644,7 +644,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     botoes: ['Desperdício', 'Registrar desperdício', 'Descrição', 'Quantidade'],
     imagem: ['Estoque, no menu', 'a aba "Desperdício"', 'o botão "Registrar desperdício"'],
     notas: [
-      'Com o produto, o desperdício baixa o estoque e entra no CMV.',
+      'Com o produto, o desperdício baixa o estoque e entra no gasto com insumos.',
       'Registrar pede a permissão de desperdício no perfil.',
       'Registro de desperdício não se edita nem se apaga; lançamento errado se corrige com um ajuste no produto.',
     ],
@@ -779,7 +779,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['Impressoras', 'Impressora', 'Nome da impressora', 'Direcionamento', 'Conexão', 'IP', 'Porta', 'Nome no Windows', 'Salvar', 'Imprimir teste'],
     imagem: ['Configurações › Impressoras e cupons, no menu', 'a parte "Impressoras"', 'o botão "Impressora"'],
-    notas: ['Com o servidor da loja ligado, a página de teste sai em segundos.'],
+    notas: ['Com o computador do Regem na loja ligado, a página de teste sai em segundos.'],
     veja: ['onde-cada-documento-sai'],
   },
   {
@@ -895,7 +895,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     notas: [
       'A tela é só do presidente.',
       'O usuário, a senha e o PIN nascem no cadastro do colaborador.',
-      'Por padrão, só o presidente entra pela nuvem; os demais usam o servidor da loja.',
+      'Por padrão, só o presidente entra pela nuvem; os demais usam o computador do Regem na loja.',
     ],
     veja: ['cadastrar-colaborador'],
   },
@@ -932,7 +932,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['Salvar configuração', 'Certificado A1 (.pfx)', 'Senha do certificado', 'Enviar certificado', 'Testar certificado', 'Testar conexão com a SEFAZ', 'Ambiente', 'ID do CSC', 'Salvar CSC'],
     imagem: ['Financeiro › Configuração, no menu', 'o "Ambiente" (Homologação para testar, Produção para valer)', 'o "Regime tributário" (os dados da empresa seguem abaixo)'],
-    notas: ['Só o presidente abre, e a configuração só muda pela nuvem, não no servidor da loja.', 'O certificado e o CSC não aparecem de volta depois de salvos.'],
+    notas: ['Só o presidente abre, e a configuração só muda pela nuvem, não no computador do Regem na loja.', 'O certificado e o CSC não aparecem de volta depois de salvos.'],
   },
 
   // ── Atendimento ──
@@ -1005,9 +1005,9 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
       '"Testar conexão" confere; "Salvar chave" guarda.',
       'O passo a passo para criar a chave está em "Como criar a chave, passo a passo".',
     ],
-    botoes: ['IA e uso', 'Chave de IA', 'Chave de API', 'Testar conexão', 'Salvar chave', 'Como criar a chave, passo a passo'],
+    botoes: ['IA e uso', 'Chave de IA', 'Chave de API', 'Testar conexão', 'Salvar chave', 'Como criar a chave, passo a passo', 'O que a IA fez e quanto custou'],
     imagem: ['Mister, no menu', 'a parte "IA e uso"', 'o campo "Chave de API"', 'o botão "Salvar chave"'],
-    notas: ['Só o presidente cadastra ou troca a chave. Ela fica cifrada e não aparece de novo.', 'Na mesma parte, o uso da IA mostra o gasto por período.'],
+    notas: ['Só o presidente cadastra ou troca a chave. Ela fica cifrada e não aparece de novo.', 'Na mesma parte, "O que a IA fez e quanto custou" mostra o uso do período, em reais.'],
   },
   {
     id: 'mister-resumo-e-avisos',
@@ -1044,7 +1044,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['Faturamento hoje', 'Ticket médio', 'Vendas hoje', 'Escalados hoje', 'Delivery aberto', 'Estoque crítico', 'Linha do tempo operacional', 'Alinhamento', 'Gerenciamento de tarefas', 'Nova tarefa', 'Ponto de hoje', 'Gerenciar →'],
     imagem: ['Dashboard, no menu', 'o "Faturamento hoje" (os números do dia ficam nesta faixa e na de baixo)', 'a "Linha do tempo operacional"', 'o botão de mais, "Nova tarefa"'],
-    notas: ['A tela é do presidente e do gerente. O faturamento e o ticket médio só aparecem para quem vê valores em reais.'],
+    notas: ['A tela é do presidente e do gerente. O faturamento e o valor médio do pedido só aparecem para quem vê valores em reais.'],
     veja: ['criar-tarefa', 'escala'],
   },
   {
@@ -1128,7 +1128,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     imagem: ['Delivery › Marketing, no menu', 'a aba "Campanhas"', 'o botão "＋ Nova campanha"', '"métricas" de uma campanha da lista'],
     notas: [
       'A campanha sai pelo número de marketing, aos poucos, e nunca para quem respondeu SAIR.',
-      'Na API oficial da Meta, a campanha usa um modelo aprovado, na aba "Modelos (API oficial)". As mensagens que saem sozinhas ficam na aba "Automáticas".',
+      'No número oficial da Meta, a campanha usa um modelo aprovado, na aba "Modelos (API oficial)". As mensagens que saem sozinhas ficam na aba "Automáticas".',
     ],
     veja: ['clientes', 'whatsapp-da-loja'],
   },
@@ -1190,7 +1190,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     imagem: ['Configurações › Equipamentos, no menu', 'o botão "Novo equipamento"', 'o "Gerar código" na linha do caixa', 'a situação "Sem responder"'],
     notas: [
       'Só o presidente e o gerente cadastram e mudam.',
-      'Com o servidor da loja ligado, impressora, KDS e estação de impressão se configuram nele.',
+      'Com o computador do Regem na loja ligado, impressora, KDS e estação de impressão se configuram nele.',
     ],
     veja: ['abrir-caixa', 'adicionar-impressora'],
   },
@@ -1284,7 +1284,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     palavras: ['bater ponto', 'meu ponto', 'marcar ponto', 'ponto', 'entrada', 'saída', 'intervalo', 'almoço', 'comprovante do ponto'],
     passos: [
       'No cartão "Bater ponto", clique na marcação: "Entrada", "Saída p/ intervalo", "Volta do intervalo" ou "Saída".',
-      'O comprovante aparece logo abaixo, com o NSR, a hora e o seu nome.',
+      'O comprovante aparece logo abaixo, com o número da marcação, a hora e o seu nome.',
       'Em "Marcações de hoje" ficam as marcações do dia.',
     ],
     botoes: ['Bater ponto', 'Entrada', 'Saída p/ intervalo', 'Volta do intervalo', 'Saída', 'Marcações de hoje'],
@@ -1449,7 +1449,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     palavras: ['tef', 'maquininha', 'máquina de cartão', 'pinpad', 'cobrar na maquininha', 'cartão na maquininha', 'transações', 'nsu'],
     passos: [
       'Marque "TEF ativo (cobrança de cartão/pix na maquininha)": a venda do balcão paga numa forma só, no crédito, no débito ou no Pix, vai para a maquininha antes de fechar.',
-      'A maquininha é operada pelo agente TEF no servidor da loja.',
+      'A maquininha é operada pelo agente TEF no computador do Regem na loja.',
       'Em "Transações" fica cada cobrança: o valor, a forma, a situação, o NSU e a bandeira.',
       'Sem o agente ou o pinpad, "Simular aprovado" e "Simular negado" fecham uma cobrança pendente (teste).',
     ],
@@ -1602,12 +1602,12 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     imagem: ['Configurações › Planos & assinatura, no menu', 'o aviso da situação da conta (aqui, o teste grátis)', 'o "Ciclo de cobrança"', 'o botão de assinar de um plano (na imagem, o preço e os módulos ficam borrados: os de verdade estão na tela)'],
     notas: [
       'A tela não pede os dados do cartão. Se a página de pagamento não abrir, o caminho é falar com a distribuição.',
-      'Os planos aparecem só no Regem na internet, não no servidor da loja.',
+      'Os planos aparecem só no Regem na internet, não no computador do Regem na loja.',
     ],
   },
   {
     id: 'servidor-local',
-    titulo: 'Instalar o servidor da loja e conferir o backup e o espaço livre',
+    titulo: 'Instalar o computador do Regem na loja e conferir o backup e o espaço livre',
     caminho: ['Configurações', 'Servidor local'],
     rota: '/servidor',
     perm: 'servidor',
@@ -1622,7 +1622,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     imagem: ['Configurações › Servidor local, no menu', 'a situação "Pede atenção"', 'o "Último backup"', 'o "Espaço livre no computador"'],
     notas: [
       'Com o servidor, o KDS, o PDV e o ponto seguem funcionando sem internet. Backup atrasado ou manutenção: acione o suporte.',
-      'A atualização do servidor aparece só na tela aberta no próprio servidor da loja.',
+      'A atualização aparece só na tela aberta no próprio computador do Regem na loja.',
     ],
     veja: ['equipamentos'],
   },

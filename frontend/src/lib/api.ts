@@ -756,6 +756,8 @@ export const distApi = {
       method: 'POST',
       body: JSON.stringify({ acao, ...(dados ?? {}) }),
     }),
+  // O que a porta das sugestões ao Mister recusou (mig 671) — só Diretoria, só contagens.
+  sugestoesRecusadas: () => distReq('/distribuicao/integracoes/sugestoes-recusadas'),
   // Tokens de integração (trilha C; RegemCast — mig 302) — só Diretoria. A emissão devolve o token
   // UMA vez. Liame: por loja; RegemCast: da empresa inteira (sem `unidadeId`).
   tokensIntegracao: (tenantId: string) =>
@@ -813,6 +815,9 @@ export const distApi = {
   // Os avisos para o suporte da DMS (F1.4 parte B): abertos ou resolvidos nas últimas 24 h, com a busca pela empresa.
   // A qualidade do Mister (F5, parte 1): só números das perguntas de todas as empresas, nos últimos 7 ou 30 dias.
   misterQualidade: (dias: 7 | 30) => distReq(`/distribuicao/mister/qualidade?dias=${dias}`),
+  // O uso da IA por empresa e período, com o modelo e os tokens (D-AG-79): Diretoria e Técnico.
+  misterUsoDaIa: (de: string, ate: string, empresa?: string) =>
+    distReq(`/distribuicao/mister/uso-da-ia?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}${empresa ? `&empresa=${encodeURIComponent(empresa)}` : ''}`),
   // A segurança do Mister (o Sentinela, parte 1): o que as proteções barraram, só contagens.
   misterSeguranca: (dias: 7 | 30) => distReq(`/distribuicao/mister/seguranca?dias=${dias}`),
   // S2 (mig 434): a análise com IA da Segurança — a última rodada com as propostas, rodar (gasta a chave da DMS) e decidir.

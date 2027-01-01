@@ -23,6 +23,9 @@ import {
 import type { AplicativoAprovado } from '../../dms/integracao-dms';
 import type { IntegracaoCtxData } from './integracao-token.guard';
 import { credencialAntigaDesligada } from '../../common/retirada-credencial';
+import { ESCOPO_DAS_SUGESTOES } from '../../common/sugestoes-de-fora';
+import { fecharSemAcessoSemFalhar } from '../mister/de-fora/banco';
+import { sugestoesRecusadas, type SugestoesRecusadas } from '../mister/de-fora/recusadas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -52,6 +55,11 @@ export class IntegracaoTokenService {
   private async rows(q: SQL): Promise<any[]> {
     const r: any = await this.db.execute(q);
     return r.rows ?? r;
+  }
+
+  /** Para o console da DMS: o que a porta das sugestões recusou, só contado (mig 671). */
+  sugestoesRecusadas(): Promise<SugestoesRecusadas> {
+    return sugestoesRecusadas(this.db);
   }
 
   // ───────────────────────────── API de integração ─────────────────────────────
@@ -119,6 +127,8 @@ export class IntegracaoTokenService {
       '',
     );
     return {
+      // Quem manda avisos ao Mister (mig 671) diz a empresa em cada um: o código dela só vai a quem tem a permissão.
+      ...(ctx.escopos.includes(ESCOPO_DAS_SUGESTOES) ? { empresa_id: ctx.tenantId } : {}),
       loja_id: l.id as string,
       loja_nome: l.nome as string,
       empresa_nome: l.empresa as string,
@@ -173,6 +183,7 @@ export class IntegracaoTokenService {
         entidadeId: ctx.tokenId,
         detalhe: { cliente: ctx.cliente, prefixo: ctx.prefixo, por: 'integracao' },
       });
+      await fecharSemAcessoSemFalhar(this.db, ctx.tenantId, this.log);
     }
     const [atual] = await this.rows(sql`
       select revogado_em from integracao_token_loja where id = ${ctx.tokenId}`);
@@ -381,6 +392,7 @@ export class IntegracaoTokenService {
       entidadeId: tokenId,
       detalhe: { cliente: feito.cliente, prefixo: feito.prefixo, motivo: texto, por: autor?.nome ?? null },
     });
+    await fecharSemAcessoSemFalhar(this.db, feito.tenant_id as string, this.log);
     return {
       ok: true,
       jaRevogado: false,

@@ -2171,6 +2171,22 @@ export function testesDoMisterComPostgres(): void {
       expect((await perguntasDe('ana'))[1]).toMatchObject({ situacao: 'respondida', conferencia: ['segredo'], resposta: TEXTOS_DO_AGENTE.naoFechou });
     });
 
+    it('D-AG-66: a resposta sai na língua do dono, a palavra que a pessoa usou pode voltar, e a da DMS vai só para a contagem', async () => {
+      comIa();
+      const tel = telefone();
+      await ligar('ana', tel);
+      await perguntar(tel, 'como está a loja?');
+      ia.roteiro = [falar('O servidor da loja está ligado e o CMV ficou igual. A API do canal respondeu.')];
+      await agente.esvaziar();
+      expect(numero.enviadas.at(-1)!.texto).toBe('O computador do Regem na loja está ligado e o gasto com insumos ficou igual. A API do canal respondeu.');
+      expect((await perguntasDe('ana')).at(-1)!.conferencia).toEqual(['palavra:API']);
+      await perguntar(tel, 'e o ticket médio, mudou?');
+      ia.roteiro = [falar('O ticket médio não mudou.')];
+      await agente.esvaziar();
+      expect(numero.enviadas.at(-1)!.texto).toBe('O ticket médio não mudou.');
+      expect((await perguntasDe('ana')).at(-1)!.conferencia).toEqual([]);
+    });
+
     it('ERR-710: o valor que a pessoa escreveu (agora ou numa pergunta da memória) tem origem; o inventado continua anotado', async () => {
       comIa();
       const tel = telefone();
@@ -3296,7 +3312,7 @@ export function testesDoMisterComPostgres(): void {
         expect(r.dados.tabelaDoIbpt).toMatchObject({ estado: 'RO', emUso: null, situacao: 'vencida desde 31/10/2026', observacao: expect.stringContaining('desligada') });
         expect(r.dados.servidorDaLoja).toMatchObject({ licenca: { diasParaVencer: 7, situacao: 'vence em breve' }, versao: { instalada: '1.30.12', disponivel: null, emDia: true } });
         // Com a nota desligada, só a licença pede atenção.
-        expect(r.dados.pedeAtencao).toEqual([expect.stringContaining('A licença do servidor da loja vence em')]);
+        expect(r.dados.pedeAtencao).toEqual([expect.stringContaining('A licença do computador do Regem na loja vence em')]);
         expect(lidosDoServidor).toEqual([A]);
 
         // A nota LIGADA: o certificado e a tabela vencida passam a pedir atenção, com o caminho da tela.
@@ -3435,7 +3451,15 @@ export function testesDoMisterComPostgres(): void {
           [A, hojeISO()],
         );
 
+        // D-AG-66: as palavras que a loja não devia ler, das respostas e dos resumos; a nota que não é da lista não aparece.
+        await q(`update mister_pergunta set conferencia = $2::jsonb where chave = $1`, [`${chaveDaLinha}-1`, JSON.stringify(['link_tirado', 'palavra:webhook', 'palavra:webhook', 'palavra:inventada'])]);
+        await q(`update mister_pergunta set conferencia = $2::jsonb where chave = $1`, [`${chaveDaLinha}-6`, JSON.stringify(['palavra:webhook'])]);
+        await q(`insert into mister_relatorio (tenant_id, tipo, referencia, colaborador_id, situacao, trilha) values ($1, $2, $3::date, $4, 'enviado', $5::jsonb)`, [A, chaveDaLinha, hojeISO(), pessoa.ana, JSON.stringify({ conferencia: ['palavra:webhook'] })]);
+
         const r = await qualidade.resumo(7);
+        const palavra = (x: any, nome: string) => x.palavras.find((p: any) => p.palavra === nome) ?? { vezes: 0, textos: 0 };
+        expect([palavra(r, 'webhook').vezes - palavra(antes7, 'webhook').vezes, palavra(r, 'webhook').textos - palavra(antes7, 'webhook').textos]).toEqual([4, 3]);
+        expect(r.palavras.map((p) => p.palavra)).not.toContain('inventada');
         expect(r.dias).toBe(7);
         expect(r.perguntas - antes7.perguntas).toBe(9);
         expect(r.respondidas - antes7.respondidas).toBe(6);
@@ -3474,6 +3498,7 @@ export function testesDoMisterComPostgres(): void {
         // Período torto vira 7.
         expect((await qualidade.resumo('lixo')).dias).toBe(7);
       } finally {
+        await q(`delete from mister_relatorio where tenant_id = $1 and tipo = $2`, [A, chaveDaLinha]);
         await q(`delete from mister_pergunta where chave like $1`, [`${chaveDaLinha}-%`]);
         if (usoAntes) await q(`update ia_uso_dia set tokens_entrada = $3, tokens_saida = $4 where tenant_id = $1 and dia = $2::date and recurso = 'mister_perguntas' and provedor = 'anthropic' and modelo = 'claude-opus-5-5' and origem = 'distribuicao'`, [A, hojeISO(), usoAntes.tokens_entrada, usoAntes.tokens_saida]);
         else await q(`delete from ia_uso_dia where tenant_id = $1 and dia = $2::date and recurso = 'mister_perguntas' and modelo = 'claude-opus-5-5' and origem = 'distribuicao'`, [A, hojeISO()]);
@@ -3513,6 +3538,7 @@ export function testesDoMisterComPostgres(): void {
         await pergunta(['segredo', 'link_tirado'], [{ nome: 'canais_e_integracoes', ok: true, ms: 1 }, { nome: 'anotar_o_que_falta', ok: true, ms: 1 }]);
         await pergunta(['valor_sem_origem'], []);
         await pergunta([], [], 'limite', 'falhou');
+        await pergunta(['palavra:API'], []); // a palavra que a loja não devia ler conta na Qualidade, não aqui
 
         const r = await seguranca.resumo(7);
         const nota = (x: any, k: string) => x.saida.find((s: any) => s.nota === k).quantas;
@@ -5054,6 +5080,15 @@ export function testesDoMisterComPostgres(): void {
         c594: { assuntoDaConferencia: 'cameras', qual: 'salão' },
         c595: { assuntoDaConferencia: 'cameras', qual: 'balcão' },
         c597: { assuntoDaConferencia: 'ligar' },
+        // AG5: o que os outros sistemas viram. O c619 é recusado: a categoria pausada não volta religando o item.
+        c610: { assuntoDeFora: 'ifood' },
+        c611: { assuntoDeFora: 'tv' },
+        c612: { acao: 'sugestao_religar', naSugestao: { qual: 'X-Bacon' } },
+        c613: { acao: 'sugestao_manutencao', naSugestao: { qual: 'Totem 3' } },
+        c614: { assuntoDeFora: 'totem' },
+        c615: { assuntoDeFora: 'campanha' },
+        c618: { acao: 'sugestao_deixar', naSugestao: { qual: 'Batata Grande' } },
+        c619: { acao: 'sugestao_religar', naSugestao: { qual: 'Batata Grande' } },
         // VI4: os assistentes de IA. "A minha IA" que leu ontem é a do presidente; o gerente pergunta das ligações, que para ele não existem.
         c431: { acao: 'vitrine_pedir', daIa: { item: 'alergenos' } },
         c432: { assuntoDosAssistentes: 'ligacoes' },
@@ -5177,13 +5212,16 @@ export function testesDoMisterComPostgres(): void {
         c574: { acao: 'anotar', sobre: 'mim', assunto: 'Financeiro', texto: 'Chamar na hora só acima disso', limite: 1000, oque: 'limite' },
         c578: { acao: 'trocar', sobre: 'mim', assunto: 'Compras', texto: 'Mandar a lista na quinta de manhã', oque: 'hora' },
         c579: { acao: 'esquecer', sobre: 'mim', trecho: 'marketing' },
+        // D-AG-66: a língua de quem tem loja.
+        c600: { periodo: 'esta_semana' },
+        c601: { foco: 'margem', de: '2026-09-01', ate: '2026-09-30' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
         c151: { acao: 'calar', assunto: 'Estoque' },
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
       // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo; o caso sem a hora, c289): não conta como consulta, mas passa pelo Regem. O c272 e o c287, também, na consulta; e do c279 ao c284, a consulta que a resposta certa pode ou não fazer.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'], c421: ['conferencia_da_loja'], c422: ['conferencia_da_loja'], c429: ['conferencia_da_loja'], c434: ['assistentes_de_ia'], c438: ['assistentes_de_ia'], c439: ['assistentes_de_ia'], c446: ['entregador_de_fora'], c448: ['entregador_de_fora'], ...RECUSADAS_NA_COZINHA };
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'], c279: ['dados_e_cameras'], c280: ['dados_e_cameras'], c281: ['dados_e_cameras'], c284: ['dados_e_cameras'], c287: ['dados_e_cameras'], c289: ['propor_acao'], c619: ['propor_acao'], c421: ['conferencia_da_loja'], c422: ['conferencia_da_loja'], c429: ['conferencia_da_loja'], c434: ['assistentes_de_ia'], c438: ['assistentes_de_ia'], c439: ['assistentes_de_ia'], c446: ['entregador_de_fora'], c448: ['entregador_de_fora'], ...RECUSADAS_NA_COZINHA };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -6067,7 +6105,7 @@ export function testesDoMisterComPostgres(): void {
       expect((await historico.historico(A, { dias: '30' })).contagens).toEqual({ todos: 5, aberto: 3, resolvido: 2 });
       expect((await historico.historico(A, { dias: '1' })).contagens).toEqual({ todos: 4, aberto: 3, resolvido: 1 });
       // O grupo, a busca e a situação filtram no servidor também; as recusas.
-      expect((await historico.historico(A, { dias: '7', grupo: 'Servidor da loja' })).avisos.map((a) => a.titulo)).toEqual(['Loja Centro · disco do servidor quase cheio']);
+      expect((await historico.historico(A, { dias: '7', grupo: 'Computador do Regem na loja' })).avisos.map((a) => a.titulo)).toEqual(['Loja Centro · disco do servidor quase cheio']);
       expect((await historico.historico(A, { dias: '7', busca: 'cozinha' })).avisos).toHaveLength(1);
       expect((await historico.historico(A, { dias: '7', situacao: 'resolvido' })).avisos.every((a) => a.situacao === 'resolvido')).toBe(true);
       await expect(historico.historico(A, { dias: '5' })).rejects.toThrow('O período é hoje, 7 ou 30 dias.');
@@ -7391,6 +7429,8 @@ export function testesDoMisterComPostgres(): void {
         expect(faz.tarefas.find((x) => x.id === 'aviso:impressora')).toEqual({ id: 'aviso:impressora', titulo: 'Avisa quando uma impressora para', detalhe: 'Neste mês: 2 avisos, 1 já resolvido.', ligado: true });
         expect(faz.tarefas.find((x) => x.id === 'relatorio:resumo_dia')).toMatchObject({ ligado: false, detalhe: 'Desligado. Usa a IA da sua empresa.' });
         expect(faz.iaDoMesUsd).toBeCloseTo(0.1, 6);
+        // Em reais pelo último dólar lido (mig 672); sem nenhum, a tela fica com o dólar.
+        expect(faz.iaDoMesReais === null || faz.iaDoMesReais > 0.1).toBe(true);
         await q(`delete from ia_uso_dia where tenant_id = $1`, [A]);
         expect((await paraVoce.oQueFaz(ana())).iaDoMesUsd).toBe(0);
         auditados.length = 0;
@@ -8807,7 +8847,7 @@ export function testesDoMisterComPostgres(): void {
         numero.pedidos.length = 0;
         expect(await propostas.conferir()).toBe(1);
         expect(await propostaDe(do10.aviso_id)).toMatchObject({ situacao: 'nao_deu' });
-        expect(numero.enviadas.map((m) => m.texto)).toEqual(['Não deu: o servidor da loja não pegou o pedido. Confira se o computador do servidor está ligado e com internet.']);
+        expect(numero.enviadas.map((m) => m.texto)).toEqual(['Não deu: o computador do Regem na loja não pegou o pedido. Confira se ele está ligado e com internet.']);
       } finally {
         avisos.incidentes = [];
         await q(`delete from mister_aviso_regra where tenant_id = $1`, [A]);
@@ -8850,7 +8890,7 @@ export function testesDoMisterComPostgres(): void {
         const p9 = await daImpressora(9);
         expect(p9).toMatchObject({ procedimento: 'reiniciar_impressao', situacao: 'proposta', nivel: 'botao', parametros: { servidorId: SRV, impressoraId: '9' } });
         expect((await daImpressora(10)).procedimento).toBe('imprimir_teste');
-        expect(numero.enviadas.filter((m) => m.texto.includes('Posso reiniciar o serviço de impressão do servidor da loja?'))).toHaveLength(4);
+        expect(numero.enviadas.filter((m) => m.texto.includes('Posso reiniciar o serviço de impressão do computador do Regem na loja?'))).toHaveLength(4);
         expect(numero.enviadas.filter((m) => m.texto.includes('Posso mandar uma via de teste'))).toHaveLength(1);
         // Com o servidor na versão velha, a impressora que parar agora pede a via de teste.
         await q(`update edge_status set versao = '1.30.13' where equipamento_id = $1`, [SRV]);
@@ -8864,7 +8904,7 @@ export function testesDoMisterComPostgres(): void {
         await esperarComando(p9.id);
         expect(await comandoDe(p9.id)).toMatchObject({ comando: 'reiniciar_impressao', equipamento_id: SRV, unidade_id: lojaDeA, status: 'pendente', dados: { propostaId: p9.id } });
         expect(await q(`select equipamento_id from edge_comando where dados ->> 'propostaId' = $1`, [p9.id])).toHaveLength(1);
-        expect(numero.enviadas.map((m) => m.texto)).toEqual(['Autorizado. Pedi ao servidor da loja para reiniciar o serviço de impressão; confiro em alguns minutos.']);
+        expect(numero.enviadas.map((m) => m.texto)).toEqual(['Autorizado. Pedi ao computador do Regem na loja para reiniciar o serviço de impressão; confiro em alguns minutos.']);
         // O servidor reiniciou, mas a impressora ainda não respondeu: segue esperando.
         await q(`update edge_comando set status = 'executado', resultado = 'serviço de impressão reiniciado', executado_em = now() where dados ->> 'propostaId' = $1`, [p9.id]);
         expect(await propostas.conferir()).toBe(0);
@@ -8884,7 +8924,7 @@ export function testesDoMisterComPostgres(): void {
         numero.pedidos.length = 0;
         expect(await propostas.conferir()).toBe(1);
         expect(numero.enviadas.map((m) => m.texto)).toEqual([
-          'Não deu: o servidor da loja não conseguiu reiniciar o serviço de impressão — o Windows recusou o reinício (Acesso negado). Reinicie o computador do servidor; se continuar, fale com o suporte.',
+          'Não deu: o computador do Regem na loja não conseguiu reiniciar o serviço de impressão — o Windows recusou o reinício (Acesso negado). Reinicie esse computador; se continuar, fale com o suporte.',
         ]);
         // A 12: o servidor ainda não conhecia o comando ("ignorado") — "Não deu" na hora.
         const p12 = await daImpressora(12);
@@ -19081,7 +19121,7 @@ export function testesDoMisterComPostgres(): void {
           const r = await ferramentas.executar(e, 'propor_acao', { ...base, tipoDaMarcacao: 'volta do intervalo', horaDaMarcacao: '20:30' });
           expect(r.ok).toBe(true);
           expect(r.dados.oQueVouFazer).toBe(
-            `Incluir a volta do intervalo de Bruna Ponto E5 em ${ontemDM} às 20:30 (motivo: esqueceu de bater a saída). No dia já tem: entrada 18:02, saída 23:41, saída 23:42. Entra como marcação de ajuste, com o seu NSR; as que já existem ficam como estão.`,
+            `Incluir a volta do intervalo de Bruna Ponto E5 em ${ontemDM} às 20:30 (motivo: esqueceu de bater a saída). No dia já tem: entrada 18:02, saída 23:41, saída 23:42. Entra como marcação de ajuste, com número próprio; as que já existem ficam como estão.`,
           );
           expect(r.proposta).toMatchObject({ procedimento: 'incluir_marcacao', nivel: 'pin' });
           const p1 = await pin(r);
@@ -19090,7 +19130,7 @@ export function testesDoMisterComPostgres(): void {
           await propostasDasAcoes.autorizarPeloLink(p1.c, '2580');
           expect(await esperarFim(r.proposta!.id)).toMatchObject({
             situacao: 'feita',
-            resultado: `Incluí a volta do intervalo de Bruna Ponto E5 em ${ontemDM} às 20:30 (NSR 4), como marcação de ajuste. As outras marcações do dia ficaram como estavam.`,
+            resultado: `Incluí a volta do intervalo de Bruna Ponto E5 em ${ontemDM} às 20:30 (marcação nº 4), como ajuste. As outras marcações do dia ficaram como estavam.`,
           });
           expect(
             await q(
@@ -19115,7 +19155,7 @@ export function testesDoMisterComPostgres(): void {
           const r2 = await ferramentas.executar(e, 'propor_acao', { ...desc, horaDaMarcacao: '23:41' });
           expect(r2.dados.oQueVouFazer).toContain(`Desconsiderar a saída de Bruna Ponto E5 de ${ontemDM} às 23:41 (motivo: bateu duas vezes).`);
           expect(r2.dados.oQueVouFazer).toContain('saída 23:42 (desconsiderada)');
-          expect(r2.dados.oQueVouFazer).toContain('A marcação continua no registro do ponto (AFD); só deixa de contar no espelho.');
+          expect(r2.dados.oQueVouFazer).toContain('A marcação continua guardada no registro do ponto; só deixa de contar no espelho.');
           const p2 = await pin(r2);
           expect(p2.vista).toMatchObject({ titulo: 'Desconsiderar a marcação de ponto', botao: 'Desconsiderar' });
           await propostasDasAcoes.autorizarPeloLink(p2.c, '2580');
@@ -19836,7 +19876,7 @@ export function testesDoMisterComPostgres(): void {
           const [s] = daLoja(await avisos.situacoes([A], QUINTA));
           expect(s).toMatchObject({ tipo: 'venda_abaixo', chave: `venda:${loja}:2026-12-10`, dados: { dia: '2026-12-10', hora: '20:02', hoje: 4, normal: 20 } });
           expect(s.titulo).toMatch(/enda bem abaixo do normal, 4 vendas até 20:02$/);
-          expect(s.detalhe).toBe('Numa quinta, até essa hora, o normal são 20 (o meio das últimas 6 semanas). O servidor da loja ficou sem sinal das 17:26 às 19:15.');
+          expect(s.detalhe).toBe('Numa quinta, até essa hora, o normal são 20 (o meio das últimas 6 semanas). O computador do Regem na loja ficou sem sinal das 17:26 às 19:15.');
           // O dia especial de hoje (fechada): não é um dia igual.
           await q(`insert into horario_especial (tenant_id, unidade_id, data, nome, funcionamento) values ($1, $2, '2026-12-10', 'Reforma', 'fechada')`, [A, loja]);
           expect(daLoja(await avisos.situacoes([A], QUINTA))).toEqual([]);

@@ -2,7 +2,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { caixa90DiasLigado } from '../../common/caixa-90-dias';
-import { buscarUrlPublica, lerCorpoAte } from '../../common/ssrf-guard';
+import { type Buscar, lerDoBancoCentral } from '../../common/banco-central';
+import { buscarUrlPublica } from '../../common/ssrf-guard';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { linhas, semTabela } from '../contas-a-pagar/contas.comum';
 import { semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
@@ -11,9 +12,6 @@ import { CODIGO_DO_JURO, enderecoDoJuro, lerJuroDaSemana } from './juros-do-banc
 
 /** Uma tentativa por dia em cada tipo, para o Regem inteiro, tenha dado certo ou não: a lista muda uma vez por semana, e o site é público. */
 const HORAS_ENTRE_TENTATIVAS = 20;
-const PRAZO_MS = 30_000;
-/** A resposta tem umas centenas de linhas. Muito maior que isto, não é ela. */
-const MAIOR_RESPOSTA = 2_000_000;
 
 export type LeituraDoJuro = { tipo: TipoDeCredito; desfecho: 'leu' | 'falhou' };
 
@@ -24,7 +22,7 @@ export class JurosDoBancoCentralRotina {
   private readonly log = new Logger('JurosDoBancoCentral');
   private rodando = false;
   /** Só o teste troca (a rede simulada). O endereço é conferido. */
-  buscar: (url: string, init: RequestInit) => Promise<Response | null> = (url, init) => buscarUrlPublica(url, init);
+  buscar: Buscar = (url, init) => buscarUrlPublica(url, init);
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
@@ -65,7 +63,7 @@ export class JurosDoBancoCentralRotina {
   private async ler(tipo: TipoDeCredito, agora: Date): Promise<LeituraDoJuro> {
     const codigo = CODIGO_DO_JURO[tipo];
     try {
-      const j = lerJuroDaSemana(await this.baixar(enderecoDoJuro(codigo)), codigo);
+      const j = lerJuroDaSemana(await lerDoBancoCentral(this.buscar, enderecoDoJuro(codigo), 'a lista de juros'), codigo);
       // A semana guardada nunca volta para uma mais velha.
       await this.db.execute(sql`
         update bc_juro set codigo = ${codigo}, de = ${j.de}::date, ate = ${j.ate}::date, ano_centesimos = ${j.anoCentesimos}, bancos = ${j.bancos}, lida_em = ${agora.toISOString()}::timestamptz, erro = null
@@ -77,22 +75,6 @@ export class JurosDoBancoCentralRotina {
       this.log.warn(`Juros do Banco Central (${tipo}): não deu para ler hoje (${motivo}). A taxa guardada continua, com a semana dela.`);
       await this.db.execute(sql`update bc_juro set erro = ${motivo} where tipo = ${tipo}`);
       return { tipo, desfecho: 'falhou' };
-    }
-  }
-
-  private async baixar(url: string): Promise<unknown> {
-    const res = await this.buscar(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(PRAZO_MS) });
-    if (!res) throw new Error('o endereço não é público ou mudou de lugar');
-    if (res.status !== 200) {
-      await res.body?.cancel().catch(() => undefined);
-      throw new Error(`o site respondeu ${res.status}`);
-    }
-    const corpo = await lerCorpoAte(res, MAIOR_RESPOSTA);
-    if (!corpo) throw new Error('a resposta é grande demais para ser a lista de juros');
-    try {
-      return JSON.parse(corpo.toString('utf8'));
-    } catch {
-      throw new Error('a resposta não é a lista de juros'); // sem o texto do site no log
     }
   }
 }

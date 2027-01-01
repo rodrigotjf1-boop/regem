@@ -31319,6 +31319,45 @@
         ]
       }
     },
+    "/api/v1/distribuicao/mister/uso-da-ia": {
+      "get": {
+        "operationId": "DistribuicaoController_usoDaIaNasEmpresas",
+        "parameters": [
+          {
+            "name": "de",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "empresa",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Distribuicao"
+        ]
+      }
+    },
     "/api/v1/distribuicao/mister/qualidade/decisao": {
       "post": {
         "operationId": "DistribuicaoController_decidirPadraoDoMister",
@@ -32271,6 +32310,27 @@
         "responses": {
           "201": {
             "description": ""
+          }
+        },
+        "tags": [
+          "Distribuicao"
+        ]
+      }
+    },
+    "/api/v1/distribuicao/integracoes/sugestoes-recusadas": {
+      "get": {
+        "operationId": "DistribuicaoController_sugestoesRecusadas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -33650,7 +33710,8 @@
                     "type": "string",
                     "enum": [
                       "marketing.resumo.enviar",
-                      "marketing.plano.atender"
+                      "marketing.plano.atender",
+                      "mister.propostas.enviar"
                     ]
                   }
                 }
@@ -33663,7 +33724,7 @@
             "description": ""
           }
         },
-        "summary": "Tira uma permissão opcional de um acesso (o resumo do marketing ou os pedidos de plano pelo Mister); as outras ficam. Auditado.",
+        "summary": "Tira uma permissão opcional de um acesso (o resumo do marketing, os pedidos de plano pelo Mister ou os avisos ao Mister); as outras ficam. Auditado.",
         "tags": [
           "Integração — autorização pela loja"
         ]
@@ -42061,6 +42122,82 @@
         },
         "tags": [
           "PortaDaIa"
+        ]
+      }
+    },
+    "/api/v1/integracao/mister/propostas": {
+      "post": {
+        "description": "A forma é a da Proposta do Padrão DMS (§15.6): só fatos e opções do catálogo do Regem, nunca texto pronto. Só com a permissão mister.propostas.enviar, opcional e desligada na autorização da loja: sem ela, 403 permissao-retirada (pare de enviar). O envio é assinado (§9) com o segredo da ligação, e o webhook-id é o numero. A mesma chave com o mesmo conteúdo devolve a que já existe (Idempotent-Replayed: true); com conteúdo novo, atualiza. Até 60 por hora em cada ligação (429) e 20 abertas por sistema e loja (422). Empresa ou loja de fora da ligação: 404, igual à que não existe.",
+        "operationId": "PortaDasSugestoesController_enviar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnviarSugestao"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SugestaoGuardada"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Manda ao Mister uma situação que o sistema viu na loja (a mesma chave não abre outra).",
+        "tags": [
+          "Integração (token por loja)"
+        ]
+      }
+    },
+    "/api/v1/integracao/mister/propostas/encerrar": {
+      "post": {
+        "description": "O corpo é { chave, motivo }, com motivo \"resolvido\" ou \"cancelado\", assinado como o envio. A chave que não existe responde igual à que já fechou.",
+        "operationId": "PortaDasSugestoesController_encerrar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EncerrarSugestao"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SugestaoEncerrada"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Avisa que a situação acabou do lado do sistema: o aviso ao Mister fecha sem barulho.",
+        "tags": [
+          "Integração (token por loja)"
         ]
       }
     },
@@ -65546,6 +65683,248 @@
           "id",
           "situacao",
           "respondido_em"
+        ]
+      },
+      "OrigemDaSugestao": {
+        "type": "object",
+        "properties": {
+          "produto": {
+            "type": "string",
+            "enum": [
+              "orzuni",
+              "gogem",
+              "regemboard",
+              "regemcast"
+            ],
+            "example": "orzuni"
+          },
+          "regra": {
+            "type": "string",
+            "description": "A regra que criou a sugestão, em até 200 letras.",
+            "example": "item fora do ar há mais de 10 minutos"
+          }
+        },
+        "required": [
+          "produto",
+          "regra"
+        ]
+      },
+      "FatoDaSugestao": {
+        "type": "object",
+        "properties": {
+          "fato": {
+            "type": "string",
+            "example": "produto_codigo"
+          },
+          "valor": {
+            "description": "Número, texto de até 200 letras, sim ou não, ou nulo.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "nullable": true,
+            "example": "1042"
+          },
+          "lido_em": {
+            "type": "string",
+            "description": "Quando foi lido, em UTC.",
+            "example": "2027-03-05T22:42:00Z"
+          },
+          "fonte": {
+            "type": "string",
+            "description": "De onde o fato veio: um código em minúsculas, com _.",
+            "example": "cardapio_do_ifood"
+          }
+        },
+        "required": [
+          "fato",
+          "valor",
+          "lido_em",
+          "fonte"
+        ]
+      },
+      "OpcaoDaSugestao": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "religar"
+          },
+          "recomendada": {
+            "type": "boolean",
+            "description": "Só a primeira.",
+            "example": true
+          },
+          "efeito": {
+            "type": "string",
+            "description": "Um efeito do catálogo do tipo, ou \"nenhum\".",
+            "example": "religar_no_ifood"
+          },
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "ler",
+              "propor",
+              "rascunho",
+              "toque",
+              "pin",
+              "digitado",
+              "so_na_tela"
+            ],
+            "example": "toque"
+          }
+        },
+        "required": [
+          "id",
+          "efeito",
+          "nivel"
+        ]
+      },
+      "EnviarSugestao": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string",
+            "description": "O número deste envio: é o webhook-id da assinatura.",
+            "example": "orz-20270305-000123"
+          },
+          "chave": {
+            "type": "string",
+            "description": "A situação, começando pelo sistema. A mesma chave não abre outra.",
+            "example": "orzuni/item/1042"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "cardapio.item_fora_do_ar",
+              "totem.parado",
+              "tv.parada",
+              "campanha.espera_aprovacao"
+            ],
+            "example": "cardapio.item_fora_do_ar"
+          },
+          "versao_do_tipo": {
+            "type": "number",
+            "example": 1
+          },
+          "origem": {
+            "$ref": "#/components/schemas/OrigemDaSugestao"
+          },
+          "empresa": {
+            "type": "string",
+            "description": "O código da empresa no Regem (GET /integracao/loja).",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "loja": {
+            "type": "string",
+            "description": "O código da loja no Regem. Na ligação de uma loja, é opcional.",
+            "example": "00000000-0000-4000-8000-000000000002"
+          },
+          "fatos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FatoDaSugestao"
+            }
+          },
+          "opcoes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpcaoDaSugestao"
+            }
+          },
+          "se_ninguem_decidir": {
+            "type": "string",
+            "description": "O código do que acontece, em minúsculas, com _. A frase é do Regem.",
+            "example": "continua_fora_do_ar"
+          },
+          "urgencia_sugerida": {
+            "type": "string",
+            "enum": [
+              "hoje",
+              "esta_semana",
+              "sem_pressa"
+            ],
+            "example": "hoje"
+          },
+          "vence_em": {
+            "type": "string",
+            "description": "Até quando vale, em UTC. O Regem guarda por até 7 dias sem uma leitura nova.",
+            "example": "2027-03-06T05:00:00Z"
+          }
+        },
+        "required": [
+          "numero",
+          "chave",
+          "tipo",
+          "versao_do_tipo",
+          "origem",
+          "empresa",
+          "fatos",
+          "opcoes",
+          "se_ninguem_decidir",
+          "urgencia_sugerida",
+          "vence_em"
+        ]
+      },
+      "SugestaoGuardada": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "aberta",
+              "fechada"
+            ],
+            "description": "\"fechada\": a loja já decidiu esta mesma vez, e nada mudou."
+          }
+        },
+        "required": [
+          "id",
+          "situacao"
+        ]
+      },
+      "EncerrarSugestao": {
+        "type": "object",
+        "properties": {
+          "chave": {
+            "type": "string",
+            "example": "orzuni/item/1042"
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "resolvido",
+              "cancelado"
+            ],
+            "example": "resolvido"
+          }
+        },
+        "required": [
+          "chave",
+          "motivo"
+        ]
+      },
+      "SugestaoEncerrada": {
+        "type": "object",
+        "properties": {
+          "encerrada": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "encerrada"
         ]
       },
       "ImportarExtratoDto": {

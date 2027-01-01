@@ -76,6 +76,7 @@ import { CampanhasComTetoModule } from './modules/campanhas-com-teto/campanhas-c
 import { VagasEmOrdemModule } from './modules/vagas-em-ordem/vagas-em-ordem.module';
 import { AssistentesDeIaModule } from './modules/assistentes-de-ia/assistentes-de-ia.module';
 import { IaDoDonoModule } from './modules/ia-do-dono/ia-do-dono.module';
+import { SugestoesDeForaModule } from './modules/mister/de-fora/de-fora.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -214,6 +215,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // O Regem na IA que o dono já usa, só para ler (fase VI3, mig 655) — tabelas só da nuvem; nasce fechado (`IA_DO_DONO=1`), e fechado é 404 em toda
       // rota dele. Só abre depois do teste de segurança feito por gente de fora.
       IaDoDonoModule,
+      // O que o Orzuni, o GoGeM, o RegeMBoard e o RegemCast viram na loja, para o Mister contar (mig 671) — tabelas só da nuvem; nasce desligado
+      // (`SUGESTOES_DE_FORA=1`), e desligado a porta responde 404.
+      SugestoesDeForaModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621) — tabelas só da nuvem; nasce desligado

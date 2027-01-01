@@ -43,7 +43,7 @@ const quando = (ts: string) => {
 type Documentos = { disponivel: boolean; ligado: boolean } | null;
 
 const RECURSOS: { nome: string; descricao: string; estado: (iaOk: boolean, documentos: Documentos) => { rotulo: string; tom: Tom } }[] = [
-  { nome: 'Vigia do servidor da loja', descricao: 'Sem sinal, serviço parado, disco, cópia de segurança, impressora.', estado: () => ({ rotulo: 'ligado', tom: 'ok' }) },
+  { nome: 'Vigia do computador do Regem na loja', descricao: 'Sem sinal, serviço parado, disco, cópia de segurança, impressora.', estado: () => ({ rotulo: 'ligado', tom: 'ok' }) },
   { nome: 'Avisos no WhatsApp e no Regem', descricao: 'O problema que a loja resolve chega para quem está ligado.', estado: () => ({ rotulo: 'ligado', tom: 'ok' }) },
   {
     nome: 'Perguntas sobre a loja',

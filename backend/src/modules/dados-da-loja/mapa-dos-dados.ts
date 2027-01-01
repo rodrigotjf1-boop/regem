@@ -390,6 +390,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
     'api_client', 'integracao_autorizacao', 'integracao_carga_janela', 'integracao_cupom', 'integracao_idempotencia', 'integracao_pedido', 'integracao_token_loja', 'integracao_webhook',
     'aviso_integracao', 'food99_envio', 'orzuni_envio', 'orzuni_ligacao', 'graph_ligacao', 'avaliacao_google', 'instagram_conta', 'messenger_conta', 'marketing_resumo', 'secullum_loja', 'secullum_cartao_lido',
     'pagamento_tef', 'aplicativo_leitura', 'fiscal_credencial', 'fiscal_certificado_uso', 'impressora_status', 'whatsapp_gasto_modelo', 'mister_link_publico', 'mister_numero',
+    'sugestao_de_fora', 'sugestao_de_fora_recusa',
   ],
   'erro do programa e conferência da DMS': ['telemetria_evento', 'vigia_incidente', 'atendente_avaliacao', 'vigia_codigo_achado', 'vigia_codigo_sinal', 'vigia_codigo_volta'],
 };

@@ -51,7 +51,7 @@ export function OQueOMisterFazPorVoce() {
         <h2 id="t-faz" className="font-display text-xl font-bold">
           O que o Mister faz por você
         </h2>
-        <p className={`max-w-3xl text-sm ${texto2}`}>Desligar vale na hora e fica registrado. {d ? custoDoMes(d.iaDoMesUsd) : ''}</p>
+        <p className={`max-w-3xl text-sm ${texto2}`}>Desligar vale na hora e fica registrado. {d ? custoDoMes(d.iaDoMesUsd, d.iaDoMesReais) : ''}</p>
       </div>
       {erro && !d ? (
         <div role="alert" className="text-sm">

@@ -85,7 +85,7 @@ export function ibptParaOMister(t: IbptLido): ParteDoVencimento {
   const desligada = t.notaLigada ? {} : { observacao: 'A nota fiscal está desligada: a tabela só faz falta quando ela for ligada.' };
   if (t.emUso === 'propria') {
     return {
-      dados: { ...base, emUso: 'a da própria loja (pelo token do IBPT, atualizada todo dia)', valeAte: dataDeCalendario(t.propriaAte), ...desligada },
+      dados: { ...base, emUso: 'a da própria loja (o IBPT manda a ela todo dia)', valeAte: dataDeCalendario(t.propriaAte), ...desligada },
       atencao: null,
     };
   }
@@ -112,11 +112,11 @@ export function ibptParaOMister(t: IbptLido): ParteDoVencimento {
       emUso: null,
       situacao: ultima ? `vencida desde ${ultima}` : 'sem tabela',
       consequencia: `Sem a tabela vigente, ${SEM_TRIBUTOS}.`,
-      quemResolve: 'A DMS atualiza a tabela; a loja também pode informar o token do IBPT em Financeiro › Configuração, e a tabela da própria loja passa a valer.',
+      quemResolve: 'A DMS atualiza a tabela; a loja também pode ligar a conta dela no IBPT em Financeiro › Configuração, no campo "Seu token do IBPT", e a tabela da própria loja passa a valer.',
       ...desligada,
     },
     atencao: t.notaLigada
-      ? `A tabela do IBPT de ${t.uf} ${ultima ? `venceu em ${ultima}` : 'não foi enviada'}: ${SEM_TRIBUTOS}. Quem atualiza é a DMS (ou o token do IBPT da loja, em Financeiro › Configuração).`
+      ? `A tabela do IBPT de ${t.uf} ${ultima ? `venceu em ${ultima}` : 'não foi enviada'}: ${SEM_TRIBUTOS}. Quem atualiza é a DMS (ou a loja, com a conta dela no IBPT, em Financeiro › Configuração).`
       : null,
   };
 }
@@ -148,8 +148,8 @@ export function servidorParaOMister(s: ServidorLido, agora = new Date()): ParteD
         situacao === 'em dia'
           ? null
           : vencida
-            ? `A licença do servidor da loja venceu em ${valeAte}: o servidor para de gravar vendas. Veja Configurações › Planos & assinatura ou fale com a DMS.`
-            : `A licença do servidor da loja vence em ${valeAte}: depois disso o servidor para de gravar vendas. Veja Configurações › Planos & assinatura ou fale com a DMS.`,
+            ? `A licença do computador do Regem na loja venceu em ${valeAte}: ele para de gravar vendas. Veja Configurações › Planos & assinatura ou fale com a DMS.`
+            : `A licença do computador do Regem na loja vence em ${valeAte}: depois disso ele para de gravar vendas. Veja Configurações › Planos & assinatura ou fale com a DMS.`,
     });
   }
   const versao: Record<string, unknown> = { instalada: s.versao, disponivel: s.versaoDisponivel, emDia: !s.versaoDisponivel && !s.versaoRecolhida };
@@ -158,11 +158,11 @@ export function servidorParaOMister(s: ServidorLido, agora = new Date()): ParteD
   partes.push({
     dados: { versao },
     atencao: s.versaoRecolhida
-      ? `A versão do servidor da loja (${s.versao}) foi recolhida pela DMS: atualize em Configurações › Servidor local.`
+      ? `A versão do Regem no computador da loja (${s.versao}) foi recolhida pela DMS: atualize em Configurações › Servidor local.`
       : s.versaoDisponivel
-        ? `Há versão nova do servidor da loja (${s.versaoDisponivel}; instalada ${s.versao}): a atualização se faz em Configurações › Servidor local.`
+        ? `Há versão nova do Regem para o computador da loja (${s.versaoDisponivel}; instalada ${s.versao}): a atualização se faz em Configurações › Servidor local.`
         : s.soPeloInstalador
-          ? `O servidor da loja (${s.versao}) só se atualiza pelo instalador novo: fale com a DMS.`
+          ? `O Regem do computador da loja (${s.versao}) só se atualiza pelo instalador novo: fale com a DMS.`
           : null,
   });
   return partes;

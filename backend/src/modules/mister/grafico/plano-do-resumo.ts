@@ -111,7 +111,7 @@ export function montarPlanoDoResumo(d: DadosDoResumo): PlanoDoResumo {
     const c = !d.verValores && d.anterior ? comparacao(d.atual.vendas, d.anterior.vendas, d.contra) : null;
     numeros.push({ valor: d.atual.vendas.toLocaleString('pt-BR'), rotulo: d.atual.vendas === 1 ? 'venda' : 'vendas', nota: c?.nota ?? null, tom: c?.tom ?? null });
   }
-  if (d.verValores && d.atual.ticket != null && d.atual.vendas > 0) numeros.push({ valor: reaisCurtos(d.atual.ticket), rotulo: 'ticket médio', nota: null, tom: null });
+  if (d.verValores && d.atual.ticket != null && d.atual.vendas > 0) numeros.push({ valor: reaisCurtos(d.atual.ticket), rotulo: 'valor médio do pedido', nota: null, tom: null });
   if (d.pico && d.pico.vendas > 0)
     numeros.push({ valor: d.pico.hora, rotulo: 'pico', nota: d.verValores && d.pico.total != null ? reaisCurtos(d.pico.total) : `${d.pico.vendas} vendas`, tom: null });
   if (d.cancelamentos)

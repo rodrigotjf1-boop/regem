@@ -58,8 +58,11 @@ export interface AreaPeloMister {
 
 // ─── Os avisos ───────────────────────────────────────────────────────────────
 
-/** O botão de um aviso: o que ele faz vai escrito com ele, igual ao que a mensagem mostrou; ou a tela que ele abre. */
-export type BotaoDoAviso = { titulo: string } & ({ faz: { acao: string; pronto: ProntoPeloMister } } | { rota: string; diz: string } | { responde: string });
+/**
+ * O botão de um aviso: o que ele faz vai escrito com ele, igual ao que a mensagem mostrou; ou a tela que ele abre. `fora`: outro sistema da DMS, pelo nome, e
+ * o endereço dele é do código.
+ */
+export type BotaoDoAviso = { titulo: string } & ({ faz: { acao: string; pronto: ProntoPeloMister } } | { rota: string; diz: string } | { fora: 'regemcast'; diz: string } | { responde: string });
 
 export interface AvisoPeloMister {
   tipo: string;

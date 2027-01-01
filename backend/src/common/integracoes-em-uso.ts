@@ -157,6 +157,15 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://olinda.bcb.gov.br',
   },
   {
+    // O dólar com que Mister › IA e uso mostra em reais o que a IA custou (mig 672): dado aberto, sem chave. O formato é conferido a cada leitura: se
+    // mudar, a cotação guardada continua com o dia dela, e a tela diz de que dia é.
+    id: 'bc-dolar',
+    nome: 'Banco Central · dólar PTAX',
+    tipo: 'plataforma',
+    usamos: 'a cotação de venda do dólar (CotacaoDolarPeriodo do serviço PTAX), lida uma vez por dia para o Regem inteiro — só leitura',
+    base: 'https://olinda.bcb.gov.br',
+  },
+  {
     // O reajuste do ano em Gestão do catálogo › Lucro de cada prato (mig 645): a tabela pública 7060, sem chave. Nasce desligado
     // (`LUCRO_DO_PRATO=1`). O formato é conferido a cada leitura: se mudar, o número guardado continua com o mês dele.
     id: 'ibge',

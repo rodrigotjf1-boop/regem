@@ -1,3 +1,4 @@
+import { falarComoODono } from '../../common/dicionario-do-dono';
 import { paraOWhatsapp } from '../whatsapp/formato-da-resposta';
 import type { GrupoDeAvisoEscrito } from './mister-conversa-config.service';
 import { TIPOS_DO_FISCAL } from './mister-avisos-fiscal';
@@ -37,7 +38,7 @@ export const OUTROS_ABERTOS_MAX = 5;
 /** O grupo da tela de cada tipo → o grupo do ajuste. "Documentos e dinheiro", "Pessoas e ponto" e "Salão e treinos" ficam no texto fixo. */
 const GRUPO_ESCRITO: Record<string, GrupoDeAvisoEscrito> = {
   'Na loja': 'loja',
-  'Servidor da loja': 'servidor',
+  'Computador do Regem na loja': 'servidor',
   Fiscal: 'fiscal',
   'O próprio Mister': 'mister',
 };
@@ -151,5 +152,6 @@ export function conferirAvisoEscrito(escrito: unknown, ctx: ContextoDoAviso): { 
   for (const id of ctx.titulo.match(/#\d+|nº\s*\d+/g) ?? []) if (!texto.replace(/\s+/g, ' ').includes(id.replace(/\s+/g, ' '))) return { motivo: 'pedido' };
   const [loja, ...resto] = ctx.titulo.split(' · ');
   if (resto.length && loja.trim() && !semAcento(texto).includes(semAcento(loja.trim()))) return { motivo: 'loja' };
-  return { texto };
+  // D-AG-66: na língua do dono. O que os fatos já trazem escrito (o nome de um produto, por exemplo) fica como está.
+  return { texto: falarComoODono(texto, { falas: [ctx.titulo, ctx.detalhe ?? ''] }).texto };
 }

@@ -195,6 +195,13 @@ export const RECUSA_PROPRIA_DO_ESCOPO: Readonly<Partial<Record<string, { codigo:
       'A loja não liberou ou tirou os pedidos de plano pelo Mister (marketing.plano.atender): nada foi lido nem gravado. ' +
       'Pare de buscar e mostre isso no Liame; volta quando a loja liberar de novo, pelo clique.',
   },
+  // mig 671: as sugestões ao Mister — opcional, e a loja tira em "Parar de receber".
+  'mister.propostas.enviar': {
+    codigo: 'permissao-retirada',
+    frase:
+      'A loja não liberou ou tirou as sugestões ao Mister (mister.propostas.enviar): nada foi gravado. Pare de enviar e mostre ' +
+      'isso no seu sistema; volta quando a loja liberar de novo, pelo clique.',
+  },
 };
 
 // ───────────────────────────── a configuração (ambiente da distribuição) ─────────────────────────────

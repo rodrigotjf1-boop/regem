@@ -50,6 +50,8 @@ export const ESCOPOS_DA_PORTA = [
   'marketing.resumo.enviar',
   // Liame (mig 603, P55): o pedido de plano feito ao Mister (`GET /integracao/marketing/pedidos-de-plano` e a resposta).
   'marketing.plano.atender',
+  // Orzuni, GoGeM, RegeMBoard e RegemCast (mig 671): a situação que pede a decisão da loja (`POST /integracao/mister/propostas`).
+  'mister.propostas.enviar',
 ] as const satisfies readonly EscopoIntegracao[];
 
 /**
@@ -99,6 +101,29 @@ const PEDIDO_DE_PLANO_EXEMPLO: PedidoDePlanoNaPorta = {
   ],
   objetivo: 'engajamento',
   produto_destaque: 'Hambúrguer da casa',
+};
+
+/** A sugestão como ela chega (Padrão DMS §15.6): só fatos e opções do catálogo, nunca texto pronto. */
+const PROPOSTA_EXEMPLO = {
+  numero: 'gogem-2026-12-21-000017',
+  chave: 'gogem/totem/3f2a/parado',
+  origem: { produto: 'gogem', regra: 'sem_sinal_ha_10_minutos' },
+  empresa: '1f0c2a3b-0000-4000-8000-000000000014',
+  loja: LOJA,
+  tipo: 'totem.parado',
+  versao_do_tipo: 1,
+  fatos: [
+    { fato: 'aparelho_nome', valor: 'Totem 2', fonte: 'cadastro', lido_em: '2026-12-21T22:40:00Z' },
+    { fato: 'desde', valor: '2026-12-21T22:30:00Z', fonte: 'sinal_do_aparelho', lido_em: '2026-12-21T22:40:00Z' },
+    { fato: 'motivo', valor: 'sem_sinal', fonte: 'sinal_do_aparelho', lido_em: '2026-12-21T22:40:00Z' },
+  ],
+  opcoes: [
+    { id: 'manutencao', efeito: 'pedir_manutencao', nivel: 'toque', recomendada: true },
+    { id: 'deixar', efeito: 'nenhum', nivel: 'propor' },
+  ],
+  se_ninguem_decidir: 'nada_muda',
+  urgencia_sugerida: 'hoje',
+  vence_em: '2026-12-22T05:00:00Z',
 };
 
 const pagina = (item: unknown) => ({ itens: [item], proximo_cursor: CURSOR, tem_mais: false });
@@ -601,6 +626,32 @@ export const ROTAS_DA_PORTA: readonly RotaDaPorta[] = [
       },
     },
     exemploResposta: { id: PEDIDO_DE_PLANO, situacao: 'pronto', respondido_em: '2026-12-21T12:20:00.000Z' },
+  },
+  // mig 671 (`modules/mister/de-fora/porta.controller.ts`): o que os outros sistemas da DMS viram e pede a decisão da loja.
+  {
+    metodo: 'POST',
+    caminho: `${I}/mister/propostas`,
+    resumo:
+      'Manda ao Mister uma situação que pede a decisão da loja (Padrão §15.6), assinada (§9) com o segredo da ligação e o webhook-id ' +
+      'igual ao numero. A mesma chave não abre outra: igual, volta a guardada (Idempotent-Replayed: true); com fatos novos, atualiza. ' +
+      'Empresa ou loja de fora da ligação: 404. Fora do catálogo ou mais de 20 abertas: 422. Mais de 60 por hora: 429. Sem a ' +
+      'permissão: 403 permissao-retirada. Enquanto o recurso está desligado no Regem, 404.',
+    permissao: 'mister.propostas.enviar',
+    // Repetir deixa o mesmo estado: a situação é uma só para cada chave.
+    escrita: 'substituicao',
+    exemploPedido: PROPOSTA_EXEMPLO,
+    exemploResposta: { id: '1f0c2a3b-0000-4000-8000-000000000015', situacao: 'aberta' },
+  },
+  {
+    metodo: 'POST',
+    caminho: `${I}/mister/propostas/encerrar`,
+    resumo:
+      'Diz que a situação acabou (resolvido) ou que não vale mais (cancelado), assinada como o envio. Fecha o aviso sem barulho. A ' +
+      'chave que não existe responde igual à que já fechou.',
+    permissao: 'mister.propostas.enviar',
+    escrita: 'substituicao',
+    exemploPedido: { chave: PROPOSTA_EXEMPLO.chave, motivo: 'resolvido' },
+    exemploResposta: { encerrada: true },
   },
 ];
 

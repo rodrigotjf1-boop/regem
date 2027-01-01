@@ -19,6 +19,9 @@ import { contratosDaLojaLigado } from '../../common/contratos-da-loja';
 import { ehAvisoDoCaixa } from './mister-avisos-caixa';
 import { ehAvisoDoContrato } from './mister-avisos-contratos';
 import { avisoDoSalaoLigado, ehAvisoDoSalao } from './mister-avisos-salao';
+import { sugestoesDeForaLigadas } from '../../common/sugestoes-de-fora';
+import { sistemasLigados } from './de-fora/banco';
+import { doTipo, ehAvisoDeFora, tipoDoAviso } from './de-fora/catalogo';
 import { avisoDaPecaLigado, ehAvisoDaPeca } from './pecas/pecas';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { ehAvisoDasCampanhas } from './mister-avisos-campanhas';
@@ -145,6 +148,7 @@ export class MisterAvisosConfigService {
   /** O que a tela "Avisos e relatórios" mostra. */
   async daTela(tenantId: string): Promise<{ avisos: AvisoNaTela[]; destinos: { id: string; nome: string }[] }> {
     const salvas = await this.salvas(tenantId);
+    const deFora = sugestoesDeForaLigadas() ? await sistemasLigados(this.db, tenantId) : null;
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
       // Os avisos das notas de compra (N3), do fiscal do restaurante (FR4), das contas a pagar (C3), do leitor de documentos (LD3), da
@@ -168,6 +172,8 @@ export class MisterAvisosConfigService {
           (!ehAvisoDoSalao(t.tipo) || avisoDoSalaoLigado(t.tipo)) &&
           // As peças da pasta `pecas`: cada aviso com a chave da peça dele.
           (!ehAvisoDaPeca(t.tipo) || avisoDaPecaLigado(t.tipo)) &&
+          // O que os outros sistemas avisam: só o de um sistema ligado nesta empresa com a permissão.
+          (!ehAvisoDeFora(t.tipo) || !!deFora?.has(doTipo(tipoDoAviso(t.tipo)).sistema)) &&
           // Campanhas com teto (CV1): só com `CAMPANHAS_COM_TETO` ligada.
           (!ehAvisoDasCampanhas(t.tipo) || campanhasComTeto()) &&
           // O que o Mister pode fazer sem perguntar (AG12): só com `MISTER_AUTORIZACOES` ligada.

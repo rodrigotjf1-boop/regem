@@ -5,6 +5,7 @@ import { distApi } from '@/lib/api';
 import { abrirCadastroDaMeta } from '@/lib/meta-sdk';
 import { QualidadeDoMister } from '@/components/distribuicao/qualidade-do-mister';
 import { SegurancaDoMister } from '@/components/distribuicao/seguranca-do-mister';
+import { UsoDaIaNoConsole } from '@/components/distribuicao/uso-da-ia-no-console';
 import { InstrucoesDoMister } from '@/components/distribuicao/instrucoes-do-mister';
 import { Confirmar } from '@/components/distribuicao/confirmar-no-console';
 import { FormaDoMister, type QrNoPainel } from '@/components/distribuicao/forma-do-mister';
@@ -571,6 +572,9 @@ export function MisterNoConsole() {
       <AparelhoDoMisterNoConsole />
 
       <QualidadeDoMister />
+
+      {/* D-AG-79: o modelo, os tokens e o custo em dólar por empresa, que saíram da tela da loja. */}
+      <UsoDaIaNoConsole />
 
       <SegurancaDoMister />
 

@@ -10,6 +10,7 @@ import {
   cabeNaMensagem, lugarDaAcao, lugarDaConsulta, motivoDaPeca, pecaDaAcao, pecaDaFerramenta, podeNaPeca, PECAS, preparadaNaPeca, semAcessoNaPeca, TEXTOS_DAS_PECAS, type AcaoDasPecas, type FerramentaDaPeca, type IdDaPeca,
 } from './pecas';
 import { preparoNaAvaliacao, propostaDoPreparoNaAvaliacao } from './preparo-avaliacao';
+import { propostaDaSugestaoNaAvaliacao, sugestoesNaAvaliacao } from './sugestoes-avaliacao';
 
 // AS PEÇAS NA AVALIAÇÃO DO MISTER — a loja de teste de cada uma, com as MESMAS recusas e a mesma mensagem da conversa (ERR-639).
 
@@ -20,6 +21,7 @@ const DE_TESTE: Record<IdDaPeca, DeTeste> = {
   camera: { ler: cameraNaAvaliacao, propor: propostaDaCameraNaAvaliacao },
   ia: { ler: iaNaAvaliacao, propor: propostaDaIaNaAvaliacao },
   entregador: { ler: entregadorNaAvaliacao, propor: propostaDoEntregadorNaAvaliacao },
+  sugestoes: { ler: sugestoesNaAvaliacao, propor: propostaDaSugestaoNaAvaliacao },
 };
 
 export function pecaNaAvaliacao(f: FerramentaDaPeca, en: Record<string, unknown>, q: Quem): ResultadoDaFerramenta {
