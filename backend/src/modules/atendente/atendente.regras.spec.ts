@@ -13,6 +13,7 @@ import {
   dicaDaConfirmacaoDaMudanca,
   tirarMenuRepetido,
   dicaDoNumeroDoMenu,
+  dizerQuemFalaOCodigo,
   empresasDoAtendente,
   esforcoDoAtendente,
   mensagemDeFalha,
@@ -1150,6 +1151,11 @@ describe('a memória (ERR-663: cada vez antiga com o que foi consultado e feito)
     expect(m[4].content.startsWith('[mensagem das 20:03 · sem consulta]')).toBe(true);
     expect(m[5]).toEqual({ role: 'assistant', content: 'De nada' });
   });
+  // C24 da rodada de 01/01/2027: "sem consulta · ações feitas naquela hora: mexer_no_pedido" levou a IA a "corrigir" o valor certo.
+  it('a vez que só agiu não é "sem consulta": a ação também traz o dado do sistema', () => {
+    const m = mensagensDaMemoria([{ pergunta: 'quero cancelar o pedido', resposta: 'Você quer mesmo cancelar o pedido nº 27?', consultas: ['mexer_no_pedido'], hora: '20:05' }]);
+    expect(m[0].content).toBe('[mensagem das 20:05 · ações feitas naquela hora: mexer_no_pedido (o que você respondeu veio do sistema)]\nquero cancelar o pedido');
+  });
   it('a chave: empresa:telefone e a memória do pedido quando o contexto traz (o sessionKey do n8n)', () => {
     expect(chaveDaMemoria(msgTexto, null)).toBe(`${EMPRESA}:5521999990000`);
     expect(chaveDaMemoria(msgTexto, { chaveDaMemoria: 'p77' })).toBe(`${EMPRESA}:5521999990000:p77`);
@@ -1609,6 +1615,66 @@ describe('a previsão que já passou não sai como hora que ainda vale (C17)', (
     ])
       expect([f, agora, dizerQueAPrevisaoPassou(f, agora)]).toEqual([f, agora, f]);
   });
+
+  // C17 da rodada de 01/01/2027: a frase de antes já dizia que a hora passou, e o "até lá" ficou sem hora nenhuma.
+  it('"se até lá" sem hora pela frente vira "se demorar mais"; com a hora que ainda vale, fica', () => {
+    expect(
+      dizerQueAPrevisaoPassou(
+        'Fernanda, eu não tenho uma hora nova de chegada. A previsão que temos era até 01h11, e ela já passou.\n\nSe até lá ainda não tiver chegado, é só me chamar aqui que eu peço para a equipe olhar com prioridade.',
+        '01:20',
+      ),
+    ).toBe(
+      'Fernanda, eu não tenho uma hora nova de chegada. A previsão que temos era até 01h11, e ela já passou.\n\nSe demorar mais, é só me chamar aqui que eu peço para a equipe olhar com prioridade.',
+    );
+    for (const [f, agora] of [
+      ['A previsão é até as 01h40.\n\nSe até lá ainda não tiver chegado, é só me chamar.', '01:20'],
+      ['O pedido entrou às 00h31 e a previsão é até as 01h40. Se até lá não chegar, é só me chamar.', '01:20'],
+      ['A previsão era até 01h11, e ela já passou. A nova é até as 01h50. Se até lá não chegar, me chama.', '01:20'],
+      ['A loja volta amanhã às 19h00. Se até lá você mudar de ideia, é só me chamar.', '23:20'],
+      ['Se até lá ainda não tiver chegado, é só me chamar.', '01:20'],
+    ])
+      expect([f, agora, dizerQueAPrevisaoPassou(f, agora)]).toEqual([f, agora, f]);
+  });
+});
+
+// C1 da rodada de 01/01/2027: o aviso "Código de entrega: 6983. Informe ao entregador quando ele chegar", lido ao contrário.
+describe('o código de entrega é o cliente quem diz ao entregador (C1)', () => {
+  it('a loja que informa o código ao entregador, ou ele ao cliente, vira "diga a ele o código"', () => {
+    expect(
+      dizerQuemFalaOCodigo(
+        'Você pode acompanhar pelo botão abaixo.\n\nQuando ele sair para a entrega, a loja já tem o código de entrega 6983 para informar ao entregador.\nOPCOES: Acompanhar pedido',
+      ),
+    ).toBe('Você pode acompanhar pelo botão abaixo.\n\nQuando o entregador chegar, diga a ele o código de entrega 6983.\nOPCOES: Acompanhar pedido');
+    for (const [f, certo] of [
+      ['A loja informa o código de entrega ao entregador.', 'Quando o entregador chegar, diga a ele o seu código de entrega.'],
+      ['Não se preocupe: nós passamos o código 6983 para o entregador.', 'Não se preocupe. Quando o entregador chegar, diga a ele o código de entrega 6983.'],
+      ['Seu pedido já saiu, e o entregador vai te informar o código de entrega 6983.', 'Seu pedido já saiu. Quando o entregador chegar, diga a ele o código de entrega 6983.'],
+      // Dito duas vezes, sai uma.
+      ['O entregador já tem o código 6983. A equipe vai passar o código ao entregador.', 'Quando o entregador chegar, diga a ele o código de entrega 6983.'],
+    ])
+      expect([f, dizerQuemFalaOCodigo(f)]).toEqual([f, certo]);
+  });
+
+  it('fica como veio: quem já diz certo, a negativa, a pergunta, o outro código e o botão', () => {
+    for (const f of [
+      'O código de entrega é *6983*. Informe ao entregador quando ele chegar.',
+      'Quando o entregador chegar, diga a ele o código de entrega 6983.',
+      'Quando chegar, informe o código de entrega 6983 ao entregador.',
+      'Acompanhe pelo botão que a loja enviou, e o código de entrega é 6983. Quando o entregador chegar, é só informar esse código a ele.',
+      'A loja já tem o pedido pronto, e o código 6983 você informa ao entregador na porta.',
+      'A loja envia o código para você informar ao entregador.',
+      'O entregador vai pedir o código de entrega na porta.',
+      'O entregador tem que pedir o código antes de entregar.',
+      'O entregador está com o pedido e vai pedir o código.',
+      'O entregador não tem o código, só você.',
+      'A loja não informa o código ao entregador.',
+      'O entregador te passou o código de entrega?',
+      'A loja já informou o código ao entregador?',
+      'A loja mandou o código do cupom no seu WhatsApp.',
+      'OPCOES: O entregador tem o código | Acompanhar pedido',
+    ])
+      expect(dizerQuemFalaOCodigo(f)).toBe(f);
+  });
 });
 
 describe('a 22ª rodada (.f79): a promessa de aviso sem aviso e o "não prometa" escrito ao cliente (C16)', () => {
@@ -1752,6 +1818,14 @@ describe('o que aconteceu depois da última resposta (blocoDoQueAconteceuDepois)
       expect.stringContaining('Nunca diga que a equipe "já foi avisada"'),
     ]);
     expect(t).not.toContain('chegou frio');
+  });
+
+  it('o aviso com o código de entrega (C1): a IA lê que quem o diz ao entregador é o cliente', () => {
+    const aviso = '*Pedido em produção*\n🔑 Código de entrega: 6983. Informe ao entregador quando ele chegar.';
+    const t = blocoDoQueAconteceuDepois({ mensagens: [loja('21:14', aviso), cliente('21:40', 'cadê?')], resolvidoEm: null });
+    expect(t).toContain('quem o diz ao entregador é o CLIENTE, na porta');
+    for (const m of [loja('21:14', 'Oi! Seu lanche já saiu'), loja('21:14', null, 'image')])
+      expect(blocoDoQueAconteceuDepois({ mensagens: [m], resolvidoEm: null })).not.toContain('CLIENTE, na porta');
   });
 
   it('sem nada da loja: vazio; só o caso encerrado; no máximo 8 mensagens', () => {
@@ -1966,12 +2040,21 @@ describe('a rodada da .f103: o link de acompanhar que falta e o rascunho escrito
       'Desculpa, Bia, eu me enganei: a loja está fechada agora e a retirada só volta às 19h. O pedido está pronto.',
     );
     expect(doServico('Falei sem consultar: a entrega fecha às 00:30.')).toBe('Eu me enganei: a entrega fecha às 00:30.');
+    // C24 da rodada de 01/01/2027: o valor veio do pedido e estava certo; a dúvida posta nele e o rabo dela saem.
+    expect(
+      doServico(
+        'Carlos, pedi para a cozinha segurar o pedido nº 27 agora.\n\nTambém preciso corrigir uma coisa: eu citei o valor de R$ 36,90 sem consultar o sistema, e esse valor não foi confirmado. Quando a equipe responder, ela te passa o valor certo do pedido.',
+      ),
+    ).toBe('Carlos, pedi para a cozinha segurar o pedido nº 27 agora.');
     for (const t of [
       // Quem disse foi outra pessoa, ou o valor certo está na frase.
       'O entregador disse que tinha confirmado o endereço com você.',
       'Eu disse que tinha conferido, mas na verdade a previsão é até as 20h10.',
       'Não consigo confirmar o pagamento sem conferir o comprovante.',
       'Se quiser, eu confiro isso agora.',
+      // Sozinha, a frase da equipe é informação: ninguém desdisse nada antes dela.
+      'Chamei a equipe sobre a taxa. Quando a equipe responder, ela te passa o valor certo do pedido.',
+      'Você citou o nº 27 sem conferir? Sem problema, eu vejo para você.',
     ])
       expect(doServico(t)).toBe(t);
   });
