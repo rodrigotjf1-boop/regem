@@ -565,6 +565,18 @@ describe('a 10ª rodada: a opção escolhida, o link recusado, as opções sem s
     expect(horarioDaOpcaoEscolhida({ acao: 'agendar', observacao: 'amanhã 10h45' }, op)).toEqual({ acao: 'agendar', observacao: op });
     const outra = { acao: 'agendar', observacao: 'amanhã 22:45' };
     expect(horarioDaOpcaoEscolhida(outra, op)).toBe(outra);
+    // C11 da rodada das 22h35 de 31/12/2026: a opção sem o dia não apaga o dia que a IA mandou; o período dela entra se faltar.
+    const comDia = { acao: 'pedido_horario', observacao: 'amanhã 02h15' };
+    expect(horarioDaOpcaoEscolhida(comDia, 'Sim, mudar para 02h15')).toBe(comDia);
+    const comData = { acao: 'pedido_horario', observacao: '01/01 02:15' };
+    expect(horarioDaOpcaoEscolhida(comData, 'Sim, 02h15')).toBe(comData);
+    expect(horarioDaOpcaoEscolhida({ acao: 'agendar', observacao: 'sexta 10:45' }, '10:45 da manhã')).toEqual({
+      acao: 'agendar',
+      observacao: 'sexta 10:45 da manhã',
+    });
+    // A opção com o dia segue valendo inteira, e a IA sem dia nenhum também leva a opção.
+    expect(horarioDaOpcaoEscolhida({ acao: 'agendar', observacao: 'hoje 10:45' }, op)).toEqual({ acao: 'agendar', observacao: op });
+    expect(horarioDaOpcaoEscolhida({ acao: 'agendar', observacao: '02h15' }, 'Sim, 02h15')).toEqual({ acao: 'agendar', observacao: 'Sim, 02h15' });
     const naoEhHorario = { acao: 'adicionar', produto: 'X-Bacon' };
     expect(horarioDaOpcaoEscolhida(naoEhHorario, op)).toBe(naoEhHorario);
     const semHora = { acao: 'agendar', observacao: 'amanhã 10:45' };

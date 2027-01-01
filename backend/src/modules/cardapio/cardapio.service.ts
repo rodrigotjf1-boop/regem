@@ -3064,11 +3064,14 @@ export class CardapioService {
     if (!lido) return { ok: false as const, motivo: 'formato', mensagem: 'Não entendi o horário: peça o dia e a hora (ex.: hoje 19:30).', sugestoes: [] as string[] };
     if ('tirar' in lido) return { ok: true as const, tirar: true as const };
     // As leituras são do MESMO dia ("8 horas" → 08:00 e 20:00): uma leitura da ocupação serve às duas.
+    // A madrugada que vem (`queVem`) é do dia seguinte: a ocupação dele entra junto (a chave já leva o dia).
     const dia = lido.leituras[0].slice(0, 10);
-    const [ocupacao, pausa] = await Promise.all([
+    const [doDia, doSeguinte, pausa] = await Promise.all([
       this.ocupacaoDasJanelas(cfg.tenantId, null, dia),
+      lido.queVem ? this.ocupacaoDasJanelas(cfg.tenantId, null, lido.queVem.slice(0, 10)) : null,
       pausaVigenteDoCanal(this.db, cfg.tenantId, cfg.unidadeId ?? null, 'cardapio').catch(() => null),
     ]);
+    const ocupacao = doSeguinte ? new Map([...doDia, ...doSeguinte]) : doDia;
     const escolhido = tipo === 'entrega' || tipo === 'retirada' || tipo === 'local';
     const r = await this.horarioDoTipoParaORobo(cfg, ajustes, lido, escolhido ? String(tipo) : 'entrega', ocupacao, pausa);
     // O cliente disse a hora ANTES de dizer se é entrega ou retirada (teste do dono, 29/11/2026: "amanhã às 19h30" numa loja
@@ -3086,7 +3089,7 @@ export class CardapioService {
   private async horarioDoTipoParaORobo(
     cfg: any,
     ajustes: ReturnType<typeof ajustesDoAgendado>,
-    lido: { leituras: string[]; preferePrimeira: boolean },
+    lido: { leituras: string[]; preferePrimeira: boolean; queVem?: string },
     tipoAg: string,
     ocupacao: Map<string, number>,
     pausa: { ate?: unknown } | null,
@@ -3100,6 +3103,7 @@ export class CardapioService {
     const esc = escolherPeloAtendimento({
       leituras: lido.leituras,
       preferePrimeira: lido.preferePrimeira,
+      queVem: lido.queVem,
       serve: (v) => conferir(v).ok,
       atende: (v) => lojaAtendeNoHorario(horarios, v, especiais),
       agora,

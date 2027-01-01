@@ -1,6 +1,7 @@
 import {
   ajustesDoAgendado,
   conferirHorario,
+  comODiaDoAgendado,
   escolherPeloAtendimento,
   horaPorExtenso,
   horarioDoTexto,
@@ -387,9 +388,57 @@ describe('pedido agendado: a hora por extenso (teste do dono, 29/11/2026 — "re
     expect(leiturasDoHorario('meia noite e meia', agora)).toEqual({ leituras: ['2026-11-19T00:30'], preferePrimeira: true });
     expect(leiturasDoHorario('1 da madrugada', agora)).toEqual({ leituras: ['2026-11-19T01:00'], preferePrimeira: true });
     // Sem o período, a madrugada não muda de dia (às 10:00, "às 2" pode ser 14:00 de hoje).
-    expect(leiturasDoHorario('às 2', agora)).toEqual({ leituras: ['2026-11-18T02:00', '2026-11-18T14:00'], preferePrimeira: false });
+    expect(leiturasDoHorario('às 2', agora)).toEqual({
+      leituras: ['2026-11-18T02:00', '2026-11-18T14:00'],
+      preferePrimeira: false,
+      queVem: '2026-11-19T02:00', // a da noite que vem, para quando nenhuma de hoje serve
+    });
+    // Com o dia dito, ou com a madrugada ainda por vir, não há "que vem".
+    expect(leiturasDoHorario('amanhã às 2', agora)).not.toHaveProperty('queVem');
+    expect(leiturasDoHorario('às 2', sp('2026-11-18T01:00'))).not.toHaveProperty('queVem');
+    expect(leiturasDoHorario('às 8', agora)).not.toHaveProperty('queVem');
+    // "00h30" é uma hora só: dita à noite, é a da virada.
+    expect(leiturasDoHorario('00h30', agora)).toEqual({ leituras: ['2026-11-19T00:30'], preferePrimeira: true });
     // Meio-dia segue de hoje.
     expect(leiturasDoHorario('meio-dia e meia', agora)).toEqual({ leituras: ['2026-11-18T12:30'], preferePrimeira: true });
+  });
+
+  // C11 da rodada das 22h35 de 31/12/2026: "02h15" às 22:40 era lido como a madrugada que já tinha passado, e o Regem oferecia 23:30.
+  it('a hora da madrugada sem o dia, dita à noite, é a da noite que vem; a loja que atende de tarde segue com a tarde', () => {
+    const ate3 = [3, 4].map((dia) => ({ dia, ativo: true, abre: '19:00', fecha: '03:00' }));
+    const em = (texto: string, quando: Date, horarios: any) => {
+      const l = leiturasDoHorario(texto, quando);
+      if (!l || 'tirar' in l) throw new Error(`não leu: ${texto}`);
+      return escolherPeloAtendimento({
+        ...l,
+        serve: (v) => conferirHorario({ ajustes: LIGADO, valor: v, horarios, agora: quando, preparoMin: 20 }).ok,
+        atende: (v) => lojaAtendeNoHorario(horarios, v),
+        agora: quando,
+      });
+    };
+    for (const t of ['02h15', 'às 2:15', 'Sim, mudar para 02h15']) expect([t, em(t, agora, ate3)]).toEqual([t, { valor: '2026-11-19T02:15', deOutroJeito: false }]);
+    // Ao meio-dia, na loja que abre às 10:00, "às 2" é 14:00 de hoje, como antes.
+    const diaTodo = [3, 4].map((dia) => ({ dia, ativo: true, abre: '10:00', fecha: '03:00' }));
+    expect(em('às 2', sp('2026-11-18T12:00'), diaTodo)).toEqual({ valor: '2026-11-18T14:00', deOutroJeito: true });
+    // A loja que fecha à meia-noite e meia não atende às 02:15 em dia nenhum: a madrugada que vem não entra.
+    expect(em('02h15', agora, NOITE)).not.toEqual({ valor: '2026-11-19T02:15', deOutroJeito: false });
+  });
+
+  it('mudar a hora do pedido já agendado, sem dizer o dia: vale o dia do pedido, não hoje', () => {
+    const com = (texto: string, pedido: string, quando = agora) => horarioDoTexto(comODiaDoAgendado(texto, sp(pedido), quando), quando);
+    // O caso da rodada, na virada do ano: o pedido das 01:45 de amanhã mudado para "02h15".
+    expect(com('Sim, mudar para 02h15', '2027-01-01T01:45', sp('2026-12-31T22:40'))).toEqual({ valor: '2027-01-01T02:15' });
+    // O pedido de amanhã às 20:00 mudado para "20h30" não pode vir para hoje.
+    expect(com('20h30', '2026-11-19T20:00')).toEqual({ valor: '2026-11-19T20:30' });
+    expect(leiturasDoHorario(comODiaDoAgendado('às 8 e meia', sp('2026-11-19T20:00'), agora), agora)).toMatchObject({
+      leituras: ['2026-11-19T08:30', '2026-11-19T20:30'],
+    });
+    // O das 23:45 mudado para "00h15" é a madrugada seguinte; o da 01:45 mudado para "23h30", a noite de antes.
+    expect(com('00h15', '2026-11-18T23:45')).toEqual({ valor: '2026-11-19T00:15' });
+    expect(com('23h30', '2026-11-19T01:45')).toEqual({ valor: '2026-11-18T23:30' });
+    // Com o dia dito, ou sem hora, o texto fica como veio.
+    for (const t of ['hoje 20h30', 'amanhã 20h30', 'sexta 20h30', '20/11 20h30', 'essa noite às 20h30', 'no almoço', 'sem agendar', '', null])
+      expect([t, comODiaDoAgendado(t, sp('2026-11-21T20:00'), agora)]).toEqual([t, String(t ?? '')]);
   });
 
   it('o caso do dono: "onze e meia" às 21:11 numa loja da noite é 23:30 de hoje, sem perguntar', () => {

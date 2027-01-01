@@ -1920,6 +1920,64 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.orientacao).toContain('só uma despedida curta, sem número, dia nem hora');
     const [mudou] = await q(`select agendamento from pedido_externo where id = $1`, [ped.id]);
     expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe('21:00');
+
+    // C11 da rodada das 22h35 de 31/12/2026: a hora sem o dia é a do dia do PEDIDO — era lida como hoje, com a loja fechada, e recusada.
+    r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: 'Sim, mudar para 21h30' });
+    expect(r).toMatchObject({ ok: true, mudou: true, agendadoPara: `${AMANHA}, 21:30` });
+  });
+
+  // C11 da rodada das 22h35 de 31/12/2026, pelo serviço do cardápio: a madrugada dita à noite, na virada do ano, com a ocupação do dia dela.
+  it('"02h15" dito às 22:40 numa loja que atende até as 5 marca a madrugada que vem, e o limite dela conta', async () => {
+    const l = await loja();
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45, agendado_dias = 1,
+         agendado_limite_janela = 2 where tenant_id = $1`,
+      [l.t, JSON.stringify([0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, ativo: true, abre: '19:30', fecha: '05:00' })))],
+    );
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T22:40:00-03:00'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    try {
+      expect(await cardapio.horarioParaORobo(l.token, '02h15', 'retirada')).toMatchObject({ ok: true, valor: '2027-01-01T02:15' });
+      await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, status, tipo, retirada_tipo, agendamento)
+         select $1, $2, 'cardapio', $3 || n, 'confirmado', 'retirada', 'agendado', '2027-01-01T02:15:00-03:00' from generate_series(1, 2) n`,
+        [l.t, l.u, `teste-${randomUUID()}`],
+      );
+      expect(await cardapio.horarioParaORobo(l.token, '02h15', 'retirada')).toMatchObject({
+        ok: false,
+        motivo: 'esgotada',
+        sugestoes: ['Amanhã 02:00 da manhã', 'Amanhã 02:30 da manhã'],
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // B16 da rodada das 22h35 de 31/12/2026: "desisti" com o pedido ainda em montagem. A IA mandou cancelar o pedido FEITO, ouviu "não
+  // achei pedido", disse "cancelei" ao cliente, e o carrinho seguiu aberto com o X-Bacon.
+  it('cancelar o pedido feito de quem só tem pedido em montagem cancela o que está em montagem, e diz isso à IA', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    // Sem nada em montagem: a recusa de sempre.
+    expect(await robo.mexerNosItens(c, { acao: 'cancelar_pedido_feito' })).toMatchObject({ ok: false, motivo: 'sem_pedido' });
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 2 });
+    const r: any = await robo.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar: desisti' });
+    expect(r).toMatchObject({ ok: true, cancelado: true, feito: 'pedido em montagem cancelado' });
+    expect(r.orientacao).toContain('EM MONTAGEM');
+    expect((await q(`select status from robo_carrinho where tenant_id = $1`, [l.t])).map((x: any) => x.status)).toEqual(['cancelado']);
+    // Com um pedido de outro canal em andamento, a resposta é sobre ele, e o que está em montagem fica.
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 1 });
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, status, tipo, cliente_telefone)
+       values ($1, $2, 'ifood', $3, '4321', '7', 'confirmado', 'entrega', $4)`,
+      [l.t, l.u, `teste-${randomUUID()}`, CELULAR],
+    );
+    const outro: any = await robo.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' });
+    expect(outro.ok).toBe(false);
+    expect(outro.motivo).not.toBe('sem_pedido');
+    expect(await q(`select 1 from robo_carrinho where tenant_id = $1 and status = 'aberto'`, [l.t])).toHaveLength(1);
   });
 
   it('"8 horas" com a loja atendendo de manhã e à noite: o atendente pergunta, com as duas opções, e a escolhida marca', async () => {

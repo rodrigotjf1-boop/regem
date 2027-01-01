@@ -295,7 +295,7 @@ const sem = (s: unknown) =>
  * "da manhã" ou "da tarde/da noite" (a hora já vem certa); `zeroNaFrente` = escreveu "08:00" (a hora como escrita vale
  * primeiro). Sem nenhum dos dois, "8 horas" pode ser 08:00 ou 20:00 (regra do dono, 28/11/2026).
  */
-type HorarioLido = { dia: string; hh: number; mm: number; periodo: boolean; zeroNaFrente: boolean };
+type HorarioLido = { dia: string; hh: number; mm: number; periodo: boolean; zeroNaFrente: boolean; diaDito: boolean };
 
 // A hora POR EXTENSO (teste do dono, 29/11/2026: o áudio "para retirar às onze e meia" chega escrito assim): as palavras
 // viram números ANTES da leitura de sempre — "onze e meia" = "11:30", "às oito" = "às 8", "oito horas" = "8 horas",
@@ -393,6 +393,7 @@ function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } 
   if (!(hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59)) return null;
   const { dia: hoje, semana } = emSaoPaulo(agora);
   let dia = hoje;
+  let diaDito = true;
   if (/depois de amanha/.test(t)) dia = somarDiasAoDia(hoje, 2);
   else if (/amanha/.test(t)) dia = somarDiasAoDia(hoje, 1);
   else {
@@ -401,16 +402,20 @@ function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } 
       const ano = Number(hoje.slice(0, 4));
       const cand = `${ano}-${p2(Number(d[2]))}-${p2(Number(d[1]))}`;
       dia = cand < hoje ? `${ano + 1}${cand.slice(4)}` : cand;
-    } else dia = diaPeloDiaDaSemana(t, hoje, semana) ?? hoje;
+    } else {
+      const daSemana = diaPeloDiaDaSemana(t, hoje, semana);
+      dia = daSemana ?? hoje;
+      diaDito = daSemana != null || /\bhoje\b|\bn?es[ts]a (?:tarde|noite|madrugada)\b/.test(t);
+    }
   }
   // A MADRUGADA dita com o período ("meia-noite", "1 da madrugada", "2 da manhã") que já passou hoje é a que VEM — a da
-  // noite de hoje, que no calendário é amanhã (a loja que atende até as 3). Sem o período ("às 2"), as leituras e o
-  // horário de atendimento decidem, como antes.
-  if (dia === hoje && periodo && hh <= 5) {
+  // noite de hoje, que no calendário é amanhã (a loja que atende até as 3). O "00h30" é uma leitura só, e segue a mesma
+  // regra. Sem o período ("às 2"), as leituras e o horário de atendimento decidem (`queVem`).
+  if (dia === hoje && (periodo || hh === 0) && hh <= 5) {
     const hojeNaHora = instanteDeSaoPaulo(`${dia}T${p2(hh)}:${p2(mm)}`);
     if (hojeNaHora && hojeNaHora.getTime() <= agora.getTime()) dia = somarDiasAoDia(hoje, 1);
   }
-  return { dia, hh, mm, periodo, zeroNaFrente };
+  return { dia, hh, mm, periodo, zeroNaFrente, diaDito };
 }
 
 /**
@@ -431,17 +436,48 @@ export function horarioDoTexto(texto: unknown, agora: Date = new Date()): { valo
  * As LEITURAS possíveis do horário dito (regra do dono, 28/11/2026: "quando o cliente falar 'agendar para as 8 horas', já
  * entender que é dentro do horário de atendimento… nem todo usuário usa o termo 20 horas"). Hora de 1 a 11 sem "da manhã"
  * nem "da noite": a hora como veio e 12 horas depois ("8 horas" → 08:00 e 20:00). `preferePrimeira` = o cliente escreveu
- * "08:00" (com o zero): se as duas servirem, vale a escrita; sem o zero, as duas servindo, pergunta-se.
+ * "08:00" (com o zero): se as duas servirem, vale a escrita; sem o zero, as duas servindo, pergunta-se. `queVem` = a
+ * madrugada que já passou hoje, na noite que vem ("às 2" dito às 22:40 numa loja que atende até as 3 — C11 da rodada das 22h35
+ * de 31/12/2026): só vale quando nenhuma leitura de hoje serve (`escolherPeloAtendimento`).
  */
 export function leiturasDoHorario(
   texto: unknown,
   agora: Date = new Date(),
-): { leituras: string[]; preferePrimeira: boolean } | { tirar: true } | null {
+): { leituras: string[]; preferePrimeira: boolean; queVem?: string } | { tirar: true } | null {
   const l = lerHorario(texto, agora);
   if (!l || 'tirar' in l) return l;
-  const valor = (hh: number) => `${l.dia}T${p2(hh)}:${p2(l.mm)}`;
+  const valor = (hh: number, dia = l.dia) => `${dia}T${p2(hh)}:${p2(l.mm)}`;
   if (l.periodo || l.hh < 1 || l.hh > 11) return { leituras: [valor(l.hh)], preferePrimeira: true };
-  return { leituras: [valor(l.hh), valor(l.hh + 12)], preferePrimeira: l.zeroNaFrente };
+  const passou = l.hh <= 5 && l.dia === emSaoPaulo(agora).dia && instanteDeSaoPaulo(valor(l.hh))!.getTime() <= agora.getTime();
+  return {
+    leituras: [valor(l.hh), valor(l.hh + 12)],
+    preferePrimeira: l.zeroNaFrente,
+    ...(passou ? { queVem: valor(l.hh, somarDiasAoDia(l.dia, 1)) } : {}),
+  };
+}
+
+/**
+ * MUDAR A HORA DE UM PEDIDO JÁ AGENDADO, dita sem o dia ("pode ser às 20h30", "meia hora depois" que a IA manda como "02h15"): o
+ * dia é o DO PEDIDO, nunca hoje (C11 da rodada das 22h35 de 31/12/2026). O pedido de amanhã às 20:00 mudado para "20h30" ia
+ * para hoje, e o da 01:45 mudado para "02h15" caía na madrugada que já passou. Vale o dia em que a hora fica mais perto do horário
+ * marcado (o das 23:45 mudado para "00h15" é o dia seguinte), sempre por vir. Devolve o texto com o dia na frente ("01/01 …");
+ * com o dia dito, sem hora ou sem opção por vir, como veio.
+ */
+export function comODiaDoAgendado(texto: unknown, agendamento: Date, agora: Date = new Date()): string {
+  const original = String(texto ?? '');
+  const l = lerHorario(original, agora);
+  if (!l || 'tirar' in l || l.diaDito) return original;
+  const horas = l.periodo || l.hh < 1 || l.hh > 11 ? [l.hh] : [l.hh, l.hh + 12];
+  const doPedido = emSaoPaulo(agendamento).dia;
+  let melhor: { dia: string; longe: number } | null = null;
+  for (const d of [0, 1, -1])
+    for (const hh of horas) {
+      const dia = somarDiasAoDia(doPedido, d);
+      const quando = instanteDeSaoPaulo(`${dia}T${p2(hh)}:${p2(l.mm)}`)!.getTime();
+      const longe = Math.abs(quando - agendamento.getTime());
+      if (quando > agora.getTime() && (!melhor || longe < melhor.longe)) melhor = { dia, longe };
+    }
+  return melhor ? `${melhor.dia.slice(8, 10)}/${melhor.dia.slice(5, 7)} ${original}` : original;
 }
 
 /** O horário ("AAAA-MM-DDTHH:MM" de São Paulo) cai num trecho em que a loja ATENDE no dia (sem horário = o dia inteiro)? */
@@ -466,12 +502,14 @@ export type HorarioEscolhido = { valor: string; deOutroJeito: boolean } | { duvi
  *  • as duas no atendimento e por vir → a escrita com o zero ("08:00") ou, sem o zero, a DÚVIDA (o atendente pergunta "10 da
  *    manhã ou 22:00?") — tenham vaga as duas, uma ou nenhuma; escolhida, a recusa (se houver) traz os horários mais perto DELA;
  *  • só uma no atendimento → ela (sem vaga, é dela a recusa, com os horários livres mais perto);
+ *  • nenhuma de hoje, e a madrugada que vem (`queVem`) no atendimento → ela;
  *  • nenhuma → a que serve (se alguma) ou a que cai no atendimento, a que não passou, a dita.
  * `deOutroJeito` = ficou a outra leitura (o atendente diz o horário entendido).
  */
 export function escolherPeloAtendimento(p: {
   leituras: string[];
   preferePrimeira: boolean;
+  queVem?: string;
   serve: (valor: string) => boolean;
   atende: (valor: string) => boolean;
   agora: Date;
@@ -483,6 +521,7 @@ export function escolherPeloAtendimento(p: {
   const dentro = p.leituras.filter((v) => p.atende(v) && futuro(v));
   if (dentro.length > 1) return p.preferePrimeira ? um(primeira) : { duvida: [p.leituras[0], p.leituras[1]] };
   if (dentro.length === 1) return um(dentro[0]);
+  if (p.queVem && p.atende(p.queVem)) return { valor: p.queVem, deOutroJeito: false };
   const servem = p.leituras.filter((v) => p.serve(v));
   if (servem.length) return um(servem[0]);
   return um(p.leituras.find((v) => p.atende(v)) ?? p.leituras.find(futuro) ?? primeira);

@@ -264,7 +264,7 @@ import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { ruaPeloMapa } from '../../common/rua-pelo-mapa';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { estaNaVez } from '../delivery/vez-do-cliente';
-import { emSaoPaulo, horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela, situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
+import { comODiaDoAgendado, emSaoPaulo, horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela, situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
 import {
   type EnderecoDoCaso,
   enderecoEmUmaLinha,
@@ -1139,11 +1139,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   private async mudarHorarioDoRegistrado(ctx: Contexto, dto: any) {
     const e = await this.agendadoEscolhido(ctx, dto);
     if (e.ok === false) return e;
-    const lido = horarioDoTexto(dto?.observacao);
+    // A hora dita sem o dia é a do dia do pedido, nunca a de hoje (C11 da rodada das 22h35 de 31/12/2026).
+    const dito = comODiaDoAgendado(dto?.observacao, new Date(e.p.agendamento));
+    const lido = horarioDoTexto(dito);
     if (!lido || 'tirar' in lido) return recusa('horario', 'Pergunte o novo dia e a hora (ex.: hoje 20:00, amanhã 12:30).');
     // "8 horas" vale pelo horário de atendimento da loja (regra do dono, 28/11/2026): a mesma escolha do agendar; com a loja
     // atendendo nos dois horários, pergunta-se. A conferência de verdade (janela, limite, preparo) é a do mudarHorarioDoAgendado.
-    const esc: any = await this.cardapio.horarioParaORobo(ctx.token, dto?.observacao, e.p.tipo).catch(() => null);
+    const esc: any = await this.cardapio.horarioParaORobo(ctx.token, dito, e.p.tipo).catch(() => null);
     if (esc && !esc.ok && esc.motivo === 'duvida')
       return recusa('horario', esc.mensagem, {
         sugestoes: esc.sugestoes,
@@ -1214,7 +1216,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const cli = await this.clienteDaConversa(ctx);
     const f = await this.pedidoFeitoDaConversa(ctx, cli);
     // Sem pedido do cardápio online: o de outro canal (Anota Aí, iFood, 99…) tem o motivo certo (ERR-1892).
-    if (!f) return this.semPedidoFeito(ctx, cli, 'cancelar');
+    if (!f) return this.cancelarOQueEstavaEmMontagem(ctx, await this.semPedidoFeito(ctx, cli, 'cancelar'));
     if (f.ped.retiradaTipo === 'agendado' && f.ped.agendamento) return this.cancelarAgendadoRegistrado(ctx, { ...dto, linha: f.p.numero });
     const tenantId = ctx.cfg.tenantId;
     const numero = f.p.numero ?? '';
@@ -4969,6 +4971,26 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         .set({ status: 'cancelado', atualizadoEm: new Date() })
         .where(and(eq(roboCarrinho.id, c.id), eq(roboCarrinho.status, 'aberto')));
     return { ok: true, feito: c ? 'pedido em montagem cancelado' : 'não havia pedido em montagem' };
+  }
+
+  /**
+   * "DESISTI" DE QUEM SÓ TEM PEDIDO EM MONTAGEM (B16 da rodada das 22h35 de 31/12/2026): a IA pediu para cancelar o pedido JÁ
+   * FEITO, o Regem respondeu "não achei pedido", ela disse "cancelei" ao cliente, e o pedido em montagem ficou aberto com os itens
+   * — a próxima mensagem dele continuaria dali. Sem pedido feito (nem de outro canal), o que há para cancelar é o que está em
+   * montagem: cancela, pela mesma ação de sempre, e diz à IA o que foi cancelado. Sem itens em montagem: a recusa como veio.
+   */
+  private async cancelarOQueEstavaEmMontagem<T>(ctx: Contexto, semPedido: T) {
+    const motivo = (semPedido as any)?.motivo;
+    if (motivo !== 'sem_pedido' && motivo !== 'pix_venceu') return semPedido;
+    const c = await this.carrinhoAberto(ctx);
+    if (!c || !Array.isArray(c.itens) || !c.itens.length) return semPedido;
+    const r = await this.cancelar(ctx);
+    return {
+      ...r,
+      cancelado: true,
+      orientacao:
+        'Não há pedido feito deste número: o que foi cancelado agora é o pedido EM MONTAGEM, que não tinha ido para a loja. Diga em uma frase curta e acolhedora que cancelou e que nada foi cobrado, sem número de pedido. Se ele falava de um pedido que já tinha feito, peça o número dele.',
+    };
   }
 
   // ───────────────────────── o resumo do pedido já feito ─────────────────────────

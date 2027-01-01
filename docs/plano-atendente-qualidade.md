@@ -794,6 +794,14 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     nenhum pedido daqui ficou fora dos pontos (ERR-1914).
   - **C17 e C18:** "é só abrir este link" e "o link é este" passam a falar do botão (ERR-2041).
   - **C19:** "Ele mostra quando o pedido ficar pronto" ficava sem dizer quem mostra, depois que o link repetido saía (ERR-1254).
+- **Rodada de 31/12/2026, 22h35 (começou antes das correções das 21h49 entrarem no ar): 84 de 86 resolvidas, equipe certa 84, nota
+  9,40, US$ 0,83.** Corrigido, sem migration e com as instruções iguais:
+  - **C11:** o cliente tocou em "Sim, mudar para 02h15" e o Regem recusou um horário livre. O texto do botão apagava o "amanhã" que a IA
+    tinha mandado, e 02h15 de hoje já tinha passado. O dia fica; a hora dita sem dia, num pedido já agendado, vale pelo dia do pedido;
+    e "às 2" dito à noite é a madrugada que vem (ERR-2164).
+  - **B16:** "desisti" com o pedido em montagem: a IA chamou a ação do pedido já feito, disse que cancelou, e nada foi cancelado. Sem
+    pedido feito, a ação cancela o que está em montagem (ERR-2165).
+  - **B22:** "não vou mandar privacidade, pode registrar" também é o sim do resumo (ERR-2149).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

@@ -558,6 +558,11 @@ export function tirarSobraDoMenu(texto: string, ultima: VezDaConversa | undefine
   return semALinhaDeOpcoes(texto);
 }
 
+/** O dia dito num horário ("hoje", "amanhã", "sexta", "01/01"), no texto sem acento e em minúsculas. */
+const DIA_DITO = /(?<![a-z])(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)(?![a-z])|(?<!\d)\d{1,2}\/\d{1,2}(?!\d)/;
+/** O período dito num horário ("da manhã", "de noite"), no texto sem acento e em minúsculas. */
+const SO_O_PERIODO = /(?<![a-z])(?:da|de|pela) (manha|tarde|noite|madrugada)(?![a-z])/;
+
 /** A hora de um texto ("10:45", "10h45"): as horas e os minutos, ou null. */
 function horaDoTexto(s: string): { h: number; m: string } | null {
   const r = /(?<!\d)(\d{1,2})\s*[:h]\s*(\d{2})(?!\d)/i.exec(s);
@@ -569,6 +574,8 @@ function horaDoTexto(s: string): { h: number; m: string } | null {
  * "Amanhã 10:45 da manhã", o cliente tocou no 1 e a IA mandou o agendar sem o "da manhã" — o Regem perguntou de novo "manhã ou
  * noite?". No `agendar` e no `pedido_horario`, com a opção escolhida pelo número tendo uma hora: a `observacao` passa a ser a
  * opção como saiu, quando a IA mandou a mesma hora ou nenhuma. Hora diferente (o cliente disse outra coisa junto): como veio.
+ * O DIA que a IA mandou e a opção não tem FICA (C11 da rodada das 22h35 de 31/12/2026): "Sim, mudar para 02h15" apagava o "amanhã",
+ * o Regem lia a madrugada que já tinha passado e recusava o horário livre. Da opção, aí, só o período que faltar.
  */
 export function horarioDaOpcaoEscolhida<T>(entrada: T, escolhida: string | null): T {
   const e: any = entrada;
@@ -576,8 +583,15 @@ export function horarioDaOpcaoEscolhida<T>(entrada: T, escolhida: string | null)
   if (e.acao !== 'agendar' && e.acao !== 'pedido_horario') return entrada;
   const daOpcao = horaDoTexto(escolhida);
   if (!daOpcao) return entrada;
-  const daIa = horaDoTexto(String(e.observacao ?? ''));
+  const obs = String(e.observacao ?? '').trim();
+  const daIa = horaDoTexto(obs);
   if (daIa && (daIa.h !== daOpcao.h || daIa.m !== daOpcao.m)) return entrada;
+  const opcao = semAcento(escolhida);
+  if (daIa && DIA_DITO.test(semAcento(obs)) && !DIA_DITO.test(opcao)) {
+    const periodo = SO_O_PERIODO.exec(opcao)?.[1];
+    if (!periodo || SO_O_PERIODO.test(semAcento(obs))) return entrada;
+    return { ...e, observacao: `${obs} da ${periodo === 'manha' ? 'manhã' : periodo}` };
+  }
   return { ...e, observacao: escolhida };
 }
 
