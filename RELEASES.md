@@ -23,6 +23,18 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O resumo do Mister pelo expediente, para quem fecha de madrugada (01/01/2027; sem migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o
+  deploy do merge, sem chave e sem ajuste novo; nada para a loja instalar.** A loja que atravessa a meia-noite passa a ter o dia contado das 6h às 6h
+  em tudo o que o Mister responde de venda, pedido e caixa: o resumo, "como foi hoje?", "como foi ontem?", o gráfico, o PDF e o link do resumo, os mais
+  vendidos, os cancelamentos, os tempos, os caixas e a análise. O Regem descobre pelo horário da semana (Delivery › Configurações › Horários) ou, sem
+  ele, pelas noites em que o caixa abriu num dia e fechou na madrugada do outro. Quem fecha no mesmo dia não muda em nada.
+  **O resumo do dia dessas lojas sai na hora escolhida ou 20 minutos depois de o último caixa fechar, o que vier por último:** marcado para 00:00, ele
+  espera a loja fechar. O caixa esquecido aberto segura só até as 9h. O horário de ficar quieto de cada pessoa continua valendo.
+  **Ele traz os turnos:** a que horas abriu o primeiro caixa, a que horas fechou o último e, com mais de um turno, o total e cada um.
+  **Dia em que a loja não abriu não tem resumo,** em qualquer loja, e a IA não é chamada.
+  **O Painel e os Relatórios continuam da meia-noite à meia-noite:** numa loja dessas, o número do Mister e o do Painel podem ser diferentes, e ele
+  explica por quê.
+
 - **O recorte do balcão sem rosto e "As câmeras": a fase OL3 da conferência pela câmera e pela foto (01/01/2027; mig 667, só nuvem; com o Farol,
   migration 070 de lá) — depois do `.exe` 1.30.27; nada para a loja instalar do Regem (a linha nova do `sync-daemon.mjs` só diz que as três tabelas
   não sincronizam, e viaja no próximo `.zip` e `.exe`).** Usa a chave que já existe, `CAIXA_CONFERIDO=1`, e uma variável nova no serviço da nuvem,

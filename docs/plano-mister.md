@@ -3932,3 +3932,22 @@ sem o hub ligado, as contas e os limites valem do mesmo jeito.
   o leitor de fotos parados" de `mister-pg.teste-spec.ts` e o roteiro `triagem`.
 - **Fica para depois:** o limite que a própria loja escolhe (não existe ainda), e a recusa que volta como resposta de ferramenta ou de
   uma chamada do Regem a ele mesmo, que hoje não entra na conta.
+
+### O dia do Mister é o expediente, na loja que fecha de madrugada (01/01/2027; pedido do dono; sem migration, sem ajuste novo)
+
+O resumo do dia contava da meia-noite à meia-noite e saía no meio do movimento: a noite ficava partida em dois resumos, e o de um dia sem
+expediente trazia a madrugada anterior (ERR-2177).
+
+- **Quem:** a loja com o horário da semana passando da meia-noite ou, sem horário cadastrado, com 2 noites ou mais, nos últimos 35 dias, em que
+  o caixa abriu num dia e fechou antes das 6h do outro. A que abre entre 4h e 6h fica no calendário. Vale por loja, também na mesma empresa.
+- **O dia:** das 6h às 6h. `diasDaLoja` (lido uma vez por conversa) diz se vale e que dia é "hoje"; `recorteDosDias` dá as pontas, que vão aos
+  mesmos relatórios das telas. Entram: resumo do dia, vendas do período, gráfico, PDF e link do resumo, mais vendidos, relatório por insumo,
+  tempos, cancelamentos, caixas, análises e a equipe de "hoje". Seguem no calendário: escala por período, financeiro, fiscal, conciliação e
+  agenda. Consulta de venda nova passa por aí, nunca por um `hojeISO()` próprio.
+- **O que a IA lê:** em cada resposta, `comoContaODia` (as horas, e por que o Painel pode mostrar outro número); no bloco da conversa, que dia é
+  "hoje" e "ontem". O resumo do dia ganhou `caixasDoDia`: quando abriu, quando fechou e cada turno, sem nome de ninguém.
+- **O envio do resumo do dia:** na hora escolhida ou 20 minutos depois de o último caixa fechar, o que vier por último. Caixa aberto às 9h: sai
+  assim mesmo. Loja que não usa caixa: às 6h. O horário de ficar quieto empurra a entrega, não o período.
+- **Sem expediente, sem resumo,** em toda loja que teve movimento nos 14 dias de antes.
+- **Onde está:** `mister-expediente.ts` (as regras), `mister-expediente.leitura.ts` (as leituras), e a rotina em `mister-relatorios.service.ts`.
+- **Testes:** `mister-expediente.spec.ts` e `mister-expediente-pg.teste-spec.ts` (pela `ia-empresa-pg.spec.ts`).
