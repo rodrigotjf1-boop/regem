@@ -151,8 +151,8 @@ export class AutorizacaoLojaController {
   @Post('aplicativos-conectados/:id/parar-de-receber')
   @Roles('presidente')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Tira uma permissão opcional de um acesso (o resumo do marketing ou os pedidos de plano pelo Mister); as outras ficam. Auditado.' })
-  @ApiBody({ schema: { type: 'object', required: ['permissao'], properties: { permissao: { type: 'string', enum: ['marketing.resumo.enviar', 'marketing.plano.atender'] } } } })
+  @ApiOperation({ summary: 'Tira uma permissão opcional de um acesso (o resumo do marketing, os pedidos de plano pelo Mister ou os avisos ao Mister); as outras ficam. Auditado.' })
+  @ApiBody({ schema: { type: 'object', required: ['permissao'], properties: { permissao: { type: 'string', enum: ['marketing.resumo.enviar', 'marketing.plano.atender', 'mister.propostas.enviar'] } } } })
   pararDeReceber(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.service.pararDeReceber(user, id, dto);
   }

@@ -8,13 +8,15 @@
 // IA E USO:
 // Confere: módulo desligado não abre a tela nem chama a rota da chave; sem chave própria, a IA incluída; a chave colada
 // vai ao servidor sem espaço, o campo esvazia e ela NÃO fica na página; a situação (funcionando, sem crédito) e o teste;
-// a recusa do servidor aparece com a frase dele; apagar pede confirmação; o uso com os rótulos, o custo e o total, vazio,
-// erro e "Tentar de novo"; os atalhos de período; o guia em gaveta; gerente não entra; e, em cada largura, a página, a
+// a recusa do servidor aparece com a frase dele; apagar pede confirmação; o uso em reais (D-AG-79): o que foi feito, quantas vezes e quanto
+// custou, o mês contra o mês passado, sem o nome técnico do modelo, e os estados (lendo, vazio, erro e "Tentar de novo", IA incluída, sem chave,
+// sem o dólar do dia); os atalhos de período; o guia em gaveta; gerente não entra; e, em cada largura, a página, a
 // gaveta e o diálogo inteiros na tela, sem barra lateral.
 // JEITO E MEMÓRIA (versão 4): o perfil e o jeito da empresa (M4a); "O que o Mister sabe" (M4b) — a lista com as duas
 // situações, o medidor, a busca e a origem, anotar com a recusa do servidor no campo, mudar, esquecer, vazio e erro, e a
 // gaveta e o diálogo abertos em cada largura.
 import { focoChega, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { esmagados } from './candidatos-conducao.mjs';
 import { R as DO_QUADRO_E_DO_PERFIL } from './mister-quadro-e-perfil-simulado.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: {} });
@@ -46,19 +48,29 @@ const comChave = (situacao = 'ok') => ({
   origem: 'propria',
   chave: { provedor: 'anthropic', final: 'ZZ99', situacao, conferidaEm: '2026-11-13T01:10:00Z', salvaEm: '2026-11-13T01:10:00Z' },
 });
+// O corpo é o do servidor (`modules/ia/uso-da-ia.service.ts`).
+const reais = (valor, menosDeUmCentavo = false) => ({ valor, menosDeUmCentavo });
+const feito = (id, nome, quantas, valor, extra = {}) => ({ id, nome, quantas, detalhe: null, valor, porContaDaRegem: null, faltaPreco: false, ...extra });
+const nadaNo = (de, ate) => ({ de, ate, valor: reais(0), porContaDaRegem: null, faltaPreco: false });
 const USO = {
   de: '2026-10-15',
   ate: '2026-11-13',
-  precosLidosEm: '2026-11-12',
+  origem: 'propria',
+  moeda: 'BRL',
+  dolar: { venda: 5.6768, dia: '2026-11-12' },
   itens: [
-    { recurso: 'copiloto', provedor: 'anthropic', modelo: 'claude-haiku-5-5', origem: 'lojista', chamadas: 312, falhas: 2, tokens: { entrada: 780_000, cacheEscrita: 0, cacheLeitura: 0, saida: 62_000 }, custoEstimadoUsd: 0.109 },
-    { recurso: 'copiloto', provedor: 'anthropic', modelo: 'claude-haiku-5-5', origem: 'distribuicao', chamadas: 40, falhas: 0, tokens: { entrada: 100_000, cacheEscrita: 0, cacheLeitura: 0, saida: 8_000 }, custoEstimadoUsd: 0.014 },
-    { recurso: 'mister_perguntas', provedor: 'anthropic', modelo: 'claude-sonnet-5-5', origem: 'lojista', chamadas: 28, falhas: 0, tokens: { entrada: 400_000, cacheEscrita: 500_000, cacheLeitura: 2_500_000, saida: 224_000 }, custoEstimadoUsd: 8.96 },
-    { recurso: 'prova', provedor: 'anthropic', modelo: 'modelo-novo', origem: 'lojista', chamadas: 2, falhas: 0, tokens: { entrada: 16, cacheEscrita: 0, cacheLeitura: 0, saida: 32 }, custoEstimadoUsd: null },
+    feito('atendente', 'Atendimento dos clientes', null, reais(31.4), { detalhe: 'Quantas conversas foram está em Relatórios › Atendimento.' }),
+    feito('perguntas', 'Perguntas respondidas', 1214, reais(9.8)),
+    feito('avisos', 'Avisos escritos', 96, reais(0.62)),
+    feito('banners', 'Textos de banner', 4, reais(0.02), { porContaDaRegem: reais(0.02) }),
+    feito('testes', 'Testes da chave', 2, reais(0, true)),
+    feito('fotos', 'Fotos lidas', 12, null, { faltaPreco: true }),
   ],
-  custoEstimadoUsd: { lojista: 9.069, distribuicao: 0.014 },
-  semPreco: ['modelo-novo'],
+  total: { valor: reais(41.84), porContaDaRegem: reais(0.02), faltaPreco: true },
+  dias: Array.from({ length: 30 }, (_, i) => ({ dia: new Date(Date.UTC(2026, 9, 15 + i)).toISOString().slice(0, 10), valor: i ? 1.39 : 1.53 })),
+  mes: { de: '2026-11-01', ate: '2026-11-13', valor: reais(41.2), porContaDaRegem: null, faltaPreco: false, passado: { ...nadaNo('2026-10-01', '2026-10-13'), valor: reais(38.5) } },
 };
+const USO_VAZIO = { ...USO, itens: [], total: { valor: reais(0), porContaDaRegem: null, faltaPreco: false }, dias: USO.dias.map((d) => ({ ...d, valor: 0 })) };
 
 const pessoa = (o) => ({
   colaboradorId: 'c1',
@@ -100,8 +112,8 @@ const AVISOS_PADRAO = () => ({
     { tipo: 'pedido_parado', grupo: 'Na loja', titulo: 'Pedido parado', descricao: 'Um pedido sem andar além do tempo escolhido.', jaFunciona: false, padrao: true, regra: regraAv(['kds', 'tela', 'gerente'], { ligado: false, parametro: 20 }) },
     { tipo: 'caixa_24h', grupo: 'Na loja', titulo: 'Caixa aberto há mais de 24 horas', descricao: 'O Regem já pede o fechamento na tela do caixa; aqui o gerente fica sabendo.', jaFunciona: true, padrao: true, regra: regraAv(['gerente']) },
     { tipo: 'canal_desconectado', grupo: 'Na loja', titulo: 'iFood ou 99 desconectado', descricao: 'A loja parou de receber pedidos de um canal.', jaFunciona: false, padrao: true, regra: regraAv(['gerente', 'tela']) },
-    { tipo: 'servidor_sem_sinal', grupo: 'Servidor da loja', titulo: 'Servidor da loja sem sinal', descricao: 'Só quando há pedido esperando.', jaFunciona: true, padrao: true, obrigatorio: true, regra: regraAv(['gerente', 'dms']) },
-    { tipo: 'servidor_tecnico', grupo: 'Servidor da loja', titulo: 'Serviço parado, disco cheio ou cópia de segurança atrasada', descricao: 'Problemas técnicos do servidor: o suporte da DMS resolve.', jaFunciona: true, padrao: true, regra: regraAv(['dms'], { escalaMin: 120, escalaPara: ['gerente'] }) },
+    { tipo: 'servidor_sem_sinal', grupo: 'Computador do Regem na loja', titulo: 'Computador do Regem na loja sem sinal', descricao: 'Só quando há pedido esperando.', jaFunciona: true, padrao: true, obrigatorio: true, regra: regraAv(['gerente', 'dms']) },
+    { tipo: 'servidor_tecnico', grupo: 'Computador do Regem na loja', titulo: 'Serviço parado, disco cheio ou cópia de segurança atrasada', descricao: 'Problemas técnicos do servidor: o suporte da DMS resolve.', jaFunciona: true, padrao: true, regra: regraAv(['dms'], { escalaMin: 120, escalaPara: ['gerente'] }) },
     { tipo: 'nota_sem_resposta', grupo: 'Fiscal', titulo: 'Nota fiscal sem resposta', descricao: 'Nota que ficou pendente depois de todas as tentativas.', jaFunciona: false, padrao: true, regra: regraAv(['atendimento', 'presidente']) },
     { tipo: 'certificado', grupo: 'Fiscal', titulo: 'Certificado digital perto de vencer', descricao: 'A 60, 30, 15, 7 e 1 dia do vencimento.', jaFunciona: false, padrao: true, obrigatorio: true, regra: regraAv(['presidente']) },
     { tipo: 'chave_ia', grupo: 'O próprio Mister', titulo: 'A chave de IA parou', descricao: 'Sem crédito, no teto de gasto ou recusada.', jaFunciona: true, padrao: true, obrigatorio: true, regra: regraAv(['presidente']) },
@@ -195,7 +207,7 @@ const HISTORICO = () => {
     },
     { id: 'h2', grupo: 'Na loja', titulo: 'Loja Centro · impressora Cozinha parada', detalhe: 'Confira se ela está ligada.', situacao: 'aberto', fechouDesligado: false, abertoEm: ha(3), resolvidoEm: null, escaladoEm: null, foiPara: ['Tela do Regem na loja'], trilha: [{ fase: 'Abriu', em: ha(3), destino: 'Tela do Regem na loja', ok: true, nota: null }] },
     { id: 'h3', grupo: 'Fiscal', titulo: 'Loja Centro · certificado digital da nota vence em 18/11', detalhe: null, situacao: 'resolvido', fechouDesligado: false, abertoEm: ha(2 * 24 * 60), resolvidoEm: ha(24 * 60), escaladoEm: null, foiPara: ['WhatsApp do presidente (••1234)'], trilha: [] },
-    { id: 'h4', grupo: 'Servidor da loja', titulo: 'Loja Centro · servidor sem sinal', detalhe: null, situacao: 'resolvido', fechouDesligado: true, abertoEm: ha(120), resolvidoEm: ha(100), escaladoEm: null, foiPara: [], trilha: [] },
+    { id: 'h4', grupo: 'Computador do Regem na loja', titulo: 'Loja Centro · servidor sem sinal', detalhe: null, situacao: 'resolvido', fechouDesligado: true, abertoEm: ha(120), resolvidoEm: ha(100), escaladoEm: null, foiPara: [], trilha: [] },
   ];
 };
 
@@ -410,7 +422,7 @@ const medir = (page) =>
 
 export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
   async function abrir(w, h, o = {}) {
-    const S = { modulo: o.modulo ?? true, estado: o.estado ?? SEM_CHAVE, uso: o.uso === undefined ? USO : o.uso, usoFalha: !!o.usoFalha, recusa: o.recusa ?? null, pedidos: [], modulos: [],
+    const S = { modulo: o.modulo ?? true, estado: o.estado ?? SEM_CHAVE, uso: o.uso === undefined ? USO : o.uso, usoFalha: !!o.usoFalha, usoDemora: o.usoDemora ?? 0, recusa: o.recusa ?? null, pedidos: [], modulos: [],
       // a parte "Pessoas"
       pessoas: o.pessoas ?? PESSOAS, souPresidente: o.souPresidente ?? true, disponivel: o.disponivel ?? true, pessoasFalha: !!o.pessoasFalha,
       recusaDoCodigo: o.recusaDoCodigo ?? null, valeMs: o.valeMs ?? 600_000, ligaNaLeitura: o.ligaNaLeitura ?? 0, leiturasDoMeu: 0, codigos: 0, doMister: [],
@@ -677,6 +689,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
         S.estado = SEM_CHAVE;
         return responder(route, S.estado);
       }
+      if (p === '/ia/uso' && S.usoDemora) await new Promise((r) => setTimeout(r, S.usoDemora));
       if (p === '/ia/uso') return S.usoFalha ? responder(route, { statusCode: 500, message: 'Erro interno' }, 500) : responder(route, S.uso);
       // Versão 5 (M5b.2): a situação do DMS Graph para o quadro "Fotos e áudios" (sem `o.graph`, o `{}` de sempre: some).
       if (p === '/graph/clique/situacao' && o.graph) return responder(route, SITUACAO_DO_GRAPH(o.graph));
@@ -1187,19 +1200,28 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
 
-  // ── o uso: rótulos, tokens, custo, total; vazio; erro; atalhos; período invertido ──
+  // ── o uso (D-AG-79): o que foi feito, quantas vezes e quanto custou, em reais; o mês; os estados; atalhos; período invertido ──
+  const DO_USO = 'section[aria-labelledby="o-que-a-ia-fez"]';
+  // O texto inteiro, numa linha: o espaço do "R$ 41,20" é o que não quebra.
+  const corrido = (x) => x.replace(/\s+/g, ' ').trim();
   {
-    const { ctx, page, erros, S } = await abrir(1440, 900, { estado: comChave() });
-    await page.waitForSelector('text=Copiloto do atendimento', { timeout: 20000 });
-    const t = await page.locator('main').innerText();
-    ok(/Claude Haiku 5\.5/.test(t) && /Claude Sonnet 5\.5/.test(t) && /modelo-novo/.test(t), 'uso: o nome de cada modelo (o que não conhece sai como veio)');
-    ok(/780 mil · 62 mil/.test(t) && /3,4 mi · 224 mil/.test(t), 'uso: os tokens curtos, com o cache na entrada');
-    ok(/Mister · perguntas/.test(t) && !/mister_perguntas/.test(t), 'uso: as perguntas do Mister saem com o nome da tela, não com o do servidor');
-    ok(/é só perguntar a ele sobre a loja/.test(t) && !/perguntas chegam nas próximas/.test(t), 'página: a abertura diz que já dá para perguntar');
-    ok(/US\$ 0,11/.test(t) && /US\$ 8,96/.test(t) && /sem preço/.test(t), 'uso: o custo em dólar e "sem preço" para o modelo fora da tabela');
-    ok(/IA incluída/.test(t) && /2 falhas/.test(t), 'uso: marca o que foi pela IA incluída e as falhas');
-    ok(/Total do período: 382 chamadas/.test(t) && /Na sua chave: US\$ 9,07/.test(t) && /IA incluída: US\$ 0,01/.test(t), 'uso: o total por dono da chave');
-    ok(/lida em 12\/11\/2026/.test(t) && /Sem preço na tabela \(fora da soma\): modelo-novo/.test(t), 'uso: a data da tabela de preços e o que ficou fora da soma');
+    const { ctx, page, erros, S } = await abrir(1440, 900, { estado: comChave(), usoDemora: 700 });
+    await page.waitForSelector(`${DO_USO} .animate-pulse`, { timeout: 20000 });
+    ok(!/R\$|nada/.test(await page.locator(DO_USO).innerText()), 'uso: enquanto lê, mostra que está lendo, nunca um zero');
+    await page.waitForSelector(`${DO_USO} >> text=Perguntas respondidas`, { timeout: 20000 });
+    S.usoDemora = 0;
+    ok(/é só perguntar a ele sobre a loja/.test(await page.locator('main').innerText()), 'página: a abertura diz que já dá para perguntar');
+    const t = corrido(await page.locator(DO_USO).innerText());
+    const mes = corrido(await page.locator('[data-uso="mes"]').innerText());
+    ok(/Este mês.*R\$ 41,20 até hoje/.test(mes) && /No mesmo período do mês passado.*R\$ 38,50 de 01\/10 a 13\/10.*Este mês está R\$ 2,70 acima\./.test(mes) && !/%/.test(t), `uso: o mês até hoje ao lado do mesmo período do mês passado (${mes})`);
+    const itens = (await page.locator('[data-uso="itens"] tbody tr').allInnerTexts()).map((x) => corrido(x));
+    ok(itens.length === 6 && /Atendimento dos clientes.*Relatórios › Atendimento\..*sem contagem.*R\$ 31,40/.test(itens[0]) && /Perguntas respondidas.*1\.214.*R\$ 9,80/.test(itens[1]), `uso: o que foi feito, quantas vezes e quanto custou (${itens.slice(0, 2).join(' | ')})`);
+    ok(/Testes da chave.*menos de R\$ 0,01/.test(itens[4]) && /Fotos lidas.*12.*ainda sem preço/.test(itens[5]) && /Uma parte do uso ainda não tem preço na nossa tabela e ficou fora das somas/.test(t), 'uso: o que custou menos de um centavo e o que ainda não tem preço nunca viram zero');
+    ok(/Textos de banner.*por conta da Regem/.test(itens[3]) && /Total do período: R\$ 41,84/.test(t) && /Na sua conta: R\$ 41,82 · por conta da Regem: R\$ 0,02/.test(t), 'uso: o total, e o que foi por conta da Regem');
+    ok(/A de verdade é a da empresa de IA/.test(t) && /dólar do Banco Central de 12\/11\/2026: R\$ 5,6768/.test(t), 'uso: a data do dólar, e que a conta de verdade é a da empresa de IA');
+    const tecnico = t.match(/claude|haiku|sonnet|opus|token|chamada|falha|modelo|US\$|mister_/gi);
+    ok(!tecnico, `uso: nenhum nome técnico (${(tecnico ?? []).join(', ')})`);
+    ok(/Dia a dia/.test(await page.locator('[data-uso="tempo"]').innerText()), 'uso: dia a dia, com o gráfico');
     const primeira = daIa(S, 'GET', '/ia/uso')[0]?.consulta ?? '';
     ok(/de=\d{4}-\d{2}-\d{2}&ate=\d{4}-\d{2}-\d{2}/.test(primeira), `uso: pede o período (${primeira})`);
     const antes = daIa(S, 'GET', '/ia/uso').length;
@@ -1231,9 +1253,9 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
   {
-    const { ctx, page } = await abrir(1280, 900, { estado: comChave(), uso: { ...USO, itens: [], custoEstimadoUsd: { lojista: 0, distribuicao: 0 }, semPreco: [] } });
-    await page.waitForSelector('text=Nenhum uso de IA neste período.', { timeout: 20000 });
-    ok(true, 'uso vazio: diz que não houve uso');
+    const { ctx, page } = await abrir(1280, 900, { estado: comChave(), uso: USO_VAZIO });
+    await page.waitForSelector('text=A IA não foi usada neste período.', { timeout: 20000 });
+    ok(/R\$ 41,20 até hoje/.test(corrido(await page.locator('[data-uso="mes"]').innerText())), 'uso vazio no período: diz que não foi usada, e o mês continua à vista');
     await ctx.close();
   }
   {
@@ -1242,8 +1264,19 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const n = daIa(S, 'GET', '/ia/uso').length;
     S.usoFalha = false;
     await page.click('button:has-text("Tentar de novo")');
-    await page.waitForSelector('text=Copiloto do atendimento');
+    await page.waitForSelector('text=Perguntas respondidas');
     ok(daIa(S, 'GET', '/ia/uso').length === n + 1, 'uso com erro: avisa e "Tentar de novo" lê de novo');
+    await ctx.close();
+  }
+  for (const [nome, uso, espera] of [
+    ['sem a chave', { ...USO_VAZIO, origem: null, mes: { ...nadaNo('2026-11-01', '2026-11-13'), passado: nadaNo('2026-10-01', '2026-10-13') } }, /A IA ainda não está ligada na sua empresa\. Cadastre a chave de IA/],
+    ['IA incluída', { ...USO, origem: 'incluida' }, /A IA está incluída pela Regem\. O que for usado assim não é cobrado da sua empresa/],
+    ['sem a cotação', { ...USO, moeda: 'USD', dolar: null }, /US\$ 9,80.*Os valores estão em dólar: o Regem ainda não recebeu a cotação do Banco Central/],
+  ]) {
+    const { ctx, page, erros } = await abrir(1280, 900, { estado: comChave(), uso });
+    await page.locator(`${DO_USO} >> text=/ainda não está ligada|Total do período/`).first().waitFor({ timeout: 20000 });
+    const t = corrido(await page.locator(DO_USO).innerText());
+    ok(espera.test(t) && erros.length === 0, `uso, ${nome}: a tela diz (${t.slice(t.indexOf('30 dias') + 8, t.indexOf('30 dias') + 260)}${erros.join(' | ')})`);
     await ctx.close();
   }
 
@@ -1285,10 +1318,16 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
   for (const w of larguras) {
     const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { estado: comChave('teto_atingido') });
     // Na tela estreita a tabela vira cartões: os dois existem na página e só um aparece — espera o que está à vista.
-    await page.locator('text=Copiloto do atendimento >> visible=true').first().waitFor({ timeout: 20000 });
-    let m = await medir(page);
+    await page.locator('text=Perguntas respondidas >> visible=true').first().waitFor({ timeout: 20000 });
+    let m = [...(await medir(page)), ...(await esmagados(page, DO_USO))];
     ok(m.length === 0, `${w}px: a página sem barra lateral e com toque grande (${m.join(' | ')})`);
     if (w === 375 || w === 1440) await page.screenshot({ path: foto(`${w}-pagina.png`), fullPage: true });
+    if (w === 375 || w === 1440) {
+      // A página rola por dentro: na altura de sempre, a foto da parte sai cortada.
+      await page.setViewportSize({ width: w, height: 2800 });
+      await page.locator(DO_USO).screenshot({ path: foto(`${w}-uso.png`) });
+      await page.setViewportSize({ width: w, height: w < 700 ? 820 : 900 });
+    }
     await page.click('button:has-text("Como criar a chave, passo a passo")');
     await page.waitForSelector('[role="dialog"]');
     m = await medir(page);
@@ -1312,7 +1351,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(/30 ajustes em 10 grupos/.test(t0), `avisos: os nove avisos em quatro grupos, o do boleto (M3a), os dois do ponto (M3e), os dois do gasto do WhatsApp (G2), os quatro relatórios e o 'Como mandar o resumo' (M5e) , a conversa (M3a, o 'Responder em áudio', M5c, a 'Voz com emoção', V7d, e a 'Imagem na conversa', C10c) e as análises (V7e, o 'Ligar as linhas pela IA' da versão 9, O1, e o 'Aprender pela tarefa feita', C7) (${t0.match(/\d+ ajustes? em \d+ grupos?/)?.[0] ?? 'sem a contagem'})`);
     ok(/Fichas novas de candidatos[\s\S]*Vai para: o presidente e quem tem a permissão Candidatos, cada um só das lojas que vê\./.test(t0), 'relatórios: o das fichas novas diz para quem vai (F4c)');
     ok(t0.includes('O de fichas novas e o boletim do ramo não usam a IA.') && t0.includes('No boletim do ramo, esse convite é opcional.'), 'relatórios: a nota diz que o das fichas novas e o boletim não usam a IA, e que o convite do boletim é opcional');
-    ok(['Na loja', 'Servidor da loja', 'Fiscal', 'O próprio Mister'].every((g) => t0.includes(g)), 'avisos: os quatro grupos do protótipo');
+    ok(['Na loja', 'Computador do Regem na loja', 'Fiscal', 'O próprio Mister'].every((g) => t0.includes(g)), 'avisos: os quatro grupos do protótipo');
     ok(/Vai para:[\s\S]*Tela do Regem na loja[\s\S]*sem resolver em 5 min: WhatsApp do gerente da loja/.test(t0), 'avisos: a impressora vai à tela e, sem resolver em 5 min, ao gerente');
     ok((t0.match(/chega numa próxima entrega/g) ?? []).length === 4, 'avisos: os quatro tipos que ainda não saem dizem que chegam numa próxima entrega');
     ok(t0.includes('Relatórios') && t0.includes('Resumo do dia') && t0.includes('Resumo da semana'), 'relatórios: o resumo do dia e o da semana no grupo Relatórios');
@@ -1320,8 +1359,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(t0.includes('falou com o Mister nas') && t0.includes('últimas 24 horas'), 'relatórios: a nota diz quem recebe pelo WhatsApp (a janela de 24 horas)');
     ok(/Último: em 09\/11 às 09:05 foi o convite pelo WhatsApp \(fora das 24 horas\)\. O resumo sai quando a pessoa tocar em "Ver resumo"\./.test(t0), 'relatórios: o convite pelo modelo, fora das 24 horas, esperando o toque');
     ok(t0.includes('convite pelo modelo de mensagem aprovado pela Meta'), 'relatórios: a nota diz que fora das 24 horas vai o convite pelo modelo');
-    ok((t0.match(/🔒 Aviso obrigatório: não desliga/g) ?? []).length === 3 && (await page.locator('button[role="switch"][aria-label*="Servidor da loja sem sinal"]').count()) === 0, 'avisos: os três obrigatórios com o cadeado no lugar da chave');
-    ok((await page.locator('button[aria-label="Mudar para onde vai: Servidor da loja sem sinal"]').count()) === 1, 'avisos: o obrigatório ainda escolhe para onde vai');
+    ok((t0.match(/🔒 Aviso obrigatório: não desliga/g) ?? []).length === 3 && (await page.locator('button[role="switch"][aria-label*="Computador do Regem na loja sem sinal"]').count()) === 0, 'avisos: os três obrigatórios com o cadeado no lugar da chave');
+    ok((await page.locator('button[aria-label="Mudar para onde vai: Computador do Regem na loja sem sinal"]').count()) === 1, 'avisos: o obrigatório ainda escolhe para onde vai');
     // Desligar o caixa e salvar: a barra conta e o servidor recebe só o tipo que mudou, inteiro.
     await page.click('button[role="switch"][aria-label*="Caixa aberto há mais de 24 horas"]');
     await page.waitForSelector('text=1 alteração ainda não salva');

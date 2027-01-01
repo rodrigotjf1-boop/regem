@@ -1053,7 +1053,7 @@ export class MisterRegrasService implements OnModuleInit {
               alvoId: i.id,
               tenantId: i.tenantId,
               unidadeId: i.unidadeId ?? null,
-              rotulo: impressora ? `Impressora ${nome}` : 'Servidor da loja',
+              rotulo: impressora ? `Impressora ${nome}` : 'Computador do Regem na loja',
               campos: { tipo: impressora ? 'impressora' : 'servidor', nome, parado_ha_min: minutosInteiros(i.parado), no_expediente: dentroDoHorarioDaLoja(h, agora) },
             };
           });

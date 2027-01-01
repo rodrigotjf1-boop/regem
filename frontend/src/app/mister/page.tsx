@@ -134,7 +134,7 @@ export default function MisterPage() {
   if (cat && !presidente && cat !== 'gerente') {
     corpo = <Aviso titulo="Área restrita">O Mister é do presidente e dos gerentes da empresa.</Aviso>;
   } else if (NO_SERVIDOR_DA_LOJA) {
-    corpo = <Aviso titulo="O Mister funciona pela nuvem">Abra esta mesma tela no Regem na nuvem. Aqui, no servidor da loja, ela não aparece.</Aviso>;
+    corpo = <Aviso titulo="O Mister funciona pela nuvem">Abra esta mesma tela no Regem na nuvem. Aqui, no computador do Regem na loja, ela não aparece.</Aviso>;
   } else if (ligado === null) {
     corpo = <SkeletonList rows={2} />;
   } else if (ligado === 'erro') {

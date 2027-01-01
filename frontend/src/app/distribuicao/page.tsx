@@ -5,12 +5,14 @@ import { useRouter } from 'next/navigation';
 import { clearDistToken, distApi, getDistToken, setToken } from '@/lib/api';
 import { cnpjComMascara, cnpjLimpo } from '@/lib/br';
 import { TokensIntegracao } from '@/components/distribuicao/tokens-integracao';
+import { SugestoesRecusadas } from '@/components/distribuicao/sugestoes-recusadas';
 import { IfoodPeloOrzuni } from '@/components/distribuicao/ifood-pelo-orzuni';
 import { PrecosNa99 } from '@/components/distribuicao/precos-na-99';
 import { ConferirComOsApps } from '@/components/distribuicao/conferir-com-os-apps';
 import { MisterNoConsole } from '@/components/distribuicao/mister-no-console';
 import { AvaliacaoDoAtendente } from '@/components/distribuicao/avaliacao-do-atendente';
 import { UsoDoAtendente } from '@/components/distribuicao/uso-do-atendente';
+import { UsoDaIaNoConsole } from '@/components/distribuicao/uso-da-ia-no-console';
 import { AvisosNoConsole } from '@/components/distribuicao/avisos-no-console';
 import { DependenciasNoConsole } from '@/components/distribuicao/dependencias-no-console';
 import { VigiaCodigoNoConsole } from '@/components/distribuicao/vigia-codigo-no-console';
@@ -360,7 +362,8 @@ export default function DistHome() {
     ...(podeTelemetria ? [{ k: 'atualizacoes', t: 'Atualizações' }] : []),
     ...(podeTelemetria ? [{ k: 'integracoes', t: `Integrações${(pedidosInteg ?? []).filter((p) => p.status === 'pendente').length ? ` (${(pedidosInteg ?? []).filter((p) => p.status === 'pendente').length})` : ''}` }] : []),
     ...(podeTelemetria ? [{ k: 'dependencias', t: 'Dependências' }] : []),
-    ...(ehDiretoria ? [{ k: 'mister', t: 'Mister' }] : []),
+    // O Mister é da Diretoria; o Técnico abre a aba só com o uso da IA (D-AG-79).
+    ...(podeTelemetria ? [{ k: 'mister', t: 'Mister' }] : []),
     // A avaliação automática do atendente virtual (Q1, mig 543): só a Diretoria — rodar gasta a chave da DMS.
     ...(ehDiretoria ? [{ k: 'atendente', t: 'Atendente' }] : []),
     // O vigia de código (mig 572): os achados, as voltas e a chave dele — Diretoria e Técnico (a chave, só a Diretoria).
@@ -820,6 +823,9 @@ export default function DistHome() {
             {/* Tokens de integração por loja (trilha C) — só Diretoria. */}
             {ehDiretoria && <TokensIntegracao empresas={frota ?? []} />}
 
+            {/* O que a porta das sugestões ao Mister recusou (mig 671) — só Diretoria: só contagens, por produto e motivo. */}
+            {ehDiretoria && <SugestoesRecusadas />}
+
             {/* iFood pelo Orzuni (mig 370) — só Diretoria: a ligação de cada loja, a liberação e os envios. */}
             {ehDiretoria && <IfoodPeloOrzuni empresas={frota ?? []} />}
 
@@ -859,6 +865,7 @@ export default function DistHome() {
         })()}
 
         {aba === 'mister' && ehDiretoria && <MisterNoConsole />}
+        {aba === 'mister' && !ehDiretoria && podeTelemetria && <UsoDaIaNoConsole />}
         {aba === 'atendente' && ehDiretoria && (
           <>
             <AvaliacaoDoAtendente />

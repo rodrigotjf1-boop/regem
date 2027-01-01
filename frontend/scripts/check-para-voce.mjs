@@ -67,8 +67,13 @@ try {
 
   assert.match(p.custoDoMes(0), /ainda não gastou/);
   assert.match(p.custoDoMes(Number.NaN), /ainda não gastou/);
-  assert.match(p.custoDoMes(0.004), /menos de US\$ 0,01/);
-  assert.match(p.custoDoMes(1.234), /cerca de US\$ 1,23 da chave/);
+  assert.match(p.custoDoMes(0.004), /menos de US\$\s0,01/);
+  assert.match(p.custoDoMes(1.234), /cerca de US\$\s1,23 da chave/);
+  // Com o dólar do Banco Central, em reais: o que é menos de um centavo de dólar pode ser mais de um centavo de real.
+  assert.match(p.custoDoMes(1.234, 7.005), /cerca de R\$\s7,0[01] da chave/);
+  assert.match(p.custoDoMes(0.004, 0.0227), /cerca de R\$\s0,02 da chave/);
+  assert.match(p.custoDoMes(0.001, 0.0057), /menos de R\$\s0,01/);
+  assert.match(p.custoDoMes(1.234, null), /US\$\s1,23/);
 
   assert.equal(p.esperandoVoce(1), '1 esperando você');
   assert.equal(p.esperandoVoce(120), '99+ esperando você');

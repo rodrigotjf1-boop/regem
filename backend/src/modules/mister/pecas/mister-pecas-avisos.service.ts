@@ -8,6 +8,7 @@ import { EntregadorParaAvisarService } from '../../entregador-de-fora/entregador
 import { codigoDoErro } from '../../governo/governo.comum';
 import { IaParaAvisarService } from '../../ia-do-dono/ia-para-avisar.service';
 import { PreparoParaAvisarService } from '../../quanto-preparar/preparo-para-avisar.service';
+import { ForaParaAvisarService } from '../de-fora/fora-para-avisar.service';
 import { comoEsta } from '../mister-avisos-fiscal';
 import type { Situacao } from '../mister-avisos.regras';
 import { DIAS_PARA_REABRIR } from '../mister-canal-pausado';
@@ -22,7 +23,7 @@ import { situacoesDasPecas, temAvisoNovo } from './pecas-avisos';
 //    (`semWhatsapp`) diz quais são as dela.
 //  • Uma área que não respondeu não derruba as outras, e os avisos dela ficam como estão: não fecham nem lembram (V37).
 
-const AREAS: Record<IdDaPeca, Type<AreaQueAvisa>> = { preparo: PreparoParaAvisarService, camera: CameraParaAvisarService, ia: IaParaAvisarService, entregador: EntregadorParaAvisarService };
+const AREAS: Record<IdDaPeca, Type<AreaQueAvisa>> = { preparo: PreparoParaAvisarService, camera: CameraParaAvisarService, ia: IaParaAvisarService, entregador: EntregadorParaAvisarService, sugestoes: ForaParaAvisarService };
 /** Uma leitura mais velha que isto não serve para uma mensagem nova. */
 const FRESCA_POR_MS = 5 * 60_000;
 type ComOAviso = (empresas: string[], tipo: TipoDasPecas) => Promise<ReadonlySet<string>>;

@@ -147,6 +147,9 @@ a{color:var(--info);text-underline-offset:2px}
 .tab td{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 .tab td.num,.tab th.num{text-align:right}
 .tab tfoot td{font-weight:700;border-bottom:0}
+.mes-da-ia{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;margin:0 0 14px}
+.mes-da-ia>div{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.mes-da-ia dt{font-weight:600} .mes-da-ia dd{margin:4px 0 0} .mes-da-ia b{font-size:22px}
 @container principal (max-width: 820px){
   .tab thead{display:none}
   .tab,.tab tbody,.tab tfoot,.tab tr,.tab td{display:block;width:100%}
@@ -547,7 +550,7 @@ svg .media-t{fill:#B93232;font-size:9.5px;font-weight:700}
             <div class="campo">
               <label for="ia-chave"><span data-mostra="chave:sem|incluida">Chave de API</span><span data-mostra="chave:ok|credito|teto|recusada">Chave de API (salva)</span></label>
               <input id="ia-chave" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="ia-chave-ajuda" placeholder="cole a chave que começa com sk-ant-">
-              <span class="ajuda" id="ia-chave-ajuda">A chave fica cifrada, não aparece de novo e não vai para o servidor da loja. Só o presidente cadastra ou troca. Deixe em branco para manter a que está salva.</span>
+              <span class="ajuda" id="ia-chave-ajuda">A chave fica cifrada, não aparece de novo e não vai para o computador do Regem na loja. Só o presidente cadastra ou troca. Deixe em branco para manter a que está salva.</span>
             </div>
             <p class="peq"><a href="#" data-aviso="Abre o passo a passo: criar a conta, pôr crédito, criar a chave e o teto de gasto.">Como criar a chave, passo a passo</a></p>
             <p class="sub peq">O teste faz uma chamada mínima na sua conta (fração de centavo) e confere a chave e o crédito.</p>
@@ -562,31 +565,49 @@ svg .media-t{fill:#B93232;font-size:9.5px;font-weight:700}
           <div class="cartao">
             <div class="ctls"><span>Situação do protótipo:</span>
               <button class="ctl" data-ctl="uso" data-valor="com" aria-pressed="true">com uso</button>
-              <button class="ctl" data-ctl="uso" data-valor="vazio" aria-pressed="false">sem uso</button>
+              <button class="ctl" data-ctl="uso" data-valor="incluida" aria-pressed="false">IA incluída</button>
+              <button class="ctl" data-ctl="uso" data-valor="vazio" aria-pressed="false">sem uso no período</button>
+              <button class="ctl" data-ctl="uso" data-valor="semchave" aria-pressed="false">sem a chave</button>
+              <button class="ctl" data-ctl="uso" data-valor="lendo" aria-pressed="false">lendo</button>
               <button class="ctl" data-ctl="uso" data-valor="erro" aria-pressed="false">erro ao ler</button>
             </div>
-            <h2>Uso da IA</h2>
-            <p class="sub">Quanto cada parte gastou no período. É uma estimativa: a conta de verdade é a do console da empresa de IA.</p>
+            <h2>O que a IA fez e quanto custou</h2>
+            <p class="sub">A conta daqui é aproximada. A de verdade é a da empresa de IA, que cobra em dólar.</p>
             <div class="periodo">
               <div class="campo"><label for="uso-de">De</label><input id="uso-de" type="date" value="2026-10-14"></div>
               <div class="campo"><label for="uso-ate">Até</label><input id="uso-ate" type="date" value="2026-11-12"></div>
               <div class="acoes"><button class="btn" data-aviso="Período: hoje.">Hoje</button><button class="btn" data-aviso="Período: 7 dias.">7 dias</button><button class="btn" data-aviso="Período: 30 dias.">30 dias</button></div>
             </div>
-            <div class="vazio" data-mostra="uso:vazio"><span class="grande" aria-hidden="true">📊</span>Nenhum uso de IA neste período.</div>
+            <div class="vazio" data-mostra="uso:lendo"><span class="grande" aria-hidden="true">⏳</span>Lendo o uso… Enquanto lê, nenhum valor aparece: nunca um zero.</div>
             <div class="vazio" data-mostra="uso:erro" role="alert"><span class="grande" aria-hidden="true">⚠️</span>Não consegui ler o uso agora.<br><button class="btn" style="margin-top:8px" data-aviso="Lendo de novo…">Tentar de novo</button></div>
-            <table class="tab" data-mostra="uso:com">
-              <caption class="sr">Uso da IA por recurso e modelo, com chamadas, tokens e custo estimado em dólar</caption>
-              <thead><tr><th>Recurso</th><th>Modelo</th><th class="num">Chamadas</th><th class="num">Tokens (entrada · saída)</th><th class="num">Custo estimado</th></tr></thead>
+            <div class="vazio" data-mostra="uso:semchave"><span class="grande" aria-hidden="true">🔑</span>A IA ainda não está ligada na sua empresa.<br><span class="sub peq">Cadastre a chave de IA, aqui em cima. Depois, esta parte mostra o que foi feito e quanto custou.</span></div>
+            <div class="faixa info" data-mostra="uso:incluida"><strong>A IA está incluída pela Regem.</strong> O que for usado assim não é cobrado da sua empresa. O valor aparece só para você acompanhar.</div>
+            <dl class="mes-da-ia" data-mostra="uso:com|incluida|vazio">
+              <div><dt>Este mês</dt><dd><b class="mono">R$&nbsp;41,20</b> até hoje</dd></div>
+              <div><dt>No mesmo período do mês passado</dt><dd><b class="mono">R$&nbsp;38,50</b> de 01/10 a 12/10<br><span class="sub peq">Este mês está R$&nbsp;2,70 acima.</span></dd></div>
+            </dl>
+            <div class="vazio" data-mostra="uso:vazio"><span class="grande" aria-hidden="true">📊</span>A IA não foi usada neste período.</div>
+            <table class="tab" data-mostra="uso:com|incluida">
+              <caption class="sr">O que a IA fez no período, quantas vezes e quanto custou, em reais</caption>
+              <thead><tr><th>O que foi feito</th><th class="num">Quantas vezes</th><th class="num">Quanto custou</th></tr></thead>
               <tbody>
-                <tr><td data-rot="Recurso"><strong>Mister · investigações</strong></td><td data-rot="Modelo">Claude Sonnet 5.5</td><td class="num mono" data-rot="Chamadas">28</td><td class="num mono" data-rot="Tokens (entrada · saída)">3,4 mi · 224 mil</td><td class="num mono" data-rot="Custo estimado">US$ 8,96</td></tr>
-                <tr><td data-rot="Recurso"><strong>Mister · perguntas</strong></td><td data-rot="Modelo">Claude Haiku 5.5</td><td class="num mono" data-rot="Chamadas">540</td><td class="num mono" data-rot="Tokens (entrada · saída)">7,0 mi · 810 mil</td><td class="num mono" data-rot="Custo estimado">US$ 1,11</td></tr>
-                <tr><td data-rot="Recurso"><strong>Copiloto do atendimento</strong></td><td data-rot="Modelo">Claude Haiku 5.5</td><td class="num mono" data-rot="Chamadas">312</td><td class="num mono" data-rot="Tokens (entrada · saída)">780 mil · 62 mil</td><td class="num mono" data-rot="Custo estimado">US$ 0,11</td></tr>
-                <tr><td data-rot="Recurso"><strong>Resumo do dia</strong></td><td data-rot="Modelo">Claude Haiku 5.5</td><td class="num mono" data-rot="Chamadas">30</td><td class="num mono" data-rot="Tokens (entrada · saída)">600 mil · 75 mil</td><td class="num mono" data-rot="Custo estimado">US$ 0,05</td></tr>
-                <tr><td data-rot="Recurso"><strong>Teste da chave</strong></td><td data-rot="Modelo">Claude Haiku 5.5</td><td class="num mono" data-rot="Chamadas">2</td><td class="num mono" data-rot="Tokens (entrada · saída)">16 · 32</td><td class="num mono" data-rot="Custo estimado">US$ 0,00</td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Atendimento dos clientes</strong><div class="sub peq">Quantas conversas foram está em Relatórios › Atendimento.</div></td><td class="num mono" data-rot="Quantas vezes">sem contagem</td><td class="num mono" data-rot="Quanto custou">R$&nbsp;31,40</td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Perguntas respondidas</strong></td><td class="num mono" data-rot="Quantas vezes">214</td><td class="num mono" data-rot="Quanto custou">R$&nbsp;9,80</td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Resumos do dia</strong></td><td class="num mono" data-rot="Quantas vezes">30</td><td class="num mono" data-rot="Quanto custou">R$&nbsp;0,90</td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Avisos escritos</strong></td><td class="num mono" data-rot="Quantas vezes">96</td><td class="num mono" data-rot="Quanto custou">R$&nbsp;0,62</td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Fotos lidas</strong></td><td class="num mono" data-rot="Quantas vezes">12</td><td class="num mono" data-rot="Quanto custou">R$&nbsp;0,41</td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Conversas da escala</strong></td><td class="num mono" data-rot="Quantas vezes">5</td><td class="num mono" data-rot="Quanto custou">R$&nbsp;0,22</td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Textos de banner</strong></td><td class="num mono" data-rot="Quantas vezes">4</td><td class="num mono" data-rot="Quanto custou">R$&nbsp;0,02<br><span class="selo info">por conta da Regem</span></td></tr>
+                <tr><td data-rot="O que foi feito"><strong>Testes da chave</strong></td><td class="num mono" data-rot="Quantas vezes">2</td><td class="num mono" data-rot="Quanto custou">menos de R$&nbsp;0,01</td></tr>
               </tbody>
-              <tfoot><tr><td data-rot="Total do período">Total do período</td><td></td><td class="num mono" data-rot="Chamadas">912</td><td></td><td class="num mono" data-rot="Custo estimado">US$ 10,23</td></tr></tfoot>
+              <tfoot><tr><td data-rot="Total do período">Total do período</td><td></td><td class="num mono" data-rot="Quanto custou">R$&nbsp;43,37</td></tr></tfoot>
             </table>
-            <p class="sub peq" style="margin-top:10px">Preços da tabela pública da Anthropic lida em 12/11/2026. Modelo que não está na tabela aparece sem custo.</p>
+            <figure class="grafico" style="margin:14px 0 0" data-mostra="uso:com|incluida">
+              <figcaption><strong>Dia a dia</strong> <span class="sub peq">os últimos 7 dias do período, em reais; "Ver em tabela" mostra os mesmos dias em lista</span></figcaption>
+              <svg viewBox="0 0 300 132" style="max-width:520px" role="img" aria-label="Quanto a IA custou por dia, de 06/11 a 12/11. O dia mais caro foi 11/11, com R$ 2,12."><rect class="barra" x="8" y="67.1" width="30" height="44.9"/><rect class="barra" x="50" y="73.3" width="30" height="38.7"/><rect class="barra" x="92" y="59.2" width="30" height="52.8"/><rect class="barra" x="134" y="48.6" width="30" height="63.4"/><rect class="barra" x="176" y="37.2" width="30" height="74.8"/><rect class="barra" x="218" y="18.7" width="30" height="93.3"/><rect class="barra" x="260" y="24.4" width="30" height="87.6"/><text class="rot-g" x="23" y="61.1" text-anchor="middle">1,02</text><text class="rot-g" x="23" y="126" text-anchor="middle">06/11</text><text class="rot-g" x="65" y="67.3" text-anchor="middle">0,88</text><text class="rot-g" x="65" y="126" text-anchor="middle">07/11</text><text class="rot-g" x="107" y="53.2" text-anchor="middle">1,20</text><text class="rot-g" x="107" y="126" text-anchor="middle">08/11</text><text class="rot-g" x="149" y="42.6" text-anchor="middle">1,44</text><text class="rot-g" x="149" y="126" text-anchor="middle">09/11</text><text class="rot-g" x="191" y="31.2" text-anchor="middle">1,70</text><text class="rot-g" x="191" y="126" text-anchor="middle">10/11</text><text class="rot-g" x="233" y="12.7" text-anchor="middle">2,12</text><text class="rot-g" x="233" y="126" text-anchor="middle">11/11</text><text class="rot-g" x="275" y="18.4" text-anchor="middle">1,99</text><text class="rot-g" x="275" y="126" text-anchor="middle">12/11</text></svg>
+            </figure>
+            <p class="sub peq" style="margin-top:10px" data-mostra="uso:com|incluida|vazio">Em reais pelo dólar do Banco Central de 11/11/2026: R$&nbsp;5,6768. O dólar é lido uma vez por dia; sem o de hoje, vale o último, com a data. Sem nenhum, os valores aparecem em dólar e a tela diz por quê.</p>
+            <p class="sub peq">Nesta parte não há nome de modelo, token nem chamada: o detalhe técnico fica no Console da DMS.</p>
           </div>
         </div>
 
@@ -989,6 +1010,22 @@ svg .media-t{fill:#B93232;font-size:9.5px;font-weight:700}
         </tbody>
       </table>
     </section>
+
+    <section class="d-sec">
+      <h2>Uso da IA</h2>
+      <p class="sub">O detalhe técnico de cada empresa, para a Diretoria e o Técnico: recurso, modelo, chamadas, falhas, tokens e o custo em dólar. Só números. O presidente vê o mesmo uso em reais, pelo que foi feito, em Mister › IA e uso. Período de 7, 30 ou 90 dias, ou de uma data a outra; todas as empresas ou uma.</p>
+      <p class="sub">2 empresas de 06/11/2026 a 12/11/2026: <span class="mono">1.496 chamadas</span>, <span class="mono">3 falhas</span> · na chave delas <strong class="mono">US$ 7,32</strong> · na chave da Regem <strong class="mono">US$ 0,0042</strong></p>
+      <table class="d-tab">
+        <caption class="sr">Uso da IA da Burger da Praça por recurso e modelo</caption>
+        <thead><tr><th>Recurso</th><th>Modelo</th><th class="num">Chamadas</th><th class="num">Falhas</th><th class="num">Tokens de entrada</th><th class="num">Tokens de saída</th><th class="num">Custo</th></tr></thead>
+        <tbody>
+          <tr><td data-rot="Recurso"><strong class="mono">mister_perguntas</strong><br><span class="sub peq">Na loja: Perguntas respondidas</span></td><td data-rot="Modelo">claude-sonnet-5-5</td><td class="num mono" data-rot="Chamadas">812</td><td class="num mono" data-rot="Falhas">2</td><td class="num mono" data-rot="Tokens de entrada">41.234.567</td><td class="num mono" data-rot="Tokens de saída">512.300</td><td class="num mono" data-rot="Custo">US$ 6,90</td></tr>
+          <tr><td data-rot="Recurso"><strong class="mono">mister_aviso_escrito</strong><br><span class="sub peq">Na loja: Avisos escritos</span></td><td data-rot="Modelo">claude-haiku-5-5</td><td class="num mono" data-rot="Chamadas">472</td><td class="num mono" data-rot="Falhas">1</td><td class="num mono" data-rot="Tokens de entrada">512.000</td><td class="num mono" data-rot="Tokens de saída">61.000</td><td class="num mono" data-rot="Custo">US$ 0,41</td></tr>
+          <tr><td data-rot="Recurso"><strong class="mono">foto_do_cliente</strong><br><span class="sub peq">Na loja: Fotos de clientes lidas</span></td><td data-rot="Modelo">modelo fora da tabela</td><td class="num mono" data-rot="Chamadas">208</td><td class="num mono" data-rot="Falhas">0</td><td class="num mono" data-rot="Tokens de entrada">310.000</td><td class="num mono" data-rot="Tokens de saída">21.000</td><td class="num mono" data-rot="Custo">sem preço</td></tr>
+        </tbody>
+      </table>
+      <p class="sub">Em "Qualidade", o cartão "Palavras que a loja não devia ler" conta as palavras de sistema que o Mister escreveu: a palavra e quantas vezes, nunca o texto.</p>
+    </section>
   </main>
 </section>
 
@@ -1140,6 +1177,13 @@ svg .media-t{fill:#B93232;font-size:9.5px;font-weight:700}
       <li><strong>M3f · Áudio:</strong> ouvir e responder, depois do teste das duas empresas.</li>
       <li><strong>M3g · Corrigir e criar</strong> pela conversa, com confirmação.</li>
       <li>E a tela <strong>Resumo</strong> da versão 1, que ainda não tem código.</li></ol></div>
+
+    <div class="cartao"><h3>"IA e uso" em reais (D-AG-79, 01/01/2027)</h3><ul>
+      <li><strong>Resultado no lugar de recurso:</strong> o que foi feito, quantas vezes e quanto custou. A soma é a mesma de antes.</li>
+      <li><strong>"sem contagem"</strong> quando não há número de verdade: uma conversa usa a IA várias vezes, e o total de usos não diz quantas conversas foram.</li>
+      <li><strong>Um dólar só para a tela inteira</strong> (o último do Banco Central, com a data): o mês e o mês passado comparam o uso, e não o câmbio.</li>
+      <li><strong>Nunca um zero que não é zero:</strong> "menos de R$&nbsp;0,01" e "ainda sem preço".</li>
+      <li><strong>O gerente continua sem ver esta parte.</strong> O modelo, os tokens e as falhas ficam no Console da DMS.</li></ul></div>
 
     <div class="cartao"><h3>Custo estimado da versão 3</h3><ul>
       <li><strong>Ler um documento:</strong> perto de US$ 0,01 por foto no modelo mais forte (Sonnet 5.5), pela tabela de 12/11. O código de barras, o Pix e a chave da nota não usam IA.</li>

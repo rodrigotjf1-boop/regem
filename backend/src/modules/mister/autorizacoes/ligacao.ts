@@ -28,7 +28,7 @@ export function tipoNoAr(tipo: Tipo): boolean {
 
 /** Falta a ligação para começar: o que a pessoa precisa ter antes. (`cai` é o que se diz de quem já tinha e perdeu.) */
 export const PRECISA: Readonly<Record<Tipo, string>> = {
-  religar: 'Precisa de um aplicativo de entrega, do totem ou da TV ligados ao Regem.', plano: 'Precisa do Liame ligado, com o pedido de plano liberado.', impressao: 'Precisa do servidor da loja ligado.',
+  religar: 'Precisa de um aplicativo de entrega, do totem ou da TV ligados ao Regem.', plano: 'Precisa do Liame ligado, com o pedido de plano liberado.', impressao: 'Precisa do computador do Regem na loja ligado.',
   teste: 'Precisa de uma impressora no cadastro.', nota: 'Precisa do cupom fiscal ligado, com o certificado valendo.',
   boleto: 'Precisa do boleto por foto ligado, sem perguntar toda vez, em Mister › Avisos e relatórios.',
   de_fora: 'Precisa de um serviço de entrega ligado, em Delivery › Configurações › Entregador de fora.',

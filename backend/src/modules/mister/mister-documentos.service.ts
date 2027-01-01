@@ -926,7 +926,7 @@ export class MisterDocumentosService implements OnModuleInit {
           ? { codigoDeBarrasDiz: dm(antes), siga: `Diga que o código de barras diz ${dm(antes)}: se o fornecedor prorrogou, é para guardar o boleto novo para pagar.` }
           : {}),
         avisos: 'O aviso de vencimento segue a data nova.',
-        desfazer: 'Vai o botão "Desfazer" logo na sua resposta (pela API oficial).',
+        desfazer: 'Vai o botão "Desfazer" logo na sua resposta (pelo número oficial).',
       },
       botoes: antes ? [{ id: `${PREFIXO_DO_BOTAO}volta:${d.id}:${antes}`, titulo: 'Desfazer' }] : [],
     };

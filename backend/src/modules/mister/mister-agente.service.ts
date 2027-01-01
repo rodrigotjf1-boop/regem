@@ -3,7 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { soLeOsMeusAvisos } from './mister-meus-avisos';
-import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DOS_MEUS_AVISOS, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
+import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DOS_MEUS_AVISOS, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, ehNotaDaPalavra, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { FERRAMENTA_DE_MEXER_NA_AUTORIZACAO } from './mister-autorizacoes-ferramentas';
 import type { DiasDaLoja } from './mister-expediente';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
@@ -329,13 +329,15 @@ export class MisterAgenteService implements OnModuleInit {
       // ERR-742: também o total do documento que o bloco da conversa mostrou e o R$ da resposta anterior que passou na conferência.
       const falas = [falaDaPessoa(pergunta), ...memoria.map((m) => falaDaPessoa(m.pergunta))];
       const respostas = memoria.filter((m) => m.valoresConferidos).map((m) => m.resposta);
-      const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas, contexto: fim.contexto, respostas }));
+      const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas, contexto: fim.contexto, respostas }), falas);
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores (ou está com a sessão com PIN pendente) não recebe R$ na resposta —
       // nem o número que a IA repetiu de uma troca antiga. Antes, o valor sem origem só virava nota e saía.
       if (!agora.verValores || agora.pinPendente) saida.texto = semValoresNoTexto(saida.texto);
       saida.texto = comO192(falas[0], memoria.map((m) => m.resposta), saida.texto);
       const trilha: Trilha = { ...fim.trilha, conferencia: saida.notas };
-      if (saida.notas.length) this.logger.warn(`mister: a resposta a ${mascarar(ultima.telefone)} saiu com nota do filtro (${saida.notas.join(', ')})`);
+      // A palavra que a loja não devia ler (D-AG-66) só se conta, no console: não é aviso de nada.
+      const notas = saida.notas.filter((n) => !ehNotaDaPalavra(n));
+      if (notas.length) this.logger.warn(`mister: a resposta a ${mascarar(ultima.telefone)} saiu com nota do filtro (${notas.join(', ')})`);
       // Versão 4: a REAÇÃO (a linha REACAO da resposta, como no atendente) vai à mensagem da pessoa. Quando ela é a resposta
       // inteira (sem texto e sem nada que as ferramentas trouxeram) e não deu para reagir (QR, sem o id da mensagem, a Meta
       // recusou), o emoji vai como texto — nunca silêncio. Na memória fica o emoji (o modelo não aceita resposta vazia).

@@ -153,6 +153,15 @@ export const PERMISSAO_NA_TELA: Partial<
     curta: 'os pedidos de plano',
     noAssunto: 'buscar os pedidos de plano feitos ao Mister',
   },
+  // Orzuni, GoGeM, RegeMBoard e RegemCast (mig 671, AG5): a situação que um deles viu e que pede a decisão da pessoa. Só fatos, no mesmo grupo do que grava
+  // (`gravam`), desligada. O que vai e o que nunca vai é de cada um (`sugestoes-no-clique.ts`), e só se oferece com `SUGESTOES_DE_FORA=1`.
+  'mister.propostas.enviar': {
+    rotulo: 'Avisos para o Mister',
+    frase: 'Mandar ao Mister o que o aplicativo viu na loja e pede a sua decisão. Só os fatos: o Mister confere, escreve o aviso e espera o seu toque.',
+    naFrase: 'mandar ao Mister o que pede a sua decisão',
+    curta: 'os avisos ao Mister',
+    noAssunto: 'mandar avisos ao Mister',
+  },
   // Farol (F6 do hub, 15/11/2026): as fichas e a fila da cozinha, com as frases que o parceiro já lê
   // (`FRASES_DO_PARCEIRO`, aprovadas em 10/10/2026). Nenhuma leva preço, custo ou cliente.
   'fichas.ler': { rotulo: 'Fichas técnicas', frase: 'Os ingredientes de cada ficha, com quantidade e unidade. Sem custo.', naFrase: 'as fichas técnicas', curta: 'as fichas' },
@@ -233,6 +242,8 @@ export type AplicativoDoClique = {
   empresaInteira?: boolean;
   necessarias: readonly EscopoIntegracao[];
   opcionais: readonly EscopoIntegracao[];
+  /** O que ele pode pedir e hoje não se oferece (a chave do recurso está desligada): sai do pedido, sem recusar o resto. */
+  deixaDeLado?: readonly EscopoIntegracao[];
   /** Dado pessoal: num bloco próprio da tela, desligado (F3-7). */
   dadoPessoal: readonly EscopoIntegracao[];
   /** Só se libera com "Ver valores em R$" no perfil de quem autoriza. */
@@ -537,9 +548,10 @@ export function conferirPedido(
   const redirectUri = texto(corpo.redirect_uri);
   if (!enderecosDeVolta.includes(redirectUri)) return { erro: 'redirect_uri não é um endereço de volta cadastrado para este aplicativo.' };
 
-  const pedidas = texto(corpo.scope).split(/\s+/).filter(Boolean);
+  const vieram = texto(corpo.scope).split(/\s+/).filter(Boolean);
+  if (new Set(vieram).size !== vieram.length) return { erro: 'scope tem permissão repetida.' };
+  const pedidas = vieram.filter((p) => !(app.deixaDeLado as readonly string[] | undefined)?.includes(p));
   if (!pedidas.length) return { erro: 'scope precisa trazer ao menos uma permissão.' };
-  if (new Set(pedidas).size !== pedidas.length) return { erro: 'scope tem permissão repetida.' };
   const podem: readonly string[] = [...app.necessarias, ...app.opcionais];
   const fora = pedidas.find((p) => !podem.includes(p));
   if (fora) return { erro: `A permissão "${fora}" não pode ser pedida por este aplicativo na autorização por clique.` };

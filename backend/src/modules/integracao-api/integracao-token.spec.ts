@@ -96,12 +96,13 @@ describe('escopos', () => {
       'clientes.audiencias.ler',
       'marketing.resumo.enviar',
       'marketing.plano.atender',
+      'mister.propostas.enviar',
     ]);
   });
 
-  it('a lista do código é a do `check` das duas tabelas na migration 603 (escopo fora dela nem é gravado)', () => {
+  it('a lista do código é a do `check` das duas tabelas na migration 671 (escopo fora dela nem é gravado)', () => {
     const mig = readFileSync(
-      join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '603_marketing_pedido_plano.sql'),
+      join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '671_sugestoes_de_fora.sql'),
       'utf8',
     );
     const listas = [...mig.matchAll(/escopos <@ array\[([^\]]+)\]::text\[\]/g)].map((m) =>
@@ -125,6 +126,7 @@ describe('escopos', () => {
       'clientes.audiencias.ler',
       'marketing.resumo.enviar',
       'marketing.plano.atender',
+      'mister.propostas.enviar',
     ]);
     expect([...ESCOPOS_COM_CARIMBO]).toEqual([
       'pedidos.ler',

@@ -8,6 +8,7 @@ import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { instanteDe } from '../../common/fuso-sql';
 import { FRASE_DO_MISTER_PARADO } from '../agentes/agentes.regras';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { dolarGuardado } from '../ia/dolar-do-banco-central';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { Area, areaDoAviso } from './mister-areas';
 import {
@@ -956,7 +957,7 @@ export class MisterParaVoceService {
 
   async oQueFaz(user: AuthUser) {
     const mes = `${hojeISO().slice(0, 7)}-01`;
-    const [{ avisos }, { relatorios }, ia, contas] = await Promise.all([
+    const [{ avisos }, { relatorios }, ia, contas, dolar] = await Promise.all([
       this.config.daTela(user.tenantId),
       this.relatorios.daTela(user.tenantId),
       this.ia.uso(user.tenantId, mes, hojeISO()),
@@ -965,7 +966,9 @@ export class MisterParaVoceService {
           select tipo, count(*)::int as total, count(*) filter (where situacao = 'resolvido')::int as resolvidos from mister_aviso
            where tenant_id = ${user.tenantId}::uuid and aberto_em >= ${instanteDe(`${mes} 00:00:00`)} group by tipo`)
         .then(linhas),
+      dolarGuardado(this.db),
     ]);
+    const iaDoMesUsd = ia.itens.filter((i) => i.origem === 'lojista' && i.recurso.startsWith('mister')).reduce((s, i) => s + (i.custoEstimadoUsd ?? 0), 0);
     const conta = new Map(contas.map((c: any) => [c.tipo, c]));
     return {
       tarefas: [
@@ -990,8 +993,10 @@ export class MisterParaVoceService {
         ...(conciliacaoDisponivel() ? [OBRIGATORIO_DA_CONCILIACAO] : []),
         ...(agendaObrigacoesLigada() ? [OBRIGATORIO_DA_AGENDA] : []),
       ],
-      // O que o Mister gastou da chave de IA da empresa no mês, pela tabela de preços (o mesmo número de "IA e uso").
-      iaDoMesUsd: ia.itens.filter((i) => i.origem === 'lojista' && i.recurso.startsWith('mister')).reduce((s, i) => s + (i.custoEstimadoUsd ?? 0), 0),
+      // O que o Mister gastou da chave de IA da empresa no mês, pela tabela de preços (a mesma conta de "IA e uso").
+      iaDoMesUsd,
+      // Em reais, pelo último dólar do Banco Central (mig 672), como "IA e uso" mostra. Sem nenhum lido, a tela fica com o dólar.
+      iaDoMesReais: dolar ? iaDoMesUsd * dolar.venda : null,
     };
   }
 

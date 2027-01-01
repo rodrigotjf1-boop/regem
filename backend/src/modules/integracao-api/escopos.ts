@@ -46,6 +46,10 @@ export const ESCOPOS_INTEGRACAO = [
   // Lê só o pedido (o período, os formatos, o objetivo, o produto em destaque e o nome de quem pediu) — nunca a conversa e
   // nada de vendas: não liga o carimbador.
   'marketing.plano.atender',
+  // Orzuni, GoGeM, RegeMBoard e RegemCast (mig 671, AG5): eles GRAVAM no Regem o que viram na loja, em campos do Padrão DMS §15.6
+  // (`POST /integracao/mister/propostas`), e o Mister conta à pessoa. Opcional e desligada no clique; só pela ligação, e só com
+  // `SUGESTOES_DE_FORA=1`. Não lê nada: não liga o carimbador das vendas.
+  'mister.propostas.enviar',
 ] as const;
 
 export type EscopoIntegracao = (typeof ESCOPOS_INTEGRACAO)[number];
@@ -75,6 +79,8 @@ export const ESCOPOS_SEM_CARIMBO: readonly EscopoIntegracao[] = [
   'marketing.resumo.enviar',
   // Liame (mig 603): o pedido de plano é lido na hora da tabela dos pedidos — não lê vendas, não liga o carimbador.
   'marketing.plano.atender',
+  // As sugestões ao Mister (mig 671) são ESCRITA do outro sistema no Regem — não leem vendas, não ligam o carimbador.
+  'mister.propostas.enviar',
 ];
 
 /** Os escopos cuja leitura depende do carimbador (todos os outros). */
@@ -111,6 +117,8 @@ export const ROTULO_ESCOPO: Record<EscopoIntegracao, string> = {
     'Mandar ao Regem o resumo do marketing para o Mister (só números agregados, os links do Liame e as sugestões; nenhum cliente)',
   'marketing.plano.atender':
     'Buscar os pedidos de plano feitos ao Mister (período, formatos, objetivo, produto em destaque e o nome de quem pediu) e responder se deu certo; nunca a conversa',
+  'mister.propostas.enviar':
+    'Mandar ao Mister o que o sistema viu na loja (item fora do ar no iFood, totem ou TV parada, campanha esperando aprovação); nenhum cliente, e nada é feito sem uma pessoa',
 };
 
 /**

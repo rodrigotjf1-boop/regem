@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { hojeISO, somarDias } from '../../common/data';
+import { DICIONARIO_DO_DONO } from '../../common/dicionario-do-dono';
 import { PRECOS_LIDOS_EM, UsoDaChamada, custoEstimadoUsd, usoDaSoma } from '../ia/ia.regras';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { FERRAMENTA_DO_QUE_FALTA, RECURSO_DAS_PERGUNTAS, ROTULO_DO_TEMA, ehFerramenta, temaDoQueFalta } from './mister-agente.regras';
@@ -226,6 +227,7 @@ export class MisterQualidadeService {
       if (!semTabela(e)) throw e;
     }
 
+    const palavras = await this.palavrasQueALojaNaoDeviaLer(desde);
     const perguntas = Number(t?.perguntas) || 0;
     const respondidas = Number(t?.respondidas) || 0;
     const totalConsultas = consultas.reduce((s, c) => s + (Number(c.vezes) || 0), 0);
@@ -259,6 +261,33 @@ export class MisterQualidadeService {
         custoUsd: seisCasas(custoPorEmpresa.get(String(e.tenantId)) ?? 0),
         chave: chaves.get(String(e.tenantId)) ?? null,
       })),
+      palavras,
     };
+  }
+
+  /**
+   * O dicionário do dono (D-AG-66): as palavras que ficaram no que o Mister escreveu e a loja não devia ler, das respostas
+   * (`mister_pergunta.conferencia`) e dos resumos (`mister_relatorio.trilha`). Só a palavra e quantas vezes, nunca o texto.
+   */
+  private async palavrasQueALojaNaoDeviaLer(desde: SQL): Promise<{ palavra: string; vezes: number; textos: number; empresas: number }[]> {
+    const daLista = new Set(DICIONARIO_DO_DONO.map((p) => p.nome));
+    try {
+      return linhas(
+        await this.db.execute(sql`
+          select substr(nota, 9) as palavra, count(*)::int as vezes, count(distinct t.id)::int as textos, count(distinct t.tenant_id)::int as empresas
+            from (select id, tenant_id, conferencia as notas from mister_pergunta where criado_em > ${desde}
+                  union all
+                  select id, tenant_id, trilha -> 'conferencia' from mister_relatorio where criado_em > ${desde}) t
+           cross join lateral jsonb_array_elements_text(case when jsonb_typeof(t.notas) = 'array' then t.notas else '[]'::jsonb end) nota
+           where nota like 'palavra:%'
+           group by 1
+           order by 2 desc, 1`),
+      )
+        .filter((l) => daLista.has(String(l.palavra)))
+        .map((l) => ({ palavra: String(l.palavra), vezes: Number(l.vezes) || 0, textos: Number(l.textos) || 0, empresas: Number(l.empresas) || 0 }));
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      throw e;
+    }
   }
 }

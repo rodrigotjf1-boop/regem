@@ -133,11 +133,11 @@ describe('o catálogo das propostas do Mister', () => {
 
   it('F4.4: a pergunta e a resposta do reinício (a conversa 5 do protótipo)', () => {
     expect(perguntaDaProposta('reiniciar_impressao')).toBe(
-      'Posso reiniciar o serviço de impressão do servidor da loja? Leva uns 20 segundos, e as vias da fila saem em seguida. A pergunta vale por 10 minutos.',
+      'Posso reiniciar o serviço de impressão do computador do Regem na loja? Leva uns 20 segundos, e as vias da fila saem em seguida. A pergunta vale por 10 minutos.',
     );
-    expect(TEXTOS_DA_PROPOSTA.autorizada('reiniciar_impressao')).toBe('Autorizado. Pedi ao servidor da loja para reiniciar o serviço de impressão; confiro em alguns minutos.');
+    expect(TEXTOS_DA_PROPOSTA.autorizada('reiniciar_impressao')).toBe('Autorizado. Pedi ao computador do Regem na loja para reiniciar o serviço de impressão; confiro em alguns minutos.');
     expect(TEXTOS_DO_REINICIO.naoReiniciou('o Windows recusou o reinício (Acesso negado). ')).toBe(
-      'o servidor da loja não conseguiu reiniciar o serviço de impressão — o Windows recusou o reinício (Acesso negado). Reinicie o computador do servidor; se continuar, fale com o suporte.',
+      'o computador do Regem na loja não conseguiu reiniciar o serviço de impressão — o Windows recusou o reinício (Acesso negado). Reinicie esse computador; se continuar, fale com o suporte.',
     );
   });
 
@@ -183,7 +183,7 @@ describe('o catálogo das propostas do Mister', () => {
       ),
     ).toEqual({
       feita: false,
-      texto: 'o servidor da loja não imprimiu a via de teste: a impressora Cozinha está desativada — ative em Equipamentos e mande o teste de novo.',
+      texto: 'o computador do Regem na loja não imprimiu a via de teste: a impressora Cozinha está desativada — ative em Equipamentos e mande o teste de novo.',
     });
     // Executado e o aviso fechou: feito.
     expect(desfechoDoTeste({ executado: true, aviso: 'resolvido', conferirAte: noPrazo }, agora)?.feita).toBe(true);

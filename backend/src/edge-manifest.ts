@@ -22,6 +22,7 @@ export const CLOUD_ONLY_MODULES = [
   'IntegracaoApiModule', // API de integração por token de loja (trilha C; tabela só-nuvem, mig 295)
   'AssistentesDeIaModule', // o que os assistentes de IA encontram da loja (tabelas só-nuvem, mig 655)
   'IaDoDonoModule', // o Regem na IA do dono, só leitura; fechado até `IA_DO_DONO=1` (tabelas só-nuvem, mig 655)
+  'SugestoesDeForaModule', // o que os outros sistemas da DMS viram na loja, para o Mister contar; desligado até `SUGESTOES_DE_FORA=1` (tabelas só-nuvem, mig 671)
   'AutorizacaoLojaModule', // autorização pela loja + aplicativos conectados (trilha C, C1b; mig 303)
   'RelacionamentoModule', // automáticas de Delivery › Marketing (Onda 3; tabelas só-nuvem, mig 356)
   'OrzuniModule', // iFood pelo Orzuni: a ligação da loja (segredo cifrado) e a fila do envio (tabelas só-nuvem, mig 370)

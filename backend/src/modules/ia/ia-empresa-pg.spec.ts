@@ -11,6 +11,7 @@ import { ClienteDeIa, IaEmpresaService } from './ia-empresa.service';
 import { custoEstimadoUsd, MODELO_MAIS_CARO } from './ia.regras';
 import { custoDoAtendente } from '../atendimento/desempenho-do-atendente';
 import { testesDoMisterComPostgres } from '../mister/mister-pg.teste-spec';
+import { testesDoUsoDaIaComPostgres } from './uso-da-ia-pg.teste-spec';
 import { AgentesService } from '../agentes/agentes.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -514,3 +515,5 @@ descrever('a IA da empresa (Postgres)', () => {
 // O Mister (mig 417) lê as tabelas da 415 no painel do console: os testes dele com banco rodam AQUI, na spec que já
 // aplica a 415, e não numa spec à parte reaplicando a mesma migration só-nuvem (ERR-451).
 testesDoMisterComPostgres();
+// O uso por resultado e o dólar (D-AG-79, mig 672), pela mesma razão.
+testesDoUsoDaIaComPostgres();

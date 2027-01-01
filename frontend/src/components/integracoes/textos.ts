@@ -83,6 +83,12 @@ export const TEXTO_ESCOPO: Record<string, { rotulo: string; texto: string }> = {
       'O Liame lê o período, os formatos e o nome de quem pediu, e diz ao Mister se deu certo. Não lê a sua conversa. ' +
       'Só um presidente pede, pelo Mister; o plano novo espera a sua aprovação no Liame, como sempre.',
   },
+  // Orzuni, GoGeM, RegeMBoard e RegemCast (mig 671): o que o aplicativo viu na loja e pede a decisão da pessoa. A frase é a da tela
+  // do clique (`PERMISSAO_NA_TELA` do servidor).
+  'mister.propostas.enviar': {
+    rotulo: 'Avisos para o Mister',
+    texto: 'Mandar ao Mister o que o aplicativo viu na loja e pede a sua decisão. Só os fatos: o Mister confere, escreve o aviso e espera o seu toque.',
+  },
 };
 
 /** O que a página diz quando a chave do custo está travada (presidente sem "Ver valores em R$"). */
@@ -221,6 +227,8 @@ export const RESUMO_DA_PERMISSAO: Record<string, string> = {
   'marketing.resumo.enviar': '',
   // P55: o pedido de plano pelo Mister também é do bloco "Envia ao Regem" (a gaveta) e da nota da linha.
   'marketing.plano.atender': '',
+  // Os avisos ao Mister (mig 671) também: o bloco "Envia ao Regem" da gaveta e a nota da linha.
+  'mister.propostas.enviar': '',
 };
 
 /** O que um acesso recebe, em poucas palavras (coluna "Recebe" de Aplicativos conectados). */
@@ -236,8 +244,10 @@ export function resumoDoAcesso(escopos: string[], cliente: string): { recebe: st
   for (const e of escopos) if (!(e in RESUMO_DA_PERMISSAO)) partes.push(e);
   const texto = partes.join(', ');
   const recebe = texto ? texto[0].toUpperCase() + texto.slice(1) : '—';
-  if (cliente === 'gogem') return { recebe, nota: tem('totem.vendas.lancar') ? 'Lança as vendas do totem' : null };
-  if (cliente !== 'liame') return { recebe, nota: null };
+  // mig 671: os quatro que mandam avisos ao Mister. O totem também lança as vendas.
+  const avisa = tem(ESCOPO_DOS_AVISOS_AO_MISTER);
+  if (cliente === 'gogem' && tem('totem.vendas.lancar')) return { recebe, nota: `Lança as vendas do totem${avisa ? ' · envia avisos ao Mister' : ''}` };
+  if (cliente !== 'liame') return { recebe, nota: avisa ? 'Envia avisos ao Mister' : null };
   // PC11c (P49): o que o Liame ENVIA ao Regem vai junto da nota ("Recebe e envia").
   const envia = tem(ESCOPO_DO_RESUMO_DO_MARKETING) ? ' · envia o resumo do marketing' : '';
   const pedidos = tem(ESCOPO_DOS_PEDIDOS_DE_PLANO) ? ' · atende os pedidos de plano' : '';
@@ -248,6 +258,8 @@ export function resumoDoAcesso(escopos: string[], cliente: string): { recebe: st
 export const ESCOPO_DO_RESUMO_DO_MARKETING = 'marketing.resumo.enviar';
 /** A permissão dos pedidos de plano pelo Mister (P55, mig 603) — a loja também a tira sozinha. */
 export const ESCOPO_DOS_PEDIDOS_DE_PLANO = 'marketing.plano.atender';
+/** A permissão dos avisos do Orzuni, do GoGeM, do RegeMBoard e do RegemCast ao Mister (mig 671) — a loja também a tira sozinha. */
+export const ESCOPO_DOS_AVISOS_AO_MISTER = 'mister.propostas.enviar';
 /**
  * As permissões opcionais que a loja tira sem revogar o acesso ("Parar de receber"), com o texto de cada uma — a mesma
  * lista do servidor (`PERMISSOES_QUE_A_LOJA_TIRA`). Uma nova opcional entra aqui e no servidor juntas (o botão serve às
@@ -271,6 +283,15 @@ export const PARAR_DE_RECEBER: Record<string, { botao: string; titulo: string; t
       'O próximo plano se pede no Liame. Para voltar, o Liame pede de novo e você confirma com a senha.',
     confirmar: 'Parar os pedidos',
     feito: 'O Liame parou de buscar os pedidos de plano.',
+  },
+  [ESCOPO_DOS_AVISOS_AO_MISTER]: {
+    botao: 'Parar de receber os avisos',
+    titulo: 'Parar de receber os avisos',
+    texto:
+      'O aplicativo continua ligado e recebendo o que já recebe. Os avisos dele param de chegar ao Mister, e os que estavam esperando você saem da lista. ' +
+      'Para voltar, o aplicativo pede de novo e você confirma com a senha.',
+    confirmar: 'Parar de receber',
+    feito: 'O Mister parou de receber os avisos deste aplicativo.',
   },
 };
 
@@ -326,6 +347,8 @@ export type Acesso = {
     resumo?: { lido: boolean; dia: string | null; semana: string | null };
     /** P55 (mig 603): o acesso ativo com os pedidos de plano pelo Mister liberados. */
     pedidosDePlano?: boolean;
+    /** mig 671: o acesso ativo com os avisos ao Mister liberados. */
+    sugestoes?: boolean;
   };
 };
 

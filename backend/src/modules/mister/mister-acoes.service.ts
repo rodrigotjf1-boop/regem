@@ -1436,7 +1436,7 @@ export class MisterAcoesService implements OnModuleInit {
           await this.db.execute(sql`select nsr from ponto_marcacao where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${x.colaboradorAlvo}::uuid and origem = 'ajuste' and tipo = ${x.tipo} and marcado_em = ${new Date(instante).toISOString()}::timestamptz order by created_at desc limit 1`),
         );
         if (!m) return { feita: false, texto: 'a marcação não apareceu no ponto. Confira em Pessoas › Gerenciamento de ponto.' };
-        return { feita: true, texto: `Incluí a ${nome} de ${x.nomeDaPessoa} em ${quando} (NSR ${m.nsr}), como marcação de ajuste. As outras marcações do dia ficaram como estavam.` };
+        return { feita: true, texto: `Incluí a ${nome} de ${x.nomeDaPessoa} em ${quando} (marcação nº ${m.nsr}), como ajuste. As outras marcações do dia ficaram como estavam.` };
       }
       const alvo = doDia.find((m) => m.id === x.marcacaoAlvo);
       if (!alvo || alvo.desconsiderada) return { feita: false, texto: TEXTOS_DAS_ACOES.pontoMudou };

@@ -4361,6 +4361,10 @@ const SO_NUVEM = new Set([
   // O resumo do marketing que o Liame grava pela porta de integração (mig 541, PC11a, @cloud-only): quem recebe e quem o
   // Mister lê é a nuvem — a loja não tem esta tabela.
   'marketing_resumo',
+  // O que os outros sistemas da DMS viram e mandaram ao Mister (mig 671, @cloud-only): quem recebe, conta à pessoa e faz é a nuvem — a loja não
+  // tem estas tabelas.
+  'sugestao_de_fora',
+  'sugestao_de_fora_recusa',
   // O pedido do próximo plano de conteúdo feito ao Mister (mig 603, P55, @cloud-only): quem guarda, avisa o Liame, recebe a
   // resposta e conta a quem pediu é a nuvem — a loja não tem esta tabela.
   'marketing_pedido_plano',
@@ -4781,6 +4785,8 @@ const SO_NUVEM = new Set([
   'caixa_dias_proposta',
   'caixa_dias_retirada',
   'bc_juro',
+  // O dólar do Banco Central (mig 672, @cloud-only): uma linha, dado público. A tela "IA e uso" do Mister, que mostra em reais, é só da nuvem.
+  'bc_dolar',
   // As campanhas com teto (mig 650, @cloud-only): o teto do mês e a conta dele, o livro de cada mensagem, a proposta da semana e o teto do
   // PIN. As mensagens de marketing saem pela nuvem, e a conta delas mora lá.
   'campanha_teto',

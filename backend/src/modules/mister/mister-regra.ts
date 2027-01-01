@@ -98,8 +98,8 @@ export const FONTES_DA_REGRA: readonly FonteDaRegra[] = [
   },
   {
     nome: 'equipamentos',
-    rotulo: 'impressoras e servidor da loja',
-    descricao: 'Cada impressora ou servidor da loja PARADO agora, com há quanto tempo e se está dentro do horário da loja.',
+    rotulo: 'impressoras e computador do Regem na loja',
+    descricao: 'Cada impressora ou computador do Regem na loja PARADO agora, com há quanto tempo e se está dentro do horário da loja.',
     permissao: null,
     campos: [
       { nome: 'tipo', tipo: 'texto', rotulo: 'equipamento', valores: ['impressora', 'servidor'] },
@@ -134,7 +134,7 @@ export const FONTES_DA_REGRA: readonly FonteDaRegra[] = [
     campos: [
       { nome: 'faturamento', tipo: 'numero', rotulo: 'faturamento de hoje', dinheiro: true },
       { nome: 'vendas', tipo: 'numero', rotulo: 'número de vendas de hoje' },
-      { nome: 'ticket_medio', tipo: 'numero', rotulo: 'ticket médio de hoje', dinheiro: true },
+      { nome: 'ticket_medio', tipo: 'numero', rotulo: 'valor médio do pedido de hoje', dinheiro: true },
       { nome: 'faturamento_delivery', tipo: 'numero', rotulo: 'faturamento do delivery hoje', dinheiro: true },
       { nome: 'faturamento_balcao', tipo: 'numero', rotulo: 'faturamento do balcão hoje', dinheiro: true },
     ],

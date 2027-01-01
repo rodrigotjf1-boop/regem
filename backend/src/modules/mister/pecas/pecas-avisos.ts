@@ -40,8 +40,8 @@ export const temAvisoNovo = (situacoes: readonly Situacao[], vistos: readonly Vi
 export const PREFIXO_DAS_PECAS = 'peca:';
 type Botao = { id: string; titulo: string };
 const botoesGravados = (a: Gravado): BotaoDoAviso[] => (Array.isArray(a.dados?.botoes) ? a.dados.botoes : []);
-/** `f` faz, `t` abre a tela, `r` só responde: o que só responde não tem serventia fora da conversa. */
-const letra = (b: BotaoDoAviso): 'f' | 't' | 'r' => ('faz' in b ? 'f' : 'rota' in b ? 't' : 'r');
+/** `f` faz, `t` abre a tela (a do Regem ou a do outro sistema), `r` só responde: o que só responde não tem serventia fora da conversa. */
+const letra = (b: BotaoDoAviso): 'f' | 't' | 'r' => ('faz' in b ? 'f' : 'rota' in b || 'fora' in b ? 't' : 'r');
 export const botoesDaPecaNoAviso = (a: Gravado & { id: string }): Botao[] =>
   ehAvisoDaPeca(a.tipo) ? botoesGravados(a).slice(0, 3).map((b, i) => ({ id: `${PREFIXO_DAS_PECAS}${letra(b)}:${i}:${a.id}`, titulo: b.titulo })) : [];
 const DO_BOTAO = /^peca:([ftr]):([0-2]):([0-9a-f-]{36})$/i;

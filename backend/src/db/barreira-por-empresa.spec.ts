@@ -41,7 +41,8 @@ const FECHADAS: Record<string, string[]> = {
   ],
   esocial_certificado_dms: ['modules/esocial/certificado-da-dms.ts', 'modules/esocial/esocial-console.service.ts', 'modules/esocial/esocial.service.ts'],
   impressao_edge_feito: ['modules/delivery/delivery.service.ts', 'modules/delivery/edge-pedidos.processor.ts', 'modules/vendas/edge-impressao.processor.ts'],
-  integracao_limite: ['modules/integracao-api/validar-token-integracao.ts'],
+  // A porta das sugestões de fora entra pelo token do produto (`IntegracaoTokenGuard`), sem empresa no contexto.
+  integracao_limite: ['modules/integracao-api/validar-token-integracao.ts', 'modules/mister/de-fora/porta.service.ts'],
   mister_analise: ['modules/mister/mister-sentinela.service.ts'],
   mister_analise_proposta: ['modules/mister/mister-sentinela.service.ts'],
   mister_avaliacao: ['modules/mister/mister-avaliacao.service.ts', 'modules/mister/mister-instrucoes.service.ts', 'modules/mister/mister-qualidade.service.ts'],
@@ -49,6 +50,8 @@ const FECHADAS: Record<string, string[]> = {
   mister_numero: ['modules/mister/mister-numero.service.ts', 'modules/mister/mister-qr.service.ts'],
   pulso_estado: ['modules/pulso/pulso.service.ts'],
   revenda: ['modules/licenca/licenca.service.ts'],
+  // A porta (token do produto), a limpeza da rotina e a tela do console: nenhum no pedido de uma loja.
+  sugestao_de_fora_recusa: ['modules/mister/de-fora/conferir.service.ts', 'modules/mister/de-fora/porta.service.ts', 'modules/mister/de-fora/recusadas.ts'],
   sync_fila: ['modules/sync/edge-flash-sync.service.ts'],
   sync_push_lock: ['modules/sync/sync.service.ts'],
   usuario_distribuicao: [

@@ -113,7 +113,7 @@ export function situacaoDaVendaAbaixo(v: {
 }): Situacao {
   const normal = Math.round(v.normal);
   const causa = v.semSinal
-    ? `O servidor da loja ficou sem sinal das ${v.semSinal.de} às ${v.semSinal.ate}.`
+    ? `O computador do Regem na loja ficou sem sinal das ${v.semSinal.de} às ${v.semSinal.ate}.`
     : 'Se a loja abriu normalmente, confira se os aplicativos estão recebendo pedido e se a internet está funcionando.';
   return {
     tenantId: v.tenantId,

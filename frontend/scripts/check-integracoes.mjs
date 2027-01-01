@@ -68,6 +68,23 @@ try {
     assert.equal(T.TEXTO_ESCOPO['marketing.plano.atender'].rotulo, 'Buscar os pedidos de plano que você faz ao Mister');
   });
 
+  caso('os avisos ao Mister (mig 671) vão na nota de quem os envia, e não no que recebe', () => {
+    const AVISOS = 'mister.propostas.enviar';
+    for (const app of ['orzuni', 'regemboard', 'regemcast']) {
+      assert.deepEqual(T.resumoDoAcesso(['catalogo.ler', AVISOS], app), { recebe: 'Produtos e adicionais', nota: 'Envia avisos ao Mister' });
+      assert.equal(T.resumoDoAcesso(['catalogo.ler'], app).nota, null);
+    }
+    assert.equal(T.resumoDoAcesso(['totem.catalogo.ler', 'totem.vendas.lancar', AVISOS], 'gogem').nota, 'Lança as vendas do totem · envia avisos ao Mister');
+    assert.equal(T.resumoDoAcesso(['totem.catalogo.ler', AVISOS], 'gogem').nota, 'Envia avisos ao Mister');
+  });
+
+  caso('a frase dos avisos ao Mister é a mesma que o presidente lê ao autorizar', () => {
+    const regras = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'integracao-api', 'autorizacao-clique.regras.ts'), 'utf8').replace(/'\s*\+\s*'/g, '');
+    const t = T.TEXTO_ESCOPO['mister.propostas.enviar'];
+    assert.ok(regras.includes(t.rotulo), 'rótulo diferente do servidor');
+    assert.ok(regras.includes(t.texto), 'frase diferente da do servidor');
+  });
+
   caso('"Parar de receber": a lista da tela é a mesma do servidor e o corpo leva só a permissão', () => {
     const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'integracao-api', 'autorizacao-loja.service.ts'), 'utf8');
     const m = /export const PERMISSOES_QUE_A_LOJA_TIRA = \[([^\]]*)\] as const;/.exec(servico);

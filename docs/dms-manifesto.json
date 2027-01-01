@@ -1463,6 +1463,133 @@
           }
         }
       }
+    },
+    "/api/v1/integracao/mister/propostas": {
+      "post": {
+        "operationId": "post_api_v1_integracao_mister_propostas",
+        "summary": "Manda ao Mister uma situação que pede a decisão da loja (Padrão §15.6), assinada (§9) com o segredo da ligação e o webhook-id igual ao numero. A mesma chave não abre outra: igual, volta a guardada (Idempotent-Replayed: true); com fatos novos, atualiza. Empresa ou loja de fora da ligação: 404. Fora do catálogo ou mais de 20 abertas: 422. Mais de 60 por hora: 429. Sem a permissão: 403 permissao-retirada. Enquanto o recurso está desligado no Regem, 404.",
+        "x-dms-permissao": "mister.propostas.enviar",
+        "x-dms-escrita": "substituicao",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "numero": "gogem-2026-12-21-000017",
+                "chave": "gogem/totem/3f2a/parado",
+                "origem": {
+                  "produto": "gogem",
+                  "regra": "sem_sinal_ha_10_minutos"
+                },
+                "empresa": "1f0c2a3b-0000-4000-8000-000000000014",
+                "loja": "1f0c2a3b-0000-4000-8000-000000000001",
+                "tipo": "totem.parado",
+                "versao_do_tipo": 1,
+                "fatos": [
+                  {
+                    "fato": "aparelho_nome",
+                    "valor": "Totem 2",
+                    "fonte": "cadastro",
+                    "lido_em": "2026-12-21T22:40:00Z"
+                  },
+                  {
+                    "fato": "desde",
+                    "valor": "2026-12-21T22:30:00Z",
+                    "fonte": "sinal_do_aparelho",
+                    "lido_em": "2026-12-21T22:40:00Z"
+                  },
+                  {
+                    "fato": "motivo",
+                    "valor": "sem_sinal",
+                    "fonte": "sinal_do_aparelho",
+                    "lido_em": "2026-12-21T22:40:00Z"
+                  }
+                ],
+                "opcoes": [
+                  {
+                    "id": "manutencao",
+                    "efeito": "pedir_manutencao",
+                    "nivel": "toque",
+                    "recomendada": true
+                  },
+                  {
+                    "id": "deixar",
+                    "efeito": "nenhum",
+                    "nivel": "propor"
+                  }
+                ],
+                "se_ninguem_decidir": "nada_muda",
+                "urgencia_sugerida": "hoje",
+                "vence_em": "2026-12-22T05:00:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "1f0c2a3b-0000-4000-8000-000000000015",
+                  "situacao": "aberta"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integracao/mister/propostas/encerrar": {
+      "post": {
+        "operationId": "post_api_v1_integracao_mister_propostas_encerrar",
+        "summary": "Diz que a situação acabou (resolvido) ou que não vale mais (cancelado), assinada como o envio. Fecha o aviso sem barulho. A chave que não existe responde igual à que já fechou.",
+        "x-dms-permissao": "mister.propostas.enviar",
+        "x-dms-escrita": "substituicao",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "chave": "gogem/totem/3f2a/parado",
+                "motivo": "resolvido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "encerrada": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1634,6 +1761,13 @@
     },
     "marketing.plano.atender": {
       "frase": "O Liame lê o período, os formatos e o nome de quem pediu, e diz ao Mister se deu certo. Não lê a sua conversa.",
+      "classes": [
+        "dms"
+      ],
+      "sensivel": false
+    },
+    "mister.propostas.enviar": {
+      "frase": "Mandar ao Mister o que o aplicativo viu na loja e pede a sua decisão. Só os fatos: o Mister confere, escreve o aviso e espera o seu toque.",
       "classes": [
         "dms"
       ],

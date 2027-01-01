@@ -383,7 +383,7 @@ export function indicadorDeMargem(o: EntradaDaMargem): Record<string, unknown> {
       cobertura,
       margemBruta: null,
       cmv: null,
-      explica: 'Nenhum produto vendido tem custo completo: não dá para calcular a margem nem o CMV. Não diga 100% de margem nem R$ 0 de custo.',
+      explica: 'Nenhum produto vendido tem custo completo: não dá para calcular a margem nem o gasto com insumos. Não diga 100% de margem nem R$ 0 de custo.',
       oQueFalta: oQueFalta.length ? oQueFalta : [`Falta o custo dos produtos. Para lançar: ${ONDE_CUSTO_DO_INSUMO}.`],
     };
   const m = margemDe(o.conta);

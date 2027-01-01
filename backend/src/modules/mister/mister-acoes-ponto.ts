@@ -83,11 +83,11 @@ export function resumoDoPonto(x: ParametrosDoPonto, nome: string, doDia: string)
   if (x.acao === 'incluir_marcacao')
     return (
       `Incluir a ${NOME_DA_MARCACAO[x.tipo]} de ${nome} em ${diaCurto(x.dia)} às ${x.hora} (motivo: ${x.motivo}). ` +
-      `No dia já tem: ${doDia}. Entra como marcação de ajuste, com o seu NSR; as que já existem ficam como estão.`
+      `No dia já tem: ${doDia}. Entra como marcação de ajuste, com número próprio; as que já existem ficam como estão.`
     );
   return (
     `Desconsiderar a ${x.tipo ? NOME_DA_MARCACAO[x.tipo] : 'marcação'} de ${nome} de ${diaCurto(x.dia)} às ${x.hora} (motivo: ${x.motivo}). ` +
-    `No dia: ${doDia}. A marcação continua no registro do ponto (AFD); só deixa de contar no espelho.`
+    `No dia: ${doDia}. A marcação continua guardada no registro do ponto; só deixa de contar no espelho.`
   );
 }
 
@@ -99,7 +99,7 @@ export function apresentacaoDoPonto(p: Record<string, any>): { titulo: string; i
     titulo: incluir ? 'Incluir a marcação de ponto' : 'Desconsiderar a marcação de ponto',
     itens: [`Pessoa: ${p.nomeDaPessoa}`, `Marcação: ${nome}`, `Dia e hora: ${diaCurto(String(p.dia))} às ${p.hora}`, `Motivo: ${p.motivo}`, `No dia: ${p.doDia}`],
     detalhe: incluir
-      ? 'Portaria 671: entra como marcação nova de ajuste, com NSR; nenhuma marcação é apagada.'
+      ? 'Portaria 671: entra como marcação nova de ajuste, com número próprio; nenhuma marcação é apagada.'
       : 'Portaria 671: a marcação original continua no registro; só deixa de contar no espelho.',
     valor: null,
     botao: incluir ? 'Incluir' : 'Desconsiderar',

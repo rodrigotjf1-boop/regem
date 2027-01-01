@@ -73,6 +73,7 @@ import {
   type ParceiroNoClique,
 } from './parceiros.regras';
 import { ProblemaException } from './problema';
+import { comOsAvisosAoMister } from './sugestoes-no-clique';
 import { gerarTokenIntegracao } from './token-integracao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -206,7 +207,7 @@ export class AutorizacaoCliqueService {
     const cliente = Object.keys(aplicativos).find((c) => aplicativos[c] === clientId);
     if (cliente) {
       if (!Object.prototype.hasOwnProperty.call(APLICATIVOS_DO_CLIQUE, cliente)) return null;
-      return { cliente, clientId, app: APLICATIVOS_DO_CLIQUE[cliente], parceiro: null };
+      return { cliente, clientId, app: comOsAvisosAoMister(cliente, APLICATIVOS_DO_CLIQUE[cliente]), parceiro: null };
     }
     const aprovado = this.hub.parceiroAprovado(clientId);
     const p = aprovado ? parceiroNoClique(aprovado) : null;
@@ -252,13 +253,15 @@ export class AutorizacaoCliqueService {
       executor,
     );
     if (!p) return null;
+    // A chave de um recurso desligada entre o pedido e a página: a permissão dele também sai do pedido guardado.
+    const fora: readonly string[] = this.aplicativoDe(clientId)?.app.deixaDeLado ?? [];
     return {
       id: p.id,
       cliente: p.cliente,
       aplicativo: p.aplicativo,
       redirectUri: p.redirect_uri,
       necessarias: naOrdemDoCatalogo(p.necessarias ?? []),
-      opcionais: naOrdemDoCatalogo(p.opcionais ?? []),
+      opcionais: naOrdemDoCatalogo(((p.opcionais ?? []) as string[]).filter((o) => !fora.includes(o))),
       state: p.state,
       desafio: p.desafio,
       contaQuePede: p.conta_que_pede,

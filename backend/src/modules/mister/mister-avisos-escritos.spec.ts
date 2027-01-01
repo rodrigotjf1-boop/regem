@@ -17,7 +17,7 @@ const haMin = (m: number) => new Date(AGORA.getTime() - m * 60_000);
 const PEDIDO = { tipo: 'pedido_parado', titulo: 'Loja Centro · #284 · iFood 4821 aceito há 25 min e ainda não ficou pronto', detalhe: 'Confira na cozinha se ele está sendo feito.', abertoEm: haMin(25) };
 
 describe('mister — os avisos escritos: os grupos e quando', () => {
-  it('os quatro grupos do ajuste cobrem "Na loja", "Servidor da loja", "Fiscal" e "O próprio Mister"; dinheiro e ponto ficam fixos', () => {
+  it('os quatro grupos do ajuste cobrem "Na loja", "Computador do Regem na loja", "Fiscal" e "O próprio Mister"; dinheiro e ponto ficam fixos', () => {
     const porGrupo = new Map<string, Set<string>>();
     for (const t of TIPOS_DE_AVISO) {
       const g = grupoEscritoDoTipo(t.tipo);
@@ -27,7 +27,7 @@ describe('mister — os avisos escritos: os grupos e quando', () => {
     expect(Object.fromEntries([...porGrupo].map(([k, v]) => [k, [...v]]))).toEqual({
       // H2b: o "Feriado chegando" fica no texto fixo (o protótipo: "Sem IA").
       'Na loja': ['loja', 'null'],
-      'Servidor da loja': ['servidor'],
+      'Computador do Regem na loja': ['servidor'],
       // FR4: os três da conferência fiscal ficam no texto fixo (os códigos e os valores são os da conferência — V132).
       Fiscal: ['fiscal', 'null'],
       // AG12: a autorização que parou diz o motivo gravado e como ela volta: fica no texto fixo.
@@ -108,5 +108,14 @@ describe('mister — os avisos escritos: a conferência do texto', () => {
     const nota = contextoDoAviso({ tipo: 'nota_sem_resposta', titulo: 'Loja Centro · nota fiscal nº 1234 (série 1) sem resposta da SEFAZ', detalhe: null, abertoEm: haMin(40) }, 'escalou', AGORA, null, []);
     expect(conferirAvisoEscrito('⏰ Loja Centro: a nota fiscal nº 1234 (série 1) continua sem resposta da SEFAZ há 40 min.', nota)).toMatchObject({ texto: expect.any(String) });
     expect(conferirAvisoEscrito('⏰ Loja Centro: a nota 1234 continua sem resposta há 40 min.', nota)).toEqual({ motivo: 'pedido' });
+  });
+
+  it('D-AG-66: o que a IA escreve sai na língua do dono; o que o fato já traz escrito fica', () => {
+    const sem = contextoDoAviso({ tipo: 'servidor_sem_sinal', titulo: 'Loja Centro · computador sem sinal', detalhe: 'Há 3 pedidos esperando.', abertoEm: haMin(40) }, 'escalou', AGORA, null, []);
+    expect(conferirAvisoEscrito('⏰ Loja Centro: o servidor da loja segue sem sinal há 40 min, com 3 pedidos esperando.', sem)).toEqual({
+      texto: '⏰ Loja Centro: o computador do Regem na loja segue sem sinal há 40 min, com 3 pedidos esperando.',
+    });
+    const produto = contextoDoAviso({ tipo: 'servidor_sem_sinal', titulo: 'Loja Centro · acabou o CMV Burger', detalhe: null, abertoEm: haMin(40) }, 'abriu', AGORA, null, []);
+    expect(conferirAvisoEscrito('⏰ Loja Centro: acabou o CMV Burger.', produto)).toEqual({ texto: '⏰ Loja Centro: acabou o CMV Burger.' });
   });
 });

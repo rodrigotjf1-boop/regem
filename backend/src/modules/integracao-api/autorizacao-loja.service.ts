@@ -38,6 +38,8 @@ import {
 } from './autorizacao-loja';
 import { gerarTokenIntegracao } from './token-integracao';
 import { credencialAntigaDesligada } from '../../common/retirada-credencial';
+import { ESCOPO_DAS_SUGESTOES } from '../../common/sugestoes-de-fora';
+import { fecharSemAcessoSemFalhar } from '../mister/de-fora/banco';
 import { Autorizador, IntegracaoTokenService } from './integracao-token.service';
 
 /** A troca da página de 01/10 (o token colado por loja) com a credencial antiga desligada (P-4). */
@@ -61,7 +63,7 @@ const REVOGADOS_NA_TELA = 5;
  * própria na rota de entrada (`RECUSA_PROPRIA_DO_ESCOPO`) — o aplicativo sabe que a loja tirou, não que a credencial entortou.
  * A próxima opcional entra aqui e lá (o teste confere as duas listas).
  */
-export const PERMISSOES_QUE_A_LOJA_TIRA = ['marketing.resumo.enviar', 'marketing.plano.atender'] as const;
+export const PERMISSOES_QUE_A_LOJA_TIRA = ['marketing.resumo.enviar', 'marketing.plano.atender', 'mister.propostas.enviar'] as const;
 
 type PedidoValido = { cliente: ClienteAutorizacao; redirectUri: string; state: string; desafio: string };
 
@@ -477,13 +479,15 @@ export class AutorizacaoLojaService {
         // não chegou; `lido: false` = não deu para ler agora, nunca "nenhum").
         // P55 (mig 603): o acesso ativo com os pedidos de plano pelo Mister liberados — a linha "Pedidos de plano pelo Mister"
         // do mesmo bloco, com o "Parar de receber" dela.
-        ...(ativo && ((l.escopos ?? []) as string[]).some((e) => e === ESCOPO_DO_RESUMO || e === ESCOPO_DO_PEDIDO_DE_PLANO)
+        // mig 671: os avisos ao Mister liberados (Orzuni, GoGeM, RegeMBoard e RegemCast), com o "Parar de receber" deles.
+        ...(ativo && ((l.escopos ?? []) as string[]).some((e) => e === ESCOPO_DO_RESUMO || e === ESCOPO_DO_PEDIDO_DE_PLANO || e === ESCOPO_DAS_SUGESTOES)
           ? {
               envia: {
                 ...(((l.escopos ?? []) as string[]).includes(ESCOPO_DO_RESUMO)
                   ? { resumo: enviados ? (enviados.get(`${l.lojaId ?? ''}|${l.cliente}`) ?? { lido: true, dia: null, semana: null }) : { lido: false, dia: null, semana: null } }
                   : {}),
                 ...(((l.escopos ?? []) as string[]).includes(ESCOPO_DO_PEDIDO_DE_PLANO) ? { pedidosDePlano: true } : {}),
+                ...(((l.escopos ?? []) as string[]).includes(ESCOPO_DAS_SUGESTOES) ? { sugestoes: true } : {}),
               },
             }
           : {}),
@@ -641,6 +645,7 @@ export class AutorizacaoLojaService {
       return { ok: true, jaRevogado: true, revogadoEm: ja.revogado_em };
     }
     await this.auditarRevogacao(user, feito);
+    await fecharSemAcessoSemFalhar(this.db, user.tenantId, this.log);
     return { ok: true, jaRevogado: false, revogadoEm: feito.revogado_em };
   }
 
@@ -686,6 +691,8 @@ export class AutorizacaoLojaService {
       entidadeId: feito.id,
       detalhe: { cliente: feito.cliente, prefixo: feito.prefixo, permissao, por: 'loja', quem: user.nome ?? null },
     });
+    // O que este aplicativo já tinha mandado ao Mister fecha agora, sem esperar a rotina.
+    if (permissao === ESCOPO_DAS_SUGESTOES) await fecharSemAcessoSemFalhar(this.db, user.tenantId, this.log);
     return { ok: true, jaRetirada: false, escopos: feito.escopos ?? [] };
   }
 
@@ -701,6 +708,7 @@ export class AutorizacaoLojaService {
        where tenant_id = ${user.tenantId}::uuid and cliente = ${cliente} and revogado_em is null
        returning id, unidade_id, cliente, prefixo`);
     for (const t of feitos) await this.auditarRevogacao(user, t);
+    if (feitos.length) await fecharSemAcessoSemFalhar(this.db, user.tenantId, this.log);
     return { ok: true, revogados: feitos.length };
   }
 }

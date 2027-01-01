@@ -258,6 +258,7 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
   <div class="abas" role="group" aria-label="Partes do protótipo">
     <button class="aba" data-vista="caixa" aria-pressed="true">Para você</button>
     <button class="aba" data-vista="perfil" aria-pressed="false">O que ele aprendeu de mim</button>
+    <button class="aba" data-vista="defora" aria-pressed="false">Quem avisa o Mister</button>
     <button class="aba" data-vista="celular" aria-pressed="false">No celular</button>
     <button class="aba" data-vista="notas" aria-pressed="false">Notas e decisões</button>
   </div>
@@ -297,6 +298,7 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
           <button class="ctl" data-sit="semliame" aria-pressed="false">Um sistema sem resposta</button>
           <button class="ctl" data-sit="pausa" aria-pressed="false">Avisos em pausa</button>
           <button class="ctl" data-sit="gerente" aria-pressed="false">Vista do gerente</button>
+          <button class="ctl" data-sit="fora" aria-pressed="false">Visto por outro sistema</button>
         </div>
 
         <div class="faixa warn" id="fx-pausa" hidden><span><b>Você pausou os avisos no WhatsApp em 18/01, às 22h10.</b> Enquanto isso, tudo aparece só aqui, também os avisos obrigatórios.</span><button class="btn btn-peq" data-toast="Avisos ligados de novo no WhatsApp.">Voltar a receber</button></div>
@@ -341,6 +343,23 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
         </section>
       </main>
     </div>
+  </div>
+</section>
+
+<!-- ───────────── QUEM AVISA O MISTER ───────────── -->
+<section class="vista" id="v-defora" aria-label="Quem avisa o Mister">
+  <div class="notas">
+    <section class="cartao"><h2>Na hora de ligar</h2><p class="sub">A página do Regem que abre quando a pessoa clica em "Conectar ao Regem" no outro sistema. A permissão é opcional e vem desmarcada.</p>
+      <div class="opcao"><b>O que o Orzuni envia ao seu Regem</b>
+        <label class="chave"><input type="checkbox" role="switch" aria-describedby="df-frase"><span class="trilho" aria-hidden="true"></span><span>Avisos para o Mister</span></label>
+        <span class="sub peq" id="df-frase">Mandar ao Mister o que o aplicativo viu na loja e pede a sua decisão. Só os fatos: o Mister confere, escreve o aviso e espera o seu toque.</span></div></section>
+    <section class="cartao"><h2>Depois de ligado</h2><p class="sub">Configurações › Aplicativos conectados, em "Detalhes" do aplicativo.</p>
+      <div class="opcao"><b>Envia ao Regem</b><span><b>Avisos para o Mister</b></span><span class="sub peq">Mandar ao Mister o que o aplicativo viu na loja e pede a sua decisão.</span><div class="acoes"><button class="btn btn-peq" id="df-parar">Parar de receber os avisos</button></div></div>
+      <p class="sub peq">Na lista, o aplicativo ganha a linha "Envia avisos ao Mister".</p></section>
+    <section class="cartao"><h2>No console da DMS</h2><p class="sub">Aba Integrações, só para a Diretoria. Conta o que o Regem recusou, sem guardar o que foi mandado.</p>
+      <div class="tabela"><div><span>Sistema e assunto</span><span>Por que foi recusado</span><span>Em 30 dias</span></div>
+        <div><span>GoGeM · Totem parado</span><span>Falou de uma empresa ou de uma loja que não é a da ligação</span><span>12 vezes</span></div>
+        <div><span>Orzuni · Item fora do ar no iFood</span><span>Pediu uma ação que não existe para este assunto</span><span>3 vezes</span></div></div></section>
   </div>
 </section>
 
@@ -463,11 +482,27 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
     { id: 'gseg', sit: 'guardado', loja: 'Centro', area: 'Marketing', titulo: 'O Instagram passou de 5 mil seguidores', porque: 'Ficou só aqui porque nas três últimas vezes você pediu para não mandar notícia sem nada a decidir.' },
     { id: 'promo', sit: 'vencida', loja: 'Centro', area: 'Marketing', titulo: 'Promoção de sexta-feira', porque: 'Venceu em 15/01 sem resposta, e nada foi feito. Se ainda fizer sentido, o Mister monta de novo com os números de hoje.' },
   ];
+  // O que os outros sistemas da casa viram (01/01/2027, mig 671): um cartão de cada tipo, com as palavras que o app usa.
+  const DE_FORA = [
+    { id: 'f-item', sit: 'espera', loja: 'Centro', area: 'Delivery e aplicativos', titulo: '2 itens fora do ar no iFood · Centro', porque: 'Batata grande e X-Salada. No Regem, eles estão à venda. Veio do Orzuni, às 19h42.', semResposta: 'os itens continuam fora do ar no iFood',
+      fatos: [['Batata grande e X-Salada estão pausados no iFood desde as 19h10', 'Orzuni · lido hoje, às 19h42'], ['Os dois estão à venda no Regem, com estoque', 'Cardápio · conferido antes de avisar']],
+      ops: [['Religar os 2', 'toque', 'Pede ao iFood, pelo Orzuni, o mesmo que o botão de Delivery › Gestão do catálogo. O Mister só diz que voltou depois que o iFood confirma.'], ['Deixar como está', 'toque', 'Nada muda no iFood, e este aviso se encerra.'], ['Ver no Regem', 'conversa', 'Abre a Gestão do catálogo.']] },
+    { id: 'f-totem', sit: 'espera', loja: 'Centro', area: 'Manutenção', titulo: 'Totem parado: "Totem 3" · Centro', porque: 'Parou de dar sinal desde as 19h20. Veio do GoGeM, às 19h42.', semResposta: 'o totem continua parado',
+      fatos: [['O Totem 3 parou de dar sinal às 19h20', 'GoGeM · lido hoje, às 19h42'], ['Nenhum pedido de manutenção aberto para ele', 'Manutenção · conferido antes de avisar']],
+      ops: [['Pedir a manutenção', 'toque', 'Abre o pedido em Tarefas › Manutenção, com o aparelho e o que aconteceu. Um só, mesmo que se toque duas vezes.'], ['Deixar como está', 'toque', 'Este aviso se encerra.']] },
+    { id: 'f-tv', sit: 'espera', loja: 'Centro', area: 'Manutenção', titulo: 'TV parada: "TV do balcão" · Centro', porque: 'Ficou sem internet desde as 19h15. Veio do RegeMBoard, às 19h40.', semResposta: 'a TV continua parada',
+      fatos: [['A TV do balcão ficou sem internet às 19h15', 'RegeMBoard · lido hoje, às 19h40'], ['Nenhum pedido de manutenção aberto para ela', 'Manutenção · conferido antes de avisar']],
+      ops: [['Pedir a manutenção', 'toque', 'Abre o pedido em Tarefas › Manutenção.'], ['Deixar como está', 'toque', 'Este aviso se encerra.']] },
+    { id: 'f-campanha', sit: 'espera', loja: 'Todas as lojas', area: 'Marketing', titulo: 'Campanha esperando a sua aprovação: "Saudade do seu lanche"', porque: 'Vai para 320 pessoas, e espera desde as 17h50. Dá para aprovar até amanhã, às 12h00. Nada sai sem a sua aprovação, que é no RegemCast. Veio do RegemCast, às 19h30.', semResposta: 'a campanha não sai',
+      fatos: [['A campanha está pronta e espera aprovação desde as 17h50', 'RegemCast · lido hoje, às 19h30']],
+      ops: [['Abrir o RegemCast', 'toque', 'Mostra o endereço. A aprovação é lá, com o seu acesso do RegemCast: o Mister não aprova campanha.'], ['Deixar como está', 'toque', 'Este aviso se encerra. A campanha continua esperando lá.']] },
+  ];
   const SITS = [['espera', 'Esperando você'], ['andamento', 'Em andamento'], ['feita', 'Feitas'], ['guardado', 'Só aqui'], ['vencida', 'Sem resposta']];
   let sit = 'espera', estado = 'dia';
   const noGerente = (p) => estado !== 'gerente' || (p.loja === 'Vila Nova');
-  const daLoja = (p) => !$('#loja').value || p.loja === $('#loja').value;
-  const visiveis = () => PROPS.filter((p) => noGerente(p) && daLoja(p) && !(estado === 'vazio' && p.sit === 'espera'));
+  const daLoja = (p) => !$('#loja').value || p.loja === 'Todas as lojas' || p.loja === $('#loja').value;
+  const todas = () => (estado === 'fora' ? DE_FORA : PROPS);
+  const visiveis = () => todas().filter((p) => noGerente(p) && daLoja(p) && !(estado === 'vazio' && p.sit === 'espera'));
 
   const cartao = (p) => {
     const li = document.createElement('li');
@@ -477,16 +512,17 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
     const extra = { guardado: '<button class="btn btn-peq" data-falta="sim">Fez falta</button><button class="btn btn-peq" data-falta="nao">Tudo bem</button>', vencida: '<button class="btn btn-peq" data-refazer>Montar de novo</button>', feita: '', andamento: '' }[p.sit] || '';
     li.innerHTML = `<div class="selos">${p.obrig ? '<span class="selo warn">🔒 Aviso obrigatório</span>' : ''}<span class="selo neutro">${p.area}</span><span class="selo info">${p.loja}</span>${p.sit === 'feita' ? '<span class="selo ok">Feito e conferido</span>' : ''}</div>
       <h3>${p.titulo}</h3><p class="porque">${p.porque}</p>
-      ${p.ate ? `<div class="linhas"><span><b>Responder até:</b> ${p.ate}</span><span><b>Se ninguém responder:</b> ${p.semResposta}</span></div>` : ''}
-      <div class="botoes">${bot}${extra}${p.ops ? '<button class="btn texto" data-detalhe>Ver de onde veio</button>' : ''}${p.ops && !p.obrig ? '<button class="btn texto" data-nao>Não me mande isso</button>' : ''}</div>`;
+      ${p.ate || p.semResposta ? `<div class="linhas">${p.ate ? `<span><b>Responder até:</b> ${p.ate}</span>` : ''}<span><b>Se ninguém responder:</b> ${p.semResposta}</span></div>` : ''}
+      <div class="botoes">${bot}${extra}${p.ops && p.id.startsWith('f-') ? '<button class="btn" data-agora-nao>Agora não</button>' : ''}${p.ops ? '<button class="btn texto" data-detalhe>Ver de onde veio</button>' : ''}${p.ops && !p.obrig ? '<button class="btn texto" data-nao>Não me mande isso</button>' : ''}</div>`;
     $$('[data-op]', li).forEach((b) => b.addEventListener('click', () => escolher(p, p.ops[+b.dataset.op])));
     $('[data-detalhe]', li)?.addEventListener('click', () => detalhe(p));
+    $('[data-agora-nao]', li)?.addEventListener('click', () => agoraNao(p));
     $('[data-nao]', li)?.addEventListener('click', () => naoMande(p));
     $('[data-refazer]', li)?.addEventListener('click', () => avisar('O Mister vai refazer com os números de hoje e põe aqui.'));
     $$('[data-falta]', li).forEach((b) => b.addEventListener('click', () => { tirar(p); avisar(b.dataset.falta === 'sim' ? 'Anotado. Da próxima vez ele avisa na hora.' : 'Certo. Continua só aqui.'); }));
     return li;
   };
-  const tirar = (p) => { PROPS.splice(PROPS.indexOf(p), 1); desenhar(); };
+  const tirar = (p) => { todas().splice(todas().indexOf(p), 1); desenhar(); };
 
   const desenhar = () => {
     const todos = visiveis();
@@ -568,7 +604,18 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
     p.sit = p.id === 'plano' ? 'andamento' : 'feita'; p.titulo = p.sit === 'feita' ? p.titulo : 'Plano de postagens: o Liame está montando o rascunho'; p.porque = `${r} Respondido por você agora.`; delete p.ops; delete p.ate; p.obrig = false;
     desenhar(); avisar(r);
   };
+  const escolherDeFora = (p, o) => {
+    if (o[0] === 'Deixar como está') { tirar(p); return avisar('Certo. Fica como está.'); }
+    if (o[0] === 'Ver no Regem') return avisar('Abre Delivery › Gestão do catálogo.');
+    if (p.id === 'f-campanha') return abrirDialogo('O Mister respondeu', '<p>A aprovação é lá, com o seu acesso do RegemCast.</p><div class="acoes"><button class="btn" data-fechar>Fechar</button><button class="btn pri" data-fechar>Abrir o RegemCast</button></div>');
+    Object.assign(p, p.id === 'f-item'
+      ? { sit: 'feita', titulo: 'Religar no iFood?', porque: 'O iFood confirmou: Batata grande e X-Salada de volta no ar.' }
+      : { sit: 'feita', titulo: 'Pedir a manutenção?', porque: 'Pedido de manutenção aberto em Tarefas › Manutenção, em Pedidos.' });
+    delete p.ops; delete p.semResposta; desenhar();
+    avisar(p.id === 'f-item' ? 'Pedindo ao iFood agora…' : 'Pedindo agora…');
+  };
   const escolher = (p, o) => {
+    if (p.id.startsWith('f-')) return escolherDeFora(p, o);
     if (o[1] === 'pin') return pedirPin(p, o);
     if (o[1] === 'conversa') return conversar(o[0] === 'Ver a nota' || o[0] === 'Ver a escala' ? null : p);
     if (o[1] === 'nada') return agoraNao(p);
@@ -585,7 +632,7 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
     $('#pin1').focus();
   };
   const agoraNao = (p) => {
-    abrirDialogo('Quando eu volto a falar disto?', `<p class="sub">${p.titulo}. Responder até ${p.ate}.</p><div class="escolhas">
+    abrirDialogo('Quando eu volto a falar disto?', `<p class="sub">${p.titulo}.${p.ate ? ` Responder até ${p.ate}.` : ''}</p><div class="escolhas">
       <button class="btn" data-v="Volto amanhã de manhã.">Amanhã de manhã</button><button class="btn pri" data-v="Volto no último dia com folga.">No último dia com folga</button><button class="btn" data-v="Certo, não falo mais deste caso. Ele fica em Sem resposta.">Não falar mais deste caso</button></div><div class="acoes"><button class="btn" data-fechar>Voltar</button></div>`);
     $$('[data-v]').forEach((b) => b.addEventListener('click', () => { fecharDialogo(); avisar(b.dataset.v); }));
   };
@@ -595,7 +642,7 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
   };
   const detalhe = (p) => abrirGaveta('De onde veio', `<h3 style="margin-top:0">${p.titulo}</h3><h3>O que o Regem viu</h3><ul class="fatos">${p.fatos.map(([f, m]) => `<li>${f}<span class="meta">${m}</span></li>`).join('')}</ul>
     <h3>O que cada resposta faz</h3>${p.ops.filter((o) => o[2]).map((o) => `<div class="opcao"><b>${o[0]}</b><span class="sub peq">${o[2]}</span>${NIVEL[o[1]] ? `<span class="peq"><b>${o[1] === 'pin' ? 'Pede o PIN' : o[1] === 'toque' ? 'Um toque' : 'Continua na conversa'}</b></span>` : ''}</div>`).join('')}
-    <h3>Por que chegou até você</h3><p>${p.obrig ? 'É um aviso obrigatório: prazo da lei, no último dia seguro. Este o Mister não pode calar.' : 'Tem prazo, e só você ou o C&O pode responder. O Mister juntou com os outros assuntos da manhã, como você pediu em 09/12.'}</p>
+    <h3>Por que chegou até você</h3><p>${p.obrig ? 'É um aviso obrigatório: prazo da lei, no último dia seguro. Este o Mister não pode calar.' : p.id.startsWith('f-') ? 'Outro sistema da casa viu, o Regem conferiu que ainda é assim e escreveu o aviso. Para onde ele vai se escolhe em Avisos e relatórios.' : 'Tem prazo, e só você ou o C&O pode responder. O Mister juntou com os outros assuntos da manhã, como você pediu em 09/12.'}</p>
     <h3>O caminho</h3><ol class="trilha"><li>O Regem percebeu<br><span class="sub peq">hoje, 06h10</span></li><li>O Mister falou com você<br><span class="sub peq">hoje, 08h30, no WhatsApp</span></li><li class="falta">A sua resposta</li><li class="falta">Feito e conferido</li></ol>`, [['Fechar', '', () => fecharGaveta()]]);
 
   // ── conversa (a mesma do WhatsApp) ──
@@ -605,6 +652,11 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
       [['Mandar', 'pri', () => { fecharGaveta(); avisar('O Mister responde aqui e no WhatsApp.'); }], ['Fechar', '', () => fecharGaveta()]]);
   };
   $('#conversar').addEventListener('click', () => conversar(null));
+
+  $('#df-parar').addEventListener('click', () => {
+    abrirDialogo('Parar de receber os avisos', '<p>O aplicativo continua ligado e recebendo o que já recebe. Os avisos dele param de chegar ao Mister, e os que estavam esperando você saem da lista.</p><p>Para voltar, o aplicativo pede de novo e você confirma com a senha.</p><div class="acoes"><button class="btn" data-fechar>Cancelar</button><button class="btn perigo" id="df-sim">Parar de receber</button></div>');
+    $('#df-sim').addEventListener('click', () => { fecharDialogo(); avisar('O Mister parou de receber os avisos deste aplicativo.'); });
+  });
 
   // ── perfil ──
   const DISSE = [['Marketing', 'Perguntar do plano de postagens no domingo, depois das 21h.', 'desde 09/12'], ['Financeiro', 'Chamar na hora só quando passar de R$ 1.000,00.', 'desde 19/12'], ['Estoque', 'Validade: juntar tudo na segunda de manhã.', 'desde 04/01'], ['Jeito de falar', 'Mensagem curta, sem centavos no resumo.', 'desde 18/11']];
@@ -649,6 +701,8 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
     ['O que eu guardei esta semana', 'Uma vez por semana, sem precisar pedir.', [dia('segunda, 25/01'), d('Nesta semana deixei 6 coisas só na tela: 3 de estoque, 2 de marketing e 1 dos aplicativos. A maior: a 99 ficou 40 minutos fora na terça, com a loja fechada. Alguma fez falta?', '08:31'), bt('Nenhuma', 'Uma fez', 'Ver a lista')]],
     ['O que ele percebeu pede o seu "é isso"', 'Vai dentro da conversa que já está aberta, depois do assunto resolvido.', [d('Pedido montado. Uma coisa: você responde mais rápido quando a lista já vem pronta para o fornecedor. Faço sempre assim?', '10:02'), bt('É isso', 'Não é')]],
     ['O aviso obrigatório', 'A primeira linha é fixa. Fura o horário de ficar quieto só em quatro casos.', [dia('sábado, 23/01'), d('O computador do Regem na loja parou de responder, e há 3 pedidos esperando. Veja se ele está ligado e com internet.', '22:47'), bt('Ciente', 'Como resolver')]],
+    ['O item que saiu do ar no iFood', 'Quem viu foi o Orzuni. Quem confere, escreve e espera o toque é o Mister.', [dia('sexta, 22/01'), d('2 itens fora do ar no iFood · Centro\nBatata grande e X-Salada. No Regem, eles estão à venda. Veio do Orzuni, às 19h42.', '19:47'), bt('Religar os 2', 'Deixar como está'), m('Religar os 2', '19:48'), d('O iFood confirmou: Batata grande e X-Salada de volta no ar.', '19:48')]],
+    ['O totem que parou', 'Um toque abre o pedido de manutenção. Se ele volta sozinho antes, o aviso se encerra.', [d('Totem parado: "Totem 3" · Centro\nParou de dar sinal desde as 19h20. Veio do GoGeM, às 19h42.', '19:47'), bt('Pedir a manutenção', 'Deixar como está'), m('Pedir a manutenção', '19:50'), d('Pedido de manutenção aberto em Tarefas › Manutenção, em Pedidos.', '19:50')]],
     ['O gerente que não pode pede a quem pode', 'O pedido sobe com o motivo e o valor. Ninguém aprova por outro.', [d('Carla, mandar o pedido ao fornecedor não está no seu acesso. Peço a quem pode?', '09:05'), bt('Pedir', 'Deixar montado'), m('Pedir', '09:06'), d('O Carlos aprovou às 09h20, e o pedido saiu: 24 kg, R$ 912.', '09:21')]],
   ];
   $('#celulares').innerHTML = CONV.map(([t, s, b]) => `<article class="cel-bloco"><h3>${t}</h3><p>${s}</p><div class="cel"><div class="cel-topo"><span class="foto">M</span><div><b>Mister</b><span>online</span></div></div><div class="cel-corpo">${b.map((x) => (x[0] === 'dia' ? `<span class="dia">${x[1]}</span>` : x[0] === 'bt' ? `<div class="bt-wa">${x[1].map((r) => `<span${x[2] ? ' class="fora"' : ''}>${r}</span>`).join('')}</div>` : x[0] === 'pg' ? `<div class="pagina-pin">${x[1]}</div>` : `<div class="bolha ${x[0]}">${x[1].replace(/\n/g, '<br>')}<span class="hora">${x[2]}</span></div>`)).join('')}</div></div></article>`).join('');
@@ -668,7 +722,8 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
   $('#notas').innerHTML = `<section class="cartao"><h2>O que este protótipo mostra</h2><ul>
       <li><b>Para você:</b> o que espera resposta, o quadro das 17 áreas, o que o Mister faz pela loja e a conversa, numa página só. Botões de PIN, "agora não", "não me mande isso", "ver de onde veio" e "conversar" funcionam.</li>
       <li><b>O que ele aprendeu de mim:</b> o que você disse, o que ele percebeu (com "é isso" e "não é"), assunto por assunto, o que mudou e "apagar tudo".</li>
-      <li><b>No celular:</b> dez conversas. O texto é exemplo: quem escreve é a IA, do jeito de cada pessoa. Só a primeira linha do aviso obrigatório é fixa.</li></ul></section>
+      <li><b>Quem avisa o Mister</b> (01/01/2027): a permissão no clique, "Parar de receber os avisos" e as recusas contadas no console. Os quatro cartões estão em Para você, na situação "Visto por outro sistema".</li>
+      <li><b>No celular:</b> doze conversas. O texto é exemplo: quem escreve é a IA, do jeito de cada pessoa. Só a primeira linha do aviso obrigatório é fixa.</li></ul></section>
     <section class="cartao"><h2>Decisões para você</h2><p class="sub">A primeira opção é a recomendada.</p>${DEC.map(([t, o, w]) => `<div class="decisao"><h3>${t}</h3><ol type="A">${o.map((x, i) => `<li>${x}${i ? '' : '<span class="rec">recomendada</span>'}</li>`).join('')}</ol><p class="sub peq">${w}</p></div>`).join('')}</section>
     <section class="cartao"><h2>O que já estava decidido e o desenho segue</h2><ul>
       <li>Só o Mister fala com você (D-AG-13). A IA decide o que vira mensagem; o código só trava (D-AG-14).</li>
@@ -676,6 +731,15 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
       <li>Conhecer você leva cerca de 4 semanas, por assunto (D-AG-16). Você vê, corrige e apaga tudo (D-AG-17). O perfil do gerente, só ele vê (D-AG-42).</li>
       <li>"Resolvido" não vira mensagem: é linha do resumo (D-AG-41). O registro de decisões fica 180 dias (D-AG-43).</li>
       <li>PIN de aprovação separado do PIN do ponto (D-AG-63). Custo em reais e só o que a loja paga (D-AG-68).</li></ul></section>
+    <section class="cartao"><h2>O que os outros sistemas viram (01/01/2027)</h2><ul>
+      <li>O Orzuni, o GoGeM, o RegeMBoard e o RegemCast mandam só fatos: qual item, qual aparelho, desde quando. A frase é sempre do Regem, e o texto de fora nunca vira mensagem nem ordem.</li>
+      <li>São quatro assuntos, e nenhum outro: item fora do ar no iFood, totem parado, TV parada e campanha esperando aprovação. Cada sistema só fala do que é dele.</li>
+      <li>O Regem confere antes de avisar. O item que voltou, o que está pausado de propósito no Regem e o aparelho que já tem pedido de manutenção não viram aviso.</li>
+      <li>O que chega junto vai num aviso só, por loja e por assunto, e no máximo um por hora. A espera de 5 minutos deixa passar a queda rápida.</li>
+      <li>Nada que mexa com dinheiro, preço ou publicação sai por aqui. A campanha se aprova no RegemCast.</li>
+      <li>"Feito" só depois de o iFood confirmar. Sem resposta em 15 segundos, o Mister diz que o pedido está na fila, e conta se for recusado.</li>
+      <li>De fábrica, o item, o totem e a TV avisam o gerente da loja, e a campanha só o presidente. Para onde cada um vai se muda em Avisos e relatórios.</li>
+      <li>"Agora não" guarda o assunto só para quem tocou. "Deixar como está" encerra para todos.</li></ul></section>
     <section class="cartao"><h2>Quando cada parte chega</h2><div class="fases">
       <div class="fase"><h4>AG2 · passo 1</h4><p class="peq">"O que espera por você" com o que o Mister já percebe hoje, o horário de ficar quieto, os dois tetos e o cadeado dos obrigatórios. Sem IA nova.</p></div>
       <div class="fase"><h4>AG2 · passo 2</h4><p class="peq">"Só aqui", a lista da semana e "resolvido" como linha do resumo.</p></div>
@@ -683,7 +747,7 @@ details.obrigatorios ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px;fo
       <div class="fase"><h4>AG3</h4><p class="peq">O plano de postagens de ponta a ponta com o Liame.</p></div>
       <div class="fase"><h4>AG5 a AG10</h4><p class="peq">O quadro das 17 áreas e as outras fontes. Até lá, o quadro não aparece: nada de tela vazia.</p></div></div></section>
     <section class="cartao"><h2>De onde vem cada exemplo</h2><div class="tabela"><div><span>Exemplo</span><span>De onde vem</span><span>Fase</span></div>
-      ${[['Mussarela que acaba', 'Estoque e fichas técnicas do Regem', 'AG5'], ['Escala acima de 42 horas', 'Escala do Regem (a conta já está no ar)', 'AG5'], ['Plano de postagens', 'Liame', 'AG3'], ['Boleto com outra conta', 'Leitura do boleto por foto, que já existe, e a comparação com os anteriores', 'AG8'], ['Nota que ninguém reconheceu', 'SEFAZ', 'AG8']].map((l) => `<div>${l.map((c) => `<span>${c}</span>`).join('')}</div>`).join('')}</div></section>`;
+      ${[['Mussarela que acaba', 'Estoque e fichas técnicas do Regem', 'AG5'], ['Escala acima de 42 horas', 'Escala do Regem (a conta já está no ar)', 'AG5'], ['Plano de postagens', 'Liame', 'AG3'], ['Boleto com outra conta', 'Leitura do boleto por foto, que já existe, e a comparação com os anteriores', 'AG8'], ['Nota que ninguém reconheceu', 'SEFAZ', 'AG8'], ['Item fora do ar, totem e TV parados, campanha esperando', 'Orzuni, GoGeM, RegeMBoard e RegemCast', 'AG5']].map((l) => `<div>${l.map((c) => `<span>${c}</span>`).join('')}</div>`).join('')}</div></section>`;
 
   // ── gaveta, diálogo e teclado ──
   const pilha = [];

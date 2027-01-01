@@ -75,6 +75,7 @@ import { DEFINICOES_DAS_CONTAS, FERRAMENTAS_DAS_CONTAS, type FerramentaDasContas
 import { leitorLigado } from '../vencimentos/leitor/leitor.regras';
 import { DEFINICOES_DO_LEITOR, FERRAMENTA_DO_PAPEL, FERRAMENTAS_DO_LEITOR, REGRA_DO_LEITOR, type FerramentaDoLeitor } from './mister-leitor-ferramentas';
 import { comprasProntasLigada } from '../../common/compras-prontas';
+import { falarComoODono, LINHA_DO_DICIONARIO, nomesComPalavra } from '../../common/dicionario-do-dono';
 import {
   definicaoDaMensagem, definicaoDasCompras, FERRAMENTA_DA_MENSAGEM, FERRAMENTAS_DAS_COMPRAS, REGRA_DAS_COMPRAS, REGRA_DO_DESTILADO, type FerramentaDasCompras,
 } from './mister-compras-ferramentas';
@@ -258,6 +259,7 @@ COMO ESCREVER NO WHATSAPP (a mensagem tem de ser fácil de ler no celular)
 - Conversa (cumprimentar, agradecer, confirmar): texto corrido e curto, sem lista, com um emoji no fim quando combinar.
 - Problema (prejuízo, falta no caixa, cancelamento, pedido atrasado, algo com a equipe): texto simples, sem emoji.
 - REAGIR: quando a pessoa só agradece, aprova ou se despede e não há nada a responder, reaja à mensagem dela em vez de escrever mais — uma linha sozinha REACAO: 👍 (ou ❤️, 😊, 🙏, 👏) e, se quiser, uma frase curta antes. Nunca em problema e nunca duas vezes seguidas. A linha REACAO não aparece para a pessoa.
+- ${LINHA_DO_DICIONARIO}
 
 NÚMEROS, DATAS E PEDIDOS
 - Valores em reais no formato R$ 1.234,56. Horas no formato 20:15. Datas no formato 12/11.
@@ -2508,7 +2510,12 @@ export function lojaPedida(pedida: unknown, lojas: string[]): number | null {
 
 // ───────────────────────────── o que sai para o WhatsApp ─────────────────────────────
 
-export type NotaDaSaida = 'vazia' | 'segredo' | 'link_tirado' | 'cortada' | 'valor_sem_origem';
+/** `palavra:<nome>`: uma palavra que a loja não devia ler ficou na resposta (o dicionário do dono, D-AG-66). Só o nome, nunca a frase. */
+export type NotaDaPalavra = `palavra:${string}`;
+export type NotaDaSaida = 'vazia' | 'segredo' | 'link_tirado' | 'cortada' | 'valor_sem_origem' | NotaDaPalavra;
+export const ehNotaDaPalavra = (n: NotaDaSaida): n is NotaDaPalavra => n.startsWith('palavra:');
+/** Um texto com mais que isto de palavras da DMS já disse o que tinha de dizer: a contagem para aqui. */
+export const PALAVRAS_POR_TEXTO_MAX = 20;
 
 const SEGREDO = /(sk-ant-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[A-Za-z0-9._-]{20,}|EAA[A-Za-z0-9]{30,})/;
 /** O texto parece trazer um segredo (chave, token)? A MESMA régua do filtro de saída (a memória também usa). */
@@ -2648,7 +2655,9 @@ export function entradaDoGraficoPorHora(en: Record<string, unknown>): Record<str
  *  • a linha `REACAO: 👍` (versão 4, como no atendente) sai do texto e volta à parte; sobrando só ela, o texto vem vazio e
  *    a reação é a resposta (quem chama reage, ou manda o emoji);
  *  • valor em reais sem origem NÃO bloqueia, mas fica anotado na trilha. A origem é a de `origemDaResposta` (consultas, o bloco
- *    da conversa, as respostas anteriores conferidas e a fala) e a conta é a da avaliação (`valoresSemConta`, ERR-742).
+ *    da conversa, as respostas anteriores conferidas e a fala) e a conta é a da avaliação (`valoresSemConta`, ERR-742);
+ *  • a palavra de dentro sai na língua do dono (D-AG-66): as três que trocam palavra por palavra são trocadas, e as outras só
+ *    contadas na trilha. `falas` = o que a pessoa escreveu: a palavra que ela usou pode voltar.
  */
 /**
  * Rodada 7, MIS-E-11 (ERR-656): só os links (markdown e soltos) saem do texto — para o que o CÓDIGO montou com nomes de cadastro
@@ -2660,7 +2669,7 @@ export function semLinksNoTexto(texto: string): string {
   return t.replace(LINK_DO_MARKDOWN, '$1').replace(LINK, '').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,;:!?])/g, '$1');
 }
 
-export function filtrarSaida(texto: string, resultados: unknown[] = []): { texto: string; notas: NotaDaSaida[]; reacao?: Reacao } {
+export function filtrarSaida(texto: string, resultados: unknown[] = [], falas: readonly string[] = []): { texto: string; notas: NotaDaSaida[]; reacao?: Reacao } {
   const notas: NotaDaSaida[] = [];
   const separada = separarReacao(String(texto ?? '').replace(/\r/g, ''));
   const reacao = separada.reacao ?? undefined;
@@ -2681,6 +2690,8 @@ export function filtrarSaida(texto: string, resultados: unknown[] = []): { texto
     .replace(/[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+  const doDono = falarComoODono(t, { falas, nomes: nomesComPalavra(resultados) });
+  t = doDono.texto;
   if (t.length > TETOS.resposta) {
     const corte = t.lastIndexOf('\n', TETOS.resposta);
     t = `${t.slice(0, corte > TETOS.resposta / 2 ? corte : TETOS.resposta).trim()}…`;
@@ -2689,6 +2700,7 @@ export function filtrarSaida(texto: string, resultados: unknown[] = []): { texto
   // ERR-742: a MESMA régua da avaliação (`valoresSemConta`: a soma, a diferença, a média e o arredondado dos valores com origem
   // valem). Antes o filtro pedia o valor igual ao da consulta, e a soma de duas contas entrava como "valor sem origem".
   if (valoresSemConta(t, resultados).length) notas.push('valor_sem_origem');
+  notas.push(...doDono.palavras.slice(0, PALAVRAS_POR_TEXTO_MAX).map((p): NotaDaPalavra => `palavra:${p}`));
   return { texto: t || TEXTOS_DO_AGENTE.naoFechou, notas: t ? notas : ['vazia'], ...(reacao ? { reacao } : {}) };
 }
 

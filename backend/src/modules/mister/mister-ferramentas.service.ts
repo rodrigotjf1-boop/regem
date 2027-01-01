@@ -487,7 +487,7 @@ const SITUACAO_DO_PEDIDO: Record<string, string> = {
   cancelado: 'cancelado',
 };
 const PROBLEMA_DO_VIGIA: Record<string, string> = {
-  servidor_sem_sinal: 'servidor da loja sem sinal',
+  servidor_sem_sinal: 'computador do Regem na loja sem sinal',
   servico_parado: 'serviço do servidor parado',
   disco_baixo: 'pouco espaço em disco no servidor',
   backup_atrasado: 'cópia de segurança atrasada',
@@ -2520,7 +2520,7 @@ export class MisterFerramentasService {
     try {
       const est: any = await this.whatsappProvedor.estado(e.tenantId);
       if (est?.provedor === 'cloud') {
-        return { conexao: 'API oficial da Meta', ligado: !!est.cloud?.vinculado, ...(est.cloud?.vinculado ? {} : { observacao: 'O número da API oficial não está ligado.' }) };
+        return { conexao: 'número oficial, direto com a Meta', ligado: !!est.cloud?.vinculado, ...(est.cloud?.vinculado ? {} : { observacao: 'O número oficial não está ligado.' }) };
       }
       if (!est?.evolution?.vinculado) return { conexao: 'WhatsApp pelo QR', ligado: false, observacao: 'A loja ainda não ligou o WhatsApp.' };
       if (!this.whatsapp) return { conexao: 'WhatsApp pelo QR', ligado: true, conectadoAgora: null, observacao: 'Não consegui confirmar a conexão agora.' };
@@ -3762,7 +3762,7 @@ export class MisterFerramentasService {
           porque: atraso!.motivo === 'passou_do_preparo' ? `passou do tempo de preparo (${atraso!.limiteMin} min)` : `passou do vermelho do KDS (${atraso!.limiteMin} min)`,
         })),
       },
-      ...(fila?.nuvemComServidor ? { observacao: 'A fila da cozinha vem do servidor da loja e pode ter alguns segundos de atraso.' } : {}),
+      ...(fila?.nuvemComServidor ? { observacao: 'A fila da cozinha vem do computador do Regem na loja e pode ter alguns segundos de atraso.' } : {}),
     };
     return { ok: true, dados };
   }

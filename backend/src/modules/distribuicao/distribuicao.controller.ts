@@ -35,6 +35,7 @@ import { MisterQrService } from '../mister/mister-qr.service';
 import { MisterVinculoSegurancaService } from '../mister/mister-vinculo-seguranca.service';
 import { AvaliacaoDoAtendenteService } from '../atendente/avaliacao/avaliacao-do-atendente.service';
 import { VigiaCodigoService } from '../vigia-codigo/vigia-codigo.service';
+import { UsoDaIaNoConsoleService } from '../ia/uso-da-ia-no-console.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -63,6 +64,7 @@ export class DistribuicaoController {
     private readonly avaliacaoDoAtendente: AvaliacaoDoAtendenteService,
     private readonly vigiaCodigo: VigiaCodigoService,
     private readonly regrasPorCidade: VencimentoRegrasService,
+    private readonly usoDaIa: UsoDaIaNoConsoleService,
   ) {}
 
   // iFood pelo Orzuni (R2a; mig 370) — só Diretoria. A chave `orz_live_` da loja entra aqui UMA vez e é trocada
@@ -457,6 +459,15 @@ export class DistribuicaoController {
   @PerfilDist('diretoria')
   qualidadeDoMisterNoConsole(@Query('dias') dias?: string) {
     return this.qualidadeDoMister.resumo(dias);
+  }
+
+  // O uso da IA por empresa e período (D-AG-79): o recurso, o modelo, as chamadas, as falhas, os tokens e o custo em dólar, que a tela da loja não
+  // mostra. Só números. Diretoria e Técnico.
+  @Get('mister/uso-da-ia')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  usoDaIaNasEmpresas(@Query('de') de?: string, @Query('ate') ate?: string, @Query('empresa') empresa?: string) {
+    return this.usoDaIa.ler({ de, ate, empresa });
   }
 
   // M2a (mig 432): "Virou tarefa" / "Não se aplica" num padrão do "O que melhorar", e "Desfazer a decisão". Só a Diretoria;
@@ -859,6 +870,14 @@ export class DistribuicaoController {
   @PerfilDist('diretoria')
   tokensIntegracao(@Query('tenantId') tenantId: string) {
     return this.integracao.painelEmpresa(tenantId);
+  }
+
+  // O que a porta das sugestões ao Mister recusou (mig 671) — só Diretoria, só contagens: sem empresa, sem loja e sem o que veio.
+  @Get('integracoes/sugestoes-recusadas')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  sugestoesRecusadas() {
+    return this.integracao.sugestoesRecusadas();
   }
 
   @Post('integracoes/tokens')

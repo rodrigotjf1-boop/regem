@@ -247,7 +247,7 @@ export interface RegraDoAviso {
 
 export interface TipoDoAviso {
   tipo: TipoDeAviso;
-  grupo: 'Na loja' | 'Servidor da loja' | 'Fiscal' | 'O próprio Mister' | 'Documentos e dinheiro' | 'Pessoas e ponto' | 'Salão e treinos' | 'Marketing (Liame)';
+  grupo: 'Na loja' | 'Computador do Regem na loja' | 'Fiscal' | 'O próprio Mister' | 'Documentos e dinheiro' | 'Pessoas e ponto' | 'Salão e treinos' | 'Marketing (Liame)';
   titulo: string;
   descricao: string;
   /** O padrão aprovado em 14/11/2026. */
@@ -303,15 +303,15 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
   },
   {
     tipo: 'servidor_sem_sinal',
-    grupo: 'Servidor da loja',
-    titulo: 'Servidor da loja sem sinal',
+    grupo: 'Computador do Regem na loja',
+    titulo: 'Computador do Regem na loja sem sinal',
     descricao: 'Só quando há pedido esperando: fora do horário, o computador desligado não incomoda ninguém.',
     padrao: regra(['gerente', 'dms']),
     jaFunciona: true,
   },
   {
     tipo: 'servidor_tecnico',
-    grupo: 'Servidor da loja',
+    grupo: 'Computador do Regem na loja',
     titulo: 'Serviço parado, disco cheio ou cópia de segurança atrasada',
     descricao: 'Problemas técnicos do servidor: o suporte da DMS resolve. O gestor só fica sabendo se passar do tempo escolhido.',
     padrao: regra(['dms'], { escalaMin: 120, escalaPara: ['gerente'] }),
@@ -805,7 +805,7 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Na loja',
     titulo: 'Venda bem abaixo do normal',
     descricao:
-      'A cada meia hora, das 8:00 à meia-noite, compara quantas vendas a loja fez hoje com o mesmo dia da semana, até a mesma hora, nas últimas 6 semanas. Avisa uma vez no dia, quando está na metade ou menos. Não compara em feriado nacional, em dia especial da loja nem com o servidor da loja sem sinal. Diz quantas vendas, nunca o valor em reais. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+      'A cada meia hora, das 8:00 à meia-noite, compara quantas vendas a loja fez hoje com o mesmo dia da semana, até a mesma hora, nas últimas 6 semanas. Avisa uma vez no dia, quando está na metade ou menos. Não compara em feriado nacional, em dia especial da loja nem com o computador do Regem na loja sem sinal. Diz quantas vendas, nunca o valor em reais. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
     padrao: regra(['presidente'], { ligado: false }),
     jaFunciona: true,
   },

@@ -10,7 +10,7 @@ import { Franquia, diaDaVolta, franquiaAcabou, nomeDoMes, useSituacaoDoGraph } f
 // loja, o Graph não liberado para a empresa), o quadro não aparece — o resto da tela segue.
 // Diferença do protótipo, de propósito: o protótipo separava o uso por recurso (atendente, Mister fotos, Mister áudios);
 // o Graph conta o total da empresa, e é o total que aparece. A reserva da foto (a IA da empresa) aparece no quadro do uso
-// da IA, como "Mister · fotos (reserva do DMS Graph)".
+// da IA, em "Fotos lidas".
 
 const CAMINHO_DO_CARTAO = '/delivery/configuracoes?aba=integracoes';
 

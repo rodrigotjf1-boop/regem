@@ -23,6 +23,37 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O que os outros sistemas viram chega ao Mister (o que faltava da AG5, lado do Regem; 01/01/2027; mig 671, só nuvem) — depois do `.exe` 1.30.27;
+  SÓ DA NUVEM, e desligado de fábrica: vale com `SUGESTOES_DE_FORA=1` no serviço da nuvem.** Sem a chave, a porta responde 404, a permissão não aparece no clique
+  e nenhum aviso novo aparece em Avisos e relatórios. No servidor da loja nada muda: o único
+  arquivo de lá tocado é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as duas tabelas novas (V21), que vai no próximo `.exe`, sem pressa. A migration
+  vai antes do merge.
+  **Quatro assuntos, e nenhum outro:** o Orzuni conta do item fora do ar no iFood; o GoGeM, do totem parado; o RegeMBoard, da TV parada; o RegemCast, da campanha
+  que espera aprovação. Eles mandam só fatos: a frase é do Regem, que confere se ainda é assim antes de avisar. O que chega junto vai num aviso só.
+  **Na tela e no WhatsApp:** o cartão em Mister › Para você diz de que sistema veio e a que horas ("Veio do Orzuni, às 19h42"), com "Religar no iFood", "Pedir a
+  manutenção" ou "Abrir o RegemCast", "Deixar como está" e "Agora não". "O que os outros sistemas avisaram?" também se pergunta na conversa. Religar só vira
+  "feito" depois que o iFood confirma. De fábrica, o item, o totem e a TV vão ao gerente da loja, e a campanha só ao presidente; muda em Avisos e relatórios.
+  **A permissão:** opcional e desmarcada na hora de ligar. Em Configurações › Aplicativos conectados › Detalhes, "Parar de receber os avisos" tira só ela, e o
+  aplicativo continua ligado. No console da DMS, aba Integrações (Diretoria), as recusas dos últimos 30 dias, só contadas.
+  **Nada que mexa com dinheiro, preço ou publicação sai por aqui.** Sem variável obrigatória além da chave, sem APK e sem modelo novo na Meta. Nada foi chamado de
+  verdade: WhatsApp, IA, iFood e os quatro sistemas foram simulados. Para começar a valer: o Hub cadastra a permissão `mister.propostas.enviar` nos quatro
+  aplicativos, cada produto passa a mandar (contrato entregue à parte) e cada loja liga de novo pelo clique. Depois do deploy: a rodada da avaliação do Mister no
+  Console (10 perguntas novas, c610 a c619) e o roteiro de tela `sugestoes-de-fora`.
+
+- **O Mister na língua de quem tem loja, e "IA e uso" em reais (01/01/2027; D-AG-66 e D-AG-79; mig 672, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do
+  merge, sem chave para ligar, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja nada disto existe: nem a tabela, nem as rotas. O único arquivo de lá que
+  mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com a tabela nova (V21): vai junto no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 672 na nuvem. A conferência dela devolve 4 linhas, todas com `ok = true`.
+  **O dicionário do dono:** os avisos, as ações e as telas do Mister dizem "computador do Regem na loja", "valor médio do pedido" e "gasto com insumos" no lugar das palavras de
+  sistema, e uma varredura (`common/dicionario-do-dono.spec.ts`) reprova a palavra que voltar e diz onde. No que a IA escreve, essas três são trocadas na saída; as outras são
+  contadas, e o Console › Mister › Qualidade mostra "Palavras que a loja não devia ler" (a palavra e quantas vezes, nunca o texto). A palavra que a própria pessoa usou pode voltar.
+  **Mister › IA e uso:** o que foi feito ("Perguntas respondidas", "Fotos lidas", "Avisos escritos"), quantas vezes e quanto custou, em reais, com o mês até hoje ao lado do mesmo
+  período do mês passado. O dólar é o de venda do Banco Central, lido uma vez por dia na nuvem; sem o de hoje vale o último, com a data, e sem nenhum os valores aparecem em dólar.
+  Nos primeiros minutos depois do deploy pode aparecer em dólar: a primeira leitura é no primeiro minuto 40 depois do deploy. O "Para você" mostra o gasto do mês na mesma moeda.
+  **Console › Mister › Uso da IA:** o que saiu da tela da loja — recurso, modelo, chamadas, falhas, tokens e o custo em dólar, por empresa e período —, para a Diretoria e o
+  Técnico. O Técnico passa a ver a aba Mister, só com esse bloco.
+  **Depois do deploy:** rodar a avaliação do Mister no Console (6 perguntas novas, c600 a c605). Sem variável nova, sem APK, sem modelo novo na Meta e sem custo fixo.
+
 - **As câmeras pelo Mister, e o recorte que não se perde (fase OL4, a parte das câmeras; AG13; 01/01/2027; mig 670, só nuvem) — depois do `.exe` 1.30.27;
   SÓ DA NUVEM: vale com o deploy do merge, pela mesma chave de antes, `CAIXA_CONFERIDO=1` no serviço da nuvem.** Sem a chave, nada disto aparece: nem o aviso,
   nem a ação, nem o ajuste. No servidor da loja nada muda, e nada de `backend/edge` mudou. A migration vai antes do merge.
