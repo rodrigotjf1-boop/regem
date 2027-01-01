@@ -1,0 +1,49 @@
+import { sql } from 'drizzle-orm';
+import { entregadorDeForaLigado } from '../../common/entregador-de-fora';
+import type { DrizzleDB } from '../../db/drizzle.module';
+import { codigoNaPorta } from './corpo-do-ifood';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** O que o cliente precisa saber de quem leva o pedido dele, quando é um de fora. */
+export type DeForaNoPedido = {
+  servico: string;
+  /** Só o primeiro nome. */
+  nome: string | null;
+  /** A hora que o serviço previu; nulo quando ela já passou ou está em cima: o Regem não promete uma hora que não vai valer. */
+  chegaEm: Date | null;
+  /** A página do serviço, com o entregador no mapa. */
+  rastreioUrl: string | null;
+  /** Os 4 últimos números do telefone: é o que o entregador do iFood pede na porta. */
+  codigo: string | null;
+};
+
+const MENOS_QUE_ISTO_NAO_PROMETE_MS = 3 * 60_000;
+
+/**
+ * QUEM LEVA ESTE PEDIDO É UM DE FORA? Para o aviso de "saiu" e para a página do pedido (EF-11). Nulo quando não é, com a peça desligada (sem
+ * ler o banco), antes de a migration entrar e em qualquer falha: aí o aviso e a página são os de sempre. O pedido que alguém da casa levou
+ * depois é dele.
+ */
+export async function corridaDoPedido(db: Pick<DrizzleDB, 'execute'>, tenantId: string, pedidoId: string, agora = new Date()): Promise<DeForaNoPedido | null> {
+  if (!entregadorDeForaLigado()) return null;
+  try {
+    const r: any = await db.execute(sql`
+      select c.servico, c.entregador_nome, c.prev_chega_em, cp.rastreio_url, p.cliente_telefone
+        from entrega_fora_corrida_pedido cp
+        join entrega_fora_corrida c on c.id = cp.corrida_id and c.tenant_id = cp.tenant_id
+        join pedido_externo p on p.id = cp.pedido_id and p.tenant_id = cp.tenant_id
+       where cp.tenant_id = ${tenantId}::uuid and cp.pedido_id = ${pedidoId}::uuid and p.entregador_id is null
+         and c.pegou_em is not null and c.voltou_em is null and c.cancelou_em is null
+       order by c.pediu_em desc, c.id limit 1`);
+    const l = (r?.rows ?? r ?? [])[0];
+    if (!l) return null;
+    const chega = new Date(l.prev_chega_em);
+    return {
+      servico: l.servico === 'ifood' ? 'iFood' : 'Lalamove', nome: l.entregador_nome ?? null, rastreioUrl: l.rastreio_url ?? null, codigo: codigoNaPorta(l.cliente_telefone),
+      chegaEm: chega.getTime() - agora.getTime() > MENOS_QUE_ISTO_NAO_PROMETE_MS ? chega : null,
+    };
+  } catch {
+    return null;
+  }
+}

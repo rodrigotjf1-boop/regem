@@ -31,5 +31,7 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     NfseDoPrestadorService,
     KmDasSaidasService,
   ],
+  // O ponto do pedido no mapa e o pagamento de cada entregador, para quem compara o da casa com o de fora (`modules/entregador-de-fora`).
+  exports: [EntregadorService],
 })
 export class EntregadorModule {}

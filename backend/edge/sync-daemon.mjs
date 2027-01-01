@@ -4804,6 +4804,17 @@ const SO_NUVEM = new Set([
   'preparo_dia',
   'preparo_previsao',
   'preparo_loja',
+  // O entregador de fora (mig 656, @cloud-only): os ajustes, cada serviço em cada loja, os preços, o que a loja disse de um pedido pronto, as
+  // corridas com os pedidos e os avisos do serviço, e o teto do PIN. Só a nuvem fala com o serviço de entrega; o pedido que sai e o que é
+  // entregue descem pelo `pedido_externo`, como sempre.
+  'entrega_fora_ajuste',
+  'entrega_fora_servico',
+  'entrega_fora_preco',
+  'entrega_fora_recado',
+  'entrega_fora_corrida',
+  'entrega_fora_corrida_pedido',
+  'entrega_fora_evento',
+  'entrega_fora_pin',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

@@ -5,6 +5,7 @@ import * as http from 'node:http';
 import * as net from 'node:net';
 import { Client, Pool } from 'pg';
 import { hojeISO } from '../common/data';
+import { semearVolume } from './laboratorio-rls-volume.teste-spec';
 import { PAPEL_DA_BARREIRA } from './pool-com-empresa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -27,12 +28,19 @@ import { PAPEL_DA_BARREIRA } from './pool-com-empresa';
 //     MAIS linhas, a consulta lia fora da empresa (ou uma linha sem empresa, ou uma filha de outra empresa);
 //  6. anota as recusas do banco (42501 e as outras), a consulta fora do contexto (`SemEmpresaNoBanco`), a chamada à
 //     rede de fora e as idas ao banco de cada pedido nos dois caminhos.
+// Com `LAB_RLS_VOLUME` (a E4, antes das lojas), a empresa A ganha o volume de uma loja de verdade — clientes, vendas, pedidos e mensagens
+// inventados, `laboratorio-rls-volume.teste-spec.ts` —, e cada leitura do caminho é explicada pelo banco nos dois lados: quantos blocos ela toca sem e
+// com a separação. É a conta que não depende do relógio; a que toca muito mais com a separação perdeu o índice.
 // Grava o relatório em LAB_RLS_SAIDA (JSON). Não reprova por achado: o relatório é o resultado.
 
 const URL_LAB = process.env.LAB_RLS_URL;
 const SAIDA = process.env.LAB_RLS_SAIDA;
+/** O volume da empresa A: 1 = o de uma loja piloto (20 mil vendas em 5 meses); 0, o padrão = as poucas linhas do assistente. */
+const VOLUME = Number(process.env.LAB_RLS_VOLUME ?? 0) || 0;
 /** As idas simuladas da medida do tempo, em ms (`LAB_RLS_ATRASOS`; vazio = sem a medida, só as respostas e as recusas). */
 const ATRASOS = (process.env.LAB_RLS_ATRASOS ?? '0,2,5').split(',').map((x) => x.trim()).filter(Boolean).map(Number);
+/** Quantas vezes cada rota é chamada de cada jeito na medida do tempo (`LAB_RLS_VEZES`, ímpar: vale a mediana). */
+const VEZES = Math.max(1, Number(process.env.LAB_RLS_VEZES ?? 3) || 3);
 /** A conexão física do caminho com a empresa: o login é o mesmo dos dois caminhos, então a marca vai na conexão. */
 const DO_CAMINHO = Symbol('lab.conexaoDoCaminho');
 const descrever = URL_LAB && SAIDA ? describe : describe.skip;
@@ -43,6 +51,7 @@ jest.setTimeout(45 * 60_000);
 type Modo = 'sem' | 'com';
 type Contagem = { direto: number; diretoTransacao: number; rls: number; rlsTransacao: number };
 const idasDe = (c: Contagem) => c.direto + c.diretoTransacao + c.rls + c.rlsTransacao;
+const soma = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
 const quantil = (xs: number[], q: number) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : 0;
@@ -92,7 +101,9 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
   const erros = new Map<string, { codigo: string; mensagem: string; texto: string; rotas: Set<string>; vezes: number }>();
   const semEmpresa = new Map<string, { onde: string; rotas: Set<string>; vezes: number }>();
   const redeBloqueada = new Map<string, Set<string>>();
-  const puladas = { trava: 0, cteQueGrava: 0, funcaoComEfeito: 0, falhaNaComparacao: 0 };
+  const puladas = { trava: 0, cteQueGrava: 0, funcaoComEfeito: 0, falhaNaComparacao: 0, falhaNoPlano: 0 };
+  type Plano = { blocos: number; ms: number };
+  const planos = new Map<string, { tabelas: string[]; texto: string; rotas: Set<string>; sem: Plano; com: Plano }>();
   const restaurar: (() => void)[] = [];
 
   // A rota sai do contexto assíncrono do pedido. Limite da medida (ERR-1820): o pg-pool atende a consulta que esperou
@@ -191,6 +202,32 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
       } catch {
         puladas.falhaNaComparacao++;
       }
+      if (VOLUME) await compararPlano(rota, t, valores);
+    }
+  }
+
+  /** Quantos blocos a mesma leitura toca sem e com a separação (uma vez por texto e por rota: os valores mudam pouco dentro dela). */
+  async function compararPlano(rota: string, texto: string, valores: any) {
+    const chave = `${rota}|${texto}`;
+    if (planos.has(chave)) return;
+    const explicar = async (comPapel: boolean): Promise<Plano> => {
+      const c = await comparacao.connect();
+      try {
+        await c.query('begin read only');
+        await c.query('set local max_parallel_workers_per_gather = 0');
+        if (comPapel) await c.query(`select set_config('app.tenant', $1, true), set_config('role', $2, true)`, [empresas.A.id, PAPEL_DA_BARREIRA]);
+        const { rows } = await c.query({ text: `explain (analyze, buffers, timing off, format json) ${texto}`, values: valores } as any);
+        const x = rows[0]['QUERY PLAN'][0];
+        return { blocos: x.Plan['Shared Hit Blocks'] + x.Plan['Shared Read Blocks'], ms: Math.round((x['Execution Time'] + x['Planning Time']) * 10) / 10 };
+      } finally {
+        await c.query('rollback').catch(() => undefined);
+        c.release();
+      }
+    };
+    try {
+      planos.set(chave, { tabelas: tabelasDa(texto), texto: corta(texto, 900), rotas: new Set([rota]), sem: await explicar(false), com: await explicar(true) });
+    } catch {
+      puladas.falhaNoPlano++;
     }
   }
 
@@ -495,6 +532,9 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
     const assistenteB = await aplicarAssistente('B');
     const gravacoesA = await fluxosDeGravacao('A', 'com');
     const gravacoesB = await fluxosDeGravacao('B', 'sem');
+    medir = false;
+    const volume = VOLUME ? await semearVolume(superPool, empresas.A.id, empresas.A.unidade, VOLUME) : null;
+    medir = true;
 
     const express = app.getHttpAdapter().getInstance();
     const pilha: any[] = express._router?.stack ?? express.router?.stack ?? [];
@@ -547,8 +587,9 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
     const comResposta = porRota.filter((p) => p.status.sem === 200 && p.status.com === 200);
     const extras = comResposta.map((p) => p.idas.com - p.idas.sem).sort((a, b) => a - b);
 
-    // A medida do tempo, sem a comparação: cada rota que respondeu 200 nos dois caminhos, três vezes em cada um
-    // (alternando quem vai primeiro), com a ida ao banco simulada em 0, 2 e 5 ms. Vale a mediana de cada rota.
+    // A medida do tempo, sem a comparação: cada rota que respondeu 200 nos dois caminhos, `VEZES` em cada um
+    // (alternando quem vai primeiro), com a ida ao banco simulada em 0, 2 e 5 ms. Vale a mediana de cada rota. O p95 é o tempo de
+    // UMA rota, e o relógio do Windows anda de ~15 ms: a soma de todas é o que diz se o caminho novo pesa.
     compararLigado = false;
     const tempo: Record<string, unknown> = {};
     for (const atraso of ATRASOS) {
@@ -558,7 +599,7 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
       for (const p of comResposta) {
         const caminho = String(p.rota).slice(4);
         const vezes: Record<Modo, number[]> = { sem: [], com: [] };
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < VEZES; i++) {
           for (const m of (i % 2 ? ['com', 'sem'] : ['sem', 'com']) as Modo[]) {
             modo(m);
             sessaoNova('A');
@@ -579,13 +620,28 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
         semBarreiraMs: { p50: Math.round(quantil(porModo.sem, 0.5) * 10) / 10, p95: Math.round(p95Sem * 10) / 10 },
         comBarreiraMs: { p50: Math.round(quantil(porModo.com, 0.5) * 10) / 10, p95: Math.round(p95Com * 10) / 10 },
         pioraNoP95: p95Sem > 0 ? `${Math.round((p95Com / p95Sem - 1) * 1000) / 10}%` : null,
+        somaMs: { sem: Math.round(soma(porModo.sem)), com: Math.round(soma(porModo.com)) },
+        pioraNaSoma: `${Math.round((soma(porModo.com) / soma(porModo.sem) - 1) * 1000) / 10}%`,
+        vezes: VEZES,
         razaoPorRota: { p50: Math.round(quantil(razoes, 0.5) * 100) / 100, p95: Math.round(quantil(razoes, 0.95) * 100) / 100 },
       };
     }
     atrasoMs = 0;
 
+    const medidos = [...planos.values()].map((p) => ({ ...p, rotas: [...p.rotas], aMais: p.com.blocos - p.sem.blocos }));
     const relatorio = {
       geradoEm: new Date().toISOString(),
+      volume,
+      // A leitura que toca mais de 30% e mais de 50 blocos (400 KB) além do que tocava: perdeu um índice, ou mudou de plano.
+      planos: VOLUME
+        ? {
+            comparados: medidos.length,
+            blocos: { sem: medidos.reduce((t, p) => t + p.sem.blocos, 0), com: medidos.reduce((t, p) => t + p.com.blocos, 0) },
+            ms: { sem: Math.round(medidos.reduce((t, p) => t + p.sem.ms, 0)), com: Math.round(medidos.reduce((t, p) => t + p.com.ms, 0)) },
+            piores: medidos.filter((p) => p.aMais > 50 && p.com.blocos > p.sem.blocos * 1.3).sort((a, b) => b.aMais - a.aMais).slice(0, 80),
+            maisLentas: [...medidos].sort((a, b) => b.com.ms - a.com.ms).slice(0, 25),
+          }
+        : undefined,
       duracaoSegundos: Math.round((Date.now() - inicio) / 1000),
       papel: PAPEL_DA_BARREIRA,
       regrasPostasAgora: postasAgora,

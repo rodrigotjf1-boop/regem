@@ -113,6 +113,7 @@ const CLIENTE: LinhaDoMapa[] = [
   // O texto do erro de uma gravação pode trazer os valores dela: o telefone, no estorno do benefício.
   semNome('pedidos', 'beneficio_estorno_pendente', { pedido: 'pedido_id' }, { ultimo_erro: 'null' }, 'O benefício que ainda falta devolver.'),
   semNome('pedidos', 'estoque_baixa_pendente', { pedido: 'pedido_id', comanda: 'comanda_id' }, { ultimo_erro: 'null' }, 'A baixa do estoque que ainda falta.'),
+  semNome('pedidos', 'entrega_fora_corrida_pedido', { pedido: 'pedido_id' }, { rastreio_url: 'null' }, 'Que um entregador de fora levou o pedido, sem a página dele no mapa.'),
   semNome('pedidos', 'entregador_chegada', { pedido: 'pedido_id' }, { lat: 'null', lng: 'null' }, 'Que o entregador chegou, sem o lugar.'),
   semNome('pedidos', 'pedido_chegada', { pedido: 'id' }, { obs: 'null', onde: 'null', updated_at: 'now()' }, 'A hora em que a pessoa chegou para retirar.'),
   semNome('pedidos', 'retirada_espera', { pedido: 'id' }, { respondeu: 'null', respondeu_em: 'null', updated_at: 'now()' }, 'O aviso do pedido pronto, sem a resposta da pessoa.'),
@@ -275,7 +276,10 @@ const EQUIPE: LinhaDoMapa[] = [
   ...fica('equipe', 'O pagamento das entregas e os papéis do veículo de quem entrega.',
     'entregador_cadastro', 'entregador_documento', 'entregador_nfse', 'entregador_substituto', 'entregador_fechamento', 'entregador_perfil_pagamento', 'entregador_km',
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
+  ...fica('equipe', 'Cada corrida de um entregador de fora, com quem chamou e quem cancelou: é o que prova o que foi gasto. Do entregador do parceiro, só o primeiro nome e o veículo.',
+    'entrega_fora_corrida'),
   ...fica('equipe', USO,
+    'entrega_fora_ajuste', 'entrega_fora_servico', 'entrega_fora_recado', 'entrega_fora_pin',
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
     'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'fiscalizacao_pin', 'governo_pin', 'governo_tarefa', 'prazo_pessoa_pin', 'pacote_pin', 'lucro_pin', 'alimentos_pin', 'sst_pin', 'avaliacao_pin', 'avaliacao_google_pedido', 'aplicativo_pin', 'bebida_internet', 'campanha_pin', 'contrato_loja_pin',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
@@ -344,7 +348,7 @@ export const MAPA: readonly LinhaDoMapa[] = [...CLIENTE, ...CANDIDATO, ...EQUIPE
  */
 export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'o andamento do pedido ou da venda, só com código, hora e valor': [
-    'pedido_envio', 'pedido_aviso_vez', 'pedido_aviso_99', 'pedido_aviso_atraso', 'pedido_prazo', 'pedido_repetido_ok', 'pedido_externo_pagamento', 'comanda_pagamento',
+    'entrega_fora_preco', 'entrega_fora_evento', 'pedido_envio', 'pedido_aviso_vez', 'pedido_aviso_99', 'pedido_aviso_atraso', 'pedido_prazo', 'pedido_repetido_ok', 'pedido_externo_pagamento', 'comanda_pagamento',
     'impressao_edge_feito', 'lancamento_caixa', 'dados_pedido_evento', 'dados_codigo',
   ],
   'o que a equipe fez no caso do cliente e com o prato, só com o código do passo e a hora': ['alimentos_caso_passo', 'alimentos_fora_de_venda', 'avaliacao_problema'],

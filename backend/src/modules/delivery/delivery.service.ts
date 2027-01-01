@@ -125,6 +125,8 @@ import { disponivelNaTela, msgPrestadorLePeloApp } from './oferta-ao-prestador';
 import { encerrarAEsperaDaVez, esperarAVez, estaNaVez } from './vez-do-cliente';
 import { entregadorUsaOAppNoTurno } from '../../common/app-do-entregador';
 import { telefoneE164 } from '../../common/telefone-e164';
+// O pedido que um entregador de fora leva (mig 656): desligado, responde nulo sem ler nada.
+import { corridaDoPedido } from '../entregador-de-fora/corrida-do-pedido.leitura';
 import { semCelularDa99, sqlSemCelularDa99 } from '../../common/telefone-da-99';
 import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-entregador';
 
@@ -6154,6 +6156,8 @@ export class DeliveryService {
   static codigoParaLembrar(ped: any): string | null {
     if (DeliveryService.grupoCanal(String(ped?.canal ?? '')) !== 'regem') return null;
     if (ped?.tipo === 'retirada') return null;
+    // O entregador de fora não conhece este código: ele pede o do serviço dele.
+    if (ped?.deFora) return null;
     const codigo = String(ped?.codigoEntrega ?? '').trim();
     if (!codigo) return null;
     if (['entregue', 'concluido', 'cancelado'].includes(String(ped?.status ?? ''))) return null;
@@ -6315,8 +6319,11 @@ export class DeliveryService {
     // outros e ainda não é o próximo recebe o "saiu" sem a previsão e sem prometer o entregador no mapa — e fica esperando o
     // aviso "o entregador está indo até você" (`avisarQueEstaIndo`). Nunca se diz quantas entregas há antes. Esse segundo aviso é o
     // entregador quem dispara, no app: com quem não usa o app, o "saiu" não o promete (ERR-1950).
-    const aguardaAVez = eventoStatus === 'saiu_entrega' && evento === 'status' && (await this.esperaAVez(tenantId, ped, opcoes.aguardaAVez));
-    if (aguardaAVez) ped = { ...ped, aguardaAVez: true, avisaNaVez: await entregadorUsaOAppNoTurno(this.db, tenantId, ped.entregadorId ?? ped.entregador_id) };
+    // O ENTREGADOR DE FORA (mig 656): quem leva é o do serviço, com a hora que ele previu, e só com este pedido.
+    const deFora = eventoStatus === 'saiu_entrega' && !ehServidorLocal() ? await corridaDoPedido(this.db, tenantId, String(ped.id)) : null;
+    const aguardaAVez = !deFora && eventoStatus === 'saiu_entrega' && evento === 'status' && (await this.esperaAVez(tenantId, ped, opcoes.aguardaAVez));
+    if (deFora) ped = { ...ped, deFora, previsaoChegada: deFora.chegaEm ? DeliveryService.horaPorVolta(deFora.chegaEm) : null };
+    else if (aguardaAVez) ped = { ...ped, aguardaAVez: true, avisaNaVez: await entregadorUsaOAppNoTurno(this.db, tenantId, ped.entregadorId ?? ped.entregador_id) };
     // O "saiu para entrega" diz quando chega (Onda 0, 01/11/2026): a mesma conta do rastreio, na hora do aviso.
     else if (eventoStatus === 'saiu_entrega') ped = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
     // "Cheguei" (mig 354): com o ajuste ligado, o aviso de pronto da retirada ensina o cliente a avisar que chegou.
@@ -6539,6 +6546,11 @@ export class DeliveryService {
         else if (evento === 'chegando_portaria')
           await this.whatsappOficial.enviarOpcoes(tenantId, para, texto, botoesDaPortaria(pedidoJaPago(ped)));
         else if (evento === 'retirada_esperando') await this.whatsappOficial.enviarOpcoes(tenantId, para, texto, BOTOES_DO_AVISO);
+        else if (evento === 'oferta_pix')
+          await this.whatsappOficial.enviarOpcoes(tenantId, para, texto, [
+            { id: 'pagar_no_pix', titulo: 'Pagar no Pix' },
+            { id: 'prefiro_esperar', titulo: 'Prefiro esperar' },
+          ]);
         // "Cheguei" (mig 354): o aviso de pronto da retirada vai com o botão — o toque volta como "Cheguei".
         else if (evento === 'pronto_retirada' && opcoes.cheguei)
           await this.whatsappOficial.enviarOpcoes(tenantId, para, `${texto}\nQuando chegar, toque em Cheguei.`, [
@@ -6665,6 +6677,39 @@ export class DeliveryService {
     } catch (e: any) {
       this.logger.warn(`[aviso-atraso] pedido ${pedidoId}: não avisado — ${e?.message ?? e}`);
       return { saiu: false, motivo: 'não deu para avisar pelo WhatsApp oficial agora' };
+    }
+  }
+
+  /**
+   * OS DOIS AVISOS DE QUEM LEVA (mig 656 — quem chama é o módulo do entregador de fora, no toque da pessoa): a HORA NOVA, quando a loja
+   * resolve esperar o entregador dela, e a OFERTA DO PIX ao cliente que ia pagar na porta. Pela via da loja e no cardápio online. Fora da
+   * janela de 24 h, a hora nova vai pelo modelo do atraso, e a oferta não sai (não há modelo para ela): a tela diz. A oferta é uma por
+   * pedido. Só nuvem. Nunca rejeita.
+   */
+  async avisarDeQuemLeva(
+    tenantId: string,
+    pedidoId: string,
+    o: { aviso: 'hora_nova'; chega: Date } | { aviso: 'oferta_pix' },
+  ): Promise<{ saiu: boolean; jaFoi?: boolean; motivo?: string }> {
+    try {
+      if (ehServidorLocal()) return { saiu: false, motivo: 'o aviso ao cliente só sai pela nuvem' };
+      const [ped] = await this.db
+        .select()
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
+      if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
+      if (DeliveryService.grupoCanal(String(ped.canal ?? '')) !== 'regem') return { saiu: false, motivo: 'pedido de outro canal: o cliente acompanha pelo app do canal' };
+      if (o.aviso === 'oferta_pix') {
+        if ((await destinosJaAvisados(this.db, tenantId, pedidoId, 'oferta_pix')).has('cliente_whatsapp')) return { saiu: false, jaFoi: true, motivo: 'a oferta já foi mandada' };
+        return await this.enviarPeloWhatsappDaLoja(tenantId, ped, 'oferta_pix', null);
+      }
+      const r = await this.enviarPeloWhatsappDaLoja(tenantId, { ...ped, previsaoChegada: DeliveryService.horaPorVolta(o.chega) }, 'hora_nova', null, 'atrasado');
+      // O cliente já sabe da demora: o aviso automático de atraso (mig 347) não repete.
+      if (r.saiu) await this.db.execute(sql`insert into pedido_aviso_atraso (pedido_id, tenant_id) values (${pedidoId}::uuid, ${tenantId}::uuid) on conflict do nothing`);
+      return r;
+    } catch (e: any) {
+      this.logger.warn(`[quem-leva] pedido ${pedidoId}: o cliente não foi avisado — ${e?.message ?? e}`);
+      return { saiu: false, motivo: 'não deu para avisar pelo WhatsApp da loja agora' };
     }
   }
 
@@ -6929,7 +6974,7 @@ export class DeliveryService {
     const rotulo = evento === 'saiu_entrega' ? 'Acompanhe aqui' : 'Veja onde ele está';
     // A resposta do entregador a um aviso (mig 391) vai sem link: o "cheguei" e o "voltando com o que faltou" não pedem
     // o rastreio (depois da entrega ele já mostra "entregue").
-    const fim = url && !['chegando', 'retirada_esperando', 'pronto_retirada'].includes(evento) && !evento.startsWith('entregador_') ? `\n\n${rotulo}: ${url}` : '';
+    const fim = url && !['chegando', 'retirada_esperando', 'pronto_retirada', 'hora_nova', 'oferta_pix'].includes(evento) && !evento.startsWith('entregador_') ? `\n\n${rotulo}: ${url}` : '';
     await this.whatsappQr.enviar(tenantId, para.slice(1), `*${t.titulo}*\n${t.texto}${fim}`);
     if (!semCardapioOnline) await this.gravarNotificacaoPedido(tenantId, p, evento);
     this.registrarAviso(tenantId, p.id, 'cliente_whatsapp', evento, 'enviado');
@@ -7100,6 +7145,14 @@ export class DeliveryService {
           }),
         };
       case 'saiu_entrega': {
+        // O entregador de fora (mig 656): o cliente sabe quem leva, a que horas e o que ele vai pedir na porta.
+        if (ped.deFora) {
+          const chega = ped.previsaoChegada ? ` Chega por volta das ${ped.previsaoChegada}.` : '';
+          return {
+            titulo: 'Saiu para entrega',
+            texto: `Seu pedido${ref} saiu para entrega com um entregador parceiro, do ${ped.deFora.servico}! 🛵${chega} Acompanhe a chegada ${abaixo}.\n🔑 Na porta, ele pede os 4 últimos números do seu telefone.`,
+          };
+        }
         const lembrete = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador para liberar o pedido.` : lembrete99;
         // A VEZ DO CLIENTE (07/12/2026): o entregador tem outra entrega antes desta — sem previsão e sem prometer o mapa agora;
         // nunca quantas entregas nem em que lugar da fila. O segundo aviso e o mapa, só com o entregador que usa o app (ERR-1950).
@@ -7144,6 +7197,15 @@ export class DeliveryService {
         return { titulo: 'Pedido cancelado', texto: `Seu pedido${ref} foi cancelado.${motivo}${estorno}` };
       }
       case 'atrasado': return { titulo: 'Pedido atrasando', texto: `Seu pedido${ref} está levando mais tempo que o previsto. Pedimos desculpas — já estamos correndo para concluir. 🙏` };
+      // A loja vai esperar o entregador dela voltar (mig 656): a hora nova, dita antes de a prometida passar.
+      case 'hora_nova':
+        return { titulo: 'Seu pedido vai chegar um pouco depois', texto: `Seu pedido${ref} está pronto e vai chegar por volta das ${ped.previsaoChegada}. Desculpe a demora.` };
+      // Pago, um entregador parceiro pode levar (mig 656): o toque volta como a resposta do cliente.
+      case 'oferta_pix':
+        return {
+          titulo: 'Quer receber mais cedo?',
+          texto: `O nosso entregador vai demorar com o seu pedido${ref}. Se você pagar agora no Pix, ele pode ir com um entregador parceiro e chegar mais cedo. O valor é o mesmo.${ped.semBotao ? ' Responda "Pagar no Pix" ou "Prefiro esperar".' : ''}`,
+        };
       case 'chegando': {
         // O nome e o contato do entregador só vêm quando ELE autorizou no app ("Compartilhar meu contato").
         const nome = String(ped.chegandoEntregadorNome ?? '').trim();

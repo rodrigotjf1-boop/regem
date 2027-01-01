@@ -18,6 +18,7 @@ import { iaDoDonoAberta } from '../../common/ia-do-dono';
 import { caixaConferidoDisponivel } from '../../common/caixa-conferido';
 import { padraoPorFotoDisponivel } from '../../common/padrao-por-foto';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
+import { entregadorDeForaLigado } from '../../common/entregador-de-fora';
 import { quantoPrepararLigado } from '../../common/quanto-preparar';
 import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
@@ -259,6 +260,9 @@ export class ModuloService {
     if (user.categoria === 'gerente' && iaDoDonoAberta()) out.ia_do_dono = true;
     // Quanto preparar (mig 653): com ele, Tarefas › Pedidos de produção ganha "Preparo de hoje", "Previsto e real" e "Ajustes".
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'producao_kds')) && quantoPrepararLigado()) out.quanto_preparar = true;
+    // O entregador de fora (mig 656): com ele, o Painel do Delivery ganha "Chamar de fora", Entregadores ganha "De fora", e os relatórios e os
+    // ajustes, as partes dele.
+    if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'delivery')) && entregadorDeForaLigado()) out.entregador_de_fora = true;
     return out;
   }
 

@@ -46246,6 +46246,311 @@
         ]
       }
     },
+    "/api/v1/entregador-de-fora/disponivel": {
+      "get": {
+        "operationId": "EntregadorDeForaController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora": {
+      "get": {
+        "operationId": "EntregadorDeForaController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/precos": {
+      "post": {
+        "operationId": "EntregadorDeForaController_precos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/chamar": {
+      "post": {
+        "operationId": "EntregadorDeForaController_chamar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/pedir": {
+      "post": {
+        "operationId": "EntregadorDeForaController_pedir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/recado/fechar": {
+      "post": {
+        "operationId": "EntregadorDeForaController_fecharRecado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/esperar": {
+      "post": {
+        "operationId": "EntregadorDeForaController_esperar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/pix": {
+      "post": {
+        "operationId": "EntregadorDeForaController_pix",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/cep": {
+      "post": {
+        "operationId": "EntregadorDeForaController_cep",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/frase": {
+      "get": {
+        "operationId": "EntregadorDeForaController_frase",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/corridas": {
+      "get": {
+        "operationId": "EntregadorDeForaController_corridas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/corridas/{id}/motivos": {
+      "get": {
+        "operationId": "EntregadorDeForaController_motivos",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/corridas/{id}/cancelar": {
+      "post": {
+        "operationId": "EntregadorDeForaController_cancelar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/corridas/{id}/conferir": {
+      "post": {
+        "operationId": "EntregadorDeForaController_conferir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/quanto-custa": {
+      "get": {
+        "operationId": "EntregadorDeForaController_quantoCusta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/ajustes": {
+      "get": {
+        "operationId": "EntregadorDeForaController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      },
+      "put": {
+        "operationId": "EntregadorDeForaController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/servicos/ifood/conferir": {
+      "post": {
+        "operationId": "EntregadorDeForaController_conferirServico",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/servicos/ifood/desligar": {
+      "post": {
+        "operationId": "EntregadorDeForaController_desligarServico",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
     "/api/v1/camera-e-foto/fotos": {
       "get": {
         "operationId": "FotosController_aba",

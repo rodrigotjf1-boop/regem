@@ -148,6 +148,14 @@ export class IfoodPoller {
     for (const ev of eventos) {
       const code = codigoDoAviso(ev);
       try {
+        // A corrida do entregador de fora (mig 656) também é um pedido para o iFood, e os avisos dela chegam nesta mesma fila: não é pedido da
+        // loja. Com a peça desligada, a resposta é sempre "não", sem ler nada.
+        const daCorrida = (await this.ifood.eventoDoSobDemanda?.(ig, ev)) ?? 'nao';
+        if (daCorrida === 'volta') continue;
+        if (daCorrida === 'feito') {
+          processados.push(ev);
+          continue;
+        }
         if (code === 'PLC' || code === 'PLACED') {
           // Pedido novo: busca os detalhes e ingere (idempotente por externalId).
           // O confirm no iFood sai do fluxo do Regem (delivery.aceitar → statusBack).

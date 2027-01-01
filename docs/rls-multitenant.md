@@ -1,8 +1,8 @@
 # Separação por empresa dentro do banco (Row-Level Security)
 
-> Status: **as etapas E1 a E3 estão no código, e o caminho continua desligado** até a variável `RLS_EMPRESAS` ter uma
-> empresa (AG0, A18; decisão D-AG-57: por etapas, com teste em cada uma). Objetivo: o filtro por empresa que o código faz
-> em toda consulta ganha uma segunda conferência, no próprio banco.
+> Status: **as etapas E1 a E3 estão prontas, com a empresa de teste usada na nuvem, e a medida da E4 passou** (31/12/2026). O
+> caminho vale só para as empresas que a variável `RLS_EMPRESAS` lista (AG0, A18; decisão D-AG-57: por etapas, com teste em
+> cada uma). Objetivo: o filtro por empresa que o código faz em toda consulta ganha uma segunda conferência, no próprio banco.
 
 ## Contexto
 
@@ -93,8 +93,8 @@ A varredura do teste reprova a comparação com outra empresa sem a saída e a t
 |---|---|---|
 | **E1** | O mecanismo acima, desligado | Não |
 | **E2** | O laboratório (abaixo): o app inteiro pelo caminho novo num banco como o do CI, as gravações de dinheiro, documento e pessoa, toda rota GET sem parâmetro e a latência medida; a consulta solta numa ida só. **Feita em 19/12/2026, portão aprovado** | Não |
-| **E3** | O papel `regem_rls`, a migration 615 com as regras, as saídas explícitas no código e a variável só com uma empresa de teste. **Código feito em 23/12/2026** (relatório abaixo) | Só a empresa de teste, depois da variável |
-| **E4** | A loja piloto e depois todas (`RLS_EMPRESAS`) | Sim, por empresa |
+| **E3** | O papel `regem_rls`, a migration 615 com as regras, as saídas explícitas no código e a variável só com uma empresa de teste. **Código feito em 23/12/2026** (relatório abaixo); a empresa de teste usada na nuvem em 31/12/2026, sem nenhuma recusa | Só a empresa de teste, depois da variável |
+| **E4** | A loja piloto e depois todas (`RLS_EMPRESAS`). **Medida com o volume de uma loja em 31/12/2026, portão aprovado** (relatório e roteiro abaixo) | Sim, por empresa |
 | **E5** | As rotinas e o sync por empresa, uma área por vez | Sim, por área |
 
 O portão entre uma etapa e a seguinte: o pedido sem piora maior que 10% no p95 e nenhuma falha de permissão aberta.
@@ -225,7 +225,55 @@ LAB_RLS_URL=postgres://…/regem_lab LAB_RLS_SAIDA=/caminho/relatorio.json LAB_R
 ```
 
 O laboratório recusa um banco que não seja local nem chamado `regem_…`. `LAB_RLS_ATRASOS` vazio deixa só as respostas e as
-recusas, sem a medida do tempo.
+recusas, sem a medida do tempo. `LAB_RLS_VOLUME=1` enche a empresa de teste com o volume de uma loja com cinco meses de uso (`4`
+= quatro vezes isso) e explica cada leitura nos dois caminhos; `LAB_RLS_VEZES=5` repete mais vezes a medida do tempo.
+
+## Relatório da E4 (31/12/2026)
+
+O laboratório da E3 media com poucas linhas por tabela: provava as respostas e as recusas, não o plano que o banco escolhe numa
+tabela cheia. Com a regra ligada, o Postgres só leva ao índice a condição cuja função é segura para isso; uma consulta que hoje
+acha as linhas pelo índice poderia passar a ler a tabela inteira. A medida da E4 enche a empresa com dado inventado
+(`laboratorio-rls-volume.teste-spec.ts`) e compara, leitura por leitura, quantos blocos o banco toca sem e com a separação: é a conta que não
+depende do relógio.
+
+### O que deu
+
+| Item | Volume de uma loja (20 mil vendas) | Quatro vezes isso (80 mil) |
+|---|---|---|
+| Rotas GET chamadas | 735 | 735 |
+| Mesma resposta nos dois caminhos | 714 | 714 |
+| Instáveis (mudam também **sem** a separação) | 21 | 21 |
+| Situação diferente, erro 5xx só com a separação, recusa do banco, leitura fora da empresa | 0 | 0 |
+| Assistente e as 13 gravações | 2xx em todas | 2xx em todas |
+| Leituras explicadas nos dois caminhos | 864 | 864 |
+| Blocos lidos, sem → com | 164 mil → 152 mil | 694 mil → 674 mil |
+| Leituras que tocam bem mais blocos com a separação | 1 | 3 |
+| p95, sem → com (sem distância do banco) | 24,2 → 21,9 ms | 160,8 → 176,4 ms (+9,7%) |
+| p95, sem → com (2 ms de ida em cada consulta) | 172,4 → 173,4 ms (+0,6%) | não medido |
+| Soma de todas as rotas | 20.269 → 20.112 ms (−0,8%) | 11.970 → 12.297 ms (+2,7%) |
+
+A soma do volume de uma loja é a da medida com 2 ms de ida; a de quatro vezes, sem distância. **Portão aprovado**: nenhuma
+recusa e o p95 abaixo de 10% nas duas.
+
+- **As leituras que pioram** são as três somas de `GET /estoque/cmv` (movimento × insumo × custo da loja): de 18 para 136 blocos no
+  volume de uma loja e de 153 para 509 no maior, sempre abaixo de 5 ms. As junções delas não levam a empresa; levá-las é
+  a correção, se um dia pesar.
+- **A primeira rodada deu +10,7% no p95 com 2 ms de ida**, com três repetições: o p95 é o tempo de UMA rota, e o relógio do
+  Windows anda de ~15 ms. Por isso a medida ganhou as repetições e a soma de todas as rotas, que não depende de uma só.
+- **As idas extras por pedido** seguem em 0 no p50 e no p95; as 17 de uma rota são o limite de contagem já descrito na E2.
+
+O que a medida não cobre: as rotas com parâmetro (as suítes de cada área), vários pedidos ao mesmo tempo e a distância de verdade
+entre a API e o banco. É o que a semana de observação da loja piloto responde.
+
+## Roteiro da E4 (reversível)
+
+1. Com a loja fechada, pôr a empresa da loja piloto em `RLS_EMPRESAS`, separada por vírgula da que já está lá, e fazer o Deploy.
+   O log do início diz `Separação por empresa no banco: caminho pronto`.
+2. Por uma semana, conferir todo dia a telemetria e o log da API: nenhuma linha nova com `42501` nem `SemEmpresaNoBanco`, e o
+   tempo das telas igual ao da semana anterior.
+3. Sem nada em aberto, trocar a lista por `*` (todas as empresas).
+
+Para voltar uma empresa, tirá-la da lista e fazer o Deploy: muda a variável, não o código.
 
 ## Runbook da E3 (reversível)
 

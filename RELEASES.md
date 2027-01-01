@@ -23,6 +23,29 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **Entregador de fora, quando falta o da casa: as fases EF1 e EF2 (a quarta e última peça da AG13; 01/01/2027; mig 656, só nuvem) — depois do `.exe`
+  1.30.27; SÓ DA NUVEM: vale com o deploy do merge, desligado até `ENTREGADOR_DE_FORA=1` no serviço `regem-api`.** Sem a chave, o Painel, o "Quem leva?",
+  Entregadores, os Relatórios de entrega e a página do pedido são os de sempre, e toda rota nova responde 404. No servidor da loja nada disto existe: nem as
+  tabelas, nem as rotas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as oito tabelas novas (V21): vai no
+  próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 656 na nuvem. A conferência dela devolve 11 linhas, todas com `ok = true`.
+  **Quem leva? (uma página nova, aberta pela faixa do Painel do Delivery):** os pedidos prontos, a hora prometida e quem da casa chega a tempo em cada um,
+  pela posição do app do entregador, pela rota e pelo ponto de hoje. Quando ninguém chega, o preço e a hora do iFood Sob Demanda. Quando não dá para saber,
+  a tela diz que não sabe e o que falta.
+  **Chamar:** só o presidente, com o PIN de aprovação, um pedido por vez. O gerente pede. De fábrica, até R$ 15,00 por pedido e R$ 60,00 por dia em cada
+  loja; o que passa não sai, nem com o PIN. Preço que mudou pede outro PIN. Se a resposta do iFood se perder, o Regem não chama outra: diz "Não sei se foi" e
+  espera o aviso dele, ou a conferência da pessoa no Portal. Pedido a receber na porta nunca vai com o de fora; a tela oferece o Pix ao cliente.
+  **As corridas (Delivery › Entregadores › De fora):** do chamado até a porta, com cancelar (o motivo sai da lista do iFood), conferir no Portal, mandar de
+  novo o que voltou e a mensagem pronta para reclamar. Ninguém aceitou em 5 minutos: o Regem cancela lá, e o pedido volta a esperar os da casa.
+  **Quanto custa (Delivery › Relatórios de entrega › De fora):** o de fora ao lado do da casa, por entrega, e a partir de quantas corridas por noite vale ter
+  mais um da casa. Não mexe na escala, no acerto nem no caixa.
+  **O cliente** lê no aviso de "saiu" e na página do pedido que quem traz é o entregador do iFood, com a hora e o mapa do serviço.
+  **Falta do dono, antes de ligar a chave:** contratar o iFood Sob Demanda no Portal do Parceiro, em cada loja, e pedir ao iFood a homologação do Regem nessa
+  porta (Shipping). Nada disto foi chamado de verdade: tudo foi provado com o iFood simulado, contra os exemplos da documentação dele.
+  **Limite de hoje:** o Regem liga o iFood em uma loja só por empresa. Na rede, a outra loja aparece como "ainda não está ligada ao iFood no Regem".
+  Sem outra variável, sem APK, sem modelo novo na Meta e sem custo de IA. Nenhum aviso novo no celular: o que pede a pessoa aparece na faixa do Painel.
+  Falta a EF3 (Lalamove e dois pedidos na mesma corrida) e a EF4 (pelo Mister, e o limite assinado para o gerente chamar).
+
 - **A loja nos assistentes de IA, e o Regem na IA do dono (fases VI1 e VI3 da terceira peça da AG13; 31/12; mig 655, só nuvem) — depois do `.exe`
   1.30.27; SÓ DA NUVEM: vale com o deploy do merge. A VI1 não pede chave; a VI3 nasce fechada até `IA_DO_DONO=1` no serviço `regem-api`.** No servidor
   da loja nada disto existe: nem as tabelas, nem as rotas, e o cardápio aberto lá não faz consulta nova. O único arquivo de lá que mudou é a lista

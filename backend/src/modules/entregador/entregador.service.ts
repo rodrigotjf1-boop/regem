@@ -60,6 +60,7 @@ import { posicaoDaPlataforma } from './posicao-da-plataforma';
 import { METROS_PARA_CONSULTAR_A_ROTA, METROS_POR_MINUTO, ehEnderecoDePredio, lerMinutosDaPortaria } from '../../common/aviso-da-portaria';
 import { AvisosDoChatService } from '../ponte-chat/avisos-do-chat.service';
 import { ligacaoDoPedido } from './ligacao';
+import { corridaDoPedido } from '../entregador-de-fora/corrida-do-pedido.leitura';
 import { ChatDoEntregadorService } from './chat-do-entregador.service';
 import {
   CODIGO_PRESTADOR_ESCOLHE,
@@ -1472,6 +1473,30 @@ export class EntregadorService implements OnModuleInit {
     };
   }
 
+  /**
+   * O que a regra cadastrada paga por estas entregas ("Quanto custa", do entregador de fora, mig 656): o perfil de cada um e a MESMA conta do
+   * pagamento (`calcular`), com a diária uma vez por período de fechamento dele. Centavos.
+   */
+  async custoPelaRegra(tenantId: string, dias: { colaboradorId: string; dia: string; entregas: number; taxasReaisCentavos: number }[]): Promise<number> {
+    const perfis = await this.perfisDe(this.db, tenantId, dias.map((d) => d.colaboradorId));
+    const periodos = new Map<string, { quem: string; entregas: number; taxas: number }>();
+    for (const d of dias) {
+      const periodicidade = perfis.get(d.colaboradorId)?.periodicidade ?? 'dia';
+      const segunda = (): string => {
+        const x = new Date(`${d.dia}T12:00:00Z`);
+        x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
+        return x.toISOString().slice(0, 10);
+      };
+      const periodo = periodicidade === 'semana' ? segunda() : periodicidade === 'quinzena' ? `${d.dia.slice(0, 7)}-${Number(d.dia.slice(8)) <= 15 ? 1 : 2}` : d.dia;
+      const chave = `${d.colaboradorId}|${periodo}`;
+      const p = periodos.get(chave) ?? { quem: d.colaboradorId, entregas: 0, taxas: 0 };
+      p.entregas += d.entregas;
+      p.taxas += d.taxasReaisCentavos;
+      periodos.set(chave, p);
+    }
+    return [...periodos.values()].reduce((s, p) => s + this.calcular(perfis.get(p.quem)!, p.entregas, p.taxas).total, 0);
+  }
+
   // Gestor: grava o perfil próprio do entregador (ou volta a herdar o padrão).
   async salvarPerfilPagamento(
     tenantId: string,
@@ -2469,10 +2494,14 @@ export class EntregadorService implements OnModuleInit {
     }
     const destino = await this.coordDoPedido(tenantId, ped);
     const eta = naRua && naVez ? await this.etaAcumulado(tenantId, ped, pos) : null;
+    // Quem leva é um entregador de fora (mig 656): a página diz de onde ele é, a hora prevista e o que ele pede na porta, com a página do
+    // serviço para o mapa. Com a peça desligada, nulo sem ler nada.
+    const deFora = naRua ? await corridaDoPedido(this.db, tenantId, String(ped.id)) : null;
     // Código de entrega (Fase 5) — o CLIENTE vê aqui p/ informar ao entregador. Só entrega
     // própria (não marketplace, que valida pela API do canal) e enquanto não foi entregue.
     const codigoEntrega =
       ped.tipo !== 'retirada' &&
+      !deFora &&
       !['ifood', '99food'].includes(String(ped.canal)) &&
       ped.codigo_entrega &&
       !['entregue', 'concluido', 'cancelado'].includes(String(ped.status))
@@ -2505,6 +2534,7 @@ export class EntregadorService implements OnModuleInit {
       // O cliente da 99 chega aqui pelo WhatsApp da loja (mig 388): o código dele é o do app da 99 — a página diz onde está.
       codigoNoAppDe:
         String(ped.canal) === '99food' && !['entregue', 'concluido', 'cancelado'].includes(String(ped.status)) ? '99' : null,
+      ...(deFora ? { deFora: { servico: deFora.servico, nome: deFora.nome, chegaEm: deFora.chegaEm?.toISOString() ?? null, url: deFora.rastreioUrl } } : {}),
     };
   }
 

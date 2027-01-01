@@ -17,6 +17,9 @@ import { GavetaDoEntregador } from '@/components/entregadores/gaveta-do-entregad
 import { ListaDeEntregadores } from '@/components/entregadores/lista-de-entregadores';
 import { AvisoDoIntermitente, FaltaANfse } from '@/components/entregadores/pagar-no-fechamento';
 import { useEntregadores } from '@/components/entregadores/use-entregadores';
+import { AsCorridasDeFora } from '@/components/entregador-de-fora/corridas';
+import { useDeForaLigado } from '@/components/entregador-de-fora/use-de-fora-ligado';
+import { Partes } from '@/components/ui/partes';
 import { brl as brlReais, fraseDoEmAberto } from '@/lib/acerto-entregador';
 import { apiEntregadores } from '@/lib/api-entregadores';
 
@@ -210,6 +213,12 @@ export default function EntregadoresPage() {
   const [documentosTravam, setDocumentosTravam] = useState<boolean | null>(null);
   // A tabela que não cabe vira cartões: a lista nunca rola para o lado (V45).
   const { caixa, modo } = useModoDaLista('entregadores-fechamento:entregador|entregas|diaria|taxas|total|em-aberto|acao');
+  // "De fora" (mig 656): as corridas dos serviços de entrega. Só com a peça ligada; sem ela, a tela é a de sempre.
+  const deFora = useDeForaLigado() === true;
+  const [parte, setParte] = useState<'casa' | 'defora'>('casa');
+  useEffect(() => {
+    if (deFora && new URLSearchParams(window.location.search).get('parte') === 'defora') setParte('defora');
+  }, [deFora]);
 
   const carregarCfg = useCallback(async () => {
     if (!podeConfig) return;
@@ -354,7 +363,15 @@ export default function EntregadoresPage() {
         <p className="mt-1 text-sm text-muted-foreground">
           Modelo de pagamento da loja e fechamento do dia (quanto pagar por entregador).
         </p>
+        {deFora && (
+          <div className="mt-4 space-y-4">
+            <Partes partes={[{ key: 'casa', label: 'Entregadores' }, { key: 'defora', label: 'De fora' }]} ativa={parte} aoEscolher={setParte} rotulo="Partes de Entregadores" />
+            {parte === 'defora' && <AsCorridasDeFora />}
+          </div>
+        )}
 
+        {/* Escondida, e não desmontada: o que a pessoa mudou no modelo de pagamento não se perde ao olhar as corridas. */}
+        <div hidden={parte === 'defora'}>
         {podeConfig && (
           <p className="mt-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
             O que o entregador vê no app (pedidos, ganhos, etc.) é configurado em{' '}
@@ -611,6 +628,7 @@ export default function EntregadoresPage() {
           )}
           </div>
         </Card>
+        </div>
       </div>
 
       {gavetaDe && (

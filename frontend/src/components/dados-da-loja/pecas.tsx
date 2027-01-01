@@ -108,8 +108,9 @@ export interface DoDialogo {
 /**
  * Manda a ação e trata cada resposta: deu certo, era do PIN, o pedido mudou, ou a resposta não chegou. Todo toque daqui pode ser repetido: o servidor
  * reconhece o mesmo pedido, na mesma versão, e devolve o que já foi feito (V149). Por isso, sem resposta, a tela diz para tocar de novo (V142).
+ * `releia`: as recusas de outra área que dizem que a tela está velha.
  */
-export function useEnvio({ aoFechar, aoMudar }: DoDialogo, p?: PinAberto) {
+export function useEnvio({ aoFechar, aoMudar }: DoDialogo, p?: PinAberto, releia: ReadonlySet<string> = PEDE_RELER) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
   /** `trata`: a recusa que o diálogo resolve sozinho (o código que venceu, o pedido igual que já existe). Devolve `true` quando tratou. */
@@ -123,7 +124,7 @@ export function useEnvio({ aoFechar, aoMudar }: DoDialogo, p?: PinAberto) {
     } catch (e) {
       if (p?.tratarErro(e)) return;
       if (e instanceof ApiError && trata?.(e)) return;
-      if (e instanceof ApiError && e.code && PEDE_RELER.has(e.code)) {
+      if (e instanceof ApiError && e.code && releia.has(e.code)) {
         toast.error(handleApiError(e), 9000);
         aoMudar();
         aoFechar();
