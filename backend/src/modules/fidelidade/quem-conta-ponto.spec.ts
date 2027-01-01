@@ -1,4 +1,4 @@
-import { alvosDoPlano, contaNoPlano, contasDeFora, motivoDeFora, produtosDosItens, regraDoPonto } from './quem-conta-ponto';
+import { alvosDoPlano, contaNoPlano, contasDeFora, motivoDeFora, osDaquiJaContaram, produtosDosItens, regraDoPonto } from './quem-conta-ponto';
 
 // A régua do plano da fidelidade e o motivo de um pedido ter ficado de fora (24/12/2026): o fechamento e a rotina pontuam por ela, e
 // o atendente explica por ela ("cadê os meus pontos?").
@@ -76,6 +76,13 @@ describe('quem conta ponto — por que o pedido ficou de fora', () => {
       'sem motivo que o sistema conheça (passe à equipe)': 1,
     });
     expect(contasDeFora([], 3)).toEqual({});
+  });
+
+  it('só pedido de outro app ficou de fora: diz que os feitos aqui já contaram; com um daqui na lista, ou com ela cortada, não', () => {
+    const deFora = [{ canal: 'anotaai' }, { canal: 'manual' }];
+    expect(osDaquiJaContaram(deFora)).toContain('não há pedido feito aqui');
+    expect(osDaquiJaContaram([...deFora, { canal: 'cardapio' }])).toBeNull();
+    expect(osDaquiJaContaram(deFora, true)).toBeNull();
   });
 
   it('a regra em uma frase, com e sem os itens e o intervalo', () => {

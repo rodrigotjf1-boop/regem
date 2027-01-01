@@ -556,6 +556,9 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       expect(v16.beneficios.fidelidade[0]).not.toHaveProperty('jaGanhou'); // sem prêmio pronto, só a conta
       expect(v16.beneficios.fidelidadeNaoContou.pedidos).toEqual({ 'feitos pelo Anota Aí (outro app)': PONTOS_DE_OUTRO_APP_DO_PREPARO.pedidos });
       expect(v16.beneficios.fidelidadeNaoContou.regra).toContain('Conta o pedido feito neste cardápio ou aqui pelo WhatsApp');
+      // "E os que eu fiz aqui mesmo?": nenhum daqui ficou de fora, e a dica manda responder por isso.
+      expect(v16.beneficios.fidelidadeNaoContou.feitosAqui).toContain('não há pedido feito aqui');
+      expect(JSON.stringify(v16.beneficios)).toContain('responda pelo feitosAqui');
       expect(v16.pedidoFeito).toBeUndefined(); // os cinco são de semanas atrás: nenhum em andamento
 
       // O preparo da B21 (ERR-1977): os 10 pontos viraram o prêmio. O atendente lê o que ele dá, entre quais lanches e até quando; e a

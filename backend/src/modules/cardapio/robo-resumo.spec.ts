@@ -117,6 +117,10 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       // A rodada das 19h37 do mesmo dia: o "1" do botão veio na linha de baixo, e só ele era lido como o fim da fala (ERR-2158).
       'Entendi. Então não vendem meus dados, só guardam os pedidos da loja. Tá bom, pode registrar.\n\n1',
       'Entendi… é só para oferta. Pode registrar. Obrigado!',
+      // A rodada das 21h49: o "não" é às ofertas, e o pedido "pode ir".
+      'Ah, entendi. Não quero receber oferta, mas o pedido pode ir. Pode registrar.',
+      'Não quero receber mais promoções de vocês. Pode registrar.',
+      'Entendi, não quero essas mensagens, mas meu pedido pode seguir. Pode confirmar',
     ])
       expect([t, ehConfirmacaoDoResumo(t), confirmaDepoisDeEntender(t)]).toEqual([t, false, true]);
     for (const t of [
@@ -132,6 +136,12 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       'Entendi. Então não vendem meus dados.\n\n1',
       'Entendi. Então não vendem meus dados. Pode registrar.\n\n2',
       'Entendi. Obrigado.',
+      'Entendi. Não quero receber oferta, mas o pedido pode ir sem cebola. Pode registrar.',
+      'Entendi. Não quero a coca, mas o pedido pode ir. Pode registrar.',
+      'Não quero receber oferta, mas quero mais uma coca. Pode registrar.',
+      'Não quero receber. Pode registrar.',
+      'Não quero a promoção do trio. Pode registrar.',
+      'Entendi. Não quero receber oferta, mas o pedido pode ir.',
       'Vocês guardam tudo. Pode registrar.',
       'Entendi. Pode mandar o cardápio.',
       'Pode registrar',

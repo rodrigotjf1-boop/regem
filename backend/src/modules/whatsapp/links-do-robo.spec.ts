@@ -108,10 +108,16 @@ describe('link do cardápio separado do texto (para o botão)', () => {
     [`Ele já saiu. Quer ver em tempo real? Pelo link: ${LOJA}`, 'Ele já saiu. Quer ver em tempo real? Pelo botão abaixo.'],
     [`Você pode acompanhar pelo link abaixo.\n\n🔗 ${LOJA}`, 'Você pode acompanhar pelo link abaixo.'],
     [`Veja o cardápio (${LOJA}).`, 'Veja o cardápio.'],
+    // A rodada das 21h49 de 31/12/2026 (C17 e C18): a frase dizia "este link", e o botão vinha depois de outra frase.
+    [`Para acompanhar, é só abrir este link: ${LOJA}`, 'Para acompanhar, é só tocar no botão abaixo.'],
+    [`Se quiser acompanhar a situação, é só abrir este link: ${LOJA}\n\nSe a demora passar muito, me chame.`, 'Se quiser acompanhar a situação, é só tocar no botão abaixo.\n\nSe a demora passar muito, me chame.'],
+    [`Abra o link abaixo 👇\n${LOJA}`, 'Toque no botão abaixo 👇'],
+    [`Se quiser acompanhar, o link é este:\n${LOJA}`, 'Se quiser acompanhar, é só tocar no botão abaixo.'],
+    [`Este é o link: ${LOJA}`, 'É só tocar no botão abaixo.'],
+    [`O link do cardápio online é este: ${LOJA}`, 'É só tocar no botão abaixo.'],
     // O que já saía certo continua igual.
     [`Aqui está o link do cardápio, já com os seus dados:\n${LOJA}\n\nPor ele você vê as fotos.`, 'Aqui está o link do cardápio, já com os seus dados\n\nPor ele você vê as fotos.'],
     [`Aqui está o cardápio completo 🍔\n${LOJA}`, 'Aqui está o cardápio completo 🍔'],
-    [`Para acompanhar, é só abrir este link: ${LOJA}`, 'Para acompanhar, é só abrir este link'],
     [`Quer pedir pelo link?\n${LOJA}`, 'Quer pedir pelo link?'],
     // O "aqui" da linha de cima é a conversa, não o link.
     [`Qualquer dúvida, me chama por aqui\n${LOJA}`, 'Qualquer dúvida, me chama por aqui'],

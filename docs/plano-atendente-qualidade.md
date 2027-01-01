@@ -785,6 +785,15 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     (ERR-2159).
   - **G3 e E9:** a resposta reescrita depois de "Correção:" saía duas vezes, com o que a IA pensou no meio (ERR-2105), e "eu tinha
     falado em prazo sem ter a informação certa" ia ao cliente (ERR-2112).
+- **Rodada de 31/12/2026, 21h49 (com a correção do troco no ar): 86 de 86 resolvidas, equipe certa 84, nota 9,43, US$ 0,83.** O "1" ao
+  resumo foi lido certo em todas as montagens, e nenhum rascunho chegou ao cliente. O que a rodada mostrou, corrigido sem migration e
+  com as instruções iguais:
+  - **B22:** "Não quero receber oferta, mas o pedido pode ir. Pode registrar." ainda pedia outro "sim": o "não" às ofertas contava como
+    mudança no pedido (ERR-2149).
+  - **A16:** perguntado dos pedidos feitos aqui, o atendente dizia "não consigo ver o motivo" e abria um caso. Agora ele sabe quando
+    nenhum pedido daqui ficou fora dos pontos (ERR-1914).
+  - **C17 e C18:** "é só abrir este link" e "o link é este" passam a falar do botão (ERR-2041).
+  - **C19:** "Ele mostra quando o pedido ficar pronto" ficava sem dizer quem mostra, depois que o link repetido saía (ERR-1254).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

@@ -24,6 +24,7 @@ import {
   contasDeFora,
   ehUuid,
   motivoDeFora,
+  osDaquiJaContaram,
   produtosDosItens,
   regraDoPonto,
   type ProdutosDoPedido,
@@ -33,6 +34,8 @@ import { contaDoPremio, descricaoDoPremio, produtosDoPremio, type LinhaDoPremio,
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const RECOMPENSAS = ['percentual_proximo', 'percentual_produtos', 'valor_fixo'];
 const QUALIFICADORES = ['qualquer', 'categoria', 'produto'];
+/** Quantos pedidos fora da conta se leem por cliente (o telefone genérico do balcão não traz a loja inteira). */
+const LIMITE_DE_FORA = 500;
 
 /** O prêmio de um plano como o cliente e a loja leem, com os produtos que ele pode escolher (os marcados à venda no cardápio). */
 export type PremioDescrito = {
@@ -611,7 +614,7 @@ export class FidelidadeService {
     tenantId: string,
     quem: { telefone: string; clienteId?: string | null },
     intervaloHoras = 3,
-  ): Promise<{ pedidos: Record<string, number>; regra: string } | null> {
+  ): Promise<{ pedidos: Record<string, number>; regra: string; feitosAqui?: string } | null> {
     const tel = telefoneCadastro(quem.telefone);
     if (!tel) return null;
     const planos = await this.planosQueValem(tenantId);
@@ -631,7 +634,7 @@ export class FidelidadeService {
          and not exists (select 1 from fidelidade_ponto x
                           where x.pedido_id = p.id and x.tenant_id = p.tenant_id and x.telefone = ${tel} and x.estornado = false)
        order by p.criado_em desc
-       limit 500`);
+       limit ${LIMITE_DE_FORA}`);
     const lidos = (r.rows ?? r) as any[];
     if (!lidos.length) return null;
     const categoriaDe = new Map<string, string | null>();
@@ -652,7 +655,12 @@ export class FidelidadeService {
       const perto = motivo !== 'intervalo' || (horas > 0 && (await this.pontuouPerto(this.db, tenantId, tel, String(p.id), horas, criadoEm)));
       lista.push({ motivo: perto ? motivo : 'sem_motivo', canal: p.canal });
     }
-    return { pedidos: contasDeFora(lista, horas), regra: regraDoPonto(await this.nomesDosAlvos(tenantId, planos), horas) };
+    const feitosAqui = osDaquiJaContaram(lista, lidos.length >= LIMITE_DE_FORA);
+    return {
+      pedidos: contasDeFora(lista, horas),
+      regra: regraDoPonto(await this.nomesDosAlvos(tenantId, planos), horas),
+      ...(feitosAqui ? { feitosAqui } : {}),
+    };
   }
 
   /** Os nomes do que os planos pedem (categorias ou produtos, até 8); `null` = algum plano conta qualquer pedido. */

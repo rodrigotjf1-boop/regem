@@ -1691,6 +1691,16 @@ export function soCitaOLink(pergunta: string): boolean {
 }
 
 /**
+ * A frase que falava do link que saiu (C19 da rodada das 21h49 de 31/12/2026, ERR-1254): "Ele mostra quando o pedido ficar pronto e sair",
+ * sozinha, parecia falar do entregador. Passa a dizer de que link fala: o que já está na conversa.
+ */
+const FALA_DO_LINK: readonly (readonly [RegExp, string])[] = [
+  [/^([^\p{L}]*)Ele(?=\s+(?:mostra|abre|atualiza|traz)(?!\p{L}))/u, 'O link que te mandei'],
+  [/^([^\p{L}]*)(?:Nele|Lá)(?=\s+(?:voc[eê]|d[aá])(?!\p{L}))/u, 'No link que te mandei'],
+  [/^([^\p{L}]*)Por\s+(?:ele|l[aá])(?=\s+(?:voc[eê]|d[aá])(?!\p{L}))/u, 'Pelo link que te mandei'],
+];
+
+/**
  * O LINK REPETIDO (A10, ERR-1254): o mesmo link do cardápio saiu duas vezes na conversa sem o cliente pedir — a instrução "o link
  * vai UMA vez" não segurou. O link que o atendente já mandou numa resposta desta conversa (`anteriores`, a memória) sai junto com a
  * frase que o repete (ela só servia para entregá-lo) e com a linha de chamada que termina em ":" logo acima ("Pelo cardápio
@@ -1699,6 +1709,7 @@ export function soCitaOLink(pergunta: string): boolean {
  * (24/12/2026: "o link abaixo mostra onde ele está", sem o link — ERR-2104).
  */
 export function tirarLinkRepetido(texto: string, anteriores: string[], pergunta: string, perguntasAnteriores: string[] = []): string {
+  const comNome = (frase: string) => FALA_DO_LINK.reduce((f, [pronome, nome]) => f.replace(pronome, `$1${nome}`), frase);
   const t = String(texto ?? '');
   if (!TEM_ENDERECO.test(t) || clientePedeOLink(pergunta, perguntasAnteriores)) return t;
   const pedeParaAcompanhar = querAcompanhar(pergunta);
@@ -1716,12 +1727,27 @@ export function tirarLinkRepetido(texto: string, anteriores: string[], pergunta:
     });
   const linhas = t.split('\n');
   let mudou = false;
+  let aDeAntesSaiu = false; // a frase logo acima era a do link: o "Ele" desta aqui ficou sem dono
   for (let i = 0; i < linhas.length; i++) {
     const linha = linhas[i];
-    if (OPC.test(linha) || REA.test(linha) || !TEM_ENDERECO.test(linha)) continue;
+    if (!linha.trim()) continue;
+    if (OPC.test(linha) || REA.test(linha) || (!aDeAntesSaiu && !TEM_ENDERECO.test(linha))) {
+      aDeAntesSaiu = false;
+      continue;
+    }
     const frases = frasesDaLinha(linha);
-    const ficam = frases.filter((f) => !repete(f));
-    if (ficam.length === frases.length) continue;
+    const ficam: string[] = [];
+    let saiu = 0;
+    for (const f of frases) {
+      const sai = repete(f);
+      if (sai) saiu++;
+      else ficam.push(aDeAntesSaiu ? comNome(f) : f);
+      aDeAntesSaiu = sai;
+    }
+    if (!saiu) {
+      if (ficam[0] !== frases[0]) linhas[i] = linha.replace(frases[0], () => ficam[0]);
+      continue;
+    }
     mudou = true;
     linhas[i] = ficam.join(' ').trim();
     if (!linhas[i]) {
