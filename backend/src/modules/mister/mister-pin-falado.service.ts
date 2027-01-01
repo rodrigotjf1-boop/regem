@@ -66,9 +66,9 @@ export class MisterPinFaladoService implements OnModuleInit {
         await this.falar(quem.telefone, TEXTOS_DO_PIN_FALADO.maisDeUm);
         return 'tratado';
       }
-      // RC5: a resposta pública não se autoriza por áudio. Nem se transcreve: o PIN que estiver ali não sai do áudio.
+      // RC5 e SQ3: a resposta pública e a autorização não se assinam por áudio. Nem se transcreve: o PIN que estiver ali não sai do áudio.
       if (esperando[0].soNaPagina) {
-        await this.falar(quem.telefone, TEXTOS_DO_PIN_FALADO.soNaPagina);
+        await this.falar(quem.telefone, esperando[0].frase ? TEXTOS_DO_PIN_FALADO.frasePelaPagina : TEXTOS_DO_PIN_FALADO.soNaPagina);
         await this.falar(quem.telefone, TEXTOS_DO_PIN_FALADO.apagueOAudio);
         return 'tratado';
       }

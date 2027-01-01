@@ -1,19 +1,23 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { somarDias } from '../../../common/data';
+import { diaCurto } from '../../../common/horario-da-data';
 import { DRIZZLE, type DrizzleDB } from '../../../db/drizzle.module';
 import { comMaiuscula, noDia } from '../../fiscal-conferencia/fiscal-conferencia.textos';
 import type { PinDaPagina } from '../mister-aprovacao';
 import type { EscopoDoMister } from '../mister-ferramentas.service';
 import { lerAjustes, type AjustesDasAutorizacoes } from './ajustes';
 import { AutorizacoesService, ve } from './autorizacoes.service';
+import { comoAntes, ultimoQuePassou } from './boleto';
 import { AINDA_NAO, CATALOGO, CONFERE_O_LIMITE, DIAS, DIAS_DE_PROVA, lojasDitas, naLoja, NUNCA, ondeVale, TIPOS, type Dias, type Tipo } from './catalogo';
 import { hojeNa, horaNa, lojasDaEmpresa, naoEncontrada, UUID, type Loja, type Quem } from './comum';
 import { DEU_LUGAR, diaDito, diasEntre, estaViva, faltaDito, lojasSemEla, provaSemErro, vezes } from './contas';
 import { planosPorPedir } from './fatos';
 import { lerAutorizacoes, lerForas, lerUsos, lojasDela, nomesDe, type Autorizacao, type Uso } from './leitura';
-import { lojasLigadas, tipoNoAr } from './ligacao';
+import { lojasLigadas, PRECISA, tipoNoAr } from './ligacao';
 import { ofertasPara, pedidosAbertos } from './oferta';
 import { AutorizacoesPinService } from './pin.service';
-import { gavetaDe, linhaDaLista, naOrdem, nomeComLoja, porqueParou, quandoFoi, resumoDosUsos, usoDeHoje, verComo, type GavetaDaAutorizacao, type LinhaDaLista, type ProximaVez, type Tom, type UsoNaTela, type Visao, type Vista } from './tela';
+import { chaveDaVespera, lerVesperas, semVespera, vesperaDe } from './vespera';
+import { gavetaDe, linhaDaLista, type MaisDaGaveta, naOrdem, nomeComLoja, porqueParou, quandoFoi, resumoDosUsos, usoDeHoje, verComo, type GavetaDaAutorizacao, type LinhaDaLista, type ProximaVez, type Tom, type UsoNaTela, type Visao, type Vista } from './tela';
 
 // MISTER › AUTORIZAÇÕES (AG12, fase SQ2; `mockups/regem-mister-autorizacoes.html`): o que a tela lê. Só leitura: dar, parar e o resto moram
 // em `autorizacoes.service.ts`. O gerente recebe só o que é da loja dele, e nunca as que são da empresa inteira.
@@ -35,6 +39,7 @@ export interface ItemQuePede {
   selo: { tom: Tom; dito: string } | null;
   autorizacaoId: string | null;
   tipo: Tipo;
+  /** Nula no que é da empresa inteira: a autorização já dada, e a frase do boleto por foto. */
   loja: { id: string; nome: string } | null;
   /** Só na oferta: as vezes em que a pessoa aprovou, da mais nova para a mais velha. */
   respostas: { oQue: string; quando: string }[];
@@ -67,7 +72,9 @@ export interface OpcaoDeAutorizar {
   todas: boolean;
   limites: number[];
   por: string;
-  deInicio: { limite: number; dias: Dias };
+  /** Até quanto cada um, em centavos. Vazio nos que não têm valor. */
+  valores: number[];
+  deInicio: { limite: number; valor?: number; dias: Dias };
   confere: string[];
   paraSozinha: string[];
   avisaAntes: string;
@@ -85,11 +92,6 @@ export interface TelaDeDar {
   nunca: string[];
 }
 
-/** Falta a ligação para começar: o que a pessoa precisa ter antes. (`cai` é o que se diz de quem já tinha e perdeu.) */
-const PRECISA: Readonly<Record<Tipo, string>> = {
-  religar: 'Precisa de um aplicativo de entrega, do totem ou da TV ligados ao Regem.', plano: 'Precisa do Liame ligado, com o pedido de plano liberado.', impressao: 'Precisa do servidor da loja ligado.',
-  teste: 'Precisa de uma impressora no cadastro.', nota: 'Precisa do cupom fiscal ligado, com o certificado valendo.',
-};
 const CONTAR_DITO: Readonly<Record<AjustesDasAutorizacoes['contar'], string>> = { resumo: 'No resumo do dia', hora: 'Na hora, no WhatsApp', os_dois: 'Na hora e no resumo do dia' };
 
 /** O que esta pessoa vê agora, lido uma vez por pedido. */
@@ -140,13 +142,17 @@ export class AutorizacoesTelaService {
     const vivas = vistas.filter((x) => estaViva(x.situacao));
     const podeParar = v.presidente || ajustes.gerentePara;
     const [pede, semPin, pedir] = await Promise.all([this.oQuePede(l, agora), this.semPin(e, u), v.presidente ? [] : this.oQueDaParaPedir(l)]);
-    const fez = vistas.flatMap((x) => x.usos.filter((y) => y.dia === x.hoje && y.situacao !== 'nao_desta_vez').map((y) => ({ em: y.em, linha: usoDeHoje(y, x, v) })));
     return {
       nivel: v.presidente ? 'presidente' : 'gerente', onde: minhas.length ? lojasDitas(minhas) : '', lojas: minhas.map(({ id, nome }) => ({ id, nome })), lidoEm: agora.toISOString(), semPin, podeParar, pedir, pede,
-      fez: { linhas: fez.sort((a, b) => (a.em < b.em ? 1 : -1)).map((f) => f.linha), resumo: resumoDosUsos(vistas) },
+      fez: { linhas: fezNoDia(l, null), resumo: resumoDosUsos(vistas) },
       parar: vivas.length && podeParar ? { botao: v.presidente ? 'Parar todas' : `Parar as ${daLojaDita(minhas)}`, quais: vivas.map((x) => `${CATALOGO[x.a.tipo].nome}, ${ondeVale(x.lojas)}`) } : null,
       lista: vistas.map(linhaDaLista),
     };
+  }
+
+  /** O que ele fez num dia (nulo: hoje) nas lojas desta pessoa, do mais novo para o mais velho: as palavras são as da tela. */
+  async doDia(u: Quem, dia: string | null, agora = new Date()): Promise<UsoNaTela[]> {
+    return fezNoDia(await this.ler(u, agora), dia);
   }
 
   /** O que pede uma resposta agora, na ordem de quem espera há mais: parou, vai acontecer, acaba, alguém pediu, o Mister oferece. */
@@ -166,7 +172,10 @@ export class AutorizacoesTelaService {
       const p = await this.proxima(l, x, agora);
       const falta = p ? diasEntre(x.hoje, p.dia) : -1;
       if (p && v.presidente && falta <= ajustes.avisarAntes)
-        itens.push({ ...base(x), chave: `proxima:${x.a.id}`, qual: 'proxima', texto: `${comMaiuscula(faltaDito(p.dia, x.hoje))}, às ${p.hora}`, acao: { texto: 'Não desta vez', faz: 'desta' }, selo: null });
+        itens.push({
+          ...base(x), chave: `proxima:${x.a.id}`, qual: 'proxima', acao: { texto: 'Não desta vez', faz: 'desta' }, selo: null,
+          texto: p.espera ? 'Ele não conseguiu avisar você antes, e espera a sua resposta em Mister › Para você' : `${comMaiuscula(faltaDito(p.dia, x.hoje))}, às ${p.hora}`,
+        });
     }
     const uma = (tipo: Tipo, loja: Loja) => ({ nome: `${CATALOGO[tipo].nome}${minhas.length > 1 ? `, ${loja.nome}` : ''}`, autorizacaoId: null, tipo, loja: { id: loja.id, nome: loja.nome } });
     for (const p of await pedidosAbertos(this.db, e.tenantId, minhas, v.presidente ? null : v.quem))
@@ -174,6 +183,14 @@ export class AutorizacoesTelaService {
         ...uma(p.tipo, p.loja), chave: `pedido:${p.id}`, qual: 'pedido', respostas: [],
         texto: v.presidente ? `${p.quem || 'O gerente'} pediu ${diaDito(hojeNa(p.loja, new Date(p.em)), hoje)}.${p.porque ? ` "${p.porque}"` : ''}` : `Você pediu ${diaDito(hojeNa(p.loja, new Date(p.em)), hoje)}`,
         acao: v.presidente ? { texto: 'Ver', faz: 'pedido' } : null, selo: v.presidente ? null : { tom: 'info', dito: 'Com o presidente' },
+      });
+    const doBoleto = v.presidente && tipoNoAr('boleto') ? await comoAntes(this.db, e.tenantId, minhas[0] ?? { fuso: null }, agora) : null;
+    if (doBoleto?.esperando)
+      itens.push({
+        chave: 'oferta:boleto', qual: 'oferta', nome: CATALOGO.boleto.nome, autorizacaoId: null, tipo: 'boleto', loja: null, respostas: [], acao: { texto: 'Ver', faz: 'oferta' }, selo: null,
+        texto: doBoleto.vale
+          ? `Continua como está até ${diaCurto(doBoleto.ate)}. Depois, só com a sua assinatura.`
+          : `Desde ${diaCurto(somarDias(doBoleto.ate, 1))}, ele pergunta antes de anotar. Para voltar, assine a frase.`,
       });
     if (v.presidente)
       for (const o of await ofertasPara(this.db, e.tenantId, v.quem, minhas, l.autorizacoes, ajustes, agora))
@@ -191,7 +208,11 @@ export class AutorizacoesTelaService {
     const fatos = (await planosPorPedir(this.db, l.e.tenantId, lojas, agora)).filter((f) => !l.usos.some((u) => u.fato === f.chave)).sort((a, b) => (a.em < b.em ? -1 : 1));
     const f = fatos[0];
     const loja = f && lojas.find((y) => y.id === f.unidadeId);
-    return loja ? { dia: hojeNa(loja, new Date(f.em)), hora: horaNa(loja, new Date(f.em)), acaba: String(f.dados.ultimoDia) } : null;
+    if (!loja) return null;
+    // A hora combinada no aviso da véspera. A empresa que o desligou não espera nada: vale a hora do fato.
+    const e = (await semVespera(this.db, l.e.tenantId)) ? null : vesperaDe(f, loja, x.a.assinadaPor, (await lerVesperas(this.db, l.e.tenantId, [f])).get(chaveDaVespera(f)), agora);
+    const em = new Date(e?.combinado ?? f.em);
+    return { dia: hojeNa(loja, em), hora: horaNa(loja, em), acaba: String(f.dados.ultimoDia), espera: e?.fase === 'pergunta' };
   }
 
   // ─── a gaveta ──────────────────────────────────────────────────────────────
@@ -204,7 +225,15 @@ export class AutorizacoesTelaService {
     const l = await this.ler(u, agora);
     const x = l.vistas.find((y) => y.a.id === id);
     if (!x) throw naoEncontrada();
-    return gavetaDe(x, l.v, l.foras, l.v.presidente ? await this.proxima(l, x, agora) : null, l.v.presidente || l.ajustes.gerentePara);
+    return gavetaDe(x, l.v, l.foras, l.v.presidente ? await this.proxima(l, x, agora) : null, l.v.presidente || l.ajustes.gerentePara, x.a.tipo === 'boleto' ? await this.doBoleto(l, x) : {});
+  }
+  /** O boleto que passou do limite, e o ajuste da empresa quando ele manda perguntar sempre. */
+  private async doBoleto(l: Lido, x: Vista): Promise<MaisDaGaveta> {
+    const [passou, ligadas] = await Promise.all([ultimoQuePassou(this.db, l.e.tenantId, x.a, x.hoje), lojasLigadas('boleto', this.db, l.e.tenantId, x.lojas)]);
+    return {
+      passou,
+      repare: ligadas.length || !tipoNoAr('boleto') ? null : { texto: 'O ajuste do boleto por foto manda perguntar toda vez. Enquanto estiver assim, ele pergunta antes de anotar.', abrir: { texto: 'Ver o ajuste', rota: '/mister?parte=avisos' } },
+    };
   }
 
   // ─── "Dar uma" ─────────────────────────────────────────────────────────────
@@ -220,7 +249,8 @@ export class AutorizacoesTelaService {
       opcoes.push({
         tipo, nome: t.nome, volta: t.volta, situacao: abertas.length ? 'livre' : livres.length ? 'sem_ligacao' : 'ja_vale',
         nota: abertas.length ? (valem.length ? `Já vale ${ondeVale(valem)}.` : null) : livres.length ? PRECISA[tipo] : null, lojas: abertas.map(({ id, nome }) => ({ id, nome })),
-        todas: abertas.length > 1 && abertas.length === todas.length, limites: [...t.limites], por: t.por === 'mes' ? 'mês' : 'dia', deInicio: { limite: t.deInicio.limite, dias: ajustes.diasNova },
+        todas: abertas.length > 1 && abertas.length === todas.length, limites: [...t.limites], por: t.por === 'mes' ? 'mês' : 'dia', valores: [...(t.valores ?? [])],
+        deInicio: { limite: t.deInicio.limite, ...(t.deInicio.valor ? { valor: t.deInicio.valor } : {}), dias: ajustes.diasNova },
         confere: [...t.confere, CONFERE_O_LIMITE], paraSozinha: ['Duas falhas seguidas.', 'Dois "não era para fazer" em 30 dias.', 'O seu acesso ao Regem terminou.', t.cai],
         avisaAntes: t.avisaAntes ? `${ajustes.avisarAntes === 1 ? 'Na véspera' : 'Dois dias antes'}, em "O que pede você", com o botão "Não desta vez"` : 'Não. Aqui não dá tempo',
       });
@@ -255,5 +285,10 @@ export class AutorizacoesTelaService {
   }
 }
 
-const faltaCriar = (p: PinDaPagina): boolean => p.tipo !== 'aprovacao';
+const fezNoDia = (l: Lido, dia: string | null): UsoNaTela[] =>
+  l.vistas
+    .flatMap((x) => x.usos.filter((y) => y.dia === (dia ?? x.hoje) && y.situacao !== 'nao_desta_vez').map((y) => ({ em: y.em, linha: usoDeHoje(y, x, l.v) })))
+    .sort((a, b) => (a.em < b.em ? 1 : -1))
+    .map((f) => f.linha);
+export const faltaCriar = (p: PinDaPagina): boolean => p.tipo !== 'aprovacao';
 const daLojaDita = (lojas: readonly Loja[]): string => (lojas.length === 1 ? naLoja(lojas[0].nome).replace(/^na /, 'da ').replace(/^em /, 'de ') : 'das suas lojas');

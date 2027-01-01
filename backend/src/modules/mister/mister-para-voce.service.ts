@@ -372,7 +372,7 @@ export class MisterParaVoceService {
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
     // Agenda de obrigações (O3): o imposto da empresa é só do presidente.
-    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel) || !autorizacoesPodeIrA(a, e.nivel) || !iasPodeIrA(a, e.nivel)) return false;
+    if (!agendaPodeIrA(a, e.nivel) || !caixaPodeIrA(a, e.nivel) || !campanhasPodeIrA(a, e.nivel) || !autorizacoesPodeIrA(a, e.nivel, e.colaboradorId) || !iasPodeIrA(a, e.nivel)) return false;
     // Vagas em ordem (CV5): o presidente e o gerente que vê Candidatos (a permissão se confere acima).
     if (!vagasPodeIrA(a, e.nivel)) return false;
     // Contratos da loja (CX5): ao gerente, só o que ele abre na tela.

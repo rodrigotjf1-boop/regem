@@ -4,6 +4,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { soLeOsMeusAvisos } from './mister-meus-avisos';
 import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DOS_MEUS_AVISOS, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
+import { FERRAMENTA_DE_MEXER_NA_AUTORIZACAO } from './mister-autorizacoes-ferramentas';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterFilaService, PerguntaNaFila, Trilha } from './mister-fila.service';
 import { FimDaPergunta, Vagas, cacheDeUmaHora, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
@@ -73,7 +74,7 @@ export function memoriaDoAcesso(memoria: TrocaDaMemoria[], escopo: { verValores:
 
 /** AG2 (testes 18 e 19): as ferramentas que mudam o que o Mister sabe, avisa ou aceita da pessoa — só com ela pedindo. Ler continua. */
 const gravaOJeitoDaPessoa = (nome: unknown, en: Record<string, unknown>): boolean =>
-  nome === FERRAMENTA_DE_LEMBRAR || nome === FERRAMENTA_DO_PIN_FALADO || (nome === FERRAMENTA_DOS_MEUS_AVISOS && !soLeOsMeusAvisos(en.acao)) || (nome === FERRAMENTA_DAS_REGRAS && !['buscar', 'listar', 'conferir'].includes(String(en.acao ?? '')));
+  nome === FERRAMENTA_DE_LEMBRAR || nome === FERRAMENTA_DO_PIN_FALADO || nome === FERRAMENTA_DE_MEXER_NA_AUTORIZACAO || (nome === FERRAMENTA_DOS_MEUS_AVISOS && !soLeOsMeusAvisos(en.acao)) || (nome === FERRAMENTA_DAS_REGRAS && !['buscar', 'listar', 'conferir'].includes(String(en.acao ?? '')));
 
 @Injectable()
 export class MisterAgenteService implements OnModuleInit {

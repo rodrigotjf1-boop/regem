@@ -78,6 +78,14 @@ const MOTIVO: Record<string, string> = {
   cnpj_diferente: 'o CNPJ do boleto não é o do fornecedor com esse nome',
   repetido: 'o mesmo boleto já está nas contas a pagar',
   modo: 'sua empresa pede para conferir antes',
+  // A frase que o presidente assina em Mister › Autorizações.
+  sem_autorizacao: 'para ele anotar sem perguntar, falta a sua assinatura',
+  acima_do_valor: 'passou do valor que você autorizou',
+  acima_do_limite: 'passou da quantidade que você autorizou no mês',
+  encaminhada: 'a foto veio encaminhada',
+  outra_assinou: 'quem autorizou foi outra pessoa',
+  outra_loja: 'a autorização não vale nesta loja',
+  autorizacao_parada: 'a autorização não estava valendo',
   informado: 'completado com o que você disse na conversa',
   // A nota do fornecedor (M3b).
   itens_nao_somam: 'os itens lidos não somam o total da nota',

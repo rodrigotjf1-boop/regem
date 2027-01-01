@@ -36,6 +36,8 @@ import { CAMPOS_DA_SAUDE, definicaoDaSaude, definicaoDoExame, FERRAMENTA_DO_EXAM
 import { ACOES_DA_FISCALIZACAO } from './mister-acoes-fiscalizacao';
 import { ACOES_DA_RETIRADA } from './mister-acoes-retirada';
 import { definicaoDoRecado, definicaoDosContratos, FERRAMENTA_DO_RECADO_DO_CONTRATO, FERRAMENTAS_DOS_CONTRATOS, REGRA_DOS_CONTRATOS } from './mister-contratos-ferramentas';
+import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
+import { definicaoDeMexerNaAutorizacao, definicaoDeVerAutorizacoes, FERRAMENTA_DE_MEXER_NA_AUTORIZACAO, FERRAMENTAS_DAS_AUTORIZACOES, REGRA_DAS_AUTORIZACOES } from './mister-autorizacoes-ferramentas';
 import { campanhasComTeto } from '../../common/campanhas-com-teto';
 import { vagasEmOrdem } from '../../common/vagas-em-ordem';
 import { ACOES_DAS_CAMPANHAS, ACOES_DAS_VAGAS } from './mister-acoes-campanhas-vagas';
@@ -206,7 +208,7 @@ ${REGRA_DO_LEITOR}- As notas de compra pela SEFAZ (Estoque › Notas de compra),
 - Ajustar o ponto é PROPOR com o PIN, sempre com o motivo: incluir a marcação esquecida (incluir_marcacao com pessoaDoPonto, tipoDaMarcacao, diaDaMarcacao — padrão hoje — e horaDaMarcacao) ou desconsiderar a marcação errada (desconsiderar_marcacao com pessoaDoPonto, diaDaMarcacao e horaDaMarcacao como está no ponto). Nada se apaga (Portaria 671): a inclusão entra como marcação de ajuste e a desconsiderada continua no registro. Abono e atestado ficam na tela (Pessoas › Gerenciamento de ponto).
 - Pagar o acerto de um entregador é PROPOR com o PIN (pagar_entregador com entregadorDoAcerto = o nome): o valor é o do cálculo da tela, nunca um valor dito na conversa; consulte acerto_dos_entregadores antes quando a pessoa perguntar quanto é. Sai como sangria do caixa de entregas, que precisa estar aberto.
 - Lançar uma contagem do estoque é PROPOR com o botão: contar_estoque com contados (cada um com insumo, quantidade e, se a pessoa disser, medida) e listaDeContagem quando houver mais de uma lista em Estoque › Contagem. Só os insumos ditos são contados e ajustados; diga isso. Insumo fora da lista não entra: a lista se muda pela tela.
-${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}${REGRA_DA_SAUDE}${REGRA_DA_FISCALIZACAO}${REGRA_DA_COZINHA}${REGRA_DA_MANUTENCAO}${REGRA_DO_PACOTE}${REGRA_DOS_CONTRATOS}${REGRA_DA_PREVISAO}${REGRA_DO_SALAO}${REGRA_DOS_TREINOS}${REGRA_DO_LUCRO}${REGRA_DOS_APLICATIVOS}${REGRA_DA_REPUTACAO}${REGRA_DAS_CAMPANHAS}${REGRA_DAS_VAGAS}${REGRA_DO_QUADRO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
+${REGRA_DA_CONCILIACAO}${REGRA_DO_GOVERNO}${REGRA_DOS_DADOS}${REGRA_DOS_PRAZOS}${REGRA_DA_SAUDE}${REGRA_DA_FISCALIZACAO}${REGRA_DA_COZINHA}${REGRA_DA_MANUTENCAO}${REGRA_DO_PACOTE}${REGRA_DOS_CONTRATOS}${REGRA_DA_PREVISAO}${REGRA_DO_SALAO}${REGRA_DOS_TREINOS}${REGRA_DO_LUCRO}${REGRA_DOS_APLICATIVOS}${REGRA_DA_REPUTACAO}${REGRA_DAS_CAMPANHAS}${REGRA_DAS_VAGAS}${REGRA_DAS_AUTORIZACOES}${REGRA_DO_QUADRO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
 - Mudar o preço de um produto também é só PROPOR, e pede o PIN: chame propor_acao com mudar_preco, produto, canais e precoNovo (o preço FINAL em reais). O Regem tem dois preços: balcao (o preço no balcão: PDV, comanda e mesa, QR da mesa e totem) e cardapio (o preço no cardápio digital: o cardápio online, o atendente do WhatsApp e a entrega lançada à mão); os outros canais são ifood e 99. "No Regem" sem dizer qual vai como regem: com o cardápio digital em branco, muda o balcão e o cardápio segue junto; com preço próprio no cardápio, o Regem devolve a pergunta — pergunte se é o do balcão, o do cardápio digital ou os dois, e proponha de novo com balcao, cardapio ou os dois. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta SÓ, com precos (um canal e o precoNovo de cada), no lugar de canais e precoNovo: nunca duas propostas do mesmo produto, porque a segunda troca a primeira. Sem o canal ou o preço final, pergunte; se a pessoa disser "aumenta 10%" ou "2 reais a mais", pergunte o preço final, sem fazer a conta. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nunca peça o PIN na conversa.
 - Mudar o horário da SEMANA da loja também é só PROPOR, e pede o PIN: chame propor_acao com mudar_horario, dias (os dias da semana) e abre e fecha em "HH:MM", ou fechado: true. Sem o dia ou a hora, pergunte. Se a pessoa falar de um dia só ("hoje", "amanhã", "neste domingo"), pergunte se é o horário de toda semana; para fechar só hoje ou por um tempo, é a pausa do canal, não o horário. Se a resposta disser que a loja tem horário separado, pergunte se é o de entrega ou o de retirada e passe em horarioDe. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
 ${REGRA_DA_AGENDA}- Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
@@ -593,6 +595,8 @@ export type NomeDaFerramenta =
   | (typeof FERRAMENTAS_DOS_CONTRATOS)[number]
   // Campanhas com teto, CV5 (só com `CAMPANHAS_COM_TETO=1`): o que a tela mostra, e a campanha que o presidente manda digitando "enviar" e o número, com o PIN.
   | (typeof FERRAMENTAS_DAS_CAMPANHAS)[number]
+  // O que ele faz sem perguntar, SQ3 (só com `MISTER_AUTORIZACOES=1`): ver, e o que a pessoa manda fazer com elas. Nenhuma usa uma autorização.
+  | (typeof FERRAMENTAS_DAS_AUTORIZACOES)[number]
   // Vagas em ordem, CV5 (só com `VAGAS_EM_ORDEM=1`): as vagas abertas e as fichas na ordem da tela, só com o primeiro nome.
   | typeof FERRAMENTA_DAS_VAGAS
   // O caixa dos próximos 90 dias, CX5 (só com `CAIXA_90_DIAS=1`): só do presidente.
@@ -796,6 +800,8 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   FERRAMENTA_DO_RECADO_DO_CONTRATO,
   // CV5: mostra a campanha inteira em outra mensagem; quem manda é o presidente, com a frase e o PIN. `campanhas_da_loja` e `vagas_em_ordem` são consulta.
   FERRAMENTA_DE_MANDAR_CAMPANHA,
+  // SQ3: para, dispensa, pede ou prepara a frase; `ver_autorizacoes` é consulta.
+  FERRAMENTA_DE_MEXER_NA_AUTORIZACAO,
   // ST5: mostra a lista da noite, ou o resumo das cobranças, em outra mensagem; quem manda é a pessoa. `salao_da_loja` é consulta.
   FERRAMENTA_DO_RECADO_DO_SALAO,
   // ST5: escreve a aula, que fica esperando a pessoa ler; `treinos_da_equipe` é consulta.
@@ -1416,6 +1422,8 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   definicaoDoRecado(LOJA),
   definicaoDasCampanhas(LOJA),
   definicaoDeMandarCampanha(LOJA),
+  definicaoDeVerAutorizacoes(),
+  definicaoDeMexerNaAutorizacao(LOJA),
   definicaoDasVagas(LOJA),
   definicaoDaPrevisao(),
   definicaoDoSalao(LOJA),
@@ -2048,6 +2056,7 @@ const REGRAS_COM_CHAVE: readonly { regra: string; ligada: () => boolean }[] = [
   { regra: REGRA_DO_LUCRO, ligada: () => lucroDoPratoLigado() },
   { regra: REGRA_DOS_APLICATIVOS, ligada: () => lojasNosAplicativosLigado() },
   { regra: REGRA_DAS_CAMPANHAS, ligada: () => campanhasComTeto() },
+  { regra: REGRA_DAS_AUTORIZACOES, ligada: () => misterAutorizacoesLigado() },
   { regra: REGRA_DAS_VAGAS, ligada: () => vagasEmOrdem() },
   { regra: REGRA_DA_REPUTACAO, ligada: () => avaliacoesComResposta() },
 ];
@@ -2089,6 +2098,7 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
     ...(comCaixa ? [] : [FERRAMENTA_DA_PREVISAO]),
     ...(contratosDaLojaLigado() ? [] : FERRAMENTAS_DOS_CONTRATOS),
     ...(comCampanhas ? [] : FERRAMENTAS_DAS_CAMPANHAS),
+    ...(misterAutorizacoesLigado() ? [] : FERRAMENTAS_DAS_AUTORIZACOES),
     ...(comVagas ? [] : [FERRAMENTA_DAS_VAGAS]),
     ...(comSalao ? [] : FERRAMENTAS_DO_SALAO),
     ...(comTreinos ? [] : FERRAMENTAS_DOS_TREINOS),

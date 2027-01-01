@@ -9,14 +9,14 @@ import type { Situacao } from '../mister-avisos.regras';
 import { avisosVistos, type VistoDaEmpresa } from '../mister-fiscal-avisos.service';
 import type { EscopoDoMister } from '../mister-ferramentas.service';
 import { lerAjustes } from './ajustes';
-import { TIPOS_DAS_AUTORIZACOES } from './aviso';
 import { CATALOGO, ehTipo, lojasDitas, type Tipo } from './catalogo';
 import { linhas, listaPg, semOsDados, semTabela } from './comum';
 import { CAIU_SOZINHA, type Fim } from './contas';
+import { situacoesDasPerguntas } from './perguntas.leitura';
 import { porqueParou } from './tela';
 
-// O que as autorizações levam para fora da tela delas: o aviso de que uma parou sozinha e a linha do resumo do dia. Só leitura. O que não deu para ler
-// agora fica como está: não fecha nem lembra (V37).
+// O que as autorizações levam para fora da tela delas: o aviso de que uma parou sozinha, as perguntas (`perguntas.leitura.ts`) e a linha do resumo do
+// dia. Só leitura. O que não deu para ler agora fica como está: não fecha nem lembra (V37).
 
 const logger = new Logger('MisterAvisos');
 /** Passou uma semana e ninguém a quis de volta: o aviso sai, e a tela continua mostrando. */
@@ -24,9 +24,19 @@ const DIAS_AVISANDO = 7;
 
 export async function situacoesDasAutorizacoes(db: DrizzleDB, soEmpresas: string[] | undefined, agora: Date): Promise<Situacao[]> {
   if (!misterAutorizacoesLigado()) return []; // desligado: o que estava aberto fecha calado
+  const paradas = await asQuePararam(db, soEmpresas, agora);
+  try {
+    return [...paradas, ...(await situacoesDasPerguntas(db, soEmpresas, agora))];
+  } catch (e) {
+    if (!semTabela(e)) logger.warn(`o que as autorizações perguntam não foi lido nesta volta: ${semOsDados(e)}`);
+    return paradas;
+  }
+}
+
+async function asQuePararam(db: DrizzleDB, soEmpresas: string[] | undefined, agora: Date): Promise<Situacao[]> {
   let vistos: VistoDaEmpresa[] = [];
   try {
-    vistos = await avisosVistos(db, TIPOS_DAS_AUTORIZACOES, soEmpresas);
+    vistos = await avisosVistos(db, ['autorizacao_parou'], soEmpresas);
     const paradas = linhas(
       await db.execute(sql`
         select a.id::text as id, a.tenant_id::text as "tenantId", a.tipo, a.fim, l.nomes, l.uma::text as "unidadeId", l.fuso, l.quantas
@@ -50,7 +60,7 @@ export async function situacoesDasAutorizacoes(db: DrizzleDB, soEmpresas: string
         tenantId: p.tenantId, unidadeId: p.quantas === 1 ? p.unidadeId : null, tipo: 'autorizacao_parou', chave,
         titulo: `Uma autorização parou: ${CATALOGO[p.tipo as Tipo].nome}, ${lojasDitas((p.nomes as string[]).map((nome) => ({ id: nome, nome })))}`,
         detalhe: `Ela parou sozinha, ${porqueParou(p.fim as Fim, p.tipo)}. Daqui para a frente, eu pergunto toda vez.\n\nPara ela voltar, só com o seu PIN, em Mister › Autorizações.`,
-        dados: { marco: chave, soPresidente: true, semResolvido: true },
+        dados: { marco: chave, soPresidente: true, semResolvido: true, autorizacaoId: p.id },
       } satisfies Situacao];
     });
   } catch (e) {
@@ -66,6 +76,7 @@ const FIZ: Readonly<Record<Tipo, (n: number) => string>> = {
   impressao: (n) => `reiniciei a impressão ${plural(n, 'vez', 'vezes')}`,
   teste: (n) => `mandei ${plural(n, 'via de teste', 'vias de teste')}`,
   nota: (n) => `perguntei ${plural(n, 'vez', 'vezes')} à SEFAZ`,
+  boleto: (n) => `anotei ${plural(n, 'boleto', 'boletos')} nas contas a pagar`,
 };
 /** "Sem perguntar, com a autorização assinada: reiniciei a impressão 2 vezes e religuei 1 produto. 1 não deu certo." */
 export function linhaDoResumo(quantas: ReadonlyArray<{ tipo: Tipo; feitas: number; falhas: number; semResposta: number }>): string | null {
@@ -79,8 +90,8 @@ export function linhaDoResumo(quantas: ReadonlyArray<{ tipo: Tipo; feitas: numbe
   return ditos.length ? `Sem perguntar, com a autorização assinada: ${ditos.join(' ')}` : null;
 }
 
-/** O que a frase fez nas lojas da pessoa no dia do resumo. A empresa que escolheu "só na hora" não tem a linha. */
-export async function doDiaNoResumo(db: DrizzleDB, e: Pick<EscopoDoMister, 'tenantId' | 'lojas'>, dia: string): Promise<string | null> {
+/** O que a frase fez nas lojas da pessoa no dia do resumo. A empresa que escolheu "só na hora" não tem a linha, e o gerente não lê as que são só do presidente. */
+export async function doDiaNoResumo(db: DrizzleDB, e: Pick<EscopoDoMister, 'tenantId' | 'lojas' | 'nivel'>, dia: string): Promise<string | null> {
   if (!misterAutorizacoesLigado() || !e.lojas.length || (await lerAjustes(db, e.tenantId)).contar === 'hora') return null;
   const r = linhas(
     await db.execute(sql`
@@ -90,5 +101,5 @@ export async function doDiaNoResumo(db: DrizzleDB, e: Pick<EscopoDoMister, 'tena
        where tenant_id = ${e.tenantId}::uuid and dia = ${dia}::date and unidade_id = any(${listaPg(e.lojas.map((l) => l.id))}::uuid[])
        group by tipo order by min(ordem)`),
   );
-  return linhaDoResumo(r.filter((l) => ehTipo(l.tipo)) as any);
+  return linhaDoResumo(r.filter((l) => ehTipo(l.tipo) && (e.nivel === 'presidente' || !CATALOGO[l.tipo].soPresidente)) as any);
 }

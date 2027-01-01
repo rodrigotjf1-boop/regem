@@ -380,6 +380,46 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  {
+    tipo: 'autorizacao_vespera',
+    grupo: 'O próprio Mister',
+    titulo: 'O que ele vai fazer com a sua autorização',
+    descricao: 'Antes de pedir o próximo plano de postagens, a quem assinou, com "Não desta vez". Se não chegar a tempo, ele não faz e pergunta. Desligado, ele faz sem avisar antes.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'autorizacao_acabando',
+    grupo: 'O próprio Mister',
+    titulo: 'Uma autorização acaba em uma semana',
+    descricao: 'A quem assinou, com "Renovar", que pede o PIN. Sem resposta, ela acaba na data, e ele volta a perguntar.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'autorizacao_pedido',
+    grupo: 'O próprio Mister',
+    titulo: 'O gerente pediu uma autorização',
+    descricao: 'O que ele quer que o Mister faça sem perguntar, na loja dele, e o motivo. Quem assina é o presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'autorizacao_oferta',
+    grupo: 'O próprio Mister',
+    titulo: 'O Mister oferece fazer sozinho',
+    descricao: 'Quando você aprova sempre a mesma coisa. No máximo uma por semana, fora do movimento da loja, e a que você recusou de vez não volta. Também o prazo para assinar a frase do boleto por foto.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'autorizacao_recado',
+    grupo: 'O próprio Mister',
+    titulo: 'Um recado tentou usar a sua autorização',
+    descricao: 'Quando a nota de um fornecedor traz um texto mandando fazer o que você autorizou. Ele não faz: só vale o registro do Regem.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // A IA do dono ligada ao Regem (VI3; protótipo `regem-ia-do-dono.html`). Texto fixo, só ao presidente, ligados de fábrica e comuns. A tela só os mostra com
   // `IA_DO_DONO` ligada.
   {
@@ -3091,6 +3131,12 @@ export const textoDoAviso = (s: { titulo: string; detalhe?: string | null; tipo?
   `${EMOJI_DO_AVISO[s.tipo ?? ''] ?? '⚠️'} ${s.titulo}.${s.detalhe ? `\n\n${s.detalhe}` : ''}`;
 /** O sinal de cada aviso que não é alerta (o resto vai com ⚠️). PC11c: a aprovação vencendo e o plano acabando, como no P49. */
 const EMOJI_DO_AVISO: Record<string, string> = {
+  // As autorizações (AG12): a que parou sozinha é alerta (⚠️).
+  autorizacao_vespera: '📅',
+  autorizacao_acabando: '⏳',
+  autorizacao_pedido: '🙋',
+  autorizacao_oferta: '💡',
+  autorizacao_recado: '🔎',
   ponto_do_mes: '📁',
   papel_mandado: '📄',
   dados_parte_da_loja: '🔐',

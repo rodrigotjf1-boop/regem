@@ -181,8 +181,9 @@ import { ehAvisoDoSalao, salaoPodeIrA, TIPOS_DO_SALAO } from './mister-avisos-sa
 import { situacoesDoSalaoNaVolta } from './mister-avisos-salao.leitura';
 import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas';
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
-import { autorizacoesPodeIrA, TIPOS_DAS_AUTORIZACOES } from './autorizacoes/aviso';
+import { autorizacoesPodeIrA, ehAvisoDasAutorizacoes, TIPOS_DAS_AUTORIZACOES } from './autorizacoes/aviso';
 import { situacoesDasAutorizacoes } from './autorizacoes/aviso.leitura';
+import { autorizacoesPelaConexao, botoesDaAutorizacao, saiuDasAutorizacoes } from './autorizacoes/toques';
 import { iasPodeIrA, TIPOS_DAS_IAS } from '../ia-do-dono/aviso';
 import { situacoesDasIas } from '../ia-do-dono/aviso.leitura';
 import { ehAvisoDasVagas, esteEDaGerencia, TIPOS_DAS_VAGAS, vagasPodeIrA } from './mister-avisos-vagas';
@@ -732,7 +733,7 @@ export class MisterAvisosService implements OnModuleInit {
     // Regras do salão e treino da equipe (ST5): ao gerente, só com Checklist & registros no perfil de agora.
     if (ehAvisoDoSalao(a.tipo) && !salaoPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
     // Campanhas com teto (CV1): o teto, também.
-    if (!campanhasPodeIrA(a, v!.nivel) || !autorizacoesPodeIrA(a, v!.nivel) || !iasPodeIrA(a, v!.nivel)) return false;
+    if (!campanhasPodeIrA(a, v!.nivel) || !autorizacoesPodeIrA(a, v!.nivel, v!.colaboradorId) || !iasPodeIrA(a, v!.nivel)) return false;
     // Vagas em ordem (CV5): o nome de quem mandou a ficha, só a quem ainda vê Candidatos.
     if (!vagasPodeIrA(a, v!.nivel) || (ehAvisoDasVagas(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'candidatos')))) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
@@ -792,6 +793,8 @@ export class MisterAvisosService implements OnModuleInit {
               ? saiuDosAvisos(a)
             : ehDeCampanhaOuDeVaga(a)
               ? saiuDosAvisosDeCampanhaEVaga(a)
+            : ehAvisoDasAutorizacoes(a.tipo)
+              ? saiuDasAutorizacoes()
             : doAplicativo
               ? saiuDosAplicativos(a.dados)
             : deReputacao
@@ -918,6 +921,8 @@ export class MisterAvisosService implements OnModuleInit {
         if (ehAvisoDosAplicativos(a.tipo)) return botoesDosAplicativos(a);
         // Campanhas e vagas (CV5): ver a campanha, deixar para lá, convidar, a tela e "Me lembra amanhã". Nenhum manda campanha nem convida sozinho.
         if (ehDeCampanhaOuDeVaga(a)) return botoesDeCampanhaEVaga(a);
+        // O que o Mister pode fazer sem perguntar (SQ3): a frase com o link do PIN, parar, "não desta vez" e dispensar. Nenhum assina.
+        if (ehAvisoDasAutorizacoes(a.tipo)) return botoesDaAutorizacao(a);
         // Avaliações e quem teve problema (RC5): o link do PIN, mudar o texto, a desculpa, a ideia para a cozinha e a tela. O toque confere tudo de novo.
         if (ehAvisoDaReputacao(a.tipo)) return botoesDaReputacao(a);
         // Saúde e segurança (SS4): pedir o horário à clínica, o texto a quem fez o programa, passar a tarefa da máquina e a tela.
@@ -2949,7 +2954,7 @@ export class MisterAvisosService implements OnModuleInit {
       contratoPodeIrA(a, l.nivel) &&
       salaoPodeIrA(a, l) &&
       campanhasPodeIrA(a, l.nivel) &&
-      autorizacoesPodeIrA(a, l.nivel) &&
+      autorizacoesPodeIrA(a, l.nivel, l.colaboradorId) &&
       iasPodeIrA(a, l.nivel) &&
       vagasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
@@ -3062,7 +3067,7 @@ export class MisterAvisosService implements OnModuleInit {
           ? saudePelaConexao(a, { texto: paraEsta, botoes: doAviso }, semJanela)
           : ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : campanhasEVagasPelaConexao(a, reputacaoPelaConexao(a, aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela), semJanela), semJanela);
+          : autorizacoesPelaConexao(a, campanhasEVagasPelaConexao(a, reputacaoPelaConexao(a, aplicativosPelaConexao(a, cozinhaPelaConexao(a, manutencaoSemPergunta(a, pacotePelaConexao(a, prazosPelaConexao(a, governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, taxasPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), semJanela), { semJanela }), semJanela), semJanela), semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

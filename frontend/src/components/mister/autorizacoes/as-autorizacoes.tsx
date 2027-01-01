@@ -20,6 +20,8 @@ export type Tocar = { aoAbrir: (id: string, nome: string) => void; aoVerOferta: 
 export function AsAutorizacoes({ t, ...tocar }: Tocar & { t: TelaDasAutorizacoes }) {
   const presidente = t.nivel === 'presidente';
   const nada = t.lista.length === 0;
+  // Quem já tinha o boleto por foto entrando sozinho não ouve que ele pergunta toda vez.
+  const jaAnota = t.pede.some((p) => p.qual === 'oferta' && !p.loja);
   return (
     <div className="space-y-5">
       {t.semPin ? (
@@ -31,7 +33,7 @@ export function AsAutorizacoes({ t, ...tocar }: Tocar & { t: TelaDasAutorizacoes
       ) : (
         nada &&
         (presidente ? (
-          <Chamada titulo="Você ainda não autorizou nada" texto="Hoje o Mister pergunta toda vez. Quando você aprovar a mesma coisa várias vezes, ele oferece.">
+          <Chamada titulo="Você ainda não autorizou nada" texto={`${jaAnota ? '' : 'Hoje o Mister pergunta toda vez. '}Quando você aprovar a mesma coisa várias vezes, ele oferece.`}>
             <Button type="button" className={BOTAO_DO_PE} onClick={tocar.aoDarUma}>
               Dar uma autorização
             </Button>
@@ -129,7 +131,15 @@ function ALista({ linhas: todas, umaLoja, aoAbrir }: { linhas: LinhaDaLista[]; u
   const linhas = sit ? base.filter((a) => a.situacao === sit) : base;
   const colunas: Coluna<LinhaDaLista>[] = [
     { titulo: 'Autorização', classe: 'min-w-44', celula: (a) => <NomeComApoio nome={a.nome} apoio={umaLoja ? undefined : a.onde} /> },
-    { titulo: 'Limite', classe: 'min-w-32', celula: (a) => <span className="break-words">{a.limite}</span> },
+    {
+      titulo: 'Limite', classe: 'min-w-32',
+      celula: (a) => (
+        <span className="inline-block min-w-0 break-words">
+          {a.limite}
+          {a.cada && <span className={`block text-xs ${texto2}`}>{a.cada}</span>}
+        </span>
+      ),
+    },
     {
       titulo: 'Usou', classe: 'min-w-32',
       celula: (a) => (

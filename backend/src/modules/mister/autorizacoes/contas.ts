@@ -1,7 +1,7 @@
 import { diaCurto } from '../../../common/horario-da-data';
 import { somarDias } from '../../../common/data';
 import { mesEscrito, noDia, plural } from '../../fiscal-conferencia/fiscal-conferencia.textos';
-import { CATALOGO, Por, Tipo } from './catalogo';
+import { CATALOGO, emReais, Por, Tipo } from './catalogo';
 
 // AS CONTAS DAS AUTORIZAÇÕES (AG12, fase SQ1): a situação, o limite, quando acaba e o que faz cair. Funções puras, sem relógio próprio:
 // quem chama diz que dia é hoje na loja. A tela, a rotina e a conversa usam as mesmas (V74), e a spec as confere com o protótipo.
@@ -13,6 +13,9 @@ export const diasEntre = (de: string, ate: string): number => Math.round(dia(ate
 export const FALHAS_QUE_PARAM = 2;
 export const NAO_ERA_QUE_PARAM = 2;
 export const DIAS_DO_NAO_ERA = 30;
+/** Por que não era para fazer. */
+export const PORQUES = ['estoque_errado', 'nao_queria', 'outro'] as const;
+export type Porque = (typeof PORQUES)[number];
 /** Uma semana antes de acabar, ela entra em "O que pede você". */
 export const DIAS_DO_ACABA_LOGO = 7;
 export const DIAS_DO_HISTORICO = 30;
@@ -122,6 +125,9 @@ export const diaDito = (dia: string, hoje: string): string => {
 };
 export const limiteDito = (tipo: Tipo, limite: number): string => `Até ${limite} por ${CATALOGO[tipo].por === 'mes' ? 'mês' : 'dia'}`;
 
+/** "De até R$ 2.000,00 cada", ao lado do limite. */
+export const cadaDito = (valor: number | null): string | null => (valor ? `De até ${emReais(valor)} cada` : null);
+
 /** "1 de 5". Com o limite baixado depois, "3, de até 2": o que já saiu continua escrito. */
 export const gastoDito = (n: number, limite: number): string => (n > limite ? `${n}, de até ${limite}` : `${n} de ${limite}`);
 
@@ -169,8 +175,44 @@ export function previaDoLimite(tipo: Tipo, porDia: readonly number[], limite: nu
   const base = { vezes: total, maisCheio, viriam };
   if (tipo === 'plano') return { ...base, texto: 'Acontece uma vez por mês. Antes de pedir, aparece em "O que pede você".' };
   if (!total) return { ...base, texto: 'Nos últimos 30 dias, isso não aconteceu nenhuma vez.' };
-  const fica = viriam ? `Com esse limite, ${viriam} ainda ${viriam === 1 ? 'viria' : 'viriam'} para você.` : 'Com esse limite, nenhuma viria para você.';
-  return { ...base, texto: `Nos últimos 30 dias, isso aconteceu ${vezes(total)}. No dia mais cheio, ${maisCheio}. ${fica}` };
+  return { ...base, texto: `Nos últimos 30 dias, isso aconteceu ${vezes(total)}. No dia mais cheio, ${maisCheio}. ${ficaPara(viriam, 'nenhuma')}` };
+}
+const ficaPara = (viriam: number, nenhum: string): string =>
+  viriam ? `Com esse limite, ${viriam} ainda ${viriam === 1 ? 'viria' : 'viriam'} para você.` : `Com esse limite, ${nenhum} viria para você.`;
+
+/** O mesmo, no boleto: os que passam do valor e os que passam da quantidade do mês ainda viram pergunta. `valores`: os dos últimos 30 dias. */
+export function previaDoBoleto(valores: readonly number[], limite: number, valor: number): PreviaDoLimite {
+  const viriam = valores.length - Math.min(limite, valores.filter((v) => v <= valor).length);
+  const texto = valores.length ? `Nos últimos 30 dias, você mandou ${plural(valores.length, 'boleto', 'boletos')}. ${ficaPara(viriam, 'nenhum')}` : 'Nos últimos 30 dias, você não mandou nenhum boleto.';
+  return { vezes: valores.length, maisCheio: 0, viriam, texto };
+}
+
+// ── o boleto de quem já usava (SQ-3) ──
+
+/** Quem já tinha o boleto por foto entrando sozinho continua assim por estes dias, com a frase esperando a assinatura. */
+export const DIAS_DE_QUEM_JA_USA = 30;
+/** O último dia como antes. `desde`: o dia em que a frase foi oferecida. */
+export const ateQuandoComoAntes = (desde: string): string => somarDias(desde, DIAS_DE_QUEM_JA_USA);
+
+/** Por que o boleto em que tudo confere virou pergunta. É também o motivo que fica guardado no documento. */
+export const PORQUES_DO_BOLETO = ['sem_autorizacao', 'acima_do_valor', 'acima_do_limite', 'encaminhada', 'outra_assinou', 'outra_loja', 'autorizacao_parada'] as const;
+export type PorqueDoBoleto = (typeof PORQUES_DO_BOLETO)[number];
+export interface BoletoLidoDaFoto {
+  centavos: number;
+  encaminhada: boolean;
+  /** Quem mandou é quem assinou? */
+  deQuemAssinou: boolean;
+}
+/**
+ * O boleto em que tudo confere entra pela frase? null = entra. Ela é "sempre que VOCÊ mandar a foto": a que veio de outra pessoa, encaminhada,
+ * é pergunta. `impede`: o que já não deixaria a frase valer (parou, acabou, o acesso, o módulo, um uso sem desfecho).
+ */
+export function porqueNaoPelaFrase(a: { limite: number; valorCentavos: number | null }, b: BoletoLidoDaFoto, usados: number, impede: boolean): PorqueDoBoleto | null {
+  if (impede) return 'autorizacao_parada';
+  if (!b.deQuemAssinou) return 'outra_assinou';
+  if (b.encaminhada) return 'encaminhada';
+  if (!a.valorCentavos || !(b.centavos > 0) || b.centavos > a.valorCentavos) return 'acima_do_valor';
+  return usados >= a.limite ? 'acima_do_limite' : null;
 }
 
 // ── o que ainda dá para autorizar ──

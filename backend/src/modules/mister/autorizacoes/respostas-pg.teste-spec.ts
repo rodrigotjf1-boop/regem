@@ -9,6 +9,7 @@ import { MisterNumeroService } from '../mister-numero.service';
 import { MisterPropostasService } from '../mister-propostas.service';
 import type { Bancada, CasaDeTeste } from '../quadro/bancada.teste-spec';
 import { batizar, DUAS_LOJAS, pelaPorta } from '../respostas-pg.teste-spec';
+import { AutorizacoesBoletoService } from './boleto.service';
 import {
   comPin, dar, desligarONumero, impressoraParou, impressoraVoltou, liameLigado, ligarONumero, lojaPronta, naPorta, notaSemResposta, PIN, planoAcabando, porForaDaGuarda, produtoVoltou, type LojaPronta, type Portas,
 } from './semente.teste-spec';
@@ -29,7 +30,7 @@ export function provaDasRespostas(bancada: () => Bancada): void {
     let p: Portas;
     let guardar: ReturnType<typeof respostasDoRoteiro>;
     let sefaz: string;
-    const hoje = dataNoFuso(new Date());
+    let hoje = dataNoFuso(new Date());
 
     beforeAll(async () => {
       b = bancada();
@@ -39,6 +40,7 @@ export function provaDasRespostas(bancada: () => Bancada): void {
     });
     afterAll(() => desligarONumero(b));
     beforeEach(() => {
+      hoje = dataNoFuso(new Date());
       sefaz = 'autorizada';
       jest.spyOn(b.peca(FiscalService), 'consultarNota').mockImplementation(async (_t: string, id: string) =>
         (await b.q('update nota_fiscal set status = $2, consultada_em = clock_timestamp(), tentativas_consulta = tentativas_consulta + 1 where id = $1 returning status, numero, motivo', [id, sefaz]))[0]);
@@ -171,6 +173,43 @@ export function provaDasRespostas(bancada: () => Bancada): void {
       guardar('ajustes · gerente', await p.ajustes(carlos));
       guardar('ajustes · salvos', await p.salvarAjustes(ana, { contar: 'os_dois', diasNova: 60 }));
     }, 240_000);
+
+    it('o boleto por foto: a frase de quem já o usava, e os que entraram por ela', async () => {
+      const casa = await batizar(b, await b.novaCasa(2), DUAS_LOJAS);
+      const ana = casa.presidente;
+      const lojas = casa.lojas.map((l) => l.id);
+      await comPin(b, ana);
+      const vencimento = somarDias(hoje, 11);
+      const boletos = b.peca(AutorizacoesBoletoService);
+      /** O boleto que o Mister leu na foto, com o código e quem recebe já conferidos. */
+      const foto = (beneficiario: string, centavos: number, mais: Record<string, unknown> = {}) =>
+        b.inserir('mister_documento', { tenant_id: casa.tenantId, unidade_id: lojas[0], colaborador_id: ana.colaboradorId, tipo: 'boleto', situacao: 'confirmar', motivo: 'sem_autorizacao', valor_centavos: centavos, vencimento, beneficiario, ...mais });
+      const manda = async (beneficiario: string, centavos: number) => {
+        const d = await foto(beneficiario, centavos);
+        const r = await boletos.podeEntrar({ documentoId: d.id, tenantId: casa.tenantId, unidadeId: lojas[0], colaboradorId: ana.colaboradorId, centavos, vencimento, beneficiario, encaminhada: false });
+        if (r.entra && r.usoId) await boletos.terminou(casa.tenantId, r.usoId, 'entrou', vencimento);
+        return r.entra;
+      };
+      // Já entrava sozinho antes de as autorizações existirem.
+      for (const [quem, centavos] of [['Embalagens Exemplo', 43_820], ['Hortifruti Exemplo', 62_000]] as const) await foto(quem, centavos, { situacao: 'lancado', motivo: 'sozinho', titulo_id: randomUUID() });
+      await volta(casa);
+      guardar('tela · o boleto espera', await p.tela(ana));
+      guardar('dar · o boleto espera', await p.dar(ana));
+      const ler = (nome: string, q: Record<string, unknown>) => p.frase(ana, Object.fromEntries(Object.entries(q).map(([k, v]) => [k, String(v)]))).then((f) => (guardar(`frase · ${nome}`, f), f));
+      const doBoleto = { acao: 'nova', tipo: 'boleto', lojas, limite: 10, valor: 200_000, dias: 90 };
+      await ler('boleto', doBoleto);
+      await ler('boleto, até R$ 500 cada', { ...doBoleto, valor: 50_000 });
+      guardar('feito · agora não, ao boleto', await p.agoraNao(ana, { de: 'mister', tipo: 'boleto', quando: 'depois' }));
+
+      const { id } = await dar(p, ana, { tipo: 'boleto', lojas, limite: 10, valor: 200_000 });
+      expect([await manda('Distribuidora Exemplo', 128_490), await manda('Embalagens Exemplo', 43_820), await manda('Frigorífico Exemplo', 264_000)]).toEqual([true, true, false]);
+      guardar('tela · o boleto vale', await p.tela(ana));
+      const gaveta: any = await p.gaveta(ana, id);
+      guardar('gaveta · boleto', gaveta);
+      await ler('boleto, mudar o valor', { acao: 'mudar', autorizacaoId: id, versao: gaveta.versao, limite: 10, valor: 50_000, dias: 90 });
+      await ler('boleto, mudar', { acao: 'mudar', autorizacaoId: id, versao: gaveta.versao, limite: 10, valor: 200_000, dias: 90 });
+      guardar('sozinho · com o boleto', await p.sozinho(ana));
+    }, 120_000);
 
     it('o que já sai sozinho', async () => {
       const antes = process.env.ATENDENTE_NO_REGEM;

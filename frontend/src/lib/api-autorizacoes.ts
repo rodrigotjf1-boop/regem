@@ -48,6 +48,7 @@ export const apiAutorizacoes = {
     mandar<{ parou: boolean; pausou: string[]; naoPausou: string[]; texto: string }>(`/usos/${no(usoId)}/nao-era`, { porque, ...(pausar ? { pausar } : {}) }),
   /** O gerente pede ao presidente. */
   pedir: ({ tipo, loja, porque }: { tipo: TipoDeAutorizacao; loja: string; porque: string }) => mandar<{ texto: string }>('/pedir', { tipo, loja, ...(porque.trim() ? { porque: porque.trim() } : {}) }),
-  /** Ao que o Mister ofereceu, ou ao que o gerente pediu. */
-  agoraNao: (o: { de: 'mister' | 'gerente'; tipo: TipoDeAutorizacao; loja: string; quando: 'depois' | 'nunca' }) => mandar<{ texto: string }>('/agora-nao', { de: o.de, tipo: o.tipo, loja: o.loja, quando: o.quando }),
+  /** Ao que o Mister ofereceu, ou ao que o gerente pediu. Sem loja, é a oferta da empresa inteira. */
+  agoraNao: (o: { de: 'mister' | 'gerente'; tipo: TipoDeAutorizacao; loja?: string; quando: 'depois' | 'nunca' }) =>
+    mandar<{ texto: string }>('/agora-nao', { de: o.de, tipo: o.tipo, ...(o.loja ? { loja: o.loja } : {}), quando: o.quando }),
 };

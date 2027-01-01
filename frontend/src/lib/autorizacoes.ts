@@ -7,7 +7,7 @@ export type TomDoServidor = 'ok' | 'warn' | 'crit' | 'info' | 'neu';
 export type TomNaTela = 'ok' | 'aviso' | 'critico' | 'info' | 'neutro';
 export const TOM: Readonly<Record<TomDoServidor, TomNaTela>> = { ok: 'ok', warn: 'aviso', crit: 'critico', info: 'info', neu: 'neutro' };
 
-export type TipoDeAutorizacao = 'religar' | 'plano' | 'impressao' | 'teste' | 'nota';
+export type TipoDeAutorizacao = 'religar' | 'plano' | 'impressao' | 'teste' | 'nota' | 'boleto';
 export type LojaDita = { id: string; nome: string };
 export type SituacaoDaAutorizacao = 'sozinha' | 'acaba' | 'valendo' | 'parada' | 'venceu';
 
@@ -20,6 +20,7 @@ export type QuePede = {
   selo: { tom: TomDoServidor; dito: string } | null;
   autorizacaoId: string | null;
   tipo: TipoDeAutorizacao;
+  /** Nula no que é da empresa inteira: a frase do boleto por foto, de quem já o usava. */
   loja: LojaDita | null;
   /** Só na oferta: as vezes em que a pessoa aprovou, da mais nova para a mais velha. */
   respostas: { oQue: string; quando: string }[];
@@ -43,6 +44,8 @@ export type LinhaDaLista = {
   nome: string;
   onde: string;
   limite: string;
+  /** "De até R$ 2.000,00 cada", nas que têm valor. */
+  cada: string | null;
   usou: string;
   gasto: number | null;
   teto: number;
@@ -78,7 +81,7 @@ export type AutorizacaoAberta = LinhaDaLista & {
   confere: string[];
   parouEm: string | null;
   pode: { parar: string | null; naLoja: string; continuaEm: string | null; desta: boolean; renovar: boolean; mudar: boolean; voltar: boolean; pedir: boolean };
-  escolhas: { limites: number[]; por: string; limite: number; dias: number };
+  escolhas: { limites: number[]; por: string; limite: number; valores: number[]; valor: number | null; dias: number };
 };
 export type OpcaoDeAutorizar = {
   tipo: TipoDeAutorizacao;
@@ -90,7 +93,9 @@ export type OpcaoDeAutorizar = {
   todas: boolean;
   limites: number[];
   por: string;
-  deInicio: { limite: number; dias: number };
+  /** Até quanto cada um, em centavos. Vazio nas que não têm valor. */
+  valores: number[];
+  deInicio: { limite: number; valor?: number; dias: number };
   confere: string[];
   paraSozinha: string[];
   avisaAntes: string;
@@ -112,6 +117,8 @@ export type FraseParaAssinar = {
   nome: string;
   lojas: LojaDita[];
   limite: number;
+  /** Até quanto cada um, em centavos. Nulo nas que não têm valor. */
+  valor: number | null;
   dias: number;
   ate: string;
   frase: string;
@@ -127,10 +134,10 @@ export type FraseParaAssinar = {
 // ── o que assinar ──
 
 export type AcaoDaAssinatura = 'nova' | 'mudar' | 'renovar' | 'voltar';
-/** O que a pessoa escolheu. `nova` diz o quê e onde; as outras partem de uma autorização que ela viu. */
+/** O que a pessoa escolheu. `nova` diz o quê e onde; as outras partem de uma autorização que ela viu. `valor`: só nas que têm, em centavos. */
 export type Escolha =
-  | { acao: 'nova'; tipo: TipoDeAutorizacao; lojas: string[]; limite: number; dias: number }
-  | { acao: 'mudar'; autorizacaoId: string; versao: number; limite: number; dias: number }
+  | { acao: 'nova'; tipo: TipoDeAutorizacao; lojas: string[]; limite: number; valor?: number; dias: number }
+  | { acao: 'mudar'; autorizacaoId: string; versao: number; limite: number; valor?: number; dias: number }
   | { acao: 'renovar' | 'voltar'; autorizacaoId: string; versao: number };
 
 /** A consulta da frase: os mesmos campos do corpo, em texto. */
@@ -155,6 +162,8 @@ export function fraseQueMudou(detalhes: unknown): Pick<FraseParaAssinar, 'frase'
 export const TITULO_DE_ASSINAR: Readonly<Record<AcaoDaAssinatura, string>> = {
   nova: 'Assinar a autorização', mudar: 'Mudar o limite', renovar: 'Renovar a autorização', voltar: 'Fazer valer de novo',
 };
+/** "até 10 por mês, de até R$ 2.000,00 cada", no meio de uma frase. */
+export const limiteNaFrase = (limite: string, cada: string | null): string => (cada ? `${limite}, ${cada.charAt(0).toLowerCase()}${cada.slice(1)}` : limite);
 /** Em "Mudar o limite", quando só dá para mudar por quantos dias ela vale. */
 export const tituloDeAssinar = (acao: AcaoDaAssinatura, limites: number): string => (acao === 'mudar' && limites < 2 ? 'Mudar por quantos dias vale' : TITULO_DE_ASSINAR[acao]);
 
@@ -162,6 +171,12 @@ export const tituloDeAssinar = (acao: AcaoDaAssinatura, limites: number): string
 export function ondeDaParaDar(o: OpcaoDeAutorizar, todas: TelaDeDar['todasAsLojas']): { v: string; rotulo: string; lojas: string[] }[] {
   const uma = o.lojas.map((l) => ({ v: l.id, rotulo: l.nome, lojas: [l.id] }));
   return o.todas && todas ? [...uma, { v: 'todas', rotulo: todas.nome, lojas: todas.ids }] : uma;
+}
+/** O que assinar de uma oferta, ou do pedido do gerente: na loja dela. Sem loja, é da empresa inteira. Nula: não dá mais para dar esta. */
+export function escolhaDaOferta({ tipo, loja }: Pick<QuePede, 'tipo' | 'loja'>, o: OpcaoDeAutorizar | undefined, todas: TelaDeDar['todasAsLojas']): (Escolha & { acao: 'nova' }) | null {
+  if (!o || (loja ? !o.lojas.some((x) => x.id === loja.id) : o.situacao !== 'livre')) return null;
+  const lojas = loja ? [loja.id] : ondeDaParaDar(o, todas).at(-1)?.lojas;
+  return lojas ? { acao: 'nova', tipo, lojas, ...o.deInicio } : null;
 }
 
 // ── a lista ──
@@ -200,6 +215,8 @@ export type TelaDoSozinho = {
   lidoEm: string;
   soma: { cliente: number | null; dinheiro: number | null; nota: number | null; assinada: number; semContar: string[] };
   linhas: LinhaSozinha[];
+  /** Os boletos que entraram pela frase assinada, no mês. Só o presidente recebe, e só quem já assinou uma. */
+  boleto: { nome: string; vezes: number; centavos: number } | null;
 };
 export const SITUACOES_DO_SOZINHO: readonly { tipo: TipoDoSozinho; rotulo: string; selo: string; tom: TomNaTela }[] = [
   { tipo: 'dinheiro', rotulo: 'Com dinheiro', selo: 'Com dinheiro', tom: 'aviso' }, { tipo: 'nota', rotulo: 'Na nota fiscal', selo: 'Na nota fiscal', tom: 'info' },

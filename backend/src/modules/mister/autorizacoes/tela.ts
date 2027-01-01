@@ -1,9 +1,9 @@
 import { somarDias } from '../../../common/data';
 import { comMaiuscula, mesEscrito, noDia } from '../../fiscal-conferencia/fiscal-conferencia.textos';
-import { CATALOGO, CONFERE_O_LIMITE, lojasDitas, naLoja, ondeVale, quandoAcabaDito, type Tipo, TIPOS } from './catalogo';
+import { CATALOGO, CONFERE_O_LIMITE, emReais, lojasDitas, naLoja, ondeVale, quandoAcabaDito, type Tipo, TIPOS } from './catalogo';
 import { hojeNa, horaNa, type Loja } from './comum';
 import {
-  ateQuando, diaDito, diasEntre, estaViva, faltaDito, gastoDito, limiteDito, naoEraQueContam, noDiaDe, noMes, ORDEM_DA_SITUACAO, quantasDito, quantosUsou, SITUACAO_DITA, teima, vezes, type Fim, type Situacao, type SituacaoDoUso,
+  ateQuando, cadaDito, diaDito, diasEntre, estaViva, faltaDito, gastoDito, limiteDito, naoEraQueContam, noDiaDe, noMes, ORDEM_DA_SITUACAO, quantasDito, quantosUsou, SITUACAO_DITA, teima, vezes, type Fim, type Situacao, type SituacaoDoUso,
 } from './contas';
 import { lojasDela, type Autorizacao, type Fora, type Uso } from './leitura';
 
@@ -140,6 +140,8 @@ export interface LinhaDaLista {
   nome: string;
   onde: string;
   limite: string;
+  /** "De até R$ 2.000,00 cada", nos que têm valor. */
+  cada: string | null;
   usou: string;
   /** Para a barra: só a que vale. */
   gasto: number | null;
@@ -155,12 +157,16 @@ export const limiteDe = (x: Vista): string =>
 export function linhaDaLista(x: Vista): LinhaDaLista {
   const viva = estaViva(x.situacao);
   return {
-    id: x.a.id, versao: x.a.versao, tipo: x.a.tipo, nome: CATALOGO[x.a.tipo].nome, onde: lojasDitas(x.lojas), limite: limiteDe(x), usou: quantasDito(x.a.tipo, x.a.limite, x.usos, x.situacao, x.hoje),
+    id: x.a.id, versao: x.a.versao, tipo: x.a.tipo, nome: CATALOGO[x.a.tipo].nome, onde: lojasDitas(x.lojas), limite: limiteDe(x), cada: cadaDito(x.a.valorCentavos), usou: quantasDito(x.a.tipo, x.a.limite, x.usos, x.situacao, x.hoje),
     gasto: viva ? quantosUsou(x.usos, CATALOGO[x.a.tipo].por, x.hoje) : null, teto: x.a.limite,
     ate: ateQuando({ ate: x.a.ate, fim: x.parou?.fim ?? null, fimEm: x.parou?.dia ?? null }, x.situacao, x.hoje), situacao: x.situacao, situacaoDita: SITUACAO_DITA[x.situacao], tom: TOM_DA_SITUACAO[x.situacao],
   };
 }
-export const naOrdem = (p: Vista, q: Vista): number => ORDEM_DA_SITUACAO[p.situacao] - ORDEM_DA_SITUACAO[q.situacao] || (p.a.ate < q.a.ate ? -1 : p.a.ate > q.a.ate ? 1 : TIPOS.indexOf(p.a.tipo) - TIPOS.indexOf(q.a.tipo) || (p.a.id < q.a.id ? -1 : 1));
+const entre = (p: string, q: string): number => (p < q ? -1 : p > q ? 1 : 0);
+/** Empatou em tudo: pela loja e por quando foi assinada, nunca pelo id, que é sorteado e muda quando ela se renova. */
+export const naOrdem = (p: Vista, q: Vista): number =>
+  ORDEM_DA_SITUACAO[p.situacao] - ORDEM_DA_SITUACAO[q.situacao] || entre(p.a.ate, q.a.ate) || TIPOS.indexOf(p.a.tipo) - TIPOS.indexOf(q.a.tipo) ||
+  entre(p.lojas.map((l) => l.nome).join(), q.lojas.map((l) => l.nome).join()) || entre(p.a.assinadaEm, q.a.assinadaEm) || entre(p.a.id, q.a.id);
 
 /** "Ontem foram 2. Em maio, 23." */
 export function resumoDosUsos(vistas: readonly Vista[]): string {
@@ -178,6 +184,8 @@ export interface ProximaVez {
   hora: string;
   /** O dia em que o de agora acaba. */
   acaba: string;
+  /** A hora chegou, e o aviso não tinha chegado a quem assinou: ele espera um "está certo". */
+  espera: boolean;
 }
 export interface GavetaDaAutorizacao extends LinhaDaLista {
   topo: { tom: Tom; titulo: string; texto: string };
@@ -193,11 +201,22 @@ export interface GavetaDaAutorizacao extends LinhaDaLista {
   /** Em qual loja alguém já parou, quando ela segue em outras. */
   parouEm: string | null;
   pode: { parar: string | null; naLoja: string; continuaEm: string | null; desta: boolean; renovar: boolean; mudar: boolean; voltar: boolean; pedir: boolean };
-  /** Para mudar o limite, ou fazer valer de novo. */
-  escolhas: { limites: number[]; por: string; limite: number; dias: number };
+  /** Para mudar o limite, ou fazer valer de novo. `valor`: até quanto cada um, nos que têm valor. */
+  escolhas: { limites: number[]; por: string; limite: number; valores: number[]; valor: number | null; dias: number };
+}
+/** O último que passou do limite: o que ele perguntou em vez de fazer. */
+export interface Passou {
+  quem: string;
+  centavos: number;
+  dia: string;
+}
+export interface MaisDaGaveta {
+  passou?: Passou | null;
+  /** A frase vale, mas um ajuste da empresa manda perguntar. */
+  repare?: GavetaDaAutorizacao['repare'];
 }
 
-export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: ProximaVez | null, podeParar: boolean): GavetaDaAutorizacao {
+export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: ProximaVez | null, podeParar: boolean, mais: MaisDaGaveta = {}): GavetaDaAutorizacao {
   const { a, situacao: s, hoje } = x;
   const t = CATALOGO[a.tipo];
   const viva = estaViva(s);
@@ -214,8 +233,10 @@ export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: Pr
     aconteceu: s === 'sozinha' && x.parou?.fim === 'falhas' ? asFalhas(x, v) : null,
     proxima: proxima && viva
       ? {
-        texto: `${comMaiuscula(faltaDito(proxima.dia, hoje))}, às ${proxima.hora}. O plano de agora acaba ${noDia(proxima.acaba, hoje)}.`,
-        desta: `${comMaiuscula(faltaDito(proxima.dia, hoje))} ele não pede o plano. O de agora acaba ${noDia(proxima.acaba, hoje)}.`,
+        texto: proxima.espera
+          ? `Ele não conseguiu avisar você antes, e espera a sua resposta em Mister › Para você. O plano de agora acaba ${noDia(proxima.acaba, hoje)}.`
+          : `${comMaiuscula(faltaDito(proxima.dia, hoje))}, às ${proxima.hora}. O plano de agora acaba ${noDia(proxima.acaba, hoje)}.`,
+        desta: `${proxima.espera ? 'Desta vez' : comMaiuscula(faltaDito(proxima.dia, hoje))} ele não pede o plano. O de agora acaba ${noDia(proxima.acaba, hoje)}.`,
       }
       : null,
     repare: teimosa && viva
@@ -223,7 +244,7 @@ export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: Pr
         texto: `${comMaiuscula(teimosa.oQue)} parou ${vezes(teimosa.vezes)} em ${mesEscrito(hoje)}. Reiniciar resolve na hora, mas não conserta.`,
         abrir: { texto: 'Pedir a manutenção', rota: '/manutencao' },
       }
-      : null,
+      : ((viva && mais.repare) || null),
     assinou: {
       titulo: `O que ${minuscula(semVirgula(quemAssinou))} assinou`, frase: a.frase, fica: a.fica,
       quem: `${quemAssinou} assinou ${diaDito(a.de, hoje)}, às ${horaNa(relogio, new Date(a.assinadaEm))}, com o PIN.`,
@@ -232,6 +253,7 @@ export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: Pr
       ...(viva ? [{ rotulo: t.por === 'mes' ? 'Este mês' : 'Hoje', valor: gastoDito(quantosUsou(x.usos, t.por, hoje), a.limite), barra: { gasto: quantosUsou(x.usos, t.por, hoje), teto: a.limite } }] : []),
       ...(t.por === 'dia' ? [{ rotulo: `Em ${mesEscrito(hoje)}`, valor: vezes(noMes(x.usos, hoje)), barra: null }] : []),
       ...(v.presidente ? [{ rotulo: `Desde que ${minuscula(semVirgula(quemAssinou))} assinou`, valor: vezes(x.usos.filter((u) => u.autorizacaoId === a.id && noDiaDe([u], u.dia)).length), barra: null }] : []),
+      ...(mais.passou ? [{ rotulo: 'Passou do limite', valor: `${mais.passou.quem}, ${emReais(mais.passou.centavos)}. ${comMaiuscula(noDia(mais.passou.dia, hoje))}, ele perguntou a você.`, barra: null }] : []),
     ],
     naoEra: nao.length
       ? {
@@ -246,7 +268,7 @@ export function gavetaDe(x: Vista, v: Visao, foras: readonly Fora[], proxima: Pr
       parar: viva && podeParar ? (continuam.length ? `Parar ${ondeVale(x.lojas)}` : 'Parar') : null, naLoja: ondeVale(x.lojas), continuaEm: continuam.length ? comMaiuscula(ondeVale(continuam)) : null,
       desta: v.presidente && viva && !!proxima, renovar: v.presidente && s === 'acaba', mudar: v.presidente && viva, voltar: v.presidente && !viva && a.ultima, pedir: !v.presidente && !viva && !t.soPresidente,
     },
-    escolhas: { limites: [...t.limites], por: t.por === 'mes' ? 'mês' : 'dia', limite: a.limite, dias: a.dias },
+    escolhas: { limites: [...t.limites], por: t.por === 'mes' ? 'mês' : 'dia', limite: a.limite, valores: [...(t.valores ?? [])], valor: a.valorCentavos, dias: a.dias },
   };
 }
 const semVirgula = (t: string) => t.replace(/,$/, '').replace(/, (gerente|presidente)$/, '');

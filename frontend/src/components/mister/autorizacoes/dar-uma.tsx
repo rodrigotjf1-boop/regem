@@ -3,6 +3,7 @@
 import { useId, useState } from 'react';
 import { apiAutorizacoes } from '@/lib/api-autorizacoes';
 import { ondeDaParaDar, type Escolha, type OpcaoDeAutorizar, type TelaDasAutorizacoes, type TelaDeDar } from '@/lib/autorizacoes';
+import { emReais } from '@/lib/conciliacao';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Bloco } from '@/components/conciliacao/quadro';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
@@ -19,7 +20,7 @@ import { AFrase, Barra, Dica, Escolher, LinhaPronta, Linhas, Lista, SeloDito } f
 const TITULO = 'dar-uma-titulo';
 const PASSOS = { oque: 1, limite: 2, frase: 3 } as const;
 type Passo = keyof typeof PASSOS;
-type EscolhaDeAgora = { o: OpcaoDeAutorizar; onde: string; limite: number; dias: number };
+type EscolhaDeAgora = { o: OpcaoDeAutorizar; onde: string; limite: number; valor?: number; dias: number };
 
 export function DarUma({ vez, pedir, aoDecidir }: { vez: number; pedir: TelaDasAutorizacoes['pedir'] | null; aoDecidir: (d: Decidir) => void }) {
   const { l, carregar } = useLeitura(apiAutorizacoes.dar, vez, 'Não consegui ler o que dá para autorizar agora.');
@@ -133,7 +134,7 @@ function Montando({ t, e, passo, aoMudar, aoIr, aoDecidir }: {
   const { o } = e;
   const lugares = ondeDaParaDar(o, t.todasAsLojas);
   const lugar = lugares.find((x) => x.v === e.onde) ?? lugares[0];
-  const escolha: Escolha = { acao: 'nova', tipo: o.tipo, lojas: lugar.lojas, limite: e.limite, dias: e.dias };
+  const escolha: Escolha = { acao: 'nova', tipo: o.tipo, lojas: lugar.lojas, limite: e.limite, ...(e.valor ? { valor: e.valor } : {}), dias: e.dias };
   const f = useFrase(escolha);
   const semFrase = f.erro ? <Falhou msg={f.erro} tentar={() => void f.pedir().catch(() => undefined)} /> : <SkeletonList rows={1} />;
 
@@ -145,6 +146,7 @@ function Montando({ t, e, passo, aoMudar, aoIr, aoDecidir }: {
           {o.limites.length > 1 && (
             <Escolher id={`${id}-limite`} rotulo={`Quantas vezes por ${o.por}`} valor={e.limite} opcoes={o.limites.map((n) => ({ v: n, rotulo: `Até ${n}` }))} aoMudar={(limite) => aoMudar({ ...e, limite })} />
           )}
+          {e.valor !== undefined && <Escolher id={`${id}-valor`} rotulo="Até quanto cada um" valor={e.valor} opcoes={o.valores.map((v) => ({ v, rotulo: emReais(v) }))} aoMudar={(valor) => aoMudar({ ...e, valor })} />}
           <Escolher id={`${id}-dias`} rotulo="Por quantos dias vale" valor={e.dias} opcoes={t.dias.map((n) => ({ v: n, rotulo: `${n} dias` }))} aoMudar={(dias) => aoMudar({ ...e, dias })} />
           {(lugares.length < 2 || o.limites.length < 2) && (
             <Pares>

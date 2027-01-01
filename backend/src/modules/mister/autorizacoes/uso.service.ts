@@ -17,6 +17,7 @@ import { MisterPropostasService } from '../mister-propostas.service';
 import { MisterTravasService } from '../mister-travas.service';
 import { dentroDaJanelaDoWhatsapp } from '../mister-avisos.regras';
 import { lerAjustes } from './ajustes';
+import { abrirAsFrases, entrouDito } from './boleto';
 import { CATALOGO, type Tipo } from './catalogo';
 import { daRotina, hojeNa, linhas, listaPg, lojasDaEmpresa, naVezDasAutorizacoes, semOsDados, semTabela, type Executor, type Loja } from './comum';
 import { caiPelosUsos, estaViva, type Fim, type SituacaoDoUso } from './contas';
@@ -26,6 +27,8 @@ import { lerAutorizacoes, lerUsos, lojasDela, type Autorizacao } from './leitura
 import { lojasLigadas, tipoNoAr } from './ligacao';
 import { NADA_SAIU, oQueImpede, quemAssinouVale, RESERVA_MAX_MIN, reservar, type Reserva } from './reserva';
 import { emFrase } from './tela';
+import { botaoNaoEra } from './toques';
+import { osAvisados } from './vespera';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -110,6 +113,8 @@ export class AutorizacoesUsoService implements OnModuleInit {
       r.usou += reservas.length;
       for (const x of reservas) await this.sair(tenantId, x, agora);
     });
+    // A frase do boleto por foto, para quem já o tinha entrando sozinho: os 30 dias começam aqui.
+    if (tipoNoAr('boleto')) await abrirAsFrases(this.db, hojeISO(), soEmpresas);
     return r;
   }
 
@@ -133,7 +138,9 @@ export class AutorizacoesUsoService implements OnModuleInit {
     const quando = agora ?? new Date();
     const vivas = (await lerAutorizacoes(this.db, tenantId, await lojasDaEmpresa(this.db, tenantId), quando, { semFim: true })).filter((a) => estaViva(a.situacao));
     for (const a of vivas) {
-      for (const f of await fatosDe(a.tipo, this.db, tenantId, lojasDela(a), agora)) {
+      const fatos = await fatosDe(a.tipo, this.db, tenantId, lojasDela(a), agora);
+      // O que avisa na véspera só acontece com quem assinou sabendo.
+      for (const f of CATALOGO[a.tipo].avisaAntes ? await osAvisados(this.db, tenantId, a.assinadaPor, lojasDela(a), fatos, quando) : fatos) {
         if (await this.agentes?.parado(AGENTE_MISTER, { tenantId, unidadeId: f.unidadeId })) continue;
         const r = await naVezDasAutorizacoes(this.db, tenantId, (tx) => reservar(tx, this.modulos, tenantId, a.id, f, agora));
         if ('nao' in r) continue;
@@ -210,13 +217,16 @@ export class AutorizacoesUsoService implements OnModuleInit {
       );
       if (!v) return;
       const ultimaEntrada = v.ultimaEntrada ? new Date(v.ultimaEntrada) : null;
-      if (!(await this.numero.semJanela()) && !dentroDaJanelaDoWhatsapp(ultimaEntrada, Date.now())) return;
+      const semJanela = await this.numero.semJanela();
+      if (!semJanela && !dentroDaJanelaDoWhatsapp(ultimaEntrada, Date.now())) return;
       const vez = await this.travas?.pedirVez({
         tenantId, unidadeId: u.unidadeId, colaboradorId: v.quem, origem: 'aviso', assunto: 'autorizacao_usada', ref: u.id,
         aviso: { telefone: v.telefone, ultimaEntrada, empresa: v.empresa, presidente: true },
       });
       if (vez && !vez.pode) return;
-      await this.numero.enviar(v.telefone, { texto: `${CATALOGO[u.tipo].fez}: ${u.oQue}. ${u.situacao === 'falhou' ? 'Não deu. ' : ''}${emFrase(resultado)}` });
+      // Pela conexão por QR Code o botão vira um número, e "1" chegaria sem dizer de que mensagem é.
+      const botoes = !semJanela && (u.situacao === 'feito' || u.situacao === 'sem_resposta') ? [botaoNaoEra(u.id)] : [];
+      await this.numero.enviar(v.telefone, { texto: `${CATALOGO[u.tipo].fez}: ${u.oQue}. ${u.situacao === 'falhou' ? 'Não deu. ' : ''}${emFrase(resultado)}`, ...(botoes.length ? { botoes } : {}) });
     } catch (e) {
       this.logger.warn(`o que uma autorização fez não foi contado na hora: ${semOsDados(e)}`);
     }
@@ -226,7 +236,7 @@ export class AutorizacoesUsoService implements OnModuleInit {
    * Fecha um uso, uma vez só. O que ainda não tinha saído fica `nao_saiu`, e não conta como falha. Na segunda falha seguida, a autorização
    * para na mesma transação.
    */
-  private async fechar(tenantId: string, usoId: string, comoFoi: 'feito' | 'falhou' | 'sem_resposta' | 'nao_saiu', resultado: string, agora: Date | null) {
+  async fechar(tenantId: string, usoId: string, comoFoi: 'feito' | 'falhou' | 'sem_resposta' | 'nao_saiu', resultado: string, agora: Date | null) {
     const r = await naVezDasAutorizacoes(this.db, tenantId, async (tx) => {
       const [u] = linhas(
         await tx.execute(sql`
@@ -263,6 +273,11 @@ export class AutorizacoesUsoService implements OnModuleInit {
     );
     let n = 0;
     for (const u of abertos) {
+      if (u.tipo === 'boleto') {
+        const d = await this.doBoleto(u);
+        if (d && (await this.fechar(tenantId, u.id, d.deu, d.texto, agora))) n++;
+        continue;
+      }
       // O plano que guardou o lugar e não chegou a sair: o processo parou no meio. Ainda dá tempo.
       if (!u.propostaId && u.situacao === 'reservado') {
         await this.sair(tenantId, { usoId: u.id, propostaId: null, unidadeId: u.unidadeId, quem: u.quem }, agora);
@@ -302,8 +317,18 @@ export class AutorizacoesUsoService implements OnModuleInit {
         return c ? (c.status === 'erro' ? { deu: 'falhou', texto: String(c.resultado ?? 'A via de teste não saiu.') } : { deu: 'feito', texto: DEPOIS }) : null;
       }
       case 'plano':
+      case 'boleto':
         return null;
     }
+  }
+
+  /** O boleto que guardou o lugar e não disse o que deu: o processo parou no meio. Entrou na lista de contas, ou não entrou. */
+  private async doBoleto(u: UsoAberto): Promise<Desfecho | null> {
+    const [d] = linhas(
+      await this.db.execute(sql`select titulo_id is not null as entrou, to_char(vencimento, 'YYYY-MM-DD') as vence from mister_documento where id = ${u.dados.documentoId}::uuid and tenant_id = ${u.tenantId}::uuid`),
+    );
+    if (d?.entrou) return { deu: 'feito', texto: entrouDito(d.vence) };
+    return u.velho ? { deu: 'nao_saiu', texto: 'Ele não entrou sozinho. Você decide.' } : null;
   }
 
   /** O pedido do plano fecha com a resposta do Liame. O que saiu e não se sabe do pedido é procurado pelo uso, e nunca pedido de novo. */
@@ -406,7 +431,8 @@ async function porQueCai(ex: Executor, tenantId: string, a: Autorizacao, lojas: 
   if (!(await quemAssinouVale(ex, tenantId, a.assinadaPor, dela))) return 'acesso';
   const hoje = hojeNa(dela[0] ?? lojas[0] ?? { fuso: null }, agora);
   const pelosUsos = caiPelosUsos((await lerUsos(ex, tenantId, [a.raizId], hoje)).filter((u) => u.autorizacaoId === a.id), hoje);
-  if (pelosUsos || !tipoNoAr(a.tipo)) return pelosUsos;
+  // O boleto não depende de ligação: o que o faz parar é o fornecedor que mudou, e isso só se vê quando o boleto chega.
+  if (pelosUsos || a.tipo === 'boleto' || !tipoNoAr(a.tipo)) return pelosUsos;
   return (await lojasLigadas(a.tipo, ex, tenantId, dela)).length ? null : 'ligacao';
 }
 

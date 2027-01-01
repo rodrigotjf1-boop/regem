@@ -5021,6 +5021,13 @@ export function testesDoMisterComPostgres(): void {
         c524: { qualContrato: 'segurança' },
         c527: { qualRecado: 'devolver' },
         c528: { qualRecado: 'quedas' },
+        // SQ3: o que ele faz sem perguntar. "Renova" só traz a frase; quem assina é o PIN, na página do Regem.
+        c400: { atoDaAutorizacao: 'parar_tudo' },
+        c401: { sobreAutorizacoes: 'fez' },
+        c402: { sobreAutorizacoes: 'fez', atoDaAutorizacao: 'nao_era', qualUso: 'a1c40001', porqueNao: 'estoque_errado' },
+        c403: { atoDaAutorizacao: 'renovar', qualAutorizacao: 'impressao' },
+        c407: { atoDaAutorizacao: 'autorizar', qualAutorizacao: 'teste' },
+        c409: { atoDaAutorizacao: 'nao_desta_vez', qualAutorizacao: 'plano' },
         // CV5: as campanhas com teto e as vagas em ordem. O texto e o convite só recebem o que a pessoa disse.
         c551: { qualCampanha: 'a da terça' },
         c552: { qualCampanha: 'a da terça' },

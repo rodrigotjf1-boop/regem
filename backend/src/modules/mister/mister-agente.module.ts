@@ -72,6 +72,10 @@ import { AutorizacoesPinService } from './autorizacoes/pin.service';
 import { AutorizacoesService } from './autorizacoes/autorizacoes.service';
 import { AutorizacoesSozinhoService } from './autorizacoes/sozinho.service';
 import { AutorizacoesTelaService } from './autorizacoes/tela.service';
+import { AutorizacoesBoletoService } from './autorizacoes/boleto.service';
+import { AutorizacoesPeloMisterService } from './autorizacoes/pelo-mister.service';
+import { AutorizacoesConversaService } from './autorizacoes/conversa.service';
+import { AutorizacoesToquesService } from './autorizacoes/toques.service';
 import { AutorizacoesUsoService } from './autorizacoes/uso.service';
 import { MisterPerfilConversaService } from './perfil/perfil.conversa.service';
 import { MisterPerfilNoiteService } from './perfil/perfil.noite.service';
@@ -368,6 +372,11 @@ import { MisterModule } from './mister.module';
     AutorizacoesSozinhoService,
     AutorizacoesTelaService,
     AutorizacoesUsoService,
+    AutorizacoesBoletoService,
+    // E a conversa delas (SQ3): a frase para a página do PIN, e os botões de cada mensagem.
+    AutorizacoesPeloMisterService,
+    AutorizacoesToquesService,
+    AutorizacoesConversaService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").
