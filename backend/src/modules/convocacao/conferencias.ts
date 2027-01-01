@@ -373,9 +373,13 @@ export function conferirConvocacao(e: EntradaDasConferencias): ResultadoDasConfe
         'cadastrado.';
     linhas.push({ codigo: 'piso', ok: true, titulo: `A hora acima do piso ${fracaoDoPiso}`, detalhe, frase: null });
   } else {
-    const frase =
-      `A hora do contrato ficou abaixo do maior piso da função na data ${fracaoDoPiso}. A hora precisa subir antes de convocar.`;
-    linhas.push({ codigo: 'piso', ok: false, titulo: `A hora abaixo do piso ${fracaoDoPiso}`, detalhe: frase, frase });
+    // Quem manda é o maior dos dois: sem piso, ou com o piso do ano anterior abaixo do mínimo de janeiro, a frase diz o mínimo.
+    const peloMinimo = !m.pisoHora || m.pisoHora < m.minimoHora;
+    const frase = peloMinimo
+      ? `A hora do contrato ficou abaixo do salário mínimo por hora na data ${fracaoDoPiso}, ${reais(m.minimoHora)}. A hora precisa subir antes de convocar.`
+      : `A hora do contrato ficou abaixo do maior piso da função na data ${fracaoDoPiso}. A hora precisa subir antes de convocar.`;
+    const titulo = peloMinimo ? `A hora abaixo do salário mínimo ${fracaoDoPiso}` : `A hora abaixo do piso ${fracaoDoPiso}`;
+    linhas.push({ codigo: 'piso', ok: false, titulo, detalhe: frase, frase });
   }
 
   // 8) As regras da Escala (A:138–139, A:170): descanso de 11 h, intervalo, nenhum turno ao mesmo tempo.

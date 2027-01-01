@@ -23,6 +23,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O salário mínimo de 2027 nas conferências do contrato (ERR-2186; 01/01/2027; sem migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM.**
+  A vaga CLT, o "Contratar", a convocação e a conta do dia passam a usar o mínimo da data (R$ 1.743,00 desde 01/01/2027), também quando o piso
+  cadastrado ficou abaixo dele. O módulo Contratação roda na nuvem: no servidor da loja nada muda, e não há pressa de atualizar por isto.
+
 - **O que os outros sistemas viram chega ao Mister (o que faltava da AG5, lado do Regem; 01/01/2027; mig 671, só nuvem) — depois do `.exe` 1.30.27;
   SÓ DA NUVEM, e desligado de fábrica: vale com `SUGESTOES_DE_FORA=1` no serviço da nuvem.** Sem a chave, a porta responde 404, a permissão não aparece no clique
   e nenhum aviso novo aparece em Avisos e relatórios. No servidor da loja nada muda: o único

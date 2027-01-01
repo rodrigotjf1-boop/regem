@@ -1,6 +1,7 @@
 import { parcelasDoDia } from '../../common/conta-do-turno';
 import { fgts, TABELAS_DO_INSS } from '../../common/inss-do-mes';
 import {
+  abaixoDoMinimo,
   aA,
   avisoDoMister,
   chaveNoFormulario,
@@ -281,7 +282,7 @@ describe('o INSS do mês (C:129–138, C:250–258)', () => {
       'Pelo acumulado, o 3º turno do mês desconta R$ 126,19 − R$ 83,61 = R$ 42,58, e o último Pix do mês já sai certo.',
     );
     expect(segunda.abaixoDoMinimo).toBe(
-      'Com 2 convocações, o mês fica abaixo de R$ 1.621,00 e só conta como tempo de contribuição se a Ana complementar (Emenda Constitucional ' +
+      'Com 2 convocações, o mês fica abaixo de R$ 1.743,00 e só conta como tempo de contribuição se a Ana complementar (Emenda Constitucional ' +
         '103/2019, art. 29); a guia e a alíquota ficam a confirmar.',
     );
   });
@@ -300,6 +301,12 @@ describe('o INSS do mês (C:129–138, C:250–258)', () => {
     );
     expect(nona.linhas[2]).toEqual({ rotulo: 'Já retido no mês', valorCentavos: -8 });
     expect(nona.abaixoDoMinimo).toBeNull();
+  });
+
+  it('o mês abaixo do salário mínimo é o da competência: R$ 1.700,00 alcança em dezembro de 2026 e não em janeiro de 2027', () => {
+    expect(abaixoDoMinimo(170_000, '2026-12-01')).toBe(false);
+    expect(abaixoDoMinimo(170_000, '2027-01-01')).toBe(true);
+    expect(abaixoDoMinimo(174_300, '2027-01-01')).toBe(false);
   });
 });
 

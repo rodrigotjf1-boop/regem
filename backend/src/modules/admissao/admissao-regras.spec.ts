@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { SALARIO_MINIMO } from '../vaga-clt/conferencia-da-vaga';
+import { salarioMinimoNaData } from '../../common/salario-minimo';
 import { contratadoDaFicha } from '../vagas/vagas';
 import { cpfMascarado, pixMascarado, primeiroNome } from './mascaras';
 import { LIMITE_DA_ADMISSAO, tipoPelosBytes } from './arquivo-da-admissao';
@@ -474,7 +474,7 @@ describe('admissão · o "Contratar" (o corpo, quem pode e a prévia)', () => {
   const porCodigo = (itens: Array<{ codigo: string; ok: boolean }>) => Object.fromEntries(itens.map((i) => [i.codigo, i.ok]));
 
   it('a prévia do intermitente: a hora da noite, o piso (ou o salário mínimo) e os colegas', () => {
-    const minimoHora = horaDoSalario(SALARIO_MINIMO.centavos, 220);
+    const minimoHora = horaDoSalario(salarioMinimoNaData(HOJE).centavos, 220);
     const p = { vinculo: 'intermitente' as const, horaDiaCentavos: minimoHora, horaNoiteCentavos: horaNoiteMinima(minimoHora) };
     expect(porCodigo(itensDaPrevia(ctx(), p, false))).toEqual({ hora_noite: true, piso: true, colegas: true });
     expect(itensDaPrevia(ctx(), p, false).find((i) => i.codigo === 'piso')!.detalhe).toContain('o salário mínimo');
@@ -495,6 +495,30 @@ describe('admissão · o "Contratar" (o corpo, quem pode e a prévia)', () => {
     expect(porCodigo(itensDaPrevia(ctx({ colega }), { vinculo: 'intermitente', horaDiaCentavos: 2600, horaNoiteCentavos: 4000 }, false)).colegas).toBe(true);
     // A função que não casa: os colegas ficam sem comparação (✓ com o motivo).
     expect(itensDaPrevia(ctx({ funcaoId: null }), p, false).find((i) => i.codigo === 'colegas')!.detalhe).toContain('não casa');
+  });
+
+  it('o salário mínimo é o do dia da contratação, e o piso do ano anterior não passa por cima dele', () => {
+    const p = (horaDiaCentavos: number) => ({ vinculo: 'intermitente' as const, horaDiaCentavos, horaNoiteCentavos: 99_999 });
+    const em2027 = { hoje: '2027-01-02', divisor: 210 };
+    const daPrevia = (extra: Partial<ContextoDoContratar>, hora: number) => itensDaPrevia(ctx(extra), p(hora), false).find((i) => i.codigo === 'piso')!;
+    // R$ 1.743,00 ÷ 210 = R$ 8,30; em dezembro, R$ 1.621,00 ÷ 210 = R$ 7,72.
+    expect(daPrevia({ hoje: '2026-12-31', divisor: 210 }, 772).ok).toBe(true);
+    expect(daPrevia(em2027, 829)).toMatchObject({ ok: false });
+    expect(daPrevia(em2027, 830)).toMatchObject({ ok: true });
+    const piso = { centavos: 163_721, fonte: 'Convenção da categoria 2026' };
+    expect(daPrevia({ ...em2027, piso }, 800)).toMatchObject({ ok: false });
+    expect(daPrevia({ ...em2027, piso }, 830).detalhe).toBe(
+      'R$ 8,30 a hora: o salário mínimo, R$ 1.743,00 por mês (o piso cadastrado, R$ 1.637,21, ficou abaixo dele), dividido por 210.',
+    );
+  });
+
+  it('a vaga CLT aberta em dezembro com o salário abaixo do mínimo de janeiro não contrata', () => {
+    const vaga = { id: 'v1', escala: '5x2' as const, salarioMesCentavos: 170_000, entrada: '10:00', saida: '19:00', funcaoId: 'f1', funcaoNome: 'Atendente', conferencia: [] };
+    const p = { vinculo: 'clt_5x2' as const, horaDiaCentavos: null, horaNoiteCentavos: null };
+    expect(porCodigo(itensDaPrevia(ctx({ clt: true, vaga }), p, false))).toEqual({ vaga: true });
+    const r = itensDaPrevia(ctx({ clt: true, vaga, hoje: '2027-01-02' }), p, false);
+    expect(porCodigo(r)).toEqual({ vaga: true, salario_minimo: false });
+    expect(r[1].detalhe).toBe('R$ 1.700,00 por mês, e o salário mínimo é R$ 1.743,00. Abra a vaga de novo pela Escala com o salário corrigido.');
   });
 
   it('a CI-2, o servidor atrasado e a trava dos 18 anos entram como ✕', () => {

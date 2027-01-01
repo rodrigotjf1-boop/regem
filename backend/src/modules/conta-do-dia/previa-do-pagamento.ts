@@ -98,7 +98,7 @@ export async function previaDoPagamento(exec: any, c: ContaLida, competencia: st
     marcaDoMes: marcaDoMes(competencia, antes),
     ir: { aConfirmar, texto: textoDoIr(aConfirmar, competencia, r.brutoDoMes) },
     tabela: { ano: tabela.ano, daCompetencia },
-    abaixoDoMinimo: !daMulta && abaixoDoMinimo(r.brutoDoMes),
+    abaixoDoMinimo: !daMulta && abaixoDoMinimo(r.brutoDoMes, competencia),
     vale: { valeCentavos: v.valeCentavos, percentual: v.percentual, baseCentavos: v.baseCentavos, descontoCentavos: v.descontoCentavos },
     antes,
     tabelaUsada: tabela,

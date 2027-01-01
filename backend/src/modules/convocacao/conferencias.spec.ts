@@ -61,7 +61,7 @@ describe('as conferências da convocação · a gaveta (A:129–141)', () => {
         true,
         'A hora acima do piso (÷210)',
         'R$ 50,00 contra R$ 9,08, o maior piso da função na data (a convenção coletiva dos garçons e atendentes de mesa, piso ' +
-          'normal, pelo divisor 210). O mínimo-hora é R$ 7,72.',
+          'normal, pelo divisor 210). O mínimo-hora é R$ 8,30.',
         null,
       ],
       [true, 'Regras da Escala', '11 h de descanso entre os dias, intervalo antes de 6 h seguidas e nenhum turno ao mesmo tempo.', null],
@@ -84,7 +84,7 @@ describe('as conferências da convocação · a gaveta (A:129–141)', () => {
     });
     // Sem piso cadastrado: o mínimo-hora (fora do protótipo).
     expect(conferirConvocacao(entrada({ piso: null })).linhas.find((l) => l.codigo === 'piso')?.detalhe).toBe(
-      'R$ 50,00 contra R$ 7,72, o mínimo-hora na data (pelo divisor 210). A função não tem piso cadastrado.',
+      'R$ 50,00 contra R$ 8,30, o mínimo-hora na data (pelo divisor 210). A função não tem piso cadastrado.',
     );
     // A hora da noite do contrato acima dos 20% aparece com o valor dela (fora do protótipo).
     expect(
@@ -150,6 +150,12 @@ describe('as conferências da convocação · a gaveta (A:129–141)', () => {
     // O ✕ da idade e do piso com o título da gaveta.
     expect(conferirConvocacao(entrada({ menor18: true })).linhas[5].titulo).toBe('Menor de 18 anos');
     expect(conferirConvocacao(entrada({ admissao: { ...entrada().admissao, horaDiaCentavos: 907 } })).linhas[6].titulo).toBe('A hora abaixo do piso (÷210)');
+    // Sem piso, ou com o piso do ano anterior abaixo do mínimo, quem trava é o salário mínimo da data (÷210).
+    for (const piso of [null, { centavos: 100_000, fonte: null }]) {
+      const l = conferirConvocacao(entrada({ piso, admissao: { ...entrada().admissao, horaDiaCentavos: 500 } })).linhas[6];
+      expect(l.titulo).toBe('A hora abaixo do salário mínimo (÷210)');
+      expect(l.frase).toMatch(/^A hora do contrato ficou abaixo do salário mínimo por hora na data \(÷210\), R\$ \d,\d\d\. A hora precisa subir antes de convocar\.$/);
+    }
     // Na hora do piso, igual passa (R$ 9,08).
     expect(conferirConvocacao(entrada({ admissao: { ...entrada().admissao, horaDiaCentavos: 908 } })).pode).toBe(true);
     // O menor de 18 num turno de dia passa; um que começa de madrugada trava com a frase do começo (fora do protótipo).

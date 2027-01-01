@@ -13,7 +13,8 @@ import { sqlChaveTelefone, chaveTelefone } from '../../common/telefone-chave';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ColaboradorService } from '../colaborador/colaborador.service';
 import { VERSAO_MINIMA_INTERMITENTE } from '../colaborador/vinculo';
-import { reais, SALARIO_MINIMO } from '../vaga-clt/conferencia-da-vaga';
+import { salarioMinimoNaData } from '../../common/salario-minimo';
+import { reais } from '../vaga-clt/conferencia-da-vaga';
 import { entraNaNoite, travadoPelaIdade } from '../vagas/decisao/decisao';
 import { contratadoDaFicha, paginaDaLinha } from '../vagas/vagas';
 import { recalcularAdmissao, registrarEventoDaAdmissao, type VinculoDaAdmissao } from './comum/itens-da-admissao';
@@ -307,11 +308,16 @@ export function itensDaPrevia(ctx: ContextoDoContratar, p: PedidoDoContratar, ja
           ? { codigo: 'hora_noite', ok: true, titulo: 'Hora de noite com 20% a mais', detalhe: `${reais(noite)} a hora de noite; o mínimo é ${reais(minimaNoite)}, a de dia com 20% a mais (CLT, art. 73).` }
           : { codigo: 'hora_noite', ok: false, titulo: 'A hora de noite está baixa', detalhe: `A hora de noite precisa ser pelo menos ${reais(minimaNoite)}: a de dia com 20% a mais (CLT, art. 73).` },
     );
-    const base = ctx.piso?.centavos ?? SALARIO_MINIMO.centavos;
+    // O maior dos dois: o piso do ano anterior pode ficar abaixo do mínimo de janeiro, e a hora nunca fica abaixo do mínimo.
+    const minimo = salarioMinimoNaData(ctx.hoje).centavos;
+    const pisoVale = ctx.piso && ctx.piso.centavos >= minimo ? ctx.piso : null;
+    const base = pisoVale?.centavos ?? minimo;
     const pisoHora = horaDoSalario(base, ctx.divisor);
-    const fonte = ctx.piso
-      ? `o piso ${ctx.piso.fonte ? ctx.piso.fonte : `cadastrado para ${funcao}`}, ${reais(base)} por mês`
-      : `o salário mínimo, ${reais(base)} por mês (nenhum piso cadastrado para a função: vale o maior da convenção da loja)`;
+    const fonte = pisoVale
+      ? `o piso ${pisoVale.fonte ? pisoVale.fonte : `cadastrado para ${funcao}`}, ${reais(base)} por mês`
+      : ctx.piso
+        ? `o salário mínimo, ${reais(base)} por mês (o piso cadastrado, ${reais(ctx.piso.centavos)}, ficou abaixo dele)`
+        : `o salário mínimo, ${reais(base)} por mês (nenhum piso cadastrado para a função: vale o maior da convenção da loja)`;
     itens.push(
       dia >= pisoHora
         ? { codigo: 'piso', ok: true, titulo: 'Acima do piso da função', detalhe: `${reais(pisoHora)} a hora: ${fonte}, dividido por ${ctx.divisor}.` }
@@ -351,6 +357,15 @@ export function itensDaPrevia(ctx: ContextoDoContratar, p: PedidoDoContratar, ja
             detalhe: `Nenhuma vaga CLT aberta nesta loja na ${escala} para esta ficha: abra a vaga pela Escala (aba Vaga CLT) e decida a ficha por ela.`,
           },
     );
+    // A vaga aberta em dezembro e contratada em janeiro: o salário dela foi conferido com o mínimo do ano anterior.
+    const minimo = salarioMinimoNaData(ctx.hoje).centavos;
+    if (ctx.vaga && ctx.vaga.salarioMesCentavos < minimo)
+      itens.push({
+        codigo: 'salario_minimo',
+        ok: false,
+        titulo: 'O salário da vaga está abaixo do salário mínimo',
+        detalhe: `${reais(ctx.vaga.salarioMesCentavos)} por mês, e o salário mínimo é ${reais(minimo)}. Abra a vaga de novo pela Escala com o salário corrigido.`,
+      });
     if (escala === '12x36')
       itens.push(
         ctx.acordo
