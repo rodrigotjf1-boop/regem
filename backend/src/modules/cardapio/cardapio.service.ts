@@ -846,6 +846,17 @@ export class CardapioService {
     // resumo "Motivo / Quer / Já fiz" e a mensagem guardada saem em linhas, em todo caminho (WhatsApp, Direct, chat…).
     const dto = dtoDoRobo && typeof dtoDoRobo === 'object' ? { ...dtoDoRobo, mensagem: mensagemDoRobo(dtoDoRobo.mensagem) } : dtoDoRobo;
     const cfg = await this.resolver(token);
+    // O IMPASSE repete na hora (V93, ERR-2178): gravar o caso também toca o marcador do sync da empresa, a mesma linha que a venda,
+    // a cozinha e as outras conversas tocam — com várias ao mesmo tempo o Postgres derruba uma (40P01), e a ferramenta voltava "o
+    // sistema não respondeu" com o cliente à espera da equipe. Em todo canal a gravação é UMA instrução ou UMA transação e o aviso à
+    // tela só sai depois dela: a que caiu não deixou nada, e repetir não abre o caso em dobro (o do mesmo cliente soma).
+    return repetirNoImpasse(() => this.abrirOCasoDoRobo(cfg, dto, ficha), {
+      aoRepetir: (n, e: any) => this.logger.warn(`abrir o caso caiu num impasse (tentativa ${n}): ${e?.code ?? e?.message}`),
+    });
+  }
+
+  /** O caso de cada canal (a porta é o `abrirAtendimento`, que confere a senha do robô e repete no impasse). */
+  private async abrirOCasoDoRobo(cfg: any, dto: any, ficha?: unknown) {
     // A conversa de TESTE do atendente (mig 382): o "telefone" é `teste:<id>` — NÃO abre caso, não pausa, não avisa
     // ninguém: calcula o que aconteceria (a mesma regra do caminho de verdade) e grava a linha 'sistema' no teste. NUNCA
     // cai no caminho do telefone.
