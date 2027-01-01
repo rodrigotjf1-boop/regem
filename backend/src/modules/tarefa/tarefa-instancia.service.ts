@@ -22,6 +22,7 @@ import {
   entitlement,
 } from '../../db/schema';
 import { resolverColaboradorTarefa } from '../../common/regras-negocio';
+import { conferirAsMarcas, guardarAsMarcas } from '../camera-e-foto/marcas-da-tarefa';
 import { maquinaNoTexto } from '../saude-trabalho/no-titulo';
 import { comOTreino, treinoDaTarefa } from '../saude-trabalho/tarefa-da-maquina';
 import { InstanciarTarefaDto } from './dto/instanciar-tarefa.dto';
@@ -223,7 +224,30 @@ export class TarefaInstanciaService {
       ? new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
       : null;
 
-    const [row] = await this.db
+    // A foto repetida (mig 654): só com a impressão que a tela mandou, e só na tarefa que tem foto certa. Sem isso, nada muda aqui.
+    const marcas =
+      dto.marcas?.length && ['feita', 'parcial'].includes(dto.estado)
+        ? await conferirAsMarcas(this.db, { tenantId, tarefaId: id, fotos, marcas: dto.marcas, mesmaFoto: dto.mesmaFoto === true })
+        : null;
+    if (marcas)
+      return this.db.transaction(async (tx) => {
+        const fechada = await this.fechar(tx, tenantId, id, dto, colaboradorId, fotos, expurgo);
+        await guardarAsMarcas(tx, tenantId, id, marcas);
+        return fechada;
+      });
+    return this.fechar(this.db, tenantId, id, dto, colaboradorId, fotos, expurgo);
+  }
+
+  private async fechar(
+    ex: Pick<DrizzleDB, 'update'>,
+    tenantId: string,
+    id: string,
+    dto: ConcluirTarefaDto,
+    colaboradorId: string,
+    fotos: string[],
+    expurgo: string | null,
+  ) {
+    const [row] = await ex
       .update(tarefaInstancia)
       .set({
         estado: dto.estado,

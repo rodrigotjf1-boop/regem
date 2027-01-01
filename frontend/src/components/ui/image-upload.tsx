@@ -55,6 +55,7 @@ export function ImageUpload({
   compact = false,
   maxDim,
   accept,
+  aoEnviar,
 }: {
   value?: string;
   onChange: (url: string) => void;
@@ -70,6 +71,8 @@ export function ImageUpload({
   maxDim?: number;
   // accept: restringe os formatos (ex.: 'image/png,image/jpeg' nos complementos).
   accept?: string;
+  // aoEnviar: o que o servidor devolveu, com o arquivo que subiu — antes do onChange. Só a foto da tarefa usa (a repetida, mig 654).
+  aoEnviar?: (resposta: { url: string; arquivo?: string }, enviado: File) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [enviando, setEnviando] = useState(false);
@@ -89,6 +92,7 @@ export function ImageUpload({
     try {
       const enviar = maxDim ? await reduzirImagem(file, maxDim) : file;
       const res = await api.upload(enviar);
+      aoEnviar?.(res, enviar);
       onChange(res.url);
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Falha no upload');

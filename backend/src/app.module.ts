@@ -93,6 +93,7 @@ import { LojasNosAplicativosModule } from './modules/lojas-nos-aplicativos/lojas
 import { RegrasDoSalaoModule } from './modules/regras-do-salao/regras-do-salao.module';
 import { TreinoEquipeModule } from './modules/treino-equipe/treino-equipe.module';
 import { QuantoPrepararModule } from './modules/quanto-preparar/quanto-preparar.module';
+import { CameraEFotoModule } from './modules/camera-e-foto/camera-e-foto.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -233,6 +234,10 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Tarefas › Pedidos de produção › Preparo de hoje (fases QP1 e QP2, mig 653): quanto fazer de cada item, a prova da conta e as ordens abertas com
       // um toque — tabelas só da nuvem; nasce desligado (`QUANTO_PREPARAR=1`).
       QuantoPrepararModule,
+      // Checklist & registros › Fotos (fase OL1) e Cancelamentos de itens › Caixa e câmera (fase OL2), mig 654: a foto da tarefa ao lado da certa da
+      // casa e o turno que fugiu do comum — tabelas só da nuvem; nasce desligado (`PADRAO_POR_FOTO=1` e `CAIXA_CONFERIDO=1`). A foto repetida é
+      // conferida na porta das tarefas, nos dois lados.
+      CameraEFotoModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,

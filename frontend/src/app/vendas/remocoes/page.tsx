@@ -19,6 +19,9 @@ import {
 import { BarraPeriodo, usePeriodo } from '@/components/relatorios/periodo';
 import { useEscopoDeLoja } from '@/components/relatorios/escopo';
 import { AvisoDeLimite, ErroDeLeitura } from '@/components/relatorios/pecas';
+import { SecaoDoCaixa } from '@/components/camera-e-foto/secao-do-caixa';
+import { useParteDoCaixa } from '@/components/camera-e-foto/use-parte-do-caixa';
+import { Partes } from '@/components/ui/partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -32,6 +35,9 @@ import { AvisoDeLimite, ErroDeLeitura } from '@/components/relatorios/pecas';
 // contagens e o CSV olhavam só essas — a retirada 301 não se achava. Agora a busca, a situação e quem retirou vão ao SERVIDOR, que
 // devolve a página, o total e as contagens; "Mostrar mais" traz as seguintes e o CSV lê todas as páginas com os mesmos filtros
 // (`lib/retiradas.ts`). O servidor da loja de versão anterior manda a lista de sempre — aí a tela filtra e conta aqui, como antes.
+//
+// CAIXA E CÂMERA (31/12/2026, protótipo `mockups/regem-camera-e-foto.html`, OL-1): a segunda parte, só do presidente e só com o recurso ligado.
+// Sem ela, a tela é a de sempre, sem a faixa de partes.
 
 const LIMITE_ANTIGO = 300;
 const ID_TITULO = 'itens-titulo';
@@ -48,6 +54,7 @@ export default function CancelamentosDeItensPage() {
   const router = useRouter();
   const periodo = usePeriodo('30');
   const loja = useEscopoDeLoja();
+  const doCaixa = useParteDoCaixa();
   const [rows, setRows] = useState<any[] | null>(null);
   // `pagina` null = servidor antigo (a lista de sempre, filtrada aqui).
   const [pagina, setPagina] = useState<PaginaVista | null>(null);
@@ -163,9 +170,28 @@ export default function CancelamentosDeItensPage() {
     }
   }
 
+  const partes = doCaixa.existe && (
+    <Partes
+      partes={[{ key: 'itens', label: 'Itens retirados' }, { key: 'caixa', label: 'Caixa e câmera' }]}
+      ativa={doCaixa.aberta ? 'caixa' : 'itens'}
+      aoEscolher={(p) => doCaixa.abrir(p === 'caixa')}
+      rotulo="Partes de Cancelamentos de itens"
+    />
+  );
+  if (doCaixa.aberta)
+    return (
+      <Shell eyebrow="Cancelamentos de itens" title="Caixa e câmera">
+        <div className="space-y-4">
+          {partes}
+          <SecaoDoCaixa />
+        </div>
+      </Shell>
+    );
+
   return (
     <Shell eyebrow="Relatórios" title="Cancelamentos de itens">
       <div className="space-y-4">
+        {partes}
         <p className={`text-sm ${texto2}`}>Itens retirados de comandas de mesa depois de lançados, com quem retirou e a justificativa.</p>
         <BarraPeriodo periodo={periodo} escopo={loja.texto} total={loja.opcao} atualizadoEm={atualizadoEm} carregando={carregando} aoAtualizar={() => void carregar()} />
 

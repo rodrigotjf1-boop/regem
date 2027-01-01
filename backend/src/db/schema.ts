@@ -499,6 +499,8 @@ export const tarefaInstancia = pgTable('tarefa_instancia', {
   motivo: text('motivo'),
   fotoRef: text('foto_ref'),
   fotos: jsonb('fotos').notNull().default('[]'), // comprovação (até 3); expurgo em 30d
+  // A tabela tem também `fotos_marcas` (mig 654: a impressão de cada foto). Fica FORA daqui de propósito: quem lê a tarefa inteira devolve a linha à
+  // tela, e a resposta de hoje não muda. Quem a usa lê e grava por SQL (`modules/camera-e-foto/marcas-da-tarefa.ts`).
   dataExpurgo: date('data_expurgo'), // LGPD: expurgo das fotos da tarefa
   concluidoPorId: uuid('concluido_por_id').references(() => colaborador.id),
   concluidoEm: timestamp('concluido_em', { withTimezone: true }),
@@ -6784,4 +6786,132 @@ export const preparoLoja = pgTable('preparo_loja', {
   marca: text('marca').notNull(),
   conta: jsonb('conta').notNull(),
   feitaEm: timestamp('feita_em', { withTimezone: true }).notNull(),
+});
+
+// ===== conferir pela foto e pelo caixa ===== (mig 654; protótipo `mockups/regem-camera-e-foto.html`, fases OL1 e OL2)
+// `foto_certa` desce à loja; as outras quatro são só da nuvem. As contas moram em `modules/camera-e-foto/`.
+export const fotoCerta = pgTable('foto_certa', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tarefaDefId: uuid('tarefa_def_id').notNull(), // sem chave estrangeira: pode chegar à loja antes da tarefa
+  tarefa: text('tarefa').notNull(), // o título: a tarefa de todo dia nasce de novo a cada dia, e é a mesma por ele
+  versao: integer('versao').notNull().default(1),
+  nome: text('nome').notNull(),
+  tipo: text('tipo').notNull(), // prato | vitrine | limpeza | salao
+  url: text('url').notNull(),
+  pontos: jsonb('pontos').notNull().default([]), // de 1 a 5 frases
+  compara: boolean('compara').notNull().default(false), // as duas derivadas pela nuvem, das chaves e dos ajustes
+  recusaRepetida: boolean('recusa_repetida').notNull().default(false),
+  valeDesde: timestamp('vale_desde', { withTimezone: true }).notNull().defaultNow(),
+  saiuEm: timestamp('saiu_em', { withTimezone: true }), // nula = a que vale
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const fotoConferida = pgTable('foto_conferida', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  fotoCertaId: uuid('foto_certa_id')
+    .notNull()
+    .references(() => fotoCerta.id, { onDelete: 'cascade' }),
+  tarefaDefId: uuid('tarefa_def_id').notNull(),
+  tarefaInstanciaId: uuid('tarefa_instancia_id')
+    .notNull()
+    .references(() => tarefaInstancia.id, { onDelete: 'cascade' }),
+  foto: text('foto').notNull(),
+  dia: date('dia').notNull(),
+  tiradaEm: timestamp('tirada_em', { withTimezone: true }).notNull(),
+  arquivo: text('arquivo'),
+  situacao: text('situacao').notNull().default('espera'), // espera | lida | repetida | sem_leitura
+  respostas: jsonb('respostas'), // sim | nao | nao_da_para_ver, um por ponto
+  temGente: boolean('tem_gente'),
+  repetidaDe: date('repetida_de'),
+  tentativas: smallint('tentativas').notNull().default(0),
+  proximaEm: timestamp('proxima_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  pega: uuid('pega'),
+  pegaAte: timestamp('pega_ate', { withTimezone: true }),
+  motivo: text('motivo'),
+  lidaEm: timestamp('lida_em', { withTimezone: true }),
+  decidido: text('decidido'), // leu_errado | mudou
+  decididoEm: timestamp('decidido_em', { withTimezone: true }),
+  outraTarefaId: uuid('outra_tarefa_id'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const fotoRecado = pgTable('foto_recado', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  fotoCertaId: uuid('foto_certa_id')
+    .notNull()
+    .references(() => fotoCerta.id, { onDelete: 'cascade' }),
+  faltam: jsonb('faltam').notNull().default([]),
+  quando: text('quando').notNull(), // agora | turno
+  saiEm: timestamp('sai_em', { withTimezone: true }).notNull(),
+  saiuEm: timestamp('saiu_em', { withTimezone: true }),
+  alertaId: uuid('alerta_id'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// O turno que cancelou muito mais do que o comum. Não diz quem estava no caixa, em lugar nenhum.
+export const caixaCaso = pgTable('caixa_caso', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  sessaoId: uuid('sessao_id'),
+  tipo: text('tipo').notNull(), // cancela | sangria
+  caixa: text('caixa').notNull().default(''),
+  dia: date('dia').notNull(),
+  iguais: jsonb('iguais').notNull().default([]),
+  linhas: jsonb('linhas').notNull().default([]),
+  regra: smallint('regra').notNull(),
+  conversa: jsonb('conversa'),
+  toques: jsonb('toques').notNull().default({}),
+  versao: integer('versao').notNull().default(1),
+  turnoFechadoEm: timestamp('turno_fechado_em', { withTimezone: true }).notNull(),
+  lidoEm: timestamp('lido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  fechadoEm: timestamp('fechado_em', { withTimezone: true }),
+  total: integer('total').notNull().default(0),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const cameraFotoAjuste = pgTable('camera_foto_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  caixaLigado: boolean('caixa_ligado').notNull().default(false),
+  caixaLigadoEm: timestamp('caixa_ligado_em', { withTimezone: true }),
+  aPartirDe: smallint('a_partir_de').notNull().default(4),
+  cienciaDocumentoId: uuid('ciencia_documento_id'),
+  impactoRef: text('impacto_ref'),
+  impactoNome: text('impacto_nome'),
+  impactoEm: timestamp('impacto_em', { withTimezone: true }),
+  compararFoto: boolean('comparar_foto').notNull().default(true),
+  pedirOutra: boolean('pedir_outra').notNull().default(true),
+  quandoAcabando: text('quando_acabando').notNull().default('prato_vitrine'), // prato_vitrine | parar
+  leitura: text('leitura'), // pronta | sem_ligacao | nao_chegou
+  leituraEm: timestamp('leitura_em', { withTimezone: true }),
+  versao: integer('versao').notNull().default(1),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
 });

@@ -1,6 +1,7 @@
 import { nomeDoAnexo } from './anexo-do-servidor';
 import { baseDaApi } from './origem-api';
 import { VERSAO_DA_TELA } from './versao-da-tela';
+import type { MarcaDaFoto } from './marca-da-foto';
 import type { CanalConferido, FotosDaLoja, RespostaDaConferencia, TipoConferido } from './conferencia-apps';
 import type { RespostaDasTaxas } from './calculadora-preco';
 import type { AberturasDaPagina, AvisoDoBanco, ConducaoDosAprovados } from './vagas-ficha';
@@ -918,7 +919,8 @@ async function uploadFile(path: string, file: File | null, campos?: Record<strin
     // quem lê `.message` segue igual.
     throw new ApiError({ status: res.status, code: body.code, message: body.message || `Erro ${res.status}` });
   }
-  return res.json() as Promise<{ url: string; path: string }>;
+  // `arquivo`: a impressão do arquivo, só na empresa que confere a foto repetida (mig 654).
+  return res.json() as Promise<{ url: string; path: string; arquivo?: string }>;
 }
 
 export const api = {
@@ -3521,10 +3523,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  concluirTarefa: (id: string, estado: string, motivo?: string, fotos?: string[]) =>
+  // `marcas` e `mesmaFoto` só vão quando há: a mesma foto de outro dia responde 409 `FOTO_REPETIDA`, e "é esta mesmo" a deixa passar (mig 654).
+  concluirTarefa: (id: string, estado: string, motivo?: string, fotos?: string[], marcas?: MarcaDaFoto[], mesmaFoto?: boolean) =>
     req(`/tarefas-instancias/${id}/estado`, {
       method: 'PATCH',
-      body: JSON.stringify({ estado, motivo, fotos }),
+      body: JSON.stringify({ estado, motivo, fotos, marcas, mesmaFoto: mesmaFoto || undefined }),
     }),
   // Escalados de uma função (+setor) numa data, para escolher o responsável.
   tarefaResponsaveis: (data: string, funcaoId: string, setorId?: string) => {

@@ -51,6 +51,8 @@ interface Opcoes {
   metodo?: 'POST' | 'PUT';
   corpo?: unknown;
   arquivo?: File;
+  /** O nome do campo em que a porta espera o arquivo. Sem ele, `file`. */
+  campoDoArquivo?: string;
   /** O que vai junto do arquivo, no mesmo envio. */
   campos?: Record<string, string>;
   /** A loja da anotação que esperou a rede: o seletor pode ter mudado. */
@@ -81,7 +83,7 @@ async function chamar<T>(caminho: string, o: Opcoes, ler: (res: Response) => Pro
   if (o.arquivo) {
     form = new FormData();
     for (const [nome, valor] of Object.entries(o.campos ?? {})) form.append(nome, valor);
-    form.append('file', o.arquivo);
+    form.append(o.campoDoArquivo ?? 'file', o.arquivo);
   }
   let res: Response;
   let corpo: { message?: unknown; code?: string; details?: unknown } | null = null;

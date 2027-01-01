@@ -119,6 +119,9 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // O aviso na hora de lançar (mig 658, Regras do salão): o que cada loja marcou, a regra e as noites de show. Só a NUVEM escreve → só DESCE;
   // o PDV, a comanda e o garçom do servidor da loja leem daqui, também sem internet.
   { tabela: 'salao_na_conta', direcao: 'desce', cursor: 'updated_at' },
+  // A foto certa de cada tarefa (mig 654): só a NUVEM escreve → só DESCE. O servidor da loja precisa dela para reconhecer, sem internet, a mesma
+  // foto mandada em dois dias. Sem chave estrangeira para a tarefa: pode chegar antes dela.
+  { tabela: 'foto_certa', direcao: 'desce', cursor: 'updated_at' },
   { tabela: 'kds_cor_config', direcao: 'ambos', cursor: 'updated_at' },
   // O que o painel manda cada KDS mostrar (mig 338, o mapa dos entregadores): marcado na nuvem desce, marcado na loja
   // sobe. Uma linha por KDS (o id é o do equipamento), então as duas pontas geram a mesma e o LWW resolve. Depois de
@@ -592,6 +595,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'tipo_sangria', 'sangria_correcao',
   // O aviso na hora de lançar (mig 658): o que a nuvem gravou antes de a loja receber o `.zip` desce (uma linha por loja).
   'salao_na_conta',
+  // A foto certa (mig 654): idem (uma linha por versão de cada foto certa).
+  'foto_certa',
   // O histórico do pedido alterado (mig 362): o que a nuvem gravou antes de a loja receber o `.zip` desce.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem (poucas linhas, de vida curta).
@@ -741,6 +746,8 @@ export const LOJA_COLUNA = new Set<string>([
   'destilado_entrada',
   // O aviso na hora de lançar (mig 658): uma linha por loja.
   'salao_na_conta',
+  // A foto certa (mig 654): a de cada loja.
+  'foto_certa',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {

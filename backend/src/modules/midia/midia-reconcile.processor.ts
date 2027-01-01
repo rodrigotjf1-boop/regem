@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { fotosQueSobem, trocarOEndereco } from '../camera-e-foto/marcas-da-tarefa';
 import { MidiaService } from './midia.service';
 
 // Colunas de imagem que o edge reconcilia (local → nuvem): as do catálogo, a foto do visor de uma medida da cozinha (mig 622), as da
@@ -100,10 +101,29 @@ export class MidiaReconcileProcessor {
           this.logger.log(`${alvo.tabela}#${l.id}: imagem local → nuvem`);
         }
       }
+      await this.asFotosDasTarefas(soEmpresas);
     } catch (e: any) {
       this.logger.warn(`reconcile falhou: ${e?.message ?? e}`);
     } finally {
       this.rodando = false;
     }
+  }
+
+  /**
+   * A foto da tarefa que tem foto certa (mig 654) sobe para a nuvem comparar. São até 3 numa lista, e não uma coluna: por isso fica fora dos ALVOS.
+   * A das outras tarefas continua só no disco da loja, com o prazo de 30 dias dela.
+   */
+  private async asFotosDasTarefas(soEmpresas?: string[]) {
+    const vez = 'tarefa_instancia.fotos';
+    const tarefas = await fotosQueSobem(this.db, { padraoLocal: PADRAO_DA_MIDIA_LOCAL, depoisDe: this.depoisDe.get(vez) ?? ZERO, lote: this.lote, soEmpresas });
+    this.depoisDe.set(vez, tarefas.length < this.lote ? ZERO : tarefas[tarefas.length - 1].id);
+    for (const t of tarefas)
+      for (const foto of t.fotos) {
+        if (!this.midia.ehUrlLocal(foto)) continue;
+        const novo = await this.midia.replicarViaNuvem(foto).catch(() => null);
+        if (!novo) continue; // sem internet ou o arquivo sumiu → a vez dela volta no rodízio
+        await trocarOEndereco(this.db, t.id, foto, novo);
+        this.logger.log(`tarefa_instancia#${t.id}: foto local → nuvem`);
+      }
   }
 }

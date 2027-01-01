@@ -4086,6 +4086,8 @@ const VOLTA_DA_NUVEM = new Set([
   'tipo_sangria', 'sangria_correcao',
   // O aviso na hora de lançar (mig 658, Regras do salão): só a nuvem escreve, só desce.
   'salao_na_conta',
+  // A foto certa de cada tarefa (mig 654): só a nuvem escreve, só desce.
+  'foto_certa',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
@@ -4740,6 +4742,12 @@ const SO_NUVEM = new Set([
   'salao_noite',
   'salao_curso',
   'salao_cobranca',
+  // Conferir pela foto e pelo caixa (mig 654; a migration roda nas duas pontas, e estas quatro ficam vazias na loja): a comparação de cada foto, o
+  // que foi para a tela da cozinha, o turno que fugiu do comum e os ajustes. A loja só precisa da foto certa, que desce.
+  'foto_conferida',
+  'foto_recado',
+  'caixa_caso',
+  'camera_foto_ajuste',
   // mig 663 — a aula de 2 minutos com quem recebe e quem fez, a reclamação de som e o recado a um colega: a aula chega pelo celular da pessoa, que já
   // fala com a nuvem, e o resto é do presidente e do gerente.
   'treino_config',

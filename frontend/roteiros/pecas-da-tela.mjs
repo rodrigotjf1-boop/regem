@@ -83,7 +83,7 @@ export async function osBlocos(blocos, pecas) {
 }
 
 // ── a virada da tabela para os cartões ────────────────────────────────────────────────────
-/** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? */
+/** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? A faixa das partes, no celular, não conta (`medir`). */
 const formaDaLista = (page) =>
   page.evaluate(
     () =>
@@ -92,7 +92,7 @@ const formaDaLista = (page) =>
           pronto({
             tabela: !!document.querySelector('main table'),
             rolam: [...document.querySelectorAll('main *')]
-              .filter((el) => el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
+              .filter((el) => el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && !(el.classList.contains('faixa-abas') && window.innerWidth < 640))
               .map((el) => `${el.tagName.toLowerCase()} ${el.scrollWidth}>${el.clientWidth}`),
           });
         requestAnimationFrame(() => requestAnimationFrame(ver));

@@ -1,0 +1,226 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import { comCaminhoPorEmpresa } from '../../db/drizzle.module';
+import { comEmpresaNoBanco, PoolComEmpresa } from '../../db/pool-com-empresa';
+import * as schema from '../../db/schema';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
+import { AsFotos, NAO, NAO_DEU, PONTOS, SIM } from './as-fotos.teste-spec';
+import { AGORA, BancoDaFoto, HOJE, impressao, onde, SO_O_RELOGIO, type QuemMexe } from './banco-da-foto.teste-spec';
+import { naLoja, OCaixa, RELATORIO } from './o-caixa.teste-spec';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// COM A SEPARAÇÃO POR EMPRESA LIGADA NO BANCO, TUDO IGUAL (não roda sozinho: quem o chama é a spec que já montou o banco da nuvem, onde as regras
+// existem). A mesma história acontece em duas empresas, uma pela conexão de sempre e a outra como no ar: o pedido de quem está na tela vai pelo
+// banco da empresa dele, e a rotina, que olha todas, pela de sempre. As respostas têm de ser as mesmas. Tudo inventado.
+
+const NOME = 'camera_e_foto_separada';
+const TABELAS = ['foto_certa', 'foto_conferida', 'foto_recado', 'caixa_caso', 'camera_foto_ajuste'] as const;
+const APAGAR = [
+  ...['foto_recado', 'foto_conferida', 'foto_certa', 'caixa_caso', 'camera_foto_ajuste', 'graph_ligacao', 'alerta_kds', 'tarefa_instancia', 'tarefa_def', 'escala_alocacao', 'escala_regra', 'etiqueta'],
+  ...['ciencia', 'documento_controlado', 'lancamento_caixa', 'comanda_item', 'comanda', 'caixa_sessao', 'equipamento', 'produto', 'contador', 'colaborador'],
+];
+const SABADO = '2027-07-10';
+const BURGER = 'Foto do burger na passagem';
+const VITRINE = 'Foto da vitrine de doces';
+
+class BancoDaNuvemDaFoto extends BancoDaFoto {
+  private daEmpresa!: PoolComEmpresa;
+  constructor(private readonly url: string, private readonly separada: boolean) {
+    super();
+  }
+  override async montar(): Promise<void> {
+    const conexao = { connectionString: this.url, max: 4, application_name: NOME, options: '-c timezone=UTC' };
+    this.pool = new Pool(conexao);
+    this.daEmpresa = new PoolComEmpresa(conexao);
+    this.db = comCaminhoPorEmpresa(drizzle(this.pool, { schema }) as any, drizzle(this.daEmpresa as any, { schema }) as any);
+    this.auditoria = new AuditoriaService(this.db);
+    await this.q(`insert into empresa (id, nome) values ($1, 'Burger da Praça')`, [this.T]);
+    this.centro = await this.loja(this.T, 'Loja Centro');
+    this.norte = await this.loja(this.T, 'Loja Norte');
+  }
+  override async desmontar(): Promise<void> {
+    await this.esvaziar(APAGAR, [this.T]).catch(() => {});
+    await this.daEmpresa?.end();
+    await this.pool?.end();
+  }
+  /** O pedido de quem está na tela: no caminho separado, como o interceptor faz com o token. */
+  pedido = async <R>(fn: () => Promise<R> | R): Promise<R> => (this.separada ? await comEmpresaNoBanco(this.T, async () => await fn()) : await fn());
+}
+
+/** Os ids viram a ordem em que aparecem: duas histórias iguais ficam com o mesmo texto. */
+const semIds = (v: unknown): unknown => {
+  const vistos = new Map<string, string>();
+  const texto = JSON.stringify(v, (_, x) => (x === undefined ? null : x)).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => {
+    if (!vistos.has(id)) vistos.set(id, `id-${vistos.size + 1}`);
+    return vistos.get(id)!;
+  });
+  return JSON.parse(texto);
+};
+/** O que a porta recusou, com o motivo e o que ela mandou junto. */
+const recusa = async (p: Promise<unknown>): Promise<unknown> => p.then(() => 'não recusou', (e) => ({ status: e.getStatus(), ...e.getResponse() }));
+
+export function provaDaCameraEFoto(url: () => string): void {
+  describe('a câmera e a foto, com a separação por empresa ligada no banco', () => {
+    const chaves = { PADRAO_POR_FOTO: process.env.PADRAO_POR_FOTO, CAIXA_CONFERIDO: process.env.CAIXA_CONFERIDO };
+    let bancos: Record<'sempre' | 'separada', BancoDaNuvemDaFoto>;
+    let quem: Record<'sempre' | 'separada', QuemMexe>;
+
+    beforeAll(async () => {
+      jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: AGORA });
+      Object.assign(process.env, { PADRAO_POR_FOTO: '1', CAIXA_CONFERIDO: '1' });
+      bancos = { sempre: new BancoDaNuvemDaFoto(url(), false), separada: new BancoDaNuvemDaFoto(url(), true) };
+      for (const b of Object.values(bancos)) await b.montar();
+      quem = { sempre: await bancos.sempre.quemMexe(), separada: await bancos.separada.quemMexe() };
+    }, 60_000);
+    afterAll(async () => {
+      jest.useRealTimers();
+      for (const [nome, valor] of Object.entries(chaves)) {
+        if (valor === undefined) delete process.env[nome];
+        else process.env[nome] = valor;
+      }
+      for (const b of Object.values(bancos ?? {})) await b.desmontar();
+    });
+
+    /** A foto certa, a que não bate, a escura, a repetida e tudo o que o gerente faz com elas. */
+    async function asFotos(qual: 'sempre' | 'separada'): Promise<unknown[]> {
+      const banco = bancos[qual];
+      const { gerente, presidente, supervisora, cozinheira } = quem[qual];
+      const tela = new AsFotos(banco);
+      tela.ligar();
+      const loja = { lojaId: banco.centro.id };
+      const saida: unknown[] = [];
+      const diz = async (fn: () => Promise<any>): Promise<any> => {
+        const r = await banco.pedido(fn);
+        saida.push(r);
+        return r;
+      };
+      const porta = <T>(fn: () => unknown) => diz(async () => (await fn()) as T);
+
+      const burger = await banco.tarefa(banco.centro, BURGER, { origem: 'avulsa', recorrencia_tipo: 'avulsa' });
+      const vitrine = await banco.tarefa(banco.centro, VITRINE);
+      const doNorte = await banco.tarefa(banco.norte, BURGER, { origem: 'avulsa', recorrencia_tipo: 'avulsa' });
+      await porta(() => tela.porta.tarefas(gerente, onde(gerente), loja));
+      const { certa } = await porta(() => tela.guardar(gerente, burger));
+      const { certa: doces } = await porta(() => tela.guardar(gerente, vitrine, { nome: 'Doces', tipo: 'vitrine' }));
+      await banco.q(`update foto_certa set vale_desde = '2027-07-01T12:00:00Z' where tenant_id = $1`, [banco.T]);
+      await porta(() => tela.porta.copiar(presidente, null, certa.id, { ...loja, id: randomUUID(), paraLojaId: banco.norte.id, paraTarefaId: doNorte, versao: 0 }));
+
+      // A mesma foto de sexta não fecha a de hoje; outra fecha.
+      const tarefas = new TarefaInstanciaService(banco.db);
+      const fechar = (id: string, foto: string, arquivo: string) =>
+        tarefas.concluir(banco.T, id, { estado: 'feita', fotos: [foto], marcas: [{ foto, arquivo: impressao(arquivo) }] } as any, cozinheira.colaboradorId);
+      await banco.noDia(vitrine, banco.centro, '2027-07-09', { fotos: ['x'], marcas: [{ foto: 'x', arquivo: impressao('doces'), imagem: null }], em: '2027-06-01T12:00:00Z' });
+      const hoje = await banco.noDia(vitrine, banco.centro, HOJE);
+      saida.push(await recusa(banco.pedido(() => fechar(hoje, tela.midia.foto(), 'doces'))));
+      await banco.pedido(() => fechar(hoje, tela.midia.foto(), 'doces de agora'));
+      await banco.q(`update tarefa_instancia set concluido_em = '2027-07-12T12:10:00Z' where id = $1`, [hoje]);
+      saida.push(await banco.q('select estado, fotos_marcas from tarefa_instancia where id = $1', [hoje]));
+
+      // A rotina olha todas as empresas: vai pela conexão de sempre, como no ar.
+      await tela.feita(BURGER, HOJE, { em: '2027-07-12T12:00:00Z', por: cozinheira.colaboradorId });
+      tela.graph.respostas = [{ temGente: false, pontos: [NAO, SIM, NAO] }, { temGente: false, pontos: [NAO_DEU, NAO_DEU, NAO_DEU] }];
+      saida.push(await tela.volta());
+      const { fotos } = await diz(() => tela.aba(gerente));
+      expect(fotos.map((f: any) => f.situacao).sort()).toEqual(['diferente', 'escura']);
+      const [diferente, escura] = ['diferente', 'escura'].map((s) => fotos.find((f: any) => f.situacao === s).id);
+      await diz(() => tela.gaveta(gerente, diferente));
+
+      await porta(() => tela.porta.mandar(gerente, onde(gerente), certa.id, { ...loja, id: randomUUID(), quando: 'agora', pontos: [0, 2] }));
+      await banco.noTurno(supervisora.colaboradorId, banco.centro, HOJE);
+      await porta(() => tela.porta.outra(gerente, onde(gerente), escura, loja));
+      saida.push(await tela.volta());
+      saida.push(await banco.q('select tipo, titulo, detalhe, fica, ref, entregar_na_loja from alerta_kds where tenant_id = $1', [banco.T]));
+      saida.push(await banco.q(`select d.titulo, i.estado, i.colaborador_resolvido_id as dono from tarefa_instancia i join tarefa_def d on d.id = i.tarefa_def_id where i.tenant_id = $1 and d.recorrencia_config is not null`, [banco.T]));
+
+      const novos = { ...loja, porque: 'mudou', id: randomUUID(), pontos: PONTOS.slice(0, 2), versao: 1 };
+      await porta(() => tela.porta.certo(gerente, onde(gerente), diferente, novos));
+      await porta(() => tela.porta.tirar(gerente, onde(gerente), doces.id, loja));
+      const antes = (await porta(() => tela.porta.lerAjustes(presidente, {}))) as any;
+      await porta(() => tela.porta.mudarAjustes(presidente, { versao: antes.versao, pedirOutra: !antes.pedirOutra }));
+      // O mesmo prato nas duas lojas sai na ordem das lojas, e não pelo id, que é outro a cada versão.
+      const { certas } = await diz(() => tela.aba(presidente));
+      expect(certas.map((c: any) => c.loja)).toEqual(['Loja Centro', 'Loja Norte']);
+      saida.push(await banco.trilha('foto_'));
+      return saida;
+    }
+
+    /** Ligar pela tela, o turno de sábado que foge do comum, dizer o que explica e falar com a equipe. */
+    async function oCaixa(qual: 'sempre' | 'separada'): Promise<unknown[]> {
+      const banco = bancos[qual];
+      const { presidente } = quem[qual];
+      const tela = new OCaixa(banco);
+      tela.limpar();
+      tela.noCaixa = quem[qual].cozinheira.colaboradorId;
+      const saida: unknown[] = [];
+      const diz = async (fn: () => unknown): Promise<any> => {
+        const r = await banco.pedido(async () => (await fn()) as any);
+        saida.push(r);
+        return r;
+      };
+
+      let a = await diz(() => tela.ajustes(presidente));
+      a = await diz(() => tela.porta.ciencia(presidente, { id: randomUUID(), versao: a.versao, texto: a.aviso.texto }));
+      for (const u of tela.aEquipe(quem[qual])) await tela.leu(u, a.documentoId, 1, banco.T);
+      a = await diz(() => tela.porta.impacto(presidente, RELATORIO as any, {}));
+      a = await diz(() => tela.porta.mudarAjustes(presidente, { versao: a.versao, ligado: true }));
+      expect(a).toMatchObject({ ligado: true, faltam: 0 });
+      await banco.q('update camera_foto_ajuste set caixa_ligado_em = $2 where tenant_id = $1', [banco.T, naLoja('2027-07-01', '00:00')]);
+
+      const turno = await tela.turno(banco.centro, await tela.terminal(banco.centro, 'Caixa 2'), SABADO);
+      await tela.historia(turno, [1, 1, 1, 1]);
+      for (const [i, hora] of ['23:04', '23:11', '23:19', '23:46'].entries()) await tela.semMotivo(turno, hora, { itens: [{ nome: `Prato ${i}`, preco: 12.5 }], numero: 212 + i });
+      saida.push(await tela.volta());
+      const { casos } = await diz(() => tela.aba(presidente));
+      expect(casos).toHaveLength(1);
+      const c = await diz(() => tela.caso(presidente, casos[0].id));
+      const explicado = await diz(() => tela.explicar(presidente, c, [c.faltam[0].id]));
+      await diz(() => tela.conversa(presidente, explicado, 'acompanha', { texto: 'Combinei de olhar juntos' }));
+      saida.push(await recusa(banco.pedido(() => tela.explicar(presidente, c, [c.faltam[1].id]))));
+      await diz(() => tela.aba(presidente));
+      saida.push(await tela.gravados(), await banco.trilha('caixa_'));
+      return saida;
+    }
+
+    it.each([['as fotos', asFotos], ['o caixa', oCaixa]])('%s: a mesma história dá as mesmas respostas', async (_, historia) => {
+      const deSempre = await historia('sempre');
+      expect(semIds(await historia('separada'))).toEqual(semIds(deSempre));
+    });
+
+    it('o pedido foi mesmo pelo banco da empresa, que não mostra nem deixa mudar linha de outra', async () => {
+      const { sempre, separada } = bancos;
+      const [quemPediu] = (await separada.pedido(async () => separada.db.execute(sql`select current_user::text as papel`))).rows;
+      expect(quemPediu).toEqual({ papel: 'regem_rls' });
+      for (const t of TABELAS) {
+        const nela = async () => (await separada.db.execute(sql.raw(`select distinct tenant_id::text as t from ${t}`))).rows.map((l: any) => l.t);
+        // Sem filtro nenhum: a conexão de sempre vê as duas, e a do pedido, só a dela.
+        expect([t, await nela()]).toEqual([t, expect.arrayContaining([sempre.T, separada.T])]);
+        expect([t, await separada.pedido(nela)]).toEqual([t, [separada.T]]);
+        const mexeu = await separada.pedido(async () => separada.db.execute(sql.raw(`update ${t} set tenant_id = tenant_id where tenant_id = '${sempre.T}'`)));
+        expect([t, mexeu.rowCount]).toEqual([t, 0]);
+      }
+    });
+
+    it('a foto e o caso da outra empresa não abrem, nem com quem é de lá no banco de cá', async () => {
+      const { sempre, separada } = bancos;
+      const fotos = new AsFotos(separada);
+      const caixa = new OCaixa(separada);
+      fotos.ligar();
+      caixa.limpar();
+      const [{ id: foto }] = await sempre.q('select id::text as id from foto_conferida where tenant_id = $1 limit 1', [sempre.T]);
+      const [{ id: caso }] = await sempre.q('select id::text as id from caixa_caso where tenant_id = $1 limit 1', [sempre.T]);
+      const daFoto = (p: any, lojaId: string) => recusa(separada.pedido(async () => fotos.porta.uma(p, null, foto, { lojaId })));
+      const doCaso = (p: any) => recusa(separada.pedido(async () => caixa.caso(p, caso)));
+      const { presidente } = quem.separada;
+      expect(await daFoto(presidente, separada.centro.id)).toMatchObject({ status: 404 });
+      expect(await daFoto(presidente, sempre.centro.id)).toMatchObject({ status: 404 });
+      expect(await doCaso(presidente)).toMatchObject({ status: 404, code: 'CASO_NAO_ENCONTRADO' });
+      // Quem é de lá, no banco de cá, não tem loja nenhuma.
+      expect(await daFoto(quem.sempre.presidente, sempre.centro.id)).toMatchObject({ status: 403, code: 'SEM_LOJA' });
+      expect(await doCaso(quem.sempre.presidente)).toMatchObject({ status: 403, code: 'SEM_LOJA' });
+    });
+  });
+}

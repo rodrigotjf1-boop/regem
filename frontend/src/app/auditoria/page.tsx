@@ -11,6 +11,7 @@ import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { cn } from '@/lib/utils';
 import { ACOES_DOS_ALIMENTOS } from '@/lib/auditoria-alimentos';
 import { ACOES_DO_CAIXA } from '@/lib/auditoria-caixa';
+import { ACOES_DA_CAMERA_E_FOTO } from '@/lib/auditoria-camera-e-foto';
 import { ACOES_DOS_CONTRATOS } from '@/lib/auditoria-contratos';
 import { ACOES_EQUIPAMENTO } from '@/lib/auditoria-equipamentos';
 import { ACOES_KDS } from '@/lib/auditoria-kds';
@@ -100,6 +101,7 @@ const ACAO_LABEL: Record<string, string> = {
   ...ACOES_DOS_ALIMENTOS,
   // o caixa dos próximos dias e quanto custa o dinheiro
   ...ACOES_DO_CAIXA,
+  ...ACOES_DA_CAMERA_E_FOTO,
   // os contratos da loja, os recados e a pasta do advogado
   ...ACOES_DOS_CONTRATOS,
   // o lucro de cada prato, a pergunta à operadora do vale e as contas de consumo

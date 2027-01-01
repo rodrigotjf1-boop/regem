@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { ImageUpload } from '@/components/ui/image-upload';
+import { AvisoDaFotoRepetida, fotoRepetidaDe, useMarcasDasFotos, type FotoRepetida } from './foto-repetida';
 import { TreinoDaMaquina } from './treino-da-maquina';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -53,6 +54,9 @@ export function TarefaModal({
     Array.isArray(tarefa.fotos) ? tarefa.fotos.slice(0, 3) : [],
   );
   const [motivo, setMotivo] = useState('');
+  // A mesma foto de outro dia (mig 654): só na tarefa que tem foto certa.
+  const marcas = useMarcasDasFotos();
+  const [repetida, setRepetida] = useState<FotoRepetida | null>(null);
 
   // Edição
   const [titulo, setTitulo] = useState(tarefa.titulo ?? '');
@@ -91,7 +95,7 @@ export function TarefaModal({
   const exigeFotoFeita = politica.conclusao;
   const exigeFotoParcial = politica.parcial;
 
-  async function mudarStatus(estado: 'feita' | 'parcial' | 'nao_feita') {
+  async function mudarStatus(estado: 'feita' | 'parcial' | 'nao_feita', mesmaFoto = false) {
     if (estado === 'nao_feita' && !motivo.trim())
       return toast.error('Informe o motivo da não conclusão.');
     if (estado === 'feita' && exigeFotoFeita && fotosLimpas.length === 0)
@@ -105,14 +109,24 @@ export function TarefaModal({
         estado,
         estado === 'nao_feita' ? motivo.trim() : undefined,
         estado === 'nao_feita' ? undefined : fotosLimpas,
+        estado === 'nao_feita' ? undefined : await marcas.das(fotosLimpas),
+        mesmaFoto,
       );
       toast.success('Status atualizado.');
       onChanged();
     } catch (e) {
+      const repete = fotoRepetidaDe(e);
+      if (repete) return setRepetida(repete);
       toast.error(e instanceof Error ? e.message : 'Erro ao atualizar');
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Abre a câmera, ou o arquivo, no lugar da repetida. Ela só sai quando a outra chegar. */
+  function tirarOutra() {
+    const vaga = Math.max(0, fotos.findIndex((f) => repetida?.fotos.includes(f)));
+    document.getElementById(`tarefa-foto-${tarefa.id}-${vaga}`)?.click();
   }
 
   const gravarEdicao = (quem: string | null) =>
@@ -168,13 +182,15 @@ export function TarefaModal({
             <ImageUpload
               key={i}
               value={fotos[i] ?? ''}
-              onChange={(url) =>
+              aoEnviar={marcas.anotar}
+              onChange={(url) => {
+                setRepetida(null);
                 setFotos((f) => {
                   const cp = [...f];
                   cp[i] = url;
                   return cp;
-                })
-              }
+                });
+              }}
               id={`tarefa-foto-${tarefa.id}-${i}`}
               alt="Comprovação"
               capture={ehMobile}
@@ -266,12 +282,16 @@ export function TarefaModal({
         {(modo === 'feita' || modo === 'parcial') && (
           <div className="space-y-3">
             <FotoSlots exige={modo === 'feita' ? exigeFotoFeita : exigeFotoParcial} />
-            <div className="flex gap-2">
-              <Button type="button" className="flex-1" disabled={busy} onClick={() => mudarStatus(modo)}>
-                {busy ? 'Salvando…' : modo === 'feita' ? 'Marcar concluída' : 'Marcar parcial'}
-              </Button>
-              <Button type="button" variant="outline" onClick={() => setModo('view')}>Voltar</Button>
-            </div>
+            {repetida ? (
+              <AvisoDaFotoRepetida texto={repetida.texto} salvando={busy} tirarOutra={tirarOutra} ehEsta={() => void mudarStatus(modo, true)} />
+            ) : (
+              <div className="flex gap-2">
+                <Button type="button" className="flex-1" disabled={busy} onClick={() => mudarStatus(modo)}>
+                  {busy ? 'Salvando…' : modo === 'feita' ? 'Marcar concluída' : 'Marcar parcial'}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setModo('view')}>Voltar</Button>
+              </div>
+            )}
           </div>
         )}
 
