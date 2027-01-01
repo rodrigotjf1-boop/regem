@@ -2,7 +2,7 @@ import { contaDaLoja, quantasNoites, umAMais, type Lido } from './quanto-custa.s
 
 // "QUANTO CUSTA" SEM BANCO: as duas lojas do protótipo, de 20/08 a 16/09/2027 (hoje é sexta, 17/09), e as bordas da comparação.
 const HOJE = '2027-09-17';
-const corridas = (dias: Record<string, number>, centavos: number) => Object.entries(dias).flatMap(([dia, n]) => Array.from({ length: n }, () => ({ dia: `2027-${dia}`, centavos })));
+const corridas = (dias: Record<string, number>, centavos: number, entregas = 1) => Object.entries(dias).flatMap(([dia, n]) => Array.from({ length: n }, () => ({ dia: `2027-${dia}`, centavos, entregas })));
 const CENTRO: Lido = {
   corridas: corridas({ '08-20': 5, '08-21': 2, '08-24': 1, '08-27': 6, '08-28': 3, '09-01': 1, '09-03': 4, '09-04': 2, '09-08': 1, '09-10': 7, '09-11': 3 }, 1080),
   taxa: 35 * 800, aConferir: 0, primeira: '2027-08-20', casa: { entregas: 1190, noites: 58, pagas: 1000, custo: 58 * 6000 + 1190 * 600 }, umAMais: { diaria: 6000, porEntrega: 600 },
@@ -15,9 +15,9 @@ const NORTE: Lido = {
 describe('"Quanto custa", do entregador de fora', () => {
   it('a Loja Centro do protótipo: 22 corridas em 4 sextas, e um a mais só vale a partir de 13', () => {
     expect(contaDaLoja(CENTRO, HOJE, 4)).toEqual({
-      deFora: { corridas: 35, centavos: 37800, medio: 1080, taxa: 28000, pos: 9800, aConferir: 0 },
+      deFora: { corridas: 35, entregas: 35, centavos: 37800, medio: 1080, taxa: 28000, pos: 9800, aConferir: 0 },
       daCasa: { entregas: 1190, noites: 58, pagas: 1000, porEntrega: 892 },
-      dias: [{ dia: 5, corridas: 22 }, { dia: 6, corridas: 10 }, { dia: 3, corridas: 2 }, { dia: 2, corridas: 1 }],
+      dias: [{ dia: 5, corridas: 22, entregas: 22 }, { dia: 6, corridas: 10, entregas: 10 }, { dia: 3, corridas: 2, entregas: 2 }, { dia: 2, corridas: 1, entregas: 1 }],
       semanasDeHistoria: 4, basta: true,
       umAMais: { diaria: 6000, porEntrega: 600, dia: 5, porNoite: 5.5, aPartirDe: 13, vale: false, motivo: null },
     });
@@ -30,6 +30,14 @@ describe('"Quanto custa", do entregador de fora', () => {
   it('vale quando a média da noite chega na conta, e não uma corrida antes', () => {
     const sextas = (porNoite: number) => contaDaLoja({ ...CENTRO, corridas: corridas({ '08-20': porNoite, '08-27': porNoite, '09-03': porNoite, '09-10': porNoite }, 1080) }, HOJE, 4).umAMais;
     expect([sextas(12)?.vale, sextas(13)?.vale]).toEqual([false, true]);
+  });
+
+  it('dois pedidos na mesma corrida são duas entregas: a média é por entrega, como a do da casa', () => {
+    // 4 sextas com 3 corridas de dois pedidos, e 4 sábados com 5 de um só.
+    const l = { ...CENTRO, corridas: [...corridas({ '08-20': 3, '08-27': 3, '09-03': 3, '09-10': 3 }, 1300, 2), ...corridas({ '08-21': 5, '08-28': 5, '09-04': 5, '09-11': 5 }, 1000)] };
+    const c = contaDaLoja(l, HOJE, 4);
+    expect(c.deFora).toMatchObject({ corridas: 32, entregas: 44, centavos: 35600, medio: 809 });
+    expect([c.dias, c.umAMais!.dia, c.umAMais!.porNoite]).toEqual([[{ dia: 5, corridas: 12, entregas: 24 }, { dia: 6, corridas: 20, entregas: 20 }], 5, 6]);
   });
 
   it('a média da noite conta só as noites em que a loja já chamava um de fora', () => {

@@ -33,5 +33,7 @@ import { RespostaDaAvaliacaoService } from './resposta.service';
     AvaliacoesService, MotivosService, AvaliacaoPinService, RespostaDaAvaliacaoService, PropostaDaRespostaService, PropostaDaRespostaRotina, GoogleLigacaoService, GoogleLeituraRotina,
     ProblemasService, DesculpaService, DesculpaRotina, RegistroDoMesService, AjustesDasAvaliacoesService, ReputacaoParaAvisarService, AvaliacoesPeloMisterService,
   ],
+  // A ligação de cada loja com o Google serve também à comparação do cartão "Assistentes de IA" (fase VI2).
+  exports: [GoogleLigacaoService],
 })
 export class AvaliacoesRespostaModule {}

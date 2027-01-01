@@ -33,6 +33,9 @@ export const LER_CARTAO = `GET ${CARTAO}`;
 export const LEEM = `PATCH ${CARTAO}/cardapios/:id`;
 export const PEDIR_ITEM = `POST ${CARTAO}/pedidos`;
 export const RESPONDER_ITEM = `PATCH ${CARTAO}/pedidos/:id`;
+export const PREVIA = `POST ${CARTAO}/google/previa`;
+export const CORRIGIR = `POST ${CARTAO}/google/corrigir`;
+export const DEIXAR = `POST ${CARTAO}/google/deixar`;
 
 const UM_ID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/;
 const rotaDe = (metodo, p) => `${metodo} ${p.replace(UM_ID, ':id')}`;
@@ -61,6 +64,8 @@ export function servidor(campos = {}) {
     fechada: false,
     /** O nome da resposta gravada que cada leitura devolve agora; sem ele, o de quem está na tela. */
     quadro: null, consultas: null, cartao: null,
+    /** O que o Google responde à correção: o nome da gravada. */
+    google: 'mandou',
     /** Os ajustes depois de uma gravação deste servidor. */
     ajuste: null,
     /** O que muda em toda resposta de leitura (os nomes e os números maiores que uma loja pode ter). */
@@ -108,6 +113,9 @@ function ler(S, rota, q) {
   return rota === CONSULTAS && S.quem === 'presidente' ? asConsultas(S, q) : undefined;
 }
 
+/** O antes e o depois gravados desta loja e deste item. */
+const daPrevia = ({ unidadeId, item }) => ['o horário', 'o feriado', 'o telefone'].map((x) => R[`google · prévia, ${x}`]).find((r) => r.unidadeId === unidadeId && r.item === item);
+
 /** O que cada gravação responde. `{ recusa }` é a recusa gravada; sem nada, o corpo não é o que a porta lê. */
 function gravar(S, rota, id, corpo) {
   const tem = (...campos) => chaves(corpo) === campos.sort().join(',');
@@ -122,6 +130,17 @@ function gravar(S, rota, id, corpo) {
   if (rota === RESPONDER_ITEM && tem('situacao')) return { ...R['pedido · resolvido'], id, situacao: corpo.situacao };
   if (rota === AGORA_NAO && tem()) return R['feito · agora não'];
   if (rota === DESLIGAR && tem()) return { ...R['feito · desligou'], id };
+
+  if (rota === PREVIA) return tem('unidadeId', 'item') ? daPrevia(corpo) : undefined;
+  if (rota === CORRIGIR) {
+    if (!tem('chave', 'unidadeId', 'item', 'marca', 'pin') || !EH_UUID.test(corpo.chave) || daPrevia(corpo)?.marca !== corpo.marca) return undefined;
+    return corpo.pin === PIN ? R[`google · ${S.google}`] : { recusa: 'o PIN errado no Google' };
+  }
+  if (rota === DEIXAR && corpo.deixar === false) return tem('unidadeId', 'item', 'deixar') ? R['deixar · voltou a comparar'] : undefined;
+  if (rota === DEIXAR) {
+    const f = R['cartão · Google, presidente'].fatos.find((x) => x.unidadeId === corpo.unidadeId && x.item === corpo.item);
+    return tem('unidadeId', 'item', 'deixar', 'marca') && corpo.deixar === true && f?.marca && f.marca === corpo.marca ? R['deixar · assim'] : undefined;
+  }
 
   const comPin = (r) => (corpo.pin === PIN ? r : { recusa: 'PIN errado' });
   if (rota === CRIAR && tem('id', 'ia', 'pessoaId', 'assuntos', 'entendi', 'pin') && EH_UUID.test(corpo.id) && corpo.entendi === true && corpo.assuntos.length && Q.pessoas.some((p) => p.id === corpo.pessoaId)) {

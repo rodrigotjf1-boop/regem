@@ -67,8 +67,8 @@ async function pedir(caminho: string, opcoes: RequestInit = {}): Promise<any> {
   return res.status === 204 ? null : res.json();
 }
 
-// O console da DMS: o token da distribuição.
-async function pedirDist(caminho: string, corpo?: unknown): Promise<any> {
+// O console da DMS: o token da distribuição. Também é por aqui que a aba da Lalamove pede (`api-lalamove-no-console.ts`).
+export async function pedirDist(caminho: string, corpo?: unknown): Promise<any> {
   const token = getDistToken();
   let res: Response;
   try {

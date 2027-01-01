@@ -7,30 +7,41 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  arquivosDe, comparador, compararComOsTipos, conferirAsChamadas, conferirAsRecusas, conferirOsTextos, dtosDe, front, ler, listaDe, modulos, ordenada, osModulos, respostasGravadas, rotasDe,
-  semNbsp, temNoMenu, uniaoDe,
+  arquivosDe, comparador, compararComOsTipos, conferirAsChamadas, conferirAsRecusas, conferirOsTextos, dtosDe, front, ler, listaDe, moduloDoServidor, modulos, ordenada, osModulos,
+  respostasGravadas, rotasDe, semNbsp, temNoMenu, uniaoDe,
 } from './porta-da-tela.mjs';
 
 const porta = join(modulos, 'entregador-de-fora');
-const { abrir, fim } = osModulos('entregador-de-fora', 'api-entregador-de-fora', 'api-lucro', 'conciliacao', 'gorjeta', 'totais-do-relatorio', 'rastreio-do-cliente');
+const { abrir, fim } = osModulos(
+  'entregador-de-fora', 'api-entregador-de-fora', 'api-lucro', 'conciliacao', 'gorjeta', 'totais-do-relatorio', 'rastreio-do-cliente', 'lalamove-no-console', 'api-lalamove-no-console', 'ponto-oficial',
+  'api-ponto-oficial',
+);
+const doServico = moduloDoServidor();
 
 try {
   const lib = join(front, 'lib', 'entregador-de-fora.ts');
   const q = await abrir('entregador-de-fora');
   const { apiDeFora, lerDeForaDisponivel } = await abrir('api-entregador-de-fora');
   const { mapaDoServico, textoDoDeFora } = await abrir('rastreio-do-cliente');
+  const k = await abrir('lalamove-no-console');
+  const { apiLalamoveNoConsole } = await abrir('api-lalamove-no-console');
+  const { FALA_DO_SERVICO } = await doServico.abrir(join(modulos, '..', 'common', 'entregador-de-fora.ts'), { './modo': 'export const ehServidorLocal = () => false;' });
   const R = respostasGravadas('entregador-de-fora-respostas.json');
   const servico = (nome) => join(porta, nome);
   const dto = servico(join('dto', 'entregador-de-fora.dto.ts'));
 
   // ── V74: as listas e os números da tela são os da porta ──
-  for (const nome of ['PORQUES', 'DIAS_DAS_CORRIDAS', 'SEMANAS_DA_CONTA', 'ESPERAS', 'TETOS_DO_PEDIDO', 'TETOS_DO_DIA']) assert.deepEqual(q[nome].map(String), listaDe(dto, nome), nome);
+  for (const nome of ['PORQUES', 'DIAS_DAS_CORRIDAS', 'SEMANAS_DA_CONTA', 'ESPERAS', 'TETOS_DO_PEDIDO', 'TETOS_DO_DIA', 'ESCOLHAS']) assert.deepEqual(q[nome].map(String), listaDe(dto, nome), nome);
+  for (const nome of ['SITUACOES_DA_CHAVE', 'AMBIENTES']) assert.deepEqual([...k[nome]], listaDe(dto, nome), nome);
+  // Cada serviço com o nome, o artigo e o lugar que o servidor usa nas frases dele.
+  for (const { nome, ...fala } of Object.values(FALA_DO_SERVICO)) for (const parte of ['o', 'O', 'do', 'onde']) assert.equal(q.falaDe(nome)[parte], fala[parte], `${nome}: ${parte}`);
+  assert.equal(q.falaDe('iFood', 'Lalamove').O, 'O serviço', 'falando dos dois');
   assert.deepEqual(q.SITUACOES_DA_CORRIDA, listaDe(servico('corrida.ts'), 'SITUACOES_DA_CORRIDA'), 'as situações da corrida');
   assert.deepEqual(ordenada(q.SITUACOES_DO_PEDIDO), ordenada([...uniaoDe(servico('contas.ts'), 'Situacao'), 'chamada']), 'as situações do pedido');
   assert.deepEqual(ordenada(Object.keys(q.DO_PEDIDO)), ordenada(q.SITUACOES_DO_PEDIDO), 'cada situação do pedido tem o nome dela');
   assert.deepEqual(ordenada(Object.keys(q.DA_CORRIDA)), ordenada(q.SITUACOES_DA_CORRIDA), 'e cada uma da corrida também');
   assert.equal(String(q.SEMANAS_QUE_BASTAM), /export const SEMANAS_QUE_BASTAM = (\d+);/.exec(ler(servico('contas.ts')))?.[1], 'com quantas semanas se compara');
-  assert.deepEqual(R['ajustes · presidente'].deFabrica, { esperaMin: 0, oferecerPix: true, tetoPedido: 1500, tetoDia: 6000 }, 'os tetos de fábrica (EF-3)');
+  assert.deepEqual(R['ajustes · presidente'].deFabrica, { esperaMin: 0, oferecerPix: true, tetoPedido: 1500, tetoDia: 6000, juntar: true, escolha: 'barato' }, 'os de fábrica (EF-3)');
   for (const [lista, campo] of [[q.ESPERAS, 'esperaMin'], [q.TETOS_DO_PEDIDO, 'tetoPedido'], [q.TETOS_DO_DIA, 'tetoDia']]) assert.ok(lista.includes(R['ajustes · presidente'].deFabrica[campo]), `o de fábrica está na lista: ${campo}`);
 
   assert.deepEqual(['MOTORCYCLE', 'OUTRO_QUALQUER', null].map((veiculo) => q.quemTraz({ entregador: 'Jorge', veiculo })), ['Jorge, moto', 'Jorge', 'Jorge'], 'o veículo com o nome que a loja usa, nunca o código do serviço');
@@ -53,14 +64,17 @@ try {
       [/^ajustes · /, 'AjustesLidos'],
       [/^servico · /, 'ServicoNosAjustes', (v) => [['o serviço', v.servico]]],
       // Estas têm a conferência delas mais abaixo.
-      [/^(ligado( · gerente)?|desligado|frase|(pedir|recado|cep|falha|pagina) · .*)$/, null, () => []],
+      [/^(ligado( · gerente)?|desligado|frase|(pedir|recado|cep|falha|pagina|console) · .*)$/, null, () => []],
     ],
     comparar,
   );
   assert.deepEqual(sobraram, [], 'as respostas que ninguém comparou com um tipo');
-  conferir('pagina · com o de fora', R['pagina · com o de fora'], 'DeForaNoRastreio', comparador(join(front, 'lib', 'rastreio-do-cliente.ts')));
+  for (const nome of ['pagina · com o de fora', 'pagina · com a Lalamove']) conferir(nome, R[nome], 'DeForaNoRastreio', comparador(join(front, 'lib', 'rastreio-do-cliente.ts')));
+  const doConsole = comparador(join(front, 'lib', 'lalamove-no-console.ts'));
+  for (const nome of ['console · a busca', 'console · com uma loja']) conferir(nome, R[nome], 'LojasNoConsole', doConsole);
+  for (const nome of ['console · guardada', 'console · tirada']) conferir(nome, R[nome].loja, 'LojaNoConsole', doConsole);
   assert.deepEqual([R.ligado, R['ligado · gerente'], R.desligado], [{ ligado: true, podeChamar: true }, { ligado: true, podeChamar: false }, { ligado: false, podeChamar: false }], 'a chave, e quem chama (EF-1)');
-  for (const nome of ['pedir · feito', 'recado · fechado', 'cep · guardado']) assert.deepEqual(R[nome], { ok: true, jaFoi: false }, nome);
+  for (const nome of ['pedir · feito', 'pedir · os dois', 'recado · fechado', 'cep · guardado']) assert.deepEqual(R[nome], { ok: true, jaFoi: false }, nome);
   assert.deepEqual(Object.keys(R.frase), ['tipo', 'frase'], 'a frase do PIN');
   for (const nome of ['precos · todos', 'precos · de um só']) assert.equal(typeof R[nome].perguntou, 'number', nome);
   for (const [nome, status, code] of [
@@ -226,7 +240,9 @@ try {
 
   // ── Os ajustes: só o que mudou, e o que cada loja lê do serviço ──
   const naTela = q.ajustesNaTela(R['ajustes · presidente'].valores);
-  assert.deepEqual(naTela, { esperaMin: '0', tetoPedido: '1500', tetoDia: '6000', oferecerPix: true }, 'os de fábrica na tela');
+  assert.deepEqual(naTela, { esperaMin: '0', tetoPedido: '1500', tetoDia: '6000', oferecerPix: true, juntar: true, escolha: 'barato' }, 'os de fábrica na tela');
+  assert.deepEqual(q.corpoDosAjustes({ ...naTela, juntar: false }, ['juntar']), { juntar: false }, 'juntar dois pedidos');
+  assert.deepEqual(q.corpoDosAjustes({ ...naTela, escolha: 'primeiro' }, ['escolha']), { escolha: 'primeiro' }, 'qual serviço');
   assert.deepEqual(q.corpoDosAjustes({ ...naTela, tetoDia: '10000', esperaMin: '5' }, ['tetoDia', 'esperaMin']), { tetoDia: 10000, esperaMin: 5 }, 'dois mudaram');
   assert.deepEqual([q.corpoDosAjustes({ ...naTela, oferecerPix: false }, ['oferecerPix']), q.corpoDosAjustes(naTela, [])], [{ oferecerPix: false }, {}], 'desligar o Pix, e nada mudou');
   assert.deepEqual([R['ajustes · presidente'].podeMudar, R['ajustes · gerente'].podeMudar], [true, false], 'quem muda');
@@ -235,11 +251,92 @@ try {
     ['Esta loja ainda não está ligada ao iFood no Regem.', 'aviso', 'contratar'], ['Não ligado', 'neutro', 'contratar'],
   ], 'o serviço em cada loja');
 
+  // ── A Lalamove (EF3): o segundo serviço, com o nome, o artigo e a hora dele ──
+  const dois = 'lista · com os dois serviços';
+  assert.deepEqual(pede(dois), [
+    ['O pedido 801, Loja Centro', 'Pronto há 7 minutos. Lalamove leva por R$ 9,80 e chega em 15 minutos.', ['chamar']],
+    ['O pedido 802, Loja Centro', 'Pronto há 4 minutos. iFood leva por R$ 11,50 e entrega às 20:31.', ['chamar']],
+  ], 'com os dois serviços, propõe o que o servidor pôs na frente');
+  assert.deepEqual(podem(dois, 801), [
+    ['Lalamove', 'Na loja às 20:29. Chega às 20:38, a tempo. A hora é conta do Regem.', 980, 'Melhor'], ['iFood', 'Chega às 20:29, a tempo.', 1100, null],
+  ], 'a hora da Lalamove vem marcada como conta do Regem');
+  assert.deepEqual(podem(dois, 802), [['iFood', 'Chega às 20:31, a tempo.', 1150, 'Melhor'], ['Lalamove', 'A Lalamove não entrega neste endereço.', null, 'Sem preço']], 'e quem não leva diz por quê');
+  const [melhorPreco, maisCedo] = dePedido(dois, 801).ofertas;
+  const comAs = (situacao, ...ofertas) => ({ ...dePedido(dois, 801), situacao, ofertas });
+  assert.equal(q.ofertaQueExplica(comAs('teto', { ...maisCedo, cabe: false, centavos: 1990 }, { ...melhorPreco, cabe: false, centavos: 1890 })).centavos, 1890, 'acima do teto, a frase fala da mais barata');
+  assert.equal(q.ofertaQueExplica(comAs('tarde', { ...melhorPreco, ok: false, atrasoMin: 9 }, { ...maisCedo, ok: false, atrasoMin: 2 })).servico, 'iFood', 'fora da hora, da que chega antes');
+  assert.deepEqual(topo('lista · a Lalamove vem vindo', 801), ['info', 'Vindo para a loja', 'Pela conta do Regem, a entrega é às 20:38.'], 'a Lalamove não prevê a hora: a conta é do Regem');
+  const semNoticia = 'lista · a Lalamove sem resposta';
+  assert.deepEqual(pede(semNoticia)[2], ['O pedido 804, Loja Centro', 'Não sei se a Lalamove recebeu a corrida: a resposta se perdeu. Não chamo outra sozinho.', ['abrir']], 'a resposta perdida da Lalamove também não oferece chamar');
+  assert.equal(q.fraseDoPainel(R[semNoticia]), 'Não sei se a Lalamove recebeu a corrida: o pedido 804. Ninguém da casa chega a tempo em 2 pedidos prontos.', 'e a faixa do Painel');
+  assert.deepEqual(R['corridas · da Lalamove'].corridas.map((x) => fala([x.situacao, q.comoFoiAEntrega(x), q.topoDaCorrida(x).texto, q.quantoFoi(x).texto])), [
+    ['a_conferir', 'Sem resposta', 'A resposta da Lalamove se perdeu. Não chamo outra sozinho.', 'R$ 9,50'], ['cancelada', 'Cancelada às 20:17', 'O cliente cancelou. Nada foi cobrado.', 'Nada'],
+    ['vindo', 'Prevista às 20:38', 'Pela conta do Regem, a entrega é às 20:38.', 'R$ 9,80'],
+  ], 'as corridas dela');
+  assert.equal(q.fraseDeAgora(R['corridas · da Lalamove'].corridas[0]), 'A resposta se perdeu. Confira no painel da Lalamove se a corrida está lá.', 'onde se confere');
+  const recebeu = R['conferir · a Lalamove recebeu'].corrida;
+  assert.deepEqual([recebeu.conferir, q.fraseDeAgora(recebeu)], ['acabou', 'Lalamove. Não sei mais dela. Veja no painel da Lalamove e diga aqui o que houve.'], 'sem o número, ninguém a acompanha: a pessoa diz o fim');
+  assert.deepEqual(R['motivos · a Lalamove não pede'].motivos, [], 'a Lalamove não pede motivo');
+  for (const [nome, code] of [['recusa · a Lalamove não cancela mais', 'NAO_CANCELA_MAIS'], ['recusa · a chave não serve', 'CHAVE_RECUSADA'], ['recusa · a loja mudou no console', 'SITUACAO_MUDOU']])
+    assert.equal(R[nome].corpo.code, code, nome);
+  assert.deepEqual(['a Lalamove não atende', 'a Lalamove sem resposta', 'a Lalamove ligada', 'a Lalamove desligada'].map((n) => Object.values(q.situacaoDoServico(R[`servico · ${n}`].servico))), [
+    ['A Lalamove não atende o endereço desta loja.', 'aviso', 'conferir'], ['A Lalamove não respondeu. Tente de novo daqui a pouco.', 'aviso', 'conferir'], ['Ligado', 'ok', null], ['Não ligado', 'neutro', 'ligar'],
+  ], 'a Lalamove se liga com um toque: a chave já está guardada');
+  // ── Dois pedidos na mesma corrida (EF-6): uma linha só, com o preço de um contra o dos dois separados ──
+  const osDois = 'lista · os dois juntos';
+  const [par] = R[osDois].juntos;
+  assert.deepEqual([par.pedidos, par.centavos, par.separados], [[dePedido(osDois, 901).id, dePedido(osDois, 902).id], 1290, 1990], 'o par, na ordem das portas');
+  const LEVA = 'Lalamove leva os dois por R$ 12,90 e chega em 15 minutos.';
+  assert.deepEqual(pede(osDois), [['Os pedidos 901 e 902, Loja Norte', `Mesmo bairro, prontos há 7 e 3 minutos. ${LEVA}`, ['chamar']]], 'os dois numa linha só');
+  assert.deepEqual(pede('lista · os dois juntos, para o gerente'), [['Os pedidos 901 e 902', `Mesmo bairro, prontos há 7 e 3 minutos. ${LEVA}`, ['pedir']]], 'o gerente pede os dois');
+  assert.deepEqual(pede('lista · o gerente pediu os dois'), [['Os pedidos 901 e 902, Loja Norte', `Marcos pediu às 20:14. ${LEVA}`, ['chamar', 'agora_nao']]], 'e o presidente aprova os dois');
+  assert.deepEqual(q.oQuePedeVoce({ ...R['lista · o gerente pediu os dois'], podeChamar: false }), [], 'o que já está com o presidente não pede o gerente de novo');
+  const soUmPediu = { ...R[osDois], pedidos: R[osDois].pedidos.map((p) => (p.numero === '901' ? { ...p, recado: dePedido('lista · o gerente pediu os dois', 901).recado } : p)) };
+  assert.deepEqual(q.oQuePedeVoce(soUmPediu).map((x) => [x.titulo, x.dois]), [['O pedido 901, Loja Norte', null], ['O pedido 902, Loja Norte', null]], 'com o pedido do gerente em um só, cada um na sua');
+  assert.deepEqual([901, 902].map((n) => q.quemLeva(dePedido(osDois, n), R[osDois])), ['Lalamove, junto com o 902', 'Lalamove, junto com o 901'], 'na lista, com quem vai junto');
+  assert.deepEqual(podem(osDois, 902), [
+    ['Lalamove, com o 901', 'Na loja às 20:29. Chega às 20:42, a tempo. A hora é conta do Regem.', 1290, 'Melhor'], ['Lalamove', 'Na loja às 20:29. Chega às 20:40, a tempo. A hora é conta do Regem.', 1010, null],
+  ], 'na gaveta, a hora é a da porta dele, e o preço é o dos dois');
+  const dois2 = q.osDoisDe(dePedido(osDois, 901), R[osDois]);
+  assert.deepEqual([q.quaisDois(dois2, R[osDois].lojas), q.horaDosDois(par.chega, dois2, 'America/Sao_Paulo'), q.ofertaDosDois(dois2).chega], ['901 e 902, Centro, Loja Norte', 'Às 20:38 e às 20:42, a tempo', par.chega[1]], 'no diálogo');
+  const maisTarde = par.chega.map((h) => new Date(Date.parse(h) + 9 * 60_000).toISOString());
+  assert.equal(q.horaDosDois(maisTarde, dois2, 'America/Sao_Paulo'), 'O 901 às 20:47, 2 minutos depois do prometido. O 902 às 20:51, 1 minuto depois do prometido', 'com atraso, cada um com o seu');
+  const desde = (minutosDe901) => q.oQuePedeVoce({ ...R[osDois], pedidos: R[osDois].pedidos.map((p) => (p.numero === '901' ? { ...p, prontoEm: new Date(Date.parse(R[osDois].agora) - minutosDe901 * 60_000).toISOString() } : p)) })[0].texto.split('. Lalamove')[0];
+  assert.deepEqual([desde(3), desde(65)], ['Mesmo bairro, prontos há 3 minutos', 'Mesmo bairro. O 901 está pronto há 1 hora e 5 minutos, e o 902, há 3 minutos'], 'há quanto tempo');
+  assert.equal(q.osDoisDe({ id: 'outro' }, R[osDois]), null, 'o pedido sem par');
+  assert.equal(q.osDoisDe(dePedido(osDois, 901), { ...R[osDois], pedidos: R[osDois].pedidos.filter((p) => p.numero !== '902') }), null, 'o par que já saiu da lista');
+  assert.equal(R['lista · com os dois serviços'].juntos.length, 0, 'de bairros diferentes, cada um na sua');
+  assert.deepEqual(q.precoDaRecusa(R['recusa · o preço dos dois mudou'].corpo.details).centavos, 1350, 'o preço dos dois também muda');
+  const [naRua] = R['corridas · os dois na rua'].corridas;
+  assert.deepEqual([q.osPedidos(naRua), q.fraseDeAgora(naRua), ...Object.values(q.topoDaCorrida(naRua)).slice(1)], [
+    'Pedidos 901 e 902', 'Wagner, da Lalamove. Com os dois pedidos desde 20:34. Prometido às 20:50.', 'Com os dois pedidos', 'Cada cliente acompanha pela página do pedido dele.',
+  ], 'a corrida dos dois');
+  assert.equal(new Set(naRua.pedidos.map((p) => p.rastreio)).size, 1, 'um mapa só');
+  assert.deepEqual(R['corridas · um dos dois cancelado'].corridas[0].recados, ['Um dos dois pedidos foi cancelado: o 902. Confira. Cancelar a corrida deixa o outro sem entregador.'], 'um cancelado no meio: a pessoa decide');
+  const [norteDosDois] = R['quanto · com os dois na mesma corrida'].lojas.filter((l) => l.deFora.corridas);
+  assert.deepEqual([q.quantasDeFora(norteDosDois), norteDosDois.deFora.medio, fala([q.quantoPos(norteDosDois)])[0]], ['2 entregas em 1 corrida', 675, '1 corrida, R$ 13,50. A taxa do cliente cobriu R$ 16,00.'], 'a média é por entrega');
+  assert.equal(q.quantasDeFora(centro), '36 corridas', 'sem dois na mesma corrida, nada muda');
+  assert.match(q.valeMaisUm({ ...centro, deFora: { ...centro.deFora, entregas: 40 } }).texto, /^Na sexta, o dia de mais entregas de fora, são/, 'e a conta diz do que é');
+  // Sem a chave guardada pela DMS, a loja não ouve falar da Lalamove.
+  assert.deepEqual([q.comALalamove(R['ajustes · presidente'].lojas).length, q.comALalamove(R['ajustes · com a Lalamove'].lojas).map((l) => l.nome)], [0, ['Loja Centro']], 'em quais lojas ela aparece');
+  for (const nome of Object.keys(R).filter((n) => /^(lista|corridas|ajustes) · /.test(n) && !/Lalamove|dois/.test(n))) assert.doesNotMatch(JSON.stringify(R[nome]), /lalamove/i, `${nome}: sem a chave, nem o nome dela`);
+  // O console: o final da chave, nunca a chave.
+  const [guardada] = R['console · com uma loja'].lojas;
+  assert.equal(k.daChave(guardada, '2027-09-17'), 'Chave de teste, final 0000. Guardada por Suporte do Teste hoje às 20:14.', 'de quem e de quando é a chave');
+  assert.equal(k.daChave({ ...guardada, ambiente: 'producao', por: null }, '2028-01-02'), 'Chave de produção, final 0000. Guardada em 17/09/2027 às 20:14.', 'e em outro ano');
+  assert.deepEqual(R['console · a busca'].lojas.map((l) => [k.SELO[l.situacao].texto, k.daChave(l, '2027-09-17'), k.oQueFalta(l)]), [['Sem chave', null, null], ['Sem chave', null, 'Falta no cadastro da loja: o telefone.']], 'o que falta à loja');
+  assert.deepEqual(
+    [{ chave: ' pk \n', segredo: ' sk ', ambiente: 'teste' }, { chave: 'pk', segredo: 'sk', ambiente: '' }, { chave: 'pk', segredo: ' ', ambiente: 'teste' }].map(k.chaveLimpa),
+    [{ chave: 'pk', segredo: 'sk', ambiente: 'teste' }, null, null],
+    'a chave colada sem o espaço em volta, e só com as três partes',
+  );
+
   // ── A página do pedido, que o cliente abre ──
   const hora = (iso) => q.horaDe(iso, fuso);
   const daPagina = R['pagina · com o de fora'];
   assert.equal(textoDoDeFora(daPagina, hora), 'Quem traz é Jorge, entregador parceiro do iFood. Deve chegar por volta das 20:05. Na porta, ele pede os 4 últimos números do seu telefone.', 'quem traz');
   assert.equal(textoDoDeFora({ servico: 'iFood', nome: null, chegaEm: null, url: null }, hora), 'Quem traz é um entregador parceiro do iFood. Na porta, ele pede os 4 últimos números do seu telefone.', 'sem o nome e sem a hora');
+  assert.equal(textoDoDeFora(R['pagina · com a Lalamove'], hora), 'Quem traz é Wagner, entregador parceiro da Lalamove. Deve chegar por volta das 20:38.', 'a Lalamove não pede os 4 números');
   assert.equal(mapaDoServico(daPagina), daPagina.url, 'o mapa do serviço');
   for (const url of [null, '', 'http://x.test/a', 'javascript:alert(1)', 'https://x.test/a b']) assert.equal(mapaDoServico({ ...daPagina, url }), null, `"${url}" não vira link`);
 
@@ -252,7 +349,9 @@ try {
       [() => apiDeFora.precos(), `POST ${BASE}/precos`, 'PrecosDto', []],
       [() => apiDeFora.precos('p1'), `POST ${BASE}/precos`, 'PrecosDto', ['pedidoId']],
       [() => apiDeFora.chamar({ chave: 'c1', pedidoId: 'p1', precoId: 'x1', centavos: 1100, pin: '1234', nome: 'x' }), `POST ${BASE}/chamar`, 'ChamarDto', ['pin']],
+      [() => apiDeFora.chamar({ chave: 'c1', pedidoId: 'p1', junto: 'p2', precoId: 'x1', centavos: 1100, pin: '1234' }), `POST ${BASE}/chamar`, 'ChamarDto', ['pin', 'junto']],
       [() => apiDeFora.pedir('p1', 'x1'), `POST ${BASE}/pedir`, 'PedirDto', []],
+      [() => apiDeFora.pedir('p1', 'x1', 'p2'), `POST ${BASE}/pedir`, 'PedirDto', ['junto']],
       [() => apiDeFora.fecharRecado('p1'), `POST ${BASE}/recado/fechar`, 'PedidoDto', []],
       [() => apiDeFora.esperar('p1', 'e1', true), `POST ${BASE}/esperar`, 'EsperarDto', []],
       [() => apiDeFora.oferecerPix('p1'), `POST ${BASE}/pix`, 'PedidoDto', []],
@@ -260,14 +359,17 @@ try {
       [() => apiDeFora.frase(), `GET ${BASE}/frase`, null, []],
       [() => apiDeFora.corridas(30), `GET ${BASE}/corridas`, 'CorridasDto', ['dias']],
       [() => apiDeFora.motivos('c1'), `GET ${BASE}/corridas/:id/motivos`, null, []],
-      [() => apiDeFora.cancelar('c1', 501, 'Outro motivo'), `POST ${BASE}/corridas/:id/cancelar`, 'CancelarDto', []],
+      [() => apiDeFora.cancelar('c1', 501, 'Outro motivo'), `POST ${BASE}/corridas/:id/cancelar`, 'CancelarDto', ['motivoId']],
+      [() => apiDeFora.cancelar('c1', null, 'Outro motivo'), `POST ${BASE}/corridas/:id/cancelar`, 'CancelarDto', []],
       [() => apiDeFora.conferir('c1', 'sim'), `POST ${BASE}/corridas/:id/conferir`, 'ConferirDto', []],
       [() => apiDeFora.quantoCusta(4), `GET ${BASE}/quanto-custa`, 'QuantoCustaDto', ['semanas']],
       [() => apiDeFora.ajustes(), `GET ${BASE}/ajustes`, null, []],
       [() => apiDeFora.salvarAjustes({ tetoDia: 10000 }), `PUT ${BASE}/ajustes`, 'AjustesDto', ['tetoDia']],
       [() => apiDeFora.salvarAjustes({ esperaMin: 5, oferecerPix: false, tetoPedido: 2000 }), `PUT ${BASE}/ajustes`, 'AjustesDto', ['esperaMin', 'oferecerPix', 'tetoPedido']],
-      [() => apiDeFora.conferirServico('l1'), `POST ${BASE}/servicos/ifood/conferir`, 'LojaDto', []],
-      [() => apiDeFora.desligarServico('l1'), `POST ${BASE}/servicos/ifood/desligar`, 'LojaDto', []],
+      ...['ifood', 'lalamove'].flatMap((id) => [
+        [() => apiDeFora.conferirServico('l1', id), `POST ${BASE}/servicos/${id}/conferir`, 'LojaDto', []],
+        [() => apiDeFora.desligarServico('l1', id), `POST ${BASE}/servicos/${id}/desligar`, 'LojaDto', []],
+      ]),
     ],
     rotas: rotasDe(servico('entregador-de-fora.controller.ts')),
     dtos: dtosDe(dto),
@@ -275,12 +377,36 @@ try {
     nomeDoCliente: 'apiDeFora',
   });
 
+  // O console da DMS pede com o token dele, sem a loja da pessoa, e só com os campos da porta.
+  const NO_CONSOLE = '/distribuicao/entregador-de-fora';
+  const rotasDoConsole = rotasDe(servico('entregador-de-fora-console.controller.ts'));
+  const camposDa = dtosDe(dto);
+  const pediu = [];
+  globalThis.fetch = async (url, o = {}) => {
+    pediu.push([`${o.method ?? 'GET'} ${url}`, o.headers.Authorization, 'X-Unidade-Id' in o.headers, o.body ? Object.keys(JSON.parse(o.body)) : []]);
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  await apiLalamoveNoConsole.lojas('');
+  await apiLalamoveNoConsole.lojas('Loja & Cia');
+  await apiLalamoveNoConsole.guardar('l1', { chave: 'a', segredo: 'b', ambiente: 'teste' }, 'sem_chave');
+  await apiLalamoveNoConsole.tirar('l1', 'com_chave');
+  const doConsoleSo = ['Bearer o-do-console', false];
+  assert.deepEqual(pediu.map(([rota, ...resto]) => [rota, ...resto.map((x) => (Array.isArray(x) ? ordenada(x) : x))]), [
+    [`GET ${NO_CONSOLE}`, ...doConsoleSo, []], [`GET ${NO_CONSOLE}?busca=Loja%20%26%20Cia`, ...doConsoleSo, []],
+    [`POST ${NO_CONSOLE}/lojas/l1/lalamove`, ...doConsoleSo, ordenada(Object.keys(camposDa.GuardarChaveDto))], [`POST ${NO_CONSOLE}/lojas/l1/lalamove/tirar`, ...doConsoleSo, ordenada(Object.keys(camposDa.TirarChaveDto))],
+  ], 'as chamadas do console');
+  assert.deepEqual(ordenada(rotasDoConsole), ordenada([`GET ${NO_CONSOLE}`, `POST ${NO_CONSOLE}/lojas/:unidadeId/lalamove`, `POST ${NO_CONSOLE}/lojas/:unidadeId/lalamove/tirar`]), 'e as rotas dele');
+
   // ── As recusas, os textos e os nomes que a tela cita (V65) ──
   const pasta = join(front, 'components', 'entregador-de-fora');
   const telas = [...readdirSync(pasta).map((a) => join(pasta, a)), lib, join(front, 'lib', 'api-entregador-de-fora.ts'), join(front, 'app', 'delivery', 'quem-leva', 'page.tsx')];
   const doServidor = [...arquivosDe(porta), dto].map(ler).join('\n');
   conferirAsRecusas(telas, doServidor);
   for (const code of q.PEDE_RELER) assert.ok(doServidor.includes(`'${code}'`), `o servidor manda ${code}`);
+  const doConsoleNaTela = join(front, 'components', 'distribuicao', 'lalamove-no-console.tsx');
+  conferirAsRecusas([doConsoleNaTela], doServidor);
+  for (const t of [doConsoleNaTela, join(front, 'lib', 'lalamove-no-console.ts')]) assert.doesNotMatch(ler(t).replace(/^\s*\/\/.*$/gm, ''), /—/, `${t}: sem travessão no texto`);
+  assert.match(ler(join(front, 'app', 'distribuicao', 'page.tsx')), /\{aba === 'defora' && podeTelemetria && <LalamoveNoConsole \/>\}/, 'a aba só para a Diretoria e o Técnico');
   conferirOsTextos(telas);
   assert.ok(temNoMenu('Painel', 'Entregadores', 'Configurações', 'Relatórios de entrega', 'Loja'), 'as telas que os textos citam');
   // O pedido que foi com o de fora saiu sem ninguém marcado: no Painel, o botão que aparece é este.
@@ -304,4 +430,5 @@ try {
   console.log(`check:entregador-de-fora OK (${quantas()} respostas comparadas com os tipos da tela)`);
 } finally {
   fim();
+  doServico.fim();
 }

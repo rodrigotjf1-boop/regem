@@ -28,10 +28,12 @@ export type MapaDoRastreio = {
  */
 export type DeForaNoRastreio = { servico: string; nome: string | null; chegaEm: string | null; url: string | null };
 export function textoDoDeFora(f: DeForaNoRastreio, hora: (iso: string) => string): string {
+  // Os 4 números são do iFood: a Lalamove não pede nada na porta.
+  const ifood = f.servico === 'iFood';
   return [
-    f.nome ? `Quem traz é ${f.nome}, entregador parceiro do ${f.servico}.` : `Quem traz é um entregador parceiro do ${f.servico}.`,
+    `Quem traz é ${f.nome ? `${f.nome}, ` : 'um '}entregador parceiro ${f.servico === 'Lalamove' ? 'da' : 'do'} ${f.servico}.`,
     f.chegaEm ? `Deve chegar por volta das ${hora(f.chegaEm)}.` : '',
-    'Na porta, ele pede os 4 últimos números do seu telefone.',
+    ifood ? 'Na porta, ele pede os 4 últimos números do seu telefone.' : '',
   ]
     .filter(Boolean)
     .join(' ');

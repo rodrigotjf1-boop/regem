@@ -131,6 +131,48 @@ describe('as avaliações', () => {
   });
 });
 
+describe('o que o público vê do perfil, e a mudança', () => {
+  const ONDE = '/v1/locations/21';
+  const mudar = (soConferir: boolean) => p.mudar('acesso-de-uma-hora', PERFIL, 'phoneNumbers', { phoneNumbers: { primaryPhone: '+5521955550140', additionalPhones: [] } }, soConferir);
+  beforeEach(() => {
+    g.mostrados['locations/21'] = { location: { phoneNumbers: { primaryPhone: '(21) 95555-0188' } }, diffMask: 'phoneNumbers.primaryPhone' };
+  });
+
+  it('pede só o horário, os feriados e o telefone, sem a conta na frente', async () => {
+    expect(await p.mostrado('acesso-de-uma-hora', PERFIL)).toEqual(g.mostrados['locations/21']);
+    const [feito] = g.pedidos;
+    expect([feito.metodo, feito.url.origin, feito.url.pathname, feito.url.searchParams.get('readMask')]).toEqual([
+      'GET', 'https://mybusinessbusinessinformation.googleapis.com', `${ONDE}:getGoogleUpdated`, 'regularHours,specialHours,phoneNumbers',
+    ]);
+  });
+  it('a prévia vai com "só conferir", e a mudança leva um campo só', async () => {
+    await mudar(true);
+    await mudar(false);
+    expect(g.pedidos.map((x) => [x.metodo, x.url.pathname, x.url.search])).toEqual([
+      ['PATCH', ONDE, '?updateMask=phoneNumbers&validateOnly=true'], ['PATCH', ONDE, '?updateMask=phoneNumbers'],
+    ]);
+    expect(JSON.parse(g.pedidos[1].corpo)).toEqual({ phoneNumbers: { primaryPhone: '+5521955550140', additionalPhones: [] } });
+  });
+  it('a recusa tem motivo; a resposta que se perdeu só é "incerta" quando a mudança era para valer', async () => {
+    for (const [com, soConferir, motivo] of [
+      [RECUSA.texto, true, 'texto'], [RECUSA.semPermissao, false, 'acesso'], [RECUSA.desligada, false, 'esperando'], [RECUSA.cotaZero, true, 'esperando'], [RECUSA.cotaCheia, false, 'fora'],
+      [RECUSA.sumiu, false, 'sumiu'], [RECUSA.fora, true, 'fora'], ['cai', true, 'fora'], ['cai', false, 'incerta'],
+    ] as const) {
+      g.recusar = { parte: ONDE, com };
+      expect([await recusa(mudar(soConferir)), soConferir]).toEqual([motivo, soConferir]);
+    }
+    g.recusar = { parte: ONDE, com: 'cai' };
+    expect(await recusa(p.mostrado('acesso-de-uma-hora', PERFIL))).toBe('fora');
+    g.recusar = null;
+    expect(await recusa(p.mostrado('acesso-vencido', PERFIL))).toBe('acesso');
+  });
+  it('um perfil com a forma errada nem vai ao Google', async () => {
+    for (const errado of ['locations/21', 'accounts/11/locations/21/../22', ''])
+      for (const q of [() => p.mostrado('acesso-de-uma-hora', errado), () => p.mudar('acesso-de-uma-hora', errado, 'phoneNumbers', {}, true)]) expect(await recusa(q())).toBe('sumiu');
+    expect(g.pedidos).toEqual([]);
+  });
+});
+
 describe('a resposta', () => {
   beforeEach(() => {
     g.avaliacoes[PERFIL] = [{ reviewId: 'a/b=', starRating: 'ONE', updateTime: '2027-01-13T20:00:00Z' }];

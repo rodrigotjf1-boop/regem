@@ -4,10 +4,12 @@ import { corridaDoPedido } from './corrida-do-pedido.leitura';
 import {
   AGORA, aNoiteDoDesenho, as, avisoDele, bancada, depois, horaDe, MOTIVOS, PIN, PIN_ERRADO, recusado, recusaDele, semConexao, semResposta, type Bancada, type Rede,
 } from './entregador-de-fora.semente.teste-spec';
+import { casosDaLalamove } from './lalamove-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O ENTREGADOR DE FORA NO POSTGRES, com todas as migrations da nuvem num banco só deste arquivo, e o iFood de mentira. A noite é a do protótipo.
+// O ENTREGADOR DE FORA NO POSTGRES, com todas as migrations da nuvem num banco só deste arquivo, e o iFood de mentira. A noite é a do protótipo. Os
+// casos da Lalamove, o segundo serviço, estão em `lalamove-pg.teste-spec.ts` e correm aqui.
 (process.env.TEST_PG_URL ? describe : describe.skip)('o entregador de fora (mig 656)', () => {
   jest.setTimeout(120_000);
   let b: Bancada;
@@ -725,11 +727,11 @@ import {
   describe('os ajustes e o serviço', () => {
     it('nascem os de fábrica, só o presidente muda, e só o que veio', async () => {
       const r = await b.rede();
-      const fabrica = { esperaMin: 0, oferecerPix: true, tetoPedido: 1500, tetoDia: 6000 };
+      const fabrica = { esperaMin: 0, oferecerPix: true, tetoPedido: 1500, tetoDia: 6000, juntar: true, escolha: 'barato' };
       expect(await b.s.ajustes.ler(r.presidente, null)).toMatchObject({ podeMudar: true, valores: fabrica, deFabrica: fabrica, lojas: [{ servico: { ligado: false, resposta: 'nao_conferido' } }, { servico: { ligado: false } }] });
       expect(await b.s.ajustes.salvar(r.presidente, { tetoDia: 10000 })).toEqual({ valores: { ...fabrica, tetoDia: 10000 } });
       expect(await b.s.ajustes.salvar(r.presidente, { esperaMin: 5 })).toEqual({ valores: { ...fabrica, tetoDia: 10000, esperaMin: 5 } });
-      for (const errado of [{}, { tetoPedido: 1600 }, { tetoDia: null }, { oferecerPix: 'sim' }, { juntar: true }]) expect(await recusado(b.s.ajustes.salvar(r.presidente, errado))).toMatchObject({ status: 400 });
+      for (const errado of [{}, { tetoPedido: 1600 }, { tetoDia: null }, { oferecerPix: 'sim' }, { juntar: 'sim' }, { escolha: 'o melhor' }, { lalamove: true }]) expect(await recusado(b.s.ajustes.salvar(r.presidente, errado))).toMatchObject({ status: 400 });
       expect(await recusado(b.s.ajustes.salvar(r.gerente, { tetoDia: 4000 }))).toMatchObject({ status: 403 });
       expect(await b.s.ajustes.ler(r.gerente, r.lojas.n)).toMatchObject({ podeMudar: false, lojas: [{ nome: 'Loja Norte' }] });
       expect(await r.trilha('mudou_ajustes_do_entregador_de_fora')).toEqual([{ de: { tetoDia: 6000 }, para: { tetoDia: 10000 } }, { de: { esperaMin: 0 }, para: { esperaMin: 5 } }]);
@@ -772,6 +774,8 @@ import {
       expect((await r.noBanco(id)).status).toBe('despachado');
     });
   });
+
+  describe('a Lalamove (mig 669)', () => casosDaLalamove(() => b));
 
   it('a viagem do teste é a das contas', () => expect([viagem(2.1), viagem(1.2)]).toEqual([9, 7]));
 });

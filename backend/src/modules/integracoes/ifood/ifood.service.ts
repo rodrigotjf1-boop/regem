@@ -54,7 +54,7 @@ export type RespostaDoSobDemanda = { saiu: false; porque: 'sem_acesso' | 'sem_co
 
 /** Os erros de rede de antes de a conexão abrir: nada chegou do outro lado. Qualquer outro (o tempo esgotado, a queda no meio) é dúvida. */
 const ANTES_DE_ABRIR: ReadonlySet<string> = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
-function conexaoNemAbriu(e: any): boolean {
+export function conexaoNemAbriu(e: any): boolean {
   const codigos: unknown[] = [];
   for (let x = e, i = 0; x && i < 5; x = x.cause, i++) codigos.push(x.code, ...(Array.isArray(x.errors) ? x.errors.map((y: any) => y?.code) : []));
   return codigos.some((c) => ANTES_DE_ABRIR.has(String(c)));

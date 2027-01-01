@@ -5,7 +5,9 @@ import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { handleApiError } from '@/lib/api';
 import { apiDeFora } from '@/lib/api-entregador-de-fora';
 import { emReais } from '@/lib/conciliacao';
-import { ajustesNaTela, corpoDosAjustes, ESPERAS, ONDE, situacaoDoServico, TETOS_DO_DIA, TETOS_DO_PEDIDO, type AjustesLidos } from '@/lib/entregador-de-fora';
+import {
+  ajustesNaTela, comALalamove, corpoDosAjustes, ESCOLHAS, ESPERAS, ONDE, servicoDe, situacaoDoServico, TETOS_DO_DIA, TETOS_DO_PEDIDO, type AjustesLidos, type IdDoServico, type ServicoNosAjustes,
+} from '@/lib/entregador-de-fora';
 import { toast } from '@/lib/toast';
 import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Quadro } from '@/components/dados-da-loja/pecas';
@@ -16,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Selo } from '@/components/ui/lista';
 import { fixo } from '@/components/vencimentos/vista-dos-ajustes';
-import { Contratar } from './dialogos';
+import { Contratar, LigarALalamove } from './dialogos';
 import { Ir, Lendo, NaoLeu, useEnvio } from './pecas';
 
 // DELIVERY › CONFIGURAÇÕES › ENTREGADOR DE FORA (só do presidente; o gerente lê que são dele): quando propor, até quanto, os serviços de cada
@@ -24,8 +26,10 @@ import { Ir, Lendo, NaoLeu, useEnvio } from './pecas';
 
 const ID = 'defora-ajustes';
 const emOpcoes = (valores: readonly number[], rotulo: (n: number) => string) => valores.map((n) => ({ v: String(n), rotulo: rotulo(n) }));
+const ESCOLHA = { barato: 'O mais barato que chega a tempo', primeiro: 'O que chega primeiro' } as const;
 
-const gruposDe = (servicos: () => React.ReactNode): GrupoDeAjustes[] => [
+/** Sem a Lalamove em loja nenhuma, não há o que escolher entre serviços: a tela não fala dela. */
+const gruposDe = (servicos: (qual: IdDoServico) => React.ReactNode, lalamove: boolean): GrupoDeAjustes[] => [
   {
     titulo: 'Quando propor',
     itens: [
@@ -33,6 +37,9 @@ const gruposDe = (servicos: () => React.ReactNode): GrupoDeAjustes[] => [
         id: 'esperaMin', rotulo: 'Pedido pronto há', ajuda: 'Antes disso, o Regem espera alguém da casa voltar.', tipo: 'selecao',
         opcoes: emOpcoes(ESPERAS, (n) => (n ? `${n} minutos` : 'Assim que ficar pronto')),
       },
+      ...(lalamove
+        ? [{ id: 'juntar', rotulo: 'Juntar pedidos do mesmo bairro', ajuda: 'Só quando os dois chegam a tempo. Quem leva dois na mesma corrida é a Lalamove.', tipo: 'chave' as const }]
+        : []),
       { id: 'oferecerPix', rotulo: 'Oferecer o Pix ao cliente', ajuda: 'O pedido a receber na porta não vai com o de fora. Pago no Pix, ele pode ir.', tipo: 'chave' },
     ],
   },
@@ -43,10 +50,21 @@ const gruposDe = (servicos: () => React.ReactNode): GrupoDeAjustes[] => [
       { id: 'tetoDia', rotulo: 'Por dia, em cada loja', ajuda: 'O dia vira às 6h da manhã.', tipo: 'selecao', opcoes: emOpcoes(TETOS_DO_DIA, emReais) },
     ],
   },
+  ...(lalamove
+    ? [
+        {
+          titulo: 'Qual serviço',
+          itens: [{ id: 'escolha', rotulo: 'Entre os que têm preço', ajuda: 'Acima do teto, nenhum dos dois sai.', tipo: 'selecao' as const, opcoes: ESCOLHAS.map((v) => ({ v, rotulo: ESCOLHA[v] })) }],
+        },
+      ]
+    : []),
   {
     titulo: 'Os serviços',
     itens: [
-      { id: 'servicos', rotulo: 'iFood Sob Demanda', ajuda: 'Sem mensalidade: a loja paga só por corrida, direto ao iFood. A Lalamove entra depois.', tipo: 'livre', largo: true, palavras: 'contratar ligar desligar conferir', desenhar: servicos },
+      { id: 'servicos', rotulo: 'iFood Sob Demanda', ajuda: 'Sem mensalidade: a loja paga só por corrida, direto ao iFood.', tipo: 'livre', largo: true, palavras: 'contratar ligar desligar conferir', desenhar: () => servicos('ifood') },
+      ...(lalamove
+        ? [{ id: 'lalamove', rotulo: 'Lalamove', ajuda: 'Só nas 9 capitais onde ela atende. Cada corrida sai do saldo da loja na Lalamove.', tipo: 'livre' as const, largo: true, palavras: 'ligar desligar conferir', desenhar: () => servicos('lalamove') }]
+        : []),
     ],
   },
   {
@@ -96,7 +114,7 @@ function Formulario({ dados, aoReler, aoSalvar }: {
 }) {
   const reler = useRef(aoReler);
   reler.current = aoReler;
-  const grupos = useMemo(() => gruposDe(() => <OsServicos lojas={dados.lojas} aoMudar={() => reler.current()} />), [dados.lojas]);
+  const grupos = useMemo(() => gruposDe((qual) => <OServico qual={qual} lojas={dados.lojas} aoMudar={() => reler.current()} />, comALalamove(dados.lojas).length > 0), [dados.lojas]);
   const salvos: Valores = ajustesNaTela(dados.valores);
   const [valores, setValores] = useState<Valores>(salvos);
   const [salvando, setSalvando] = useState(false);
@@ -145,55 +163,68 @@ function Formulario({ dados, aoReler, aoSalvar }: {
 
 type Loja = AjustesLidos['lojas'][number];
 
-/** O iFood Sob Demanda em cada loja: o que o iFood respondeu por último, e o botão que cabe. */
-function OsServicos({ lojas, aoMudar }: { lojas: readonly Loja[]; aoMudar: () => void }) {
-  const [aberto, setAberto] = useState<{ acao: 'contratar' | 'desligar'; loja: Loja } | null>(null);
+const DO_BOTAO = { contratar: 'Como contratar', ligar: 'Ligar', conferir: 'Conferir de novo' } as const;
+/** O nome do serviço no botão lido em voz alta: as duas listas têm as mesmas lojas. */
+const NO_ROTULO = { ifood: '', lalamove: ' a Lalamove' } as const;
+
+/** Um serviço em cada loja que o tem: o que ele respondeu por último, e o botão que cabe. */
+function OServico({ qual, lojas, aoMudar }: { qual: IdDoServico; lojas: readonly Loja[]; aoMudar: () => void }) {
+  const [aberto, setAberto] = useState<{ acao: 'ligar' | 'desligar'; loja: Loja } | null>(null);
   const fechar = () => setAberto(null);
+  const daqui = lojas.flatMap((loja) => {
+    const servico: ServicoNosAjustes | null = servicoDe(loja, qual);
+    return servico ? [{ loja, servico }] : [];
+  });
+  const botao = (rotulo: string, acao: 'ligar' | 'desligar', loja: Loja) => (
+    <Button type="button" size="sm" variant="outline" aria-label={`${rotulo}${NO_ROTULO[qual]}: ${loja.nome}`} onClick={() => setAberto({ acao, loja })}>
+      {rotulo}
+    </Button>
+  );
+  const Ligar = qual === 'ifood' ? Contratar : LigarALalamove;
   return (
-    <div data-servicos>
+    <div data-servicos={qual}>
       <Linhas>
-        {lojas.map((l) => {
-          const s = situacaoDoServico(l.servico);
+        {daqui.map(({ loja, servico }) => {
+          const s = situacaoDoServico(servico);
           return (
-            <Linha key={l.id} titulo={l.nome} texto={l.servico.ligado && l.servico.resposta === 'pronto' ? l.servico.motivo : s.texto}>
+            <Linha key={loja.id} titulo={loja.nome} texto={servico.ligado && servico.resposta === 'pronto' ? servico.motivo : s.texto}>
               <span className="flex flex-wrap items-center gap-2">
-                <Selo tom={s.tom}>{l.servico.ligado ? 'Ligado' : 'Não ligado'}</Selo>
-                {s.botao && (
-                  <Button type="button" size="sm" variant="outline" aria-label={`${s.botao === 'contratar' ? 'Como contratar' : 'Conferir de novo'}: ${l.nome}`} onClick={() => setAberto({ acao: 'contratar', loja: l })}>
-                    {s.botao === 'contratar' ? 'Como contratar' : 'Conferir de novo'}
-                  </Button>
-                )}
-                {l.servico.ligado && (
-                  <Button type="button" size="sm" variant="outline" aria-label={`Desligar: ${l.nome}`} onClick={() => setAberto({ acao: 'desligar', loja: l })}>
-                    Desligar
-                  </Button>
-                )}
+                <Selo tom={s.tom}>{servico.ligado ? 'Ligado' : 'Não ligado'}</Selo>
+                {s.botao && botao(DO_BOTAO[s.botao], 'ligar', loja)}
+                {servico.ligado && botao('Desligar', 'desligar', loja)}
               </span>
             </Linha>
           );
         })}
       </Linhas>
-      {aberto?.acao === 'contratar' && <Contratar loja={aberto.loja} aoMudar={aoMudar} aoFechar={fechar} />}
-      {aberto?.acao === 'desligar' && <Desligar loja={aberto.loja} aoMudar={aoMudar} aoFechar={fechar} />}
+      {aberto?.acao === 'ligar' && <Ligar loja={aberto.loja} aoMudar={aoMudar} aoFechar={fechar} />}
+      {aberto?.acao === 'desligar' && <Desligar qual={qual} loja={aberto.loja} aoMudar={aoMudar} aoFechar={fechar} />}
     </div>
   );
 }
 
-function Desligar({ loja, aoMudar, aoFechar }: { loja: Loja; aoMudar: () => void; aoFechar: () => void }) {
+const DESLIGAR = {
+  ifood: { titulo: 'Desligar o iFood Sob Demanda', foi: 'O iFood Sob Demanda foi desligado', fica: 'O contrato com o iFood não muda.' },
+  lalamove: { titulo: 'Desligar a Lalamove', foi: 'A Lalamove foi desligada', fica: 'A conta da loja na Lalamove não muda.' },
+} as const;
+
+function Desligar({ qual, loja, aoMudar, aoFechar }: { qual: IdDoServico; loja: Loja; aoMudar: () => void; aoFechar: () => void }) {
   const envio = useEnvio({ aoMudar, aoFechar });
+  const t = DESLIGAR[qual];
+  const temOutro = loja.servicos.some((s) => s.id !== qual && s.ligado);
   const desligar = () =>
     void envio.mandar(
-      () => apiDeFora.desligarServico(loja.id),
+      () => apiDeFora.desligarServico(loja.id, qual),
       () => {
-        toast.success(`O iFood Sob Demanda foi desligado: ${loja.nome}.`);
+        toast.success(`${t.foi}: ${loja.nome}.`);
         aoMudar();
         aoFechar();
       },
     );
   return (
-    <Quadro titulo="Desligar o iFood Sob Demanda" botao="Desligar" pronto perigo envio={envio} aoFechar={() => !envio.enviando && aoFechar()} aoEnviar={desligar}>
-      <p className="break-words">{loja.nome}: o Regem deixa de pedir o preço e de propor um de fora nesta loja.</p>
-      <p className="break-words">A corrida que já foi chamada continua, e você acompanha em Delivery › Entregadores. O contrato com o iFood não muda.</p>
+    <Quadro titulo={t.titulo} botao="Desligar" pronto perigo envio={envio} aoFechar={() => !envio.enviando && aoFechar()} aoEnviar={desligar}>
+      <p className="break-words">{loja.nome}: o Regem deixa de pedir o preço {temOutro ? 'a este serviço e segue com o outro' : 'e de propor um de fora nesta loja'}.</p>
+      <p className="break-words">A corrida que já foi chamada continua, e você acompanha em Delivery › Entregadores. {t.fica}</p>
     </Quadro>
   );
 }

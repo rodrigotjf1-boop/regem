@@ -41720,6 +41720,48 @@
         ]
       }
     },
+    "/api/v1/assistentes-de-ia/google/previa": {
+      "post": {
+        "operationId": "AssistentesDeIaController_previa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AssistentesDeIa"
+        ]
+      }
+    },
+    "/api/v1/assistentes-de-ia/google/corrigir": {
+      "post": {
+        "operationId": "AssistentesDeIaController_corrigir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AssistentesDeIa"
+        ]
+      }
+    },
+    "/api/v1/assistentes-de-ia/google/deixar": {
+      "post": {
+        "operationId": "AssistentesDeIaController_deixar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AssistentesDeIa"
+        ]
+      }
+    },
     "/api/v1/publico/cardapio/{token}/chegada-assistente": {
       "post": {
         "operationId": "ChegadaDoAssistenteController_chegou",
@@ -46537,6 +46579,34 @@
         ]
       }
     },
+    "/api/v1/entregador-de-fora/servicos/lalamove/conferir": {
+      "post": {
+        "operationId": "EntregadorDeForaController_conferirLalamove",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/entregador-de-fora/servicos/lalamove/desligar": {
+      "post": {
+        "operationId": "EntregadorDeForaController_desligarLalamove",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeFora"
+        ]
+      }
+    },
     "/api/v1/entregador-de-fora/servicos/ifood/desligar": {
       "post": {
         "operationId": "EntregadorDeForaController_desligarServico",
@@ -46548,6 +46618,66 @@
         },
         "tags": [
           "EntregadorDeFora"
+        ]
+      }
+    },
+    "/api/v1/distribuicao/entregador-de-fora": {
+      "get": {
+        "operationId": "EntregadorDeForaConsoleController_lojas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeForaConsole"
+        ]
+      }
+    },
+    "/api/v1/distribuicao/entregador-de-fora/lojas/{unidadeId}/lalamove": {
+      "post": {
+        "operationId": "EntregadorDeForaConsoleController_guardar",
+        "parameters": [
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeForaConsole"
+        ]
+      }
+    },
+    "/api/v1/distribuicao/entregador-de-fora/lojas/{unidadeId}/lalamove/tirar": {
+      "post": {
+        "operationId": "EntregadorDeForaConsoleController_tirar",
+        "parameters": [
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EntregadorDeForaConsole"
         ]
       }
     },

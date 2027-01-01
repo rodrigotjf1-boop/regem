@@ -23,6 +23,31 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **A loja comparada com o Google (fase VI2) e a Lalamove como segundo serviço de entregador de fora, com dois pedidos na mesma corrida (fase EF3)
+  (AG13; 01/01/2027; mig 669, só nuvem) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge.** Nenhuma chave nova: o Google usa as das
+  avaliações (`AVALIACOES_COM_RESPOSTA=1` e `GOOGLE_AVALIACOES=1`, com a loja ligada ao Perfil da Empresa) e a Lalamove usa `ENTREGADOR_DE_FORA=1`. Sem elas,
+  as telas são as de hoje e nada se pergunta a ninguém. No servidor da loja nada disto existe; o único arquivo de lá que mudou é a lista `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs`, com as duas tabelas novas: vai no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 669 na nuvem. A conferência dela devolve 7 linhas, todas com `ok = true`. São duas tabelas (`assistente_google` e
+  `assistente_google_correcao`) e oito colunas nas tabelas do entregador de fora.
+  **O Google (Delivery › Configurações › Integrações › Assistentes de IA):** ao lado do cadastro do Regem, o que o Google mostra da loja: o horário, o próximo
+  feriado e o telefone. O Regem lê uma vez por mês, na semana de um feriado e no dia seguinte a uma correção. O presidente corrige uma informação por vez,
+  vendo o antes e o depois, com o PIN naquela correção; o gerente vê e pede. O telefone do Regem nunca muda pelo que se leu no Google: número diferente é
+  alerta. "Deixar assim" serve para a loja que põe no Google a hora do balcão e no Regem a da entrega. O que veio do Google some em 30 dias, e a tela passa a
+  dizer "sem comparação". A falha desta leitura não mexe na das avaliações.
+  **A Lalamove (Delivery › Quem leva?, Entregadores › De fora, Relatórios de entrega › De fora e os ajustes):** na loja que tem a chave, cada pedido mostra o
+  preço e a hora dos dois serviços, e a loja escolhe nos ajustes: o mais barato que chega a tempo ou o que chega antes. A hora da Lalamove é conta do Regem, e
+  a tela diz. O limite por pedido e por dia soma os dois serviços. Se a resposta do chamado se perder, o Regem nunca chama outra: diz "Não sei se foi" e espera
+  a pessoa conferir no painel dela.
+  **Dois pedidos na mesma corrida:** os dois prontos, no mesmo bairro, sem ninguém da casa a tempo, aparecem numa linha só quando a corrida dos dois sai mais
+  barata que duas. Um PIN, uma corrida, a hora de cada porta. A pessoa ainda pode chamar só um deles.
+  **No console da DMS, a aba nova "Entregador de fora" (Diretoria e Técnico):** guardar, trocar e tirar a chave da Lalamove de cada loja. O Regem pergunta à
+  Lalamove antes de guardar, a chave fica cifrada e nunca volta à tela: só os 4 últimos.
+  **Falta, antes de usar de verdade:** no Google, a liberação do acesso da DMS, que já é a das avaliações; na Lalamove, a conta de cada loja, com saldo (ela é
+  pré-paga), e a chave guardada no console. Nada disto foi chamado de verdade: tudo foi provado com servidor simulado, contra os exemplos da documentação.
+  Sem APK, sem modelo novo na Meta, sem custo de IA e sem aviso novo no celular. Depois do deploy: os roteiros de tela `ia-do-dono`, `entregador-de-fora` e
+  `lalamove`. Ficam para depois: as conversas e os avisos pelo Mister (VI4 e EF4).
+
 - **O resumo do Mister pelo expediente, para quem fecha de madrugada (01/01/2027; sem migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o
   deploy do merge, sem chave e sem ajuste novo; nada para a loja instalar.** A loja que atravessa a meia-noite passa a ter o dia contado das 6h às 6h
   em tudo o que o Mister responde de venda, pedido e caixa: o resumo, "como foi hoje?", "como foi ontem?", o gráfico, o PDF e o link do resumo, os mais

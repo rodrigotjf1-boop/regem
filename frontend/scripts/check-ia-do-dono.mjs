@@ -39,7 +39,7 @@ try {
   for (const ate of ['2027-08-17', '2027-08-10', '2028-02-28']) for (const dias of c.VALE_DIAS) assert.equal(c.ateDepoisDeRenovar(ate, dias, '2027-08-16'), S.ateDepoisDeRenovar(ate, dias, '2027-08-16'), `renovar ${ate} por ${dias}`);
 
   // ── ERR-1919: cada resposta gravada cabe inteira no tipo que a tela lê ──
-  const R = Object.fromEntries(Object.entries(respostasGravadas('ia-do-dono-respostas.json')).filter(([nome]) => !/^(cartão|leem|pedido) · /.test(nome)));
+  const R = Object.fromEntries(Object.entries(respostasGravadas('ia-do-dono-respostas.json')).filter(([nome]) => !/^(cartão|leem|pedido|google|deixar) · /.test(nome)));
   const { sobraram, quantas } = compararComOsTipos(
     R,
     [

@@ -1,6 +1,6 @@
 import {
-  contaHoje, daCasa, doMinuto, melhor, minutosDaVolta, noMinuto, ofertas, ondeVai, ORDEM, plano, RITMO_PADRAO, ritmoMedido, semOsDeFora,
-  viagem, vira, volta, type DaCasa, type Preco, type Pronto, type Sinais,
+  ATE_A_LOJA_PADRAO, chegadas, contaHoje, daCasa, doMinuto, juntar, melhor, minutosAteALoja, minutosDaVolta, noMinuto, ofertas, ondeVai, ORDEM, plano, RITMO_PADRAO, ritmoMedido,
+  semOsDeFora, separados, viagem, vira, volta, type DaCasa, type ParaJuntar, type Preco, type Pronto, type Sinais,
 } from './contas';
 
 // AS CONTAS DO PROTÓTIPO, com os mesmos casos do script da página (`CASA`, `PED`, `HIST`), e os casos que a loja de verdade acrescenta.
@@ -63,6 +63,73 @@ describe('as contas dos da casa, iguais às do protótipo', () => {
   it('só com o iFood, o mais barato a tempo é o dele', () => {
     const so = (p: Caso) => melhor(ofertas(p, precos(p).filter((x) => x.servico === 'ifood'), TETO));
     expect(PED.filter((p) => p.q).map((p) => so(p)?.centavos ?? null)).toEqual([1100, 1150, null, 1210, 890]);
+  });
+
+  it('"o que chega primeiro": com os dois a tempo, vai o que chega antes, mesmo mais caro', () => {
+    const p = PED[1];
+    expect(ofertas(p, precos(p), TETO, 'primeiro').map((o) => o.servico)).toEqual(['ifood', 'lala']);
+    expect(ofertas(p, precos(p), TETO).map((o) => o.servico)).toEqual(['lala', 'ifood']);
+    // O que chega primeiro e passa do teto não vai: vai o seguinte que cabe.
+    expect(melhor(ofertas(p, precos(p).map((x) => (x.servico === 'ifood' ? { ...x, centavos: TETO + 1 } : x)), TETO, 'primeiro'))?.servico).toBe('lala');
+    // Empatados em tudo, a ordem é sempre a mesma.
+    const iguais: Preco[] = ['lala', 'ifood'].map((servico) => ({ id: servico, servico, naLoja: null, chega: AG, centavos: 900 }));
+    expect([ofertas(p, iguais, TETO)[0].servico, ofertas(p, [...iguais].reverse(), TETO, 'primeiro')[0].servico]).toEqual(['ifood', 'ifood']);
+  });
+
+  it('o serviço que não diz a hora de chegar: a mediana das corridas da loja, ou 15 minutos até ter 5', () => {
+    expect([minutosAteALoja([]), minutosAteALoja([3, 4, 5, 6]), minutosAteALoja([9, 30, 8, 10, 11]), minutosAteALoja([0, 0, 0, 0, 0])]).toEqual([ATE_A_LOJA_PADRAO, 15, 10, 1]);
+  });
+
+  it('com duas portas, a segunda espera a primeira: a viagem, 3 minutos na porta e o pedaço entre as duas', () => {
+    expect(chegadas(AG + 9, 2.1, [])).toEqual([AG + 9 + viagem(2.1)]);
+    expect(chegadas(AG + 9, 2.1, [0.6])).toEqual([AG + 18, AG + 18 + 3 + 2]);
+  });
+
+  describe('dois pedidos na mesma corrida', () => {
+    const um = (id: string, prometido: string, km: number, mais: Partial<ParaJuntar> = {}): ParaJuntar => ({ id, bairro: 'jardim velho', prometido: hm(prometido), km, naLoja: AG + 9, ...mais });
+    /** Os quilômetros entre as portas: as duas na mesma rua, uma depois da outra. */
+    const naRua = (ps: readonly ParaJuntar[]) => (a: string, b: string) => Math.abs(ps.find((p) => p.id === a)!.km - ps.find((p) => p.id === b)!.km);
+    const pares = (ps: readonly ParaJuntar[], entre = naRua(ps)) => juntar(ps, entre).map((p) => [p.ids.join(' e '), rel(p.naLoja), p.chega.map(rel).join(' e ')]);
+
+    it('os do protótipo: o 318 e o 321, do mesmo bairro, os dois a tempo', () => {
+      expect(pares([um('318', '20:45', 2.1), um('321', '20:50', 2.6)])).toEqual([['318 e 321', '20:23', '20:32 e 20:36']]);
+    });
+
+    it('de bairros diferentes, sem bairro, ou sem a distância entre eles: cada um na sua', () => {
+      expect(pares([um('318', '20:45', 2.1), um('321', '20:50', 2.6, { bairro: 'centro' })])).toEqual([]);
+      expect(pares([um('318', '20:45', 2.1, { bairro: '' }), um('321', '20:50', 2.6, { bairro: '' })])).toEqual([]);
+      expect(pares([um('318', '20:45', 2.1), um('321', '20:50', 2.6)], () => null as never)).toEqual([]);
+    });
+
+    it('a ordem das portas é a que deixa os dois a tempo; quando nenhuma deixa, não junta', () => {
+      // O mais perto primeiro acaba antes; com o de longe prometido para já, ele vai na frente.
+      expect(pares([um('a', '20:50', 2.1), um('b', '20:34', 2.6)])).toEqual([['b e a', '20:23', '20:34 e 20:38']]);
+      // Um minuto a menos para cada um, e o segundo atrasaria em qualquer ordem.
+      expect(pares([um('a', '20:37', 2.1), um('b', '20:34', 2.6)])).toEqual([]);
+      // Na hora prometida, em ponto, ainda é a tempo.
+      expect(pares([um('a', '20:32', 2.1), um('b', '20:36', 2.6)])).toEqual([['a e b', '20:23', '20:32 e 20:36']]);
+      expect(pares([um('a', '20:32', 2.1), um('b', '20:35', 2.6)])).toEqual([]);
+      // As duas ordens acabam no mesmo minuto: vai primeiro a porta mais perto da loja, e não a do id que vem antes.
+      const noMesmoMinuto = [um('a', '21:20', 1.45), um('b', '21:20', 1.4)];
+      expect(chegadas(0, 1.45, [0.05])[1]).toBe(chegadas(0, 1.4, [0.05])[1]);
+      expect(pares(noMesmoMinuto).map(([ids]) => ids)).toEqual(['b e a']);
+    });
+
+    it('cada pedido entra num par só, e quem não dá com o primeiro vizinho tenta o seguinte', () => {
+      const ps = [um('a', '20:40', 2), um('b', '20:41', 2.1), um('c', '20:42', 2.2), um('d', '20:43', 9, { bairro: 'outro' }), um('e', '20:44', 2.3)];
+      expect(pares(ps).map(([ids]) => ids)).toEqual(['a e b', 'c e e']);
+      expect(pares([...ps].reverse())).toEqual(pares(ps)); // a ordem em que chegam não muda nada
+      const longe = [um('a', '20:40', 2), um('b', '20:41', 9), um('c', '20:42', 2.2)];
+      expect(pares(longe).map(([ids]) => ids)).toEqual(['a e c']);
+    });
+
+    it('separados: o mais barato de cada um, entre os que chegam a tempo e cabem no teto', () => {
+      const p = { prometido: hm('20:45') };
+      const dele = (centavos: number, chega = '20:40') => ({ id: `${centavos}`, servico: 'x', naLoja: null, chega: hm(chega), centavos });
+      const de = (...v: ReturnType<typeof dele>[]) => ofertas(p, v, TETO);
+      expect([separados([de(dele(980), dele(1100)), de(dele(1150), dele(1010))]), separados([de(dele(600, '20:50'), dele(1100)), de(dele(1010))])]).toEqual([1990, 2110]);
+      expect([separados([de(dele(980)), de(dele(1600))]), separados([de(dele(980)), []])]).toEqual([null, null]);
+    });
   });
 
   it('o da casa por entrega, e a partir de quantas corridas vale ter mais um', () => {

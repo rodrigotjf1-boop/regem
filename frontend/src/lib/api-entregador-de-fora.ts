@@ -3,7 +3,7 @@
 import { api } from './api';
 import { semFraseInterna } from './api-lucro';
 import type {
-  AjustesLidos, AsCorridas, Chamada, ComoFoi, Corrida, Espera, Motivos, OfertaDoPix, Porque, QuantoCusta, QuemLeva, ServicoNosAjustes, ValoresDosAjustes,
+  AjustesLidos, AsCorridas, Chamada, ComoFoi, Corrida, Espera, IdDoServico, Motivos, OfertaDoPix, Porque, QuantoCusta, QuemLeva, ServicoNosAjustes, ValoresDosAjustes,
 } from './entregador-de-fora';
 import type { PinDaPagina } from './mister-link';
 
@@ -37,15 +37,16 @@ export function lerDeForaDisponivel(): Promise<Disponivel> {
   return emCurso;
 }
 
-export type ParaChamar = { chave: string; pedidoId: string; precoId: string; centavos: number; pin: string };
+/** `junto`: o outro pedido, quando os dois vão na mesma corrida. Sem ele, o campo não vai. */
+export type ParaChamar = { chave: string; pedidoId: string; junto?: string; precoId: string; centavos: number; pin: string };
 
 export const apiDeFora = {
   lista: () => ler<QuemLeva>(''),
   /** Pergunta ao serviço os preços que faltam, e devolve a lista. Não chama ninguém. Com o pedido, pergunta só o dele, e diz por que não deu. */
   precos: (pedidoId?: string) => mandar<{ perguntou: number; lista: QuemLeva }>('/precos', pedidoId ? { pedidoId } : {}),
   /** A mesma `chave` é a mesma corrida: tentar de novo nunca chama duas. */
-  chamar: ({ chave, pedidoId, precoId, centavos, pin }: ParaChamar) => mandar<Chamada>('/chamar', { chave, pedidoId, precoId, centavos, pin }),
-  pedir: (pedidoId: string, precoId: string) => mandar<{ ok: true; jaFoi: boolean }>('/pedir', { pedidoId, precoId }),
+  chamar: ({ chave, pedidoId, junto, precoId, centavos, pin }: ParaChamar) => mandar<Chamada>('/chamar', { chave, pedidoId, ...(junto && { junto }), precoId, centavos, pin }),
+  pedir: (pedidoId: string, precoId: string, junto?: string) => mandar<{ ok: true; jaFoi: boolean }>('/pedir', { pedidoId, precoId, ...(junto && { junto }) }),
   fecharRecado: (pedidoId: string) => mandar<{ ok: true; jaFoi: boolean }>('/recado/fechar', { pedidoId }),
   esperar: (pedidoId: string, colaboradorId: string, avisarCliente: boolean) => mandar<Espera>('/esperar', { pedidoId, colaboradorId, avisarCliente }),
   oferecerPix: (pedidoId: string) => mandar<OfertaDoPix>('/pix', { pedidoId }),
@@ -53,9 +54,9 @@ export const apiDeFora = {
   frase: () => ler<PinDaPagina>('/frase'),
 
   corridas: (dias: number) => ler<AsCorridas>(`/corridas?dias=${dias}`),
-  /** Os motivos vêm do serviço, na hora. */
+  /** Os motivos vêm do serviço, na hora. A Lalamove não pede nenhum. */
   motivos: (id: string) => ler<Motivos>(`/corridas/${no(id)}/motivos`),
-  cancelar: (id: string, motivoId: number, porque: Porque) => mandar<{ corrida: Corrida }>(`/corridas/${no(id)}/cancelar`, { motivoId, porque }),
+  cancelar: (id: string, motivoId: number | null, porque: Porque) => mandar<{ corrida: Corrida }>(`/corridas/${no(id)}/cancelar`, motivoId == null ? { porque } : { motivoId, porque }),
   conferir: (id: string, foi: ComoFoi) => mandar<{ corrida: Corrida }>(`/corridas/${no(id)}/conferir`, { foi }),
 
   quantoCusta: (semanas: number) => ler<QuantoCusta>(`/quanto-custa?semanas=${semanas}`),
@@ -63,7 +64,7 @@ export const apiDeFora = {
   ajustes: () => ler<AjustesLidos>('/ajustes'),
   /** Só o que mudou. */
   salvarAjustes: (mudou: Partial<ValoresDosAjustes>) => pedir<{ valores: ValoresDosAjustes }>(api.put(`${BASE}/ajustes`, mudou)),
-  /** "Já contratei": pergunta ao iFood, e liga só com a resposta dele. */
-  conferirServico: (unidadeId: string) => mandar<{ servico: ServicoNosAjustes }>('/servicos/ifood/conferir', { unidadeId }),
-  desligarServico: (unidadeId: string) => mandar<{ servico: ServicoNosAjustes }>('/servicos/ifood/desligar', { unidadeId }),
+  /** "Já contratei" e "Ligar": pergunta ao serviço, e liga só com a resposta dele. Não chama ninguém. */
+  conferirServico: (unidadeId: string, servico: IdDoServico) => mandar<{ servico: ServicoNosAjustes }>(`/servicos/${servico}/conferir`, { unidadeId }),
+  desligarServico: (unidadeId: string, servico: IdDoServico) => mandar<{ servico: ServicoNosAjustes }>(`/servicos/${servico}/desligar`, { unidadeId }),
 };

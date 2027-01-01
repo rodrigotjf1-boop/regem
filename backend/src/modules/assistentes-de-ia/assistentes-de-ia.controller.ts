@@ -10,6 +10,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { AssistentesDeIaService } from './assistentes-de-ia.service';
+import { GoogleDaVitrineService } from './google/google-da-vitrine.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -19,7 +20,7 @@ import { AssistentesDeIaService } from './assistentes-de-ia.service';
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
 @CloudOnly()
 export class AssistentesDeIaController {
-  constructor(private readonly servico: AssistentesDeIaService) {}
+  constructor(private readonly servico: AssistentesDeIaService, private readonly google: GoogleDaVitrineService) {}
 
   @Get()
   @Roles('presidente', 'gerente')
@@ -49,6 +50,36 @@ export class AssistentesDeIaController {
   @RequirePerm('loja')
   responder(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: any) {
     return this.servico.responder(user, id, dto);
+  }
+
+  // O antes e o depois de uma correção no Google, lidos agora. Nada muda lá (fase VI2).
+  @Post('google/previa')
+  @HttpCode(200)
+  @Roles('presidente')
+  @RequirePerm('loja')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  previa(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.google.previa(user, dto);
+  }
+
+  // Uma correção no Google, com o PIN de aprovação. Uma coisa por vez: não existe "corrigir tudo".
+  @Post('google/corrigir')
+  @HttpCode(200)
+  @Roles('presidente')
+  @RequirePerm('loja')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  corrigir(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.google.corrigir(user, dto);
+  }
+
+  // "Deixar assim" e "Voltar a comparar": a diferença entre o horário do balcão, no Google, e o da entrega, no cadastro. Nada muda em nenhum dos dois.
+  @Post('google/deixar')
+  @HttpCode(200)
+  @Roles('presidente')
+  @RequirePerm('loja')
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  deixar(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.google.deixar(user, dto);
   }
 }
 

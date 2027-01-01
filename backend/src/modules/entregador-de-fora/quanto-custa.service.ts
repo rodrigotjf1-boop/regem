@@ -12,8 +12,8 @@ import { QuantoCustaDto } from './dto/entregador-de-fora.dto';
 
 /** O que saiu do banco para uma loja. Dinheiro em centavos. */
 export type Lido = {
-  /** As que levaram um pedido (entregues e voltadas), por dia de trabalho. */
-  corridas: { dia: string; centavos: number }[];
+  /** As que levaram um pedido (entregues e voltadas), por dia de trabalho. `entregas`: dois pedidos na mesma corrida são duas. */
+  corridas: { dia: string; centavos: number; entregas: number }[];
   /** A taxa de entrega dos pedidos delas, cada pedido uma vez. */
   taxa: number;
   /** Canceladas depois do aceite: o valor está para conferir no Portal. */
@@ -36,19 +36,25 @@ export function quantasNoites(dia: number, de: string, ate: string): number {
 export function contaDaLoja(l: Lido, hoje: string, semanas: number) {
   const n = l.corridas.length;
   const centavos = l.corridas.reduce((s, c) => s + c.centavos, 0);
-  const medio = n ? Math.round(centavos / n) : null;
-  const porDia = new Map<number, number>();
-  for (const c of l.corridas) porDia.set(diaDaSemana(c.dia), (porDia.get(diaDaSemana(c.dia)) ?? 0) + 1);
-  const dias = [...porDia].map(([dia, corridas]) => ({ dia, corridas })).sort((a, b) => b.corridas - a.corridas || a.dia - b.dia);
+  // Por entrega, como o da casa: dois pedidos na mesma corrida são duas entregas, na média e na conta de quantas a loja pede por noite.
+  const entregas = l.corridas.reduce((s, c) => s + c.entregas, 0);
+  const medio = entregas ? Math.round(centavos / entregas) : null;
+  const dias = [0, 1, 2, 3, 4, 5, 6]
+    .map((dia) => {
+      const dele = l.corridas.filter((c) => diaDaSemana(c.dia) === dia);
+      return { dia, corridas: dele.length, entregas: dele.reduce((s, c) => s + c.entregas, 0) };
+    })
+    .filter((d) => d.corridas)
+    .sort((a, b) => b.entregas - a.entregas || a.dia - b.dia);
   const historia = l.primeira ? Math.floor((Date.parse(`${hoje}T12:00:00Z`) - Date.parse(`${l.primeira}T12:00:00Z`)) / 604_800_000) : 0;
   const basta = historia >= SEMANAS_QUE_BASTAM && n > 0;
   const aPartirDe = basta && l.umAMais.diaria > 0 ? vira(l.umAMais.diaria, medio!, l.umAMais.porEntrega) : null;
   // Só as noites em que a loja já chamava um de fora: com 5 semanas de corridas, a conta de 12 semanas não divide por 12.
   const inicio = somarDias(hoje, -7 * semanas);
   const noites = basta ? quantasNoites(dias[0].dia, l.primeira! > inicio ? l.primeira! : inicio, hoje) : 0;
-  const porNoite = basta ? Math.round((dias[0].corridas / noites) * 100) / 100 : null;
+  const porNoite = basta ? Math.round((dias[0].entregas / noites) * 100) / 100 : null;
   return {
-    deFora: { corridas: n, centavos, medio, taxa: l.taxa, pos: centavos - l.taxa, aConferir: l.aConferir },
+    deFora: { corridas: n, entregas, centavos, medio, taxa: l.taxa, pos: centavos - l.taxa, aConferir: l.aConferir },
     daCasa: { entregas: l.casa.entregas, noites: l.casa.noites, pagas: l.casa.pagas, porEntrega: l.casa.entregas ? Math.round(l.casa.custo / l.casa.entregas) : null },
     dias, semanasDeHistoria: historia, basta,
     // `nunca`: a corrida de fora sai por menos que o valor de uma entrega do da casa. `semDiaria`: falta o cadastro para comparar.
@@ -91,7 +97,9 @@ export class QuantoCustaService {
     const noPeriodo = sql`c.dia >= ${desde}::date and c.dia < ${hoje}::date`;
     const [corridas, [resto], casa, padrao] = await Promise.all([
       this.db.execute(sql`
-        select to_char(c.dia, 'YYYY-MM-DD') as dia, (c.centavos + c.taxa_centavos)::int as centavos from entrega_fora_corrida c
+        select to_char(c.dia, 'YYYY-MM-DD') as dia, (c.centavos + c.taxa_centavos)::int as centavos,
+               (select count(*)::int from entrega_fora_corrida_pedido cp where cp.corrida_id = c.id and cp.tenant_id = c.tenant_id) as entregas
+          from entrega_fora_corrida c
          where ${daLoja} and ${noPeriodo} and (c.entregou_em is not null or c.voltou_em is not null) and c.cobranca <> 'nada'
          order by c.dia, c.id`).then(linhas),
       this.db.execute(sql`
@@ -121,7 +129,7 @@ export class QuantoCustaService {
     const entregas = casa.reduce((s, c) => s + Number(c.entregas) + Number(c.pagas), 0);
     const taxaMedia = entregas ? Math.round(casa.reduce((s, c) => s + Number(c.todasAsTaxas), 0) / entregas) : 0;
     return {
-      corridas: corridas.map((c) => ({ dia: String(c.dia), centavos: Number(c.centavos) })),
+      corridas: corridas.map((c) => ({ dia: String(c.dia), centavos: Number(c.centavos), entregas: Number(c.entregas) })),
       taxa: Number(resto?.taxa ?? 0), aConferir: Number(resto?.aConferir ?? 0), primeira: resto?.primeira ?? null,
       casa: { entregas, noites: casa.length, pagas: casa.reduce((s, c) => s + Number(c.pagas), 0), custo: casa.reduce((s, c) => s + Number(c.pago), 0) + pelaRegra },
       umAMais: umAMais(padrao, taxaMedia),

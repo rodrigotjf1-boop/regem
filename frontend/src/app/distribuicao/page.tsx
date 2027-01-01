@@ -16,6 +16,7 @@ import { DependenciasNoConsole } from '@/components/distribuicao/dependencias-no
 import { VigiaCodigoNoConsole } from '@/components/distribuicao/vigia-codigo-no-console';
 import { RegrasPorCidadeNoConsole } from '@/components/distribuicao/regras-por-cidade-no-console';
 import { EsocialNoConsole } from '@/components/esocial/esocial-no-console';
+import { LalamoveNoConsole } from '@/components/distribuicao/lalamove-no-console';
 import { PontoOficialNoConsole } from '@/components/distribuicao/ponto-oficial-no-console';
 import { discoMedido } from '@/lib/servidor-local';
 
@@ -171,7 +172,7 @@ function infraBadges(l: any) {
 export default function DistHome() {
   const router = useRouter();
   const [me, setMe] = useState<any>(null);
-  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'regras' | 'avisos' | 'esocial' | 'ponto' | 'auditoria' | 'usuarios'>('frota');
+  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'regras' | 'avisos' | 'esocial' | 'ponto' | 'defora' | 'auditoria' | 'usuarios'>('frota');
   const [pedidosInteg, setPedidosInteg] = useState<any[] | null>(null);
   // Os achados do vigia de código que pedem atenção (o número ao lado da aba; a aba atualiza ao decidir).
   const [vigiaAtencao, setVigiaAtencao] = useState(0);
@@ -372,6 +373,8 @@ export default function DistHome() {
     ...(ehDiretoria ? [{ k: 'esocial', t: 'eSocial' }] : []),
     // O ponto oficial pela Secullum (fase P1, mig 588; PS-10): a situação técnica de cada ligação, só contagens — Diretoria e Técnico.
     ...(podeTelemetria ? [{ k: 'ponto', t: 'Ponto oficial' }] : []),
+    // O entregador de fora (EF3): a chave da Lalamove de cada loja, que entra por aqui e nunca volta — Diretoria e Técnico.
+    ...(podeTelemetria ? [{ k: 'defora', t: 'Entregador de fora' }] : []),
     ...(ehDiretoria ? [{ k: 'auditoria', t: 'Auditoria' }] : []),
     ...(ehDiretoria ? [{ k: 'usuarios', t: 'Usuários' }] : []),
   ];
@@ -868,6 +871,7 @@ export default function DistHome() {
         {aba === 'avisos' && podeTelemetria && <AvisosNoConsole />}
         {aba === 'esocial' && ehDiretoria && <EsocialNoConsole />}
         {aba === 'ponto' && podeTelemetria && <PontoOficialNoConsole />}
+        {aba === 'defora' && podeTelemetria && <LalamoveNoConsole />}
 
         {aba === 'auditoria' && ehDiretoria && (
           <section className="overflow-x-auto rounded-xl border border-slate-800">

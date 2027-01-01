@@ -8,7 +8,7 @@ import { Logger } from '@nestjs/common';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { pelaPorta } from '../lucro-do-prato/lucro.semente.teste-spec';
 import {
-  AGORA, aHistoria, aNoiteDoDesenho, as, avisoDele, bancada, depois, PIN, PIN_ERRADO, recusaDele, recusaPelaPorta as recusa, semanasAtras, semResposta, type Bancada, type Rede,
+  AGORA, aHistoria, aKm, aNoiteDoDesenho, as, avisoDele, bancada, CHAVE_DELA, depois, erroDela, LalamoveDeMentira, PIN, PIN_ERRADO, recusaDele, recusaPelaPorta as recusa, semanasAtras, semResposta, type Bancada, type Rede,
 } from './entregador-de-fora.semente.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -22,12 +22,15 @@ if (!URL_PG) console.warn('entregador-de-fora-respostas-pg.spec: sem TEST_PG_URL
   const doRoteiro = URL_PG ? respostasDoRoteiro('entregador-de-fora-respostas.json') : () => undefined;
   /** O relógio do banco é o de verdade: no arquivo, a hora do recado e a da conferência são a da noite do desenho, e ele só muda quando a resposta muda. */
   const guardar = (nome: string, resposta: unknown) =>
-    doRoteiro(nome, JSON.parse(JSON.stringify(resposta ?? null).replace(/("conferidoEm":|"recado":\{"tipo":"\w+","quem":"[^"]*","em":)"[^"]+"/g, `$1"${AGORA.toISOString()}"`)));
+    doRoteiro(nome, JSON.parse(JSON.stringify(resposta ?? null).replace(/("conferidoEm":|"ambiente":"\w+","em":|"recado":\{"tipo":"\w+","quem":"[^"]*","em":)"[^"]+"/g, `$1"${AGORA.toISOString()}"`)));
   beforeAll(async () => {
     b = await bancada('respostas');
   }, 400_000);
   afterAll(() => b?.fechar(), 60_000);
-  beforeEach(() => b.ele.limpar());
+  beforeEach(() => {
+    b.ele.limpar();
+    b.ela.limpar();
+  });
 
   const de = (lista: any, numero: number) => lista.pedidos.find((p: any) => p.numero === String(numero));
   const ver = (r: Rede, agora = AGORA) => b.s.lista.ver(r.presidente, null, agora);
@@ -268,5 +271,129 @@ if (!URL_PG) console.warn('entregador-de-fora-respostas-pg.spec: sem TEST_PG_URL
     guardar('ajustes · ligado', await b.s.ajustes.ler(r.presidente, null));
     guardar('servico · a outra loja', await b.s.ajustes.conferirServico(r.presidente, null, { unidadeId: r.lojas.n }));
     guardar('servico · desligado', await b.s.ajustes.desligarServico(r.presidente, null, { unidadeId: r.lojas.c }));
+  });
+
+  // ── a Lalamove, o segundo serviço (EF3) ──
+  it('os dois serviços numa loja: os preços lado a lado, a corrida da Lalamove do chamado à porta, e a dúvida que é dela', async () => {
+    const r = await b.rede();
+    await r.ligarIfood('c');
+    await r.ligarLalamove('c');
+    const naHora = async (pedidoId: string, agora = AGORA) => {
+      b.ele.agora = b.ela.agora = agora;
+      const { lista } = await b.s.precos.pedir(r.presidente, null, { pedidoId }, agora);
+      return lista.pedidos.find((p) => p.id === pedidoId)!;
+    };
+    const pelaLalamove = async (pedidoId: string, agora = AGORA) => {
+      const q = (await naHora(pedidoId, agora)).ofertas.find((o) => o.servico === 'Lalamove')!;
+      return b.s.chamar.chamar(r.presidente, null, { chave: randomUUID(), pedidoId, precoId: q.precoId, centavos: q.centavos, pin: PIN }, agora);
+    };
+    const dois = await r.pedido({ numero: 801, pronto: '20:06', prometido: '20:45', km: 2.1, taxa: 7, ifood: [1100, 15], lalamove: 980 });
+    await naHora(dois);
+    const soUm = await r.pedido({ numero: 802, pronto: '20:09', prometido: '20:50', km: 2.6, taxa: 7, ifood: [1150, 17], mais: { endereco_bairro: 'Porto' } });
+    b.ela.responde.preco = erroDela(422, 'ERR_OUT_OF_SERVICE_AREA');
+    await naHora(soUm);
+    b.ela.responde = {};
+    guardar('lista · com os dois serviços', await ver(r));
+
+    const feito = await pelaLalamove(dois);
+    guardar('chamar · pela Lalamove', feito);
+    const externo = async (corrida: string) => (await r.corridas()).find((c) => c.id === corrida).externo_id as string;
+    b.ela.nomes.set('moto-1', 'Wagner Inventado');
+    b.ela.mudar(await externo(feito.corrida.id), 'ON_GOING', 'moto-1');
+    await b.s.rotina.volta(depois(2), r.t);
+    guardar('lista · a Lalamove vem vindo', await ver(r, depois(2)));
+    guardar('motivos · a Lalamove não pede', await b.s.corridas.motivos(r.presidente, null, feito.corrida.id, depois(3)));
+    guardar('recusa · a Lalamove não cancela mais', await recusa(b.s.corridas.motivos(r.presidente, null, feito.corrida.id, depois(8))));
+
+    const outro = await r.pedido({ numero: 803, prometido: '20:55', km: 2.3, lalamove: 940 });
+    const cancelada = await pelaLalamove(outro, depois(2));
+    guardar('cancelar · pela Lalamove', await b.s.corridas.cancelar(r.presidente, null, cancelada.corrida.id, { porque: 'O cliente cancelou' }, depois(3)));
+    const perdido = await r.pedido({ numero: 804, prometido: '21:00', km: 2.4, lalamove: 950 });
+    b.ela.responde.chamar = semResposta;
+    const perdida = await pelaLalamove(perdido, depois(3));
+    b.ela.responde = {};
+    guardar('chamar · a Lalamove sem resposta', perdida);
+    guardar('lista · a Lalamove sem resposta', await ver(r, depois(4)));
+    guardar('corridas · da Lalamove', await b.s.corridas.lista(r.presidente, null, { dias: '7' }, depois(4)));
+    guardar('conferir · a Lalamove recebeu', await b.s.corridas.conferir(r.presidente, null, perdida.corrida.id, { foi: 'sim' }, depois(5)));
+
+    b.ela.mudar(await externo(feito.corrida.id), 'PICKED_UP', 'moto-1');
+    await b.s.rotina.volta(depois(8), r.t);
+    const token = randomUUID().replace(/-/g, '');
+    await r.q('update pedido_externo set rastreio_token = $2 where id = $1', [dois, token]);
+    guardar('pagina · com a Lalamove', (await b.s.entregador.rastreioPublico(token) as any).deFora);
+  });
+
+  it('dois pedidos na mesma corrida: a proposta, o pedido do gerente, o preço que mudou, o chamado, a entrega e a conta por entrega', async () => {
+    const r = await b.rede();
+    await r.ligarLalamove('n');
+    const um = (numero: number, pronto: string, prometido: string, km: number, sozinho: number) => r.pedido({ loja: 'n', numero, pronto, prometido, km, taxa: 8, lalamove: sozinho });
+    await um(901, '20:06', '20:45', 2.1, 980);
+    const segundo = await um(902, '20:10', '20:50', 2.6, 1010);
+    const caminho = LalamoveDeMentira.caminho(aKm('n', 2.1), aKm('n', 2.6));
+    b.ela.precos.set(caminho, 1290);
+    b.ele.agora = b.ela.agora = AGORA;
+    const { lista } = await b.s.precos.pedir(r.presidente, null, {}, AGORA);
+    guardar('lista · os dois juntos', lista);
+    guardar('lista · os dois juntos, para o gerente', await b.s.lista.ver(r.gerente, r.lojas.n, AGORA));
+    const [j] = lista.juntos;
+    const corpo = { pedidoId: j.pedidos[0], junto: j.pedidos[1], precoId: j.precoId };
+    guardar('pedir · os dois', await b.s.chamar.pedir(r.gerente, r.lojas.n, corpo, AGORA));
+    guardar('lista · o gerente pediu os dois', await ver(r));
+
+    b.ela.precos.set(caminho, 1350);
+    b.ele.agora = b.ela.agora = depois(6);
+    const mudou = await recusa(b.s.chamar.chamar(r.presidente, null, { chave: randomUUID(), ...corpo, centavos: 1290, pin: PIN }, depois(6)));
+    guardar('recusa · o preço dos dois mudou', mudou);
+    const feito = await b.s.chamar.chamar(r.presidente, null, { chave: randomUUID(), ...corpo, precoId: (mudou.corpo as any).details.precoId, centavos: 1350, pin: PIN }, depois(6));
+    guardar('chamar · os dois', feito);
+    const anda = async (situacao: string, minuto: number) => {
+      const [c] = await r.corridas();
+      b.ela.nomes.set('moto-1', 'Wagner Inventado');
+      b.ela.mudar(c.externo_id as string, situacao, 'moto-1');
+      await b.s.rotina.volta(depois(minuto), r.t);
+    };
+    const asCorridas = (minuto: number) => b.s.corridas.lista(r.presidente, null, { dias: '7' }, depois(minuto));
+    await anda('ON_GOING', 8);
+    guardar('lista · os dois chamados', await ver(r, depois(8)));
+    await r.q(`update pedido_externo set status = 'cancelado' where id = $1`, [segundo]);
+    guardar('corridas · um dos dois cancelado', await asCorridas(9));
+    await r.q(`update pedido_externo set status = 'pronto' where id = $1`, [segundo]);
+    await anda('PICKED_UP', 20);
+    guardar('corridas · os dois na rua', await asCorridas(20));
+    await anda('COMPLETED', 34);
+    guardar('corridas · os dois entregues', await asCorridas(34));
+    guardar('quanto · com os dois na mesma corrida', await b.s.quanto.ver(r.presidente, null, { semanas: '4' }, depois(24 * 60)));
+  });
+
+  it('a Lalamove nos ajustes da loja e no console da DMS', async () => {
+    const r = await b.rede();
+    await r.q('update cardapio_config set contato_loja = $2 where unidade_id = $1', [r.lojas.c, '(11) 3000-0000']);
+    const DA_DMS = { sub: randomUUID(), nome: 'Suporte do Teste', perfil: 'tecnico' } as any;
+    // O banco da spec tem outras empresas: no arquivo ficam só as lojas desta.
+    const noConsole = async (busca: string) => {
+      const l = await b.s.console.lojas({ busca });
+      const dela = Object.values(r.lojas) as string[];
+      return { ...l, lojas: l.lojas.filter((x) => dela.includes(x.id)) };
+    };
+    const daLoja = { ...CHAVE_DELA, ambiente: 'teste' };
+    guardar('console · a busca', await noConsole('Loja'));
+    guardar('recusa · a chave não serve', await recusa(b.s.console.guardar(DA_DMS, r.lojas.c, { ...daLoja, segredo: 'sk_test_outro-segredo-errado', situacaoVista: 'sem_chave' })));
+    guardar('console · guardada', await b.s.console.guardar(DA_DMS, r.lojas.c, { ...daLoja, situacaoVista: 'sem_chave' }));
+    guardar('recusa · a loja mudou no console', await recusa(b.s.console.guardar(DA_DMS, r.lojas.c, { ...daLoja, situacaoVista: 'sem_chave' })));
+    guardar('console · com uma loja', await noConsole(''));
+
+    guardar('ajustes · com a Lalamove', await b.s.ajustes.ler(r.presidente, null));
+    guardar('lista · falta ligar a Lalamove', await ver(r));
+    const conferir = () => b.s.ajustes.conferirServico(r.presidente, null, { unidadeId: r.lojas.c }, 'lalamove');
+    b.ela.responde.preco = erroDela(422, 'ERR_OUT_OF_SERVICE_AREA');
+    guardar('servico · a Lalamove não atende', await conferir());
+    b.ela.responde.preco = semResposta;
+    guardar('servico · a Lalamove sem resposta', await conferir());
+    b.ela.responde = {};
+    guardar('servico · a Lalamove ligada', await conferir());
+    guardar('ajustes · a Lalamove ligada', await b.s.ajustes.ler(r.presidente, null));
+    guardar('servico · a Lalamove desligada', await b.s.ajustes.desligarServico(r.presidente, null, { unidadeId: r.lojas.c }, 'lalamove'));
+    guardar('console · tirada', await b.s.console.tirar(DA_DMS, r.lojas.c, { situacaoVista: 'com_chave' }));
   });
 });

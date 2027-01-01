@@ -1,6 +1,7 @@
 // Roteiro de tela — A LOJA NOS ASSISTENTES DE IA, E O REGEM NA IA DO DONO (AG13, fases VI1 e VI3, mig 655 — `mockups/regem-ia-do-dono.html`): o
 // cartão "Assistentes de IA" em Delivery › Configurações › Integrações, "A sua IA" em Configurações › Aplicativos conectados e a página de autorizar.
-// A porta da IA nasce fechada (`IA_DO_DONO=1`): sem a chave, a tela diz que esta parte ainda não abriu. O cartão não depende dela.
+// A porta da IA nasce fechada (`IA_DO_DONO=1`): sem a chave, a tela diz que esta parte ainda não abriu. O cartão não depende dela. Com a loja ligada
+// ao Google (fase VI2, mig 669), o cartão mostra o que ele diz ao lado do cadastro, e o presidente corrige um item de cada vez, com o PIN.
 //
 // AS RESPOSTAS SÃO AS DO SERVIDOR: o servidor simulado é o de `ia-do-dono-simulada.mjs`, com `ia-do-dono-respostas.json` gravado e conferido pela
 // `ia-do-dono-pg.spec.ts` (V47, ERR-1919). O que a tela mandar com outro corpo reprova no fim da parte, com o corpo dela.
@@ -12,13 +13,14 @@
 //  • Numa largura: ligar com o PIN errado, com a resposta que se perdeu e a mesma tentativa repetida (V149), e o endereço que aparece uma vez; mudar,
 //    renovar, religar e desligar, cada um com o corpo inteiro; a tela velha, relida (V141); a consulta atrasada do filtro de antes (V64); a falha de
 //    dentro sem o texto dela (V37); os ajustes, com o PIN só para a 99; o gerente, que só pede; a página de autorizar, que só segue para onde o servidor
-//    manda; o cartão dos assistentes; e quem chega ao cardápio por um deles, contado uma vez.
+//    manda; o cartão dos assistentes; a correção no Google com o PIN errado, o que mudou no meio e a resposta que se perdeu; a diferença de horário que o
+//    presidente deixa assim, e volta a comparar; e quem chega ao cardápio por um deles, contado uma vez.
 import { comALojaEscolhida, umaLinha } from './comum.mjs';
 import { comOFoco, provas } from './cozinha.mjs';
 import { ate, avisou, botao, conferencias, dormir, focoEm, igual, painel, PAINEIS, semAvisos, sumiu, valoresPartidos } from './medidas.mjs';
 import {
-  AGORA_NAO, AJUSTAR, AUTORIZAR, CENTRO, CONSULTAS, CRIAR, DA_MARINA, daLigacao, deQuais, DESLIGAR, envios, LEEM, LER, LER_CARTAO, LER_PEDIDO, ligarServidor, MUDAR, osMaiores, PEDIDO, PEDIR, PEDIR_ITEM, PESSOAS, PIN, Q, R,
-  RELIGAR, RENOVAR, RESPONDER_ITEM, segurar, servidor, vezes, VILA,
+  AGORA_NAO, AJUSTAR, AUTORIZAR, CENTRO, CONSULTAS, CORRIGIR, CRIAR, DA_MARINA, daLigacao, DEIXAR, deQuais, DESLIGAR, envios, LEEM, LER, LER_CARTAO, LER_PEDIDO, ligarServidor, MUDAR, osMaiores, PEDIDO, PEDIR, PEDIR_ITEM, PESSOAS,
+  PIN, PREVIA, Q, R, RELIGAR, RENOVAR, RESPONDER_ITEM, segurar, servidor, vezes, VILA,
 } from './ia-do-dono-simulada.mjs';
 
 const LARGURAS_DA_FOTO = [375, 1280];
@@ -48,6 +50,17 @@ const [PEDIDO_DO_CARLOS] = Q.pedidos;
 const TODAS = R['consultas · todas'];
 const DEPOIS = 'depois das decisões';
 const ENDERECO = R['feito · ligou'].endereco;
+/** O cartão com o Google ao lado: a linha de um item, e o que a prévia gravada diz dele. */
+const COM_GOOGLE = R['cartão · Google, presidente'];
+const noGoogle = (item, loja) => COM_GOOGLE.fatos.find((f) => f.item === item && f.loja === loja.nome);
+const daLoja = (f) => `${f.nome}, ${f.loja}`;
+/** O id da loja nas respostas do Google: elas foram gravadas noutra empresa, com as mesmas lojas. */
+const idNoGoogle = (loja) => COM_GOOGLE.google.find((g) => g.loja === loja.nome).unidadeId;
+const [TELEFONE, CERTO, HORARIO, FERIADO] = [noGoogle('telefone', VILA), noGoogle('telefone', CENTRO), noGoogle('horario', CENTRO), noGoogle('feriado', CENTRO)];
+const DO_TELEFONE = R['google · prévia, o telefone'];
+const DEIXADO = R['cartão · Google, deixado'].fatos.find((f) => f.deixado);
+const DEIXE_ASSIM = ['No Google está o horário do balcão, e o do cardápio é o da entrega.', 'Não mostro mais esta diferença, até um dos dois mudar.'];
+const TROCA_O_DA_PORTA = 'Isto troca o horário que o Google mostra para a loja inteira.';
 const DO_PIN = ['A sua frase secreta', Q.pin.frase, 'Digite o seu PIN de aprovação'];
 
 export default async function roteiroDaIaDoDono({ nav, base, ok, foto, larguras }) {
@@ -266,6 +279,81 @@ export default async function roteiroDaIaDoDono({ nav, base, ok, foto, larguras 
       await esc(t.page, g, null, `${w}: o cartão (${cartao})`);
       await conferir(t.page, `${w}: a grade com o cartão (${cartao})`, t.page.locator(NO_CARTAO.espera), 'main');
       await fim(t, `${w}: o cartão (${cartao})`);
+    }
+
+    // 7b. o Google ao lado: como está cada loja, um item de cada jeito e cada diálogo
+    for (const [nome, trechos] of [
+      ['nenhuma ligada', ['O Google ainda não está ligado.', 'A Loja Centro não está ligada ao Google.', 'Ligar o Google']],
+      ['ainda sem leitura', ['A primeira leitura é ainda hoje.']],
+      ['esperando', ['O Google ainda não liberou para o Regem', 'O que está no Regem continua valendo.', 'Sem comparação']],
+      ['uma caiu', ['O Google não aceita mais o acesso da Loja Centro. Ligue de novo.', 'Ligar o Google']],
+      ['depois de corrigir', ['Correção mandada, conferindo.']],
+    ]) {
+      const t = await abrir(w, { S: servidor({ cartao: `Google, ${nome}` }), rota: NO_CARTAO.rota, espera: PAINEIS });
+      const g = painel(t.page, 'Assistentes de IA');
+      await mostra(g, trechos, `${w}: o Google, ${nome}`);
+      await conferir(t.page, `${w}: o Google, ${nome}`, g);
+      await fim(t, `${w}: o Google, ${nome}`);
+    }
+    {
+      const t = await abrir(w, { S: servidor({ cartao: 'Google, presidente' }), rota: NO_CARTAO.rota, espera: PAINEIS });
+      const { page } = t;
+      const g = painel(page, 'Assistentes de IA');
+      await mostra(g, ['Uma vez por mês, e na semana de cada feriado', TELEFONE.google, HORARIO.google, 'Em branco', 'Não se compara', 'As ligações do Google'], `${w}: o Google ao lado`);
+      await conferir(page, `${w}: o Google ao lado`, g);
+      await tirar(page, w, 'assistentes-google', w < 700 ? 4200 : 2200);
+      for (const [f, trechos] of [
+        [TELEFONE, ['Este número não é do seu cadastro', 'Eu não liguei.', TELEFONE.noRegem, TELEFONE.google, TELEFONE.nota, 'Vale o do Regem.', 'Conferido em']],
+        [CERTO, ['O Google mostra o mesmo que o seu cadastro.', 'Configurações › Loja']],
+        [HORARIO, ['O assistente pode dizer o que está no Google.', HORARIO.google, 'O horário comparado é o da entrega.']],
+        [FERIADO, ['Em branco no Google', 'O assistente pode mandar cliente com a loja fechada.']],
+      ]) {
+        const doItem = await pelo(g, `Ver: ${daLoja(f)}`, daLoja(f));
+        await medida(page, doItem, `${w}: ${daLoja(f)}`, { trechos, sair: false });
+        if (f === TELEFONE) {
+          await tirar(page, w, 'google-telefone', w < 700 ? 1400 : 1000);
+          const corrigir = await pelo(doItem, 'Corrigir no Google', 'Corrigir no Google');
+          await mostra(corrigir, ['Como está', DO_TELEFONE.de, 'Como fica', DO_TELEFONE.para, 'Sai do seu cadastro.', DO_TELEFONE.pin.frase], `${w}: corrigir no Google: o antes e o depois`);
+          await tirar(page, w, 'google-corrigir');
+          await medida(page, corrigir, `${w}: corrigir no Google`, { deBaixo: doItem });
+          await medida(page, await pelo(doItem, 'O Google está certo', 'O Google está certo?'), `${w}: o Google está certo`, { trechos: ['Eu não troco o telefone do cadastro pelo que li numa página.'], deBaixo: doItem });
+        }
+        if (f === HORARIO) {
+          const certo = await pelo(doItem, 'O Google está certo', 'O Google está certo?');
+          await mostra(certo, DEIXE_ASSIM, `${w}: deixar assim: o que acontece`);
+          await tirar(page, w, 'google-deixar-assim');
+          await medida(page, certo, `${w}: deixar assim`, { deBaixo: doItem });
+          const corrigir = await pelo(doItem, 'Corrigir no Google', 'Corrigir no Google');
+          await mostra(corrigir, [TROCA_O_DA_PORTA, 'Se o balcão fecha em outra hora, deixe como está.'], `${w}: corrigir o horário avisa que é o da loja inteira`);
+          await medida(page, corrigir, `${w}: corrigir o horário`, { deBaixo: doItem });
+        }
+        await esc(page, doItem, g, `${w}: ${daLoja(f)}`);
+      }
+      await medida(page, await pelo(g, 'Como desligar', 'As ligações do Google'), `${w}: as ligações do Google`, { trechos: ['Desligue "Publicar no perfil em seu nome".'], deBaixo: g });
+      await fim(t, `${w}: o Google ao lado`);
+
+      const d = await abrir(w, { S: servidor({ cartao: 'Google, deixado' }), rota: NO_CARTAO.rota, espera: PAINEIS });
+      const comDeixado = painel(d.page, 'Assistentes de IA');
+      await conferir(d.page, `${w}: o horário deixado assim, na lista`, comDeixado);
+      const oDeixado = await pelo(comDeixado, `Ver: ${daLoja(DEIXADO)}`, daLoja(DEIXADO));
+      await mostra(oDeixado, ['Deixado assim', DEIXADO.nota, DEIXADO.google, DEIXADO.noRegem], `${w}: o horário deixado assim`);
+      await tirar(d.page, w, 'google-deixado');
+      await medida(d.page, oDeixado, `${w}: o horário deixado assim`, { deBaixo: comDeixado });
+      await fim(d, `${w}: o horário deixado assim`);
+
+      const m = await abrir(w, { S: servidor({ quem: 'gerente', cartao: 'Google, gerente' }), rota: NO_CARTAO.rota, espera: PAINEIS });
+      const dele = painel(m.page, 'Assistentes de IA');
+      await conferir(m.page, `${w}: o Google, do gerente`, dele);
+      await medida(m.page, await pelo(dele, `Ver: ${TELEFONE.nome}`, TELEFONE.nome), `${w}: o telefone, do gerente`, { trechos: ['Pedir ao presidente'], deBaixo: dele });
+      await fim(m, `${w}: o Google, do gerente`);
+
+      const grande = await abrir(w, { S: servidor({ cartao: 'Google, não mudou', aoLer: osMaiores }), rota: NO_CARTAO.rota, espera: PAINEIS });
+      const comprido = painel(grande.page, 'Assistentes de IA');
+      await conferir(grande.page, `${w}: o Google com os nomes compridos`, comprido);
+      const f = osMaiores(TELEFONE);
+      // Com todas as lojas do mesmo nome, a tela não o repete em cada linha. O telefone com a correção que não pegou é o primeiro: o que pede mais atenção.
+      await medida(grande.page, await pelo(comprido, comprido.getByRole('button', { name: `Ver: ${f.nome}`, exact: true }).first(), f.nome), `${w}: o item com os nomes compridos`, { trechos: ['continua mostrando o de antes.'] });
+      await fim(grande, `${w}: o Google com os nomes compridos`);
     }
 
     // 8. os nomes mais compridos, e os números de uma empresa grande
@@ -616,6 +704,112 @@ export default async function roteiroDaIaDoDono({ nav, base, ok, foto, larguras 
     ok(envios(m.S, PEDIR_ITEM).length === 1 && igual(Object.keys(envios(m.S, PEDIR_ITEM)[0]), ['item']), `só o item (${umaLinha(JSON.stringify(envios(m.S, PEDIR_ITEM)), 120)})`);
     await mostra(doGerente, ['O que você pediu ao presidente'], 'e a gaveta mostra o que foi pedido');
     await fim(m, 'o cartão do gerente');
+  }
+
+  // 15b. corrigir no Google: o PIN errado, o que mudou no meio, a resposta que se perdeu, a tela velha e o que ele não aceitou
+  {
+    const t = await abrir(W, { S: servidor({ cartao: 'Google, presidente', depois: { [CORRIGIR]: [{ cartao: 'Google, depois de corrigir' }] } }), rota: NO_CARTAO.rota, espera: PAINEIS });
+    const { page, S } = t;
+    const g = painel(page, 'Assistentes de IA');
+    const doItem = await pelo(g, `Ver: ${daLoja(TELEFONE)}`, daLoja(TELEFONE));
+    // A prévia que não veio: o que não deu, sem o texto de dentro, e nada para mandar.
+    S.falhas[PREVIA] = 1;
+    const d = await pelo(doItem, 'Corrigir no Google', 'Corrigir no Google');
+    await semOTrecho(d, DE_DENTRO, 'a prévia que não veio, sem o texto de dentro');
+    ok(await botao(d, 'Corrigir').isDisabled(), 'e sem o antes e o depois não manda');
+    await botao(d, 'Tentar de novo').click();
+    await mostra(d, [DO_TELEFONE.de, DO_TELEFONE.para], 'de novo, o antes e o depois');
+    await foi(() => envios(S, PREVIA), Array(2).fill({ unidadeId: idNoGoogle(VILA), item: 'telefone' }), 'a prévia: a loja e o item, e só isso');
+    ok(await botao(d, 'Corrigir').isDisabled(), 'sem o PIN, não manda');
+    await digitar(d, PIN_ERRADO);
+    await botao(d, 'Corrigir').click();
+    await mostra(d, [R['recusa · o PIN errado no Google'].corpo.message], 'o PIN errado, com quantas tentativas restam');
+    const corpo = { unidadeId: idNoGoogle(VILA), item: 'telefone', marca: DO_TELEFONE.marca };
+    await foi(() => envios(S, CORRIGIR).map(({ chave, ...resto }) => resto), [{ ...corpo, pin: PIN_ERRADO }], 'o corpo inteiro: a loja, o item, a marca do que se viu e o PIN');
+    // Mudou no meio: o antes e o depois vêm de novo, e a tentativa é outra.
+    S.recusas[CORRIGIR] = ['o Google mudou no meio'];
+    await digitar(d);
+    await botao(d, 'Corrigir').click();
+    await mostra(d, ['Mudou desde que você abriu'], 'o que mudou no meio');
+    ok(await ate(() => vezes(S, PREVIA) === 3), 'e lê o antes e o depois de novo');
+    // A resposta se perde depois de mandada: repetir é a mesma correção.
+    S.perdidas[CORRIGIR] = 1;
+    await digitar(d);
+    await botao(d, 'Corrigir').click();
+    await mostra(d, ['Sem conexão com o servidor.', 'se já valeu, não vale duas vezes'], 'a resposta que se perdeu');
+    await digitar(d);
+    await botao(d, 'Corrigir').click();
+    ok(await avisou(page, R['google · mandou'].mensagem), 'mandou, e diz quando confere');
+    const chavesIdas = envios(S, CORRIGIR).map((x) => x.chave);
+    ok(chavesIdas.length === 4 && chavesIdas[0] === chavesIdas[1] && chavesIdas[2] === chavesIdas[3] && chavesIdas[1] !== chavesIdas[2], `a repetida é a mesma, e a de depois da mudança é outra (${chavesIdas.length} envios)`);
+    ok((await sumiu(d)) && (await sumiu(doItem)), 'fecha o diálogo e a gaveta do item');
+    await mostra(g, ['Correção mandada, conferindo.'], 'e a lista, relida, diz que está conferindo');
+
+    // A tela velha: o Google já está igual. Avisa, fecha e lê de novo.
+    const lidas = vezes(S, LER_CARTAO);
+    S.recusas[PREVIA] = ['o Google já está igual'];
+    const velho = await pelo(g, `Ver: ${daLoja(HORARIO)}`, daLoja(HORARIO));
+    await semAvisos(page);
+    await botao(velho, 'Corrigir no Google').click();
+    ok(await avisou(page, R['recusa · o Google já está igual'].corpo.message), 'o que já está igual avisa');
+    ok((await sumiu(velho)) && (await ate(() => vezes(S, LER_CARTAO) > lidas)), 'fecha e lê de novo');
+
+    // O Google respondeu que não aceita: a tela diz, e não finge que mandou.
+    S.google = 'o Google não aceitou';
+    const feriado = await pelo(g, `Ver: ${daLoja(FERIADO)}`, daLoja(FERIADO));
+    ok(!(await botao(feriado, 'O Google está certo').count()), 'em branco no Google, não há o que copiar de lá');
+    const doFeriado = await pelo(feriado, 'Corrigir no Google', 'Corrigir no Google');
+    await mostra(doFeriado, ['Em branco', R['google · prévia, o feriado'].para], 'o feriado em branco, e como fica');
+    await digitar(doFeriado);
+    await oPin(doFeriado).press('Enter');
+    ok(await avisou(page, R['google · o Google não aceitou'].mensagem), 'o que o Google não aceitou, com o Enter no PIN');
+
+    // O Google está certo: leva à tela em que se muda no Regem. Nada é copiado.
+    const certo = await pelo(g, `Ver: ${daLoja(HORARIO)}`, daLoja(HORARIO));
+    const noRegem = await pelo(certo, 'O Google está certo', 'O Google está certo?');
+    ok(await comOFoco(botao(noRegem, 'Voltar')), 'o foco começa em "Voltar"');
+    const antes = S.envios.length;
+    await botao(noRegem, 'Abrir Horários').click();
+    ok((await ate(() => page.getByText('Mesmo horário para delivery').isVisible())) && !(await page.locator(PAINEIS).count()) && S.envios.length === antes, 'abre os horários, sem mandar nada');
+    await fim(t, 'corrigir no Google');
+
+    // Deixar assim: o corpo inteiro, a lista relida, o que mudou no meio e a volta.
+    const a = await abrir(W, { S: servidor({ cartao: 'Google, presidente', depois: { [DEIXAR]: [{ cartao: 'Google, deixado' }, { cartao: 'Google, presidente' }] } }), rota: NO_CARTAO.rota, espera: PAINEIS });
+    const lista = painel(a.page, 'Assistentes de IA');
+    const oHorario = await pelo(lista, `Ver: ${daLoja(HORARIO)}`, daLoja(HORARIO));
+    const qual = await pelo(oHorario, 'O Google está certo', 'O Google está certo?');
+    a.S.recusas[DEIXAR] = ['a diferença mudou'];
+    await botao(qual, 'Deixar assim').click();
+    ok(await avisou(a.page, R['recusa · a diferença mudou'].corpo.message), 'o que mudou no meio avisa');
+    ok(await qual.isVisible(), 'e o diálogo continua aberto, com a lista relida');
+    await semAvisos(a.page);
+    await botao(qual, 'Deixar assim').click();
+    ok(await avisou(a.page, 'Deixado assim. Aviso se um dos dois mudar.'), 'deixou assim');
+    ok((await sumiu(qual)) && (await sumiu(oHorario)), 'fecha o diálogo e a gaveta do item');
+    await mostra(lista, [DEIXADO.nota], 'a lista, relida, diz quando e por quê');
+    const doHorario = { unidadeId: idNoGoogle(CENTRO), item: 'horario' };
+    await foi(() => envios(a.S, DEIXAR), Array(2).fill({ ...doHorario, deixar: true, marca: HORARIO.marca }), 'o corpo: a loja, o item e a marca do que se viu, sem PIN');
+    const volta = await pelo(lista, `Ver: ${daLoja(HORARIO)}`, daLoja(HORARIO));
+    ok(!(await volta.getByRole('button', { name: /Corrigir|está certo/ }).count()), 'o deixado assim não oferece corrigir');
+    await botao(volta, 'Voltar a comparar').click();
+    ok(await avisou(a.page, 'Voltei a comparar.'), 'voltou a comparar');
+    await foi(() => envios(a.S, DEIXAR).slice(2), [{ ...doHorario, deixar: false }], 'só a loja e o item');
+    ok((await sumiu(volta)) && (await ate(async () => !umaLinha(await lista.innerText(), 9000).includes(umaLinha(DEIXADO.nota)))), 'e a diferença volta à lista');
+    await fim(a, 'deixar assim');
+
+    const ligar = await abrir(W, { S: servidor({ cartao: 'Google, nenhuma ligada' }), rota: NO_CARTAO.rota, espera: PAINEIS });
+    await botao(painel(ligar.page, 'Assistentes de IA'), 'Ligar o Google').click();
+    await ligar.page.waitForURL(/\/delivery\/avaliacoes/, { timeout: 15000 }).catch(() => {});
+    ok(/\/delivery\/avaliacoes$/.test(ligar.page.url()), 'ligar o Google leva a Delivery › Avaliações');
+    await fim(ligar, 'ligar o Google');
+
+    const m = await abrir(W, { S: servidor({ quem: 'gerente', cartao: 'Google, gerente' }), rota: NO_CARTAO.rota, espera: PAINEIS });
+    const dele = await pelo(painel(m.page, 'Assistentes de IA'), `Ver: ${TELEFONE.nome}`, TELEFONE.nome);
+    ok(!(await dele.getByRole('button', { name: /Corrigir|está certo/ }).count()), 'o gerente não corrige no Google');
+    await botao(dele, 'Pedir ao presidente').click();
+    ok(await avisou(m.page, 'Pedido feito ao presidente.'), 'o gerente pede ao presidente');
+    await foi(() => envios(m.S, PEDIR_ITEM), [{ item: 'telefone' }], 'só o item');
+    await fim(m, 'o Google, do gerente');
   }
 
   // 16. quem chega ao cardápio por um assistente: contado uma vez, só com o nome dele

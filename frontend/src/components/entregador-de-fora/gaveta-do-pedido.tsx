@@ -5,7 +5,8 @@ import { handleApiError } from '@/lib/api';
 import { apiDeFora } from '@/lib/api-entregador-de-fora';
 import { emReais } from '@/lib/conciliacao';
 import {
-  comoPaga, diferenca, horaDe, lojaDe, melhorOferta, oPedido, ofertaParaChamar, ONDE, ondeVai, quemPodeLevar, topoDoPedido, type AcaoDoPedido, type Oferta, type PedidoPronto, type QuemLeva,
+  comoPaga, diferenca, horaDe, lojaDe, melhorOferta, oPedido, ofertaParaChamar, ofertaQueExplica, ONDE, ondeVai, osDoisDe, quemPodeLevar, topoDoPedido, type AcaoDoPedido, type Oferta, type OsDois,
+  type PedidoPronto, type QuemLeva,
 } from '@/lib/entregador-de-fora';
 import { toast } from '@/lib/toast';
 import { Campo, ligado } from '@/components/dados-da-loja/pecas';
@@ -26,7 +27,7 @@ type DaGaveta = {
   r: QuemLeva;
   /** Uma ação direta (o preço, o recado) está indo. */
   ocupada: boolean;
-  aoAgir: (acao: AcaoDoPedido, p: PedidoPronto) => void;
+  aoAgir: (acao: AcaoDoPedido, p: PedidoPronto, dois?: OsDois | null) => void;
   aoMudar: () => void;
   aoFechar: () => void;
   voltarPara: string;
@@ -43,15 +44,17 @@ export function GavetaDoPedido({ id, p, r, ocupada, aoAgir, aoMudar, aoFechar, v
     );
   const loja = lojaDe(p, r);
   const oferta = ofertaParaChamar(p);
+  const dois = osDoisDe(p, r);
   const espera = p.recado?.tipo === 'esperar';
   const pediu = p.recado?.tipo === 'pedir' ? p.recado : null;
   const livre = p.situacao !== 'chamada' && p.situacao !== 'casa';
   const podePerguntar = loja.servico.ligado && !p.faltaDado.length && ((p.situacao === 'nao_sei' && p.falta === 'volta') || p.situacao === 'sem_preco');
-  const botao = (rotulo: string, acao: AcaoDoPedido, principal = false) => (
-    <Button key={rotulo} type="button" variant={principal ? 'default' : 'outline'} className={BOTAO_DO_PE} disabled={ocupada} onClick={() => aoAgir(acao, p)}>
+  const botao = (rotulo: string, acao: AcaoDoPedido, principal = false, par: OsDois | null = null) => (
+    <Button key={rotulo} type="button" variant={principal ? 'default' : 'outline'} className={BOTAO_DO_PE} disabled={ocupada} onClick={() => aoAgir(acao, p, par)}>
       {rotulo}
     </Button>
   );
+  const por = (rotulo: string, centavos: number | null) => (centavos == null ? rotulo : `${rotulo} por ${emReais(centavos)}`);
   const pe = [
     p.situacao === 'chamada' && (
       <Ir key="corrida" para={ONDE.corridas} noPe>
@@ -67,7 +70,8 @@ export function GavetaDoPedido({ id, p, r, ocupada, aoAgir, aoMudar, aoFechar, v
     ),
     livre && p.daCasa && botao(`Esperar ${p.daCasa.nome.trim().split(/\s+/)[0]}`, 'esperar', !oferta),
     espera && botao('Voltar a propor', 'agora_nao'),
-    oferta && (r.podeChamar ? botao(oferta.centavos == null ? 'Chamar' : `Chamar por ${emReais(oferta.centavos)}`, 'chamar', true) : !pediu && botao('Pedir ao presidente', 'pedir', true)),
+    oferta && (r.podeChamar ? botao(por(dois ? 'Só este' : 'Chamar', oferta.centavos), 'chamar', !dois) : !pediu && botao(dois ? 'Pedir só este' : 'Pedir ao presidente', 'pedir', !dois)),
+    dois && (r.podeChamar ? botao(por('Chamar os dois', dois.j.centavos), 'chamar', true, dois) : !dois.ps.some((x) => x.recado) && botao('Pedir os dois ao presidente', 'pedir', true, dois)),
   ].filter(Boolean);
 
   return (
@@ -89,7 +93,7 @@ export function GavetaDoPedido({ id, p, r, ocupada, aoAgir, aoMudar, aoFechar, v
         <QuemPodeLevar p={p} r={r} />
         {p.receber && !p.deFora && <FaltaReceber p={p} oferece={r.ajustes.oferecerPix && p.situacao !== 'chamada' && !p.leva && !p.daCasa?.ok} aoMudar={aoMudar} />}
         {p.faltaDado.includes('o CEP') && livre && <OCep key={id} p={p} aoMudar={aoMudar} />}
-        {p.ofertas.length > 0 && <QuemPaga p={p} oferta={oferta ?? melhorOferta(p) ?? p.ofertas[0]} />}
+        {p.ofertas.length > 0 && (dois ? <QuemPagaOsDois dois={dois} /> : <QuemPaga p={p} oferta={oferta ?? melhorOferta(p) ?? ofertaQueExplica(p)} />)}
         {livre && loja.servico.ligado && !p.receber && (
           <Secao titulo="O que o serviço recebe">
             <ul className="list-disc space-y-1 pl-5">
@@ -113,7 +117,12 @@ function QuemPodeLevar({ p, r }: { p: PedidoPronto; r: QuemLeva }) {
         {podem.map((x) => (
           <Linha key={x.chave} titulo={x.nome} texto={x.texto}>
             <span className="flex flex-wrap items-center gap-2">
-              {x.centavos != null && <Numero forte>{emReais(x.centavos)}</Numero>}
+              {x.centavos != null && (
+                <span>
+                  <Numero forte>{emReais(x.centavos)}</Numero>
+                  {x.pelosDois && ' pelos dois'}
+                </span>
+              )}
               {x.selo && <Selo tom={x.selo.tom}>{x.selo.nome}</Selo>}
             </span>
           </Linha>
@@ -229,6 +238,18 @@ function QuemPaga({ p, oferta }: { p: PedidoPronto; oferta: Oferta }) {
   return (
     <Secao titulo="Quem paga">
       <AConta linhas={[[p.receber ? 'A taxa do cliente' : 'O cliente já pagou de taxa', p.taxa], ['A corrida', oferta.centavos], [d.rotulo, d.centavos]]} />
+    </Secao>
+  );
+}
+
+/** A corrida dos dois contra as duas taxas. */
+function QuemPagaOsDois({ dois: { j, ps } }: { dois: OsDois }) {
+  const [a, b] = ps.map((x) => x.taxa);
+  if (j.centavos == null || a == null || b == null) return null;
+  const d = diferenca(j.centavos, a + b);
+  return (
+    <Secao titulo="Quem paga">
+      <AConta linhas={[['Os dois clientes já pagaram de taxa', a + b], ['A corrida dos dois', j.centavos], [d.rotulo, d.centavos]]} />
     </Secao>
   );
 }

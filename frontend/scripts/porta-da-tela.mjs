@@ -127,7 +127,7 @@ export function osModulos(...nomes) {
     join(tmp, 'api.mjs'),
     `export class ApiError extends Error { constructor(e) { super(e.message); Object.assign(this, e); } }
 export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; export const clearToken = () => {}; export const getJwt = () => null;
-export const getUnidadeAtual = () => 'loja-do-topo'; export const getToken = () => null; export const getUnidadeFixa = () => null;
+export const getUnidadeAtual = () => 'loja-do-topo'; export const getToken = () => null; export const getUnidadeFixa = () => null; export const getDistToken = () => 'o-do-console';
 const pedir = (method) => (url, corpo) => fetch(url, { method, headers: { 'X-Unidade-Id': getUnidadeAtual() }, body: corpo && JSON.stringify(corpo) }).then((r) => r.json());
 export const api = { get: pedir('GET'), post: pedir('POST'), put: pedir('PUT'), del: pedir('DELETE'), patch: pedir('PATCH') };`,
   );

@@ -2,12 +2,12 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Pencil, Send } from 'lucide-react';
+import { Eye, Pencil, Send } from 'lucide-react';
 import { getUnidadeAtual, handleApiError, podePerm, setUnidadeAtual } from '@/lib/api';
 import { apiAssistentes } from '@/lib/api-assistentes';
 import {
-  oQueFalta, ondeSePreenche, podePreencher, quandoOlhar, SITUACOES, situacaoDoFato, visitas, type CardapioDosAssistentes, type CartaoDosAssistentes, type FatoNaTela, type ItemDaVitrine, type PedidoDoGerente,
-  type SituacaoDoFato,
+  comparado, noGoogle, oQueFalta, ondeSePreenche, podePreencher, SITUACOES, situacaoDoFato, sobreOGoogle, temOGoogle, visitas, type CardapioDosAssistentes, type CartaoDosAssistentes,
+  type FatoNaTela, type ItemDaVitrine, type ItemDoGoogle, type PedidoDoGerente, type SituacaoDoFato,
 } from '@/lib/assistentes-de-ia';
 import { fraseDoAviso } from '@/lib/leitura-guardada';
 import { toast } from '@/lib/toast';
@@ -15,9 +15,10 @@ import { BOTAO_DO_PE, Faixa, Secao } from '@/components/financeiro/contas/pecas'
 import { Button } from '@/components/ui/button';
 import { FiltroBusca, Filtros, ListaDados, NomeComApoio, Selo, semAcento, SituacoesContadas, texto2, TituloLista, Vazio } from '@/components/ui/lista';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
+import { AsLigacoesDoGoogle, AvisosDoGoogle, GavetaDoItem } from './assistentes-google';
 
 // A GAVETA DO CARTÃO "ASSISTENTES DE IA": o que os gerentes pediram, o que os assistentes encontram, quem chegou por um deles e a chave de cada
-// cardápio. O valor certo é sempre o do cadastro do Regem; nada aqui vem de uma página lida.
+// cardápio. O valor certo é sempre o do cadastro do Regem. Com a loja ligada ao Google, o que ele mostra vem ao lado (`assistentes-google.tsx`).
 
 type Props = {
   c: CartaoDosAssistentes;
@@ -57,7 +58,7 @@ export function GavetaDosAssistentes({ c, aviso, aoTentarDeNovo, aoMudar, aoFech
     else router.push(ondeSePreenche(f).rota);
   };
   const pedir = (item: ItemDaVitrine) =>
-    fazer(
+    void fazer(
       `pedir:${item}`,
       async () => ((await apiAssistentes.pedir(item)).repetido ? 'Você já tinha pedido. O presidente ainda não respondeu.' : 'Pedido feito ao presidente.'),
       'Não consegui fazer o pedido agora.',
@@ -70,6 +71,17 @@ export function GavetaDosAssistentes({ c, aviso, aoTentarDeNovo, aoMudar, aoFech
         return leem ? 'Os assistentes podem ler o cardápio de novo.' : 'O cardápio saiu dos assistentes.';
       },
       'Não consegui mudar agora.',
+    );
+  const deixar = (f: FatoNaTela, unidadeId: string, marca: string | null) =>
+    fazer(
+      `deixar:${f.id}`,
+      async () => {
+        const item = f.item as ItemDoGoogle;
+        if (marca) await apiAssistentes.deixarAssim(unidadeId, item, marca);
+        else await apiAssistentes.voltarAComparar(unidadeId, item);
+        return marca ? 'Deixado assim. Aviso se um dos dois mudar.' : 'Voltei a comparar.';
+      },
+      'Não consegui guardar agora.',
     );
   const noAr = c.cardapios.filter((k) => k.ativo);
 
@@ -116,8 +128,22 @@ export function GavetaDosAssistentes({ c, aviso, aoTentarDeNovo, aoMudar, aoFech
             'Não consegui responder ao pedido agora.',
           )
         } />
-        {noAr.length > 0 && <OQueEncontram c={c} indo={indo} aoPreencher={preencher} aoPedir={(item) => void pedir(item)} />}
+        {noAr.length > 0 && (
+          <OQueEncontram
+            c={c}
+            indo={indo}
+            aoPreencher={preencher}
+            aoPedir={pedir}
+            aoDeixar={deixar}
+            aoMudar={aoMudar}
+            aoLigarOGoogle={() => {
+              aoFechar();
+              router.push('/delivery/avaliacoes');
+            }}
+          />
+        )}
         <QuemChegou c={c} />
+        {c.presidente && c.google?.some((l) => l.situacao !== 'nao_ligada') && <AsLigacoesDoGoogle />}
         {noAr.length > 0 && (
           <Secao titulo="Deixar os assistentes lerem o cardápio">
             <ul className="divide-y divide-border">
@@ -215,12 +241,26 @@ function OsPedidos({ c, indo, aoResponder }: { c: CartaoDosAssistentes; indo: st
   );
 }
 
-function OQueEncontram({ c, indo, aoPreencher, aoPedir }: { c: CartaoDosAssistentes; indo: string; aoPreencher: (f: FatoNaTela) => void; aoPedir: (item: ItemDaVitrine) => void }) {
+type OQueEncontramProps = {
+  c: CartaoDosAssistentes;
+  indo: string;
+  aoPreencher: (f: FatoNaTela) => void;
+  aoPedir: (item: ItemDaVitrine) => void;
+  aoDeixar: (f: FatoNaTela, unidadeId: string, marca: string | null) => Promise<boolean>;
+  aoMudar: () => void;
+  aoLigarOGoogle: () => void;
+};
+function OQueEncontram({ c, indo, aoPreencher, aoPedir, aoDeixar, aoMudar, aoLigarOGoogle }: OQueEncontramProps) {
   const [sit, setSit] = useState<SituacaoDoFato | null>(null);
   const [busca, setBusca] = useState('');
+  // Pelo id: a releitura troca o que está aberto pelo de agora, e fecha o que não se compara mais.
+  const [aberto, setAberto] = useState<string | null>(null);
+  const doAberto = c.fatos.find((f) => f.id === aberto && comparado(f)) ?? null;
+  const comGoogle = c.fatos.some(comparado);
+  const deixou = c.fatos.some((f) => f.deixado);
   const procura = semAcento(busca.trim());
   const varias = new Set(c.fatos.map((f) => f.loja)).size > 1;
-  const base = c.fatos.filter((f) => !procura || semAcento(`${f.nome} ${f.loja} ${f.noRegem}`).includes(procura));
+  const base = c.fatos.filter((f) => !procura || semAcento(`${f.nome} ${f.loja} ${f.noRegem} ${f.google ?? ''}`).includes(procura));
   const opcoes = SITUACOES.filter((s) => s.id === sit || c.fatos.some((f) => f.situacao === s.id)).map((s) => ({ ...s, n: base.filter((f) => f.situacao === s.id).length }));
   const linhas = sit ? base.filter((f) => f.situacao === sit) : base;
   const certo = c.fatos.length > 0 && c.contagem.certo === c.contagem.todos;
@@ -230,13 +270,16 @@ function OQueEncontram({ c, indo, aoPreencher, aoPedir }: { c: CartaoDosAssisten
     <section aria-labelledby={id} className="space-y-3 border-t border-border pt-4">
       <TituloLista id={id} titulo="O que eles encontram" total={c.fatos.length} mostrando={linhas.length} um="item" varios="itens" />
       {certo && (
-        <Faixa tom="ok" titulo="Nada para preencher">
-          A página diz tudo isto do jeito que está no seu cadastro.
+        <Faixa tom="ok" titulo={deixou ? 'Nada para acertar' : comGoogle ? 'Tudo igual ao seu cadastro' : 'Nada para preencher'}>
+          {deixou
+            ? 'A página diz o que está no seu cadastro. O que é diferente no Google foi deixado assim.'
+            : comGoogle
+              ? 'A página e o Google dizem o que está no seu cadastro.'
+              : 'A página diz tudo isto do jeito que está no seu cadastro.'}
         </Faixa>
       )}
-      <p className={`text-sm ${texto2}`}>
-        O Google ainda não está ligado. Sem ele, confiro só a página do cardápio, que sai do Regem. {quandoOlhar(c.proxima)}
-      </p>
+      <p className={`text-sm ${texto2}`}>{sobreOGoogle(c)}</p>
+      <AvisosDoGoogle c={c} aoLigar={aoLigarOGoogle} />
       <SituacoesContadas
         todas={{ rotulo: 'Todos', n: base.length }}
         opcoes={opcoes.map((o) => ({ rotulo: o.aba, n: o.n, tom: o.tom === 'aviso' || o.tom === 'critico' ? o.tom : undefined }))}
@@ -266,7 +309,7 @@ function OQueEncontram({ c, indo, aoPreencher, aoPedir }: { c: CartaoDosAssisten
               classe: 'min-w-56',
               inteira: true,
               celula: (f) => {
-                const falta = oQueFalta(f);
+                const falta = comparado(f) ? null : oQueFalta(f);
                 return (
                   <span className="block space-y-1 break-words">
                     <span className="block">{f.noRegem}</span>
@@ -276,6 +319,22 @@ function OQueEncontram({ c, indo, aoPreencher, aoPedir }: { c: CartaoDosAssisten
                 );
               },
             },
+            ...(temOGoogle(c)
+              ? [
+                  {
+                    titulo: 'No Google',
+                    classe: 'min-w-48',
+                    inteira: true,
+                    celula: (f: FatoNaTela) => (
+                      <span className="block space-y-1 break-words">
+                        <span className={comparado(f) ? 'block' : `block ${texto2}`}>{noGoogle(f)}</span>
+                        {comparado(f) && f.nota && <span className={`block text-xs ${texto2}`}>{f.nota}</span>}
+                        {f.correcao && f.correcao.situacao !== 'recusada' && f.correcao.situacao !== 'nao_mudou' && <span className={`block text-xs ${texto2}`}>Correção mandada, conferindo.</span>}
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
             {
               titulo: 'Situação',
               celula: (f) => {
@@ -285,12 +344,30 @@ function OQueEncontram({ c, indo, aoPreencher, aoPedir }: { c: CartaoDosAssisten
             },
           ]}
           acoes={(f) =>
-            f.situacao !== 'preencher'
+            comparado(f)
+              ? [{ rotulo: 'Ver', icone: Eye, tom: f.situacao === 'certo' ? undefined : ('primaria' as const), aoClicar: () => setAberto(f.id) }]
+              : f.situacao !== 'preencher'
               ? []
               : podePreencher(f, c.presidente, mexeNoCardapio)
                 ? [{ rotulo: 'Preencher', icone: Pencil, tom: 'primaria' as const, aoClicar: () => aoPreencher(f) }]
                 : [{ rotulo: 'Pedir ao presidente', icone: Send, aoClicar: () => aoPedir(f.item), ocupada: () => !!indo }]
           }
+        />
+      )}
+      {doAberto && (
+        <GavetaDoItem
+          f={doAberto}
+          c={c}
+          varias={varias}
+          indo={indo}
+          aoPedir={(f) => {
+            aoPedir(f.item);
+            setAberto(null);
+          }}
+          aoPreencher={aoPreencher}
+          aoDeixar={aoDeixar}
+          aoMudar={aoMudar}
+          aoFechar={() => setAberto(null)}
         />
       )}
     </section>

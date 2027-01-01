@@ -2,13 +2,13 @@
 
 import { useState } from 'react';
 import { emReais, quantos } from '@/lib/conciliacao';
-import { ACAO, ondeEsta, oQueNaoSei, oQuePedeVoce, parteDoDia, type AcaoDoPedido, type LojaNaTela, type PedeVoce, type QuemLeva } from '@/lib/entregador-de-fora';
+import { ACAO, comALalamove, ondeEsta, oQueNaoSei, oQuePedeVoce, parteDoDia, servicoDe, type AcaoDoPedido, type LojaNaTela, type PedeVoce, type QuemLeva } from '@/lib/entregador-de-fora';
 import { Faixa } from '@/components/financeiro/contas/pecas';
 import { Dica, Linha, Linhas, Numero } from '@/components/preparo/pecas';
 import { Button } from '@/components/ui/button';
 import { Selo } from '@/components/ui/lista';
 import { cn } from '@/lib/utils';
-import { Contratar } from './dialogos';
+import { Contratar, LigarALalamove } from './dialogos';
 import { Painel } from './pecas';
 
 // OS QUADROS DO "QUEM LEVA?": o que pede você, os da casa, o gasto de hoje e o serviço que falta ligar.
@@ -32,7 +32,7 @@ export function OQuePedeVoce({ r, aoAgir }: { r: QuemLeva; aoAgir: (acao: AcaoDo
             <Linha key={x.pedido.id} titulo={x.titulo} texto={x.texto}>
               <span className="flex flex-wrap gap-2">
                 {x.acoes.map((a) => (
-                  <Button key={a} type="button" size="sm" variant={PRINCIPAL.has(a) ? 'default' : 'outline'} aria-label={`${ACAO[a]}: ${x.titulo.replace(/^O p/, 'p')}`} onClick={() => aoAgir(a, x)}>
+                  <Button key={a} type="button" size="sm" variant={PRINCIPAL.has(a) ? 'default' : 'outline'} aria-label={`${ACAO[a]}: ${x.titulo.replace(/^Os? p/, 'p')}`} onClick={() => aoAgir(a, x)}>
                     {ACAO[a]}
                   </Button>
                 ))}
@@ -106,27 +106,37 @@ export function OGastoDeHoje({ r }: { r: QuemLeva }) {
 
 /** As lojas que ainda não têm de onde chamar. */
 export function NenhumServico({ r, aoMudar }: { r: QuemLeva; aoMudar: () => void }) {
-  const [loja, setLoja] = useState<LojaNaTela | null>(null);
+  const [aberto, setAberto] = useState<{ loja: LojaNaTela; qual: 'ifood' | 'lalamove' } | null>(null);
   const sem = r.lojas.filter((l) => !l.servico.ligado);
   if (!sem.length) return null;
   const todas = sem.length === r.lojas.length;
+  const fechar = () => setAberto(null);
+  const botao = (loja: LojaNaTela, qual: 'ifood' | 'lalamove', rotulo: string) => (
+    <Button type="button" size="sm" variant="outline" aria-label={`${rotulo}: ${loja.nome}`} onClick={() => setAberto({ loja, qual })}>
+      {rotulo}
+    </Button>
+  );
   return (
     <Painel id="defora-servico" titulo={todas ? 'Nenhum serviço ligado' : 'Lojas sem serviço ligado'} data="servico">
-      <p className="break-words text-sm">O iFood Sob Demanda se contrata no Portal do Parceiro, sem mensalidade. Depois, é só ligar aqui.</p>
+      <p className="break-words text-sm">
+        O iFood Sob Demanda se contrata no Portal do Parceiro, sem mensalidade. Depois, é só ligar aqui.{comALalamove(sem).length ? ' A Lalamove já está pronta para ligar.' : ''}
+      </p>
       {r.podeChamar ? (
         <Linhas>
           {sem.map((l) => (
-            <Linha key={l.id} titulo={l.nome} texto={l.servico.motivo}>
-              <Button type="button" size="sm" variant="outline" aria-label={`Como contratar: ${l.nome}`} onClick={() => setLoja(l)}>
-                Como contratar
-              </Button>
+            <Linha key={l.id} titulo={l.nome} texto={l.servicos.flatMap((s) => s.motivo ?? []).join(' ') || null}>
+              <span className="flex flex-wrap gap-2">
+                {botao(l, 'ifood', 'Como contratar')}
+                {servicoDe(l, 'lalamove') && botao(l, 'lalamove', 'Ligar a Lalamove')}
+              </span>
             </Linha>
           ))}
         </Linhas>
       ) : (
         <Dica>Quem liga é o presidente{todas ? '' : `: ${sem.map((l) => l.nome).join(', ')}`}.</Dica>
       )}
-      {loja && <Contratar loja={loja} aoMudar={aoMudar} aoFechar={() => setLoja(null)} />}
+      {aberto?.qual === 'ifood' && <Contratar loja={aberto.loja} aoMudar={aoMudar} aoFechar={fechar} />}
+      {aberto?.qual === 'lalamove' && <LigarALalamove loja={aberto.loja} aoMudar={aoMudar} aoFechar={fechar} />}
     </Painel>
   );
 }

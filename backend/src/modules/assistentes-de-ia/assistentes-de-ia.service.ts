@@ -5,13 +5,11 @@ import { hojeISO, somarDias } from '../../common/data';
 import { exigirBooleano } from '../../common/exigir';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService, type AuditEntry } from '../auditoria/auditoria.service';
-import { CardapioService } from '../cardapio/cardapio.service';
-import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
-import { menuParaOPublico } from '../cardapio/menu-publico';
 import { ehPresidente, exigirLojas, linhas, listaPg, lojaEmUso, naoAchei, recusa, semOsDados, sqlInstante, UUID, type Loja } from '../compras-prontas/compras-prontas.comum';
 import { lerCorpo } from '../mister/autorizacoes/comum';
 import { DIAS_DA_CONTA, ehAssistente, NOME_DO_ASSISTENTE, type Assistente } from './chegada.regras';
-import { fatosDaLoja, type FeriadoSemResposta } from './fatos-da-vitrine';
+import { GoogleDaVitrineService, type Correcao, type NoGoogle } from './google/google-da-vitrine.service';
+import { RegemDaVitrineService } from './regem-da-vitrine.service';
 import { emOrdem, noRegem, proximaConferencia, situacaoDoFato, type Fato, type ItemDaVitrine, type SituacaoDoFato } from './vitrine.contas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -19,8 +17,8 @@ import { emOrdem, noRegem, proximaConferencia, situacaoDoFato, type Fato, type I
 // O CARTÃO "ASSISTENTES DE IA" (fase VI1, mig 655; `mockups/regem-ia-do-dono.html`): o que os assistentes encontram de cada loja, o que falta
 // preencher, quantos chegaram por um deles e a chave que tira o cardápio deles. Só na nuvem; não precisa de variável.
 //
-// O que eles encontram sai do MESMO cardápio público que a página entrega, lido na hora: nada aqui é guardado nem lido de outra página. O
-// Google ainda não entra (é a VI2), e a tela diz.
+// O que eles encontram sai do MESMO cardápio público que a página entrega, lido na hora. Com a loja ligada ao Google (fase VI2), cada item vem ao lado do que
+// ele mostra, da última leitura; sem ela, ou com a peça desligada, a tela diz que só a página foi conferida.
 
 /** Por onde o gerente pede: o item do cartão, em letras pequenas, como fica gravado. */
 export const ITENS: readonly ItemDaVitrine[] = ['horario', 'feriado', 'telefone', 'endereco', 'link', 'descricao', 'alergenos', 'preco'];
@@ -29,7 +27,11 @@ const NOME_DO_ITEM: Record<ItemDaVitrine, string> = {
   alergenos: 'Alérgenos', preco: 'Preço dos pratos',
 };
 
-type Cardapio = { id: string; token: string; unidadeId: string | null; ativo: boolean; leem: boolean };
+/** A última correção de um item, quando ela ainda diz alguma coisa: a que pegou some com o "Certo". */
+function aCorrecao(f: Fato, n: NoGoogle | null): { correcao?: Pick<Correcao, 'situacao' | 'dito' | 'em' | 'quem'> } {
+  const k = f.google === undefined || situacaoDoFato(f) === 'certo' ? null : n?.correcoes.find((x) => x.item === f.item && x.situacao !== 'confirmada');
+  return k ? { correcao: { situacao: k.situacao, dito: k.dito, em: k.em, quem: k.quem } } : {};
+}
 const auditar = (u: AuthUser, acao: string, detalhe: Record<string, unknown>, id: string, unidadeId: string | null): AuditEntry => ({
   tenantId: u.tenantId, unidadeId, atorId: u.colaboradorId ?? null, atorPerfil: u.categoria, tipo: 'cardapio', acao, detalhe, origem: 'web', entidadeTipo: 'assistentes_de_ia', entidadeId: id,
 });
@@ -40,22 +42,33 @@ export class AssistentesDeIaService {
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
-    private readonly cardapio: CardapioService,
-    private readonly dias: DiasEspeciaisService,
+    private readonly regem: RegemDaVitrineService,
+    private readonly google: GoogleDaVitrineService,
     private readonly auditoria: AuditoriaService,
   ) {}
 
   async cartao(u: AuthUser, unidade: string | null) {
     const lojas = await exigirLojas(this.db, u, unidade);
     const hoje = hojeISO();
-    const cardapios = await this.cardapios(u.tenantId, lojas);
+    const [cardapios, noGoogle] = await Promise.all([this.regem.cardapios(u.tenantId, lojas.map((l) => l.id)), this.google.dasLojas(u.tenantId, lojas.map((l) => l.id))]);
     const nome = (id: string | null): string => (id ? lojas.find((l) => l.id === id)?.nome : lojas.length === 1 ? lojas[0].nome : 'Todas as lojas') ?? '';
+    // O perfil do Google é de UMA loja. O cardápio da empresa inteira só se compara na empresa de uma loja só.
+    const lojaDo = (unidadeId: string | null): string | null => unidadeId ?? (lojas[0].sozinha ? lojas[0].id : null);
 
-    const lidos = await Promise.all(cardapios.filter((c) => c.ativo).map((c) => this.fatosDe(u.tenantId, c, nome(c.unidadeId))));
+    const lidos = await Promise.all(
+      cardapios.filter((c) => c.ativo).map(async (c) => {
+        const l = await this.regem.daLoja(u.tenantId, c, nome(c.unidadeId), hoje);
+        const loja = lojaDo(c.unidadeId), n = (loja && noGoogle?.get(loja)) || null;
+        return { ...l, loja, n, fatos: n ? this.google.aoLado(u, l.fatos, l.regem, n) : l.fatos };
+      }),
+    );
+    const doGoogle = new Map(lidos.flatMap((l) => l.fatos.map((f): [string, NoGoogle | null] => [f.id, l.n])));
     // `noRegem` é o que a tela mostra; o valor cru não vai.
-    const fatos = emOrdem(lidos.flatMap((l) => l.fatos)).map((f) => ({ ...f, regem: undefined, situacao: situacaoDoFato(f), noRegem: noRegem(f) }));
+    const fatos = emOrdem(lidos.flatMap((l) => l.fatos)).map((f) => ({ ...f, regem: undefined, situacao: situacaoDoFato(f), noRegem: noRegem(f), ...aCorrecao(f, doGoogle.get(f.id) ?? null) }));
     const conta = (s: SituacaoDoFato): number => fatos.filter((f) => f.situacao === s).length;
     const feriado = lidos.map((l) => l.feriado).filter((d): d is string => !!d).sort()[0] ?? null;
+    // Com o Google, a próxima é a da rotina: a da loja que vem primeiro.
+    const proximas = lidos.filter((l) => l.n?.situacao === 'ligada').map((l) => this.google.proxima(l.n!, l.feriado, hoje)).sort((a, b) => (a.dia < b.dia ? -1 : 1));
     // O presidente vê os pedidos de todas as lojas: o topo da tela sempre tem uma escolhida, e o pedido da outra ficaria sem resposta.
     const dosPedidos = ehPresidente(u) ? await exigirLojas(this.db, u, null) : lojas;
     const [chegou, pedidos] = await Promise.all([this.quemChegou(u.tenantId, lojas, hoje), this.pedidosAbertos(u, dosPedidos)]);
@@ -65,32 +78,14 @@ export class AssistentesDeIaService {
       cardapios: cardapios.map((c) => ({ id: c.id, unidadeId: c.unidadeId, loja: nome(c.unidadeId), ativo: c.ativo, leem: c.leem })),
       fatos,
       contagem: { todos: fatos.length, diferente: conta('diferente'), branco: conta('branco'), preencher: conta('preencher'), certo: conta('certo') },
-      proxima: proximaConferencia(hoje, feriado),
+      proxima: proximas[0] ?? proximaConferencia(hoje, feriado),
+      // Nulo com a peça desligada: a tela é a de antes do Google. Cada loja diz se está ligada, quando foi lida e por que não foi.
+      google: noGoogle
+        ? lidos.filter((l) => l.loja).map((l) => ({ unidadeId: l.loja!, loja: nome(l.loja), situacao: l.n?.situacao ?? 'nao_ligada', lidaEm: l.n?.lidaEm ?? null, falha: l.n?.falha ?? null }))
+        : null,
       chegou,
       pedidos,
     };
-  }
-
-  /** Os cardápios das lojas à vista. O que vale para a empresa inteira aparece para todos. */
-  private async cardapios(tenantId: string, lojas: readonly Loja[]): Promise<Cardapio[]> {
-    return linhas(
-      await this.db.execute(sql`
-        select c.id::text as id, c.token, c.unidade_id::text as "unidadeId", c.ativo, coalesce(v.leem, true) as leem
-          from cardapio_config c left join assistente_vitrine v on v.cardapio_id = c.id and v.tenant_id = c.tenant_id
-         where c.tenant_id = ${tenantId}::uuid and c.token is not null and (c.unidade_id is null or c.unidade_id = any(${listaPg(lojas.map((l) => l.id))}::uuid[]))
-         order by c.unidade_id nulls first, c.id`),
-    ).map((c) => ({ id: c.id, token: c.token, unidadeId: c.unidadeId ?? null, ativo: c.ativo !== false, leem: c.leem !== false }));
-  }
-
-  private async fatosDe(tenantId: string, c: Cardapio, loja: string): Promise<{ fatos: Fato[]; feriado: string | null }> {
-    const [menu, feriados] = await Promise.all([this.cardapio.menu(c.token).then((m) => menuParaOPublico(m as any)), this.feriadosSemResposta(tenantId, c.unidadeId)]);
-    return fatosDaLoja({ unidadeId: c.unidadeId, nome: loja, cardapioId: c.id }, menu, feriados);
-  }
-
-  /** O ponto facultativo não pede resposta: a loja abre como sempre. */
-  private async feriadosSemResposta(tenantId: string, unidadeId: string | null): Promise<FeriadoSemResposta[]> {
-    const { itens } = await this.dias.semResposta(tenantId, unidadeId, 30);
-    return (itens as any[]).filter((i) => i.origem !== 'ponto_facultativo').map((i) => ({ data: i.data, nome: i.nome, normal: i.normal ?? null }));
   }
 
   /** Os últimos 30 dias, por assistente. É tudo o que existe: a tabela não tem pessoa, pedido nem hora. */

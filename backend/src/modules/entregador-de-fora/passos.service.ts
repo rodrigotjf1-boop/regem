@@ -7,7 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import type { IntegIfood } from '../integracoes/ifood/ifood.service';
 import { lerCorrida, type Corrida } from './banco';
-import { linhas, naAuditoriaDoSistema, semOsDados, semTabela } from './comum';
+import { fala, linhas, naAuditoriaDoSistema, semOsDados, semTabela, type Servico } from './comum';
 import { acabou, aplicar, cobrancaDa, MINUTOS_PARA_ACEITAR, situacaoDaCorrida, type Carimbos, type Efeito } from './corrida';
 import { lerEvento, type EventoDoIfood } from './eventos-do-ifood';
 import { PortaDoIfoodService } from './porta.service';
@@ -21,13 +21,21 @@ const PODE_SER_ELA_MIN = 10;
 /** A ordem em que o pedido da loja anda. O que não deu para fazer segura os de depois. */
 const ORDEM_DOS_EFEITOS: readonly Efeito[] = ['saiu', 'entregue', 'voltou', 'acabou_sem_levar'];
 
-/** Some quando a corrida anda: alguém aceitou, ou o iFood cancelou. */
-export const NAO_CANCELOU = `Ninguém aceitou em ${MINUTOS_PARA_ACEITAR} minutos, e não consegui cancelar. Cancele no Portal do Parceiro.`;
+/** Some quando a corrida anda: alguém aceitou, ou o serviço cancelou. */
+export const naoCancelou = (s: Servico): string => `Ninguém aceitou em ${MINUTOS_PARA_ACEITAR} minutos, e não consegui cancelar. Cancele ${fala(s).onde}.`;
 export const NAO_MARCOU = 'Não consegui mudar a situação do pedido no Painel. Tento de novo sozinho.';
 const CANCELADO_NA_RUA = 'O pedido foi cancelado depois de o entregador sair com ele.';
-export const APARECEU_DEPOIS = 'O iFood mandou avisos desta corrida depois de ela ser dada como não recebida. Confira no Portal do Parceiro.';
+const UM_CANCELADO = 'Um dos dois pedidos desta corrida foi cancelado.';
+export const apareceuDepois = (s: Servico): string => `${fala(s).O} ${s === 'ifood' ? 'mandou avisos desta' : 'respondeu sobre esta'} corrida depois de ela ser dada como não recebida. Confira ${fala(s).onde}.`;
 
-type Passo = Pick<EventoDoIfood, 'passo' | 'em' | 'nome'> & Partial<Pick<EventoDoIfood, 'entregador' | 'codigoDaVolta' | 'motivo' | 'atencao'>>;
+export type PassoDaCorrida = Pick<EventoDoIfood, 'passo' | 'em' | 'nome'> & Partial<Pick<EventoDoIfood, 'entregador' | 'codigoDaVolta' | 'motivo' | 'atencao'>> & {
+  /** O serviço encerrou porque ninguém quis levar. */
+  porFalta?: boolean;
+  /** Quem tinha aceitado desistiu, e o serviço procura outro. */
+  desistiu?: boolean;
+  /** O nome que vale é o deste aviso, mesmo sem nome: o de antes é de outra pessoa. */
+  trocou?: boolean;
+};
 
 const COLUNA: Readonly<Record<Exclude<keyof Carimbos, 'pediu'>, string>> = {
   registrada: 'registrada_em', semResposta: 'sem_resposta_em', recusou: 'recusou_em', aceitou: 'aceitou_em', naLoja: 'na_loja_em', pegou: 'pegou_em', noCliente: 'no_cliente_em',
@@ -94,13 +102,13 @@ export class PassosDaCorridaService {
       return !d.corridaId && duvidas.some((c) => Math.abs(new Date(c.pediu).getTime() - em) < PODE_SER_ELA_MIN * 60_000) ? 'volta' : 'nao';
     }
     await this.db.execute(sql`
-      update entrega_fora_corrida set externo_id = ${ev.pedido}, atencao = case when recusou_em is not null then ${APARECEU_DEPOIS} else atencao end, updated_at = clock_timestamp()
+      update entrega_fora_corrida set externo_id = ${ev.pedido}, atencao = case when recusou_em is not null then ${apareceuDepois('ifood')} else atencao end, updated_at = clock_timestamp()
        where id = ${ela.id}::uuid and tenant_id = ${t}::uuid and externo_id is null`);
     return ela.id;
   }
 
   /** O passo gravado na corrida, com ela travada. Falso: este aviso já tinha sido guardado. `avisoId` nulo: quem disse foi uma pessoa. */
-  async guardar(tenantId: string, corridaId: string, ev: Passo, agora: Date, avisoId: string | null): Promise<boolean> {
+  async guardar(tenantId: string, corridaId: string, ev: PassoDaCorrida, agora: Date, avisoId: string | null): Promise<boolean> {
     return repetirNoImpasse(() =>
       this.db.transaction(async (tx: any) => {
         await tx.execute(sql`select id from entrega_fora_corrida where id = ${corridaId}::uuid and tenant_id = ${tenantId}::uuid for update`);
@@ -121,8 +129,8 @@ export class PassosDaCorridaService {
     );
   }
 
-  private async gravar(tx: any, c: Corrida, ev: Passo, agora: Date): Promise<void> {
-    const m = aplicar(c.carimbos, ev, agora, c.porFalta);
+  private async gravar(tx: any, c: Corrida, ev: PassoDaCorrida, agora: Date): Promise<void> {
+    const m = aplicar(c.carimbos, ev, agora, c.porFalta || ev.porFalta === true);
     const fim = acabou(situacaoDaCorrida(m.carimbos));
     const jaTinhaAcabado = acabou(c.situacao);
     const aFazer = ORDEM_DOS_EFEITOS.filter((e) => c.aFazer.includes(e) || m.efeitos.includes(e));
@@ -132,10 +140,11 @@ export class PassosDaCorridaService {
          set ${sql.join(horas, sql`, `)},
              fim_em = case when ${fim} then coalesce(fim_em, ${agora.toISOString()}::timestamptz) end, cobranca = ${cobrancaDa(m.carimbos)},
              a_fazer = ${aFazer.length ? sql`array[${sql.join(aFazer.map((e) => sql`${e}`), sql`, `)}]::text[]` : sql`'{}'::text[]`},
-             entregador_nome = coalesce(${jaTinhaAcabado ? null : ev.entregador?.nome ?? null}, entregador_nome),
+             entregador_nome = coalesce(${jaTinhaAcabado ? null : ev.entregador?.nome ?? null}, ${ev.trocou && !jaTinhaAcabado ? sql`null` : sql`entregador_nome`}),
+             desistiu_em = ${ev.desistiu ? sql`${agora.toISOString()}::timestamptz` : ['nada', 'registrada', 'cancelando', 'nao_cancelou', 'atencao'].includes(ev.passo) ? sql`desistiu_em` : sql`null`},
              entregador_veiculo = coalesce(${jaTinhaAcabado ? null : ev.entregador?.veiculo ?? null}, entregador_veiculo),
              codigo_volta = coalesce(${ev.codigoDaVolta ?? null}, codigo_volta), motivo = coalesce(motivo, ${ev.motivo ?? null}),
-             atencao = coalesce(${ev.atencao ?? null}, ${['nada', 'cancelando', 'atencao'].includes(ev.passo) ? sql`atencao` : sql`nullif(atencao, ${NAO_CANCELOU})`}),
+             atencao = coalesce(${ev.atencao ?? null}, ${['nada', 'cancelando', 'atencao'].includes(ev.passo) ? sql`atencao` : sql`nullif(atencao, ${naoCancelou(c.servico)})`}),
              updated_at = clock_timestamp()
        where id = ${c.id}::uuid and tenant_id = ${c.tenantId}::uuid`);
     if (fim) await this.soltar(tx, c.tenantId, c.id);
@@ -172,6 +181,8 @@ export class PassosDaCorridaService {
 
   private async um(c: Corrida, efeito: Efeito): Promise<boolean> {
     for (const p of c.pedidos) {
+      // Dos dois, o que alguém da casa levou é dele: a corrida fala só do outro.
+      if (c.pedidos.length > 1 && p.entregador) continue;
       if (efeito === 'saiu' && ['confirmado', 'pronto'].includes(p.status)) {
         if (!(await this.tentar(c, p.id, () => this.delivery.despachar(c.tenantId, p.id), ['despachado', 'entregue', 'concluido', 'cancelado']))) return false;
       }
@@ -179,7 +190,7 @@ export class PassosDaCorridaService {
         if (!(await this.tentar(c, p.id, () => this.delivery.marcarEntregue(c.tenantId, '', p.id), ['entregue', 'concluido', 'cancelado']))) return false;
       }
       if (p.status === 'cancelado' && (efeito === 'saiu' || efeito === 'entregue'))
-        await this.db.execute(sql`update entrega_fora_corrida set atencao = ${CANCELADO_NA_RUA}, updated_at = clock_timestamp() where id = ${c.id}::uuid and tenant_id = ${c.tenantId}::uuid`);
+        await this.db.execute(sql`update entrega_fora_corrida set atencao = ${c.pedidos.length > 1 ? UM_CANCELADO : CANCELADO_NA_RUA}, updated_at = clock_timestamp() where id = ${c.id}::uuid and tenant_id = ${c.tenantId}::uuid`);
       const acao = { saiu: 'saiu_com_entregador_de_fora', entregue: 'entregue_por_entregador_de_fora', voltou: 'voltou_com_entregador_de_fora', acabou_sem_levar: 'corrida_de_fora_acabou_sem_levar' }[efeito];
       await this.auditoria.registrar(naAuditoriaDoSistema(c.tenantId, acao, { corrida: c.id, pedido: p.numero, situacao: c.situacao, motivo: c.motivo }, c.lojaId, p.id));
     }

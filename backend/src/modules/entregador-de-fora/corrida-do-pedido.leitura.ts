@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { entregadorDeForaLigado } from '../../common/entregador-de-fora';
+import { entregadorDeForaLigado, FALA_DO_SERVICO, type ServicoDeFora } from '../../common/entregador-de-fora';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { codigoNaPorta } from './corpo-do-ifood';
 
@@ -8,13 +8,15 @@ import { codigoNaPorta } from './corpo-do-ifood';
 /** O que o cliente precisa saber de quem leva o pedido dele, quando é um de fora. */
 export type DeForaNoPedido = {
   servico: string;
+  /** "do iFood", "da Lalamove". */
+  doServico: string;
   /** Só o primeiro nome. */
   nome: string | null;
   /** A hora que o serviço previu; nulo quando ela já passou ou está em cima: o Regem não promete uma hora que não vai valer. */
   chegaEm: Date | null;
   /** A página do serviço, com o entregador no mapa. */
   rastreioUrl: string | null;
-  /** Os 4 últimos números do telefone: é o que o entregador do iFood pede na porta. */
+  /** Os 4 últimos números do telefone: é o que o entregador do iFood pede na porta. O da Lalamove não pede nada. */
   codigo: string | null;
 };
 
@@ -29,7 +31,9 @@ export async function corridaDoPedido(db: Pick<DrizzleDB, 'execute'>, tenantId: 
   if (!entregadorDeForaLigado()) return null;
   try {
     const r: any = await db.execute(sql`
-      select c.servico, c.entregador_nome, c.prev_chega_em, cp.rastreio_url, p.cliente_telefone
+      select c.servico, c.entregador_nome, coalesce(cp.prev_chega_em, c.prev_chega_em) as prev_chega_em, p.cliente_telefone,
+             -- A página da corrida com dois pedidos mostra o endereço do outro cliente: aí ninguém a recebe.
+             case when (select count(*) from entrega_fora_corrida_pedido o where o.corrida_id = c.id) = 1 then cp.rastreio_url end as rastreio_url
         from entrega_fora_corrida_pedido cp
         join entrega_fora_corrida c on c.id = cp.corrida_id and c.tenant_id = cp.tenant_id
         join pedido_externo p on p.id = cp.pedido_id and p.tenant_id = cp.tenant_id
@@ -39,8 +43,10 @@ export async function corridaDoPedido(db: Pick<DrizzleDB, 'execute'>, tenantId: 
     const l = (r?.rows ?? r ?? [])[0];
     if (!l) return null;
     const chega = new Date(l.prev_chega_em);
+    const servico: ServicoDeFora = l.servico === 'lalamove' ? 'lalamove' : 'ifood';
     return {
-      servico: l.servico === 'ifood' ? 'iFood' : 'Lalamove', nome: l.entregador_nome ?? null, rastreioUrl: l.rastreio_url ?? null, codigo: codigoNaPorta(l.cliente_telefone),
+      servico: FALA_DO_SERVICO[servico].nome, doServico: FALA_DO_SERVICO[servico].do, nome: l.entregador_nome ?? null, rastreioUrl: l.rastreio_url ?? null,
+      codigo: servico === 'ifood' ? codigoNaPorta(l.cliente_telefone) : null,
       chegaEm: chega.getTime() - agora.getTime() > MENOS_QUE_ISTO_NAO_PROMETE_MS ? chega : null,
     };
   } catch {

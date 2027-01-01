@@ -37,7 +37,8 @@ const digitos = (v: unknown): string => String(v ?? '').replace(/\D/g, '');
 export function telefoneEmPartes(v: unknown): { countryCode: string; areaCode: string; number: string } | null {
   let d = digitos(v);
   if ((d.length === 12 || d.length === 13) && d.startsWith('55')) d = d.slice(2);
-  if (d.length !== 10 && d.length !== 11) return null;
+  // Nenhum DDD tem zero: o 0800 tem 11 números e não é de ninguém que abra a porta.
+  if ((d.length !== 10 && d.length !== 11) || !/^[1-9]{2}/.test(d)) return null;
   return { countryCode: '55', areaCode: d.slice(0, 2), number: d.slice(2) };
 }
 
